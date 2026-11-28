@@ -206,6 +206,39 @@ static void test_s1_with_its_protocol_unknown_takes_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
 }
 
+/* The S1 counter is taken in whole: two notifications that pile up before a
+ * pass are one tamper edge, and no later pass raises another for the second. */
+static void test_s1_notifications_taken_on_one_pass_are_one_edge(void)
+{
+    no_s2();
+    tfw_imx95_hsm_notified(&in, &ids, HDR(TFW_SCMI_TYPE_NOTIFICATION, S1_PROTO, S1_MSG));
+    tfw_imx95_hsm_notified(&in, &ids, HDR(TFW_SCMI_TYPE_NOTIFICATION, S1_PROTO, S1_MSG));
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_TAMPER_PIN, raised[0]);
+}
+
+/* The S5 counter is taken in whole too: two pins that arrive while HOTPLUG is
+ * high are one more edge on the deferred pass, not one per pin. */
+static void test_s5_pins_taken_while_high_are_one_more_edge(void)
+{
+    no_s2();
+    tfw_imx95_hsm_pin(&in);
+    tfw_hsm_loop_poll();
+    tfw_imx95_hsm_pin(&in);
+    tfw_imx95_hsm_pin(&in);
+    tfw_hsm_loop_poll();   /* the deferred pass: HOTPLUG was high */
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(2u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_HOTPLUG, raised[0]);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_HOTPLUG, raised[1]);
+}
+
 static void test_s5_pin_raises_the_hotplug_signal_once(void)
 {
     no_s2();
@@ -520,6 +553,8 @@ int main(void)
     RUN_TEST(test_s1_back_to_back_notifications_raise_two_signals);
     RUN_TEST(test_s1_takes_only_its_own_notification);
     RUN_TEST(test_s1_with_its_protocol_unknown_takes_nothing);
+    RUN_TEST(test_s1_notifications_taken_on_one_pass_are_one_edge);
+    RUN_TEST(test_s5_pins_taken_while_high_are_one_more_edge);
     RUN_TEST(test_s5_pin_raises_the_hotplug_signal_once);
     RUN_TEST(test_s5_back_to_back_pins_raise_two_signals);
     RUN_TEST(test_s1_and_s5_in_one_pass_raise_both);
