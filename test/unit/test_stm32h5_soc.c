@@ -128,6 +128,16 @@ static void test_early_raises_the_wait_states_before_the_divider(void)
     TEST_ASSERT_EQUAL_HEX32_ARRAY(want, access_log, sizeof want / sizeof want[0]);
 }
 
+/* The early hook runs before .data and .bss exist and touches no global
+ * (hal_early.h), so the mark the last image wrote is still there for
+ * tfw_cm_soc_reset_cause to decode. */
+static void test_early_leaves_the_reset_mark_alone(void)
+{
+    h5_reset_mark = TFW_CM_MARK_PANIC;
+    h5_soc_early();
+    TEST_ASSERT_EQUAL_HEX32(TFW_CM_MARK_PANIC, h5_reset_mark);
+}
+
 /* RM0481 IWDG: 0xCCCC starts it, 0x5555 opens PR and RLR, 0xAAAA reloads. */
 static void test_arm_writes_start_access_reload_keys_in_order(void)
 {
@@ -174,6 +184,15 @@ static void test_arm_timeout_is_4_seconds(void)
 /* The arm marks the reset cause before the watchdog can bite. */
 static void test_arm_marks_the_watchdog(void)
 {
+    tfw_hal_watchdog_arm();
+    TEST_ASSERT_EQUAL_HEX32(TFW_CM_MARK_WATCHDOG, h5_reset_mark);
+}
+
+/* A reset-request mark still set when the trial arms its watchdog is
+ * replaced, not OR-ed into a value that is neither cause. */
+static void test_arm_replaces_a_reset_request_mark_with_the_watchdog(void)
+{
+    h5_reset_mark = TFW_CM_MARK_RESETREQ;
     tfw_hal_watchdog_arm();
     TEST_ASSERT_EQUAL_HEX32(TFW_CM_MARK_WATCHDOG, h5_reset_mark);
 }
@@ -235,11 +254,13 @@ int main(void)
     RUN_TEST(test_early_clears_hsidiv_only);
     RUN_TEST(test_early_writes_the_reload_key_once);
     RUN_TEST(test_early_raises_the_wait_states_before_the_divider);
+    RUN_TEST(test_early_leaves_the_reset_mark_alone);
     RUN_TEST(test_arm_writes_start_access_reload_keys_in_order);
     RUN_TEST(test_arm_writes_pr_and_rlr_then_waits_on_sr);
     RUN_TEST(test_arm_sets_pr_3_and_rlr_3999);
     RUN_TEST(test_arm_timeout_is_4_seconds);
     RUN_TEST(test_arm_marks_the_watchdog);
+    RUN_TEST(test_arm_replaces_a_reset_request_mark_with_the_watchdog);
     RUN_TEST(test_pet_writes_the_reload_key_only);
     RUN_TEST(test_a_software_reset_is_software_only_with_the_request_mark);
     RUN_TEST(test_a_watchdog_reset_is_the_watchdog_whatever_the_mark);
