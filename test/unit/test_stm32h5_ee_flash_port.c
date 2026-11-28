@@ -24,6 +24,8 @@ enum { NSSR_OFF = TFW_H5_FLASH_NSSR_OFF, NSSR = TFW_H5_FLASH_NSSR_OFF / 4u };
 static volatile uint32_t sr_regs[0x100u / 4u];
 static unsigned polls;
 static unsigned bsy_at, wbne_at, dbne_at;
+static unsigned rise_at, fall_at;
+static uint32_t rise_bits;
 
 static uint32_t nssr_poll(void)
 {
@@ -36,6 +38,12 @@ static uint32_t nssr_poll(void)
     }
     if (polls == dbne_at) {
         sr_regs[NSSR] &= ~TFW_H5_FLASH_SR_DBNE;
+    }
+    if (polls == rise_at) {
+        sr_regs[NSSR] |= rise_bits;
+    }
+    if (polls == fall_at) {
+        sr_regs[NSSR] &= ~rise_bits;
     }
     if (polls >= RUNAWAY) {
         sr_regs[NSSR] &= ~SR_HOLD;
@@ -68,6 +76,9 @@ void setUp(void)
     bsy_at = 0u;
     wbne_at = 0u;
     dbne_at = 0u;
+    rise_at = 0u;
+    fall_at = 0u;
+    rise_bits = 0u;
 }
 
 void tearDown(void) {}
@@ -240,6 +251,37 @@ static void test_every_bit_but_0_1_and_3_leaves_the_wait_at_once(void)
     TEST_ASSERT_EQUAL_HEX32(0xFFFFFFF4u, sr_regs[NSSR]);
 }
 
+/* The write buffer drains into a write: WBNE clears on the poll BSY rises
+ * again. Readings BSY|WBNE, WBNE, BSY, BSY, 0: no reading before the fifth
+ * has all three clear, so the wait ends on the fifth, not on the third,
+ * where each bit has been seen clear once. */
+static void test_bsy_rising_again_as_wbne_drains_holds_the_wait(void)
+{
+    sr_regs[NSSR] = TFW_H5_FLASH_SR_BSY | TFW_H5_FLASH_SR_WBNE;
+    bsy_at = 2u;
+    wbne_at = 3u;
+    rise_bits = TFW_H5_FLASH_SR_BSY;
+    rise_at = 3u;
+    fall_at = 5u;
+    tfw_h5_flash_wait(&model);
+    TEST_ASSERT_EQUAL_UINT(5u, polls);
+    TEST_ASSERT_EQUAL_HEX32(0u, sr_regs[NSSR]);
+}
+
+/* DBNE rises on the poll WBNE clears. Readings WBNE, WBNE, DBNE, DBNE,
+ * DBNE, 0: the wait ends on the sixth. */
+static void test_dbne_rising_as_wbne_clears_holds_the_wait(void)
+{
+    sr_regs[NSSR] = TFW_H5_FLASH_SR_WBNE;
+    wbne_at = 3u;
+    rise_bits = TFW_H5_FLASH_SR_DBNE;
+    rise_at = 3u;
+    fall_at = 6u;
+    tfw_h5_flash_wait(&model);
+    TEST_ASSERT_EQUAL_UINT(6u, polls);
+    TEST_ASSERT_EQUAL_HEX32(0u, sr_regs[NSSR]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -256,5 +298,7 @@ int main(void)
     RUN_TEST(test_the_restore_hands_back_the_saved_word_unchanged);
     RUN_TEST(test_the_wait_holds_on_rm0481_bits_0_1_and_3);
     RUN_TEST(test_every_bit_but_0_1_and_3_leaves_the_wait_at_once);
+    RUN_TEST(test_bsy_rising_again_as_wbne_drains_holds_the_wait);
+    RUN_TEST(test_dbne_rising_as_wbne_clears_holds_the_wait);
     return UNITY_END();
 }
