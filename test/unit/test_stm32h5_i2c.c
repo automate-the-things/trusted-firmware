@@ -83,6 +83,7 @@ static struct {
     uint8_t   arlo;                /* arbitration lost at the first byte */
     uint8_t   berr;                /* bus error once the first read byte is in RXDR */
     uint8_t   rxne_stuck;          /* RXNE never clears: a stuck flag */
+    uint8_t   tc_never;            /* a read's last byte comes, its TC never does */
     unsigned  rxdr_reads;          /* every read of RXDR */
     char      log[256];
     unsigned  stray;
@@ -292,7 +293,7 @@ volatile uint32_t *tfw_h5_i2c_model_reg(uintptr_t a)
             break;                      /* after STOP: nothing more comes */
         }
         if (--m.left == 0u) {
-            m.flags |= F_TC;
+            if (!m.tc_never) { m.flags |= F_TC; }
         } else {
             m.flags |= F_RXNE;
         }
@@ -575,6 +576,33 @@ static void test_a_stuck_rxne_after_an_error_is_drained_a_bounded_number_of_time
     done();
 }
 
+/* A read ends on TC: its last byte arriving is not enough. If TC never comes, it times out and still stops. */
+static void test_a_read_whose_tc_never_comes_times_out_and_stops(void)
+{
+    uint8_t rd[2] = { 0 };
+
+    m.tc_never = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_i2c_xfer(DEV, NULL, 0u, rd, 2u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc1 R11 R22 P", m.log);
+    TEST_ASSERT_EQUAL_HEX8(0x11u, rd[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x22u, rd[1]);
+    TEST_ASSERT_EQUAL_UINT(2u, m.rxdr_reads);
+    TEST_ASSERT_FALSE(m.on_bus);
+}
+
+/* A good transfer clears every flag it left, STOPF included, not only on error. */
+static void test_a_good_transfer_ends_with_its_flags_cleared(void)
+{
+    const uint8_t wr[] = { 0x30u };
+    uint8_t       rd[1] = { 0 };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(DEV, wr, 1u, rd, 1u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc0 W30 Src1 R11 P", m.log);
+    TEST_ASSERT_EQUAL_HEX32(0u, m.flags);   /* STOPF, TC, TXIS, RXNE, NACKF all clear */
+}
+
 /* Flags left by an earlier event are cleared before START; ARLO ends a wait at once; BUSY waits 25 ms, no more. */
 static void test_a_stale_flag_or_an_error_ends_the_wait_at_once(void)
 {
@@ -633,6 +661,8 @@ int main(void)
     RUN_TEST(test_lost_arbitration_times_out_and_stops);
     RUN_TEST(test_bus_error_with_a_byte_received_does_not_leak_it);
     RUN_TEST(test_a_stuck_rxne_after_an_error_is_drained_a_bounded_number_of_times);
+    RUN_TEST(test_a_read_whose_tc_never_comes_times_out_and_stops);
+    RUN_TEST(test_a_good_transfer_ends_with_its_flags_cleared);
     RUN_TEST(test_a_stale_flag_or_an_error_ends_the_wait_at_once);
     RUN_TEST(test_spi_and_onewire_refuse);
     return UNITY_END();
