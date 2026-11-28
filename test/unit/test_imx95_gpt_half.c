@@ -62,6 +62,39 @@ static void test_gpt_half_widest_clock_needs_no_prescaler(void)
     TEST_ASSERT_EQUAL_UINT32(2147483646u, ocr);
 }
 
+static void test_gpt_half_a_tone_past_2_pow_31_hz_is_under_one_count(void)
+{
+    uint32_t pr = 7u, ocr = 7u;
+
+    /* 24000000 / 4294967298 and 24000000 / 4294967370 are 0 counts, under
+     * one, so PR 0 and OCR1 0. Doubled in 32 bits the tones would wrap to
+     * 2 and 74, a 1 Hz and a 37 Hz tone. */
+    tfw_imx95_gpt_half(TFW_IMX95_GPT_CLK_HZ, 0x80000001u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(0u, ocr);
+
+    pr = ocr = 7u;
+    tfw_imx95_gpt_half(TFW_IMX95_GPT_CLK_HZ, 0x80000025u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(0u, ocr);
+}
+
+static void test_gpt_half_widest_clock_past_2_pow_31_hz_is_under_one_count(void)
+{
+    uint32_t pr = 7u, ocr = 7u;
+
+    /* 4294967295 / 4294967298 and 4294967295 / 4831838208 are 0 counts.
+     * Doubled in 32 bits the tones would wrap to 2 and 0x20000000. */
+    tfw_imx95_gpt_half(0xFFFFFFFFu, 0x80000001u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(0u, ocr);
+
+    pr = ocr = 7u;
+    tfw_imx95_gpt_half(0xFFFFFFFFu, 0x90000000u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(0u, ocr);
+}
+
 static void test_gpt_half_one_hertz(void)
 {
     uint32_t pr = 7u, ocr = 7u;
@@ -96,6 +129,8 @@ int main(void)
     RUN_TEST(test_gpt_half_rounds_a_fractional_half_down);
     RUN_TEST(test_gpt_half_one_count_edge);
     RUN_TEST(test_gpt_half_widest_clock_needs_no_prescaler);
+    RUN_TEST(test_gpt_half_a_tone_past_2_pow_31_hz_is_under_one_count);
+    RUN_TEST(test_gpt_half_widest_clock_past_2_pow_31_hz_is_under_one_count);
     RUN_TEST(test_gpt_half_one_hertz);
     RUN_TEST(test_gpt_half_sweep_every_uint16_tone);
     return UNITY_END();
