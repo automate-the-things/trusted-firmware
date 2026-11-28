@@ -428,6 +428,28 @@ void test_a_write_to_a_low_pin_and_its_stop_keep_the_banks_other_pins(void)
     TEST_ASSERT_EQUAL_HEX32(1u << 23u, TFW_H5_GPIO_BSRR(GPIOH));
 }
 
+/* APB1LENR also holds the tone's TIM3EN and the console's USART3EN, and
+ * AHB2ENR every other GPIO bank: the first write adds TIM5 and the pin's
+ * bank and keeps every other enable on. */
+void test_a_first_write_keeps_the_other_apb1l_and_ahb2_clock_enables(void)
+{
+    TFW_H5_RCC_APB1LENR = 0x00040002u;
+    TFW_H5_RCC_AHB2ENR  = 0x00000109u;
+    TEST_ASSERT_EQUAL(TFW_OK, hal_write(1u, 100u));
+    TEST_ASSERT_EQUAL_HEX32(0x0004000Au, TFW_H5_RCC_APB1LENR);
+    TEST_ASSERT_EQUAL_HEX32(0x00000189u, TFW_H5_RCC_AHB2ENR);
+}
+
+/* A stop re-clocks the pin's bank and keeps the other banks on. */
+void test_a_stop_keeps_the_other_ahb2_bank_enables(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, hal_write(1u, 100u));
+    TFW_H5_RCC_AHB2ENR = 0x00000109u;
+    TEST_ASSERT_EQUAL(TFW_OK, hal_stop(1u));
+    TEST_ASSERT_EQUAL_HEX32(0x00000189u, TFW_H5_RCC_AHB2ENR);
+    assert_low_output(10u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -457,5 +479,7 @@ int main(void)
     RUN_TEST(test_a_write_and_a_stop_clock_the_bank_and_route_the_pin);
     RUN_TEST(test_a_write_to_a_high_pin_keeps_the_banks_other_pins);
     RUN_TEST(test_a_write_to_a_low_pin_and_its_stop_keep_the_banks_other_pins);
+    RUN_TEST(test_a_first_write_keeps_the_other_apb1l_and_ahb2_clock_enables);
+    RUN_TEST(test_a_stop_keeps_the_other_ahb2_bank_enables);
     return UNITY_END();
 }
