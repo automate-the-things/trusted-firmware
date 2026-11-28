@@ -180,6 +180,26 @@ static void test_the_pull_comes_off_before_the_mode(void)
     TEST_ASSERT_TRUE(last(A_AFRL) < first(A_MODER));
 }
 
+static void test_start_clears_stale_channel_2_bits_and_keeps_the_other_channels(void)
+{
+    poke(A_CCMR1, 0x0101FF68u);  /* every channel-2 bit stale; OC1M[3] and channel 1 set */
+    poke(A_CCER, 0x000011B3u);   /* CC1E, CC1P, CC2E, CC2P, CC2NP, CC3E, CC4E */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32(0x00013068u, peek(A_CCMR1));  /* channel 2 toggle only */
+    TEST_ASSERT_EQUAL_HEX32(0x00001113u, peek(A_CCER));   /* CC2P, CC2NP gone */
+}
+
+static void test_start_keeps_the_other_clock_enables_and_alternate_functions(void)
+{
+    poke(A_RCC_GPIO, 0x5u);  /* GPIOA, GPIOC */
+    poke(A_RCC_TIM, 0x9u);   /* TIM2, TIM5 */
+    poke(A_AFRL, 0x7u | (0xFu << 20) | (0x5u << 24));  /* PB0 AF7, PB5 stale AF15, PB6 AF5 */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32(0x7u, peek(A_RCC_GPIO));
+    TEST_ASSERT_EQUAL_HEX32(0xBu, peek(A_RCC_TIM));
+    TEST_ASSERT_EQUAL_HEX32(0x05200007u, peek(A_AFRL));  /* PB5 replaced by AF2 */
+}
+
 static void test_a_second_start_retargets(void)
 {
     /* From a longer period to a shorter one, the case a running counter
@@ -290,6 +310,8 @@ int main(void)
     RUN_TEST(test_start_runs_in_order);
     RUN_TEST(test_start_takes_the_pull_off_the_pin);
     RUN_TEST(test_the_pull_comes_off_before_the_mode);
+    RUN_TEST(test_start_clears_stale_channel_2_bits_and_keeps_the_other_channels);
+    RUN_TEST(test_start_keeps_the_other_clock_enables_and_alternate_functions);
     RUN_TEST(test_a_second_start_retargets);
     RUN_TEST(test_stop_halts_and_holds_the_pin_low);
     RUN_TEST(test_stop_hands_the_pin_back_as_an_output_driven_low);
