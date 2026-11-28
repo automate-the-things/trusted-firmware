@@ -422,6 +422,36 @@ static void test_base_attributes_keeps_bit_7_of_each_count(void)
     TEST_ASSERT_EQUAL_HEX32(0x8Au, agents);
 }
 
+static void test_a_response_with_another_token_or_protocol_is_refused(void)
+{
+    static const uint8_t p[4] = { 0, 0, 0, 0 };
+
+    tfw_scmi_protocol_version(&cmd, TFW_SCMI_PROTO_BASE, 9u);
+    TEST_ASSERT_EQUAL_HEX32(0x00244000u, cmd.header);
+    rsp_of(0x00284000u, p, 4u);   /* token 10, a reply to another command */
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_HEADER, tfw_scmi_check(&cmd, &rsp));
+    rsp_of(0x00244400u, p, 4u);   /* protocol 0x11 */
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_HEADER, tfw_scmi_check(&cmd, &rsp));
+    rsp_of(0x00244000u, p, 4u);   /* the command's own header */
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_SUCCESS, tfw_scmi_check(&cmd, &rsp));
+}
+
+static void test_clock_config_set_reads_only_the_major_version(void)
+{
+    /* clock_id 42, attributes enabled, extended_config_val */
+    static const uint8_t want[12] = { 0x2A, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0 };
+
+    tfw_scmi_clock_config_set(&cmd, 5u, 0x0002FFFFu, 42u, 1u);   /* 2.65535 */
+    TEST_ASSERT_EQUAL_UINT32(8u, cmd.len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, cmd.payload, 8);
+
+    memset(&cmd, 0xA5, sizeof cmd);
+    tfw_scmi_clock_config_set(&cmd, 5u, 0x00040000u, 42u, 1u);   /* 4.0 */
+    TEST_ASSERT_EQUAL_HEX32(0x00145007u, cmd.header);
+    TEST_ASSERT_EQUAL_UINT32(12u, cmd.len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, cmd.payload, 12);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -455,5 +485,7 @@ int main(void)
     RUN_TEST(test_clock_config_set_sends_every_clock_id_byte_and_any_enable_as_1);
     RUN_TEST(test_a_word_past_the_buffer_is_short_whatever_the_length_says);
     RUN_TEST(test_base_attributes_keeps_bit_7_of_each_count);
+    RUN_TEST(test_a_response_with_another_token_or_protocol_is_refused);
+    RUN_TEST(test_clock_config_set_reads_only_the_major_version);
     return UNITY_END();
 }
