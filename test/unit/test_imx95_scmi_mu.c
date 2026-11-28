@@ -306,6 +306,30 @@ static void test_the_token_counts_and_wraps_at_ten_bits(void)
     TEST_ASSERT_EQUAL_UINT32(0u, tfw_scmi_token(&chan));
 }
 
+/* A clock id of four different bytes: each must land in its own lane. */
+static void test_each_command_byte_lands_in_its_own_lane(void)
+{
+    tfw_scmi_clock_rate_get(&cmd, 1u, 0x04030201u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    TEST_ASSERT_EQUAL_HEX32(0x00000008u, seen[1]);   /* length: header + 4 */
+    TEST_ASSERT_EQUAL_HEX32(0x00045006u, seen[2]);   /* header: token 1, 0x14, 0x6 */
+    TEST_ASSERT_EQUAL_HEX32(0x04030201u, seen[3]);   /* clock_id */
+}
+
+/* The CRC values were worked out outside the code under test: zlib CRC-32
+ * over the little-endian bytes. The command, 06 50 04 00 01 02 03 04, gives
+ * 0x8C71599E; the reply, the same header and one zero word, would need
+ * 0x1B097D4F. The System Manager here leaves word 3 as the agent wrote it. */
+static void test_a_crc_channel_signs_its_command_and_refuses_an_unmatched_reply(void)
+{
+    chan.crc = 1u;
+    tfw_scmi_clock_rate_get(&cmd, 1u, 0x04030201u);
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_CRC, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x8C71599Eu, m->scmi.shm[3]);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -331,5 +355,7 @@ int main(void)
     RUN_TEST(test_a_reply_without_a_header_is_short);
     RUN_TEST(test_a_channel_error_is_reported);
     RUN_TEST(test_the_token_counts_and_wraps_at_ten_bits);
+    RUN_TEST(test_each_command_byte_lands_in_its_own_lane);
+    RUN_TEST(test_a_crc_channel_signs_its_command_and_refuses_an_unmatched_reply);
     return UNITY_END();
 }
