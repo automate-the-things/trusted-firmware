@@ -339,6 +339,47 @@ static void test_lpi2c_write_acked(void)
     TEST_ASSERT_EQUAL_UINT(0u, md.flushes);
 }
 
+/* A NACK and a STOP left in MSR from before are cleared before the START
+ * is queued, so the write goes out whole and ends on its own STOP. */
+static void test_lpi2c_a_flag_left_in_msr_is_cleared_before_the_transfer(void)
+{
+    static const uint8_t wr[] = { 0x12u, 0x34u };
+
+    md.msr = MSR_NDF | MSR_SDF;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(4u, md.logn);
+    TEST_ASSERT_EQUAL_UINT(2u, md.gotn);
+    TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 2u);
+    TEST_ASSERT_EQUAL_UINT(1u, md.stops);
+    TEST_ASSERT_EQUAL_UINT(0u, md.flushes);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.msr & MSR_W1C);
+}
+
+/* Init over a halted master with a command still queued resets the block:
+ * the stale command is dropped and never reaches the bus, and the next
+ * transfer goes out alone. */
+static void test_lpi2c_init_resets_a_halted_master_with_a_queued_command(void)
+{
+    static const uint8_t wr[] = { 0x12u, 0x34u };
+
+    md.msr     = MSR_NDF;
+    md.txq[0]  = CMD(CMD_TX, 0x77u);
+    md.txn     = 1u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_init(BASE, 24000000uL, 100000uL));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(0u, md.txn);
+    TEST_ASSERT_EQUAL_UINT(0u, md.gotn);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.msr & MSR_W1C);
+    TEST_ASSERT_EQUAL_HEX32(MCR_MEN, md.mcr);
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(2u, md.gotn);
+    TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 2u);
+    TEST_ASSERT_EQUAL_UINT(1u, md.stops);
+}
+
 static void test_lpi2c_read(void)
 {
     static const uint8_t want[] = { 0xA1u, 0xB2u, 0xC3u };
@@ -682,6 +723,8 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_lpi2c_write_acked);
+    RUN_TEST(test_lpi2c_a_flag_left_in_msr_is_cleared_before_the_transfer);
+    RUN_TEST(test_lpi2c_init_resets_a_halted_master_with_a_queued_command);
     RUN_TEST(test_lpi2c_read);
     RUN_TEST(test_lpi2c_write_then_read_repeated_start);
     RUN_TEST(test_lpi2c_address_nack);
