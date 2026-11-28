@@ -207,6 +207,37 @@ void test_tone_stop_drives_the_pin_low(void)
     TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x2u);
 }
 
+/* A stop acknowledges the pending compare, so the next enable takes no stale
+ * interrupt, and a match that lands after the stop is still acknowledged
+ * (the vector is level-triggered) without touching the pin. SR is a plain
+ * word in this model, so it is zeroed by hand before each call. */
+void test_a_stop_acknowledges_the_compare_and_a_late_match_is_still_acknowledged(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    gpt[TFW_IMX95_GPT_SR / 4u] = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_GPT_SR_OF1, gpt[TFW_IMX95_GPT_SR / 4u]);
+    gpt[TFW_IMX95_GPT_SR / 4u] = 0u;
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_GPT_SR_OF1, gpt[TFW_IMX95_GPT_SR / 4u]);
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x2u);
+}
+
+/* A stop with no tone sounding leaves the last tone pin alone: the caller
+ * may since be driving it as an ordinary output. */
+void test_a_stop_with_no_tone_sounding_leaves_the_last_pin_alone(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 1u));
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL_HEX32(0u, gpt[TFW_IMX95_GPT_CR / 4u]);
+}
+
 /* A pin past GPIO5 is refused before the timer is touched. */
 void test_tone_bad_pin_is_refused(void)
 {
@@ -309,6 +340,8 @@ int main(void)
         RUN_TEST(test_tone_restart_retunes);
         RUN_TEST(test_tone_retune_restarts_the_counter);
         RUN_TEST(test_tone_stop_drives_the_pin_low);
+        RUN_TEST(test_a_stop_acknowledges_the_compare_and_a_late_match_is_still_acknowledged);
+        RUN_TEST(test_a_stop_with_no_tone_sounding_leaves_the_last_pin_alone);
         RUN_TEST(test_tone_bad_pin_is_refused);
         RUN_TEST(test_tone_retarget_drives_the_old_pin_low_and_starts_the_new_one_fresh);
         RUN_TEST(test_tone_start_drives_a_high_pin_low_first);
