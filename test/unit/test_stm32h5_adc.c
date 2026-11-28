@@ -360,6 +360,42 @@ static void test_a_read_puts_its_pin_back_to_analog_no_pull(void)
     TEST_ASSERT_EQUAL_UINT(0u, m.unmodelled);
 }
 
+/* A read sets only its own channel's 3-bit sample time: every other field
+ * of SMPR1 and SMPR2, left at 0b010 by another owner, survives it. */
+static void test_a_read_keeps_the_other_channels_sample_times(void)
+{
+    uint16_t raw;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    m.smpr1 = m.smpr2 = 0x12492492u;                 /* every field 0b010 */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(3u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX32(0x12492E92u, m.smpr1);   /* SMP3 640.5 cycles */
+    TEST_ASSERT_EQUAL_HEX32(0x12492492u, m.smpr2);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(13u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX32(0x12492E92u, m.smpr1);
+    TEST_ASSERT_EQUAL_HEX32(0x12492E92u, m.smpr2);   /* SMP13 640.5 cycles */
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
+/* A read writes SQR1 whole: a stale four-conversion sequence (L 3, SQ1 31,
+ * SQ2 5) never survives into its one conversion. */
+static void test_a_read_replaces_a_stale_sequence_with_one_conversion(void)
+{
+    uint16_t raw;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    m.sqr1 = (5u << 12) | (0x1Fu << 6) | 0x3u;       /* SQ2 5, SQ1 31, L 3 */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(6u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX32(0x00000180u, m.sqr1);    /* SQ1 6, L 0 */
+    TEST_ASSERT_EQUAL_UINT(1u, m.nconv);
+    TEST_ASSERT_EQUAL_UINT8(6u, m.conv_ch[0]);
+    TEST_ASSERT_EQUAL_UINT8(0u, m.conv_len[0]);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
 static void test_a_calibration_that_never_ends_is_a_timeout(void)
 {
     uint16_t raw;
@@ -653,6 +689,8 @@ int main(void)
     RUN_TEST(test_init_clears_leftover_resolution_alignment_and_continuous_mode);
     RUN_TEST(test_each_channel_is_one_conversion_of_its_12_bits);
     RUN_TEST(test_a_read_puts_its_pin_back_to_analog_no_pull);
+    RUN_TEST(test_a_read_keeps_the_other_channels_sample_times);
+    RUN_TEST(test_a_read_replaces_a_stale_sequence_with_one_conversion);
     RUN_TEST(test_a_calibration_that_never_ends_is_a_timeout);
     RUN_TEST(test_adrdy_never_set_is_a_timeout);
     RUN_TEST(test_eoc_never_set_is_a_timeout);
