@@ -343,6 +343,34 @@ static void test_a1_reports_a_power_domain_failure(void)
     TEST_ASSERT_EQUAL_UINT32(2u, n_seen);
 }
 
+static void test_a1_a_refused_reset_and_power_off_answer_the_resets_failure(void)
+{
+    ids.phy_reset  = 3u;
+    ids.phy_power  = 5u;
+    reply_words[0] = 0xFFFFFFFDu;   /* DENIED */
+    reply_words[1] = 0xFFFFFFFEu;   /* INVALID_PARAMETERS */
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION,
+                          tfw_imx95_hsm_act(&chan, &ids, TFW_HSM_ACT_PHY_OFF));
+    TEST_ASSERT_EQUAL_UINT32(2u, n_seen);
+    TEST_ASSERT_EQUAL_HEX32(0x00005804u, seen[0][2]);   /* the reset */
+    assert_power_off(1u, 1u, 5u);
+}
+
+static void test_a4_opens_the_store_on_its_session_and_closes_each_handle_it_opened(void)
+{
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_imx95_hsm_wipe(&ele, &wipe));
+    TEST_ASSERT_EQUAL_UINT32(8u, ele_n);
+    TEST_ASSERT_EQUAL_HEX32(0x00000100u, ele_req[0][1]);   /* mu_irq 1 in bits 15:8 */
+    TEST_ASSERT_EQUAL_HEX32(0x00000101u, ele_req[1][1]);   /* the session opened */
+    TEST_ASSERT_EQUAL_HEX32(0x00000007u, ele_req[1][2]);   /* store_id */
+    TEST_ASSERT_EQUAL_HEX32(0x00001234u, ele_req[1][3]);   /* store_nonce */
+    TEST_ASSERT_EQUAL_HEX32((uint32_t)TFW_ELE_KEY_STORE_LOAD << 16, ele_req[1][4]);
+    TEST_ASSERT_EQUAL_HEX32(0x00000102u, ele_req[2][1]);   /* the store opened */
+    TEST_ASSERT_EQUAL_HEX32(0x00000103u, ele_req[5][1]);   /* key management closed */
+    TEST_ASSERT_EQUAL_HEX32(0x00000102u, ele_req[6][1]);   /* the store closed */
+    TEST_ASSERT_EQUAL_HEX32(0x00000101u, ele_req[7][1]);   /* the session closed */
+}
+
 static void test_each_status_maps_as_scmi_c_maps_it(void)
 {
     static const uint32_t words[6]    = { 0x00000000u, 0xFFFFFFFEu, 0xFFFFFFFFu,
@@ -1204,6 +1232,8 @@ int main(void)
     RUN_TEST(test_a1_resets_then_powers_off_on_the_next_token);
     RUN_TEST(test_a1_tries_the_power_domain_when_the_reset_fails);
     RUN_TEST(test_a1_reports_a_power_domain_failure);
+    RUN_TEST(test_a1_a_refused_reset_and_power_off_answer_the_resets_failure);
+    RUN_TEST(test_a4_opens_the_store_on_its_session_and_closes_each_handle_it_opened);
     RUN_TEST(test_each_status_maps_as_scmi_c_maps_it);
     RUN_TEST(test_a_channel_left_busy_is_a_timeout);
     RUN_TEST(test_a_channel_error_is_unrecognised);
