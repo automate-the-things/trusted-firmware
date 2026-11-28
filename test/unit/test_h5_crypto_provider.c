@@ -107,10 +107,15 @@ void tfw_h5_wr(uintptr_t addr, uint32_t value)
  * the peripherals before it started them. */
 static uint32_t ahb2enr_at_hsi48, ahb2enr_at_pka_init;
 static unsigned hsi48_calls, pka_init_calls;
+/* Each start takes the next start_seq and keeps the base it was handed, so a
+ * case can check the HSI48 runs before the PKA and each starts at its block. */
+static unsigned  start_seq, hsi48_seq, pka_init_seq;
+static uintptr_t hsi48_base_seen, pka_base_seen;
 
 tfw_status_t tfw_h5_pka_init(uintptr_t base)
 {
-    (void)base;
+    pka_base_seen = base;
+    pka_init_seq  = ++start_seq;
     ahb2enr_at_pka_init = h5_model_ahb2enr;
     pka_init_calls++;
     return TFW_ERR_TIMEOUT;
@@ -118,7 +123,8 @@ tfw_status_t tfw_h5_pka_init(uintptr_t base)
 
 tfw_status_t tfw_h5_hsi48_start(uintptr_t rcc_base)
 {
-    (void)rcc_base;
+    hsi48_base_seen = rcc_base;
+    hsi48_seq       = ++start_seq;
     ahb2enr_at_hsi48 = h5_model_ahb2enr;
     hsi48_calls++;
     return TFW_ERR_TIMEOUT;
@@ -354,6 +360,30 @@ static void test_h5_provider_init_clocks_hash_rng_and_pka_before_starting_them(v
     TEST_ASSERT_EQUAL_HEX32(want, ahb2enr_at_pka_init & want);
 }
 
+/* #599: the PKA reaches INITOK only with the HSI48 running, so init starts
+ * the oscillator first, then the PKA, once each. */
+static void test_h5_provider_init_starts_the_hsi48_before_the_pka(void)
+{
+    start_seq = hsi48_seq = pka_init_seq = 0;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
+    TEST_ASSERT_EQUAL_UINT(1, hsi48_seq);
+    TEST_ASSERT_EQUAL_UINT(2, pka_init_seq);
+    TEST_ASSERT_EQUAL_UINT(2, start_seq);
+}
+
+/* #599: the model (h5_model/soc_regs.h) puts GPIOA at regs_anchor - 0xA2000
+ * and RCC at regs_anchor + 0x10000, so the PKA at GPIOA + 0xA2000 is
+ * regs_anchor itself. Offsets, not addresses: those move with ASLR. */
+static void test_h5_provider_init_starts_the_hsi48_at_the_rcc_and_the_pka_at_its_base(void)
+{
+    hsi48_base_seen = pka_base_seen = 0;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
+    TEST_ASSERT_EQUAL_HEX32(0x10000u, (uint32_t)(hsi48_base_seen - (uintptr_t)regs_anchor));
+    TEST_ASSERT_EQUAL_HEX32(0x0u, (uint32_t)(pka_base_seen - (uintptr_t)regs_anchor));
+}
+
 /* #599: the STM32H5 image check is the soft tier's, not the PKA's. Its
  * refusal is the provider's answer, with the digest and signature handed
  * over in that order. */
@@ -467,6 +497,8 @@ int main(void)
     RUN_TEST(test_h5_provider_sha256_keeps_a_working_hash_for_the_next_digest);
     RUN_TEST(test_h5_provider_init_returns_the_soft_tiers_init_refusal);
     RUN_TEST(test_h5_provider_init_clocks_hash_rng_and_pka_before_starting_them);
+    RUN_TEST(test_h5_provider_init_starts_the_hsi48_before_the_pka);
+    RUN_TEST(test_h5_provider_init_starts_the_hsi48_at_the_rcc_and_the_pka_at_its_base);
     RUN_TEST(test_h5_provider_verify_image_returns_the_soft_tiers_refusal);
     RUN_TEST(test_h5_provider_sign_and_pubkey_answer_from_the_soft_tier);
     RUN_TEST(test_h5_provider_hmac_counter_and_random_pass_their_arguments_through);
