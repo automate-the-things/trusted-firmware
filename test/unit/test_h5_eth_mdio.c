@@ -218,6 +218,40 @@ static void test_scan_skips_addresses_that_read_all_zeros(void)
     TEST_ASSERT_EQUAL_INT(6 * 2 + 4, reads);
 }
 
+static void test_scan_skips_an_address_whose_phyid1_or_phyid2_read_alone_fails(void)
+{
+    tfw_phy_probe_t p = { 0xFFu, 0u, 0u, 0xFFu };
+
+    put_phy(3u, 0x0007u, 0xC131u, 1, 0);
+    put_phy(7u, 0x2000u, 0x5C90u, 0, 0);
+    fail_at_addr = 3;
+    fail_reg = TFW_PHY_REG_PHYID2;
+    TEST_ASSERT_EQUAL_INT(0, tfw_phy_scan(fake_read, &p));
+    TEST_ASSERT_EQUAL_UINT8(7u, p.addr);
+    TEST_ASSERT_EQUAL_HEX16(0x2000u, p.id1);
+    TEST_ASSERT_EQUAL_HEX16(0x5C90u, p.id2);
+    TEST_ASSERT_EQUAL_UINT8(0u, p.link_up);
+    TEST_ASSERT_EQUAL_INT(3 * 2 + 2 + 3 * 2 + 4, reads);
+
+    reads = 0;
+    fail_reg = TFW_PHY_REG_PHYID1;
+    TEST_ASSERT_EQUAL_INT(0, tfw_phy_scan(fake_read, &p));
+    TEST_ASSERT_EQUAL_UINT8(7u, p.addr);
+    TEST_ASSERT_EQUAL_INT(3 * 2 + 1 + 3 * 2 + 4, reads);   /* no PHYID2 read at 3 */
+}
+
+static void test_boot_line_prints_address_10_in_two_digits_and_hex_9_and_a(void)
+{
+    char buf[48];
+    tfw_phy_probe_t p = { 10u, 0x89ABu, 0x9A10u, 1u };
+
+    TEST_ASSERT_EQUAL_size_t(39u, tfw_phy_format(&p, buf, sizeof buf));
+    TEST_ASSERT_EQUAL_STRING("eth: phy addr=10 id=89AB:9A10 link=up\r\n", buf);
+    p.addr = 9u;
+    TEST_ASSERT_EQUAL_size_t(38u, tfw_phy_format(&p, buf, sizeof buf));
+    TEST_ASSERT_EQUAL_STRING("eth: phy addr=9 id=89AB:9A10 link=up\r\n", buf);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -233,5 +267,7 @@ int main(void)
     RUN_TEST(test_boot_line_fits_exactly_or_not_at_all);
     RUN_TEST(test_scan_reports_link_down_when_only_the_second_bmsr_read_fails);
     RUN_TEST(test_scan_skips_addresses_that_read_all_zeros);
+    RUN_TEST(test_scan_skips_an_address_whose_phyid1_or_phyid2_read_alone_fails);
+    RUN_TEST(test_boot_line_prints_address_10_in_two_digits_and_hex_9_and_a);
     return UNITY_END();
 }
