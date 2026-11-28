@@ -222,6 +222,52 @@ static void test_the_pins_keep_gpiods_other_pins(void)
     TEST_ASSERT_EQUAL_HEX32(0xFFFFFF77u, TFW_H5_GPIO_AFRH(GPIOD));
 }
 
+/* Each ring is 64 slots and holds 63: a full receive ring keeps what it has
+ * and drops the next byte, it does not overwrite the oldest. */
+static void test_a_full_rx_ring_keeps_63_bytes_in_order_and_drops_the_64th(void)
+{
+    uint8_t b = 0u;
+    uint32_t i;
+
+    init_115200();
+    for (i = 0u; i < 64u; i++) {
+        TFW_H5_CON_RDR = 0x40u + i;
+        TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+        tfw_cm_irq60();
+    }
+    for (i = 0u; i < 63u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+        TEST_ASSERT_EQUAL_HEX8(0x40u + i, b);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
+    TEST_ASSERT_EQUAL_HEX8(0x7Eu, b);           /* untouched: 0x7F was dropped */
+}
+
+/* A full transmit ring refuses the 64th byte, keeps the 63 queued, and the
+ * console is not idle while any of them is still queued, even with TC set. */
+static void test_a_full_tx_ring_refuses_the_64th_byte_and_sends_63_in_order(void)
+{
+    uint32_t i;
+
+    init_115200();
+    for (i = 0u; i < 63u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)(0x80u + i)));
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_try(0xFFu));
+
+    TFW_H5_CON_ISR = TFW_H5_USART_ISR_TXE | TFW_H5_USART_ISR_TC;
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_idle());
+    for (i = 0u; i < 63u; i++) {
+        tfw_cm_irq60();
+        TEST_ASSERT_EQUAL_HEX32(0x80u + i, peek(USART3_TDR));
+        TEST_ASSERT_EQUAL_HEX32(TFW_H5_USART_CR1_TXEIE, peek(USART3_CR1) & TFW_H5_USART_CR1_TXEIE);
+    }
+    tfw_cm_irq60();
+    TEST_ASSERT_EQUAL_HEX32(0x80u + 62u, peek(USART3_TDR));   /* no 0xFF sent */
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(USART3_CR1) & TFW_H5_USART_CR1_TXEIE);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -241,5 +287,7 @@ int main(void)
     RUN_TEST(test_an_overrun_is_cleared_in_usart3s_icr);
     RUN_TEST(test_init_keeps_the_other_clock_enables);
     RUN_TEST(test_the_pins_keep_gpiods_other_pins);
+    RUN_TEST(test_a_full_rx_ring_keeps_63_bytes_in_order_and_drops_the_64th);
+    RUN_TEST(test_a_full_tx_ring_refuses_the_64th_byte_and_sends_63_in_order);
     return UNITY_END();
 }
