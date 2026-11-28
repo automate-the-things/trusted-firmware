@@ -198,6 +198,26 @@ static void test_a_take_without_the_marker_reads_a_request_as_unknown(void)
     TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
 }
 
+static void test_the_pin_beside_a_bit_the_header_does_not_define_is_unknown(void)
+{
+    for (uint32_t bit = 0u; bit < 26u; bit++) {
+        volatile uint32_t fake = PINRSTF | (1u << bit);
+
+        assert_either_way(TFW_RESET_UNKNOWN, PINRSTF | (1u << bit), "PINRSTF and an undefined bit");
+        TEST_ASSERT_EQUAL(TFW_RESET_UNKNOWN, tfw_h5_reset_take(&fake, ASKED));
+        TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
+    }
+}
+
+static void test_both_watchdogs_beside_the_pin_are_a_watchdog_reset(void)
+{
+    volatile uint32_t fake = IWDGRSTF | WWDGRSTF | PINRSTF;
+
+    assert_either_way(TFW_RESET_WATCHDOG, IWDGRSTF | WWDGRSTF | PINRSTF, "both watchdogs and PINRSTF");
+    TEST_ASSERT_EQUAL(TFW_RESET_WATCHDOG, tfw_h5_reset_take(&fake, NOT_ASKED));
+    TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -215,5 +235,7 @@ int main(void)
     RUN_TEST(test_any_nonzero_request_is_the_marker);
     RUN_TEST(test_any_nonzero_marker_makes_a_request_software);
     RUN_TEST(test_a_take_without_the_marker_reads_a_request_as_unknown);
+    RUN_TEST(test_the_pin_beside_a_bit_the_header_does_not_define_is_unknown);
+    RUN_TEST(test_both_watchdogs_beside_the_pin_are_a_watchdog_reset);
     return UNITY_END();
 }
