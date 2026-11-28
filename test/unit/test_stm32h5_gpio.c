@@ -294,6 +294,43 @@ void test_a_mode_outside_the_three_is_refused(void)
     TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(GPIOF + 0x00u));
 }
 
+/* A mode writes MODER, PUPDR and OTYPER alone: switching an alternate-function
+ * pin to output keeps the level written first, its speed and its AFRH field,
+ * and never drives the latch through BSRR. */
+void test_a_mode_keeps_the_pins_level_speed_and_alternate_function(void)
+{
+    tfw_pinref_t p = pin(1u, 8u);   /* PB8, I2C4 SCL */
+
+    TFW_H5_GPIO_MODER(GPIOB) = 0x2u << 16;          /* AF */
+    regfile_model_poke(GPIOB + 0x08u, 0x000F0000u); /* OSPEEDR */
+    regfile_model_poke(GPIOB + 0x14u, 0x00000100u); /* ODR, PB8 high */
+    regfile_model_poke(GPIOB + 0x24u, 0x00000044u); /* AFRH, AF4 */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&p, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL_HEX32(0x1u, field2(regfile_model_peek(GPIOB + 0x00u), 8u));
+    TEST_ASSERT_EQUAL_HEX32(0x000F0000u, regfile_model_peek(GPIOB + 0x08u));
+    TEST_ASSERT_EQUAL_HEX32(0x00000100u, regfile_model_peek(GPIOB + 0x14u));
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(GPIOB + 0x18u));
+    TEST_ASSERT_EQUAL_HEX32(0x00000044u, regfile_model_peek(GPIOB + 0x24u));
+}
+
+void test_a_read_of_pin_15_is_idr_bit_15_and_writes_nothing(void)
+{
+    tfw_pinref_t p = pin(8u, 15u);   /* PI15, the top pin */
+    uint8_t level = 0xFFu;
+
+    TFW_H5_GPIO_MODER(GPIOI) = MODER_RESET;
+    TFW_H5_GPIO_IDR(GPIOI) = 0x00008000u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&p, &level));
+    TEST_ASSERT_EQUAL_UINT8(1u, level);
+
+    TFW_H5_GPIO_IDR(GPIOI) = 0xFFFF7FFFu;   /* every other pin high */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&p, &level));
+    TEST_ASSERT_EQUAL_UINT8(0u, level);
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(AHB2ENR));
+    TEST_ASSERT_EQUAL_HEX32(MODER_RESET, regfile_model_peek(GPIOI + 0x00u));
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(GPIOI + 0x18u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -318,5 +355,7 @@ int main(void)
     RUN_TEST(test_a_bank_past_the_part_is_refused);
     RUN_TEST(test_a_pin_past_the_bank_is_refused);
     RUN_TEST(test_a_mode_outside_the_three_is_refused);
+    RUN_TEST(test_a_mode_keeps_the_pins_level_speed_and_alternate_function);
+    RUN_TEST(test_a_read_of_pin_15_is_idr_bit_15_and_writes_nothing);
     return UNITY_END();
 }
