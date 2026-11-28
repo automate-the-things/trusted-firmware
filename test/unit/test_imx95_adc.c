@@ -393,6 +393,35 @@ static void test_a_read_masks_interrupts_left_unmasked(void)
     TEST_ASSERT_EQUAL_HEX32(0u, R(TFW_IMX95_ADC_CIMR0));
 }
 
+static void test_a_read_keeps_only_the_twelve_data_bits(void)
+{
+    uint16_t raw = 0u;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    /* PCDR bits 12-15 set beside the sample: only CDATA is the sample */
+    sample[0] = 0xFABCu;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(0u, &raw));
+    TEST_ASSERT_EQUAL_HEX16(0x0ABCu, raw);
+    sample[1] = 0xF000u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(1u, &raw));
+    TEST_ASSERT_EQUAL_HEX16(0x0000u, raw);
+    TEST_ASSERT_EQUAL_UINT(2u, conversions);
+}
+
+static void test_a_slow_conversion_inside_the_poll_bound_is_read(void)
+{
+    uint16_t raw = 0x5A5Au;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    sample[1] = 0x0456u;
+    /* EOC rises on the 90001st poll, inside the 100000-poll bound */
+    conv_delay = 90000u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(1u, &raw));
+    TEST_ASSERT_EQUAL_HEX16(0x0456u, raw);
+    TEST_ASSERT_EQUAL_UINT(1u, conversions);
+    TEST_ASSERT_FALSE(R(TFW_IMX95_ADC_MCR) & TFW_IMX95_ADC_MCR_NSTART);
+}
+
 #else /* TFW_IMX95_ADC_BASE == 0 */
 
 static void test_base_zero_touches_nothing(void)
@@ -434,6 +463,8 @@ int main(void)
     RUN_TEST(test_a_failed_calibration_is_left_powered_down);
     RUN_TEST(test_a_read_over_a_scan_left_running_is_one_shot);
     RUN_TEST(test_a_read_masks_interrupts_left_unmasked);
+    RUN_TEST(test_a_read_keeps_only_the_twelve_data_bits);
+    RUN_TEST(test_a_slow_conversion_inside_the_poll_bound_is_read);
 #else
     RUN_TEST(test_base_zero_touches_nothing);
 #endif
