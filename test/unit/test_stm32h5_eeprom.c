@@ -465,6 +465,41 @@ static void test_a_rewrite_that_loses_another_value_is_internal(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(second, MEM + USER_OFF + 64u, sizeof second);
 }
 
+/* A rewrite of the bytes already stored runs no flash operation: no
+ * erase, no program and no unlock, so it is TFW_OK even with the
+ * interface's LOCK stuck. */
+static void test_a_rewrite_of_the_stored_bytes_is_ok_and_runs_no_flash_operation(void)
+{
+    static const uint8_t data[4] = { 0x10u, 0x20u, 0x30u, 0x40u };
+
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO + 40u, data, sizeof data));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.masked_saves);
+    hw.lock_stuck = 1;
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO + 40u, data, sizeof data));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+    TEST_ASSERT_EQUAL_UINT(1u, hw.masked_saves);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data, MEM + USER_OFF + 40u, sizeof data);
+    TEST_ASSERT_EQUAL_MEMORY(shadow, MEM, FLASH_BYTES);
+}
+
+/* A span whose programmed quad-word is unchanged and whose next
+ * quad-word is blank is programmed in place: no erase. */
+static void test_a_span_over_an_unchanged_quad_word_programs_the_blank_one_in_place(void)
+{
+    uint8_t span[32];
+
+    for (unsigned i = 0u; i < sizeof span; i++) {
+        span[i] = (uint8_t)(0x30u + i);
+    }
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO + 48u, span, 16u));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO + 48u, span, 32u));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+    TEST_ASSERT_EQUAL_UINT(2u, hw.masked_saves);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(span, MEM + USER_OFF + 48u, sizeof span);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, MEM[USER_OFF + 47u]);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, MEM[USER_OFF + 80u]);
+}
+
 /* The application writes with interrupts enabled: every quad-word's stores run
  * masked, and the mask is enabled again after. */
 static void test_the_stores_run_masked_and_the_mask_is_put_back(void)
@@ -591,6 +626,8 @@ int main(void)
     RUN_TEST(test_a_write_protect_error_is_protected_region_not_internal);
     RUN_TEST(test_a_rewrite_that_does_not_read_back_is_internal);
     RUN_TEST(test_a_rewrite_that_loses_another_value_is_internal);
+    RUN_TEST(test_a_rewrite_of_the_stored_bytes_is_ok_and_runs_no_flash_operation);
+    RUN_TEST(test_a_span_over_an_unchanged_quad_word_programs_the_blank_one_in_place);
     RUN_TEST(test_the_stores_run_masked_and_the_mask_is_put_back);
     RUN_TEST(test_the_model_counts_stores_outside_the_mask);
     RUN_TEST(test_the_confirm_request_keeps_the_generic_store);
