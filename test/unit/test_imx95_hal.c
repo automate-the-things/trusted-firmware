@@ -468,6 +468,43 @@ static void test_gpio_past_the_banks_is_bad_pin(void)
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&line32, TFW_PIN_OUTPUT));
 }
 
+static void test_gpio_line_31_is_the_banks_last_and_is_driven(void)
+{
+    const tfw_pinref_t pin = { .port = 1u, .bit = 31u };
+    uint8_t lvl = 0xFFu;
+
+    m->gpio[1].pdor = 0x00000001u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin, TFW_PIN_OUTPUT));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x80000000u, m->gpio[1].pddr);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 1u));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x80000001u, m->gpio[1].pdor);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(1u, lvl);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 0u));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x00000001u, m->gpio[1].pdor);    /* line 0 kept */
+}
+
+static void test_gpio_ports_0_and_4_are_gpio1_and_gpio5(void)
+{
+    const tfw_pinref_t gpio1 = { .port = 0u, .bit = 3u };
+    const tfw_pinref_t gpio5 = { .port = 4u, .bit = 7u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&gpio1, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&gpio5, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&gpio1, 1u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&gpio5, 1u));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x00000008u, m->gpio[0].pddr);
+    TEST_ASSERT_EQUAL_HEX32(0x00000008u, m->gpio[0].pdor);
+    TEST_ASSERT_EQUAL_HEX32(0x00000080u, m->gpio[4].pddr);
+    TEST_ASSERT_EQUAL_HEX32(0x00000080u, m->gpio[4].pdor);
+    TEST_ASSERT_EQUAL_HEX32(0u, m->gpio[1].pddr | m->gpio[2].pddr | m->gpio[3].pddr);
+    TEST_ASSERT_EQUAL_HEX32(0u, m->gpio[1].pdor | m->gpio[2].pdor | m->gpio[3].pdor);
+}
+
 /* ---------------------------------------------------------------- WDOG5 */
 
 /* The reset handler's disarm: EN clear, UPDATE kept, the longest TOVAL. */
@@ -570,6 +607,8 @@ int main(void)
     RUN_TEST(test_gpio_output_keeps_the_banks_other_directions);
     RUN_TEST(test_gpio_pullup_is_unsupported_and_writes_nothing);
     RUN_TEST(test_gpio_past_the_banks_is_bad_pin);
+    RUN_TEST(test_gpio_line_31_is_the_banks_last_and_is_driven);
+    RUN_TEST(test_gpio_ports_0_and_4_are_gpio1_and_gpio5);
     RUN_TEST(test_early_disarms_the_watchdog);
     RUN_TEST(test_arm_marks_and_sets_eight_seconds);
     RUN_TEST(test_a_second_configuration_still_takes);
