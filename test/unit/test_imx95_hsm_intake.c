@@ -221,6 +221,28 @@ static void test_s1_with_its_protocol_unknown_takes_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
 }
 
+/* The S1 and S5 counters are compared for a change, not an order: carried
+ * from 0xFFFFFFFF to 0 each is still one tamper or hotplug edge. */
+static void test_s1_and_s5_counters_raise_across_their_wrap(void)
+{
+    no_s2();
+    in.s1_seen = 0xFFFFFFFFu;
+    in.s1_last = 0xFFFFFFFFu;
+    in.s5_seen = 0xFFFFFFFFu;
+    in.s5_last = 0xFFFFFFFFu;
+    tfw_imx95_hsm_notified(&in, &ids, HDR(TFW_SCMI_TYPE_NOTIFICATION, S1_PROTO, S1_MSG));
+    tfw_imx95_hsm_pin(&in);
+    TEST_ASSERT_EQUAL_HEX32(0u, in.s1_seen);   /* the wrap */
+    TEST_ASSERT_EQUAL_HEX32(0u, in.s5_seen);
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(2u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_TAMPER_PIN, raised[0]);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_HOTPLUG, raised[1]);
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(2u, n_raised);
+}
+
 /* The S1 counter is taken in whole: two notifications that pile up before a
  * pass are one tamper edge, and no later pass raises another for the second. */
 static void test_s1_notifications_taken_on_one_pass_are_one_edge(void)
@@ -575,6 +597,22 @@ static void test_s2_with_anything_unknown_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
 }
 
+/* S2's session is opened on the MU interrupt index its caller names, carried
+ * in SESSION_OPEN's word 1 bits 15:8, not taken as a flag. */
+static void test_s2_session_is_opened_on_the_interrupt_index_it_is_given(void)
+{
+    events[0] = S2_EVENT;
+    n_events  = 1u;
+    TEST_ASSERT_EQUAL_HEX8(0x02u, tfw_imx95_hsm_poll(&in, &ele, &evt, &ids, 3u));
+    TEST_ASSERT_EQUAL_UINT32(2u, ele_n);
+    TEST_ASSERT_EQUAL_HEX32(TFW_ELE_SESSION_OPEN, ele_cmd[0]);
+    TEST_ASSERT_EQUAL_HEX32(0x00000300u, ele_w1[0]);   /* interrupt_idx 3 */
+    TEST_ASSERT_EQUAL_HEX32(0x101u, ele_w1[1]);        /* get_event on it */
+    setUp();
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_HEX32(0x00000100u, ele_w1[0]);   /* the port's own 1 */
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -584,6 +622,7 @@ int main(void)
     RUN_TEST(test_s1_takes_no_command_with_its_protocol_and_message);
     RUN_TEST(test_s1_with_its_protocol_unknown_takes_nothing);
     RUN_TEST(test_s1_notifications_taken_on_one_pass_are_one_edge);
+    RUN_TEST(test_s1_and_s5_counters_raise_across_their_wrap);
     RUN_TEST(test_s5_pins_taken_while_high_are_one_more_edge);
     RUN_TEST(test_s5_pin_raises_the_hotplug_signal_once);
     RUN_TEST(test_s5_back_to_back_pins_raise_two_signals);
@@ -604,5 +643,6 @@ int main(void)
     RUN_TEST(test_s2_an_unanswered_get_event_raises_nothing_and_keeps_the_session);
     RUN_TEST(test_s2_an_unanswered_session_open_is_opened_again_and_nothing_polled);
     RUN_TEST(test_s2_with_anything_unknown_sends_nothing);
+    RUN_TEST(test_s2_session_is_opened_on_the_interrupt_index_it_is_given);
     return UNITY_END();
 }
