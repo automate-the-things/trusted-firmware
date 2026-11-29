@@ -330,6 +330,38 @@ static void test_a_crc_channel_signs_its_command_and_refuses_an_unmatched_reply(
     TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
 }
 
+/* The System Manager above, signing its reply with the CRC worked out
+ * above: zlib CRC-32 over 06 50 04 00 00 00 00 00 is 0x1B097D4F. */
+static void platform_signed(struct tfw_imx95_model *mm)
+{
+    platform(mm);
+    mm->scmi.shm[3] = 0x1B097D4Fu;
+}
+
+static void test_a_crc_channel_takes_a_reply_whose_crc_matches(void)
+{
+    chan.crc = 1u;
+    m->scmi.platform = platform_signed;
+    tfw_scmi_clock_rate_get(&cmd, 1u, 0x04030201u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    TEST_ASSERT_EQUAL_HEX32(0x00045006u, rsp.header);
+    TEST_ASSERT_EQUAL_UINT32(4u, rsp.len);
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+}
+
+/* Without CRC, word 3 is imx-sm's reserved word: the agent neither writes
+ * nor checks it. */
+static void test_a_channel_without_crc_leaves_word_three_alone(void)
+{
+    m->scmi.shm[3] = 0xDEADBEEFu;
+    tfw_scmi_clock_rate_get(&cmd, 1u, 0x04030201u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xDEADBEEFu, m->scmi.shm[3]);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -357,5 +389,7 @@ int main(void)
     RUN_TEST(test_the_token_counts_and_wraps_at_ten_bits);
     RUN_TEST(test_each_command_byte_lands_in_its_own_lane);
     RUN_TEST(test_a_crc_channel_signs_its_command_and_refuses_an_unmatched_reply);
+    RUN_TEST(test_a_crc_channel_takes_a_reply_whose_crc_matches);
+    RUN_TEST(test_a_channel_without_crc_leaves_word_three_alone);
     return UNITY_END();
 }
