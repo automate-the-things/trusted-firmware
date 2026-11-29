@@ -1216,6 +1216,41 @@ static void test_s3_attest_with_a_bad_layout_is_unsupported_and_closes_its_sessi
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
 }
 
+static void test_s3_unsupported_measure_and_attest_leave_their_buffers_untouched(void)
+{
+    struct tfw_imx95_attest bad = att;
+    uint8_t ff[TFW_ELE_GET_INFO_LEN];
+    tfw_hsm_set_t set;
+
+    memset(ff, 0xFF, sizeof ff);
+    memset(&set, 0, sizeof set);
+    bad.l.command = 0u;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_UNSUPPORTED, attest(&bad, ATT_LEN, &set));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ff, report, ATT_LEN);
+    ele.mu = 0u;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_UNSUPPORTED,
+                          tfw_imx95_hsm_measure(&ele, info, 0x2000u, &set, &s3));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ff, info, TFW_ELE_GET_INFO_LEN);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_UNSUPPORTED, attest(&att, ATT_LEN, &set));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ff, report, ATT_LEN);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+}
+
+static void test_s3_a_field_past_the_layouts_report_is_range_in_a_larger_buffer(void)
+{
+    struct tfw_imx95_attest short60 = att;
+    tfw_hsm_set_t set;
+
+    short60.l.report_len = 60u;
+    memset(&set, 0, sizeof set);
+    expect(&set, 4u, &report_image[56], 4u);   /* 56..59: inside the 60-byte report */
+    TEST_ASSERT_EQUAL_INT(TFW_OK, attest(&short60, ATT_LEN, &set));
+    memset(&set, 0, sizeof set);
+    expect(&set, 5u, &report_image[60], 4u);   /* 60..63: past it, though the buffer holds them */
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, attest(&short60, ATT_LEN, &set));
+    TEST_ASSERT_EQUAL_UINT32(6u, ele_n);       /* open, attest, close, twice */
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1285,5 +1320,7 @@ int main(void)
     RUN_TEST(test_s3_a_buffer_too_small_sends_no_attestation);
     RUN_TEST(test_s3_attest_with_no_mu_or_id_is_unsupported_and_sends_nothing);
     RUN_TEST(test_s3_attest_with_a_bad_layout_is_unsupported_and_closes_its_session);
+    RUN_TEST(test_s3_unsupported_measure_and_attest_leave_their_buffers_untouched);
+    RUN_TEST(test_s3_a_field_past_the_layouts_report_is_range_in_a_larger_buffer);
     return UNITY_END();
 }
