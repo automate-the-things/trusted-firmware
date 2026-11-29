@@ -169,6 +169,27 @@ static void test_lpi2c_clock_prescaler_7_is_the_last(void)
     TEST_ASSERT_FALSE(ref(400000000uL, 20000uL).ok);
 }
 
+/* The clock always passes SETHOLD equal to HI, so only distinct values show
+ * the field order: LO, HI, SETHOLD, DATAVD from bit 0 up. Each count is cut
+ * to six bits, so no high bit reaches a reserved bit or the next field. */
+static void test_lpi2c_mccr0_packs_four_six_bit_fields_in_order(void)
+{
+    TEST_ASSERT_EQUAL_HEX32(0x04030201u, TFW_LPI2C_MCCR0_VAL(1u, 2u, 3u, 4u));
+    TEST_ASSERT_EQUAL_HEX32(0x3F00013Fu,
+                            TFW_LPI2C_MCCR0_VAL(0x7Fu, 0x41u, 0x40u, 0xFFu));
+}
+
+/* An MTDR word is the command over one data byte; data past a byte is cut,
+ * not carried into the command. */
+static void test_lpi2c_cmd_puts_the_command_over_one_data_byte(void)
+{
+    /* a 256-byte RECEIVE */
+    TEST_ASSERT_EQUAL_HEX32(0x000001FFu, TFW_LPI2C_CMD(TFW_LPI2C_CMD_RX, 255u));
+    TEST_ASSERT_EQUAL_HEX32(0x00000200u, TFW_LPI2C_CMD(TFW_LPI2C_CMD_STOP, 0u));
+    TEST_ASSERT_EQUAL_HEX32(0x000004FFu,
+                            TFW_LPI2C_CMD(TFW_LPI2C_CMD_START, 0x1FFu));
+}
+
 /* Every root against every standard bus rate gives Linux's prescale and split,
  * the counts fit six bits, and one prescale less would not fit. */
 static void test_lpi2c_clock_sweep_matches_linux(void)
@@ -220,5 +241,7 @@ int main(void)
     RUN_TEST(test_lpi2c_clock_quotients_under_4_are_refused_and_write_nothing);
     RUN_TEST(test_lpi2c_clock_prescaler_7_is_the_last);
     RUN_TEST(test_lpi2c_clock_sweep_matches_linux);
+    RUN_TEST(test_lpi2c_mccr0_packs_four_six_bit_fields_in_order);
+    RUN_TEST(test_lpi2c_cmd_puts_the_command_over_one_data_byte);
     return UNITY_END();
 }
