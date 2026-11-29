@@ -99,6 +99,44 @@ static void test_a_quotient_just_under_8192_takes_sbr_8191(void)
     TEST_ASSERT_EQUAL_HEX32(0x1F001FFFu, reg);     /* OSR 31 (x32), SBR 8191 */
 }
 
+/* BOTHEDGE is for ratios below 8 only, at 24 MHz:
+ *   3 Mbaud is 8 clocks a bit: x8, SBR 1 and x4, SBR 2 are both exact, the
+ *   higher ratio, 8, wins and samples one edge: OSR 7, BOTHEDGE clear.
+ *   3428571 baud is 7.0000006 clocks a bit: x7, SBR 1 gives 3428571, the only
+ *   exact divisor, and x7 is below single-edge's minimum: OSR 6, BOTHEDGE set. */
+static void test_a_ratio_of_8_clears_bothedge_and_a_ratio_of_7_sets_it(void)
+{
+    uint32_t reg = 0u;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpuart_baud(CLK, 3000000u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0x07000001u, reg);  /* x8, SBR 1 */
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpuart_baud(CLK, 3428571u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0x06020001u, reg);  /* x7, BOTHEDGE, SBR 1 */
+}
+
+/* A divisor that runs fast is weighed by its error as a slow one is:
+ *   115200 at 24 MHz is 208.33 clocks a bit; the 208-clock divisors give
+ *   115384 baud, 184 fast, the nearest, and of them the highest ratio wins:
+ *   x26, SBR 8.
+ *   1000 baud asked of 5150 Hz: x5, SBR 1 gives 1030, 30 off (3.0 % fast),
+ *   the nearest: accepted; of 5155 Hz it gives 1031, 31 off (3.1 % fast):
+ *   refused, the register untouched. */
+static void test_a_fast_divisor_is_weighed_by_its_error_as_a_slow_one_is(void)
+{
+    uint32_t reg = 0u;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpuart_baud(CLK, 115200u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0x19000008u, reg);  /* OSR 25 (x26), SBR 8 */
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpuart_baud(5150u, 1000u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0x04020001u, reg);  /* x5, BOTHEDGE, SBR 1 */
+
+    reg = 0xA5A5A5A5u;
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_imx95_lpuart_baud(5155u, 1000u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, reg);
+}
+
 static void test_the_gpio_banks(void)
 {
     TEST_ASSERT_EQUAL_HEX32(0x47400000u, tfw_imx95_gpio_base(0u));
@@ -125,6 +163,8 @@ int main(void)
     RUN_TEST(test_an_error_of_exactly_3_percent_is_accepted_and_one_baud_more_is_not);
     RUN_TEST(test_a_baud_below_the_divisor_is_out_of_range);
     RUN_TEST(test_a_quotient_just_under_8192_takes_sbr_8191);
+    RUN_TEST(test_a_ratio_of_8_clears_bothedge_and_a_ratio_of_7_sets_it);
+    RUN_TEST(test_a_fast_divisor_is_weighed_by_its_error_as_a_slow_one_is);
     RUN_TEST(test_the_gpio_banks);
     RUN_TEST(test_a_bank_past_gpio5_has_no_base);
     return UNITY_END();
