@@ -143,6 +143,20 @@ static void test_early_raises_the_wait_states_before_the_divider(void)
     TEST_ASSERT_EQUAL_HEX32_ARRAY(want, access_log, sizeof want / sizeof want[0]);
 }
 
+/* hal_soc.c: the clock raise replaces LATENCY alone, so the prefetch
+ * (PRFTEN, bit 8) and write delay (WRHIGHFREQ, bits 5:4) an earlier image
+ * set are kept beside it. */
+static void test_early_keeps_prefetch_and_write_delay_beside_the_latency(void)
+{
+    preset(FLASH_ACR_ADDR, 0x00000113u);
+    h5_soc_early();
+    TEST_ASSERT_EQUAL_HEX32(0x00000113u, regfile_model_peek(FLASH_ACR_ADDR));
+
+    preset(FLASH_ACR_ADDR, 0x00000101u);
+    h5_soc_early();
+    TEST_ASSERT_EQUAL_HEX32(0x00000103u, regfile_model_peek(FLASH_ACR_ADDR));
+}
+
 /* The early hook runs before .data and .bss exist and touches no global
  * (hal_early.h), so the mark the last image wrote is still there for
  * tfw_cm_soc_reset_cause to decode. */
@@ -271,6 +285,18 @@ static void test_a_watchdog_reset_is_the_watchdog_whatever_the_mark(void)
     }
 }
 
+/* Only the exact reset-request mark makes SFTRSTF software: a mark one bit
+ * off it, in the low byte or the top bit, is a lockup or debugger reset. */
+static void test_a_mark_one_bit_off_the_request_is_not_the_request(void)
+{
+    const uint32_t rsr = RSR_SFTRSTF | RSR_PINRSTF;
+
+    TEST_ASSERT_EQUAL_INT(TFW_RESET_UNKNOWN, cause_for(rsr, TFW_CM_MARK_RESETREQ ^ 0x00000001u));
+    TEST_ASSERT_EQUAL_HEX32(RSR_RMVF, *__real_tfw_cm_model_reg(RCC_RSR_ADDR));
+    TEST_ASSERT_EQUAL_INT(TFW_RESET_UNKNOWN, cause_for(rsr, TFW_CM_MARK_RESETREQ ^ 0x80000000u));
+    TEST_ASSERT_EQUAL_HEX32(RSR_RMVF, *__real_tfw_cm_model_reg(RCC_RSR_ADDR));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -279,6 +305,7 @@ int main(void)
     RUN_TEST(test_early_clears_both_hsidiv_bits_from_any_divider);
     RUN_TEST(test_early_writes_the_reload_key_once);
     RUN_TEST(test_early_raises_the_wait_states_before_the_divider);
+    RUN_TEST(test_early_keeps_prefetch_and_write_delay_beside_the_latency);
     RUN_TEST(test_early_leaves_the_reset_mark_alone);
     RUN_TEST(test_arm_writes_start_access_reload_keys_in_order);
     RUN_TEST(test_arm_writes_pr_and_rlr_then_waits_on_sr);
@@ -290,5 +317,6 @@ int main(void)
     RUN_TEST(test_pet_writes_the_reload_key_only);
     RUN_TEST(test_a_software_reset_is_software_only_with_the_request_mark);
     RUN_TEST(test_a_watchdog_reset_is_the_watchdog_whatever_the_mark);
+    RUN_TEST(test_a_mark_one_bit_off_the_request_is_not_the_request);
     return UNITY_END();
 }
