@@ -452,6 +452,50 @@ static void test_clock_config_set_reads_only_the_major_version(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(want, cmd.payload, 12);
 }
 
+/* SCMI 3.2 section 4.11, PINCTRL_SETTINGS_CONFIGURE: identifier, then
+ * function_id, then attributes (bits 9:2 the number of configs, bits 1:0 the
+ * selector, 0 a pin; bit 10 clear, no function), then each (type, value). */
+static void test_pinctrl_settings_configure_fills_the_payload_with_two_configs(void)
+{
+    static const uint32_t types[2]  = { TFW_SCMI_PINCTRL_TYPE_MUX, TFW_SCMI_PINCTRL_TYPE_CONFIG };
+    static const uint32_t values[2] = { 0x11223344u, 5u };
+    static const uint8_t want[28] = {
+        0x02, 0x01, 0x00, 0x00,   /* identifier: pin 0x0102 */
+        0x00, 0x00, 0x00, 0x00,   /* function_id: none */
+        0x08, 0x00, 0x00, 0x00,   /* attributes: 2 configs, selector 0 (a pin) */
+        0xC0, 0x00, 0x00, 0x00,   /* type 192, mux */
+        0x44, 0x33, 0x22, 0x11,   /* value 0x11223344 */
+        0xC1, 0x00, 0x00, 0x00,   /* type 193, config */
+        0x05, 0x00, 0x00, 0x00,   /* value 5 */
+    };
+
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_pinctrl_settings_configure(&cmd, 3u, 0x0102u, types,
+                                                                   values, 2u));
+    /* message 6, command, protocol 0x19, token 3 */
+    TEST_ASSERT_EQUAL_HEX32(0x000C6406u, cmd.header);
+    TEST_ASSERT_EQUAL_UINT32(28u, cmd.len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, cmd.payload, 28);
+}
+
+/* A third config needs 36 bytes, past the 32-byte payload: refused, and the
+ * caller's message is left as it was (scmi.h). */
+static void test_pinctrl_settings_configure_refuses_a_third_config_untouched(void)
+{
+    static const uint32_t types[3]  = { 192u, 193u, 194u };
+    static const uint32_t values[3] = { 1u, 2u, 3u };
+
+    memset(&cmd, 0xA5, sizeof cmd);
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_TOO_LONG,
+                            tfw_scmi_pinctrl_settings_configure(&cmd, 3u, 7u, types, values, 3u));
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, cmd.header);
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, cmd.len);
+    TEST_ASSERT_EQUAL_HEX8(0xA5u, cmd.payload[0]);
+
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_pinctrl_settings_configure(&cmd, 3u, 7u, types, values, 0u));
+    TEST_ASSERT_EQUAL_UINT32(12u, cmd.len);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, cmd.payload[8]);   /* attributes: no configs */
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -487,5 +531,7 @@ int main(void)
     RUN_TEST(test_base_attributes_keeps_bit_7_of_each_count);
     RUN_TEST(test_a_response_with_another_token_or_protocol_is_refused);
     RUN_TEST(test_clock_config_set_reads_only_the_major_version);
+    RUN_TEST(test_pinctrl_settings_configure_fills_the_payload_with_two_configs);
+    RUN_TEST(test_pinctrl_settings_configure_refuses_a_third_config_untouched);
     return UNITY_END();
 }
