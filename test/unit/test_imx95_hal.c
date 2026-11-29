@@ -481,6 +481,33 @@ static void test_gpio_input_reads_pdir(void)
     TEST_ASSERT_EQUAL_UINT8(0u, lvl);
 }
 
+/* A read is the pin's own PDIR line alone, 0 or 1, whatever the rest of the bank holds. */
+static void test_gpio_a_read_is_its_own_line_alone(void)
+{
+    const tfw_pinref_t pin1 = { .port = 1u, .bit = 1u };
+    const tfw_pinref_t pin0 = { .port = 1u, .bit = 0u };
+    uint8_t lvl = 0xEEu;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin1, TFW_PIN_INPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin0, TFW_PIN_INPUT));
+    m = tfw_imx95_model_get();
+    m->gpio[1].pins = 0xFFFFFFFDu;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin1, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(0u, lvl);
+    m = tfw_imx95_model_get();
+    m->gpio[1].pins = 0xFFFFFFFFu;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin1, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(1u, lvl);
+    m = tfw_imx95_model_get();
+    m->gpio[1].pins = 0xFFFFFFFEu;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin0, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(0u, lvl);
+    m = tfw_imx95_model_get();
+    m->gpio[1].pins = 0x00000001u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin0, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(1u, lvl);
+}
+
 /* The bank is shared with the A55 and other cores: OUTPUT sets one PDDR bit only. */
 static void test_gpio_output_keeps_the_banks_other_directions(void)
 {
@@ -687,6 +714,7 @@ int main(void)
     RUN_TEST(test_the_interrupt_clears_an_overrun);
     RUN_TEST(test_gpio_output_drives_psor_and_pcor);
     RUN_TEST(test_gpio_input_reads_pdir);
+    RUN_TEST(test_gpio_a_read_is_its_own_line_alone);
     RUN_TEST(test_gpio_output_keeps_the_banks_other_directions);
     RUN_TEST(test_gpio_pullup_is_unsupported_and_writes_nothing);
     RUN_TEST(test_gpio_any_nonzero_level_drives_the_line_high);
