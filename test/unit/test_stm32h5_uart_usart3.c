@@ -268,6 +268,63 @@ static void test_a_full_tx_ring_refuses_the_64th_byte_and_sends_63_in_order(void
     TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
 }
 
+/* Head and tail meet at 60, then ten more bytes arrive: the head runs
+ * 60..63 then wraps to 0..5, below the tail, and every byte is still read
+ * in order. */
+static void test_rx_bytes_received_across_the_ring_end_are_read_in_order(void)
+{
+    uint8_t b = 0u;
+    uint32_t i;
+
+    init_115200();
+    for (i = 0u; i < 60u; i++) {
+        TFW_H5_CON_RDR = 0x10u + i;
+        TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+        tfw_cm_irq60();
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+        TEST_ASSERT_EQUAL_HEX8(0x10u + i, b);
+    }
+    for (i = 0u; i < 10u; i++) {
+        TFW_H5_CON_RDR = 0x60u + i;
+        TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+        tfw_cm_irq60();
+    }
+    for (i = 0u; i < 10u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+        TEST_ASSERT_EQUAL_HEX8(0x60u + i, b);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
+}
+
+/* Sixty bytes are queued and sent one by one, so both indices sit at 60;
+ * ten more are queued with the head wrapping to 0..5, and all ten go out
+ * in order before the transmit interrupt is dropped. */
+static void test_tx_bytes_queued_across_the_ring_end_are_sent_in_order(void)
+{
+    uint32_t i;
+
+    init_115200();
+    TFW_H5_CON_ISR = TFW_H5_USART_ISR_TXE | TFW_H5_USART_ISR_TC;
+    for (i = 0u; i < 60u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)(0x10u + i)));
+        tfw_cm_irq60();
+        TEST_ASSERT_EQUAL_HEX32(0x10u + i, peek(USART3_TDR));
+    }
+    tfw_cm_irq60();
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+    for (i = 0u; i < 10u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)(0xC0u + i)));
+    }
+    for (i = 0u; i < 10u; i++) {
+        tfw_cm_irq60();
+        TEST_ASSERT_EQUAL_HEX32(0xC0u + i, peek(USART3_TDR));
+    }
+    tfw_cm_irq60();
+    TEST_ASSERT_EQUAL_HEX32(0xC0u + 9u, peek(USART3_TDR));
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(USART3_CR1) & TFW_H5_USART_CR1_TXEIE);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -289,5 +346,7 @@ int main(void)
     RUN_TEST(test_the_pins_keep_gpiods_other_pins);
     RUN_TEST(test_a_full_rx_ring_keeps_63_bytes_in_order_and_drops_the_64th);
     RUN_TEST(test_a_full_tx_ring_refuses_the_64th_byte_and_sends_63_in_order);
+    RUN_TEST(test_rx_bytes_received_across_the_ring_end_are_read_in_order);
+    RUN_TEST(test_tx_bytes_queued_across_the_ring_end_are_sent_in_order);
     return UNITY_END();
 }
