@@ -295,6 +295,20 @@ class ReproBuild(unittest.TestCase):
         self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
         self.assertIn("BUILD_DIR", run.stderr)
 
+    def test_a_forwarded_empty_build_dir_is_refused(self):
+        run = self.run_with_makeflags("-- BUILD_DIR=")
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn("BUILD_DIR", run.stderr)
+        self.assertFalse(os.path.lexists(self.a))
+        self.assertFalse(os.path.lexists(self.b))
+
+    def test_a_forwarded_whitespace_build_dir_is_refused(self):
+        run = self.run_with_makeflags("-- BUILD_DIR=\\ ")
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn("BUILD_DIR", run.stderr)
+        self.assertFalse(os.path.lexists(self.a))
+        self.assertFalse(os.path.lexists(self.b))
+
     def test_jobserver_flags_alone_forward_nothing(self):
         run = self.run_with_makeflags("-j8 --jobserver-auth=3,4")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
