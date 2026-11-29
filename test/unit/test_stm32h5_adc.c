@@ -307,6 +307,28 @@ static void test_init_clears_leftover_resolution_alignment_and_continuous_mode(v
     TEST_ASSERT_TRUE(m.cfgr & TFW_H5_ADC_CFGR_OVRMOD);
 }
 
+static void test_init_keeps_the_other_fields_of_the_shared_rcc_registers(void)
+{
+    m.ccipr5 = 0xC0000031u;   /* CKPERSEL 3, RNGSEL 3, ADCDACSEL SYSCLK */
+    m.ahb2enr = 0x000001FFu;  /* GPIOA..GPIOI clocked by their owners */
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    TEST_ASSERT_EQUAL_HEX32(0xC0000030u, m.ccipr5);
+    TEST_ASSERT_EQUAL_HEX32(0x000005FFu, m.ahb2enr);
+}
+
+static void test_init_keeps_the_common_registers_reference_and_sensor_bits(void)
+{
+    m.ccr = 0x01C00000u | TFW_H5_ADC_CCR_CKMODE;   /* VREFEN, VSENSESEL, VBATSEL; sync clock */
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    TEST_ASSERT_EQUAL_HEX32(0x01C40000u, m.ccr);
+}
+
 static void test_each_channel_is_one_conversion_of_its_12_bits(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
@@ -687,6 +709,8 @@ int main(void)
     RUN_TEST(test_init_brings_the_adc_up_in_order);
     RUN_TEST(test_init_clears_a_leftover_clock_mode_and_differential_selection);
     RUN_TEST(test_init_clears_leftover_resolution_alignment_and_continuous_mode);
+    RUN_TEST(test_init_keeps_the_other_fields_of_the_shared_rcc_registers);
+    RUN_TEST(test_init_keeps_the_common_registers_reference_and_sensor_bits);
     RUN_TEST(test_each_channel_is_one_conversion_of_its_12_bits);
     RUN_TEST(test_a_read_puts_its_pin_back_to_analog_no_pull);
     RUN_TEST(test_a_read_keeps_the_other_channels_sample_times);
