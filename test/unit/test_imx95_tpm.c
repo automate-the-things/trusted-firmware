@@ -188,6 +188,30 @@ static void test_tpm_a_counter_at_another_period_or_mode_is_reprogrammed(void)
     TEST_ASSERT_EQUAL_UINT32(6023u, reg(TFW_IMX95_TPM_CnV(1)));
 }
 
+/* A counter at the right MOD but prescaler 3 (left by an earlier image) runs
+ * at 1/8 the PWM frequency: it is stopped and set back to prescaler 0. */
+static void test_tpm_a_counter_at_another_prescaler_is_reprogrammed(void)
+{
+    set_reg(TFW_IMX95_TPM_SC, TFW_IMX95_TPM_SC_CMOD_INC | 3u);
+    set_reg(TFW_IMX95_TPM_MOD, 23999u);
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch0, 128u));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_SC_CMOD_INC, reg(TFW_IMX95_TPM_SC));
+    TEST_ASSERT_EQUAL_UINT32(23999u, reg(TFW_IMX95_TPM_MOD));
+    TEST_ASSERT_EQUAL_UINT32(12047u, reg(TFW_IMX95_TPM_CnV(0)));
+}
+
+/* A channel left in another mode (MSA, both ELS bits, interrupt enable) is
+ * written whole as edge-aligned high-true PWM, not or-ed into. */
+static void test_tpm_a_channel_left_in_another_mode_is_written_whole(void)
+{
+    set_reg(TFW_IMX95_TPM_CnSC(1),
+            TFW_IMX95_TPM_CnSC_MSA | TFW_IMX95_TPM_CnSC_ELS | 0x40u);
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch1, 64u));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_CnSC_MSB | TFW_IMX95_TPM_CnSC_ELS_NORM,
+                            reg(TFW_IMX95_TPM_CnSC(1)));
+    TEST_ASSERT_EQUAL_UINT32(6023u, reg(TFW_IMX95_TPM_CnV(1)));
+}
+
 /* Stop disables the channel and leaves the counter and the other channel. */
 static void test_tpm_stop_disables_the_channel_only(void)
 {
@@ -309,6 +333,8 @@ int main(void)
     RUN_TEST(test_tpm_duty_0_is_low_and_255_is_high);
     RUN_TEST(test_tpm_second_channel_leaves_the_counter_alone);
     RUN_TEST(test_tpm_a_counter_at_another_period_or_mode_is_reprogrammed);
+    RUN_TEST(test_tpm_a_counter_at_another_prescaler_is_reprogrammed);
+    RUN_TEST(test_tpm_a_channel_left_in_another_mode_is_written_whole);
     RUN_TEST(test_tpm_stop_disables_the_channel_only);
     RUN_TEST(test_tpm_a_pin_with_no_channel_is_range);
     RUN_TEST(test_pwm_write_refused_leaves_the_pin_an_input);
