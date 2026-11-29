@@ -75,6 +75,33 @@ static void test_full_duty_after_a_boundary_period_fits_16_bits(void)
     TEST_ASSERT_EQUAL_UINT32(32768u, cnv);
 }
 
+static void test_a_count_past_0x800000_clamps_to_the_longest_period_at_ps_7(void)
+{
+    uint32_t ps  = 99u;
+    uint32_t mod = 99u;
+
+    tfw_imx95_tpm_period(0x800001u, 1u, &ps, &mod);
+    TEST_ASSERT_EQUAL_UINT32(7u, ps);
+    TEST_ASSERT_EQUAL_UINT32(65535u, mod);
+
+    ps  = 99u;
+    mod = 99u;
+    tfw_imx95_tpm_period(0xFFFFFFFFu, 1u, &ps, &mod);
+    TEST_ASSERT_EQUAL_UINT32(7u, ps);
+    TEST_ASSERT_EQUAL_UINT32(65535u, mod);
+}
+
+static void test_duty_over_a_clamped_period_spans_0x10000_counts(void)
+{
+    uint32_t ps  = 99u;
+    uint32_t mod = 99u;
+
+    tfw_imx95_tpm_period(0xFFFFFFFFu, 1u, &ps, &mod);
+    TEST_ASSERT_EQUAL_UINT32(0x10000u, tfw_imx95_tpm_cnv(mod, 255u));
+    TEST_ASSERT_EQUAL_UINT32(32896u, tfw_imx95_tpm_cnv(mod, 128u));
+    TEST_ASSERT_EQUAL_UINT32(257u, tfw_imx95_tpm_cnv(mod, 1u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -83,5 +110,7 @@ int main(void)
     RUN_TEST(test_a_count_of_0x1ffff_stays_at_ps_1_with_its_half_truncated);
     RUN_TEST(test_the_step_into_ps_7_is_at_a_count_of_exactly_0x400000);
     RUN_TEST(test_full_duty_after_a_boundary_period_fits_16_bits);
+    RUN_TEST(test_a_count_past_0x800000_clamps_to_the_longest_period_at_ps_7);
+    RUN_TEST(test_duty_over_a_clamped_period_spans_0x10000_counts);
     return UNITY_END();
 }
