@@ -247,6 +247,39 @@ void test_tone_bad_pin_is_refused(void)
     TEST_ASSERT_EQUAL_HEX32(0u, gpt[TFW_IMX95_GPT_CR / 4u]);
 }
 
+void test_a_refused_start_leaves_the_sounding_tone_running(void)
+{
+    const tfw_pinref_t bank6 = { .port = 5u, .bit = 0u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_tone_start(&bank6, 20000u));
+    /* The pin is checked before the timer is touched: the tone sounds on. */
+    TEST_ASSERT_EQUAL_UINT32(27271u, gpt[TFW_IMX95_GPT_OCR1 / 4u]);
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_GPT_CR_EN | TFW_IMX95_GPT_CR_ENMOD |
+                            TFW_IMX95_GPT_CR_CLKSRC(TFW_IMX95_GPT_CR_CLKSRC_PER),
+                            gpt[TFW_IMX95_GPT_CR / 4u]);
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_GPT_IR_OF1IE, gpt[TFW_IMX95_GPT_IR / 4u]);
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    (void)tfw_hal_tone_stop();
+}
+
+void test_a_start_after_a_stop_leaves_the_old_pin_alone(void)
+{
+    const tfw_pinref_t other = { .port = 1u, .bit = 2u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    /* After the stop the caller owns the old pin as an ordinary output. */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 1u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 440u));
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x6u, M->gpio[1].pdor & 0x6u);
+    (void)tfw_hal_tone_stop();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x6u);
+}
+
 void test_tone_retarget_drives_the_old_pin_low_and_starts_the_new_one_fresh(void)
 {
     const tfw_pinref_t other = { .port = 1u, .bit = 2u };
@@ -343,6 +376,8 @@ int main(void)
         RUN_TEST(test_a_stop_acknowledges_the_compare_and_a_late_match_is_still_acknowledged);
         RUN_TEST(test_a_stop_with_no_tone_sounding_leaves_the_last_pin_alone);
         RUN_TEST(test_tone_bad_pin_is_refused);
+        RUN_TEST(test_a_refused_start_leaves_the_sounding_tone_running);
+        RUN_TEST(test_a_start_after_a_stop_leaves_the_old_pin_alone);
         RUN_TEST(test_tone_retarget_drives_the_old_pin_low_and_starts_the_new_one_fresh);
         RUN_TEST(test_tone_start_drives_a_high_pin_low_first);
         RUN_TEST(test_tone_retarget_to_a_high_pin_drives_it_low_first);
