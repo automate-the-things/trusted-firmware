@@ -425,6 +425,20 @@ static void test_a_mode_output_pin_the_spi_bus_takes_for_miso_is_not_looped_back
     TEST_ASSERT_EQUAL_UINT(0u, mock_rmt.cfg.flags.io_loop_back);
 }
 
+static void test_a_mode_output_pin_a_1wire_reset_takes_is_not_looped_back(void)
+{
+    static const rmt_symbol_word_t f[] = { SYM(1, 80, 0, 0) };
+    uint8_t presence = 0xFFu;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_reset(&pin, &presence));
+
+    mock_rmt_reset();
+    mock_rmt_chunk(f, 1u, 1u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pulse_capture(&pin, 1u, iv, 4u, 1000u, &n));
+    TEST_ASSERT_EQUAL_UINT(0u, mock_rmt.cfg.flags.io_loop_back);
+}
+
 static void test_mode_over_a_refused_stop_releases_the_pin_and_a_retry_stops_the_tone(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 1000u));
@@ -503,6 +517,7 @@ int main(void)
     RUN_TEST(test_a_mode_output_pin_a_moved_tone_resets_is_not_looped_back);
     RUN_TEST(test_a_mode_output_pin_an_adc_read_takes_is_not_looped_back);
     RUN_TEST(test_a_mode_output_pin_the_spi_bus_takes_for_miso_is_not_looped_back);
+    RUN_TEST(test_a_mode_output_pin_a_1wire_reset_takes_is_not_looped_back);
     RUN_TEST(test_mode_over_a_refused_stop_releases_the_pin_and_a_retry_stops_the_tone);
     return UNITY_END();
 }
