@@ -196,6 +196,21 @@ static void test_s1_takes_only_its_own_notification(void)
     TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
 }
 
+static void test_s1_takes_no_command_with_its_protocol_and_message(void)
+{
+    no_s2();
+    tfw_imx95_hsm_notified(&in, &ids, HDR(TFW_SCMI_TYPE_COMMAND, S1_PROTO, S1_MSG));
+    tfw_imx95_hsm_notified(&in, &ids, HDR(1u, S1_PROTO, S1_MSG));
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
+    /* a notification with a token in the header is still the S1 one */
+    tfw_imx95_hsm_notified(&in, &ids,
+                           (0x2A5u << 18) | HDR(TFW_SCMI_TYPE_NOTIFICATION, S1_PROTO, S1_MSG));
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_TAMPER_PIN, raised[0]);
+}
+
 static void test_s1_with_its_protocol_unknown_takes_nothing(void)
 {
     no_s2();
@@ -455,6 +470,20 @@ static void test_s2_other_events_raise_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(2u, ele_n);
 }
 
+static void test_s2_event_ahead_of_another_in_one_batch_raises_the_ahab_signal(void)
+{
+    events[0] = S2_EVENT;
+    events[1] = 0x11u;
+    n_events  = 2u;
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_AHAB_FAILURE, raised[0]);
+    TEST_ASSERT_EQUAL_UINT32(2u, ele_n);          /* one SESSION_OPEN, one get-event */
+    n_events = 0u;
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);       /* one event, one edge */
+}
+
 static void test_s2_session_the_enclave_lost_is_opened_again(void)
 {
     fail_at     = 2u;            /* the first hsm_get_event */
@@ -552,6 +581,7 @@ int main(void)
     RUN_TEST(test_s1_notification_raises_the_tamper_signal_once);
     RUN_TEST(test_s1_back_to_back_notifications_raise_two_signals);
     RUN_TEST(test_s1_takes_only_its_own_notification);
+    RUN_TEST(test_s1_takes_no_command_with_its_protocol_and_message);
     RUN_TEST(test_s1_with_its_protocol_unknown_takes_nothing);
     RUN_TEST(test_s1_notifications_taken_on_one_pass_are_one_edge);
     RUN_TEST(test_s5_pins_taken_while_high_are_one_more_edge);
@@ -567,6 +597,7 @@ int main(void)
     RUN_TEST(test_s2_two_events_in_one_batch_are_one_edge);
     RUN_TEST(test_a_deferred_s2_does_not_delay_s1);
     RUN_TEST(test_s2_other_events_raise_nothing);
+    RUN_TEST(test_s2_event_ahead_of_another_in_one_batch_raises_the_ahab_signal);
     RUN_TEST(test_s2_session_the_enclave_lost_is_opened_again);
     RUN_TEST(test_s2_refused_session_is_retried_and_nothing_polled);
     RUN_TEST(test_s2_other_refusal_keeps_the_session);
