@@ -294,6 +294,27 @@ void test_a_mode_outside_the_three_is_refused(void)
     TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(GPIOF + 0x00u));
 }
 
+/* A pin that does not exist is a bad pin whatever mode is asked: the pin is
+ * weighed before the mode, so an unknown mode never reports UNSUPPORTED for it. */
+void test_a_bank_past_the_part_is_a_bad_pin_whatever_the_mode(void)
+{
+    tfw_pinref_t p = pin(9u, 0u);
+
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&p, (tfw_pin_mode_t)99));
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&p, (tfw_pin_mode_t)3));
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(AHB2ENR));
+}
+
+void test_a_pin_past_the_bank_is_a_bad_pin_whatever_the_mode(void)
+{
+    tfw_pinref_t p = pin(5u, 16u);
+
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&p, (tfw_pin_mode_t)99));
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&p, (tfw_pin_mode_t)3));
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(AHB2ENR));
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(GPIOF + 0x00u));
+}
+
 /* A mode writes MODER, PUPDR and OTYPER alone: switching an alternate-function
  * pin to output keeps the level written first, its speed and its AFRH field,
  * and never drives the latch through BSRR. */
@@ -355,6 +376,8 @@ int main(void)
     RUN_TEST(test_a_bank_past_the_part_is_refused);
     RUN_TEST(test_a_pin_past_the_bank_is_refused);
     RUN_TEST(test_a_mode_outside_the_three_is_refused);
+    RUN_TEST(test_a_bank_past_the_part_is_a_bad_pin_whatever_the_mode);
+    RUN_TEST(test_a_pin_past_the_bank_is_a_bad_pin_whatever_the_mode);
     RUN_TEST(test_a_mode_keeps_the_pins_level_speed_and_alternate_function);
     RUN_TEST(test_a_read_of_pin_15_is_idr_bit_15_and_writes_nothing);
     return UNITY_END();
