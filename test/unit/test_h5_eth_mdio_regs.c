@@ -254,6 +254,46 @@ void test_init_puts_the_rmii_pins_on_af11(void)
                             regfile_model_peek(TFW_H5_RCC_BASE + 0x8Cu));
 }
 
+void test_init_keeps_every_other_pins_mode_speed_pull_and_function(void)
+{
+    static const uint8_t banks[] = {0u, 2u, 6u};
+    size_t i;
+
+    for (i = 0u; i < sizeof banks; i++) {
+        uint32_t b = TFW_H5_GPIOA_BASE + TFW_H5_GPIO_STRIDE * banks[i];
+
+        regfile_model_poke(b + 0x00u, 0xFFFFFFFFu);
+        regfile_model_poke(b + 0x08u, 0x55555555u);
+        regfile_model_poke(b + 0x0Cu, 0x55555555u);
+        regfile_model_poke(b + 0x20u, 0x77777777u);
+        regfile_model_poke(b + 0x24u, 0x77777777u);
+    }
+    tfw_h5_eth_mdio_init();
+    for (i = 0u; i < sizeof banks; i++) {
+        uint32_t b = TFW_H5_GPIOA_BASE + TFW_H5_GPIO_STRIDE * banks[i];
+        uint8_t pin;
+
+        for (pin = 0u; pin < 16u; pin++) {
+            uint32_t afr = regfile_model_peek(b + 0x20u + 4u * (pin >> 3));
+            int rmii = 0;
+            size_t k;
+
+            for (k = 0u; k < sizeof rmii_pins / sizeof rmii_pins[0]; k++) {
+                if (rmii_pins[k][0] == banks[i] && rmii_pins[k][1] == pin) {
+                    rmii = 1;
+                }
+            }
+            TEST_ASSERT_EQUAL_HEX32(rmii ? 0x2u : 0x3u,
+                                    (regfile_model_peek(b + 0x00u) >> (2u * pin)) & 0x3u);
+            TEST_ASSERT_EQUAL_HEX32(rmii ? 0x3u : 0x1u,
+                                    (regfile_model_peek(b + 0x08u) >> (2u * pin)) & 0x3u);
+            TEST_ASSERT_EQUAL_HEX32(rmii ? 0x0u : 0x1u,
+                                    (regfile_model_peek(b + 0x0Cu) >> (2u * pin)) & 0x3u);
+            TEST_ASSERT_EQUAL_HEX32(rmii ? 11u : 7u, (afr >> (4u * (pin & 7u))) & 0xFu);
+        }
+    }
+}
+
 /* tfw_h5_eth_probe, the ETH_PROBE build's boot line (hal_uart.c
  * eth_probe_line): the init, then the scan through the register driver. */
 void test_the_probe_line_names_the_phy_the_register_driver_reads(void)
@@ -332,6 +372,7 @@ int main(void)
     RUN_TEST(test_init_selects_rmii_before_it_turns_the_mac_clocks_on);
     RUN_TEST(test_init_turns_the_sbs_clock_on_before_it_writes_pmcr);
     RUN_TEST(test_init_puts_the_rmii_pins_on_af11);
+    RUN_TEST(test_init_keeps_every_other_pins_mode_speed_pull_and_function);
     RUN_TEST(test_the_probe_line_names_the_phy_the_register_driver_reads);
     RUN_TEST(test_the_probe_line_says_none_when_every_address_reads_ffff);
     RUN_TEST(test_the_probe_line_says_none_on_a_hung_mdio);
