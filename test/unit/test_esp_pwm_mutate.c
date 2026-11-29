@@ -413,6 +413,26 @@ static void test_a_pin_past_the_bitmap_marks_nothing(void)
     TEST_ASSERT_EQUAL_INT(0, tfw_esp_pwm_drives(63));
 }
 
+/* GPIO -1 and 64 are off the 64-bit driven-pin bitmap. With pins 0 and 63
+ * driven, a shift by -1 or 64 would land on one of them: neither off-map pin
+ * is reported driven, and releasing them leaves pins 0 and 63 driven. */
+static void test_a_pin_off_the_bitmap_is_never_driven_and_releases_nothing(void)
+{
+    const tfw_pwmref_t lo = { 1u, 0u, 0u, (uint8_t)LEDC_LOW_SPEED_MODE };
+    const tfw_pwmref_t hi = { 2u, 63u, 0u, (uint8_t)LEDC_LOW_SPEED_MODE };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pwm_write(&lo, 9u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pwm_write(&hi, 9u));
+    TEST_ASSERT_EQUAL_INT(0, tfw_esp_pwm_drives(-1));
+    TEST_ASSERT_EQUAL_INT(0, tfw_esp_pwm_drives(64));
+    tfw_esp_pwm_release(-1);
+    tfw_esp_pwm_release(64);
+    TEST_ASSERT_EQUAL_INT(1, tfw_esp_pwm_drives(0));
+    TEST_ASSERT_EQUAL_INT(1, tfw_esp_pwm_drives(63));
+    tfw_esp_pwm_release(0);
+    tfw_esp_pwm_release(63);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -435,5 +455,6 @@ int main(void)
     RUN_TEST(test_a_speed_mode_outside_the_record_configures_its_timer_every_write);
     RUN_TEST(test_the_last_pin_of_the_bitmap_is_marked_reported_and_released);
     RUN_TEST(test_a_pin_past_the_bitmap_marks_nothing);
+    RUN_TEST(test_a_pin_off_the_bitmap_is_never_driven_and_releases_nothing);
     return UNITY_END();
 }
