@@ -282,6 +282,33 @@ static void test_dbne_rising_as_wbne_clears_holds_the_wait(void)
     TEST_ASSERT_EQUAL_HEX32(0u, sr_regs[NSSR]);
 }
 
+/* EOP and every error flag set while BSY holds the wait for four polls:
+ * h5_flash.c reads them after the wait, so a wait that spins leaves them
+ * all set (RM0481 FLASH_NSSR bits 16-23, written as a literal). */
+static void test_a_wait_that_spins_leaves_eop_and_the_errors_for_the_caller(void)
+{
+    sr_regs[NSSR] = TFW_H5_FLASH_SR_BSY | TFW_H5_FLASH_SR_EOP | TFW_H5_FLASH_SR_ERRORS;
+    bsy_at = 4u;
+    tfw_h5_flash_wait(&model);
+    TEST_ASSERT_EQUAL_UINT(4u, polls);
+    TEST_ASSERT_EQUAL_HEX32(0x00FF0000u, sr_regs[NSSR]);
+}
+
+/* The caller writes the quad-word inside its own mask: a wait that spins on
+ * WBNE keeps the mask on and takes no save, restore or barrier of its own. */
+static void test_a_wait_that_spins_leaves_the_mask_to_its_caller(void)
+{
+    stub_primask = 1u;
+    sr_regs[NSSR] = TFW_H5_FLASH_SR_WBNE;
+    wbne_at = 5u;
+    tfw_h5_flash_wait(&model);
+    TEST_ASSERT_EQUAL_UINT(5u, polls);
+    TEST_ASSERT_EQUAL_HEX32(1u, stub_primask);
+    TEST_ASSERT_EQUAL_UINT(0u, stub_saves);
+    TEST_ASSERT_EQUAL_UINT(0u, stub_restores);
+    TEST_ASSERT_EQUAL_UINT(0u, stub_dsbs);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -300,5 +327,7 @@ int main(void)
     RUN_TEST(test_every_bit_but_0_1_and_3_leaves_the_wait_at_once);
     RUN_TEST(test_bsy_rising_again_as_wbne_drains_holds_the_wait);
     RUN_TEST(test_dbne_rising_as_wbne_clears_holds_the_wait);
+    RUN_TEST(test_a_wait_that_spins_leaves_eop_and_the_errors_for_the_caller);
+    RUN_TEST(test_a_wait_that_spins_leaves_the_mask_to_its_caller);
     return UNITY_END();
 }
