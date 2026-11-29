@@ -579,6 +579,40 @@ static void test_lpi2c_fifo_error(void)
     TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 3u);
 }
 
+static void test_lpi2c_the_first_error_is_kept_over_a_nack_seen_with_the_stop(void)
+{
+    static const uint8_t wr[] = { 0x01u, 0x02u, 0x03u };
+
+    md.nack_at   = 0;
+    md.nack_late = 1;
+    md.fef_at    = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 3u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_HEX32(CMD(CMD_STOP, 0u), md.log[md.logn - 1u]);
+    TEST_ASSERT_EQUAL_UINT(1u, md.gotn);
+    TEST_ASSERT_EQUAL_UINT(1u, md.flushes);
+    TEST_ASSERT_EQUAL_UINT(1u, md.stops);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.msr & MSR_W1C);
+}
+
+static void test_spi_and_one_wire_are_unsupported_and_touch_nothing(void)
+{
+    static const tfw_pinref_t p    = { .port = 0u, .bit = 0u };
+    static const uint8_t      wr[] = { 0xA5u };
+    uint8_t                   rd[1]    = { 0x5Au };
+    uint8_t                   presence = 0x77u;
+    unsigned                  before   = md.accesses;
+
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_spi_init(0u, 4u, 0u));
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_spi_xfer(&p, wr, rd, 1u));
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_ow_reset(&p, &presence));
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_ow_write(&p, wr, 1u));
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_ow_read(&p, rd, 1u));
+    TEST_ASSERT_EQUAL_HEX8(0x5Au, rd[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x77u, presence);
+    TEST_ASSERT_EQUAL_UINT(before, md.accesses);
+}
+
 static void test_lpi2c_a_read_the_target_stops_answering_times_out(void)
 {
     static const uint8_t want[] = { 0x11u, 0x22u, 0x33u };
@@ -736,6 +770,7 @@ int main(void)
     RUN_TEST(test_lpi2c_arbitration_lost);
     RUN_TEST(test_lpi2c_arbitration_lost_at_the_stop);
     RUN_TEST(test_lpi2c_fifo_error);
+    RUN_TEST(test_lpi2c_the_first_error_is_kept_over_a_nack_seen_with_the_stop);
     RUN_TEST(test_lpi2c_a_read_the_target_stops_answering_times_out);
     RUN_TEST(test_lpi2c_a_read_byte_lost_to_another_master_is_busy);
     RUN_TEST(test_lpi2c_a_stale_rdf_over_an_empty_fifo_is_not_a_byte);
@@ -745,5 +780,6 @@ int main(void)
     RUN_TEST(test_lpi2c_clock_refuses_a_rate_it_cannot_make);
     RUN_TEST(test_lpi2c_init_refuses_a_rate_and_touches_nothing);
     RUN_TEST(test_base_zero_refuses);
+    RUN_TEST(test_spi_and_one_wire_are_unsupported_and_touch_nothing);
     return UNITY_END();
 }
