@@ -137,6 +137,32 @@ static void test_a_fast_divisor_is_weighed_by_its_error_as_a_slow_one_is(void)
     TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, reg);
 }
 
+static void test_a_ratio_of_4_is_the_lowest_and_samples_both_edges(void)
+{
+    uint32_t reg = 0u;
+
+    /* 24 MHz / 6 Mbaud = 4: OSR 3 (x4), both edges, SBR 1 */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpuart_baud(CLK, 6000000u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0x03020001u, reg);
+
+    /* 8 Mbaud would need x3, which is not tried: x4, SBR 1 gives
+     * 6 Mbaud, 25 % slow, so it is refused and reg is untouched */
+    reg = 0xA5A5A5A5u;
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_imx95_lpuart_baud(CLK, 8000000u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, reg);
+}
+
+static void test_a_baud_whose_3_percent_passes_2_to_the_32_is_weighed_without_wrapping(void)
+{
+    uint32_t reg = 0u;
+
+    /* 143165577 is the least baud whose 3 % bound, baud * 30, passes
+     * 2^32. OSR 14 (x15), SBR 2: 4294967295 / 30 = 143165576, 1 baud
+     * slow, the nearest; a wrapped bound would refuse it. */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpuart_baud(0xFFFFFFFFu, 143165577u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0x0E000002u, reg);
+}
+
 static void test_the_gpio_banks(void)
 {
     TEST_ASSERT_EQUAL_HEX32(0x47400000u, tfw_imx95_gpio_base(0u));
@@ -165,6 +191,8 @@ int main(void)
     RUN_TEST(test_a_quotient_just_under_8192_takes_sbr_8191);
     RUN_TEST(test_a_ratio_of_8_clears_bothedge_and_a_ratio_of_7_sets_it);
     RUN_TEST(test_a_fast_divisor_is_weighed_by_its_error_as_a_slow_one_is);
+    RUN_TEST(test_a_ratio_of_4_is_the_lowest_and_samples_both_edges);
+    RUN_TEST(test_a_baud_whose_3_percent_passes_2_to_the_32_is_weighed_without_wrapping);
     RUN_TEST(test_the_gpio_banks);
     RUN_TEST(test_a_bank_past_gpio5_has_no_base);
     return UNITY_END();
