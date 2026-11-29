@@ -329,6 +329,30 @@ static void test_init_keeps_the_common_registers_reference_and_sensor_bits(void)
     TEST_ASSERT_EQUAL_HEX32(0x01C40000u, m.ccr);
 }
 
+static void test_init_leaves_cfgr_at_its_reset_value_plus_ovrmod(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    TEST_ASSERT_EQUAL_HEX32(0x80001000u, m.cfgr);   /* JQDIS | OVRMOD */
+}
+
+static void test_a_read_clears_a_stale_overrun_flag(void)
+{
+    uint16_t raw = 0xFFFFu;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    m.sample[3] = 0x0333u;
+    m.isr |= TFW_H5_ADC_ISR_OVR;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(3u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0x0333u, raw);
+    TEST_ASSERT_EQUAL_HEX32(0x0000000Du, m.isr);    /* ADRDY | EOC | EOS */
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
 static void test_each_channel_is_one_conversion_of_its_12_bits(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
@@ -711,6 +735,8 @@ int main(void)
     RUN_TEST(test_init_clears_leftover_resolution_alignment_and_continuous_mode);
     RUN_TEST(test_init_keeps_the_other_fields_of_the_shared_rcc_registers);
     RUN_TEST(test_init_keeps_the_common_registers_reference_and_sensor_bits);
+    RUN_TEST(test_init_leaves_cfgr_at_its_reset_value_plus_ovrmod);
+    RUN_TEST(test_a_read_clears_a_stale_overrun_flag);
     RUN_TEST(test_each_channel_is_one_conversion_of_its_12_bits);
     RUN_TEST(test_a_read_puts_its_pin_back_to_analog_no_pull);
     RUN_TEST(test_a_read_keeps_the_other_channels_sample_times);
