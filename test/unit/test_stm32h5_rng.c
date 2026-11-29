@@ -313,6 +313,38 @@ test_a_clock_error_still_set_at_the_recovery_poll_is_waited_out(void)
     TEST_ASSERT_EQUAL_UINT32(7u, sr_seq);
 }
 
+/* HSI48 never reports ready: the init gives up before the RNG is clocked or
+ * enabled, and RNG_SR is never read. */
+static void
+test_an_init_that_never_sees_hsi48_ready_fails_and_leaves_the_rng_off(void)
+{
+    script(DRDY, DRDY, DRDY);
+    rcc_cr = 0u;                            /* HSI48RDY never comes */
+    rcc_ahb2enr = 0x00000001u;              /* GPIOA */
+    TEST_ASSERT_EQUAL_INT(-1, tfw_h5_rng_init(&rng));
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_RCC_CR_HSI48ON, rcc_cr);
+    TEST_ASSERT_EQUAL_HEX32(0x00000001u, rcc_ahb2enr);
+    TEST_ASSERT_EQUAL_HEX32(0u, regs[TFW_H5_RNG_CR_IX]);
+    TEST_ASSERT_EQUAL_UINT32(0u, sr_seq);
+}
+
+/* Other owners' bits already set in RCC_CR, RCC_AHB2ENR and RNG_CR: the init
+ * adds only HSI48ON, the RNG clock enable and RNGEN. */
+static void test_init_sets_only_its_own_clock_bits_and_rngen(void)
+{
+    script(DRDY, DRDY, DRDY);
+    rcc_cr = TFW_H5_RCC_CR_HSI48RDY | 0x00000100u;   /* HSION */
+    rcc_ahb2enr = 0x00010001u;                       /* GPIOA, ADC */
+    regs[TFW_H5_RNG_CR_IX] = 0x00000008u;            /* IE */
+    TEST_ASSERT_EQUAL_INT(0, tfw_h5_rng_init(&rng));
+    rng_sr_commit();
+    TEST_ASSERT_EQUAL_HEX32(0x00003100u, rcc_cr);
+    TEST_ASSERT_EQUAL_HEX32(0x00050001u, rcc_ahb2enr);
+    TEST_ASSERT_EQUAL_HEX32(0x0000000Cu, regs[TFW_H5_RNG_CR_IX]);
+    TEST_ASSERT_EQUAL_UINT32(1u, sr_seq);   /* one RNG_SR read */
+    TEST_ASSERT_EQUAL_UINT32(0u, sr_nwrites);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -329,5 +361,7 @@ int main(void)
     RUN_TEST(test_a_word_not_ready_yet_is_waited_for_not_taken);
     RUN_TEST(test_a_word_taken_while_only_a_seed_error_is_set_is_read_again);
     RUN_TEST(test_a_clock_error_still_set_at_the_recovery_poll_is_waited_out);
+    RUN_TEST(test_an_init_that_never_sees_hsi48_ready_fails_and_leaves_the_rng_off);
+    RUN_TEST(test_init_sets_only_its_own_clock_bits_and_rngen);
     return UNITY_END();
 }
