@@ -360,6 +360,51 @@ static void test_the_rx_ring_takes_bytes_again_once_read_and_wraps(void)
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
 }
 
+static void test_a_full_tx_ring_refuses_once_its_tail_has_wrapped(void)
+{
+    init_115200();
+    TFW_H5_USART_ISR = TFW_H5_USART_ISR_TXE;
+    for (uint32_t i = 0u; i < 40u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)i));
+        tfw_cm_irq58();
+    }
+    /* head and tail both at slot 40: the fill below wraps the head */
+    TFW_H5_USART_ISR = 0u;
+    for (uint32_t i = 0u; i < TX_RING_ROOM; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)(0x40u + i)));
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_try(0xEEu));
+    TFW_H5_USART_ISR = TFW_H5_USART_ISR_TXE;
+    for (uint32_t i = 0u; i < TX_RING_ROOM; i++) {
+        tfw_cm_irq58();
+        TEST_ASSERT_EQUAL_HEX32(0x40u + i, TFW_H5_USART_TDR);
+    }
+    tfw_cm_irq58();
+    TEST_ASSERT_EQUAL_HEX32(0u, TFW_H5_USART_CR1 & TFW_H5_USART_CR1_TXEIE);
+    TEST_ASSERT_EQUAL_HEX32(0x40u + 62u, TFW_H5_USART_TDR);
+}
+
+static void test_a_full_rx_ring_drops_the_new_byte_once_its_tail_has_wrapped(void)
+{
+    uint8_t b = 0u;
+
+    init_115200();
+    for (uint32_t i = 0u; i < 40u; i++) {
+        rx_push((uint8_t)i);
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+    }
+    /* head and tail both at slot 40: the fill below wraps the head */
+    for (uint32_t i = 0u; i < RX_RING_ROOM; i++) {
+        rx_push((uint8_t)(0x40u + i));
+    }
+    rx_push(0xEEu);
+    for (uint32_t i = 0u; i < RX_RING_ROOM; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)(0x40u + i), b);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b)); /* 0xEE was dropped */
+}
+
 static void test_an_overrun_beside_a_byte_takes_the_byte_and_clears_ore(void)
 {
     uint8_t b = 0u;
@@ -549,6 +594,8 @@ int main(void)
     RUN_TEST(test_one_entry_with_rxne_and_txe_on_an_empty_ring_takes_the_byte_and_drops_txeie);
     RUN_TEST(test_a_full_rx_ring_drops_the_new_byte_and_keeps_the_queued_ones);
     RUN_TEST(test_the_rx_ring_takes_bytes_again_once_read_and_wraps);
+    RUN_TEST(test_a_full_tx_ring_refuses_once_its_tail_has_wrapped);
+    RUN_TEST(test_a_full_rx_ring_drops_the_new_byte_once_its_tail_has_wrapped);
     RUN_TEST(test_an_overrun_beside_a_byte_takes_the_byte_and_clears_ore);
     RUN_TEST(test_an_overrun_is_cleared_by_the_service_routine);
     RUN_TEST(test_an_overrun_alone_queues_nothing);
