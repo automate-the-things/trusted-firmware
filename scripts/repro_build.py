@@ -144,6 +144,9 @@ def main(argv):
     for word in forwarded:
         name, eq, value = word.partition("=")
         if eq and name.rstrip(":+?").strip() == "BUILD_DIR":
+            if not value.strip():
+                p.error("the calling make's BUILD_DIR is empty: "
+                        "both copies would build into one absolute directory")
             if "$" in value:
                 p.error(f"the calling make's BUILD_DIR={value} holds a make reference: "
                         f"it could expand to one directory for both copies")
