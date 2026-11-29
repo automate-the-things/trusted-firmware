@@ -86,6 +86,26 @@ static void test_a_baud_out_of_range_writes_nothing(void)
     TEST_ASSERT_EQUAL_HEX32(0u, regfile_model_peek((uintptr_t)TFW_H5_USART1_BASE + 0x0Cu));
 }
 
+static void test_the_fastest_baud_with_a_divider_of_16_starts_the_console(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_uart_init(4129032u));
+    TEST_ASSERT_EQUAL_HEX32(0x10u, TFW_H5_USART_BRR);
+    TEST_ASSERT_EQUAL_HEX32(0x2Du, TFW_H5_USART_CR1);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_uart_init(4129033u));
+    TEST_ASSERT_EQUAL_HEX32(0x10u, TFW_H5_USART_BRR);
+    TEST_ASSERT_EQUAL_HEX32(0x2Du, TFW_H5_USART_CR1);
+}
+
+static void test_a_baud_too_slow_for_the_16_bit_divider_is_refused(void)
+{
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_uart_init(976u));
+    TEST_ASSERT_EQUAL_HEX32(0u, regfile_model_peek((uintptr_t)TFW_H5_USART1_BASE + 0x00u));
+    TEST_ASSERT_EQUAL_HEX32(0u, regfile_model_peek((uintptr_t)TFW_H5_USART1_BASE + 0x0Cu));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_uart_init(977u));
+    TEST_ASSERT_EQUAL_HEX32(0xFFE3u, TFW_H5_USART_BRR);
+    TEST_ASSERT_EQUAL_HEX32(0x2Du, TFW_H5_USART_CR1);
+}
+
 static void test_cr1_enables_the_usart_transmitter_and_receiver(void)
 {
     init_115200();
@@ -577,6 +597,8 @@ int main(void)
     RUN_TEST(test_the_clock_is_64mhz);
     RUN_TEST(test_brr_for_115200_at_64mhz);
     RUN_TEST(test_a_baud_out_of_range_writes_nothing);
+    RUN_TEST(test_the_fastest_baud_with_a_divider_of_16_starts_the_console);
+    RUN_TEST(test_a_baud_too_slow_for_the_16_bit_divider_is_refused);
     RUN_TEST(test_a_refused_baud_leaves_a_running_console_as_it_was);
     RUN_TEST(test_cr1_enables_the_usart_transmitter_and_receiver);
     RUN_TEST(test_init_clears_an_overrun_and_clocks_usart1);
