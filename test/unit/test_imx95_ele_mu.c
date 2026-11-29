@@ -2052,6 +2052,46 @@ static void test_a_delete_with_no_layout_is_not_sent(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.req_len);
 }
 
+/* The strict flag may sit at bit offset 24, the top byte of its word: the
+ * largest shift the layout check takes, so it is sent, not refused. */
+static void test_a_delete_may_place_the_strict_flag_in_the_top_byte(void)
+{
+    static const struct tfw_ele_del_layout l = { 0x99u, 5u, 2u, 1u, 2u, 3u, 24u };
+
+    del_reply();
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_key_delete(&chan, &l, 0x4B3D0001u, 0x00000007u, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(5u, m->ele.req_len);
+    TEST_ASSERT_EQUAL_HEX32(0x80000000u, m->ele.req[3]);
+    TEST_ASSERT_EQUAL_HEX32(0x17990506u ^ 0x4B3D0001u ^ 0x00000007u ^ 0x80000000u,
+                            m->ele.req[4]);
+}
+
+/* A request and a response of TFW_ELE_MSG_WORDS (14), the most the client
+ * takes, with the handle in the word before the CRC: sent whole. */
+static void test_a_delete_as_long_as_the_client_takes_is_sent_whole(void)
+{
+    static const struct tfw_ele_del_layout l = { 0x99u, 14u, 14u, 12u, 11u, 10u, 0u };
+    uint32_t status = 0u;
+    uint32_t k;
+
+    del_reply();
+    reply[0] = 0xE1990E06u;
+    for (k = 2u; k <= 13u; k++) {
+        reply[k] = 0u;
+    }
+    reply_n = 14u;
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_key_delete(&chan, &l, 0x4B3D0001u, 0x00000007u, &status));
+    TEST_ASSERT_EQUAL_UINT32(14u, m->ele.req_len);
+    TEST_ASSERT_EQUAL_HEX32(0x17990E06u, m->ele.req[0]);
+    TEST_ASSERT_EQUAL_HEX32(0x00000080u, m->ele.req[10]);
+    TEST_ASSERT_EQUAL_HEX32(0x00000007u, m->ele.req[11]);
+    TEST_ASSERT_EQUAL_HEX32(0x4B3D0001u, m->ele.req[12]);
+    TEST_ASSERT_EQUAL_HEX32(0x17990E06u ^ 0x00000080u ^ 0x00000007u ^ 0x4B3D0001u,
+                            m->ele.req[13]);
+    TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+}
+
 /* hsm_get_event (slice 10, S2): a test layout, the board's being all zero. A
  * two-word request; a six-word response, its count in word 2, events from
  * word 3, its CRC word 5 never an event. */
@@ -2533,6 +2573,8 @@ int main(void)
     RUN_TEST(test_a_delete_never_answered_times_out);
     RUN_TEST(test_a_delete_with_no_service_is_not_sent);
     RUN_TEST(test_a_delete_with_no_layout_is_not_sent);
+    RUN_TEST(test_a_delete_may_place_the_strict_flag_in_the_top_byte);
+    RUN_TEST(test_a_delete_as_long_as_the_client_takes_is_sent_whole);
     RUN_TEST(test_a_get_event_names_its_session_and_returns_the_events);
     RUN_TEST(test_a_long_get_event_request_ends_in_its_crc_word);
     RUN_TEST(test_a_four_word_get_event_request_has_no_crc_word);
