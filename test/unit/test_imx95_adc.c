@@ -44,6 +44,7 @@ static enum pd_mode pd;
 static unsigned conversions;
 static uint16_t sample[TFW_IMX95_ADC_CHANNELS];
 static unsigned conv_delay;         /* accesses a started conversion takes */
+static unsigned cal_delay;          /* accesses a started calibration stays busy */
 
 /* ISR and CEOCFR0 are write-1-to-clear. An access to either is handed this
  * latch, not the register: it holds the flags plus W1C_MARK, a bit the
@@ -75,6 +76,9 @@ static void settle(void)
                : TFW_IMX95_ADC_STATUS_IDLE;
     if ((mcr & TFW_IMX95_ADC_MCR_CALSTART) && !(mcr & TFW_IMX95_ADC_MCR_PWDN)) {
         if (cal == CAL_HANG) {
+            msr |= TFW_IMX95_ADC_MSR_CALBUSY;
+        } else if (cal_delay > 0u) {
+            cal_delay--;                /* still calibrating */
             msr |= TFW_IMX95_ADC_MSR_CALBUSY;
         } else {
             cal_runs++;
@@ -147,6 +151,7 @@ void setUp(void)
     pd = PD_SETTLES;
     conversions = 0u;
     conv_delay = 0u;
+    cal_delay = 0u;
     w1c_off = 0u;
     for (unsigned ch = 0u; ch < TFW_IMX95_ADC_CHANNELS; ch++) {
         sample[ch] = (uint16_t)(0x100u * ch + 0x23u);
@@ -455,6 +460,38 @@ static void test_a_read_clears_its_own_channel_flag_and_no_other(void)
     TEST_ASSERT_EQUAL_HEX32(1u << 0, R(TFW_IMX95_ADC_CEOCFR0));
 }
 
+static void test_a_calibration_ending_on_the_last_poll_is_used(void)
+{
+    uint16_t raw = 0x5A5Au;
+
+    /* CALBUSY clears on the 2000000th poll, the last one the bound allows */
+    cal_delay = 1999999u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    TEST_ASSERT_EQUAL_UINT(1u, cal_runs);
+    TEST_ASSERT_EQUAL_UINT(0u, cal_delay);
+    TEST_ASSERT_FALSE(R(TFW_IMX95_ADC_MCR) & TFW_IMX95_ADC_MCR_PWDN);
+    TEST_ASSERT_TRUE(R(TFW_IMX95_ADC_MCR) & TFW_IMX95_ADC_MCR_ADCLKSE);
+    sample[1] = 0x0246u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(1u, &raw));
+    TEST_ASSERT_EQUAL_HEX16(0x0246u, raw);
+    TEST_ASSERT_EQUAL_UINT(1u, conversions);
+}
+
+static void test_a_calibration_one_poll_past_the_bound_times_out_powered_down(void)
+{
+    uint16_t raw = 0x5A5Au;
+
+    /* CALBUSY would clear on the 2000001st poll, one past the bound */
+    cal_delay = 2000000u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_init());
+    TEST_ASSERT_TRUE(R(TFW_IMX95_ADC_MCR) & TFW_IMX95_ADC_MCR_PWDN);
+    /* the convert clock was never set */
+    TEST_ASSERT_FALSE(R(TFW_IMX95_ADC_MCR) & TFW_IMX95_ADC_MCR_ADCLKSE);
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_read(0u, &raw));
+    TEST_ASSERT_EQUAL_HEX16(0x5A5Au, raw);
+    TEST_ASSERT_EQUAL_UINT(0u, conversions);
+}
+
 #else /* TFW_IMX95_ADC_BASE == 0 */
 
 static void test_base_zero_touches_nothing(void)
@@ -500,6 +537,8 @@ int main(void)
     RUN_TEST(test_a_slow_conversion_inside_the_poll_bound_is_read);
     RUN_TEST(test_a_conversion_ending_on_the_last_poll_is_read_one_later_is_not);
     RUN_TEST(test_a_read_clears_its_own_channel_flag_and_no_other);
+    RUN_TEST(test_a_calibration_ending_on_the_last_poll_is_used);
+    RUN_TEST(test_a_calibration_one_poll_past_the_bound_times_out_powered_down);
 #else
     RUN_TEST(test_base_zero_touches_nothing);
 #endif
