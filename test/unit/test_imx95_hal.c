@@ -384,6 +384,53 @@ static void test_a_full_rx_ring_drops_but_drains(void)
     TEST_ASSERT_EQUAL_UINT32(63u, n);
 }
 
+static void test_rx_bytes_received_across_the_ring_end_are_read_in_order(void)
+{
+    uint8_t  line[60];
+    uint8_t  b = 0x11u;
+    uint32_t i;
+
+    uart_up();
+    memset(line, 0x3C, sizeof line);
+    tfw_imx95_model_line_rx(line, sizeof line);
+    tfw_imx95_model_uart_interrupt();
+    for (i = 0u; i < 60u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+    }
+    for (i = 0u; i < 8u; i++) {
+        line[i] = (uint8_t)(0x10u + i);
+    }
+    tfw_imx95_model_line_rx(line, 8u);
+    tfw_imx95_model_uart_interrupt();
+    for (i = 0u; i < 8u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+        TEST_ASSERT_EQUAL_HEX8(0x10u + i, b);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
+}
+
+static void test_tx_bytes_queued_across_the_ring_end_go_out_in_order(void)
+{
+    uint32_t i;
+
+    uart_up();
+    for (i = 0u; i < 60u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try(0x3Cu));
+    }
+    tfw_imx95_model_uart_interrupt();
+    for (i = 0u; i < 8u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)(0x20u + i)));
+    }
+    tfw_imx95_model_uart_interrupt();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(68u, m->lpuart.tx_len);
+    for (i = 0u; i < 8u; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0x20u + i, m->lpuart.tx[60u + i]);
+    }
+    TEST_ASSERT_EQUAL_HEX32(0x002C0000u, m->lpuart.ctrl);      /* TIE off */
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+}
+
 static void test_the_interrupt_clears_an_overrun(void)
 {
     uart_up();
@@ -635,6 +682,8 @@ int main(void)
     RUN_TEST(test_the_tx_ring_holds_63);
     RUN_TEST(test_rx_drains_data_while_rdrf);
     RUN_TEST(test_a_full_rx_ring_drops_but_drains);
+    RUN_TEST(test_rx_bytes_received_across_the_ring_end_are_read_in_order);
+    RUN_TEST(test_tx_bytes_queued_across_the_ring_end_go_out_in_order);
     RUN_TEST(test_the_interrupt_clears_an_overrun);
     RUN_TEST(test_gpio_output_drives_psor_and_pcor);
     RUN_TEST(test_gpio_input_reads_pdir);
