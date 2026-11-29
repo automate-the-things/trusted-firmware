@@ -450,6 +450,36 @@ void test_a_stop_keeps_the_other_ahb2_bank_enables(void)
     assert_low_output(10u);
 }
 
+void test_a_stop_of_each_live_channel_in_turn_turns_each_off(void)
+{
+    static const uint32_t ccer_after[4] = {0x1110u, 0x1100u, 0x1000u, 0x0000u};
+    uint8_t ch;
+
+    for (ch = 1u; ch <= 4u; ch++) {
+        TEST_ASSERT_EQUAL(TFW_OK, hal_write(ch, 100u));
+    }
+    TEST_ASSERT_EQUAL_HEX32(0x1111u, TFW_H5_TIM_CCER);
+    for (ch = 1u; ch <= 4u; ch++) {
+        TEST_ASSERT_EQUAL(TFW_OK, hal_stop(ch));
+        TEST_ASSERT_EQUAL_HEX32(ccer_after[ch - 1u], TFW_H5_TIM_CCER);
+    }
+    TEST_ASSERT_EQUAL_HEX32(0x00006060u, TFW_H5_TIM_CCMR1);
+    TEST_ASSERT_EQUAL_HEX32(0x00006060u, TFW_H5_TIM_CCMR2);
+}
+
+void test_a_restart_of_channel_two_leaves_channel_one_stoppable(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, hal_write(1u, 100u));
+    TEST_ASSERT_EQUAL(TFW_OK, hal_write(2u, 80u));
+    TEST_ASSERT_EQUAL(TFW_OK, hal_stop(2u));
+    TEST_ASSERT_EQUAL(TFW_OK, hal_write(2u, 40u));
+    TEST_ASSERT_EQUAL(TFW_OK, hal_stop(1u));
+    TEST_ASSERT_EQUAL_HEX32(0x0010u, TFW_H5_TIM_CCER);
+    TEST_ASSERT_EQUAL_HEX32(0x00006860u, TFW_H5_TIM_CCMR1);
+    TEST_ASSERT_EQUAL_UINT32(40u, TFW_H5_TIM_CCR(2u));
+    assert_low_output(10u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -481,5 +511,7 @@ int main(void)
     RUN_TEST(test_a_write_to_a_low_pin_and_its_stop_keep_the_banks_other_pins);
     RUN_TEST(test_a_first_write_keeps_the_other_apb1l_and_ahb2_clock_enables);
     RUN_TEST(test_a_stop_keeps_the_other_ahb2_bank_enables);
+    RUN_TEST(test_a_stop_of_each_live_channel_in_turn_turns_each_off);
+    RUN_TEST(test_a_restart_of_channel_two_leaves_channel_one_stoppable);
     return UNITY_END();
 }
