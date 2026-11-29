@@ -218,6 +218,43 @@ static void test_both_watchdogs_beside_the_pin_are_a_watchdog_reset(void)
     TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
 }
 
+static void test_both_watchdogs_with_any_other_bit_are_unknown(void)
+{
+    for (unsigned bit = 0u; bit < 32u; bit++) {
+        const uint32_t other = 1u << bit;
+
+        if (other == IWDGRSTF || other == WWDGRSTF || other == PINRSTF) {
+            continue;
+        }
+        assert_either_way(TFW_RESET_UNKNOWN, IWDGRSTF | WWDGRSTF | other, "both watchdogs with another bit");
+    }
+}
+
+/*
+ * Of the 64 words over bits 26-31 (PINRSTF, BORRSTF, SFTRSTF, IWDGRSTF,
+ * WWDGRSTF, LPWRRSTF), nine decode without the marker: PINRSTF; BORRSTF,
+ * BORRSTF|PINRSTF; IWDGRSTF, WWDGRSTF, IWDGRSTF|WWDGRSTF, each also with
+ * PINRSTF. With the marker two more do: SFTRSTF and SFTRSTF|PINRSTF.
+ */
+static void test_of_the_64_cause_flag_words_only_the_single_causes_decode(void)
+{
+    uint32_t known_not_asked = 0u;
+    uint32_t known_asked = 0u;
+
+    for (uint32_t w = 0u; w < 64u; w++) {
+        const uint32_t rsr = w << 26;
+
+        if (tfw_h5_reset_decode(rsr, NOT_ASKED) != TFW_RESET_UNKNOWN) {
+            known_not_asked++;
+        }
+        if (tfw_h5_reset_decode(rsr, ASKED) != TFW_RESET_UNKNOWN) {
+            known_asked++;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(9u, known_not_asked);
+    TEST_ASSERT_EQUAL_UINT32(11u, known_asked);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -237,5 +274,7 @@ int main(void)
     RUN_TEST(test_a_take_without_the_marker_reads_a_request_as_unknown);
     RUN_TEST(test_the_pin_beside_a_bit_the_header_does_not_define_is_unknown);
     RUN_TEST(test_both_watchdogs_beside_the_pin_are_a_watchdog_reset);
+    RUN_TEST(test_both_watchdogs_with_any_other_bit_are_unknown);
+    RUN_TEST(test_of_the_64_cause_flag_words_only_the_single_causes_decode);
     return UNITY_END();
 }
