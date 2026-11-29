@@ -436,6 +436,33 @@ static void test_a_write_protect_error_is_protected_region_not_internal(void)
     }
 }
 
+static void test_a_stale_write_protect_flag_does_not_fail_the_next_write(void)
+{
+    static const uint8_t data[4] = { 0x10u, 0x20u, 0x30u, 0x40u };
+    uint8_t back[4];
+
+    REG(TFW_H5_FLASH_NSSR_OFF) = TFW_H5_FLASH_SR_WRPERR;
+    TEST_ASSERT_EQUAL_INT(TFW_OK,
+                          tfw_hal_eeprom_write(USER_LO + 32u, data, sizeof data));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_read(USER_LO + 32u, back, sizeof back));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data, back, sizeof data);
+    TEST_ASSERT_EQUAL_HEX32(0u, REG(TFW_H5_FLASH_NSSR_OFF) & TFW_H5_FLASH_SR_ERRORS);
+}
+
+static void test_a_finished_write_leaves_no_end_of_operation_flag(void)
+{
+    static const uint8_t data[4] = { 0x10u, 0x20u, 0x30u, 0x40u };
+
+    TEST_ASSERT_EQUAL_INT(TFW_OK,
+                          tfw_hal_eeprom_write(USER_LO + 32u, data, sizeof data));
+    /* The clear finish wrote, still pending in the model. */
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_FLASH_SR_EOP, REG(TFW_H5_FLASH_NSCCR_OFF));
+    /* The model applies the pending clear; LOCK is set and no PG/SER, so no
+     * operation runs. */
+    tfw_h5_flash_wait(NULL);
+    TEST_ASSERT_EQUAL_HEX32(0u, REG(TFW_H5_FLASH_NSSR_OFF));
+}
+
 static void test_a_rewrite_that_does_not_read_back_is_internal(void)
 {
     static const uint8_t first[4]  = { 0x00u, 0x00u, 0x00u, 0x00u };
@@ -624,6 +651,8 @@ int main(void)
     RUN_TEST(test_data_that_does_not_read_back_is_internal);
     RUN_TEST(test_a_locked_interface_is_protected_region_and_writes_nothing);
     RUN_TEST(test_a_write_protect_error_is_protected_region_not_internal);
+    RUN_TEST(test_a_stale_write_protect_flag_does_not_fail_the_next_write);
+    RUN_TEST(test_a_finished_write_leaves_no_end_of_operation_flag);
     RUN_TEST(test_a_rewrite_that_does_not_read_back_is_internal);
     RUN_TEST(test_a_rewrite_that_loses_another_value_is_internal);
     RUN_TEST(test_a_rewrite_of_the_stored_bytes_is_ok_and_runs_no_flash_operation);
