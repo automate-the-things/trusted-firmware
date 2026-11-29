@@ -52,6 +52,39 @@ static void test_gpt_half_one_count_edge(void)
     TEST_ASSERT_EQUAL_UINT32(0u, ocr);
 }
 
+static void test_gpt_half_two_counts_is_the_first_nonzero_compare(void)
+{
+    uint32_t pr = 7u, ocr = 7u;
+
+    /* 24000000 / (2 * 6000000) is a half of two counts, the smallest that
+     * gives a non-zero OCR1; three counts give OCR1 2. */
+    tfw_imx95_gpt_half(TFW_IMX95_GPT_CLK_HZ, 6000000u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(1u, ocr);
+
+    pr = ocr = 7u;
+    tfw_imx95_gpt_half(TFW_IMX95_GPT_CLK_HZ, 4000000u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(2u, ocr);
+}
+
+static void test_gpt_half_widest_clock_two_counts_and_just_under(void)
+{
+    uint32_t pr = 7u, ocr = 7u;
+
+    /* 4294967295 / 2147483646 is just over two counts: OCR1 1. */
+    tfw_imx95_gpt_half(0xFFFFFFFFu, 1073741823u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(1u, ocr);
+
+    /* 4294967295 / 2147483648 is just under two counts, rounded down to
+     * one: OCR1 0. */
+    pr = ocr = 7u;
+    tfw_imx95_gpt_half(0xFFFFFFFFu, 1073741824u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(0u, ocr);
+}
+
 static void test_gpt_half_widest_clock_needs_no_prescaler(void)
 {
     uint32_t pr = 7u, ocr = 7u;
@@ -156,6 +189,8 @@ int main(void)
     RUN_TEST(test_gpt_half_uint16_ceiling);
     RUN_TEST(test_gpt_half_rounds_a_fractional_half_down);
     RUN_TEST(test_gpt_half_one_count_edge);
+    RUN_TEST(test_gpt_half_two_counts_is_the_first_nonzero_compare);
+    RUN_TEST(test_gpt_half_widest_clock_two_counts_and_just_under);
     RUN_TEST(test_gpt_half_widest_clock_needs_no_prescaler);
     RUN_TEST(test_gpt_half_a_tone_past_2_pow_31_hz_is_under_one_count);
     RUN_TEST(test_gpt_half_widest_clock_past_2_pow_31_hz_is_under_one_count);
