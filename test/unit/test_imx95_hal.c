@@ -456,6 +456,40 @@ static void test_gpio_pullup_is_unsupported_and_writes_nothing(void)
     TEST_ASSERT_EQUAL_HEX32(0u, m->gpio[1].pddr);
 }
 
+static void test_gpio_any_nonzero_level_drives_the_line_high(void)
+{
+    const tfw_pinref_t pin = { .port = 1u, .bit = 0u };
+    uint8_t lvl = 0u;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 2u));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x00000001u, m->gpio[1].pdor);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(1u, lvl);
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 0xFFu));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x00000001u, m->gpio[1].pdor);
+}
+
+static void test_gpio_a_bad_pin_is_bad_pin_even_for_the_pullup(void)
+{
+    const tfw_pinref_t bank6 = { .port = 5u, .bit = 0u };
+    const tfw_pinref_t line32 = { .port = 1u, .bit = 32u };
+    uint32_t ddr = 0u;
+    unsigned int i;
+
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&bank6, TFW_PIN_INPUT_PULLUP));
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&line32, TFW_PIN_INPUT_PULLUP));
+    m = tfw_imx95_model_get();
+    for (i = 0u; i < 5u; i++) {
+        ddr |= m->gpio[i].pddr;
+    }
+    TEST_ASSERT_EQUAL_HEX32(0u, ddr);
+}
+
 static void test_gpio_past_the_banks_is_bad_pin(void)
 {
     const tfw_pinref_t bank6 = { .port = 5u, .bit = 0u };
@@ -606,6 +640,8 @@ int main(void)
     RUN_TEST(test_gpio_input_reads_pdir);
     RUN_TEST(test_gpio_output_keeps_the_banks_other_directions);
     RUN_TEST(test_gpio_pullup_is_unsupported_and_writes_nothing);
+    RUN_TEST(test_gpio_any_nonzero_level_drives_the_line_high);
+    RUN_TEST(test_gpio_a_bad_pin_is_bad_pin_even_for_the_pullup);
     RUN_TEST(test_gpio_past_the_banks_is_bad_pin);
     RUN_TEST(test_gpio_line_31_is_the_banks_last_and_is_driven);
     RUN_TEST(test_gpio_ports_0_and_4_are_gpio1_and_gpio5);
