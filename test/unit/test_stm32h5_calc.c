@@ -54,6 +54,18 @@ static void test_brr_does_not_overflow_at_the_widest_inputs(void)
     TEST_ASSERT_EQUAL_UINT32(0xFFFFu, tfw_h5_usart_brr(0xFFFFFFFFu, 65537u));
 }
 
+static void test_brr_rounds_a_half_up_and_checks_its_range_after_rounding(void)
+{
+    /* 64 MHz / 204800 = 312.5: an exact half rounds up. */
+    TEST_ASSERT_EQUAL_UINT32(313u, tfw_h5_usart_brr(64000000u, 204800u));
+    /* 15.5 rounds to 16, the floor: taken. */
+    TEST_ASSERT_EQUAL_UINT32(16u, tfw_h5_usart_brr(31u, 2u));
+    /* 65534.5 rounds to 0xFFFF, the ceiling: taken. */
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFu, tfw_h5_usart_brr(131069u, 2u));
+    /* 65535.5 rounds to 65536, past the ceiling: refused. */
+    TEST_ASSERT_EQUAL_UINT32(0u, tfw_h5_usart_brr(131071u, 2u));
+}
+
 /* ------------------------------------------------------- flash wait states */
 
 static void test_wait_states_step_every_20_mhz(void)
@@ -167,6 +179,24 @@ static void test_no_lsi_clock_is_refused_untouched(void)
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_h5_iwdg_timing(0u, 4u, &pr, &rl));
     TEST_ASSERT_EQUAL_UINT8(0xEEu, pr);
     TEST_ASSERT_EQUAL_UINT16(0xEEEEu, rl);
+}
+
+static void test_a_single_tick_is_reload_zero_on_the_finest_divider(void)
+{
+    uint8_t  pr = 0xEEu;
+    uint16_t rl = 0xEEEEu;
+
+    /* 4 Hz * 1 s / 4 = 1 tick: reload 0 on divider code 0. */
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_h5_iwdg_timing(4u, 1u, &pr, &rl));
+    TEST_ASSERT_EQUAL_UINT8(0u, pr);
+    TEST_ASSERT_EQUAL_UINT16(0u, rl);
+
+    pr = 0xEEu;
+    rl = 0xEEEEu;
+    /* 7 Hz * 1 s / 4 = 1.75 truncates to one tick. */
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_h5_iwdg_timing(7u, 1u, &pr, &rl));
+    TEST_ASSERT_EQUAL_UINT8(0u, pr);
+    TEST_ASSERT_EQUAL_UINT16(0u, rl);
 }
 
 /* -------------------------------------------------------------------- GPIO */
@@ -296,6 +326,7 @@ int main(void)
     RUN_TEST(test_brr_holds_the_usarts_range);
     RUN_TEST(test_brr_refuses_a_zero_rate);
     RUN_TEST(test_brr_does_not_overflow_at_the_widest_inputs);
+    RUN_TEST(test_brr_rounds_a_half_up_and_checks_its_range_after_rounding);
     RUN_TEST(test_wait_states_step_every_20_mhz);
     RUN_TEST(test_the_hsi_needs_three_wait_states);
     RUN_TEST(test_a_clock_past_vos3_has_no_setting);
@@ -305,6 +336,7 @@ int main(void)
     RUN_TEST(test_a_period_no_divider_reaches_is_refused_untouched);
     RUN_TEST(test_a_reload_of_0xfff_fits_its_divider);
     RUN_TEST(test_no_lsi_clock_is_refused_untouched);
+    RUN_TEST(test_a_single_tick_is_reload_zero_on_the_finest_divider);
     RUN_TEST(test_bank_bases_are_st_s);
     RUN_TEST(test_a_two_bit_field_keeps_its_neighbours);
     RUN_TEST(test_a_four_bit_field_is_the_pins_index_in_its_eight);
