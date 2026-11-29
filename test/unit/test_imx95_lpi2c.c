@@ -85,6 +85,7 @@ static struct {
     int      lose_at;     /* the data byte another master wins, -1 none */
     int      lose_late;   /* that loss reaches MSR only at the STOP */
     int      alf_held;    /* a late loss not yet in MSR */
+    int      ndf_at_stop; /* a NACK halts the first queued STOP before it runs */
     int      fef_at;      /* the data byte the master takes as out of order, -1 none */
     int      rx_give;     /* bytes a RECEIVE command delivers, -1 all it asks for */
     int      rx_lose_at;  /* the received byte another master wins, -1 none */
@@ -164,6 +165,15 @@ static void run(void)
                 }
                 md.rxq[md.rxn++] = md.give[md.given++ % FIFO];
             }
+        } else if (op == CMD_STOP && md.busy && md.ndf_at_stop) {
+            /* The NACK lands as the STOP comes up: the master halts with
+             * the STOP still queued and no SDF. MSR_HALT then stops run()
+             * until the flush drops it. */
+            md.ndf_at_stop = 0;
+            md.msr        |= MSR_NDF;
+            memmove(md.txq + 1, md.txq, md.txn * sizeof md.txq[0]);
+            md.txq[0] = c;
+            md.txn++;
         } else if (op == CMD_STOP) {
             if (md.busy && md.alf_held) {
                 /* Lost on the last byte: the STOP is not this master's,
@@ -497,6 +507,41 @@ static void test_lpi2c_late_nack_seen_with_stop(void)
     TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 2u);
 }
 
+/* A NACK that halts the queued STOP before it runs: the flush drops that
+ * STOP, so the driver queues a second one, and the transfer ends NACK. */
+static void test_lpi2c_a_nack_that_halts_the_stop_queues_a_second_stop(void)
+{
+    static const uint8_t wr[] = { 0x01u, 0x02u };
+
+    md.ndf_at_stop = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_NACK, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(5u, md.logn);
+    TEST_ASSERT_EQUAL_HEX32(CMD(CMD_STOP, 0u), md.log[3]);
+    TEST_ASSERT_EQUAL_HEX32(CMD(CMD_STOP, 0u), md.log[4]);
+    TEST_ASSERT_EQUAL_UINT(1u, md.flushes);
+    TEST_ASSERT_EQUAL_UINT(1u, md.stops);
+    TEST_ASSERT_EQUAL_UINT(0u, md.txn);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.msr & MSR_W1C);
+}
+
+static void test_lpi2c_after_a_nack_that_halts_the_stop_the_next_transfer_works(void)
+{
+    static const uint8_t wr[] = { 0x01u, 0x02u };
+
+    md.ndf_at_stop = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_NACK, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+
+    md.gotn = 0u;
+    md.logn = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(4u, md.logn);
+    TEST_ASSERT_EQUAL_UINT(2u, md.stops);
+    TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 2u);
+}
+
 /* The bus never runs a command: TIMEOUT, the FIFOs flushed, a STOP asked. */
 static void test_lpi2c_a_transfer_that_never_ends_times_out(void)
 {
@@ -766,6 +811,8 @@ int main(void)
     RUN_TEST(test_lpi2c_data_nack);
     RUN_TEST(test_lpi2c_data_nack_on_the_last_byte);
     RUN_TEST(test_lpi2c_late_nack_seen_with_stop);
+    RUN_TEST(test_lpi2c_a_nack_that_halts_the_stop_queues_a_second_stop);
+    RUN_TEST(test_lpi2c_after_a_nack_that_halts_the_stop_the_next_transfer_works);
     RUN_TEST(test_lpi2c_a_transfer_that_never_ends_times_out);
     RUN_TEST(test_lpi2c_arbitration_lost);
     RUN_TEST(test_lpi2c_arbitration_lost_at_the_stop);
