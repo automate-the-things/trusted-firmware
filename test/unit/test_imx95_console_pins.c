@@ -226,6 +226,37 @@ static void test_no_channel_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(0u, rings);
 }
 
+/* No shared memory: nothing rung, the request is never written at 0. */
+static void test_a_channel_without_shared_memory_sends_nothing(void)
+{
+    chan.shm = 0u;
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_CHANNEL, tfw_imx95_console_pins_set(&chan, &pins));
+    TEST_ASSERT_EQUAL_UINT32(0u, rings);
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+/* TX and RX each carry the mux, then the pad configuration's own value. */
+static void test_a_pad_configuration_goes_to_tx_and_rx_with_its_value(void)
+{
+    static const struct tfw_imx95_console_pins cfg = { 18u, 19u, 1u, 0x31Eu };
+    uint32_t k;
+
+    TEST_ASSERT_EQUAL_INT32(0, tfw_imx95_console_pins_set(&chan, &cfg));
+    TEST_ASSERT_EQUAL_UINT32(2u, rings);
+    for (k = 0u; k < 2u; k++) {
+        TEST_ASSERT_EQUAL_HEX32(4u + 28u, seen[k][2]);            /* length */
+        TEST_ASSERT_EQUAL_HEX32(18u + k, seen[k][4]);             /* pin id */
+        TEST_ASSERT_EQUAL_HEX32(2u << 2, seen[k][6]);             /* a pin, 2 configs */
+        TEST_ASSERT_EQUAL_HEX32(192u, seen[k][7]);                /* MUX */
+        TEST_ASSERT_EQUAL_HEX32(1u, seen[k][8]);                  /* the mux */
+        TEST_ASSERT_EQUAL_HEX32(193u, seen[k][9]);                /* CONFIG */
+        TEST_ASSERT_EQUAL_HEX32(0x31Eu, seen[k][10]);             /* the pad config */
+        TEST_ASSERT_EQUAL_HEX32(words_crc(&seen[k][3], 8u), seen[k][0]);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0u, crc_rejects);
+}
+
 /* The standard check value: the transcribed imx-sm CRC_Crc32 of "123456789"
  * is 0xCBF43926, IEEE CRC-32's (zlib.crc32). */
 static void test_the_crc_is_ieee_crc32(void)
@@ -338,6 +369,8 @@ int main(void)
     RUN_TEST(test_a_refused_rx_comes_back_after_tx);
     RUN_TEST(test_a_channel_without_crc_neither_writes_nor_checks_one);
     RUN_TEST(test_no_channel_sends_nothing);
+    RUN_TEST(test_a_channel_without_shared_memory_sends_nothing);
+    RUN_TEST(test_a_pad_configuration_goes_to_tx_and_rx_with_its_value);
     RUN_TEST(test_a_request_with_a_wrong_crc_is_refused_by_the_platform);
     RUN_TEST(test_the_crc_is_ieee_crc32);
     RUN_TEST(test_tfw_scmi_crc32_matches_imx_sm_vectors);
