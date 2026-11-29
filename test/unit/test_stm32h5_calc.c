@@ -90,6 +90,16 @@ static void test_a_clock_past_vos3_has_no_setting(void)
     TEST_ASSERT_EQUAL_UINT8(0xFFu, tfw_h5_flash_ws_vos3(250000000u));
 }
 
+static void test_wait_states_start_at_zero_hz_and_step_past_40_and_60_mhz(void)
+{
+    /* The table starts at 0 Hz: no clock and the slowest clock take WS0. */
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_h5_flash_ws_vos3(0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_h5_flash_ws_vos3(1u));
+    /* One hertz past each 20 MHz step takes the next wait state. */
+    TEST_ASSERT_EQUAL_UINT8(2u, tfw_h5_flash_ws_vos3(40000001u));
+    TEST_ASSERT_EQUAL_UINT8(3u, tfw_h5_flash_ws_vos3(60000001u));
+}
+
 /* -------------------------------------------------------------------- IWDG */
 
 static void test_four_seconds_from_32_khz_is_divider_32_reload_3999(void)
@@ -197,6 +207,21 @@ static void test_a_single_tick_is_reload_zero_on_the_finest_divider(void)
     TEST_ASSERT_EQUAL_UINT8(1u, tfw_h5_iwdg_timing(7u, 1u, &pr, &rl));
     TEST_ASSERT_EQUAL_UINT8(0u, pr);
     TEST_ASSERT_EQUAL_UINT16(0u, rl);
+}
+
+static void test_a_period_whose_ticks_pass_32_bits_is_refused_not_wrapped(void)
+{
+    uint8_t  pr = 0xEEu;
+    uint16_t rl = 0xEEEEu;
+
+    /* 32 kHz * 134218 s = 4294976000, 8704 past 2^32: wrapped in 32 bits
+     * it would arm divider code 0, reload 2175 (about 68 ms). */
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_h5_iwdg_timing(32000u, 134218u, &pr, &rl));
+    /* 65537 * 65537 = 4295098369, 131073 past 2^32: wrapped it would be
+     * divider code 3, reload 4095. */
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_h5_iwdg_timing(65537u, 65537u, &pr, &rl));
+    TEST_ASSERT_EQUAL_UINT8(0xEEu, pr);
+    TEST_ASSERT_EQUAL_UINT16(0xEEEEu, rl);
 }
 
 /* -------------------------------------------------------------------- GPIO */
@@ -330,6 +355,7 @@ int main(void)
     RUN_TEST(test_wait_states_step_every_20_mhz);
     RUN_TEST(test_the_hsi_needs_three_wait_states);
     RUN_TEST(test_a_clock_past_vos3_has_no_setting);
+    RUN_TEST(test_wait_states_start_at_zero_hz_and_step_past_40_and_60_mhz);
     RUN_TEST(test_four_seconds_from_32_khz_is_divider_32_reload_3999);
     RUN_TEST(test_the_finest_divider_is_taken);
     RUN_TEST(test_the_longest_period_takes_the_last_divider);
@@ -337,6 +363,7 @@ int main(void)
     RUN_TEST(test_a_reload_of_0xfff_fits_its_divider);
     RUN_TEST(test_no_lsi_clock_is_refused_untouched);
     RUN_TEST(test_a_single_tick_is_reload_zero_on_the_finest_divider);
+    RUN_TEST(test_a_period_whose_ticks_pass_32_bits_is_refused_not_wrapped);
     RUN_TEST(test_bank_bases_are_st_s);
     RUN_TEST(test_a_two_bit_field_keeps_its_neighbours);
     RUN_TEST(test_a_four_bit_field_is_the_pins_index_in_its_eight);
