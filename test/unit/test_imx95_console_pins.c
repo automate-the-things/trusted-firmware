@@ -257,6 +257,44 @@ static void test_a_pad_configuration_goes_to_tx_and_rx_with_its_value(void)
     TEST_ASSERT_EQUAL_UINT32(0u, crc_rejects);
 }
 
+/* RX is asked with its own pin id: a board whose RX pad is not TX's
+ * neighbour must not have TX + 1 routed instead. */
+static void test_tx_and_rx_carry_their_own_pin_ids_when_not_adjacent(void)
+{
+    static const struct tfw_imx95_console_pins apart = { 42u, 7u, 3u, 0u };
+    uint32_t k;
+
+    TEST_ASSERT_EQUAL_INT32(0, tfw_imx95_console_pins_set(&chan, &apart));
+    TEST_ASSERT_EQUAL_UINT32(2u, rings);
+    TEST_ASSERT_EQUAL_HEX32(42u, seen[0][4]);                     /* TX pin id */
+    TEST_ASSERT_EQUAL_HEX32(7u, seen[1][4]);                      /* RX pin id */
+    for (k = 0u; k < 2u; k++) {
+        TEST_ASSERT_EQUAL_HEX32(4u + 20u, seen[k][2]);            /* length */
+        TEST_ASSERT_EQUAL_HEX32(192u, seen[k][7]);                /* MUX */
+        TEST_ASSERT_EQUAL_HEX32(3u, seen[k][8]);                  /* the mux */
+    }
+    TEST_ASSERT_EQUAL_UINT32(0u, crc_rejects);
+}
+
+/* Only 0 means "not sent": the smallest pad configuration still goes out
+ * as the second config, on TX and on RX. */
+static void test_a_pad_configuration_of_1_is_sent_as_the_second_config(void)
+{
+    static const struct tfw_imx95_console_pins one = { 18u, 19u, 1u, 1u };
+    uint32_t k;
+
+    TEST_ASSERT_EQUAL_INT32(0, tfw_imx95_console_pins_set(&chan, &one));
+    TEST_ASSERT_EQUAL_UINT32(2u, rings);
+    for (k = 0u; k < 2u; k++) {
+        TEST_ASSERT_EQUAL_HEX32(4u + 28u, seen[k][2]);            /* length */
+        TEST_ASSERT_EQUAL_HEX32(2u << 2, seen[k][6]);             /* a pin, 2 configs */
+        TEST_ASSERT_EQUAL_HEX32(193u, seen[k][9]);                /* CONFIG */
+        TEST_ASSERT_EQUAL_HEX32(1u, seen[k][10]);                 /* the pad config */
+        TEST_ASSERT_EQUAL_HEX32(words_crc(&seen[k][3], 8u), seen[k][0]);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0u, crc_rejects);
+}
+
 /* The standard check value: the transcribed imx-sm CRC_Crc32 of "123456789"
  * is 0xCBF43926, IEEE CRC-32's (zlib.crc32). */
 static void test_the_crc_is_ieee_crc32(void)
@@ -371,6 +409,8 @@ int main(void)
     RUN_TEST(test_no_channel_sends_nothing);
     RUN_TEST(test_a_channel_without_shared_memory_sends_nothing);
     RUN_TEST(test_a_pad_configuration_goes_to_tx_and_rx_with_its_value);
+    RUN_TEST(test_tx_and_rx_carry_their_own_pin_ids_when_not_adjacent);
+    RUN_TEST(test_a_pad_configuration_of_1_is_sent_as_the_second_config);
     RUN_TEST(test_a_request_with_a_wrong_crc_is_refused_by_the_platform);
     RUN_TEST(test_the_crc_is_ieee_crc32);
     RUN_TEST(test_tfw_scmi_crc32_matches_imx_sm_vectors);
