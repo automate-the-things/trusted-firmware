@@ -104,6 +104,34 @@ static void test_gpt_half_one_hertz(void)
     TEST_ASSERT_EQUAL_UINT32(11999999u, ocr);
 }
 
+static void test_gpt_half_zero_hz_writes_pr_0_and_ocr1_0_over_the_callers(void)
+{
+    uint32_t pr = 7u, ocr = 7u;
+
+    tfw_imx95_gpt_half(TFW_IMX95_GPT_CLK_HZ, 0u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(0u, ocr);
+}
+
+static void test_gpt_half_zero_hz_and_zero_clock_give_pr_0_and_ocr1_0(void)
+{
+    uint32_t pr = 7u, ocr = 7u;
+
+    tfw_imx95_gpt_half(0xFFFFFFFFu, 0u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(0u, ocr);
+
+    pr = ocr = 7u;
+    tfw_imx95_gpt_half(0u, 1u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(0u, ocr);
+
+    pr = ocr = 7u;
+    tfw_imx95_gpt_half(0u, 65535u, &pr, &ocr);
+    TEST_ASSERT_EQUAL_UINT32(0u, pr);
+    TEST_ASSERT_EQUAL_UINT32(0u, ocr);
+}
+
 static void test_gpt_half_sweep_every_uint16_tone(void)
 {
     char msg[32];
@@ -132,6 +160,8 @@ int main(void)
     RUN_TEST(test_gpt_half_a_tone_past_2_pow_31_hz_is_under_one_count);
     RUN_TEST(test_gpt_half_widest_clock_past_2_pow_31_hz_is_under_one_count);
     RUN_TEST(test_gpt_half_one_hertz);
+    RUN_TEST(test_gpt_half_zero_hz_writes_pr_0_and_ocr1_0_over_the_callers);
+    RUN_TEST(test_gpt_half_zero_hz_and_zero_clock_give_pr_0_and_ocr1_0);
     RUN_TEST(test_gpt_half_sweep_every_uint16_tone);
     return UNITY_END();
 }
