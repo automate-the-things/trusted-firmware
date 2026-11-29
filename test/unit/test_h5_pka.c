@@ -324,6 +324,35 @@ static void test_h5_pka_init_times_out_when_en_never_sticks(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m.cr);
 }
 
+/* An earlier run aborted mid-operation leaves PROCENDF and the RAM, address
+ * and operation error flags standing: init clears them, leaving only INITOK. */
+static void test_h5_pka_init_clears_the_flags_an_earlier_run_left(void)
+{
+    memset(&m, 0, sizeof m);
+    m.sr = ST_PKA_SR_PROCENDF | ST_PKA_SR_ERRORS;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_h5_pka_init(BASE));
+    TEST_ASSERT_EQUAL_HEX32(ST_PKA_SR_INITOK, m.sr);
+    TEST_ASSERT_EQUAL_UINT32(ST_PKA_CR_EN, m.cr);
+    TEST_ASSERT_FALSE(m.fault);
+}
+
+/* HSI48ON already set but HSI48RDY not yet up is an oscillator still
+ * settling: the start waits for RDY, and times out when it never rises. */
+static void test_h5_hsi48_start_on_but_not_ready_waits_for_rdy(void)
+{
+    memset(&rcc, 0, sizeof rcc);
+    rcc.cr = 0x00040023u | ST_RCC_CR_HSI48ON;
+    rcc.rdy_delay = 3;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_h5_hsi48_start(BASE + RCC_OFF));
+    TEST_ASSERT_EQUAL_HEX32(0x00040023u | ST_RCC_CR_HSI48ON | ST_RCC_CR_HSI48RDY, rcc.cr);
+
+    memset(&rcc, 0, sizeof rcc);
+    rcc.cr = ST_RCC_CR_HSI48ON;
+    rcc.no_rdy = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_hsi48_start(BASE + RCC_OFF));
+    TEST_ASSERT_EQUAL_HEX32(ST_RCC_CR_HSI48ON, rcc.cr);
+}
+
 static void test_h5_pka_verifies_a_soft_signature(void)
 {
     uint8_t sig[64];
@@ -766,9 +795,11 @@ int main(void)
     RUN_TEST(test_h5_pka_init_rewrites_en_until_it_sticks);
     RUN_TEST(test_h5_pka_init_times_out_without_initok);
     RUN_TEST(test_h5_pka_init_times_out_when_en_never_sticks);
+    RUN_TEST(test_h5_pka_init_clears_the_flags_an_earlier_run_left);
     RUN_TEST(test_h5_hsi48_start_sets_on_keeps_other_bits_and_waits_for_rdy);
     RUN_TEST(test_h5_hsi48_start_writes_nothing_when_already_ready);
     RUN_TEST(test_h5_hsi48_start_times_out_without_rdy);
+    RUN_TEST(test_h5_hsi48_start_on_but_not_ready_waits_for_rdy);
     RUN_TEST(test_h5_pka_verifies_a_soft_signature);
     RUN_TEST(test_h5_pka_rejects_a_signature_of_another_digest);
     RUN_TEST(test_h5_pka_rejects_a_flipped_s);
