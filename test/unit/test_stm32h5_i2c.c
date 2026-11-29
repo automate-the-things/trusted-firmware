@@ -406,6 +406,30 @@ static void test_write_then_read_is_a_repeated_start(void)
     TEST_ASSERT_EQUAL_HEX8(0x33u, rd[2]);
 }
 
+static void test_a_write_programs_cr2_with_its_address_and_length_and_no_autoend(void)
+{
+    const uint8_t wr[] = { 0x01u, 0x02u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(DEV, wr, 2u, NULL, 0u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc0 W01 W02 P", m.log);
+    /* NBYTES 2, SADD 0xC0; RD_WRN, AUTOEND and RELOAD clear. */
+    TEST_ASSERT_EQUAL_HEX32(0x000200C0u, m.cr2);
+}
+
+static void test_the_read_phase_replaces_the_write_phase_s_byte_count(void)
+{
+    const uint8_t wr[] = { 0x30u, 0x31u };
+    uint8_t       rd[1] = { 0 };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(DEV, wr, 2u, rd, 1u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc0 W30 W31 Src1 R11 P", m.log);
+    TEST_ASSERT_EQUAL_HEX8(0x11u, rd[0]);
+    /* NBYTES 1 (not 2 | 1), RD_WRN, SADD 0xC0; AUTOEND and RELOAD clear. */
+    TEST_ASSERT_EQUAL_HEX32(0x000104C0u, m.cr2);
+}
+
 static void test_read_only(void)
 {
     uint8_t rd[1] = { 0 };
@@ -647,6 +671,8 @@ int main(void)
     RUN_TEST(test_a_refused_rate_leaves_a_running_block_as_it_was);
     RUN_TEST(test_write);
     RUN_TEST(test_write_then_read_is_a_repeated_start);
+    RUN_TEST(test_a_write_programs_cr2_with_its_address_and_length_and_no_autoend);
+    RUN_TEST(test_the_read_phase_replaces_the_write_phase_s_byte_count);
     RUN_TEST(test_read_only);
     RUN_TEST(test_nothing_to_send_touches_nothing);
     RUN_TEST(test_address_nack_stops);
