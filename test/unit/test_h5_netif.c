@@ -1104,6 +1104,26 @@ static void test_tcp_isns_follow_rfc6528(void)
     TEST_ASSERT_TRUE(bits_set(a ^ b) >= 8u);
 }
 
+/* The ISN is M plus F, F the first four bytes big-endian of SHA-256 over
+ * local address, local port, remote address, remote port (each high byte
+ * first) and the key. The answer is computed outside the firmware:
+ *   hashlib.sha256(bytes([192,0,2,10,0x54,0x46,198,51,100,7,0xC3,0x50]+list(range(1,17)))).digest()[:4]
+ * = 0x12ef3b0d, so a byte-order slip in an address or port is caught. */
+static void test_tcp_isn_is_m_plus_the_hash_of_the_tuple_and_key_known_answer(void)
+{
+    static const uint8_t key[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+    ip4_addr_t local, remote;
+
+    IP4_ADDR(&local, 192, 0, 2, 10);
+    IP4_ADDR(&remote, 198, 51, 100, 7);
+
+    TEST_ASSERT_EQUAL_HEX32(0x22ef3b0du,
+                            tfw_h5_tcp_isn_keyed(key, 0x10000000u, &local, 21574u, &remote, 50000u));
+    /* M adds modulo 2^32 */
+    TEST_ASSERT_EQUAL_HEX32(0x12ef3a0du,
+                            tfw_h5_tcp_isn_keyed(key, 0xFFFFFF00u, &local, 21574u, &remote, 50000u));
+}
+
 /* --- a block changed after bring-up applies before the next dial (#584) --- */
 
 static const uint8_t mac_a[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x0Au };
@@ -1723,6 +1743,7 @@ int main(void)
     RUN_TEST(test_an_rng_seed_error_leaves_the_netif_down);
     RUN_TEST(test_a_transient_rng_seed_error_recovers_on_the_next_retry);
     RUN_TEST(test_tcp_isns_follow_rfc6528);
+    RUN_TEST(test_tcp_isn_is_m_plus_the_hash_of_the_tuple_and_key_known_answer);
     RUN_TEST(test_a_conflicting_arp_reply_declines_the_offered_address);
     RUN_TEST(test_an_unanswered_probe_binds_the_offered_address);
     RUN_TEST(test_the_console_says_the_bound_address_once);
