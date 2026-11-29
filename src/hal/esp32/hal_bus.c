@@ -228,7 +228,9 @@ static void ow_release(gpio_num_t n)
 }
 
 /* The open-drain output enable takes the pad off LEDC, so the pin is no
- * longer the tone's or PWM-driven, as MODE and the SPI CS do (#48). */
+ * longer the tone's or PWM-driven, as MODE and the SPI CS do (#48). It
+ * also ends MODE's output record there: the bus owns the pad now, so a
+ * later capture on it is input-only and never drives the open-drain bus. */
 static void ow_take(gpio_num_t n)
 {
 #if TFW_FEATURE_TONE
@@ -237,7 +239,7 @@ static void ow_take(gpio_num_t n)
 #if TFW_FEATURE_PWM
     tfw_esp_pwm_release((int)n);
 #endif
-    (void)n;
+    tfw_esp_gpio_release((int)n);
 }
 
 tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
