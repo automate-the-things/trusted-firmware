@@ -422,6 +422,39 @@ static void test_a_slow_conversion_inside_the_poll_bound_is_read(void)
     TEST_ASSERT_FALSE(R(TFW_IMX95_ADC_MCR) & TFW_IMX95_ADC_MCR_NSTART);
 }
 
+static void test_a_conversion_ending_on_the_last_poll_is_read_one_later_is_not(void)
+{
+    uint16_t raw = 0x5A5Au;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    sample[1] = 0x0321u;
+    /* EOC rises on the 100000th poll, the last one the bound allows */
+    conv_delay = 99999u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(1u, &raw));
+    TEST_ASSERT_EQUAL_HEX16(0x0321u, raw);
+    TEST_ASSERT_EQUAL_UINT(1u, conversions);
+    /* EOC would rise on the 100001st poll, one past the bound */
+    sample[1] = 0x0654u;
+    conv_delay = 100000u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_read(1u, &raw));
+    TEST_ASSERT_EQUAL_HEX16(0x0321u, raw);
+    TEST_ASSERT_FALSE(R(TFW_IMX95_ADC_MCR) & TFW_IMX95_ADC_MCR_NSTART);
+}
+
+static void test_a_read_clears_its_own_channel_flag_and_no_other(void)
+{
+    uint16_t raw = 0u;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    /* channels 0 and 1 both flagged; the read of channel 1 clears only its own */
+    R(TFW_IMX95_ADC_CEOCFR0) = (1u << 0) | (1u << 1);
+    sample[1] = 0x0333u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(1u, &raw));
+    TEST_ASSERT_EQUAL_HEX16(0x0333u, raw);
+    w1c_apply();
+    TEST_ASSERT_EQUAL_HEX32(1u << 0, R(TFW_IMX95_ADC_CEOCFR0));
+}
+
 #else /* TFW_IMX95_ADC_BASE == 0 */
 
 static void test_base_zero_touches_nothing(void)
@@ -465,6 +498,8 @@ int main(void)
     RUN_TEST(test_a_read_masks_interrupts_left_unmasked);
     RUN_TEST(test_a_read_keeps_only_the_twelve_data_bits);
     RUN_TEST(test_a_slow_conversion_inside_the_poll_bound_is_read);
+    RUN_TEST(test_a_conversion_ending_on_the_last_poll_is_read_one_later_is_not);
+    RUN_TEST(test_a_read_clears_its_own_channel_flag_and_no_other);
 #else
     RUN_TEST(test_base_zero_touches_nothing);
 #endif
