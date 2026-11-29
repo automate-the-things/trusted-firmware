@@ -187,6 +187,36 @@ static void test_rx_ignores_usart1s_rdr(void)
     TEST_ASSERT_EQUAL_HEX8(0x11u, b);
 }
 
+static void test_a_second_init_drops_a_received_byte_not_yet_read(void)
+{
+    uint8_t b = 0x11u;
+
+    init_115200();
+    TFW_H5_CON_RDR = 0x5Au;
+    TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+    tfw_cm_irq60();
+    init_115200();
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
+    TEST_ASSERT_EQUAL_HEX8(0x11u, b);
+}
+
+static void test_after_a_second_init_the_first_byte_read_is_the_next_received(void)
+{
+    uint8_t b = 0x11u;
+
+    init_115200();
+    TFW_H5_CON_RDR = 0x5Au;
+    TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+    tfw_cm_irq60();
+    init_115200();
+    TFW_H5_CON_RDR = 0x6Bu;
+    TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+    tfw_cm_irq60();
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+    TEST_ASSERT_EQUAL_HEX8(0x6Bu, b);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
+}
+
 static void test_an_overrun_is_cleared_in_usart3s_icr(void)
 {
     init_115200();
@@ -341,6 +371,8 @@ int main(void)
     RUN_TEST(test_tx_idle_reads_usart3s_tc);
     RUN_TEST(test_rx_takes_usart3s_rdr_on_irq60);
     RUN_TEST(test_rx_ignores_usart1s_rdr);
+    RUN_TEST(test_a_second_init_drops_a_received_byte_not_yet_read);
+    RUN_TEST(test_after_a_second_init_the_first_byte_read_is_the_next_received);
     RUN_TEST(test_an_overrun_is_cleared_in_usart3s_icr);
     RUN_TEST(test_init_keeps_the_other_clock_enables);
     RUN_TEST(test_the_pins_keep_gpiods_other_pins);
