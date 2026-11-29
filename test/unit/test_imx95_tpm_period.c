@@ -37,6 +37,32 @@ static void test_a_count_of_0xffff_stays_at_ps_0(void)
     TEST_ASSERT_EQUAL_UINT32(65534u, mod);
 }
 
+static void test_a_count_of_0x1ffff_stays_at_ps_1_with_its_half_truncated(void)
+{
+    uint32_t ps  = 99u;
+    uint32_t mod = 99u;
+
+    /* 131071 counts: 131071 >> 1 = 65535 fits MOD, so PS 1 and MOD 65534. */
+    tfw_imx95_tpm_period(131071000u, 1000u, &ps, &mod);
+    TEST_ASSERT_EQUAL_UINT32(1u, ps);
+    TEST_ASSERT_EQUAL_UINT32(65534u, mod);
+}
+
+static void test_the_step_into_ps_7_is_at_a_count_of_exactly_0x400000(void)
+{
+    uint32_t ps  = 99u;
+    uint32_t mod = 99u;
+
+    /* 0x3FFFFF >> 6 = 65535 fits; 0x400000 >> 6 = 65536 does not, >> 7 = 32768. */
+    tfw_imx95_tpm_period(4194303u, 1u, &ps, &mod);
+    TEST_ASSERT_EQUAL_UINT32(6u, ps);
+    TEST_ASSERT_EQUAL_UINT32(65534u, mod);
+
+    tfw_imx95_tpm_period(4194304u, 1u, &ps, &mod);
+    TEST_ASSERT_EQUAL_UINT32(7u, ps);
+    TEST_ASSERT_EQUAL_UINT32(32767u, mod);
+}
+
 static void test_full_duty_after_a_boundary_period_fits_16_bits(void)
 {
     uint32_t ps  = 99u;
@@ -54,6 +80,8 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_a_count_of_exactly_0x10000_takes_the_next_prescaler);
     RUN_TEST(test_a_count_of_0xffff_stays_at_ps_0);
+    RUN_TEST(test_a_count_of_0x1ffff_stays_at_ps_1_with_its_half_truncated);
+    RUN_TEST(test_the_step_into_ps_7_is_at_a_count_of_exactly_0x400000);
     RUN_TEST(test_full_duty_after_a_boundary_period_fits_16_bits);
     return UNITY_END();
 }
