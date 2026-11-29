@@ -116,6 +116,27 @@ static void test_words_wrap_round_the_registers_par_gives(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
+static void test_a_header_size_past_a_byte_keeps_out_of_the_command_byte(void)
+{
+    /* size 0x1FF: only its low byte is the size; bit 8 must not reach the command */
+    uint32_t h = tfw_ele_header(0x30u, 0x1FFu, TFW_ELE_TAG_CMD);
+
+    TEST_ASSERT_EQUAL_HEX32(0x1730FF06u, h);
+    TEST_ASSERT_EQUAL_HEX32(0x30u, TFW_ELE_HDR_COMMAND(h));
+    TEST_ASSERT_EQUAL_HEX32(0xFFu, TFW_ELE_HDR_SIZE(h));
+}
+
+static void test_a_header_command_past_a_byte_keeps_out_of_the_tag_byte(void)
+{
+    /* command 0x1C0: only its low byte is the command; bit 8 must not reach the tag */
+    uint32_t h = tfw_ele_header(0x1C0u, 0x04u, 0x16u);
+
+    TEST_ASSERT_EQUAL_HEX32(0x16C00406u, h);
+    TEST_ASSERT_EQUAL_HEX32(0x16u, TFW_ELE_HDR_TAG(h));
+    TEST_ASSERT_EQUAL_HEX32(0xC0u, TFW_ELE_HDR_COMMAND(h));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ELE_VERSION, TFW_ELE_HDR_VERSION(h));
+}
+
 static void test_a_failure_status_is_refused_with_its_word(void)
 {
     uint32_t status = 0u;
@@ -2448,6 +2469,8 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_get_info_is_four_words_through_tr0_to_tr3);
     RUN_TEST(test_words_wrap_round_the_registers_par_gives);
+    RUN_TEST(test_a_header_size_past_a_byte_keeps_out_of_the_command_byte);
+    RUN_TEST(test_a_header_command_past_a_byte_keeps_out_of_the_tag_byte);
     RUN_TEST(test_a_failure_status_is_refused_with_its_word);
     RUN_TEST(test_a_wrong_tag_is_refused);
     RUN_TEST(test_a_wrong_version_is_refused);
