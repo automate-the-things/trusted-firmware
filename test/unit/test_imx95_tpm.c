@@ -243,6 +243,34 @@ static void test_tpm_a_pin_with_no_channel_is_range(void)
     TEST_ASSERT_EQUAL_MEMORY(before, model_regs, sizeof before);
 }
 
+/* The bound is PARAM.CHAN itself: its last channel is the TPM's own. */
+static void test_tpm_the_last_channel_param_reports_is_written_and_stopped(void)
+{
+    const tfw_pwmref_t last = { 0u, MODEL_CHANS - 1u, 1u, 2u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&last, 64u));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_CnSC_MSB | TFW_IMX95_TPM_CnSC_ELS_NORM,
+                            reg(TFW_IMX95_TPM_CnSC(3)));
+    TEST_ASSERT_EQUAL_UINT32(6023u, reg(TFW_IMX95_TPM_CnV(3)));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_tpm_stop(MODEL_BASE, &last));
+    TEST_ASSERT_EQUAL_HEX32(0u, reg(TFW_IMX95_TPM_CnSC(3)));
+    TEST_ASSERT_EQUAL_UINT32(0u, reg(TFW_IMX95_TPM_CnV(3)));
+}
+
+/* PARAM's WIDTH field (bits 23:16) is not part of the channel count. */
+static void test_tpm_param_bits_above_chan_do_not_widen_the_channel_range(void)
+{
+    const tfw_pwmref_t past = { 0u, MODEL_CHANS, 1u, 2u };
+
+    set_reg(TFW_IMX95_TPM_PARAM, 0x00100000u | MODEL_CHANS);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, write_at(&past, 128u));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_imx95_tpm_stop(MODEL_BASE, &past));
+    TEST_ASSERT_EQUAL_HEX32(0u, reg(TFW_IMX95_TPM_CnSC(4)));
+    TEST_ASSERT_EQUAL_UINT32(0u, reg(TFW_IMX95_TPM_CnV(4)));
+    TEST_ASSERT_EQUAL_HEX32(0u, reg(TFW_IMX95_TPM_SC));
+    TEST_ASSERT_EQUAL_HEX32(0u, reg(TFW_IMX95_TPM_MOD));
+}
+
 /* Base zero is unsupported: no register is read or written. The board's
  * TFW_IMX95_TPM_BASE is zero until the M7's instance is known, so the HAL's
  * own entry points answer the same. */
@@ -337,6 +365,8 @@ int main(void)
     RUN_TEST(test_tpm_a_channel_left_in_another_mode_is_written_whole);
     RUN_TEST(test_tpm_stop_disables_the_channel_only);
     RUN_TEST(test_tpm_a_pin_with_no_channel_is_range);
+    RUN_TEST(test_tpm_the_last_channel_param_reports_is_written_and_stopped);
+    RUN_TEST(test_tpm_param_bits_above_chan_do_not_widen_the_channel_range);
     RUN_TEST(test_pwm_write_refused_leaves_the_pin_an_input);
 #if TFW_IMX95_TPM_BASE == 0u
     RUN_TEST(test_tpm_base_zero_is_unsupported);
