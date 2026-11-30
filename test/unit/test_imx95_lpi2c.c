@@ -79,6 +79,7 @@ static struct {
     unsigned accesses;    /* every register access */
     unsigned msr_reads;   /* MSR accesses that wrote nothing */
     int      stall;       /* the bus never runs a command */
+    int      rst_held;    /* MCR.RST holds the master in reset until cleared */
     int      nack_addr;   /* the target does not answer */
     int      nack_at;     /* the data byte the target refuses, -1 none */
     int      nack_late;   /* that NACK reaches MSR only with the STOP */
@@ -220,6 +221,9 @@ static uint32_t view(enum reg r)
 
 static void on_write(enum reg r, uint32_t v)
 {
+    if (md.rst_held && (md.mcr & MCR_RST) && r != R_MCR) {
+        return;   /* held in reset: the write is lost */
+    }
     switch (r) {
     case R_MCR:
         if (v & MCR_RTF) {
@@ -392,6 +396,20 @@ static void test_lpi2c_init_resets_a_halted_master_with_a_queued_command(void)
     TEST_ASSERT_EQUAL_UINT(2u, md.gotn);
     TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 2u);
     TEST_ASSERT_EQUAL_UINT(1u, md.stops);
+}
+
+/* MCR.RST holds the master in reset while it is set, so init clears it
+ * before it programs the block: the prescaler, the clock counts, the
+ * watermarks and the enable all land, none lost to a reset still held. */
+static void test_lpi2c_init_releases_the_reset_before_it_configures(void)
+{
+    md.rst_held = 1;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_init(BASE, 24000000uL, 100000uL));
+    sync();
+    TEST_ASSERT_EQUAL_UINT32(2u, md.mcfgr1);
+    TEST_ASSERT_EQUAL_HEX32(0x09131326u, md.mccr0);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.mfcr);
+    TEST_ASSERT_EQUAL_HEX32(MCR_MEN, md.mcr);
 }
 
 static void test_lpi2c_read(void)
@@ -823,6 +841,7 @@ int main(void)
     RUN_TEST(test_lpi2c_write_acked);
     RUN_TEST(test_lpi2c_a_flag_left_in_msr_is_cleared_before_the_transfer);
     RUN_TEST(test_lpi2c_init_resets_a_halted_master_with_a_queued_command);
+    RUN_TEST(test_lpi2c_init_releases_the_reset_before_it_configures);
     RUN_TEST(test_lpi2c_read);
     RUN_TEST(test_lpi2c_write_then_read_repeated_start);
     RUN_TEST(test_lpi2c_address_nack);
