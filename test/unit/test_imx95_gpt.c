@@ -344,6 +344,45 @@ void test_tone_retune_on_the_same_pin_keeps_its_level(void)
     (void)tfw_hal_tone_stop();
 }
 
+/* A retarget to the same bit on another port is a new pin: the old one is
+ * driven low and the new one starts a fresh half period. */
+void test_tone_retarget_to_the_same_bit_on_another_port_drives_the_old_pin_low(void)
+{
+    const tfw_pinref_t other = { .port = 2u, .bit = 1u };
+
+    (void)tfw_hal_tone_stop();   /* no tone left sounding by an earlier test */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 440u));
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[2].pddr & 0x2u);
+    /* The new pin's first match drives it high, as a fresh start does. */
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[2].pdor & 0x2u);
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x2u);
+    (void)tfw_hal_tone_stop();
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[2].pdor & 0x2u);
+}
+
+void test_tone_retarget_to_a_high_pin_of_the_same_bit_on_another_port_drives_it_low_first(void)
+{
+    const tfw_pinref_t other = { .port = 2u, .bit = 1u };
+
+    (void)tfw_hal_tone_stop();   /* no tone left sounding by an earlier test */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&other, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&other, 1u));
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[2].pdor & 0x2u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 440u));
+    /* New pin low before any compare. */
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[2].pdor & 0x2u);
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[2].pdor & 0x2u);
+    (void)tfw_hal_tone_stop();
+}
+
 /* test_imx95_gpt_nobase: the board's base, zero until question 17 is answered.
  * Every call answers TFW_ERR_UNSUPPORTED and touches no register: no GPT
  * word, no pin direction, no NVIC enable. A stray compare interrupt does not
@@ -382,6 +421,8 @@ int main(void)
         RUN_TEST(test_tone_start_drives_a_high_pin_low_first);
         RUN_TEST(test_tone_retarget_to_a_high_pin_drives_it_low_first);
         RUN_TEST(test_tone_retune_on_the_same_pin_keeps_its_level);
+        RUN_TEST(test_tone_retarget_to_the_same_bit_on_another_port_drives_the_old_pin_low);
+        RUN_TEST(test_tone_retarget_to_a_high_pin_of_the_same_bit_on_another_port_drives_it_low_first);
     }
     RUN_TEST(test_gpt_tone_440_compare);
     RUN_TEST(test_gpt_tone_31_hz_floor);
