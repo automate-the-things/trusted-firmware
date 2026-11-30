@@ -174,6 +174,22 @@ static void test_a_baud_whose_3_percent_passes_2_to_the_32_is_weighed_without_wr
     TEST_ASSERT_EQUAL_HEX32(0x0E000002u, reg);
 }
 
+/* baud * ratio must fit 32 bits: a ratio whose product passes 2^32 is
+ * skipped, never wrapped. 0x3FFFFFFF x4 = 0xFFFFFFFC is the last that fits
+ * (x4 only, SBR 1, 0xFFFFFFFF / 4 exactly); 0x40000000 x4 = 2^32 wraps to 0,
+ * as every even ratio's product does, so no ratio is left and it is refused. */
+static void test_a_baud_whose_product_with_the_ratio_passes_2_to_the_32_is_skipped(void)
+{
+    uint32_t reg = 0u;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpuart_baud(0xFFFFFFFFu, 0x3FFFFFFFu, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0x03020001u, reg);
+
+    reg = 0xA5A5A5A5u;
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_imx95_lpuart_baud(0xFFFFFFFFu, 0x40000000u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, reg);    /* untouched on a refusal */
+}
+
 static void test_the_gpio_banks(void)
 {
     TEST_ASSERT_EQUAL_HEX32(0x47400000u, tfw_imx95_gpio_base(0u));
@@ -205,6 +221,7 @@ int main(void)
     RUN_TEST(test_a_fast_divisor_is_weighed_by_its_error_as_a_slow_one_is);
     RUN_TEST(test_a_ratio_of_4_is_the_lowest_and_samples_both_edges);
     RUN_TEST(test_a_baud_whose_3_percent_passes_2_to_the_32_is_weighed_without_wrapping);
+    RUN_TEST(test_a_baud_whose_product_with_the_ratio_passes_2_to_the_32_is_skipped);
     RUN_TEST(test_the_gpio_banks);
     RUN_TEST(test_a_bank_past_gpio5_has_no_base);
     return UNITY_END();
