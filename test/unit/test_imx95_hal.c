@@ -689,6 +689,27 @@ static void test_the_configuration_waits_for_the_unlock_window(void)
     TEST_ASSERT_EQUAL_UINT32(1u, m->wdog.rcs);
 }
 
+/* The unlock wait reads CS at most 1000 times: a window that opens on the
+ * 1000th read still takes TOVAL and CS; one that opens a read later is past
+ * the bound, so both writes are refused and TOVAL keeps its value. */
+static void test_the_unlock_wait_gives_up_after_1000_reads(void)
+{
+    m->wdog.ulk_reads = 1000u;
+    tfw_imx95_model_watchdog_arm();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->wdog.refused);
+    TEST_ASSERT_EQUAL_HEX32(0x000003E8u, m->wdog.toval);
+
+    setUp();
+    m->wdog.ulk_reads = 1001u;
+    m->wdog.toval     = 0x00001234u;
+    tfw_imx95_model_watchdog_arm();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->wdog.unlocks);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->wdog.refused);   /* TOVAL and CS */
+    TEST_ASSERT_EQUAL_HEX32(0x00001234u, m->wdog.toval);
+}
+
 /* ---------------------------------------------------------------- reset cause */
 
 /* The tree reads no M7 reset-status register: the SoC hands the marker to
@@ -742,6 +763,7 @@ int main(void)
     RUN_TEST(test_pet_is_one_refresh_key);
     RUN_TEST(test_a_locked_watchdog_does_not_park_the_core);
     RUN_TEST(test_the_configuration_waits_for_the_unlock_window);
+    RUN_TEST(test_the_unlock_wait_gives_up_after_1000_reads);
     RUN_TEST(test_reset_cause_is_the_marker_decoded);
     return UNITY_END();
 }
