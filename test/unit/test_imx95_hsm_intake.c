@@ -597,6 +597,21 @@ static void test_s2_with_anything_unknown_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
 }
 
+/* With the MU's base unknown (zero) the poll returns before the enclave
+ * client: no register is read or written, not even at address zero, and no
+ * session is taken, even with an S2 event waiting. */
+static void test_s2_with_no_mu_touches_no_register(void)
+{
+    events[0] = S2_EVENT;
+    n_events  = 1u;
+    ele.mu    = 0u;
+    TEST_ASSERT_EQUAL_HEX8(0x00u, tfw_imx95_hsm_poll(&in, &ele, &evt, &ids, 1u));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+    TEST_ASSERT_EQUAL_UINT32(0u, ele_n);
+    TEST_ASSERT_EQUAL_HEX32(0u, in.session);
+}
+
 /* S2's session is opened on the MU interrupt index its caller names, carried
  * in SESSION_OPEN's word 1 bits 15:8, not taken as a flag. */
 static void test_s2_session_is_opened_on_the_interrupt_index_it_is_given(void)
@@ -643,6 +658,7 @@ int main(void)
     RUN_TEST(test_s2_an_unanswered_get_event_raises_nothing_and_keeps_the_session);
     RUN_TEST(test_s2_an_unanswered_session_open_is_opened_again_and_nothing_polled);
     RUN_TEST(test_s2_with_anything_unknown_sends_nothing);
+    RUN_TEST(test_s2_with_no_mu_touches_no_register);
     RUN_TEST(test_s2_session_is_opened_on_the_interrupt_index_it_is_given);
     return UNITY_END();
 }
