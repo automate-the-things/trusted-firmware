@@ -45,6 +45,7 @@ static unsigned conversions;
 static uint16_t sample[TFW_IMX95_ADC_CHANNELS];
 static unsigned conv_delay;         /* accesses a started conversion takes */
 static unsigned cal_delay;          /* accesses a started calibration stays busy */
+static unsigned pd_delay;           /* MSR reads a power-down still shows not reached */
 
 /* ISR and CEOCFR0 are write-1-to-clear. An access to either is handed this
  * latch, not the register: it holds the flags plus W1C_MARK, a bit the
@@ -71,7 +72,7 @@ static void settle(void)
     uint32_t msr = R(TFW_IMX95_ADC_MSR) & ~TFW_IMX95_ADC_MSR_ADCSTATUS;
     int stuck = pd == PD_STUCK || (pd == PD_STUCK_AFTER_CAL && cal_runs > 0u);
 
-    msr |= ((mcr & TFW_IMX95_ADC_MCR_PWDN) && !stuck)
+    msr |= ((mcr & TFW_IMX95_ADC_MCR_PWDN) && !stuck && pd_delay == 0u)
                ? TFW_IMX95_ADC_STATUS_POWER_DOWN
                : TFW_IMX95_ADC_STATUS_IDLE;
     if ((mcr & TFW_IMX95_ADC_MCR_CALSTART) && !(mcr & TFW_IMX95_ADC_MCR_PWDN)) {
@@ -122,6 +123,10 @@ volatile uint32_t *tfw_imx95_model_reg(uintptr_t addr)
     touches++;
     w1c_apply();
     settle();
+    if (addr == TEST_ADC_BASE + TFW_IMX95_ADC_MSR && pd_delay > 0u &&
+        (R(TFW_IMX95_ADC_MCR) & TFW_IMX95_ADC_MCR_PWDN)) {
+        pd_delay--;                     /* this read still sees it powering down */
+    }
     if (addr == TEST_ADC_BASE + TFW_IMX95_ADC_ISR ||
         addr == TEST_ADC_BASE + TFW_IMX95_ADC_CEOCFR0) {
         w1c_off = (uint32_t)(addr - TEST_ADC_BASE);
@@ -152,6 +157,7 @@ void setUp(void)
     conversions = 0u;
     conv_delay = 0u;
     cal_delay = 0u;
+    pd_delay = 0u;
     w1c_off = 0u;
     for (unsigned ch = 0u; ch < TFW_IMX95_ADC_CHANNELS; ch++) {
         sample[ch] = (uint16_t)(0x100u * ch + 0x23u);
@@ -508,6 +514,43 @@ static void test_a_calibration_one_poll_past_the_bound_times_out_powered_down(vo
     TEST_ASSERT_EQUAL_UINT(0u, conversions);
 }
 
+/* The power-down wait polls MSR up to ADC_POLL_POWER (100000) times: a
+ * block that reports POWER_DOWN on the last poll is calibrated and read. */
+static void test_a_power_down_reached_on_the_last_poll_is_waited_for(void)
+{
+    uint16_t raw = 0x5A5Au;
+
+    /* POWER_DOWN shows on the 100000th MSR poll, the last the bound allows */
+    pd_delay = 99999u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    TEST_ASSERT_EQUAL_UINT(0u, pd_delay);
+    TEST_ASSERT_EQUAL_UINT(1u, cal_runs);
+    TEST_ASSERT_FALSE(R(TFW_IMX95_ADC_MCR) & TFW_IMX95_ADC_MCR_PWDN);
+    TEST_ASSERT_TRUE(R(TFW_IMX95_ADC_MCR) & TFW_IMX95_ADC_MCR_ADCLKSE);
+    sample[1] = 0x0468u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(1u, &raw));
+    TEST_ASSERT_EQUAL_HEX16(0x0468u, raw);
+}
+
+/* One poll past the bound: init times out before any calibration starts,
+ * and every read answers the timeout without touching the block. */
+static void test_a_power_down_one_poll_past_the_bound_is_not_calibrated(void)
+{
+    uint16_t raw = 0x5A5Au;
+    unsigned before;
+
+    /* POWER_DOWN would show on the 100001st poll, one past the bound */
+    pd_delay = 100000u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_init());
+    TEST_ASSERT_EQUAL_UINT(0u, cal_runs);
+    TEST_ASSERT_FALSE(R(TFW_IMX95_ADC_MCR) & TFW_IMX95_ADC_MCR_CALSTART);
+    before = touches;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_read(0u, &raw));
+    TEST_ASSERT_EQUAL_HEX16(0x5A5Au, raw);
+    TEST_ASSERT_EQUAL_UINT(before, touches);
+    TEST_ASSERT_EQUAL_UINT(0u, conversions);
+}
+
 #else /* TFW_IMX95_ADC_BASE == 0 */
 
 static void test_base_zero_touches_nothing(void)
@@ -556,6 +599,8 @@ int main(void)
     RUN_TEST(test_a_timed_out_read_has_cleared_its_stale_channel_flag);
     RUN_TEST(test_a_calibration_ending_on_the_last_poll_is_used);
     RUN_TEST(test_a_calibration_one_poll_past_the_bound_times_out_powered_down);
+    RUN_TEST(test_a_power_down_reached_on_the_last_poll_is_waited_for);
+    RUN_TEST(test_a_power_down_one_poll_past_the_bound_is_not_calibrated);
 #else
     RUN_TEST(test_base_zero_touches_nothing);
 #endif
