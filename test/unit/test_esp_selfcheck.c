@@ -730,6 +730,39 @@ static void test_an_adc_value_out_of_range_fails(void)
     TEST_ASSERT_TRUE(verdict_is("hal_adc", "FAIL"));
 }
 
+/* The hal_adc line carries the status and the raw reading the check judged:
+ * a 12-bit top that passes, and a refused read with the value the driver
+ * left, each printed as it came back. */
+static void test_the_adc_line_reports_the_status_and_the_raw_reading(void)
+{
+    g_adc_raw = 4095u;
+    tfw_esp_selfcheck();
+    TEST_ASSERT_NOT_NULL(strstr(line_of("hal_adc"), "hal_adc PASS status 0, raw 4095\n"));
+
+    setUp();
+    g_adc_st  = TFW_ERR_TIMEOUT;
+    g_adc_raw = 1234u;
+    tfw_esp_selfcheck();
+    TEST_ASSERT_NOT_NULL(strstr(line_of("hal_adc"), "hal_adc FAIL status 9, raw 1234\n"));
+}
+
+/* The hal_bus_1wire line carries the presence the reset saw and the byte the
+ * read returned, in that order: an idle line, then a stray presence pulse
+ * with a byte that is not all ones. */
+static void test_the_1wire_line_reports_the_presence_then_the_byte(void)
+{
+    tfw_esp_selfcheck();
+    TEST_ASSERT_NOT_NULL(strstr(line_of("hal_bus_1wire"),
+                                "hal_bus_1wire PASS presence (0 expected) 0, byte read 255\n"));
+
+    setUp();
+    g_ow_presence = 1u;
+    g_ow_byte     = 0x5Au;
+    tfw_esp_selfcheck();
+    TEST_ASSERT_NOT_NULL(strstr(line_of("hal_bus_1wire"),
+                                "hal_bus_1wire FAIL presence (0 expected) 1, byte read 90\n"));
+}
+
 static void test_a_wrong_pwm_duty_fails(void)
 {
     g_ledc_as = 127;        /* neither 128 nor 0 */
@@ -1249,6 +1282,8 @@ int main(void)
     RUN_TEST(test_a_refused_1wire_read_fails_though_the_line_looks_idle);
     RUN_TEST(test_a_gpio_readback_that_differs_fails);
     RUN_TEST(test_an_adc_value_out_of_range_fails);
+    RUN_TEST(test_the_adc_line_reports_the_status_and_the_raw_reading);
+    RUN_TEST(test_the_1wire_line_reports_the_presence_then_the_byte);
     RUN_TEST(test_a_wrong_pwm_duty_fails);
     RUN_TEST(test_a_tone_that_fails_to_start_or_stop_fails);
     RUN_TEST(test_a_refused_tone_start_waits_for_nothing_and_stops_nothing);
