@@ -622,7 +622,8 @@ static void test_no_selected_partition_resets_without_a_check(void)
 {
     selected = INVALID_INDEX;
     TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
-    TEST_ASSERT_EQUAL_STRING("ITsX", seq);
+    /* 'O' before 's': the trial settle reads otadata before every choice. */
+    TEST_ASSERT_EQUAL_STRING("ITOsX", seq);
 }
 
 static void test_a_good_chosen_slot_is_handed_off_and_loaded(void)
@@ -630,7 +631,7 @@ static void test_a_good_chosen_slot_is_handed_off_and_loaded(void)
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(0, loaded);
     TEST_ASSERT_NOT_NULL(loaded_bs);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPQBCUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPQBCUWL", seq);
     TEST_ASSERT_EQUAL_INT(ESP_IMAGE_VERIFY, verify_mode);
     TEST_ASSERT_EQUAL_HEX32(OTA0_OFF, gate_base);
     TEST_ASSERT_EQUAL_HEX32(SLOT_SIZE, gate_size);
@@ -748,7 +749,9 @@ static void test_a_chosen_factory_slot_falls_back_upward(void)
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(1, loaded);
     assert_verified(order, 3u);
-    TEST_ASSERT_EQUAL_INT(0, n_otadata);   /* the factory slot is never on trial */
+    /* One read: the trial settle's, before the choice; the factory slot is
+     * never on trial, so first_passing reads none. */
+    TEST_ASSERT_EQUAL_INT(1, n_otadata);
 }
 
 static void test_the_test_app_is_checked_alone(void)
@@ -798,7 +801,7 @@ static void test_no_appended_digest_is_refused_before_the_gate(void)
     imgs[0].verify_rc = ESP_FAIL;
     imgs[2].verify_rc = ESP_FAIL;
     TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
-    TEST_ASSERT_EQUAL_STRING("ITsOVVVX", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVVVX", seq);
     TEST_ASSERT_TRUE(logged("E:app at 0x110000 has no appended digest to bind: refused, no CDI\n"));
 }
 
@@ -913,7 +916,9 @@ static void test_a_trial_slot_with_its_authorization_is_loaded(void)
     imgs[1].secure_version = 5u;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(0, loaded);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGAZPQBCUWL", seq);
+    /* The settle runs first (the pending entry: gate, request, confirm,
+     * otadata write, clear), then the choice and the trial's own boot. */
+    TEST_ASSERT_EQUAL_STRING("ITOVSGrkwxsOVSGAZPQBCUWL", seq);
     TEST_ASSERT_EQUAL_UINT32(5u, authorized_version);
     TEST_ASSERT_EQUAL_HEX8(0x40, authorized_rec[0]);
     TEST_ASSERT_EQUAL_HEX8(0x40 + TFW_BOOT_AUTH_LEN - 1u, authorized_rec[TFW_BOOT_AUTH_LEN - 1u]);
@@ -960,7 +965,7 @@ static void test_the_fallback_below_a_trial_is_not_on_trial(void)
 static void test_a_valid_active_entry_is_no_trial(void)
 {
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
-    TEST_ASSERT_EQUAL_INT(1, n_otadata);
+    TEST_ASSERT_EQUAL_INT(2, n_otadata);   /* the trial settle's read, then the trial check's */
     TEST_ASSERT_EQUAL_INT(0, n_auth_read);
 }
 
@@ -1008,7 +1013,7 @@ static void test_unreadable_ota_data_is_no_trial(void)
     pending(1u);
     otadata_rc = ESP_FAIL;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
-    TEST_ASSERT_EQUAL_INT(1, n_otadata);
+    TEST_ASSERT_EQUAL_INT(2, n_otadata);   /* the trial settle's read, then the trial check's */
     TEST_ASSERT_EQUAL_INT(0, n_auth_read);
 }
 
@@ -1142,7 +1147,7 @@ static void test_the_cdi_is_the_hmac_of_the_measurement(void)
 {
     purpose_found = true;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPeHdQBCUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPeHdQBCUWL", seq);
     TEST_ASSERT_EQUAL_INT(ETS_EFUSE_BLOCK_KEY0 + 3, hmac_block);
     TEST_ASSERT_EQUAL_size_t(32u, hmac_len);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(imgs[1].digest, hmac_msg, 32);
@@ -1169,7 +1174,7 @@ static void test_a_refused_hmac_is_the_none_tier_with_the_cdi_cleared(void)
     hmac_rc = 1;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(0, loaded);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPeHdQBCUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPeHdQBCUWL", seq);
     TEST_ASSERT_EQUAL_UINT8(TFW_CRYPTO_NONE, built_tier);
     assert_zero(built_cdi, 32u);
     TEST_ASSERT_TRUE(logged("E:HMAC peripheral refused key block 7\n"));
@@ -1194,7 +1199,7 @@ static void test_a_retained_record_with_a_bad_crc_is_reset(void)
     crc_ret = 0x12345679u;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(1, n_mem_reset);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPQBCRUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPQBCRUWL", seq);
 }
 
 /* A cold boot's all-zero header: its CRC is all ones, and that is refused
