@@ -323,6 +323,25 @@ static void test_flash_read_of_255_unaligned_bytes(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(&flash.bytes[0x40FFu], buf, 255u);
 }
 
+/* The bounce buffer is 256 bytes: 255 bytes at an aligned address fit one
+ * bootloader_flash_read, and the same 255 bytes 3 past it (a 256-byte window
+ * holding 253 of them, then a 4-byte one for the last 2) take two. A smaller
+ * bounce takes more reads for the first, a larger one fewer for the second. */
+static void test_a_flash_read_bounces_through_256_byte_windows(void)
+{
+    uint8_t buf[255];
+
+    fill(0x4000u, 0x200u);
+    reads = 0;
+    tfw_boot_flash_read(0x4000u, buf, 255u);
+    TEST_ASSERT_EQUAL_INT(1, reads);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&flash.bytes[0x4000u], buf, 255u);
+    reads = 0;
+    tfw_boot_flash_read(0x40FFu, buf, 255u);
+    TEST_ASSERT_EQUAL_INT(2, reads);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&flash.bytes[0x40FFu], buf, 255u);
+}
+
 static void test_a_failed_flash_read_reads_as_erased(void)
 {
     uint8_t buf[40];
@@ -1010,6 +1029,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_flash_read_returns_the_bytes_at_any_offset_and_length);
     RUN_TEST(test_flash_read_of_255_unaligned_bytes);
+    RUN_TEST(test_a_flash_read_bounces_through_256_byte_windows);
     RUN_TEST(test_a_failed_flash_read_reads_as_erased);
     RUN_TEST(test_a_flash_read_failing_on_a_later_piece_reads_as_erased);
     RUN_TEST(test_flash_read_of_nothing_reads_nothing);
