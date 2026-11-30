@@ -32,6 +32,19 @@ tags_of() {
   echo "$n"
 }
 
+# inspects_of REF: how many `image inspect` calls in STUB_LOG named REF, this one included.
+inspects_of() {
+  local line n=0
+  if [ -n "${STUB_LOG:-}" ] && [ -f "$STUB_LOG" ]; then
+    while IFS= read -r line; do
+      case "$line" in
+      "image inspect "*" $1") n=$((n + 1)) ;;
+      esac
+    done <"$STUB_LOG"
+  fi
+  echo "$n"
+}
+
 # run_ref ARGS...: the image a `docker run` names, its first non-option.
 run_ref() {
   shift
@@ -70,6 +83,11 @@ tag)
     echo "Error response from daemon: creating image docker.io/library/$3 failed because it already exists, but accessing it also failed: No such image: $3" >&2
     exit 1
   fi
+  if [ "${STUB_MODE:-}" = publish_between ]; then
+    # Codex round 1 on #1310: the daemon keeps refusing this leg's tag while another leg publishes the name.
+    echo "Error response from daemon: creating image docker.io/library/$3 failed because it already exists, but accessing it also failed: No such image: $3" >&2
+    exit 1
+  fi
   echo "${STUB_TAG_ERROR:-Error response from daemon: failed to create an image $3 with target ${STUB_BUILT_ID:-} after deleting the existing one: AlreadyExists: image \"$3\" already exists}" >&2
   exit 1
   ;;
@@ -88,6 +106,13 @@ image)
       # The target reads as the built image only once a second tag landed.
       id='' label=''
       if [ "$(tags_of "$ref")" -ge 2 ]; then
+        id=${STUB_BUILT_ID:-} label=${STUB_BUILT_LABEL:-}
+      fi
+      ;;
+    publish_between:*)
+      # The target reads as no image twice; then another leg has published it as the built image.
+      id='' label=''
+      if [ "$(inspects_of "$ref")" -ge 3 ]; then
         id=${STUB_BUILT_ID:-} label=${STUB_BUILT_LABEL:-}
       fi
       ;;

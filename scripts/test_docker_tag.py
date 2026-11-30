@@ -170,6 +170,18 @@ class DockerTagRace(unittest.TestCase):
                 self.assertEqual(len(tags), 2, r.calls)
                 self.assertEqual(tags[0], tags[1], r.calls)
 
+    def test_lowercase_unreadable_target_published_mid_recovery_is_never_removed(self):
+        # Codex round 1 on #1310: another leg publishes the name between this
+        # leg's failed inspect and its next step; recovery must not remove it.
+        for rule, var in RULES:
+            with self.subTest(rule=rule):
+                r = self.build(rule, var, "", built_label=INPUTS,
+                               mode="publish_between")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("kept", r.stdout)
+                self.assertNotIn("image rm " + IMAGE + "\n", r.calls + "\n")
+                self.assertNotIn("rmi " + IMAGE + "\n", r.calls + "\n")
+
     def test_lowercase_already_exists_readable_same_image_kept(self):
         error = ("Error response from daemon: creating image docker.io/library/" + IMAGE
                  + " failed because it already exists, but accessing it also failed")
