@@ -392,6 +392,9 @@ CA 583 forbids: option bytes or provisioning).
   ([`../multi-arch/adr-mcu-dice-attestation.md`](../multi-arch/adr-mcu-dice-attestation.md)).
 - **ADR #15 open question 1**: the upstream TF-M platform is this board, not
   the NUCLEO-H563ZI.
+- **ADR #15 open question 5** (crypto tier values): closed (owner question
+  323); the key in our TF-M partition reports `TFW_CRYPTO_TRUSTZONE` (4) when
+  that provider lands; the default image reports the soft tier today.
 - **The `stm32h5` row's "enrolling over Ethernet"**: this board has Ethernet on
   board, so no W5x00 module is needed for it. With no hardware TCP/IP stack,
   an IP stack runs on the MCU; which one is the Ethernet ADR's open question 1
