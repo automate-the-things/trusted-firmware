@@ -343,6 +343,32 @@ static void test_tone_a_rate_above_the_timer_clock_is_refused_untouched(void)
     TEST_ASSERT_EQUAL_UINT16(0xEEEEu, arr);
 }
 
+/* The fastest rate the counter can toggle at is two counts a match, ARR 1:
+ * a third of the clock rounds to 2 and is taken; a hair past it rounds to 1
+ * and is refused. */
+static void test_tone_two_counts_a_match_is_the_fastest_rate_taken(void)
+{
+    uint16_t psc = 0xEEEEu;
+    uint16_t arr = 0xEEEEu;
+
+    /* 64 MHz / (2 * 16 MHz): exactly 2 counts a match. */
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_h5_tone_psc_arr(64000000u, 16000000u, &psc, &arr));
+    TEST_ASSERT_EQUAL_UINT16(0u, psc);
+    TEST_ASSERT_EQUAL_UINT16(1u, arr);
+    psc = 0xEEEEu;
+    arr = 0xEEEEu;
+    /* 21333333 Hz: 1.50000002 counts a match, rounded to 2. */
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_h5_tone_psc_arr(64000000u, 21333333u, &psc, &arr));
+    TEST_ASSERT_EQUAL_UINT16(0u, psc);
+    TEST_ASSERT_EQUAL_UINT16(1u, arr);
+    psc = 0xEEEEu;
+    arr = 0xEEEEu;
+    /* 21333334 Hz: 1.49999995 counts a match, rounded to 1: refused untouched. */
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_h5_tone_psc_arr(64000000u, 21333334u, &psc, &arr));
+    TEST_ASSERT_EQUAL_UINT16(0xEEEEu, psc);
+    TEST_ASSERT_EQUAL_UINT16(0xEEEEu, arr);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -372,5 +398,6 @@ int main(void)
     RUN_TEST(test_tone_a_rate_the_timer_cannot_reach_is_refused_untouched);
     RUN_TEST(test_tone_a_match_that_rounds_past_the_counter_takes_the_next_prescaler);
     RUN_TEST(test_tone_a_rate_above_the_timer_clock_is_refused_untouched);
+    RUN_TEST(test_tone_two_counts_a_match_is_the_fastest_rate_taken);
     return UNITY_END();
 }
