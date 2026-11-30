@@ -31,6 +31,7 @@
 static volatile uint32_t regs[8];
 static uint32_t sr_script[SR_MAX];
 static uint32_t sr_len, sr_pos, sr_seq, sr_staged, sr_armed;
+static uint32_t sr_drdy_at;     /* not 0: DRDY from this access on, 0 before */
 static uint32_t sr_writes[WR_MAX];
 static uint32_t sr_nwrites;                 /* may exceed WR_MAX: overflow */
 
@@ -49,8 +50,12 @@ static void rng_sr_commit(void)
 static uint32_t rng_sr_cell(void)
 {
     rng_sr_commit();
-    sr_staged = sr_script[sr_pos < sr_len ? sr_pos : sr_len - 1u] |
-                SR_TAG(++sr_seq);
+    sr_seq++;
+    if (sr_drdy_at != 0u) {
+        sr_staged = (sr_seq >= sr_drdy_at ? TFW_H5_RNG_SR_DRDY : 0u) | SR_TAG(sr_seq);
+    } else {
+        sr_staged = sr_script[sr_pos < sr_len ? sr_pos : sr_len - 1u] | SR_TAG(sr_seq);
+    }
     sr_pos++;
     regs[SR_CELL] = sr_staged;
     sr_armed = 1u;
@@ -116,6 +121,7 @@ void setUp(void)
         sr_writes[i] = 0u;
     }
     sr_len = sr_pos = sr_seq = sr_staged = sr_armed = sr_nwrites = 0u;
+    sr_drdy_at = 0u;
     cr_pulses = 0u;
     rcc_cr = TFW_H5_RCC_CR_HSI48RDY;
     rcc_ahb2enr = 0u;
@@ -377,6 +383,29 @@ static void test_init_sets_only_its_own_clock_bits_and_rngen(void)
     TEST_ASSERT_EQUAL_UINT32(0u, sr_nwrites);
 }
 
+/* The read waits at most 100000 RNG_SR polls for DRDY. RNG_SR access 1 is
+ * the init's, so the read's poll k is access k + 1: a word ready on poll
+ * 100000 (access 100001) is taken, with the one status read after DR; one
+ * ready a poll later is past the bound, so the read fails after exactly
+ * 100000 polls and leaves the caller's word alone. */
+static void test_the_read_gives_up_on_drdy_after_100000_polls(void)
+{
+    uint32_t out = OUT0;
+
+    sr_drdy_at = 100001u;
+    TEST_ASSERT_EQUAL_INT(0, run_read(0x5eed1234u, &out));
+    TEST_ASSERT_EQUAL_HEX32(0x5eed1234u, out);
+    TEST_ASSERT_EQUAL_UINT32(100002u, sr_seq);
+
+    setUp();
+    out = OUT0;
+    sr_drdy_at = 100002u;
+    TEST_ASSERT_EQUAL_INT(-1, run_read(0x5eed1234u, &out));
+    TEST_ASSERT_EQUAL_HEX32(OUT0, out);
+    TEST_ASSERT_EQUAL_UINT32(100001u, sr_seq);
+    TEST_ASSERT_EQUAL_UINT32(0u, sr_nwrites);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -396,5 +425,6 @@ int main(void)
     RUN_TEST(test_an_init_that_never_sees_hsi48_ready_fails_and_leaves_the_rng_off);
     RUN_TEST(test_a_seed_error_pulses_condrst_once_and_a_clock_error_never);
     RUN_TEST(test_init_sets_only_its_own_clock_bits_and_rngen);
+    RUN_TEST(test_the_read_gives_up_on_drdy_after_100000_polls);
     return UNITY_END();
 }
