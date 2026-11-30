@@ -40,6 +40,8 @@ static unsigned         close_calls, abort_calls;
 static struct tcp_pcb  *closed;                 /* the pcb tcp_close took last */
 static unsigned         sent_at_close;
 static unsigned         recved_total;
+static unsigned         output_calls;           /* tcp_output calls */
+static unsigned         sent_at_output;         /* sent_len at the last one */
 static uint8_t          fail_new;               /* tcp_new: out of pcbs */
 static err_t            fail_connect, fail_write, fail_close;
 
@@ -103,7 +105,13 @@ void tcp_arg(struct tcp_pcb *pcb, void *arg) { (void)pcb; cb_arg = arg; }
 void tcp_recv(struct tcp_pcb *pcb, tcp_recv_fn recv) { (void)pcb; recv_cb = recv; }
 void tcp_err(struct tcp_pcb *pcb, tcp_err_fn err) { (void)pcb; err_cb = err; }
 void tcp_recved(struct tcp_pcb *pcb, u16_t len) { (void)pcb; recved_total += len; }
-err_t tcp_output(struct tcp_pcb *pcb) { (void)pcb; return ERR_OK; }
+err_t tcp_output(struct tcp_pcb *pcb)
+{
+    (void)pcb;
+    output_calls++;
+    sent_at_output = sent_len;
+    return ERR_OK;
+}
 
 err_t tcp_write(struct tcp_pcb *pcb, const void *dataptr, u16_t len, u8_t apiflags)
 {
@@ -202,6 +210,7 @@ void setUp(void)
     new_calls = connect_calls = 0u;     /* connect_ip and connect_port stay */
     sent_len = close_calls = abort_calls = sent_at_close = recved_total = 0u;
     free_calls = 0u;
+    output_calls = sent_at_output = 0u;
     freed = NULL;
     closed = NULL;
     (void)tfw_link_take_reset();
@@ -636,6 +645,33 @@ static void test_a_send_larger_than_the_send_buffer_is_clipped_to_it(void)
     TEST_ASSERT_EQUAL_HEX8(2u, sent[1]);
 }
 
+/* hal_eth_wire_tcp.c:189-194: the bytes tcp_write queued go out at once,
+ * tcp_output after the write, not on lwIP's next timer tick. */
+static void test_a_send_pushes_its_segment_out_after_the_write(void)
+{
+    static const uint8_t bytes[4] = { 1u, 2u, 3u, 4u };
+
+    TEST_ASSERT_EQUAL_UINT16(4u, tfw_h5_wire_send(bytes, 4u));
+    TEST_ASSERT_EQUAL_UINT(1, output_calls);
+    TEST_ASSERT_EQUAL_UINT(4, sent_at_output);
+}
+
+/* hal_eth_wire_tcp.c:182-184 and 189-191: a send that takes nothing, for no
+ * room or a write lwIP refuses, still pushes what is already queued. */
+static void test_a_send_that_takes_nothing_still_pushes_the_queue(void)
+{
+    static const uint8_t bytes[4] = { 1u, 2u, 3u, 4u };
+
+    conn.snd_buf = 0u;
+    TEST_ASSERT_EQUAL_UINT16(0u, tfw_h5_wire_send(bytes, 4u));
+    TEST_ASSERT_EQUAL_UINT(1, output_calls);
+    conn.snd_buf = 4096u;
+    fail_write = ERR_MEM;
+    TEST_ASSERT_EQUAL_UINT16(0u, tfw_h5_wire_send(bytes, 4u));
+    TEST_ASSERT_EQUAL_UINT(2, output_calls);
+    TEST_ASSERT_EQUAL_UINT(0, sent_len);
+}
+
 /* hal_eth_wire_tcp.c:92-95: each pbuf of a chain is pushed, in order. */
 static void test_a_request_split_across_a_pbuf_chain_is_answered(void)
 {
@@ -768,6 +804,8 @@ int main(void)
     RUN_TEST(test_a_full_send_window_sends_nothing);
     RUN_TEST(test_a_write_lwip_refuses_sends_nothing);
     RUN_TEST(test_a_send_larger_than_the_send_buffer_is_clipped_to_it);
+    RUN_TEST(test_a_send_pushes_its_segment_out_after_the_write);
+    RUN_TEST(test_a_send_that_takes_nothing_still_pushes_the_queue);
     RUN_TEST(test_a_request_split_across_a_pbuf_chain_is_answered);
     RUN_TEST(test_a_full_receive_window_lands_whole);
     RUN_TEST(test_a_close_with_no_memory_for_the_fin_resets);
