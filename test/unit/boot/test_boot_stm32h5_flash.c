@@ -36,6 +36,7 @@
 #define SR_EOP     (0x1u << 16)
 #define SR_WRPERR  (0x1u << 17)
 #define SR_PGSERR  (0x1u << 18)
+#define SR_OPTCHANGEERR (0x1u << 23)   /* the last of NSSR's error flags */
 #define CR_LOCK    (0x1u << 0)
 #define CR_PG      (0x1u << 1)
 #define CR_SER     (0x1u << 2)
@@ -596,6 +597,36 @@ static void test_a_programming_error_is_internal(void)
     assert_settled();
 }
 
+/* OPTCHANGEERR, NSSR bit 23, is the last flag of TFW_H5_FLASH_SR_ERRORS: an
+ * operation that raises it fails as internal and the flag is cleared through
+ * NSCCR, as PGSERR's is. */
+static void test_the_last_error_flag_is_internal_and_cleared(void)
+{
+    static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
+
+    hw.fail = SR_OPTCHANGEERR;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL,
+                          tfw_h5_flash_update(&flash, 0xFE000u, field, sizeof field));
+    TEST_ASSERT_EQUAL_HEX32(SR_OPTCHANGEERR, regs[CCR]);
+    TEST_ASSERT_EQUAL_UINT(0u, hw.programs);
+    TEST_ASSERT_TRUE(blank(MEM + 0xFE000u, QWORD));
+    assert_settled();
+}
+
+/* An OPTCHANGEERR an earlier operation left is cleared before the write, which
+ * then lands: a set error flag would refuse it. */
+static void test_a_stale_last_error_flag_is_cleared_first(void)
+{
+    static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
+
+    regs[SR] = SR_OPTCHANGEERR;
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, 0xFE000u, field, sizeof field));
+    TEST_ASSERT_EQUAL_HEX32(SR_OPTCHANGEERR, hw.cleared & SR_OPTCHANGEERR);
+    TEST_ASSERT_EQUAL_UINT(1u, hw.programs);
+    TEST_ASSERT_EQUAL_MEMORY(field, MEM + 0xFE000u, sizeof field);
+    assert_settled();
+}
+
 static void test_an_erase_error_stops_the_rewrite(void)
 {
     uint8_t old[QWORD];
@@ -702,6 +733,8 @@ int main(void)
     RUN_TEST(test_an_interface_that_stays_locked_is_a_protected_region);
     RUN_TEST(test_a_write_protection_error_is_a_protected_region);
     RUN_TEST(test_a_programming_error_is_internal);
+    RUN_TEST(test_the_last_error_flag_is_internal_and_cleared);
+    RUN_TEST(test_a_stale_last_error_flag_is_cleared_first);
     RUN_TEST(test_an_erase_error_stops_the_rewrite);
     RUN_TEST(test_a_programming_error_stops_a_two_quad_word_write);
     RUN_TEST(test_an_erase_error_stops_a_two_sector_rewrite);
