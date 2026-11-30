@@ -5,6 +5,10 @@
  * fake descriptor rings: configuration, the OWN hand-off both ways, ring
  * wrap, the tail pointers and the error paths.
  */
+/* sigaction and setitimer. */
+#define _GNU_SOURCE
+#include <signal.h>
+#include <sys/time.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -163,6 +167,68 @@ static void test_reset_sets_swr_beside_dmamrs_other_bits(void)
     R(TFW_ETH_DMAMR) = 0x00010802u;
     TEST_ASSERT_EQUAL_INT(-1, tfw_eth_mac_reset(&m, 0u));
     TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, R(TFW_ETH_DMAMR));
+}
+
+/* A timer signal stands in for the DMA finishing its soft reset: the
+ * handler waits for the reset to set SWR, then notes DMAMR as the spinning
+ * reset left it and clears SWR, once. A tick that lands before the reset
+ * has set SWR (a late timer start) does nothing. A reset that does not wait
+ * returns before SWR is cleared. Tick 10 and later clear SWR again only as
+ * a hang guard, so a broken wait cannot hang the suite. */
+static volatile sig_atomic_t ticks;
+static volatile uint32_t seen_dmamr;
+static struct sigaction old_action;
+static volatile sig_atomic_t swr_cleared;
+
+static void on_tick(int sig)
+{
+    (void)sig;
+    ticks++;
+    if (!swr_cleared && (R(TFW_ETH_DMAMR) & TFW_ETH_DMAMR_SWR) != 0u) {
+        seen_dmamr = R(TFW_ETH_DMAMR);
+        R(TFW_ETH_DMAMR) &= ~TFW_ETH_DMAMR_SWR;
+        swr_cleared = 1;
+    } else if (ticks >= 10) {
+        R(TFW_ETH_DMAMR) &= ~TFW_ETH_DMAMR_SWR;
+    }
+}
+
+static void arm(void)
+{
+    struct sigaction sa;
+    struct itimerval it = {{0, 2000}, {0, 2000}};
+
+    ticks = 0;
+    swr_cleared = 0;
+    seen_dmamr = 0u;
+    sa.sa_handler = on_tick;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    TEST_ASSERT_EQUAL_INT(0, sigaction(SIGALRM, &sa, &old_action));
+    TEST_ASSERT_EQUAL_INT(0, setitimer(ITIMER_REAL, &it, NULL));
+}
+
+static void disarm(void)
+{
+    struct itimerval it = {{0, 0}, {0, 0}};
+
+    TEST_ASSERT_EQUAL_INT(0, setitimer(ITIMER_REAL, &it, NULL));
+    TEST_ASSERT_EQUAL_INT(0, sigaction(SIGALRM, &old_action, NULL));
+}
+
+/* The reset spins while SWR is set and returns 0 once the DMA clears it,
+ * within the budget: at the first tick DMAMR holds its mode bits and SWR,
+ * and afterwards the mode bits alone. */
+static void test_reset_returns_0_once_the_dma_clears_swr(void)
+{
+    R(TFW_ETH_DMAMR) = 0x00010802u;
+    arm();
+    int rc = tfw_eth_mac_reset(&m, 0xFFFFFFFFu);
+    disarm();
+    TEST_ASSERT_EQUAL_INT(0, rc);
+    TEST_ASSERT_EQUAL_INT(1, swr_cleared);
+    TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, seen_dmamr);
+    TEST_ASSERT_EQUAL_HEX32(0x00010802u, R(TFW_ETH_DMAMR));
 }
 
 static void test_tx_fills_the_descriptor_and_moves_the_tail(void)
@@ -536,6 +602,7 @@ int main(void)
     RUN_TEST(test_start_clears_dma_status_and_start_stop_keep_inits_setup);
     RUN_TEST(test_reset_times_out_when_swr_sticks);
     RUN_TEST(test_reset_sets_swr_beside_dmamrs_other_bits);
+    RUN_TEST(test_reset_returns_0_once_the_dma_clears_swr);
     RUN_TEST(test_tx_fills_the_descriptor_and_moves_the_tail);
     RUN_TEST(test_tx_waits_for_the_dma_and_wraps);
     RUN_TEST(test_tx_rejects_empty_and_oversize);
