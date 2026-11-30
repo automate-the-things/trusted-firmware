@@ -501,6 +501,31 @@ static void test_an_empty_pbuf_pool_drops_the_frame_and_keeps_draining(void)
     TEST_ASSERT_EQUAL_INT(0, in_child(empty_pbuf_pool));
 }
 
+/* One pass reads at most TFW_ETH_DESC_COUNT (4) answers off the ring: four
+ * dropped frames end the pass, and the frame behind them waits for the next
+ * poll, so a ring the DMA keeps refilling cannot hold the poll loop. */
+static void rx_pass_bound(void)
+{
+    static_block();
+    rx_script_reset();
+    for (unsigned i = 0u; i < TFW_ETH_DESC_COUNT; i++) {
+        rx_script_drop();
+    }
+    ka_inject_arp_request();            /* the fifth answer, in the rx_frame slot */
+    run_for(100u);                      /* one poll */
+    TEST_ASSERT_EQUAL_UINT(4u, rx_script_used);
+    TEST_ASSERT_EQUAL_size_t(60u, rx_len);      /* not read this pass */
+    tx_frames = 0u;
+    run_for(100u);                      /* the next poll takes it */
+    TEST_ASSERT_EQUAL_size_t(0u, rx_len);
+    assert_arp_reply_sent();
+}
+
+static void test_one_rx_pass_reads_at_most_the_ring_and_leaves_the_rest(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(rx_pass_bound));
+}
+
 static void failed_bmsr_read(void)
 {
     struct netif *nif;
@@ -1738,6 +1763,7 @@ int main(void)
     RUN_TEST(test_a_static_block_sets_its_address_and_mac_and_no_dhcp);
     RUN_TEST(test_a_dropped_rx_frame_does_not_hold_back_the_next_one);
     RUN_TEST(test_an_empty_pbuf_pool_drops_the_frame_and_keeps_draining);
+    RUN_TEST(test_one_rx_pass_reads_at_most_the_ring_and_leaves_the_rest);
     RUN_TEST(test_a_failed_bmsr_read_takes_a_running_link_down);
     RUN_TEST(test_a_dhcp_block_starts_dhcp_with_the_block_mac);
     RUN_TEST(test_an_all_zero_block_mac_takes_the_deviceid_mac);
