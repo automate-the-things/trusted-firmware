@@ -7,6 +7,10 @@
  * written, as the part's registers reset. The suite sits beside the SoC's
  * sources because it names the SoC's registers (lint-arch-leak).
  */
+/* sigaction and setitimer. */
+#define _GNU_SOURCE
+#include <signal.h>
+#include <sys/time.h>
 #include <stdint.h>
 
 #include "unity.h"
@@ -459,6 +463,88 @@ static void test_init_at_a_baud_too_slow_for_the_clock_leaves_off_nothing_to_und
     TEST_ASSERT_EQUAL_HEX32(0u, TFW_H5_USART_ICR);
 }
 
+/* A timer signal stands in for the transmitter: its first tick notes what
+ * the spinning call has written so far and then sets the flag it spins on
+ * (TC for the hand-over, TXE for tx). A call that does not wait returns
+ * before the first tick. Tick 10 and later set every ISR bit, so a broken
+ * wait cannot hang the suite. ISR, CR1, BRR and TDR are allocated before the
+ * timer is armed, so the handler only finds words, never adds one. */
+static volatile sig_atomic_t ticks;
+static volatile uint32_t tick_flag, seen_cr1, seen_brr, seen_tdr;
+static struct sigaction old_action;
+
+static void on_tick(int sig)
+{
+    (void)sig;
+    ticks++;
+    if (ticks == 1) {
+        seen_cr1 = TFW_H5_USART_CR1;
+        seen_brr = TFW_H5_USART_BRR;
+        seen_tdr = TFW_H5_USART_TDR;
+        TFW_H5_USART_ISR |= tick_flag;
+    } else if (ticks >= 10) {
+        TFW_H5_USART_ISR = 0xFFFFFFFFu;
+    }
+}
+
+static void arm(uint32_t flag)
+{
+    struct sigaction sa;
+    struct itimerval it = {{0, 2000}, {0, 2000}};
+
+    ticks = 0;
+    tick_flag = flag;
+    sa.sa_handler = on_tick;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    TEST_ASSERT_EQUAL_INT(0, sigaction(SIGALRM, &sa, &old_action));
+    TEST_ASSERT_EQUAL_INT(0, setitimer(ITIMER_REAL, &it, NULL));
+}
+
+static void disarm(void)
+{
+    struct itimerval it = {{0, 0}, {0, 0}};
+
+    TEST_ASSERT_EQUAL_INT(0, setitimer(ITIMER_REAL, &it, NULL));
+    TEST_ASSERT_EQUAL_INT(0, sigaction(SIGALRM, &old_action, NULL));
+}
+
+/* The hand-over waits for TC, the last byte's stop bit out, before it turns
+ * the USART off: while TC is clear CR1 and BRR are still init's, and only
+ * after it sets are they 0. */
+static void test_off_waits_for_tc_before_it_turns_the_usart_off(void)
+{
+    uint32_t brr = tfw_h5_usart_brr((uint32_t)TFW_CM_CPU_HZ, 115200u);
+
+    tfw_boot_uart_init(115200u);
+    TFW_H5_USART_ISR = TFW_H5_USART_ISR_TXE;
+    TFW_H5_USART_TDR = 0u;
+    arm(TFW_H5_USART_ISR_TC);
+    tfw_cm_boot_uart_off();
+    disarm();
+    TEST_ASSERT_TRUE(ticks >= 1);
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_USART_CR1_UE | TFW_H5_USART_CR1_RE | TFW_H5_USART_CR1_TE,
+                            seen_cr1);
+    TEST_ASSERT_EQUAL_HEX32(brr, seen_brr);
+    TEST_ASSERT_EQUAL_HEX32(0u, TFW_H5_USART_CR1);
+    TEST_ASSERT_EQUAL_HEX32(0u, TFW_H5_USART_BRR);
+}
+
+/* tx waits for TXE before it stores: while TXE is clear TDR keeps the byte
+ * before, and the new byte lands only once TXE sets. */
+static void test_tx_waits_for_txe_before_it_stores(void)
+{
+    tfw_boot_uart_init(115200u);
+    TFW_H5_USART_ISR = 0u;
+    TFW_H5_USART_TDR = 0x11u;
+    arm(TFW_H5_USART_ISR_TXE);
+    tfw_boot_uart_tx(0xA5u);
+    disarm();
+    TEST_ASSERT_TRUE(ticks >= 1);
+    TEST_ASSERT_EQUAL_HEX32(0x11u, seen_tdr);
+    TEST_ASSERT_EQUAL_HEX32(0xA5u, TFW_H5_USART_TDR);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -490,5 +576,7 @@ int main(void)
     RUN_TEST(test_tx_with_a_byte_and_an_overrun_waiting_leaves_them_for_rx);
     RUN_TEST(test_init_at_a_baud_too_fast_for_the_clock_writes_nothing);
     RUN_TEST(test_init_at_a_baud_too_slow_for_the_clock_leaves_off_nothing_to_undo);
+    RUN_TEST(test_off_waits_for_tc_before_it_turns_the_usart_off);
+    RUN_TEST(test_tx_waits_for_txe_before_it_stores);
     return UNITY_END();
 }
