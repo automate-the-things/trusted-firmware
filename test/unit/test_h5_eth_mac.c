@@ -169,21 +169,25 @@ static void test_reset_sets_swr_beside_dmamrs_other_bits(void)
     TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, R(TFW_ETH_DMAMR));
 }
 
-/* A timer signal stands in for the DMA finishing its soft reset: its first
- * tick notes DMAMR as the spinning reset left it and then clears SWR. A
- * reset that does not wait returns before the first tick. Tick 10 and later
- * clear SWR again, so a broken wait cannot hang the suite. */
+/* A timer signal stands in for the DMA finishing its soft reset: the
+ * handler waits for the reset to set SWR, then notes DMAMR as the spinning
+ * reset left it and clears SWR, once. A tick that lands before the reset
+ * has set SWR (a late timer start) does nothing. A reset that does not wait
+ * returns before SWR is cleared. Tick 10 and later clear SWR again only as
+ * a hang guard, so a broken wait cannot hang the suite. */
 static volatile sig_atomic_t ticks;
 static volatile uint32_t seen_dmamr;
 static struct sigaction old_action;
+static volatile sig_atomic_t swr_cleared;
 
 static void on_tick(int sig)
 {
     (void)sig;
     ticks++;
-    if (ticks == 1) {
+    if (!swr_cleared && (R(TFW_ETH_DMAMR) & TFW_ETH_DMAMR_SWR) != 0u) {
         seen_dmamr = R(TFW_ETH_DMAMR);
         R(TFW_ETH_DMAMR) &= ~TFW_ETH_DMAMR_SWR;
+        swr_cleared = 1;
     } else if (ticks >= 10) {
         R(TFW_ETH_DMAMR) &= ~TFW_ETH_DMAMR_SWR;
     }
@@ -195,6 +199,8 @@ static void arm(void)
     struct itimerval it = {{0, 2000}, {0, 2000}};
 
     ticks = 0;
+    swr_cleared = 0;
+    seen_dmamr = 0u;
     sa.sa_handler = on_tick;
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = 0;
@@ -220,7 +226,7 @@ static void test_reset_returns_0_once_the_dma_clears_swr(void)
     int rc = tfw_eth_mac_reset(&m, 0xFFFFFFFFu);
     disarm();
     TEST_ASSERT_EQUAL_INT(0, rc);
-    TEST_ASSERT_TRUE(ticks >= 1);
+    TEST_ASSERT_EQUAL_INT(1, swr_cleared);
     TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, seen_dmamr);
     TEST_ASSERT_EQUAL_HEX32(0x00010802u, R(TFW_ETH_DMAMR));
 }
