@@ -242,6 +242,9 @@ static int g_i2c_addr;
 static int g_i2c_probe;
 static int g_spi_cs_at_xfer;
 static int g_spi_xfers;
+/* What the SPI check last passed to spi_init and spi_xfer. */
+static int g_spi_mode, g_spi_clkdiv, g_spi_lsb, g_spi_len;
+static uint8_t g_spi_wr[4];
 /* Set-up steps the bus checks take before their probe: the status each
  * driver init, 1-Wire reset and read returns, and a logical pin the board
  * refuses to resolve (-1: none). */
@@ -426,9 +429,9 @@ tfw_status_t tfw_hal_i2c_xfer(uint8_t addr7, const uint8_t *wr, uint8_t wlen,
 tfw_status_t tfw_hal_spi_init(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
 {
     trace("spi_init ", 0u);
-    (void)mode;
-    (void)clkdiv;
-    (void)lsb_first;
+    g_spi_mode = mode;
+    g_spi_clkdiv = clkdiv;
+    g_spi_lsb = lsb_first;
     return g_spi_init_st;
 }
 
@@ -437,7 +440,8 @@ tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
 {
     trace("spi ", 0u);
     (void)cs;
-    (void)wr;
+    g_spi_len = len;
+    memcpy(g_spi_wr, wr, len < sizeof g_spi_wr ? len : sizeof g_spi_wr);
     memset(rd, 0xff, len);
     g_spi_cs_at_xfer = g_gpio_mode == TFW_PIN_OUTPUT && g_gpio_level == 1u;
     g_spi_xfers++;
@@ -583,6 +587,23 @@ static void test_the_spi_transfer_runs_with_the_chip_select_high_then_released(v
     TEST_ASSERT_EQUAL_INT(1, g_spi_xfers);
     TEST_ASSERT_TRUE(g_spi_cs_at_xfer);
     TEST_ASSERT_EQUAL_INT(TFW_PIN_INPUT, g_gpio_mode);
+}
+
+static void test_the_spi_check_sends_a5_5a_at_mode_0_1_mhz_msb_first(void)
+{
+    g_spi_mode = 0xff;
+    g_spi_clkdiv = 0xff;
+    g_spi_lsb = 0xff;
+    g_spi_len = 0;
+    memset(g_spi_wr, 0, sizeof g_spi_wr);
+    tfw_esp_selfcheck();
+    TEST_ASSERT_EQUAL_INT(0, g_spi_mode);
+    TEST_ASSERT_EQUAL_INT(1, g_spi_clkdiv); /* 1 MHz: hal_bus.c's spi_hz[1] */
+    TEST_ASSERT_EQUAL_INT(0, g_spi_lsb);
+    TEST_ASSERT_EQUAL_INT(2, g_spi_len);
+    TEST_ASSERT_EQUAL_HEX8(0xa5, g_spi_wr[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x5a, g_spi_wr[1]);
+    TEST_ASSERT_TRUE(verdict_is("hal_bus_spi", "PASS"));
 }
 
 static void test_a_failed_spi_transfer_fails_and_still_releases_the_chip_select(void)
@@ -1213,6 +1234,7 @@ int main(void)
     RUN_TEST(test_an_i2c_ack_at_the_empty_address_fails);
     RUN_TEST(test_an_i2c_bus_held_low_fails);
     RUN_TEST(test_the_spi_transfer_runs_with_the_chip_select_high_then_released);
+    RUN_TEST(test_the_spi_check_sends_a5_5a_at_mode_0_1_mhz_msb_first);
     RUN_TEST(test_a_failed_spi_transfer_fails_and_still_releases_the_chip_select);
     RUN_TEST(test_a_presence_pulse_on_the_free_pin_fails);
     RUN_TEST(test_a_1wire_line_that_reads_low_fails);
