@@ -347,6 +347,22 @@ static void test_a_retune_on_the_same_pin_resets_nothing(void)
     assert_stopped_once();
 }
 
+static void test_a_tone_moved_off_gpio_0_takes_gpio_0_back(void)
+{
+    const tfw_pinref_t a = { 0u };
+    const tfw_pinref_t b = { 4u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&a, 440u));
+    TEST_ASSERT_EQUAL_INT(0, tfw_esp_tone_gpio());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&b, 880u));
+    TEST_ASSERT_EQUAL_UINT(1u, n_reset);
+    TEST_ASSERT_EQUAL_INT(0, reset_seen);
+    TEST_ASSERT_EQUAL_UINT(1u, n_release);
+    TEST_ASSERT_EQUAL_INT(0, release_seen);
+    TEST_ASSERT_EQUAL_INT(4, tfw_esp_tone_gpio());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -365,5 +381,6 @@ int main(void)
     RUN_TEST(test_a_tone_after_notone_on_another_pin_takes_the_stopped_pin_back);
     RUN_TEST(test_a_tone_on_another_pin_forgets_the_old_pin_as_pwm_driven);
     RUN_TEST(test_a_retune_on_the_same_pin_resets_nothing);
+    RUN_TEST(test_a_tone_moved_off_gpio_0_takes_gpio_0_back);
     return UNITY_END();
 }
