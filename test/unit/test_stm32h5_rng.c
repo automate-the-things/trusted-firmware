@@ -69,10 +69,23 @@ static uint32_t rng_sr_cell(void)
  * set-then-clear pulse shows as one. */
 static uint32_t cr_pulses;
 
+/* cr_hold: after a pulse, this many RNG_CR accesses read CONDRST still set
+ * (the conditioning reset not done yet); each held access is let go at the
+ * next one, so a held read is not counted as a pulse. */
+static uint32_t cr_hold, cr_held;
+
 static uint32_t rng_cr_cell(void)
 {
+    if (cr_held != 0u) {
+        regs[0] &= ~TFW_H5_RNG_CR_CONDRST;
+        cr_held = 0u;
+    }
     if ((regs[0] & TFW_H5_RNG_CR_CONDRST) != 0u) {
         cr_pulses++;
+    } else if (cr_pulses != 0u && cr_hold != 0u) {
+        regs[0] |= TFW_H5_RNG_CR_CONDRST;
+        cr_hold--;
+        cr_held = 1u;
     }
     return 0u;
 }
@@ -123,6 +136,7 @@ void setUp(void)
     sr_len = sr_pos = sr_seq = sr_staged = sr_armed = sr_nwrites = 0u;
     sr_drdy_at = 0u;
     cr_pulses = 0u;
+    cr_hold = cr_held = 0u;
     rcc_cr = TFW_H5_RCC_CR_HSI48RDY;
     rcc_ahb2enr = 0u;
 }
@@ -438,6 +452,34 @@ static void test_the_read_gives_up_on_drdy_after_100000_polls(void)
     TEST_ASSERT_EQUAL_UINT32(0u, sr_nwrites);
 }
 
+/* hal_rng.c line 45: after a seed error's CONDRST pulse the recovery waits,
+ * for at most 100000 polls, until CONDRST reads 0 (RM0481: the conditioning
+ * reset is done). CONDRST still set on the first 99999 polls and clear on
+ * poll 100000 is waited out and the word taken; set on all 100000 fails the
+ * read with the caller's word left alone, the RNG_SR status clean throughout. */
+static void test_a_condrst_still_set_holds_the_recovery_for_at_most_100000_polls(void)
+{
+    uint32_t out = OUT0;
+
+    script(SEIS | DRDY, DRDY, DRDY);
+    cr_hold = 99999u;
+    TEST_ASSERT_EQUAL_INT(0, run_read(0x5eed1234u, &out));
+    TEST_ASSERT_EQUAL_HEX32(0x5eed1234u, out);
+    TEST_ASSERT_EQUAL_UINT32(1u, cr_pulses);
+    /* RNG_SR: init, SEIS, the write, 100000 polls, DRDY, the one after DR. */
+    TEST_ASSERT_EQUAL_UINT32(100005u, sr_seq);
+
+    setUp();
+    out = OUT0;
+    script(SEIS | DRDY, DRDY, DRDY);
+    cr_hold = 100000u;
+    TEST_ASSERT_EQUAL_INT(-1, run_read(0x5eed1234u, &out));
+    TEST_ASSERT_EQUAL_HEX32(OUT0, out);
+    TEST_ASSERT_EQUAL_UINT32(1u, cr_pulses);
+    /* RNG_SR: init, SEIS, the write, 100000 polls and no more. */
+    TEST_ASSERT_EQUAL_UINT32(100003u, sr_seq);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -459,5 +501,6 @@ int main(void)
     RUN_TEST(test_init_sets_only_its_own_clock_bits_and_rngen);
     RUN_TEST(test_an_init_that_finds_a_flag_left_latched_recovers_it_and_succeeds);
     RUN_TEST(test_the_read_gives_up_on_drdy_after_100000_polls);
+    RUN_TEST(test_a_condrst_still_set_holds_the_recovery_for_at_most_100000_polls);
     return UNITY_END();
 }
