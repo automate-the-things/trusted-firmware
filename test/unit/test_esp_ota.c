@@ -23,6 +23,7 @@
 #include "dispatch.h"
 #include "sys.h"
 #include "hal_mock.h"
+#include "crc16.h"
 
 /* The application's half of the trial, whose deadline resets an unconfirmed
  * ESP32 image into ESP-IDF's rollback: compiled in here, as this link carries
@@ -918,9 +919,11 @@ static void test_info_on_an_ended_session_with_no_description_is_internal(void)
 
 /* ------------------------------------------------- OTA_CONFIRM and the trial */
 
-static void test_confirm_ends_the_trial(void)
+static void test_confirm_writes_the_request_and_the_trial_stays(void)
 {
     uint8_t out[INFO_LEN];
+    uint8_t activate_rec[TFW_BOOT_AUTH_LEN];
+    uint16_t crc;
 
     stage_signed(4u);
     TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
@@ -930,16 +933,24 @@ static void test_confirm_ends_the_trial(void)
     TEST_ASSERT_EQUAL_UINT8(0x04u, out[2]);
     TEST_ASSERT_EQUAL_UINT8(TFW_BOOT_STATE_TRIAL, out[7]);
     TEST_ASSERT_EQUAL_UINT32(4u, get32(&out[8]));
+    memcpy(activate_rec, mock_esp.auth, sizeof activate_rec);
 
     TEST_ASSERT_EQUAL(TFW_OK, authorized_confirm());
-    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.marks);
-    TEST_ASSERT_EQUAL(ESP_OTA_IMG_VALID, mock_esp.state[1]);
-    TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+    /* Option b (owner q316): the application never marks; layer 0 verifies
+     * the request at the next reset and writes the entry VALID. */
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.marks);
+    TEST_ASSERT_EQUAL(ESP_OTA_IMG_PENDING_VERIFY, mock_esp.state[1]);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_ota_trial_on());
+    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.confirm_writes);
+    TEST_ASSERT_EQUAL_HEX8(TFW_BOOT_CONFIRM_MAGIC, mock_esp.confirm[0]);
+    TEST_ASSERT_EQUAL_MEMORY(&img[APP_LEN - 32u], &mock_esp.confirm[TFW_BOOT_CONFIRM_O_MEAS], 8u);
+    TEST_ASSERT_EQUAL_MEMORY(sig, &mock_esp.confirm[TFW_BOOT_CONFIRM_O_SIG], 64u);
+    crc = tfw_crc16(mock_esp.confirm, TFW_BOOT_CONFIRM_O_CRC);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)crc, mock_esp.confirm[TFW_BOOT_CONFIRM_O_CRC]);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(crc >> 8), mock_esp.confirm[TFW_BOOT_CONFIRM_O_CRC + 1u]);
+    TEST_ASSERT_EQUAL_MEMORY(activate_rec, mock_esp.auth, sizeof activate_rec);
     TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
-    TEST_ASSERT_EQUAL_UINT8(0u, out[2]);
-    TEST_ASSERT_EQUAL_UINT8(TFW_BOOT_STATE_GOOD, out[7]);
-    TEST_ASSERT_EQUAL_UINT32(4u, get32(&out[8]));                 /* its secure version */
-    TEST_ASSERT_EQUAL_MEMORY(&img[APP_LEN - 32u], &out[12], 32u);
+    TEST_ASSERT_EQUAL_UINT8(TFW_BOOT_STATE_TRIAL, out[7]);       /* still on trial */
 }
 
 static void test_confirm_needs_an_ota_auth_just_before(void)
@@ -947,6 +958,7 @@ static void test_confirm_needs_an_ota_auth_just_before(void)
     mock_esp.state[0] = ESP_OTA_IMG_PENDING_VERIFY;
     TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, confirm());
     TEST_ASSERT_EQUAL_UINT(0u, mock_esp.marks);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
     TEST_ASSERT_EQUAL(ESP_OTA_IMG_PENDING_VERIFY, mock_esp.state[0]);
     TEST_ASSERT_EQUAL_UINT8(1u, tfw_ota_trial_on());
 }
@@ -955,16 +967,34 @@ static void test_confirm_off_trial_is_bad_state(void)
 {
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_STATE, authorized_confirm());
     TEST_ASSERT_EQUAL_UINT(0u, mock_esp.marks);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.confirm_writes);
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
 }
 
 static void test_a_failing_confirm_leaves_the_trial_on(void)
 {
     mock_esp.state[0] = ESP_OTA_IMG_PENDING_VERIFY;
-    mock_esp.mark_err = ESP_FAIL;
+    mock_esp.auth_err = TFW_ERR_INTERNAL;     /* the request write to tfw_auth fails */
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, authorized_confirm());
-    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.marks);
+    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.confirm_writes);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.marks);
     TEST_ASSERT_EQUAL(ESP_OTA_IMG_PENDING_VERIFY, mock_esp.state[0]);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_ota_trial_on());
+}
+
+static void test_a_confirm_after_a_failed_auth_write_writes_no_mark(void)
+{
+    uint8_t blank[TFW_BOOT_CONFIRM_LEN];
+
+    stage_signed(4u);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+    boot_the_trial();
+    memset(blank, 0, sizeof blank);
+    mock_esp.auth_err = TFW_ERR_RANGE;
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, authorized_confirm());
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.marks);
+    TEST_ASSERT_EQUAL(ESP_OTA_IMG_PENDING_VERIFY, mock_esp.state[1]);
+    TEST_ASSERT_EQUAL_MEMORY(blank, mock_esp.confirm, sizeof blank);   /* nothing stored */
     TEST_ASSERT_EQUAL_UINT8(1u, tfw_ota_trial_on());
 }
 
@@ -972,7 +1002,7 @@ static void test_a_failing_confirm_leaves_the_trial_on(void)
  * TFW_OTA_TRIAL_TIMEOUT_S, written out as 60 s so a changed constant fails. */
 #define TRIAL_DEADLINE_MS 60000u
 
-static void test_a_confirm_before_the_deadline_keeps_the_image(void)
+static void test_a_confirm_does_not_stop_the_deadline_reset(void)
 {
     unsigned resets;
 
@@ -987,16 +1017,17 @@ static void test_a_confirm_before_the_deadline_keeps_the_image(void)
     tfw_ota_trial_poll();
     TEST_ASSERT_EQUAL_UINT(resets, tfw_mock_reset_count());
     TEST_ASSERT_EQUAL(TFW_OK, authorized_confirm());
-    TEST_ASSERT_EQUAL(ESP_OTA_IMG_VALID, mock_esp.state[1]);
+    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.confirm_writes);
 
-    tfw_mock_advance(1u);                     /* the deadline: confirmed, so no reset */
+    /* The deadline: the trial is still on, so it resets, and layer 0 settles
+     * the trial by the request at that reset (as tfw-boot on the AVR). */
+    tfw_mock_advance(1u);
     tfw_ota_trial_poll();
-    tfw_mock_advance(TRIAL_DEADLINE_MS);
-    tfw_ota_trial_poll();
-    TEST_ASSERT_EQUAL_UINT(resets, tfw_mock_reset_count());
-    TEST_ASSERT_EQUAL(ESP_OTA_IMG_VALID, mock_esp.state[1]);
-    TEST_ASSERT_EQUAL_UINT8(1u, mock_esp.running);
-    TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
+    TEST_ASSERT_EQUAL_UINT(resets + 1u, tfw_mock_reset_count());
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.marks);
+    TEST_ASSERT_EQUAL(ESP_OTA_IMG_PENDING_VERIFY, mock_esp.state[1]);
+    TEST_ASSERT_EQUAL_HEX8(TFW_BOOT_CONFIRM_MAGIC, mock_esp.confirm[0]);
+    TEST_ASSERT_EQUAL_MEMORY(sig, &mock_esp.confirm[TFW_BOOT_CONFIRM_O_SIG], 64u);
 }
 
 static void test_no_confirm_at_the_deadline_resets_into_the_rollback(void)
@@ -1121,11 +1152,12 @@ int main(void)
     RUN_TEST(test_stage_activate_with_no_ended_image_sets_no_boot_slot);
     RUN_TEST(test_info_on_a_running_slot_with_no_digest_is_internal);
     RUN_TEST(test_info_on_an_ended_session_with_no_description_is_internal);
-    RUN_TEST(test_confirm_ends_the_trial);
+    RUN_TEST(test_confirm_writes_the_request_and_the_trial_stays);
     RUN_TEST(test_confirm_needs_an_ota_auth_just_before);
     RUN_TEST(test_confirm_off_trial_is_bad_state);
     RUN_TEST(test_a_failing_confirm_leaves_the_trial_on);
-    RUN_TEST(test_a_confirm_before_the_deadline_keeps_the_image);
+    RUN_TEST(test_a_confirm_after_a_failed_auth_write_writes_no_mark);
+    RUN_TEST(test_a_confirm_does_not_stop_the_deadline_reset);
     RUN_TEST(test_no_confirm_at_the_deadline_resets_into_the_rollback);
     RUN_TEST(test_info_reports_a_refused_trial_as_a_fall_back);
     RUN_TEST(test_auth_activate_and_confirm_are_on_the_wire);
