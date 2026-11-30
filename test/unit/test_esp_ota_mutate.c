@@ -530,6 +530,25 @@ static void test_info_on_a_staged_slot_with_no_description_is_internal(void)
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, info(1u, out));
 }
 
+/* A session still receiving has no image to describe: OTA_INFO on slot 1
+ * reports RECEIVING with secure_version 0 and a zero digest, even with the
+ * whole image streamed into the slot, and reads no description from it. */
+static void test_info_on_a_receiving_slot_describes_nothing(void)
+{
+    uint8_t out[INFO_LEN];
+
+    signed_image(APP_LEN, 9u, 9u);
+    TEST_ASSERT_EQUAL(TFW_OK, begin(APP_LEN + TFW_BOOT_TRAILER_LEN));
+    stream(0u, APP_LEN + TFW_BOOT_TRAILER_LEN);
+    memset(out, 0xEE, sizeof out);
+    TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
+    TEST_ASSERT_EQUAL_UINT8(TFW_STAGE_RECEIVING, out[7]);
+    TEST_ASSERT_EQUAL_UINT32(0u, (uint32_t)out[8] | ((uint32_t)out[9] << 8) |
+                                 ((uint32_t)out[10] << 16) | ((uint32_t)out[11] << 24));
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, &out[12], 32u);
+    abandon();
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -559,5 +578,6 @@ int main(void)
     RUN_TEST(test_info_on_a_running_slot_with_no_description_is_internal);
     RUN_TEST(test_info_on_a_running_slot_with_no_digest_is_internal);
     RUN_TEST(test_info_on_a_staged_slot_with_no_description_is_internal);
+    RUN_TEST(test_info_on_a_receiving_slot_describes_nothing);
     return UNITY_END();
 }
