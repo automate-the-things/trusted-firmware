@@ -1694,6 +1694,32 @@ static void test_a_verification_open_on_a_closed_session_is_a_session_error(void
     TEST_ASSERT_EQUAL_HEX32(0x00000729u, status);
 }
 
+/* Only rating 0x07, unknown handle, reads as a closed session: any other
+ * refusal is the enclave's status, the handle untouched. Without a status
+ * word the rating is still read, so a closed session is still a session error. */
+static void test_a_refused_verification_open_is_a_status_error_not_a_session_error(void)
+{
+    uint32_t handle = 0x11111111u, status = 0u;
+
+    sv_open_reply(0x5E7A0001u);
+    reply[1] = 0x00000429u;   /* failure, rating 0x04: invalid parameters */
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_STATUS,
+                            tfw_ele_sign_ver_open(&chan, 0x00C0FFEEu, &handle, &status));
+    TEST_ASSERT_EQUAL_HEX32(0x00000429u, status);
+    TEST_ASSERT_EQUAL_HEX32(0x11111111u, handle);
+}
+
+static void test_a_verification_open_on_a_closed_session_without_status_is_a_session_error(void)
+{
+    uint32_t handle = 0x11111111u;
+
+    sv_open_reply(0x5E7A0001u);
+    reply[1] = 0x00000729u;   /* failure, rating 0x07: unknown handle */
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SESSION,
+                            tfw_ele_sign_ver_open(&chan, 0x00C0FFEEu, &handle, NULL));
+    TEST_ASSERT_EQUAL_HEX32(0x11111111u, handle);
+}
+
 static void test_a_verification_open_with_no_session_is_not_sent(void)
 {
     uint32_t handle = 0x11111111u;
@@ -2592,6 +2618,8 @@ int main(void)
     RUN_TEST(test_an_export_never_answered_times_out);
     RUN_TEST(test_a_good_verification_open_returns_the_handle);
     RUN_TEST(test_a_verification_open_on_a_closed_session_is_a_session_error);
+    RUN_TEST(test_a_refused_verification_open_is_a_status_error_not_a_session_error);
+    RUN_TEST(test_a_verification_open_on_a_closed_session_without_status_is_a_session_error);
     RUN_TEST(test_a_verification_open_with_no_session_is_not_sent);
     RUN_TEST(test_a_good_verification_close_sends_the_handle);
     RUN_TEST(test_a_verification_close_on_a_closed_handle_is_a_handle_error);
