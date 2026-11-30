@@ -54,9 +54,15 @@ static void gpt_run(uint32_t ticks)
     }
 }
 
+/* GPT accesses made while interrupts were unmasked. */
+static uint32_t gpt_unmasked;
+
 volatile uint32_t *tfw_test_gpt_reg(uint32_t off)
 {
     gpt_settle();
+    if (tfw_imx95_model_get()->primask == 0u) {
+        gpt_unmasked++;
+    }
     return (volatile uint32_t *)&gpt[off / 4u];
 }
 
@@ -64,6 +70,7 @@ void setUp(void)
 {
     tfw_imx95_model_reset();
     gpt_cr_seen = 0u;
+    gpt_unmasked = 0u;
     for (unsigned i = 0u; i < sizeof gpt / sizeof gpt[0]; i++) {
         gpt[i] = 0u;
     }
@@ -383,6 +390,28 @@ void test_tone_retarget_to_a_high_pin_of_the_same_bit_on_another_port_drives_it_
     (void)tfw_hal_tone_stop();
 }
 
+/* Start and stop touch the GPT only with interrupts masked, so the compare
+ * vector never runs against a half-programmed timer, and both give the caller
+ * back the mask it had: unmasked stays unmasked, already masked stays masked. */
+void test_tone_start_and_stop_mask_the_timer_and_give_back_the_callers_mask(void)
+{
+    uint32_t was;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    TEST_ASSERT_EQUAL_UINT32(0u, M->primask);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL_UINT32(0u, M->primask);
+    TEST_ASSERT_EQUAL_UINT32(0u, gpt_unmasked);
+
+    was = tfw_imx95_model_irq_save();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    TEST_ASSERT_EQUAL_UINT32(1u, M->primask);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL_UINT32(1u, M->primask);
+    tfw_imx95_model_irq_restore(was);
+    TEST_ASSERT_EQUAL_UINT32(0u, M->primask);
+}
+
 /* test_imx95_gpt_nobase: the board's base, zero until question 17 is answered.
  * Every call answers TFW_ERR_UNSUPPORTED and touches no register: no GPT
  * word, no pin direction, no NVIC enable. A stray compare interrupt does not
@@ -423,6 +452,7 @@ int main(void)
         RUN_TEST(test_tone_retune_on_the_same_pin_keeps_its_level);
         RUN_TEST(test_tone_retarget_to_the_same_bit_on_another_port_drives_the_old_pin_low);
         RUN_TEST(test_tone_retarget_to_a_high_pin_of_the_same_bit_on_another_port_drives_it_low_first);
+        RUN_TEST(test_tone_start_and_stop_mask_the_timer_and_give_back_the_callers_mask);
     }
     RUN_TEST(test_gpt_tone_440_compare);
     RUN_TEST(test_gpt_tone_31_hz_floor);
