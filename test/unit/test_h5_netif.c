@@ -1320,6 +1320,39 @@ static void test_the_bound_line_keeps_the_hundreds_digit_of_an_octet_of_100(void
     TEST_ASSERT_EQUAL_INT(0, in_child(bound_at_a_hundred));
 }
 
+/* The poll that sees the link go down says nothing on the console: the lease
+ * was said once when it bound, and a lost link is no new binding (lines
+ * 11-12, 326-330, 500-503). */
+static void flap_says_no_bound_line(void)
+{
+    struct dhcp *d;
+    ip4_addr_t ip, mask, gw;
+
+    put_block(TFW_NETCFG_DHCP, mac_a);
+    link_up_flag = 1u;
+    run_for(5000u);                                     /* still discovering */
+    d = netif_dhcp_data(netif_default);
+    TEST_ASSERT_NOT_NULL(d);
+    IP4_ADDR(&ip, 192, 0, 2, 10);       /* RFC 5737 documentation range */
+    IP4_ADDR(&mask, 255, 255, 255, 0);
+    IP4_ADDR(&gw, 192, 0, 2, 1);
+    d->state = DHCP_STATE_BOUND;
+    netif_set_addr(netif_default, &ip, &mask, &gw);
+    run_for(1000u);
+    TEST_ASSERT_EQUAL_UINT(1u, bound_says);
+
+    link_up_flag = 0u;
+    run_for(1000u);
+    TEST_ASSERT_FALSE(netif_is_link_up(netif_default));
+    TEST_ASSERT_FALSE(mac_running);
+    TEST_ASSERT_EQUAL_UINT(1u, bound_says);
+}
+
+static void test_a_lost_link_does_not_say_the_bound_line_again(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(flap_says_no_bound_line));
+}
+
 static void test_a_new_block_mac_reprograms_the_mac_before_the_next_dial(void)
 {
     TEST_ASSERT_EQUAL_INT(0, in_child(new_mac));
@@ -1775,6 +1808,7 @@ int main(void)
     RUN_TEST(test_a_static_address_set_before_any_lease_is_kept);
     RUN_TEST(test_a_static_block_written_while_unbound_applies_through_the_poll);
     RUN_TEST(test_the_bound_line_keeps_the_hundreds_digit_of_an_octet_of_100);
+    RUN_TEST(test_a_lost_link_does_not_say_the_bound_line_again);
     RUN_TEST(test_a_new_block_mac_reprograms_the_mac_before_the_next_dial);
     RUN_TEST(test_the_link_is_first_polled_link_poll_ms_after_bring_up);
     RUN_TEST(test_a_lost_link_is_seen_link_poll_ms_after_the_last_poll);
