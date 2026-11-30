@@ -356,6 +356,32 @@ static void test_a_full_batch_flushes_and_a_full_tcp_buffer_waits(void)
     TEST_ASSERT_EQUAL_HEX8(0xAA, sent[TFW_H5_WIRE_TX_BUF]);
 }
 
+/* A full batch that TCP takes only part of has room again: the next reply
+ * byte is taken at once, not held until the whole batch is out, and the rest
+ * follows in order when the frame ends. */
+static void test_a_full_batch_part_taken_takes_the_next_byte_at_once(void)
+{
+    uint8_t b;
+
+    tfw_h5_wire_open();
+    (void)tcp_feed("a");
+    (void)tfw_link_rx(&b, 0u);
+    for (unsigned i = 0u; i < TFW_H5_WIRE_TX_BUF; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try((uint8_t)i, 0u));
+    }
+    send_room = 100u;                               /* TCP takes part of it */
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try(0xAA, 0u));
+    TEST_ASSERT_EQUAL_UINT(100, sent_len);
+    send_room = 1000u;
+    tfw_link_tx_done(0u);
+    TEST_ASSERT_EQUAL_UINT(TFW_H5_WIRE_TX_BUF + 1u, sent_len);
+    for (unsigned i = 0u; i < TFW_H5_WIRE_TX_BUF; i++) {
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)i, sent[i]);
+    }
+    TEST_ASSERT_EQUAL_HEX8(0xAA, sent[TFW_H5_WIRE_TX_BUF]);
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+}
+
 /* A TCP peer that stops reading: its reply waits TFW_H5_WIRE_TX_STALL_MS at
  * most, then the connection is reset, the reply dropped, and a command on the
  * UART is read and answered as before (#584). */
@@ -737,6 +763,7 @@ int main(void)
     RUN_TEST(test_an_event_end_leaves_a_part_built_tcp_reply_batched);
     RUN_TEST(test_a_uart_byte_is_read_before_a_waiting_tcp_byte_between_frames);
     RUN_TEST(test_a_full_batch_flushes_and_a_full_tcp_buffer_waits);
+    RUN_TEST(test_a_full_batch_part_taken_takes_the_next_byte_at_once);
     RUN_TEST(test_a_peer_that_stops_reading_is_reset_and_serial_is_answered);
     RUN_TEST(test_a_slow_reader_is_not_reset);
     RUN_TEST(test_a_partly_sent_reply_finishes_on_the_next_poll);
