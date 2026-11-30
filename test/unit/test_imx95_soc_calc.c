@@ -99,6 +99,17 @@ static void test_a_quotient_just_under_8192_takes_sbr_8191(void)
     TEST_ASSERT_EQUAL_HEX32(0x1F001FFFu, reg);     /* OSR 31 (x32), SBR 8191 */
 }
 
+/* A half-way quotient rounds up: 800 baud at 24 MHz is 937.5 clocks a divisor
+ * at x32, which rounds to 938 (799.57 baud, truncated 799), so x30, SBR 1000,
+ * exactly 800 baud, wins; rounding the half down would take x32, SBR 937. */
+static void test_a_half_way_quotient_rounds_up(void)
+{
+    uint32_t reg = 0u;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpuart_baud(CLK, 800u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0x1D0003E8u, reg);     /* OSR 29 (x30), SBR 1000 */
+}
+
 /* BOTHEDGE is for ratios below 8 only, at 24 MHz:
  *   3 Mbaud is 8 clocks a bit: x8, SBR 1 and x4, SBR 2 are both exact, the
  *   higher ratio, 8, wins and samples one edge: OSR 7, BOTHEDGE clear.
@@ -189,6 +200,7 @@ int main(void)
     RUN_TEST(test_an_error_of_exactly_3_percent_is_accepted_and_one_baud_more_is_not);
     RUN_TEST(test_a_baud_below_the_divisor_is_out_of_range);
     RUN_TEST(test_a_quotient_just_under_8192_takes_sbr_8191);
+    RUN_TEST(test_a_half_way_quotient_rounds_up);
     RUN_TEST(test_a_ratio_of_8_clears_bothedge_and_a_ratio_of_7_sets_it);
     RUN_TEST(test_a_fast_divisor_is_weighed_by_its_error_as_a_slow_one_is);
     RUN_TEST(test_a_ratio_of_4_is_the_lowest_and_samples_both_edges);
