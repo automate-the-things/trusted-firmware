@@ -28,15 +28,15 @@ id() { "$docker" image inspect --format '{{.Id}}' "$1" 2>/dev/null; }
 want=$(id "$src") || want=
 have=$(id "$dst") || have=
 # Main run 46440088341: the daemon said the name "already exists, but accessing it also failed", and the
-# name read as no image. Wait for it to read; when it still does not, remove the unreadable name and tag
-# again. A name that reads is never removed: it is another leg's image, checked below.
+# name read as no image. Wait and read it again; a name that reads is checked below. While it still reads
+# as no image, tag again: docker tag re-points an existing name, so this script never removes the target,
+# and an image another leg publishes meanwhile is never deleted.
 attempt=0
 while [ -z "$have" ] && [ "$attempt" -lt 5 ]; do
   attempt=$((attempt + 1))
   sleep "${DOCKER_TAG_RETRY_SLEEP:-2}"
   have=$(id "$dst") || have=
   [ -z "$have" ] || break
-  "$docker" image rm "$dst" >/dev/null 2>&1 || true
   if err=$("$docker" tag "$src" "$dst" 2>&1); then
     echo "==> $dst: the name read as no image after a lost tag race; tagged again (attempt $attempt)"
     exit 0
