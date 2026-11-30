@@ -353,6 +353,26 @@ static void test_h5_hsi48_start_on_but_not_ready_waits_for_rdy(void)
     TEST_ASSERT_EQUAL_HEX32(ST_RCC_CR_HSI48ON, rcc.cr);
 }
 
+/* The HSI48RDY wait reads RCC_CR at most 200000 times after it sets
+ * HSI48ON: RDY on the 200000th read is in time, one read later is a
+ * timeout that leaves HSI48ON set and the other bits as they were. */
+static void test_h5_hsi48_start_waits_200000_reads_for_rdy(void)
+{
+    memset(&rcc, 0, sizeof rcc);
+    rcc.cr = 0x00040023u;
+    rcc.rdy_delay = 199999u;   /* RDY shows on the 200000th read */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_h5_hsi48_start(BASE + RCC_OFF));
+    TEST_ASSERT_EQUAL_UINT32(200000u, rcc.reads);
+
+    memset(&rcc, 0, sizeof rcc);
+    rcc.cr = 0x00040023u;
+    rcc.rdy_delay = 200000u;   /* RDY would show on the 200001st read */
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_hsi48_start(BASE + RCC_OFF));
+    TEST_ASSERT_EQUAL_UINT32(200000u, rcc.reads);
+    TEST_ASSERT_EQUAL_HEX32(0x00040023u | ST_RCC_CR_HSI48ON, rcc.cr);
+    TEST_ASSERT_EQUAL(1, rcc.writes);
+}
+
 static void test_h5_pka_verifies_a_soft_signature(void)
 {
     uint8_t sig[64];
@@ -800,6 +820,7 @@ int main(void)
     RUN_TEST(test_h5_hsi48_start_writes_nothing_when_already_ready);
     RUN_TEST(test_h5_hsi48_start_times_out_without_rdy);
     RUN_TEST(test_h5_hsi48_start_on_but_not_ready_waits_for_rdy);
+    RUN_TEST(test_h5_hsi48_start_waits_200000_reads_for_rdy);
     RUN_TEST(test_h5_pka_verifies_a_soft_signature);
     RUN_TEST(test_h5_pka_rejects_a_signature_of_another_digest);
     RUN_TEST(test_h5_pka_rejects_a_flipped_s);
