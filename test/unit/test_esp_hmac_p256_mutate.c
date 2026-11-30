@@ -114,6 +114,7 @@ static esp_err_t         hmac_err;
 static unsigned          hmac_calls;
 static unsigned          rand_calls;
 static size_t            rand_len;
+static int               rand_zero;   /* the RNG gives only zeros */
 
 bool esp_efuse_find_purpose(esp_efuse_purpose_t purpose, esp_efuse_block_t *block)
 {
@@ -172,6 +173,10 @@ void esp_fill_random(void *buf, size_t len)
 
     rand_calls++;
     rand_len = len;
+    if (rand_zero) {
+        memset(p, 0, len);
+        return;
+    }
     for (i = 0u; i < len; i++) {
         p[i] = (uint8_t)(0x3Bu + 13u * (rand_calls + i));
     }
@@ -223,6 +228,7 @@ static void reset_part(void)
     nzeroed = nlogs = 0u;
     take_calls = find_calls = hmac_calls = rand_calls = 0u;
     rand_len = 0u;
+    rand_zero = 0;
     tier_val = (uint8_t)TFW_CRYPTO_SECURE_ELEMENT;
     tier_ptr = &tier_val;
     take_ok  = 1u;
@@ -460,6 +466,22 @@ static void test_a_refused_uds_key_has_no_deviceid(void)
     assert_no_uds();
 }
 
+/* An RNG that gives only zeros leaves micro-ecc no blinding Z, so it refuses
+ * every scalar the UDS seeds: the part has no DeviceID, says why, and the seed
+ * is zeroed where the peripheral wrote it. */
+static void test_a_scalar_micro_ecc_refuses_has_no_deviceid(void)
+{
+    init_both();
+    reset_part();
+    rand_zero = 1;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
+    TEST_ASSERT_EQUAL_UINT(1u, hmac_calls);
+    TEST_ASSERT_TRUE(seed_zeroed(seed_k3));
+    TEST_ASSERT_EQUAL_UINT(2u, nlogs);
+    assert_log(1u, 'E', "deviceid: micro-ecc refused the DeviceID scalar");
+    assert_no_uds();
+}
+
 static void test_neither_held_gives_no_algorithm(void)
 {
     init_both();
@@ -541,6 +563,7 @@ int main(void)
     RUN_TEST(test_a_handoff_with_no_cdi_leaves_none);
     RUN_TEST(test_a_part_with_no_hmac_up_key_has_no_deviceid);
     RUN_TEST(test_a_refused_uds_key_has_no_deviceid);
+    RUN_TEST(test_a_scalar_micro_ecc_refuses_has_no_deviceid);
     RUN_TEST(test_neither_held_gives_no_algorithm);
     RUN_TEST(test_random_and_sha256_pass_through);
     RUN_TEST(test_counters_and_verification_are_unsupported);
