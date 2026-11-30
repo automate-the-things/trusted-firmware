@@ -1083,7 +1083,9 @@ static void test_auth_activate_and_confirm_are_on_the_wire(void)
     TEST_ASSERT_EQUAL_UINT8(TFW_BOOT_STATE_TRIAL, out[7]);
     TEST_ASSERT_EQUAL(TFW_OK, dispatch(TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, out, sizeof out));
     TEST_ASSERT_EQUAL(TFW_OK, dispatch(TFW_CMD_OTA_CONFIRM, NULL, 0u, out, sizeof out));
-    TEST_ASSERT_EQUAL(ESP_OTA_IMG_VALID, mock_esp.state[1]);
+    /* The request is for layer 0 at the next reset (owner q316 b). */
+    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.confirm_writes);
+    TEST_ASSERT_EQUAL(ESP_OTA_IMG_PENDING_VERIFY, mock_esp.state[1]);
     TEST_ASSERT_EQUAL_UINT8(1u, mock_esp.running);
 }
 
