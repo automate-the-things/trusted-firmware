@@ -10,7 +10,9 @@
 #include <signal.h>
 #include <sys/time.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "unity.h"
 #include "hal_eth_mac.h"
@@ -162,11 +164,46 @@ static void test_reset_times_out_when_swr_sticks(void)
 /* The reset sets SWR with a read-modify-write of DMAMR: the mode bits
  * already there are kept beside it, and a budget of no spins times out
  * on the first look. */
+/* A one-shot tick of 50 ms of the process's own user CPU (ITIMER_VIRTUAL)
+ * stands in for the DMA: it clears SWR. Time spent descheduled never advances
+ * it, so correct code (one look, well under a microsecond of CPU) never sees
+ * it; a reset that keeps polling (the 2^32-poll `--spin == 0u` mutant, or one
+ * that never stops) is freed by it and returns 0, so the test fails, not hangs.
+ * 50 ms is over five scheduler ticks of CPU charge even at HZ=100. */
+static volatile sig_atomic_t vt_cleared;
+
+static void on_vt_tick(int sig)
+{
+    (void)sig;
+    R(TFW_ETH_DMAMR) &= ~TFW_ETH_DMAMR_SWR;
+    vt_cleared = 1;
+}
+
+static void assert_zero_budget_reset_looks_once(void)
+{
+    struct sigaction sa;
+    struct sigaction old_vt;
+    struct itimerval on = {{0, 0}, {0, 50000}};
+    struct itimerval off = {{0, 0}, {0, 0}};
+
+    R(TFW_ETH_DMAMR) = 0x00010802u;
+    vt_cleared = 0;
+    sa.sa_handler = on_vt_tick;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    TEST_ASSERT_EQUAL_INT(0, sigaction(SIGVTALRM, &sa, &old_vt));
+    TEST_ASSERT_EQUAL_INT(0, setitimer(ITIMER_VIRTUAL, &on, NULL));
+    int rc = tfw_eth_mac_reset(&m, 0u);
+    TEST_ASSERT_EQUAL_INT(0, setitimer(ITIMER_VIRTUAL, &off, NULL));
+    TEST_ASSERT_EQUAL_INT(0, sigaction(SIGVTALRM, &old_vt, NULL));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, vt_cleared, "zero-budget reset kept polling past its one look");
+    TEST_ASSERT_EQUAL_INT(-1, rc);
+    TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, R(TFW_ETH_DMAMR));
+}
+
 static void test_reset_sets_swr_beside_dmamrs_other_bits(void)
 {
-    R(TFW_ETH_DMAMR) = 0x00010802u;
-    TEST_ASSERT_EQUAL_INT(-1, tfw_eth_mac_reset(&m, 0u));
-    TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, R(TFW_ETH_DMAMR));
+    assert_zero_budget_reset_looks_once();
 }
 
 /* A timer signal stands in for the DMA finishing its soft reset: the
@@ -229,6 +266,14 @@ static void test_reset_returns_0_once_the_dma_clears_swr(void)
     TEST_ASSERT_EQUAL_INT(1, swr_cleared);
     TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, seen_dmamr);
     TEST_ASSERT_EQUAL_HEX32(0x00010802u, R(TFW_ETH_DMAMR));
+}
+
+/* A budget of no spins is one look and no more: the CPU-time tick of
+ * assert_zero_budget_reset_looks_once() frees any reset that polls on, which
+ * then returns 0 and fails, while descheduling cannot touch correct code. */
+static void test_a_reset_with_no_budget_gives_up_before_the_dma_can_finish(void)
+{
+    assert_zero_budget_reset_looks_once();
 }
 
 static void test_tx_fills_the_descriptor_and_moves_the_tail(void)
@@ -603,6 +648,7 @@ int main(void)
     RUN_TEST(test_reset_times_out_when_swr_sticks);
     RUN_TEST(test_reset_sets_swr_beside_dmamrs_other_bits);
     RUN_TEST(test_reset_returns_0_once_the_dma_clears_swr);
+    RUN_TEST(test_a_reset_with_no_budget_gives_up_before_the_dma_can_finish);
     RUN_TEST(test_tx_fills_the_descriptor_and_moves_the_tail);
     RUN_TEST(test_tx_waits_for_the_dma_and_wraps);
     RUN_TEST(test_tx_rejects_empty_and_oversize);
