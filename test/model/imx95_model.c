@@ -204,6 +204,10 @@ static void on_read(enum reg r, uint32_t idx)
 {
     struct tfw_imx95_model *m = &tfw_imx95_model;
 
+    if (r == R_CS && m->wdog.ulk_wait != 0u && --m->wdog.ulk_wait == 0u) {
+        m->wdog.unlocked = 1u;   /* the unlock window opens late */
+    }
+
     if (r == R_SHM && idx == 1u) {
         m->scmi.status_reads++;   /* channel_status, +0x04 */
     }
@@ -249,7 +253,8 @@ static void wdog_write_cnt(uint32_t v)
     struct tfw_imx95_model *m = &tfw_imx95_model;
 
     if (v == KEY_UNLOCK && !m->wdog.fixed) {
-        m->wdog.unlocked = 1u;
+        m->wdog.unlocked = m->wdog.ulk_reads == 0u;
+        m->wdog.ulk_wait = m->wdog.ulk_reads;
         m->wdog.rcs      = 0u;
         m->wdog.unlocks++;
     } else if (v == KEY_REFRESH && (m->wdog.cs & CS_CMD32EN) != 0u) {
