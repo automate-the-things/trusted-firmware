@@ -480,6 +480,37 @@ void test_a_restart_of_channel_two_leaves_channel_one_stoppable(void)
     assert_low_output(10u);
 }
 
+void test_the_last_pin_of_a_bank_is_routed_and_stopped(void)
+{
+    tfw_pwmref_t top = ref_of(1u);
+
+    top.bit = 15u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pwm_write(&top, 100u));
+    TEST_ASSERT_EQUAL_HEX32(0x20000000u, TFW_H5_GPIO_AFRH(GPIOH));
+    TEST_ASSERT_EQUAL_HEX32(0x80000000u, TFW_H5_GPIO_MODER(GPIOH));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pwm_stop(&top));
+    TEST_ASSERT_EQUAL_HEX32(0x40000000u, TFW_H5_GPIO_MODER(GPIOH));
+    TEST_ASSERT_EQUAL_HEX32(0x80000000u, TFW_H5_GPIO_BSRR(GPIOH));
+}
+
+void test_the_last_bank_is_clocked_and_routed(void)
+{
+    const uint32_t gpioi = tfw_h5_gpio_base(TFW_H5_GPIOA_BASE, TFW_H5_GPIO_STRIDE, 8u);
+    tfw_pwmref_t ref = ref_of(1u);
+
+    ref.port = 8u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pwm_write(&ref, 100u));
+    TEST_ASSERT_EQUAL_HEX32(0x00000100u, TFW_H5_RCC_AHB2ENR);
+    TEST_ASSERT_EQUAL_HEX32(0x00000200u, TFW_H5_GPIO_AFRH(gpioi));
+    TEST_ASSERT_EQUAL_HEX32(0x00200000u, TFW_H5_GPIO_MODER(gpioi));
+    TEST_ASSERT_EQUAL_HEX32(0u, TFW_H5_GPIO_MODER(GPIOH));
+    TFW_H5_RCC_AHB2ENR = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pwm_stop(&ref));
+    TEST_ASSERT_EQUAL_HEX32(0x00000100u, TFW_H5_RCC_AHB2ENR);
+    TEST_ASSERT_EQUAL_HEX32(0x00100000u, TFW_H5_GPIO_MODER(gpioi));
+    TEST_ASSERT_EQUAL_HEX32(0x04000000u, TFW_H5_GPIO_BSRR(gpioi));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -513,5 +544,7 @@ int main(void)
     RUN_TEST(test_a_stop_keeps_the_other_ahb2_bank_enables);
     RUN_TEST(test_a_stop_of_each_live_channel_in_turn_turns_each_off);
     RUN_TEST(test_a_restart_of_channel_two_leaves_channel_one_stoppable);
+    RUN_TEST(test_the_last_pin_of_a_bank_is_routed_and_stopped);
+    RUN_TEST(test_the_last_bank_is_clocked_and_routed);
     return UNITY_END();
 }
