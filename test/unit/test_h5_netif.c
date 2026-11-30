@@ -1267,6 +1267,34 @@ static void new_mac(void)
     TEST_ASSERT_EQUAL_INT(1, reconcile_from_block());
 }
 
+/* An octet of exactly 100 keeps its hundreds digit on the bound line: the
+ * lease is put in place by hand in a fresh child, so the poll says it once. */
+static void bound_at_a_hundred(void)
+{
+    struct dhcp *d;
+    ip4_addr_t ip, mask, gw;
+
+    put_block(TFW_NETCFG_DHCP, mac_a);
+    link_up_flag = 1u;
+    run_for(5000u);                                     /* still discovering */
+    TEST_ASSERT_EQUAL_UINT(0u, bound_says);
+    d = netif_dhcp_data(netif_default);
+    TEST_ASSERT_NOT_NULL(d);
+    IP4_ADDR(&ip, 192, 0, 2, 100);      /* RFC 5737 documentation range */
+    IP4_ADDR(&mask, 255, 255, 255, 0);
+    IP4_ADDR(&gw, 192, 0, 2, 1);
+    d->state = DHCP_STATE_BOUND;
+    netif_set_addr(netif_default, &ip, &mask, &gw);
+    run_for(1000u);
+    TEST_ASSERT_EQUAL_UINT(1u, bound_says);
+    TEST_ASSERT_EQUAL_STRING("eth: dhcp bound 192.0.2.100\r\n", bound_line);
+}
+
+static void test_the_bound_line_keeps_the_hundreds_digit_of_an_octet_of_100(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(bound_at_a_hundred));
+}
+
 static void test_a_new_block_mac_reprograms_the_mac_before_the_next_dial(void)
 {
     TEST_ASSERT_EQUAL_INT(0, in_child(new_mac));
@@ -1720,6 +1748,7 @@ int main(void)
     RUN_TEST(test_a_switch_to_static_stops_dhcp_and_keeps_the_block_address);
     RUN_TEST(test_a_static_address_set_before_any_lease_is_kept);
     RUN_TEST(test_a_static_block_written_while_unbound_applies_through_the_poll);
+    RUN_TEST(test_the_bound_line_keeps_the_hundreds_digit_of_an_octet_of_100);
     RUN_TEST(test_a_new_block_mac_reprograms_the_mac_before_the_next_dial);
     RUN_TEST(test_the_link_is_first_polled_link_poll_ms_after_bring_up);
     RUN_TEST(test_a_lost_link_is_seen_link_poll_ms_after_the_last_poll);
