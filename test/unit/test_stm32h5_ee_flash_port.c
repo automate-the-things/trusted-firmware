@@ -309,6 +309,27 @@ static void test_a_wait_that_spins_leaves_the_mask_to_its_caller(void)
     TEST_ASSERT_EQUAL_UINT(0u, stub_dsbs);
 }
 
+static void test_a_long_erase_holds_the_wait_until_bsy_clears(void)
+{
+    sr_regs[NSSR] = TFW_H5_FLASH_SR_BSY;
+    bsy_at = 999u;
+    tfw_h5_flash_wait(&model);
+    TEST_ASSERT_EQUAL_UINT(999u, polls);
+    TEST_ASSERT_EQUAL_HEX32(0u, sr_regs[NSSR]);
+}
+
+static void test_a_long_wbne_to_dbne_handover_holds_the_wait_to_the_end(void)
+{
+    sr_regs[NSSR] = TFW_H5_FLASH_SR_WBNE;
+    wbne_at = 400u;
+    rise_bits = TFW_H5_FLASH_SR_DBNE;
+    rise_at = 400u;
+    fall_at = 900u;
+    tfw_h5_flash_wait(&model);
+    TEST_ASSERT_EQUAL_UINT(900u, polls);
+    TEST_ASSERT_EQUAL_HEX32(0u, sr_regs[NSSR]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -329,5 +350,7 @@ int main(void)
     RUN_TEST(test_dbne_rising_as_wbne_clears_holds_the_wait);
     RUN_TEST(test_a_wait_that_spins_leaves_eop_and_the_errors_for_the_caller);
     RUN_TEST(test_a_wait_that_spins_leaves_the_mask_to_its_caller);
+    RUN_TEST(test_a_long_erase_holds_the_wait_until_bsy_clears);
+    RUN_TEST(test_a_long_wbne_to_dbne_handover_holds_the_wait_to_the_end);
     return UNITY_END();
 }
