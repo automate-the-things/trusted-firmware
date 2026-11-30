@@ -473,6 +473,39 @@ static void test_a_new_connection_starts_clean(void)
     TEST_ASSERT_EQUAL_UINT(1, recved_total);
 }
 
+/* The stall bound is the peer's own: a peer dropped while its reply stalled
+ * leaves no stall behind, so the next peer, stalling a whole bound later, is
+ * given a whole TFW_H5_WIRE_TX_STALL_MS from its own first refused send. */
+static void test_a_new_peer_starts_its_own_stall_bound(void)
+{
+    uint8_t b;
+
+    tfw_h5_wire_open();
+    (void)tcp_feed("a");
+    (void)tfw_link_rx(&b, 0u);
+    send_room = 0u;                                 /* the peer reads nothing */
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try('1', 0u));
+    tfw_link_tx_done(0u);                           /* its stall starts at 1000 */
+    tfw_h5_wire_drop();                             /* the listener replaces it */
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+
+    fake_ms += TFW_H5_WIRE_TX_STALL_MS;             /* 3000 */
+    tfw_h5_wire_open();
+    (void)tcp_feed("b");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_HEX8('b', b);
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try('2', 0u));
+    tfw_link_tx_done(0u);                           /* the new stall starts */
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+    fake_ms += TFW_H5_WIRE_TX_STALL_MS - 1u;        /* 4999 */
+    tfw_link_poll();
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+    fake_ms += 1u;                                  /* 5000: its own bound */
+    tfw_link_poll();
+    TEST_ASSERT_EQUAL_UINT(1, abort_calls);
+    TEST_ASSERT_EQUAL_UINT(0, sent_len);
+}
+
 static void test_tcp_admits_the_ethernet_allow_list_only(void)
 {
     uint8_t b;
@@ -709,6 +742,7 @@ int main(void)
     RUN_TEST(test_a_partly_sent_reply_finishes_on_the_next_poll);
     RUN_TEST(test_a_reply_owed_to_a_dropped_peer_is_discarded);
     RUN_TEST(test_a_new_connection_starts_clean);
+    RUN_TEST(test_a_new_peer_starts_its_own_stall_bound);
     RUN_TEST(test_tcp_admits_the_ethernet_allow_list_only);
     RUN_TEST(test_a_half_closed_peer_is_answered_then_closed);
     RUN_TEST(test_a_diagnostic_waits_for_the_frame_in_flight);
