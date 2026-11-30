@@ -424,6 +424,31 @@ static void drop_and_wait(void)
     tfw_mock_advance(TFW_H5_WIRE_REDIAL_MS);
 }
 
+/* hal_eth_wire_tcp.c:126-129: every connection, the first and a redialled
+ * one, is probed after 15 s of silence, then 3 times 5 s apart, so a dead
+ * peer is found 30 s after its last byte. */
+static void test_each_connection_probes_after_15_s_then_3_times_5_s_apart(void)
+{
+#if LWIP_TCP_KEEPALIVE
+    TEST_ASSERT_EQUAL_UINT32(15000u, TFW_H5_WIRE_KEEP_IDLE_MS);
+    TEST_ASSERT_EQUAL_UINT32(5000u, TFW_H5_WIRE_KEEP_INTVL_MS);
+    TEST_ASSERT_EQUAL_UINT32(3u, TFW_H5_WIRE_KEEP_CNT);
+    TEST_ASSERT_EQUAL_UINT32(15000u, conn.keep_idle);
+    TEST_ASSERT_EQUAL_UINT32(5000u, conn.keep_intvl);
+    TEST_ASSERT_EQUAL_UINT32(3u, conn.keep_cnt);
+    drop_and_wait();
+    tfw_h5_wire_dial_poll();            /* tcp_new hands back a zeroed pcb */
+    TEST_ASSERT_EQUAL_UINT(1, connect_calls);
+    connect_answers(ERR_OK);
+    TEST_ASSERT_TRUE(ip_get_option(&conn, SOF_KEEPALIVE) != 0);
+    TEST_ASSERT_EQUAL_UINT32(15000u, conn.keep_idle);
+    TEST_ASSERT_EQUAL_UINT32(5000u, conn.keep_intvl);
+    TEST_ASSERT_EQUAL_UINT32(3u, conn.keep_cnt);
+#else
+    TEST_FAIL_MESSAGE("LWIP_TCP_KEEPALIVE is off: a silent peer is never found dead");
+#endif
+}
+
 /* hal_eth_wire_tcp.c:155-156: tcp_new out of pcbs, the next try after the wait. */
 static void test_no_pcb_from_lwip_dials_nothing_until_the_backoff(void)
 {
@@ -791,6 +816,7 @@ int main(void)
     RUN_TEST(test_a_redial_reconciles_the_netif_with_the_block_it_dials);
     RUN_TEST(test_no_dial_while_the_netif_is_not_ready_on_the_block);
     RUN_TEST(test_a_silent_peer_is_found_dead_by_keepalive_and_redialled);
+    RUN_TEST(test_each_connection_probes_after_15_s_then_3_times_5_s_apart);
     RUN_TEST(test_no_pcb_from_lwip_dials_nothing_until_the_backoff);
     RUN_TEST(test_a_connect_lwip_refuses_aborts_the_pcb_and_doubles_the_wait);
     RUN_TEST(test_the_redial_wait_stops_doubling_at_its_cap);
