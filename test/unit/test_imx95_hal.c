@@ -508,6 +508,20 @@ static void test_gpio_a_read_is_its_own_line_alone(void)
     TEST_ASSERT_EQUAL_UINT8(1u, lvl);
 }
 
+/* The bank is shared with the A55 and other cores: INPUT clears one PDDR bit
+ * only, and with interrupts masked, as OUTPUT sets it. */
+static void test_gpio_input_clears_one_direction_bit_with_interrupts_masked(void)
+{
+    const tfw_pinref_t pin = { .port = 1u, .bit = 1u };
+
+    m->gpio[1].pddr = 0x80000003u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin, TFW_PIN_INPUT));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x80000001u, m->gpio[1].pddr);    /* bits 0, 31 untouched */
+    TEST_ASSERT_EQUAL_UINT32(0u, m->gpio[1].pddr_unmasked);
+    TEST_ASSERT_EQUAL_HEX32(0u, m->gpio[0].pddr | m->gpio[2].pddr);
+}
+
 /* The bank is shared with the A55 and other cores: OUTPUT sets one PDDR bit only. */
 static void test_gpio_output_keeps_the_banks_other_directions(void)
 {
@@ -769,6 +783,7 @@ int main(void)
     RUN_TEST(test_gpio_input_reads_pdir);
     RUN_TEST(test_gpio_a_read_is_its_own_line_alone);
     RUN_TEST(test_gpio_output_keeps_the_banks_other_directions);
+    RUN_TEST(test_gpio_input_clears_one_direction_bit_with_interrupts_masked);
     RUN_TEST(test_gpio_pullup_is_unsupported_and_writes_nothing);
     RUN_TEST(test_gpio_any_nonzero_level_drives_the_line_high);
     RUN_TEST(test_gpio_a_bad_pin_is_bad_pin_even_for_the_pullup);
