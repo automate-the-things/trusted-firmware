@@ -2509,6 +2509,44 @@ static void test_an_attestation_with_no_layout_is_not_sent(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.req_len);
 }
 
+/* The nonce may run up to the word before the CRC word and no further: a
+ * 16-byte nonce from word 5 of a 10-word request ends on word 8, sent whole,
+ * the CRC word after it. */
+static void test_a_long_nonce_may_end_on_the_word_before_the_crc(void)
+{
+    static const struct tfw_ele_attest_layout l = { 0x9Au, 10u, 2u, 1u, 5u, 2u, 3u, 4u, 256u };
+
+    att_reply();
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_dev_attest(&chan, &l, 0x5E550001u, nonce16, 16u,
+                                                  0x0000000120002000uLL, 256u, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(10u, m->ele.req_len);
+    TEST_ASSERT_EQUAL_HEX32(0x00000001u, m->ele.req[2]);   /* address, high */
+    TEST_ASSERT_EQUAL_HEX32(0x20002000u, m->ele.req[3]);   /* address, low */
+    TEST_ASSERT_EQUAL_HEX32(0x00000100u, m->ele.req[4]);   /* the report's size */
+    TEST_ASSERT_EQUAL_HEX32(0x03020100u, m->ele.req[5]);
+    TEST_ASSERT_EQUAL_HEX32(0x0F0E0D0Cu, m->ele.req[8]);
+    TEST_ASSERT_EQUAL_HEX32(req_crc(10u), m->ele.req[9]);
+}
+
+/* A nonce's room is its own length: a 4-byte nonce takes the last word before
+ * the CRC word, where a 16-byte one would run into it and is not sent. */
+static void test_a_short_nonce_may_take_the_last_field_word_a_long_one_may_not(void)
+{
+    static const uint8_t nonce4[TFW_ELE_ATTEST_NONCE_SHORT] = { 0xDEu, 0xADu, 0xBEu, 0xEFu };
+    static const struct tfw_ele_attest_layout l = { 0x9Au, 10u, 2u, 1u, 8u, 2u, 3u, 4u, 256u };
+
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_LAYOUT, tfw_ele_dev_attest(&chan, &l, 1u, nonce16, 16u,
+                                                                 0x2000u, 256u, NULL));
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.req_len);
+    att_reply();
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_dev_attest(&chan, &l, 1u, nonce4, 4u, 0x2000u, 256u, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(10u, m->ele.req_len);
+    TEST_ASSERT_EQUAL_HEX32(0xEFBEADDEu, m->ele.req[8]);
+    TEST_ASSERT_EQUAL_HEX32(req_crc(10u), m->ele.req[9]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -2664,5 +2702,7 @@ int main(void)
     RUN_TEST(test_an_attestation_never_answered_times_out);
     RUN_TEST(test_an_attestation_with_no_session_or_too_small_a_buffer_is_not_sent);
     RUN_TEST(test_an_attestation_with_no_layout_is_not_sent);
+    RUN_TEST(test_a_long_nonce_may_end_on_the_word_before_the_crc);
+    RUN_TEST(test_a_short_nonce_may_take_the_last_field_word_a_long_one_may_not);
     return UNITY_END();
 }
