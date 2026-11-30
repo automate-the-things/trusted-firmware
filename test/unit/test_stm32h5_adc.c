@@ -538,6 +538,30 @@ static void test_a_timed_out_conversion_never_answers_the_next_read(void)
     TEST_ASSERT_EQUAL_UINT(0u, m.errors);
 }
 
+/* The wait for EOC gives up after exactly tfw_h5_spins_us(TFW_CM_CPU_HZ,
+ * TFW_H5_ADC_POLL_US) ISR polls: a conversion ending on the last poll is
+ * taken, one ending a poll later is a timeout. */
+static void test_the_eoc_wait_polls_isr_exactly_its_bound(void)
+{
+    uint32_t bound = tfw_h5_spins_us(TFW_CM_CPU_HZ, TFW_H5_ADC_POLL_US);
+    uint16_t raw   = 0xFFFFu;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    m.sample[2] = 0x0222u;
+    m.hang_eoc  = 1u;
+    m.late_eoc  = bound;                     /* ends on the last poll */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(2u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0x0222u, raw);
+    raw        = 0xFFFFu;
+    m.late_eoc = bound + 1u;                 /* one poll past the bound */
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_read(2u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);                          /* not written */
+    TEST_ASSERT_EQUAL_UINT(2u, m.nconv);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
 static void test_a_conversion_that_will_not_stop_refuses_later_reads(void)
 {
     uint16_t raw = 0xFFFFu;
@@ -747,6 +771,7 @@ int main(void)
     RUN_TEST(test_a_second_init_waits_for_its_own_adrdy);
     RUN_TEST(test_a_read_does_not_take_the_last_reads_eoc_for_its_own);
     RUN_TEST(test_a_timed_out_conversion_never_answers_the_next_read);
+    RUN_TEST(test_the_eoc_wait_polls_isr_exactly_its_bound);
     RUN_TEST(test_a_conversion_that_will_not_stop_refuses_later_reads);
     RUN_TEST(test_a_channel_past_the_board_is_refused_before_any_access);
     RUN_TEST(test_a_refused_read_writes_no_register);
