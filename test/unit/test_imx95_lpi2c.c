@@ -77,6 +77,7 @@ static struct {
     unsigned stops;       /* STOPs the bus saw */
     unsigned unmodelled;
     unsigned accesses;    /* every register access */
+    unsigned msr_reads;   /* MSR accesses that wrote nothing */
     int      stall;       /* the bus never runs a command */
     int      nack_addr;   /* the target does not answer */
     int      nack_at;     /* the data byte the target refuses, -1 none */
@@ -269,6 +270,9 @@ static void settle(void)
         md.busy        = 0u;
         md.msr        |= MSR_ALF;
         md.lost_logn   = md.logn;
+    }
+    if (pending == R_MSR && now == presented) {
+        md.msr_reads++;
     }
     pending = R_NONE;
     run();
@@ -557,6 +561,21 @@ static void test_lpi2c_a_transfer_that_never_ends_times_out(void)
     TEST_ASSERT_EQUAL_UINT(0u, md.stops);
 }
 
+/* Each wait gives up after exactly LPI2C_SPIN (200000) reads of MSR: the
+ * stalled write reads it once for the START's TDF, 200000 times for the data
+ * byte's TDF, then 200000 times for the STOP's SDF after the flush. */
+static void test_lpi2c_each_wait_reads_msr_exactly_lpi2c_spin_times(void)
+{
+    static const uint8_t wr[] = { 0x01u, 0x02u };
+
+    md.stall     = 1;
+    md.msr_reads = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(1u + 200000u + 200000u, md.msr_reads);
+    TEST_ASSERT_EQUAL_UINT(0u, md.stops);
+}
+
 /* Another master wins the second of three bytes: this master no longer owns
  * the bus and no SDF of its own follows. BUSY, not TIMEOUT; the FIFOs
  * flushed, no STOP queued after ALF, and the next transfer works. */
@@ -814,6 +833,7 @@ int main(void)
     RUN_TEST(test_lpi2c_a_nack_that_halts_the_stop_queues_a_second_stop);
     RUN_TEST(test_lpi2c_after_a_nack_that_halts_the_stop_the_next_transfer_works);
     RUN_TEST(test_lpi2c_a_transfer_that_never_ends_times_out);
+    RUN_TEST(test_lpi2c_each_wait_reads_msr_exactly_lpi2c_spin_times);
     RUN_TEST(test_lpi2c_arbitration_lost);
     RUN_TEST(test_lpi2c_arbitration_lost_at_the_stop);
     RUN_TEST(test_lpi2c_fifo_error);
