@@ -710,6 +710,24 @@ static void test_the_unlock_wait_gives_up_after_1000_reads(void)
     TEST_ASSERT_EQUAL_HEX32(0x00001234u, m->wdog.toval);
 }
 
+/* A configuration whose CS write is refused never sees CS.RCS: the
+ * reconfiguration wait reads CS at most 1000 times and the call returns.
+ * With the unlock window 3000 CS reads away it never opens: the unlock wait
+ * takes 1000 reads, the RCS wait 1000 more, so 1000 are left. */
+static void test_the_reconfiguration_wait_gives_up_after_1000_reads(void)
+{
+    m->wdog.ulk_reads = 3000u;
+    m->wdog.toval     = 0x00001234u;
+    tfw_imx95_model_watchdog_arm();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1000u, m->wdog.ulk_wait);   /* 2000 CS reads */
+    TEST_ASSERT_EQUAL_UINT8(0u, m->wdog.unlocked);
+    TEST_ASSERT_EQUAL_UINT8(0u, m->wdog.rcs);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->wdog.unlocks);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->wdog.refused);       /* TOVAL and CS */
+    TEST_ASSERT_EQUAL_HEX32(0x00001234u, m->wdog.toval);
+}
+
 /* ---------------------------------------------------------------- reset cause */
 
 /* The tree reads no M7 reset-status register: the SoC hands the marker to
@@ -764,6 +782,7 @@ int main(void)
     RUN_TEST(test_a_locked_watchdog_does_not_park_the_core);
     RUN_TEST(test_the_configuration_waits_for_the_unlock_window);
     RUN_TEST(test_the_unlock_wait_gives_up_after_1000_reads);
+    RUN_TEST(test_the_reconfiguration_wait_gives_up_after_1000_reads);
     RUN_TEST(test_reset_cause_is_the_marker_decoded);
     return UNITY_END();
 }
