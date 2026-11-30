@@ -273,6 +273,38 @@ static void test_a_reply_that_exactly_fits_is_taken(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
+/* The command is copied word by word up to its length and no further: a
+ * 12-byte payload that fills the channel's room leaves the word after it,
+ * past the channel, as it was. */
+static void test_a_command_that_exactly_fits_writes_nothing_past_it(void)
+{
+    chan.shm_len     = 0x1Cu + 12u;  /* room for the 12-byte payload, no more */
+    m->scmi.shm[10]  = 0xA5A5A5A5u;  /* the word after the payload (7, 8, 9) */
+    tfw_scmi_clock_config_set(&cmd, 5u, 0x00030000u, 42u, 1u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, seen[6]);          /* as rung */
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, m->scmi.shm[10]);  /* and after */
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+/* The reply is copied byte by byte up to its length and no further: an
+ * 8-byte reply leaves rsp.payload[8] alone though the area's next word
+ * holds data. */
+static void test_a_reply_fills_the_buffer_only_to_its_length(void)
+{
+    tfw_scmi_protocol_version(&cmd, TFW_SCMI_PROTO_BASE, 0u);
+    reply_n          = 2u;
+    reply_words[1]   = 0x00020000u;  /* version 2.0 */
+    m->scmi.shm[9]   = 0x77777777u;  /* the word after the reply (7, 8) */
+    rsp.payload[8]   = 0xEEu;
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    TEST_ASSERT_EQUAL_UINT32(8u, rsp.len);
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, rsp.payload[8]);
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
 static void test_a_channel_shorter_than_its_header_is_not_used(void)
 {
     int32_t rc;
@@ -400,6 +432,8 @@ int main(void)
     RUN_TEST(test_a_command_of_part_words_is_not_sent);
     RUN_TEST(test_a_command_that_exactly_fits_is_sent);
     RUN_TEST(test_a_reply_that_exactly_fits_is_taken);
+    RUN_TEST(test_a_command_that_exactly_fits_writes_nothing_past_it);
+    RUN_TEST(test_a_reply_fills_the_buffer_only_to_its_length);
     RUN_TEST(test_a_channel_shorter_than_its_header_is_not_used);
     RUN_TEST(test_a_reply_into_a_part_word_of_room_is_refused);
     RUN_TEST(test_a_reply_without_a_header_is_short);
