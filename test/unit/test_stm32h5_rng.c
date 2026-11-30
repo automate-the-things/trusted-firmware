@@ -59,6 +59,21 @@ static uint32_t rng_sr_cell(void)
 
 #undef TFW_H5_RNG_SR_IX
 #define TFW_H5_RNG_SR_IX (rng_sr_cell())
+
+/* Each RNG_CR access that finds CONDRST set is counted, so the driver's
+ * set-then-clear pulse shows as one. */
+static uint32_t cr_pulses;
+
+static uint32_t rng_cr_cell(void)
+{
+    if ((regs[0] & TFW_H5_RNG_CR_CONDRST) != 0u) {
+        cr_pulses++;
+    }
+    return 0u;
+}
+
+#undef TFW_H5_RNG_CR_IX
+#define TFW_H5_RNG_CR_IX (rng_cr_cell())
 #include "hal_rng.c"
 
 #define DRDY TFW_H5_RNG_SR_DRDY
@@ -101,6 +116,7 @@ void setUp(void)
         sr_writes[i] = 0u;
     }
     sr_len = sr_pos = sr_seq = sr_staged = sr_armed = sr_nwrites = 0u;
+    cr_pulses = 0u;
     rcc_cr = TFW_H5_RCC_CR_HSI48RDY;
     rcc_ahb2enr = 0u;
 }
@@ -328,6 +344,22 @@ test_an_init_that_never_sees_hsi48_ready_fails_and_leaves_the_rng_off(void)
     TEST_ASSERT_EQUAL_UINT32(0u, sr_seq);
 }
 
+/* RM0481 RNG seed-error recovery: a seed error is cleared by setting and then
+ * clearing CONDRST; a clock error alone needs no conditioning reset. */
+static void test_a_seed_error_pulses_condrst_once_and_a_clock_error_never(void)
+{
+    uint32_t out = OUT0;
+
+    script(SEIS | DRDY, DRDY, DRDY);
+    TEST_ASSERT_EQUAL_INT(0, run_read(0x5eed1234u, &out));
+    TEST_ASSERT_EQUAL_UINT32(1u, cr_pulses);
+
+    setUp();
+    script(CEIS | DRDY, DRDY, DRDY);
+    TEST_ASSERT_EQUAL_INT(0, run_read(0x5eed1234u, &out));
+    TEST_ASSERT_EQUAL_UINT32(0u, cr_pulses);
+}
+
 /* Other owners' bits already set in RCC_CR, RCC_AHB2ENR and RNG_CR: the init
  * adds only HSI48ON, the RNG clock enable and RNGEN. */
 static void test_init_sets_only_its_own_clock_bits_and_rngen(void)
@@ -362,6 +394,7 @@ int main(void)
     RUN_TEST(test_a_word_taken_while_only_a_seed_error_is_set_is_read_again);
     RUN_TEST(test_a_clock_error_still_set_at_the_recovery_poll_is_waited_out);
     RUN_TEST(test_an_init_that_never_sees_hsi48_ready_fails_and_leaves_the_rng_off);
+    RUN_TEST(test_a_seed_error_pulses_condrst_once_and_a_clock_error_never);
     RUN_TEST(test_init_sets_only_its_own_clock_bits_and_rngen);
     return UNITY_END();
 }
