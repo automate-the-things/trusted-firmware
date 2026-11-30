@@ -34,6 +34,8 @@ static struct {
     int      no_reinit; /* once EN is cleared, INITOK never rises again */
     int      hang;          /* never raise PROCENDF; BUSY stays until EN clears */
     int      busy_stuck;    /* clearing EN does not drop BUSY either */
+    uint32_t stop_delay;    /* SR reads after the abort that still show BUSY */
+    uint32_t stop_left;     /* of those, the ones still to come; 0 is none */
     uint32_t err_flags;     /* SR error flags raised with PROCENDF */
     int      refuse;        /* the sign's error word is not NO_ERROR */
     int      runs;
@@ -179,8 +181,11 @@ uint32_t tfw_h5_rd(uintptr_t addr)
 
     if (off == ST_PKA_CR)
         return m.cr;
-    if (off == ST_PKA_SR)
+    if (off == ST_PKA_SR) {
+        if (m.stop_left != 0u && --m.stop_left == 0u)
+            m.sr &= ~ST_PKA_SR_BUSY;
         return m.sr;
+    }
     if (off >= ST_PKA_RAM && off <= ST_PKA_RAM_LAST && (off % 4u) == 0u)
         return m.ram[off / 4u];
     m.fault = 1;
@@ -208,8 +213,13 @@ void tfw_h5_wr(uintptr_t addr, uint32_t value)
             m.fault = 1;
         if ((value & ST_PKA_CR_EN) && (m.sr & ST_PKA_SR_BUSY))
             m.fault = 1; /* only clearing EN (the abort) is allowed while BUSY */
-        if (!(value & ST_PKA_CR_EN) && !m.busy_stuck)
+        if (!(value & ST_PKA_CR_EN) && !m.busy_stuck && m.stop_delay != 0u &&
+            (m.sr & ST_PKA_SR_BUSY)) {
+            m.sr &= ~ST_PKA_SR_INITOK;
+            m.stop_left = m.stop_delay + 1u;
+        } else if (!(value & ST_PKA_CR_EN) && !m.busy_stuck) {
             m.sr &= ~(ST_PKA_SR_BUSY | ST_PKA_SR_INITOK);
+        }
         if (!(value & ST_PKA_CR_EN) && m.no_reinit)
             m.no_initok = 1;
         if ((value & ST_PKA_CR_EN) && m.cr == 0u && m.en_writes++ < m.en_delay)
@@ -536,6 +546,46 @@ static void test_h5_pka_timed_out_sign_that_will_not_reinit_leaves_its_ram_alone
     TEST_ASSERT_EQUAL_MEMORY(nonce, got, sizeof got);
 }
 
+/* An abort waits for BUSY to fall for up to TFW_H5_POLL_LIMIT SR reads: a
+ * PKA that still shows BUSY on that many reads and drops it on the next is
+ * re-enabled and the sign's d and k are wiped. */
+static void test_h5_pka_sign_that_stops_on_the_last_allowed_read_is_wiped(void)
+{
+    static const uint8_t zero[32];
+    uint8_t sig[64];
+    uint8_t got[32];
+
+    m.hang = 1;
+    m.stop_delay = TFW_H5_POLL_LIMIT;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_pka_ecdsa_sign(BASE, digest, priv, nonce, sig));
+    TEST_ASSERT_EQUAL(0, m.fault);
+    TEST_ASSERT_EQUAL_UINT32(0u, m.sr & ST_PKA_SR_BUSY);
+    TEST_ASSERT_EQUAL_UINT32(ST_PKA_CR_EN, m.cr & ST_PKA_CR_EN);
+    ram_get(ST_PKA_SIGN_IN_PRIVATE_KEY_D, got);
+    TEST_ASSERT_EQUAL_MEMORY(zero, got, sizeof got);
+    ram_get(ST_PKA_SIGN_IN_K, got);
+    TEST_ASSERT_EQUAL_MEMORY(zero, got, sizeof got);
+}
+
+/* One read more and the abort gives up: EN stays clear and the RAM, d and k
+ * with it, is not written while BUSY is still up. */
+static void test_h5_pka_sign_still_busy_one_read_past_the_limit_is_left_alone(void)
+{
+    uint8_t sig[64];
+    uint8_t got[32];
+
+    m.hang = 1;
+    m.stop_delay = TFW_H5_POLL_LIMIT + 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_pka_ecdsa_sign(BASE, digest, priv, nonce, sig));
+    TEST_ASSERT_EQUAL(0, m.fault);
+    TEST_ASSERT_EQUAL_UINT32(ST_PKA_SR_BUSY, m.sr & ST_PKA_SR_BUSY);
+    TEST_ASSERT_EQUAL_UINT32(0u, m.cr & ST_PKA_CR_EN);
+    ram_get(ST_PKA_SIGN_IN_PRIVATE_KEY_D, got);
+    TEST_ASSERT_EQUAL_MEMORY(priv, got, sizeof got);
+    ram_get(ST_PKA_SIGN_IN_K, got);
+    TEST_ASSERT_EQUAL_MEMORY(nonce, got, sizeof got);
+}
+
 /* A verify whose PKA cannot be stopped is a timeout, not the result word the
  * still-running run left: the provider verifies in software on a timeout. */
 static void test_h5_pka_verify_on_a_pka_that_will_not_stop_is_a_timeout(void)
@@ -852,6 +902,8 @@ int main(void)
     RUN_TEST(test_h5_pka_timed_out_sign_is_stopped_before_its_secrets_are_wiped);
     RUN_TEST(test_h5_pka_busy_that_never_clears_gets_no_ram_write);
     RUN_TEST(test_h5_pka_timed_out_sign_that_will_not_reinit_leaves_its_ram_alone);
+    RUN_TEST(test_h5_pka_sign_that_stops_on_the_last_allowed_read_is_wiped);
+    RUN_TEST(test_h5_pka_sign_still_busy_one_read_past_the_limit_is_left_alone);
     RUN_TEST(test_h5_pka_verify_on_a_pka_that_will_not_stop_is_a_timeout);
     RUN_TEST(test_h5_pka_verify_on_a_pka_that_will_not_reinit_is_a_timeout);
     RUN_TEST(test_h5_pka_error_flags_are_no_answer);
