@@ -155,6 +155,16 @@ static void test_reset_times_out_when_swr_sticks(void)
     TEST_ASSERT_TRUE(R(TFW_ETH_DMAMR) & TFW_ETH_DMAMR_SWR);
 }
 
+/* The reset sets SWR with a read-modify-write of DMAMR: the mode bits
+ * already there are kept beside it, and a budget of no spins times out
+ * on the first look. */
+static void test_reset_sets_swr_beside_dmamrs_other_bits(void)
+{
+    R(TFW_ETH_DMAMR) = 0x00010802u;
+    TEST_ASSERT_EQUAL_INT(-1, tfw_eth_mac_reset(&m, 0u));
+    TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, R(TFW_ETH_DMAMR));
+}
+
 static void test_tx_fills_the_descriptor_and_moves_the_tail(void)
 {
     uint8_t frame[60];
@@ -525,6 +535,7 @@ int main(void)
     RUN_TEST(test_start_and_stop);
     RUN_TEST(test_start_clears_dma_status_and_start_stop_keep_inits_setup);
     RUN_TEST(test_reset_times_out_when_swr_sticks);
+    RUN_TEST(test_reset_sets_swr_beside_dmamrs_other_bits);
     RUN_TEST(test_tx_fills_the_descriptor_and_moves_the_tail);
     RUN_TEST(test_tx_waits_for_the_dma_and_wraps);
     RUN_TEST(test_tx_rejects_empty_and_oversize);
