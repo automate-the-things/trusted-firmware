@@ -502,6 +502,16 @@ $(BOOT_TEST_DIR)/test_boot_flash_span: test/unit/boot/test_boot_flash_span.c \
         boot/hal/esp32/flash_span.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Iboot/hal/esp32 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The ESP32 layer 0's software rollback floor, boot/hal/esp32/l0_floor.c, built with the fuse flag TFW_L0_FUSE_FLOOR off (the default) and on.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_l0_floor
+$(BOOT_TEST_DIR)/test_boot_l0_floor: test/unit/boot/test_boot_l0_floor.c \
+        boot/hal/esp32/l0_floor.c boot/boot_image.c src/proto/crc16.c src/proto/crc16_update.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Iboot/hal/esp32 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_l0_floor_fuse
+$(BOOT_TEST_DIR)/test_boot_l0_floor_fuse: test/unit/boot/test_boot_l0_floor.c \
+        boot/hal/esp32/l0_floor.c boot/boot_image.c src/proto/crc16.c src/proto/crc16_update.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Iboot/hal/esp32 -DTFW_L0_FUSE_FLOOR=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
 # Tfw-boot's STM32H5 flash driver, boot/hal/cortex-m/stm32h5/h5_flash.c, on a flash interface and a flash of the test's own: the test is the hardware, acting at the wait the part's boot_flash.c polls, so boot_flash.c is not here (test_boot_h5_flash_entry, below, has it).
 $(BOOT_TEST_DIR)/test_boot_stm32h5_flash: test/unit/boot/test_boot_stm32h5_flash.c \
         boot/hal/cortex-m/stm32h5/h5_flash.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
