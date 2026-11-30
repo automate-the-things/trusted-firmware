@@ -383,6 +383,38 @@ static void test_init_sets_only_its_own_clock_bits_and_rngen(void)
     TEST_ASSERT_EQUAL_UINT32(0u, sr_nwrites);
 }
 
+/* hal_rng.c lines 73-76: a flag latched by an earlier try is recovered by the
+ * init, not reported. A seed error left latched (SEIS alone) takes one
+ * CONDRST pulse and one RNG_SR write that clears it, and the init succeeds;
+ * a clock error left latched (CEIS alone) takes the write and no pulse. Both
+ * leave RNGEN set and CONDRST clear. */
+static void test_an_init_that_finds_a_flag_left_latched_recovers_it_and_succeeds(void)
+{
+    sr_script[0] = SEIS | DRDY;             /* the init's read: left latched */
+    sr_script[1] = DRDY;                    /* the recovery's poll */
+    sr_len = 2u;
+    TEST_ASSERT_EQUAL_INT(0, tfw_h5_rng_init(&rng));
+    rng_sr_commit();
+    TEST_ASSERT_EQUAL_UINT32(1u, cr_pulses);
+    TEST_ASSERT_EQUAL_UINT32(1u, sr_nwrites);
+    TEST_ASSERT_EQUAL_HEX32(0u, sr_writes[0] & (CEIS | SEIS));
+    TEST_ASSERT_EQUAL_HEX32(DRDY, sr_writes[0] & DRDY);
+    TEST_ASSERT_EQUAL_UINT32(3u, sr_seq);   /* read, write, poll */
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_RNG_CR_RNGEN,
+                            regs[TFW_H5_RNG_CR_IX] & (TFW_H5_RNG_CR_RNGEN | TFW_H5_RNG_CR_CONDRST));
+
+    setUp();
+    sr_script[0] = CEIS | DRDY;
+    sr_script[1] = DRDY;
+    sr_len = 2u;
+    TEST_ASSERT_EQUAL_INT(0, tfw_h5_rng_init(&rng));
+    rng_sr_commit();
+    TEST_ASSERT_EQUAL_UINT32(0u, cr_pulses);
+    TEST_ASSERT_EQUAL_UINT32(1u, sr_nwrites);
+    TEST_ASSERT_EQUAL_HEX32(0u, sr_writes[0] & (CEIS | SEIS));
+    TEST_ASSERT_EQUAL_UINT32(3u, sr_seq);
+}
+
 /* The read waits at most 100000 RNG_SR polls for DRDY. RNG_SR access 1 is
  * the init's, so the read's poll k is access k + 1: a word ready on poll
  * 100000 (access 100001) is taken, with the one status read after DR; one
@@ -425,6 +457,7 @@ int main(void)
     RUN_TEST(test_an_init_that_never_sees_hsi48_ready_fails_and_leaves_the_rng_off);
     RUN_TEST(test_a_seed_error_pulses_condrst_once_and_a_clock_error_never);
     RUN_TEST(test_init_sets_only_its_own_clock_bits_and_rngen);
+    RUN_TEST(test_an_init_that_finds_a_flag_left_latched_recovers_it_and_succeeds);
     RUN_TEST(test_the_read_gives_up_on_drdy_after_100000_polls);
     return UNITY_END();
 }
