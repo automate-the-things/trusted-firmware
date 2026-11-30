@@ -231,6 +231,21 @@ static void test_reset_returns_0_once_the_dma_clears_swr(void)
     TEST_ASSERT_EQUAL_HEX32(0x00010802u, R(TFW_ETH_DMAMR));
 }
 
+/* A budget of no spins is one look and no more: the DMA's first tick, 2 ms
+ * on, finds the reset already gone, so SWR is still set and nothing cleared
+ * it. A reset that read 0 as "no limit" would spin until that tick freed it
+ * and return 0. */
+static void test_a_reset_with_no_budget_gives_up_before_the_dma_can_finish(void)
+{
+    R(TFW_ETH_DMAMR) = 0x00010802u;
+    arm();
+    int rc = tfw_eth_mac_reset(&m, 0u);
+    disarm();
+    TEST_ASSERT_EQUAL_INT(-1, rc);
+    TEST_ASSERT_EQUAL_INT(0, swr_cleared);
+    TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, R(TFW_ETH_DMAMR));
+}
+
 static void test_tx_fills_the_descriptor_and_moves_the_tail(void)
 {
     uint8_t frame[60];
@@ -603,6 +618,7 @@ int main(void)
     RUN_TEST(test_reset_times_out_when_swr_sticks);
     RUN_TEST(test_reset_sets_swr_beside_dmamrs_other_bits);
     RUN_TEST(test_reset_returns_0_once_the_dma_clears_swr);
+    RUN_TEST(test_a_reset_with_no_budget_gives_up_before_the_dma_can_finish);
     RUN_TEST(test_tx_fills_the_descriptor_and_moves_the_tail);
     RUN_TEST(test_tx_waits_for_the_dma_and_wraps);
     RUN_TEST(test_tx_rejects_empty_and_oversize);
