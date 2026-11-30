@@ -272,6 +272,25 @@ static void test_the_information_buffer_parses(void)
     TEST_ASSERT_EQUAL_HEX8(0x04u, info.imem_state);
 }
 
+/* soc_rev and the lifecycle are 16-bit little-endian fields: with a zero
+ * low byte, a parse that keeps only buf[6] or buf[8] reads them as 0.
+ * ssm_state is byte 10 alone; byte 11 is not kept. */
+static void test_the_information_buffer_takes_both_bytes_of_rev_and_lifecycle(void)
+{
+    uint8_t buf[TFW_ELE_GET_INFO_LEN];
+    struct tfw_ele_info info;
+
+    memset(buf, 0, sizeof(buf));
+    buf[6]  = 0x00; buf[7]  = 0xB0;   /* soc_rev 0xB000 */
+    buf[8]  = 0x00; buf[9]  = 0x02;   /* lmda 0x0200 */
+    buf[10] = 0x07; buf[11] = 0xFF;   /* ssm_state, then a byte not kept */
+
+    tfw_ele_get_info_parse(buf, &info);
+    TEST_ASSERT_EQUAL_HEX16(0xB000u, info.soc_rev);
+    TEST_ASSERT_EQUAL_HEX16(0x0200u, info.lmda);
+    TEST_ASSERT_EQUAL_HEX8(0x07u, info.ssm_state);
+}
+
 /* SESSION_OPEN, sab_session.h's struct sab_cmd_session_open_msg in the ELE's
  * PSA_COMPLIANT layout: header 0x17100306 (3 words, command 0x10), then
  * rsv, interrupt_idx, rsv1, then priority, operating_mode, rsv2. Its response
@@ -2463,6 +2482,7 @@ int main(void)
     RUN_TEST(test_a_response_longer_than_the_client_takes_is_refused_unsent);
     RUN_TEST(test_an_mu_without_a_transmit_register_is_refused_unsent);
     RUN_TEST(test_the_information_buffer_parses);
+    RUN_TEST(test_the_information_buffer_takes_both_bytes_of_rev_and_lifecycle);
     RUN_TEST(test_a_good_open_returns_the_handle);
     RUN_TEST(test_a_refused_open_leaves_the_handle);
     RUN_TEST(test_an_open_answered_short_is_refused_unread);
