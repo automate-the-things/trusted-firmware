@@ -460,6 +460,22 @@ static void test_a_read_clears_its_own_channel_flag_and_no_other(void)
     TEST_ASSERT_EQUAL_HEX32(1u << 0, R(TFW_IMX95_ADC_CEOCFR0));
 }
 
+/* A read clears its channel's end-of-conversion flag before it starts, not
+ * only after a sample: a conversion that never ends leaves the stale flag
+ * cleared, and another channel's flag stays. */
+static void test_a_timed_out_read_has_cleared_its_stale_channel_flag(void)
+{
+    uint16_t raw = 0x5A5Au;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    R(TFW_IMX95_ADC_CEOCFR0) = (1u << 0) | (1u << 1);
+    conv_hang = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_read(1u, &raw));
+    TEST_ASSERT_EQUAL_HEX16(0x5A5Au, raw);
+    w1c_apply();
+    TEST_ASSERT_EQUAL_HEX32(1u << 0, R(TFW_IMX95_ADC_CEOCFR0));
+}
+
 static void test_a_calibration_ending_on_the_last_poll_is_used(void)
 {
     uint16_t raw = 0x5A5Au;
@@ -537,6 +553,7 @@ int main(void)
     RUN_TEST(test_a_slow_conversion_inside_the_poll_bound_is_read);
     RUN_TEST(test_a_conversion_ending_on_the_last_poll_is_read_one_later_is_not);
     RUN_TEST(test_a_read_clears_its_own_channel_flag_and_no_other);
+    RUN_TEST(test_a_timed_out_read_has_cleared_its_stale_channel_flag);
     RUN_TEST(test_a_calibration_ending_on_the_last_poll_is_used);
     RUN_TEST(test_a_calibration_one_poll_past_the_bound_times_out_powered_down);
 #else
