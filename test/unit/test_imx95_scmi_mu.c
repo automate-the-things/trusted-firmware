@@ -92,6 +92,23 @@ static void test_a_command_is_laid_out_and_rung(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
+/* The ring sets this channel's GCR bit and keeps the others, so a
+ * doorbell another channel raised and the platform has not yet taken
+ * is still pending after this channel rings. */
+static void test_a_ring_keeps_another_channels_pending_doorbell(void)
+{
+    m->scmi.gcr = 0x1u;              /* doorbell 0, not taken */
+    tfw_scmi_clock_rate_get(&cmd, 1u, 42u);
+    reply_n        = 3u;
+    reply_words[1] = 0u;
+    reply_words[2] = 0u;
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_HEX32(0x4u, m->scmi.rung);
+    TEST_ASSERT_EQUAL_HEX32(0x1u, m->scmi.gcr);
+}
+
 static void test_the_agent_marks_the_channel_busy_before_ringing(void)
 {
     m->scmi.platform = NULL;
@@ -366,6 +383,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_a_command_is_laid_out_and_rung);
+    RUN_TEST(test_a_ring_keeps_another_channels_pending_doorbell);
     RUN_TEST(test_the_agent_marks_the_channel_busy_before_ringing);
     RUN_TEST(test_a_rate_comes_back);
     RUN_TEST(test_a_status_reaches_the_caller);
