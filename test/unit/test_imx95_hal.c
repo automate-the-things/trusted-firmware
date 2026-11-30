@@ -675,6 +675,20 @@ static void test_a_locked_watchdog_does_not_park_the_core(void)
     TEST_ASSERT_EQUAL_HEX32(0x00001234u, m->wdog.toval);
 }
 
+/* CS.ULK shows only on the third CS read after the unlock: the
+ * configuration waits for it, so TOVAL and CS still take. */
+static void test_the_configuration_waits_for_the_unlock_window(void)
+{
+    m->wdog.ulk_reads = 3u;
+    tfw_imx95_model_watchdog_arm();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->wdog.unlocks);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->wdog.refused);
+    TEST_ASSERT_EQUAL_HEX32(0x000003E8u, m->wdog.toval);
+    TEST_ASSERT_EQUAL_HEX32(0x000000A0u, m->wdog.cs & 0x000000A0u);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->wdog.rcs);
+}
+
 /* ---------------------------------------------------------------- reset cause */
 
 /* The tree reads no M7 reset-status register: the SoC hands the marker to
@@ -727,6 +741,7 @@ int main(void)
     RUN_TEST(test_a_second_configuration_still_takes);
     RUN_TEST(test_pet_is_one_refresh_key);
     RUN_TEST(test_a_locked_watchdog_does_not_park_the_core);
+    RUN_TEST(test_the_configuration_waits_for_the_unlock_window);
     RUN_TEST(test_reset_cause_is_the_marker_decoded);
     return UNITY_END();
 }
