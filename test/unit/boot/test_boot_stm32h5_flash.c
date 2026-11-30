@@ -540,6 +540,27 @@ static void test_the_last_sector_of_bank_2_is_erased_through_bksel(void)
     assert_settled();
 }
 
+/* The first sector of bank 2 sits exactly at the bank boundary: BKSEL is set
+ * for an offset equal to the bank size, so bank 1's sector 0 is not erased. */
+static void test_the_first_sector_of_bank_2_is_erased_through_bksel(void)
+{
+    uint8_t keep[QWORD];
+    uint8_t old[QWORD];
+    uint8_t now[QWORD];
+
+    fill(keep, sizeof keep, 22u);
+    fill(old, sizeof old, 23u);
+    fill(now, sizeof now, 43u);
+    seed(0x0u, keep, sizeof keep);                             /* bank 1, sector 0 */
+    seed(0x100000u, old, sizeof old);                          /* bank 2, sector 0 */
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, 0x100000u, now, sizeof now));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.erases);
+    TEST_ASSERT_EQUAL_HEX32(0x100000u, hw.erased);
+    TEST_ASSERT_EQUAL_MEMORY(now, MEM + 0x100000u, sizeof now);
+    TEST_ASSERT_EQUAL_MEMORY(keep, MEM, sizeof keep);
+    assert_settled();
+}
+
 static void test_an_interface_that_stays_locked_is_a_protected_region(void)
 {
     static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
@@ -677,6 +698,7 @@ int main(void)
     RUN_TEST(test_a_write_past_bank_2_is_out_of_range);
     RUN_TEST(test_a_write_ending_at_the_last_byte_is_programmed);
     RUN_TEST(test_the_last_sector_of_bank_2_is_erased_through_bksel);
+    RUN_TEST(test_the_first_sector_of_bank_2_is_erased_through_bksel);
     RUN_TEST(test_an_interface_that_stays_locked_is_a_protected_region);
     RUN_TEST(test_a_write_protection_error_is_a_protected_region);
     RUN_TEST(test_a_programming_error_is_internal);
