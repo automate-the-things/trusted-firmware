@@ -433,6 +433,22 @@ static void test_a_pin_off_the_bitmap_is_never_driven_and_releases_nothing(void)
     tfw_esp_pwm_release(63);
 }
 
+/* Pin 0 is the bitmap's first bit: hal_gpio.c's MODE on GPIO 0 releases it,
+ * and its neighbour, pin 1, stays driven. */
+static void test_the_first_pin_of_the_bitmap_is_released(void)
+{
+    const tfw_pwmref_t lo = { 1u, 0u, 0u, (uint8_t)LEDC_LOW_SPEED_MODE };
+    const tfw_pwmref_t nb = { 2u, 1u, 0u, (uint8_t)LEDC_LOW_SPEED_MODE };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pwm_write(&lo, 9u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pwm_write(&nb, 9u));
+    TEST_ASSERT_EQUAL_INT(1, tfw_esp_pwm_drives(0));
+    tfw_esp_pwm_release(0);
+    TEST_ASSERT_EQUAL_INT(0, tfw_esp_pwm_drives(0));
+    TEST_ASSERT_EQUAL_INT(1, tfw_esp_pwm_drives(1));
+    tfw_esp_pwm_release(1);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -456,5 +472,6 @@ int main(void)
     RUN_TEST(test_the_last_pin_of_the_bitmap_is_marked_reported_and_released);
     RUN_TEST(test_a_pin_past_the_bitmap_marks_nothing);
     RUN_TEST(test_a_pin_off_the_bitmap_is_never_driven_and_releases_nothing);
+    RUN_TEST(test_the_first_pin_of_the_bitmap_is_released);
     return UNITY_END();
 }
