@@ -200,6 +200,30 @@ static void test_tpm_a_counter_at_another_prescaler_is_reprogrammed(void)
     TEST_ASSERT_EQUAL_UINT32(12047u, reg(TFW_IMX95_TPM_CnV(0)));
 }
 
+/* hal_pwm.c line 49 compares the whole CMOD field: a counter left in CMOD 3
+ * (a clock mode the HAL never sets) at the right prescaler and MOD is not
+ * taken as running; it is stopped and set back to CMOD 1. */
+static void test_tpm_a_counter_in_another_clock_mode_is_reprogrammed(void)
+{
+    set_reg(TFW_IMX95_TPM_SC, TFW_IMX95_TPM_SC_CMOD);
+    set_reg(TFW_IMX95_TPM_MOD, 23999u);
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch0, 128u));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_SC_CMOD_INC, reg(TFW_IMX95_TPM_SC));
+    TEST_ASSERT_EQUAL_UINT32(23999u, reg(TFW_IMX95_TPM_MOD));
+    TEST_ASSERT_EQUAL_UINT32(12047u, reg(TFW_IMX95_TPM_CnV(0)));
+}
+
+/* 1 kHz from a 200 MHz TPM clock is 200000 counts: prescaler 2 gives 50000,
+ * and hal_pwm.c line 44 writes that prescaler into SC beside CMOD 1, so the
+ * counter runs at the period MOD was sized for. */
+static void test_tpm_a_clock_that_needs_a_prescaler_writes_it_into_sc(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_tpm_write(MODEL_BASE, 200000000u, &ch0, 128u));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_SC_CMOD_INC | 2u, reg(TFW_IMX95_TPM_SC));
+    TEST_ASSERT_EQUAL_UINT32(49999u, reg(TFW_IMX95_TPM_MOD));
+    TEST_ASSERT_EQUAL_UINT32(25098u, reg(TFW_IMX95_TPM_CnV(0)));
+}
+
 /* A channel left in another mode (MSA, both ELS bits, interrupt enable) is
  * written whole as edge-aligned high-true PWM, not or-ed into. */
 static void test_tpm_a_channel_left_in_another_mode_is_written_whole(void)
@@ -362,6 +386,8 @@ int main(void)
     RUN_TEST(test_tpm_second_channel_leaves_the_counter_alone);
     RUN_TEST(test_tpm_a_counter_at_another_period_or_mode_is_reprogrammed);
     RUN_TEST(test_tpm_a_counter_at_another_prescaler_is_reprogrammed);
+    RUN_TEST(test_tpm_a_counter_in_another_clock_mode_is_reprogrammed);
+    RUN_TEST(test_tpm_a_clock_that_needs_a_prescaler_writes_it_into_sc);
     RUN_TEST(test_tpm_a_channel_left_in_another_mode_is_written_whole);
     RUN_TEST(test_tpm_stop_disables_the_channel_only);
     RUN_TEST(test_tpm_a_pin_with_no_channel_is_range);
