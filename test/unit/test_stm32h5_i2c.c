@@ -82,6 +82,7 @@ static struct {
     unsigned  pe_unchecked;        /* PE 0->1 stores with no such read */
     uint8_t   arlo;                /* arbitration lost at the first byte */
     uint8_t   berr;                /* bus error once the first read byte is in RXDR */
+    uint8_t   nack_berr;           /* a NACK that comes with BERR in the same ISR */
     uint8_t   rxne_stuck;          /* RXNE never clears: a stuck flag */
     uint8_t   tc_never;            /* a read's last byte comes, its TC never does */
     unsigned  rxdr_reads;          /* every read of RXDR */
@@ -135,6 +136,9 @@ static void on_cr2(uint32_t v)
         }
         if ((addr >> 1) != DEV) {
             m.flags |= F_NACKF;
+            if (m.nack_berr) {
+                m.flags |= F_BERR;
+            }
         } else if (rd) {
             m.flags |= F_RXNE;
             if (m.berr) {
@@ -650,6 +654,18 @@ static void test_a_stale_flag_or_an_error_ends_the_wait_at_once(void)
     TEST_ASSERT_EQUAL_UINT(H5_I2C_POLL_US, m.delays);
 }
 
+static void test_a_nack_seen_with_a_bus_error_is_a_nack(void)
+{
+    const uint8_t wr[] = { 0x01u };
+
+    /* NACKF and BERR in one ISR read: NACKF is read first */
+    m.nack_berr = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_NACK, tfw_hal_i2c_xfer(DEV + 1u, wr, 1u, NULL, 0u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc2 P", m.log);
+    TEST_ASSERT_FALSE(m.on_bus);
+}
+
 static void test_spi_and_onewire_refuse(void)
 {
     uint8_t b = 0u;
@@ -690,6 +706,7 @@ int main(void)
     RUN_TEST(test_a_read_whose_tc_never_comes_times_out_and_stops);
     RUN_TEST(test_a_good_transfer_ends_with_its_flags_cleared);
     RUN_TEST(test_a_stale_flag_or_an_error_ends_the_wait_at_once);
+    RUN_TEST(test_a_nack_seen_with_a_bus_error_is_a_nack);
     RUN_TEST(test_spi_and_onewire_refuse);
     return UNITY_END();
 }
