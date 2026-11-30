@@ -742,6 +742,26 @@ static void test_the_reconfiguration_wait_gives_up_after_1000_reads(void)
     TEST_ASSERT_EQUAL_HEX32(0x00001234u, m->wdog.toval);
 }
 
+/* A caller that already has interrupts masked gets them back masked: each
+ * configuration hands back the PRIMASK it found, not 0, and is itself made
+ * inside the mask. */
+static void test_a_masked_caller_stays_masked_across_both_configurations(void)
+{
+    m->primask = 1u;
+    tfw_imx95_model_watchdog_arm();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->primask);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->wdog.masked_configs);
+    TEST_ASSERT_EQUAL_HEX32(0x000003E8u, m->wdog.toval);
+    tfw_imx95_model_soc_early();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->primask);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->wdog.masked_configs);
+    TEST_ASSERT_EQUAL_HEX32(0x0000FFFFu, m->wdog.toval);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->wdog.refused);
+    m->primask = 0u;    /* the caller unmasks; tearDown asserts it */
+}
+
 /* ---------------------------------------------------------------- reset cause */
 
 /* The tree reads no M7 reset-status register: the SoC hands the marker to
@@ -798,6 +818,7 @@ int main(void)
     RUN_TEST(test_the_configuration_waits_for_the_unlock_window);
     RUN_TEST(test_the_unlock_wait_gives_up_after_1000_reads);
     RUN_TEST(test_the_reconfiguration_wait_gives_up_after_1000_reads);
+    RUN_TEST(test_a_masked_caller_stays_masked_across_both_configurations);
     RUN_TEST(test_reset_cause_is_the_marker_decoded);
     return UNITY_END();
 }
