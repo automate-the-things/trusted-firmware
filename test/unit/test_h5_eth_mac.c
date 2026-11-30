@@ -9,8 +9,12 @@
 #define _GNU_SOURCE
 #include <signal.h>
 #include <sys/time.h>
+#include <sys/types.h>
+#include <sys/wait.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "unity.h"
 #include "hal_eth_mac.h"
@@ -162,11 +166,31 @@ static void test_reset_times_out_when_swr_sticks(void)
 /* The reset sets SWR with a read-modify-write of DMAMR: the mode bits
  * already there are kept beside it, and a budget of no spins times out
  * on the first look. */
-static void test_reset_sets_swr_beside_dmamrs_other_bits(void)
+/* Runs tfw_eth_mac_reset(&m, 0) in a child under a 5 s alarm() watchdog and
+ * asserts the child saw -1 with DMAMR holding its mode bits and SWR. The
+ * alarm never touches the registers correct code sees; it only kills a reset
+ * that took 0 as "no limit" and spins on the stuck SWR, so the test fails
+ * instead of hanging the suite. */
+static void assert_zero_budget_reset_looks_once(void)
 {
     R(TFW_ETH_DMAMR) = 0x00010802u;
-    TEST_ASSERT_EQUAL_INT(-1, tfw_eth_mac_reset(&m, 0u));
-    TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, R(TFW_ETH_DMAMR));
+    fflush(stdout);
+    pid_t pid = fork();
+    TEST_ASSERT_TRUE(pid >= 0);
+    if (pid == 0) {
+        alarm(5u);
+        int rc = tfw_eth_mac_reset(&m, 0u);
+        _exit((rc == -1 && R(TFW_ETH_DMAMR) == (0x00010802u | TFW_ETH_DMAMR_SWR)) ? 0 : 1);
+    }
+    int st = 0;
+    TEST_ASSERT_EQUAL_INT(pid, waitpid(pid, &st, 0));
+    TEST_ASSERT_TRUE_MESSAGE(WIFEXITED(st), "zero-budget reset kept spinning (watchdog fired)");
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, WEXITSTATUS(st), "zero-budget reset: rc != -1 or DMAMR changed");
+}
+
+static void test_reset_sets_swr_beside_dmamrs_other_bits(void)
+{
+    assert_zero_budget_reset_looks_once();
 }
 
 /* A timer signal stands in for the DMA finishing its soft reset: the
@@ -231,19 +255,13 @@ static void test_reset_returns_0_once_the_dma_clears_swr(void)
     TEST_ASSERT_EQUAL_HEX32(0x00010802u, R(TFW_ETH_DMAMR));
 }
 
-/* A budget of no spins is one look and no more: the DMA's first tick, 2 ms
- * on, finds the reset already gone, so SWR is still set and nothing cleared
- * it. A reset that read 0 as "no limit" would spin until that tick freed it
- * and return 0. */
+/* A budget of no spins is one look and no more. Nothing clears SWR here, so
+ * a correct reset sees it set once and returns -1 with no timer involved:
+ * host scheduling cannot fail it. The call runs in the watchdog child of
+ * assert_zero_budget_reset_looks_once(). */
 static void test_a_reset_with_no_budget_gives_up_before_the_dma_can_finish(void)
 {
-    R(TFW_ETH_DMAMR) = 0x00010802u;
-    arm();
-    int rc = tfw_eth_mac_reset(&m, 0u);
-    disarm();
-    TEST_ASSERT_EQUAL_INT(-1, rc);
-    TEST_ASSERT_EQUAL_INT(0, swr_cleared);
-    TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, R(TFW_ETH_DMAMR));
+    assert_zero_budget_reset_looks_once();
 }
 
 static void test_tx_fills_the_descriptor_and_moves_the_tail(void)
