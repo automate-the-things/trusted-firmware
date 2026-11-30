@@ -324,6 +324,25 @@ static void test_h5_pka_init_times_out_when_en_never_sticks(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m.cr);
 }
 
+/* Init writes EN at most TFW_H5_POLL_LIMIT (200000) times: an EN that sticks
+ * on the last of them is taken, and one that never sticks gets exactly that
+ * many writes before the timeout. */
+static void test_h5_pka_init_writes_en_at_most_poll_limit_times(void)
+{
+    memset(&m, 0, sizeof m);
+    m.en_delay = TFW_H5_POLL_LIMIT - 1u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_h5_pka_init(BASE));
+    TEST_ASSERT_EQUAL_UINT32(TFW_H5_POLL_LIMIT, m.en_writes);
+    TEST_ASSERT_EQUAL_UINT32(ST_PKA_CR_EN, m.cr);
+
+    memset(&m, 0, sizeof m);
+    m.en_delay = UINT32_MAX;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_pka_init(BASE));
+    TEST_ASSERT_EQUAL_UINT32(TFW_H5_POLL_LIMIT, m.en_writes);
+    TEST_ASSERT_EQUAL_UINT32(0u, m.cr);
+    TEST_ASSERT_FALSE(m.fault);
+}
+
 /* An earlier run aborted mid-operation leaves PROCENDF and the RAM, address
  * and operation error flags standing: init clears them, leaving only INITOK. */
 static void test_h5_pka_init_clears_the_flags_an_earlier_run_left(void)
@@ -815,6 +834,7 @@ int main(void)
     RUN_TEST(test_h5_pka_init_rewrites_en_until_it_sticks);
     RUN_TEST(test_h5_pka_init_times_out_without_initok);
     RUN_TEST(test_h5_pka_init_times_out_when_en_never_sticks);
+    RUN_TEST(test_h5_pka_init_writes_en_at_most_poll_limit_times);
     RUN_TEST(test_h5_pka_init_clears_the_flags_an_earlier_run_left);
     RUN_TEST(test_h5_hsi48_start_sets_on_keeps_other_bits_and_waits_for_rdy);
     RUN_TEST(test_h5_hsi48_start_writes_nothing_when_already_ready);
