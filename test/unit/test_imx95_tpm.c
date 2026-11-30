@@ -35,10 +35,14 @@ static uint32_t model_psor;      /* GPIO2's PSOR: DIGITAL_WRITE's high */
 static uint32_t model_stray;     /* any address outside the TPM */
 static unsigned model_touches;   /* every access, inside or out */
 static unsigned model_strays;
+static uint32_t model_sc_at_mod; /* SC as the last access to MOD found it */
 
 volatile uint32_t *tfw_imx95_model_reg(uintptr_t addr)
 {
     model_touches++;
+    if (addr == MODEL_BASE + TFW_IMX95_TPM_MOD) {
+        model_sc_at_mod = model_regs[TFW_IMX95_TPM_SC / 4u];
+    }
     if (addr >= MODEL_BASE && addr < MODEL_BASE + MODEL_SPAN && (addr & 3u) == 0u) {
         return &model_regs[(addr - MODEL_BASE) / 4u];
     }
@@ -83,6 +87,7 @@ void setUp(void)
     model_stray   = 0u;
     model_touches = 0u;
     model_strays  = 0u;
+    model_sc_at_mod = 0xFFFFFFFFu;
     set_reg(TFW_IMX95_TPM_PARAM, MODEL_CHANS);
 }
 
@@ -213,6 +218,19 @@ static void test_tpm_a_channel_left_in_another_mode_is_written_whole(void)
 }
 
 /* Stop disables the channel and leaves the counter and the other channel. */
+/* A counter left at another period and prescaler is stopped before MOD is
+ * written, so the new period does not wait on the running counter's
+ * buffered MOD update. */
+static void test_tpm_a_counter_is_stopped_before_its_mod_is_rewritten(void)
+{
+    set_reg(TFW_IMX95_TPM_SC, TFW_IMX95_TPM_SC_CMOD_INC | 3u);
+    set_reg(TFW_IMX95_TPM_MOD, 59999u);
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch0, 128u));
+    TEST_ASSERT_EQUAL_HEX32(0u, model_sc_at_mod);
+    TEST_ASSERT_EQUAL_UINT32(23999u, reg(TFW_IMX95_TPM_MOD));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_SC_CMOD_INC, reg(TFW_IMX95_TPM_SC));
+}
+
 static void test_tpm_stop_disables_the_channel_only(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch0, 128u));
@@ -363,6 +381,7 @@ int main(void)
     RUN_TEST(test_tpm_a_counter_at_another_period_or_mode_is_reprogrammed);
     RUN_TEST(test_tpm_a_counter_at_another_prescaler_is_reprogrammed);
     RUN_TEST(test_tpm_a_channel_left_in_another_mode_is_written_whole);
+    RUN_TEST(test_tpm_a_counter_is_stopped_before_its_mod_is_rewritten);
     RUN_TEST(test_tpm_stop_disables_the_channel_only);
     RUN_TEST(test_tpm_a_pin_with_no_channel_is_range);
     RUN_TEST(test_tpm_the_last_channel_param_reports_is_written_and_stopped);
