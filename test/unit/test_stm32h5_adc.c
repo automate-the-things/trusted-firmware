@@ -41,6 +41,7 @@ static struct {
     uint8_t  hang_cal, hang_rdy, hang_eoc, hang_stp, hang_dis;
     uint8_t  pend, pend_ch;           /* a hung conversion still running, of pend_ch */
     unsigned late_eoc;                /* ISR reads until the hung one ends; 0: never */
+    unsigned late_cal;                /* CR reads until a hung ADCAL clears; 0: never */
     uint32_t cal_dif;                 /* ADCALDIF at the calibration's start */
     uint16_t sample[TFW_H5_ADC_CHANNELS];
     uint8_t  ev[32];
@@ -234,6 +235,9 @@ static volatile uint32_t *model_reg(uintptr_t addr)
     cur = decode(addr);
     if (cur == &m.isr && m.pend && m.late_eoc != 0u && --m.late_eoc == 0u) {
         finish_late();
+    }
+    if (cur == &m.cr && (m.cr & TFW_H5_ADC_CR_ADCAL) && m.late_cal != 0u && --m.late_cal == 0u) {
+        m.cr &= ~TFW_H5_ADC_CR_ADCAL;             /* the hung calibration ends after all */
     }
     if (adc_reg(cur) && !(m.ahb2enr & TFW_H5_RCC_AHB2ENR_ADCEN)) {
         m.errors++;
@@ -453,6 +457,31 @@ static void test_a_calibration_that_never_ends_is_a_timeout(void)
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_adc_read(9u, &raw));
     settle();
     TEST_ASSERT_EQUAL_UINT(0u, m.nconv);
+}
+
+/* The calibration wait polls CR exactly its bound: an ADCAL that clears on the
+ * last poll is a calibration that ended, one that clears a poll later is a
+ * timeout and the converter is never enabled. */
+static void test_the_calibration_wait_polls_cr_exactly_its_bound(void)
+{
+    uint32_t bound = tfw_h5_spins_us(TFW_CM_CPU_HZ, TFW_H5_ADC_POLL_US);
+    uint16_t raw   = 0xFFFFu;
+
+    m.hang_cal = 1u;
+    m.late_cal = bound;                      /* ends on the last poll */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_TRUE((m.cr & TFW_H5_ADC_CR_ADEN) != 0u);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    m.late_cal = bound + 1u;                 /* one poll past the bound */
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_FALSE(m.cr & TFW_H5_ADC_CR_ADEN);                   /* never enabled */
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_adc_read(9u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);
+    TEST_ASSERT_EQUAL_UINT(0u, m.nconv);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
 }
 
 static void test_adrdy_never_set_is_a_timeout(void)
@@ -766,6 +795,7 @@ int main(void)
     RUN_TEST(test_a_read_keeps_the_other_channels_sample_times);
     RUN_TEST(test_a_read_replaces_a_stale_sequence_with_one_conversion);
     RUN_TEST(test_a_calibration_that_never_ends_is_a_timeout);
+    RUN_TEST(test_the_calibration_wait_polls_cr_exactly_its_bound);
     RUN_TEST(test_adrdy_never_set_is_a_timeout);
     RUN_TEST(test_eoc_never_set_is_a_timeout);
     RUN_TEST(test_a_second_init_waits_for_its_own_adrdy);
