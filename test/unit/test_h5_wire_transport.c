@@ -358,6 +358,38 @@ static void test_a_request_ahead_of_a_fin_is_answered_before_the_close(void)
     TEST_ASSERT_EQUAL_UINT(0u, sent_len);
 }
 
+/* A diagnostic said while a UART reply is part way out waits for the reply's
+ * last byte even when the UART ring has room for it, so the line never lands
+ * inside the frame: it follows the whole reply (#584). */
+static void test_a_diagnostic_said_mid_reply_waits_with_room_in_the_ring(void)
+{
+    static const char line[] = "eth: dhcp bound\r\n";
+    uint8_t  out[512];
+    size_t   n;
+    tfw_framer_t f;
+    size_t   end = 0u;
+
+    tfw_mock_set_tx_capacity(4u);
+    feed_uart_request(7u);
+    for (unsigned k = 0u; k < 8u; k++) { tfw_transport_poll(&t); }
+    TEST_ASSERT_EQUAL_UINT(4u, tfw_mock_tx_pending());
+    tfw_mock_set_tx_capacity(0u);
+    tfw_h5_wire_say(line);
+    TEST_ASSERT_EQUAL_UINT(4u, tfw_mock_tx_pending());
+    for (unsigned k = 0u; k < 64u; k++) { tfw_transport_poll(&t); }
+    n = tfw_mock_drain_tx(out, sizeof out);
+    tfw_framer_init(&f);
+    for (size_t i = 0u; i < n && end == 0u; i++) {
+        if (tfw_framer_push(&f, out[i]) == TFW_FRAME_READY) {
+            TEST_ASSERT_EQUAL_UINT8(7u, tfw_frame_seq(&f));
+            end = i + 1u;
+        }
+    }
+    TEST_ASSERT_NOT_EQUAL(0u, end);
+    TEST_ASSERT_EQUAL_UINT(end + sizeof line - 1u, n);
+    TEST_ASSERT_EQUAL_MEMORY(line, out + end, sizeof line - 1u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -372,5 +404,6 @@ int main(void)
     RUN_TEST(test_requests_waiting_on_both_wires_take_turns);
     RUN_TEST(test_a_tcp_reconnect_leaves_a_uart_frame_in_progress_alone);
     RUN_TEST(test_a_request_ahead_of_a_fin_is_answered_before_the_close);
+    RUN_TEST(test_a_diagnostic_said_mid_reply_waits_with_room_in_the_ring);
     return UNITY_END();
 }
