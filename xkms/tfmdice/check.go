@@ -7,12 +7,22 @@
 // gate (test/integration/cortex-m/qemu_tfm_test.sh) runs it through
 // cmd/tfm-dice-check on what the image printed.
 //
-// The nonce is read with go-xkms's dice package (the eat_nonce claim of the
-// tcg-dice-UCCS-evidence extension), the same reader device-attest-01 uses.
+// The alias certificate is verified by go-xkms's dice.Verify, the verifier
+// device-attest-01 uses (docs/SPEC.md reserves DICE verification to it): the
+// nonce in constant time, the device-signed leaf's algorithm, the UEID and the
+// operational flags (notSecure alone permitted: the partition's root is in
+// software). Its claim 273, the application
+// measurement, is read by sdk/go, which owns that format.
+//
+// The anchor is the DeviceID public key the partition reports: QEMU has no
+// provisioned root, so Check pins that key and verifies the certificate's
+// ECDSA-SHA256 signature with it, and calls dice.Verify without TrustedRoots
+// (the "already anchored by another route" case dice.VerifyOptions documents).
+// dice.Verify checks validity windows only when it anchors, so Check checks
+// the alias certificate's window itself.
 package tfmdice
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
@@ -20,8 +30,10 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"time"
 
 	"github.com/jeremyhahn/go-xkms/pkg/attestation/dice"
+	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
 )
 
 // Lengths of the partition's wire values.
@@ -87,12 +99,31 @@ func Check(in Input) error {
 		return errors.New("tfmdice: alias public key: the certificate certifies another key")
 	}
 
-	got, err := dice.Challenge(cert)
-	if err != nil {
-		return fmt.Errorf("tfmdice: nonce: %w", err)
+	if now := time.Now(); now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
+		return fmt.Errorf("tfmdice: alias certificate validity: %s to %s does not include now",
+			cert.NotBefore.Format(time.RFC3339), cert.NotAfter.Format(time.RFC3339))
 	}
-	if !bytes.Equal(got, in.Nonce) {
-		return fmt.Errorf("tfmdice: nonce: certificate carries %x, want %x", got, in.Nonce)
+
+	// PermittedFlags tolerates notSecure alone: the partition's root is the
+	// software P-256 one (QEMU has no hardware root) and its DiceTcbInfo says
+	// so, as the profile requires of a software tier. notConfigured, recovery
+	// and debug still refuse. No RequireMeasurement: the partition's
+	// DiceTcbInfo is flags-only, and its measurement is claim 273, required
+	// below.
+	if _, err := dice.Verify([]*x509.Certificate{cert}, &dice.VerifyOptions{
+		ExpectedNonce:           in.Nonce,
+		RequireDeviceSignedLeaf: true,
+		RequireUeid:             true,
+		PermittedFlags:          dice.OperationalFlags{NotSecure: true},
+	}); err != nil {
+		return fmt.Errorf("tfmdice: dice: %w", err)
+	}
+	uccs, err := tfw.AliasUCCS(in.CertDER)
+	if err != nil {
+		return fmt.Errorf("tfmdice: application measurement: %w", err)
+	}
+	if _, err := tfw.ApplicationEvidence(uccs); err != nil {
+		return fmt.Errorf("tfmdice: application measurement: %w", err)
 	}
 
 	if len(in.Sig) != SigLen {
