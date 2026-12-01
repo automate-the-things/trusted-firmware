@@ -470,6 +470,24 @@ static void test_tx_takes_a_full_buffer_frame(void)
     TEST_ASSERT_EQUAL_HEX32(addr32(&tx[1]), R(TFW_ETH_DMACTDTPR));
 }
 
+/* tfw_eth_mac_tx copies len bytes, no more (hal_eth_mac.h: "Copy one frame
+ * to the next TX descriptor"): the slot's byte after the frame keeps what it
+ * held, though the caller's buffer runs on past len. */
+static void test_tx_copies_the_frame_and_not_the_byte_after_it(void)
+{
+    uint8_t src[64];
+
+    memset(src, 0x5A, sizeof src);
+    for (unsigned i = 0u; i < 60u; i++) {
+        src[i] = (uint8_t)(0x80u + i);
+    }
+    memset(txbuf[0], 0xEE, sizeof txbuf[0]);
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_mac_tx(&m, src, 60u));
+    TEST_ASSERT_EQUAL_UINT32(60u, tx[0].des2);
+    TEST_ASSERT_EQUAL_MEMORY(src, txbuf[0], 60u);
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, txbuf[0][60]);
+}
+
 static void test_rx_takes_a_frame_exactly_the_callers_cap(void)
 {
     uint8_t out[65];
@@ -658,6 +676,7 @@ int main(void)
     RUN_TEST(test_rx_drops_errors_splits_and_overlong);
     RUN_TEST(test_rx_a_dropped_frame_copies_nothing_and_rearms);
     RUN_TEST(test_tx_takes_a_full_buffer_frame);
+    RUN_TEST(test_tx_copies_the_frame_and_not_the_byte_after_it);
     RUN_TEST(test_rx_takes_a_frame_exactly_the_callers_cap);
     RUN_TEST(test_rx_takes_a_full_buffer_frame);
     RUN_TEST(test_rx_drops_a_split_frames_later_descriptors);
