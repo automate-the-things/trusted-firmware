@@ -360,28 +360,57 @@ class PreflightRunsOn(unittest.TestCase):
             with self.subTest(event=event, ref=ref):
                 self.assertEqual(ns["runs_on_labels"](ro, event, ref, head, "unset"), want)
 
-    def test_repository_preflight_is_hosted(self):
-        # v1.64 (DS-10938): preflight's runs-on is the literal ubuntu-latest and
-        # CI_PREFLIGHT_RUNS_ON is no longer read; the cases above keep testing
-        # the v1.49-v1.63 expressions against synthetic jobs.
+    def test_repository_preflight_takes_the_pool(self):
+        # v1.65 (DS-10966, handbook #159): with CI_RUNNER_POOL unset preflight
+        # is ubuntu-latest on every event, as in v1.64; with it `balanced` it
+        # takes the v1.63 expression: bigdisk for a push to main and a
+        # same-repository pull request, the main-only label on a push to main
+        # when both main labels are set. A fork, a merge_group run and every
+        # other event stay hosted.
+        ns = {}
+        exec(policy_script().split("\nfiles = sorted(", 1)[0], ns)
         jobs = load(CI)["jobs"]
-        self.assertEqual(jobs["preflight"]["runs-on"], "ubuntu-latest")
+        ro = jobs["preflight"]["runs-on"]
+        self.assertIn("vars.CI_RUNNER_POOL == 'balanced'", ro)
+        hosted = ["ubuntu-latest"]
+        dells = ["self-hosted", "linux", "x64", "bigdisk"]
+        main_only = ns["MAIN_ONLY"]
+        ctx = (("push", "refs/heads/main", ""), ("pull_request", "refs/pull/1/merge", "o/r"),
+               ("pull_request", "refs/pull/1/merge", "fork/r"), ("merge_group", "refs/heads/gh-readonly-queue/main/x", ""),
+               ("schedule", "refs/heads/main", ""), ("workflow_dispatch", "refs/heads/main", ""),
+               ("push", "refs/heads/feature", ""))
+        for sel in ("unset", "set", "main", "main-set"):
+            for event, ref, head in ctx:
+                with self.subTest(sel=sel, event=event, ref=ref, head=head):
+                    self.assertEqual(ns["runs_on_labels"](ro, event, ref, head, sel), hosted)
+        for event, ref, head, want in (("push", "refs/heads/main", "", dells),
+                                       ("pull_request", "refs/pull/1/merge", "o/r", dells),
+                                       ("pull_request", "refs/pull/1/merge", "fork/r", hosted),
+                                       ("merge_group", "refs/heads/gh-readonly-queue/main/x", "", hosted),
+                                       ("schedule", "refs/heads/main", "", hosted),
+                                       ("push", "refs/heads/feature", "", hosted)):
+            with self.subTest(sel="bal-unset", event=event, ref=ref, head=head):
+                self.assertEqual(ns["runs_on_labels"](ro, event, ref, head, "bal-unset"), want)
+        self.assertEqual(ns["runs_on_labels"](ro, "push", "refs/heads/main", "", "bal-main"), main_only)
         with open(CI, encoding="utf-8") as f:
             text = f.read()
-        self.assertEqual(text.count("    runs-on: ubuntu-latest   # v1.64\n"), 1)
         code = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
-        # The runner-label policy step still names the variable to refuse it;
-        # no runs-on reads it.
-        self.assertEqual([l for l in code if "runs-on:" in l and "CI_PREFLIGHT_RUNS_ON" in l], [])
+        # Only preflight's runs-on reads the pool.
+        self.assertEqual(len([l for l in code if "runs-on:" in l and "CI_RUNNER_POOL" in l]), 1)
         bots = [s["env"]["BOT"] for s in jobs["preflight"]["steps"] if "BOT" in s.get("env", {})]
         self.assertEqual(len(bots), 1)
         self.assertTrue(bots[0].startswith("${{ github.server_url != 'https://github.com' && "), bots[0])
 
-    def test_header_names_v1_64(self):
+    def test_unread_pool_outside_preflight_is_refused(self):
+        r = run_policy(job("${{ vars.CI_RUNNER_POOL == 'balanced' && 'bigdisk' || 'ubuntu-latest' }}", name="build"), "ci.yml")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
+
+    def test_header_names_v1_65(self):
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.64 merge_group + hosted default on v1.63 main-only runner label"
-                             " + v1.62 pool overflow + v1.61 main-push group on v1.60 (customized)\n")
+                             "# ci-template: v1.65 preflight balanced pool + v1.64 merge_group + hosted default on"
+                             " v1.63 main-only runner label + v1.62 pool overflow + v1.61 main-push group on v1.60 (customized)\n")
 
     def test_merge_group_trigger_and_gate(self):
         # v1.64: a merge_group trigger (checks_requested), and CI Gate keeps
