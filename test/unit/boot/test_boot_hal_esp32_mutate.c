@@ -961,6 +961,12 @@ static void test_the_reset_cause_of_each_shared_reason(void)
     TEST_ASSERT_EQUAL(TFW_RESET_UNKNOWN, cause_of((soc_reset_reason_t)0x7F));
 }
 
+/* Both targets' ROMs name the super watchdog alike; both builds answer it. */
+static void test_a_super_watchdog_reset_is_a_watchdog(void)
+{
+    TEST_ASSERT_EQUAL(TFW_RESET_WATCHDOG, cause_of(RESET_REASON_SYS_SUPER_WDT));
+}
+
 /* The target's own names: the P4 build answers the P4's, the C3 build the
  * C3's, and each reads the other family as unknown. */
 static void test_the_reset_cause_of_each_targets_reasons(void)
@@ -1069,6 +1075,7 @@ int main(void)
     RUN_TEST(test_handoff_never_passes_the_retained_area);
     RUN_TEST(test_the_reset_cause_of_each_shared_reason);
     RUN_TEST(test_the_reset_cause_of_each_targets_reasons);
+    RUN_TEST(test_a_super_watchdog_reset_is_a_watchdog);
     RUN_TEST(test_jump_loads_the_selected_image_then_resets);
     RUN_TEST(test_jump_loads_slot_zero);
     RUN_TEST(test_jump_with_no_selectable_image_only_resets);
