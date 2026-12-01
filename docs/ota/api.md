@@ -305,9 +305,10 @@ A failed write to `tfw_auth` returns its status, and a failed read
   application never writes it; under anti-rollback ESP-IDF raises it at a
   confirm.
 - `flags`: `0x04` when the running slot is `ESP_OTA_IMG_PENDING_VERIFY`, and
-  `0x01` when the other slot is `ESP_OTA_IMG_ABORTED` or `ESP_OTA_IMG_INVALID`,
-  or still `ESP_OTA_IMG_PENDING_VERIFY` while this one runs: layer 0 refused
-  that trial at its one boot.
+  `0x01` when the other slot is `ESP_OTA_IMG_ABORTED` or `ESP_OTA_IMG_INVALID`.
+  It is `0x03` while the other slot is still `ESP_OTA_IMG_PENDING_VERIFY` as
+  this one runs: layer 0 refused that trial at its one boot. After the next
+  reset that slot is `ESP_OTA_IMG_ABORTED` and reads `0x01`.
 - Slot 0 is the running partition. Its `state` is 3 (trial) or 2 (good), and
   its `image_version` and `measurement` are real: the app description's
   `secure_version` (0 where anti-rollback is off, since the build stamps it
