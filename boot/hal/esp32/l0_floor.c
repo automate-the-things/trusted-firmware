@@ -31,12 +31,27 @@ void tfw_l0_floor_record(uint32_t floor, uint8_t rec[TFW_L0_FLOOR_LEN])
 	rec[TFW_L0_FLOOR_O_CRC + 1u] = (uint8_t)(crc >> 8);
 }
 
+/* Erased: every byte in the SPI flash erase state, never written. */
+static int is_erased(const uint8_t rec[TFW_L0_FLOOR_LEN])
+{
+	unsigned i;
+
+	for (i = 0; i < TFW_L0_FLOOR_LEN; i++) {
+		if (rec[i] != 0xFFu)
+			return 0;
+	}
+	return 1;
+}
+
 tfw_status_t tfw_l0_floor_parse(const uint8_t rec[TFW_L0_FLOOR_LEN], uint32_t *floor)
 {
 	uint16_t crc;
 
-	if (rec[0] != (uint8_t)TFW_L0_FLOOR_MAGIC)
+	if (is_erased(rec))
 		return TFW_ERR_NOT_PROVISIONED;
+	/* Written but not a floor (a damaged magic, another record): damaged. */
+	if (rec[0] != (uint8_t)TFW_L0_FLOOR_MAGIC)
+		return TFW_ERR_RANGE;
 	crc = (uint16_t)(rec[TFW_L0_FLOOR_O_CRC] | ((uint16_t)rec[TFW_L0_FLOOR_O_CRC + 1u] << 8));
 	if (crc != tfw_crc16(rec, (uint16_t)TFW_L0_FLOOR_O_CRC))
 		return TFW_ERR_RANGE;
@@ -55,7 +70,7 @@ tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
 	tfw_status_t sb = tfw_l0_floor_parse(b, &fb);
 
 	if (sa != TFW_OK && sb != TFW_OK) {
-		/* A torn copy is a floor once written: never read it as a fresh device. */
+		/* A damaged copy was written once: never read it as a fresh device. */
 		if (sa != TFW_ERR_NOT_PROVISIONED || sb != TFW_ERR_NOT_PROVISIONED)
 			return TFW_ERR_CRC;
 		*floor = 0;

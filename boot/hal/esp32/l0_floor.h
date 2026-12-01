@@ -38,20 +38,25 @@
 void tfw_l0_floor_record(uint32_t floor, uint8_t rec[TFW_L0_FLOOR_LEN]);
 
 /*
- * Reads one record copy. TFW_OK and *floor; TFW_ERR_NOT_PROVISIONED when the
- * first byte is not the magic (an erased record among them); TFW_ERR_RANGE
- * when the magic is there and the CRC does not match (torn). *floor is left
- * untouched on any error.
+ * Reads one record copy. TFW_OK and *floor; TFW_ERR_NOT_PROVISIONED only when
+ * the record is erased, every one of its TFW_L0_FLOOR_LEN bytes 0xFF (the SPI
+ * flash erase state); TFW_ERR_RANGE for anything else that does not parse: the
+ * magic with a CRC that does not match (torn), or a first byte that is not the
+ * magic (a damaged magic, or another record). *floor is left untouched on any
+ * error.
  */
 tfw_status_t tfw_l0_floor_parse(const uint8_t rec[TFW_L0_FLOOR_LEN], uint32_t *floor);
 
 /*
  * The floor from both copies: the higher of the copies that parse, TFW_OK.
- * When both copies are erased (no magic), *floor = 0 and
+ * When both copies are erased (every byte 0xFF), *floor = 0 and
  * TFW_ERR_NOT_PROVISIONED (a fresh device: the caller logs it and gates
- * against 0). When no copy parses and either one is torn (magic, bad CRC), a
+ * against 0). When no copy parses and either one is damaged (not erased), a
  * floor was written and is lost: TFW_ERR_CRC with *floor untouched, and the
  * caller boots nothing (fail closed).
+ *
+ * The floor record's home must be erased (0xFF) before its first write and
+ * hold nothing but floor records.
  */
 tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
                                const uint8_t b[TFW_L0_FLOOR_LEN], uint32_t *floor);
