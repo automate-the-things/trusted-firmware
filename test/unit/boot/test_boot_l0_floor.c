@@ -86,19 +86,40 @@ static void test_an_erased_record_is_not_provisioned(void)
 {
 	uint8_t rec[TFW_L0_FLOOR_LEN];
 	uint32_t floor = SENTINEL;
-	uint16_t crc;
 
 	erased(rec);
 	TEST_ASSERT_EQUAL_INT(TFW_ERR_NOT_PROVISIONED, tfw_l0_floor_parse(rec, &floor));
 	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+}
 
-	/* A confirm request's magic with a CRC that matches it is still not a floor. */
+/*
+ * Only a record whose every byte is 0xFF (the flash erase state) is erased.
+ * A damaged magic byte, a stray written byte or another record (a confirm
+ * request) is damaged, not a fresh device, and is refused.
+ */
+static void test_a_damaged_magic_is_not_erased(void)
+{
+	uint8_t rec[TFW_L0_FLOOR_LEN];
+	uint32_t floor = SENTINEL;
+	uint16_t crc;
+
+	rec_with(7, rec);
+	rec[0] ^= 0x01;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+
+	erased(rec);
+	rec[TFW_L0_FLOOR_O_VER + 1] = 0x00;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+
+	/* A confirm request's magic with a CRC that matches it is not a floor. */
 	rec_with(7, rec);
 	rec[0] = 0xC9;
 	crc = tfw_crc16(rec, TFW_L0_FLOOR_O_CRC);
 	rec[TFW_L0_FLOOR_O_CRC] = (uint8_t)crc;
 	rec[TFW_L0_FLOOR_O_CRC + 1] = (uint8_t)(crc >> 8);
-	TEST_ASSERT_EQUAL_INT(TFW_ERR_NOT_PROVISIONED, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_l0_floor_parse(rec, &floor));
 	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
 }
 
@@ -182,6 +203,34 @@ static void test_torn_copies_with_no_valid_one_fail_closed(void)
 	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
 	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(b, a, &floor));
 	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+}
+
+/*
+ * A copy with a damaged magic byte was written once: beside an erased copy,
+ * or beside another damaged one, the floor is lost and the load fails closed
+ * rather than reading floor 0. A valid copy beside it still gives its floor.
+ */
+static void test_a_damaged_magic_with_no_valid_copy_fails_closed(void)
+{
+	uint8_t a[TFW_L0_FLOOR_LEN], b[TFW_L0_FLOOR_LEN];
+	uint32_t floor = SENTINEL;
+
+	rec_with(7, a);
+	a[0] ^= 0x01;
+	erased(b);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(b, a, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+
+	rec_with(6, b);
+	b[0] ^= 0x80;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+
+	rec_with(5, b);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_UINT32(5, floor);
 }
 
 static void test_an_equal_version_is_accepted(void)
@@ -303,10 +352,12 @@ int main(void)
 	UNITY_BEGIN();
 	RUN_TEST(test_a_record_round_trips_its_floor);
 	RUN_TEST(test_an_erased_record_is_not_provisioned);
+	RUN_TEST(test_a_damaged_magic_is_not_erased);
 	RUN_TEST(test_a_torn_record_is_refused);
 	RUN_TEST(test_the_floor_is_the_higher_valid_copy);
 	RUN_TEST(test_no_valid_copy_is_floor_zero_and_not_provisioned);
 	RUN_TEST(test_torn_copies_with_no_valid_one_fail_closed);
+	RUN_TEST(test_a_damaged_magic_with_no_valid_copy_fails_closed);
 	RUN_TEST(test_an_equal_version_is_accepted);
 	RUN_TEST(test_a_higher_version_is_accepted);
 	RUN_TEST(test_a_lower_version_is_refused);
