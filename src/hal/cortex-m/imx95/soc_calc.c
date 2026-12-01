@@ -58,7 +58,13 @@ tfw_status_t tfw_imx95_lpuart_baud(uint32_t clk_hz, uint32_t baud, uint32_t *bau
                                          * at the cap, the cap is the nearest
                                          * legal divisor */
         }
-        if (sbr == 0u || sbr > TFW_IMX95_LPUART_SBR_MAX) {
+        if (sbr > TFW_IMX95_LPUART_SBR_MAX) {
+            sbr = TFW_IMX95_LPUART_SBR_MAX; /* past the field, the cap is the
+                                             * nearest legal divisor too; the
+                                             * 3 % check below still refuses
+                                             * one too far off */
+        }
+        if (sbr == 0u) {
             continue;
         }
         actual = clk_hz / (osr * sbr);

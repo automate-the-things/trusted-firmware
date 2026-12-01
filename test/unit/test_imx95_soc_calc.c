@@ -99,6 +99,26 @@ static void test_a_quotient_just_under_8192_takes_sbr_8191(void)
     TEST_ASSERT_EQUAL_HEX32(0x1F001FFFu, reg);     /* OSR 31 (x32), SBR 8191 */
 }
 
+/* A quotient past SBR's 13 bits is held at 8191, not skipped: 90 baud at
+ * 24 MHz is 8333.3 clocks a divisor at x32, past 8191; x32 SBR 8191 is
+ * 91.56 baud, truncated 91, 1 off and within 3 %. 89 baud (2 off) is taken
+ * the same way; 88 baud (3 off, over 2.64) is refused. */
+static void test_a_quotient_past_8191_is_held_at_sbr_8191(void)
+{
+    uint32_t reg = 0u;
+
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_imx95_lpuart_baud(CLK, 90u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0x1F001FFFu, reg);  /* OSR 31 (x32), SBR 8191 */
+
+    reg = 0u;
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_imx95_lpuart_baud(CLK, 89u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0x1F001FFFu, reg);
+
+    reg = 0xA5A5A5A5u;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_imx95_lpuart_baud(CLK, 88u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, reg);
+}
+
 /* A half-way quotient rounds up: 800 baud at 24 MHz is 937.5 clocks a divisor
  * at x32, which rounds to 938 (799.57 baud, truncated 799), so x30, SBR 1000,
  * exactly 800 baud, wins; rounding the half down would take x32, SBR 937. */
@@ -216,6 +236,7 @@ int main(void)
     RUN_TEST(test_an_error_of_exactly_3_percent_is_accepted_and_one_baud_more_is_not);
     RUN_TEST(test_a_baud_below_the_divisor_is_out_of_range);
     RUN_TEST(test_a_quotient_just_under_8192_takes_sbr_8191);
+    RUN_TEST(test_a_quotient_past_8191_is_held_at_sbr_8191);
     RUN_TEST(test_a_half_way_quotient_rounds_up);
     RUN_TEST(test_a_ratio_of_8_clears_bothedge_and_a_ratio_of_7_sets_it);
     RUN_TEST(test_a_fast_divisor_is_weighed_by_its_error_as_a_slow_one_is);
