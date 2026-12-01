@@ -79,6 +79,7 @@ static uint32_t rcc_reads;
 static uint8_t  rcc_waiting;
 static uint32_t sr_reads;
 static uint8_t  sr_waiting;
+static uint32_t sr_set_bits;     /* what a PR or RLR write sets in IWDG_SR */
 
 static void model_set(uint32_t addr, uint32_t val);
 
@@ -107,7 +108,7 @@ static void model_wrote(uint32_t i)
         rcc_reads   = 0u;
         rcc_waiting = 1u;
     } else if (addr == ADDR_PR || addr == ADDR_RLR) {
-        model_set(ADDR_SR, TFW_H5_IWDG_SR_BUSY);
+        model_set(ADDR_SR, sr_set_bits);
         sr_reads   = 0u;
         sr_waiting = 1u;
     } else if (addr == ADDR_KR) {
@@ -267,6 +268,7 @@ void setUp(void)
     acr_reads      = 0u;
     rcc_reads      = 0u;
     sr_reads       = 0u;
+    sr_set_bits    = TFW_H5_IWDG_SR_BUSY;
     take_rsr       = 0;
     take_requested = 0xFFu;
     take_calls     = 0u;
@@ -385,6 +387,35 @@ static void test_arm_times_four_seconds_of_the_32_khz_lsi(void)
     TEST_ASSERT_EQUAL_HEX32(3999u, reg(ADDR_RLR));
 }
 
+/* RM0481 IWDG_SR (CMSIS IWDG_SR_PVU, _RVU, _WVU, _EWU): PVU bit 0, RVU bit 1,
+ * WVU bit 2, EWU bit 3, each an update in progress. Each alone holds the
+ * RELOAD key until it clears, on the poll's last read; ONF, bit 8 (the
+ * watchdog is on), is no update and does not hold it. */
+static void test_arm_waits_on_each_update_bit_alone_and_not_on_onf(void)
+{
+    static const uint32_t busy[4] = { 0x1u, 0x2u, 0x4u, 0x8u };
+    uint32_t b;
+
+    for (b = 0u; b < 4u; b++) {
+        setUp();
+        sr_set_bits = busy[b];
+        tfw_cm_soc_watchdog_arm();
+        model_flush();
+        TEST_ASSERT_EQUAL_UINT32(5u, model_logged);
+        TEST_ASSERT_EQUAL_HEX32(ADDR_KR, model_log[4].addr);
+        TEST_ASSERT_EQUAL_HEX32(0x0000AAAAu, model_log[4].val);
+        TEST_ASSERT_EQUAL_UINT32(SR_POLLS, model_log[4].sr_reads);
+    }
+
+    setUp();
+    sr_set_bits = 0x100u;
+    tfw_cm_soc_watchdog_arm();
+    model_flush();
+    TEST_ASSERT_EQUAL_UINT32(5u, model_logged);
+    TEST_ASSERT_EQUAL_HEX32(0x0000AAAAu, model_log[4].val);
+    TEST_ASSERT_EQUAL_UINT32(1u, model_log[4].sr_reads);
+}
+
 static void test_pet_writes_reload_only(void)
 {
     inherit_armed_watchdog();
@@ -432,6 +463,7 @@ int main(void)
     RUN_TEST(test_early_keeps_the_other_acr_and_rcc_cr_bits);
     RUN_TEST(test_arm_marks_then_keys_enable_access_pr_rlr_wait_reload);
     RUN_TEST(test_arm_times_four_seconds_of_the_32_khz_lsi);
+    RUN_TEST(test_arm_waits_on_each_update_bit_alone_and_not_on_onf);
     RUN_TEST(test_pet_writes_reload_only);
     RUN_TEST(test_reset_cause_hands_rcc_rsr_and_resetreq_to_reset_take);
     RUN_TEST(test_reset_cause_any_other_mark_is_not_requested);
