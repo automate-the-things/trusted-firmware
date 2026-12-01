@@ -141,6 +141,120 @@ static void test_a_take_decodes_then_writes_rmvf(void)
     }
 }
 
+/* The take decodes with the caller's marker: a CPU reset request taken
+ * without TFW_CM_MARK_RESETREQ is not the firmware's own restart. */
+static void test_a_take_without_the_marker_leaves_a_reset_request_unknown(void)
+{
+    volatile uint32_t fake = SFTRSTF;
+
+    TEST_ASSERT_EQUAL(TFW_RESET_UNKNOWN, tfw_h5_reset_take(&fake, NOT_ASKED));
+    TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
+
+    fake = SFTRSTF | PINRSTF;
+    TEST_ASSERT_EQUAL(TFW_RESET_UNKNOWN, tfw_h5_reset_take(&fake, NOT_ASKED));
+    TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
+
+    fake = IWDGRSTF | PINRSTF;
+    TEST_ASSERT_EQUAL(TFW_RESET_WATCHDOG, tfw_h5_reset_take(&fake, NOT_ASKED));
+    TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
+}
+
+/* soc_reset.h: requested is nonzero when the reset handler found the
+ * marker, so any nonzero value counts as asked, not only 1. */
+static void test_any_nonzero_request_is_the_marker(void)
+{
+    static const uint8_t requested[] = { 1u, 2u, 0x80u, 0xFFu };
+
+    for (uint32_t i = 0u; i < sizeof requested / sizeof requested[0]; i++) {
+        volatile uint32_t fake = SFTRSTF | PINRSTF;
+
+        TEST_ASSERT_EQUAL(TFW_RESET_SOFTWARE, tfw_h5_reset_decode(SFTRSTF, requested[i]));
+        TEST_ASSERT_EQUAL(TFW_RESET_SOFTWARE, tfw_h5_reset_take(&fake, requested[i]));
+        TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
+        TEST_ASSERT_EQUAL(TFW_RESET_UNKNOWN, tfw_h5_reset_decode(SFTRSTF | IWDGRSTF, requested[i]));
+    }
+}
+
+static void test_any_nonzero_marker_makes_a_request_software(void)
+{
+    TEST_ASSERT_EQUAL(TFW_RESET_SOFTWARE, tfw_h5_reset_decode(SFTRSTF, 2u));
+    TEST_ASSERT_EQUAL(TFW_RESET_SOFTWARE, tfw_h5_reset_decode(SFTRSTF, 0x80u));
+    TEST_ASSERT_EQUAL(TFW_RESET_SOFTWARE, tfw_h5_reset_decode(SFTRSTF | PINRSTF, 0xFFu));
+}
+
+static void test_a_take_without_the_marker_reads_a_request_as_unknown(void)
+{
+    volatile uint32_t fake = SFTRSTF;
+
+    TEST_ASSERT_EQUAL(TFW_RESET_UNKNOWN, tfw_h5_reset_take(&fake, NOT_ASKED));
+    TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
+
+    fake = SFTRSTF | PINRSTF;
+    TEST_ASSERT_EQUAL(TFW_RESET_UNKNOWN, tfw_h5_reset_take(&fake, NOT_ASKED));
+    TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
+
+    fake = SFTRSTF;
+    TEST_ASSERT_EQUAL(TFW_RESET_SOFTWARE, tfw_h5_reset_take(&fake, 2u));
+    TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
+}
+
+static void test_the_pin_beside_a_bit_the_header_does_not_define_is_unknown(void)
+{
+    for (uint32_t bit = 0u; bit < 26u; bit++) {
+        volatile uint32_t fake = PINRSTF | (1u << bit);
+
+        assert_either_way(TFW_RESET_UNKNOWN, PINRSTF | (1u << bit), "PINRSTF and an undefined bit");
+        TEST_ASSERT_EQUAL(TFW_RESET_UNKNOWN, tfw_h5_reset_take(&fake, ASKED));
+        TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
+    }
+}
+
+static void test_both_watchdogs_beside_the_pin_are_a_watchdog_reset(void)
+{
+    volatile uint32_t fake = IWDGRSTF | WWDGRSTF | PINRSTF;
+
+    assert_either_way(TFW_RESET_WATCHDOG, IWDGRSTF | WWDGRSTF | PINRSTF, "both watchdogs and PINRSTF");
+    TEST_ASSERT_EQUAL(TFW_RESET_WATCHDOG, tfw_h5_reset_take(&fake, NOT_ASKED));
+    TEST_ASSERT_EQUAL_HEX32(RMVF, fake);
+}
+
+static void test_both_watchdogs_with_any_other_bit_are_unknown(void)
+{
+    for (unsigned bit = 0u; bit < 32u; bit++) {
+        const uint32_t other = 1u << bit;
+
+        if (other == IWDGRSTF || other == WWDGRSTF || other == PINRSTF) {
+            continue;
+        }
+        assert_either_way(TFW_RESET_UNKNOWN, IWDGRSTF | WWDGRSTF | other, "both watchdogs with another bit");
+    }
+}
+
+/*
+ * Of the 64 words over bits 26-31 (PINRSTF, BORRSTF, SFTRSTF, IWDGRSTF,
+ * WWDGRSTF, LPWRRSTF), nine decode without the marker: PINRSTF; BORRSTF,
+ * BORRSTF|PINRSTF; IWDGRSTF, WWDGRSTF, IWDGRSTF|WWDGRSTF, each also with
+ * PINRSTF. With the marker two more do: SFTRSTF and SFTRSTF|PINRSTF.
+ */
+static void test_of_the_64_cause_flag_words_only_the_single_causes_decode(void)
+{
+    uint32_t known_not_asked = 0u;
+    uint32_t known_asked = 0u;
+
+    for (uint32_t w = 0u; w < 64u; w++) {
+        const uint32_t rsr = w << 26;
+
+        if (tfw_h5_reset_decode(rsr, NOT_ASKED) != TFW_RESET_UNKNOWN) {
+            known_not_asked++;
+        }
+        if (tfw_h5_reset_decode(rsr, ASKED) != TFW_RESET_UNKNOWN) {
+            known_asked++;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT32(9u, known_not_asked);
+    TEST_ASSERT_EQUAL_UINT32(11u, known_asked);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -154,5 +268,13 @@ int main(void)
     RUN_TEST(test_a_brownout_or_a_request_with_any_other_bit_is_unknown);
     RUN_TEST(test_two_causes_with_values_are_unknown);
     RUN_TEST(test_a_take_decodes_then_writes_rmvf);
+    RUN_TEST(test_a_take_without_the_marker_leaves_a_reset_request_unknown);
+    RUN_TEST(test_any_nonzero_request_is_the_marker);
+    RUN_TEST(test_any_nonzero_marker_makes_a_request_software);
+    RUN_TEST(test_a_take_without_the_marker_reads_a_request_as_unknown);
+    RUN_TEST(test_the_pin_beside_a_bit_the_header_does_not_define_is_unknown);
+    RUN_TEST(test_both_watchdogs_beside_the_pin_are_a_watchdog_reset);
+    RUN_TEST(test_both_watchdogs_with_any_other_bit_are_unknown);
+    RUN_TEST(test_of_the_64_cause_flag_words_only_the_single_causes_decode);
     return UNITY_END();
 }

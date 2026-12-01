@@ -69,6 +69,7 @@ static uint32_t tone_tim_hz = 64000000u;
 #define A_CCER     (TFW_H5_TONE_TIM_BASE + 0x20u)
 #define A_PSC      (TFW_H5_TONE_TIM_BASE + 0x28u)
 #define A_ARR      (TFW_H5_TONE_TIM_BASE + 0x2Cu)
+#define A_CCR2     (TFW_H5_TONE_TIM_BASE + 0x38u)
 #define A_AFRL     (GPIOB + 0x20u)
 #define A_MODER    (GPIOB + 0x00u)
 #define A_PUPDR    (GPIOB + 0x0Cu)
@@ -180,6 +181,26 @@ static void test_the_pull_comes_off_before_the_mode(void)
     TEST_ASSERT_TRUE(last(A_AFRL) < first(A_MODER));
 }
 
+static void test_start_clears_stale_channel_2_bits_and_keeps_the_other_channels(void)
+{
+    poke(A_CCMR1, 0x0101FF68u);  /* every channel-2 bit stale; OC1M[3] and channel 1 set */
+    poke(A_CCER, 0x000011B3u);   /* CC1E, CC1P, CC2E, CC2P, CC2NP, CC3E, CC4E */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32(0x00013068u, peek(A_CCMR1));  /* channel 2 toggle only */
+    TEST_ASSERT_EQUAL_HEX32(0x00001113u, peek(A_CCER));   /* CC2P, CC2NP gone */
+}
+
+static void test_start_keeps_the_other_clock_enables_and_alternate_functions(void)
+{
+    poke(A_RCC_GPIO, 0x5u);  /* GPIOA, GPIOC */
+    poke(A_RCC_TIM, 0x9u);   /* TIM2, TIM5 */
+    poke(A_AFRL, 0x7u | (0xFu << 20) | (0x5u << 24));  /* PB0 AF7, PB5 stale AF15, PB6 AF5 */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32(0x7u, peek(A_RCC_GPIO));
+    TEST_ASSERT_EQUAL_HEX32(0xBu, peek(A_RCC_TIM));
+    TEST_ASSERT_EQUAL_HEX32(0x05200007u, peek(A_AFRL));  /* PB5 replaced by AF2 */
+}
+
 static void test_a_second_start_retargets(void)
 {
     /* From a longer period to a shorter one, the case a running counter
@@ -200,6 +221,29 @@ static void test_a_second_start_retargets(void)
     TEST_ASSERT_EQUAL_UINT(0u, n_reloads_running);
     TEST_ASSERT_TRUE(first(A_CR1) < first(A_PSC));
     TEST_ASSERT_TRUE(last(A_CR1) > last(A_ARR));
+}
+
+static void test_start_zeroes_a_stale_compare_value(void)
+{
+    /* A compare value left past the new reload (31999 at 1 kHz) would
+     * never match: the pin would never toggle. Start zeroes it before
+     * the counter runs. */
+    poke(A_CCR2, 40000u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(A_CCR2));
+    TEST_ASSERT_TRUE(first(A_CCR2) >= 0);
+    TEST_ASSERT_TRUE(last(A_CCR2) < last(A_CR1));
+}
+
+static void test_start_and_stop_keep_the_other_cr1_bits(void)
+{
+    /* ARPE (bit 7) belongs to whoever set it: start and stop move CEN
+     * alone. */
+    poke(A_CR1, 0x80u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32(0x81u, peek(A_CR1));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL_HEX32(0x80u, peek(A_CR1));
 }
 
 static void test_stop_halts_and_holds_the_pin_low(void)
@@ -318,7 +362,11 @@ int main(void)
     RUN_TEST(test_start_runs_in_order);
     RUN_TEST(test_start_takes_the_pull_off_the_pin);
     RUN_TEST(test_the_pull_comes_off_before_the_mode);
+    RUN_TEST(test_start_clears_stale_channel_2_bits_and_keeps_the_other_channels);
+    RUN_TEST(test_start_keeps_the_other_clock_enables_and_alternate_functions);
     RUN_TEST(test_a_second_start_retargets);
+    RUN_TEST(test_start_zeroes_a_stale_compare_value);
+    RUN_TEST(test_start_and_stop_keep_the_other_cr1_bits);
     RUN_TEST(test_stop_halts_and_holds_the_pin_low);
     RUN_TEST(test_stop_hands_the_pin_back_as_an_output_driven_low);
     RUN_TEST(test_a_zero_hz_stop_hands_the_pin_back_too);

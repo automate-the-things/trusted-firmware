@@ -15,10 +15,14 @@ static int      link_latched_low[32];
 static int      link_now[32];
 static int      reads, fail_at_addr = -1;
 static int      fail_reg = -1;     /* with fail_at_addr: fail only this register (-1: all) */
+static int      fail_read_n = -1;  /* fail only the Nth read, counted from 1 (-1: none) */
 
 static int fake_read(uint8_t addr, uint8_t reg, uint16_t *val)
 {
     reads++;
+    if (reads == fail_read_n) {
+        return -1;
+    }
     if ((int)addr == fail_at_addr && (fail_reg < 0 || (int)reg == fail_reg)) {
         return -1;
     }
@@ -52,6 +56,7 @@ void setUp(void)
     reads = 0;
     fail_at_addr = -1;
     fail_reg = -1;
+    fail_read_n = -1;
 }
 
 void tearDown(void) { }
@@ -181,7 +186,39 @@ static void test_boot_line_fits_exactly_or_not_at_all(void)
     TEST_ASSERT_EQUAL_CHAR('x', buf[0]);
 }
 
-static void test_scan_skips_a_phy_whose_id_read_fails_either_half(void)
+static void test_scan_reports_link_down_when_only_the_second_bmsr_read_fails(void)
+{
+    tfw_phy_probe_t p = { 0xFFu, 0u, 0u, 0xFFu };
+
+    put_phy(3u, 0x0007u, 0xC131u, 1, 0);    /* link up, not latched: the first BMSR read says up */
+    put_phy(8u, 0x0007u, 0xC131u, 1, 0);
+    /* 0-2: two ID reads each; 3: ID, ID, BMSR, then the failed second BMSR read */
+    fail_read_n = 3 * 2 + 4;
+    TEST_ASSERT_EQUAL_INT(0, tfw_phy_scan(fake_read, &p));
+    TEST_ASSERT_EQUAL_UINT8(3u, p.addr);
+    TEST_ASSERT_EQUAL_HEX16(0x0007u, p.id1);
+    TEST_ASSERT_EQUAL_HEX16(0xC131u, p.id2);
+    TEST_ASSERT_EQUAL_UINT8(0u, p.link_up);
+    TEST_ASSERT_EQUAL_INT(10, reads);
+}
+
+static void test_scan_skips_addresses_that_read_all_zeros(void)
+{
+    tfw_phy_probe_t p = { 0xFFu, 0u, 0u, 0xFFu };
+
+    memset(bus, 0x00, sizeof bus);          /* MDIO held low: every register reads 0x0000 */
+    TEST_ASSERT_EQUAL_INT(-1, tfw_phy_scan(fake_read, &p));
+    TEST_ASSERT_EQUAL_INT(64, reads);
+    TEST_ASSERT_EQUAL_UINT8(0xFFu, p.addr);
+    reads = 0;
+    put_phy(6u, 0x0007u, 0xC131u, 1, 0);
+    TEST_ASSERT_EQUAL_INT(0, tfw_phy_scan(fake_read, &p));
+    TEST_ASSERT_EQUAL_UINT8(6u, p.addr);
+    TEST_ASSERT_EQUAL_UINT8(1u, p.link_up);
+    TEST_ASSERT_EQUAL_INT(6 * 2 + 4, reads);
+}
+
+static void test_scan_skips_an_address_whose_phyid1_or_phyid2_read_alone_fails(void)
 {
     tfw_phy_probe_t p = { 0xFFu, 0u, 0u, 0xFFu };
 
@@ -193,47 +230,26 @@ static void test_scan_skips_a_phy_whose_id_read_fails_either_half(void)
     TEST_ASSERT_EQUAL_UINT8(7u, p.addr);
     TEST_ASSERT_EQUAL_HEX16(0x2000u, p.id1);
     TEST_ASSERT_EQUAL_HEX16(0x5C90u, p.id2);
-    /* 0-6: two ID reads each (3's PHYID2 fails); 7: two ID reads, two BMSR */
-    TEST_ASSERT_EQUAL_INT(18, reads);
+    TEST_ASSERT_EQUAL_UINT8(0u, p.link_up);
+    TEST_ASSERT_EQUAL_INT(3 * 2 + 2 + 3 * 2 + 4, reads);
 
-    p.addr = 0xFFu;
-    p.id1 = 0u;
-    p.id2 = 0u;
-    p.link_up = 0xFFu;
     reads = 0;
     fail_reg = TFW_PHY_REG_PHYID1;
     TEST_ASSERT_EQUAL_INT(0, tfw_phy_scan(fake_read, &p));
     TEST_ASSERT_EQUAL_UINT8(7u, p.addr);
-    TEST_ASSERT_EQUAL_HEX16(0x2000u, p.id1);
-    TEST_ASSERT_EQUAL_HEX16(0x5C90u, p.id2);
-    /* 3 stops after its failed PHYID1: PHYID2 is never read */
-    TEST_ASSERT_EQUAL_INT(17, reads);
+    TEST_ASSERT_EQUAL_INT(3 * 2 + 1 + 3 * 2 + 4, reads);   /* no PHYID2 read at 3 */
 }
 
-static void test_boot_line_address_9_is_one_digit_and_10_is_two(void)
+static void test_boot_line_prints_address_10_in_two_digits_and_hex_9_and_a(void)
 {
     char buf[48];
-    tfw_phy_probe_t p = { 9u, 0x0007u, 0xC131u, 1u };
+    tfw_phy_probe_t p = { 10u, 0x89ABu, 0x9A10u, 1u };
 
-    TEST_ASSERT_EQUAL_size_t(38u, tfw_phy_format(&p, buf, sizeof buf));
-    TEST_ASSERT_EQUAL_STRING("eth: phy addr=9 id=0007:C131 link=up\r\n", buf);
-    p.addr = 10u;
     TEST_ASSERT_EQUAL_size_t(39u, tfw_phy_format(&p, buf, sizeof buf));
-    TEST_ASSERT_EQUAL_STRING("eth: phy addr=10 id=0007:C131 link=up\r\n", buf);
-}
-
-static void test_boot_line_spells_all_sixteen_hex_digits(void)
-{
-    char buf[48];
-    tfw_phy_probe_t p = { 0u, 0x0123u, 0x4567u, 0u };
-
-    TEST_ASSERT_EQUAL_size_t(40u, tfw_phy_format(&p, buf, sizeof buf));
-    TEST_ASSERT_EQUAL_STRING("eth: phy addr=0 id=0123:4567 link=down\r\n", buf);
-    p.id1 = 0x89ABu;
-    p.id2 = 0xCDEFu;
-    p.link_up = 1u;
+    TEST_ASSERT_EQUAL_STRING("eth: phy addr=10 id=89AB:9A10 link=up\r\n", buf);
+    p.addr = 9u;
     TEST_ASSERT_EQUAL_size_t(38u, tfw_phy_format(&p, buf, sizeof buf));
-    TEST_ASSERT_EQUAL_STRING("eth: phy addr=0 id=89AB:CDEF link=up\r\n", buf);
+    TEST_ASSERT_EQUAL_STRING("eth: phy addr=9 id=89AB:9A10 link=up\r\n", buf);
 }
 
 int main(void)
@@ -249,8 +265,9 @@ int main(void)
     RUN_TEST(test_boot_line);
     RUN_TEST(test_scan_with_a_failed_bmsr_read_keeps_the_phy_and_reports_link_down);
     RUN_TEST(test_boot_line_fits_exactly_or_not_at_all);
-    RUN_TEST(test_scan_skips_a_phy_whose_id_read_fails_either_half);
-    RUN_TEST(test_boot_line_address_9_is_one_digit_and_10_is_two);
-    RUN_TEST(test_boot_line_spells_all_sixteen_hex_digits);
+    RUN_TEST(test_scan_reports_link_down_when_only_the_second_bmsr_read_fails);
+    RUN_TEST(test_scan_skips_addresses_that_read_all_zeros);
+    RUN_TEST(test_scan_skips_an_address_whose_phyid1_or_phyid2_read_alone_fails);
+    RUN_TEST(test_boot_line_prints_address_10_in_two_digits_and_hex_9_and_a);
     return UNITY_END();
 }

@@ -196,6 +196,21 @@ static void test_s1_takes_only_its_own_notification(void)
     TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
 }
 
+static void test_s1_takes_no_command_with_its_protocol_and_message(void)
+{
+    no_s2();
+    tfw_imx95_hsm_notified(&in, &ids, HDR(TFW_SCMI_TYPE_COMMAND, S1_PROTO, S1_MSG));
+    tfw_imx95_hsm_notified(&in, &ids, HDR(1u, S1_PROTO, S1_MSG));
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
+    /* a notification with a token in the header is still the S1 one */
+    tfw_imx95_hsm_notified(&in, &ids,
+                           (0x2A5u << 18) | HDR(TFW_SCMI_TYPE_NOTIFICATION, S1_PROTO, S1_MSG));
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_TAMPER_PIN, raised[0]);
+}
+
 static void test_s1_with_its_protocol_unknown_takes_nothing(void)
 {
     no_s2();
@@ -204,6 +219,61 @@ static void test_s1_with_its_protocol_unknown_takes_nothing(void)
     tfw_imx95_hsm_notified(&in, &ids, HDR(TFW_SCMI_TYPE_NOTIFICATION, 0u, 0u));
     tfw_hsm_loop_poll();
     TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
+}
+
+/* The S1 and S5 counters are compared for a change, not an order: carried
+ * from 0xFFFFFFFF to 0 each is still one tamper or hotplug edge. */
+static void test_s1_and_s5_counters_raise_across_their_wrap(void)
+{
+    no_s2();
+    in.s1_seen = 0xFFFFFFFFu;
+    in.s1_last = 0xFFFFFFFFu;
+    in.s5_seen = 0xFFFFFFFFu;
+    in.s5_last = 0xFFFFFFFFu;
+    tfw_imx95_hsm_notified(&in, &ids, HDR(TFW_SCMI_TYPE_NOTIFICATION, S1_PROTO, S1_MSG));
+    tfw_imx95_hsm_pin(&in);
+    TEST_ASSERT_EQUAL_HEX32(0u, in.s1_seen);   /* the wrap */
+    TEST_ASSERT_EQUAL_HEX32(0u, in.s5_seen);
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(2u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_TAMPER_PIN, raised[0]);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_HOTPLUG, raised[1]);
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(2u, n_raised);
+}
+
+/* The S1 counter is taken in whole: two notifications that pile up before a
+ * pass are one tamper edge, and no later pass raises another for the second. */
+static void test_s1_notifications_taken_on_one_pass_are_one_edge(void)
+{
+    no_s2();
+    tfw_imx95_hsm_notified(&in, &ids, HDR(TFW_SCMI_TYPE_NOTIFICATION, S1_PROTO, S1_MSG));
+    tfw_imx95_hsm_notified(&in, &ids, HDR(TFW_SCMI_TYPE_NOTIFICATION, S1_PROTO, S1_MSG));
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_TAMPER_PIN, raised[0]);
+}
+
+/* The S5 counter is taken in whole too: two pins that arrive while HOTPLUG is
+ * high are one more edge on the deferred pass, not one per pin. */
+static void test_s5_pins_taken_while_high_are_one_more_edge(void)
+{
+    no_s2();
+    tfw_imx95_hsm_pin(&in);
+    tfw_hsm_loop_poll();
+    tfw_imx95_hsm_pin(&in);
+    tfw_imx95_hsm_pin(&in);
+    tfw_hsm_loop_poll();   /* the deferred pass: HOTPLUG was high */
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(2u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_HOTPLUG, raised[0]);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_HOTPLUG, raised[1]);
 }
 
 static void test_s5_pin_raises_the_hotplug_signal_once(void)
@@ -422,6 +492,20 @@ static void test_s2_other_events_raise_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(2u, ele_n);
 }
 
+static void test_s2_event_ahead_of_another_in_one_batch_raises_the_ahab_signal(void)
+{
+    events[0] = S2_EVENT;
+    events[1] = 0x11u;
+    n_events  = 2u;
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_AHAB_FAILURE, raised[0]);
+    TEST_ASSERT_EQUAL_UINT32(2u, ele_n);          /* one SESSION_OPEN, one get-event */
+    n_events = 0u;
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);       /* one event, one edge */
+}
+
 static void test_s2_session_the_enclave_lost_is_opened_again(void)
 {
     fail_at     = 2u;            /* the first hsm_get_event */
@@ -462,6 +546,27 @@ static void test_s2_other_refusal_keeps_the_session(void)
     tfw_hsm_loop_poll();
     TEST_ASSERT_EQUAL_UINT32(3u, ele_n);
     TEST_ASSERT_EQUAL_HEX32(EVT_CMD, ele_cmd[2]);
+}
+
+/* Pins that a refused hsm_get_event ends the AHAB edge even with nothing
+ * pending: after an S2 raised on pass 1 and a refused fetch on pass 2 (the
+ * session kept), the S2 fetched on pass 3 is raised on that pass, not
+ * deferred as if the bit were still high. */
+static void test_s2_a_refused_fetch_lowers_the_ahab_signal_for_the_next_event(void)
+{
+    events[0] = S2_EVENT;
+    n_events  = 1u;
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);
+    fail_at     = 3u;                             /* pass 2's get_event */
+    fail_status = 0x00000029u;
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);
+    TEST_ASSERT_EQUAL_HEX32(0x101u, in.session);  /* kept */
+    tfw_hsm_loop_poll();                          /* the next S2: its own pass */
+    TEST_ASSERT_EQUAL_UINT32(2u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_AHAB_FAILURE, raised[1]);
+    TEST_ASSERT_EQUAL_UINT32(4u, ele_n);          /* one SESSION_OPEN, three get_events */
 }
 
 static void test_s2_an_unanswered_get_event_raises_nothing_and_keeps_the_session(void)
@@ -513,13 +618,48 @@ static void test_s2_with_anything_unknown_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
 }
 
+/* With the MU's base unknown (zero) the poll returns before the enclave
+ * client: no register is read or written, not even at address zero, and no
+ * session is taken, even with an S2 event waiting. */
+static void test_s2_with_no_mu_touches_no_register(void)
+{
+    events[0] = S2_EVENT;
+    n_events  = 1u;
+    ele.mu    = 0u;
+    TEST_ASSERT_EQUAL_HEX8(0x00u, tfw_imx95_hsm_poll(&in, &ele, &evt, &ids, 1u));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+    TEST_ASSERT_EQUAL_UINT32(0u, ele_n);
+    TEST_ASSERT_EQUAL_HEX32(0u, in.session);
+}
+
+/* S2's session is opened on the MU interrupt index its caller names, carried
+ * in SESSION_OPEN's word 1 bits 15:8, not taken as a flag. */
+static void test_s2_session_is_opened_on_the_interrupt_index_it_is_given(void)
+{
+    events[0] = S2_EVENT;
+    n_events  = 1u;
+    TEST_ASSERT_EQUAL_HEX8(0x02u, tfw_imx95_hsm_poll(&in, &ele, &evt, &ids, 3u));
+    TEST_ASSERT_EQUAL_UINT32(2u, ele_n);
+    TEST_ASSERT_EQUAL_HEX32(TFW_ELE_SESSION_OPEN, ele_cmd[0]);
+    TEST_ASSERT_EQUAL_HEX32(0x00000300u, ele_w1[0]);   /* interrupt_idx 3 */
+    TEST_ASSERT_EQUAL_HEX32(0x101u, ele_w1[1]);        /* get_event on it */
+    setUp();
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_HEX32(0x00000100u, ele_w1[0]);   /* the port's own 1 */
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_s1_notification_raises_the_tamper_signal_once);
     RUN_TEST(test_s1_back_to_back_notifications_raise_two_signals);
     RUN_TEST(test_s1_takes_only_its_own_notification);
+    RUN_TEST(test_s1_takes_no_command_with_its_protocol_and_message);
     RUN_TEST(test_s1_with_its_protocol_unknown_takes_nothing);
+    RUN_TEST(test_s1_notifications_taken_on_one_pass_are_one_edge);
+    RUN_TEST(test_s1_and_s5_counters_raise_across_their_wrap);
+    RUN_TEST(test_s5_pins_taken_while_high_are_one_more_edge);
     RUN_TEST(test_s5_pin_raises_the_hotplug_signal_once);
     RUN_TEST(test_s5_back_to_back_pins_raise_two_signals);
     RUN_TEST(test_s1_and_s5_in_one_pass_raise_both);
@@ -532,11 +672,15 @@ int main(void)
     RUN_TEST(test_s2_two_events_in_one_batch_are_one_edge);
     RUN_TEST(test_a_deferred_s2_does_not_delay_s1);
     RUN_TEST(test_s2_other_events_raise_nothing);
+    RUN_TEST(test_s2_event_ahead_of_another_in_one_batch_raises_the_ahab_signal);
     RUN_TEST(test_s2_session_the_enclave_lost_is_opened_again);
     RUN_TEST(test_s2_refused_session_is_retried_and_nothing_polled);
     RUN_TEST(test_s2_other_refusal_keeps_the_session);
+    RUN_TEST(test_s2_a_refused_fetch_lowers_the_ahab_signal_for_the_next_event);
     RUN_TEST(test_s2_an_unanswered_get_event_raises_nothing_and_keeps_the_session);
     RUN_TEST(test_s2_an_unanswered_session_open_is_opened_again_and_nothing_polled);
     RUN_TEST(test_s2_with_anything_unknown_sends_nothing);
+    RUN_TEST(test_s2_with_no_mu_touches_no_register);
+    RUN_TEST(test_s2_session_is_opened_on_the_interrupt_index_it_is_given);
     return UNITY_END();
 }
