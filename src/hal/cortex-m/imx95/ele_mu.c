@@ -705,6 +705,17 @@ int32_t tfw_ele_dev_attest_cmd(struct tfw_ele_msg *m, const struct tfw_ele_attes
         || l->w_addr_lo == 0u || l->w_addr_lo > last || l->w_size == 0u || l->w_size > last) {
         return TFW_ELE_E_LAYOUT;
     }
+    /* No two fields on one word: the nonce takes w_nonce to nonce_last. */
+    if ((l->w_session != 0u
+         && ((l->w_session >= l->w_nonce && l->w_session <= nonce_last)
+             || l->w_session == l->w_addr_hi || l->w_session == l->w_addr_lo
+             || l->w_session == l->w_size))
+        || (l->w_addr_hi >= l->w_nonce && l->w_addr_hi <= nonce_last)
+        || (l->w_addr_lo >= l->w_nonce && l->w_addr_lo <= nonce_last)
+        || (l->w_size >= l->w_nonce && l->w_size <= nonce_last) || l->w_addr_hi == l->w_addr_lo
+        || l->w_addr_hi == l->w_size || l->w_addr_lo == l->w_size) {
+        return TFW_ELE_E_LAYOUT;
+    }
     msg_start(m, l->command, l->cmd_words);
     if (l->w_session != 0u) {
         m->w[l->w_session] = session;

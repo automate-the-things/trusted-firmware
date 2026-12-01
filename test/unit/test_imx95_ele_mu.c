@@ -2523,6 +2523,30 @@ static void test_an_attestation_with_no_layout_is_not_sent(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.req_len);
 }
 
+/* Two fields on one word would have the address or size overwrite the
+ * session, or the nonce ORed into a field: refused unsent, as
+ * tfw_ele_get_event_cmd refuses a count word that is the first event's. */
+static void test_an_attestation_whose_fields_share_a_word_is_not_sent(void)
+{
+    static const struct tfw_ele_attest_layout bad[] = {
+        { 0x9Au, 10u, 2u, 3u, 2u, 6u, 7u, 8u, 256u },   /* session in the nonce */
+        { 0x9Au, 10u, 2u, 1u, 2u, 5u, 7u, 8u, 256u },   /* address high in the nonce */
+        { 0x9Au, 10u, 2u, 1u, 2u, 6u, 6u, 8u, 256u },   /* address low on address high */
+        { 0x9Au, 10u, 2u, 1u, 2u, 6u, 7u, 7u, 256u },   /* size on address low */
+        { 0x9Au, 10u, 2u, 8u, 2u, 6u, 7u, 8u, 256u },   /* session on size */
+    };
+    struct tfw_ele_msg cmd;
+    uint32_t i;
+
+    for (i = 0u; i < sizeof bad / sizeof bad[0]; i++) {
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_LAYOUT,
+                                tfw_ele_dev_attest_cmd(&cmd, &bad[i], 1u, nonce16, 16u, 0x2000u));
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_LAYOUT, tfw_ele_dev_attest(&chan, &bad[i], 1u, nonce16,
+                                                                     16u, 0x2000u, 256u, NULL));
+    }
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.req_len);
+}
+
 /* The nonce may run up to the word before the CRC word and no further: a
  * 16-byte nonce from word 5 of a 10-word request ends on word 8, sent whole,
  * the CRC word after it. */
@@ -2792,6 +2816,7 @@ int main(void)
     RUN_TEST(test_an_attestation_never_answered_times_out);
     RUN_TEST(test_an_attestation_with_no_session_or_too_small_a_buffer_is_not_sent);
     RUN_TEST(test_an_attestation_with_no_layout_is_not_sent);
+    RUN_TEST(test_an_attestation_whose_fields_share_a_word_is_not_sent);
     RUN_TEST(test_a_long_nonce_may_end_on_the_word_before_the_crc);
     RUN_TEST(test_a_short_nonce_may_take_the_last_field_word_a_long_one_may_not);
     RUN_TEST(test_an_open_answered_with_handle_0_is_a_session_error);
