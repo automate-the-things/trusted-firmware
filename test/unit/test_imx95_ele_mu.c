@@ -1272,6 +1272,13 @@ static void test_a_signature_close_answered_as_a_key_management_close_is_refused
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_COMMAND, tfw_ele_sign_gen_close(&chan, 0x5163A001u, NULL));
 }
 
+static void test_a_signature_close_never_answered_times_out(void)
+{
+    m->ele.enclave = NULL;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT, tfw_ele_sign_gen_close(&chan, 0x5163A001u, NULL));
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.req_len);   /* sent in full */
+}
+
 /* --- SIGNATURE_GENERATE (0x72) ---------------------------------------------- */
 
 static struct tfw_ele_sign es256(void)
@@ -1749,6 +1756,13 @@ static void test_a_verification_close_on_a_closed_handle_is_a_handle_error(void)
     reply[1] = 0x00000729u;
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_HANDLE, tfw_ele_sign_ver_close(&chan, 0x5E7A0001u, &status));
     TEST_ASSERT_EQUAL_HEX32(0x00000729u, status);
+}
+
+static void test_a_verification_close_never_answered_times_out(void)
+{
+    m->ele.enclave = NULL;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT, tfw_ele_sign_ver_close(&chan, 0x5E7A0001u, NULL));
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.req_len);   /* sent in full */
 }
 
 /* SIGNATURE_VERIFY (0x82) */
@@ -2706,6 +2720,7 @@ int main(void)
     RUN_TEST(test_a_signature_close_on_a_closed_handle_is_a_handle_error);
     RUN_TEST(test_a_signature_close_answered_long_is_refused_unread);
     RUN_TEST(test_a_signature_close_answered_as_a_key_management_close_is_refused);
+    RUN_TEST(test_a_signature_close_never_answered_times_out);
     RUN_TEST(test_a_good_sign_returns_r_and_s_in_the_callers_buffer);
     RUN_TEST(test_a_refused_sign_is_a_status_error);
     RUN_TEST(test_a_sign_on_a_closed_service_is_a_signature_service_error);
@@ -2735,6 +2750,7 @@ int main(void)
     RUN_TEST(test_a_verification_open_with_no_session_is_not_sent);
     RUN_TEST(test_a_good_verification_close_sends_the_handle);
     RUN_TEST(test_a_verification_close_on_a_closed_handle_is_a_handle_error);
+    RUN_TEST(test_a_verification_close_never_answered_times_out);
     RUN_TEST(test_a_good_verify_passes);
     RUN_TEST(test_a_verify_that_fails_is_a_bad_signature_not_a_transport_error);
     RUN_TEST(test_a_verify_status_neither_passed_nor_failed_is_a_bad_signature);
