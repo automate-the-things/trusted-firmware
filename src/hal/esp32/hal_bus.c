@@ -133,7 +133,12 @@ tfw_status_t tfw_hal_spi_init(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
         return TFW_ERR_RANGE;
     }
     if (spi_dev != NULL && (mode != spi_mode || clkdiv != spi_clkdiv || lsb_first != spi_lsb)) {
-        (void)spi_bus_remove_device(spi_dev);
+        /* A device the driver will not remove is still attached: keeping its
+         * handle and settings keeps SPI working, where dropping it would leak
+         * the bus's device slot on every later change. */
+        if (spi_bus_remove_device(spi_dev) != ESP_OK) {
+            return TFW_ERR_INTERNAL;
+        }
         spi_dev = NULL;
     }
     spi_mode   = mode;
