@@ -284,10 +284,15 @@ static tfw_status_t check_staged(void)
  * signature stored in tfw_auth (include/tfw/boot.h, TFW_BOOT_AUTH_*) for layer
  * 0, which verifies it with the image key at the trial boot. One record, for
  * whichever slot is activated: it names its image's measurement and version,
- * so an earlier activate's record authorizes nothing else. */
+ * so an earlier activate's record authorizes nothing else. Each activation
+ * first erases any confirm request an earlier trial left at
+ * TFW_BOOT_AUTH_CONFIRM_AT (a reset between layer 0 marking that trial VALID
+ * and clearing the request leaves it), so only an OTA_CONFIRM sent during
+ * this trial can confirm it; if the erase fails, nothing is authorized. */
 tfw_status_t tfw_stage_authorize(const uint8_t sig[TFW_OTA_AUTH_SIG_LEN], uint8_t mode)
 {
     uint8_t      rec[TFW_BOOT_AUTH_LEN];
+    uint8_t      blank[TFW_BOOT_CONFIRM_LEN];
     tfw_status_t st;
 
     if (state != TFW_STAGE_COMPLETE
@@ -295,6 +300,12 @@ tfw_status_t tfw_stage_authorize(const uint8_t sig[TFW_OTA_AUTH_SIG_LEN], uint8_
         return TFW_ERR_BAD_STATE;
     }
     st = check_staged();
+    if (st != TFW_OK) {
+        return st;
+    }
+    memset(blank, 0xFF, sizeof blank);
+    st = tfw_esp_part_write(TFW_ESP_PART_AUTH, TFW_BOOT_AUTH_CONFIRM_AT, blank,
+                            TFW_BOOT_CONFIRM_LEN);
     if (st != TFW_OK) {
         return st;
     }

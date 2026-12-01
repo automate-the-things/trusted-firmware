@@ -964,7 +964,7 @@ static void test_confirm_writes_the_request_and_the_trial_stays(void)
     TEST_ASSERT_EQUAL_UINT(0u, mock_esp.marks);
     TEST_ASSERT_EQUAL(ESP_OTA_IMG_PENDING_VERIFY, mock_esp.state[1]);
     TEST_ASSERT_EQUAL_UINT8(1u, tfw_ota_trial_on());
-    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.confirm_writes);
+    TEST_ASSERT_EQUAL_UINT(2u, mock_esp.confirm_writes);   /* activate's erase, then the request */
     TEST_ASSERT_EQUAL_HEX8(TFW_BOOT_CONFIRM_MAGIC, mock_esp.confirm[0]);
     TEST_ASSERT_EQUAL_MEMORY(&img[APP_LEN - 32u], &mock_esp.confirm[TFW_BOOT_CONFIRM_O_MEAS], 8u);
     TEST_ASSERT_EQUAL_MEMORY(sig, &mock_esp.confirm[TFW_BOOT_CONFIRM_O_SIG], 64u);
@@ -1012,7 +1012,7 @@ static void test_a_confirm_after_a_failed_auth_write_writes_no_mark(void)
     stage_signed(4u);
     TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
     boot_the_trial();
-    memset(blank, 0, sizeof blank);
+    memset(blank, 0xFF, sizeof blank);                /* erased by the activate */
     mock_esp.auth_err = TFW_ERR_RANGE;
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, authorized_confirm());
     TEST_ASSERT_EQUAL_UINT(0u, mock_esp.marks);
@@ -1040,7 +1040,7 @@ static void test_a_confirm_does_not_stop_the_deadline_reset(void)
     tfw_ota_trial_poll();
     TEST_ASSERT_EQUAL_UINT(resets, tfw_mock_reset_count());
     TEST_ASSERT_EQUAL(TFW_OK, authorized_confirm());
-    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.confirm_writes);
+    TEST_ASSERT_EQUAL_UINT(2u, mock_esp.confirm_writes);   /* activate's erase, then the request */
 
     /* The deadline: the trial is still on, so it resets, and layer 0 settles
      * the trial by the request at that reset (as tfw-boot on the AVR). */
@@ -1107,7 +1107,7 @@ static void test_auth_activate_and_confirm_are_on_the_wire(void)
     TEST_ASSERT_EQUAL(TFW_OK, dispatch(TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, out, sizeof out));
     TEST_ASSERT_EQUAL(TFW_OK, dispatch(TFW_CMD_OTA_CONFIRM, NULL, 0u, out, sizeof out));
     /* The request is for layer 0 at the next reset (owner q316 b). */
-    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.confirm_writes);
+    TEST_ASSERT_EQUAL_UINT(2u, mock_esp.confirm_writes);   /* activate's erase, then the request */
     TEST_ASSERT_EQUAL(ESP_OTA_IMG_PENDING_VERIFY, mock_esp.state[1]);
     TEST_ASSERT_EQUAL_UINT8(1u, mock_esp.running);
 }
