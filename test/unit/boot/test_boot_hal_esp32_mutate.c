@@ -228,6 +228,13 @@ static void add_partition(const char *label, uint32_t offset, uint32_t size)
     entries++;
 }
 
+static void add_app_partition(const char *label, uint32_t offset, uint32_t size)
+{
+    add_partition(label, offset, size);
+    /* byte 2 of an entry is its type: 0 is app */
+    flash.bytes[ESP_PARTITION_TABLE_OFFSET + (uint32_t)(entries - 1) * sizeof(esp_partition_info_t) + 2u] = 0u;
+}
+
 static void fill(uint32_t addr, uint32_t len)
 {
     uint32_t i;
@@ -527,6 +534,32 @@ static void test_an_unmappable_table_is_unsupported(void)
     TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, tfw_l0_auth_read(buf));
 }
 
+/* an app entry labelled tfw_plat ahead of the data one is another partition */
+static void test_an_app_partition_with_the_label_is_not_the_platform_block(void)
+{
+    uint8_t buf[4];
+
+    add_app_partition("tfw_plat", 0xC000u, 0x2000u);
+    add_partition("tfw_plat", PLAT_OFF, 0x2000u);
+    fill(PLAT_OFF, 4u);
+    fill(0xC000u, 4u);
+    flash.bytes[0xC000u] ^= 0xFFu;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_boot_nvm_read(0u, buf, 4u));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&flash.bytes[PLAT_OFF], buf, 4u);
+}
+
+/* a platform write never erases or rewrites an app partition labelled tfw_plat */
+static void test_nvm_write_never_erases_an_app_partition_with_the_label(void)
+{
+    uint8_t buf[4] = {1u, 2u, 3u, 4u};
+
+    add_app_partition("tfw_plat", 0xC000u, 0x2000u);
+    fill(0xC000u, 0x1000u);
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_boot_nvm_write(0u, buf, 4u));
+    TEST_ASSERT_EQUAL_INT(0, erases);
+    TEST_ASSERT_EQUAL_INT(0, writes);
+}
+
 static void test_nvm_read_stays_inside_the_partition(void)
 {
     uint8_t buf[16];
@@ -576,14 +609,16 @@ static void test_nvm_write_to_the_sectors_last_byte(void)
     TEST_ASSERT_EQUAL_INT(1, writes);
 }
 
-static void test_nvm_write_stays_inside_a_small_partition(void)
+static void test_nvm_write_to_a_partition_smaller_than_a_sector_is_refused(void)
 {
     uint8_t d[8] = { 0 };
 
+    /* The write rewrites a whole sector, which here reaches past the partition. */
     add_partition("tfw_plat", PLAT_OFF, 0x40u);
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_boot_nvm_write(0x38u, d, 8u));
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_boot_nvm_write(0x39u, d, 8u));
-    TEST_ASSERT_EQUAL_INT(1, writes);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_boot_nvm_write(0x38u, d, 8u));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_boot_nvm_write(0u, d, 1u));
+    TEST_ASSERT_EQUAL_INT(0, erases);
+    TEST_ASSERT_EQUAL_INT(0, writes);
 }
 
 static void test_nvm_write_without_the_partition_is_unsupported(void)
@@ -817,7 +852,7 @@ static void test_seeded_random_platform_writes_match_a_shadow(void)
         }
         snprintf(msg, sizeof msg, "round %d size 0x%X addr 0x%X len %u seed 0x%X", round,
                  (unsigned)size, (unsigned)a, (unsigned)len, FUZZ_SEED);
-        if (a + len > size || a + len > SECTOR) {
+        if (size < SECTOR || a + len > size || a + len > SECTOR) {
             TEST_ASSERT_EQUAL_MESSAGE(TFW_ERR_RANGE, tfw_boot_nvm_write((uint16_t)a, data, len), msg);
             TEST_ASSERT_EQUAL_INT_MESSAGE(e0, erases, msg);
             TEST_ASSERT_EQUAL_INT_MESSAGE(w0, writes, msg);
@@ -961,6 +996,12 @@ static void test_the_reset_cause_of_each_shared_reason(void)
     TEST_ASSERT_EQUAL(TFW_RESET_UNKNOWN, cause_of((soc_reset_reason_t)0x7F));
 }
 
+/* Both targets' ROMs name the super watchdog alike; both builds answer it. */
+static void test_a_super_watchdog_reset_is_a_watchdog(void)
+{
+    TEST_ASSERT_EQUAL(TFW_RESET_WATCHDOG, cause_of(RESET_REASON_SYS_SUPER_WDT));
+}
+
 /* The target's own names: the P4 build answers the P4's, the C3 build the
  * C3's, and each reads the other family as unknown. */
 static void test_the_reset_cause_of_each_targets_reasons(void)
@@ -1046,11 +1087,13 @@ int main(void)
     RUN_TEST(test_the_last_entry_of_a_full_table_is_found);
     RUN_TEST(test_nothing_past_the_table_is_read_as_an_entry);
     RUN_TEST(test_an_unmappable_table_is_unsupported);
+    RUN_TEST(test_an_app_partition_with_the_label_is_not_the_platform_block);
+    RUN_TEST(test_nvm_write_never_erases_an_app_partition_with_the_label);
     RUN_TEST(test_nvm_read_stays_inside_the_partition);
     RUN_TEST(test_a_failed_nvm_read_is_internal);
     RUN_TEST(test_nvm_write_rewrites_its_bytes_and_keeps_the_rest);
     RUN_TEST(test_nvm_write_to_the_sectors_last_byte);
-    RUN_TEST(test_nvm_write_stays_inside_a_small_partition);
+    RUN_TEST(test_nvm_write_to_a_partition_smaller_than_a_sector_is_refused);
     RUN_TEST(test_nvm_write_without_the_partition_is_unsupported);
     RUN_TEST(test_a_failed_sector_read_writes_nothing);
     RUN_TEST(test_nvm_write_passes_on_the_page_writes_status);
@@ -1069,6 +1112,7 @@ int main(void)
     RUN_TEST(test_handoff_never_passes_the_retained_area);
     RUN_TEST(test_the_reset_cause_of_each_shared_reason);
     RUN_TEST(test_the_reset_cause_of_each_targets_reasons);
+    RUN_TEST(test_a_super_watchdog_reset_is_a_watchdog);
     RUN_TEST(test_jump_loads_the_selected_image_then_resets);
     RUN_TEST(test_jump_loads_slot_zero);
     RUN_TEST(test_jump_with_no_selectable_image_only_resets);
