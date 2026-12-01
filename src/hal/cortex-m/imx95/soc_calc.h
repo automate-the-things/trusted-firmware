@@ -27,7 +27,8 @@
 /* The BAUD value nearest `baud` from `clk_hz`: every ratio from 4 to 32 is
  * tried, the one with the smallest error wins, and of equal errors the higher
  * ratio, which samples each bit more often. A ratio whose divisor passes
- * SBR's 8191 is tried at 8191. TFW_ERR_RANGE for a zero baud or clock, or
+ * SBR's 8191 is tried at 8191. The error is weighed on the real rate
+ * clk_hz / (ratio * SBR), not a truncated one. TFW_ERR_RANGE for a zero baud or clock, or
  * when no divisor comes within TFW_IMX95_LPUART_ERR_PPT_MAX. */
 tfw_status_t tfw_imx95_lpuart_baud(uint32_t clk_hz, uint32_t baud, uint32_t *baud_reg);
 
