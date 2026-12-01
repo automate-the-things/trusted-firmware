@@ -61,6 +61,7 @@
 #include "hal_esp32.h"
 
 #define INFO_FLAG_FELL_BACK 0x01u
+#define INFO_FLAG_REFUSED   0x02u
 #define INFO_FLAG_TRIAL     0x04u
 
 static uint8_t                state;
@@ -422,13 +423,14 @@ tfw_status_t tfw_otactl_cmd_info(tfw_reader_t *r, tfw_writer_t *w)
     if (run == NULL) {
         return TFW_ERR_INTERNAL;
     }
-    /* The bootloader marks a trial it rolled back from ABORTED, and the app
-     * marks one INVALID: either way the other slot fell back. So did a trial
-     * still PENDING_VERIFY while this image runs: layer 0 refused it at its
-     * one boot (no activate authorization), and ESP-IDF marks it ABORTED at
-     * the next reset. */
-    if (in_state(other, ESP_OTA_IMG_ABORTED) || in_state(other, ESP_OTA_IMG_INVALID)
-        || in_state(other, ESP_OTA_IMG_PENDING_VERIFY)) {
+    /* A trial the bootloader rolled back from is ABORTED, and one the app
+     * marked is INVALID: either way the other slot fell back. A trial still
+     * PENDING_VERIFY while this image runs was refused by layer 0 at its one
+     * boot (no activate authorization), so it is a fall-back after a
+     * refusal, 0x03, until ESP-IDF marks it ABORTED at the next reset. */
+    if (in_state(other, ESP_OTA_IMG_PENDING_VERIFY)) {
+        flags |= INFO_FLAG_FELL_BACK | INFO_FLAG_REFUSED;
+    } else if (in_state(other, ESP_OTA_IMG_ABORTED) || in_state(other, ESP_OTA_IMG_INVALID)) {
         flags |= INFO_FLAG_FELL_BACK;
     }
     if (in_state(run, ESP_OTA_IMG_PENDING_VERIFY)) {
