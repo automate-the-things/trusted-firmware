@@ -1400,6 +1400,23 @@ class RunnerLabelsTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(self.check(head + value, allowed), want)
 
+    def test_a_block_scalar_at_the_end_of_the_file_keeps_its_line_break(self):
+        # Clip and keep add the final line break only when the file has one.
+        head = "jobs:\n  build:\n    runs-on: "
+        for value, want in (
+            ("|\n      ubuntu-latest", []),
+            (">\n      ubuntu-latest", []),
+            ("|+\n      ubuntu-latest", []),
+            ("|-\n      ubuntu-latest", []),
+            ("|-\n      ubuntu-latest\n", []),
+            ("|\n      ubuntu-latest\n", ["w.yml:3: 'ubuntu-latest\\n'"]),
+            ("|\n      qwne", ["w.yml:3: qwne"]),
+            ("|\n      qwne\n", ["w.yml:3: 'qwne\\n'"]),
+            ("|+\n      qwne\n      ", ["w.yml:3: 'qwne\\n'"]),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(self.check(head + value), want)
+
     def test_a_hash_in_an_expression_on_a_continuation_line_is_kept(self):
         for value in (
             "[self-hosted,\n      \"${{ contains(' # ', inputs.x) }}\",\n      qwne]",
