@@ -53,7 +53,11 @@ static const uint32_t spi_hz[4] = { 4000000u, 1000000u, 250000u, 125000u };
 tfw_status_t tfw_hal_i2c_init(uint32_t hz)
 {
     if (i2c_bus != NULL && hz != i2c_hz) {
-        (void)i2c_del_master_bus(i2c_bus);
+        /* a bus the driver will not delete is still ours: keeping its handle and
+         * rate keeps I2C working; dropping it leaves no new bus on these pins */
+        if (i2c_del_master_bus(i2c_bus) != ESP_OK) {
+            return TFW_ERR_INTERNAL;
+        }
         i2c_bus = NULL;
     }
     i2c_hz = hz;
