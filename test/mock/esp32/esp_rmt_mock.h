@@ -39,9 +39,11 @@ typedef struct {
     esp_err_t               cb_err;
     esp_err_t               enable_err;
     esp_err_t               receive_err;
+    esp_err_t               disable_err;  /* the channel stays enabled */
     int64_t                 now;          /* esp_timer_get_time's clock */
     int64_t                 step;
     unsigned                created, deleted, misuse, overflow;
+    unsigned                new_calls;    /* rmt_new_rx_channel calls, refused or not */
     uint8_t                 open;         /* a channel is held */
     uint8_t                 enabled;
     uint8_t                 armed;        /* rmt_receive ran, no frame end yet */

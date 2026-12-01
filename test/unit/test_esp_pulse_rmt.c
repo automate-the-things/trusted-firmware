@@ -410,6 +410,60 @@ static void test_pulse_in_unfinished(void)
     TEST_ASSERT_EQUAL_UINT32(0xDEADBEEFu, us);
 }
 
+/* A disable the driver refuses leaves the channel receiving: no edges, no delete. */
+static void test_a_refused_disable_is_internal_and_reports_nothing(void)
+{
+    static const rmt_symbol_word_t f[] = { SYM(1, 30, 0, 80), SYM(1, 70, 1, 0) };
+
+    mock_rmt_chunk(f, 2u, 1u);
+    mock_rmt.disable_err = ESP_ERR_INVALID_STATE;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_hal_pulse_capture(&pin, 0u, iv, 4u, 1000u, &n));
+    TEST_ASSERT_EQUAL_UINT8(0u, n);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_rmt.deleted);
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_rmt.enabled);
+    TEST_ASSERT_EQUAL_UINT8(1u, mock_rmt.open);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_rmt.misuse);
+    mock_rmt.disable_err = ESP_OK;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_pulse_capture(&pin, 0u, iv, 4u, 1000u, &n));
+    TEST_ASSERT_EQUAL_UINT(2u, mock_rmt.created);
+}
+
+/* While the refused channel still refuses its disable, no new channel is claimed. */
+static void test_a_channel_still_receiving_makes_the_next_capture_busy(void)
+{
+    static const rmt_symbol_word_t f[] = { SYM(1, 30, 0, 80), SYM(1, 70, 1, 0) };
+
+    mock_rmt_chunk(f, 2u, 1u);
+    mock_rmt.disable_err = ESP_ERR_INVALID_STATE;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_hal_pulse_capture(&pin, 0u, iv, 4u, 1000u, &n));
+    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, tfw_hal_pulse_capture(&pin, 0u, iv, 4u, 1000u, &n));
+    TEST_ASSERT_EQUAL_UINT8(0u, n);
+    TEST_ASSERT_EQUAL_UINT(1u, mock_rmt.new_calls);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_rmt.deleted);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_rmt.misuse);
+    mock_rmt.disable_err = ESP_OK;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_pulse_capture(&pin, 0u, iv, 4u, 1000u, &n));
+    TEST_ASSERT_EQUAL_UINT(2u, mock_rmt.new_calls);
+}
+
+/* Once the retried disable holds, the stuck channel is deleted and the capture runs. */
+static void test_a_retried_disable_gives_the_channel_back_and_captures(void)
+{
+    static const rmt_symbol_word_t f[] = { SYM(1, 30, 0, 80), SYM(1, 70, 1, 0) };
+    static const rmt_symbol_word_t g[] = { SYM(1, 40, 0, 0) };
+
+    mock_rmt_chunk(f, 2u, 1u);
+    mock_rmt.disable_err = ESP_ERR_INVALID_STATE;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_hal_pulse_capture(&pin, 0u, iv, 4u, 1000u, &n));
+    mock_rmt.disable_err = ESP_OK;
+    mock_rmt_chunk(g, 1u, 1u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pulse_capture(&pin, 1u, iv, 4u, 1000u, &n));
+    TEST_ASSERT_EQUAL_UINT8(1u, n);
+    TEST_ASSERT_EQUAL_UINT16(40u, iv[0]);
+    TEST_ASSERT_EQUAL_UINT(2u, mock_rmt.created);
+    TEST_ASSERT_EQUAL_UINT(2u, mock_rmt.deleted);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -437,5 +491,8 @@ int main(void)
     RUN_TEST(test_channel_reused);
     RUN_TEST(test_pulse_in);
     RUN_TEST(test_pulse_in_unfinished);
+    RUN_TEST(test_a_refused_disable_is_internal_and_reports_nothing);
+    RUN_TEST(test_a_channel_still_receiving_makes_the_next_capture_busy);
+    RUN_TEST(test_a_retried_disable_gives_the_channel_back_and_captures);
     return UNITY_END();
 }

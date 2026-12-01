@@ -84,6 +84,7 @@ int64_t esp_timer_get_time(void)
 esp_err_t rmt_new_rx_channel(const rmt_rx_channel_config_t *config,
                              rmt_channel_handle_t *ret_chan)
 {
+    mock_rmt.new_calls++;
     if (mock_rmt.new_err) {
         return mock_rmt.new_err;
     }
@@ -164,6 +165,9 @@ esp_err_t rmt_disable(rmt_channel_handle_t channel)
     if (!mock_rmt.enabled) {
         mock_rmt.misuse++;
         return ESP_ERR_INVALID_STATE;
+    }
+    if (mock_rmt.disable_err) {
+        return mock_rmt.disable_err; /* still enabled, still receiving */
     }
     mock_rmt.enabled = 0u;
     mock_rmt.armed   = 0u;
