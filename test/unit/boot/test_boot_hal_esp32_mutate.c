@@ -228,6 +228,13 @@ static void add_partition(const char *label, uint32_t offset, uint32_t size)
     entries++;
 }
 
+static void add_app_partition(const char *label, uint32_t offset, uint32_t size)
+{
+    add_partition(label, offset, size);
+    /* byte 2 of an entry is its type: 0 is app */
+    flash.bytes[ESP_PARTITION_TABLE_OFFSET + (uint32_t)(entries - 1) * sizeof(esp_partition_info_t) + 2u] = 0u;
+}
+
 static void fill(uint32_t addr, uint32_t len)
 {
     uint32_t i;
@@ -525,6 +532,32 @@ static void test_an_unmappable_table_is_unsupported(void)
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_boot_nvm_read(0u, buf, 4u));
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_boot_nvm_write(0u, buf, 4u));
     TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, tfw_l0_auth_read(buf));
+}
+
+/* an app entry labelled tfw_plat ahead of the data one is another partition */
+static void test_an_app_partition_with_the_label_is_not_the_platform_block(void)
+{
+    uint8_t buf[4];
+
+    add_app_partition("tfw_plat", 0xC000u, 0x2000u);
+    add_partition("tfw_plat", PLAT_OFF, 0x2000u);
+    fill(PLAT_OFF, 4u);
+    fill(0xC000u, 4u);
+    flash.bytes[0xC000u] ^= 0xFFu;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_boot_nvm_read(0u, buf, 4u));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&flash.bytes[PLAT_OFF], buf, 4u);
+}
+
+/* a platform write never erases or rewrites an app partition labelled tfw_plat */
+static void test_nvm_write_never_erases_an_app_partition_with_the_label(void)
+{
+    uint8_t buf[4] = {1u, 2u, 3u, 4u};
+
+    add_app_partition("tfw_plat", 0xC000u, 0x2000u);
+    fill(0xC000u, 0x1000u);
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_boot_nvm_write(0u, buf, 4u));
+    TEST_ASSERT_EQUAL_INT(0, erases);
+    TEST_ASSERT_EQUAL_INT(0, writes);
 }
 
 static void test_nvm_read_stays_inside_the_partition(void)
@@ -1046,6 +1079,8 @@ int main(void)
     RUN_TEST(test_the_last_entry_of_a_full_table_is_found);
     RUN_TEST(test_nothing_past_the_table_is_read_as_an_entry);
     RUN_TEST(test_an_unmappable_table_is_unsupported);
+    RUN_TEST(test_an_app_partition_with_the_label_is_not_the_platform_block);
+    RUN_TEST(test_nvm_write_never_erases_an_app_partition_with_the_label);
     RUN_TEST(test_nvm_read_stays_inside_the_partition);
     RUN_TEST(test_a_failed_nvm_read_is_internal);
     RUN_TEST(test_nvm_write_rewrites_its_bytes_and_keeps_the_rest);

@@ -13,7 +13,7 @@
  *             the part erases (#11: the contract's 16-bit page size and
  *             256-byte OTA page are the AVR's; this answers 4096).
  *   nvm       the `tfw_plat` data partition, found in the partition table
- *             by label -- the same block the application reads through
+ *             by type and label -- the same block the application reads through
  *             tfw_hal_nvm_read; and `tfw_auth`, the activate authorization
  *             the application writes (tfw_l0_auth_read)
  *   uart      the ROM console, polled
@@ -93,7 +93,11 @@ uint16_t tfw_boot_flash_page_size(void)
     return (uint16_t)FLASH_PAGE;
 }
 
-/* A data partition's offset and size, by label, from the partition table. */
+/* A data partition's offset and size, by label, from the partition table.
+ * Only a data entry matches, as the application's
+ * esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ...) in
+ * src/hal/esp32/hal_eeprom.c: an app entry with the same label is another
+ * partition. */
 static int find_partition(const char *label, uint32_t *offset, uint32_t *size)
 {
     const esp_partition_info_t *t;
@@ -108,7 +112,8 @@ static int find_partition(const char *label, uint32_t *offset, uint32_t *size)
         if (t[i].magic != ESP_PARTITION_MAGIC) {
             break;
         }
-        if (strncmp((const char *)t[i].label, label, sizeof t[i].label) == 0) {
+        if (t[i].type == PART_TYPE_DATA &&
+            strncmp((const char *)t[i].label, label, sizeof t[i].label) == 0) {
             *offset = t[i].pos.offset;
             *size   = t[i].pos.size;
             found   = 1;
