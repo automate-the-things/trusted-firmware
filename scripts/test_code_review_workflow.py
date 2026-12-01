@@ -1,4 +1,4 @@
-"""Runs the code-review template's v5.12.13 to v5.13.0, v5.14.0 and v5.14.1 suites (handbook testdata, verbatim) against .github/workflows/code-review.yml."""
+"""Runs the code-review template's v5.12.13 to v5.13.0, v5.14.0, v5.14.1 and v5.14.2 suites (handbook testdata, verbatim) against .github/workflows/code-review.yml."""
 import pathlib
 import shutil
 import subprocess
@@ -50,6 +50,10 @@ class CodeReviewWorkflowTests(unittest.TestCase):
 
     def test_rearm_enqueues_a_clean_pr_of_v5_14_1(self):
         self.run_suite("code-review-v5141-tests.py")
+
+    def test_attempt_and_lineage_readers_of_v5_14_2(self):
+        # Reads its v5.12.7 and v5.12.13 sibling suites from scripts/testdata.
+        self.run_suite("code-review-v5142-tests.py")
 
 
 if __name__ == "__main__":
