@@ -409,10 +409,8 @@ $(HOST_DIR)/test_hsm_record: test/unit/test_hsm_record.c src/core/hsm_record.c \
                              src/core/hsm_store_ram.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # test_hsm_record_fail  the record over a fake store that fails its head read
-#                       and its erase, so the status reaches the caller, and
-#                       the Claims-Set and digest (#283) refuse such a head
+#                       and its erase, so the status reaches the caller
 $(HOST_DIR)/test_hsm_record_fail: test/unit/test_hsm_record_fail.c src/core/hsm_record.c \
-                                  src/core/hsm_digest.c src/crypto/sha256.c \
                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # test_hsm_digest  the record's go-xkms Claims-Set and its SHA-256 Detached

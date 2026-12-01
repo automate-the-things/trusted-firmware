@@ -10,6 +10,7 @@
 
 #include "hsm_digest.h"
 #include "hsm_record.h"
+#include "hsm_store.h"
 #include "../crypto/sha256.h"
 
 #define MAJOR_UINT 0x00u
@@ -63,15 +64,19 @@ static void put_pair(writer_t *w, uint8_t key, uint32_t v)
 
 static tfw_status_t emit(writer_t *w)
 {
-    uint8_t         count;
-    uint16_t        dropped;
-    tfw_hsm_entry_t e;
+    tfw_hsm_store_head_t head;
+    uint8_t              count;
+    uint16_t             dropped;
+    tfw_hsm_entry_t      e;
     /* An unreadable head is an error, never the empty record's evidence. */
-    tfw_status_t    st = tfw_hsm_record_head(&count, &dropped);
+    tfw_status_t         st = tfw_hsm_store_head_get(&head);
 
     if (st != TFW_OK) {
         return st;
     }
+    /* The same clamp as hsm_record.c's kept(). */
+    count   = head.n < TFW_HSM_RECORD_MAX ? head.n : (uint8_t)TFW_HSM_RECORD_MAX;
+    dropped = head.dropped;
     put_uint(w, MAJOR_MAP, 1u);
     put_uint(w, MAJOR_NINT, CLAIM_KEY_NINT);
     put_uint(w, MAJOR_MAP, 3u);
