@@ -101,8 +101,8 @@ static void test_a_quotient_just_under_8192_takes_sbr_8191(void)
 
 /* A quotient past SBR's 13 bits is held at 8191, not skipped: 90 baud at
  * 24 MHz is 8333.3 clocks a divisor at x32, past 8191; x32 SBR 8191 is
- * 91.56 baud, truncated 91, 1 off and within 3 %. 89 baud (2 off) is taken
- * the same way; 88 baud (3 off, over 2.64) is refused. */
+ * 91.56 baud, 1.7 % fast and within 3 %. 89 baud (2.9 % fast) is taken the
+ * same way; 88 baud (4.05 % fast) is refused. */
 static void test_a_quotient_past_8191_is_held_at_sbr_8191(void)
 {
     uint32_t reg = 0u;
@@ -116,6 +116,28 @@ static void test_a_quotient_past_8191_is_held_at_sbr_8191(void)
 
     reg = 0xA5A5A5A5u;
     TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_imx95_lpuart_baud(CLK, 88u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, reg);
+}
+
+/* A capped divisor is weighed on its real rate, not a truncated one: 44 baud
+ * on a 12 MHz root at x32 SBR 8191 is 45.78 baud, 4.05 % fast (truncated 45
+ * would look 2.27 %), so it is refused. At 100 baud, 26997536 Hz is
+ * 103 x 262112, so x32 SBR 8191 is exactly 103.000 baud, 3.0 % fast, and
+ * taken; 26997537 Hz is 103.0000038 baud, just over 3 % (it truncates to
+ * 103), and refused. */
+static void test_a_capped_divisor_is_weighed_on_its_real_rate(void)
+{
+    uint32_t reg = 0xA5A5A5A5u;
+
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_imx95_lpuart_baud(12000000u, 44u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, reg);
+
+    reg = 0u;
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_imx95_lpuart_baud(26997536u, 100u, &reg));
+    TEST_ASSERT_EQUAL_HEX32(0x1F001FFFu, reg);  /* OSR 31 (x32), SBR 8191 */
+
+    reg = 0xA5A5A5A5u;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_imx95_lpuart_baud(26997537u, 100u, &reg));
     TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, reg);
 }
 
@@ -237,6 +259,7 @@ int main(void)
     RUN_TEST(test_a_baud_below_the_divisor_is_out_of_range);
     RUN_TEST(test_a_quotient_just_under_8192_takes_sbr_8191);
     RUN_TEST(test_a_quotient_past_8191_is_held_at_sbr_8191);
+    RUN_TEST(test_a_capped_divisor_is_weighed_on_its_real_rate);
     RUN_TEST(test_a_half_way_quotient_rounds_up);
     RUN_TEST(test_a_ratio_of_8_clears_bothedge_and_a_ratio_of_7_sets_it);
     RUN_TEST(test_a_fast_divisor_is_weighed_by_its_error_as_a_slow_one_is);
