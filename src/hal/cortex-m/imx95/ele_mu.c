@@ -137,6 +137,18 @@ void tfw_ele_session_close_cmd(struct tfw_ele_msg *m, uint32_t handle)
     m->w[1] = handle;
 }
 
+/* Takes the handle an open's success answer hands back. Handle 0 is this
+ * client's "no handle", refused on every later call, so a success that hands
+ * back 0 is the open's no-handle error and the caller's handle is left. */
+static int32_t take_handle(uint32_t word, uint32_t *handle, int32_t no_handle)
+{
+    if (word == 0u) {
+        return no_handle;
+    }
+    *handle = word;
+    return 0;
+}
+
 int32_t tfw_ele_session_open(const struct tfw_ele_chan *c, uint8_t interrupt_idx,
                              uint32_t *handle, uint32_t *status)
 {
@@ -146,7 +158,7 @@ int32_t tfw_ele_session_open(const struct tfw_ele_chan *c, uint8_t interrupt_idx
     tfw_ele_session_open_cmd(&cmd, interrupt_idx);
     rc = tfw_ele_call(c, &cmd, TFW_ELE_SESSION_OPEN_RSP_WORDS, &rsp, status);
     if (rc == 0) {
-        *handle = rsp.w[2];
+        rc = take_handle(rsp.w[2], handle, TFW_ELE_E_SESSION);
     }
     return rc;
 }
@@ -195,7 +207,7 @@ int32_t tfw_ele_key_store_open(const struct tfw_ele_chan *c, uint32_t session, u
     tfw_ele_key_store_open_cmd(&cmd, session, id, nonce, create);
     rc = tfw_ele_call(c, &cmd, TFW_ELE_KEY_STORE_OPEN_RSP_WORDS, &rsp, sp);
     if (rc == 0) {
-        *handle = rsp.w[2];
+        rc = take_handle(rsp.w[2], handle, TFW_ELE_E_KEY_STORE);
     } else if (rc == TFW_ELE_E_STATUS && TFW_ELE_RATING(*sp) == TFW_ELE_RATING_UNKNOWN_HANDLE) {
         rc = TFW_ELE_E_SESSION;
     }
@@ -241,7 +253,7 @@ int32_t tfw_ele_key_mgmt_open(const struct tfw_ele_chan *c, uint32_t store, uint
     tfw_ele_key_mgmt_open_cmd(&cmd, store);
     rc = tfw_ele_call(c, &cmd, TFW_ELE_KEY_MGMT_OPEN_RSP_WORDS, &rsp, sp);
     if (rc == 0) {
-        *handle = rsp.w[2];
+        rc = take_handle(rsp.w[2], handle, TFW_ELE_E_KEY_MGMT);
     } else if (rc == TFW_ELE_E_STATUS && TFW_ELE_RATING(*sp) == TFW_ELE_RATING_UNKNOWN_HANDLE) {
         rc = TFW_ELE_E_KEY_STORE;
     }
@@ -331,7 +343,7 @@ int32_t tfw_ele_sign_gen_open(const struct tfw_ele_chan *c, uint32_t store, uint
     tfw_ele_sign_gen_open_cmd(&cmd, store);
     rc = tfw_ele_call(c, &cmd, TFW_ELE_SIGN_GEN_OPEN_RSP_WORDS, &rsp, sp);
     if (rc == 0) {
-        *handle = rsp.w[2];
+        rc = take_handle(rsp.w[2], handle, TFW_ELE_E_SIGN_GEN);
     } else if (rc == TFW_ELE_E_STATUS && TFW_ELE_RATING(*sp) == TFW_ELE_RATING_UNKNOWN_HANDLE) {
         rc = TFW_ELE_E_KEY_STORE;
     }
@@ -456,7 +468,7 @@ int32_t tfw_ele_sign_ver_open(const struct tfw_ele_chan *c, uint32_t session, ui
     tfw_ele_sign_ver_open_cmd(&cmd, session);
     rc = tfw_ele_call(c, &cmd, TFW_ELE_SIGN_VER_OPEN_RSP_WORDS, &rsp, sp);
     if (rc == 0) {
-        *handle = rsp.w[2];
+        rc = take_handle(rsp.w[2], handle, TFW_ELE_E_SIGN_VER);
     } else if (rc == TFW_ELE_E_STATUS && TFW_ELE_RATING(*sp) == TFW_ELE_RATING_UNKNOWN_HANDLE) {
         rc = TFW_ELE_E_SESSION;
     }
