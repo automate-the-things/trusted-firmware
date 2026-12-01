@@ -608,6 +608,27 @@ static void test_a_conversion_that_will_not_stop_refuses_later_reads(void)
     TEST_ASSERT_EQUAL_UINT(0u, m.errors);
 }
 
+/* A hung conversion that will not stop but ends as the read gives up (on the
+ * ISR access after the stop's wait) leaves no EOC, EOS or OVR behind: the
+ * timeout path clears ISR's conversion flags last, so only ADRDY stays. */
+static void test_a_conversion_ending_as_the_read_gives_up_leaves_no_flag(void)
+{
+    uint32_t bound = tfw_h5_spins_us(TFW_CM_CPU_HZ, TFW_H5_ADC_POLL_US);
+    uint16_t raw   = 0xFFFFu;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    m.sample[2] = 0x0222u;
+    m.hang_eoc  = 1u;
+    m.hang_stp  = 1u;
+    m.late_eoc  = bound + 1u;                /* ends on the clear after the stop */
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_read(2u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);                          /* not written */
+    TEST_ASSERT_EQUAL_UINT(0u, m.pend);                             /* it did end */
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_ADC_ISR_ADRDY, m.isr);           /* EOC, EOS cleared */
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
 static void test_a_channel_past_the_board_is_refused_before_any_access(void)
 {
     static const uint8_t bad[] = { TFW_ADC_COUNT, TFW_ADC_COUNT + 1u, 0x80u, 0xFFu };
@@ -803,6 +824,7 @@ int main(void)
     RUN_TEST(test_a_timed_out_conversion_never_answers_the_next_read);
     RUN_TEST(test_the_eoc_wait_polls_isr_exactly_its_bound);
     RUN_TEST(test_a_conversion_that_will_not_stop_refuses_later_reads);
+    RUN_TEST(test_a_conversion_ending_as_the_read_gives_up_leaves_no_flag);
     RUN_TEST(test_a_channel_past_the_board_is_refused_before_any_access);
     RUN_TEST(test_a_refused_read_writes_no_register);
     RUN_TEST(test_a_second_init_disables_the_adc_first);

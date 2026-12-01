@@ -586,6 +586,22 @@ static void test_a_write_protection_error_is_a_protected_region(void)
     assert_settled();
 }
 
+/* WRPERR raised with another error flag is still a write protection error:
+ * the update is a protected region, not internal, and both flags are cleared
+ * through NSCCR in one write. */
+static void test_a_write_protection_error_beside_another_is_a_protected_region(void)
+{
+    static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
+
+    hw.fail = SR_WRPERR | SR_PGSERR;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION,
+                          tfw_h5_flash_update(&flash, 0xFE000u, field, sizeof field));
+    TEST_ASSERT_EQUAL_HEX32(SR_WRPERR | SR_PGSERR, regs[CCR]);
+    TEST_ASSERT_EQUAL_UINT(0u, hw.programs);
+    TEST_ASSERT_TRUE(blank(MEM + 0xFE000u, QWORD));
+    assert_settled();
+}
+
 static void test_a_programming_error_is_internal(void)
 {
     static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
@@ -750,6 +766,7 @@ int main(void)
     RUN_TEST(test_the_first_sector_of_bank_2_is_erased_through_bksel);
     RUN_TEST(test_an_interface_that_stays_locked_is_a_protected_region);
     RUN_TEST(test_a_write_protection_error_is_a_protected_region);
+    RUN_TEST(test_a_write_protection_error_beside_another_is_a_protected_region);
     RUN_TEST(test_a_programming_error_is_internal);
     RUN_TEST(test_the_last_error_flag_is_internal_and_cleared);
     RUN_TEST(test_a_stale_last_error_flag_is_cleared_first);
