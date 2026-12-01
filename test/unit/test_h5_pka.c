@@ -31,8 +31,11 @@ static struct {
     uint32_t en_delay;      /* EN writes ignored before one sticks */
     uint32_t en_writes;
     int      no_initok;
+    int      no_reinit; /* once EN is cleared, INITOK never rises again */
     int      hang;          /* never raise PROCENDF; BUSY stays until EN clears */
     int      busy_stuck;    /* clearing EN does not drop BUSY either */
+    uint32_t stop_delay;    /* SR reads after the abort that still show BUSY */
+    uint32_t stop_left;     /* of those, the ones still to come; 0 is none */
     uint32_t err_flags;     /* SR error flags raised with PROCENDF */
     int      refuse;        /* the sign's error word is not NO_ERROR */
     int      runs;
@@ -178,8 +181,11 @@ uint32_t tfw_h5_rd(uintptr_t addr)
 
     if (off == ST_PKA_CR)
         return m.cr;
-    if (off == ST_PKA_SR)
+    if (off == ST_PKA_SR) {
+        if (m.stop_left != 0u && --m.stop_left == 0u)
+            m.sr &= ~ST_PKA_SR_BUSY;
         return m.sr;
+    }
     if (off >= ST_PKA_RAM && off <= ST_PKA_RAM_LAST && (off % 4u) == 0u)
         return m.ram[off / 4u];
     m.fault = 1;
@@ -207,8 +213,15 @@ void tfw_h5_wr(uintptr_t addr, uint32_t value)
             m.fault = 1;
         if ((value & ST_PKA_CR_EN) && (m.sr & ST_PKA_SR_BUSY))
             m.fault = 1; /* only clearing EN (the abort) is allowed while BUSY */
-        if (!(value & ST_PKA_CR_EN) && !m.busy_stuck)
+        if (!(value & ST_PKA_CR_EN) && !m.busy_stuck && m.stop_delay != 0u &&
+            (m.sr & ST_PKA_SR_BUSY)) {
+            m.sr &= ~ST_PKA_SR_INITOK;
+            m.stop_left = m.stop_delay + 1u;
+        } else if (!(value & ST_PKA_CR_EN) && !m.busy_stuck) {
             m.sr &= ~(ST_PKA_SR_BUSY | ST_PKA_SR_INITOK);
+        }
+        if (!(value & ST_PKA_CR_EN) && m.no_reinit)
+            m.no_initok = 1;
         if ((value & ST_PKA_CR_EN) && m.cr == 0u && m.en_writes++ < m.en_delay)
             return;
         m.cr = value & ~ST_PKA_CR_START;
@@ -321,6 +334,74 @@ static void test_h5_pka_init_times_out_when_en_never_sticks(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m.cr);
 }
 
+/* Init writes EN at most TFW_H5_POLL_LIMIT (200000) times: an EN that sticks
+ * on the last of them is taken, and one that never sticks gets exactly that
+ * many writes before the timeout. */
+static void test_h5_pka_init_writes_en_at_most_poll_limit_times(void)
+{
+    memset(&m, 0, sizeof m);
+    m.en_delay = TFW_H5_POLL_LIMIT - 1u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_h5_pka_init(BASE));
+    TEST_ASSERT_EQUAL_UINT32(TFW_H5_POLL_LIMIT, m.en_writes);
+    TEST_ASSERT_EQUAL_UINT32(ST_PKA_CR_EN, m.cr);
+
+    memset(&m, 0, sizeof m);
+    m.en_delay = UINT32_MAX;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_pka_init(BASE));
+    TEST_ASSERT_EQUAL_UINT32(TFW_H5_POLL_LIMIT, m.en_writes);
+    TEST_ASSERT_EQUAL_UINT32(0u, m.cr);
+    TEST_ASSERT_FALSE(m.fault);
+}
+
+/* An earlier run aborted mid-operation leaves PROCENDF and the RAM, address
+ * and operation error flags standing: init clears them, leaving only INITOK. */
+static void test_h5_pka_init_clears_the_flags_an_earlier_run_left(void)
+{
+    memset(&m, 0, sizeof m);
+    m.sr = ST_PKA_SR_PROCENDF | ST_PKA_SR_ERRORS;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_h5_pka_init(BASE));
+    TEST_ASSERT_EQUAL_HEX32(ST_PKA_SR_INITOK, m.sr);
+    TEST_ASSERT_EQUAL_UINT32(ST_PKA_CR_EN, m.cr);
+    TEST_ASSERT_FALSE(m.fault);
+}
+
+/* HSI48ON already set but HSI48RDY not yet up is an oscillator still
+ * settling: the start waits for RDY, and times out when it never rises. */
+static void test_h5_hsi48_start_on_but_not_ready_waits_for_rdy(void)
+{
+    memset(&rcc, 0, sizeof rcc);
+    rcc.cr = 0x00040023u | ST_RCC_CR_HSI48ON;
+    rcc.rdy_delay = 3;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_h5_hsi48_start(BASE + RCC_OFF));
+    TEST_ASSERT_EQUAL_HEX32(0x00040023u | ST_RCC_CR_HSI48ON | ST_RCC_CR_HSI48RDY, rcc.cr);
+
+    memset(&rcc, 0, sizeof rcc);
+    rcc.cr = ST_RCC_CR_HSI48ON;
+    rcc.no_rdy = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_hsi48_start(BASE + RCC_OFF));
+    TEST_ASSERT_EQUAL_HEX32(ST_RCC_CR_HSI48ON, rcc.cr);
+}
+
+/* The HSI48RDY wait reads RCC_CR at most 200000 times after it sets
+ * HSI48ON: RDY on the 200000th read is in time, one read later is a
+ * timeout that leaves HSI48ON set and the other bits as they were. */
+static void test_h5_hsi48_start_waits_200000_reads_for_rdy(void)
+{
+    memset(&rcc, 0, sizeof rcc);
+    rcc.cr = 0x00040023u;
+    rcc.rdy_delay = 199999u;   /* RDY shows on the 200000th read */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_h5_hsi48_start(BASE + RCC_OFF));
+    TEST_ASSERT_EQUAL_UINT32(200000u, rcc.reads);
+
+    memset(&rcc, 0, sizeof rcc);
+    rcc.cr = 0x00040023u;
+    rcc.rdy_delay = 200000u;   /* RDY would show on the 200001st read */
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_hsi48_start(BASE + RCC_OFF));
+    TEST_ASSERT_EQUAL_UINT32(200000u, rcc.reads);
+    TEST_ASSERT_EQUAL_HEX32(0x00040023u | ST_RCC_CR_HSI48ON, rcc.cr);
+    TEST_ASSERT_EQUAL(1, rcc.writes);
+}
+
 static void test_h5_pka_verifies_a_soft_signature(void)
 {
     uint8_t sig[64];
@@ -394,6 +475,21 @@ static void test_h5_pka_sign_refused_leaves_sig_alone(void)
         TEST_ASSERT_EQUAL_HEX8(0x5A, sig[i]);
 }
 
+static void test_h5_pka_refused_sign_wipes_d_and_k(void)
+{
+    static const uint8_t zero[32];
+    uint8_t sig[64];
+    uint8_t got[32];
+
+    m.refuse = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_h5_pka_ecdsa_sign(BASE, digest, priv, nonce, sig));
+    TEST_ASSERT_EQUAL(0, m.fault);
+    ram_get(ST_PKA_SIGN_IN_PRIVATE_KEY_D, got);
+    TEST_ASSERT_EQUAL_MEMORY(zero, got, sizeof got);
+    ram_get(ST_PKA_SIGN_IN_K, got);
+    TEST_ASSERT_EQUAL_MEMORY(zero, got, sizeof got);
+}
+
 static void test_h5_pka_times_out_when_procendf_never_rises(void)
 {
     uint8_t sig[64];
@@ -434,6 +530,92 @@ static void test_h5_pka_busy_that_never_clears_gets_no_ram_write(void)
     TEST_ASSERT_EQUAL_MEMORY(priv, got, sizeof got);
 }
 
+static void test_h5_pka_timed_out_sign_that_will_not_reinit_leaves_its_ram_alone(void)
+{
+    uint8_t sig[64];
+    uint8_t got[32];
+
+    m.hang = 1;
+    m.no_reinit = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_pka_ecdsa_sign(BASE, digest, priv, nonce, sig));
+    TEST_ASSERT_EQUAL(0, m.fault);
+    TEST_ASSERT_EQUAL_UINT32(0u, m.sr & ST_PKA_SR_BUSY);
+    ram_get(ST_PKA_SIGN_IN_PRIVATE_KEY_D, got);
+    TEST_ASSERT_EQUAL_MEMORY(priv, got, sizeof got);
+    ram_get(ST_PKA_SIGN_IN_K, got);
+    TEST_ASSERT_EQUAL_MEMORY(nonce, got, sizeof got);
+}
+
+/* An abort waits for BUSY to fall for up to TFW_H5_POLL_LIMIT SR reads: a
+ * PKA that still shows BUSY on that many reads and drops it on the next is
+ * re-enabled and the sign's d and k are wiped. */
+static void test_h5_pka_sign_that_stops_on_the_last_allowed_read_is_wiped(void)
+{
+    static const uint8_t zero[32];
+    uint8_t sig[64];
+    uint8_t got[32];
+
+    m.hang = 1;
+    m.stop_delay = TFW_H5_POLL_LIMIT;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_pka_ecdsa_sign(BASE, digest, priv, nonce, sig));
+    TEST_ASSERT_EQUAL(0, m.fault);
+    TEST_ASSERT_EQUAL_UINT32(0u, m.sr & ST_PKA_SR_BUSY);
+    TEST_ASSERT_EQUAL_UINT32(ST_PKA_CR_EN, m.cr & ST_PKA_CR_EN);
+    ram_get(ST_PKA_SIGN_IN_PRIVATE_KEY_D, got);
+    TEST_ASSERT_EQUAL_MEMORY(zero, got, sizeof got);
+    ram_get(ST_PKA_SIGN_IN_K, got);
+    TEST_ASSERT_EQUAL_MEMORY(zero, got, sizeof got);
+}
+
+/* One read more and the abort gives up: EN stays clear and the RAM, d and k
+ * with it, is not written while BUSY is still up. */
+static void test_h5_pka_sign_still_busy_one_read_past_the_limit_is_left_alone(void)
+{
+    uint8_t sig[64];
+    uint8_t got[32];
+
+    m.hang = 1;
+    m.stop_delay = TFW_H5_POLL_LIMIT + 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_pka_ecdsa_sign(BASE, digest, priv, nonce, sig));
+    TEST_ASSERT_EQUAL(0, m.fault);
+    TEST_ASSERT_EQUAL_UINT32(ST_PKA_SR_BUSY, m.sr & ST_PKA_SR_BUSY);
+    TEST_ASSERT_EQUAL_UINT32(0u, m.cr & ST_PKA_CR_EN);
+    ram_get(ST_PKA_SIGN_IN_PRIVATE_KEY_D, got);
+    TEST_ASSERT_EQUAL_MEMORY(priv, got, sizeof got);
+    ram_get(ST_PKA_SIGN_IN_K, got);
+    TEST_ASSERT_EQUAL_MEMORY(nonce, got, sizeof got);
+}
+
+/* A verify whose PKA cannot be stopped is a timeout, not the result word the
+ * still-running run left: the provider verifies in software on a timeout. */
+static void test_h5_pka_verify_on_a_pka_that_will_not_stop_is_a_timeout(void)
+{
+    uint8_t sig[64];
+
+    TEST_ASSERT_TRUE(uECC_sign(priv, digest, 32, sig, uECC_secp256r1()));
+    m.hang = 1;
+    m.busy_stuck = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_pka_ecdsa_verify(BASE, digest, sig, pub));
+    TEST_ASSERT_EQUAL(0, m.fault);
+    TEST_ASSERT_EQUAL_UINT32(0u, m.cr & ST_PKA_CR_EN);
+    TEST_ASSERT_EQUAL_UINT32(ST_PKA_SR_BUSY, m.sr & ST_PKA_SR_BUSY);
+    TEST_ASSERT_EQUAL(1, m.runs);
+}
+
+/* A verify whose PKA will not come back up after the abort is a timeout too. */
+static void test_h5_pka_verify_on_a_pka_that_will_not_reinit_is_a_timeout(void)
+{
+    uint8_t sig[64];
+
+    TEST_ASSERT_TRUE(uECC_sign(priv, digest, 32, sig, uECC_secp256r1()));
+    m.hang = 1;
+    m.no_reinit = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_pka_ecdsa_verify(BASE, digest, sig, pub));
+    TEST_ASSERT_EQUAL(0, m.fault);
+    TEST_ASSERT_EQUAL_UINT32(0u, m.sr & (ST_PKA_SR_BUSY | ST_PKA_SR_INITOK));
+    TEST_ASSERT_EQUAL(1, m.runs);
+}
+
 /* A RAM, address or operation error is no answer: the caller falls back. */
 static void test_h5_pka_error_flags_are_no_answer(void)
 {
@@ -446,6 +628,27 @@ static void test_h5_pka_error_flags_are_no_answer(void)
         TEST_ASSERT_EQUAL_UINT32(0u, m.sr & ST_PKA_CLRFR_ALL);
     }
     TEST_ASSERT_FALSE(m.fault);
+}
+
+static void test_h5_pka_sign_error_flags_are_no_answer_and_wipe_d_and_k(void)
+{
+    static const uint8_t zero[32];
+    uint8_t sig[64];
+    uint8_t got[32];
+
+    memset(sig, 0x5A, sizeof sig);
+    for (uint32_t bit = 19; bit <= 21; bit++) {
+        m.err_flags = 1u << bit;
+        TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_pka_ecdsa_sign(BASE, digest, priv, nonce, sig));
+        TEST_ASSERT_EQUAL_UINT32(0u, m.sr & ST_PKA_CLRFR_ALL);
+        ram_get(ST_PKA_SIGN_IN_PRIVATE_KEY_D, got);
+        TEST_ASSERT_EQUAL_MEMORY(zero, got, sizeof got);
+        ram_get(ST_PKA_SIGN_IN_K, got);
+        TEST_ASSERT_EQUAL_MEMORY(zero, got, sizeof got);
+        for (uint32_t i = 0; i < sizeof sig; i++)
+            TEST_ASSERT_EQUAL_HEX8(0x5A, sig[i]);
+    }
+    TEST_ASSERT_EQUAL(0, m.fault);
 }
 
 /* The provider (src/crypto/stm32h5/provider.c) over the same model. What it
@@ -546,6 +749,77 @@ static void test_h5_provider_leaves_a_timed_out_pka_alone(void)
     TEST_ASSERT_EQUAL(1, m.runs);
 }
 
+/* A working PKA's answer is the provider's answer: its accept, and its
+ * reject of a bad signature, come back as they are, and a rejection is not
+ * a reason to leave the PKA for software (only a timeout is). setUp resets
+ * the model to a healthy PKA. */
+static void test_h5_provider_returns_a_working_pka_answer_and_keeps_it(void)
+{
+    uint8_t sig[64];
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
+    TEST_ASSERT_TRUE(uECC_sign(priv, digest, 32, sig, uECC_secp256r1()));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_verify_operator(digest, sig, pub));
+    TEST_ASSERT_EQUAL(1, m.runs);
+    sig[40] ^= 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_operator(digest, sig, pub));
+    TEST_ASSERT_EQUAL(2, m.runs);
+    sig[40] ^= 1u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_verify_operator(digest, sig, pub));
+    TEST_ASSERT_EQUAL(3, m.runs);
+    TEST_ASSERT_FALSE(m.fault);
+}
+
+/* A fresh model, as setUp leaves it before its own PKA init: nothing pending,
+ * EN clear, the RAM filled. */
+static void h5_model_reset(void)
+{
+    memset(&m, 0, sizeof m);
+    for (uint32_t i = 0; i < RAM_WORDS; i++)
+        m.ram[i] = FILL;
+}
+
+/* Each tfw_crypto_init re-decides the PKA: one that timed out before the
+ * last init is used again once it starts, not left off for good. */
+static void test_h5_provider_uses_the_pka_again_after_init(void)
+{
+    uint8_t sig[64];
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
+    TEST_ASSERT_TRUE(uECC_sign(priv, digest, 32, sig, uECC_secp256r1()));
+    m.hang = 1;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_verify_operator(digest, sig, pub));
+    TEST_ASSERT_EQUAL(1, m.runs);
+    h5_model_reset();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_verify_operator(digest, sig, pub));
+    TEST_ASSERT_EQUAL(1, m.runs);
+    sig[40] ^= 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_operator(digest, sig, pub));
+    TEST_ASSERT_EQUAL(2, m.runs);
+    TEST_ASSERT_FALSE(m.fault);
+}
+
+/* A PKA that started at one init and misses INITOK at the next is left to
+ * the soft code, never started without INITOK. */
+static void test_h5_provider_drops_a_pka_that_no_longer_starts_at_init(void)
+{
+    uint8_t sig[64];
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
+    TEST_ASSERT_TRUE(uECC_sign(priv, digest, 32, sig, uECC_secp256r1()));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_verify_operator(digest, sig, pub));
+    TEST_ASSERT_EQUAL(1, m.runs);
+    h5_model_reset();
+    m.no_initok = 1;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_verify_operator(digest, sig, pub));
+    sig[40] ^= 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_operator(digest, sig, pub));
+    TEST_ASSERT_EQUAL(0, m.runs);
+    TEST_ASSERT_FALSE(m.fault);
+}
+
 /* The model decodes with ST's facts (h5_vendor_facts.h), not the driver's;
  * every PKA and RCC fact the driver uses equals its ST literal, so a wrong
  * operand offset, mode, result code or bit in h5_crypto_regs.h fails here. */
@@ -610,21 +884,35 @@ int main(void)
     RUN_TEST(test_h5_pka_init_rewrites_en_until_it_sticks);
     RUN_TEST(test_h5_pka_init_times_out_without_initok);
     RUN_TEST(test_h5_pka_init_times_out_when_en_never_sticks);
+    RUN_TEST(test_h5_pka_init_writes_en_at_most_poll_limit_times);
+    RUN_TEST(test_h5_pka_init_clears_the_flags_an_earlier_run_left);
     RUN_TEST(test_h5_hsi48_start_sets_on_keeps_other_bits_and_waits_for_rdy);
     RUN_TEST(test_h5_hsi48_start_writes_nothing_when_already_ready);
     RUN_TEST(test_h5_hsi48_start_times_out_without_rdy);
+    RUN_TEST(test_h5_hsi48_start_on_but_not_ready_waits_for_rdy);
+    RUN_TEST(test_h5_hsi48_start_waits_200000_reads_for_rdy);
     RUN_TEST(test_h5_pka_verifies_a_soft_signature);
     RUN_TEST(test_h5_pka_rejects_a_signature_of_another_digest);
     RUN_TEST(test_h5_pka_rejects_a_flipped_s);
     RUN_TEST(test_h5_pka_signs_and_the_soft_verify_accepts_it);
     RUN_TEST(test_h5_pka_round_trips_its_own_signatures);
     RUN_TEST(test_h5_pka_sign_refused_leaves_sig_alone);
+    RUN_TEST(test_h5_pka_refused_sign_wipes_d_and_k);
     RUN_TEST(test_h5_pka_times_out_when_procendf_never_rises);
     RUN_TEST(test_h5_pka_timed_out_sign_is_stopped_before_its_secrets_are_wiped);
     RUN_TEST(test_h5_pka_busy_that_never_clears_gets_no_ram_write);
+    RUN_TEST(test_h5_pka_timed_out_sign_that_will_not_reinit_leaves_its_ram_alone);
+    RUN_TEST(test_h5_pka_sign_that_stops_on_the_last_allowed_read_is_wiped);
+    RUN_TEST(test_h5_pka_sign_still_busy_one_read_past_the_limit_is_left_alone);
+    RUN_TEST(test_h5_pka_verify_on_a_pka_that_will_not_stop_is_a_timeout);
+    RUN_TEST(test_h5_pka_verify_on_a_pka_that_will_not_reinit_is_a_timeout);
     RUN_TEST(test_h5_pka_error_flags_are_no_answer);
+    RUN_TEST(test_h5_pka_sign_error_flags_are_no_answer_and_wipe_d_and_k);
     RUN_TEST(test_h5_provider_verifies_in_software_when_the_pka_does_not_start);
     RUN_TEST(test_h5_provider_verifies_in_software_when_the_pka_times_out);
     RUN_TEST(test_h5_provider_leaves_a_timed_out_pka_alone);
+    RUN_TEST(test_h5_provider_returns_a_working_pka_answer_and_keeps_it);
+    RUN_TEST(test_h5_provider_uses_the_pka_again_after_init);
+    RUN_TEST(test_h5_provider_drops_a_pka_that_no_longer_starts_at_init);
     return UNITY_END();
 }

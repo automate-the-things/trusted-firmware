@@ -12,9 +12,12 @@
  * packed. A computed vector would move with the code it pins.
  */
 
+#include <elf.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/auxv.h>
 
 #include "unity.h"
 #include "rsc_table.h"
@@ -59,6 +62,78 @@ static void test_the_table_is_word_aligned(void)
     TEST_ASSERT_EQUAL_UINT(0u, (uintptr_t)&tfw_imx95_rsc_table & 3u);
 }
 
+/* The kernel finds the table by its section's name. The host links
+ * `.resource_table` as an orphan section of its own, so the suite reads its
+ * own section headers, as test_cm_handoff.c does for `.handoff`. */
+static uintptr_t rsc_addr;
+static uint64_t  rsc_size;
+static uint64_t  rsc_flags;
+static int       rsc_found;
+
+static uintptr_t load_bias(void)
+{
+    const Elf64_Phdr *ph = (const Elf64_Phdr *)getauxval(AT_PHDR);
+    unsigned long     n  = getauxval(AT_PHNUM);
+    unsigned long     i;
+
+    for (i = 0u; i < n; i++) {
+        if (ph[i].p_type == PT_PHDR) {
+            return (uintptr_t)ph - (uintptr_t)ph[i].p_vaddr;
+        }
+    }
+    return 0u;    /* not PIE: no PT_PHDR is needed, and no bias */
+}
+
+static void find_rsc_section(void)
+{
+    static Elf64_Shdr sh[256];
+    static char       names[65536];
+    Elf64_Ehdr        eh;
+    FILE             *f = fopen("/proc/self/exe", "rb");
+    unsigned          i;
+
+    rsc_found = 0;
+    TEST_ASSERT_NOT_NULL_MESSAGE(f, "cannot open /proc/self/exe");
+    TEST_ASSERT_EQUAL_size_t(1u, fread(&eh, sizeof eh, 1u, f));
+    TEST_ASSERT_EQUAL_MEMORY(ELFMAG, eh.e_ident, SELFMAG);
+    TEST_ASSERT_EQUAL_UINT8(ELFCLASS64, eh.e_ident[EI_CLASS]);
+    TEST_ASSERT_TRUE(eh.e_shnum <= 256u);
+    TEST_ASSERT_EQUAL_INT(0, fseek(f, (long)eh.e_shoff, SEEK_SET));
+    TEST_ASSERT_EQUAL_size_t(eh.e_shnum, fread(sh, sizeof sh[0], eh.e_shnum, f));
+    TEST_ASSERT_TRUE(sh[eh.e_shstrndx].sh_size <= sizeof names);
+    TEST_ASSERT_EQUAL_INT(0, fseek(f, (long)sh[eh.e_shstrndx].sh_offset, SEEK_SET));
+    TEST_ASSERT_EQUAL_size_t(1u, fread(names, sh[eh.e_shstrndx].sh_size, 1u, f));
+    fclose(f);
+
+    for (i = 0u; i < eh.e_shnum; i++) {
+        if (strcmp(&names[sh[i].sh_name], ".resource_table") == 0) {
+            rsc_addr  = (uintptr_t)sh[i].sh_addr + load_bias();
+            rsc_size  = sh[i].sh_size;
+            rsc_flags = sh[i].sh_flags;
+            rsc_found = 1;
+        }
+    }
+}
+
+/* The section holds the table and nothing else: 16 bytes, from its first
+ * byte, so the loader's table starts where the image's does. */
+static void test_the_table_is_the_whole_resource_table_section(void)
+{
+    find_rsc_section();
+    TEST_ASSERT_TRUE_MESSAGE(rsc_found, "no .resource_table section in the image");
+    TEST_ASSERT_EQUAL_UINT64(16u, rsc_size);
+    TEST_ASSERT_EQUAL_PTR((const void *)rsc_addr, (const void *)&tfw_imx95_rsc_table);
+}
+
+/* Allocated, not writable and not code (0x2): the table is const data. */
+static void test_the_resource_table_section_is_loaded_and_read_only(void)
+{
+    find_rsc_section();
+    TEST_ASSERT_TRUE_MESSAGE(rsc_found, "no .resource_table section in the image");
+    TEST_ASSERT_EQUAL_HEX64((uint64_t)SHF_ALLOC,
+                            rsc_flags & (uint64_t)(SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR));
+}
+
 /* ---- the table as Linux's loader reads it
  *
  * The checks drivers/remoteproc/remoteproc_elf_loader.c
@@ -70,7 +145,8 @@ static void test_the_table_is_word_aligned(void)
  * fw_rsc_carveout and fw_rsc_devmem are five u32 and char name[32] (52
  * bytes), fw_rsc_trace three u32 and the name (44), fw_rsc_vdev five u32,
  * u8 status, u8 num_of_vrings and u8 reserved[2] (24), each
- * fw_rsc_vdev_vring five u32 (20). */
+ * fw_rsc_vdev_vring five u32 (20). A vdev has at most two vrings, the
+ * size of struct rproc_vdev's vring array. */
 
 enum rsc_verdict {
     RSC_OK,
@@ -81,6 +157,7 @@ enum rsc_verdict {
     RSC_TRUNCATED,          /* "rsc table is truncated" */
     RSC_ENTRY_TRUNCATED,    /* "<type> rsc is truncated" */
     RSC_VDEV_RESERVED_SET,  /* "vdev rsc has non zero reserved bytes" */
+    RSC_TOO_MANY_VRINGS,    /* "too many vrings" */
 };
 
 #define RSC_CARVEOUT 0u
@@ -150,6 +227,9 @@ static enum rsc_verdict linux_parse(const uint8_t *t, size_t size)
             if (rsc[22] != 0u || rsc[23] != 0u) {
                 return RSC_VDEV_RESERVED_SET;
             }
+            if (rsc[21] > 2u) { /* rproc_handle_vdev: "too many vrings" */
+                return RSC_TOO_MANY_VRINGS;
+            }
             break;
         default:
             break;          /* the kernel warns and skips an unknown type */
@@ -200,6 +280,51 @@ static void test_the_parser_reads_a_carveout_and_a_vdev(void)
     TEST_ASSERT_EQUAL(RSC_ENTRY_TRUNCATED, linux_parse(t, 24u + 4u + 51u));
 }
 
+/* rproc_handle_vdev refuses a vdev with more vrings than rvdev->vring holds
+ * (two), after the truncation and reserved-bytes checks; the buffer has
+ * room for all three vrings so only that check can refuse it. */
+static void test_a_vdev_with_three_vrings_is_refused(void)
+{
+    uint8_t t[16 + 4 + 4 + 24 + 3 * 20];
+    size_t  vdev = 16u + 4u;
+
+    memset(t, 0, sizeof t);
+    put32(t, 1u);
+    put32(t + 4, 1u);
+    put32(t + 16, (uint32_t)vdev);
+    put32(t + vdev, RSC_VDEV);
+    t[vdev + 4u + 21u] = 3u;                /* three vrings */
+    TEST_ASSERT_EQUAL(RSC_TOO_MANY_VRINGS, linux_parse(t, sizeof t));
+
+    t[vdev + 4u + 21u] = 2u;                /* two vrings */
+    TEST_ASSERT_EQUAL(RSC_OK, linux_parse(t, sizeof t));
+}
+
+/* The trace and devmem handlers refuse an entry shorter than its struct
+ * (rproc_handle_trace, rproc_handle_devmem: "<type> rsc is truncated"),
+ * and an unknown type, RSC_LAST or past it, is skipped with a warning
+ * (rproc_handle_resources), whatever follows its header. */
+static void test_a_short_trace_or_devmem_is_refused_and_an_unknown_type_skipped(void)
+{
+    uint8_t t[16 + 4 + 4 + 52];
+
+    memset(t, 0, sizeof t);
+    put32(t, 1u);
+    put32(t + 4, 1u);
+    put32(t + 16, 20u);
+
+    put32(t + 20, RSC_TRACE);               /* fw_rsc_trace: 44 bytes */
+    TEST_ASSERT_EQUAL(RSC_OK, linux_parse(t, 16u + 4u + 4u + 44u));
+    TEST_ASSERT_EQUAL(RSC_ENTRY_TRUNCATED, linux_parse(t, 16u + 4u + 4u + 43u));
+
+    put32(t + 20, RSC_DEVMEM);              /* fw_rsc_devmem: 52 bytes */
+    TEST_ASSERT_EQUAL(RSC_OK, linux_parse(t, sizeof t));
+    TEST_ASSERT_EQUAL(RSC_ENTRY_TRUNCATED, linux_parse(t, sizeof t - 1u));
+
+    put32(t + 20, 4u);                      /* RSC_LAST: no body needed */
+    TEST_ASSERT_EQUAL(RSC_OK, linux_parse(t, 16u + 4u + 4u));
+}
+
 /* One field of the image's table corrupted at a time: each is refused, and
  * for the reason that field gives. */
 static void test_a_corrupted_field_is_refused(void)
@@ -247,8 +372,12 @@ int main(void)
     RUN_TEST(test_the_header_fields_sit_at_the_formats_offsets);
     RUN_TEST(test_the_table_holds_its_header_and_offsets);
     RUN_TEST(test_the_table_is_word_aligned);
+    RUN_TEST(test_the_table_is_the_whole_resource_table_section);
+    RUN_TEST(test_the_resource_table_section_is_loaded_and_read_only);
     RUN_TEST(test_linux_takes_the_images_table);
     RUN_TEST(test_the_parser_reads_a_carveout_and_a_vdev);
+    RUN_TEST(test_a_vdev_with_three_vrings_is_refused);
+    RUN_TEST(test_a_short_trace_or_devmem_is_refused_and_an_unknown_type_skipped);
     RUN_TEST(test_a_corrupted_field_is_refused);
     return UNITY_END();
 }

@@ -78,8 +78,14 @@ static struct {
     uint8_t   held_busy;           /* BUSY never clears: another master or a stuck line */
     uint8_t   stall;               /* START taken, then no flag ever comes */
     uint8_t   stop_hangs;          /* STOP never completes */
+    uint8_t   pe_checked;          /* CR1 read with PE clear since PE went low */
+    unsigned  pe_unchecked;        /* PE 0->1 stores with no such read */
     uint8_t   arlo;                /* arbitration lost at the first byte */
     uint8_t   berr;                /* bus error once the first read byte is in RXDR */
+    uint8_t   nack_berr;           /* a NACK that comes with BERR in the same ISR */
+    uint8_t   rxne_stuck;          /* RXNE never clears: a stuck flag */
+    uint8_t   tc_never;            /* a read's last byte comes, its TC never does */
+    unsigned  rxdr_reads;          /* every read of RXDR */
     char      log[256];
     unsigned  stray;
     unsigned  delays;
@@ -130,6 +136,9 @@ static void on_cr2(uint32_t v)
         }
         if ((addr >> 1) != DEV) {
             m.flags |= F_NACKF;
+            if (m.nack_berr) {
+                m.flags |= F_BERR;
+            }
         } else if (rd) {
             m.flags |= F_RXNE;
             if (m.berr) {
@@ -206,6 +215,10 @@ static void on_cr1(uint32_t v)
         m.on_bus    = 0u;
         m.txdr_full = 0u;               /* PE=0 resets ISR: TXE=1, TXDR flushed */
         m.shifting  = 0u;
+        m.pe_checked = 0u;
+    }
+    if ((m.cr1 & CR1_PE) == 0u && (v & CR1_PE) != 0u && !m.pe_checked) {
+        m.pe_unchecked++;               /* RM0481: write PE=0, check PE=0, write PE=1 */
     }
     m.cr1 = v;
 }
@@ -217,13 +230,20 @@ static void commit(void)
     uint32_t  v = m.cell;
 
     m.pending = 0u;
+    if (a == CR1 && v == m.given && (v & CR1_PE) == 0u) {
+        m.pe_checked = 1u;              /* an unchanged CR1 access with PE clear reads PE=0 */
+    }
     if (a == 0u || v == m.given) {
         return;
     }
     switch (a) {
     case CR1:     on_cr1(v); break;
     case CR2:     on_cr2(v); break;
-    case TIMINGR: m.timingr = v; break;
+    case TIMINGR:
+        if ((m.cr1 & CR1_PE) == 0u) {   /* RM0481: TIMINGR is written with PE=0 */
+            m.timingr = v;
+        }
+        break;
     case ICR:     m.flags &= ~(v & 0x3F38u); break;
     case TXDR:    on_txdr((uint8_t)v); break;
     case ISR:
@@ -263,6 +283,11 @@ volatile uint32_t *tfw_h5_i2c_model_reg(uintptr_t a)
                  ((m.on_bus || m.held_busy) ? F_BUSY : 0u);
         break;
     case RXDR:
+        m.rxdr_reads++;
+        if (m.rxne_stuck) {
+            m.cell = 0xEEu;             /* RXNE stays set: nothing indexes rx */
+            break;
+        }
         /* A read: the byte, and the device sends the next one. */
         m.cell = m.rx[m.rx_at];
         say("R", 1, m.rx[m.rx_at]);
@@ -272,7 +297,7 @@ volatile uint32_t *tfw_h5_i2c_model_reg(uintptr_t a)
             break;                      /* after STOP: nothing more comes */
         }
         if (--m.left == 0u) {
-            m.flags |= F_TC;
+            if (!m.tc_never) { m.flags |= F_TC; }
         } else {
             m.flags |= F_RXNE;
         }
@@ -329,8 +354,37 @@ static void test_init_rates(void)
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_init(399999uL));          /* never faster than asked */
     done();
     TEST_ASSERT_EQUAL_HEX32(0x60702729u, m.timingr);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_init(1000000uL));         /* Fm+ ask: runs at 400K */
+    done();
+    TEST_ASSERT_EQUAL_HEX32(0x10A11626u, m.timingr);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_init(UINT32_MAX));
+    done();
+    TEST_ASSERT_EQUAL_HEX32(0x10A11626u, m.timingr);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_i2c_init(99999uL));
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_i2c_init(0uL));
+}
+
+static void test_a_refused_rate_leaves_a_running_block_as_it_was(void)
+{
+    const uint8_t wr[] = { 0x01u };
+    uint32_t      gpio[10];
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_init(400000uL));
+    done();
+    memcpy(gpio, m.gpio, sizeof gpio);
+    m.log[0] = '\0';
+
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_i2c_init(99999uL));
+    TEST_ASSERT_EQUAL_UINT(0u, m.pending);                          /* no register handed out */
+    done();
+    TEST_ASSERT_EQUAL_STRING("", m.log);                            /* PE never cleared */
+    TEST_ASSERT_EQUAL_HEX32(CR1_PE, m.cr1);
+    TEST_ASSERT_EQUAL_HEX32(0x10A11626u, m.timingr);
+    TEST_ASSERT_EQUAL_HEX32_ARRAY(gpio, m.gpio, 10);
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(DEV, wr, 1u, NULL, 0u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc0 W01 P", m.log);                   /* the bus still works */
 }
 
 static void test_write(void)
@@ -354,6 +408,30 @@ static void test_write_then_read_is_a_repeated_start(void)
     TEST_ASSERT_EQUAL_HEX8(0x11u, rd[0]);
     TEST_ASSERT_EQUAL_HEX8(0x22u, rd[1]);
     TEST_ASSERT_EQUAL_HEX8(0x33u, rd[2]);
+}
+
+static void test_a_write_programs_cr2_with_its_address_and_length_and_no_autoend(void)
+{
+    const uint8_t wr[] = { 0x01u, 0x02u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(DEV, wr, 2u, NULL, 0u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc0 W01 W02 P", m.log);
+    /* NBYTES 2, SADD 0xC0; RD_WRN, AUTOEND and RELOAD clear. */
+    TEST_ASSERT_EQUAL_HEX32(0x000200C0u, m.cr2);
+}
+
+static void test_the_read_phase_replaces_the_write_phase_s_byte_count(void)
+{
+    const uint8_t wr[] = { 0x30u, 0x31u };
+    uint8_t       rd[1] = { 0 };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(DEV, wr, 2u, rd, 1u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc0 W30 W31 Src1 R11 P", m.log);
+    TEST_ASSERT_EQUAL_HEX8(0x11u, rd[0]);
+    /* NBYTES 1 (not 2 | 1), RD_WRN, SADD 0xC0; AUTOEND and RELOAD clear. */
+    TEST_ASSERT_EQUAL_HEX32(0x000104C0u, m.cr2);
 }
 
 static void test_read_only(void)
@@ -458,6 +536,33 @@ static void test_stop_that_never_completes_resets_the_block(void)
     TEST_ASSERT_EQUAL_HEX32(CR1_PE, m.cr1);                         /* enabled again */
 }
 
+static void test_reinit_reads_pe_clear_before_enabling_again(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_init(400000uL));
+    done();
+    memset(m.log, 0, sizeof m.log);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_init(100000uL));
+    done();
+    TEST_ASSERT_EQUAL_UINT(0u, m.pe_unchecked);                     /* PE=0 read back */
+    TEST_ASSERT_EQUAL_STRING("X", m.log);
+    TEST_ASSERT_EQUAL_HEX32(0x60702729u, m.timingr);
+    TEST_ASSERT_EQUAL_HEX32(CR1_PE, m.cr1);
+}
+
+static void test_a_hung_stop_reads_pe_clear_before_enabling_again(void)
+{
+    const uint8_t wr[] = { 0x01u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_init(100000uL));
+    memset(m.log, 0, sizeof m.log);
+    m.stop_hangs = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_i2c_xfer(DEV, wr, 1u, NULL, 0u));
+    done();
+    TEST_ASSERT_EQUAL_UINT(0u, m.pe_unchecked);                     /* PE=0 read back */
+    TEST_ASSERT_EQUAL_STRING("Sc0 W01 P X", m.log);
+    TEST_ASSERT_EQUAL_HEX32(CR1_PE, m.cr1);
+}
+
 static void test_lost_arbitration_times_out_and_stops(void)
 {
     const uint8_t wr[] = { 0x01u };
@@ -482,6 +587,85 @@ static void test_bus_error_with_a_byte_received_does_not_leak_it(void)
     TEST_ASSERT_EQUAL_HEX32(0u, m.flags & (F_BERR | F_RXNE));
 }
 
+static void test_a_stuck_rxne_after_an_error_is_drained_a_bounded_number_of_times(void)
+{
+    const uint8_t wr[] = { 0x01u };
+
+    m.arlo       = 1u;
+    m.rxne_stuck = 1u;
+    m.flags      = F_RXNE;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_i2c_xfer(DEV, wr, 1u, NULL, 0u));
+    done();
+    TEST_ASSERT_EQUAL_UINT(H5_I2C_POLL_US, m.rxdr_reads);   /* the drain stops at its bound */
+    m.arlo       = 0u;
+    m.rxne_stuck = 0u;
+    m.flags      = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(DEV, wr, 1u, NULL, 0u));  /* the block still works */
+    done();
+}
+
+/* A read ends on TC: its last byte arriving is not enough. If TC never comes, it times out and still stops. */
+static void test_a_read_whose_tc_never_comes_times_out_and_stops(void)
+{
+    uint8_t rd[2] = { 0 };
+
+    m.tc_never = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_i2c_xfer(DEV, NULL, 0u, rd, 2u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc1 R11 R22 P", m.log);
+    TEST_ASSERT_EQUAL_HEX8(0x11u, rd[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x22u, rd[1]);
+    TEST_ASSERT_EQUAL_UINT(2u, m.rxdr_reads);
+    TEST_ASSERT_FALSE(m.on_bus);
+}
+
+/* A good transfer clears every flag it left, STOPF included, not only on error. */
+static void test_a_good_transfer_ends_with_its_flags_cleared(void)
+{
+    const uint8_t wr[] = { 0x30u };
+    uint8_t       rd[1] = { 0 };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(DEV, wr, 1u, rd, 1u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc0 W30 Src1 R11 P", m.log);
+    TEST_ASSERT_EQUAL_HEX32(0u, m.flags);   /* STOPF, TC, TXIS, RXNE, NACKF all clear */
+}
+
+/* Flags left by an earlier event are cleared before START; ARLO ends a wait at once; BUSY waits 25 ms, no more. */
+static void test_a_stale_flag_or_an_error_ends_the_wait_at_once(void)
+{
+    const uint8_t wr[] = { 0x01u };
+
+    m.flags = F_NACKF | F_ARLO;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(DEV, wr, 1u, NULL, 0u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc0 W01 P", m.log);
+
+    setUp();
+    m.arlo = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_i2c_xfer(DEV, wr, 1u, NULL, 0u));
+    done();
+    TEST_ASSERT_EQUAL_UINT(0u, m.delays);
+
+    setUp();
+    m.held_busy = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_i2c_xfer(DEV, wr, 1u, NULL, 0u));
+    done();
+    TEST_ASSERT_EQUAL_UINT(H5_I2C_POLL_US, m.delays);
+}
+
+static void test_a_nack_seen_with_a_bus_error_is_a_nack(void)
+{
+    const uint8_t wr[] = { 0x01u };
+
+    /* NACKF and BERR in one ISR read: NACKF is read first */
+    m.nack_berr = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_NACK, tfw_hal_i2c_xfer(DEV + 1u, wr, 1u, NULL, 0u));
+    done();
+    TEST_ASSERT_EQUAL_STRING("Sc2 P", m.log);
+    TEST_ASSERT_FALSE(m.on_bus);
+}
+
 static void test_spi_and_onewire_refuse(void)
 {
     uint8_t b = 0u;
@@ -500,8 +684,11 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_init_routes_i2c4_and_loads_the_timing);
     RUN_TEST(test_init_rates);
+    RUN_TEST(test_a_refused_rate_leaves_a_running_block_as_it_was);
     RUN_TEST(test_write);
     RUN_TEST(test_write_then_read_is_a_repeated_start);
+    RUN_TEST(test_a_write_programs_cr2_with_its_address_and_length_and_no_autoend);
+    RUN_TEST(test_the_read_phase_replaces_the_write_phase_s_byte_count);
     RUN_TEST(test_read_only);
     RUN_TEST(test_nothing_to_send_touches_nothing);
     RUN_TEST(test_address_nack_stops);
@@ -511,8 +698,15 @@ int main(void)
     RUN_TEST(test_busy_bus_times_out_without_a_start);
     RUN_TEST(test_stalled_transfer_times_out_and_stops);
     RUN_TEST(test_stop_that_never_completes_resets_the_block);
+    RUN_TEST(test_reinit_reads_pe_clear_before_enabling_again);
+    RUN_TEST(test_a_hung_stop_reads_pe_clear_before_enabling_again);
     RUN_TEST(test_lost_arbitration_times_out_and_stops);
     RUN_TEST(test_bus_error_with_a_byte_received_does_not_leak_it);
+    RUN_TEST(test_a_stuck_rxne_after_an_error_is_drained_a_bounded_number_of_times);
+    RUN_TEST(test_a_read_whose_tc_never_comes_times_out_and_stops);
+    RUN_TEST(test_a_good_transfer_ends_with_its_flags_cleared);
+    RUN_TEST(test_a_stale_flag_or_an_error_ends_the_wait_at_once);
+    RUN_TEST(test_a_nack_seen_with_a_bus_error_is_a_nack);
     RUN_TEST(test_spi_and_onewire_refuse);
     return UNITY_END();
 }

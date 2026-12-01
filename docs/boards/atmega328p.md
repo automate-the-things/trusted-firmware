@@ -37,7 +37,7 @@ confirmed against it.
 ### Build rows
 
 The ATmega328P is supported only with a secure element (owner ruling
-2026-10-17 (m522), item 79). `make firmware-matrix` builds and size-checks its
+2026-10-17, item 79). `make firmware-matrix` builds and size-checks its
 one row:
 
 | Row | Settings | Source |
@@ -71,7 +71,7 @@ in it. Each answers `TFW_ERR_UNKNOWN_CMD` with its `CAPS` bit clear:
 
 ### Soft root, Ethernet and ATTEST_CSR together (issue #53 T3)
 
-A dated record: measured before owner ruling 2026-10-17 (m522), which made the
+A dated record: measured before owner ruling 2026-10-17, which made the
 328P element-only, for the owner's T3/T4 decision on #53. Measured by CI's
 `size-check`, each from a clean tree. Rows A to C cannot be rebuilt now:
 `CRYPTO=soft` and `MEASURE_SOFT_CSR=1` are both refused on this board, and the
@@ -91,8 +91,8 @@ B and C are lower bounds. The soft provider has no P-256 signer:
 only refuse `ATTEST_CSR`, and a soft DeviceID's signer would add its size on
 top.
 
-What sheds first (m467): OTA goes before verify, and `BOOT_SIG=none` is never an
-option (m453). B has already shed OTA, since it is built without the stager, and
+What sheds first: OTA goes before verify, and `BOOT_SIG=none` is never an
+option. B has already shed OTA, since it is built without the stager, and
 it is still 814 bytes over before the signer is counted. On this part nothing
 left in the OTA class closes that gap. Without the stager the update path is
 serial and the boot's signature verify stays.
@@ -151,7 +151,7 @@ the external SPI NOR store, which keeps a backup of the running image in its
 `PREV` area (`profile.mk:37`–`41`; `board_profile.h:121`–`137`).
 
 The row that ships is `atmega328p:atecc608a:atecc608a:atecc608a:0:0` in
-`BOOT_SUPPORTED`, `mk/boot.mk:262`: the element tier, no boot-side OTA session
+`BOOT_SUPPORTED`, `mk/boot.mk:442`: the element tier, no boot-side OTA session
 and no store driver in the bootloader. The measured sizes and margin are in
 [`../secure-boot/cli.md`](../secure-boot/cli.md) and
 [`../ota/`](../ota/architecture.md#atmega328p-and-atmega32u4-store-staged-one-internal-slot);

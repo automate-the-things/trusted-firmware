@@ -14,14 +14,23 @@
  *     an empty transfer a probe; a write, a read or both as one device added
  *     at the current rate, the one matching call, and the device removed;
  *     ESP_OK ok, a timeout a timeout, anything else a NACK; a new rate
- *     tearing the bus down, the same rate or no bus leaving it;
+ *     tearing the bus down, the same rate or no bus leaving it; a bus the
+ *     driver will not delete kept, at its rate, and the init internal;
  *   - SPI: a mode, clock or bit order out of range refused and the settings
  *     kept; the bus made once on SPI2 without DMA on the profile's pins; the
  *     device made at the mode, the AVR rate for the clock and the bit order,
  *     again only after an init; a failed bus unsupported, a failed device
- *     internal; a transfer as cs low, the bytes, cs high, even when it fails;
+ *     internal; a device the driver will not remove kept, with its settings,
+ *     and the init internal; a transfer as cs low, the bytes, cs high, even
+ *     when it fails;
+ *     cs made an output first, a CS the driver refuses BAD_PIN with nothing
+ *     sent; a CS taken off LEDC released from the tone and the PWM;
  *   - 1-Wire: each reset, bit written and bit read as its exact sequence of
  *     drive, release, delay, sample and interrupt mask; bytes LSB first.
+ *   - 1-Wire: a reset, write or read releases its pin from the tone and the
+ *     PWM once; an empty one releases nothing.
+ *   - 1-Wire: a pin the gpio driver refuses BAD_PIN, with nothing driven and
+ *     nothing released.
  *
  * The unit's driver handles are static, so the tests run in the order
  * main() lists.
@@ -89,11 +98,12 @@ static const ev_t *find_op(int op)
 
 static int      levels_in[256];
 static unsigned nlevels, level_at;
+static esp_err_t dir_err;
 
 esp_err_t gpio_set_direction(gpio_num_t gpio_num, gpio_mode_t mode)
 {
     log_ev(E_DIR, gpio_num, (long)mode);
-    return ESP_OK;
+    return dir_err;
 }
 
 esp_err_t gpio_set_pull_mode(gpio_num_t gpio_num, gpio_pull_mode_t pull)
@@ -145,10 +155,12 @@ esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *bus_config,
     return bus_err;
 }
 
+static esp_err_t del_err;   /* ESP_OK but in the one test that sets it */
+
 esp_err_t i2c_del_master_bus(i2c_master_bus_handle_t bus_handle)
 {
     log_ev(E_BUS_DEL, (long)(uintptr_t)bus_handle, 0);
-    return ESP_OK;
+    return del_err;
 }
 
 esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus_handle, uint16_t address,
@@ -236,10 +248,12 @@ esp_err_t spi_bus_add_device(spi_host_device_t host_id,
     return spi_add_err;
 }
 
+static esp_err_t spi_rm_err;   /* ESP_OK but in the one test that sets it */
+
 esp_err_t spi_bus_remove_device(spi_device_handle_t handle)
 {
     log_ev(E_SPI_RM, (long)(uintptr_t)handle, 0);
-    return ESP_OK;
+    return spi_rm_err;
 }
 
 esp_err_t spi_device_polling_transmit(spi_device_handle_t handle, spi_transaction_t *trans_desc)
@@ -247,6 +261,37 @@ esp_err_t spi_device_polling_transmit(spi_device_handle_t handle, spi_transactio
     spi_t = *trans_desc;
     log_ev(E_SPI_XFER, (long)(uintptr_t)handle, 0);
     return spi_xfer_err;
+}
+
+/* ---------------------------------------------------------------- tone + pwm */
+
+/* Not logged to the trace: the exact-trace tests stay as they are. */
+static unsigned n_tone_rel, n_pwm_rel, pwm_rel_at;
+static int      tone_rel_seen, pwm_rel_seen;
+
+void tfw_esp_tone_release(int gpio)
+{
+    n_tone_rel++;
+    tone_rel_seen = gpio;
+}
+
+void tfw_esp_pwm_release(int gpio)
+{
+    n_pwm_rel++;
+    pwm_rel_seen = gpio;
+    pwm_rel_at   = ntrace;
+}
+
+/* The MODE output record the SPI bus init ends on its MISO pad; kept out of
+ * the trace like the tone release. */
+static unsigned n_gpio_rel;
+static int      gpio_rel_seen;
+static uint64_t gpio_rel_mask;
+void tfw_esp_gpio_release(int gpio)
+{
+    n_gpio_rel++;
+    gpio_rel_seen = gpio;
+    gpio_rel_mask |= 1ULL << gpio;
 }
 
 /* -------------------------------------------------------------------- tests */
@@ -257,12 +302,18 @@ void setUp(void)
     nlevels = level_at = 0u;
     bus_err = add_err = xfer_err = ESP_OK;
     spi_bus_err = spi_add_err = spi_xfer_err = ESP_OK;
+    dir_err = ESP_OK;
     memset(&bus_cfg, 0, sizeof bus_cfg);
     memset(&dev_cfg, 0, sizeof dev_cfg);
     memset(&spi_bus_cfg, 0, sizeof spi_bus_cfg);
     memset(&spi_dev_cfg, 0x5A, sizeof spi_dev_cfg);
     memset(&spi_t, 0x5A, sizeof spi_t);
     wr_seen = NULL;
+    n_tone_rel = n_pwm_rel = pwm_rel_at = 0u;
+    tone_rel_seen = pwm_rel_seen = -1;
+    n_gpio_rel    = 0u;
+    gpio_rel_seen = -1;
+    gpio_rel_mask = 0u;
     rd_seen = NULL;
 }
 
@@ -285,6 +336,8 @@ static void test_a_failed_i2c_bus_is_unsupported_and_tried_again(void)
     ntrace = 0u;
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_i2c_xfer(0x50u, NULL, 0u, NULL, 0u));
     TEST_ASSERT_EQUAL_UINT(1u, ntrace);
+    /* A refused bus takes no pad. */
+    TEST_ASSERT_EQUAL_UINT(0u, n_gpio_rel);
 }
 
 static void test_the_i2c_bus_is_made_once_on_the_profiles_pins(void)
@@ -301,11 +354,16 @@ static void test_the_i2c_bus_is_made_once_on_the_profiles_pins(void)
     /* No init yet: the default rate. */
     TEST_ASSERT_EQUAL_UINT32(TFW_I2C_DEFAULT_HZ, dev_cfg.scl_speed_hz);
     TEST_ASSERT_EQUAL_INT((long)(uintptr_t)BUS(1), find_op(E_DEV_ADD)->a);
+    /* The new bus takes SDA and SCL open-drain: both MODE records end. */
+    TEST_ASSERT_EQUAL_UINT(2u, n_gpio_rel);
+    TEST_ASSERT_TRUE((gpio_rel_mask & (1ULL << TFW_ESP_I2C_SDA_GPIO)) != 0u);
+    TEST_ASSERT_TRUE((gpio_rel_mask & (1ULL << TFW_ESP_I2C_SCL_GPIO)) != 0u);
 
     ntrace = 0u;
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(0x51u, NULL, 0u, NULL, 0u));
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(0x51u, wbuf, 1u, NULL, 0u));
     TEST_ASSERT_EQUAL_UINT(0u, count_op(E_BUS_NEW));
+    TEST_ASSERT_EQUAL_UINT(2u, n_gpio_rel);
     TEST_ASSERT_EQUAL_INT((long)(uintptr_t)BUS(1), find_op(E_PROBE)->a);
 }
 
@@ -435,6 +493,27 @@ static void test_a_new_i2c_rate_rebuilds_the_bus(void)
     TEST_ASSERT_EQUAL_INT((long)(uintptr_t)BUS(3), find_op(E_DEV_ADD)->a);
 }
 
+/* BUS(3), made at 100001 Hz by the test before, is live */
+static void test_a_bus_the_driver_will_not_delete_is_kept(void)
+{
+    tfw_status_t st;
+
+    del_err = ESP_FAIL;
+    st = tfw_hal_i2c_init(400000u);
+    del_err = ESP_OK;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, st);
+    TEST_ASSERT_EQUAL_UINT(1u, ntrace);
+    TEST_ASSERT_EQUAL_INT(E_BUS_DEL, trace[0].op);
+    TEST_ASSERT_EQUAL_INT((long)(uintptr_t)BUS(3), trace[0].a);
+
+    /* the bus and its rate are kept: no new bus, the old rate */
+    ntrace = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(0x20u, wbuf, 1u, NULL, 0u));
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_BUS_NEW));
+    TEST_ASSERT_EQUAL_INT((long)(uintptr_t)BUS(3), find_op(E_DEV_ADD)->a);
+    TEST_ASSERT_EQUAL_UINT32(100001u, dev_cfg.scl_speed_hz);
+}
+
 static const tfw_pinref_t cs = { 17u };
 
 static void assert_spi_xfer(size_t bits, const void *tx, void *rx, long dev)
@@ -469,6 +548,8 @@ static void test_a_failed_spi_bus_is_unsupported_and_tried_again(void)
         TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_spi_xfer(&cs, wbuf, rbuf, 3u));
         TEST_ASSERT_EQUAL_UINT(1u, ntrace);
         TEST_ASSERT_EQUAL_INT(E_SPI_BUS, trace[0].op);
+        /* a refused bus took no pad: MISO keeps its MODE record */
+        TEST_ASSERT_EQUAL_UINT(0u, n_gpio_rel);
     }
 }
 
@@ -487,6 +568,9 @@ static void test_a_failed_spi_device_is_internal_and_tried_again(void)
     TEST_ASSERT_EQUAL_INT(-1, spi_bus_cfg.quadhd_io_num);
     TEST_ASSERT_EQUAL_INT(64, spi_bus_cfg.max_transfer_sz);
     TEST_ASSERT_EQUAL_INT(E_SPI_ADD, trace[1].op);
+    /* the bus took the MISO pad for its input: no MODE output there now */
+    TEST_ASSERT_EQUAL_UINT(1u, n_gpio_rel);
+    TEST_ASSERT_EQUAL_INT(TFW_ESP_SPI_MISO_GPIO, gpio_rel_seen);
 
     /* the bus stays up; a failed device left no handle behind */
     setUp();
@@ -494,6 +578,8 @@ static void test_a_failed_spi_device_is_internal_and_tried_again(void)
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_hal_spi_xfer(&cs, wbuf, rbuf, 3u));
     TEST_ASSERT_EQUAL_UINT(1u, ntrace);
     TEST_ASSERT_EQUAL_INT(E_SPI_ADD, trace[0].op);
+    /* the bus already up releases nothing again */
+    TEST_ASSERT_EQUAL_UINT(0u, n_gpio_rel);
 }
 
 static void test_the_spi_device_is_made_once_at_the_defaults(void)
@@ -536,6 +622,49 @@ static void test_a_failed_spi_transfer_is_internal_with_cs_released(void)
         TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_hal_spi_xfer(&cs, wbuf, rbuf, 2u));
         assert_spi_xfer(16u, wbuf, rbuf, (long)(uintptr_t)SPIDEV(1));
     }
+}
+
+static void test_an_spi_transfer_makes_its_cs_an_output_before_asserting_it(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_xfer(&cs, wbuf, rbuf, 2u));
+    TEST_ASSERT_EQUAL_UINT(1u, count_op(E_DIR));
+    TEST_ASSERT_EQUAL_INT(17, find_op(E_DIR)->a);
+    TEST_ASSERT_EQUAL_INT(GPIO_MODE_INPUT_OUTPUT, find_op(E_DIR)->b);
+    TEST_ASSERT_TRUE(find_op(E_DIR) < find_op(E_SET));
+    assert_spi_xfer(16u, wbuf, rbuf, (long)(uintptr_t)SPIDEV(1));
+}
+
+/* The output enable takes the pad off LEDC, as MODE's reset does: the pin is
+ * no longer the tone's or PWM-driven, after the accepted direction and
+ * before CS is asserted (#48). */
+static void test_an_spi_cs_on_a_ledc_pin_is_taken_off_the_tone_and_pwm(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_xfer(&cs, wbuf, rbuf, 2u));
+    TEST_ASSERT_EQUAL_UINT(1u, n_tone_rel);
+    TEST_ASSERT_EQUAL_INT(17, tone_rel_seen);
+    TEST_ASSERT_EQUAL_UINT(1u, n_pwm_rel);
+    TEST_ASSERT_EQUAL_INT(17, pwm_rel_seen);
+    TEST_ASSERT_GREATER_THAN_UINT(0u, pwm_rel_at);
+    TEST_ASSERT_EQUAL_INT(E_DIR, trace[pwm_rel_at - 1u].op);
+    TEST_ASSERT_EQUAL_INT(E_SET, trace[pwm_rel_at].op);
+}
+
+static void test_an_spi_transfer_does_not_release_its_cs_as_a_mode_output(void)
+{
+    /* CS 17 is driven as an output by the transfer, so a capture may still
+     * loop it back: only the bus init's MISO pad leaves the MODE record */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_xfer(&cs, wbuf, rbuf, 2u));
+    TEST_ASSERT_EQUAL_UINT(0u, n_gpio_rel);
+}
+
+static void test_a_cs_the_gpio_driver_refuses_is_bad_pin_and_nothing_is_sent(void)
+{
+    dir_err = ESP_ERR_INVALID_ARG;
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_spi_xfer(&cs, wbuf, rbuf, 2u));
+    TEST_ASSERT_EQUAL_UINT(0u, n_tone_rel);
+    TEST_ASSERT_EQUAL_UINT(0u, n_pwm_rel);
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_SPI_XFER));
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_SET));
 }
 
 static void test_spi_settings_out_of_range_are_refused_and_kept(void)
@@ -705,6 +834,7 @@ static void test_a_write_is_each_bit_lsb_first(void)
     unsigned i, b;
 
     nwant = 0u;
+    want(E_DIR, 33, GPIO_MODE_INPUT_OUTPUT_OD);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_write(&p, buf, 3u));
     for (i = 0u; i < 3u; i++) {
         for (b = 0u; b < 8u; b++) {
@@ -727,6 +857,7 @@ static void test_a_read_is_each_bit_lsb_first(void)
 
     nwant   = 0u;
     nlevels = 16u;
+    want(E_DIR, 26, GPIO_MODE_INPUT_OUTPUT_OD);
     for (i = 0u; i < 2u; i++) {
         for (b = 0u; b < 8u; b++) {
             /* a high bit read as 1 or as any non-zero level */
@@ -744,6 +875,101 @@ static void test_a_read_is_each_bit_lsb_first(void)
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_read(&p, buf, 0u));
     TEST_ASSERT_EQUAL_UINT(0u, ntrace);
     TEST_ASSERT_EQUAL_HEX8(0x5Bu, buf[0]);
+}
+
+/* hal_bus.c's open-drain output enable takes the 1-Wire pad off LEDC, so a
+ * reset releases its pin from the tone and the PWM, as MODE does (#48). */
+static void test_a_1wire_reset_takes_its_pin_off_the_tone_and_pwm(void)
+{
+    const tfw_pinref_t p = { 4u };
+    uint8_t            presence = 0xFFu;
+
+    levels_in[0] = 0;
+    nlevels      = 1u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_reset(&p, &presence));
+    TEST_ASSERT_EQUAL_UINT(1u, n_tone_rel);
+    TEST_ASSERT_EQUAL_INT(4, tone_rel_seen);
+    TEST_ASSERT_EQUAL_UINT(1u, n_pwm_rel);
+    TEST_ASSERT_EQUAL_INT(4, pwm_rel_seen);
+}
+
+/* A write or a read releases its pin once, not once per bit. */
+static void test_a_1wire_write_and_read_take_their_pin_off_the_tone_and_pwm(void)
+{
+    static const uint8_t wr[] = { 0xA5u };
+    const tfw_pinref_t   pw = { 33u };
+    const tfw_pinref_t   pr = { 26u };
+    uint8_t  buf[1] = { 0u };
+    unsigned b;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_write(&pw, wr, 1u));
+    TEST_ASSERT_EQUAL_UINT(1u, n_tone_rel);
+    TEST_ASSERT_EQUAL_INT(33, tone_rel_seen);
+    TEST_ASSERT_EQUAL_UINT(1u, n_pwm_rel);
+    TEST_ASSERT_EQUAL_INT(33, pwm_rel_seen);
+
+    setUp();
+    nlevels = 8u;
+    for (b = 0u; b < 8u; b++) {
+        levels_in[b] = (int)(b & 1u);
+    }
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_read(&pr, buf, 1u));
+    TEST_ASSERT_EQUAL_UINT(1u, n_tone_rel);
+    TEST_ASSERT_EQUAL_INT(26, tone_rel_seen);
+    TEST_ASSERT_EQUAL_UINT(1u, n_pwm_rel);
+    TEST_ASSERT_EQUAL_INT(26, pwm_rel_seen);
+}
+
+/* A zero-length write or read drives nothing, so it releases nothing. */
+static void test_an_empty_1wire_transfer_releases_nothing(void)
+{
+    static const uint8_t wr[] = { 0xA5u };
+    const tfw_pinref_t   p = { 33u };
+    uint8_t              buf[1] = { 0u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_write(&p, wr, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_read(&p, buf, 0u));
+    TEST_ASSERT_EQUAL_UINT(0u, n_tone_rel);
+    TEST_ASSERT_EQUAL_UINT(0u, n_pwm_rel);
+}
+
+/* A 1-Wire pin the gpio driver refuses is BAD_PIN, as the SPI CS is: nothing
+ * is driven or sampled, the presence and the read buffer are not written, and
+ * the pin keeps its tone and its PWM (#48). */
+static void assert_nothing_driven(void)
+{
+    TEST_ASSERT_EQUAL_UINT(0u, n_tone_rel);
+    TEST_ASSERT_EQUAL_UINT(0u, n_pwm_rel);
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_SET));
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_GET));
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_IRQ_OFF));
+}
+
+static void test_a_1wire_pin_the_gpio_driver_refuses_is_bad_pin_and_nothing_is_driven(void)
+{
+    static const uint8_t wr[] = { 0xA5u };
+    const tfw_pinref_t   pz = { 4u };
+    const tfw_pinref_t   pw = { 33u };
+    const tfw_pinref_t   pr = { 26u };
+    uint8_t              presence = 0xAAu;
+    uint8_t              buf[1] = { 0xEEu };
+
+    setUp();
+    dir_err = ESP_ERR_INVALID_ARG;
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_ow_reset(&pz, &presence));
+    TEST_ASSERT_EQUAL_HEX8(0xAAu, presence);
+    assert_nothing_driven();
+
+    setUp();
+    dir_err = ESP_ERR_INVALID_ARG;
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_ow_write(&pw, wr, 1u));
+    assert_nothing_driven();
+
+    setUp();
+    dir_err = ESP_ERR_INVALID_ARG;
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_ow_read(&pr, buf, 1u));
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, buf[0]);
+    assert_nothing_driven();
 }
 
 /* hal_bus.c spi_init removes the live device when the mode, the clock or
@@ -781,6 +1007,33 @@ static void test_an_spi_init_with_only_the_mode_or_bit_order_changed_remakes_the
     TEST_ASSERT_EQUAL_HEX32(SPI_DEVICE_BIT_LSBFIRST, spi_dev_cfg.flags);
 }
 
+/* The device left at mode 3, divider 1, LSB first by the test before is live. */
+static void test_a_device_the_driver_will_not_remove_is_kept(void)
+{
+    tfw_status_t st;
+    long         h;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_xfer(&cs, wbuf, rbuf, 1u));
+    h = find_op(E_SPI_XFER)->a;
+
+    ntrace     = 0u;
+    spi_rm_err = ESP_FAIL;
+    st         = tfw_hal_spi_init(0u, 0u, 0u);
+    spi_rm_err = ESP_OK;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, st);
+    TEST_ASSERT_EQUAL_UINT(1u, ntrace);
+    TEST_ASSERT_EQUAL_INT(E_SPI_RM, trace[0].op);
+    TEST_ASSERT_EQUAL_INT(h, trace[0].a);
+
+    /* the old settings were kept, so nothing is removed */
+    ntrace = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_init(3u, 1u, 1u));
+    TEST_ASSERT_EQUAL_UINT(0u, ntrace);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_xfer(&cs, wbuf, rbuf, 1u));
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_SPI_ADD));
+    TEST_ASSERT_EQUAL_INT(h, find_op(E_SPI_XFER)->a);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -791,16 +1044,26 @@ int main(void)
     RUN_TEST(test_an_i2c_error_is_mapped_and_the_device_removed);
     RUN_TEST(test_a_device_the_bus_refuses_is_internal);
     RUN_TEST(test_a_new_i2c_rate_rebuilds_the_bus);
+    RUN_TEST(test_a_bus_the_driver_will_not_delete_is_kept);
     RUN_TEST(test_a_failed_spi_bus_is_unsupported_and_tried_again);
     RUN_TEST(test_a_failed_spi_device_is_internal_and_tried_again);
     RUN_TEST(test_the_spi_device_is_made_once_at_the_defaults);
     RUN_TEST(test_a_failed_spi_transfer_is_internal_with_cs_released);
+    RUN_TEST(test_an_spi_transfer_makes_its_cs_an_output_before_asserting_it);
+    RUN_TEST(test_an_spi_cs_on_a_ledc_pin_is_taken_off_the_tone_and_pwm);
+    RUN_TEST(test_an_spi_transfer_does_not_release_its_cs_as_a_mode_output);
+    RUN_TEST(test_a_cs_the_gpio_driver_refuses_is_bad_pin_and_nothing_is_sent);
     RUN_TEST(test_spi_settings_out_of_range_are_refused_and_kept);
     RUN_TEST(test_an_spi_init_remakes_the_device_at_its_settings);
     RUN_TEST(test_an_spi_init_at_the_same_settings_keeps_the_device);
     RUN_TEST(test_a_reset_is_its_slot_and_the_presence);
     RUN_TEST(test_a_write_is_each_bit_lsb_first);
     RUN_TEST(test_a_read_is_each_bit_lsb_first);
+    RUN_TEST(test_a_1wire_reset_takes_its_pin_off_the_tone_and_pwm);
+    RUN_TEST(test_a_1wire_write_and_read_take_their_pin_off_the_tone_and_pwm);
+    RUN_TEST(test_an_empty_1wire_transfer_releases_nothing);
+    RUN_TEST(test_a_1wire_pin_the_gpio_driver_refuses_is_bad_pin_and_nothing_is_driven);
     RUN_TEST(test_an_spi_init_with_only_the_mode_or_bit_order_changed_remakes_the_device);
+    RUN_TEST(test_a_device_the_driver_will_not_remove_is_kept);
     return UNITY_END();
 }

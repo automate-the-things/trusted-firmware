@@ -1,17 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 #
-# Every pinned tool, in one file (handbook devcontainer.md §2). Read by
-# build/docker/devcontainer/Dockerfile, which sources it, by mk/docker.mk's
-# image build arguments and image hash, and by `make deps-check`
-# (scripts/deps-check.py), so the image, the gates and the latest-version check cannot disagree.
-#
-# Plain NAME=value lines, no expansion; a value with spaces is double-quoted.
-# A shell sources it and a script parses it.
-#
-# A pin held below the latest release carries HELD_<NAME>, the reason in one
-# line (devops.md §9: "unless a pin is documented in place with the reason").
-# `make deps-check` fails on a pin that is behind and has none.
+# Every pinned tool, in one file.
 
 # --- base: the image every stage starts from -------------------------------
 # Debian, not alpine (devops.md §9a): avr-gcc, avr-libc and simavr come as
@@ -19,7 +9,7 @@
 # community AVR image. Pinned by the digest of the
 # multi-architecture index; the tag is recorded beside it for a reader.
 BASE_IMAGE=debian:trixie-slim
-BASE_DIGEST=sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+BASE_DIGEST=sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # Go, for sdk/go, xkms/ and test/integration/esp32. At least 1.27.1 because
 # xkms/ requires go-xkms, whose go.mod says `go 1.27.1`; 1.27.3 because
@@ -54,7 +44,7 @@ HELD_ESP_IDF="6.x is a major-version port of the ESP32-P4 work (#48, the #16 ADR
 # (go-quicraft 0cf97cd): the tools are static (CGO_ENABLED=0) and copied into
 # the Debian toolchain stage. GO_VERSION above and this tag must name the same
 # Go. Pinned by index digest.
-GO_IMAGE=golang:1.27.4-alpine3.24@sha256:0a5f7fe796599ff487605987432e7619ae45beeb2fba4c2ce0b907879932aebf
+GO_IMAGE=golang:1.27.4-alpine3.24@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280
 
 # --- CI tools (devops.md §8) -------------------------------------------------
 # The fleet template's pins (ci-template v1.18, go-quicraft 0cf97cd), built
@@ -71,7 +61,7 @@ GOSEC_VERSION=v2.30.0
 # gosec is built against this x/tools: an x/tools older than v0.52.0 cannot read
 # the export data (version 5) Go 1.27 writes, so every import fails to type-check.
 # gosec v2.30.0's go.mod names v0.52.0 itself; the pin keeps the floor explicit.
-XTOOLS_VERSION=v0.52.0
+XTOOLS_VERSION=v0.53.0
 GOVULNCHECK_VERSION=v1.8.0
 HELD_GOVULNCHECK="the fleet template's pin (ci-template v1.18); the next one comes from the Company Agent's versions.conf (devops.md §9)"
 
@@ -83,6 +73,6 @@ TRIVY_SHA256_LINUX_ARM64=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d5835
 
 # gh, the GitHub CLI: a release archive, checked against these digests
 # (upstream's gh_<version>_checksums.txt) before it is unpacked.
-GH_VERSION=v2.103.3
-GH_SHA256_LINUX_AMD64=4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
-GH_SHA256_LINUX_ARM64=ee32df2323c8847f5fac6cb6b4b69ca75828e9329a8f22f677021f7b3306ce63
+GH_VERSION=v2.105.0
+GH_SHA256_LINUX_AMD64=79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+GH_SHA256_LINUX_ARM64=b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02
