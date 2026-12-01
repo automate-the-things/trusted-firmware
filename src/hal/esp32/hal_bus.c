@@ -230,7 +230,9 @@ static void ow_release(gpio_num_t n)
 /* The open-drain output enable takes the pad off LEDC, so the pin is no
  * longer the tone's or PWM-driven, as MODE and the SPI CS do (#48). It
  * also ends MODE's output record there: the bus owns the pad now, so a
- * later capture on it is input-only and never drives the open-drain bus. */
+ * later capture on it is input-only and never drives the open-drain bus.
+ * The pad is made open-drain first; a pin the driver refuses is BAD_PIN and
+ * keeps its routing, its tone and its PWM. */
 static void ow_take(gpio_num_t n)
 {
 #if TFW_FEATURE_TONE
@@ -247,9 +249,12 @@ tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
     gpio_num_t n = (gpio_num_t)p->gpio;
     int        level;
 
-    ow_take(n);
     (void)gpio_set_pull_mode(n, GPIO_PULLUP_ONLY);
-    ow_low(n);
+    if (gpio_set_direction(n, GPIO_MODE_INPUT_OUTPUT_OD) != ESP_OK) {
+        return TFW_ERR_BAD_PIN;
+    }
+    ow_take(n);
+    (void)gpio_set_level(n, 0u);
     tfw_hal_delay_us(480u);
     taskDISABLE_INTERRUPTS();
     ow_release(n);
@@ -293,6 +298,9 @@ tfw_status_t tfw_hal_ow_write(const tfw_pinref_t *p, const uint8_t *buf, uint8_t
     uint8_t    b;
 
     if (len > 0u) {
+        if (gpio_set_direction(n, GPIO_MODE_INPUT_OUTPUT_OD) != ESP_OK) {
+            return TFW_ERR_BAD_PIN;
+        }
         ow_take(n);
     }
     for (i = 0u; i < len; i++) {
@@ -310,6 +318,9 @@ tfw_status_t tfw_hal_ow_read(const tfw_pinref_t *p, uint8_t *buf, uint8_t len)
     uint8_t    b;
 
     if (len > 0u) {
+        if (gpio_set_direction(n, GPIO_MODE_INPUT_OUTPUT_OD) != ESP_OK) {
+            return TFW_ERR_BAD_PIN;
+        }
         ow_take(n);
     }
     for (i = 0u; i < len; i++) {

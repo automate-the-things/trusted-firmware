@@ -26,6 +26,8 @@
  *     drive, release, delay, sample and interrupt mask; bytes LSB first.
  *   - 1-Wire: a reset, write or read releases its pin from the tone and the
  *     PWM once; an empty one releases nothing.
+ *   - 1-Wire: a pin the gpio driver refuses BAD_PIN, with nothing driven and
+ *     nothing released.
  *
  * The unit's driver handles are static, so the tests run in the order
  * main() lists.
@@ -794,6 +796,7 @@ static void test_a_write_is_each_bit_lsb_first(void)
     unsigned i, b;
 
     nwant = 0u;
+    want(E_DIR, 33, GPIO_MODE_INPUT_OUTPUT_OD);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_write(&p, buf, 3u));
     for (i = 0u; i < 3u; i++) {
         for (b = 0u; b < 8u; b++) {
@@ -816,6 +819,7 @@ static void test_a_read_is_each_bit_lsb_first(void)
 
     nwant   = 0u;
     nlevels = 16u;
+    want(E_DIR, 26, GPIO_MODE_INPUT_OUTPUT_OD);
     for (i = 0u; i < 2u; i++) {
         for (b = 0u; b < 8u; b++) {
             /* a high bit read as 1 or as any non-zero level */
@@ -891,6 +895,45 @@ static void test_an_empty_1wire_transfer_releases_nothing(void)
     TEST_ASSERT_EQUAL_UINT(0u, n_pwm_rel);
 }
 
+/* A 1-Wire pin the gpio driver refuses is BAD_PIN, as the SPI CS is: nothing
+ * is driven or sampled, the presence and the read buffer are not written, and
+ * the pin keeps its tone and its PWM (#48). */
+static void assert_nothing_driven(void)
+{
+    TEST_ASSERT_EQUAL_UINT(0u, n_tone_rel);
+    TEST_ASSERT_EQUAL_UINT(0u, n_pwm_rel);
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_SET));
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_GET));
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_IRQ_OFF));
+}
+
+static void test_a_1wire_pin_the_gpio_driver_refuses_is_bad_pin_and_nothing_is_driven(void)
+{
+    static const uint8_t wr[] = { 0xA5u };
+    const tfw_pinref_t   pz = { 4u };
+    const tfw_pinref_t   pw = { 33u };
+    const tfw_pinref_t   pr = { 26u };
+    uint8_t              presence = 0xAAu;
+    uint8_t              buf[1] = { 0xEEu };
+
+    setUp();
+    dir_err = ESP_ERR_INVALID_ARG;
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_ow_reset(&pz, &presence));
+    TEST_ASSERT_EQUAL_HEX8(0xAAu, presence);
+    assert_nothing_driven();
+
+    setUp();
+    dir_err = ESP_ERR_INVALID_ARG;
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_ow_write(&pw, wr, 1u));
+    assert_nothing_driven();
+
+    setUp();
+    dir_err = ESP_ERR_INVALID_ARG;
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_ow_read(&pr, buf, 1u));
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, buf[0]);
+    assert_nothing_driven();
+}
+
 /* hal_bus.c spi_init removes the live device when the mode, the clock or
  * the bit order differs: the mode alone, and the bit order alone, each do. */
 static void test_an_spi_init_with_only_the_mode_or_bit_order_changed_remakes_the_device(void)
@@ -953,6 +996,7 @@ int main(void)
     RUN_TEST(test_a_1wire_reset_takes_its_pin_off_the_tone_and_pwm);
     RUN_TEST(test_a_1wire_write_and_read_take_their_pin_off_the_tone_and_pwm);
     RUN_TEST(test_an_empty_1wire_transfer_releases_nothing);
+    RUN_TEST(test_a_1wire_pin_the_gpio_driver_refuses_is_bad_pin_and_nothing_is_driven);
     RUN_TEST(test_an_spi_init_with_only_the_mode_or_bit_order_changed_remakes_the_device);
     return UNITY_END();
 }
