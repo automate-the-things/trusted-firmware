@@ -976,6 +976,29 @@ class RunnerLabelsTest(unittest.TestCase):
         found = self.check("jobs:\n  build:\n    runs-on: {'labels': codex}\n")
         self.assertEqual(found, [])
 
+    def test_an_escaped_quoted_key_is_decoded(self):
+        for workflow, want in (
+            ('jobs:\n  build:\n    "runs\\x2don": qwne\n', ["w.yml:3: qwne"]),
+            ('jobs:\n  build:\n    "run\\u0073-on": qwne\n', ["w.yml:3: qwne"]),
+            ("jobs:\n  build:\n    'runs-on': qwne\n", ["w.yml:3: qwne"]),
+            ('"\\x6aobs":\n  build:\n    runs-on: qwne\n', ["w.yml:3: qwne"]),
+            (
+                'jobs:\n  build:\n    runs-on:\n      group: g\n      "label\\x73": qwne\n',
+                ["w.yml:5: qwne"],
+            ),
+            (
+                'jobs:\n  build:\n    runs-on: {group: g, "label\\x73": qwne}\n',
+                ["w.yml:3: qwne"],
+            ),
+            (
+                'jobs:\n  build: {"runs\\x2don": qwne}\n',
+                ["w.yml:2: <runs-on in a flow mapping>"],
+            ),
+            ('jobs:\n  build:\n    "runs\\x2dof": qwne\n', []),
+        ):
+            with self.subTest(workflow=workflow):
+                self.assertEqual(self.check(workflow), want)
+
     def test_a_value_on_the_next_line_is_read(self):
         for value in ("qwne", '"qwne"', "[self-hosted, qwne]", "{group: g, labels: qwne}"):
             found = self.check(f"jobs:\n  build:\n    runs-on:\n      {value}\n")
