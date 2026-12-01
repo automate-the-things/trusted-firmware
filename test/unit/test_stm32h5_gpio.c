@@ -191,6 +191,26 @@ void test_pin_15_low_write_is_bsrr_bit_31(void)
     TEST_ASSERT_EQUAL_HEX32(0x80000000u, regfile_model_peek(GPIOI + 0x18u));
 }
 
+void test_a_high_write_replaces_a_stale_bsrr_word(void)
+{
+    tfw_pinref_t p = pin(8u, 9u);   /* PI9, LD1 */
+
+    regfile_model_poke(GPIOI + 0x18u, 0x1u << 8u);   /* LD2's last set */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&p, 1u));
+    TEST_ASSERT_EQUAL_HEX32(0x00000200u, regfile_model_peek(GPIOI + 0x18u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&p, 0u));
+    TEST_ASSERT_EQUAL_HEX32(0x02000000u, regfile_model_peek(GPIOI + 0x18u));
+}
+
+void test_a_low_write_in_the_uart_bank_is_its_reset_bit_alone(void)
+{
+    tfw_pinref_t p = pin(0u, 0u);   /* PA0, in the UART's bank */
+
+    regfile_model_poke(GPIOA + 0x18u, 0xFFFFFFFFu);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&p, 0u));
+    TEST_ASSERT_EQUAL_HEX32(0x00010000u, regfile_model_peek(GPIOA + 0x18u));
+}
+
 void test_any_nonzero_level_drives_high(void)
 {
     static const uint8_t levels[] = { 2u, 0x80u, 0xFFu };
@@ -274,6 +294,64 @@ void test_a_mode_outside_the_three_is_refused(void)
     TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(GPIOF + 0x00u));
 }
 
+/* A pin that does not exist is a bad pin whatever mode is asked: the pin is
+ * weighed before the mode, so an unknown mode never reports UNSUPPORTED for it. */
+void test_a_bank_past_the_part_is_a_bad_pin_whatever_the_mode(void)
+{
+    tfw_pinref_t p = pin(9u, 0u);
+
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&p, (tfw_pin_mode_t)99));
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&p, (tfw_pin_mode_t)3));
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(AHB2ENR));
+}
+
+void test_a_pin_past_the_bank_is_a_bad_pin_whatever_the_mode(void)
+{
+    tfw_pinref_t p = pin(5u, 16u);
+
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&p, (tfw_pin_mode_t)99));
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&p, (tfw_pin_mode_t)3));
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(AHB2ENR));
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(GPIOF + 0x00u));
+}
+
+/* A mode writes MODER, PUPDR and OTYPER alone: switching an alternate-function
+ * pin to output keeps the level written first, its speed and its AFRH field,
+ * and never drives the latch through BSRR. */
+void test_a_mode_keeps_the_pins_level_speed_and_alternate_function(void)
+{
+    tfw_pinref_t p = pin(1u, 8u);   /* PB8, I2C4 SCL */
+
+    TFW_H5_GPIO_MODER(GPIOB) = 0x2u << 16;          /* AF */
+    regfile_model_poke(GPIOB + 0x08u, 0x000F0000u); /* OSPEEDR */
+    regfile_model_poke(GPIOB + 0x14u, 0x00000100u); /* ODR, PB8 high */
+    regfile_model_poke(GPIOB + 0x24u, 0x00000044u); /* AFRH, AF4 */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&p, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL_HEX32(0x1u, field2(regfile_model_peek(GPIOB + 0x00u), 8u));
+    TEST_ASSERT_EQUAL_HEX32(0x000F0000u, regfile_model_peek(GPIOB + 0x08u));
+    TEST_ASSERT_EQUAL_HEX32(0x00000100u, regfile_model_peek(GPIOB + 0x14u));
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(GPIOB + 0x18u));
+    TEST_ASSERT_EQUAL_HEX32(0x00000044u, regfile_model_peek(GPIOB + 0x24u));
+}
+
+void test_a_read_of_pin_15_is_idr_bit_15_and_writes_nothing(void)
+{
+    tfw_pinref_t p = pin(8u, 15u);   /* PI15, the top pin */
+    uint8_t level = 0xFFu;
+
+    TFW_H5_GPIO_MODER(GPIOI) = MODER_RESET;
+    TFW_H5_GPIO_IDR(GPIOI) = 0x00008000u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&p, &level));
+    TEST_ASSERT_EQUAL_UINT8(1u, level);
+
+    TFW_H5_GPIO_IDR(GPIOI) = 0xFFFF7FFFu;   /* every other pin high */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&p, &level));
+    TEST_ASSERT_EQUAL_UINT8(0u, level);
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(AHB2ENR));
+    TEST_ASSERT_EQUAL_HEX32(MODER_RESET, regfile_model_peek(GPIOI + 0x00u));
+    TEST_ASSERT_EQUAL_HEX32(0x0u, regfile_model_peek(GPIOI + 0x18u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -290,11 +368,17 @@ int main(void)
     RUN_TEST(test_a_low_write_sets_bsrr_br);
     RUN_TEST(test_a_write_is_bsrr_alone);
     RUN_TEST(test_pin_15_low_write_is_bsrr_bit_31);
+    RUN_TEST(test_a_high_write_replaces_a_stale_bsrr_word);
+    RUN_TEST(test_a_low_write_in_the_uart_bank_is_its_reset_bit_alone);
     RUN_TEST(test_any_nonzero_level_drives_high);
     RUN_TEST(test_pin_15_mode_is_moder_bits_31_30_and_keeps_pin_14);
     RUN_TEST(test_a_read_is_the_pins_idr_bit);
     RUN_TEST(test_a_bank_past_the_part_is_refused);
     RUN_TEST(test_a_pin_past_the_bank_is_refused);
     RUN_TEST(test_a_mode_outside_the_three_is_refused);
+    RUN_TEST(test_a_bank_past_the_part_is_a_bad_pin_whatever_the_mode);
+    RUN_TEST(test_a_pin_past_the_bank_is_a_bad_pin_whatever_the_mode);
+    RUN_TEST(test_a_mode_keeps_the_pins_level_speed_and_alternate_function);
+    RUN_TEST(test_a_read_of_pin_15_is_idr_bit_15_and_writes_nothing);
     return UNITY_END();
 }

@@ -60,6 +60,7 @@ typedef struct {
     unsigned send_cap;       /* bytes one send takes; 0 = all */
     int      send_block;     /* send fails with EAGAIN */
     int      send_err;       /* nonzero: send fails with it */
+    int      send_none;      /* send takes no byte: returns 0, errno ECONNRESET */
     unsigned sends, recvs;
     size_t   recv_len;
     int      recv_flags, send_flags;
@@ -258,6 +259,10 @@ ssize_t lwip_send(int s, const void *data, size_t size, int flags)
     if (f->send_block) {
         errno = EAGAIN;
         return -1;
+    }
+    if (f->send_none) {
+        errno = ECONNRESET;     /* stale: a send that returned 0 did not fail */
+        return 0;
     }
     if (f->send_cap != 0u && n > f->send_cap) {
         n = f->send_cap;
@@ -567,6 +572,28 @@ static void test_a_host_quiet_for_the_window_is_replaced(void)
     }
 }
 
+/* A host that replaces a quiet one is read in the poll that takes it, as a
+ * first host is: its first bytes, already waiting, are not left for the next
+ * poll, and they are its own, the old host's unread bytes gone with it. */
+static void test_a_replacing_host_is_read_in_the_poll_that_takes_it(void)
+{
+    uint8_t b = 0u;
+
+    take(3);
+    feed(3, (const uint8_t *)"ab", 2u);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));        /* "b" left unread */
+    now += TFW_ESP_WIRE_IDLE_MS;
+    arrive(4);
+    feed(4, (const uint8_t *)"NM", 2u);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+    TEST_ASSERT_EQUAL_UINT8('N', b);
+    TEST_ASSERT_EQUAL_UINT(1u, k.fd[3].closes);
+    TEST_ASSERT_EQUAL_UINT(0u, k.fd[4].closes);
+    TEST_ASSERT_EQUAL_UINT(1u, k.fd[4].recvs);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+    TEST_ASSERT_EQUAL_UINT8('M', b);
+}
+
 /* A hw-test row hangs up and the next row dials at once: the old host's EOF
  * and the new connection are both pending before one poll. The hangup is
  * read first, so the new host is taken, not refused as a second one. */
@@ -654,6 +681,26 @@ static void test_a_blocked_send_is_not_heard(void)
     arrive(4);
     idle_pass();
     TEST_ASSERT_EQUAL_UINT(1u, k.fd[3].closes);
+    TEST_ASSERT_EQUAL_UINT(1u, k.warns);         /* only the replacement's */
+}
+
+/* A send that returns 0 moved no byte and did not fail: the host is neither
+ * heard nor dropped, whatever errno holds, so it keeps its unsent bytes and a
+ * second host that arrives once it has been quiet for the window replaces it. */
+static void test_a_send_that_takes_nothing_neither_hears_nor_drops_the_host(void)
+{
+    take(3);
+    k.fd[3].send_none = 1;
+    send_str("s");
+    now += 1500u;
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_idle());
+    TEST_ASSERT_EQUAL_UINT(0u, k.fd[3].closes);
+    TEST_ASSERT_EQUAL_UINT(0u, k.warns);
+    now += 500u;
+    arrive(4);
+    idle_pass();
+    TEST_ASSERT_EQUAL_UINT(1u, k.fd[3].closes);
+    TEST_ASSERT_EQUAL_UINT(0u, k.fd[4].closes);
     TEST_ASSERT_EQUAL_UINT(1u, k.warns);         /* only the replacement's */
 }
 
@@ -1055,12 +1102,14 @@ int main(void)
     RUN_TEST(test_no_connection_touches_nothing);
     RUN_TEST(test_a_second_host_inside_the_window_is_refused);
     RUN_TEST(test_a_host_quiet_for_the_window_is_replaced);
+    RUN_TEST(test_a_replacing_host_is_read_in_the_poll_that_takes_it);
     RUN_TEST(test_a_hangup_and_a_new_host_in_one_poll_hand_the_wire_over);
     RUN_TEST(test_the_window_holds_across_a_clock_wrap);
     RUN_TEST(test_a_host_just_taken_is_heard);
     RUN_TEST(test_a_byte_received_is_heard);
     RUN_TEST(test_a_byte_sent_is_heard);
     RUN_TEST(test_a_blocked_send_is_not_heard);
+    RUN_TEST(test_a_send_that_takes_nothing_neither_hears_nor_drops_the_host);
     RUN_TEST(test_a_pending_reply_is_sent_before_a_new_host_is_weighed);
     RUN_TEST(test_bytes_come_in_order_one_recv_per_buffer);
     RUN_TEST(test_a_partial_send_keeps_the_rest_in_order);
