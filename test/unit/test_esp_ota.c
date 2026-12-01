@@ -1025,8 +1025,9 @@ static void test_no_confirm_at_the_deadline_resets_into_the_rollback(void)
 }
 
 /* A trial layer 0 refused at its one boot is still PENDING_VERIFY while the
- * old image runs again; ESP-IDF marks it ABORTED at the next reset. */
-static void test_info_reports_a_refused_trial_as_a_fall_back(void)
+ * old image runs again, so OTA_INFO reads a fall-back after a refusal, 0x03;
+ * ESP-IDF marks it ABORTED at the next reset. */
+static void test_info_reports_a_refused_trial_as_a_refusal(void)
 {
     uint8_t out[INFO_LEN];
 
@@ -1034,7 +1035,7 @@ static void test_info_reports_a_refused_trial_as_a_fall_back(void)
     TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
     mock_esp.state[1] = ESP_OTA_IMG_PENDING_VERIFY;
     TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
-    TEST_ASSERT_EQUAL_UINT8(0x01u, out[2]);
+    TEST_ASSERT_EQUAL_UINT8(0x03u, out[2]);
     TEST_ASSERT_EQUAL_UINT8(TFW_BOOT_STATE_GOOD, out[7]);
     TEST_ASSERT_EQUAL_UINT32(1u, get32(&out[8]));
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_ota_trial_on());
@@ -1127,7 +1128,7 @@ int main(void)
     RUN_TEST(test_a_failing_confirm_leaves_the_trial_on);
     RUN_TEST(test_a_confirm_before_the_deadline_keeps_the_image);
     RUN_TEST(test_no_confirm_at_the_deadline_resets_into_the_rollback);
-    RUN_TEST(test_info_reports_a_refused_trial_as_a_fall_back);
+    RUN_TEST(test_info_reports_a_refused_trial_as_a_refusal);
     RUN_TEST(test_auth_activate_and_confirm_are_on_the_wire);
     RUN_TEST(test_the_session_is_on_the_wire);
     return UNITY_END();
