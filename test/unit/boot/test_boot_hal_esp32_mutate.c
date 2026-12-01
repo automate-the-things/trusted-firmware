@@ -609,14 +609,16 @@ static void test_nvm_write_to_the_sectors_last_byte(void)
     TEST_ASSERT_EQUAL_INT(1, writes);
 }
 
-static void test_nvm_write_stays_inside_a_small_partition(void)
+static void test_nvm_write_to_a_partition_smaller_than_a_sector_is_refused(void)
 {
     uint8_t d[8] = { 0 };
 
+    /* The write rewrites a whole sector, which here reaches past the partition. */
     add_partition("tfw_plat", PLAT_OFF, 0x40u);
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_boot_nvm_write(0x38u, d, 8u));
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_boot_nvm_write(0x39u, d, 8u));
-    TEST_ASSERT_EQUAL_INT(1, writes);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_boot_nvm_write(0x38u, d, 8u));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_boot_nvm_write(0u, d, 1u));
+    TEST_ASSERT_EQUAL_INT(0, erases);
+    TEST_ASSERT_EQUAL_INT(0, writes);
 }
 
 static void test_nvm_write_without_the_partition_is_unsupported(void)
@@ -850,7 +852,7 @@ static void test_seeded_random_platform_writes_match_a_shadow(void)
         }
         snprintf(msg, sizeof msg, "round %d size 0x%X addr 0x%X len %u seed 0x%X", round,
                  (unsigned)size, (unsigned)a, (unsigned)len, FUZZ_SEED);
-        if (a + len > size || a + len > SECTOR) {
+        if (size < SECTOR || a + len > size || a + len > SECTOR) {
             TEST_ASSERT_EQUAL_MESSAGE(TFW_ERR_RANGE, tfw_boot_nvm_write((uint16_t)a, data, len), msg);
             TEST_ASSERT_EQUAL_INT_MESSAGE(e0, erases, msg);
             TEST_ASSERT_EQUAL_INT_MESSAGE(w0, writes, msg);
@@ -1085,7 +1087,7 @@ int main(void)
     RUN_TEST(test_a_failed_nvm_read_is_internal);
     RUN_TEST(test_nvm_write_rewrites_its_bytes_and_keeps_the_rest);
     RUN_TEST(test_nvm_write_to_the_sectors_last_byte);
-    RUN_TEST(test_nvm_write_stays_inside_a_small_partition);
+    RUN_TEST(test_nvm_write_to_a_partition_smaller_than_a_sector_is_refused);
     RUN_TEST(test_nvm_write_without_the_partition_is_unsupported);
     RUN_TEST(test_a_failed_sector_read_writes_nothing);
     RUN_TEST(test_nvm_write_passes_on_the_page_writes_status);
