@@ -416,9 +416,10 @@ $(HOST_DIR)/test_hsm_record_fail: test/unit/test_hsm_record_fail.c src/core/hsm_
                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # test_hsm_digest  the record's go-xkms Claims-Set and its SHA-256 Detached
-#                  Submodule Digest (#283), over the RAM store
+#                  Submodule Digest (#283), over its own RAM store whose head
+#                  read can fail
 $(HOST_DIR)/test_hsm_digest: test/unit/test_hsm_digest.c src/core/hsm_digest.c src/core/hsm_record.c \
-                             src/core/hsm_store_ram.c src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+                             src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_hsm_payload $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd \
 $(HOST_DIR)/test_hsm_loop: $(HOST_DIR)/%: test/unit/%.c \
