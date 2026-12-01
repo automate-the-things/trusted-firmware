@@ -20,7 +20,9 @@
  *     kept; the bus made once on SPI2 without DMA on the profile's pins; the
  *     device made at the mode, the AVR rate for the clock and the bit order,
  *     again only after an init; a failed bus unsupported, a failed device
- *     internal; a transfer as cs low, the bytes, cs high, even when it fails;
+ *     internal; a device the driver will not remove kept, with its settings,
+ *     and the init internal; a transfer as cs low, the bytes, cs high, even
+ *     when it fails;
  *     cs made an output first, a CS the driver refuses BAD_PIN with nothing
  *     sent; a CS taken off LEDC released from the tone and the PWM;
  *   - 1-Wire: each reset, bit written and bit read as its exact sequence of
@@ -246,10 +248,12 @@ esp_err_t spi_bus_add_device(spi_host_device_t host_id,
     return spi_add_err;
 }
 
+static esp_err_t spi_rm_err;   /* ESP_OK but in the one test that sets it */
+
 esp_err_t spi_bus_remove_device(spi_device_handle_t handle)
 {
     log_ev(E_SPI_RM, (long)(uintptr_t)handle, 0);
-    return ESP_OK;
+    return spi_rm_err;
 }
 
 esp_err_t spi_device_polling_transmit(spi_device_handle_t handle, spi_transaction_t *trans_desc)
@@ -993,6 +997,33 @@ static void test_an_spi_init_with_only_the_mode_or_bit_order_changed_remakes_the
     TEST_ASSERT_EQUAL_HEX32(SPI_DEVICE_BIT_LSBFIRST, spi_dev_cfg.flags);
 }
 
+/* The device left at mode 3, divider 1, LSB first by the test before is live. */
+static void test_a_device_the_driver_will_not_remove_is_kept(void)
+{
+    tfw_status_t st;
+    long         h;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_xfer(&cs, wbuf, rbuf, 1u));
+    h = find_op(E_SPI_XFER)->a;
+
+    ntrace     = 0u;
+    spi_rm_err = ESP_FAIL;
+    st         = tfw_hal_spi_init(0u, 0u, 0u);
+    spi_rm_err = ESP_OK;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, st);
+    TEST_ASSERT_EQUAL_UINT(1u, ntrace);
+    TEST_ASSERT_EQUAL_INT(E_SPI_RM, trace[0].op);
+    TEST_ASSERT_EQUAL_INT(h, trace[0].a);
+
+    /* the old settings were kept, so nothing is removed */
+    ntrace = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_init(3u, 1u, 1u));
+    TEST_ASSERT_EQUAL_UINT(0u, ntrace);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_xfer(&cs, wbuf, rbuf, 1u));
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_SPI_ADD));
+    TEST_ASSERT_EQUAL_INT(h, find_op(E_SPI_XFER)->a);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1023,5 +1054,6 @@ int main(void)
     RUN_TEST(test_an_empty_1wire_transfer_releases_nothing);
     RUN_TEST(test_a_1wire_pin_the_gpio_driver_refuses_is_bad_pin_and_nothing_is_driven);
     RUN_TEST(test_an_spi_init_with_only_the_mode_or_bit_order_changed_remakes_the_device);
+    RUN_TEST(test_a_device_the_driver_will_not_remove_is_kept);
     return UNITY_END();
 }
