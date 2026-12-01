@@ -203,13 +203,18 @@ void tfw_boot_handoff_read(uint8_t *buf, uint8_t len)
  * panic -- both end in a software reset -- so it reports TFW_RESET_SOFTWARE and
  * the application refines it from ESP-IDF's own record (#48). Deep-sleep wakes
  * have no wire value and read as unknown. Timer group 1 is ESP-IDF's interrupt
- * watchdog, whose last stage resets the system. */
+ * watchdog, whose last stage resets the system. The super watchdog, which the
+ * P4's and the C3's ROMs name alike, is a watchdog reset; the classic ESP32's
+ * ROM has no such reason. */
 tfw_reset_cause_t tfw_boot_reset_cause(void)
 {
     switch (esp_rom_get_reset_reason(0)) {
     case RESET_REASON_CHIP_POWER_ON: return TFW_RESET_POWER_ON;
     case RESET_REASON_SYS_BROWN_OUT: return TFW_RESET_BROWNOUT;
     case RESET_REASON_CORE_SW:       return TFW_RESET_SOFTWARE;
+#if !CONFIG_IDF_TARGET_ESP32
+    case RESET_REASON_SYS_SUPER_WDT: return TFW_RESET_WATCHDOG;
+#endif
 #if CONFIG_IDF_TARGET_ESP32P4
     case RESET_REASON_CPU_SW:        return TFW_RESET_SOFTWARE;
     /* The P4's ROM names its watchdog resets without an instance number. */
