@@ -1,0 +1,8 @@
+### Fixed
+
+- **The i.MX 95 M7's SCMI doorbell waits for its earlier request to be taken
+  and refuses a doorbell the MU lacks** (#50). A ring whose earlier request the
+  System Manager has not yet taken now times out with nothing written, instead
+  of writing a message no interrupt announces; a doorbell past the MU's four
+  is refused. The GCR offset and the M7's MU are now cited to the i.MX 95
+  reference manual.
