@@ -159,7 +159,9 @@ tfw_status_t tfw_boot_nvm_write(uint16_t addr, const uint8_t *buf, uint8_t len)
     if (!find_partition(PLAT_LABEL, &off, &size)) {
         return TFW_ERR_UNSUPPORTED;
     }
-    if ((uint32_t)addr + len > size || (uint32_t)addr + len > FLASH_PAGE) {
+    /* The write rewrites the partition's whole first sector, so a partition
+     * smaller than a sector is refused rather than erasing the flash after it. */
+    if (size < FLASH_PAGE || (uint32_t)addr + len > size || (uint32_t)addr + len > FLASH_PAGE) {
         return TFW_ERR_RANGE;
     }
     if (flash_read(off, sector, FLASH_PAGE, true) != ESP_OK) {
