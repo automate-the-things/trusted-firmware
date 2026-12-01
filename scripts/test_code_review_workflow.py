@@ -1,7 +1,9 @@
-"""Runs the code-review template's v5.12.13 to v5.13.0 and v5.14.1 suites (handbook testdata, verbatim) against .github/workflows/code-review.yml."""
+"""Runs the code-review template's v5.12.13 to v5.13.0, v5.14.0 and v5.14.1 suites (handbook testdata, verbatim) against .github/workflows/code-review.yml."""
 import pathlib
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -12,6 +14,19 @@ class CodeReviewWorkflowTests(unittest.TestCase):
         suite = ROOT / "scripts" / "testdata" / name
         r = subprocess.run([sys.executable, "-I", str(suite), str(ROOT / ".github" / "workflows" / "code-review.yml")],
                            capture_output=True, text=True, timeout=300)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ALL PASS", r.stdout)
+
+    def run_sibling_suite(self, name):
+        """A suite that reads HERE.parent/code-review.yml, as in the handbook
+        layout: run a copy beside a copy of the repository's workflow."""
+        with tempfile.TemporaryDirectory() as d:
+            tmp = pathlib.Path(d)
+            (tmp / "testdata").mkdir()
+            shutil.copyfile(ROOT / "scripts" / "testdata" / name, tmp / "testdata" / name)
+            shutil.copyfile(ROOT / ".github" / "workflows" / "code-review.yml", tmp / "code-review.yml")
+            r = subprocess.run([sys.executable, "-I", str(tmp / "testdata" / name)],
+                               capture_output=True, text=True, timeout=300, cwd=d)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("ALL PASS", r.stdout)
 
@@ -26,6 +41,12 @@ class CodeReviewWorkflowTests(unittest.TestCase):
 
     def test_the_fold_view_of_v5_13_0(self):
         self.run_suite("code-review-v5130-tests.py")
+
+    def test_merge_queue_review_gate_of_v5_14_0(self):
+        # #1348, Codex round 2 P1: the queue gate's own suite (approved head
+        # passes; stale or dismissed approval, changes requested, hold and an
+        # unreadable API fail closed).
+        self.run_sibling_suite("code-review-v5140-tests.py")
 
     def test_rearm_enqueues_a_clean_pr_of_v5_14_1(self):
         self.run_suite("code-review-v5141-tests.py")
