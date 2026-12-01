@@ -55,6 +55,11 @@ tfw_status_t tfw_hsm_record_append(uint8_t kind, uint8_t what, uint8_t result, u
 uint8_t  tfw_hsm_record_count(void);
 uint16_t tfw_hsm_record_dropped(void);
 
+/* The same two from one head read, with its status: a caller that must not
+ * take an unreadable store for an empty record (hsm_digest.c) asks here.
+ * On an error *count and *dropped are untouched. */
+tfw_status_t tfw_hsm_record_head(uint8_t *count, uint16_t *dropped);
+
 /* Entry `i`, 0 the oldest. TFW_ERR_RANGE, and `out` untouched, at or past
  * the count; otherwise the store's error, from its head read or its get. */
 tfw_status_t tfw_hsm_record_read(uint8_t i, tfw_hsm_entry_t *out);

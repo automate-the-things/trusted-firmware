@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "unity.h"
+#include "hsm_digest.h"
 #include "hsm_record.h"
 #include "hsm_store.h"
 
@@ -129,6 +130,57 @@ static void test_a_working_head_read_is_unchanged(void)
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hsm_record_read(3u, &e));
 }
 
+static void test_a_failed_head_read_fails_the_head_and_leaves_its_outputs(void)
+{
+    uint8_t  count   = 0xAAu;
+    uint16_t dropped = 0xAAAAu;
+
+    g_head_get_st = TFW_ERR_NO_STORE;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_NO_STORE, tfw_hsm_record_head(&count, &dropped));
+    TEST_ASSERT_EQUAL_UINT8(0xAAu, count);
+    TEST_ASSERT_EQUAL_UINT16(0xAAAAu, dropped);
+}
+
+static void test_a_working_head_read_gives_the_head(void)
+{
+    uint8_t  count   = 0u;
+    uint16_t dropped = 0u;
+
+    g_head_n = 3u;
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hsm_record_head(&count, &dropped));
+    TEST_ASSERT_EQUAL_UINT8(3u, count);
+    TEST_ASSERT_EQUAL_UINT16(7u, dropped);
+}
+
+/* #283 Codex P1: with the head unreadable the record has no count, so the
+ * encoder would read no entry; it must not then pass the empty record's
+ * Claims-Set or digest off as the device's evidence. */
+static void test_a_failed_head_read_fails_the_claims_set_and_leaves_it(void)
+{
+    uint8_t  out[TFW_HSM_CLAIMS_MAX];
+    uint16_t len = 0xAAAAu;
+
+    memset(out, 0xAA, sizeof(out));
+    g_head_get_st = TFW_ERR_NO_STORE;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_NO_STORE, tfw_hsm_claims_encode(out, sizeof(out), &len));
+    TEST_ASSERT_EQUAL_UINT16(0xAAAAu, len);
+    for (size_t i = 0u; i < sizeof(out); i++) {
+        TEST_ASSERT_EQUAL_HEX8(0xAAu, out[i]);
+    }
+}
+
+static void test_a_failed_head_read_fails_the_digest_and_leaves_it(void)
+{
+    uint8_t dsd[TFW_HSM_DSD_LEN];
+
+    memset(dsd, 0xAA, sizeof(dsd));
+    g_head_get_st = TFW_ERR_NO_STORE;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_NO_STORE, tfw_hsm_claims_dsd(dsd));
+    for (size_t i = 0u; i < sizeof(dsd); i++) {
+        TEST_ASSERT_EQUAL_HEX8(0xAAu, dsd[i]);
+    }
+}
+
 static void test_a_failed_erase_reaches_the_caller(void)
 {
     g_erase_st = TFW_ERR_NO_STORE;
@@ -214,6 +266,10 @@ int main(void)
     RUN_TEST(test_a_failed_head_read_fails_the_read);
     RUN_TEST(test_a_failed_head_read_counts_as_none);
     RUN_TEST(test_a_working_head_read_is_unchanged);
+    RUN_TEST(test_a_failed_head_read_fails_the_head_and_leaves_its_outputs);
+    RUN_TEST(test_a_working_head_read_gives_the_head);
+    RUN_TEST(test_a_failed_head_read_fails_the_claims_set_and_leaves_it);
+    RUN_TEST(test_a_failed_head_read_fails_the_digest_and_leaves_it);
     RUN_TEST(test_a_failed_erase_reaches_the_caller);
     RUN_TEST(test_a_failed_entry_put_fails_the_append_and_leaves_the_head);
     RUN_TEST(test_a_failed_head_put_reaches_the_append);
