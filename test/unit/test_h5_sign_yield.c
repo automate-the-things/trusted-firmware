@@ -46,15 +46,29 @@ tfw_ms_t tfw_hal_millis(void)
 /* The netif's deadline service (hal_eth_netif.c), faked: counted per sweep.
  * test_h5_netif.c runs it on the real lwIP timers across a lease expiry. */
 static unsigned deadline_sweeps;
+static unsigned rx_drains;
+static int      released_at_drain; /* the scheduled write came before the drain */
+/* Sweeps with no drain since the last sweep. The flag starts clear, so a
+ * yield that sweeps before it drains is caught on its first sweep. */
+static unsigned sweeps_before_drain;
+static int      drained_this_yield;
 
 void tfw_h5_eth_service_deadlines(void)
 {
     deadline_sweeps++;
+    if (!drained_this_yield) {
+        sweeps_before_drain++;
+    }
+    drained_this_yield = 0;
 }
 
-/* The rx drain is exercised on real lwIP in test_h5_netif.c. */
+/* The rx drain is exercised on real lwIP in test_h5_netif.c; here only its
+ * call from the yield, ahead of the deadline sweep, is checked. */
 void tfw_h5_eth_service_rx_nodispatch(void)
 {
+    rx_drains++;
+    drained_this_yield = 1;
+    released_at_drain = released;
 }
 
 tfw_status_t tfw_board_pin(tfw_pin_t pin, tfw_pinref_t *out)
@@ -123,6 +137,11 @@ void setUp(void)
     released_in_sign = 0;
     released_ms = 0u;
     released_level = 1u;
+    deadline_sweeps = 0u;
+    rx_drains = 0u;
+    sweeps_before_drain = 0u;
+    drained_this_yield = 0;
+    released_at_drain = 0;
 }
 
 void tearDown(void) { }
@@ -196,11 +215,95 @@ static void test_a_sign_with_nothing_armed_writes_no_pin(void)
     TEST_ASSERT_TRUE(deadline_sweeps >= 250u);  /* the network's deadlines too */
 }
 
+/* A TCP peer answering keepalive during a long sign must not be found dead:
+ * every yield reads the received frames into lwIP before the lwIP timers and
+ * lease expiry run, so an answer already waiting is seen first. */
+static void test_every_yield_drains_received_frames_before_the_deadline_sweep(void)
+{
+    uint8_t sig[64];
+
+    rx_drains = deadline_sweeps = sweeps_before_drain = 0u;
+    drained_this_yield = 0;
+    signing = 1;
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_sign(seed, digest, sig));
+    signing = 0;
+    TEST_ASSERT_TRUE(rx_drains >= 250u);
+    TEST_ASSERT_EQUAL_UINT(deadline_sweeps, rx_drains); /* one each per yield */
+    TEST_ASSERT_EQUAL_UINT(0u, sweeps_before_drain);
+}
+
+/* One yield, called directly: the received-frame drain and the deadline sweep
+ * run once each, drain first. A second pass would double every ladder step's
+ * cost and sweep the lwIP timers twice. */
+static void test_one_yield_drains_once_and_sweeps_once(void)
+{
+    tfw_sign_yield();
+
+    TEST_ASSERT_EQUAL_UINT(1u, rx_drains);
+    TEST_ASSERT_EQUAL_UINT(1u, deadline_sweeps);
+    TEST_ASSERT_EQUAL_UINT(0u, sweeps_before_drain);
+}
+
+/* An output due at the yield drops before the network is serviced, so the
+ * release edge never waits on the drain or the lwIP timers. */
+static void test_a_due_output_is_released_before_the_network_is_serviced(void)
+{
+    arm_high_for(ARM_MS);
+
+    now_ms = ARM_MS - 1u;
+    tfw_sign_yield();
+    TEST_ASSERT_FALSE(released);
+    TEST_ASSERT_TRUE(tfw_sched_active());
+
+    now_ms = ARM_MS;
+    tfw_sign_yield();
+    TEST_ASSERT_TRUE(released);
+    TEST_ASSERT_EQUAL_UINT8(0u, released_level);
+    TEST_ASSERT_EQUAL_UINT32(ARM_MS, released_ms);
+    TEST_ASSERT_TRUE(released_at_drain);
+    TEST_ASSERT_FALSE(tfw_sched_active());
+    TEST_ASSERT_EQUAL_UINT(2u, rx_drains);
+}
+
+static void test_an_armed_output_not_yet_due_does_not_hold_back_the_deadline_sweep(void)
+{
+    arm_high_for(ARM_MS);
+
+    now_ms = ARM_MS - 1u;
+    tfw_sign_yield();
+    tfw_sign_yield();
+    tfw_sign_yield();
+    TEST_ASSERT_FALSE(released);
+    TEST_ASSERT_TRUE(tfw_sched_active());
+    TEST_ASSERT_EQUAL_UINT(3u, rx_drains);
+    TEST_ASSERT_EQUAL_UINT(3u, deadline_sweeps);
+    TEST_ASSERT_EQUAL_UINT(0u, sweeps_before_drain);
+}
+
+static void test_the_yield_that_releases_an_output_still_sweeps_the_deadlines_once(void)
+{
+    arm_high_for(ARM_MS);
+
+    now_ms = ARM_MS;
+    tfw_sign_yield();
+    TEST_ASSERT_TRUE(released);
+    TEST_ASSERT_EQUAL_UINT8(0u, released_level);
+    TEST_ASSERT_FALSE(tfw_sched_active());
+    TEST_ASSERT_EQUAL_UINT(1u, rx_drains);
+    TEST_ASSERT_EQUAL_UINT(1u, deadline_sweeps);
+    TEST_ASSERT_EQUAL_UINT(0u, sweeps_before_drain);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_a_scheduled_output_is_released_on_time_during_a_sign);
     RUN_TEST(test_a_scheduled_output_is_released_on_time_during_derivation);
     RUN_TEST(test_a_sign_with_nothing_armed_writes_no_pin);
+    RUN_TEST(test_every_yield_drains_received_frames_before_the_deadline_sweep);
+    RUN_TEST(test_one_yield_drains_once_and_sweeps_once);
+    RUN_TEST(test_a_due_output_is_released_before_the_network_is_serviced);
+    RUN_TEST(test_an_armed_output_not_yet_due_does_not_hold_back_the_deadline_sweep);
+    RUN_TEST(test_the_yield_that_releases_an_output_still_sweeps_the_deadlines_once);
     return UNITY_END();
 }

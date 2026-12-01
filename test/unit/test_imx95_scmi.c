@@ -46,6 +46,30 @@ static void test_the_header_splits_into_its_fields(void)
     TEST_ASSERT_EQUAL_UINT32(0x155u, TFW_SCMI_HDR_TOKEN(0x05545207u));
 }
 
+static void test_a_message_type_or_protocol_past_its_width_stays_in_its_field(void)
+{
+    /* message 0x107 keeps 0x07: bit 8 is message_type's */
+    TEST_ASSERT_EQUAL_HEX32(0x00004007u, tfw_scmi_header(0x10u, 0x107u, 0u, 0u));
+    /* type 5 keeps 1: bit 10 is protocol_id's */
+    TEST_ASSERT_EQUAL_HEX32(0x00004100u, tfw_scmi_header(0x10u, 0x00u, 5u, 0u));
+    /* protocol 0x110 keeps 0x10: bit 18 is the token's */
+    TEST_ASSERT_EQUAL_HEX32(0x00004000u, tfw_scmi_header(0x110u, 0x00u, 0u, 0u));
+}
+
+static void test_a_word_the_length_cuts_short_is_short(void)
+{
+    static const uint8_t p[8] = { 0, 0, 0, 0, 0x11, 0x22, 0x33, 0x44 };
+    uint32_t v = 0x5A5A5A5Au;
+
+    rsp_of(0x00004000u, p, 8u);
+    rsp.len = 7u;   /* word 1 has three of its four bytes; byte 7 is still in the buffer */
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_SHORT, tfw_scmi_word(&rsp, 1u, &v));
+    TEST_ASSERT_EQUAL_HEX32(0x5A5A5A5Au, v);
+    rsp.len = 8u;
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_SUCCESS, tfw_scmi_word(&rsp, 1u, &v));
+    TEST_ASSERT_EQUAL_HEX32(0x44332211u, v);
+}
+
 static void test_the_identifiers_are_the_specifications(void)
 {
     TEST_ASSERT_EQUAL_HEX32(0x10u, TFW_SCMI_PROTO_BASE);
@@ -422,11 +446,87 @@ static void test_base_attributes_keeps_bit_7_of_each_count(void)
     TEST_ASSERT_EQUAL_HEX32(0x8Au, agents);
 }
 
+static void test_a_response_with_another_token_or_protocol_is_refused(void)
+{
+    static const uint8_t p[4] = { 0, 0, 0, 0 };
+
+    tfw_scmi_protocol_version(&cmd, TFW_SCMI_PROTO_BASE, 9u);
+    TEST_ASSERT_EQUAL_HEX32(0x00244000u, cmd.header);
+    rsp_of(0x00284000u, p, 4u);   /* token 10, a reply to another command */
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_HEADER, tfw_scmi_check(&cmd, &rsp));
+    rsp_of(0x00244400u, p, 4u);   /* protocol 0x11 */
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_HEADER, tfw_scmi_check(&cmd, &rsp));
+    rsp_of(0x00244000u, p, 4u);   /* the command's own header */
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_SUCCESS, tfw_scmi_check(&cmd, &rsp));
+}
+
+static void test_clock_config_set_reads_only_the_major_version(void)
+{
+    /* clock_id 42, attributes enabled, extended_config_val */
+    static const uint8_t want[12] = { 0x2A, 0, 0, 0, 0x01, 0, 0, 0, 0, 0, 0, 0 };
+
+    tfw_scmi_clock_config_set(&cmd, 5u, 0x0002FFFFu, 42u, 1u);   /* 2.65535 */
+    TEST_ASSERT_EQUAL_UINT32(8u, cmd.len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, cmd.payload, 8);
+
+    memset(&cmd, 0xA5, sizeof cmd);
+    tfw_scmi_clock_config_set(&cmd, 5u, 0x00040000u, 42u, 1u);   /* 4.0 */
+    TEST_ASSERT_EQUAL_HEX32(0x00145007u, cmd.header);
+    TEST_ASSERT_EQUAL_UINT32(12u, cmd.len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, cmd.payload, 12);
+}
+
+/* SCMI 3.2 section 4.11, PINCTRL_SETTINGS_CONFIGURE: identifier, then
+ * function_id, then attributes (bits 9:2 the number of configs, bits 1:0 the
+ * selector, 0 a pin; bit 10 clear, no function), then each (type, value). */
+static void test_pinctrl_settings_configure_fills_the_payload_with_two_configs(void)
+{
+    static const uint32_t types[2]  = { TFW_SCMI_PINCTRL_TYPE_MUX, TFW_SCMI_PINCTRL_TYPE_CONFIG };
+    static const uint32_t values[2] = { 0x11223344u, 5u };
+    static const uint8_t want[28] = {
+        0x02, 0x01, 0x00, 0x00,   /* identifier: pin 0x0102 */
+        0x00, 0x00, 0x00, 0x00,   /* function_id: none */
+        0x08, 0x00, 0x00, 0x00,   /* attributes: 2 configs, selector 0 (a pin) */
+        0xC0, 0x00, 0x00, 0x00,   /* type 192, mux */
+        0x44, 0x33, 0x22, 0x11,   /* value 0x11223344 */
+        0xC1, 0x00, 0x00, 0x00,   /* type 193, config */
+        0x05, 0x00, 0x00, 0x00,   /* value 5 */
+    };
+
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_pinctrl_settings_configure(&cmd, 3u, 0x0102u, types,
+                                                                   values, 2u));
+    /* message 6, command, protocol 0x19, token 3 */
+    TEST_ASSERT_EQUAL_HEX32(0x000C6406u, cmd.header);
+    TEST_ASSERT_EQUAL_UINT32(28u, cmd.len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, cmd.payload, 28);
+}
+
+/* A third config needs 36 bytes, past the 32-byte payload: refused, and the
+ * caller's message is left as it was (scmi.h). */
+static void test_pinctrl_settings_configure_refuses_a_third_config_untouched(void)
+{
+    static const uint32_t types[3]  = { 192u, 193u, 194u };
+    static const uint32_t values[3] = { 1u, 2u, 3u };
+
+    memset(&cmd, 0xA5, sizeof cmd);
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_TOO_LONG,
+                            tfw_scmi_pinctrl_settings_configure(&cmd, 3u, 7u, types, values, 3u));
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, cmd.header);
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, cmd.len);
+    TEST_ASSERT_EQUAL_HEX8(0xA5u, cmd.payload[0]);
+
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_pinctrl_settings_configure(&cmd, 3u, 7u, types, values, 0u));
+    TEST_ASSERT_EQUAL_UINT32(12u, cmd.len);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, cmd.payload[8]);   /* attributes: no configs */
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_the_header_places_each_field);
     RUN_TEST(test_the_header_splits_into_its_fields);
+    RUN_TEST(test_a_message_type_or_protocol_past_its_width_stays_in_its_field);
+    RUN_TEST(test_a_word_the_length_cuts_short_is_short);
     RUN_TEST(test_the_identifiers_are_the_specifications);
     RUN_TEST(test_base_protocol_version_has_no_parameters);
     RUN_TEST(test_base_protocol_attributes_has_no_parameters);
@@ -455,5 +555,9 @@ int main(void)
     RUN_TEST(test_clock_config_set_sends_every_clock_id_byte_and_any_enable_as_1);
     RUN_TEST(test_a_word_past_the_buffer_is_short_whatever_the_length_says);
     RUN_TEST(test_base_attributes_keeps_bit_7_of_each_count);
+    RUN_TEST(test_a_response_with_another_token_or_protocol_is_refused);
+    RUN_TEST(test_clock_config_set_reads_only_the_major_version);
+    RUN_TEST(test_pinctrl_settings_configure_fills_the_payload_with_two_configs);
+    RUN_TEST(test_pinctrl_settings_configure_refuses_a_third_config_untouched);
     return UNITY_END();
 }

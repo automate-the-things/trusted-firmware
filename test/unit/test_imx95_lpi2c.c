@@ -77,7 +77,10 @@ static struct {
     unsigned stops;       /* STOPs the bus saw */
     unsigned unmodelled;
     unsigned accesses;    /* every register access */
+    unsigned msr_reads;   /* MSR accesses that wrote nothing */
     int      stall;       /* the bus never runs a command */
+    int      stop_stall;  /* the bus never runs a STOP: it stays queued */
+    int      rst_held;    /* MCR.RST holds the master in reset until cleared */
     int      nack_addr;   /* the target does not answer */
     int      nack_at;     /* the data byte the target refuses, -1 none */
     int      nack_late;   /* that NACK reaches MSR only with the STOP */
@@ -85,7 +88,13 @@ static struct {
     int      lose_at;     /* the data byte another master wins, -1 none */
     int      lose_late;   /* that loss reaches MSR only at the STOP */
     int      alf_held;    /* a late loss not yet in MSR */
+    int      ndf_at_stop; /* a NACK halts the first queued STOP before it runs */
     int      fef_at;      /* the data byte the master takes as out of order, -1 none */
+    int      rx_give;     /* bytes a RECEIVE command delivers, -1 all it asks for */
+    int      rx_lose_at;  /* the received byte another master wins, -1 none */
+    int      rx_alf_held; /* that loss reaches MSR once the bytes before it are read */
+    unsigned rx_stale;    /* MRDR reads that answer RXEMPTY under RDF */
+    int      rx_stale_now; /* the pending MRDR read was a stale one: no pop */
     unsigned lost_logn;   /* MTDR writes when ALF was raised */
     unsigned busy;        /* 1 between a START and its STOP */
     uint8_t  addressed;   /* the address byte of the last START */
@@ -110,6 +119,9 @@ static void run(void)
         uint8_t  d   = (uint8_t)c;
         unsigned i;
 
+        if (md.stop_stall && op == CMD_STOP) {
+            break;                 /* SCL held: the STOP never goes out */
+        }
         memmove(md.txq, md.txq + 1, (md.txn - 1u) * sizeof md.txq[0]);
         md.txn--;
         if (op == CMD_START) {
@@ -148,8 +160,26 @@ static void run(void)
             }
         } else if (op == CMD_RX) {
             for (i = 0u; i <= d && md.rxn < FIFO; i++) {
+                if (md.rx_give >= 0 && i >= (unsigned)md.rx_give) {
+                    break;   /* the target stops sending */
+                }
+                if (md.rx_lose_at >= 0 && i == (unsigned)md.rx_lose_at) {
+                    /* Another master wins this byte: ALF lands once the
+                     * bytes already received have been read. */
+                    md.rx_alf_held = 1;
+                    break;
+                }
                 md.rxq[md.rxn++] = md.give[md.given++ % FIFO];
             }
+        } else if (op == CMD_STOP && md.busy && md.ndf_at_stop) {
+            /* The NACK lands as the STOP comes up: the master halts with
+             * the STOP still queued and no SDF. MSR_HALT then stops run()
+             * until the flush drops it. */
+            md.ndf_at_stop = 0;
+            md.msr        |= MSR_NDF;
+            memmove(md.txq + 1, md.txq, md.txn * sizeof md.txq[0]);
+            md.txq[0] = c;
+            md.txn++;
         } else if (op == CMD_STOP) {
             if (md.busy && md.alf_held) {
                 /* Lost on the last byte: the STOP is not this master's,
@@ -181,13 +211,23 @@ static uint32_t view(enum reg r)
     case R_MCCR0:  return md.mccr0;
     case R_MFCR:   return md.mfcr;
     case R_MFSR:   return (uint32_t)md.txn | ((uint32_t)md.rxn << 16);
-    case R_MRDR:   return md.rxn ? md.rxq[0] : MRDR_RXEMPTY;
+    case R_MRDR:
+        if (md.rxn && md.rx_stale) {
+            /* RDF shows, but this read finds the FIFO empty. */
+            md.rx_stale--;
+            md.rx_stale_now = 1;
+            return MRDR_RXEMPTY;
+        }
+        return md.rxn ? md.rxq[0] : MRDR_RXEMPTY;
     default:       return 0u;
     }
 }
 
 static void on_write(enum reg r, uint32_t v)
 {
+    if (md.rst_held && (md.mcr & MCR_RST) && r != R_MCR) {
+        return;   /* held in reset: the write is lost */
+    }
     switch (r) {
     case R_MCR:
         if (v & MCR_RTF) {
@@ -228,9 +268,19 @@ static void settle(void)
 
     if (pending == R_MTDR || (pending != R_MRDR && pending > R_OTHER && now != presented)) {
         on_write(pending, now);
-    } else if (pending == R_MRDR && md.rxn) {
+    } else if (pending == R_MRDR && md.rxn && !md.rx_stale_now) {
         memmove(md.rxq, md.rxq + 1, md.rxn - 1u);
         md.rxn--;
+    }
+    md.rx_stale_now = 0;
+    if (md.rx_alf_held && md.rxn == 0u) {
+        md.rx_alf_held = 0;
+        md.busy        = 0u;
+        md.msr        |= MSR_ALF;
+        md.lost_logn   = md.logn;
+    }
+    if (pending == R_MSR && now == presented) {
+        md.msr_reads++;
     }
     pending = R_NONE;
     run();
@@ -279,6 +329,8 @@ void setUp(void)
     md.nack_at = -1;
     md.lose_at = -1;
     md.fef_at  = -1;
+    md.rx_give    = -1;
+    md.rx_lose_at = -1;
     pending    = R_NONE;
     TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_init(BASE, 24000000uL, 100000uL));
     sync();
@@ -307,6 +359,61 @@ static void test_lpi2c_write_acked(void)
     TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 2u);
     TEST_ASSERT_EQUAL_UINT(1u, md.stops);
     TEST_ASSERT_EQUAL_UINT(0u, md.flushes);
+}
+
+/* A NACK and a STOP left in MSR from before are cleared before the START
+ * is queued, so the write goes out whole and ends on its own STOP. */
+static void test_lpi2c_a_flag_left_in_msr_is_cleared_before_the_transfer(void)
+{
+    static const uint8_t wr[] = { 0x12u, 0x34u };
+
+    md.msr = MSR_NDF | MSR_SDF;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(4u, md.logn);
+    TEST_ASSERT_EQUAL_UINT(2u, md.gotn);
+    TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 2u);
+    TEST_ASSERT_EQUAL_UINT(1u, md.stops);
+    TEST_ASSERT_EQUAL_UINT(0u, md.flushes);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.msr & MSR_W1C);
+}
+
+/* Init over a halted master with a command still queued resets the block:
+ * the stale command is dropped and never reaches the bus, and the next
+ * transfer goes out alone. */
+static void test_lpi2c_init_resets_a_halted_master_with_a_queued_command(void)
+{
+    static const uint8_t wr[] = { 0x12u, 0x34u };
+
+    md.msr     = MSR_NDF;
+    md.txq[0]  = CMD(CMD_TX, 0x77u);
+    md.txn     = 1u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_init(BASE, 24000000uL, 100000uL));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(0u, md.txn);
+    TEST_ASSERT_EQUAL_UINT(0u, md.gotn);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.msr & MSR_W1C);
+    TEST_ASSERT_EQUAL_HEX32(MCR_MEN, md.mcr);
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(2u, md.gotn);
+    TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 2u);
+    TEST_ASSERT_EQUAL_UINT(1u, md.stops);
+}
+
+/* MCR.RST holds the master in reset while it is set, so init clears it
+ * before it programs the block: the prescaler, the clock counts, the
+ * watermarks and the enable all land, none lost to a reset still held. */
+static void test_lpi2c_init_releases_the_reset_before_it_configures(void)
+{
+    md.rst_held = 1;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_init(BASE, 24000000uL, 100000uL));
+    sync();
+    TEST_ASSERT_EQUAL_UINT32(2u, md.mcfgr1);
+    TEST_ASSERT_EQUAL_HEX32(0x09131326u, md.mccr0);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.mfcr);
+    TEST_ASSERT_EQUAL_HEX32(MCR_MEN, md.mcr);
 }
 
 static void test_lpi2c_read(void)
@@ -426,6 +533,41 @@ static void test_lpi2c_late_nack_seen_with_stop(void)
     TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 2u);
 }
 
+/* A NACK that halts the queued STOP before it runs: the flush drops that
+ * STOP, so the driver queues a second one, and the transfer ends NACK. */
+static void test_lpi2c_a_nack_that_halts_the_stop_queues_a_second_stop(void)
+{
+    static const uint8_t wr[] = { 0x01u, 0x02u };
+
+    md.ndf_at_stop = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_NACK, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(5u, md.logn);
+    TEST_ASSERT_EQUAL_HEX32(CMD(CMD_STOP, 0u), md.log[3]);
+    TEST_ASSERT_EQUAL_HEX32(CMD(CMD_STOP, 0u), md.log[4]);
+    TEST_ASSERT_EQUAL_UINT(1u, md.flushes);
+    TEST_ASSERT_EQUAL_UINT(1u, md.stops);
+    TEST_ASSERT_EQUAL_UINT(0u, md.txn);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.msr & MSR_W1C);
+}
+
+static void test_lpi2c_after_a_nack_that_halts_the_stop_the_next_transfer_works(void)
+{
+    static const uint8_t wr[] = { 0x01u, 0x02u };
+
+    md.ndf_at_stop = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_NACK, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+
+    md.gotn = 0u;
+    md.logn = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(4u, md.logn);
+    TEST_ASSERT_EQUAL_UINT(2u, md.stops);
+    TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 2u);
+}
+
 /* The bus never runs a command: TIMEOUT, the FIFOs flushed, a STOP asked. */
 static void test_lpi2c_a_transfer_that_never_ends_times_out(void)
 {
@@ -438,6 +580,41 @@ static void test_lpi2c_a_transfer_that_never_ends_times_out(void)
     TEST_ASSERT_EQUAL_HEX32(CMD(CMD_STOP, 0u), md.log[md.logn - 1u]);
     TEST_ASSERT_TRUE(md.flushes >= 1u);
     TEST_ASSERT_EQUAL_UINT(0u, md.txn);
+    TEST_ASSERT_EQUAL_UINT(0u, md.stops);
+}
+
+/* The address is refused, then the STOP never shows (SCL held): the bus is
+ * stuck, so the transfer is TIMEOUT, not the NACK, and the unsent STOP is
+ * flushed a second time so the next transfer does not start behind it. */
+static void test_lpi2c_a_nack_whose_stop_never_shows_is_timeout(void)
+{
+    static const uint8_t wr[] = { 0x01u, 0x02u };
+
+    md.nack_addr  = 1;
+    md.stop_stall = 1;
+    md.msr_reads  = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(2u, md.logn);
+    TEST_ASSERT_EQUAL_HEX32(CMD(CMD_STOP, 0u), md.log[1]);
+    TEST_ASSERT_EQUAL_UINT(0u, md.stops);
+    TEST_ASSERT_EQUAL_UINT(2u, md.flushes);
+    TEST_ASSERT_EQUAL_UINT(0u, md.txn);
+    TEST_ASSERT_EQUAL_UINT(2u + 200000u, md.msr_reads);
+}
+
+/* Each wait gives up after exactly LPI2C_SPIN (200000) reads of MSR: the
+ * stalled write reads it once for the START's TDF, 200000 times for the data
+ * byte's TDF, then 200000 times for the STOP's SDF after the flush. */
+static void test_lpi2c_each_wait_reads_msr_exactly_lpi2c_spin_times(void)
+{
+    static const uint8_t wr[] = { 0x01u, 0x02u };
+
+    md.stall     = 1;
+    md.msr_reads = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(1u + 200000u + 200000u, md.msr_reads);
     TEST_ASSERT_EQUAL_UINT(0u, md.stops);
 }
 
@@ -506,6 +683,107 @@ static void test_lpi2c_fifo_error(void)
     sync();
     TEST_ASSERT_EQUAL_UINT(2u, md.stops);
     TEST_ASSERT_EQUAL_MEMORY(wr, md.got, 3u);
+}
+
+static void test_lpi2c_the_first_error_is_kept_over_a_nack_seen_with_the_stop(void)
+{
+    static const uint8_t wr[] = { 0x01u, 0x02u, 0x03u };
+
+    md.nack_at   = 0;
+    md.nack_late = 1;
+    md.fef_at    = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 3u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_HEX32(CMD(CMD_STOP, 0u), md.log[md.logn - 1u]);
+    TEST_ASSERT_EQUAL_UINT(1u, md.gotn);
+    TEST_ASSERT_EQUAL_UINT(1u, md.flushes);
+    TEST_ASSERT_EQUAL_UINT(1u, md.stops);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.msr & MSR_W1C);
+}
+
+static void test_spi_and_one_wire_are_unsupported_and_touch_nothing(void)
+{
+    static const tfw_pinref_t p    = { .port = 0u, .bit = 0u };
+    static const uint8_t      wr[] = { 0xA5u };
+    uint8_t                   rd[1]    = { 0x5Au };
+    uint8_t                   presence = 0x77u;
+    unsigned                  before   = md.accesses;
+
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_spi_init(0u, 4u, 0u));
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_spi_xfer(&p, wr, rd, 1u));
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_ow_reset(&p, &presence));
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_ow_write(&p, wr, 1u));
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_ow_read(&p, rd, 1u));
+    TEST_ASSERT_EQUAL_HEX8(0x5Au, rd[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x77u, presence);
+    TEST_ASSERT_EQUAL_UINT(before, md.accesses);
+}
+
+static void test_lpi2c_a_read_the_target_stops_answering_times_out(void)
+{
+    static const uint8_t want[] = { 0x11u, 0x22u, 0x33u };
+    uint8_t              rd[3]  = { 0xA5u, 0xA5u, 0xA5u };
+
+    memcpy(md.give, want, sizeof want);
+    md.rx_give = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_imx95_lpi2c_xfer(BASE, TARGET, NULL, 0u, rd, 3u));
+    sync();
+    TEST_ASSERT_EQUAL_HEX8(0x11u, rd[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xA5u, rd[1]);   /* the missing bytes untouched */
+    TEST_ASSERT_EQUAL_HEX8(0xA5u, rd[2]);
+    TEST_ASSERT_EQUAL_HEX32(CMD(CMD_START, (TARGET << 1) | 1u), md.log[0]);
+    TEST_ASSERT_EQUAL_HEX32(CMD(CMD_RX, 2u), md.log[1]);
+    TEST_ASSERT_EQUAL_HEX32(CMD(CMD_STOP, 0u), md.log[md.logn - 1u]);
+    TEST_ASSERT_TRUE(md.flushes >= 1u);
+
+    md.rx_give = -1;
+    md.given   = 0u;
+    memset(rd, 0xA5, sizeof rd);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_xfer(BASE, TARGET, NULL, 0u, rd, 3u));
+    sync();
+    TEST_ASSERT_EQUAL_MEMORY(want, rd, 3u);
+}
+
+static void test_lpi2c_a_read_byte_lost_to_another_master_is_busy(void)
+{
+    static const uint8_t want[] = { 0x11u, 0x22u, 0x33u };
+    uint8_t              rd[3]  = { 0xA5u, 0xA5u, 0xA5u };
+
+    memcpy(md.give, want, sizeof want);
+    md.rx_lose_at = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, tfw_imx95_lpi2c_xfer(BASE, TARGET, NULL, 0u, rd, 3u));
+    sync();
+    TEST_ASSERT_EQUAL_HEX8(0x11u, rd[0]);
+    TEST_ASSERT_EQUAL_HEX8(0xA5u, rd[1]);
+    TEST_ASSERT_EQUAL_HEX8(0xA5u, rd[2]);
+    TEST_ASSERT_EQUAL_UINT(md.lost_logn, md.logn);   /* nothing after ALF */
+    TEST_ASSERT_EQUAL_UINT(0u, md.stops);
+    TEST_ASSERT_TRUE(md.flushes >= 1u);
+    TEST_ASSERT_EQUAL_UINT(0u, md.txn);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.msr & MSR_W1C);
+
+    md.rx_lose_at = -1;
+    md.given      = 0u;
+    memset(rd, 0xA5, sizeof rd);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_xfer(BASE, TARGET, NULL, 0u, rd, 3u));
+    sync();
+    TEST_ASSERT_EQUAL_MEMORY(want, rd, 3u);
+    TEST_ASSERT_EQUAL_UINT(1u, md.stops);
+}
+
+static void test_lpi2c_a_stale_rdf_over_an_empty_fifo_is_not_a_byte(void)
+{
+    static const uint8_t want[] = { 0x11u, 0x22u };
+    uint8_t              rd[2]  = { 0xA5u, 0xA5u };
+
+    memcpy(md.give, want, sizeof want);
+    md.rx_stale = 2u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_xfer(BASE, TARGET, NULL, 0u, rd, 2u));
+    sync();
+    TEST_ASSERT_EQUAL_MEMORY(want, rd, 2u);
+    TEST_ASSERT_EQUAL_UINT(0u, md.rx_stale);
+    TEST_ASSERT_EQUAL_UINT(0u, md.rxn);
+    TEST_ASSERT_EQUAL_UINT(1u, md.stops);
 }
 
 static void test_lpi2c_zero_length_touches_nothing(void)
@@ -585,6 +863,9 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_lpi2c_write_acked);
+    RUN_TEST(test_lpi2c_a_flag_left_in_msr_is_cleared_before_the_transfer);
+    RUN_TEST(test_lpi2c_init_resets_a_halted_master_with_a_queued_command);
+    RUN_TEST(test_lpi2c_init_releases_the_reset_before_it_configures);
     RUN_TEST(test_lpi2c_read);
     RUN_TEST(test_lpi2c_write_then_read_repeated_start);
     RUN_TEST(test_lpi2c_address_nack);
@@ -592,15 +873,24 @@ int main(void)
     RUN_TEST(test_lpi2c_data_nack);
     RUN_TEST(test_lpi2c_data_nack_on_the_last_byte);
     RUN_TEST(test_lpi2c_late_nack_seen_with_stop);
+    RUN_TEST(test_lpi2c_a_nack_that_halts_the_stop_queues_a_second_stop);
+    RUN_TEST(test_lpi2c_after_a_nack_that_halts_the_stop_the_next_transfer_works);
     RUN_TEST(test_lpi2c_a_transfer_that_never_ends_times_out);
+    RUN_TEST(test_lpi2c_each_wait_reads_msr_exactly_lpi2c_spin_times);
+    RUN_TEST(test_lpi2c_a_nack_whose_stop_never_shows_is_timeout);
     RUN_TEST(test_lpi2c_arbitration_lost);
     RUN_TEST(test_lpi2c_arbitration_lost_at_the_stop);
     RUN_TEST(test_lpi2c_fifo_error);
+    RUN_TEST(test_lpi2c_the_first_error_is_kept_over_a_nack_seen_with_the_stop);
+    RUN_TEST(test_lpi2c_a_read_the_target_stops_answering_times_out);
+    RUN_TEST(test_lpi2c_a_read_byte_lost_to_another_master_is_busy);
+    RUN_TEST(test_lpi2c_a_stale_rdf_over_an_empty_fifo_is_not_a_byte);
     RUN_TEST(test_lpi2c_zero_length_touches_nothing);
     RUN_TEST(test_lpi2c_clock_at_24mhz);
     RUN_TEST(test_lpi2c_clock_at_16mhz);
     RUN_TEST(test_lpi2c_clock_refuses_a_rate_it_cannot_make);
     RUN_TEST(test_lpi2c_init_refuses_a_rate_and_touches_nothing);
     RUN_TEST(test_base_zero_refuses);
+    RUN_TEST(test_spi_and_one_wire_are_unsupported_and_touch_nothing);
     return UNITY_END();
 }
