@@ -765,19 +765,21 @@ static void test_a_close_with_no_memory_for_the_fin_resets(void)
     TEST_ASSERT_EQUAL_UINT(1, abort_calls);
 }
 
-/* hal_eth_wire_tcp.c:83-91: an error on the connection whose close finds no
- * memory for the FIN resets the pcb, as tfw_h5_wire_finish does (226-227),
- * and tells lwIP so with ERR_ABRT (tcp.h, tcp_recv_fn), or the pcb is left
- * open with no callback to close it again: one of the two MEMP_NUM_TCP_PCB. */
-static void test_an_error_whose_close_has_no_memory_aborts_the_pcb(void)
+/* hal_eth_wire_tcp.c:83-94: an error on the connection closes the pcb once
+ * and hands it to lwIP. The linked lwIP's tcp_close answers a FIN it has no
+ * memory for with ERR_OK and TF_CLOSEPEND, and tcp_fasttmr sends the FIN
+ * later (third_party/lwip/src/core/tcp.c, tcp_close_shutdown_fin), so the
+ * fake's ERR_OK close is that deferred close: the callback must not reset
+ * the pcb, must not tell lwIP ERR_ABRT for a pcb it did not abort (tcp.h,
+ * tcp_recv_fn), and the link has let the connection go. */
+static void test_an_error_on_the_connection_leaves_its_deferred_close_to_lwip(void)
 {
     static const uint8_t bytes[2] = { 1u, 2u };
 
-    fail_close = ERR_MEM;
-    TEST_ASSERT_EQUAL(ERR_ABRT, recv_cb(cb_arg, &conn, NULL, ERR_ABRT));
+    TEST_ASSERT_EQUAL(ERR_OK, recv_cb(cb_arg, &conn, NULL, ERR_ABRT));
     TEST_ASSERT_EQUAL_UINT(1, close_calls);
     TEST_ASSERT_EQUAL_PTR(&conn, closed);
-    TEST_ASSERT_EQUAL_UINT(1, abort_calls);
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
     TEST_ASSERT_NULL(err_cb);                                  /* no wire_err for it */
     TEST_ASSERT_EQUAL_UINT16(2u, tfw_h5_wire_send(bytes, 2u)); /* gone: dropped */
     TEST_ASSERT_EQUAL_UINT(0, sent_len);
@@ -853,7 +855,7 @@ int main(void)
     RUN_TEST(test_a_request_split_across_a_pbuf_chain_is_answered);
     RUN_TEST(test_a_full_receive_window_lands_whole);
     RUN_TEST(test_a_close_with_no_memory_for_the_fin_resets);
-    RUN_TEST(test_an_error_whose_close_has_no_memory_aborts_the_pcb);
+    RUN_TEST(test_an_error_on_the_connection_leaves_its_deferred_close_to_lwip);
     RUN_TEST(test_an_abort_resets_the_connection_once_and_redials_after_the_wait);
     RUN_TEST(test_the_connection_sends_at_once_and_reopens_the_window_it_read);
     return UNITY_END();
