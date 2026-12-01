@@ -87,7 +87,11 @@ static err_t wire_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err
         if (pcb == wire_pcb) {
             wire_forget();
         }
-        (void)tcp_close(pcb);
+        if (tcp_close(pcb) != ERR_OK) {
+            tcp_err(pcb, NULL);         /* no wire_err for a pcb we reset */
+            tcp_abort(pcb);             /* no memory for the FIN: reset */
+            return ERR_ABRT;
+        }
         return ERR_OK;
     }
     if (pcb != wire_pcb) {
