@@ -673,7 +673,7 @@ struct tfw_ele_attest_layout {
  * for a nonce other than 4 or 16 bytes; TFW_ELE_E_LAYOUT, unbuilt, when the
  * layout's id or report size is 0, its sizes exceed TFW_ELE_MSG_WORDS or are
  * under two words, or a field's word is the header or past the request (or
- * the CRC word). */
+ * the CRC word), or two fields (the nonce's words counted) share a word. */
 int32_t tfw_ele_dev_attest_cmd(struct tfw_ele_msg *m, const struct tfw_ele_attest_layout *l,
                                uint32_t session, const uint8_t *nonce, uint32_t nonce_len,
                                uint64_t buf_addr);
