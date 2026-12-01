@@ -545,7 +545,7 @@ class _Decoded(str):
     comment-stripped, read as an alias or split as a flow."""
 
 
-def _block_text(header, content, col):
+def _block_text(header, content, col, eol=True):
     """Return the text of a block scalar as YAML decodes it. Only the
     content indentation is removed: col plus the header's indentation
     indicator, else the indentation of the first non-blank content line;
@@ -553,7 +553,9 @@ def _block_text(header, content, col):
     between two non-blank lines that are not more indented into a space, a
     blank line between them being one break. Chomping: `-` strips every
     trailing break, `+` keeps them all (trailing blank lines included), none
-    (clip) keeps one."""
+    (clip) keeps one. eol is whether the last content line ends with a line
+    break: False only for content that reaches the end of a file with no
+    final line break, whose last line then adds no break to chomp."""
     digits = [c for c in header if c.isdigit()]
     if digits:
         indent = col + int(digits[0])
@@ -587,14 +589,19 @@ def _block_text(header, content, col):
                 text += "\n" * empty if empty else " "
             text += line
             prev, empty = line, 0
+    # The line breaks after the last non-blank line: one per content line
+    # from it on, less the last line's when the file ends without one.
+    breaks = (1 if body else 0) + trailing
+    if not eol and content:
+        breaks -= 1
     if "-" in header:
         return text
     if "+" in header:
-        return text + "\n" * ((1 if body else 0) + trailing)
-    return text + "\n" if body else text
+        return text + "\n" * breaks
+    return text + "\n" if body and breaks else text
 
 
-def _read_value(lines, i, col, value, skip):
+def _read_value(lines, i, col, value, skip, eol=True):
     """Return (value, last): the raw value of a key or `-` at column col on
     line i, read to `last`, the last line it takes; (None, len(lines)) for a
     flow that never closes. The value is decoded before any label is read
@@ -602,7 +609,9 @@ def _read_value(lines, i, col, value, skip):
     - a block scalar header (`>-`, `|`, anchored, tagged or with a
       ` # comment`) is the text of its content lines, every blank line or
       line deeper than col after it (see _scalar_lines and _block_text),
-      returned as a _Decoded label, whitespace and all;
+      returned as a _Decoded label, whitespace and all; eol is whether the
+      file ends with a line break, which matters to content that reaches
+      the end of the file;
     - a flow list or mapping is read to the line where it closes (_flow);
     - a plain or quoted scalar takes the following lines deeper than col
       that are not a key, an item, a comment or block scalar content
@@ -615,7 +624,8 @@ def _read_value(lines, i, col, value, skip):
         j = i + 1
         while j < len(lines) and (not lines[j].strip() or _indent(lines[j]) > col):
             j += 1
-        return _Decoded(_block_text(node, lines[i + 1 : j], col)), j - 1
+        text = _block_text(node, lines[i + 1 : j], col, eol or j < len(lines))
+        return _Decoded(text), j - 1
     if node.startswith(("[", "{")):
         return _flow(lines, i, node)
     if not node or node.startswith("*"):
@@ -781,6 +791,8 @@ def plain_labels(text):
     (see _scalar_lines).
     """
     lines = text.splitlines()
+    # Whether the last line ends with a line break (splitlines drops it).
+    eol = text.endswith(("\n", "\r"))
     skip = _scalar_lines(lines)
     anchors = _anchors(lines, skip)
     keys, flows = _job_keys(lines, skip)
@@ -797,7 +809,7 @@ def plain_labels(text):
         col = _line_node(line)[0]
         if col is None:
             col = len(key.group(1))
-        value, done = _read_value(lines, i, col, key.group(3), skip)
+        value, done = _read_value(lines, i, col, key.group(3), skip, eol)
         if value is None:
             # A flow that never closes yields nothing; read on from line i.
             done = i
@@ -821,7 +833,7 @@ def plain_labels(text):
                 listed = list_indent is not None
                 if item and listed and len(item.group(1)) >= list_indent:
                     dash = len(item.group(1))
-                    value, last = _read_value(lines, j, dash, item.group(2), skip)
+                    value, last = _read_value(lines, j, dash, item.group(2), skip, eol)
                     for label in _labels(value or "", anchors, j):
                         yield j + 1, label
                     continue
@@ -829,7 +841,7 @@ def plain_labels(text):
                 depth = len(lines[j]) - len(lines[j].lstrip())
                 if listed and not item and not entry and depth > list_indent:
                     # The value of the empty key, on the next line.
-                    value, last = _read_value(lines, j, col, lines[j], skip)
+                    value, last = _read_value(lines, j, col, lines[j], skip, eol)
                     for label in _value_labels(value or "", anchors, j):
                         yield j + 1, label
                     list_indent = None
@@ -839,7 +851,7 @@ def plain_labels(text):
                 list_indent = None
                 if _key_name(entry.group(2)) == "labels":
                     value, last = _read_value(
-                        lines, j, len(entry.group(1)), entry.group(3) or "", skip
+                        lines, j, len(entry.group(1)), entry.group(3) or "", skip, eol
                     )
                     if value is None:
                         break
