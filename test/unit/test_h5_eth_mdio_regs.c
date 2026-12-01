@@ -393,6 +393,30 @@ void test_init_keeps_every_other_pins_mode_speed_pull_and_function(void)
     }
 }
 
+/*
+ * hal_eth_mdio.c eth_pin sets each RMII pin's mode, speed, pull and function
+ * but never its output type: a pin an earlier image, a bootloader or a
+ * debugger left open-drain (OTYPER 1) stays open-drain on AF11, so TX_EN,
+ * TXD0/1 and MDC cannot drive high. Init makes the nine pins push-pull, as
+ * hal_gpio.c's mode does, and keeps every other pin's OTYPER bit.
+ */
+void test_init_makes_the_rmii_pins_push_pull_and_keeps_the_others(void)
+{
+    regfile_model_poke(TFW_H5_GPIOA_BASE + TFW_H5_GPIO_STRIDE * 0u + 0x04u, 0xFFFFu);
+    regfile_model_poke(TFW_H5_GPIOA_BASE + TFW_H5_GPIO_STRIDE * 2u + 0x04u, 0xFFFFu);
+    regfile_model_poke(TFW_H5_GPIOA_BASE + TFW_H5_GPIO_STRIDE * 6u + 0x04u, 0xFFFFu);
+    tfw_h5_eth_mdio_init();
+    /* PA1, PA2, PA7 */
+    TEST_ASSERT_EQUAL_HEX32(0xFF79u,
+                            regfile_model_peek(TFW_H5_GPIOA_BASE + TFW_H5_GPIO_STRIDE * 0u + 0x04u));
+    /* PC1, PC4, PC5 */
+    TEST_ASSERT_EQUAL_HEX32(0xFFCDu,
+                            regfile_model_peek(TFW_H5_GPIOA_BASE + TFW_H5_GPIO_STRIDE * 2u + 0x04u));
+    /* PG11, PG12, PG13 */
+    TEST_ASSERT_EQUAL_HEX32(0xC7FFu,
+                            regfile_model_peek(TFW_H5_GPIOA_BASE + TFW_H5_GPIO_STRIDE * 6u + 0x04u));
+}
+
 /* tfw_h5_eth_probe, the ETH_PROBE build's boot line (hal_uart.c
  * eth_probe_line): the init, then the scan through the register driver. */
 void test_the_probe_line_names_the_phy_the_register_driver_reads(void)
@@ -549,6 +573,7 @@ int main(void)
     RUN_TEST(test_init_turns_the_sbs_clock_on_before_it_writes_pmcr);
     RUN_TEST(test_init_puts_the_rmii_pins_on_af11);
     RUN_TEST(test_init_keeps_every_other_pins_mode_speed_pull_and_function);
+    RUN_TEST(test_init_makes_the_rmii_pins_push_pull_and_keeps_the_others);
     RUN_TEST(test_the_probe_line_names_the_phy_the_register_driver_reads);
     RUN_TEST(test_the_probe_line_says_none_when_every_address_reads_ffff);
     RUN_TEST(test_the_probe_line_says_none_on_a_hung_mdio);
