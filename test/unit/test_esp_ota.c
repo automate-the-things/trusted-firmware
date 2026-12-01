@@ -819,10 +819,33 @@ static void test_a_failed_record_write_sets_no_boot_slot(void)
     stage_signed(2u);
     mock_esp.auth_err = TFW_ERR_INTERNAL;
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, authorized_activate(1u));
-    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.auth_writes);
+    /* The stale confirm erase fails first: no activate record is written. */
+    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.confirm_writes);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.auth_writes);
     TEST_ASSERT_EQUAL_UINT(0u, mock_esp.set_boots);
     TEST_ASSERT_EQUAL(ESP_OTA_IMG_UNDEFINED, mock_esp.state[1]);
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_sys_reset_pending());
+}
+
+/* Codex round 2 on #1318: a reset between layer 0 marking the trial VALID
+ * and clearing the confirm request leaves the signed request in tfw_auth.
+ * The next activation must erase it, so only an OTA_CONFIRM sent during the
+ * new trial can confirm that trial. */
+static void test_activate_erases_a_confirm_record_left_by_an_earlier_trial(void)
+{
+    uint8_t blank[TFW_BOOT_CONFIRM_LEN];
+
+    memset(mock_esp.confirm, 0xA5, sizeof mock_esp.confirm);
+    mock_esp.confirm[0] = (uint8_t)TFW_BOOT_CONFIRM_MAGIC;
+    memcpy(&mock_esp.confirm[TFW_BOOT_CONFIRM_O_SIG], sig, 64u);
+    memset(blank, 0xFF, sizeof blank);
+
+    stage_signed(2u);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+    TEST_ASSERT_EQUAL_MEMORY(blank, mock_esp.confirm, sizeof blank);
+    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.confirm_writes);
+    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.auth_writes);
+    TEST_ASSERT_EQUAL_UINT(1u, mock_esp.set_boots);
 }
 
 static void test_a_refused_set_boot_is_bad_state_and_no_reset(void)
@@ -1145,6 +1168,7 @@ int main(void)
     RUN_TEST(test_activate_refuses_a_secure_version_other_than_the_trailers);
     RUN_TEST(test_activate_refuses_an_image_esp_idf_cannot_walk);
     RUN_TEST(test_a_failed_record_write_sets_no_boot_slot);
+    RUN_TEST(test_activate_erases_a_confirm_record_left_by_an_earlier_trial);
     RUN_TEST(test_a_refused_set_boot_is_bad_state_and_no_reset);
     RUN_TEST(test_an_image_that_ends_inside_its_digest_is_refused);
     RUN_TEST(test_an_image_that_ends_past_the_slot_is_refused);
