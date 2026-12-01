@@ -77,9 +77,16 @@ static tfw_status_t i2c_up(void)
     };
 
     cfg.flags.enable_internal_pullup = 1;
-    if (i2c_bus == NULL && i2c_new_master_bus(&cfg, &i2c_bus) != ESP_OK) {
-        i2c_bus = NULL;
-        return TFW_ERR_UNSUPPORTED;
+    if (i2c_bus == NULL) {
+        if (i2c_new_master_bus(&cfg, &i2c_bus) != ESP_OK) {
+            i2c_bus = NULL;
+            return TFW_ERR_UNSUPPORTED;
+        }
+        /* The bus init takes SDA and SCL open-drain, so they are no longer
+         * MODE outputs a capture loops back (#48, Codex P1). A refused bus
+         * takes no pad and releases nothing. */
+        tfw_esp_gpio_release(TFW_ESP_I2C_SDA_GPIO);
+        tfw_esp_gpio_release(TFW_ESP_I2C_SCL_GPIO);
     }
     return TFW_OK;
 }
