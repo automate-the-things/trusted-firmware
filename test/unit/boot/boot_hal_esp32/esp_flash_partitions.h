@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #define ESP_PARTITION_MAGIC        0x50AA
+#define PART_TYPE_DATA             0x01
 #define ESP_PARTITION_TABLE_OFFSET 0x8000
 #define ESP_PARTITION_TABLE_MAX_LEN 0xC00
 
