@@ -47,20 +47,20 @@ tfw_status_t tfw_l0_floor_parse(const uint8_t rec[TFW_L0_FLOOR_LEN], uint32_t *f
 
 /*
  * The floor from both copies: the higher of the copies that parse, TFW_OK.
- * When no copy parses, *floor = 0 and TFW_ERR_NOT_PROVISIONED (a fresh
- * device: the caller logs it and gates against 0).
+ * When both copies are erased (no magic), *floor = 0 and
+ * TFW_ERR_NOT_PROVISIONED (a fresh device: the caller logs it and gates
+ * against 0). When no copy parses and either one is torn (magic, bad CRC), a
+ * floor was written and is lost: TFW_ERR_CRC with *floor untouched, and the
+ * caller boots nothing (fail closed).
  */
 tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
                                const uint8_t b[TFW_L0_FLOOR_LEN], uint32_t *floor);
 
-#if TFW_L0_FUSE_FLOOR
-/* Board HAL, read only: the fuse-backed floor. Not defined by layer 0's portable code. */
-tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out);
-#endif
-
 /*
  * The floor in force. Flag off: the software floor. Flag on: the higher of the
- * software floor and the fuse floor; a failed fuse read is returned with *out
+ * software floor and the fuse floor, read by the board HAL's read-only
+ * tfw_l0_fuse_floor_read(uint32_t *out), declared in l0_floor.c under the
+ * flag and defined by no layer-0 file yet (a flag-on build must link one); a failed fuse read is returned with *out
  * untouched (fail closed: the caller boots nothing).
  */
 tfw_status_t tfw_l0_floor_in_force(uint32_t soft, uint32_t *out);

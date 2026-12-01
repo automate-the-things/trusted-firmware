@@ -24,6 +24,8 @@ static uint32_t fuse_val;
 static tfw_status_t fuse_st;
 static unsigned fuse_reads;
 
+tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out);
+
 tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out)
 {
 	fuse_reads++;
@@ -156,14 +158,30 @@ static void test_no_valid_copy_is_floor_zero_and_not_provisioned(void)
 	erased(b);
 	TEST_ASSERT_EQUAL_INT(TFW_ERR_NOT_PROVISIONED, tfw_l0_floor_load(a, b, &floor));
 	TEST_ASSERT_EQUAL_UINT32(0, floor);
+}
+
+/*
+ * A torn copy carries the magic: a floor was written. With no valid copy left
+ * the floor is lost, not absent, so the load fails closed and never reads it
+ * as a fresh device's floor 0 (which would let any older image boot).
+ */
+static void test_torn_copies_with_no_valid_one_fail_closed(void)
+{
+	uint8_t a[TFW_L0_FLOOR_LEN], b[TFW_L0_FLOOR_LEN];
+	uint32_t floor = SENTINEL;
 
 	rec_with(5, a);
 	a[TFW_L0_FLOOR_O_CRC] ^= 0x01;
 	rec_with(6, b);
 	b[TFW_L0_FLOOR_O_VER] ^= 0x01;
-	floor = SENTINEL;
-	TEST_ASSERT_EQUAL_INT(TFW_ERR_NOT_PROVISIONED, tfw_l0_floor_load(a, b, &floor));
-	TEST_ASSERT_EQUAL_UINT32(0, floor);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+
+	erased(a);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(b, a, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
 }
 
 static void test_an_equal_version_is_accepted(void)
@@ -288,6 +306,7 @@ int main(void)
 	RUN_TEST(test_a_torn_record_is_refused);
 	RUN_TEST(test_the_floor_is_the_higher_valid_copy);
 	RUN_TEST(test_no_valid_copy_is_floor_zero_and_not_provisioned);
+	RUN_TEST(test_torn_copies_with_no_valid_one_fail_closed);
 	RUN_TEST(test_an_equal_version_is_accepted);
 	RUN_TEST(test_a_higher_version_is_accepted);
 	RUN_TEST(test_a_lower_version_is_refused);

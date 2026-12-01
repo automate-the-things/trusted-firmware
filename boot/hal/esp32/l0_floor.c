@@ -12,6 +12,11 @@
 #include "boot_image.h"
 #include "crc16.h"
 
+#if TFW_L0_FUSE_FLOOR
+/* Board HAL, read only: the fuse-backed floor. Only a flag-on build calls it. */
+tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out);
+#endif
+
 void tfw_l0_floor_record(uint32_t floor, uint8_t rec[TFW_L0_FLOOR_LEN])
 {
 	uint16_t crc;
@@ -46,10 +51,13 @@ tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
                                const uint8_t b[TFW_L0_FLOOR_LEN], uint32_t *floor)
 {
 	uint32_t fa = 0, fb = 0;
-	int ok_a = tfw_l0_floor_parse(a, &fa) == TFW_OK;
-	int ok_b = tfw_l0_floor_parse(b, &fb) == TFW_OK;
+	tfw_status_t sa = tfw_l0_floor_parse(a, &fa);
+	tfw_status_t sb = tfw_l0_floor_parse(b, &fb);
 
-	if (!ok_a && !ok_b) {
+	if (sa != TFW_OK && sb != TFW_OK) {
+		/* A torn copy is a floor once written: never read it as a fresh device. */
+		if (sa != TFW_ERR_NOT_PROVISIONED || sb != TFW_ERR_NOT_PROVISIONED)
+			return TFW_ERR_CRC;
 		*floor = 0;
 		return TFW_ERR_NOT_PROVISIONED;
 	}
