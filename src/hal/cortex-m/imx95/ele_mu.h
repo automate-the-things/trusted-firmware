@@ -588,7 +588,8 @@ struct tfw_ele_del_layout {
  * the key `key_id`, the strict-operation flag always set. 0, or
  * TFW_ELE_E_LAYOUT, unbuilt, when the layout's id is 0, its sizes exceed
  * TFW_ELE_MSG_WORDS or are under two words, or a field's word is the header
- * or past the request (or the CRC word). */
+ * or past the request (or the CRC word), or two of the handle, key id and
+ * flags share a word. */
 int32_t tfw_ele_key_delete_cmd(struct tfw_ele_msg *m, const struct tfw_ele_del_layout *l,
                                uint32_t mgmt, uint32_t key_id);
 

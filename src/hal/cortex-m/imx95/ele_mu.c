@@ -564,7 +564,8 @@ int32_t tfw_ele_key_delete_cmd(struct tfw_ele_msg *m, const struct tfw_ele_del_l
     if (l->command == 0u || l->cmd_words < 2u || l->cmd_words > TFW_ELE_MSG_WORDS
         || l->rsp_words < 2u || l->rsp_words > TFW_ELE_MSG_WORDS || l->flags_shift > 24u
         || l->w_handle == 0u || l->w_handle > last || l->w_key == 0u || l->w_key > last
-        || l->w_flags == 0u || l->w_flags > last) {
+        || l->w_flags == 0u || l->w_flags > last || l->w_key == l->w_handle
+        || l->w_flags == l->w_handle || l->w_flags == l->w_key) {
         return TFW_ELE_E_LAYOUT;
     }
     msg_start(m, l->command, l->cmd_words);
