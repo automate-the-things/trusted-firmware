@@ -1765,6 +1765,60 @@ static void test_a_verification_close_never_answered_times_out(void)
     TEST_ASSERT_EQUAL_UINT32(2u, m->ele.req_len);   /* sent in full */
 }
 
+static void test_a_verification_open_answered_short_is_refused_unread(void)
+{
+    uint32_t handle = 0x0BADu;
+
+    sv_open_reply(0x5E7A0001u);
+    reply[0] = 0xE1800206u;   /* two words where the open's response is three */
+    reply_n  = 2u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE,
+                            tfw_ele_sign_ver_open(&chan, 0x00C0FFEEu, &handle, NULL));
+    m = tfw_imx95_model_get();   /* the last read lands */
+    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
+}
+
+static void test_a_verification_open_answered_as_a_signature_open_is_refused(void)
+{
+    uint32_t handle = 0x0BADu;
+
+    sv_open_reply(0x5E7A0001u);
+    reply[0] = 0xE1700306u;   /* command 0x70 echoed */
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_COMMAND,
+                            tfw_ele_sign_ver_open(&chan, 0x00C0FFEEu, &handle, NULL));
+    TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
+}
+
+static void test_a_verification_open_never_answered_times_out(void)
+{
+    uint32_t handle = 0x0BADu;
+
+    m->ele.enclave = NULL;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT,
+                            tfw_ele_sign_ver_open(&chan, 0x00C0FFEEu, &handle, NULL));
+    TEST_ASSERT_EQUAL_UINT32(6u, m->ele.req_len);   /* sent in full */
+    TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
+}
+
+static void test_a_verification_close_answered_long_is_refused_unread(void)
+{
+    sv_close_reply();
+    reply[0] = 0xE1810306u;   /* three words where the close's response is two */
+    reply[2] = 0u;
+    reply_n  = 3u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_sign_ver_close(&chan, 0x5E7A0001u, NULL));
+    m = tfw_imx95_model_get();   /* the last read lands */
+    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+}
+
+static void test_a_verification_close_answered_as_a_signature_close_is_refused(void)
+{
+    sv_close_reply();
+    reply[0] = 0xE1710206u;   /* command 0x71 echoed */
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_COMMAND, tfw_ele_sign_ver_close(&chan, 0x5E7A0001u, NULL));
+}
+
 /* SIGNATURE_VERIFY (0x82) */
 static struct tfw_ele_verify es256_verify(void)
 {
@@ -1879,6 +1933,17 @@ static void test_a_verify_with_another_scheme_is_not_sent(void)
     struct tfw_ele_verify v = es256_verify();
 
     v.scheme = 0x06000610u;   /* ECDSA with SHA-512 */
+    verify_reply(0x5A3CC3A5u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_KEY_TYPE, tfw_ele_sign_verify(&chan, 0x5E7A0001u, &v, NULL, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+}
+
+static void test_a_verify_with_a_key_type_other_than_nist_is_not_sent(void)
+{
+    struct tfw_ele_verify v = es256_verify();
+
+    v.key_type = 0x7130u;   /* HSM_KEY_TYPE_ECC_BP_R1 */
     verify_reply(0x5A3CC3A5u);
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_KEY_TYPE, tfw_ele_sign_verify(&chan, 0x5E7A0001u, &v, NULL, NULL));
     m = tfw_imx95_model_get();
@@ -2796,6 +2861,11 @@ int main(void)
     RUN_TEST(test_a_good_verification_close_sends_the_handle);
     RUN_TEST(test_a_verification_close_on_a_closed_handle_is_a_handle_error);
     RUN_TEST(test_a_verification_close_never_answered_times_out);
+    RUN_TEST(test_a_verification_open_answered_short_is_refused_unread);
+    RUN_TEST(test_a_verification_open_answered_as_a_signature_open_is_refused);
+    RUN_TEST(test_a_verification_open_never_answered_times_out);
+    RUN_TEST(test_a_verification_close_answered_long_is_refused_unread);
+    RUN_TEST(test_a_verification_close_answered_as_a_signature_close_is_refused);
     RUN_TEST(test_a_good_verify_passes);
     RUN_TEST(test_a_verify_that_fails_is_a_bad_signature_not_a_transport_error);
     RUN_TEST(test_a_verify_status_neither_passed_nor_failed_is_a_bad_signature);
@@ -2803,6 +2873,7 @@ int main(void)
     RUN_TEST(test_a_verify_on_a_closed_service_is_a_verification_service_error);
     RUN_TEST(test_a_verify_with_no_service_is_not_sent);
     RUN_TEST(test_a_verify_with_another_scheme_is_not_sent);
+    RUN_TEST(test_a_verify_with_a_key_type_other_than_nist_is_not_sent);
     RUN_TEST(test_a_verify_with_a_key_other_than_p256_is_not_sent);
     RUN_TEST(test_a_verify_with_a_short_key_is_not_sent);
     RUN_TEST(test_a_verify_with_a_short_signature_is_not_sent);
