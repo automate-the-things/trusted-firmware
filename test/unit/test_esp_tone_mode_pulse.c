@@ -26,6 +26,8 @@ static const tfw_pinref_t other = { 22u };
 static const tfw_pinref_t adc_pin = { 20u };
 /* The profile's SPI MISO pad here (mk/host.mk), and a CS for the transfer. */
 static const tfw_pinref_t miso_pin = { 33u };
+static const tfw_pinref_t sda_pin = { 30u };
+static const tfw_pinref_t scl_pin = { 31u };
 static const tfw_pinref_t spi_cs   = { 35u };
 static uint16_t iv[4];
 static uint8_t  n;
@@ -262,6 +264,8 @@ void setUp(void)
     (void)tfw_hal_gpio_mode(&other, TFW_PIN_INPUT);
     (void)tfw_hal_gpio_mode(&adc_pin, TFW_PIN_INPUT);
     (void)tfw_hal_gpio_mode(&miso_pin, TFW_PIN_INPUT);
+    (void)tfw_hal_gpio_mode(&sda_pin, TFW_PIN_INPUT);
+    (void)tfw_hal_gpio_mode(&scl_pin, TFW_PIN_INPUT);
     mock_rmt_reset();
     stops    = 0u;
     toggling = 0u;
@@ -439,6 +443,28 @@ static void test_a_mode_output_pin_a_1wire_reset_takes_is_not_looped_back(void)
     TEST_ASSERT_EQUAL_UINT(0u, mock_rmt.cfg.flags.io_loop_back);
 }
 
+/* The I2C bus init takes SDA and SCL open-drain: a capture on either after
+ * it must not select the RMT loop back that drives the pad push-pull
+ * against a slave (#48, Codex P1). The first and only bus made here. */
+static void test_a_mode_output_pin_the_i2c_bus_takes_is_not_looped_back(void)
+{
+    static const rmt_symbol_word_t f[] = { SYM(1, 80, 0, 0) };
+    const tfw_pinref_t *pins[2] = { &sda_pin, &scl_pin };
+    uint8_t w[1] = { 0x5au };
+    unsigned i;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&sda_pin, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&scl_pin, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(0x50u, w, 1u, NULL, 0u));
+
+    for (i = 0u; i < 2u; i++) {
+        mock_rmt_reset();
+        mock_rmt_chunk(f, 1u, 1u);
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pulse_capture(pins[i], 1u, iv, 4u, 1000u, &n));
+        TEST_ASSERT_EQUAL_UINT(0u, mock_rmt.cfg.flags.io_loop_back);
+    }
+}
+
 static void test_mode_over_a_refused_stop_releases_the_pin_and_a_retry_stops_the_tone(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 1000u));
@@ -518,6 +544,7 @@ int main(void)
     RUN_TEST(test_a_mode_output_pin_an_adc_read_takes_is_not_looped_back);
     RUN_TEST(test_a_mode_output_pin_the_spi_bus_takes_for_miso_is_not_looped_back);
     RUN_TEST(test_a_mode_output_pin_a_1wire_reset_takes_is_not_looped_back);
+    RUN_TEST(test_a_mode_output_pin_the_i2c_bus_takes_is_not_looped_back);
     RUN_TEST(test_mode_over_a_refused_stop_releases_the_pin_and_a_retry_stops_the_tone);
     return UNITY_END();
 }

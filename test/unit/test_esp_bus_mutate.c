@@ -286,10 +286,12 @@ void tfw_esp_pwm_release(int gpio)
  * the trace like the tone release. */
 static unsigned n_gpio_rel;
 static int      gpio_rel_seen;
+static uint64_t gpio_rel_mask;
 void tfw_esp_gpio_release(int gpio)
 {
     n_gpio_rel++;
     gpio_rel_seen = gpio;
+    gpio_rel_mask |= 1ULL << gpio;
 }
 
 /* -------------------------------------------------------------------- tests */
@@ -311,6 +313,7 @@ void setUp(void)
     tone_rel_seen = pwm_rel_seen = -1;
     n_gpio_rel    = 0u;
     gpio_rel_seen = -1;
+    gpio_rel_mask = 0u;
     rd_seen = NULL;
 }
 
@@ -333,6 +336,8 @@ static void test_a_failed_i2c_bus_is_unsupported_and_tried_again(void)
     ntrace = 0u;
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_i2c_xfer(0x50u, NULL, 0u, NULL, 0u));
     TEST_ASSERT_EQUAL_UINT(1u, ntrace);
+    /* A refused bus takes no pad. */
+    TEST_ASSERT_EQUAL_UINT(0u, n_gpio_rel);
 }
 
 static void test_the_i2c_bus_is_made_once_on_the_profiles_pins(void)
@@ -349,11 +354,16 @@ static void test_the_i2c_bus_is_made_once_on_the_profiles_pins(void)
     /* No init yet: the default rate. */
     TEST_ASSERT_EQUAL_UINT32(TFW_I2C_DEFAULT_HZ, dev_cfg.scl_speed_hz);
     TEST_ASSERT_EQUAL_INT((long)(uintptr_t)BUS(1), find_op(E_DEV_ADD)->a);
+    /* The new bus takes SDA and SCL open-drain: both MODE records end. */
+    TEST_ASSERT_EQUAL_UINT(2u, n_gpio_rel);
+    TEST_ASSERT_TRUE((gpio_rel_mask & (1ULL << TFW_ESP_I2C_SDA_GPIO)) != 0u);
+    TEST_ASSERT_TRUE((gpio_rel_mask & (1ULL << TFW_ESP_I2C_SCL_GPIO)) != 0u);
 
     ntrace = 0u;
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(0x51u, NULL, 0u, NULL, 0u));
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(0x51u, wbuf, 1u, NULL, 0u));
     TEST_ASSERT_EQUAL_UINT(0u, count_op(E_BUS_NEW));
+    TEST_ASSERT_EQUAL_UINT(2u, n_gpio_rel);
     TEST_ASSERT_EQUAL_INT((long)(uintptr_t)BUS(1), find_op(E_PROBE)->a);
 }
 
