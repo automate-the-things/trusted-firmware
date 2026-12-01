@@ -8,7 +8,8 @@ allowlist with the standard library alone (no actionlint binary, no PyYAML), so 
 catches a misspelled self-hosted label on any host; `make lint-actionlint` checks the same in the
 toolchain image. The tests read the allowlist and every job's `runs-on:` key, `jobs.<job>.runs-on`
 only (a `runs-on` action input under `with:` or a `workflow_call` input is no runner), bare or
-quoted (scalar,
+quoted, a quoted `jobs`, `runs-on` or `labels` key decoded before its name is compared, as
+GitHub decodes it (`"runs\\x2don"` is `runs-on`) (scalar,
 list, or group/labels mapping, a flow list or mapping on one line or across several, and a scalar
 or flow value on the line after an empty `runs-on:` or `labels:` key; a flow `labels:` or
 next-line value may also span lines; a key may have spaces before its colon, `runs-on : codex`; a
@@ -80,10 +81,13 @@ GITHUB_HOSTED = {
     "macos-14",
 }
 
-RUNS_ON = re.compile(r"""^(\s*)(?:-\s+)?["']?runs-on["']?\s*:(.*)$""")
+# A mapping key as written: double-quoted, single-quoted or bare; _key_name
+# decodes it before its name is compared.
+KEY_TOKEN = r"""("(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[\w-]+)"""
+RUNS_ON = re.compile(r"^(\s*)(?:-\s+)?" + KEY_TOKEN + r"\s*:(.*)$")
 ITEM = re.compile(r"^(\s*)-\s+(.*)$")
-ENTRY = re.compile(r"^(\s*)[\"']?([\w-]+)[\"']?\s*:(\s.*)?$")
-FLOW_ENTRY = re.compile(r"""^\s*["']?labels["']?\s*:(.*)$""", re.DOTALL)
+ENTRY = re.compile(r"^(\s*)" + KEY_TOKEN + r"\s*:(\s.*)?$")
+FLOW_ENTRY = re.compile(r"^\s*" + KEY_TOKEN + r"\s*:(.*)$", re.DOTALL)
 PROPS = re.compile(r"^(?:[&!]\S*(?:\s+|$))+")
 
 
@@ -257,6 +261,15 @@ def _decode_quoted(text):
     return out
 
 
+def _key_name(token):
+    """Return the name of a mapping key token as YAML decodes it: a quoted
+    key through _decode_quoted (`"runs\\x2don"` is `runs-on`, `'it''s'` is
+    `it's`), a bare one as written."""
+    if len(token) >= 2 and token[0] == token[-1] and token[0] in "'\"":
+        return _decode_quoted(token)
+    return token
+
+
 def _node(text):
     """Return a raw value stripped of its trailing ` # comment`, its blanks and
     a leading anchor (`&r`) and tag (`!!str`); an unquoted alias (`*r`) is
@@ -387,7 +400,7 @@ def _value_labels(value, anchors, i):
     value = _alias(_node(value), anchors, i)
     if value.startswith("{") and value.endswith("}"):
         entries = (FLOW_ENTRY.match(e) for e in _split_flow(value[1:-1]))
-        values = [e.group(1) for e in entries if e]
+        values = [e.group(2) for e in entries if e and _key_name(e.group(1)) == "labels"]
         value = values[0] if values else ""
     yield from _labels(value, anchors, i)
 
@@ -432,7 +445,7 @@ def _flow(lines, i, value):
 
 
 FLOW_RUNS_ON = "<runs-on in a flow mapping>"
-FLOW_KEY = re.compile(r"""["']?runs-on["']?\s*:""")
+FLOW_KEY = re.compile(KEY_TOKEN + r"\s*:")
 
 
 def _flow_runs_on(line):
@@ -444,7 +457,8 @@ def _flow_runs_on(line):
         # quote and expr are the scanner's state before this character.
         outside = quote is None and not expr
         flow = outside and scanner.nest > 0 and before in ("{", ",")
-        if flow and FLOW_KEY.match(line, i):
+        key = FLOW_KEY.match(line, i) if flow else None
+        if key and _key_name(key.group(1)) == "runs-on":
             return True
         if _is_comment(scanner, c, top):
             return False
@@ -678,7 +692,7 @@ def _job_keys(lines, skip):
             continue
         indent, entry = _indent(line), ENTRY.match(line)
         if indent == 0:
-            in_jobs = bool(entry) and entry.group(2) == "jobs"
+            in_jobs = bool(entry) and _key_name(entry.group(2)) == "jobs"
             job_indent = key_indent = None
         elif not in_jobs:
             continue
@@ -778,12 +792,12 @@ def plain_labels(text):
         if i in flows:
             yield i + 1, FLOW_RUNS_ON
         key = RUNS_ON.match(line) if i in keys else None
-        if not key:
+        if not key or _key_name(key.group(2)) != "runs-on":
             continue
         col = _line_node(line)[0]
         if col is None:
             col = len(key.group(1))
-        value, done = _read_value(lines, i, col, key.group(2), skip)
+        value, done = _read_value(lines, i, col, key.group(3), skip)
         if value is None:
             # A flow that never closes yields nothing; read on from line i.
             done = i
@@ -823,7 +837,7 @@ def plain_labels(text):
                 if not entry or len(entry.group(1)) <= indent:
                     break
                 list_indent = None
-                if entry.group(2) == "labels":
+                if _key_name(entry.group(2)) == "labels":
                     value, last = _read_value(
                         lines, j, len(entry.group(1)), entry.group(3) or "", skip
                     )
