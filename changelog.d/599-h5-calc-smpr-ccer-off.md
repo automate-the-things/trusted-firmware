@@ -5,5 +5,5 @@
   pins that tfw_h5_adc_smpr masks a sample-time code to its three bits (0xF
   is 7, 8 is 0, nothing spills into the next channel) and puts channel 19 at
   SMPR2's top field, bits 29:27, and that tfw_h5_pwm_ccer with the channel
-  off clears that channel's CCxE and CCxP and keeps every other bit.
+  off clears that channel's CCxE, CCxP and CCxNP and keeps every other bit.
   Test-only: no firmware changes.
