@@ -20,6 +20,9 @@
  *  - The channel is claimed for the call and given back after it; no free
  *    channel is TFW_ERR_BUSY. While claimed, the driver holds the pin as an
  *    input with its pull-up.
+ *  - A channel rmt_disable refuses is still receiving: the capture is
+ *    TFW_ERR_INTERNAL with nothing reported, the channel is kept, and each
+ *    later capture first retries the disable, TFW_ERR_BUSY until it holds.
  *
  * The receive runs in partial mode, so a frame longer than one buffer reaches
  * the callback in pieces and a signal that never goes quiet still ends at
@@ -52,6 +55,27 @@ typedef struct {
     uint8_t           tick_us;
     volatile uint8_t  done;
 } capture_t;
+
+/* Static, not on the caller's stack: a channel whose disable was refused
+ * still writes them after the call returns. stuck is that channel until a
+ * retry disables it. */
+static rmt_symbol_word_t    rxbuf[SOC_RMT_MEM_WORDS_PER_CHANNEL];
+static capture_t            cap;
+static rmt_channel_handle_t stuck;
+
+/* 1 once no refused channel is held (retrying its disable), else 0. */
+static int unstick(void)
+{
+    if (stuck == NULL) {
+        return 1;
+    }
+    if (rmt_disable(stuck) != ESP_OK) {
+        return 0;
+    }
+    (void)rmt_del_channel(stuck);
+    stuck = NULL;
+    return 1;
+}
 
 /* One level the receiver recorded: skipped until the first at the start
  * level, an interval from there. Returns 1 when the capture is complete. */
@@ -129,7 +153,6 @@ tfw_status_t tfw_hal_pulse_capture(const tfw_pinref_t *p, uint8_t start_level,
                                   uint16_t *out_us, uint8_t max_edges,
                                   uint32_t timeout_us, uint8_t *out_n)
 {
-    rmt_symbol_word_t        buf[SOC_RMT_MEM_WORDS_PER_CHANNEL];
     uint8_t                  tick_us = timeout_us > RMT_IDLE_TICKS_MAX ? 2u : 1u;
     uint32_t                 idle_us = timeout_us > 2u * RMT_IDLE_TICKS_MAX
                                      ? 2u * RMT_IDLE_TICKS_MAX : timeout_us;
@@ -155,10 +178,6 @@ tfw_status_t tfw_hal_pulse_capture(const tfw_pinref_t *p, uint8_t start_level,
         .flags.en_partial_rx = 1u,
     };
     rmt_rx_event_callbacks_t cbs = { .on_recv_done = on_recv };
-    capture_t                c   = {
-        .out = out_us, .max = max_edges, .level = start_level ? 1u : 0u,
-        .tick_us = tick_us,
-    };
     rmt_channel_handle_t     chan = NULL;
     esp_err_t                err;
 
@@ -166,33 +185,45 @@ tfw_status_t tfw_hal_pulse_capture(const tfw_pinref_t *p, uint8_t start_level,
     if (max_edges == 0u) {
         return TFW_ERR_TIMEOUT;
     }
+    if (!unstick()) {
+        return TFW_ERR_BUSY;    /* the refused channel still writes rxbuf and cap */
+    }
+    cap = (capture_t){
+        .out = out_us, .max = max_edges, .level = start_level ? 1u : 0u,
+        .tick_us = tick_us,
+    };
     err = rmt_new_rx_channel(&cfg, &chan);
     if (err != ESP_OK) {
         return status_of(err);
     }
-    err = rmt_rx_register_event_callbacks(chan, &cbs, &c);
+    err = rmt_rx_register_event_callbacks(chan, &cbs, &cap);
     if (err == ESP_OK) {
         err = rmt_enable(chan);
         if (err == ESP_OK) {
-            err = rmt_receive(chan, buf, sizeof buf, &rcv);
+            err = rmt_receive(chan, rxbuf, sizeof rxbuf, &rcv);
             if (err == ESP_OK) {
                 int64_t deadline = esp_timer_get_time()
                                  + (int64_t)timeout_us * ((int64_t)max_edges + 2);
 
-                while (!c.done && esp_timer_get_time() < deadline) {
+                while (!cap.done && esp_timer_get_time() < deadline) {
                 }
             }
-            /* The ISR runs on this core and is off once this returns, so
-             * the capture below is no longer written. */
-            (void)rmt_disable(chan);
+            /* The ISR is off once rmt_disable succeeds. A refused disable
+             * leaves it on: done stops it taking any more into out_us, and
+             * the channel is kept for the next capture's retry. */
+            cap.done = 1u;
+            if (rmt_disable(chan) != ESP_OK) {
+                stuck = chan;
+                return TFW_ERR_INTERNAL;
+            }
         }
     }
     (void)rmt_del_channel(chan);
     if (err != ESP_OK) {
         return status_of(err);
     }
-    *out_n = c.n;
-    return c.n ? TFW_OK : TFW_ERR_TIMEOUT;
+    *out_n = cap.n;
+    return cap.n ? TFW_OK : TFW_ERR_TIMEOUT;
 }
 
 tfw_status_t tfw_hal_pulse_in(const tfw_pinref_t *p, uint8_t level,
