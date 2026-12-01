@@ -2547,6 +2547,80 @@ static void test_a_short_nonce_may_take_the_last_field_word_a_long_one_may_not(v
     TEST_ASSERT_EQUAL_HEX32(req_crc(10u), m->ele.req[9]);
 }
 
+/* Handle 0 is this client's "no handle": every call refuses it unsent. An
+ * open the enclave answers with success but handle 0 must not hand that 0
+ * back as a good handle. */
+static void test_an_open_answered_with_handle_0_is_a_session_error(void)
+{
+    uint32_t handle = 0xA5A5A5A5u, status = 0u;
+
+    open_reply(0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SESSION, tfw_ele_session_open(&chan, 5u, &handle, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+    TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+    TEST_ASSERT_EQUAL_UINT32(3u, m->ele.req_len);   /* it was sent once */
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void test_a_key_store_open_answered_with_handle_0_is_a_key_store_error(void)
+{
+    uint32_t handle = 0xA5A5A5A5u, status = 0u;
+
+    ks_open_reply(0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_KEY_STORE,
+                            tfw_ele_key_store_open(&chan, 0x8A3C1D02u, 0x95u, 0x1234ABCDu, 1u,
+                                                   &handle, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+    TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void test_a_key_management_open_answered_with_handle_0_is_a_key_management_error(void)
+{
+    uint32_t handle = 0xA5A5A5A5u, status = 0u;
+
+    km_open_reply(0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_KEY_MGMT,
+                            tfw_ele_key_mgmt_open(&chan, 0x5EC0057Au, &handle, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+    TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void test_a_signature_open_answered_with_handle_0_is_a_signature_error(void)
+{
+    uint32_t handle = 0xA5A5A5A5u, status = 0u;
+
+    sg_open_reply(0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIGN_GEN,
+                            tfw_ele_sign_gen_open(&chan, 0x5EC0057Au, &handle, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+    TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void test_a_verification_open_answered_with_handle_0_is_a_verification_error(void)
+{
+    uint32_t handle = 0xA5A5A5A5u, status = 0u;
+
+    sv_open_reply(0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIGN_VER,
+                            tfw_ele_sign_ver_open(&chan, 0x00C0FFEEu, &handle, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+    TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -2704,5 +2778,10 @@ int main(void)
     RUN_TEST(test_an_attestation_with_no_layout_is_not_sent);
     RUN_TEST(test_a_long_nonce_may_end_on_the_word_before_the_crc);
     RUN_TEST(test_a_short_nonce_may_take_the_last_field_word_a_long_one_may_not);
+    RUN_TEST(test_an_open_answered_with_handle_0_is_a_session_error);
+    RUN_TEST(test_a_key_store_open_answered_with_handle_0_is_a_key_store_error);
+    RUN_TEST(test_a_key_management_open_answered_with_handle_0_is_a_key_management_error);
+    RUN_TEST(test_a_signature_open_answered_with_handle_0_is_a_signature_error);
+    RUN_TEST(test_a_verification_open_answered_with_handle_0_is_a_verification_error);
     return UNITY_END();
 }
