@@ -1648,9 +1648,10 @@ jobs:
       # commit otherwise. v1.41: every PR run, ci:full or not. No credential is left in the checkout.
       # CUSTOMIZE (trusted-firmware, ruling 218(9)): every PR, a ci:full one
       # too, fetches the full history: the ESP32, OP-TEE and xkms steps diff it.
+      # #1348 (v1.64 merge_group): a merge_group run too, for the ESP32 and OP-TEE diffs.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          fetch-depth: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && '0' || '1' }}
           persist-credentials: false
 
       # v1.38 (owner ruling 633, decision 219(d)): a job that names the
@@ -2478,14 +2479,14 @@ jobs:
       - name: Does any changed file feed the ESP32 build?
         id: esp32
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}  # #1348: merge_group diffs as a PR
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EVENT: ${{ github.event_name }}
           ESP32_PATHS: '^(src/|boot/|include/|boards/esp32|mk/|Makefile$|sdk/go/|tools/suit-emit/|test/integration/esp32/|xkms/go\.(mod|sum)$|build/docker/devcontainer/|scripts/(tool-pins|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|\.github/workflows/ci\.yml$)'
           ESP32_PATHS_EXCLUDE: '^(src/hal/(avr|cortex-m)/|boot/hal/(avr|cortex-m|host)/|mk/arch/(avr|cortex-m))|\.md$'
         run: |
           esp32=false
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
             files=$(git diff --name-only --no-renames "$BASE...$HEAD")
             if printf '%s\n' "$files" | grep -vE "$ESP32_PATHS_EXCLUDE" | grep -qE "$ESP32_PATHS"; then
               esp32=true
@@ -2508,13 +2509,13 @@ jobs:
       - name: Does any changed file feed the OP-TEE job?
         id: optee
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}  # #1348: merge_group diffs as a PR
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EVENT: ${{ github.event_name }}
           OPTEE_PATHS: '^(optee/|mk/optee\.mk$|docs/optee-trustzone/|scripts/optee_run\.py$|mk/docker\.mk$|build/docker/devcontainer/Dockerfile$|docker/packages\.txt$|scripts/(tool-pins|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|\.github/workflows/ci\.yml$)'
         run: |
           optee=false
-          if [ "$EVENT" = pull_request ]; then
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
             files=$(git diff --name-only --no-renames "$BASE...$HEAD")
             # v1.41: CI_FULL_TIER is true on every PR; ci:full is CI_FULL_LABEL.
             if [ "$CI_FULL_LABEL" = true ] || printf '%s\n' "$files" | grep -qE "$OPTEE_PATHS"; then
@@ -3337,7 +3338,7 @@ jobs:
     # runs it too, the full tier proving what the PR tier skipped, so a red
     # main is found at the merge, not the next night.
     needs: [image, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event_name == 'pull_request' && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
+    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # CUSTOMIZE (ruling 220(j)): the 10 min before the stages that the
     # esp32-qemu-test job's sum below counts, then esp32-build (2 min 39 s in
@@ -3475,7 +3476,7 @@ jobs:
     # step saves it. It runs under the optee job's own needs and if.
     name: OP-TEE stack [optee-tools, optee-qemu]
     needs: [image, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event_name == 'pull_request' && needs.preflight.outputs.optee == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
+    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.optee == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
     # CUSTOMIZE (trusted-firmware, run 71052): the stack job saves `optee-4.11.0`
     # and the optee job restores it. On ubuntu-latest (DS-7400) both jobs share the
     # repository's Actions cache.
@@ -3628,7 +3629,7 @@ jobs:
     # Ruling 250 (a): it also needs optee-stack, which saves the cache it
     # restores.
     needs: [image, optee-stack, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event_name == 'pull_request' && needs.preflight.outputs.optee == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
+    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.optee == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
     # CUSTOMIZE (trusted-firmware, run 71052): the stack job saves `optee-4.11.0`
     # and this job restores it. On ubuntu-latest (DS-7400) both jobs share the
     # repository's Actions cache.
@@ -4513,7 +4514,7 @@ jobs:
           # schedule or workflow_dispatch both must run, and a skipped or
           # failed one fails the gate.
           ESP32_CHANGED: ${{ needs.preflight.outputs.esp32 }} # CUSTOMIZE
-          ESP32_PR: ${{ github.event_name == 'pull_request' }} # CUSTOMIZE: ruling 219(5)
+          ESP32_PR: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }} # CUSTOMIZE: ruling 219(5); #1348: a merge_group run is the PR gate
           # CUSTOMIZE (trusted-firmware, #253, as for esp32): an `optee` job
           # (optee-stack and optee, under one if since ruling 250 (a)) may skip only on a PR that changed no OP-TEE path and is not
           # labelled ci:full (the `preflight` job's optee output). On a push,
