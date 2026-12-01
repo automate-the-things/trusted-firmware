@@ -73,6 +73,8 @@ static const esp_partition_t *slot;
 static uint8_t                begins;
 /* The [mode:1] request of the pending activation (m1100 (3)). */
 static uint8_t                activated;
+/* 1 once this session's OTA_ACTIVATE set its slot to boot. */
+static uint8_t                set_boot;
 
 static tfw_status_t from_esp(esp_err_t err)
 {
@@ -114,6 +116,7 @@ void tfw_stage_init(void)
     received = 0u;
     slot     = NULL;
     begins   = 0u;
+    set_boot = 0u;
 }
 
 tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)
@@ -146,6 +149,7 @@ tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)
         (void)esp_ota_abort(handle);   /* a new BEGIN starts over */
     }
     state    = TFW_STAGE_IDLE;
+    set_boot = 0u;
     total    = len;
     received = 0u;
     slot     = next;
@@ -307,15 +311,18 @@ tfw_status_t tfw_stage_activate(void)
         return TFW_ERR_BAD_STATE;
     }
     begins = 0u;   /* a successful activate refills the budget */
+    set_boot = 1u;
     return TFW_OK;
 }
 
 /* RESET's question (#51): this session's OTA_ACTIVATE named its slot in
- * otadata, and no OTA_BEGIN has started over since. */
+ * otadata, and no OTA_BEGIN has started over since. otadata alone is not
+ * enough: after layer 0 refused a trial it still names the refused slot. */
 uint8_t tfw_stage_install_pending(void)
 {
     return (uint8_t)(state == TFW_STAGE_COMPLETE && slot != NULL
-                     && esp_ota_get_boot_partition() == slot);
+                     && esp_ota_get_boot_partition() == slot
+                     && set_boot != 0u);
 }
 
 /* OTA_ACTIVATE [mode:1], src/core/ota_activate.c's wire. That file reads

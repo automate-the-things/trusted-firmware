@@ -835,6 +835,25 @@ static void test_a_refused_set_boot_is_bad_state_and_no_reset(void)
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_sys_reset_pending());
 }
 
+/* The boot after layer 0 refused a trial: otadata still names the refused
+ * slot, PENDING_VERIFY, while the old image runs again. A session this boot
+ * ends into that slot was activated by nobody: it is not an install pending,
+ * and its own authorized OTA_ACTIVATE sets it to boot. */
+static void test_a_session_after_a_refused_trial_is_not_pending(void)
+{
+    stage_signed(2u);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+    mock_esp.state[1] = ESP_OTA_IMG_PENDING_VERIFY;
+    tfw_stage_init();
+    tfw_sys_reset_state();
+    stage_signed(3u);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_stage_install_pending());
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+    TEST_ASSERT_EQUAL_UINT(2u, mock_esp.set_boots);
+    TEST_ASSERT_EQUAL(ESP_OTA_IMG_NEW, mock_esp.state[1]);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_stage_install_pending());
+}
+
 /* check_staged's walk of what ESP-IDF reports: each refusal below is a slot
  * changed after END, as flash wear or a second writer would leave it. */
 static void test_an_image_that_ends_inside_its_digest_is_refused(void)
@@ -1113,6 +1132,7 @@ int main(void)
     RUN_TEST(test_activate_refuses_an_image_esp_idf_cannot_walk);
     RUN_TEST(test_a_failed_record_write_sets_no_boot_slot);
     RUN_TEST(test_a_refused_set_boot_is_bad_state_and_no_reset);
+    RUN_TEST(test_a_session_after_a_refused_trial_is_not_pending);
     RUN_TEST(test_an_image_that_ends_inside_its_digest_is_refused);
     RUN_TEST(test_an_image_that_ends_past_the_slot_is_refused);
     RUN_TEST(test_an_image_with_no_room_for_its_trailer_is_refused);
