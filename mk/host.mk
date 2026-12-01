@@ -422,7 +422,7 @@ $(HOST_DIR)/test_hsm_digest: test/unit/test_hsm_digest.c src/core/hsm_digest.c s
 # test_uccs_v2  the version-2 claims set, eat_profile and the A6 Detached
 #               Submodule Digest under submods (#283), in an HSM build
 $(HOST_DIR)/test_uccs_v2: EXTRA_CFLAGS += -DTFW_FEATURE_HSM=1
-$(HOST_DIR)/test_uccs_v2: test/unit/test_uccs_v2.c src/caps/uccs.c src/core/writer.c src/core/hsm_digest.c \
+$(HOST_DIR)/test_uccs_v2: test/unit/test_uccs_v2.c src/caps/uccs.c src/caps/uccs_v2.c src/core/writer.c src/core/hsm_digest.c \
                           src/core/hsm_record.c src/core/hsm_store_ram.c src/crypto/sha256.c \
                           $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
