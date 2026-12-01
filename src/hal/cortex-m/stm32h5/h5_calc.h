@@ -167,7 +167,9 @@ static inline uint32_t tfw_h5_adc_smpr(uint32_t reg, uint8_t ch, uint32_t smp)
  * at the least, so the wait is never shorter than asked. */
 static inline uint32_t tfw_h5_spins_us(uint32_t cpu_hz, uint32_t us)
 {
-    return (cpu_hz / 1000000u) * us;
+    uint64_t n = ((uint64_t)cpu_hz * us + 999999u) / 1000000u;
+
+    return n > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)n;
 }
 
 /* The waits the ADC bring-up takes (stm32h5xx_ll_adc.h): the regulator's
