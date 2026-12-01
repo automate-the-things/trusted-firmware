@@ -1,4 +1,4 @@
-# code-review-template: v5.13.0 -- the code review in Gitea or GitHub CI for a pull request
+# code-review-template: v5.14.0 -- the code review in Gitea or GitHub CI for a pull request
 # that carries `code-review` and `task:ready`, routed by its labels through
 # route-labels (labels.md §2). Codex on the `codex` runner reviews every such
 # PR; `agent:opencode` adds an advisory COMMENT review by the opencode job on
@@ -30,6 +30,29 @@
 #   COORDINATOR_TURNS         the codex rounds the project coordinator has
 #                             on a `needs-coordinator` PR after the two-round
 #                             stop (v5.9.8, Tenant Agent m2185); default 3
+#
+# v5.14.0 (2026-12-01, owner direction 12-01, with ci-template v1.64): THE
+# MERGE QUEUE. The workflow takes `merge_group` (checks_requested), so the
+# ruleset rule "Require merge queue" can be switched on (by the ruleset
+# owner). No review runs on a queue ref: the review is of the PR head and
+# is done before the PR enters the queue. The new `queue` job alone runs on
+# merge_group and carries the required context `Code Review (codex)` on the
+# queue ref; on every other event it skips under the name `Code Review
+# (merge queue only)`. It reads the queued PR's number from the queue ref
+# (gh-readonly-queue/<base>/pr-<n>-<sha>) and the LIVE PR through the API,
+# and passes only when the PR is open, not a draft, on the queue's base,
+# holds neither needs-owner nor needs-coordinator, and $REVIEWER's latest
+# decisive, non-dismissed review of the PR's head is APPROVED with a body.
+# Anything it cannot read fails closed. Every other job skips on
+# merge_group: supersede, scope and review by their `if:` (the event has no
+# pull_request), review-opencode by its needs, and the gate by a merge_group
+# clause in its `if:` and name, so a skipped gate is `Code Review (not
+# requested)` there, never the required name. The workflow concurrency group
+# puts each merge_group run in its own run-id group, so no queue entry
+# cancels another. Only `Code Review (codex)` is a required context of this
+# workflow (v5.3, v5.11.0); `Codex review`, `Review scope (InfoSec guard)`
+# and `Code Review (opencode)` post skipped on a queue ref. Tests:
+# testdata/code-review-v5140-tests.py.
 #
 # v5.13.0 (2026-11-30, Tenant Agent order 21:20Z: 115 runs queued on
 # ubuntu-latest, Review scope 62, gate 48, Cancel superseded 20): A REVIEW
@@ -968,14 +991,19 @@ on:
   # a draft marked ready is reviewed without a push or a reopen.
   pull_request_target:
     types: [opened, reopened, synchronize, labeled, ready_for_review]
+  # v5.14.0 (header): the merge queue. Only the `queue` job runs on it.
+  merge_group:
+    types: [checks_requested]
 
 # v5.9.4: a group that takes every run the events create lets a newer
 # pending run replace an older one: a `ci:full` label could drop the
 # pending review of a new head. v5.12.18 (header): so only a head-changing
 # event on GitHub shares the PR's group; a `labeled` run, and every Gitea
 # run, is alone in a group named by its run id, which nothing else joins.
+# v5.14.0: a merge_group run has no PR number; it is alone in its run-id
+# group, so no queue entry cancels another.
 concurrency:
-  group: ${{ github.server_url == 'https://github.com' && github.event.action != 'labeled' && format('code-review-pr-{0}', github.event.pull_request.number) || format('code-review-run-{0}', github.run_id) }}
+  group: ${{ github.server_url == 'https://github.com' && github.event_name != 'merge_group' && github.event.action != 'labeled' && format('code-review-pr-{0}', github.event.pull_request.number) || format('code-review-run-{0}', github.run_id) }}
   cancel-in-progress: true
 
 permissions:
@@ -5080,14 +5108,19 @@ jobs:
     # v5.13.0 (header): on GitHub a fork head only; for a head in this
     # repository the codex job carries `Code Review (codex)`, and this job,
     # skipped, is `Code Review (not requested)`, never the required name.
+    # v5.14.0 (header): never on merge_group, where the `queue` job carries
+    # the required name; a merge_group event has no pull_request, so the
+    # fork clause alone would read it as a fork head.
     name: >-
-      ${{ github.event.pull_request.draft != true
+      ${{ github.event_name != 'merge_group'
+      && github.event.pull_request.draft != true
       && (github.server_url != 'https://github.com'
       || github.event.pull_request.head.repo.full_name != github.repository)
       && 'Code Review (codex)' || 'Code Review (not requested)' }}
     needs: [scope, review]
     if: >-
-      always() && github.event.pull_request.draft != true
+      always() && github.event_name != 'merge_group'
+      && github.event.pull_request.draft != true
       && (github.server_url != 'https://github.com'
       || github.event.pull_request.head.repo.full_name != github.repository)
     # v5.12.2: one gate per head. A newer event's gate cancels an older one,
@@ -5454,3 +5487,84 @@ jobs:
               echo "Run $id is newer on $EVENT_SHA and its gate (job $gate) ended red: re-run, so the newest suite reads this approval."
             fi
           done <<<"$newer"
+
+  # v5.14.0 (header): THE MERGE QUEUE'S `Code Review (codex)`. merge_group
+  # only; no review runs here. The queued PR's live state and its standing
+  # $REVIEWER verdict on its head decide; anything unread fails closed.
+  queue:
+    # The required name on merge_group alone: skipped on a pull request
+    # event, it is `Code Review (merge queue only)`, never a skipped
+    # `Code Review (codex)` that would pass the required check (v5.11.0).
+    name: >-
+      ${{ github.event_name == 'merge_group'
+      && 'Code Review (codex)' || 'Code Review (merge queue only)' }}
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      GH_API_TOKEN: ${{ github.token }}
+      REVIEWER: ${{ vars.CODEX_REVIEWER }}
+      REPO_API: ${{ format('https://api.github.com/repos/{0}', github.repository) }}
+      QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+      QUEUE_BASE: ${{ github.event.merge_group.base_ref }}
+      QUEUE_SHA: ${{ github.event.merge_group.head_sha }}
+    steps:
+      - name: Require a Codex approval of the queued PR's head
+        run: |
+          set -euo pipefail
+          shopt -s inherit_errexit
+          fail() { echo "::error::Code Review (codex): $*" >&2; exit 3; }
+          [ -n "$REVIEWER" ] || fail "CODEX_REVIEWER is not set for this repository"
+          [[ $QUEUE_SHA =~ ^[0-9a-f]{40}$ ]] || fail "the event names no queue commit"
+          [[ $QUEUE_BASE == refs/heads/?* ]] || fail "the event names no queue base"
+          base=${QUEUE_BASE#refs/heads/}
+          [[ $QUEUE_REF =~ ^refs/heads/gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]{40}$ ]] ||
+            fail "the queue ref '$QUEUE_REF' names no pull request"
+          pr_num=${BASH_REMATCH[1]}
+          [[ $QUEUE_REF == "refs/heads/gh-readonly-queue/$base/pr-"* ]] ||
+            fail "the queue ref '$QUEUE_REF' is not on the queue base $base"
+          hdr=(-H "Authorization: token $GH_API_TOKEN" -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28')
+          get() { # path -> body; fails unless 2xx
+            local code
+            code=$(curl -sS --proto '=https' --max-time 60 --retry 3 --retry-all-errors \
+                     -o queue-api.json -w '%{http_code}' "${hdr[@]}" "$REPO_API$1") ||
+              fail "cannot reach $REPO_API$1"
+            case "$code" in 2??) cat queue-api.json ;; *) fail "GET $1 answered HTTP $code" ;; esac
+          }
+          pr=$(get "/pulls/$pr_num") || exit 3
+          state=$(jq -r '.state // empty' <<<"$pr") || fail "cannot read PR $pr_num"
+          [ "$state" = open ] || fail "PR $pr_num is ${state:-unreadable}, not open"
+          [ "$(jq -r '.draft' <<<"$pr")" = false ] || fail "PR $pr_num is a draft or its draft flag is unread"
+          [ "$(jq -r '.base.ref // empty' <<<"$pr")" = "$base" ] || fail "PR $pr_num's base is not the queue base $base"
+          head=$(jq -r '.head.sha // empty' <<<"$pr")
+          [[ $head =~ ^[0-9a-f]{40}$ ]] || fail "cannot read the head of PR $pr_num"
+          labels=$(jq -r '.labels | if type == "array" then .[].name else error("no labels") end' <<<"$pr") ||
+            fail "cannot read the labels of PR $pr_num"
+          for hold in needs-owner needs-coordinator; do
+            ! grep -qx "$hold" <<<"$labels" || fail "PR $pr_num is on hold ($hold)"
+          done
+          all='[]' page=1
+          while :; do
+            got=$(get "/pulls/$pr_num/reviews?per_page=100&page=$page") || exit 3
+            n=$(jq 'if type == "array" then length else error("not a list") end' <<<"$got") ||
+              fail "the reviews of PR $pr_num are not a list"
+            [ "$n" -gt 0 ] || break
+            all=$(printf '%s\n%s\n' "$all" "$got" | jq -cs '.[0] + .[1]') || fail "cannot join the review pages"
+            page=$((page + 1))
+          done
+          latest=$(jq -c --arg u "$REVIEWER" --arg s "$head" '
+              [ .[] | select(.user.login == $u and .commit_id == $s and (.dismissed | not)
+                             and (.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "REQUEST_CHANGES")) ]
+              | sort_by(.submitted_at // "", .id) | last // {}' <<<"$all") ||
+            fail "cannot read the reviews of PR $pr_num"
+          case "$(jq -r '.state // "NONE"' <<<"$latest")" in
+            APPROVED) ;;
+            CHANGES_REQUESTED|REQUEST_CHANGES) fail "$REVIEWER requested changes on $head (PR $pr_num)" ;;
+            *) fail "no $REVIEWER approval of $head (PR $pr_num)" ;;
+          esac
+          [ -n "$(jq -r '.body // "" | gsub("\\s"; "")' <<<"$latest")" ] ||
+            fail "the $REVIEWER approval of $head has an empty body"
+          echo "$REVIEWER approved $head, the head of PR $pr_num; queue commit $QUEUE_SHA passes Code Review (codex)."

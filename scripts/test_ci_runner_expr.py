@@ -360,18 +360,37 @@ class PreflightRunsOn(unittest.TestCase):
             with self.subTest(event=event, ref=ref):
                 self.assertEqual(ns["runs_on_labels"](ro, event, ref, head, "unset"), want)
 
-    def test_repository_preflight_reads_the_variable(self):
+    def test_repository_preflight_is_hosted(self):
+        # v1.64 (DS-10938): preflight's runs-on is the literal ubuntu-latest and
+        # CI_PREFLIGHT_RUNS_ON is no longer read; the cases above keep testing
+        # the v1.49-v1.63 expressions against synthetic jobs.
         jobs = load(CI)["jobs"]
-        self.assertEqual(jobs["preflight"]["runs-on"], PRE_RO)
+        self.assertEqual(jobs["preflight"]["runs-on"], "ubuntu-latest")
+        with open(CI, encoding="utf-8") as f:
+            text = f.read()
+        self.assertEqual(text.count("    runs-on: ubuntu-latest   # v1.64\n"), 1)
+        code = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
+        # The runner-label policy step still names the variable to refuse it;
+        # no runs-on reads it.
+        self.assertEqual([l for l in code if "runs-on:" in l and "CI_PREFLIGHT_RUNS_ON" in l], [])
         bots = [s["env"]["BOT"] for s in jobs["preflight"]["steps"] if "BOT" in s.get("env", {})]
         self.assertEqual(len(bots), 1)
         self.assertTrue(bots[0].startswith("${{ github.server_url != 'https://github.com' && "), bots[0])
 
-    def test_header_names_v1_63(self):
+    def test_header_names_v1_64(self):
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.63 main-only runner label + v1.62 pool overflow"
-                             " + v1.61 main-push group on v1.60 (customized)\n")
+                             "# ci-template: v1.64 merge_group + hosted default on v1.63 main-only runner label"
+                             " + v1.62 pool overflow + v1.61 main-push group on v1.60 (customized)\n")
+
+    def test_merge_group_trigger_and_gate(self):
+        # v1.64: a merge_group trigger (checks_requested), and CI Gate keeps
+        # always() under merge_group as under pull_request.
+        wf = load(CI)
+        on = wf.get("on", wf.get(True))
+        # test_ci_workflow_text.load keeps a flow list as its text.
+        self.assertIn(on["merge_group"]["types"], (["checks_requested"], "[checks_requested]"))
+        self.assertIn("github.event_name == 'merge_group') && always()", wf["jobs"]["ci-gate"]["if"])
 
     def test_main_group_is_per_event(self):
         # v1.61: a push to main gets its own group per commit, so a later push
@@ -478,7 +497,7 @@ class OverflowShortList(unittest.TestCase):
                        SERVER="https://github.com", EVENT=event, HEAD_REPO=head, REPO="o/r", REF=ref,
                        API="https://api.github.com/repos/o/r/actions", RUN_ID="7", JOB_TOKEN="t",
                        HS="12", C1="2", C2="1", RUNNER_TEMP=d, GITHUB_OUTPUT=out,
-                       FAKE_CODE=code, FAKE_BODY=body)
+                       FAKE_CODE=code, FAKE_BODY=body, POOL="balanced")
             r = subprocess.run(["bash", "-c", run], env=env, capture_output=True, text=True, timeout=60)
             with open(out, encoding="utf-8") as f:
                 outputs = f.read()
@@ -594,7 +613,12 @@ class BalancedPool(unittest.TestCase):
                        SERVER="https://github.com", EVENT=event, HEAD_REPO=head, REPO="o/r", REF=ref,
                        API="https://api.github.com/repos/o/r/actions", RUN_ID="100", JOB_TOKEN=TOKEN,
                        HS=hs, C1=c1, C2=c2, RUNNER_TEMP=d, GITHUB_OUTPUT=paths["out"],
-                       FAKE_ROUTES=paths["routes.json"], FAKE_LOG=paths["log"], FAKE_TOKEN=TOKEN, **(extra_env or {}))
+                       FAKE_ROUTES=paths["routes.json"], FAKE_LOG=paths["log"], FAKE_TOKEN=TOKEN, POOL="balanced")
+            # v1.64: CI_RUNNER_POOL=balanced is the v1.63 selection every case
+            # above tests; extra_env may set POOL to another value or to None
+            # (unset).
+            env.update(extra_env or {})
+            env = {k: v for k, v in env.items() if v is not None}
             r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run],
                                env=env, capture_output=True, text=True, timeout=60)
             with open(paths["out"], encoding="utf-8") as f:
@@ -616,6 +640,35 @@ class BalancedPool(unittest.TestCase):
         self.assertEqual(got, want, out)
         for s in says:
             self.assertIn(s, out)
+
+    # V. ci-template v1.64 (DS-10938, the template's runner-select-tests.py
+    # part V): hosted unless CI_RUNNER_POOL is `balanced`, with a ::notice and
+    # no API call; `balanced` is the v1.63 selection every other case sets.
+
+    QREF = "refs/heads/gh-readonly-queue/main/pr-1-0123456789abcdef0123456789abcdef01234567"
+
+    def assert_v64_hosted(self, pool_value, **kw):
+        out, outputs, calls = self.balance(pool(h=9, s1=0), extra_env={"POOL": pool_value}, **kw)
+        self.assertEqual(outputs, HOSTED_OUT, out)
+        self.assertIn("ci-template v1.64", out)
+        self.assertEqual(calls, [], out)
+
+    def test_v64_pool_unset_push_to_main_is_hosted(self):
+        self.assert_v64_hosted(None)
+
+    def test_v64_pool_empty_pull_request_is_hosted(self):
+        self.assert_v64_hosted("", event="pull_request", head="o/r", ref="refs/pull/1/merge")
+
+    def test_v64_pool_unset_merge_group_is_hosted(self):
+        self.assert_v64_hosted(None, event="merge_group", ref=self.QREF)
+
+    def test_v64_pool_other_value_is_hosted(self):
+        self.assert_v64_hosted("selfhosted")
+
+    def test_v64_balanced_keeps_the_v1_63_selection(self):
+        out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env={"POOL": "balanced"})
+        self.assertEqual(outputs, SELF_OUT, out)
+        self.assertNotIn("ci-template v1.64", out)
 
     # A. balance: hosted H/HS against max(S1/C1, S2/C2); a tie goes self-hosted.
 
