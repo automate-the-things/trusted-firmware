@@ -769,6 +769,7 @@ static void test_a_write_is_each_bit_lsb_first(void)
     unsigned i, b;
 
     nwant = 0u;
+    want(E_DIR, 33, GPIO_MODE_INPUT_OUTPUT_OD);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_ow_write(&p, buf, 3u));
     for (i = 0u; i < 3u; i++) {
         for (b = 0u; b < 8u; b++) {
@@ -791,6 +792,7 @@ static void test_a_read_is_each_bit_lsb_first(void)
 
     nwant   = 0u;
     nlevels = 16u;
+    want(E_DIR, 26, GPIO_MODE_INPUT_OUTPUT_OD);
     for (i = 0u; i < 2u; i++) {
         for (b = 0u; b < 8u; b++) {
             /* a high bit read as 1 or as any non-zero level */
