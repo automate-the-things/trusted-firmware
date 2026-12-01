@@ -2118,6 +2118,27 @@ static void test_a_delete_with_no_layout_is_not_sent(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.req_len);
 }
 
+/* Two fields on one word would have the key id overwrite the handle, or the
+ * strict flag ORed into the handle or the key id: refused unsent, as
+ * tfw_ele_get_event_cmd refuses a count word that is the first event's. */
+static void test_a_delete_whose_fields_share_a_word_is_not_sent(void)
+{
+    static const struct tfw_ele_del_layout bad[] = {
+        { 0x99u, 5u, 2u, 1u, 1u, 3u, 0u },    /* key id on the handle */
+        { 0x99u, 5u, 2u, 1u, 2u, 1u, 0u },    /* flags on the handle */
+        { 0x99u, 5u, 2u, 1u, 2u, 2u, 0u },    /* flags on the key id */
+    };
+    struct tfw_ele_msg cmd;
+    uint32_t i;
+
+    for (i = 0u; i < sizeof bad / sizeof bad[0]; i++) {
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_LAYOUT, tfw_ele_key_delete_cmd(&cmd, &bad[i], 1u, 7u));
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_LAYOUT,
+                                tfw_ele_key_delete(&chan, &bad[i], 0x4B3D0001u, 7u, NULL));
+    }
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.req_len);
+}
+
 /* The strict flag may sit at bit offset 24, the top byte of its word: the
  * largest shift the layout check takes, so it is sent, not refused. */
 static void test_a_delete_may_place_the_strict_flag_in_the_top_byte(void)
@@ -2682,6 +2703,7 @@ int main(void)
     RUN_TEST(test_a_delete_never_answered_times_out);
     RUN_TEST(test_a_delete_with_no_service_is_not_sent);
     RUN_TEST(test_a_delete_with_no_layout_is_not_sent);
+    RUN_TEST(test_a_delete_whose_fields_share_a_word_is_not_sent);
     RUN_TEST(test_a_delete_may_place_the_strict_flag_in_the_top_byte);
     RUN_TEST(test_a_delete_as_long_as_the_client_takes_is_sent_whole);
     RUN_TEST(test_a_get_event_names_its_session_and_returns_the_events);
