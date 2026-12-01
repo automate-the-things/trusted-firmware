@@ -14,7 +14,8 @@
  *     an empty transfer a probe; a write, a read or both as one device added
  *     at the current rate, the one matching call, and the device removed;
  *     ESP_OK ok, a timeout a timeout, anything else a NACK; a new rate
- *     tearing the bus down, the same rate or no bus leaving it;
+ *     tearing the bus down, the same rate or no bus leaving it; a bus the
+ *     driver will not delete kept, at its rate, and the init internal;
  *   - SPI: a mode, clock or bit order out of range refused and the settings
  *     kept; the bus made once on SPI2 without DMA on the profile's pins; the
  *     device made at the mode, the AVR rate for the clock and the bit order,
@@ -152,10 +153,12 @@ esp_err_t i2c_new_master_bus(const i2c_master_bus_config_t *bus_config,
     return bus_err;
 }
 
+static esp_err_t del_err;   /* ESP_OK but in the one test that sets it */
+
 esp_err_t i2c_del_master_bus(i2c_master_bus_handle_t bus_handle)
 {
     log_ev(E_BUS_DEL, (long)(uintptr_t)bus_handle, 0);
-    return ESP_OK;
+    return del_err;
 }
 
 esp_err_t i2c_master_probe(i2c_master_bus_handle_t bus_handle, uint16_t address,
@@ -474,6 +477,27 @@ static void test_a_new_i2c_rate_rebuilds_the_bus(void)
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(0x20u, wbuf, 1u, NULL, 0u));
     TEST_ASSERT_EQUAL_UINT32(100001u, dev_cfg.scl_speed_hz);
     TEST_ASSERT_EQUAL_INT((long)(uintptr_t)BUS(3), find_op(E_DEV_ADD)->a);
+}
+
+/* BUS(3), made at 100001 Hz by the test before, is live */
+static void test_a_bus_the_driver_will_not_delete_is_kept(void)
+{
+    tfw_status_t st;
+
+    del_err = ESP_FAIL;
+    st = tfw_hal_i2c_init(400000u);
+    del_err = ESP_OK;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, st);
+    TEST_ASSERT_EQUAL_UINT(1u, ntrace);
+    TEST_ASSERT_EQUAL_INT(E_BUS_DEL, trace[0].op);
+    TEST_ASSERT_EQUAL_INT((long)(uintptr_t)BUS(3), trace[0].a);
+
+    /* the bus and its rate are kept: no new bus, the old rate */
+    ntrace = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_i2c_xfer(0x20u, wbuf, 1u, NULL, 0u));
+    TEST_ASSERT_EQUAL_UINT(0u, count_op(E_BUS_NEW));
+    TEST_ASSERT_EQUAL_INT((long)(uintptr_t)BUS(3), find_op(E_DEV_ADD)->a);
+    TEST_ASSERT_EQUAL_UINT32(100001u, dev_cfg.scl_speed_hz);
 }
 
 static const tfw_pinref_t cs = { 17u };
@@ -979,6 +1003,7 @@ int main(void)
     RUN_TEST(test_an_i2c_error_is_mapped_and_the_device_removed);
     RUN_TEST(test_a_device_the_bus_refuses_is_internal);
     RUN_TEST(test_a_new_i2c_rate_rebuilds_the_bus);
+    RUN_TEST(test_a_bus_the_driver_will_not_delete_is_kept);
     RUN_TEST(test_a_failed_spi_bus_is_unsupported_and_tried_again);
     RUN_TEST(test_a_failed_spi_device_is_internal_and_tried_again);
     RUN_TEST(test_the_spi_device_is_made_once_at_the_defaults);
