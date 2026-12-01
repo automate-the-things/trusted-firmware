@@ -6,9 +6,9 @@
  * calibration, ADRDY and EOC polls with it at 10 ms of core cycles.
  *
  * The expected values are literals worked by hand, never from the code under
- * test: the clock in MHz times the microseconds. Dividing the clock to MHz
- * first keeps every product inside 32 bits; multiplying first would wrap
- * 64 MHz * 10000 us and leave the poll under a microsecond.
+ * test: the clock in Hz times the microseconds over 10^6, rounded up, done in
+ * 64 bits and saturated at 0xFFFFFFFF. Rounding up keeps the wait never
+ * shorter than asked; the 64-bit product keeps 64 MHz * 10000 us from wrapping.
  *
  * The same header's ADC sample-time field (tfw_h5_adc_smpr) and PWM CCER off
  * branch (tfw_h5_pwm_ccer) are pinned here too, from the RM0481 bit layouts.
@@ -38,17 +38,17 @@ static void test_spins_do_not_overflow_at_the_widest_products(void)
     TEST_ASSERT_EQUAL_UINT32(2500000u, tfw_h5_spins_us(250000000u, TFW_H5_ADC_POLL_US));
     /* 1 MHz * 0xFFFFFFFF us: the widest wait at one spin a microsecond. */
     TEST_ASSERT_EQUAL_UINT32(0xFFFFFFFFu, tfw_h5_spins_us(1000000u, 0xFFFFFFFFu));
-    /* The widest clock, 4294 whole MHz, for one microsecond. */
-    TEST_ASSERT_EQUAL_UINT32(4294u, tfw_h5_spins_us(0xFFFFFFFFu, 1u));
+    /* The widest clock, 4294.967295 MHz, for one microsecond: rounds up to 4295. */
+    TEST_ASSERT_EQUAL_UINT32(4295u, tfw_h5_spins_us(0xFFFFFFFFu, 1u));
 }
 
-static void test_a_part_megahertz_is_dropped_before_the_multiply(void)
+static void test_a_part_megahertz_rounds_the_wait_up(void)
 {
-    /* 64.999999 MHz is 64 whole MHz: 64 * 10000 us = 640000 spins. The
-     * 0.999999 MHz is dropped, not rounded and not carried into the product. */
-    TEST_ASSERT_EQUAL_UINT32(640000u, tfw_h5_spins_us(64999999u, TFW_H5_ADC_POLL_US));
-    /* 250.999999 MHz is 250 whole MHz: 250 * 20 us = 5000 spins. */
-    TEST_ASSERT_EQUAL_UINT32(5000u, tfw_h5_spins_us(250999999u, TFW_H5_ADC_REGUL_US));
+    /* 64.999999 MHz * 10000 us = 649999.99 spins: the part MHz is carried and
+     * the result rounds up to 650000, so the wait is never shorter than asked. */
+    TEST_ASSERT_EQUAL_UINT32(650000u, tfw_h5_spins_us(64999999u, TFW_H5_ADC_POLL_US));
+    /* 250.999999 MHz * 20 us = 5019.99998 spins: rounds up to 5020. */
+    TEST_ASSERT_EQUAL_UINT32(5020u, tfw_h5_spins_us(250999999u, TFW_H5_ADC_REGUL_US));
 }
 
 static void test_one_megahertz_gives_one_spin_per_us_and_zero_us_none(void)
@@ -71,12 +71,12 @@ static void test_an_adc_sample_time_keeps_three_bits_and_channel_19_tops_smpr2(v
     TEST_ASSERT_EQUAL_HEX32(0x00000000u, tfw_h5_adc_smpr(0u, 1u, 8u));
 }
 
-static void test_a_pwm_channel_turned_off_clears_its_enable_and_polarity_only(void)
+static void test_a_pwm_channel_turned_off_clears_its_enable_and_both_polarities_only(void)
 {
-    /* Channel 1 off: CC1E (bit 0) and CC1P (bit 1) cleared, CC1NE and the rest kept. */
-    TEST_ASSERT_EQUAL_HEX32(0xFFFCu, tfw_h5_pwm_ccer(0xFFFFu, 1u, 0u));
-    /* Channel 4 off: CC4E and CC4P, bits 13:12, cleared. */
-    TEST_ASSERT_EQUAL_HEX32(0xCFFFu, tfw_h5_pwm_ccer(0xFFFFu, 4u, 0u));
+    /* Channel 1 off: CC1E (bit 0), CC1P (bit 1) and CC1NP (bit 3) cleared, CC1NE and the rest kept. */
+    TEST_ASSERT_EQUAL_HEX32(0xFFF4u, tfw_h5_pwm_ccer(0xFFFFu, 1u, 0u));
+    /* Channel 4 off: CC4E, CC4P and CC4NP, bits 12, 13 and 15, cleared. */
+    TEST_ASSERT_EQUAL_HEX32(0x4FFFu, tfw_h5_pwm_ccer(0xFFFFu, 4u, 0u));
     /* Channel 2 off: only CC2E goes; channels 1, 3 and 4 stay on. */
     TEST_ASSERT_EQUAL_HEX32(0x1101u, tfw_h5_pwm_ccer(0x1111u, 2u, 0u));
 }
@@ -103,10 +103,10 @@ static void test_the_pwm_prescaler_rounds_under_a_half_divider_down(void)
 
 static void test_a_pwm_channel_turned_on_keeps_every_other_ccer_bit(void)
 {
-    /* Channel 1 on: CC1P cleared, CC1E set, CC1NE/CC1NP, channels 2-4 kept. */
-    TEST_ASSERT_EQUAL_HEX32(0xFFFDu, tfw_h5_pwm_ccer(0xFFFFu, 1u, 1u));
-    /* Channel 3 on: bits 9:8 become 01, every other bit kept. */
-    TEST_ASSERT_EQUAL_HEX32(0xFDFFu, tfw_h5_pwm_ccer(0xFFFFu, 3u, 1u));
+    /* Channel 1 on: CC1P and CC1NP cleared, CC1E set, CC1NE and channels 2-4 kept. */
+    TEST_ASSERT_EQUAL_HEX32(0xFFF5u, tfw_h5_pwm_ccer(0xFFFFu, 1u, 1u));
+    /* Channel 3 on: bits 11:8 go from 0xF to 0x5, every other bit kept. */
+    TEST_ASSERT_EQUAL_HEX32(0xF5FFu, tfw_h5_pwm_ccer(0xFFFFu, 3u, 1u));
     /* Channel 4 on (bit 12): channels 1 and 2, already on, stay on. */
     TEST_ASSERT_EQUAL_HEX32(0x1011u, tfw_h5_pwm_ccer(0x0011u, 4u, 1u));
 }
@@ -115,8 +115,8 @@ static void test_a_pwm_channel_past_4_wraps_inside_ccer(void)
 {
     /* Channel 5 is channel 1's nibble: CC1E, bit 0. */
     TEST_ASSERT_EQUAL_HEX32(0x0001u, tfw_h5_pwm_ccer(0u, 5u, 1u));
-    /* Channel 5 off clears only bits 1:0. */
-    TEST_ASSERT_EQUAL_HEX32(0xFFFCu, tfw_h5_pwm_ccer(0xFFFFu, 5u, 0u));
+    /* Channel 5 off clears bits 3, 1 and 0. */
+    TEST_ASSERT_EQUAL_HEX32(0xFFF4u, tfw_h5_pwm_ccer(0xFFFFu, 5u, 0u));
     /* Channel 8 is channel 4's nibble: CC4E, bit 12. */
     TEST_ASSERT_EQUAL_HEX32(0x1000u, tfw_h5_pwm_ccer(0u, 8u, 1u));
 }
@@ -126,10 +126,10 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_the_adc_poll_bound_is_10_ms_of_core_cycles);
     RUN_TEST(test_spins_do_not_overflow_at_the_widest_products);
-    RUN_TEST(test_a_part_megahertz_is_dropped_before_the_multiply);
+    RUN_TEST(test_a_part_megahertz_rounds_the_wait_up);
     RUN_TEST(test_one_megahertz_gives_one_spin_per_us_and_zero_us_none);
     RUN_TEST(test_an_adc_sample_time_keeps_three_bits_and_channel_19_tops_smpr2);
-    RUN_TEST(test_a_pwm_channel_turned_off_clears_its_enable_and_polarity_only);
+    RUN_TEST(test_a_pwm_channel_turned_off_clears_its_enable_and_both_polarities_only);
     RUN_TEST(test_the_pwm_prescaler_rounds_a_half_divider_up);
     RUN_TEST(test_the_pwm_prescaler_rounds_under_a_half_divider_down);
     RUN_TEST(test_a_pwm_channel_turned_on_keeps_every_other_ccer_bit);
