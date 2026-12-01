@@ -32,6 +32,8 @@ typedef struct {
     rmt_rx_channel_config_t cfg;          /* the last channel's */
     rmt_receive_config_t    rcv;          /* the last receive's */
     size_t                  buffer_size;  /* the last receive's buffer, bytes */
+    const void             *rx_buffer;    /* the last receive's buffer */
+    const void             *rx_ctx;       /* the last registered callback context */
     mock_rmt_chunk_t        chunk[MOCK_RMT_CHUNKS];
     size_t                  chunks;       /* scripted */
     size_t                  delivered;

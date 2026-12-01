@@ -114,6 +114,7 @@ esp_err_t rmt_rx_register_event_callbacks(rmt_channel_handle_t rx_channel,
     }
     the_cb  = cbs->on_recv_done;
     the_ctx = user_data;
+    mock_rmt.rx_ctx = user_data;
     return ESP_OK;
 }
 
@@ -154,6 +155,7 @@ esp_err_t rmt_receive(rmt_channel_handle_t rx_channel, void *buffer,
     mock_rmt.buffer_size = buffer_size;
     mock_rmt.armed       = 1u;
     the_buf              = buffer;
+    mock_rmt.rx_buffer   = buffer;
     return ESP_OK;
 }
 
