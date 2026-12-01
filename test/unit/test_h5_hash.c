@@ -39,6 +39,10 @@ static struct {
     int      stuck;         /* BUSY never clears */
     uint32_t busy_waits;    /* SR reads that asked for BUSY */
     int      fault;         /* an access the peripheral would not expect */
+    uint32_t din_last;      /* the last DIN word as written */
+    uint32_t str_log[4];    /* STR writes in order */
+    uint32_t str_writes;
+    uint32_t str_at_din1;   /* STR writes before the first DIN word */
 } m;
 
 static uint8_t   regs_anchor[0x400];
@@ -126,12 +130,18 @@ void tfw_h5_wr(uintptr_t addr, uint32_t value)
                                                                                    : 24u - 8u * b;
             m.msg[m.words * 4u + b] = (uint8_t)(value >> shift);
         }
+        if (m.words == 0u)
+            m.str_at_din1 = m.str_writes;
+        m.din_last = value;
         m.words++;
         break;
     case ST_HASH_STR:
         if (!m.configured || m.closed)
             m.fault = 1;
         m.str = value;
+        if (m.str_writes < 4u)
+            m.str_log[m.str_writes] = value;
+        m.str_writes++;
         if (value & ST_HASH_STR_DCAL)
             model_digest();
         break;
@@ -315,6 +325,84 @@ static void test_h5_hash_times_out_when_busy_never_clears(void)
     TEST_ASSERT_FALSE(m.computed);
 }
 
+/* BUSY is checked only once a whole 16-word block is in: a stuck core times
+ * out with the first block written, no DCAL and the output untouched. */
+static void test_h5_hash_writes_the_whole_first_block_before_a_stuck_busy_times_it_out(void)
+{
+    uint8_t data[128] = { 0 }, out[32];
+    uint32_t i;
+
+    memset(out, 0xA5, sizeof out);
+    m.stuck = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_h5_hash_sha256(BASE, data, sizeof data, out));
+    TEST_ASSERT_EQUAL_UINT32(16u, m.words);
+    TEST_ASSERT_EQUAL_UINT32(TFW_H5_POLL_LIMIT, m.busy_waits);
+    TEST_ASSERT_FALSE(m.closed);
+    TEST_ASSERT_FALSE(m.fault);
+    for (i = 0; i < sizeof out; i++)
+        TEST_ASSERT_EQUAL_HEX8(0xA5, out[i]);
+}
+
+/* A message under one block never reaches a block boundary, so it digests
+ * even though BUSY never clears: the only SR reads are the DCIS poll's. */
+static void test_h5_hash_of_a_message_under_one_block_never_waits_on_busy(void)
+{
+    uint8_t data[60];
+    uint32_t i;
+
+    for (i = 0; i < sizeof data; i++)
+        data[i] = (uint8_t)(i * 7u + 3u);
+    m.stuck = 1;
+    check_against_soft(data, sizeof data);
+    TEST_ASSERT_EQUAL_UINT32(15u, m.words);
+    TEST_ASSERT_EQUAL_UINT32(MODEL_DELAY + 1u, m.busy_waits);
+}
+
+/* A message ending mid-word sends only its own bytes, zeros after them: the
+ * caller's bytes past len ("XYZ") never reach DIN. */
+void test_h5_hash_fills_a_part_last_word_with_zeros_not_the_bytes_past_len(void)
+{
+    static const uint8_t buf[] = "abcdeXYZ";
+
+    check_against_soft(buf, 5u);
+    TEST_ASSERT_EQUAL_UINT32(2u, m.words);
+    TEST_ASSERT_EQUAL_HEX32(0x00000065u, m.din_last);
+    TEST_ASSERT_EQUAL_UINT32(8u, m.str & ST_HASH_STR_NBLW);
+}
+
+/* ST's HAL order: NBLW goes into STR before the first DIN word, and again
+ * with DCAL after the last. */
+void test_h5_hash_sets_nblw_before_the_first_word_and_again_with_dcal(void)
+{
+    check_against_soft((const uint8_t *)"abc", 3u);
+    TEST_ASSERT_EQUAL_UINT32(1u, m.str_at_din1);
+    TEST_ASSERT_EQUAL_UINT32(2u, m.str_writes);
+    TEST_ASSERT_EQUAL_HEX32(24u, m.str_log[0]);
+    TEST_ASSERT_EQUAL_HEX32(24u | ST_HASH_STR_DCAL, m.str_log[1]);
+}
+
+/* STR holds NBLW (bits 4:0) and DCAL (bit 8) and nothing else the driver may
+ * set: at every length to 140 its two writes are exactly (len % 4) * 8, then
+ * that with DCAL, so no bit of the length leaks past NBLW into STR's
+ * reserved bits 7:5. The model reads NBLW through its mask and would not
+ * notice one. */
+static void test_h5_hash_writes_only_nblw_and_dcal_to_str_at_every_length(void)
+{
+    uint8_t data[140];
+
+    for (uint32_t i = 0; i < sizeof data; i++)
+        data[i] = (uint8_t)(i * 7u + 3u);
+    for (uint16_t len = 0; len <= sizeof data; len++) {
+        uint32_t nblw = (uint32_t)(len % 4u) * 8u;
+
+        setUp();
+        check_against_soft(data, len);
+        TEST_ASSERT_EQUAL_UINT32(2u, m.str_writes);
+        TEST_ASSERT_EQUAL_HEX32(nblw, m.str_log[0]);
+        TEST_ASSERT_EQUAL_HEX32(nblw | ST_HASH_STR_DCAL, m.str_log[1]);
+    }
+}
+
 /* Every HASH fact the driver uses equals ST's (h5_vendor_facts.h): a wrong
  * offset, bit or field value in h5_crypto_regs.h fails here even where the
  * model would not notice it. */
@@ -351,5 +439,10 @@ int main(void)
     RUN_TEST(test_h5_hash_clears_dcis_only_once_init_has_dropped_the_digest_in_flight);
     RUN_TEST(test_h5_hash_times_out_when_dcis_never_rises);
     RUN_TEST(test_h5_hash_times_out_when_busy_never_clears);
+    RUN_TEST(test_h5_hash_writes_the_whole_first_block_before_a_stuck_busy_times_it_out);
+    RUN_TEST(test_h5_hash_of_a_message_under_one_block_never_waits_on_busy);
+    RUN_TEST(test_h5_hash_fills_a_part_last_word_with_zeros_not_the_bytes_past_len);
+    RUN_TEST(test_h5_hash_sets_nblw_before_the_first_word_and_again_with_dcal);
+    RUN_TEST(test_h5_hash_writes_only_nblw_and_dcal_to_str_at_every_length);
     return UNITY_END();
 }

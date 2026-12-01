@@ -84,6 +84,8 @@ struct tfw_imx95_model {
         uint32_t unlocks, refreshes, bad_keys;
         uint32_t refused;                /* CS or TOVAL written outside the window */
         uint32_t masked_configs;         /* configurations with PRIMASK set */
+        uint32_t ulk_reads;              /* set by a test: CS reads an unlock takes to open the window, 0: at once */
+        uint32_t ulk_wait;               /* CS reads left before ULK shows */
     } wdog;
     struct {
         uintptr_t mu_base;               /* set by a test: the MU's base */

@@ -217,6 +217,20 @@ static void test_the_last_chunk_ends_the_capture_at_once(void)
     TEST_ASSERT_TRUE(mock_rmt.now <= 2 * mock_rmt.step);
 }
 
+/* A zero duration in a symbol's first half is the receiver's end marker;
+ * the capture ends there and the second half is not an interval. */
+static void test_an_end_marker_in_a_first_half_takes_no_second_half(void)
+{
+    static const rmt_symbol_word_t f[] = { SYM(1, 400, 0, 600), SYM(1, 0, 0, 500) };
+
+    mock_rmt_chunk(f, 2u, 0u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pulse_capture(&pin, 1u, iv, 8u, 1000u, &n));
+    TEST_ASSERT_EQUAL_UINT8(2u, n);
+    TEST_ASSERT_EQUAL_UINT16(400u, iv[0]);
+    TEST_ASSERT_EQUAL_UINT16(600u, iv[1]);
+    TEST_ASSERT_EQUAL_UINT16(0xA5A5u, iv[2]);
+}
+
 /* Only the level before the quiet line: no edge-to-edge interval. */
 static void test_held_level_is_no_interval(void)
 {
@@ -436,6 +450,7 @@ int main(void)
     RUN_TEST(test_quiet_pin_times_out);
     RUN_TEST(test_deadline_keeps_what_arrived);
     RUN_TEST(test_the_last_chunk_ends_the_capture_at_once);
+    RUN_TEST(test_an_end_marker_in_a_first_half_takes_no_second_half);
     RUN_TEST(test_held_level_is_no_interval);
     RUN_TEST(test_long_timeout_ticks_2us);
     RUN_TEST(test_tick_boundary);

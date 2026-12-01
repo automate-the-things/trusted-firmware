@@ -264,6 +264,22 @@ static void test_a_read_takes_its_pin_off_the_tone_and_pwm(void)
     TEST_ASSERT_EQUAL_INT(43, pwm_rel_seen);
 }
 
+/* The failed read had already configured the channel, whose IO init took
+ * the pad off LEDC, so the pin is still released from the tone and PWM. */
+static void test_a_failed_read_still_takes_its_pin_off_the_tone_and_pwm(void)
+{
+    uint16_t out = 0xBEEFu;
+
+    read_err = ESP_FAIL;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_read(3u, &out));
+    TEST_ASSERT_EQUAL_HEX16(0xBEEFu, out);
+    TEST_ASSERT_EQUAL_UINT(1u, n_io);
+    TEST_ASSERT_EQUAL_UINT(1u, n_tone_rel);
+    TEST_ASSERT_EQUAL_INT(43, tone_rel_seen);
+    TEST_ASSERT_EQUAL_UINT(1u, n_pwm_rel);
+    TEST_ASSERT_EQUAL_INT(43, pwm_rel_seen);
+}
+
 static void test_a_refused_channel_releases_nothing(void)
 {
     uint16_t raw = 0u;
@@ -298,6 +314,7 @@ int main(void)
     RUN_TEST(test_a_failed_read_is_a_timeout);
     RUN_TEST(test_the_raw_value_is_returned_whole);
     RUN_TEST(test_a_read_takes_its_pin_off_the_tone_and_pwm);
+    RUN_TEST(test_a_failed_read_still_takes_its_pin_off_the_tone_and_pwm);
     RUN_TEST(test_a_refused_channel_releases_nothing);
     RUN_TEST(test_a_failed_pin_lookup_releases_nothing_and_still_reads);
     return UNITY_END();

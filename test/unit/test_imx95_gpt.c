@@ -54,9 +54,15 @@ static void gpt_run(uint32_t ticks)
     }
 }
 
+/* GPT accesses made while interrupts were unmasked. */
+static uint32_t gpt_unmasked;
+
 volatile uint32_t *tfw_test_gpt_reg(uint32_t off)
 {
     gpt_settle();
+    if (tfw_imx95_model_get()->primask == 0u) {
+        gpt_unmasked++;
+    }
     return (volatile uint32_t *)&gpt[off / 4u];
 }
 
@@ -64,6 +70,7 @@ void setUp(void)
 {
     tfw_imx95_model_reset();
     gpt_cr_seen = 0u;
+    gpt_unmasked = 0u;
     for (unsigned i = 0u; i < sizeof gpt / sizeof gpt[0]; i++) {
         gpt[i] = 0u;
     }
@@ -207,6 +214,69 @@ void test_tone_stop_drives_the_pin_low(void)
     TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x2u);
 }
 
+/* Zero hertz names a pin but stops the one tone: the sounding pin is driven
+ * low and the timer halted, and the named pin, not the tone's, is not made an
+ * output. */
+void test_zero_hertz_on_another_pin_stops_the_tone_and_leaves_that_pin_an_input(void)
+{
+    const tfw_pinref_t other = { .port = 1u, .bit = 2u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 0u));
+    TEST_ASSERT_EQUAL_HEX32(0u, gpt[TFW_IMX95_GPT_CR / 4u]);
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pddr & 0x4u);
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x6u);
+}
+
+/* The named pin is the caller's ordinary output: zero hertz leaves its level. */
+void test_zero_hertz_on_another_pin_leaves_its_driven_level_alone(void)
+{
+    const tfw_pinref_t other = { .port = 1u, .bit = 2u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&other, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&other, 1u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 0u));
+    TEST_ASSERT_EQUAL_HEX32(0u, gpt[TFW_IMX95_GPT_CR / 4u]);
+    TEST_ASSERT_EQUAL_HEX32(0x4u, M->gpio[1].pdor & 0x6u);
+}
+
+/* A stop acknowledges the pending compare, so the next enable takes no stale
+ * interrupt, and a match that lands after the stop is still acknowledged
+ * (the vector is level-triggered) without touching the pin. SR is a plain
+ * word in this model, so it is zeroed by hand before each call. */
+void test_a_stop_acknowledges_the_compare_and_a_late_match_is_still_acknowledged(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    gpt[TFW_IMX95_GPT_SR / 4u] = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_GPT_SR_OF1, gpt[TFW_IMX95_GPT_SR / 4u]);
+    gpt[TFW_IMX95_GPT_SR / 4u] = 0u;
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_GPT_SR_OF1, gpt[TFW_IMX95_GPT_SR / 4u]);
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x2u);
+}
+
+/* A stop with no tone sounding leaves the last tone pin alone: the caller
+ * may since be driving it as an ordinary output. */
+void test_a_stop_with_no_tone_sounding_leaves_the_last_pin_alone(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 1u));
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL_HEX32(0u, gpt[TFW_IMX95_GPT_CR / 4u]);
+}
+
 /* A pin past GPIO5 is refused before the timer is touched. */
 void test_tone_bad_pin_is_refused(void)
 {
@@ -214,6 +284,39 @@ void test_tone_bad_pin_is_refused(void)
 
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_tone_start(&bank6, 440u));
     TEST_ASSERT_EQUAL_HEX32(0u, gpt[TFW_IMX95_GPT_CR / 4u]);
+}
+
+void test_a_refused_start_leaves_the_sounding_tone_running(void)
+{
+    const tfw_pinref_t bank6 = { .port = 5u, .bit = 0u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_tone_start(&bank6, 20000u));
+    /* The pin is checked before the timer is touched: the tone sounds on. */
+    TEST_ASSERT_EQUAL_UINT32(27271u, gpt[TFW_IMX95_GPT_OCR1 / 4u]);
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_GPT_CR_EN | TFW_IMX95_GPT_CR_ENMOD |
+                            TFW_IMX95_GPT_CR_CLKSRC(TFW_IMX95_GPT_CR_CLKSRC_PER),
+                            gpt[TFW_IMX95_GPT_CR / 4u]);
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_GPT_IR_OF1IE, gpt[TFW_IMX95_GPT_IR / 4u]);
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    (void)tfw_hal_tone_stop();
+}
+
+void test_a_start_after_a_stop_leaves_the_old_pin_alone(void)
+{
+    const tfw_pinref_t other = { .port = 1u, .bit = 2u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    /* After the stop the caller owns the old pin as an ordinary output. */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 1u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 440u));
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x6u, M->gpio[1].pdor & 0x6u);
+    (void)tfw_hal_tone_stop();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x6u);
 }
 
 void test_tone_retarget_drives_the_old_pin_low_and_starts_the_new_one_fresh(void)
@@ -280,6 +383,67 @@ void test_tone_retune_on_the_same_pin_keeps_its_level(void)
     (void)tfw_hal_tone_stop();
 }
 
+/* A retarget to the same bit on another port is a new pin: the old one is
+ * driven low and the new one starts a fresh half period. */
+void test_tone_retarget_to_the_same_bit_on_another_port_drives_the_old_pin_low(void)
+{
+    const tfw_pinref_t other = { .port = 2u, .bit = 1u };
+
+    (void)tfw_hal_tone_stop();   /* no tone left sounding by an earlier test */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 440u));
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[2].pddr & 0x2u);
+    /* The new pin's first match drives it high, as a fresh start does. */
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[2].pdor & 0x2u);
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x2u);
+    (void)tfw_hal_tone_stop();
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[2].pdor & 0x2u);
+}
+
+void test_tone_retarget_to_a_high_pin_of_the_same_bit_on_another_port_drives_it_low_first(void)
+{
+    const tfw_pinref_t other = { .port = 2u, .bit = 1u };
+
+    (void)tfw_hal_tone_stop();   /* no tone left sounding by an earlier test */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&other, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&other, 1u));
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[2].pdor & 0x2u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 440u));
+    /* New pin low before any compare. */
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[2].pdor & 0x2u);
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[2].pdor & 0x2u);
+    (void)tfw_hal_tone_stop();
+}
+
+/* Start and stop touch the GPT only with interrupts masked, so the compare
+ * vector never runs against a half-programmed timer, and both give the caller
+ * back the mask it had: unmasked stays unmasked, already masked stays masked. */
+void test_tone_start_and_stop_mask_the_timer_and_give_back_the_callers_mask(void)
+{
+    uint32_t was;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    TEST_ASSERT_EQUAL_UINT32(0u, M->primask);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL_UINT32(0u, M->primask);
+    TEST_ASSERT_EQUAL_UINT32(0u, gpt_unmasked);
+
+    was = tfw_imx95_model_irq_save();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    TEST_ASSERT_EQUAL_UINT32(1u, M->primask);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL_UINT32(1u, M->primask);
+    tfw_imx95_model_irq_restore(was);
+    TEST_ASSERT_EQUAL_UINT32(0u, M->primask);
+}
+
 /* test_imx95_gpt_nobase: the board's base, zero until question 17 is answered.
  * Every call answers TFW_ERR_UNSUPPORTED and touches no register: no GPT
  * word, no pin direction, no NVIC enable. A stray compare interrupt does not
@@ -309,11 +473,20 @@ int main(void)
         RUN_TEST(test_tone_restart_retunes);
         RUN_TEST(test_tone_retune_restarts_the_counter);
         RUN_TEST(test_tone_stop_drives_the_pin_low);
+        RUN_TEST(test_zero_hertz_on_another_pin_stops_the_tone_and_leaves_that_pin_an_input);
+        RUN_TEST(test_zero_hertz_on_another_pin_leaves_its_driven_level_alone);
+        RUN_TEST(test_a_stop_acknowledges_the_compare_and_a_late_match_is_still_acknowledged);
+        RUN_TEST(test_a_stop_with_no_tone_sounding_leaves_the_last_pin_alone);
         RUN_TEST(test_tone_bad_pin_is_refused);
+        RUN_TEST(test_a_refused_start_leaves_the_sounding_tone_running);
+        RUN_TEST(test_a_start_after_a_stop_leaves_the_old_pin_alone);
         RUN_TEST(test_tone_retarget_drives_the_old_pin_low_and_starts_the_new_one_fresh);
         RUN_TEST(test_tone_start_drives_a_high_pin_low_first);
         RUN_TEST(test_tone_retarget_to_a_high_pin_drives_it_low_first);
         RUN_TEST(test_tone_retune_on_the_same_pin_keeps_its_level);
+        RUN_TEST(test_tone_retarget_to_the_same_bit_on_another_port_drives_the_old_pin_low);
+        RUN_TEST(test_tone_retarget_to_a_high_pin_of_the_same_bit_on_another_port_drives_it_low_first);
+        RUN_TEST(test_tone_start_and_stop_mask_the_timer_and_give_back_the_callers_mask);
     }
     RUN_TEST(test_gpt_tone_440_compare);
     RUN_TEST(test_gpt_tone_31_hz_floor);

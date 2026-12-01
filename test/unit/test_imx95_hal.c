@@ -384,6 +384,53 @@ static void test_a_full_rx_ring_drops_but_drains(void)
     TEST_ASSERT_EQUAL_UINT32(63u, n);
 }
 
+static void test_rx_bytes_received_across_the_ring_end_are_read_in_order(void)
+{
+    uint8_t  line[60];
+    uint8_t  b = 0x11u;
+    uint32_t i;
+
+    uart_up();
+    memset(line, 0x3C, sizeof line);
+    tfw_imx95_model_line_rx(line, sizeof line);
+    tfw_imx95_model_uart_interrupt();
+    for (i = 0u; i < 60u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+    }
+    for (i = 0u; i < 8u; i++) {
+        line[i] = (uint8_t)(0x10u + i);
+    }
+    tfw_imx95_model_line_rx(line, 8u);
+    tfw_imx95_model_uart_interrupt();
+    for (i = 0u; i < 8u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+        TEST_ASSERT_EQUAL_HEX8(0x10u + i, b);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
+}
+
+static void test_tx_bytes_queued_across_the_ring_end_go_out_in_order(void)
+{
+    uint32_t i;
+
+    uart_up();
+    for (i = 0u; i < 60u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try(0x3Cu));
+    }
+    tfw_imx95_model_uart_interrupt();
+    for (i = 0u; i < 8u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)(0x20u + i)));
+    }
+    tfw_imx95_model_uart_interrupt();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(68u, m->lpuart.tx_len);
+    for (i = 0u; i < 8u; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0x20u + i, m->lpuart.tx[60u + i]);
+    }
+    TEST_ASSERT_EQUAL_HEX32(0x002C0000u, m->lpuart.ctrl);      /* TIE off */
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+}
+
 static void test_the_interrupt_clears_an_overrun(void)
 {
     uart_up();
@@ -434,6 +481,47 @@ static void test_gpio_input_reads_pdir(void)
     TEST_ASSERT_EQUAL_UINT8(0u, lvl);
 }
 
+/* A read is the pin's own PDIR line alone, 0 or 1, whatever the rest of the bank holds. */
+static void test_gpio_a_read_is_its_own_line_alone(void)
+{
+    const tfw_pinref_t pin1 = { .port = 1u, .bit = 1u };
+    const tfw_pinref_t pin0 = { .port = 1u, .bit = 0u };
+    uint8_t lvl = 0xEEu;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin1, TFW_PIN_INPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin0, TFW_PIN_INPUT));
+    m = tfw_imx95_model_get();
+    m->gpio[1].pins = 0xFFFFFFFDu;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin1, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(0u, lvl);
+    m = tfw_imx95_model_get();
+    m->gpio[1].pins = 0xFFFFFFFFu;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin1, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(1u, lvl);
+    m = tfw_imx95_model_get();
+    m->gpio[1].pins = 0xFFFFFFFEu;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin0, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(0u, lvl);
+    m = tfw_imx95_model_get();
+    m->gpio[1].pins = 0x00000001u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin0, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(1u, lvl);
+}
+
+/* The bank is shared with the A55 and other cores: INPUT clears one PDDR bit
+ * only, and with interrupts masked, as OUTPUT sets it. */
+static void test_gpio_input_clears_one_direction_bit_with_interrupts_masked(void)
+{
+    const tfw_pinref_t pin = { .port = 1u, .bit = 1u };
+
+    m->gpio[1].pddr = 0x80000003u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin, TFW_PIN_INPUT));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x80000001u, m->gpio[1].pddr);    /* bits 0, 31 untouched */
+    TEST_ASSERT_EQUAL_UINT32(0u, m->gpio[1].pddr_unmasked);
+    TEST_ASSERT_EQUAL_HEX32(0u, m->gpio[0].pddr | m->gpio[2].pddr);
+}
+
 /* The bank is shared with the A55 and other cores: OUTPUT sets one PDDR bit only. */
 static void test_gpio_output_keeps_the_banks_other_directions(void)
 {
@@ -456,6 +544,40 @@ static void test_gpio_pullup_is_unsupported_and_writes_nothing(void)
     TEST_ASSERT_EQUAL_HEX32(0u, m->gpio[1].pddr);
 }
 
+static void test_gpio_any_nonzero_level_drives_the_line_high(void)
+{
+    const tfw_pinref_t pin = { .port = 1u, .bit = 0u };
+    uint8_t lvl = 0u;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 2u));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x00000001u, m->gpio[1].pdor);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(1u, lvl);
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 0xFFu));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x00000001u, m->gpio[1].pdor);
+}
+
+static void test_gpio_a_bad_pin_is_bad_pin_even_for_the_pullup(void)
+{
+    const tfw_pinref_t bank6 = { .port = 5u, .bit = 0u };
+    const tfw_pinref_t line32 = { .port = 1u, .bit = 32u };
+    uint32_t ddr = 0u;
+    unsigned int i;
+
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&bank6, TFW_PIN_INPUT_PULLUP));
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&line32, TFW_PIN_INPUT_PULLUP));
+    m = tfw_imx95_model_get();
+    for (i = 0u; i < 5u; i++) {
+        ddr |= m->gpio[i].pddr;
+    }
+    TEST_ASSERT_EQUAL_HEX32(0u, ddr);
+}
+
 static void test_gpio_past_the_banks_is_bad_pin(void)
 {
     const tfw_pinref_t bank6 = { .port = 5u, .bit = 0u };
@@ -466,6 +588,43 @@ static void test_gpio_past_the_banks_is_bad_pin(void)
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_write(&bank6, 1u));
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_read(&line32, &lvl));
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&line32, TFW_PIN_OUTPUT));
+}
+
+static void test_gpio_line_31_is_the_banks_last_and_is_driven(void)
+{
+    const tfw_pinref_t pin = { .port = 1u, .bit = 31u };
+    uint8_t lvl = 0xFFu;
+
+    m->gpio[1].pdor = 0x00000001u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&pin, TFW_PIN_OUTPUT));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x80000000u, m->gpio[1].pddr);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 1u));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x80000001u, m->gpio[1].pdor);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_read(&pin, &lvl));
+    TEST_ASSERT_EQUAL_UINT8(1u, lvl);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&pin, 0u));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x00000001u, m->gpio[1].pdor);    /* line 0 kept */
+}
+
+static void test_gpio_ports_0_and_4_are_gpio1_and_gpio5(void)
+{
+    const tfw_pinref_t gpio1 = { .port = 0u, .bit = 3u };
+    const tfw_pinref_t gpio5 = { .port = 4u, .bit = 7u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&gpio1, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&gpio5, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&gpio1, 1u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&gpio5, 1u));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x00000008u, m->gpio[0].pddr);
+    TEST_ASSERT_EQUAL_HEX32(0x00000008u, m->gpio[0].pdor);
+    TEST_ASSERT_EQUAL_HEX32(0x00000080u, m->gpio[4].pddr);
+    TEST_ASSERT_EQUAL_HEX32(0x00000080u, m->gpio[4].pdor);
+    TEST_ASSERT_EQUAL_HEX32(0u, m->gpio[1].pddr | m->gpio[2].pddr | m->gpio[3].pddr);
+    TEST_ASSERT_EQUAL_HEX32(0u, m->gpio[1].pdor | m->gpio[2].pdor | m->gpio[3].pdor);
 }
 
 /* ---------------------------------------------------------------- WDOG5 */
@@ -530,6 +689,79 @@ static void test_a_locked_watchdog_does_not_park_the_core(void)
     TEST_ASSERT_EQUAL_HEX32(0x00001234u, m->wdog.toval);
 }
 
+/* CS.ULK shows only on the third CS read after the unlock: the
+ * configuration waits for it, so TOVAL and CS still take. */
+static void test_the_configuration_waits_for_the_unlock_window(void)
+{
+    m->wdog.ulk_reads = 3u;
+    tfw_imx95_model_watchdog_arm();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->wdog.unlocks);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->wdog.refused);
+    TEST_ASSERT_EQUAL_HEX32(0x000003E8u, m->wdog.toval);
+    TEST_ASSERT_EQUAL_HEX32(0x000000A0u, m->wdog.cs & 0x000000A0u);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->wdog.rcs);
+}
+
+/* The unlock wait reads CS at most 1000 times: a window that opens on the
+ * 1000th read still takes TOVAL and CS; one that opens a read later is past
+ * the bound, so both writes are refused and TOVAL keeps its value. */
+static void test_the_unlock_wait_gives_up_after_1000_reads(void)
+{
+    m->wdog.ulk_reads = 1000u;
+    tfw_imx95_model_watchdog_arm();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->wdog.refused);
+    TEST_ASSERT_EQUAL_HEX32(0x000003E8u, m->wdog.toval);
+
+    setUp();
+    m->wdog.ulk_reads = 1001u;
+    m->wdog.toval     = 0x00001234u;
+    tfw_imx95_model_watchdog_arm();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->wdog.unlocks);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->wdog.refused);   /* TOVAL and CS */
+    TEST_ASSERT_EQUAL_HEX32(0x00001234u, m->wdog.toval);
+}
+
+/* A configuration whose CS write is refused never sees CS.RCS: the
+ * reconfiguration wait reads CS at most 1000 times and the call returns.
+ * With the unlock window 3000 CS reads away it never opens: the unlock wait
+ * takes 1000 reads, the RCS wait 1000 more, so 1000 are left. */
+static void test_the_reconfiguration_wait_gives_up_after_1000_reads(void)
+{
+    m->wdog.ulk_reads = 3000u;
+    m->wdog.toval     = 0x00001234u;
+    tfw_imx95_model_watchdog_arm();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1000u, m->wdog.ulk_wait);   /* 2000 CS reads */
+    TEST_ASSERT_EQUAL_UINT8(0u, m->wdog.unlocked);
+    TEST_ASSERT_EQUAL_UINT8(0u, m->wdog.rcs);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->wdog.unlocks);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->wdog.refused);       /* TOVAL and CS */
+    TEST_ASSERT_EQUAL_HEX32(0x00001234u, m->wdog.toval);
+}
+
+/* A caller that already has interrupts masked gets them back masked: each
+ * configuration hands back the PRIMASK it found, not 0, and is itself made
+ * inside the mask. */
+static void test_a_masked_caller_stays_masked_across_both_configurations(void)
+{
+    m->primask = 1u;
+    tfw_imx95_model_watchdog_arm();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->primask);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->wdog.masked_configs);
+    TEST_ASSERT_EQUAL_HEX32(0x000003E8u, m->wdog.toval);
+    tfw_imx95_model_soc_early();
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->primask);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->wdog.masked_configs);
+    TEST_ASSERT_EQUAL_HEX32(0x0000FFFFu, m->wdog.toval);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->wdog.refused);
+    m->primask = 0u;    /* the caller unmasks; tearDown asserts it */
+}
+
 /* ---------------------------------------------------------------- reset cause */
 
 /* The tree reads no M7 reset-status register: the SoC hands the marker to
@@ -564,17 +796,29 @@ int main(void)
     RUN_TEST(test_the_tx_ring_holds_63);
     RUN_TEST(test_rx_drains_data_while_rdrf);
     RUN_TEST(test_a_full_rx_ring_drops_but_drains);
+    RUN_TEST(test_rx_bytes_received_across_the_ring_end_are_read_in_order);
+    RUN_TEST(test_tx_bytes_queued_across_the_ring_end_go_out_in_order);
     RUN_TEST(test_the_interrupt_clears_an_overrun);
     RUN_TEST(test_gpio_output_drives_psor_and_pcor);
     RUN_TEST(test_gpio_input_reads_pdir);
+    RUN_TEST(test_gpio_a_read_is_its_own_line_alone);
     RUN_TEST(test_gpio_output_keeps_the_banks_other_directions);
+    RUN_TEST(test_gpio_input_clears_one_direction_bit_with_interrupts_masked);
     RUN_TEST(test_gpio_pullup_is_unsupported_and_writes_nothing);
+    RUN_TEST(test_gpio_any_nonzero_level_drives_the_line_high);
+    RUN_TEST(test_gpio_a_bad_pin_is_bad_pin_even_for_the_pullup);
     RUN_TEST(test_gpio_past_the_banks_is_bad_pin);
+    RUN_TEST(test_gpio_line_31_is_the_banks_last_and_is_driven);
+    RUN_TEST(test_gpio_ports_0_and_4_are_gpio1_and_gpio5);
     RUN_TEST(test_early_disarms_the_watchdog);
     RUN_TEST(test_arm_marks_and_sets_eight_seconds);
     RUN_TEST(test_a_second_configuration_still_takes);
     RUN_TEST(test_pet_is_one_refresh_key);
     RUN_TEST(test_a_locked_watchdog_does_not_park_the_core);
+    RUN_TEST(test_the_configuration_waits_for_the_unlock_window);
+    RUN_TEST(test_the_unlock_wait_gives_up_after_1000_reads);
+    RUN_TEST(test_the_reconfiguration_wait_gives_up_after_1000_reads);
+    RUN_TEST(test_a_masked_caller_stays_masked_across_both_configurations);
     RUN_TEST(test_reset_cause_is_the_marker_decoded);
     return UNITY_END();
 }

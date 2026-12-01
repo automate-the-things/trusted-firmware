@@ -91,9 +91,8 @@ static void test_a0_to_a5_are_their_adc1_inputs(void)
 
 static void test_only_d6_and_d5_offer_a_pwm(void)
 {
-    /* The rows' TIM5 fields are the target's tfw_pwmref_t, which the host's
-     * (test/mock/hal_types.h) does not share: here, that D6 and D5 have a
-     * row and nothing else does. */
+    /* That D6 and D5 have a row and nothing else does; the rows' TIM5
+     * fields are checked by test_d6_and_d5_take_tim5s_channels_1_and_2_on_ph10_and_ph11. */
     for (uint8_t i = 0u; i < TFW_PIN_COUNT; i++) {
         tfw_pwmref_t p;
 
@@ -168,6 +167,37 @@ static void test_each_region_is_whole_sectors_inside_the_part_and_clear_of_the_o
     TEST_ASSERT_EQUAL_HEX32_MESSAGE(total, r[3].base + r[3].len, r[3].name);
 }
 
+static void test_d6_and_d5_take_tim5s_channels_1_and_2_on_ph10_and_ph11(void)
+{
+    /* Under board-sweep the host's tfw_pwmref_t (test/mock/hal_types.h)
+     * carries the row's four bytes in board.c's order: ctl = TIM unit,
+     * duty = channel, bit = GPIO bank, wide = pin. */
+    tfw_pwmref_t p;
+
+    TEST_ASSERT_EQUAL_UINT8(2u, TFW_PWM_COUNT);
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_board_pwm(4u, &p));
+    TEST_ASSERT_EQUAL_UINT16(5u, p.ctl);
+    TEST_ASSERT_EQUAL_UINT16(1u, p.duty);
+    TEST_ASSERT_EQUAL_UINT8(7u, p.bit);
+    TEST_ASSERT_EQUAL_UINT8(10u, p.wide);
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_board_pwm(5u, &p));
+    TEST_ASSERT_EQUAL_UINT16(5u, p.ctl);
+    TEST_ASSERT_EQUAL_UINT16(2u, p.duty);
+    TEST_ASSERT_EQUAL_UINT8(7u, p.bit);
+    TEST_ASSERT_EQUAL_UINT8(11u, p.wide);
+}
+
+static void test_only_d6_and_d5_report_a_pwm_state_and_no_pin_is_reserved(void)
+{
+    for (uint8_t i = 0u; i < TFW_PIN_COUNT; i++) {
+        TEST_ASSERT_EQUAL_UINT8((i == 4u || i == 5u) ? 1u : 0u,
+                                tfw_board_pin_pwm_state(i));
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_board_pin_pwm_state(TFW_PIN_COUNT));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -178,5 +208,7 @@ int main(void)
     RUN_TEST(test_a_pin_beyond_the_board_is_refused);
     RUN_TEST(test_the_flash_map_is_the_pinned_one);
     RUN_TEST(test_each_region_is_whole_sectors_inside_the_part_and_clear_of_the_others);
+    RUN_TEST(test_d6_and_d5_take_tim5s_channels_1_and_2_on_ph10_and_ph11);
+    RUN_TEST(test_only_d6_and_d5_report_a_pwm_state_and_no_pin_is_reserved);
     return UNITY_END();
 }

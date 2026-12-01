@@ -13,6 +13,7 @@
  * run them.
  */
 #include <stdint.h>
+#include <string.h>
 
 #include "unity.h"
 #include "soc_regs.h"
@@ -24,6 +25,22 @@
 #define SBS_PMCR   (0x44000400u + 0x100u)
 #define GOC_WRITE  (0x1u << 2)
 
+/* The init state the register file holds at the first captured command. */
+static uint32_t first_pmcr, first_ahb1, first_moder_a, first_moder_c, commands;
+
+/* on_capture hook: snapshot PMCR, AHB1ENR and the GPIOA/GPIOC MODER at the
+ * first command, through the raw register file so the snapshot itself does
+ * not step the model. */
+static void note_first_command(void)
+{
+    if (commands++ == 0u) {
+        first_pmcr = *regfile_model_reg(SBS_PMCR);
+        first_ahb1 = *regfile_model_reg(AHB1ENR);
+        first_moder_a = *regfile_model_reg(TFW_H5_GPIOA_BASE);
+        first_moder_c = *regfile_model_reg(TFW_H5_GPIOA_BASE + TFW_H5_GPIO_STRIDE * 2u);
+    }
+}
+
 void setUp(void)
 {
     regfile_model_reset();
@@ -34,6 +51,12 @@ void setUp(void)
     captured = 0u;
     seen = 0u;
     reply = 0u;
+    on_capture = NULL;
+    first_pmcr = 0u;
+    first_ahb1 = 0u;
+    first_moder_a = 0u;
+    first_moder_c = 0u;
+    commands = 0u;
 }
 
 void tearDown(void)
@@ -148,6 +171,59 @@ void test_init_enables_the_mac_clocks_and_keeps_the_others(void)
                             regfile_model_peek(AHB1ENR));
 }
 
+/*
+ * note_each_access looks at the register file before every access init
+ * makes. With MACMDIOAR.MB poked set, the model captures a "command" at the
+ * next register access and calls on_capture; clearing captured at the end
+ * re-arms it, so the hook runs before each access in turn. Init never reads
+ * MACMDIOAR, so MB stays set and nothing else in the model changes. It
+ * counts accesses made with a MAC clock on before RMII is selected, and
+ * accesses made with RMII in SBS_PMCR while the SBS clock is still off.
+ */
+static uint32_t accesses, clocks_before_rmii, pmcr_before_sbsen;
+
+static void note_each_access(void)
+{
+    uint32_t pmcr = *regfile_model_reg(SBS_PMCR) & (0x7u << 21);
+    uint32_t ahb1 = *regfile_model_reg(AHB1ENR);
+    uint32_t apb3 = *regfile_model_reg(TFW_H5_RCC_BASE + 0xA8u);
+
+    accesses++;
+    if ((ahb1 & ((0x1u << 19) | (0x1u << 20) | (0x1u << 21))) != 0u && pmcr != (0x4u << 21)) {
+        clocks_before_rmii++;
+    }
+    if (pmcr == (0x4u << 21) && (apb3 & (0x1u << 1)) == 0u) {
+        pmcr_before_sbsen++;
+    }
+    captured = 0u;
+}
+
+void test_init_selects_rmii_before_it_turns_the_mac_clocks_on(void)
+{
+    accesses = 0u;
+    clocks_before_rmii = 0u;
+    regfile_model_poke(MACMDIOAR, MB);
+    on_capture = note_each_access;
+    tfw_h5_eth_mdio_init();
+    TEST_ASSERT_TRUE(accesses > 0u);
+    TEST_ASSERT_EQUAL_UINT32(0u, clocks_before_rmii);
+    TEST_ASSERT_EQUAL_HEX32(0x4u << 21, regfile_model_peek(SBS_PMCR) & (0x7u << 21));
+    TEST_ASSERT_EQUAL_HEX32((0x1u << 19) | (0x1u << 20) | (0x1u << 21),
+                            regfile_model_peek(AHB1ENR));
+}
+
+void test_init_turns_the_sbs_clock_on_before_it_writes_pmcr(void)
+{
+    accesses = 0u;
+    pmcr_before_sbsen = 0u;
+    regfile_model_poke(MACMDIOAR, MB);
+    on_capture = note_each_access;
+    tfw_h5_eth_mdio_init();
+    TEST_ASSERT_TRUE(accesses > 0u);
+    TEST_ASSERT_EQUAL_UINT32(0u, pmcr_before_sbsen);
+    TEST_ASSERT_EQUAL_HEX32(0x1u << 1, regfile_model_peek(TFW_H5_RCC_BASE + 0xA8u));
+}
+
 static const uint8_t rmii_pins[][2] = {
     {0u, 1u}, {0u, 2u}, {0u, 7u},       /* PA1 REF_CLK, PA2 MDIO, PA7 CRS_DV */
     {2u, 1u}, {2u, 4u}, {2u, 5u},       /* PC1 MDC, PC4 RXD0, PC5 RXD1 */
@@ -178,6 +254,108 @@ void test_init_puts_the_rmii_pins_on_af11(void)
                             regfile_model_peek(TFW_H5_RCC_BASE + 0x8Cu));
 }
 
+void test_init_keeps_every_other_pins_mode_speed_pull_and_function(void)
+{
+    static const uint8_t banks[] = {0u, 2u, 6u};
+    size_t i;
+
+    for (i = 0u; i < sizeof banks; i++) {
+        uint32_t b = TFW_H5_GPIOA_BASE + TFW_H5_GPIO_STRIDE * banks[i];
+
+        regfile_model_poke(b + 0x00u, 0xFFFFFFFFu);
+        regfile_model_poke(b + 0x08u, 0x55555555u);
+        regfile_model_poke(b + 0x0Cu, 0x55555555u);
+        regfile_model_poke(b + 0x20u, 0x77777777u);
+        regfile_model_poke(b + 0x24u, 0x77777777u);
+    }
+    tfw_h5_eth_mdio_init();
+    for (i = 0u; i < sizeof banks; i++) {
+        uint32_t b = TFW_H5_GPIOA_BASE + TFW_H5_GPIO_STRIDE * banks[i];
+        uint8_t pin;
+
+        for (pin = 0u; pin < 16u; pin++) {
+            uint32_t afr = regfile_model_peek(b + 0x20u + 4u * (pin >> 3));
+            int rmii = 0;
+            size_t k;
+
+            for (k = 0u; k < sizeof rmii_pins / sizeof rmii_pins[0]; k++) {
+                if (rmii_pins[k][0] == banks[i] && rmii_pins[k][1] == pin) {
+                    rmii = 1;
+                }
+            }
+            TEST_ASSERT_EQUAL_HEX32(rmii ? 0x2u : 0x3u,
+                                    (regfile_model_peek(b + 0x00u) >> (2u * pin)) & 0x3u);
+            TEST_ASSERT_EQUAL_HEX32(rmii ? 0x3u : 0x1u,
+                                    (regfile_model_peek(b + 0x08u) >> (2u * pin)) & 0x3u);
+            TEST_ASSERT_EQUAL_HEX32(rmii ? 0x0u : 0x1u,
+                                    (regfile_model_peek(b + 0x0Cu) >> (2u * pin)) & 0x3u);
+            TEST_ASSERT_EQUAL_HEX32(rmii ? 11u : 7u, (afr >> (4u * (pin & 7u))) & 0xFu);
+        }
+    }
+}
+
+/* tfw_h5_eth_probe, the ETH_PROBE build's boot line (hal_uart.c
+ * eth_probe_line): the init, then the scan through the register driver. */
+void test_the_probe_line_names_the_phy_the_register_driver_reads(void)
+{
+    static const char want[] = "eth: phy addr=0 id=7804:7804 link=up\r\n";
+    const uint32_t mac_clocks = (0x1u << 19) | (0x1u << 20) | (0x1u << 21);
+    char buf[48];
+
+    reply = 0x7804u;   /* BMSR link set; neither 0x0000 nor 0xFFFF */
+    TEST_ASSERT_EQUAL_size_t(strlen(want), tfw_h5_eth_probe(buf, sizeof buf));
+    TEST_ASSERT_EQUAL_STRING(want, buf);
+    TEST_ASSERT_EQUAL_HEX32(0x4u << 21, regfile_model_peek(SBS_PMCR) & (0x7u << 21));
+    TEST_ASSERT_EQUAL_HEX32(mac_clocks, regfile_model_peek(AHB1ENR) & mac_clocks);
+}
+
+void test_the_probe_line_says_none_when_every_address_reads_ffff(void)
+{
+    static const char want[] = "eth: phy none\r\n";
+    char buf[48];
+
+    reply = 0xFFFFu;
+    TEST_ASSERT_EQUAL_size_t(strlen(want), tfw_h5_eth_probe(buf, sizeof buf));
+    TEST_ASSERT_EQUAL_STRING(want, buf);
+}
+
+void test_the_probe_line_says_none_on_a_hung_mdio(void)
+{
+    static const char want[] = "eth: phy none\r\n";
+    char buf[48];
+
+    busy_polls = NEVER;
+    reply = 0x7804u;   /* would name a PHY if a failed read were taken */
+    TEST_ASSERT_EQUAL_size_t(strlen(want), tfw_h5_eth_probe(buf, sizeof buf));
+    TEST_ASSERT_EQUAL_STRING(want, buf);
+}
+
+void test_the_probe_line_is_empty_when_the_buffer_is_too_small(void)
+{
+    char buf[8];
+
+    reply = 0x7804u;
+    TEST_ASSERT_EQUAL_size_t(0u, tfw_h5_eth_probe(buf, sizeof buf));
+}
+
+/* The probe inits before it scans: at its first MDIO command RMII is
+ * selected, the MAC clocks are on and MDIO (PA2) and MDC (PC1) are on their
+ * alternate function. A probe that scans before its init fails here. */
+void test_the_probe_line_inits_before_its_first_mdio_command(void)
+{
+    const uint32_t mac_clocks = (0x1u << 19) | (0x1u << 20) | (0x1u << 21);
+    char buf[48];
+
+    on_capture = note_first_command;
+    reply = 0x7804u;
+    (void)tfw_h5_eth_probe(buf, sizeof buf);
+    TEST_ASSERT_TRUE(commands > 0u);
+    TEST_ASSERT_EQUAL_HEX32(0x4u << 21, first_pmcr & (0x7u << 21));
+    TEST_ASSERT_EQUAL_HEX32(mac_clocks, first_ahb1 & mac_clocks);
+    TEST_ASSERT_EQUAL_HEX32(0x2u, (first_moder_a >> 4) & 0x3u);   /* PA2 MDIO */
+    TEST_ASSERT_EQUAL_HEX32(0x2u, (first_moder_c >> 2) & 0x3u);   /* PC1 MDC */
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -191,6 +369,14 @@ int main(void)
     RUN_TEST(test_a_command_that_never_ends_fails_the_write);
     RUN_TEST(test_init_selects_rmii_and_keeps_the_rest_of_pmcr);
     RUN_TEST(test_init_enables_the_mac_clocks_and_keeps_the_others);
+    RUN_TEST(test_init_selects_rmii_before_it_turns_the_mac_clocks_on);
+    RUN_TEST(test_init_turns_the_sbs_clock_on_before_it_writes_pmcr);
     RUN_TEST(test_init_puts_the_rmii_pins_on_af11);
+    RUN_TEST(test_init_keeps_every_other_pins_mode_speed_pull_and_function);
+    RUN_TEST(test_the_probe_line_names_the_phy_the_register_driver_reads);
+    RUN_TEST(test_the_probe_line_says_none_when_every_address_reads_ffff);
+    RUN_TEST(test_the_probe_line_says_none_on_a_hung_mdio);
+    RUN_TEST(test_the_probe_line_is_empty_when_the_buffer_is_too_small);
+    RUN_TEST(test_the_probe_line_inits_before_its_first_mdio_command);
     return UNITY_END();
 }
