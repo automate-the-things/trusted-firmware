@@ -66,14 +66,15 @@ def read_workflow():
 
 
 def step_script(job, step_id):
-    """The `run:` script of the step with `id: step_id` in `job`, dedented."""
+    """The `run:` script of the step with `id: step_id` (or, given as
+    `name: <step name>`, the step of that name) in `job`, dedented."""
     text = read_workflow()
     m = re.search(r"^  %s:\n(.*?)(?=^  [a-z]|\Z)" % re.escape(job), text, re.MULTILINE | re.DOTALL)
     if not m:
         raise AssertionError("ci.yml has no job %s" % job)
     body = m.group(1)
     if step_id:
-        s = body.index("id: %s\n" % step_id)
+        s = body.index((step_id if step_id.startswith("name: ") else "id: %s" % step_id) + "\n")
         body = body[s:]
     r = re.search(r"^(\s+)run: \|\n((?:\1 .*\n|\s*\n)+)", body, re.MULTILINE)
     if not r:
@@ -232,7 +233,10 @@ class Workflow(unittest.TestCase):
         self.assertIn("always()", cond)
 
     def run_gate(self, schedule, verdict):
-        script = re.sub(r"\$\{\{[^}]*\}\}", "success", step_script("ci-gate", None))
+        # v1.70: CI Gate's first step reports a held run; the verdict check
+        # is `Fail closed on any non-success`.
+        script = re.sub(r"\$\{\{[^}]*\}\}", "success",
+                        step_script("ci-gate", "name: Fail closed on any non-success"))
         env = {"PATH": os.environ["PATH"], "FULL_TIER": "true", "NIGHTLY": "true",
                "DRAFT": "false", "SCHEDULE": schedule, "SCHEDULE_GUARD": verdict,
                "DOCS_ONLY": "false", "ESP32_CHANGED": "true", "ESP32_PR": "false",

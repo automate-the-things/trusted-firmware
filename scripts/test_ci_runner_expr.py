@@ -411,10 +411,11 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_67(self):
+    def test_header_names_v1_70(self):
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.67 held PR runs + fast PR tier + queue runner label +"
+                             "# ci-template: v1.70 held gate under the merge queue only + v1.69 needs-owner hold +"
+                             " v1.68 queue label on merge_group only + v1.67 held PR runs + fast PR tier +"
                              " v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group + hosted default on"
                              " v1.63 main-only runner label + v1.62 pool overflow + v1.61 main-push group on v1.60 (customized)\n")
 
@@ -929,45 +930,49 @@ class MainOnlyRunners(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
 class QueueRunnerLabel(unittest.TestCase):
-    """ci-template v1.67 (the template's runner-select-tests.py part Q): on a
-    merge_group run or a push to main, CI_QUEUE_RUNNER_LABEL (QL) is added to
-    every self-hosted list; unset or empty adds nothing, an invalid value adds
-    nothing with a warning, and a pull request or a hosted pick never takes it."""
+    """ci-template v1.68 (the template's runner-select-tests.py part Q): on a
+    merge_group run, CI_QUEUE_RUNNER_LABEL (QL) replaces the pool label in
+    every self-hosted list (QL-docker for bigdisk-docker); a push to main never
+    takes it; unset or empty changes nothing, an invalid value changes nothing
+    with a warning, and a pull request or a hosted pick never takes it."""
 
     balance = BalancedPool.balance
     QREF = BalancedPool.QREF
-    QSELF_OUT = ('runner=["self-hosted","linux","x64","bigdisk","merge-queue"]\n'
-                 'runner_docker=["self-hosted","linux","x64","bigdisk-docker","merge-queue"]\n')
+    QSELF_OUT = ('runner=["self-hosted","linux","x64","merge-queue"]\n'
+                 'runner_docker=["self-hosted","linux","x64","merge-queue-docker"]\n')
 
-    def test_q1_q4_merge_group_and_push_to_main_take_the_label(self):
-        for kw, says in (({"event": "merge_group", "ref": self.QREF}, "a merge_group run"),
-                         ({}, "a push to main run")):
-            with self.subTest(**kw):
-                out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env={"QL": "merge-queue"}, **kw)
-                self.assertEqual(outputs, self.QSELF_OUT, out)
-                self.assertIn(says, out)
-                self.assertIn("runner label merge-queue from CI_QUEUE_RUNNER_LABEL (ci-template v1.67)", out)
+    def test_q1_merge_group_takes_the_queue_label_in_place_of_the_pool(self):
+        out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env={"QL": "merge-queue"},
+                                       event="merge_group", ref=self.QREF)
+        self.assertEqual(outputs, self.QSELF_OUT, out)
+        self.assertIn("a merge_group run; every self-hosted job of this run runs only on the queue runner"
+                      " label merge-queue (host-Docker jobs: merge-queue-docker)", out)
+        self.assertIn("ci-template v1.68", out)
 
-    def test_q2_q3_q5_q6_q8_unset_empty_or_pull_request_unchanged(self):
+    def test_q2_to_q8_push_to_main_unset_empty_or_pull_request_unchanged(self):
+        # v1.68: a push to main never takes the queue label.
         pr = {"event": "pull_request", "head": "o/r", "ref": "refs/pull/1/merge"}
         for kw, env in (({"event": "merge_group", "ref": self.QREF}, {}),
                         ({"event": "merge_group", "ref": self.QREF}, {"QL": ""}),
-                        ({}, {}), ({}, {"QL": ""}), (pr, {}), (pr, {"QL": "merge-queue"})):
+                        ({}, {}), ({}, {"QL": ""}), ({}, {"QL": "merge-queue"}),
+                        (pr, {}), (pr, {"QL": "merge-queue"})):
             with self.subTest(kw=kw, env=env):
                 out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env=env, **kw)
                 self.assertEqual(outputs, SELF_OUT, out)
-                self.assertNotIn("ci-template v1.67", out)
+                self.assertNotIn("ci-template v1.68", out)
 
     def test_q9_a_hosted_pick_takes_no_label(self):
         out, outputs, _ = self.balance(pool(h=2, s1=5), extra_env={"QL": "merge-queue"},
                                        event="merge_group", ref=self.QREF)
         self.assertEqual(outputs, HOSTED_OUT, out)
-        self.assertNotIn("ci-template v1.67", out)
+        self.assertNotIn("ci-template v1.68", out)
 
-    def test_q11_main_only_lists_take_the_label(self):
+    def test_q11_main_only_lists_never_take_the_label(self):
+        # v1.68: v1.67 appended the queue label to the main-only lists, which
+        # no runner matched; a push to main keeps them as they are.
         out, outputs, calls = self.balance(pool(h=9), extra_env={"ML": "m1", "MLD": "m1-docker", "QL": "merge-queue"})
-        self.assertEqual(outputs, 'runner=["self-hosted","linux","x64","m1","merge-queue"]\n'
-                                  'runner_docker=["self-hosted","linux","x64","m1-docker","merge-queue"]\n', out)
+        self.assertEqual(outputs, 'runner=["self-hosted","linux","x64","m1"]\n'
+                                  'runner_docker=["self-hosted","linux","x64","m1-docker"]\n', out)
         self.assertEqual(calls, [])
 
     def test_q12_an_invalid_label_is_not_added(self):
@@ -976,7 +981,7 @@ class QueueRunnerLabel(unittest.TestCase):
         self.assertEqual(outputs, SELF_OUT, out)
         self.assertIn("::warning::runner selection: CI_QUEUE_RUNNER_LABEL=", out)
         self.assertIn("is not a runner label", out)
-        self.assertNotIn("also takes the runner label", out)
+        self.assertNotIn("runs only on the queue runner label", out)
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")

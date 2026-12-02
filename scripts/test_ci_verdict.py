@@ -8,10 +8,12 @@
    image, lint-gates and integration jobs start only on a `run` verdict.
 3. The preflight guard step defines no function that nothing calls, and
    publishes no `proof` output.
-4. ci-template v1.67 held runs: the hold step holds a draft or a hold label
-   on a pull_request run, the guard turns its reason into the `held`
-   verdict, every job but CI Gate (and Signatures) skips on it, and CI Gate
-   passes a held pull request run as HELD.
+4. ci-template v1.67 to v1.70 held runs: the hold step holds a draft or the
+   needs-owner label (v1.69: the only hold label) on a pull_request run, the
+   guard turns its reason into the `held` verdict, every job but CI Gate (and
+   Signatures) skips on it, and CI Gate's `Report a held run (v1.70)` step
+   passes a held run only when CI_MERGE_QUEUE is `true`, and fails it
+   otherwise.
 
 Run: python3 scripts/test_ci_verdict.py
 """
@@ -224,7 +226,7 @@ def run_step(script, env):
 
 
 class HeldPullRequestRun(unittest.TestCase):
-    """ci-template v1.67 (1): held pull request runs."""
+    """ci-template v1.67 (1), v1.69 and v1.70: held pull request runs."""
 
     def hold(self, draft="false", labels="[]"):
         # Off github.com the step reads the event payload only (no API call).
@@ -240,9 +242,11 @@ class HeldPullRequestRun(unittest.TestCase):
         self.assertEqual(self.hold(), "")
         self.assertEqual(self.hold(labels='["code-review", "task:ready"]'), "")
         self.assertEqual(self.hold(draft="true"), "draft")
-        for label in ("needs-coordinator", "do-not-finish", "needs-owner"):
+        self.assertEqual(self.hold(labels='["needs-owner"]'), "label needs-owner")
+        # v1.69: the owner abolished do-not-finish and needs-coordinator.
+        for label in ("needs-coordinator", "do-not-finish"):
             with self.subTest(label=label):
-                self.assertEqual(self.hold(labels='["%s"]' % label), "label " + label)
+                self.assertEqual(self.hold(labels='["%s"]' % label), "")
         self.assertEqual(self.hold(draft="true", labels='["needs-owner"]'), "draft, label needs-owner")
 
     def guard(self, event, hold):
@@ -267,27 +271,47 @@ class HeldPullRequestRun(unittest.TestCase):
                 self.assertIn("steps.guard.outputs.verdict != 'held'", str(s.get("if")))
         self.assertNotIn("if", load(CI)["jobs"]["preflight"])
 
-    def gate(self, pull, preflight="success"):
-        def result(m):
-            return preflight if m.group(1) == "preflight" else "skipped"
-        script = re.sub(r"\$\{\{ needs\.([a-z0-9-]+)\.result \}\}", result, gate_script())
-        env = dict(FULL_TIER="false", NIGHTLY="false", DRAFT="true", SCHEDULE="false",
-                   SCHEDULE_GUARD="held", DOCS_ONLY="", ESP32_CHANGED="", ESP32_PR="true",
-                   OPTEE_CHANGED="", PULL=pull, HOLD_REASON="draft")
-        r, _ = run_step(script, env)
+    def gate_steps(self):
+        steps = load(CI)["jobs"]["ci-gate"]["steps"]
+        held = [x for x in steps if x.get("id") == "held"]
+        self.assertEqual(len(held), 1)
+        self.assertIs(steps[0], held[0], "the held step is CI Gate's first step")
+        return held[0], [x for x in steps if x.get("name") == "Fail closed on any non-success"][0]
+
+    def test_held_step_runs_on_a_held_pull_request_run_only(self):
+        held, fail = self.gate_steps()
+        self.assertEqual(held["name"], "Report a held run (v1.70)")
+        self.assertEqual(held["if"], "${{ github.event_name == 'pull_request' && needs.preflight.result == 'success'"
+                                     " && needs.preflight.outputs.verdict == 'held' }}")
+        self.assertEqual(fail["if"], "${{ steps.held.outcome == 'skipped' }}")
+        self.assertNotIn("HELD", fail["run"])
+
+    def report(self, merge_queue):
+        held, _ = self.gate_steps()
+        r, _ = run_step(held["run"], {"HOLD_REASON": "label needs-owner", "MERGE_QUEUE": merge_queue})
         return r
 
-    def test_gate_passes_a_held_pull_request_run(self):
-        r = self.gate("true")
+    def test_held_run_passes_only_under_the_merge_queue(self):
+        r = self.report("true")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("HELD draft", r.stdout)
-
-    def test_gate_fails_held_off_a_pull_request_or_a_failed_preflight(self):
-        for pull, pre in (("false", "success"), ("true", "failure")):
-            with self.subTest(pull=pull, preflight=pre):
-                r = self.gate(pull, pre)
+        self.assertIn("HELD label needs-owner", r.stdout)
+        for mq in ("", "false", "TRUE"):
+            with self.subTest(merge_queue=mq):
+                r = self.report(mq)
                 self.assertNotEqual(r.returncode, 0, r.stdout)
-                self.assertNotIn("HELD", r.stdout)
+                self.assertIn("CI Gate is not success", r.stdout)
+
+    def test_held_verdict_reaching_the_fail_closed_step_fails(self):
+        # v1.70: preflight failed with a held verdict; every job skipped.
+        def result(m):
+            return "failure" if m.group(1) == "preflight" else "skipped"
+        script = re.sub(r"\$\{\{ needs\.([a-z0-9-]+)\.result \}\}", result, gate_script())
+        env = dict(FULL_TIER="false", NIGHTLY="false", DRAFT="false", SCHEDULE="false",
+                   SCHEDULE_GUARD="held", DOCS_ONLY="", ESP32_CHANGED="", ESP32_PR="true",
+                   OPTEE_CHANGED="", PULL="true")
+        r, _ = run_step(script, env)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertNotIn("HELD", r.stdout)
 
 
 if __name__ == "__main__":
