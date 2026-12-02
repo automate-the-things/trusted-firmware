@@ -1245,7 +1245,13 @@ on:
     # PR's next push or update-branch, or takes effect through
     # `workflow_dispatch`.
     # v1.35.3: `ready_for_review`, so a draft marked ready gets its run.
-    types: [opened, synchronize, reopened, ready_for_review]
+    # v1.70 (Codex round 4 on trusted-firmware #1356): `unlabeled`, so removing
+    # needs-owner restarts the held run (CI Gate failed on it while
+    # CI_MERGE_QUEUE is not `true`). Removing any other label starts a run
+    # that takes its own concurrency group (it cancels nothing), skips
+    # Preflight, Signatures and CI Gate (so every job skips), and names its
+    # skipped gate `CI Gate (not run)`, never the required context.
+    types: [opened, synchronize, reopened, ready_for_review, unlabeled]
   # v1.64: the merge queue. GitHub creates a run for each queue entry on its
   # gh-readonly-queue/main/* ref; CI Gate on that commit is what the queue
   # waits for. merge_group takes no branch filter here: the ruleset that
@@ -1284,7 +1290,7 @@ on:
 concurrency:
 # v1.61 (adopted with v1.62, Tenant Agent order 2026-11-27 18:13Z): a push to
 # main is grouped by its sha, `main-push-{sha}`, and is never cancelled.
-  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && format('schedule-{0}', github.repository) || github.ref == 'refs/heads/main' && github.event_name == 'push' && format('main-push-{0}', github.sha) || github.ref == 'refs/heads/main' && format('main-{0}', github.event_name) || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.action == 'unlabeled' && github.event.label.name != 'needs-owner' && format('unlabeled-{0}', github.run_id) || github.event_name == 'schedule' && format('schedule-{0}', github.repository) || github.ref == 'refs/heads/main' && github.event_name == 'push' && format('main-push-{0}', github.sha) || github.ref == 'refs/heads/main' && format('main-{0}', github.event_name) || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -1391,6 +1397,9 @@ jobs:
   # v1.23: a lint-class check, so it stays on the PR tier.
   preflight:
     name: Preflight
+    # v1.70: an `unlabeled` run only when needs-owner comes off (the restart);
+    # every job but Signatures and CI Gate needs this one, so they skip too.
+    if: ${{ github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner' }}
     # v1.49 (Tenant Agent ruling 1047 (3), (2)): on github.com the Dells'
     # bigdisk pool, so no run waits in the hosted queue for its first ten
     # seconds of work; the repository variable CI_PREFLIGHT_RUNS_ON, runs-on
@@ -4533,7 +4542,7 @@ jobs:
   signatures:
     name: Signatures
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !github.event.pull_request.draft && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner') }}   # v1.70
     timeout-minutes: 5
     permissions:
       contents: read
@@ -4738,7 +4747,10 @@ jobs:
   # (v1.9, devops.md §8a: the alpha regime).
   ci-gate:
     timeout-minutes: 10
-    name: CI Gate
+    # v1.70: the required name only when the job can run. A skipped job
+    # reports success, so the gate of an `unlabeled` run of any label but
+    # needs-owner, which this `if:` skips, is `CI Gate (not run)`.
+    name: ${{ (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner') && 'CI Gate' || 'CI Gate (not run)' }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}   # v1.48
     # v1.29.3: on a schedule run the schedule guard decides. `busy` skips the
     # gate, so `CI / CI Gate (schedule)` posts `skipped` (Gitea 1.27.1 posts a
@@ -4759,7 +4771,7 @@ jobs:
     # variable CI_MERGE_QUEUE is `true`, a pull request takes !cancelled():
     # the queue's merge_group run, still on always(), is what guards main, so
     # a cancelled PR run posts no gate and leaves nothing waiting.
-    if: ${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') }}
+    if: ${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner') }}
     # CUSTOMIZE: the repo's job list. Add every CUSTOMIZE job here AND as a
     # check line below; remove none of the template's jobs. CUSTOMIZE
     # (trusted-firmware): no lint job (make lint is in the image job) and no

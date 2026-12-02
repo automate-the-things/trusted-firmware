@@ -275,7 +275,10 @@ class HeldPullRequestRun(unittest.TestCase):
         for s in later:
             with self.subTest(step=s.get("name") or s.get("uses")):
                 self.assertIn("steps.guard.outputs.verdict != 'held'", str(s.get("if")))
-        self.assertNotIn("if", load(CI)["jobs"]["preflight"])
+        # The job itself runs on every held run; its only `if:` (v1.70) skips
+        # an `unlabeled` run of any label but needs-owner.
+        self.assertEqual(load(CI)["jobs"]["preflight"].get("if"),
+                         "${{ github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner' }}")
 
     def gate_steps(self):
         steps = load(CI)["jobs"]["ci-gate"]["steps"]
