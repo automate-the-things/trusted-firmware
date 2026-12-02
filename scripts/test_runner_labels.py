@@ -1461,6 +1461,19 @@ class RunnerLabelsTest(unittest.TestCase):
                 want = [f"w.yml:{workflow.count(chr(10))}: qwne"]
                 self.assertEqual(found, want, workflow)
 
+    def test_a_quoted_scalar_after_a_property_in_a_flow_opens_its_quote(self):
+        jobs = "jobs:\n  build:\n    runs-on: qwne\n    steps: [{run: echo ok}]\n"
+        for props in ("&n ", "!!str ", "&n !!str ", "!t "):
+            for env in (
+                f"env: {{NOTE: {props}\"first\n  text: 'foo\n  last\"}}\n",
+                f"env: [{props}\"first\n  text: 'foo\n  last\"]\n",
+                f"env: {{A: b, NOTE: {props}'first\n  text: \"foo\n  last'}}\n",
+            ):
+                workflow = env + jobs
+                found = self.check(workflow)
+                want = [f"w.yml:{workflow.count(chr(10)) - 1}: qwne"]
+                self.assertEqual(found, want, workflow)
+
     def test_an_indented_root_mapping_has_its_jobs_checked(self):
         body = "  on: push\n  jobs:\n    build:\n      runs-on: {}\n      steps: [{{run: echo ok}}]\n"
         for head in ("", "# c\n\n", "---\n", "%YAML 1.2\n---\n"):
