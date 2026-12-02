@@ -1,5 +1,8 @@
 """Runs the code-review template's v5.12.13 to v5.13.0, v5.14.0, v5.14.1, v5.14.2, v5.14.3, v5.14.4, v5.14.5 and v5.14.7 suites (handbook testdata, verbatim) against .github/workflows/code-review.yml."""
+import json
+import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -74,6 +77,39 @@ class CodeReviewWorkflowTests(unittest.TestCase):
         # config-only class, the needs-owner restart and REVIEWED_PATHS. It
         # loads the v5.13.0 and v5.12.10 suites from scripts/testdata.
         self.run_suite("code-review-v5147-tests.py")
+
+    def config_only(self, files):
+        """CONFIG_ONLY_PR over a live same-repository PR labelled ci by an approver."""
+        src = (ROOT / ".github" / "workflows" / "code-review.yml").read_text()
+        names = ("CONFIG_LABEL", "CONFIG_ONLY_PATHS", "CONFIG_ONLY_EXCLUDE", "CONFIG_ONLY_KEEP", "CONFIG_ONLY_DENY", "CONFIG_ONLY_PR")
+        env = {}
+        for k in names:
+            m = re.search(r"\n  " + k + r": '([^']*)'\n", src)
+            self.assertIsNotNone(m, k)
+            env[k] = m.group(1)
+        repo = {"full_name": "o/r"}
+        doc = {"pr": {"state": "open", "head": {"repo": repo}, "base": {"repo": repo}, "labels": [{"name": env["CONFIG_LABEL"]}]},
+               "files": files,
+               "events": [{"event": "labeled", "label": {"name": env["CONFIG_LABEL"]}, "actor": {"login": "approver"}}]}
+        e = dict(os.environ, FORGE="github", CONFIG_APPROVERS="^approver$", **env)
+        r = subprocess.run(["jq", "-r", "(" + env["CONFIG_ONLY_PR"] + ") == true"], input=json.dumps(doc), env=e,
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip() == "true"
+
+    def test_config_only_rejects_an_incomplete_patch(self):
+        # Codex round 4 P1 on #1356: the config-only exemption scans a
+        # workflow patch for forbidden changes, so a patch the API cut short
+        # (its + and - lines fewer than the file's additions and deletions)
+        # must not qualify: the omitted part may change triggers or
+        # permissions.
+        patch = "@@ -10,3 +10,4 @@ jobs:\n-    timeout-minutes: 10\n+    timeout-minutes: 15\n+      - run: make lint-gates\n"
+        whole = {"filename": ".github/workflows/ci.yml", "status": "modified", "patch": patch, "additions": 2, "deletions": 1}
+        self.assertTrue(self.config_only([whole]), "a complete benign workflow patch is config-only")
+        for what, cut in (("additions above the patch's + lines", dict(whole, additions=5)),
+                          ("deletions above the patch's - lines", dict(whole, deletions=3)),
+                          ("no additions or deletions counts", {k: v for k, v in whole.items() if k not in ("additions", "deletions")})):
+            self.assertFalse(self.config_only([cut]), f"a truncated patch ({what}) is not config-only")
 
 
 if __name__ == "__main__":
