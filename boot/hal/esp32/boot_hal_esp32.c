@@ -13,7 +13,7 @@
  *             the part erases (#11: the contract's 16-bit page size and
  *             256-byte OTA page are the AVR's; this answers 4096).
  *   nvm       the `tfw_plat` data partition, found in the partition table
- *             by label -- the same block the application reads through
+ *             by type and label -- the same block the application reads through
  *             tfw_hal_nvm_read; and `tfw_auth`, the activate authorization
  *             the application writes (tfw_l0_auth_read)
  *   uart      the ROM console, polled
@@ -93,7 +93,11 @@ uint16_t tfw_boot_flash_page_size(void)
     return (uint16_t)FLASH_PAGE;
 }
 
-/* A data partition's offset and size, by label, from the partition table. */
+/* A data partition's offset and size, by label, from the partition table.
+ * Only a data entry matches, as the application's
+ * esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ...) in
+ * src/hal/esp32/hal_eeprom.c: an app entry with the same label is another
+ * partition. */
 static int find_partition(const char *label, uint32_t *offset, uint32_t *size)
 {
     const esp_partition_info_t *t;
@@ -108,7 +112,8 @@ static int find_partition(const char *label, uint32_t *offset, uint32_t *size)
         if (t[i].magic != ESP_PARTITION_MAGIC) {
             break;
         }
-        if (strncmp((const char *)t[i].label, label, sizeof t[i].label) == 0) {
+        if (t[i].type == PART_TYPE_DATA &&
+            strncmp((const char *)t[i].label, label, sizeof t[i].label) == 0) {
             *offset = t[i].pos.offset;
             *size   = t[i].pos.size;
             found   = 1;
@@ -215,7 +220,9 @@ tfw_status_t tfw_boot_nvm_write(uint16_t addr, const uint8_t *buf, uint8_t len)
     if (!find_partition(PLAT_LABEL, &off, &size)) {
         return TFW_ERR_UNSUPPORTED;
     }
-    if ((uint32_t)addr + len > size || (uint32_t)addr + len > FLASH_PAGE) {
+    /* The write rewrites the partition's whole first sector, so a partition
+     * smaller than a sector is refused rather than erasing the flash after it. */
+    if (size < FLASH_PAGE || (uint32_t)addr + len > size || (uint32_t)addr + len > FLASH_PAGE) {
         return TFW_ERR_RANGE;
     }
     if (flash_read(off, sector, FLASH_PAGE, true) != ESP_OK) {
@@ -259,13 +266,18 @@ void tfw_boot_handoff_read(uint8_t *buf, uint8_t len)
  * panic -- both end in a software reset -- so it reports TFW_RESET_SOFTWARE and
  * the application refines it from ESP-IDF's own record (#48). Deep-sleep wakes
  * have no wire value and read as unknown. Timer group 1 is ESP-IDF's interrupt
- * watchdog, whose last stage resets the system. */
+ * watchdog, whose last stage resets the system. The super watchdog, which the
+ * P4's and the C3's ROMs name alike, is a watchdog reset; the classic ESP32's
+ * ROM has no such reason. */
 tfw_reset_cause_t tfw_boot_reset_cause(void)
 {
     switch (esp_rom_get_reset_reason(0)) {
     case RESET_REASON_CHIP_POWER_ON: return TFW_RESET_POWER_ON;
     case RESET_REASON_SYS_BROWN_OUT: return TFW_RESET_BROWNOUT;
     case RESET_REASON_CORE_SW:       return TFW_RESET_SOFTWARE;
+#if !CONFIG_IDF_TARGET_ESP32
+    case RESET_REASON_SYS_SUPER_WDT: return TFW_RESET_WATCHDOG;
+#endif
 #if CONFIG_IDF_TARGET_ESP32P4
     case RESET_REASON_CPU_SW:        return TFW_RESET_SOFTWARE;
     /* The P4's ROM names its watchdog resets without an instance number. */

@@ -382,11 +382,25 @@ static void settle(void)
 
 volatile uint32_t *tfw_imx95_model_reg(uintptr_t addr)
 {
+    struct tfw_imx95_model *m = &tfw_imx95_model;
+
     settle();
     pending = decode(addr, &pending_idx);
     if (pending == R_OTHER) {
-        tfw_imx95_model.unmodelled++;
-        tfw_imx95_model.unmodelled_addr = addr;
+        m->unmodelled++;
+        m->unmodelled_addr = addr;
+    }
+    if (pending == R_GCR) {
+        /* Counted here, at the access, so a read-modify-write counts once and
+         * a take lands before the value is presented. */
+        m->scmi.gcr_reads++;
+        if (m->scmi.gcr_take_after != 0u && m->scmi.gcr_reads == m->scmi.gcr_take_after) {
+            m->scmi.taken_rings  = m->scmi.rings;
+            m->scmi.taken_hdr    = m->scmi.shm[6];
+            m->scmi.taken_len    = m->scmi.shm[5];
+            m->scmi.taken_status = m->scmi.shm[1];
+            m->scmi.gcr = 0u;   /* the platform takes what was pending */
+        }
     }
     presented = view(pending, pending_idx);
     cell      = presented;

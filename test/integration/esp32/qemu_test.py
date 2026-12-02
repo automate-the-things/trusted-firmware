@@ -143,7 +143,7 @@ OTA_FLOOR_BPS = 4096
 TRIAL_TIMEOUT = 60             # TFW_OTA_TRIAL_TIMEOUT_S, boards/esp32-qemu/board_profile.h
 # OTA_INFO, docs/ota/api.md
 STATE_GOOD, STATE_TRIAL = 2, 3
-FLAG_FELL_BACK, FLAG_TRIAL = 0x01, 0x04
+FLAG_FELL_BACK, FLAG_REFUSED, FLAG_TRIAL = 0x01, 0x02, 0x04
 # esp_app_desc_t, at the start of an app's first segment: ESP-IDF's
 # components/esp_app_format/include/esp_app_desc.h
 APP_DESC = 24 + 8
@@ -870,9 +870,11 @@ def main():
                f'at reset layer 0 refused the trial (AUTH_REQUIRED) and ota_0 ran; the next reset did '
                'not try it again', logs=(blog,))
         want = (STATE_GOOD, v1, v1, FLAG_FELL_BACK, m1)
-        expect(fell == want and again == want,
-               f'OTA_INFO after each: ota_0 good, version {v1}, floor {v1}, FELL_BACK, its own '
-               f'measurement (got {fell}, then {again})')
+        refused = (STATE_GOOD, v1, v1, FLAG_FELL_BACK | FLAG_REFUSED, m1)
+        expect(fell == refused and again == want,
+               f'OTA_INFO after each: ota_0 good, version {v1}, floor {v1}, its own measurement, '
+               f'FELL_BACK|REFUSED while the refused trial is still PENDING_VERIFY, then FELL_BACK '
+               f'once it is ABORTED (got {fell}, then {again})')
 
     # 10: an authorized trial nobody confirms.
     def rollback():
