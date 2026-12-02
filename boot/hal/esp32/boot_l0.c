@@ -75,6 +75,7 @@
 #include "esp_rom_crc.h"
 #include "esp_efuse.h"
 #include "esp_image_format.h"
+#include "esp_secure_boot.h"
 #include "bootloader_init.h"
 #include "bootloader_common.h"
 #include "bootloader_utility.h"
@@ -219,6 +220,35 @@ static int on_trial(const bootloader_state_t *bs, int index)
 /* Design section 2.2, steps 1 to 7, on one slot, and on a trial the
  * activate's authorization. TFW_OK fills the measurement and the trailer's
  * (signed) version. Every refusal is logged once. */
+/* esp_image_verify returns one error for every cause and zeroes its metadata,
+ * and the classic ESP32 bootloader is built with ESP-IDF's own logs compiled
+ * out (48 KB ROM staging area), so its "Secure boot signature verification
+ * failed" line is gone. When an app fails, run ESP-IDF's secure boot v2
+ * signature check alone over the span the image declares (header, segments,
+ * checksum, appended SHA-256, padding to the signature sector) and say so in
+ * layer 0's own log when it is the signature that refuses the image. */
+static void sb_refusal(const esp_partition_pos_t *pos)
+{
+#if CONFIG_SECURE_SIGNED_ON_BOOT && \
+    (CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME || CONFIG_SECURE_SIGNED_APPS_ECDSA_V2_SCHEME)
+    esp_image_metadata_t md;
+    esp_err_t            err;
+
+    memset(&md, 0, sizeof md);
+    if (esp_image_get_metadata(pos, &md) != ESP_OK) {
+        return;
+    }
+    err = esp_secure_boot_verify_signature(pos->offset, md.image_len);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "app at 0x%" PRIx32 " refused by secure boot v2: signature over 0x%" PRIx32
+                 " bytes does not verify (err 0x%x)", pos->offset, md.image_len, (unsigned)err);
+    }
+    memset(&md, 0, sizeof md);
+#else
+    (void)pos;
+#endif
+}
+
 static tfw_status_t check_slot(const esp_partition_pos_t *pos, int trial, uint8_t measurement[32],
                                uint32_t *version)
 {
@@ -230,6 +260,7 @@ static tfw_status_t check_slot(const esp_partition_pos_t *pos, int trial, uint8_
 
     memset(&data, 0, sizeof data);
     if (esp_image_verify(ESP_IMAGE_VERIFY, pos, &data) != ESP_OK) {
+        sb_refusal(pos);
         ESP_LOGE(TAG, "app at 0x%" PRIx32 " failed verification: no CDI", pos->offset);
         return TFW_ERR_CRYPTO;
     }
