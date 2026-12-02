@@ -684,14 +684,30 @@ def _read_quoted(lines, i, col, node):
     return " ".join(r.strip() for r in rows if r.strip()), last
 
 
+def _next_flow(lines, i, skip):
+    """Return (j, node) for the value of the empty key on line i written on
+    the next line that is not blank, a comment or scalar content: j is that
+    line and node its value when it is deeper than line i and opens a flow
+    mapping (`build:` then `    {runs-on: x}`); (i, "") otherwise."""
+    for j in range(i + 1, len(lines)):
+        if j in skip or not lines[j].strip() or lines[j].lstrip().startswith("#"):
+            continue
+        node = _node(lines[j].strip())
+        if _indent(lines[j]) > _indent(lines[i]) and node.startswith("{"):
+            return j, node
+        break
+    return i, ""
+
+
 def _job_keys(lines, skip):
     """Return (keys, flows) for the `jobs:` mapping at column 0 in lines,
     outside multi-line scalar content (skip, see _scalar_lines): keys holds
     the indexes of the lines of the direct keys of each job,
     `jobs.<job>.<key>`, by indent as the file writes them (each job key one
     level deeper than `jobs:`, its keys the next level); flows holds the
-    indexes of the `jobs:` line and the job-key lines whose value is a flow
-    mapping with a `runs-on` key in it (see _flow_runs_on), read to where
+    indexes of the lines where the value of the `jobs:` key or of a job key
+    opens a flow mapping with a `runs-on` key in it (see _flow_runs_on), on
+    the key's line or the next deeper one (see _next_flow), read to where
     the flow closes. A flow value's continuation lines are not keys."""
     keys, flows = set(), set()
     in_jobs, job_indent, key_indent, last = False, None, None, -1
@@ -725,8 +741,11 @@ def _job_keys(lines, skip):
             continue
         if not in_jobs or not entry:
             continue
-        # The `jobs:` line or a job-key line: its value may be a flow.
+        # The `jobs:` line or a job-key line: its value may be a flow, on
+        # its line or, when the key's value is empty, on the next deeper one.
         node = _node(entry.group(3) or "")
+        if not node:
+            i, node = _next_flow(lines, i, skip)
         if node.startswith("{"):
             value, last = _flow(lines, i, node)
             if value is None:
@@ -778,7 +797,8 @@ def plain_labels(text):
     A `jobs:` value or a job written as a flow mapping is not parsed: a
     `runs-on` key, bare or quoted, after a `{` or `,` in that flow, outside
     quoted scalars, `${{ }}` expressions and comments
-    (`jobs: {build: {runs-on: x}}`, `  build: {runs-on: x}`), yields the
+    (`jobs: {build: {runs-on: x}}`, `  build: {runs-on: x}`, or an empty
+    `  build:` with `    {runs-on: x}` on the next deeper line), yields the
     label `<runs-on in a flow mapping>` at the line the flow opens on, which
     no allowlist accepts, so the test fails closed on it. A flow mapping
     under a step, `with:`, `env:` or `on:` is not a job.
