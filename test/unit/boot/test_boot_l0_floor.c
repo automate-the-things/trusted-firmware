@@ -1,0 +1,375 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
+/*
+ * The ESP32 layer 0's software anti-rollback floor, boot/hal/esp32/l0_floor.c:
+ * the two-copy, CRC-checked floor record, the image's security version checked
+ * against it, the floor raised only when a trial is confirmed, and the
+ * fuse-backed floor held beside it only when TFW_L0_FUSE_FLOOR is 1.
+ *
+ * Built twice by mk/boot.mk: test_boot_l0_floor with the flag off (the
+ * default) and test_boot_l0_floor_fuse with -DTFW_L0_FUSE_FLOOR=1.
+ */
+#include <stdint.h>
+#include <string.h>
+#include "unity.h"
+#include "l0_floor.h"
+#include "boot_image.h"
+#include "crc16.h"
+
+#define SENTINEL 0xA5A5A5A5u
+
+#if TFW_L0_FUSE_FLOOR
+/* The board HAL's read-only fuse floor reader, stubbed: no fuse is read. */
+static uint32_t fuse_val;
+static tfw_status_t fuse_st;
+static unsigned fuse_reads;
+
+tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out);
+
+tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out)
+{
+	fuse_reads++;
+	if (fuse_st != TFW_OK)
+		return fuse_st;
+	*out = fuse_val;
+	return TFW_OK;
+}
+#endif
+
+void setUp(void)
+{
+#if TFW_L0_FUSE_FLOOR
+	fuse_val = 0;
+	fuse_st = TFW_OK;
+	fuse_reads = 0;
+#endif
+}
+
+void tearDown(void)
+{
+}
+
+static void rec_with(uint32_t floor, uint8_t rec[TFW_L0_FLOOR_LEN])
+{
+	tfw_l0_floor_record(floor, rec);
+}
+
+static void erased(uint8_t rec[TFW_L0_FLOOR_LEN])
+{
+	memset(rec, 0xFF, TFW_L0_FLOOR_LEN);
+}
+
+static void test_a_record_round_trips_its_floor(void)
+{
+	uint8_t rec[TFW_L0_FLOOR_LEN];
+	uint32_t floor = SENTINEL;
+	const uint8_t head[5] = { 0xF1, 0x07, 0x00, 0x00, 0x00 };
+	uint16_t crc = tfw_crc16(head, 5);
+
+	rec_with(7, rec);
+	TEST_ASSERT_EQUAL_UINT8_ARRAY(head, rec, 5);
+	TEST_ASSERT_EQUAL_HEX8(crc & 0xFFu, rec[TFW_L0_FLOOR_O_CRC]);
+	TEST_ASSERT_EQUAL_HEX8(crc >> 8, rec[TFW_L0_FLOOR_O_CRC + 1]);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_UINT32(7, floor);
+
+	rec_with(0x01020304u, rec);
+	TEST_ASSERT_EQUAL_HEX8(0x04, rec[TFW_L0_FLOOR_O_VER]);
+	TEST_ASSERT_EQUAL_HEX8(0x03, rec[TFW_L0_FLOOR_O_VER + 1]);
+	TEST_ASSERT_EQUAL_HEX8(0x02, rec[TFW_L0_FLOOR_O_VER + 2]);
+	TEST_ASSERT_EQUAL_HEX8(0x01, rec[TFW_L0_FLOOR_O_VER + 3]);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_HEX32(0x01020304u, floor);
+}
+
+static void test_an_erased_record_is_not_provisioned(void)
+{
+	uint8_t rec[TFW_L0_FLOOR_LEN];
+	uint32_t floor = SENTINEL;
+
+	erased(rec);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_NOT_PROVISIONED, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+}
+
+/*
+ * Only a record whose every byte is 0xFF (the flash erase state) is erased.
+ * A damaged magic byte, a stray written byte or another record (a confirm
+ * request) is damaged, not a fresh device, and is refused.
+ */
+static void test_a_damaged_magic_is_not_erased(void)
+{
+	uint8_t rec[TFW_L0_FLOOR_LEN];
+	uint32_t floor = SENTINEL;
+	uint16_t crc;
+
+	rec_with(7, rec);
+	rec[0] ^= 0x01;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+
+	erased(rec);
+	rec[TFW_L0_FLOOR_O_VER + 1] = 0x00;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+
+	/* A confirm request's magic with a CRC that matches it is not a floor. */
+	rec_with(7, rec);
+	rec[0] = 0xC9;
+	crc = tfw_crc16(rec, TFW_L0_FLOOR_O_CRC);
+	rec[TFW_L0_FLOOR_O_CRC] = (uint8_t)crc;
+	rec[TFW_L0_FLOOR_O_CRC + 1] = (uint8_t)(crc >> 8);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+}
+
+static void test_a_torn_record_is_refused(void)
+{
+	uint8_t rec[TFW_L0_FLOOR_LEN];
+	uint32_t floor = SENTINEL;
+
+	rec_with(7, rec);
+	rec[TFW_L0_FLOOR_O_CRC] ^= 0x01;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+
+	rec_with(7, rec);
+	rec[TFW_L0_FLOOR_O_VER] ^= 0x01;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+}
+
+static void test_the_floor_is_the_higher_valid_copy(void)
+{
+	uint8_t a[TFW_L0_FLOOR_LEN], b[TFW_L0_FLOOR_LEN];
+	uint32_t floor;
+
+	rec_with(5, a);
+	rec_with(6, b);
+	floor = SENTINEL;
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_UINT32(6, floor);
+
+	rec_with(6, a);
+	rec_with(5, b);
+	floor = SENTINEL;
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_UINT32(6, floor);
+
+	rec_with(6, a);
+	rec_with(9, b);
+	b[TFW_L0_FLOOR_O_CRC + 1] ^= 0x80;
+	floor = SENTINEL;
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_UINT32(6, floor);
+
+	erased(a);
+	rec_with(4, b);
+	floor = SENTINEL;
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_UINT32(4, floor);
+}
+
+static void test_no_valid_copy_is_floor_zero_and_not_provisioned(void)
+{
+	uint8_t a[TFW_L0_FLOOR_LEN], b[TFW_L0_FLOOR_LEN];
+	uint32_t floor = SENTINEL;
+
+	erased(a);
+	erased(b);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_NOT_PROVISIONED, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_UINT32(0, floor);
+}
+
+/*
+ * A torn copy carries the magic: a floor was written. With no valid copy left
+ * the floor is lost, not absent, so the load fails closed and never reads it
+ * as a fresh device's floor 0 (which would let any older image boot).
+ */
+static void test_torn_copies_with_no_valid_one_fail_closed(void)
+{
+	uint8_t a[TFW_L0_FLOOR_LEN], b[TFW_L0_FLOOR_LEN];
+	uint32_t floor = SENTINEL;
+
+	rec_with(5, a);
+	a[TFW_L0_FLOOR_O_CRC] ^= 0x01;
+	rec_with(6, b);
+	b[TFW_L0_FLOOR_O_VER] ^= 0x01;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+
+	erased(a);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(b, a, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+}
+
+/*
+ * A copy with a damaged magic byte was written once: beside an erased copy,
+ * or beside another damaged one, the floor is lost and the load fails closed
+ * rather than reading floor 0. A valid copy beside it still gives its floor.
+ */
+static void test_a_damaged_magic_with_no_valid_copy_fails_closed(void)
+{
+	uint8_t a[TFW_L0_FLOOR_LEN], b[TFW_L0_FLOOR_LEN];
+	uint32_t floor = SENTINEL;
+
+	rec_with(7, a);
+	a[0] ^= 0x01;
+	erased(b);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(b, a, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+
+	rec_with(6, b);
+	b[0] ^= 0x80;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+
+	rec_with(5, b);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_UINT32(5, floor);
+}
+
+static void test_an_equal_version_is_accepted(void)
+{
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_check(5, 5));
+}
+
+static void test_a_higher_version_is_accepted(void)
+{
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_check(6, 5));
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_check(0xFFFFFFFFu, 5));
+}
+
+static void test_a_lower_version_is_refused(void)
+{
+	uint8_t a[TFW_L0_FLOOR_LEN], b[TFW_L0_FLOOR_LEN];
+	uint32_t floor = SENTINEL;
+
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION, tfw_l0_floor_check(4, 5));
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION, tfw_l0_floor_check(0, 1));
+
+	rec_with(5, a);
+	erased(b);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION, tfw_l0_floor_check(4, floor));
+}
+
+static void test_an_unconfirmed_trial_leaves_the_floor(void)
+{
+	uint32_t next = SENTINEL;
+
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_settle(0, 6, 5, &next));
+	TEST_ASSERT_EQUAL_UINT32(5, next);
+}
+
+static void test_a_confirmed_trial_raises_the_floor_to_its_version(void)
+{
+	uint8_t rec[TFW_L0_FLOOR_LEN];
+	uint32_t next = SENTINEL;
+	uint32_t floor = SENTINEL;
+
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_settle(1, 6, 5, &next));
+	TEST_ASSERT_EQUAL_UINT32(6, next);
+
+	/* The raised floor written and read back refuses the old image. */
+	rec_with(next, rec);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_parse(rec, &floor));
+	TEST_ASSERT_EQUAL_UINT32(6, floor);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION, tfw_l0_floor_check(5, floor));
+}
+
+static void test_a_confirmed_version_at_or_below_the_floor_leaves_it(void)
+{
+	uint32_t next = SENTINEL;
+
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_settle(1, 5, 5, &next));
+	TEST_ASSERT_EQUAL_UINT32(5, next);
+	next = SENTINEL;
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_settle(1, 4, 5, &next));
+	TEST_ASSERT_EQUAL_UINT32(5, next);
+}
+
+static void test_a_step_past_the_limit_is_refused(void)
+{
+	uint32_t next = SENTINEL;
+
+	TEST_ASSERT_EQUAL_INT(TFW_OK,
+	                      tfw_l0_floor_settle(1, 5 + TFW_BOOT_FLOOR_MAX_STEP, 5, &next));
+	TEST_ASSERT_EQUAL_UINT32(21, next);
+	next = SENTINEL;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_l0_floor_settle(1, 22, 5, &next));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, next);
+}
+
+#if !TFW_L0_FUSE_FLOOR
+/*
+ * This build defines no tfw_l0_fuse_floor_read, so any fuse reference in the
+ * flag-off code would fail the link: the binary building is the proof that the
+ * default build has no fuse path.
+ */
+static void test_the_flag_off_build_has_no_fuse_path(void)
+{
+	uint32_t out = SENTINEL;
+
+	TEST_ASSERT_EQUAL_UINT32(0, TFW_L0_FUSE_FLOOR);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_in_force(5, &out));
+	TEST_ASSERT_EQUAL_UINT32(5, out);
+}
+#else
+static void test_the_fuse_floor_is_held_with_the_soft_floor(void)
+{
+	uint32_t out = SENTINEL;
+
+	fuse_val = 9;
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_in_force(5, &out));
+	TEST_ASSERT_EQUAL_UINT32(9, out);
+	TEST_ASSERT_EQUAL_UINT(1, fuse_reads);
+
+	fuse_val = 3;
+	out = SENTINEL;
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_in_force(5, &out));
+	TEST_ASSERT_EQUAL_UINT32(5, out);
+	TEST_ASSERT_EQUAL_UINT(2, fuse_reads);
+}
+
+static void test_a_failed_fuse_read_fails_closed(void)
+{
+	uint32_t out = SENTINEL;
+
+	fuse_st = TFW_ERR_INTERNAL;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL, tfw_l0_floor_in_force(5, &out));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, out);
+	TEST_ASSERT_EQUAL_UINT(1, fuse_reads);
+}
+#endif
+
+int main(void)
+{
+	UNITY_BEGIN();
+	RUN_TEST(test_a_record_round_trips_its_floor);
+	RUN_TEST(test_an_erased_record_is_not_provisioned);
+	RUN_TEST(test_a_damaged_magic_is_not_erased);
+	RUN_TEST(test_a_torn_record_is_refused);
+	RUN_TEST(test_the_floor_is_the_higher_valid_copy);
+	RUN_TEST(test_no_valid_copy_is_floor_zero_and_not_provisioned);
+	RUN_TEST(test_torn_copies_with_no_valid_one_fail_closed);
+	RUN_TEST(test_a_damaged_magic_with_no_valid_copy_fails_closed);
+	RUN_TEST(test_an_equal_version_is_accepted);
+	RUN_TEST(test_a_higher_version_is_accepted);
+	RUN_TEST(test_a_lower_version_is_refused);
+	RUN_TEST(test_an_unconfirmed_trial_leaves_the_floor);
+	RUN_TEST(test_a_confirmed_trial_raises_the_floor_to_its_version);
+	RUN_TEST(test_a_confirmed_version_at_or_below_the_floor_leaves_it);
+	RUN_TEST(test_a_step_past_the_limit_is_refused);
+#if !TFW_L0_FUSE_FLOOR
+	RUN_TEST(test_the_flag_off_build_has_no_fuse_path);
+#else
+	RUN_TEST(test_the_fuse_floor_is_held_with_the_soft_floor);
+	RUN_TEST(test_a_failed_fuse_read_fails_closed);
+#endif
+	return UNITY_END();
+}

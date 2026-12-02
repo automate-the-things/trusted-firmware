@@ -54,6 +54,7 @@ idf_component_register(
     SRCS
         "${TFW_ROOT}/boot/hal/esp32/boot_l0.c"
         "${TFW_ROOT}/boot/hal/esp32/l0_gate.c"
+        "${TFW_ROOT}/boot/hal/esp32/l0_floor.c"
         "${TFW_ROOT}/boot/hal/esp32/boot_hal_esp32.c"
         "${TFW_ROOT}/boot/hal/esp32/flash_span.c"
         "${TFW_ROOT}/boot/hal/esp32/measure_esp32.c"
