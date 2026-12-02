@@ -229,7 +229,11 @@ static int on_trial(const bootloader_state_t *bs, int index)
  * layer 0's own log when it is the signature that refuses the image. */
 static void sb_refusal(const esp_partition_pos_t *pos)
 {
-#if CONFIG_SECURE_SIGNED_ON_BOOT && \
+/* Not on the ESP32-P4: its HMAC P-256 bootloader has no room for this
+ * diagnostic in the 0xe000 slot, and no QEMU machine there checks the line
+ * (qemu_test.py runs esp32 and esp32c3). The refusal itself is ESP-IDF's
+ * esp_image_verify, which still runs; only this log line goes. */
+#if CONFIG_SECURE_SIGNED_ON_BOOT && !CONFIG_IDF_TARGET_ESP32P4 && \
     (CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME || CONFIG_SECURE_SIGNED_APPS_ECDSA_V2_SCHEME)
     esp_image_metadata_t md;
     esp_err_t            err;
