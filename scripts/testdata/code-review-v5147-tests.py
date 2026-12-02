@@ -197,6 +197,11 @@ def f(name, status="modified", prev=None, patch=None):
         d["previous_filename"] = prev
     if patch is not None:
         d["patch"] = patch
+        # The API's counts for a whole patch (CONFIG_ONLY_PR rejects a patch they do not match).
+        body = patch.split("\n")
+        start = next((i for i, l in enumerate(body) if l.startswith("@@")), len(body))
+        d["additions"] = sum(1 for l in body[start:] if l.startswith("+"))
+        d["deletions"] = sum(1 for l in body[start:] if l.startswith("-"))
     return d
 
 
