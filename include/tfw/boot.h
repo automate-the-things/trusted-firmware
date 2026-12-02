@@ -566,4 +566,12 @@ _Static_assert(TFW_OTA_PAGE_MAX != 0u && (TFW_OTA_PAGE_MAX & (TFW_OTA_PAGE_MAX -
 #define TFW_BOOT_AUTH_O_SIG   8u
 #define TFW_BOOT_AUTH_LEN     72u
 
+/* OTA_CONFIRM's request on ESP32 (#618, owner q316 b): the TFW_BOOT_CONFIRM_*
+ * record above, at this offset in the tfw_auth partition, after the activate
+ * record and in the same 4 KB sector. The application writes it on the trial;
+ * layer 0 reads it at the reset after the trial boot, verifies it with the
+ * image key and marks the otadata entry valid, and erases the sector when it
+ * ends a trial, confirmed or not. */
+#define TFW_BOOT_AUTH_CONFIRM_AT 128u
+
 #endif /* TFW_BOOT_H */
