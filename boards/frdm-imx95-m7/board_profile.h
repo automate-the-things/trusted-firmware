@@ -172,6 +172,10 @@
  * - The SMT area is the MU's own SRAM at base + 0x1000, 0x80 bytes per
  *   doorbell (imx-sm mb_mu; Linux imx95.dtsi sram@445b1000, scmi-sram-section
  *   0x80): doorbell 0 is the first 0x80 bytes.
+ * - IMX95RM Rev. 7, section 3.5 Table 16 p. 101, section 55.1.1 p. 2746,
+ *   section 55.3.3 p. 2749 and section 55.7.1.1 p. 2757: MU5_MUA is at
+ *   0x44610000 and is the M7's side, with the M33 (the SM) on side B; each
+ *   MU's SRAM is 1 KB at base + 0x1000.
  * Every SMT message carries a CRC32 (check=crc32).
  * The domain ids below stay OPEN, docs/multi-arch/imx95-design.md question
  * 21 (and, for the PHYs' domain, hsm-self-defence architecture Q10).
