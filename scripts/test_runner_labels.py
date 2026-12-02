@@ -448,15 +448,17 @@ FLOW_RUNS_ON = "<runs-on in a flow mapping>"
 FLOW_KEY = re.compile(KEY_TOKEN + r"\s*:")
 
 
-def _flow_runs_on(line):
-    """Return whether a line has a `runs-on` key, bare or quoted, inside a
-    flow mapping: after a `{` or `,` (blanks between) and before `\\s*:`, all
-    outside quoted scalars, `${{ }}` expressions and ` # comments`."""
+def _flow_runs_on(line, depth=1):
+    """Return whether a line has a `runs-on` key, bare or quoted, in a flow
+    mapping `depth` flows deep: after a `{` or `,` (blanks between) and before
+    `\\s*:`, all outside quoted scalars, `${{ }}` expressions and
+    ` # comments`. A job's own keys are at depth 1 of its flow mapping (2 of a
+    `jobs:` flow), so a `runs-on` under its `with:` or `env:` is not one."""
     scanner, before, quote, expr = _Scanner(), None, None, 0
     for i, c, top in scanner.feed(line):
         # quote and expr are the scanner's state before this character.
         outside = quote is None and not expr
-        flow = outside and scanner.nest > 0 and before in ("{", ",")
+        flow = outside and scanner.nest == depth and before in ("{", ",")
         key = FLOW_KEY.match(line, i) if flow else None
         if key and _key_name(key.group(1)) == "runs-on":
             return True
@@ -750,7 +752,8 @@ def _job_keys(lines, skip):
             value, last = _flow(lines, i, node)
             if value is None:
                 value, last = node, i
-            if _flow_runs_on(value):
+            # A job's keys: depth 1 of a job's flow, 2 of the `jobs:` flow.
+            if _flow_runs_on(value, 2 if indent == 0 else 1):
                 flows.add(i)
     return keys, flows
 
@@ -800,8 +803,10 @@ def plain_labels(text):
     (`jobs: {build: {runs-on: x}}`, `  build: {runs-on: x}`, or an empty
     `  build:` with `    {runs-on: x}` on the next deeper line), yields the
     label `<runs-on in a flow mapping>` at the line the flow opens on, which
-    no allowlist accepts, so the test fails closed on it. A flow mapping
-    under a step, `with:`, `env:` or `on:` is not a job.
+    no allowlist accepts, so the test fails closed on it. Only a direct key
+    of the job's flow mapping counts: a `runs-on` in a flow nested in it
+    (`call: {uses: r.yml, with: {runs-on: x}}`) is an input, not a runner. A
+    flow mapping under a step, `with:`, `env:` or `on:` is not a job.
 
     The content lines of a block scalar (`run: |`, `>-`, `|2`, anchored or
     tagged), every blank line or line deeper than its key or `-` after the
