@@ -64,6 +64,8 @@ typedef struct {
     uint32_t     secure_version;
     tfw_status_t gate_st;
     uint32_t     tr_version;
+    esp_err_t    md_rc;         /* esp_image_get_metadata */
+    esp_err_t    sb_rc;         /* esp_secure_boot_verify_signature */
 } img_t;
 
 static jmp_buf            env;
@@ -248,6 +250,32 @@ esp_err_t esp_image_verify(esp_image_load_mode_t mode, const esp_partition_pos_t
     memcpy(data->image_digest, im->digest, 32u);
     data->secure_version = im->secure_version;
     return im->verify_rc;
+}
+
+static int      n_md;
+static int      n_sb;
+static uint32_t sb_addr;
+static uint32_t sb_len;
+
+/* Metadata only, no verification: the image length the header declares. */
+esp_err_t esp_image_get_metadata(const esp_partition_pos_t *part, esp_image_metadata_t *metadata)
+{
+    img_t *im = img_at(part->offset);
+
+    n_md++;
+    if (im->md_rc != ESP_OK) {
+        return im->md_rc;
+    }
+    metadata->image_len = im->image_len;
+    return ESP_OK;
+}
+
+esp_err_t esp_secure_boot_verify_signature(uint32_t src_addr, uint32_t length)
+{
+    n_sb++;
+    sb_addr = src_addr;
+    sb_len = length;
+    return img_at(src_addr)->sb_rc;
 }
 
 uint32_t esp_efuse_read_secure_version(void)
@@ -495,6 +523,8 @@ void setUp(void)
     log_e = 0;
     n_verified = 0u;
     verify_mode = -1;
+    n_md = n_sb = 0;
+    sb_addr = sb_len = 0xFFFFFFFFu;
     gate_base = gate_size = gate_len = gate_floor = 0xFFFFFFFFu;
     memset(gate_digest, 0, sizeof gate_digest);
     auth_read_st = TFW_OK;
@@ -778,6 +808,67 @@ static void test_a_refused_test_app_falls_back_to_nothing(void)
     imgs[4].verify_rc = ESP_FAIL;
     TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
     assert_verified(order, 1u);
+}
+
+/* The classic ESP32's bootloader has ESP-IDF's logs compiled out, so a bad
+ * secure boot v2 signature is named in layer 0's own log, over the span the
+ * image declares, before the refusal itself. Nothing is loaded. */
+static void test_a_bad_signature_is_named_in_layer_0_s_log(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].image_len = 0x2000u;
+    imgs[0].verify_rc = ESP_FAIL;
+    imgs[0].md_rc = ESP_FAIL;
+    imgs[2].verify_rc = ESP_FAIL;
+    imgs[2].md_rc = ESP_FAIL;
+    TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
+    TEST_ASSERT_EQUAL_INT(1, n_sb);
+    TEST_ASSERT_EQUAL_UINT32(OTA0_OFF, sb_addr);
+    TEST_ASSERT_EQUAL_UINT32(0x2000u, sb_len);
+    TEST_ASSERT_TRUE(logged("E:app at 0x110000 refused by secure boot v2: signature over 0x2000"
+                            " bytes does not verify (err 0x1234)\n"));
+    TEST_ASSERT_TRUE(logged("E:app at 0x110000 failed verification: no CDI\n"));
+    TEST_ASSERT_EQUAL_INT(0, n_built);
+}
+
+/* An app that fails for another cause, its signature good, gets no
+ * signature line: only the refusal. */
+static void test_a_good_signature_on_a_failed_app_logs_no_signature_refusal(void)
+{
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[0].verify_rc = ESP_FAIL;
+    imgs[2].verify_rc = ESP_FAIL;
+    TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
+    TEST_ASSERT_EQUAL_INT(3, n_sb);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+    TEST_ASSERT_TRUE(logged("E:app at 0x110000 failed verification: no CDI\n"));
+    TEST_ASSERT_EQUAL_INT(0, n_built);
+}
+
+/* No metadata, no length to check a signature over: no signature check. */
+static void test_unreadable_metadata_runs_no_signature_check(void)
+{
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].md_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[0].verify_rc = ESP_FAIL;
+    imgs[2].verify_rc = ESP_FAIL;
+    TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
+    TEST_ASSERT_EQUAL_INT(2, n_sb);
+    TEST_ASSERT_EQUAL_UINT32(OTA1_OFF, sb_addr);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+    TEST_ASSERT_EQUAL_INT(0, n_built);
+}
+
+/* An app that verifies is never put through the extra signature check. */
+static void test_a_verified_app_runs_no_extra_signature_check(void)
+{
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_md);
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
 }
 
 static void test_a_slot_not_in_the_table_is_not_checked(void)
@@ -1228,6 +1319,10 @@ int main(void)
     RUN_TEST(test_a_chosen_factory_slot_falls_back_upward);
     RUN_TEST(test_the_test_app_is_checked_alone);
     RUN_TEST(test_a_refused_test_app_falls_back_to_nothing);
+    RUN_TEST(test_a_bad_signature_is_named_in_layer_0_s_log);
+    RUN_TEST(test_a_good_signature_on_a_failed_app_logs_no_signature_refusal);
+    RUN_TEST(test_unreadable_metadata_runs_no_signature_check);
+    RUN_TEST(test_a_verified_app_runs_no_extra_signature_check);
     RUN_TEST(test_a_slot_not_in_the_table_is_not_checked);
     RUN_TEST(test_no_appended_digest_is_refused_before_the_gate);
     RUN_TEST(test_the_digest_end_is_the_image_format_s);
