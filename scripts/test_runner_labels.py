@@ -1430,6 +1430,15 @@ class RunnerLabelsTest(unittest.TestCase):
                 found = self.check(head + body + after)
                 self.assertEqual(found, [f"w.yml:{line}: qwne"])
 
+    def test_a_quoted_scalar_after_an_anchor_or_tag_opens_its_quote(self):
+        jobs = "jobs:\n  build:\n    runs-on: qwne\n"
+        for props in ("&n ", "!!str ", "&n !!str "):
+            for note in ('"first\n    text: \'foo\n    last"\n', '"first\n    last"\n'):
+                workflow = f"env:\n  NOTE: {props}{note}" + jobs
+                found = self.check(workflow)
+                want = [f"w.yml:{workflow.count(chr(10))}: qwne"]
+                self.assertEqual(found, want, workflow)
+
     def test_a_quoted_label_is_decoded(self):
         # The YAML escape backslash, u, 0063: the letter c.
         U63 = "\\" + "u0063"
