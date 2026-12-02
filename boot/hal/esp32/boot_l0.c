@@ -31,18 +31,7 @@
  * over OTA_ACTIVATE's Sig_structure for this trailer's measurement and version
  * (tfw_l0_authorized). Without it the slot is refused like any other and the
  * fallback runs the previous image; ESP-IDF marks the entry ABORTED at the
- * next reset.
- *
- * That next reset settles the trial (#618, owner q316 b): before step 2, an
- * active entry still PENDING_VERIFY is a trial that has booted. Its slot is
- * gated again, and OTA_CONFIRM's request -- the TFW_BOOT_CONFIRM_* record the
- * application wrote to tfw_auth at TFW_BOOT_AUTH_CONFIRM_AT -- must verify
- * with the image key over tfw_boot_cose_confirm for that slot's measurement
- * and version (tfw_l0_confirmed). Then this file writes the entry VALID and
- * ESP-IDF's choice keeps the image; else nothing is written and ESP-IDF marks
- * it ABORTED and falls back, as before. tfw_auth is erased either way: the
- * trial ends at this reset. The application never confirms through ESP-IDF.
- * Under CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK the trailer's
+ * next reset. Under CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK the trailer's
  * image_version must also equal the secure version ESP-IDF read from the
  * image, so the two floors are one number.
  *
@@ -308,8 +297,7 @@ static int gate_and_hand_off(const bootloader_state_t *bs, int index, int trial)
  *
  * Only the chosen slot can be on trial. Refused there -- an activate nobody
  * authorized -- the fallback boots the slot that ran before, and the next
- * reset finds the entry still PENDING_VERIFY with no confirm request
- * (settle_trial), and ESP-IDF marks it ABORTED. */
+ * reset finds the entry still PENDING_VERIFY and ESP-IDF marks it ABORTED. */
 static int first_passing(const bootloader_state_t *bs, int index)
 {
     int trial = on_trial(bs, index);
@@ -331,58 +319,6 @@ static int first_passing(const bootloader_state_t *bs, int index)
     return INVALID_INDEX;
 }
 
-/* The reset after a trial boot, before ESP-IDF's choice (#618, owner q316 b).
- * An active entry PENDING_VERIFY here is a trial that has run: ESP-IDF's
- * choice would mark it ABORTED. When its slot passes the gate again and
- * OTA_CONFIRM's request verifies for it, the entry is written VALID first
- * (ota_seq and crc unchanged: ESP-IDF's otadata CRC covers ota_seq alone), so
- * the choice keeps the image. Confirmed or not, the trial ends here and
- * tfw_auth is erased. A failed otadata write leaves the entry PENDING_VERIFY:
- * ESP-IDF aborts it and falls back. */
-static void settle_trial(const bootloader_state_t *bs)
-{
-#if CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
-    esp_ota_select_entry_t two[2];
-    uint8_t                rec[TFW_BOOT_CONFIRM_LEN];
-    uint8_t                measurement[32];
-    uint32_t               version = 0u;
-    tfw_status_t           st;
-    int                    active;
-    int                    index;
-
-    if (bs->app_count == 0u || bs->ota_info.size == 0u
-        || bootloader_common_read_otadata(&bs->ota_info, two) != ESP_OK) {
-        return;
-    }
-    active = bootloader_common_get_active_otadata(two);
-    if (active < 0 || two[active].ota_state != ESP_OTA_IMG_PENDING_VERIFY) {
-        return;
-    }
-    index = (int)((two[active].ota_seq - 1u) % bs->app_count);
-    st    = check_slot(&bs->ota[index], 0, measurement, &version);
-    if (st == TFW_OK) {
-        st = tfw_l0_confirm_read(rec);
-    }
-    if (st == TFW_OK) {
-        st = tfw_l0_confirmed(measurement, version, rec);
-    }
-    if (st == TFW_OK) {
-        two[active].ota_state = ESP_OTA_IMG_VALID;
-        st = tfw_l0_otadata_write(bs->ota_info.offset + (uint32_t)active * 0x1000u,
-                                  (const uint8_t *)&two[active], sizeof two[active]);
-    }
-    if (st == TFW_OK) {
-        ESP_LOGI(TAG, "trial confirmed");
-    } else {
-        ESP_LOGE(TAG, "trial not confirmed (status %d)", (int)st);
-    }
-    tfw_l0_auth_clear();
-    memset(measurement, 0, sizeof measurement);
-#else
-    (void)bs;
-#endif
-}
-
 void __attribute__((noreturn)) call_start_cpu0(void)
 {
     bootloader_state_t bs = { 0 };
@@ -395,7 +331,6 @@ void __attribute__((noreturn)) call_start_cpu0(void)
         ESP_LOGE(TAG, "no partition table");
         bootloader_reset();
     }
-    settle_trial(&bs);
     index = bootloader_utility_get_selected_boot_partition(&bs);
     if (index == INVALID_INDEX) {
         bootloader_reset();

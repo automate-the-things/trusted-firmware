@@ -42,7 +42,7 @@ either; both are marked where used.
 | `src/hal/esp32/hal_handoff.c` | `tfw_hal_handoff_block`: the RTC-retained handoff to `src/core/handoff.c`. |
 | `src/hal/esp32/hal_board.c`, `hal_esp32.h`, `hal_types.h` | Board glue; partition names; the C6 enable held low (ADR, Consequences). |
 | `src/hal/esp32/crypto_hmac_p256.c` | The `hmac-p256` provider. `tfw_crypto_init` (`:134-162`) takes the CDI from the handoff (tier `SECURE_ELEMENT`) and derives the DeviceID: the HMAC peripheral computes `HMAC-SHA256(UDS, "tfw-deviceid-v1")` on the `HMAC_UP` key block (`deviceid_seed`, `:84-88`; `deviceid_init`, `:105-132`), and `src/crypto/deviceid_p256.c` (`:131-136`, `:138-145`) turns it into a P-256 scalar and point; the scalar is never stored. `tfw_crypto_algorithms` (`:167-171`) reports ECDSA P-256 once a UDS is found; `tfw_crypto_sign` (`:214-232`) signs ES256 with RFC 6979 nonces (`deviceid_p256.c:147-197`) and `tfw_crypto_pubkey` (`:235-242`) returns the 64-byte point; `tfw_crypto_verify_image` refuses (`:284-288`); `tfw_crypto_random` is `esp_fill_random` (`:180-190`). No DS, no `id_record.h`; `tfw_id` is reserved and not read (`:28-29`). |
-| `src/hal/esp32/hal_ota.c` | The OTA session on `esp_ota`, chosen by the object list (`ARCH_OTA_SRCS`): `OTA_BEGIN`/`DATA`/`END`/`STATUS` write the inactive slot (`:119-209`), `esp_ota_end` verifying the whole image at `OTA_END` (`:194`); `OTA_ACTIVATE` (`:317-357`) after an `OTA_AUTH` writes the authorization to `tfw_auth` (`:272-293`); `OTA_CONFIRM` writes the confirm request to `tfw_auth` at 128 for layer 0 (`tfw_otactl_cmd_confirm`); `OTA_INFO`. |
+| `src/hal/esp32/hal_ota.c` | The OTA session on `esp_ota`, chosen by the object list (`ARCH_OTA_SRCS`): `OTA_BEGIN`/`DATA`/`END`/`STATUS` write the inactive slot (`:119-209`), `esp_ota_end` verifying the whole image at `OTA_END` (`:194`); `OTA_ACTIVATE` (`:317-357`) after an `OTA_AUTH` writes the authorization to `tfw_auth` (`:272-293`); `OTA_CONFIRM` and `OTA_INFO` (`:366-385`, `:402-450`). |
 | `src/hal/esp32/prov_uds.c` | The part HAL of `src/caps/provision_uds.c` in the `PROVISION=1` image: the UDS from the noise source (`:46`), its burn as the read- and write-protected `HMAC_UP` key (`:58`), and the HMAC over it (`:88`). |
 | `boards/esp32p4-poe/` | `board_profile.h`, `board.c`, `profile.mk` (`ESP_TARGET := esp32p4`, `BOARD_TIERS := hmac-p256` at `profile.mk:9`, the factory flash size and SHA-256), `partitions.csv` (`tfw_plat` `0x11000`, `tfw_id` `0x12000`, `tfw_eeprom` `0x13000`, `otadata` `0x14000`, `tfw_auth` `0x16000`, `ota_0` `0x20000` and `ota_1` `0x620000`, 6 MB each), `sdkconfig.defaults` (EMAC and IP101, 32 MB flash since slice 7, flash encryption in release mode). |
 | `boards/esp32-qemu/` | The QEMU board, `0x81`, for both machines (ADR decision 8), with `sdkconfig.defaults.esp32` for the Xtensa run. |
@@ -346,23 +346,17 @@ confirms it first.
 | `OTA_INFO` (`0x6C`) | `esp_ota_get_running_partition`, `esp_ota_get_state_partition` and `esp_ota_get_partition_description` for each slot; `floor` is the eFuse secure version; `state` maps `ESP_OTA_IMG_PENDING_VERIFY` to `TRIAL`; `flags` bit 0 from the bootloader's rollback, and bit 1 beside it while a trial layer 0 refused is still `PENDING_VERIFY`. |
 | `OTA_AUTH` (`0x6F`) | Holds the 64-byte ES256 signature (r‖s over the COSE_Sign1 Sig_structure, `boot/boot_cose.c`) for the next command only. `OTA_ACTIVATE` writes it, in the `TFW_BOOT_AUTH_*` record (`include/tfw/boot.h`), to the `tfw_auth` partition for layer 0, not to `tfw_plat`: slice 5's row says why. |
 | `OTA_ACTIVATE` (`0x6D`) | After `OTA_AUTH`, on an ended image and not on trial: the application checks the trailer as layer 0 will (`tfw_boot_trailer_parse`, the board binding, the eFuse floor, `image_len` and the measurement against `esp_image_get_metadata` and the appended digest, and under anti-rollback `image_version` = the app's `secure_version`), writes the `tfw_auth` record, then `esp_ota_set_boot_partition`; mode 1 resets (`src/hal/esp32/hal_ota.c`). Each refusal is layer 0's status for the same fault. At that reset layer 0 checks the record with the image key, as tfw-boot does on every tier (row `ota`, #137), after the trailer and the SUIT manifest and before the CDI (2.2, step 9). Refused: layer 0 gives no CDI and the fallback boots the previous slot; at the next reset ESP-IDF finds the entry still `PENDING_VERIFY` and marks it `ABORTED` (confirmed, ESP-IDF v5.5.5 `bootloader_utility.c` 378–629; `boot/hal/esp32/boot_l0.c`). |
-| `OTA_CONFIRM` (`0x6E`) | After `OTA_AUTH`, in `TRIAL` only (owner q316 b, plan 618 item 6 option b): the application writes the confirm request (`TFW_BOOT_CONFIRM_*` in `include/tfw/boot.h`: magic, the running image's measurement prefix, the 64-byte signature, CRC16) to `tfw_auth` at offset 128 (`TFW_BOOT_AUTH_CONFIRM_AT`), after the activate record. It does not verify the signature and never calls `esp_ota_mark_app_valid_cancel_rollback`; the entry stays `PENDING_VERIFY` and the trial deadline still resets. At that reset, before ESP-IDF's choice, layer 0 gates the trial slot again, verifies the request with the image key over `tfw_boot_cose_confirm` (`tfw_l0_confirmed`) and writes the otadata entry `VALID`; else ESP-IDF marks it `ABORTED` and falls back. Layer 0 erases the `tfw_auth` sector at that reset either way. |
+| `OTA_CONFIRM` (`0x6E`) | After `OTA_AUTH`, in `TRIAL` only: `esp_ota_mark_app_valid_cancel_rollback`. As on AVR (#125) the authorization is required and not verified by the application. Under anti-rollback ESP-IDF's confirm raises the eFuse floor to the image's secure version (`esp_ota_ops.c` 903–948): ESP-IDF's write, not ours (below). |
 
 **Trial boot and rollback.** With `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`, a new
-slot boots once in `ESP_OTA_IMG_PENDING_VERIFY`. The per-board trial deadline
-is the application's, as on AVR (row `ota`, "What runs today"); at the
-deadline the app resets, confirmed or not. At that reset layer 0's
-`settle_trial` (`boot/hal/esp32/boot_l0.c`) writes the entry `VALID` only when
-the slot passes the gate again and `OTA_CONFIRM`'s request verifies with the
-image key (owner q316 b); otherwise it writes nothing, and the bootloader
-marks the entry aborted and boots the previous slot. That is the one trial
-boot of owner ruling 16:15Z (Q9: a failure means another OTA round). Layer 0
-keeps `bootloader_utility_get_selected_boot_partition` as the slot chooser,
-so the rollback state machine stays ESP-IDF's (L2). Open (#618 slice 3): no
-application code raises the eFuse anti-rollback floor any more, since
-`esp_ota_mark_app_valid_cancel_rollback` is no longer called; who raises it
-under `CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK` once layer 0 marks an image valid
-is an owner question (an eFuse write).
+slot boots once in `ESP_OTA_IMG_PENDING_VERIFY`; if the app has not marked it
+valid before the next reset the bootloader marks it aborted and boots the
+previous slot. That is the one trial boot of owner ruling 16:15Z (Q9: a failure
+means another OTA round). The per-board trial deadline is the application's,
+as on AVR (row `ota`, "What runs today"); at the deadline the app resets
+without confirming, so ESP-IDF rolls back. Layer 0 keeps
+`bootloader_utility_get_selected_boot_partition` as the slot chooser, so the
+rollback state machine stays ESP-IDF's (L2).
 
 **Anti-rollback and `secure_version`.** The ESP32 floor is the eFuse secure
 version through ESP-IDF's anti-rollback (`docs/ota/adr-ota-image-format-and-trust.md`,

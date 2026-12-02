@@ -155,62 +155,6 @@ tfw_status_t tfw_l0_auth_read(uint8_t rec[TFW_BOOT_AUTH_LEN])
     return flash_read(off, rec, TFW_BOOT_AUTH_LEN, false) == ESP_OK ? TFW_OK : TFW_ERR_INTERNAL;
 }
 
-tfw_status_t tfw_l0_confirm_read(uint8_t rec[TFW_BOOT_CONFIRM_LEN])
-{
-    uint32_t off;
-    uint32_t size;
-
-    if (!find_partition(AUTH_LABEL, &off, &size)) {
-        return TFW_ERR_AUTH_REQUIRED;
-    }
-    if (size < TFW_BOOT_AUTH_CONFIRM_AT + TFW_BOOT_CONFIRM_LEN) {
-        return TFW_ERR_RANGE;
-    }
-    return flash_read(off + TFW_BOOT_AUTH_CONFIRM_AT, rec, TFW_BOOT_CONFIRM_LEN, false) == ESP_OK
-               ? TFW_OK
-               : TFW_ERR_INTERNAL;
-}
-
-void tfw_l0_auth_clear(void)
-{
-    uint32_t off;
-    uint32_t size;
-    uint8_t  first = 0xFFu;
-    uint8_t  magic = 0xFFu;
-
-    if (!find_partition(AUTH_LABEL, &off, &size) || size == 0u) {
-        return;
-    }
-    /* A failed read reads as written: the sector is erased, not left. */
-    if (flash_read(off, &first, 1u, false) != ESP_OK) {
-        first = 0x00u;
-    }
-    if (size > TFW_BOOT_AUTH_CONFIRM_AT
-        && flash_read(off + TFW_BOOT_AUTH_CONFIRM_AT, &magic, 1u, false) != ESP_OK) {
-        magic = 0x00u;
-    }
-    if (first != 0xFFu || magic != 0xFFu) {
-        (void)bootloader_flash_erase_sector(off / FLASH_PAGE);
-    }
-}
-
-tfw_status_t tfw_l0_otadata_write(uint32_t offset, const uint8_t *entry, uint32_t len)
-{
-    /* Words: bootloader_flash_write refuses a source not 4-byte aligned. */
-    uint32_t words[8];
-
-    if (offset % FLASH_PAGE != 0u || len > sizeof words) {
-        return TFW_ERR_RANGE;
-    }
-    memset(words, 0xFF, sizeof words);
-    memcpy(words, entry, len);
-    if (bootloader_flash_erase_sector(offset / FLASH_PAGE) != ESP_OK ||
-        bootloader_flash_write(offset, words, (len + 3u) & ~3u, esp_flash_encryption_enabled()) != ESP_OK) {
-        return TFW_ERR_INTERNAL;
-    }
-    return TFW_OK;
-}
-
 tfw_status_t tfw_boot_nvm_write(uint16_t addr, const uint8_t *buf, uint8_t len)
 {
     static uint8_t sector[FLASH_PAGE];

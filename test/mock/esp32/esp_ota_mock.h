@@ -48,11 +48,9 @@ typedef struct {
     tfw_status_t         auth_err;     /* tfw_esp_part_write's answer, when set */
     size_t               begin_size;   /* the image_size the last begin asked */
     unsigned             begins, writes, ends, aborts, set_boots, marks, auth_writes, stale;
-    unsigned             confirm_writes; /* writes of the OTA_CONFIRM request (tfw_auth at 128) */
     uint8_t              boot_slot;    /* the last slot set_boot named */
     uint8_t              open;         /* a handle is held */
     uint8_t              auth[TFW_BOOT_AUTH_LEN];   /* the last tfw_auth record */
-    uint8_t              confirm[TFW_BOOT_CONFIRM_LEN]; /* the last OTA_CONFIRM request */
 } mock_esp_t;
 
 extern mock_esp_t mock_esp;

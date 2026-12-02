@@ -21,7 +21,6 @@
 #include "boot_measure.h"
 #include "boot_platform.h"
 #include "boot_verify.h"
-#include "crc16.h"
 #include "sha256.h"
 #include "uECC.h"
 #include "emit.h"
@@ -628,118 +627,6 @@ static void test_an_authorization_by_another_key_is_unauthorized(void)
     TEST_ASSERT_EQUAL_INT(TFW_ERR_AUTH_REQUIRED, tfw_l0_authorized(&tr, rec));
 }
 
-/* OTA_CONFIRM's request as the application writes it to tfw_auth at
- * TFW_BOOT_AUTH_CONFIRM_AT: magic, the first 8 bytes of the measurement, an
- * ES256 signature over tfw_boot_cose_confirm, CRC16 LE of the 73 before. */
-static void crc_put(uint8_t rec[TFW_BOOT_CONFIRM_LEN])
-{
-    uint16_t crc = tfw_crc16(rec, TFW_BOOT_CONFIRM_O_CRC);
-
-    rec[TFW_BOOT_CONFIRM_O_CRC]      = (uint8_t)crc;
-    rec[TFW_BOOT_CONFIRM_O_CRC + 1u] = (uint8_t)(crc >> 8);
-}
-
-static void confirm_record(uint8_t rec[TFW_BOOT_CONFIRM_LEN], const uint8_t *measurement,
-                           uint32_t version, const uint8_t key[32])
-{
-    uint8_t msg[TFW_BOOT_COSE_CONFIRM_MAX];
-    uint8_t h[32];
-
-    memset(rec, 0, TFW_BOOT_CONFIRM_LEN);
-    rec[0] = TFW_BOOT_CONFIRM_MAGIC;
-    memcpy(&rec[TFW_BOOT_CONFIRM_O_MEAS], measurement, TFW_BOOT_CONFIRM_MEAS_LEN);
-    tfw_sha256(msg, tfw_boot_cose_confirm(msg, measurement, version), h);
-    sign(key, h, &rec[TFW_BOOT_CONFIRM_O_SIG]);
-    crc_put(rec);
-}
-
-static void test_a_signed_confirm_request_confirms(void)
-{
-    tfw_boot_trailer_t tr;
-    uint8_t            rec[TFW_BOOT_CONFIRM_LEN];
-
-    passed(&tr);
-    confirm_record(rec, digest, 3u, image_key);
-    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
-}
-
-static void test_no_confirm_request_is_unconfirmed(void)
-{
-    tfw_boot_trailer_t tr;
-    uint8_t            rec[TFW_BOOT_CONFIRM_LEN];
-
-    passed(&tr);
-    memset(rec, 0xFF, sizeof rec);
-    TEST_ASSERT_EQUAL_INT(TFW_ERR_AUTH_REQUIRED,
-                          tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
-    confirm_record(rec, digest, 3u, image_key);
-    rec[0] ^= 0x01u;
-    crc_put(rec);
-    TEST_ASSERT_EQUAL_INT(TFW_ERR_AUTH_REQUIRED,
-                          tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
-}
-
-static void test_a_torn_confirm_request_is_unconfirmed(void)
-{
-    tfw_boot_trailer_t tr;
-    uint8_t            rec[TFW_BOOT_CONFIRM_LEN];
-
-    passed(&tr);
-    confirm_record(rec, digest, 3u, image_key);
-    rec[TFW_BOOT_CONFIRM_O_CRC + 1u] ^= 0x01u;
-    TEST_ASSERT_EQUAL_INT(TFW_ERR_AUTH_REQUIRED,
-                          tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
-    confirm_record(rec, digest, 3u, image_key);
-    rec[TFW_BOOT_CONFIRM_O_SIG + 40u] ^= 0x01u;
-    crc_put(rec);
-    TEST_ASSERT_EQUAL_INT(TFW_ERR_AUTH_REQUIRED,
-                          tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
-}
-
-static void test_another_images_confirm_request_is_unconfirmed(void)
-{
-    tfw_boot_trailer_t tr;
-    uint8_t            rec[TFW_BOOT_CONFIRM_LEN];
-    uint8_t            other[TFW_BOOT_MEASURE_LEN];
-
-    passed(&tr);
-    memcpy(other, digest, sizeof other);
-    other[0] ^= 0x01u;
-    confirm_record(rec, other, 3u, image_key);
-    TEST_ASSERT_EQUAL_INT(TFW_ERR_AUTH_REQUIRED,
-                          tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
-    confirm_record(rec, digest, 4u, image_key);
-    TEST_ASSERT_EQUAL_INT(TFW_ERR_AUTH_REQUIRED,
-                          tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
-}
-
-static void test_a_confirm_request_by_another_key_is_unconfirmed(void)
-{
-    tfw_boot_trailer_t tr;
-    uint8_t            rec[TFW_BOOT_CONFIRM_LEN];
-
-    passed(&tr);
-    confirm_record(rec, digest, 3u, other_key);
-    TEST_ASSERT_EQUAL_INT(TFW_ERR_AUTH_REQUIRED,
-                          tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
-}
-
-static void test_an_activate_signature_does_not_confirm(void)
-{
-    tfw_boot_trailer_t tr;
-    uint8_t            rec[TFW_BOOT_CONFIRM_LEN];
-    uint8_t            msg[TFW_BOOT_COSE_ACTIVATE_MAX];
-    uint8_t            h[32];
-
-    passed(&tr);
-    confirm_record(rec, digest, 3u, image_key);
-    tfw_sha256(msg, tfw_boot_cose_activate(msg, digest, 3u, 0u), h);
-    sign(image_key, h, &rec[TFW_BOOT_CONFIRM_O_SIG]);
-    crc_put(rec);
-    TEST_ASSERT_EQUAL_INT(TFW_ERR_AUTH_REQUIRED,
-                          tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
-}
-
 int main(void)
 {
     UNITY_BEGIN();
@@ -780,11 +667,5 @@ int main(void)
     RUN_TEST(test_a_record_with_another_mode_is_unauthorized);
     RUN_TEST(test_another_images_authorization_is_unauthorized);
     RUN_TEST(test_an_authorization_by_another_key_is_unauthorized);
-    RUN_TEST(test_a_signed_confirm_request_confirms);
-    RUN_TEST(test_no_confirm_request_is_unconfirmed);
-    RUN_TEST(test_a_torn_confirm_request_is_unconfirmed);
-    RUN_TEST(test_another_images_confirm_request_is_unconfirmed);
-    RUN_TEST(test_a_confirm_request_by_another_key_is_unconfirmed);
-    RUN_TEST(test_an_activate_signature_does_not_confirm);
     return UNITY_END();
 }

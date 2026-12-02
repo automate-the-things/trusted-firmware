@@ -321,24 +321,11 @@ esp_err_t esp_image_get_metadata(const esp_partition_pos_t *part, esp_image_meta
 
 tfw_status_t tfw_esp_part_write(const char *label, uint32_t off, const uint8_t *buf, uint32_t len)
 {
-    /* Two shapes are accepted: the OTA_ACTIVATE record at 0 and the
-     * OTA_CONFIRM request at TFW_BOOT_AUTH_CONFIRM_AT, both in tfw_auth. */
-    int is_auth = strcmp(label, TFW_ESP_PART_AUTH) == 0;
-    int confirm = is_auth && off == TFW_BOOT_AUTH_CONFIRM_AT && len == TFW_BOOT_CONFIRM_LEN;
-
-    if (confirm) {
-        mock_esp.confirm_writes++;
-    } else {
-        mock_esp.auth_writes++;
-    }
+    mock_esp.auth_writes++;
     if (mock_esp.auth_err != TFW_OK) {
         return mock_esp.auth_err;
     }
-    if (confirm) {
-        memcpy(mock_esp.confirm, buf, len);
-        return TFW_OK;
-    }
-    if (!is_auth || off != 0u || len != TFW_BOOT_AUTH_LEN) {
+    if (strcmp(label, TFW_ESP_PART_AUTH) != 0 || off != 0u || len != TFW_BOOT_AUTH_LEN) {
         return TFW_ERR_RANGE;
     }
     memcpy(mock_esp.auth, buf, len);
