@@ -102,7 +102,8 @@ class _Scanner:
     start of a value or inside an expression; a value starts at the start of
     a line (see line), after a `- ` item indicator there, after a `:` that a
     blank or the end of the text follows, and after a `,`, `[` or `{` outside
-    quotes and expressions. A quote inside a plain scalar (`say "hello`,
+    quotes and expressions; a node property there (`&a `, `!!str `, as in
+    `{NOTE: &n "text"}`) leaves the value to start after it. A quote inside a plain scalar (`say "hello`,
     `{NOTE: it is 'fine}`) is text, as is a `[`, `]`, `{` or `}` inside a
     plain scalar outside any flow (`run: echo '{a}'`). The state carries over from one feed to
     the next, so a flow can be walked line by line."""
@@ -111,10 +112,12 @@ class _Scanner:
         self.quote, self.expr, self.nest, self.prev = None, 0, 0, " "
         # Whether the next non-blank top-level character starts a value.
         self.start = True
+        # Whether the walk is inside a node property's name (`&a`, `!t`).
+        self.prop = False
 
     def line(self):
         """Mark the start of a new line: a value may start on it."""
-        self.prev, self.start = " ", True
+        self.prev, self.start, self.prop = " ", True, False
 
     def feed(self, text):
         """Yield (index, char, top) for each character of text; top is True
@@ -141,10 +144,18 @@ class _Scanner:
             elif self.expr and text.startswith("}}", i):
                 self.expr -= 1
                 step = 2
+            elif self.prop and not self.expr and c not in " \t,[]{}":
+                # An anchor's or tag's name: the value still starts after it.
+                top = True
             elif c in "'\"" and (self.expr or self.start):
                 self.quote = c
                 self.start = False
+            elif not self.expr and self.start and c in "&!":
+                # A node property (`&a`, `!!str`) at a value start, in a
+                # flow or a block: the value starts after it and a blank.
+                self.prop, top = True, True
             elif not self.expr:
+                self.prop = False
                 top = True
                 # A bracket inside a plain scalar outside a flow is text.
                 flow = self.start or self.nest > 0
