@@ -411,20 +411,24 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_66(self):
+    def test_header_names_v1_67(self):
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group + hosted default on"
+                             "# ci-template: v1.67 held PR runs + fast PR tier + queue runner label +"
+                             " v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group + hosted default on"
                              " v1.63 main-only runner label + v1.62 pool overflow + v1.61 main-push group on v1.60 (customized)\n")
 
     def test_merge_group_trigger_and_gate(self):
         # v1.64: a merge_group trigger (checks_requested), and CI Gate keeps
-        # always() under merge_group as under pull_request.
+        # always() under merge_group. v1.67: a pull request keeps always()
+        # only while CI_MERGE_QUEUE is not `true`; under the queue it takes
+        # !cancelled().
         wf = load(CI)
         on = wf.get("on", wf.get(True))
         # test_ci_workflow_text.load keeps a flow list as its text.
         self.assertIn(on["merge_group"]["types"], (["checks_requested"], "[checks_requested]"))
-        self.assertIn("github.event_name == 'merge_group') && always()", wf["jobs"]["ci-gate"]["if"])
+        self.assertIn("((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request')"
+                      " && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled())", wf["jobs"]["ci-gate"]["if"])
 
     def test_main_group_is_per_event(self):
         # v1.61: a push to main gets its own group per commit, so a later push
@@ -921,6 +925,58 @@ class MainOnlyRunners(unittest.TestCase):
         out, outputs, calls = self.balance(pool(h=9), extra_env={"ML": "a" * 39, "MLD": "b"})
         self.assertIn('"%s"' % ("a" * 39), outputs, out)
         self.assertEqual(calls, [])
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+class QueueRunnerLabel(unittest.TestCase):
+    """ci-template v1.67 (the template's runner-select-tests.py part Q): on a
+    merge_group run or a push to main, CI_QUEUE_RUNNER_LABEL (QL) is added to
+    every self-hosted list; unset or empty adds nothing, an invalid value adds
+    nothing with a warning, and a pull request or a hosted pick never takes it."""
+
+    balance = BalancedPool.balance
+    QREF = BalancedPool.QREF
+    QSELF_OUT = ('runner=["self-hosted","linux","x64","bigdisk","merge-queue"]\n'
+                 'runner_docker=["self-hosted","linux","x64","bigdisk-docker","merge-queue"]\n')
+
+    def test_q1_q4_merge_group_and_push_to_main_take_the_label(self):
+        for kw, says in (({"event": "merge_group", "ref": self.QREF}, "a merge_group run"),
+                         ({}, "a push to main run")):
+            with self.subTest(**kw):
+                out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env={"QL": "merge-queue"}, **kw)
+                self.assertEqual(outputs, self.QSELF_OUT, out)
+                self.assertIn(says, out)
+                self.assertIn("runner label merge-queue from CI_QUEUE_RUNNER_LABEL (ci-template v1.67)", out)
+
+    def test_q2_q3_q5_q6_q8_unset_empty_or_pull_request_unchanged(self):
+        pr = {"event": "pull_request", "head": "o/r", "ref": "refs/pull/1/merge"}
+        for kw, env in (({"event": "merge_group", "ref": self.QREF}, {}),
+                        ({"event": "merge_group", "ref": self.QREF}, {"QL": ""}),
+                        ({}, {}), ({}, {"QL": ""}), (pr, {}), (pr, {"QL": "merge-queue"})):
+            with self.subTest(kw=kw, env=env):
+                out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env=env, **kw)
+                self.assertEqual(outputs, SELF_OUT, out)
+                self.assertNotIn("ci-template v1.67", out)
+
+    def test_q9_a_hosted_pick_takes_no_label(self):
+        out, outputs, _ = self.balance(pool(h=2, s1=5), extra_env={"QL": "merge-queue"},
+                                       event="merge_group", ref=self.QREF)
+        self.assertEqual(outputs, HOSTED_OUT, out)
+        self.assertNotIn("ci-template v1.67", out)
+
+    def test_q11_main_only_lists_take_the_label(self):
+        out, outputs, calls = self.balance(pool(h=9), extra_env={"ML": "m1", "MLD": "m1-docker", "QL": "merge-queue"})
+        self.assertEqual(outputs, 'runner=["self-hosted","linux","x64","m1","merge-queue"]\n'
+                                  'runner_docker=["self-hosted","linux","x64","m1-docker","merge-queue"]\n', out)
+        self.assertEqual(calls, [])
+
+    def test_q12_an_invalid_label_is_not_added(self):
+        out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env={"QL": 'bad","x'},
+                                       event="merge_group", ref=self.QREF)
+        self.assertEqual(outputs, SELF_OUT, out)
+        self.assertIn("::warning::runner selection: CI_QUEUE_RUNNER_LABEL=", out)
+        self.assertIn("is not a runner label", out)
+        self.assertNotIn("also takes the runner label", out)
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")

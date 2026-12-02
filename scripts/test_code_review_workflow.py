@@ -1,4 +1,4 @@
-"""Runs the code-review template's v5.12.13 to v5.13.0, v5.14.0, v5.14.1 and v5.14.2 suites (handbook testdata, verbatim) against .github/workflows/code-review.yml."""
+"""Runs the code-review template's v5.12.13 to v5.13.0, v5.14.0, v5.14.1, v5.14.2, v5.14.3 and v5.14.4 suites (handbook testdata, verbatim) against .github/workflows/code-review.yml."""
 import pathlib
 import shutil
 import subprocess
@@ -58,6 +58,11 @@ class CodeReviewWorkflowTests(unittest.TestCase):
     def test_v5_14_3(self):
         # handbook issue 172: code-review v5.14.3 suite, vendored from handbook main.
         self.run_suite("code-review-v5143-tests.py")
+
+    def test_v5_14_4(self):
+        # code-review v5.14.4 suite, vendored from handbook main: reviews are
+        # never parked; needs-owner is the only hold.
+        self.run_suite("code-review-v5144-tests.py")
 
 
 if __name__ == "__main__":
