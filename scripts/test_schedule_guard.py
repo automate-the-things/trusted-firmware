@@ -226,10 +226,11 @@ class Workflow(unittest.TestCase):
                 self.assertIn("needs.preflight.outputs.verdict == 'run'", head)
         self.assertGreater(checked, 5, "found too few jobs that need preflight: has the workflow's layout changed?")
 
-    def test_ci_gate_is_skipped_on_busy_only(self):
+    def test_ci_gate_is_skipped_on_busy_or_held_draft(self):
         cond = re.search(r"^    if: (.*)$", job_block("ci-gate"), re.MULTILINE).group(1)
         self.assertIn("needs.preflight.outputs.verdict != 'busy'", cond)
-        self.assertEqual(re.findall(r"verdict [!=]= '([a-z]+)'", cond), ["busy"])
+        # v1.73: the draft skip under the merge queue reads the `held` verdict.
+        self.assertEqual(re.findall(r"verdict [!=]= '([a-z]+)'", cond), ["busy", "held"])
         self.assertIn("always()", cond)
 
     def run_gate(self, schedule, verdict):
