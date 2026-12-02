@@ -428,5 +428,116 @@ class HeldLivePullRequestRead(unittest.TestCase):
                 self.assertEqual(reason, "draft, label needs-owner")
 
 
+def expression_evaluator():
+    """The GitHub expression evaluator of the vendored code-review v5.12.10
+    suite (scripts/testdata), loaded without running its checks."""
+    path = os.path.join(HERE, "testdata", "code-review-v51210-tests.py")
+    with open(path, encoding="utf-8") as f:
+        text = f.read().rstrip()
+    if not text.endswith("\nmain()"):
+        raise AssertionError("code-review-v51210-tests.py no longer ends in main()")
+    ns = {"__name__": "v51210", "__file__": path}
+    saved = sys.argv[:]
+    sys.argv = [path, os.path.join(REPO, ".github", "workflows", "code-review.yml")]
+    try:
+        exec(compile(text[:-len("main()")], path, "exec"), ns)
+    finally:
+        sys.argv = saved
+    return ns["evaluate"], ns["truthy"]
+
+
+class NeedsOwnerRestartTests(unittest.TestCase):
+    """Codex round 4 P1 on #1356: removing needs-owner restarts a held CI run;
+    removing any other label starts nothing and cancels nothing."""
+
+    OTHER = ("ci", "task:ready", "task:in-progress", "code-review", "ci:full", "dept:software")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.wf = load(CI)
+        evaluate, truthy = expression_evaluator()
+        cls.evaluate, cls.truthy = staticmethod(evaluate), staticmethod(truthy)
+
+    def ctx(self, action, label=None):
+        event = {"action": action, "pull_request": {"number": 7, "draft": False, "labels": []}}
+        if label is not None:
+            event["label"] = {"name": label}
+        return {"github": {"workflow": "CI", "event_name": "pull_request", "ref": "refs/pull/7/merge",
+                           "sha": "a" * 40, "run_id": 4242, "server_url": "https://github.com",
+                           "repository": "o/r", "event": event},
+                "vars": {"CI_MERGE_QUEUE": ""}, "needs": {}}
+
+    def value(self, expr, ctx):
+        expr = str(expr).strip()
+        if not (expr.startswith("${{") and expr.endswith("}}")) or expr.count("${{") != 1:
+            return expr
+        return self.evaluate(expr, ctx)[0]
+
+    def group(self, ctx):
+        g = self.wf["concurrency"]["group"]
+        prefix = "${{ github.workflow }}-"
+        self.assertTrue(g.startswith(prefix), g)
+        return "CI-" + str(self.evaluate(g[len(prefix):], ctx)[0])
+
+    def ran(self, ctx):
+        """Jobs that start: a job runs when its `if:` holds and, unless the
+        `if:` checks status (always(), cancelled()), every need ran. A
+        skipped job's outputs read empty."""
+        jobs = self.wf["jobs"]
+        ran = {}
+
+        def run(j):
+            if j in ran:
+                return ran[j]
+            needs = jobs[j].get("needs") or []
+            if isinstance(needs, str):
+                needs = [n.strip() for n in needs.split("#", 1)[0].strip().strip("[]").split(",") if n.strip()]
+            for n in needs:
+                run(n)
+            cond = str(jobs[j].get("if", "")).strip()
+            if cond.startswith("${{") and "}}" in cond:
+                cond = cond[:cond.rindex("}}") + 2]
+            status = re.search(r"\b(always|cancelled|failure)\(\)", cond) is not None
+            c = dict(ctx, needs={n: {"result": "success" if ran[n] else "skipped", "outputs": {}} for n in needs})
+            ok = (status or all(ran[n] for n in needs)) and (not cond or self.truthy(self.evaluate(
+                cond if cond.startswith("${{") else "${{ " + cond + " }}", c)[0]))
+            ran[j] = bool(ok)
+            return ran[j]
+        for j in jobs:
+            run(j)
+        return ran
+
+    def test_pull_request_takes_unlabeled(self):
+        on = self.wf.get("on", self.wf.get(True))
+        self.assertIn("unlabeled", on["pull_request"]["types"])
+
+    def test_needs_owner_removed_restarts_the_pr_run(self):
+        sync = self.group(self.ctx("synchronize"))
+        restart = self.ctx("unlabeled", "needs-owner")
+        self.assertEqual(self.group(restart), sync, "the restart joins (and supersedes) the PR's held run")
+        ran = self.ran(restart)
+        self.assertTrue(ran["preflight"], ran)
+        self.assertTrue(ran["ci-gate"], ran)
+        self.assertEqual(self.value(self.wf["jobs"]["ci-gate"]["name"], restart), "CI Gate")
+
+    def test_another_label_removed_starts_nothing_and_cancels_nothing(self):
+        sync = self.group(self.ctx("synchronize"))
+        for label in self.OTHER:
+            c = self.ctx("unlabeled", label)
+            g = self.group(c)
+            self.assertNotEqual(g, sync, f"{label} removed: the run must not join the PR's group")
+            self.assertIn("4242", g, f"{label} removed: the group is the run's own")
+            ran = self.ran(c)
+            self.assertFalse(any(ran.values()), f"{label} removed: no job runs ({ran})")
+            self.assertNotEqual(self.value(self.wf["jobs"]["ci-gate"]["name"], c), "CI Gate",
+                                f"{label} removed: the skipped gate never posts the required CI Gate context")
+
+    def test_other_events_keep_their_group_and_jobs(self):
+        c = self.ctx("synchronize")
+        self.assertEqual(self.group(c), "CI-refs/pull/7/merge")
+        self.assertEqual(self.value(self.wf["jobs"]["ci-gate"]["name"], c), "CI Gate")
+        self.assertTrue(self.ran(c)["preflight"])
+
+
 if __name__ == "__main__":
     unittest.main()
