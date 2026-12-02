@@ -91,6 +91,15 @@ static int          n_auth_read, n_authorized;
 static uint32_t     authorized_version;
 static uint8_t      authorized_rec[TFW_BOOT_AUTH_LEN];
 
+/* The trial settle (OTA_CONFIRM's request, owner q316 b). */
+static tfw_status_t           confirm_read_st, confirmed_st, otadata_write_st;
+static int                    n_confirm_read, n_confirmed, n_auth_clear, n_otadata_write;
+static uint8_t                confirmed_meas[32];
+static uint32_t               confirmed_version;
+static uint8_t                confirmed_rec[TFW_BOOT_CONFIRM_LEN];
+static uint32_t               ow_offset, ow_len;
+static esp_ota_select_entry_t ow_entry;
+
 static esp_err_t              otadata_rc;
 static esp_ota_select_entry_t otadata[2];
 static int                    active;
@@ -362,6 +371,46 @@ tfw_status_t tfw_l0_authorized(const tfw_boot_trailer_t *tr, const uint8_t rec[T
     return authorized_st;
 }
 
+tfw_status_t tfw_l0_confirm_read(uint8_t rec[TFW_BOOT_CONFIRM_LEN])
+{
+    size_t i;
+
+    mark('r');
+    n_confirm_read++;
+    for (i = 0; i < TFW_BOOT_CONFIRM_LEN; i++) {
+        rec[i] = (uint8_t)(0x80u + i);
+    }
+    return confirm_read_st;
+}
+
+tfw_status_t tfw_l0_confirmed(const uint8_t measurement[TFW_BOOT_MEASURE_LEN], uint32_t version,
+                              const uint8_t rec[TFW_BOOT_CONFIRM_LEN])
+{
+    mark('k');
+    n_confirmed++;
+    memcpy(confirmed_meas, measurement, sizeof confirmed_meas);
+    confirmed_version = version;
+    memcpy(confirmed_rec, rec, TFW_BOOT_CONFIRM_LEN);
+    return confirmed_st;
+}
+
+void tfw_l0_auth_clear(void)
+{
+    mark('x');
+    n_auth_clear++;
+}
+
+tfw_status_t tfw_l0_otadata_write(uint32_t offset, const uint8_t *entry, uint32_t len)
+{
+    mark('w');
+    n_otadata_write++;
+    ow_offset = offset;
+    ow_len = len;
+    TEST_ASSERT_EQUAL_UINT32(sizeof ow_entry, len);
+    memcpy(&ow_entry, entry, sizeof ow_entry);
+    return otadata_write_st;
+}
+
 /* ---- the handoff (boot_hal_mock.c, boot_handoff.c) ---- */
 
 void tfw_boot_handoff_build(uint8_t *block, uint8_t tier, const uint8_t cdi[TFW_BOOT_MEASURE_LEN],
@@ -454,6 +503,15 @@ void setUp(void)
     n_authorized = 0;
     authorized_version = 0u;
     memset(authorized_rec, 0, sizeof authorized_rec);
+    confirm_read_st = TFW_OK;
+    confirmed_st = TFW_OK;
+    otadata_write_st = TFW_OK;
+    n_confirm_read = n_confirmed = n_auth_clear = n_otadata_write = 0;
+    memset(confirmed_meas, 0, sizeof confirmed_meas);
+    confirmed_version = 0u;
+    memset(confirmed_rec, 0, sizeof confirmed_rec);
+    ow_offset = ow_len = 0xFFFFFFFFu;
+    memset(&ow_entry, 0, sizeof ow_entry);
     otadata_rc = ESP_OK;
     memset(otadata, 0, sizeof otadata);
     otadata[0].ota_seq = 1u;
@@ -564,7 +622,8 @@ static void test_no_selected_partition_resets_without_a_check(void)
 {
     selected = INVALID_INDEX;
     TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
-    TEST_ASSERT_EQUAL_STRING("ITsX", seq);
+    /* 'O' before 's': the trial settle reads otadata before every choice. */
+    TEST_ASSERT_EQUAL_STRING("ITOsX", seq);
 }
 
 static void test_a_good_chosen_slot_is_handed_off_and_loaded(void)
@@ -572,7 +631,7 @@ static void test_a_good_chosen_slot_is_handed_off_and_loaded(void)
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(0, loaded);
     TEST_ASSERT_NOT_NULL(loaded_bs);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPQBCUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPQBCUWL", seq);
     TEST_ASSERT_EQUAL_INT(ESP_IMAGE_VERIFY, verify_mode);
     TEST_ASSERT_EQUAL_HEX32(OTA0_OFF, gate_base);
     TEST_ASSERT_EQUAL_HEX32(SLOT_SIZE, gate_size);
@@ -690,7 +749,9 @@ static void test_a_chosen_factory_slot_falls_back_upward(void)
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(1, loaded);
     assert_verified(order, 3u);
-    TEST_ASSERT_EQUAL_INT(0, n_otadata);   /* the factory slot is never on trial */
+    /* One read: the trial settle's, before the choice; the factory slot is
+     * never on trial, so first_passing reads none. */
+    TEST_ASSERT_EQUAL_INT(1, n_otadata);
 }
 
 static void test_the_test_app_is_checked_alone(void)
@@ -740,7 +801,7 @@ static void test_no_appended_digest_is_refused_before_the_gate(void)
     imgs[0].verify_rc = ESP_FAIL;
     imgs[2].verify_rc = ESP_FAIL;
     TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
-    TEST_ASSERT_EQUAL_STRING("ITsOVVVX", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVVVX", seq);
     TEST_ASSERT_TRUE(logged("E:app at 0x110000 has no appended digest to bind: refused, no CDI\n"));
 }
 
@@ -855,7 +916,9 @@ static void test_a_trial_slot_with_its_authorization_is_loaded(void)
     imgs[1].secure_version = 5u;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(0, loaded);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGAZPQBCUWL", seq);
+    /* The settle runs first (the pending entry: gate, request, confirm,
+     * otadata write, clear), then the choice and the trial's own boot. */
+    TEST_ASSERT_EQUAL_STRING("ITOVSGrkwxsOVSGAZPQBCUWL", seq);
     TEST_ASSERT_EQUAL_UINT32(5u, authorized_version);
     TEST_ASSERT_EQUAL_HEX8(0x40, authorized_rec[0]);
     TEST_ASSERT_EQUAL_HEX8(0x40 + TFW_BOOT_AUTH_LEN - 1u, authorized_rec[TFW_BOOT_AUTH_LEN - 1u]);
@@ -902,7 +965,7 @@ static void test_the_fallback_below_a_trial_is_not_on_trial(void)
 static void test_a_valid_active_entry_is_no_trial(void)
 {
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
-    TEST_ASSERT_EQUAL_INT(1, n_otadata);
+    TEST_ASSERT_EQUAL_INT(2, n_otadata);   /* the trial settle's read, then the trial check's */
     TEST_ASSERT_EQUAL_INT(0, n_auth_read);
 }
 
@@ -950,7 +1013,7 @@ static void test_unreadable_ota_data_is_no_trial(void)
     pending(1u);
     otadata_rc = ESP_FAIL;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
-    TEST_ASSERT_EQUAL_INT(1, n_otadata);
+    TEST_ASSERT_EQUAL_INT(2, n_otadata);   /* the trial settle's read, then the trial check's */
     TEST_ASSERT_EQUAL_INT(0, n_auth_read);
 }
 
@@ -972,6 +1035,102 @@ static void test_no_ota_apps_reads_nothing(void)
     TEST_ASSERT_EQUAL_INT(0, n_otadata);
 }
 
+/* OTA_CONFIRM's request (owner q316 b): a PENDING_VERIFY entry before
+ * ESP-IDF's choice is a trial that has booted; layer 0 gates its slot again,
+ * checks the request and writes the entry VALID before ESP-IDF would abort
+ * it. */
+static void test_a_confirmed_trial_is_written_valid_before_the_choice(void)
+{
+    const char *w;
+    const char *s;
+
+    pending(1u);
+    otadata[0].crc = 0xA5A5A5A5u;
+    imgs[1].tr_version = 5u;
+    imgs[1].secure_version = 5u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    w = strchr(seq, 'w');
+    s = strchr(seq, 's');
+    TEST_ASSERT_NOT_NULL(w);
+    TEST_ASSERT_NOT_NULL(s);
+    TEST_ASSERT_TRUE(w < s);
+    TEST_ASSERT_EQUAL_INT(1, n_otadata_write);
+    TEST_ASSERT_EQUAL_UINT32(table.ota_info.offset + 0u * 0x1000u, ow_offset);
+    TEST_ASSERT_EQUAL_UINT32(ESP_OTA_IMG_VALID, ow_entry.ota_state);
+    TEST_ASSERT_EQUAL_UINT32(1u, ow_entry.ota_seq);
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, ow_entry.crc);
+    TEST_ASSERT_EQUAL_UINT32(5u, confirmed_version);
+    TEST_ASSERT_EQUAL_MEMORY(imgs[1].digest, confirmed_meas, 32u);
+    TEST_ASSERT_EQUAL_HEX8(0x80, confirmed_rec[0]);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+    TEST_ASSERT_TRUE(logged("I:trial confirmed\n"));
+
+    /* The second entry active: its slot by the sequence, its own sector. */
+    setUp();
+    otadata[1].ota_seq = 2u;
+    otadata[1].ota_state = ESP_OTA_IMG_PENDING_VERIFY;
+    active = 1;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_otadata_write);
+    TEST_ASSERT_EQUAL_UINT32(table.ota_info.offset + 0x1000u, ow_offset);
+    TEST_ASSERT_EQUAL_UINT32(2u, ow_entry.ota_seq);
+    TEST_ASSERT_EQUAL_UINT32(ESP_OTA_IMG_VALID, ow_entry.ota_state);
+    TEST_ASSERT_EQUAL_MEMORY(imgs[2].digest, confirmed_meas, 32u);
+}
+
+static void test_an_unconfirmed_trial_is_left_to_be_aborted(void)
+{
+    pending(1u);
+    confirmed_st = TFW_ERR_AUTH_REQUIRED;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_confirmed);
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+    TEST_ASSERT_NOT_NULL(strchr(seq, 's'));
+    TEST_ASSERT_TRUE(logged("trial not confirmed (status"));
+
+    /* No request read: nothing is checked against it. */
+    setUp();
+    pending(1u);
+    confirm_read_st = TFW_ERR_AUTH_REQUIRED;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_confirm_read);
+    TEST_ASSERT_EQUAL_INT(0, n_confirmed);
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+
+    /* A failed otadata write is no confirm: the entry stays to be aborted. */
+    setUp();
+    pending(1u);
+    otadata_write_st = TFW_ERR_INTERNAL;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+    TEST_ASSERT_FALSE(logged("I:trial confirmed\n"));
+    TEST_ASSERT_TRUE(logged("trial not confirmed (status"));
+}
+
+static void test_a_trial_slot_that_fails_the_gate_is_not_confirmed(void)
+{
+    pending(1u);
+    imgs[1].gate_st = TFW_ERR_CRYPTO;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_confirm_read);
+    TEST_ASSERT_EQUAL_INT(0, n_confirmed);
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+    TEST_ASSERT_NOT_NULL(strchr(seq, 's'));
+}
+
+static void test_no_pending_entry_reads_no_request_and_clears_nothing(void)
+{
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_confirm_read);
+    TEST_ASSERT_EQUAL_INT(0, n_confirmed);
+    TEST_ASSERT_EQUAL_INT(0, n_auth_clear);
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+}
+
 /* ---- derive_cdi ---- */
 
 static void test_no_hmac_up_key_is_the_none_tier_with_no_cdi(void)
@@ -988,7 +1147,7 @@ static void test_the_cdi_is_the_hmac_of_the_measurement(void)
 {
     purpose_found = true;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPeHdQBCUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPeHdQBCUWL", seq);
     TEST_ASSERT_EQUAL_INT(ETS_EFUSE_BLOCK_KEY0 + 3, hmac_block);
     TEST_ASSERT_EQUAL_size_t(32u, hmac_len);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(imgs[1].digest, hmac_msg, 32);
@@ -1015,7 +1174,7 @@ static void test_a_refused_hmac_is_the_none_tier_with_the_cdi_cleared(void)
     hmac_rc = 1;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(0, loaded);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPeHdQBCUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPeHdQBCUWL", seq);
     TEST_ASSERT_EQUAL_UINT8(TFW_CRYPTO_NONE, built_tier);
     assert_zero(built_cdi, 32u);
     TEST_ASSERT_TRUE(logged("E:HMAC peripheral refused key block 7\n"));
@@ -1040,7 +1199,7 @@ static void test_a_retained_record_with_a_bad_crc_is_reset(void)
     crc_ret = 0x12345679u;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(1, n_mem_reset);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPQBCRUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPQBCRUWL", seq);
 }
 
 /* A cold boot's all-zero header: its CRC is all ones, and that is refused
@@ -1094,6 +1253,10 @@ int main(void)
     RUN_TEST(test_unreadable_ota_data_is_no_trial);
     RUN_TEST(test_no_ota_data_partition_reads_nothing);
     RUN_TEST(test_no_ota_apps_reads_nothing);
+    RUN_TEST(test_a_confirmed_trial_is_written_valid_before_the_choice);
+    RUN_TEST(test_an_unconfirmed_trial_is_left_to_be_aborted);
+    RUN_TEST(test_a_trial_slot_that_fails_the_gate_is_not_confirmed);
+    RUN_TEST(test_no_pending_entry_reads_no_request_and_clears_nothing);
     RUN_TEST(test_no_hmac_up_key_is_the_none_tier_with_no_cdi);
     RUN_TEST(test_the_cdi_is_the_hmac_of_the_measurement);
     RUN_TEST(test_the_cdi_is_wiped_from_the_stack_before_the_handoff_write);
