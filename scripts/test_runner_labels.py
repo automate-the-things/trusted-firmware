@@ -1137,6 +1137,20 @@ class RunnerLabelsTest(unittest.TestCase):
         ):
             self.assertEqual(self.check(workflow), want, workflow)
 
+    def test_an_alias_to_a_multi_line_plain_scalar_fails_closed(self):
+        jobs = "jobs:\n  build:\n    runs-on: *runner\n"
+        for anchor, want in (
+            # YAML reads `codex qwne`: the anchor cannot be read on one line.
+            ("  RUNNER: &runner codex\n    qwne\n", ["w.yml:6: <unresolved alias *runner>"]),
+            ("  RUNNER: &runner codex\n\n    qwne\n", ["w.yml:7: <unresolved alias *runner>"]),
+            ("  - &runner codex\n    qwne\n", ["w.yml:6: <unresolved alias *runner>"]),
+            # A one-line anchored scalar resolves as before.
+            ("  RUNNER: &runner codex\n  OTHER: x\n", []),
+            ("  RUNNER: &runner codex\n    # note\n", []),
+        ):
+            workflow = "env:\n" + anchor + jobs
+            self.assertEqual(self.check(workflow), want, workflow)
+
     def test_a_block_scalar_runs_on_line_is_not_a_key(self):
         body = (
             "          runs-on: qwne\n"
