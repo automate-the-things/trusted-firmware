@@ -88,6 +88,8 @@ RUNS_ON = re.compile(r"^(\s*)(?:-\s+)?" + KEY_TOKEN + r"\s*:(.*)$")
 ITEM = re.compile(r"^(\s*)-\s+(.*)$")
 ENTRY = re.compile(r"^(\s*)" + KEY_TOKEN + r"\s*:(\s.*)?$")
 FLOW_ENTRY = re.compile(r"^\s*" + KEY_TOKEN + r"\s*:(.*)$", re.DOTALL)
+# A document start or end marker line (`---`, `...`), comment allowed.
+DOC_MARK = re.compile(r"^(?:---|\.\.\.)(?:\s+#.*)?\s*$")
 PROPS = re.compile(r"^(?:[&!]\S*(?:\s+|$))+")
 
 
@@ -720,7 +722,9 @@ def _next_flow(lines, i, skip):
 
 
 def _job_keys(lines, skip):
-    """Return (keys, flows) for the `jobs:` mapping at column 0 in lines,
+    """Return (keys, flows) for the root `jobs:` mapping in lines, at the
+    root mapping's indent (its first key line's, after any directive or
+    `---`),
     outside multi-line scalar content (skip, see _scalar_lines): keys holds
     the indexes of the lines of the direct keys of each job,
     `jobs.<job>.<key>`, by indent as the file writes them (each job key one
@@ -731,13 +735,22 @@ def _job_keys(lines, skip):
     the flow closes. A flow value's continuation lines are not keys."""
     keys, flows = set(), set()
     in_jobs, job_indent, key_indent, last = False, None, None, -1
+    # The root mapping's indent: that of the document's first key line,
+    # which YAML lets sit at any column (`  on: push` then `  jobs:`).
+    root = None
     for i, line in enumerate(lines):
         if i <= last or i in skip:
             continue
         if not line.strip() or line.lstrip().startswith("#"):
             continue
+        if line.startswith("%") or DOC_MARK.match(line):
+            # A directive, or a document start or end: a new root follows.
+            in_jobs, root = False, None
+            continue
         indent, entry = _indent(line), ENTRY.match(line)
-        if indent == 0:
+        if root is None:
+            root = indent
+        if indent <= root:
             in_jobs = bool(entry) and _key_name(entry.group(2)) == "jobs"
             job_indent = key_indent = None
         elif not in_jobs:
@@ -771,7 +784,7 @@ def _job_keys(lines, skip):
             if value is None:
                 value, last = node, i
             # A job's keys: depth 1 of a job's flow, 2 of the `jobs:` flow.
-            if _flow_runs_on(value, 2 if indent == 0 else 1):
+            if _flow_runs_on(value, 2 if indent <= root else 1):
                 flows.add(i)
     return keys, flows
 
