@@ -8,13 +8,25 @@
    image, lint-gates and integration jobs start only on a `run` verdict.
 3. The preflight guard step defines no function that nothing calls, and
    publishes no `proof` output.
+4. ci-template v1.67 to v1.70 held runs: the hold step holds a draft or the
+   needs-owner label (v1.69: the only hold label) on a pull_request run, the
+   guard turns its reason into the `held` verdict, every job but CI Gate (and
+   Signatures) skips on it, and CI Gate's `Report a held run (v1.70)` step
+   passes a held run only when CI_MERGE_QUEUE is `true`, and fails it
+   otherwise.
+5. On github.com the hold step reads the live PR (a fake curl): live draft
+   and labels replace the event's, a conflict holds, `unknown` is read again
+   twice, and a failed read lets the event payload decide with no conflict
+   check.
 
 Run: python3 scripts/test_ci_verdict.py
 """
 
+import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -197,6 +209,337 @@ class MergeGroupIsThePullRequestGate(unittest.TestCase):
         depth = [s for s in load(CI)["jobs"]["preflight"]["steps"]
                  if str(s.get("uses", "")).startswith("actions/checkout@")][0]["with"]["fetch-depth"]
         self.assertIn("github.event_name == 'merge_group'", str(depth))
+
+
+
+def preflight_step(sid):
+    found = [s for s in load(CI)["jobs"]["preflight"]["steps"] if s.get("id") == sid]
+    if len(found) != 1:
+        raise AssertionError("preflight has %d steps with id %s" % (len(found), sid))
+    return found[0]
+
+
+def run_step(script, env):
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "out")
+        open(out, "w").close()
+        r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                           cwd=d, env=dict(os.environ, RUNNER_TEMP=d, GITHUB_OUTPUT=out, **env),
+                           capture_output=True, text=True, timeout=60)
+        with open(out, encoding="utf-8") as f:
+            outputs = dict(l.split("=", 1) for l in f.read().splitlines() if "=" in l)
+    return r, outputs
+
+
+class HeldPullRequestRun(unittest.TestCase):
+    """ci-template v1.67 (1), v1.69 and v1.70: held pull request runs."""
+
+    def hold(self, draft="false", labels="[]"):
+        # Off github.com the step reads the event payload only (no API call).
+        step = preflight_step("hold")
+        self.assertEqual(step["if"], "${{ github.event_name == 'pull_request' }}")
+        r, out = run_step(step["run"], {"SERVER": "https://forge.example", "PR_API": "", "JOB_TOKEN": "",
+                                        "EV_DRAFT": draft, "EV_LABELS": labels,
+                                        "HOLD_LABELS": step["env"]["HOLD_LABELS"]})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return out.get("reason", "")
+
+    def test_hold_reasons(self):
+        self.assertEqual(self.hold(), "")
+        self.assertEqual(self.hold(labels='["code-review", "task:ready"]'), "")
+        self.assertEqual(self.hold(draft="true"), "draft")
+        self.assertEqual(self.hold(labels='["needs-owner"]'), "label needs-owner")
+        # v1.69: the owner abolished do-not-finish and needs-coordinator.
+        for label in ("needs-coordinator", "do-not-finish"):
+            with self.subTest(label=label):
+                self.assertEqual(self.hold(labels='["%s"]' % label), "")
+        self.assertEqual(self.hold(draft="true", labels='["needs-owner"]'), "draft, label needs-owner")
+
+    def guard(self, event, hold):
+        env = {"EVENT": event, "SERVER": "https://github.com", "REF": "refs/pull/1/merge",
+               "HEAD_REF": "row/1-x", "RUNS_API": "", "JOB_TOKEN": "", "BOT": "", "HOLD": hold}
+        r, out = run_step(preflight_step("guard")["run"], env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return out.get("verdict")
+
+    def test_guard_holds_a_pull_request_only(self):
+        self.assertEqual(self.guard("pull_request", "draft"), "held")
+        self.assertEqual(self.guard("pull_request", ""), "run")
+        self.assertEqual(self.guard("merge_group", "draft"), "run")
+
+    def test_every_later_preflight_step_skips_on_held(self):
+        steps = load(CI)["jobs"]["preflight"]["steps"]
+        ids = [s.get("id") for s in steps]
+        later = steps[ids.index("guard") + 1:]
+        self.assertGreater(len(later), 0)
+        for s in later:
+            with self.subTest(step=s.get("name") or s.get("uses")):
+                self.assertIn("steps.guard.outputs.verdict != 'held'", str(s.get("if")))
+        # The job itself runs on every held run; its only `if:` (v1.70) skips
+        # an `unlabeled` run of any label but needs-owner.
+        self.assertEqual(load(CI)["jobs"]["preflight"].get("if"),
+                         "${{ github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner' }}")
+
+    def gate_steps(self):
+        steps = load(CI)["jobs"]["ci-gate"]["steps"]
+        held = [x for x in steps if x.get("id") == "held"]
+        self.assertEqual(len(held), 1)
+        self.assertIs(steps[0], held[0], "the held step is CI Gate's first step")
+        return held[0], [x for x in steps if x.get("name") == "Fail closed on any non-success"][0]
+
+    def test_held_step_runs_on_a_held_pull_request_run_only(self):
+        held, fail = self.gate_steps()
+        self.assertEqual(held["name"], "Report a held run (v1.70)")
+        self.assertEqual(held["if"], "${{ github.event_name == 'pull_request' && needs.preflight.result == 'success'"
+                                     " && needs.preflight.outputs.verdict == 'held' }}")
+        self.assertEqual(fail["if"], "${{ steps.held.outcome == 'skipped' }}")
+        self.assertNotIn("HELD", fail["run"])
+
+    def report(self, merge_queue):
+        held, _ = self.gate_steps()
+        r, _ = run_step(held["run"], {"HOLD_REASON": "label needs-owner", "MERGE_QUEUE": merge_queue})
+        return r
+
+    def test_held_run_passes_only_under_the_merge_queue(self):
+        r = self.report("true")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("HELD label needs-owner", r.stdout)
+        for mq in ("", "false", "TRUE"):
+            with self.subTest(merge_queue=mq):
+                r = self.report(mq)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn("CI Gate is not success", r.stdout)
+
+    def test_held_verdict_reaching_the_fail_closed_step_fails(self):
+        # v1.70: preflight failed with a held verdict; every job skipped.
+        def result(m):
+            return "failure" if m.group(1) == "preflight" else "skipped"
+        script = re.sub(r"\$\{\{ needs\.([a-z0-9-]+)\.result \}\}", result, gate_script())
+        env = dict(FULL_TIER="false", NIGHTLY="false", DRAFT="false", SCHEDULE="false",
+                   SCHEDULE_GUARD="held", DOCS_ONLY="", ESP32_CHANGED="", ESP32_PR="true",
+                   OPTEE_CHANGED="", PULL="true")
+        r, _ = run_step(script, env)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertNotIn("HELD", r.stdout)
+
+
+
+# The fake GitHub PR read for the hold step: each curl call answers with the
+# next [code, body] of $FAKE_REPLIES (a code of "exit" makes curl fail), and
+# logs its URL; a token on the command line fails the call.
+FAKE_PR_CURL = r"""import json, os, sys
+args = sys.argv[1:]
+if any(os.environ["FAKE_TOKEN"] in a for a in args):
+    sys.stderr.write("token on the curl command line\n")
+    sys.exit(97)
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write("curl " + args[-1] + "\n")
+with open(os.environ["FAKE_REPLIES"]) as f:
+    replies = json.load(f)
+n = sum(1 for l in open(os.environ["FAKE_LOG"]) if l.startswith("curl "))
+code, body = replies[min(n, len(replies)) - 1]
+if code == "exit":
+    sys.exit(7)
+with open(args[args.index("-o") + 1], "w") as f:
+    f.write(body)
+sys.stdout.write(str(code))
+"""
+FAKE_SLEEP = """#!/bin/sh
+echo "sleep $*" >> "$FAKE_LOG"
+"""
+PR_API = "https://api.github.com/repos/o/r/pulls/1"
+HOLD_TOKEN = "<fake-token-0123456789>"
+
+
+def pr(draft=False, labels=(), state="clean"):
+    return json.dumps({"draft": draft, "labels": [{"name": l} for l in labels], "mergeable_state": state})
+
+
+class HeldLivePullRequestRead(unittest.TestCase):
+    """ci-template v1.67 hold step on github.com: it reads the live PR (draft,
+    labels, mergeable_state) through the API, reads `unknown` again twice,
+    and on a reply that is not 200 lets the event payload decide with no
+    conflict check. Codex round 2 on #1356: these paths had no test."""
+
+    def hold(self, replies, draft="false", labels="[]"):
+        step = preflight_step("hold")
+        with tempfile.TemporaryDirectory() as d:
+            bindir = os.path.join(d, "bin")
+            os.makedirs(bindir)
+            for name, text in (("curl", "#!" + sys.executable + "\n" + FAKE_PR_CURL), ("sleep", FAKE_SLEEP)):
+                path = os.path.join(bindir, name)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.chmod(path, 0o755)
+            log, rp = os.path.join(d, "log"), os.path.join(d, "replies.json")
+            open(log, "w").close()
+            with open(rp, "w", encoding="utf-8") as f:
+                json.dump(replies, f)
+            r, out = run_step(step["run"], {
+                "PATH": bindir + os.pathsep + os.environ.get("PATH", ""),
+                "SERVER": "https://github.com", "PR_API": PR_API, "JOB_TOKEN": HOLD_TOKEN,
+                "EV_DRAFT": draft, "EV_LABELS": labels, "HOLD_LABELS": step["env"]["HOLD_LABELS"],
+                "FAKE_LOG": log, "FAKE_REPLIES": rp, "FAKE_TOKEN": HOLD_TOKEN})
+            with open(log, encoding="utf-8") as f:
+                calls = f.read().splitlines()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn(HOLD_TOKEN, r.stdout + r.stderr)
+        return out.get("reason", ""), calls, r.stdout
+
+    def test_live_labels_and_draft_replace_the_event_payload(self):
+        # A rerun after needs-owner came off: the event still carries it.
+        reason, calls, _ = self.hold([[200, pr()]], draft="true", labels='["needs-owner"]')
+        self.assertEqual(reason, "")
+        self.assertEqual(calls, ["curl " + PR_API])
+        reason, _, _ = self.hold([[200, pr(labels=["needs-owner", "ci"])]])
+        self.assertEqual(reason, "label needs-owner")
+        reason, _, _ = self.hold([[200, pr(draft=True)]])
+        self.assertEqual(reason, "draft")
+        reason, _, _ = self.hold([[200, pr(labels=["needs-coordinator", "do-not-finish"])]])
+        self.assertEqual(reason, "")
+
+    def test_a_conflict_with_the_base_is_held(self):
+        reason, _, out = self.hold([[200, pr(state="dirty")]])
+        self.assertEqual(reason, "conflicts with the base (mergeable_state dirty)")
+        self.assertIn("::notice::held:", out)
+        reason, _, _ = self.hold([[200, pr(draft=True, labels=["needs-owner"], state="dirty")]])
+        self.assertEqual(reason, "draft, conflicts with the base (mergeable_state dirty), label needs-owner")
+
+    def test_unknown_is_read_again_twice(self):
+        u = [200, pr(state="unknown")]
+        reason, calls, _ = self.hold([u, u, [200, pr(state="dirty")]])
+        self.assertEqual(reason, "conflicts with the base (mergeable_state dirty)")
+        self.assertEqual(calls, ["curl " + PR_API, "sleep 5", "curl " + PR_API, "sleep 5", "curl " + PR_API])
+        reason, calls, _ = self.hold([u, [200, pr()]])
+        self.assertEqual(reason, "")
+        self.assertEqual(len([c for c in calls if c.startswith("curl ")]), 2)
+        # Three unknowns: no conflict is assumed, and no fourth read.
+        reason, calls, out = self.hold([u, u, u, [200, pr(state="dirty")]])
+        self.assertEqual(reason, "")
+        self.assertEqual(len([c for c in calls if c.startswith("curl ")]), 3)
+        self.assertIn("mergeable_state: unknown", out)
+
+    def test_a_failed_read_lets_the_event_decide_without_a_conflict_check(self):
+        for reply in ([500, '{"message": "boom"}'], [404, "{}"], ["exit", ""]):
+            with self.subTest(reply=reply[0]):
+                reason, calls, out = self.hold([reply, [200, pr(state="dirty")]])
+                self.assertEqual(reason, "")
+                self.assertEqual(len(calls), 1)
+                self.assertIn("::warning::the PR read got HTTP", out)
+                self.assertIn("mergeable_state: not read", out)
+                reason, _, _ = self.hold([reply], draft="true", labels='["needs-owner"]')
+                self.assertEqual(reason, "draft, label needs-owner")
+
+
+def expression_evaluator():
+    """The GitHub expression evaluator of the vendored code-review v5.12.10
+    suite (scripts/testdata), loaded without running its checks."""
+    path = os.path.join(HERE, "testdata", "code-review-v51210-tests.py")
+    with open(path, encoding="utf-8") as f:
+        text = f.read().rstrip()
+    if not text.endswith("\nmain()"):
+        raise AssertionError("code-review-v51210-tests.py no longer ends in main()")
+    ns = {"__name__": "v51210", "__file__": path}
+    saved = sys.argv[:]
+    sys.argv = [path, os.path.join(REPO, ".github", "workflows", "code-review.yml")]
+    try:
+        exec(compile(text[:-len("main()")], path, "exec"), ns)
+    finally:
+        sys.argv = saved
+    return ns["evaluate"], ns["truthy"]
+
+
+class NeedsOwnerRestartTests(unittest.TestCase):
+    """Codex round 4 P1 on #1356: removing needs-owner restarts a held CI run;
+    removing any other label starts nothing and cancels nothing."""
+
+    OTHER = ("ci", "task:ready", "task:in-progress", "code-review", "ci:full", "dept:software")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.wf = load(CI)
+        evaluate, truthy = expression_evaluator()
+        cls.evaluate, cls.truthy = staticmethod(evaluate), staticmethod(truthy)
+
+    def ctx(self, action, label=None):
+        event = {"action": action, "pull_request": {"number": 7, "draft": False, "labels": []}}
+        if label is not None:
+            event["label"] = {"name": label}
+        return {"github": {"workflow": "CI", "event_name": "pull_request", "ref": "refs/pull/7/merge",
+                           "sha": "a" * 40, "run_id": 4242, "server_url": "https://github.com",
+                           "repository": "o/r", "event": event},
+                "vars": {"CI_MERGE_QUEUE": ""}, "needs": {}}
+
+    def value(self, expr, ctx):
+        expr = str(expr).strip()
+        if not (expr.startswith("${{") and expr.endswith("}}")) or expr.count("${{") != 1:
+            return expr
+        return self.evaluate(expr, ctx)[0]
+
+    def group(self, ctx):
+        g = self.wf["concurrency"]["group"]
+        prefix = "${{ github.workflow }}-"
+        self.assertTrue(g.startswith(prefix), g)
+        return "CI-" + str(self.evaluate(g[len(prefix):], ctx)[0])
+
+    def ran(self, ctx):
+        """Jobs that start: a job runs when its `if:` holds and, unless the
+        `if:` checks status (always(), cancelled()), every need ran. A
+        skipped job's outputs read empty."""
+        jobs = self.wf["jobs"]
+        ran = {}
+
+        def run(j):
+            if j in ran:
+                return ran[j]
+            needs = jobs[j].get("needs") or []
+            if isinstance(needs, str):
+                needs = [n.strip() for n in needs.split("#", 1)[0].strip().strip("[]").split(",") if n.strip()]
+            for n in needs:
+                run(n)
+            cond = str(jobs[j].get("if", "")).strip()
+            if cond.startswith("${{") and "}}" in cond:
+                cond = cond[:cond.rindex("}}") + 2]
+            status = re.search(r"\b(always|cancelled|failure)\(\)", cond) is not None
+            c = dict(ctx, needs={n: {"result": "success" if ran[n] else "skipped", "outputs": {}} for n in needs})
+            ok = (status or all(ran[n] for n in needs)) and (not cond or self.truthy(self.evaluate(
+                cond if cond.startswith("${{") else "${{ " + cond + " }}", c)[0]))
+            ran[j] = bool(ok)
+            return ran[j]
+        for j in jobs:
+            run(j)
+        return ran
+
+    def test_pull_request_takes_unlabeled(self):
+        on = self.wf.get("on", self.wf.get(True))
+        self.assertIn("unlabeled", on["pull_request"]["types"])
+
+    def test_needs_owner_removed_restarts_the_pr_run(self):
+        sync = self.group(self.ctx("synchronize"))
+        restart = self.ctx("unlabeled", "needs-owner")
+        self.assertEqual(self.group(restart), sync, "the restart joins (and supersedes) the PR's held run")
+        ran = self.ran(restart)
+        self.assertTrue(ran["preflight"], ran)
+        self.assertTrue(ran["ci-gate"], ran)
+        self.assertEqual(self.value(self.wf["jobs"]["ci-gate"]["name"], restart), "CI Gate")
+
+    def test_another_label_removed_starts_nothing_and_cancels_nothing(self):
+        sync = self.group(self.ctx("synchronize"))
+        for label in self.OTHER:
+            c = self.ctx("unlabeled", label)
+            g = self.group(c)
+            self.assertNotEqual(g, sync, f"{label} removed: the run must not join the PR's group")
+            self.assertIn("4242", g, f"{label} removed: the group is the run's own")
+            ran = self.ran(c)
+            self.assertFalse(any(ran.values()), f"{label} removed: no job runs ({ran})")
+            self.assertNotEqual(self.value(self.wf["jobs"]["ci-gate"]["name"], c), "CI Gate",
+                                f"{label} removed: the skipped gate never posts the required CI Gate context")
+
+    def test_other_events_keep_their_group_and_jobs(self):
+        c = self.ctx("synchronize")
+        self.assertEqual(self.group(c), "CI-refs/pull/7/merge")
+        self.assertEqual(self.value(self.wf["jobs"]["ci-gate"]["name"], c), "CI Gate")
+        self.assertTrue(self.ran(c)["preflight"])
 
 
 if __name__ == "__main__":
