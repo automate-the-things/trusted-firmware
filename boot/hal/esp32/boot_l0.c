@@ -64,6 +64,12 @@
 #include <string.h>
 #include <sys/reent.h>
 #include "sdkconfig.h"
+/* Layer 0's info lines (the measurement, the trial outcome) stay in a
+ * bootloader whose ESP-IDF log level is lower, as the classic ESP32's is to
+ * fit its ROM's 48 KB staging area. */
+#ifndef LOG_LOCAL_LEVEL
+#define LOG_LOCAL_LEVEL ESP_LOG_INFO
+#endif
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_rom_crc.h"
