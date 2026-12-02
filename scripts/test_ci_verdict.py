@@ -14,13 +14,19 @@
    Signatures) skips on it, and CI Gate's `Report a held run (v1.70)` step
    passes a held run only when CI_MERGE_QUEUE is `true`, and fails it
    otherwise.
+5. On github.com the hold step reads the live PR (a fake curl): live draft
+   and labels replace the event's, a conflict holds, `unknown` is read again
+   twice, and a failed read lets the event payload decide with no conflict
+   check.
 
 Run: python3 scripts/test_ci_verdict.py
 """
 
+import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -312,6 +318,114 @@ class HeldPullRequestRun(unittest.TestCase):
         r, _ = run_step(script, env)
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertNotIn("HELD", r.stdout)
+
+
+
+# The fake GitHub PR read for the hold step: each curl call answers with the
+# next [code, body] of $FAKE_REPLIES (a code of "exit" makes curl fail), and
+# logs its URL; a token on the command line fails the call.
+FAKE_PR_CURL = r"""import json, os, sys
+args = sys.argv[1:]
+if any(os.environ["FAKE_TOKEN"] in a for a in args):
+    sys.stderr.write("token on the curl command line\n")
+    sys.exit(97)
+with open(os.environ["FAKE_LOG"], "a") as f:
+    f.write("curl " + args[-1] + "\n")
+with open(os.environ["FAKE_REPLIES"]) as f:
+    replies = json.load(f)
+n = sum(1 for l in open(os.environ["FAKE_LOG"]) if l.startswith("curl "))
+code, body = replies[min(n, len(replies)) - 1]
+if code == "exit":
+    sys.exit(7)
+with open(args[args.index("-o") + 1], "w") as f:
+    f.write(body)
+sys.stdout.write(str(code))
+"""
+FAKE_SLEEP = """#!/bin/sh
+echo "sleep $*" >> "$FAKE_LOG"
+"""
+PR_API = "https://api.github.com/repos/o/r/pulls/1"
+HOLD_TOKEN = "<fake-token-0123456789>"
+
+
+def pr(draft=False, labels=(), state="clean"):
+    return json.dumps({"draft": draft, "labels": [{"name": l} for l in labels], "mergeable_state": state})
+
+
+class HeldLivePullRequestRead(unittest.TestCase):
+    """ci-template v1.67 hold step on github.com: it reads the live PR (draft,
+    labels, mergeable_state) through the API, reads `unknown` again twice,
+    and on a reply that is not 200 lets the event payload decide with no
+    conflict check. Codex round 2 on #1356: these paths had no test."""
+
+    def hold(self, replies, draft="false", labels="[]"):
+        step = preflight_step("hold")
+        with tempfile.TemporaryDirectory() as d:
+            bindir = os.path.join(d, "bin")
+            os.makedirs(bindir)
+            for name, text in (("curl", "#!" + sys.executable + "\n" + FAKE_PR_CURL), ("sleep", FAKE_SLEEP)):
+                path = os.path.join(bindir, name)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.chmod(path, 0o755)
+            log, rp = os.path.join(d, "log"), os.path.join(d, "replies.json")
+            open(log, "w").close()
+            with open(rp, "w", encoding="utf-8") as f:
+                json.dump(replies, f)
+            r, out = run_step(step["run"], {
+                "PATH": bindir + os.pathsep + os.environ.get("PATH", ""),
+                "SERVER": "https://github.com", "PR_API": PR_API, "JOB_TOKEN": HOLD_TOKEN,
+                "EV_DRAFT": draft, "EV_LABELS": labels, "HOLD_LABELS": step["env"]["HOLD_LABELS"],
+                "FAKE_LOG": log, "FAKE_REPLIES": rp, "FAKE_TOKEN": HOLD_TOKEN})
+            with open(log, encoding="utf-8") as f:
+                calls = f.read().splitlines()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn(HOLD_TOKEN, r.stdout + r.stderr)
+        return out.get("reason", ""), calls, r.stdout
+
+    def test_live_labels_and_draft_replace_the_event_payload(self):
+        # A rerun after needs-owner came off: the event still carries it.
+        reason, calls, _ = self.hold([[200, pr()]], draft="true", labels='["needs-owner"]')
+        self.assertEqual(reason, "")
+        self.assertEqual(calls, ["curl " + PR_API])
+        reason, _, _ = self.hold([[200, pr(labels=["needs-owner", "ci"])]])
+        self.assertEqual(reason, "label needs-owner")
+        reason, _, _ = self.hold([[200, pr(draft=True)]])
+        self.assertEqual(reason, "draft")
+        reason, _, _ = self.hold([[200, pr(labels=["needs-coordinator", "do-not-finish"])]])
+        self.assertEqual(reason, "")
+
+    def test_a_conflict_with_the_base_is_held(self):
+        reason, _, out = self.hold([[200, pr(state="dirty")]])
+        self.assertEqual(reason, "conflicts with the base (mergeable_state dirty)")
+        self.assertIn("::notice::held:", out)
+        reason, _, _ = self.hold([[200, pr(draft=True, labels=["needs-owner"], state="dirty")]])
+        self.assertEqual(reason, "draft, conflicts with the base (mergeable_state dirty), label needs-owner")
+
+    def test_unknown_is_read_again_twice(self):
+        u = [200, pr(state="unknown")]
+        reason, calls, _ = self.hold([u, u, [200, pr(state="dirty")]])
+        self.assertEqual(reason, "conflicts with the base (mergeable_state dirty)")
+        self.assertEqual(calls, ["curl " + PR_API, "sleep 5", "curl " + PR_API, "sleep 5", "curl " + PR_API])
+        reason, calls, _ = self.hold([u, [200, pr()]])
+        self.assertEqual(reason, "")
+        self.assertEqual(len([c for c in calls if c.startswith("curl ")]), 2)
+        # Three unknowns: no conflict is assumed, and no fourth read.
+        reason, calls, out = self.hold([u, u, u, [200, pr(state="dirty")]])
+        self.assertEqual(reason, "")
+        self.assertEqual(len([c for c in calls if c.startswith("curl ")]), 3)
+        self.assertIn("mergeable_state: unknown", out)
+
+    def test_a_failed_read_lets_the_event_decide_without_a_conflict_check(self):
+        for reply in ([500, '{"message": "boom"}'], [404, "{}"], ["exit", ""]):
+            with self.subTest(reply=reply[0]):
+                reason, calls, out = self.hold([reply, [200, pr(state="dirty")]])
+                self.assertEqual(reason, "")
+                self.assertEqual(len(calls), 1)
+                self.assertIn("::warning::the PR read got HTTP", out)
+                self.assertIn("mergeable_state: not read", out)
+                reason, _, _ = self.hold([reply], draft="true", labels='["needs-owner"]')
+                self.assertEqual(reason, "draft, label needs-owner")
 
 
 if __name__ == "__main__":
