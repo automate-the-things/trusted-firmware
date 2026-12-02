@@ -55,4 +55,20 @@ tfw_status_t tfw_uccs_encode(tfw_writer_t *w,
                            const uint8_t *ueid,
                            const uint8_t *fw_hash);
 
+/*
+ * The encoder's pieces, shared with the version-2 claims set (uccs_v2.c) so
+ * both versions emit the same bytes for the claims they share. Not an API for
+ * anything else.
+ *
+ * tfw_uccs_head writes one CBOR head (RFC 8949 section 3) in the shortest form
+ * its argument needs; tfw_uccs_str_pgm a byte or text string whose content is
+ * in flash; tfw_uccs_nonce_ueid the nonce and ueid claims, the first two of
+ * either version's map; tfw_uccs_measurements the measurements claim, the
+ * last of either version's map.
+ */
+void tfw_uccs_head(tfw_writer_t *w, uint8_t major, uint16_t arg);
+void tfw_uccs_str_pgm(tfw_writer_t *w, uint8_t major, const uint8_t *p, uint8_t n);
+void tfw_uccs_nonce_ueid(tfw_writer_t *w, const uint8_t *nonce, const uint8_t *ueid);
+void tfw_uccs_measurements(tfw_writer_t *w, const uint8_t *fw_hash);
+
 #endif /* TFW_CAPS_UCCS_H */
