@@ -523,7 +523,8 @@ def _scalar_lines(lines):
     the lines after a mapping value or list item that starts with `'` or `"`
     up to the line on which its quote closes (to the end of the file if it
     never closes). A quote later in a plain scalar (`run: echo "x`) opens no
-    quoted scalar. The quote is tracked on the comment-stripped value and
+    quoted scalar. The quote is tracked on the comment-stripped value, past
+    any anchor or tag (`&n "a`, `!!str "a` open a quote), and
     ends at its closing quote, so a quote in a trailing comment
     (`name: "CI" # "x`, `done" # "x`) opens nothing. A value that opens a
     flow (`{NOTE: "a`, `[ "a`) is walked to where the flow closes, and a
@@ -542,7 +543,7 @@ def _scalar_lines(lines):
         elif node[:1] in ("'", '"', "[", "{"):
             flow = node[0] in "[{"
             scanner = _Scanner()
-            for _ in scanner.feed(_strip_comment(value)):
+            for _ in scanner.feed(node):
                 pass
             while i < len(lines) and (
                 scanner.quote is not None or (flow and scanner.nest > 0)
