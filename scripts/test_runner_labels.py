@@ -1567,6 +1567,18 @@ class RunnerLabelsTest(unittest.TestCase):
                 found = self.check(workflow)
                 self.assertEqual(found, [f"w.yml:{line}: <runs-on in a flow mapping>"])
 
+    def test_a_root_flow_mapping_is_reported(self):
+        jobs = "jobs: {build: {runs-on: qwne, steps: [{run: echo ok}]}}"
+        for workflow, line in (
+            ("{on: push, " + jobs + "}\n", 1),
+            ("{on: push,\n  " + jobs + "}\n", 1),
+            ("# c\n---\n&w {on: push, " + jobs + "}\n", 3),
+            ("[{on: push, " + jobs + "}]\n", 1),
+        ):
+            with self.subTest(workflow=workflow):
+                found = self.check(workflow)
+                self.assertEqual(found, [f"w.yml:{line}: <runs-on in a flow mapping>"])
+
     def test_a_job_flow_mapping_on_the_next_line_is_reported(self):
         for workflow, line in (
             ("jobs:\n  build:\n    {runs-on: qwne, steps: [{run: echo ok}]}\n", 3),
