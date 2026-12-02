@@ -1440,6 +1440,19 @@ class RunnerLabelsTest(unittest.TestCase):
                 want = [f"w.yml:{workflow.count(chr(10))}: qwne"]
                 self.assertEqual(found, want, workflow)
 
+    def test_an_indented_root_mapping_has_its_jobs_checked(self):
+        body = "  on: push\n  jobs:\n    build:\n      runs-on: {}\n      steps: [{{run: echo ok}}]\n"
+        for head in ("", "# c\n\n", "---\n", "%YAML 1.2\n---\n"):
+            workflow = head + body.format("qwne")
+            want = [f"w.yml:{head.count(chr(10)) + 4}: qwne"]
+            self.assertEqual(self.check(workflow), want, workflow)
+            self.assertEqual(self.check(head + body.format("ubuntu-latest")), [])
+        # A job written as a flow mapping under an indented `jobs:` fails closed.
+        found = self.check("  on: push\n  jobs:\n    build: {runs-on: qwne}\n")
+        self.assertEqual(found, ["w.yml:3: <runs-on in a flow mapping>"])
+        found = self.check("  on: push\n  jobs: {build: {runs-on: qwne}}\n")
+        self.assertEqual(found, ["w.yml:2: <runs-on in a flow mapping>"])
+
     def test_a_quoted_label_is_decoded(self):
         # The YAML escape backslash, u, 0063: the letter c.
         U63 = "\\" + "u0063"
