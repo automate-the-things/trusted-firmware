@@ -85,3 +85,8 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
 # The bootloader's default linker scripts, as the example does.
 idf_build_get_property(scripts BOOTLOADER_LINKER_SCRIPT)
 target_linker_script(${COMPONENT_LIB} INTERFACE "${scripts}")
+# On the C3, rtc_clk.c's code first in iram_loader_seg, so that rtc_clk_init's
+# compressed tail jump into it still reaches as layer 0 grows (layer0.ld).
+if(IDF_TARGET STREQUAL "esp32c3")
+    target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/layer0.ld")
+endif()
