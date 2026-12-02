@@ -287,7 +287,8 @@ def _alias(node, anchors, i):
     """Return the node an unquoted alias on line i names: the node of the
     last anchor of that name on line i or before it. An alias with no such
     anchor, or whose anchor marks a block node (a block list or mapping on
-    later lines, or a block scalar), is the quoted label
+    later lines, a block scalar, or a scalar that goes on to later lines), is
+    the quoted label
     `<unresolved alias *r>`, which no allowlist accepts, so the test fails
     closed on a label it cannot check. Any other node is returned as is."""
     if not node.startswith("*"):
@@ -298,12 +299,26 @@ def _alias(node, anchors, i):
     return '"' + UNRESOLVED.format(node) + '"'
 
 
-def _anchor(text, i, anchors, lines=None):
+def _continued(lines, i, col):
+    """Report whether the scalar on line i goes on to later lines: whether the
+    next line that is not blank or a comment is deeper than col, the column
+    of its key or `-`."""
+    for line in lines[i + 1 :]:
+        text = line.strip()
+        if text and not text.startswith("#"):
+            return _indent(line) > col
+    return False
+
+
+def _anchor(text, i, anchors, lines=None, col=None):
     """Record in anchors the anchor of a raw node on line i, and those of the
     items of a flow node, as {name: [(line, node)]}; return the last line the
     node takes. In a block (lines given) a flow node may span lines, and an
     empty node or a block scalar header anchors a block node, recorded as
-    None; in a flow an empty node is an empty scalar."""
+    None; in a flow an empty node is an empty scalar. A scalar whose value
+    goes on to deeper lines (col, the column of its key or `-`, given) is
+    recorded as None too: an alias to it fails closed rather than resolve to
+    its first line."""
     text = _strip_comment(text).strip()
     props = PROPS.match(text)
     names = re.findall(r"(?:^|\s)&(\S+)", props.group(0)) if props else []
@@ -314,6 +329,8 @@ def _anchor(text, i, anchors, lines=None):
             last = i
     if lines is not None and node is not None:
         if not node or BLOCK_SCALAR.fullmatch(node):
+            node = None
+        elif names and col is not None and node[0] not in "[{" and _continued(lines, i, col):
             node = None
     if node and node[0] + node[-1] in ("[]", "{}"):
         for part in _split_flow(node[1:-1]):
@@ -331,9 +348,9 @@ def _anchors(lines, skip):
     for i, line in enumerate(lines):
         if i <= last or i in skip:
             continue
-        _, value = _line_node(line)
+        col, value = _line_node(line)
         if value is not None:
-            last = _anchor(value, i, anchors, lines)
+            last = _anchor(value, i, anchors, lines, col)
     return anchors
 
 
