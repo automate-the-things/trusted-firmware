@@ -1475,6 +1475,23 @@ class RunnerLabelsTest(unittest.TestCase):
                 found = self.check(workflow)
                 self.assertEqual(found, [f"w.yml:{line}: <runs-on in a flow mapping>"])
 
+    def test_a_job_flow_mapping_on_the_next_line_is_reported(self):
+        for workflow, line in (
+            ("jobs:\n  build:\n    {runs-on: qwne, steps: [{run: echo ok}]}\n", 3),
+            ("jobs:\n  build:\n    {runs-on: [self-hosted], steps: []}\n", 3),
+            ("jobs:\n  build:\n    # note\n\n    {steps: [],\n      'runs-on': qwne}\n", 5),
+            ("jobs:\n  build:\n    {runs-on: qwne\n", 3),
+            ("jobs:\n  {build: {runs-on: qwne}}\n", 2),
+        ):
+            with self.subTest(workflow=workflow):
+                found = self.check(workflow)
+                self.assertEqual(found, [f"w.yml:{line}: <runs-on in a flow mapping>"])
+        workflow = (
+            "jobs:\n  call:\n    {uses: ./.github/workflows/reuse.yml,\n"
+            "     runs-on: qwne}\n  next:\n    runs-on: linux\n"
+        )
+        self.assertEqual(self.check(workflow), ["w.yml:3: <runs-on in a flow mapping>"])
+
     def test_a_runs_on_in_a_comment_or_quoted_value_is_not_a_flow_mapping(self):
         for workflow in (
             "# {runs-on: qwne}\njobs:\n  build:\n    runs-on: linux\n",
