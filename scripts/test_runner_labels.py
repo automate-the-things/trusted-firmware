@@ -750,6 +750,12 @@ def _job_keys(lines, skip):
         indent, entry = _indent(line), ENTRY.match(line)
         if root is None:
             root = indent
+        if indent <= root and not entry and _node(line).startswith(("[", "{")):
+            # A root flow collection (`{on: push, jobs: {...}}`) is not
+            # parsed: report it, so the test fails closed on it.
+            flows.add(i)
+            in_jobs, last = False, _flow(lines, i, _node(line))[1]
+            continue
         if indent <= root:
             in_jobs = bool(entry) and _key_name(entry.group(2)) == "jobs"
             job_indent = key_indent = None
@@ -837,7 +843,9 @@ def plain_labels(text):
     no allowlist accepts, so the test fails closed on it. Only a direct key
     of the job's flow mapping counts: a `runs-on` in a flow nested in it
     (`call: {uses: r.yml, with: {runs-on: x}}`) is an input, not a runner. A
-    flow mapping under a step, `with:`, `env:` or `on:` is not a job.
+    flow mapping under a step, `with:`, `env:` or `on:` is not a job. A
+    document whose root is itself a flow collection (`{on: push, jobs: ...}`)
+    is not parsed either: it yields the same label at the line it opens on.
 
     The content lines of a block scalar (`run: |`, `>-`, `|2`, anchored or
     tagged), every blank line or line deeper than its key or `-` after the
