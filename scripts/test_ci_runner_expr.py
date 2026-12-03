@@ -411,10 +411,11 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_77(self):
+    def test_header_names_v1_78(self):
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.77 toolchain image by digest from ghcr.io + v1.76 ci:full INTEGRATION_PATTERN +"
+                             "# ci-template: v1.78 template-harness job (TEMPLATE_HARNESS_TEST=none) +"
+                             " v1.77 toolchain image by digest from ghcr.io + v1.76 ci:full INTEGRATION_PATTERN +"
                              " v1.73 draft gate skip under the merge queue + v1.70 held gate under the merge queue only + v1.69 needs-owner hold +"
                              " v1.68 queue label on merge_group only + v1.67 held PR runs + fast PR tier +"
                              " v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group + hosted default on"
