@@ -10,9 +10,8 @@ toolchain image. The tests read the allowlist and every job's `runs-on:` key, `j
 only (a `runs-on` action input under `with:` or a `workflow_call` input is no runner), bare or
 quoted, a quoted `jobs`, `runs-on` or `labels` key decoded before its name is compared, as
 GitHub decodes it (`"runs\\x2don"` is `runs-on`) (scalar,
-list, or group/labels mapping, a flow list or mapping on one line or across several, and a scalar
-or flow value on the line after an empty `runs-on:` or `labels:` key; a flow `labels:` or
-next-line value may also span lines; a key may have spaces before its colon, `runs-on : codex`; a
+list, or group/labels mapping, a flow list or mapping on one line, and a scalar or flow value on
+the line after an empty `runs-on:` or `labels:` key; a key may have spaces before its colon, `runs-on : codex`; a
 value's anchor `&r` or tag `!!str` is dropped and an alias `*r` is read at its anchor, anywhere
 earlier in the file, or fails the test as `<unresolved alias *r>`, while a quoted label is read
 as written, so `"*r"`, `"&a b"` and `"a # b"` are labels; a value of `runs-on:`, `labels:` or a
@@ -28,9 +27,17 @@ escapes and `[^...]`, none of which a runner label uses. A label with a `${{ }}`
 anywhere in it is skipped, as actionlint skips it: its value is known only when the workflow runs.
 A comma or bracket inside a quoted label or a `${{ }}` expression neither splits nor closes a flow
 list or mapping, so `"${{ format('runner-{0}', matrix.arch) }}"` is one (skipped) label.
-A `jobs:` value or job written as a flow mapping (`jobs: {build: {runs-on: x}}`) is not parsed:
-its `runs-on` key fails the test as the label `<runs-on in a flow mapping>`; a flow mapping under
-a step, `with:`, `env:` or `on:` is not a job.
+The reader refuses, rather than parses, these forms, each failing the test with a fixed label no
+allowlist accepts:
+- a `jobs:` value or job written as a flow mapping with a `runs-on` key
+  (`jobs: {build: {runs-on: x}}`): `<runs-on in a flow mapping>`; a flow mapping under a step,
+  `with:`, `env:` or `on:` is not a job;
+- a document whose root is a flow collection (`{on: push, ...}`, `[...]`, after `---` too) or
+  whose `---` line carries content (`--- {jobs: ...}`, `--- !!map`):
+  `<flow-style or ---prefixed root>`, and nothing after it is read;
+- a flow list or mapping anywhere in the file that does not close on its line
+  (`runs-on: [self-hosted,` then `  linux]`): `<flow across lines>`.
+actionlint, in `make lint-actionlint`, checks the runner labels of every form.
 """
 
 import fnmatch
@@ -831,10 +838,9 @@ def plain_labels(text):
     key may be quoted (`'runs-on':` or `"runs-on":`), as may the `group:` and
     `labels:` keys of its mapping (`'labels':`, `"group":`); each of these
     keys may have spaces before its colon (`runs-on : codex`). A flow list or
-    mapping that does not close on its line, whether it is the `runs-on:`
-    value, a `labels:` value or the next-line value of an empty key, takes the
-    following lines until it closes (an unclosed one yields nothing); its
-    labels carry the line it opens on. A value that starts with `${{` is an
+    mapping that does not close on its line, here or anywhere in the file,
+    is not read: it yields the label `<flow across lines>` at the line it
+    opens on. A value that starts with `${{` is an
     expression and yields nothing, and a label with a `${{ ... }}` expression
     anywhere in it (`runner-${{ matrix.n }}`) is skipped. A value's leading
     anchor (`&r`) and tag (`!!str`) are dropped. An alias (`*r`), as a value,
@@ -860,7 +866,9 @@ def plain_labels(text):
     (`call: {uses: r.yml, with: {runs-on: x}}`) is an input, not a runner. A
     flow mapping under a step, `with:`, `env:` or `on:` is not a job. A
     document whose root is itself a flow collection (`{on: push, jobs: ...}`)
-    is not parsed either: it yields the same label at the line it opens on.
+    or whose `---` line carries content (`--- {jobs: ...}`) is not parsed
+    either: it yields `<flow-style or ---prefixed root>` at that line, and
+    nothing after it is read.
 
     The content lines of a block scalar (`run: |`, `>-`, `|2`, anchored or
     tagged), every blank line or line deeper than its key or `-` after the
