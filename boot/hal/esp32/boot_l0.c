@@ -64,14 +64,23 @@
 #include <string.h>
 #include <sys/reent.h>
 #include "sdkconfig.h"
+/* Layer 0's info lines (the measurement, the trial outcome) stay in a
+ * bootloader whose ESP-IDF log level is lower, as the classic ESP32's is to
+ * fit its ROM's 48 KB staging area. */
+#ifndef LOG_LOCAL_LEVEL
+#define LOG_LOCAL_LEVEL ESP_LOG_INFO
+#endif
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_rom_crc.h"
 #include "esp_efuse.h"
 #include "esp_image_format.h"
+#include "esp_secure_boot.h"
 #include "bootloader_init.h"
 #include "bootloader_common.h"
 #include "bootloader_utility.h"
+#include "bootloader_flash_priv.h"
+#include "bootloader_sha.h"
 #include "soc/soc_caps.h"
 #if SOC_HMAC_SUPPORTED
 #include "rom/hmac.h"
@@ -213,6 +222,95 @@ static int on_trial(const bootloader_state_t *bs, int index)
 /* Design section 2.2, steps 1 to 7, on one slot, and on a trial the
  * activate's authorization. TFW_OK fills the measurement and the trailer's
  * (signed) version. Every refusal is logged once. */
+/* esp_image_verify returns one error for every cause and zeroes its metadata,
+ * and the classic ESP32 bootloader is built with ESP-IDF's own logs compiled
+ * out (48 KB ROM staging area), so its "Secure boot signature verification
+ * failed" line is gone. When an app fails, run ESP-IDF's secure boot v2
+ * signature check alone over the span the image declares (header, segments,
+ * checksum, appended SHA-256, padding to the signature sector) and say so in
+ * layer 0's own log when it is the signature that refuses the image. */
+/* Bytes of the signed span sb_refusal maps and hashes at a time. */
+#define SB_CHUNK 0x8000u
+
+static void sb_refusal(const esp_partition_pos_t *pos)
+{
+/* Not on the ESP32-P4: its HMAC P-256 bootloader has no room for this
+ * diagnostic in the 0xe000 slot, and no QEMU machine there checks the line
+ * (qemu_test.py runs esp32 and esp32c3). The refusal itself is ESP-IDF's
+ * esp_image_verify, which still runs; only this log line goes.
+ *
+ * Built only from what esp_image_verify already links in (bootloader_flash_read,
+ * bootloader_mmap, bootloader_sha256_*, esp_secure_boot_verify_sbv2_signature),
+ * not from esp_image_get_metadata or esp_secure_boot_verify_signature: those
+ * live in esp_image_format.c and secure_boot_signatures_bootloader.c, which
+ * IDF's bootloader.ld places in iram_loader_seg, and on the ESP32-C3 they
+ * overflowed it (#618). This code is layer 0's, so in iram_seg. The check is
+ * ESP-IDF's: SHA-256 over the image padded to its 4 KiB sector, against the
+ * signature sector that follows. */
+#if CONFIG_SECURE_SIGNED_ON_BOOT && !CONFIG_IDF_TARGET_ESP32P4 && \
+    (CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME || CONFIG_SECURE_SIGNED_APPS_ECDSA_V2_SCHEME)
+    esp_image_header_t         hdr;
+    esp_image_segment_header_t seg;
+    bootloader_sha256_handle_t h;
+    const void                *p;
+    uint8_t                    digest[32];
+    uint8_t                    verified[32];
+    uint32_t                   len;
+    uint32_t                   span;
+    uint32_t                   at;
+    uint32_t                   n;
+    esp_err_t                  err;
+    int                        i;
+
+    if (bootloader_flash_read(pos->offset, &hdr, sizeof hdr, true) != ESP_OK ||
+        hdr.segment_count > ESP_IMAGE_MAX_SEGMENTS) {
+        return;
+    }
+    len = (uint32_t)sizeof hdr;
+    for (i = 0; i < hdr.segment_count; i++) {
+        if (bootloader_flash_read(pos->offset + len, &seg, sizeof seg, true) != ESP_OK ||
+            seg.data_len > pos->size) {
+            return;
+        }
+        len += (uint32_t)sizeof seg + seg.data_len;
+        if (len > pos->size) {
+            return;
+        }
+    }
+    /* The checksum byte, padding to 16 bytes, then the appended SHA-256: the
+     * image length esp_image_format.c gives (digest_end's arithmetic). */
+    len  = ((len + 16u) & ~15u) + (hdr.hash_appended ? (uint32_t)TFW_BOOT_MEASURE_LEN : 0u);
+    span = (len + 0xFFFu) & ~0xFFFu;
+    if (span + (uint32_t)sizeof(ets_secure_boot_signature_t) > pos->size) {
+        return;
+    }
+    h = bootloader_sha256_start();
+    for (at = 0u; at < span; at += n) {
+        n = (span - at < SB_CHUNK) ? span - at : SB_CHUNK;
+        p = bootloader_mmap(pos->offset + at, n);
+        if (p == NULL) {
+            bootloader_sha256_finish(h, NULL);
+            return;
+        }
+        bootloader_sha256_data(h, p, n);
+        bootloader_munmap(p);
+    }
+    bootloader_sha256_finish(h, digest);
+    p = bootloader_mmap(pos->offset + span, (uint32_t)sizeof(ets_secure_boot_signature_t));
+    if (p == NULL) {
+        return;
+    }
+    err = esp_secure_boot_verify_sbv2_signature(p, digest, verified);
+    bootloader_munmap(p);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "app at 0x%" PRIx32 " refused by secure boot v2: signature over 0x%" PRIx32
+                 " bytes does not verify (err 0x%x)", pos->offset, len, (unsigned)err);
+    }
+#else
+    (void)pos;
+#endif
+}
+
 static tfw_status_t check_slot(const esp_partition_pos_t *pos, int trial, uint8_t measurement[32],
                                uint32_t *version)
 {
@@ -224,6 +322,7 @@ static tfw_status_t check_slot(const esp_partition_pos_t *pos, int trial, uint8_
 
     memset(&data, 0, sizeof data);
     if (esp_image_verify(ESP_IMAGE_VERIFY, pos, &data) != ESP_OK) {
+        sb_refusal(pos);
         ESP_LOGE(TAG, "app at 0x%" PRIx32 " failed verification: no CDI", pos->offset);
         return TFW_ERR_CRYPTO;
     }

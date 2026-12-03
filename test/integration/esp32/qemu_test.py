@@ -134,6 +134,11 @@ ERR_CRYPTO = 14
 ERR_PROTECTED_REGION = 16
 ERR_AUTH_REQUIRED = 17
 BOOT_TIMEOUT = 90
+# boot/hal/esp32/boot_l0.c sb_refusal: ESP-IDF's secure boot v2 check, run
+# alone over the image's signed span, refused it. Layer 0's own line: the
+# classic ESP32 bootloader compiles ESP-IDF's logs out (LOG_LEVEL_NONE).
+SB_REFUSED = re.compile(r'tfw-l0: app at 0x[0-9a-f]+ refused by secure boot v2: signature over '
+                        r'0x[0-9a-f]+ bytes does not verify \(err 0x[0-9a-f]+\)')
 OTA_TIMEOUT = 120              # one command's fixed part; ota() adds the image's length
 # The floor of bytes per second a host must keep while QEMU's CPU reads and
 # hashes the image for OTA_END: a loaded verify host streamed a whole release
@@ -700,7 +705,7 @@ def main():
         q.stop()
     text = (work / 'boot-tampered.log').read_text(errors='replace')
     facts = boot_facts(text)
-    expect(sb_refused and 'Secure boot signature verification failed' in text
+    expect(sb_refused and SB_REFUSED.search(text)
            and not facts['measurement'] and not facts['wire'],
            'tampered image, checksum and SHA-256 fixed up: the secure boot v2 signature refused it; '
            'no measurement, no wire')
@@ -715,7 +720,7 @@ def main():
     padflip[hashed + 32 + l0_seal.TRAILER_LEN - 1] ^= 0x01
     text, ok = refused(machine, with_app(work, base, app, padflip, 'trailer-flip'), efuse, wc, wlog,
                        work / 'boot-trailer-flip.log', r'tfw-l0: app at 0x[0-9a-f]+ failed verification')
-    expect(ok and 'Secure boot signature verification failed' in text,
+    expect(ok and SB_REFUSED.search(text),
            'a trailer byte flipped, not re-signed: secure boot v2 refused it -- the span between the '
            'appended SHA-256 and the signature sector is signed; no measurement, no wire')
 
@@ -756,7 +761,7 @@ def main():
         text, ok = refused(machine, with_app(work, base, app, image.read_bytes(), name), efuse, wc, wlog,
                            work / f'boot-{name}.log', r'tfw-l0: app at 0x[0-9a-f]+ refused by the trailer gate')
         expect(ok and f'refused by the trailer gate (status {status})' in text
-               and 'Secure boot signature verification failed' not in text,
+               and not SB_REFUSED.search(text),
                f'{what}, re-signed for secure boot v2: the gate refused it (status {status}); '
                'no measurement, no wire')
 

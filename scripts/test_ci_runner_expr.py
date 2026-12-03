@@ -411,20 +411,27 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_66(self):
+    def test_header_names_v1_79(self):
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group + hosted default on"
+                             "# ci-template: v1.79 two-way runner overflow + v1.78 template-harness job (TEMPLATE_HARNESS_TEST=none) +"
+                             " v1.77 toolchain image by digest from ghcr.io + v1.76 ci:full INTEGRATION_PATTERN +"
+                             " v1.73 draft gate skip under the merge queue + v1.70 held gate under the merge queue only + v1.69 needs-owner hold +"
+                             " v1.68 queue label on merge_group only + v1.67 held PR runs + fast PR tier +"
+                             " v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group + hosted default on"
                              " v1.63 main-only runner label + v1.62 pool overflow + v1.61 main-push group on v1.60 (customized)\n")
 
     def test_merge_group_trigger_and_gate(self):
         # v1.64: a merge_group trigger (checks_requested), and CI Gate keeps
-        # always() under merge_group as under pull_request.
+        # always() under merge_group. v1.67: a pull request keeps always()
+        # only while CI_MERGE_QUEUE is not `true`; under the queue it takes
+        # !cancelled().
         wf = load(CI)
         on = wf.get("on", wf.get(True))
         # test_ci_workflow_text.load keeps a flow list as its text.
         self.assertIn(on["merge_group"]["types"], (["checks_requested"], "[checks_requested]"))
-        self.assertIn("github.event_name == 'merge_group') && always()", wf["jobs"]["ci-gate"]["if"])
+        self.assertIn("((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request')"
+                      " && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled())", wf["jobs"]["ci-gate"]["if"])
 
     def test_main_group_is_per_event(self):
         # v1.61: a push to main gets its own group per commit, so a later push
@@ -924,18 +931,78 @@ class MainOnlyRunners(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+class QueueRunnerLabel(unittest.TestCase):
+    """ci-template v1.68 (the template's runner-select-tests.py part Q): on a
+    merge_group run, CI_QUEUE_RUNNER_LABEL (QL) replaces the pool label in
+    every self-hosted list (QL-docker for bigdisk-docker); a push to main never
+    takes it; unset or empty changes nothing, an invalid value changes nothing
+    with a warning, and a pull request or a hosted pick never takes it."""
+
+    balance = BalancedPool.balance
+    QREF = BalancedPool.QREF
+    QSELF_OUT = ('runner=["self-hosted","linux","x64","merge-queue"]\n'
+                 'runner_docker=["self-hosted","linux","x64","merge-queue-docker"]\n')
+
+    def test_q1_merge_group_takes_the_queue_label_in_place_of_the_pool(self):
+        out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env={"QL": "merge-queue"},
+                                       event="merge_group", ref=self.QREF)
+        self.assertEqual(outputs, self.QSELF_OUT, out)
+        self.assertIn("a merge_group run; every self-hosted job of this run runs only on the queue runner"
+                      " label merge-queue (host-Docker jobs: merge-queue-docker)", out)
+        self.assertIn("ci-template v1.68", out)
+
+    def test_q2_to_q8_push_to_main_unset_empty_or_pull_request_unchanged(self):
+        # v1.68: a push to main never takes the queue label.
+        pr = {"event": "pull_request", "head": "o/r", "ref": "refs/pull/1/merge"}
+        for kw, env in (({"event": "merge_group", "ref": self.QREF}, {}),
+                        ({"event": "merge_group", "ref": self.QREF}, {"QL": ""}),
+                        ({}, {}), ({}, {"QL": ""}), ({}, {"QL": "merge-queue"}),
+                        (pr, {}), (pr, {"QL": "merge-queue"})):
+            with self.subTest(kw=kw, env=env):
+                out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env=env, **kw)
+                self.assertEqual(outputs, SELF_OUT, out)
+                self.assertNotIn("ci-template v1.68", out)
+
+    def test_q9_a_hosted_pick_takes_no_label(self):
+        out, outputs, _ = self.balance(pool(h=2, s1=5), extra_env={"QL": "merge-queue"},
+                                       event="merge_group", ref=self.QREF)
+        self.assertEqual(outputs, HOSTED_OUT, out)
+        self.assertNotIn("ci-template v1.68", out)
+
+    def test_q11_main_only_lists_never_take_the_label(self):
+        # v1.68: v1.67 appended the queue label to the main-only lists, which
+        # no runner matched; a push to main keeps them as they are.
+        out, outputs, calls = self.balance(pool(h=9), extra_env={"ML": "m1", "MLD": "m1-docker", "QL": "merge-queue"})
+        self.assertEqual(outputs, 'runner=["self-hosted","linux","x64","m1"]\n'
+                                  'runner_docker=["self-hosted","linux","x64","m1-docker"]\n', out)
+        self.assertEqual(calls, [])
+
+    def test_q12_an_invalid_label_is_not_added(self):
+        out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env={"QL": 'bad","x'},
+                                       event="merge_group", ref=self.QREF)
+        self.assertEqual(outputs, SELF_OUT, out)
+        self.assertIn("::warning::runner selection: CI_QUEUE_RUNNER_LABEL=", out)
+        self.assertIn("is not a runner label", out)
+        self.assertNotIn("runs only on the queue runner label", out)
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
 class QueueAgeOverflow(unittest.TestCase):
-    """Codex round 1 P1 on #1237: the v1.62 overflow. In a public repository a
-    queued bigdisk or bigdisk-docker job older than WAIT_LIMIT (600 s) sends
-    the run hosted when hosted has a free slot; a private repository, or one
-    whose PRIVATE is unset, keeps the balance. Ages 500 and 700 keep clear of
-    the 600 s edge."""
+    """Codex round 1 P1 on #1237: the v1.62 overflow, as ci-template v1.79
+    changed it (two-way overflow, Tenant Agent order 2026-12-03 05:45Z). In a
+    public repository a queued bigdisk or bigdisk-docker job older than OW
+    (90 s), with no hosted job queued that long, sends the run hosted whatever
+    CI_HOSTED_SHARE says; a queued hosted job older than OW with no
+    self-hosted backlog sends it self-hosted. A private repository, or one
+    whose PRIVATE is unset, keeps the balance, and both backlogs together keep
+    the v1.62 choice. Ages 60 and 120 keep clear of the 90 s edge (the
+    template's testdata/runner-select-tests.py parts O and W)."""
 
     balance, pick, assert_pick = BalancedPool.balance, BalancedPool.pick, BalancedPool.assert_pick
-    PUBLIC = {"PRIVATE": "false", "WAIT_LIMIT": "600"}
-    PRIVATE = {"PRIVATE": "true", "WAIT_LIMIT": "600"}
-    SAYS = ("::notice::runner selection: overflow: the oldest queued self-hosted job waited past 600s",
-            "hosted has a free slot (5 of 10)")
+    PUBLIC = {"PRIVATE": "false", "WAIT_LIMIT": "600", "OW": "90"}
+    PRIVATE = {"PRIVATE": "true", "WAIT_LIMIT": "600", "OW": "90"}
+    SELF_BACKLOG = "two-way overflow (v1.79), self-hosted backlogged"
+    HOSTED_BACKLOG = "two-way overflow (v1.79), hosted backlogged"
 
     @staticmethod
     def win(*extra):
@@ -944,35 +1011,38 @@ class QueueAgeOverflow(unittest.TestCase):
 
     def test_old_bigdisk_queue_goes_hosted_in_a_public_repository(self):
         old = aged("queued", SH_BIGDISK, 700)
-        self.assert_pick("hosted", self.win(old), self.SAYS, extra_env=self.PUBLIC)
+        self.assert_pick("hosted", self.win(old), [self.SELF_BACKLOG], extra_env=self.PUBLIC)
         self.assert_pick("self", self.win(old), extra_env=self.PRIVATE)
-        self.assert_pick("self", self.win(old), extra_env={"WAIT_LIMIT": "600"})
+        self.assert_pick("self", self.win(old), extra_env={"WAIT_LIMIT": "600", "OW": "90"})
 
     def test_old_bigdisk_docker_queue_goes_hosted_in_a_public_repository(self):
         old = aged("queued", SH_DOCKER, 700)
-        self.assert_pick("hosted", self.win(old), ["overflow:"], extra_env=self.PUBLIC)
+        self.assert_pick("hosted", self.win(old), [self.SELF_BACKLOG], extra_env=self.PUBLIC)
         self.assert_pick("self", self.win(old), extra_env=self.PRIVATE)
 
-    def test_a_queue_within_the_limit_stays_self_hosted(self):
+    def test_a_queue_within_ow_stays_self_hosted(self):
         for labels in (SH_BIGDISK, SH_DOCKER):
             with self.subTest(labels=labels):
-                self.assert_pick("self", self.win(aged("queued", labels, 500)), extra_env=self.PUBLIC)
-                self.assert_pick("hosted", self.win(aged("queued", labels, 700)), extra_env=self.PUBLIC)
+                self.assert_pick("self", self.win(aged("queued", labels, 60)), extra_env=self.PUBLIC)
+                self.assert_pick("hosted", self.win(aged("queued", labels, 120)), extra_env=self.PUBLIC)
 
     def test_the_oldest_queued_job_decides(self):
-        young = [aged("queued", SH_BIGDISK, 100), aged("queued", SH_BIGDISK, 200)]
+        young = [aged("queued", SH_BIGDISK, 30), aged("queued", SH_BIGDISK, 60)]
         self.assert_pick("self", self.win(*young), extra_env=self.PUBLIC)
-        self.assert_pick("hosted", self.win(*young, aged("queued", SH_BIGDISK, 700)), extra_env=self.PUBLIC)
+        self.assert_pick("hosted", self.win(*young, aged("queued", SH_BIGDISK, 120)), extra_env=self.PUBLIC)
 
-    def test_an_old_job_in_progress_or_hosted_is_no_wait(self):
+    def test_an_old_job_in_progress_is_no_wait_and_an_old_hosted_queue_stays_self_hosted(self):
         routes = pool(h=4, extra=[aged("in_progress", SH_BIGDISK, 5000), aged("queued", HOSTED_LABELS, 5000)])
-        self.assert_pick("self", routes, extra_env=self.PUBLIC)
+        self.assert_pick("self", routes, [self.HOSTED_BACKLOG], extra_env=self.PUBLIC)
 
-    def test_a_full_hosted_pool_takes_no_overflow(self):
+    def test_a_used_hosted_share_still_takes_the_overflow(self):
         old = aged("queued", SH_BIGDISK, 700)
-        self.assert_pick("self", pool(h=10, extra=[old]), ["the hosted pool is full (10 of 10)"],
-                         extra_env=self.PUBLIC)
-        self.assert_pick("hosted", pool(h=9, extra=[old]), ["overflow:", "(9 of 10)"], extra_env=self.PUBLIC)
+        self.assert_pick("hosted", pool(h=10, extra=[old]), [self.SELF_BACKLOG], extra_env=self.PUBLIC)
+
+    def test_both_backlogged_keep_the_v1_62_choice(self):
+        both = [aged("queued", SH_BIGDISK, 700), aged("queued", HOSTED_LABELS, 120)]
+        self.assert_pick("hosted", self.win(*both),
+                         ["overflow: the oldest queued self-hosted job waited past 600s"], extra_env=self.PUBLIC)
 
 
 class PullRequestTarget(unittest.TestCase):
