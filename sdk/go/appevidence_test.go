@@ -325,3 +325,75 @@ func TestCBORArgumentWidths(t *testing.T) {
 		require.Error(t, err, "% x", b)
 	}
 }
+
+// A version-2 claims set (eat_profile 265, submods 266) answers the same
+// CoSWID file hash a version-1 one does.
+func TestApplicationEvidenceReadsAVersion2ClaimsSet(t *testing.T) {
+	require.Equal(t, uccsV2, uccsV2With(t, nil, nil))
+	ev, err := ApplicationEvidence(uccsV2)
+	require.NoError(t, err)
+	require.Equal(t, uccsV2FWHash, ev[:])
+}
+
+// SecurityEventDigest answers the "a6" entry exactly as the firmware wrote
+// it: the Detached Submodule Digest 82 2F 58 20 and 32 bytes.
+func TestSecurityEventDigestReturnsTheA6Entry(t *testing.T) {
+	dsd, ok, err := SecurityEventDigest(uccsV2)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, uccsV2A6, dsd)
+}
+
+// A version-1 claims set has no submods: no digest and no error.
+func TestSecurityEventDigestIsAbsentOnVersion1(t *testing.T) {
+	for _, v1 := range []string{vectors.AppEvWithUccs, vectors.AppEvWithoutUccs} {
+		dsd, ok, err := SecurityEventDigest([]byte(v1))
+		require.NoError(t, err)
+		require.False(t, ok)
+		require.Nil(t, dsd)
+	}
+}
+
+// One case per refusal, each uccsV2 with its submods or eat_profile changed.
+// ApplicationEvidence refuses the same bytes: a claims set is read whole.
+func TestSecurityEventDigestRefusesAMalformedSubmods(t *testing.T) {
+	a6 := []byte{0x62, 'a', '6'}
+	entry := func(e ...byte) []byte { return append(append([]byte{0xA1}, a6...), e...) }
+	digest := uccsV2A6[4:]
+	bstr := func(b []byte) []byte { return append(encHead(2, uint64(len(b))), b...) }
+	cases := []struct {
+		name             string
+		profile, submods []byte
+	}{
+		{"submods not a map", nil, []byte{0x80}},
+		{"submods empty", nil, []byte{0xA0}},
+		{"submods key an unsigned", nil, append([]byte{0xA1, 0x00}, uccsV2A6...)},
+		{"submods key not a6", nil, append([]byte{0xA1, 0x62, 'a', '7'}, uccsV2A6...)},
+		{"submods a6 twice", nil, append(append(append(append([]byte{0xA2}, a6...), uccsV2A6...), a6...), uccsV2A6...)},
+		{"a6 not an array", nil, entry(bstr(digest)...)},
+		{"a6 one entry", nil, entry(0x81, 0x2F)},
+		{"a6 three entries", nil, entry(append(append([]byte{0x83, 0x2F}, bstr(digest)...), 0x00)...)},
+		{"a6 alg -7", nil, entry(append([]byte{0x82, 0x26}, bstr(digest)...)...)},
+		{"a6 alg 16", nil, entry(append([]byte{0x82, 0x10}, bstr(digest)...)...)},
+		{"a6 alg text", nil, entry(append([]byte{0x82, 0x61, 'x'}, bstr(digest)...)...)},
+		{"a6 digest 31 bytes", nil, entry(append([]byte{0x82, 0x2F}, bstr(digest[:31])...)...)},
+		{"a6 digest 33 bytes", nil, entry(append([]byte{0x82, 0x2F}, bstr(append(append([]byte{}, digest...), 0))...)...)},
+		{"a6 digest text", nil, entry(0x82, 0x2F, 0x61, 'x')},
+		{"a6 digest truncated", nil, entry(0x82, 0x2F, 0x58)},
+		{"eat_profile not text", []byte{0x00}, nil},
+		{"eat_profile another profile", enc("https://example.com/uccs/2"), nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			uccs := uccsV2With(t, c.profile, c.submods)
+			dsd, ok, err := SecurityEventDigest(uccs)
+			var ee *EvidenceError
+			require.ErrorAs(t, err, &ee)
+			require.ErrorIs(t, err, ErrBadFormat)
+			require.False(t, ok)
+			require.Nil(t, dsd)
+			_, err = ApplicationEvidence(uccs)
+			require.ErrorAs(t, err, &ee)
+		})
+	}
+}
