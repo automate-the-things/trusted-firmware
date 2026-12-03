@@ -131,3 +131,8 @@ func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error) {
 	copy(out[:], value)
 	return out, nil
 }
+
+// SecurityEventDigest is a stub until the version-2 reader lands.
+func SecurityEventDigest(uccs []byte) ([]byte, bool, error) {
+	return nil, false, nil
+}
