@@ -7,6 +7,7 @@ self-hosted-runner:
     - codex-task
     - claude
     - code-review
+    - batch          # ci.yml v1.78 template-harness falls back to it off GitHub (handbook actionlint-template v4)
     - qwen
     - ci-gate
     - bigdisk
