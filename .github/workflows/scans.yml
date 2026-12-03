@@ -1,4 +1,4 @@
-# scans-template: v1.0.0 (customized): the scheduled scans on main, every check that fails on the state of the world rather than on a change.
+# scans-template: v1.1.0 (customized): the scheduled scans on main, every check that fails on the state of the world rather than on a change.
 # v1.80 (Tenant Agent order 2026-12-03 15:33Z): the nightly security
 # workflow. Every security scan of the PR pipeline runs here, on main only:
 # gosec (go-gosec and xkms's, which left ci.yml's lint job), govulncheck
@@ -7,12 +7,21 @@
 # labelled `security`, titled "Nightly security scan findings", or comments
 # on the open one. A clean run leaves the issue alone. GITHUB_TOKEN only.
 # toolchain-image.yml keeps its own trivy gate on publish.
+# v1.1.0: no cron. nightly.yml's `scans` job calls this file on nightly's
+# 03:00 schedule, so the repository keeps one nightly schedule and the scans
+# run once a night; its own workflow_dispatch on main still runs it alone.
+# The security-issue job reports any result but success (a job that failed
+# before its scans, or was cancelled, leaves main unscanned that night).
 
 name: Scheduled Scans
 
 on:
-  schedule:
-    - cron: '23 6 * * *'   # CUSTOMIZE: the minute, per repository
+  # v1.1.0: nightly.yml's `scans` job calls this file on its schedule; the
+  # cron that was here ('23 6 * * *') is gone, so the scans do not run twice
+  # a night. A called workflow sees the caller's event and ref, so the
+  # main-only guards below hold. The caller grants contents: read,
+  # security-events: write (trivy's SARIF) and issues: write.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -208,10 +217,10 @@ jobs:
         if: "!cancelled() && github.server_url != 'https://github.com' && steps.install_trivy.outcome == 'success'"
         run: trivy fs --scanners misconfig --exit-code 0 --format table --skip-dirs test,examples --ignorefile .trivyignore .
 
-  # v1.80: ONE open issue labelled `security` with the fixed title. A failed
-  # scans or trivy job opens it, or comments on the open one, with the
-  # findings and the run link. A clean run leaves it alone; it is closed by
-  # hand with the fix.
+  # v1.80: ONE open issue labelled `security` with the fixed title. A scans
+  # or trivy job that did not succeed opens it, or comments on the open one,
+  # with the findings and the run link. A clean run leaves it alone; it is
+  # closed by hand with the fix.
   security-issue:
     name: Security issue
     needs: [scans, trivy]
@@ -225,7 +234,7 @@ jobs:
       REPO: ${{ github.repository }}
     steps:
       - name: Open or comment on the security issue
-        if: ${{ needs.scans.result == 'failure' || needs.trivy.result == 'failure' }}
+        if: ${{ needs.scans.result != 'success' || needs.trivy.result != 'success' || needs.scans.outputs.fired != '' }}
         env:
           FIRED: ${{ needs.scans.outputs.fired }}
           SCANS_RESULT: ${{ needs.scans.result }}
@@ -238,15 +247,13 @@ jobs:
             gh api "repos/$REPO/labels" -f name="$SCAN_ISSUE_LABEL" -f color=b60205 \
               -f description='Nightly security scan findings' >/dev/null
           what=
-          if [ "$SCANS_RESULT" = failure ]; then
-            if [ -n "$FIRED" ]; then
-              what="Scans job firing: $FIRED. Its Scans step log names each finding."
-            else
-              what="The scans job failed before it listed a finding, so that part of the scan did not complete. Its log says why."
-            fi
+          if [ -n "$FIRED" ]; then
+            what="Scans job firing: $FIRED. Its Scans step log names each finding."
+          elif [ "$SCANS_RESULT" != success ]; then
+            what="The scans job did not finish (result: $SCANS_RESULT) before it listed a finding, so that part of the scan did not complete. Its log says why."
           fi
-          if [ "$TRIVY_RESULT" = failure ]; then
-            what="${what:+$what }Trivy job (trivy fs, vuln and secret, CRITICAL and HIGH) failed; its gate step log names each finding."
+          if [ "$TRIVY_RESULT" != success ]; then
+            what="${what:+$what }Trivy job (trivy fs, vuln and secret, CRITICAL and HIGH) result: $TRIVY_RESULT; its gate step log names each finding."
           fi
           body=$(printf '%s\n\n%s\n\n%s\n' \
             'The nightly security scans on main (scans.yml: deps-check, gosec, govulncheck, trivy fs, trivy image) fired. Each finding needs a fix PR or a documented reason (devops.md §9).' \
@@ -267,5 +274,5 @@ jobs:
             gh api "repos/$REPO/issues/$issue/labels" -f "labels[]=$SCAN_ISSUE_LABEL" >/dev/null
 
       - name: Clean run
-        if: ${{ needs.scans.result == 'success' && needs.trivy.result == 'success' }}
+        if: ${{ needs.scans.result == 'success' && needs.trivy.result == 'success' && needs.scans.outputs.fired == '' }}
         run: echo "The nightly security scans found nothing; the security issue, if one is open, is left as it is."

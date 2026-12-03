@@ -75,6 +75,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 CI = os.path.join(REPO, ".github", "workflows", "ci.yml")
 NIGHTLY = os.path.join(REPO, ".github", "workflows", "nightly.yml")
+# ci-template v1.80: the Trivy jobs live in scans.yml, which nightly.yml calls.
+SCANS = os.path.join(REPO, ".github", "workflows", "scans.yml")
 OPEN = "$" "{{"
 
 
@@ -1063,11 +1065,11 @@ class PullRequestTarget(unittest.TestCase):
 
 class NightlyMisconfigAfterGate(unittest.TestCase):
     def steps(self):
-        for job in load(NIGHTLY)["jobs"].values():
+        for job in load(SCANS)["jobs"].values():
             steps = job.get("steps", [])
             if any(s.get("name", "").startswith("Trivy misconfiguration scan") for s in steps):
                 return steps
-        raise AssertionError("nightly.yml has no misconfiguration scan")
+        raise AssertionError("scans.yml has no misconfiguration scan")
 
     def test_scans_run_after_a_failed_gate(self):
         steps = self.steps()
