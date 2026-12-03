@@ -1,15 +1,31 @@
-# scans-template: v1.0.0 (customized): the scheduled scans on main, every check that fails on the state of the world rather than on a change.
+# scans-template: v1.1.0 (customized): the scheduled scans on main, every check that fails on the state of the world rather than on a change.
+# v1.80 (Tenant Agent order 2026-12-03 15:33Z): the nightly security
+# workflow. Every security scan of the PR pipeline runs here, on main only:
+# gosec (go-gosec and xkms's, which left ci.yml's lint job), govulncheck
+# (make vuln), deps-check, trivy fs (moved from nightly.yml) and trivy image.
+# A finding fails its job; the security-issue job then opens ONE issue
+# labelled `security`, titled "Nightly security scan findings", or comments
+# on the open one. A clean run leaves the issue alone. GITHUB_TOKEN only.
+# toolchain-image.yml keeps its own trivy gate on publish.
+# v1.1.0: no cron. nightly.yml's `scans` job calls this file on nightly's
+# 03:00 schedule, so the repository keeps one nightly schedule and the scans
+# run once a night; its own workflow_dispatch on main still runs it alone.
+# The security-issue job reports any result but success (a job that failed
+# before its scans, or was cancelled, leaves main unscanned that night).
 
 name: Scheduled Scans
 
 on:
-  schedule:
-    - cron: '23 6 * * *'   # CUSTOMIZE: the minute, per repository
+  # v1.1.0: nightly.yml's `scans` job calls this file on its schedule; the
+  # cron that was here ('23 6 * * *') is gone, so the scans do not run twice
+  # a night. A called workflow sees the caller's event and ref, so the
+  # main-only guards below hold. The caller grants contents: read,
+  # security-events: write (trivy's SARIF) and issues: write.
+  workflow_call:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  issues: write   # the one issue for a finding
+  contents: read   # v1.80: issues: write is the security-issue job's alone
 
 concurrency:
   group: scans-${{ github.repository }}
@@ -17,7 +33,8 @@ concurrency:
 
 env:
   GO_BUILD_TAGS: "codec_json"   # CUSTOMIZE: ci.yml's GO_BUILD_TAGS
-  SCAN_ISSUE_TITLE: 'scans: findings the scheduled scans report on main (ruling 742)'
+  SCAN_ISSUE_TITLE: 'Nightly security scan findings'   # v1.80
+  SCAN_ISSUE_LABEL: security   # v1.80
 
 jobs:
   scans:
@@ -26,6 +43,8 @@ jobs:
     if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    outputs:
+      fired: ${{ steps.scans.outputs.fired }}   # v1.80: for the security-issue job
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -63,8 +82,12 @@ jobs:
           make docker-build-it IT_IMAGE="$IT_IMAGE"
           echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
 
-      # The checks that left ci.yml ().
-      - name: Scans (deps-check, make vuln, trivy image)
+      # The checks that left ci.yml (ruling 742 (1); v1.80: gosec).
+      # v1.80: gosec as make security runs it: go-gosec over GO_MODULES, then
+      # xkms's gosec with its tags (xkms-security's gosec line, as a rule
+      # defined on the command line so XKMS_DIR and XKMS_TAGS come from the
+      # Makefile). The gosec pin is the toolchain image's, unchanged.
+      - name: Scans (deps-check, gosec, make vuln, trivy image)
         id: scans
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
@@ -72,6 +95,8 @@ jobs:
         run: |
           fired=
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make deps-check || fired="$fired deps-check"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make go-gosec GO_BUILD_TAGS='$GO_BUILD_TAGS'" || fired="$fired gosec"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make --no-print-directory --eval 'ci-xkms-gosec: ; @cd \$(XKMS_DIR) && gosec -quiet\$(call go-tags,-tags,\$(XKMS_TAGS)) ./...' ci-xkms-gosec" || fired="$fired gosec-xkms"
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make vuln GO_BUILD_TAGS='$GO_BUILD_TAGS'" || fired="$fired vuln"
           if docker save -o it-image.tar "$IT_IMAGE"; then
             scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" \
@@ -84,37 +109,7 @@ jobs:
           echo "scans: ${fired:-none fired}"
           echo "fired=$fired" >> "$GITHUB_OUTPUT"
 
-      # One issue for the findings: created when none is open, updated when one is, closed by the first run with no finding.
-      - name: Open, update or close the scan issue
-        if: ${{ !cancelled() && steps.scans.outcome == 'success' }}
-        env:
-          FIRED: ${{ steps.scans.outputs.fired }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: |
-          set -euo pipefail
-          issue=$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" \
-            --jq ".[] | select(.pull_request == null and .title == \"$SCAN_ISSUE_TITLE\") | .number" | head -n1)
-          if [ -z "$FIRED" ]; then
-            if [ -n "$issue" ]; then
-              gh api "repos/$REPO/issues/$issue/comments" -f body="The scheduled scans found nothing. Run: $RUN_URL" >/dev/null
-              gh api -X PATCH "repos/$REPO/issues/$issue" -f state=closed -f state_reason=completed >/dev/null
-              echo "closed #$issue"
-            fi
-            exit 0
-          fi
-          body=$(printf '%s\n\n%s\n\n%s\n' \
-            'The scheduled scans on main (scans.yml, ruling 742 (1)) fired: a pin or dependency behind its latest release with no reason, a vulnerable version, or an image package. Each needs a fix PR or a documented reason (devops.md §9). The Scans step log of the run names each finding.' \
-            "Firing: $FIRED." \
-            "Run: $RUN_URL")
-          if [ -z "$issue" ]; then
-            issue=$(jq -n --arg t "$SCAN_ISSUE_TITLE" --arg b "$body" '{title: $t, body: $b}' | gh api "repos/$REPO/issues" --input - --jq .number)
-            echo "opened #$issue"
-          else
-            jq -n --arg b "$body" '{body: $b}' | gh api -X PATCH "repos/$REPO/issues/$issue" --input - >/dev/null
-            echo "updated #$issue"
-          fi
-
-      # A finding fails the run, after the issue is open, so it is seen and fixed.
+      # A finding fails the run; the security-issue job then reports it.
       - name: Fail on a finding
         if: ${{ !cancelled() && steps.scans.outputs.fired != '' }}
         env:
@@ -128,3 +123,156 @@ jobs:
         run: |
           rm -f it-image.tar
           rm -rf "$RUNNER_TEMP/docker-config"
+
+  # v1.80: moved from nightly.yml, steps verbatim (trivy-action v0.36.0,
+  # .trivy-version, severity CRITICAL,HIGH, skip-dirs and .trivyignore
+  # unchanged). It runs on main only, and the security-issue job reports a
+  # red gate.
+  trivy:
+    timeout-minutes: 60
+    name: Trivy
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Upload-sarif needs this; without it the upload fails under read-only default token permissions on the GitHub mirror.
+      security-events: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # One declaration of the trivy version (.trivy-version), shared by both paths below and by the Makefile.
+      - name: Resolve pinned trivy version
+        id: trivy_version
+        # Read as one bare token and fail if the file is malformed, matching the Makefile's parser and install-trivy.sh.
+        run: |
+          version=$(awk '{for(i=1;i<=NF;i++){n++;v=$i}} END{if(n==1)print v}' .trivy-version)
+          if [ -z "$version" ]; then
+            echo "::error::.trivy-version is malformed (empty, whitespace, or multiple tokens); refusing to resolve a scrubbed version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # CUSTOMIZE: skip-dirs: test/ holds the suites only, there is no examples/, and third_party/ ships in the firmware, so it is scanned.
+      - name: Trivy scan (SARIF for code scanning)
+        # Trivy-action's setup authenticates to github.com, so this path runs only there.
+        if: github.server_url == 'https://github.com'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          version: v${{ steps.trivy_version.outputs.version }}
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          format: sarif
+          output: trivy-results.sarif
+          exit-code: 0
+          skip-dirs: test,examples
+          trivyignores: .trivyignore
+
+      - name: Upload Trivy SARIF
+        if: always() && github.server_url == 'https://github.com'
+        uses: github/codeql-action/upload-sarif@9f759ee644a3e7c15c1390abf49868036c00067b # v3.38.3
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-fs
+
+      - name: Trivy gate (fail on CRITICAL/HIGH)
+        if: github.server_url == 'https://github.com'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          version: v${{ steps.trivy_version.outputs.version }}
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: CRITICAL,HIGH
+          exit-code: 1
+          format: table
+          skip-dirs: test,examples
+          trivyignores: .trivyignore
+
+      # The same gate elsewhere, through the trivy CLI from the release tarball.
+      - name: Install Trivy (Gitea)
+        id: install_trivy
+        if: github.server_url != 'https://github.com'
+        run: ./scripts/install-trivy.sh /usr/local/bin
+
+      - name: Trivy gate (Gitea)
+        if: github.server_url != 'https://github.com'
+        run: trivy fs --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 --format table --skip-dirs test,examples --ignorefile .trivyignore .
+
+      # Misconfiguration scanning, advisory.
+      - name: Trivy misconfiguration scan (advisory, GitHub)
+        if: "!cancelled() && github.server_url == 'https://github.com' && steps.trivy_version.outcome == 'success'"
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          version: v${{ steps.trivy_version.outputs.version }}
+          scan-type: fs
+          scan-ref: .
+          scanners: misconfig
+          exit-code: 0
+          format: table
+          skip-dirs: test,examples
+          trivyignores: .trivyignore
+
+      - name: Trivy misconfiguration scan (advisory, Gitea)
+        if: "!cancelled() && github.server_url != 'https://github.com' && steps.install_trivy.outcome == 'success'"
+        run: trivy fs --scanners misconfig --exit-code 0 --format table --skip-dirs test,examples --ignorefile .trivyignore .
+
+  # v1.80: ONE open issue labelled `security` with the fixed title. A scans
+  # or trivy job that did not succeed opens it, or comments on the open one,
+  # with the findings and the run link. A clean run leaves it alone; it is
+  # closed by hand with the fix.
+  security-issue:
+    name: Security issue
+    needs: [scans, trivy]
+    if: ${{ always() && github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Open or comment on the security issue
+        if: ${{ needs.scans.result != 'success' || needs.trivy.result != 'success' || needs.scans.outputs.fired != '' }}
+        env:
+          FIRED: ${{ needs.scans.outputs.fired }}
+          SCANS_RESULT: ${{ needs.scans.result }}
+          TRIVY_RESULT: ${{ needs.trivy.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # The label must exist, or the API drops it from the new issue.
+          gh api "repos/$REPO/labels/$SCAN_ISSUE_LABEL" >/dev/null 2>&1 ||
+            gh api "repos/$REPO/labels" -f name="$SCAN_ISSUE_LABEL" -f color=b60205 \
+              -f description='Nightly security scan findings' >/dev/null
+          what=
+          if [ -n "$FIRED" ]; then
+            what="Scans job firing: $FIRED. Its Scans step log names each finding."
+          elif [ "$SCANS_RESULT" != success ]; then
+            what="The scans job did not finish (result: $SCANS_RESULT) before it listed a finding, so that part of the scan did not complete. Its log says why."
+          fi
+          if [ "$TRIVY_RESULT" != success ]; then
+            what="${what:+$what }Trivy job (trivy fs, vuln and secret, CRITICAL and HIGH) result: $TRIVY_RESULT; its gate step log names each finding."
+          fi
+          body=$(printf '%s\n\n%s\n\n%s\n' \
+            'The nightly security scans on main (scans.yml: deps-check, gosec, govulncheck, trivy fs, trivy image) fired. Each finding needs a fix PR or a documented reason (devops.md §9).' \
+            "$what" \
+            "Run: $RUN_URL")
+          issue=$(gh api --paginate "repos/$REPO/issues?state=open&labels=$SCAN_ISSUE_LABEL&per_page=100" \
+            --jq ".[] | select(.pull_request == null and .title == \"$SCAN_ISSUE_TITLE\") | .number" | head -n1)
+          if [ -z "$issue" ]; then
+            issue=$(jq -n --arg t "$SCAN_ISSUE_TITLE" --arg b "$body" --arg l "$SCAN_ISSUE_LABEL" \
+              '{title: $t, body: $b, labels: [$l]}' | gh api "repos/$REPO/issues" --input - --jq .number)
+            echo "opened #$issue"
+          else
+            jq -n --arg b "$body" '{body: $b}' | gh api "repos/$REPO/issues/$issue/comments" --input - >/dev/null
+            echo "commented on #$issue"
+          fi
+          # Read it back: the label must have stuck.
+          gh api "repos/$REPO/issues/$issue" --jq '.labels[].name' | grep -qx "$SCAN_ISSUE_LABEL" ||
+            gh api "repos/$REPO/issues/$issue/labels" -f "labels[]=$SCAN_ISSUE_LABEL" >/dev/null
+
+      - name: Clean run
+        if: ${{ needs.scans.result == 'success' && needs.trivy.result == 'success' && needs.scans.outputs.fired == '' }}
+        run: echo "The nightly security scans found nothing; the security issue, if one is open, is left as it is."
