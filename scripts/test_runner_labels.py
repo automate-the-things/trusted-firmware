@@ -468,6 +468,7 @@ def _flow(value):
 FLOW_RUNS_ON = "<runs-on in a flow mapping>"
 MULTI_LINE_FLOW = "<flow across lines>"
 REFUSED_ROOT = "<flow-style or ---prefixed root>"
+REFUSED_ROOT_PROPS = "<root anchor or tag line>"
 DOC_CONTENT = re.compile(r"^(?:---|\.\.\.)\s")
 FLOW_KEY = re.compile(KEY_TOKEN + r"\s*:")
 
@@ -778,6 +779,11 @@ def _job_keys(lines, skip):
         indent, entry = _indent(line), ENTRY.match(line)
         if root is None:
             root = indent
+            # A lone anchor or tag first (`&wf`, `!!map`): the root's keys
+            # follow at a column of their own, which is not inferred.
+            if not entry and not _node(line) and PROPS.match(line.lstrip()):
+                flows[i] = REFUSED_ROOT_PROPS
+                break
         root_flow = indent <= root and not entry and _node(line).startswith(("[", "{"))
         if root_flow or DOC_CONTENT.match(line):
             flows[i] = REFUSED_ROOT
