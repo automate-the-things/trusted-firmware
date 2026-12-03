@@ -2,10 +2,10 @@
 
 name: Nightly
 
+# v1.80: the trivy job moved to scans.yml, the nightly security workflow, so
+# this file needs no security-events permission.
 permissions:
   contents: read
-  # Upload-sarif needs this; without it the upload fails under read-only default token permissions on the GitHub mirror.
-  security-events: write
 
 env:
   # Keep in lockstep with ci-template's GO_VERSION: the fips job's setup-go reads ${{ env.GO_VERSION }} and an undeclared value resolves to empty, handing setup-go no version at all.
@@ -115,88 +115,3 @@ jobs:
       - name: Tear down
         if: always()
         run: rm -f "$RUNNER_TEMP/gomodauth.env"
-
-  trivy:
-    timeout-minutes: 60
-    name: Trivy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      # One declaration of the trivy version (.trivy-version), shared by both paths below and by the Makefile.
-      - name: Resolve pinned trivy version
-        id: trivy_version
-        # Read as one bare token and fail if the file is malformed, matching the Makefile's parser and install-trivy.sh.
-        run: |
-          version=$(awk '{for(i=1;i<=NF;i++){n++;v=$i}} END{if(n==1)print v}' .trivy-version)
-          if [ -z "$version" ]; then
-            echo "::error::.trivy-version is malformed (empty, whitespace, or multiple tokens); refusing to resolve a scrubbed version"
-            exit 1
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      # CUSTOMIZE: skip-dirs: test/ holds the suites only, there is no examples/, and third_party/ ships in the firmware, so it is scanned.
-      - name: Trivy scan (SARIF for code scanning)
-        # Trivy-action's setup authenticates to github.com, so this path runs only there.
-        if: github.server_url == 'https://github.com'
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
-        with:
-          version: v${{ steps.trivy_version.outputs.version }}
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln,secret
-          format: sarif
-          output: trivy-results.sarif
-          exit-code: 0
-          skip-dirs: test,examples
-          trivyignores: .trivyignore
-
-      - name: Upload Trivy SARIF
-        if: always() && github.server_url == 'https://github.com'
-        uses: github/codeql-action/upload-sarif@9f759ee644a3e7c15c1390abf49868036c00067b # v3.38.3
-        with:
-          sarif_file: trivy-results.sarif
-          category: trivy-fs
-
-      - name: Trivy gate (fail on CRITICAL/HIGH)
-        if: github.server_url == 'https://github.com'
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
-        with:
-          version: v${{ steps.trivy_version.outputs.version }}
-          scan-type: fs
-          scan-ref: .
-          scanners: vuln,secret
-          severity: CRITICAL,HIGH
-          exit-code: 1
-          format: table
-          skip-dirs: test,examples
-          trivyignores: .trivyignore
-
-      # The same gate elsewhere, through the trivy CLI from the release tarball.
-      - name: Install Trivy (Gitea)
-        id: install_trivy
-        if: github.server_url != 'https://github.com'
-        run: ./scripts/install-trivy.sh /usr/local/bin
-
-      - name: Trivy gate (Gitea)
-        if: github.server_url != 'https://github.com'
-        run: trivy fs --scanners vuln,secret --severity CRITICAL,HIGH --exit-code 1 --format table --skip-dirs test,examples --ignorefile .trivyignore .
-
-      # Misconfiguration scanning, advisory.
-      - name: Trivy misconfiguration scan (advisory, GitHub)
-        if: "!cancelled() && github.server_url == 'https://github.com' && steps.trivy_version.outcome == 'success'"
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
-        with:
-          version: v${{ steps.trivy_version.outputs.version }}
-          scan-type: fs
-          scan-ref: .
-          scanners: misconfig
-          exit-code: 0
-          format: table
-          skip-dirs: test,examples
-          trivyignores: .trivyignore
-
-      - name: Trivy misconfiguration scan (advisory, Gitea)
-        if: "!cancelled() && github.server_url != 'https://github.com' && steps.install_trivy.outcome == 'success'"
-        run: trivy fs --scanners misconfig --exit-code 0 --format table --skip-dirs test,examples --ignorefile .trivyignore .
-

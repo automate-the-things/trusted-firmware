@@ -3194,10 +3194,17 @@ jobs:
       # builds no esp32 or integration image and never writes `built`: the
       # four legs skip, and the gate reads them as `docs`. A failed `preflight`
       # job leaves DOCS_ONLY empty, which reads as not docs-only.
+      # CUSTOMIZE (trusted-firmware, v1.80): on a GitHub-hosted runner no
+      # other job shares this daemon: esp32-build, optee-stack and
+      # integration each build or pull their own image, and the forge
+      # registry is not used on github.com. So a hosted runner builds the
+      # toolchain image alone (its own stages need no other); a self-hosted
+      # runner builds all three for the jobs that share its daemon.
       - name: Build the devcontainer images
         id: images
         env:
           DOCS_ONLY: ${{ needs.preflight.outputs.docs_only }} # CUSTOMIZE (trusted-firmware, DS-3166)
+          RUNNER_ENV: ${{ runner.environment }} # CUSTOMIZE (trusted-firmware, v1.80)
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public
@@ -3206,7 +3213,7 @@ jobs:
           if [ -n "${DEVCACHE_GOPROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_GOPROXY/"; then
             bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
           fi
-          if [ "$DOCS_ONLY" = true ]; then # CUSTOMIZE (trusted-firmware, DS-3166)
+          if [ "$DOCS_ONLY" = true ] || [ "$RUNNER_ENV" = github-hosted ]; then # CUSTOMIZE (trusted-firmware, DS-3166; v1.80)
             make docker-image-toolchain ${bp:+"$bp"}
           else
             make docker-images ${bp:+"$bp"}
@@ -3305,8 +3312,8 @@ jobs:
       # CUSTOMIZE (trusted-firmware): this repo's `make lint` is the C
       # firmware's (cppcheck, the preprocessor-confinement and __DATE__ greps,
       # the arch-leak gate). The Go modules' gofmt, vet and golangci-lint run in
-      # `make security` (sdk-lint, go-vet, go-golangci, xkms-security) and in
-      # the module step below.
+      # the lint job (sdk-lint, go-golangci, xkms mod verify and golangci-lint;
+      # v1.80) and in the module step below (gofmt and vet).
       - name: make lint
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make lint GO_BUILD_TAGS='$GO_BUILD_TAGS'"
@@ -3315,7 +3322,7 @@ jobs:
       # upstream for the latest releases, so its answer changes with no change
       # to the tree; scans.yml runs it on main. Ruling 742 (1) supersedes the
       # Software Department's #981 rule that made it block a PR changing xkms/go.mod
-      # or xkms/go.sum: xkms-security (the Security job) checks that module's
+      # or xkms/go.sum: the lint job's xkms step (v1.80) checks that module's
       # consistency offline on every PR instead.
 
       # v1.26.1: a docs-only PR skips `make security`, which runs the
@@ -3561,8 +3568,14 @@ jobs:
   # scripts-test, so it is the test stage.
   unit:
     name: Unit and race [${{ matrix.leg }}]
-    needs: [image, preflight]   # v1.29.3; v1.34
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
+    # CUSTOMIZE (trusted-firmware, Tenant Agent 2026-12-03 14:54Z, PR pipeline
+    # target 30 min): the legs use only the toolchain image, which each leg
+    # takes itself ("Reuse the toolchain image": daemon, then registry, then a
+    # build), so they start after preflight, beside the image job, not after
+    # its esp32 and integration builds and short stages (~20 min). A docs-only
+    # PR still skips them (the gate reads `docs`), as when `built` was unset.
+    needs: [preflight]   # v1.29.3; v1.34
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' }}   # v1.26; the image job's verdict condition
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # One leg per shard plus the sdk/go race suite (CA ruling 580 follow-up).
     # fail-fast off: every leg reports, as the steps did under !cancelled();
@@ -3574,6 +3587,9 @@ jobs:
       matrix:
         leg: [shard-1, shard-2, shard-3, race]
     timeout-minutes: 60
+    permissions:            # v1.80: packages: read pulls the toolchain image from ghcr.io
+      contents: read
+      packages: read
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       CI_CACHE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
@@ -3602,11 +3618,28 @@ jobs:
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
 
+      # v1.80 (trusted-firmware): the registry cache first, as cortex-m and
+      # lint-gates: a hit names TOOLCHAIN_IMAGE and the reuse step below does
+      # not run, so a hosted leg no longer builds the toolchain image (about
+      # 10 min of each leg's setup).
+      - name: Pull the toolchain image from the registry cache
+        id: tcache
+        env:
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
+        run: |
+          if scripts/ci-image-cache.sh pull; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=toolchain-image::no cached toolchain image for this hash; this job builds it"
+          fi
+
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
 
       - name: Reuse the toolchain image
         id: toolchain
+        if: ${{ steps.tcache.outputs.hit != 'true' }}   # v1.80
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public
@@ -3618,18 +3651,25 @@ jobs:
           make docker-image-toolchain ${bp:+"$bp"}
           echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
 
+      # Ruling 901, as the image job's check: the toolchain image this leg
+      # pulled or built carries no private address, before any use. The leg
+      # no longer waits for the image job's check.
+      - name: Check the toolchain image carries no private address
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && runner.environment != 'github-hosted' }}
+        run: scripts/ci-image-history.sh "$TOOLCHAIN_IMAGE"
+
       # The test stage (m601 (c)), one step per shard: see above the job. Each
       # leg runs only its own step (`matrix.leg`); any failed step fails the leg.
       - name: make test-shard-1 (host suites, board sweep, boot suites sanitized, xkms coverage) # CUSTOMIZE: ruling 218(9)
-        if: ${{ !cancelled() && matrix.leg == 'shard-1' && steps.toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.leg == 'shard-1' && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make test-shard-1 GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
       - name: make test-shard-2 (boot suites, coverage floors, wire vectors, scripts) # CUSTOMIZE: ruling 218(9)
-        if: ${{ !cancelled() && matrix.leg == 'shard-2' && steps.toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.leg == 'shard-2' && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make test-shard-2 GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
       - name: make test-shard-3 (host suites sanitized) # CUSTOMIZE: ruling 218(9)
-        if: ${{ !cancelled() && matrix.leg == 'shard-3' && steps.toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.leg == 'shard-3' && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make test-shard-3 GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
       # CUSTOMIZE (trusted-firmware): sdk/go's suite under -race, with the
@@ -3642,7 +3682,7 @@ jobs:
       # it. The tests fail the step before the gate reads a profile, so a
       # broken suite is never also reported as a coverage drop.
       - name: sdk/go under -race (cross-implementation suite, COVERAGE_THRESHOLD)
-        if: ${{ !cancelled() && matrix.leg == 'race' && steps.toolchain.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.leg == 'race' && env.TOOLCHAIN_IMAGE != '' }}
         env:
           SDK_RACE_SCRIPT: |
             set -eu
@@ -3665,20 +3705,30 @@ jobs:
         run: |
           rm -rf "$RUNNER_TEMP/docker-config"
 
-  security:
+  lint:
     # CUSTOMIZE (trusted-firmware): make security needs the network and the
     # toolchain image alone, so it leaves the image job. deps-check runs in
     # the image job beside `make lint` from v1.28 (ruling 220(3)).
     # v1.42 (ruling 742 (1)): the job runs `make security-novuln`, every gate
     # of make security that reads only the tree; `make vuln` (govulncheck)
     # and deps-check run in scans.yml.
-    name: Security [make security-novuln]
-    needs: [image, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
+    # v1.80 (Tenant Agent, PR pipeline target 30 min): the PR job is lint
+    # only. gosec (go-gosec and xkms's) moves to security-nightly.yml with
+    # govulncheck and trivy; `make lint` (cppcheck) and go-vet already run in
+    # the image job, so `-o` skips them here. golangci-lint, go mod verify,
+    # the sdk and vendor checks and secrets-scan (trivy's secret scanner,
+    # this repository's only secret scan on a PR) stay. The job needs
+    # preflight alone and starts beside the image job, as unit does.
+    name: Lint [golangci-lint, mod verify, secrets]
+    needs: [preflight]   # v1.80
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' }}   # v1.80: as unit
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
-    # CUSTOMIZE: make security ~11 (the v1.20 job; 1 warm on run 245908).
-    # 10 + 11, plus margin.
+    # CUSTOMIZE: make security ~11 (the v1.20 job; 1 warm on run 245908);
+    # without gosec less. A toolchain build on a cache miss 10, plus margin.
     timeout-minutes: 35
+    permissions:            # v1.80: packages: read pulls the toolchain image from ghcr.io
+      contents: read
+      packages: read
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       CI_CACHE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
@@ -3707,10 +3757,27 @@ jobs:
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
 
+      # v1.80 (trusted-firmware): the registry cache first, as cortex-m and
+      # lint-gates: a hit names TOOLCHAIN_IMAGE and the reuse step below does
+      # not run, so a hosted leg no longer builds the toolchain image (about
+      # 10 min of each leg's setup).
+      - name: Pull the toolchain image from the registry cache
+        id: tcache
+        env:
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
+        run: |
+          if scripts/ci-image-cache.sh pull; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=toolchain-image::no cached toolchain image for this hash; this job builds it"
+          fi
+
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
 
       - name: Reuse the toolchain image
+        if: ${{ steps.tcache.outputs.hit != 'true' }}   # v1.80
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public
@@ -3722,18 +3789,39 @@ jobs:
           make docker-image-toolchain ${bp:+"$bp"}
           echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
 
-      # make security: gosec, govulncheck, go mod verify (devops.md §8), with
-      # trivy fs per the phase (§8a). The target owns gosec's flags and its
-      # memory bounds (GOMEMLIMIT, GOMAXPROCS, -concurrency; v1.6 to v1.8) and
-      # reports a kill by signal as a kill, not a finding. Nothing is uploaded
-      # to code scanning (m601 (d): CI runs on Gitea).
+      # Ruling 901, as the image job's check: the toolchain image this job
+      # pulled or built carries no private address, before any use.
+      - name: Check the toolchain image carries no private address
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && runner.environment != 'github-hosted' }}
+        run: scripts/ci-image-history.sh "$TOOLCHAIN_IMAGE"
+
       # v1.42 (ruling 742 (1)): make security-novuln, make security without
       # govulncheck (mk/stages.mk). The bridge stays for the module downloads
       # go mod verify may make; no gate in it reads an advisory database.
-      - name: make security-novuln
+      # v1.80: `-o` marks the gates that run elsewhere as up to date: lint
+      # and go-vet (the image job), go-gosec, go-govulncheck and
+      # xkms-security (security-nightly.yml; the next step keeps xkms's
+      # mod verify and golangci-lint on the PR). `-o` acts on prerequisites
+      # of this make only, so a gate security-novuln runs as a sub-make
+      # still runs here: slower, never weaker.
+      - name: make security-novuln (lint gates; gosec nightly)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
           IN_IMAGE_NETWORK: bridge
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make security-novuln GO_BUILD_TAGS='$GO_BUILD_TAGS'"
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make -o lint -o go-vet -o go-gosec -o go-govulncheck -o xkms-security security-novuln GO_BUILD_TAGS='$GO_BUILD_TAGS'"
+
+      # v1.80: xkms-security's go mod verify and golangci-lint, the two of its
+      # four gates that stay on the PR (gosec and govulncheck run nightly).
+      # The rule is defined on the command line so XKMS_DIR, XKMS_TAGS and
+      # go-tags come from the Makefile, as in xkms-security.
+      - name: xkms go mod verify and golangci-lint
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+          XKMS_LINT_SCRIPT: |
+            set -eu
+            make --no-print-directory --eval 'ci-xkms-lint: ; @cd $(XKMS_DIR) && $(GO) mod verify && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(XKMS_TAGS)) ./...' ci-xkms-lint
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "$XKMS_LINT_SCRIPT"
 
       - name: Tear down
         if: always()
@@ -3747,8 +3835,10 @@ jobs:
     # QEMU, docker/packages.txt). A docs-only PR never sets `built`, so this
     # job skips there and the gate reads it as `docs`.
     name: Cortex-M [cortex-m]
-    needs: [image, preflight]
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
+    # v1.80: it needs preflight alone and starts beside the image job (it
+    # pulls or builds its own toolchain image); a docs-only PR still skips.
+    needs: [preflight]   # v1.80
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' }}   # v1.80: as unit
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as esp32-build
     # CUSTOMIZE (#1368): run 47018597725's image job, the steps below: the
     # seven board builds ~3-4 s each (23 s), integration-test-cortex-m 92 s,
@@ -3820,6 +3910,12 @@ jobs:
           fi
           make docker-image-toolchain ${bp:+"$bp"}
           echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+
+      # Ruling 901, as the image job's check, now that the job no longer
+      # follows the image job's.
+      - name: Check the toolchain image carries no private address
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && runner.environment != 'github-hosted' }}
+        run: scripts/ci-image-history.sh "$TOOLCHAIN_IMAGE"
 
       # CUSTOMIZE (trusted-firmware): the Cortex-M port (#161) on QEMU's
       # mps2-an505 (Cortex-M33) and mps2-an500 (Cortex-M7), in the toolchain
@@ -3922,8 +4018,13 @@ jobs:
     # (schedule, workflow_dispatch) runs it. Ruling 219(5): a push to main
     # runs it too, the full tier proving what the PR tier skipped, so a red
     # main is found at the merge, not the next night.
-    needs: [image, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
+    # v1.80 (trusted-firmware, PR pipeline target 30 min): it builds or
+    # reuses its own image, so it needs preflight, not the image job, and
+    # starts beside it (~17 min sooner). preflight's docs_only and verdict
+    # stand in for `built`, which the image job set only on a non-docs run
+    # with verdict `run`.
+    needs: [preflight]   # v1.29.3; v1.80
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # CUSTOMIZE (ruling 220(j)): the 10 min before the stages that the
     # esp32-qemu-test job's sum below counts, then esp32-build (2 min 39 s in
@@ -3971,6 +4072,12 @@ jobs:
           fi
           make docker-image-esp32 ${bp:+"$bp"}
           echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV"
+
+      # Ruling 901, as the image job's check (v1.80): the job no longer
+      # follows the image job, so it checks the image it uses itself.
+      - name: Check the esp32 image carries no private address
+        if: ${{ !cancelled() && env.ESP32_IMAGE != '' && runner.environment != 'github-hosted' }}
+        run: scripts/ci-image-history.sh "$ESP32_IMAGE"
 
       # The ESP32-P4 firmware, built in the esp32 image.
       - name: make esp32-build (esp32 image)
@@ -4071,8 +4178,13 @@ jobs:
     # in minutes; on a miss it builds the stack cold and actions/cache's post
     # step saves it. It runs under the optee job's own needs and if.
     name: OP-TEE stack [optee-tools, optee-qemu]
-    needs: [image, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.optee == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
+    # v1.80 (trusted-firmware, PR pipeline target 30 min): it builds or
+    # reuses its own image, so it needs preflight, not the image job, and
+    # starts beside it (~17 min sooner). preflight's docs_only and verdict
+    # stand in for `built`, which the image job set only on a non-docs run
+    # with verdict `run`.
+    needs: [preflight]   # v1.29.3; v1.80
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.optee == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
     # CUSTOMIZE (trusted-firmware, run 71052): the stack job saves `optee-4.11.0`
     # and the optee job restores it. On ubuntu-latest (DS-7400) both jobs share the
     # repository's Actions cache.
@@ -4224,8 +4336,13 @@ jobs:
     # its if also needed the image job and gated on its built output.
     # Ruling 250 (a): it also needs optee-stack, which saves the cache it
     # restores.
-    needs: [image, optee-stack, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.optee == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
+    # v1.80 (trusted-firmware, PR pipeline target 30 min): it builds or
+    # reuses its own image, so it needs preflight, not the image job, and
+    # starts beside it (~17 min sooner). preflight's docs_only and verdict
+    # stand in for `built`, which the image job set only on a non-docs run
+    # with verdict `run`.
+    needs: [optee-stack, preflight]   # v1.29.3; v1.80
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.optee == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
     # CUSTOMIZE (trusted-firmware, run 71052): the stack job saves `optee-4.11.0`
     # and this job restores it. On ubuntu-latest (DS-7400) both jobs share the
     # repository's Actions cache.
@@ -5208,9 +5325,10 @@ jobs:
     if: ${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')  && !(github.event_name == 'pull_request' && vars.CI_MERGE_QUEUE == 'true' && needs.preflight.result == 'success' && needs.preflight.outputs.verdict == 'held' && startsWith(needs.preflight.outputs.hold, 'draft')) }}
     # CUSTOMIZE: the repo's job list. Add every CUSTOMIZE job here AND as a
     # check line below; remove none of the template's jobs. CUSTOMIZE
-    # (trusted-firmware): no lint job (make lint is in the image job) and no
-    # publish-images; signatures stays here (v1.35).
-    needs: [preflight, row, image, lint-gates, unit, security, cortex-m, esp32-build, esp32-qemu-test, optee-stack, optee, integration, soak, signatures, template-harness]   # v1.34; v1.35 signatures; v1.55 row; v1.78 template-harness
+    # (trusted-firmware): `lint` (v1.80) is the former security job without
+    # gosec (make lint itself is in the image job); no publish-images;
+    # signatures stays here (v1.35).
+    needs: [preflight, row, image, lint-gates, unit, lint, cortex-m, esp32-build, esp32-qemu-test, optee-stack, optee, integration, soak, signatures, template-harness]   # v1.34; v1.35 signatures; v1.55 row; v1.78 template-harness
     steps:
       # v1.70 (the Codex review of go-xkms #2518): a held pull request run (a
       # draft, a conflict with the base, or a hold label; only a pull_request
@@ -5344,7 +5462,7 @@ jobs:
           check image       "${{ needs.image.result }}" pr
           check lint-gates  "${{ needs.lint-gates.result }}" pr
           check unit        "${{ needs.unit.result }}" docs
-          check security    "${{ needs.security.result }}" docs
+          check lint        "${{ needs.lint.result }}" docs # v1.80: was security; gosec nightly
           check cortex-m    "${{ needs.cortex-m.result }}" docs # CUSTOMIZE: #1368
           check esp32-build "${{ needs.esp32-build.result }}" esp32 # CUSTOMIZE: ruling 218(9), 220(j)
           check esp32-qemu-test "${{ needs.esp32-qemu-test.result }}" esp32-qemu # CUSTOMIZE: ruling 220(j)
