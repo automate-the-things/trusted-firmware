@@ -794,6 +794,123 @@ static void test_activate_refuses_an_image_below_the_floor(void)
     expect_nothing_activated();
 }
 
+/* Layer 0's floor record in tfw_floor (#52), as layer 0 writes it. The eFuse
+ * stays 0 here, so the floor in force is the record's. */
+static void put_floor(uint8_t copy, uint32_t floor)
+{
+    tfw_l0_floor_record(floor, mock_esp.floor[copy]);
+}
+
+static void test_activate_refuses_a_version_below_the_stored_floor(void)
+{
+    put_floor(0u, 2u);
+    put_floor(1u, 3u);   /* the higher copy is the floor */
+    stage_signed(2u);
+    TEST_ASSERT_EQUAL(TFW_ERR_PROTECTED_REGION, authorized_activate(0u));
+    expect_nothing_activated();
+
+    setUp();
+    put_floor(1u, 3u);
+    stage_signed(3u);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+}
+
+static void test_info_reports_the_stored_floor(void)
+{
+    uint8_t out[INFO_LEN];
+
+    put_floor(0u, 7u);
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL_UINT32(7u, get32(&out[3]));
+    TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
+    TEST_ASSERT_EQUAL_UINT32(7u, get32(&out[3]));
+    TEST_ASSERT_NOT_EQUAL(0u, mock_esp.floor_reads);
+
+    /* Both copies erased: a fresh partition, floor 0, as layer 0 reads it. */
+    setUp();
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL_UINT32(0u, get32(&out[3]));
+
+    /* The fuse build (the esp32c3 target): the higher of record and eFuse. */
+    setUp();
+    put_floor(0u, 4u);
+    mock_esp.secure_version = 6u;
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL_UINT32(6u, get32(&out[3]));
+}
+
+static void test_a_damaged_floor_fails_activate_and_info_closed(void)
+{
+    uint8_t out[INFO_LEN];
+
+    /* A copy that was written and no longer parses, the other erased: the
+     * floor is lost, and a lost floor is never floor 0 (decision 8). */
+    put_floor(0u, 5u);
+    mock_esp.floor[0][TFW_L0_FLOOR_O_VER] ^= 0x01u;
+    stage_signed(9u);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, authorized_activate(0u));
+    expect_nothing_activated();
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, info(0u, out));
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, info(1u, out));
+
+    /* A partition that is there and cannot be read: the same. */
+    setUp();
+    mock_esp.floor_read_err = TFW_ERR_INTERNAL;
+    stage_signed(9u);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, authorized_activate(0u));
+    expect_nothing_activated();
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, info(0u, out));
+
+    /* One good copy beside a damaged one is the good copy's floor. */
+    setUp();
+    put_floor(0u, 5u);
+    mock_esp.floor[0][TFW_L0_FLOOR_O_CRC] ^= 0x80u;
+    put_floor(1u, 4u);
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL_UINT32(4u, get32(&out[3]));
+}
+
+static void test_no_floor_partition_falls_back_to_the_efuse_version(void)
+{
+    uint8_t out[INFO_LEN];
+
+    /* A new application on a board still flashed with the old table. */
+    mock_esp.no_floor       = 1u;
+    mock_esp.secure_version = 3u;
+    put_floor(0u, 9u);   /* not reachable: there is no tfw_floor */
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL_UINT32(3u, get32(&out[3]));
+    stage_signed(2u);
+    TEST_ASSERT_EQUAL(TFW_ERR_PROTECTED_REGION, authorized_activate(0u));
+    expect_nothing_activated();
+
+    setUp();
+    mock_esp.no_floor       = 1u;
+    mock_esp.secure_version = 3u;
+    stage_signed(3u);
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+}
+
+static void test_the_application_never_writes_the_floor(void)
+{
+    uint8_t out[INFO_LEN];
+    uint8_t before[2][TFW_L0_FLOOR_LEN];
+
+    put_floor(0u, 2u);
+    memcpy(before, mock_esp.floor, sizeof before);
+    stage_signed(4u);
+    TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_activate(0u));
+    boot_the_trial();
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL(TFW_OK, authorized_confirm());
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL_UINT32(2u, get32(&out[3]));   /* a confirm moves nothing here */
+    TEST_ASSERT_NOT_EQUAL(0u, mock_esp.floor_reads);
+    TEST_ASSERT_EQUAL_UINT(0u, mock_esp.floor_writes);
+    TEST_ASSERT_EQUAL_MEMORY(before, mock_esp.floor, sizeof before);
+}
+
 /* Under anti-rollback ESP-IDF's floor is the app description's secure_version
  * and layer 0's is the trailer's: one number, or the image is refused. */
 static void test_activate_refuses_a_secure_version_other_than_the_trailers(void)
@@ -1186,6 +1303,11 @@ int main(void)
     RUN_TEST(test_activate_refuses_a_trailer_layer_0_would_refuse);
     RUN_TEST(test_activate_refuses_an_image_below_the_floor);
     RUN_TEST(test_activate_refuses_a_secure_version_other_than_the_trailers);
+    RUN_TEST(test_activate_refuses_a_version_below_the_stored_floor);
+    RUN_TEST(test_info_reports_the_stored_floor);
+    RUN_TEST(test_a_damaged_floor_fails_activate_and_info_closed);
+    RUN_TEST(test_no_floor_partition_falls_back_to_the_efuse_version);
+    RUN_TEST(test_the_application_never_writes_the_floor);
     RUN_TEST(test_activate_refuses_an_image_esp_idf_cannot_walk);
     RUN_TEST(test_a_failed_record_write_sets_no_boot_slot);
     RUN_TEST(test_activate_erases_a_confirm_record_left_by_an_earlier_trial);
