@@ -154,7 +154,8 @@ def run_gate_on(event, skipped, esp32="false", optee="false"):
         return "skipped" if m.group(1) in skipped else "success"
     script = re.sub(r"\$\{\{ needs\.([a-z0-9-]+)\.result \}\}", result, gate_script())
     env = gate_env()
-    flags = {k: event_flag(env[k], event) for k in ("NIGHTLY", "SCHEDULE", "ESP32_PR", "PULL")}
+    flags = {k: event_flag(env[k], event) for k in ("NIGHTLY", "SCHEDULE", "ESP32_PR", "PULL",
+                                                       "ESP32_QUEUE", "ESP32_PUSH")}
     run_env = dict(os.environ, FULL_TIER="true", DRAFT="false", SCHEDULE_GUARD="run",
                    DOCS_ONLY="false", ESP32_CHANGED=esp32, OPTEE_CHANGED=optee, **flags)
     with tempfile.TemporaryDirectory() as d:
@@ -185,11 +186,64 @@ class MergeGroupIsThePullRequestGate(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("FAIL optee (skipped)", r.stdout)
 
-    def test_push_still_runs_every_platform_job(self):
+    def test_push_still_runs_every_platform_job_but_esp32_qemu(self):
+        # #1368: esp32-qemu-test moved from the push to the merge queue.
         r = run_gate_on("push", set(PLATFORM) | {"row", "soak"})
         self.assertNotEqual(r.returncode, 0, r.stdout)
         for job in PLATFORM:
-            self.assertIn("FAIL %s (skipped)" % job, r.stdout)
+            if job == "esp32-qemu-test":
+                self.assertIn("SKIP esp32-qemu-test", r.stdout)
+            else:
+                self.assertIn("FAIL %s (skipped)" % job, r.stdout)
+
+    def test_queue_run_that_changed_esp32_must_run_its_qemu_test(self):
+        # #1368: a queue run that touched an ESP32 path fails on a skipped,
+        # failed or cancelled esp32-qemu-test; esp32-build ran.
+        r = run_gate_on("merge_group", {"esp32-qemu-test", "row", "soak"}, esp32="true")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("FAIL esp32-qemu-test (skipped)", r.stdout)
+        for result in ("failure", "cancelled"):
+            with self.subTest(result=result):
+                script = gate_script().replace("${{ needs.esp32-qemu-test.result }}", result)
+                env = gate_env()
+                flags = {k: event_flag(env[k], "merge_group")
+                         for k in ("NIGHTLY", "SCHEDULE", "ESP32_PR", "PULL", "ESP32_QUEUE", "ESP32_PUSH")}
+                script = re.sub(r"\$\{\{ needs\.[a-z0-9-]+\.result \}\}", "success", script)
+                r, _ = run_step(script, dict(FULL_TIER="true", DRAFT="false", SCHEDULE_GUARD="run",
+                                             DOCS_ONLY="false", ESP32_CHANGED="true",
+                                             OPTEE_CHANGED="false", **flags))
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn("FAIL esp32-qemu-test (%s)" % result, r.stdout)
+
+    def test_pull_request_and_push_pass_a_skipped_qemu_test(self):
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                r = run_gate_on(event, {"esp32-qemu-test", "row", "soak"}, esp32="true",
+                                optee="true")
+                self.assertIn("SKIP esp32-qemu-test", r.stdout)
+                self.assertNotIn("FAIL esp32-qemu-test", r.stdout)
+
+    def test_nightly_fails_a_skipped_qemu_test(self):
+        r = run_gate_on("workflow_dispatch", {"esp32-qemu-test"})
+        self.assertIn("FAIL esp32-qemu-test (skipped)", r.stdout)
+
+    def test_qemu_test_runs_in_the_queue_not_on_push(self):
+        # #1368: evaluate the job's if: per event.
+        evaluate, truthy = expression_evaluator()
+        cond = str(load(CI)["jobs"]["esp32-qemu-test"]["if"]).split(" }}")[0] + " }}"
+
+        def runs(event, esp32="true"):
+            ctx = {"github": {"event_name": event, "event": {}},
+                   "needs": {"image": {"result": "success", "outputs": {"built": "true"}},
+                             "preflight": {"result": "success",
+                                           "outputs": {"esp32": esp32, "verdict": "run"}}}}
+            return truthy(evaluate(cond, ctx)[0])
+        self.assertTrue(runs("merge_group"))
+        self.assertFalse(runs("merge_group", esp32="false"))
+        self.assertFalse(runs("push"))
+        self.assertFalse(runs("pull_request"))
+        self.assertTrue(runs("schedule", esp32="false"))
+        self.assertTrue(runs("workflow_dispatch", esp32="false"))
 
     def test_platform_jobs_run_on_a_queue_run_that_changed_their_paths(self):
         jobs = load(CI)["jobs"]
