@@ -22,6 +22,11 @@
 #define TFW_L0_FUSE_FLOOR 0
 #endif
 
+#if TFW_L0_FUSE_FLOOR
+/* Board HAL, read only: the fuse-backed floor. Only a flag-on build calls it. */
+tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out);
+#endif
+
 /*
  * The floor record, written by layer 0 when it settles a confirmed trial: the
  * floor is kept in the confirm record (owner ruling 316 b). Two copies, so one
@@ -64,8 +69,8 @@ tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
 /*
  * The floor in force. Flag off: the software floor. Flag on: the higher of the
  * software floor and the fuse floor, read by the board HAL's read-only
- * tfw_l0_fuse_floor_read(uint32_t *out), declared in l0_floor.c under the
- * flag and defined by no layer-0 file yet (a flag-on build must link one); a failed fuse read is returned with *out
+ * tfw_l0_fuse_floor_read(uint32_t *out), declared above under the flag and
+ * defined in boot_hal_esp32.c over esp_efuse_read_secure_version; a failed fuse read is returned with *out
  * untouched (fail closed: the caller boots nothing).
  */
 tfw_status_t tfw_l0_floor_in_force(uint32_t soft, uint32_t *out);
