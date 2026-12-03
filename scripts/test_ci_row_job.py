@@ -101,9 +101,11 @@ class RowJobShape(unittest.TestCase):
         self.gate = self.text[self.text.find("\n  ci-gate:\n"):]
 
     def test_r0_ready_pull_request_only(self):
-        # The template's condition, plus this file's schedule clause (a no-op
-        # on pull_request, required by scripts/test_schedule_guard.py).
+        # The template's condition (v1.67: never on a held run), plus this
+        # file's schedule clause (a no-op on pull_request, required by
+        # scripts/test_schedule_guard.py).
         self.assertIn("if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft && "
+                      "needs.preflight.outputs.verdict != 'held' && "
                       "(github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}", self.job)
 
     def test_r0_ci_gate_runner(self):
