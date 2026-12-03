@@ -61,8 +61,8 @@ test: test-tools
 	@echo "stage test: green"
 
 ## test-shard-N: one CI Unit shard of TEST_GATES, every gate run, PASS/FAIL each
-TEST_SHARD_1 := host-test board-sweep test-asan-boot
-TEST_SHARD_2 := boot-test coverage verify-vectors xkms-coverage sdk-coverage scripts-test
+TEST_SHARD_1 := host-test board-sweep test-asan-boot xkms-coverage
+TEST_SHARD_2 := boot-test coverage verify-vectors sdk-coverage scripts-test
 TEST_SHARD_3 := test-asan-host
 TEST_SHARDS  := 1 2 3
 

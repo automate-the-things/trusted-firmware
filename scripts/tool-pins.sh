@@ -62,14 +62,19 @@ GOSEC_VERSION=v2.30.0
 # the export data (version 5) Go 1.27 writes, so every import fails to type-check.
 # gosec v2.30.0's go.mod names v0.52.0 itself; the pin keeps the floor explicit.
 XTOOLS_VERSION=v0.53.0
+# gosec v2.30.0's go.mod names x/net v0.61.0 (indirect); the image's trivy gate
+# flags it (DS-11202), so the gosec build raises it. The order named v0.62.0,
+# but XTOOLS_VERSION v0.53.0 requires x/net v0.63.0 and go get refuses a lower
+# x/net beside it, so the pin is v0.63.0.
+XNET_VERSION=v0.63.0
 GOVULNCHECK_VERSION=v1.8.0
 HELD_GOVULNCHECK="the fleet template's pin (ci-template v1.18); the next one comes from the Company Agent's versions.conf (devops.md §9)"
 
 # trivy: a release archive, checked against these digests (upstream's
 # trivy_<version>_checksums.txt) before it is unpacked.
-TRIVY_VERSION=v0.76.2
-TRIVY_SHA256_LINUX_AMD64=bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
-TRIVY_SHA256_LINUX_ARM64=ab9d51f86e6a5fb936f605faff6b593ac51bc378fff4d3e8b9d58358b9c367c3
+TRIVY_VERSION=v0.77.0
+TRIVY_SHA256_LINUX_AMD64=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+TRIVY_SHA256_LINUX_ARM64=fd74c0251b136a68532f1cdbe38c3a52c2da1b4f11b0b81f643babfbc36ca595
 
 # gh, the GitHub CLI: a release archive, checked against these digests
 # (upstream's gh_<version>_checksums.txt) before it is unpacked.
