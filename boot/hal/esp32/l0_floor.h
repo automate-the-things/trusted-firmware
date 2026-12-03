@@ -83,4 +83,22 @@ tfw_status_t tfw_l0_floor_check(uint32_t version, uint32_t floor);
 tfw_status_t tfw_l0_floor_settle(int confirmed, uint32_t version, uint32_t floor,
                                  uint32_t *next);
 
+/*
+ * The floor layer 0 gates with: both copies read through the HAL
+ * (tfw_l0_floor_read, l0_gate.h), tfw_l0_floor_load, then
+ * tfw_l0_floor_in_force. Both copies erased is floor 0 and TFW_OK; a damaged
+ * record or a missing partition is the HAL's or the load's error with *floor
+ * untouched, and the caller boots nothing (decision 8).
+ */
+tfw_status_t tfw_l0_floor_now(uint32_t *floor);
+
+/*
+ * The floor at a settled trial: tfw_l0_floor_settle against the stored floor;
+ * when it rises, the new record goes to the copy that is not the higher valid
+ * one, is read back, and TFW_OK only when that copy parses to the new floor.
+ * Not confirmed, or a version at or below the floor: nothing is written, TFW_OK.
+ * The caller marks the image valid only on TFW_OK.
+ */
+tfw_status_t tfw_l0_floor_commit(int confirmed, uint32_t version);
+
 #endif /* TFW_BOOT_L0_FLOOR_H */

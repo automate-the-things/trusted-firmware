@@ -109,3 +109,16 @@ tfw_status_t tfw_l0_floor_settle(int confirmed, uint32_t version, uint32_t floor
 	}
 	return tfw_boot_floor_advance(version, floor, next);
 }
+
+tfw_status_t tfw_l0_floor_now(uint32_t *floor)
+{
+	(void)floor;
+	return TFW_ERR_UNSUPPORTED;
+}
+
+tfw_status_t tfw_l0_floor_commit(int confirmed, uint32_t version)
+{
+	(void)confirmed;
+	(void)version;
+	return TFW_ERR_UNSUPPORTED;
+}
