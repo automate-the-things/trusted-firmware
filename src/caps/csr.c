@@ -65,8 +65,9 @@
 #define SAN_OCT_LEN  (2u + GNAMES_LEN)              /* the SAN's extnValue */
 #define SAN_EXT_LEN  (5u + 3u + 2u + SAN_OCT_LEN)   /* extnID, critical, extnValue */
 #define EXTS_LEN     (2u + SAN_EXT_LEN + TFW_ALIAS_TBS_UCCS_EXT_LEN + TFW_ALIAS_CLAIMS_LEN)
-#define EXT_SET_LEN  (3u + EXTS_LEN)                /* the attribute's SET OF */
-#define ATTR_LEN     (11u + 3u + EXT_SET_LEN)       /* extensionRequest Attribute */
+#define EXTS_HDR_LEN TFW_ALIAS_CSR_EXTS_HDR_LEN     /* 31 or 30, then 81 n or 82 n n */
+#define EXT_SET_LEN  (EXTS_HDR_LEN + EXTS_LEN)      /* the attribute's SET OF */
+#define ATTR_LEN     (11u + EXTS_HDR_LEN + EXT_SET_LEN) /* extensionRequest Attribute */
 #define ATTRS_LEN    (4u + ATTR_LEN)                /* attributes [0] */
 #define CRI_BODY_LEN (3u + 2u + TFW_ALIAS_TBS_SPKI_HDR_LEN + TFW_ALIAS_POINT_LEN \
                       + 4u + ATTRS_LEN)
@@ -76,8 +77,12 @@
  * beyond. Every length is larger than the ones it encloses, so bounding the
  * outermost of a form and the innermost of the next bounds them all. */
 _Static_assert(SAN_EXT_LEN < 0x80u, "the SAN outgrew the short length form");
-_Static_assert(EXTS_LEN >= 0x80u && EXT_SET_LEN <= 0xFFu,
-               "the Extensions left the 0x81 length form");
+/* The Extensions and their SET OF share one form, the claims-set version's
+ * (alias_tmpl.h): 0x81 under version 1's claims set, 0x82 under version 2's. */
+_Static_assert(EXTS_HDR_LEN == 3u ? (EXTS_LEN >= 0x80u && EXT_SET_LEN <= 0xFFu)
+                                  : (EXTS_HDR_LEN == 4u && EXTS_LEN > 0xFFu
+                                     && EXT_SET_LEN <= 0xFFFFu),
+               "the Extensions left the version's length form");
 _Static_assert(ATTR_LEN > 0xFFu && CRI_BODY_LEN <= 0xFFFFu,
                "the attribute left the 0x82 length form");
 
@@ -106,8 +111,8 @@ static const uint8_t CRI[] TFW_PROGMEM = {
     0x30, 0x82, HI(ATTR_LEN), LO(ATTR_LEN),
     0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x0E,
     /* SET OF, holding one Extensions, holding two Extension */
-    0x31, 0x81, LO(EXT_SET_LEN),
-    0x30, 0x81, LO(EXTS_LEN),
+    0x31, TFW_ALIAS_CSR_DER_LEN(EXT_SET_LEN),
+    0x30, TFW_ALIAS_CSR_DER_LEN(EXTS_LEN),
     /* Extension: subjectAltName, 2.5.29.17, critical because the subject is
      * empty, its extnValue an OCTET STRING holding GeneralNames */
     0x30, LO(SAN_EXT_LEN), 0x06, 0x03, 0x55, 0x1D, 0x11, 0x01, 0x01, 0xFF,
@@ -122,7 +127,7 @@ static const uint8_t CRI[] TFW_PROGMEM = {
 
 #define CRI_OFF_ATTRS 9u
 #define CRI_HEAD_LEN  CRI_OFF_ATTRS
-#define CRI_ATTRS_LEN 57u
+#define CRI_ATTRS_LEN (51u + 2u * EXTS_HDR_LEN)   /* 57 under version 1 */
 _Static_assert(sizeof CRI == CRI_HEAD_LEN + CRI_ATTRS_LEN,
                "the CertificationRequestInfo template changed size");
 
@@ -151,7 +156,7 @@ _Static_assert(CRI_HEAD_LEN + TFW_ALIAS_TBS_SPKI_HDR_LEN + TFW_ALIAS_POINT_LEN
                    + CRI_ATTRS_LEN + ID_HEX_LEN
                    + TFW_ALIAS_TBS_UCCS_EXT_LEN + TFW_ALIAS_CLAIMS_LEN
                    == TFW_CSR_CRI_LEN,
-               "the CertificationRequestInfo is no longer 365 bytes");
+               "the CertificationRequestInfo is not the version's length");
 _Static_assert(4u + CRI_BODY_LEN == TFW_CSR_CRI_LEN,
                "the CertificationRequestInfo's outer length is stale");
 

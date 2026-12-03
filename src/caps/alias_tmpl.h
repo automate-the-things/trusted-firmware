@@ -14,38 +14,40 @@
  * version binds, one that encodes the claims set.
  *
  * Exactly one file defines it, chosen by mk/firmware.mk and mk/host.mk:
- * alias_tmpl_v1.c, the claims set of src/caps/uccs.c. File selection only; no
+ * alias_tmpl_v1.c, the claims set of src/caps/uccs.c, or alias_tmpl_v2.c, the
+ * claims set of src/caps/uccs_v2.c with the A6 record's digest in submods. The
+ * makefile that links one names its numbers' header in TFW_ALIAS_TMPL_HEADER
+ * (alias_tmpl_v1.h, the default in include/tfw/config.h, or alias_tmpl_v2.h),
+ * as it names the board's in TFW_BOARD_HEADER. File selection only; no
  * preprocessor conditional picks a version (lint-conditionals).
  */
 
 #include <stdint.h>
+#include "tfw/config.h"
 #include "tfw/progmem.h"
 #include "tfw/status.h"
 #include "tmpl.h"
-#include "uccs.h"
 #include "../core/writer.h"
 
-/* The claims set's length: the tail of the TBS and the hole the templates
- * leave for it. */
-#define TFW_ALIAS_CLAIMS_LEN TFW_UCCS_LEN
+/* The version's numbers: TFW_ALIAS_CLAIMS_LEN, the claims set's length and the
+ * hole the templates leave for it; TFW_ALIAS_TBS_PREFIX_LEN and
+ * TFW_ALIAS_SOFT_PREFIX_LEN, the prefixes' lengths; TFW_ALIAS_TBS_OFF_UCCS_EXT
+ * and TFW_ALIAS_TBS_UCCS_EXT_LEN, the evidence Extension up to the claims set,
+ * the span the possession CSR reads verbatim; and the CSR's Extensions header
+ * form (TFW_ALIAS_CSR_EXTS_HDR_LEN, TFW_ALIAS_CSR_DER_LEN) and its
+ * CertificationRequestInfo length (TFW_ALIAS_CSR_CRI_LEN). Literals, asserted
+ * in the template file against the bytes. */
+#include TFW_ALIAS_TMPL_HEADER
 
-/* The TBS prefix, everything up to the claims set, and the TBSCertificate it
- * heads, for the element root and for the software root, whose DiceTcbInfo is
- * one byte longer. */
-#define TFW_ALIAS_TBS_PREFIX_LEN 249u
+/* The TBSCertificate the prefix heads, for the element root and for the
+ * software root, whose DiceTcbInfo is one byte longer. */
 #define TFW_ALIAS_TBS_LEN        ((uint16_t)(TFW_ALIAS_TBS_PREFIX_LEN + TFW_ALIAS_CLAIMS_LEN))
 #define TFW_ALIAS_SOFT_TBS_LEN   ((uint16_t)(TFW_ALIAS_TBS_LEN + 1u))
-#define TFW_ALIAS_SOFT_PREFIX_LEN 28u
 
 /* The signature AlgorithmIdentifier inside the TBS, which the certificate
  * repeats after it. */
 #define TFW_ALIAS_TBS_OFF_SIG_ALG 19u
 #define TFW_ALIAS_SIG_ALG_LEN     12u
-
-/* The evidence Extension up to the claims set: the span the possession CSR
- * reads verbatim. Literals, asserted in the template file against the bytes. */
-#define TFW_ALIAS_TBS_OFF_UCCS_EXT 226u
-#define TFW_ALIAS_TBS_UCCS_EXT_LEN  23u
 
 /* Step counts: the certificate's, whose last step is Certificate.
  * signatureAlgorithm and is read only by the windowing pass. */
