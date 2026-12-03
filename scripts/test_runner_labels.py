@@ -1576,6 +1576,20 @@ class RunnerLabelsTest(unittest.TestCase):
                 found = self.check(workflow)
                 self.assertEqual(found, [f"w.yml:{line}: <flow-style or ---prefixed root>"])
 
+    def test_a_standalone_root_anchor_or_tag_line_is_refused(self):
+        # A root whose first line is a lone anchor or tag (`&wf`, `!!map`)
+        # puts its keys on the next lines at any column: it is refused, not
+        # parsed, so its jobs cannot be skipped.
+        body = "  on: push\n  jobs:\n    build:\n      runs-on: qwne\n      steps: [{run: echo ok}]\n"
+        for workflow, line in (
+            ("&wf\n" + body, 1),
+            ("!!map\n" + body, 1),
+            ("# c\n---\n&wf !!map  # c\n" + body, 3),
+        ):
+            with self.subTest(workflow=workflow):
+                found = self.check(workflow)
+                self.assertEqual(found, [f"w.yml:{line}: <root anchor or tag line>"])
+
     def test_a_flow_across_lines_is_refused(self):
         # A plain scalar in a flow that goes on to the next line is not
         # tracked: the flow is refused, and a quote on its next line hides
