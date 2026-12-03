@@ -376,6 +376,7 @@
 # customized: Devcontainer image [lint, build] keeps make lint in the image job; no separate Lint job.
 # customized: Unit and race [leg] shards run the unit suite under -race (make coverage) beside the image job.
 # customized: Security [make security-novuln] runs the tree-only gates of make security (vuln half in scans.yml).
+# customized: Cortex-M [cortex-m] builds the Cortex-M boards and runs their QEMU suites beside the image job.
 # customized: ESP32 Build [esp32-build] and ESP32 QEMU Test [esp32-qemu-test] for the ESP32 port.
 # customized: OP-TEE stack [optee-tools, optee-qemu] and OP-TEE [optee-qemu, integration-test-optee] on QEMU.
 # customized: the OP-TEE stack restore step has a 45-minute timeout.
@@ -1363,12 +1364,13 @@ permissions:
   contents: read
 
 env:
-  # CUSTOMIZE: sdk/go's measured floor, below the template's 90. The total is
-  # 59.7% under the image job's sdk/go -race step (unit tests and the tfwsim
-  # cross-implementation suite); raising it to 90 is tracked debt, not a
-  # waiver. The C firmware's floor is `make coverage`'s, and sdk/go's and
+  # The template's 90 (DS-11233, CI Wave 1, #1368). It is the floor of the
+  # Unit and race [race] leg's sdk/go -race step (unit tests and the tfwsim
+  # cross-implementation suite), which measured 98.0% on main push run
+  # 47018597725; the 59 it replaces was the 59.7% measured when it was
+  # set. The C firmware's floor is `make coverage`'s, and sdk/go's and
   # xkms/'s 90 are sdk-coverage's and xkms-coverage's, all in `make test`.
-  COVERAGE_THRESHOLD: 59
+  COVERAGE_THRESHOLD: 90
   # CUSTOMIZE (v1.9.2): the repo's full build-tag set, SPACE separated — the go
   # tool's own form. Leave EMPTY if no package is tag-gated. Every analysis step
   # below derives its own form from this ONE value; never write the tag list
@@ -2978,9 +2980,10 @@ jobs:
     # the three images in 55 min (run 55218); a warm one reuses them. Then lint
     # and build ~2, the module and cross-arch loops ~6 and trivy image ~5 (run
     # 245908: start to the end of the loops 30 min, warm). 55 + 13 = 68, plus
-    # margin. The Cortex-M steps add ~3 (#161): 71. The legs' budgets are on
-    # the legs.
-    timeout-minutes: 90
+    # margin. The Cortex-M steps (7 min 16 s in run 47018597725) left for the
+    # cortex-m job (#1368), so 68 stands, plus margin. The legs' budgets are
+    # on the legs.
+    timeout-minutes: 80
     # CUSTOMIZE (trusted-firmware, m751 (d)): the legs run when the images are
     # built, whatever the short stages after them did.
     outputs:
@@ -3317,90 +3320,9 @@ jobs:
             echo "every module builds and vets for every target"
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "$CROSS_ARCH_SCRIPT"
 
-      # CUSTOMIZE (trusted-firmware): the Cortex-M port (#161) on QEMU's
-      # mps2-an505 (Cortex-M33) and mps2-an500 (Cortex-M7), in the toolchain
-      # image, which carries the Arm toolchain and QEMU (docker/packages.txt).
-      # Per board the application, then tfw-boot's one row on that board --
-      # P-256 verified in software, never BOOT_SIG=none (m453) -- then the
-      # suite that boots both on each: a signed image answers across a reset,
-      # a tampered one and another key's stay silent.
-      - name: make firmware BOARD=mps2-an505 (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && needs.preflight.outputs.docs_only != 'true' }} # CUSTOMIZE (trusted-firmware, DS-3166)
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=mps2-an505 CRYPTO=soft
-
-      - name: make bootloader BOARD=mps2-an505 (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && needs.preflight.outputs.docs_only != 'true' }} # CUSTOMIZE (trusted-firmware, DS-3166)
-        run: >-
-          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make bootloader BOARD=mps2-an505
-          BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0 BOOT_STORE=0
-
-      - name: make firmware BOARD=mps2-an500 (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=mps2-an500 CRYPTO=soft
-
-      - name: make bootloader BOARD=mps2-an500 (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        run: >-
-          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make bootloader BOARD=mps2-an500
-          BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0 BOOT_STORE=0
-
-      # CUSTOMIZE (trusted-firmware): the STM32H573I-DK (#14), built as
-      # mps2-an505 is and with its one tfw-boot row. QEMU models no STM32H5, so
-      # no suite boots it; the host tests check its tables and arithmetic.
-      - name: make firmware BOARD=stm32h573i-dk (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=stm32h573i-dk CRYPTO=soft
-
-      # CUSTOMIZE (trusted-firmware): its hardware tier, the PKA and HASH
-      # provider (#544), so a missing include fails here and not on the bench
-      # (#566).
-      - name: make firmware BOARD=stm32h573i-dk CRYPTO=stm32h5 (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=stm32h573i-dk CRYPTO=stm32h5
-
-      - name: make bootloader BOARD=stm32h573i-dk (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        run: >-
-          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make bootloader BOARD=stm32h573i-dk
-          BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0 BOOT_STORE=0
-
-      - name: make integration-test-cortex-m (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && needs.preflight.outputs.docs_only != 'true' }} # CUSTOMIZE (trusted-firmware, DS-3166)
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make integration-test-cortex-m
-
-      # The tfwctl wire suite on both QEMU boards, through a pty and a QMP
-      # reset (#163); its own step so a red wire row names itself apart from
-      # a red boot.
-      - name: make integration-test-cortex-m-wire (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make integration-test-cortex-m-wire
-
-      # CUSTOMIZE (trusted-firmware): the RP2350 board of the same port (row
-      # rp2350), built and size-checked as mps2-an505's application is. No
-      # emulator runs it; its tfw-boot row is in mk/boot.mk's BOOT_SUPPORTED.
-      - name: make firmware BOARD=rp2350-pico2w (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=rp2350-pico2w CRYPTO=soft
-
-      # CUSTOMIZE (trusted-firmware): the nRF54L15 DK on the same port (#17),
-      # the application only: tfw-boot on that part (RRAM writes, the KMU) is
-      # a later slice, and no board is attached to CI, so nothing boots it.
-      - name: make firmware BOARD=nrf54l15-dk (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=nrf54l15-dk CRYPTO=soft
-
-      # CUSTOMIZE (trusted-firmware): the second Cortex-M SoC, the MCXN947 on
-      # the FRDM-MCXN947 (SPEC row mcxn947). The application only: QEMU models
-      # no MCX part, and tfw-boot has no mcxn94x directory yet. Its own step,
-      # so a red MCXN build names itself.
-      - name: make firmware BOARD=frdm-mcxn947 (toolchain image)
-        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=frdm-mcxn947 CRYPTO=soft
-
       # CUSTOMIZE (trusted-firmware, owner m751 (d)): the test stage, sdk/go
-      # under -race, make security-novuln, and the ESP32 stages are the legs
-      # below. The Cortex-M steps above stay here: they run in the toolchain
-      # image this job built.
+      # under -race, make security-novuln, the ESP32 stages and the Cortex-M
+      # builds and suites (#1368: the cortex-m job) are the legs below.
 
       # v1.42 (ruling 742 (1)): `trivy image (integration image)` left this
       # job. It reads the advisory database, so its answer changes with no
@@ -3714,6 +3636,174 @@ jobs:
           IN_IMAGE_NETWORK: bridge
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make security-novuln GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
+      - name: Tear down
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/docker-config"
+
+  cortex-m:
+    # CUSTOMIZE (trusted-firmware, #1368): the Cortex-M firmware builds and
+    # their QEMU suites, out of the image job so the other legs no longer wait
+    # for them. They need the toolchain image alone (the Arm toolchain and
+    # QEMU, docker/packages.txt). A docs-only PR never sets `built`, so this
+    # job skips there and the gate reads it as `docs`.
+    name: Cortex-M [cortex-m]
+    needs: [image, preflight]
+    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
+    runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as esp32-build
+    # CUSTOMIZE (#1368): run 47018597725's image job, the steps below: the
+    # seven board builds ~3-4 s each (23 s), integration-test-cortex-m 92 s,
+    # integration-test-cortex-m-wire 311 s, the three other boards 10 s: 436 s,
+    # ~8 min. Before them Free hosted runner disk (122 s) and the toolchain
+    # image, pulled by digest or, on a miss, built (at most ~14 min: that
+    # run's three-image build took 817 s): 2 + 14 + 8 = 24, plus margin.
+    timeout-minutes: 40
+    env:
+      CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
+      CI_CACHE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
+      IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
+      IMAGE_TRUSTED_CLASS: ${{ github.event_name != 'push' && 'main' || '' }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    permissions:            # v1.77: packages: read pulls the toolchain image from ghcr.io
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # v1.21.1: the image job's masking step, first, as in every job.
+      - name: Free hosted runner disk
+        if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
+        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
+        # devcontainer images this job builds or pulls need more, so drop the
+        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker image prune --all --force > /dev/null
+          df -h /
+      - name: Mask the forge credentials
+        run: |
+          for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+            val=${!v:-}
+            [ -n "$val" ] || continue
+            echo "::add-mask::$val"
+            case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
+          done
+
+      # v1.30 (fix 1): the registry cache first, then the toolchain image
+      # alone, as lint-gates does.
+      - name: Pull the toolchain image from the registry cache
+        id: tcache
+        env:
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}   # v1.77: packages: read
+        run: |
+          # v1.77: on github.com, ghcr.io by digest (toolchain-image.yml
+          # publishes it from main). A hit names TOOLCHAIN_IMAGE and the
+          # reuse step below does not run; a miss builds, as before.
+          if scripts/ci-image-cache.sh pull; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=toolchain-image::no cached toolchain image for this hash; this job builds it"
+          fi
+
+      - name: Log in to the forge registry
+        run: scripts/ci-registry-login.sh
+
+      - name: Reuse the toolchain image
+        if: ${{ steps.tcache.outputs.hit != 'true' }}   # v1.77
+        run: |
+          # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
+          # and the cache answers, `|` so any error falls through to the public
+          # proxy; "$bp" is one quoted make argument and the Makefile quotes it.
+          bp=
+          if [ -n "${DEVCACHE_GOPROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_GOPROXY/"; then
+            bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
+          fi
+          make docker-image-toolchain ${bp:+"$bp"}
+          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+
+      # CUSTOMIZE (trusted-firmware): the Cortex-M port (#161) on QEMU's
+      # mps2-an505 (Cortex-M33) and mps2-an500 (Cortex-M7), in the toolchain
+      # image, which carries the Arm toolchain and QEMU (docker/packages.txt).
+      # Per board the application, then tfw-boot's one row on that board --
+      # P-256 verified in software, never BOOT_SIG=none (m453) -- then the
+      # suite that boots both on each: a signed image answers across a reset,
+      # a tampered one and another key's stay silent.
+      - name: make firmware BOARD=mps2-an505 (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=mps2-an505 CRYPTO=soft
+
+      - name: make bootloader BOARD=mps2-an505 (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: >-
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make bootloader BOARD=mps2-an505
+          BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0 BOOT_STORE=0
+
+      - name: make firmware BOARD=mps2-an500 (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=mps2-an500 CRYPTO=soft
+
+      - name: make bootloader BOARD=mps2-an500 (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: >-
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make bootloader BOARD=mps2-an500
+          BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0 BOOT_STORE=0
+
+      # CUSTOMIZE (trusted-firmware): the STM32H573I-DK (#14), built as
+      # mps2-an505 is and with its one tfw-boot row. QEMU models no STM32H5, so
+      # no suite boots it; the host tests check its tables and arithmetic.
+      - name: make firmware BOARD=stm32h573i-dk (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=stm32h573i-dk CRYPTO=soft
+
+      # CUSTOMIZE (trusted-firmware): its hardware tier, the PKA and HASH
+      # provider (#544), so a missing include fails here and not on the bench
+      # (#566).
+      - name: make firmware BOARD=stm32h573i-dk CRYPTO=stm32h5 (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=stm32h573i-dk CRYPTO=stm32h5
+
+      - name: make bootloader BOARD=stm32h573i-dk (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: >-
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make bootloader BOARD=stm32h573i-dk
+          BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0 BOOT_STORE=0
+
+      - name: make integration-test-cortex-m (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make integration-test-cortex-m
+
+      # The tfwctl wire suite on both QEMU boards, through a pty and a QMP
+      # reset (#163); its own step so a red wire row names itself apart from
+      # a red boot.
+      - name: make integration-test-cortex-m-wire (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make integration-test-cortex-m-wire
+
+      # CUSTOMIZE (trusted-firmware): the RP2350 board of the same port (row
+      # rp2350), built and size-checked as mps2-an505's application is. No
+      # emulator runs it; its tfw-boot row is in mk/boot.mk's BOOT_SUPPORTED.
+      - name: make firmware BOARD=rp2350-pico2w (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=rp2350-pico2w CRYPTO=soft
+
+      # CUSTOMIZE (trusted-firmware): the nRF54L15 DK on the same port (#17),
+      # the application only: tfw-boot on that part (RRAM writes, the KMU) is
+      # a later slice, and no board is attached to CI, so nothing boots it.
+      - name: make firmware BOARD=nrf54l15-dk (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=nrf54l15-dk CRYPTO=soft
+
+      # CUSTOMIZE (trusted-firmware): the second Cortex-M SoC, the MCXN947 on
+      # the FRDM-MCXN947 (SPEC row mcxn947). The application only: QEMU models
+      # no MCX part, and tfw-boot has no mcxn94x directory yet. Its own step,
+      # so a red MCXN build names itself.
+      - name: make firmware BOARD=frdm-mcxn947 (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=frdm-mcxn947 CRYPTO=soft
+
+      # The image job's Tear down, less its integration-image lease: this job
+      # takes none (the suites run in the toolchain image).
       - name: Tear down
         if: always()
         run: |
@@ -5010,7 +5100,7 @@ jobs:
     # check line below; remove none of the template's jobs. CUSTOMIZE
     # (trusted-firmware): no lint job (make lint is in the image job) and no
     # publish-images; signatures stays here (v1.35).
-    needs: [preflight, row, image, lint-gates, unit, security, esp32-build, esp32-qemu-test, optee-stack, optee, integration, soak, signatures, template-harness]   # v1.34; v1.35 signatures; v1.55 row; v1.78 template-harness
+    needs: [preflight, row, image, lint-gates, unit, security, cortex-m, esp32-build, esp32-qemu-test, optee-stack, optee, integration, soak, signatures, template-harness]   # v1.34; v1.35 signatures; v1.55 row; v1.78 template-harness
     steps:
       # v1.70 (the Codex review of go-xkms #2518): a held pull request run (a
       # draft, a conflict with the base, or a hold label; only a pull_request
@@ -5131,6 +5221,7 @@ jobs:
           check lint-gates  "${{ needs.lint-gates.result }}" pr
           check unit        "${{ needs.unit.result }}" docs
           check security    "${{ needs.security.result }}" docs
+          check cortex-m    "${{ needs.cortex-m.result }}" docs # CUSTOMIZE: #1368
           check esp32-build "${{ needs.esp32-build.result }}" esp32 # CUSTOMIZE: ruling 218(9), 220(j)
           check esp32-qemu-test "${{ needs.esp32-qemu-test.result }}" esp32-qemu # CUSTOMIZE: ruling 220(j)
           check optee-stack "${{ needs.optee-stack.result }}" optee # CUSTOMIZE: #253, ruling 250 (a)
