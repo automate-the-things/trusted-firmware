@@ -240,7 +240,7 @@ static void sb_refusal(const esp_partition_pos_t *pos)
  * esp_image_verify, which still runs; only this log line goes.
  *
  * Built only from what esp_image_verify already links in (bootloader_flash_read,
- * bootloader_mmap, bootloader_sha256_*, esp_secure_boot_verify_sbv2_signature),
+ * bootloader_mmap, bootloader_sha256_*, esp_secure_boot_verify_sbv2_signature_block),
  * not from esp_image_get_metadata or esp_secure_boot_verify_signature: those
  * live in esp_image_format.c and secure_boot_signatures_bootloader.c, which
  * IDF's bootloader.ld places in iram_loader_seg, and on the ESP32-C3 they
@@ -300,7 +300,7 @@ static void sb_refusal(const esp_partition_pos_t *pos)
     if (p == NULL) {
         return;
     }
-    err = esp_secure_boot_verify_sbv2_signature(p, digest, verified);
+    err = esp_secure_boot_verify_sbv2_signature_block(p, digest, verified);
     bootloader_munmap(p);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "app at 0x%" PRIx32 " refused by secure boot v2: signature over 0x%" PRIx32
