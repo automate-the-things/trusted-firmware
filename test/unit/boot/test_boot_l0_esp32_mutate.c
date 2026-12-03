@@ -26,6 +26,9 @@
 #include "unity.h"
 #include "esp_efuse.h"
 #include "esp_image_format.h"
+#include "esp_secure_boot.h"
+#include "bootloader_flash_priv.h"
+#include "bootloader_sha.h"
 #include "esp_rom_crc.h"
 #include "esp_log.h"
 #include "bootloader_init.h"
@@ -64,8 +67,8 @@ typedef struct {
     uint32_t     secure_version;
     tfw_status_t gate_st;
     uint32_t     tr_version;
-    esp_err_t    md_rc;         /* esp_image_get_metadata */
-    esp_err_t    sb_rc;         /* esp_secure_boot_verify_signature */
+    esp_err_t    md_rc;         /* bootloader_flash_read of its headers */
+    esp_err_t    sb_rc;         /* esp_secure_boot_verify_sbv2_signature */
 } img_t;
 
 static jmp_buf            env;
@@ -252,30 +255,132 @@ esp_err_t esp_image_verify(esp_image_load_mode_t mode, const esp_partition_pos_t
     return im->verify_rc;
 }
 
-static int      n_md;
-static int      n_sb;
-static uint32_t sb_addr;
-static uint32_t sb_len;
+/* sb_refusal's flash: the image and segment headers are read from each
+ * image's model; every mapping returns the one zeroed buffer. The bootloader
+ * maps one window at a time, so a second mapping before an unmap fails. */
+static int      n_md;               /* bootloader_flash_read calls */
+static int      n_sb;               /* esp_secure_boot_verify_sbv2_signature calls */
+static uint32_t sb_addr;            /* the signature sector's flash address */
+static uint32_t sb_len;             /* bytes hashed into the digest it checked */
+static uint32_t map_addr;           /* the open mapping's flash address */
+static uint32_t map_len;
+static uint32_t map_fail;           /* a mapping at this address fails */
+static int      n_mapped;           /* mappings open */
+static uint32_t hash_from;          /* the first hashed byte's flash address */
+static uint32_t hashed;             /* bytes hashed since bootloader_sha256_start */
+static int      n_hash_open;
+static int      n_hash_dropped;     /* hashes finished with no digest */
+static uint8_t  flash_map[0x8000];
 
-/* Metadata only, no verification: the image length the header declares. */
-esp_err_t esp_image_get_metadata(const esp_partition_pos_t *part, esp_image_metadata_t *metadata)
+esp_err_t bootloader_flash_read(size_t src_addr, void *dest, size_t size, bool allow_decrypt)
 {
-    img_t *im = img_at(part->offset);
+    img_t   *im = NULL;
+    uint32_t at;
+    size_t   k;
+    int      i;
 
+    for (k = 0; k < sizeof imgs / sizeof imgs[0]; k++) {
+        if (src_addr >= imgs[k].offset && src_addr - imgs[k].offset < SLOT_SIZE) {
+            im = &imgs[k];
+        }
+    }
+    TEST_ASSERT_NOT_NULL(im);
+    TEST_ASSERT_TRUE(allow_decrypt);
     n_md++;
     if (im->md_rc != ESP_OK) {
         return im->md_rc;
     }
-    metadata->image_len = im->image_len;
-    return ESP_OK;
+    if (src_addr == im->offset) {
+        esp_image_header_t h;
+
+        TEST_ASSERT_EQUAL_UINT32(sizeof h, size);
+        memset(&h, 0, sizeof h);
+        h.magic = 0xE9u;
+        h.segment_count = im->segment_count;
+        h.hash_appended = im->hash_appended;
+        memcpy(dest, &h, sizeof h);
+        return ESP_OK;
+    }
+    at = im->offset + (uint32_t)sizeof(esp_image_header_t);
+    for (i = 0; i < ESP_IMAGE_MAX_SEGMENTS; i++) {
+        if (src_addr == at) {
+            esp_image_segment_header_t s = { 0x3FC80000u, im->seg_len[i] };
+
+            TEST_ASSERT_EQUAL_UINT32(sizeof s, size);
+            memcpy(dest, &s, sizeof s);
+            return ESP_OK;
+        }
+        at += (uint32_t)sizeof(esp_image_segment_header_t) + im->seg_len[i];
+    }
+    TEST_FAIL_MESSAGE("flash read at no image or segment header");
+    return ESP_FAIL;
 }
 
-esp_err_t esp_secure_boot_verify_signature(uint32_t src_addr, uint32_t length)
+const void *bootloader_mmap(uint32_t src_addr, uint32_t size)
+{
+    TEST_ASSERT_EQUAL_INT(0, n_mapped);
+    TEST_ASSERT_TRUE(size > 0u && size <= sizeof flash_map);
+    if (src_addr == map_fail) {
+        return NULL;
+    }
+    map_addr = src_addr;
+    map_len = size;
+    n_mapped++;
+    return flash_map;
+}
+
+void bootloader_munmap(const void *mapping)
+{
+    TEST_ASSERT_EQUAL_PTR(flash_map, mapping);
+    TEST_ASSERT_EQUAL_INT(1, n_mapped);
+    n_mapped--;
+}
+
+bootloader_sha256_handle_t bootloader_sha256_start(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, n_hash_open);
+    n_hash_open++;
+    hashed = 0u;
+    return &hashed;
+}
+
+void bootloader_sha256_data(bootloader_sha256_handle_t handle, const void *data, size_t data_len)
+{
+    TEST_ASSERT_EQUAL_PTR(&hashed, handle);
+    TEST_ASSERT_EQUAL_PTR(flash_map, data);
+    TEST_ASSERT_EQUAL_UINT32(map_len, data_len);
+    if (hashed == 0u) {
+        hash_from = map_addr;
+    }
+    /* The span is hashed in order, with no gap. */
+    TEST_ASSERT_EQUAL_UINT32(hash_from + hashed, map_addr);
+    hashed += (uint32_t)data_len;
+}
+
+void bootloader_sha256_finish(bootloader_sha256_handle_t handle, uint8_t *digest)
+{
+    TEST_ASSERT_EQUAL_PTR(&hashed, handle);
+    TEST_ASSERT_EQUAL_INT(1, n_hash_open);
+    n_hash_open--;
+    if (digest == NULL) {
+        n_hash_dropped++;
+        return;
+    }
+    memset(digest, 0xA5, 32u);
+}
+
+esp_err_t esp_secure_boot_verify_sbv2_signature(const ets_secure_boot_signature_t *sig_block,
+                                                const uint8_t *image_digest, uint8_t *verified_digest)
 {
     n_sb++;
-    sb_addr = src_addr;
-    sb_len = length;
-    return img_at(src_addr)->sb_rc;
+    TEST_ASSERT_EQUAL_PTR(flash_map, sig_block);
+    TEST_ASSERT_EQUAL_UINT32(sizeof *sig_block, map_len);
+    TEST_ASSERT_EQUAL_INT(0, n_hash_open);
+    TEST_ASSERT_EQUAL_HEX8(0xA5, image_digest[0]);
+    TEST_ASSERT_NOT_NULL(verified_digest);
+    sb_addr = map_addr;
+    sb_len = hashed;
+    return img_at(hash_from)->sb_rc;
 }
 
 uint32_t esp_efuse_read_secure_version(void)
@@ -525,6 +630,11 @@ void setUp(void)
     verify_mode = -1;
     n_md = n_sb = 0;
     sb_addr = sb_len = 0xFFFFFFFFu;
+    map_addr = map_len = 0u;
+    map_fail = 0xFFFFFFFFu;
+    n_mapped = 0;
+    hash_from = hashed = 0u;
+    n_hash_open = n_hash_dropped = 0;
     gate_base = gate_size = gate_len = gate_floor = 0xFFFFFFFFu;
     memset(gate_digest, 0, sizeof gate_digest);
     auth_read_st = TFW_OK;
@@ -818,19 +928,130 @@ static void test_a_bad_signature_is_named_in_layer_0_s_log(void)
     selected = 0;
     imgs[1].verify_rc = ESP_FAIL;
     imgs[1].sb_rc = 0x1234;
-    imgs[1].image_len = 0x2000u;
+    /* 24 + 8 + 100 + 8 + 0x9000 = 0x9084; the checksum pads it to 0x9090,
+     * the appended SHA-256 makes 0x90b0, the signed span 0xa000: two maps. */
+    imgs[1].seg_len[1] = 0x9000u;
     imgs[0].verify_rc = ESP_FAIL;
     imgs[0].md_rc = ESP_FAIL;
     imgs[2].verify_rc = ESP_FAIL;
     imgs[2].md_rc = ESP_FAIL;
     TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
     TEST_ASSERT_EQUAL_INT(1, n_sb);
-    TEST_ASSERT_EQUAL_UINT32(OTA0_OFF, sb_addr);
-    TEST_ASSERT_EQUAL_UINT32(0x2000u, sb_len);
-    TEST_ASSERT_TRUE(logged("E:app at 0x110000 refused by secure boot v2: signature over 0x2000"
+    TEST_ASSERT_EQUAL_UINT32(OTA0_OFF, hash_from);
+    TEST_ASSERT_EQUAL_UINT32(0xA000u, sb_len);
+    TEST_ASSERT_EQUAL_UINT32(OTA0_OFF + 0xA000u, sb_addr);
+    TEST_ASSERT_EQUAL_INT(0, n_mapped);
+    TEST_ASSERT_TRUE(logged("E:app at 0x110000 refused by secure boot v2: signature over 0x90b0"
                             " bytes does not verify (err 0x1234)\n"));
     TEST_ASSERT_TRUE(logged("E:app at 0x110000 failed verification: no CDI\n"));
     TEST_ASSERT_EQUAL_INT(0, n_built);
+}
+
+/* The signed span of an image with no appended SHA-256 ends at its checksum
+ * padding: 24 + 8 + 100 + 8 + 200 = 340, padded to 0x160, signed to 0x1000. */
+static void test_no_appended_digest_signs_up_to_the_checksum_padding(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].hash_appended = 0u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_UINT32(OTA0_OFF + 0x1000u, sb_addr);
+    TEST_ASSERT_EQUAL_UINT32(0x1000u, sb_len);
+    TEST_ASSERT_TRUE(logged("E:app at 0x110000 refused by secure boot v2: signature over 0x160"
+                            " bytes does not verify (err 0x1234)\n"));
+}
+
+/* A segment that runs past the slot, more segments than an image has, or a
+ * signature sector past the slot: no length to sign, so no check and no line. */
+static void test_a_segment_past_the_slot_runs_no_signature_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].seg_len[1] = SLOT_SIZE - 100u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_EQUAL_INT(0, n_hash_open);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
+static void test_a_segment_longer_than_the_slot_runs_no_signature_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].seg_len[0] = 0xFFFFFFF0u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
+static void test_too_many_segments_run_no_signature_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].segment_count = ESP_IMAGE_MAX_SEGMENTS + 1;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_md);
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
+/* 140 + SLOT_SIZE - 0x1200 signs 0xff000, and its sector ends the slot. */
+static void test_a_signature_sector_ending_the_slot_is_checked(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].seg_len[1] = SLOT_SIZE - 0x1200u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_sb);
+    TEST_ASSERT_EQUAL_UINT32(SLOT_SIZE - 0x1000u, sb_len);
+    TEST_ASSERT_EQUAL_UINT32(OTA0_OFF + SLOT_SIZE - 0x1000u, sb_addr);
+}
+
+/* 140 + SLOT_SIZE - 0x1000 fits the slot but signs all of it: no room for the
+ * signature sector. */
+static void test_a_signature_sector_past_the_slot_runs_no_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].seg_len[1] = SLOT_SIZE - 0x1000u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
+/* A window that will not map ends the hash with no digest: no check. */
+static void test_a_failed_map_ends_the_hash_and_runs_no_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].seg_len[1] = 0x9000u;
+    map_fail = OTA0_OFF + 0x8000u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_EQUAL_INT(1, n_hash_dropped);
+    TEST_ASSERT_EQUAL_INT(0, n_hash_open);
+    TEST_ASSERT_EQUAL_INT(0, n_mapped);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
+static void test_a_signature_sector_that_will_not_map_runs_no_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    map_fail = OTA0_OFF + 0x1000u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_EQUAL_INT(0, n_hash_dropped);
+    TEST_ASSERT_EQUAL_INT(0, n_mapped);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
 }
 
 /* An app that fails for another cause, its signature good, gets no
@@ -848,7 +1069,7 @@ static void test_a_good_signature_on_a_failed_app_logs_no_signature_refusal(void
 }
 
 /* No metadata, no length to check a signature over: no signature check. */
-static void test_unreadable_metadata_runs_no_signature_check(void)
+static void test_an_unreadable_image_header_runs_no_signature_check(void)
 {
     imgs[1].verify_rc = ESP_FAIL;
     imgs[1].md_rc = ESP_FAIL;
@@ -857,7 +1078,8 @@ static void test_unreadable_metadata_runs_no_signature_check(void)
     imgs[2].verify_rc = ESP_FAIL;
     TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
     TEST_ASSERT_EQUAL_INT(2, n_sb);
-    TEST_ASSERT_EQUAL_UINT32(OTA1_OFF, sb_addr);
+    TEST_ASSERT_EQUAL_UINT32(OTA1_OFF, hash_from);
+    TEST_ASSERT_EQUAL_UINT32(OTA1_OFF + 0x1000u, sb_addr);
     TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
     TEST_ASSERT_EQUAL_INT(0, n_built);
 }
@@ -1320,8 +1542,16 @@ int main(void)
     RUN_TEST(test_the_test_app_is_checked_alone);
     RUN_TEST(test_a_refused_test_app_falls_back_to_nothing);
     RUN_TEST(test_a_bad_signature_is_named_in_layer_0_s_log);
+    RUN_TEST(test_no_appended_digest_signs_up_to_the_checksum_padding);
+    RUN_TEST(test_a_segment_past_the_slot_runs_no_signature_check);
+    RUN_TEST(test_a_segment_longer_than_the_slot_runs_no_signature_check);
+    RUN_TEST(test_too_many_segments_run_no_signature_check);
+    RUN_TEST(test_a_signature_sector_ending_the_slot_is_checked);
+    RUN_TEST(test_a_signature_sector_past_the_slot_runs_no_check);
+    RUN_TEST(test_a_failed_map_ends_the_hash_and_runs_no_check);
+    RUN_TEST(test_a_signature_sector_that_will_not_map_runs_no_check);
     RUN_TEST(test_a_good_signature_on_a_failed_app_logs_no_signature_refusal);
-    RUN_TEST(test_unreadable_metadata_runs_no_signature_check);
+    RUN_TEST(test_an_unreadable_image_header_runs_no_signature_check);
     RUN_TEST(test_a_verified_app_runs_no_extra_signature_check);
     RUN_TEST(test_a_slot_not_in_the_table_is_not_checked);
     RUN_TEST(test_no_appended_digest_is_refused_before_the_gate);

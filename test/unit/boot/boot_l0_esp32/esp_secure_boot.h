@@ -12,6 +12,12 @@
 
 #include "esp_err.h"
 
-esp_err_t esp_secure_boot_verify_signature(uint32_t src_addr, uint32_t length);
+/* The secure boot v2 signature sector: ESP-IDF's is a 4 KiB flash sector. */
+typedef struct {
+    uint8_t sector[4096];
+} ets_secure_boot_signature_t;
+
+esp_err_t esp_secure_boot_verify_sbv2_signature(const ets_secure_boot_signature_t *sig_block,
+                                                const uint8_t *image_digest, uint8_t *verified_digest);
 
 #endif
