@@ -69,7 +69,10 @@ needs a record of:
 One line per requirement of SPEC row `stm32h5` (`docs/SPEC.md`) and of this
 ADR, audited against main on 2026-11-16. "Test" names a file and a test in it;
 `make host-test` runs the C suites and `make scripts-test` the Python ones. A
-line with no test has none on main. Nothing below has run on either board.
+line with no test has none on main. Nothing below has run on the NUCLEO-H563ZI;
+what has run on the STM32H573I-DK is in
+[`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md), rows 12, 13 and 15
+(re-audited 2026-12-03, #599).
 
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
@@ -82,7 +85,7 @@ line with no test has none on main. Nothing below has run on either board.
 | 7 | Built in CI as `mps2-an505` is, application and tfw-boot | done | `.github/workflows/ci.yml` (steps `make firmware BOARD=stm32h573i-dk`, `make bootloader BOARD=stm32h573i-dk`); `mk/boot.mk` (row `stm32h573i-dk:soft:soft:p256-soft:0:0`) | the CI steps themselves; no QEMU machine models the STM32H5 (`profile.mk`) |
 | 8 | tfw-boot programs the flash through a boot-only flash-interface driver, host-tested | done | `boot/hal/cortex-m/stm32h5/h5_flash.c`, `boot/hal/cortex-m/stm32h5/boot_flash.c` | `test/unit/boot/test_boot_stm32h5_flash.c`: `test_a_sector_in_bank_2_is_erased_through_bksel`; `scripts/test_stm32h5_boot_only_flash.py`: `BootFlashStaysBootOnly.test_no_stm32h5_application_links_boot_flash` |
 | 9 | Peripherals of the default image beyond the row's text: EEPROM on bank 2, ADC1, PWM, tone, I2C4 (off by default) | done | `src/hal/cortex-m/stm32h5/hal_eeprom.c`, `ee_flash.c`, `hal_adc.c`, `hal_pwm.c`, `hal_tone.c`, `hal_bus.c` | `test/unit/test_stm32h5_eeprom.c`: `test_the_user_sector_is_bank_2s_last`; `test/unit/test_stm32h5_adc.c`: `test_each_channel_is_one_conversion_of_its_12_bits`; `test/unit/test_stm32h5_pwm.c`: `test_duty_128_is_half`; `test/unit/test_stm32h5_tone.c`: `test_start_programs_the_divider_and_toggle_mode`; `test/unit/test_stm32h5_i2c.c`: `test_write_then_read_is_a_repeated_start` |
-| 10 | NUCLEO-H563ZI as the secondary target (board id 0x47, console USART3) | partial: data and host tests; not cross-built by a CI step (only `LINT_ARCH_RUNS` in `mk/host.mk` analyses it) | `boards/nucleo-h563zi/board_profile.h`, `boards/nucleo-h563zi/board.c` | `test/unit/test_board_nucleo-h563zi.c`: `test_the_console_is_usart3_on_pd8_pd9`; `test/unit/test_stm32h5_uart_usart3.c`: `test_init_enables_irq60_only` |
+| 10 | NUCLEO-H563ZI as the secondary target (board id 0x47, console USART3) | done (built, host-tested; not run on the board): data and host tests; cross-built by CI, `.github/workflows/ci.yml` job `cortex-m`, step `make firmware BOARD=nucleo-h563zi (toolchain image)` (#599) | `boards/nucleo-h563zi/board_profile.h`, `boards/nucleo-h563zi/board.c` | `test/unit/test_board_nucleo-h563zi.c`: `test_the_console_is_usart3_on_pd8_pd9`; `test/unit/test_stm32h5_uart_usart3.c`: `test_init_enables_irq60_only` |
 | 11 | Onboarding: read-only factory record before any write; flash refused without it; restore writes the record back; no option-byte operation (section 4) | done (host-tested; never run) | `mk/arch/cortex-m.mk` (`board-record`, `flash`, `board-restore`), `boards/stm32h573i-dk/profile.mk` (`CM_FLASH_TOOL := stm32cubeprog`) | `scripts/test_cortex_m_flash.py`: `TestRecordWriteRestore.test_stm32h573i_dk`, `TestRefusals.test_write_without_record_is_refused`, `TestDryRun.test_no_refused_operation_in_any_line` |
 | 12 | Runs on the STM32H573I-DK (console, `CAPS`, tfw-boot verify and boot) | not started (hardware) | none | none |
 | 13 | Enrols over Ethernet through the MCU's MAC (no W5x00) | not started | none: no Ethernet MAC driver under `src/hal/cortex-m/stm32h5/` | none |
