@@ -536,7 +536,7 @@
 # make security and trivy image as main does; the integration job's `if:`
 # no longer skips a PR. The `make gosec (PR tier)` step goes: make security
 # runs gosec on every event. The squash merge of a PR runs the full tier on
-# main again (#613 removed the unwired v1.30 fix 2 tree reuse). `ci:full` no longer selects a tier;
+# main again unless the merge queue proved its commit (v1.72 main proof, #1368). `ci:full` no longer selects a tier;
 # it only turns off the two PR path scopes below. The exceptions, each a job
 # that cannot run on a PR by nature or a scope whose inputs a PR does not
 # change: publish-images (pushes images to the registry from the release
@@ -765,8 +765,14 @@
 #      needs the toolchain image alone (`make docker-build-toolchain`), so
 #      they run beside build and make coverage. lint-gates builds the
 #      toolchain image alone as well.
-#   2. (Removed, #613: the `proven` tree-reuse verdict was never wired up;
-#      every push to main runs the full tier.) No hourly or lane ci:full
+#   2. v1.72 main proof (ruling 1744 item 405, #1368): a push to main on
+#      github.com whose commit has a successful merge_group run of this
+#      workflow with a green CI Gate and Integration job is `proven`: image,
+#      lint-gates, integration and soak skip (and the jobs that need the
+#      image with them), and CI Gate passes on the skips, naming the proving
+#      run. A main push with no such run (an owner direct merge that
+#      bypassed the queue), or whose proof cannot be read, stays `run`: the
+#      full tier runs. A schedule run is never proven. No hourly or lane ci:full
 #      reruns; lint-sweeps run in nightly.yml only.
 #   3. lint-gates is path-scoped on a pull request (LINT_GATES_PATTERN, the
 #      changes job's `lint_gates` output). A pull request from a checkpoint
@@ -1439,9 +1445,14 @@ jobs:
   # v1.30 (fixes 2, 3 and 5): two more verdicts. `refused`: a
   # workflow_dispatch off main (no full tier on a PR branch, ever) or a pull
   # request from a checkpoint branch (lane-ckpt/*); every job but the gate
-  # skips and CI Gate fails, on every event (#613). (The v1.30 `proven`
-  # verdict, tree reuse on a main push, was never wired up and is removed,
-  # #613: every main push runs the full tier.)
+  # skips and CI Gate fails, on every event (#613). (The v1.30 tree-reuse
+  # `proven` verdict was removed, #613.) v1.72 (ruling 1744 item 405,
+  # #1368): `proven` is back as the main proof: on a push to main on
+  # github.com, the newest successful merge_group run of this workflow on the
+  # push's own commit whose CI Gate and Integration jobs succeeded; the guard
+  # records its id as `proof`, the test jobs skip (they need verdict `run`)
+  # and CI Gate reads the skips as passed. A proof it cannot read leaves
+  # `run`: the full tier runs. A schedule run is never proven.
   # Architecture gate (v1.20, Tenant Agent m270 item 9; go-xkms arch-gates).
   # go-objstore owns every blob backend (docs/00), and a repo reaches it only
   # through the packages that are its storage seam. Test files are exempt, and
@@ -1527,6 +1538,8 @@ jobs:
       lint_gates: ${{ steps.diff.outputs.lint_gates }}   # v1.30
       integration_paths: ${{ steps.diff.outputs.integration_paths }}   # v1.76
       verdict: ${{ steps.guard.outputs.verdict }}
+      # v1.72 (#1368): the merge_group run that proved a `proven` main push.
+      proof: ${{ steps.guard.outputs.proof }}
       hold: ${{ steps.hold.outputs.reason }}     # v1.67: why a run is held
       # v1.48 (ruling 1024): runs-on JSON for the two hosted-capable classes,
       # read as fromJSON(needs.preflight.outputs.runner_docker) by every job
@@ -1609,6 +1622,11 @@ jobs:
           SERVER: ${{ github.server_url }}
           # This workflow's own file: the route counts its runs only.
           RUNS_API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/actions/workflows/ci.yml/runs
+          SHA: ${{ github.sha }}
+          # v1.72 (ruling 1744 item 405, #1368): github.com's REST API, for
+          # the merge_group proof of a push to main.
+          GH_RUNS_API: ${{ github.api_url }}/repos/${{ github.repository }}/actions/workflows/ci.yml/runs
+          GH_REPO_API: ${{ github.api_url }}/repos/${{ github.repository }}
           JOB_TOKEN: ${{ github.token }}
           # v1.49: off github.com only. On github.com the guard never reads it
           # (no schedule check, no tree proof there), so the secret no longer
@@ -1638,7 +1656,37 @@ jobs:
               N=$((N + n))
             done
           }
-          verdict=run N=0
+          # get <token> <url> <file>: 0 on a 200 reply, saved in <file>.
+          get() {
+            [ "$(curl -sS --max-time 30 -o "$3" -w '%{http_code}' \
+              -H @<(printf 'Authorization: token %s\n' "$1") "$2")" = 200 ]
+          }
+          # v1.72 (ruling 1744 item 405, #1368): mgproof <token>, on
+          # github.com: sets PROOF to the id of the newest successful
+          # merge_group run of this workflow on this very commit whose CI Gate
+          # and Integration jobs all succeeded (at least one of each). The
+          # merge queue moves main to the commit its merge_group run tested,
+          # so a push run's SHA is that run's head_sha. It returns 1 when a
+          # reply is not 200 or has no run list, and 0 with PROOF empty when
+          # no run proves the commit.
+          mgproof() {
+            local id
+            PROOF=
+            get "$1" "$GH_RUNS_API?event=merge_group&head_sha=$SHA&status=success&per_page=20" "$RUNNER_TEMP/mg.json" || return 1
+            jq -e '.workflow_runs | type == "array"' "$RUNNER_TEMP/mg.json" >/dev/null || return 1
+            while read -r id; do
+              get "$1" "$GH_REPO_API/actions/runs/$id/jobs?per_page=100" "$RUNNER_TEMP/j.json" || return 1
+              if jq -e '(.jobs | map(select(.name == "CI Gate")) | length > 0 and all(.conclusion == "success"))
+                        and (.jobs | map(select(.name | startswith("Integration"))) | length > 0 and all(.conclusion == "success"))' \
+                   "$RUNNER_TEMP/j.json" >/dev/null; then
+                PROOF=$id
+                echo "commit $SHA: merge_group run $id has a green CI Gate and full tier"
+                return 0
+              fi
+            done < <(jq -r '[.workflow_runs[] | select(.event == "merge_group" and .head_sha == env.SHA and .conclusion == "success") | .id] | sort | reverse | .[]' "$RUNNER_TEMP/mg.json")
+            echo "commit $SHA: no successful merge_group run with a green CI Gate and full tier"
+          }
+          verdict=run N=0 PROOF=
           # v1.30 (fixes 3 and 5): the refusals come first.
           # v1.39 (ruling 640): deps-bump.yml dispatches this workflow on
           # ci/deps-bump, because the PR it opens with GITHUB_TOKEN starts no
@@ -1678,8 +1726,28 @@ jobs:
             verdict=busy
             echo "::notice::$N push run(s) of this workflow on main in flight: this schedule run skips its bigdisk jobs, and CI Gate posts skipped"
           fi
+          # v1.72 (ruling 1744 item 405, #1368): the main proof. On a push to
+          # main on github.com, a green merge_group run on the same commit
+          # (mgproof) makes the verdict `proven`: the test jobs skip and CI
+          # Gate passes on it. A proof that cannot be read, or none, leaves
+          # `run`: the full tier runs (fail open). A schedule run (the
+          # nightly full run) is never proven. Off github.com there is no
+          # proof (the v1.30 tree proof stays removed, #613).
+          if [ "$verdict" = run ] && [ "$EVENT" = push ] && [ "${REF:-}" = refs/heads/main ] && [ "$SERVER" = https://github.com ]; then
+            if [ -n "$JOB_TOKEN" ] && mgproof "$JOB_TOKEN"; then
+              if [ -n "$PROOF" ]; then
+                verdict=proven
+                echo "::notice::this commit already has a green full tier in merge_group run $PROOF: the test jobs skip, and CI Gate passes on it"
+              fi
+            else
+              PROOF=
+              echo "::warning::the merge_group proof could not be read: the full tier runs"
+            fi
+          fi
           echo "verdict: $verdict"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          # The proof output is written on `proven` only; unset, it reads ''.
+          if [ "$verdict" = proven ]; then echo "proof=$PROOF" >> "$GITHUB_OUTPUT"; fi
 
       # v1.54 (Tenant Agent ruling 1137, owner order; it replaces the hosted
       # first rule of rulings 999 and 1024, v1.48 to v1.53): the run goes to
@@ -3858,13 +3926,24 @@ jobs:
 
   esp32-qemu-test:
     # CUSTOMIZE (trusted-firmware, ruling 220(j)): the QEMU test, 33 min 59 s
-    # of run 68240's 37-minute ESP32 job, leaves the PR tier: it runs on a
-    # push to main (ruling 219(5)) and in the nightly tier (schedule,
-    # workflow_dispatch), never on a pull_request. It needs no output of the
-    # esp32-build job: make esp32-qemu-test builds its own esp32-qemu images.
+    # of run 68240's 37-minute ESP32 job, leaves the PR tier: it runs in the
+    # nightly tier (schedule, workflow_dispatch), never on a pull_request. It
+    # needs no output of the esp32-build job: make esp32-qemu-test builds its
+    # own esp32-qemu images.
+    # CUSTOMIZE (trusted-firmware, #1368, DS-11233): it runs in the merge queue
+    # (merge_group) when the queued change touches an ESP32 path (preflight's
+    # esp32 output, the filter esp32-build uses), and no longer on a push to
+    # main (ruling 219(5) superseded). Why: ci-template v1.72's main proof lets
+    # a push whose commit has a green merge_group run skip image, lint,
+    # lint-gates, integration and soak; a push-only job then never runs and
+    # the ESP32 QEMU proof is lost (#1367 was caught only by the push job).
+    # Measured, run 47018597725 (push): image 02:27-02:57, esp32-qemu-test
+    # started 02:57 (~30 min of image, which the queue run builds anyway for
+    # esp32-build); the queue adds this job's ~70 min, for ESP32 changes only. CI Gate fails a skipped run in the queue
+    # when the change touched an ESP32 path.
     name: ESP32 QEMU Test [esp32-qemu-test]
     needs: [image, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push') && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}
+    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # CUSTOMIZE: run 245908: esp32-build 2 min; esp32-qemu-test's three QEMU
     # builds ~6, the esp32c3 run 34 (to 20:40:58; each OTA round ~6), and the
@@ -5031,6 +5110,8 @@ jobs:
           # v1.29.3: the schedule guard's verdict; #613: read on every event.
           SCHEDULE: ${{ github.event_name == 'schedule' }}
           SCHEDULE_GUARD: ${{ needs.preflight.outputs.verdict }}
+          # v1.72 (#1368): the merge_group run that proved a `proven` main push.
+          PROOF: ${{ needs.preflight.outputs.proof }}
           # CUSTOMIZE (trusted-firmware): a `docs` job builds or tests code, so
           # a docs-only PR (v1.24, the `preflight` job) may skip it; any other
           # event or PR may not. A failed `preflight` job reads as not docs-only.
@@ -5040,9 +5121,15 @@ jobs:
           # (the `preflight` job's esp32 output). Ruling 220(j): the
           # `esp32-qemu-test` job may skip only on a PR, any PR. On a push,
           # schedule or workflow_dispatch both must run, and a skipped or
-          # failed one fails the gate.
+          # failed one fails the gate. #1368 (DS-11233): `esp32-qemu-test`
+          # moved from the push to the merge queue, so it may skip on a push
+          # and on a merge_group run that changed no ESP32 path; a queue run
+          # that changed one must run it, and a skipped, failed or cancelled
+          # one fails the gate.
           ESP32_CHANGED: ${{ needs.preflight.outputs.esp32 }} # CUSTOMIZE
           ESP32_PR: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }} # CUSTOMIZE: ruling 219(5); #1348: a merge_group run is the PR gate
+          ESP32_QUEUE: ${{ github.event_name == 'merge_group' }} # CUSTOMIZE: #1368
+          ESP32_PUSH: ${{ github.event_name == 'push' }} # CUSTOMIZE: #1368
           # CUSTOMIZE (trusted-firmware, #253, as for esp32): an `optee` job
           # (optee-stack and optee, under one if since ruling 250 (a)) may skip only on a PR that changed no OP-TEE path and is not
           # labelled ci:full (the `preflight` job's optee output). On a push,
@@ -5067,7 +5154,9 @@ jobs:
             case "$2" in
               success) echo "OK   $1";;
               skipped)
-                if [ "$3" = full ] && [ "${FULL_TIER}" != true ]; then
+                if [ "${SCHEDULE_GUARD}" = proven ] && [ -n "${PROOF}" ] && [ "$3" != nightly ]; then # v1.72 (#1368)
+                  echo "SKIP $1 (proven by run ${PROOF}, the green merge_group run on this commit)"
+                elif [ "$3" = full ] && [ "${FULL_TIER}" != true ]; then
                   echo "SKIP $1 (full tier not selected)"
                 elif [ "$3" = full ] && [ "${PULL}" = true ] && [ "${INTEGRATION_SEL}" != true ]; then
                   echo "SKIP $1 (no changed file matches INTEGRATION_PATTERN)"
@@ -5079,8 +5168,12 @@ jobs:
                   echo "SKIP $1 (docs-only PR)" # CUSTOMIZE
                 elif [ "$3" = esp32 ] && [ "${ESP32_PR}" = true ] && [ "${ESP32_CHANGED}" != true ]; then # CUSTOMIZE: ruling 218(9), 219(5)
                   echo "SKIP $1 (PR changed no ESP32 path; push and nightly run it)" # CUSTOMIZE
-                elif [ "$3" = esp32-qemu ] && [ "${ESP32_PR}" = true ]; then # CUSTOMIZE: ruling 220(j)
-                  echo "SKIP $1 (off the PR tier; push and nightly run it)" # CUSTOMIZE
+                elif [ "$3" = esp32-qemu ] && [ "${PULL}" = true ]; then # CUSTOMIZE: ruling 220(j)
+                  echo "SKIP $1 (off the PR tier; the merge queue and nightly run it)" # CUSTOMIZE
+                elif [ "$3" = esp32-qemu ] && [ "${ESP32_PUSH}" = true ]; then # CUSTOMIZE: #1368
+                  echo "SKIP $1 (off the push to main; the merge queue proved it)" # CUSTOMIZE
+                elif [ "$3" = esp32-qemu ] && [ "${ESP32_QUEUE}" = true ] && [ "${ESP32_CHANGED}" != true ]; then # CUSTOMIZE: #1368
+                  echo "SKIP $1 (queued change touched no ESP32 path; nightly runs it)" # CUSTOMIZE
                 elif [ "$3" = optee ] && [ "${ESP32_PR}" = true ] && [ "${OPTEE_CHANGED}" != true ]; then # CUSTOMIZE: #253
                   echo "SKIP $1 (PR changed no OP-TEE path; push, nightly and ci:full run it)" # CUSTOMIZE
                 else

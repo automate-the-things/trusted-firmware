@@ -121,10 +121,12 @@ class GuardHasNoDeadCode(unittest.TestCase):
                 calls = re.findall(r"(?<![A-Za-z0-9_$])%s(?![A-Za-z0-9_(])" % fn, code)
                 self.assertGreater(len(calls), 0, "%s() is never called" % fn)
 
-    def test_no_proof_output(self):
+    def test_proof_output(self):
+        # #1368 (ci-template v1.72): the guard's merge_group proof reaches
+        # CI Gate as the preflight output `proof`.
         outputs = load(CI)["jobs"]["preflight"]["outputs"]
-        self.assertNotIn("proof", outputs)
-        self.assertNotIn("proven", self.guard())
+        self.assertEqual(outputs.get("proof"), "${{ steps.guard.outputs.proof }}")
+        self.assertIn("verdict=proven", self.guard())
 
 
 
@@ -148,14 +150,15 @@ def event_flag(expr, event):
 PLATFORM = ("esp32-build", "esp32-qemu-test", "optee-stack", "optee")
 
 
-def run_gate_on(event, skipped, esp32="false", optee="false"):
+def run_gate_on(event, skipped, esp32="false", optee="false", guard="run", proof=""):
     """CI Gate's script for one event: jobs in skipped skip, all others pass."""
     def result(m):
         return "skipped" if m.group(1) in skipped else "success"
     script = re.sub(r"\$\{\{ needs\.([a-z0-9-]+)\.result \}\}", result, gate_script())
     env = gate_env()
-    flags = {k: event_flag(env[k], event) for k in ("NIGHTLY", "SCHEDULE", "ESP32_PR", "PULL")}
-    run_env = dict(os.environ, FULL_TIER="true", DRAFT="false", SCHEDULE_GUARD="run",
+    flags = {k: event_flag(env[k], event) for k in ("NIGHTLY", "SCHEDULE", "ESP32_PR", "PULL",
+                                                       "ESP32_QUEUE", "ESP32_PUSH")}
+    run_env = dict(os.environ, FULL_TIER="true", DRAFT="false", SCHEDULE_GUARD=guard, PROOF=proof,
                    DOCS_ONLY="false", ESP32_CHANGED=esp32, OPTEE_CHANGED=optee, **flags)
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "gate.sh")
@@ -185,11 +188,64 @@ class MergeGroupIsThePullRequestGate(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("FAIL optee (skipped)", r.stdout)
 
-    def test_push_still_runs_every_platform_job(self):
+    def test_push_still_runs_every_platform_job_but_esp32_qemu(self):
+        # #1368: esp32-qemu-test moved from the push to the merge queue.
         r = run_gate_on("push", set(PLATFORM) | {"row", "soak"})
         self.assertNotEqual(r.returncode, 0, r.stdout)
         for job in PLATFORM:
-            self.assertIn("FAIL %s (skipped)" % job, r.stdout)
+            if job == "esp32-qemu-test":
+                self.assertIn("SKIP esp32-qemu-test", r.stdout)
+            else:
+                self.assertIn("FAIL %s (skipped)" % job, r.stdout)
+
+    def test_queue_run_that_changed_esp32_must_run_its_qemu_test(self):
+        # #1368: a queue run that touched an ESP32 path fails on a skipped,
+        # failed or cancelled esp32-qemu-test; esp32-build ran.
+        r = run_gate_on("merge_group", {"esp32-qemu-test", "row", "soak"}, esp32="true")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("FAIL esp32-qemu-test (skipped)", r.stdout)
+        for result in ("failure", "cancelled"):
+            with self.subTest(result=result):
+                script = gate_script().replace("${{ needs.esp32-qemu-test.result }}", result)
+                env = gate_env()
+                flags = {k: event_flag(env[k], "merge_group")
+                         for k in ("NIGHTLY", "SCHEDULE", "ESP32_PR", "PULL", "ESP32_QUEUE", "ESP32_PUSH")}
+                script = re.sub(r"\$\{\{ needs\.[a-z0-9-]+\.result \}\}", "success", script)
+                r, _ = run_step(script, dict(FULL_TIER="true", DRAFT="false", SCHEDULE_GUARD="run",
+                                             DOCS_ONLY="false", ESP32_CHANGED="true",
+                                             OPTEE_CHANGED="false", **flags))
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn("FAIL esp32-qemu-test (%s)" % result, r.stdout)
+
+    def test_pull_request_and_push_pass_a_skipped_qemu_test(self):
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                r = run_gate_on(event, {"esp32-qemu-test", "row", "soak"}, esp32="true",
+                                optee="true")
+                self.assertIn("SKIP esp32-qemu-test", r.stdout)
+                self.assertNotIn("FAIL esp32-qemu-test", r.stdout)
+
+    def test_nightly_fails_a_skipped_qemu_test(self):
+        r = run_gate_on("workflow_dispatch", {"esp32-qemu-test"})
+        self.assertIn("FAIL esp32-qemu-test (skipped)", r.stdout)
+
+    def test_qemu_test_runs_in_the_queue_not_on_push(self):
+        # #1368: evaluate the job's if: per event.
+        evaluate, truthy = expression_evaluator()
+        cond = str(load(CI)["jobs"]["esp32-qemu-test"]["if"]).split(" }}")[0] + " }}"
+
+        def runs(event, esp32="true"):
+            ctx = {"github": {"event_name": event, "event": {}},
+                   "needs": {"image": {"result": "success", "outputs": {"built": "true"}},
+                             "preflight": {"result": "success",
+                                           "outputs": {"esp32": esp32, "verdict": "run"}}}}
+            return truthy(evaluate(cond, ctx)[0])
+        self.assertTrue(runs("merge_group"))
+        self.assertFalse(runs("merge_group", esp32="false"))
+        self.assertFalse(runs("push"))
+        self.assertFalse(runs("pull_request"))
+        self.assertTrue(runs("schedule", esp32="false"))
+        self.assertTrue(runs("workflow_dispatch", esp32="false"))
 
     def test_platform_jobs_run_on_a_queue_run_that_changed_their_paths(self):
         jobs = load(CI)["jobs"]
@@ -540,6 +596,197 @@ class NeedsOwnerRestartTests(unittest.TestCase):
         self.assertEqual(self.group(c), "CI-refs/pull/7/merge")
         self.assertEqual(self.value(self.wf["jobs"]["ci-gate"]["name"], c), "CI Gate")
         self.assertTrue(self.ran(c)["preflight"])
+
+
+# ci-template v1.72 (ruling 1744 item 405), #1368: the main proof. The
+# guard step runs under bash with a fake curl on PATH that answers by URL:
+# the runs list from $FAKE_DIR/runs, a run's jobs from $FAKE_DIR/jobs.<id>.
+# A file's first line is the HTTP code. Every URL is logged to
+# $FAKE_DIR/urls.
+FAKE_MG_CURL = r"""#!/bin/bash
+out= url=
+while [ $# -gt 0 ]; do
+  case "$1" in -o) out=$2; shift 2;; -H|-w|--max-time) shift 2;; -*) shift;; *) url=$1; shift;; esac
+done
+echo "$url" >> "$FAKE_DIR/urls"
+case "$url" in
+  */actions/workflows/ci.yml/runs\?*) f="$FAKE_DIR/runs";;
+  */actions/runs/*/jobs\?*) id=${url%/jobs\?*}; id=${id##*/}; f="$FAKE_DIR/jobs.$id";;
+  *) f=/nonexistent;;
+esac
+if [ ! -f "$f" ]; then printf 404; exit 0; fi
+head -1 "$f" | tr -d '\n'; tail -n +2 "$f" > "${out:-/dev/null}"
+"""
+MG_SHA = "a" * 40
+MG_GREEN = [("Preflight [changed files, schedule guard, architecture gates]", "success"),
+            ("Integration [integration image]", "success"), ("CI Gate", "success")]
+
+
+def mg(i, sha=MG_SHA, event="merge_group"):
+    return {"id": i, "event": event, "head_sha": sha, "conclusion": "success", "status": "completed"}
+
+
+class MainProof(unittest.TestCase):
+    """The template's testdata/main-proof-tests.py P0-P11, on this guard.
+
+    P1   a green merge_group run on the commit: verdict proven, proof its id
+    P2   the newest run whose CI Gate and Integration succeeded is taken
+    P3   CI Gate not success: no proof, verdict run
+    P4   no Integration job in the run: no proof
+    P5   an Integration job skipped: no proof
+    P6   no merge_group run on the commit: verdict run
+    P7   the runs read fails (HTTP 500): verdict run, warning, empty proof
+    P8   the jobs read fails: verdict run, warning, empty proof
+    P9   no job token: verdict run, no API call
+    P10  a schedule run, a pull_request and a merge_group run on github.com
+         are never proven, and make no proof call
+    P11  a run listed with another head_sha or event is ignored
+    """
+
+    def setUp(self):
+        step = preflight_step("guard")
+        self.script = step["run"]
+        self.env = step["env"]
+
+    def run_guard(self, runs=None, jobs=None, event="push", ref="refs/heads/main",
+                  server="https://github.com", token="placeholder"):
+        with tempfile.TemporaryDirectory() as d:
+            bindir = os.path.join(d, "bin")
+            os.mkdir(bindir)
+            p = os.path.join(bindir, "curl")
+            with open(p, "w") as f:
+                f.write(FAKE_MG_CURL)
+            os.chmod(p, 0o700)
+            if runs is not None:
+                with open(os.path.join(d, "runs"), "w") as f:
+                    f.write("%s\n%s\n" % (runs[0], json.dumps({"total_count": len(runs[1]),
+                                                                "workflow_runs": runs[1]})))
+            for i, (code, js) in (jobs or {}).items():
+                with open(os.path.join(d, "jobs.%s" % i), "w") as f:
+                    f.write("%s\n%s\n" % (code, json.dumps({"jobs": [{"name": n, "conclusion": c}
+                                                                      for n, c in js]})))
+            out = os.path.join(d, "output")
+            open(out, "w").close()
+            env = {"PATH": bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
+                   "FAKE_DIR": d, "RUNNER_TEMP": d, "GITHUB_OUTPUT": out,
+                   "HOLD": "", "EVENT": event, "SERVER": server, "REF": ref,
+                   "HEAD_REF": "" if event != "pull_request" else "feature", "SHA": MG_SHA,
+                   "RUNS_API": "",
+                   "GH_RUNS_API": "https://api.github.com/repos/o/r/actions/workflows/ci.yml/runs",
+                   "GH_REPO_API": "https://api.github.com/repos/o/r",
+                   "JOB_TOKEN": token, "BOT": ""}
+            r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", self.script],
+                               cwd=d, env=env, capture_output=True, text=True, timeout=60)
+            with open(out) as f:
+                o = f.read()
+            u = os.path.join(d, "urls")
+            urls = open(u).read().split() if os.path.exists(u) else []
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        v = re.search(r"^verdict=(.*)$", o, re.M)
+        pr = re.search(r"^proof=(.*)$", o, re.M)
+        # The guard writes `proof` on `proven` only (test_schedule_guard.py
+        # wants one output line otherwise); an unset step output reads ''.
+        return (v.group(1) if v else None), (pr.group(1) if pr else ""), r.stdout + r.stderr, urls
+
+    def test_p0_guard_reads_only_env_and_github_api(self):
+        self.assertNotIn("${{", self.script)
+        self.assertEqual(self.env.get("GH_RUNS_API"),
+                         "${{ github.api_url }}/repos/${{ github.repository }}/actions/workflows/ci.yml/runs")
+        self.assertEqual(self.env.get("GH_REPO_API"), "${{ github.api_url }}/repos/${{ github.repository }}")
+        self.assertEqual(self.env.get("SHA"), "${{ github.sha }}")
+        self.assertEqual(self.env.get("JOB_TOKEN"), "${{ github.token }}")
+
+    def test_p1_green_merge_group_run_proves_the_push(self):
+        v, p, out, urls = self.run_guard(runs=(200, [mg(7)]), jobs={7: (200, MG_GREEN)})
+        self.assertEqual((v, p), ("proven", "7"), out)
+        self.assertTrue(any("event=merge_group" in u and "head_sha=%s" % MG_SHA in u and "status=success" in u
+                            for u in urls), urls)
+
+    def test_p2_newest_green_run_is_taken(self):
+        v, p, out, _ = self.run_guard(
+            runs=(200, [mg(5), mg(9), mg(8)]),
+            jobs={9: (200, [("CI Gate", "failure"), ("Integration [integration image]", "success")]),
+                  8: (200, MG_GREEN), 5: (200, MG_GREEN)})
+        self.assertEqual((v, p), ("proven", "8"), out)
+
+    def test_p3_gate_not_success(self):
+        v, p, out, _ = self.run_guard(
+            runs=(200, [mg(7)]),
+            jobs={7: (200, [("CI Gate", "failure"), ("Integration [integration image]", "success")])})
+        self.assertEqual((v, p), ("run", ""), out)
+
+    def test_p4_no_integration_job(self):
+        v, p, out, _ = self.run_guard(runs=(200, [mg(7)]), jobs={7: (200, [("CI Gate", "success")])})
+        self.assertEqual((v, p), ("run", ""), out)
+
+    def test_p5_skipped_integration_job(self):
+        v, p, out, _ = self.run_guard(
+            runs=(200, [mg(7)]),
+            jobs={7: (200, [("CI Gate", "success"), ("Integration [integration image]", "skipped")])})
+        self.assertEqual((v, p), ("run", ""), out)
+
+    def test_p6_no_merge_group_run(self):
+        v, p, out, _ = self.run_guard(runs=(200, []))
+        self.assertEqual((v, p), ("run", ""), out)
+        self.assertIn("no successful merge_group run", out)
+
+    def test_p7_failed_runs_read(self):
+        v, p, out, _ = self.run_guard(runs=(500, []))
+        self.assertEqual((v, p), ("run", ""), out)
+        self.assertIn("could not be read", out)
+
+    def test_p8_failed_jobs_read(self):
+        v, p, out, _ = self.run_guard(runs=(200, [mg(7)]), jobs={7: (502, [])})
+        self.assertEqual((v, p), ("run", ""), out)
+        self.assertIn("could not be read", out)
+
+    def test_p9_no_job_token(self):
+        v, p, out, urls = self.run_guard(runs=(200, [mg(7)]), jobs={7: (200, MG_GREEN)}, token="")
+        self.assertEqual((v, p, urls), ("run", "", []), out)
+
+    def test_p10_other_events_never_proven(self):
+        for ev, ref in (("schedule", "refs/heads/main"), ("pull_request", "refs/pull/1/merge"),
+                        ("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-x"),
+                        ("workflow_dispatch", "refs/heads/main")):
+            with self.subTest(event=ev):
+                v, p, out, urls = self.run_guard(runs=(200, [mg(7)]), jobs={7: (200, MG_GREEN)},
+                                                 event=ev, ref=ref)
+                self.assertEqual((v, p, urls), ("run", "", []), out)
+
+    def test_p11_other_commit_or_event_ignored(self):
+        v, p, out, _ = self.run_guard(runs=(200, [mg(7, sha="b" * 40), mg(6, event="pull_request")]),
+                                      jobs={7: (200, MG_GREEN), 6: (200, MG_GREEN)})
+        self.assertEqual((v, p), ("run", ""), out)
+
+    def test_p12_push_to_another_branch_never_proven(self):
+        v, p, out, urls = self.run_guard(runs=(200, [mg(7)]), jobs={7: (200, MG_GREEN)},
+                                         ref="refs/heads/feature")
+        self.assertEqual((v, p, urls), ("run", "", []), out)
+
+
+class GatePassesAProvenPush(unittest.TestCase):
+    """CI Gate reads a proven main push's skipped test jobs as passed."""
+
+    TIER = ("image", "lint-gates", "unit", "security") + PLATFORM + ("integration", "soak")
+
+    def test_proven_push_passes_and_names_the_run(self):
+        r = run_gate_on("push", self.TIER + ("row",), guard="proven", proof="42")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("proven by run 42", r.stdout)
+
+    def test_proven_without_a_proof_fails(self):
+        r = run_gate_on("push", self.TIER + ("row",), guard="proven", proof="")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+
+    def test_run_push_with_skipped_tier_fails(self):
+        r = run_gate_on("push", self.TIER + ("row",), guard="run", proof="42")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+
+    def test_proven_skips_the_test_jobs(self):
+        jobs = load(CI)["jobs"]
+        for name in ("image", "lint-gates", "integration", "soak"):
+            with self.subTest(job=name):
+                self.assertIn("needs.preflight.outputs.verdict == 'run'", jobs[name]["if"])
 
 
 if __name__ == "__main__":
