@@ -15,6 +15,7 @@
 #include "l0_floor.h"
 #include "boot_image.h"
 #include "crc16.h"
+#include "boot_hal_mock.h"
 
 #define SENTINEL 0xA5A5A5A5u
 
@@ -38,6 +39,7 @@ tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out)
 
 void setUp(void)
 {
+	tfw_boot_mock_reset();
 #if TFW_L0_FUSE_FLOOR
 	fuse_val = 0;
 	fuse_st = TFW_OK;
@@ -347,6 +349,143 @@ static void test_a_failed_fuse_read_fails_closed(void)
 }
 #endif
 
+/* The tfw_floor partition, through the HAL mock: copy `copy` holds `floor`. */
+static void put(uint8_t copy, uint32_t floor)
+{
+	tfw_l0_floor_record(floor, tfw_boot_mock_floor_copy(copy));
+}
+
+/* Copy `copy`'s floor, or SENTINEL when it does not parse. */
+static uint32_t stored(uint8_t copy)
+{
+	uint32_t f = SENTINEL;
+
+	(void)tfw_l0_floor_parse(tfw_boot_mock_floor_copy(copy), &f);
+	return f;
+}
+
+static uint32_t floor_now(void)
+{
+	uint32_t f = SENTINEL;
+
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_now(&f));
+	return f;
+}
+
+static void test_the_floor_now_is_the_higher_stored_copy(void)
+{
+	put(0, 3);
+	put(1, 7);
+	TEST_ASSERT_EQUAL_UINT32(7, floor_now());
+	put(0, 9);
+	TEST_ASSERT_EQUAL_UINT32(9, floor_now());
+}
+
+static void test_an_erased_partition_is_floor_zero(void)
+{
+	TEST_ASSERT_EQUAL_UINT32(0, floor_now());
+}
+
+static void test_a_damaged_partition_refuses_every_version(void)
+{
+	uint32_t f = SENTINEL;
+
+	put(0, 4);
+	put(1, 4);
+	tfw_boot_mock_floor_copy(0)[0] = 0x00u;           /* a damaged magic */
+	tfw_boot_mock_floor_copy(1)[TFW_L0_FLOOR_O_CRC] ^= 0x01u; /* torn */
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_now(&f));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, f);
+}
+
+static void test_a_missing_partition_is_not_floor_zero(void)
+{
+	uint32_t f = SENTINEL;
+
+	tfw_boot_mock_floor_absent(1);
+	TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_l0_floor_now(&f));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, f);
+	TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_l0_floor_commit(1, 3));
+}
+
+static void test_a_confirmed_commit_raises_the_floor(void)
+{
+	put(0, 2);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 4));
+	TEST_ASSERT_EQUAL_UINT32(4, floor_now());
+}
+
+static void test_a_confirmed_commit_writes_the_stale_copy_only(void)
+{
+	put(0, 5);
+	put(1, 2);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 6));
+	TEST_ASSERT_EQUAL_UINT(0, tfw_boot_mock_floor_writes(0));
+	TEST_ASSERT_EQUAL_UINT(1, tfw_boot_mock_floor_writes(1));
+	TEST_ASSERT_EQUAL_UINT32(5, stored(0));
+	TEST_ASSERT_EQUAL_UINT32(6, stored(1));
+}
+
+static void test_a_second_commit_alternates_the_copy(void)
+{
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 1));
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 2));
+	TEST_ASSERT_EQUAL_UINT(1, tfw_boot_mock_floor_writes(0));
+	TEST_ASSERT_EQUAL_UINT(1, tfw_boot_mock_floor_writes(1));
+	TEST_ASSERT_EQUAL_UINT32(1, stored(0));
+	TEST_ASSERT_EQUAL_UINT32(2, stored(1));
+	TEST_ASSERT_EQUAL_UINT32(2, floor_now());
+}
+
+static void test_an_unconfirmed_commit_writes_nothing(void)
+{
+	put(0, 3);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(0, 9));
+	TEST_ASSERT_EQUAL_UINT(0, tfw_boot_mock_floor_writes(0));
+	TEST_ASSERT_EQUAL_UINT(0, tfw_boot_mock_floor_writes(1));
+	TEST_ASSERT_EQUAL_UINT32(3, floor_now());
+}
+
+static void test_a_commit_at_or_below_the_floor_writes_nothing(void)
+{
+	put(0, 5);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 5));
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 4));
+	TEST_ASSERT_EQUAL_UINT(0, tfw_boot_mock_floor_writes(0));
+	TEST_ASSERT_EQUAL_UINT(0, tfw_boot_mock_floor_writes(1));
+	TEST_ASSERT_EQUAL_UINT32(5, floor_now());
+}
+
+static void test_a_commit_torn_mid_write_keeps_the_old_floor(void)
+{
+	put(0, 5);
+	tfw_boot_mock_floor_tear(3u);
+	TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_l0_floor_commit(1, 6));
+	TEST_ASSERT_EQUAL_UINT(0, tfw_boot_mock_floor_writes(0));
+	TEST_ASSERT_EQUAL_UINT32(5, stored(0));
+	TEST_ASSERT_EQUAL_UINT32(5, floor_now());
+}
+
+static void test_a_commit_that_reads_back_wrong_is_refused(void)
+{
+	put(0, 5);
+	tfw_boot_mock_floor_flip(0x01u);
+	TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_l0_floor_commit(1, 6));
+	TEST_ASSERT_EQUAL_UINT32(5, stored(0));
+	TEST_ASSERT_EQUAL_UINT32(5, floor_now());
+}
+
+#if TFW_L0_FUSE_FLOOR
+static void test_the_fuse_floor_wins_when_higher(void)
+{
+	put(0, 3);
+	fuse_val = 7;
+	TEST_ASSERT_EQUAL_UINT32(7, floor_now());
+	fuse_val = 2;
+	TEST_ASSERT_EQUAL_UINT32(3, floor_now());
+}
+#endif
+
 int main(void)
 {
 	UNITY_BEGIN();
@@ -365,11 +504,23 @@ int main(void)
 	RUN_TEST(test_a_confirmed_trial_raises_the_floor_to_its_version);
 	RUN_TEST(test_a_confirmed_version_at_or_below_the_floor_leaves_it);
 	RUN_TEST(test_a_step_past_the_limit_is_refused);
+	RUN_TEST(test_the_floor_now_is_the_higher_stored_copy);
+	RUN_TEST(test_an_erased_partition_is_floor_zero);
+	RUN_TEST(test_a_damaged_partition_refuses_every_version);
+	RUN_TEST(test_a_missing_partition_is_not_floor_zero);
+	RUN_TEST(test_a_confirmed_commit_raises_the_floor);
+	RUN_TEST(test_a_confirmed_commit_writes_the_stale_copy_only);
+	RUN_TEST(test_a_second_commit_alternates_the_copy);
+	RUN_TEST(test_an_unconfirmed_commit_writes_nothing);
+	RUN_TEST(test_a_commit_at_or_below_the_floor_writes_nothing);
+	RUN_TEST(test_a_commit_torn_mid_write_keeps_the_old_floor);
+	RUN_TEST(test_a_commit_that_reads_back_wrong_is_refused);
 #if !TFW_L0_FUSE_FLOOR
 	RUN_TEST(test_the_flag_off_build_has_no_fuse_path);
 #else
 	RUN_TEST(test_the_fuse_floor_is_held_with_the_soft_floor);
 	RUN_TEST(test_a_failed_fuse_read_fails_closed);
+	RUN_TEST(test_the_fuse_floor_wins_when_higher);
 #endif
 	return UNITY_END();
 }
