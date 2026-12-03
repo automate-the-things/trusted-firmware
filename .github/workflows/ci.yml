@@ -3561,8 +3561,14 @@ jobs:
   # scripts-test, so it is the test stage.
   unit:
     name: Unit and race [${{ matrix.leg }}]
-    needs: [image, preflight]   # v1.29.3; v1.34
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && !github.event.pull_request.draft && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}   # v1.26
+    # CUSTOMIZE (trusted-firmware, Tenant Agent 2026-12-03 14:54Z, PR pipeline
+    # target 30 min): the legs use only the toolchain image, which each leg
+    # takes itself ("Reuse the toolchain image": daemon, then registry, then a
+    # build), so they start after preflight, beside the image job, not after
+    # its esp32 and integration builds and short stages (~20 min). A docs-only
+    # PR still skips them (the gate reads `docs`), as when `built` was unset.
+    needs: [preflight]   # v1.29.3; v1.34
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' }}   # v1.26; the image job's verdict condition
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # One leg per shard plus the sdk/go race suite (CA ruling 580 follow-up).
     # fail-fast off: every leg reports, as the steps did under !cancelled();
@@ -3617,6 +3623,13 @@ jobs:
           fi
           make docker-image-toolchain ${bp:+"$bp"}
           echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+
+      # Ruling 901, as the image job's check: the toolchain image this leg
+      # pulled or built carries no private address, before any use. The leg
+      # no longer waits for the image job's check.
+      - name: Check the toolchain image carries no private address
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && runner.environment != 'github-hosted' }}
+        run: scripts/ci-image-history.sh "$TOOLCHAIN_IMAGE"
 
       # The test stage (m601 (c)), one step per shard: see above the job. Each
       # leg runs only its own step (`matrix.leg`); any failed step fails the leg.
