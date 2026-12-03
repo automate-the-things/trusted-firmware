@@ -802,6 +802,34 @@ tfw-selfcheck: done
 self-check** (main's configuration plus the address), up at its static
 address on the development VLAN.
 
+### Row 48: the development key provisioned, then the self-check with the bus lines, 2026-12-03
+
+Plan 48 slice 0 step 6 and slice 1 (`docs/plans/48.md`). The board's
+`tfw_plat` pinned an image key from an earlier clone that no host keeps, so an
+app any host seals was refused by the trailer gate (status 14). The board is
+re-provisioned with the development-only image key,
+`test/testdata/keys/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pem`, by
+[`../../boards/esp32p4-provisioning.md`](../../boards/esp32p4-provisioning.md)
+under `sdkconfig.hil0`: flash only, nothing burned or locked. Then the
+self-check image of "Row 48: the HAL peripherals with no external wiring"
+runs with the three bus lines added since. esptool and espefuse v5.6.0 in a
+venv in the lane's home, ESP-IDF v5.5.5; the console is the CH343P bridge
+(USB id `1a86:55d3`, checked first), reset by RTS with IO0 high, no break.
+The records stay in the bench record outside the tree; this page gives their
+digests only.
+
+**Before.** Chip id and flash id read first (JEDEC device `0x4019`, 32 MB, as
+"The reads"). `espefuse summary` (v5.6.0): every row of "Security eFuses"
+unchanged (`SECURE_BOOT_EN` False, `SPI_BOOT_CRYPT_CNT` disabled,
+`KEY_PURPOSE_0` to `_5` `USER`, `DIS_DOWNLOAD_MODE` False, `WR_DIS` 0, `RD_DIS`
+0, `SECURE_VERSION` 0); file SHA-256 `f7abbbc6…f529a1f`, and `49eda9c1…96eb7649`
+over its 277 lines left without the MAC, chip-id, unique-id, key-block and
+esptool progress lines. `esptool read-flash 0 ALL`: FLASH_BEFORE.
+
+| Step | Command | Result |
+|---|---|---|
+| provision | TODO | TODO |
+
 ## Restore
 
 ```sh
