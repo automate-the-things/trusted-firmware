@@ -9,13 +9,9 @@
  * record copies when the floor moves.
  */
 #include "l0_floor.h"
+#include "l0_gate.h"
 #include "boot_image.h"
 #include "crc16.h"
-
-#if TFW_L0_FUSE_FLOOR
-/* Board HAL, read only: the fuse-backed floor. Only a flag-on build calls it. */
-tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out);
-#endif
 
 void tfw_l0_floor_record(uint32_t floor, uint8_t rec[TFW_L0_FLOOR_LEN])
 {
@@ -110,15 +106,55 @@ tfw_status_t tfw_l0_floor_settle(int confirmed, uint32_t version, uint32_t floor
 	return tfw_boot_floor_advance(version, floor, next);
 }
 
+/* The software floor from the HAL's two copies; both erased is floor 0. */
+static tfw_status_t stored_floor(uint8_t a[TFW_L0_FLOOR_LEN], uint8_t b[TFW_L0_FLOOR_LEN],
+                                 uint32_t *soft)
+{
+	tfw_status_t st = tfw_l0_floor_read(a, b);
+
+	if (st != TFW_OK)
+		return st;
+	st = tfw_l0_floor_load(a, b, soft);
+	return st == TFW_ERR_NOT_PROVISIONED ? TFW_OK : st;
+}
+
 tfw_status_t tfw_l0_floor_now(uint32_t *floor)
 {
-	(void)floor;
-	return TFW_ERR_UNSUPPORTED;
+	uint8_t a[TFW_L0_FLOOR_LEN], b[TFW_L0_FLOOR_LEN];
+	uint32_t soft = 0;
+	tfw_status_t st = stored_floor(a, b, &soft);
+
+	if (st != TFW_OK)
+		return st;
+	return tfw_l0_floor_in_force(soft, floor);
 }
 
 tfw_status_t tfw_l0_floor_commit(int confirmed, uint32_t version)
 {
-	(void)confirmed;
-	(void)version;
-	return TFW_ERR_UNSUPPORTED;
+	uint8_t a[TFW_L0_FLOOR_LEN], b[TFW_L0_FLOOR_LEN], rec[TFW_L0_FLOOR_LEN];
+	uint32_t floor = 0, next = 0, fa = 0, fb = 0, back = 0;
+	uint8_t copy;
+	tfw_status_t st = stored_floor(a, b, &floor);
+
+	if (st != TFW_OK)
+		return st;
+	st = tfw_l0_floor_settle(confirmed, version, floor, &next);
+	if (st != TFW_OK || next == floor)
+		return st;
+	/* Never erase the higher valid copy: a cut mid-write must leave it. */
+	if (tfw_l0_floor_parse(a, &fa) == TFW_OK &&
+	    (tfw_l0_floor_parse(b, &fb) != TFW_OK || fa >= fb))
+		copy = 1u;
+	else
+		copy = 0u;
+	tfw_l0_floor_record(next, rec);
+	st = tfw_l0_floor_write(copy, rec);
+	if (st != TFW_OK)
+		return st;
+	st = tfw_l0_floor_read(a, b);
+	if (st != TFW_OK)
+		return st;
+	if (tfw_l0_floor_parse(copy ? b : a, &back) != TFW_OK || back != next)
+		return TFW_ERR_CRC;
+	return TFW_OK;
 }
