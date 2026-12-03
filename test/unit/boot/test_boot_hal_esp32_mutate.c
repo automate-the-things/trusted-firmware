@@ -693,6 +693,95 @@ static void test_a_failed_auth_read_is_internal(void)
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_l0_auth_read(rec));
 }
 
+/* ---- OTA_CONFIRM's request and the trial settle (owner q316 b) ---------- */
+
+static void test_confirm_read_takes_its_record_after_the_activate_one(void)
+{
+    uint8_t rec[TFW_BOOT_CONFIRM_LEN + 1u];
+
+    add_partition("tfw_auth", AUTH_OFF, TFW_BOOT_AUTH_CONFIRM_AT + TFW_BOOT_CONFIRM_LEN);
+    fill(AUTH_OFF, 0x200u);
+    rec[TFW_BOOT_CONFIRM_LEN] = 0x77u;
+    encrypted = true;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_confirm_read(rec));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&flash.bytes[AUTH_OFF + TFW_BOOT_AUTH_CONFIRM_AT], rec,
+                                 TFW_BOOT_CONFIRM_LEN);
+    TEST_ASSERT_EQUAL_HEX8(0x77u, rec[TFW_BOOT_CONFIRM_LEN]);
+    TEST_ASSERT_EQUAL_INT(0, reads_decrypt);            /* not a secret */
+    setUp();
+    add_partition("tfw_auth", AUTH_OFF, TFW_BOOT_AUTH_CONFIRM_AT + TFW_BOOT_CONFIRM_LEN - 1u);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_l0_confirm_read(rec));
+    TEST_ASSERT_EQUAL_INT(0, reads);
+}
+
+static void test_confirm_read_without_the_partition_is_unconfirmed(void)
+{
+    uint8_t rec[TFW_BOOT_CONFIRM_LEN];
+
+    add_partition("tfw_plat", AUTH_OFF, 0x1000u);
+    TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, tfw_l0_confirm_read(rec));
+    TEST_ASSERT_EQUAL_INT(0, reads);
+}
+
+/* The trial ends at the reset that settles it: the sector holding both
+ * records is erased once, and an erased one is not erased again. */
+static void test_auth_clear_erases_the_sector_once_and_only_when_written(void)
+{
+    add_partition("tfw_auth", AUTH_OFF, 0x1000u);
+    tfw_l0_auth_clear();
+    TEST_ASSERT_EQUAL_INT(0, erases);
+    flash.bytes[AUTH_OFF + TFW_BOOT_AUTH_CONFIRM_AT] = TFW_BOOT_CONFIRM_MAGIC;
+    tfw_l0_auth_clear();
+    TEST_ASSERT_EQUAL_INT(1, erases);
+    TEST_ASSERT_EQUAL_UINT(AUTH_OFF / SECTOR, erased_sector);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, flash.bytes[AUTH_OFF + TFW_BOOT_AUTH_CONFIRM_AT]);
+    flash.bytes[AUTH_OFF] = 0x00u;
+    tfw_l0_auth_clear();
+    TEST_ASSERT_EQUAL_INT(2, erases);
+    TEST_ASSERT_EQUAL_INT(0, writes);
+    setUp();
+    tfw_l0_auth_clear();                                 /* no partition */
+    TEST_ASSERT_EQUAL_INT(0, erases);
+}
+
+static void test_otadata_write_erases_then_writes_the_entry(void)
+{
+    uint8_t entry[33];
+    uint8_t i;
+
+    for (i = 0; i < 32u; i++) {
+        entry[i + 1u] = (uint8_t)(i * 5u + 3u);
+    }
+    memset(&flash.bytes[0xE000u], 0x00, SECTOR);
+    encrypted = true;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_otadata_write(0xE000u, &entry[1], 32u));
+    TEST_ASSERT_EQUAL_INT(1, erases);
+    TEST_ASSERT_EQUAL_UINT(0xEu, erased_sector);
+    TEST_ASSERT_EQUAL_UINT(0xE000u, written_at);
+    TEST_ASSERT_TRUE(written_encrypted);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&entry[1], &flash.bytes[0xE000u], 32u);
+    TEST_ASSERT_EQUAL_HEX8(0xFF, flash.bytes[0xE020u]);
+    encrypted = false;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_otadata_write(0xF000u, &entry[1], 32u));
+    TEST_ASSERT_FALSE(written_encrypted);
+    write_fails = true;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_l0_otadata_write(0xF000u, &entry[1], 32u));
+}
+
+static void test_otadata_write_off_a_sector_or_past_an_entry_is_refused(void)
+{
+    uint8_t entry[33];
+
+    memset(entry, 0, sizeof entry);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_l0_otadata_write(0xE004u, entry, 32u));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_l0_otadata_write(0xE000u, entry, 33u));
+    TEST_ASSERT_EQUAL_INT(0, erases);
+    TEST_ASSERT_EQUAL_INT(0, writes);
+    erase_fails = true;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_l0_otadata_write(0xE000u, entry, 32u));
+    TEST_ASSERT_EQUAL_INT(0, writes);
+}
+
 /* The walk as find_partition must do it: entries in order, the first without
  * magic ends the table, the first whose 16 label bytes are the wanted label
  * padded with NULs is the partition. */
@@ -1101,6 +1190,11 @@ int main(void)
     RUN_TEST(test_auth_read_without_the_partition_needs_authorization);
     RUN_TEST(test_auth_read_of_a_partition_smaller_than_a_record);
     RUN_TEST(test_a_failed_auth_read_is_internal);
+    RUN_TEST(test_confirm_read_takes_its_record_after_the_activate_one);
+    RUN_TEST(test_confirm_read_without_the_partition_is_unconfirmed);
+    RUN_TEST(test_auth_clear_erases_the_sector_once_and_only_when_written);
+    RUN_TEST(test_otadata_write_erases_then_writes_the_entry);
+    RUN_TEST(test_otadata_write_off_a_sector_or_past_an_entry_is_refused);
     RUN_TEST(test_seeded_random_partition_tables_match_a_reference_walk);
     RUN_TEST(test_seeded_random_platform_writes_match_a_shadow);
     RUN_TEST(test_the_gate_reads_its_trailer_through_this_hal);
