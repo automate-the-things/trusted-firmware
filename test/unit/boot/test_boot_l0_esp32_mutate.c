@@ -68,7 +68,7 @@ typedef struct {
     tfw_status_t gate_st;
     uint32_t     tr_version;
     esp_err_t    md_rc;         /* bootloader_flash_read of its headers */
-    esp_err_t    sb_rc;         /* esp_secure_boot_verify_sbv2_signature */
+    esp_err_t    sb_rc;         /* esp_secure_boot_verify_sbv2_signature_block */
 } img_t;
 
 static jmp_buf            env;
@@ -259,7 +259,7 @@ esp_err_t esp_image_verify(esp_image_load_mode_t mode, const esp_partition_pos_t
  * image's model; every mapping returns the one zeroed buffer. The bootloader
  * maps one window at a time, so a second mapping before an unmap fails. */
 static int      n_md;               /* bootloader_flash_read calls */
-static int      n_sb;               /* esp_secure_boot_verify_sbv2_signature calls */
+static int      n_sb;               /* esp_secure_boot_verify_sbv2_signature_block calls */
 static uint32_t sb_addr;            /* the signature sector's flash address */
 static uint32_t sb_len;             /* bytes hashed into the digest it checked */
 static uint32_t map_addr;           /* the open mapping's flash address */
@@ -369,8 +369,9 @@ void bootloader_sha256_finish(bootloader_sha256_handle_t handle, uint8_t *digest
     memset(digest, 0xA5, 32u);
 }
 
-esp_err_t esp_secure_boot_verify_sbv2_signature(const ets_secure_boot_signature_t *sig_block,
-                                                const uint8_t *image_digest, uint8_t *verified_digest)
+esp_err_t esp_secure_boot_verify_sbv2_signature_block(const ets_secure_boot_signature_t *sig_block,
+                                                      const uint8_t *image_digest,
+                                                      uint8_t *verified_digest)
 {
     n_sb++;
     TEST_ASSERT_EQUAL_PTR(flash_map, sig_block);
