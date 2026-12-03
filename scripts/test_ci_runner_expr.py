@@ -75,6 +75,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 CI = os.path.join(REPO, ".github", "workflows", "ci.yml")
 NIGHTLY = os.path.join(REPO, ".github", "workflows", "nightly.yml")
+# ci-template v1.80: the Trivy jobs live in scans.yml, which nightly.yml calls.
+SCANS = os.path.join(REPO, ".github", "workflows", "scans.yml")
 OPEN = "$" "{{"
 
 
@@ -411,15 +413,17 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_79(self):
+    def test_header_names_v1_80(self):
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.79 two-way runner overflow + v1.78 template-harness job (TEMPLATE_HARNESS_TEST=none) +"
+                             "# ci-template: v1.80 security scans nightly, gitleaks on the PR diff, merge queue proof +"
+                             " v1.79 two-way runner overflow + v1.78 template-harness job (TEMPLATE_HARNESS_TEST=none) +"
                              " v1.77 toolchain image by digest from ghcr.io + v1.76 ci:full INTEGRATION_PATTERN +"
-                             " v1.73 draft gate skip under the merge queue + v1.70 held gate under the merge queue only + v1.69 needs-owner hold +"
-                             " v1.68 queue label on merge_group only + v1.67 held PR runs + fast PR tier +"
-                             " v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group + hosted default on"
-                             " v1.63 main-only runner label + v1.62 pool overflow + v1.61 main-push group on v1.60 (customized)\n")
+                             " v1.73 draft gate skip under the merge queue + v1.70 held gate under the merge queue only +"
+                             " v1.69 needs-owner hold + v1.68 queue label on merge_group only + v1.67 held PR runs + fast PR tier +"
+                             " v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group +"
+                             " hosted default on v1.63 main-only runner label + v1.62 pool overflow +"
+                             " v1.61 main-push group on v1.60 (customized)\n")
 
     def test_merge_group_trigger_and_gate(self):
         # v1.64: a merge_group trigger (checks_requested), and CI Gate keeps
@@ -1063,11 +1067,11 @@ class PullRequestTarget(unittest.TestCase):
 
 class NightlyMisconfigAfterGate(unittest.TestCase):
     def steps(self):
-        for job in load(NIGHTLY)["jobs"].values():
+        for job in load(SCANS)["jobs"].values():
             steps = job.get("steps", [])
             if any(s.get("name", "").startswith("Trivy misconfiguration scan") for s in steps):
                 return steps
-        raise AssertionError("nightly.yml has no misconfiguration scan")
+        raise AssertionError("scans.yml has no misconfiguration scan")
 
     def test_scans_run_after_a_failed_gate(self):
         steps = self.steps()
