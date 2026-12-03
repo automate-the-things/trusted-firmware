@@ -212,6 +212,21 @@ class CiCryptoTiersTest(unittest.TestCase):
         self.assertEqual(missing_cortex_m_builds(self.ci), [],
                          "Cortex-M board tiers no ci.yml step builds")
 
+    def test_dropping_the_nucleo_step_is_reported(self):
+        lines = self.ci.splitlines(keepends=True)
+        hits = [i for i, l in enumerate(lines)
+                if l.lstrip().startswith("run:")
+                and "BOARD=nucleo-h563zi" in l]
+        self.assertTrue(hits, "ci.yml has no nucleo-h563zi run command")
+        dropped = "".join(l for i, l in enumerate(lines) if i not in hits)
+        self.assertIn(("nucleo-h563zi", "soft"),
+                      missing_cortex_m_builds(dropped))
+        no_tier = list(lines)
+        for i in hits:
+            no_tier[i] = no_tier[i].replace(" CRYPTO=soft", "")
+        self.assertIn(("nucleo-h563zi", "soft"),
+                      missing_cortex_m_builds("".join(no_tier)))
+
     def test_the_scan_sees_a_missing_step(self):
         builds = ci_firmware_builds(
             "make firmware BOARD=stm32h573i-dk CRYPTO=soft\n")
