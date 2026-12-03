@@ -4,9 +4,11 @@
 package tfw
 
 import (
+	"bytes"
 	"crypto/x509"
 	"encoding/asn1"
 	"errors"
+	"fmt"
 )
 
 // ApplicationEvidenceLen is the width of the value in the measurements claim
@@ -60,7 +62,9 @@ func AliasUCCS(der []byte) ([]byte, error) {
 
 // ApplicationEvidence returns the 32 bytes in the measurements claim (273) of
 // the claims set uccs: the value of the one sha-256 hash-entry of the one file,
-// "app", in the evidence CoSWID of the one [258, CoSWID] entry.
+// "app", in the evidence CoSWID of the one [258, CoSWID] entry. The claims set
+// is version 1 or version 2 (eat_profile 265 and submods 266 beside 273, see
+// SecurityEventDigest); either answers the same 32 bytes.
 //
 // The bytes are opaque. Which bytes they are is the device's choice: those a
 // running application supplied through tfw_app_evidence, or, where none did,
@@ -71,15 +75,11 @@ func AliasUCCS(der []byte) ([]byte, error) {
 func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error) {
 	var out [ApplicationEvidenceLen]byte
 
-	v, err := cborDecode(uccs)
+	c, err := readClaims(uccs)
 	if err != nil {
-		return out, evidenceErr("claims set: " + err.Error())
+		return out, err
 	}
-	claims, ok := v.(map[uint64]any)
-	if !ok {
-		return out, evidenceErr("claims set is not a map")
-	}
-	meas, ok := claims[273]
+	meas, ok := c.claims[claimMeasurements]
 	if !ok {
 		return out, evidenceErr("no measurements claim (273)")
 	}
@@ -98,7 +98,7 @@ func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error) {
 	if !ok {
 		return out, evidenceErr("measurement content is not a byte string")
 	}
-	v, err = cborDecode(tag)
+	v, err := cborDecode(tag)
 	if err != nil {
 		return out, evidenceErr("CoSWID: " + err.Error())
 	}
@@ -132,7 +132,131 @@ func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error) {
 	return out, nil
 }
 
-// SecurityEventDigest is a stub until the version-2 reader lands.
+// SecurityEventDigest returns the "a6" entry of the submods claim (266) of
+// the claims set uccs exactly as the device wrote it: the Detached Submodule
+// Digest [-16, SHA-256 digest] of the security-event record, 36 bytes
+// (82 2F 58 20 and the digest; TFW_HSM_DSD_LEN in src/core/hsm_digest.h).
+//
+// A version-1 claims set has no submods: the answer is nil, false and no
+// error. A claims set whose submods or eat_profile (265) is present but not
+// what the device writes (src/caps/uccs_v2.c) is an *EvidenceError, as is one
+// ApplicationEvidence refuses: the claims set is read whole. Whether the
+// digest matches a record is go-xkms's to decide.
 func SecurityEventDigest(uccs []byte) ([]byte, bool, error) {
-	return nil, false, nil
+	c, err := readClaims(uccs)
+	if err != nil {
+		return nil, false, err
+	}
+	if c.a6 == nil {
+		return nil, false, nil
+	}
+	return c.a6, true, nil
+}
+
+// Claim keys and values of the version-2 claims set (src/caps/uccs_v2.c).
+const (
+	claimEATProfile   = 265
+	claimSubmods      = 266
+	claimMeasurements = 273
+	uccsProfileV2     = "https://github.com/jeremyhahn/trusted-firmware/uccs/2"
+	submodSecurity    = "a6"
+	// dsdLen is the "a6" entry's width: 82 2F 58 20 and 32 digest bytes.
+	dsdLen = 36
+)
+
+// uccsClaims is a decoded claims set: every claim but submods as cborDecode
+// reads it, and the submods "a6" entry as raw bytes, nil when there is no
+// submods claim.
+type uccsClaims struct {
+	claims map[uint64]any
+	a6     []byte
+}
+
+// readClaims decodes a version-1 or version-2 claims set. The generic decoder
+// takes no text-keyed map and no negative integer, which only submods holds,
+// so the top-level map is walked here and submods read by its one shape.
+func readClaims(uccs []byte) (uccsClaims, error) {
+	var c uccsClaims
+	r := cborReader{b: uccs}
+	major, arg, err := r.head()
+	if err == nil && major != 5 {
+		// Not a map: report a decode error first, as a whole decode would.
+		if _, derr := cborDecode(uccs); derr != nil {
+			return c, evidenceErr("claims set: " + derr.Error())
+		}
+		return c, evidenceErr("claims set is not a map")
+	}
+	var n int
+	if err == nil {
+		n, err = r.count(arg)
+	}
+	if err != nil {
+		return c, evidenceErr("claims set: " + err.Error())
+	}
+	c.claims = make(map[uint64]any, n)
+	submods := false
+	for range n {
+		k, err := r.item(1)
+		if err != nil {
+			return c, evidenceErr("claims set: " + err.Error())
+		}
+		key, ok := k.(uint64)
+		if !ok {
+			return c, evidenceErr(fmt.Sprintf("claims set: map key %v is not an unsigned integer", k))
+		}
+		if _, dup := c.claims[key]; dup || (key == claimSubmods && submods) {
+			return c, evidenceErr(fmt.Sprintf("claims set: map key %d appears twice", key))
+		}
+		if key == claimSubmods {
+			submods = true
+			if c.a6, err = r.submods(); err != nil {
+				return c, evidenceErr("submods (266): " + err.Error())
+			}
+			continue
+		}
+		v, err := r.item(1)
+		if err != nil {
+			return c, evidenceErr("claims set: " + err.Error())
+		}
+		c.claims[key] = v
+	}
+	if len(r.b) != 0 {
+		return c, evidenceErr(fmt.Sprintf("claims set: %d trailing bytes after the item", len(r.b)))
+	}
+	if p, ok := c.claims[claimEATProfile]; ok {
+		if s, ok := p.(string); !ok || s != uccsProfileV2 {
+			return c, evidenceErr("eat_profile (265) is not " + uccsProfileV2)
+		}
+	}
+	return c, nil
+}
+
+// submods reads the submods claim's value: a map holding exactly the one
+// entry the device writes, "a6", a Detached Submodule Digest. It returns a
+// copy of that entry's bytes.
+func (r *cborReader) submods() ([]byte, error) {
+	major, arg, err := r.head()
+	if err != nil {
+		return nil, err
+	}
+	if major != 5 {
+		return nil, errors.New("not a map")
+	}
+	if arg != 1 {
+		return nil, fmt.Errorf("%d entries, not exactly %q", arg, submodSecurity)
+	}
+	k, err := r.item(2)
+	if err != nil {
+		return nil, err
+	}
+	if name, ok := k.(string); !ok || name != submodSecurity {
+		return nil, fmt.Errorf("key %v is not %q", k, submodSecurity)
+	}
+	// [-16, bstr .size 32]: 82, then 2F (major 1, argument 15), then 58 20.
+	if len(r.b) < dsdLen || !bytes.Equal(r.b[:4], []byte{0x82, 0x2F, 0x58, 0x20}) {
+		return nil, fmt.Errorf("%q is not a [-16, 32-byte SHA-256 digest] Detached Submodule Digest", submodSecurity)
+	}
+	a6 := bytes.Clone(r.b[:dsdLen])
+	r.b = r.b[dsdLen:]
+	return a6, nil
 }
