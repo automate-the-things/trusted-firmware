@@ -1688,6 +1688,30 @@ class RunnerLabelsTest(unittest.TestCase):
                 found = self.check(workflow)
                 self.assertEqual(found, [f"w.yml:{line}: <runs-on in a flow mapping>"])
 
+    def test_a_document_start_line_with_content_is_refused(self):
+        # A `---` line that carries content (`--- {jobs: ...}`) is not parsed.
+        jobs = "{jobs: {b: {runs-on: qwne}}}"
+        for workflow, line in (
+            ("--- " + jobs + "\n", 1),
+            ("on: push\n--- &w " + jobs + "\n", 2),
+            ("--- !!map\njobs:\n  b:\n    runs-on: qwne\n", 1),
+        ):
+            with self.subTest(workflow=workflow):
+                found = self.check(workflow)
+                self.assertEqual(found, [f"w.yml:{line}: <flow-style or ---prefixed root>"])
+
+    def test_a_flow_across_lines_is_refused(self):
+        # A plain scalar in a flow that goes on to the next line is not
+        # tracked: the flow is refused, and a quote on its next line hides
+        # no later job.
+        found = self.check(
+            "env: {NOTE: it is\n  'fine, x: y}\n"
+            "jobs:\n  build:\n    runs-on: qwne\n"
+        )
+        self.assertEqual(found, ["w.yml:1: <flow across lines>", "w.yml:5: qwne"])
+        found = self.check("jobs:\n  build:\n    runs-on: [self-hosted,\n      codex]\n")
+        self.assertEqual(found, ["w.yml:3: <flow across lines>"])
+
     def test_a_job_flow_mapping_on_the_next_line_is_reported(self):
         for workflow, line in (
             ("jobs:\n  build:\n    {runs-on: qwne, steps: [{run: echo ok}]}\n", 3),
