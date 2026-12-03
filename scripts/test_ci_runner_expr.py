@@ -411,10 +411,11 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_77(self):
+    def test_header_names_v1_79(self):
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.77 toolchain image by digest from ghcr.io + v1.76 ci:full INTEGRATION_PATTERN +"
+                             "# ci-template: v1.79 two-way runner overflow + v1.78 template-harness job (TEMPLATE_HARNESS_TEST=none) +"
+                             " v1.77 toolchain image by digest from ghcr.io + v1.76 ci:full INTEGRATION_PATTERN +"
                              " v1.73 draft gate skip under the merge queue + v1.70 held gate under the merge queue only + v1.69 needs-owner hold +"
                              " v1.68 queue label on merge_group only + v1.67 held PR runs + fast PR tier +"
                              " v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group + hosted default on"
@@ -987,17 +988,21 @@ class QueueRunnerLabel(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
 class QueueAgeOverflow(unittest.TestCase):
-    """Codex round 1 P1 on #1237: the v1.62 overflow. In a public repository a
-    queued bigdisk or bigdisk-docker job older than WAIT_LIMIT (600 s) sends
-    the run hosted when hosted has a free slot; a private repository, or one
-    whose PRIVATE is unset, keeps the balance. Ages 500 and 700 keep clear of
-    the 600 s edge."""
+    """Codex round 1 P1 on #1237: the v1.62 overflow, as ci-template v1.79
+    changed it (two-way overflow, Tenant Agent order 2026-12-03 05:45Z). In a
+    public repository a queued bigdisk or bigdisk-docker job older than OW
+    (90 s), with no hosted job queued that long, sends the run hosted whatever
+    CI_HOSTED_SHARE says; a queued hosted job older than OW with no
+    self-hosted backlog sends it self-hosted. A private repository, or one
+    whose PRIVATE is unset, keeps the balance, and both backlogs together keep
+    the v1.62 choice. Ages 60 and 120 keep clear of the 90 s edge (the
+    template's testdata/runner-select-tests.py parts O and W)."""
 
     balance, pick, assert_pick = BalancedPool.balance, BalancedPool.pick, BalancedPool.assert_pick
-    PUBLIC = {"PRIVATE": "false", "WAIT_LIMIT": "600"}
-    PRIVATE = {"PRIVATE": "true", "WAIT_LIMIT": "600"}
-    SAYS = ("::notice::runner selection: overflow: the oldest queued self-hosted job waited past 600s",
-            "hosted has a free slot (5 of 10)")
+    PUBLIC = {"PRIVATE": "false", "WAIT_LIMIT": "600", "OW": "90"}
+    PRIVATE = {"PRIVATE": "true", "WAIT_LIMIT": "600", "OW": "90"}
+    SELF_BACKLOG = "two-way overflow (v1.79), self-hosted backlogged"
+    HOSTED_BACKLOG = "two-way overflow (v1.79), hosted backlogged"
 
     @staticmethod
     def win(*extra):
@@ -1006,35 +1011,38 @@ class QueueAgeOverflow(unittest.TestCase):
 
     def test_old_bigdisk_queue_goes_hosted_in_a_public_repository(self):
         old = aged("queued", SH_BIGDISK, 700)
-        self.assert_pick("hosted", self.win(old), self.SAYS, extra_env=self.PUBLIC)
+        self.assert_pick("hosted", self.win(old), [self.SELF_BACKLOG], extra_env=self.PUBLIC)
         self.assert_pick("self", self.win(old), extra_env=self.PRIVATE)
-        self.assert_pick("self", self.win(old), extra_env={"WAIT_LIMIT": "600"})
+        self.assert_pick("self", self.win(old), extra_env={"WAIT_LIMIT": "600", "OW": "90"})
 
     def test_old_bigdisk_docker_queue_goes_hosted_in_a_public_repository(self):
         old = aged("queued", SH_DOCKER, 700)
-        self.assert_pick("hosted", self.win(old), ["overflow:"], extra_env=self.PUBLIC)
+        self.assert_pick("hosted", self.win(old), [self.SELF_BACKLOG], extra_env=self.PUBLIC)
         self.assert_pick("self", self.win(old), extra_env=self.PRIVATE)
 
-    def test_a_queue_within_the_limit_stays_self_hosted(self):
+    def test_a_queue_within_ow_stays_self_hosted(self):
         for labels in (SH_BIGDISK, SH_DOCKER):
             with self.subTest(labels=labels):
-                self.assert_pick("self", self.win(aged("queued", labels, 500)), extra_env=self.PUBLIC)
-                self.assert_pick("hosted", self.win(aged("queued", labels, 700)), extra_env=self.PUBLIC)
+                self.assert_pick("self", self.win(aged("queued", labels, 60)), extra_env=self.PUBLIC)
+                self.assert_pick("hosted", self.win(aged("queued", labels, 120)), extra_env=self.PUBLIC)
 
     def test_the_oldest_queued_job_decides(self):
-        young = [aged("queued", SH_BIGDISK, 100), aged("queued", SH_BIGDISK, 200)]
+        young = [aged("queued", SH_BIGDISK, 30), aged("queued", SH_BIGDISK, 60)]
         self.assert_pick("self", self.win(*young), extra_env=self.PUBLIC)
-        self.assert_pick("hosted", self.win(*young, aged("queued", SH_BIGDISK, 700)), extra_env=self.PUBLIC)
+        self.assert_pick("hosted", self.win(*young, aged("queued", SH_BIGDISK, 120)), extra_env=self.PUBLIC)
 
-    def test_an_old_job_in_progress_or_hosted_is_no_wait(self):
+    def test_an_old_job_in_progress_is_no_wait_and_an_old_hosted_queue_stays_self_hosted(self):
         routes = pool(h=4, extra=[aged("in_progress", SH_BIGDISK, 5000), aged("queued", HOSTED_LABELS, 5000)])
-        self.assert_pick("self", routes, extra_env=self.PUBLIC)
+        self.assert_pick("self", routes, [self.HOSTED_BACKLOG], extra_env=self.PUBLIC)
 
-    def test_a_full_hosted_pool_takes_no_overflow(self):
+    def test_a_used_hosted_share_still_takes_the_overflow(self):
         old = aged("queued", SH_BIGDISK, 700)
-        self.assert_pick("self", pool(h=10, extra=[old]), ["the hosted pool is full (10 of 10)"],
-                         extra_env=self.PUBLIC)
-        self.assert_pick("hosted", pool(h=9, extra=[old]), ["overflow:", "(9 of 10)"], extra_env=self.PUBLIC)
+        self.assert_pick("hosted", pool(h=10, extra=[old]), [self.SELF_BACKLOG], extra_env=self.PUBLIC)
+
+    def test_both_backlogged_keep_the_v1_62_choice(self):
+        both = [aged("queued", SH_BIGDISK, 700), aged("queued", HOSTED_LABELS, 120)]
+        self.assert_pick("hosted", self.win(*both),
+                         ["overflow: the oldest queued self-hosted job waited past 600s"], extra_env=self.PUBLIC)
 
 
 class PullRequestTarget(unittest.TestCase):
