@@ -101,7 +101,8 @@ class _Scanner:
     string literals are single-quoted. A quote opens a scalar only at the
     start of a value or inside an expression; a value starts at the start of
     a line (see line), after a `- ` item indicator there, after a `:` that a
-    blank or the end of the text follows, and after a `,`, `[` or `{` outside
+    blank or the end of the text follows, after a `:` that directly follows
+    a quoted key inside a flow (`{"a":"b"}`), and after a `,`, `[` or `{` outside
     quotes and expressions; a node property there (`&a `, `!!str `, as in
     `{NOTE: &n "text"}`) leaves the value to start after it. A quote inside a plain scalar (`say "hello`,
     `{NOTE: it is 'fine}`) is text, as is a `[`, `]`, `{` or `}` inside a
@@ -114,10 +115,15 @@ class _Scanner:
         self.start = True
         # Whether the walk is inside a node property's name (`&a`, `!t`).
         self.prop = False
+        # Whether a quoted scalar has just closed (blanks aside): inside a
+        # flow it is a key, and a `:` right after it starts a value.
+        self.key = False
 
     def line(self):
-        """Mark the start of a new line: a value may start on it."""
+        """Mark the start of a new line: a value may start on it. A quoted
+        key's state carries over only inside a flow, which crosses lines."""
         self.prev, self.start, self.prop = " ", True, False
+        self.key = self.key and self.nest > 0
 
     def feed(self, text):
         """Yield (index, char, top) for each character of text; top is True
@@ -132,23 +138,28 @@ class _Scanner:
                     step = 2
                 elif c == "'":
                     self.quote = None
+                    self.key = True
             elif self.quote == '"':
                 if c == "\\":
                     step = 2
                 elif c == '"':
                     self.quote = None
+                    self.key = True
             elif text.startswith("${{", i):
                 self.expr += 1
+                self.key = False
                 self.start = False
                 step = 3
             elif self.expr and text.startswith("}}", i):
                 self.expr -= 1
+                self.key = False
                 step = 2
             elif self.prop and not self.expr and c not in " \t,[]{}":
                 # An anchor's or tag's name: the value still starts after it.
                 top = True
             elif c in "'\"" and (self.expr or self.start):
                 self.quote = c
+                self.key = False
                 self.start = False
             elif not self.expr and self.start and c in "&!":
                 # A node property (`&a`, `!!str`) at a value start, in a
@@ -163,7 +174,12 @@ class _Scanner:
                     self.nest += 1
                 elif c in "]}" and flow:
                     self.nest -= 1
-                if (c in "[{" and flow) or c == "," or (c == ":" and follow in ("", " ", "\t")):
+                # A `:` right after a quoted key in a flow starts a value
+                # with no blank after it (`{"a":"b"}`); a plain key's does not.
+                key = self.key and self.nest > 0
+                if c not in " \t":
+                    self.key = False
+                if (c in "[{" and flow) or c == "," or (c == ":" and (follow in ("", " ", "\t") or key)):
                     self.start = True
                 elif c == "-" and self.start and follow in ("", " ", "\t"):
                     pass
