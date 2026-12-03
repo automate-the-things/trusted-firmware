@@ -429,7 +429,7 @@
 # customized: v1.56's "SPEC and ROADMAP agree" step is not adopted yet: docs/SPEC.md's maintenance row status `standing` fails scripts/spec-roadmap-check.py; it adopts after a docs PR makes the check pass on main.
 # customized: the Row job's if: adds the schedule clause every job that needs preflight carries here (a no-op on pull_request).
 # customized: the Signatures job stays in ci.yml (no signatures.yml in this repository yet).
-# customized: no publish-images job: .github/actionlint.yaml has no `release` label yet, and RELEASE_RUNNER is unset.
+# customized: no publish-images job yet: it waits on the release runner, RELEASE_RUNNER and an owner ruling (#615 slice 2).
 # customized: preflight keeps the v1.65/v1.66 balanced runs-on expression and its 10-minute timeout; v1.76's ubuntu-latest preflight is not adopted (the balanced runner pool, ruling 1149, DS-10280).
 # customized: v1.77's ghcr.io digest pull runs in the image job before the forge registry login, and make docker-images (scripts/ensure-image.sh, daemon first) reuses the pulled tag; image and lint-gates set no CI_IMAGE_NAMESPACE (Gitea retired, ruling 688), so off github.com the pull misses and the job builds.
 # customized: CI Gate keeps its `unlabeled` if: clause and its 10-minute timeout beside v1.73's draft skip; v1.30's 5-minute gate timeout is not adopted.
