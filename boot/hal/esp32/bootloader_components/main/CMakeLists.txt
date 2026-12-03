@@ -102,3 +102,9 @@ target_linker_script(${COMPONENT_LIB} INTERFACE "${scripts}")
 if(IDF_TARGET STREQUAL "esp32c3")
     target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/layer0.ld")
 endif()
+# On the P4, the gate and the rollback floor in iram_loader_seg: with the
+# tfw_floor record they no longer fit iram_seg (layer0_p4.ld), read first as
+# layer0.ld is on the C3.
+if(IDF_TARGET STREQUAL "esp32p4")
+    target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/layer0_p4.ld")
+endif()
