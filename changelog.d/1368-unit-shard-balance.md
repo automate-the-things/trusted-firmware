@@ -1,0 +1,1 @@
+- **Unit shards rebalanced** (#1368). `xkms-coverage` moves from `make test-shard-2` to `make test-shard-1`; main push run 47018597725 measured the shards' test steps at 11.5, 15.2 and 13.6 min, so the longest leg drops by about 1.5 min.
