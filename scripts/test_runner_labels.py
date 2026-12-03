@@ -543,6 +543,29 @@ def _indent(line):
     return len(line) - len(line.lstrip())
 
 
+def _next_line_node(lines, i, col):
+    """Return (index, node) for the value of an entry or item at column col
+    whose value is empty on its own line (`NOTE:`, `NOTE: &a # c`, `-`) and
+    starts on a later line: past blank and comment lines, a deeper line that
+    is no entry or item itself and opens a quoted scalar, a flow or a block
+    scalar header (`  "first`, `  &a 'x`, `  |`). The index is the line after
+    that node's line, so the caller tracks the scalar from there; (i, "")
+    when the value is no such node."""
+    j = i
+    while j < len(lines) and (
+        not lines[j].strip() or lines[j].lstrip().startswith("#")
+    ):
+        j += 1
+    if j == len(lines) or _indent(lines[j]) <= col:
+        return i, ""
+    if _line_node(lines[j])[0] is not None:
+        return i, ""
+    node = _node(lines[j])
+    if node[:1] in ("'", '"', "[", "{") or BLOCK_SCALAR.fullmatch(node):
+        return j + 1, node
+    return i, ""
+
+
 def _scalar_lines(lines):
     """Return the indexes of the lines inside a multi-line scalar, which hold
     no keys: the content lines of every block scalar, the lines after a `|`
@@ -563,6 +586,8 @@ def _scalar_lines(lines):
         col, value = _line_node(lines[i])
         i += 1
         node = "" if value is None else _node(value)
+        if value is not None and not node:
+            i, node = _next_line_node(lines, i, col)
         if BLOCK_SCALAR.fullmatch(node):
             while i < len(lines) and (
                 not lines[i].strip() or _indent(lines[i]) > col
