@@ -1344,12 +1344,13 @@ permissions:
   contents: read
 
 env:
-  # CUSTOMIZE: sdk/go's measured floor, below the template's 90. The total is
-  # 59.7% under the image job's sdk/go -race step (unit tests and the tfwsim
-  # cross-implementation suite); raising it to 90 is tracked debt, not a
-  # waiver. The C firmware's floor is `make coverage`'s, and sdk/go's and
+  # The template's 90 (DS-11233, CI Wave 1, #1368). It is the floor of the
+  # Unit and race [race] leg's sdk/go -race step (unit tests and the tfwsim
+  # cross-implementation suite), which measured 98.0% on main push run
+  # 47018597725; the 59 it replaces was the 59.7% measured when it was
+  # set. The C firmware's floor is `make coverage`'s, and sdk/go's and
   # xkms/'s 90 are sdk-coverage's and xkms-coverage's, all in `make test`.
-  COVERAGE_THRESHOLD: 59
+  COVERAGE_THRESHOLD: 90
   # CUSTOMIZE (v1.9.2): the repo's full build-tag set, SPACE separated — the go
   # tool's own form. Leave EMPTY if no package is tag-gated. Every analysis step
   # below derives its own form from this ONE value; never write the tag list
