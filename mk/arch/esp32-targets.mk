@@ -63,7 +63,7 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	@# The bootloader component reads these beside the sdkconfig: the board's
 	@# directory and layer 0's verify, and the key slot with the image key in it.
 	@mkdir -p $(ESP_L0_GEN)
-	@printf 'set(TFW_BOARD_DIR "%s")\nset(TFW_L0_VERIFY "%s")\nadd_compile_definitions(TFW_L0_FUSE_FLOOR=%s)\n' \
+	@printf 'set(TFW_BOARD_DIR "%s")\nset(TFW_L0_VERIFY "%s")\nset(TFW_L0_FUSE_FLOOR "%s")\n' \
 	   "$(abspath $(BOARD_DIR))" "$(ESP_L0_VERIFY)" "$(ESP_L0_FUSE_FLOOR)" > $(ESP_L0_GEN)/tfw_l0.cmake
 	@python $(ESP_L0_SEAL) keyslot $(ESP_IMAGE_KEY) $(ESP_L0_GEN)/p256_key_slot.c > $(ESP_L0_GEN)/pin.hex
 	@$(TFWPROV_BIN) --bake-eeprom --serial $(or $(SERIAL),$(PLATBAKE_CHECK_SERIAL)) \
