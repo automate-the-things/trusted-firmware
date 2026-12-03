@@ -1446,6 +1446,28 @@ class RunnerLabelsTest(unittest.TestCase):
         line = (head + body).count("\n") + 2
         self.assertEqual(self.check(head + body + after), [f"w.yml:{line}: qwne"])
 
+    def test_a_scalar_on_the_line_after_an_empty_value_is_tracked(self):
+        # Codex P1 on #1358: a quoted or block scalar that starts on the line
+        # after `NOTE:` (or a bare `-`) is a scalar, so a `text: 'foo` line in
+        # it opens no quote that would hide every later job.
+        jobs = "jobs:\n  build:\n    runs-on: qwne\n    steps: [{run: echo ok}]\n"
+        for env in (
+            "env:\n  NOTE:\n    \"first\n      text: 'foo\n      last\"\n",
+            "env:\n  NOTE:\n    'first\n      text: \"foo\n      last'\n",
+            "env:\n  NOTE: # c\n\n    # c\n    \"first\n      text: 'foo\n      last\"\n",
+            "env:\n  NOTE: &n\n    !!str \"first\n      text: 'foo\n      last\"\n",
+            "env:\n  NOTE:\n    |\n      text: 'foo\n      last\n",
+            "env:\n  NOTE:\n    >-\n      text: 'foo\n",
+            "env:\n  L:\n    -\n      \"first\n        text: 'foo\n        last\"\n",
+        ):
+            with self.subTest(env=env):
+                line = env.count("\n") + 3
+                self.assertEqual(self.check(env + jobs), [f"w.yml:{line}: qwne"])
+        # A next-line plain scalar or a shallower line is no scalar opener.
+        env = "env:\n  NOTE:\n  \"X\": 'a'\n"
+        line = env.count("\n") + 3
+        self.assertEqual(self.check(env + jobs), [f"w.yml:{line}: qwne"])
+
     def test_a_quote_in_a_trailing_comment_opens_no_quoted_scalar(self):
         jobs = "jobs:\n  build:\n    runs-on: ubuntu-latest\n"
         step = "    steps:\n      - run: "
