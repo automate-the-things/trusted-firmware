@@ -824,11 +824,38 @@ unchanged (`SECURE_BOOT_EN` False, `SPI_BOOT_CRYPT_CNT` disabled,
 `KEY_PURPOSE_0` to `_5` `USER`, `DIS_DOWNLOAD_MODE` False, `WR_DIS` 0, `RD_DIS`
 0, `SECURE_VERSION` 0); file SHA-256 `f7abbbc6…f529a1f`, and `49eda9c1…96eb7649`
 over its 277 lines left without the MAC, chip-id, unique-id, key-block and
-esptool progress lines. `esptool read-flash 0 ALL`: FLASH_BEFORE.
+esptool progress lines. `esptool read-flash 0 ALL`: 33 554 432 bytes, SHA-256 `efa87c4a…3fcfc6b8`
+(its first `0xA2000` bytes, the span the procedure rewrites, `36e683cc…34d0b703`).
+The board ran the image of "Run 2026-11-19, hw-561b" (`tfw-l0: app at 0x20000
+verified, measurement 53ab8cb3…5006ea2`, `App version: …-g2195e2cf`), up on a
+dev-VLAN lease, and `wirecheck -addr 192.0.2.80:21574 -board 0x80 -tier 0`
+passed on it.
+
+**Slice 0 step 6: provisioning.** `make esp32-build BOARD=esp32p4-poe
+CRYPTO=none ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, no
+`ESP_IMAGE_KEY` (the development key, the default), from this branch at
+`f1e8fefc`; `sdkconfig`: `# CONFIG_SECURE_BOOT is not set`, `#
+CONFIG_SECURE_FLASH_ENC_ENABLED is not set`, `# CONFIG_TFW_ETH_STATIC_IP is not
+set`. Then the procedure's step 3 alone: one `write-flash` of `bootloader.bin`
+(`0x2000`, SHA-256 `219b2f7c…91f252e8`), `partition-table.bin` (`0x10000`,
+`73543a38…bae158689`), `tfw_plat.bin` (`0x11000`, `6ed6bb7d…3749dac`) and the
+sealed `trusted-firmware.bin` (`0x20000`, `7b057185…3113981a`): four `Hash of
+data verified.`. The procedure's step 2, the erase of `0x12000`–`0x16FFF`, was
+not run: this lane's writes were the four images only, and the board boots
+`ota_0` without it. One RTS reset: `tfw-l0: app at 0x20000 verified,
+measurement 4ba604ff…f1b5a084`, `boot: Loaded app from partition at offset
+0x20000`, `App version: …-gf1e8fefc`, `tfw-eth: link up` on the same lease;
+`wirecheck … -tier 0`: `caps proto 2.0 fw 0.1.0 board 0x80 pins 17 tier 0
+features 0x000007ff`, `wirecheck: ok`. `espefuse summary` after: SHA-256
+`f7abbbc6…f529a1f`, byte for byte the "before" file. Nothing burned, nothing
+locked. From here every app this tree seals with the default key boots on the
+board.
+
+**Slice 1.**
 
 | Step | Command | Result |
 |---|---|---|
-| provision | TODO | TODO |
+| 1 | `espefuse summary` | the "before" file above |
 
 ## Restore
 
