@@ -684,7 +684,9 @@ class MainProof(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         v = re.search(r"^verdict=(.*)$", o, re.M)
         pr = re.search(r"^proof=(.*)$", o, re.M)
-        return (v.group(1) if v else None), (pr.group(1) if pr else None), r.stdout + r.stderr, urls
+        # The guard writes `proof` on `proven` only (test_schedule_guard.py
+        # wants one output line otherwise); an unset step output reads ''.
+        return (v.group(1) if v else None), (pr.group(1) if pr else ""), r.stdout + r.stderr, urls
 
     def test_p0_guard_reads_only_env_and_github_api(self):
         self.assertNotIn("${{", self.script)
