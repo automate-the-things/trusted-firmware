@@ -106,8 +106,9 @@ class _Scanner:
     quotes and expressions; a node property there (`&a `, `!!str `, as in
     `{NOTE: &n "text"}`) leaves the value to start after it. A quote inside a plain scalar (`say "hello`,
     `{NOTE: it is 'fine}`) is text, as is a `[`, `]`, `{` or `}` inside a
-    plain scalar outside any flow (`run: echo '{a}'`). The state carries over from one feed to
-    the next, so a flow can be walked line by line."""
+    plain scalar outside any flow (`run: echo '{a}'`). A flow is walked on
+    one line only: one that goes on to the next line is refused (see
+    MULTI_LINE_FLOW)."""
 
     def __init__(self):
         self.quote, self.expr, self.nest, self.prev = None, 0, 0, " "
@@ -118,12 +119,6 @@ class _Scanner:
         # Whether a quoted scalar has just closed (blanks aside): inside a
         # flow it is a key, and a `:` right after it starts a value.
         self.key = False
-
-    def line(self):
-        """Mark the start of a new line: a value may start on it. A quoted
-        key's state carries over only inside a flow, which crosses lines."""
-        self.prev, self.start, self.prop = " ", True, False
-        self.key = self.key and self.nest > 0
 
     def feed(self, text):
         """Yield (index, char, top) for each character of text; top is True
@@ -341,9 +336,9 @@ def _continued(lines, i, col):
 
 def _anchor(text, i, anchors, lines=None, col=None):
     """Record in anchors the anchor of a raw node on line i, and those of the
-    items of a flow node, as {name: [(line, node)]}; return the last line the
-    node takes. In a block (lines given) a flow node may span lines, and an
-    empty node or a block scalar header anchors a block node, recorded as
+    items of a flow node, as {name: [(line, node)]}. In a block (lines
+    given) a flow node that does not close on its line is recorded as None
+    (it is refused, see MULTI_LINE_FLOW), and an empty node or a block scalar header anchors a block node, recorded as
     None; in a flow an empty node is an empty scalar. A scalar whose value
     goes on to deeper lines (col, the column of its key or `-`, given) is
     recorded as None too: an alias to it fails closed rather than resolve to
@@ -351,11 +346,9 @@ def _anchor(text, i, anchors, lines=None, col=None):
     text = _strip_comment(text).strip()
     props = PROPS.match(text)
     names = re.findall(r"(?:^|\s)&(\S+)", props.group(0)) if props else []
-    node, last = text[props.end() if props else 0 :].strip(), i
+    node = text[props.end() if props else 0 :].strip()
     if lines is not None and node.startswith(("[", "{")):
-        node, last = _flow(lines, i, node)
-        if node is None:
-            last = i
+        node = _flow(node)
     if lines is not None and node is not None:
         if not node or BLOCK_SCALAR.fullmatch(node):
             node = None
@@ -367,19 +360,18 @@ def _anchor(text, i, anchors, lines=None, col=None):
             _anchor((pair.group(2) or "") if pair else part, i, anchors)
     for name in names:
         anchors.setdefault(name, []).append((i, node))
-    return last
 
 
 def _anchors(lines, skip):
     """Return the anchors of every mapping value and list item in lines (see
     _anchor), outside multi-line scalar content (skip, see _scalar_lines)."""
-    anchors, last = {}, -1
+    anchors = {}
     for i, line in enumerate(lines):
-        if i <= last or i in skip:
+        if i in skip:
             continue
         col, value = _line_node(line)
         if value is not None:
-            last = _anchor(value, i, anchors, lines, col)
+            _anchor(value, i, anchors, lines, col)
     return anchors
 
 
@@ -451,46 +443,25 @@ def _value_labels(value, anchors, i):
     yield from _labels(value, anchors, i)
 
 
-def _flow(lines, i, value):
-    """Return (value, last): a flow list or mapping `value` opened on line i
-    joined with the following lines up to `last`, the line where it closes;
-    (value, i) when it is not a flow or closes on line i, (None, len(lines))
-    when it never closes. It closes at the bracket that brings it back to
-    depth 0 outside quoted scalars and expressions, so a `]`, `}` or `}}`
-    inside an open quoted label does not end it; a ` # comment` on a
-    following line is dropped only outside them too. The lines join with a
-    blank, each stripped, except across a line break inside a quoted scalar:
-    there the break and the blanks around it are kept, so a quoted label
-    folds as YAML folds it (`"qw\\` then `ne"` is `qwne`, see
-    _decode_quoted)."""
-    if not value.startswith(("[", "{")):
-        return value, i
-    scanner, joined = _Scanner(), ""
-    for j in range(i, len(lines)):
-        # A line that starts inside a quoted scalar is kept raw, its line
-        # break and blanks included, for _decode_quoted to fold; any other
-        # line is stripped and joins with a blank, as the folded line break
-        # of a flow.
-        inside = scanner.quote is not None
-        text = value if j == i else lines[j]
-        if j > i:
-            joined += "\n" if inside else " "
-        if not inside:
-            text = text.lstrip()
-            scanner.line()
-        end = len(text)
-        for k, c, top in scanner.feed(text):
-            if _is_comment(scanner, c, top):
-                end = k
-                break
-            if top and c in "]}" and not scanner.nest:
-                return joined + text[: k + 1], j
-        text = text[:end]
-        joined += text if scanner.quote is not None else text.rstrip()
-    return None, len(lines)
+def _flow(value):
+    """Return a flow list or mapping value up to the bracket that brings it
+    back to depth 0 on its line, outside quoted scalars and expressions (a
+    `]`, `}` or `}}` inside a quoted label does not end it), or None when it
+    does not close on its line: a flow across lines is not parsed, it is
+    refused (see MULTI_LINE_FLOW)."""
+    scanner = _Scanner()
+    for k, c, top in scanner.feed(value):
+        if _is_comment(scanner, c, top):
+            break
+        if top and c in "]}" and not scanner.nest:
+            return value[: k + 1]
+    return None
 
 
 FLOW_RUNS_ON = "<runs-on in a flow mapping>"
+MULTI_LINE_FLOW = "<flow across lines>"
+REFUSED_ROOT = "<flow-style or ---prefixed root>"
+DOC_CONTENT = re.compile(r"^(?:---|\.\.\.)\s")
 FLOW_KEY = re.compile(KEY_TOKEN + r"\s*:")
 
 
@@ -547,7 +518,7 @@ def _next_line_node(lines, i, col):
     """Return (index, node) for the value of an entry or item at column col
     whose value is empty on its own line (`NOTE:`, `NOTE: &a # c`, `-`) and
     starts on a later line: past blank and comment lines, a deeper line that
-    is no entry or item itself and opens a quoted scalar, a flow or a block
+    is no entry or item itself and opens a quoted scalar or a block
     scalar header (`  "first`, `  &a 'x`, `  |`). The index is the line after
     that node's line, so the caller tracks the scalar from there; (i, "")
     when the value is no such node."""
@@ -561,7 +532,7 @@ def _next_line_node(lines, i, col):
     if _line_node(lines[j])[0] is not None:
         return i, ""
     node = _node(lines[j])
-    if node[:1] in ("'", '"', "[", "{") or BLOCK_SCALAR.fullmatch(node):
+    if node[:1] in ("'", '"') or BLOCK_SCALAR.fullmatch(node):
         return j + 1, node
     return i, ""
 
@@ -578,9 +549,8 @@ def _scalar_lines(lines):
     quoted scalar. The quote is tracked on the comment-stripped value, past
     any anchor or tag (`&n "a`, `!!str "a` open a quote), and
     ends at its closing quote, so a quote in a trailing comment
-    (`name: "CI" # "x`, `done" # "x`) opens nothing. A value that opens a
-    flow (`{NOTE: "a`, `[ "a`) is walked to where the flow closes, and a
-    line of it that starts inside a quoted scalar is skipped too."""
+    (`name: "CI" # "x`, `done" # "x`) opens nothing. A flow is not walked
+    past its line: one that goes on is refused (see MULTI_LINE_FLOW)."""
     skip, i = set(), 0
     while i < len(lines):
         col, value = _line_node(lines[i])
@@ -594,21 +564,14 @@ def _scalar_lines(lines):
             ):
                 skip.add(i)
                 i += 1
-        elif node[:1] in ("'", '"', "[", "{"):
-            flow = node[0] in "[{"
+        elif node[:1] in ("'", '"'):
             scanner = _Scanner()
             for _ in scanner.feed(node):
                 pass
-            while i < len(lines) and (
-                scanner.quote is not None or (flow and scanner.nest > 0)
-            ):
-                if scanner.quote is not None:
-                    skip.add(i)
-                scanner.line()
-                for _, c, top in scanner.feed(lines[i]):
-                    if _is_comment(scanner, c, top):
-                        break
-                    if not flow and scanner.quote is None:
+            while i < len(lines) and scanner.quote is not None:
+                skip.add(i)
+                for _ in scanner.feed(lines[i]):
+                    if scanner.quote is None:
                         break
                 i += 1
     return skip
@@ -677,8 +640,8 @@ def _block_text(header, content, col, eol=True):
 
 def _read_value(lines, i, col, value, skip, eol=True):
     """Return (value, last): the raw value of a key or `-` at column col on
-    line i, read to `last`, the last line it takes; (None, len(lines)) for a
-    flow that never closes. The value is decoded before any label is read
+    line i, read to `last`, the last line it takes; (None, i) for a flow
+    that does not close on line i (refused, see MULTI_LINE_FLOW). The value is decoded before any label is read
     from it, and a label it holds is reported at line i, its key's line:
     - a block scalar header (`>-`, `|`, anchored, tagged or with a
       ` # comment`) is the text of its content lines, every blank line or
@@ -686,7 +649,7 @@ def _read_value(lines, i, col, value, skip, eol=True):
       returned as a _Decoded label, whitespace and all; eol is whether the
       file ends with a line break, which matters to content that reaches
       the end of the file;
-    - a flow list or mapping is read to the line where it closes (_flow);
+    - a flow list or mapping is read on its line (_flow);
     - a plain or quoted scalar takes the following lines deeper than col
       that are not a key, an item, a comment or block scalar content
       (skip), joined with a blank as YAML folds them, so `${{ matrix.os`
@@ -701,7 +664,7 @@ def _read_value(lines, i, col, value, skip, eol=True):
         text = _block_text(node, lines[i + 1 : j], col, eol or j < len(lines))
         return _Decoded(text), j - 1
     if node.startswith(("[", "{")):
-        return _flow(lines, i, node)
+        return _flow(node), i
     if not node or node.startswith("*"):
         return node, i
     if value[len(_strip_comment(value)) :]:
@@ -780,12 +743,15 @@ def _job_keys(lines, skip):
     outside multi-line scalar content (skip, see _scalar_lines): keys holds
     the indexes of the lines of the direct keys of each job,
     `jobs.<job>.<key>`, by indent as the file writes them (each job key one
-    level deeper than `jobs:`, its keys the next level); flows holds the
-    indexes of the lines where the value of the `jobs:` key or of a job key
-    opens a flow mapping with a `runs-on` key in it (see _flow_runs_on), on
-    the key's line or the next deeper one (see _next_flow), read to where
-    the flow closes. A flow value's continuation lines are not keys."""
-    keys, flows = set(), set()
+    level deeper than `jobs:`, its keys the next level); flows maps each
+    line the reader refuses to its fixed label, which no allowlist accepts:
+    a flow that does not close on its line, anywhere in the file
+    (MULTI_LINE_FLOW); a root that is a flow collection, or a `---` line
+    with content (REFUSED_ROOT), after which nothing more is read; and a
+    `jobs:` key or job key whose value, on its line or the next deeper one
+    (see _next_flow), is a flow mapping with a `runs-on` key in it
+    (FLOW_RUNS_ON, see _flow_runs_on)."""
+    keys, flows = set(), {}
     in_jobs, job_indent, key_indent, last = False, None, None, -1
     # The root mapping's indent: that of the document's first key line,
     # which YAML lets sit at any column (`  on: push` then `  jobs:`).
@@ -795,6 +761,9 @@ def _job_keys(lines, skip):
             continue
         if not line.strip() or line.lstrip().startswith("#"):
             continue
+        node = _node(_line_node(line)[1] or line)
+        if node.startswith(("[", "{")) and _flow(node) is None:
+            flows[i] = MULTI_LINE_FLOW
         if line.startswith("%") or DOC_MARK.match(line):
             # A directive, or a document start or end: a new root follows.
             in_jobs, root = False, None
@@ -802,12 +771,10 @@ def _job_keys(lines, skip):
         indent, entry = _indent(line), ENTRY.match(line)
         if root is None:
             root = indent
-        if indent <= root and not entry and _node(line).startswith(("[", "{")):
-            # A root flow collection (`{on: push, jobs: {...}}`) is not
-            # parsed: report it, so the test fails closed on it.
-            flows.add(i)
-            in_jobs, last = False, _flow(lines, i, _node(line))[1]
-            continue
+        root_flow = indent <= root and not entry and _node(line).startswith(("[", "{"))
+        if root_flow or DOC_CONTENT.match(line):
+            flows[i] = REFUSED_ROOT
+            break
         if indent <= root:
             in_jobs = bool(entry) and _key_name(entry.group(2)) == "jobs"
             job_indent = key_indent = None
@@ -822,11 +789,6 @@ def _job_keys(lines, skip):
             key_indent = indent
             if entry:
                 keys.add(i)
-                node = _node(entry.group(3) or "")
-                if node.startswith(("[", "{")):
-                    value, end = _flow(lines, i, node)
-                    if value is not None:
-                        last = end
             continue
         else:
             continue
@@ -834,16 +796,17 @@ def _job_keys(lines, skip):
             continue
         # The `jobs:` line or a job-key line: its value may be a flow, on
         # its line or, when the key's value is empty, on the next deeper one.
-        node = _node(entry.group(3) or "")
+        j, node = i, _node(entry.group(3) or "")
         if not node:
-            i, node = _next_flow(lines, i, skip)
+            j, node = _next_flow(lines, i, skip)
+            last = j
         if node.startswith("{"):
-            value, last = _flow(lines, i, node)
+            value = _flow(node)
             if value is None:
-                value, last = node, i
+                flows[j] = MULTI_LINE_FLOW
             # A job's keys: depth 1 of a job's flow, 2 of the `jobs:` flow.
-            if _flow_runs_on(value, 2 if indent <= root else 1):
-                flows.add(i)
+            elif _flow_runs_on(value, 2 if indent <= root else 1):
+                flows[j] = FLOW_RUNS_ON
     return keys, flows
 
 
@@ -918,7 +881,7 @@ def plain_labels(text):
         if i in skip or i <= done:
             continue
         if i in flows:
-            yield i + 1, FLOW_RUNS_ON
+            yield i + 1, flows[i]
         key = RUNS_ON.match(line) if i in keys else None
         if not key or _key_name(key.group(2)) != "runs-on":
             continue
@@ -1081,20 +1044,6 @@ class RunnerLabelsTest(unittest.TestCase):
             found = self.check(f"jobs:\n  build:\n    {key}: qwne\n")
             self.assertEqual(found, ["w.yml:3: qwne"])
 
-    def test_a_flow_value_across_lines_is_read(self):
-        found = self.check(
-            "jobs:\n  build:\n    runs-on: [self-hosted,\n      qwne]\n"
-        )
-        self.assertEqual(found, ["w.yml:3: qwne"])
-        found = self.check(
-            "jobs:\n  build:\n    runs-on: {group: g,\n      labels: qwne}\n"
-        )
-        self.assertEqual(found, ["w.yml:3: qwne"])
-        found = self.check(
-            "jobs:\n  build:\n    runs-on: [self-hosted,\n      codex]\n"
-        )
-        self.assertEqual(found, [])
-
     def test_a_quoted_mapping_key_is_read(self):
         for key in ("'labels'", '"labels"'):
             found = self.check(
@@ -1122,11 +1071,6 @@ class RunnerLabelsTest(unittest.TestCase):
         # A quoted flow key's `:` needs no blank after it (`{"NOTE":"a"}`), so
         # the quote right after it opens the value, and a quote inside that
         # value does not hide the later jobs as scalar text.
-        found = self.check(
-            "env: {\"NOTE\":\"first\n  text: 'foo\n  last\"}\n"
-            "jobs:\n  build:\n    runs-on: qwne\n    steps: [{run: echo ok}]\n"
-        )
-        self.assertEqual(found, ["w.yml:6: qwne"])
         found = self.check("jobs:\n  build:\n    runs-on: {\"labels\":qwne}\n")
         self.assertEqual(found, ["w.yml:3: qwne"])
         found = self.check("jobs:\n  build:\n    runs-on: {'labels':codex}\n")
@@ -1188,22 +1132,6 @@ class RunnerLabelsTest(unittest.TestCase):
         self.assertEqual(self.check(f"{head}        - qwne\n"), ["w.yml:6: qwne"])
         self.assertEqual(self.check(f"{head}        - codex\n"), [])
 
-    def test_a_labels_flow_list_across_lines_is_read(self):
-        head = "jobs:\n  build:\n    runs-on:\n      group: g\n      labels: [self-hosted,\n"
-        self.assertEqual(self.check(f"{head}        qwne]\n"), ["w.yml:5: qwne"])
-        self.assertEqual(self.check(f"{head}        codex]\n"), [])
-        self.assertEqual(self.check(f"{head}        qwne\n"), [])
-
-    def test_a_next_line_flow_value_across_lines_is_read(self):
-        head = "jobs:\n  build:\n    runs-on:\n"
-        for value, want in (
-            ("      [self-hosted,\n       qwne]\n", ["w.yml:4: qwne"]),
-            ("      [self-hosted,\n       codex]\n", []),
-            ("      labels:\n        [self-hosted,\n         qwne]\n", ["w.yml:5: qwne"]),
-            ("      {group: g,\n       labels: qwne}\n", ["w.yml:4: qwne"]),
-        ):
-            self.assertEqual(self.check(head + value), want, value)
-
     def test_an_anchored_or_tagged_value_is_read(self):
         head = "jobs:\n  build:\n    runs-on:"
         for value, want in (
@@ -1213,7 +1141,6 @@ class RunnerLabelsTest(unittest.TestCase):
             (" &r [self-hosted, qwne]\n", ["w.yml:3: qwne"]),
             (" &r\n      - self-hosted\n      - qwne\n", ["w.yml:5: qwne"]),
             ("\n      &r qwne\n", ["w.yml:4: qwne"]),
-            ("\n      &r [self-hosted,\n       qwne]\n", ["w.yml:4: qwne"]),
             ("\n      - &a qwne\n", ["w.yml:4: qwne"]),
             ("\n      labels: &l [self-hosted, qwne]\n", ["w.yml:4: qwne"]),
         ):
@@ -1338,15 +1265,6 @@ class RunnerLabelsTest(unittest.TestCase):
         found = self.check('jobs:\n  build:\n    runs-on: [self-hosted, "a,b"]\n')
         self.assertEqual(found, ["w.yml:3: a,b"])
 
-    def test_a_multi_argument_expression_across_lines_is_skipped(self):
-        for value in (
-            "[self-hosted, \"${{ format('runner-{0}',\n      matrix.arch) }}\"]",
-            "[self-hosted,\n      \"${{ format('runner-{0}', matrix.arch) }}\"]",
-            "{group: g, labels: \"${{ format('a',\n      b) }}\"}",
-        ):
-            found = self.check(f"jobs:\n  build:\n    runs-on: {value}\n")
-            self.assertEqual(found, [], value)
-
     def test_a_hash_in_a_quoted_expression_label_is_kept(self):
         found = self.check(
             "jobs:\n  build:\n    runs-on: [self-hosted, "
@@ -1367,20 +1285,6 @@ class RunnerLabelsTest(unittest.TestCase):
 
     def test_a_comment_after_a_flow_list_is_stripped(self):
         found = self.check("jobs:\n  build:\n    runs-on: [self-hosted, qwne] # note\n")
-        self.assertEqual(found, ["w.yml:3: qwne"])
-
-    def test_an_expression_end_in_an_open_quote_does_not_close_a_mapping(self):
-        found = self.check(
-            'jobs:\n  build:\n    runs-on: {group: "${{\n'
-            '      inputs.group }}\n      ", labels: qwne}\n'
-        )
-        self.assertEqual(found, ["w.yml:3: qwne"])
-
-    def test_a_bracket_in_an_open_quote_does_not_close_a_list(self):
-        found = self.check(
-            'jobs:\n  build:\n    runs-on: [self-hosted, "${{\n'
-            '      matrix.os[0]\n      }}", qwne]\n'
-        )
         self.assertEqual(found, ["w.yml:3: qwne"])
 
     def check_multi_line(self, cases, head="    runs-on: "):
@@ -1512,20 +1416,6 @@ class RunnerLabelsTest(unittest.TestCase):
                 found = self.check(head + body + after)
                 self.assertEqual(found, [f"w.yml:{line}: qwne"])
 
-    def test_a_quoted_scalar_in_a_flow_collection_is_not_a_key(self):
-        head = "jobs:\n  build:\n    runs-on: ubuntu-latest\n"
-        after = "  next:\n    runs-on: qwne\n"
-        for body in (
-            '    env: {NOTE: "first\n      runs-on: qwne\n      last"}\n',
-            "    env: {NOTE: 'first\n      runs-on: qwne\n      last'}\n",
-            "    steps:\n      - uses: a/b@v1\n        with:\n"
-            '          labels: [ "a\n            runs-on: qwne\n            b" ]\n',
-        ):
-            with self.subTest(body=body):
-                line = (head + body).count("\n") + 2
-                found = self.check(head + body + after)
-                self.assertEqual(found, [f"w.yml:{line}: qwne"])
-
     def test_a_quote_inside_a_plain_scalar_opens_no_quoted_scalar(self):
         head = "jobs:\n  a:\n    runs-on: ubuntu-latest\n"
         after = "  b:\n    runs-on: qwne\n"
@@ -1547,19 +1437,6 @@ class RunnerLabelsTest(unittest.TestCase):
                 workflow = f"env:\n  NOTE: {props}{note}" + jobs
                 found = self.check(workflow)
                 want = [f"w.yml:{workflow.count(chr(10))}: qwne"]
-                self.assertEqual(found, want, workflow)
-
-    def test_a_quoted_scalar_after_a_property_in_a_flow_opens_its_quote(self):
-        jobs = "jobs:\n  build:\n    runs-on: qwne\n    steps: [{run: echo ok}]\n"
-        for props in ("&n ", "!!str ", "&n !!str ", "!t "):
-            for env in (
-                f"env: {{NOTE: {props}\"first\n  text: 'foo\n  last\"}}\n",
-                f"env: [{props}\"first\n  text: 'foo\n  last\"]\n",
-                f"env: {{A: b, NOTE: {props}'first\n  text: \"foo\n  last'}}\n",
-            ):
-                workflow = env + jobs
-                found = self.check(workflow)
-                want = [f"w.yml:{workflow.count(chr(10)) - 1}: qwne"]
                 self.assertEqual(found, want, workflow)
 
     def test_an_indented_root_mapping_has_its_jobs_checked(self):
@@ -1630,15 +1507,6 @@ class RunnerLabelsTest(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(self.check(head + value), want)
 
-    def test_a_hash_in_an_expression_on_a_continuation_line_is_kept(self):
-        for value in (
-            "[self-hosted,\n      \"${{ contains(' # ', inputs.x) }}\",\n      qwne]",
-            "[self-hosted, \"${{\n      contains(' # ', inputs.x) }}\",\n      qwne]",
-            "[self-hosted, # note\n      qwne]",
-        ):
-            found = self.check(f"jobs:\n  build:\n    runs-on: {value}\n")
-            self.assertEqual(found, ["w.yml:3: qwne"], value)
-
     def test_a_quoted_alias_looking_label_is_a_label(self):
         for workflow, line in (
             ('    runs-on: "*qwne"\n', 3),
@@ -1686,7 +1554,7 @@ class RunnerLabelsTest(unittest.TestCase):
         ):
             with self.subTest(workflow=workflow):
                 found = self.check(workflow)
-                self.assertEqual(found, [f"w.yml:{line}: <runs-on in a flow mapping>"])
+                self.assertEqual(found, [f"w.yml:{line}: <flow-style or ---prefixed root>"])
 
     def test_a_document_start_line_with_content_is_refused(self):
         # A `---` line that carries content (`--- {jobs: ...}`) is not parsed.
@@ -1709,25 +1577,56 @@ class RunnerLabelsTest(unittest.TestCase):
             "jobs:\n  build:\n    runs-on: qwne\n"
         )
         self.assertEqual(found, ["w.yml:1: <flow across lines>", "w.yml:5: qwne"])
-        found = self.check("jobs:\n  build:\n    runs-on: [self-hosted,\n      codex]\n")
-        self.assertEqual(found, ["w.yml:3: <flow across lines>"])
+        # Every flow that does not close on its line is refused at the line
+        # it opens on, whatever it holds: an allowlisted label, an
+        # expression, a quoted scalar, an anchor or a comment.
+        runs_on = "jobs:\n  build:\n    runs-on:"
+        labels = runs_on + "\n      group: g\n      labels: [self-hosted,\n"
+        jobs = "jobs:\n  build:\n    runs-on: qwne\n"
+        for workflow, line in [
+            (f"{runs_on} {value}\n", 3)
+            for value in (
+                "[self-hosted,\n      codex]",
+                "{group: g,\n      labels: qwne}",
+                "[self-hosted, \"${{ format('runner-{0}',\n      matrix.arch) }}\"]",
+                "{group: \"${{\n      inputs.group }}\n      \", labels: qwne}",
+                "[self-hosted, \"${{\n      matrix.os[0]\n      }}\", qwne]",
+                "[self-hosted, # note\n      qwne]",
+                '["ubuntu-\\\n      latest"]',
+            )
+        ] + [
+            (labels + "        codex]\n", 5),
+            (labels + "        qwne\n", 5),
+            (runs_on + "\n      [self-hosted,\n       qwne]\n", 4),
+            (runs_on + "\n      &r [self-hosted,\n       qwne]\n", 4),
+            (runs_on + "\n      labels:\n        [self-hosted,\n         qwne]\n", 5),
+            ("env: {\"NOTE\":\"first\n  text: 'foo\n  last\"}\n" + jobs, 1),
+            ("env: {NOTE: &n \"first\n  text: 'foo\n  last\"}\n" + jobs, 1),
+            ("env: [!!str 'first\n  text: \"foo\n  last']\n" + jobs, 1),
+            (runs_on + " codex\n    env: {NOTE: \"first\n      runs-on: qwne\n      last\"}\n", 4),
+        ]:
+            with self.subTest(workflow=workflow):
+                found = self.check(workflow)
+                self.assertEqual(found[:1], [f"w.yml:{line}: <flow across lines>"])
 
     def test_a_job_flow_mapping_on_the_next_line_is_reported(self):
         for workflow, line in (
             ("jobs:\n  build:\n    {runs-on: qwne, steps: [{run: echo ok}]}\n", 3),
             ("jobs:\n  build:\n    {runs-on: [self-hosted], steps: []}\n", 3),
-            ("jobs:\n  build:\n    # note\n\n    {steps: [],\n      'runs-on': qwne}\n", 5),
-            ("jobs:\n  build:\n    {runs-on: qwne\n", 3),
+            ("jobs:\n  build:\n    # note\n\n    {steps: [], 'runs-on': qwne}\n", 5),
             ("jobs:\n  {build: {runs-on: qwne}}\n", 2),
         ):
             with self.subTest(workflow=workflow):
                 found = self.check(workflow)
                 self.assertEqual(found, [f"w.yml:{line}: <runs-on in a flow mapping>"])
-        workflow = (
-            "jobs:\n  call:\n    {uses: ./.github/workflows/reuse.yml,\n"
-            "     runs-on: qwne}\n  next:\n    runs-on: linux\n"
-        )
-        self.assertEqual(self.check(workflow), ["w.yml:3: <runs-on in a flow mapping>"])
+        # A job flow that goes on to the next line is refused, not read.
+        for workflow, line in (
+            ("jobs:\n  build:\n    # note\n\n    {steps: [],\n      'runs-on': qwne}\n", 5),
+            ("jobs:\n  build:\n    {runs-on: qwne\n", 3),
+        ):
+            with self.subTest(workflow=workflow):
+                found = self.check(workflow)
+                self.assertEqual(found[:1], [f"w.yml:{line}: <flow across lines>"])
 
     def test_a_runs_on_nested_in_a_flow_mapping_job_is_not_a_runner(self):
         call = "{uses: ./.github/workflows/reuse.yml, "
@@ -1775,17 +1674,6 @@ class RunnerLabelsTest(unittest.TestCase):
             "  next:\n    runs-on: qwne\n"
         )
         self.assertEqual(self.check(workflow), ["w.yml:9: qwne"])
-
-    def test_an_escaped_line_break_in_a_multi_line_flow_label_is_decoded(self):
-        head = "jobs:\n  build:\n"
-        for body, want in (
-            ('    runs-on: ["ubuntu-\\\n      latest"]\n', []),
-            ('    runs-on: {group: g, labels: "ubuntu-\\\n      latest"}\n', []),
-            ('    runs-on: [self-hosted, "qw\\\n      ne"]\n', ["w.yml:3: qwne"]),
-            ('    runs-on: ["ubuntu-\n      latest"]\n', ["w.yml:3: ubuntu- latest"]),
-        ):
-            with self.subTest(body=body):
-                self.assertEqual(self.check(head + body), want)
 
     def test_a_builtin_label_in_any_case_is_accepted(self):
         for value in ("[Self-Hosted, Linux, X64]", "ARM64"):
