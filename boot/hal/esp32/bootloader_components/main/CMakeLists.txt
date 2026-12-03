@@ -85,11 +85,41 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
 # The bootloader's default linker scripts, as the example does.
 idf_build_get_property(scripts BOOTLOADER_LINKER_SCRIPT)
 target_linker_script(${COMPONENT_LIB} INTERFACE "${scripts}")
-# On the C3, rtc_clk.c's code first in iram_loader_seg, so that rtc_clk_init's
-# compressed tail jump into it still reaches as layer 0 grows (layer0.ld).
-# ld reads layer0.ld before bootloader.ld (the subproject adds bootloader.ld to
-# this target only after project()), so its section is the first output
-# section and the first to match rtc_clk.c's input sections.
+# On the C3, iram_seg (0x2800) sits right below iram_loader_seg, and the
+# ESP-IDF objects that bootloader.ld leaves in iram_seg come after layer 0's
+# code, at its top end. ld relaxes their calls into iram_loader_seg to
+# compressed jumps (c.j/c.jal, +-2 KiB) while in reach, then shrinks the code in
+# front of them, which moves the callers down while iram_loader_seg stays put:
+# the jumps then no longer reach (R_RISCV_RVC_JUMP truncated: rtc_clk_init at
+# #1318 and #1373, bootloader_init.c and bootloader_flash_config_esp32c3.c at
+# #1392). Compiled with -mno-relax, these objects carry no relaxable calls, so
+# no call of theirs is ever shortened, whatever layer 0's size. Only these
+# objects: -Wl,--no-relax for the whole link overflows both regions, and
+# iram_loader_seg has about 100 bytes left. Layer 0's own code lies further
+# than 2 KiB below iram_loader_seg, behind these objects. A file ESP-IDF moves
+# fails the configure here rather than dropping out of the list unnoticed.
 if(IDF_TARGET STREQUAL "esp32c3")
-    target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/layer0.ld")
+    idf_build_get_property(tfw_idf_path IDF_PATH)
+    foreach(tfw_entry
+            "bootloader_support:src/bootloader_init.c"
+            "bootloader_support:src/bootloader_console.c"
+            "bootloader_support:src/bootloader_mem.c"
+            "bootloader_support:src/bootloader_clock_init.c"
+            "bootloader_support:src/esp32c3/bootloader_esp32c3.c"
+            "bootloader_support:src/bootloader_random_esp32c3.c"
+            "bootloader_support:bootloader_flash/src/bootloader_flash_config_esp32c3.c"
+            "esp_hw_support:port/esp32c3/cpu_region_protect.c"
+            "esp_hw_support:port/esp32c3/rtc_clk_init.c"
+            "esp_rom:patches/esp_rom_sys.c")
+        string(REPLACE ":" ";" tfw_pair "${tfw_entry}")
+        list(GET tfw_pair 0 tfw_comp)
+        list(GET tfw_pair 1 tfw_file)
+        set(tfw_src "${tfw_idf_path}/components/${tfw_comp}/${tfw_file}")
+        if(NOT EXISTS "${tfw_src}")
+            message(FATAL_ERROR "layer 0: ${tfw_src} is gone: update the C3 -mno-relax list")
+        endif()
+        idf_component_get_property(tfw_lib ${tfw_comp} COMPONENT_LIB)
+        set_source_files_properties("${tfw_src}" TARGET_DIRECTORY ${tfw_lib}
+            PROPERTIES COMPILE_OPTIONS "-mno-relax")
+    endforeach()
 endif()
