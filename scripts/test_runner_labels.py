@@ -35,6 +35,9 @@ allowlist accepts:
 - a document whose root is a flow collection (`{on: push, ...}`, `[...]`, after `---` too) or
   whose `---` line carries content (`--- {jobs: ...}`, `--- !!map`):
   `<flow-style or ---prefixed root>`, and nothing after it is read;
+- a document whose first line is a lone root anchor or tag (`&wf`, `!!map`,
+  keys on the lines after): `<root anchor or tag line>`, and nothing after it
+  is read;
 - a flow list or mapping anywhere in the file that does not close on its line
   (`runs-on: [self-hosted,` then `  linux]`): `<flow across lines>`.
 actionlint, in `make lint-actionlint`, checks the runner labels of every form.
@@ -755,7 +758,8 @@ def _job_keys(lines, skip):
     line the reader refuses to its fixed label, which no allowlist accepts:
     a flow that does not close on its line, anywhere in the file
     (MULTI_LINE_FLOW); a root that is a flow collection, or a `---` line
-    with content (REFUSED_ROOT), after which nothing more is read; and a
+    with content (REFUSED_ROOT), or a first line that is a lone anchor or
+    tag (REFUSED_ROOT_PROPS), after which nothing more is read; and a
     `jobs:` key or job key whose value, on its line or the next deeper one
     (see _next_flow), is a flow mapping with a `runs-on` key in it
     (FLOW_RUNS_ON, see _flow_runs_on)."""
@@ -874,7 +878,8 @@ def plain_labels(text):
     document whose root is itself a flow collection (`{on: push, jobs: ...}`)
     or whose `---` line carries content (`--- {jobs: ...}`) is not parsed
     either: it yields `<flow-style or ---prefixed root>` at that line, and
-    nothing after it is read.
+    nothing after it is read; nor is one whose first line is a lone anchor
+    or tag (`&wf`, `!!map`): it yields `<root anchor or tag line>`.
 
     The content lines of a block scalar (`run: |`, `>-`, `|2`, anchored or
     tagged), every blank line or line deeper than its key or `-` after the
