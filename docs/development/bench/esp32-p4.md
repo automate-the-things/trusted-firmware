@@ -802,6 +802,40 @@ tfw-selfcheck: done
 self-check** (main's configuration plus the address), up at its static
 address on the development VLAN.
 
+### Row 48 slice 1: the bus checks and the whole-sector EEPROM restore on silicon, 2026-12-03
+
+Plan 48 slice 1 (`docs/plans/48.md`), steps 1 to 7: the self-check image of
+the section above, now with the three `hal_bus.c` lines and the whole 4 KB
+sector save and restore, run on the part. Flash only: the app at `0x20000`
+and nothing else; no `espefuse` command other than `summary`; the C6 is not
+flashed and its radio stays off. Nothing is wired to the board. esptool /
+espefuse v5.6.0 in a venv and ESP-IDF `v5.5.5` under `/tmp`, both outside the
+repository; the address overlay is untracked, written `192.0.2.80` here.
+
+Before any write, the reads, compared with this page:
+
+| Read | Result |
+|---|---|
+| `esptool chip-id`, `flash-id` | ESP32-P4 revision v3.2, dual core + LP core, 40 MHz crystal; flash `0xC8` / `0x4019`, 32 MB: as "Bench board" above |
+| `espefuse summary` ("before") | every row of "Security eFuses" unchanged (`SECURE_BOOT_EN` False, `SPI_BOOT_CRYPT_CNT` `Disable (0b000)`, `KEY_PURPOSE_0`–`5` `USER`, `DIS_DOWNLOAD_MODE` False, `WR_DIS` 0, `RD_DIS` 0, `SECURE_VERSION` 0); SHA-256 of the summary from its `=== Run "summary"` line on (the connection banner's dots vary): `302c983c…812b` |
+| `esptool read-flash 0 ALL` ("before") | 33 554 432 bytes, SHA-256 `efa87c4a242467816ea9f175294bf8e075576452d1487227de89719d3fcfc6b8`, kept in the bench host's record directory |
+| console, one reset | layer 0 `app at 0x20000 verified`, `no HMAC_UP key in eFuse`; `App version: …-g2195e2cf`; link up at the static address |
+| `wirecheck -addr 192.0.2.80:21574 -board 0x80 -tier 0` | **pass**: `none tier: no P-256 in CAPS, ATTEST refused (unsupported)`, `wirecheck: ok` |
+
+**Stopped before step 3: the board's layer 0 pins an image key this run
+does not have.** The `tfw_plat` block read at `0x11000` does not carry the
+pin (SHA-256 over X ‖ Y) of the development-only image key of slice 0
+(`test/testdata/keys/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pem`, PR
+#1395), nor of any key on the bench host: the board was last provisioned by
+an earlier run with a key generated in that run's clone (the old
+`espsecure.py generate_signing_key` fallback). An app sealed with any key
+here is refused by the trailer gate (status 14), and the only cure is slice
+0 step 6, the provisioning writes of the bootloader, the table and
+`tfw_plat`, which this slice does not make (the app at `0x20000` only). The
+self-check image (step 2) builds, sealed with the development key. No write
+was made to the board; the steps below run once slice 0 step 6 is on the
+part.
+
 ## Restore
 
 ```sh
