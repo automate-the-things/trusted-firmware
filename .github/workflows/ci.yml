@@ -3619,7 +3619,8 @@ jobs:
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # CUSTOMIZE (ruling 220(j)): the 10 min before the stages that the
     # esp32-qemu-test job's sum below counts, then esp32-build (2 min 39 s in
-    # run 68240): 10 + 3 = 13, plus margin.
+    # run 68240): 10 + 3 = 13, plus the three esp32-qemu links (DS-11216,
+    # about 3 min each) = 22, plus margin.
     timeout-minutes: 30
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
@@ -3667,6 +3668,17 @@ jobs:
       # The ESP32-P4 firmware, built in the esp32 image.
       - name: make esp32-build (esp32 image)
         run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32p4-poe
+
+      # CUSTOMIZE (trusted-firmware, DS-11216): the three esp32-qemu images
+      # that make esp32-qemu-test builds, linked here without QEMU, so a
+      # bootloader or app that no longer fits (the esp32c3 iram_loader_seg
+      # overflow, #618) fails on the PR, not first on the push to main.
+      - name: make esp32-build (esp32c3 QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3
+      - name: make esp32-build (esp32c3 provisioning QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 ESP_APP_EXAMPLE=0
+      - name: make esp32-build (esp32 QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0
 
       - name: Tear down
         if: always()
