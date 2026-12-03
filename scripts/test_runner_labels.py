@@ -1077,6 +1077,20 @@ class RunnerLabelsTest(unittest.TestCase):
         found = self.check("jobs:\n  build:\n    runs-on: {'labels': codex}\n")
         self.assertEqual(found, [])
 
+    def test_a_compact_quoted_flow_key_starts_its_value(self):
+        # A quoted flow key's `:` needs no blank after it (`{"NOTE":"a"}`), so
+        # the quote right after it opens the value, and a quote inside that
+        # value does not hide the later jobs as scalar text.
+        found = self.check(
+            "env: {\"NOTE\":\"first\n  text: 'foo\n  last\"}\n"
+            "jobs:\n  build:\n    runs-on: qwne\n    steps: [{run: echo ok}]\n"
+        )
+        self.assertEqual(found, ["w.yml:6: qwne"])
+        found = self.check("jobs:\n  build:\n    runs-on: {\"labels\":qwne}\n")
+        self.assertEqual(found, ["w.yml:3: qwne"])
+        found = self.check("jobs:\n  build:\n    runs-on: {'labels':codex}\n")
+        self.assertEqual(found, [])
+
     def test_an_escaped_quoted_key_is_decoded(self):
         for workflow, want in (
             ('jobs:\n  build:\n    "runs\\x2don": qwne\n', ["w.yml:3: qwne"]),
