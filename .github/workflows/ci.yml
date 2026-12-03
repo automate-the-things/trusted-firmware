@@ -4036,7 +4036,7 @@ jobs:
     # when the change touched an ESP32 path.
     name: ESP32 QEMU Test [esp32-qemu-test]
     needs: [image, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}
+    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.preflight.outputs.esp32 == 'true') || (github.event_name == 'push' && needs.preflight.outputs.verdict == 'run')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # CUSTOMIZE: run 245908: esp32-build 2 min; esp32-qemu-test's three QEMU
     # builds ~6, the esp32c3 run 34 (to 20:40:58; each OTA round ~6), and the
@@ -5325,7 +5325,8 @@ jobs:
           # schedule or workflow_dispatch both must run, and a skipped or
           # failed one fails the gate. #1368 (DS-11233): `esp32-qemu-test`
           # moved from the push to the merge queue, so it may skip on a push
-          # and on a merge_group run that changed no ESP32 path; a queue run
+          # that has a merge_group proof (PROOF; a push without one, a direct
+          # merge, runs it) and on a merge_group run that changed no ESP32 path; a queue run
           # that changed one must run it, and a skipped, failed or cancelled
           # one fails the gate.
           ESP32_CHANGED: ${{ needs.preflight.outputs.esp32 }} # CUSTOMIZE
@@ -5372,7 +5373,7 @@ jobs:
                   echo "SKIP $1 (PR changed no ESP32 path; push and nightly run it)" # CUSTOMIZE
                 elif [ "$3" = esp32-qemu ] && [ "${PULL}" = true ]; then # CUSTOMIZE: ruling 220(j)
                   echo "SKIP $1 (off the PR tier; the merge queue and nightly run it)" # CUSTOMIZE
-                elif [ "$3" = esp32-qemu ] && [ "${ESP32_PUSH}" = true ]; then # CUSTOMIZE: #1368
+                elif [ "$3" = esp32-qemu ] && [ "${ESP32_PUSH}" = true ] && [ -n "${PROOF:-}" ]; then # CUSTOMIZE: #1368
                   echo "SKIP $1 (off the push to main; the merge queue proved it)" # CUSTOMIZE
                 elif [ "$3" = esp32-qemu ] && [ "${ESP32_QUEUE}" = true ] && [ "${ESP32_CHANGED}" != true ]; then # CUSTOMIZE: #1368
                   echo "SKIP $1 (queued change touched no ESP32 path; nightly runs it)" # CUSTOMIZE
