@@ -3602,6 +3602,15 @@ jobs:
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
 
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
 
@@ -3707,6 +3716,15 @@ jobs:
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
 
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
 
@@ -3787,6 +3805,15 @@ jobs:
             echo "::add-mask::$val"
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
+
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
 
       # v1.30 (fix 1): the registry cache first, then the toolchain image
       # alone, as lint-gates does.
@@ -3957,6 +3984,15 @@ jobs:
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
 
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
 
@@ -4037,6 +4073,15 @@ jobs:
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
 
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
 
@@ -4112,6 +4157,15 @@ jobs:
             echo "::add-mask::$val"
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
+
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
 
       # CUSTOMIZE (trusted-firmware, #253, the page's open question 6 as
       # proposed): OPTEE_CACHE, the fetched release, its toolchains and the
@@ -4263,6 +4317,15 @@ jobs:
             echo "::add-mask::$val"
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
+
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
 
       # CUSTOMIZE (trusted-firmware, #253, the page's open question 6 as
       # proposed): OPTEE_CACHE is cached by the pin in mk/optee.mk (`make -s
