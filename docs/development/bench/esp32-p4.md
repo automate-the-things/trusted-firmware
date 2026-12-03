@@ -856,6 +856,41 @@ board.
 | Step | Command | Result |
 |---|---|---|
 | 1 | `espefuse summary` | the "before" file above |
+| 2 | `make esp32-build BOARD=esp32p4-poe CRYPTO=none ESP_SDKCONFIG_EXTRA="boards/esp32p4-poe/sdkconfig.hil0 <static overlay> <selfcheck overlay>"`, from `288ee4bf` | `sealed …/trusted-firmware.bin: board 0x80, version 1, image_len 524272`, SHA-256 `f858e4c3…f32ca1fb`; `sdkconfig`: `# CONFIG_SECURE_BOOT is not set`, `# CONFIG_SECURE_FLASH_ENC_ENABLED is not set`, `CONFIG_TFW_ETH_STATIC_IP=y`, `CONFIG_TFW_PERIPH_SELFCHECK=y`. The overlays are untracked (`build/p4hal/`), the address the board's dev-VLAN lease; nothing wired to the header |
+| 3 | `esptool write-flash 0x20000 trusted-firmware.bin`, one RTS reset, console 60 s | one `Hash of data verified.`; `tfw-l0: app at 0x20000 verified, measurement ab40d297…cc15cd4d`, `App version: …-g288ee4bf`; the lines below; `tfw-eth: link up, address 192.0.2.80, wire on tcp/21574` |
+| 4 | the eleven lines | **all PASS**, no `NOT RUN`, no `FAIL` |
+| 5 | `wirecheck -addr 192.0.2.80:21574 -board 0x80 -tier 0` | **pass**, `wirecheck: ok` |
+| 6 | rebuild with `sdkconfig.hil0` and the static overlay only (`# CONFIG_TFW_PERIPH_SELFCHECK is not set`), `write-flash 0x20000`, reset, console, `wirecheck`; `espefuse summary` after | SHA-256 `c9ceb18a…8456e034`; one `Hash of data verified.`; `tfw-l0: app at 0x20000 verified, measurement e3dedc8b…ca2dafd8`; no `tfw-selfcheck` line; link up at the static address; `wirecheck: ok`. `efuse-after.txt` SHA-256 `f7abbbc6…f529a1f`, byte for byte `efuse-before.txt`: no eFuse moved |
+
+```text
+tfw-selfcheck: start
+tfw-selfcheck: c6_enable PASS GPIO 54, pad level 0
+tfw-selfcheck: hal_gpio PASS high read 1, low read 0
+tfw-selfcheck: hal_adc PASS status 0, raw 1968
+tfw-selfcheck: hal_pwm PASS LEDC duty at 128: 128, at 0: 0
+tfw-selfcheck: hal_tone PASS start 0, stop 0
+tfw-selfcheck: hal_pulse_rmt PASS status (timeout expected) 9, us 0
+tfw-selfcheck: hal_eeprom PASS status 0, pattern read back 1
+tfw-selfcheck: hal_eeprom_restore PASS status 0, sector restored 1
+tfw-selfcheck: hal_bus_i2c PASS probe status (NACK expected) 10, address 8
+tfw-selfcheck: hal_bus_spi PASS status 0, bytes 2
+tfw-selfcheck: hal_bus_1wire PASS presence (0 expected) 0, byte read 255
+tfw-selfcheck: done
+```
+
+What this run adds to the 2026-11-15 run: the three `hal_bus.c` lines ran on
+the board for the first time (I2C probe of the empty address 0x08 answered
+NACK, `TFW_ERR_NACK` (10); the two-byte SPI transfer, mode 0, 1 MHz, chip
+select on GPIO32, returned OK; the 1-Wire reset saw no presence and the byte
+read `0xff`), and `hal_eeprom_restore` ran with the whole 4 KB sector saved and
+written back (`sector restored 1`), the change review made after that run.
+None of the bus lines checks a device: a bus against a device needs one wired
+to the header.
+
+**The board is left on this branch built with `sdkconfig.hil0` and the static
+overlay, no self-check**, sealed with the development key, up at its static
+address on the development VLAN. Its bootloader, table and `tfw_plat` are this
+branch's, pinning the development key.
 
 ## Restore
 
