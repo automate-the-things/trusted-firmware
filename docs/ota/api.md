@@ -268,8 +268,9 @@ reset finds the entry still pending and ESP-IDF marks it `ESP_OTA_IMG_ABORTED`.
 
 **Confirm.** `OTA_CONFIRM` on a trial calls
 `esp_ota_mark_app_valid_cancel_rollback`: the trial ends there, with no reset.
-It takes the held signature and does not verify it; nothing on the ESP32
-verifies a confirm signature yet. A trial nobody confirms resets at
+It takes the held signature and does not verify it. At the next reset, layer 0
+verifies the confirm before it raises its floor and marks the slot valid
+(**Layer 0's floor**, below). A trial nobody confirms resets at
 `TFW_OTA_TRIAL_TIMEOUT_S` (60 s on both ESP32 boards, `src/core/ota_trial.c`),
 and ESP-IDF rolls back to the slot that ran before.
 
@@ -282,6 +283,23 @@ refuse an image where they differ (`TFW_ERR_PROTECTED_REGION`, 16), and
 ESP-IDF raises the eFuse floor to the image's `secure_version` when the image is
 confirmed. Which releases advance the floor on a real board is the owner's
 decision; no board's eFuses are burned until it is made.
+
+**Layer 0's floor.** Layer 0 keeps its own rollback floor in the `tfw_floor`
+partition (data subtype `0x44`, 8 KB, not encrypted; both `partitions.csv`).
+It holds two 7-byte records, one at the start of each 4 KB sector: magic
+`0xF1`, the floor as a little-endian u32, and a CRC-16. The floor is the higher
+valid copy; both erased is floor 0, and a damaged copy with no valid one, or a
+missing partition, refuses every slot rather than reading as 0. Layer 0's gate
+refuses a slot whose trailer version is below it. Layer 0 raises the floor
+only when it has verified the trial's confirm: it writes the new value to the
+older copy, reads it back, and only then marks the slot
+`ESP_OTA_IMG_VALID`; if the floor write fails, the trial is not confirmed.
+The `tfw_auth` sector is cleared last. The eFuse floor counts in layer 0 only
+in a build with `TFW_L0_FUSE_FLOOR=1`. `mk/arch/esp32-targets.mk` sets that
+only where `ESP_ANTI_ROLLBACK` is set, today the esp32c3 under QEMU, and
+there the higher of the two floors is in force. `OTA_ACTIVATE` and `OTA_INFO`
+in the application still read the eFuse floor; they do not read `tfw_floor`
+yet.
 
 | Command | Status | When |
 |---|---|---|
