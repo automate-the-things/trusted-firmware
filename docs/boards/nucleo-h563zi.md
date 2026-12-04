@@ -2,7 +2,7 @@
 
 > **Status: INFORMATIVE** · SPEC rows: `stm32h5`, `cortex-m` · Scope:
 > `boards/nucleo-h563zi/` and `src/hal/cortex-m/stm32h5/soc_console.h`,
-> built and host-tested, not yet run on the board · Last verified: 2026-11-21
+> built and host-tested, not yet run on the board · Last verified: 2026-12-03
 >
 > SPEC row `stm32h5`'s second target (#14), beside the
 > [STM32H573I-DK](stm32h573i-dk.md): ST's NUCLEO-H563ZI as data on the same

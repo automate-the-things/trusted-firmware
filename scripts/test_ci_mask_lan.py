@@ -86,6 +86,30 @@ class MaskLan(unittest.TestCase):
         for body in steps:
             self.assertRegex(body, r"(?m)^ *SECRETS_CI_IMAGE_REGISTRY: \$\{\{ secrets\.CI_IMAGE_REGISTRY \}\}$")
 
+    def test_m5_every_building_job_masks_the_lan_first(self):
+        # #1368 Codex P1: ci.yml's rule (ruling 887) -- a job that builds
+        # (DEVCACHE_GOPROXY can reach GO_BUILD_PROXY on a cache miss) runs
+        # ci-mask-lan.sh as the step right after the credential mask.
+        with open(CI, encoding="utf-8") as f:
+            text = f.read()
+        jobs = text[text.index("\njobs:\n"):]
+        parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):\n", jobs)
+        building = 0
+        for name, body in zip(parts[1::2], parts[2::2]):
+            if "DEVCACHE_GOPROXY" not in body and "Mask the forge credentials" not in body:
+                continue
+            building += 1
+            with self.subTest(job=name):
+                steps = re.findall(r"(?m)^      - name: (.+)$", body)
+                self.assertIn("Mask the forge credentials", steps)
+                i = steps.index("Mask the forge credentials")
+                self.assertEqual(steps[i + 1:i + 2], ["Mask the LAN addresses"])
+                lan = body.index("- name: Mask the LAN addresses")
+                self.assertIn("run: scripts/ci-mask-lan.sh", body[lan:lan + 600])
+                if "DEVCACHE_GOPROXY" in body:
+                    self.assertLess(lan, body.index("DEVCACHE_GOPROXY"))
+        self.assertGreater(building, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -188,15 +188,24 @@ class MergeGroupIsThePullRequestGate(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("FAIL optee (skipped)", r.stdout)
 
-    def test_push_still_runs_every_platform_job_but_esp32_qemu(self):
-        # #1368: esp32-qemu-test moved from the push to the merge queue.
+    def test_push_still_runs_every_platform_job(self):
+        # #1368 Codex P1: a push with no merge_group proof (verdict run, a
+        # direct merge) runs esp32-qemu-test too; a skipped one fails it.
         r = run_gate_on("push", set(PLATFORM) | {"row", "soak"})
         self.assertNotEqual(r.returncode, 0, r.stdout)
         for job in PLATFORM:
-            if job == "esp32-qemu-test":
-                self.assertIn("SKIP esp32-qemu-test", r.stdout)
-            else:
-                self.assertIn("FAIL %s (skipped)" % job, r.stdout)
+            self.assertIn("FAIL %s (skipped)" % job, r.stdout)
+
+    def test_push_skips_esp32_qemu_only_with_a_queue_proof(self):
+        # #1368 Codex P1: the skip is the queue's run standing in for the push.
+        for proof, ok in (("42", True), ("", False)):
+            with self.subTest(proof=proof):
+                r = run_gate_on("push", {"esp32-qemu-test", "row", "soak"}, proof=proof)
+                if ok:
+                    self.assertIn("SKIP esp32-qemu-test", r.stdout)
+                    self.assertNotIn("FAIL esp32-qemu-test", r.stdout)
+                else:
+                    self.assertIn("FAIL esp32-qemu-test (skipped)", r.stdout)
 
     def test_queue_run_that_changed_esp32_must_run_its_qemu_test(self):
         # #1368: a queue run that touched an ESP32 path fails on a skipped,
@@ -217,11 +226,11 @@ class MergeGroupIsThePullRequestGate(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0, r.stdout)
                 self.assertIn("FAIL esp32-qemu-test (%s)" % result, r.stdout)
 
-    def test_pull_request_and_push_pass_a_skipped_qemu_test(self):
-        for event in ("pull_request", "push"):
+    def test_pull_request_and_proven_push_pass_a_skipped_qemu_test(self):
+        for event, proof in (("pull_request", ""), ("push", "42")):
             with self.subTest(event=event):
                 r = run_gate_on(event, {"esp32-qemu-test", "row", "soak"}, esp32="true",
-                                optee="true")
+                                optee="true", proof=proof)
                 self.assertIn("SKIP esp32-qemu-test", r.stdout)
                 self.assertNotIn("FAIL esp32-qemu-test", r.stdout)
 
@@ -229,20 +238,23 @@ class MergeGroupIsThePullRequestGate(unittest.TestCase):
         r = run_gate_on("workflow_dispatch", {"esp32-qemu-test"})
         self.assertIn("FAIL esp32-qemu-test (skipped)", r.stdout)
 
-    def test_qemu_test_runs_in_the_queue_not_on_push(self):
-        # #1368: evaluate the job's if: per event.
+    def test_qemu_test_runs_in_the_queue_and_on_an_unproven_push(self):
+        # #1368: evaluate the job's if: per event; Codex P1: a push whose
+        # preflight found no queue proof (verdict run) runs it too.
         evaluate, truthy = expression_evaluator()
         cond = str(load(CI)["jobs"]["esp32-qemu-test"]["if"]).split(" }}")[0] + " }}"
 
-        def runs(event, esp32="true"):
+        def runs(event, esp32="true", verdict="run"):
             ctx = {"github": {"event_name": event, "event": {}},
                    "needs": {"image": {"result": "success", "outputs": {"built": "true"}},
                              "preflight": {"result": "success",
-                                           "outputs": {"esp32": esp32, "verdict": "run"}}}}
+                                           "outputs": {"esp32": esp32, "verdict": verdict}}}}
             return truthy(evaluate(cond, ctx)[0])
         self.assertTrue(runs("merge_group"))
         self.assertFalse(runs("merge_group", esp32="false"))
-        self.assertFalse(runs("push"))
+        self.assertTrue(runs("push"))
+        self.assertTrue(runs("push", esp32="false"))
+        self.assertFalse(runs("push", verdict="proven"))
         self.assertFalse(runs("pull_request"))
         self.assertTrue(runs("schedule", esp32="false"))
         self.assertTrue(runs("workflow_dispatch", esp32="false"))
@@ -787,6 +799,26 @@ class GatePassesAProvenPush(unittest.TestCase):
         for name in ("image", "lint-gates", "integration", "soak"):
             with self.subTest(job=name):
                 self.assertIn("needs.preflight.outputs.verdict == 'run'", jobs[name]["if"])
+
+
+class Esp32Paths(unittest.TestCase):
+    """#1368 Codex P1: preflight's ESP32_PATHS names every input of the
+    esp32-qemu-test images, so a change to one runs the queue's QEMU test."""
+
+    def paths(self):
+        for step in load(CI)["jobs"]["preflight"]["steps"]:
+            env = step.get("env") or {}
+            if "ESP32_PATHS" in env:
+                return re.compile(env["ESP32_PATHS"]), re.compile(env["ESP32_PATHS_EXCLUDE"])
+        self.fail("no ESP32_PATHS in preflight")
+
+    def test_heartbeat_app_is_an_esp32_path(self):
+        # mk/arch/esp32-targets.mk builds test/app/example/ (app-firmware-check)
+        # and qemu_test.py boots it and checks APP_INFO.
+        inc, exc = self.paths()
+        for path in ("test/app/example/example.c", "test/app/example/app.mk"):
+            with self.subTest(path=path):
+                self.assertTrue(inc.search(path) and not exc.search(path))
 
 
 if __name__ == "__main__":
