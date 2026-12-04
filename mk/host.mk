@@ -422,11 +422,10 @@ $(HOST_DIR)/test_hsm_digest: test/unit/test_hsm_digest.c src/core/hsm_digest.c s
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # test_uccs_v2  the version-2 claims set, eat_profile and the A6 Detached
 #               Submodule Digest under submods (#283), in an HSM build
-$(HOST_DIR)/test_uccs_v2: EXTRA_CFLAGS += -DTFW_FEATURE_HSM=1
 $(HOST_DIR)/test_uccs_v2: test/unit/test_uccs_v2.c src/caps/uccs.c src/caps/uccs_v2.c src/core/writer.c src/core/hsm_digest.c \
                           src/core/hsm_record.c src/core/hsm_store_ram.c src/crypto/sha256.c \
                           $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FEATURE_HSM=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_hsm_payload $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd \
 $(HOST_DIR)/test_hsm_loop: $(HOST_DIR)/%: test/unit/%.c \
                        $(ELEMENT_MODEL) src/core/suit.c src/core/suit_integrated.c \
@@ -524,12 +523,15 @@ TFW_V2_TEST_SRCS := $(ELEMENT_MODEL) \
                     src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
                     boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                     $(HOST_DIR)/unity.o
-$(HOST_DIR)/test_alias_v2 $(HOST_DIR)/test_csr_v2: EXTRA_CFLAGS += -DTFW_FEATURE_HSM=1 -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v2.h"'
+# The defines ride in the recipe, not in a target-specific EXTRA_CFLAGS +=:
+# coverage and test-asan set EXTRA_CFLAGS on the command line, which overrides
+# the +=, and the v2 template would build against the v1 header.
+TFW_V2_TEST_DEFS := -DTFW_FEATURE_HSM=1 -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v2.h"'
 $(HOST_DIR)/test_alias_v2: test/unit/test_alias_v2.c $(TFW_V2_TEST_SRCS) | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(HOST_CFLAGS) $(TFW_V2_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_csr_v2: test/unit/test_csr_v2.c src/caps/csr.c $(TFW_V2_TEST_SRCS) | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(HOST_CFLAGS) $(TFW_V2_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # ATTEST_CSR's refusal of a signature that is not ES256. No shipped provider
