@@ -384,10 +384,31 @@ esp_err_t esp_secure_boot_verify_sbv2_signature_block(const ets_secure_boot_sign
     return img_at(hash_from)->sb_rc;
 }
 
-uint32_t esp_efuse_read_secure_version(void)
+/* Layer 0's floor (l0_floor.c): 'S' where the eFuse secure version was read. */
+static uint32_t     floor_now_val;
+static tfw_status_t floor_now_st;
+static int          n_floor_commit;
+static int          floor_commit_confirmed;
+static uint32_t     floor_commit_version;
+static tfw_status_t floor_commit_st;
+
+tfw_status_t tfw_l0_floor_now(uint32_t *floor)
 {
     mark('S');
-    return 0u;
+    if (floor_now_st != TFW_OK) {
+        return floor_now_st;
+    }
+    *floor = floor_now_val;
+    return TFW_OK;
+}
+
+tfw_status_t tfw_l0_floor_commit(int confirmed, uint32_t version)
+{
+    mark('f');
+    n_floor_commit++;
+    floor_commit_confirmed = confirmed;
+    floor_commit_version   = version;
+    return floor_commit_st;
 }
 
 bool esp_efuse_find_purpose(esp_efuse_purpose_t purpose, esp_efuse_block_t *block)
@@ -647,6 +668,12 @@ void setUp(void)
     confirm_read_st = TFW_OK;
     confirmed_st = TFW_OK;
     otadata_write_st = TFW_OK;
+    floor_now_val = 0u;
+    floor_now_st = TFW_OK;
+    n_floor_commit = 0;
+    floor_commit_confirmed = 0;
+    floor_commit_version = 0u;
+    floor_commit_st = TFW_OK;
     n_confirm_read = n_confirmed = n_auth_clear = n_otadata_write = 0;
     memset(confirmed_meas, 0, sizeof confirmed_meas);
     confirmed_version = 0u;
@@ -1231,8 +1258,12 @@ static void test_a_trial_slot_with_its_authorization_is_loaded(void)
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(0, loaded);
     /* The settle runs first (the pending entry: gate, request, confirm,
-     * otadata write, clear), then the choice and the trial's own boot. */
-    TEST_ASSERT_EQUAL_STRING("ITOVSGrkwxsOVSGAZPQBCUWL", seq);
+     * floor commit, otadata write, clear), then the choice and the trial's
+     * own boot. */
+    TEST_ASSERT_EQUAL_STRING("ITOVSGrkfwxsOVSGAZPQBCUWL", seq);
+    TEST_ASSERT_EQUAL_INT(1, n_floor_commit);
+    TEST_ASSERT_EQUAL_INT(1, floor_commit_confirmed);
+    TEST_ASSERT_EQUAL_UINT32(5u, floor_commit_version);
     TEST_ASSERT_EQUAL_UINT32(5u, authorized_version);
     TEST_ASSERT_EQUAL_HEX8(0x40, authorized_rec[0]);
     TEST_ASSERT_EQUAL_HEX8(0x40 + TFW_BOOT_AUTH_LEN - 1u, authorized_rec[TFW_BOOT_AUTH_LEN - 1u]);
@@ -1398,6 +1429,7 @@ static void test_an_unconfirmed_trial_is_left_to_be_aborted(void)
     confirmed_st = TFW_ERR_AUTH_REQUIRED;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(1, n_confirmed);
+    TEST_ASSERT_EQUAL_INT(0, n_floor_commit);   /* an unconfirmed trial writes no floor */
     TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
     TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
     TEST_ASSERT_NOT_NULL(strchr(seq, 's'));
@@ -1422,6 +1454,32 @@ static void test_an_unconfirmed_trial_is_left_to_be_aborted(void)
     TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
     TEST_ASSERT_FALSE(logged("I:trial confirmed\n"));
     TEST_ASSERT_TRUE(logged("trial not confirmed (status"));
+
+    /* A floor that did not rise is no confirm: otadata is not written, and
+     * the auth sector is still cleared last. */
+    setUp();
+    pending(1u);
+    floor_commit_st = TFW_ERR_CRC;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_floor_commit);
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+    TEST_ASSERT_FALSE(logged("I:trial confirmed\n"));
+}
+
+/* The gate holds the stored floor, and a floor that cannot be read boots
+ * nothing from that slot (decision 8). */
+static void test_the_gate_holds_the_stored_floor(void)
+{
+    floor_now_val = 7u;
+    (void)run();
+    TEST_ASSERT_EQUAL_UINT32(7u, gate_floor);
+
+    setUp();
+    floor_now_st = TFW_ERR_CRC;
+    (void)run();
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFFFFu, gate_floor);
+    TEST_ASSERT_TRUE(logged("the rollback floor is unreadable"));
 }
 
 static void test_a_trial_slot_that_fails_the_gate_is_not_confirmed(void)
@@ -1581,6 +1639,7 @@ int main(void)
     RUN_TEST(test_no_ota_apps_reads_nothing);
     RUN_TEST(test_a_confirmed_trial_is_written_valid_before_the_choice);
     RUN_TEST(test_an_unconfirmed_trial_is_left_to_be_aborted);
+    RUN_TEST(test_the_gate_holds_the_stored_floor);
     RUN_TEST(test_a_trial_slot_that_fails_the_gate_is_not_confirmed);
     RUN_TEST(test_no_pending_entry_reads_no_request_and_clears_nothing);
     RUN_TEST(test_no_hmac_up_key_is_the_none_tier_with_no_cdi);
