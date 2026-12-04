@@ -108,19 +108,4 @@ unsigned tfw_boot_mock_nvm_write_at(void);
 unsigned tfw_boot_mock_watchdog_at(void);
 unsigned tfw_boot_mock_jump_at(void);
 
-/* The ESP32 layer 0's tfw_floor partition (tfw_l0_floor_read/_write,
- * boot/hal/esp32/l0_gate.h): two sectors, copy A and copy B, each starting
- * erased at tfw_boot_mock_reset. */
-#define TFW_BOOT_MOCK_FLOOR_SECTOR 16u
-/* Copy `copy`'s sector, TFW_BOOT_MOCK_FLOOR_SECTOR bytes, to set or inspect. */
-uint8_t *tfw_boot_mock_floor_copy(uint8_t copy);
-/* Nonzero: the table has no tfw_floor partition (read and write TFW_ERR_CRC). */
-void tfw_boot_mock_floor_absent(int absent);
-/* The next write erases, writes only `bytes` record bytes and fails (a power cut). */
-void tfw_boot_mock_floor_tear(unsigned bytes);
-/* The next write stores record byte 1 XOR `mask` and still answers TFW_OK. */
-void tfw_boot_mock_floor_flip(uint8_t mask);
-/* Writes to copy `copy` since the reset. */
-unsigned tfw_boot_mock_floor_writes(uint8_t copy);
-
 #endif /* TFW_BOOT_HAL_MOCK_H */
