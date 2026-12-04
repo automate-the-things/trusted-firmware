@@ -41,10 +41,12 @@
  *              layer 0 verifies the request at that reset and writes the
  *              otadata entry VALID, or leaves it for ESP-IDF to abort.
  *
- * The floor is the eFuse secure version, which this file reads and never
- * writes. No application code raises it any more (esp_ota_mark_app_valid_
- * cancel_rollback is not called); who raises it under CONFIG_BOOTLOADER_APP_
- * ANTI_ROLLBACK once layer 0 marks an image valid is open (#618 slice 3).
+ * The floor is layer 0's record in the tfw_floor partition (#52), which this
+ * file reads through layer 0's parser (l0_floor.c) and never writes: layer 0
+ * raises it at a verified confirm. Where the table has no tfw_floor it is the
+ * eFuse secure version, also read only; with TFW_L0_FUSE_FLOOR it is the
+ * higher of the two. No application code raises the eFuse version
+ * (esp_ota_mark_app_valid_cancel_rollback is not called).
  * The build stamps the image's secure version from the trailer's
  * image_version (mk/arch/esp32-targets.mk).
  */
