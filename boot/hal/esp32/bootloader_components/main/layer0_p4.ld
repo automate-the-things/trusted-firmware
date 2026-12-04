@@ -14,22 +14,33 @@
  * there whole: nothing in them is dropped, and they still run from IRAM, as
  * all bootloader code does (the bootloader maps no flash text).
  *
- * As layer0.ld on the C3, ld reads this script before bootloader.ld
- * (CMakeLists.txt), so this output section is the first to match these input
- * sections and takes the start of iram_loader_seg, with IDF's
- * .iram_loader.text after it. The region is declared by bootloader.ld, read
- * after: ld warns that it is not yet declared, then that bootloader.ld
- * redeclares it, and the declaration applies. The section lies ahead of
- * _loader_text_start, where the app never loads (its memory map ends at
- * bootloader_iram_loader_seg_start, bootloader.ld's ASSERT on it).
+ * They go last in iram_loader_seg, after IDF's .iram_loader.text, as layer0.ld
+ * places the C3's callees (#1397): at the region's start they would push every
+ * section bootloader.ld lays out after them, and a call from iram_seg into
+ * one of those would no longer reach once ld relaxed it against the old
+ * layout. Behind IDF's code they move nothing IDF places.
+ *
+ * ld reads this script before bootloader.ld (CMakeLists.txt), so its section
+ * statement is the first to match these input sections: ld maps input
+ * sections to output sections before it acts on INSERT, so no bootloader.ld
+ * wildcard takes them. INSERT AFTER .iram_loader.text then lays the section
+ * out behind IDF's, in the same region. Its start is aligned (ALIGN on the
+ * section, not inside it): it becomes a segment of its own in the bootloader
+ * image, and the ROM refuses an image whose segment loads at an address that
+ * is not word-aligned, which .iram_loader.text's end need not be. The region
+ * is declared by bootloader.ld, read after: ld warns that it is not yet
+ * declared, then that bootloader.ld redeclares it, and the declaration
+ * applies. The section stays in iram_loader_seg, where the app never loads
+ * (its memory map ends at bootloader_iram_loader_seg_start, bootloader.ld's
+ * ASSERT on it).
  */
 SECTIONS
 {
-  .iram_loader.text.l0 :
+  .iram_loader.text.l0 : ALIGN (16)
   {
-    . = ALIGN (16);
     *libmain.a:l0_gate.*(.literal .text .literal.* .text.*)
     *libmain.a:l0_floor.*(.literal .text .literal.* .text.*)
     *libmain.a:l0_floor_store.*(.literal .text .literal.* .text.*)
   } > iram_loader_seg
 }
+INSERT AFTER .iram_loader.text;
