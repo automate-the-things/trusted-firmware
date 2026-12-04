@@ -23,6 +23,7 @@
 # so a check that finds nothing is known to be able to find something.
 
 import glob
+import hashlib
 import os
 import re
 import shutil
@@ -36,6 +37,9 @@ HAL_DIR = "src/hal/esp32"
 BOOT_HAL_DIR = "boot/hal/esp32"
 L0_CMAKE = BOOT_HAL_DIR + "/bootloader_components/main/CMakeLists.txt"
 ARCH_MK = "mk/arch/esp32.mk"
+# Layer 0's floor record parser, the one boot/hal file the application links
+# (ARCH_OTA_SRCS): it reads the floor; the writer stays layer 0's.
+L0_FLOOR_PARSER = BOOT_HAL_DIR + "/l0_floor.c"
 
 # The layer-0 verify each board's ESP_L0_VERIFY selects, and the generated key
 # slot, which esp32-build writes from boot/verify/p256_key_slot.c's.
@@ -210,7 +214,16 @@ class ImageObjectList(unittest.TestCase):
             for f in srcs:
                 self.assertFalse(f.startswith("src/hal/") and not f.startswith(HAL_DIR + "/"),
                                  "%s links %s" % (image, f))
+                # Layer 0's floor record parser is shared with the
+                # application (#52, mk/arch/esp32.mk); its flash writer,
+                # l0_floor_store.c, and every other boot/hal file stay out.
+                if f == L0_FLOOR_PARSER:
+                    continue
                 self.assertFalse(f.startswith(("test/", "boot/hal/")), "%s links %s" % (image, f))
+
+    def test_the_application_links_no_floor_writer(self):
+        for image, srcs in self.images.items():
+            self.assertNotIn("boot/hal/esp32/l0_floor_store.c", srcs, image)
 
     def test_every_called_function_is_defined(self):
         for image, srcs in self.images.items():
@@ -368,6 +381,62 @@ class EspIdfStaysBehindTheHal(unittest.TestCase):
             "src/core/bad.c",
             "src/hal/cortex-m/stm32h5/bad.c",
         ]))
+
+
+DEV_KEY = "test/testdata/keys/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pem"
+DEV_KEY_SHA = "test/testdata/keys/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pub.sha256"
+
+
+def build_dry_run(*extra):
+    """esp32-build's dry run for the QEMU board: (rc, stdout, stderr)."""
+    args = ["make", "--no-print-directory", "-n", "esp32-build", "BOARD=esp32-qemu",
+            "ESP_TARGET=esp32c3"] + list(extra)
+    env = make_env()
+    env.pop("ESP_IMAGE_KEY", None)
+    env.pop("ESP_PRODUCTION", None)
+    run = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True)
+    return run.returncode, run.stdout, run.stderr
+
+
+class LayerZeroImageKey(unittest.TestCase):
+    """The development-only image key (plan 48 slice 0): the default, never generated, never in production."""
+
+    def test_the_development_key_is_the_default(self):
+        rc, out, err = build_dry_run()
+        self.assertEqual(0, rc, err[-2000:])
+        self.assertRegex(out, r"l0_seal\.py keyslot \S*%s " % re.escape(DEV_KEY))
+        self.assertRegex(out, r"--image-key \S*%s " % re.escape(DEV_KEY))
+        self.assertNotIn("--scheme ecdsa256", out, "esp32-build still generates an image key")
+
+    def test_the_recorded_digest_is_the_development_keys(self):
+        der = subprocess.run(["openssl", "pkey", "-in", os.path.join(ROOT, DEV_KEY), "-pubout",
+                              "-outform", "DER"], check=True, capture_output=True).stdout
+        self.assertEqual(hashlib.sha256(der).hexdigest(), read(ROOT, DEV_KEY_SHA).split()[0])
+
+    def test_a_missing_named_key_stops_the_build(self):
+        missing = os.path.join(tempfile.mkdtemp(), "no-such-key.pem")
+        self.addCleanup(shutil.rmtree, os.path.dirname(missing))
+        rc, out, err = build_dry_run("ESP_IMAGE_KEY=" + missing)
+        self.assertNotEqual(0, rc, "esp32-build took a missing ESP_IMAGE_KEY")
+        self.assertIn(missing, err)
+        self.assertFalse(os.path.exists(missing), "esp32-build generated the missing key")
+
+    def test_a_production_build_refuses_the_development_key(self):
+        rc, out, err = build_dry_run("ESP_PRODUCTION=1")
+        self.assertNotEqual(0, rc, "a production build took the development key")
+        self.assertIn("development", err)
+        rc, out, err = build_dry_run("ESP_PRODUCTION=1", "ESP_IMAGE_KEY=" + os.path.join(ROOT, DEV_KEY))
+        self.assertNotEqual(0, rc, "a production build took the development key by its full path")
+
+    def test_a_production_build_takes_another_key(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        key = os.path.join(tmp, "image_key_p256.pem")
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key],
+                       check=True, capture_output=True)
+        rc, out, err = build_dry_run("ESP_PRODUCTION=1", "ESP_IMAGE_KEY=" + key)
+        self.assertEqual(0, rc, err[-2000:])
+        self.assertIn("--image-key " + key, out)
 
 
 if __name__ == "__main__":

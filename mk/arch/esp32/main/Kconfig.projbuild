@@ -42,10 +42,11 @@ menu "Trusted firmware"
         help
             A bench build only (src/hal/esp32/hal_selfcheck.c). On, the app
             runs the GPIO, ADC, PWM, tone, pulse and EEPROM HAL on pins the
-            board leaves unconnected, the bus HAL with nothing wired (an I2C
-            probe of the empty address 0x08, a two-byte SPI transfer, a
-            1-Wire reset and byte read), reads the C6 enable, and prints one
-            "tfw-selfcheck:" line per check on the console before the wire
-            starts. Off, the function is empty and the image is main's.
+            board leaves unconnected, the I2C, SPI and 1-Wire buses against
+            no device, reads the C6 enable, and prints one "tfw-selfcheck:"
+            line per check on the console before the wire starts: eleven
+            lines, all PASS on the ESP32-P4 PoE board on 2026-12-03
+            (docs/development/bench/esp32-p4.md). Off, the function is empty
+            and the image is main's.
 
 endmenu

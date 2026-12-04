@@ -802,39 +802,95 @@ tfw-selfcheck: done
 self-check** (main's configuration plus the address), up at its static
 address on the development VLAN.
 
-### Row 48 slice 1: the bus checks and the whole-sector EEPROM restore on silicon, 2026-12-03
+### Row 48: the development key provisioned, then the self-check with the bus lines, 2026-12-03
 
-Plan 48 slice 1 (`docs/plans/48.md`), steps 1 to 7: the self-check image of
-the section above, now with the three `hal_bus.c` lines and the whole 4 KB
-sector save and restore, run on the part. Flash only: the app at `0x20000`
-and nothing else; no `espefuse` command other than `summary`; the C6 is not
-flashed and its radio stays off. Nothing is wired to the board. esptool /
-espefuse v5.6.0 in a venv and ESP-IDF `v5.5.5` under `/tmp`, both outside the
-repository; the address overlay is untracked, written `192.0.2.80` here.
+Plan 48 slice 0 step 6 and slice 1 (`docs/plans/48.md`). The board's
+`tfw_plat` pinned an image key from an earlier clone that no host keeps, so an
+app any host seals was refused by the trailer gate (status 14). The board is
+re-provisioned with the development-only image key,
+`test/testdata/keys/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pem`, by
+[`../../boards/esp32p4-provisioning.md`](../../boards/esp32p4-provisioning.md)
+under `sdkconfig.hil0`: flash only, nothing burned or locked. Then the
+self-check image of "Row 48: the HAL peripherals with no external wiring"
+runs with the three bus lines added since. esptool and espefuse v5.6.0 in a
+venv in the lane's home, ESP-IDF v5.5.5; the console is the CH343P bridge
+(USB id `1a86:55d3`, checked first), reset by RTS with IO0 high, no break.
+The records stay in the bench record outside the tree; this page gives their
+digests only.
 
-Before any write, the reads, compared with this page:
+**Before.** Chip id and flash id read first (JEDEC device `0x4019`, 32 MB, as
+"The reads"). `espefuse summary` (v5.6.0): every row of "Security eFuses"
+unchanged (`SECURE_BOOT_EN` False, `SPI_BOOT_CRYPT_CNT` disabled,
+`KEY_PURPOSE_0` to `_5` `USER`, `DIS_DOWNLOAD_MODE` False, `WR_DIS` 0, `RD_DIS`
+0, `SECURE_VERSION` 0); file SHA-256 `f7abbbc6…f529a1f`, and `49eda9c1…96eb7649`
+over its 277 lines left without the MAC, chip-id, unique-id, key-block and
+esptool progress lines. `esptool read-flash 0 ALL`: 33 554 432 bytes, SHA-256 `efa87c4a…3fcfc6b8`
+(its first `0xA2000` bytes, the span the procedure rewrites, `36e683cc…34d0b703`).
+The board ran the image of "Run 2026-11-19, hw-561b" (`tfw-l0: app at 0x20000
+verified, measurement 53ab8cb3…5006ea2`, `App version: …-g2195e2cf`), up on a
+dev-VLAN lease, and `wirecheck -addr 192.0.2.80:21574 -board 0x80 -tier 0`
+passed on it.
 
-| Read | Result |
-|---|---|
-| `esptool chip-id`, `flash-id` | ESP32-P4 revision v3.2, dual core + LP core, 40 MHz crystal; flash `0xC8` / `0x4019`, 32 MB: as "Bench board" above |
-| `espefuse summary` ("before") | every row of "Security eFuses" unchanged (`SECURE_BOOT_EN` False, `SPI_BOOT_CRYPT_CNT` `Disable (0b000)`, `KEY_PURPOSE_0`–`5` `USER`, `DIS_DOWNLOAD_MODE` False, `WR_DIS` 0, `RD_DIS` 0, `SECURE_VERSION` 0); SHA-256 of the summary from its `=== Run "summary"` line on (the connection banner's dots vary): `302c983c…812b` |
-| `esptool read-flash 0 ALL` ("before") | 33 554 432 bytes, SHA-256 `efa87c4a242467816ea9f175294bf8e075576452d1487227de89719d3fcfc6b8`, kept in the bench host's record directory |
-| console, one reset | layer 0 `app at 0x20000 verified`, `no HMAC_UP key in eFuse`; `App version: …-g2195e2cf`; link up at the static address |
-| `wirecheck -addr 192.0.2.80:21574 -board 0x80 -tier 0` | **pass**: `none tier: no P-256 in CAPS, ATTEST refused (unsupported)`, `wirecheck: ok` |
+**Slice 0 step 6: provisioning.** `make esp32-build BOARD=esp32p4-poe
+CRYPTO=none ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, no
+`ESP_IMAGE_KEY` (the development key, the default), from this branch at
+`f1e8fefc`; `sdkconfig`: `# CONFIG_SECURE_BOOT is not set`, `#
+CONFIG_SECURE_FLASH_ENC_ENABLED is not set`, `# CONFIG_TFW_ETH_STATIC_IP is not
+set`. Then the procedure's step 3 alone: one `write-flash` of `bootloader.bin`
+(`0x2000`, SHA-256 `219b2f7c…91f252e8`), `partition-table.bin` (`0x10000`,
+`73543a38…bae158689`), `tfw_plat.bin` (`0x11000`, `6ed6bb7d…3749dac`) and the
+sealed `trusted-firmware.bin` (`0x20000`, `7b057185…3113981a`): four `Hash of
+data verified.`. The procedure's step 2, the erase of `0x12000`–`0x16FFF`, was
+not run: this lane's writes were the four images only, and the board boots
+`ota_0` without it. One RTS reset: `tfw-l0: app at 0x20000 verified,
+measurement 4ba604ff…f1b5a084`, `boot: Loaded app from partition at offset
+0x20000`, `App version: …-gf1e8fefc`, `tfw-eth: link up` on the same lease;
+`wirecheck … -tier 0`: `caps proto 2.0 fw 0.1.0 board 0x80 pins 17 tier 0
+features 0x000007ff`, `wirecheck: ok`. `espefuse summary` after: SHA-256
+`f7abbbc6…f529a1f`, byte for byte the "before" file. Nothing burned, nothing
+locked. From here every app this tree seals with the default key boots on the
+board.
 
-**Stopped before step 3: the board's layer 0 pins an image key this run
-does not have.** The `tfw_plat` block read at `0x11000` does not carry the
-pin (SHA-256 over X ‖ Y) of the development-only image key of slice 0
-(`test/testdata/keys/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pem`, PR
-#1395), nor of any key on the bench host: the board was last provisioned by
-an earlier run with a key generated in that run's clone (the old
-`espsecure.py generate_signing_key` fallback). An app sealed with any key
-here is refused by the trailer gate (status 14), and the only cure is slice
-0 step 6, the provisioning writes of the bootloader, the table and
-`tfw_plat`, which this slice does not make (the app at `0x20000` only). The
-self-check image (step 2) builds, sealed with the development key. No write
-was made to the board; the steps below run once slice 0 step 6 is on the
-part.
+**Slice 1.**
+
+| Step | Command | Result |
+|---|---|---|
+| 1 | `espefuse summary` | the "before" file above |
+| 2 | `make esp32-build BOARD=esp32p4-poe CRYPTO=none ESP_SDKCONFIG_EXTRA="boards/esp32p4-poe/sdkconfig.hil0 <static overlay> <selfcheck overlay>"`, from `288ee4bf` | `sealed …/trusted-firmware.bin: board 0x80, version 1, image_len 524272`, SHA-256 `f858e4c3…f32ca1fb`; `sdkconfig`: `# CONFIG_SECURE_BOOT is not set`, `# CONFIG_SECURE_FLASH_ENC_ENABLED is not set`, `CONFIG_TFW_ETH_STATIC_IP=y`, `CONFIG_TFW_PERIPH_SELFCHECK=y`. The overlays are untracked (`build/p4hal/`), the address the board's dev-VLAN lease; nothing wired to the header |
+| 3 | `esptool write-flash 0x20000 trusted-firmware.bin`, one RTS reset, console 60 s | one `Hash of data verified.`; `tfw-l0: app at 0x20000 verified, measurement ab40d297…cc15cd4d`, `App version: …-g288ee4bf`; the lines below; `tfw-eth: link up, address 192.0.2.80, wire on tcp/21574` |
+| 4 | the eleven lines | **all PASS**, no `NOT RUN`, no `FAIL` |
+| 5 | `wirecheck -addr 192.0.2.80:21574 -board 0x80 -tier 0` | **pass**, `wirecheck: ok` |
+| 6 | rebuild with `sdkconfig.hil0` and the static overlay only (`# CONFIG_TFW_PERIPH_SELFCHECK is not set`), `write-flash 0x20000`, reset, console, `wirecheck`; `espefuse summary` after | SHA-256 `c9ceb18a…8456e034`; one `Hash of data verified.`; `tfw-l0: app at 0x20000 verified, measurement e3dedc8b…ca2dafd8`; no `tfw-selfcheck` line; link up at the static address; `wirecheck: ok`. `efuse-after.txt` SHA-256 `f7abbbc6…f529a1f`, byte for byte `efuse-before.txt`: no eFuse moved |
+
+```text
+tfw-selfcheck: start
+tfw-selfcheck: c6_enable PASS GPIO 54, pad level 0
+tfw-selfcheck: hal_gpio PASS high read 1, low read 0
+tfw-selfcheck: hal_adc PASS status 0, raw 1968
+tfw-selfcheck: hal_pwm PASS LEDC duty at 128: 128, at 0: 0
+tfw-selfcheck: hal_tone PASS start 0, stop 0
+tfw-selfcheck: hal_pulse_rmt PASS status (timeout expected) 9, us 0
+tfw-selfcheck: hal_eeprom PASS status 0, pattern read back 1
+tfw-selfcheck: hal_eeprom_restore PASS status 0, sector restored 1
+tfw-selfcheck: hal_bus_i2c PASS probe status (NACK expected) 10, address 8
+tfw-selfcheck: hal_bus_spi PASS status 0, bytes 2
+tfw-selfcheck: hal_bus_1wire PASS presence (0 expected) 0, byte read 255
+tfw-selfcheck: done
+```
+
+What this run adds to the 2026-11-15 run: the three `hal_bus.c` lines ran on
+the board for the first time (I2C probe of the empty address 0x08 answered
+NACK, `TFW_ERR_NACK` (10); the two-byte SPI transfer, mode 0, 1 MHz, chip
+select on GPIO32, returned OK; the 1-Wire reset saw no presence and the byte
+read `0xff`), and `hal_eeprom_restore` ran with the whole 4 KB sector saved and
+written back (`sector restored 1`), the change review made after that run.
+None of the bus lines checks a device: a bus against a device needs one wired
+to the header.
+
+**The board is left on this branch built with `sdkconfig.hil0` and the static
+overlay, no self-check**, sealed with the development key, up at its static
+address on the development VLAN. Its bootloader, table and `tfw_plat` are this
+branch's, pinning the development key.
 
 ## Restore
 
