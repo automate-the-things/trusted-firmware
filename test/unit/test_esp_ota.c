@@ -843,10 +843,12 @@ static void test_a_damaged_floor_fails_activate_and_info_closed(void)
 {
     uint8_t out[INFO_LEN];
 
-    /* A copy that was written and no longer parses, the other erased: the
-     * floor is lost, and a lost floor is never floor 0 (decision 8). */
+    /* Both copies written and neither parses: the floor is lost, and a lost
+     * floor is never floor 0 (decision 8). */
     put_floor(0u, 5u);
     mock_esp.floor[0][TFW_L0_FLOOR_O_VER] ^= 0x01u;
+    put_floor(1u, 6u);
+    mock_esp.floor[1][TFW_L0_FLOOR_O_CRC] ^= 0x01u;
     stage_signed(9u);
     TEST_ASSERT_EQUAL(TFW_ERR_CRC, authorized_activate(0u));
     expect_nothing_activated();
@@ -868,6 +870,13 @@ static void test_a_damaged_floor_fails_activate_and_info_closed(void)
     put_floor(1u, 4u);
     TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
     TEST_ASSERT_EQUAL_UINT32(4u, get32(&out[3]));
+
+    /* One damaged beside one erased is a cut first raise (#1388): floor 0. */
+    setUp();
+    put_floor(0u, 5u);
+    mock_esp.floor[0][TFW_L0_FLOOR_O_VER] ^= 0x01u;
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL_UINT32(0u, get32(&out[3]));
 }
 
 static void test_no_floor_partition_falls_back_to_the_efuse_version(void)
