@@ -1,0 +1,61 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
+
+/*
+ * ESP32-C3 bootloader: esp_log_timestamp and rtc_clk.c's IRAM_ATTR functions
+ * last in iram_loader_seg, where every caller's call to them reaches however
+ * layer 0 grows.
+ *
+ * Code in iram_seg calls into iram_loader_seg: rtc_clk_init (rtc_clk_init.c,
+ * which IDF's bootloader.ld does not name) tail-calls rtc_clk_apb_freq_update,
+ * an IRAM_ATTR function of rtc_clk.c, and calls esp_log_timestamp (an alias of
+ * esp_log_early_timestamp, liblog.a, in .text.esp_log_early_timestamp), and
+ * every early log line of bootloader_support's iram_seg objects calls
+ * esp_log_timestamp too (bootloader_init_spi_flash's print_flash_info,
+ * bootloader_read_bootloader_header). ld relaxes such a call to a compressed
+ * jump (c.j/c.jal, +-2 KiB) while its target is in reach, then shrinks the code
+ * in front of the caller, which moves the caller down and away from
+ * iram_loader_seg, whose start is fixed: the jump no longer reaches
+ * (R_RISCV_RVC_JUMP truncated). rtc_clk_apb_freq_update broke at #1318 and
+ * esp_log_timestamp at #1373, both once the callee sat at the start of
+ * iram_loader_seg; the fix for those, the callees first in iram_loader_seg,
+ * then put them in reach of every caller near the end of iram_seg, and
+ * bootloader_init_spi_flash and bootloader_read_bootloader_header broke next.
+ *
+ * So the callees go last in iram_loader_seg, after IDF's .iram_loader.text.
+ * From iram_seg they are then the whole of iram_loader_seg's code away, far
+ * beyond 2 KiB, so ld keeps every call from iram_seg at a 4-byte jal (+-1 MiB),
+ * which reaches whatever ld later shrinks. A caller in iram_loader_seg sits
+ * below them, so shrinking only brings it closer. Neither holds by placement
+ * luck: no growth of layer 0 or of IDF's code can put a compressed jump to them
+ * out of reach. They stay in iram_loader_seg, which the app never loads over
+ * (its memory map ends at bootloader_iram_loader_seg_start, bootloader.ld's
+ * ASSERT): the loader's own log lines call esp_log_timestamp while it copies
+ * the app over iram_seg. Only these sections move, within iram_loader_seg (the
+ * region's size is unchanged): the rest of liblog.a and rtc_clk.c stays where
+ * bootloader.ld puts it. Any further callee of iram_seg code that bootloader.ld
+ * puts in iram_loader_seg belongs here as well.
+ *
+ * ld reads this script before bootloader.ld (CMakeLists.txt), so its section
+ * statement is the first to match those input sections: ld maps input sections
+ * to output sections before it acts on INSERT, so .iram_loader.text's
+ * *liblog.a:(.text.*) does not take them. INSERT AFTER .iram_loader.text then
+ * lays the section out behind IDF's, in the same region. Its start is aligned
+ * (ALIGN on the section, not inside it): it becomes a segment of its own in the
+ * bootloader image, and the ROM refuses an image (secure boot: "Invalid image
+ * block") whose segment loads at an address that is not word-aligned, which
+ * .iram_loader.text's end need not be. bootloader.ld, a -T
+ * script read after this one, is still the link's script: no default script
+ * comes in. The region is declared by bootloader.ld, read after: ld warns that
+ * it is not yet declared, then that bootloader.ld redeclares it, and the
+ * declaration applies to it.
+ */
+SECTIONS
+{
+  .iram_loader.text.rtc_clk : ALIGN (16)
+  {
+    *(.literal.esp_log_early_timestamp .text.esp_log_early_timestamp)
+    *libesp_hw_support.a:rtc_clk.*(.iram1 .iram1.*)
+  } > iram_loader_seg
+}
+INSERT AFTER .iram_loader.text;

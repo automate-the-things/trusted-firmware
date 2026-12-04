@@ -24,23 +24,28 @@ holds.
 
 ## The image key
 
-`make esp32-build` generates two keys into `build/esp32/keys/`, each only if
-the file is absent (`mk/arch/esp32-targets.mk`, `esp32-build`):
+`make esp32-build` uses two keys (`mk/arch/esp32-targets.mk`, `esp32-build`):
 
-- `image_key_p256.pem`, layer 0's ES256 image key
-  (`espsecure.py generate_signing_key --version 2 --scheme ecdsa256`).
-  `l0_seal.py keyslot` compiles its public half into the bootloader and
-  prints its pin, which `tfwprov --bake-eeprom --pubkey-hash` bakes into
-  `tfw_plat.bin`; `l0_seal.py seal --image-key` signs the app's trailer v1
-  with it.
-- `secure_boot_signing_key.pem`, the RSA-3072 key the app is signed with
-  (`CONFIG_SECURE_BOOT_SIGNING_KEY`), re-signed by `l0_seal.py seal
-  --sign-key` after the trailer is added.
+- `ESP_IMAGE_KEY`, layer 0's ES256 image key. With none given it is the
+  development-only key committed in `test/testdata/keys/`
+  (`DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pem`, see its `README.md`):
+  public, for tests and the bench only, and refused by a production build
+  (`ESP_PRODUCTION=1`). A named key that does not exist stops the build;
+  none is generated. `l0_seal.py keyslot` compiles its public half into the
+  bootloader and prints its pin, which `tfwprov --bake-eeprom --pubkey-hash`
+  bakes into `tfw_plat.bin`; `l0_seal.py seal --image-key` signs the app's
+  trailer v1 with it.
+- `secure_boot_signing_key.pem` in `build/esp32/keys/`, the RSA-3072 key the
+  app is signed with (`CONFIG_SECURE_BOOT_SIGNING_KEY`), generated there on
+  the first build if absent and re-signed by `l0_seal.py seal --sign-key`
+  after the trailer is added.
 
-Neither is committed. Every ESP32 image in that build directory shares them,
-and a fresh clone or a removed `build/esp32/keys/` gets new ones on its next
-build. Keep a copy of `build/esp32/keys/` outside the tree for each
-provisioned board, and put it back before building an app for that board.
+The signing key is not committed: every ESP32 image in that build directory
+shares it, and a fresh clone or a removed `build/esp32/keys/` gets a new one
+on its next build. Bench boards are provisioned with the development image
+key, so every clone seals apps they accept. A board provisioned with a key of
+its own needs that key kept outside the tree and named with `ESP_IMAGE_KEY`
+for each of its builds.
 
 Every later app-only flash must be sealed with the same image key. Layer 0
 checks the trailer against the key compiled into the bootloader on the
