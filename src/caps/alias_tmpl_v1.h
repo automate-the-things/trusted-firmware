@@ -17,6 +17,8 @@
 #define TFW_ALIAS_SOFT_PREFIX_LEN  28u
 #define TFW_ALIAS_TBS_OFF_UCCS_EXT 226u
 #define TFW_ALIAS_TBS_UCCS_EXT_LEN 23u
+#define TFW_ALIAS_CLAIMS_OFF_UEID  40u
+#define TFW_ALIAS_CLAIMS_UEID_LEN  17u
 
 /* The possession CSR's Extensions SEQUENCE and the SET OF around it stay under
  * 256 bytes of content: each header is a tag, 0x81 and one length byte. */
