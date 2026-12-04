@@ -431,6 +431,32 @@ static void test_a_take_refused_partway_keeps_the_last_taken_digest(void)
     TEST_ASSERT_FALSE(carries(claims, TFW_ALIAS_CLAIMS_LEN, moved, TFW_HSM_DSD_LEN));
 }
 
+/* The bounds tmpl.h states for version 2: a certificate is its TBS plus 27
+ * bytes when both signature INTEGERs are one byte, and the software-rooted
+ * TBS plus 91 -- 597, the largest document either version signs -- when both
+ * need a 0x00 pad. */
+static void test_the_v2_certificate_spans_the_bounds_tmpl_h_states(void)
+{
+    static uint8_t   got[CERT_MAX];
+    uint8_t          sig[TFW_SIG_LEN];
+    tfw_alias_parts_t p = pinned();
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_take());
+    TEST_ASSERT_EQUAL_UINT16(505u, TFW_ALIAS_TBS_LEN);
+
+    memset(sig, 0x00, sizeof sig);
+    sig[31] = 0x01u;
+    sig[63] = 0x01u;
+    p.sig = sig;
+    TEST_ASSERT_EQUAL_UINT16(505u + 27u, collect(&p, got));
+    TEST_ASSERT_TRUE(der_exact(got, 532u));
+
+    memset(sig, 0xFF, sizeof sig);
+    p.tier = TFW_CRYPTO_SOFTWARE;
+    TEST_ASSERT_EQUAL_UINT16(506u + 91u, collect(&p, got));
+    TEST_ASSERT_TRUE(der_exact(got, 597u));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -440,5 +466,6 @@ int main(void)
     RUN_TEST(test_a_page_read_does_not_retake_the_digest);
     RUN_TEST(test_an_unreadable_record_refuses_the_mint_and_leaves_no_certificate);
     RUN_TEST(test_a_take_refused_partway_keeps_the_last_taken_digest);
+    RUN_TEST(test_the_v2_certificate_spans_the_bounds_tmpl_h_states);
     return UNITY_END();
 }
