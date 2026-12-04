@@ -210,6 +210,11 @@ static uint8_t dsd[TFW_HSM_DSD_LEN];
  */
 tfw_status_t tfw_alias_tmpl_take(void)
 {
+    /* Taken in the ATTEST_CERT handler while the engine appends from the main
+     * loop's poll: both run on one thread on every current target, so the
+     * record cannot move under the read. A port that runs them apart amends
+     * docs/plans/283.md (Risks) and serialises this call with the engine.
+     * A refusal (an unreadable record) leaves dsd as the last mint took it. */
     return tfw_hsm_claims_dsd(dsd);
 }
 
