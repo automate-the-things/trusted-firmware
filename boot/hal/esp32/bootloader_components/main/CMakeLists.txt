@@ -77,6 +77,16 @@ idf_component_register(
              spi_flash ${tfw_verify_requires})
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror -Wshadow)
+# On the C3, layer 0's register saves and restores as calls to libgcc's
+# __riscv_save_N/__riscv_restore_N (IDF's CONFIG_COMPILER_SAVE_RESTORE_LIBCALLS,
+# for this component only): the whole of layer 0 lies in iram_seg (0x2800),
+# which with the tfw_floor record (#52) overflowed by 58 bytes, and
+# iram_loader_seg has 0x64 bytes free to take any of it. The prologues and
+# epilogues shrink and nothing is dropped; layer0.ld puts libgcc's routines
+# behind layer 0 in iram_seg, out of the compressed-jump hazard.
+if(IDF_TARGET STREQUAL "esp32c3")
+    target_compile_options(${COMPONENT_LIB} PRIVATE -msave-restore)
+endif()
 # The board's id for the binding, and the geometry that is the trailer
 # parser's bound: both from the board profile, which the app's OTA_ACTIVATE
 # check reads too (src/hal/esp32/hal_ota.c), so the two layers share one bound.
