@@ -4223,10 +4223,15 @@ jobs:
     # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') && !contains(needs.preflight.outputs.mq_skip, ',esp32-build,') }}   # v1.26
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
-    # CUSTOMIZE (ruling 220(j)): the 10 min before the stages that the
-    # esp32-qemu-test job's sum below counts, then esp32-build (2 min 39 s in
-    # run 68240): 10 + 3 = 13, plus margin.
-    timeout-minutes: 30
+    # CUSTOMIZE (ci-standard.md §12, measured 12-04): ceil(1.5 x the p95),
+    # the p95 a cold run. A run whose esp32 image is on neither the daemon
+    # nor the registry (an image-input change, a runner new to it) builds it
+    # in "Reuse the esp32 image" (idf_tools.py install): about 22 min. The
+    # firmware step then takes up to about 13 min, and checkout, disk and
+    # login about 2: 22 + 13 + 2 = 37, x 1.5 = 55.5, so 56. A warm run takes
+    # about 17 min. The old 30 counted the build only (10 + 3 + margin) and
+    # cancelled every cold run (PRs #1366, #1391, #1400).
+    timeout-minutes: 56
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       CI_CACHE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
