@@ -601,7 +601,10 @@ class NoLabelEventRuns(unittest.TestCase):
     def test_no_unlabeled_clause_anywhere(self):
         with open(CI, encoding="utf-8") as f:
             text = f.read()
-        self.assertNotIn("CI Gate (not run)", text)
+        # v1.81.1's own changelog names the old form, so the check reads the
+        # workflow's text with its comment lines left out.
+        body = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotIn("CI Gate (not run)", body)
         self.assertNotIn("unlabeled", str(self.wf["concurrency"]["group"]))
         for j, job in self.wf["jobs"].items():
             with self.subTest(job=j):

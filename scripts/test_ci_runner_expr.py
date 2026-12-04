@@ -418,8 +418,8 @@ class PreflightRunsOn(unittest.TestCase):
         # follows on the next lines.
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.81 — canonical CI for all first-party Go repos.\n")
-            self.assertTrue(f.readline().startswith("# v1.81 (2026-12-04"))
+                             "# ci-template: v1.81.1 — canonical CI for all first-party Go repos.\n")
+            self.assertTrue(f.readline().startswith("# v1.81.1 (2026-12-04"))
 
     def test_merge_group_trigger_and_gate(self):
         # v1.64: a merge_group trigger (checks_requested), and CI Gate keeps
