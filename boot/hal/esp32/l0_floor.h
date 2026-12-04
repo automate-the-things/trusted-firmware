@@ -56,8 +56,11 @@ tfw_status_t tfw_l0_floor_parse(const uint8_t rec[TFW_L0_FLOOR_LEN], uint32_t *f
  * The floor from both copies: the higher of the copies that parse, TFW_OK.
  * When both copies are erased (every byte 0xFF), *floor = 0 and
  * TFW_ERR_NOT_PROVISIONED (a fresh device: the caller logs it and gates
- * against 0). When no copy parses and either one is damaged (not erased), a
- * floor was written and is lost: TFW_ERR_CRC with *floor untouched, and the
+ * against 0). One copy erased and the other damaged is the same: only a cut
+ * first write leaves it (tfw_l0_floor_commit never erases the only valid copy,
+ * so after the first write lands a valid copy survives every cut), and no
+ * floor above 0 was ever in force. When both copies are damaged (not erased),
+ * a floor was written and is lost: TFW_ERR_CRC with *floor untouched, and the
  * caller boots nothing (fail closed).
  *
  * The floor record's home must be erased (0xFF) before its first write and

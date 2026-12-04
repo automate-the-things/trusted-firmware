@@ -288,8 +288,9 @@ decision; no board's eFuses are burned until it is made.
 partition (data subtype `0x44`, 8 KB, not encrypted; both `partitions.csv`).
 It holds two 7-byte records, one at the start of each 4 KB sector: magic
 `0xF1`, the floor as a little-endian u32, and a CRC-16. The floor is the higher
-valid copy; both erased is floor 0, and a damaged copy with no valid one, or a
-missing partition, refuses every slot rather than reading as 0. Layer 0's gate
+valid copy; both erased is floor 0, and so is one damaged beside one erased
+(only a power cut in the first raise leaves that). Two damaged copies, or a
+missing partition, refuse every slot rather than reading as 0. Layer 0's gate
 refuses a slot whose trailer version is below it. Layer 0 raises the floor
 only when it has verified the trial's confirm: it writes the new value to the
 older copy, reads it back, and only then marks the slot

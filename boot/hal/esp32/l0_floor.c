@@ -67,8 +67,16 @@ tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
 	tfw_status_t sb = tfw_l0_floor_parse(b, &fb);
 
 	if (sa != TFW_OK && sb != TFW_OK) {
-		/* A damaged copy was written once: never read it as a fresh device. */
-		if (sa != TFW_ERR_NOT_PROVISIONED || sb != TFW_ERR_NOT_PROVISIONED)
+		/*
+		 * One copy erased and the other damaged is a cut first write:
+		 * tfw_l0_floor_commit never erases the only valid copy, so once
+		 * one copy was valid a valid copy is always left, and the erased
+		 * copy stays erased until the first write has landed. No floor
+		 * above 0 was ever in force: floor 0, as on a fresh device (and
+		 * no weaker than erasing both). Both damaged cannot come from a
+		 * cut: a floor was written and is lost, refuse.
+		 */
+		if (sa != TFW_ERR_NOT_PROVISIONED && sb != TFW_ERR_NOT_PROVISIONED)
 			return TFW_ERR_CRC;
 		*floor = 0;
 		return TFW_ERR_NOT_PROVISIONED;
