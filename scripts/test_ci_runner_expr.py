@@ -413,17 +413,13 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_80(self):
+    def test_header_names_v1_81(self):
+        # v1.81 opens with the template's own one-line title; its changelog
+        # follows on the next lines.
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.80 security scans nightly, gitleaks on the PR diff, merge queue proof +"
-                             " v1.79 two-way runner overflow + v1.78 template-harness job (TEMPLATE_HARNESS_TEST=none) +"
-                             " v1.77 toolchain image by digest from ghcr.io + v1.76 ci:full INTEGRATION_PATTERN +"
-                             " v1.73 draft gate skip under the merge queue + v1.70 held gate under the merge queue only +"
-                             " v1.69 needs-owner hold + v1.68 queue label on merge_group only + v1.67 held PR runs + fast PR tier +"
-                             " v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group +"
-                             " hosted default on v1.63 main-only runner label + v1.62 pool overflow +"
-                             " v1.61 main-push group on v1.60 (customized)\n")
+                             "# ci-template: v1.81 — canonical CI for all first-party Go repos.\n")
+            self.assertTrue(f.readline().startswith("# v1.81 (2026-12-04"))
 
     def test_merge_group_trigger_and_gate(self):
         # v1.64: a merge_group trigger (checks_requested), and CI Gate keeps
@@ -444,7 +440,11 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertIn("github.ref == 'refs/heads/main' && github.event_name == 'push' && format('main-push-{0}', github.sha) ||", group)
         self.assertIn("github.ref == 'refs/heads/main' && format('main-{0}', github.event_name) ||", group)
         self.assertEqual(group.count("github.sha"), 1)
-        self.assertEqual(load(CI)["concurrency"]["cancel-in-progress"], "true")
+        # v1.81: a push, a merge_group entry and a schedule run are never
+        # cancelled; every other event (a newer PR head) cancels the older run.
+        self.assertEqual(load(CI)["concurrency"]["cancel-in-progress"],
+                         "${{ github.event_name != 'push' && github.event_name != 'merge_group'"
+                         " && github.event_name != 'schedule' }}")
 
 
 def step_run(path, name):
