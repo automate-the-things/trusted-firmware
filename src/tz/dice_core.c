@@ -1,0 +1,209 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
+/*
+ * The DICE core (#608 slice 1), split out of the row #590 DICE service.
+ *
+ * The DeviceID key is the provider's key over HMAC-SHA256(UDS,
+ * TFW_DEVICEID_LABEL), the seed tfw-boot derives; the alias key is over
+ * HMAC-SHA256(CDI, TFW_DICE_ALIAS_LABEL), apart from the DeviceID key: the only
+ * operation that signs bytes a caller chose uses the alias key, so a caller can
+ * never make the DeviceID key sign anything (ruling 935).
+ *
+ * The alias certificate is src/caps/alias.c's. The core takes the
+ * TBSCertificate's bytes from alias.c's emitter and hashes them through the
+ * provider, never through alias.c's own digest, so the secure image needs no
+ * SHA-256 of ours (ADR #15).
+ */
+#include <string.h>
+#include "dice_core.h"
+#include "../caps/alias.h"
+#include "../crypto/deviceid_p256.h"  /* TFW_DEVICEID_LABEL only: no code */
+#include "tfw/protocol.h"
+
+/* The certificate's own SEQUENCE header, then the TBSCertificate, whose
+ * longest form is the software root's. */
+#define CERT_HDR_LEN 4u
+#define TBS_HEAD_MAX (CERT_HDR_LEN + TFW_ALIAS_SOFT_TBS_LEN)
+
+static const tfw_dice_crypto_t *s_crypto;
+static uint8_t                  s_ueid[TFW_ATTEST_ID_LEN];
+static uint8_t                  s_fw_hash[TFW_SHA256_LEN];
+static tfw_crypto_tier_t        s_tier;
+static uint8_t                  s_ready;
+
+void tfw_dice_core_clear(void)
+{
+    s_ready = 0u;
+    if (s_crypto != NULL) {
+        s_crypto->clear();
+    }
+    s_crypto = NULL;
+    memset(s_ueid, 0, sizeof s_ueid);
+    memset(s_fw_hash, 0, sizeof s_fw_hash);
+    s_tier = TFW_CRYPTO_SOFTWARE;
+}
+
+/* A provider refusal: nothing the core holds is trusted after it. */
+static tfw_status_t refused(void)
+{
+    tfw_dice_core_clear();
+    return TFW_ERR_CRYPTO;
+}
+
+tfw_status_t tfw_dice_core_init(const tfw_dice_crypto_t *crypto,
+                                const tfw_dice_inputs_t *in)
+{
+    tfw_dice_core_clear();
+    if (crypto == NULL || in == NULL || in->uds == NULL || in->cdi == NULL ||
+        in->ueid == NULL || in->fw_hash == NULL) {
+        return TFW_ERR_RANGE;
+    }
+    s_crypto = crypto;
+    if (crypto->derive(TFW_DICE_KEY_DEVICEID, in->uds,
+                       (const uint8_t *)TFW_DEVICEID_LABEL,
+                       (uint8_t)TFW_DEVICEID_LABEL_LEN) != TFW_OK ||
+        crypto->derive(TFW_DICE_KEY_ALIAS, in->cdi,
+                       (const uint8_t *)TFW_DICE_ALIAS_LABEL,
+                       (uint8_t)TFW_DICE_ALIAS_LABEL_LEN) != TFW_OK) {
+        return refused();
+    }
+    memcpy(s_ueid, in->ueid, sizeof s_ueid);
+    memcpy(s_fw_hash, in->fw_hash, sizeof s_fw_hash);
+    s_tier  = in->tier;
+    s_ready = 1u;
+    return TFW_OK;
+}
+
+static tfw_status_t put_key(tfw_dice_key_t key, uint8_t out[TFW_DICE_KEY_LEN])
+{
+    uint8_t pub[TFW_DICE_KEY_LEN];
+
+    if (!s_ready) {
+        return TFW_ERR_NOT_PROVISIONED;
+    }
+    if (s_crypto->p256_public(key, pub) != TFW_OK) {
+        return refused();
+    }
+    memcpy(out, pub, sizeof pub);
+    return TFW_OK;
+}
+
+tfw_status_t tfw_dice_core_deviceid_pub(uint8_t out[TFW_DICE_KEY_LEN])
+{
+    return put_key(TFW_DICE_KEY_DEVICEID, out);
+}
+
+tfw_status_t tfw_dice_core_alias_pub(uint8_t out[TFW_DICE_KEY_LEN])
+{
+    return put_key(TFW_DICE_KEY_ALIAS, out);
+}
+
+tfw_status_t tfw_dice_core_alias_sign(const uint8_t digest[TFW_DICE_DIGEST_LEN],
+                                      uint8_t sig[TFW_DICE_SIG_LEN])
+{
+    uint8_t s[TFW_DICE_SIG_LEN];
+
+    if (!s_ready) {
+        return TFW_ERR_NOT_PROVISIONED;
+    }
+    if (s_crypto->p256_sign(TFW_DICE_KEY_ALIAS, digest, s) != TFW_OK) {
+        return refused();
+    }
+    memcpy(sig, s, sizeof s);
+    return TFW_OK;
+}
+
+/* The TBSCertificate's digest through the provider: the bytes alias.c's
+ * tfw_alias_tbs_digest hashes, taken from the front of the certificate it
+ * emits (the signature, still unset, comes after them). */
+static tfw_status_t tbs_digest(const tfw_alias_parts_t *p,
+                               uint8_t out[TFW_SHA256_LEN], uint8_t *crypto_ok)
+{
+    uint8_t      head[TBS_HEAD_MAX];
+    uint16_t     off = 0u, total = 0u, tbs;
+    uint8_t      got = 0u;
+    tfw_status_t st;
+
+    *crypto_ok = 1u;
+    while (off < sizeof head) {
+        uint16_t left = (uint16_t)(sizeof head - off);
+        uint8_t  cap  = (uint8_t)(left < TFW_DICE_PAGE_MAX ? left : TFW_DICE_PAGE_MAX);
+
+        st = tfw_alias_cert(p, off, head + off, cap, &total, &got);
+        if (st != TFW_OK) {
+            return st;
+        }
+        if (got == 0u) {
+            return TFW_ERR_INTERNAL;
+        }
+        off = (uint16_t)(off + got);
+    }
+    /* SEQUENCE, two length bytes: the TBS must fit what was gathered. */
+    if (head[CERT_HDR_LEN] != 0x30u || head[CERT_HDR_LEN + 1u] != 0x82u) {
+        return TFW_ERR_INTERNAL;
+    }
+    tbs = (uint16_t)(4u + (((uint16_t)head[CERT_HDR_LEN + 2u] << 8) |
+                           head[CERT_HDR_LEN + 3u]));
+    if (tbs > TFW_ALIAS_SOFT_TBS_LEN) {
+        return TFW_ERR_INTERNAL;
+    }
+    if (s_crypto->sha256(head + CERT_HDR_LEN, tbs, out) != TFW_OK) {
+        *crypto_ok = 0u;
+        return TFW_ERR_CRYPTO;
+    }
+    return TFW_OK;
+}
+
+tfw_status_t tfw_dice_core_alias_cert(const uint8_t nonce[TFW_DICE_NONCE_LEN],
+                                      uint16_t off, uint8_t *out, uint8_t cap,
+                                      uint16_t *total, uint8_t *got)
+{
+    uint8_t           pub[TFW_DICE_KEY_LEN];
+    uint8_t           sig[TFW_DICE_SIG_LEN];
+    uint8_t           digest[TFW_SHA256_LEN];
+    uint8_t           page[TFW_DICE_PAGE_MAX];
+    uint16_t          t = 0u;
+    uint8_t           g = 0u, crypto_ok = 1u;
+    tfw_alias_parts_t p;
+    tfw_status_t      st;
+
+    if (!s_ready) {
+        return TFW_ERR_NOT_PROVISIONED;
+    }
+    if (s_crypto->p256_public(TFW_DICE_KEY_ALIAS, pub) != TFW_OK) {
+        return refused();
+    }
+    p.nonce   = nonce;
+    p.ueid    = s_ueid;
+    p.fw_hash = s_fw_hash;
+    p.pubkey  = pub;
+    p.sig     = sig;
+    p.tier    = s_tier;
+    /* The same two steps as alias.c's mint: the TBS digest, then its ES256
+     * signature. The subject key is the alias key and the signer is the
+     * DeviceID key (DICE layer 0 certifies layer 1), so the certificate
+     * chains to the DeviceID public key. The TBS is built here from secure
+     * state; the caller's nonce is one fixed field inside it, so the
+     * DeviceID key never signs a digest the caller chose. */
+    memset(sig, 0, sizeof sig);
+    st = tbs_digest(&p, digest, &crypto_ok);
+    if (!crypto_ok) {
+        return refused();
+    }
+    if (st != TFW_OK) {
+        return st;
+    }
+    if (s_crypto->p256_sign(TFW_DICE_KEY_DEVICEID, digest, sig) != TFW_OK) {
+        return refused();
+    }
+    st = tfw_alias_cert(&p, off, page,
+                        (uint8_t)(cap < TFW_DICE_PAGE_MAX ? cap : TFW_DICE_PAGE_MAX),
+                        &t, &g);
+    if (st != TFW_OK) {
+        return st;
+    }
+    memcpy(out, page, g);
+    *total = t;
+    *got   = g;
+    return TFW_OK;
+}
