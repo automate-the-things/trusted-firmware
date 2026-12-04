@@ -66,6 +66,8 @@ uint8_t *tfw_hal_handoff_block(void)
 static tfw_hsm_store_head_t g_head;
 static tfw_hsm_entry_t      g_slot[TFW_HSM_RECORD_MAX];
 static tfw_status_t         g_head_get_st;
+/* Entry reads that succeed before tfw_hsm_store_get fails; -1 never fails. */
+static int                  g_get_ok_left;
 
 tfw_status_t tfw_hsm_store_head_get(tfw_hsm_store_head_t *out)
 {
@@ -86,6 +88,12 @@ tfw_status_t tfw_hsm_store_get(uint8_t slot, tfw_hsm_entry_t *out)
 {
     if (slot >= TFW_HSM_RECORD_MAX) {
         return TFW_ERR_RANGE;
+    }
+    if (g_get_ok_left == 0) {
+        return TFW_ERR_NO_STORE;
+    }
+    if (g_get_ok_left > 0) {
+        g_get_ok_left--;
     }
     *out = g_slot[slot];
     return TFW_OK;
@@ -125,6 +133,7 @@ void setUp(void)
     memset(test_eeprom, 0, sizeof test_eeprom);
     memset(test_handoff, 0, sizeof test_handoff);
     g_head_get_st = TFW_OK;
+    g_get_ok_left = -1;
     (void)tfw_hsm_store_erase();
     tfw_platform_id_init();
     tfw_boot_handoff_init();
@@ -381,6 +390,47 @@ static void test_an_unreadable_record_refuses_the_mint_and_leaves_no_certificate
     TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_alias_cmd(&r, &w));
 }
 
+/* Review round 1 (low 1): a take the record refuses partway, after its first
+ * pass read every entry and its second pass failed on one, leaves the digest
+ * the claims set encodes exactly as the last good take left it. */
+static void test_a_take_refused_partway_keeps_the_last_taken_digest(void)
+{
+    uint8_t      kept[TFW_HSM_DSD_LEN], moved[TFW_HSM_DSD_LEN];
+    uint8_t      fw[TFW_SHA256_LEN];
+    uint8_t      claims[TFW_ALIAS_CLAIMS_LEN];
+    tfw_writer_t w;
+    tfw_alias_parts_t p;
+
+    provision();
+    append_entry(1u);
+    current_dsd(kept);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_take());
+
+    append_entry(2u);
+    current_dsd(moved);
+    TEST_ASSERT_FALSE(memcmp(kept, moved, TFW_HSM_DSD_LEN) == 0);
+    /* Count one good take's entry reads (two passes), then let the first
+     * pass through whole and fail the second on its first entry. */
+    g_get_ok_left = 1000;
+    current_dsd(moved);
+    TEST_ASSERT_TRUE((1000 - g_get_ok_left) >= 2);
+    g_get_ok_left = (1000 - g_get_ok_left) / 2;
+    TEST_ASSERT_EQUAL(TFW_ERR_NO_STORE, tfw_alias_tmpl_take());
+    TEST_ASSERT_EQUAL(0, g_get_ok_left);   /* it failed partway, not at once */
+    g_get_ok_left = -1;
+
+    memset(fw, 0x5A, sizeof fw);
+    memset(&p, 0, sizeof p);
+    p.nonce   = NONCE;
+    p.ueid    = UEID;
+    p.fw_hash = fw;
+    tfw_writer_init(&w, claims, sizeof claims);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_claims(&w, &p));
+    TEST_ASSERT_EQUAL_UINT16(TFW_ALIAS_CLAIMS_LEN, tfw_writer_len(&w));
+    TEST_ASSERT_TRUE(carries(claims, TFW_ALIAS_CLAIMS_LEN, kept, TFW_HSM_DSD_LEN));
+    TEST_ASSERT_FALSE(carries(claims, TFW_ALIAS_CLAIMS_LEN, moved, TFW_HSM_DSD_LEN));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -389,5 +439,6 @@ int main(void)
     RUN_TEST(test_each_mint_takes_the_digest_afresh);
     RUN_TEST(test_a_page_read_does_not_retake_the_digest);
     RUN_TEST(test_an_unreadable_record_refuses_the_mint_and_leaves_no_certificate);
+    RUN_TEST(test_a_take_refused_partway_keeps_the_last_taken_digest);
     return UNITY_END();
 }
