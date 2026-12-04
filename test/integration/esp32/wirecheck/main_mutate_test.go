@@ -298,33 +298,13 @@ func TestActivateCheckSignsTheModeItSends(t *testing.T) {
 	} {
 		s := testSigner(t)
 		a := &authDevice{pub: &s.key.PublicKey, msg: func(_ tfw.Cmd, p []byte) []byte { return s.activateMessage(p[0]) }}
-		activateCheck(context.Background(), fakeT(t, a.handle), s, mode, -1)
+		activateCheck(context.Background(), fakeT(t, a.handle), s, mode)
 		a.mu.Lock()
 		got := a.activate
 		a.mu.Unlock()
 		if !bytes.Equal(got, want) {
 			t.Errorf("mode %d: OTA_ACTIVATE sent %v, want %v", mode, got, want)
 		}
-	}
-}
-
-// -activate-fail: OTA_ACTIVATE after a valid OTA_AUTH must be refused with
-// the status named, as the floor refuses an image below it (#52).
-func TestActivateCheckTakesTheRefusalItExpects(t *testing.T) {
-	calls := 0
-	d := fakeT(t, func(cmd tfw.Cmd, _ []byte) (tfw.Status, []byte) {
-		if cmd == tfw.CmdOTAAuth {
-			return tfw.StatusOK, nil
-		}
-		calls++
-		if calls == 1 {
-			return tfw.StatusErrAuthRequired, nil
-		}
-		return tfw.StatusErrProtectedRegion, nil
-	})
-	activateCheck(context.Background(), d, testSigner(t), 0, int(tfw.StatusErrProtectedRegion))
-	if calls != 2 {
-		t.Errorf("OTA_ACTIVATE sent %d times, want 2: no retry after the refusal", calls)
 	}
 }
 
@@ -624,22 +604,22 @@ func TestDial(t *testing.T) {
 const childEnv = "WIRECHECK_MUTATE_CHILD"
 
 var children = map[string]func(){
-	"activate bad mode": func() { activateCheck(context.Background(), nil, &signer{}, 2, -1) },
+	"activate bad mode": func() { activateCheck(context.Background(), nil, &signer{}, 2) },
 	"activate unauthed accepted": func() {
 		d, _ := fake(func(tfw.Cmd, []byte) (tfw.Status, []byte) { return tfw.StatusOK, nil })
-		activateCheck(context.Background(), d, childSigner(), 1, -1)
+		activateCheck(context.Background(), d, childSigner(), 1)
 	},
 	"activate retry refused": func() {
 		s := childSigner()
 		a := &authDevice{pub: &s.key.PublicKey, oneShot: true, msg: func(_ tfw.Cmd, p []byte) []byte { return s.activateMessage(p[0]) }}
 		d, _ := fake(a.handle)
-		activateCheck(context.Background(), d, s, 0, -1)
+		activateCheck(context.Background(), d, s, 0)
 	},
 	"activate retry after auth taken": func() {
 		s := childSigner()
 		a := &authDevice{pub: &s.key.PublicKey, lax: true, msg: func(_ tfw.Cmd, p []byte) []byte { return s.activateMessage(p[0]) }}
 		d, _ := fake(a.handle)
-		activateCheck(context.Background(), d, s, 0, -1)
+		activateCheck(context.Background(), d, s, 0)
 	},
 	"activate auth refused": func() {
 		d, _ := fake(func(cmd tfw.Cmd, _ []byte) (tfw.Status, []byte) {
@@ -648,22 +628,7 @@ var children = map[string]func(){
 			}
 			return tfw.StatusErrAuthRequired, nil
 		})
-		activateCheck(context.Background(), d, childSigner(), 0, -1)
-	},
-	"activate fail accepted": func() {
-		s := childSigner()
-		a := &authDevice{pub: &s.key.PublicKey, msg: func(_ tfw.Cmd, p []byte) []byte { return s.activateMessage(p[0]) }}
-		d, _ := fake(a.handle)
-		activateCheck(context.Background(), d, s, 0, int(tfw.StatusErrProtectedRegion))
-	},
-	"activate fail other status": func() {
-		d, _ := fake(func(cmd tfw.Cmd, _ []byte) (tfw.Status, []byte) {
-			if cmd == tfw.CmdOTAAuth {
-				return tfw.StatusOK, nil
-			}
-			return tfw.StatusErrAuthRequired, nil
-		})
-		activateCheck(context.Background(), d, childSigner(), 0, int(tfw.StatusErrProtectedRegion))
+		activateCheck(context.Background(), d, childSigner(), 0)
 	},
 	"activate refused after auth": func() {
 		d, _ := fake(func(cmd tfw.Cmd, _ []byte) (tfw.Status, []byte) {
@@ -672,7 +637,7 @@ var children = map[string]func(){
 			}
 			return tfw.StatusErrAuthRequired, nil
 		})
-		activateCheck(context.Background(), d, childSigner(), 1, -1)
+		activateCheck(context.Background(), d, childSigner(), 1)
 	},
 	"confirm unauthed accepted": func() {
 		d, _ := fake(func(tfw.Cmd, []byte) (tfw.Status, []byte) { return tfw.StatusOK, nil })
@@ -737,7 +702,7 @@ var children = map[string]func(){
 	},
 	"activate other refusal": func() {
 		d, _ := fake(func(tfw.Cmd, []byte) (tfw.Status, []byte) { return tfw.StatusErrBadState, nil })
-		activateCheck(context.Background(), d, childSigner(), 0, -1)
+		activateCheck(context.Background(), d, childSigner(), 0)
 	},
 	"confirm other refusal": func() {
 		d, _ := fake(func(tfw.Cmd, []byte) (tfw.Status, []byte) { return tfw.StatusErrBadState, nil })
@@ -833,8 +798,6 @@ func TestChecksRefuse(t *testing.T) {
 		"activate retry after auth taken": "wirecheck: ota activate: again after a new OTA_AUTH: got <nil>, want command not valid",
 		"activate auth refused":           "wirecheck: ota auth: ",
 		"activate refused after auth":     "wirecheck: ota activate: command requires",
-		"activate fail accepted":          "wirecheck: ota activate: after OTA_AUTH: got <nil>, want status",
-		"activate fail other status":      "wirecheck: ota activate: after OTA_AUTH: got command requires",
 		"confirm unauthed accepted":       "wirecheck: ota confirm: with no OTA_AUTH",
 		"confirm refused after auth":      "wirecheck: ota confirm: command requires",
 		"sig structure too long":          "wirecheck: auth: a 256-byte payload",
