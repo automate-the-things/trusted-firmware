@@ -40,7 +40,11 @@
  * statement is the first to match those input sections: ld maps input sections
  * to output sections before it acts on INSERT, so .iram_loader.text's
  * *liblog.a:(.text.*) does not take them. INSERT AFTER .iram_loader.text then
- * lays the section out behind IDF's, in the same region. bootloader.ld, a -T
+ * lays the section out behind IDF's, in the same region. Its start is aligned
+ * (ALIGN on the section, not inside it): it becomes a segment of its own in the
+ * bootloader image, and the ROM refuses an image (secure boot: "Invalid image
+ * block") whose segment loads at an address that is not word-aligned, which
+ * .iram_loader.text's end need not be. bootloader.ld, a -T
  * script read after this one, is still the link's script: no default script
  * comes in. The region is declared by bootloader.ld, read after: ld warns that
  * it is not yet declared, then that bootloader.ld redeclares it, and the
@@ -48,9 +52,8 @@
  */
 SECTIONS
 {
-  .iram_loader.text.rtc_clk :
+  .iram_loader.text.rtc_clk : ALIGN (16)
   {
-    . = ALIGN (16);
     *(.literal.esp_log_early_timestamp .text.esp_log_early_timestamp)
     *libesp_hw_support.a:rtc_clk.*(.iram1 .iram1.*)
   } > iram_loader_seg
