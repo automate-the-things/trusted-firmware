@@ -101,10 +101,26 @@ tfw_status_t tfw_l0_floor_settle(int confirmed, uint32_t version, uint32_t floor
 tfw_status_t tfw_l0_floor_now(uint32_t *floor);
 
 /*
+ * Written, but the read-back read failed twice: the floor may or may not have
+ * risen, so the caller neither marks the image valid nor ends the trial, and
+ * the next reset settles it again (boot_l0.c settle_trial).
+ */
+#define TFW_L0_FLOOR_UNVERIFIED TFW_ERR_BUSY
+
+/*
  * The floor at a settled trial: tfw_l0_floor_settle against the stored floor;
  * when it rises, the new record goes to the copy that is not the higher valid
  * one, is read back, and TFW_OK only when that copy parses to the new floor.
- * Not confirmed, or a version at or below the floor: nothing is written, TFW_OK.
+ * A read-back read that fails is retried once; failing again is
+ * TFW_L0_FLOOR_UNVERIFIED.
+ * Then, confirmed, a floor above 0 with only one copy that parses is written
+ * to the other copy too: the first raise writes A, reads it back, then B, so
+ * one erased copy beside a valid one exists only until a first raise has
+ * completed, and a copy that rots later finds the other still there. That
+ * second write's failure is not the commit's: the floor is already in force
+ * in the first copy, and the next confirmed settle writes it again.
+ * Not confirmed, or a version at or below the floor with both copies valid:
+ * nothing is written, TFW_OK.
  * The caller marks the image valid only on TFW_OK.
  */
 tfw_status_t tfw_l0_floor_commit(int confirmed, uint32_t version);

@@ -445,7 +445,9 @@ static int first_passing(const bootloader_state_t *bs, int index)
  * OTA_CONFIRM's request verifies for it, the entry is written VALID first
  * (ota_seq and crc unchanged: ESP-IDF's otadata CRC covers ota_seq alone), so
  * the choice keeps the image. Confirmed or not, the trial ends here and
- * tfw_auth is erased. A failed otadata write leaves the entry PENDING_VERIFY:
+ * tfw_auth is erased, except when the floor was written and its read-back
+ * failed twice (TFW_L0_FLOOR_UNVERIFIED): the trial is kept and layer 0
+ * resets, so the next boot settles it against the floor actually stored. A failed otadata write leaves the entry PENDING_VERIFY:
  * ESP-IDF aborts it and falls back. */
 static void settle_trial(const bootloader_state_t *bs)
 {
@@ -479,6 +481,15 @@ static void settle_trial(const bootloader_state_t *bs)
      * the image is never marked valid above a floor that did not rise. */
     if (st == TFW_OK) {
         st = tfw_l0_floor_commit(1, version);
+    }
+    if (st == TFW_L0_FLOOR_UNVERIFIED) {
+        /* The floor was written but its read-back failed twice: it may have
+         * risen, and then the old slot ESP-IDF falls back to is refused.
+         * Keep the trial: tfw_auth and the PENDING_VERIFY entry stay, and the
+         * reset settles it again before the choice could abort it. */
+        ESP_LOGE(TAG, "floor written, read-back failed: trial kept, resetting");
+        memset(measurement, 0, sizeof measurement);
+        bootloader_reset();
     }
     if (st == TFW_OK) {
         two[active].ota_state = ESP_OTA_IMG_VALID;
