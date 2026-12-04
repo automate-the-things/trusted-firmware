@@ -22,11 +22,6 @@
 #define TFW_L0_FUSE_FLOOR 0
 #endif
 
-#if TFW_L0_FUSE_FLOOR
-/* Board HAL, read only: the fuse-backed floor. Only a flag-on build calls it. */
-tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out);
-#endif
-
 /*
  * The floor record, written by layer 0 when it settles a confirmed trial: the
  * floor is kept in the confirm record (owner ruling 316 b). Two copies, so one
@@ -56,11 +51,8 @@ tfw_status_t tfw_l0_floor_parse(const uint8_t rec[TFW_L0_FLOOR_LEN], uint32_t *f
  * The floor from both copies: the higher of the copies that parse, TFW_OK.
  * When both copies are erased (every byte 0xFF), *floor = 0 and
  * TFW_ERR_NOT_PROVISIONED (a fresh device: the caller logs it and gates
- * against 0). One copy erased and the other damaged is the same: only a cut
- * first write leaves it (tfw_l0_floor_commit never erases the only valid copy,
- * so after the first write lands a valid copy survives every cut), and no
- * floor above 0 was ever in force. When both copies are damaged (not erased),
- * a floor was written and is lost: TFW_ERR_CRC with *floor untouched, and the
+ * against 0). When no copy parses and either one is damaged (not erased), a
+ * floor was written and is lost: TFW_ERR_CRC with *floor untouched, and the
  * caller boots nothing (fail closed).
  *
  * The floor record's home must be erased (0xFF) before its first write and
@@ -72,8 +64,8 @@ tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
 /*
  * The floor in force. Flag off: the software floor. Flag on: the higher of the
  * software floor and the fuse floor, read by the board HAL's read-only
- * tfw_l0_fuse_floor_read(uint32_t *out), declared above under the flag and
- * defined in boot_hal_esp32.c over esp_efuse_read_secure_version; a failed fuse read is returned with *out
+ * tfw_l0_fuse_floor_read(uint32_t *out), declared in l0_floor.c under the
+ * flag and defined by no layer-0 file yet (a flag-on build must link one); a failed fuse read is returned with *out
  * untouched (fail closed: the caller boots nothing).
  */
 tfw_status_t tfw_l0_floor_in_force(uint32_t soft, uint32_t *out);
@@ -90,23 +82,5 @@ tfw_status_t tfw_l0_floor_check(uint32_t version, uint32_t floor);
  */
 tfw_status_t tfw_l0_floor_settle(int confirmed, uint32_t version, uint32_t floor,
                                  uint32_t *next);
-
-/*
- * The floor layer 0 gates with: both copies read through the HAL
- * (tfw_l0_floor_read, l0_gate.h), tfw_l0_floor_load, then
- * tfw_l0_floor_in_force. Both copies erased is floor 0 and TFW_OK; a damaged
- * record or a missing partition is the HAL's or the load's error with *floor
- * untouched, and the caller boots nothing (decision 8).
- */
-tfw_status_t tfw_l0_floor_now(uint32_t *floor);
-
-/*
- * The floor at a settled trial: tfw_l0_floor_settle against the stored floor;
- * when it rises, the new record goes to the copy that is not the higher valid
- * one, is read back, and TFW_OK only when that copy parses to the new floor.
- * Not confirmed, or a version at or below the floor: nothing is written, TFW_OK.
- * The caller marks the image valid only on TFW_OK.
- */
-tfw_status_t tfw_l0_floor_commit(int confirmed, uint32_t version);
 
 #endif /* TFW_BOOT_L0_FLOOR_H */
