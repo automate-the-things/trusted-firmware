@@ -122,12 +122,12 @@ static tfw_status_t tbs_digest(const tfw_alias_parts_t *p,
     uint8_t      head[TBS_HEAD_MAX];
     uint16_t     off = 0u, total = 0u, tbs;
     uint8_t      got = 0u;
-    tfw_status_t st;
 
     *crypto_ok = 1u;
     while (off < sizeof head) {
-        uint16_t left = (uint16_t)(sizeof head - off);
-        uint8_t  cap  = (uint8_t)(left < TFW_DICE_PAGE_MAX ? left : TFW_DICE_PAGE_MAX);
+        uint16_t     left = (uint16_t)(sizeof head - off);
+        uint8_t      cap  = (uint8_t)(left < TFW_DICE_PAGE_MAX ? left : TFW_DICE_PAGE_MAX);
+        tfw_status_t st;
 
         st = tfw_alias_cert(p, off, head + off, cap, &total, &got);
         if (st != TFW_OK) {
