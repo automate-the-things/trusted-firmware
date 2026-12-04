@@ -44,25 +44,11 @@ The OTA trial deadline is 60 s, as each AVR board with a boot section
 ## The partitions
 
 `partitions.csv`, the 32 MB part laid out in its first 16 MB: two OTA slots of
-6 MB and ESP-IDF's OTA data, plus the five `tfw_*` data partitions this
-firmware's, `tfw_plat`, `tfw_id`, `tfw_eeprom`, `tfw_auth` and `tfw_floor`
+6 MB and ESP-IDF's OTA data, plus the four `tfw_*` data partitions this
+firmware's, `tfw_plat`, `tfw_id`, `tfw_eeprom` and `tfw_auth`
 (`src/hal/esp32/hal_esp32.h`). With flash encryption off, as for bench HIL-0,
 ESP-IDF ignores the `encrypted` flag. The last slot ends at `0xC20000`; the
-space above stays free for data (`partitions.csv:4`–`11`, `:13`–`20`).
-
-`tfw_floor` (`0x17000`, 8 KB, not encrypted, `partitions.csv:18`) holds layer
-0's software anti-rollback floor: two copies of a CRC-checked record, raised
-only by layer 0 after it verifies a confirm (`boot/hal/esp32/l0_floor_store.c`,
-`boot/hal/esp32/boot_l0.c`), read by the application at `OTA_ACTIVATE` and
-`OTA_INFO` (`src/hal/esp32/hal_ota.c`). No eFuse holds this board's floor: the
-fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off for this board
-(`mk/arch/esp32-targets.mk`), and burning it waits for the owner. The table
-changed with it (#52), and OTA replaces the application only, so a board
-flashed before takes the floor by one serial reflash of the bootloader, the
-partition table and the application together, all from the same build. Until
-then a new application on the old table reads the eFuse secure version as
-its floor. Two damaged copies refuse every image; recovery is a serial erase
-of `tfw_floor` ([../ota/user.md](../ota/user.md#the-esp32-floor)).
+space above stays free for data (`partitions.csv:4`–`10`, `:13`–`19`).
 
 ## Board id
 

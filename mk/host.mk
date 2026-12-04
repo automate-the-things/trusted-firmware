@@ -1491,9 +1491,7 @@ $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate: $(HOST_DIR
 # gates mk/firmware.mk gives an ESP32 image: the session, OTA_INFO, OTA_AUTH,
 # OTA_ACTIVATE and OTA_CONFIRM. test_esp_ota builds with ESP-IDF's anti-rollback
 # on (the esp32c3 QEMU board's sdkconfig), test_esp_wire with it off (the P4's),
-# so both arms of hal_ota.c's one CONFIG_ conditional compile and run; the
-# floor (#52) likewise: layer 0's record parser, boot/hal/esp32/l0_floor.c,
-# with TFW_L0_FUSE_FLOOR on where anti-rollback is (mk/arch/esp32-targets.mk).
+# so both arms of hal_ota.c's one CONFIG_ conditional compile and run.
 # The library with update_request_arch.c where update_request.c would be, as
 # ARCH_UPDATE_REQUEST := arch links it: hal_ota.c answers tfw_update_slots().
 HOST_ESP_LIB_SRCS := $(filter-out src/core/update_request.c,$(HOST_STAGE_LIB_SRCS)) \
@@ -1511,22 +1509,22 @@ HOST_ESP_OTA_CFLAGS = $(subst -Iboards/$(HOST_BOARD) ,-Iboards/esp32-qemu ,$(HOS
 # merges it into $^, and both boards' tfw_board_* would link (Codex on #501).
 HOST_ESP_OTA_SRCS = test/unit/test_esp_ota.c \
                     $(subst boards/$(HOST_BOARD)/board.c,boards/esp32-qemu/board.c,$(HOST_ESP_LIB_SRCS)) \
-                    src/hal/esp32/hal_ota.c boot/hal/esp32/l0_floor.c src/core/ota_auth.c boot/boot_image.c \
+                    src/hal/esp32/hal_ota.c src/core/ota_auth.c boot/boot_image.c \
                     test/mock/esp_ota_mock.c $(HOST_DIR)/unity.o
 $(HOST_DIR)/test_esp_ota: $(HOST_ESP_OTA_SRCS) | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_ESP_OTA_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -Isrc/core -Isrc/hal/esp32 $(HOST_ESP_OTA_DEFS) -DCONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=1 -DTFW_L0_FUSE_FLOOR=1 -o $@ $(filter-out %/ota_trial.c,$(HOST_ESP_OTA_SRCS)) $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_ESP_OTA_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -Isrc/core -Isrc/hal/esp32 $(HOST_ESP_OTA_DEFS) -DCONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=1 -o $@ $(filter-out %/ota_trial.c,$(HOST_ESP_OTA_SRCS)) $(EXTRA_LDFLAGS)
 
 # The same session at the edges a fault moves (#163).
 $(HOST_DIR)/test_esp_ota_mutate: test/unit/test_esp_ota_mutate.c $(HOST_ESP_LIB_SRCS) \
-                          src/hal/esp32/hal_ota.c boot/hal/esp32/l0_floor.c src/core/ota_auth.c boot/boot_image.c \
+                          src/hal/esp32/hal_ota.c src/core/ota_auth.c boot/boot_image.c \
                           test/mock/esp_ota_mock.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -Isrc/core -Isrc/hal/esp32 $(HOST_ESP_OTA_DEFS) -DCONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=1 -DTFW_L0_FUSE_FLOOR=1 -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -Isrc/core -Isrc/hal/esp32 $(HOST_ESP_OTA_DEFS) -DCONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=1 -o $@ $^ $(EXTRA_LDFLAGS)
 
 # An application on the ESP32 link (#461): update_request_arch.c where
 # update_request.c would be, as ARCH_UPDATE_REQUEST := arch links it, and
 # hal_ota.c as the update path an application's ota_slots is checked against.
 $(HOST_DIR)/test_esp_app_ota: test/unit/test_esp_app_ota.c $(HOST_ESP_LIB_SRCS) \
-                          src/hal/esp32/hal_ota.c boot/hal/esp32/l0_floor.c src/core/ota_auth.c boot/boot_image.c \
+                          src/hal/esp32/hal_ota.c src/core/ota_auth.c boot/boot_image.c \
                           test/mock/esp_ota_mock.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -Isrc/core -Isrc/hal/esp32 $(HOST_ESP_OTA_DEFS) -DCONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=0 -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1534,7 +1532,7 @@ $(HOST_DIR)/test_esp_app_ota: test/unit/test_esp_app_ota.c $(HOST_ESP_LIB_SRCS) 
 # mock lwIP (test/mock/lwip_mock.c) in place of hal_mock.c's weak byte link, so
 # a request goes socket, transport, dispatch, hal_ota.c, esp_ota as on the part.
 $(HOST_DIR)/test_esp_wire: test/unit/test_esp_wire.c $(HOST_ESP_LIB_SRCS) \
-                           src/hal/esp32/hal_uart.c src/hal/esp32/hal_ota.c boot/hal/esp32/l0_floor.c \
+                           src/hal/esp32/hal_uart.c src/hal/esp32/hal_ota.c \
                            src/core/ota_auth.c boot/boot_image.c \
                            test/mock/lwip_mock.c test/mock/esp_ota_mock.c \
                            $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -1553,7 +1551,7 @@ $(HOST_DIR)/wire_auth_soft_provider.o: src/crypto/soft/provider.c | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_ESP_AUTH_CFLAGS) -Dtfw_crypto_random=tfw_soft_random_refused -Dtfw_crypto_verify_operator=tfw_soft_verify_operator_refused -c -o $@ $<
 HOST_ESP_WIRE_AUTH_SRCS = test/unit/test_esp_wire_auth.c \
                           $(subst boards/$(HOST_BOARD)/board.c,boards/esp32p4-poe/board.c,$(filter-out src/core/auth_session_none.c src/crypto/soft/provider.c,$(HOST_ESP_LIB_SRCS))) \
-                          src/core/auth_session.c src/hal/esp32/hal_uart.c src/hal/esp32/hal_ota.c boot/hal/esp32/l0_floor.c \
+                          src/core/auth_session.c src/hal/esp32/hal_uart.c src/hal/esp32/hal_ota.c \
                           src/core/ota_auth.c boot/boot_image.c \
                           test/mock/lwip_mock.c test/mock/esp_ota_mock.c \
                           $(HOST_DIR)/wire_auth_soft_provider.o $(HOST_DIR)/unity.o
