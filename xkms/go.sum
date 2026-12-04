@@ -361,8 +361,8 @@ github.com/jeremyhahn/go-xkms v0.65.0-alpha h1:2lCcirQS97gEB5Pz0tlamXERC3ntCUMee
 github.com/jeremyhahn/go-xkms v0.65.0-alpha/go.mod h1:Dp17nIEUsgB6hDqnwLpCp9iheGIkTmZGBVF+OfA/FQY=
 github.com/jeremyhahn/go-xkms/sdk/go v0.65.0-alpha h1:DiMjX3yO/zmzY/cykV09KnfSYMtbgIhmSGxjqoVrAG4=
 github.com/jeremyhahn/go-xkms/sdk/go v0.65.0-alpha/go.mod h1:2i6IH+uA5A3MAX5m4nGBC6HIvaBO7ryxlaj/nO/uMzc=
-github.com/jeremyhahn/trusted-firmware/sdk/go v0.4.2-alpha h1:7XiHnVp19x6EIwFE6rIvOtPfA2sZe12i7TXNKMi07uk=
-github.com/jeremyhahn/trusted-firmware/sdk/go v0.4.2-alpha/go.mod h1:YcNo9FEQ7l5JttI/gyLIduFGZhfYMDB4fNqngXbvUc4=
+github.com/jeremyhahn/trusted-firmware/sdk/go v0.5.0-alpha h1:ryQ6LBJjfG1bmSJFkKcLvdTEagGWx31JzhH0NgxqVqw=
+github.com/jeremyhahn/trusted-firmware/sdk/go v0.5.0-alpha/go.mod h1:k9DYY/mxO9b5ncpu8VcyxKaykD+VmLL/TpsFBGfIqhE=
 github.com/jeroenrinzema/psql-wire v0.20.0 h1:7pW5lAaU/FaOVq+BxI3cZRTtXDsVYPrhDAiwKsXYvfQ=
 github.com/jeroenrinzema/psql-wire v0.20.0/go.mod h1:i7+aXJyIrgcXmbTkij68LdFs03w2f9kt18HIUo+eXmY=
 github.com/jmespath/go-jmespath v0.4.0 h1:BEgLn5cpjn8UN1mAw4NjwDrS35OdebyEtFe+9YPoQUg=
@@ -410,8 +410,8 @@ github.com/lestrrat-go/strftime v1.2.1 h1:LltxP/0ho+7sPY1qiwHQcKK/ksVllY9/8DY3EG
 github.com/lestrrat-go/strftime v1.2.1/go.mod h1:kI9g6UMJkvbykHIC2Nf7BbQ0tgYbZIoD2mOS0f0T+tg=
 github.com/lib/pq v1.10.9 h1:YXG7RB+JIjhP29X+OtkiDnYaXQwpS4JEWq7dtCCRUEw=
 github.com/lib/pq v1.10.9/go.mod h1:AlVN5x4E4T544tWzH6hKfbfQvm3HdbOxrmggDNAPY9o=
-github.com/mark3labs/mcp-go v1.6.0 h1:Nzj5dbKV2c++oRbyPyhHC1iNwk36uvTeFO6HXnPft6o=
-github.com/mark3labs/mcp-go v1.6.0/go.mod h1:6L8eBboqlAMnYrvl8rpbUeV2qE/SJh52aVGrXIomVb0=
+github.com/mark3labs/mcp-go v1.7.0 h1:CiFxjbX4ePrNlKlvY1aQMYZF7hh3Mt9LWkOrm/kjnqA=
+github.com/mark3labs/mcp-go v1.7.0/go.mod h1:6L8eBboqlAMnYrvl8rpbUeV2qE/SJh52aVGrXIomVb0=
 github.com/mattn/go-colorable v0.1.15 h1:+u9SLTRGnXv73cEsnsmoZBom+dMU88B2M0aDcWy0/jY=
 github.com/mattn/go-colorable v0.1.15/go.mod h1:6LmQG8QLFO4G5z1gPvYEzlUgJ2wF+stgPZH1UqBm1s8=
 github.com/mattn/go-ieproxy v0.0.1/go.mod h1:pYabZ6IHcRpFh7vIaLfK7rdcWgFEb3SFJ6/gNWuh88E=
