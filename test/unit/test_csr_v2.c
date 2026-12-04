@@ -258,10 +258,51 @@ static void test_the_csr_carries_the_claims_the_certificate_carried(void)
     TEST_ASSERT_FALSE(tfw_model_p256_verify(p.pubkey, digest, out));
 }
 
+/* The PermanentIdentifier spells, in lowercase hex, the bytes the version
+ * header names: TFW_ALIAS_CLAIMS_UEID_LEN of them at TFW_ALIAS_CLAIMS_OFF_UEID
+ * in the claims set this version encodes, and spells them once, straight
+ * after its 0C 22 header. */
+static void test_the_ueid_hex_is_the_claims_bytes_at_the_header_offset(void)
+{
+    static const char digits[] = "0123456789abcdef";
+    tfw_alias_parts_t p = pinned();
+    uint8_t          claims[TFW_ALIAS_CLAIMS_LEN];
+    uint8_t          want[2u * TFW_ALIAS_CLAIMS_UEID_LEN];
+    uint8_t          got[DOC_MAX];
+    uint16_t         n, i, at = 0u, seen = 0u;
+    tfw_writer_t     w;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_take());
+    tfw_writer_init(&w, claims, (uint8_t)TFW_ALIAS_CLAIMS_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_claims(&w, &p));
+    TEST_ASSERT_EQUAL_UINT16(TFW_ALIAS_CLAIMS_LEN, tfw_writer_len(&w));
+    /* The bytes there are the UEID: type 01, then the device id. */
+    TEST_ASSERT_EQUAL_UINT16(1u + TFW_ATTEST_ID_LEN, TFW_ALIAS_CLAIMS_UEID_LEN);
+    TEST_ASSERT_EQUAL_HEX8(0x01u, claims[TFW_ALIAS_CLAIMS_OFF_UEID]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(UEID, &claims[TFW_ALIAS_CLAIMS_OFF_UEID + 1u],
+                                 TFW_ATTEST_ID_LEN);
+    for (i = 0u; i < TFW_ALIAS_CLAIMS_UEID_LEN; i++) {
+        want[2u * i]      = (uint8_t)digits[claims[TFW_ALIAS_CLAIMS_OFF_UEID + i] >> 4];
+        want[2u * i + 1u] = (uint8_t)digits[claims[TFW_ALIAS_CLAIMS_OFF_UEID + i] & 0x0Fu];
+    }
+
+    n = collect(&p, got);
+    for (i = 2u; (uint16_t)(i + sizeof want) <= n; i++) {
+        if (memcmp(&got[i], want, sizeof want) == 0) {
+            at = i;
+            seen++;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT16(1u, seen);
+    TEST_ASSERT_EQUAL_HEX8(0x0Cu, got[at - 2u]);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)sizeof want, got[at - 1u]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_the_v2_request_info_is_the_bytes_the_vector_pins);
     RUN_TEST(test_the_csr_carries_the_claims_the_certificate_carried);
+    RUN_TEST(test_the_ueid_hex_is_the_claims_bytes_at_the_header_offset);
     return UNITY_END();
 }
