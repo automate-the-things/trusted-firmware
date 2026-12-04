@@ -200,11 +200,13 @@ static void test_torn_copies_with_no_valid_one_fail_closed(void)
 	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(a, b, &floor));
 	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
 
+	/* One erased, one torn: a cut first write, floor 0 (#1388). */
 	erased(a);
-	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(a, b, &floor));
-	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
-	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(b, a, &floor));
-	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_NOT_PROVISIONED, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_UINT32(0, floor);
+	floor = SENTINEL;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_NOT_PROVISIONED, tfw_l0_floor_load(b, a, &floor));
+	TEST_ASSERT_EQUAL_UINT32(0, floor);
 }
 
 /*
@@ -220,10 +222,13 @@ static void test_a_damaged_magic_with_no_valid_copy_fails_closed(void)
 	rec_with(7, a);
 	a[0] ^= 0x01;
 	erased(b);
-	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(a, b, &floor));
-	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
-	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_load(b, a, &floor));
-	TEST_ASSERT_EQUAL_HEX32(SENTINEL, floor);
+	/* Beside an erased copy it is a cut first write: floor 0. */
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_NOT_PROVISIONED, tfw_l0_floor_load(a, b, &floor));
+	TEST_ASSERT_EQUAL_UINT32(0, floor);
+	floor = SENTINEL;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_NOT_PROVISIONED, tfw_l0_floor_load(b, a, &floor));
+	TEST_ASSERT_EQUAL_UINT32(0, floor);
+	floor = SENTINEL;
 
 	rec_with(6, b);
 	b[0] ^= 0x80;
@@ -466,6 +471,43 @@ static void test_a_commit_torn_mid_write_keeps_the_old_floor(void)
 	TEST_ASSERT_EQUAL_UINT32(5, floor_now());
 }
 
+/* #1388: a power cut in a fresh device's first raise must not brick it. */
+static void test_a_first_commit_torn_on_a_fresh_device_is_floor_zero(void)
+{
+	tfw_boot_mock_floor_tear(3u);
+	TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_l0_floor_commit(1, 4));
+	TEST_ASSERT_EQUAL_UINT32(0, floor_now());
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 4));
+	TEST_ASSERT_EQUAL_UINT32(4, floor_now());
+}
+
+/* A cut on a later raise writes the lower copy: the higher one stays. */
+static void test_a_later_commit_torn_keeps_the_higher_copy(void)
+{
+	put(0, 5);
+	put(1, 6);
+	tfw_boot_mock_floor_tear(3u);
+	TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_l0_floor_commit(1, 7));
+	TEST_ASSERT_EQUAL_UINT32(6, stored(1));
+	TEST_ASSERT_EQUAL_UINT32(6, floor_now());
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 7));
+	TEST_ASSERT_EQUAL_UINT32(7, floor_now());
+}
+
+/* Both copies damaged is no cut: a floor was lost, every commit refused. */
+static void test_both_copies_damaged_refuse_a_commit(void)
+{
+	uint32_t f = SENTINEL;
+
+	put(0, 4);
+	put(1, 5);
+	tfw_boot_mock_floor_copy(0)[TFW_L0_FLOOR_O_CRC] ^= 0x01u;
+	tfw_boot_mock_floor_copy(1)[TFW_L0_FLOOR_O_CRC] ^= 0x01u;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_now(&f));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, f);
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_commit(1, 6));
+}
+
 static void test_a_commit_that_reads_back_wrong_is_refused(void)
 {
 	put(0, 5);
@@ -514,6 +556,9 @@ int main(void)
 	RUN_TEST(test_an_unconfirmed_commit_writes_nothing);
 	RUN_TEST(test_a_commit_at_or_below_the_floor_writes_nothing);
 	RUN_TEST(test_a_commit_torn_mid_write_keeps_the_old_floor);
+	RUN_TEST(test_a_first_commit_torn_on_a_fresh_device_is_floor_zero);
+	RUN_TEST(test_a_later_commit_torn_keeps_the_higher_copy);
+	RUN_TEST(test_both_copies_damaged_refuse_a_commit);
 	RUN_TEST(test_a_commit_that_reads_back_wrong_is_refused);
 #if !TFW_L0_FUSE_FLOOR
 	RUN_TEST(test_the_flag_off_build_has_no_fuse_path);
