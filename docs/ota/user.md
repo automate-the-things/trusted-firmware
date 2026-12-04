@@ -172,37 +172,6 @@ the next reset after a trial swaps the previous image back and marks the
 new one `FAILED`; the same staged image is not taken again. The states and
 each case are in [architecture.md](architecture.md).
 
-## The ESP32 floor
-
-On the ESP32 boards layer 0 keeps the anti-rollback floor in flash, in the
-`tfw_floor` partition (`partitions.csv` of `boards/esp32-qemu` and
-`boards/esp32p4-poe`, offset `0x17000`, two 4 KB sectors), not in an eFuse.
-Each sector holds one copy of a 7-byte record, and the floor is the higher
-valid copy (`tfw_l0_floor_load`, `boot/hal/esp32/l0_floor.c`). Layer 0 refuses
-to boot an image whose version is below it, and the application refuses it at
-`OTA_ACTIVATE` and reports it in `OTA_INFO`'s `floor` field
-(`floor_now`, `src/hal/esp32/hal_ota.c`). Only layer 0 raises it: at the reset
-after `ota-confirm`, when it verifies the confirm, it writes the new floor to
-the stale copy and reads it back before it marks the image valid
-(`tfw_l0_floor_commit`, `boot/hal/esp32/l0_floor_store.c`; `settle_trial`,
-`boot/hal/esp32/boot_l0.c`). A trial reset without a confirm leaves it where
-it was. A fully erased partition is floor 0.
-
-If both copies are damaged, the floor cannot be read: layer 0 refuses every
-image, so the board boots nothing, and the application answers `OTA_ACTIVATE`
-and `OTA_INFO` with `TFW_ERR_CRC`. One power cut cannot do this, since a commit
-writes one copy only. Recover by a serial erase of `tfw_floor` on the board in
-your hands:
-
-```sh
-esptool --chip esp32p4 --port $ESP_PORT erase-region 0x17000 0x2000
-```
-
-The floor is then 0 until the next confirmed round raises it. The erase lowers
-the floor, which is why the software floor stops a remote downgrade only:
-someone who can write the board's flash can do the same. The fuse-backed floor
-closes that, and is the owner's decision per board (README, question 9).
-
 ## Not covered here
 
 - The ATmega328P and ATmega32U4 in detail: they have a store row with one slot

@@ -36,15 +36,11 @@
 #include "boot_hal.h"
 #include "flash_span.h"
 #include "l0_gate.h"
-#if TFW_L0_FUSE_FLOOR /* l0_floor.h, through l0_gate.h: off by default */
-#include "esp_efuse.h"
-#endif
 #include "tfw/boot.h"
 
 #define FLASH_PAGE 4096u
 #define PLAT_LABEL "tfw_plat"
 #define AUTH_LABEL "tfw_auth"
-#define FLOOR_LABEL "tfw_floor"         /* TFW_ESP_PART_FLOOR, src/hal/esp32/hal_esp32.h */
 #define BOUNCE     256u                 /* bytes; a multiple of 4 (flash_span.h) */
 
 /* Every read in this file. bootloader_flash_read refuses a source, length or
@@ -214,69 +210,6 @@ tfw_status_t tfw_l0_otadata_write(uint32_t offset, const uint8_t *entry, uint32_
     }
     return TFW_OK;
 }
-
-/* The tfw_floor partition, both copies in it: a table without it, or with one
- * too small, is TFW_ERR_CRC (never floor 0: a table edit must not turn the
- * floor off). */
-static tfw_status_t floor_partition(uint32_t *off)
-{
-    uint32_t size;
-
-    if (!find_partition(FLOOR_LABEL, off, &size) || size < 2u * TFW_BOOT_FLOOR_COPY_SPAN
-        || *off % FLASH_PAGE != 0u) {
-        return TFW_ERR_CRC;
-    }
-    return TFW_OK;
-}
-
-tfw_status_t tfw_l0_floor_read(uint8_t a[TFW_L0_FLOOR_LEN], uint8_t b[TFW_L0_FLOOR_LEN])
-{
-    uint32_t     off;
-    tfw_status_t st = floor_partition(&off);
-
-    if (st != TFW_OK) {
-        return st;
-    }
-    /* Plain reads: tfw_floor is not `encrypted`, as tfw_auth is not. */
-    if (flash_read(off, a, TFW_L0_FLOOR_LEN, false) != ESP_OK
-        || flash_read(off + TFW_BOOT_FLOOR_COPY_SPAN, b, TFW_L0_FLOOR_LEN, false) != ESP_OK) {
-        return TFW_ERR_INTERNAL;
-    }
-    return TFW_OK;
-}
-
-tfw_status_t tfw_l0_floor_write(uint8_t copy, const uint8_t rec[TFW_L0_FLOOR_LEN])
-{
-    /* Words: bootloader_flash_write refuses a source not 4-byte aligned. */
-    static uint32_t words[(TFW_L0_FLOOR_LEN + 3u) / 4u];
-    uint32_t        off;
-    tfw_status_t    st;
-
-    if (copy > 1u) {
-        return TFW_ERR_RANGE;
-    }
-    st = floor_partition(&off);
-    if (st != TFW_OK) {
-        return st;
-    }
-    off += (uint32_t)copy * TFW_BOOT_FLOOR_COPY_SPAN;
-    memset(words, 0xFF, sizeof words);
-    memcpy(words, rec, TFW_L0_FLOOR_LEN);
-    if (bootloader_flash_erase_sector(off / FLASH_PAGE) != ESP_OK
-        || bootloader_flash_write(off, words, sizeof words, false) != ESP_OK) {
-        return TFW_ERR_INTERNAL;
-    }
-    return TFW_OK;
-}
-
-#if TFW_L0_FUSE_FLOOR
-tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out)
-{
-    /* Read only: layer 0 never burns the fuse; ESP-IDF's anti-rollback does. */
-    *out = esp_efuse_read_secure_version();
-    return TFW_OK;
-}
-#endif
 
 tfw_status_t tfw_boot_nvm_write(uint16_t addr, const uint8_t *buf, uint8_t len)
 {
