@@ -2973,7 +2973,9 @@ jobs:
       # (src/, src/hal/esp32), layer 0's component (boot/, boot/hal/esp32),
       # include/, the ESP32 boards, the make files and the IDF project
       # (mk/arch/esp32), tfwprov (sdk/go), suit-emit (tools/suit-emit), the
-      # QEMU harness and wirecheck (test/integration/esp32), the esp32 image's
+      # QEMU harness and wirecheck (test/integration/esp32), the heartbeat app
+      # app-firmware-check builds and qemu_test.py boots (test/app/example,
+      # #1368), the esp32 image's
       # inputs (mk/docker.mk ESP32_INPUTS) and the scripts and workflow the job
       # runs. ESP32_PATHS_EXCLUDE takes out the other arches' HALs and make
       # files, which no ESP32 build reads, and markdown. A failed diff fails
@@ -2985,7 +2987,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}  # #1348: merge_group diffs as a PR
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EVENT: ${{ github.event_name }}
-          ESP32_PATHS: '^(src/|boot/|include/|boards/esp32|mk/|Makefile$|sdk/go/|tools/suit-emit/|test/integration/esp32/|xkms/go\.(mod|sum)$|build/docker/devcontainer/|scripts/(tool-pins|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|\.github/workflows/ci\.yml$)'
+          ESP32_PATHS: '^(src/|boot/|include/|boards/esp32|mk/|Makefile$|sdk/go/|tools/suit-emit/|test/integration/esp32/|test/app/example/|xkms/go\.(mod|sum)$|build/docker/devcontainer/|scripts/(tool-pins|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|\.github/workflows/ci\.yml$)'
           ESP32_PATHS_EXCLUDE: '^(src/hal/(avr|cortex-m)/|boot/hal/(avr|cortex-m|host)/|mk/arch/(avr|cortex-m))|\.md$'
         run: |
           esp32=false
@@ -3772,6 +3774,15 @@ jobs:
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
 
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
       # v1.80 (trusted-firmware): the registry cache first, as cortex-m and
       # lint-gates: a hit names TOOLCHAIN_IMAGE and the reuse step below does
       # not run, so a hosted leg no longer builds the toolchain image (about
@@ -3914,6 +3925,15 @@ jobs:
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
 
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
       # v1.80 (trusted-firmware): the registry cache first, as cortex-m and
       # lint-gates: a hit names TOOLCHAIN_IMAGE and the reuse step below does
       # not run, so a hosted leg no longer builds the toolchain image (about
@@ -4036,6 +4056,15 @@ jobs:
             echo "::add-mask::$val"
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
+
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
 
       # v1.30 (fix 1): the registry cache first, then the toolchain image
       # alone, as lint-gates does.
@@ -4218,6 +4247,15 @@ jobs:
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
 
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
 
@@ -4267,7 +4305,7 @@ jobs:
     # when the change touched an ESP32 path.
     name: ESP32 QEMU Test [esp32-qemu-test]
     needs: [image, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}
+    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.preflight.outputs.esp32 == 'true') || (github.event_name == 'push' && needs.preflight.outputs.verdict == 'run')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # CUSTOMIZE: run 245908: esp32-build 2 min; esp32-qemu-test's three QEMU
     # builds ~6, the esp32c3 run 34 (to 20:40:58; each OTA round ~6), and the
@@ -4303,6 +4341,15 @@ jobs:
             echo "::add-mask::$val"
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
+
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
 
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
@@ -4385,6 +4432,15 @@ jobs:
             echo "::add-mask::$val"
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
+
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
 
       # CUSTOMIZE (trusted-firmware, #253, the page's open question 6 as
       # proposed): OPTEE_CACHE, the fetched release, its toolchains and the
@@ -4542,6 +4598,15 @@ jobs:
             echo "::add-mask::$val"
             case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
           done
+
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
 
       # CUSTOMIZE (trusted-firmware, #253, the page's open question 6 as
       # proposed): OPTEE_CACHE is cached by the pin in mk/optee.mk (`make -s
@@ -5612,7 +5677,8 @@ jobs:
           # schedule or workflow_dispatch both must run, and a skipped or
           # failed one fails the gate. #1368 (DS-11233): `esp32-qemu-test`
           # moved from the push to the merge queue, so it may skip on a push
-          # and on a merge_group run that changed no ESP32 path; a queue run
+          # that has a merge_group proof (PROOF; a push without one, a direct
+          # merge, runs it) and on a merge_group run that changed no ESP32 path; a queue run
           # that changed one must run it, and a skipped, failed or cancelled
           # one fails the gate.
           ESP32_CHANGED: ${{ needs.preflight.outputs.esp32 }} # CUSTOMIZE
@@ -5677,7 +5743,7 @@ jobs:
                   echo "SKIP $1 (PR changed no ESP32 path; push and nightly run it)" # CUSTOMIZE
                 elif [ "$3" = esp32-qemu ] && [ "${PULL}" = true ]; then # CUSTOMIZE: ruling 220(j)
                   echo "SKIP $1 (off the PR tier; the merge queue and nightly run it)" # CUSTOMIZE
-                elif [ "$3" = esp32-qemu ] && [ "${ESP32_PUSH}" = true ]; then # CUSTOMIZE: #1368
+                elif [ "$3" = esp32-qemu ] && [ "${ESP32_PUSH}" = true ] && [ -n "${PROOF:-}" ]; then # CUSTOMIZE: #1368
                   echo "SKIP $1 (off the push to main; the merge queue proved it)" # CUSTOMIZE
                 elif [ "$3" = esp32-qemu ] && [ "${ESP32_QUEUE}" = true ] && [ "${ESP32_CHANGED}" != true ]; then # CUSTOMIZE: #1368
                   echo "SKIP $1 (queued change touched no ESP32 path; nightly runs it)" # CUSTOMIZE
