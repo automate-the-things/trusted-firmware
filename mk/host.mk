@@ -237,6 +237,7 @@ HOST_LIB_SRCS := src/proto/crc16.c \
                  $(SOFT_ID_SRCS) $(HOST_DIR)/uECC.o \
                  src/caps/attest.c \
                  src/caps/alias.c \
+                 src/caps/alias_tmpl_v1.c \
                  src/caps/tmpl.c \
                  src/caps/csr.c \
                  src/caps/uccs.c \
@@ -486,7 +487,7 @@ $(HOST_DIR)/test_provision_atecc_mutate: test/unit/test_provision_atecc_mutate.c
 # bytes in the same binary that exercises the command is what stops the two
 # drifting apart. test_alias_mutate mutates the command's requests on the same link.
 $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
-                        src/caps/alias.c src/caps/tmpl.c src/caps/uccs.c \
+                        src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c \
                         src/core/reader.c src/core/writer.c \
                         src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                         src/crypto/sha256.c src/caps/attest.c \
@@ -500,7 +501,7 @@ $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate: $(HOST_DIR)/%: test/unit/%
 # vector needs no provider, the command it pins does. test_csr_mutate mutates
 # the command's request on the same link.
 $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
-                      src/caps/csr.c src/caps/alias.c src/caps/tmpl.c src/caps/uccs.c \
+                      src/caps/csr.c src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c \
                       src/core/reader.c src/core/writer.c \
                       src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                       src/crypto/sha256.c src/caps/attest.c \
@@ -514,7 +515,7 @@ $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate: $(HOST_DIR)/%: test/unit/%.c $
 # gives a public key and signs under anything else, so the provider and the
 # attestation identity are the suite's own stand-ins.
 $(HOST_DIR)/test_csr_alg: test/unit/test_csr_alg.c \
-                          src/caps/csr.c src/caps/alias.c src/caps/tmpl.c src/caps/uccs.c \
+                          src/caps/csr.c src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c \
                           src/core/reader.c src/core/writer.c src/crypto/sha256.c \
                           $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
@@ -1444,7 +1445,7 @@ $(HOST_DIR)/test_soft_id_p256: test/unit/test_soft_id_p256.c $(SOFT_ID_SRCS) \
 # non-secure path it must match byte for byte: the soft P-256 identity and
 # alias.c's certificate. The suite is its own provider and CDI handoff.
 $(HOST_DIR)/test_dice_service: test/unit/test_dice_service.c src/tz/dice_service.c $(SOFT_ID_SRCS) \
-                               src/caps/alias.c src/caps/tmpl.c src/caps/uccs.c \
+                               src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c \
                                src/core/reader.c src/core/writer.c src/core/secure_zero.c \
                                src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1589,7 +1590,7 @@ $(HOST_DIR)/test_esp_crypto_hmac_p256: test/unit/test_esp_crypto_hmac_p256.c \
 # subject key and the signer the DeviceID of the faked UDS.
 $(HOST_DIR)/test_esp_alias_hmac_p256: test/unit/test_esp_alias_hmac_p256.c \
                                       src/hal/esp32/crypto_hmac_p256.c src/crypto/deviceid_p256.c \
-                                      src/caps/alias.c src/caps/tmpl.c src/caps/uccs.c src/caps/csr.c \
+                                      src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c src/caps/csr.c \
                                       src/caps/attest.c src/core/reader.c src/core/writer.c \
                                       src/core/platform_id.c boot/boot_platform.c \
                                       src/crypto/sha256.c src/core/handoff.c src/core/handoff_seed_none.c \
@@ -2330,7 +2331,17 @@ LINT_SOC_DEFS_rp2350 := -DTFW_CM_PERIPH=1
 lint-field = $(word $(2),$(subst :, ,$(1)))
 lint-other-socs = $(foreach o,$(filter-out $(1),$(LINT_ARCH_RUNS)),$(if $(filter $(call lint-field,$(1),1),$(call lint-field,$(o),1)),-i src/hal/$(call lint-field,$(o),1)/$(call lint-field,$(o),3) -i boot/hal/$(call lint-field,$(o),1)/$(call lint-field,$(o),3)))
 
-lint: lint-arch-leak lint-conditionals lint-timestamps lint-test-sleep lint-no-delay
+# lint-actionlint: actionlint over every workflow (devops.md section 4).
+# shellcheck must be on PATH (actionlint would skip its SC rules), so the
+# rule refuses without it; actionlint gets the binary by -shellcheck=.
+ACTIONLINT ?= actionlint
+SHELLCHECK ?= shellcheck
+ACTIONLINT_WORKFLOWS ?= $(wildcard .github/workflows/*.yml .github/workflows/*.yaml)
+lint-actionlint:
+	@command -v $(SHELLCHECK) >/dev/null 2>&1 || { echo "lint-actionlint: shellcheck ($(SHELLCHECK)) is not on PATH; actionlint would skip its shellcheck rules" >&2; exit 1; }
+	@$(ACTIONLINT) -shellcheck=$(SHELLCHECK) -config-file .github/actionlint.yaml $(ACTIONLINT_WORKFLOWS)
+
+lint: lint-arch-leak lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-actionlint
 	@$(LINT_CPPCHECK) -Isrc/hal/avr -Iboards/atmega328p -Iboot \
 	          -i src/third_party \
 	          $(addprefix -i ,$(sort $(foreach r,$(LINT_ARCH_RUNS),$(call lint-arch-dirs,$(call lint-field,$(r),1),$(call lint-field,$(r),2))))) \
@@ -2726,7 +2737,7 @@ TFWSIM_ELEMENT_SRCS := $(filter-out src/crypto/soft/provider.c test/mock/uds_moc
 # define comes off its compile and its application's, and the files off its link.
 TFWSIM_SOFT_OFF  := -DTFW_FEATURE_ALIAS_CERT=1
 TFWSIM_SOFT_SRCS := $(filter-out src/core/app_runner.c test/mock/app_mock.c src/core/ota_trial_none.c \
-                                 src/caps/alias.c src/caps/tmpl.c src/caps/uccs.c src/caps/csr.c, \
+                                 src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c src/caps/csr.c, \
                                  $(TFWSIM_LIB_SRCS)) \
                     $(APP_RUNNER_SRCS) src/core/ota_trial.c src/core/ota_trial_block.c
 
@@ -2809,7 +2820,7 @@ $(HOST_DIR)/tfwsim$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_soft.c $(TFW
 # TFW_ERR_UNKNOWN_CMD as that image's do. The soft tier, no application, and
 # tools/tfwsim/boot_none.c: the session itself is simavr's leg.
 TFWSIM_OTABOOT_SRCS := $(filter-out src/proto/link_serial.c src/core/app_runner.c test/mock/app_mock.c \
-                                    src/caps/alias.c src/caps/tmpl.c src/caps/uccs.c src/caps/csr.c, \
+                                    src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c src/caps/csr.c, \
                                     $(HOST_LIB_SRCS)) \
                        $(TFWSIM_LINK_SRCS) src/core/app_runner_none.c src/core/ota_trial_none.c
 
@@ -2981,7 +2992,7 @@ host-dir:
 -include $(wildcard $(HOST_DIR)/*.d $(HOST_DIR)/boot/*.d $(HOST_DIR)/test-app-example/*.d $(MPS2_BUS_REGS_DIR)/*.d)
 
 .PHONY: host-test test-asan test-asan-host test-asan-boot coverage clean-host host-dir tfwsim tfwsim-atecc608a tfwsim-manifest tfwsim-prov tfwsim-auto tfwsim-otaboot lint \
-        lint-arch-leak lint-arch-leak-selftest lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-grep-selftest
+        lint-arch-leak lint-arch-leak-selftest lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-grep-selftest lint-actionlint
 
 # ---------------------------------------------------------------- board sweep
 #

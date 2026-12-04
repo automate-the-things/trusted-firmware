@@ -28,6 +28,9 @@ TIERS_RE = re.compile(r"^ARCH_CRYPTO_TIERS\s*:?=\s*(.*)$", re.MULTILINE)
 RUN_RE = re.compile(r"^(\s*(?:-\s+)?)run:(.*)$")
 ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 SEPARATOR_CHARS = ";&|()"
+HOST_MK = os.path.join(ROOT, "mk", "host.mk")
+LINT_RUNS_RE = re.compile(r"^LINT_ARCH_RUNS\s*:?=\s*(.*)$", re.MULTILINE)
+BOARD_TIERS_RE = re.compile(r"^BOARD_TIERS\s*:?=\s*(.*)$", re.MULTILINE)
 
 
 def declared_tiers():
@@ -158,6 +161,38 @@ def missing_builds(text):
     return [r for r in declared_tiers() if r not in builds]
 
 
+def lint_cortex_m_boards():
+    """Boards LINT_ARCH_RUNS (mk/host.mk) names as `cortex-m:` entries."""
+    with open(HOST_MK, encoding="utf-8") as f:
+        text = f.read().replace("\\\n", " ")
+    m = LINT_RUNS_RE.search(text)
+    if not m:
+        return []
+    boards = []
+    for run in m.group(1).split():
+        fields = run.split(":")
+        if len(fields) >= 2 and fields[0] == "cortex-m":
+            boards.append(fields[1])
+    return boards
+
+
+def board_tiers(board):
+    """The BOARD_TIERS a board's profile.mk sets, [] when it sets none."""
+    path = os.path.join(ROOT, "boards", board, "profile.mk")
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [t for m in BOARD_TIERS_RE.finditer(f.read())
+                for t in m.group(1).split()]
+
+
+def missing_cortex_m_builds(text):
+    """(board, tier) of linted Cortex-M boards no ci.yml step builds."""
+    builds = ci_firmware_builds(text)
+    return [(b, t) for b in lint_cortex_m_boards() for t in board_tiers(b)
+            if (b, t) not in builds]
+
+
 class CiCryptoTiersTest(unittest.TestCase):
     def setUp(self):
         with open(CI_YML, encoding="utf-8") as f:
@@ -169,6 +204,28 @@ class CiCryptoTiersTest(unittest.TestCase):
     def test_ci_builds_every_declared_tier(self):
         self.assertEqual(missing_builds(self.ci), [],
                          "tiers no ci.yml step builds")
+
+    def test_every_cortex_m_board_tier_has_a_firmware_step(self):
+        # Every BOARD_TIERS tier of a board lint cross-checks as cortex-m
+        # (the NUCLEO-H563ZI, #599) has its own `make firmware` step.
+        self.assertIn("nucleo-h563zi", lint_cortex_m_boards())
+        self.assertEqual(missing_cortex_m_builds(self.ci), [],
+                         "Cortex-M board tiers no ci.yml step builds")
+
+    def test_dropping_the_nucleo_step_is_reported(self):
+        lines = self.ci.splitlines(keepends=True)
+        hits = [i for i, l in enumerate(lines)
+                if l.lstrip().startswith("run:")
+                and "BOARD=nucleo-h563zi" in l]
+        self.assertTrue(hits, "ci.yml has no nucleo-h563zi run command")
+        dropped = "".join(l for i, l in enumerate(lines) if i not in hits)
+        self.assertIn(("nucleo-h563zi", "soft"),
+                      missing_cortex_m_builds(dropped))
+        no_tier = list(lines)
+        for i in hits:
+            no_tier[i] = no_tier[i].replace(" CRYPTO=soft", "")
+        self.assertIn(("nucleo-h563zi", "soft"),
+                      missing_cortex_m_builds("".join(no_tier)))
 
     def test_the_scan_sees_a_missing_step(self):
         builds = ci_firmware_builds(

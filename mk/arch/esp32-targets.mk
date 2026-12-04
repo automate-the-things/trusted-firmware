@@ -10,8 +10,19 @@ ESP_APP_SRCS   = $(addprefix $(APP_ABS)/,$(APP_SRCS))
 ESP_APP_CFLAGS = $(foreach f,$(filter-out -Iinclude -I$(HAL_DIR) -I$(BOARD_DIR) -DTFW_BOARD_HEADER=%,$(APP_FW_CFLAGS)),$(if $(filter -I%,$(f)),-I$(abspath $(f:-I%=%)),$(f)))
 # Generated on first build, never committed, shared by every ESP32 image this build directory holds.
 ESP_SIGN_KEY  := $(ESP_ROOT)/keys/secure_boot_signing_key.pem
-# Layer 0's ES256 image key (docs/multi-arch/esp32-p4-design.md section 2.2), the same kind and the same rule: generated, never committed.
-ESP_IMAGE_KEY := $(ESP_ROOT)/keys/image_key_p256.pem
+# Layer 0's ES256 image key (docs/multi-arch/esp32-p4-design.md section 2.2). With none given, the
+# development-only key in test/testdata/keys (plan 48 slice 0): public by being in this repository,
+# for tests and the bench only. A named key that does not exist stops the build: none is generated.
+ESP_DEV_KEY_DIR   := test/testdata/keys
+ESP_DEV_IMAGE_KEY := $(ESP_DEV_KEY_DIR)/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pem
+ESP_IMAGE_KEY     ?= $(ESP_DEV_IMAGE_KEY)
+# A production build (ESP_PRODUCTION=1, which every release build sets) refuses the development
+# key: the SHA-256 of the given key's public key (DER SubjectPublicKeyInfo) against the one
+# recorded beside the development key. Computed only for a production build.
+ESP_PRODUCTION    ?= 0
+ESP_DEV_IMAGE_KEY_SHA256 = $(firstword $(shell cat $(ESP_DEV_KEY_DIR)/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pub.sha256))
+ESP_IMAGE_KEY_SHA256     = $(firstword $(shell openssl pkey -in '$(ESP_IMAGE_KEY)' -noout 2>/dev/null && openssl pkey -in '$(ESP_IMAGE_KEY)' -pubout -outform DER 2>/dev/null | sha256sum))
+ESP_IMAGE_KEY_REFUSED    = $(if $(filter 1,$(ESP_PRODUCTION)),$(if $(ESP_IMAGE_KEY_SHA256),$(if $(filter $(ESP_DEV_IMAGE_KEY_SHA256),$(ESP_IMAGE_KEY_SHA256)),the development-only key; a production image needs its own,),no public key could be read from it with openssl))
 ESP_L0_SEAL   := boot/hal/esp32/l0_seal.py
 ESP_L0_GEN     = $(ESP_OUT)/tfw_l0
 # Trailer v1's image_version, the anti-rollback number the gate holds against the eFuse floor. 0 is refused.
@@ -36,6 +47,8 @@ ESP_SDKCONFIG_MISSING = $(strip $(foreach f,$(ESP_SDKCONFIG_EXTRA),$(if $(wildca
 ## esp32-build: build an ESP32 board's ESP-IDF image (BOARD=esp32-qemu|esp32p4-poe, ESP_TARGET for QEMU, ESP_SDKCONFIG_EXTRA="<file> ..." for a deployment's overlays in order, e.g. HIL-0 and a static address, ESP_IMAGE_VERSION, SERIAL for tfw_plat)
 esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	@$(if $(ESP_SDKCONFIG_MISSING),$(error esp32-build: ESP_SDKCONFIG_EXTRA names no such file: $(ESP_SDKCONFIG_MISSING)))
+	@$(if $(wildcard $(ESP_IMAGE_KEY)),,$(error esp32-build: ESP_IMAGE_KEY names no such file: $(ESP_IMAGE_KEY); none is generated: name a key that exists, or none for the development-only key in $(ESP_DEV_KEY_DIR)))
+	@$(if $(ESP_IMAGE_KEY_REFUSED),$(error esp32-build: ESP_PRODUCTION=1 refuses ESP_IMAGE_KEY $(ESP_IMAGE_KEY): $(ESP_IMAGE_KEY_REFUSED)))
 	@if [ "$(ARCH)" != esp32 ]; then \
 	   echo "esp32-build: $(BOARD) is ARCH $(ARCH); the ESP32 boards are: $(ESP32_BOARDS)"; exit 1; fi
 	@if [ -z "$(filter $(ESP_TARGET),$(ESP_TARGETS))" ]; then \
@@ -58,8 +71,6 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	@mkdir -p $(ESP_OUT) $(dir $(ESP_SIGN_KEY))
 	@[ -f $(ESP_SIGN_KEY) ] || espsecure.py generate_signing_key --version 2 --scheme rsa3072 \
 	   $(ESP_SIGN_KEY) > /dev/null
-	@[ -f $(ESP_IMAGE_KEY) ] || espsecure.py generate_signing_key --version 2 --scheme ecdsa256 \
-	   $(ESP_IMAGE_KEY) > /dev/null
 	@# The bootloader component reads these beside the sdkconfig: the board's
 	@# directory and layer 0's verify, and the key slot with the image key in it.
 	@mkdir -p $(ESP_L0_GEN)
@@ -119,7 +130,7 @@ esp32-qemu-test:
 	@mkdir -p $(ESP_ROOT)
 	@cd test/integration/esp32 && $(GO) build$(call go-tags,-tags) -o $(abspath $(ESP_ROOT))/wirecheck ./wirecheck
 # The two runs go one at a time, so neither QEMU starves the other of CPU on a shared runner.
-	@rc=0; python test/integration/esp32/qemu_test.py $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256 esp32c3 $(ESP_ROOT)/wirecheck \
+	@rc=0; export ESP_IMAGE_KEY='$(abspath $(ESP_IMAGE_KEY))'; python test/integration/esp32/qemu_test.py $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256 esp32c3 $(ESP_ROOT)/wirecheck \
 	   $(BUILD_DIR)/tools/suit-emit-esp32-qemu $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-prov \
 	   $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-app-heartbeat || rc=1; \
 	 python test/integration/esp32/qemu_test.py $(ESP_ROOT)/esp32-qemu-esp32-none esp32 $(ESP_ROOT)/wirecheck \
