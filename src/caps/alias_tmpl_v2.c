@@ -15,6 +15,8 @@
  * vectors in test/unit/test_alias_v2.c and test_csr_v2.c hold the bytes still.
  */
 
+#include <string.h>
+
 #include "alias.h"
 #include "alias_tmpl.h"
 #include "tmpl.h"
@@ -205,17 +207,21 @@ static uint8_t dsd[TFW_HSM_DSD_LEN];
  * cannot move under the read. A port that ran them apart would need the
  * record's own lock here (docs/plans/283.md, Risks).
  *
- * A record that cannot be read refuses the mint with its status; dsd is then
- * untouched, and the mint has already cleared have_cert, so nothing reads it.
+ * A record that cannot be read refuses the mint with its status. The digest
+ * is taken into a local buffer and copied only on TFW_OK, so a refusal leaves
+ * dsd byte for byte as the last mint took it, however far the take got; the
+ * mint has already cleared have_cert, so nothing reads it until the next
+ * mint takes it afresh.
  */
 tfw_status_t tfw_alias_tmpl_take(void)
 {
-    /* Taken in the ATTEST_CERT handler while the engine appends from the main
-     * loop's poll: both run on one thread on every current target, so the
-     * record cannot move under the read. A port that runs them apart amends
-     * docs/plans/283.md (Risks) and serialises this call with the engine.
-     * A refusal (an unreadable record) leaves dsd as the last mint took it. */
-    return tfw_hsm_claims_dsd(dsd);
+    uint8_t      taken[TFW_HSM_DSD_LEN];
+    tfw_status_t st = tfw_hsm_claims_dsd(taken);
+
+    if (st == TFW_OK) {
+        memcpy(dsd, taken, sizeof dsd);
+    }
+    return st;
 }
 
 tfw_status_t tfw_alias_tmpl_claims(tfw_writer_t *w,
