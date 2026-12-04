@@ -43,7 +43,6 @@
 #include "alias_tmpl.h"
 #include "attest.h"
 #include "tmpl.h"
-#include "uccs.h"
 #include "tfw/config.h"
 #include "tfw/crypto.h"
 #include "tfw/progmem.h"
@@ -57,7 +56,7 @@
  * it at once, and one that grows past a length form's range is a compile error
  * below rather than a document that misstates its own size.
  */
-#define ID_HEX_LEN   (2u * TFW_UCCS_UEID_LEN)       /* identifierValue, 34 digits */
+#define ID_HEX_LEN   (2u * TFW_ALIAS_CLAIMS_UEID_LEN)       /* identifierValue, 34 digits */
 #define PERM_ID_LEN  (2u + ID_HEX_LEN)              /* PermanentIdentifier */
 #define PERM_EXP_LEN (2u + PERM_ID_LEN)             /* otherName's [0] EXPLICIT */
 #define OTHER_LEN    (10u + 2u + PERM_EXP_LEN)      /* otherName: type-id, value */
@@ -142,7 +141,7 @@ static const tfw_tmpl_step_t STEPS[] TFW_PROGMEM = {
     /* The UEID as the claims set carries it, type byte and all: go-xkms#1441
      * names a DICE device by the hex of its whole UEID, which is what
      * device-attest-01 recorded from the alias certificate. */
-    { TFW_TMPL_HEX | TFW_ALIAS_SRC_UCCS, TFW_UCCS_OFF_UEID, TFW_UCCS_UEID_LEN },
+    { TFW_TMPL_HEX | TFW_ALIAS_SRC_UCCS, TFW_ALIAS_CLAIMS_OFF_UEID, TFW_ALIAS_CLAIMS_UEID_LEN },
     { S_TBS(TFW_TMPL_PGM), TFW_ALIAS_TBS_OFF_UCCS_EXT, TFW_ALIAS_TBS_UCCS_EXT_LEN },
     { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_ALIAS_CLAIMS_LEN }
 };

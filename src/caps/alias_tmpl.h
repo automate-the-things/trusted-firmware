@@ -33,7 +33,9 @@
  * hole the templates leave for it; TFW_ALIAS_TBS_PREFIX_LEN and
  * TFW_ALIAS_SOFT_PREFIX_LEN, the prefixes' lengths; TFW_ALIAS_TBS_OFF_UCCS_EXT
  * and TFW_ALIAS_TBS_UCCS_EXT_LEN, the evidence Extension up to the claims set,
- * the span the possession CSR reads verbatim; and the CSR's Extensions header
+ * the span the possession CSR reads verbatim; TFW_ALIAS_CLAIMS_OFF_UEID and
+ * TFW_ALIAS_CLAIMS_UEID_LEN, where the UEID bstr's bytes sit in the claims set,
+ * which the CSR's PermanentIdentifier spells in hex; and the CSR's Extensions header
  * form (TFW_ALIAS_CSR_EXTS_HDR_LEN, TFW_ALIAS_CSR_DER_LEN) and its
  * CertificationRequestInfo length (TFW_ALIAS_CSR_CRI_LEN). Literals, asserted
  * in the template file against the bytes. */

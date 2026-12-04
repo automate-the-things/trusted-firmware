@@ -94,6 +94,9 @@ const uint8_t tfw_alias_tmpl_prefix[TFW_ALIAS_TBS_PREFIX_LEN] TFW_PROGMEM = {
 #define EXTS_TAG_LEN  (4u + EXTS_SEQ_LEN)                        /* 298 */
 _Static_assert(TFW_ALIAS_CLAIMS_LEN == TFW_UCCS_V2_LEN,
                "version 2's claims set is uccs_v2.c's");
+_Static_assert(TFW_ALIAS_CLAIMS_OFF_UEID == TFW_UCCS_V2_OFF_UEID
+                   && TFW_ALIAS_CLAIMS_UEID_LEN == TFW_UCCS_UEID_LEN,
+               "the CSR reads version 2's UEID where uccs_v2.c does not put it");
 _Static_assert(TFW_ALIAS_CLAIMS_LEN == 0xFCu && UCCS_OCT_LEN == 0xFFu,
                "the claims set's two headers left the 81 form: 04 81 FC, 30 81 FF");
 _Static_assert(EVID_OCT_LEN == 0x0102u, "extnValue is not 04 82 01 02");
