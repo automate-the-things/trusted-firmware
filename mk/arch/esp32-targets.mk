@@ -18,11 +18,16 @@ ESP_DEV_IMAGE_KEY := $(ESP_DEV_KEY_DIR)/DEVELOPMENT-ONLY-esp32-l0-image-key-p256
 ESP_IMAGE_KEY     ?= $(ESP_DEV_IMAGE_KEY)
 # A production build (ESP_PRODUCTION=1, which every release build sets) refuses the development
 # key: the SHA-256 of the given key's public key (DER SubjectPublicKeyInfo) against the one
-# recorded beside the development key. Computed only for a production build.
+# recorded beside the development key. Computed only for a production build. A production build
+# whose recorded digest is missing or empty cannot tell the development key from another: it
+# refuses every key (fail closed). ESP_DEV_IMAGE_KEY_DIGEST is a variable so the tests can name
+# a missing one; the key path goes to the shell single-quoted with its own quotes escaped.
 ESP_PRODUCTION    ?= 0
-ESP_DEV_IMAGE_KEY_SHA256 = $(firstword $(shell cat $(ESP_DEV_KEY_DIR)/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pub.sha256))
-ESP_IMAGE_KEY_SHA256     = $(firstword $(shell openssl pkey -in '$(ESP_IMAGE_KEY)' -noout 2>/dev/null && openssl pkey -in '$(ESP_IMAGE_KEY)' -pubout -outform DER 2>/dev/null | sha256sum))
-ESP_IMAGE_KEY_REFUSED    = $(if $(filter 1,$(ESP_PRODUCTION)),$(if $(ESP_IMAGE_KEY_SHA256),$(if $(filter $(ESP_DEV_IMAGE_KEY_SHA256),$(ESP_IMAGE_KEY_SHA256)),the development-only key; a production image needs its own,),no public key could be read from it with openssl))
+ESP_DEV_IMAGE_KEY_DIGEST := $(ESP_DEV_KEY_DIR)/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pub.sha256
+esp_shq                   = '$(subst ','\'',$(1))'
+ESP_DEV_IMAGE_KEY_SHA256 = $(firstword $(shell cat $(call esp_shq,$(ESP_DEV_IMAGE_KEY_DIGEST)) 2>/dev/null))
+ESP_IMAGE_KEY_SHA256     = $(firstword $(shell openssl pkey -in $(call esp_shq,$(ESP_IMAGE_KEY)) -noout 2>/dev/null && openssl pkey -in $(call esp_shq,$(ESP_IMAGE_KEY)) -pubout -outform DER 2>/dev/null | sha256sum))
+ESP_IMAGE_KEY_REFUSED    = $(if $(filter 1,$(ESP_PRODUCTION)),$(if $(ESP_DEV_IMAGE_KEY_SHA256),$(if $(ESP_IMAGE_KEY_SHA256),$(if $(filter $(ESP_DEV_IMAGE_KEY_SHA256),$(ESP_IMAGE_KEY_SHA256)),the development-only key; a production image needs its own,),no public key could be read from it with openssl),the development key's digest $(ESP_DEV_IMAGE_KEY_DIGEST) is missing or empty: no key can be told apart from the development key))
 ESP_L0_SEAL   := boot/hal/esp32/l0_seal.py
 ESP_L0_GEN     = $(ESP_OUT)/tfw_l0
 # Trailer v1's image_version, the anti-rollback number the gate holds against the eFuse floor. 0 is refused.
