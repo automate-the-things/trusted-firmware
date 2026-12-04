@@ -474,9 +474,16 @@ static void test_a_commit_torn_mid_write_keeps_the_old_floor(void)
 /* #1388: a power cut in a fresh device's first raise must not brick it. */
 static void test_a_first_commit_torn_on_a_fresh_device_is_floor_zero(void)
 {
+	/*
+	 * #1388 review (medium): both copies erased, the first raise cut mid
+	 * write leaves copy A damaged and B erased. The board must still read
+	 * floor 0 and boot a slot, not refuse every slot until a serial erase.
+	 */
 	tfw_boot_mock_floor_tear(3u);
 	TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_l0_floor_commit(1, 4));
+	TEST_ASSERT_EQUAL_UINT(0, tfw_boot_mock_floor_writes(1));
 	TEST_ASSERT_EQUAL_UINT32(0, floor_now());
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_check(1, floor_now()));
 	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 4));
 	TEST_ASSERT_EQUAL_UINT32(4, floor_now());
 }

@@ -188,6 +188,13 @@ the stale copy and reads it back before it marks the image valid
 `boot/hal/esp32/boot_l0.c`). A trial reset without a confirm leaves it where
 it was. A fully erased partition is floor 0.
 
+A power cut during the very first raise, on a board whose `tfw_floor` is
+still erased, leaves one copy damaged and the other erased. That is read as
+floor 0, as on a fresh board: no floor above 0 was ever in force, and layer 0
+boots as before; the next confirmed round writes the floor again. A commit
+never overwrites the only valid copy, so after the first raise has landed a
+power cut always leaves a valid copy.
+
 If both copies are damaged, the floor cannot be read: layer 0 refuses every
 image, so the board boots nothing, and the application answers `OTA_ACTIVATE`
 and `OTA_INFO` with `TFW_ERR_CRC`. One power cut cannot do this, since a commit
@@ -200,8 +207,12 @@ esptool --chip esp32p4 --port $ESP_PORT erase-region 0x17000 0x2000
 
 The floor is then 0 until the next confirmed round raises it. The erase lowers
 the floor, which is why the software floor stops a remote downgrade only:
-someone who can write the board's flash can do the same. The fuse-backed floor
-closes that, and is the owner's decision per board (README, question 9).
+someone who can write the board's flash can do the same. The record is
+unauthenticated plain flash: that includes code running in a compromised
+application, since the ESP32 application has raw flash access, so a
+compromised application can erase the record and get floor 0. The fuse floor
+(`TFW_L0_FUSE_FLOOR`) is the real defence on production boards, and is the
+owner's decision per board (README, question 9).
 
 ## Not covered here
 
