@@ -60,7 +60,6 @@ tfw_status_t tfw_l0_floor_commit(int confirmed, uint32_t version)
 {
 	uint8_t a[TFW_L0_FLOOR_LEN], b[TFW_L0_FLOOR_LEN];
 	uint32_t floor = 0, next = 0, fa = 0, fb = 0;
-	uint8_t copy;
 	int va, vb;
 	tfw_status_t st = stored_floor(a, b, &floor);
 
@@ -70,6 +69,8 @@ tfw_status_t tfw_l0_floor_commit(int confirmed, uint32_t version)
 	if (st != TFW_OK || !confirmed)
 		return st;
 	if (next != floor) {
+		uint8_t copy;
+
 		/* Never erase the higher valid copy: a cut mid-write must leave it. */
 		if (tfw_l0_floor_parse(a, &fa) == TFW_OK &&
 		    (tfw_l0_floor_parse(b, &fb) != TFW_OK || fa >= fb))
