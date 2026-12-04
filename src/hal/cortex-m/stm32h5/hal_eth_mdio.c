@@ -58,6 +58,7 @@ static void eth_pin(uint8_t bank_ix, uint8_t pin)
     TFW_H5_RCC_AHB2ENR |= 1u << bank_ix;
     (void)TFW_H5_RCC_AHB2ENR;                       /* the enable lands first */
     GPIO_OSPEEDR(b) |= two;                         /* very high: 50 MHz REF_CLK */
+    TFW_H5_GPIO_OTYPER(b) &= ~(1u << pin);          /* push-pull */
     TFW_H5_GPIO_PUPDR(b) &= ~two;
     TFW_H5_GPIO_AFR(b, pin >> 3) = (TFW_H5_GPIO_AFR(b, pin >> 3) & ~(0xFu << afs)) |
                                    (ETH_AF << afs);

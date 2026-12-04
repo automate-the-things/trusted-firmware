@@ -14,8 +14,8 @@
  *   - seeded random writes, across sector boundaries, against a shadow copy,
  *     with one erase per sector whose bytes change and none for one whose
  *     bytes do not;
- *   - each ESP-IDF error mapped to TFW_ERR_INTERNAL, an unknown label to
- *     TFW_ERR_UNSUPPORTED;
+ *   - each ESP-IDF error (ESP_FAIL and other codes) mapped to
+ *     TFW_ERR_INTERNAL, an unknown label to TFW_ERR_UNSUPPORTED;
  *   - the EEPROM on tfw_eeprom and the platform block on tfw_plat.
  *
  * Deterministic: xorshift32 from a literal seed, literal counts.
@@ -174,6 +174,23 @@ static void test_a_partition_read_maps_its_failures(void)
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_esp_part_read(TFW_ESP_PART_EEPROM, 0u, buf, 8u));
 }
 
+/* Every ESP-IDF error is a failure, not only ESP_FAIL: a read refused with
+ * ESP_ERR_INVALID_SIZE is internal and leaves the caller's buffer as it was. */
+static void test_a_partition_read_refused_with_any_esp_err_is_internal(void)
+{
+    uint8_t buf[8];
+    uint8_t want[8];
+
+    memset(buf, 0x5A, sizeof buf);
+    memcpy(want, buf, sizeof want);
+    read_err = ESP_ERR_INVALID_SIZE;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_esp_part_read(TFW_ESP_PART_EEPROM, 0u, buf, 8u));
+    TEST_ASSERT_EQUAL_MEMORY(want, buf, sizeof buf);
+    read_err = ESP_ERR_NOT_SUPPORTED;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_hal_nvm_read(0u, buf, 8u));
+    TEST_ASSERT_EQUAL_MEMORY(want, buf, sizeof buf);
+}
+
 /* ------------------------------------------------------ partition write */
 
 static void test_a_partition_write_at_each_edge(void)
@@ -287,6 +304,30 @@ static void test_a_partition_write_maps_its_failures(void)
     TEST_ASSERT_EQUAL_UINT(2u, writes);
 }
 
+/* A write whose sector read, erase or write is refused with an error other
+ * than ESP_FAIL stops there as internal: no erase after a refused read (the
+ * sector buffer was never filled), no write after a refused erase, and the
+ * partition keeps every byte a refused step did not write. */
+static void test_a_partition_write_refused_with_any_esp_err_stops_there(void)
+{
+    const uint8_t buf[4] = { 0, 0, 0, 0 };
+
+    read_err = ESP_ERR_INVALID_SIZE;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_esp_part_write(TFW_ESP_PART_EEPROM, 0u, buf, 4u));
+    TEST_ASSERT_EQUAL_UINT(0u, erases);
+    TEST_ASSERT_EQUAL_MEMORY(shadow, flash[0], EE_PART_LEN);
+    read_err  = ESP_OK;
+    erase_err = ESP_ERR_INVALID_SIZE;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_esp_part_write(TFW_ESP_PART_EEPROM, 0u, buf, 4u));
+    TEST_ASSERT_EQUAL_UINT(1u, erases);
+    TEST_ASSERT_EQUAL_UINT(0u, writes);
+    erase_err = ESP_OK;
+    write_err = ESP_ERR_NOT_SUPPORTED;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_esp_part_write(TFW_ESP_PART_EEPROM, SECTOR - 2u, buf, 4u));
+    TEST_ASSERT_EQUAL_UINT(2u, erases);
+    TEST_ASSERT_EQUAL_UINT(1u, writes);
+}
+
 /* -------------------------------------------- the EEPROM and the block */
 
 static void test_the_eeprom_ends_at_its_size(void)
@@ -336,12 +377,14 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_a_partition_read_at_each_edge);
     RUN_TEST(test_a_partition_read_maps_its_failures);
+    RUN_TEST(test_a_partition_read_refused_with_any_esp_err_is_internal);
     RUN_TEST(test_a_partition_write_at_each_edge);
     RUN_TEST(test_a_write_across_a_sector_rewrites_both);
     RUN_TEST(test_an_unchanged_write_neither_erases_nor_writes);
     RUN_TEST(test_only_the_sector_that_changes_is_erased);
     RUN_TEST(test_seeded_random_writes_match_a_shadow);
     RUN_TEST(test_a_partition_write_maps_its_failures);
+    RUN_TEST(test_a_partition_write_refused_with_any_esp_err_stops_there);
     RUN_TEST(test_the_eeprom_ends_at_its_size);
     RUN_TEST(test_the_eeprom_and_the_platform_block_are_their_own_partitions);
     return UNITY_END();

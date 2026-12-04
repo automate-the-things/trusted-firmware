@@ -591,6 +591,20 @@ static void test_init_keeps_the_other_clock_enables(void)
     TEST_ASSERT_EQUAL_HEX32(0x00005800u, TFW_H5_RCC_APB2ENR);
 }
 
+/*
+ * hal_uart.c vcp_pins sets the console pins' function and mode but never
+ * their output type: a TX pin an earlier image, a bootloader or a debugger
+ * left open-drain (OTYPER 1) stays open-drain on AF7 and cannot drive the
+ * line high. Init makes PA9 and PA10 push-pull, as hal_gpio.c's mode does,
+ * and keeps every other pin's OTYPER bit.
+ */
+static void test_init_makes_the_console_pins_push_pull_and_keeps_the_others(void)
+{
+    TFW_H5_GPIO_OTYPER(GPIOA) = 0xFFFFu;
+    init_115200();
+    TEST_ASSERT_EQUAL_HEX32(0xF9FFu, TFW_H5_GPIO_OTYPER(GPIOA));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -628,5 +642,6 @@ int main(void)
     RUN_TEST(test_the_console_pins_keep_pa8_and_pa11);
     RUN_TEST(test_a_send_and_the_empty_ring_touch_only_txeie_in_cr1);
     RUN_TEST(test_init_keeps_the_other_clock_enables);
+    RUN_TEST(test_init_makes_the_console_pins_push_pull_and_keeps_the_others);
     return UNITY_END();
 }

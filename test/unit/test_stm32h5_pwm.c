@@ -221,6 +221,16 @@ void test_each_channels_ccer_bit(void)
     TEST_ASSERT_EQUAL_HEX32(0x0001u, tfw_h5_pwm_ccer(0x0002u, 1u, 1u));
 }
 
+void test_ccer_clears_a_left_ccxnp_with_ccxp(void)
+{
+    /* CCxNP (bit 3 of each channel's four) stays clear on an output. */
+    TEST_ASSERT_EQUAL_HEX32(0x0001u, tfw_h5_pwm_ccer(0x0008u, 1u, 1u));
+    TEST_ASSERT_EQUAL_HEX32(0x0010u, tfw_h5_pwm_ccer(0x00A0u, 2u, 1u));
+    TEST_ASSERT_EQUAL_HEX32(0x0000u, tfw_h5_pwm_ccer(0x8000u, 4u, 0u));
+    /* The other channels' bits, CCxNP too, are theirs. */
+    TEST_ASSERT_EQUAL_HEX32(0x8881u, tfw_h5_pwm_ccer(0x888Bu, 1u, 1u));
+}
+
 void test_each_write_enables_its_channel(void)
 {
     uint8_t  ch;
@@ -524,6 +534,7 @@ int main(void)
     RUN_TEST(test_channels_one_and_two_use_ccmr1);
     RUN_TEST(test_channels_three_and_four_use_ccmr2);
     RUN_TEST(test_each_channels_ccer_bit);
+    RUN_TEST(test_ccer_clears_a_left_ccxnp_with_ccxp);
     RUN_TEST(test_each_write_enables_its_channel);
     RUN_TEST(test_a_write_leaves_the_other_channels_alone);
     RUN_TEST(test_stop_clears_only_its_channel);

@@ -167,7 +167,9 @@ static inline uint32_t tfw_h5_adc_smpr(uint32_t reg, uint8_t ch, uint32_t smp)
  * at the least, so the wait is never shorter than asked. */
 static inline uint32_t tfw_h5_spins_us(uint32_t cpu_hz, uint32_t us)
 {
-    return (cpu_hz / 1000000u) * us;
+    uint64_t n = ((uint64_t)cpu_hz * us + 999999u) / 1000000u;
+
+    return n > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)n;
 }
 
 /* The waits the ADC bring-up takes (stm32h5xx_ll_adc.h): the regulator's
@@ -228,13 +230,14 @@ static inline uint32_t tfw_h5_pwm_ccmr(uint32_t reg, uint8_t channel)
 }
 
 /* `reg`, CCER, with `channel`'s output enabled (CCxE) or disabled, active
- * high (CCxP clear), the other channels kept: four bits a channel from
- * CC1E at 0 (CMSIS TIM_CCER_CC1E_Pos 0, CC2E_Pos 4). */
+ * high (CCxP and CCxNP clear, as the tone's TFW_H5_TONE_CCER_CH2 is), the
+ * other channels kept: four bits a channel from CC1E at 0 (CMSIS
+ * TIM_CCER_CC1E_Pos 0, CC2E_Pos 4, CC1NP_Pos 3). */
 static inline uint32_t tfw_h5_pwm_ccer(uint32_t reg, uint8_t channel, uint8_t on)
 {
     uint32_t shift = 4u * (((uint32_t)channel - 1u) & 3u);
 
-    reg &= ~(0x3u << shift);
+    reg &= ~(0xBu << shift);            /* CCxE, CCxP, CCxNP */
     return on ? (reg | (0x1u << shift)) : reg;
 }
 
