@@ -68,6 +68,7 @@
 #include "caps/sys.h"
 #include "crc16.h"
 #include "hal_esp32.h"
+#include "hal/esp32/l0_floor.h"
 
 #define INFO_FLAG_FELL_BACK 0x01u
 #define INFO_FLAG_REFUSED   0x02u
@@ -235,6 +236,49 @@ tfw_status_t tfw_stage_cmd_status(tfw_reader_t *r, tfw_writer_t *w)
  * holds whatever an earlier session left. That bound follows the reads, so a
  * digest that cannot be read stays TFW_ERR_INTERNAL; nothing is parsed or
  * written before it. */
+#if TFW_L0_FUSE_FLOOR
+/* l0_floor.c's fuse floor, read only, where the build holds the eFuse secure
+ * version beside the record (the esp32c3 QEMU target, mk/arch/esp32-targets.mk). */
+tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out)
+{
+    *out = esp_efuse_read_secure_version();
+    return TFW_OK;
+}
+#endif
+
+/* The floor layer 0 gates with (#52): both tfw_floor copies, parsed by layer
+ * 0's own l0_floor.c. Read only: the application never writes the record;
+ * layer 0 raises it at a verified confirm. No tfw_floor partition (a new
+ * application on the old table) is the eFuse secure version, the old
+ * bootloader's floor. A record that does not parse, or a failed read, is an
+ * error and the caller refuses (decision 8: fail closed). */
+static tfw_status_t floor_now(uint32_t *floor)
+{
+    uint8_t      a[TFW_L0_FLOOR_LEN];
+    uint8_t      b[TFW_L0_FLOOR_LEN];
+    uint32_t     soft = 0u;
+    tfw_status_t st   = tfw_esp_part_read(TFW_ESP_PART_FLOOR, 0u, a, sizeof a);
+
+    if (st == TFW_ERR_UNSUPPORTED) {
+        *floor = esp_efuse_read_secure_version();
+        return TFW_OK;
+    }
+    if (st == TFW_OK) {
+        st = tfw_esp_part_read(TFW_ESP_PART_FLOOR, TFW_BOOT_FLOOR_COPY_SPAN, b, sizeof b);
+    }
+    if (st != TFW_OK) {
+        return TFW_ERR_CRC;
+    }
+    st = tfw_l0_floor_load(a, b, &soft);
+    if (st == TFW_ERR_NOT_PROVISIONED) {
+        st = TFW_OK;   /* both copies erased: floor 0, as layer 0 reads it */
+    }
+    if (st != TFW_OK) {
+        return st;
+    }
+    return tfw_l0_floor_in_force(soft, floor);
+}
+
 static tfw_status_t check_staged(void)
 {
     esp_partition_pos_t  pos = { slot->address, slot->size };
@@ -243,6 +287,7 @@ static tfw_status_t check_staged(void)
     tfw_boot_trailer_t   tr;
     uint8_t              raw[TFW_BOOT_TRAILER_LEN];
     uint8_t              hash[TFW_BOOT_MEASURE_LEN];
+    uint32_t             floor = 0u;
     tfw_status_t         st;
 
     memset(&md, 0, sizeof md);
@@ -264,7 +309,10 @@ static tfw_status_t check_staged(void)
         st = tfw_boot_binding_permit(&tr, (uint8_t)TFW_BOARD_ID);
     }
     if (st == TFW_OK) {
-        st = tfw_boot_rollback_permit(tr.image_version, esp_efuse_read_secure_version());
+        st = floor_now(&floor);
+    }
+    if (st == TFW_OK) {
+        st = tfw_boot_rollback_permit(tr.image_version, floor);
     }
     if (st != TFW_OK) {
         return st;
@@ -463,12 +511,18 @@ tfw_status_t tfw_otactl_cmd_info(tfw_reader_t *r, tfw_writer_t *w)
     uint8_t                flags = 0u;
     uint8_t                st;
     uint32_t               version = 0u;
+    uint32_t               floor   = 0u;
+    tfw_status_t           fst;
 
     if (which > 1u) {
         return TFW_ERR_RANGE;
     }
     if (run == NULL) {
         return TFW_ERR_INTERNAL;
+    }
+    fst = floor_now(&floor);
+    if (fst != TFW_OK) {
+        return fst;
     }
     /* A trial the bootloader rolled back from is ABORTED, and one the app
      * marked is INVALID: either way the other slot fell back. A trial still
@@ -498,7 +552,7 @@ tfw_status_t tfw_otactl_cmd_info(tfw_reader_t *r, tfw_writer_t *w)
     tfw_write_u8(w, 2u);
     tfw_write_u8(w, 0u);
     tfw_write_u8(w, flags);
-    tfw_write_u32(w, esp_efuse_read_secure_version());
+    tfw_write_u32(w, floor);
     tfw_write_u8(w, st);
     tfw_write_u32(w, version);
     tfw_write_blob(w, hash, TFW_BOOT_MEASURE_LEN);

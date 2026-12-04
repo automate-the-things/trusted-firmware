@@ -6,16 +6,13 @@
  * The wiring slice gates check_slot in boot_l0.c against
  * tfw_l0_floor_in_force(tfw_l0_floor_load(a, b)) in place of the eFuse secure
  * version, and has the trial settle call tfw_l0_floor_settle and write both
- * record copies when the floor moves.
+ * record copies when the floor moves. Portable and flash-free: layer 0 and
+ * the application (src/hal/esp32/hal_ota.c) both link it; the flash reads and
+ * the one write are l0_floor_store.c's, layer 0's alone.
  */
 #include "l0_floor.h"
 #include "boot_image.h"
 #include "crc16.h"
-
-#if TFW_L0_FUSE_FLOOR
-/* Board HAL, read only: the fuse-backed floor. Only a flag-on build calls it. */
-tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out);
-#endif
 
 void tfw_l0_floor_record(uint32_t floor, uint8_t rec[TFW_L0_FLOOR_LEN])
 {
@@ -70,8 +67,16 @@ tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
 	tfw_status_t sb = tfw_l0_floor_parse(b, &fb);
 
 	if (sa != TFW_OK && sb != TFW_OK) {
-		/* A damaged copy was written once: never read it as a fresh device. */
-		if (sa != TFW_ERR_NOT_PROVISIONED || sb != TFW_ERR_NOT_PROVISIONED)
+		/*
+		 * One copy erased and the other damaged is a cut first write:
+		 * tfw_l0_floor_commit never erases the only valid copy, so once
+		 * one copy was valid a valid copy is always left, and the erased
+		 * copy stays erased until the first write has landed. No floor
+		 * above 0 was ever in force: floor 0, as on a fresh device (and
+		 * no weaker than erasing both). Both damaged cannot come from a
+		 * cut: a floor was written and is lost, refuse.
+		 */
+		if (sa != TFW_ERR_NOT_PROVISIONED && sb != TFW_ERR_NOT_PROVISIONED)
 			return TFW_ERR_CRC;
 		*floor = 0;
 		return TFW_ERR_NOT_PROVISIONED;
