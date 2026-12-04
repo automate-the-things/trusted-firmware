@@ -18,7 +18,7 @@ go 1.27.4
 require (
 	github.com/gorilla/mux v1.8.1
 	github.com/jeremyhahn/go-xkms v0.65.0-alpha
-	github.com/jeremyhahn/trusted-firmware/sdk/go v0.4.2-alpha
+	github.com/jeremyhahn/trusted-firmware/sdk/go v0.5.0-alpha
 	github.com/stretchr/testify v1.12.1
 )
 
@@ -168,7 +168,7 @@ require (
 	github.com/lestrrat-go/jwx/v2 v2.1.7 // indirect
 	github.com/lestrrat-go/option v1.0.1 // indirect
 	github.com/lestrrat-go/strftime v1.2.1 // indirect
-	github.com/mark3labs/mcp-go v1.6.0 // indirect
+	github.com/mark3labs/mcp-go v1.7.0 // indirect
 	github.com/mattn/go-ieproxy v0.0.12 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/miekg/dns v1.1.73 // indirect
