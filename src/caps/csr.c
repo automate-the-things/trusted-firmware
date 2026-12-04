@@ -40,6 +40,7 @@
 #include <string.h>
 #include "csr.h"
 #include "alias.h"
+#include "alias_tmpl.h"
 #include "attest.h"
 #include "tmpl.h"
 #include "uccs.h"
@@ -63,7 +64,7 @@
 #define GNAMES_LEN   (2u + OTHER_LEN)               /* GeneralNames */
 #define SAN_OCT_LEN  (2u + GNAMES_LEN)              /* the SAN's extnValue */
 #define SAN_EXT_LEN  (5u + 3u + 2u + SAN_OCT_LEN)   /* extnID, critical, extnValue */
-#define EXTS_LEN     (2u + SAN_EXT_LEN + TFW_ALIAS_TBS_UCCS_EXT_LEN + TFW_UCCS_LEN)
+#define EXTS_LEN     (2u + SAN_EXT_LEN + TFW_ALIAS_TBS_UCCS_EXT_LEN + TFW_ALIAS_CLAIMS_LEN)
 #define EXT_SET_LEN  (3u + EXTS_LEN)                /* the attribute's SET OF */
 #define ATTR_LEN     (11u + 3u + EXT_SET_LEN)       /* extensionRequest Attribute */
 #define ATTRS_LEN    (4u + ATTR_LEN)                /* attributes [0] */
@@ -138,7 +139,7 @@ static const tfw_tmpl_step_t STEPS[] TFW_PROGMEM = {
      * device-attest-01 recorded from the alias certificate. */
     { TFW_TMPL_HEX | TFW_ALIAS_SRC_UCCS, TFW_UCCS_OFF_UEID, TFW_UCCS_UEID_LEN },
     { S_TBS(TFW_TMPL_PGM), TFW_ALIAS_TBS_OFF_UCCS_EXT, TFW_ALIAS_TBS_UCCS_EXT_LEN },
-    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_UCCS_LEN }
+    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_ALIAS_CLAIMS_LEN }
 };
 
 #define CRI_STEPS ((uint8_t)(sizeof STEPS / sizeof STEPS[0]))
@@ -148,7 +149,7 @@ static const tfw_tmpl_step_t STEPS[] TFW_PROGMEM = {
  * vectors check as well. */
 _Static_assert(CRI_HEAD_LEN + TFW_ALIAS_TBS_SPKI_HDR_LEN + TFW_ALIAS_POINT_LEN
                    + CRI_ATTRS_LEN + ID_HEX_LEN
-                   + TFW_ALIAS_TBS_UCCS_EXT_LEN + TFW_UCCS_LEN
+                   + TFW_ALIAS_TBS_UCCS_EXT_LEN + TFW_ALIAS_CLAIMS_LEN
                    == TFW_CSR_CRI_LEN,
                "the CertificationRequestInfo is no longer 365 bytes");
 _Static_assert(4u + CRI_BODY_LEN == TFW_CSR_CRI_LEN,
@@ -157,7 +158,7 @@ _Static_assert(4u + CRI_BODY_LEN == TFW_CSR_CRI_LEN,
 tfw_status_t tfw_csr_cri_digest(const tfw_alias_parts_t *p,
                               uint8_t out[TFW_SHA256_LEN])
 {
-    uint8_t        uccs[TFW_UCCS_LEN];
+    uint8_t        uccs[TFW_ALIAS_CLAIMS_LEN];
     const uint8_t *src[TFW_ALIAS_SRC_COUNT];
     tfw_status_t   st;
 
@@ -173,7 +174,7 @@ tfw_status_t tfw_csr_cri(const tfw_alias_parts_t *p, uint16_t off,
                        uint8_t *out, uint8_t cap,
                        uint16_t *total, uint8_t *got)
 {
-    uint8_t        uccs[TFW_UCCS_LEN];
+    uint8_t        uccs[TFW_ALIAS_CLAIMS_LEN];
     const uint8_t *src[TFW_ALIAS_SRC_COUNT];
     tfw_emit_t     e;
     tfw_status_t   st;

@@ -233,6 +233,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.ErrTimeout` | `var ErrTimeout error` | The category of a device that did not answer in time. |
 | `tfw.AliasUCCS` | `func AliasUCCS(der []byte) ([]byte, error)` | Returns the claims set the alias certificate der carries in its tcg-dice-UCCS-evidence extension. |
 | `tfw.ApplicationEvidence` | `func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error)` | Returns the 32 bytes in the measurements claim (273) of the claims set uccs. |
+| `tfw.SecurityEventDigest` | `func SecurityEventDigest(uccs []byte) ([]byte, bool, error)` | Returns the "a6" entry of the submods claim (266) of the claims set uccs exactly as the device wrote it. |
 | `tfw.BuildPlatformBlock` | `func BuildPlatformBlock(serial [SerialLen]byte, pubkeyHash [PubkeyHashLen]byte, operatorPubkey [OperatorPubkeyLen]byte) [PlatformBlockLen]byte` | Serialises a factory-fresh platform block: magic, layout version, pubkey hash, serial, operator key and a CRC. |
 | `tfw.CRC16` | `func CRC16(b []byte) uint16` | Computes the CRC of a buffer. |
 | `tfw.CRC16Update` | `func CRC16Update(crc uint16, b byte) uint16` | Folds one byte into a running CRC. |

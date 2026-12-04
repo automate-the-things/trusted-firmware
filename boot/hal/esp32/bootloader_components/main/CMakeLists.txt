@@ -94,11 +94,12 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
 # The bootloader's default linker scripts, as the example does.
 idf_build_get_property(scripts BOOTLOADER_LINKER_SCRIPT)
 target_linker_script(${COMPONENT_LIB} INTERFACE "${scripts}")
-# On the C3, rtc_clk.c's code first in iram_loader_seg, so that rtc_clk_init's
-# compressed tail jump into it still reaches as layer 0 grows (layer0.ld).
-# ld reads layer0.ld before bootloader.ld (the subproject adds bootloader.ld to
-# this target only after project()), so its section is the first output
-# section and the first to match rtc_clk.c's input sections.
+# On the C3, esp_log_timestamp and rtc_clk.c's code last in iram_loader_seg,
+# so that every call from iram_seg into them stays a full jal however layer 0
+# grows (layer0.ld). ld reads layer0.ld before bootloader.ld (the subproject
+# adds bootloader.ld to this target only after project()), so its section
+# statement is the first to match their input sections, and its INSERT puts
+# the section behind bootloader.ld's .iram_loader.text.
 if(IDF_TARGET STREQUAL "esp32c3")
     target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/layer0.ld")
 endif()

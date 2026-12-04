@@ -48,7 +48,7 @@ below).
 |---|---|---|
 | ATECC608C on a MIKROE-6774, wired to the board | the element tier | the part has not arrived |
 | An ISP programmer | `tfw-boot`, which measures the image into the DICE handoff, is written over ISP (`make boot-flash`). The fuses and the platform block are ISP too (`docs/device-provisioning/user.md`). The Nano has no other route | none on the bench |
-| A route from the operator's host to VLAN 405 | the test control plane, and the Ethernet boards | none from the lane containers (Infrastructure) |
+| A route from the operator's host to the development network, VLAN 101 (owner ruling 627, 2026-11-14: the development network for every board, as the bench pages name it) | the test control plane, and the Ethernet boards | none from the lane containers (Infrastructure) |
 | A signed production image: trailer v1 for the board id, signed with the image key the element holds | `tfw-boot` boots nothing else (`docs/secure-boot/user.md`, "Install the application under tfw-boot") | `make firmware` writes no trailer, and this tree has no signing key or trailer tool. The key is go-xkms's |
 
 ## The commands
