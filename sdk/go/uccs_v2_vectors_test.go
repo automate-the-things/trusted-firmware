@@ -5,7 +5,13 @@ package tfw
 
 import (
 	"bytes"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
 
 // uccsV2With returns uccsV2 with the eat_profile value (after 19 01 09) and
@@ -35,6 +41,9 @@ func uccsV2With(t *testing.T, profile, submods []byte) []byte {
 // uccsV2 mirrors WANT_V2 in test/unit/test_uccs_v2.c byte for byte: the empty
 // record's version-2 claims set built by src/caps/uccs_v2.c. Copied, not
 // regenerated; a change there is copied here.
+// TestUCCSV2VectorIsTheFirmwareTestsWantV2 reads WANT_V2 out of the C test
+// and fails on any byte of drift, and that C test fails when uccs_v2.c stops
+// writing WANT_V2, so this copy cannot leave the firmware unnoticed.
 //
 // A5; 0A nonce; 19 01 00 ueid; 19 01 09 eat_profile; 19 01 0A submods
 // {"a6": [-16, SHA-256 digest]}; 19 01 11 measurements (the version-1 CoSWID).
@@ -75,4 +84,50 @@ var uccsV2A6 = []byte{
 	0x82, 0x2F, 0x58, 0x20, 0xFE, 0xCD, 0xC3, 0x91, 0xE0, 0xF9, 0x49, 0xCB,
 	0xD6, 0xAC, 0x73, 0xA0, 0xCB, 0xE9, 0x0A, 0x1C, 0x21, 0x1C, 0x10, 0xF0,
 	0x48, 0x97, 0x86, 0x31, 0x00, 0x61, 0x82, 0x1B, 0x6D, 0xF5, 0x9B, 0x2F,
+}
+
+// uccsV2VectorC is the C unit test whose WANT_V2 array pins the bytes
+// src/caps/uccs_v2.c writes.
+const uccsV2VectorC = "../../test/unit/test_uccs_v2.c"
+
+// uccsV2CByte matches one 0xNN element of a C uint8_t array literal.
+var uccsV2CByte = regexp.MustCompile(`0x([0-9A-Fa-f]{2})\b`)
+
+// uccsV2CArray returns the bytes of `static const uint8_t <name>[] = {...}`
+// in the C source src.
+func uccsV2CArray(t *testing.T, src, name string) []byte {
+	t.Helper()
+	head := "static const uint8_t " + name + "[] = {"
+	at := strings.Index(src, head)
+	if at < 0 {
+		t.Fatalf("%s: %q not found", uccsV2VectorC, head)
+	}
+	body := src[at+len(head):]
+	end := strings.Index(body, "}")
+	if end < 0 {
+		t.Fatalf("%s: %s has no closing brace", uccsV2VectorC, name)
+	}
+	var out []byte
+	for _, m := range uccsV2CByte.FindAllStringSubmatch(body[:end], -1) {
+		b, err := strconv.ParseUint(m[1], 16, 8)
+		require.NoError(t, err)
+		out = append(out, byte(b))
+	}
+	return out
+}
+
+func TestUCCSV2VectorIsTheFirmwareTestsWantV2(t *testing.T) {
+	src, err := os.ReadFile(uccsV2VectorC)
+	require.NoError(t, err)
+	want := uccsV2CArray(t, string(src), "WANT_V2")
+	require.Equal(t, want, uccsV2,
+		"uccsV2 is no longer the WANT_V2 that %s pins src/caps/uccs_v2.c to", uccsV2VectorC)
+	require.True(t, bytes.Contains(uccsV2, uccsV2A6), "uccsV2A6 is not the A6 entry of uccsV2")
+}
+
+func TestUCCSV2CArraySeesADrift(t *testing.T) {
+	src := "static const uint8_t WANT_V2[] = {\n    0xA5, 0x0B,\n};\n"
+	got := uccsV2CArray(t, src, "WANT_V2")
+	require.Equal(t, []byte{0xA5, 0x0B}, got)
+	require.NotEqual(t, uccsV2[:2], got, "a drifted byte must not match the SDK's copy")
 }
