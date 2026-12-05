@@ -457,7 +457,9 @@ def section_h():
 # sha256 of the joined unchanged parts at aeaaa17, used when the commit is
 # not in this checkout (a shallow clone). Recompute with `git show`.
 DIGESTS = {
-    "env CONFIG_ONLY_*": "aea4594197d17059062854d5b065b0c14e945e56baba8a27a49fbc13aaf3e65e",
+    # trusted-firmware: this copy's CONFIG_ONLY_PR patch-count clause, as on
+    # main before v5.16.0 (the template's is aea45941...).
+    "env CONFIG_ONLY_*": "e323e9e5d81206a7a8a660671fb6ce4ae795b92a1de734b234b344bb0e74d4fd",
     "hosted gate: the config-only reader": "f0c128e256f79f5986c2e2c6467bb6545f6a7927f6df2feacf62126426e9547a",
     "folded gate step: the config-only reader": "f0c128e256f79f5986c2e2c6467bb6545f6a7927f6df2feacf62126426e9547a",
     "queue job: the config-only reader": "f0c128e256f79f5986c2e2c6467bb6545f6a7927f6df2feacf62126426e9547a",
