@@ -4301,10 +4301,16 @@ jobs:
     # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') && !contains(needs.preflight.outputs.mq_skip, ',esp32-build,') }}   # v1.26
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
-    # CUSTOMIZE (ruling 220(j)): the 10 min before the stages that the
-    # esp32-qemu-test job's sum below counts, then esp32-build (2 min 39 s in
-    # run 68240): 10 + 3 = 13, plus margin.
-    timeout-minutes: 30
+    # CUSTOMIZE (ci-standard.md §12, measured 12-04): ceil(1.5 x the p95),
+    # the p95 a cold run. A run whose esp32 image is on neither the daemon
+    # nor the registry (an image-input change, a runner new to it) builds it
+    # in "Reuse the esp32 image" (idf_tools.py install): about 22 min. The
+    # firmware step then takes up to about 13 min, the three esp32-qemu links
+    # (DS-11216) about 3 min each, and checkout, disk and login about 2:
+    # 22 + 13 + 9 + 2 = 46, x 1.5 = 69. A warm run takes about 26 min. The
+    # old 30 counted the build only (10 + 3 + margin) and cancelled every
+    # cold run (PRs #1366, #1391, #1400).
+    timeout-minutes: 69
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       CI_CACHE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
@@ -4366,6 +4372,17 @@ jobs:
       # The ESP32-P4 firmware, built in the esp32 image.
       - name: make esp32-build (esp32 image)
         run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32p4-poe
+
+      # CUSTOMIZE (trusted-firmware, DS-11216): the three esp32-qemu images
+      # that make esp32-qemu-test builds, linked here without QEMU, so a
+      # bootloader or app that no longer fits (the esp32c3 iram_loader_seg
+      # overflow, #618) fails on the PR, not first on the push to main.
+      - name: make esp32-build (esp32c3 QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3
+      - name: make esp32-build (esp32c3 provisioning QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 ESP_APP_EXAMPLE=0
+      - name: make esp32-build (esp32 QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0
 
       - name: Tear down
         if: always()
