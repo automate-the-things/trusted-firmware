@@ -1446,7 +1446,7 @@ $(HOST_DIR)/test_soft_id_p256: test/unit/test_soft_id_p256.c $(SOFT_ID_SRCS) \
 # alias.c's certificate. The suite is its own provider and CDI handoff.
 $(HOST_DIR)/test_dice_service: test/unit/test_dice_service.c src/tz/dice_service.c \
                                src/tz/dice_core.c src/tz/dice_crypto_soft.c $(SOFT_ID_SRCS) \
-                               src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c \
+                               src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/uccs.c \
                                src/core/reader.c src/core/writer.c src/core/secure_zero.c \
                                src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1454,7 +1454,7 @@ $(HOST_DIR)/test_dice_service: test/unit/test_dice_service.c src/tz/dice_service
 # the soft provider, and a counting provider that refuses on demand.
 $(HOST_DIR)/test_dice_core: test/unit/test_dice_core.c src/tz/dice_core.c src/tz/dice_crypto_soft.c \
                             src/crypto/deviceid_p256.c src/caps/attest.c \
-                            src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c \
+                            src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/uccs.c \
                             src/core/reader.c src/core/writer.c src/core/secure_zero.c \
                             src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)

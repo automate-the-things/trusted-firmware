@@ -259,3 +259,52 @@ tfw_status_t tfw_dice_core_attest(const uint8_t nonce[TFW_ATTEST_NONCE_LEN],
     memcpy(out, frame, sizeof frame);
     return TFW_OK;
 }
+
+tfw_status_t tfw_dice_core_csr(const uint8_t nonce[TFW_DICE_NONCE_LEN],
+                               uint8_t sig[TFW_DICE_SIG_LEN])
+{
+    uint8_t           pub[TFW_DICE_KEY_LEN];
+    uint8_t           s[TFW_DICE_SIG_LEN];
+    uint8_t           digest[TFW_DICE_DIGEST_LEN];
+    uint8_t           cri[TFW_CSR_CRI_LEN];
+    uint16_t          off = 0u, total = 0u;
+    uint8_t           got = 0u;
+    tfw_alias_parts_t p;
+
+    if (!s_ready) {
+        return TFW_ERR_NOT_PROVISIONED;
+    }
+    if (s_crypto->p256_public(TFW_DICE_KEY_DEVICEID, pub) != TFW_OK) {
+        return refused();
+    }
+    /* csr.c's CertificationRequestInfo: the subject key is the key that
+     * signs it, the DeviceID key; the 273 claim is the firmware hash the
+     * alias certificate carries for the same nonce. Emitted whole here and
+     * hashed through the provider, so the DeviceID key signs only bytes
+     * the core laid out. */
+    p.nonce   = nonce;
+    p.ueid    = s_ueid;
+    p.fw_hash = s_fw_hash;
+    p.pubkey  = pub;
+    p.sig     = NULL;
+    p.tier    = s_tier;
+    do {
+        uint16_t     left = (uint16_t)(sizeof cri - off);
+        uint8_t      cap  = (uint8_t)(left < TFW_DICE_PAGE_MAX ? left : TFW_DICE_PAGE_MAX);
+        tfw_status_t st   = tfw_csr_cri(&p, off, cri + off, cap, &total, &got);
+
+        if (st != TFW_OK) {
+            return st;
+        }
+        if (got == 0u || total > sizeof cri) {
+            return TFW_ERR_INTERNAL;
+        }
+        off = (uint16_t)(off + got);
+    } while (off < total);
+    if (s_crypto->sha256(cri, total, digest) != TFW_OK ||
+        s_crypto->p256_sign(TFW_DICE_KEY_DEVICEID, digest, s) != TFW_OK) {
+        return refused();
+    }
+    memcpy(sig, s, sizeof s);
+    return TFW_OK;
+}
