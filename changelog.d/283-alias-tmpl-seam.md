@@ -7,4 +7,11 @@
   `csr.c` read them through the header, and the build picks the template file.
   No certificate or CSR byte changes: the pinned version-1 vectors pass as
   before. This prepares a second claims-set version for images that keep the
-  security-event record.
+  security-event record. Every number that differs between claims-set
+  versions (the claims length, the prefix lengths, the UEID's offset in the
+  claims set that the CSR's PermanentIdentifier reads, the CSR's length forms
+  and the step counts) comes from the selected version's header, so a new
+  version is file selection only (#1404). Version 2's prefixes are sized by
+  their initializers and asserted against those lengths, so a short one fails
+  the build, and a host test verifies a minted version-2 certificate's
+  signature over the TBS bytes it pages out.
