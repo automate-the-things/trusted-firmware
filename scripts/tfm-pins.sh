@@ -5,6 +5,8 @@
 # scripts/tfm-build.sh so the two build the same TF-M (row #608, Q3: stay on
 # TF-Mv2.3.1 by tag and commit). The sourcing script defines die.
 # shellcheck shell=bash
+# The pins are read by the sourcing script:
+# shellcheck disable=SC2034
 
 TFM_URL=https://git.trustedfirmware.org/TF-M/trusted-firmware-m.git
 TFM_TAG=TF-Mv2.3.1
