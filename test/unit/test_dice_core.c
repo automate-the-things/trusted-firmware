@@ -28,6 +28,7 @@
 #include "deviceid_p256.h"
 #include "../../src/caps/alias.h"
 #include "../../src/caps/attest.h"
+#include "../../src/caps/csr.h"
 #include "../../src/core/app_runner.h"
 #include "../../src/core/handoff.h"
 #include "../../src/core/platform_id.h"
@@ -50,15 +51,25 @@ static const uint8_t SEED_PUB[64] = {
 
 /* ---- alias.c's environment: its mint and command are not reached -------- */
 
-tfw_status_t tfw_crypto_pubkey(uint8_t out[64]) { (void)out; return TFW_ERR_CRYPTO; }
 /* The soft tier attest.c and csr.c sign through: its root key is the DeviceID
  * key, the UDS's HMAC seed, signing deterministically. */
+static void soft_root(uint8_t dev[32])
+{
+    tfw_hmac_sha256(UDS, 32u, (const uint8_t *)TFW_DEVICEID_LABEL,
+                    TFW_DEVICEID_LABEL_LEN, dev);
+}
+tfw_status_t tfw_crypto_pubkey(uint8_t out[64])
+{
+    uint8_t dev[32];
+
+    soft_root(dev);
+    return tfw_deviceid_p256_public(dev, out) ? TFW_OK : TFW_ERR_CRYPTO;
+}
 tfw_status_t tfw_crypto_sign(const uint8_t digest[32], uint8_t sig[64], uint8_t *alg)
 {
     uint8_t dev[32];
 
-    tfw_hmac_sha256(UDS, 32u, (const uint8_t *)TFW_DEVICEID_LABEL,
-                    TFW_DEVICEID_LABEL_LEN, dev);
+    soft_root(dev);
     if (!tfw_deviceid_p256_sign(dev, digest, sig)) {
         return TFW_ERR_CRYPTO;
     }
@@ -531,6 +542,92 @@ static void test_attest_refusals_clear_and_write_nothing(void)
     refuse_and_check(run_attest, OP_SIGN, 1u);
 }
 
+/* The signature the soft tier's ATTEST_CSR answers for NONCE: ATTEST_CERT
+ * mints for it first, as the host does, so csr.c has its 273 claim. */
+static void soft_csr(uint8_t sig[64])
+{
+    uint8_t      out[TFW_MAX_PAYLOAD];
+    tfw_reader_t r;
+    tfw_writer_t w;
+
+    tfw_alias_reset_state();
+    tfw_reader_init(&r, NONCE, TFW_ALIAS_NONCE_LEN);
+    tfw_writer_init(&w, out, (uint8_t)sizeof out);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_cmd(&r, &w));
+    tfw_reader_init(&r, NONCE, TFW_ALIAS_NONCE_LEN);
+    tfw_writer_init(&w, out, (uint8_t)sizeof out);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_csr_cmd(&r, &w));
+    TEST_ASSERT_EQUAL_UINT8(64u, tfw_writer_len(&w));
+    memcpy(sig, out, 64u);
+}
+
+/* The CertificationRequestInfo csr.c emits for NONCE with subject pub. */
+static uint16_t reference_cri(const uint8_t pub[64], uint8_t *buf, uint16_t cap)
+{
+    uint16_t off = 0u, total = 0u;
+    uint8_t  got = 0u;
+    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, pub, NULL, TFW_CRYPTO_SOFTWARE };
+
+    do {
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_csr_cri(&p, off, buf + off, 200u, &total, &got));
+        TEST_ASSERT_TRUE(total <= cap);
+        off = (uint16_t)(off + got);
+    } while (off < total);
+    return total;
+}
+
+static void test_soft_csr_is_the_soft_tier_signature_by_deviceid(void)
+{
+    uint8_t  sig[64], ref[64], cri[TFW_CSR_CRI_LEN], digest[32];
+    uint16_t n;
+
+    TEST_ASSERT_EQUAL(TFW_OK, init_with(&tfw_dice_crypto_soft));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_csr(NONCE, sig));
+    soft_csr(ref);
+    /* Deterministic ES256 over the same CertificationRequestInfo. */
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, sig, 64);
+    n = reference_cri(SEED_PUB, cri, sizeof cri);
+    tfw_sha256(cri, n, digest);
+    TEST_ASSERT_EQUAL_INT(1, uECC_verify(SEED_PUB, digest, 32u, sig, uECC_secp256r1()));
+}
+
+static void test_csr_signs_the_providers_hash_of_the_cri(void)
+{
+    uint8_t  sig[64], pub[64], cri[TFW_CSR_CRI_LEN], digest[32];
+    uint16_t n;
+
+    s_mark = 1u;
+    TEST_ASSERT_EQUAL(TFW_OK, init_with(&COUNTING));
+    reset_counts();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_csr(NONCE, sig));
+    TEST_ASSERT_EQUAL_UINT(1u, s_calls[OP_PUBLIC]);
+    TEST_ASSERT_EQUAL_UINT(1u, s_calls[OP_SHA]);
+    TEST_ASSERT_EQUAL_UINT(1u, s_calls[OP_SIGN]);
+    TEST_ASSERT_EQUAL_UINT(0u, s_calls[OP_DERIVE]);
+    /* The subject is the provider's (marked) DeviceID point, the digest the
+     * provider's (marked) hash, the answer the provider's signature. */
+    for (uint8_t i = 0u; i < 64u; i++) { pub[i] = (uint8_t)(SEED_PUB[i] ^ 0x5Au); }
+    n = reference_cri(pub, cri, sizeof cri);
+    tfw_sha256(cri, n, digest);
+    for (uint8_t i = 0u; i < 32u; i++) { digest[i] ^= 0xFFu; }
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(digest, s_signed[TFW_DICE_KEY_DEVICEID], 32);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(s_sig_out[TFW_DICE_KEY_DEVICEID], sig, 64);
+}
+
+static tfw_status_t run_csr(uint8_t *out) { return tfw_dice_core_csr(NONCE, out); }
+
+static void test_csr_refusals_clear_and_write_nothing(void)
+{
+    uint8_t buf[64];
+
+    memset(buf, 0xEE, sizeof buf);
+    TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED, tfw_dice_core_csr(NONCE, buf));
+    TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, buf, sizeof buf);
+    refuse_and_check(run_csr, OP_PUBLIC, 1u);
+    refuse_and_check(run_csr, OP_SHA, 1u);
+    refuse_and_check(run_csr, OP_SIGN, 1u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -546,5 +643,8 @@ int main(void)
     RUN_TEST(test_soft_attest_is_the_soft_tier_frame_signed_by_deviceid);
     RUN_TEST(test_attest_names_the_tier_and_signs_the_providers_hash);
     RUN_TEST(test_attest_refusals_clear_and_write_nothing);
+    RUN_TEST(test_soft_csr_is_the_soft_tier_signature_by_deviceid);
+    RUN_TEST(test_csr_signs_the_providers_hash_of_the_cri);
+    RUN_TEST(test_csr_refusals_clear_and_write_nothing);
     return UNITY_END();
 }
