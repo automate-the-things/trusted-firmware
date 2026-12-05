@@ -276,10 +276,11 @@ both ESP32 boards, `src/core/ota_trial.c`). At the next reset layer 0
 (`settle_trial` in `boot/hal/esp32/boot_l0.c`) finds the entry
 `ESP_OTA_IMG_PENDING_VERIFY`, re-checks the slot, reads the request
 (`tfw_l0_confirm_read`) and verifies its signature over the slot's measurement
-and version with the image key (`tfw_l0_confirmed`); only then does it write
-the otadata entry `ESP_OTA_IMG_VALID`. Whatever the outcome it clears
+and version with the image key (`tfw_l0_confirmed`); only then does it raise its floor to the slot's
+version (`tfw_l0_floor_commit`, **Layer 0's floor**, below) and, after that,
+write the otadata entry `ESP_OTA_IMG_VALID`. Whatever the outcome it clears
 `tfw_auth` (`tfw_l0_auth_clear`). A request that is missing or does not verify,
-or an otadata write that fails, leaves the entry pending, and ESP-IDF aborts it
+or a floor or otadata write that fails, leaves the entry pending, and ESP-IDF aborts it
 and rolls back to the slot that ran before; a trial nobody confirms ends the
 same way.
 
@@ -294,6 +295,29 @@ loads the entry layer 0 wrote `ESP_OTA_IMG_VALID` (`test/integration/esp32/qemu_
 step 11). No application code raises it. Which releases advance the floor on a real board is the owner's
 decision; no board's eFuses are burned until it is made.
 
+**Layer 0's floor.** Layer 0 keeps its own rollback floor in the `tfw_floor`
+partition (data subtype `0x44`, 8 KB, not encrypted; both `partitions.csv`).
+It holds two 7-byte records, one at the start of each 4 KB sector: magic
+`0xF1`, the floor as a little-endian u32, and a CRC-16. The floor is the higher
+valid copy; both erased is floor 0, and so is one damaged beside one erased
+(only a power cut in the first raise leaves that). Two damaged copies, or a
+missing partition, refuse every slot rather than reading as 0. Layer 0's gate
+refuses a slot whose trailer version is below it. Layer 0 raises the floor
+only when it has verified the trial's confirm: it writes the new value to the
+older copy, reads it back, and only then marks the slot
+`ESP_OTA_IMG_VALID`; if the floor write fails, the trial is not confirmed.
+The `tfw_auth` sector is cleared last. The eFuse floor counts in layer 0 only
+in a build with `TFW_L0_FUSE_FLOOR=1`. `mk/arch/esp32-targets.mk` sets that
+only where `ESP_ANTI_ROLLBACK` is set, today the esp32c3 under QEMU, and
+there the higher of the two floors is in force. `OTA_ACTIVATE` and `OTA_INFO`
+in the application read the same floor: both copies through layer 0's parser
+(`boot/hal/esp32/l0_floor.c`), and the fuse beside it under the same flag. The
+application never writes `tfw_floor`; the writer, `l0_floor_store.c`, links
+into the bootloader only. A damaged record, or a `tfw_floor` that cannot be
+read, answers `TFW_ERR_CRC` (1) from both commands. An application on a board
+whose table has no `tfw_floor` falls back to the eFuse secure version, that
+bootloader's floor.
+
 | Command | Status | When |
 |---|---|---|
 | `OTA_ACTIVATE` | `TFW_ERR_RANGE` (11) | `mode` is above 1; or the slot's image is not one ESP-IDF can describe, has no appended SHA-256, or leaves no room for the trailer |
@@ -302,7 +326,8 @@ decision; no board's eFuses are burned until it is made.
 | `OTA_ACTIVATE` | `TFW_OK` (0) | an activation is pending (the boot partition is the completed slot), no `OTA_AUTH` has arrived since it, and `mode` is the pending one's: a retry, as above (m1117 (1)). The mode is held in RAM (`src/hal/esp32/hal_ota.c`, the static `activated`, set by `tfw_otactl_cmd_activate` after `tfw_stage_activate` succeeds, the `OTA_AUTH` then cleared by `tfw_ota_auth_settle`) and both are checked in `tfw_otactl_cmd_activate` while `tfw_stage_install_pending` holds, before the slot is re-checked. Nothing is written to `tfw_auth` and the boot partition is not set again |
 | `OTA_ACTIVATE` | `TFW_ERR_BAD_STATE` (19) | an activation is pending and an `OTA_AUTH`, with any signature, has arrived since it, or `mode` is not its mode (`src/hal/esp32/hal_ota.c`, `tfw_otactl_cmd_activate`) |
 | `OTA_ACTIVATE` | `TFW_ERR_UNSUPPORTED` (7) | the trailer's magic or version is wrong, or its board id is not this board's |
-| `OTA_ACTIVATE` | `TFW_ERR_PROTECTED_REGION` (16) | the trailer's version is below the eFuse floor; under anti-rollback, also when it is not the app's `secure_version` |
+| `OTA_ACTIVATE` | `TFW_ERR_PROTECTED_REGION` (16) | the trailer's version is below the floor (layer 0's, above); under anti-rollback, also when it is not the app's `secure_version` |
+| `OTA_ACTIVATE`, `OTA_INFO` | `TFW_ERR_CRC` (1) | `tfw_floor` holds a damaged record and no valid one, or cannot be read |
 | `OTA_ACTIVATE` | `TFW_ERR_CRYPTO` (14) | the trailer's image length or measurement is not the slot's |
 | `OTA_CONFIRM` | `TFW_ERR_BAD_STATE` (19) | the running image is not a trial |
 | `OTA_CONFIRM` | `TFW_ERR_INTERNAL` (18) | ESP-IDF cannot describe the running image (`esp_ota_get_partition_description` or `esp_partition_get_sha256` fails), so no request is written; a failed write of the request answers its status, as below. Either way the trial stays on |
@@ -312,9 +337,9 @@ A failed write to `tfw_auth` returns its status, and a failed read
 
 `OTA_INFO` on the ESP32:
 
-- `slots` is 2 and `active` is 0. `floor` is the eFuse secure version. The
-  application never writes it; under anti-rollback ESP-IDF's bootloader raises
-  it as it loads an entry layer 0 has written `ESP_OTA_IMG_VALID`.
+- `slots` is 2 and `active` is 0. `floor` is layer 0's floor, as above (the
+  eFuse secure version where there is no `tfw_floor`). The application never
+  writes it; layer 0 raises it at a verified confirm.
 - `flags`: `0x04` when the running slot is `ESP_OTA_IMG_PENDING_VERIFY`, and
   `0x01` when the other slot is `ESP_OTA_IMG_ABORTED` or `ESP_OTA_IMG_INVALID`.
   It is `0x03` while the other slot is still `ESP_OTA_IMG_PENDING_VERIFY` as

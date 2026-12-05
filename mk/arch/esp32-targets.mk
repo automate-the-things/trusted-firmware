@@ -35,6 +35,8 @@ ESP_IMAGE_VERSION ?= 1
 # Non-empty where boards/<board>/profile.mk lists this target for ESP-IDF's anti-rollback.
 ESP_ANTI_ROLLBACK   = $(filter $(ESP_TARGET),$(ESP_ANTI_ROLLBACK_TARGETS))
 ESP_SEC_VER_MAX    := 16
+# Layer 0's floor is the record in tfw_floor; where ESP-IDF's anti-rollback is on (the esp32c3 QEMU target) it is the higher of that and the eFuse secure version, so the two checks hold one number. Off on every other target and on both boards (boot/hal/esp32/l0_floor.h).
+ESP_L0_FUSE_FLOOR   = $(if $(ESP_ANTI_ROLLBACK),1,0)
 # esp32-build also builds the example application's image beside the one with none, unless ESP_APP_EXAMPLE=0, APP_DIR is set (that build is the example's) or PROVISION=1; esp32-qemu-test keeps it for the esp32c3 image only, whose example image it boots.
 ESP_APP_EXAMPLE    ?= 1
 ESP_APP_EXAMPLE_RUN = $(and $(filter 1,$(ESP_APP_EXAMPLE)),$(if $(strip $(APP_DIR)),,1),$(if $(filter 1,$(PROVISION)),,1))
@@ -77,8 +79,8 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	@# The bootloader component reads these beside the sdkconfig: the board's
 	@# directory and layer 0's verify, and the key slot with the image key in it.
 	@mkdir -p $(ESP_L0_GEN)
-	@printf 'set(TFW_BOARD_DIR "%s")\nset(TFW_L0_VERIFY "%s")\n' "$(abspath $(BOARD_DIR))" \
-	   "$(ESP_L0_VERIFY)" > $(ESP_L0_GEN)/tfw_l0.cmake
+	@printf 'set(TFW_BOARD_DIR "%s")\nset(TFW_L0_VERIFY "%s")\nset(TFW_L0_FUSE_FLOOR "%s")\n' \
+	   "$(abspath $(BOARD_DIR))" "$(ESP_L0_VERIFY)" "$(ESP_L0_FUSE_FLOOR)" > $(ESP_L0_GEN)/tfw_l0.cmake
 	@python $(ESP_L0_SEAL) keyslot $(ESP_IMAGE_KEY) $(ESP_L0_GEN)/p256_key_slot.c > $(ESP_L0_GEN)/pin.hex
 	@$(TFWPROV_BIN) --bake-eeprom --serial $(or $(SERIAL),$(PLATBAKE_CHECK_SERIAL)) \
 	   --pubkey-hash $$(cat $(ESP_L0_GEN)/pin.hex) --out $(ESP_L0_GEN)/tfw_plat.eep > /dev/null
@@ -97,7 +99,7 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	   -DSDKCONFIG_DEFAULTS="$(abspath $(ESP_PROJECT)/sdkconfig.defaults);$(abspath $(BOARD_DIR)/sdkconfig.defaults);$(if $(ESP_SDKCONFIG_EXTRA),$(call esp_list,$(abspath $(ESP_SDKCONFIG_EXTRA)));)$(abspath $(ESP_OUT))/sdkconfig.build" \
 	   -DTFW_ROOT=$(CURDIR) -DTFW_BOARD_DIR=$(abspath $(BOARD_DIR)) \
 	   -DTFW_SRCS="$(call esp_list,$(abspath $(FW_SRCS) $(ARCH_EXTRA_SRCS)))" \
-	   -DTFW_DEFS="$(call esp_list,$(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(STAGE_DEFS) $(APP_DEFS))" \
+	   -DTFW_DEFS="$(call esp_list,$(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(STAGE_DEFS) $(APP_DEFS) -DTFW_L0_FUSE_FLOOR=$(ESP_L0_FUSE_FLOOR))" \
 	   -DTFW_APP_SRCS="$(call esp_list,$(ESP_APP_SRCS))" \
 	   -DTFW_APP_CFLAGS="$(call esp_list,$(ESP_APP_CFLAGS))" \
 	   build > $(ESP_OUT)/build.log 2>&1 || { tail -n 40 $(ESP_OUT)/build.log; \

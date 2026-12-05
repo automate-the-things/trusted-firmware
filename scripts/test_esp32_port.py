@@ -37,6 +37,9 @@ HAL_DIR = "src/hal/esp32"
 BOOT_HAL_DIR = "boot/hal/esp32"
 L0_CMAKE = BOOT_HAL_DIR + "/bootloader_components/main/CMakeLists.txt"
 ARCH_MK = "mk/arch/esp32.mk"
+# Layer 0's floor record parser, the one boot/hal file the application links
+# (ARCH_OTA_SRCS): it reads the floor; the writer stays layer 0's.
+L0_FLOOR_PARSER = BOOT_HAL_DIR + "/l0_floor.c"
 
 # The layer-0 verify each board's ESP_L0_VERIFY selects, and the generated key
 # slot, which esp32-build writes from boot/verify/p256_key_slot.c's.
@@ -211,7 +214,16 @@ class ImageObjectList(unittest.TestCase):
             for f in srcs:
                 self.assertFalse(f.startswith("src/hal/") and not f.startswith(HAL_DIR + "/"),
                                  "%s links %s" % (image, f))
+                # Layer 0's floor record parser is shared with the
+                # application (#52, mk/arch/esp32.mk); its flash writer,
+                # l0_floor_store.c, and every other boot/hal file stay out.
+                if f == L0_FLOOR_PARSER:
+                    continue
                 self.assertFalse(f.startswith(("test/", "boot/hal/")), "%s links %s" % (image, f))
+
+    def test_the_application_links_no_floor_writer(self):
+        for image, srcs in self.images.items():
+            self.assertNotIn("boot/hal/esp32/l0_floor_store.c", srcs, image)
 
     def test_every_called_function_is_defined(self):
         for image, srcs in self.images.items():
