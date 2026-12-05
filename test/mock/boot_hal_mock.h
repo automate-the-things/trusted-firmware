@@ -120,6 +120,9 @@ void tfw_boot_mock_floor_absent(int absent);
 void tfw_boot_mock_floor_tear(unsigned bytes);
 /* The next write stores record byte 1 XOR `mask` and still answers TFW_OK. */
 void tfw_boot_mock_floor_flip(uint8_t mask);
+/* The next write lands; the `reads` reads after it fail TFW_ERR_INTERNAL
+ * (a flash read that fails after the write, as boot_hal_esp32.c returns). */
+void tfw_boot_mock_floor_read_fail(unsigned reads);
 /* Writes to copy `copy` since the reset. */
 unsigned tfw_boot_mock_floor_writes(uint8_t copy);
 
