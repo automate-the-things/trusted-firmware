@@ -705,7 +705,7 @@ static uint16_t want_tbs(uint8_t *buf)
      * TBSCertificate: a SEQUENCE with two length bytes. */
     TEST_ASSERT_EQUAL_HEX8(0x30u, cert[4]);
     TEST_ASSERT_EQUAL_HEX8(0x82u, cert[5]);
-    n = (uint16_t)(4u + (((uint16_t)cert[6] << 8) | cert[7]));
+    n = (uint16_t)(4u + (((uint32_t)cert[6] << 8) | cert[7]));
     TEST_ASSERT_TRUE(n <= 512u && 4u + n <= total);
     memcpy(buf, cert + 4, n);
     /* ... and it is the TBS whose digest the soft tier signs. */
