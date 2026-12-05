@@ -21,6 +21,10 @@ psa_status_t tfw_dice_partition_dispatch(const psa_msg_t *msg);
  * answers it with psa_reply: one turn of an IPC partition's loop. */
 void tfw_dice_partition_serve(psa_signal_t signal);
 
+/* The partition's IPC entry point (tfw_dice.yaml): initialises the core, then
+ * serves the service signal forever. TF-M only (dice_partition_tfm.c). */
+void tfw_dice_partition_main(void);
+
 /* The partition's own boot count and uptime for ATTEST (dice_core.h: never
  * the caller's). Supplied by the partition's platform glue (slice 4b) and on
  * host by the test. */
