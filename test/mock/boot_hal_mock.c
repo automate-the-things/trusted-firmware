@@ -14,6 +14,8 @@ static int      floor_absent;
 static unsigned floor_tear = UINT_MAX;
 static uint8_t  floor_flip;
 static unsigned floor_writes[2];
+static unsigned floor_read_fails; /* armed: fail this many reads after the next write */
+static unsigned floor_reads_failing;
 
 static void floor_reset(void)
 {
@@ -22,6 +24,8 @@ static void floor_reset(void)
     floor_tear      = UINT_MAX;
     floor_flip      = 0u;
     floor_writes[0] = floor_writes[1] = 0u;
+    floor_read_fails    = 0u;
+    floor_reads_failing = 0u;
 }
 
 uint8_t *tfw_boot_mock_floor_copy(uint8_t copy)
@@ -44,6 +48,11 @@ void tfw_boot_mock_floor_flip(uint8_t mask)
     floor_flip = mask;
 }
 
+void tfw_boot_mock_floor_read_fail(unsigned reads)
+{
+    floor_read_fails = reads;
+}
+
 unsigned tfw_boot_mock_floor_writes(uint8_t copy)
 {
     return floor_writes[copy & 1u];
@@ -53,6 +62,10 @@ tfw_status_t tfw_l0_floor_read(uint8_t a[TFW_L0_FLOOR_LEN], uint8_t b[TFW_L0_FLO
 {
     if (floor_absent) {
         return TFW_ERR_CRC;
+    }
+    if (floor_reads_failing != 0u) {
+        floor_reads_failing--;
+        return TFW_ERR_INTERNAL;
     }
     memcpy(a, floor_part[0], TFW_L0_FLOOR_LEN);
     memcpy(b, floor_part[1], TFW_L0_FLOOR_LEN);
@@ -83,6 +96,8 @@ tfw_status_t tfw_l0_floor_write(uint8_t copy, const uint8_t rec[TFW_L0_FLOOR_LEN
         floor_tear = UINT_MAX;
         return TFW_ERR_INTERNAL;
     }
+    floor_reads_failing = floor_read_fails;
+    floor_read_fails    = 0u;
     return TFW_OK;
 }
 

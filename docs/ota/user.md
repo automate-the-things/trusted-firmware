@@ -186,7 +186,11 @@ after `ota-confirm`, when it verifies the confirm, it writes the new floor to
 the stale copy and reads it back before it marks the image valid
 (`tfw_l0_floor_commit`, `boot/hal/esp32/l0_floor_store.c`; `settle_trial`,
 `boot/hal/esp32/boot_l0.c`). A trial reset without a confirm leaves it where
-it was. A fully erased partition is floor 0.
+it was. A fully erased partition is floor 0. The first raise writes both copies,
+the second after the first reads back, so from then on one copy that goes bad
+leaves the floor in the other. If the floor was written but reading it back
+fails twice, layer 0 logs `floor written, read-back failed` and resets with
+the trial still open, and the next boot finishes it.
 
 A power cut during the very first raise, on a board whose `tfw_floor` is
 still erased, leaves one copy damaged and the other erased. That is read as
@@ -198,7 +202,7 @@ power cut always leaves a valid copy.
 If both copies are damaged, the floor cannot be read: layer 0 refuses every
 image, so the board boots nothing, and the application answers `OTA_ACTIVATE`
 and `OTA_INFO` with `TFW_ERR_CRC`. One power cut cannot do this, since a commit
-writes one copy only. Recover by a serial erase of `tfw_floor` on the board in
+writes one copy at a time and reads it back before the next. Recover by a serial erase of `tfw_floor` on the board in
 your hands:
 
 ```sh
