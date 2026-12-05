@@ -3016,11 +3016,13 @@ jobs:
             fi
           fi
           echo "docs only: $docs_only; lint-gates: $lint_gates; go.mod or go.sum changed: $gomod"
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "gomod=$gomod" >> "$GITHUB_OUTPUT"
-          echo "lint_gates=$lint_gates" >> "$GITHUB_OUTPUT"
           echo "integration paths: $integration_paths"
-          echo "integration_paths=$integration_paths" >> "$GITHUB_OUTPUT"
+          {
+            echo "docs_only=$docs_only"
+            echo "gomod=$gomod"
+            echo "lint_gates=$lint_gates"
+            echo "integration_paths=$integration_paths"
+          } >> "$GITHUB_OUTPUT"
 
       # CUSTOMIZE (trusted-firmware, ruling 218(9)): the ESP32 job (43 min on
       # the critical path of #256's 122-minute run) runs on a PR only when the
