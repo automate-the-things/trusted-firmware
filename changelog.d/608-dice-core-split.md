@@ -52,3 +52,19 @@
   (`test/mock/psa/service.h`) records what is written; `test_dice_partition`
   shows each type answers what the core answers for the same input, and each
   refusal. Host code only; the TF-M build is slice 4b. No wire change.
+- **`make tfm-secure BOARD=stm32h573i-dk` builds TF-M with the DICE
+  partition** (#608, slice 4b). `scripts/tfm-build.sh` fetches TF-M v2.3.1 at
+  the pinned tag and commit into a work directory outside the tree (default
+  `/tmp/tfm-build/<board>`; one inside the tree is refused) and builds BL2
+  and the Profile Medium secure image with the partition in `src/tz/tfm`
+  and without TF-M's Initial Attestation service, then checks the secure
+  image's symbols: the partition is linked, and no micro-ecc,
+  `src/crypto/sha256.c` or Initial Attestation code is. The pins and the
+  fetch moved to `scripts/tfm-pins.sh`, which `scripts/tfm-measure.sh` now
+  shares. The partition's manifest makes it one Application RoT IPC
+  partition with one stateless service at `dice_psa.h`'s id, depending on
+  the Crypto service only; its glue initialises the core from fixed
+  development inputs until a UDS is provisioned, so the DK's evidence is
+  development evidence. `scripts/test_tfm_build.py` runs the script with
+  stub tools. The build needs the network and an Arm toolchain and is not
+  in CI yet. No wire change.
