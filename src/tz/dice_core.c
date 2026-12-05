@@ -17,6 +17,7 @@
 #include <string.h>
 #include "dice_core.h"
 #include "../caps/alias.h"
+#include "../caps/csr.h"
 #include "../crypto/deviceid_p256.h"  /* TFW_DEVICEID_LABEL only: no code */
 #include "tfw/protocol.h"
 
@@ -205,5 +206,56 @@ tfw_status_t tfw_dice_core_alias_cert(const uint8_t nonce[TFW_DICE_NONCE_LEN],
     memcpy(out, page, g);
     *total = t;
     *got   = g;
+    return TFW_OK;
+}
+
+/* The ATTEST evidence frame's fields (src/caps/attest.c, the wire's 164
+ * bytes): the core lays them out itself and never takes a frame or a digest
+ * from the caller. */
+#define ATT_OFF_NONCE     1u
+#define ATT_OFF_DEVICE_ID 17u
+#define ATT_OFF_FW_HASH   33u
+#define ATT_OFF_BOOTCOUNT 65u
+#define ATT_OFF_UPTIME    69u
+#define ATT_OFF_ALG       73u
+#define ATT_OFF_SIG       74u
+
+static void put_u32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v);       p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
+}
+
+tfw_status_t tfw_dice_core_attest(const uint8_t nonce[TFW_ATTEST_NONCE_LEN],
+                                  uint32_t boot, uint32_t uptime_ms,
+                                  uint8_t out[TFW_ATTEST_LEN])
+{
+    uint8_t frame[TFW_ATTEST_LEN];
+    uint8_t digest[TFW_DICE_DIGEST_LEN];
+
+    if (!s_ready) {
+        return TFW_ERR_NOT_PROVISIONED;
+    }
+    /* attest.c's layout: version, the challenge, the UEID and the firmware
+     * hash from secure state, the secure caller's boot count and uptime,
+     * then the AlgID and the DeviceID signature over everything before the
+     * AlgID. The reserved tail stays zero. */
+    memset(frame, 0, sizeof frame);
+    frame[0] = TFW_ATTEST_VERSION;
+    memcpy(&frame[ATT_OFF_NONCE], nonce, TFW_ATTEST_NONCE_LEN);
+    memcpy(&frame[ATT_OFF_DEVICE_ID], s_ueid, TFW_ATTEST_ID_LEN);
+    memcpy(&frame[ATT_OFF_FW_HASH], s_fw_hash, sizeof s_fw_hash);
+    put_u32(&frame[ATT_OFF_BOOTCOUNT], boot);
+    put_u32(&frame[ATT_OFF_UPTIME], uptime_ms);
+    if (s_crypto->sha256(frame, (uint16_t)ATT_OFF_ALG, digest) != TFW_OK ||
+        s_crypto->p256_sign(TFW_DICE_KEY_DEVICEID, digest, &frame[ATT_OFF_SIG]) != TFW_OK) {
+        return refused();
+    }
+    /* The AlgID names the root that signed (#130), as attest.c says it: the
+     * DeviceID key's ES256, marked soft on the software tier. */
+    frame[ATT_OFF_ALG] = (uint8_t)(s_tier == TFW_CRYPTO_SOFTWARE
+                                   ? TFW_ALG_ECDSA_P256_SHA256_SOFT
+                                   : TFW_ALG_ECDSA_P256_SHA256);
+    memcpy(out, frame, sizeof frame);
     return TFW_OK;
 }

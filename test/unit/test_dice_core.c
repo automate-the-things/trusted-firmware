@@ -20,11 +20,17 @@
 #include "unity.h"
 #include "uECC.h"
 #include "tfw/crypto.h"
+#include "tfw/hal.h"
 #include "tfw/protocol.h"
+#include "tfw/reader.h"
+#include "tfw/writer.h"
 #include "sha256.h"
 #include "deviceid_p256.h"
 #include "../../src/caps/alias.h"
 #include "../../src/caps/attest.h"
+#include "../../src/core/app_runner.h"
+#include "../../src/core/handoff.h"
+#include "../../src/core/platform_id.h"
 #include "../../src/tz/dice_core.h"
 #include "../../src/tz/dice_crypto.h"
 
@@ -45,14 +51,45 @@ static const uint8_t SEED_PUB[64] = {
 /* ---- alias.c's environment: its mint and command are not reached -------- */
 
 tfw_status_t tfw_crypto_pubkey(uint8_t out[64]) { (void)out; return TFW_ERR_CRYPTO; }
+/* The soft tier attest.c and csr.c sign through: its root key is the DeviceID
+ * key, the UDS's HMAC seed, signing deterministically. */
 tfw_status_t tfw_crypto_sign(const uint8_t digest[32], uint8_t sig[64], uint8_t *alg)
 {
-    (void)digest; (void)sig; (void)alg;
-    return TFW_ERR_CRYPTO;
+    uint8_t dev[32];
+
+    tfw_hmac_sha256(UDS, 32u, (const uint8_t *)TFW_DEVICEID_LABEL,
+                    TFW_DEVICEID_LABEL_LEN, dev);
+    if (!tfw_deviceid_p256_sign(dev, digest, sig)) {
+        return TFW_ERR_CRYPTO;
+    }
+    *alg = TFW_ALG_ECDSA_P256_SHA256;
+    return TFW_OK;
 }
+tfw_status_t tfw_crypto_sha256(const uint8_t *data, uint16_t len, uint8_t out[TFW_SHA256_LEN])
+{
+    tfw_sha256(data, len, out);
+    return TFW_OK;
+}
+#define BOOT   0x01020304u
+#define UPTIME 0x0A0B0C0Du
+tfw_status_t tfw_crypto_counter(uint8_t idx, uint32_t *out)
+{
+    (void)idx;
+    *out = BOOT;
+    return TFW_OK;
+}
+tfw_ms_t tfw_hal_millis(void) { return (tfw_ms_t)UPTIME; }
 tfw_crypto_tier_t tfw_crypto_tier(void) { return TFW_CRYPTO_SOFTWARE; }
-void tfw_attest_measurement(uint8_t out[TFW_SHA256_LEN]) { memcpy(out, FW_HASH, 32u); }
-const uint8_t *tfw_attest_device_id(void) { return UEID; }
+/* attest.c's sources: the platform serial is the UEID, and the handoff's
+ * measurement the firmware hash; no application evidence. */
+const uint8_t *tfw_platform_id_serial(void) { return UEID; }
+const uint8_t *tfw_boot_handoff_measurement(void) { return FW_HASH; }
+const uint8_t *tfw_boot_handoff_fw_hash(void) { return FW_HASH; }
+tfw_status_t tfw_app_runner_evidence(uint8_t out[TFW_APP_EVIDENCE_LEN])
+{
+    (void)out;
+    return TFW_ERR_UNSUPPORTED;
+}
 
 /* ---- the counting provider ----------------------------------------------- */
 
@@ -417,6 +454,83 @@ static void test_every_answer_comes_from_the_provider(void)
     TEST_ASSERT_TRUE(contains(cert, n, &s_sig_out[TFW_DICE_KEY_DEVICEID][33], 31u));
 }
 
+/* --- #608 slice 2: the ATTEST frame and the CSR, built inside the core --- */
+
+/* The frame the soft tier's ATTEST answers for NONCE's first 16 bytes, read
+ * page by page off the wire handler. */
+static void soft_attest(uint8_t frame[TFW_ATTEST_LEN])
+{
+    uint8_t      out[TFW_MAX_PAYLOAD];
+    uint8_t      page = 0u, got = 0u;
+    tfw_reader_t r;
+    tfw_writer_t w;
+
+    tfw_attest_reset_state();
+    tfw_reader_init(&r, NONCE, TFW_ATTEST_NONCE_LEN);
+    while (got < TFW_ATTEST_LEN) {
+        uint8_t len;
+
+        tfw_writer_init(&w, out, (uint8_t)sizeof out);
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_attest_cmd(&r, &w));
+        TEST_ASSERT_EQUAL_UINT8(page, out[0]);
+        TEST_ASSERT_EQUAL_UINT8(TFW_ATTEST_LEN, out[1]);
+        len = (uint8_t)(tfw_writer_len(&w) - 2u);
+        memcpy(&frame[got], &out[2], len);
+        got = (uint8_t)(got + len);
+        page++;
+        tfw_reader_init(&r, &page, 1u);
+    }
+}
+
+static void test_soft_attest_is_the_soft_tier_frame_signed_by_deviceid(void)
+{
+    uint8_t frame[TFW_ATTEST_LEN], ref[TFW_ATTEST_LEN], digest[32];
+
+    TEST_ASSERT_EQUAL(TFW_OK, init_with(&tfw_dice_crypto_soft));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_attest(NONCE, BOOT, UPTIME, frame));
+    soft_attest(ref);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, frame, TFW_ATTEST_LEN);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ALG_ECDSA_P256_SHA256_SOFT, frame[73]);
+    tfw_sha256(frame, 73u, digest);
+    TEST_ASSERT_EQUAL_INT(1, uECC_verify(SEED_PUB, digest, 32u, &frame[74], uECC_secp256r1()));
+}
+
+static void test_attest_names_the_tier_and_signs_the_providers_hash(void)
+{
+    uint8_t frame[TFW_ATTEST_LEN], digest[32];
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SECURE_ELEMENT };
+
+    s_mark = 1u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_init(&COUNTING, &in));
+    reset_counts();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_attest(NONCE, BOOT, UPTIME, frame));
+    TEST_ASSERT_EQUAL_UINT(1u, s_calls[OP_SHA]);
+    TEST_ASSERT_EQUAL_UINT(1u, s_calls[OP_SIGN]);
+    TEST_ASSERT_EQUAL_UINT(0u, s_calls[OP_DERIVE] + s_calls[OP_PUBLIC]);
+    /* Not the software tier: the element's own ES256 AlgID. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_ALG_ECDSA_P256_SHA256, frame[73]);
+    /* The DeviceID key signed the provider's (marked) hash of bytes 0..72,
+     * and the frame carries the provider's signature. */
+    tfw_sha256(frame, 73u, digest);
+    for (uint8_t i = 0u; i < 32u; i++) { digest[i] ^= 0xFFu; }
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(digest, s_signed[TFW_DICE_KEY_DEVICEID], 32);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(s_sig_out[TFW_DICE_KEY_DEVICEID], &frame[74], 64);
+    TEST_ASSERT_EACH_EQUAL_HEX8(0u, &frame[138], TFW_ATTEST_LEN - 138u);
+}
+
+static tfw_status_t run_attest(uint8_t *out) { return tfw_dice_core_attest(NONCE, BOOT, UPTIME, out); }
+
+static void test_attest_refusals_clear_and_write_nothing(void)
+{
+    uint8_t buf[TFW_ATTEST_LEN];
+
+    memset(buf, 0xEE, sizeof buf);
+    TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED, tfw_dice_core_attest(NONCE, BOOT, UPTIME, buf));
+    TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, buf, sizeof buf);
+    refuse_and_check(run_attest, OP_SHA, 1u);
+    refuse_and_check(run_attest, OP_SIGN, 1u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -429,5 +543,8 @@ int main(void)
     RUN_TEST(test_each_operation_takes_exactly_its_provider_steps);
     RUN_TEST(test_every_provider_refusal_is_crypto_and_clears);
     RUN_TEST(test_every_answer_comes_from_the_provider);
+    RUN_TEST(test_soft_attest_is_the_soft_tier_frame_signed_by_deviceid);
+    RUN_TEST(test_attest_names_the_tier_and_signs_the_providers_hash);
+    RUN_TEST(test_attest_refusals_clear_and_write_nothing);
     return UNITY_END();
 }

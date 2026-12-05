@@ -17,6 +17,7 @@
 #define TFW_TZ_DICE_CORE_H
 
 #include <stdint.h>
+#include "tfw/protocol.h"
 #include "tfw/status.h"
 #include "tfw/types.h"
 #include "dice_crypto.h"
@@ -60,5 +61,13 @@ tfw_status_t tfw_dice_core_alias_sign(const uint8_t digest[TFW_DICE_DIGEST_LEN],
 tfw_status_t tfw_dice_core_alias_cert(const uint8_t nonce[TFW_DICE_NONCE_LEN],
                                       uint16_t off, uint8_t *out, uint8_t cap,
                                       uint16_t *total, uint8_t *got);
+/* The 164-byte ATTEST evidence frame for nonce (#608 slice 2), built here
+ * from secure state and signed with the DeviceID key over the bytes before
+ * its AlgID, as src/caps/attest.c builds it. boot and uptime_ms are the
+ * secure caller's own monotonic counter (0 absent one) and clock: a TFW_NSC
+ * entry reads them on the secure side and never passes the host's through. */
+tfw_status_t tfw_dice_core_attest(const uint8_t nonce[TFW_ATTEST_NONCE_LEN],
+                                  uint32_t boot, uint32_t uptime_ms,
+                                  uint8_t out[TFW_ATTEST_LEN]);
 
 #endif /* TFW_TZ_DICE_CORE_H */
