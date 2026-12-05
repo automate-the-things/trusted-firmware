@@ -9,6 +9,7 @@
  */
 #include <string.h>
 #include "psa/crypto.h"
+#include "psa/service.h"
 #include "crypto/sha256.h"
 #include "crypto/deviceid_p256.h"
 
@@ -331,4 +332,142 @@ psa_status_t psa_get_key_attributes(psa_key_id_t key,
     }
     *attributes = k->attr;
     return PSA_SUCCESS;
+}
+
+/* ---- the secure-partition calls (#608 slice 4): test/mock/psa/service.h --- */
+
+#define FAKE_HANDLE ((psa_handle_t)0x608)
+
+static psa_fake_msg_t s_msg;
+static int            s_pending;   /* posted, not yet replied */
+static int            s_taken;     /* psa_get has handed it over */
+static uint8_t        s_out[PSA_MAX_IOVEC][PSA_FAKE_OUT_MAX];
+static size_t         s_out_len[PSA_MAX_IOVEC];
+static size_t         s_in_pos[PSA_MAX_IOVEC];
+static unsigned       s_writes;
+static unsigned       s_replies;
+static psa_status_t   s_reply;
+static unsigned       s_violations;
+
+void psa_fake_service_reset(void)
+{
+    memset(&s_msg, 0, sizeof s_msg);
+    memset(s_out, 0, sizeof s_out);
+    memset(s_out_len, 0, sizeof s_out_len);
+    memset(s_in_pos, 0, sizeof s_in_pos);
+    s_pending    = 0;
+    s_taken      = 0;
+    s_writes     = 0u;
+    s_replies    = 0u;
+    s_reply      = PSA_SUCCESS;
+    s_violations = 0u;
+}
+
+void psa_fake_post(const psa_fake_msg_t *m)
+{
+    psa_fake_service_reset();
+    s_msg     = *m;
+    s_pending = 1;
+}
+
+const uint8_t *psa_fake_written(uint32_t idx, size_t *len)
+{
+    *len = idx < PSA_MAX_IOVEC ? s_out_len[idx] : 0u;
+    return idx < PSA_MAX_IOVEC ? s_out[idx] : NULL;
+}
+
+unsigned psa_fake_writes(void) { return s_writes; }
+
+unsigned psa_fake_replies(psa_status_t *status)
+{
+    *status = s_reply;
+    return s_replies;
+}
+
+unsigned psa_fake_violations(void) { return s_violations; }
+
+/* The handle names the posted message while it is taken and unanswered. */
+static int live(psa_handle_t h)
+{
+    if (h != FAKE_HANDLE || !s_pending || !s_taken) {
+        s_violations++;
+        return 0;
+    }
+    return 1;
+}
+
+psa_status_t psa_get(psa_signal_t signal, psa_msg_t *msg)
+{
+    uint32_t i;
+
+    (void)signal;
+    if (!s_pending || s_taken) {
+        s_violations++;
+        return PSA_ERROR_DOES_NOT_EXIST;
+    }
+    memset(msg, 0, sizeof *msg);
+    msg->type      = s_msg.type;
+    msg->handle    = FAKE_HANDLE;
+    msg->client_id = -1;  /* non-secure callers have negative ids */
+    for (i = 0u; i < PSA_MAX_IOVEC; i++) {
+        msg->in_size[i]  = s_msg.in_size[i];
+        msg->out_size[i] = s_msg.out_size[i];
+    }
+    s_taken = 1;
+    return PSA_SUCCESS;
+}
+
+size_t psa_read(psa_handle_t msg_handle, uint32_t invec_idx, void *buffer,
+                size_t num_bytes)
+{
+    size_t n;
+
+    if (!live(msg_handle)) {
+        return 0u;
+    }
+    if (invec_idx >= PSA_MAX_IOVEC) {
+        s_violations++;
+        return 0u;
+    }
+    n = s_msg.in_size[invec_idx] - s_in_pos[invec_idx];
+    if (num_bytes < n) {
+        n = num_bytes;
+    }
+    if (n != 0u) {
+        memcpy(buffer, (const uint8_t *)s_msg.in[invec_idx] + s_in_pos[invec_idx], n);
+    }
+    s_in_pos[invec_idx] += n;
+    return n;
+}
+
+void psa_write(psa_handle_t msg_handle, uint32_t outvec_idx,
+               const void *buffer, size_t num_bytes)
+{
+    size_t room;
+
+    s_writes++;
+    if (!live(msg_handle)) {
+        return;
+    }
+    if (outvec_idx >= PSA_MAX_IOVEC || s_msg.out_size[outvec_idx] > PSA_FAKE_OUT_MAX) {
+        s_violations++;
+        return;
+    }
+    room = s_msg.out_size[outvec_idx] - s_out_len[outvec_idx];
+    if (num_bytes > room) {
+        s_violations++;  /* TF-M panics on a write past the vector */
+        return;
+    }
+    memcpy(s_out[outvec_idx] + s_out_len[outvec_idx], buffer, num_bytes);
+    s_out_len[outvec_idx] += num_bytes;
+}
+
+void psa_reply(psa_handle_t msg_handle, psa_status_t status)
+{
+    if (!live(msg_handle)) {
+        return;
+    }
+    s_replies++;
+    s_reply   = status;
+    s_pending = 0;
 }
