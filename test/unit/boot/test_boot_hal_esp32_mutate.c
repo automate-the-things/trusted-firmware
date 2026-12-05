@@ -744,6 +744,80 @@ static void test_auth_clear_erases_the_sector_once_and_only_when_written(void)
     TEST_ASSERT_EQUAL_INT(0, erases);
 }
 
+/* The real layer 0 floor store (row #618 slice 2): two copies in the
+ * `tfw_floor` partition, copy A at its offset 0 and copy B one
+ * TFW_BOOT_FLOOR_COPY_SPAN on. Other tests use boot_hal_mock.c's stand-ins. */
+#define FLOOR_OFF  0x18000u
+#define FLOOR_SPAN TFW_BOOT_FLOOR_COPY_SPAN
+
+static void test_floor_read_takes_copy_a_at_0_and_copy_b_one_span_on(void)
+{
+    uint8_t a[TFW_L0_FLOOR_LEN + 1u];
+    uint8_t b[TFW_L0_FLOOR_LEN + 1u];
+    uint32_t i;
+
+    add_partition("tfw_plat", PLAT_OFF, 0x2000u);
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+    for (i = 0; i < TFW_L0_FLOOR_LEN; i++) {
+        flash.bytes[FLOOR_OFF + i]              = (uint8_t)(0x10u + i);
+        flash.bytes[FLOOR_OFF + FLOOR_SPAN + i] = (uint8_t)(0xA0u + i);
+    }
+    a[TFW_L0_FLOOR_LEN] = 0x77u;
+    b[TFW_L0_FLOOR_LEN] = 0x77u;
+    encrypted = true;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_read(a, b));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&flash.bytes[FLOOR_OFF], a, TFW_L0_FLOOR_LEN);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&flash.bytes[FLOOR_OFF + FLOOR_SPAN], b, TFW_L0_FLOOR_LEN);
+    TEST_ASSERT_EQUAL_HEX8(0x77u, a[TFW_L0_FLOOR_LEN]);  /* no more than a record */
+    TEST_ASSERT_EQUAL_HEX8(0x77u, b[TFW_L0_FLOOR_LEN]);
+    TEST_ASSERT_EQUAL_INT(0, reads_decrypt);              /* plain, as tfw_auth */
+}
+
+static void test_floor_write_of_copy_b_lands_one_span_on_and_keeps_copy_a(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {1, 2, 3, 4, 5, 6, 7};
+    uint8_t              copy_a[FLOOR_SPAN];
+    uint32_t             b_off = FLOOR_OFF + FLOOR_SPAN;
+
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);                     /* both copies written */
+    memcpy(copy_a, &flash.bytes[FLOOR_OFF], sizeof copy_a);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_write(1u, rec));
+    TEST_ASSERT_EQUAL_INT(1, erases);
+    TEST_ASSERT_EQUAL_UINT(b_off / SECTOR, erased_sector);
+    TEST_ASSERT_EQUAL_INT(1, writes);
+    TEST_ASSERT_EQUAL_UINT(b_off, written_at);
+    TEST_ASSERT_FALSE(written_encrypted);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(rec, &flash.bytes[b_off], TFW_L0_FLOOR_LEN);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, flash.bytes[b_off + TFW_L0_FLOOR_LEN]);  /* erased tail */
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(copy_a, &flash.bytes[FLOOR_OFF], sizeof copy_a);
+}
+
+static void test_floor_write_of_copy_a_lands_at_0_and_keeps_copy_b(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {9, 8, 7, 6, 5, 4, 3};
+    uint8_t              copy_b[FLOOR_SPAN];
+
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+    memcpy(copy_b, &flash.bytes[FLOOR_OFF + FLOOR_SPAN], sizeof copy_b);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_write(0u, rec));
+    TEST_ASSERT_EQUAL_UINT(FLOOR_OFF / SECTOR, erased_sector);
+    TEST_ASSERT_EQUAL_UINT(FLOOR_OFF, written_at);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(rec, &flash.bytes[FLOOR_OFF], TFW_L0_FLOOR_LEN);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(copy_b, &flash.bytes[FLOOR_OFF + FLOOR_SPAN], sizeof copy_b);
+}
+
+static void test_floor_write_of_a_third_copy_is_refused(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {0};
+
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_l0_floor_write(2u, rec));
+    TEST_ASSERT_EQUAL_INT(0, erases);
+    TEST_ASSERT_EQUAL_INT(0, writes);
+}
+
 static void test_otadata_write_erases_then_writes_the_entry(void)
 {
     uint8_t entry[33];
@@ -1193,6 +1267,10 @@ int main(void)
     RUN_TEST(test_confirm_read_takes_its_record_after_the_activate_one);
     RUN_TEST(test_confirm_read_without_the_partition_is_unconfirmed);
     RUN_TEST(test_auth_clear_erases_the_sector_once_and_only_when_written);
+    RUN_TEST(test_floor_read_takes_copy_a_at_0_and_copy_b_one_span_on);
+    RUN_TEST(test_floor_write_of_copy_b_lands_one_span_on_and_keeps_copy_a);
+    RUN_TEST(test_floor_write_of_copy_a_lands_at_0_and_keeps_copy_b);
+    RUN_TEST(test_floor_write_of_a_third_copy_is_refused);
     RUN_TEST(test_otadata_write_erases_then_writes_the_entry);
     RUN_TEST(test_otadata_write_off_a_sector_or_past_an_entry_is_refused);
     RUN_TEST(test_seeded_random_partition_tables_match_a_reference_walk);
