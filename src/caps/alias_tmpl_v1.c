@@ -118,6 +118,9 @@ _Static_assert(TBS_PREFIX_LEN == 249u, "the TBS template prefix changed size");
 _Static_assert(TBS_LEN == 400u, "the TBSCertificate changed size");
 _Static_assert(TFW_ALIAS_CLAIMS_LEN == TFW_UCCS_LEN,
                "version 1's claims set is uccs.c's");
+_Static_assert(TFW_ALIAS_CLAIMS_OFF_UEID == TFW_UCCS_OFF_UEID
+                   && TFW_ALIAS_CLAIMS_UEID_LEN == TFW_UCCS_UEID_LEN,
+               "the CSR reads version 1's UEID where uccs.c does not put it");
 /* The extensions field's constant part: the [3] wrapper, the SEQUENCE OF, the
  * whole DiceTcbInfo Extension, then the evidence Extension, its OID, the
  * critical flag and the three nested length headers down to the claims set. */

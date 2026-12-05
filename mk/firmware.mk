@@ -412,6 +412,19 @@ HSM_SRCS := src/core/hsm_loop_none.c
 HSM_DEFS :=
 endif
 FW_CFLAGS += $(HSM_DEFS)
+# The alias claims set's version, by file (#283): an image that keeps the
+# security-event record links alias_tmpl_v2.c, whose claims set carries the
+# record's digest, and names its numbers' header to alias_tmpl.h; every other
+# image keeps version 1 and the default in tfw/config.h. No board links both
+# (HSM needs CRYPTO=soft, which links no alias builder); the one build that
+# reaches this rule is the ATmega2560 measurement, MEASURE_SOFT_CSR=1 HSM=1.
+ifneq ($(HSM_DEFS),)
+ifneq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
+ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
+              src/caps/alias_tmpl_v2.c src/caps/uccs_v2.c src/core/hsm_digest.c
+FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v2.h"'
+endif
+endif
 
 # Sorted, not wildcard-ordered.
 FW_SRCS := $(sort \

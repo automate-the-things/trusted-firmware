@@ -422,11 +422,10 @@ $(HOST_DIR)/test_hsm_digest: test/unit/test_hsm_digest.c src/core/hsm_digest.c s
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # test_uccs_v2  the version-2 claims set, eat_profile and the A6 Detached
 #               Submodule Digest under submods (#283), in an HSM build
-$(HOST_DIR)/test_uccs_v2: EXTRA_CFLAGS += -DTFW_FEATURE_HSM=1
 $(HOST_DIR)/test_uccs_v2: test/unit/test_uccs_v2.c src/caps/uccs.c src/caps/uccs_v2.c src/core/writer.c src/core/hsm_digest.c \
                           src/core/hsm_record.c src/core/hsm_store_ram.c src/crypto/sha256.c \
                           $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FEATURE_HSM=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_hsm_payload $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd \
 $(HOST_DIR)/test_hsm_loop: $(HOST_DIR)/%: test/unit/%.c \
                        $(ELEMENT_MODEL) src/core/suit.c src/core/suit_integrated.c \
@@ -509,6 +508,30 @@ $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate: $(HOST_DIR)/%: test/unit/%.c $
                       boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                       $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The version-2 alias certificate and CSR (#283): the same arrangement as
+# test_alias and test_csr, with alias_tmpl_v1.c swapped for alias_tmpl_v2.c, its
+# claims encoder and the record's digest, as mk/firmware.mk selects them for an
+# image that keeps the record. The record's store is each test's own.
+TFW_V2_TEST_SRCS := $(ELEMENT_MODEL) \
+                    src/caps/alias.c src/caps/alias_tmpl_v2.c src/caps/tmpl.c src/caps/uccs.c src/caps/uccs_v2.c \
+                    src/core/hsm_digest.c src/core/hsm_record.c \
+                    src/core/reader.c src/core/writer.c \
+                    src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
+                    src/crypto/sha256.c src/caps/attest.c \
+                    src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
+                    boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
+                    $(HOST_DIR)/unity.o
+# The defines ride in the recipe, not in a target-specific EXTRA_CFLAGS +=:
+# coverage and test-asan set EXTRA_CFLAGS on the command line, which overrides
+# the +=, and the v2 template would build against the v1 header.
+TFW_V2_TEST_DEFS := -DTFW_FEATURE_HSM=1 -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v2.h"'
+$(HOST_DIR)/test_alias_v2: test/unit/test_alias_v2.c $(TFW_V2_TEST_SRCS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(TFW_V2_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_csr_v2: test/unit/test_csr_v2.c src/caps/csr.c $(TFW_V2_TEST_SRCS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(TFW_V2_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # ATTEST_CSR's refusal of a signature that is not ES256. No shipped provider
@@ -1707,7 +1730,7 @@ $(HOST_DIR)/test_rp2350_eeprom: test/unit/test_rp2350_eeprom.c src/hal/cortex-m/
 	@$(HOST_CC) -Iboards/rp2350-pico2w -DTFW_CM_PERIPH=1 -Itest/model/cortex-m/rp2350/eeprom -Isrc/hal/cortex-m/rp2350 \
 	  -Iboot/hal/cortex-m/rp2350 $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eeprom $(HOST_DIR)/test_stm32h5_ee_flash_port $(HOST_DIR)/test_stm32h5_uart_usart3 $(HOST_DIR)/test_cm_pulse $(HOST_DIR)/test_rp2350_eeprom $(HOST_DIR)/test_rp2350_uart $(HOST_DIR)/test_esp_pulse_rmt $(HOST_DIR)/test_esp_crypto_hmac_p256 $(HOST_DIR)/test_esp_board $(HOST_DIR)/test_esp_hal_eeprom $(HOST_DIR)/test_cm_hal_eeprom $(HOST_DIR)/test_atecc_cdi_clear $(HOST_DIR)/test_ota_stage $(HOST_DIR)/test_ota_stage_mutate $(HOST_DIR)/test_ota_ctl_mutate $(HOST_DIR)/test_ota_mutate $(HOST_DIR)/test_appstate_mutate $(HOST_DIR)/test_ota_activate_mutate $(HOST_DIR)/test_ota_prev_mutate $(HOST_DIR)/test_ota_floor_eeprom_mutate $(HOST_DIR)/test_stage_marked $(HOST_DIR)/test_spi_nor $(HOST_DIR)/test_spi_nor_mutate $(HOST_DIR)/test_otactl_floor_mutate $(HOST_DIR)/test_ota_info_atecc $(HOST_DIR)/test_ota_single $(HOST_DIR)/test_ota_single_mutate $(HOST_DIR)/test_ota_manifest $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate $(HOST_DIR)/test_link_eth $(HOST_DIR)/test_link_eth_mutate $(HOST_DIR)/test_netcfg_mutate $(HOST_DIR)/test_ota_hold_link $(HOST_DIR)/test_model_p256 $(HOST_DIR)/test_sys_noboot $(HOST_DIR)/test_sys_store $(HOST_DIR)/test_none_variants $(HOST_DIR)/test_none_standins $(HOST_DIR)/test_noboot_wire $(HOST_DIR)/test_noboot_ota $(HOST_DIR)/test_atecc $(HOST_DIR)/test_crypto_auto $(HOST_DIR)/test_provision $(HOST_DIR)/test_provision_mutate $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate $(HOST_DIR)/test_csr_alg $(HOST_DIR)/test_attest_root \
+HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eeprom $(HOST_DIR)/test_stm32h5_ee_flash_port $(HOST_DIR)/test_stm32h5_uart_usart3 $(HOST_DIR)/test_cm_pulse $(HOST_DIR)/test_rp2350_eeprom $(HOST_DIR)/test_rp2350_uart $(HOST_DIR)/test_esp_pulse_rmt $(HOST_DIR)/test_esp_crypto_hmac_p256 $(HOST_DIR)/test_esp_board $(HOST_DIR)/test_esp_hal_eeprom $(HOST_DIR)/test_cm_hal_eeprom $(HOST_DIR)/test_atecc_cdi_clear $(HOST_DIR)/test_ota_stage $(HOST_DIR)/test_ota_stage_mutate $(HOST_DIR)/test_ota_ctl_mutate $(HOST_DIR)/test_ota_mutate $(HOST_DIR)/test_appstate_mutate $(HOST_DIR)/test_ota_activate_mutate $(HOST_DIR)/test_ota_prev_mutate $(HOST_DIR)/test_ota_floor_eeprom_mutate $(HOST_DIR)/test_stage_marked $(HOST_DIR)/test_spi_nor $(HOST_DIR)/test_spi_nor_mutate $(HOST_DIR)/test_otactl_floor_mutate $(HOST_DIR)/test_ota_info_atecc $(HOST_DIR)/test_ota_single $(HOST_DIR)/test_ota_single_mutate $(HOST_DIR)/test_ota_manifest $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate $(HOST_DIR)/test_link_eth $(HOST_DIR)/test_link_eth_mutate $(HOST_DIR)/test_netcfg_mutate $(HOST_DIR)/test_ota_hold_link $(HOST_DIR)/test_model_p256 $(HOST_DIR)/test_sys_noboot $(HOST_DIR)/test_sys_store $(HOST_DIR)/test_none_variants $(HOST_DIR)/test_none_standins $(HOST_DIR)/test_noboot_wire $(HOST_DIR)/test_noboot_ota $(HOST_DIR)/test_atecc $(HOST_DIR)/test_crypto_auto $(HOST_DIR)/test_provision $(HOST_DIR)/test_provision_mutate $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate $(HOST_DIR)/test_csr_alg $(HOST_DIR)/test_alias_v2 $(HOST_DIR)/test_csr_v2 $(HOST_DIR)/test_attest_root \
                     $(HOST_DIR)/test_bus_element $(HOST_DIR)/test_mps2_bus $(HOST_DIR)/test_mps2_spi_row $(HOST_DIR)/test_mps2_pwm $(HOST_DIR)/test_mps2_tone $(HOST_DIR)/test_mps2_onewire $(HOST_DIR)/test_mps2_gpio_line $(HOST_DIR)/test_crypto_none $(HOST_DIR)/test_uds_flash \
                     $(HOST_DIR)/test_mps2_uart \
                     $(HOST_DIR)/test_board_nrf54l15_i2c0 $(HOST_DIR)/test_board_nrf54l15_i2c1 \
@@ -2845,16 +2868,23 @@ TFWSIM_HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_paylo
                    src/core/hsm_engine.c src/core/hsm_cmd.c \
                    src/core/hsm_record.c src/core/hsm_store_ram.c tools/tfwsim/hsm_port.c
 TFWSIM_HSM_DEFS := -DTFW_FEATURE_HSM=1
+# An image that keeps the security-event record mints the version-2 alias
+# claims set (#283, mk/firmware.mk): these two simulators link the record, so
+# they swap alias_tmpl_v1.c for alias_tmpl_v2.c with its claims encoder and the
+# record's digest, and name version 2's numbers' header. File selection only.
+TFWSIM_HSM_SRCS += src/caps/alias_tmpl_v2.c src/caps/uccs_v2.c src/core/hsm_digest.c
+TFWSIM_HSM_DEFS += -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v2.h"'
+TFWSIM_TMPL_V1  := src/caps/alias_tmpl_v1.c
 # The element tier's image-slot key where there is none (tools/tfwsim/image_key.h):
 # on every element variant's list but tfwsim-manifest's, which links image_key.c.
 TFWSIM_IMAGE_KEY_NONE := tools/tfwsim/image_key_none.c
 
 ## tfwsim-atecc608a: build the element-tier simulator (real ATECC608A driver, software element)
 tfwsim-atecc608a: $(HOST_DIR)/tfwsim-atecc608a$(APP_SUFFIX)
-$(HOST_DIR)/tfwsim-atecc608a$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(TFWSIM_IMAGE_KEY_NONE) $(TFWSIM_ELEMENT_SRCS) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) | $(HOST_DIR)
+$(HOST_DIR)/tfwsim-atecc608a$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(TFWSIM_IMAGE_KEY_NONE) $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_ELEMENT_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) | $(HOST_DIR)
 	@$(HOST_CC) $(TFWSIM_ELEMENT_INC) $(HOST_CFLAGS) $(APP_DEFS) $(TFWSIM_STAGE_DEFS) $(TFWSIM_HSM_DEFS) $(EXTRA_CFLAGS) \
 	   -Itools/tfwsim $(MODEL_INC) -o $@ \
-	   tools/tfwsim/main.c tools/tfwsim/tier_atecc608a.c tools/tfwsim/boot_none.c $(TFWSIM_IMAGE_KEY_NONE) $(TFWSIM_ELEMENT_SRCS) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(EXTRA_LDFLAGS)
+	   tools/tfwsim/main.c tools/tfwsim/tier_atecc608a.c tools/tfwsim/boot_none.c $(TFWSIM_IMAGE_KEY_NONE) $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_ELEMENT_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(EXTRA_LDFLAGS)
 	@echo "built $@"
 
 # The element tier with OTA_ACTIVATE's manifest gate (#52; docs/ota/architecture.md,
@@ -2882,10 +2912,10 @@ TFWSIM_MANIFEST_SRCS += tools/tfwsim/image_key.c
 
 ## tfwsim-manifest: build the element-tier simulator with OTA_ACTIVATE's SUIT manifest gate (OTA_MANIFEST=1)
 tfwsim-manifest: $(HOST_DIR)/tfwsim-manifest$(APP_SUFFIX) $(HOST_DIR)/suit-emit
-$(HOST_DIR)/tfwsim-manifest$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(TFWSIM_MANIFEST_SRCS) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) | $(HOST_DIR)
+$(HOST_DIR)/tfwsim-manifest$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_MANIFEST_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) | $(HOST_DIR)
 	@$(HOST_CC) $(TFWSIM_ELEMENT_INC) $(HOST_CFLAGS) $(APP_DEFS) $(TFWSIM_STAGE_DEFS) $(TFWSIM_HSM_DEFS) $(EXTRA_CFLAGS) \
 	   -Itools/tfwsim $(MODEL_INC) -o $@ \
-	   tools/tfwsim/main.c tools/tfwsim/tier_atecc608a.c tools/tfwsim/boot_none.c $(TFWSIM_MANIFEST_SRCS) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(EXTRA_LDFLAGS)
+	   tools/tfwsim/main.c tools/tfwsim/tier_atecc608a.c tools/tfwsim/boot_none.c $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_MANIFEST_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(EXTRA_LDFLAGS)
 	@echo "built $@"
 
 # mk/suit.mk's emitter, built against the host board's profile and beside the
