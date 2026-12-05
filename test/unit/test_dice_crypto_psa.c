@@ -10,6 +10,7 @@
 #include "psa/crypto.h"
 #include "crypto/sha256.h"
 #include "crypto/deviceid_p256.h"
+#include "tz/dice_crypto.h"
 
 static const uint8_t SECRET[32] = {
     0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
@@ -19,8 +20,33 @@ static const uint8_t SECRET[32] = {
 };
 static const uint8_t LABEL[] = { 't', 'f', 'w', '-', 'l', 'a', 'b', 'e', 'l' };
 
+static const uint8_t SECRET2[32] = {
+    0xc0, 0xc1, 0xc2, 0xc3, 0xc4, 0xc5, 0xc6, 0xc7,
+    0xc8, 0xc9, 0xca, 0xcb, 0xcc, 0xcd, 0xce, 0xcf,
+    0xd0, 0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7,
+    0xd8, 0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf
+};
+static const uint8_t LABEL2[] = { 'a', 'l', 'i', 'a', 's' };
+
+/* Defined in src/tz/tfm/dice_crypto_psa.c. */
+extern const tfw_dice_crypto_t tfw_dice_crypto_psa;
+#define P (&tfw_dice_crypto_psa)
+
+/* Every PSA error code the header names. */
+static const psa_status_t ERRORS[] = {
+    PSA_ERROR_GENERIC_ERROR, PSA_ERROR_NOT_PERMITTED, PSA_ERROR_NOT_SUPPORTED,
+    PSA_ERROR_INVALID_ARGUMENT, PSA_ERROR_INVALID_HANDLE, PSA_ERROR_BAD_STATE,
+    PSA_ERROR_BUFFER_TOO_SMALL, PSA_ERROR_ALREADY_EXISTS, PSA_ERROR_DOES_NOT_EXIST,
+    PSA_ERROR_INSUFFICIENT_MEMORY, PSA_ERROR_INSUFFICIENT_STORAGE,
+    PSA_ERROR_INSUFFICIENT_DATA, PSA_ERROR_COMMUNICATION_FAILURE,
+    PSA_ERROR_STORAGE_FAILURE, PSA_ERROR_HARDWARE_FAILURE,
+    PSA_ERROR_INSUFFICIENT_ENTROPY, PSA_ERROR_INVALID_SIGNATURE,
+    PSA_ERROR_CORRUPTION_DETECTED, PSA_ERROR_DATA_CORRUPT, PSA_ERROR_DATA_INVALID
+};
+
 void setUp(void)
 {
+    P->clear();
     psa_fake_reset();
 }
 
@@ -115,10 +141,137 @@ static void test_fake_refuses_export_usage_and_a_second_algorithm(void)
     TEST_ASSERT_EQUAL_UINT(0u, psa_fake_live_keys());
 }
 
+static void assert_dice_key_attributes(const psa_key_attributes_t *a)
+{
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_EQUAL_HEX16(PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1), a->type);
+    TEST_ASSERT_EQUAL_size_t(256u, a->bits);
+    TEST_ASSERT_EQUAL_HEX32(PSA_KEY_LIFETIME_VOLATILE, a->lifetime);
+    /* SIGN_HASH alone: no EXPORT, no COPY, no message or verify usage. */
+    TEST_ASSERT_EQUAL_HEX32(PSA_KEY_USAGE_SIGN_HASH, a->usage);
+    /* One algorithm: deterministic ECDSA over SHA-256, no second one. */
+    TEST_ASSERT_EQUAL_HEX32(PSA_ALG_DETERMINISTIC_ECDSA(PSA_ALG_SHA_256), a->alg);
+    TEST_ASSERT_EQUAL_HEX32(PSA_ALG_NONE, a->alg2);
+}
+
+static void derive_both(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_DEVICEID, SECRET, LABEL, sizeof LABEL));
+    TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_ALIAS, SECRET2, LABEL2, sizeof LABEL2));
+}
+
+/* Each key is a derived P-256 signing key with the one policy the plan
+ * names, and it is the soft provider's key for the same secret and label. */
+static void test_provider_keys_sign_hash_only_one_algorithm_not_exportable(void)
+{
+    psa_key_attributes_t live;
+    uint8_t seed[32], ref[64], pub[64], digest[32], sig[64], refsig[64];
+    unsigned i;
+
+    derive_both();
+    TEST_ASSERT_EQUAL_UINT(2u, psa_fake_made());
+    TEST_ASSERT_EQUAL_UINT(2u, psa_fake_live_keys());
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_open_derivations());
+    for (i = 0u; i < 2u; i++) {
+        assert_dice_key_attributes(psa_fake_made_attributes(i));
+        TEST_ASSERT_EQUAL_INT32(PSA_SUCCESS,
+                                psa_get_key_attributes(psa_fake_made_id(i), &live));
+        assert_dice_key_attributes(&live);
+    }
+
+    tfw_hmac_sha256(SECRET2, 32u, LABEL2, (uint16_t)sizeof LABEL2, seed);
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_public(seed, ref));
+    TEST_ASSERT_EQUAL(TFW_OK, P->p256_public(TFW_DICE_KEY_ALIAS, pub));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, pub, 64);
+    TEST_ASSERT_EQUAL(TFW_OK, P->sha256(LABEL, (uint16_t)sizeof LABEL, digest));
+    TEST_ASSERT_EQUAL(TFW_OK, P->p256_sign(TFW_DICE_KEY_ALIAS, digest, sig));
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_sign(seed, digest, refsig));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(refsig, sig, 64);
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fake_calls(PSA_FAKE_SIGN_HASH));
+}
+
+/* A second derive replaces the slot's key and destroys the first. */
+static void test_derive_replaces_and_destroys_the_slots_key(void)
+{
+    psa_key_id_t first;
+
+    TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_DEVICEID, SECRET, LABEL, sizeof LABEL));
+    first = psa_fake_made_id(0u);
+    TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_DEVICEID, SECRET2, LABEL, sizeof LABEL));
+    TEST_ASSERT_FALSE(psa_fake_key_alive(first));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fake_live_keys());
+}
+
+/* An empty slot or a bad argument is refused before any PSA call. */
+static void test_empty_slot_and_bad_arguments_are_refused(void)
+{
+    uint8_t out[64], digest[32] = { 0 };
+
+    memset(out, 0xa5, sizeof out);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_public(TFW_DICE_KEY_DEVICEID, out));
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_sign(TFW_DICE_KEY_ALIAS, digest, out));
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_public(TFW_DICE_KEY_COUNT, out));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, P->derive(TFW_DICE_KEY_COUNT, SECRET, LABEL, sizeof LABEL));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, P->derive(TFW_DICE_KEY_ALIAS, NULL, LABEL, sizeof LABEL));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, P->derive(TFW_DICE_KEY_ALIAS, SECRET, NULL, 0u));
+    TEST_ASSERT_EACH_EQUAL_HEX8(0xa5u, out, sizeof out);
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_calls(PSA_FAKE_EXPORT_PUBLIC));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_calls(PSA_FAKE_SIGN_HASH));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_calls(PSA_FAKE_KDF_SETUP));
+}
+
+/* One failing PSA call inside derive: the slot is left empty, the
+ * derivation aborted, the other slot's key untouched. */
+static void derive_fails(psa_fake_call_t call, unsigned nth, psa_status_t err)
+{
+    uint8_t pub[64];
+
+    setUp();
+    TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_DEVICEID, SECRET, LABEL, sizeof LABEL));
+    TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_ALIAS, SECRET2, LABEL2, sizeof LABEL2));
+    psa_fake_fail(call, nth, err);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO,
+                      P->derive(TFW_DICE_KEY_ALIAS, SECRET, LABEL2, sizeof LABEL2));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_open_derivations());
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fake_live_keys());
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_public(TFW_DICE_KEY_ALIAS, pub));
+    TEST_ASSERT_EQUAL(TFW_OK, P->p256_public(TFW_DICE_KEY_DEVICEID, pub));
+}
+
+/* Each PSA error, from each PSA call the provider makes, is TFW_ERR_CRYPTO,
+ * and nothing is written to the output. */
+static void test_each_psa_error_is_crypto_and_writes_nothing(void)
+{
+    uint8_t out[64], digest[32] = { 0 };
+    size_t  e;
+
+    for (e = 0u; e < sizeof ERRORS / sizeof ERRORS[0]; e++) {
+        derive_fails(PSA_FAKE_KDF_SETUP, 1u, ERRORS[e]);
+        derive_fails(PSA_FAKE_KDF_INPUT, 1u, ERRORS[e]);
+        derive_fails(PSA_FAKE_KDF_INPUT, 2u, ERRORS[e]);
+        derive_fails(PSA_FAKE_KDF_OUTPUT_KEY, 1u, ERRORS[e]);
+
+        setUp();
+        derive_both();
+        memset(out, 0xa5, sizeof out);
+        psa_fake_fail(PSA_FAKE_HASH_COMPUTE, 1u, ERRORS[e]);
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->sha256(LABEL, (uint16_t)sizeof LABEL, out));
+        psa_fake_fail(PSA_FAKE_EXPORT_PUBLIC, 1u, ERRORS[e]);
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_public(TFW_DICE_KEY_DEVICEID, out));
+        psa_fake_fail(PSA_FAKE_SIGN_HASH, 1u, ERRORS[e]);
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_sign(TFW_DICE_KEY_ALIAS, digest, out));
+        TEST_ASSERT_EACH_EQUAL_HEX8(0xa5u, out, sizeof out);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_fake_key_is_the_soft_key_over_hmac_of_salt_and_secret);
     RUN_TEST(test_fake_refuses_export_usage_and_a_second_algorithm);
+    RUN_TEST(test_provider_keys_sign_hash_only_one_algorithm_not_exportable);
+    RUN_TEST(test_derive_replaces_and_destroys_the_slots_key);
+    RUN_TEST(test_empty_slot_and_bad_arguments_are_refused);
+    RUN_TEST(test_each_psa_error_is_crypto_and_writes_nothing);
     return UNITY_END();
 }
