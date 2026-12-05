@@ -1467,6 +1467,21 @@ static void test_an_unconfirmed_trial_is_left_to_be_aborted(void)
     TEST_ASSERT_FALSE(logged("I:trial confirmed\n"));
 }
 
+/* A floor written whose read-back failed twice may have risen: the old slot
+ * ESP-IDF would fall back to could then be refused. The trial is kept (no
+ * otadata write, tfw_auth not cleared) and layer 0 resets to settle it again. */
+static void test_a_floor_that_may_have_risen_keeps_the_trial_and_resets(void)
+{
+    pending(1u);
+    floor_commit_st = TFW_L0_FLOOR_UNVERIFIED;
+    TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
+    TEST_ASSERT_EQUAL_INT(1, n_floor_commit);
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(0, n_auth_clear);
+    TEST_ASSERT_TRUE(logged("floor written, read-back failed"));
+    TEST_ASSERT_FALSE(logged("I:trial confirmed\n"));
+}
+
 /* The gate holds the stored floor, and a floor that cannot be read boots
  * nothing from that slot (decision 8). */
 static void test_the_gate_holds_the_stored_floor(void)
@@ -1639,6 +1654,7 @@ int main(void)
     RUN_TEST(test_no_ota_apps_reads_nothing);
     RUN_TEST(test_a_confirmed_trial_is_written_valid_before_the_choice);
     RUN_TEST(test_an_unconfirmed_trial_is_left_to_be_aborted);
+    RUN_TEST(test_a_floor_that_may_have_risen_keeps_the_trial_and_resets);
     RUN_TEST(test_the_gate_holds_the_stored_floor);
     RUN_TEST(test_a_trial_slot_that_fails_the_gate_is_not_confirmed);
     RUN_TEST(test_no_pending_entry_reads_no_request_and_clears_nothing);
