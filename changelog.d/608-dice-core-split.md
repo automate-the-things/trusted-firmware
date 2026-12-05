@@ -22,7 +22,10 @@
   under the DeviceID public key. A new test lists every core operation and
   shows the DeviceID key signs only the provider's hash of bytes the core laid
   out, never a digest the caller chose; the alias key alone signs the caller's
-  digest. No wire change.
+  digest. The test's provider records what each hash was taken over, so every
+  DeviceID signature, the alias certificate's included, is checked to be over
+  the hash of the TBS, frame or CRI the soft tier builds for the same inputs.
+  No wire change.
 - **The DICE core gets a PSA Crypto provider** (#608, slice 3).
   `src/tz/tfm/dice_crypto_psa.c` makes the DeviceID and alias keys as volatile
   P-256 key pairs by PSA key derivation (HKDF-Extract over SHA-256 of the
