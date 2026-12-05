@@ -5,15 +5,9 @@
 # Measure the flash and RAM footprint of TF-M v2.3.1, Profile Medium with BL2 (MCUboot), on the STM32H573I-DK.
 set -euo pipefail
 
-TFM_URL=https://git.trustedfirmware.org/TF-M/trusted-firmware-m.git
-TFM_TAG=TF-Mv2.3.1
-TFM_COMMIT=0b40d7806136baadf489febf8e2f91bf87aca63d
-EXTRAS_URL=https://git.trustedfirmware.org/TF-M/tf-m-extras.git
-# The tf-m-extras commit TF-M v2.3.1 itself fetches
-# (lib/ext/tf-m-extras in its build tree).
-EXTRAS_COMMIT=2ac90aff6da35cde4a67f2d34076b1adf6ca9161
-CMAKE_PIN=3.31.6
-NINJA_PIN=1.11.1.4
+# The pins and fetch, shared with scripts/tfm-build.sh.
+# shellcheck source=scripts/tfm-pins.sh
+. "$(dirname "${BASH_SOURCE[0]}")/tfm-pins.sh"
 PLATFORM=stm/stm32h573i_dk
 PROFILE=profile_medium
 BUILD_TYPE=MinSizeRel
@@ -29,22 +23,6 @@ step() { echo "tfm-measure: $*" >&2; }
 
 command -v arm-none-eabi-gcc >/dev/null || die "arm-none-eabi-gcc not found"
 command -v arm-none-eabi-size >/dev/null || die "arm-none-eabi-size not found"
-
-# fetch DIR URL REF COMMIT: a shallow clone of REF that must be COMMIT.
-fetch() {
-	local dir=$1 url=$2 ref=$3 want=$4 got
-	if [ ! -d "$dir/.git" ]; then
-		if [ "$ref" = "$want" ]; then
-			git init -q "$dir"
-			git -C "$dir" fetch -q --depth 1 "$url" "$want"
-			git -C "$dir" checkout -q FETCH_HEAD
-		else
-			git clone -q --depth 1 --branch "$ref" "$url" "$dir" 2>/dev/null
-		fi
-	fi
-	got=$(git -C "$dir" rev-parse HEAD)
-	[ "$got" = "$want" ] || die "$url $ref is $got, pinned $want"
-}
 
 step "fetching TF-M $TFM_TAG and tf-m-extras"
 fetch "$WORK/tf-m" "$TFM_URL" "$TFM_TAG" "$TFM_COMMIT"

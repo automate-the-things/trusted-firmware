@@ -26,12 +26,15 @@ REPO = os.path.dirname(HERE)
 SCRIPT = os.environ.get("TFM_MEASURE_SCRIPT") or os.path.join(REPO, "scripts", "tfm-measure.sh")
 
 
+PINS = os.path.join(os.path.dirname(os.path.abspath(SCRIPT)), "tfm-pins.sh")
+
+
 def pin(name):
-    """The value of NAME=... in the script, so the test follows a re-pin."""
-    with open(SCRIPT, encoding="utf-8") as f:
+    """The value of NAME=... in the pins the script sources, so the test follows a re-pin."""
+    with open(PINS, encoding="utf-8") as f:
         m = re.search(r"^%s=(\S+)$" % name, f.read(), re.M)
     if not m:
-        raise AssertionError("%s not found in %s" % (name, SCRIPT))
+        raise AssertionError("%s not found in %s" % (name, PINS))
     return m.group(1)
 
 
