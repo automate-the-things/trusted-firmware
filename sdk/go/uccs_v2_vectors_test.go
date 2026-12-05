@@ -41,12 +41,13 @@ func uccsV2With(t *testing.T, profile, submods []byte) []byte {
 // uccsV2 mirrors WANT_V2 in test/unit/test_uccs_v2.c byte for byte: the empty
 // record's version-2 claims set built by src/caps/uccs_v2.c. Copied, not
 // regenerated; a change there is copied here.
-// TestUCCSV2VectorIsTheFirmwareTestsWantV2 reads WANT_V2 out of the C test
-// and fails on any byte of drift, and that C test fails when uccs_v2.c stops
-// writing WANT_V2, so this copy cannot leave the firmware unnoticed.
 //
 // A5; 0A nonce; 19 01 00 ueid; 19 01 09 eat_profile; 19 01 0A submods
 // {"a6": [-16, SHA-256 digest]}; 19 01 11 measurements (the version-1 CoSWID).
+//
+// TestUCCSV2VectorIsTheFirmwareTestsWantV2 reads WANT_V2 out of the C test
+// and fails on any byte of drift, and that C test fails when uccs_v2.c stops
+// writing WANT_V2, so this copy cannot leave the firmware unnoticed.
 var uccsV2 = []byte{
 	0xA5, 0x0A, 0x58, 0x20, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
 	0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13,
