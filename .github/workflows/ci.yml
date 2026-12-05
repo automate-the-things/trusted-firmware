@@ -1655,6 +1655,7 @@ jobs:
       esp32: ${{ steps.esp32.outputs.esp32 }}   # CUSTOMIZE: ruling 218(9), below
       optee: ${{ steps.optee.outputs.optee }}   # CUSTOMIZE: #253, below
       lint_gates: ${{ steps.diff.outputs.lint_gates }}   # v1.30
+      gomod: ${{ steps.diff.outputs.gomod }}             # v1.81: the PR changes a go.mod or go.sum
       integration_paths: ${{ steps.diff.outputs.integration_paths }}   # v1.76
       verdict: ${{ steps.guard.outputs.verdict }}
       # v1.72 (#1368): the merge_group run that proved a `proven` main push.
@@ -2988,11 +2989,21 @@ jobs:
           # v1.76: integration_paths is false only on a ci:full PR whose
           # changed files all miss INTEGRATION_PATTERN; any doubt (the diff
           # unread or empty) runs Integration.
-          docs_only=false lint_gates=true integration_paths=true
+          docs_only=false lint_gates=true gomod=false integration_paths=true
           if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then
             if files=$(git diff --name-only --no-renames "$BASE...$HEAD") && [ -n "$files" ]; then
               printf '%s\n' "$files" | grep -qE "$INTEGRATION_PATTERN" || integration_paths=false
               printf '%s\n' "$files"
+            fi
+          fi
+          # v1.81 (the v1.74 rule): gomod is true on a PR whose diff changes a
+          # go.mod or go.sum in any module (sdk/go, test/integration/esp32,
+          # xkms), ci:full or not, and on a PR whose diff cannot be read.
+          if [ "$EVENT" = pull_request ]; then
+            if ! names=$(git diff --name-only --no-renames "$BASE...$HEAD"); then
+              gomod=true
+            elif printf '%s\n' "$names" | grep -qE '(^|/)go\.(mod|sum)$'; then
+              gomod=true
             fi
           fi
           if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" != true ]; then
@@ -3004,8 +3015,9 @@ jobs:
               printf '%s\n' "$files"
             fi
           fi
-          echo "docs only: $docs_only; lint-gates: $lint_gates"
+          echo "docs only: $docs_only; lint-gates: $lint_gates; go.mod or go.sum changed: $gomod"
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "gomod=$gomod" >> "$GITHUB_OUTPUT"
           echo "lint_gates=$lint_gates" >> "$GITHUB_OUTPUT"
           echo "integration paths: $integration_paths"
           echo "integration_paths=$integration_paths" >> "$GITHUB_OUTPUT"
@@ -4048,6 +4060,22 @@ jobs:
             set -eu
             make --no-print-directory --eval 'ci-xkms-lint: ; @cd $(XKMS_DIR) && $(GO) mod verify && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(XKMS_TAGS)) ./...' ci-xkms-lint
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "$XKMS_LINT_SCRIPT"
+
+      # v1.81 (Tenant Agent order 2026-12-04 12:40Z): the v1.74 step is back.
+      # govulncheck runs on a pull request only when its diff changes a go.mod
+      # or go.sum (preflight output `gomod`, true too when the diff cannot be
+      # read), so a requirement change is checked before it merges; a finding
+      # exits non-zero and fails this job. It reads the vulnerability
+      # database, so the stage gets the network. CUSTOMIZE (trusted-firmware):
+      # the repository has three Go modules and no root module, so the step
+      # runs `make vuln`, the target scans.yml runs: go-govulncheck over
+      # GO_MODULES (sdk/go, test/integration/esp32) and xkms-vuln for xkms/,
+      # each with its own tag set.
+      - name: govulncheck (go.mod or go.sum changed, v1.81)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && github.event_name == 'pull_request' && needs.preflight.outputs.gomod == 'true' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make vuln GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
       - name: Tear down
         if: always()
