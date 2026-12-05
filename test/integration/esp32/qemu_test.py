@@ -644,16 +644,22 @@ def otadata_crc(seq):
     return zlib.crc32(struct.pack('<I', seq), 0xFFFFFFFF) & 0xFFFFFFFF
 
 
-def select_by_hand(flash, od, slot):
-    """An otadata entry, VALID, naming ota_<slot> past the highest valid one,
-    written into the sector that does not hold that one: what
-    esp_ota_set_boot_partition writes, without the app's checks."""
+def live_otadata(flash, od):
+    """(seq, sector index) of the otadata entry the bootloader follows: the
+    valid one (seq set, CRC right) with the highest seq."""
     entries = [OTADATA_ENTRY.unpack_from(flash, od + i * 0x1000) for i in (0, 1)]
     valid = [(e[0], i) for i, e in enumerate(entries)
              if e[0] != 0xFFFFFFFF and e[3] == otadata_crc(e[0])]
     if not valid:
-        raise Failure('otadata: no entry whose CRC this test computes; the by-hand entry would be ignored')
-    top, at = max(valid)
+        raise Failure('otadata: no entry whose CRC this test computes')
+    return max(valid)
+
+
+def select_by_hand(flash, od, slot):
+    """An otadata entry, VALID, naming ota_<slot> past the highest valid one,
+    written into the sector that does not hold that one: what
+    esp_ota_set_boot_partition writes, without the app's checks."""
+    top, at = live_otadata(flash, od)
     seq = top + 1
     while (seq - 1) % 2 != slot:
         seq += 1
@@ -694,9 +700,23 @@ def floor_rounds(machine, work, wc, attest, link, sealed, unsealed, image_key, i
             info = ota_info(wc, port, work / f'info-{name}.log', *attest, logs=(blog,))
         finally:
             q.stop()
+        # The live otadata entry (release 2's, on ota_1) must be untouched:
+        # the refused OTA_ACTIVATE never reaches esp_ota_set_boot_partition.
+        # The other sector holds the stale entry for ota_0, and OTA_BEGIN's
+        # esp_ota_begin erases it by design (ESP-IDF v5.x, with
+        # CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE: esp_ota_invalidate_inactive_ota_data_slot,
+        # components/app_update/esp_ota_ops.c), so the bootloader cannot fall
+        # back to the slot being overwritten. The boot decision is the live
+        # entry's either way, so that sector may be as it was or erased.
         before, after = flash11.read_bytes(), flash.read_bytes()
-        expect(info == (STATE_GOOD, sv, floor, 0, m2) and after[od:od + sd] == before[od:od + sd],
-               f'after the refusal: release 2 good on ota_1, floor {floor}; otadata untouched (got {info})')
+        _, live = live_otadata(before, od)
+        ls, ss = od + live * 0x1000, od + (1 - live) * 0x1000
+        expect(info == (STATE_GOOD, sv, floor, 0, m2)
+               and after[ls:ls + 0x1000] == before[ls:ls + 0x1000]
+               and after[ss:ss + 0x1000] in (before[ss:ss + 0x1000], b'\xff' * 0x1000)
+               and sd == 0x2000,
+               f'after the refusal: release 2 good on ota_1, floor {floor}; live otadata entry '
+               f'untouched, the stale one as it was or erased by esp_ota_begin (got {info})')
 
     def written_below():
         name = 'floor-by-hand'

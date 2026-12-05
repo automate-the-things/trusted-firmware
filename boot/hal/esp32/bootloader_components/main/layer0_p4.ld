@@ -14,25 +14,27 @@
  * there whole: nothing in them is dropped, and they still run from IRAM, as
  * all bootloader code does (the bootloader maps no flash text).
  *
- * They go last in iram_loader_seg, after IDF's .iram_loader.text, as layer0.ld
- * places the C3's callees (#1397): at the region's start they would push every
- * section bootloader.ld lays out after them, and a call from iram_seg into
- * one of those would no longer reach once ld relaxed it against the old
- * layout. Behind IDF's code they move nothing IDF places.
+ * They go last in iram_loader_seg, behind IDF's .iram_loader.text, as #1397
+ * put the C3's callees (layer0.ld). boot_l0.c, in iram_seg, calls them: at the
+ * start of iram_loader_seg they would sit within c.jal reach of iram_seg's
+ * end, where ld relaxes calls and then moves their callers away as it shrinks
+ * the code in front of them (R_RISCV_RVC_JUMP truncated, #1318/#1373/#1397).
+ * Behind IDF's code they are the whole of .iram_loader.text away from
+ * iram_seg, so every call from there stays a 4-byte jal however layer 0
+ * grows.
  *
- * ld reads this script before bootloader.ld (CMakeLists.txt), so its section
- * statement is the first to match these input sections: ld maps input
- * sections to output sections before it acts on INSERT, so no bootloader.ld
- * wildcard takes them. INSERT AFTER .iram_loader.text then lays the section
- * out behind IDF's, in the same region. Its start is aligned (ALIGN on the
- * section, not inside it): it becomes a segment of its own in the bootloader
- * image, and the ROM refuses an image whose segment loads at an address that
- * is not word-aligned, which .iram_loader.text's end need not be. The region
- * is declared by bootloader.ld, read after: ld warns that it is not yet
- * declared, then that bootloader.ld redeclares it, and the declaration
- * applies. The section stays in iram_loader_seg, where the app never loads
- * (its memory map ends at bootloader_iram_loader_seg_start, bootloader.ld's
- * ASSERT on it).
+ * As layer0.ld on the C3, ld reads this script before bootloader.ld
+ * (CMakeLists.txt), so this output section is the first to match these input
+ * sections; ld maps input sections before it acts on INSERT, and INSERT AFTER
+ * .iram_loader.text then lays the section out behind IDF's, in the same
+ * region. Its start is aligned (ALIGN on the section, not inside it): it is a
+ * segment of its own in the bootloader image, and the ROM refuses a segment
+ * that loads at an address that is not word-aligned, which .iram_loader.text's
+ * end need not be. The region is declared by bootloader.ld, read after: ld
+ * warns that it is not yet declared, then that bootloader.ld redeclares it, and
+ * the declaration applies. iram_loader_seg is where the app never loads (its
+ * memory map ends at bootloader_iram_loader_seg_start, bootloader.ld's ASSERT
+ * on it).
  */
 SECTIONS
 {

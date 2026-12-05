@@ -438,6 +438,45 @@ class LayerZeroImageKey(unittest.TestCase):
         self.assertEqual(0, rc, err[-2000:])
         self.assertIn("--image-key " + key, out)
 
+    def new_key(self, name="image_key_p256.pem"):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        key = os.path.join(tmp, name)
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key],
+                       check=True, capture_output=True)
+        return key
+
+    def test_a_production_build_with_no_recorded_digest_refuses_every_key(self):
+        # Fail closed (#1403 finding 1): with the digest beside the development
+        # key missing or empty, the development key cannot be recognised, so a
+        # production build takes no key at all; a development build is unchanged.
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        empty = os.path.join(tmp, "empty.sha256")
+        open(empty, "w").close()
+        other = self.new_key()
+        for digest in (os.path.join(tmp, "missing.sha256"), empty):
+            for key in (os.path.join(ROOT, DEV_KEY), other):
+                with self.subTest(digest=os.path.basename(digest), key=key):
+                    rc, out, err = build_dry_run("ESP_PRODUCTION=1", "ESP_DEV_IMAGE_KEY_DIGEST=" + digest,
+                                                 "ESP_IMAGE_KEY=" + key)
+                    self.assertNotEqual(0, rc, "a production build with no recorded digest took " + key)
+                    self.assertIn(digest + " is missing or empty", err)
+            rc, out, err = build_dry_run("ESP_DEV_IMAGE_KEY_DIGEST=" + digest)
+            self.assertEqual(0, rc, err[-2000:])
+
+    def test_a_key_path_with_a_quote_is_read(self):
+        # #1403 finding 3: the key's path reaches the shell quoted, so a path
+        # with a single quote in it is read and judged like any other.
+        key = self.new_key("it's_key.pem")
+        rc, out, err = build_dry_run("ESP_PRODUCTION=1", "ESP_IMAGE_KEY=" + key)
+        self.assertEqual(0, rc, err[-2000:])
+        dev = os.path.join(os.path.dirname(key), "dev'key.pem")
+        shutil.copyfile(os.path.join(ROOT, DEV_KEY), dev)
+        rc, out, err = build_dry_run("ESP_PRODUCTION=1", "ESP_IMAGE_KEY=" + dev)
+        self.assertNotEqual(0, rc, "a production build took the development key under a quoted path")
+        self.assertIn("the development-only key", err)
+
 
 if __name__ == "__main__":
     unittest.main()
