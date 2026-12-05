@@ -374,7 +374,13 @@ tfm-secure:
 	   echo "tfm-secure: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
 	@scripts/tfm-build.sh "$(TFM_PLATFORM)" "$(TFM_WORK)"
 
-.PHONY: tfm-secure
+## tfm-secure-dev: as tfm-secure, but a development image: the DICE partition runs on fixed test inputs (scripts/tfm-build.sh --dev-inputs); never for a shipped board
+tfm-secure-dev:
+	@if [ -z "$(TFM_PLATFORM)" ]; then \
+	   echo "tfm-secure-dev: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
+	@scripts/tfm-build.sh --dev-inputs "$(TFM_PLATFORM)" "$(TFM_WORK)"
+
+.PHONY: tfm-secure tfm-secure-dev
 
 .PHONY: integration-test-cortex-m cortex-m-qemu-run cortex-m-qemu-image \
         integration-test-cortex-m-wire cortex-m-qemu-wire-run cortex-m-qemu-pulse-wire cortex-m-qemu-store-wire cortex-m-qemu-ab-wire \

@@ -65,6 +65,9 @@ GOOD_SYMBOLS = [
     "         U __aeabi_unwind_cpp_pr0",
 ]
 
+# The marker a development image (--dev-inputs) carries.
+DEV_MARKER = "0c004000 R tfw_dice_dev_inputs_marker"
+
 
 def write(path, body, mode=0o644):
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -75,8 +78,9 @@ def write(path, body, mode=0o644):
 
 class TfmBuildTest(unittest.TestCase):
     def run_script(self, args=None, head=TFM_COMMIT, symbols=GOOD_SYMBOLS, cwd=None,
-                   work_rel="work"):
-        """Runs the script with PLATFORM and the case's work directory."""
+                   work_rel="work", dev=False):
+        """Runs the script with PLATFORM and the case's work directory
+        (after --dev-inputs when dev)."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = os.path.realpath(tmp.name)
@@ -100,7 +104,7 @@ class TfmBuildTest(unittest.TestCase):
         env["PATH"] = os.path.join(stub, "bin") + os.pathsep + env.get("PATH", "")
         env["STUB"] = stub
         if args is None:
-            args = [PLATFORM, work]
+            args = ["--dev-inputs"] * dev + [PLATFORM, work]
         proc = subprocess.run(["bash", SCRIPT] + args, env=env, capture_output=True,
                               text=True, timeout=60, cwd=cwd or root)
         with open(os.path.join(stub, "cmake.log"), encoding="utf-8") as f:
@@ -208,6 +212,40 @@ class TfmBuildTest(unittest.TestCase):
                 self.assertEqual(proc.returncode, 1, proc.stderr)
                 self.assertIn("links %s" % sym.split(" ")[2], proc.stderr)
                 self.assertEqual(proc.stdout, "")
+
+    def test_a_plain_build_has_no_dev_inputs(self):
+        proc, _, cmake_calls, _ = self.run_script()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("-DTFW_DICE_DEV_INPUTS=OFF", self.configure(cmake_calls))
+        self.assertNotIn("DEVELOPMENT IMAGE", proc.stdout)
+        self.assertIn("DICE inputs: none", proc.stdout)
+
+    def test_a_plain_build_with_the_dev_marker_is_refused(self):
+        proc, _, _, _ = self.run_script(symbols=GOOD_SYMBOLS + [DEV_MARKER])
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("carries the fixed test DICE inputs", proc.stderr)
+        self.assertEqual(proc.stdout, "")
+
+    def test_a_dev_build_asks_for_dev_inputs_and_says_so(self):
+        proc, work, cmake_calls, _ = self.run_script(symbols=GOOD_SYMBOLS + [DEV_MARKER],
+                                                     dev=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        args = self.configure(cmake_calls)
+        self.assertIn("-DTFW_DICE_DEV_INPUTS=ON", args)
+        self.assertEqual(args[1], os.path.join(work, "tf-m"))
+        self.assertIn("DEVELOPMENT IMAGE", proc.stdout)
+
+    def test_a_dev_build_without_the_dev_marker_is_refused(self):
+        proc, _, _, _ = self.run_script(dev=True)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("has no tfw_dice_dev_inputs_marker", proc.stderr)
+        self.assertEqual(proc.stdout, "")
+
+    def test_dev_inputs_without_a_platform_is_a_usage_error(self):
+        proc, _, cmake_calls, _ = self.run_script(args=["--dev-inputs"])
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("usage: tfm-build.sh [--dev-inputs]", proc.stderr)
+        self.assertEqual(cmake_calls, [])
 
 
 if __name__ == "__main__":
