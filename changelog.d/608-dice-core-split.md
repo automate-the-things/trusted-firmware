@@ -36,3 +36,19 @@
   usage or a second algorithm; `test_dice_crypto_psa` checks the key policy,
   the error mapping and clear, and `test_dice_core_psa` runs the slice 1 and 2
   core vectors over the PSA provider. Host code only; no wire change.
+- **The DICE partition's message dispatch** (#608, slice 4a).
+  `include/tfw/dice_psa.h`, shared by the secure partition and the
+  non-secure client, numbers one PSA service: its id, six message types (one
+  per DICE core operation the non-secure side may call: the DeviceID and
+  alias public keys, the alias signature, an alias certificate page, the
+  `ATTEST` frame and the `ATTEST_CSR` signature) and each type's fixed vector
+  sizes. `src/tz/tfm/dice_partition.c` checks each message whole before it
+  reads anything, copies the in-vectors into secure buffers with `psa_read`,
+  calls the core and replies with the core's status, writing the out-vectors
+  only on success. An unlisted type, a wrong vector count or size and a short
+  out-vector are refused with nothing written, so no other message reaches
+  the core. The `ATTEST` boot count and uptime are the partition's own, never
+  the caller's. A host fake of the partition-side PSA calls
+  (`test/mock/psa/service.h`) records what is written; `test_dice_partition`
+  shows each type answers what the core answers for the same input, and each
+  refusal. Host code only; the TF-M build is slice 4b. No wire change.
