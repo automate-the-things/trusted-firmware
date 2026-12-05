@@ -818,6 +818,62 @@ static void test_floor_write_of_a_third_copy_is_refused(void)
     TEST_ASSERT_EQUAL_INT(0, writes);
 }
 
+/* Every floor partition the store cannot use fails closed: TFW_ERR_CRC,
+ * which l0_floor_store.c reads as "no record", never as floor 0; the
+ * caller's buffers are untouched and nothing is erased or written. */
+static void assert_floor_fails_closed(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {1, 2, 3, 4, 5, 6, 7};
+    uint8_t              a[TFW_L0_FLOOR_LEN];
+    uint8_t              b[TFW_L0_FLOOR_LEN];
+    uint8_t              want[TFW_L0_FLOOR_LEN];
+
+    memset(a, 0x5Au, sizeof a);
+    memset(b, 0x5Au, sizeof b);
+    memset(want, 0x5Au, sizeof want);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, tfw_l0_floor_read(a, b));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, a, sizeof a);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, b, sizeof b);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, tfw_l0_floor_write(0u, rec));
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, tfw_l0_floor_write(1u, rec));
+    TEST_ASSERT_EQUAL_INT(0, erases);
+    TEST_ASSERT_EQUAL_INT(0, writes);
+}
+
+static void test_floor_without_the_partition_fails_closed(void)
+{
+    add_partition("tfw_plat", PLAT_OFF, 0x2000u);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);                     /* bytes, no entry */
+    assert_floor_fails_closed();
+}
+
+static void test_floor_partition_smaller_than_two_copies_fails_closed(void)
+{
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN - 1u);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+    assert_floor_fails_closed();
+    setUp();
+    add_partition("tfw_floor", FLOOR_OFF, FLOOR_SPAN);
+    assert_floor_fails_closed();
+}
+
+static void test_floor_partition_off_a_sector_boundary_fails_closed(void)
+{
+    add_partition("tfw_floor", FLOOR_OFF + 0x100u, 2u * FLOOR_SPAN);
+    assert_floor_fails_closed();
+}
+
+static void test_a_near_match_label_is_not_the_floor_partition(void)
+{
+    add_partition("tfw_floo", FLOOR_OFF, 2u * FLOOR_SPAN);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+    assert_floor_fails_closed();
+    setUp();
+    add_partition("tfw_floor_old", FLOOR_OFF, 2u * FLOOR_SPAN);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+    assert_floor_fails_closed();
+}
+
 static void test_otadata_write_erases_then_writes_the_entry(void)
 {
     uint8_t entry[33];
@@ -1271,6 +1327,10 @@ int main(void)
     RUN_TEST(test_floor_write_of_copy_b_lands_one_span_on_and_keeps_copy_a);
     RUN_TEST(test_floor_write_of_copy_a_lands_at_0_and_keeps_copy_b);
     RUN_TEST(test_floor_write_of_a_third_copy_is_refused);
+    RUN_TEST(test_floor_without_the_partition_fails_closed);
+    RUN_TEST(test_floor_partition_smaller_than_two_copies_fails_closed);
+    RUN_TEST(test_floor_partition_off_a_sector_boundary_fails_closed);
+    RUN_TEST(test_a_near_match_label_is_not_the_floor_partition);
     RUN_TEST(test_otadata_write_erases_then_writes_the_entry);
     RUN_TEST(test_otadata_write_off_a_sector_or_past_an_entry_is_refused);
     RUN_TEST(test_seeded_random_partition_tables_match_a_reference_walk);
