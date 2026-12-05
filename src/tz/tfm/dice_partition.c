@@ -183,6 +183,13 @@ psa_status_t tfw_dice_partition_dispatch(const psa_msg_t *msg)
     memset(&b, 0, sizeof b);
     st = read_in(msg, s, &b) ? answer(msg, s, &b) : PSA_ERROR_INVALID_ARGUMENT;
     tfw_secure_zero(&b, sizeof b);
+    if (st == (psa_status_t)TFW_ERR_NOT_PROVISIONED) {
+        tfw_status_t init = tfw_dice_partition_init_status();
+
+        if (init != TFW_OK && init != TFW_ERR_NOT_PROVISIONED) {
+            st = (psa_status_t)TFW_ERR_CRYPTO;  /* the init failed */
+        }
+    }
     return st;
 }
 
