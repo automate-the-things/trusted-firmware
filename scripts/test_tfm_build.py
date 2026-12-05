@@ -1,0 +1,186 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: commercial
+"""Unit tests for scripts/tfm-build.sh, make tfm-secure's build (make scripts-test).
+
+The script fetches TF-M at the pins scripts/tfm-pins.sh holds and builds BL2
+and the secure image with the DICE partition (src/tz/tfm) and without TF-M's
+Initial Attestation service, then checks the secure image's symbols. Each run
+here gives it a PATH whose git, cmake, arm-none-eabi-gcc and arm-none-eabi-nm
+are stubs, as scripts/test_tfm_measure.py does: git reports the HEAD the case
+chose, cmake logs its calls, and arm-none-eabi-nm prints the symbols the case
+wrote. No network, no TF-M, no CMake, no Arm toolchain.
+"""
+
+import os
+import re
+import stat
+import subprocess
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+SCRIPT = os.path.join(REPO, "scripts", "tfm-build.sh")
+PINS = os.path.join(REPO, "scripts", "tfm-pins.sh")
+PARTITION = os.path.join(os.path.realpath(REPO), "src", "tz", "tfm")
+PLATFORM = "stm/stm32h573i_dk"
+
+
+def pin(name):
+    """The value of NAME=... in scripts/tfm-pins.sh, so the test follows a re-pin."""
+    with open(PINS, encoding="utf-8") as f:
+        m = re.search(r"^%s=(\S+)$" % name, f.read(), re.M)
+    if not m:
+        raise AssertionError("%s not found in %s" % (name, PINS))
+    return m.group(1)
+
+
+TFM_COMMIT = pin("TFM_COMMIT")
+
+GIT = """#!/bin/bash
+# Logs each call; git -C DIR rev-parse HEAD: the HEAD the case chose.
+echo "$*" >>"$STUB/git.log"
+[ "$1" = -C ] && [ "$3 $4" = "rev-parse HEAD" ] || exit 99
+cat "$STUB/head"
+"""
+
+CMAKE = """#!/bin/bash
+echo "$*" >>"$STUB/cmake.log"
+exit 0
+"""
+
+NM = """#!/bin/bash
+cat "$STUB/symbols"
+"""
+
+OK = "#!/bin/sh\nexit 0\n"
+
+# A secure image with the partition and PSA Crypto in it; an undefined
+# symbol's line has no address.
+GOOD_SYMBOLS = [
+    "0c001000 T tfw_dice_partition_dispatch",
+    "0c001200 T tfw_dice_core_attest",
+    "0c002000 T psa_hash_compute",
+    "         U __aeabi_unwind_cpp_pr0",
+]
+
+
+def write(path, body, mode=0o644):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(body)
+    os.chmod(path, mode)
+
+
+class TfmBuildTest(unittest.TestCase):
+    def run_script(self, args=None, head=TFM_COMMIT, symbols=GOOD_SYMBOLS, cwd=None,
+                   work_rel="work"):
+        """Runs the script with PLATFORM and the case's work directory."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = os.path.realpath(tmp.name)
+        work = os.path.join(root, work_rel)
+        stub = os.path.join(root, "stub")
+        exe = stat.S_IRWXU
+        os.makedirs(os.path.join(work, "tf-m", ".git"))
+        write(os.path.join(work, "venv", "bin", "python"), OK, exe)
+        write(os.path.join(work, "venv", "bin", "pip"), OK, exe)
+        write(os.path.join(work, "build", "bin", "bl2.axf"), "")
+        write(os.path.join(work, "build", "bin", "tfm_s.axf"), "")
+        write(os.path.join(stub, "bin", "git"), GIT, exe)
+        write(os.path.join(stub, "bin", "cmake"), CMAKE, exe)
+        write(os.path.join(stub, "bin", "arm-none-eabi-gcc"), OK, exe)
+        write(os.path.join(stub, "bin", "arm-none-eabi-nm"), NM, exe)
+        write(os.path.join(stub, "head"), head + "\n")
+        write(os.path.join(stub, "symbols"), "".join(s + "\n" for s in symbols))
+        write(os.path.join(stub, "cmake.log"), "")
+        write(os.path.join(stub, "git.log"), "")
+        env = dict(os.environ)
+        env["PATH"] = os.path.join(stub, "bin") + os.pathsep + env.get("PATH", "")
+        env["STUB"] = stub
+        if args is None:
+            args = [PLATFORM, work]
+        proc = subprocess.run(["bash", SCRIPT] + args, env=env, capture_output=True,
+                              text=True, timeout=60, cwd=cwd or root)
+        with open(os.path.join(stub, "cmake.log"), encoding="utf-8") as f:
+            cmake_calls = f.read().splitlines()
+        with open(os.path.join(stub, "git.log"), encoding="utf-8") as f:
+            git_calls = f.read().splitlines()
+        return proc, work, cmake_calls, git_calls
+
+    def configure(self, cmake_calls):
+        """The configure call's arguments (the first cmake call)."""
+        self.assertTrue(cmake_calls, "cmake was never run")
+        return cmake_calls[0].split(" ")
+
+    def test_builds_with_the_partition_and_without_attestation(self):
+        proc, work, cmake_calls, _ = self.run_script()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        args = self.configure(cmake_calls)
+        self.assertIn("-DTFM_PLATFORM=%s" % PLATFORM, args)
+        self.assertIn("-DTFM_PARTITION_INITIAL_ATTESTATION=OFF", args)
+        self.assertIn("-DTFW_PARTITION_DICE=ON", args)
+        self.assertIn("-DTFM_EXTRA_MANIFEST_LIST_FILES=%s"
+                      % os.path.join(PARTITION, "manifest_list.yaml"), args)
+        self.assertIn("-DTFM_EXTRA_PARTITION_PATHS=%s" % PARTITION, args)
+        self.assertEqual(args[:4], ["-S", os.path.join(work, "tf-m"),
+                                    "-B", os.path.join(work, "build")])
+        self.assertEqual(cmake_calls[1:], ["--build %s -- install" % os.path.join(work, "build")])
+        self.assertIn("secure image: %s" % os.path.join(work, "build", "bin", "tfm_s.axf"),
+                      proc.stdout)
+
+    def test_wrong_pinned_commit_stops_before_cmake(self):
+        other = "1" * 40
+        proc, _, cmake_calls, _ = self.run_script(head=other)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("is %s, pinned %s" % (other, TFM_COMMIT), proc.stderr)
+        self.assertEqual(cmake_calls, [])
+        self.assertEqual(proc.stdout, "")
+
+    def test_a_work_dir_inside_the_tree_is_refused_and_not_created(self):
+        inside = os.path.join(REPO, "build", "tfm-build-test-never-created")
+        proc, _, cmake_calls, git_calls = self.run_script(args=[PLATFORM, inside])
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("inside the tree", proc.stderr)
+        self.assertFalse(os.path.exists(inside))
+        self.assertEqual((cmake_calls, git_calls), ([], []))
+
+    def test_a_relative_work_dir_inside_the_tree_is_refused(self):
+        proc, _, cmake_calls, _ = self.run_script(args=[PLATFORM, "scripts/../build/x"],
+                                                  cwd=REPO)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("inside the tree", proc.stderr)
+        self.assertEqual(cmake_calls, [])
+
+    def test_a_relative_work_dir_reaches_git_and_cmake_absolute(self):
+        # Run from the temporary root, naming the work directory relatively.
+        proc, work, cmake_calls, git_calls = self.run_script(args=[PLATFORM, "rel/work"],
+                                                             work_rel="rel/work")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(git_calls[0], "-C %s rev-parse HEAD" % os.path.join(work, "tf-m"))
+        self.assertEqual(self.configure(cmake_calls)[1], os.path.join(work, "tf-m"))
+
+    def test_no_platform_is_a_usage_error(self):
+        proc, _, cmake_calls, git_calls = self.run_script(args=[])
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("usage", proc.stderr)
+        self.assertEqual((cmake_calls, git_calls), ([], []))
+
+    def test_secure_image_without_the_partition_is_refused(self):
+        proc, _, _, _ = self.run_script(symbols=GOOD_SYMBOLS[1:])
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("the DICE partition is not in", proc.stderr)
+
+    def test_forbidden_symbols_are_refused(self):
+        for sym in ["0c003000 T uECC_sign", "0c003000 T tfw_sha256",
+                    "0c003000 T tfw_sha256_update", "0c003000 T tfw_hmac_sha256",
+                    "0c003000 T tfm_attest_init", "0c003000 T initial_attest_get_token"]:
+            with self.subTest(sym=sym):
+                proc, _, _, _ = self.run_script(symbols=GOOD_SYMBOLS + [sym])
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertIn("links %s" % sym.split(" ")[2], proc.stderr)
+                self.assertEqual(proc.stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()
