@@ -319,6 +319,7 @@ static tfw_status_t check_slot(const esp_partition_pos_t *pos, int trial, uint8_
     tfw_boot_trailer_t   tr;
     tfw_status_t         st;
     uint32_t             len;
+    uint32_t             floor = 0u;
 
     memset(&data, 0, sizeof data);
     if (esp_image_verify(ESP_IMAGE_VERIFY, pos, &data) != ESP_OK) {
@@ -332,9 +333,17 @@ static tfw_status_t check_slot(const esp_partition_pos_t *pos, int trial, uint8_
                  pos->offset);
         return TFW_ERR_RANGE;
     }
-    /* The floor is the eFuse secure version (design 2.3). */
-    st = tfw_l0_gate(pos->offset, pos->size, len, data.image_digest,
-                     esp_efuse_read_secure_version(), &tr);
+    /* The floor is the one in tfw_floor, raised only at a verified confirm,
+     * and with TFW_L0_FUSE_FLOOR the higher of it and the eFuse secure
+     * version. A floor that cannot be read boots nothing (decision 8). */
+    st = tfw_l0_floor_now(&floor);
+    if (st != TFW_OK) {
+        ESP_LOGE(TAG, "app at 0x%" PRIx32 " refused: the rollback floor is unreadable (status %d), no CDI",
+                 pos->offset, (int)st);
+        memset(&data, 0, sizeof data);
+        return st;
+    }
+    st = tfw_l0_gate(pos->offset, pos->size, len, data.image_digest, floor, &tr);
 #if CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK
     /* One number, two places: the trailer's signed image_version and the
      * secure_version ESP-IDF's anti-rollback holds against the same eFuse
@@ -464,6 +473,12 @@ static void settle_trial(const bootloader_state_t *bs)
     }
     if (st == TFW_OK) {
         st = tfw_l0_confirmed(measurement, version, rec);
+    }
+    /* Floor first, then otadata, then the auth sector: a cut after the floor
+     * finds the confirm request still there and finishes at the next reset;
+     * the image is never marked valid above a floor that did not rise. */
+    if (st == TFW_OK) {
+        st = tfw_l0_floor_commit(1, version);
     }
     if (st == TFW_OK) {
         two[active].ota_state = ESP_OTA_IMG_VALID;
