@@ -23,3 +23,16 @@
   shows the DeviceID key signs only the provider's hash of bytes the core laid
   out, never a digest the caller chose; the alias key alone signs the caller's
   digest. No wire change.
+- **The DICE core gets a PSA Crypto provider** (#608, slice 3).
+  `src/tz/tfm/dice_crypto_psa.c` makes the DeviceID and alias keys as volatile
+  P-256 key pairs by PSA key derivation (HKDF-Extract over SHA-256 of the
+  secret and the label, the soft provider's seed), with usage
+  `PSA_KEY_USAGE_SIGN_HASH` alone and one algorithm, deterministic ECDSA over
+  SHA-256, so neither key is ever exportable; it signs with `psa_sign_hash`,
+  hashes with `psa_hash_compute`, destroys both keys on clear, and answers
+  every PSA error as `TFW_ERR_CRYPTO`. It uses PSA Crypto only, no storage
+  service. A host fake of those PSA calls (`test/mock/psa/crypto.h`,
+  `test/mock/psa_fake.c`) records each key's attributes and refuses an export
+  usage or a second algorithm; `test_dice_crypto_psa` checks the key policy,
+  the error mapping and clear, and `test_dice_core_psa` runs the slice 1 and 2
+  core vectors over the PSA provider. Host code only; no wire change.
