@@ -219,7 +219,9 @@ class Workflow(unittest.TestCase):
             head = body.split("    steps:")[0]
             if not re.search(r"needs: *(\[[^]]*)?preflight", head) or "if:" not in head:
                 continue
-            if name == "ci-gate":
+            # The reporters run always(): CI Gate, and v1.81's failure-issue,
+            # which files the schedule run's verdict and builds nothing.
+            if name in ("ci-gate", "failure-issue"):
                 continue
             checked += 1
             with self.subTest(job=name):

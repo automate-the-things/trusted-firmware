@@ -22,7 +22,7 @@ get_filename_component(TFW_ROOT "${CMAKE_CURRENT_LIST_DIR}/../../../../.." ABSOL
 # calls into iram_loader_seg no longer reached (R_RISCV_RVC_JUMP truncated). The
 # bootloader is a subproject that is handed nothing of ours but SDKCONFIG, so
 # esp32-build writes what it needs beside it: tfw_l0.cmake names the board
-# directory and the verify, and p256_key_slot.c is boot/verify/p256_key_slot.c's
+# directory, the verify and the fuse floor flag, and p256_key_slot.c is boot/verify/p256_key_slot.c's
 # slot with the image key in it -- generated, not patched, because the build
 # RSA-signs the bootloader.
 idf_build_get_property(tfw_sdkconfig SDKCONFIG)
@@ -55,6 +55,7 @@ idf_component_register(
         "${TFW_ROOT}/boot/hal/esp32/boot_l0.c"
         "${TFW_ROOT}/boot/hal/esp32/l0_gate.c"
         "${TFW_ROOT}/boot/hal/esp32/l0_floor.c"
+        "${TFW_ROOT}/boot/hal/esp32/l0_floor_store.c"
         "${TFW_ROOT}/boot/hal/esp32/boot_hal_esp32.c"
         "${TFW_ROOT}/boot/hal/esp32/flash_span.c"
         "${TFW_ROOT}/boot/hal/esp32/measure_esp32.c"
@@ -76,11 +77,29 @@ idf_component_register(
              spi_flash ${tfw_verify_requires})
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra -Werror -Wshadow)
+# On the C3, layer 0's register saves and restores as calls to libgcc's
+# __riscv_save_N/__riscv_restore_N (IDF's CONFIG_COMPILER_SAVE_RESTORE_LIBCALLS,
+# for this component only): the whole of layer 0 lies in iram_seg (0x2800),
+# which with the tfw_floor record (#52) overflowed by 58 bytes, and
+# iram_loader_seg has 0x64 bytes free to take any of it. The prologues and
+# epilogues shrink and nothing is dropped; layer0.ld puts libgcc's routines
+# behind layer 0 in iram_seg, out of the compressed-jump hazard.
+if(IDF_TARGET STREQUAL "esp32c3")
+    target_compile_options(${COMPONENT_LIB} PRIVATE -msave-restore)
+endif()
 # The board's id for the binding, and the geometry that is the trailer
 # parser's bound: both from the board profile, which the app's OTA_ACTIVATE
 # check reads too (src/hal/esp32/hal_ota.c), so the two layers share one bound.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE
     TFW_BOARD_HEADER="board_profile.h")
+# The fuse-backed rollback floor (l0_floor.h): tfw_l0.cmake sets it from the
+# board's ESP_ANTI_ROLLBACK; the file is included in script mode, so it only
+# sets the variable and this component applies it. Unset is 0, the default.
+if(NOT DEFINED TFW_L0_FUSE_FLOOR OR TFW_L0_FUSE_FLOOR STREQUAL "")
+    set(TFW_L0_FUSE_FLOOR 0)
+endif()
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    TFW_L0_FUSE_FLOOR=${TFW_L0_FUSE_FLOOR})
 
 # The bootloader's default linker scripts, as the example does.
 idf_build_get_property(scripts BOOTLOADER_LINKER_SCRIPT)
@@ -91,6 +110,12 @@ target_linker_script(${COMPONENT_LIB} INTERFACE "${scripts}")
 # adds bootloader.ld to this target only after project()), so its section
 # statement is the first to match their input sections, and its INSERT puts
 # the section behind bootloader.ld's .iram_loader.text.
+#
+# On the P4, the gate and the rollback floor last in iram_loader_seg: with the
+# tfw_floor record they no longer fit iram_seg (layer0_p4.ld). Read first and
+# inserted behind .iram_loader.text as layer0.ld is on the C3.
 if(IDF_TARGET STREQUAL "esp32c3")
     target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/layer0.ld")
+elseif(IDF_TARGET STREQUAL "esp32p4")
+    target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/layer0_p4.ld")
 endif()

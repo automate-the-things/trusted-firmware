@@ -75,6 +75,7 @@ func main() {
 	authKey := flag.String("auth-key", "", "the PEM P-256 key -activate and -confirm sign OTA_AUTH with")
 	signed := flag.String("signed-image", "", "the sealed image whose trailer the authorizations name; -ota's if empty")
 	activate := flag.Int("activate", -1, "OTA_ACTIVATE the staged image in this mode, OTA_AUTH first; -1 for none")
+	activateFail := flag.Int("activate-fail", -1, "the status -activate's OTA_ACTIVATE after OTA_AUTH must fail with, or -1 for none")
 	confirm := flag.Bool("confirm", false, "OTA_CONFIRM the running trial, OTA_AUTH first")
 	info := flag.Bool("info", false, "print OTA_INFO for both slots")
 	timeout := flag.Duration("timeout", 10*time.Second, "how long one command may take")
@@ -176,7 +177,7 @@ func main() {
 		}
 		a := authorizer(*authKey, file)
 		if *activate >= 0 {
-			activateCheck(ctx, d, a, *activate)
+			activateCheck(ctx, d, a, *activate, *activateFail)
 		}
 		if *confirm {
 			confirmCheck(ctx, d, a)
@@ -641,7 +642,7 @@ func (s *signer) sign(msg []byte) [tfw.OTAAuthSigLen]byte {
 // application does not verify the signature. Layer 0 does, at the reset that
 // boots the trial, so a key the device was not paired with is taken here and
 // refused there.
-func activateCheck(ctx context.Context, d *tfw.Device, s *signer, mode int) {
+func activateCheck(ctx context.Context, d *tfw.Device, s *signer, mode, want int) {
 	m := tfw.OTAActivateAtReset
 	switch mode {
 	case 0:
@@ -657,6 +658,16 @@ func activateCheck(ctx context.Context, d *tfw.Device, s *signer, mode int) {
 	sig := s.sign(s.activateMessage(m))
 	if err := d.OTAAuth(ctx, sig); err != nil {
 		fail("ota auth", err)
+	}
+	if want >= 0 {
+		// A refusal the device must give with a valid OTA_AUTH, as the
+		// anti-rollback floor's for an image below it (#52).
+		if err := d.OTAActivate(ctx, m); !errors.As(err, &st) || int(st) != want {
+			fail("ota activate", fmt.Errorf("after OTA_AUTH: got %v, want status %d", err, want))
+		}
+		fmt.Printf("wirecheck: ota activate mode %d refused after OTA_AUTH with status %d, version %d\n",
+			m, want, s.version)
+		return
 	}
 	if err := d.OTAActivate(ctx, m); err != nil {
 		fail("ota activate", err)

@@ -1,4 +1,46 @@
-# ci-template: v1.80 security scans nightly, gitleaks on the PR diff, merge queue proof + v1.79 two-way runner overflow + v1.78 template-harness job (TEMPLATE_HARNESS_TEST=none) + v1.77 toolchain image by digest from ghcr.io + v1.76 ci:full INTEGRATION_PATTERN + v1.73 draft gate skip under the merge queue + v1.70 held gate under the merge queue only + v1.69 needs-owner hold + v1.68 queue label on merge_group only + v1.67 held PR runs + fast PR tier + v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group + hosted default on v1.63 main-only runner label + v1.62 pool overflow + v1.61 main-push group on v1.60 (customized)
+# ci-template: v1.81.1 — canonical CI for all first-party Go repos.
+# v1.81.1 (2026-12-04, Tenant Agent order 19:35Z, defect fix found on
+# trusted-firmware #1388, #1400 and #1402): ci.yml's pull_request trigger
+# never takes `labeled` or `unlabeled`, and CI Gate's `name:` is the literal
+# `CI Gate`, never an expression. trusted-firmware kept v1.70's `unlabeled`
+# customization (the type, an `unlabeled` clause in the preflight,
+# Signatures and CI Gate `if:`s and the concurrency group, and the gate
+# named `CI Gate` or `CI Gate (not run)` by an expression). Removing any
+# label but needs-owner started a run that skipped every job; a skipped job
+# never evaluates its name expression, so the newest run on the head carried
+# no `CI Gate` check and the merge queue said "Required status check CI Gate
+# is expected". A held run restarts by a re-run (v1.67 (1)). The template's
+# workflow text is unchanged; testdata/ci-trigger-gate-name-tests.py now
+# refuses either form, in the template and, given a path, in a
+# repository's own ci.yml.
+# v1.81 (2026-12-04, Tenant Agent order 12:40Z): (1) govulncheck returns to
+# the lint job on a pull request whose diff changes a go.mod or go.sum (the
+# v1.74 step, restored): step `govulncheck (go.mod or go.sum changed,
+# v1.81)`, on a pull_request run when preflight's `gomod` is true (a diff
+# that cannot be read counts as a change), with the network
+# (IN_IMAGE_NETWORK=bridge) for the vulnerability database. A finding exits
+# non-zero and fails the lint job, so CI Gate. Every other pull request
+# skips it and stays hermetic; the nightly scans.yml still covers main.
+# (2) A failed scheduled run is never silent: the new job `failure-issue`
+# (after CI Gate, not in it; it needs every job, `if: always()`) calls
+# failure-issue.yml v1 (ships beside this file) on every schedule run on
+# github.com. A failed run opens or updates the workflow's ONE issue,
+# `[failure-issue] CI failed on main`, listing the failed jobs, labelled
+# `main-fix` and `task:ready`, on the milestone "Dev complete" (without it,
+# and saying so, where it does not exist); the next green schedule run
+# closes it. It uses this run's GITHUB_TOKEN (`issues: write` on that job
+# only). nightly.yml v1.14, fuzz.yml v3, codeql.yml v1.1 and
+# toolchain-image.yml v2 take the same job. It never runs on pull_request
+# or merge_group.
+# (3) cancel-in-progress is an expression, true on a pull request only:
+# false on a push, on merge_group and on schedule. A superseded pull
+# request run is still cancelled (its group is its ref, refs/pull/<n>/merge);
+# a push to main, a queue run or a schedule run is never cancelled even if a
+# second run joins its group (a cancelled schedule run would open no failure
+# issue). code-review.yml v5.14.9 and signatures.yml v2 do the same;
+# docs-ci.yml v7 gets a group; the new pr-closed.yml v1 cancels a closed
+# pull request's queued and running pull_request runs and code-review runs
+# of that pull request only. testdata/ci-v181-tests.py holds the cases.
 # v1.80 (2026-12-03, Tenant Agent order 15:33Z): security scanning leaves
 # the pull request pipeline, and the merge queue stops repeating it.
 # (1) The lint job (the former Security job) no longer runs gosec (go-gosec
@@ -432,7 +474,8 @@
 # customized: no publish-images job yet: it waits on the release runner, RELEASE_RUNNER and an owner ruling (#615 slice 2).
 # customized: preflight keeps the v1.65/v1.66 balanced runs-on expression and its 10-minute timeout; v1.76's ubuntu-latest preflight is not adopted (the balanced runner pool, ruling 1149, DS-10280).
 # customized: v1.77's ghcr.io digest pull runs in the image job before the forge registry login, and make docker-images (scripts/ensure-image.sh, daemon first) reuses the pulled tag; image and lint-gates set no CI_IMAGE_NAMESPACE (Gitea retired, ruling 688), so off github.com the pull misses and the job builds.
-# customized: CI Gate keeps its `unlabeled` if: clause and its 10-minute timeout beside v1.73's draft skip; v1.30's 5-minute gate timeout is not adopted.
+# customized: CI Gate keeps its 10-minute timeout; v1.30's 5-minute gate timeout is not adopted.
+# v1.81.1 (2026-12-04, Tenant Agent order 19:35Z) drops v1.70's `unlabeled` customization: a skipped `unlabeled` run left the head with no CI Gate (trusted-firmware #1388, #1400, #1402).
 #
 # v1.49 (2026-11-20, Tenant Agent ruling 1047 (3) and (2), CI priority 1,
 # defect fix): the preflight job ran on ubuntu-latest on github.com, about
@@ -1341,6 +1384,12 @@
 # host-specific steps are guarded on github.server_url (devops.md §1).
 
 name: CI
+# v1.81 (Tenant Agent review 2026-12-04 15:00Z): a pull_request run's
+# run-name names its PR number, base and head, so pr-closed.yml cancels only
+# that PR's runs. A run's `pull_requests` list holds every open PR on its
+# head, so one branch with PRs into two bases would let closing one cancel the
+# other's CI. Every other event keeps a plain title: event and ref.
+run-name: "${{ github.event_name == 'pull_request' && format('CI: PR #{0} into {1} at {2}', github.event.pull_request.number, github.event.pull_request.base.ref, github.event.pull_request.head.sha) || format('CI: {0} on {1}', github.event_name, github.ref_name) }}"
 
 on:
   push:
@@ -1360,13 +1409,7 @@ on:
     # PR's next push or update-branch, or takes effect through
     # `workflow_dispatch`.
     # v1.35.3: `ready_for_review`, so a draft marked ready gets its run.
-    # v1.70 (Codex round 4 on trusted-firmware #1356): `unlabeled`, so removing
-    # needs-owner restarts the held run (CI Gate failed on it while
-    # CI_MERGE_QUEUE is not `true`). Removing any other label starts a run
-    # that takes its own concurrency group (it cancels nothing), skips
-    # Preflight, Signatures and CI Gate (so every job skips), and names its
-    # skipped gate `CI Gate (not run)`, never the required context.
-    types: [opened, synchronize, reopened, ready_for_review, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review]
   # v1.64: the merge queue. GitHub creates a run for each queue entry on its
   # gh-readonly-queue/main/* ref; CI Gate on that commit is what the queue
   # waits for. merge_group takes no branch filter here: the ruleset that
@@ -1402,11 +1445,19 @@ on:
 # v1.64: a merge_group run falls to the last branch, github.ref, which is its
 # queue ref (gh-readonly-queue/main/pr-<n>-<sha>): one group per queue entry,
 # so no queue run cancels another; the queue itself removes entries.
+# v1.81 (Tenant Agent order 2026-12-04 12:40Z; schedule added on review of
+# the template): cancel-in-progress is false on a push, on merge_group and
+# on schedule, so none is ever cancelled, and true on every other event (a
+# pull request's newer head cancels the older run). A schedule run keeps
+# `schedule-{repository}`: a second one waits for the first (ruling 255)
+# instead of cancelling it. Gitea 1.27.1, which never released a run
+# under v1.22.1's expression, is retired (ruling 688); a repository still
+# running on Gitea Actions keeps v1.80's literal `true`.
 concurrency:
 # v1.61 (adopted with v1.62, Tenant Agent order 2026-11-27 18:13Z): a push to
 # main is grouped by its sha, `main-push-{sha}`, and is never cancelled.
-  group: ${{ github.workflow }}-${{ github.event.action == 'unlabeled' && github.event.label.name != 'needs-owner' && format('unlabeled-{0}', github.run_id) || github.event_name == 'schedule' && format('schedule-{0}', github.repository) || github.ref == 'refs/heads/main' && github.event_name == 'push' && format('main-push-{0}', github.sha) || github.ref == 'refs/heads/main' && format('main-{0}', github.event_name) || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'schedule' && format('schedule-{0}', github.repository) || github.ref == 'refs/heads/main' && github.event_name == 'push' && format('main-push-{0}', github.sha) || github.ref == 'refs/heads/main' && format('main-{0}', github.event_name) || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' && github.event_name != 'merge_group' && github.event_name != 'schedule' }}
 
 permissions:
   contents: read
@@ -1534,9 +1585,6 @@ jobs:
   # v1.23: a lint-class check, so it stays on the PR tier.
   preflight:
     name: Preflight
-    # v1.70: an `unlabeled` run only when needs-owner comes off (the restart);
-    # every job but Signatures and CI Gate needs this one, so they skip too.
-    if: ${{ github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner' }}
     # v1.49 (Tenant Agent ruling 1047 (3), (2)): on github.com the Dells'
     # bigdisk pool, so no run waits in the hosted queue for its first ten
     # seconds of work; the repository variable CI_PREFLIGHT_RUNS_ON, runs-on
@@ -1607,6 +1655,7 @@ jobs:
       esp32: ${{ steps.esp32.outputs.esp32 }}   # CUSTOMIZE: ruling 218(9), below
       optee: ${{ steps.optee.outputs.optee }}   # CUSTOMIZE: #253, below
       lint_gates: ${{ steps.diff.outputs.lint_gates }}   # v1.30
+      gomod: ${{ steps.diff.outputs.gomod }}             # v1.81: the PR changes a go.mod or go.sum
       integration_paths: ${{ steps.diff.outputs.integration_paths }}   # v1.76
       verdict: ${{ steps.guard.outputs.verdict }}
       # v1.72 (#1368): the merge_group run that proved a `proven` main push.
@@ -2940,11 +2989,21 @@ jobs:
           # v1.76: integration_paths is false only on a ci:full PR whose
           # changed files all miss INTEGRATION_PATTERN; any doubt (the diff
           # unread or empty) runs Integration.
-          docs_only=false lint_gates=true integration_paths=true
+          docs_only=false lint_gates=true gomod=false integration_paths=true
           if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" = true ]; then
             if files=$(git diff --name-only --no-renames "$BASE...$HEAD") && [ -n "$files" ]; then
               printf '%s\n' "$files" | grep -qE "$INTEGRATION_PATTERN" || integration_paths=false
               printf '%s\n' "$files"
+            fi
+          fi
+          # v1.81 (the v1.74 rule): gomod is true on a PR whose diff changes a
+          # go.mod or go.sum in any module (sdk/go, test/integration/esp32,
+          # xkms), ci:full or not, and on a PR whose diff cannot be read.
+          if [ "$EVENT" = pull_request ]; then
+            if ! names=$(git diff --name-only --no-renames "$BASE...$HEAD"); then
+              gomod=true
+            elif printf '%s\n' "$names" | grep -qE '(^|/)go\.(mod|sum)$'; then
+              gomod=true
             fi
           fi
           if [ "$EVENT" = pull_request ] && [ "$CI_FULL_LABEL" != true ]; then
@@ -2956,11 +3015,14 @@ jobs:
               printf '%s\n' "$files"
             fi
           fi
-          echo "docs only: $docs_only; lint-gates: $lint_gates"
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "lint_gates=$lint_gates" >> "$GITHUB_OUTPUT"
+          echo "docs only: $docs_only; lint-gates: $lint_gates; go.mod or go.sum changed: $gomod"
           echo "integration paths: $integration_paths"
-          echo "integration_paths=$integration_paths" >> "$GITHUB_OUTPUT"
+          {
+            echo "docs_only=$docs_only"
+            echo "gomod=$gomod"
+            echo "lint_gates=$lint_gates"
+            echo "integration_paths=$integration_paths"
+          } >> "$GITHUB_OUTPUT"
 
       # CUSTOMIZE (trusted-firmware, ruling 218(9)): the ESP32 job (43 min on
       # the critical path of #256's 122-minute run) runs on a PR only when the
@@ -4001,6 +4063,22 @@ jobs:
             make --no-print-directory --eval 'ci-xkms-lint: ; @cd $(XKMS_DIR) && $(GO) mod verify && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(XKMS_TAGS)) ./...' ci-xkms-lint
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "$XKMS_LINT_SCRIPT"
 
+      # v1.81 (Tenant Agent order 2026-12-04 12:40Z): the v1.74 step is back.
+      # govulncheck runs on a pull request only when its diff changes a go.mod
+      # or go.sum (preflight output `gomod`, true too when the diff cannot be
+      # read), so a requirement change is checked before it merges; a finding
+      # exits non-zero and fails this job. It reads the vulnerability
+      # database, so the stage gets the network. CUSTOMIZE (trusted-firmware):
+      # the repository has three Go modules and no root module, so the step
+      # runs `make vuln`, the target scans.yml runs: go-govulncheck over
+      # GO_MODULES (sdk/go, test/integration/esp32) and xkms-vuln for xkms/,
+      # each with its own tag set.
+      - name: govulncheck (go.mod or go.sum changed, v1.81)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && github.event_name == 'pull_request' && needs.preflight.outputs.gomod == 'true' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make vuln GO_BUILD_TAGS='$GO_BUILD_TAGS'"
+
       - name: Tear down
         if: always()
         run: |
@@ -4223,10 +4301,16 @@ jobs:
     # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'push' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.esp32 == 'true')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') && !contains(needs.preflight.outputs.mq_skip, ',esp32-build,') }}   # v1.26
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
-    # CUSTOMIZE (ruling 220(j)): the 10 min before the stages that the
-    # esp32-qemu-test job's sum below counts, then esp32-build (2 min 39 s in
-    # run 68240): 10 + 3 = 13, plus margin.
-    timeout-minutes: 30
+    # CUSTOMIZE (ci-standard.md §12, measured 12-04): ceil(1.5 x the p95),
+    # the p95 a cold run. A run whose esp32 image is on neither the daemon
+    # nor the registry (an image-input change, a runner new to it) builds it
+    # in "Reuse the esp32 image" (idf_tools.py install): about 22 min. The
+    # firmware step then takes up to about 13 min, the three esp32-qemu links
+    # (DS-11216) about 3 min each, and checkout, disk and login about 2:
+    # 22 + 13 + 9 + 2 = 46, x 1.5 = 69. A warm run takes about 26 min. The
+    # old 30 counted the build only (10 + 3 + margin) and cancelled every
+    # cold run (PRs #1366, #1391, #1400).
+    timeout-minutes: 69
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       CI_CACHE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
@@ -4288,6 +4372,17 @@ jobs:
       # The ESP32-P4 firmware, built in the esp32 image.
       - name: make esp32-build (esp32 image)
         run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32p4-poe
+
+      # CUSTOMIZE (trusted-firmware, DS-11216): the three esp32-qemu images
+      # that make esp32-qemu-test builds, linked here without QEMU, so a
+      # bootloader or app that no longer fits (the esp32c3 iram_loader_seg
+      # overflow, #618) fails on the PR, not first on the push to main.
+      - name: make esp32-build (esp32c3 QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3
+      - name: make esp32-build (esp32c3 provisioning QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 ESP_APP_EXAMPLE=0
+      - name: make esp32-build (esp32 QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0
 
       - name: Tear down
         if: always()
@@ -5239,7 +5334,7 @@ jobs:
   signatures:
     name: Signatures
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner') }}   # v1.70
+    if: ${{ !github.event.pull_request.draft }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -5594,10 +5689,7 @@ jobs:
   # (v1.9, devops.md §8a: the alpha regime).
   ci-gate:
     timeout-minutes: 10
-    # v1.70: the required name only when the job can run. A skipped job
-    # reports success, so the gate of an `unlabeled` run of any label but
-    # needs-owner, which this `if:` skips, is `CI Gate (not run)`.
-    name: ${{ (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner') && 'CI Gate' || 'CI Gate (not run)' }}
+    name: CI Gate
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}   # v1.48
     # v1.29.3: on a schedule run the schedule guard decides. `busy` skips the
     # gate, so `CI / CI Gate (schedule)` posts `skipped` (Gitea 1.27.1 posts a
@@ -5627,7 +5719,7 @@ jobs:
     # gate is never the one a merge uses. Marking the PR ready starts a run
     # of its own (`ready_for_review`). With no merge queue a draft still
     # fails CI Gate (v1.70): a skipped required check counts as passed.
-    if: ${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') && (github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner')  && !(github.event_name == 'pull_request' && vars.CI_MERGE_QUEUE == 'true' && needs.preflight.result == 'success' && needs.preflight.outputs.verdict == 'held' && startsWith(needs.preflight.outputs.hold, 'draft')) }}
+    if: ${{ ((github.event_name == 'merge_group' || (startsWith(github.event_name, 'pull_request') && vars.CI_MERGE_QUEUE != 'true')) && always() || !cancelled()) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict != 'busy') && !(github.event_name == 'pull_request' && vars.CI_MERGE_QUEUE == 'true' && needs.preflight.result == 'success' && needs.preflight.outputs.verdict == 'held' && startsWith(needs.preflight.outputs.hold, 'draft')) }}
     # CUSTOMIZE: the repo's job list. Add every CUSTOMIZE job here AND as a
     # check line below; remove none of the template's jobs. CUSTOMIZE
     # (trusted-firmware): `lint` (v1.80) is the former security job without
@@ -5798,3 +5890,22 @@ jobs:
           check signatures  "${{ needs.signatures.result }}" pr   # v1.35
           check gitleaks    "${{ needs.gitleaks.result }}" diff   # v1.80
           exit $BAD
+
+  # v1.81 (Tenant Agent order 2026-12-04 12:40Z): a failed nightly run is
+  # never silent. On every schedule run on github.com this job calls
+  # failure-issue.yml v1: a failed run opens or updates the workflow's ONE
+  # issue listing the failed jobs (CI Gate only when no other job failed),
+  # labelled `main-fix` and `task:ready`, on the milestone "Dev complete";
+  # a green schedule run closes it. It is not in CI Gate's needs and is not
+  # a required check; it never runs on a pull_request, merge_group, push or
+  # dispatch run. CUSTOMIZE: needs lists every job above.
+  failure-issue:
+    name: Failure issue (schedule, v1.81)
+    needs: [preflight, row, image, unit, lint, cortex-m, esp32-build, esp32-qemu-test, optee-stack, optee, lint-gates, integration, soak, signatures, template-harness, gitleaks, ci-gate]
+    if: ${{ always() && github.server_url == 'https://github.com' && github.event_name == 'schedule' }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/failure-issue.yml
+    with:
+      needs: ${{ toJSON(needs) }}
+      gate-job: ci-gate
