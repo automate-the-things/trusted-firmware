@@ -110,12 +110,12 @@ target_linker_script(${COMPONENT_LIB} INTERFACE "${scripts}")
 # adds bootloader.ld to this target only after project()), so its section
 # statement is the first to match their input sections, and its INSERT puts
 # the section behind bootloader.ld's .iram_loader.text.
+#
+# On the P4, the gate and the rollback floor last in iram_loader_seg: with the
+# tfw_floor record they no longer fit iram_seg (layer0_p4.ld). Read first and
+# inserted behind .iram_loader.text as layer0.ld is on the C3.
 if(IDF_TARGET STREQUAL "esp32c3")
     target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/layer0.ld")
-endif()
-# On the P4, the gate and the rollback floor in iram_loader_seg: with the
-# tfw_floor record they no longer fit iram_seg (layer0_p4.ld), read first as
-# layer0.ld is on the C3.
-if(IDF_TARGET STREQUAL "esp32p4")
+elseif(IDF_TARGET STREQUAL "esp32p4")
     target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/layer0_p4.ld")
 endif()
