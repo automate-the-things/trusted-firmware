@@ -40,4 +40,10 @@ uint32_t tfw_dice_partition_uptime_ms(void);
  * platform glue and on host by the test. */
 tfw_status_t tfw_dice_partition_init_status(void);
 
+/* Gives the core its inputs at start and answers tfw_dice_core_init's status,
+ * or TFW_ERR_NOT_PROVISIONED when there are none. TF-M only, one of two files
+ * the build chooses: dice_inputs_dev.c (fixed test inputs, a development build
+ * only) or dice_inputs_none.c. */
+tfw_status_t tfw_dice_partition_inputs(void);
+
 #endif /* TFW_TZ_TFM_DICE_PARTITION_H */
