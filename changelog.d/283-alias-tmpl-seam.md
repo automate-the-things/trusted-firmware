@@ -11,4 +11,7 @@
   versions (the claims length, the prefix lengths, the UEID's offset in the
   claims set that the CSR's PermanentIdentifier reads, the CSR's length forms
   and the step counts) comes from the selected version's header, so a new
-  version is file selection only (#1404).
+  version is file selection only (#1404). Version 2's prefixes are sized by
+  their initializers and asserted against those lengths, so a short one fails
+  the build, and a host test verifies a minted version-2 certificate's
+  signature over the TBS bytes it pages out.
