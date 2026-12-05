@@ -40,22 +40,34 @@
  * statement is the first to match those input sections: ld maps input sections
  * to output sections before it acts on INSERT, so .iram_loader.text's
  * *liblog.a:(.text.*) does not take them. INSERT AFTER .iram_loader.text then
- * lays the section out behind IDF's, in the same region. Its start is aligned
- * (ALIGN on the section, not inside it): it becomes a segment of its own in the
- * bootloader image, and the ROM refuses an image (secure boot: "Invalid image
- * block") whose segment loads at an address that is not word-aligned, which
- * .iram_loader.text's end need not be. bootloader.ld, a -T
- * script read after this one, is still the link's script: no default script
- * comes in. The region is declared by bootloader.ld, read after: ld warns that
- * it is not yet declared, then that bootloader.ld redeclares it, and the
- * declaration applies to it.
+ * lays the section out behind IDF's, in the same region. Its start is aligned:
+ * it becomes a segment of its own in the bootloader image, and the ROM refuses
+ * an image (secure boot: "Invalid image block") whose segment loads at an
+ * address that is not word-aligned, which .iram_loader.text's end need not be.
+ * bootloader.ld, a -T script read after this one, is still the link's script:
+ * no default script comes in.
+ *
+ * iram_loader_seg is declared once, by bootloader.ld's MEMORY, and this script
+ * never names it as a region: read first, a "> iram_loader_seg" here made ld
+ * create the region undeclared ("not declared"), and bootloader.ld's MEMORY
+ * then redeclared it (DS-11412). So the section takes an address instead, the
+ * end of .iram_loader.text rounded up to 16 bytes, which is where the region
+ * would have put it, and its LMA is that address. Should IDF ever place a
+ * section after .iram_loader.text in the region, ld's own section-overlap
+ * check refuses the link rather than lay the two on top of each other. The
+ * ASSERT keeps the bound "> iram_loader_seg" kept: ORIGIN and LENGTH are
+ * evaluated once every script is read, so they name bootloader.ld's
+ * declaration and declare nothing.
  */
 SECTIONS
 {
-  .iram_loader.text.rtc_clk : ALIGN (16)
+  .iram_loader.text.rtc_clk ALIGN (ADDR (.iram_loader.text) + SIZEOF (.iram_loader.text), 16) : ALIGN (16)
   {
     *(.literal.esp_log_early_timestamp .text.esp_log_early_timestamp)
     *libesp_hw_support.a:rtc_clk.*(.iram1 .iram1.*)
-  } > iram_loader_seg
+  }
+  ASSERT (ADDR (.iram_loader.text.rtc_clk) + SIZEOF (.iram_loader.text.rtc_clk)
+          <= ORIGIN (iram_loader_seg) + LENGTH (iram_loader_seg),
+          "layer0.ld: .iram_loader.text.rtc_clk overflows iram_loader_seg")
 }
 INSERT AFTER .iram_loader.text;

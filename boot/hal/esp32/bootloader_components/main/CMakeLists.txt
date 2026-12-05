@@ -90,7 +90,8 @@ target_linker_script(${COMPONENT_LIB} INTERFACE "${scripts}")
 # grows (layer0.ld). ld reads layer0.ld before bootloader.ld (the subproject
 # adds bootloader.ld to this target only after project()), so its section
 # statement is the first to match their input sections, and its INSERT puts
-# the section behind bootloader.ld's .iram_loader.text.
+# the section behind bootloader.ld's .iram_loader.text. layer0.ld never names
+# iram_loader_seg as a region, which bootloader.ld alone declares.
 if(IDF_TARGET STREQUAL "esp32c3")
     target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/layer0.ld")
 endif()
