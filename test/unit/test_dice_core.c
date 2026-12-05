@@ -117,6 +117,12 @@ static uint8_t  s_derived_from[TFW_DICE_KEY_COUNT][32];
 static uint8_t  s_derived_label[TFW_DICE_KEY_COUNT][32];
 static uint8_t  s_derived_label_len[TFW_DICE_KEY_COUNT];
 
+static uint8_t  s_last_hash[32];
+static int      s_last_hash_has_ueid;
+static unsigned s_dev_signs, s_dev_unbound;
+
+static int contains(const uint8_t *hay, uint16_t n, const uint8_t *needle, uint16_t m);
+
 static int refuse(int op)
 {
     s_calls[op]++;
@@ -135,6 +141,8 @@ static tfw_status_t c_sha256(const uint8_t *data, uint16_t len, uint8_t out[32])
     if (refuse(OP_SHA)) { return TFW_ERR_CRYPTO; }
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_crypto_soft.sha256(data, len, out));
     mark(out, 32u, 0xFFu);
+    memcpy(s_last_hash, out, 32u);
+    s_last_hash_has_ueid = contains(data, len, UEID, sizeof UEID);
     return TFW_OK;
 }
 
@@ -160,6 +168,16 @@ static tfw_status_t c_sign(tfw_dice_key_t key, const uint8_t digest[32], uint8_t
 {
     if (refuse(OP_SIGN)) { return TFW_ERR_CRYPTO; }
     memcpy(s_signed[key], digest, 32u);
+    /* The signing rule (ADR #15): a DeviceID signature is only ever over the
+     * provider's hash, just taken, of bytes carrying the core's UEID, never
+     * over a digest the caller passed. */
+    if (key == TFW_DICE_KEY_DEVICEID) {
+        s_dev_signs++;
+        if (memcmp(digest, s_last_hash, 32u) != 0 || !s_last_hash_has_ueid ||
+            memcmp(digest, DIGEST, 32u) == 0) {
+            s_dev_unbound++;
+        }
+    }
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_crypto_soft.p256_sign(key, digest, sig));
     mark(sig, 64u, 0xA5u);
     memcpy(s_sig_out[key], sig, 64u);
@@ -628,6 +646,60 @@ static void test_csr_refusals_clear_and_write_nothing(void)
     refuse_and_check(run_csr, OP_SIGN, 1u);
 }
 
+/* --- The signing rule: every exported operation, caller-chosen bytes in --- */
+
+static tfw_status_t run_clear(uint8_t *out) { (void)out; tfw_dice_core_clear(); return TFW_OK; }
+static tfw_status_t run_cert_chosen(uint8_t *out)
+{
+    uint16_t t = 0u;
+    uint8_t  g = 0u;
+    return tfw_dice_core_alias_cert(DIGEST, 0u, out, 255u, &t, &g);
+}
+static tfw_status_t run_attest_chosen(uint8_t *out) { return tfw_dice_core_attest(DIGEST, BOOT, UPTIME, out); }
+static tfw_status_t run_csr_chosen(uint8_t *out) { return tfw_dice_core_csr(DIGEST, out); }
+
+typedef struct {
+    const char *name;
+    run_fn      run;
+    unsigned    deviceid_signs;
+} core_op_t;
+
+/* Every tfw_dice_core_* in dice_core.h; a new one joins this list. The
+ * caller's bytes are DIGEST wherever the operation takes any. */
+static const core_op_t OPS[] = {
+    { "init",         run_init,          0u },
+    { "deviceid_pub", run_deviceid,      0u },
+    { "alias_pub",    run_alias_pub,     0u },
+    /* The one operation that signs the caller's digest: with the alias key. */
+    { "alias_sign",   run_sign,          0u },
+    { "alias_cert",   run_cert_chosen,   1u },
+    { "attest",       run_attest_chosen, 1u },
+    { "csr",          run_csr_chosen,    1u },
+    { "clear",        run_clear,         0u },
+};
+
+static void test_no_operation_signs_caller_chosen_bytes_with_deviceid(void)
+{
+    uint8_t buf[255];
+
+    for (size_t i = 0u; i < sizeof OPS / sizeof OPS[0]; i++) {
+        if (OPS[i].run != run_init) {
+            TEST_ASSERT_EQUAL(TFW_OK, init_with(&COUNTING));
+        }
+        memset(s_signed, 0, sizeof s_signed);
+        memset(s_last_hash, 0, sizeof s_last_hash);
+        s_dev_signs = 0u;
+        s_dev_unbound = 0u;
+        TEST_ASSERT_EQUAL_MESSAGE(TFW_OK, OPS[i].run(buf), OPS[i].name);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(OPS[i].deviceid_signs, s_dev_signs, OPS[i].name);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(0u, s_dev_unbound, OPS[i].name);
+        if (OPS[i].run == run_sign) {
+            TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(DIGEST, s_signed[TFW_DICE_KEY_ALIAS], 32,
+                                                 OPS[i].name);
+        }
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -646,5 +718,6 @@ int main(void)
     RUN_TEST(test_soft_csr_is_the_soft_tier_signature_by_deviceid);
     RUN_TEST(test_csr_signs_the_providers_hash_of_the_cri);
     RUN_TEST(test_csr_refusals_clear_and_write_nothing);
+    RUN_TEST(test_no_operation_signs_caller_chosen_bytes_with_deviceid);
     return UNITY_END();
 }
