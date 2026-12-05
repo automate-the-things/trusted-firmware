@@ -41,7 +41,7 @@
  *   30 81 FF                    UccsEvidence ::= SEQUENCE {
  *   04 81 FC                      uccs OCTET STRING }  -- THE HOLE, 252
  */
-const uint8_t tfw_alias_tmpl_prefix[TFW_ALIAS_TBS_PREFIX_LEN] TFW_PROGMEM = {
+const uint8_t tfw_alias_tmpl_prefix[] TFW_PROGMEM = {
     /* TBSCertificate SEQUENCE, 0x01F5 = 501 bytes of content */
     0x30, 0x82, 0x01, 0xF5,
     /* version [0] EXPLICIT INTEGER 2 -- v3 */
@@ -105,6 +105,10 @@ _Static_assert(EXTS_SEQ_LEN == 0x0126u, "the SEQUENCE OF is not 30 82 01 26");
 _Static_assert(EXTS_TAG_LEN == 0x012Au, "extensions [3] is not A3 82 01 2A");
 _Static_assert(TBS_LEN - 4u == 0x01F5u, "the TBSCertificate is not 30 82 01 F5");
 _Static_assert(TBS_PREFIX_LEN == 253u, "the TBS template prefix changed size");
+/* Declared [] (review round 28, L2): a short initializer would otherwise be
+ * zero-filled to the header's length and pass every size check. */
+_Static_assert(sizeof tfw_alias_tmpl_prefix == TFW_ALIAS_TBS_PREFIX_LEN,
+               "the TBS prefix initializer is not TFW_ALIAS_TBS_PREFIX_LEN bytes");
 _Static_assert(TBS_LEN == 505u, "the TBSCertificate changed size");
 
 /* The extensions field's constant part: [3], the SEQUENCE OF, the DiceTcbInfo
@@ -155,7 +159,7 @@ _Static_assert(sizeof tfw_alias_tmpl_steps / sizeof tfw_alias_tmpl_steps[0]
  * SEQUENCE OF, [3] and the TBS each grow by one -- the last three in the 82
  * form here. These are the only bytes that differ from the TBS prefix.
  */
-const uint8_t tfw_alias_tmpl_soft_prefix[TFW_ALIAS_SOFT_PREFIX_LEN] TFW_PROGMEM = {
+const uint8_t tfw_alias_tmpl_soft_prefix[] TFW_PROGMEM = {
     0x30, 0x82, 0x01, 0xF6,
     0xA3, 0x82, 0x01, 0x2B, 0x30, 0x82, 0x01, 0x27,
     0x30, 0x10, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x06,
@@ -168,6 +172,10 @@ const uint8_t tfw_alias_tmpl_soft_prefix[TFW_ALIAS_SOFT_PREFIX_LEN] TFW_PROGMEM 
 _Static_assert(sizeof tfw_alias_tmpl_soft_prefix
                    == SOFT_TBS_HDR_LEN + SOFT_TCB_EXT_LEN,
                "the software root's template changed size");
+/* Declared [] (review round 28, L2): a short initializer would otherwise be
+ * zero-filled to the header's length and pass every size check. */
+_Static_assert(sizeof tfw_alias_tmpl_soft_prefix == TFW_ALIAS_SOFT_PREFIX_LEN,
+               "the software root's prefix initializer is not TFW_ALIAS_SOFT_PREFIX_LEN bytes");
 _Static_assert(SOFT_TBS_LEN == 506u && SOFT_TBS_LEN - 4u == 0x01F6u,
                "the software root's TBS is not 30 82 01 F6");
 _Static_assert(EXTS_TAG_LEN + 1u == 0x012Bu && EXTS_SEQ_LEN + 1u == 0x0127u,

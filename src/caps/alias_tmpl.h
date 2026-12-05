@@ -54,8 +54,11 @@
 #define TFW_ALIAS_TBS_OFF_SIG_ALG 19u
 #define TFW_ALIAS_SIG_ALG_LEN     12u
 
-extern const uint8_t tfw_alias_tmpl_prefix[TFW_ALIAS_TBS_PREFIX_LEN] TFW_PROGMEM;
-extern const uint8_t tfw_alias_tmpl_soft_prefix[TFW_ALIAS_SOFT_PREFIX_LEN] TFW_PROGMEM;
+/* Unsized, so a template file that defines a prefix with [] takes its size
+ * from its own initializer and asserts it against the length above: a short
+ * initializer is a compile error, not a zero-filled tail. */
+extern const uint8_t tfw_alias_tmpl_prefix[] TFW_PROGMEM;
+extern const uint8_t tfw_alias_tmpl_soft_prefix[] TFW_PROGMEM;
 extern const tfw_tmpl_step_t tfw_alias_tmpl_steps[TFW_ALIAS_CERT_STEPS] TFW_PROGMEM;
 extern const tfw_tmpl_step_t tfw_alias_tmpl_soft_steps[TFW_ALIAS_SOFT_CERT_STEPS] TFW_PROGMEM;
 
