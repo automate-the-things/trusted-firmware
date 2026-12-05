@@ -6,5 +6,3 @@
   the floor in the other instead of reading floor 0. A read-back that fails is
   read again; failing twice, layer 0 logs it, keeps the trial and resets, so a
   floor that did rise is never paired with a fallback to the slot it refuses.
-  The ESP32-P4 bootloader places layer 0's code after IDF's in
-  `iram_loader_seg`, as the C3 does.
