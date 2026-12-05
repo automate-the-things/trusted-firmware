@@ -37,8 +37,11 @@
  * TFW_ALIAS_CLAIMS_UEID_LEN, where the UEID bstr's bytes sit in the claims set,
  * which the CSR's PermanentIdentifier spells in hex; and the CSR's Extensions header
  * form (TFW_ALIAS_CSR_EXTS_HDR_LEN, TFW_ALIAS_CSR_DER_LEN) and its
- * CertificationRequestInfo length (TFW_ALIAS_CSR_CRI_LEN). Literals, asserted
- * in the template file against the bytes. */
+ * CertificationRequestInfo length (TFW_ALIAS_CSR_CRI_LEN); and the step tables'
+ * counts, TFW_ALIAS_CERT_STEPS and TFW_ALIAS_SOFT_CERT_STEPS, the certificate's,
+ * whose last step is Certificate.signatureAlgorithm and is read only by the
+ * windowing pass. Literals, asserted in the template file against the bytes.
+ * A version that changes any of them changes its own header, never this one. */
 #include TFW_ALIAS_TMPL_HEADER
 
 /* The TBSCertificate the prefix heads, for the element root and for the
@@ -50,11 +53,6 @@
  * repeats after it. */
 #define TFW_ALIAS_TBS_OFF_SIG_ALG 19u
 #define TFW_ALIAS_SIG_ALG_LEN     12u
-
-/* Step counts: the certificate's, whose last step is Certificate.
- * signatureAlgorithm and is read only by the windowing pass. */
-#define TFW_ALIAS_CERT_STEPS      8u
-#define TFW_ALIAS_SOFT_CERT_STEPS 10u
 
 extern const uint8_t tfw_alias_tmpl_prefix[TFW_ALIAS_TBS_PREFIX_LEN] TFW_PROGMEM;
 extern const uint8_t tfw_alias_tmpl_soft_prefix[TFW_ALIAS_SOFT_PREFIX_LEN] TFW_PROGMEM;
