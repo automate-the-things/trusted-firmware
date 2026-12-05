@@ -818,6 +818,76 @@ static void test_floor_write_of_a_third_copy_is_refused(void)
     TEST_ASSERT_EQUAL_INT(0, writes);
 }
 
+/* A flash read that fails is TFW_ERR_INTERNAL, never a floor: the copy it
+ * failed on is left as the caller had it, so no zero floor can come back. */
+static void test_a_failed_floor_read_is_internal(void)
+{
+    uint8_t a[TFW_L0_FLOOR_LEN];
+    uint8_t b[TFW_L0_FLOOR_LEN];
+    uint8_t want[TFW_L0_FLOOR_LEN];
+    int     at;
+
+    memset(want, 0x5Au, sizeof want);
+    for (at = 1; at <= 2; at++) {                         /* copy a, then copy b */
+        setUp();
+        add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+        memset(&flash.bytes[FLOOR_OFF], 0x00u, TFW_L0_FLOOR_LEN);
+        memset(&flash.bytes[FLOOR_OFF + FLOOR_SPAN], 0x00u, TFW_L0_FLOOR_LEN);
+        memset(a, 0x5Au, sizeof a);
+        memset(b, 0x5Au, sizeof b);
+        read_fail_at = at;
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_l0_floor_read(a, b));
+        TEST_ASSERT_EQUAL_INT(at, reads);                 /* stops at the failure */
+        if (at == 1) {
+            TEST_ASSERT_EQUAL_HEX8_ARRAY(want, a, sizeof a);
+        }
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(want, b, sizeof b);
+    }
+}
+
+/* An erase that fails is TFW_ERR_INTERNAL, writes nothing and leaves both
+ * copies as they were. */
+static void test_a_failed_floor_erase_is_internal(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {1, 2, 3, 4, 5, 6, 7};
+    static uint8_t       before[2u * FLOOR_SPAN];
+    uint8_t              copy;
+
+    for (copy = 0u; copy <= 1u; copy++) {
+        setUp();
+        add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+        fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+        memcpy(before, &flash.bytes[FLOOR_OFF], sizeof before);
+        erase_fails = true;
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_l0_floor_write(copy, rec));
+        TEST_ASSERT_EQUAL_INT(1, erases);
+        TEST_ASSERT_EQUAL_INT(0, writes);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(before, &flash.bytes[FLOOR_OFF], sizeof before);
+    }
+}
+
+/* A write that fails is TFW_ERR_INTERNAL and leaves the other copy as it was. */
+static void test_a_failed_floor_write_is_internal(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {1, 2, 3, 4, 5, 6, 7};
+    uint8_t              other[FLOOR_SPAN];
+    uint8_t              copy;
+    uint32_t             other_off;
+
+    for (copy = 0u; copy <= 1u; copy++) {
+        setUp();
+        add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+        fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+        other_off = FLOOR_OFF + (copy == 0u ? FLOOR_SPAN : 0u);
+        memcpy(other, &flash.bytes[other_off], sizeof other);
+        write_fails = true;
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_l0_floor_write(copy, rec));
+        TEST_ASSERT_EQUAL_INT(1, erases);
+        TEST_ASSERT_EQUAL_INT(1, writes);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(other, &flash.bytes[other_off], sizeof other);
+    }
+}
+
 /* Every floor partition the store cannot use fails closed: TFW_ERR_CRC,
  * which l0_floor_store.c reads as "no record", never as floor 0; the
  * caller's buffers are untouched and nothing is erased or written. */
@@ -1327,6 +1397,9 @@ int main(void)
     RUN_TEST(test_floor_write_of_copy_b_lands_one_span_on_and_keeps_copy_a);
     RUN_TEST(test_floor_write_of_copy_a_lands_at_0_and_keeps_copy_b);
     RUN_TEST(test_floor_write_of_a_third_copy_is_refused);
+    RUN_TEST(test_a_failed_floor_read_is_internal);
+    RUN_TEST(test_a_failed_floor_erase_is_internal);
+    RUN_TEST(test_a_failed_floor_write_is_internal);
     RUN_TEST(test_floor_without_the_partition_fails_closed);
     RUN_TEST(test_floor_partition_smaller_than_two_copies_fails_closed);
     RUN_TEST(test_floor_partition_off_a_sector_boundary_fails_closed);
