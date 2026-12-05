@@ -264,6 +264,27 @@ static void test_each_psa_error_is_crypto_and_writes_nothing(void)
     }
 }
 
+/* clear destroys both keys; the slots are empty after it, and a second
+ * clear asks PSA for nothing. */
+static void test_clear_destroys_both_keys(void)
+{
+    psa_key_id_t dev, alias;
+    uint8_t      pub[64];
+
+    derive_both();
+    dev = psa_fake_made_id(0u);
+    alias = psa_fake_made_id(1u);
+    P->clear();
+    TEST_ASSERT_FALSE(psa_fake_key_alive(dev));
+    TEST_ASSERT_FALSE(psa_fake_key_alive(alias));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_live_keys());
+    TEST_ASSERT_EQUAL_UINT(2u, psa_fake_calls(PSA_FAKE_DESTROY));
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_public(TFW_DICE_KEY_DEVICEID, pub));
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_public(TFW_DICE_KEY_ALIAS, pub));
+    P->clear();
+    TEST_ASSERT_EQUAL_UINT(2u, psa_fake_calls(PSA_FAKE_DESTROY));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -273,5 +294,6 @@ int main(void)
     RUN_TEST(test_derive_replaces_and_destroys_the_slots_key);
     RUN_TEST(test_empty_slot_and_bad_arguments_are_refused);
     RUN_TEST(test_each_psa_error_is_crypto_and_writes_nothing);
+    RUN_TEST(test_clear_destroys_both_keys);
     return UNITY_END();
 }

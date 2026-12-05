@@ -1466,6 +1466,14 @@ $(HOST_DIR)/test_dice_crypto_psa: test/unit/test_dice_crypto_psa.c src/tz/tfm/di
                                   src/crypto/deviceid_p256.c src/core/secure_zero.c \
                                   src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# test_dice_core.c's slice 1 and 2 vectors, unchanged, over the PSA provider
+# in place of the soft one: the same file built with its provider renamed.
+$(HOST_DIR)/test_dice_core_psa: test/unit/test_dice_core.c src/tz/dice_core.c src/tz/tfm/dice_crypto_psa.c \
+                                test/mock/psa_fake.c src/crypto/deviceid_p256.c src/caps/attest.c \
+                                src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/uccs.c \
+                                src/core/reader.c src/core/writer.c src/core/secure_zero.c \
+                                src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Dtfw_dice_crypto_soft=tfw_dice_crypto_psa -o $@ $^ $(EXTRA_LDFLAGS)
 # The tenant-key verify an HSM image links in place of the soft provider's
 # refusal (mk/firmware.mk HSM_SRCS), on the literal policy signature.
 $(HOST_DIR)/test_verify_p256: test/unit/test_verify_p256.c src/crypto/soft/verify_p256.c \
@@ -1775,7 +1783,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_storage_2560 $(HOST_DIR)/test_sha256_small $(HOST_DIR)/test_sha256_small_mutate \
                     $(HOST_DIR)/test_board_lookup_mutate \
                     $(HOST_DIR)/test_deviceid_p256 $(HOST_DIR)/test_deviceid_p256_mutate $(HOST_DIR)/test_soft_id_p256 $(HOST_DIR)/test_dice_evidence $(HOST_DIR)/test_dice_service $(HOST_DIR)/test_dice_core \
-                    $(HOST_DIR)/test_dice_crypto_psa \
+                    $(HOST_DIR)/test_dice_crypto_psa $(HOST_DIR)/test_dice_core_psa \
                     $(HOST_DIR)/test_ota_trial_block_mutate $(HOST_DIR)/test_provision_atecc_mutate \
                     $(HOST_DIR)/test_suit_integrated \
                     $(HOST_DIR)/test_suit_integrated_mutate \

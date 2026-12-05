@@ -22,7 +22,7 @@ typedef struct {
 } fake_key_t;
 
 static fake_key_t           s_keys[FAKE_KEYS];
-static psa_key_id_t         s_next_id;
+static psa_key_id_t         s_next_id = 0x100u;  /* never PSA_KEY_ID_NULL */
 static unsigned             s_calls[PSA_FAKE_CALL_COUNT];
 static unsigned             s_fail_at[PSA_FAKE_CALL_COUNT];
 static psa_status_t         s_fail_status[PSA_FAKE_CALL_COUNT];
