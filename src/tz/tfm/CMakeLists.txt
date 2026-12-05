@@ -1,0 +1,87 @@
+#-------------------------------------------------------------------------------
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: commercial
+#
+# The DICE partition's build inside TF-M (#608), added by TF-M through
+# TFM_EXTRA_PARTITION_PATHS (scripts/tfm-build.sh). The partition is the
+# dispatch, its TF-M glue, the DICE core over the PSA Crypto provider and the
+# certificate and CSR builders the core reaches; no src/crypto/ code.
+#-------------------------------------------------------------------------------
+cmake_policy(SET CMP0079 NEW)
+
+if (NOT TFW_PARTITION_DICE)
+    return()
+endif()
+
+set(TFW_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
+set(TFW_DICE_GENERATED ${CMAKE_BINARY_DIR}/generated/secure_fw/partitions/tfw_dice)
+
+add_library(tfm_app_rot_partition_tfw_dice STATIC)
+
+target_sources(tfm_app_rot_partition_tfw_dice
+    PRIVATE
+        dice_partition.c
+        dice_partition_tfm.c
+        dice_crypto_psa.c
+        ${TFW_ROOT}/src/tz/dice_core.c
+        ${TFW_ROOT}/src/caps/alias.c
+        ${TFW_ROOT}/src/caps/alias_tmpl_v1.c
+        ${TFW_ROOT}/src/caps/csr.c
+        ${TFW_ROOT}/src/caps/tmpl.c
+        ${TFW_ROOT}/src/caps/uccs.c
+        ${TFW_ROOT}/src/core/reader.c
+        ${TFW_ROOT}/src/core/writer.c
+        ${TFW_ROOT}/src/core/secure_zero.c
+)
+
+# The sources TF-M generates from tfw_dice.yaml. Never run; generated names
+# and the dead-code link assumption unverified: this build has not run yet, so
+# these file names and the assumption that the linker drops the core's unused
+# code are unchecked until the first real build.
+target_sources(tfm_app_rot_partition_tfw_dice
+    PRIVATE
+        ${TFW_DICE_GENERATED}/auto_generated/intermedia_tfw_dice.c
+)
+target_sources(tfm_partitions
+    INTERFACE
+        ${TFW_DICE_GENERATED}/auto_generated/load_info_tfw_dice.c
+)
+
+target_include_directories(tfm_app_rot_partition_tfw_dice
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${TFW_ROOT}/include
+        ${TFW_ROOT}/src
+        ${TFW_DICE_GENERATED}
+)
+target_include_directories(tfm_partitions
+    INTERFACE
+        ${TFW_DICE_GENERATED}
+)
+
+# The fixed test DICE inputs (dice_partition_tfm.c) are compiled only in a
+# development build: scripts/tfm-build.sh --dev-inputs, make tfm-secure-dev.
+# Without it the core stays uninitialised and answers TFW_ERR_NOT_PROVISIONED.
+option(TFW_DICE_DEV_INPUTS "DICE partition: fixed test inputs (development only)" OFF)
+if (TFW_DICE_DEV_INPUTS)
+    target_compile_definitions(tfm_app_rot_partition_tfw_dice
+        PRIVATE
+            TFW_DICE_DEV_INPUTS
+    )
+endif()
+
+target_link_libraries(tfm_app_rot_partition_tfw_dice
+    PRIVATE
+        platform_s
+        tfm_sprt
+)
+
+target_link_libraries(tfm_partitions
+    INTERFACE
+        tfm_app_rot_partition_tfw_dice
+)
+
+target_compile_definitions(tfm_config
+    INTERFACE
+        TFW_PARTITION_DICE
+)
