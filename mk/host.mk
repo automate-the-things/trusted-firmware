@@ -1461,7 +1461,8 @@ $(HOST_DIR)/test_dice_core: test/unit/test_dice_core.c src/tz/dice_core.c src/tz
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The DICE core's PSA Crypto provider (#608 slice 3) over the host PSA fake,
 # which makes its keys and signatures with src/crypto/.
-$(HOST_DIR)/test_dice_crypto_psa: test/unit/test_dice_crypto_psa.c test/mock/psa_fake.c \
+$(HOST_DIR)/test_dice_crypto_psa: test/unit/test_dice_crypto_psa.c src/tz/tfm/dice_crypto_psa.c \
+                                  test/mock/psa_fake.c \
                                   src/crypto/deviceid_p256.c src/core/secure_zero.c \
                                   src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
