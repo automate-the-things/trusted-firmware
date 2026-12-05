@@ -1475,7 +1475,10 @@ $(HOST_DIR)/test_dice_core_psa: test/unit/test_dice_core.c src/tz/dice_core.c sr
                                 src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Dtfw_dice_crypto_soft=tfw_dice_crypto_psa -o $@ $^ $(EXTRA_LDFLAGS)
 # The DICE partition's PSA service dispatch through the PSA service fake.
-$(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c test/mock/psa_fake.c \
+$(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c src/tz/tfm/dice_partition.c test/mock/psa_fake.c \
+                                 src/tz/dice_core.c src/tz/dice_crypto_soft.c src/caps/attest.c \
+                                 src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/uccs.c \
+                                 src/core/reader.c src/core/writer.c \
                                  src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
