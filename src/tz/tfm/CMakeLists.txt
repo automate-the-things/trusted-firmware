@@ -34,7 +34,10 @@ target_sources(tfm_app_rot_partition_tfw_dice
         ${TFW_ROOT}/src/core/secure_zero.c
 )
 
-# The sources TF-M generates from tfw_dice.yaml.
+# The sources TF-M generates from tfw_dice.yaml. Never run; generated names
+# and the dead-code link assumption unverified: this build has not run yet, so
+# these file names and the assumption that the linker drops the core's unused
+# code are unchecked until the first real build.
 target_sources(tfm_app_rot_partition_tfw_dice
     PRIVATE
         ${TFW_DICE_GENERATED}/auto_generated/intermedia_tfw_dice.c
