@@ -372,7 +372,9 @@ floor: a two-copy, CRC-checked record in the `tfw_floor` partition
 `boot/hal/esp32/l0_floor_store.c`, from `check_slot` in
 `boot/hal/esp32/boot_l0.c`) and by the application at `OTA_ACTIVATE` and
 `OTA_INFO` (`floor_now`, `src/hal/esp32/hal_ota.c`), and written only by layer
-0 after it verifies a confirm. Both copies erased is a fresh device at floor 0;
+0 after it verifies a confirm. An application running on a partition table
+with no `tfw_floor` (a new application on the old table) takes the eFuse
+secure version, the old bootloader's floor, instead. Both copies erased is a fresh device at floor 0;
 a record that is lost boots nothing. It holds against a remote downgrade, not
 against someone who can write the flash (`docs/ota/README.md`, "Where the
 anti-rollback floor lives"). With `TFW_L0_FUSE_FLOOR` the floor in force is
