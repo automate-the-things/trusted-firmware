@@ -457,6 +457,83 @@ static void test_the_v2_certificate_spans_the_bounds_tmpl_h_states(void)
     TEST_ASSERT_TRUE(der_exact(got, 597u));
 }
 
+/* The header length of the minimal-DER TLV at p: 2, 3 or 4. */
+static uint16_t der_hdr(const uint8_t *p)
+{
+    return (uint16_t)(p[1] < 0x80u ? 2u : (p[1] == 0x81u ? 3u : 4u));
+}
+
+/* One INTEGER of an ECDSA-Sig-Value, a minimal positive DER integer, written
+ * right-aligned into 32 bytes. The offset past it. */
+static uint16_t sig_int(const uint8_t *p, uint8_t out[32])
+{
+    uint16_t n = p[1];
+    const uint8_t *v = &p[2];
+
+    TEST_ASSERT_EQUAL_HEX8(0x02u, p[0]);
+    TEST_ASSERT_TRUE(n >= 1u && n <= 33u);
+    if (n == 33u) {
+        TEST_ASSERT_EQUAL_HEX8(0x00u, v[0]);
+        v++;
+        n--;
+    }
+    memset(out, 0, 32u);
+    memcpy(&out[32u - n], v, n);
+    return (uint16_t)(2u + p[1]);
+}
+
+/* Review round 28 (L1): the signature in the certificate the device paged out
+ * verifies, under the element's DeviceID public key, over SHA-256 of the TBS
+ * bytes as paged -- not over a digest rebuilt from the parts -- so a step
+ * table that hashed other bytes than it pages out fails here. */
+static void test_the_v2_signature_is_over_the_tbs_the_device_paged_out(void)
+{
+    uint8_t  doc[CERT_MAX];
+    uint8_t  digest[TFW_SHA256_LEN];
+    uint8_t  sig[TFW_SIG_LEN];
+    const uint8_t *pub;
+    uint16_t n, off, tbs_len, alg_len, bits_len;
+
+    provision();
+    pub = tfw_model_deviceid_public();
+    TEST_ASSERT_NOT_NULL(pub);
+    n = mint_and_page(doc);
+    TEST_ASSERT_TRUE(der_exact(doc, n));
+
+    /* Certificate ::= SEQUENCE { tbs, signatureAlgorithm, signatureValue } */
+    TEST_ASSERT_EQUAL_HEX8(0x30u, doc[0]);
+    off = der_hdr(doc);
+    TEST_ASSERT_EQUAL_HEX8(0x30u, doc[off]);
+    tbs_len = der_tlv(&doc[off], (uint16_t)(n - off), 0u);
+    TEST_ASSERT_TRUE(tbs_len > TFW_ALIAS_TBS_PREFIX_LEN);
+    tfw_sha256(&doc[off], tbs_len, digest);
+    off = (uint16_t)(off + tbs_len);
+
+    TEST_ASSERT_EQUAL_HEX8(0x30u, doc[off]);
+    alg_len = der_tlv(&doc[off], (uint16_t)(n - off), 0u);
+    TEST_ASSERT_TRUE(alg_len > 0u);
+    off = (uint16_t)(off + alg_len);
+
+    /* BIT STRING, no unused bits, wrapping SEQUENCE { INTEGER r, INTEGER s } */
+    TEST_ASSERT_EQUAL_HEX8(0x03u, doc[off]);
+    bits_len = der_tlv(&doc[off], (uint16_t)(n - off), 0u);
+    TEST_ASSERT_EQUAL_UINT16(n, (uint16_t)(off + bits_len));
+    off = (uint16_t)(off + der_hdr(&doc[off]));
+    TEST_ASSERT_EQUAL_HEX8(0x00u, doc[off]);
+    off++;
+    TEST_ASSERT_EQUAL_HEX8(0x30u, doc[off]);
+    off = (uint16_t)(off + der_hdr(&doc[off]));
+    off = (uint16_t)(off + sig_int(&doc[off], &sig[0]));
+    off = (uint16_t)(off + sig_int(&doc[off], &sig[32]));
+    TEST_ASSERT_EQUAL_UINT16(n, off);
+
+    TEST_ASSERT_TRUE(tfw_model_p256_verify(pub, digest, sig));
+
+    /* And the same signature does not verify over any other TBS. */
+    digest[0] ^= 0x01u;
+    TEST_ASSERT_FALSE(tfw_model_p256_verify(pub, digest, sig));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -467,5 +544,6 @@ int main(void)
     RUN_TEST(test_an_unreadable_record_refuses_the_mint_and_leaves_no_certificate);
     RUN_TEST(test_a_take_refused_partway_keeps_the_last_taken_digest);
     RUN_TEST(test_the_v2_certificate_spans_the_bounds_tmpl_h_states);
+    RUN_TEST(test_the_v2_signature_is_over_the_tbs_the_device_paged_out);
     return UNITY_END();
 }

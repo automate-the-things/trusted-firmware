@@ -415,8 +415,10 @@
  * the extensions re-encoded around the 252-byte claims set with every length
  * in its minimal form, and the whole parsed by OpenSSL (asn1parse, x509)
  * before it was frozen. The signature is version 1's, so it does not verify
- * over this TBS: the vector pins bytes and shape; test_alias_v2's command
- * path checks a signature the element made over the TBS the device built.
+ * over this TBS: the vector pins bytes and shape; test_alias_v2's
+ * test_the_v2_signature_is_over_the_tbs_the_device_paged_out mints through
+ * the command path and verifies the element's signature over SHA-256 of the
+ * TBS bytes it paged out.
  */
 #define TFWV_ALIAS_V2_TBS_DIGEST \
     "\x7F\xD3\x46\xA5\x66\xA2\x94\xC9\xE0\x5E\xA7\x81" \
