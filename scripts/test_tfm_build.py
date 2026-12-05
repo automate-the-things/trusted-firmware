@@ -11,6 +11,7 @@ chose, cmake logs its calls, and arm-none-eabi-nm prints the symbols the case
 wrote. No network, no TF-M, no CMake, no Arm toolchain.
 """
 
+import json
 import os
 import re
 import stat
@@ -128,6 +129,33 @@ class TfmBuildTest(unittest.TestCase):
         self.assertEqual(cmake_calls[1:], ["--build %s -- install" % os.path.join(work, "build")])
         self.assertIn("secure image: %s" % os.path.join(work, "build", "bin", "tfm_s.axf"),
                       proc.stdout)
+
+    def test_the_extra_paths_are_the_partition_in_the_tree(self):
+        for name in ("manifest_list.yaml", "tfw_dice.yaml", "CMakeLists.txt"):
+            self.assertTrue(os.path.isfile(os.path.join(PARTITION, name)), name)
+
+    def test_the_manifests_parse_and_the_list_names_the_manifest(self):
+        def load(name):
+            # TF-M's manifests: a comment header, then JSON (a YAML subset).
+            with open(os.path.join(PARTITION, name), encoding="utf-8") as f:
+                return json.loads("".join(l for l in f if not l.startswith("#")))
+        entry = load("manifest_list.yaml")["manifest_list"][0]
+        self.assertEqual(entry["manifest"], "tfw_dice.yaml")
+        self.assertEqual(entry["conditional"], "TFW_PARTITION_DICE")
+        self.assertEqual(load("tfw_dice.yaml")["entry_point"], "tfw_dice_partition_main")
+
+    def test_the_manifest_is_dice_psa_hs_service(self):
+        with open(os.path.join(REPO, "include", "tfw", "dice_psa.h"), encoding="utf-8") as f:
+            header = f.read()
+        with open(os.path.join(PARTITION, "tfw_dice.yaml"), encoding="utf-8") as f:
+            manifest = f.read()
+        sid = re.search(r"#define TFW_DICE_PSA_SID\s+(0x[0-9A-Fa-f]+)u", header).group(1)
+        version = re.search(r"#define TFW_DICE_PSA_VERSION\s+(\d+)u", header).group(1)
+        self.assertIn('"sid": "%s"' % sid, manifest)
+        self.assertIn('"version": %s,' % version, manifest)
+        self.assertIn('"type": "APPLICATION-ROT"', manifest)
+        deps = re.search(r'"dependencies": \[([^\]]*)\]', manifest).group(1)
+        self.assertEqual(re.findall(r'"(\w+)"', deps), ["TFM_CRYPTO"])
 
     def test_wrong_pinned_commit_stops_before_cmake(self):
         other = "1" * 40
