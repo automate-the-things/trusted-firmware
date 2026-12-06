@@ -3,9 +3,8 @@
 /*
  * Host fake of the PSA Crypto calls in test/mock/psa/crypto.h (#608 slice 3),
  * over src/crypto/: SHA-256 and HMAC-SHA256 from sha256.c, the P-256 key and
- * its RFC 6979 signature from deviceid_p256.c. Keys are volatile slots;
- * derivation is HKDF-Extract only (PRK = HMAC-SHA256(salt, secret)), the one
- * algorithm the provider uses.
+ * its RFC 6979 signature from deviceid_p256.c. Keys are volatile slots,
+ * made only by psa_import_key; a derivation never makes one (see crypto.h).
  */
 #include <string.h>
 #include "psa/crypto.h"
@@ -15,11 +14,13 @@
 
 #define FAKE_KEYS 8u
 #define FAKE_MADE 16u
+#define FAKE_HMAC PSA_ALG_HMAC(PSA_ALG_SHA_256)
 
 typedef struct {
     psa_key_id_t         id;      /* PSA_KEY_ID_NULL when free */
     psa_key_attributes_t attr;
-    uint8_t              seed[32];
+    uint8_t              seed[32]; /* the P-256 scalar, or the HMAC key */
+    uint8_t              len;      /* the HMAC key's length */
 } fake_key_t;
 
 static fake_key_t           s_keys[FAKE_KEYS];
@@ -197,8 +198,54 @@ psa_status_t psa_key_derivation_output_key(const psa_key_attributes_t *attribute
                                            psa_key_id_t *key)
 {
     psa_status_t st = enter(PSA_FAKE_KDF_OUTPUT_KEY);
-    uint8_t      pub[64];
-    fake_key_t  *slot;
+
+    (void)attributes;
+    (void)key;
+    if (st != PSA_SUCCESS) {
+        return st;
+    }
+    if (op->state != 1u || op->secret_len == 0u) {
+        return PSA_ERROR_BAD_STATE;
+    }
+    /* The fake's only SECRET is one psa_key_derivation_input_bytes gave,
+     * and PSA draws no key from that. */
+    return PSA_ERROR_NOT_PERMITTED;
+}
+
+/* A scalar d with 0 < d < n: deviceid_p256.c maps it to itself. */
+static int valid_scalar(const uint8_t d[32])
+{
+    uint8_t mapped[32];
+    int     ok = tfw_deviceid_p256_scalar(d, mapped) && memcmp(mapped, d, 32u) == 0;
+
+    memset(mapped, 0, sizeof mapped);
+    return ok;
+}
+
+static psa_status_t import_policy(const psa_key_attributes_t *a, size_t len)
+{
+    if (a->type == PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1)) {
+        if ((a->bits != 0u && a->bits != 256u) || len != 32u) {
+            return PSA_ERROR_INVALID_ARGUMENT;
+        }
+        return key_policy_ok(a) ? PSA_SUCCESS : PSA_ERROR_NOT_PERMITTED;
+    }
+    if (a->type == PSA_KEY_TYPE_HMAC) {
+        if (len == 0u || len > 32u || (a->bits != 0u && a->bits != 8u * len)) {
+            return PSA_ERROR_INVALID_ARGUMENT;
+        }
+        return (a->usage == PSA_KEY_USAGE_SIGN_MESSAGE && a->alg == FAKE_HMAC &&
+                a->alg2 == PSA_ALG_NONE) ? PSA_SUCCESS : PSA_ERROR_NOT_PERMITTED;
+    }
+    return PSA_ERROR_NOT_SUPPORTED;
+}
+
+psa_status_t psa_import_key(const psa_key_attributes_t *attributes,
+                            const uint8_t *data, size_t data_length,
+                            psa_key_id_t *key)
+{
+    psa_status_t st = enter(PSA_FAKE_IMPORT);
+    fake_key_t  *slot = NULL;
 
     if (st != PSA_SUCCESS) {
         return st;
@@ -208,17 +255,16 @@ psa_status_t psa_key_derivation_output_key(const psa_key_attributes_t *attribute
         s_made_id[s_made] = PSA_KEY_ID_NULL;
         s_made++;
     }
-    if (op->state != 1u || op->secret_len == 0u) {
-        return PSA_ERROR_BAD_STATE;
+    if (data == NULL) {
+        return PSA_ERROR_INVALID_ARGUMENT;
     }
-    if (attributes->type != PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1) ||
-        attributes->bits != 256u) {
-        return PSA_ERROR_NOT_SUPPORTED;
+    st = import_policy(attributes, data_length);
+    if (st != PSA_SUCCESS) {
+        return st;
     }
-    if (!key_policy_ok(attributes)) {
-        return PSA_ERROR_NOT_PERMITTED;
+    if (attributes->type != PSA_KEY_TYPE_HMAC && !valid_scalar(data)) {
+        return PSA_ERROR_INVALID_ARGUMENT;
     }
-    slot = NULL;
     for (unsigned i = 0u; slot == NULL && i < FAKE_KEYS; i++) {
         if (s_keys[i].id == PSA_KEY_ID_NULL) {
             slot = &s_keys[i];
@@ -227,17 +273,42 @@ psa_status_t psa_key_derivation_output_key(const psa_key_attributes_t *attribute
     if (slot == NULL) {
         return PSA_ERROR_INSUFFICIENT_MEMORY;
     }
-    op->state = 2u;
-    tfw_hmac_sha256(op->salt, op->salt_len, op->secret, op->secret_len, slot->seed);
-    if (!tfw_deviceid_p256_public(slot->seed, pub)) {
-        memset(slot->seed, 0, sizeof slot->seed);
-        return PSA_ERROR_INSUFFICIENT_DATA;
-    }
+    memcpy(slot->seed, data, data_length);
+    slot->len = (uint8_t)data_length;
     slot->attr = *attributes;
+    slot->attr.bits = 8u * data_length;
     slot->attr.lifetime = PSA_KEY_LIFETIME_VOLATILE;
     slot->id = s_next_id++;
     s_made_id[s_made - 1u] = slot->id;
     *key = slot->id;
+    return PSA_SUCCESS;
+}
+
+psa_status_t psa_mac_compute(psa_key_id_t key, psa_algorithm_t alg,
+                             const uint8_t *input, size_t input_length,
+                             uint8_t *mac, size_t mac_size, size_t *mac_length)
+{
+    psa_status_t st = enter(PSA_FAKE_MAC_COMPUTE);
+    fake_key_t  *k = find(key);
+
+    if (st != PSA_SUCCESS) {
+        return st;
+    }
+    if (k == NULL) {
+        return PSA_ERROR_INVALID_HANDLE;
+    }
+    if (k->attr.type != PSA_KEY_TYPE_HMAC ||
+        (k->attr.usage & PSA_KEY_USAGE_SIGN_MESSAGE) == 0u || alg != k->attr.alg) {
+        return PSA_ERROR_NOT_PERMITTED;
+    }
+    if (input_length > 0xffffu || (input == NULL && input_length != 0u)) {
+        return PSA_ERROR_INVALID_ARGUMENT;
+    }
+    if (mac_size < 32u) {
+        return PSA_ERROR_BUFFER_TOO_SMALL;
+    }
+    tfw_hmac_sha256(k->seed, k->len, input, (uint16_t)input_length, mac);
+    *mac_length = 32u;
     return PSA_SUCCESS;
 }
 
@@ -261,6 +332,9 @@ psa_status_t psa_export_public_key(psa_key_id_t key, uint8_t *data,
     }
     if (k == NULL) {
         return PSA_ERROR_INVALID_HANDLE;
+    }
+    if (k->attr.type != PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1)) {
+        return PSA_ERROR_INVALID_ARGUMENT;
     }
     if (data_size < 65u) {
         return PSA_ERROR_BUFFER_TOO_SMALL;
