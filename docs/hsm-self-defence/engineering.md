@@ -138,14 +138,19 @@ How the engine reads the rows where architecture.md leaves a choice:
   that); a new set drops those it no longer names.
 - A decision is taken at a signal only; a verdict alone acts on nothing (R4).
   A verdict other than "compromised" counts as not compromised.
+- R3's deterministic signal is one the M7 observes itself (sense path, timer,
+  measurement). HSM_REPORT's S4 and S5 enter as reported: the rule's other
+  actions run, never the wipe, and no verdict is consulted. A set pairing S4,
+  which arrives only reported, with a wipe is refused at load
+  (`TFW_ERR_UNSUPPORTED`). Plan 50's recommended answer to owner question 3;
+  the owner may overrule.
 - S6 locks down whatever *P* says, and never wipes (R5). After lockdown a
   signal still runs *P*'s actions, but the latch never clears and the
   heartbeat timer stops.
 - A script-ref of 31 bytes is not the CDDL (`TFW_ERR_UNSUPPORTED`); one of 33
   is past the bound (`TFW_ERR_RANGE`).
 
-Open: R3's deterministic signal is implicit, as the reader admits S1–S6 only,
-and *D* (the signals seen within *W*) is not kept, as no row reads it yet.
+Open: *D* (the signals seen within *W*) is not kept, as no row reads it yet.
 
 **The channel commands** (slice 4): HSM_HEARTBEAT `0x76`, HSM_REPORT `0x77`,
 HSM_VERDICT `0x78`, HSM_SELECT `0x79` and HSM_LOAD `0x7A`
