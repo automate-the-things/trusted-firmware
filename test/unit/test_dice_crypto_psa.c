@@ -54,26 +54,65 @@ void tearDown(void)
 {
 }
 
-/* A P-256 signing key by HKDF-Extract over (salt, secret), with attr. */
-static psa_status_t fake_derive(const psa_key_attributes_t *attr, psa_key_id_t *id)
+/* The soft provider's P-256 scalar for (SECRET, LABEL), imported with attr;
+ * seed gets HMAC-SHA256(SECRET, LABEL). */
+static psa_status_t fake_import(const psa_key_attributes_t *attr, psa_key_id_t *id,
+                                uint8_t seed[32])
+{
+    uint8_t d[32];
+
+    tfw_hmac_sha256(SECRET, 32u, LABEL, (uint16_t)sizeof LABEL, seed);
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_scalar(seed, d));
+    return psa_import_key(attr, d, sizeof d, id);
+}
+
+/* PSA draws no key from a SECRET given as bytes: the sequence the provider
+ * once used (HKDF-Extract, salt and secret by input_bytes, output_key) is
+ * refused, and no key is made. */
+static void test_fake_refuses_output_key_after_an_input_bytes_secret(void)
 {
     psa_key_derivation_operation_t op = PSA_KEY_DERIVATION_OPERATION_INIT;
-    psa_status_t st;
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
+    psa_key_id_t id = PSA_KEY_ID_NULL;
 
-    st = psa_key_derivation_setup(&op, PSA_ALG_HKDF_EXTRACT(PSA_ALG_SHA_256));
-    if (st == PSA_SUCCESS) {
-        st = psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SALT,
-                                            SECRET, sizeof SECRET);
-    }
-    if (st == PSA_SUCCESS) {
-        st = psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SECRET,
-                                            LABEL, sizeof LABEL);
-    }
-    if (st == PSA_SUCCESS) {
-        st = psa_key_derivation_output_key(attr, &op, id);
-    }
-    (void)psa_key_derivation_abort(&op);
-    return st;
+    psa_set_key_type(&a, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&a, 256u);
+    psa_set_key_usage_flags(&a, PSA_KEY_USAGE_SIGN_HASH);
+    psa_set_key_algorithm(&a, PSA_ALG_DETERMINISTIC_ECDSA(PSA_ALG_SHA_256));
+    TEST_ASSERT_EQUAL_INT32(PSA_SUCCESS,
+        psa_key_derivation_setup(&op, PSA_ALG_HKDF_EXTRACT(PSA_ALG_SHA_256)));
+    TEST_ASSERT_EQUAL_INT32(PSA_SUCCESS,
+        psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SALT,
+                                       SECRET, sizeof SECRET));
+    TEST_ASSERT_EQUAL_INT32(PSA_SUCCESS,
+        psa_key_derivation_input_bytes(&op, PSA_KEY_DERIVATION_INPUT_SECRET,
+                                       LABEL, sizeof LABEL));
+    TEST_ASSERT_EQUAL_INT32(PSA_ERROR_NOT_PERMITTED,
+                            psa_key_derivation_output_key(&a, &op, &id));
+    TEST_ASSERT_EQUAL_UINT32(PSA_KEY_ID_NULL, id);
+    TEST_ASSERT_EQUAL(PSA_SUCCESS, psa_key_derivation_abort(&op));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_live_keys());
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_open_derivations());
+}
+
+/* The fake refuses a P-256 private value outside [1, n-1]. */
+static void test_fake_import_refuses_a_value_that_is_no_scalar(void)
+{
+    psa_key_attributes_t a = PSA_KEY_ATTRIBUTES_INIT;
+    psa_key_id_t id = PSA_KEY_ID_NULL;
+    uint8_t d[32];
+
+    psa_set_key_type(&a, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
+    psa_set_key_bits(&a, 256u);
+    psa_set_key_usage_flags(&a, PSA_KEY_USAGE_SIGN_HASH);
+    psa_set_key_algorithm(&a, PSA_ALG_DETERMINISTIC_ECDSA(PSA_ALG_SHA_256));
+    memset(d, 0, sizeof d);
+    TEST_ASSERT_EQUAL_INT32(PSA_ERROR_INVALID_ARGUMENT,
+                            psa_import_key(&a, d, sizeof d, &id));
+    memset(d, 0xff, sizeof d);
+    TEST_ASSERT_EQUAL_INT32(PSA_ERROR_INVALID_ARGUMENT,
+                            psa_import_key(&a, d, sizeof d, &id));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_live_keys());
 }
 
 static psa_key_attributes_t signing_attributes(void)
@@ -96,9 +135,7 @@ static void test_fake_key_is_the_soft_key_over_hmac_of_salt_and_secret(void)
     uint8_t seed[32], ref[64], out[65], digest[32], sig[64], refsig[64];
     size_t  n = 0u;
 
-    TEST_ASSERT_EQUAL_INT32(PSA_SUCCESS, fake_derive(&a, &id));
-    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_open_derivations());
-    tfw_hmac_sha256(SECRET, 32u, LABEL, (uint16_t)sizeof LABEL, seed);
+    TEST_ASSERT_EQUAL_INT32(PSA_SUCCESS, fake_import(&a, &id, seed));
     TEST_ASSERT_TRUE(tfw_deviceid_p256_public(seed, ref));
     TEST_ASSERT_EQUAL_INT32(PSA_SUCCESS, psa_export_public_key(id, out, sizeof out, &n));
     TEST_ASSERT_EQUAL_size_t(65u, n);
@@ -119,21 +156,21 @@ static void test_fake_refuses_export_usage_and_a_second_algorithm(void)
 {
     psa_key_attributes_t a = signing_attributes();
     psa_key_id_t id = PSA_KEY_ID_NULL;
-    uint8_t digest[32] = { 0 }, sig[64];
+    uint8_t digest[32] = { 0 }, sig[64], seed[32];
     size_t  n = 0u;
 
     psa_set_key_usage_flags(&a, PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_EXPORT);
-    TEST_ASSERT_EQUAL_INT32(PSA_ERROR_NOT_PERMITTED, fake_derive(&a, &id));
+    TEST_ASSERT_EQUAL_INT32(PSA_ERROR_NOT_PERMITTED, fake_import(&a, &id, seed));
     psa_set_key_usage_flags(&a, PSA_KEY_USAGE_SIGN_HASH | PSA_KEY_USAGE_COPY);
-    TEST_ASSERT_EQUAL_INT32(PSA_ERROR_NOT_PERMITTED, fake_derive(&a, &id));
+    TEST_ASSERT_EQUAL_INT32(PSA_ERROR_NOT_PERMITTED, fake_import(&a, &id, seed));
     psa_set_key_usage_flags(&a, PSA_KEY_USAGE_SIGN_HASH);
     psa_set_key_enrollment_algorithm(&a, PSA_ALG_ECDSA(PSA_ALG_SHA_256));
-    TEST_ASSERT_EQUAL_INT32(PSA_ERROR_NOT_PERMITTED, fake_derive(&a, &id));
+    TEST_ASSERT_EQUAL_INT32(PSA_ERROR_NOT_PERMITTED, fake_import(&a, &id, seed));
     TEST_ASSERT_EQUAL_UINT(0u, psa_fake_live_keys());
     TEST_ASSERT_EQUAL_UINT(3u, psa_fake_made());
 
     a = signing_attributes();
-    TEST_ASSERT_EQUAL_INT32(PSA_SUCCESS, fake_derive(&a, &id));
+    TEST_ASSERT_EQUAL_INT32(PSA_SUCCESS, fake_import(&a, &id, seed));
     TEST_ASSERT_EQUAL_INT32(PSA_ERROR_NOT_PERMITTED,
         psa_sign_hash(id, PSA_ALG_ECDSA(PSA_ALG_SHA_256), digest, 32u,
                       sig, sizeof sig, &n));
@@ -154,6 +191,17 @@ static void assert_dice_key_attributes(const psa_key_attributes_t *a)
     TEST_ASSERT_EQUAL_HEX32(PSA_ALG_NONE, a->alg2);
 }
 
+/* The one-use key derive makes the seed with: HMAC-SHA256 only. */
+static void assert_seed_key_attributes(const psa_key_attributes_t *a)
+{
+    TEST_ASSERT_NOT_NULL(a);
+    TEST_ASSERT_EQUAL_HEX16(PSA_KEY_TYPE_HMAC, a->type);
+    TEST_ASSERT_EQUAL_size_t(256u, a->bits);
+    TEST_ASSERT_EQUAL_HEX32(PSA_KEY_USAGE_SIGN_MESSAGE, a->usage);
+    TEST_ASSERT_EQUAL_HEX32(PSA_ALG_HMAC(PSA_ALG_SHA_256), a->alg);
+    TEST_ASSERT_EQUAL_HEX32(PSA_ALG_NONE, a->alg2);
+}
+
 static void derive_both(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_DEVICEID, SECRET, LABEL, sizeof LABEL));
@@ -169,13 +217,17 @@ static void test_provider_keys_sign_hash_only_one_algorithm_not_exportable(void)
     unsigned i;
 
     derive_both();
-    TEST_ASSERT_EQUAL_UINT(2u, psa_fake_made());
+    /* Per key: the seed's HMAC key, then the signing key; no derivation. */
+    TEST_ASSERT_EQUAL_UINT(4u, psa_fake_made());
     TEST_ASSERT_EQUAL_UINT(2u, psa_fake_live_keys());
-    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_open_derivations());
-    for (i = 0u; i < 2u; i++) {
-        assert_dice_key_attributes(psa_fake_made_attributes(i));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_calls(PSA_FAKE_KDF_SETUP));
+    TEST_ASSERT_EQUAL_UINT(2u, psa_fake_calls(PSA_FAKE_MAC_COMPUTE));
+    for (i = 0u; i < 4u; i += 2u) {
+        assert_seed_key_attributes(psa_fake_made_attributes(i));
+        TEST_ASSERT_FALSE(psa_fake_key_alive(psa_fake_made_id(i)));
+        assert_dice_key_attributes(psa_fake_made_attributes(i + 1u));
         TEST_ASSERT_EQUAL_INT32(PSA_SUCCESS,
-                                psa_get_key_attributes(psa_fake_made_id(i), &live));
+                                psa_get_key_attributes(psa_fake_made_id(i + 1u), &live));
         assert_dice_key_attributes(&live);
     }
 
@@ -196,7 +248,7 @@ static void test_derive_replaces_and_destroys_the_slots_key(void)
     psa_key_id_t first;
 
     TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_DEVICEID, SECRET, LABEL, sizeof LABEL));
-    first = psa_fake_made_id(0u);
+    first = psa_fake_made_id(1u);
     TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_DEVICEID, SECRET2, LABEL, sizeof LABEL));
     TEST_ASSERT_FALSE(psa_fake_key_alive(first));
     TEST_ASSERT_EQUAL_UINT(1u, psa_fake_live_keys());
@@ -217,7 +269,7 @@ static void test_empty_slot_and_bad_arguments_are_refused(void)
     TEST_ASSERT_EACH_EQUAL_HEX8(0xa5u, out, sizeof out);
     TEST_ASSERT_EQUAL_UINT(0u, psa_fake_calls(PSA_FAKE_EXPORT_PUBLIC));
     TEST_ASSERT_EQUAL_UINT(0u, psa_fake_calls(PSA_FAKE_SIGN_HASH));
-    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_calls(PSA_FAKE_KDF_SETUP));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_calls(PSA_FAKE_IMPORT));
 }
 
 /* One failing PSA call inside derive: the slot is left empty, the
@@ -246,10 +298,9 @@ static void test_each_psa_error_is_crypto_and_writes_nothing(void)
     size_t  e;
 
     for (e = 0u; e < sizeof ERRORS / sizeof ERRORS[0]; e++) {
-        derive_fails(PSA_FAKE_KDF_SETUP, 1u, ERRORS[e]);
-        derive_fails(PSA_FAKE_KDF_INPUT, 1u, ERRORS[e]);
-        derive_fails(PSA_FAKE_KDF_INPUT, 2u, ERRORS[e]);
-        derive_fails(PSA_FAKE_KDF_OUTPUT_KEY, 1u, ERRORS[e]);
+        derive_fails(PSA_FAKE_IMPORT, 1u, ERRORS[e]);
+        derive_fails(PSA_FAKE_MAC_COMPUTE, 1u, ERRORS[e]);
+        derive_fails(PSA_FAKE_IMPORT, 2u, ERRORS[e]);
 
         setUp();
         derive_both();
@@ -270,24 +321,28 @@ static void test_clear_destroys_both_keys(void)
 {
     psa_key_id_t dev, alias;
     uint8_t      pub[64];
+    unsigned     before;
 
     derive_both();
-    dev = psa_fake_made_id(0u);
-    alias = psa_fake_made_id(1u);
+    dev = psa_fake_made_id(1u);
+    alias = psa_fake_made_id(3u);
+    before = psa_fake_calls(PSA_FAKE_DESTROY);
     P->clear();
     TEST_ASSERT_FALSE(psa_fake_key_alive(dev));
     TEST_ASSERT_FALSE(psa_fake_key_alive(alias));
     TEST_ASSERT_EQUAL_UINT(0u, psa_fake_live_keys());
-    TEST_ASSERT_EQUAL_UINT(2u, psa_fake_calls(PSA_FAKE_DESTROY));
+    TEST_ASSERT_EQUAL_UINT(before + 2u, psa_fake_calls(PSA_FAKE_DESTROY));
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_public(TFW_DICE_KEY_DEVICEID, pub));
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_public(TFW_DICE_KEY_ALIAS, pub));
     P->clear();
-    TEST_ASSERT_EQUAL_UINT(2u, psa_fake_calls(PSA_FAKE_DESTROY));
+    TEST_ASSERT_EQUAL_UINT(before + 2u, psa_fake_calls(PSA_FAKE_DESTROY));
 }
 
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_fake_refuses_output_key_after_an_input_bytes_secret);
+    RUN_TEST(test_fake_import_refuses_a_value_that_is_no_scalar);
     RUN_TEST(test_fake_key_is_the_soft_key_over_hmac_of_salt_and_secret);
     RUN_TEST(test_fake_refuses_export_usage_and_a_second_algorithm);
     RUN_TEST(test_provider_keys_sign_hash_only_one_algorithm_not_exportable);
