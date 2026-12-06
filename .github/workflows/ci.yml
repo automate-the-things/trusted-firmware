@@ -3336,7 +3336,6 @@ jobs:
         # preinstalled toolchains no job here uses instead of a self-hosted host.
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune --all --force > /dev/null
           df -h /
       - name: Mask the forge credentials
         run: |
@@ -3825,7 +3824,6 @@ jobs:
         # preinstalled toolchains no job here uses instead of a self-hosted host.
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune --all --force > /dev/null
           df -h /
       - name: Mask the forge credentials
         run: |
@@ -3976,7 +3974,6 @@ jobs:
         # preinstalled toolchains no job here uses instead of a self-hosted host.
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune --all --force > /dev/null
           df -h /
       - name: Mask the forge credentials
         run: |
@@ -4124,7 +4121,6 @@ jobs:
         # preinstalled toolchains no job here uses instead of a self-hosted host.
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune --all --force > /dev/null
           df -h /
       - name: Mask the forge credentials
         run: |
@@ -4328,7 +4324,6 @@ jobs:
         # preinstalled toolchains no job here uses instead of a self-hosted host.
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune --all --force > /dev/null
           df -h /
       - name: Mask the forge credentials
         run: |
@@ -4434,7 +4429,6 @@ jobs:
         # preinstalled toolchains no job here uses instead of a self-hosted host.
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune --all --force > /dev/null
           df -h /
       - name: Mask the forge credentials
         run: |
@@ -4525,7 +4519,6 @@ jobs:
         # preinstalled toolchains no job here uses instead of a self-hosted host.
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune --all --force > /dev/null
           df -h /
       - name: Mask the forge credentials
         run: |
@@ -4691,7 +4684,6 @@ jobs:
         # preinstalled toolchains no job here uses instead of a self-hosted host.
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune --all --force > /dev/null
           df -h /
       - name: Mask the forge credentials
         run: |
@@ -4844,7 +4836,6 @@ jobs:
         # preinstalled toolchains no job here uses instead of a self-hosted host.
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune --all --force > /dev/null
           df -h /
       - name: Mask the forge credentials
         run: |
@@ -4990,7 +4981,6 @@ jobs:
         # preinstalled toolchains no job here uses instead of a self-hosted host.
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune --all --force > /dev/null
           df -h /
       - name: Mask the forge credentials
         run: |
@@ -5153,7 +5143,6 @@ jobs:
         # preinstalled toolchains no job here uses instead of a self-hosted host.
         run: |
           sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          docker image prune --all --force > /dev/null
           df -h /
       - name: Mask the forge credentials
         run: |
