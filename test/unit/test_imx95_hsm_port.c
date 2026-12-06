@@ -21,6 +21,9 @@
 #include "core/hsm_port.h"
 #include "hsm_act.h"
 #include "hsm_intake.h"
+#include "sha256.h"
+#include "suit_vectors.h"
+#include "tfw/crypto.h"
 
 #define MU   0x60000000u
 #define SHM  0x60100000u
@@ -559,6 +562,55 @@ static void test_the_boards_sense_takes_only_the_pin_and_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT8(1u << (TFW_HSM_SIG_HOTPLUG - 1u), tfw_hsm_port_sense());
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_hsm_port_sense());
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+}
+
+/* The tenant key (#50 slice 2): the board's profile's, read from the image,
+ * never from the channel, and touching nothing. */
+static void test_the_boards_key_is_the_profiles(void)
+{
+    static const uint8_t profile[64] = TFW_IMX95_HSM_TENANT_PUB;
+    const uint8_t       *k           = tfw_hsm_port_key();
+
+    TEST_ASSERT_NOT_NULL(k);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(profile, k, sizeof profile);
+    TEST_ASSERT_EQUAL_PTR(k, tfw_hsm_port_key());
+    TEST_ASSERT_EQUAL_UINT32(0u, n_seen);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+}
+
+/* The policy envelope's signature: bstr(64), 0x58 0x40, at byte 55
+ * (test_verify_p256.c). */
+#define POLICY_SIG_AT 57u
+
+/* Until go-trusted-platform names the key (plan question 2) the board's is
+ * all zero, off the curve: the test vectors' good signature, which verifies
+ * under their key, verifies under the board's nowhere, nor does an all-zero
+ * signature, so every load is refused and lockdown stands. */
+static void test_a_zero_tenant_key_verifies_nothing(void)
+{
+    static const uint8_t zero[64];
+    const uint8_t       *k = tfw_hsm_port_key();
+    uint8_t              digest[32];
+    uint8_t              sig[64];
+
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(zero, k, sizeof zero);
+    TEST_ASSERT_EQUAL_HEX8(0x58u, SUIT_POLICY_ENVELOPE[POLICY_SIG_AT - 2u]);
+    TEST_ASSERT_EQUAL_HEX8(0x40u, SUIT_POLICY_ENVELOPE[POLICY_SIG_AT - 1u]);
+    tfw_sha256(SUIT_POLICY_TBS, sizeof SUIT_POLICY_TBS, digest);
+    memcpy(sig, &SUIT_POLICY_ENVELOPE[POLICY_SIG_AT], sizeof sig);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_crypto_verify_operator(digest, sig, SUIT_TENANT_PUB));
+    TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_crypto_verify_operator(digest, sig, k));
+    TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_crypto_verify_operator(digest, zero, k));
+    TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_crypto_verify_operator(zero, zero, k));
+}
+
+/* The test vectors' private scalar is public: an image carrying their key
+ * would load a set anyone can sign. */
+static void test_the_boards_key_is_not_the_test_vectors_key(void)
+{
+    TEST_ASSERT_EQUAL_UINT(64u, sizeof SUIT_TENANT_PUB);
+    TEST_ASSERT_NOT_EQUAL(0, memcmp(tfw_hsm_port_key(), SUIT_TENANT_PUB, sizeof SUIT_TENANT_PUB));
 }
 
 /* ---- A4: the keys wiped by the enclave, strict ---- */
@@ -1312,6 +1364,9 @@ int main(void)
     RUN_TEST(test_s3_an_unanswered_get_info_is_a_timeout_and_sends_nothing_more);
     RUN_TEST(test_s3_no_mu_is_unsupported_and_sends_nothing);
     RUN_TEST(test_the_boards_sense_takes_only_the_pin_and_sends_nothing);
+    RUN_TEST(test_the_boards_key_is_the_profiles);
+    RUN_TEST(test_a_zero_tenant_key_verifies_nothing);
+    RUN_TEST(test_the_boards_key_is_not_the_test_vectors_key);
     RUN_TEST(test_s3_attest_opens_attests_closes_and_compares);
     RUN_TEST(test_s3_a_refused_or_silent_enclave_is_not_a_match);
     RUN_TEST(test_s3_an_unanswered_attest_open_is_a_timeout_and_sends_nothing_more);

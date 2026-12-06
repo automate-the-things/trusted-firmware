@@ -29,9 +29,12 @@
  * it: NOT_FOUND, which these commands list and that one does not, reads as
  * unrecognised, TFW_ERR_INTERNAL.
  *
- * The tenant key, tfw_hsm_port_key, is not here: only the channel's commands
- * (hsm_cmd.c) take it, and which verifier the M7 checks a policy with is open
- * (m7-design.md question O2).
+ * The tenant key, tfw_hsm_port_key, is the board's (board_profile.h
+ * TFW_IMX95_HSM_TENANT_PUB), checked by micro-ecc in M7 code
+ * (src/crypto/soft/verify_p256.c; m7-design.md question O2, docs/plans/50.md
+ * question 1's recommended answer). It is all zero until go-trusted-platform
+ * names it (question 2): off the curve, so every policy load is refused and
+ * lockdown, the default, stands.
  */
 
 #include <stdbool.h>
@@ -368,6 +371,13 @@ tfw_status_t tfw_hsm_port_act(uint8_t action)
         return tfw_imx95_hsm_wipe(&g_ele, &g_wipe);
     }
     return tfw_imx95_hsm_act(&g_chan, &g_ids, action);
+}
+
+static const uint8_t TENANT_PUB[64] = TFW_IMX95_HSM_TENANT_PUB;
+
+const uint8_t *tfw_hsm_port_key(void)
+{
+    return TENANT_PUB;
 }
 
 tfw_status_t tfw_hsm_port_measure(const tfw_hsm_set_t *set)
