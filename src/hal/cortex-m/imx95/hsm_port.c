@@ -17,9 +17,14 @@
  *   S3 measure   GET_INFO from the enclave, compared with the policy set's
  *                expected values (tfw_hsm_port_measure, slice 6)
  *
- * A3 stays unsupported: question 4 says the enclave binds a key store to the
- * domain and MU that opened it, so the M7 likely cannot lock the A55's. The
- * enclave's MU, ids and layouts are board_profile.h's placeholders, all zero.
+ *   A3 keys lock the A55 powered off, through A2's path (a55_off): the enclave
+ *                binds a key store to the domain and MU that opened it
+ *                (architecture question 4), so the M7 likely cannot lock
+ *                go-xkms's; with the A55 off nothing uses its keys
+ *                (docs/plans/50.md question 4, its recommended answer)
+ *
+ * The enclave's MU, ids and layouts are board_profile.h's placeholders, all
+ * zero.
  *
  * The other actions answer TFW_ERR_UNSUPPORTED until their slices, and the
  * engine carries on with the next. The channel and the ids are the board's
@@ -146,6 +151,7 @@ tfw_status_t tfw_imx95_hsm_act(struct tfw_scmi_chan *c, const struct tfw_imx95_h
         }
         return phys_off(c, ids);
     case TFW_HSM_ACT_POWER_OFF:
+    case TFW_HSM_ACT_KEYS_LOCK:   /* A3: the A55 off (question 4), as A2 */
         if (ids->a55_lm == 0u && ids->a55_power == 0u) {
             return TFW_ERR_UNSUPPORTED;
         }

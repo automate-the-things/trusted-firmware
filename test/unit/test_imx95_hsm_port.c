@@ -436,19 +436,67 @@ static void test_a_channel_left_zero_is_unsupported_and_sends_nothing(void)
 
 static void test_every_other_action_is_unsupported_and_sends_nothing(void)
 {
-    static const uint8_t others[5] = { 0u, TFW_HSM_ACT_KEYS_LOCK, TFW_HSM_ACT_KEYS_WIPE,
-                                       TFW_HSM_ACT_RECORD, 0xFFu };
+    static const uint8_t others[4] = { 0u, TFW_HSM_ACT_KEYS_WIPE, TFW_HSM_ACT_RECORD, 0xFFu };
     uint32_t i;
 
     ids.phy_reset = 3u;
     ids.phy_power = 5u;
     ids.a55_power = 9u;
     ids.shutdown  = 1u;
-    for (i = 0u; i < 5u; i++) {
+    for (i = 0u; i < 4u; i++) {
         TEST_ASSERT_EQUAL_INT(TFW_ERR_UNSUPPORTED, tfw_imx95_hsm_act(&chan, &ids, others[i]));
     }
     TEST_ASSERT_EQUAL_UINT32(0u, n_seen);
     TEST_ASSERT_EQUAL_UINT32(0u, m->scmi.rings);
+}
+
+/* A3, keys locked, is the A55 powered off (#50 plan question 4): on its own,
+ * with no A2 in the policy, it sends A2's message. */
+static void test_a3_alone_powers_the_a55_off(void)
+{
+    ids.a55_power = 9u;
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_imx95_hsm_act(&chan, &ids, TFW_HSM_ACT_KEYS_LOCK));
+    TEST_ASSERT_EQUAL_UINT32(1u, n_seen);
+    assert_power_off(0u, 0u, 9u);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void test_a3_with_no_a55_id_is_unsupported_and_sends_nothing(void)
+{
+    ids.phy_reset = 3u;
+    ids.phy_power = 5u;
+    ids.shutdown  = 1u;
+    TEST_ASSERT_EQUAL_UINT32(0u, ids.a55_lm);
+    TEST_ASSERT_EQUAL_UINT32(0u, ids.a55_power);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_UNSUPPORTED,
+                          tfw_imx95_hsm_act(&chan, &ids, TFW_HSM_ACT_KEYS_LOCK));
+    TEST_ASSERT_EQUAL_UINT32(0u, n_seen);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+}
+
+/* Lockdown's sequence (hsm_engine.c: A1, A2, A3, A6) with only the A55's
+ * domain known: A1 and A6 unsupported and silent, A2 then A3 each ask the
+ * System Manager, on successive tokens, and each answers its own status. */
+static void test_lockdown_sends_a2_then_a3_and_reports_each(void)
+{
+    static const uint8_t seq[4] = { TFW_HSM_ACT_PHY_OFF, TFW_HSM_ACT_POWER_OFF,
+                                    TFW_HSM_ACT_KEYS_LOCK, TFW_HSM_ACT_RECORD };
+    static const tfw_status_t want[4] = { TFW_ERR_UNSUPPORTED, TFW_OK, TFW_OK,
+                                          TFW_ERR_UNSUPPORTED };
+    uint32_t i;
+
+    ids.a55_power = 9u;
+    for (i = 0u; i < 4u; i++) {
+        TEST_ASSERT_EQUAL_INT(want[i], tfw_imx95_hsm_act(&chan, &ids, seq[i]));
+    }
+    TEST_ASSERT_EQUAL_UINT32(2u, n_seen);
+    assert_power_off(0u, 0u, 9u);   /* A2 */
+    assert_power_off(1u, 1u, 9u);   /* A3, the next token */
+    TEST_ASSERT_EQUAL_UINT32(2u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
 /* A5's frame, as DEN0056E section 4.4.2.5 lays it out. */
@@ -1327,6 +1375,9 @@ int main(void)
     RUN_TEST(test_an_id_left_zero_is_unsupported_and_sends_nothing);
     RUN_TEST(test_a_channel_left_zero_is_unsupported_and_sends_nothing);
     RUN_TEST(test_every_other_action_is_unsupported_and_sends_nothing);
+    RUN_TEST(test_a3_alone_powers_the_a55_off);
+    RUN_TEST(test_a3_with_no_a55_id_is_unsupported_and_sends_nothing);
+    RUN_TEST(test_lockdown_sends_a2_then_a3_and_reports_each);
     RUN_TEST(test_a5_asks_a_forceful_shutdown);
     RUN_TEST(test_a5_each_refusal_is_not_done);
     RUN_TEST(test_a5_no_answer_is_a_timeout);
