@@ -95,7 +95,8 @@ typedef struct {
  *
  *   TFW_ERR_UNSUPPORTED  a type, map key, version, signal or action the CDDL
  *                        lacks; a longer form than the shortest; expected
- *                        values out of order; trailing bytes
+ *                        values out of order; trailing bytes; a rule pairing
+ *                        S4 (reported only, so never R3's) with a wipe
  *   TFW_ERR_RANGE        truncated; a count past its bound or below 1; an
  *                        expected value too long; an integer past 32 bits */
 tfw_status_t tfw_hsm_read_set(const uint8_t *p, uint16_t n, tfw_hsm_set_t *out);
