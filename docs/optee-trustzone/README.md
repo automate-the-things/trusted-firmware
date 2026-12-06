@@ -189,6 +189,49 @@ confirmed with go-enclave#206 (seam, below).
 Every row of this table becomes a literal in `optee/testdata/vectors.h`. A
 failure there is an interface break, not a test to update.
 
+## The vault trusted application
+
+Row `optee-vault-ta` (#1389) is a second TA, for go-enclave #549. This is its
+interface; the TA itself is a later slice. The header is
+`optee/ta/include/tfw_vault_ta.h`, and `test/unit/test_optee_vault_ta.c` holds
+every literal in it to `optee/testdata/vault_vectors.h`.
+
+**Version:** `GET_INFO` answers interface version 1, flags 0.
+
+**UUID:** `5d6a0cd6-896f-4bf2-853c-320dfd1fd741` (RFC 9562 version 4, random).
+As `TEEC_UUID`: `timeLow` `0x5d6a0cd6`, `timeMid` `0x896f`,
+`timeHiAndVersion` `0x4bf2`, `clockSeqAndNode`
+`{0x85, 0x3c, 0x32, 0x0d, 0xfd, 0x1f, 0xd7, 0x41}`. It never changes; an
+incompatible TA would take a new one.
+
+**Session:** login `TEEC_LOGIN_PUBLIC`; open-session parameters all
+`TEEC_NONE`, anything else answers `TEE_ERROR_BAD_PARAMETERS`. One instance,
+kept alive across sessions, so a handle from one session works in the next.
+
+**Commands.** Ids, the unknown-id and wrong-`paramTypes` answers, and unlisted
+slots are as for the first TA above. `paramTypes` is given as the literal the
+header defines.
+
+| Id | Name | `paramTypes` | Param 0 | Param 1 | Status |
+|---|---|---|---|---|---|
+| `0x00000000` | — | | | | reserved, never assigned |
+| `0x00000001` | `GET_INFO` | `0x00000002` | `VALUE_OUTPUT`: `a` = version (1), `b` = 0 | | `TEE_SUCCESS` |
+| `0x00000002` | `STORE` | `0x00000025` | `MEMREF_TEMP_INPUT`: the bytes, 1 to 4096 | `VALUE_OUTPUT`: `a` = handle, `b` = 0 | `TEE_SUCCESS`; `TEE_ERROR_OUT_OF_MEMORY` (`0xFFFF000C`) when the item does not fit the heap or the handles are spent; `TEE_ERROR_BAD_PARAMETERS` for size 0 or above 4096 |
+| `0x00000003` | `FETCH` | `0x00000061` | `VALUE_INPUT`: `a` = handle | `MEMREF_TEMP_OUTPUT`: the bytes; its size becomes the item's length | `TEE_SUCCESS`; `TEE_ERROR_SHORT_BUFFER` (`0xFFFF0010`) with the needed size and nothing copied; `TEE_ERROR_ITEM_NOT_FOUND` (`0xFFFF0008`); `TEE_ERROR_BAD_PARAMETERS` for handle 0 |
+| `0x00000004` | `WIPE` | `0x00000001` | `VALUE_INPUT`: `a` = handle | | `TEE_SUCCESS`; `TEE_ERROR_ITEM_NOT_FOUND`; `TEE_ERROR_BAD_PARAMETERS` for handle 0 |
+
+**An item's lifecycle.** *Store:* `STORE` copies the bytes into the TA's heap
+in secure-world RAM, never REE FS or RPMB, all or nothing: a store that does
+not fit keeps nothing. The heap is set at build time (`TA_DATA_SIZE`), so how
+many items fit is a size, not a count. *Open:* the handle `STORE` answers names
+the item; a handle is never 0 and never handed out twice while the TA instance
+lives. *Use:* `FETCH` copies the bytes out, as often as asked. *Close:* `WIPE`
+zeroes the bytes, then frees them and retires the handle; a later `FETCH` or
+`WIPE` of it answers `TEE_ERROR_ITEM_NOT_FOUND`. A reboot drops every item.
+
+The vault holds no key, does no key operation and no attestation: it stores
+bytes and gives them back.
+
 ## How go-enclave's `backendtest` reaches the TA
 
 ```text
