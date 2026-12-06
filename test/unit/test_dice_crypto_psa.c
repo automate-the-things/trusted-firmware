@@ -338,6 +338,80 @@ static void test_clear_destroys_both_keys(void)
     TEST_ASSERT_EQUAL_UINT(before + 2u, psa_fake_calls(PSA_FAKE_DESTROY));
 }
 
+/* A key whose destroy fails stays held, unusable, and clear destroys it
+ * on the next try; the other key's destroy is not held up by it. */
+static void test_clear_keeps_a_key_it_could_not_destroy_and_retries(void)
+{
+    psa_key_id_t dev, alias;
+    uint8_t      pub[64];
+    size_t       e;
+
+    for (e = 0u; e < sizeof ERRORS / sizeof ERRORS[0]; e++) {
+        setUp();
+        derive_both();
+        dev = psa_fake_made_id(1u);
+        alias = psa_fake_made_id(3u);
+        psa_fake_fail(PSA_FAKE_DESTROY, 1u, ERRORS[e]);
+        P->clear();
+        TEST_ASSERT_TRUE(psa_fake_key_alive(dev));
+        TEST_ASSERT_FALSE(psa_fake_key_alive(alias));
+        TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_public(TFW_DICE_KEY_DEVICEID, pub));
+        TEST_ASSERT_EQUAL_UINT(0u, psa_fake_calls(PSA_FAKE_EXPORT_PUBLIC));
+        P->clear();
+        TEST_ASSERT_FALSE(psa_fake_key_alive(dev));
+        TEST_ASSERT_EQUAL_UINT(0u, psa_fake_live_keys());
+    }
+}
+
+/* derive never drops a key PSA would not destroy: it answers
+ * TFW_ERR_CRYPTO and makes nothing, and the next derive retries the
+ * destroy before it replaces the key. */
+static void test_derive_refuses_to_replace_a_key_it_could_not_destroy(void)
+{
+    psa_key_id_t first;
+    uint8_t      pub[64];
+    unsigned     imports;
+
+    TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_DEVICEID, SECRET, LABEL, sizeof LABEL));
+    first = psa_fake_made_id(1u);
+    imports = psa_fake_calls(PSA_FAKE_IMPORT);
+    psa_fake_fail(PSA_FAKE_DESTROY, 1u, PSA_ERROR_HARDWARE_FAILURE);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO,
+                      P->derive(TFW_DICE_KEY_DEVICEID, SECRET2, LABEL, sizeof LABEL));
+    TEST_ASSERT_EQUAL_UINT(imports, psa_fake_calls(PSA_FAKE_IMPORT));
+    TEST_ASSERT_TRUE(psa_fake_key_alive(first));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fake_live_keys());
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, P->p256_public(TFW_DICE_KEY_DEVICEID, pub));
+
+    TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_DEVICEID, SECRET2, LABEL, sizeof LABEL));
+    TEST_ASSERT_FALSE(psa_fake_key_alive(first));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fake_live_keys());
+    TEST_ASSERT_EQUAL(TFW_OK, P->p256_public(TFW_DICE_KEY_DEVICEID, pub));
+}
+
+/* The seed's HMAC key holds the secret: a failed destroy of it fails the
+ * derive, and the handle is kept so the next derive or clear destroys it. */
+static void test_a_seed_key_it_could_not_destroy_is_kept_and_retried(void)
+{
+    psa_key_id_t mac;
+
+    psa_fake_fail(PSA_FAKE_DESTROY, 1u, PSA_ERROR_GENERIC_ERROR);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO,
+                      P->derive(TFW_DICE_KEY_DEVICEID, SECRET, LABEL, sizeof LABEL));
+    mac = psa_fake_made_id(0u);
+    TEST_ASSERT_TRUE(psa_fake_key_alive(mac));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fake_live_keys());
+    P->clear();
+    TEST_ASSERT_FALSE(psa_fake_key_alive(mac));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_live_keys());
+
+    psa_fake_fail(PSA_FAKE_DESTROY, 1u, PSA_ERROR_GENERIC_ERROR);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO,
+                      P->derive(TFW_DICE_KEY_DEVICEID, SECRET, LABEL, sizeof LABEL));
+    TEST_ASSERT_EQUAL(TFW_OK, P->derive(TFW_DICE_KEY_DEVICEID, SECRET, LABEL, sizeof LABEL));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fake_live_keys());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -350,5 +424,8 @@ int main(void)
     RUN_TEST(test_empty_slot_and_bad_arguments_are_refused);
     RUN_TEST(test_each_psa_error_is_crypto_and_writes_nothing);
     RUN_TEST(test_clear_destroys_both_keys);
+    RUN_TEST(test_clear_keeps_a_key_it_could_not_destroy_and_retries);
+    RUN_TEST(test_derive_refuses_to_replace_a_key_it_could_not_destroy);
+    RUN_TEST(test_a_seed_key_it_could_not_destroy_is_kept_and_retried);
     return UNITY_END();
 }
