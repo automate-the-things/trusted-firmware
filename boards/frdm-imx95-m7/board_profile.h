@@ -26,6 +26,16 @@
 #define TFW_BOARD_NAME "frdm-imx95-m7"
 #define TFW_BOARD_ID   0x41u   /* provisional */
 
+/* The policy-set and script class ids, UUIDv5(TFW_SUIT_VENDOR_ID,
+ * "frdm-imx95-m7/policy") and (..., "frdm-imx95-m7/script")
+ * (docs/hsm-self-defence/adr-response-policy-format.md D2): the image links
+ * the tamper-response engine in the soft:HSM=1 row (profile.mk HSM).
+ * 99dd3c21-d78d-579c-b2c0-2a55af31ac48, afa1411b-43a7-543a-9339-6a36a8ceff4c. */
+#define TFW_SUIT_POLICY_CLASS_ID { 0x99u, 0xddu, 0x3cu, 0x21u, 0xd7u, 0x8du, 0x57u, 0x9cu, \
+                                   0xb2u, 0xc0u, 0x2au, 0x55u, 0xafu, 0x31u, 0xacu, 0x48u }
+#define TFW_SUIT_SCRIPT_CLASS_ID { 0xafu, 0xa1u, 0x41u, 0x1bu, 0x43u, 0xa7u, 0x54u, 0x3au, \
+                                   0x93u, 0x39u, 0x6au, 0x36u, 0xa8u, 0xceu, 0xffu, 0x4cu }
+
 /* The SAR ADC is built only in the soft:ADC=1 row (profile.mk): -DTFW_CM_ADC=1
  * appends the analog pins after the two GPIO pins and names the channels. */
 #ifndef TFW_CM_ADC
@@ -318,6 +328,21 @@
 #define TFW_IMX95_ELE_ATT_OEM_SRKH_LEN    0u
 #define TFW_IMX95_ELE_ATT_SRK_REVOKE_OFF  0u
 #define TFW_IMX95_ELE_ATT_SRK_REVOKE_LEN  0u
+
+/* The tenant's public key the M7 checks a policy set or script under
+ * (tfw_hsm_port_key, hsm_port.c; tfw_crypto_verify_operator,
+ * src/crypto/soft/verify_p256.c), uncompressed P-256 X || Y. ALL ZERO until
+ * go-trusted-platform names the key and how it enters the build
+ * (adr-response-policy-format.md D3 and question 11; docs/plans/50.md
+ * question 2, its recommended answer, which the owner may overrule). The
+ * zero point is off the curve, so every load is refused and the default,
+ * lockdown, stands. The test vectors' key (testdata/suit_vectors.h
+ * SUIT_TENANT_PUB, whose private scalar is public) is never this board's. */
+#define TFW_IMX95_HSM_TENANT_PUB { \
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, \
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, \
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, \
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u }
 
 /* Board sizing deviations from config.h: none. */
 

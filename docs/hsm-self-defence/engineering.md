@@ -138,14 +138,19 @@ How the engine reads the rows where architecture.md leaves a choice:
   that); a new set drops those it no longer names.
 - A decision is taken at a signal only; a verdict alone acts on nothing (R4).
   A verdict other than "compromised" counts as not compromised.
+- R3's deterministic signal is one the M7 observes itself (sense path, timer,
+  measurement). HSM_REPORT's S4 and S5 enter as reported: the rule's other
+  actions run, never the wipe, and no verdict is consulted. A set pairing S4,
+  which arrives only reported, with a wipe is refused at load
+  (`TFW_ERR_UNSUPPORTED`). Plan 50's recommended answer to owner question 3;
+  the owner may overrule.
 - S6 locks down whatever *P* says, and never wipes (R5). After lockdown a
   signal still runs *P*'s actions, but the latch never clears and the
   heartbeat timer stops.
 - A script-ref of 31 bytes is not the CDDL (`TFW_ERR_UNSUPPORTED`); one of 33
   is past the bound (`TFW_ERR_RANGE`).
 
-Open: R3's deterministic signal is implicit, as the reader admits S1–S6 only,
-and *D* (the signals seen within *W*) is not kept, as no row reads it yet.
+Open: *D* (the signals seen within *W*) is not kept, as no row reads it yet.
 
 **The channel commands** (slice 4): HSM_HEARTBEAT `0x76`, HSM_REPORT `0x77`,
 HSM_VERDICT `0x78`, HSM_SELECT `0x79` and HSM_LOAD `0x7A`
@@ -211,6 +216,18 @@ M7 logical machine exist.
 - End to end: a stand-in detector on the A55 sends the heartbeat, the verdict
   and the selection.
 
+The board's `HSM=1` image (#50 slice 2; the `soft:HSM=1` row of
+`boards/frdm-imx95-m7/profile.mk`, built in CI, never loaded on the board)
+with no set and no heartbeat sender, read from the code: the tenant key is
+zero (`board_profile.h`, plan question 2), so every HSM_LOAD is refused and
+no set is ever held. With no set there is no heartbeat period, so
+`tfw_hsm_tick` raises no S6 by time (`src/core/hsm.h`): the absent sender
+locks nothing down. The intake's ids are zero, so `tfw_hsm_port_sense`
+raises nothing; a signal that did arrive (HSM_REPORT of S4 or S5) would lock
+down by R1, and lockdown's A1, A2, A3 answer `TFW_ERR_UNSUPPORTED` and send
+nothing while the SCMI ids are zero (slice 5), each status kept in the
+record. The image idles, the A55 untouched.
+
 ## Requirements
 
 The SPEC row's text (`docs/SPEC.md`, row `hsm-self-defence`), one requirement
@@ -221,7 +238,7 @@ Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
 
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
-| 1 | The M7 application of row `imx95`, on the `cortex-m` port, enforces the tamper response | **Partial.** The engine, `hsm_cmd.c` and the loop link into an HSM image on the soft tier (`HSM_SRCS`, `mk/firmware.mk`) and run on QEMU `mps2-an505`; the i.MX 95 port exists, but the engine is not yet in the board's object list (O2: `tfw_hsm_load` needs the M7's verifier) | `src/core/hsm_loop.c`, `src/hal/cortex-m/mps2/hsm_port.c`, `src/hal/cortex-m/imx95/hsm_port.c`, `mk/firmware.mk` | `test/unit/test_hsm_loop.c`; `make integration-test-cortex-m` (`test/integration/cortex-m/qemu_test.sh`, `hsm_sets.c`) |
+| 1 | The M7 application of row `imx95`, on the `cortex-m` port, enforces the tamper response | **Partial.** The engine, `hsm_cmd.c` and the loop link into an HSM image on the soft tier (`HSM_SRCS`, `mk/firmware.mk`) and run on QEMU `mps2-an505`; the i.MX 95 image links them in the `soft:HSM=1` row (built in CI, not run on the board), verifying under micro-ecc (O2) and the board's tenant key, zero until go-trusted-platform names it (#50 plan questions 1, 2) | `src/core/hsm_loop.c`, `src/hal/cortex-m/mps2/hsm_port.c`, `src/hal/cortex-m/imx95/hsm_port.c`, `mk/firmware.mk`, `boards/frdm-imx95-m7/profile.mk` | `test/unit/test_hsm_loop.c`; `test_the_boards_key_is_the_profiles`, `test_a_zero_tenant_key_verifies_nothing`, `test_the_boards_key_is_not_the_test_vectors_key` (`test_imx95_hsm_port.c`); the firmware matrix row `frdm-imx95-m7 soft:HSM=1`; `make integration-test-cortex-m` (`test/integration/cortex-m/qemu_test.sh`, `hsm_sets.c`) |
 | 2 | A compromised A55 cannot suppress the response | **Partial.** Lockdown is latched (R6) and silence locks down (R5); H2, the M7 closed to the A55, is trusted-imx95's (m7-design.md §1, O1) | `src/core/hsm_engine.c` | `test_r6_lockdown_then_any_input_is_still_locked_down`, `test_r5_silence_past_the_heartbeat_period_locks_down` (`test/unit/test_hsm_engine.c`) |
 | 3 | Input S1, the EdgeLock tamper pins | **Partial: host.** Taken as the System Manager's SCMI notification (Q2 (b)); the receiver, the NOTIFY subscription and S1's ids are open (IMX95SRM) | `src/hal/cortex-m/imx95/hsm_intake.c` | `test_s1_notification_raises_the_tamper_signal_once` (`test/unit/test_imx95_hsm_intake.c`) |
 | 4 | Input S2, AHAB failures | **Partial: host.** Polled through hsm_get_event (Q6 (a)); its message and event code are open, unconfirmed until the bench | `src/hal/cortex-m/imx95/hsm_intake.c` | `test_s2_event_raises_the_ahab_signal_on_one_session`, `test_s2_back_to_back_events_raise_two_signals` (`test/unit/test_imx95_hsm_intake.c`) |
@@ -231,7 +248,7 @@ Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
 | 8 | Input S6, loss of the A55 detector's heartbeat | **Met** (host, QEMU) | `src/core/hsm_engine.c`, `src/core/hsm_loop.c` | `test_row_heartbeat_loss_locks_down_and_never_wipes` (`test_hsm_engine.c`); `TestSimHSMHeartbeatAnswersTheEngineState`; the `hsm-*` cases of `make integration-test-cortex-m` |
 | 9 | Action through the System Manager: power domains (A2) | **Partial: host.** Power-domain off and LMM_SHUTDOWN are coded; the ids and channel are zero in `board_profile.h` (imx95 Q21, architecture Q7) | `src/hal/cortex-m/imx95/hsm_port.c`, `scmi.c`, `boards/frdm-imx95-m7/board_profile.h` | `test_a2_switches_the_a55_domain_off` (`test_imx95_hsm_port.c`); `test/unit/test_imx95_scmi.c` |
 | 10 | Action: PHYs (A1) | **Partial: host.** Reset then power-off; which domain holds the PHYs is open (architecture Q10, Q7) | `src/hal/cortex-m/imx95/hsm_port.c` | `test_a1_resets_then_powers_off_on_the_next_token` (`test_imx95_hsm_port.c`) |
-| 11 | Action through the enclave: key zeroisation (A4) | **Partial: host.** Per-key strict delete, done only on acknowledgement; key-group delete and whole-store wipe open (Q5); whether the M7 reaches go-xkms's store open (Q4). A3 (`TFW_HSM_ACT_KEYS_LOCK`) is not built: the port answers `TFW_ERR_UNSUPPORTED` and sends nothing (`test_every_other_action_is_unsupported_and_sends_nothing`), so a policy naming A3 alone does not power the A55 off; lockdown reaches A2 (`TFW_HSM_ACT_POWER_OFF`) only as its own action in its sequence (`src/core/hsm_engine.c`); O5's fallback of A3 to A2 (m7-design.md §8) is proposed, not built | `src/hal/cortex-m/imx95/ele_mu.c`, `hsm_port.c` | `test_a4_acknowledged_deletes_every_key_strictly_and_closes` (`test_imx95_hsm_port.c`); `test_a_good_delete_is_strict_and_acknowledged` (`test/unit/test_imx95_ele_mu.c`) |
+| 11 | Action through the enclave: key zeroisation (A4) | **Partial: host.** Per-key strict delete, done only on acknowledgement; key-group delete and whole-store wipe open (Q5); whether the M7 reaches go-xkms's store open (Q4). A3 (`TFW_HSM_ACT_KEYS_LOCK`) is the A55 powered off through A2's path (O5, #50 plan question 4's recommended answer, #50 slice 3): a policy naming A3 alone powers the A55 off, unsupported and silent while the A55's ids are zero; lockdown sends A2 then A3, two requests to the System Manager, each status recorded | `src/hal/cortex-m/imx95/ele_mu.c`, `hsm_port.c` | `test_a4_acknowledged_deletes_every_key_strictly_and_closes`, `test_a3_alone_powers_the_a55_off`, `test_a3_with_no_a55_id_is_unsupported_and_sends_nothing`, `test_lockdown_sends_a2_then_a3_and_reports_each` (`test_imx95_hsm_port.c`); `test_a_good_delete_is_strict_and_acknowledged` (`test/unit/test_imx95_ele_mu.c`) |
 | 12 | Action: shutdown (A5) | **Partial: host.** SYSTEM_POWER_STATE_SET forceful; permission open (Q7), id zero | `src/hal/cortex-m/imx95/hsm_port.c`, `scmi.c` | `test_a5_asks_a_forceful_shutdown` (`test_imx95_hsm_port.c`) |
 | 13 | A tenant-signed response policy decides which action follows which signal | **Met** (host): integrated SUIT payload under the tenant key; the payload reader; the floor | `src/core/suit_integrated.c`, `src/core/hsm_payload.c`, `src/core/hsm_engine.c` | `test/unit/test_suit_integrated.c`, `test/unit/test_hsm_payload.c`; `test_a_set_signed_with_the_tenant_key_replaces_set_floor_and_selection` (`test_hsm_engine.c`) |
 | 14 | A custom response script is a signed artefact too | **Met** (host): its own class id and kind, held under its SHA-256 | `src/core/hsm_payload.c`, `src/core/hsm_engine.c`, `include/tfw/config.h` (`TFW_SUIT_SCRIPT_CLASS_ID`) | `test_scripts_are_held_while_named_and_bounded`, `test_a_script_the_engine_does_not_hold_locks_down` (`test_hsm_engine.c`) |
@@ -248,22 +265,20 @@ Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
 
 Numbered for this audit; the m7-design.md §7 slice each continues is named.
 
-1. **The engine in the i.MX 95 object list** (m7-design slice 5, O2). Files:
-   `mk/firmware.mk` (the board's HSM selection), `boards/frdm-imx95-m7/`,
-   the M7's verifier for `tfw_hsm_load` (`src/crypto/soft/verify_p256.c` or
-   the enclave's verify). Test: the `cortex-m` build of the board in CI with
-   `TFW_FEATURE_HSM`, and `test/unit/test_hsm_loop.c`. Needs an **owner
-   decision** (O2: software verify or the enclave's), no hardware.
+1. **The engine in the i.MX 95 object list** (m7-design slice 5, O2). Done
+   in #50 slice 2 on the recommended answers to plan questions 1 and 2
+   (micro-ecc on the M7; the tenant key zero): `tfw_hsm_port_key`, the class
+   ids, `HSM ?= 0` and the `soft:HSM=1` build row. The owner may overrule
+   either answer.
 2. **The SCMI ids and channel for A1, A2, A5** (slice 5). Files:
    `boards/frdm-imx95-m7/board_profile.h` (`TFW_IMX95_HSM_PHY_RESET`,
    `TFW_IMX95_HSM_PHY_POWER`, `TFW_IMX95_HSM_SHUTDOWN`, the A55 domain).
    Test: `test/unit/test_imx95_hsm_port.c` with the ids set. Needs **another
    project** (trusted-imx95's System Manager configuration; imx95 Q21,
    architecture Q7, Q10) and then the **board**.
-3. **A4's key-group delete and whole-store wipe; A3** (slice 8). A3 is
-   not implemented: its implementation and its test (a case in
-   `test/unit/test_imx95_hsm_port.c` that A3 alone powers the A55 off, or
-   whatever O5 settles) are outstanding. Files:
+3. **A4's key-group delete and whole-store wipe** (slice 8). A3 is done in
+   #50 slice 3: the A55 powered off, on plan question 4's recommended
+   answer, which the owner may overrule. Files:
    `src/hal/cortex-m/imx95/ele_mu.c`, `hsm_port.c`. Test:
    `test/unit/test_imx95_ele_mu.c`, `test_imx95_hsm_port.c`. Needs an
    **owner decision** with **go-xkms** (architecture Q4, Q5: whether the M7's

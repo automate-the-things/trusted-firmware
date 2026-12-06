@@ -21,6 +21,9 @@
 #include "core/hsm_port.h"
 #include "hsm_act.h"
 #include "hsm_intake.h"
+#include "sha256.h"
+#include "suit_vectors.h"
+#include "tfw/crypto.h"
 
 #define MU   0x60000000u
 #define SHM  0x60100000u
@@ -433,19 +436,67 @@ static void test_a_channel_left_zero_is_unsupported_and_sends_nothing(void)
 
 static void test_every_other_action_is_unsupported_and_sends_nothing(void)
 {
-    static const uint8_t others[5] = { 0u, TFW_HSM_ACT_KEYS_LOCK, TFW_HSM_ACT_KEYS_WIPE,
-                                       TFW_HSM_ACT_RECORD, 0xFFu };
+    static const uint8_t others[4] = { 0u, TFW_HSM_ACT_KEYS_WIPE, TFW_HSM_ACT_RECORD, 0xFFu };
     uint32_t i;
 
     ids.phy_reset = 3u;
     ids.phy_power = 5u;
     ids.a55_power = 9u;
     ids.shutdown  = 1u;
-    for (i = 0u; i < 5u; i++) {
+    for (i = 0u; i < 4u; i++) {
         TEST_ASSERT_EQUAL_INT(TFW_ERR_UNSUPPORTED, tfw_imx95_hsm_act(&chan, &ids, others[i]));
     }
     TEST_ASSERT_EQUAL_UINT32(0u, n_seen);
     TEST_ASSERT_EQUAL_UINT32(0u, m->scmi.rings);
+}
+
+/* A3, keys locked, is the A55 powered off (#50 plan question 4): on its own,
+ * with no A2 in the policy, it sends A2's message. */
+static void test_a3_alone_powers_the_a55_off(void)
+{
+    ids.a55_power = 9u;
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_imx95_hsm_act(&chan, &ids, TFW_HSM_ACT_KEYS_LOCK));
+    TEST_ASSERT_EQUAL_UINT32(1u, n_seen);
+    assert_power_off(0u, 0u, 9u);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void test_a3_with_no_a55_id_is_unsupported_and_sends_nothing(void)
+{
+    ids.phy_reset = 3u;
+    ids.phy_power = 5u;
+    ids.shutdown  = 1u;
+    TEST_ASSERT_EQUAL_UINT32(0u, ids.a55_lm);
+    TEST_ASSERT_EQUAL_UINT32(0u, ids.a55_power);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_UNSUPPORTED,
+                          tfw_imx95_hsm_act(&chan, &ids, TFW_HSM_ACT_KEYS_LOCK));
+    TEST_ASSERT_EQUAL_UINT32(0u, n_seen);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+}
+
+/* Lockdown's sequence (hsm_engine.c: A1, A2, A3, A6) with only the A55's
+ * domain known: A1 and A6 unsupported and silent, A2 then A3 each ask the
+ * System Manager, on successive tokens, and each answers its own status. */
+static void test_lockdown_sends_a2_then_a3_and_reports_each(void)
+{
+    static const uint8_t seq[4] = { TFW_HSM_ACT_PHY_OFF, TFW_HSM_ACT_POWER_OFF,
+                                    TFW_HSM_ACT_KEYS_LOCK, TFW_HSM_ACT_RECORD };
+    static const tfw_status_t want[4] = { TFW_ERR_UNSUPPORTED, TFW_OK, TFW_OK,
+                                          TFW_ERR_UNSUPPORTED };
+    uint32_t i;
+
+    ids.a55_power = 9u;
+    for (i = 0u; i < 4u; i++) {
+        TEST_ASSERT_EQUAL_INT(want[i], tfw_imx95_hsm_act(&chan, &ids, seq[i]));
+    }
+    TEST_ASSERT_EQUAL_UINT32(2u, n_seen);
+    assert_power_off(0u, 0u, 9u);   /* A2 */
+    assert_power_off(1u, 1u, 9u);   /* A3, the next token */
+    TEST_ASSERT_EQUAL_UINT32(2u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
 /* A5's frame, as DEN0056E section 4.4.2.5 lays it out. */
@@ -559,6 +610,55 @@ static void test_the_boards_sense_takes_only_the_pin_and_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT8(1u << (TFW_HSM_SIG_HOTPLUG - 1u), tfw_hsm_port_sense());
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_hsm_port_sense());
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+}
+
+/* The tenant key (#50 slice 2): the board's profile's, read from the image,
+ * never from the channel, and touching nothing. */
+static void test_the_boards_key_is_the_profiles(void)
+{
+    static const uint8_t profile[64] = TFW_IMX95_HSM_TENANT_PUB;
+    const uint8_t       *k           = tfw_hsm_port_key();
+
+    TEST_ASSERT_NOT_NULL(k);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(profile, k, sizeof profile);
+    TEST_ASSERT_EQUAL_PTR(k, tfw_hsm_port_key());
+    TEST_ASSERT_EQUAL_UINT32(0u, n_seen);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+}
+
+/* The policy envelope's signature: bstr(64), 0x58 0x40, at byte 55
+ * (test_verify_p256.c). */
+#define POLICY_SIG_AT 57u
+
+/* Until go-trusted-platform names the key (plan question 2) the board's is
+ * all zero, off the curve: the test vectors' good signature, which verifies
+ * under their key, verifies under the board's nowhere, nor does an all-zero
+ * signature, so every load is refused and lockdown stands. */
+static void test_a_zero_tenant_key_verifies_nothing(void)
+{
+    static const uint8_t zero[64];
+    const uint8_t       *k = tfw_hsm_port_key();
+    uint8_t              digest[32];
+    uint8_t              sig[64];
+
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(zero, k, sizeof zero);
+    TEST_ASSERT_EQUAL_HEX8(0x58u, SUIT_POLICY_ENVELOPE[POLICY_SIG_AT - 2u]);
+    TEST_ASSERT_EQUAL_HEX8(0x40u, SUIT_POLICY_ENVELOPE[POLICY_SIG_AT - 1u]);
+    tfw_sha256(SUIT_POLICY_TBS, sizeof SUIT_POLICY_TBS, digest);
+    memcpy(sig, &SUIT_POLICY_ENVELOPE[POLICY_SIG_AT], sizeof sig);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_crypto_verify_operator(digest, sig, SUIT_TENANT_PUB));
+    TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_crypto_verify_operator(digest, sig, k));
+    TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_crypto_verify_operator(digest, zero, k));
+    TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_crypto_verify_operator(zero, zero, k));
+}
+
+/* The test vectors' private scalar is public: an image carrying their key
+ * would load a set anyone can sign. */
+static void test_the_boards_key_is_not_the_test_vectors_key(void)
+{
+    TEST_ASSERT_EQUAL_UINT(64u, sizeof SUIT_TENANT_PUB);
+    TEST_ASSERT_NOT_EQUAL(0, memcmp(tfw_hsm_port_key(), SUIT_TENANT_PUB, sizeof SUIT_TENANT_PUB));
 }
 
 /* ---- A4: the keys wiped by the enclave, strict ---- */
@@ -1275,6 +1375,9 @@ int main(void)
     RUN_TEST(test_an_id_left_zero_is_unsupported_and_sends_nothing);
     RUN_TEST(test_a_channel_left_zero_is_unsupported_and_sends_nothing);
     RUN_TEST(test_every_other_action_is_unsupported_and_sends_nothing);
+    RUN_TEST(test_a3_alone_powers_the_a55_off);
+    RUN_TEST(test_a3_with_no_a55_id_is_unsupported_and_sends_nothing);
+    RUN_TEST(test_lockdown_sends_a2_then_a3_and_reports_each);
     RUN_TEST(test_a5_asks_a_forceful_shutdown);
     RUN_TEST(test_a5_each_refusal_is_not_done);
     RUN_TEST(test_a5_no_answer_is_a_timeout);
@@ -1312,6 +1415,9 @@ int main(void)
     RUN_TEST(test_s3_an_unanswered_get_info_is_a_timeout_and_sends_nothing_more);
     RUN_TEST(test_s3_no_mu_is_unsupported_and_sends_nothing);
     RUN_TEST(test_the_boards_sense_takes_only_the_pin_and_sends_nothing);
+    RUN_TEST(test_the_boards_key_is_the_profiles);
+    RUN_TEST(test_a_zero_tenant_key_verifies_nothing);
+    RUN_TEST(test_the_boards_key_is_not_the_test_vectors_key);
     RUN_TEST(test_s3_attest_opens_attests_closes_and_compares);
     RUN_TEST(test_s3_a_refused_or_silent_enclave_is_not_a_match);
     RUN_TEST(test_s3_an_unanswered_attest_open_is_a_timeout_and_sends_nothing_more);

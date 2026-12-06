@@ -73,3 +73,11 @@ TONE              ?= 0
 BOARD_DEFS        += $(if $(filter 1,$(TONE)),-DTFW_CM_TONE=1)
 BOARD_FEATURES_ON += $(if $(filter 1,$(TONE)),TONE)
 BOARD_ROWS        += soft:TONE=1
+
+# The tamper-response engine (#50 slice 2; mk/firmware.mk HSM_SRCS, behind src/hal/cortex-m/imx95/hsm_port.c), off by default: built in CI in the soft:HSM=1 row, never loaded on the board. Every id and the tenant key are zero in board_profile.h, so every action is unsupported and every policy load is refused (docs/hsm-self-defence/engineering.md).
+HSM               ?= 0
+ifneq ($(filter-out 0 1,$(HSM)),)
+$(error HSM is 0 or 1, not "$(HSM)")
+endif
+BOARD_FEATURES_ON += $(if $(filter 1,$(HSM)),HSM)
+BOARD_ROWS        += soft:HSM=1
