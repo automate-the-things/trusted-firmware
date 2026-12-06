@@ -462,6 +462,36 @@ static void test_r3_a_refused_or_silent_wipe_is_not_done_and_locks_down(void)
     }
 }
 
+/* R3 (question 3, plan 50 slice 1): a signal the A55 reports, with the A55's
+ * compromised verdict inside W, runs its rule's other actions and never the
+ * wipe, whether the rule's wipe is its own flag or its script's. */
+static void test_r3_a_reported_signal_never_wipes(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, script(SCRIPT_B, sizeof SCRIPT_B));
+    tfw_hsm_verdict(&h, TFW_HSM_VERDICT_COMPROMISED, 0u);
+    tfw_hsm_report(&h, S1, 10u);
+    ACTS(TFW_HSM_ACT_KEYS_LOCK, TFW_HSM_ACT_SHUTDOWN);
+    tfw_hsm_report(&h, S4, 20u);
+    ACTS(TFW_HSM_ACT_PHY_OFF, TFW_HSM_ACT_POWER_OFF);
+    TEST_ASSERT_EQUAL_UINT8(0u, h.wiped);
+    TEST_ASSERT_EQUAL_UINT8(0u, h.locked);
+}
+
+/* R3: the same rule and verdict, the signal the M7's own: the wipe, then
+ * lockdown. */
+static void test_r3_an_observed_signal_with_a_verdict_wipes(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
+    tfw_hsm_verdict(&h, TFW_HSM_VERDICT_COMPROMISED, 0u);
+    tfw_hsm_report(&h, S1, 10u);
+    ACTS(TFW_HSM_ACT_KEYS_LOCK, TFW_HSM_ACT_SHUTDOWN);
+    tfw_hsm_signal(&h, S1, 20u);
+    ACTS(TFW_HSM_ACT_KEYS_WIPE, LOCK);
+    TEST_ASSERT_EQUAL_UINT8(1u, h.wiped);
+    TEST_ASSERT_EQUAL_UINT8(1u, h.locked);
+}
+
 static void test_r4_a_verdict_alone_acts_on_nothing(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
@@ -1159,6 +1189,8 @@ int main(void)
     RUN_TEST(test_r3_a_scripted_rule_wipes_only_by_its_flag);
     RUN_TEST(test_r3_an_unacknowledged_wipe_is_not_counted_done);
     RUN_TEST(test_r3_a_refused_or_silent_wipe_is_not_done_and_locks_down);
+    RUN_TEST(test_r3_a_reported_signal_never_wipes);
+    RUN_TEST(test_r3_an_observed_signal_with_a_verdict_wipes);
     RUN_TEST(test_r4_a_verdict_alone_acts_on_nothing);
     RUN_TEST(test_r5_silence_past_the_heartbeat_period_locks_down);
     RUN_TEST(test_r6_lockdown_then_any_input_is_still_locked_down);
