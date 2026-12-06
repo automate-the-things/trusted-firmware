@@ -211,6 +211,18 @@ M7 logical machine exist.
 - End to end: a stand-in detector on the A55 sends the heartbeat, the verdict
   and the selection.
 
+The board's `HSM=1` image (#50 slice 2; the `soft:HSM=1` row of
+`boards/frdm-imx95-m7/profile.mk`, built in CI, never loaded on the board)
+with no set and no heartbeat sender, read from the code: the tenant key is
+zero (`board_profile.h`, plan question 2), so every HSM_LOAD is refused and
+no set is ever held. With no set there is no heartbeat period, so
+`tfw_hsm_tick` raises no S6 by time (`src/core/hsm.h`): the absent sender
+locks nothing down. The intake's ids are zero, so `tfw_hsm_port_sense`
+raises nothing; a signal that did arrive (HSM_REPORT of S4 or S5) would lock
+down by R1, and lockdown's A1, A2, A3 answer `TFW_ERR_UNSUPPORTED` and send
+nothing while the SCMI ids are zero (slice 5), each status kept in the
+record. The image idles, the A55 untouched.
+
 ## Requirements
 
 The SPEC row's text (`docs/SPEC.md`, row `hsm-self-defence`), one requirement
@@ -221,7 +233,7 @@ Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
 
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
-| 1 | The M7 application of row `imx95`, on the `cortex-m` port, enforces the tamper response | **Partial.** The engine, `hsm_cmd.c` and the loop link into an HSM image on the soft tier (`HSM_SRCS`, `mk/firmware.mk`) and run on QEMU `mps2-an505`; the i.MX 95 port exists, but the engine is not yet in the board's object list (O2: `tfw_hsm_load` needs the M7's verifier) | `src/core/hsm_loop.c`, `src/hal/cortex-m/mps2/hsm_port.c`, `src/hal/cortex-m/imx95/hsm_port.c`, `mk/firmware.mk` | `test/unit/test_hsm_loop.c`; `make integration-test-cortex-m` (`test/integration/cortex-m/qemu_test.sh`, `hsm_sets.c`) |
+| 1 | The M7 application of row `imx95`, on the `cortex-m` port, enforces the tamper response | **Partial.** The engine, `hsm_cmd.c` and the loop link into an HSM image on the soft tier (`HSM_SRCS`, `mk/firmware.mk`) and run on QEMU `mps2-an505`; the i.MX 95 image links them in the `soft:HSM=1` row (built in CI, not run on the board), verifying under micro-ecc (O2) and the board's tenant key, zero until go-trusted-platform names it (#50 plan questions 1, 2) | `src/core/hsm_loop.c`, `src/hal/cortex-m/mps2/hsm_port.c`, `src/hal/cortex-m/imx95/hsm_port.c`, `mk/firmware.mk`, `boards/frdm-imx95-m7/profile.mk` | `test/unit/test_hsm_loop.c`; `test_the_boards_key_is_the_profiles`, `test_a_zero_tenant_key_verifies_nothing`, `test_the_boards_key_is_not_the_test_vectors_key` (`test_imx95_hsm_port.c`); the firmware matrix row `frdm-imx95-m7 soft:HSM=1`; `make integration-test-cortex-m` (`test/integration/cortex-m/qemu_test.sh`, `hsm_sets.c`) |
 | 2 | A compromised A55 cannot suppress the response | **Partial.** Lockdown is latched (R6) and silence locks down (R5); H2, the M7 closed to the A55, is trusted-imx95's (m7-design.md §1, O1) | `src/core/hsm_engine.c` | `test_r6_lockdown_then_any_input_is_still_locked_down`, `test_r5_silence_past_the_heartbeat_period_locks_down` (`test/unit/test_hsm_engine.c`) |
 | 3 | Input S1, the EdgeLock tamper pins | **Partial: host.** Taken as the System Manager's SCMI notification (Q2 (b)); the receiver, the NOTIFY subscription and S1's ids are open (IMX95SRM) | `src/hal/cortex-m/imx95/hsm_intake.c` | `test_s1_notification_raises_the_tamper_signal_once` (`test/unit/test_imx95_hsm_intake.c`) |
 | 4 | Input S2, AHAB failures | **Partial: host.** Polled through hsm_get_event (Q6 (a)); its message and event code are open, unconfirmed until the bench | `src/hal/cortex-m/imx95/hsm_intake.c` | `test_s2_event_raises_the_ahab_signal_on_one_session`, `test_s2_back_to_back_events_raise_two_signals` (`test/unit/test_imx95_hsm_intake.c`) |
@@ -248,12 +260,11 @@ Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
 
 Numbered for this audit; the m7-design.md §7 slice each continues is named.
 
-1. **The engine in the i.MX 95 object list** (m7-design slice 5, O2). Files:
-   `mk/firmware.mk` (the board's HSM selection), `boards/frdm-imx95-m7/`,
-   the M7's verifier for `tfw_hsm_load` (`src/crypto/soft/verify_p256.c` or
-   the enclave's verify). Test: the `cortex-m` build of the board in CI with
-   `TFW_FEATURE_HSM`, and `test/unit/test_hsm_loop.c`. Needs an **owner
-   decision** (O2: software verify or the enclave's), no hardware.
+1. **The engine in the i.MX 95 object list** (m7-design slice 5, O2). Done
+   in #50 slice 2 on the recommended answers to plan questions 1 and 2
+   (micro-ecc on the M7; the tenant key zero): `tfw_hsm_port_key`, the class
+   ids, `HSM ?= 0` and the `soft:HSM=1` build row. The owner may overrule
+   either answer.
 2. **The SCMI ids and channel for A1, A2, A5** (slice 5). Files:
    `boards/frdm-imx95-m7/board_profile.h` (`TFW_IMX95_HSM_PHY_RESET`,
    `TFW_IMX95_HSM_PHY_POWER`, `TFW_IMX95_HSM_SHUTDOWN`, the A55 domain).
