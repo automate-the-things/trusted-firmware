@@ -192,30 +192,34 @@ func simPolicyFor(t *testing.T, signal byte) []byte {
 	return env
 }
 
-// R3 end to end: a set whose rule for S4 is wipe-enabled, and no verdict yet.
-// The engine records the signal, the clear verdict it consulted (so the wipe
-// it withheld is explained), then the rule's two actions with the port's
-// status. Every entry reads back with the record's count and no drops, in the
-// order appended.
-func TestSimHSMRecordKeepsTheSignalTheDecisionAndTheActions(t *testing.T) {
+// R3 end to end (plan 50 slice 1): a set whose rule for S5 is wipe-enabled,
+// the A55's compromised verdict, then S5 by HSM_REPORT. A reported signal
+// never starts the wipe, so no verdict is consulted for it: the engine records
+// the verdict as it arrives (R4), the signal, then the rule's two actions with
+// the port's status, and no second decision and no wipe. Every entry reads back with the record's count and no
+// drops, in the order appended.
+func TestSimHSMRecordKeepsAReportedSignalAndItsActionsAndNoWipe(t *testing.T) {
 	d := New(simproc.Start(t, simproc.Element), WithTimeout(5*time.Second))
 	ctx := context.Background()
 
-	_, err := d.HSMLoad(ctx, simPolicyFor(t, HSMSignalIMAViolation))
+	_, err := d.HSMLoad(ctx, simPolicyFor(t, HSMSignalHotplug))
 	require.NoError(t, err)
 	got, err := d.HSMRecordReadAll(ctx)
 	require.NoError(t, err)
 	require.Empty(t, got, "loading a set records nothing")
 
-	_, err = d.HSMReport(ctx, HSMSignalIMAViolation)
+	_, err = d.HSMVerdict(ctx, HSMVerdictCompromised)
 	require.NoError(t, err)
+	st, err := d.HSMReport(ctx, HSMSignalHotplug)
+	require.NoError(t, err)
+	assert.Zero(t, st.Flags&(HSMWiped|HSMLocked), "a reported signal neither wipes nor locks down")
 
 	got, err = d.HSMRecordReadAll(ctx)
 	require.NoError(t, err)
 	type entry struct{ Kind, What, Result byte }
 	want := []entry{
-		{HSMRecordSignal, HSMSignalIMAViolation, 0},
-		{HSMRecordDecision, HSMVerdictClear, 0},
+		{HSMRecordDecision, HSMVerdictCompromised, 0}, // V on its own (R4)
+		{HSMRecordSignal, HSMSignalHotplug, 0},
 		{HSMRecordAction, 3, 0}, // keys lock
 		{HSMRecordAction, 5, 0}, // shutdown
 	}
