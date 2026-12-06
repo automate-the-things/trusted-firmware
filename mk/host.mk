@@ -1050,12 +1050,14 @@ $(HOST_DIR)/test_imx95_console_pins: test/unit/test_imx95_console_pins.c test/mo
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The response engine's port, A1 and A2 (slice 5), A4 and S3 (slice 6), over
-# the same channels and model, compiled against the board's zero ids.
+# the same channels and model, compiled against the board's zero ids; the
+# tenant key (#50 slice 2) against the verify the HSM image links.
 $(HOST_DIR)/test_imx95_hsm_port: test/unit/test_imx95_hsm_port.c test/model/imx95_model.c \
                         src/hal/cortex-m/imx95/hsm_port.c src/hal/cortex-m/imx95/ele_mu.c \
                         src/hal/cortex-m/imx95/hsm_intake.c \
                         src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c \
-                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+                        src/crypto/soft/verify_p256.c src/crypto/sha256.c \
+                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # test_imx95_hsm_intake  slice 10's intake (S1, S2, S5) through the loop's
