@@ -183,7 +183,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_h5_sign_yield.c \
                             test/unit/test_imx95_tpm.c \
                             test/unit/test_platform_bake.c test/unit/test_platform_bake_mutate.c \
-                            test/unit/test_optee_ta.c \
+                            test/unit/test_optee_ta.c test/unit/test_optee_vault_ta.c \
                             test/unit/test_app_none.c test/unit/test_app_cmd_none.c test/unit/test_app_cmd_gate.c \
                             test/unit/test_app_example.c \
                             test/unit/test_w5x00.c test/unit/test_w5x00_nocs.c test/unit/test_link_eth.c test/unit/test_netcfg_mutate.c test/unit/test_ota_hold_link.c \
@@ -1098,6 +1098,15 @@ $(HOST_DIR)/test_optee_ta: test/unit/test_optee_ta.c optee/ta/tfw_ta.c optee/ta/
 	@$(HOST_CC) $(HOST_CFLAGS) -Itest/mock/gp -Ioptee/ta/include -Ioptee/check $(EXTRA_CFLAGS) \
 	   -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS) -lcrypto
 
+# The vault TA's interface (#1389): every literal of tfw_vault_ta.h against
+# optee/testdata/vault_vectors.h and the GP headers' host doubles. No TA body yet.
+$(HOST_DIR)/test_optee_vault_ta: test/unit/test_optee_vault_ta.c $(HOST_DIR)/unity.o \
+                              optee/ta/include/tfw_vault_ta.h optee/ta/include/tfw_ta.h \
+                              optee/testdata/vault_vectors.h test/mock/gp/tee_internal_api.h \
+                              test/mock/gp/tee_client_api.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -Itest/mock/gp -Ioptee/ta/include $(EXTRA_CFLAGS) \
+	   -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS)
+
 # The same decision against the test's own nvm read, EEPROM write and UART
 # byte, not the mock: a failed write, a failed read-back and a busy UART are
 # paths the mock cannot take (issue #163).
@@ -1744,7 +1753,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_board_frdm-imx95-m7_pwm_handoff \
                     $(HOST_DIR)/test_board_frdm-imx95-m7_adc_pwm_base \
                     $(HOST_DIR)/test_platform_bake $(HOST_DIR)/test_platform_bake_mutate \
-                    $(HOST_DIR)/test_optee_ta \
+                    $(HOST_DIR)/test_optee_ta $(HOST_DIR)/test_optee_vault_ta \
                     $(HOST_DIR)/test_tier_atecc608a_mutate \
                     $(HOST_DIR)/test_tfwsim_main_mutate \
                     $(HOST_DIR)/test_suit_emit_main_mutate $(HOST_DIR)/test_suit_emit_main_unbound \
