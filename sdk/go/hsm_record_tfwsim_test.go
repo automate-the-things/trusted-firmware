@@ -232,14 +232,28 @@ func TestSimHSMRecordKeepsTheSignalTheDecisionAndTheActions(t *testing.T) {
 	require.ErrorIs(t, err, StatusErrRange, "the index past the last")
 }
 
-// The element simulator links the record, so its alias certificate carries the
-// version-2 claims set (#283): submods "a6" is the Detached Submodule Digest
-// of the record as it stood at the mint. The test computes that digest from
-// HSMRecordReadAll alone, in go-xkms's security-event Claims-Set encoding
-// (src/core/hsm_digest.h), before and after a signal grows the record.
+// The element simulator links the record. Built with TFWSIM_ALIAS_TMPL=v2
+// (mk/host.mk, #283), its alias certificate carries the version-2 claims set:
+// submods "a6" is the Detached Submodule Digest of the record as it stood at
+// the mint. The test computes that digest from HSMRecordReadAll alone, in
+// go-xkms's security-event Claims-Set encoding (src/core/hsm_digest.h), before
+// and after a signal grows the record. Built by default, the simulator stays on
+// version 1 until the go-xkms raise (docs/plans/283.md slice 5), and its claims
+// set carries no submods. make sdk-test passes the variable through.
 func TestSimAliasCarriesTheRecordDigest(t *testing.T) {
 	d := New(simproc.Start(t, simproc.Element, "--provision-element"), WithTimeout(5*time.Second))
 	ctx := context.Background()
+
+	if os.Getenv("TFWSIM_ALIAS_TMPL") != "v2" {
+		der, err := d.AttestCert(ctx, bytes.Repeat([]byte{0x11}, AliasNonceLen))
+		require.NoError(t, err)
+		uccs, err := AliasUCCS(der)
+		require.NoError(t, err)
+		_, ok, err := SecurityEventDigest(uccs)
+		require.NoError(t, err)
+		require.False(t, ok, "the default element simulator mints version 1, without submods")
+		return
+	}
 
 	mintDigest := func(nonce byte) []byte {
 		t.Helper()
