@@ -421,6 +421,7 @@ type Device struct {
 	seq      Seq
 	timeout  time.Duration
 	bootWait time.Duration
+	clock    func() time.Time
 	rx       []byte
 	// Events arriving while a response is awaited are collected rather than
 	// discarded: a boot event means the device reset underneath us, which the
@@ -441,6 +442,12 @@ type Option func(*Device)
 // software on a 16 MHz part. A host that gave up after the usual serial
 // timeout would declare a working device dead during provisioning.
 func WithTimeout(d time.Duration) Option { return func(x *Device) { x.timeout = d } }
+
+// WithClock sets the clock Do and the boot wait read their deadlines and
+// TimeoutError.Elapsed from (default: the real time). A test drives a fake
+// one, stepped by its fake port, so a timeout is decided by the reads the
+// device made and never by how long the scheduler kept it off the CPU.
+func WithClock(clock func() time.Time) Option { return func(x *Device) { x.clock = clock } }
 
 // DefaultBootWait is how long New waits for the firmware's BOOT event before
 // giving up and proceeding anyway.
@@ -537,7 +544,7 @@ func (d *Device) awaitBoot(bound time.Duration) {
 		// in the buffer.
 		return
 	}
-	deadline := now().Add(bound)
+	deadline := d.now().Add(bound)
 	for {
 		for {
 			f, ok := d.decodeNext()
@@ -554,7 +561,7 @@ func (d *Device) awaitBoot(bound time.Duration) {
 			// has asked for -- nothing has been sent yet -- so it is dropped,
 			// the same call Do makes about a reply that outlived its request.
 		}
-		if now().After(deadline) {
+		if d.now().After(deadline) {
 			return
 		}
 		if err := d.fill(deadline); err != nil {
@@ -651,7 +658,7 @@ func (d *Device) Do(ctx context.Context, cmd Cmd, payload []byte) (Frame, error)
 		return Frame{}, &LinkError{Op: "write", Err: err}
 	}
 
-	start := now()
+	start := d.now()
 	deadline := start.Add(d.timeout)
 	for {
 		if err := ctx.Err(); err != nil {
@@ -682,11 +689,11 @@ func (d *Device) Do(ctx context.Context, cmd Cmd, payload []byte) (Frame, error)
 				return f, f.Status.AsError()
 			}
 		}
-		if now().After(deadline) {
+		if d.now().After(deadline) {
 			// The waiting actually done, not the deadline that was set: a read
 			// that blocked past it is the interesting case, and the two
 			// numbers differ exactly when something is wrong underneath.
-			return Frame{}, &TimeoutError{Cmd: cmd, Elapsed: now().Sub(start)}
+			return Frame{}, &TimeoutError{Cmd: cmd, Elapsed: d.now().Sub(start)}
 		}
 		if err := d.fill(deadline); err != nil {
 			return Frame{}, err
@@ -721,10 +728,18 @@ func (d *Device) fill(deadline time.Time) error {
 	return nil
 }
 
-// now is the clock Do and awaitBoot read their bounds from. Only a test
-// replaces it, so a fake port's deadline can expire without anyone waiting
-// on the wall clock for it.
+// now is the clock Do and awaitBoot read their bounds from when no WithClock
+// option gave the device one. Only a test replaces it, so a fake port's
+// deadline can expire without anyone waiting on the wall clock for it.
 var now = time.Now
+
+// now reads the device's clock: WithClock's, else the package's.
+func (d *Device) now() time.Time {
+	if d.clock != nil {
+		return d.clock()
+	}
+	return now()
+}
 
 // decodeNext pops one complete frame off the front of d.rx. ok is false when
 // the buffer holds no complete frame yet, which asks the caller to read more --

@@ -88,12 +88,29 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    `TestQEMUMPUNullRead` (`sdk/go/cmd/tfwctl/mpu_qemu_test.go`), the
    `mpu` cycle of `make integration-test-cortex-m-wire` on `mps2-an500`.
    No hardware.
-2. **TF-M on the M33** (#15 option (b1) and follow-up F1): measure TF-M v2.3.1
-   Profile Medium with BL2 and a stub partition from an STM32H573I-DK build and
-   replace the estimates in `docs/cortex-m/adr-trust-model-vs-tf-m.md`; the
-   DICE attestation partition itself waits for the owner's answers to open
-   questions 2–13 there, and its emulation for open question 11 (TF-M has no
-   `mps2-an505` platform). Needs TF-M (another project) and an owner decision.
+2. **TF-M on the M33** (#15 option (b1) and follow-up F1; #608): the secure
+   world is TF-M v2.3.1 Profile Medium with BL2 (MCUboot) and our DICE layer
+   as an Application RoT partition (`src/tz/tfm`, built by `make tfm-secure
+   BOARD=stm32h573i-dk`). `scripts/tfm-measure.sh` measures it on the
+   STM32H573I-DK: two secure trees, both without TF-M's Initial Attestation
+   (the DICE build turns it off), one with the partition; the partition is
+   the secure image's growth and, separately, its own input sections in
+   `tfm_s.map` (`libtfm_app_rot_partition_tfw_dice.a`). `make scripts-test`
+   runs `scripts/test_tfm_measure.py` over a fixture map.
+
+   | Partition | flash | RAM | Source |
+   |---|---|---|---|
+   | tf-m-extras' example partition (the stub, one IPC service) | 580 B | 576 B | the script before #608 slice 8, ADR #15's F1 table (#483) |
+   | our DICE partition | measured in CI (slice 7) | measured in CI (slice 7) | `scripts/tfm-measure.sh`; the lane that changed the script had no Arm toolchain or CMake, so no figure is given here |
+
+   The stub had no crypto and no builders; ours links the DICE core, the
+   template walker, the UCCS encoder and the PSA Crypto provider, so the plan's
+   estimate (4 to 6 KB of flash) stands until the CI figure replaces it.
+   The row #590 `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
+   world: it is kept, frozen, as the SAU and NSC fixture QEMU mps2-an505 runs
+   (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
+   machine (ADR #15 open question 11). On the TF-M boards tfw-boot has no row:
+   "none; BL2 is MCUboot" (ADR #15 F4).
 3. **cppcheck on the Cortex-M HAL** (#14 follow-up "the lint gates"): done.
    `make lint` already ran it, one run per `LINT_ARCH_RUNS` board with
    `-Isrc/hal/cortex-m` and that board's header; each run now prints its

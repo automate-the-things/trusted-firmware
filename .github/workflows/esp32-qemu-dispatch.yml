@@ -1,0 +1,98 @@
+# ESP32 QEMU dispatch (#1428, Tenant Agent 2026-12-07 06:09Z and 09:12Z):
+# ci.yml's esp32-qemu-test, runnable on any branch by workflow_dispatch:
+#
+#   gh workflow run esp32-qemu-dispatch.yml --ref <branch>
+#
+# Its own workflow, so ci.yml and its literal `CI Gate` job stay as the CI
+# template has them. Nothing here is, or renders as, `CI Gate`: the one
+# check this workflow posts is `ESP32 QEMU dispatch`, which no branch
+# protection requires. The pull_request trigger fires only on a change to
+# this file: GitHub dispatches only a workflow that is on the default
+# branch, so that run is the proof of an edit before it merges.
+#
+# The steps are ci.yml's esp32-qemu-test steps, as they are:
+# scripts/test_esp32_qemu_dispatch.py fails when the two differ (`if:` keys
+# aside). runs-on is the value preflight's runner_docker takes for this
+# event: ubuntu-latest on github.com (a workflow_dispatch is not a push to
+# main, a pull request or a merge queue run), bigdisk on the forge.
+name: ESP32 QEMU dispatch
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/esp32-qemu-dispatch.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: esp32-qemu-dispatch-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  esp32-qemu-dispatch:
+    name: ESP32 QEMU dispatch
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'bigdisk' }}
+    # As ci.yml's esp32-qemu-test (run 245908's measure, ruling 220(j)).
+    timeout-minutes: 120
+    env:
+      CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
+      CI_CACHE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
+      IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
+      IMAGE_TRUSTED_CLASS: ${{ github.event_name != 'push' && 'main' || '' }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      # v1.21.1: the image job's masking step, first, as in every job.
+      - name: Free hosted runner disk
+        if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
+        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
+        # devcontainer images this job builds or pulls need more, so drop the
+        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Mask the forge credentials
+        run: |
+          for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+            val=${!v:-}
+            [ -n "$val" ] || continue
+            echo "::add-mask::$val"
+            case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
+          done
+
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one (#1368: the cache proxy
+      # reaches GO_BUILD_PROXY on a cache miss).
+      - name: Mask the LAN addresses
+        env:
+          # CUSTOMIZE: as in the image job (v1.53, #611; scripts/test_ci_mask_lan.py M3).
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Log in to the forge registry
+        run: scripts/ci-registry-login.sh
+
+      - name: Reuse the esp32 image
+        run: |
+          # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
+          # and the cache answers, `|` so any error falls through to the public
+          # proxy; "$bp" is one quoted make argument and the Makefile quotes it.
+          bp=
+          if [ -n "${DEVCACHE_GOPROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_GOPROXY/"; then
+            bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
+          fi
+          make docker-image-esp32 ${bp:+"$bp"}
+          echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV"
+
+      # The esp32-qemu firmware, built in the esp32 image and run under
+      # Espressif's QEMU.
+      - name: make esp32-qemu-test (esp32 image)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-qemu-test
+
+      - name: Tear down
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/docker-config"
