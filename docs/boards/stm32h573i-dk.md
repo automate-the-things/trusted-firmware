@@ -178,6 +178,17 @@ mass-erased.
 As ADR #15 states it ("Platforms upstream at v2.3.1"): the STM32H573I-DK is an
 upstream TF-M platform at **v2.3.1**; the NUCLEO-H563ZI is not.
 
+The secure image is TF-M Profile Medium with our DICE partition
+(`src/tz/tfm`, #608), built by `make tfm-secure BOARD=stm32h573i-dk`; nothing of
+it has been flashed. In that build tfw-boot has no row: "none; BL2 is MCUboot"
+(ADR #15 F4); the soft-tier tfw-boot row above is the TrustZone-off image's.
+Footprint, `scripts/tfm-measure.sh`:
+
+| Partition | flash | RAM |
+|---|---|---|
+| the stub (tf-m-extras' example partition), ADR #15's F1 table | 580 B | 576 B |
+| our DICE partition | measured in CI (slice 7) | measured in CI (slice 7) |
+
 ## Bench run
 
 Run on 2026-11-17 (#535) at commit c97a2728 (main f2a88d8c with the pyOCD
