@@ -14,4 +14,6 @@
   version is file selection only (#1404). Version 2's prefixes are sized by
   their initializers and asserted against those lengths, so a short one fails
   the build, and a host test verifies a minted version-2 certificate's
-  signature over the TBS bytes it pages out.
+  signature over the TBS bytes it pages out. The simulators stay on version 1
+  by default until go-xkms accepts version 2 and `xkms/` requires it
+  (`TFWSIM_ALIAS_TMPL=v2` selects version 2 for them before then).
