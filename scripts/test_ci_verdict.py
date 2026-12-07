@@ -18,6 +18,9 @@
    and labels replace the event's, a conflict holds, `unknown` is read again
    twice, and a failed read lets the event payload decide with no conflict
    check.
+6. ci-template v1.81.1: pull_request takes no `labeled` or `unlabeled`, no
+   job `if:` or the concurrency group reads `unlabeled`, and CI Gate's name
+   is the literal `CI Gate`.
 
 Run: python3 scripts/test_ci_verdict.py
 """
@@ -343,10 +346,9 @@ class HeldPullRequestRun(unittest.TestCase):
         for s in later:
             with self.subTest(step=s.get("name") or s.get("uses")):
                 self.assertIn("steps.guard.outputs.verdict != 'held'", str(s.get("if")))
-        # The job itself runs on every held run; its only `if:` (v1.70) skips
-        # an `unlabeled` run of any label but needs-owner.
-        self.assertEqual(load(CI)["jobs"]["preflight"].get("if"),
-                         "${{ github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner' }}")
+        # The job itself runs on every held run: v1.81.1 drops v1.70's
+        # `unlabeled` if:, so preflight has none.
+        self.assertIsNone(load(CI)["jobs"]["preflight"].get("if"))
 
     def gate_steps(self):
         steps = load(CI)["jobs"]["ci-gate"]["steps"]
@@ -517,11 +519,14 @@ def expression_evaluator():
     return ns["evaluate"], ns["truthy"]
 
 
-class NeedsOwnerRestartTests(unittest.TestCase):
-    """Codex round 4 P1 on #1356: removing needs-owner restarts a held CI run;
-    removing any other label starts nothing and cancels nothing."""
+class NoLabelEventRuns(unittest.TestCase):
+    """ci-template v1.81.1 (Tenant Agent order 2026-12-04 19:35Z): v1.70's
+    `unlabeled` customization is gone. A label removal starts no CI run, so
+    the newest run on a head is always one that posts the required `CI Gate`
+    (a skipped `unlabeled` run left #1388, #1400 and #1402 with none); a held
+    run restarts by a re-run (automerge's `Restart a held CI run`)."""
 
-    OTHER = ("ci", "task:ready", "task:in-progress", "code-review", "ci:full", "dept:software")
+    OTHER = ("needs-owner", "ci", "task:ready", "task:in-progress", "code-review", "ci:full", "dept:software")
 
     @classmethod
     def setUpClass(cls):
@@ -578,30 +583,38 @@ class NeedsOwnerRestartTests(unittest.TestCase):
             run(j)
         return ran
 
-    def test_pull_request_takes_unlabeled(self):
+    def test_pull_request_takes_no_label_event(self):
         on = self.wf.get("on", self.wf.get(True))
-        self.assertIn("unlabeled", on["pull_request"]["types"])
+        types = on["pull_request"]["types"]
+        if isinstance(types, str):      # the text loader keeps a flow list as its text
+            types = [t.strip() for t in types.strip("[]").split(",")]
+        self.assertNotIn("unlabeled", types)
+        self.assertNotIn("labeled", types)
+        self.assertEqual(types, ["opened", "synchronize", "reopened", "ready_for_review"])
 
-    def test_needs_owner_removed_restarts_the_pr_run(self):
-        sync = self.group(self.ctx("synchronize"))
-        restart = self.ctx("unlabeled", "needs-owner")
-        self.assertEqual(self.group(restart), sync, "the restart joins (and supersedes) the PR's held run")
-        ran = self.ran(restart)
-        self.assertTrue(ran["preflight"], ran)
-        self.assertTrue(ran["ci-gate"], ran)
-        self.assertEqual(self.value(self.wf["jobs"]["ci-gate"]["name"], restart), "CI Gate")
+    def test_ci_gate_name_is_literal(self):
+        name = self.wf["jobs"]["ci-gate"]["name"]
+        self.assertEqual(name, "CI Gate")
+        for label in self.OTHER:
+            self.assertEqual(self.value(name, self.ctx("unlabeled", label)), "CI Gate")
 
-    def test_another_label_removed_starts_nothing_and_cancels_nothing(self):
+    def test_no_unlabeled_clause_anywhere(self):
+        with open(CI, encoding="utf-8") as f:
+            text = f.read()
+        # v1.81.1's own changelog names the old form, so the check reads the
+        # workflow's text with its comment lines left out.
+        body = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotIn("CI Gate (not run)", body)
+        self.assertNotIn("unlabeled", str(self.wf["concurrency"]["group"]))
+        for j, job in self.wf["jobs"].items():
+            with self.subTest(job=j):
+                self.assertNotIn("unlabeled", str(job.get("if", "")))
+                self.assertNotIn("${{", str(job.get("name", "")) if j == "ci-gate" else "")
+
+    def test_a_label_event_shares_the_pr_group(self):
         sync = self.group(self.ctx("synchronize"))
         for label in self.OTHER:
-            c = self.ctx("unlabeled", label)
-            g = self.group(c)
-            self.assertNotEqual(g, sync, f"{label} removed: the run must not join the PR's group")
-            self.assertIn("4242", g, f"{label} removed: the group is the run's own")
-            ran = self.ran(c)
-            self.assertFalse(any(ran.values()), f"{label} removed: no job runs ({ran})")
-            self.assertNotEqual(self.value(self.wf["jobs"]["ci-gate"]["name"], c), "CI Gate",
-                                f"{label} removed: the skipped gate never posts the required CI Gate context")
+            self.assertEqual(self.group(self.ctx("unlabeled", label)), sync, label)
 
     def test_other_events_keep_their_group_and_jobs(self):
         c = self.ctx("synchronize")

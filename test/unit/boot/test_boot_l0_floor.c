@@ -435,11 +435,81 @@ static void test_a_second_commit_alternates_the_copy(void)
 {
 	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 1));
 	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 2));
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 3));
+	/* The first raise wrote both copies; each later one the lower copy. */
+	TEST_ASSERT_EQUAL_UINT(2, tfw_boot_mock_floor_writes(0));
+	TEST_ASSERT_EQUAL_UINT(2, tfw_boot_mock_floor_writes(1));
+	TEST_ASSERT_EQUAL_UINT32(3, stored(0));
+	TEST_ASSERT_EQUAL_UINT32(2, stored(1));
+	TEST_ASSERT_EQUAL_UINT32(3, floor_now());
+}
+
+/*
+ * #1406 finding 1: the first raise writes A, reads it back, then B. A copy
+ * that rots after the only raise so far finds the floor in the other copy,
+ * never floor 0; both rotted is refused.
+ */
+static void test_a_first_raise_writes_both_copies_and_survives_a_rotted_one(void)
+{
+	uint32_t f = SENTINEL;
+
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 4));
 	TEST_ASSERT_EQUAL_UINT(1, tfw_boot_mock_floor_writes(0));
 	TEST_ASSERT_EQUAL_UINT(1, tfw_boot_mock_floor_writes(1));
-	TEST_ASSERT_EQUAL_UINT32(1, stored(0));
-	TEST_ASSERT_EQUAL_UINT32(2, stored(1));
-	TEST_ASSERT_EQUAL_UINT32(2, floor_now());
+	TEST_ASSERT_EQUAL_UINT32(4, stored(0));
+	TEST_ASSERT_EQUAL_UINT32(4, stored(1));
+
+	tfw_boot_mock_floor_copy(0)[TFW_L0_FLOOR_O_CRC] ^= 0x01u;
+	TEST_ASSERT_EQUAL_UINT32(4, floor_now());
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION, tfw_l0_floor_check(3, floor_now()));
+
+	tfw_boot_mock_floor_copy(1)[TFW_L0_FLOOR_O_VER] ^= 0x01u;
+	TEST_ASSERT_EQUAL_INT(TFW_ERR_CRC, tfw_l0_floor_now(&f));
+	TEST_ASSERT_EQUAL_HEX32(SENTINEL, f);
+}
+
+/*
+ * A cut between the first raise's two writes (or a one-copy record #1388
+ * left) is A valid, B erased: the next confirmed settle writes B, so A
+ * rotting later is not floor 0.
+ */
+static void test_a_confirm_writes_the_missing_copy(void)
+{
+	put(0, 4);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 4));
+	TEST_ASSERT_EQUAL_UINT(0, tfw_boot_mock_floor_writes(0));
+	TEST_ASSERT_EQUAL_UINT(1, tfw_boot_mock_floor_writes(1));
+	TEST_ASSERT_EQUAL_UINT32(4, stored(1));
+	tfw_boot_mock_floor_copy(0)[TFW_L0_FLOOR_O_CRC] ^= 0x01u;
+	TEST_ASSERT_EQUAL_UINT32(4, floor_now());
+}
+
+/* #1406 finding 2: one failed read-back read is retried and the commit holds. */
+static void test_a_failed_read_back_is_read_again(void)
+{
+	put(0, 5);
+	put(1, 5);
+	tfw_boot_mock_floor_read_fail(1u);
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 6));
+	TEST_ASSERT_EQUAL_UINT32(6, floor_now());
+}
+
+/*
+ * Two failed read-back reads: the write may have landed, so the commit is
+ * TFW_L0_FLOOR_UNVERIFIED, not an error settle_trial would end the trial on;
+ * the next settle finds the risen floor and confirms.
+ */
+static void test_a_read_back_failing_twice_is_unverified(void)
+{
+	put(0, 5);
+	put(1, 5);
+	tfw_boot_mock_floor_read_fail(2u);
+	TEST_ASSERT_EQUAL_INT(TFW_L0_FLOOR_UNVERIFIED, tfw_l0_floor_commit(1, 6));
+	TEST_ASSERT_NOT_EQUAL(TFW_OK, TFW_L0_FLOOR_UNVERIFIED);
+	TEST_ASSERT_EQUAL_UINT32(6, floor_now());
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 6));
+	TEST_ASSERT_EQUAL_UINT(1, tfw_boot_mock_floor_writes(0) + tfw_boot_mock_floor_writes(1));
+	TEST_ASSERT_EQUAL_UINT32(6, floor_now());
 }
 
 static void test_an_unconfirmed_commit_writes_nothing(void)
@@ -454,6 +524,7 @@ static void test_an_unconfirmed_commit_writes_nothing(void)
 static void test_a_commit_at_or_below_the_floor_writes_nothing(void)
 {
 	put(0, 5);
+	put(1, 5);
 	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 5));
 	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 4));
 	TEST_ASSERT_EQUAL_UINT(0, tfw_boot_mock_floor_writes(0));
@@ -474,9 +545,16 @@ static void test_a_commit_torn_mid_write_keeps_the_old_floor(void)
 /* #1388: a power cut in a fresh device's first raise must not brick it. */
 static void test_a_first_commit_torn_on_a_fresh_device_is_floor_zero(void)
 {
+	/*
+	 * #1388 review (medium): both copies erased, the first raise cut mid
+	 * write leaves copy A damaged and B erased. The board must still read
+	 * floor 0 and boot a slot, not refuse every slot until a serial erase.
+	 */
 	tfw_boot_mock_floor_tear(3u);
 	TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_l0_floor_commit(1, 4));
+	TEST_ASSERT_EQUAL_UINT(0, tfw_boot_mock_floor_writes(1));
 	TEST_ASSERT_EQUAL_UINT32(0, floor_now());
+	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_check(1, floor_now()));
 	TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_floor_commit(1, 4));
 	TEST_ASSERT_EQUAL_UINT32(4, floor_now());
 }
@@ -553,6 +631,10 @@ int main(void)
 	RUN_TEST(test_a_confirmed_commit_raises_the_floor);
 	RUN_TEST(test_a_confirmed_commit_writes_the_stale_copy_only);
 	RUN_TEST(test_a_second_commit_alternates_the_copy);
+	RUN_TEST(test_a_first_raise_writes_both_copies_and_survives_a_rotted_one);
+	RUN_TEST(test_a_confirm_writes_the_missing_copy);
+	RUN_TEST(test_a_failed_read_back_is_read_again);
+	RUN_TEST(test_a_read_back_failing_twice_is_unverified);
 	RUN_TEST(test_an_unconfirmed_commit_writes_nothing);
 	RUN_TEST(test_a_commit_at_or_below_the_floor_writes_nothing);
 	RUN_TEST(test_a_commit_torn_mid_write_keeps_the_old_floor);
