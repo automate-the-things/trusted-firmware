@@ -592,10 +592,9 @@ class NoLabelEventRuns(unittest.TestCase):
         self.assertNotIn("labeled", types)
         self.assertEqual(types, ["opened", "synchronize", "reopened", "ready_for_review"])
 
-    def test_ci_gate_name_is_ci_gate_on_a_pull_request(self):
-        # #1428 (Tenant Agent 07:26Z): the name is an expression only so the
-        # esp32_qemu dispatch reports under another name (Esp32QemuDispatch).
+    def test_ci_gate_name_is_literal(self):
         name = self.wf["jobs"]["ci-gate"]["name"]
+        self.assertEqual(name, "CI Gate")
         for label in self.OTHER:
             self.assertEqual(self.value(name, self.ctx("unlabeled", label)), "CI Gate")
 
@@ -610,9 +609,7 @@ class NoLabelEventRuns(unittest.TestCase):
         for j, job in self.wf["jobs"].items():
             with self.subTest(job=j):
                 self.assertNotIn("unlabeled", str(job.get("if", "")))
-                # #1428: the gate's name expression reads the event and the
-                # esp32_qemu input only, never a label.
-                self.assertNotIn("label", str(job.get("name", "")) if j == "ci-gate" else "")
+                self.assertNotIn("${{", str(job.get("name", "")) if j == "ci-gate" else "")
 
     def test_a_label_event_shares_the_pr_group(self):
         sync = self.group(self.ctx("synchronize"))
@@ -835,190 +832,6 @@ class Esp32Paths(unittest.TestCase):
         for path in ("test/app/example/example.c", "test/app/example/app.mk"):
             with self.subTest(path=path):
                 self.assertTrue(inc.search(path) and not exc.search(path))
-
-
-class Esp32QemuDispatch(unittest.TestCase):
-    """#1428 (Tenant Agent 2026-12-07 06:09Z): a workflow_dispatch with the
-    boolean input esp32_qemu runs esp32-qemu-test alone at any ref. Preflight
-    gives it the `esp32` verdict, every other job skips, CI_FULL_TIER stays
-    false off main, and CI Gate passes iff esp32-qemu-test succeeded. A
-    dispatch without the input is refused off main as before, and a dispatch
-    on main without it runs the full tier as before."""
-
-    BRANCH = "refs/heads/row/1428-qemu-dispatch"
-
-    @classmethod
-    def setUpClass(cls):
-        cls.wf = load(CI)
-        evaluate, truthy = expression_evaluator()
-        cls.evaluate, cls.truthy = staticmethod(evaluate), staticmethod(truthy)
-
-    def verdict(self, ref, esp32_qemu):
-        step = preflight_step("guard")
-        self.assertIn("inputs.esp32_qemu", step["env"]["ESP32_QEMU"])
-        r, out = run_step(step["run"], {
-            "HOLD": "", "EVENT": "workflow_dispatch", "REF": ref, "HEAD_REF": "",
-            "ESP32_QEMU": esp32_qemu, "SERVER": "https://github.com", "SHA": "a" * 40,
-            "RUNS_API": "", "GH_RUNS_API": "", "GH_REPO_API": "", "JOB_TOKEN": "", "BOT": ""})
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        return out.get("verdict")
-
-    def ctx(self, ref, esp32_qemu):
-        return {"github": {"workflow": "CI", "event_name": "workflow_dispatch", "ref": ref,
-                           "sha": "a" * 40, "run_id": 4242, "server_url": "https://github.com",
-                           "repository": "o/r", "event": {"inputs": {"esp32_qemu": esp32_qemu}}},
-                "inputs": {"esp32_qemu": esp32_qemu}, "vars": {"CI_MERGE_QUEUE": ""}, "needs": {}}
-
-    def value(self, expr, ctx):
-        return self.evaluate(str(expr).strip(), ctx)[0]
-
-    def ran(self, ctx, verdict):
-        """The jobs that start, with preflight's verdict and image's `built`
-        output as the run would have them."""
-        jobs = self.wf["jobs"]
-        ran = {}
-
-        def outputs(j):
-            if not ran.get(j):
-                return {}
-            if j == "preflight":
-                return {"verdict": verdict, "esp32": "false", "optee": "false", "docs_only": "false",
-                        "mq_skip": "", "integration_paths": ""}
-            if j == "image":
-                return {"built": "true"}
-            return {}
-
-        def run(j):
-            if j in ran:
-                return ran[j]
-            needs = jobs[j].get("needs") or []
-            if isinstance(needs, str):
-                needs = [n.strip() for n in needs.split("#", 1)[0].strip().strip("[]").split(",") if n.strip()]
-            for n in needs:
-                run(n)
-            cond = str(jobs[j].get("if", "")).strip()
-            if cond.startswith("${{") and "}}" in cond:
-                cond = cond[:cond.rindex("}}") + 2]
-            status = re.search(r"\b(always|cancelled|failure)\(\)", cond) is not None
-            c = dict(ctx, needs={n: {"result": "success" if ran[n] else "skipped", "outputs": outputs(n)}
-                                 for n in needs})
-            ok = (status or all(ran[n] for n in needs)) and (not cond or self.truthy(self.evaluate(
-                cond if cond.startswith("${{") else "${{ " + cond + " }}", c)[0]))
-            ran[j] = bool(ok)
-            return ran[j]
-        for j in jobs:
-            run(j)
-        return ran
-
-    def test_input_is_a_boolean_default_false(self):
-        on = self.wf.get("on", self.wf.get(True))
-        i = on["workflow_dispatch"]["inputs"]["esp32_qemu"]
-        self.assertEqual(i["type"], "boolean")
-        self.assertIn(str(i["default"]).lower(), ("false",))
-
-    def test_a_dispatch_off_main_with_the_input_runs_esp32_qemu_test_alone(self):
-        self.assertEqual(self.verdict(self.BRANCH, "true"), "esp32")
-        ctx = self.ctx(self.BRANCH, True)
-        self.assertFalse(self.truthy(self.value(self.wf["env"]["CI_FULL_TIER"], ctx)))
-        ran = self.ran(ctx, "esp32")
-        started = sorted(j for j, ok in ran.items() if ok)
-        self.assertEqual(started, ["ci-gate", "esp32-qemu-test", "preflight"])
-
-    def test_a_dispatch_off_main_without_the_input_is_still_refused(self):
-        for flag in ("false", ""):
-            with self.subTest(esp32_qemu=flag):
-                self.assertEqual(self.verdict(self.BRANCH, flag), "refused")
-        ctx = self.ctx(self.BRANCH, False)
-        self.assertFalse(self.truthy(self.value(self.wf["env"]["CI_FULL_TIER"], ctx)))
-        ran = self.ran(ctx, "refused")
-        self.assertEqual(sorted(j for j, ok in ran.items() if ok and j not in ("preflight", "ci-gate")),
-                         ["signatures"])
-        r = run_gate("refused")
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-
-    def test_a_dispatch_on_main_without_the_input_is_unchanged(self):
-        self.assertEqual(self.verdict("refs/heads/main", "false"), "run")
-        ctx = self.ctx("refs/heads/main", False)
-        self.assertTrue(self.truthy(self.value(self.wf["env"]["CI_FULL_TIER"], ctx)))
-        ran = self.ran(ctx, "run")
-        for j in ("image", "unit", "esp32-build", "esp32-qemu-test", "integration", "soak", "signatures"):
-            with self.subTest(job=j):
-                self.assertTrue(ran[j])
-
-    def gate(self, qemu, preflight="success", verdict="esp32"):
-        script = gate_script().replace("${{ needs.esp32-qemu-test.result }}", qemu)
-        script = script.replace("${{ needs.preflight.result }}", preflight)
-        script = re.sub(r"\$\{\{ needs\.[a-z0-9-]+\.result \}\}", "skipped", script)
-        self.assertNotIn("${{", script)
-        env = dict(os.environ, FULL_TIER="false", NIGHTLY="true", DRAFT="false", SCHEDULE="false",
-                   SCHEDULE_GUARD=verdict, DOCS_ONLY="false", ESP32_CHANGED="false", ESP32_PR="false",
-                   ESP32_QUEUE="false", ESP32_PUSH="false", OPTEE_CHANGED="false",
-                   INTEGRATION_SEL="true", PULL="false", DIFF_EVENT="false", QUEUE="false")
-        return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=False)
-
-    def test_the_gate_passes_an_esp32_run_iff_esp32_qemu_test_succeeded(self):
-        r = self.gate("success")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("OK   esp32-qemu-test", r.stdout)
-        for result in ("skipped", "failure", "cancelled"):
-            with self.subTest(result=result):
-                r = self.gate(result)
-                self.assertNotEqual(r.returncode, 0, r.stdout)
-                self.assertIn("FAIL esp32-qemu-test", r.stdout)
-        r = self.gate("success", preflight="failure")
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-
-    DISPATCH_NAME = "ESP32 QEMU dispatch verdict"
-
-    def event_ctx(self, event, ref="refs/heads/main", esp32_qemu=None):
-        ctx = {"github": {"workflow": "CI", "event_name": event, "ref": ref, "sha": "a" * 40,
-                          "run_id": 4242, "server_url": "https://github.com", "repository": "o/r",
-                          "event": {}},
-               "vars": {"CI_MERGE_QUEUE": ""}, "needs": {}, "inputs": {}}
-        if esp32_qemu is not None:
-            ctx["inputs"] = {"esp32_qemu": esp32_qemu}
-            ctx["github"]["event"] = {"inputs": {"esp32_qemu": esp32_qemu}}
-        return ctx
-
-    def test_the_gate_is_named_ci_gate_on_every_other_event(self):
-        # Tenant Agent 07:26Z on #1429: the dispatch must not post `CI Gate`;
-        # every other event keeps the one required check's exact name.
-        name = self.wf["jobs"]["ci-gate"]["name"]
-        for event, ref, flag in (("pull_request", "refs/pull/7/merge", None),
-                                 ("merge_group", "refs/heads/gh-readonly-queue/main/pr-7-" + "b" * 40, None),
-                                 ("push", "refs/heads/main", None), ("schedule", "refs/heads/main", None),
-                                 ("workflow_dispatch", "refs/heads/main", False),
-                                 ("workflow_dispatch", "refs/heads/ci/deps-bump", False),
-                                 ("workflow_dispatch", self.BRANCH, False)):
-            with self.subTest(event=event, ref=ref):
-                self.assertEqual(self.value(name, self.event_ctx(event, ref, flag)), "CI Gate")
-
-    def test_the_esp32_qemu_dispatch_posts_no_ci_gate_check(self):
-        jobs = self.wf["jobs"]
-        for ref in (self.BRANCH, "refs/heads/main"):
-            with self.subTest(ref=ref):
-                ctx = self.event_ctx("workflow_dispatch", ref, True)
-                self.assertEqual(self.value(jobs["ci-gate"]["name"], ctx), self.DISPATCH_NAME)
-                for j, job in jobs.items():
-                    name = str(job.get("name", j)).strip()
-                    shown = self.value(name, ctx) if name.startswith("${{") else name
-                    if j != "ci-gate":
-                        self.assertNotEqual(name, "CI Gate", j)
-                    self.assertNotEqual(shown, "CI Gate", j)
-        # The gate job runs on the dispatch, so its name is evaluated: a
-        # skipped job would post its name expression unevaluated.
-        self.assertTrue(self.ran(self.ctx(self.BRANCH, True), "esp32")["ci-gate"])
-
-    def test_the_input_description_names_the_dispatch_check(self):
-        on = self.wf.get("on", self.wf.get(True))
-        desc = on["workflow_dispatch"]["inputs"]["esp32_qemu"]["description"]
-        self.assertIn(self.DISPATCH_NAME, desc)
-
-    def test_the_gate_reads_other_runs_as_before(self):
-        # The same skips on a `run` verdict fail the gate: only `esp32` excuses them.
-        r = self.gate("success", verdict="run")
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn("FAIL image (skipped)", r.stdout)
 
 
 if __name__ == "__main__":
