@@ -13,12 +13,12 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
 class CodeReviewWorkflowTests(unittest.TestCase):
-    def run_suite(self, name):
+    def run_suite(self, name, done="ALL PASS"):
         suite = ROOT / "scripts" / "testdata" / name
         r = subprocess.run([sys.executable, "-I", str(suite), str(ROOT / ".github" / "workflows" / "code-review.yml")],
                            capture_output=True, text=True, timeout=300)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("ALL PASS", r.stdout)
+        self.assertIn(done, r.stdout)
 
     def run_sibling_suite(self, name):
         """A suite that reads HERE.parent/code-review.yml, as in the handbook
@@ -83,6 +83,23 @@ class CodeReviewWorkflowTests(unittest.TestCase):
         # its carried successor): review-opencode on GitHub too, the post
         # step's prereview branch.
         self.run_suite("code-review-v5150-tests.py")
+
+    def test_v5_15_2(self):
+        # code-review v5.15.2 suite, verbatim from handbook dd1bd558: every
+        # label removal keeps the required check.
+        self.run_suite("code-review-v5152-tests.py")
+
+    def test_v5_16_0(self):
+        # code-review v5.16.0 suite (handbook #219, carried in #1415): a
+        # login's latest review stands; ruling 1084 (2).
+        self.run_suite("code-review-v5160-tests.py")
+        self.run_suite("code-review-v5161-tests.py")
+
+    def test_v5_18_0(self):
+        # code-review v5.18.0 suite, from handbook a8628066 (it reads
+        # code-review-on-ci.yml beside the workflow): a round starts only on
+        # ready_for_review or the code-review label. It ends "0 failed".
+        self.run_suite("code-review-v5180-tests.py", done="\n0 failed\n")
 
     def config_only(self, files):
         """CONFIG_ONLY_PR over a live same-repository PR labelled ci by an approver."""

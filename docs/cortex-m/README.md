@@ -42,6 +42,15 @@ is in `boot/hal/cortex-m/`. Each board builds the application
 (`make firmware BOARD=<board> CRYPTO=soft`) and one tfw-boot row: soft tier
 and measurement, P-256 verified in software, no OTA, no store.
 
+**The M33 secure world (#608).** On the STM32H573I-DK the secure world is
+upstream TF-M v2.3.1, Profile Medium, with BL2 (MCUboot) and our DICE layer as
+an Application RoT partition (`src/tz/tfm`); `make tfm-secure
+BOARD=stm32h573i-dk` builds it (`scripts/tfm-build.sh`) and
+`scripts/tfm-measure.sh` measures the partition's flash and RAM
+([engineering.md](engineering.md)). On a TF-M board tfw-boot has no row:
+"none; BL2 is MCUboot". The `TZ=1` image on mps2-an505 (#590) stays as the
+frozen SAU and NSC fixture under QEMU, not a secure world.
+
 **I2C.** `src/hal/cortex-m/mps2/hal_bus.c` is an I2C master bit-banged over
 the shield 0 SBCon, a block of two open-collector lines (Arm DUI 0224I, 4.19).
 `sbcon.c` is the only file that touches its registers. The base is in the
