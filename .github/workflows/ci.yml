@@ -20,7 +20,9 @@
 # (it builds its own esp32 image, so the image job skips with the rest),
 # CI_FULL_TIER stays false off main, and CI Gate passes iff esp32-qemu-test
 # succeeded. A dispatch without it is unchanged: off main and ci/deps-bump it
-# is still refused.
+# is still refused. The gate job of that dispatch is named `ESP32 QEMU
+# dispatch verdict`, never `CI Gate` (Tenant Agent 07:26Z on #1429): the
+# dispatch posts no check that could stand in for a PR's required gate.
 # v1.81 (2026-12-04, Tenant Agent order 12:40Z): (1) govulncheck returns to
 # the lint job on a pull request whose diff changes a go.mod or go.sum (the
 # v1.74 step, restored): step `govulncheck (go.mod or go.sum changed,
@@ -1432,7 +1434,7 @@ on:
     # `esp32` verdict); every other job skips and CI Gate reads that job only.
     inputs:
       esp32_qemu:
-        description: "run only esp32-qemu-test at this ref (any branch)"
+        description: "run only esp32-qemu-test at this ref (any branch); the run reports under 'ESP32 QEMU dispatch verdict', never 'CI Gate'"
         type: boolean
         default: false
   # v1.23: main's full tier nightly as well as after every merge. Scheduled
@@ -5707,7 +5709,15 @@ jobs:
   # (v1.9, devops.md §8a: the alpha regime).
   ci-gate:
     timeout-minutes: 10
-    name: CI Gate
+    # CUSTOMIZE (trusted-firmware, #1428, Tenant Agent 2026-12-07 07:26Z, ruling 109):
+    # the esp32_qemu dispatch reports under `ESP32 QEMU dispatch verdict`, never
+    # `CI Gate`: a dispatch on a PR head must not post a `CI Gate` check (success,
+    # or skipped, which counts as passed) that stands in for the PR's required
+    # gate. Every other event keeps the name `CI Gate`. This departs from
+    # v1.81.1's literal name: a skipped gate job never evaluates the expression,
+    # so a skipped run posts no `CI Gate` check (no trigger here skips a ready
+    # PR's gate since v1.81.1 dropped `unlabeled`).
+    name: ${{ (github.event_name == 'workflow_dispatch' && inputs.esp32_qemu == true) && 'ESP32 QEMU dispatch verdict' || 'CI Gate' }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner || '"ubuntu-latest"') || 'ci-gate' }}   # v1.48
     # v1.29.3: on a schedule run the schedule guard decides. `busy` skips the
     # gate, so `CI / CI Gate (schedule)` posts `skipped` (Gitea 1.27.1 posts a

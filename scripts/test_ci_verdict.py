@@ -592,9 +592,10 @@ class NoLabelEventRuns(unittest.TestCase):
         self.assertNotIn("labeled", types)
         self.assertEqual(types, ["opened", "synchronize", "reopened", "ready_for_review"])
 
-    def test_ci_gate_name_is_literal(self):
+    def test_ci_gate_name_is_ci_gate_on_a_pull_request(self):
+        # #1428 (Tenant Agent 07:26Z): the name is an expression only so the
+        # esp32_qemu dispatch reports under another name (Esp32QemuDispatch).
         name = self.wf["jobs"]["ci-gate"]["name"]
-        self.assertEqual(name, "CI Gate")
         for label in self.OTHER:
             self.assertEqual(self.value(name, self.ctx("unlabeled", label)), "CI Gate")
 
@@ -609,7 +610,9 @@ class NoLabelEventRuns(unittest.TestCase):
         for j, job in self.wf["jobs"].items():
             with self.subTest(job=j):
                 self.assertNotIn("unlabeled", str(job.get("if", "")))
-                self.assertNotIn("${{", str(job.get("name", "")) if j == "ci-gate" else "")
+                # #1428: the gate's name expression reads the event and the
+                # esp32_qemu input only, never a label.
+                self.assertNotIn("label", str(job.get("name", "")) if j == "ci-gate" else "")
 
     def test_a_label_event_shares_the_pr_group(self):
         sync = self.group(self.ctx("synchronize"))
@@ -964,6 +967,52 @@ class Esp32QemuDispatch(unittest.TestCase):
                 self.assertIn("FAIL esp32-qemu-test", r.stdout)
         r = self.gate("success", preflight="failure")
         self.assertNotEqual(r.returncode, 0, r.stdout)
+
+    DISPATCH_NAME = "ESP32 QEMU dispatch verdict"
+
+    def event_ctx(self, event, ref="refs/heads/main", esp32_qemu=None):
+        ctx = {"github": {"workflow": "CI", "event_name": event, "ref": ref, "sha": "a" * 40,
+                          "run_id": 4242, "server_url": "https://github.com", "repository": "o/r",
+                          "event": {}},
+               "vars": {"CI_MERGE_QUEUE": ""}, "needs": {}, "inputs": {}}
+        if esp32_qemu is not None:
+            ctx["inputs"] = {"esp32_qemu": esp32_qemu}
+            ctx["github"]["event"] = {"inputs": {"esp32_qemu": esp32_qemu}}
+        return ctx
+
+    def test_the_gate_is_named_ci_gate_on_every_other_event(self):
+        # Tenant Agent 07:26Z on #1429: the dispatch must not post `CI Gate`;
+        # every other event keeps the one required check's exact name.
+        name = self.wf["jobs"]["ci-gate"]["name"]
+        for event, ref, flag in (("pull_request", "refs/pull/7/merge", None),
+                                 ("merge_group", "refs/heads/gh-readonly-queue/main/pr-7-" + "b" * 40, None),
+                                 ("push", "refs/heads/main", None), ("schedule", "refs/heads/main", None),
+                                 ("workflow_dispatch", "refs/heads/main", False),
+                                 ("workflow_dispatch", "refs/heads/ci/deps-bump", False),
+                                 ("workflow_dispatch", self.BRANCH, False)):
+            with self.subTest(event=event, ref=ref):
+                self.assertEqual(self.value(name, self.event_ctx(event, ref, flag)), "CI Gate")
+
+    def test_the_esp32_qemu_dispatch_posts_no_ci_gate_check(self):
+        jobs = self.wf["jobs"]
+        for ref in (self.BRANCH, "refs/heads/main"):
+            with self.subTest(ref=ref):
+                ctx = self.event_ctx("workflow_dispatch", ref, True)
+                self.assertEqual(self.value(jobs["ci-gate"]["name"], ctx), self.DISPATCH_NAME)
+                for j, job in jobs.items():
+                    name = str(job.get("name", j)).strip()
+                    shown = self.value(name, ctx) if name.startswith("${{") else name
+                    if j != "ci-gate":
+                        self.assertNotEqual(name, "CI Gate", j)
+                    self.assertNotEqual(shown, "CI Gate", j)
+        # The gate job runs on the dispatch, so its name is evaluated: a
+        # skipped job would post its name expression unevaluated.
+        self.assertTrue(self.ran(self.ctx(self.BRANCH, True), "esp32")["ci-gate"])
+
+    def test_the_input_description_names_the_dispatch_check(self):
+        on = self.wf.get("on", self.wf.get(True))
+        desc = on["workflow_dispatch"]["inputs"]["esp32_qemu"]["description"]
+        self.assertIn(self.DISPATCH_NAME, desc)
 
     def test_the_gate_reads_other_runs_as_before(self):
         # The same skips on a `run` verdict fail the gate: only `esp32` excuses them.
