@@ -3079,7 +3079,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EVENT: ${{ github.event_name }}
-          TFM_PATHS: '^(src/tz/|src/caps/|src/core/|src/crypto/|include/tfw/|mk/arch/cortex-m|boards/stm32h573i-dk/|scripts/(tfm-[a-z-]+|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|docker/packages\.txt$|build/docker/devcontainer/|\.github/workflows/ci\.yml$)'
+          TFM_PATHS: '^(src/tz/|src/caps/|src/core/|src/crypto/|include/tfw/|mk/arch/cortex-m|boards/stm32h573i-dk/|scripts/(tfm-[a-z-]+|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|scripts/test_tfm_measure\.py$|docker/packages\.txt$|build/docker/devcontainer/|\.github/workflows/ci\.yml$)'
         run: |
           tfm=false
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
@@ -4322,7 +4322,8 @@ jobs:
     # Free hosted runner disk (~2 min) and the toolchain image, pulled by
     # digest or built on a miss (at most ~14 min, as cortex-m), then the TF-M
     # fetch, its pip tools and the build (estimated ~15 min before a first
-    # run measures it): 2 + 14 + 15 = 31, plus margin.
+    # run measures it), and the measurement's base tree (one more secure
+    # build, ~10 min): 2 + 14 + 15 + 10 = 41, plus margin.
     timeout-minutes: 60
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
@@ -4405,9 +4406,12 @@ jobs:
           key: ${{ steps.pins.outputs.key }}
 
       # One container: the fetch copied in (IN_IMAGE_CACHE), the build, the
-      # link-map checks (make tfm-secure) and the size check, the work
-      # directory copied back out. The network is for the fetch and pip.
-      - name: make tfm-secure BOARD=stm32h573i-dk, size check (toolchain image)
+      # link-map checks (make tfm-secure), the size check and the measurement
+      # (#608 slice 8: scripts/tfm-measure.sh takes the dice tree just built
+      # and builds only base, both without Initial Attestation), the work
+      # directory copied back out. The network is for the fetch and pip. A
+      # failed measurement fails the step.
+      - name: make tfm-secure BOARD=stm32h573i-dk, size check, measure (toolchain image)
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
           IN_IMAGE_NETWORK: bridge
@@ -4416,7 +4420,17 @@ jobs:
         run: >-
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE"
           "make tfm-secure BOARD=stm32h573i-dk TFM_WORK=/var/tmp/tfm-work
-          && scripts/tfm-secure-check.sh /var/tmp/tfm-work/build/bin/bl2.axf /var/tmp/tfm-work/build/bin/tfm_s.axf"
+          && scripts/tfm-secure-check.sh /var/tmp/tfm-work/build/bin/bl2.axf /var/tmp/tfm-work/build/bin/tfm_s.axf
+          && scripts/tfm-measure.sh --dice-build /var/tmp/tfm-work/build /var/tmp/tfm-work > /var/tmp/tfm-work/measure.md"
+
+      # The DICE partition's flash and RAM (and BL2's and the secure image's)
+      # in the job summary: the figures docs/cortex-m/engineering.md cites.
+      - name: Report the DICE partition's flash and RAM
+        run: |
+          m="$RUNNER_TEMP/tfm-work/measure.md"
+          grep -q '^| the DICE partition (link map' "$m" || { echo "::error title=tfm-measure::no partition row in $m"; exit 1; }
+          cat "$m"
+          { echo "### TF-M secure image sizes, STM32H573I-DK (scripts/tfm-measure.sh)"; echo; cat "$m"; } >> "$GITHUB_STEP_SUMMARY"
 
       # A red build names its log: tfm-build.sh writes them to TFM_WORK/logs.
       - name: Show the TF-M build logs
@@ -4431,7 +4445,7 @@ jobs:
 
       - name: Keep only the fetch for the cache
         if: ${{ always() }}
-        run: rm -rf "$RUNNER_TEMP/tfm-work/build" "$RUNNER_TEMP/tfm-work/logs"
+        run: rm -rf "$RUNNER_TEMP/tfm-work/build" "$RUNNER_TEMP/tfm-work/build-base" "$RUNNER_TEMP/tfm-work/logs" "$RUNNER_TEMP/tfm-work/measure.md"
 
       - name: Tear down
         if: always()

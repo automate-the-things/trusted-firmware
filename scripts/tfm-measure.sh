@@ -6,7 +6,12 @@
 # (MCUboot), on the STM32H573I-DK, with our DICE partition (src/tz/tfm) and
 # without it (row #608 slice 8, ADR #15 follow-up F1).
 #
-# scripts/tfm-measure.sh [WORK]
+# scripts/tfm-measure.sh [--dice-build DIR] [WORK]
+#
+# --dice-build DIR takes the dice tree from DIR, a tree scripts/tfm-build.sh
+# built without --dev-inputs (make tfm-secure; the same flags as the dice
+# build below), and builds only base: CI's tfm-secure job measures the tree it
+# has just built and checked.
 #
 # Two secure trees, both without TF-M's Initial Attestation service (the DICE
 # build turns it off): base, and dice with the partition built as
@@ -28,14 +33,22 @@ PLATFORM=stm/stm32h573i_dk
 PROFILE=profile_medium
 BUILD_TYPE=MinSizeRel
 
+die() { echo "tfm-measure: $*" >&2; exit 1; }
+step() { echo "tfm-measure: $*" >&2; }
+
+DICE_BUILD=
+if [ "${1:-}" = --dice-build ]; then
+	[ -n "${2:-}" ] || die "usage: tfm-measure.sh [--dice-build DIR] [WORK]"
+	[ -d "$2" ] || die "no dice build tree $2"
+	DICE_BUILD=$(cd "$2" && pwd -P)
+	shift 2
+fi
+
 WORK=${1:-/tmp/tfm-measure}
 mkdir -p "$WORK"
 WORK=$(cd "$WORK" && pwd -P)
 LOGS=$WORK/logs
 mkdir -p "$LOGS"
-
-die() { echo "tfm-measure: $*" >&2; exit 1; }
-step() { echo "tfm-measure: $*" >&2; }
 
 command -v arm-none-eabi-gcc >/dev/null || die "arm-none-eabi-gcc not found"
 command -v arm-none-eabi-size >/dev/null || die "arm-none-eabi-size not found"
@@ -71,11 +84,16 @@ secure() {
 }
 
 secure base
-secure dice \
-	-DTFW_PARTITION_DICE=ON \
-	-DTFW_DICE_DEV_INPUTS=OFF \
-	-DTFM_EXTRA_MANIFEST_LIST_FILES="$PARTITION/manifest_list.yaml" \
-	-DTFM_EXTRA_PARTITION_PATHS="$PARTITION"
+if [ -z "$DICE_BUILD" ]; then
+	secure dice \
+		-DTFW_PARTITION_DICE=ON \
+		-DTFW_DICE_DEV_INPUTS=OFF \
+		-DTFM_EXTRA_MANIFEST_LIST_FILES="$PARTITION/manifest_list.yaml" \
+		-DTFM_EXTRA_PARTITION_PATHS="$PARTITION"
+	DICE_BUILD=$WORK/build-dice
+else
+	step "the dice tree is $DICE_BUILD (not rebuilt)"
+fi
 
 # berkeley ELF: prints "text data bss" from arm-none-eabi-size.
 berkeley() {
@@ -138,12 +156,12 @@ row() {
 		"$1" "$2" "$3" "$4" "$flash" "$(kib "$flash")" "$ram" "$(kib "$ram")"
 }
 
-MAP=$WORK/build-dice/bin/tfm_s.map
+MAP=$DICE_BUILD/bin/tfm_s.map
 [ -f "$MAP" ] || die "no $MAP after the build"
 
 read -r bt bd bb < <(berkeley "$WORK/build-base/bin/bl2.axf")
 read -r st sd sb < <(berkeley "$WORK/build-base/bin/tfm_s.axf")
-read -r pt pd pb < <(berkeley "$WORK/build-dice/bin/tfm_s.axf")
+read -r pt pd pb < <(berkeley "$DICE_BUILD/bin/tfm_s.axf")
 read -r mt md mb < <(mapsize "$MAP" "$PARTITION_LIB")
 
 [ $((pt + pd)) -gt $((st + sd)) ] ||
