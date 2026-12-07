@@ -9,3 +9,6 @@
   platform's flash layout, gives it. The job runs on a pull request that
   changes a TF-M path and nightly; the TF-M fetch is cached by its pins. The
   toolchain image gains `python3-venv` for the build's pinned CMake and Ninja.
+  The check skips the ELF headers that GNU ld puts in an image's first LOAD
+  segment (BL2's at 0x0c000000, below its first region): they are never
+  flashed.

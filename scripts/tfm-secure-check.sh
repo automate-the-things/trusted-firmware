@@ -11,7 +11,9 @@
 # segment's file bytes count against the region of its load address (flash),
 # and its memory bytes against the region of its run address when that is
 # another region (RAM: .data and .bss). A region over its length, a segment
-# outside every named region, or a missing map or ELF fails the check.
+# outside every named region, or a missing map or ELF fails the check. A
+# segment at file offset 0 holds the ELF headers ahead of its first section
+# (arm-none-eabi-readelf -SW): they are not flashed, and are not counted.
 #
 # READELF overrides the readelf it runs (the tests' stub).
 set -euo pipefail
@@ -62,20 +64,52 @@ check() {
 		echo -1
 	}
 
-	local out type vaddr paddr filesz memsz seen=0 lr vr
+	# The file offsets of the sections that hold file bytes (allocated, not
+	# NOBITS, not empty). GNU ld may put the ELF and program headers in the
+	# first LOAD segment: at file offset 0 and at the page-aligned address
+	# below the first section (BL2 on the STM32H573I-DK: 0x0c000000, under
+	# its first region at 0x0c00e000). objcopy writes sections, not
+	# segments, so those header bytes are never flashed: the check counts a
+	# segment at file offset 0 from its first section.
+	local -a secoffs=()
+	local secs line stype soff ssize flg
+	secs=$("$READELF" -SW "$axf") || die "$READELF -SW $axf failed"
+	while read -r line; do
+		case $line in '['*']'*) ;; *) continue ;; esac
+		read -r _ stype _ soff ssize _ flg _ <<<"${line#*]}"
+		case $flg in *A*) ;; *) continue ;; esac
+		[ "$stype" != NOBITS ] && [ $((16#$ssize)) -gt 0 ] || continue
+		secoffs+=($((16#$soff)))
+	done <<<"$secs"
+
+	local out type off vaddr paddr filesz memsz seen=0 lr vr skip s
 	out=$("$READELF" -lW "$axf") || die "$READELF -lW $axf failed"
-	while read -r type _ vaddr paddr filesz memsz _; do
+	while read -r type off vaddr paddr filesz memsz _; do
 		[ "$type" = LOAD ] || continue
 		seen=1
+		vaddr=$((vaddr))
+		paddr=$((paddr))
 		filesz=$((filesz))
 		memsz=$((memsz))
-		[ "$memsz" -gt 0 ] || continue
-		lr=$(region $((paddr)))
-		vr=$(region $((vaddr)))
-		if [ "$filesz" -gt 0 ]; then
-			[ "$lr" -ge 0 ] || die "$axf: a segment loads at $paddr, outside every region in $map"
+		if [ $((off)) -eq 0 ] && [ "$filesz" -gt 0 ]; then
+			# The headers run to the first section in the segment, or
+			# fill it when it holds no section.
+			skip=$filesz
+			for s in "${secoffs[@]}"; do
+				[ "$s" -lt "$skip" ] && skip=$s
+			done
+			vaddr=$((vaddr + skip))
+			paddr=$((paddr + skip))
+			filesz=$((filesz - skip))
+			memsz=$((memsz - skip))
 		fi
-		[ "$vr" -ge 0 ] || die "$axf: a segment runs at $vaddr, outside every region in $map"
+		[ "$memsz" -gt 0 ] || continue
+		lr=$(region "$paddr")
+		vr=$(region "$vaddr")
+		if [ "$filesz" -gt 0 ]; then
+			[ "$lr" -ge 0 ] || die "$axf: a segment loads at $(printf '0x%08x' "$paddr"), outside every region in $map"
+		fi
+		[ "$vr" -ge 0 ] || die "$axf: a segment runs at $(printf '0x%08x' "$vaddr"), outside every region in $map"
 		if [ "$lr" = "$vr" ]; then
 			used[vr]=$((used[vr] + memsz))
 		else

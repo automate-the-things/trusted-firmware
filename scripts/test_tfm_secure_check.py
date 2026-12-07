@@ -33,7 +33,9 @@ MAP = textwrap.dedent("""\
 
 
 def headers(*loads):
-    """readelf -lW output with one LOAD line per (vaddr, paddr, filesz, memsz)."""
+    """readelf -lW output with one LOAD line per (vaddr, paddr, filesz, memsz),
+    or (vaddr, paddr, filesz, memsz, offset): the file offset is 0x10000 unless
+    given."""
     lines = [
         "",
         "Elf file type is EXEC (Executable file)",
@@ -43,12 +45,46 @@ def headers(*loads):
         "Program Headers:",
         "  Type           Offset   VirtAddr   PhysAddr   FileSiz MemSiz  Flg Align",
     ]
-    for vaddr, paddr, filesz, memsz in loads:
+    for load in loads:
+        vaddr, paddr, filesz, memsz = load[:4]
+        offset = load[4] if len(load) > 4 else 0x10000
         lines.append(
-            f"  LOAD           0x010000 {vaddr:#010x} {paddr:#010x} {filesz:#07x} {memsz:#07x} RW  0x10000"
+            f"  LOAD           {offset:#08x} {vaddr:#010x} {paddr:#010x} {filesz:#07x} {memsz:#07x} RW  0x10000"
         )
     lines.append("  GNU_STACK      0x000000 0x00000000 0x00000000 0x00000 0x00000 RW  0x10")
     return "\n".join(lines) + "\n"
+
+
+def sections(*secs):
+    """readelf -SW output with one line per (name, type, addr, off, size, flags)."""
+    lines = [
+        "There are 4 section headers, starting at offset 0x1234:",
+        "",
+        "Section Headers:",
+        "  [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al",
+        "  [ 0]                   NULL            00000000 000000 000000 00      0   0  0",
+    ]
+    for i, (name, typ, addr, off, size, flags) in enumerate(secs, 1):
+        lines.append(
+            f"  [{i:2}] {name:<17} {typ:<15} {addr:08x} {off:06x} {size:06x} 00 {flags:>3}  0   0  4"
+        )
+    lines.append(f"  [{len(secs) + 1:2}] .comment          PROGBITS        00000000 000000 000010 01  MS  0   0  1")
+    return "\n".join(lines) + "\n"
+
+
+# GNU ld's map of BL2 on the STM32H573I-DK (TF-M v2.3.1): its first region is
+# NVMCNT at 0x0c00e000, above the secure flash base 0x0c000000.
+BL2_MAP = textwrap.dedent("""\
+    Memory Configuration
+
+    Name             Origin             Length             Attributes
+    FLASH_NVMCNT     0x0c00e000         0x00002000         xr
+    FLASH            0x0c010000         0x00018000         xr
+    RAM              0x30000000         0x00010000         xrw
+    *default*        0x00000000         0xffffffff
+
+    Linker script and memory map
+    """)
 
 
 class TfmSecureCheck(unittest.TestCase):
@@ -61,7 +97,7 @@ class TfmSecureCheck(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def image(self, out, mapped=MAP, axf=None):
+    def image(self, out, mapped=MAP, axf=None, secs=""):
         axf = axf or self.axf
         with open(axf, "w") as f:
             f.write("elf")
@@ -71,9 +107,12 @@ class TfmSecureCheck(unittest.TestCase):
         hdr = axf + ".hdr"
         with open(hdr, "w") as f:
             f.write(out)
-        # The stub prints the headers of the image it is given.
+        with open(axf + ".sec", "w") as f:
+            f.write(secs)
+        # The stub prints the program or section headers of the image it is
+        # given.
         with open(self.readelf, "w") as f:
-            f.write('#!/bin/sh\n[ "$1" = -lW ] || exit 9\ncat "$2.hdr"\n')
+            f.write('#!/bin/sh\ncase $1 in\n-lW) cat "$2.hdr" ;;\n-SW) cat "$2.sec" ;;\n*) exit 9 ;;\nesac\n')
         os.chmod(self.readelf, 0o755)
         return axf
 
@@ -122,6 +161,44 @@ class TfmSecureCheck(unittest.TestCase):
         r = self.run_check()
         self.assertEqual(r.returncode, 1)
         self.assertIn("outside every region", r.stderr)
+
+    def test_elf_headers_below_the_first_region_pass(self):
+        # BL2 as CI linked it: ld puts the ELF headers in the first LOAD
+        # segment, at file offset 0 and the page base 0x0c000000; the first
+        # section, in FLASH_NVMCNT, is 0xe000 bytes into the segment.
+        bl2 = os.path.join(self.dir, "bl2.axf")
+        self.image(headers(
+            (0x0C000000, 0x0C000000, 0xE010, 0xE010, 0x0),
+            (0x0C010000, 0x0C010000, 0x8000, 0x8000),
+            (0x30000000, 0x30000000, 0x0, 0x1000),
+        ), mapped=BL2_MAP, axf=bl2, secs=sections(
+            (".bl2_nvmcnt", "PROGBITS", 0x0C00E000, 0xE000, 0x10, "A"),
+            (".text", "PROGBITS", 0x0C010000, 0x10000, 0x8000, "AX"),
+            (".bss", "NOBITS", 0x30000000, 0x18000, 0x1000, "WA"),
+        ))
+        r = self.run_check(bl2)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertRegex(r.stdout, r"FLASH_NVMCNT +16 of +8192")
+        self.assertRegex(r.stdout, r"FLASH +32768 of +98304")
+
+    def test_headers_only_segment_is_not_counted(self):
+        # A segment at file offset 0 that holds no section is all headers.
+        self.image(headers(
+            (0x0C000000, 0x0C000000, 0x200, 0x200, 0x0),
+            (0x0C014400, 0x0C014400, 0x10, 0x10),
+        ), secs=sections((".text", "PROGBITS", 0x0C014400, 0x10000, 0x10, "AX")))
+        r = self.run_check()
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_section_below_every_region_still_fails(self):
+        # Bytes of a section at the page base are flashed: still outside.
+        bl2 = os.path.join(self.dir, "bl2.axf")
+        self.image(headers((0x0C000000, 0x0C000000, 0xE010, 0xE010, 0x0)),
+                   mapped=BL2_MAP, axf=bl2, secs=sections(
+                       (".vectors", "PROGBITS", 0x0C000100, 0x100, 0x10, "AX")))
+        r = self.run_check(bl2)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("a segment loads at 0x0c000100, outside every region", r.stderr)
 
     def test_missing_map_fails(self):
         self.image(headers((0x0C014400, 0x0C014400, 0x10, 0x10)), mapped=None)
