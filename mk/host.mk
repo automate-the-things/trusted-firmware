@@ -2903,13 +2903,25 @@ TFWSIM_HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_paylo
                    src/core/hsm_engine.c src/core/hsm_cmd.c \
                    src/core/hsm_record.c src/core/hsm_store_ram.c tools/tfwsim/hsm_port.c
 TFWSIM_HSM_DEFS := -DTFW_FEATURE_HSM=1
-# An image that keeps the security-event record mints the version-2 alias
-# claims set (#283, mk/firmware.mk): these two simulators link the record, so
-# they swap alias_tmpl_v1.c for alias_tmpl_v2.c with its claims encoder and the
-# record's digest, and name version 2's numbers' header. File selection only.
+# The alias claims set's version these two simulators mint (#283). A firmware
+# image that keeps the security-event record mints version 2 (mk/firmware.mk),
+# but the simulators stay on version 1 by default: the pinned go-xkms
+# (xkms/go.mod) accepts only the version-1 claims set in device-attest-01, and
+# the tfwsim field-link tests drive these binaries against it. Plan slice 5
+# (docs/plans/283.md) flips the default to v2 with the go-xkms raise; until then
+# TFWSIM_ALIAS_TMPL=v2 swaps alias_tmpl_v1.c for alias_tmpl_v2.c with its claims
+# encoder and the record's digest, and names version 2's numbers' header.
+# File selection only.
+TFWSIM_ALIAS_TMPL ?= v1
+ifeq ($(TFWSIM_ALIAS_TMPL),v2)
 TFWSIM_HSM_SRCS += src/caps/alias_tmpl_v2.c src/caps/uccs_v2.c src/core/hsm_digest.c
 TFWSIM_HSM_DEFS += -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v2.h"'
 TFWSIM_TMPL_V1  := src/caps/alias_tmpl_v1.c
+else ifeq ($(TFWSIM_ALIAS_TMPL),v1)
+TFWSIM_TMPL_V1  :=
+else
+$(error TFWSIM_ALIAS_TMPL must be v1 or v2, not '$(TFWSIM_ALIAS_TMPL)')
+endif
 # The element tier's image-slot key where there is none (tools/tfwsim/image_key.h):
 # on every element variant's list but tfwsim-manifest's, which links image_key.c.
 TFWSIM_IMAGE_KEY_NONE := tools/tfwsim/image_key_none.c
