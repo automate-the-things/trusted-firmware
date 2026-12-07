@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: commercial
 """Unit tests for scripts/tfm-measure.sh's footprint table and stops (make scripts-test).
 
-The script fetches TF-M and tf-m-extras, builds three trees and prints each
-image's flash (text + data) and RAM (data + bss) from arm-none-eabi-size. Each
-run here gives it a work directory whose checkouts and venv already exist, and
-a PATH whose git, cmake, arm-none-eabi-gcc and arm-none-eabi-size are stubs:
-git reports the HEAD the case chose, cmake logs its calls and fails for the
-build directory the case names, and arm-none-eabi-size prints the sizes the
-case wrote. No network, no TF-M, no CMake, no Arm toolchain.
+The script fetches TF-M, builds two secure trees (base, and dice with the DICE
+partition of src/tz/tfm) and prints each image's flash (text + data) and RAM
+(data + bss) from arm-none-eabi-size, and the partition's own input sections
+from the dice tree's link map. Each run here gives it a work directory whose
+checkout and venv already exist, a fixture link map, and a PATH whose git,
+cmake, arm-none-eabi-gcc and arm-none-eabi-size are stubs: git reports the
+HEAD the case chose, cmake logs its calls and fails for the build directory
+the case names, and arm-none-eabi-size prints the sizes the case wrote. No
+network, no TF-M, no CMake, no Arm toolchain.
 
 TFM_MEASURE_SCRIPT runs the suite against another copy of the script (a
 mutation check); it is not needed otherwise.
@@ -24,9 +26,14 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 SCRIPT = os.environ.get("TFM_MEASURE_SCRIPT") or os.path.join(REPO, "scripts", "tfm-measure.sh")
-
-
+# The pins the script sources (scripts/tfm-pins.sh beside it), so the suite
+# follows a re-pin and a mutated copy reads its own pins.
 PINS = os.path.join(os.path.dirname(os.path.abspath(SCRIPT)), "tfm-pins.sh")
+# The partition the script hands TF-M: src/tz/tfm beside the script's directory.
+PARTITION = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(SCRIPT))), "src", "tz", "tfm")
+
+LIB = "libtfm_app_rot_partition_tfw_dice.a"
+MAP = "build-dice/bin/tfm_s.map"
 
 
 def pin(name):
@@ -39,15 +46,65 @@ def pin(name):
 
 
 TFM_COMMIT = pin("TFM_COMMIT")
-EXTRAS_COMMIT = pin("EXTRAS_COMMIT")
 
 # The sizes the stub arm-none-eabi-size reports, as text, data, bss.
 SIZES = {
     "build-base/bin/bl2.axf": (30000, 1000, 20000),
     "build-base/bin/tfm_s.axf": (90000, 2000, 60000),
-    "build-stub/bin/tfm_s.axf": (94500, 2100, 63000),
-    "build-ns/bin/tfm_ns.axf": (12000, 300, 4000),
+    "build-dice/bin/tfm_s.axf": (101000, 2100, 66000),
 }
+
+# A GNU ld map in the shape arm-none-eabi-ld writes. The partition's input
+# sections under "Linker script and memory map" add up to
+# text 0x1000 + 0x200 + 0x8 + 0x40 = 4680, data 0x10 = 16,
+# bss 0x400 + 0x20 = 1056. Its discarded sections, another library's sections,
+# output section headers, symbol lines, fill and debug sections do not count.
+PART = "/w/build-dice/secure_fw/partitions/tfw_dice/%s(dice_partition.c.obj)" % LIB
+CORE = "/w/build-dice/secure_fw/partitions/tfw_dice/%s(dice_core.c.obj)" % LIB
+OTHER = "/w/build-dice/secure_fw/partitions/crypto/libtfm_psa_rot_partition_crypto.a(crypto_init.o)"
+MAP_TEXT = """Archive member included to satisfy reference by file (symbol)
+
+{part}
+                              tfm_s.o (tfw_dice_partition_dispatch)
+
+Discarded input sections
+
+ .text.tfw_unused
+                0x00000000      0x800 {part}
+ .bss.unused    0x00000000      0x100 {core}
+
+Memory Configuration
+
+Name             Origin             Length             Attributes
+FLASH            0x0c014000         0x00060000         xr
+
+Linker script and memory map
+
+LOAD {lib_path}
+.TFM_APP_ROT_LINKER
+                0x0c030000     0x2000
+ .text.tfw_dice_partition_dispatch
+                0x0c030000     0x1000 {part}
+                0x0c030000                tfw_dice_partition_dispatch
+ .rodata        0x0c031000      0x200 {core}
+ *fill*         0x0c031200        0x4
+ .ARM.exidx.text.x
+                0x0c031204        0x8 {core}
+ .text          0x0c03120c       0x40 {core}
+ .text.crypto_init
+                0x0c031300     0x3000 {other}
+.TFM_APP_ROT_LINKER_DATA
+                0x30010000      0x420
+ .data.tfw_state
+                0x30010000       0x10 {part}
+ .bss           0x30010010      0x400 {part}
+ COMMON         0x30010410       0x20 {core}
+ .bss.crypto    0x30010430      0x100 {other}
+.debug_info     0x00000000     0x9000
+ .debug_info    0x00000000     0x5000 {part}
+ .comment       0x00000000       0x30 {core}
+""".format(part=PART, core=CORE, other=OTHER, lib_path="/w/" + LIB)
+MAP_SIZES = (4680, 16, 1056)
 
 HEADER = "| Image | text | data | bss | flash, bytes | RAM, bytes |"
 SEPARATOR = "|---|---|---|---|---|---|"
@@ -62,7 +119,7 @@ CMAKE = """#!/bin/bash
 # Logs each call; fails when an argument is the build directory to fail.
 echo "$*" >>"$STUB/cmake.log"
 for a in "$@"; do
-	[ -n "${STUB_FAIL:-}" ] && [ "$a" = "$STUB_FAIL" ] && exit 1
+\t[ -n "${STUB_FAIL:-}" ] && [ "$a" = "$STUB_FAIL" ] && exit 1
 done
 exit 0
 """
@@ -74,12 +131,12 @@ echo "arm-none-eabi-gcc (stub) 14.2.1"
 SIZE = """#!/bin/bash
 # arm-none-eabi-size -B FILE: a header, then FILE's row from the case's table.
 [ "$1" = -B ] || exit 99
-echo "   text	   data	    bss	    dec	    hex	filename"
+echo "   text\t   data\t    bss\t    dec\t    hex\tfilename"
 while read -r f t d b; do
-	if [ "$f" = "$2" ]; then
-		echo "$t $d $b $((t + d + b)) $(printf %x $((t + d + b))) $2"
-		exit 0
-	fi
+\tif [ "$f" = "$2" ]; then
+\t\techo "$t $d $b $((t + d + b)) $(printf %x $((t + d + b))) $2"
+\t\texit 0
+\tfi
 done <"$STUB/sizes"
 exit 1
 """
@@ -97,20 +154,19 @@ def row(label, text, data, bss):
         label, text, data, bss, flash, kib(flash), ram, kib(ram))
 
 
-def table(sizes):
+def table(sizes, map_sizes=MAP_SIZES):
     b = sizes["build-base/bin/bl2.axf"]
     s = sizes["build-base/bin/tfm_s.axf"]
-    p = sizes["build-stub/bin/tfm_s.axf"]
-    n = sizes["build-ns/bin/tfm_ns.axf"]
+    p = sizes["build-dice/bin/tfm_s.axf"]
     return [
         HEADER,
         SEPARATOR,
         row("BL2 (MCUboot)", *b),
         row("secure image, Profile Medium", *s),
-        row("secure image with the stub partition", *p),
-        row("the stub partition (difference)", *(x - y for x, y in zip(p, s))),
-        row("BL2 + secure image with the stub", *(x + y for x, y in zip(b, p))),
-        row("non-secure stub", *n),
+        row("secure image with the DICE partition", *p),
+        row("the DICE partition (difference)", *(x - y for x, y in zip(p, s))),
+        row("the DICE partition (link map, %s)" % LIB, *map_sizes),
+        row("BL2 + secure image with the DICE partition", *(x + y for x, y in zip(b, p))),
     ]
 
 
@@ -122,22 +178,22 @@ def write(path, body, mode=0o644):
 
 
 class TfmMeasureTest(unittest.TestCase):
-    def run_script(self, sizes=SIZES, tfm_head=TFM_COMMIT, fail=None):
+    def run_script(self, sizes=SIZES, tfm_head=TFM_COMMIT, fail=None, map_text=MAP_TEXT):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         work = os.path.join(tmp.name, "work")
         stub = os.path.join(tmp.name, "stub")
         exe = stat.S_IRWXU
         os.makedirs(os.path.join(work, "tf-m", ".git"))
-        os.makedirs(os.path.join(work, "tf-m-extras", ".git"))
         write(os.path.join(work, "venv", "bin", "python"), OK, exe)
         write(os.path.join(work, "venv", "bin", "pip"), OK, exe)
+        if map_text is not None:
+            write(os.path.join(work, MAP), map_text)
         write(os.path.join(stub, "bin", "git"), GIT, exe)
         write(os.path.join(stub, "bin", "cmake"), CMAKE, exe)
         write(os.path.join(stub, "bin", "arm-none-eabi-gcc"), GCC, exe)
         write(os.path.join(stub, "bin", "arm-none-eabi-size"), SIZE, exe)
         write(os.path.join(stub, "head-tf-m"), tfm_head + "\n")
-        write(os.path.join(stub, "head-tf-m-extras"), EXTRAS_COMMIT + "\n")
         write(os.path.join(stub, "sizes"), "".join(
             "%s %d %d %d\n" % ((os.path.join(work, f),) + v) for f, v in sizes.items()))
         write(os.path.join(stub, "cmake.log"), "")
@@ -164,13 +220,46 @@ class TfmMeasureTest(unittest.TestCase):
         self.assertEqual(lines[start:], want)
         self.assertFalse([l for l in lines[:start] if l.startswith("|")])
 
-    def test_stub_no_larger_than_base_stops(self):
+    def test_link_map_counts_only_the_partition_linked(self):
+        proc, _, _ = self.run_script()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("| the DICE partition (link map, %s) | 4680 | 16 | 1056 | "
+                      "4696 (4.5 KiB) | 1072 (1.0 KiB) |" % LIB, proc.stdout.splitlines())
+
+    def test_both_trees_drop_initial_attestation_and_dice_names_the_partition(self):
+        proc, work, cmake_calls = self.run_script()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        configure = [c.split() for c in cmake_calls if c.startswith("-S ")]
+        self.assertEqual(len(configure), 2, cmake_calls)
+        for args in configure:
+            self.assertIn("-DTFM_PARTITION_INITIAL_ATTESTATION=OFF", args)
+        base, dice = configure
+        self.assertIn("%s/build-base" % work, base)
+        self.assertNotIn("-DTFW_PARTITION_DICE=ON", base)
+        self.assertIn("%s/build-dice" % work, dice)
+        self.assertIn("-DTFW_PARTITION_DICE=ON", dice)
+        self.assertIn("-DTFW_DICE_DEV_INPUTS=OFF", dice)
+        self.assertIn("-DTFM_EXTRA_PARTITION_PATHS=%s" % PARTITION, dice)
+        self.assertIn("-DTFM_EXTRA_MANIFEST_LIST_FILES=%s/manifest_list.yaml" % PARTITION, dice)
+
+    def test_dice_no_larger_than_base_stops(self):
         sizes = dict(SIZES)
-        sizes["build-stub/bin/tfm_s.axf"] = (89900, 2100, 63000)  # text + data = base's
+        sizes["build-dice/bin/tfm_s.axf"] = (89900, 2100, 63000)  # text + data = base's
         proc, _, _ = self.run_script(sizes=sizes)
         self.assertEqual(proc.returncode, 1)
         self.assertIn("no larger than base", proc.stderr)
-        self.assertNotIn(HEADER, proc.stdout)
+        self.assertNotIn("|", proc.stdout)
+
+    def test_map_without_the_partition_stops(self):
+        proc, _, _ = self.run_script(map_text=MAP_TEXT.replace(LIB, "libother.a"))
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("no input sections from %s" % LIB, proc.stderr)
+        self.assertNotIn("|", proc.stdout)
+
+    def test_missing_map_stops(self):
+        proc, work, _ = self.run_script(map_text=None)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("no %s after the build" % os.path.join(work, MAP), proc.stderr)
         self.assertNotIn("|", proc.stdout)
 
     def test_wrong_pinned_commit_stops_before_cmake(self):
@@ -182,9 +271,9 @@ class TfmMeasureTest(unittest.TestCase):
         self.assertEqual(proc.stdout, "")
 
     def test_failed_configure_names_its_log(self):
-        proc, work, _ = self.run_script(fail="build-stub")
+        proc, work, _ = self.run_script(fail="build-dice")
         self.assertEqual(proc.returncode, 1)
-        self.assertIn("configure stub failed; see %s/logs/configure-stub.log" % work, proc.stderr)
+        self.assertIn("configure dice failed; see %s/logs/configure-dice.log" % work, proc.stderr)
         self.assertNotIn("|", proc.stdout)
 
 
