@@ -201,7 +201,8 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_deviceid_p256.c test/unit/test_deviceid_p256_mutate.c test/unit/test_provision_uds.c test/unit/test_provision_uds_mutate.c \
                             test/unit/test_esp_crypto_hmac_p256.c test/unit/test_esp_alias_hmac_p256.c test/unit/test_esp_board.c \
                             test/unit/test_esp_hal_eeprom.c \
-                            test/unit/test_soft_id_p256.c test/unit/test_dice_evidence.c test/unit/test_dice_service.c \
+                            test/unit/test_soft_id_p256.c test/unit/test_dice_evidence.c test/unit/test_dice_service.c test/unit/test_dice_core.c \
+                            test/unit/test_dice_crypto_psa.c test/unit/test_dice_partition.c \
                             test/unit/test_attest_root.c, \
                             $(wildcard test/unit/test_*.c))
 TEST_BINS   := $(patsubst test/unit/%.c,$(HOST_DIR)/%,$(TEST_SRCS))
@@ -238,7 +239,7 @@ HOST_LIB_SRCS := src/proto/crc16.c \
                  src/caps/attest.c \
                  src/caps/alias.c \
                  src/caps/alias_tmpl_v1.c \
-                 src/caps/tmpl.c \
+                 src/caps/tmpl.c src/caps/tmpl_digest.c \
                  src/caps/csr.c \
                  src/caps/uccs.c \
                  src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c \
@@ -487,7 +488,7 @@ $(HOST_DIR)/test_provision_atecc_mutate: test/unit/test_provision_atecc_mutate.c
 # bytes in the same binary that exercises the command is what stops the two
 # drifting apart. test_alias_mutate mutates the command's requests on the same link.
 $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
-                        src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c \
+                        src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
                         src/core/reader.c src/core/writer.c \
                         src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                         src/crypto/sha256.c src/caps/attest.c \
@@ -501,7 +502,7 @@ $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate: $(HOST_DIR)/%: test/unit/%
 # vector needs no provider, the command it pins does. test_csr_mutate mutates
 # the command's request on the same link.
 $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
-                      src/caps/csr.c src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c \
+                      src/caps/csr.c src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
                       src/core/reader.c src/core/writer.c \
                       src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                       src/crypto/sha256.c src/caps/attest.c \
@@ -515,7 +516,7 @@ $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate: $(HOST_DIR)/%: test/unit/%.c $
 # gives a public key and signs under anything else, so the provider and the
 # attestation identity are the suite's own stand-ins.
 $(HOST_DIR)/test_csr_alg: test/unit/test_csr_alg.c \
-                          src/caps/csr.c src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c \
+                          src/caps/csr.c src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
                           src/core/reader.c src/core/writer.c src/crypto/sha256.c \
                           $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
@@ -1444,10 +1445,42 @@ $(HOST_DIR)/test_soft_id_p256: test/unit/test_soft_id_p256.c $(SOFT_ID_SRCS) \
 # The secure-world DICE service (#590 slice b) beside the
 # non-secure path it must match byte for byte: the soft P-256 identity and
 # alias.c's certificate. The suite is its own provider and CDI handoff.
-$(HOST_DIR)/test_dice_service: test/unit/test_dice_service.c src/tz/dice_service.c $(SOFT_ID_SRCS) \
-                               src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c \
+$(HOST_DIR)/test_dice_service: test/unit/test_dice_service.c src/tz/dice_service.c \
+                               src/tz/dice_core.c src/tz/dice_crypto_soft.c $(SOFT_ID_SRCS) \
+                               src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
                                src/core/reader.c src/core/writer.c src/core/secure_zero.c \
                                src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The DICE core (#608 slice 1): the service's vectors through the core over
+# the soft provider, and a counting provider that refuses on demand.
+$(HOST_DIR)/test_dice_core: test/unit/test_dice_core.c src/tz/dice_core.c src/tz/dice_crypto_soft.c \
+                            src/crypto/deviceid_p256.c src/caps/attest.c \
+                            src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                            src/core/reader.c src/core/writer.c src/core/secure_zero.c \
+                            src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The DICE core's PSA Crypto provider (#608 slice 3) over the host PSA fake,
+# which makes its keys and signatures with src/crypto/.
+$(HOST_DIR)/test_dice_crypto_psa: test/unit/test_dice_crypto_psa.c src/tz/tfm/dice_crypto_psa.c \
+                                  test/mock/psa_fake.c \
+                                  src/crypto/deviceid_p256.c src/core/secure_zero.c \
+                                  src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# test_dice_core.c's slice 1 and 2 vectors, unchanged, over the PSA provider
+# in place of the soft one: the same file built with its provider renamed.
+$(HOST_DIR)/test_dice_core_psa: test/unit/test_dice_core.c src/tz/dice_core.c src/tz/tfm/dice_crypto_psa.c \
+                                test/mock/psa_fake.c src/crypto/deviceid_p256.c src/caps/attest.c \
+                                src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                                src/core/reader.c src/core/writer.c src/core/secure_zero.c \
+                                src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Dtfw_dice_crypto_soft=tfw_dice_crypto_psa -o $@ $^ $(EXTRA_LDFLAGS)
+# The DICE partition's PSA service dispatch through the PSA service fake.
+$(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c src/tz/tfm/dice_partition.c test/mock/psa_fake.c \
+                                 src/tz/dice_core.c src/tz/dice_crypto_soft.c src/caps/attest.c \
+                                 src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                                 src/core/reader.c src/core/writer.c \
+                                 src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                                 $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The tenant-key verify an HSM image links in place of the soft provider's
 # refusal (mk/firmware.mk HSM_SRCS), on the literal policy signature.
@@ -1491,7 +1524,9 @@ $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate: $(HOST_DIR
 # gates mk/firmware.mk gives an ESP32 image: the session, OTA_INFO, OTA_AUTH,
 # OTA_ACTIVATE and OTA_CONFIRM. test_esp_ota builds with ESP-IDF's anti-rollback
 # on (the esp32c3 QEMU board's sdkconfig), test_esp_wire with it off (the P4's),
-# so both arms of hal_ota.c's one CONFIG_ conditional compile and run.
+# so both arms of hal_ota.c's one CONFIG_ conditional compile and run; the
+# floor (#52) likewise: layer 0's record parser, boot/hal/esp32/l0_floor.c,
+# with TFW_L0_FUSE_FLOOR on where anti-rollback is (mk/arch/esp32-targets.mk).
 # The library with update_request_arch.c where update_request.c would be, as
 # ARCH_UPDATE_REQUEST := arch links it: hal_ota.c answers tfw_update_slots().
 HOST_ESP_LIB_SRCS := $(filter-out src/core/update_request.c,$(HOST_STAGE_LIB_SRCS)) \
@@ -1509,22 +1544,22 @@ HOST_ESP_OTA_CFLAGS = $(subst -Iboards/$(HOST_BOARD) ,-Iboards/esp32-qemu ,$(HOS
 # merges it into $^, and both boards' tfw_board_* would link (Codex on #501).
 HOST_ESP_OTA_SRCS = test/unit/test_esp_ota.c \
                     $(subst boards/$(HOST_BOARD)/board.c,boards/esp32-qemu/board.c,$(HOST_ESP_LIB_SRCS)) \
-                    src/hal/esp32/hal_ota.c src/core/ota_auth.c boot/boot_image.c \
+                    src/hal/esp32/hal_ota.c boot/hal/esp32/l0_floor.c src/core/ota_auth.c boot/boot_image.c \
                     test/mock/esp_ota_mock.c $(HOST_DIR)/unity.o
 $(HOST_DIR)/test_esp_ota: $(HOST_ESP_OTA_SRCS) | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_ESP_OTA_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -Isrc/core -Isrc/hal/esp32 $(HOST_ESP_OTA_DEFS) -DCONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=1 -o $@ $(filter-out %/ota_trial.c,$(HOST_ESP_OTA_SRCS)) $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_ESP_OTA_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -Isrc/core -Isrc/hal/esp32 $(HOST_ESP_OTA_DEFS) -DCONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=1 -DTFW_L0_FUSE_FLOOR=1 -o $@ $(filter-out %/ota_trial.c,$(HOST_ESP_OTA_SRCS)) $(EXTRA_LDFLAGS)
 
 # The same session at the edges a fault moves (#163).
 $(HOST_DIR)/test_esp_ota_mutate: test/unit/test_esp_ota_mutate.c $(HOST_ESP_LIB_SRCS) \
-                          src/hal/esp32/hal_ota.c src/core/ota_auth.c boot/boot_image.c \
+                          src/hal/esp32/hal_ota.c boot/hal/esp32/l0_floor.c src/core/ota_auth.c boot/boot_image.c \
                           test/mock/esp_ota_mock.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -Isrc/core -Isrc/hal/esp32 $(HOST_ESP_OTA_DEFS) -DCONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=1 -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -Isrc/core -Isrc/hal/esp32 $(HOST_ESP_OTA_DEFS) -DCONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=1 -DTFW_L0_FUSE_FLOOR=1 -o $@ $^ $(EXTRA_LDFLAGS)
 
 # An application on the ESP32 link (#461): update_request_arch.c where
 # update_request.c would be, as ARCH_UPDATE_REQUEST := arch links it, and
 # hal_ota.c as the update path an application's ota_slots is checked against.
 $(HOST_DIR)/test_esp_app_ota: test/unit/test_esp_app_ota.c $(HOST_ESP_LIB_SRCS) \
-                          src/hal/esp32/hal_ota.c src/core/ota_auth.c boot/boot_image.c \
+                          src/hal/esp32/hal_ota.c boot/hal/esp32/l0_floor.c src/core/ota_auth.c boot/boot_image.c \
                           test/mock/esp_ota_mock.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -Isrc/core -Isrc/hal/esp32 $(HOST_ESP_OTA_DEFS) -DCONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=0 -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1532,7 +1567,7 @@ $(HOST_DIR)/test_esp_app_ota: test/unit/test_esp_app_ota.c $(HOST_ESP_LIB_SRCS) 
 # mock lwIP (test/mock/lwip_mock.c) in place of hal_mock.c's weak byte link, so
 # a request goes socket, transport, dispatch, hal_ota.c, esp_ota as on the part.
 $(HOST_DIR)/test_esp_wire: test/unit/test_esp_wire.c $(HOST_ESP_LIB_SRCS) \
-                           src/hal/esp32/hal_uart.c src/hal/esp32/hal_ota.c \
+                           src/hal/esp32/hal_uart.c src/hal/esp32/hal_ota.c boot/hal/esp32/l0_floor.c \
                            src/core/ota_auth.c boot/boot_image.c \
                            test/mock/lwip_mock.c test/mock/esp_ota_mock.c \
                            $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -1551,7 +1586,7 @@ $(HOST_DIR)/wire_auth_soft_provider.o: src/crypto/soft/provider.c | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_ESP_AUTH_CFLAGS) -Dtfw_crypto_random=tfw_soft_random_refused -Dtfw_crypto_verify_operator=tfw_soft_verify_operator_refused -c -o $@ $<
 HOST_ESP_WIRE_AUTH_SRCS = test/unit/test_esp_wire_auth.c \
                           $(subst boards/$(HOST_BOARD)/board.c,boards/esp32p4-poe/board.c,$(filter-out src/core/auth_session_none.c src/crypto/soft/provider.c,$(HOST_ESP_LIB_SRCS))) \
-                          src/core/auth_session.c src/hal/esp32/hal_uart.c src/hal/esp32/hal_ota.c \
+                          src/core/auth_session.c src/hal/esp32/hal_uart.c src/hal/esp32/hal_ota.c boot/hal/esp32/l0_floor.c \
                           src/core/ota_auth.c boot/boot_image.c \
                           test/mock/lwip_mock.c test/mock/esp_ota_mock.c \
                           $(HOST_DIR)/wire_auth_soft_provider.o $(HOST_DIR)/unity.o
@@ -1588,7 +1623,7 @@ $(HOST_DIR)/test_esp_crypto_hmac_p256: test/unit/test_esp_crypto_hmac_p256.c \
 # subject key and the signer the DeviceID of the faked UDS.
 $(HOST_DIR)/test_esp_alias_hmac_p256: test/unit/test_esp_alias_hmac_p256.c \
                                       src/hal/esp32/crypto_hmac_p256.c src/crypto/deviceid_p256.c \
-                                      src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c src/caps/csr.c \
+                                      src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c src/caps/csr.c \
                                       src/caps/attest.c src/core/reader.c src/core/writer.c \
                                       src/core/platform_id.c boot/boot_platform.c \
                                       src/crypto/sha256.c src/core/handoff.c src/core/handoff_seed_none.c \
@@ -1757,7 +1792,8 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_eth_socket_mutate \
                     $(HOST_DIR)/test_storage_2560 $(HOST_DIR)/test_sha256_small $(HOST_DIR)/test_sha256_small_mutate \
                     $(HOST_DIR)/test_board_lookup_mutate \
-                    $(HOST_DIR)/test_deviceid_p256 $(HOST_DIR)/test_deviceid_p256_mutate $(HOST_DIR)/test_soft_id_p256 $(HOST_DIR)/test_dice_evidence $(HOST_DIR)/test_dice_service \
+                    $(HOST_DIR)/test_deviceid_p256 $(HOST_DIR)/test_deviceid_p256_mutate $(HOST_DIR)/test_soft_id_p256 $(HOST_DIR)/test_dice_evidence $(HOST_DIR)/test_dice_service $(HOST_DIR)/test_dice_core \
+                    $(HOST_DIR)/test_dice_crypto_psa $(HOST_DIR)/test_dice_core_psa $(HOST_DIR)/test_dice_partition \
                     $(HOST_DIR)/test_ota_trial_block_mutate $(HOST_DIR)/test_provision_atecc_mutate \
                     $(HOST_DIR)/test_suit_integrated \
                     $(HOST_DIR)/test_suit_integrated_mutate \
@@ -2735,7 +2771,7 @@ TFWSIM_ELEMENT_SRCS := $(filter-out src/crypto/soft/provider.c test/mock/uds_moc
 # define comes off its compile and its application's, and the files off its link.
 TFWSIM_SOFT_OFF  := -DTFW_FEATURE_ALIAS_CERT=1
 TFWSIM_SOFT_SRCS := $(filter-out src/core/app_runner.c test/mock/app_mock.c src/core/ota_trial_none.c \
-                                 src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c src/caps/csr.c, \
+                                 src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c src/caps/csr.c, \
                                  $(TFWSIM_LIB_SRCS)) \
                     $(APP_RUNNER_SRCS) src/core/ota_trial.c src/core/ota_trial_block.c
 
@@ -2818,7 +2854,7 @@ $(HOST_DIR)/tfwsim$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_soft.c $(TFW
 # TFW_ERR_UNKNOWN_CMD as that image's do. The soft tier, no application, and
 # tools/tfwsim/boot_none.c: the session itself is simavr's leg.
 TFWSIM_OTABOOT_SRCS := $(filter-out src/proto/link_serial.c src/core/app_runner.c test/mock/app_mock.c \
-                                    src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c src/caps/csr.c, \
+                                    src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c src/caps/csr.c, \
                                     $(HOST_LIB_SRCS)) \
                        $(TFWSIM_LINK_SRCS) src/core/app_runner_none.c src/core/ota_trial_none.c
 

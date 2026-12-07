@@ -187,7 +187,7 @@ ALIAS_SRCS  :=
 ALIAS_DEFS  :=
 # MEASURE_SOFT_CSR=1 is a measurement, never a row: it links the alias builder and ATTEST_CSR into a soft image only to read what they cost on the ATmega2560's budget (MEASURE_SOFT_CSR_BOARD above).
 ifeq ($(MEASURE_SOFT_CSR),1)
-ALIAS_SRCS  := src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c src/caps/csr.c
+ALIAS_SRCS  := src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c src/caps/csr.c
 ALIAS_DEFS  := -DTFW_FEATURE_ALIAS_CERT=1 -DTFW_FEATURE_ATTEST_CSR=1
 endif
 # No operator-signature session on this tier: see TFW_FEATURE_AUTH_SESSION in config.h and auth_session_none.c.
@@ -213,7 +213,7 @@ ifeq ($(ALIAS_OFF),1)
 ALIAS_SRCS  :=
 ALIAS_DEFS  :=
 else
-ALIAS_SRCS  := src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c
+ALIAS_SRCS  := src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c
 ALIAS_DEFS  := -DTFW_FEATURE_ALIAS_CERT=1
 # ATTEST_CSR reads its fixed headers out of the alias template, so it is only ever selected beside it; a profile can still say no to it alone.
 ifneq ($(call feature_off,ATTEST_CSR),1)
@@ -260,7 +260,7 @@ ifeq ($(call feature_off,ALIAS_CERT),1)
 ALIAS_SRCS  :=
 ALIAS_DEFS  :=
 else
-ALIAS_SRCS  := src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/uccs.c
+ALIAS_SRCS  := src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c
 ALIAS_DEFS  := -DTFW_FEATURE_ALIAS_CERT=1
 ifneq ($(call feature_off,ATTEST_CSR),1)
 ALIAS_SRCS  += src/caps/csr.c
