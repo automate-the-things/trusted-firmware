@@ -123,7 +123,7 @@ static void window(uint8_t count, uint16_t len, const uint8_t *want_hash, uint16
     memset(outbuf, 0xEE, sizeof outbuf);
     memset(&e, 0, sizeof e);
     tfw_sha256_init(&h);
-    e.hash = &h;
+    tfw_emit_hash(&e, &h);
     e.out  = outbuf;
     e.from = from;
     e.cap  = cap;
@@ -294,7 +294,7 @@ static void test_clean_document_afterwards(void)
     memset(outbuf, 0xEE, sizeof outbuf);
     memset(&e, 0, sizeof e);
     tfw_sha256_init(&h);
-    e.hash = &h;
+    tfw_emit_hash(&e, &h);
     e.out  = outbuf;
     e.cap  = CAP_MAX;
     tfw_tmpl_emit(&e, CLEAN, CLEAN_COUNT, SRC4);

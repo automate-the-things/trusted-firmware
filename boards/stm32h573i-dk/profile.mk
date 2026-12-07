@@ -57,6 +57,9 @@ BOARD_FEATURES_ON := $(if $(filter 1,$(I2C)),I2C) \
                      $(if $(filter 1,$(ETH_PROBE)),ETH_PROBE)
 BOARD_ROWS        := soft:I2C=1 soft:ETH_MAC=1
 
+# The secure world (row #608): TF-M v2.3.1's platform for this kit, MCUboot as BL2, with the DICE partition; make tfm-secure builds it (mk/arch/cortex-m-targets.mk).
+TFM_PLATFORM   := stm/stm32h573i_dk
+
 # Written through the kit's ST-LINK/V3E with ST's STM32CubeProgrammer CLI (UM2237), which reads and writes the STM32H5's flash and prints its option bytes; mk/arch/cortex-m.mk holds the recipes.
 CM_FLASH_TOOL  := stm32cubeprog
 CM_FLASH_BASE  := 0x08000000
