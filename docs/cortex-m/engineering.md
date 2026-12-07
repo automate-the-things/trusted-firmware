@@ -101,7 +101,7 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    | Partition | flash | RAM | Source |
    |---|---|---|---|
    | tf-m-extras' example partition (the stub, one IPC service) | 580 B | 576 B | the script before #608 slice 8, ADR #15's F1 table (#483) |
-   | our DICE partition | measured in CI (slice 7) | measured in CI (slice 7) | `scripts/tfm-measure.sh`; the lane that changed the script had no Arm toolchain or CMake, so no figure is given here |
+   | our DICE partition | reported by CI's tfm-secure job (slice 8) | reported by CI's tfm-secure job (slice 8) | `scripts/tfm-measure.sh`, run by the tfm-secure job on its build tree, writes the table to the job summary; no lane has had an Arm toolchain and CMake, so no figure is given here until a green run reports one |
 
    The stub had no crypto and no builders; ours links the DICE core, the
    template walker, the UCCS encoder and the PSA Crypto provider, so the plan's
