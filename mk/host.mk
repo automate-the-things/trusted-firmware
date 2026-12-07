@@ -516,7 +516,8 @@ $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate: $(HOST_DIR)/%: test/unit/%.c $
 # claims encoder and the record's digest, as mk/firmware.mk selects them for an
 # image that keeps the record. The record's store is each test's own.
 TFW_V2_TEST_SRCS := $(ELEMENT_MODEL) \
-                    src/caps/alias.c src/caps/alias_tmpl_v2.c src/caps/tmpl.c src/caps/uccs.c src/caps/uccs_v2.c \
+                    src/caps/alias.c src/caps/alias_tmpl_v2.c src/caps/tmpl.c src/caps/tmpl_digest.c \
+                    src/caps/uccs.c src/caps/uccs_v2.c \
                     src/core/hsm_digest.c src/core/hsm_record.c \
                     src/core/reader.c src/core/writer.c \
                     src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
