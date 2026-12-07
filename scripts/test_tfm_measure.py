@@ -178,7 +178,10 @@ def write(path, body, mode=0o644):
 
 
 class TfmMeasureTest(unittest.TestCase):
-    def run_script(self, sizes=SIZES, tfm_head=TFM_COMMIT, fail=None, map_text=MAP_TEXT):
+    def run_script(self, sizes=SIZES, tfm_head=TFM_COMMIT, fail=None, map_text=MAP_TEXT,
+                   dice_build=None):
+        # dice_build: a directory under the work directory, passed as
+        # --dice-build; the case's build-dice files are placed there instead.
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         work = os.path.join(tmp.name, "work")
@@ -187,8 +190,14 @@ class TfmMeasureTest(unittest.TestCase):
         os.makedirs(os.path.join(work, "tf-m", ".git"))
         write(os.path.join(work, "venv", "bin", "python"), OK, exe)
         write(os.path.join(work, "venv", "bin", "pip"), OK, exe)
+        args = [work]
+        if dice_build is not None:
+            sizes = {re.sub(r"^build-dice/", dice_build + "/", f): v for f, v in sizes.items()}
+            os.makedirs(os.path.join(work, dice_build), exist_ok=True)
+            args = ["--dice-build", os.path.join(work, dice_build), work]
         if map_text is not None:
-            write(os.path.join(work, MAP), map_text)
+            write(os.path.join(work, re.sub(r"^build-dice/", (dice_build or "build-dice") + "/", MAP)),
+                  map_text)
         write(os.path.join(stub, "bin", "git"), GIT, exe)
         write(os.path.join(stub, "bin", "cmake"), CMAKE, exe)
         write(os.path.join(stub, "bin", "arm-none-eabi-gcc"), GCC, exe)
@@ -203,7 +212,7 @@ class TfmMeasureTest(unittest.TestCase):
         env.pop("STUB_FAIL", None)
         if fail:
             env["STUB_FAIL"] = os.path.join(work, fail)
-        proc = subprocess.run(["bash", SCRIPT, work], env=env, capture_output=True,
+        proc = subprocess.run(["bash", SCRIPT] + args, env=env, capture_output=True,
                               text=True, timeout=60)
         with open(os.path.join(stub, "cmake.log"), encoding="utf-8") as f:
             cmake_calls = f.read().splitlines()
@@ -275,6 +284,27 @@ class TfmMeasureTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 1)
         self.assertIn("configure dice failed; see %s/logs/configure-dice.log" % work, proc.stderr)
         self.assertNotIn("|", proc.stdout)
+
+    def test_dice_build_measures_the_given_tree_and_builds_only_base(self):
+        # CI's tfm-secure job: make tfm-secure built TFM_WORK/build.
+        proc, work, cmake_calls = self.run_script(dice_build="build")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        configure = [c.split() for c in cmake_calls if c.startswith("-S ")]
+        self.assertEqual(len(configure), 1, cmake_calls)
+        self.assertIn("%s/build-base" % work, configure[0])
+        self.assertFalse([c for c in cmake_calls if "build-dice" in c or "%s/build " % work in c + " "])
+        lines = proc.stdout.splitlines()
+        self.assertEqual(lines[lines.index(HEADER):], table(SIZES))
+
+    def test_dice_build_missing_stops(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        missing = os.path.join(tmp.name, "nope")
+        proc = subprocess.run(["bash", SCRIPT, "--dice-build", missing, os.path.join(tmp.name, "w")],
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 1)
+        self.assertIn("no dice build tree %s" % missing, proc.stderr)
+        self.assertEqual(proc.stdout, "")
 
 
 if __name__ == "__main__":
