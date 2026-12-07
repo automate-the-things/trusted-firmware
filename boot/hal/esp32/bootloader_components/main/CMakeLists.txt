@@ -113,7 +113,9 @@ target_linker_script(${COMPONENT_LIB} INTERFACE "${scripts}")
 #
 # On the P4, the gate and the rollback floor last in iram_loader_seg: with the
 # tfw_floor record they no longer fit iram_seg (layer0_p4.ld). Read first and
-# inserted behind .iram_loader.text as layer0.ld is on the C3.
+# inserted behind .iram_loader.text as layer0.ld is on the C3. Neither script
+# names a region (iram_seg, iram_loader_seg), which bootloader.ld alone
+# declares: their sections take addresses (DS-11412).
 if(IDF_TARGET STREQUAL "esp32c3")
     target_linker_script(${COMPONENT_LIB} INTERFACE "${CMAKE_CURRENT_LIST_DIR}/layer0.ld")
 elseif(IDF_TARGET STREQUAL "esp32p4")
