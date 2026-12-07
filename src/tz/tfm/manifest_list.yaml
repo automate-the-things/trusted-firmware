@@ -1,0 +1,29 @@
+#-------------------------------------------------------------------------------
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: commercial
+#
+# The manifest list TF-M reads through TFM_EXTRA_MANIFEST_LIST_FILES
+# (scripts/tfm-build.sh): the DICE partition, enabled by TFW_PARTITION_DICE.
+#-------------------------------------------------------------------------------
+{
+  "description": "trusted-firmware secure partitions",
+  "type": "manifest_list",
+  "version_major": 0,
+  "version_minor": 1,
+  "manifest_list": [
+    {
+      "description": "DICE partition",
+      "manifest": "tfw_dice.yaml",
+      "output_path": "secure_fw/partitions/tfw_dice",
+      "conditional": "TFW_PARTITION_DICE",
+      "version_major": 0,
+      "version_minor": 1,
+      "pid": 608,
+      "linker_pattern": {
+        "library_list": [
+          "*tfm_*partition_tfw_dice.*"
+        ]
+      }
+    }
+  ]
+}

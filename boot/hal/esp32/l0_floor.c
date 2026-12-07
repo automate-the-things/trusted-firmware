@@ -3,19 +3,17 @@
 /*
  * The ESP32 layer 0's software anti-rollback floor: the two-copy floor record,
  * the version check and the raise at confirm, over the rules in boot_image.c.
- * The wiring slice gates check_slot in boot_l0.c against
- * tfw_l0_floor_in_force(tfw_l0_floor_load(a, b)) in place of the eFuse secure
- * version, and has the trial settle call tfw_l0_floor_settle and write both
- * record copies when the floor moves.
+ * boot_l0.c gates check_slot against tfw_l0_floor_in_force(tfw_l0_floor_load(a,
+ * b)) in place of the eFuse secure version, and its trial settle calls
+ * tfw_l0_floor_commit (l0_floor_store.c), which writes one copy when the floor
+ * rises (the lower or invalid one), and on the first raise, or whenever only
+ * one copy is valid, the other copy as well. Portable and flash-free: layer 0
+ * and the application (src/hal/esp32/hal_ota.c) both link it; the flash reads
+ * and writes are l0_floor_store.c's, layer 0's alone.
  */
 #include "l0_floor.h"
 #include "boot_image.h"
 #include "crc16.h"
-
-#if TFW_L0_FUSE_FLOOR
-/* Board HAL, read only: the fuse-backed floor. Only a flag-on build calls it. */
-tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out);
-#endif
 
 void tfw_l0_floor_record(uint32_t floor, uint8_t rec[TFW_L0_FLOOR_LEN])
 {
@@ -70,8 +68,18 @@ tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
 	tfw_status_t sb = tfw_l0_floor_parse(b, &fb);
 
 	if (sa != TFW_OK && sb != TFW_OK) {
-		/* A damaged copy was written once: never read it as a fresh device. */
-		if (sa != TFW_ERR_NOT_PROVISIONED || sb != TFW_ERR_NOT_PROVISIONED)
+		/*
+		 * One copy erased and the other damaged is a cut first write:
+		 * tfw_l0_floor_commit writes a first raise to A, reads it back,
+		 * then to B, and never erases the only valid copy, so an erased
+		 * copy exists only until a first raise has completed. No floor
+		 * above 0 was ever in force: floor 0, as on a fresh device (and
+		 * no weaker than erasing both). Both damaged cannot come from a
+		 * cut: a floor was written and is lost, refuse. Nor can a valid
+		 * A that later rots beside an erased B once the raise completed:
+		 * B holds the floor then.
+		 */
+		if (sa != TFW_ERR_NOT_PROVISIONED && sb != TFW_ERR_NOT_PROVISIONED)
 			return TFW_ERR_CRC;
 		*floor = 0;
 		return TFW_ERR_NOT_PROVISIONED;
