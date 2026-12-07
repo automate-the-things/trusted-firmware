@@ -13,6 +13,14 @@
 # workflow text is unchanged; testdata/ci-trigger-gate-name-tests.py now
 # refuses either form, in the template and, given a path, in a
 # repository's own ci.yml.
+# CUSTOMIZE (trusted-firmware, #1428, Tenant Agent order 2026-12-07 06:09Z:
+# "esp32-qemu-test must be runnable on a PR branch by dispatch"): the
+# workflow_dispatch input esp32_qemu (boolean, default false). A dispatch with
+# it, on any ref, gets preflight's verdict `esp32`: esp32-qemu-test runs alone
+# (it builds its own esp32 image, so the image job skips with the rest),
+# CI_FULL_TIER stays false off main, and CI Gate passes iff esp32-qemu-test
+# succeeded. A dispatch without it is unchanged: off main and ci/deps-bump it
+# is still refused.
 # v1.81 (2026-12-04, Tenant Agent order 12:40Z): (1) govulncheck returns to
 # the lint job on a pull request whose diff changes a go.mod or go.sum (the
 # v1.74 step, restored): step `govulncheck (go.mod or go.sum changed,
@@ -1419,6 +1427,14 @@ on:
   workflow_dispatch:                    # re-fire a whole workflow; also the
                                         # only retry when a run was never
                                         # created (see v1.3 correction above)
+    # CUSTOMIZE (trusted-firmware, #1428, Tenant Agent 2026-12-07 06:09Z): esp32_qemu runs
+    # esp32-qemu-test alone at the dispatched ref, any branch (preflight's
+    # `esp32` verdict); every other job skips and CI Gate reads that job only.
+    inputs:
+      esp32_qemu:
+        description: "run only esp32-qemu-test at this ref (any branch)"
+        type: boolean
+        default: false
   # v1.23: main's full tier nightly as well as after every merge. Scheduled
   # runs are on the default branch. CUSTOMIZE: the hour, off nightly.yml's.
   # v1.29.3: one schedule run per repository (the concurrency group below),
@@ -1744,6 +1760,8 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           HEAD_REF: ${{ github.head_ref }}
+          # CUSTOMIZE (trusted-firmware, #1428): the esp32_qemu dispatch input, `true` or `false`.
+          ESP32_QEMU: ${{ github.event_name == 'workflow_dispatch' && inputs.esp32_qemu == true }}
           SERVER: ${{ github.server_url }}
           # This workflow's own file: the route counts its runs only.
           RUNS_API: ${{ github.server_url }}/api/v1/repos/${{ github.repository }}/actions/workflows/ci.yml/runs
@@ -1822,7 +1840,15 @@ jobs:
           # dispatch) and HEAD_REF; run without them (scripts/
           # test_schedule_guard.py), the ref checks do not apply and `set -u`
           # does not trip.
-          if [ "$EVENT" = workflow_dispatch ] && [ -n "${REF:-}" ] && [ "$REF" != refs/heads/main ] && [ "$REF" != refs/heads/ci/deps-bump ]; then
+          # CUSTOMIZE (trusted-firmware, #1428, Tenant Agent 2026-12-07 06:09Z): a dispatch with
+          # esp32_qemu=true, on any ref, is `esp32`: esp32-qemu-test runs
+          # alone (it builds its own esp32 image), every other job skips,
+          # CI_FULL_TIER stays false off main, and CI Gate passes iff
+          # esp32-qemu-test succeeded. Without the input nothing changes.
+          if [ "$EVENT" = workflow_dispatch ] && [ "${ESP32_QEMU:-false}" = true ]; then
+            verdict=esp32
+            echo "::notice::workflow_dispatch with esp32_qemu on ${REF:-this ref}: esp32-qemu-test runs alone, every other job skips, and CI Gate reads esp32-qemu-test only (#1428)"
+          elif [ "$EVENT" = workflow_dispatch ] && [ -n "${REF:-}" ] && [ "$REF" != refs/heads/main ] && [ "$REF" != refs/heads/ci/deps-bump ]; then
             verdict=refused
             echo "::error::workflow_dispatch on $REF: a dispatch runs on main and ci/deps-bump only (ci-template v1.30, v1.41); every job skips and CI Gate fails"
           elif [ "$EVENT" = pull_request ] && [[ ${HEAD_REF:-} == lane-ckpt/* ]]; then
@@ -4403,7 +4429,9 @@ jobs:
     # when the change touched an ESP32 path.
     name: ESP32 QEMU Test [esp32-qemu-test]
     needs: [image, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.image.outputs.built == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.preflight.outputs.esp32 == 'true') || (github.event_name == 'push' && needs.preflight.outputs.verdict == 'run')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}
+    # CUSTOMIZE (trusted-firmware, #1428): or preflight's `esp32` verdict (a dispatch with
+    # esp32_qemu), where the image job skips: this job builds its own image.
+    if: ${{ !cancelled() && ((needs.image.outputs.built == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.preflight.outputs.esp32 == 'true') || (github.event_name == 'push' && needs.preflight.outputs.verdict == 'run')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run')) || (github.event_name == 'workflow_dispatch' && needs.preflight.result == 'success' && needs.preflight.outputs.verdict == 'esp32')) }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # CUSTOMIZE: run 245908: esp32-build 2 min; esp32-qemu-test's three QEMU
     # builds ~6, the esp32c3 run 34 (to 20:40:58; each OTA round ~6), and the
@@ -5323,7 +5351,8 @@ jobs:
   signatures:
     name: Signatures
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
+    # CUSTOMIZE (trusted-firmware, #1428): not on an esp32_qemu dispatch (esp32-qemu-test alone).
+    if: ${{ !github.event.pull_request.draft && !(github.event_name == 'workflow_dispatch' && inputs.esp32_qemu == true) }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -5844,6 +5873,16 @@ jobs:
               *) echo "FAIL $1 ($2)"; BAD=1;;
             esac
           }
+          # CUSTOMIZE (trusted-firmware, #1428, Tenant Agent 2026-12-07 06:09Z): an esp32_qemu
+          # dispatch (verdict `esp32`) runs esp32-qemu-test alone; every
+          # other job skips by design. The gate passes iff preflight and
+          # esp32-qemu-test succeeded; a skipped esp32-qemu-test fails.
+          if [ "${SCHEDULE_GUARD}" = esp32 ]; then
+            echo "esp32_qemu dispatch (#1428): only esp32-qemu-test is read; every other job skips"
+            check preflight   "${{ needs.preflight.result }}" pr
+            check esp32-qemu-test "${{ needs.esp32-qemu-test.result }}" esp32-only
+            exit $BAD
+          fi
           # v1.29.3: a schedule run reaches this step on any verdict but
           # `busy`. Any verdict but `run` means its bigdisk jobs skipped
           # because the guard had no count: fail closed.
