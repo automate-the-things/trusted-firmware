@@ -384,18 +384,26 @@ static void test_the_emitted_certificate_is_well_formed_der(void)
 #define CERT_OFF_TBS 4u
 #define CERT_OFF_EXT (CERT_OFF_TBS + 203u)
 
-static const uint8_t TBS_HDR_ELEMENT[] = { 0x30, 0x82, 0x01, 0x8C };
-static const uint8_t TBS_HDR_SOFT[]    = { 0x30, 0x82, 0x01, 0x8D };
+static const uint8_t TBS_HDR_ELEMENT[] = { 0x30, 0x82, 0x01, 0x9B };
+static const uint8_t TBS_HDR_SOFT[]    = { 0x30, 0x82, 0x01, 0x9C };
 
+/* vendorInfo [8] carries the root type go-xkms defines: the bytes
+ * RootTypeVendorInfo returns (go-xkms v0.65.0-alpha,
+ * pkg/attestation/dice/roottype.go), the DER OID 1.3.6.1.4.1.29377.101.24.1
+ * for a hardware root and .24.2 for the soft root. */
 static const uint8_t EXT_ELEMENT[] = {
-    0xA3, 0x81, 0xC2, 0x30, 0x81, 0xBF,
-    0x30, 0x0F, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x05,
-    0x30, 0x03, 0x87, 0x01, 0x00
+    0xA3, 0x81, 0xD1, 0x30, 0x81, 0xCE,
+    0x30, 0x1E, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x14,
+    0x30, 0x12, 0x87, 0x01, 0x00,
+    0x88, 0x0D, 0x06, 0x0B, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xE5, 0x41,
+    0x65, 0x18, 0x01
 };
 static const uint8_t EXT_SOFT[] = {
-    0xA3, 0x81, 0xC3, 0x30, 0x81, 0xC0,
-    0x30, 0x10, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x06,
-    0x30, 0x04, 0x87, 0x02, 0x06, 0x40
+    0xA3, 0x81, 0xD2, 0x30, 0x81, 0xCF,
+    0x30, 0x1F, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x15,
+    0x30, 0x13, 0x87, 0x02, 0x06, 0x40,
+    0x88, 0x0D, 0x06, 0x0B, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xE5, 0x41,
+    0x65, 0x18, 0x02
 };
 
 static void test_an_element_rooted_certificate_leaves_the_flags_clear(void)
@@ -449,7 +457,30 @@ static void test_a_software_rooted_certificate_sets_not_secure(void)
 
     /* The key signs the TBS the certificate carries, not the element's. */
     TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tbs_digest(&p, d));
-    tfw_sha256(&got[CERT_OFF_TBS], 4u + 0x018Du, want);
+    tfw_sha256(&got[CERT_OFF_TBS], 4u + 0x019Cu, want);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, d, TFW_SHA256_LEN);
+}
+
+/* Every tier but the soft root is a hardware root: a TPM 2.0 carries the
+ * element's extension bytes, the hardware vendorInfo included. */
+static void test_a_tpm_rooted_certificate_reports_a_hardware_root(void)
+{
+    tfw_alias_parts_t p = pinned();
+    uint8_t          got[CERT_MAX];
+    uint8_t          d[TFW_SHA256_LEN], want[TFW_SHA256_LEN];
+    uint16_t         n;
+
+    p.tier = TFW_CRYPTO_TPM2;
+    n = collect(&p, got);
+
+    TEST_ASSERT_EQUAL_UINT16(TFWV_ALIAS_CERT_LEN, n);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(TBS_HDR_ELEMENT, &got[CERT_OFF_TBS],
+                                 sizeof TBS_HDR_ELEMENT);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(EXT_ELEMENT, &got[CERT_OFF_EXT],
+                                 sizeof EXT_ELEMENT);
+    TEST_ASSERT_TRUE(der_exact(got, n));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tbs_digest(&p, d));
+    tfw_sha256(&got[CERT_OFF_TBS], 4u + 0x019Bu, want);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(want, d, TFW_SHA256_LEN);
 }
 
@@ -1087,6 +1118,7 @@ int main(void)
     RUN_TEST(test_the_emitted_certificate_is_well_formed_der);
     RUN_TEST(test_an_element_rooted_certificate_leaves_the_flags_clear);
     RUN_TEST(test_a_software_rooted_certificate_sets_not_secure);
+    RUN_TEST(test_a_tpm_rooted_certificate_reports_a_hardware_root);
     RUN_TEST(test_the_structural_check_rejects_a_moved_outer_length);
     RUN_TEST(test_the_structural_check_rejects_evidence_broken_inside_the_extension);
     RUN_TEST(test_the_extension_carries_the_claims_set_verbatim);
