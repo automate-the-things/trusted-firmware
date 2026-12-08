@@ -1507,10 +1507,6 @@ $(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c src/tz/tfm/dice
                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The non-secure client end to end: its psa_call hands each call to the partition's dispatch, over the core and the soft provider.
-# The same binary is the partition path's evidence emitter (--emit-alias-cert), which xkms-test's
-# device-attest-01 test runs (#608 slice 6).
-.PHONY: dice-psa-evidence
-dice-psa-evidence: $(HOST_DIR)/test_dice_client_psa
 $(HOST_DIR)/test_dice_client_psa: test/unit/test_dice_client_psa.c src/tz/dice_client_psa.c src/tz/tfm/dice_partition.c \
                                   test/mock/psa_fake.c src/tz/dice_core.c src/tz/dice_crypto_soft.c src/caps/attest.c \
                                   src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
