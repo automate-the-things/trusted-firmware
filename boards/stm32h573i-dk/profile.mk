@@ -54,11 +54,15 @@ BOARD_DEFS         = $(if $(filter 1,$(I2C)),-DTFW_CM_I2C=1) \
                      $(if $(filter 1,$(ETH_PROBE)),-DTFW_CM_ETH_PROBE=1)
 # Each -D above names the image directory too (mk/firmware.mk's ROW_FEATURE_SUFFIX: -i2c, -eth_probe), so switching ETH_PROBE without a clean rebuilds hal_uart.o and the objects that test the -D.
 BOARD_FEATURES_ON := $(if $(filter 1,$(I2C)),I2C) \
-                     $(if $(filter 1,$(ETH_PROBE)),ETH_PROBE)
+                     $(if $(filter 1,$(ETH_PROBE)),ETH_PROBE) \
+                     $(if $(filter 1,$(TFM_NS)),TFM_NS)
 BOARD_ROWS        := soft:I2C=1 soft:ETH_MAC=1
 
 # The secure world (row #608): TF-M v2.3.1's platform for this kit, MCUboot as BL2, with the DICE partition; make tfm-secure builds it (mk/arch/cortex-m-targets.mk).
 TFM_PLATFORM   := stm/stm32h573i_dk
+# The identity backend under TF-M (#608 slice 5): TFM_NS=1 links the DICE partition's non-secure client, which answers ATTEST, ATTEST_CERT and ATTEST_CSR through psa_call and reports the trustzone tier (TFW_CRYPTO_TRUSTZONE, 4); mk/firmware.mk selects it. Off by default: the image is not laid out for TF-M's non-secure slot until slice 9.
+TFM_IDENTITY_SRCS := src/tz/dice_client_psa.c
+TFM_NS            ?= 0
 
 # Written through the kit's ST-LINK/V3E with ST's STM32CubeProgrammer CLI (UM2237), which reads and writes the STM32H5's flash and prints its option bytes; mk/arch/cortex-m.mk holds the recipes.
 CM_FLASH_TOOL  := stm32cubeprog
