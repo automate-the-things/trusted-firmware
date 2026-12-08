@@ -21,9 +21,15 @@ else ifeq ($(BOOT_TIER),atecc608a)
 BOOT_TIER_SRCS := boot/tier/cdi_atecc.c src/crypto/atecc608a/atecc.c \
                   $(HAL_DIR)/hal_bus.c $(HAL_DIR)/hal_sys.c src/core/board_lookup.c \
                   boards/$(BOARD)/board.c
+else ifeq ($(BOOT_TIER),enclave)
+# The MCXN947's ELS holds the CDI (#426 slice 5): the ELS driver the application links, not a second copy of it.
+BOOT_TIER_SRCS := $(BOOT_HAL_DIR)/$(SOC)/boot_els.c $(HAL_DIR)/$(SOC)/els.c
+BOOT_TIER_INC  := -I$(HAL_DIR)/$(SOC)
 else
-$(error unknown BOOT_TIER "$(BOOT_TIER)" -- expected soft or atecc608a)
+$(error unknown BOOT_TIER "$(BOOT_TIER)" -- expected soft, atecc608a or enclave)
 endif
+# boot_els.c is the enclave tier's, not the SoC's: off every other tier's link.
+BOOT_SOC_SRCS := $(filter-out %/boot_els.c,$(BOOT_SOC_SRCS))
 
 # The signature backend.
 BOOT_MEASURING_GOAL := $(filter bootloader-budget boot-core-size,$(MAKECMDGOALS))
@@ -53,7 +59,7 @@ BOOT_SIG_SU_CFLAGS ?= $(DONNA_CFLAGS)
 BOOT_SIG_SU_FN     ?= ed25519_sign_open
 
 # Where the measurement is computed.
-BOOT_MEASURE ?= $(BOOT_TIER)
+BOOT_MEASURE ?= $(if $(filter enclave,$(BOOT_TIER)),soft,$(BOOT_TIER))
 ifeq ($(BOOT_MEASURE),soft)
 # The size-first SHA-256: the same digest, sha256.h's API, a third of the bytes.
 BOOT_MEASURE_SRCS := boot/measure/measure_soft.c src/crypto/sha256_small.c
@@ -132,7 +138,7 @@ BOOT_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) \
                -ffile-prefix-map=$(CURDIR)=. \
                -Iinclude -Isrc -Isrc/proto -Isrc/crypto -Isrc/crypto/atecc608a \
                -I$(HAL_DIR) -Isrc/third_party/ed25519-donna -Isrc/third_party/micro-ecc \
-               -Iboot -Iboot/verify -I$(BOOT_HAL_DIR) -I$(BOARD_DIR) \
+               -Iboot -Iboot/verify -I$(BOOT_HAL_DIR) -I$(BOARD_DIR) $(BOOT_TIER_INC) \
                -DTFW_BOARD_HEADER='"board_profile.h"' $(BOOT_OTA_DEFS) $(BOARD_DEFS) \
                $(ARCH_BOOT_OPT_CFLAGS) $(BOOT_SIG_OPT_CFLAGS) $(BOOT_OPT_EXTRA)
 
@@ -296,7 +302,8 @@ BOOT_SUPPORTED := \
   stm32h573i-dk:soft:soft:p256-soft:0:0 \
   rp2350-pico2w:soft:soft:p256-soft:0:0 \
   nrf54l15-dk:soft:soft:p256-soft:0:0 \
-  frdm-mcxn947:soft:soft:p256-soft:0:0
+  frdm-mcxn947:soft:soft:p256-soft:0:0 \
+  frdm-mcxn947:enclave:soft:p256-soft:0:0
 
 # A row's optional seventh field, ab, is BOOT_AB=1; a row without it leaves BOOT_AB to the board's profile.mk (1 on the 2560, 0 on the MPS2 boards).
 bootloader-check: cm-frame-bound-check
