@@ -663,6 +663,43 @@ static void test_a_signed_confirm_request_confirms(void)
     TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
 }
 
+/* #618 slice 6: OTA_CONFIRM's held signature is verified against the image
+ * key, not taken as any 64 bytes. A request well formed in every other way
+ * (magic, measurement, CRC) but with one bit of r or of s wrong, all zero, or
+ * all ones is refused; settle_trial then leaves the trial PENDING_VERIFY and
+ * the floor where it was (test_an_unconfirmed_trial_is_left_to_be_aborted,
+ * test_boot_l0_esp32_mutate.c). The good request still confirms. */
+static void test_a_confirm_request_with_a_bad_signature_is_refused(void)
+{
+    /* The first and last byte of r, then of s. */
+    static const uint8_t at[] = {0u, 31u, 32u, 63u};
+    tfw_boot_trailer_t   tr;
+    uint8_t              rec[TFW_BOOT_CONFIRM_LEN];
+    uint32_t             i;
+
+    passed(&tr);
+    for (i = 0u; i < sizeof at; i++) {
+        confirm_record(rec, digest, 3u, image_key);
+        rec[TFW_BOOT_CONFIRM_O_SIG + at[i]] ^= 0x80u;
+        crc_put(rec);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(TFW_ERR_AUTH_REQUIRED,
+                                      tfw_l0_confirmed(tr.measurement, tr.image_version, rec),
+                                      "a signature byte flipped was accepted");
+    }
+    confirm_record(rec, digest, 3u, image_key);
+    memset(&rec[TFW_BOOT_CONFIRM_O_SIG], 0x00, TFW_BOOT_CONFIRM_SIG_LEN);
+    crc_put(rec);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_AUTH_REQUIRED,
+                          tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
+    memset(&rec[TFW_BOOT_CONFIRM_O_SIG], 0xFF, TFW_BOOT_CONFIRM_SIG_LEN);
+    crc_put(rec);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_AUTH_REQUIRED,
+                          tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
+
+    confirm_record(rec, digest, 3u, image_key);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
+}
+
 static void test_no_confirm_request_is_unconfirmed(void)
 {
     tfw_boot_trailer_t tr;
@@ -781,6 +818,7 @@ int main(void)
     RUN_TEST(test_another_images_authorization_is_unauthorized);
     RUN_TEST(test_an_authorization_by_another_key_is_unauthorized);
     RUN_TEST(test_a_signed_confirm_request_confirms);
+    RUN_TEST(test_a_confirm_request_with_a_bad_signature_is_refused);
     RUN_TEST(test_no_confirm_request_is_unconfirmed);
     RUN_TEST(test_a_torn_confirm_request_is_unconfirmed);
     RUN_TEST(test_another_images_confirm_request_is_unconfirmed);

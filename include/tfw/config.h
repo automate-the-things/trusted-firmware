@@ -37,6 +37,15 @@
 #include TFW_BOARD_HEADER
 #endif
 
+/* The alias certificate's claims-set version (#283): the header of numbers
+ * src/caps/alias_tmpl.h reads, named by the makefile beside the template file
+ * it links -- alias_tmpl_v1.h with alias_tmpl_v1.c, alias_tmpl_v2.h with
+ * alias_tmpl_v2.c. The name resolves against src/caps, alias_tmpl.h's own
+ * directory, so no build needs an include path for it. */
+#ifndef TFW_ALIAS_TMPL_HEADER
+#define TFW_ALIAS_TMPL_HEADER "alias_tmpl_v1.h"
+#endif
+
 /* ------------------------------------------------------------ capabilities */
 
 #ifndef TFW_FEATURE_GPIO

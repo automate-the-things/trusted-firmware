@@ -46,8 +46,17 @@ import (
 // regenerate. The template that produces the bytes is pinned separately by
 // TFWV_CSR_CRI and TFWV_CSR_CRI_DIGEST in testdata/vectors.h, whose identity is
 // the model's rather than the simulator's; this is the same template filled with
-// the simulator's DeviceID, UEID and measurements.
-const csrDigestForTestIdentity = "ae9c167beb85d288c4d5c792e059cce6eef82327d1c2b3dc9f4fc0a28262bc4b"
+// the simulator's DeviceID, UEID and measurements. The element simulator mints
+// the claims set's version make built it with (TFWSIM_ALIAS_TMPL, mk/host.mk,
+// #283): version 1 by default, and under TFWSIM_ALIAS_TMPL=v2 the request
+// carries the empty record's Detached Submodule Digest under submods. make
+// sdk-test passes the variable through; unset means the default, version 1.
+var csrDigestForTestIdentity = func() string {
+	if os.Getenv("TFWSIM_ALIAS_TMPL") == "v2" {
+		return "f153166f6921444df310cebb86e99b6f298dadb75ed0e5c9f8d27942111ca947"
+	}
+	return "ae9c167beb85d288c4d5c792e059cce6eef82327d1c2b3dc9f4fc0a28262bc4b"
+}()
 
 // cliCSR runs `attest-csr --nonce <b>` with --json and returns the signature.
 func cliCSR(t *testing.T, dev *tfw.Device, b []byte) ([]byte, error) {

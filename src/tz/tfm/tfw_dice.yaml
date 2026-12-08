@@ -1,0 +1,33 @@
+#-------------------------------------------------------------------------------
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: commercial
+#
+# The DICE partition (#608): one Application RoT partition, IPC model, one
+# stateless service whose SID, version and message types are
+# include/tfw/dice_psa.h's (TFW_DICE_PSA_SID, TFW_DICE_PSA_VERSION, the
+# message types 1 to 6 as psa_call types). It depends on the Crypto service
+# only: no ITS, no PS (plan Q1).
+#-------------------------------------------------------------------------------
+{
+  "psa_framework_version": 1.1,
+  "name": "TFW_SP_DICE",
+  "type": "APPLICATION-ROT",
+  "priority": "NORMAL",
+  "model": "IPC",
+  "entry_point": "tfw_dice_partition_main",
+  "stack_size": "0x1000",
+  "services": [
+    {
+      "name": "TFW_DICE_SERVICE",
+      "sid": "0x00006080",
+      "non_secure_clients": true,
+      "connection_based": false,
+      "stateless_handle": "auto",
+      "version": 1,
+      "version_policy": "STRICT"
+    }
+  ],
+  "dependencies": [
+    "TFM_CRYPTO"
+  ]
+}

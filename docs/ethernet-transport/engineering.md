@@ -1,6 +1,6 @@
 # Ethernet transport — engineering
 
-> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-12-03
+> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-12-07
 
 ## Requirements
 
@@ -24,6 +24,19 @@ are corrected: the allow-list is the table `tfw_link_eth_allows` in
 `src/hal/cortex-m/stm32h5/hal_eth_wire.c` both call, not a table in
 `link_eth.c`; and the 328P's `BOARD_REFUSED_TIERS` is now `soft auto`. No
 status moved: no test or run record on main closes a clause that was open.
+Audited a fourth time on main 696635f6, for the row's close-out: none of the
+sources, profiles, boards or tests the table names changed since 6b9f45ae
+except `mk/firmware.mk`, whose three hunks add the alias template's
+`alias_tmpl_v1.c` and `tmpl_digest.c` to `ALIAS_SRCS` and touch no Ethernet
+object; `test_w5100`, `test_w5500`, `test_link_eth`, `test_link_eth_mutate`,
+`test_w5100_spi_mutate`, `test_dhcp_w5100`, `test_dhcp_w5500`,
+`test_link_dhcp`, `test_netcfg_mutate` and `test_crypto_auto` were built and
+pass on that commit. Every requirement a host build or host test can close is
+done; each one still open needs a board, go-trusted-platform or an owner
+decision (Remaining slices below). The Flash and RAM figures predate those
+alias sources, which every image with the alias certificate now links, and are
+not re-measured here (no AVR toolchain in this audit); the 328P `ETH=1` image
+was over by thousands of bytes, so its verdict cannot change.
 The clause table in [the test matrix](test-matrix.md#acceptance-clauses-row-ethernet-transport-431)
 says the same with the bench runs beside it.
 
