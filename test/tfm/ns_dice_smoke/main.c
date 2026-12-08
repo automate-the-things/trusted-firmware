@@ -92,7 +92,7 @@ int main(void)
     } else {
         printf("tfw-dice-smoke: FAIL %s\r\n", failed);
     }
+    /* Halt; scripts/tfm-qemu-run.sh stops QEMU at the line above. */
     for (;;) {
-        __asm volatile("wfi");
     }
 }
