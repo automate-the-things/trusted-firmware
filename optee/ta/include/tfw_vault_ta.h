@@ -25,6 +25,8 @@
  *          the end of the TA instance, drops every item.
  * A handle is never 0 and is never handed out twice while the TA instance
  * lives, a wiped one included.
+ * The access model is open with the owner (docs/optee-trustzone/README.md,
+ * open question 7); version 1 is not pinned by a consumer until it is answered.
  */
 #ifndef TFW_VAULT_TA_H
 #define TFW_VAULT_TA_H
