@@ -556,6 +556,14 @@ $(BOOT_TEST_DIR)/test_mcxn_boot_uart: boot/hal/cortex-m/mcxn94x/test/test_mcxn_b
         boot/hal/cortex-m/mcxn94x/boot_uart.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_MCXN_CFLAGS) -Iboot/hal/cortex-m/rp2350/test -Iboot/hal/cortex-m/mcxn94x \
 	  -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The enclave tier's DICE layer 0 (#426 slice 5), boot_els.c on the shared ELS driver over slice 3's register model: test/model's cm_regs.h sends every ELS and clock access to the test.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_mcxn_els_boot
+$(BOOT_TEST_DIR)/test_mcxn_els_boot: boot/hal/cortex-m/mcxn94x/test/test_mcxn_els_boot.c \
+        boot/hal/cortex-m/mcxn94x/boot_els.c src/hal/cortex-m/mcxn94x/els.c \
+        src/core/secure_zero.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_MCXN_CFLAGS) -Itest/model/cortex-m/mcxn94x -Isrc/hal/cortex-m/mcxn94x \
+	  -Iboot/hal/cortex-m/mcxn94x -Isrc/hal/cortex-m -DTFW_ELS_WAIT_POLLS=64u \
+	  $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The Pico 2 W's flash map by literal, under its own profile: the regions tfw-boot writes, and the 4 MiB flash they must fit (pico-sdk's pico2_w.h).
 BOOT_TEST_RP2350_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/rp2350-pico2w,\
