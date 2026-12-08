@@ -24,6 +24,26 @@
 #include "tfw/protocol.h"
 #include "../core/secure_zero.h"
 
+/* The client's buffers are sized by protocol.h and the partition's by
+ * dice_psa.h: a change to one without the other is a compile error, not a
+ * refused or truncated call on the device. */
+_Static_assert(TFW_ATTEST_LEN == TFW_DICE_PSA_ATTEST_OUT0,
+               "TFW_ATTEST_LEN is TFW_DICE_PSA_ATTEST_OUT0 (the evidence buffer)");
+_Static_assert(TFW_ATTEST_NONCE_LEN == TFW_DICE_PSA_ATTEST_IN0,
+               "TFW_ATTEST_NONCE_LEN is TFW_DICE_PSA_ATTEST_IN0 (the attest challenge)");
+_Static_assert(TFW_ALIAS_NONCE_LEN == TFW_DICE_PSA_ALIAS_CERT_IN0,
+               "TFW_ALIAS_NONCE_LEN is TFW_DICE_PSA_ALIAS_CERT_IN0 (the alias-cert nonce)");
+_Static_assert(TFW_DICE_PSA_ALIAS_CERT_IN1 == 3u,
+               "TFW_DICE_PSA_ALIAS_CERT_IN1 is 3, the client's win[0..2]");
+_Static_assert(TFW_DICE_PSA_ALIAS_CERT_OUT0 == 3u,
+               "TFW_DICE_PSA_ALIAS_CERT_OUT0 is 3, the client's head[0..2]");
+_Static_assert(TFW_ALIAS_PAGE <= TFW_DICE_PSA_PAGE_MAX,
+               "TFW_ALIAS_PAGE fits TFW_DICE_PSA_PAGE_MAX (win[2] is one byte)");
+_Static_assert(TFW_ALIAS_NONCE_LEN == TFW_DICE_PSA_CSR_IN0,
+               "TFW_ALIAS_NONCE_LEN is TFW_DICE_PSA_CSR_IN0 (the CSR challenge)");
+_Static_assert(TFW_DICE_PSA_CSR_OUT0 <= 0xFFu,
+               "TFW_DICE_PSA_CSR_OUT0 fits the uint8_t the CSR signature is written with");
+
 static uint8_t s_evidence[TFW_ATTEST_LEN];
 static uint8_t s_have_evidence;
 static uint8_t s_nonce[TFW_ALIAS_NONCE_LEN];
