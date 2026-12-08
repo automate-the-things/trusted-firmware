@@ -3079,7 +3079,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EVENT: ${{ github.event_name }}
-          TFM_PATHS: '^(src/tz/|src/caps/|src/core/|src/crypto/|include/tfw/|mk/arch/cortex-m|boards/stm32h573i-dk/|scripts/(tfm-[a-z-]+|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|scripts/test_tfm_(measure|qemu_run)\.py$|test/tfm/|mk/host\.mk$|docker/packages\.txt$|build/docker/devcontainer/|\.github/workflows/ci\.yml$)'
+          TFM_PATHS: '^(src/tz/|src/caps/|src/core/|src/crypto/|include/tfw/|mk/arch/cortex-m|boards/stm32h573i-dk/|boards/mps2-an505/|scripts/(tfm-[a-z-]+|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|scripts/test_tfm_(measure|qemu_run)\.py$|test/tfm/|test/integration/cortex-m/qemu_tfm_wire_test\.sh$|scripts/(qmp_pty|test_qemu_tfm_wire_args)\.py$|mk/host\.mk$|docker/packages\.txt$|build/docker/devcontainer/|\.github/workflows/ci\.yml$)'
         run: |
           tfm=false
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
@@ -4467,12 +4467,31 @@ jobs:
           /var/tmp/tfm-work/an521/build/bin/tfm_s_signed.bin@0x10080000
           /var/tmp/tfm-work/an521/ns/tfw_dice_smoke_signed.bin@0x10100000"
 
+      # #608 slice 9e: our firmware in place of the smoke image, linked and
+      # signed for the an521's non-secure slot (make tfm-ns-image, slice 9c)
+      # against the an521 tree above, and driven by the tfwctl wire suite over
+      # QEMU's UART pty (test/integration/cortex-m/qemu_tfm_wire_test.sh):
+      # CAPS, ATTEST, ATTEST_CERT and ATTEST_CSR answered by the partition
+      # through our non-secure client, the evidence verified against the
+      # development DeviceID key the host derives (make tfm-smoke-expected).
+      - name: Wire suite on our non-secure image, QEMU mps2-an521 (tfm-qemu, toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+          IN_IMAGE_CACHE: ${{ runner.temp }}/tfm-work:/var/tmp/tfm-work
+        run: >-
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE"
+          "make tfm-ns-image BOARD=mps2-an505 TFM_WORK=/var/tmp/tfm-work/an521
+          > /var/tmp/tfm-work/an521/logs/tfw-ns-image.log 2>&1
+          && make integration-test-tfm-wire BOARD=mps2-an505 TFM_WORK=/var/tmp/tfm-work/an521"
+
       # A red build names its log: tfm-build.sh writes them to TFM_WORK/logs
-      # (TFM_WORK/an521/logs for the an521 tree and the smoke image).
+      # (TFM_WORK/an521/logs for the an521 tree and the smoke image), and
+      # the wire run's QEMU log sits beside our non-secure image.
       - name: Show the TF-M build logs
         if: ${{ failure() }}
         run: |
-          for f in "$RUNNER_TEMP/tfm-work"/logs/*.log "$RUNNER_TEMP/tfm-work"/an521/logs/*.log; do
+          for f in "$RUNNER_TEMP/tfm-work"/logs/*.log "$RUNNER_TEMP/tfm-work"/an521/logs/*.log "$RUNNER_TEMP/tfm-work"/an521/tfw-ns/*.log; do
             [ -f "$f" ] || continue
             echo "::group::$f (last 80 lines)"
             tail -n 80 "$f"
