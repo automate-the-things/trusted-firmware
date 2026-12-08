@@ -2793,11 +2793,17 @@ static void test_a_host_staged_image_runs_its_trial(elf_firmware_t *boot,
  * gathered under its select and handed to the model at its fourth byte, which
  * is where the part answers a read. The first three answers are the model's
  * own, taken once from a read of MR. A W5100 frame is four bytes and no more;
- * anything longer under one select is counted, not guessed at. */
+ * anything longer under one select is counted, not guessed at.
+ *
+ * An image built with ETH_CHIP=w5500 names its chip as the mode's next
+ * argument (mk/boot.mk), and the same model answers in the W5500's framing:
+ * a three-byte header, then any number of data bytes under the one select,
+ * each answered as it is clocked (eth_w5500_byte). */
 #define M2560_DDRB      0x24u
 #define M2560_PORTB     0x25u
 #define ETH_CS_BIT      4u                  /* D10 = PB4, TFW_ETH_CS_IO */
 #define W5X_FRAME_LEN   4u
+#define W5X_W5500_HDR   3u                  /* offset high, offset low, control */
 #define W5X_S0_SR       0x03u               /* socket 0's status register */
 #define W5X_SR_SYNSENT  0x15u
 #define W5X_SR_ESTAB    0x17u
@@ -2817,6 +2823,7 @@ static int      eth_selected;
 static uint8_t  eth_echo[W5X_FRAME_LEN - 1u];
 static int      eth_overrun;
 static int      eth_accepts;
+static int      eth_w5500;      /* the image's ETH_CHIP: 0 a W5100, 1 a W5500 */
 
 static int eth_select_low(void)
 {
@@ -2841,6 +2848,41 @@ static void on_portb(struct avr_irq_t *irq, uint32_t value, void *param)
     eth_select_changed();
 }
 
+/* One byte of a W5500 frame under its select. The three header bytes are
+ * gathered and answered with the model's own echo; every byte after them is
+ * a data byte at the header's offset plus its place in the frame, which is how
+ * the part auto-increments. Each one goes to the model as a one-byte
+ * fixed-length frame at its own offset, so a read is answered as the bus
+ * clocks it -- the same registers, in the same order, as the model's
+ * variable-length frame walks. A fixed-length frame (OM 1, 2 or 4) longer
+ * than its length is counted, as the part ignores the rest. */
+static uint8_t eth_w5500_byte(uint8_t value)
+{
+    static const uint8_t fdm[4] = { 0u, 1u, 2u, 4u };
+    uint8_t  f[W5X_FRAME_LEN], rd[W5X_FRAME_LEN];
+    uint8_t  om;
+    unsigned i;
+    uint16_t off;
+
+    if (eth_n < W5X_W5500_HDR) {
+        eth_tx[eth_n++] = value;
+        return eth_echo[eth_n - 1u];
+    }
+    i  = eth_n++ - W5X_W5500_HDR;
+    om = (uint8_t)(eth_tx[2] & 0x03u);
+    if (om != 0u && i >= fdm[om]) {
+        eth_overrun++;
+        return 0u;
+    }
+    off  = (uint16_t)(((unsigned)eth_tx[0] << 8 | eth_tx[1]) + i);
+    f[0] = (uint8_t)(off >> 8);
+    f[1] = (uint8_t)off;
+    f[2] = (uint8_t)((eth_tx[2] & 0xFCu) | 0x01u);  /* the same block and direction, one byte */
+    f[3] = value;
+    (void)tfw_hal_spi_xfer(&eth_cs, f, rd, W5X_FRAME_LEN);
+    return rd[W5X_FRAME_LEN - 1u];
+}
+
 static void on_eth_spi(struct avr_irq_t *irq, uint32_t value, void *param)
 {
     uint8_t rd[W5X_FRAME_LEN];
@@ -2849,6 +2891,11 @@ static void on_eth_spi(struct avr_irq_t *irq, uint32_t value, void *param)
     (void)irq; (void)param;
     eth_select_changed();
     if (!eth_selected) {
+        return;
+    }
+    if (eth_w5500) {
+        reply = eth_w5500_byte((uint8_t)value);
+        avr_raise_irq(avr_io_getirq(avr, AVR_IOCTL_SPI_GETIRQ(0), SPI_IRQ_INPUT), reply);
         return;
     }
     if (eth_n >= sizeof eth_tx) {
@@ -2868,11 +2915,12 @@ static void on_eth_spi(struct avr_irq_t *irq, uint32_t value, void *param)
 static void attach_eth(void)
 {
     static const uint8_t read_mr[W5X_FRAME_LEN] = { 0x0Fu, 0x00u, 0x00u, 0x00u };
+    static const uint8_t read_mr_5500[W5X_FRAME_LEN] = { 0x00u, 0x00u, 0x00u, 0x00u };
     uint8_t rd[W5X_FRAME_LEN];
 
-    w5x_model_reset(W5X_MODEL_W5100);
+    w5x_model_reset(eth_w5500 ? W5X_MODEL_W5500 : W5X_MODEL_W5100);
     (void)tfw_hal_spi_init(0u, 0u, 0u);     /* mode 0, MSB first: what the AVR HAL sets */
-    (void)tfw_hal_spi_xfer(&eth_cs, read_mr, rd, W5X_FRAME_LEN);
+    (void)tfw_hal_spi_xfer(&eth_cs, eth_w5500 ? read_mr_5500 : read_mr, rd, W5X_FRAME_LEN);
     memcpy(eth_echo, rd, sizeof eth_echo);
     eth_n = 0u;
     eth_selected = 0;
@@ -3146,7 +3194,8 @@ static void test_a_network_staged_image_runs_its_trial(elf_firmware_t *boot,
     check(el.counter == 2u, "the trial leaves the floor where it was");
     check(tfw_nor_model_violations() == 0u && nor_overrun == 0,
           "every store access, the stager's and tfw-boot's, was well formed");
-    check(eth_overrun == 0, "no W5100 frame ran past four bytes under its select");
+    check(eth_overrun == 0, eth_w5500 ? "no W5500 fixed-length frame ran past its length"
+                                      : "no W5100 frame ran past four bytes under its select");
 }
 
 /* The soft row's refusal. It has no OTA in the boot, so a refused image is the
@@ -3434,7 +3483,8 @@ static void test_the_mega_answers_and_attests_over_tcp(elf_firmware_t *boot,
     attach_eth();
     check(run_until(app_booted, boot_store_budget()), "the image boots");
     check(run_until(net_up, BUDGET_NET_UP),
-          "it connects out through the W5100 and the harness takes the connection");
+          eth_w5500 ? "it connects out through the W5500 and the harness takes the connection"
+                    : "it connects out through the W5100 and the harness takes the connection");
 
     /* The enrolment ids: what the part holds and the profile it runs under. */
     st = net_exchange_rsp(++seq, TFW_CMD_CAPS, NULL, 0u, BUDGET_NET_FRAME, out, &outlen);
@@ -3494,7 +3544,8 @@ static void test_the_mega_answers_and_attests_over_tcp(elf_firmware_t *boot,
     check(w5x_model_sock(W5X_S0_SR) == W5X_SR_ESTAB, "and the TCP connection is still up");
     st = net_exchange(++seq, TFW_CMD_CAPS, NULL, 0u, BUDGET_NET_FRAME);
     check(st == TFW_OK, "and TCP answers again after the serial exchange");
-    check(eth_overrun == 0, "no W5100 frame ran past four bytes under its select");
+    check(eth_overrun == 0, eth_w5500 ? "no W5500 fixed-length frame ran past its length"
+                                      : "no W5100 frame ran past four bytes under its select");
 }
 
 /* net-dhcp: the ETH=1 DHCP=1 image takes its address from the harness, which
@@ -3696,7 +3747,8 @@ static void test_the_mega_takes_a_lease_and_renews_it_beside_the_connection(
     check(st == TFW_OK, "CAPS answers after the renewal");
     check(sipr_is(dhcp_offered) && w5x_model_sock(W5X_S0_SR) == W5X_SR_ESTAB,
           "on the same address and connection");
-    check(eth_overrun == 0, "no W5100 frame ran past four bytes under its select");
+    check(eth_overrun == 0, eth_w5500 ? "no W5500 fixed-length frame ran past its length"
+                                      : "no W5100 frame ran past four bytes under its select");
 }
 
 int main(int argc, char **argv)
@@ -3752,6 +3804,8 @@ int main(int argc, char **argv)
         printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
         return failures ? 1 : 0;
     }
+    /* The network modes take the image's ETH_CHIP next; none is a W5100. */
+    eth_w5500 = argc > 4 && strncmp(argv[3], "net", 3) == 0 && strcmp(argv[4], "w5500") == 0;
     if (argc > 3 && strcmp(argv[3], "net-gate") == 0) {
         test_an_element_tier_activate_refuses_without_a_session(&boot, &app);
         store_bus_report();
