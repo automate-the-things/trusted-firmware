@@ -8,6 +8,7 @@ serial or port is a real one.
 """
 
 import contextlib
+import hashlib
 import importlib.util
 import io
 import os
@@ -171,7 +172,47 @@ class Diff(unittest.TestCase):
         self.assertEqual(lines, ["KEY_PURPOSE_0: USER R/W (0x0) -> USER R/- (0x0)"])
 
 
+class Floor(unittest.TestCase):
+    def test_the_secure_version_is_the_floor_on_the_c3_and_the_p4(self):
+        for shape, text in FIXTURES.items():
+            with self.subTest(shape):
+                self.assertEqual(efuse_summary.floor(efuse_summary.parse(text)), "0")
+        after = V5_P4.replace("= 0 R/W (0x0000)", "= 3 R/W (0x0003)")
+        self.assertEqual(efuse_summary.floor(efuse_summary.parse(after)), "3")
+
+    def test_an_unknown_chip_floor_is_unknown(self):
+        other = V4_C3.replace("ESP32-C3", "ESP32-H2")
+        self.assertEqual(efuse_summary.floor(efuse_summary.parse(other)), "unknown")
+        unnamed = V4_C3.replace("Detecting chip type... ESP32-C3\n", "")
+        self.assertEqual(efuse_summary.floor(efuse_summary.parse(unnamed)), "unknown")
+        self.assertEqual(efuse_summary.floor(efuse_summary.parse(unnamed), "esp32c3"), "0")
+
+    def test_a_known_chip_without_the_field_is_refused(self):
+        lines = V5_P4.splitlines(keepends=True)
+        i = next(n for n, line in enumerate(lines) if line.startswith("SECURE_VERSION"))
+        with self.assertRaises(efuse_summary.SummaryError):
+            efuse_summary.floor(efuse_summary.parse("".join(lines[:i] + lines[i + 2:])))
+
+
 class CommandLine(unittest.TestCase):
+    def test_floor_prints_the_value_or_unknown(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.run_main("floor", write(d, "p4.txt", V5_P4)), (0, "0\n", ""))
+            other = write(d, "h2.txt", V5_P4.replace("ESP32-P4", "ESP32-H2"))
+            rc, out, err = self.run_main("floor", other)
+            self.assertEqual((rc, out), (1, "unknown\n"))
+            self.assertIn("esp32h2", err)
+            self.assertEqual(self.run_main("floor", "--chip", "esp32p4", other), (0, "0\n", ""))
+
+    def test_hash_prints_the_sha256_of_the_file_as_written(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = write(d, "s.txt", V4_C3)
+            rc, out, _ = self.run_main("hash", path)
+            self.assertEqual((rc, out),
+                             (0, f"{hashlib.sha256(V4_C3.encode()).hexdigest()}  {path}\n"))
+            rc, out, _ = self.run_main("hash", write(d, "cut.txt", V4_C3[:-1]))
+            self.assertEqual((rc, out), (2, ""))
+
     def run_main(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
