@@ -801,7 +801,9 @@ func TestFirmwareAnalog(t *testing.T) {
 }
 
 func TestFirmwarePWM(t *testing.T) {
-	_, b := firmwareBoard(t)
+	board, b := firmwareBoard(t)
+	target, err := peer.FromEnv()
+	require.NoError(t, err)
 	dev := startFirmware(t)
 	requireFeature(t, dev, tfw.FeaturePWM)
 	require.NoError(t, run(context.Background(), dev, "pwm", []string{strconv.Itoa(int(b.pwmPin)), "128"}, false, &strings.Builder{}),
@@ -812,6 +814,23 @@ func TestFirmwarePWM(t *testing.T) {
 	t.Cleanup(func() {
 		_ = run(context.Background(), dev, "pwm", []string{strconv.Itoa(int(b.pwmPin)), "0"}, false, &strings.Builder{})
 	})
+
+	// On a board whose PWM frequency is known, the pin is timed where it is
+	// driven, as the tone row does: nothing else is set on it, and
+	// PULSE_CAPTURE reads the level the timer puts out (the P4 keeps the
+	// LEDC output on a capture, changelog.d/48-esp-pwm-pin-capture-loop-back.md).
+	// A simulator's pin carries no waveform, so there the row proves the
+	// duty is taken, as before.
+	if target.Hardware() && b.pwmHz != 0 {
+		var got struct {
+			EdgesUS []uint16 `json:"edges_us"`
+		}
+		cliJSON(t, dev, &got, "pulse-capture", strconv.Itoa(int(b.pwmPin)), "1", "30", "50ms")
+		// 30 edges: TFW_CAPTURE_MAX is 31 at a 64-byte payload; 15 periods at 1 kHz.
+		require.Len(t, got.EdgesUS, 30, "%s: pin %d at duty 128 gives 30 edges in 15 periods", board, b.pwmPin)
+		t.Logf("%s: pin %d captured %v us, %d Hz duty 128 asked", board, b.pwmPin, got.EdgesUS, b.pwmHz)
+		assert.NoError(t, pwmCaptureFits(got.EdgesUS, b.pwmHz, 128), "%s: pin %d PWM output", board, b.pwmPin)
+	}
 	// Timer0 is the millisecond tick, so its compare pins have units that are
 	// spent (5 and 6 on the 328P, 4 and 13 on the Mega). The refusal is what
 	// stops a host writing a duty into a timer counting something else and
