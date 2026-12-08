@@ -15,6 +15,7 @@
  * without a call.
  */
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include "unity.h"
 #include "tfw/crypto.h"
@@ -418,8 +419,100 @@ void test_a_failed_nonce_forgets_the_last_evidence_and_certificate(void)
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, run(tfw_dice_client_cert_cmd, &page, 1u, out, &n));
 }
 
-int main(void)
+/* ---- the evidence emitter (slice 6) --------------------------------------------- */
+
+/*
+ * `test_dice_client_psa --emit-alias-cert NONCEHEX CERT PUB` runs the client ->
+ * partition -> core -> soft provider path once and writes the alias certificate
+ * for the 32-byte nonce (DER) to CERT and the DeviceID public key (X || Y, 64
+ * bytes, fetched through the partition's DEVICEID_PUB) to PUB, for the Go test
+ * that hands them to go-xkms's device-attest-01 (xkms/avr). The inputs are
+ * setUp's, with a RAND-typed UEID (type byte 0x01) as a device would carry.
+ */
+static uint8_t     s_emit_nonce[TFW_ALIAS_NONCE_LEN];
+static const char *s_emit_cert;
+static const char *s_emit_pub;
+
+static void write_file(const char *path, const uint8_t *b, size_t n)
 {
+    FILE *f = fopen(path, "wb");
+
+    TEST_ASSERT_NOT_NULL(f);
+    TEST_ASSERT_EQUAL_UINT(n, fwrite(b, 1u, n, f));
+    TEST_ASSERT_EQUAL_INT(0, fclose(f));
+}
+
+static void emit_alias_cert(void)
+{
+    uint8_t      cert[TFW_DICE_PSA_PAGE_MAX * 4u];
+    uint8_t      pub[TFW_DICE_PSA_DEVICEID_PUB_OUT0];
+    uint8_t      out[TFW_MAX_PAYLOAD];
+    uint8_t      n;
+    uint8_t      page;
+    uint16_t     have  = 0u;
+    uint16_t     total = 0u;
+    psa_outvec   o;
+    tfw_reader_t r;
+
+    UEID[0] = 0x01u;
+    init_core();
+    for (page = 0u; page == 0u || have < total; page++) {
+        if (page == 0u) {
+            TEST_ASSERT_EQUAL(TFW_OK, run(tfw_dice_client_cert_cmd, s_emit_nonce,
+                                          TFW_ALIAS_NONCE_LEN, out, &n));
+        } else {
+            TEST_ASSERT_EQUAL(TFW_OK, run(tfw_dice_client_cert_cmd, &page, 1u, out, &n));
+        }
+        TEST_ASSERT_TRUE(n > 3u && n - 3u <= TFW_ALIAS_PAGE);
+        tfw_reader_init(&r, &out[1], 2u);
+        total = tfw_read_u16(&r);
+        TEST_ASSERT_TRUE((size_t)have + (size_t)(n - 3u) <= sizeof cert);
+        memcpy(&cert[have], &out[3], (size_t)(n - 3u));
+        have = (uint16_t)(have + (uint16_t)(n - 3u));
+    }
+    TEST_ASSERT_EQUAL_UINT16(total, have);
+
+    o.base = pub;
+    o.len  = sizeof pub;
+    TEST_ASSERT_EQUAL(PSA_SUCCESS, psa_call((psa_handle_t)TFW_DICE_SERVICE_HANDLE,
+                                            TFW_DICE_PSA_DEVICEID_PUB, NULL, 0u, &o, 1u));
+    TEST_ASSERT_EQUAL_UINT(sizeof pub, o.len);
+
+    write_file(s_emit_cert, cert, total);
+    write_file(s_emit_pub, pub, sizeof pub);
+}
+
+static int parse_nonce(const char *hex)
+{
+    size_t i;
+
+    if (strlen(hex) != 2u * TFW_ALIAS_NONCE_LEN) {
+        return -1;
+    }
+    for (i = 0u; i < TFW_ALIAS_NONCE_LEN; i++) {
+        unsigned v;
+
+        if (sscanf(&hex[2u * i], "%2x", &v) != 1) {
+            return -1;
+        }
+        s_emit_nonce[i] = (uint8_t)v;
+    }
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1) {
+        if (argc != 5 || strcmp(argv[1], "--emit-alias-cert") != 0 || parse_nonce(argv[2]) != 0) {
+            fprintf(stderr, "usage: %s --emit-alias-cert NONCEHEX CERT PUB\n", argv[0]);
+            return 2;
+        }
+        s_emit_cert = argv[3];
+        s_emit_pub  = argv[4];
+        UNITY_BEGIN();
+        RUN_TEST(emit_alias_cert);
+        return UNITY_END();
+    }
     UNITY_BEGIN();
     RUN_TEST(test_the_backend_reports_the_trustzone_tier);
     RUN_TEST(test_the_mock_sid_is_the_headers);
