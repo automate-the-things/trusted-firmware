@@ -462,6 +462,17 @@ static const uint8_t SOFT_UDS[32] = {
     0x10u, 0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u,
     0x18u, 0x19u, 0x1Au, 0x1Bu, 0x1Cu, 0x1Du, 0x1Eu, 0xA5u
 };
+/* Another part's UDS: net-identity's negative, a different soft root that must
+ * not answer with SOFT_UDS's DeviceID. */
+static const uint8_t OTHER_UDS[32] = {
+    0xA5u, 0xF1u, 0xE2u, 0xD3u, 0xC4u, 0xB5u, 0xA6u, 0x97u,
+    0x88u, 0x79u, 0x6Au, 0x5Bu, 0x4Cu, 0x3Du, 0x2Eu, 0x1Fu,
+    0x0Fu, 0x1Eu, 0x2Du, 0x3Cu, 0x4Bu, 0x5Au, 0x69u, 0x78u,
+    0x87u, 0x96u, 0xA5u, 0xB4u, 0xC3u, 0xD2u, 0xE1u, 0x5Au
+};
+/* The UDS install() patches into the boot's uds_slot: SOFT_UDS but for that
+ * negative. */
+static const uint8_t *soft_uds = SOFT_UDS;
 
 static void sign_digest(const uint8_t digest[32], uint8_t sig[64])
 {
@@ -1186,7 +1197,7 @@ static void install(elf_firmware_t *boot, uint32_t counter)
 
     if (soft_row) {
         soft_patch_slot(boot, "tfw_boot_p256_key", soft_pub, sizeof soft_pub);
-        soft_patch_slot(boot, "uds_slot", SOFT_UDS, sizeof SOFT_UDS);
+        soft_patch_slot(boot, "uds_slot", soft_uds, sizeof SOFT_UDS);
     }
 
     /* The application image goes straight into the emulated program memory,
@@ -1201,11 +1212,11 @@ static void install(elf_firmware_t *boot, uint32_t counter)
         memcpy(avr->flash + boot->flashbase, boot->flash, boot->flashsize);
         if (soft_row) {
             soft_patch_slot(boot, "tfw_boot_p256_key", soft_pub, sizeof soft_pub);
-            soft_patch_slot(boot, "uds_slot", SOFT_UDS, sizeof SOFT_UDS);
+            soft_patch_slot(boot, "uds_slot", soft_uds, sizeof SOFT_UDS);
         }
         if (ed_row) {
             soft_patch_slot(boot, "pubkey_slot", ed_pub, sizeof ed_pub);
-            soft_patch_slot(boot, "uds_slot", SOFT_UDS, sizeof SOFT_UDS);
+            soft_patch_slot(boot, "uds_slot", soft_uds, sizeof SOFT_UDS);
         }
     }
 
@@ -3671,6 +3682,24 @@ static void test_the_mega_keeps_its_identity_over_tcp(elf_firmware_t *boot, elf_
 
         check(net_read_device_id(&seq, fresh16, id),
               "an ATTEST with a fresh nonce after the reset carries the new nonce");
+    }
+
+    /* The negative: the same image on a part with another UDS is another
+     * identity, or the comparison above proves nothing. */
+    printf("soft row, over the network: another UDS is another identity:\n");
+    build_image(app, 3u, -1);
+    build_eeprom();
+    tfw_nor_model_reset();
+    nor_overrun = 0;
+    soft_uds = OTHER_UDS;
+    net_identity_boot(boot, "another part", 1, nonce16, nonce32, &after);
+    soft_uds = SOFT_UDS;
+    if (before.ok && after.ok) {
+        check(memcmp(before.device_id, after.device_id, sizeof before.device_id) != 0,
+              "the DeviceID differs under the other UDS");
+        check(before.cert_len != after.cert_len
+                  || memcmp(before.cert, after.cert, before.cert_len) != 0,
+              "and so does the alias certificate");
     }
 }
 
