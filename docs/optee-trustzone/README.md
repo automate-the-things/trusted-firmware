@@ -204,31 +204,59 @@ As `TEEC_UUID`: `timeLow` `0x5d6a0cd6`, `timeMid` `0x896f`,
 `{0x85, 0x3c, 0x32, 0x0d, 0xfd, 0x1f, 0xd7, 0x41}`. It never changes; an
 incompatible TA would take a new one.
 
-**Session:** login `TEEC_LOGIN_PUBLIC`; open-session parameters all
+**Access model** (owner decision, ruling 1876, item 491). Items belong to the
+client that stored them, handles are unguessable, and a privileged maintenance
+identity has its own command set. The rules live in
+`optee/vault/tfw_vault_core.c`, which the TA wraps and the focused test drives.
+
+- **Login.** A session opens only with `TEEC_LOGIN_GROUP` (`0x2`),
+  `TEEC_LOGIN_APPLICATION` (`0x4`), `TEEC_LOGIN_USER_APPLICATION` (`0x5`) or
+  `TEEC_LOGIN_GROUP_APPLICATION` (`0x6`). `TEEC_LOGIN_PUBLIC`, `TEEC_LOGIN_USER`
+  and any other login answer `TEE_ERROR_ACCESS_DENIED` (`0xFFFF0001`).
+- **Binding.** An item is bound to the client identity OP-TEE reports for the
+  session that stored it (`gpd.client.identity`: login and UUID). The same
+  client in another session sees it; a client with another login or UUID does
+  not.
+- **Handles.** A handle is 16 bytes from the TA's random source, never a
+  counter. A draw that is all zero or already live is drawn again; if the
+  source fails, `STORE` answers `TEE_ERROR_GENERIC` and keeps nothing.
+- **Own items only.** `FETCH`, `WIPE` and `LIST` act on the caller's own items.
+  Another client's handle answers `TEE_ERROR_ITEM_NOT_FOUND`, exactly as one
+  never handed out, so a caller cannot tell the two apart.
+- **Maintenance.** One maintenance identity (login and UUID) is fixed at the
+  TA's build. It alone may call `MAINT_STATS` and `MAINT_WIPE_ALL`; any other
+  caller gets `TEE_ERROR_ACCESS_DENIED`. The set counts and wipes. It never
+  reads an item, and its ordinary commands see only its own items.
+
+**Session:** one of the logins above; open-session parameters all
 `TEEC_NONE`, anything else answers `TEE_ERROR_BAD_PARAMETERS`. One instance,
-kept alive across sessions, so a handle from one session works in the next.
-Who may use a handle is open with the owner: see open question 7 below.
+kept alive across sessions, so a handle from one session works in the next
+session of the same client.
 
 **Commands.** Ids, the unknown-id and wrong-`paramTypes` answers, and unlisted
 slots are as for the first TA above. `paramTypes` is given as the literal the
-header defines.
+header defines. A handle is a 16-byte `MEMREF_TEMP_INPUT`; any other size
+answers `TEE_ERROR_BAD_PARAMETERS`.
 
 | Id | Name | `paramTypes` | Param 0 | Param 1 | Status |
 |---|---|---|---|---|---|
 | `0x00000000` | — | | | | reserved, never assigned |
 | `0x00000001` | `GET_INFO` | `0x00000002` | `VALUE_OUTPUT`: `a` = version (1), `b` = 0 | | `TEE_SUCCESS` |
-| `0x00000002` | `STORE` | `0x00000025` | `MEMREF_TEMP_INPUT`: the bytes, 1 to 4096 | `VALUE_OUTPUT`: `a` = handle, `b` = 0 | `TEE_SUCCESS`; `TEE_ERROR_OUT_OF_MEMORY` (`0xFFFF000C`) when the item does not fit the heap or the handles are spent; `TEE_ERROR_BAD_PARAMETERS` for size 0 or above 4096 |
-| `0x00000003` | `FETCH` | `0x00000061` | `VALUE_INPUT`: `a` = handle | `MEMREF_TEMP_OUTPUT`: the bytes; its size becomes the item's length | `TEE_SUCCESS`; `TEE_ERROR_SHORT_BUFFER` (`0xFFFF0010`) with the needed size and nothing copied; `TEE_ERROR_ITEM_NOT_FOUND` (`0xFFFF0008`); `TEE_ERROR_BAD_PARAMETERS` for handle 0 |
-| `0x00000004` | `WIPE` | `0x00000001` | `VALUE_INPUT`: `a` = handle | | `TEE_SUCCESS`; `TEE_ERROR_ITEM_NOT_FOUND`; `TEE_ERROR_BAD_PARAMETERS` for handle 0 |
+| `0x00000002` | `STORE` | `0x00000065` | `MEMREF_TEMP_INPUT`: the bytes, 1 to 4096 | `MEMREF_TEMP_OUTPUT`: the 16-byte handle | `TEE_SUCCESS`; `TEE_ERROR_OUT_OF_MEMORY` (`0xFFFF000C`) when the item does not fit the heap; `TEE_ERROR_GENERIC` (`0xFFFF0000`) when the random source fails; `TEE_ERROR_BAD_PARAMETERS` for size 0 or above 4096 |
+| `0x00000003` | `FETCH` | `0x00000065` | `MEMREF_TEMP_INPUT`: the handle | `MEMREF_TEMP_OUTPUT`: the bytes; its size becomes the item's length | `TEE_SUCCESS`; `TEE_ERROR_SHORT_BUFFER` (`0xFFFF0010`) with the needed size and nothing copied; `TEE_ERROR_ITEM_NOT_FOUND` (`0xFFFF0008`) for a handle not the caller's |
+| `0x00000004` | `WIPE` | `0x00000005` | `MEMREF_TEMP_INPUT`: the handle | | `TEE_SUCCESS`; `TEE_ERROR_ITEM_NOT_FOUND` for a handle not the caller's |
+| `0x00000005` | `LIST` | `0x00000006` | `MEMREF_TEMP_OUTPUT`: the caller's handles, 16 bytes each, in no set order; its size becomes 16 times the count | | `TEE_SUCCESS`; `TEE_ERROR_SHORT_BUFFER` with the needed size |
+| `0x00000101` | `MAINT_STATS` | `0x00000002` | `VALUE_OUTPUT`: `a` = items held, `b` = bytes held, all clients | | `TEE_SUCCESS`; `TEE_ERROR_ACCESS_DENIED` to any but the maintenance identity |
+| `0x00000102` | `MAINT_WIPE_ALL` | `0x00000002` | `VALUE_OUTPUT`: `a` = items wiped, `b` = 0 | | `TEE_SUCCESS`; `TEE_ERROR_ACCESS_DENIED` to any but the maintenance identity |
 
 **An item's lifecycle.** *Store:* `STORE` copies the bytes into the TA's heap
 in secure-world RAM, never REE FS or RPMB, all or nothing: a store that does
 not fit keeps nothing. The heap is set at build time (`TA_DATA_SIZE`), so how
 many items fit is a size, not a count. *Open:* the handle `STORE` answers names
-the item; a handle is never 0 and never handed out twice while the TA instance
-lives. *Use:* `FETCH` copies the bytes out, as often as asked. *Close:* `WIPE`
-zeroes the bytes, then frees them and retires the handle; a later `FETCH` or
-`WIPE` of it answers `TEE_ERROR_ITEM_NOT_FOUND`. A reboot drops every item.
+the item for its owner. *Use:* `FETCH` copies the bytes out, as often as asked.
+*Close:* `WIPE` zeroes the bytes and the handle, then frees them; a later
+`FETCH` or `WIPE` of it answers `TEE_ERROR_ITEM_NOT_FOUND`. `MAINT_WIPE_ALL`
+or a reboot drops every item.
 
 The vault holds no key, does no key operation and no attestation: it stores
 bytes and gives them back.
@@ -333,8 +361,3 @@ One PR each.
    Cortex-A55 cluster? Not in scope until ruled.
 6. **CI cost.** Build the stack in the job with a cache keyed on the pin, or
    publish a CI image with the pinned stack prebuilt (a spend decision).
-7. **The vault's access model.** Sessions log in with `TEEC_LOGIN_PUBLIC` and
-   a handle is not bound to the client that stored the item, so any client
-   that can open the TEE device can `FETCH` another client's item in clear or
-   `WIPE` it. Is that acceptable, and if not, what should the TA check?
-   go-enclave does not pin interface version 1 until the owner answers.
