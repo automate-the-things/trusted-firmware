@@ -14,10 +14,10 @@
 # profile.mk): BL2 and the secure image are written through the secure alias,
 # the non-secure image through the non-secure one. Output, one per line:
 #   BL2_AT=0x...  S_AT=0x...  NS_AT=0x...
-# Never run against a TF-M checkout yet: the macro names are TF-M's for its
-# STM platforms (FLASH_AREA_BL2_OFFSET, FLASH_AREA_0_OFFSET for the secure
-# image, FLASH_AREA_1_OFFSET for the non-secure one); a platform that names
-# them otherwise stops here. TFM_LAYOUT_CPP and TFM_LAYOUT_CFLAGS override the
+# The macro names are TF-M v2.3.1's for stm/stm32h573i_dk (FLASH_AREA_BL2_OFFSET,
+# FLASH_AREA_0_OFFSET for the secure image, FLASH_AREA_1_OFFSET for the
+# non-secure one); CI's tfm-secure job runs this on that checkout (make
+# tfm-layout). A platform that names them otherwise stops here. TFM_LAYOUT_CPP and TFM_LAYOUT_CFLAGS override the
 # preprocessor and add include paths.
 set -euo pipefail
 
