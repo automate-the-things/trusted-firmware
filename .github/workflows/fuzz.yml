@@ -1,0 +1,255 @@
+# fuzz-template: v3 — nightly targeted fuzzing of the code that parses
+# untrusted input, on a GitHub-hosted standard runner. Never in a merge gate.
+# v3 (2026-12-04, Tenant Agent order 12:40Z, ci-template v1.81): every run
+# on main (schedule or dispatch) calls failure-issue.yml v1 from the new
+# `failure-issue` job. A build or harness failure (which reported nothing
+# before) opens or updates the workflow's ONE issue, labelled `main-fix` and
+# `task:ready`, on the milestone "Dev complete"; the next green run closes
+# it. A crash already has its issue (below): the fuzz job's output `issue`
+# carries its number, and the failure issue links it instead of opening a
+# second one. The concurrency group is the event and the sha (it was the
+# repository), so a dispatch never replaces a pending scheduled run.
+# v2 (2026-11-20, Tenant Agent ruling 999, owner decision: GitHub-hosted
+# standard runners for every CI job possible): the job runs on ubuntu-latest
+# on github.com. A 600 s budget in a 40-minute job fits a standard runner,
+# and a hosted VM is discarded after the run, so untrusted fuzz input never
+# touches a fleet host. Nothing else changes.
+#
+# ruling 572 (2026-11-13, owner-approved background QA plan):
+# go test Fuzz* targets for untrusted-input code, fuzzed about 10 minutes per
+# repository each night on our own runners, so it costs no hosted minutes. A
+# crash fails the job and reports its reproducer; the reproducer is committed
+# to <pkg>/testdata/fuzz/<Target>/ as a regression test with the fix. No host
+# cron or timer runs fuzzing: this schedule is the only one.
+#
+# Ruling 573 (SPEC-based development): a crash is NOT a new issue when the
+# repository names its testing or quality SPEC row issue in FUZZ_ROW_ISSUE.
+# The report is then a comment on that row issue and the fix rides the row's
+# session. With FUZZ_ROW_ISSUE empty, one issue per crashing target is opened
+# (or commented on when it is already open), titled "fuzz: crash in <pkg>
+# <Target>".
+#
+# BUDGET. FUZZ_BUDGET_S seconds in all (600). Each target gets
+# max(FUZZ_MIN_S, budget / targets) seconds. When the targets do not all fit
+# in one night, the night's slice starts at (day-of-year x slice) mod targets,
+# so every target is fuzzed every few nights in turn.
+#
+# MEASURES (pm/plan.md, ruling 572 (4)). The run summary and the log print
+# `FUZZ-METRIC` lines: targets, fuzzed tonight, crashes, regression inputs
+# tracked under testdata/fuzz (crashes converted), and the statement coverage
+# of each fuzzed package from its seed corpus.
+#
+# CUSTOMIZE, per repo (keep everything else verbatim):
+#   schedule minute        stagger repositories so nights do not collide
+#   FUZZ_TAGS              build tags the fuzz targets need
+#   FUZZ_PKGS              the packages to list targets in (./... is fine)
+#   FUZZ_ROW_ISSUE         the testing/quality SPEC row issue number, or ''
+#   runs-on                ubuntu-latest (v2, ruling 999); never a self-hosted label
+# A repository with no Fuzz* targets keeps the workflow; it finds none and
+# passes.
+
+name: Fuzz
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  FUZZ_TAGS: 'tfwsim codec_json'  # customized: mk/go.mk's test tags, the SDK's tfwsim and xkms's XKMS_TAGS (codec_json) with tfwsim
+  FUZZ_PKGS: './...'     # customized: kept; listed per Go module (FUZZ_MODULES)
+  FUZZ_ROW_ISSUE: ''     # customized: kept empty, no testing SPEC row (ruling 573)
+  FUZZ_BUDGET_S: '600'
+  FUZZ_MIN_S: '30'
+
+on:
+  schedule:
+    - cron: '17 5 * * *'  # customized: minute 17, used by no other workflow here (nightly 0 3, ci 0 4)
+  workflow_dispatch:
+    inputs:
+      budget_s:
+        description: 'total fuzzing seconds'
+        default: '600'
+
+concurrency:
+  group: fuzz-${{ github.event_name }}-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    name: Fuzz (nightly)
+    # v2 (ruling 999): a standard GitHub-hosted runner on github.com.
+    runs-on: ${{ github.server_url == 'https://github.com' && 'ubuntu-latest' || 'batch' }}
+    timeout-minutes: 40
+    # v3: the crash issue(s) the report step wrote, for failure-issue.yml.
+    outputs:
+      issue: ${{ steps.report.outputs.issue }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+
+      - name: List the fuzz targets and pick tonight's slice
+        env:
+          BUDGET_IN: ${{ inputs.budget_s }}
+        run: |
+          set -o pipefail
+          budget=${BUDGET_IN:-$FUZZ_BUDGET_S}
+          # shellcheck disable=SC2086 # FUZZ_PKGS is a package list
+          go test -tags="$FUZZ_TAGS" -run='^$' -list='^Fuzz' $FUZZ_PKGS |
+            awk '/^Fuzz/ {t[n++]=$1; next}
+                 /^ok/   {for (i = 0; i < n; i++) print $2, t[i]; n = 0}' > fuzz-all.txt
+          total=$(wc -l < fuzz-all.txt)
+          echo "FUZZ-METRIC targets $total"
+          : > fuzz-targets.txt
+          per=$FUZZ_MIN_S
+          if [ "$total" -gt 0 ]; then
+            per=$(( budget / total ))
+            [ "$per" -lt "$FUZZ_MIN_S" ] && per=$FUZZ_MIN_S
+            slice=$(( budget / per )); [ "$slice" -lt 1 ] && slice=1
+            [ "$slice" -gt "$total" ] && slice=$total
+            day=$(( 10#$(date -u +%j) ))
+            start=$(( (day * slice) % total ))
+            awk -v s="$start" -v k="$slice" -v n="$total" \
+              '{a[NR-1]=$0} END {for (i = 0; i < k; i++) print a[(s+i)%n]}' fuzz-all.txt > fuzz-targets.txt
+          fi
+          echo "PER_S=$per" >> "$GITHUB_ENV"
+          echo "FUZZ-METRIC fuzzed $(wc -l < fuzz-targets.txt) at ${per}s each"
+          cat fuzz-targets.txt
+
+      - name: Fuzz tonight's targets
+        run: |
+          mkdir -p fuzz-logs fuzz-findings
+          : > fuzz-crashes.txt
+          while read -r pkg target; do
+            log="fuzz-logs/$(echo "$pkg" | tr / _).$target.log"
+            if go test -tags="$FUZZ_TAGS" -run='^$' -fuzz="^${target}\$" \
+                 -fuzztime="${PER_S}s" -parallel=4 "$pkg" > "$log" 2>&1 < /dev/null; then
+              echo "ok       $pkg $target"
+            elif grep -q 'context deadline exceeded' "$log" &&
+                 ! grep -q 'Failing input written to' "$log"; then
+              # Stopped by the -fuzztime deadline with no failing input: no
+              # crasher and no reproducer, so not a finding.
+              echo "deadline $pkg $target (no failing input; not a finding)"
+            else
+              echo "FUZZ-CRASH $pkg $target"
+              tail -n 60 "$log"
+              echo "$pkg $target" >> fuzz-crashes.txt
+            fi
+          done < fuzz-targets.txt
+          # A failing input is written to <pkg dir>/testdata/fuzz/<Target>/.
+          git ls-files --others --exclude-standard | grep '/testdata/fuzz/' > fuzz-new.txt || true
+          while read -r f; do
+            echo "FUZZ-CRASH corpus $f"
+            sed 's/^/    /' "$f"
+            mkdir -p "fuzz-findings/$(dirname "$f")"
+            cp "$f" "fuzz-findings/$f"
+          done < fuzz-new.txt
+          echo "FUZZ-METRIC crashes $(wc -l < fuzz-crashes.txt)"
+
+      - name: Coverage of the fuzzed packages (seed corpora)
+        if: always()
+        run: |
+          echo "FUZZ-METRIC regression-inputs $(git ls-files '*/testdata/fuzz/*' | wc -l)"
+          awk '{print $1}' fuzz-all.txt 2>/dev/null | sort -u > fuzz-pkgs.txt
+          while read -r pkg; do
+            # The seed corpus and testdata/fuzz inputs run as plain tests here.
+            c=$(go test -tags="$FUZZ_TAGS" -run='^Fuzz' -cover "$pkg" 2>/dev/null < /dev/null |
+                grep -o 'coverage: [0-9.]*%' | head -1)
+            echo "FUZZ-METRIC coverage $pkg ${c#coverage: }"
+          done < fuzz-pkgs.txt
+          {
+            echo "## Fuzz"
+            echo
+            echo '```'
+            grep -h '^' fuzz-crashes.txt 2>/dev/null | sed 's/^/crash /'
+            echo "targets $(wc -l < fuzz-all.txt 2>/dev/null || echo 0)"
+            echo "fuzzed $(wc -l < fuzz-targets.txt 2>/dev/null || echo 0) at ${PER_S:-?}s"
+            echo "crashes $(wc -l < fuzz-crashes.txt 2>/dev/null || echo 0)"
+            echo "regression-inputs $(git ls-files '*/testdata/fuzz/*' | wc -l)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report each crash with its reproducer
+        id: report
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -s fuzz-crashes.txt ] || { echo "no crashes"; exit 0; }
+          api() {  # api METHOD PATH [json] -> body on stdout, fails on >= 300
+            data=()
+            [ -n "${3:-}" ] && data=(-H 'Content-Type: application/json' --data "$3")
+            code=$(curl -sS -o api.out -w '%{http_code}' -X "$1" \
+              -H "Authorization: token $GH_TOKEN" -H 'Accept: application/vnd.github+json' \
+              "${data[@]}" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY$2")
+            [ "$code" -lt 300 ] || { echo "API $1 $2 -> $code"; return 1; }
+            cat api.out
+          }
+          rc=0
+          issues=
+          while read -r pkg target; do
+            # shellcheck disable=SC2016 # literal Markdown backticks
+            body=$(printf 'Fuzz crash in `%s` `%s` on `%s` (%s).\n\nCommit the reproducer below to `%s/testdata/fuzz/%s/` as a regression test with the fix (ruling 572).\n\n' \
+              "$pkg" "$target" "$GITHUB_SHA" "$RUN_URL" "${pkg#*/*/*/}" "$target")
+            while read -r f; do
+              # shellcheck disable=SC2016 # literal Markdown backticks
+              body="$body$(printf '\n`%s`\n```\n%s\n```\n' "$f" "$(head -c 4000 "$f")")"
+            done < <(grep "/testdata/fuzz/$target/" fuzz-new.txt || true)
+            title="fuzz: crash in $pkg $target"
+            if [ -n "$FUZZ_ROW_ISSUE" ]; then
+              api POST "/issues/$FUZZ_ROW_ISSUE/comments" "$(jq -nc --arg b "$title"$'\n\n'"$body" '{body: $b}')" > /dev/null \
+                && issues="$issues $FUZZ_ROW_ISSUE" || rc=1
+              continue
+            fi
+            n=$(api GET "/issues?state=open&per_page=100" | jq -r --arg t "$title" '[.[] | select(.title == $t)][0].number // empty') || { rc=1; continue; }
+            if [ -n "$n" ]; then
+              api POST "/issues/$n/comments" "$(jq -nc --arg b "$body" '{body: $b}')" > /dev/null \
+                && issues="$issues $n" || rc=1
+            else
+              n=$(api POST "/issues" "$(jq -nc --arg t "$title" --arg b "$body" '{title: $t, body: $b}')" | jq -r '.number // empty') \
+                && issues="$issues $n" || rc=1
+            fi
+          done < fuzz-crashes.txt
+          # v3: the crash issue numbers, so failure-issue.yml links them.
+          echo "issue=$(tr ' ' '\n' <<<"$issues" | grep -E '^[0-9]+$' | sort -un | paste -sd' ' - || true)" >> "$GITHUB_OUTPUT"
+          [ "$rc" -eq 0 ] || echo "a crash report failed to post; the log above carries it"
+
+      - name: Upload fuzz findings (Gitea)
+        if: always() && hashFiles('fuzz-crashes.txt') != '' && github.server_url != 'https://github.com'
+        uses: actions/upload-artifact@c6a366c94c3e0affe28c06c8df20a878f24da3cf # v3.2.2
+        with:
+          name: fuzz-findings
+          path: |
+            fuzz-findings/
+            fuzz-logs/
+          retention-days: 30
+
+      - name: Upload fuzz findings (GitHub)
+        if: always() && hashFiles('fuzz-crashes.txt') != '' && github.server_url == 'https://github.com'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: fuzz-findings
+          path: |
+            fuzz-findings/
+            fuzz-logs/
+          retention-days: 30
+
+      - name: A crash fails the job
+        run: |
+          [ ! -s fuzz-crashes.txt ] || { echo "$(wc -l < fuzz-crashes.txt) fuzz crash(es); see FUZZ-CRASH lines"; exit 1; }
+
+  # v3 (ci-template v1.81): the workflow's ONE failure issue, opened or
+  # updated by a failed run on main (linking a crash's own issue) and closed
+  # by a green one; never on a pull request.
+  failure-issue:
+    name: Failure issue
+    needs: [fuzz]
+    if: ${{ always() && github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/failure-issue.yml
+    with:
+      needs: ${{ toJSON(needs) }}
