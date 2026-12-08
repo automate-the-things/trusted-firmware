@@ -1,5 +1,8 @@
 # The ISP route on the bench
 
+> **Status: REFERENCE** · Last verified: 2026-10-16
+> The bench's ISP route and the runs made on it, as measured.
+
 Issues #7 and #55. The bench host has no ISP programmer, and two parts need one:
 
 - The Nano has no serial bootloader that answers
