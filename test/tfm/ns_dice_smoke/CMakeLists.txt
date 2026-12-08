@@ -9,18 +9,39 @@
 #   cmake -S test/tfm/ns_dice_smoke -B NS_BUILD -G Ninja \
 #     -DCONFIG_SPE_PATH=TFM_BUILD/api_ns   the TF-M build's export
 #     -DTFM_SOURCE=TFM_WORK/tf-m           the TF-M checkout (signing wrapper, key)
-#     -DTFM_NS_LAYOUT=...signing_layout_ns.o  the build's non-secure slot layout
-#     -DTFW_SMOKE_EXPECTED_DIR=...         make tfm-smoke-expected's directory
+#     -DTFW_SMOKE_EXPECTED_DIR=build/host/tfm_smoke   make tfm-smoke-expected's directory
 #     -DPython3_EXECUTABLE=TFM_WORK/venv/bin/python
 #
 # and boots NS_BUILD/tfw_dice_smoke_signed.bin with scripts/tfm-qemu-run.sh.
 cmake_minimum_required(VERSION 3.21)
 
-foreach(v CONFIG_SPE_PATH TFM_SOURCE TFM_NS_LAYOUT TFW_SMOKE_EXPECTED_DIR)
+# A relative TFW_SMOKE_EXPECTED_DIR names a directory of the repository
+# (build/host/tfm_smoke).
+if(DEFINED TFW_SMOKE_EXPECTED_DIR)
+	get_filename_component(TFW_SMOKE_EXPECTED_DIR "${TFW_SMOKE_EXPECTED_DIR}" ABSOLUTE
+		BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../..")
+endif()
+
+foreach(v CONFIG_SPE_PATH TFM_SOURCE TFW_SMOKE_EXPECTED_DIR)
 	if(NOT DEFINED ${v} OR NOT EXISTS "${${v}}")
 		message(FATAL_ERROR "${v} ('${${v}}') is not set or does not exist")
 	endif()
 endforeach()
+
+# The non-secure slot's layout, preprocessed by the secure build (api_ns
+# sits in that build's directory): the signing wrapper reads the slot size
+# from it.
+if(NOT DEFINED TFM_NS_LAYOUT)
+	get_filename_component(_tfm_build "${CONFIG_SPE_PATH}" DIRECTORY)
+	file(GLOB_RECURSE _layouts "${_tfm_build}/*signing_layout_ns*.o")
+	list(SORT _layouts)
+	list(LENGTH _layouts _n)
+	if(_n EQUAL 0)
+		message(FATAL_ERROR "no signing_layout_ns*.o under ${_tfm_build}; set TFM_NS_LAYOUT")
+	endif()
+	list(GET _layouts 0 TFM_NS_LAYOUT)
+endif()
+message(STATUS "tfw_dice_smoke: the non-secure slot layout is ${TFM_NS_LAYOUT}")
 
 set(TFM_TOOLCHAIN_FILE "${CONFIG_SPE_PATH}/cmake/toolchain_ns_GNUARM.cmake" CACHE FILEPATH
 	"the api_ns tree's non-secure toolchain file")
