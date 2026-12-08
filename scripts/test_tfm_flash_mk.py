@@ -170,5 +170,23 @@ class TfmFlashTest(unittest.TestCase):
         self.assertEqual(self.calls(), [])
 
 
+
+class HwTestTfmWiring(unittest.TestCase):
+    def run_n(self, *args):
+        r = subprocess.run(["make", "-s", "--no-print-directory", "-n", "hw-test", "GO=true", "PORT=tcp-listen:127.0.0.1:7020",
+                            *args], cwd=REPO, capture_output=True, text=True, timeout=120)
+        return r.stdout + r.stderr
+
+    def test_hw_tfm_runs_the_wire_test(self):
+        out = self.run_n(f"BOARD={BOARD}", "HW_TFM=1")
+        self.assertIn("TFW_HW_BOARD=stm32h573i-dk", out)
+        self.assertIn("-run '^TestTFMWire$'", out)
+        self.assertIn("./e2e/", out)
+
+    def test_wire_test_off_by_default(self):
+        out = self.run_n(f"BOARD={BOARD}")
+        self.assertIn('[ "0" = 1 ]', out)
+
+
 if __name__ == "__main__":
     unittest.main()
