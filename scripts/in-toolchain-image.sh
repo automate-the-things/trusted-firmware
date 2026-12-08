@@ -186,8 +186,11 @@ else
     docker cp -a - "$name:/src"
 fi
 if [ -n "$cache_host" ] && [ -d "$cache_host" ]; then # CUSTOMIZE: IN_IMAGE_CACHE
-  tar -C "$cache_host" --owner="$uid" --group="$uid" --numeric-owner -cf - . |
-    docker cp -a - "$name:$cache_ctr"
+  # docker cp - needs an existing directory, and the container has no
+  # $cache_ctr yet: send the tree under its own name into the parent.
+  tar -C "$cache_host" --owner="$uid" --group="$uid" --numeric-owner \
+    --transform "s,^\.,${cache_ctr##*/}," -cf - . |
+    docker cp -a - "$name:${cache_ctr%/*}"
 fi
 rc=0
 docker start -a "$name" || rc=$?
