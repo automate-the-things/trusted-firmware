@@ -9,6 +9,11 @@ never touches a board.
   efuse_summary.py parse SUMMARY      the fields, one per line
   efuse_summary.py diff BEFORE AFTER  exit 0 when no field differs, 1 and
                                       each changed field otherwise
+  efuse_summary.py floor [--chip C] SUMMARY
+                                      the secure-version (anti-rollback)
+                                      field's value; "unknown", exit 1,
+                                      for a chip whose field is not known
+  efuse_summary.py hash SUMMARY       the file's SHA-256, for a record
 
 The tool's banner (its version, the port, the connection progress dots, the
 chip's MAC as the banner prints it) is not a field: only the table after
@@ -20,6 +25,7 @@ Exit 2 on a file that cannot be read or parsed.
 """
 
 import argparse
+import hashlib
 import re
 import sys
 from collections import namedtuple
@@ -39,6 +45,10 @@ TABLE_HEADER = "EFUSE_NAME (Block) Description"
 # The names whose values identify the part or hold a secret.
 SENSITIVE = re.compile(r"MAC|CHIP_ID|UNIQUE_ID|BLOCK_KEY|KEY_BLOCK|DIGEST")
 HIDDEN = "(value not printed)"
+# The field ESP-IDF's summary names the anti-rollback counter (secure version)
+# by, per chip. A chip not named here has no floor this script will guess.
+FLOOR_FIELDS = {"esp32c3": "SECURE_VERSION", "esp32p4": "SECURE_VERSION"}
+UNKNOWN = "unknown"
 
 _FIELD = re.compile(r"^([A-Z][A-Z0-9_]*) \((BLOCK\d+)\)(.*)$")
 # "<meaningful value> <R/W> [(<hex>)]": the protection is the last word but the hex.
@@ -123,12 +133,34 @@ def diff(a, b):
     return lines
 
 
-def read(path):
+def floor(summary, chip=None):
+    """The anti-rollback counter's value, or UNKNOWN when the chip's field name is not known."""
+    chip = chip or summary.chip
+    name = FLOOR_FIELDS.get(chip)
+    if name is None:
+        return UNKNOWN
+    if name not in summary.fields:
+        raise SummaryError(f"{chip}: no {name} field in the summary")
+    return summary.fields[name].value
+
+
+def read_bytes(path):
+    """The file's bytes, once they parse as a whole summary."""
     try:
-        with open(path, encoding="utf-8") as f:
-            return parse(f.read())
+        with open(path, "rb") as f:
+            data = f.read()
+        return data, parse(data.decode("utf-8"))
     except (OSError, UnicodeDecodeError, SummaryError) as e:
         raise SummaryError(f"{path}: {e}") from e
+
+
+def read(path):
+    return read_bytes(path)[1]
+
+
+def record_hash(path):
+    """SHA-256 of the summary file as written, the hash a bench record quotes."""
+    return hashlib.sha256(read_bytes(path)[0]).hexdigest()
 
 
 def main(argv=None):
@@ -138,11 +170,27 @@ def main(argv=None):
     p = sub.add_parser("diff")
     p.add_argument("before")
     p.add_argument("after")
+    p = sub.add_parser("floor")
+    p.add_argument("--chip", help="the chip, when the summary's banner does not name it")
+    p.add_argument("summary")
+    sub.add_parser("hash").add_argument("summary")
     args = ap.parse_args(argv)
     try:
         if args.cmd == "parse":
             for field in read(args.summary).fields.values():
                 print(f"{field.name} = {shown(field)}")
+            return 0
+        if args.cmd == "hash":
+            print(f"{record_hash(args.summary)}  {args.summary}")
+            return 0
+        if args.cmd == "floor":
+            summary = read(args.summary)
+            value = floor(summary, args.chip)
+            print(value)
+            if value == UNKNOWN:
+                chip = args.chip or summary.chip or "the chip (not named)"
+                print(f"efuse_summary: no secure-version field known for {chip}", file=sys.stderr)
+                return 1
             return 0
         lines = diff(read(args.before), read(args.after))
     except SummaryError as e:
