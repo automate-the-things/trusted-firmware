@@ -50,6 +50,13 @@ type peerBoard struct {
 	// the LED pin, the bus's own pins or an Ethernet or OTA-store select. -1
 	// where the board has no SPI or the select is not derivable from the tree.
 	spiSelect int
+	// pwmHz is the frequency the HAL's PWM runs pwmPin at: PWM_HZ in
+	// src/hal/esp32/hal_pwm.c, TFW_H5_PWM_HZ in
+	// src/hal/cortex-m/stm32h5/h5_calc.h. TestFirmwarePWM times the pin
+	// against it on hardware. Zero means the row does not measure on this
+	// board: on the AVRs a capture on a timer pin is not proven to leave
+	// the compare output running.
+	pwmHz uint32
 }
 
 // causes are the reset causes the SYS row accepts: resetCause on a board the
@@ -107,6 +114,7 @@ var peerBoards = map[string]peerBoard{
 		// boards/stm32h573i-dk/board_profile.h builds TFW_FEATURE_SPI 0: no
 		// SPI bus, so no select.
 		spiSelect: -1,
+		pwmHz:     1000, // TFW_H5_PWM_HZ
 	},
 	// The MPS2 boards QEMU models (boards/mps2-an505/board.c and
 	// boards/mps2-an500/board.c, the same table): three pins, user LEDs 0 and
@@ -156,6 +164,7 @@ var peerBoards = map[string]peerBoard{
 		// LED stand-in (11, GPIO32) and not the bus's own GPIO46/47/48 (13-15).
 		// src/hal/esp32/hal_bus.c drives any GPIO as the select.
 		spiSelect: 12,
+		pwmHz:     1000, // PWM_HZ
 	},
 }
 
