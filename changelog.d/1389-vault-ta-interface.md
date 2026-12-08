@@ -8,4 +8,3 @@
   in secure-world RAM only and are lost at reboot; the TA holds no key.
   `test/unit/test_optee_vault_ta.c` pins every literal to
   `optee/testdata/vault_vectors.h`. The TA itself is a later slice.
-- `docs/SPEC.md` row `optee-vault-ta` cites #1389 (citation only, owner ruling 1873).
