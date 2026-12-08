@@ -58,6 +58,8 @@ env:
   FUZZ_TAGS: 'tfwsim codec_json'  # customized: mk/go.mk's test tags, the SDK's tfwsim and xkms's XKMS_TAGS (codec_json) with tfwsim
   FUZZ_PKGS: './...'     # customized: kept; listed per Go module (FUZZ_MODULES)
   FUZZ_ROW_ISSUE: ''     # customized: kept empty, no testing SPEC row (ruling 573)
+  FUZZ_MODULES: 'sdk/go xkms'  # customized: no root go.mod; targets are listed and run in each Go module
+  GO_VERSION: '1.27.4'   # customized: as nightly.yml (no root go.mod for go-version-file); keep in lockstep with it
   FUZZ_BUDGET_S: '600'
   FUZZ_MIN_S: '30'
 
@@ -88,7 +90,11 @@ jobs:
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}  # customized: as nightly.yml
+          # customized: setup-go's cache looks for a root go.sum; name the two modules' lock files.
+          cache-dependency-path: |
+            sdk/go/go.sum
+            xkms/go.sum
 
       - name: List the fuzz targets and pick tonight's slice
         env:
@@ -96,10 +102,13 @@ jobs:
         run: |
           set -o pipefail
           budget=${BUDGET_IN:-$FUZZ_BUDGET_S}
-          # shellcheck disable=SC2086 # FUZZ_PKGS is a package list
-          go test -tags="$FUZZ_TAGS" -run='^$' -list='^Fuzz' $FUZZ_PKGS |
-            awk '/^Fuzz/ {t[n++]=$1; next}
-                 /^ok/   {for (i = 0; i < n; i++) print $2, t[i]; n = 0}' > fuzz-all.txt
+          : > fuzz-all.txt  # customized: filled per module below
+          for mod in $FUZZ_MODULES; do  # customized: no root go.mod; list each module's targets
+            # shellcheck disable=SC2086 # FUZZ_PKGS is a package list
+            (cd "$mod" && go test -tags="$FUZZ_TAGS" -run='^$' -list='^Fuzz' $FUZZ_PKGS) |
+              awk -v m="$mod" '/^Fuzz/ {t[n++]=$1; next}
+                   /^ok/   {for (i = 0; i < n; i++) print m, $2, t[i]; n = 0}' >> fuzz-all.txt  # customized: module dir first
+          done  # customized: one budget split across the targets of both modules
           total=$(wc -l < fuzz-all.txt)
           echo "FUZZ-METRIC targets $total"
           : > fuzz-targets.txt
@@ -122,10 +131,10 @@ jobs:
         run: |
           mkdir -p fuzz-logs fuzz-findings
           : > fuzz-crashes.txt
-          while read -r pkg target; do
+          while read -r mod pkg target; do  # customized: each line leads with its module dir
             log="fuzz-logs/$(echo "$pkg" | tr / _).$target.log"
-            if go test -tags="$FUZZ_TAGS" -run='^$' -fuzz="^${target}\$" \
-                 -fuzztime="${PER_S}s" -parallel=4 "$pkg" > "$log" 2>&1 < /dev/null; then
+            if (cd "$mod" && go test -tags="$FUZZ_TAGS" -run='^$' -fuzz="^${target}\$" \
+                 -fuzztime="${PER_S}s" -parallel=4 "$pkg") > "$log" 2>&1 < /dev/null; then  # customized: run in the module
               echo "ok       $pkg $target"
             elif grep -q 'context deadline exceeded' "$log" &&
                  ! grep -q 'Failing input written to' "$log"; then
@@ -152,10 +161,11 @@ jobs:
         if: always()
         run: |
           echo "FUZZ-METRIC regression-inputs $(git ls-files '*/testdata/fuzz/*' | wc -l)"
-          awk '{print $1}' fuzz-all.txt 2>/dev/null | sort -u > fuzz-pkgs.txt
-          while read -r pkg; do
+          awk '{print $1, $2}' fuzz-all.txt 2>/dev/null | sort -u > fuzz-pkgs.txt  # customized: module dir and package
+          while read -r mod pkg; do  # customized: each line leads with its module dir
             # The seed corpus and testdata/fuzz inputs run as plain tests here.
-            c=$(go test -tags="$FUZZ_TAGS" -run='^Fuzz' -cover "$pkg" 2>/dev/null < /dev/null |
+            # customized: the test runs in its module (no root go.mod).
+            c=$( (cd "$mod" && go test -tags="$FUZZ_TAGS" -run='^Fuzz' -cover "$pkg") 2>/dev/null < /dev/null |
                 grep -o 'coverage: [0-9.]*%' | head -1)
             echo "FUZZ-METRIC coverage $pkg ${c#coverage: }"
           done < fuzz-pkgs.txt
