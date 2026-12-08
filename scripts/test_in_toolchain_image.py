@@ -173,6 +173,25 @@ class TestInToolchainImage(unittest.TestCase):
         self.assertEqual((a.st_dev, a.st_ino), (b.st_dev, b.st_ino))
         self.assertEqual(a.st_nlink, 2)
 
+    def assert_cache_refused(self, ctr):
+        cache = os.path.join(self.dir, "cache")
+        os.makedirs(cache, exist_ok=True)
+        p, calls = self.run_script(IN_IMAGE_CACHE=f"{cache}:{ctr}")
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("IN_IMAGE_CACHE", p.stderr)
+        self.assertEqual(len(p.stderr.strip().splitlines()), 1, p.stderr)
+        self.assertFalse([c for c in calls if c[0] in ("create", "cp", "run")], calls)
+
+    def test_image_cache_top_level_container_dir_refused(self):
+        # Its parent is empty: nowhere to send the tree under its name.
+        for ctr in ("/", "/work"):
+            with self.subTest(ctr=ctr):
+                self.assert_cache_refused(ctr)
+
+    def test_image_cache_trailing_slash_container_dir_refused(self):
+        # Its name is empty: the tree would go in under no name.
+        self.assert_cache_refused("/var/tmp/tfm-work/")
+
     def test_cpus_capped_at_daemon(self):
         p, calls = self.run_script(IN_IMAGE_CPUS="64", STUB_NCPU="4")
         self.assertEqual(p.returncode, 0, p.stderr)
