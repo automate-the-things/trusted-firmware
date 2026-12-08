@@ -33,6 +33,9 @@ struct ele_state {
     uint8_t up;
 };
 
+/* The key size, under a short name for the request fields. */
+#define P256_BITS TFW_ELE_KEY_BITS_P256
+
 #define OPEN_SESSION 0x01u
 #define OPEN_STORE   0x02u
 #define OPEN_MGMT    0x04u
@@ -132,7 +135,7 @@ static int bring_up(void)
     memset(&x, 0, sizeof(x));
     x.key_id = g_ele.key_id;
     x.key_type = TFW_ELE_KEY_TYPE_ECC_NIST;
-    x.key_bits = TFW_ELE_KEY_BITS_P256;
+    x.key_bits = P256_BITS;
     x.out_addr = tfw_ele_provider_addr(g_dma.key);
     x.out_size = (uint16_t)TFW_ELE_P256_PUB_LEN;
     if (tfw_ele_pub_key_export(c, g_ele.store, &x, NULL) != 0) {
@@ -234,7 +237,7 @@ tfw_status_t tfw_crypto_sign(const uint8_t digest[TFW_SHA256_LEN],
     memset(&s, 0, sizeof(s));
     s.key_id = g_ele.key_id;
     s.key_type = TFW_ELE_KEY_TYPE_ECC_NIST;
-    s.key_bits = TFW_ELE_KEY_BITS_P256;
+    s.key_bits = P256_BITS;
     s.scheme = TFW_ELE_SIG_ECDSA_SHA256;
     s.digest_addr = tfw_ele_provider_addr(g_dma.digest);
     s.sig_addr = tfw_ele_provider_addr(g_dma.sig);
@@ -282,7 +285,7 @@ tfw_status_t tfw_crypto_verify_operator(const uint8_t digest[TFW_SHA256_LEN],
 
     memset(&v, 0, sizeof(v));
     v.key_type = TFW_ELE_KEY_TYPE_ECC_NIST;
-    v.key_bits = TFW_ELE_KEY_BITS_P256;
+    v.key_bits = P256_BITS;
     v.scheme = TFW_ELE_SIG_ECDSA_SHA256;
     v.key_addr = tfw_ele_provider_addr(g_dma.peer);
     v.digest_addr = tfw_ele_provider_addr(g_dma.digest);
