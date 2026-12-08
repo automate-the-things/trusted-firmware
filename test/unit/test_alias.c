@@ -336,26 +336,26 @@ static void test_a_signature_needing_der_padding_changes_the_length(void)
 
 /* The bounds tmpl.h states for version 1: a certificate is its TBS plus 27
  * bytes when both signature INTEGERs are one byte, and the software-rooted
- * TBS plus 91 -- 492 -- when both need a 0x00 pad. */
+ * TBS plus 91 -- 507 -- when both need a 0x00 pad. */
 static void test_the_certificate_spans_the_bounds_tmpl_h_states(void)
 {
     static uint8_t   got[CERT_MAX];
     uint8_t          sig[TFW_SIG_LEN];
     tfw_alias_parts_t p = pinned();
 
-    TEST_ASSERT_EQUAL_UINT16(400u, TFW_ALIAS_TBS_LEN);
+    TEST_ASSERT_EQUAL_UINT16(415u, TFW_ALIAS_TBS_LEN);
 
     memset(sig, 0x00, sizeof sig);
     sig[31] = 0x01u;
     sig[63] = 0x01u;
     p.sig = sig;
-    TEST_ASSERT_EQUAL_UINT16(400u + 27u, collect(&p, got));
-    TEST_ASSERT_TRUE(der_exact(got, 427u));
+    TEST_ASSERT_EQUAL_UINT16(415u + 27u, collect(&p, got));
+    TEST_ASSERT_TRUE(der_exact(got, 442u));
 
     memset(sig, 0xFF, sizeof sig);
     p.tier = TFW_CRYPTO_SOFTWARE;
-    TEST_ASSERT_EQUAL_UINT16(401u + 91u, collect(&p, got));
-    TEST_ASSERT_TRUE(der_exact(got, 492u));
+    TEST_ASSERT_EQUAL_UINT16(416u + 91u, collect(&p, got));
+    TEST_ASSERT_TRUE(der_exact(got, 507u));
 }
 
 /* ------------------------------------------------------ structural checks */
@@ -710,7 +710,7 @@ static void test_a_provisioned_element_mints_a_certificate_and_pages_it(void)
     TEST_ASSERT_EQUAL(TFW_OK, run(NONCE, TFW_ALIAS_NONCE_LEN, out, &len));
     TEST_ASSERT_EQUAL_UINT8(0u, out[0]);
     total = (uint16_t)((uint16_t)out[1] | ((uint16_t)out[2] << 8));
-    TEST_ASSERT_TRUE(total > 400u && total < CERT_MAX);
+    TEST_ASSERT_TRUE(total > 415u && total < CERT_MAX);
     memcpy(doc, &out[3], (size_t)(len - 3u));
     got = (uint16_t)(len - 3u);
 
