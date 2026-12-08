@@ -2922,13 +2922,21 @@ TFWSIM_TMPL_V1  :=
 else
 $(error TFWSIM_ALIAS_TMPL must be v1 or v2, not '$(TFWSIM_ALIAS_TMPL)')
 endif
+# The binaries' paths do not change with TFWSIM_ALIAS_TMPL, and a template file
+# dropped from the link never makes make relink (#1447): so the links that
+# select a template depend on a stamp holding the value, rewritten only when it
+# changes, as mk/app.mk's selection stamp.
+TFWSIM_TMPL_STAMP := $(HOST_DIR)/tfwsim-alias-tmpl.config
+$(TFWSIM_TMPL_STAMP): FORCE | $(HOST_DIR)
+	@printf '%s\n' 'TFWSIM_ALIAS_TMPL=$(TFWSIM_ALIAS_TMPL)' > $@.tmp
+	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
 # The element tier's image-slot key where there is none (tools/tfwsim/image_key.h):
 # on every element variant's list but tfwsim-manifest's, which links image_key.c.
 TFWSIM_IMAGE_KEY_NONE := tools/tfwsim/image_key_none.c
 
 ## tfwsim-atecc608a: build the element-tier simulator (real ATECC608A driver, software element)
 tfwsim-atecc608a: $(HOST_DIR)/tfwsim-atecc608a$(APP_SUFFIX)
-$(HOST_DIR)/tfwsim-atecc608a$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(TFWSIM_IMAGE_KEY_NONE) $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_ELEMENT_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) | $(HOST_DIR)
+$(HOST_DIR)/tfwsim-atecc608a$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(TFWSIM_IMAGE_KEY_NONE) $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_ELEMENT_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) $(TFWSIM_TMPL_STAMP) | $(HOST_DIR)
 	@$(HOST_CC) $(TFWSIM_ELEMENT_INC) $(HOST_CFLAGS) $(APP_DEFS) $(TFWSIM_STAGE_DEFS) $(TFWSIM_HSM_DEFS) $(EXTRA_CFLAGS) \
 	   -Itools/tfwsim $(MODEL_INC) -o $@ \
 	   tools/tfwsim/main.c tools/tfwsim/tier_atecc608a.c tools/tfwsim/boot_none.c $(TFWSIM_IMAGE_KEY_NONE) $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_ELEMENT_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(EXTRA_LDFLAGS)
@@ -2959,7 +2967,7 @@ TFWSIM_MANIFEST_SRCS += tools/tfwsim/image_key.c
 
 ## tfwsim-manifest: build the element-tier simulator with OTA_ACTIVATE's SUIT manifest gate (OTA_MANIFEST=1)
 tfwsim-manifest: $(HOST_DIR)/tfwsim-manifest$(APP_SUFFIX) $(HOST_DIR)/suit-emit
-$(HOST_DIR)/tfwsim-manifest$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_MANIFEST_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) | $(HOST_DIR)
+$(HOST_DIR)/tfwsim-manifest$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc608a.c $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_MANIFEST_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(APP_HOST_CONFIG) $(TFWSIM_TMPL_STAMP) | $(HOST_DIR)
 	@$(HOST_CC) $(TFWSIM_ELEMENT_INC) $(HOST_CFLAGS) $(APP_DEFS) $(TFWSIM_STAGE_DEFS) $(TFWSIM_HSM_DEFS) $(EXTRA_CFLAGS) \
 	   -Itools/tfwsim $(MODEL_INC) -o $@ \
 	   tools/tfwsim/main.c tools/tfwsim/tier_atecc608a.c tools/tfwsim/boot_none.c $(filter-out $(TFWSIM_TMPL_V1),$(TFWSIM_MANIFEST_SRCS)) $(TFWSIM_HSM_SRCS) $(APP_HOST_ELEMENT_OBJS) $(EXTRA_LDFLAGS)
