@@ -1252,7 +1252,7 @@ ifeq ($(BOOT_AB),1)
 BOOT_HARNESS_AB_SRC := test/integration/simavr/boot_harness_ab.c
 endif
 
-$(BOOT_INT_DIR)/boot_harness: test/integration/simavr/boot_harness.c $(BOOT_HARNESS_AB_SRC) $(BOOT_INT_PREV_SRC) \
+$(BOOT_INT_DIR)/boot_harness: test/integration/simavr/boot_harness.c test/integration/simavr/boot_harness_bridge.c $(BOOT_HARNESS_AB_SRC) $(BOOT_INT_PREV_SRC) \
         src/proto/crc16.c src/proto/crc16_update.c \
         src/crypto/sha256.c src/crypto/atecc608a/atecc.c src/core/secure_zero.c \
         boot/boot_image.c boot/boot_platform.c boot/boot_request.c \
