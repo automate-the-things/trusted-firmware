@@ -1124,12 +1124,14 @@ $(HOST_DIR)/test_optee_ta: test/unit/test_optee_ta.c optee/ta/tfw_ta.c optee/ta/
 	   -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS) -lcrypto
 
 # The vault TA's interface (#1389): every literal of tfw_vault_ta.h against
-# optee/testdata/vault_vectors.h and the GP headers' host doubles. No TA body yet.
-$(HOST_DIR)/test_optee_vault_ta: test/unit/test_optee_vault_ta.c $(HOST_DIR)/unity.o \
+# optee/testdata/vault_vectors.h and the GP headers' host doubles, and the
+# access rules of optee/vault/tfw_vault_core.c (owner ruling 1876, item 491).
+$(HOST_DIR)/test_optee_vault_ta: test/unit/test_optee_vault_ta.c optee/vault/tfw_vault_core.c \
+                              $(HOST_DIR)/unity.o optee/vault/tfw_vault_core.h \
                               optee/ta/include/tfw_vault_ta.h optee/ta/include/tfw_ta.h \
                               optee/testdata/vault_vectors.h test/mock/gp/tee_internal_api.h \
                               test/mock/gp/tee_client_api.h | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) -Itest/mock/gp -Ioptee/ta/include $(EXTRA_CFLAGS) \
+	@$(HOST_CC) $(HOST_CFLAGS) -Itest/mock/gp -Ioptee/ta/include -Ioptee/vault $(EXTRA_CFLAGS) \
 	   -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS)
 
 # The same decision against the test's own nvm read, EEPROM write and UART
