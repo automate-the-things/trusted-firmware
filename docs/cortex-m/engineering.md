@@ -145,6 +145,27 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    With `TFM_NS=1` the image runs Non-secure: its startup stops the
    Non-secure watchdog (0x4008_1000), not the Secure one, and writes no SAU,
    NSACR or Secure-alias SCB register. `TFM_NS=0` builds as before.
+
+   The wire run (#608 slice 9e): the tfm-secure job's "Wire suite on our
+   non-secure image" step builds that image against the an521 tree and runs
+   `make integration-test-tfm-wire BOARD=mps2-an505 TFM_WORK=...`, which
+   boots BL2, the secure image and ours on one QEMU `mps2-an521`
+   (`test/integration/cortex-m/qemu_tfm_wire_test.sh`, the UART on a pty and
+   QMP on a socket, as `qemu_wire_test.sh`) and runs `make hw-test` with the
+   identity rows only: CAPS, the `ATTEST` evidence frame, `ATTEST_CERT` and
+   `ATTEST_CSR`, every signature verified against the development DeviceID
+   key `make tfm-smoke-expected` derives on the host (`DEVICEID`). The rows
+   it leaves out are named in the script's header with their reasons: the
+   soft and element tiers' refusals, the firmware-measurement row (BL2
+   measures the image here, not tfw-boot), the CSR digest row (go-xkms's
+   certificate profile) and every non-identity row, which the soft image
+   runs. `scripts/test_qemu_tfm_wire_args.py` tests the script with a stub
+   QEMU. The image store, platform block and application region in
+   `board_profile.h` are still Secure addresses under `TFM_NS=1`; TF-M's SAU
+   leaves only its non-secure regions Non-secure, so a path that reaches one
+   faults whichever alias it names, and the fix there is a region inside
+   TF-M's non-secure data, not an alias. The first green or red run of the
+   step records which.
 3. **cppcheck on the Cortex-M HAL** (#14 follow-up "the lint gates"): done.
    `make lint` already ran it, one run per `LINT_ARCH_RUNS` board with
    `-Isrc/hal/cortex-m` and that board's header; each run now prints its
