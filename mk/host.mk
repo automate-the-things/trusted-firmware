@@ -2335,7 +2335,8 @@ coverage:
 	@# tools/tfwsim/eth_socket.c, against a loopback peer (test_eth_socket_mutate).
 	@# So is the soft tier's operator check, src/crypto/soft/verify_p256.c
 	@# (test_verify_p256), and the MPS2 boards' memory image store,
-	@# src/store/mem.c (test_store_mem, a boot suite).
+	@# src/store/mem.c (test_store_mem, a boot suite). tfwsim's software tier
+	@# seam, tools/tfwsim/tier_soft.c, is in (test_tier_soft_mutate).
 	@# src/third_party/ is out: vendored code, measured by its own upstream.
 	@gcovr --root . --filter 'src/(proto|core|caps)/' --filter 'boards/' \
 	       --filter 'boot/boot_(image|measure|ota|platform|policy|session|request|entry|stage|stage_none|swap|swap_none|trial|store|handoff|cose)\.c' \
@@ -2344,7 +2345,7 @@ coverage:
 	       --filter 'src/net/(netcfg|w5100|w5500|w5x00|dhcp|dhcp_none)\.c' \
 	       --filter 'src/crypto/optiga/optiga_(i2c|cmd|crypto)\.c' \
 	       --filter 'src/store/(spi_nor|mem)\.c' --filter 'src/crypto/soft/verify_p256\.c' \
-	       --filter 'tools/image-seal/seal\.c' --filter 'tools/tfwsim/eth_socket\.c' \
+	       --filter 'tools/image-seal/seal\.c' --filter 'tools/tfwsim/(eth_socket|tier_soft)\.c' \
 	       --filter 'boot/measure/measure_(soft|atecc608a)\.c' \
 	       --filter 'boot/tier/cdi_(soft|atecc)\.c' \
 	       --filter 'boot/verify/(verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c' \
