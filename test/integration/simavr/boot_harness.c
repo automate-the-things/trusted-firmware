@@ -3497,6 +3497,183 @@ static void test_the_mega_answers_and_attests_over_tcp(elf_firmware_t *boot,
     check(eth_overrun == 0, "no W5100 frame ran past four bytes under its select");
 }
 
+/* ------------------------------------------------ net-identity (#55 slice 3)
+ *
+ * The soft-root row over the network: the identity a verifier enrols over TCP
+ * is the one it reads again after a reset (plan 55, item 7). The soft root
+ * signs with RFC 6979's deterministic k, so the same nonce gives the same
+ * certificate and the same CSR signature byte for byte while the UDS, the
+ * image and the EEPROM are the ones carried across the reset. The simulator
+ * rehearsal only: the bench run on the Mega is the row's proof. */
+
+/* What the harness reads of the identity, one boot's worth. */
+struct net_identity {
+    uint8_t  cert[600];
+    unsigned cert_len;
+    uint8_t  device_id[TFW_ATTEST_ID_LEN];
+    uint8_t  csr_sig[64];
+    int      ok;
+};
+
+/* Every page of the alias certificate the nonce mints, the way tfwctl's
+ * attest-cert reads it: page 0 with the nonce, then each later page by number. */
+static int net_read_alias_cert(uint8_t *seq, const uint8_t *nonce32, struct net_identity *id)
+{
+    uint8_t  out[256], outlen = 0u;
+    unsigned total, page = 0u;
+    int      st;
+
+    id->cert_len = 0u;
+    st = net_exchange_rsp(++*seq, TFW_CMD_ATTEST_CERT, nonce32, TFW_ALIAS_NONCE_LEN,
+                          BUDGET_BOOT_SOFT_MAX, out, &outlen);
+    if (st != TFW_OK || outlen < 4u || out[0] != 0u) {
+        printf("  ATTEST_CERT page 0 answered %d (%u bytes)\n", st, (unsigned)outlen);
+        return 0;
+    }
+    total = (unsigned)out[1] | ((unsigned)out[2] << 8);
+    if (total == 0u || total > sizeof id->cert) {
+        printf("  ATTEST_CERT total %u\n", total);
+        return 0;
+    }
+    for (;;) {
+        unsigned n = (unsigned)outlen - 3u;
+
+        if (id->cert_len + n > total) {
+            return 0;
+        }
+        memcpy(&id->cert[id->cert_len], &out[3], n);
+        id->cert_len += n;
+        if (id->cert_len == total) {
+            return 1;
+        }
+        page++;
+        {
+            const uint8_t p = (uint8_t)page;
+
+            st = net_exchange_rsp(++*seq, TFW_CMD_ATTEST_CERT, &p, 1u,
+                                  BUDGET_BOOT_SOFT_MAX, out, &outlen);
+        }
+        if (st != TFW_OK || outlen < 4u || out[0] != (uint8_t)page) {
+            printf("  ATTEST_CERT page %u answered %d (%u bytes)\n", page, st,
+                   (unsigned)outlen);
+            return 0;
+        }
+    }
+}
+
+/* The DeviceID field of the evidence frame: ATTEST(nonce) answers page 0 as
+ * [page:1][total:1][evidence 0..47], the frame being
+ * [Version:1][Nonce:16][DeviceID:16][FWHash:32]... (include/tfw/protocol.h). */
+static int net_read_device_id(uint8_t *seq, const uint8_t *nonce16, uint8_t *device_id)
+{
+    uint8_t out[256], outlen = 0u;
+    int     st;
+
+    st = net_exchange_rsp(++*seq, TFW_CMD_ATTEST, nonce16, TFW_ATTEST_NONCE_LEN,
+                          BUDGET_BOOT_SOFT_MAX, out, &outlen);
+    if (st != TFW_OK || outlen < 2u + 1u + TFW_ATTEST_NONCE_LEN + TFW_ATTEST_ID_LEN) {
+        printf("  ATTEST answered %d (%u bytes)\n", st, (unsigned)outlen);
+        return 0;
+    }
+    if (memcmp(&out[2u + 1u], nonce16, TFW_ATTEST_NONCE_LEN) != 0) {
+        printf("  ATTEST evidence does not carry the nonce it was asked with\n");
+        return 0;
+    }
+    memcpy(device_id, &out[2u + 1u + TFW_ATTEST_NONCE_LEN], TFW_ATTEST_ID_LEN);
+    return 1;
+}
+
+/* One boot of the soft row with ETH=1, the link up, and its identity read. A
+ * reset carries the flash and the EEPROM (carry()) before this is called. */
+static void net_identity_boot(elf_firmware_t *boot, const char *what, int provision,
+                              const uint8_t *nonce16, const uint8_t *nonce32,
+                              struct net_identity *id)
+{
+    uint8_t seq = 0u, out[256], outlen = 0u;
+    int     st, cert, dev, csr;
+
+    memset(id, 0, sizeof *id);
+    boot_with_store(boot, 0u);
+    if (provision) {
+        provision_netcfg();
+    }
+    attach_eth();
+    printf("  %s:\n", what);
+    st = run_until(app_booted, BUDGET_BOOT_SOFT_MAX);
+    check(st, "the soft-root image boots");
+    if (!st) {
+        return;
+    }
+    st = run_until(net_up, BUDGET_NET_UP);
+    check(st, "it connects out through the W5100 and the harness takes the connection");
+    if (!st) {
+        return;
+    }
+    cert = net_read_alias_cert(&seq, nonce32, id);
+    check(cert, "the alias certificate comes back whole over TCP");
+    dev = net_read_device_id(&seq, nonce16, id->device_id);
+    check(dev, "ATTEST over TCP answers with the nonce and the DeviceID");
+    st = net_exchange_rsp(++seq, TFW_CMD_ATTEST_CSR, nonce32, TFW_ALIAS_NONCE_LEN,
+                          BUDGET_BOOT_SOFT_MAX, out, &outlen);
+    csr = st == TFW_OK && outlen == sizeof id->csr_sig;
+    check(csr, "ATTEST_CSR over TCP answers the 64-byte r||s");
+    if (csr) {
+        memcpy(id->csr_sig, out, sizeof id->csr_sig);
+    }
+    check(eth_overrun == 0, "no W5100 frame ran past four bytes under its select");
+    id->ok = cert && dev && csr;
+}
+
+static void test_the_mega_keeps_its_identity_over_tcp(elf_firmware_t *boot, elf_firmware_t *app)
+{
+    static const uint8_t nonce16[TFW_ATTEST_NONCE_LEN] = {
+        0x5Au, 0x10u, 0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u,
+        0x17u, 0x18u, 0x19u, 0x1Au, 0x1Bu, 0x1Cu, 0x1Du, 0x1Eu
+    };
+    static const uint8_t fresh16[TFW_ATTEST_NONCE_LEN] = {
+        0xC3u, 0x3Cu, 0x21u, 0x22u, 0x23u, 0x24u, 0x25u, 0x26u,
+        0x27u, 0x28u, 0x29u, 0x2Au, 0x2Bu, 0x2Cu, 0x2Du, 0x2Eu
+    };
+    static struct net_identity before, after;
+    uint8_t nonce32[TFW_ALIAS_NONCE_LEN];
+
+    for (unsigned i = 0u; i < sizeof nonce32; i++) {
+        nonce32[i] = (uint8_t)(0x40u + i);
+    }
+    soft_row = 1;
+    if (!uECC_make_key(soft_pub, soft_priv, uECC_secp256r1())) {
+        fprintf(stderr, "uECC_make_key failed\n");
+        exit(2);
+    }
+
+    printf("soft row, over the network: the Mega keeps one identity across a reset:\n");
+    build_image(app, 3u, -1);
+    build_eeprom();
+    tfw_nor_model_reset();
+    nor_overrun = 0;
+    net_identity_boot(boot, "first boot", 1, nonce16, nonce32, &before);
+
+    /* The reset: flash and EEPROM carried (the network config with them, so
+     * it is not provisioned again), the W5100 power-cycled with the part. */
+    carry();
+    net_identity_boot(boot, "after a reset", 0, nonce16, nonce32, &after);
+    if (before.ok && after.ok) {
+        check(before.cert_len == after.cert_len
+                  && memcmp(before.cert, after.cert, before.cert_len) == 0,
+              "the alias certificate is byte-identical across the reset");
+        check(memcmp(before.device_id, after.device_id, sizeof before.device_id) == 0,
+              "the attestation's DeviceID is byte-identical across the reset");
+        check(memcmp(before.csr_sig, after.csr_sig, sizeof before.csr_sig) == 0,
+              "the DeviceID key's CSR signature is byte-identical across the reset");
+    }
+    {
+        uint8_t seq = 0x60u, id[TFW_ATTEST_ID_LEN];
+
+        check(net_read_device_id(&seq, fresh16, id),
+              "an ATTEST with a fresh nonce after the reset carries the new nonce");
+    }
+}
+
 int main(int argc, char **argv)
 {
     elf_firmware_t boot, app;
@@ -3558,6 +3735,12 @@ int main(int argc, char **argv)
     }
     if (argc > 3 && strcmp(argv[3], "net-attest") == 0) {
         test_the_mega_answers_and_attests_over_tcp(&boot, &app);
+        store_bus_report();
+        printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
+        return failures ? 1 : 0;
+    }
+    if (argc > 3 && strcmp(argv[3], "net-identity") == 0) {
+        test_the_mega_keeps_its_identity_over_tcp(&boot, &app);
         store_bus_report();
         printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
         return failures ? 1 : 0;
