@@ -1296,6 +1296,24 @@ integration-test-boot:
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-identity CRYPTO=soft
 
+## integration-test-boot-enrol: the soft-root Mega under simavr enrols through `make hw-enroll` over a loopback TCP bridge (#55; a rehearsal, not the board proof)
+# hw-enroll listens on loopback as the bench host does and runs as this recipe's own child, its output in BOOT_ENROL_LOG; the harness's net-bridge mode boots the soft row with an auto image and no element (so the soft root answers) and carries its TCP connection to that port. The target fails unless both pass.
+BOOT_ENROL_PORT ?= 47055
+BOOT_ENROL_DIR  := $(BUILD_DIR)/integration/boot-enrol
+BOOT_ENROL_LOG  := $(BOOT_ENROL_DIR)/hw-enroll.log
+integration-test-boot-enrol:
+	@mkdir -p $(BOOT_ENROL_DIR)
+	@GOFLAGS='$(GOFLAGS) -timeout=60m' $(MAKE) --no-print-directory hw-enroll \
+	   DEVICE=localhost:$(BOOT_ENROL_PORT) SOFT_ROOT=1 CONNECT_WAIT=30m \
+	   HW_ENROLL_RECORDS=$(BOOT_ENROL_DIR)/records > $(BOOT_ENROL_LOG) 2>&1 & enrol=$$!; \
+	 TFW_SIMAVR_NET_PEER=$(BOOT_ENROL_PORT) $(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-bridge CRYPTO=auto; \
+	 harness=$$?; \
+	 wait $$enrol; enrolled=$$?; \
+	 tail -n 40 $(BOOT_ENROL_LOG); \
+	 echo "integration-test-boot-enrol: harness rc=$$harness, hw-enroll rc=$$enrolled (log: $(BOOT_ENROL_LOG))"; \
+	 test $$harness -eq 0 && test $$enrolled -eq 0
+
 ## integration-test-boot-prev: BOARD's BOOT_STORE=1 restore from PREV under simavr
 ifneq ($(filter integration-test-boot-prev,$(MAKECMDGOALS)),)
 ifneq ($(BOOT_INT_HAS_PREV),1)
@@ -1316,7 +1334,7 @@ boot-bridge-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 boot-harness-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	@./$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf $(BOOT_HARNESS_MODE)
 
-.PHONY: integration-test-boot integration-test-boot-prev boot-harness-run boot-bridge-run
+.PHONY: integration-test-boot integration-test-boot-prev integration-test-boot-enrol boot-harness-run boot-bridge-run
 
 # tfw_boot_measure through the boot HAL flash on the ESP32 measure.
 $(BOOT_TEST_DIR)/test_boot_measure_esp32_flash: test/unit/boot/test_boot_measure_esp32_flash.c $(ESP_SHA_HOST) \
