@@ -42,7 +42,7 @@ run on the board:
 | The SCMI shared-memory transport over an MU | `src/hal/cortex-m/imx95/scmi_mu.c`, `scmi_mu.h` | The path to the System Manager for A1, A2, A5 |
 | The enclave's message layer: GET_INFO, session, key store, key management, KEY_GENERATE, signature generation, PUB_KEY_RECOVERY, signature verification | `src/hal/cortex-m/imx95/ele_mu.c`, `ele_mu.h` | The session and key-store handles A3 and A4 need; GET_INFO's lifecycle field for S3. Not called until imx95 questions 3 and 4 are answered |
 | LPUART7, RGPIO, WDOG5 behind `hal.h`; the tick | `src/hal/cortex-m/imx95/hal_*.c`, `src/hal/cortex-m/hal_tick.c` | The channel's UART until the MU channel exists; the time base S6 and *W* count from |
-| The remoteproc resource table | `src/hal/cortex-m/imx95/rsc_table.c` | Nothing; it lets Linux load and start the M7 (question O1) |
+| The remoteproc resource table | `src/hal/cortex-m/imx95/rsc_table.c` | Nothing; it lets Linux load and start the M7 (question O1). Only the default, development image links it; the `IMX_BOOT=1` image does not |
 
 **What the row lacks**, by part:
 
@@ -225,7 +225,13 @@ PROPOSED on `main`.
    and start the M7, while the ref ADR says the M7 is started by the ROM and
    the System Manager, never by remoteproc. If the A55 can load, stop or
    rewrite the M7, H2 fails and nothing here holds. Is remoteproc
-   development-only? (imx95 Q19.) **[#14] [#15]**
+   development-only? (imx95 Q19.) **[#14] [#15]** **Answered** (owner
+   ruling 1873 item 459, Q7): yes. Outside development the M7 is closed to the
+   A55. The boot container's `IMX_BOOT=1` image links no resource table
+   (`boards/frdm-imx95-m7/profile.mk`; `scripts/test_provenance.py`
+   `ItcmSlotBoard`), and the default image, the development one remoteproc
+   loads, keeps it. H2 itself is the System Manager's configuration in
+   trusted-imx95.
 2. **O2. Where the policy signature is checked:** micro-ecc in privileged M7
    code (trust ADR option (c)) or the enclave's SIGNATURE_VERIFY. **[#15]**
 3. **O3. The board id.** `0x41` is provisional and claimed by four rows (imx95
