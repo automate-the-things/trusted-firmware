@@ -61,12 +61,12 @@ class MaskLan(unittest.TestCase):
 
     def test_m4_host_case_and_terminal_dot(self):
         cases = (
-            ({"DEVCACHE_GO": "http://cache.INTERNAL:3000/go"},  # lab-string-ok: suffix-rule fixture
-             {"http://cache.INTERNAL:3000/go", "cache.INTERNAL:3000", "cache.INTERNAL"}),  # lab-string-ok: suffix-rule fixture
-            ({"CI_IMAGE_REGISTRY": "registry.lan.:5000"}, {"registry.lan.:5000", "registry.lan."}),  # lab-string-ok: suffix-rule fixture
-            ({"RELEASE_REGISTRY": "Pkgs.Home.Arpa."}, {"Pkgs.Home.Arpa."}),  # lab-string-ok: suffix-rule fixture
-            ({"GOPROXY": "http://buildcache.:3000"},
-             {"http://buildcache.:3000", "buildcache.:3000", "buildcache."}),
+            ({"DEVCACHE_GO": "http://host-a.INTERNAL:3000/go"},  # lab-string-ok: suffix-rule fixture
+             {"http://host-a.INTERNAL:3000/go", "host-a.INTERNAL:3000", "host-a.INTERNAL"}),  # lab-string-ok: suffix-rule fixture
+            ({"CI_IMAGE_REGISTRY": "host-b.lan.:5000"}, {"host-b.lan.:5000", "host-b.lan."}),  # lab-string-ok: suffix-rule fixture
+            ({"RELEASE_REGISTRY": "Host-C.Home.Arpa."}, {"Host-C.Home.Arpa."}),  # lab-string-ok: suffix-rule fixture
+            ({"GOPROXY": "http://host-d.:3000"},
+             {"http://host-d.:3000", "host-d.:3000", "host-d."}),
             ({"GOPROXY": "https://Proxy.Golang.Org.,DIRECT"}, set()),
             ({"GITHUB_SERVER_URL": "https://github.com"}, set()),
         )
