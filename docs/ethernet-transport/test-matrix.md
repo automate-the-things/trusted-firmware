@@ -76,7 +76,9 @@ the simulator: its `net-attest` mode runs the Mega's default image (`ETH=1`,
 W5100, `CRYPTO=auto`) under simavr against the W5100 model, with the harness
 as the TCP peer the device dials, and checks CAPS, APP_INFO and the
 attestation ids are answered, SYS_INFO, OTA_AUTH and OTA_ACTIVATE are refused
-with the connection kept, and serial answers beside it (#55). Its `net-dhcp`
+with the connection kept, and serial answers beside it (#55). The same checks
+run on the Mega's `ETH_CHIP=w5500` image (Shield 2's part) against the model's
+W5500 framing, so both chips' drivers answer under simavr. Its `net-dhcp`
 mode runs the Mega's `ETH=1 DHCP=1` image with the harness as DHCP server:
 the lease is taken after a probe, the device dials from it, and the T1
 renewal goes out on socket 1 with the connection held; it is not slice 2's
