@@ -250,6 +250,9 @@ $(BOOT_TARGET).hex: $(BOOT_TARGET).elf
 #   frdm-mcxn947 32 KB region  the same on the MCXN947's core 0 (row mcxn947);
 #                              its writes go through the boot ROM's flash
 #                              driver (boot/hal/cortex-m/mcxn94x/mcxn_flash.c)
+#   frdm-mcxn947 enclave row   the same with the CDI in the ELS (#426 slice 5,
+#                              boot_els.c); not yet measured, no Arm toolchain
+#                              in the lane that added it
 #
 # The MPS2 OTA, store and A/B rows are not yet measured: no lane that added
 # them had an Arm toolchain, so their bytes used are this target's first run.
