@@ -17,6 +17,7 @@ scratch mutation run); it is never set in the gate.
 
 import json
 import os
+import posixpath
 import subprocess
 import sys
 import tarfile
@@ -135,6 +136,10 @@ class TestInToolchainImage(unittest.TestCase):
         os.makedirs(os.path.join(cache, "build"))
         with open(os.path.join(cache, "build", "f"), "w") as f:
             f.write("x")
+        # A relative symlink, as in the OP-TEE kernel tree (syscall.tbl):
+        # its target must come through as is, not renamed like a member.
+        os.makedirs(os.path.join(cache, "build", "sub"))
+        os.symlink("../f", os.path.join(cache, "build", "sub", "link"))
         save = os.path.join(self.dir, "cp")
         os.mkdir(save)
         p, calls = self.run_script(IN_IMAGE_CACHE=f"{cache}:/var/tmp/tfm-work", STUB_CP_SAVE=save)
@@ -144,8 +149,13 @@ class TestInToolchainImage(unittest.TestCase):
         last = os.path.join(save, f"cp{len(cps) - 1}.tar")
         with tarfile.open(last) as tf:
             names = tf.getnames()
+            link = tf.getmember("tfm-work/build/sub/link")
         self.assertIn("tfm-work/build/f", names)
         self.assertFalse([n for n in names if not n.startswith("tfm-work")], names)
+        self.assertTrue(link.issym(), link)
+        self.assertEqual(link.linkname, "../f")
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(link.name), link.linkname))
+        self.assertIn(target, names)
 
     def test_cpus_capped_at_daemon(self):
         p, calls = self.run_script(IN_IMAGE_CPUS="64", STUB_NCPU="4")
