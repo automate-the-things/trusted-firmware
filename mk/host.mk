@@ -3642,6 +3642,15 @@ $(HOST_DIR)/test_mcxn94x_els: test/unit/test_mcxn94x_els.c src/hal/cortex-m/mcxn
                               $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The MCXN947 EdgeLock DICE provider (row #426 slice 4) over the ELS driver and
+# the same ELS model (test/model/cortex-m/mcxn94x/els_model.h), with the
+# model's P-256 hooks (els_model_p256.h) so keys and signatures are real.
+MCXN94X_DICE_ELS_SRCS = src/crypto/mcxn94x/dice_crypto_els.c src/hal/cortex-m/mcxn94x/els.c \
+                        src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c
+$(HOST_DIR)/test_dice_crypto_els: test/unit/test_dice_crypto_els.c $(MCXN94X_DICE_ELS_SRCS) \
+                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The OPTIGA Trust M transport against recorded frames (row optiga-trust-m):
 # optiga_i2c.c alone, with the bus faked in the suite. It stays in TEST_SRCS;
 # this explicit rule takes the place of the pattern rule.
