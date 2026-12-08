@@ -164,9 +164,13 @@ tfw_status_t tfw_dice_client_cert_cmd(tfw_reader_t *r, tfw_writer_t *w)
     if (st != TFW_OK) {
         return st;
     }
+    /* The header is read only once the partition has written all of it. */
+    if (out[0].len != sizeof head) {
+        return TFW_ERR_CRYPTO;
+    }
     total = (uint16_t)((uint16_t)head[0] | (uint16_t)((uint16_t)head[1] << 8));
     got   = head[2];
-    if (out[0].len != sizeof head || got > TFW_ALIAS_PAGE || out[1].len != got) {
+    if (got > TFW_ALIAS_PAGE || out[1].len != got) {
         return TFW_ERR_CRYPTO;
     }
     s_have_nonce = 1u;
