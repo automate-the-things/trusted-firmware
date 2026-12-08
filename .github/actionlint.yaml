@@ -13,13 +13,10 @@ self-hosted-runner:
     - bigdisk
     - release
 
-# code-review.yml and code-review-claude.yml are the handbook's templates and
-# are not edited in this repository; the ignore covers SC2015 in those two
-# files only, so every other workflow still gets the full shellcheck rule set.
+# code-review.yml is the handbook's template and is not edited in this
+# repository; the ignore covers SC2015 in that one file only, so every other
+# workflow still gets the full shellcheck rule set.
 paths:
   .github/workflows/code-review.yml:
-    ignore:
-      - 'SC2015:'
-  .github/workflows/code-review-claude.yml:
     ignore:
       - 'SC2015:'
