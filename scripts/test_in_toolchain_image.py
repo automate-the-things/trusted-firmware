@@ -19,6 +19,7 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -27,7 +28,8 @@ SCRIPT = os.environ.get("IN_IMAGE_TEST_SCRIPT") or os.path.join(HERE, "in-toolch
 PREFIX = "t-ci-"
 
 # The stub docker: it appends each argv, as one JSON line, to STUB_RECORD.
-# `info` prints STUB_NCPU (fails when it is `fail`), `cp` drains stdin and
+# `info` prints STUB_NCPU (fails when it is `fail`), `cp` drains stdin
+# (saving each tar to STUB_CP_SAVE when set) and
 # `start` exits STUB_RC.
 STUB = r'''
 import json, os, sys
@@ -42,7 +44,12 @@ if cmd == "info":
         sys.exit(1)
     print(ncpu)
 elif cmd == "cp":
-    sys.stdin.buffer.read()
+    data = sys.stdin.buffer.read()
+    save = os.environ.get("STUB_CP_SAVE")
+    if save and args[-2] == "-":
+        n = len([x for x in os.listdir(save)])
+        with open(os.path.join(save, f"cp{n}.tar"), "wb") as f:
+            f.write(data)
 elif cmd == "start":
     sys.exit(int(os.environ.get("STUB_RC") or 0))
 '''
@@ -122,6 +129,23 @@ class TestInToolchainImage(unittest.TestCase):
                 self.assertEqual(p.returncode, 2, p.stderr)
                 self.assertIn(var, p.stderr)
                 self.assertFalse([c for c in calls if c[0] in ("create", "run")], calls)
+
+    def test_image_cache_restored_under_its_name_into_the_parent(self):
+        cache = os.path.join(self.dir, "cache")
+        os.makedirs(os.path.join(cache, "build"))
+        with open(os.path.join(cache, "build", "f"), "w") as f:
+            f.write("x")
+        save = os.path.join(self.dir, "cp")
+        os.mkdir(save)
+        p, calls = self.run_script(IN_IMAGE_CACHE=f"{cache}:/var/tmp/tfm-work", STUB_CP_SAVE=save)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        cps = [c for c in calls if c and c[0] == "cp" and c[-2] == "-"]
+        self.assertTrue(cps[-1][-1].endswith(":/var/tmp"), cps)
+        last = os.path.join(save, f"cp{len(cps) - 1}.tar")
+        with tarfile.open(last) as tf:
+            names = tf.getnames()
+        self.assertIn("tfm-work/build/f", names)
+        self.assertFalse([n for n in names if not n.startswith("tfm-work")], names)
 
     def test_cpus_capped_at_daemon(self):
         p, calls = self.run_script(IN_IMAGE_CPUS="64", STUB_NCPU="4")
