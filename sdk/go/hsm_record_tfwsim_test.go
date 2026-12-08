@@ -235,3 +235,98 @@ func TestSimHSMRecordKeepsAReportedSignalAndItsActionsAndNoWipe(t *testing.T) {
 	_, err = d.HSMRecordRead(ctx, byte(len(want)))
 	require.ErrorIs(t, err, StatusErrRange, "the index past the last")
 }
+
+// The element simulator links the record. Built with TFWSIM_ALIAS_TMPL=v2
+// (mk/host.mk, #283), its alias certificate carries the version-2 claims set:
+// submods "a6" is the Detached Submodule Digest of the record as it stood at
+// the mint. The test computes that digest from HSMRecordReadAll alone, in
+// go-xkms's security-event Claims-Set encoding (src/core/hsm_digest.h), before
+// and after a signal grows the record. Built by default, the simulator stays on
+// version 1 until the go-xkms raise (docs/plans/283.md slice 5), and its claims
+// set carries no submods. make sdk-test passes the variable through.
+func TestSimAliasCarriesTheRecordDigest(t *testing.T) {
+	d := New(simproc.Start(t, simproc.Element, "--provision-element"), WithTimeout(5*time.Second))
+	ctx := context.Background()
+
+	if os.Getenv("TFWSIM_ALIAS_TMPL") != "v2" {
+		der, err := d.AttestCert(ctx, bytes.Repeat([]byte{0x11}, AliasNonceLen))
+		require.NoError(t, err)
+		uccs, err := AliasUCCS(der)
+		require.NoError(t, err)
+		_, ok, err := SecurityEventDigest(uccs)
+		require.NoError(t, err)
+		require.False(t, ok, "the default element simulator mints version 1, without submods")
+		return
+	}
+
+	mintDigest := func(nonce byte) []byte {
+		t.Helper()
+		der, err := d.AttestCert(ctx, bytes.Repeat([]byte{nonce}, AliasNonceLen))
+		require.NoError(t, err)
+		uccs, err := AliasUCCS(der)
+		require.NoError(t, err)
+		a6, ok, err := SecurityEventDigest(uccs)
+		require.NoError(t, err)
+		require.True(t, ok, "the element simulator's claims set carries submods")
+		return a6
+	}
+	recordDigest := func() []byte {
+		t.Helper()
+		got, err := d.HSMRecordReadAll(ctx)
+		require.NoError(t, err)
+		return simRecordDSD(got)
+	}
+
+	empty := mintDigest(0x11)
+	assert.Equal(t, recordDigest(), empty, "an empty record's digest")
+
+	_, err := d.HSMLoad(ctx, simPolicyFor(t, HSMSignalIMAViolation))
+	require.NoError(t, err)
+	_, err = d.HSMReport(ctx, HSMSignalIMAViolation)
+	require.NoError(t, err)
+
+	grown := mintDigest(0x22)
+	assert.Equal(t, recordDigest(), grown, "the digest of the record the signal grew")
+	assert.NotEqual(t, empty, grown, "each mint takes the digest afresh")
+}
+
+// simRecordDSD is the Detached Submodule Digest [-16, SHA-256] of the record
+// entries encode to as go-xkms's Claims-Set:
+// {-71765: {1: count, 2: dropped, 3: [{1: at, 2: kind, 3: what, 4: result}...]}}
+// in core deterministic CBOR.
+func simRecordDSD(entries []HSMRecordEntry) []byte {
+	head := func(b []byte, major byte, v uint64) []byte {
+		switch {
+		case v < 24:
+			return append(b, major<<5|byte(v))
+		case v <= 0xFF:
+			return append(b, major<<5|24, byte(v))
+		case v <= 0xFFFF:
+			return append(b, major<<5|25, byte(v>>8), byte(v))
+		default:
+			return append(b, major<<5|26, byte(v>>24), byte(v>>16), byte(v>>8), byte(v))
+		}
+	}
+	var count, dropped uint64
+	if len(entries) > 0 {
+		count, dropped = uint64(entries[0].Count), uint64(entries[0].Dropped)
+	}
+	b := []byte{0xA1, 0x3A, 0x00, 0x01, 0x18, 0x54, 0xA3, 0x01}
+	b = head(b, 0, count)
+	b = append(b, 0x02)
+	b = head(b, 0, dropped)
+	b = append(b, 0x03)
+	b = head(b, 4, uint64(len(entries)))
+	for _, e := range entries {
+		b = append(b, 0xA4, 0x01)
+		b = head(b, 0, uint64(e.At))
+		b = append(b, 0x02)
+		b = head(b, 0, uint64(e.Kind))
+		b = append(b, 0x03)
+		b = head(b, 0, uint64(e.What))
+		b = append(b, 0x04)
+		b = head(b, 0, uint64(e.Result))
+	}
+	sum := sha256.Sum256(b)
+	return append([]byte{0x82, 0x2F, 0x58, 0x20}, sum[:]...)
+}

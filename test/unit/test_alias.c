@@ -334,6 +334,30 @@ static void test_a_signature_needing_der_padding_changes_the_length(void)
     TEST_ASSERT_NOT_EQUAL(TFWV_ALIAS_CERT_LEN, TFWV_ALIAS_CERT_PAD_LEN);
 }
 
+/* The bounds tmpl.h states for version 1: a certificate is its TBS plus 27
+ * bytes when both signature INTEGERs are one byte, and the software-rooted
+ * TBS plus 91 -- 492 -- when both need a 0x00 pad. */
+static void test_the_certificate_spans_the_bounds_tmpl_h_states(void)
+{
+    static uint8_t   got[CERT_MAX];
+    uint8_t          sig[TFW_SIG_LEN];
+    tfw_alias_parts_t p = pinned();
+
+    TEST_ASSERT_EQUAL_UINT16(400u, TFW_ALIAS_TBS_LEN);
+
+    memset(sig, 0x00, sizeof sig);
+    sig[31] = 0x01u;
+    sig[63] = 0x01u;
+    p.sig = sig;
+    TEST_ASSERT_EQUAL_UINT16(400u + 27u, collect(&p, got));
+    TEST_ASSERT_TRUE(der_exact(got, 427u));
+
+    memset(sig, 0xFF, sizeof sig);
+    p.tier = TFW_CRYPTO_SOFTWARE;
+    TEST_ASSERT_EQUAL_UINT16(401u + 91u, collect(&p, got));
+    TEST_ASSERT_TRUE(der_exact(got, 492u));
+}
+
 /* ------------------------------------------------------ structural checks */
 
 static void test_the_emitted_certificate_is_well_formed_der(void)
@@ -1059,6 +1083,7 @@ int main(void)
     RUN_TEST(test_the_certificate_is_the_bytes_the_vector_pins);
     RUN_TEST(test_the_tbs_digest_is_the_value_the_vector_pins);
     RUN_TEST(test_a_signature_needing_der_padding_changes_the_length);
+    RUN_TEST(test_the_certificate_spans_the_bounds_tmpl_h_states);
     RUN_TEST(test_the_emitted_certificate_is_well_formed_der);
     RUN_TEST(test_an_element_rooted_certificate_leaves_the_flags_clear);
     RUN_TEST(test_a_software_rooted_certificate_sets_not_secure);
