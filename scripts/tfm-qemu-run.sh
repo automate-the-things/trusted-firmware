@@ -8,12 +8,13 @@
 # boots on a QEMU machine in our image runs the partition with no platform code
 # of ours).
 #
-# scripts/tfm-qemu-run.sh BL2 IMAGE [LOG]
+# scripts/tfm-qemu-run.sh BL2 IMAGE[@ADDR]...
 #
-# BL2 is bl2.axf (loaded as an ELF), IMAGE the MCUboot-signed secure plus
-# non-secure binary (tfm_s_ns_signed.bin), loaded at TFM_QEMU_LOAD_ADDR
-# (default 0x10080000, the an521's primary slot as BL2 reads it). The UART is
-# written to LOG (default a temporary file). QEMU (default qemu-system-arm) is
+# BL2 is bl2.axf (loaded as an ELF). Each IMAGE is an MCUboot-signed binary
+# loaded at ADDR, or at TFM_QEMU_LOAD_ADDR (default 0x10080000, the an521's
+# first primary slot as BL2 reads it) when no @ADDR is given: tfm_s_signed.bin
+# and the smoke's signed image in their primary slots. The UART is written to
+# TFM_QEMU_LOG (default a temporary file). QEMU (default qemu-system-arm) is
 # stopped at the first "tfw-dice-smoke: PASS" or "tfw-dice-smoke: FAIL" line,
 # or after TFM_QEMU_TIMEOUT seconds (default 120). On anything but PASS the
 # last lines of the log are printed and the script exits 1.
@@ -28,18 +29,29 @@ TIMEOUT=${TFM_QEMU_TIMEOUT:-120}
 PASS_LINE='tfw-dice-smoke: PASS'
 FAIL_LINE='tfw-dice-smoke: FAIL'
 
-[ $# -ge 2 ] || die "usage: tfm-qemu-run.sh BL2 IMAGE [LOG]"
+[ $# -ge 2 ] || die "usage: tfm-qemu-run.sh BL2 IMAGE[@ADDR]..."
 BL2=$1
-IMAGE=$2
+shift
 [ -f "$BL2" ] || die "no image $BL2"
-[ -f "$IMAGE" ] || die "no image $IMAGE"
+loads=()
+for arg in "$@"; do
+	img=${arg%@*}
+	addr=$LOAD_ADDR
+	[ "$img" = "$arg" ] || addr=${arg##*@}
+	[ -f "$img" ] || die "no image $img"
+	case $addr in
+	0x[0-9a-fA-F]*) ;;
+	*) die "load address $addr of $img is not 0x-hex" ;;
+	esac
+	loads+=(-device "loader,file=$img,addr=$addr")
+done
 command -v "$QEMU" >/dev/null || die "$QEMU not found"
 case $TIMEOUT in
 '' | *[!0-9]*) die "TFM_QEMU_TIMEOUT=$TIMEOUT is not a number of seconds" ;;
 esac
 
-if [ $# -ge 3 ]; then
-	LOG=$3
+if [ -n "${TFM_QEMU_LOG:-}" ]; then
+	LOG=$TFM_QEMU_LOG
 	: >"$LOG"
 else
 	LOG=$(mktemp)
@@ -52,8 +64,7 @@ tail_log() {
 
 echo "tfm-qemu-run: $("$QEMU" --version | head -n 1), -M $MACHINE, timeout ${TIMEOUT}s" >&2
 "$QEMU" -M "$MACHINE" -display none -monitor none -serial stdio \
-	-kernel "$BL2" \
-	-device "loader,file=$IMAGE,addr=$LOAD_ADDR" \
+	-kernel "$BL2" "${loads[@]}" \
 	</dev/null >"$LOG" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true' EXIT
