@@ -269,6 +269,99 @@ class TestStale(FixtureTree):
         self.assertFails("tfw.New has two rows")
 
 
+XKMS_GO = """// Package xkms is the adapter fixture.
+package xkms
+
+// Register adds the backends.
+func Register() error { return nil }
+"""
+
+AVR_GO = """// Package avr is the adapter fixture's backend.
+package avr
+
+// Backend is one backend.
+type Backend struct{}
+
+// Close closes it.
+func (b *Backend) Close() error { return nil }
+"""
+
+XKMS_PAGE = """# xkms adapter API
+
+Call `xkms.Register()` once.
+
+## Exported symbols
+
+### `xkms`
+
+| Symbol | Meaning |
+|---|---|
+| `xkms.Register` | Adds the backends. |
+
+### `avr`
+
+| Symbol | Meaning |
+|---|---|
+| `avr.Backend` | One backend. |
+| `avr.Backend.Close` | Closes it. |
+"""
+
+
+class TestXkmsPair(FixtureTree):
+    """The sdk/go fixture plus an xkms module and its page: both pairs pass;
+    each test breaks one fact of the xkms pair."""
+
+    def setUp(self):
+        super().setUp()
+        for rel, text in {
+            "xkms/register.go": XKMS_GO,
+            "xkms/avr/backend.go": AVR_GO,
+            "xkms/e2e/soft_test.go": "package e2e\n\nfunc TestSoft() {}\n",
+            "xkms/e2e/helper.go": "package e2e\n\n// Helper is test support.\nfunc Helper() {}\n",
+            "xkms/registration/registration_test.go": "package registration\n",
+            "docs/xkms-adapter/api.md": XKMS_PAGE,
+        }.items():
+            self.write(rel, text)
+
+    def test_both_pairs_pass(self):
+        self.assertEqual([], adc.check(self.root))
+
+    def test_main_reports_both_pages(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(0, adc.main(["api-doc-check", self.root]))
+        self.assertIn("docs/host-sdk/api.md names every exported symbol of sdk/go", out.getvalue())
+        self.assertIn("docs/xkms-adapter/api.md names every exported symbol of xkms", out.getvalue())
+
+    def test_e2e_is_skipped(self):
+        keys = adc.exports(self.root, "xkms", ("e2e",))
+        self.assertEqual({"xkms.Register", "avr.Backend", "avr.Backend.Close"}, keys)
+
+    def test_missing_row_fails(self):
+        self.edit("docs/xkms-adapter/api.md", "| `avr.Backend.Close` | Closes it. |\n", "")
+        self.assertFails("docs/xkms-adapter/api.md: avr.Backend.Close is exported and has no row")
+
+    def test_row_naming_no_symbol_fails(self):
+        self.edit("docs/xkms-adapter/api.md", "| `avr.Backend` |", "| `avr.Backend`, `avr.Gone` |")
+        self.assertFails("docs/xkms-adapter/api.md: avr.Gone is named and not exported")
+
+    def test_stale_prose_reference_fails(self):
+        self.edit("docs/xkms-adapter/api.md", "`xkms.Register()`", "`xkms.Enroll()`")
+        self.assertFails("docs/xkms-adapter/api.md: xkms.Enroll is named and not exported")
+
+    def test_duplicate_row_fails(self):
+        self.edit("docs/xkms-adapter/api.md", "### `avr`", "| `xkms.Register` | dup |\n\n### `avr`")
+        self.assertFails("docs/xkms-adapter/api.md: xkms.Register has two rows")
+
+    def test_missing_page_fails(self):
+        os.remove(self.path("docs/xkms-adapter/api.md"))
+        self.assertFails("docs/xkms-adapter/api.md: No such file")
+
+    def test_sdk_failure_still_reported(self):
+        self.edit("docs/host-sdk/api.md", "| `tfw.New` |", "| `tfw.Neu` |")
+        self.assertFails("docs/host-sdk/api.md: tfw.New is exported and has no row")
+
+
 class TestParse(unittest.TestCase):
     def test_literals_and_comments_are_not_code(self):
         src = 'package p\n// func Commented() {}\n/* func Block() {\n} */\nvar S = "func Str() {"\nvar R = \'{\'\nfunc Real() {}\n'
@@ -296,6 +389,13 @@ class TestRepository(unittest.TestCase):
         for key in ("tfw.New", "tfw.Device.Do", "serialport.Open", "tfwsim.StartProvisioningWith"):
             self.assertIn(key, keys)
         self.assertFalse([k for k in keys if k.split(".")[0] in ("main", "peer", "simproc", "vectors")])
+
+    def test_the_xkms_adapter_was_read(self):
+        self.assertIn(("xkms", "docs/xkms-adapter/api.md", ("e2e",)), adc.checked_pairs(REPO))
+        keys = adc.exports(REPO, "xkms", ("e2e",))
+        self.assertIn("xkms.RegisterAVRBackend", keys)
+        self.assertTrue([k for k in keys if k.startswith("avr.")])
+        self.assertFalse([k for k in keys if k.split(".")[0] in ("e2e", "registration", "main")])
 
 
 if __name__ == "__main__":
