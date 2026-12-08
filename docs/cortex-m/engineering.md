@@ -112,6 +112,24 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    machine (ADR #15 open question 11). On the TF-M boards tfw-boot has no row:
    "none; BL2 is MCUboot" (ADR #15 F4).
 
+   Q4 (ADR #15 open question 11; #608 slice 9a): TF-M's own `arm/mps2/an521`
+   platform is the upstream one QEMU models (`mps2-an521`, the
+   `qemu-system-arm` of the toolchain image), so the partition runs under
+   emulation with no platform code of ours. The tfm-secure job's
+   "DICE smoke on QEMU mps2-an521" step builds that platform with the
+   development inputs (`scripts/tfm-build.sh --dev-inputs arm/mps2/an521`,
+   reusing the job's fetch), builds the non-secure smoke image
+   `test/tfm/ns_dice_smoke` against its `api_ns` export, signs it with TF-M's
+   wrapper and boots BL2, the secure image and the smoke image with
+   `scripts/tfm-qemu-run.sh`. The smoke calls `DEVICEID_PUB` and `ATTEST`
+   through `psa_call` and passes only on `tfw-dice-smoke: PASS`, the key
+   matching the one `make tfm-smoke-expected` derives on the host from the
+   same development inputs. No lane has had an Arm toolchain or QEMU, so the
+   first green tfm-secure run is the answer; a boot failure at the pin is
+   recorded here (QEMU version, failing stage, log lines), and the step is
+   dropped rather than a platform written. `scripts/test_tfm_qemu_run.py`
+   tests the run script with a stub QEMU.
+
    Our firmware is TF-M's non-secure image on QEMU mps2-an521 (#608 slice 9):
    `make tfm-ns-image BOARD=mps2-an505 TFM_WORK=...` reads the non-secure
    code and data region from the TF-M build in `TFM_WORK`
