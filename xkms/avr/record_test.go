@@ -180,14 +180,22 @@ type interposer struct {
 	*fakeLink
 	once  sync.Once
 	start func()
+
+	// heldAtRead is whether the wire was held when the first record read
+	// reached the device.
+	heldAtRead bool
+	wire       *sync.Mutex
 }
 
 func (l *interposer) Write(p []byte) (int, error) {
 	if f, _, err := tfw.Decode(p); err == nil && f.Cmd() == tfw.CmdHSMRecordRead {
 		l.once.Do(func() {
+			if l.wire.TryLock() {
+				l.wire.Unlock()
+			} else {
+				l.heldAtRead = true
+			}
 			l.start()
-			// Long enough for the second call to reach the wire were it free.
-			time.Sleep(100 * time.Millisecond)
 		})
 	}
 	return l.fakeLink.Write(p)
@@ -201,6 +209,7 @@ func TestTheRecordReadHoldsTheWireWithTheCertificate(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, b.Close()) })
 
+	link.wire = &b.wire
 	second := make(chan error, 1)
 	link.start = func() {
 		go func() {
@@ -211,6 +220,7 @@ func TestTheRecordReadHoldsTheWireWithTheCertificate(t *testing.T) {
 	_, err = attestRecorded(t, b)
 	require.NoError(t, err)
 	require.NoError(t, <-second)
+	assert.True(t, link.heldAtRead, "the record is read under the hold the certificate was taken under")
 
 	pages := len(recV2GrownAttestCertPages)
 	var want []tfw.Cmd
