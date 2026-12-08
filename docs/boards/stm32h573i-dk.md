@@ -187,7 +187,16 @@ Footprint, `scripts/tfm-measure.sh`:
 | Partition | flash | RAM |
 |---|---|---|
 | the stub (tf-m-extras' example partition), ADR #15's F1 table | 580 B | 576 B |
-| our DICE partition | measured in CI (slice 7) | measured in CI (slice 7) |
+| our DICE partition (link map, `libtfm_app_rot_partition_tfw_dice.a`) | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) |
+
+Measured in CI run 47879440671 (tfm-secure job): TF-M TF-Mv2.3.1
+(0b40d7806136), `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel,
+arm-none-eabi-gcc 14.2.1 20241119. The link map counts our archive only; the
+secure image's growth with the partition, which also counts the manifest, the
+SPM tables and alignment, is 3672 B (3.5 KiB) of flash and 4192 B (4.0 KiB) of
+RAM. BL2 (MCUboot) is 49220 B (48.0 KiB) of flash and 26168 B (25.5 KiB) of
+RAM; BL2 and the secure image with the partition together are 135232 B
+(132.0 KiB) and 74992 B (73.2 KiB). See `docs/cortex-m/engineering.md`.
 
 ## Bench run
 
@@ -198,8 +207,15 @@ bench node, not in the repository.
 
 - **Main as it is leaves the board silent.** `make boot-flash` then `make
   flash` write and read back equal, but tfw-boot has no platform block and no
-  pinned key, so it halts before the application. Main has no provisioning
-  step for a Cortex-M silicon board; that defect is for an issue.
+  pinned key, so it halts before the application. Main had no provisioning
+  step for a Cortex-M silicon board then. **Answered on main** for the
+  bench: `make cortex-m-dk-image BOARD=stm32h573i-dk`
+  (`mk/arch/cortex-m-targets.mk`, with `cortex-m-dk-sign`) builds the signed
+  set, tfw-boot with the bench key pinned, the signed application and the
+  platform block, packed for `make boot-flash BOOT_FLASH_HEX=`; it ran on the
+  board 2026-11-20 (the attestation row below). **Still open, host side:**
+  `make boot-flash` then `make flash` of the plain build still write no
+  pinned key and no platform block, so that path still halts.
 - **The bench image.** The QEMU integration's signer
   (`test/integration/cortex-m/cm_image.c`), built for this board with its load
   addresses on the compiler line, pins a P-256 key in tfw-boot, signs the
@@ -221,16 +237,33 @@ bench node, not in the repository.
 - **The rows were driven with `tfwctl`.** `make hw-test BOARD=stm32h573i-dk`
   cannot run here: the board has no row list (`boardImages`) and no pin facts
   (`peerBoards`), and its DTR reset does not reset the board through the
-  ST-LINK VCOM, so its ping gets no reply. That is for an issue.
+  ST-LINK VCOM, so its ping gets no reply. **Answered on main:** the DK
+  has its row list (`boardImages["stm32h573i-dk"]` in
+  `sdk/go/cmd/tfwctl/e2e_rows_test.go`) and its pin facts
+  (`peerBoards["stm32h573i-dk"]` in `e2e_pins_test.go`), and the reset goes
+  through the probe with `HW_RESET='cmd:pyocd reset ...'`, not the VCOM's
+  DTR; the rows in\n  "Feature matrix: the hw-test rows" ran that way on the board.
 - CAPS: protocol 2.0, board id 0x43, 13 pins, 8 schedule slots, max payload 64,
   root of trust software, features gpio sched analog pwm tone pulse eeprom
   attest (and i2c on the `I2C=1` image), ecdsa-p256-sha256. `SYS` gives the
-  last reset as unknown, after a debugger reset too; that is for an issue.
+  last reset as unknown, after a debugger reset too. **The observation
+  still holds on main, by design:** `tfw_cm_soc_reset_cause`
+  (`src/hal/cortex-m/stm32h5/hal_soc.c`) decodes RCC_RSR through
+  `tfw_h5_reset_decode` (`soc_reset.c`), which reports SFTRSTF as software
+  only behind the firmware's reset-request mark; a debugger's SYSRESETREQ
+  sets SFTRSTF without the mark, so it reads unknown
+  (`test_a_software_reset_is_software_only_with_the_request_mark` and
+  `test_a_mark_one_bit_off_the_request_is_not_the_request` in
+  `test/unit/test_stm32h5_soc.c`). A pin reset alone (PINRSTF) decodes as
+  external, BORRSTF as power-on and the watchdog flags as the watchdog;
+  `peerBoards["stm32h573i-dk"]` expects unknown after the probe's reset.
+  Not run on the board since: nothing is open.
 
 ## Feature matrix
 
 One line per `docs/SPEC.md` row that names this board; each claim is
-verified (date, evidence), fails (what, an issue to file) or owner (a write
+verified (date, evidence), fails (what, and whether main has answered it
+or it is still open) or owner (a write
 CA 583 forbids: option bytes or provisioning).
 
 **`stm32h5`**
@@ -385,9 +418,14 @@ CA 583 forbids: option bytes or provisioning).
 - tfw-boot verifies a P-256 signature in software and boots the firmware:
   verified 2026-11-17, the bench image (above).
 - A boot of the main image without a provisioning step: fails, tfw-boot halts
-  silently (issue to file).
-- `make hw-test` on the board: fails, no row list, no pin facts, no reset
-  through the VCOM (issue to file).
+  silently. Answered on main for the bench by `make cortex-m-dk-image`
+  (signed set with the bench key, run on the board 2026-11-20); still open,
+  host side: the plain `make boot-flash` and `make flash` path writes no key
+  and no platform block.
+- `make hw-test` on the board: failed 2026-11-17, no row list, no pin facts,
+  no reset through the VCOM. Answered on main: `boardImages` and
+  `peerBoards` carry `stm32h573i-dk` (`sdk/go/cmd/tfwctl/e2e_rows_test.go`,
+  `e2e_pins_test.go`) and the reset is the probe's (`HW_RESET`); the rows in\n  "Feature matrix: the hw-test rows" ran that way.
 - No option-byte, protection, lock, OTP or fuse operation: verified, none run.
 
 **`ota`**
