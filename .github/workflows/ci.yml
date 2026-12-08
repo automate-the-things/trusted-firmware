@@ -4410,8 +4410,11 @@ jobs:
       # (#608 slice 8: scripts/tfm-measure.sh takes the dice tree just built
       # and builds only base, both without Initial Attestation), the work
       # directory copied back out. The network is for the fetch and pip. A
-      # failed measurement fails the step.
-      - name: make tfm-secure BOARD=stm32h573i-dk, size check, measure (toolchain image)
+      # failed measurement fails the step. Then make tfm-layout (#608 slice
+      # 9): the DK's BL2, secure and non-secure flash addresses read from this
+      # v2.3.1 checkout's flash_layout.h, checked (scripts/tfm-layout-check.sh),
+      # so a macro name TF-M does not define fails here, not at the bench.
+      - name: make tfm-secure BOARD=stm32h573i-dk, size check, measure, layout (toolchain image)
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
           IN_IMAGE_NETWORK: bridge
@@ -4421,7 +4424,19 @@ jobs:
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE"
           "make tfm-secure BOARD=stm32h573i-dk TFM_WORK=/var/tmp/tfm-work
           && scripts/tfm-secure-check.sh /var/tmp/tfm-work/build/bin/bl2.axf /var/tmp/tfm-work/build/bin/tfm_s.axf
-          && scripts/tfm-measure.sh --dice-build /var/tmp/tfm-work/build /var/tmp/tfm-work > /var/tmp/tfm-work/measure.md"
+          && scripts/tfm-measure.sh --dice-build /var/tmp/tfm-work/build /var/tmp/tfm-work > /var/tmp/tfm-work/measure.md
+          && make -s --no-print-directory tfm-layout BOARD=stm32h573i-dk TFM_WORK=/var/tmp/tfm-work > /var/tmp/tfm-work/layout.env"
+
+      # The layout tfm-flash would write at, in the job summary. tfm-layout
+      # checked it in the image; this reads the file the step wrote.
+      - name: Report the DK's TF-M flash layout
+        run: |
+          l="$RUNNER_TEMP/tfm-work/layout.env"
+          for n in BL2_AT S_AT NS_AT; do
+            grep -Eq "^$n=0x[0-9A-F]{8}\$" "$l" || { echo "::error title=tfm-layout::no $n in $l"; exit 1; }
+          done
+          cat "$l"
+          { echo "### TF-M flash layout, STM32H573I-DK (make tfm-layout, TF-M's flash_layout.h)"; echo; echo '```'; cat "$l"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       # The DICE partition's flash and RAM (and BL2's and the secure image's)
       # in the job summary: the figures docs/cortex-m/engineering.md cites.
@@ -4445,7 +4460,7 @@ jobs:
 
       - name: Keep only the fetch for the cache
         if: ${{ always() }}
-        run: rm -rf "$RUNNER_TEMP/tfm-work/build" "$RUNNER_TEMP/tfm-work/build-base" "$RUNNER_TEMP/tfm-work/logs" "$RUNNER_TEMP/tfm-work/measure.md"
+        run: rm -rf "$RUNNER_TEMP/tfm-work/build" "$RUNNER_TEMP/tfm-work/build-base" "$RUNNER_TEMP/tfm-work/logs" "$RUNNER_TEMP/tfm-work/measure.md" "$RUNNER_TEMP/tfm-work/layout.env"
 
       - name: Tear down
         if: always()
