@@ -46,10 +46,11 @@ class TfmQemuRun(unittest.TestCase):
 
     def run_it(self, out, sleep="30", timeout="5", images=None, rc="0"):
         env = dict(os.environ, QEMU=self.qemu, STUB_OUT=out, STUB_SLEEP=sleep,
-                   STUB_ARGS=self.args, STUB_RC=rc, TFM_QEMU_TIMEOUT=timeout)
+                   STUB_ARGS=self.args, STUB_RC=rc, TFM_QEMU_TIMEOUT=timeout,
+                   TFM_QEMU_LOG=self.log)
         start = time.monotonic()
         r = subprocess.run(
-            ["bash", SCRIPT, *(images or (self.bl2, self.img)), self.log],
+            ["bash", SCRIPT, *(images or (self.bl2, self.img))],
             capture_output=True, text=True, env=env, check=False, timeout=60,
         )
         return r, time.monotonic() - start
@@ -95,6 +96,24 @@ class TfmQemuRun(unittest.TestCase):
         r, _ = self.run_it("", images=(self.bl2, os.path.join(self.dir, "none.bin")))
         self.assertEqual(r.returncode, 1)
         self.assertIn("no image", r.stderr)
+        self.assertFalse(os.path.exists(self.args))
+
+    def test_each_image_loads_at_its_address(self):
+        ns = os.path.join(self.dir, "tfw_dice_smoke_signed.bin")
+        with open(ns, "w") as f:
+            f.write("x")
+        r, _ = self.run_it("tfw-dice-smoke: PASS\\n",
+                           images=(self.bl2, self.img + "@0x10080000", ns + "@0x10100000"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(self.args) as f:
+            args = f.read()
+        self.assertIn(f"loader,file={self.img},addr=0x10080000", args)
+        self.assertIn(f"loader,file={ns},addr=0x10100000", args)
+
+    def test_bad_load_address_fails(self):
+        r, _ = self.run_it("", images=(self.bl2, self.img + "@slot0"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("is not 0x-hex", r.stderr)
         self.assertFalse(os.path.exists(self.args))
 
     def test_missing_argument_fails(self):
