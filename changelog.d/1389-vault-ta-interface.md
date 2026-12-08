@@ -7,4 +7,6 @@
   parameter layouts, GP status codes, item bounds and handle rule. Items live
   in secure-world RAM only and are lost at reboot; the TA holds no key.
   `test/unit/test_optee_vault_ta.c` pins every literal to
-  `optee/testdata/vault_vectors.h`. The TA itself is a later slice.
+  `optee/testdata/vault_vectors.h`. The TA itself is a later slice. The
+  access model (any client that opens the TEE device can use any handle) is
+  open with the owner, and consumers do not pin version 1 until it is answered.

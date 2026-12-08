@@ -207,6 +207,7 @@ incompatible TA would take a new one.
 **Session:** login `TEEC_LOGIN_PUBLIC`; open-session parameters all
 `TEEC_NONE`, anything else answers `TEE_ERROR_BAD_PARAMETERS`. One instance,
 kept alive across sessions, so a handle from one session works in the next.
+Who may use a handle is open with the owner: see open question 7 below.
 
 **Commands.** Ids, the unknown-id and wrong-`paramTypes` answers, and unlisted
 slots are as for the first TA above. `paramTypes` is given as the literal the
@@ -332,3 +333,8 @@ One PR each.
    Cortex-A55 cluster? Not in scope until ruled.
 6. **CI cost.** Build the stack in the job with a cache keyed on the pin, or
    publish a CI image with the pinned stack prebuilt (a spend decision).
+7. **The vault's access model.** Sessions log in with `TEEC_LOGIN_PUBLIC` and
+   a handle is not bound to the client that stored the item, so any client
+   that can open the TEE device can `FETCH` another client's item in clear or
+   `WIPE` it. Is that acceptable, and if not, what should the TA check?
+   go-enclave does not pin interface version 1 until the owner answers.
