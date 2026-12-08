@@ -273,10 +273,11 @@ func TestSoftRootEnrollsThroughDeviceAttest01(t *testing.T) {
 			assert.EqualValues(t, evidenceAlgES256Soft, ev[evidenceAlgOffset], "the evidence AlgID")
 
 			// The alias certificate's DiceTcbInfo sets notSecure, and the chain
-			// enrolled only because this relying party permits it; it declares
-			// no root type, so the verdict records none.
-			assert.Equal(t, dice.RootTypeUnreported, verified.RootType,
-				"the chain now declares a root type: update docs/dice-attestation/engineering.md")
+			// enrolled only because this relying party permits it; since #48
+			// its vendorInfo declares the software root type, and the verdict
+			// records it.
+			assert.Equal(t, dice.RootTypeSoftware, verified.RootType,
+				"the soft root's alias certificate declares RootTypeSoftware")
 		})
 	}
 }
