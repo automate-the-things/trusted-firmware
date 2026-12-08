@@ -24,6 +24,9 @@
  */
 #define TFW_UCCS_VERSION 2u
 #define TFW_UCCS_V2_LEN 252u
+/* The UEID bstr's bytes: after the map head (A5, one byte like version 1's
+ * A3), the nonce pair and the UEID's key and bstr head. */
+#define TFW_UCCS_V2_OFF_UEID 40u
 
 /*
  * Encodes the version-2 claims set into w. nonce, ueid and fw_hash as

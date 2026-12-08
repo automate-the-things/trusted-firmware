@@ -175,7 +175,9 @@ either board.
   M7 (#482, #497). The `TZ=1` row's secure image
   (`src/hal/cortex-m/tz/tz_s_main.c`, built by `tz-firmware` in
   `mk/arch/cortex-m-targets.mk`) programs the SAU and enters a Non-secure image
-  with BLXNS on mps2-an505 (#590). The open MPU question is in
+  with BLXNS on mps2-an505 (#590). It is kept, frozen, as the SAU and NSC
+  fixture under QEMU; the M33 secure world is TF-M's (#608). The open MPU
+  question is in
   [engineering.md](engineering.md), and the isolation design is
   [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md)'s.
 - `tfw_boot_flash_write_page` refuses any page outside the application region.
@@ -189,8 +191,12 @@ either board.
   nrf54l15-dk) are documented on their pages under
   [`../boards/`](../boards/); they are not run under QEMU, whose rows are the
   two MPS2 boards. QEMU has no i.MX 95.
-- No TF-M in this repo: the TrustZone-M secure world is TF-M with our DICE
-  layer ([adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), #609).
+- No TF-M source in this repo: the TrustZone-M secure world is upstream TF-M
+  v2.3.1, fetched by tag and commit, with our DICE layer as an Application RoT
+  partition (`src/tz/tfm`, `make tfm-secure`;
+  [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), #608). On the TF-M
+  boards BL2 is MCUboot and tfw-boot has no row. The partition's footprint is
+  `scripts/tfm-measure.sh`'s ([engineering.md](engineering.md)).
 - No secure element on QEMU: mps2-an505's `atecc608a:I2C=1` row is built and
   size-checked, never booted.
 - EEPROM is the platform window on the MPS2

@@ -1653,6 +1653,7 @@ jobs:
     outputs:
       docs_only: ${{ steps.diff.outputs.docs_only }}
       esp32: ${{ steps.esp32.outputs.esp32 }}   # CUSTOMIZE: ruling 218(9), below
+      tfm: ${{ steps.tfm.outputs.tfm }}   # CUSTOMIZE: #608 slice 7, below
       optee: ${{ steps.optee.outputs.optee }}   # CUSTOMIZE: #253, below
       lint_gates: ${{ steps.diff.outputs.lint_gates }}   # v1.30
       gomod: ${{ steps.diff.outputs.gomod }}             # v1.81: the PR changes a go.mod or go.sum
@@ -3062,6 +3063,34 @@ jobs:
           echo "ESP32 paths changed: $esp32"
           echo "esp32=$esp32" >> "$GITHUB_OUTPUT"
 
+      # CUSTOMIZE (trusted-firmware, #608 slice 7; modelled on the ESP32 step
+      # above): gates the tfm-secure job on a PR or a merge_group run. TFM_PATHS
+      # is what scripts/tfm-build.sh compiles into the secure image or runs:
+      # the DICE partition and core (src/tz/), the sources it links
+      # (src/caps/, src/core/), the crypto the link-map check keeps out
+      # (src/crypto/), include/tfw/, the Cortex-M make files, the DK's board
+      # profile (TFM_PLATFORM), the TF-M scripts, the toolchain image's inputs
+      # and the workflow. A push, schedule or dispatch leaves it false: the job
+      # runs on schedule and dispatch whatever it says.
+      - name: Does any changed file feed the TF-M secure build?
+        id: tfm
+        if: ${{ steps.guard.outputs.verdict != 'held' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          EVENT: ${{ github.event_name }}
+          TFM_PATHS: '^(src/tz/|src/caps/|src/core/|src/crypto/|include/tfw/|mk/arch/cortex-m|boards/stm32h573i-dk/|scripts/(tfm-[a-z-]+|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|scripts/test_tfm_measure\.py$|docker/packages\.txt$|build/docker/devcontainer/|\.github/workflows/ci\.yml$)'
+        run: |
+          tfm=false
+          if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
+            files=$(git diff --name-only --no-renames "$BASE...$HEAD")
+            if printf '%s\n' "$files" | grep -v '\.md$' | grep -qE "$TFM_PATHS"; then
+              tfm=true
+            fi
+          fi
+          echo "TF-M secure build paths changed: $tfm"
+          echo "tfm=$tfm" >> "$GITHUB_OUTPUT"
+
       # CUSTOMIZE (trusted-firmware, #253 slice 4; modelled on the ESP32 step
       # above, rulings 218(9), 219(5)): the OP-TEE jobs (optee-stack builds or
       # finds the pinned stack, then optee runs xtest and tfw-ta-check in the
@@ -3150,6 +3179,7 @@ jobs:
             gitleaks=Gitleaks [
             unit=Unit and race [
             cortex-m=Cortex-M [
+            tfm-secure=TF-M secure build [
             esp32-build=ESP32 Build [
             optee-stack=OP-TEE stack [
             optee=OP-TEE [
@@ -4269,6 +4299,154 @@ jobs:
 
       # The image job's Tear down, less its integration-image lease: this job
       # takes none (the suites run in the toolchain image).
+      - name: Tear down
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/docker-config"
+
+  tfm-secure:
+    # CUSTOMIZE (trusted-firmware, #608 slice 7): the TF-M secure build for
+    # the STM32H573I-DK (TF-M v2.3.1's stm/stm32h573i_dk, link only: QEMU
+    # models no TF-M platform we build, plan Q4). make tfm-secure fetches TF-M
+    # at scripts/tfm-pins.sh's pins, builds BL2 and the secure image with the
+    # DICE partition and runs scripts/tfm-build.sh's link-map checks (the
+    # partition in; micro-ecc, our SHA-256 and HMAC, Initial Attestation out);
+    # scripts/tfm-secure-check.sh then fails an image over the secure flash or
+    # RAM its link map takes from the platform's flash layout. It runs on a PR
+    # or merge_group run that changed a TF-M path (the preflight tfm output),
+    # and on schedule and dispatch.
+    name: TF-M secure build [tfm-secure]
+    needs: [preflight]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.tfm == 'true')) && !contains(needs.preflight.outputs.mq_skip, ',tfm-secure,') }}
+    runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as cortex-m
+    # Free hosted runner disk (~2 min) and the toolchain image, pulled by
+    # digest or built on a miss (at most ~14 min, as cortex-m), then the TF-M
+    # fetch, its pip tools and the build (estimated ~15 min before a first
+    # run measures it), and the measurement's base tree (one more secure
+    # build, ~10 min): 2 + 14 + 15 + 10 = 41, plus margin.
+    timeout-minutes: 60
+    env:
+      CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
+      CI_CACHE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
+      IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
+      IMAGE_TRUSTED_CLASS: ${{ github.event_name != 'push' && 'main' || '' }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Free hosted runner disk
+        if: ${{ runner.environment == 'github-hosted' }}
+        # Owner ruling 999, as cortex-m.
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Mask the forge credentials
+        run: |
+          for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+            val=${!v:-}
+            [ -n "$val" ] || continue
+            echo "::add-mask::$val"
+            case $val in *://*:*@*) t=${val#*://}; t=${t%%@*}; echo "::add-mask::${t#*:}" ;; esac
+          done
+
+      # Ruling 887, as cortex-m.
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Pull the toolchain image from the registry cache
+        id: tcache
+        env:
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}
+        run: |
+          if scripts/ci-image-cache.sh pull; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+            echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=toolchain-image::no cached toolchain image for this hash; this job builds it"
+          fi
+
+      - name: Log in to the forge registry
+        run: scripts/ci-registry-login.sh
+
+      - name: Reuse the toolchain image
+        if: ${{ steps.tcache.outputs.hit != 'true' }}
+        run: |
+          bp=
+          if [ -n "${DEVCACHE_GOPROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_GOPROXY/"; then
+            bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
+          fi
+          make docker-image-toolchain ${bp:+"$bp"}
+          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+
+      # Ruling 901, as cortex-m.
+      - name: Check the toolchain image carries no private address
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && runner.environment != 'github-hosted' }}
+        run: scripts/ci-image-history.sh "$TOOLCHAIN_IMAGE"
+
+      # The cache key is the pins: a pin moved in scripts/tfm-pins.sh is a
+      # new fetch.
+      - name: Read the TF-M pins
+        id: pins
+        run: |
+          # shellcheck source=/dev/null
+          . scripts/tfm-pins.sh
+          echo "key=tfm-work-$TFM_COMMIT-$EXTRAS_COMMIT-cmake$CMAKE_PIN-ninja$NINJA_PIN" >> "$GITHUB_OUTPUT"
+
+      # TFM_WORK's fetch (the TF-M clone) and its pip tools (venv), never
+      # the build: the step below removes build/ before the post step saves.
+      - name: Restore the TF-M fetch
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/tfm-work
+          key: ${{ steps.pins.outputs.key }}
+
+      # One container: the fetch copied in (IN_IMAGE_CACHE), the build, the
+      # link-map checks (make tfm-secure), the size check and the measurement
+      # (#608 slice 8: scripts/tfm-measure.sh takes the dice tree just built
+      # and builds only base, both without Initial Attestation), the work
+      # directory copied back out. The network is for the fetch and pip. A
+      # failed measurement fails the step.
+      - name: make tfm-secure BOARD=stm32h573i-dk, size check, measure (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+          IN_IMAGE_CACHE: ${{ runner.temp }}/tfm-work:/var/tmp/tfm-work
+          IN_IMAGE_CACHE_SAVE: '1'
+        run: >-
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE"
+          "make tfm-secure BOARD=stm32h573i-dk TFM_WORK=/var/tmp/tfm-work
+          && scripts/tfm-secure-check.sh /var/tmp/tfm-work/build/bin/bl2.axf /var/tmp/tfm-work/build/bin/tfm_s.axf
+          && scripts/tfm-measure.sh --dice-build /var/tmp/tfm-work/build /var/tmp/tfm-work > /var/tmp/tfm-work/measure.md"
+
+      # The DICE partition's flash and RAM (and BL2's and the secure image's)
+      # in the job summary: the figures docs/cortex-m/engineering.md cites.
+      - name: Report the DICE partition's flash and RAM
+        run: |
+          m="$RUNNER_TEMP/tfm-work/measure.md"
+          grep -q '^| the DICE partition (link map' "$m" || { echo "::error title=tfm-measure::no partition row in $m"; exit 1; }
+          cat "$m"
+          { echo "### TF-M secure image sizes, STM32H573I-DK (scripts/tfm-measure.sh)"; echo; cat "$m"; } >> "$GITHUB_STEP_SUMMARY"
+
+      # A red build names its log: tfm-build.sh writes them to TFM_WORK/logs.
+      - name: Show the TF-M build logs
+        if: ${{ failure() }}
+        run: |
+          for f in "$RUNNER_TEMP/tfm-work"/logs/*.log; do
+            [ -f "$f" ] || continue
+            echo "::group::$f (last 80 lines)"
+            tail -n 80 "$f"
+            echo "::endgroup::"
+          done
+
+      - name: Keep only the fetch for the cache
+        if: ${{ always() }}
+        run: rm -rf "$RUNNER_TEMP/tfm-work/build" "$RUNNER_TEMP/tfm-work/build-base" "$RUNNER_TEMP/tfm-work/logs" "$RUNNER_TEMP/tfm-work/measure.md"
+
       - name: Tear down
         if: always()
         run: |
@@ -5714,7 +5892,7 @@ jobs:
     # (trusted-firmware): `lint` (v1.80) is the former security job without
     # gosec (make lint itself is in the image job); no publish-images;
     # signatures stays here (v1.35).
-    needs: [preflight, row, image, lint-gates, unit, lint, cortex-m, esp32-build, esp32-qemu-test, optee-stack, optee, integration, soak, signatures, template-harness, gitleaks]   # v1.34; v1.35 signatures; v1.55 row; v1.78 template-harness; v1.80 gitleaks
+    needs: [preflight, row, image, lint-gates, unit, lint, cortex-m, tfm-secure, esp32-build, esp32-qemu-test, optee-stack, optee, integration, soak, signatures, template-harness, gitleaks]   # v1.34; v1.35 signatures; v1.55 row; v1.78 template-harness; v1.80 gitleaks
     steps:
       # v1.70 (the Codex review of go-xkms #2518): a held pull request run (a
       # draft, a conflict with the base, or a hold label; only a pull_request
@@ -5774,6 +5952,10 @@ jobs:
           ESP32_PR: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }} # CUSTOMIZE: ruling 219(5); #1348: a merge_group run is the PR gate
           ESP32_QUEUE: ${{ github.event_name == 'merge_group' }} # CUSTOMIZE: #1368
           ESP32_PUSH: ${{ github.event_name == 'push' }} # CUSTOMIZE: #1368
+          # CUSTOMIZE (trusted-firmware, #608 slice 7): `tfm-secure` may skip on
+          # a PR or merge_group run that changed no TF-M path (the preflight
+          # tfm output) and on a push; on schedule and dispatch it must run.
+          TFM_CHANGED: ${{ needs.preflight.outputs.tfm }} # CUSTOMIZE
           # CUSTOMIZE (trusted-firmware, #253, as for esp32): an `optee` job
           # (optee-stack and optee, under one if since ruling 250 (a)) may skip only on a PR that changed no OP-TEE path and is not
           # labelled ci:full (the `preflight` job's optee output). On a push,
@@ -5838,6 +6020,10 @@ jobs:
                   echo "SKIP $1 (queued change touched no ESP32 path; nightly runs it)" # CUSTOMIZE
                 elif [ "$3" = optee ] && [ "${ESP32_PR}" = true ] && [ "${OPTEE_CHANGED}" != true ]; then # CUSTOMIZE: #253
                   echo "SKIP $1 (PR changed no OP-TEE path; push, nightly and ci:full run it)" # CUSTOMIZE
+                elif [ "$3" = tfm ] && [ "${ESP32_PR}" = true ] && [ "${TFM_CHANGED}" != true ]; then # CUSTOMIZE: #608
+                  echo "SKIP $1 (PR changed no TF-M path; nightly runs it)" # CUSTOMIZE
+                elif [ "$3" = tfm ] && [ "${ESP32_PUSH}" = true ]; then # CUSTOMIZE: #608
+                  echo "SKIP $1 (off the push to main; the PR and nightly run it)" # CUSTOMIZE
                 else
                   echo "FAIL $1 (skipped)"; BAD=1
                 fi;;
@@ -5869,6 +6055,7 @@ jobs:
           check unit        "${{ needs.unit.result }}" docs
           check lint        "${{ needs.lint.result }}" docs # v1.80: was security; gosec and trivy secrets nightly
           check cortex-m    "${{ needs.cortex-m.result }}" docs # CUSTOMIZE: #1368
+          check tfm-secure  "${{ needs.tfm-secure.result }}" tfm # CUSTOMIZE: #608 slice 7
           check esp32-build "${{ needs.esp32-build.result }}" esp32 # CUSTOMIZE: ruling 218(9), 220(j)
           check esp32-qemu-test "${{ needs.esp32-qemu-test.result }}" esp32-qemu # CUSTOMIZE: ruling 220(j)
           check optee-stack "${{ needs.optee-stack.result }}" optee # CUSTOMIZE: #253, ruling 250 (a)
@@ -5890,7 +6077,7 @@ jobs:
   # dispatch run. CUSTOMIZE: needs lists every job above.
   failure-issue:
     name: Failure issue (schedule, v1.81)
-    needs: [preflight, row, image, unit, lint, cortex-m, esp32-build, esp32-qemu-test, optee-stack, optee, lint-gates, integration, soak, signatures, template-harness, gitleaks, ci-gate]
+    needs: [preflight, row, image, unit, lint, cortex-m, tfm-secure, esp32-build, esp32-qemu-test, optee-stack, optee, lint-gates, integration, soak, signatures, template-harness, gitleaks, ci-gate]
     if: ${{ always() && github.server_url == 'https://github.com' && github.event_name == 'schedule' }}
     permissions:
       issues: write
