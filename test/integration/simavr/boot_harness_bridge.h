@@ -1,0 +1,21 @@
+/* The net-bridge mode's loopback socket (#55 slice 3): the harness's half of a
+ * TCP connection that the simulated W5100's socket 0 opens, carried to a real
+ * listener on 127.0.0.1. Its own file because boot_harness.c names a static
+ * send() of its own, which <sys/socket.h> would collide with. */
+#ifndef TFW_BOOT_HARNESS_BRIDGE_H
+#define TFW_BOOT_HARNESS_BRIDGE_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+/* Connect to 127.0.0.1:port, retrying once a second for up to wait_s seconds
+ * (the listener may still be compiling). The socket, or -1. */
+int  tfw_bridge_connect(uint16_t port, unsigned wait_s);
+/* Write all n bytes: 0, or -1 when the far end is gone. */
+int  tfw_bridge_write(int fd, const uint8_t *b, size_t n);
+/* Bytes ready now, without waiting: the count, 0 for none, -1 when the far end
+ * closed or failed. */
+long tfw_bridge_read(int fd, uint8_t *b, size_t cap);
+void tfw_bridge_close(int fd);
+
+#endif /* TFW_BOOT_HARNESS_BRIDGE_H */
