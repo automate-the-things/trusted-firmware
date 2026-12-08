@@ -237,12 +237,24 @@ bench node, not in the repository.
 - CAPS: protocol 2.0, board id 0x43, 13 pins, 8 schedule slots, max payload 64,
   root of trust software, features gpio sched analog pwm tone pulse eeprom
   attest (and i2c on the `I2C=1` image), ecdsa-p256-sha256. `SYS` gives the
-  last reset as unknown, after a debugger reset too; that is for an issue.
+  last reset as unknown, after a debugger reset too. **The observation
+  still holds on main, by design:** `tfw_cm_soc_reset_cause`
+  (`src/hal/cortex-m/stm32h5/hal_soc.c`) decodes RCC_RSR through
+  `tfw_h5_reset_decode` (`soc_reset.c`), which reports SFTRSTF as software
+  only behind the firmware's reset-request mark; a debugger's SYSRESETREQ
+  sets SFTRSTF without the mark, so it reads unknown
+  (`test_a_software_reset_is_software_only_with_the_request_mark` and
+  `test_a_mark_one_bit_off_the_request_is_not_the_request` in
+  `test/unit/test_stm32h5_soc.c`). A pin reset alone (PINRSTF) decodes as
+  external, BORRSTF as power-on and the watchdog flags as the watchdog;
+  `peerBoards["stm32h573i-dk"]` expects unknown after the probe's reset.
+  Not run on the board since: nothing is open.
 
 ## Feature matrix
 
 One line per `docs/SPEC.md` row that names this board; each claim is
-verified (date, evidence), fails (what, an issue to file) or owner (a write
+verified (date, evidence), fails (what, and whether main has answered it
+or it is still open) or owner (a write
 CA 583 forbids: option bytes or provisioning).
 
 **`stm32h5`**
