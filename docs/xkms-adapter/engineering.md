@@ -70,11 +70,10 @@ what CI runs.
    `v0.55.0-alpha` where `xkms/go.mod` requires `v0.64.2-alpha`; correcting
    both touches `docs/SPEC.md` only and is proved by `git grep` finding the
    names it states.
-2. The comment on `enrollOnce` in `xkms/e2e/hw_enroll_test.go` points at
-   `TestDeviceAttestDICEEnrollsTheRealFirmware`, which does not exist; renaming
-   it to `TestSoftRootEnrollsThroughDeviceAttest01` touches that file only and
-   is proved by `make xkms-e2e-soft` staying green. **Done:** the comment
-   names `TestSoftRootEnrollsThroughDeviceAttest01`.
+2. **Done:** the comment on `enrollOnce` in `xkms/e2e/hw_enroll_test.go`
+   named a DICE test that does not exist; it now names
+   `TestSoftRootEnrollsThroughDeviceAttest01`, proved by `make xkms-e2e-soft`
+   staying green.
 3. **Hardware (#7).** Run `make hw-enroll DEVICE=<port> DEVICEID=<hex>` on a
    provisioned board and record the run in `docs/xkms-adapter/user.md`, proved
    by `xkms/e2e/hw_enroll_test.go: TestHardwareEnrollment` passing on the board.
