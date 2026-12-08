@@ -247,6 +247,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.NewListener` | `func NewListener(l net.Listener, opts ...Option) *Listener` | Wraps a listener the caller already owns -- one with TLS in front of it, say. |
 | `tfw.WithBootWait` | `func WithBootWait(d time.Duration) Option` | Overrides how long New waits for the BOOT event. |
 | `tfw.WithTimeout` | `func WithTimeout(d time.Duration) Option` | Sets how long to wait for a reply. |
+| `tfw.WithClock` | `func WithClock(clock func() time.Time) Option` | Sets the clock Do and the boot wait read their deadlines and TimeoutError.Elapsed from (default: the real time). |
 | `tfw.UploadProgress` | `func UploadProgress(fn func(sent, total uint32)) UploadOption` | Has Upload call fn after each chunk with the bytes the device holds and the stream's length. |
 | `tfw.ADCReference` | `type ADCReference uint8` | Selects what the converter measures against. |
 | `tfw.ADCRefVCC`, `tfw.ADCRefExternal`, `tfw.ADCRefInternal` | `const ADCReference` 0, 1, 2 | The supply rail, the AREF pin, the internal bandgap. |

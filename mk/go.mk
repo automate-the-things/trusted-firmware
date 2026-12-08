@@ -27,7 +27,7 @@ sdk-build:
 
 ## sdk-test: run the Go tests, including the cross-implementation suite
 sdk-test: tfwsim tfwsim-atecc608a tfwsim-auto tfwsim-app-example tfwsim-prov tfwsim-otaboot tfwsim-manifest
-	@cd $(SDK_DIR) && $(GO) test -count=1$(call go-tags,-tags,tfwsim) ./...
+	@cd $(SDK_DIR) && TFWSIM_ALIAS_TMPL=$(TFWSIM_ALIAS_TMPL) $(GO) test -count=1$(call go-tags,-tags,tfwsim) ./...
 
 ## sdk-coverage: Go SDK unit-test statement coverage, failing if it or any package is under the floor
 SDK_COVERAGE_FLOOR ?= 90
