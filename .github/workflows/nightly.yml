@@ -217,16 +217,16 @@ jobs:
   # v1.13: the reusable scans.yml (the nightly security scan, trivy fs and
   # its ONE `security` issue). A called workflow sees this run's event and
   # ref, so its own main-only guards hold; it cannot raise the permissions
-  # granted here. CUSTOMIZE (trusted-firmware): no bump half, so no
-  # contents, pull-requests or actions write; security-events: write is
-  # the trivy job's SARIF upload.
+  # granted here, so this grants the union of scans.yml v1.1.1's jobs.
   scans:
     name: Scans
     if: ${{ github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     permissions:
-      contents: read          # the checkouts
-      security-events: write  # the trivy job's SARIF upload
-      issues: write           # the `security` issue
+      contents: write         # the ci/deps-bump commit
+      pull-requests: write    # the ONE fix PR
+      issues: write           # the scan issue and the `security` issue
+      actions: write          # the ci.yml dispatch on ci/deps-bump
+      packages: read          # the toolchain image from ghcr.io
     uses: ./.github/workflows/scans.yml
 
   # v1.14 (ci-template v1.81): the workflow's ONE failure issue, listing the
