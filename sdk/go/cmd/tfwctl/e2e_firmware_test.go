@@ -1014,6 +1014,40 @@ func TestFirmwareSPIConfig(t *testing.T) {
 		&ae, "a mode past 3")
 }
 
+// TestFirmwareSPILoopback is #569's board run: with MOSI jumpered to MISO
+// and nothing else on the bus, an SPI_XFER reads back the bytes it sent. It
+// is the one scenario that makes a transfer on a real bus, so the HAL's
+// lazily created driver (src/hal/esp32/hal_bus.c) is built and used. It
+// skips unless the bench declares the jumper (make hw-test
+// HW_SPI_LOOPBACK=1), which tfwsim never does. Both bit orders are sent: a
+// loopback echoes either way, and each setting reaches a real transfer.
+func TestFirmwareSPILoopback(t *testing.T) {
+	_, b := firmwareBoard(t)
+	target, err := peer.FromEnv()
+	require.NoError(t, err)
+	dev := startFirmware(t)
+	ctx := context.Background()
+	requireFeature(t, dev, tfw.FeatureSPI)
+	if !target.SPILoopback {
+		t.Skipf("#569: no MOSI-to-MISO jumper declared (%s=1, make hw-test HW_SPI_LOOPBACK=1)", peer.SPILoopbackEnv)
+	}
+	if b.spiSelect < 0 {
+		t.Skipf("#569: %s names no SPI select in peerBoards", target.Board)
+	}
+	const pattern = "a55a00ff3c"
+	cs := strconv.Itoa(b.spiSelect)
+	mode0, slow := fmt.Sprint(uint8(tfw.SPIMode0)), fmt.Sprint(uint8(tfw.SPIClockDiv128))
+	for _, order := range []string{"msb", "lsb"} {
+		require.NoError(t, run(ctx, dev, "spi-config", []string{mode0, slow, order}, false, &strings.Builder{}),
+			"SPI_CONFIG mode 0, the slowest divider, %s first", order)
+		var out strings.Builder
+		require.NoError(t, run(ctx, dev, "spi", []string{cs, pattern}, false, &out),
+			"SPI_XFER on pin %s, %s first", cs, order)
+		assert.Equal(t, pattern+"\n", out.String(),
+			"SPI_XFER, %s first: a MOSI-to-MISO jumper echoes the bytes sent", order)
+	}
+}
+
 func TestFirmwareOneWire(t *testing.T) {
 	dev := startFirmware(t)
 	requireFeature(t, dev, tfw.FeatureOneWire)
