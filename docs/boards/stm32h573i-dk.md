@@ -187,7 +187,16 @@ Footprint, `scripts/tfm-measure.sh`:
 | Partition | flash | RAM |
 |---|---|---|
 | the stub (tf-m-extras' example partition), ADR #15's F1 table | 580 B | 576 B |
-| our DICE partition | measured in CI (slice 7) | measured in CI (slice 7) |
+| our DICE partition (link map, `libtfm_app_rot_partition_tfw_dice.a`) | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) |
+
+Measured in CI run 47879440671 (tfm-secure job): TF-M TF-Mv2.3.1
+(0b40d7806136), `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel,
+arm-none-eabi-gcc 14.2.1 20241119. The link map counts our archive only; the
+secure image's growth with the partition, which also counts the manifest, the
+SPM tables and alignment, is 3672 B (3.5 KiB) of flash and 4192 B (4.0 KiB) of
+RAM. BL2 (MCUboot) is 49220 B (48.0 KiB) of flash and 26168 B (25.5 KiB) of
+RAM; BL2 and the secure image with the partition together are 135232 B
+(132.0 KiB) and 74992 B (73.2 KiB). See `docs/cortex-m/engineering.md`.
 
 ## Bench run
 
