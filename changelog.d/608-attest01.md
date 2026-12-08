@@ -1,3 +1,0 @@
-### Added
-
-- **device-attest-01 against the TF-M partition path** (#608 slice 6): `test_dice_client_psa --emit-alias-cert NONCE CERT PUB` writes the alias certificate and DeviceID key the partition path returns (`make dice-psa-evidence`; `make xkms-test` builds it), and `xkms/avr/tz_partition_attest_test.go` hands them to go-xkms v0.65.0-alpha. go-xkms refuses the evidence as emitted ("the attested key is not the provisioned DeviceID key"): its raw-key path wants the alias certificate to carry the DeviceID key, while the partition issues an alias key signed by the DeviceID key. The acceptance and the challenge and changed-certificate refusals are skipped and name that open go-xkms question; the another-UEID refusal runs.
