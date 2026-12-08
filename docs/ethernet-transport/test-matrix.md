@@ -81,7 +81,13 @@ board proof: the items below still need the board. Its `net-identity` mode
 rehearses item 7 the same way on the soft-root image (`ETH=1`, `CRYPTO=soft`):
 the alias certificate, the evidence's DeviceID and the CSR signature read over
 TCP are byte-identical across a reset, and differ under another UDS; it is not
-the board proof of item 7 either.
+the board proof of item 7 either. `make integration-test-boot-enrol` rehearses
+the soft-root enrolment (docs/plans/55.md, slice 3): the harness's `net-bridge` mode carries the soft-root Mega's TCP
+connection (`ETH=1`, `CRYPTO=auto` with no element on the bus) to a loopback
+listener, and `make hw-enroll DEVICE=localhost:<port> SOFT_ROOT=1` enrols it
+through the in-process go-xkms server; it is its own target, outside
+`integration-test-host`, until a run's time on the integration image is
+measured, and it is not the board proof.
 
 1. **Flash.** The Ethernet image is built for the board's shield and flashed;
    its size-check passes.
