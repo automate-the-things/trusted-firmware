@@ -64,6 +64,27 @@ func TestPeerBoardFactsSayWhatTheBoardLacks(t *testing.T) {
 	}
 }
 
+// TestPeerBoardSPISelectIsAFreePin pins the select the SPI loopback scenario
+// (#569) hands SPI_XFER against boards/esp32p4-poe/board.c: pin 12, GPIO33,
+// a plain digital pin; not the LED stand-in (pin 11, GPIO32) and not the
+// bus's own MOSI, MISO and SCK (GPIO46/47/48, pins 13-15), which a select
+// toggled between bytes would corrupt.
+func TestPeerBoardSPISelectIsAFreePin(t *testing.T) {
+	p4 := peerBoards["esp32p4-poe"]
+	assert.Equal(t, 12, p4.spiSelect, "esp32p4-poe's select is GPIO33, table pin 12")
+	assert.NotEqual(t, int(p4.ledPin), p4.spiSelect, "the select is not the LED pin")
+	for _, bus := range []int{13, 14, 15} { // GPIO46 MOSI, GPIO47 MISO, GPIO48 SCK
+		assert.NotEqual(t, bus, p4.spiSelect, "the select is not one of the bus's own pins")
+	}
+	for name, b := range peerBoards {
+		if b.spiSelect < 0 {
+			continue
+		}
+		assert.NotEqual(t, int(b.ledPin), b.spiSelect, "%s: the select is not the LED pin", name)
+	}
+	assert.Negative(t, peerBoards["stm32h573i-dk"].spiSelect, "stm32h573i-dk builds no SPI")
+}
+
 // startFirmware opens the device the seam names. A missing simulator binary or
 // a port that does not answer fails the scenario; neither is a skip.
 func startFirmware(t *testing.T, opts ...tfw.Option) *tfw.Device {
