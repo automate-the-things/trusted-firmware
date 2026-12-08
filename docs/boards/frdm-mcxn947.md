@@ -192,6 +192,27 @@ Flash is 8492 of the 32768-byte region, 24276 bytes (74%) of headroom; RAM is
 8516 of 319488 bytes, 310972 bytes of headroom. Measured at commit `48d85486`
 with arm-none-eabi-gcc 14.2.1 20241119 (Arm GNU Toolchain 14.2.Rel1).
 
+The enclave row, `frdm-mcxn947:enclave:soft:p256-soft:0:0` (#426 slice 5),
+keeps the CDI in the ELS: `boot/hal/cortex-m/mcxn94x/boot_els.c` links
+in place of `boot/tier/cdi_soft.c`, along with the application's ELS driver
+`src/hal/cortex-m/mcxn94x/els.c`. After a good verify it CKDFs the device key into
+a layer 0 intermediate and HKDFs that into the CDI slot, with the measured
+image hash as the data. It then deletes the intermediate: the SDK names no
+slot lock, so a lock is not confirmed. The CDI is never exported to RAM; that
+is Q2, the owner's open question. The slot numbers are named constants in
+`boot_els.h`, all not confirmed (Q1). `test_mcxn_els_boot` covers it on the
+register model.
+
+```
+tfw-boot frdm-mcxn947 flash   not yet measured (enclave tier, p256-soft)
+```
+
+That size line is not measured yet. The lane that added the row had no Arm
+toolchain, so the first `make bootloader BOARD=frdm-mcxn947 BOOT_TIER=enclave`
+(or `bootloader-check`) is its first run. The enclave row drops
+`cdi_soft.c`'s UDS read and SHA-256 KDF and adds the ELS driver, so its size
+is close to the soft row's 8492.
+
 **UART.** `boot/hal/cortex-m/mcxn94x/boot_uart.c` drives LPUART4 on the
 application's pins at the same 12 MHz FRO, polled, no interrupt enabled. The
 boot does not run `hal_soc.c`'s early setup, so it clocks PORT1 and
