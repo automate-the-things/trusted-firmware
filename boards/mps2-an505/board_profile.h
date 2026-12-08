@@ -129,7 +129,16 @@
 #define TFW_UART_RX_RING 128u
 #define TFW_UART_TX_RING 64u
 #define TFW_MPS2_FPGAIO_BASE  0x40302000u
+/* The watchdog tfw_cm_soc_early stops at reset (src/hal/cortex-m/mps2/
+ * hal_soc.c): the SSE-200's Secure watchdog, 0x5008_1000. Under TF-M
+ * (TFM_NS=1, profile.mk) the image runs Non-secure, where that address
+ * faults: it takes the Non-secure watchdog at 0x4008_1000 instead (QEMU
+ * hw/arm/armsse.c "nswatchdog", whose bite is an NMI, not a reset). */
+#if defined(TFW_MPS2_TFM_NS)
+#define TFW_MPS2_WDOG_BASE    0x40081000u
+#else
 #define TFW_MPS2_WDOG_BASE    0x50081000u
+#endif
 
 /* The shield 0 SBCon, the I2C bus on the shield header's EXP[5] (SCL) and
  * EXP[15] (SDA): AN505 (Arm DAI 0505B), its memory map's first alias of
