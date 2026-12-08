@@ -73,6 +73,22 @@ class TestPublicPackages(unittest.TestCase):
                     fh.write(text)
             self.assertEqual(adc.public_packages(root), {"tfw": base, "sub": os.path.join(base, "sub")})
 
+    def test_walk_skips_the_pair_skip_list(self):
+        with tempfile.TemporaryDirectory() as root:
+            base = os.path.join(root, "xkms")
+            for rel, text in {"r.go": "package xkms\n", "avr/b.go": "package avr\n", "e2e/h.go": "package e2e\n"}.items():
+                path = os.path.join(base, rel)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            self.assertEqual(adc.public_packages(root, "xkms", ("e2e",)), {"xkms": base, "avr": os.path.join(base, "avr")})
+            self.assertIn("e2e", adc.public_packages(root, "xkms"))
+
+    def test_absent_module_is_not_checked(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "sdk", "go"))
+            self.assertEqual(adc.checked_pairs(root), [adc.PAIRS[0]])
+
 
 PAGE = """# API
 

@@ -1,15 +1,29 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
-"""api-doc-check: docs/host-sdk/api.md names exactly what sdk/go exports.
+"""api-doc-check: each API page names exactly what its Go module exports.
 
     python3 scripts/api-doc-check.py [ROOT]
+
+PAIRS lists the (module directory, page) pairs; with no argument but ROOT
+every pair is checked:
+
+  - sdk/go -> docs/host-sdk/api.md;
+  - xkms   -> docs/xkms-adapter/api.md. xkms/e2e is skipped: it holds only
+    _test.go files (package e2e, the adapter's end-to-end tests run by
+    `make xkms-e2e-soft` and `make hw-enroll`), so it exports nothing a
+    consumer can import; a non-test file added there would still not be API.
+    xkms/registration holds only a test file too and is no package.
+
+A pair whose module directory is absent under ROOT is not checked (a fixture
+tree with one module); the repository's own test asserts both are read.
 
 The page's `## Exported symbols` section is a table per public package whose
 first column is a symbol in backticks: `pkg.Name` for a function, type,
 constant or variable, `pkg.Type.Method` for a method. This reads every public
-package under sdk/go (every directory not under internal/ or testdata/ whose
-package is not main) and fails, naming the symbol, when
+package under the module (every directory not under internal/ or testdata/,
+nor in the pair's skip list, whose package is not main) and fails, naming the
+symbol, when
 
   - an exported function, type, method, constant or variable is not a row;
   - a row, or a `pkg.Name` or `pkg.Name(...)` anywhere on the page, names a
@@ -29,6 +43,11 @@ import sys
 
 PAGE = "docs/host-sdk/api.md"
 SDK = "sdk/go"
+# (module directory, page, directory names skipped under the module)
+PAIRS = (
+    (SDK, PAGE, ()),
+    ("xkms", "docs/xkms-adapter/api.md", ("e2e",)),
+)
 SECTION = "## Exported symbols"
 
 IDENT = r"[A-Za-z_][A-Za-z0-9_]*"
@@ -122,13 +141,13 @@ def parse(src):
     return package, symbols
 
 
-def package_dirs(root):
+def package_dirs(root, module=SDK, skip=()):
     """{package name: [directory, ...] in walk order} for every public package
-    directory of sdk/go; a name with two directories is a clash."""
+    directory of the module; a name with two directories is a clash."""
     found = {}
-    base = os.path.join(root, SDK)
+    base = os.path.join(root, module)
     for d, dirs, files in os.walk(base):
-        dirs[:] = sorted(x for x in dirs if x not in ("internal", "testdata") and not x.startswith((".", "_")))
+        dirs[:] = sorted(x for x in dirs if x not in ("internal", "testdata") + tuple(skip) and not x.startswith((".", "_")))
         for f in sorted(files):
             if f.endswith(".go") and not f.endswith("_test.go"):
                 with open(os.path.join(d, f), encoding="utf-8") as fh:
@@ -139,16 +158,16 @@ def package_dirs(root):
     return found
 
 
-def public_packages(root):
-    """{package name: sorted directory} for every public package of sdk/go."""
-    return {package: dirs[-1] for package, dirs in package_dirs(root).items()}
+def public_packages(root, module=SDK, skip=()):
+    """{package name: sorted directory} for every public package of the module."""
+    return {package: dirs[-1] for package, dirs in package_dirs(root, module, skip).items()}
 
 
-def exports(root):
-    """Every exported symbol of sdk/go's public packages, as `pkg.Name` and
-    `pkg.Type.Method` keys."""
+def exports(root, module=SDK, skip=()):
+    """Every exported symbol of the module's public packages, as `pkg.Name`
+    and `pkg.Type.Method` keys."""
     keys = set()
-    for package, d in public_packages(root).items():
+    for package, d in public_packages(root, module, skip).items():
         methods = []
         for f in sorted(os.listdir(d)):
             if not f.endswith(".go") or f.endswith("_test.go"):
@@ -183,33 +202,47 @@ def page_names(text):
     return rows, refs
 
 
-def check(root):
+def check_pair(root, module, page, skip=()):
+    """The failures of one (module, page) pair."""
     errors = []
     try:
-        with open(os.path.join(root, PAGE), encoding="utf-8") as f:
+        with open(os.path.join(root, page), encoding="utf-8") as f:
             text = f.read()
     except OSError as e:
-        return ["%s: %s" % (PAGE, e.strerror)]
+        return ["%s: %s" % (page, e.strerror)]
     if SECTION not in text.split("\n"):
-        return ["%s: no %r section" % (PAGE, SECTION)]
-    for package, dirs in sorted(package_dirs(root).items()):
+        return ["%s: no %r section" % (page, SECTION)]
+    for package, dirs in sorted(package_dirs(root, module, skip).items()):
         if len(dirs) > 1:
             errors.append("%s: two public packages are named %s: %s; a `pkg.Name` row cannot tell them apart"
-                          % (SDK, package, " and ".join(os.path.relpath(d, root) for d in dirs)))
+                          % (module, package, " and ".join(os.path.relpath(d, root) for d in dirs)))
     if errors:
         return errors
-    have = exports(root)
-    packages = set(public_packages(root))
+    have = exports(root, module, skip)
+    packages = set(public_packages(root, module, skip))
     rows, refs = page_names(text)
     seen = set()
     for r in rows:
         if r in seen:
-            errors.append("%s: %s has two rows" % (PAGE, r))
+            errors.append("%s: %s has two rows" % (page, r))
         seen.add(r)
     for key in sorted(have - seen):
-        errors.append("%s: %s is exported and has no row" % (PAGE, key))
+        errors.append("%s: %s is exported and has no row" % (page, key))
     for key in sorted((seen | {r for r in refs if r.split(".")[0] in packages}) - have):
-        errors.append("%s: %s is named and not exported" % (PAGE, key))
+        errors.append("%s: %s is named and not exported" % (page, key))
+    return errors
+
+
+def checked_pairs(root, pairs=PAIRS):
+    """The pairs whose module directory exists under root."""
+    return [p for p in pairs if os.path.isdir(os.path.join(root, p[0]))]
+
+
+def check(root, pairs=PAIRS):
+    """The failures of every pair whose module directory exists under root."""
+    errors = []
+    for module, page, skip in checked_pairs(root, pairs):
+        errors.extend(check_pair(root, module, page, skip))
     return errors
 
 
@@ -221,7 +254,8 @@ def main(argv):
     if errors:
         print("api-doc-check: %d failure(s); a row is `pkg.Name` or `pkg.Type.Method` with its signature and doc comment" % len(errors))
         return 1
-    print("api-doc-check: %s names every exported symbol of %s and nothing else" % (PAGE, SDK))
+    for module, page, _ in checked_pairs(root):
+        print("api-doc-check: %s names every exported symbol of %s and nothing else" % (page, module))
     return 0
 
 
