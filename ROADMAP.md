@@ -9,7 +9,7 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 
 ## Milestones
 
-- [Dev complete](../../milestone/35) — RC — 2026-11-11 — 12 open, 5 closed
+- [Dev complete](../../milestone/35) — RC — 2026-11-11
 
 ## Complete
 
@@ -27,7 +27,7 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **xkms-adapter** — AVR backend registered through go-xkms's hook, finalize through `Device.AttestCSR` — [#28](../../issues/28) — done
 - **xkms-adapter** — AVR enrollment into go-trusted-platform, through the adapter — [#20](../../issues/20) — done
 - **xkms-adapter** — downstream migration to the adapter — [#19](../../issues/19) — done
-- **xkms-adapter** — physical-board enrollment run end to end; the AVR gate is verified at the soft tier on the Mega 2560 (2026-10-29), enrollment waits on the ATECC608A tier (owner item 174) — [#7](../../issues/7) — done
+- **xkms-adapter** — physical-board enrollment run end to end; the AVR gate is verified at the soft tier on the Mega 2560 (2026-10-29) — [#7](../../issues/7) — done
 - **application-sdk** — the application interface for `trusted-firmware-<application>` repositories — [#51](../../issues/51) — done
 - **maintenance** — standing row: dependency updates and CI configuration, worked on `row/1045-maintenance`; no Dev complete milestone, never gates a release (owner ruling 1234) — [#1045](../../issues/1045) — open, standing
 - **esp32-p4** — ESP32-P4 on a PoE Ethernet board, on Espressif's QEMU until the board arrives — [#48](../../issues/48) — open
@@ -42,9 +42,9 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **cortex-m** — the Cortex-M architecture ports, Cortex-M7 and Cortex-M33 first: the generic HAL and boot-HAL port on QEMU mps2-an505 ([#161](../../issues/161)), first slice landed (P-256 soft boot, `make integration-test-cortex-m` in CI), then hardware in the order SE052F, i.MX 95 M7, STM32H5 (ruling 269) — [#22](../../issues/22) — done
 - **cortex-m** — ADR: Cortex-M reference part and CI emulation target; ungated, decided against the STM32H573I-DK and nRF54L15-DK (ruling 269) — [#14](../../issues/14) — done
 - **cortex-m** — ADR: Cortex-M trust model and the relation to TF-M; ungated, decided against the STM32H573I-DK and nRF54L15-DK (ruling 269) — [#15](../../issues/15) — done
-- **stm32h5** — STM32H5, the second Cortex-M target, with the SE052F as the reference trusted device; onboarding ADR [#126](../../issues/126) and the P4's composed vendor-boot proof [#79](../../issues/79) (ruling 269) done; the board as data (id 0x43) and the boot-only flash driver landed; open: [#570](../../issues/570) — [docs/multi-arch/](docs/multi-arch/architecture.md) — open
+- **stm32h5** — STM32H5, the second Cortex-M target, with the SE052F as the reference trusted device; onboarding ADR [#126](../../issues/126) and the P4's composed vendor-boot proof [#79](../../issues/79) (ruling 269) done; the board as data (id 0x43) and the boot-only flash driver landed — [#570](../../issues/570), [docs/multi-arch/](docs/multi-arch/architecture.md) — open
 - **rp2350** — RP2350 on the Pico 2 W; onboarding ADR [#128](../../issues/128) done; the owner lifted the AVR gate (#7) for it (ruling 697) — [docs/multi-arch/](docs/multi-arch/architecture.md) — open
-- **mcxn947** — MCXN947 on the FRDM-MCXN947: the application builds for board id 0x46 on the MCXN94x HAL (soft tier, CI build step, host tests); tfw-boot's row, polled UART and ROM-API flash writer added (host tests); next: the boot's measured fit, the open board-page items and a run on the board — [docs/boards/frdm-mcxn947.md](docs/boards/frdm-mcxn947.md) — open
+- **mcxn947** — MCXN947 on the FRDM-MCXN947: the application builds for board id 0x46 on the MCXN94x HAL (soft tier, CI build step, host tests); tfw-boot's row, polled UART and ROM-API flash writer added (host tests); next: the boot's measured fit, the open board-page items and a run on the board — [#426](../../issues/426), [docs/boards/frdm-mcxn947.md](docs/boards/frdm-mcxn947.md) — open
 
 ## Later
 
@@ -55,14 +55,14 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **secure-element-se05x** — the SE052F element tier; the AVR gate (#7) waits on the soft DICE root ([#130](../../issues/130)) and go-xkms's signing key, not on the element — [docs/multi-arch/](docs/multi-arch/architecture.md) — blocked: AVR gate (#7)
 - **hsm-self-defence** — i.MX 95 M7 tamper-response enforcement under tenant-signed policies — [#50](../../issues/50) — blocked: AVR gate (#7)
 - **optiga-trust-m** — the OPTIGA Trust M element tier; next: the provider (signing, the element tier's board and config) on the read-only command layer in `src/crypto/optiga/`; the AVR gate (#7) waits on [#130](../../issues/130) and go-xkms's signing key, not on the element — [docs/multi-arch/](docs/multi-arch/architecture.md) — blocked: AVR gate (#7)
-- **nrf54l15** — nRF54L15 on the nRF54L15-DK; docs-only onboarding ADR [#129](../../issues/129); port ([#17](../../issues/17)): the board builds on the generic cortex-m HAL, next tfw-boot, then the KMU and TrustZone; not in ruling 269's hardware order — [docs/multi-arch/](docs/multi-arch/architecture.md) — open
+- **nrf54l15** — nRF54L15 on the nRF54L15-DK; docs-only onboarding ADR [#129](../../issues/129); port: the board builds on the generic cortex-m HAL, next tfw-boot, then the KMU and TrustZone; not in ruling 269's hardware order — [#17](../../issues/17), [docs/multi-arch/](docs/multi-arch/architecture.md) — open
 - **optee-trustzone** — OP-TEE / Arm TrustZone-A: the trusted-firmware side of a TrustZone-A secure world (owner ruling 2026-10-15, go-enclave #206); no milestone, no lane; go-enclave owns its arm-trustzone row — open
-- **optee-vault-ta** — the vault TA for go-enclave's arm-trustzone backend: store, fetch and wipe by handle, secure-world RAM only, configurable heap (owner ruling 586); kept in trusted-firmware as its TrustZone-A component, an OP-TEE client, not a Cortex-A port (owner rulings 771 and 840, 2026-11-17); no lane — open
+- **optee-vault-ta** — the vault TA for go-enclave's arm-trustzone backend: store, fetch and wipe by handle, secure-world RAM only, configurable heap (owner ruling 586); kept in trusted-firmware as its TrustZone-A component, an OP-TEE client, not a Cortex-A port (owner rulings 771 and 840, 2026-11-17) — [#1389](../../issues/1389) — open
 - **device-onboarding** — DICE-only devices enroll by device profile through the adapter seam; T1 (`tfwprov --record`) and T2 done, T3 and T4 wait on the owner — [#53](../../issues/53) — open
 
 ## Dependencies
 
-- go-xkms tags the backend registry hook — done; pinned go-xkms v0.57.0-alpha in `xkms/go.mod`.
+- go-xkms tags the backend registry hook — done; `xkms/go.mod` requires go-xkms v0.65.0-alpha.
 - Here: [#28](../../issues/28) phases B and C, tagged `xkms/v0.2.0-alpha`.
 - go-quicbaas registers the adapter in its composition — [go-trusted-platform#771](../../../go-trusted-platform/issues/771), [go-xkms#1440](../../../go-xkms/issues/1440).
 - go-xkms removes its AVR backend — [go-xkms#1439](../../../go-xkms/issues/1439).
@@ -70,6 +70,6 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - go-xkms profiles the possession CSR and verifies the DICE evidence — [go-xkms#1441](../../../go-xkms/issues/1441).
 - go-trusted-platform enrolls devices — [go-trusted-platform#696](../../../go-trusted-platform/issues/696), [go-trusted-platform#772](../../../go-trusted-platform/issues/772).
 - Downstream: go-xkms and go-trusted-platform import `sdk/go`, so it keeps zero in-house dependencies.
-- Downstream: `v0.5.0-alpha`, the first tag that carries the OP-TEE TA's `SEAL` and `UNSEAL` (#288, landed in #327 on 2026-11-08, after v0.4.2-alpha) for go-xkms's sealed blob (owner ruling 586) — the tag waits for a green main and the release checklist; no release lane yet
+- Downstream: `v0.5.0-alpha`, the first repository tag that carries the OP-TEE TA's `SEAL` and `UNSEAL` (#288, landed in #327 on 2026-11-08, after v0.4.2-alpha) for go-xkms's sealed blob (owner ruling 586). `sdk/go/v0.5.0-alpha` is tagged and `xkms/go.mod` requires it; the repository tag `v0.5.0-alpha` waits for a green main and the release checklist, no release lane yet.
 - Standards watch: draft-ietf-suit-manifest, pinned -37 — `src/core/suit.c`, `tools/suit-emit/`.
 - Standards watch: draft-ietf-suit-mti, pinned -23 — `src/core/suit.c` (the ES256 profile's authentication half).
