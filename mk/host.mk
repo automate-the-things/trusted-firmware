@@ -150,7 +150,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_provision.c test/unit/test_provision_mutate.c test/unit/test_auth_mutate.c test/unit/test_auth_session_mutate.c test/unit/test_auth_robust.c test/unit/test_alias.c test/unit/test_alias_mutate.c \
                             test/unit/test_csr.c test/unit/test_csr_mutate.c test/unit/test_csr_alg.c \
                             test/unit/test_model_p256.c \
-                            test/unit/test_tier_atecc608a_mutate.c \
+                            test/unit/test_tier_atecc608a_mutate.c test/unit/test_image_key.c \
                             test/unit/test_tfwsim_main_mutate.c \
                            test/unit/test_suit_emit_main_mutate.c \
                             test/unit/test_bus_element.c test/unit/test_mps2_bus.c test/unit/test_mps2_spi_row.c test/unit/test_mps2_pwm.c test/unit/test_mps2_tone.c test/unit/test_mps2_onewire.c test/unit/test_mps2_gpio_line.c test/unit/test_cm_hal_eeprom.c test/unit/test_cm_pulse.c test/unit/test_stm32h5_eeprom.c test/unit/test_mcxn94x_eeprom.c test/unit/test_rp2350_eeprom.c test/unit/test_rp2350_uart.c \
@@ -1802,7 +1802,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_board_frdm-imx95-m7_adc_pwm_base \
                     $(HOST_DIR)/test_platform_bake $(HOST_DIR)/test_platform_bake_mutate \
                     $(HOST_DIR)/test_optee_ta \
-                    $(HOST_DIR)/test_tier_atecc608a_mutate \
+                    $(HOST_DIR)/test_tier_atecc608a_mutate $(HOST_DIR)/test_image_key \
                     $(HOST_DIR)/test_tfwsim_main_mutate \
                     $(HOST_DIR)/test_suit_emit_main_mutate $(HOST_DIR)/test_suit_emit_main_unbound \
                     $(HOST_DIR)/test_app_none $(HOST_DIR)/test_app_example \
@@ -2336,7 +2336,8 @@ coverage:
 	@# So is the soft tier's operator check, src/crypto/soft/verify_p256.c
 	@# (test_verify_p256), and the MPS2 boards' memory image store,
 	@# src/store/mem.c (test_store_mem, a boot suite). tfwsim's software tier
-	@# seam, tools/tfwsim/tier_soft.c, is in (test_tier_soft_mutate).
+	@# seam, tools/tfwsim/tier_soft.c, is in (test_tier_soft_mutate). So is
+	@# tfwsim-manifest's image-slot key, tools/tfwsim/image_key.c (test_image_key).
 	@# src/third_party/ is out: vendored code, measured by its own upstream.
 	@gcovr --root . --filter 'src/(proto|core|caps)/' --filter 'boards/' \
 	       --filter 'boot/boot_(image|measure|ota|platform|policy|session|request|entry|stage|stage_none|swap|swap_none|trial|store|handoff|cose)\.c' \
@@ -2345,7 +2346,7 @@ coverage:
 	       --filter 'src/net/(netcfg|w5100|w5500|w5x00|dhcp|dhcp_none)\.c' \
 	       --filter 'src/crypto/optiga/optiga_(i2c|cmd|crypto)\.c' \
 	       --filter 'src/store/(spi_nor|mem)\.c' --filter 'src/crypto/soft/verify_p256\.c' \
-	       --filter 'tools/image-seal/seal\.c' --filter 'tools/tfwsim/(eth_socket|tier_soft)\.c' \
+	       --filter 'tools/image-seal/seal\.c' --filter 'tools/tfwsim/(eth_socket|tier_soft|image_key)\.c' \
 	       --filter 'boot/measure/measure_(soft|atecc608a)\.c' \
 	       --filter 'boot/tier/cdi_(soft|atecc)\.c' \
 	       --filter 'boot/verify/(verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c' \
@@ -3050,6 +3051,15 @@ $(HOST_DIR)/test_tier_atecc608a_mutate: test/unit/test_tier_atecc608a_mutate.c t
                                         boot/boot_handoff.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
                                         src/proto/crc16.c src/proto/crc16_update.c \
                                         src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itools/tfwsim $(MODEL_INC) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# tfwsim-manifest's image-slot key (tools/tfwsim/image_key.c) on the element
+# model: the provisioned slot verifies the seed's key and no other (#163).
+$(HOST_DIR)/test_image_key: test/unit/test_image_key.c tools/tfwsim/image_key.c \
+                            $(ELEMENT_MODEL) src/crypto/atecc608a/atecc.c test/mock/hal_mock.c \
+                            boot/boot_handoff.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                            src/proto/crc16.c src/proto/crc16_update.c \
+                            src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itools/tfwsim $(MODEL_INC) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # tfwsim's shared loop (tools/tfwsim/main.c), included by the test with its
