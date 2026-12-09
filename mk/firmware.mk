@@ -335,7 +335,7 @@ endif
 # OTA_ACTIVATE is every stager's: OTA_END does not write the MARK, so a single-slot board without it could never install what it staged.
 STAGE_SRCS += src/core/ota_activate.c src/core/ota_auth.c
 # Its manifest check where the board links the SUIT reader; the stub where it does not, which leaves the image to tfw-boot's signature.
-STAGE_SRCS += $(if $(MANIFEST_SRCS),src/core/ota_manifest.c boot/boot_image.c,src/core/ota_manifest_none.c)
+STAGE_SRCS += $(if $(MANIFEST_SRCS),src/core/ota_manifest.c boot/boot_image.c $(BOARD_OTA_GATE_SRCS),src/core/ota_manifest_none.c)
 STAGE_DEFS := -DTFW_FEATURE_OTA_STAGE=1 -DTFW_FEATURE_OTA_ACTIVATE=1
 else
 STAGE_SRCS := src/core/ota_stage_none.c
@@ -513,6 +513,8 @@ $(patsubst %.c,$(FW_DIR)/%.o,$(CRYPTO_SRCS)): FW_CFLAGS += -Dtfw_crypto_tier=tfw
 endif
 # The STM32H5 provider turns the HASH, RNG and PKA clocks on through the SoC's RCC, named in the SoC's soc_regs.h, which it includes by its own name.
 $(FW_DIR)/src/crypto/stm32h5/provider.o: FW_CFLAGS += -I$(HAL_DIR)/stm32h5
+# The i.MX 95 enclave provider includes the SoC's enclave message layer, ele_mu.h, by its own name.
+$(FW_DIR)/src/crypto/ele/provider.o: FW_CFLAGS += -I$(HAL_DIR)/imx95
 # The RP2350's flash EEPROM includes tfw-boot's flash helper by its own name, as the boot's files do: a path through hal/reads to lint-arch-leak as ESP-IDF.
 $(FW_DIR)/src/hal/cortex-m/rp2350/hal_eeprom.o: FW_CFLAGS += -Iboot/hal/cortex-m/rp2350
 # The MCXN947's ELS provider reads tfw-boot's boot_els.h, which includes the SoC's ELS driver header, els.h, by its own name, as tfw-boot's build reaches it.

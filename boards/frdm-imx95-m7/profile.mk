@@ -19,20 +19,19 @@ RAM_BUDGET     := 65536
 FLASH_TOTAL    := 262144
 RAM_TOTAL      := 262144
 
-APP_BASE       := 0x00008000
+# AHAB alone (docs/plans/1440.md O6, owner ruling 1881 TF-1 (a)): the ROM and the System Manager are layer 0 and start the M7 from its vector at the ITCM base, so this board has no tfw-boot region (no BOOT_SECTION, BOOT_BASE or BOOT_BUDGET; scripts/board-check.py, the part's boot="soc") and the application links at ITCM 0.
+APP_BASE       := 0x00000000
+
+# With no tfw-boot to check a staged trailer at the next reset, OTA_ACTIVATE's manifest check (src/core/ota_manifest.c) is the install-time gate in the running M7 (docs/plans/1440.md slice 11): trailer v1 with board id 0x41, the SUIT gate with the software floor (O10 (a)), then the trailer's signature under the pinned image key (O7 (a)). Linked with the manifest check, where the board stages an image.
+BOARD_OTA_GATE_SRCS := src/core/ota_gate_imx95.c
 RAM_BASE       := 0x20000000
 RAM_END        := 0x2003FFFF
 
-# The region tfw-boot measures (mk/release.mk's provenance): the application slot, TFW_APP_REGION_BASE and TFW_APP_REGION_SIZE in board_profile.h.
+# The region the release's provenance measures (mk/release.mk): the application, TFW_APP_REGION_BASE and TFW_APP_REGION_SIZE in board_profile.h.
 FWHASH_BASE    := $(APP_BASE)
 FWHASH_SIZE    := $(FLASH_BUDGET)
 
-# Tfw-boot's geometry, reserved for its port; mk/arch/cortex-m.mk computes the load limit from it.
-BOOT_SECTION   := 32768
-BOOT_BASE      := 0x00000000
-BOOT_BUDGET    := 32768
-
-# IMX_BOOT=1: the image the boot container carries, linked and measured from ITCM 0 in its own BUILD_DIR (FW_DIR suffix -imxboot).
+# IMX_BOOT=1: the image the boot container carries. It links at the same ITCM base as the default image but leaves the resource table out (below), so it builds in its own BUILD_DIR (FW_DIR suffix -imxboot).
 IMX_BOOT       ?= 0
 ifneq ($(filter-out 0 1,$(IMX_BOOT)),)
 $(error IMX_BOOT is 0 or 1, not "$(IMX_BOOT)")
@@ -40,17 +39,17 @@ endif
 ifeq ($(IMX_BOOT),1)
 # Absolute paths: build/, ./build and the repo's absolute build/ all match.
 ifeq ($(abspath $(BUILD_DIR)),$(abspath build))
-$(error IMX_BOOT=1 links the application at ITCM 0, not the slot: give it its own BUILD_DIR (make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware), or the ELF linked for the other mode is reused)
+$(error IMX_BOOT=1 links the boot container's image, which has no resource table: give it its own BUILD_DIR (make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware), or the ELF linked for the other mode is reused)
 endif
-APP_BASE       := 0x00000000
-FWHASH_BASE    := $(APP_BASE)
 BOARD_FEATURES_ON += IMXBOOT
 # No resource table: remoteproc is development-only and the M7 is closed to the A55 outside it (owner ruling 1873 item 459, Q7; #50). The default image, the one remoteproc loads, keeps it.
 BOARD_HAL_OPTIONAL += src/hal/cortex-m/imx95/rsc_table.c
 endif
 
-# The soft root until the EdgeLock enclave tier lands: the row's key tier is the enclave, and this slice does not touch it.
-BOARD_TIERS    := soft
+# The soft root, and CRYPTO=ele: the EdgeLock secure enclave as the key tier (src/crypto/ele/provider.c over the HAL's ele_mu.c, tier TFW_CRYPTO_SOC_ENCLAVE). Built, not run: TFW_IMX95_ELE_MU_BASE is zero until its citation lands (docs/plans/1440.md item 10), so tfw_crypto_init refuses and sends nothing.
+BOARD_TIERS    := soft ele
+ARCH_CRYPTO_TIERS  := ele
+ARCH_CRYPTO_SRCS_ele = src/crypto/sha256.c src/crypto/ele/provider.c
 
 # PWM on the M7's TPM (src/hal/cortex-m/imx95/hal_pwm.c), off by default: the TPM instance the System Manager gives the M7 is open (imx95-design.md question 17), so TFW_IMX95_TPM_BASE is zero and every PWM call answers unsupported.
 PWM               ?= 0

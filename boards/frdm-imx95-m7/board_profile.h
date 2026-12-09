@@ -5,7 +5,11 @@
  * the generic Cortex-M port. The board is NXP UM12527 ("FRDM-IMX95-PRO Board
  * User Manual", Rev. 1.0), the SoC NXP IMX95RM ("i.MX 95 Applications
  * Processor Reference Manual"), which this project does not hold: every SoC
- * fact here and in src/hal/cortex-m/imx95/ is TO CONFIRM against it.
+ * fact here and in src/hal/cortex-m/imx95/ is TO CONFIRM against it, except
+ * where a citation is given: the board read of 2026-11-14 confirms the
+ * LPUART7, GPIO1 to GPIO5 and TPM bases (docs/multi-arch/imx95-design.md
+ * section 9.4.1), and the SCMI channel below cites IMX95RM Rev. 7. What stays
+ * TO CONFIRM is listed under slice 9 of docs/plans/1440.md.
  *
  * The byte link is LPUART7, the M7 console on port 2 of the board, on
  * GPIO_IO36/37 at ALT2 (owner ruling 1243, #474; PR #449 bench record
@@ -18,13 +22,27 @@
  * M7, so the HAL muxes nothing: a pin the configuration did not give the M7
  * does not move.
  *
- * The board id is PROVISIONAL (boards/frdm-imx95-m7/profile.mk).
+ * The board id is 0x41, confirmed (docs/plans/1440.md O16, owner ruling 1881
+ * TF-1; docs/boards/board-id-registry.md).
  */
 #ifndef TFW_BOARD_FRDM_IMX95_M7_H
 #define TFW_BOARD_FRDM_IMX95_M7_H
 
 #define TFW_BOARD_NAME "frdm-imx95-m7"
-#define TFW_BOARD_ID   0x41u   /* provisional */
+#define TFW_BOARD_ID   0x41u
+
+/* No tfw-boot (AHAB alone, docs/plans/1440.md O6): OTA_ACTIVATE's manifest
+ * check runs the M7's own install-time gate on the kept staged trailer
+ * (src/core/ota_gate_imx95.c, slice 11; include/tfw/config.h). */
+#define TFW_OTA_INSTALL_GATE(p, raw, tr, digest, len, env, env_len) \
+    tfw_imx95_ota_gate((p), (raw), (digest), (len), (env), (env_len))
+#define TFW_OTA_GATE_TRAILER_LEN 128u
+
+/* UUIDv5(TFW_SUIT_VENDOR_ID, "frdm-imx95-m7"): the SUIT class id a manifest
+ * for this board names, so the M7's install-time gate (#1440 slice 11) binds.
+ * 1f552c3e-d5c1-5c82-a908-e8c3912522d9. */
+#define TFW_SUIT_CLASS_ID { 0x1fu, 0x55u, 0x2cu, 0x3eu, 0xd5u, 0xc1u, 0x5cu, 0x82u, \
+                            0xa9u, 0x08u, 0xe8u, 0xc3u, 0x91u, 0x25u, 0x22u, 0xd9u }
 
 /* The policy-set and script class ids, UUIDv5(TFW_SUIT_VENDOR_ID,
  * "frdm-imx95-m7/policy") and (..., "frdm-imx95-m7/script")
@@ -76,7 +94,8 @@
 #endif
 /* Tone on a GPT compare interrupt toggling pin 1 (src/hal/cortex-m/imx95/
  * hal_tone.c), off by default: the timer's base is TO CONFIRM (imx95-design.md
- * question 17) and the soft:TONE=1 row builds it. */
+ * question 17; docs/plans/1440.md slice 9) and the soft:TONE=1 row builds
+ * it. */
 #if defined(TFW_CM_TONE)
 #define TFW_FEATURE_TONE    1
 #define TFW_TONE_PIN        1u   /* GPIO2_IO01 */
@@ -104,11 +123,13 @@
 
 /* The M7's core clock, which SysTick counts. The System Manager configuration
  * sets it; 800 MHz is the part's M7 maximum (NXP IMX95CEC, the i.MX 95 data
- * sheet; TO CONFIRM against the configuration trusted-imx95 ships). */
+ * sheet; TO CONFIRM against the configuration trusted-imx95 ships,
+ * docs/plans/1440.md slice 9). */
 #define TFW_CM_CPU_HZ 800000000uL
 
 /* LPUART7's functional clock root, the 24 MHz oscillator (TO CONFIRM: the
- * System Manager configuration sets the root). The baud divisor counts it. */
+ * System Manager configuration sets the root; docs/plans/1440.md slice 9).
+ * The baud divisor counts it. */
 #define TFW_IMX95_LPUART_CLK_HZ 24000000uL
 
 /* The LPI2C instance the M7's I2C uses (src/hal/cortex-m/imx95/hal_bus.c).
@@ -116,7 +137,8 @@
  * (docs/multi-arch/imx95-design.md questions 13 and 17), so the base is zero:
  * unsupported, every I2C call answers TFW_ERR_UNSUPPORTED and touches no
  * register. Its functional clock root, which the divisor counts, is the 24 MHz
- * oscillator as the LPUART's (TO CONFIRM: the configuration sets the root). */
+ * oscillator as the LPUART's (TO CONFIRM: the configuration sets the root;
+ * docs/plans/1440.md slice 9). */
 #define TFW_IMX95_LPI2C_BASE    0x00000000uL
 #define TFW_IMX95_LPI2C_CLK_HZ  24000000uL
 
@@ -125,8 +147,10 @@
  * base), and which one the System Manager gives the M7 is open
  * (docs/multi-arch/imx95-design.md question 17): zero, unsupported, until it
  * is known; every PWM call answers TFW_ERR_UNSUPPORTED and touches no
- * register. Its clock root, the 24 MHz oscillator as LPUART7's, is TO
- * CONFIRM: the System Manager configuration sets it. No image overrides the
+ * register. The six instances' bases are confirmed by the board read
+ * (imx95-design.md section 9.4.1); which one is the M7's is not. Its clock
+ * root, the 24 MHz oscillator as LPUART7's, is TO CONFIRM: the System Manager
+ * configuration sets it (docs/plans/1440.md slice 9). No image overrides the
  * base; mk/host.mk's test_board_frdm-imx95-m7_pwm_base passes a stand-in one
  * so the board's PWM pin mapping is checked as it will be once it is known. */
 #ifndef TFW_IMX95_TPM_BASE
@@ -148,15 +172,16 @@
 #define TFW_IMX95_PWM_LIVE (TFW_IMX95_TPM_BASE != 0u && TFW_IMX95_PWM_PAD_HANDOFF)
 #define TFW_IMX95_TPM_CLK_HZ  24000000uL
 
-/* Flash geometry for tfw-boot, as addresses in the M7's ITCM. TFW_FLASH_TOTAL
- * is the ITCM's end (include/tfw/boot.h asserts both regions fit below it and
- * do not overlap). The application region is the code budget, FLASH_BUDGET.
- * An IMX_BOOT=1 image (profile.mk, #473) is linked and measured from ITCM 0;
- * these stay the slot's, since only tfw-boot and OTA staging read them and
- * this board builds neither. */
-#define TFW_BOOT_REGION_BASE  0x00000000uL
-#define TFW_BOOT_REGION_SIZE  0x00008000uL   /* 32 KiB, BOOT_SECTION */
-#define TFW_APP_REGION_BASE   0x00008000uL
+/* Flash geometry, as addresses in the M7's ITCM. AHAB alone (docs/plans/
+ * 1440.md O6, owner ruling 1881 TF-1 (a)): the ROM and the System Manager are
+ * layer 0 and start the M7 at the ITCM base, so there is no tfw-boot region
+ * (size 0, as on the ESP32 boards) and the application region starts at ITCM 0
+ * in both images, the default one and IMX_BOOT=1's (profile.mk). TFW_FLASH_TOTAL
+ * is the ITCM's end (include/tfw/boot.h asserts the regions fit below it). The
+ * application region is the code budget, FLASH_BUDGET. */
+#define TFW_BOOT_REGION_SIZE  0uL
+#define TFW_BOOT_REGION_BASE  TFW_FLASH_TOTAL
+#define TFW_APP_REGION_BASE   0x00000000uL
 #define TFW_APP_REGION_SIZE   0x00030000uL   /* 192 KiB, FLASH_BUDGET */
 #define TFW_FLASH_TOTAL       0x00040000uL   /* 256 KiB of ITCM */
 
@@ -218,7 +243,10 @@
 /* The SAR ADC instance the System Manager gives the M7 (src/hal/cortex-m/
  * imx95/sar_adc.h), open as design questions 13 and 17 are. TO CONFIRM
  * against IMX95RM and the pinned MIMX9596_cm7.h or imx95.dtsi
- * (docs/reference/README.md); no pinned source is held yet, so it stays zero,
+ * (docs/reference/README.md; docs/plans/1440.md slice 9). The board read
+ * saw adc@44530000, owned by Linux in the stock image (imx95-design.md
+ * section 9.4.1), which does not say the M7's instance; no pinned source is
+ * held yet, so it stays zero,
  * which means unsupported: init succeeds, every read answers
  * TFW_ERR_UNSUPPORTED, and no register is touched. */
 #ifndef TFW_IMX95_ADC_BASE
