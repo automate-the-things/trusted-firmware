@@ -32,7 +32,10 @@ class NanoRowsTest(unittest.TestCase):
         got = make("firmware-matrix-list")
         self.assertEqual(0, got.returncode, got.stderr)
         nano = [line.split() for line in got.stdout.splitlines() if line.startswith("atmega328p ")]
-        self.assertEqual([["atmega328p", "atecc608a"]], nano)
+        # The element tier, and the same with Ethernet on either shield (#55 Q1, ruling 1881).
+        self.assertEqual([["atmega328p", "atecc608a"],
+                          ["atmega328p", "atecc608a", "ETH=1"],
+                          ["atmega328p", "atecc608a", "ETH=1", "ETH_CHIP=w5500"]], nano)
 
     def test_crypto_soft_on_the_nano_is_refused(self):
         got = make("board-tiers", "BOARD=atmega328p", "CRYPTO=soft")

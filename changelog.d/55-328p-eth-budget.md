@@ -1,0 +1,1 @@
+- ATmega328P: the element-tier `ETH=1` image builds (#55 Q1, option (a)). The flash budget is the 28 672-byte application region below tfw-boot; RAM trimmed by 112 bytes (no handoff CDI copy on tiers whose provider never reads it, UART rings 32 RX / 16 TX). `make firmware-matrix` builds the W5100 and W5500 rows. Refs #55
