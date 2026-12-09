@@ -115,6 +115,8 @@ func TestUnknownEnumsReadAsUnrecognised(t *testing.T) {
 		{CryptoSoftware.String(), "software"},
 		{CryptoSecureElement.String(), "secure-element"},
 		{CryptoTPM2.String(), "tpm2-discrete"},
+		{CryptoTrustZone.String(), "trustzone"},
+		{CryptoSoCEnclave.String(), "soc-enclave"},
 	} {
 		require.Equal(t, tc.want, tc.got)
 	}
