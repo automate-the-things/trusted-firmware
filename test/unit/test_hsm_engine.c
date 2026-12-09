@@ -49,7 +49,7 @@ static const uint8_t SCRIPT_B[] = { 0x83u, 0x01u, 0x04u, 0x02u };
  *   S1: [keys-lock, shutdown], wipe
  *   S2: [record, keys-wipe, phy-off]
  *   S3: script A
- *   S4: script B, wipe
+ *   S4: script B (no wipe: S4 is reported, and the reader refuses a wipe on it)
  *   S6: [record], wipe
  * Policy 1:
  *   S5: [record] */
@@ -59,7 +59,7 @@ static const uint8_t SET_A[] = {
     0x83u, 0x01u, 0x82u, 0x03u, 0x05u, 0xF5u,
     0x83u, 0x02u, 0x83u, 0x06u, 0x04u, 0x01u, 0xF4u,
     0x83u, 0x03u, 0x58u, 0x20u, DIG_A, 0xF4u,
-    0x83u, 0x04u, 0x58u, 0x20u, DIG_B, 0xF5u,
+    0x83u, 0x04u, 0x58u, 0x20u, DIG_B, 0xF4u,
     0x83u, 0x06u, 0x81u, 0x06u, 0xF5u,
     0x81u, 0x83u, 0x05u, 0x81u, 0x06u, 0xF4u,
     0x03u, 0xA0u, 0x04u, 0x19u, 0x03u, 0xE8u, 0x05u, 0x19u, 0x01u, 0xF4u,
@@ -72,7 +72,7 @@ static const uint8_t SET_E[] = {
     0x83u, 0x01u, 0x82u, 0x03u, 0x05u, 0xF5u,
     0x83u, 0x02u, 0x83u, 0x06u, 0x04u, 0x01u, 0xF4u,
     0x83u, 0x03u, 0x58u, 0x20u, DIG_A, 0xF4u,
-    0x83u, 0x04u, 0x58u, 0x20u, DIG_B, 0xF5u,
+    0x83u, 0x04u, 0x58u, 0x20u, DIG_B, 0xF4u,
     0x83u, 0x06u, 0x81u, 0x06u, 0xF5u,
     0x81u, 0x83u, 0x05u, 0x81u, 0x06u, 0xF4u,
     0x03u, 0xA1u, 0x01u, 0x42u, 0x01u, 0x02u,
@@ -96,6 +96,14 @@ static const uint8_t SET_D[] = {
     0x81u, 0x83u, 0x03u, 0x58u, 0x20u, DIG_A, 0xF4u,
     0x03u, 0xA0u, 0x04u, 0x19u, 0x03u, 0xE8u, 0x05u, 0x19u, 0x01u, 0xF4u,
 };
+/* One policy, S2: script B, wipe. A scripted wipe on a signal the M7
+ * observes (SET_A's S4 cannot carry one). Heartbeat 1000 ms, W 500 ms. */
+static const uint8_t SET_SCRIPTED_WIPE[] = {
+    0xA5u, 0x01u, 0x01u, 0x02u, 0x81u, 0x81u,
+    0x83u, 0x02u, 0x58u, 0x20u, DIG_B, 0xF5u,
+    0x03u, 0xA0u, 0x04u, 0x19u, 0x03u, 0xE8u, 0x05u, 0x19u, 0x01u, 0xF4u,
+};
+
 /* SET_A with signal 7 where S2 is: refused by the reader. */
 static const uint8_t SET_BAD[] = {
     0xA5u, 0x01u, 0x01u, 0x02u, 0x81u, 0x81u, 0x83u, 0x07u, 0x81u, 0x01u, 0xF4u,
@@ -416,13 +424,20 @@ static void test_r3_a_scripted_rule_wipes_only_by_its_flag(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
     TEST_ASSERT_EQUAL(TFW_OK, script(SCRIPT_B, sizeof SCRIPT_B));
+    tfw_hsm_verdict(&h, TFW_HSM_VERDICT_COMPROMISED, 0u);
     tfw_hsm_signal(&h, S4, 0u);
     ACTS(TFW_HSM_ACT_PHY_OFF, TFW_HSM_ACT_POWER_OFF);
     TEST_ASSERT_EQUAL_UINT8(0u, h.wiped);
     tfw_hsm_init(&h, 0u);
-    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_SCRIPTED_WIPE, 1u, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, script(SCRIPT_B, sizeof SCRIPT_B));
+    tfw_hsm_signal(&h, S2, 0u);
+    ACTS(TFW_HSM_ACT_PHY_OFF, TFW_HSM_ACT_POWER_OFF);
+    TEST_ASSERT_EQUAL_UINT8(0u, h.wiped);
+    tfw_hsm_init(&h, 0u);
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_SCRIPTED_WIPE, 1u, 0u));
     tfw_hsm_verdict(&h, TFW_HSM_VERDICT_COMPROMISED, 0u);
-    tfw_hsm_signal(&h, S4, 0u);
+    tfw_hsm_signal(&h, S2, 0u);
     ACTS(TFW_HSM_ACT_KEYS_WIPE, LOCK);
     TEST_ASSERT_EQUAL_UINT8(1u, h.wiped);
 }
@@ -460,6 +475,36 @@ static void test_r3_a_refused_or_silent_wipe_is_not_done_and_locks_down(void)
         TEST_ASSERT_EQUAL_UINT8(0u, h.wiped);
         TEST_ASSERT_EQUAL_UINT8(1u, h.locked);
     }
+}
+
+/* R3 (question 3, plan 50 slice 1): a signal the A55 reports, with the A55's
+ * compromised verdict inside W, runs its rule's other actions and never the
+ * wipe, whether the rule's wipe is its own flag or its script's. */
+static void test_r3_a_reported_signal_never_wipes(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, script(SCRIPT_B, sizeof SCRIPT_B));
+    tfw_hsm_verdict(&h, TFW_HSM_VERDICT_COMPROMISED, 0u);
+    tfw_hsm_report(&h, S1, 10u);
+    ACTS(TFW_HSM_ACT_KEYS_LOCK, TFW_HSM_ACT_SHUTDOWN);
+    tfw_hsm_report(&h, S4, 20u);
+    ACTS(TFW_HSM_ACT_PHY_OFF, TFW_HSM_ACT_POWER_OFF);
+    TEST_ASSERT_EQUAL_UINT8(0u, h.wiped);
+    TEST_ASSERT_EQUAL_UINT8(0u, h.locked);
+}
+
+/* R3: the same rule and verdict, the signal the M7's own: the wipe, then
+ * lockdown. */
+static void test_r3_an_observed_signal_with_a_verdict_wipes(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_A, 1u, 0u));
+    tfw_hsm_verdict(&h, TFW_HSM_VERDICT_COMPROMISED, 0u);
+    tfw_hsm_report(&h, S1, 10u);
+    ACTS(TFW_HSM_ACT_KEYS_LOCK, TFW_HSM_ACT_SHUTDOWN);
+    tfw_hsm_signal(&h, S1, 20u);
+    ACTS(TFW_HSM_ACT_KEYS_WIPE, LOCK);
+    TEST_ASSERT_EQUAL_UINT8(1u, h.wiped);
+    TEST_ASSERT_EQUAL_UINT8(1u, h.locked);
 }
 
 static void test_r4_a_verdict_alone_acts_on_nothing(void)
@@ -1060,9 +1105,19 @@ static void test_a6_r2_p_actions_are_recorded_and_the_wipe_is_not(void)
     tfw_hsm_record_erase();
     tfw_hsm_signal(&h, S4, 300u);
     ACTS(TFW_HSM_ACT_PHY_OFF, TFW_HSM_ACT_POWER_OFF);
-    /* S4's rule is wipe-enabled, so it consults V (none received: clear). */
-    TEST_ASSERT_EQUAL_UINT8(4u, tfw_hsm_record_count());
+    TEST_ASSERT_EQUAL_UINT8(3u, tfw_hsm_record_count());
     rec_is(0u, TFW_HSM_REC_SIGNAL, S4, TFW_OK, 300u);
+    rec_is(1u, TFW_HSM_REC_ACTION, TFW_HSM_ACT_PHY_OFF, TFW_OK, 300u);
+    rec_is(2u, TFW_HSM_REC_ACTION, TFW_HSM_ACT_POWER_OFF, TFW_OK, 300u);
+    /* A wipe-enabled scripted rule consults V first (none received: clear). */
+    tfw_hsm_init(&h, 0u);
+    TEST_ASSERT_EQUAL(TFW_OK, SET(SET_SCRIPTED_WIPE, 1u, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, script(SCRIPT_B, sizeof SCRIPT_B));
+    tfw_hsm_record_erase();
+    tfw_hsm_signal(&h, S2, 300u);
+    ACTS(TFW_HSM_ACT_PHY_OFF, TFW_HSM_ACT_POWER_OFF);
+    TEST_ASSERT_EQUAL_UINT8(4u, tfw_hsm_record_count());
+    rec_is(0u, TFW_HSM_REC_SIGNAL, S2, TFW_OK, 300u);
     rec_is(1u, TFW_HSM_REC_DECISION, TFW_HSM_VERDICT_CLEAR, TFW_OK, 300u);
     rec_is(2u, TFW_HSM_REC_ACTION, TFW_HSM_ACT_PHY_OFF, TFW_OK, 300u);
     rec_is(3u, TFW_HSM_REC_ACTION, TFW_HSM_ACT_POWER_OFF, TFW_OK, 300u);
@@ -1159,6 +1214,8 @@ int main(void)
     RUN_TEST(test_r3_a_scripted_rule_wipes_only_by_its_flag);
     RUN_TEST(test_r3_an_unacknowledged_wipe_is_not_counted_done);
     RUN_TEST(test_r3_a_refused_or_silent_wipe_is_not_done_and_locks_down);
+    RUN_TEST(test_r3_a_reported_signal_never_wipes);
+    RUN_TEST(test_r3_an_observed_signal_with_a_verdict_wipes);
     RUN_TEST(test_r4_a_verdict_alone_acts_on_nothing);
     RUN_TEST(test_r5_silence_past_the_heartbeat_period_locks_down);
     RUN_TEST(test_r6_lockdown_then_any_input_is_still_locked_down);

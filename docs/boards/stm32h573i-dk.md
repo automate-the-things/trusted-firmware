@@ -28,7 +28,7 @@ read at one commit each:
 | Pin table | `zephyrproject-rtos/hal_stm32` @ `9dd7ccaefb5df6bf750d4d52cfd4b88eed2d0923` | `dts/st/h5/stm32h573iikxq-pinctrl.dtsi` |
 
 The repositories are on github.com. The reference manual RM0481 and the
-datasheet DS14053 have not been read, so a register's behaviour that only they
+datasheet DS14121 have not been read, so a register's behaviour that only they
 state is **not confirmed** and is named below where the port leans on it.
 
 ## The board
@@ -37,7 +37,7 @@ state is **not confirmed** and is named below where the port leans on it.
 |---|---|---|
 | Board id | `0x43`, recorded in [`board-id-registry.md`](board-id-registry.md) | `boards/stm32h573i-dk/board_profile.h` |
 | MCU | STM32H573II | UM3143, *Discovery kit with STM32H573II MCU*, introduction; revision and section not confirmed |
-| Core | Arm Cortex-M33 with TrustZone, 250 MHz | ST product page *STM32H573II* (a web page, no document number); not confirmed against the datasheet DS14053 |
+| Core | Arm Cortex-M33 with TrustZone, 250 MHz | ST product page *STM32H573II* (a web page, no document number); not confirmed against the datasheet DS14121 |
 | Flash | 2 Mbytes at `0x08000000` (Non-secure alias), two banks of 1 Mbyte, 8 Kbyte sectors | CMSIS header: `FLASH_BASE_NS`, `FLASH_SIZE_DEFAULT`, `FLASH_BANK_SIZE`, `FLASH_SECTOR_SIZE` |
 | RAM | 640 Kbytes; the port uses SRAM1, 256 Kbytes at `0x20000000` | ST product page *STM32H573II*; CMSIS header: `SRAM1_BASE_NS`, `SRAM1_SIZE` |
 | Debug probe | STLINK-V3EC on the board, with mass storage, a Virtual COM port and a debug port | UM3143, introduction (features) |
@@ -91,7 +91,7 @@ is in [`../reference/README.md`](../reference/README.md).
 | | | Source |
 |---|---|---|
 | Kernel clock | HCLK (CCIPR5 ADCDACSEL 0), so no PLL starts and `TFW_CM_CPU_HZ` stays the core's: 64 MHz | `stm32h5xx_ll_rcc.h` `LL_RCC_ADCDAC_CLKSOURCE_HCLK` |
-| ADC clock | the kernel clock over 2 (CCR CKMODE 0, PRESC 1): 32 MHz. The ADC's highest clock is in DS14053, not read, so the slower of the dividers that need no PLL is taken | `stm32h5xx_ll_adc.h` `LL_ADC_CLOCK_ASYNC_DIV2` |
+| ADC clock | the kernel clock over 2 (CCR CKMODE 0, PRESC 1): 32 MHz. The ADC's highest clock is in DS14121, not read, so the slower of the dividers that need no PLL is taken | `stm32h5xx_ll_adc.h` `LL_ADC_CLOCK_ASYNC_DIV2` |
 | Sample time | 640.5 ADC clock cycles on every channel, the longest, so a high-impedance source settles: about 20 µs a sample | `stm32h5xx_ll_adc.h` `LL_ADC_SAMPLINGTIME_640CYCLES_5` |
 | Bring-up | out of deep power-down, regulator on and 20 µs waited, single-ended calibration, 4 ADC clock cycles, ADEN then ADRDY; 12 bits, right aligned, single conversion, an overrun overwrites. INP0's pin switch (OR OP0) is on | HAL: `HAL_ADC_Init`, `ADC_Enable`, `HAL_ADCEx_Calibration_Start`; `stm32h5xx_ll_adc.h` `LL_ADC_DELAY_INTERNAL_REGUL_STAB_US`, `LL_ADC_DELAY_CALIB_ENABLE_ADC_CYCLES`, `LL_ADC_EnableChannel0_GPIO` |
 | Poll bound | 10 ms on the calibration, ADRDY and EOC, past each; a miss is `TFW_ERR_TIMEOUT` | the calibration's length is RM0481's, not read, so the longer bound is taken |
@@ -126,7 +126,7 @@ voltage, so it shows only that a high level reads high.
 count (no source wired on the bench; issue to file: wire a divider or the
 3V3/GND header pins to A0 to A5 and record the counts). `adc-ref internal`
 is refused on this build, so VREFINT cannot stand in for it. Also not
-confirmed against RM0481 and DS14053: the ADC's highest clock and so the
+confirmed against RM0481 and DS14121: the ADC's highest clock and so the
 divider; the calibration's length; that 640.5 cycles is the sample time a
 header source needs. The register model in `test/unit/test_stm32h5_adc.c`
 checks the order and the values written.
@@ -146,7 +146,7 @@ tfw-boot stm32h573i-dk flash   8756 / 32768    ram  8516 / 262144 (soft tier, p2
 
 | | | Source |
 |---|---|---|
-| TrustZone-M | yes: Armv8-M with the Security Extension | ST product page *STM32H573II*; not confirmed against DS14053 |
+| TrustZone-M | yes: Armv8-M with the Security Extension | ST product page *STM32H573II*; not confirmed against DS14121 |
 | ST's secure world | **STM32Trust TEE Secure Manager** (STM32TRUSTEE-SM): a PSA-compliant secure world for Armv8-M, with secure boot, cryptography, internal trusted storage, initial attestation and firmware update. **Not taken** as this project's secure world | UM3254, *Secure Manager for STM32H573xx microcontrollers*, Rev 8, August 2025; section not confirmed. Feature list also on ST's STM32TRUSTEE-SM page |
 | Secure Manager access kit | X-CUBE-SEC-M-H5, distributed under export-control conditions | ST's STM32TRUSTEE-SM page |
 | Certification targets | PSA Certified Level 3 and SESIP 3 are the part's targets; the SESIP guidance is UM3238 | ST product page *STM32H573II*; UM3238, *STM32H573xx STM32TrusteeSM security guidance for SESIP 3 certification*, revision not confirmed |
@@ -187,7 +187,16 @@ Footprint, `scripts/tfm-measure.sh`:
 | Partition | flash | RAM |
 |---|---|---|
 | the stub (tf-m-extras' example partition), ADR #15's F1 table | 580 B | 576 B |
-| our DICE partition | measured in CI (slice 7) | measured in CI (slice 7) |
+| our DICE partition (link map, `libtfm_app_rot_partition_tfw_dice.a`) | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) |
+
+Measured in CI run 47879440671 (tfm-secure job): TF-M TF-Mv2.3.1
+(0b40d7806136), `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel,
+arm-none-eabi-gcc 14.2.1 20241119. The link map counts our archive only; the
+secure image's growth with the partition, which also counts the manifest, the
+SPM tables and alignment, is 3672 B (3.5 KiB) of flash and 4192 B (4.0 KiB) of
+RAM. BL2 (MCUboot) is 49220 B (48.0 KiB) of flash and 26168 B (25.5 KiB) of
+RAM; BL2 and the secure image with the partition together are 135232 B
+(132.0 KiB) and 74992 B (73.2 KiB). See `docs/cortex-m/engineering.md`.
 
 ## Bench run
 
@@ -198,8 +207,15 @@ bench node, not in the repository.
 
 - **Main as it is leaves the board silent.** `make boot-flash` then `make
   flash` write and read back equal, but tfw-boot has no platform block and no
-  pinned key, so it halts before the application. Main has no provisioning
-  step for a Cortex-M silicon board; that defect is for an issue.
+  pinned key, so it halts before the application. Main had no provisioning
+  step for a Cortex-M silicon board then. **Answered on main** for the
+  bench: `make cortex-m-dk-image BOARD=stm32h573i-dk`
+  (`mk/arch/cortex-m-targets.mk`, with `cortex-m-dk-sign`) builds the signed
+  set, tfw-boot with the bench key pinned, the signed application and the
+  platform block, packed for `make boot-flash BOOT_FLASH_HEX=`; it ran on the
+  board 2026-11-20 (the attestation row below). **Still open, host side:**
+  `make boot-flash` then `make flash` of the plain build still write no
+  pinned key and no platform block, so that path still halts.
 - **The bench image.** The QEMU integration's signer
   (`test/integration/cortex-m/cm_image.c`), built for this board with its load
   addresses on the compiler line, pins a P-256 key in tfw-boot, signs the
@@ -221,11 +237,27 @@ bench node, not in the repository.
 - **The rows were driven with `tfwctl`.** `make hw-test BOARD=stm32h573i-dk`
   cannot run here: the board has no row list (`boardImages`) and no pin facts
   (`peerBoards`), and its DTR reset does not reset the board through the
-  ST-LINK VCOM, so its ping gets no reply. That is for an issue.
+  ST-LINK VCOM, so its ping gets no reply. **Answered on main:** the DK
+  has its row list (`boardImages["stm32h573i-dk"]` in
+  `sdk/go/cmd/tfwctl/e2e_rows_test.go`) and its pin facts
+  (`peerBoards["stm32h573i-dk"]` in `e2e_pins_test.go`), and the reset goes
+  through the probe with `HW_RESET='cmd:pyocd reset ...'`, not the VCOM's
+  DTR; the rows in\n  "Feature matrix: the hw-test rows" ran that way on the board.
 - CAPS: protocol 2.0, board id 0x43, 13 pins, 8 schedule slots, max payload 64,
   root of trust software, features gpio sched analog pwm tone pulse eeprom
   attest (and i2c on the `I2C=1` image), ecdsa-p256-sha256. `SYS` gives the
-  last reset as unknown, after a debugger reset too; that is for an issue.
+  last reset as unknown, after a debugger reset too. **The observation
+  still holds on main, by design:** `tfw_cm_soc_reset_cause`
+  (`src/hal/cortex-m/stm32h5/hal_soc.c`) decodes RCC_RSR through
+  `tfw_h5_reset_decode` (`soc_reset.c`), which reports SFTRSTF as software
+  only behind the firmware's reset-request mark; a debugger's SYSRESETREQ
+  sets SFTRSTF without the mark, so it reads unknown
+  (`test_a_software_reset_is_software_only_with_the_request_mark` and
+  `test_a_mark_one_bit_off_the_request_is_not_the_request` in
+  `test/unit/test_stm32h5_soc.c`). A pin reset alone (PINRSTF) decodes as
+  external, BORRSTF as power-on and the watchdog flags as the watchdog;
+  `peerBoards["stm32h573i-dk"]` expects unknown after the probe's reset.
+  Not run on the board since: nothing is open.
 
 ## TF-M bench run (slice 9)
 
@@ -270,7 +302,8 @@ What the run shows and what it does not:
 ## Feature matrix
 
 One line per `docs/SPEC.md` row that names this board; each claim is
-verified (date, evidence), fails (what, an issue to file) or owner (a write
+verified (date, evidence), fails (what, and whether main has answered it
+or it is still open) or owner (a write
 CA 583 forbids: option bytes or provisioning).
 
 **`stm32h5`**
@@ -425,9 +458,14 @@ CA 583 forbids: option bytes or provisioning).
 - tfw-boot verifies a P-256 signature in software and boots the firmware:
   verified 2026-11-17, the bench image (above).
 - A boot of the main image without a provisioning step: fails, tfw-boot halts
-  silently (issue to file).
-- `make hw-test` on the board: fails, no row list, no pin facts, no reset
-  through the VCOM (issue to file).
+  silently. Answered on main for the bench by `make cortex-m-dk-image`
+  (signed set with the bench key, run on the board 2026-11-20); still open,
+  host side: the plain `make boot-flash` and `make flash` path writes no key
+  and no platform block.
+- `make hw-test` on the board: failed 2026-11-17, no row list, no pin facts,
+  no reset through the VCOM. Answered on main: `boardImages` and
+  `peerBoards` carry `stm32h573i-dk` (`sdk/go/cmd/tfwctl/e2e_rows_test.go`,
+  `e2e_pins_test.go`) and the reset is the probe's (`HW_RESET`); the rows in\n  "Feature matrix: the hw-test rows" ran that way.
 - No option-byte, protection, lock, OTP or fuse operation: verified, none run.
 
 **`ota`**
