@@ -125,9 +125,9 @@ and optee_client are BSD-2-Clause; they are fetched, not copied.
 |---|---|
 | `make optee-pin` | Prints the pinned release tag (`make -s optee-pin`), CI's cache key |
 | `make optee-tools` | Checks every tool the build needs (list under "CI"), then fetches the pinned release and its toolchains into `OPTEE_CACHE`. A missing tool fails with its name and what to install, then exits non-zero. No skip |
-| `make optee-qemu` | `optee-tools` (which fetches the pinned manifest), then builds the stack, builds the TA and `tfw-ta-check` and installs both into the guest image (TA into tee-supplicant's TA directory, `/lib/optee_armtz/`) |
+| `make optee-qemu` | `optee-tools` (which fetches the pinned manifest), then builds the stack, builds the TA, the vault TA and `tfw-ta-check` and installs them into the guest image (TAs into tee-supplicant's TA directory, `/lib/optee_armtz/`). `OPTEE_VAULT_DATA_SIZE` (default 65536) is the vault TA's heap in bytes; the check is built with the same value |
 | `make optee-run` | Boots QEMU `virt` with the stack, headless. `OPTEE_SHARE=<dir>` mounts a host directory in the guest over virtio-9p (with no `OPTEE_SHARE`, an empty share is mounted); `OPTEE_GUEST_CMD=<cmd>`, required (an empty one is refused), runs a command there after `tee-supplicant` starts, and the target exits with that command's status |
-| `make integration-test-optee` | `optee-run` with `xtest` (upstream's smoke subset) and then `tfw-ta-check`. Fails on any failure of either |
+| `make integration-test-optee` | `optee-run` with `xtest` (upstream's smoke subset) and then `tfw-ta-check`, the first TA's cases and the vault TA's. Fails on any failure of either |
 
 The TA reaches the guest through a second Buildroot rootfs overlay, chosen in
 slice 3 because the pinned `build` supports it without a patch: `qemu_v8.mk`
@@ -137,7 +137,10 @@ variable to Buildroot, so `mk/optee.mk` passes upstream's overlay and then
 twice: the first pass exports the TA dev kit and stages `libteec`; the TA and
 `tfw-ta-check` build against those into the overlay (`/lib/optee_armtz/<uuid>.ta`,
 `/usr/bin/tfw-ta-check`); the second pass puts the overlay in the root
-filesystem. An early TA would need `optee_os` rebuilt for every TA change.
+filesystem. An early TA would need `optee_os` rebuilt for every TA change. The
+vault TA (`optee/vault/`) builds in the same place, into
+`/lib/optee_armtz/5d6a0cd6-896f-4bf2-853c-320dfd1fd741.ta`; the cache's build
+marker is `.tfw-built-vault`, so a cache built before it rebuilds.
 
 ## The trusted application
 
@@ -192,7 +195,8 @@ failure there is an interface break, not a test to update.
 ## The vault trusted application
 
 Row `optee-vault-ta` (#1389) is a second TA, for go-enclave #549. This is its
-interface; the TA itself is a later slice. The header is
+interface and its TA, `optee/vault/`, built and installed in the guest by
+`make optee-qemu` and checked there by `tfw-ta-check` (slice 4). The header is
 `optee/ta/include/tfw_vault_ta.h`, and `test/unit/test_optee_vault_ta.c` holds
 every literal in it to `optee/testdata/vault_vectors.h`.
 
@@ -261,6 +265,30 @@ or a reboot drops every item.
 The vault holds no key, does no key operation and no attestation: it stores
 bytes and gives them back.
 
+**In the guest.** Linux's TEE driver does not support the application logins,
+so `tfw-ta-check` opens the vault with `TEEC_LOGIN_GROUP` and its effective
+group id. It prints the heap and maintenance login the vault was built with,
+then runs eleven cases, each a `tfw-ta-check: ok vault-<case>` line that
+`make integration-test-optee` requires, and `tfw-ta-check: vault PASS, 11 of 11
+passed`:
+
+| Case | Checks |
+|---|---|
+| `vault-get-info` | version 1, flags 0 |
+| `vault-store-fetch` | a stored item fetches back byte for byte, at its length |
+| `vault-wipe` | `WIPE` succeeds, then `FETCH` answers `TEE_ERROR_ITEM_NOT_FOUND` |
+| `vault-fetch-wiped` | a wiped handle answers `TEE_ERROR_ITEM_NOT_FOUND` to `FETCH` and to a second `WIPE` |
+| `vault-handle-fresh` | eight store and wipe rounds hand out eight different handles |
+| `vault-store-over` | 4096-byte items fill the heap until `TEE_ERROR_OUT_OF_MEMORY`; at least one fits and no more than the build's heap holds; after wiping them a small item stores again |
+| `vault-fetch-short` | a short buffer answers `TEE_ERROR_SHORT_BUFFER` with the needed size |
+| `vault-bad-types` | another command's `paramTypes` to `STORE`, `FETCH`, `WIPE` and `GET_INFO` answers `TEE_ERROR_BAD_PARAMETERS` |
+| `vault-unknown-id` | ids 0, `0x103` and `0xFFFFFFFF` answer `TEE_ERROR_NOT_SUPPORTED` |
+| `vault-maint-refused` | `MAINT_STATS` and `MAINT_WIPE_ALL` answer `TEE_ERROR_ACCESS_DENIED` to the check |
+| `vault-public-refused` | a `TEEC_LOGIN_PUBLIC` session is refused with `TEE_ERROR_ACCESS_DENIED` |
+
+An item larger than the heap cannot be asked for, since `STORE` takes at most
+4096 bytes and the heap is larger, so `vault-store-over` fills the heap instead.
+
 ## How go-enclave's `backendtest` reaches the TA
 
 ```text
@@ -282,6 +310,8 @@ go-enclave's choice; the TA only sees GP calls.
 | `xtest` smoke subset: the composed stack works | upstream OP-TEE; we only run it | here, `make integration-test-optee` |
 | `tfw-ta-check`: each command against the literal vectors, including unknown id and bad parameters; SEAL and UNSEAL on the device's own TA unique key: a round trip, a fresh nonce per SEAL, `TEE_ERROR_MAC_INVALID` for a flipped ciphertext byte, `TEE_ERROR_SHORT_BUFFER` with the size needed, and `TEE_ERROR_BAD_PARAMETERS` for wrong types | this project | here, `make integration-test-optee` |
 | `test_optee_ta`: the TA's entry points and dispatch against the vectors, and `tfw-ta-check` against the TA and every broken answer, over host doubles of the GP headers (`test/mock/gp/`, `test/mock/gp_bridge.c`) | this project | here, `make host-test` and `make coverage` |
+| `tfw-ta-check`'s vault cases (table above) | this project | here, `make integration-test-optee` |
+| `test_optee_vault_ta`: the access rules, the vault TA's entry points, out of memory under a bounded host heap, and `tfw-ta-check`'s vault cases against the TA and broken answers | this project | here, `make host-test` and `make coverage` |
 | `backendtest` on `arm-trustzone`: the enclave contract | go-enclave | go-enclave's CI, calling `make optee-run` at a trusted-firmware tag (open question 4) |
 
 This project runs no go-enclave code in its own gate, and go-enclave writes no
