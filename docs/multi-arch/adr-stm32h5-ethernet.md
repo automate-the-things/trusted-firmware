@@ -60,7 +60,7 @@
   estimates from the projects' published figures, **not measured here**;
   slice 2 measures the chosen row.
 - **No ST PDF is in the tree.** UM3143 (the board's user manual), RM0481 and
-  DS14053 could not be retrieved (board page). Every board-level value below is
+  DS14121 could not be retrieved (board page). Every board-level value below is
   marked **to confirm on the board**.
 
 ## The hardware, as far as it can be stated
