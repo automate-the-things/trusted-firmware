@@ -21,6 +21,10 @@ RAM_TOTAL      := 262144
 
 # AHAB alone (docs/plans/1440.md O6, owner ruling 1881 TF-1 (a)): the ROM and the System Manager are layer 0 and start the M7 from its vector at the ITCM base, so this board has no tfw-boot region (no BOOT_SECTION, BOOT_BASE or BOOT_BUDGET; scripts/board-check.py, the part's boot="soc") and the application links at ITCM 0.
 APP_BASE       := 0x00000000
+
+# With no tfw-boot to check a staged trailer at the next reset, OTA_ACTIVATE's manifest check (src/core/ota_manifest.c) is the install-time gate in the running M7 (docs/plans/1440.md slice 11): trailer v1 with board id 0x41, the SUIT gate with the software floor (O10 (a)), then the trailer's signature under the pinned image key (O7 (a)). Linked with the manifest check, where the board stages an image.
+BOARD_DEFS          += -DTFW_OTA_GATE_IMX95=1
+BOARD_OTA_GATE_SRCS := src/core/ota_gate_imx95.c
 RAM_BASE       := 0x20000000
 RAM_END        := 0x2003FFFF
 
