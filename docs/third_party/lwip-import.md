@@ -1,5 +1,8 @@
 # lwIP import audit
 
+> **Status: REFERENCE** · Last verified: 2026-12-08
+> The audit of the vendored lwIP in `third_party/lwip`, upstream lwIP's code.
+
 The record of the check that `third_party/lwip` is upstream lwIP, unmodified,
 at the release it claims (#584, Codex round 2). `third_party/lwip/README.tfw.md`
 keeps the pin, the port files, the release archive, the upstream check, CVE
