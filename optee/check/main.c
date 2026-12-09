@@ -8,5 +8,7 @@
 
 int main(void)
 {
-    return tfw_ta_check(stdout) == 0 ? 0 : 1;
+    int ta = tfw_ta_check(stdout);
+    int vault = tfw_vault_check(stdout);
+    return ta == 0 && vault == 0 ? 0 : 1;
 }
