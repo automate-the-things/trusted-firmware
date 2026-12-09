@@ -200,6 +200,15 @@ interface and its TA, `optee/vault/`, built and installed in the guest by
 `optee/ta/include/tfw_vault_ta.h`, and `test/unit/test_optee_vault_ta.c` holds
 every literal in it to `optee/testdata/vault_vectors.h`.
 
+**Status: built** (#1389, PR #1424). The CI job
+`OP-TEE stack [optee-tools, optee-qemu]` builds the vault TA into the guest,
+and `OP-TEE [optee-qemu, integration-test-optee]` proves it there: the job
+fails unless every `tfw-ta-check: ok vault-<case>` line below and
+`tfw-ta-check: vault PASS, 11 of 11 passed` are in the guest's log. On the
+host, `test_optee_vault_ta` (`make host-test`) runs the access rules, the
+TA's entry points and the check's cases. go-enclave #549 pins interface
+version 1 at the trusted-firmware tag named in the seam table below.
+
 **Version:** `GET_INFO` answers interface version 1, flags 0.
 
 **UUID:** `5d6a0cd6-896f-4bf2-853c-320dfd1fd741` (RFC 9562 version 4, random).
@@ -339,7 +348,7 @@ install step, and the job fails. A test that cannot run is a failure.
 | A TA to call | the TA, UUID and command table above | slice 3, written: `optee/ta/`; tests `test_optee_ta` (host) and `tfw-ta-check` in `make integration-test-optee` (guest, green in main's CI run 138) |
 | A secure world on QEMU `virt` | `make optee-run`, with `OPTEE_SHARE` and `OPTEE_GUEST_CMD` | slices 2 and 3 |
 | A stable contract | the UUID and literal vectors; ids extend, never renumber | slice 3, written: `optee/testdata/vectors.h`, pinned by `test_optee_ta` and `scripts/test_optee_mk.py` (`OpteeTa`) |
-| A version to pin | a trusted-firmware tag that carries the target | slice 4 |
+| A version to pin | a trusted-firmware tag that carries the target; for the vault TA (go-enclave #549), interface version 1 (`TFW_VAULT_TA_INTERFACE_VERSION` in `optee/ta/include/tfw_vault_ta.h`), at the first trusted-firmware release tag after #1424 merges, which carries the header, the vault TA and `make optee-run` | slice 4; the vault: #1389. The tag is cut by the release process |
 
 Before slice 3 starts, go-enclave#206 confirms the command set, or names what
 its software-only slice calls instead. A command go-enclave needs that is not in
