@@ -78,10 +78,12 @@ as the TCP peer the device dials, and checks CAPS, APP_INFO and the
 attestation ids are answered, SYS_INFO, OTA_AUTH and OTA_ACTIVATE are refused
 with the connection kept, and serial answers beside it (#55). It is not the
 board proof: the items below still need the board. Its `net-identity` mode
-rehearses item 7 the same way on the soft-root image (`ETH=1`, `CRYPTO=soft`):
-the alias certificate, the evidence's DeviceID and the CSR signature read over
-TCP are byte-identical across a reset, and differ under another UDS; it is not
-the board proof of item 7 either.
+rehearses item 7 the same way on the soft-root image (`ETH=1`, `CRYPTO=soft`),
+which links no alias certificate and no ATTEST_CSR: the whole 164-byte
+evidence read over TCP verifies, before and after a reset, under the DeviceID
+P-256 key the harness derives from the UDS, with AlgID 0x11, the nonce asked
+and the provisioned serial; evidence from the same image under another UDS
+fails under that key. It is not the board proof of item 7 either.
 
 1. **Flash.** The Ethernet image is built for the board's shield and flashed;
    its size-check passes.
