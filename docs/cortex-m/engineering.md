@@ -44,7 +44,7 @@ text, R17–R24 this page's.
 | R6 | ADR for the reference part and CI emulation target (#14) | done: accepted, ruling 632 item 208 a | `docs/cortex-m/adr-reference-part-and-emulation.md` | none: a decision record |
 | R7 | ADR for the trust model and TF-M (#15) | done: accepted, ruling 632 item 208 a; its open questions 2–13 stay open | `docs/cortex-m/adr-trust-model-vs-tf-m.md` | none: a decision record |
 | R8 | The reference part is the i.MX 95 M7 (row `imx95`) | partial: board and SoC built and host-tested, not run on silicon (slice 5) | `boards/frdm-imx95-m7/`, `src/hal/cortex-m/imx95/` | `test/unit/test_board_frdm-imx95-m7.c` `test_the_board_is_the_next_provisional_cortex_m_id` |
-| R9 | The second target is the STM32H5 (row `stm32h5`) | partial: board, SoC and boot flash driver built and host-tested, not run on the board (slice 5) | `boards/stm32h573i-dk/`, `src/hal/cortex-m/stm32h5/`, `boot/hal/cortex-m/stm32h5/` | `test/unit/test_board_stm32h573i-dk.c` `test_the_board_is_its_registered_id`; `test/unit/boot/test_boot_stm32h5_flash.c` |
+| R9 | The second target is the STM32H5 (row `stm32h5`) | partial: board, SoC and boot flash driver built and host-tested; the STM32H573I-DK ran console, `CAPS` and tfw-boot's verify and boot on 2026-11-17 (#535, `docs/boards/stm32h573i-dk.md` "Bench run"); the TF-M secure world is built in CI and not run (slice 2); the NUCLEO-H563ZI has not run (slice 5) | `boards/stm32h573i-dk/`, `src/hal/cortex-m/stm32h5/`, `boot/hal/cortex-m/stm32h5/` | `test/unit/test_board_stm32h573i-dk.c` `test_the_board_is_its_registered_id`; `test/unit/boot/test_boot_stm32h5_flash.c` |
 | R10 | Until hardware arrives, the targets are emulated in QEMU for CI; CI's image job runs `make integration-test-cortex-m` | done | `mk/arch/cortex-m-targets.mk`; `.github/workflows/ci.yml` step "make integration-test-cortex-m (toolchain image)" | `test/integration/cortex-m/qemu_test.sh` |
 | R11 | tfw-boot verifies a P-256 signature in software and boots the firmware, which answers `CAPS` across a reset; a tampered image and one signed with another key are refused | done | `boot/hal/cortex-m/boot_hal_cortex-m.c`, `boot/verify/p256_key_slot.c`; signer `test/integration/cortex-m/cm_image.c` | `test/integration/cortex-m/qemu_test.sh` |
 | R12 | Both MPS2 boards build with two slots (`BOOT_AB=1`), swap-move, slots and platform block in memory QEMU's reset does not reload, a tfw-boot A/B row per board | done | `boot/hal/cortex-m/boot_slots.h`, `boot/hal/cortex-m/mps2/boot_flash.c`, `boards/mps2-an50*/profile.mk` | `test/unit/boot/test_boot_slots_mps2.c` `test_no_two_regions_overlap` |
@@ -101,16 +101,31 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    | Partition | flash | RAM | Source |
    |---|---|---|---|
    | tf-m-extras' example partition (the stub, one IPC service) | 580 B | 576 B | the script before #608 slice 8, ADR #15's F1 table (#483) |
-   | our DICE partition | reported by CI's tfm-secure job (slice 8) | reported by CI's tfm-secure job (slice 8) | `scripts/tfm-measure.sh`, run by the tfm-secure job on its build tree, writes the table to the job summary; no lane has had an Arm toolchain and CMake, so no figure is given here until a green run reports one |
+   | our DICE partition | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) | the link map (`libtfm_app_rot_partition_tfw_dice.a` in `tfm_s.map`), from `scripts/tfm-measure.sh` in CI run 47879440671 (tfm-secure job): TF-M TF-Mv2.3.1 (0b40d7806136), `stm/stm32h573i_dk`, `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119, CMake 3.31.6 |
+
+   The two figures for the partition differ in what they count. The link map
+   counts our archive only: 3536 B of flash and 4151 B of RAM. The difference
+   between the secure image with the partition (86012 B flash, 48824 B RAM)
+   and without it (82340 B flash, 44632 B RAM) also counts the partition's
+   manifest, the SPM's tables for it and alignment: 3672 B (3.5 KiB) of flash
+   and 4192 B (4.0 KiB) of RAM. In the same run BL2 (MCUboot) is 49220 B
+   (48.0 KiB) of flash and 26168 B (25.5 KiB) of RAM, and BL2 with the secure
+   image with the partition 135232 B (132.0 KiB) and 74992 B (73.2 KiB).
 
    The stub had no crypto and no builders; ours links the DICE core, the
-   template walker, the UCCS encoder and the PSA Crypto provider, so the plan's
-   estimate (4 to 6 KB of flash) stands until the CI figure replaces it.
+   template walker, the UCCS encoder and the PSA Crypto provider, and at
+   3.5 KiB of flash by either figure it comes in under the plan's estimate
+   (4 to 6 KB).
    The row #590 `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
    world: it is kept, frozen, as the SAU and NSC fixture QEMU mps2-an505 runs
    (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
    machine (ADR #15 open question 11). On the TF-M boards tfw-boot has no row:
    "none; BL2 is MCUboot" (ADR #15 F4).
+   Built in CI and never run on the board: the bench run is
+   `docs/boards/stm32h573i-dk.md`, "TF-M bench run (slice 9)", the onboarding
+   ADR's remaining slice 6 (`docs/multi-arch/adr-stm32h573i-dk-onboarding.md`).
+   Owner ruling 1881 (2026-12-09) allows TZEN and the secure watermark to be
+   set and regressed on the dev board; nothing permanent.
 
    Q4 (ADR #15 open question 11; #608 slice 9a): TF-M's own `arm/mps2/an521`
    platform is the upstream one QEMU models (`mps2-an521`, the
@@ -139,9 +154,11 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    `make host-test`, and it fails with the subtraction reversed.
 5. **Silicon**: the SE052F (row `secure-element-se05x`),
    the i.MX 95 M7 (row `imx95`; trusted-imx95 must first give the M7 its
-   logical machine, console and boot-container slot) and the STM32H573I-DK
+   logical machine, console and boot-container slot) and the NUCLEO-H563ZI
    (row `stm32h5`), each `make board-record` before any write and its run
-   recorded on the board's bench page. Needs hardware and other rows.
+   recorded on the board's bench page. Needs hardware and other rows. The
+   STM32H573I-DK's first run is done (2026-11-17, #535,
+   `docs/boards/stm32h573i-dk.md` "Bench run"); its TF-M run is slice 2's.
 6. **Owner decisions**: open questions 1 and 3 below (the first physical
    board's id, soft-float on FPU parts), and #15's F3, the
    `docs/multi-arch/architecture.md` §6 change with the `cortex-m` and
