@@ -418,7 +418,59 @@ tfm-ns-image:
 tfm-ns-target:
 	@echo "$(TARGET)"
 
-.PHONY: tfm-secure tfm-secure-dev tfm-ns-image tfm-ns-target
+
+# The bench set (slice 9): BL2 and the secure image from TFM_WORK's build, and the non-secure firmware, MCUboot-signed for that build's non-secure slot with TF-M's
+# default test key (plan Q8), named by TFM_NS_IMAGE. tfm-image-set gathers them in TFM_SET_DIR with the addresses scripts/tfm-flash-layout.sh reads from the
+# build's flash_layout.h, and a SHA-256 list over all four files: that list is what makes them one build, and tfm-flash writes nothing it does not match.
+TFM_BIN      = $(TFM_WORK)/build/bin
+TFM_SET_DIR  = $(TFM_WORK)/flash
+TFM_NS_IMAGE ?=
+TFM_SET      := bl2.bin s.bin ns.bin layout.env
+
+## tfm-image-set: never run; TF-M boards: BL2 and the secure image of TFM_WORK's build with the signed non-secure firmware TFM_NS_IMAGE, and their addresses from the build's flash_layout.h, as one set in TFM_WORK/flash; no board
+tfm-image-set:
+	@if [ -z "$(TFM_PLATFORM)" ]; then \
+	   echo "$@: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
+	@if [ -z "$(TFM_NS_IMAGE)" ]; then \
+	   echo "$@: REFUSED. Name the non-secure firmware, signed for this build's non-secure slot: TFM_NS_IMAGE=<file>" >&2; exit 1; fi
+	@for f in $(TFM_BIN)/bl2.bin $(TFM_BIN)/tfm_s_signed.bin $(TFM_NS_IMAGE); do [ -f "$$f" ] || { \
+	   echo "$@: REFUSED. No $$f: run make tfm-secure BOARD=$(BOARD) and sign the firmware first" >&2; exit 1; }; done
+	@if [ $(TFM_NS_IMAGE) -ot $(TFM_BIN)/tfm_s_signed.bin ]; then \
+	   echo "$@: REFUSED. $(TFM_NS_IMAGE) is older than $(TFM_BIN)/tfm_s_signed.bin: not signed against this build" >&2; exit 1; fi
+	@rm -rf $(TFM_SET_DIR) && mkdir -p $(TFM_SET_DIR)
+	@scripts/tfm-flash-layout.sh "$(TFM_PLATFORM)" "$(TFM_WORK)" $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) > $(TFM_SET_DIR)/layout.env
+	@cp $(TFM_BIN)/bl2.bin $(TFM_SET_DIR)/bl2.bin && cp $(TFM_BIN)/tfm_s_signed.bin $(TFM_SET_DIR)/s.bin && \
+	 cp $(TFM_NS_IMAGE) $(TFM_SET_DIR)/ns.bin
+	@cd $(TFM_SET_DIR) && sha256sum $(TFM_SET) > images.sha256
+	@echo "$@: $(BOARD) set in $(TFM_SET_DIR):"; cat $(TFM_SET_DIR)/layout.env
+
+# The newest whole record's option bytes, as board-record read them (cm_extra_<tool>): TZEN must read TFM_TZEN_ON. Nothing here reads or writes the board's option bytes.
+TFM_TZEN_GUARD = \
+  ob=$${rec%.flash.bin}.$(CM_EXTRA_NAME); \
+  if ! grep -Eq 'TZEN[[:space:]]*:[[:space:]]*$(TFM_TZEN_ON)([^0-9A-Fa-f]|$$)' "$$ob" 2>/dev/null; then \
+    echo "$@: REFUSED. $$ob does not show TZEN $(TFM_TZEN_ON) (TrustZone on). Setting it is the owner's (CA 583); then take a new record:" >&2; \
+    echo "  make board-record BOARD=$(BOARD) CM_PROBE_SERIAL=$(CM_PROBE_SERIAL)" >&2; exit 1; fi; \
+  echo "$@: $$ob shows TZEN $(TFM_TZEN_ON)"
+
+## tfm-flash: never run; TF-M boards (stm32h573i-dk): write tfm-image-set's BL2, secure image and non-secure firmware at the build's addresses through the debug probe, each read back; after board-record, and only when the record shows TZEN on
+tfm-flash:
+	@if [ -z "$(TFM_PLATFORM)" ] || [ -z "$(TFM_TZEN_ON)" ]; then \
+	   echo "$@: $(BOARD) has no TFM_PLATFORM and TFM_TZEN_ON in its profile.mk (stm32h573i-dk has)"; exit 1; fi
+	@$(CM_PROBE_CHECK); \
+	 $(CM_RECORD_GUARD); \
+	 $(TFM_TZEN_GUARD); \
+	 cd $(TFM_SET_DIR) 2>/dev/null && sha256sum -c --status images.sha256 || { \
+	   echo "$@: REFUSED. $(TFM_SET_DIR) is not one build: its images.sha256 is missing or does not match. Run make tfm-image-set BOARD=$(BOARD)" >&2; exit 1; }; \
+	 cd $(CURDIR); \
+	 for f in $(TFM_SET); do case " $$(cat $(TFM_SET_DIR)/images.sha256 | tr -s ' ' ' ' | cut -d' ' -f2 | tr '\n' ' ') " in \
+	   *" $$f "*) ;; *) echo "$@: REFUSED. images.sha256 does not cover $$f" >&2; exit 1;; esac; done; \
+	 . $(TFM_SET_DIR)/layout.env || exit 1; \
+	 for p in "bl2.bin $$BL2_AT" "s.bin $$S_AT" "ns.bin $$NS_AT"; do set -- $$p; \
+	   case "$$2" in 0x[0-9A-Fa-f]*) ;; *) echo "$@: layout.env gives no address for $$1" >&2; exit 1;; esac; \
+	   f=$(TFM_SET_DIR)/$$1; $(call cm_write_verify,$$f,$$2); echo "$@: $$1 at $$2, read back equal"; done; \
+	 echo "$@: $(BOARD) has BL2, the secure image and the non-secure firmware of one build"
+
+.PHONY: tfm-secure tfm-secure-dev tfm-image-set tfm-flash tfm-ns-image tfm-ns-target
 
 .PHONY: integration-test-cortex-m cortex-m-qemu-run cortex-m-qemu-image \
         integration-test-cortex-m-wire cortex-m-qemu-wire-run cortex-m-qemu-pulse-wire cortex-m-qemu-store-wire cortex-m-qemu-ab-wire \

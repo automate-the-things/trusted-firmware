@@ -5,8 +5,12 @@
  * calls go straight to the TA's entry points, marshalled as OP-TEE marshals
  * them: a temporary memory reference becomes a memref of the same buffer and
  * size, a value a value, and paramTypes passes through, its numbers being the
- * same in both APIs. The TA is not single-instance, so each open creates an
- * instance and each close or refused open destroys it. An error the TA
+ * same in both APIs. The first TA is not single-instance, so each open creates
+ * an instance and each close or refused open destroys it; a test that selects
+ * a single-instance TA (the vault) gets one instance, created at the first
+ * open and kept alive until tfw_gp_instance_end. Each session carries its
+ * login and client UUID, which the TA reads as gpd.client.identity through
+ * tee_session_mock.c during each of that session's calls. An error the TA
  * returns has origin TEEC_ORIGIN_TRUSTED_APP. TEE_GenerateRandom is a fixed
  * xorshift stream: the tests need bytes that differ, not entropy.
  */
@@ -15,6 +19,7 @@
 #include <tee_client_api.h>
 #include <tee_internal_api.h>
 
+#include "gp/tee_session_mock.h"
 #include "gp_bridge.h"
 #include "tfw_ta.h"
 
@@ -93,12 +98,62 @@ void TEEC_FinalizeContext(TEEC_Context *context)
     tfw_gp_mock.contexts--;
 }
 
+/* The client the TA's TEE_GetPropertyAsIdentity reports during a call. */
+static void tfw_gp_client(uint32_t login, const TEEC_UUID *client)
+{
+    tfw_tee_session_mock.client.login = login;
+    tfw_tee_session_mock.client.uuid.timeLow = client->timeLow;
+    tfw_tee_session_mock.client.uuid.timeMid = client->timeMid;
+    tfw_tee_session_mock.client.uuid.timeHiAndVersion = client->timeHiAndVersion;
+    memcpy(tfw_tee_session_mock.client.uuid.clockSeqAndNode, client->clockSeqAndNode, 8);
+}
+
+static void tfw_gp_client_uuid(TEEC_UUID *u)
+{
+    const uint8_t *b = tfw_gp_mock.client;
+    u->timeLow = (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3];
+    u->timeMid = (uint16_t)(b[4] << 8 | b[5]);
+    u->timeHiAndVersion = (uint16_t)(b[6] << 8 | b[7]);
+    memcpy(u->clockSeqAndNode, b + 8, 8);
+}
+
+static TEE_Result tfw_gp_instance_start(void)
+{
+    TEE_Result rc;
+    if (tfw_gp_mock.single_instance && tfw_gp_mock.instances > 0) {
+        return TEE_SUCCESS;
+    }
+    rc = TA_CreateEntryPoint();
+    if (rc == TEE_SUCCESS) {
+        tfw_gp_mock.instances++;
+    }
+    return rc;
+}
+
+/* A session's instance ends unless it is the single one, kept alive. */
+static void tfw_gp_instance_drop(void)
+{
+    if (!tfw_gp_mock.single_instance) {
+        TA_DestroyEntryPoint();
+        tfw_gp_mock.instances--;
+    }
+}
+
+void tfw_gp_instance_end(void)
+{
+    while (tfw_gp_mock.instances > 0) {
+        TA_DestroyEntryPoint();
+        tfw_gp_mock.instances--;
+    }
+}
+
 TEEC_Result TEEC_OpenSession(TEEC_Context *context, TEEC_Session *session,
                              const TEEC_UUID *destination, uint32_t connectionMethod,
                              const void *connectionData, TEEC_Operation *operation,
                              uint32_t *returnOrigin)
 {
-    static const TEEC_UUID ta = TFW_TA_UUID;
+    static const TEEC_UUID first = TFW_TA_UUID;
+    const TEEC_UUID *ta = tfw_gp_mock.uuid != NULL ? tfw_gp_mock.uuid : &first;
     TEE_Param params[4];
     TEE_Result rc;
     (void)connectionData;
@@ -106,19 +161,23 @@ TEEC_Result TEEC_OpenSession(TEEC_Context *context, TEEC_Session *session,
         *returnOrigin = TEEC_ORIGIN_TEE;
         return tfw_gp_mock.open_result;
     }
-    if (memcmp(destination, &ta, sizeof(ta)) != 0 || connectionMethod != TEEC_LOGIN_PUBLIC) {
+    if (memcmp(destination, ta, sizeof(*ta)) != 0 ||
+        (tfw_gp_mock.uuid == NULL && connectionMethod != TEEC_LOGIN_PUBLIC)) {
         *returnOrigin = TEEC_ORIGIN_TEE;
         return TEEC_ERROR_ITEM_NOT_FOUND;
     }
-    rc = TA_CreateEntryPoint();
+    session->login = connectionMethod;
+    tfw_gp_client_uuid(&session->client);
+    rc = tfw_gp_instance_start();
     if (rc != TEE_SUCCESS) {
         *returnOrigin = TEEC_ORIGIN_TRUSTED_APP;
         return rc;
     }
     tfw_gp_to_ta(operation, params);
+    tfw_gp_client(session->login, &session->client);
     rc = TA_OpenSessionEntryPoint(tfw_gp_types(operation), params, &session->ta);
     if (rc != TEE_SUCCESS && !tfw_gp_mock.open_always) {
-        TA_DestroyEntryPoint();
+        tfw_gp_instance_drop();
         *returnOrigin = TEEC_ORIGIN_TRUSTED_APP;
         return rc;
     }
@@ -131,8 +190,9 @@ TEEC_Result TEEC_OpenSession(TEEC_Context *context, TEEC_Session *session,
 
 void TEEC_CloseSession(TEEC_Session *session)
 {
+    tfw_gp_client(session->login, &session->client);
     TA_CloseSessionEntryPoint(session->ta);
-    TA_DestroyEntryPoint();
+    tfw_gp_instance_drop();
     session->ctx = NULL;
     tfw_gp_mock.sessions--;
 }
@@ -147,6 +207,7 @@ TEEC_Result TEEC_InvokeCommand(TEEC_Session *session, uint32_t commandID,
         return tfw_gp_mock.force_rc;
     }
     tfw_gp_to_ta(operation, params);
+    tfw_gp_client(session->login, &session->client);
     rc = TA_InvokeCommandEntryPoint(session->ta, commandID, tfw_gp_types(operation), params);
     params[0].value.a ^= tfw_gp_mock.value_a_xor;
     tfw_gp_from_ta(operation, params);

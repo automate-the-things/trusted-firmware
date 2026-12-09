@@ -1,0 +1,96 @@
+//go:build codec_json
+
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
+// The TF-M bench run (row #608 slice 9): on a board make tfm-flash wrote,
+// BL2, TF-M with the DICE partition, and the firmware in the non-secure
+// world, ATTEST, ATTEST_CERT and ATTEST_CSR are answered over the wire and
+// go-xkms accepts the enrolment. make hw-test BOARD=stm32h573i-dk PORT=...
+// HW_TFM=1 runs it; without TFW_HW_PORT it skips, so go test on a host
+// passes over it. The evidence is development evidence (plan Q6): BL2 runs
+// TF-M's test keys (Q8), so the relying party admits it as not secure.
+package e2e
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
+	"github.com/stretchr/testify/require"
+
+	"github.com/jeremyhahn/go-xkms/pkg/attestation/dice"
+)
+
+const (
+	// envHWPort and envHWBoard are make hw-test's (mk/go.mk).
+	envHWPort  = "TFW_HW_PORT"
+	envHWBoard = "TFW_HW_BOARD"
+)
+
+// tfmWireBoards are the boards with TF-M under the firmware (mk/go.mk HW_TFM_BOARDS).
+var tfmWireBoards = map[string]bool{"stm32h573i-dk": true}
+
+// tfmWirePermitted admits development evidence: test-key BL2, no DICE layer 0 in ROM.
+var tfmWirePermitted = dice.OperationalFlags{NotSecure: true}
+
+// tfmWireOpen opens hw-test's PORT: a serial path, or tcp-listen:<addr> the board dials.
+func tfmWireOpen(t *testing.T, port string) (*tfw.Device, string) {
+	t.Helper()
+	if addr, ok := strings.CutPrefix(port, "tcp-listen:"); ok {
+		return acceptTCPBoard(t, addr), "tcp"
+	}
+	if strings.HasPrefix(port, "tcp:") {
+		t.Skipf("%s=%s: the enrolment run listens for the board (tcp-listen:<addr>) or opens its serial port", envHWPort, port)
+	}
+	return openSerialBoard(t, port), "serial"
+}
+
+func TestTFMWire(t *testing.T) {
+	port, board := os.Getenv(envHWPort), os.Getenv(envHWBoard)
+	if port == "" {
+		t.Skipf("%s is not set: this runs on a TF-M board under make hw-test HW_TFM=1", envHWPort)
+	}
+	if !tfmWireBoards[board] {
+		t.Skipf("%s=%q has no TF-M under it", envHWBoard, board)
+	}
+	device, transport := tfmWireOpen(t, port)
+
+	t.Run("wire", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+
+		nonce := make([]byte, tfw.AttestNonceLen)
+		copy(nonce, "tfm-wire-attest")
+		evidence, err := device.Attest(ctx, nonce)
+		require.NoError(t, err, "ATTEST")
+		require.NotEmpty(t, evidence, "ATTEST answered nothing")
+
+		copy(nonce, "tfm-wire-cert")
+		cert, err := device.AttestCert(ctx, nonce)
+		require.NoError(t, err, "ATTEST_CERT")
+		require.NotEmpty(t, cert, "ATTEST_CERT answered nothing")
+
+		var binding [tfw.AliasNonceLen]byte
+		copy(binding[:], "tfm-wire-csr")
+		sig, err := device.AttestCSR(ctx, binding)
+		require.NoError(t, err, "ATTEST_CSR")
+		require.NotEqual(t, [tfw.CSRSigLen]byte{}, sig, "ATTEST_CSR signed nothing")
+	})
+
+	t.Run("enrol", func(t *testing.T) {
+		record := enrollOnce(t, enrollTarget{
+			name:      board + "-tfm",
+			transport: transport,
+			open:      func(*testing.T) *tfw.Device { return device },
+			deviceID:  deviceIDFromAttestation,
+			permitted: tfmWirePermitted,
+		})
+		require.Contains(t, record.Verdict, "accepted", "go-xkms did not accept the enrolment")
+		t.Logf("%s over %s: firmware %s, tier %s, level %s, verdict %s",
+			record.Board, record.Transport, record.Firmware, record.CryptoTier, record.AttestLevel, record.Verdict)
+	})
+}

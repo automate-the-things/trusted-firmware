@@ -45,6 +45,13 @@ type peerBoard struct {
 	timerPin   uint8          // a digital output the timer scenario drives and reads back
 	pulsePin   uint8          // a digital pin nothing drives, so pulse-in times out
 	tonePin    uint8          // the board's TFW_TONE_PIN, the one pin TONE drives
+	// pwmHz is the frequency the HAL's PWM runs pwmPin at: PWM_HZ in
+	// src/hal/esp32/hal_pwm.c, TFW_H5_PWM_HZ in
+	// src/hal/cortex-m/stm32h5/h5_calc.h. TestFirmwarePWM times the pin
+	// against it on hardware. Zero means the row does not measure on this
+	// board: on the AVRs a capture on a timer pin is not proven to leave
+	// the compare output running.
+	pwmHz uint32
 }
 
 // causes are the reset causes the SYS row accepts: resetCause on a board the
@@ -93,6 +100,7 @@ var peerBoards = map[string]peerBoard{
 		pwmPin:  4, tickPin: -1, noPWMPin: 12, // D6 TIM5_CH1; D3
 		ledPin: 0, txPin: -1, timerPin: 1, // LD2
 		pulsePin: 5, tonePin: 12, // D5, idle; D3 TIM3
+		pwmHz: 1000, // TFW_H5_PWM_HZ
 	},
 	// The MPS2 boards QEMU models (boards/mps2-an505/board.c and
 	// boards/mps2-an500/board.c, the same table): three pins, user LEDs 0 and
@@ -132,6 +140,7 @@ var peerBoards = map[string]peerBoard{
 		pwmPin: 0,                                        // GPIO2, LEDC0
 		ledPin: 11, noLED: true, txPin: -1, timerPin: 12, // GPIO33
 		pulsePin: 9, tonePin: 4, // GPIO22, idle; GPIO6, the first pin with no LEDC channel
+		pwmHz: 1000, // PWM_HZ
 	},
 }
 
