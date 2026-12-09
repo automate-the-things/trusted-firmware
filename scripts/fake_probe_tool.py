@@ -79,7 +79,15 @@ def main():
                 elif cmd == "loadbin":
                     write(args[0], args[1])
     elif tool == "pyocd":
-        if argv[0] == "cmd":
+        reads32 = [argv[i + 1].split()[1] for i, a in enumerate(argv[:-1])
+                   if a == "-c" and argv[i + 1].startswith("read32 ")]
+        if argv[0] == "cmd" and reads32:
+            # Option-byte registers: one word each, little-endian in the memory model, as pyOCD prints them.
+            mem = load_mem()
+            for addr in reads32:
+                word = bytes.fromhex(mem.get(str(int(addr, 0)), "ffffffff"))
+                print(f"{int(addr, 0):08x}:  {int.from_bytes(word, 'little'):08x}  |....|")
+        elif argv[0] == "cmd":
             # The recipe halts the core before it reads: the last -c reads.
             last = len(argv) - 1 - argv[::-1].index("-c")
             _, addr, size, path = argv[last + 1].split()

@@ -9,6 +9,7 @@ scripts/fake_probe_tool.py on PATH, which talks to no device. No board, no
 probe, no network.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -245,6 +246,25 @@ class TestRefusals(Bench):
         del self.env["FAKE_SHORT"]
         r = self.flash("stm32h573i-dk", "CM_PROBE_SERIAL=SN1")
         self.assertIn("REFUSED. No whole factory record", r.stderr)
+
+    def test_pyocd_record_reads_the_option_bytes(self):
+        # OPTSR2_CUR with TZEN 0xB4 and OPTSR_CUR with PRODUCT_STATE 0xED (Open); every other register reads 0xffffffff.
+        with open(self.env["FAKE_MEM"], "w", encoding="utf-8") as f:
+            json.dump({str(0x40022070): "7c0100b4", str(0x40022050): "f8ed302d"}, f)
+        r = self.make("board-record", "BOARD=stm32h573i-dk", "CM_FLASH_TOOL=pyocd", "CM_PROBE_SERIAL=SN1",
+                      f"CM_RECORD_DIR={self.records}")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        (ob,) = [n for n in os.listdir(self.records) if n.endswith(".extra.txt")]
+        with open(os.path.join(self.records, ob), encoding="utf-8") as f:
+            text = f.read()
+        self.assertIn("OPTSR2_CUR : 0xb400017c\n", text)
+        self.assertIn("SECWM1R_CUR : 0xffffffff\n", text)
+        self.assertIn("TZEN : 0xB4\n", text)
+        self.assertIn("PRODUCT_STATE : 0xED\n", text)
+        self.assertFalse(any(n.endswith(".raw") for n in os.listdir(self.records)))
+        calls = "\n".join(self.calls())
+        self.assertIn("read32 0x40022070", calls)
+        self.assertNotIn("write", calls)
 
 
 class TestRecordWriteRestore(Bench):

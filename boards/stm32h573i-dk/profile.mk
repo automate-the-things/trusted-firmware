@@ -71,3 +71,10 @@ TFM_TZEN_ON       := 0xB4
 # Written through the kit's ST-LINK/V3E with ST's STM32CubeProgrammer CLI (UM2237), which reads and writes the STM32H5's flash and prints its option bytes; mk/arch/cortex-m.mk holds the recipes.
 CM_FLASH_TOOL  := stm32cubeprog
 CM_FLASH_BASE  := 0x08000000
+# CM_FLASH_TOOL=pyocd is the second path, the one a lane has (pip install pyocd; pyocd pack install stm32h573iitx): the option bytes are read as the FLASH
+# registers that hold their current values (RM0481, FLASH_*_CUR at the non-secure FLASH base; the offsets are the DFP's STM32H573.svd), read only, and the
+# record names TZEN (OPTSR2_CUR[31:24]) and PRODUCT_STATE (OPTSR_CUR[15:8], 0xED is Open).
+CM_PROBE_TARGET   := stm32h573iitx
+CM_PYOCD_OB_REGS  := OPTSR_CUR=0x40022050 OPTSR2_CUR=0x40022070 NSBOOTR_CUR=0x40022080 SECBOOTR_CUR=0x40022088 OTPBLR_CUR=0x40022090 \
+                     SECWM1R_CUR=0x400220E0 WRP1R_CUR=0x400220E8 HDP1R_CUR=0x400220F8 SECWM2R_CUR=0x400221E0 WRP2R_CUR=0x400221E8 HDP2R_CUR=0x400221F8
+CM_PYOCD_OB_BYTES := TZEN=OPTSR2_CUR:24 PRODUCT_STATE=OPTSR_CUR:8
