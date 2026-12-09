@@ -17,6 +17,7 @@ void tfw_transport_init(tfw_transport_t *t)
     t->last_rx_ms = 0u;
     t->in_frame   = 0u;
     t->out_event  = 0u;
+    t->conn       = 0u;
 }
 
 /* Pushes as much of the pending response as the link will take. Returns 1 if
@@ -57,6 +58,15 @@ static void handle(tfw_transport_t *t)
 
     tfw_reader_init(&r, tfw_frame_payload(&t->framer), tfw_frame_payload_len(&t->framer));
     tfw_writer_init(&w, payload, (uint8_t)sizeof payload);
+
+    /* A frame from another connection than the last one's finds no command
+     * before it: what the last left held (OTA_AUTH's authorization) belongs
+     * to its own connection and is dropped here (owner ruling 1881 TF-1; the
+     * ADR's open question 8, ruling 109). */
+    if (tfw_link_conn() != t->conn) {
+        t->conn = tfw_link_conn();
+        tfw_dispatch_refused(op);
+    }
 
     /* A command the link does not carry gets the answer a command absent from
      * the image gets: from that wire's side, it is absent. */
