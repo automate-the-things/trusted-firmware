@@ -11,13 +11,13 @@ module github.com/jeremyhahn/trusted-firmware/xkms
 
 go 1.27.4
 
-// The versions below are the module graph go-xkms v0.64.2-alpha resolved. They
+// The versions below are the module graph go-xkms v0.65.0-alpha resolved. They
 // are listed here so the graph is pruned (every module's go.mod is not needed
 // to build), which is what lets this module build from a populated module cache
 // with GOPROXY=off.
 require (
 	github.com/gorilla/mux v1.8.1
-	github.com/jeremyhahn/go-xkms v0.64.2-alpha
+	github.com/jeremyhahn/go-xkms v0.65.0-alpha
 	github.com/jeremyhahn/trusted-firmware/sdk/go v0.4.2-alpha
 	github.com/stretchr/testify v1.12.1
 )
@@ -112,7 +112,7 @@ require (
 	github.com/go-playground/universal-translator v0.18.2 // indirect
 	github.com/go-playground/validator/v10 v10.30.6 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
-	github.com/go-webauthn/webauthn v0.17.4 // indirect; held: v0.18 makes webauthncose.HasherFromCOSEAlg return two values, and go-xkms v0.64.2-alpha (its latest, which requires v0.17.4) calls it with one in pkg/acme/challenges/device-attest-01 (tpm.go); it moves when go-xkms does
+	github.com/go-webauthn/webauthn v0.18.2 // indirect; go-xkms v0.65.0-alpha requires v0.18.2 (the v0.17.4 hold ended with it)
 	github.com/go-webauthn/x v0.4.1 // indirect
 	github.com/goccy/go-json v0.12.0 // indirect
 	github.com/goccy/go-yaml v1.19.2 // indirect
@@ -143,13 +143,13 @@ require (
 	github.com/hashicorp/vault/api v1.23.0 // indirect
 	github.com/jackc/pgx/v5 v5.13.0 // indirect
 	github.com/jeremyhahn/go-codec v1.5.1-alpha // indirect
-	github.com/jeremyhahn/go-enclave v0.8.0-alpha // indirect; held: v0.11.1-alpha (DS-7466) removes enclave.MemoryEnclave and NewMemoryEnclave, which go-xkms v0.64.2-alpha (pkg/pintpm2), go-quicraft v0.22.0-alpha and go-truststrap v0.6.0-alpha still call; go-xkms v0.64.2-alpha requires v0.8.0-alpha
+	github.com/jeremyhahn/go-enclave v0.8.0-alpha // indirect; held: v0.11.1-alpha (DS-7466) removes enclave.MemoryEnclave and NewMemoryEnclave, which go-xkms v0.65.0-alpha (pkg/pintpm2), go-quicraft v0.22.0-alpha and go-truststrap v0.6.0-alpha still call; go-xkms v0.65.0-alpha requires v0.8.0-alpha
 	github.com/jeremyhahn/go-frost v0.3.1-alpha // indirect
-	github.com/jeremyhahn/go-objstore v0.4.0-alpha // indirect; held: v0.9.1-alpha (DS-7466) raises go-enclave past v0.8.0-alpha, which breaks go-quicraft v0.22.0-alpha (enclave.NewMemoryEnclave); go-xkms v0.64.2-alpha requires v0.4.0-alpha
-	github.com/jeremyhahn/go-qrdb v0.51.0-alpha // indirect; held: v0.58.1-alpha (DS-7466) removes qrdbsdk.NewMemoryStorage and NewFileStorage, which go-xkms v0.64.2-alpha (pkg/storage/qrdb) still calls; go-xkms v0.64.2-alpha requires v0.51.0-alpha
-	github.com/jeremyhahn/go-qrdb/sdk/go v0.51.0-alpha // indirect; held: v0.58.1-alpha (DS-7466) removes NewMemoryStorage and NewFileStorage, which go-xkms v0.64.2-alpha (pkg/storage/qrdb) still calls; go-xkms v0.64.2-alpha requires v0.51.0-alpha
-	github.com/jeremyhahn/go-quicraft v0.22.0-alpha // indirect; held: v0.24.3-alpha (DS-7466) requires go-enclave v0.10.0-alpha, which breaks go-truststrap v0.6.0-alpha (enclave.MemoryEnclave); go-xkms v0.64.2-alpha requires v0.22.0-alpha
-	github.com/jeremyhahn/go-truststrap v0.6.0-alpha // indirect; held: v0.7.1-alpha (DS-7466) raises go-enclave past v0.8.0-alpha, which breaks go-quicraft v0.22.0-alpha (enclave.NewMemoryEnclave); go-xkms v0.64.2-alpha requires v0.6.0-alpha
+	github.com/jeremyhahn/go-objstore v0.4.0-alpha // indirect; held: v0.9.1-alpha (DS-7466) raises go-enclave past v0.8.0-alpha, which breaks go-quicraft v0.22.0-alpha (enclave.NewMemoryEnclave); go-xkms v0.65.0-alpha requires v0.4.0-alpha
+	github.com/jeremyhahn/go-qrdb v0.51.0-alpha // indirect; held: v0.58.1-alpha (DS-7466) removes qrdbsdk.NewMemoryStorage and NewFileStorage, which go-xkms v0.65.0-alpha (pkg/storage/qrdb) still calls; go-xkms v0.65.0-alpha requires v0.51.0-alpha
+	github.com/jeremyhahn/go-qrdb/sdk/go v0.51.0-alpha // indirect; held: v0.58.1-alpha (DS-7466) removes NewMemoryStorage and NewFileStorage, which go-xkms v0.65.0-alpha (pkg/storage/qrdb) still calls; go-xkms v0.65.0-alpha requires v0.51.0-alpha
+	github.com/jeremyhahn/go-quicraft v0.22.0-alpha // indirect; held: v0.24.3-alpha (DS-7466) requires go-enclave v0.10.0-alpha, which breaks go-truststrap v0.6.0-alpha (enclave.MemoryEnclave); go-xkms v0.65.0-alpha requires v0.22.0-alpha
+	github.com/jeremyhahn/go-truststrap v0.6.0-alpha // indirect; held: v0.7.1-alpha (DS-7466) raises go-enclave past v0.8.0-alpha, which breaks go-quicraft v0.22.0-alpha (enclave.NewMemoryEnclave); go-xkms v0.65.0-alpha requires v0.6.0-alpha
 	github.com/jeremyhahn/go-xkms/sdk/go v0.64.2-alpha // indirect
 	github.com/jeroenrinzema/psql-wire v0.20.0 // indirect
 	github.com/jmespath/go-jmespath v0.4.0 // indirect
@@ -212,7 +212,7 @@ require (
 	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
 	github.com/ugorji/go/codec v1.3.2 // indirect
 	github.com/veraison/corim v1.1.2 // indirect
-	github.com/veraison/eat v0.0.0-20210331113810-3da8a4dd42ff // indirect; held: v0.0.0-20261009144514-752feb05b2e9 makes eat.UEID a struct, and veraison/corim v1.1.2 (its latest, which go-xkms v0.64.2-alpha requires) still converts it to and from []byte in comid/ueid.go; it moves when corim does
+	github.com/veraison/eat v0.0.0-20210331113810-3da8a4dd42ff // indirect; held: v0.0.0-20261009144514-752feb05b2e9 makes eat.UEID a struct, and veraison/corim v1.1.2 (its latest, which go-xkms v0.65.0-alpha requires) still converts it to and from []byte in comid/ueid.go; it moves when corim does
 	github.com/veraison/go-cose v1.3.0 // indirect
 	github.com/veraison/swid v1.1.1-0.20230911094910-8ffdd07a22ca // indirect
 	github.com/viterin/partial v1.1.0 // indirect
