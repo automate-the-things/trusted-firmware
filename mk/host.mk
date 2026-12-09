@@ -3635,6 +3635,13 @@ $(HOST_DIR)/test_mcxn94x_tone: test/unit/test_mcxn94x_tone.c test/model/cortex-m
                                $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The MCXN94x ELS driver (row #426 slice 3) against the suite's own reactive
+# ELS model, which defines tfw_mcxn_model_reg in place of mcxn_model.c. A
+# small wait bound keeps the hang tests' access log short.
+$(HOST_DIR)/test_mcxn94x_els: test/unit/test_mcxn94x_els.c src/hal/cortex-m/mcxn94x/els.c \
+                              $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The OPTIGA Trust M transport against recorded frames (row optiga-trust-m):
 # optiga_i2c.c alone, with the bus faked in the suite. It stays in TEST_SRCS;
 # this explicit rule takes the place of the pattern rule.
