@@ -16,6 +16,8 @@ Each capability is a feature folder — `architecture.md`,
 line. **NORMATIVE** means a conflict
 with the code is a defect to fix in the document first.
 
+Where trusted-firmware sits in the stack and how the projects above reach a device: [`stack/`](stack/architecture.md).
+
 | Feature | What it covers |
 |---|---|
 | [`wire-protocol/`](wire-protocol/architecture.md) | the frame, resync, versioning, the command table and the golden vectors |
