@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * A register model of the i.MX 95 peripherals the M7 port drives (SPEC row
- * `imx95`), for the host tests of src/hal/cortex-m/imx95/: LPUART3, the RGPIO
+ * `imx95`), for the host tests of src/hal/cortex-m/imx95/: LPUART7, the RGPIO
  * banks GPIO1 to GPIO5, WDOG5 and the NVIC words the UART's interrupt uses.
  *
  * The SoC code reaches a register only through TFW_CM_REG. The host build
@@ -84,6 +84,8 @@ struct tfw_imx95_model {
         uint32_t unlocks, refreshes, bad_keys;
         uint32_t refused;                /* CS or TOVAL written outside the window */
         uint32_t masked_configs;         /* configurations with PRIMASK set */
+        uint32_t ulk_reads;              /* set by a test: CS reads an unlock takes to open the window, 0: at once */
+        uint32_t ulk_wait;               /* CS reads left before ULK shows */
     } wdog;
     struct {
         uintptr_t mu_base;               /* set by a test: the MU's base */
@@ -94,6 +96,16 @@ struct tfw_imx95_model {
         uint32_t  rings;                 /* GCR bits raised */
         uint32_t  rung;                  /* the bits the last ring raised */
         uint32_t  status_reads;          /* reads of word 1, channel_status */
+        uint32_t  gcr_reads;             /* accesses of GCR: each poll read and
+                                            each ring's read-modify-write */
+        uint32_t  gcr_take_after;        /* set by a test, 0 = off: the access
+                                            that brings gcr_reads to this first
+                                            clears the bits pending in GCR (the
+                                            platform taking them), then reads */
+        uint32_t  taken_rings;           /* rings, at that take */
+        uint32_t  taken_hdr;             /* shm[6], message header, at that take */
+        uint32_t  taken_len;             /* shm[5], length, at that take */
+        uint32_t  taken_status;          /* shm[1], channel_status, at that take */
         tfw_imx95_model_platform_fn platform;
     } scmi;
     struct {
@@ -124,7 +136,7 @@ void tfw_imx95_model_reset(void);
 /* The model, with the last access settled. Tests read and set it here. */
 struct tfw_imx95_model *tfw_imx95_model_get(void);
 
-/* Bytes arriving on LPUART3's receive line. */
+/* Bytes arriving on LPUART7's receive line. */
 void tfw_imx95_model_line_rx(const uint8_t *bytes, uint32_t n);
 
 /* The substitutes test/model/cortex-m/cm_regs.h links in. */
@@ -135,7 +147,7 @@ void tfw_imx95_model_irq_mask(uint32_t masked);
 
 /* The SoC code's entry points and the reset marker, in the model's names, so a
  * test names nothing of the core (test/model/cortex-m/imx95_entry.c). */
-void tfw_imx95_model_uart_interrupt(void);   /* LPUART3's handler, interrupt 64 */
+void tfw_imx95_model_uart_interrupt(void);   /* LPUART7's handler, interrupt 68 */
 void tfw_imx95_model_soc_early(void);        /* the reset handler's SoC step */
 void tfw_imx95_model_watchdog_arm(void);
 void tfw_imx95_model_watchdog_pet(void);

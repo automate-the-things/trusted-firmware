@@ -67,6 +67,7 @@ void setUp(void)
     tfw_transport_init(&t);
     eth_starts = 0u;
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_uart_init(115200u));
+    mock_lwip.closes = 0u;      /* the init closed the last test's listener */
 }
 
 void tearDown(void)
@@ -365,7 +366,8 @@ static void test_a_wire_that_cannot_listen_says_why(void)
     mock_lwip.bind_errno = EADDRINUSE;
     TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_hal_uart_init(115200u));
     TEST_ASSERT_FALSE(mock_lwip.listening);
-    TEST_ASSERT_EQUAL_UINT(1u, mock_lwip.closes);
+    /* setUp's listener, closed by the re-init, and the socket that would not bind. */
+    TEST_ASSERT_EQUAL_UINT(2u, mock_lwip.closes);
     TEST_ASSERT_NOT_NULL(strstr(mock_lwip.last_warn, "would not bind or listen"));
     mock_lwip.bind_errno = 0;
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_uart_init(115200u));      /* for the next test */
@@ -428,6 +430,44 @@ static void test_held_output_past_the_buffer_is_discarded_whole(void)
     TEST_ASSERT_EQUAL_INT(TFW_OK, ask(a, TFW_CMD_PING, NULL, 0u));
 }
 
+static void test_one_byte_past_the_held_buffer_discards_it_all(void)
+{
+    mock_conn_t *a;
+    unsigned     i;
+
+    for (i = 0u; i <= 512u; i++) {               /* TX_BUF, and one more */
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)i));
+    }
+    a = mock_lwip_connect();
+    TEST_ASSERT_NOT_NULL(a);
+    for (i = 0u; i < 8u; i++) {
+        tfw_transport_poll(&t);
+    }
+    TEST_ASSERT_TRUE(a->open);
+    TEST_ASSERT_EQUAL_UINT(0u, a->out_len);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, ask(a, TFW_CMD_PING, NULL, 0u));
+}
+
+static void test_a_full_held_buffer_reaches_the_first_host_whole(void)
+{
+    mock_conn_t *a;
+    uint8_t      want[512];
+    unsigned     i;
+
+    for (i = 0u; i < 512u; i++) {                /* exactly TX_BUF */
+        want[i] = (uint8_t)i;
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)i));
+    }
+    a = mock_lwip_connect();
+    TEST_ASSERT_NOT_NULL(a);
+    for (i = 0u; i < 8u; i++) {
+        tfw_transport_poll(&t);
+    }
+    TEST_ASSERT_TRUE(a->open);
+    TEST_ASSERT_EQUAL_UINT(512u, a->out_len);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(want, a->out, 512u);
+}
+
 static void test_output_with_no_host_after_the_first_goes_nowhere(void)
 {
     mock_conn_t *a = host(), *b;
@@ -468,6 +508,8 @@ int main(void)
     RUN_TEST(test_a_wire_that_cannot_listen_says_why);
     RUN_TEST(test_the_boot_event_waits_for_the_first_host);
     RUN_TEST(test_held_output_past_the_buffer_is_discarded_whole);
+    RUN_TEST(test_one_byte_past_the_held_buffer_discards_it_all);
+    RUN_TEST(test_a_full_held_buffer_reaches_the_first_host_whole);
     RUN_TEST(test_output_with_no_host_after_the_first_goes_nowhere);
     return UNITY_END();
 }

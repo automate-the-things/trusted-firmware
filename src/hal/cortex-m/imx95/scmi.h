@@ -39,6 +39,19 @@
 #define TFW_SCMI_PROTO_SYSTEM 0x12u
 #define TFW_SCMI_PROTO_CLOCK 0x14u
 #define TFW_SCMI_PROTO_RESET 0x16u
+#define TFW_SCMI_PROTO_PINCTRL 0x19u
+
+/* Pin control (SCMI 3.2 section 4.11): PINCTRL_SETTINGS_CONFIGURE takes an
+ * identifier, a function id, attributes (bits 1:0 selector, 0 = pin; bits
+ * 9:2 the number of configs; bit 10 function id valid) and then the configs
+ * as (type, value) pairs. The i.MX System Manager's vendor types (imx-sm
+ * scmi_pinctrl): 192 the IOMUXC mux, 193 the pad config, 194 the daisy
+ * register's id, 195 the daisy value. */
+#define TFW_SCMI_PINCTRL_SETTINGS_CONFIGURE 0x6u
+#define TFW_SCMI_PINCTRL_TYPE_MUX        192u
+#define TFW_SCMI_PINCTRL_TYPE_CONFIG     193u
+#define TFW_SCMI_PINCTRL_TYPE_DAISY_ID   194u
+#define TFW_SCMI_PINCTRL_TYPE_DAISY_CFG  195u
 
 /* Message identifiers. PROTOCOL_VERSION and PROTOCOL_ATTRIBUTES are 0 and 1
  * in every protocol (section 4.1.3, Table 4). */
@@ -106,10 +119,19 @@
 #define TFW_SCMI_E_TOO_LONG 3   /* a message longer than the channel or buffer */
 #define TFW_SCMI_E_SHORT    4   /* a response too short for its fields */
 #define TFW_SCMI_E_CHANNEL  5   /* the platform flagged a channel error */
+#define TFW_SCMI_E_CRC      6   /* the response's CRC is not its own */
+
+/* A positive status word, which the specification never numbers: negative
+ * so it never meets a client result, outside -11..0 so it is unrecognised. */
+#define TFW_SCMI_E_UNNUMBERED INT32_MIN
 
 /* The largest payload either way, in bytes: RATE_GET's 12 is the longest
  * these commands and their responses carry. */
 #define TFW_SCMI_PAYLOAD_MAX 32u
+
+/* PINCTRL_SETTINGS_CONFIGURE's payload is 12 bytes and 8 per config: the
+ * most configs that fit TFW_SCMI_PAYLOAD_MAX. */
+#define TFW_SCMI_PINCTRL_CONFIGS_MAX ((TFW_SCMI_PAYLOAD_MAX - 12u) / 8u)
 
 struct tfw_scmi_msg {
     uint32_t header;
@@ -134,6 +156,16 @@ void tfw_scmi_clock_rate_get(struct tfw_scmi_msg *m, uint32_t token, uint32_t cl
 /* Synchronous: flags 0. */
 void tfw_scmi_power_state_set(struct tfw_scmi_msg *m, uint32_t token, uint32_t domain_id,
                               uint32_t power_state);
+
+/* PINCTRL_SETTINGS_CONFIGURE on one pin, no function, n configs. More than
+ * TFW_SCMI_PINCTRL_CONFIGS_MAX do not fit the payload: TFW_SCMI_E_TOO_LONG,
+ * and `m` is left as it was. Else 0 with the message built. */
+int32_t tfw_scmi_pinctrl_settings_configure(struct tfw_scmi_msg *m, uint32_t token,
+                                         uint32_t pin_id, const uint32_t *types,
+                                         const uint32_t *values, uint32_t n);
+/* RESET of `domain_id`: `flags` and `reset_state` as the specification
+ * numbers them; reserved flag bits (31 to 3) are cleared, as they must be
+ * zero. */
 void tfw_scmi_reset(struct tfw_scmi_msg *m, uint32_t token, uint32_t domain_id,
                     uint32_t flags, uint32_t reset_state);
 /* `flags` and `system_state` as the specification numbers them; reserved
@@ -148,7 +180,8 @@ tfw_status_t tfw_scmi_lmm_shutdown(struct tfw_scmi_msg *m, uint32_t token, uint3
 
 /* The status of `rsp` as the reply to `cmd`: TFW_SCMI_E_HEADER unless its
  * header is the command's, TFW_SCMI_E_SHORT without a status word, else the
- * platform's status, a known one or not. */
+ * platform's status, a known one or not (TFW_SCMI_E_UNNUMBERED for a
+ * positive one). */
 int32_t tfw_scmi_check(const struct tfw_scmi_msg *cmd, const struct tfw_scmi_msg *rsp);
 
 /* Payload word `idx` of a response (0 is the status), or TFW_SCMI_E_SHORT. */

@@ -2,7 +2,7 @@
 
 > **Status: INFORMATIVE** · SPEC rows: `stm32h5`, `cortex-m` · Scope:
 > `boards/nucleo-h563zi/` and `src/hal/cortex-m/stm32h5/soc_console.h`,
-> built and host-tested, not yet run on the board · Last verified: 2026-11-21
+> built and host-tested, not yet run on the board · Last verified: 2026-12-03
 >
 > SPEC row `stm32h5`'s second target (#14), beside the
 > [STM32H573I-DK](stm32h573i-dk.md): ST's NUCLEO-H563ZI as data on the same
@@ -11,8 +11,7 @@
 > is [`adding-a-board.md`](adding-a-board.md).
 
 **Sources.** ST's user manual for the board, UM3115, and ST's CMSIS header
-for the part, `stm32h563xx.h`, were not held when this page was written
-(ruling 109). Every value below that only they state is **TO CONFIRM**, in
+for the part, `stm32h563xx.h`, were not held when this page was written. Every value below that only they state is **TO CONFIRM**, in
 this table and in the code comments that carry it.
 
 ## The board
@@ -58,7 +57,7 @@ this table and in the code comments that carry it.
   `profile.mk` is stated for the day one is added.
 - **TrustZone-M split, built only (TZ=1, #590).** `profile.mk` sets
   `TZ_MAP` to `src/hal/cortex-m/tz/tz_map_nucleo_h563zi.h`, whose SAU table
-  splits the part in five regions (`docs/plans/590.md`):
+  splits the part in five regions:
 
   | Region | Base | Size |
   |---|---|---|

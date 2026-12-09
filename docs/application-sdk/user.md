@@ -26,7 +26,8 @@ APP_SRCS := heartbeat.c
 
 `heartbeat.c` defines the descriptor and all six hooks. A hook you have no
 use for is an empty function, or for `tfw_app_evidence` one that returns
-`TFW_ERR_UNSUPPORTED`; leaving one out is a link error.
+`TFW_ERR_UNSUPPORTED`; leaving one out is a link error. The heartbeat drives
+pin 13, the LED, on a board that has one, and pin 0 on a board with fewer pins.
 
 ```c
 #include "tfw/app.h"
@@ -41,13 +42,23 @@ const tfw_app_descriptor_t tfw_app_descriptor TFW_PROGMEM = {
     .version_major = 1u, .required_caps = HEARTBEAT_CAPS, .name = "heartbeat",
 };
 
+/* Pin 13 is the LED on the Arduino boards; a board with fewer pins (esp32-qemu,
+ * mps2-an505) has no pin 13, so the heartbeat takes its first pin instead. */
+#if TFW_PIN_COUNT > 13u
+#define HEARTBEAT_PIN 13u
+#else
+#define HEARTBEAT_PIN 0u
+#endif
+_Static_assert(TFW_PIN_COUNT == 0u || HEARTBEAT_PIN < TFW_PIN_COUNT,
+               "the heartbeat pin is not a pin of this board");
+
 static tfw_pinref_t led;
 static tfw_ms_t     next;
 static uint8_t      level;
 
 tfw_status_t tfw_app_init(void)
 {
-    tfw_status_t st = tfw_board_pin(13u, &led);
+    tfw_status_t st = tfw_board_pin(HEARTBEAT_PIN, &led);
     if (st != TFW_OK) {
         return st;
     }
@@ -124,8 +135,7 @@ application against the mock HAL. It speaks the wire protocol on stdin and
 stdout, so the Go SDK and its tests talk to it as to a device. The second
 builds the Mega's image under `build/atmega2560/`, in a directory named for its
 tier and options and ending `-app-heartbeat`, and fails if the image is over the
-board's budget. The ATmega328P has no soft tier since owner ruling 2026-10-17
-(m522), and its element image has no room for an application
+board's budget. The ATmega328P has no soft tier since owner ruling 2026-10-17, and its element image has no room for an application
 ([engineering](engineering.md)).
 
 Include only `tfw/*.h`. The build gives your files no path into the
@@ -136,8 +146,9 @@ versions.
 ## Configure it at run time
 
 Declare how many bytes you need in `config_len`. Your region starts at
-`TFW_APP_CONFIG_BASE` (`TFW_BOOT_EE_LEN`, byte 0x140 = 320 of EEPROM; the
-bootloader's block and, on the ATmega2560, its swap journal lie below it).
+`TFW_APP_CONFIG_BASE` (`TFW_NETCFG_ADDR + TFW_NETCFG_LEN`, byte 0x160 = 352 of
+EEPROM, on every image; the bootloader's block, on the ATmega2560 its swap
+journal, and the 32-byte network block at `[0x140, 0x160)` lie below it).
 Read it in `init`:
 
 ```c
@@ -152,23 +163,17 @@ Both calls take an offset into your region, `[0, config_len)`, and return
 `tfw_app_config_write(off, buf, len)`: in `run`, one byte per call, as above.
 
 A host writes the same bytes with the Go SDK's `Device.EEPROMWrite`
-(`sdk/go/commands.go`) at address `0x140 + offset`; the device refuses a write
-below 0x140. A write that overlaps `[0x140, 0x160)` also needs an
-authenticated operator session where the image has one: without it the device
-answers `TFW_ERR_AUTH_REQUIRED` (17) and writes nothing (`src/caps/storage.c`);
-on the soft and CRYPTO=NONE tiers that gate is a no-op and the write is
-unconditional. Put a layout version in the first byte, and validate
-everything you read: outside the network block, any host with wire access can
+(`sdk/go/commands.go`) at address `0x160 + offset` (`tfw.AppConfigBase +
+offset`); the device refuses a write below 0x140. Your region never overlaps
+the network block `[0x140, 0x160)`, which is reserved on every image, Ethernet
+or not; a host write into that block needs an authenticated operator session
+where the image has one (`src/caps/storage.c`). Put a layout version in the
+first byte, and validate everything you read: any host with wire access can
 write the region. Do not store secrets there.
 
-On an image that links the Ethernet network block (`ETH=1`, the ATmega2560's
-default, or `ETH_MAC=1`), that block is `TFW_NETCFG_LEN` (32) bytes at
-`TFW_NETCFG_ADDR`, which is also `TFW_BOOT_EE_LEN`: it is the first 32 bytes
-of your region. Writing them breaks the device's network settings, and the
-link cannot reconnect ([network block](../ethernet-transport/api.md#network-block)).
-On such an image declare `config_len` 0 and own no EEPROM. The firmware does
-not refuse it yet: an application that declares more reads and writes the
-network block.
+An out-of-tree application whose config was stored at 0x140, before #640 moved
+the region to 0x160, finds its region erased or holding other bytes after the
+update: re-provision it at `0x160 + offset`.
 
 ## Update it
 
@@ -199,6 +204,11 @@ accepts a fixed image. Nothing of yours is called again until the next reset.
 The same happens without `init` being called when the image cannot run your
 application: a missing capability, too few update slots, or a configuration
 region larger than the board's EEPROM.
+
+On the trial boot of a newly installed image, a failed `init`, or an image
+that cannot run your application, ends the trial at once: the firmware resets
+and `tfw-boot` rolls back to the previous image. `tfw_app_after_update` is not
+asked. Recovery is another update.
 
 ## Check it on the simulator
 

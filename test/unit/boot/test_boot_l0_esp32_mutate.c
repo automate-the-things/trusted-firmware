@@ -26,6 +26,9 @@
 #include "unity.h"
 #include "esp_efuse.h"
 #include "esp_image_format.h"
+#include "esp_secure_boot.h"
+#include "bootloader_flash_priv.h"
+#include "bootloader_sha.h"
 #include "esp_rom_crc.h"
 #include "esp_log.h"
 #include "bootloader_init.h"
@@ -64,6 +67,8 @@ typedef struct {
     uint32_t     secure_version;
     tfw_status_t gate_st;
     uint32_t     tr_version;
+    esp_err_t    md_rc;         /* bootloader_flash_read of its headers */
+    esp_err_t    sb_rc;         /* esp_secure_boot_verify_sbv2_signature_block */
 } img_t;
 
 static jmp_buf            env;
@@ -91,6 +96,15 @@ static int          n_auth_read, n_authorized;
 static uint32_t     authorized_version;
 static uint8_t      authorized_rec[TFW_BOOT_AUTH_LEN];
 
+/* The trial settle (OTA_CONFIRM's request, owner q316 b). */
+static tfw_status_t           confirm_read_st, confirmed_st, otadata_write_st;
+static int                    n_confirm_read, n_confirmed, n_auth_clear, n_otadata_write;
+static uint8_t                confirmed_meas[32];
+static uint32_t               confirmed_version;
+static uint8_t                confirmed_rec[TFW_BOOT_CONFIRM_LEN];
+static uint32_t               ow_offset, ow_len;
+static esp_ota_select_entry_t ow_entry;
+
 static esp_err_t              otadata_rc;
 static esp_ota_select_entry_t otadata[2];
 static int                    active;
@@ -106,6 +120,8 @@ static uint8_t           hmac_msg[32];
 static size_t            hmac_len;
 
 static uint8_t            built_tier, built_cdi[32], built_meas[32];
+static const uint8_t     *built_cdi_at;
+static uint8_t            cdi_at_write[32];
 static uint32_t           built_version;
 static tfw_reset_cause_t  built_cause;
 static int                n_built;
@@ -239,10 +255,160 @@ esp_err_t esp_image_verify(esp_image_load_mode_t mode, const esp_partition_pos_t
     return im->verify_rc;
 }
 
-uint32_t esp_efuse_read_secure_version(void)
+/* sb_refusal's flash: the image and segment headers are read from each
+ * image's model; every mapping returns the one zeroed buffer. The bootloader
+ * maps one window at a time, so a second mapping before an unmap fails. */
+static int      n_md;               /* bootloader_flash_read calls */
+static int      n_sb;               /* esp_secure_boot_verify_sbv2_signature_block calls */
+static uint32_t sb_addr;            /* the signature sector's flash address */
+static uint32_t sb_len;             /* bytes hashed into the digest it checked */
+static uint32_t map_addr;           /* the open mapping's flash address */
+static uint32_t map_len;
+static uint32_t map_fail;           /* a mapping at this address fails */
+static int      n_mapped;           /* mappings open */
+static uint32_t hash_from;          /* the first hashed byte's flash address */
+static uint32_t hashed;             /* bytes hashed since bootloader_sha256_start */
+static int      n_hash_open;
+static int      n_hash_dropped;     /* hashes finished with no digest */
+static uint8_t  flash_map[0x8000];
+
+esp_err_t bootloader_flash_read(size_t src_addr, void *dest, size_t size, bool allow_decrypt)
+{
+    img_t   *im = NULL;
+    uint32_t at;
+    size_t   k;
+    int      i;
+
+    for (k = 0; k < sizeof imgs / sizeof imgs[0]; k++) {
+        if (src_addr >= imgs[k].offset && src_addr - imgs[k].offset < SLOT_SIZE) {
+            im = &imgs[k];
+        }
+    }
+    TEST_ASSERT_NOT_NULL(im);
+    TEST_ASSERT_TRUE(allow_decrypt);
+    n_md++;
+    if (im->md_rc != ESP_OK) {
+        return im->md_rc;
+    }
+    if (src_addr == im->offset) {
+        esp_image_header_t h;
+
+        TEST_ASSERT_EQUAL_UINT32(sizeof h, size);
+        memset(&h, 0, sizeof h);
+        h.magic = 0xE9u;
+        h.segment_count = im->segment_count;
+        h.hash_appended = im->hash_appended;
+        memcpy(dest, &h, sizeof h);
+        return ESP_OK;
+    }
+    at = im->offset + (uint32_t)sizeof(esp_image_header_t);
+    for (i = 0; i < ESP_IMAGE_MAX_SEGMENTS; i++) {
+        if (src_addr == at) {
+            esp_image_segment_header_t s = { 0x3FC80000u, im->seg_len[i] };
+
+            TEST_ASSERT_EQUAL_UINT32(sizeof s, size);
+            memcpy(dest, &s, sizeof s);
+            return ESP_OK;
+        }
+        at += (uint32_t)sizeof(esp_image_segment_header_t) + im->seg_len[i];
+    }
+    TEST_FAIL_MESSAGE("flash read at no image or segment header");
+    return ESP_FAIL;
+}
+
+const void *bootloader_mmap(uint32_t src_addr, uint32_t size)
+{
+    TEST_ASSERT_EQUAL_INT(0, n_mapped);
+    TEST_ASSERT_TRUE(size > 0u && size <= sizeof flash_map);
+    if (src_addr == map_fail) {
+        return NULL;
+    }
+    map_addr = src_addr;
+    map_len = size;
+    n_mapped++;
+    return flash_map;
+}
+
+void bootloader_munmap(const void *mapping)
+{
+    TEST_ASSERT_EQUAL_PTR(flash_map, mapping);
+    TEST_ASSERT_EQUAL_INT(1, n_mapped);
+    n_mapped--;
+}
+
+bootloader_sha256_handle_t bootloader_sha256_start(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, n_hash_open);
+    n_hash_open++;
+    hashed = 0u;
+    return &hashed;
+}
+
+void bootloader_sha256_data(bootloader_sha256_handle_t handle, const void *data, size_t data_len)
+{
+    TEST_ASSERT_EQUAL_PTR(&hashed, handle);
+    TEST_ASSERT_EQUAL_PTR(flash_map, data);
+    TEST_ASSERT_EQUAL_UINT32(map_len, data_len);
+    if (hashed == 0u) {
+        hash_from = map_addr;
+    }
+    /* The span is hashed in order, with no gap. */
+    TEST_ASSERT_EQUAL_UINT32(hash_from + hashed, map_addr);
+    hashed += (uint32_t)data_len;
+}
+
+void bootloader_sha256_finish(bootloader_sha256_handle_t handle, uint8_t *digest)
+{
+    TEST_ASSERT_EQUAL_PTR(&hashed, handle);
+    TEST_ASSERT_EQUAL_INT(1, n_hash_open);
+    n_hash_open--;
+    if (digest == NULL) {
+        n_hash_dropped++;
+        return;
+    }
+    memset(digest, 0xA5, 32u);
+}
+
+esp_err_t esp_secure_boot_verify_sbv2_signature_block(const ets_secure_boot_signature_t *sig_block,
+                                                      const uint8_t *image_digest,
+                                                      uint8_t *verified_digest)
+{
+    n_sb++;
+    TEST_ASSERT_EQUAL_PTR(flash_map, sig_block);
+    TEST_ASSERT_EQUAL_UINT32(sizeof *sig_block, map_len);
+    TEST_ASSERT_EQUAL_INT(0, n_hash_open);
+    TEST_ASSERT_EQUAL_HEX8(0xA5, image_digest[0]);
+    TEST_ASSERT_NOT_NULL(verified_digest);
+    sb_addr = map_addr;
+    sb_len = hashed;
+    return img_at(hash_from)->sb_rc;
+}
+
+/* Layer 0's floor (l0_floor.c): 'S' where the eFuse secure version was read. */
+static uint32_t     floor_now_val;
+static tfw_status_t floor_now_st;
+static int          n_floor_commit;
+static int          floor_commit_confirmed;
+static uint32_t     floor_commit_version;
+static tfw_status_t floor_commit_st;
+
+tfw_status_t tfw_l0_floor_now(uint32_t *floor)
 {
     mark('S');
-    return 0u;
+    if (floor_now_st != TFW_OK) {
+        return floor_now_st;
+    }
+    *floor = floor_now_val;
+    return TFW_OK;
+}
+
+tfw_status_t tfw_l0_floor_commit(int confirmed, uint32_t version)
+{
+    mark('f');
+    n_floor_commit++;
+    floor_commit_confirmed = confirmed;
+    floor_commit_version   = version;
+    return floor_commit_st;
 }
 
 bool esp_efuse_find_purpose(esp_efuse_purpose_t purpose, esp_efuse_block_t *block)
@@ -360,6 +526,46 @@ tfw_status_t tfw_l0_authorized(const tfw_boot_trailer_t *tr, const uint8_t rec[T
     return authorized_st;
 }
 
+tfw_status_t tfw_l0_confirm_read(uint8_t rec[TFW_BOOT_CONFIRM_LEN])
+{
+    size_t i;
+
+    mark('r');
+    n_confirm_read++;
+    for (i = 0; i < TFW_BOOT_CONFIRM_LEN; i++) {
+        rec[i] = (uint8_t)(0x80u + i);
+    }
+    return confirm_read_st;
+}
+
+tfw_status_t tfw_l0_confirmed(const uint8_t measurement[TFW_BOOT_MEASURE_LEN], uint32_t version,
+                              const uint8_t rec[TFW_BOOT_CONFIRM_LEN])
+{
+    mark('k');
+    n_confirmed++;
+    memcpy(confirmed_meas, measurement, sizeof confirmed_meas);
+    confirmed_version = version;
+    memcpy(confirmed_rec, rec, TFW_BOOT_CONFIRM_LEN);
+    return confirmed_st;
+}
+
+void tfw_l0_auth_clear(void)
+{
+    mark('x');
+    n_auth_clear++;
+}
+
+tfw_status_t tfw_l0_otadata_write(uint32_t offset, const uint8_t *entry, uint32_t len)
+{
+    mark('w');
+    n_otadata_write++;
+    ow_offset = offset;
+    ow_len = len;
+    TEST_ASSERT_EQUAL_UINT32(sizeof ow_entry, len);
+    memcpy(&ow_entry, entry, sizeof ow_entry);
+    return otadata_write_st;
+}
+
 /* ---- the handoff (boot_hal_mock.c, boot_handoff.c) ---- */
 
 void tfw_boot_handoff_build(uint8_t *block, uint8_t tier, const uint8_t cdi[TFW_BOOT_MEASURE_LEN],
@@ -370,6 +576,7 @@ void tfw_boot_handoff_build(uint8_t *block, uint8_t tier, const uint8_t cdi[TFW_
     n_built++;
     built_tier = tier;
     memcpy(built_cdi, cdi, 32u);
+    built_cdi_at = cdi;
     memcpy(built_meas, measurement, 32u);
     built_version = image_version;
     built_cause = reset_cause;
@@ -382,6 +589,9 @@ void tfw_boot_handoff_write(const uint8_t *block, uint8_t len)
     written = block;
     written_len = len;
     memcpy(written_copy, block, TFW_BOOT_HANDOFF_LEN);
+    if (built_cdi_at != NULL) {
+        memcpy(cdi_at_write, built_cdi_at, 32u);
+    }
 }
 
 tfw_reset_cause_t tfw_boot_reset_cause(void)
@@ -440,6 +650,13 @@ void setUp(void)
     log_e = 0;
     n_verified = 0u;
     verify_mode = -1;
+    n_md = n_sb = 0;
+    sb_addr = sb_len = 0xFFFFFFFFu;
+    map_addr = map_len = 0u;
+    map_fail = 0xFFFFFFFFu;
+    n_mapped = 0;
+    hash_from = hashed = 0u;
+    n_hash_open = n_hash_dropped = 0;
     gate_base = gate_size = gate_len = gate_floor = 0xFFFFFFFFu;
     memset(gate_digest, 0, sizeof gate_digest);
     auth_read_st = TFW_OK;
@@ -448,6 +665,21 @@ void setUp(void)
     n_authorized = 0;
     authorized_version = 0u;
     memset(authorized_rec, 0, sizeof authorized_rec);
+    confirm_read_st = TFW_OK;
+    confirmed_st = TFW_OK;
+    otadata_write_st = TFW_OK;
+    floor_now_val = 0u;
+    floor_now_st = TFW_OK;
+    n_floor_commit = 0;
+    floor_commit_confirmed = 0;
+    floor_commit_version = 0u;
+    floor_commit_st = TFW_OK;
+    n_confirm_read = n_confirmed = n_auth_clear = n_otadata_write = 0;
+    memset(confirmed_meas, 0, sizeof confirmed_meas);
+    confirmed_version = 0u;
+    memset(confirmed_rec, 0, sizeof confirmed_rec);
+    ow_offset = ow_len = 0xFFFFFFFFu;
+    memset(&ow_entry, 0, sizeof ow_entry);
     otadata_rc = ESP_OK;
     memset(otadata, 0, sizeof otadata);
     otadata[0].ota_seq = 1u;
@@ -464,6 +696,8 @@ void setUp(void)
     hmac_len = 0u;
     built_tier = 0xFFu;
     memset(built_cdi, 0xEE, sizeof built_cdi);
+    built_cdi_at = NULL;
+    memset(cdi_at_write, 0xEE, sizeof cdi_at_write);
     memset(built_meas, 0, sizeof built_meas);
     built_version = 0u;
     built_cause = TFW_RESET_UNKNOWN;
@@ -556,7 +790,8 @@ static void test_no_selected_partition_resets_without_a_check(void)
 {
     selected = INVALID_INDEX;
     TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
-    TEST_ASSERT_EQUAL_STRING("ITsX", seq);
+    /* 'O' before 's': the trial settle reads otadata before every choice. */
+    TEST_ASSERT_EQUAL_STRING("ITOsX", seq);
 }
 
 static void test_a_good_chosen_slot_is_handed_off_and_loaded(void)
@@ -564,7 +799,7 @@ static void test_a_good_chosen_slot_is_handed_off_and_loaded(void)
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(0, loaded);
     TEST_ASSERT_NOT_NULL(loaded_bs);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPQBCUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPQBCUWL", seq);
     TEST_ASSERT_EQUAL_INT(ESP_IMAGE_VERIFY, verify_mode);
     TEST_ASSERT_EQUAL_HEX32(OTA0_OFF, gate_base);
     TEST_ASSERT_EQUAL_HEX32(SLOT_SIZE, gate_size);
@@ -682,7 +917,9 @@ static void test_a_chosen_factory_slot_falls_back_upward(void)
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(1, loaded);
     assert_verified(order, 3u);
-    TEST_ASSERT_EQUAL_INT(0, n_otadata);   /* the factory slot is never on trial */
+    /* One read: the trial settle's, before the choice; the factory slot is
+     * never on trial, so first_passing reads none. */
+    TEST_ASSERT_EQUAL_INT(1, n_otadata);
 }
 
 static void test_the_test_app_is_checked_alone(void)
@@ -711,6 +948,179 @@ static void test_a_refused_test_app_falls_back_to_nothing(void)
     assert_verified(order, 1u);
 }
 
+/* The classic ESP32's bootloader has ESP-IDF's logs compiled out, so a bad
+ * secure boot v2 signature is named in layer 0's own log, over the span the
+ * image declares, before the refusal itself. Nothing is loaded. */
+static void test_a_bad_signature_is_named_in_layer_0_s_log(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    /* 24 + 8 + 100 + 8 + 0x9000 = 0x9084; the checksum pads it to 0x9090,
+     * the appended SHA-256 makes 0x90b0, the signed span 0xa000: two maps. */
+    imgs[1].seg_len[1] = 0x9000u;
+    imgs[0].verify_rc = ESP_FAIL;
+    imgs[0].md_rc = ESP_FAIL;
+    imgs[2].verify_rc = ESP_FAIL;
+    imgs[2].md_rc = ESP_FAIL;
+    TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
+    TEST_ASSERT_EQUAL_INT(1, n_sb);
+    TEST_ASSERT_EQUAL_UINT32(OTA0_OFF, hash_from);
+    TEST_ASSERT_EQUAL_UINT32(0xA000u, sb_len);
+    TEST_ASSERT_EQUAL_UINT32(OTA0_OFF + 0xA000u, sb_addr);
+    TEST_ASSERT_EQUAL_INT(0, n_mapped);
+    TEST_ASSERT_TRUE(logged("E:app at 0x110000 refused by secure boot v2: signature over 0x90b0"
+                            " bytes does not verify (err 0x1234)\n"));
+    TEST_ASSERT_TRUE(logged("E:app at 0x110000 failed verification: no CDI\n"));
+    TEST_ASSERT_EQUAL_INT(0, n_built);
+}
+
+/* The signed span of an image with no appended SHA-256 ends at its checksum
+ * padding: 24 + 8 + 100 + 8 + 200 = 340, padded to 0x160, signed to 0x1000. */
+static void test_no_appended_digest_signs_up_to_the_checksum_padding(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].hash_appended = 0u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_UINT32(OTA0_OFF + 0x1000u, sb_addr);
+    TEST_ASSERT_EQUAL_UINT32(0x1000u, sb_len);
+    TEST_ASSERT_TRUE(logged("E:app at 0x110000 refused by secure boot v2: signature over 0x160"
+                            " bytes does not verify (err 0x1234)\n"));
+}
+
+/* A segment that runs past the slot, more segments than an image has, or a
+ * signature sector past the slot: no length to sign, so no check and no line. */
+static void test_a_segment_past_the_slot_runs_no_signature_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].seg_len[1] = SLOT_SIZE - 100u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_EQUAL_INT(0, n_hash_open);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
+static void test_a_segment_longer_than_the_slot_runs_no_signature_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].seg_len[0] = 0xFFFFFFF0u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
+static void test_too_many_segments_run_no_signature_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].segment_count = ESP_IMAGE_MAX_SEGMENTS + 1;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_md);
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
+/* 140 + SLOT_SIZE - 0x1200 signs 0xff000, and its sector ends the slot. */
+static void test_a_signature_sector_ending_the_slot_is_checked(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].seg_len[1] = SLOT_SIZE - 0x1200u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_sb);
+    TEST_ASSERT_EQUAL_UINT32(SLOT_SIZE - 0x1000u, sb_len);
+    TEST_ASSERT_EQUAL_UINT32(OTA0_OFF + SLOT_SIZE - 0x1000u, sb_addr);
+}
+
+/* 140 + SLOT_SIZE - 0x1000 fits the slot but signs all of it: no room for the
+ * signature sector. */
+static void test_a_signature_sector_past_the_slot_runs_no_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].seg_len[1] = SLOT_SIZE - 0x1000u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
+/* A window that will not map ends the hash with no digest: no check. */
+static void test_a_failed_map_ends_the_hash_and_runs_no_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[1].seg_len[1] = 0x9000u;
+    map_fail = OTA0_OFF + 0x8000u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_EQUAL_INT(1, n_hash_dropped);
+    TEST_ASSERT_EQUAL_INT(0, n_hash_open);
+    TEST_ASSERT_EQUAL_INT(0, n_mapped);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
+static void test_a_signature_sector_that_will_not_map_runs_no_check(void)
+{
+    selected = 0;
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    map_fail = OTA0_OFF + 0x1000u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_EQUAL_INT(0, n_hash_dropped);
+    TEST_ASSERT_EQUAL_INT(0, n_mapped);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
+/* An app that fails for another cause, its signature good, gets no
+ * signature line: only the refusal. */
+static void test_a_good_signature_on_a_failed_app_logs_no_signature_refusal(void)
+{
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[0].verify_rc = ESP_FAIL;
+    imgs[2].verify_rc = ESP_FAIL;
+    TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
+    TEST_ASSERT_EQUAL_INT(3, n_sb);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+    TEST_ASSERT_TRUE(logged("E:app at 0x110000 failed verification: no CDI\n"));
+    TEST_ASSERT_EQUAL_INT(0, n_built);
+}
+
+/* No metadata, no length to check a signature over: no signature check. */
+static void test_an_unreadable_image_header_runs_no_signature_check(void)
+{
+    imgs[1].verify_rc = ESP_FAIL;
+    imgs[1].md_rc = ESP_FAIL;
+    imgs[1].sb_rc = 0x1234;
+    imgs[0].verify_rc = ESP_FAIL;
+    imgs[2].verify_rc = ESP_FAIL;
+    TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
+    TEST_ASSERT_EQUAL_INT(2, n_sb);
+    TEST_ASSERT_EQUAL_UINT32(OTA1_OFF, hash_from);
+    TEST_ASSERT_EQUAL_UINT32(OTA1_OFF + 0x1000u, sb_addr);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+    TEST_ASSERT_EQUAL_INT(0, n_built);
+}
+
+/* An app that verifies is never put through the extra signature check. */
+static void test_a_verified_app_runs_no_extra_signature_check(void)
+{
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_md);
+    TEST_ASSERT_EQUAL_INT(0, n_sb);
+    TEST_ASSERT_FALSE(logged("refused by secure boot v2"));
+}
+
 static void test_a_slot_not_in_the_table_is_not_checked(void)
 {
     static const uint32_t order[] = { FACTORY_OFF, OTA1_OFF };
@@ -732,7 +1142,7 @@ static void test_no_appended_digest_is_refused_before_the_gate(void)
     imgs[0].verify_rc = ESP_FAIL;
     imgs[2].verify_rc = ESP_FAIL;
     TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
-    TEST_ASSERT_EQUAL_STRING("ITsOVVVX", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVVVX", seq);
     TEST_ASSERT_TRUE(logged("E:app at 0x110000 has no appended digest to bind: refused, no CDI\n"));
 }
 
@@ -847,7 +1257,13 @@ static void test_a_trial_slot_with_its_authorization_is_loaded(void)
     imgs[1].secure_version = 5u;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(0, loaded);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGAZPQBCUWL", seq);
+    /* The settle runs first (the pending entry: gate, request, confirm,
+     * floor commit, otadata write, clear), then the choice and the trial's
+     * own boot. */
+    TEST_ASSERT_EQUAL_STRING("ITOVSGrkfwxsOVSGAZPQBCUWL", seq);
+    TEST_ASSERT_EQUAL_INT(1, n_floor_commit);
+    TEST_ASSERT_EQUAL_INT(1, floor_commit_confirmed);
+    TEST_ASSERT_EQUAL_UINT32(5u, floor_commit_version);
     TEST_ASSERT_EQUAL_UINT32(5u, authorized_version);
     TEST_ASSERT_EQUAL_HEX8(0x40, authorized_rec[0]);
     TEST_ASSERT_EQUAL_HEX8(0x40 + TFW_BOOT_AUTH_LEN - 1u, authorized_rec[TFW_BOOT_AUTH_LEN - 1u]);
@@ -894,7 +1310,7 @@ static void test_the_fallback_below_a_trial_is_not_on_trial(void)
 static void test_a_valid_active_entry_is_no_trial(void)
 {
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
-    TEST_ASSERT_EQUAL_INT(1, n_otadata);
+    TEST_ASSERT_EQUAL_INT(2, n_otadata);   /* the trial settle's read, then the trial check's */
     TEST_ASSERT_EQUAL_INT(0, n_auth_read);
 }
 
@@ -942,7 +1358,7 @@ static void test_unreadable_ota_data_is_no_trial(void)
     pending(1u);
     otadata_rc = ESP_FAIL;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
-    TEST_ASSERT_EQUAL_INT(1, n_otadata);
+    TEST_ASSERT_EQUAL_INT(2, n_otadata);   /* the trial settle's read, then the trial check's */
     TEST_ASSERT_EQUAL_INT(0, n_auth_read);
 }
 
@@ -964,6 +1380,144 @@ static void test_no_ota_apps_reads_nothing(void)
     TEST_ASSERT_EQUAL_INT(0, n_otadata);
 }
 
+/* OTA_CONFIRM's request (owner q316 b): a PENDING_VERIFY entry before
+ * ESP-IDF's choice is a trial that has booted; layer 0 gates its slot again,
+ * checks the request and writes the entry VALID before ESP-IDF would abort
+ * it. */
+static void test_a_confirmed_trial_is_written_valid_before_the_choice(void)
+{
+    const char *w;
+    const char *s;
+
+    pending(1u);
+    otadata[0].crc = 0xA5A5A5A5u;
+    imgs[1].tr_version = 5u;
+    imgs[1].secure_version = 5u;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    w = strchr(seq, 'w');
+    s = strchr(seq, 's');
+    TEST_ASSERT_NOT_NULL(w);
+    TEST_ASSERT_NOT_NULL(s);
+    TEST_ASSERT_TRUE(w < s);
+    TEST_ASSERT_EQUAL_INT(1, n_otadata_write);
+    TEST_ASSERT_EQUAL_UINT32(table.ota_info.offset + 0u * 0x1000u, ow_offset);
+    TEST_ASSERT_EQUAL_UINT32(ESP_OTA_IMG_VALID, ow_entry.ota_state);
+    TEST_ASSERT_EQUAL_UINT32(1u, ow_entry.ota_seq);
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, ow_entry.crc);
+    TEST_ASSERT_EQUAL_UINT32(5u, confirmed_version);
+    TEST_ASSERT_EQUAL_MEMORY(imgs[1].digest, confirmed_meas, 32u);
+    TEST_ASSERT_EQUAL_HEX8(0x80, confirmed_rec[0]);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+    TEST_ASSERT_TRUE(logged("I:trial confirmed\n"));
+
+    /* The second entry active: its slot by the sequence, its own sector. */
+    setUp();
+    otadata[1].ota_seq = 2u;
+    otadata[1].ota_state = ESP_OTA_IMG_PENDING_VERIFY;
+    active = 1;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_otadata_write);
+    TEST_ASSERT_EQUAL_UINT32(table.ota_info.offset + 0x1000u, ow_offset);
+    TEST_ASSERT_EQUAL_UINT32(2u, ow_entry.ota_seq);
+    TEST_ASSERT_EQUAL_UINT32(ESP_OTA_IMG_VALID, ow_entry.ota_state);
+    TEST_ASSERT_EQUAL_MEMORY(imgs[2].digest, confirmed_meas, 32u);
+}
+
+static void test_an_unconfirmed_trial_is_left_to_be_aborted(void)
+{
+    pending(1u);
+    confirmed_st = TFW_ERR_AUTH_REQUIRED;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_confirmed);
+    TEST_ASSERT_EQUAL_INT(0, n_floor_commit);   /* an unconfirmed trial writes no floor */
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+    TEST_ASSERT_NOT_NULL(strchr(seq, 's'));
+    TEST_ASSERT_TRUE(logged("trial not confirmed (status"));
+
+    /* No request read: nothing is checked against it. */
+    setUp();
+    pending(1u);
+    confirm_read_st = TFW_ERR_AUTH_REQUIRED;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_confirm_read);
+    TEST_ASSERT_EQUAL_INT(0, n_confirmed);
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+
+    /* A failed otadata write is no confirm: the entry stays to be aborted. */
+    setUp();
+    pending(1u);
+    otadata_write_st = TFW_ERR_INTERNAL;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+    TEST_ASSERT_FALSE(logged("I:trial confirmed\n"));
+    TEST_ASSERT_TRUE(logged("trial not confirmed (status"));
+
+    /* A floor that did not rise is no confirm: otadata is not written, and
+     * the auth sector is still cleared last. */
+    setUp();
+    pending(1u);
+    floor_commit_st = TFW_ERR_CRC;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(1, n_floor_commit);
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+    TEST_ASSERT_FALSE(logged("I:trial confirmed\n"));
+}
+
+/* A floor written whose read-back failed twice may have risen: the old slot
+ * ESP-IDF would fall back to could then be refused. The trial is kept (no
+ * otadata write, tfw_auth not cleared) and layer 0 resets to settle it again. */
+static void test_a_floor_that_may_have_risen_keeps_the_trial_and_resets(void)
+{
+    pending(1u);
+    floor_commit_st = TFW_L0_FLOOR_UNVERIFIED;
+    TEST_ASSERT_EQUAL_INT(RAN_RESET, run());
+    TEST_ASSERT_EQUAL_INT(1, n_floor_commit);
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(0, n_auth_clear);
+    TEST_ASSERT_TRUE(logged("floor written, read-back failed"));
+    TEST_ASSERT_FALSE(logged("I:trial confirmed\n"));
+}
+
+/* The gate holds the stored floor, and a floor that cannot be read boots
+ * nothing from that slot (decision 8). */
+static void test_the_gate_holds_the_stored_floor(void)
+{
+    floor_now_val = 7u;
+    (void)run();
+    TEST_ASSERT_EQUAL_UINT32(7u, gate_floor);
+
+    setUp();
+    floor_now_st = TFW_ERR_CRC;
+    (void)run();
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFFFFu, gate_floor);
+    TEST_ASSERT_TRUE(logged("the rollback floor is unreadable"));
+}
+
+static void test_a_trial_slot_that_fails_the_gate_is_not_confirmed(void)
+{
+    pending(1u);
+    imgs[1].gate_st = TFW_ERR_CRYPTO;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_confirm_read);
+    TEST_ASSERT_EQUAL_INT(0, n_confirmed);
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+    TEST_ASSERT_EQUAL_INT(1, n_auth_clear);
+    TEST_ASSERT_NOT_NULL(strchr(seq, 's'));
+}
+
+static void test_no_pending_entry_reads_no_request_and_clears_nothing(void)
+{
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_INT(0, n_confirm_read);
+    TEST_ASSERT_EQUAL_INT(0, n_confirmed);
+    TEST_ASSERT_EQUAL_INT(0, n_auth_clear);
+    TEST_ASSERT_EQUAL_INT(0, n_otadata_write);
+}
+
 /* ---- derive_cdi ---- */
 
 static void test_no_hmac_up_key_is_the_none_tier_with_no_cdi(void)
@@ -980,7 +1534,7 @@ static void test_the_cdi_is_the_hmac_of_the_measurement(void)
 {
     purpose_found = true;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPeHdQBCUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPeHdQBCUWL", seq);
     TEST_ASSERT_EQUAL_INT(ETS_EFUSE_BLOCK_KEY0 + 3, hmac_block);
     TEST_ASSERT_EQUAL_size_t(32u, hmac_len);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(imgs[1].digest, hmac_msg, 32);
@@ -990,13 +1544,24 @@ static void test_the_cdi_is_the_hmac_of_the_measurement(void)
     TEST_ASSERT_TRUE(logged("I:cdi from eFuse BLOCK7 through the HMAC peripheral\n"));
 }
 
+/* HW Req 6.4: no copy of the CDI is left once layer 0 has handed it over, so the
+ * stack array is wiped before the handoff is written (boot/hal/esp32/boot_l0.c line 285). */
+static void test_the_cdi_is_wiped_from_the_stack_before_the_handoff_write(void)
+{
+    purpose_found = true;
+    TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(hmac_out, built_cdi, 32);
+    TEST_ASSERT_NOT_NULL(built_cdi_at);
+    assert_zero(cdi_at_write, 32u);
+}
+
 static void test_a_refused_hmac_is_the_none_tier_with_the_cdi_cleared(void)
 {
     purpose_found = true;
     hmac_rc = 1;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(0, loaded);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPeHdQBCUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPeHdQBCUWL", seq);
     TEST_ASSERT_EQUAL_UINT8(TFW_CRYPTO_NONE, built_tier);
     assert_zero(built_cdi, 32u);
     TEST_ASSERT_TRUE(logged("E:HMAC peripheral refused key block 7\n"));
@@ -1021,7 +1586,7 @@ static void test_a_retained_record_with_a_bad_crc_is_reset(void)
     crc_ret = 0x12345679u;
     TEST_ASSERT_EQUAL_INT(RAN_LOAD, run());
     TEST_ASSERT_EQUAL_INT(1, n_mem_reset);
-    TEST_ASSERT_EQUAL_STRING("ITsOVSGPQBCRUWL", seq);
+    TEST_ASSERT_EQUAL_STRING("ITOsOVSGPQBCRUWL", seq);
 }
 
 /* A cold boot's all-zero header: its CRC is all ones, and that is refused
@@ -1050,6 +1615,18 @@ int main(void)
     RUN_TEST(test_a_chosen_factory_slot_falls_back_upward);
     RUN_TEST(test_the_test_app_is_checked_alone);
     RUN_TEST(test_a_refused_test_app_falls_back_to_nothing);
+    RUN_TEST(test_a_bad_signature_is_named_in_layer_0_s_log);
+    RUN_TEST(test_no_appended_digest_signs_up_to_the_checksum_padding);
+    RUN_TEST(test_a_segment_past_the_slot_runs_no_signature_check);
+    RUN_TEST(test_a_segment_longer_than_the_slot_runs_no_signature_check);
+    RUN_TEST(test_too_many_segments_run_no_signature_check);
+    RUN_TEST(test_a_signature_sector_ending_the_slot_is_checked);
+    RUN_TEST(test_a_signature_sector_past_the_slot_runs_no_check);
+    RUN_TEST(test_a_failed_map_ends_the_hash_and_runs_no_check);
+    RUN_TEST(test_a_signature_sector_that_will_not_map_runs_no_check);
+    RUN_TEST(test_a_good_signature_on_a_failed_app_logs_no_signature_refusal);
+    RUN_TEST(test_an_unreadable_image_header_runs_no_signature_check);
+    RUN_TEST(test_a_verified_app_runs_no_extra_signature_check);
     RUN_TEST(test_a_slot_not_in_the_table_is_not_checked);
     RUN_TEST(test_no_appended_digest_is_refused_before_the_gate);
     RUN_TEST(test_the_digest_end_is_the_image_format_s);
@@ -1075,8 +1652,15 @@ int main(void)
     RUN_TEST(test_unreadable_ota_data_is_no_trial);
     RUN_TEST(test_no_ota_data_partition_reads_nothing);
     RUN_TEST(test_no_ota_apps_reads_nothing);
+    RUN_TEST(test_a_confirmed_trial_is_written_valid_before_the_choice);
+    RUN_TEST(test_an_unconfirmed_trial_is_left_to_be_aborted);
+    RUN_TEST(test_a_floor_that_may_have_risen_keeps_the_trial_and_resets);
+    RUN_TEST(test_the_gate_holds_the_stored_floor);
+    RUN_TEST(test_a_trial_slot_that_fails_the_gate_is_not_confirmed);
+    RUN_TEST(test_no_pending_entry_reads_no_request_and_clears_nothing);
     RUN_TEST(test_no_hmac_up_key_is_the_none_tier_with_no_cdi);
     RUN_TEST(test_the_cdi_is_the_hmac_of_the_measurement);
+    RUN_TEST(test_the_cdi_is_wiped_from_the_stack_before_the_handoff_write);
     RUN_TEST(test_a_refused_hmac_is_the_none_tier_with_the_cdi_cleared);
     RUN_TEST(test_a_valid_retained_record_is_kept_and_updated);
     RUN_TEST(test_a_retained_record_with_a_bad_crc_is_reset);

@@ -4,7 +4,7 @@
 
 The Cortex-M architecture ports: Cortex-M7 and Cortex-M33 first. Each is a HAL
 and boot-HAL port under `src/hal/cortex-m/` and `boot/hal/cortex-m/`, and boards
-are data. The owner ungated the two ADRs on 2026-10-18 (CA m623); the first
+are data. The owner ungated the two ADRs on 2026-10-18; the first
 slice is the generic HAL and boot-HAL port on QEMU `mps2-an505` (#161, below),
 then hardware in the SPEC row's order.
 
@@ -14,8 +14,8 @@ then hardware in the SPEC row's order.
 | [`api.md`](api.md) | the HAL functions the port implements, those it leaves to a later slice, and tfw-boot's hardware layer |
 | [`user.md`](user.md) | building for QEMU `mps2-an505` and `mps2-an500`, and running `make integration-test-cortex-m` and `make integration-test-cortex-m-wire` |
 | [`engineering.md`](engineering.md) | files, invariants, the toolchain, `lint-arch-leak`, the `progmem.h` far reads, the tests, and the open owner questions |
-| [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md) | **ACCEPTED** (#14, owner ruling 632 item 208 a, 2026-11-14): the i.MX 95 Cortex-M7 as the reference part, checked against the STM32H573I-DK and the nRF54L15-DK; QEMU `mps2-an505` as the CI target; the HAL mapping, toolchain, budgets and boot chain |
-| [`adr-trust-model-vs-tf-m.md`](adr-trust-model-vs-tf-m.md) | **ACCEPTED** (#15, owner ruling 632 item 208 a, 2026-11-14): the trust model and its relation to TF-M — TF-M Profile Medium with our attestation partition on the M33, MPU-only isolation on the M7, where the DICE root lives on each part, and the owner's remaining open questions |
+| [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md) | **ACCEPTED**: the i.MX 95 Cortex-M7 as the reference part, checked against the STM32H573I-DK and the nRF54L15-DK; QEMU `mps2-an505` as the CI target; the HAL mapping, toolchain, budgets and boot chain |
+| [`adr-trust-model-vs-tf-m.md`](adr-trust-model-vs-tf-m.md) | **ACCEPTED**: the trust model and its relation to TF-M — TF-M Profile Medium with our attestation partition on the M33, MPU-only isolation on the M7, where the DICE root lives on each part, and the owner's remaining open questions |
 
 ## What is built (#161, then the M7 on QEMU)
 
@@ -41,6 +41,15 @@ numbers. The core HAL is in `src/hal/cortex-m/`, and tfw-boot's hardware layer
 is in `boot/hal/cortex-m/`. Each board builds the application
 (`make firmware BOARD=<board> CRYPTO=soft`) and one tfw-boot row: soft tier
 and measurement, P-256 verified in software, no OTA, no store.
+
+**The M33 secure world (#608).** On the STM32H573I-DK the secure world is
+upstream TF-M v2.3.1, Profile Medium, with BL2 (MCUboot) and our DICE layer as
+an Application RoT partition (`src/tz/tfm`); `make tfm-secure
+BOARD=stm32h573i-dk` builds it (`scripts/tfm-build.sh`) and
+`scripts/tfm-measure.sh` measures the partition's flash and RAM
+([engineering.md](engineering.md)). On a TF-M board tfw-boot has no row:
+"none; BL2 is MCUboot". The `TZ=1` image on mps2-an505 (#590) stays as the
+frozen SAU and NSC fixture under QEMU, not a secure world.
 
 **I2C.** `src/hal/cortex-m/mps2/hal_bus.c` is an I2C master bit-banged over
 the shield 0 SBCon, a block of two open-collector lines (Arm DUI 0224I, 4.19).

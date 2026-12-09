@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include "tfw/status.h"
 #include "tfw/crypto.h"
-#include "uccs.h"
+#include "alias_tmpl.h"
 #include "../core/reader.h"
 #include "../core/writer.h"
 
@@ -20,7 +20,7 @@
  * produced. That is what lets the DER vectors be pinned in a link with no
  * provider in it at all.
  */
-typedef struct {
+typedef struct tfw_alias_parts {
     const uint8_t *nonce;    /* TFW_ALIAS_NONCE_LEN -- 32, not the frame's 16 */
     const uint8_t *ueid;     /* TFW_ATTEST_ID_LEN    */
     const uint8_t *fw_hash;  /* TFW_SHA256_LEN, 273's value: tfw_attest_measurement */
@@ -48,24 +48,25 @@ typedef struct {
 #define TFW_ALIAS_SRC_COUNT  5u
 
 /* Spans of the TBS template another document reads verbatim. Literals, like the
- * holes beside them in alias.c, and asserted there against the template. */
+ * holes beside them in the template file, and asserted there against the
+ * template. The evidence Extension's span depends on the claims-set version and
+ * is alias_tmpl.h's (TFW_ALIAS_TBS_OFF_UCCS_EXT, TFW_ALIAS_TBS_UCCS_EXT_LEN). */
 #define TFW_ALIAS_TBS_OFF_SPKI_HDR 112u  /* SubjectPublicKeyInfo up to the point */
 #define TFW_ALIAS_TBS_SPKI_HDR_LEN  27u
-#define TFW_ALIAS_TBS_OFF_UCCS_EXT 226u  /* the evidence Extension up to the claims */
-#define TFW_ALIAS_TBS_UCCS_EXT_LEN  23u
 
 /*
  * Encodes the claims set into uccs and fills src. `own` is the caller's own
  * flash template, or NULL for a document that has none.
  *
- * The claims set is exactly TFW_UCCS_LEN bytes or this refuses with
+ * The claims set is exactly TFW_ALIAS_CLAIMS_LEN bytes, encoded by
+ * tfw_alias_tmpl_claims (alias_tmpl.h), or this refuses with
  * TFW_ERR_INTERNAL: every template's length fields were computed for that width,
  * and a claims set of any other length would produce a document whose DER
  * lengths describe a different document than the one that follows them -- the
  * failure mode that parses somewhere and means nothing.
  */
 tfw_status_t tfw_alias_sources(const tfw_alias_parts_t *p, const uint8_t *own,
-                             uint8_t uccs[TFW_UCCS_LEN],
+                             uint8_t uccs[TFW_ALIAS_CLAIMS_LEN],
                              const uint8_t *src[TFW_ALIAS_SRC_COUNT]);
 
 /* SHA-256 over the TBSCertificate: the bytes the DeviceID key signs. `sig` is

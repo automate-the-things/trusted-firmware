@@ -49,6 +49,14 @@ tfw_status_t tfw_esp_part_write(const char *label, uint32_t off, const uint8_t *
 int tfw_esp_tone_gpio(void);
 /* Ends the tone if it drives gpio: hal_gpio.c's MODE reconfigures the pin. */
 void tfw_esp_tone_release(int gpio);
+/* 1 when LEDC PWM holds gpio's pad output, running or stopped (hal_pwm.c). */
+int tfw_esp_pwm_drives(int gpio);
+/* Forgets gpio as PWM-driven: hal_gpio.c's MODE reconfigures the pin. */
+void tfw_esp_pwm_release(int gpio);
+/* 1 when MODE made gpio an output (hal_gpio.c). */
+int tfw_esp_gpio_drives(int gpio);
+/* Forgets gpio as a MODE output: hal_tone.c's moved tone resets the pin. */
+void tfw_esp_gpio_release(int gpio);
 
 /* The partitions this HAL owns, by label. Each board's partitions.csv names
  * them; a table without one makes the capability behind it refuse. */
@@ -56,5 +64,6 @@ void tfw_esp_tone_release(int gpio);
 #define TFW_ESP_PART_PLATFORM "tfw_plat"     /* the platform block (TFW_BOOT_EE_*) */
 #define TFW_ESP_PART_IDENTITY "tfw_id"       /* reserved, not read: the DeviceID is derived (crypto_hmac_p256.c) */
 #define TFW_ESP_PART_AUTH     "tfw_auth"     /* OTA_ACTIVATE's authorization (TFW_BOOT_AUTH_*) */
+#define TFW_ESP_PART_FLOOR    "tfw_floor"    /* layer 0's anti-rollback floor, two copies (TFW_BOOT_FLOOR_COPY_SPAN) */
 
 #endif /* TFW_HAL_ESP32_H */

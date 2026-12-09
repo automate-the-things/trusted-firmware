@@ -1,6 +1,6 @@
 # Ethernet transport — engineering
 
-> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-11-16
+> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-12-07
 
 ## Requirements
 
@@ -16,6 +16,27 @@ simulator recipes (with `tfwsim-otaboot` now building them) and
 `image_key_none.c` on the other element simulators' links. The one target the
 table cites there, `lint-conditionals`, was reviewed and is unchanged in recipe
 and behaviour, so every status and every slice below is unchanged.
+Audited a third time on main 6b9f45ae (#1383), for row #55's plan, slice 1
+(`docs/plans/55.md`): every file, test function and make variable the table
+names was found again on that commit, one search each. Two cells were wrong and
+are corrected: the allow-list is the table `tfw_link_eth_allows` in
+`src/proto/link_eth.h`, which `src/proto/link_eth.c` and the STM32H5's
+`src/hal/cortex-m/stm32h5/hal_eth_wire.c` both call, not a table in
+`link_eth.c`; and the 328P's `BOARD_REFUSED_TIERS` is now `soft auto`. No
+status moved: no test or run record on main closes a clause that was open.
+Audited a fourth time on main 696635f6, for the row's close-out: none of the
+sources, profiles, boards or tests the table names changed since 6b9f45ae
+except `mk/firmware.mk`, whose three hunks add the alias template's
+`alias_tmpl_v1.c` and `tmpl_digest.c` to `ALIAS_SRCS` and touch no Ethernet
+object; `test_w5100`, `test_w5500`, `test_link_eth`, `test_link_eth_mutate`,
+`test_w5100_spi_mutate`, `test_dhcp_w5100`, `test_dhcp_w5500`,
+`test_link_dhcp`, `test_netcfg_mutate` and `test_crypto_auto` were built and
+pass on that commit. Every requirement a host build or host test can close is
+done; each one still open needs a board, go-trusted-platform or an owner
+decision (Remaining slices below). The Flash and RAM figures predate those
+alias sources, which every image with the alias certificate now links, and are
+not re-measured here (no AVR toolchain in this audit); the 328P `ETH=1` image
+was over by thousands of bytes, so its verdict cannot change.
 The clause table in [the test matrix](test-matrix.md#acceptance-clauses-row-ethernet-transport-431)
 says the same with the bench runs beside it.
 
@@ -24,8 +45,8 @@ says the same with the bench runs beside it.
 | A device reaches the network, enrols (device-attest-01, through go-trusted-platform) and attests without a serial host | partial: done on `tfwsim` over TCP; no board has enrolled over Ethernet | `src/proto/link_eth.c`, `src/net/w5x00.c` | `sdk/go/cmd/tfwctl/e2e_ethernet_test.go` `TestEthernetDeviceAttestsOverTCP`, `TestEthernetDeviceSignsTheCSRDigestOverTCP`; the board run: slices 1 and 2 |
 | The controller's TCP/IP stack carries the existing frames unchanged over a TCP connection the device opens | done | `src/proto/link_eth.c`, `src/net/w5x00.c` | `test/unit/test_link_eth.c` `test_a_frame_over_ethernet_is_answered_over_ethernet`; `e2e_ethernet_test.go` `TestEthernetDeviceAnswersCapsOverTCP` |
 | Frames, command ids and wire vectors do not change | done | `src/proto/frame.c`, `src/proto/transport.c` (one framer for both links) | `e2e_ethernet_test.go` `TestEthernetAndSerialAreAnsweredSideBySide` |
-| The Ethernet link accepts only attestation and enrolment, and 0x68–0x6B (item 48) | done | the allow-list table in `src/proto/link_eth.c` | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceRefusesAuthAndOTAActivateOverTCP` |
-| Provisioning and the capabilities stay on serial, which the host SDK keeps | done | `src/proto/link_eth.c` | `test_link_eth.c` `test_serial_admits_every_command`, `test_events_go_to_serial_only`; `e2e_ethernet_test.go` `TestEthernetNetworkBlockReadsBackOverSerial` |
+| The Ethernet link accepts only attestation and enrolment, and 0x68–0x6B (item 48) | done | the allow-list table `tfw_link_eth_allows` in `src/proto/link_eth.h`, checked by `src/proto/link_eth.c` (and by `src/hal/cortex-m/stm32h5/hal_eth_wire.c`) | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceRefusesAuthAndOTAActivateOverTCP` |
+| Provisioning and the capabilities stay on serial, which the host SDK keeps | done | `src/proto/link_eth.c` (only Ethernet frames go through `tfw_link_eth_allows`, `src/proto/link_eth.h`) | `test_link_eth.c` `test_serial_admits_every_command`, `test_events_go_to_serial_only`; `e2e_ethernet_test.go` `TestEthernetNetworkBlockReadsBackOverSerial` |
 | One driver file per controller, chosen by the board profile, over the HAL's SPI | done | `src/net/w5100.c`, `src/net/w5500.c`; `ETH_CHIP` in `boards/atmega2560/profile.mk` and `boards/atmega328p/profile.mk`, checked by `mk/firmware.mk` | `test/unit/test_w5x00.c` `test_start_refuses_the_other_chip_and_never_writes_to_it` (built as `test_w5100` and `test_w5500`) |
 | No IP stack, TLS or ACME client of ours on the device | done (an absence: the Ethernet objects are `LINK_SRCS` in `mk/firmware.mk`, the controller's sockets only) | `include/tfw/eth.h`, `src/net/w5x00.c` | `test_w5x00.c` `test_send_puts_each_reply_on_the_wire` |
 | The device's evidence is signed and nonce-bound end to end | done | `src/caps/attest.c`, `src/caps/csr.c` | `e2e_ethernet_test.go` `TestEthernetDeviceAttestsOverTCP`, `TestEthernetDeviceSignsTheCSRDigestOverTCP` |
@@ -40,13 +61,13 @@ says the same with the bench runs beside it.
 | The Mega enrols on the soft DICE root when no element answers; the Nano only with an element | partial: the tier choice is done; the enrolment run is open (slice 1) | `src/crypto/auto/provider.c`; `BOARD_TIERS` and `BOARD_REFUSED_TIERS` in both boards' `profile.mk` | `test/unit/test_crypto_auto.c` `test_no_element_runs_the_soft_root`; `scripts/test_board_rows.py` `test_the_nanos_one_tier_is_the_element`, `test_crypto_soft_on_the_nano_is_refused` |
 | The ATECC608C element tier runs once the owner wires it | not started: the owner's wiring; nothing waits on it (slice 5) | `src/crypto/atecc608a/provider.c` | `test_crypto_auto.c` `test_an_element_that_answers_is_chosen` (host only) |
 | `ETH=1` is the ATmega2560 default; the shieldless bench Mega is an explicit `ETH=0` row | done | `ETH ?= 1` and `BOARD_ROWS` in `boards/atmega2560/profile.mk` | `scripts/test_board_rows.py` `test_the_mega_keeps_its_soft_and_auto_tiers`; every row built by `make firmware-matrix` |
-| The soft-crypto 328P Ethernet node is withdrawn; no 328P row builds Ethernet | done | `boards/atmega328p/profile.mk` (no `BOARD_ROWS`, `BOARD_REFUSED_TIERS := soft`); the refusal in `mk/firmware.mk` | `scripts/test_board_rows.py` `test_the_matrix_builds_no_soft_nano`, `test_crypto_soft_on_the_nano_is_refused` |
+| The soft-crypto 328P Ethernet node is withdrawn; no 328P row builds Ethernet | done | `boards/atmega328p/profile.mk` (no `BOARD_ROWS`, `BOARD_REFUSED_TIERS := soft auto`); the refusal in `mk/firmware.mk` | `scripts/test_board_rows.py` `test_the_matrix_builds_no_soft_nano`, `test_crypto_soft_on_the_nano_is_refused` |
 | The 328P element image is over its flash budget with `ETH=1` (W5100) | done, but the row's figure is stale (slice 6) | `size-check` in `mk/firmware.mk` | [Flash and RAM](#flash-and-ram) below: 21 612 / 16 384 bytes and 1 121 / 1 024 of RAM; the row still says 18 036 and 1 652 over |
 | `sdk/go` gains a TCP transport beside serial | done | `sdk/go/tcp.go` | `sdk/go/tcp_test.go` `TestAcceptReturnsAWorkingDeviceWithoutWaitingForBoot`; `sdk/go/tfwsim/fake_test.go` `TestStartElementEthernetAcceptsTheConnectionTheDeviceOpens` |
 | Serial or network chosen at build time by object list, never `#if` in logic | done | `LINK_SRCS` in `mk/firmware.mk` (`link_eth.c` or `link_serial.c`); `TFW_PIN_ETH` in `include/tfw/board.h` uses the flag as a value | `lint-conditionals` in `mk/host.mk` |
 | Seam: go-trusted-platform's device-facing endpoint accepts these connections | not started here: that repository's side (slice 2) | none in this repository | none in this repository |
 | *inv* One transport, one framer, one response buffer; a reply goes back on the link that delivered its first byte | done | `src/proto/transport.c`, `src/proto/link_eth.c` | `test_link_eth.c` `test_a_frame_over_serial_is_answered_over_serial_while_ethernet_is_up`; `test/unit/test_link_eth_mutate.c` `test_the_end_of_a_serial_reply_never_sends_on_ethernet` |
-| *inv* The allow-list is checked before dispatch and only for Ethernet frames; a test pins all 128 ids | done | `src/proto/link_eth.c` | `test_link_eth.c` `test_every_id_off_the_list_is_answered_unknown_over_ethernet`, `test_serial_admits_every_command` |
+| *inv* The allow-list is checked before dispatch and only for Ethernet frames; a test pins all 128 ids | done | `src/proto/link_eth.c` (the check), `tfw_link_eth_allows` in `src/proto/link_eth.h` (the table) | `test_link_eth.c` `test_every_id_off_the_list_is_answered_unknown_over_ethernet`, `test_serial_admits_every_command` |
 | *inv* The driver sets SPI mode 0 before every access | done | `src/net/w5x00.c` | `test_w5x00.c` `test_every_transaction_reapplies_mode_0_msb_first` |
 | *inv* Every wait is bounded; chip command completion is polled a bounded number of times | done | `src/net/w5x00.c`, `src/net/w5100.c`, `src/net/w5500.c` | `test_w5x00.c` `test_a_command_the_chip_never_takes_is_given_up`, `test_a_connect_the_chip_never_takes_is_given_up`; `test/unit/test_w5100_spi_mutate.c` `test_init_accepts_rst_clearing_on_the_last_poll` |
 | *inv* A failure in the Ethernet path keeps that link down and never blocks serial | done | `src/proto/link_eth.c` | `test_link_eth.c` `test_a_blank_block_never_starts_the_controller_and_serial_still_answers`, `test_a_reply_to_a_dropped_connection_is_abandoned_and_serial_carries_on`, `test_reconnect_backs_off_from_1_s_to_64_s_and_resets_once_up`; `test_link_eth_mutate.c` `test_a_hostile_socket_never_wedges_the_link_and_caps_answers_after` |
@@ -96,7 +117,8 @@ change to `shipped` is the owner's.
 |---|---|
 | `include/tfw/link.h` | The transport's byte link |
 | `src/proto/link_serial.c` | Link for serial-only images: the UART, admits every command |
-| `src/proto/link_eth.c` | Link for Ethernet images: UART and socket 0, binding, allow-list, reconnect |
+| `src/proto/link_eth.c` | Link for Ethernet images: UART and socket 0, binding, the allow-list check, reconnect |
+| `src/proto/link_eth.h` | The allow-list table, `tfw_link_eth_allows`; also called by the STM32H5's `src/hal/cortex-m/stm32h5/hal_eth_wire.c` |
 | `include/tfw/eth.h` | Socket API a controller provides |
 | `src/net/w5x00.c` | Socket logic shared by both chips |
 | `src/net/w5100.c`, `src/net/w5500.c` | One per chip: SPI framing and identity check |
@@ -113,7 +135,9 @@ change to `shipped` is the owner's.
 - One transport, one framer, one response buffer. A frame's reply goes back on
   the link that delivered its first byte.
 - The allow-list is checked before dispatch and only for Ethernet frames. Its
-  table lives in `link_eth.c`; a test pins all 128 ids.
+  table is `tfw_link_eth_allows` in `src/proto/link_eth.h`, shared with the
+  STM32H5's `hal_eth_wire.c`, so a change to it changes that board's network
+  surface too; a test pins all 128 ids.
 - The driver sets SPI mode 0 before every access. A host's `SPI_CONFIG` never
   reaches the controller.
 - Every wait is bounded and nothing calls a delay. Command completion on the
@@ -165,7 +189,7 @@ default, so its serial-only rows pass `ETH=0`; `auto` is the default crypto.
 | ATmega2560, `ETH=1` (W5100) | 37 292 / 65 536 | 1 476 / 2 048 | passes |
 | ATmega2560, `ETH=1 DHCP=1` | 41 322 / 65 536 | 1 520 / 2 048 | passes |
 
-Owner ruling 2026-10-17 (m522) made the 328P element-only and refuses
+Owner ruling 2026-10-17 made the 328P element-only and refuses
 `CRYPTO=soft` on it at build time. No 328P row builds Ethernet: its one tier,
 the element, is over both its flash and its RAM budget with `ETH=1`.
 

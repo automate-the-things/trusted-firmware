@@ -264,10 +264,137 @@ key nothing verifies or boots until a programmer provisions the block again;
 there is no second copy. Keep the supply up through OTA_CONFIRM on this
 board.
 
+## EdgeLock
+
+Row #426 ([`../plans/426.md`](../plans/426.md)) runs the DICE layer-0 keys in
+the MCXN947's EdgeLock Secure subsystem (ELS). This section is design only:
+nothing here has run on the board, and nothing in this row writes a fuse, a
+lock bit, CMPA/CFPA or the EdgeLock lifecycle. Every value is cited to a file
+pinned in [`../reference/README.md`](../reference/README.md) at mcux-sdk
+`8a289764`, by file and line; short names below:
+
+| Short name | Pinned path |
+|---|---|
+| `dev.h` | `devices/MCXN947/MCXN947_cm33_core0.h` |
+| `cfg.h` | `components/els_pkc/src/platforms/mcxn/inc/ip_css_design_configuration.h` |
+| `Types.h`, `Ecc.h`, `Kdf.h`, `Hash.h`, `KeyManagement.h`, `Common.h` | `components/els_pkc/src/comps/mcuxClEls/inc/mcuxClEls_*.h` |
+| `Internal.h` | `components/els_pkc/src/comps/mcuxClEls/inc/internal/mcuxClEls_Internal.h` |
+| `Ecc.c`, `Kdf.c`, `KeyManagement.c`, `Hash.c` | `components/els_pkc/src/comps/mcuxClEls/src/mcuxClEls_*.c` |
+| `mcux_els.c` | `components/els_pkc/src/platforms/mcxn/mcux_els.c` |
+| `fsl_puf_v3.h` | `drivers/puf_v3/fsl_puf_v3.h` |
+
+### Block and bring-up
+
+The device header calls the block `S50_Type`: secure base `0x50054000`
+(`dev.h` 64638), non-secure `0x40054000` (64640), `ELS` the pointer (64642).
+The registers this row uses, offsets from the base, all fields of
+`S50_Type` in declaration order (`dev.h` 61907-61937): `ELS_STATUS` 0x0 (61907),
+`ELS_CTRL` 0x4, `ELS_CMDCFG0` 0x8, `ELS_KIDX0` 0x10, `ELS_KIDX1` 0x14,
+`ELS_KPROPIN` 0x18, `ELS_DMA_SRC0` 0x20, `ELS_DMA_SRC0_LEN` 0x24,
+`ELS_DMA_SRC1` 0x28 (61917), `ELS_DMA_RES0` 0x38, `ELS_DMA_RES0_LEN` 0x3C,
+`ELS_ERR_STATUS` 0x4C (61926), `ELS_ERR_STATUS_CLR` 0x50, `ELS_KIDX2` 0x78
+(61937), and the key-status registers `ELS_KS0`-`ELS_KS19`, 0x150-0x19C
+(61939-61958).
+
+Bring-up as the SDK does it on this part (`mcux_els.c`): set `GDET_REFCLK_EN`
+and `TRNG_REFCLK_EN` in `SYSCON->REF_CLK_CTRL_SET` (37-38), open the
+`kCLOCK_Css` gate (41), then the ELS enable command and a wait for it (44,
+55; `Common.h` 450, 581).
+
+Every command is started the same way (`Internal.h`): operands go to
+`ELS_DMA_SRC0` and its length (63-64), `ELS_DMA_SRC1` (76), `ELS_DMA_RES0`
+(102), key indexes to `ELS_KIDX0`/`1`/`2` (108, 115, 122) and the requested
+key properties to `ELS_KPROPIN` (129); then `ELS_CMDCFG0` is written (140) and
+`ELS_CTRL` with the command number in `ELS_CMD` (bits 7:3, `dev.h` 62071-62072)
+plus `ELS_START`, `ELS_EN` and `BYTE_ORDER` (`Internal.h` 135-138, 141).
+
+### Commands this row uses
+
+| Plan step ([`426.md`](../plans/426.md) seam 2) | ELS command | Number (`cfg.h`) | Operands (`.c` lines) | Notes |
+|---|---|---|---|---|
+| `derive`: key derivation into a slot | CKDF (SP 800-108) or HKDF (RFC 5869) | 16 (153), 17 (154) | `Kdf.c` 47-51 (CKDF), 77-81 (HKDF): `KIDX0` = derivation key, `KIDX1` = target slot, `KPROPIN` = target properties, `SRC0` = derivation data | CKDF derivation data is 12 bytes (`Kdf.h` 64), HKDF 32 bytes (70); algorithm option `CKDF_ALGO` bits 12-13 (`cfg.h` 205-206), `HKDF_ALGO` bit 1 (208) |
+| `derive`: P-256 key generation | KEYGEN | 8 (145) | `Ecc.c` 58-63: `KIDX0` = private-key slot, `KIDX1` = signing key, `KPROPIN`, `SRC0` = random data, `RES0` = public key | Deterministic: option bit 2 clear (`Ecc.h` 77-78, `cfg.h` 196); the private-key slot is also the source key material, which the output overwrites (`Ecc.h` 302-303); all ELS ECC is NIST P-256 (`Ecc.h` 18) |
+| `p256_public`: public key export | none separate: KEYGEN writes the public key to `RES0` | — | `Ecc.c` 58-63 | 64 bytes (`Ecc.h` 151). KEYOUT (10, `cfg.h` 147) exports wrapped keys, not an ECC public key; `p256_public` keeps the KEYGEN output |
+| `p256_sign`: sign a 32-byte digest | ECSIGN | 4 (141) | `Ecc.c` 165-168: `KIDX0` = key slot, `SRC0` = digest and length, `RES0` = signature | Hashed input: `ECC_VALUE_HASHED` 0 (`Ecc.h` 60), option bit `ECHASHCHL` 0 (`cfg.h` 187); signature 64 bytes (`Ecc.h` 152) |
+| `clear`: delete a slot | KDELETE | 11 (148) | `KeyManagement.c` 65-66: `KIDX0` = slot, `CMDCFG0` = 0 | `KeyManagement.h` 184 |
+| slice 4 hash (below) | HASH | 20 (157) | `Hash.c` 53-56: `SRC0` = input and length, `SRC1` = state, `RES0` = digest | SHA-256 is mode 0 (`Hash.h` 76), digest 32 bytes (126) |
+
+### Key slots and properties
+
+Twenty slots (`Types.h` 50). The properties a slot carries, as requested
+through `ELS_KPROPIN` (`Types.h`) and read back in `ELS_KSn` (`dev.h`):
+
+| Property | `Types.h` value (line) | `ELS_KSn` mask (`dev.h` line) |
+|---|---|---|
+| Size: 128, 256, 512 bits | 0, 1, 3 in bits 1:0 (57-60) | `KSIZE` 0x3 (62392) |
+| Active | 1<<5 (62) | `KACT` 0x20 (62400) |
+| Base slot | 1<<6 (63) | `KBASE` 0x40 (62404) |
+| General purpose | 1<<7 (64) | `FGP` 0x80 (62408) |
+| Retention | 1<<8 (65) | `FRTN` 0x100 (62412) |
+| Hardware out | 1<<9 (66) | `FHWO` 0x200 (62416) |
+| May derive by CKDF | 1<<16 (74) | `UCKDF` 0x10000 (62440) |
+| May derive by HKDF | 1<<17 (75) | `UHKDF` 0x20000 (62444) |
+| May sign (ECSIGN) | 1<<18 (76) | `UECSG` 0x40000 (62448) |
+| Key-generation source | 1<<26 (84) | `UKGSRC` 0x4000000 (62480) |
+| Device unique key | 1<<29 (87) | `UDUK` 0x20000000 (62492) |
+| Privileged / not secure | 1<<30 (88), 1<<31 (91) | `UPPROT` 0xC0000000 (62496) |
+
+The plan's slots: the derived slot is 256-bit, active, CKDF- or HKDF-derived
+with the key-generation-source property; the P-256 private-key slot is
+256-bit, active, sign-only. Which properties ELS refuses together is **not
+confirmed**.
+
+### Status and error bits
+
+`ELS_STATUS` (`dev.h`): `ELS_BUSY` 0x1 (61973), `ELS_IRQ` 0x2 (61981),
+`ELS_ERR` 0x4 (61989), `PRNG_RDY` 0x8 (61997), `ECDSA_VFY_STATUS` 0x30
+(62005), `PPROT` 0xC0 (62015), `DRBG_ENT_LVL` 0x300 (62025), `DTRNG_BUSY`
+0x400 (62035), `ELS_LOCKED` 0x10000 (62043).
+
+`ELS_ERR_STATUS` (`dev.h`): `BUS_ERR` 0x1 (62212), `OPN_ERR` 0x2 (62220),
+`ALG_ERR` 0x4 (62228), `ITG_ERR` 0x8 (62236), `FLT_ERR` 0x10 (62244),
+`PRNG_ERR` 0x20 (62252), `ERR_LVL` 0xC0 (62260), `DTRNG_ERR` 0x100 (62264);
+`ELS_ERR_STATUS_CLR` `ERR_CLR` 0x1 (62276). The SDK's wait, error read and
+error reset are `Common.h` 581, 639 and 622. What each `ERR_LVL` value means,
+and how long a command may take before a wait gives up, are **not confirmed**.
+
+The `SYSCON` ELS registers (`ELS_ASSET_PROT`, `ELS_LOCK_CTRL`,
+`ELS_OTP_LC_STATE`, `ELS_TEMPORAL_STATE`, `ELS_KDF_MASK`, `dev.h`
+72365-72371) are lifecycle and lock controls: this row never writes them.
+
+### The PUF and the derivation the plan uses
+
+The PUF v3 driver can deliver a key to a register or over the key bus
+(`kPUF_KeyDestRegister` 0x1, `kPUF_KeyDestKeyBus` 0x2, `fsl_puf_v3.h`
+47-48), and ELS has a device-unique-key property (`Types.h` 87) and a
+PUF key format for KEYIN (`cfg.h` 115). The plan's chain is: the device
+unique key slot is the CKDF/HKDF derivation key; the derivation data is the
+plan's label, reduced to the command's size (12 bytes for CKDF, or the
+32-byte SHA-256 of the label for HKDF; this reduction is a design choice of
+this row, not an SDK value); the derived key-generation-source slot feeds a
+deterministic KEYGEN, which gives the P-256 key and its public key; ECSIGN
+signs with it; KDELETE clears both slots.
+
+**Not confirmed**: which slot holds the device unique key after reset, and
+whether the ROM loads it from the PUF; whether the PUF needs an activation
+code or enrollment first (the plan's Q4 bars a lane from enrolling it);
+`ELS_CFG` and the `ELS_CMDCFG0` fields beyond the option bits cited above.
+They are listed under the plan's Q1.
+
+### Hash engine (slice 4)
+
+Yes. The pinned configuration builds ELS with SHA-2 and the HASH command
+(`ID_CFG_CSS_SHA2` 1, `cfg.h` 230; `HASH` 1, 255), and `Hash.h` gives
+SHA-256 as mode 0 (76) with a 32-byte output (126) through
+`mcuxClEls_Hash_Async` (237) and the SHA-direct path (265, 330). Slice 4's
+sha256 can therefore go through the ELS HASH command, not
+`src/crypto/sha256.c`; its throughput and the direct-mode bus rules are
+**not confirmed**.
+
 ## Not confirmed
 
 The SDK, pinned in [`../reference/README.md`](../reference/README.md), stands
-in for the manuals (ruling 109). What it settles is cited; what it cannot is
+in for the manuals. What it settles is cited; what it cannot is
 still to be read in the *MCXNx4x Reference Manual* or UM12018 before a board
 runs an image:
 

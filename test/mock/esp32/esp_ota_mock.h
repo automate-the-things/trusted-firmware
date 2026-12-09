@@ -25,6 +25,7 @@
 #include "esp_ota_ops.h"
 #include "tfw/boot.h"
 #include "tfw/status.h"
+#include "hal/esp32/l0_floor.h"
 
 #define MOCK_ESP_SLOT_LEN   4096u
 #define MOCK_ESP_IMG_MAGIC  0xE9u
@@ -41,14 +42,24 @@ typedef struct {
     esp_err_t            write_err;
     esp_err_t            end_err;
     esp_err_t            metadata_err;
+    uint8_t              no_hash;      /* metadata reports no appended SHA-256, when set */
+    esp_err_t            read_err;     /* esp_partition_read's answer, when set */
     esp_err_t            set_boot_err;
     esp_err_t            mark_err;
     tfw_status_t         auth_err;     /* tfw_esp_part_write's answer, when set */
     size_t               begin_size;   /* the image_size the last begin asked */
     unsigned             begins, writes, ends, aborts, set_boots, marks, auth_writes, stale;
+    unsigned             confirm_writes; /* writes of the OTA_CONFIRM request (tfw_auth at 128) */
     uint8_t              boot_slot;    /* the last slot set_boot named */
     uint8_t              open;         /* a handle is held */
     uint8_t              auth[TFW_BOOT_AUTH_LEN];   /* the last tfw_auth record */
+    uint8_t              confirm[TFW_BOOT_CONFIRM_LEN]; /* the last OTA_CONFIRM request */
+    /* tfw_floor (#52): copy A at 0, copy B at TFW_BOOT_FLOOR_COPY_SPAN, erased
+     * at reset. no_floor: the old table, with no such partition. */
+    uint8_t              floor[2][TFW_L0_FLOOR_LEN];
+    uint8_t              no_floor;
+    tfw_status_t         floor_read_err; /* tfw_esp_part_read's answer on tfw_floor, when set */
+    unsigned             floor_reads, floor_writes; /* floor_writes: any write to tfw_floor */
 } mock_esp_t;
 
 extern mock_esp_t mock_esp;

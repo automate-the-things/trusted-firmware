@@ -19,6 +19,17 @@
 #include <stdint.h>
 #include "tfw/boot.h"
 #include "tfw/status.h"
+#include "l0_floor.h"
+
+/*
+ * The tfw_floor partition (TFW_BOOT_FLOOR_COPY_SPAN): copy A at byte 0 of its
+ * first sector, copy B at byte 0 of its second. Reads both copies; a missing
+ * partition is TFW_ERR_CRC, never floor 0.
+ */
+tfw_status_t tfw_l0_floor_read(uint8_t a[TFW_L0_FLOOR_LEN], uint8_t b[TFW_L0_FLOOR_LEN]);
+
+/* Erases copy `copy`'s sector (0 = A, 1 = B), then writes `rec` at its start. */
+tfw_status_t tfw_l0_floor_write(uint8_t copy, const uint8_t rec[TFW_L0_FLOOR_LEN]);
 
 /*
  * The image at flash offset `base`, in a slot of `slot_size` bytes. `esp_len`
@@ -61,5 +72,31 @@ tfw_status_t tfw_l0_authorized(const tfw_boot_trailer_t *tr, const uint8_t rec[T
 /* The record from the tfw_auth partition, in the bootloader
  * (boot_hal_esp32.c): TFW_ERR_AUTH_REQUIRED with no such partition. */
 tfw_status_t tfw_l0_auth_read(uint8_t rec[TFW_BOOT_AUTH_LEN]);
+
+/*
+ * OTA_CONFIRM's request (#618, owner q316 b) for the trial image whose slot
+ * tfw_l0_gate just passed: `rec` is the TFW_BOOT_CONFIRM_LEN-byte record from
+ * tfw_auth at TFW_BOOT_AUTH_CONFIRM_AT (include/tfw/boot.h). TFW_OK when its
+ * magic and CRC check, it names this measurement's first 8 bytes, and its
+ * signature verifies with the image key over tfw_boot_cose_confirm for this
+ * measurement and version; TFW_ERR_AUTH_REQUIRED otherwise.
+ */
+tfw_status_t tfw_l0_confirmed(const uint8_t measurement[TFW_BOOT_MEASURE_LEN], uint32_t version,
+                              const uint8_t rec[TFW_BOOT_CONFIRM_LEN]);
+
+/* Board HAL (boot_hal_esp32.c). The confirm request from tfw_auth at
+ * TFW_BOOT_AUTH_CONFIRM_AT: TFW_ERR_AUTH_REQUIRED with no such partition,
+ * TFW_ERR_RANGE when the partition is too short to hold it. */
+tfw_status_t tfw_l0_confirm_read(uint8_t rec[TFW_BOOT_CONFIRM_LEN]);
+
+/* Ends a trial: erases the tfw_auth sector, once, and only when its activate
+ * record or its confirm request is there, so an ordinary boot wears nothing. */
+void tfw_l0_auth_clear(void);
+
+/* Rewrites one otadata entry: erases the sector at `offset` and writes `len`
+ * (at most 32) bytes of `entry` at its start, encrypted when flash encryption
+ * is on, as ESP-IDF's own otadata write. TFW_ERR_RANGE for an offset off a
+ * sector or a longer entry, TFW_ERR_INTERNAL for a failed erase or write. */
+tfw_status_t tfw_l0_otadata_write(uint32_t offset, const uint8_t *entry, uint32_t len);
 
 #endif /* TFW_BOOT_L0_GATE_H */

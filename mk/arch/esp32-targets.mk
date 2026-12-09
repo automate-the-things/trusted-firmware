@@ -1,45 +1,43 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 #
-# The ESP32 port's targets. Included by the Makefile for every invocation
-# (mk/arch/*-targets.mk), unlike mk/arch/esp32.mk, which only an ESP32 board
-# reads -- so `make esp32-qemu-test` works without naming a board.
-#
-# NEITHER esp32-build NOR esp32-qemu-test IS IN `make ci`. The CI image carries
-# no ESP-IDF, and a gate that cannot run there would be a failure, not a skip;
-# these run where ESP-IDF
-# $(ESP_IDF_VERSION) and Espressif's QEMU are installed and exported. The
-# install, outside the clone, is in docs/multi-arch/adr-esp-idf-integration.md.
+# The ESP32 port's targets.
 
 ESP_ROOT      := $(BUILD_DIR)/esp32
 ESP_OUT        = $(ESP_ROOT)/$(BOARD)-$(ESP_TARGET)-$(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov)$(APP_SUFFIX)
-# An application (APP_DIR, mk/app.mk) is its own list, compiled with
-# mk/firmware.mk's APP_FW_CFLAGS and not the firmware's: include/, the HAL and
-# the board only, never src/. The framework's -I flags and board header are
-# relative to this directory, so the component sets those itself, absolute.
-# The application's own -I flags (APP_CFLAGS) are kept, made absolute.
+# An application (APP_DIR, mk/app.mk) is its own list, compiled with mk/firmware.mk's APP_FW_CFLAGS and not the firmware's: include/, the HAL and the board only, never src/.
 ESP_APP_SRCS   = $(addprefix $(APP_ABS)/,$(APP_SRCS))
 ESP_APP_CFLAGS = $(foreach f,$(filter-out -Iinclude -I$(HAL_DIR) -I$(BOARD_DIR) -DTFW_BOARD_HEADER=%,$(APP_FW_CFLAGS)),$(if $(filter -I%,$(f)),-I$(abspath $(f:-I%=%)),$(f)))
-# Generated on first build, never committed, shared by every ESP32 image this
-# build directory holds. The QEMU test burns its digest into emulated eFuses.
+# Generated on first build, never committed, shared by every ESP32 image this build directory holds.
 ESP_SIGN_KEY  := $(ESP_ROOT)/keys/secure_boot_signing_key.pem
-# Layer 0's ES256 image key (docs/multi-arch/esp32-p4-design.md section 2.2),
-# the same kind and the same rule: generated, never committed. Its public half
-# is compiled into the bootloader and its pin baked into tfw_plat.
-ESP_IMAGE_KEY := $(ESP_ROOT)/keys/image_key_p256.pem
+# Layer 0's ES256 image key (docs/multi-arch/esp32-p4-design.md section 2.2). With none given, the
+# development-only key in test/testdata/keys (plan 48 slice 0): public by being in this repository,
+# for tests and the bench only. A named key that does not exist stops the build: none is generated.
+ESP_DEV_KEY_DIR   := test/testdata/keys
+ESP_DEV_IMAGE_KEY := $(ESP_DEV_KEY_DIR)/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pem
+ESP_IMAGE_KEY     ?= $(ESP_DEV_IMAGE_KEY)
+# A production build (ESP_PRODUCTION=1, which every release build sets) refuses the development
+# key: the SHA-256 of the given key's public key (DER SubjectPublicKeyInfo) against the one
+# recorded beside the development key. Computed only for a production build. A production build
+# whose recorded digest is missing or empty cannot tell the development key from another: it
+# refuses every key (fail closed). ESP_DEV_IMAGE_KEY_DIGEST is a variable so the tests can name
+# a missing one; the key path goes to the shell single-quoted with its own quotes escaped.
+ESP_PRODUCTION    ?= 0
+ESP_DEV_IMAGE_KEY_DIGEST := $(ESP_DEV_KEY_DIR)/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pub.sha256
+esp_shq                   = '$(subst ','\'',$(1))'
+ESP_DEV_IMAGE_KEY_SHA256 = $(firstword $(shell cat $(call esp_shq,$(ESP_DEV_IMAGE_KEY_DIGEST)) 2>/dev/null))
+ESP_IMAGE_KEY_SHA256     = $(firstword $(shell openssl pkey -in $(call esp_shq,$(ESP_IMAGE_KEY)) -noout 2>/dev/null && openssl pkey -in $(call esp_shq,$(ESP_IMAGE_KEY)) -pubout -outform DER 2>/dev/null | sha256sum))
+ESP_IMAGE_KEY_REFUSED    = $(if $(filter 1,$(ESP_PRODUCTION)),$(if $(ESP_DEV_IMAGE_KEY_SHA256),$(if $(ESP_IMAGE_KEY_SHA256),$(if $(filter $(ESP_DEV_IMAGE_KEY_SHA256),$(ESP_IMAGE_KEY_SHA256)),the development-only key; a production image needs its own,),no public key could be read from it with openssl),the development key's digest $(ESP_DEV_IMAGE_KEY_DIGEST) is missing or empty: no key can be told apart from the development key))
 ESP_L0_SEAL   := boot/hal/esp32/l0_seal.py
 ESP_L0_GEN     = $(ESP_OUT)/tfw_l0
-# Trailer v1's image_version, the anti-rollback number the gate holds against
-# the eFuse floor. 0 is refused.
+# Trailer v1's image_version, the anti-rollback number the gate holds against the eFuse floor. 0 is refused.
 ESP_IMAGE_VERSION ?= 1
-# Non-empty where boards/<board>/profile.mk lists this target for ESP-IDF's
-# anti-rollback. Its eFuse floor counts in set bits: 16 on the C3, so the
-# version tops out there.
+# Non-empty where boards/<board>/profile.mk lists this target for ESP-IDF's anti-rollback.
 ESP_ANTI_ROLLBACK   = $(filter $(ESP_TARGET),$(ESP_ANTI_ROLLBACK_TARGETS))
 ESP_SEC_VER_MAX    := 16
-# esp32-build also builds the example application's image beside the one with
-# none, unless ESP_APP_EXAMPLE=0, APP_DIR is set (that build is the example's)
-# or PROVISION=1. esp32-qemu-test sets 0: its images need no second link.
+# Layer 0's floor is the record in tfw_floor; where ESP-IDF's anti-rollback is on (the esp32c3 QEMU target) it is the higher of that and the eFuse secure version, so the two checks hold one number. Off on every other target and on both boards (boot/hal/esp32/l0_floor.h).
+ESP_L0_FUSE_FLOOR   = $(if $(ESP_ANTI_ROLLBACK),1,0)
+# esp32-build also builds the example application's image beside the one with none, unless ESP_APP_EXAMPLE=0, APP_DIR is set (that build is the example's) or PROVISION=1; esp32-qemu-test keeps it for the esp32c3 image only, whose example image it boots.
 ESP_APP_EXAMPLE    ?= 1
 ESP_APP_EXAMPLE_RUN = $(and $(filter 1,$(ESP_APP_EXAMPLE)),$(if $(strip $(APP_DIR)),,1),$(if $(filter 1,$(PROVISION)),,1))
 ESP_PROJECT   := mk/arch/esp32
@@ -48,19 +46,14 @@ ESP32_BOARDS  := $(notdir $(patsubst %/profile.mk,%,$(shell grep -l '^ARCH[[:spa
 esp_empty :=
 esp_space := $(esp_empty) $(esp_empty)
 esp_list   = $(subst $(esp_space),;,$(strip $(1)))
-# ESP_SDKCONFIG_EXTRA is a space-separated list of overlays, each its own
-# SDKCONFIG_DEFAULTS entry in the order given, so a later file wins.
+# ESP_SDKCONFIG_EXTRA is a space-separated list of overlays, each its own SDKCONFIG_DEFAULTS entry in the order given, so a later file wins.
 ESP_SDKCONFIG_MISSING = $(strip $(foreach f,$(ESP_SDKCONFIG_EXTRA),$(if $(wildcard $(f)),,$(f))))
 
 ## esp32-build: build an ESP32 board's ESP-IDF image (BOARD=esp32-qemu|esp32p4-poe, ESP_TARGET for QEMU, ESP_SDKCONFIG_EXTRA="<file> ..." for a deployment's overlays in order, e.g. HIL-0 and a static address, ESP_IMAGE_VERSION, SERIAL for tfw_plat)
-# Writes $(ESP_OUT)/trusted-firmware.bin, the app sealed with trailer v1 and
-# the SUIT envelope the board's suit-emit builds (mk/suit.mk), and re-signed --
-# the image to flash; idf/trusted-firmware.bin has no trailer and
-# layer 0 refuses it -- and $(ESP_OUT)/tfw_plat.bin, the platform block with the
-# image key's pin, for the tfw_plat partition. SERIAL defaults to
-# platform-bake's neutral test value, no device's.
 esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	@$(if $(ESP_SDKCONFIG_MISSING),$(error esp32-build: ESP_SDKCONFIG_EXTRA names no such file: $(ESP_SDKCONFIG_MISSING)))
+	@$(if $(wildcard $(ESP_IMAGE_KEY)),,$(error esp32-build: ESP_IMAGE_KEY names no such file: $(ESP_IMAGE_KEY); none is generated: name a key that exists, or none for the development-only key in $(ESP_DEV_KEY_DIR)))
+	@$(if $(ESP_IMAGE_KEY_REFUSED),$(error esp32-build: ESP_PRODUCTION=1 refuses ESP_IMAGE_KEY $(ESP_IMAGE_KEY): $(ESP_IMAGE_KEY_REFUSED)))
 	@if [ "$(ARCH)" != esp32 ]; then \
 	   echo "esp32-build: $(BOARD) is ARCH $(ARCH); the ESP32 boards are: $(ESP32_BOARDS)"; exit 1; fi
 	@if [ -z "$(filter $(ESP_TARGET),$(ESP_TARGETS))" ]; then \
@@ -83,13 +76,11 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	@mkdir -p $(ESP_OUT) $(dir $(ESP_SIGN_KEY))
 	@[ -f $(ESP_SIGN_KEY) ] || espsecure.py generate_signing_key --version 2 --scheme rsa3072 \
 	   $(ESP_SIGN_KEY) > /dev/null
-	@[ -f $(ESP_IMAGE_KEY) ] || espsecure.py generate_signing_key --version 2 --scheme ecdsa256 \
-	   $(ESP_IMAGE_KEY) > /dev/null
 	@# The bootloader component reads these beside the sdkconfig: the board's
 	@# directory and layer 0's verify, and the key slot with the image key in it.
 	@mkdir -p $(ESP_L0_GEN)
-	@printf 'set(TFW_BOARD_DIR "%s")\nset(TFW_L0_VERIFY "%s")\n' "$(abspath $(BOARD_DIR))" \
-	   "$(ESP_L0_VERIFY)" > $(ESP_L0_GEN)/tfw_l0.cmake
+	@printf 'set(TFW_BOARD_DIR "%s")\nset(TFW_L0_VERIFY "%s")\nset(TFW_L0_FUSE_FLOOR "%s")\n' \
+	   "$(abspath $(BOARD_DIR))" "$(ESP_L0_VERIFY)" "$(ESP_L0_FUSE_FLOOR)" > $(ESP_L0_GEN)/tfw_l0.cmake
 	@python $(ESP_L0_SEAL) keyslot $(ESP_IMAGE_KEY) $(ESP_L0_GEN)/p256_key_slot.c > $(ESP_L0_GEN)/pin.hex
 	@$(TFWPROV_BIN) --bake-eeprom --serial $(or $(SERIAL),$(PLATBAKE_CHECK_SERIAL)) \
 	   --pubkey-hash $$(cat $(ESP_L0_GEN)/pin.hex) --out $(ESP_L0_GEN)/tfw_plat.eep > /dev/null
@@ -108,7 +99,7 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	   -DSDKCONFIG_DEFAULTS="$(abspath $(ESP_PROJECT)/sdkconfig.defaults);$(abspath $(BOARD_DIR)/sdkconfig.defaults);$(if $(ESP_SDKCONFIG_EXTRA),$(call esp_list,$(abspath $(ESP_SDKCONFIG_EXTRA)));)$(abspath $(ESP_OUT))/sdkconfig.build" \
 	   -DTFW_ROOT=$(CURDIR) -DTFW_BOARD_DIR=$(abspath $(BOARD_DIR)) \
 	   -DTFW_SRCS="$(call esp_list,$(abspath $(FW_SRCS) $(ARCH_EXTRA_SRCS)))" \
-	   -DTFW_DEFS="$(call esp_list,$(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(STAGE_DEFS) $(APP_DEFS))" \
+	   -DTFW_DEFS="$(call esp_list,$(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(STAGE_DEFS) $(APP_DEFS) -DTFW_L0_FUSE_FLOOR=$(ESP_L0_FUSE_FLOOR))" \
 	   -DTFW_APP_SRCS="$(call esp_list,$(ESP_APP_SRCS))" \
 	   -DTFW_APP_CFLAGS="$(call esp_list,$(ESP_APP_CFLAGS))" \
 	   build > $(ESP_OUT)/build.log 2>&1 || { tail -n 40 $(ESP_OUT)/build.log; \
@@ -135,35 +126,24 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	   echo "esp32-build: the example application's image took $$(( $$(date +%s) - start )) s"),true)
 
 ## esp32-qemu-test: Espressif's QEMU: secure boot v2 and layer 0's ES256 gate, CDI and DeviceID across reboots, tampered and mis-sealed images and manifests refused, the wire over Ethernet
-# Both machines of boards/esp32-qemu. The esp32c3 run (hmac-p256 tier) carries
-# the identity: the CDI, and the P-256 DeviceID checked against the literal
-# point of a fixed UDS, its ATTEST verified as ES256; the esp32 run has no HMAC
-# peripheral (none tier) and checks secure boot, the wire and the ATTEST
-# refusal. The esp32c3 run also boots the PROVISION=1 image on a part with no
-# UDS: PROV_GENKEY burns one the harness cannot read back, and the next normal
-# boot's DeviceID is the point it returned. Keys and eFuse images are generated
-# into the build directory by the test itself.
 esp32-qemu-test:
 	@v=$$(qemu-system-riscv32 --version 2>/dev/null | head -n 1); case "$$v" in *"$(ESP_QEMU_VERSION)"*) ;; \
 	   *) echo "esp32-qemu-test: QEMU is '$$v'; this tree is pinned to $(ESP_QEMU_VERSION)"; exit 1;; esac
-	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 ESP_APP_EXAMPLE=0
+	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3
 	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 ESP_APP_EXAMPLE=0
 	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0
 	@mkdir -p $(ESP_ROOT)
 	@cd test/integration/esp32 && $(GO) build$(call go-tags,-tags) -o $(abspath $(ESP_ROOT))/wirecheck ./wirecheck
-# The two runs go one at a time, so neither QEMU starves the other of CPU on
-# a shared runner (#319). The esp32 run still goes when esp32c3 fails, so one
-# CI run reports both, and either failing fails the target.
-	@rc=0; python test/integration/esp32/qemu_test.py $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256 esp32c3 $(ESP_ROOT)/wirecheck \
-	   $(BUILD_DIR)/tools/suit-emit-esp32-qemu $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-prov || rc=1; \
+# The two runs go one at a time, so neither QEMU starves the other of CPU on a shared runner.
+	@rc=0; export ESP_IMAGE_KEY='$(abspath $(ESP_IMAGE_KEY))'; python test/integration/esp32/qemu_test.py $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256 esp32c3 $(ESP_ROOT)/wirecheck \
+	   $(BUILD_DIR)/tools/suit-emit-esp32-qemu $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-prov \
+	   $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-app-heartbeat || rc=1; \
 	 python test/integration/esp32/qemu_test.py $(ESP_ROOT)/esp32-qemu-esp32-none esp32 $(ESP_ROOT)/wirecheck \
 	   $(BUILD_DIR)/tools/suit-emit-esp32-qemu || rc=1; \
 	 exit $$rc
 	@echo "esp32-qemu-test: green"
 
 ## esp32-overlay-selftest: ESP_SDKCONFIG_EXTRA's files reach SDKCONFIG_DEFAULTS in order, and a missing one stops the build
-# A dry run (make -n) of esp32-build, so it needs no ESP-IDF and runs in CI's
-# security stage. The overlays are throwaway files, never this tree's.
 esp32-overlay-selftest:
 	@t=$$(mktemp -d) && trap 'rm -rf "$$t"' EXIT && touch $$t/a $$t/b && \
 	defs='/boards/esp32p4-poe/sdkconfig.defaults;' && \

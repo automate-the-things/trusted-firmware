@@ -2,20 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 #
-# Tag <source> as <target>, where <target> is a content-addressed devcontainer
-# image name (mk/docker.mk).
-#
-#   usage: scripts/docker-tag.sh <source> <target>
-#
-# CI legs on one daemon that miss the cache build the same hash at once, each
-# to its own <image>-$(IMAGE_BUILD_ID), and then all tag the shared name. The
-# daemon lets one win; the others fail with AlreadyExists (run 70520). Two
-# builds of one hash still differ in id, since buildkit writes run-specific
-# metadata (run 75060), so each docker-build-* rule labels its image
-# tfw.image.inputs=<input hash>. A lost race is a success when <target>
-# resolves to <source>'s id, or when both carry the same non-empty label. Any
-# other error, or a <target> unlabelled or labelled otherwise, still fails. DOCKER names the
-# client, as in mk/docker.mk.
+# Tag <source> as <target>, where <target> is a content-addressed devcontainer image name (mk/docker.mk).
 set -euo pipefail
 
 docker=${DOCKER:-docker}
@@ -30,7 +17,7 @@ if err=$("$docker" tag "$src" "$dst" 2>&1); then
   exit 0
 fi
 case "$err" in
-*AlreadyExists*) ;;
+*AlreadyExists* | *"already exists"*) ;;
 *)
   echo "$err" >&2
   exit 1
@@ -40,6 +27,22 @@ esac
 id() { "$docker" image inspect --format '{{.Id}}' "$1" 2>/dev/null; }
 want=$(id "$src") || want=
 have=$(id "$dst") || have=
+# Main run 46440088341: the daemon said the name "already exists, but accessing it also failed", and the
+# name read as no image. Wait and read it again; a name that reads is checked below. While it still reads
+# as no image, tag again: docker tag re-points an existing name, so this script never removes the target,
+# and an image another leg publishes meanwhile is never deleted.
+attempt=0
+while [ -z "$have" ] && [ "$attempt" -lt 5 ]; do
+  attempt=$((attempt + 1))
+  sleep "${DOCKER_TAG_RETRY_SLEEP:-2}"
+  have=$(id "$dst") || have=
+  [ -z "$have" ] || break
+  if err=$("$docker" tag "$src" "$dst" 2>&1); then
+    echo "==> $dst: the name read as no image after a lost tag race; tagged again (attempt $attempt)"
+    exit 0
+  fi
+  have=$(id "$dst") || have=
+done
 if [ -n "$want" ] && [ "$want" = "$have" ]; then
   echo "==> $dst: another leg tagged the same image ($want) first; kept"
   exit 0

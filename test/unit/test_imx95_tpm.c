@@ -35,10 +35,14 @@ static uint32_t model_psor;      /* GPIO2's PSOR: DIGITAL_WRITE's high */
 static uint32_t model_stray;     /* any address outside the TPM */
 static unsigned model_touches;   /* every access, inside or out */
 static unsigned model_strays;
+static uint32_t model_sc_at_mod; /* SC as the last access to MOD found it */
 
 volatile uint32_t *tfw_imx95_model_reg(uintptr_t addr)
 {
     model_touches++;
+    if (addr == MODEL_BASE + TFW_IMX95_TPM_MOD) {
+        model_sc_at_mod = model_regs[TFW_IMX95_TPM_SC / 4u];
+    }
     if (addr >= MODEL_BASE && addr < MODEL_BASE + MODEL_SPAN && (addr & 3u) == 0u) {
         return &model_regs[(addr - MODEL_BASE) / 4u];
     }
@@ -83,6 +87,7 @@ void setUp(void)
     model_stray   = 0u;
     model_touches = 0u;
     model_strays  = 0u;
+    model_sc_at_mod = 0xFFFFFFFFu;
     set_reg(TFW_IMX95_TPM_PARAM, MODEL_CHANS);
 }
 
@@ -168,7 +173,88 @@ static void test_tpm_second_channel_leaves_the_counter_alone(void)
     TEST_ASSERT_EQUAL_UINT32(12047u, reg(TFW_IMX95_TPM_CnV(0)));
 }
 
+/* hal_pwm.c lines 48-50: a running counter is left alone only when both
+ * SC (CMOD, PS and CPWMS) and MOD match. A counter left at another period,
+ * or in center-aligned mode, is stopped and reprogrammed. */
+static void test_tpm_a_counter_at_another_period_or_mode_is_reprogrammed(void)
+{
+    set_reg(TFW_IMX95_TPM_SC, TFW_IMX95_TPM_SC_CMOD_INC);
+    set_reg(TFW_IMX95_TPM_MOD, 59999u);
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch0, 128u));
+    TEST_ASSERT_EQUAL_UINT32(23999u, reg(TFW_IMX95_TPM_MOD));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_SC_CMOD_INC, reg(TFW_IMX95_TPM_SC));
+    TEST_ASSERT_EQUAL_UINT32(12047u, reg(TFW_IMX95_TPM_CnV(0)));
+
+    set_reg(TFW_IMX95_TPM_SC, TFW_IMX95_TPM_SC_CMOD_INC | TFW_IMX95_TPM_SC_CPWMS);
+    set_reg(TFW_IMX95_TPM_MOD, 23999u);
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch1, 64u));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_SC_CMOD_INC, reg(TFW_IMX95_TPM_SC));
+    TEST_ASSERT_EQUAL_UINT32(23999u, reg(TFW_IMX95_TPM_MOD));
+    TEST_ASSERT_EQUAL_UINT32(6023u, reg(TFW_IMX95_TPM_CnV(1)));
+}
+
+/* A counter at the right MOD but prescaler 3 (left by an earlier image) runs
+ * at 1/8 the PWM frequency: it is stopped and set back to prescaler 0. */
+static void test_tpm_a_counter_at_another_prescaler_is_reprogrammed(void)
+{
+    set_reg(TFW_IMX95_TPM_SC, TFW_IMX95_TPM_SC_CMOD_INC | 3u);
+    set_reg(TFW_IMX95_TPM_MOD, 23999u);
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch0, 128u));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_SC_CMOD_INC, reg(TFW_IMX95_TPM_SC));
+    TEST_ASSERT_EQUAL_UINT32(23999u, reg(TFW_IMX95_TPM_MOD));
+    TEST_ASSERT_EQUAL_UINT32(12047u, reg(TFW_IMX95_TPM_CnV(0)));
+}
+
+/* hal_pwm.c line 49 compares the whole CMOD field: a counter left in CMOD 3
+ * (a clock mode the HAL never sets) at the right prescaler and MOD is not
+ * taken as running; it is stopped and set back to CMOD 1. */
+static void test_tpm_a_counter_in_another_clock_mode_is_reprogrammed(void)
+{
+    set_reg(TFW_IMX95_TPM_SC, TFW_IMX95_TPM_SC_CMOD);
+    set_reg(TFW_IMX95_TPM_MOD, 23999u);
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch0, 128u));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_SC_CMOD_INC, reg(TFW_IMX95_TPM_SC));
+    TEST_ASSERT_EQUAL_UINT32(23999u, reg(TFW_IMX95_TPM_MOD));
+    TEST_ASSERT_EQUAL_UINT32(12047u, reg(TFW_IMX95_TPM_CnV(0)));
+}
+
+/* 1 kHz from a 200 MHz TPM clock is 200000 counts: prescaler 2 gives 50000,
+ * and hal_pwm.c line 44 writes that prescaler into SC beside CMOD 1, so the
+ * counter runs at the period MOD was sized for. */
+static void test_tpm_a_clock_that_needs_a_prescaler_writes_it_into_sc(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_tpm_write(MODEL_BASE, 200000000u, &ch0, 128u));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_SC_CMOD_INC | 2u, reg(TFW_IMX95_TPM_SC));
+    TEST_ASSERT_EQUAL_UINT32(49999u, reg(TFW_IMX95_TPM_MOD));
+    TEST_ASSERT_EQUAL_UINT32(25098u, reg(TFW_IMX95_TPM_CnV(0)));
+}
+
+/* A channel left in another mode (MSA, both ELS bits, interrupt enable) is
+ * written whole as edge-aligned high-true PWM, not or-ed into. */
+static void test_tpm_a_channel_left_in_another_mode_is_written_whole(void)
+{
+    set_reg(TFW_IMX95_TPM_CnSC(1),
+            TFW_IMX95_TPM_CnSC_MSA | TFW_IMX95_TPM_CnSC_ELS | 0x40u);
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch1, 64u));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_CnSC_MSB | TFW_IMX95_TPM_CnSC_ELS_NORM,
+                            reg(TFW_IMX95_TPM_CnSC(1)));
+    TEST_ASSERT_EQUAL_UINT32(6023u, reg(TFW_IMX95_TPM_CnV(1)));
+}
+
 /* Stop disables the channel and leaves the counter and the other channel. */
+/* A counter left at another period and prescaler is stopped before MOD is
+ * written, so the new period does not wait on the running counter's
+ * buffered MOD update. */
+static void test_tpm_a_counter_is_stopped_before_its_mod_is_rewritten(void)
+{
+    set_reg(TFW_IMX95_TPM_SC, TFW_IMX95_TPM_SC_CMOD_INC | 3u);
+    set_reg(TFW_IMX95_TPM_MOD, 59999u);
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch0, 128u));
+    TEST_ASSERT_EQUAL_HEX32(0u, model_sc_at_mod);
+    TEST_ASSERT_EQUAL_UINT32(23999u, reg(TFW_IMX95_TPM_MOD));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_SC_CMOD_INC, reg(TFW_IMX95_TPM_SC));
+}
+
 static void test_tpm_stop_disables_the_channel_only(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, write_at(&ch0, 128u));
@@ -197,6 +283,34 @@ static void test_tpm_a_pin_with_no_channel_is_range(void)
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, write_at(&other, 128u));
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_imx95_tpm_stop(MODEL_BASE, &other));
     TEST_ASSERT_EQUAL_MEMORY(before, model_regs, sizeof before);
+}
+
+/* The bound is PARAM.CHAN itself: its last channel is the TPM's own. */
+static void test_tpm_the_last_channel_param_reports_is_written_and_stopped(void)
+{
+    const tfw_pwmref_t last = { 0u, MODEL_CHANS - 1u, 1u, 2u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, write_at(&last, 64u));
+    TEST_ASSERT_EQUAL_HEX32(TFW_IMX95_TPM_CnSC_MSB | TFW_IMX95_TPM_CnSC_ELS_NORM,
+                            reg(TFW_IMX95_TPM_CnSC(3)));
+    TEST_ASSERT_EQUAL_UINT32(6023u, reg(TFW_IMX95_TPM_CnV(3)));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_tpm_stop(MODEL_BASE, &last));
+    TEST_ASSERT_EQUAL_HEX32(0u, reg(TFW_IMX95_TPM_CnSC(3)));
+    TEST_ASSERT_EQUAL_UINT32(0u, reg(TFW_IMX95_TPM_CnV(3)));
+}
+
+/* PARAM's WIDTH field (bits 23:16) is not part of the channel count. */
+static void test_tpm_param_bits_above_chan_do_not_widen_the_channel_range(void)
+{
+    const tfw_pwmref_t past = { 0u, MODEL_CHANS, 1u, 2u };
+
+    set_reg(TFW_IMX95_TPM_PARAM, 0x00100000u | MODEL_CHANS);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, write_at(&past, 128u));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_imx95_tpm_stop(MODEL_BASE, &past));
+    TEST_ASSERT_EQUAL_HEX32(0u, reg(TFW_IMX95_TPM_CnSC(4)));
+    TEST_ASSERT_EQUAL_UINT32(0u, reg(TFW_IMX95_TPM_CnV(4)));
+    TEST_ASSERT_EQUAL_HEX32(0u, reg(TFW_IMX95_TPM_SC));
+    TEST_ASSERT_EQUAL_HEX32(0u, reg(TFW_IMX95_TPM_MOD));
 }
 
 /* Base zero is unsupported: no register is read or written. The board's
@@ -288,8 +402,16 @@ int main(void)
     RUN_TEST(test_tpm_cnv_for_several_duties);
     RUN_TEST(test_tpm_duty_0_is_low_and_255_is_high);
     RUN_TEST(test_tpm_second_channel_leaves_the_counter_alone);
+    RUN_TEST(test_tpm_a_counter_at_another_period_or_mode_is_reprogrammed);
+    RUN_TEST(test_tpm_a_counter_at_another_prescaler_is_reprogrammed);
+    RUN_TEST(test_tpm_a_counter_in_another_clock_mode_is_reprogrammed);
+    RUN_TEST(test_tpm_a_clock_that_needs_a_prescaler_writes_it_into_sc);
+    RUN_TEST(test_tpm_a_channel_left_in_another_mode_is_written_whole);
+    RUN_TEST(test_tpm_a_counter_is_stopped_before_its_mod_is_rewritten);
     RUN_TEST(test_tpm_stop_disables_the_channel_only);
     RUN_TEST(test_tpm_a_pin_with_no_channel_is_range);
+    RUN_TEST(test_tpm_the_last_channel_param_reports_is_written_and_stopped);
+    RUN_TEST(test_tpm_param_bits_above_chan_do_not_widen_the_channel_range);
     RUN_TEST(test_pwm_write_refused_leaves_the_pin_an_input);
 #if TFW_IMX95_TPM_BASE == 0u
     RUN_TEST(test_tpm_base_zero_is_unsupported);

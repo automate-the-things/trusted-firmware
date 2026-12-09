@@ -84,6 +84,7 @@ int64_t esp_timer_get_time(void)
 esp_err_t rmt_new_rx_channel(const rmt_rx_channel_config_t *config,
                              rmt_channel_handle_t *ret_chan)
 {
+    mock_rmt.new_calls++;
     if (mock_rmt.new_err) {
         return mock_rmt.new_err;
     }
@@ -113,6 +114,7 @@ esp_err_t rmt_rx_register_event_callbacks(rmt_channel_handle_t rx_channel,
     }
     the_cb  = cbs->on_recv_done;
     the_ctx = user_data;
+    mock_rmt.rx_ctx = user_data;
     return ESP_OK;
 }
 
@@ -153,6 +155,7 @@ esp_err_t rmt_receive(rmt_channel_handle_t rx_channel, void *buffer,
     mock_rmt.buffer_size = buffer_size;
     mock_rmt.armed       = 1u;
     the_buf              = buffer;
+    mock_rmt.rx_buffer   = buffer;
     return ESP_OK;
 }
 
@@ -164,6 +167,9 @@ esp_err_t rmt_disable(rmt_channel_handle_t channel)
     if (!mock_rmt.enabled) {
         mock_rmt.misuse++;
         return ESP_ERR_INVALID_STATE;
+    }
+    if (mock_rmt.disable_err) {
+        return mock_rmt.disable_err; /* still enabled, still receiving */
     }
     mock_rmt.enabled = 0u;
     mock_rmt.armed   = 0u;

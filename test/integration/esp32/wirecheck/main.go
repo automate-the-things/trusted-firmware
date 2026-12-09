@@ -75,6 +75,7 @@ func main() {
 	authKey := flag.String("auth-key", "", "the PEM P-256 key -activate and -confirm sign OTA_AUTH with")
 	signed := flag.String("signed-image", "", "the sealed image whose trailer the authorizations name; -ota's if empty")
 	activate := flag.Int("activate", -1, "OTA_ACTIVATE the staged image in this mode, OTA_AUTH first; -1 for none")
+	activateFail := flag.Int("activate-fail", -1, "the status -activate's OTA_ACTIVATE after OTA_AUTH must fail with, or -1 for none")
 	confirm := flag.Bool("confirm", false, "OTA_CONFIRM the running trial, OTA_AUTH first")
 	info := flag.Bool("info", false, "print OTA_INFO for both slots")
 	timeout := flag.Duration("timeout", 10*time.Second, "how long one command may take")
@@ -83,6 +84,7 @@ func main() {
 	refusal := flag.Int("refusal", -1, "with -silent: pass only if the device also announces this status in an EVENT, or -1 for no check")
 	hsm := flag.String("hsm", "", "run this tamper-response case (hsm.go) and nothing else")
 	hsmDir := flag.String("hsm-dir", "", "the directory hsm_sets wrote the -hsm cases' sets to")
+	appName := flag.String("app-name", "", "require APP_INFO to name this application, running; empty sends no APP_INFO")
 	flag.Parse()
 
 	if *silent > 0 {
@@ -136,6 +138,9 @@ func main() {
 		uint8(caps.BoardID), caps.PinCount, uint8(caps.CryptoTier), caps.Features)
 	fmt.Printf("wirecheck: sysinfo uptime %v free-ram %d reset-cause %d\n",
 		sys.Uptime, sys.FreeRAM, uint8(sys.ResetCause))
+	if *appName != "" {
+		appCheck(ctx, d, *appName)
+	}
 	if *genKey != "" {
 		provision(ctx, d, caps, *genKey)
 	} else {
@@ -172,7 +177,7 @@ func main() {
 		}
 		a := authorizer(*authKey, file)
 		if *activate >= 0 {
-			activateCheck(ctx, d, a, *activate)
+			activateCheck(ctx, d, a, *activate, *activateFail)
 		}
 		if *confirm {
 			confirmCheck(ctx, d, a)
@@ -467,6 +472,8 @@ const (
 	espSegHeaderLen = 8
 	trailerMagic    = 0x4D494654 // "TFIM"
 	trailerLen      = 128
+	trailerVersion  = 1 // TFW_BOOT_TRAILER_VERSION
+	trVersion       = 4
 	trImageVersion  = 8
 	trMeasurement   = 16
 )
@@ -566,6 +573,9 @@ func trailerOf(img []byte) (uint32, [32]byte, error) {
 	if binary.LittleEndian.Uint32(t) != trailerMagic {
 		return 0, m, errors.New("no trailer v1 after the appended SHA-256")
 	}
+	if v := binary.LittleEndian.Uint16(t[trVersion:]); v != trailerVersion {
+		return 0, m, fmt.Errorf("trailer version %d, not %d", v, trailerVersion)
+	}
 	copy(m[:], t[trMeasurement:trMeasurement+32])
 	if !bytes.Equal(m[:], img[digest:at]) {
 		return 0, m, errors.New("the trailer's measurement is not the appended SHA-256")
@@ -632,7 +642,7 @@ func (s *signer) sign(msg []byte) [tfw.OTAAuthSigLen]byte {
 // application does not verify the signature. Layer 0 does, at the reset that
 // boots the trial, so a key the device was not paired with is taken here and
 // refused there.
-func activateCheck(ctx context.Context, d *tfw.Device, s *signer, mode int) {
+func activateCheck(ctx context.Context, d *tfw.Device, s *signer, mode, want int) {
 	m := tfw.OTAActivateAtReset
 	switch mode {
 	case 0:
@@ -648,6 +658,16 @@ func activateCheck(ctx context.Context, d *tfw.Device, s *signer, mode int) {
 	sig := s.sign(s.activateMessage(m))
 	if err := d.OTAAuth(ctx, sig); err != nil {
 		fail("ota auth", err)
+	}
+	if want >= 0 {
+		// A refusal the device must give with a valid OTA_AUTH, as the
+		// anti-rollback floor's for an image below it (#52).
+		if err := d.OTAActivate(ctx, m); !errors.As(err, &st) || int(st) != want {
+			fail("ota activate", fmt.Errorf("after OTA_AUTH: got %v, want status %d", err, want))
+		}
+		fmt.Printf("wirecheck: ota activate mode %d refused after OTA_AUTH with status %d, version %d\n",
+			m, want, s.version)
+		return
 	}
 	if err := d.OTAActivate(ctx, m); err != nil {
 		fail("ota activate", err)
@@ -697,6 +717,25 @@ func infoPrint(ctx context.Context, d *tfw.Device) {
 		fmt.Printf("ota: slot %d state %d version %d floor %d flags 0x%02x measurement %x\n",
 			slot, si.State, si.ImageVersion, si.Floor, si.Flags, si.Measurement)
 	}
+}
+
+// appCheck asks APP_INFO, parsed by the SDK, and requires the application the
+// image was built with to be named and running. Only an image with an
+// application answers it; any other answers StatusErrUnknownCmd, which fails
+// here as any refusal does.
+func appCheck(ctx context.Context, d *tfw.Device, name string) {
+	ai, err := d.AppInfo(ctx)
+	if err != nil {
+		fail("app info", err)
+	}
+	if ai.Name != name {
+		fail("app info", fmt.Errorf("application %q, want %q", ai.Name, name))
+	}
+	if ai.State != tfw.AppRunning {
+		fail("app info", fmt.Errorf("application %q in state %d, want running (%d)", ai.Name, ai.State, tfw.AppRunning))
+	}
+	fmt.Printf("wirecheck: app %q running abi %d version %d.%d required-caps 0x%08x\n",
+		ai.Name, ai.ABI, ai.VersionMajor, ai.VersionMinor, ai.RequiredCaps)
 }
 
 // otaKeep is how many replies a failure report shows from each end of the

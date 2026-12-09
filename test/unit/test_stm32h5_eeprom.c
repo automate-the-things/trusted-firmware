@@ -47,6 +47,8 @@ static struct {
     unsigned platform_erases;
     unsigned violations;
     int      drop;                     /* the next program does not take */
+    int      lock_stuck;               /* a wrong key sequence: LOCK stays set */
+    int      wrperr;                   /* the next program reports WRPERR */
     uint32_t masked;                   /* PRIMASK as the hooks hold it */
     unsigned masked_saves;             /* stores run under the mask */
     unsigned unmasked_stores;          /* stores the mask did not cover */
@@ -100,6 +102,11 @@ static uint32_t do_program(void)
             hw.violations++;
             return TFW_H5_FLASH_SR_WRPERR << 1;  /* PGSERR */
         }
+        if (hw.wrperr) {
+            memcpy(MEM + q, shadow + q, TFW_H5_FLASH_QWORD);
+            hw.wrperr = 0;
+            return TFW_H5_FLASH_SR_WRPERR;       /* the quad-word keeps its old value */
+        }
         if (hw.drop) {
             memcpy(MEM + q, shadow + q, TFW_H5_FLASH_QWORD);
             hw.drop = 0;
@@ -117,7 +124,7 @@ void tfw_h5_flash_wait(const struct tfw_h5_flash *f)
     (void)f;
     REG(TFW_H5_FLASH_NSSR_OFF) &= ~REG(TFW_H5_FLASH_NSCCR_OFF);
     REG(TFW_H5_FLASH_NSCCR_OFF) = 0u;
-    if (REG(TFW_H5_FLASH_NSKEYR_OFF) == TFW_H5_FLASH_KEY2) {
+    if (REG(TFW_H5_FLASH_NSKEYR_OFF) == TFW_H5_FLASH_KEY2 && !hw.lock_stuck) {
         REG(TFW_H5_FLASH_NSCR_OFF) &= ~TFW_H5_FLASH_CR_LOCK;
     }
     REG(TFW_H5_FLASH_NSKEYR_OFF) = 0u;
@@ -222,6 +229,48 @@ static void test_a_round_trip_past_the_span(void)
     TEST_ASSERT_EQUAL_UINT(0u, hw.erases);      /* erased cells: programmed only */
 }
 
+static void test_a_255_byte_write_lands_byte_for_byte_across_17_quad_words(void)
+{
+    static uint8_t data[255];
+    uint8_t back[255];
+    uint32_t i;
+
+    for (i = 0u; i < sizeof data; i++) {
+        data[i] = (uint8_t)(i ^ 0x5Au);
+    }
+    /* user offsets 2..256: quad-words 0..256, the last holding only 256 */
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO + 2u, data, 255u));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data, MEM + USER_OFF + 2u, 255u);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, MEM[USER_OFF + 1u]);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, MEM[USER_OFF + 257u]);
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);      /* erased cells: in place */
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_read(USER_LO + 2u, back, 255u));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data, back, 255u);
+}
+
+static void test_a_255_byte_rewrite_ending_on_the_last_byte_lands_and_one_later_is_range(void)
+{
+    static uint8_t first[255];
+    static uint8_t second[255];
+    uint32_t i;
+
+    for (i = 0u; i < sizeof first; i++) {
+        first[i] = (uint8_t)(i ^ 0x5Au);
+    }
+    memcpy(second, first, sizeof second);
+    second[254] = (uint8_t)~first[254];     /* only the last quad-word differs */
+
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(TFW_EEPROM_SIZE - 255u, first, 255u));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(TFW_EEPROM_SIZE - 255u, second, 255u));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.erases);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(second, MEM + USER_OFF + TFW_CM_USER_EE_SIZE - 255u, 255u);
+
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE,
+                          tfw_hal_eeprom_write(TFW_EEPROM_SIZE - 254u, first, 255u));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.erases);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(second, MEM + USER_OFF + TFW_CM_USER_EE_SIZE - 255u, 255u);
+}
+
 static void test_an_overwrite_rewrites_the_user_sector_and_keeps_its_other_bytes(void)
 {
     static const uint8_t first[4]  = { 0x01u, 0x02u, 0x03u, 0x04u };
@@ -263,6 +312,63 @@ static void test_a_write_into_the_span_is_range_and_touches_no_flash(void)
     TEST_ASSERT_EQUAL_MEMORY(shadow, MEM, FLASH_BYTES);
 }
 
+static void test_a_refused_read_writes_no_byte_into_the_callers_buffer(void)
+{
+    uint8_t back[8];
+    uint8_t want[8];
+
+    memset(back, 0xA5, sizeof back);
+    memset(want, 0xA5, sizeof want);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_hal_eeprom_read(USER_LAST, back, 2u));
+    TEST_ASSERT_EQUAL_MEMORY(want, back, sizeof back);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE,
+                          tfw_hal_eeprom_read((uint16_t)TFW_EEPROM_SIZE, back, 1u));
+    TEST_ASSERT_EQUAL_MEMORY(want, back, sizeof back);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_hal_eeprom_read(0xFFFFu, back, 8u));
+    TEST_ASSERT_EQUAL_MEMORY(want, back, sizeof back);
+}
+
+static void test_a_refused_write_past_the_end_touches_no_flash(void)
+{
+    uint8_t b = 0x3Cu, two[2] = { 1u, 2u };
+
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_hal_eeprom_write(USER_LAST, two, 2u));
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE,
+                          tfw_hal_eeprom_write((uint16_t)TFW_EEPROM_SIZE, &b, 1u));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+    TEST_ASSERT_EQUAL_MEMORY(shadow, MEM, FLASH_BYTES);
+}
+
+static void test_a_confirm_request_at_the_wrong_offset_is_range_and_stores_nothing(void)
+{
+    uint8_t req[TFW_BOOT_CONFIRM_LEN];
+
+    memset(req, 0xC3, sizeof req);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE,
+                          tfw_hal_eeprom_write(TFW_BOOT_CONFIRM_ADDR + 1u, req, sizeof req));
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE,
+                          tfw_hal_eeprom_write(TFW_BOOT_CONFIRM_ADDR - 1u, req, sizeof req));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+    TEST_ASSERT_EQUAL_MEMORY(shadow, MEM, FLASH_BYTES);
+}
+
+static void test_a_confirm_request_of_the_wrong_length_is_range_and_stores_nothing(void)
+{
+    uint8_t req[TFW_BOOT_EE_LEN - TFW_BOOT_CONFIRM_ADDR];
+
+    memset(req, 0xC3, sizeof req);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE,
+                          tfw_hal_eeprom_write(TFW_BOOT_CONFIRM_ADDR, req,
+                                               TFW_BOOT_CONFIRM_LEN - 1u));
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE,
+                          tfw_hal_eeprom_write(TFW_BOOT_CONFIRM_ADDR, req,
+                                               TFW_BOOT_CONFIRM_LEN + 1u));
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE,
+                          tfw_hal_eeprom_write(TFW_BOOT_CONFIRM_ADDR, req, sizeof req));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+    TEST_ASSERT_EQUAL_MEMORY(shadow, MEM, FLASH_BYTES);
+}
+
 static void test_a_read_across_the_spans_end_joins_the_window_and_the_sector(void)
 {
     static const uint8_t data[2] = { 0x77u, 0x88u };
@@ -275,6 +381,149 @@ static void test_a_read_across_the_spans_end_joins_the_window_and_the_sector(voi
     TEST_ASSERT_EQUAL_HEX8_ARRAY(data, back + 2, sizeof data);
 }
 
+static void test_a_read_across_the_spans_end_fills_only_the_callers_bytes(void)
+{
+    static const uint8_t data[2] = { 0x77u, 0x88u };
+    uint8_t back[8];
+    size_t i;
+
+    memset(back, 0xA5, sizeof back);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO, data, sizeof data));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_read(USER_LO - 2u, back, 4u));
+    TEST_ASSERT_EQUAL_HEX8(MEM[PLAT_OFF + USER_LO - 2u], back[0]);
+    TEST_ASSERT_EQUAL_HEX8(MEM[PLAT_OFF + USER_LO - 1u], back[1]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data, back + 2, sizeof data);
+    for (i = 4u; i < sizeof back; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0xA5u, back[i]);
+    }
+}
+
+static void test_a_read_inside_the_window_fills_only_the_callers_bytes(void)
+{
+    /* Window bytes 0x13A-0x13D, from setUp's (i * 7 + 1). */
+    static const uint8_t want[4] = { 0x97u, 0x9Eu, 0xA5u, 0xACu };
+    uint8_t back[8];
+    size_t i;
+
+    memset(back, 0x5A, sizeof back);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_read(USER_LO - 6u, back, 4u));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, back, sizeof want);
+    for (i = 4u; i < sizeof back; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0x5Au, back[i]);
+    }
+}
+
+static void test_a_read_of_the_windows_last_byte_comes_from_the_window(void)
+{
+    static const uint8_t mark = 0x6Du;
+    uint8_t b = 0u;
+
+    /* A sector byte that differs from erased, so a read wrongly taken
+     * from the sector cannot pass by matching 0xFF. */
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO, &mark, 1u));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_read(USER_LO - 1u, &b, 1u));
+    /* Window byte 0x13F, from setUp's (i * 7 + 1). */
+    TEST_ASSERT_EQUAL_HEX8(0xBAu, b);
+    TEST_ASSERT_EQUAL_HEX8(MEM[PLAT_OFF + USER_LO - 1u], b);
+}
+
+static void test_a_read_from_the_windows_last_byte_takes_one_window_byte_then_the_sector(void)
+{
+    static const uint8_t mark = 0x6Du;
+    static const uint8_t want[4] = { 0xBAu, 0x6Du, 0x5Au, 0x5Au };
+    uint8_t back[4];
+
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO, &mark, 1u));
+    memset(back, 0x5A, sizeof back);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_read(USER_LO - 1u, back, 2u));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, back, sizeof want);
+}
+
+static void test_a_read_at_address_0_returns_the_windows_first_bytes(void)
+{
+    static const uint8_t mark = 0x6Du;
+    static const uint8_t want[8] = { 0x01u, 0x08u, 0x0Fu, 0x16u,
+                                     0x5Au, 0x5Au, 0x5Au, 0x5Au };
+    uint8_t back[8];
+
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO, &mark, 1u));
+    memset(back, 0x5A, sizeof back);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_read(0u, back, 4u));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, back, sizeof want);
+}
+
+static void test_a_255_byte_read_from_address_0_returns_255_window_bytes(void)
+{
+    static const uint8_t mark = 0x6Du;
+    uint8_t back[256];
+    unsigned i;
+
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO, &mark, 1u));
+    memset(back, 0x5A, sizeof back);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_read(0u, back, 255u));
+    for (i = 0u; i < 255u; i++) {
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)(i * 7u + 1u), back[i]);
+    }
+    TEST_ASSERT_EQUAL_HEX8(0xF3u, back[254]);
+    TEST_ASSERT_EQUAL_HEX8(0x5Au, back[255]);
+}
+
+static void test_the_confirm_request_reads_back_and_no_byte_past_it(void)
+{
+    uint8_t req[TFW_BOOT_CONFIRM_LEN];
+    uint8_t back[96];
+    size_t i;
+
+    memset(req, 0xC3, sizeof req);
+    memcpy(shadow + PLAT_OFF + TFW_BOOT_CONFIRM_ADDR, req, sizeof req);
+    TEST_ASSERT_EQUAL_INT(TFW_OK,
+                          tfw_hal_eeprom_write(TFW_BOOT_CONFIRM_ADDR, req, sizeof req));
+    memset(back, 0x5A, sizeof back);
+    TEST_ASSERT_EQUAL_INT(TFW_OK,
+                          tfw_hal_eeprom_read(TFW_BOOT_CONFIRM_ADDR, back, sizeof req));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(req, back, sizeof req);
+    for (i = sizeof req; i < sizeof back; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0x5Au, back[i]);
+    }
+}
+
+/* A zero-length read is in range at any address up to and including the
+ * end and copies nothing; one past the end is still out of range. */
+static void test_a_zero_length_read_is_ok_and_fills_no_byte(void)
+{
+    uint8_t back[4];
+    uint8_t want[4];
+
+    memset(back, 0xA5, sizeof back);
+    memset(want, 0xA5, sizeof want);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_read(0u, back, 0u));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_read(USER_LO, back, 0u));
+    TEST_ASSERT_EQUAL_INT(TFW_OK,
+                          tfw_hal_eeprom_read((uint16_t)TFW_EEPROM_SIZE, back, 0u));
+    TEST_ASSERT_EQUAL_MEMORY(want, back, 4);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE,
+                          tfw_hal_eeprom_read((uint16_t)(TFW_EEPROM_SIZE + 1u), back, 0u));
+    TEST_ASSERT_EQUAL_MEMORY(want, back, 4);
+}
+
+/* A zero-length write past tfw-boot's span is TFW_OK and runs no flash
+ * operation; one into the platform window, or one past the end, is still
+ * TFW_ERR_RANGE. */
+static void test_a_zero_length_write_past_the_span_is_ok_and_touches_no_flash(void)
+{
+    static const uint8_t data[1] = { 0x00u };
+
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO, data, 0u));
+    TEST_ASSERT_EQUAL_INT(TFW_OK,
+                          tfw_hal_eeprom_write((uint16_t)TFW_EEPROM_SIZE, data, 0u));
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_hal_eeprom_write(0u, data, 0u));
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE,
+                          tfw_hal_eeprom_write((uint16_t)(TFW_EEPROM_SIZE + 1u), data, 0u));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+    TEST_ASSERT_EQUAL_UINT(0u, hw.masked_saves);
+    TEST_ASSERT_EQUAL_MEMORY(shadow, MEM, FLASH_BYTES);
+}
+
 static void test_data_that_does_not_read_back_is_internal(void)
 {
     static const uint8_t data[4] = { 0x10u, 0x20u, 0x30u, 0x40u };
@@ -282,6 +531,62 @@ static void test_data_that_does_not_read_back_is_internal(void)
     hw.drop = 1;
     TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL, tfw_hal_eeprom_write(USER_LO + 32u, data, sizeof data));
     TEST_ASSERT_EQUAL_HEX8(0xFFu, MEM[USER_OFF + 32u]);
+}
+
+/* hal_eeprom.c: a locked or write-protected interface is h5_flash.c's
+ * TFW_ERR_PROTECTED_REGION, handed through, not read back into INTERNAL. */
+static void test_a_locked_interface_is_protected_region_and_writes_nothing(void)
+{
+    static const uint8_t data[4] = { 0x10u, 0x20u, 0x30u, 0x40u };
+    uint32_t i;
+
+    hw.lock_stuck = 1;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION,
+                          tfw_hal_eeprom_write(USER_LO + 32u, data, sizeof data));
+    for (i = 0u; i < sizeof data; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0xFFu, MEM[USER_OFF + 32u + i]);
+    }
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+}
+
+static void test_a_write_protect_error_is_protected_region_not_internal(void)
+{
+    static const uint8_t data[4] = { 0x10u, 0x20u, 0x30u, 0x40u };
+    uint32_t i;
+
+    hw.wrperr = 1;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION,
+                          tfw_hal_eeprom_write(USER_LO + 32u, data, sizeof data));
+    for (i = 0u; i < sizeof data; i++) {
+        TEST_ASSERT_EQUAL_HEX8(0xFFu, MEM[USER_OFF + 32u + i]);
+    }
+}
+
+static void test_a_stale_write_protect_flag_does_not_fail_the_next_write(void)
+{
+    static const uint8_t data[4] = { 0x10u, 0x20u, 0x30u, 0x40u };
+    uint8_t back[4];
+
+    REG(TFW_H5_FLASH_NSSR_OFF) = TFW_H5_FLASH_SR_WRPERR;
+    TEST_ASSERT_EQUAL_INT(TFW_OK,
+                          tfw_hal_eeprom_write(USER_LO + 32u, data, sizeof data));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_read(USER_LO + 32u, back, sizeof back));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data, back, sizeof data);
+    TEST_ASSERT_EQUAL_HEX32(0u, REG(TFW_H5_FLASH_NSSR_OFF) & TFW_H5_FLASH_SR_ERRORS);
+}
+
+static void test_a_finished_write_leaves_no_end_of_operation_flag(void)
+{
+    static const uint8_t data[4] = { 0x10u, 0x20u, 0x30u, 0x40u };
+
+    TEST_ASSERT_EQUAL_INT(TFW_OK,
+                          tfw_hal_eeprom_write(USER_LO + 32u, data, sizeof data));
+    /* The clear finish wrote, still pending in the model. */
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_FLASH_SR_EOP, REG(TFW_H5_FLASH_NSCCR_OFF));
+    /* The model applies the pending clear; LOCK is set and no PG/SER, so no
+     * operation runs. */
+    tfw_h5_flash_wait(NULL);
+    TEST_ASSERT_EQUAL_HEX32(0u, REG(TFW_H5_FLASH_NSSR_OFF));
 }
 
 static void test_a_rewrite_that_does_not_read_back_is_internal(void)
@@ -311,6 +616,41 @@ static void test_a_rewrite_that_loses_another_value_is_internal(void)
                           tfw_hal_eeprom_write(USER_LO + 64u, second, sizeof second));
     TEST_ASSERT_EQUAL_UINT(1u, hw.erases);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(second, MEM + USER_OFF + 64u, sizeof second);
+}
+
+/* A rewrite of the bytes already stored runs no flash operation: no
+ * erase, no program and no unlock, so it is TFW_OK even with the
+ * interface's LOCK stuck. */
+static void test_a_rewrite_of_the_stored_bytes_is_ok_and_runs_no_flash_operation(void)
+{
+    static const uint8_t data[4] = { 0x10u, 0x20u, 0x30u, 0x40u };
+
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO + 40u, data, sizeof data));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.masked_saves);
+    hw.lock_stuck = 1;
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO + 40u, data, sizeof data));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+    TEST_ASSERT_EQUAL_UINT(1u, hw.masked_saves);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(data, MEM + USER_OFF + 40u, sizeof data);
+    TEST_ASSERT_EQUAL_MEMORY(shadow, MEM, FLASH_BYTES);
+}
+
+/* A span whose programmed quad-word is unchanged and whose next
+ * quad-word is blank is programmed in place: no erase. */
+static void test_a_span_over_an_unchanged_quad_word_programs_the_blank_one_in_place(void)
+{
+    uint8_t span[32];
+
+    for (unsigned i = 0u; i < sizeof span; i++) {
+        span[i] = (uint8_t)(0x30u + i);
+    }
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO + 48u, span, 16u));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_eeprom_write(USER_LO + 48u, span, 32u));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+    TEST_ASSERT_EQUAL_UINT(2u, hw.masked_saves);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(span, MEM + USER_OFF + 48u, sizeof span);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, MEM[USER_OFF + 47u]);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, MEM[USER_OFF + 80u]);
 }
 
 /* The application writes with interrupts enabled: every quad-word's stores run
@@ -423,13 +763,34 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_the_user_sector_is_bank_2s_last);
     RUN_TEST(test_a_round_trip_past_the_span);
+    RUN_TEST(test_a_255_byte_write_lands_byte_for_byte_across_17_quad_words);
+    RUN_TEST(test_a_255_byte_rewrite_ending_on_the_last_byte_lands_and_one_later_is_range);
     RUN_TEST(test_an_overwrite_rewrites_the_user_sector_and_keeps_its_other_bytes);
     RUN_TEST(test_the_last_byte_lands_and_one_past_it_is_range);
     RUN_TEST(test_a_write_into_the_span_is_range_and_touches_no_flash);
+    RUN_TEST(test_a_refused_read_writes_no_byte_into_the_callers_buffer);
+    RUN_TEST(test_a_refused_write_past_the_end_touches_no_flash);
+    RUN_TEST(test_a_confirm_request_at_the_wrong_offset_is_range_and_stores_nothing);
+    RUN_TEST(test_a_confirm_request_of_the_wrong_length_is_range_and_stores_nothing);
     RUN_TEST(test_a_read_across_the_spans_end_joins_the_window_and_the_sector);
+    RUN_TEST(test_a_read_across_the_spans_end_fills_only_the_callers_bytes);
+    RUN_TEST(test_a_read_inside_the_window_fills_only_the_callers_bytes);
+    RUN_TEST(test_a_read_of_the_windows_last_byte_comes_from_the_window);
+    RUN_TEST(test_a_read_from_the_windows_last_byte_takes_one_window_byte_then_the_sector);
+    RUN_TEST(test_a_read_at_address_0_returns_the_windows_first_bytes);
+    RUN_TEST(test_a_255_byte_read_from_address_0_returns_255_window_bytes);
+    RUN_TEST(test_the_confirm_request_reads_back_and_no_byte_past_it);
+    RUN_TEST(test_a_zero_length_read_is_ok_and_fills_no_byte);
+    RUN_TEST(test_a_zero_length_write_past_the_span_is_ok_and_touches_no_flash);
     RUN_TEST(test_data_that_does_not_read_back_is_internal);
+    RUN_TEST(test_a_locked_interface_is_protected_region_and_writes_nothing);
+    RUN_TEST(test_a_write_protect_error_is_protected_region_not_internal);
+    RUN_TEST(test_a_stale_write_protect_flag_does_not_fail_the_next_write);
+    RUN_TEST(test_a_finished_write_leaves_no_end_of_operation_flag);
     RUN_TEST(test_a_rewrite_that_does_not_read_back_is_internal);
     RUN_TEST(test_a_rewrite_that_loses_another_value_is_internal);
+    RUN_TEST(test_a_rewrite_of_the_stored_bytes_is_ok_and_runs_no_flash_operation);
+    RUN_TEST(test_a_span_over_an_unchanged_quad_word_programs_the_blank_one_in_place);
     RUN_TEST(test_the_stores_run_masked_and_the_mask_is_put_back);
     RUN_TEST(test_the_model_counts_stores_outside_the_mask);
     RUN_TEST(test_the_confirm_request_keeps_the_generic_store);

@@ -11,7 +11,8 @@
  *   test_esp_eth_mutate_p4  the part's EMAC over RMII and the IP101 PHY on
  *                           the pins the board names, a static address
  *
- * and holds, in each: every failing call ending the start with
+ * and holds, in each: every failing call (a glue ESP-IDF cannot make
+ * among them) ending the start with
  * TFW_ERR_INTERNAL before the next is made, the default loop another made
  * first not counting as one, the MAC, PHY and driver configured as the arm
  * says, the event registered before the link starts, one start and no
@@ -46,7 +47,7 @@ static int                  eth_obj, glue_obj;
 /* What each call is made to do. */
 static esp_err_t init_err, loop_err, dhcpc_err, set_ip_err, install_err;
 static esp_err_t attach_err, register_err, start_err, get_ip_err;
-static int       netif_null, mac_null, phy_null;
+static int       netif_null, mac_null, phy_null, glue_null;
 static unsigned  str_fail_at;   /* 1-based; 0 never */
 
 /* What each call was given, and when. */
@@ -174,7 +175,7 @@ esp_eth_netif_glue_handle_t esp_eth_new_netif_glue(esp_eth_handle_t hdl)
 {
     glue_at  = ++seq;
     glue_eth = hdl;
-    return &glue_obj;
+    return glue_null ? NULL : &glue_obj;
 }
 
 esp_err_t esp_netif_attach(esp_netif_t *netif, esp_netif_iodriver_handle driver)
@@ -227,7 +228,7 @@ void setUp(void)
 {
     init_err = loop_err = dhcpc_err = set_ip_err = install_err = ESP_OK;
     attach_err = register_err = start_err = get_ip_err = ESP_OK;
-    netif_null = mac_null = phy_null = 0;
+    netif_null = mac_null = phy_null = glue_null = 0;
     str_fail_at = 0u;
     seq = init_at = loop_at = new_at = mac_at = phy_at = str_n = 0u;
     memset(str_at, 0, sizeof str_at);
@@ -389,6 +390,79 @@ static void test_a_failed_attach_register_or_start_stops(void)
     TEST_ASSERT_EQUAL_UINT(seq, start_at);
 }
 
+static void test_a_glue_esp_idf_cannot_make_stops_before_the_attach(void)
+{
+    glue_null = 1;
+    /* So the unfixed start cannot latch and spoil the tests after it. */
+    start_err = ESP_FAIL;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_esp_eth_start());
+    TEST_ASSERT_EQUAL_UINT(0u, attach_at);
+    TEST_ASSERT_EQUAL_UINT(0u, register_at);
+    TEST_ASSERT_EQUAL_UINT(0u, start_at);
+    TEST_ASSERT_EQUAL_UINT(seq, glue_at);
+}
+
+/* ESP-IDF's error codes are positive (ESP_ERR_INVALID_ARG 0x102); only
+ * ESP_FAIL is negative. Each call the start checks stops it on a positive
+ * code too, as the last call made, and the start says so once. */
+static void test_a_positive_esp_idf_error_stops_the_start_too(void)
+{
+    unsigned *at[7] = { &init_at, &dhcpc_at, &set_ip_at, &install_at,
+                        &attach_at, &register_at, &start_at };
+    unsigned  knob;
+
+    for (knob = 0u; knob < 7u; knob++) {
+        if ((knob == 1u || knob == 2u) && !CONFIG_TFW_ETH_STATIC_IP) {
+            continue;
+        }
+        setUp();
+        start_err = ESP_FAIL;   /* a call read as passed must not latch the start */
+        switch (knob) {
+        case 0u: init_err     = ESP_ERR_INVALID_ARG; break;
+        case 1u: dhcpc_err    = ESP_ERR_INVALID_ARG; break;
+        case 2u: set_ip_err   = ESP_ERR_INVALID_ARG; break;
+        case 3u: install_err  = ESP_ERR_INVALID_ARG; break;
+        case 4u: attach_err   = ESP_ERR_INVALID_ARG; break;
+        case 5u: register_err = ESP_ERR_INVALID_ARG; break;
+        default: start_err    = ESP_ERR_INVALID_ARG; break;
+        }
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_esp_eth_start());
+        TEST_ASSERT_EQUAL_UINT(seq, *at[knob]);
+        TEST_ASSERT_EQUAL_UINT(1u, logs);
+    }
+}
+
+static void test_a_failed_start_says_so_once(void)
+{
+    unsigned knob;
+
+    for (knob = 0u; knob < 10u; knob++) {
+        setUp();
+        switch (knob) {
+        case 0u: init_err = ESP_FAIL; break;
+        case 1u: loop_err = ESP_FAIL; break;
+        case 2u: netif_null = 1; break;
+        case 3u: mac_null = 1; break;
+        case 4u: phy_null = 1; break;
+        case 5u:
+            if (!CONFIG_TFW_ETH_STATIC_IP) {
+                continue;
+            }
+            set_ip_err = ESP_FAIL;
+            break;
+        case 6u: install_err = ESP_FAIL; break;
+        case 7u: attach_err = ESP_FAIL; break;
+        case 8u: register_err = ESP_FAIL; break;
+        default: start_err = ESP_FAIL; break;
+        }
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_esp_eth_start());
+        TEST_ASSERT_EQUAL_UINT(1u, logs);
+        TEST_ASSERT_EQUAL_CHAR('W', log_level);
+        TEST_ASSERT_EQUAL_STRING("tfw-eth", log_tag);
+        TEST_ASSERT_EQUAL_STRING("no link: Ethernet did not start, no wire on tcp/21574", log_line);
+    }
+}
+
 static void test_the_link_starts_as_the_board_says(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, tfw_esp_eth_start());
@@ -476,6 +550,14 @@ static void test_a_second_start_does_nothing(void)
     TEST_ASSERT_EQUAL_UINT(0u, seq);
 }
 
+/* The good start itself logs nothing (test_the_link_starts_as_the_board_says,
+ * logs == 0); one start per binary, so the one after it is the other case. */
+static void test_a_start_that_works_logs_nothing(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_esp_eth_start());
+    TEST_ASSERT_EQUAL_UINT(0u, logs);
+}
+
 /* The handler the start registered, kept past setUp. */
 static esp_event_handler_t got_ip;
 
@@ -499,6 +581,17 @@ static void test_link_up_logs_the_netifs_address(void)
     TEST_ASSERT_EQUAL_UINT(1u, logs);
 }
 
+/* A netif that cannot give its address with a positive code logs nothing,
+ * as with ESP_FAIL: no address made of whatever the info held. */
+static void test_link_up_with_a_positive_get_ip_error_logs_nothing(void)
+{
+    TEST_ASSERT_NOT_NULL(got_ip);
+    get_ip_err = ESP_ERR_INVALID_ARG;
+    got_ip(&netif_obj, IP_EVENT, IP_EVENT_ETH_GOT_IP, NULL);
+    TEST_ASSERT_EQUAL_UINT(1u, get_ip_n);
+    TEST_ASSERT_EQUAL_UINT(0u, logs);
+}
+
 static void test_the_start_then_the_handler(void)
 {
     test_the_link_starts_as_the_board_says();
@@ -518,8 +611,13 @@ int main(void)
     RUN_TEST(test_an_address_not_taken_stops);
     RUN_TEST(test_a_failed_driver_install_stops);
     RUN_TEST(test_a_failed_attach_register_or_start_stops);
+    RUN_TEST(test_a_glue_esp_idf_cannot_make_stops_before_the_attach);
+    RUN_TEST(test_a_positive_esp_idf_error_stops_the_start_too);
+    RUN_TEST(test_a_failed_start_says_so_once);
     RUN_TEST(test_the_start_then_the_handler);
     RUN_TEST(test_a_second_start_does_nothing);
+    RUN_TEST(test_a_start_that_works_logs_nothing);
     RUN_TEST(test_link_up_logs_the_netifs_address);
+    RUN_TEST(test_link_up_with_a_positive_get_ip_error_logs_nothing);
     return UNITY_END();
 }

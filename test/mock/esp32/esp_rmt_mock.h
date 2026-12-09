@@ -32,6 +32,8 @@ typedef struct {
     rmt_rx_channel_config_t cfg;          /* the last channel's */
     rmt_receive_config_t    rcv;          /* the last receive's */
     size_t                  buffer_size;  /* the last receive's buffer, bytes */
+    const void             *rx_buffer;    /* the last receive's buffer */
+    const void             *rx_ctx;       /* the last registered callback context */
     mock_rmt_chunk_t        chunk[MOCK_RMT_CHUNKS];
     size_t                  chunks;       /* scripted */
     size_t                  delivered;
@@ -39,9 +41,11 @@ typedef struct {
     esp_err_t               cb_err;
     esp_err_t               enable_err;
     esp_err_t               receive_err;
+    esp_err_t               disable_err;  /* the channel stays enabled */
     int64_t                 now;          /* esp_timer_get_time's clock */
     int64_t                 step;
     unsigned                created, deleted, misuse, overflow;
+    unsigned                new_calls;    /* rmt_new_rx_channel calls, refused or not */
     uint8_t                 open;         /* a channel is held */
     uint8_t                 enabled;
     uint8_t                 armed;        /* rmt_receive ran, no frame end yet */

@@ -69,8 +69,12 @@ static uint32_t tone_tim_hz = 64000000u;
 #define A_CCER     (TFW_H5_TONE_TIM_BASE + 0x20u)
 #define A_PSC      (TFW_H5_TONE_TIM_BASE + 0x28u)
 #define A_ARR      (TFW_H5_TONE_TIM_BASE + 0x2Cu)
+#define A_CCR2     (TFW_H5_TONE_TIM_BASE + 0x38u)
 #define A_AFRL     (GPIOB + 0x20u)
 #define A_MODER    (GPIOB + 0x00u)
+#define A_PUPDR    (GPIOB + 0x0Cu)
+#define A_OTYPER   (GPIOB + 0x04u)
+#define A_BSRR     (GPIOB + 0x18u)
 
 static const tfw_pinref_t d3 = { .port = 1u, .bit = 5u };
 
@@ -160,6 +164,57 @@ static void test_start_runs_in_order(void)
     TEST_ASSERT_TRUE(last(A_CCER) < last(A_CR1));
 }
 
+/* A pull left on the pin by INPUT_PULLUP or INPUT_PULLDOWN comes off when
+ * the timer takes it, as PWM's pin_to_timer does; the bank's other pins
+ * keep theirs. */
+static void test_start_takes_the_pull_off_the_pin(void)
+{
+    poke(A_PUPDR, (0x1u << 10) | (0x2u << 12) | 0x1u);  /* PB5 up, PB6 down, PB0 up */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32((0x2u << 12) | 0x1u, peek(A_PUPDR));
+}
+
+static void test_the_pull_comes_off_before_the_mode(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 440u));
+    TEST_ASSERT_TRUE(first(A_PUPDR) >= 0);
+    TEST_ASSERT_TRUE(last(A_PUPDR) < first(A_MODER));  /* never AF with a pull on */
+    TEST_ASSERT_TRUE(last(A_AFRL) < first(A_MODER));
+}
+
+/* hal_tone.c start sets PB5's function, pull and mode but never its output
+ * type: a pin an earlier image, a bootloader or a debugger left open-drain
+ * (OTYPER 1) stays open-drain on AF2, the toggle never drives it high and the
+ * speaker stays silent. The tone command does not call tfw_hal_gpio_mode
+ * first (src/caps/tone.c), so start makes PB5 push-pull itself, as that mode
+ * does, and keeps every other pin's OTYPER bit. */
+static void test_start_makes_the_pin_push_pull_and_keeps_the_others(void)
+{
+    poke(A_OTYPER, 0xFFFFu);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32(0xFFDFu, peek(A_OTYPER));
+}
+
+static void test_start_clears_stale_channel_2_bits_and_keeps_the_other_channels(void)
+{
+    poke(A_CCMR1, 0x0101FF68u);  /* every channel-2 bit stale; OC1M[3] and channel 1 set */
+    poke(A_CCER, 0x000011B3u);   /* CC1E, CC1P, CC2E, CC2P, CC2NP, CC3E, CC4E */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32(0x00013068u, peek(A_CCMR1));  /* channel 2 toggle only */
+    TEST_ASSERT_EQUAL_HEX32(0x00001113u, peek(A_CCER));   /* CC2P, CC2NP gone */
+}
+
+static void test_start_keeps_the_other_clock_enables_and_alternate_functions(void)
+{
+    poke(A_RCC_GPIO, 0x5u);  /* GPIOA, GPIOC */
+    poke(A_RCC_TIM, 0x9u);   /* TIM2, TIM5 */
+    poke(A_AFRL, 0x7u | (0xFu << 20) | (0x5u << 24));  /* PB0 AF7, PB5 stale AF15, PB6 AF5 */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32(0x7u, peek(A_RCC_GPIO));
+    TEST_ASSERT_EQUAL_HEX32(0xBu, peek(A_RCC_TIM));
+    TEST_ASSERT_EQUAL_HEX32(0x05200007u, peek(A_AFRL));  /* PB5 replaced by AF2 */
+}
+
 static void test_a_second_start_retargets(void)
 {
     /* From a longer period to a shorter one, the case a running counter
@@ -182,6 +237,29 @@ static void test_a_second_start_retargets(void)
     TEST_ASSERT_TRUE(last(A_CR1) > last(A_ARR));
 }
 
+static void test_start_zeroes_a_stale_compare_value(void)
+{
+    /* A compare value left past the new reload (31999 at 1 kHz) would
+     * never match: the pin would never toggle. Start zeroes it before
+     * the counter runs. */
+    poke(A_CCR2, 40000u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(A_CCR2));
+    TEST_ASSERT_TRUE(first(A_CCR2) >= 0);
+    TEST_ASSERT_TRUE(last(A_CCR2) < last(A_CR1));
+}
+
+static void test_start_and_stop_keep_the_other_cr1_bits(void)
+{
+    /* ARPE (bit 7) belongs to whoever set it: start and stop move CEN
+     * alone. */
+    poke(A_CR1, 0x80u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL_HEX32(0x81u, peek(A_CR1));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL_HEX32(0x80u, peek(A_CR1));
+}
+
 static void test_stop_halts_and_holds_the_pin_low(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
@@ -197,6 +275,25 @@ static void test_stop_halts_and_holds_the_pin_low(void)
     TEST_ASSERT_EQUAL_HEX32(0u, peek(A_CR1) & 1u);
 }
 
+/* Stop hands PB5 back to the GPIO as an output driven low, as PWM's stop
+ * does, so a digital_write on D3 afterwards drives the pin again. */
+static void test_stop_hands_the_pin_back_as_an_output_driven_low(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());
+    TEST_ASSERT_EQUAL_HEX32(0x1u, (peek(A_MODER) >> 10) & 0x3u);
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFF7FFu, peek(A_MODER));   /* other pins as they were */
+    TEST_ASSERT_EQUAL_HEX32(1u << 21, peek(A_BSRR));
+    TEST_ASSERT_TRUE(last(A_BSRR) < last(A_MODER));        /* low before it drives */
+}
+
+static void test_a_zero_hz_stop_hands_the_pin_back_too(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 440u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 0u));
+    TEST_ASSERT_EQUAL_HEX32(0x1u, (peek(A_MODER) >> 10) & 0x3u);
+}
+
 static void test_a_rate_the_timer_cannot_reach_is_refused_untouched(void)
 {
     static const tfw_pinref_t other = { .port = 1u, .bit = 6u };
@@ -209,13 +306,89 @@ static void test_a_rate_the_timer_cannot_reach_is_refused_untouched(void)
     TEST_ASSERT_EQUAL_UINT32(TFW_CM_CPU_HZ, 64000000u);
 }
 
+static void test_a_refused_start_leaves_a_sounding_tone_as_it_was(void)
+{
+    static const tfw_pinref_t other = { .port = 1u, .bit = 6u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    n_log = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_tone_start(&other, 440u));
+    TEST_ASSERT_EQUAL(0u, n_log);
+    tone_tim_hz = 100000u;
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_tone_start(&d3, 60000u));
+    TEST_ASSERT_EQUAL(0u, n_log);
+    TEST_ASSERT_EQUAL_HEX32(31999u, peek(A_ARR));      /* still the old tone */
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(A_PSC));
+    TEST_ASSERT_EQUAL_HEX32(0x3068u, peek(A_CCMR1));
+    TEST_ASSERT_EQUAL_HEX32(1u, peek(A_CR1) & 1u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_stop());    /* still running: stop acts */
+    TEST_ASSERT_EQUAL_HEX32(0x4068u, peek(A_CCMR1));
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(A_CR1) & 1u);
+}
+
+/* TIM3_CH2 is PB5 alone: pin number 5 on any other bank (PA5, PC5) is
+ * refused before a register is touched, so no other bank's pin is driven as
+ * AF2 while the answer says the tone sounds. */
+static void test_the_tone_bit_on_another_bank_is_refused_untouched(void)
+{
+    static const tfw_pinref_t pa5 = { .port = 0u, .bit = 5u };
+    static const tfw_pinref_t pc5 = { .port = 2u, .bit = 5u };
+
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_tone_start(&pa5, 1000u));
+    TEST_ASSERT_EQUAL(0u, n_log);
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_tone_start(&pc5, 1000u));
+    TEST_ASSERT_EQUAL(0u, n_log);
+    TEST_ASSERT_EQUAL_UINT(0u, running);
+}
+
+static void test_the_tone_bit_on_another_bank_leaves_a_sounding_tone_as_it_was(void)
+{
+    static const tfw_pinref_t pa5 = { .port = 0u, .bit = 5u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    n_log = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_tone_start(&pa5, 440u));
+    TEST_ASSERT_EQUAL(0u, n_log);
+    TEST_ASSERT_EQUAL_HEX32(31999u, peek(A_ARR));      /* still the old tone */
+    TEST_ASSERT_EQUAL_HEX32(1u, peek(A_CR1) & 1u);
+    TEST_ASSERT_EQUAL_UINT(1u, running);
+}
+
+/* 0 Hz is stop whatever the pin: asked on another pin it still silences a
+ * sounding tone rather than refusing the pin and leaving it sounding. */
+static void test_zero_hz_on_any_pin_stops_a_sounding_tone(void)
+{
+    static const tfw_pinref_t other = { .port = 1u, .bit = 6u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&d3, 1000u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 0u));
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(A_CR1) & 1u);
+    TEST_ASSERT_EQUAL_HEX32(0x4068u, peek(A_CCMR1));   /* forced inactive */
+    n_log = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 0u)); /* idle: touches nothing */
+    TEST_ASSERT_EQUAL(0u, n_log);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_start_programs_the_divider_and_toggle_mode);
     RUN_TEST(test_start_runs_in_order);
+    RUN_TEST(test_start_takes_the_pull_off_the_pin);
+    RUN_TEST(test_the_pull_comes_off_before_the_mode);
+    RUN_TEST(test_start_makes_the_pin_push_pull_and_keeps_the_others);
+    RUN_TEST(test_start_clears_stale_channel_2_bits_and_keeps_the_other_channels);
+    RUN_TEST(test_start_keeps_the_other_clock_enables_and_alternate_functions);
     RUN_TEST(test_a_second_start_retargets);
+    RUN_TEST(test_start_zeroes_a_stale_compare_value);
+    RUN_TEST(test_start_and_stop_keep_the_other_cr1_bits);
     RUN_TEST(test_stop_halts_and_holds_the_pin_low);
+    RUN_TEST(test_stop_hands_the_pin_back_as_an_output_driven_low);
+    RUN_TEST(test_a_zero_hz_stop_hands_the_pin_back_too);
     RUN_TEST(test_a_rate_the_timer_cannot_reach_is_refused_untouched);
+    RUN_TEST(test_a_refused_start_leaves_a_sounding_tone_as_it_was);
+    RUN_TEST(test_the_tone_bit_on_another_bank_is_refused_untouched);
+    RUN_TEST(test_the_tone_bit_on_another_bank_leaves_a_sounding_tone_as_it_was);
+    RUN_TEST(test_zero_hz_on_any_pin_stops_a_sounding_tone);
     return UNITY_END();
 }

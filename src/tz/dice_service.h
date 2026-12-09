@@ -3,7 +3,7 @@
 /*
  * The secure-world DICE service (#590 slice b, ruling 935): the DeviceID key,
  * the alias key and the alias certificate behind four non-secure-callable
- * entry points. docs/plans/590b.md is the contract.
+ * entry points.
  *
  * The UDS-derived seed, the CDI and every private scalar stay in this
  * service's static state: no entry point returns one. Every caller buffer is
@@ -19,26 +19,8 @@
 #include "tfw/types.h"
 /* TFW_NSC, TFW_NS_CHECK and TFW_NS_CHECK_READ: CMSE under -mcmse, plain on host. */
 #include "../hal/cortex-m/cm_nsc.h"
-
-#define TFW_DICE_KEY_LEN    64u  /* X||Y */
-#define TFW_DICE_SIG_LEN    64u  /* r||s */
-#define TFW_DICE_DIGEST_LEN 32u
-#define TFW_DICE_NONCE_LEN  32u  /* TFW_ALIAS_NONCE_LEN */
-#define TFW_DICE_PAGE_MAX   255u /* the most one tfw_dice_alias_cert call returns */
-
-/* The alias seed is HMAC-SHA256(CDI, TFW_DICE_ALIAS_LABEL): a key apart from
- * the DeviceID key, so no entry point reaches a DeviceID private-key operation. */
-#define TFW_DICE_ALIAS_LABEL     "tfw-dice-alias-v1"
-#define TFW_DICE_ALIAS_LABEL_LEN 17u
-
-/* What secure boot hands the service. Copied in; the caller zeroes its own. */
-typedef struct {
-    const uint8_t    *uds;      /* 32 bytes */
-    const uint8_t    *cdi;      /* 32 bytes */
-    const uint8_t    *ueid;     /* TFW_ATTEST_ID_LEN */
-    const uint8_t    *fw_hash;  /* 32 bytes, the alias certificate's claim 273 */
-    tfw_crypto_tier_t tier;
-} tfw_dice_inputs_t;
+/* The lengths, the alias label and tfw_dice_inputs_t are the core's. */
+#include "dice_core.h"
 
 /* Secure-only (not NSC). TFW_ERR_RANGE on a NULL input. */
 tfw_status_t tfw_dice_service_init(const tfw_dice_inputs_t *in);

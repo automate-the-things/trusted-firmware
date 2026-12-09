@@ -13,7 +13,8 @@
  *     configured INPUT_OUTPUT so that a read returns the pin;
  *   - any one of those calls failing the mode, the rest still made;
  *   - a mode it does not know refused as out of range;
- *   - a write as 0 or 1, a failed one a bad pin; a read as 0 or 1.
+ *   - a write as 0 or 1, a failed one a bad pin; a read as 0 or 1,
+ *     a pin the part lacks a bad pin read untouched.
  */
 
 #include <stdint.h>
@@ -57,6 +58,14 @@ void tfw_esp_tone_release(int gpio)
     released = gpio;
 }
 
+static int pwm_released = -2;
+
+/* hal_pwm.c's: records the pin MODE takes off LEDC PWM. */
+void tfw_esp_pwm_release(int gpio)
+{
+    pwm_released = gpio;
+}
+
 esp_err_t gpio_set_direction(gpio_num_t gpio_num, gpio_mode_t mode)
 {
     log_call(DIR, gpio_num, (int)mode);
@@ -90,6 +99,7 @@ void setUp(void)
     reset_err = dir_err = pull_err = set_err = ESP_OK;
     level_in  = 0;
     released  = -2;
+    pwm_released = -2;
 }
 
 void tearDown(void) {}
@@ -186,6 +196,75 @@ static void test_a_mode_releases_the_tone_on_its_pin(void)
     TEST_ASSERT_EQUAL_INT(5, released);
 }
 
+/* #48: the reset takes the pin off LEDC PWM too, so the RMT capture no longer
+ * loops back a pin that is now an input; a refused mode releases nothing. */
+static void test_a_mode_releases_the_pwm_on_its_pin(void)
+{
+    tfw_pinref_t p = { 5u };
+
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_gpio_mode(&p, (tfw_pin_mode_t)99));
+    TEST_ASSERT_EQUAL_INT(-2, pwm_released);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&p, TFW_PIN_INPUT));
+    TEST_ASSERT_EQUAL_INT(5, pwm_released);
+}
+
+/* hal_gpio.c's record of MODE outputs, read by the RMT capture (#48). */
+int tfw_esp_gpio_drives(int gpio);
+void tfw_esp_gpio_release(int gpio);
+
+static void test_output_mode_is_recorded_and_input_clears_it(void)
+{
+    tfw_pinref_t p = { 5u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&p, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL_INT(1, tfw_esp_gpio_drives(5));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&p, TFW_PIN_INPUT));
+    TEST_ASSERT_EQUAL_INT(0, tfw_esp_gpio_drives(5));
+}
+
+static void test_a_failed_output_mode_is_not_recorded(void)
+{
+    tfw_pinref_t p = { 5u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&p, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL_INT(1, tfw_esp_gpio_drives(5));
+    dir_err = ESP_ERR_INVALID_ARG;
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_hal_gpio_mode(&p, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL_INT(0, tfw_esp_gpio_drives(5));   /* the earlier bit too */
+}
+
+static void test_a_refused_pin_or_mode_leaves_the_record(void)
+{
+    tfw_pinref_t p   = { 5u };
+    tfw_pinref_t bad = { 64u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&p, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_mode(&bad, TFW_PIN_INPUT));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_gpio_mode(&p, (tfw_pin_mode_t)99));
+    TEST_ASSERT_EQUAL_INT(1, tfw_esp_gpio_drives(5));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&p, TFW_PIN_INPUT));
+    TEST_ASSERT_EQUAL_INT(0, tfw_esp_gpio_drives(-1));
+    TEST_ASSERT_EQUAL_INT(0, tfw_esp_gpio_drives(64));
+    TEST_ASSERT_EQUAL_INT(0, tfw_esp_gpio_drives(63));
+}
+
+static void test_a_release_clears_only_its_pin(void)
+{
+    tfw_pinref_t a = { 5u };
+    tfw_pinref_t b = { 33u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&a, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&b, TFW_PIN_OUTPUT));
+    tfw_esp_gpio_release(5);
+    TEST_ASSERT_EQUAL_INT(0, tfw_esp_gpio_drives(5));
+    TEST_ASSERT_EQUAL_INT(1, tfw_esp_gpio_drives(33));
+    tfw_esp_gpio_release(-1);
+    tfw_esp_gpio_release(64);
+    TEST_ASSERT_EQUAL_INT(1, tfw_esp_gpio_drives(33));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&b, TFW_PIN_INPUT));
+    TEST_ASSERT_EQUAL_INT(0, tfw_esp_gpio_drives(33));
+}
+
 static void test_a_write_is_0_or_1(void)
 {
     static const struct {
@@ -213,6 +292,25 @@ static void test_a_failed_write_is_a_bad_pin(void)
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_write(&p, 0u));
 }
 
+static void test_a_write_of_a_pin_the_part_lacks_is_a_bad_pin_untouched(void)
+{
+    static const uint8_t bad[] = { 1u, 4u, 6u, 32u, 34u, 53u, 55u, 63u, 64u, 255u };
+    unsigned i;
+    uint8_t  level;
+
+    /* 55 is GPIO_NUM_MAX: in the mask here, so only the range check refuses it. */
+    mock_gpio_valid_mask |= 1ULL << GPIO_NUM_MAX;
+    for (i = 0u; i < sizeof bad; i++) {
+        for (level = 0u; level <= 1u; level++) {
+            tfw_pinref_t p = { bad[i] };
+
+            ncalls = 0u;
+            TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_write(&p, level));
+            TEST_ASSERT_EQUAL_UINT(0u, ncalls);   /* no SET call */
+        }
+    }
+}
+
 static void test_a_read_is_0_or_1(void)
 {
     static const struct {
@@ -234,6 +332,22 @@ static void test_a_read_is_0_or_1(void)
     }
 }
 
+static void test_a_read_of_a_pin_the_part_lacks_is_a_bad_pin_untouched(void)
+{
+    static const uint8_t bad[] = { 1u, 4u, 6u, 32u, 34u, 53u, 55u, 63u, 64u, 255u };
+    unsigned i;
+
+    for (i = 0u; i < sizeof bad; i++) {
+        tfw_pinref_t p   = { bad[i] };
+        uint8_t      out = 0xA5u;
+
+        ncalls = 0u;
+        TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_hal_gpio_read(&p, &out));
+        TEST_ASSERT_EQUAL_UINT8(0xA5u, out);
+        TEST_ASSERT_EQUAL_UINT(0u, ncalls);   /* no GET call */
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -242,8 +356,15 @@ int main(void)
     RUN_TEST(test_any_failed_call_fails_the_mode_the_rest_still_made);
     RUN_TEST(test_a_mode_it_does_not_know_is_out_of_range);
     RUN_TEST(test_a_mode_releases_the_tone_on_its_pin);
+    RUN_TEST(test_a_mode_releases_the_pwm_on_its_pin);
+    RUN_TEST(test_output_mode_is_recorded_and_input_clears_it);
+    RUN_TEST(test_a_failed_output_mode_is_not_recorded);
+    RUN_TEST(test_a_refused_pin_or_mode_leaves_the_record);
+    RUN_TEST(test_a_release_clears_only_its_pin);
     RUN_TEST(test_a_write_is_0_or_1);
     RUN_TEST(test_a_failed_write_is_a_bad_pin);
+    RUN_TEST(test_a_write_of_a_pin_the_part_lacks_is_a_bad_pin_untouched);
     RUN_TEST(test_a_read_is_0_or_1);
+    RUN_TEST(test_a_read_of_a_pin_the_part_lacks_is_a_bad_pin_untouched);
     return UNITY_END();
 }

@@ -91,6 +91,41 @@ func fakeT(t *testing.T, h handler) *tfw.Device {
 	return d
 }
 
+// The APP_INFO reply sdk/go/commands.go's AppInfo parses: state at 0,
+// overruns 1-2, abi 3, OTA slots 4, version 5-6 and 7-8, config length 9-10,
+// required caps 11-14, then the NUL-padded name (16 bytes) and profile (32).
+// sdk/go/internal/vectors is internal to sdk/go, so it is built here.
+const (
+	appReplyNameOff    = 15
+	appReplyProfileOff = appReplyNameOff + 16
+	appReplyLen        = appReplyProfileOff + 32
+)
+
+func appInfoReply(state tfw.AppState, name string) []byte {
+	p := make([]byte, appReplyLen)
+	p[0] = byte(state)
+	p[3] = 1
+	p[5] = 1
+	copy(p[appReplyNameOff:appReplyProfileOff], name)
+	copy(p[appReplyProfileOff:], "example")
+	return p
+}
+
+// appFake answers APP_INFO with st and reply, and anything else unknown.
+func appFake(st tfw.Status, reply []byte) handler {
+	return func(cmd tfw.Cmd, _ []byte) (tfw.Status, []byte) {
+		if cmd != tfw.CmdAppInfo {
+			return tfw.StatusErrUnknownCmd, nil
+		}
+		return st, reply
+	}
+}
+
+func TestAppCheckPassesARunningApplication(t *testing.T) {
+	d := fakeT(t, appFake(tfw.StatusOK, appInfoReply(tfw.AppRunning, "heartbeat")))
+	appCheck(context.Background(), d, "heartbeat")
+}
+
 // otaDevice is an OTA session that accepts an image in order and records
 // what the host sent.
 type otaDevice struct {
@@ -263,13 +298,33 @@ func TestActivateCheckSignsTheModeItSends(t *testing.T) {
 	} {
 		s := testSigner(t)
 		a := &authDevice{pub: &s.key.PublicKey, msg: func(_ tfw.Cmd, p []byte) []byte { return s.activateMessage(p[0]) }}
-		activateCheck(context.Background(), fakeT(t, a.handle), s, mode)
+		activateCheck(context.Background(), fakeT(t, a.handle), s, mode, -1)
 		a.mu.Lock()
 		got := a.activate
 		a.mu.Unlock()
 		if !bytes.Equal(got, want) {
 			t.Errorf("mode %d: OTA_ACTIVATE sent %v, want %v", mode, got, want)
 		}
+	}
+}
+
+// -activate-fail: OTA_ACTIVATE after a valid OTA_AUTH must be refused with
+// the status named, as the floor refuses an image below it (#52).
+func TestActivateCheckTakesTheRefusalItExpects(t *testing.T) {
+	calls := 0
+	d := fakeT(t, func(cmd tfw.Cmd, _ []byte) (tfw.Status, []byte) {
+		if cmd == tfw.CmdOTAAuth {
+			return tfw.StatusOK, nil
+		}
+		calls++
+		if calls == 1 {
+			return tfw.StatusErrAuthRequired, nil
+		}
+		return tfw.StatusErrProtectedRegion, nil
+	})
+	activateCheck(context.Background(), d, testSigner(t), 0, int(tfw.StatusErrProtectedRegion))
+	if calls != 2 {
+		t.Errorf("OTA_ACTIVATE sent %d times, want 2: no retry after the refusal", calls)
 	}
 }
 
@@ -384,6 +439,16 @@ func TestTrailerOfSegments(t *testing.T) {
 	}
 }
 
+func TestTrailerOfRefusesAnUnknownTrailerVersion(t *testing.T) {
+	for _, v := range []uint16{0, 2} {
+		img := imageOf([]int{32}, 9)
+		binary.LittleEndian.PutUint16(img[len(img)-trailerLen+trVersion:], v)
+		if _, _, err := trailerOf(img); err == nil {
+			t.Errorf("trailer_version %d: no error", v)
+		}
+	}
+}
+
 // imageOf is image() with the given segment lengths.
 func imageOf(segs []int, version uint32) []byte {
 	img := make([]byte, espHeaderLen)
@@ -401,6 +466,7 @@ func imageOf(segs []int, version uint32) []byte {
 	img = append(img, digest[:]...)
 	tr := make([]byte, trailerLen)
 	binary.LittleEndian.PutUint32(tr, trailerMagic)
+	binary.LittleEndian.PutUint16(tr[trVersion:], trailerVersion)
 	binary.LittleEndian.PutUint32(tr[trImageVersion:], version)
 	copy(tr[trMeasurement:], digest[:])
 	return append(img, tr...)
@@ -558,22 +624,22 @@ func TestDial(t *testing.T) {
 const childEnv = "WIRECHECK_MUTATE_CHILD"
 
 var children = map[string]func(){
-	"activate bad mode": func() { activateCheck(context.Background(), nil, &signer{}, 2) },
+	"activate bad mode": func() { activateCheck(context.Background(), nil, &signer{}, 2, -1) },
 	"activate unauthed accepted": func() {
 		d, _ := fake(func(tfw.Cmd, []byte) (tfw.Status, []byte) { return tfw.StatusOK, nil })
-		activateCheck(context.Background(), d, childSigner(), 1)
+		activateCheck(context.Background(), d, childSigner(), 1, -1)
 	},
 	"activate retry refused": func() {
 		s := childSigner()
 		a := &authDevice{pub: &s.key.PublicKey, oneShot: true, msg: func(_ tfw.Cmd, p []byte) []byte { return s.activateMessage(p[0]) }}
 		d, _ := fake(a.handle)
-		activateCheck(context.Background(), d, s, 0)
+		activateCheck(context.Background(), d, s, 0, -1)
 	},
 	"activate retry after auth taken": func() {
 		s := childSigner()
 		a := &authDevice{pub: &s.key.PublicKey, lax: true, msg: func(_ tfw.Cmd, p []byte) []byte { return s.activateMessage(p[0]) }}
 		d, _ := fake(a.handle)
-		activateCheck(context.Background(), d, s, 0)
+		activateCheck(context.Background(), d, s, 0, -1)
 	},
 	"activate auth refused": func() {
 		d, _ := fake(func(cmd tfw.Cmd, _ []byte) (tfw.Status, []byte) {
@@ -582,7 +648,22 @@ var children = map[string]func(){
 			}
 			return tfw.StatusErrAuthRequired, nil
 		})
-		activateCheck(context.Background(), d, childSigner(), 0)
+		activateCheck(context.Background(), d, childSigner(), 0, -1)
+	},
+	"activate fail accepted": func() {
+		s := childSigner()
+		a := &authDevice{pub: &s.key.PublicKey, msg: func(_ tfw.Cmd, p []byte) []byte { return s.activateMessage(p[0]) }}
+		d, _ := fake(a.handle)
+		activateCheck(context.Background(), d, s, 0, int(tfw.StatusErrProtectedRegion))
+	},
+	"activate fail other status": func() {
+		d, _ := fake(func(cmd tfw.Cmd, _ []byte) (tfw.Status, []byte) {
+			if cmd == tfw.CmdOTAAuth {
+				return tfw.StatusOK, nil
+			}
+			return tfw.StatusErrAuthRequired, nil
+		})
+		activateCheck(context.Background(), d, childSigner(), 0, int(tfw.StatusErrProtectedRegion))
 	},
 	"activate refused after auth": func() {
 		d, _ := fake(func(cmd tfw.Cmd, _ []byte) (tfw.Status, []byte) {
@@ -591,7 +672,7 @@ var children = map[string]func(){
 			}
 			return tfw.StatusErrAuthRequired, nil
 		})
-		activateCheck(context.Background(), d, childSigner(), 1)
+		activateCheck(context.Background(), d, childSigner(), 1, -1)
 	},
 	"confirm unauthed accepted": func() {
 		d, _ := fake(func(tfw.Cmd, []byte) (tfw.Status, []byte) { return tfw.StatusOK, nil })
@@ -656,7 +737,7 @@ var children = map[string]func(){
 	},
 	"activate other refusal": func() {
 		d, _ := fake(func(tfw.Cmd, []byte) (tfw.Status, []byte) { return tfw.StatusErrBadState, nil })
-		activateCheck(context.Background(), d, childSigner(), 0)
+		activateCheck(context.Background(), d, childSigner(), 0, -1)
 	},
 	"confirm other refusal": func() {
 		d, _ := fake(func(tfw.Cmd, []byte) (tfw.Status, []byte) { return tfw.StatusErrBadState, nil })
@@ -685,6 +766,18 @@ var children = map[string]func(){
 	"main bad deviceid": func() {
 		os.Args = []string{"wirecheck", "-deviceid", "zz"}
 		main()
+	},
+	"app info refused": func() {
+		d, _ := fake(appFake(tfw.StatusErrUnknownCmd, nil))
+		appCheck(context.Background(), d, "heartbeat")
+	},
+	"app other name": func() {
+		d, _ := fake(appFake(tfw.StatusOK, appInfoReply(tfw.AppRunning, "other")))
+		appCheck(context.Background(), d, "heartbeat")
+	},
+	"app not running": func() {
+		d, _ := fake(appFake(tfw.StatusOK, appInfoReply(tfw.AppRunning+1, "heartbeat")))
+		appCheck(context.Background(), d, "heartbeat")
 	},
 }
 
@@ -740,6 +833,8 @@ func TestChecksRefuse(t *testing.T) {
 		"activate retry after auth taken": "wirecheck: ota activate: again after a new OTA_AUTH: got <nil>, want command not valid",
 		"activate auth refused":           "wirecheck: ota auth: ",
 		"activate refused after auth":     "wirecheck: ota activate: command requires",
+		"activate fail accepted":          "wirecheck: ota activate: after OTA_AUTH: got <nil>, want status",
+		"activate fail other status":      "wirecheck: ota activate: after OTA_AUTH: got command requires",
 		"confirm unauthed accepted":       "wirecheck: ota confirm: with no OTA_AUTH",
 		"confirm refused after auth":      "wirecheck: ota confirm: command requires",
 		"sig structure too long":          "wirecheck: auth: a 256-byte payload",
@@ -761,6 +856,9 @@ func TestChecksRefuse(t *testing.T) {
 		"attest no deviceid":              "wirecheck: attest: tier software signs ATTEST",
 		"attest no feature":               "wirecheck: caps: tier software",
 		"main bad deviceid":               "wirecheck: deviceid: -deviceid is not a P-256 point",
+		"app info refused":                "wirecheck: app info: ",
+		"app other name":                  "wirecheck: app info: application \"other\", want \"heartbeat\"",
+		"app not running":                 "wirecheck: app info: application \"heartbeat\" in state",
 	} {
 		if got := runChild(t, name); !strings.Contains(got, want) {
 			t.Errorf("%s: stderr %q, want %q", name, got, want)

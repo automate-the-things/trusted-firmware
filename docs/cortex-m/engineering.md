@@ -51,7 +51,7 @@ text, R17–R24 this page's.
 | R13 | `make integration-test-cortex-m-wire` runs five Go tests on both boards: OTA_INFO on both slots, a confirmed update kept, an unconfirmed one rolled back, an image below the floor refused, a trial ended by the watchdog and rolled back | done | `test/integration/cortex-m/qemu_wire_test.sh`; `.github/workflows/ci.yml` | `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go` `TestQEMUABInfo`, `TestQEMUABConfirm`, `TestQEMUABRollback`, `TestQEMUABFloor`, `TestQEMUABWatchdog` |
 | R14 | The four silicon boards are written through one probe tool each; `make board-record` first, `make flash` and `make boot-flash` refuse without the record, `make board-restore` writes it back | done (tooling) | `mk/arch/cortex-m.mk` (`CM_TOOL_*`, `cm_read_*`, `cm_write_*`), `mk/board-restore.mk` | `scripts/test_cortex_m_flash.py` `test_write_without_record_is_refused`, `test_restore_needs_a_record` (`make scripts-test`) |
 | R15 | No option-byte, protection, lock, OTP or fuse operation is ever run | done | `mk/arch/cortex-m.mk` (`CM_PROBE_ARGS` refusal) | `scripts/test_cortex_m_flash.py` `test_no_refused_operation_in_any_line`, `test_refused_probe_args` |
-| R16 | Then hardware, in the order SE052F, i.MX 95 M7, STM32H5 (ruling 269) | not started: no Cortex-M board has been written (slice 5) | — | none yet: needs the boards |
+| R16 | Then hardware, in the order SE052F, i.MX 95 M7, STM32H5 | not started: no Cortex-M board has been written (slice 5) | — | none yet: needs the boards |
 | R17 | No `#if` outside the four places | done | every Cortex-M file selected by `ARCH` and `SOC` in `mk/` | `make lint-conditionals` (`mk/host.mk`) |
 | R18 | One reset path; the reset marker outlives one reset and decodes to `WATCHDOG`, `SOFTWARE` or `PANIC` | done | `src/hal/cortex-m/hal_early.c`, `hal_reset_decode.h` | `test/unit/test_cm_reset_cause.c` `test_the_markers_are_the_words_the_images_write`; `sdk/go/cmd/tfwctl/reset_qemu_test.go` `TestQEMUResetCause` |
 | R19 | The fault record keeps PC, LR and xPSR across the panic reset | done | `src/hal/cortex-m/hal_fault_frame.h`, `hal_early.c` | `test/unit/test_cm_fault_frame.c` `test_the_record_keeps_pc_lr_and_xpsr`; `sdk/go/cmd/tfwctl/fault_qemu_test.go` `TestQEMUFaultPanic` |
@@ -88,12 +88,39 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    `TestQEMUMPUNullRead` (`sdk/go/cmd/tfwctl/mpu_qemu_test.go`), the
    `mpu` cycle of `make integration-test-cortex-m-wire` on `mps2-an500`.
    No hardware.
-2. **TF-M on the M33** (#15 option (b1) and follow-up F1): measure TF-M v2.3.1
-   Profile Medium with BL2 and a stub partition from an STM32H573I-DK build and
-   replace the estimates in `docs/cortex-m/adr-trust-model-vs-tf-m.md`; the
-   DICE attestation partition itself waits for the owner's answers to open
-   questions 2–13 there, and its emulation for open question 11 (TF-M has no
-   `mps2-an505` platform). Needs TF-M (another project) and an owner decision.
+2. **TF-M on the M33** (#15 option (b1) and follow-up F1; #608): the secure
+   world is TF-M v2.3.1 Profile Medium with BL2 (MCUboot) and our DICE layer
+   as an Application RoT partition (`src/tz/tfm`, built by `make tfm-secure
+   BOARD=stm32h573i-dk`). `scripts/tfm-measure.sh` measures it on the
+   STM32H573I-DK: two secure trees, both without TF-M's Initial Attestation
+   (the DICE build turns it off), one with the partition; the partition is
+   the secure image's growth and, separately, its own input sections in
+   `tfm_s.map` (`libtfm_app_rot_partition_tfw_dice.a`). `make scripts-test`
+   runs `scripts/test_tfm_measure.py` over a fixture map.
+
+   | Partition | flash | RAM | Source |
+   |---|---|---|---|
+   | tf-m-extras' example partition (the stub, one IPC service) | 580 B | 576 B | the script before #608 slice 8, ADR #15's F1 table (#483) |
+   | our DICE partition | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) | the link map (`libtfm_app_rot_partition_tfw_dice.a` in `tfm_s.map`), from `scripts/tfm-measure.sh` in CI run 47879440671 (tfm-secure job): TF-M TF-Mv2.3.1 (0b40d7806136), `stm/stm32h573i_dk`, `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119, CMake 3.31.6 |
+
+   The two figures for the partition differ in what they count. The link map
+   counts our archive only: 3536 B of flash and 4151 B of RAM. The difference
+   between the secure image with the partition (86012 B flash, 48824 B RAM)
+   and without it (82340 B flash, 44632 B RAM) also counts the partition's
+   manifest, the SPM's tables for it and alignment: 3672 B (3.5 KiB) of flash
+   and 4192 B (4.0 KiB) of RAM. In the same run BL2 (MCUboot) is 49220 B
+   (48.0 KiB) of flash and 26168 B (25.5 KiB) of RAM, and BL2 with the secure
+   image with the partition 135232 B (132.0 KiB) and 74992 B (73.2 KiB).
+
+   The stub had no crypto and no builders; ours links the DICE core, the
+   template walker, the UCCS encoder and the PSA Crypto provider, and at
+   3.5 KiB of flash by either figure it comes in under the plan's estimate
+   (4 to 6 KB).
+   The row #590 `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
+   world: it is kept, frozen, as the SAU and NSC fixture QEMU mps2-an505 runs
+   (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
+   machine (ADR #15 open question 11). On the TF-M boards tfw-boot has no row:
+   "none; BL2 is MCUboot" (ADR #15 F4).
 3. **cppcheck on the Cortex-M HAL** (#14 follow-up "the lint gates"): done.
    `make lint` already ran it, one run per `LINT_ARCH_RUNS` board with
    `-Isrc/hal/cortex-m` and that board's header; each run now prints its
@@ -102,7 +129,7 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    pins `src/hal/cortex-m/hal_sys.c`'s count from `__heap_start` to the
    stack, with its reset cause, reset and watchdog calls; run by
    `make host-test`, and it fails with the subtraction reversed.
-5. **Silicon** (ruling 269 order): the SE052F (row `secure-element-se05x`),
+5. **Silicon**: the SE052F (row `secure-element-se05x`),
    the i.MX 95 M7 (row `imx95`; trusted-imx95 must first give the M7 its
    logical machine, console and boot-container slot) and the STM32H573I-DK
    (row `stm32h5`), each `make board-record` before any write and its run
@@ -133,7 +160,12 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
   else reads as power-on.
 - **tfw-boot enables no interrupt.** Its UART polls and it starts no timer,
   so its vector table has no live entry the application could inherit, and
-  the jump has only the UART to turn off.
+  the jump has only the UART to turn off. On mps2 it is pinned twice: end to
+  end in QEMU, and on the host by
+  `boot/hal/cortex-m/mps2/test/test_boot_mps2_uart.c`, whose register model
+  holds UART0 alone and fails any interrupt enable written to CTRL, even one
+  cleared again, under each refusal (baud 0, a divisor under 16, TX or the
+  hand-over on a UART never enabled, RX with nothing waiting).
 - **The UART's first byte is written by `tfw_hal_uart_tx_try`.** The CMSDK
   UART interrupts when a byte leaves its one-byte buffer, not while it is
   empty, so `tx_busy` and the ring are read under the one critical section in

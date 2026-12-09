@@ -40,9 +40,9 @@
 #include <string.h>
 #include "csr.h"
 #include "alias.h"
+#include "alias_tmpl.h"
 #include "attest.h"
 #include "tmpl.h"
-#include "uccs.h"
 #include "tfw/config.h"
 #include "tfw/crypto.h"
 #include "tfw/progmem.h"
@@ -56,16 +56,17 @@
  * it at once, and one that grows past a length form's range is a compile error
  * below rather than a document that misstates its own size.
  */
-#define ID_HEX_LEN   (2u * TFW_UCCS_UEID_LEN)       /* identifierValue, 34 digits */
+#define ID_HEX_LEN   (2u * TFW_ALIAS_CLAIMS_UEID_LEN)       /* identifierValue, 34 digits */
 #define PERM_ID_LEN  (2u + ID_HEX_LEN)              /* PermanentIdentifier */
 #define PERM_EXP_LEN (2u + PERM_ID_LEN)             /* otherName's [0] EXPLICIT */
 #define OTHER_LEN    (10u + 2u + PERM_EXP_LEN)      /* otherName: type-id, value */
 #define GNAMES_LEN   (2u + OTHER_LEN)               /* GeneralNames */
 #define SAN_OCT_LEN  (2u + GNAMES_LEN)              /* the SAN's extnValue */
 #define SAN_EXT_LEN  (5u + 3u + 2u + SAN_OCT_LEN)   /* extnID, critical, extnValue */
-#define EXTS_LEN     (2u + SAN_EXT_LEN + TFW_ALIAS_TBS_UCCS_EXT_LEN + TFW_UCCS_LEN)
-#define EXT_SET_LEN  (3u + EXTS_LEN)                /* the attribute's SET OF */
-#define ATTR_LEN     (11u + 3u + EXT_SET_LEN)       /* extensionRequest Attribute */
+#define EXTS_LEN     (2u + SAN_EXT_LEN + TFW_ALIAS_TBS_UCCS_EXT_LEN + TFW_ALIAS_CLAIMS_LEN)
+#define EXTS_HDR_LEN TFW_ALIAS_CSR_EXTS_HDR_LEN     /* 31 or 30, then 81 n or 82 n n */
+#define EXT_SET_LEN  (EXTS_HDR_LEN + EXTS_LEN)      /* the attribute's SET OF */
+#define ATTR_LEN     (11u + EXTS_HDR_LEN + EXT_SET_LEN) /* extensionRequest Attribute */
 #define ATTRS_LEN    (4u + ATTR_LEN)                /* attributes [0] */
 #define CRI_BODY_LEN (3u + 2u + TFW_ALIAS_TBS_SPKI_HDR_LEN + TFW_ALIAS_POINT_LEN \
                       + 4u + ATTRS_LEN)
@@ -75,8 +76,12 @@
  * beyond. Every length is larger than the ones it encloses, so bounding the
  * outermost of a form and the innermost of the next bounds them all. */
 _Static_assert(SAN_EXT_LEN < 0x80u, "the SAN outgrew the short length form");
-_Static_assert(EXTS_LEN >= 0x80u && EXT_SET_LEN <= 0xFFu,
-               "the Extensions left the 0x81 length form");
+/* The Extensions and their SET OF share one form, the claims-set version's
+ * (alias_tmpl.h): 0x81 under version 1's claims set, 0x82 under version 2's. */
+_Static_assert(EXTS_HDR_LEN == 3u ? (EXTS_LEN >= 0x80u && EXT_SET_LEN <= 0xFFu)
+                                  : (EXTS_HDR_LEN == 4u && EXTS_LEN > 0xFFu
+                                     && EXT_SET_LEN <= 0xFFFFu),
+               "the Extensions left the version's length form");
 _Static_assert(ATTR_LEN > 0xFFu && CRI_BODY_LEN <= 0xFFFFu,
                "the attribute left the 0x82 length form");
 
@@ -105,8 +110,8 @@ static const uint8_t CRI[] TFW_PROGMEM = {
     0x30, 0x82, HI(ATTR_LEN), LO(ATTR_LEN),
     0x06, 0x09, 0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x09, 0x0E,
     /* SET OF, holding one Extensions, holding two Extension */
-    0x31, 0x81, LO(EXT_SET_LEN),
-    0x30, 0x81, LO(EXTS_LEN),
+    0x31, TFW_ALIAS_CSR_DER_LEN(EXT_SET_LEN),
+    0x30, TFW_ALIAS_CSR_DER_LEN(EXTS_LEN),
     /* Extension: subjectAltName, 2.5.29.17, critical because the subject is
      * empty, its extnValue an OCTET STRING holding GeneralNames */
     0x30, LO(SAN_EXT_LEN), 0x06, 0x03, 0x55, 0x1D, 0x11, 0x01, 0x01, 0xFF,
@@ -121,7 +126,7 @@ static const uint8_t CRI[] TFW_PROGMEM = {
 
 #define CRI_OFF_ATTRS 9u
 #define CRI_HEAD_LEN  CRI_OFF_ATTRS
-#define CRI_ATTRS_LEN 57u
+#define CRI_ATTRS_LEN (51u + 2u * EXTS_HDR_LEN)   /* 57 under version 1 */
 _Static_assert(sizeof CRI == CRI_HEAD_LEN + CRI_ATTRS_LEN,
                "the CertificationRequestInfo template changed size");
 
@@ -136,9 +141,9 @@ static const tfw_tmpl_step_t STEPS[] TFW_PROGMEM = {
     /* The UEID as the claims set carries it, type byte and all: go-xkms#1441
      * names a DICE device by the hex of its whole UEID, which is what
      * device-attest-01 recorded from the alias certificate. */
-    { TFW_TMPL_HEX | TFW_ALIAS_SRC_UCCS, TFW_UCCS_OFF_UEID, TFW_UCCS_UEID_LEN },
+    { TFW_TMPL_HEX | TFW_ALIAS_SRC_UCCS, TFW_ALIAS_CLAIMS_OFF_UEID, TFW_ALIAS_CLAIMS_UEID_LEN },
     { S_TBS(TFW_TMPL_PGM), TFW_ALIAS_TBS_OFF_UCCS_EXT, TFW_ALIAS_TBS_UCCS_EXT_LEN },
-    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_UCCS_LEN }
+    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_ALIAS_CLAIMS_LEN }
 };
 
 #define CRI_STEPS ((uint8_t)(sizeof STEPS / sizeof STEPS[0]))
@@ -148,16 +153,16 @@ static const tfw_tmpl_step_t STEPS[] TFW_PROGMEM = {
  * vectors check as well. */
 _Static_assert(CRI_HEAD_LEN + TFW_ALIAS_TBS_SPKI_HDR_LEN + TFW_ALIAS_POINT_LEN
                    + CRI_ATTRS_LEN + ID_HEX_LEN
-                   + TFW_ALIAS_TBS_UCCS_EXT_LEN + TFW_UCCS_LEN
+                   + TFW_ALIAS_TBS_UCCS_EXT_LEN + TFW_ALIAS_CLAIMS_LEN
                    == TFW_CSR_CRI_LEN,
-               "the CertificationRequestInfo is no longer 365 bytes");
+               "the CertificationRequestInfo is not the version's length");
 _Static_assert(4u + CRI_BODY_LEN == TFW_CSR_CRI_LEN,
                "the CertificationRequestInfo's outer length is stale");
 
 tfw_status_t tfw_csr_cri_digest(const tfw_alias_parts_t *p,
                               uint8_t out[TFW_SHA256_LEN])
 {
-    uint8_t        uccs[TFW_UCCS_LEN];
+    uint8_t        uccs[TFW_ALIAS_CLAIMS_LEN];
     const uint8_t *src[TFW_ALIAS_SRC_COUNT];
     tfw_status_t   st;
 
@@ -173,7 +178,7 @@ tfw_status_t tfw_csr_cri(const tfw_alias_parts_t *p, uint16_t off,
                        uint8_t *out, uint8_t cap,
                        uint16_t *total, uint8_t *got)
 {
-    uint8_t        uccs[TFW_UCCS_LEN];
+    uint8_t        uccs[TFW_ALIAS_CLAIMS_LEN];
     const uint8_t *src[TFW_ALIAS_SRC_COUNT];
     tfw_emit_t     e;
     tfw_status_t   st;

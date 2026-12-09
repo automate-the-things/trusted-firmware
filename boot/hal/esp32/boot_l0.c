@@ -31,7 +31,18 @@
  * over OTA_ACTIVATE's Sig_structure for this trailer's measurement and version
  * (tfw_l0_authorized). Without it the slot is refused like any other and the
  * fallback runs the previous image; ESP-IDF marks the entry ABORTED at the
- * next reset. Under CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK the trailer's
+ * next reset.
+ *
+ * That next reset settles the trial (#618, owner q316 b): before step 2, an
+ * active entry still PENDING_VERIFY is a trial that has booted. Its slot is
+ * gated again, and OTA_CONFIRM's request -- the TFW_BOOT_CONFIRM_* record the
+ * application wrote to tfw_auth at TFW_BOOT_AUTH_CONFIRM_AT -- must verify
+ * with the image key over tfw_boot_cose_confirm for that slot's measurement
+ * and version (tfw_l0_confirmed). Then this file writes the entry VALID and
+ * ESP-IDF's choice keeps the image; else nothing is written and ESP-IDF marks
+ * it ABORTED and falls back, as before. tfw_auth is erased either way: the
+ * trial ends at this reset. The application never confirms through ESP-IDF.
+ * Under CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK the trailer's
  * image_version must also equal the secure version ESP-IDF read from the
  * image, so the two floors are one number.
  *
@@ -53,14 +64,23 @@
 #include <string.h>
 #include <sys/reent.h>
 #include "sdkconfig.h"
+/* Layer 0's info lines (the measurement, the trial outcome) stay in a
+ * bootloader whose ESP-IDF log level is lower, as the classic ESP32's is to
+ * fit its ROM's 48 KB staging area. */
+#ifndef LOG_LOCAL_LEVEL
+#define LOG_LOCAL_LEVEL ESP_LOG_INFO
+#endif
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_rom_crc.h"
 #include "esp_efuse.h"
 #include "esp_image_format.h"
+#include "esp_secure_boot.h"
 #include "bootloader_init.h"
 #include "bootloader_common.h"
 #include "bootloader_utility.h"
+#include "bootloader_flash_priv.h"
+#include "bootloader_sha.h"
 #include "soc/soc_caps.h"
 #if SOC_HMAC_SUPPORTED
 #include "rom/hmac.h"
@@ -202,6 +222,95 @@ static int on_trial(const bootloader_state_t *bs, int index)
 /* Design section 2.2, steps 1 to 7, on one slot, and on a trial the
  * activate's authorization. TFW_OK fills the measurement and the trailer's
  * (signed) version. Every refusal is logged once. */
+/* esp_image_verify returns one error for every cause and zeroes its metadata,
+ * and the classic ESP32 bootloader is built with ESP-IDF's own logs compiled
+ * out (48 KB ROM staging area), so its "Secure boot signature verification
+ * failed" line is gone. When an app fails, run ESP-IDF's secure boot v2
+ * signature check alone over the span the image declares (header, segments,
+ * checksum, appended SHA-256, padding to the signature sector) and say so in
+ * layer 0's own log when it is the signature that refuses the image. */
+/* Bytes of the signed span sb_refusal maps and hashes at a time. */
+#define SB_CHUNK 0x8000u
+
+static void sb_refusal(const esp_partition_pos_t *pos)
+{
+/* Not on the ESP32-P4: its HMAC P-256 bootloader has no room for this
+ * diagnostic in the 0xe000 slot, and no QEMU machine there checks the line
+ * (qemu_test.py runs esp32 and esp32c3). The refusal itself is ESP-IDF's
+ * esp_image_verify, which still runs; only this log line goes.
+ *
+ * Built only from what esp_image_verify already links in (bootloader_flash_read,
+ * bootloader_mmap, bootloader_sha256_*, esp_secure_boot_verify_sbv2_signature_block),
+ * not from esp_image_get_metadata or esp_secure_boot_verify_signature: those
+ * live in esp_image_format.c and secure_boot_signatures_bootloader.c, which
+ * IDF's bootloader.ld places in iram_loader_seg, and on the ESP32-C3 they
+ * overflowed it (#618). This code is layer 0's, so in iram_seg. The check is
+ * ESP-IDF's: SHA-256 over the image padded to its 4 KiB sector, against the
+ * signature sector that follows. */
+#if CONFIG_SECURE_SIGNED_ON_BOOT && !CONFIG_IDF_TARGET_ESP32P4 && \
+    (CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME || CONFIG_SECURE_SIGNED_APPS_ECDSA_V2_SCHEME)
+    esp_image_header_t         hdr;
+    esp_image_segment_header_t seg;
+    bootloader_sha256_handle_t h;
+    const void                *p;
+    uint8_t                    digest[32];
+    uint8_t                    verified[32];
+    uint32_t                   len;
+    uint32_t                   span;
+    uint32_t                   at;
+    uint32_t                   n;
+    esp_err_t                  err;
+    int                        i;
+
+    if (bootloader_flash_read(pos->offset, &hdr, sizeof hdr, true) != ESP_OK ||
+        hdr.segment_count > ESP_IMAGE_MAX_SEGMENTS) {
+        return;
+    }
+    len = (uint32_t)sizeof hdr;
+    for (i = 0; i < hdr.segment_count; i++) {
+        if (bootloader_flash_read(pos->offset + len, &seg, sizeof seg, true) != ESP_OK ||
+            seg.data_len > pos->size) {
+            return;
+        }
+        len += (uint32_t)sizeof seg + seg.data_len;
+        if (len > pos->size) {
+            return;
+        }
+    }
+    /* The checksum byte, padding to 16 bytes, then the appended SHA-256: the
+     * image length esp_image_format.c gives (digest_end's arithmetic). */
+    len  = ((len + 16u) & ~15u) + (hdr.hash_appended ? (uint32_t)TFW_BOOT_MEASURE_LEN : 0u);
+    span = (len + 0xFFFu) & ~0xFFFu;
+    if (span + (uint32_t)sizeof(ets_secure_boot_signature_t) > pos->size) {
+        return;
+    }
+    h = bootloader_sha256_start();
+    for (at = 0u; at < span; at += n) {
+        n = (span - at < SB_CHUNK) ? span - at : SB_CHUNK;
+        p = bootloader_mmap(pos->offset + at, n);
+        if (p == NULL) {
+            bootloader_sha256_finish(h, NULL);
+            return;
+        }
+        bootloader_sha256_data(h, p, n);
+        bootloader_munmap(p);
+    }
+    bootloader_sha256_finish(h, digest);
+    p = bootloader_mmap(pos->offset + span, (uint32_t)sizeof(ets_secure_boot_signature_t));
+    if (p == NULL) {
+        return;
+    }
+    err = esp_secure_boot_verify_sbv2_signature_block(p, digest, verified);
+    bootloader_munmap(p);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "app at 0x%" PRIx32 " refused by secure boot v2: signature over 0x%" PRIx32
+                 " bytes does not verify (err 0x%x)", pos->offset, len, (unsigned)err);
+    }
+#else
+    (void)pos;
+#endif
+}
+
 static tfw_status_t check_slot(const esp_partition_pos_t *pos, int trial, uint8_t measurement[32],
                                uint32_t *version)
 {
@@ -210,9 +319,11 @@ static tfw_status_t check_slot(const esp_partition_pos_t *pos, int trial, uint8_
     tfw_boot_trailer_t   tr;
     tfw_status_t         st;
     uint32_t             len;
+    uint32_t             floor = 0u;
 
     memset(&data, 0, sizeof data);
     if (esp_image_verify(ESP_IMAGE_VERIFY, pos, &data) != ESP_OK) {
+        sb_refusal(pos);
         ESP_LOGE(TAG, "app at 0x%" PRIx32 " failed verification: no CDI", pos->offset);
         return TFW_ERR_CRYPTO;
     }
@@ -222,9 +333,17 @@ static tfw_status_t check_slot(const esp_partition_pos_t *pos, int trial, uint8_
                  pos->offset);
         return TFW_ERR_RANGE;
     }
-    /* The floor is the eFuse secure version (design 2.3). */
-    st = tfw_l0_gate(pos->offset, pos->size, len, data.image_digest,
-                     esp_efuse_read_secure_version(), &tr);
+    /* The floor is the one in tfw_floor, raised only at a verified confirm,
+     * and with TFW_L0_FUSE_FLOOR the higher of it and the eFuse secure
+     * version. A floor that cannot be read boots nothing (decision 8). */
+    st = tfw_l0_floor_now(&floor);
+    if (st != TFW_OK) {
+        ESP_LOGE(TAG, "app at 0x%" PRIx32 " refused: the rollback floor is unreadable (status %d), no CDI",
+                 pos->offset, (int)st);
+        memset(&data, 0, sizeof data);
+        return st;
+    }
+    st = tfw_l0_gate(pos->offset, pos->size, len, data.image_digest, floor, &tr);
 #if CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK
     /* One number, two places: the trailer's signed image_version and the
      * secure_version ESP-IDF's anti-rollback holds against the same eFuse
@@ -297,7 +416,8 @@ static int gate_and_hand_off(const bootloader_state_t *bs, int index, int trial)
  *
  * Only the chosen slot can be on trial. Refused there -- an activate nobody
  * authorized -- the fallback boots the slot that ran before, and the next
- * reset finds the entry still PENDING_VERIFY and ESP-IDF marks it ABORTED. */
+ * reset finds the entry still PENDING_VERIFY with no confirm request
+ * (settle_trial), and ESP-IDF marks it ABORTED. */
 static int first_passing(const bootloader_state_t *bs, int index)
 {
     int trial = on_trial(bs, index);
@@ -319,6 +439,75 @@ static int first_passing(const bootloader_state_t *bs, int index)
     return INVALID_INDEX;
 }
 
+/* The reset after a trial boot, before ESP-IDF's choice (#618, owner q316 b).
+ * An active entry PENDING_VERIFY here is a trial that has run: ESP-IDF's
+ * choice would mark it ABORTED. When its slot passes the gate again and
+ * OTA_CONFIRM's request verifies for it, the entry is written VALID first
+ * (ota_seq and crc unchanged: ESP-IDF's otadata CRC covers ota_seq alone), so
+ * the choice keeps the image. Confirmed or not, the trial ends here and
+ * tfw_auth is erased, except when the floor was written and its read-back
+ * failed twice (TFW_L0_FLOOR_UNVERIFIED): the trial is kept and layer 0
+ * resets, so the next boot settles it against the floor actually stored. A failed otadata write leaves the entry PENDING_VERIFY:
+ * ESP-IDF aborts it and falls back. */
+static void settle_trial(const bootloader_state_t *bs)
+{
+#if CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
+    esp_ota_select_entry_t two[2];
+    uint8_t                rec[TFW_BOOT_CONFIRM_LEN];
+    uint8_t                measurement[32];
+    uint32_t               version = 0u;
+    tfw_status_t           st;
+    int                    active;
+    int                    index;
+
+    if (bs->app_count == 0u || bs->ota_info.size == 0u
+        || bootloader_common_read_otadata(&bs->ota_info, two) != ESP_OK) {
+        return;
+    }
+    active = bootloader_common_get_active_otadata(two);
+    if (active < 0 || two[active].ota_state != ESP_OTA_IMG_PENDING_VERIFY) {
+        return;
+    }
+    index = (int)((two[active].ota_seq - 1u) % bs->app_count);
+    st    = check_slot(&bs->ota[index], 0, measurement, &version);
+    if (st == TFW_OK) {
+        st = tfw_l0_confirm_read(rec);
+    }
+    if (st == TFW_OK) {
+        st = tfw_l0_confirmed(measurement, version, rec);
+    }
+    /* Floor first, then otadata, then the auth sector: a cut after the floor
+     * finds the confirm request still there and finishes at the next reset;
+     * the image is never marked valid above a floor that did not rise. */
+    if (st == TFW_OK) {
+        st = tfw_l0_floor_commit(1, version);
+    }
+    if (st == TFW_L0_FLOOR_UNVERIFIED) {
+        /* The floor was written but its read-back failed twice: it may have
+         * risen, and then the old slot ESP-IDF falls back to is refused.
+         * Keep the trial: tfw_auth and the PENDING_VERIFY entry stay, and the
+         * reset settles it again before the choice could abort it. */
+        ESP_LOGE(TAG, "floor written, read-back failed: trial kept, resetting");
+        memset(measurement, 0, sizeof measurement);
+        bootloader_reset();
+    }
+    if (st == TFW_OK) {
+        two[active].ota_state = ESP_OTA_IMG_VALID;
+        st = tfw_l0_otadata_write(bs->ota_info.offset + (uint32_t)active * 0x1000u,
+                                  (const uint8_t *)&two[active], sizeof two[active]);
+    }
+    if (st == TFW_OK) {
+        ESP_LOGI(TAG, "trial confirmed");
+    } else {
+        ESP_LOGE(TAG, "trial not confirmed (status %d)", (int)st);
+    }
+    tfw_l0_auth_clear();
+    memset(measurement, 0, sizeof measurement);
+#else
+    (void)bs;
+#endif
+}
+
 void __attribute__((noreturn)) call_start_cpu0(void)
 {
     bootloader_state_t bs = { 0 };
@@ -331,6 +520,7 @@ void __attribute__((noreturn)) call_start_cpu0(void)
         ESP_LOGE(TAG, "no partition table");
         bootloader_reset();
     }
+    settle_trial(&bs);
     index = bootloader_utility_get_selected_boot_partition(&bs);
     if (index == INVALID_INDEX) {
         bootloader_reset();
