@@ -110,7 +110,10 @@ elif args[0] == "inspect":
 elif cmd == ["image", "inspect"]:
     if not fmt():
         sys.exit(1)
-    inspect(image(args[-1]))
+    img = image(args[-1])
+    if img and img.get("tag_fails") and "LastTagTime" in fmt():
+        sys.exit(124)
+    inspect(img)
 elif args[0] == "images":
     repo = values("--filter")[0][len("reference="):]
     for i in imgs:
@@ -256,6 +259,14 @@ class TestReaper(unittest.TestCase):
         got = self.reap({"images": [dict(IMAGE, tagged=tag_ago(5 * 60))]})
         self.assert_reaped(got, 0, 0)
         self.assertIn("keep  image tf-xit:aaaa (created or tagged within 7200s)", got.stdout)
+        self.assertEqual(self.removals(), [])
+
+    def test_an_image_whose_tag_time_inspect_fails_is_kept(self):
+        # B1: a timed-out tag-time inspect once read as an empty time, which
+        # date -d took as midnight, and the image was removed.
+        got = self.reap({"images": [dict(IMAGE, tag_fails=True)]})
+        self.assert_reaped(got, 0, 0)
+        self.assertIn("keep  image tf-xit:aaaa (docker image inspect gave no tag time)", got.stdout)
         self.assertEqual(self.removals(), [])
 
     def test_an_image_with_a_container_on_its_id_is_kept(self):
