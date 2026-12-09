@@ -12,6 +12,7 @@
 #include <string.h>
 #include "unity.h"
 #include "uccs.h"
+#include "uccs_v2.h"
 #include "uccs_vectors.h"
 #include "tfw/protocol.h"
 #include "hsm_digest.h"

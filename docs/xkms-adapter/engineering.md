@@ -352,7 +352,7 @@ root; a test is `file: name`.
 | 1 | The device keeps a security-event record (#50, A6): what the engine saw, decided and did | partial: the record runs over a RAM store that survives no reset; the durable store is row `hsm-self-defence`'s slice 11b-3 (`docs/hsm-self-defence/adr-a6-durable-store.md`) | `src/core/hsm_record.c`, `src/core/hsm_store.h`, `src/core/hsm_store_ram.c` | `test/unit/test_hsm_record.c: test_each_kind_reads_back_in_order`; `test/unit/test_hsm_record.c: test_a_full_record_keeps_the_first_and_counts_the_rest` |
 | 2 | The new command id of item 173 reads the record over the wire | done: `HSM_RECORD_READ` (`0x7C`), `TFW_FEATURE_HSM` images only | `include/tfw/protocol.h` (`TFW_CMD_HSM_RECORD_READ`), `src/core/hsm_cmd.c` (`tfw_hsm_cmd_record_read`), `sdk/go/hsm.go` (`HSMRecordRead`, `HSMRecordReadAll`) | `test/unit/test_hsm_cmd.c: test_one_entry_reads_back_with_every_field`; `test/unit/test_hsm_cmd.c: test_an_empty_record_reads_range`; `sdk/go/hsm_test.go: TestHSMRecordReadAllStopsAtTheEndOfTheRecord`; `sdk/go/hsm_record_tfwsim_test.go: TestSimHSMRecordKeepsTheSignalTheDecisionAndTheActions` |
 | 3 | Device-signed EAT evidence over the Verifier nonce | done (what the digest would ride in): the UCCS claims set with `eat_nonce` in the DeviceID-signed alias certificate and `ATTEST_CSR` | `src/caps/uccs.c` (`tfw_uccs_encode`), `src/caps/alias.c`, `src/caps/csr.c`; host check `xkms/avr/attestation.go` (`checkAliasCertificate`) | `test/unit/test_uccs.c: test_the_claims_set_is_the_bytes_the_vector_pins`; `test/unit/test_uccs.c: test_the_claim_keys_are_the_registered_ones`; `xkms/avr/attestation_test.go: TestAttestKeyRefusesAReplayedCertificate` |
-| 4 | The record is bound as a Detached Submodule Digest inside that evidence | partial: the Claims-Set and its SHA-256 Detached Submodule Digest are built (`src/core/hsm_digest.c`), in go-xkms v0.65.0-alpha's format; the version-2 claims set carries it; no command emits it yet (slice 2b) | `src/core/hsm_digest.c`, `src/caps/uccs.c` (`tfw_uccs_encode_v2`) | `test/unit/test_hsm_digest.c: test_the_detached_digest_is_sha256_of_the_claims_set`; `test/unit/test_uccs_v2.c: test_v2_submods_carries_the_dsd_verbatim` |
+| 4 | The record is bound as a Detached Submodule Digest inside that evidence | partial: the Claims-Set and its SHA-256 Detached Submodule Digest are built (`src/core/hsm_digest.c`), in go-xkms v0.65.0-alpha's format; the version-2 claims set carries it; no command emits it yet (slice 2b) | `src/core/hsm_digest.c`, `src/caps/uccs_v2.c` (`tfw_uccs_encode_v2`) | `test/unit/test_hsm_digest.c: test_the_detached_digest_is_sha256_of_the_claims_set`; `test/unit/test_uccs_v2.c: test_v2_submods_carries_the_dsd_verbatim` |
 | 5 | The xkms adapter's route for the new command id carries the digest | not started: nothing in `xkms/` calls `HSMRecordRead` | none (would be `xkms/avr/`) | none; see slice 3 |
 | 6 | The record itself travels beside the envelope | not started on the adapter: the SDK reads it (requirement 2), the adapter does not return it | none (would be `xkms/avr/`) | none; see slice 3 |
 | 7 | The evidence format and its verification are go-xkms's (`device-security-event-evidence`, go-xkms #1765); this project neither restates nor designs them | holds: no format is defined here | none: a property of what this repository leaves out | none in this repository |
@@ -383,13 +383,14 @@ root; a test is `file: name`.
    empty record, one entry, a full record with its dropped count, and a
    changed entry changing the digest) under `make host-test`. A wire or
    vector change, so the owner's go-ahead per ruling 109.
-   The versioned claims set is built (`src/caps/uccs.c`,
+   The versioned claims set is built (`src/caps/uccs_v2.c`,
    `tfw_uccs_encode_v2`, `test/unit/test_uccs_v2.c`): version 2, 252 bytes,
    carries the digest under `submods` (key 266) as `"a6"`; the mint wiring,
    the alias template and the vectors remain (2b). No firmware image links
    both today: `HSM` needs `CRYPTO=soft` in `mk/firmware.mk`, and the soft
    tier drops the alias sources unless `MEASURE_SOFT_CSR=1`, so only the HSM
-   simulator has both and version 2 is built under `TFW_FEATURE_HSM` alone.
+   simulator has both; `src/caps/uccs_v2.c` is its own file so that only an
+   HSM image links it (no preprocessor conditional in `src/`).
 3. **Adapter: the route.** After slice 2 and an `sdk/go` tag that carries
    `HSMRecordReadAll`: `xkms/avr/` reads the record through the SDK and
    returns it beside the evidence, and checks that its digest matches the
