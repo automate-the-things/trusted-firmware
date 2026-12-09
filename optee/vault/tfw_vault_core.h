@@ -34,9 +34,7 @@ typedef int (*tfw_vault_rng_fn)(void *ctx, uint8_t *out, size_t len);
  * allocator's header: 256 records take about 14 KiB of the 64 KiB default
  * TFW_VAULT_DATA_SIZE heap.
  */
-#ifndef TFW_VAULT_RETIRED_MAX
 #define TFW_VAULT_RETIRED_MAX 256u
-#endif
 
 typedef struct tfw_vault_item tfw_vault_item_t;
 
