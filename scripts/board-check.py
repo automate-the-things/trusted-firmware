@@ -42,6 +42,9 @@ import sys
 # boot loader section; one without has nowhere to keep a key (SPEC row boards).
 # flash_start (default 0) is where the flash span starts; boot_end, when set,
 # is the end of a boot region apart from that flash, else tfw-boot sits at its top.
+# boot is True (a tfw-boot region), False (no boot section: tier none) or "soc"
+# (the SoC's own boot is layer 0: no tfw-boot region, the application at the
+# flash base, tiers allowed).
 PARTS = {
     # ATmega48A/PA/88A/PA/168A/PA/328/P data sheet, DS40002061.
     "atmega328p": dict(flash=32768, sram=2048, sram_start=0x0100, eeprom=1024, boot=True),
@@ -123,10 +126,11 @@ PARTS = {
     # NXP i.MX 95's Cortex-M7 (MIMX9596, UM12527 §1.2 Table 1): its 512 KiB of
     # TCM (IMX95CEC Table 1) as 256 KiB ITCM at M7 0x00000000, the code span,
     # and 256 KiB DTCM at 0x20000000 (TO CONFIRM against IMX95RM; design
-    # docs/multi-arch/imx95-design.md question 1); no EEPROM. tfw-boot's
-    # reserved 32 KiB is at the ITCM's base, so boot_end is where it ends.
+    # docs/multi-arch/imx95-design.md question 1); no EEPROM. AHAB alone
+    # (docs/plans/1440.md O6, owner ruling 1881 TF-1 (a)): boot="soc", the
+    # SoC's own boot is layer 0, no tfw-boot region, the application at ITCM 0.
     "mimx9596-m7": dict(flash=262144, sram=262144, sram_start=0x20000000,
-                        eeprom=0, boot=True, boot_end=0x00008000),
+                        eeprom=0, boot="soc"),
 }
 
 # A port is one I/O register, so a pin's bit is below that register's width.
@@ -477,6 +481,9 @@ def check_budgets(board, mk, defs, value, fail):
         want = p["sram_start"] + p["sram"] - 1
         if end is not None and end != want:
             fail("RAM_END 0x%04X, but the %s's last SRAM address is 0x%04X" % (end, part, want))
+    if p["boot"] == "soc":
+        check_soc_boot(part, p, mk, value, fail)
+        return
     if "BOOT_SECTION" in mk and "BOOT_BASE" in mk:
         sect, base = mk_int(mk, "BOOT_SECTION", fail), mk_int(mk, "BOOT_BASE", fail)
         if sect is not None and base is not None:
@@ -490,6 +497,27 @@ def check_budgets(board, mk, defs, value, fail):
             region = value("TFW_BOOT_REGION_BASE")
             if region is not None and region != base:
                 fail("BOOT_BASE 0x%X, but TFW_BOOT_REGION_BASE is 0x%X" % (base, region))
+
+
+def check_soc_boot(part, p, mk, value, fail):
+    """A part whose own boot is layer 0 (boot="soc"): no tfw-boot region in
+    profile.mk or board_profile.h, and the application at the flash base."""
+    for g in ("BOOT_SECTION", "BOOT_BASE", "BOOT_BUDGET"):
+        if g in mk:
+            fail("the %s boots from the SoC's own boot, with no tfw-boot region, but profile.mk states %s"
+                 % (part, g))
+    start = p.get("flash_start", 0)
+    if "APP_BASE" in mk:
+        app = mk_int(mk, "APP_BASE", fail)
+        if app is not None and app != start:
+            fail("APP_BASE 0x%X, but the %s's application links at its flash base 0x%X" % (app, part, start))
+    size = value("TFW_BOOT_REGION_SIZE")
+    if size is not None and size != 0:
+        fail("TFW_BOOT_REGION_SIZE %d, but the %s has no tfw-boot region" % (size, part))
+    base = value("TFW_APP_REGION_BASE")
+    if base is not None and base != start:
+        fail("TFW_APP_REGION_BASE 0x%X, but the %s's application starts at its flash base 0x%X"
+             % (base, part, start))
 
 
 def check_pins(board, arch, bdir, defs, value, fail):

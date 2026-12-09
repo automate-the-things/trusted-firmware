@@ -248,6 +248,20 @@
 #define TFW_BOARD_ID   0x00u
 #endif
 
+/* The install-time gate OTA_ACTIVATE's manifest check calls
+ * (src/core/ota_manifest.c): the SUIT gate, tfw-boot checking the trailer's
+ * signature at the next reset. A board with no tfw-boot names its own gate,
+ * which checks the trailer too, and keeps the staged trailer for it
+ * (TFW_OTA_GATE_TRAILER_LEN = TFW_BOOT_TRAILER_LEN; 1, none kept, elsewhere):
+ * frdm-imx95-m7, #1440 slice 11. */
+#ifndef TFW_OTA_INSTALL_GATE
+#define TFW_OTA_INSTALL_GATE(p, raw, tr, digest, len, env, env_len) \
+    tfw_suit_gate((p), (tr), (digest), (len), (env), (env_len))
+#endif
+#ifndef TFW_OTA_GATE_TRAILER_LEN
+#define TFW_OTA_GATE_TRAILER_LEN 1u
+#endif
+
 /* The image_flags a signer stamps into the image trailer (include/tfw/boot.h):
  * a build setting, 0 for a release image. Never a board's to choose. */
 #ifndef TFW_IMAGE_FLAGS
