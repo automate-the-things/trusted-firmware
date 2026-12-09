@@ -17,9 +17,14 @@
  *   S3 measure   GET_INFO from the enclave, compared with the policy set's
  *                expected values (tfw_hsm_port_measure, slice 6)
  *
- * A3 stays unsupported: question 4 says the enclave binds a key store to the
- * domain and MU that opened it, so the M7 likely cannot lock the A55's. The
- * enclave's MU, ids and layouts are board_profile.h's placeholders, all zero.
+ *   A3 keys lock the A55 powered off, through A2's path (a55_off): the enclave
+ *                binds a key store to the domain and MU that opened it
+ *                (architecture question 4), so the M7 likely cannot lock
+ *                go-xkms's; with the A55 off nothing uses its keys
+ *                (docs/plans/50.md question 4, its recommended answer)
+ *
+ * The enclave's MU, ids and layouts are board_profile.h's placeholders, all
+ * zero.
  *
  * The other actions answer TFW_ERR_UNSUPPORTED until their slices, and the
  * engine carries on with the next. The channel and the ids are the board's
@@ -29,9 +34,12 @@
  * it: NOT_FOUND, which these commands list and that one does not, reads as
  * unrecognised, TFW_ERR_INTERNAL.
  *
- * The tenant key, tfw_hsm_port_key, is not here: only the channel's commands
- * (hsm_cmd.c) take it, and which verifier the M7 checks a policy with is open
- * (m7-design.md question O2).
+ * The tenant key, tfw_hsm_port_key, is the board's (board_profile.h
+ * TFW_IMX95_HSM_TENANT_PUB), checked by micro-ecc in M7 code
+ * (src/crypto/soft/verify_p256.c; m7-design.md question O2, docs/plans/50.md
+ * question 1's recommended answer). It is all zero until go-trusted-platform
+ * names it (question 2): off the curve, so every policy load is refused and
+ * lockdown, the default, stands.
  */
 
 #include <stdbool.h>
@@ -143,6 +151,7 @@ tfw_status_t tfw_imx95_hsm_act(struct tfw_scmi_chan *c, const struct tfw_imx95_h
         }
         return phys_off(c, ids);
     case TFW_HSM_ACT_POWER_OFF:
+    case TFW_HSM_ACT_KEYS_LOCK:   /* A3: the A55 off (question 4), as A2 */
         if (ids->a55_lm == 0u && ids->a55_power == 0u) {
             return TFW_ERR_UNSUPPORTED;
         }
@@ -368,6 +377,13 @@ tfw_status_t tfw_hsm_port_act(uint8_t action)
         return tfw_imx95_hsm_wipe(&g_ele, &g_wipe);
     }
     return tfw_imx95_hsm_act(&g_chan, &g_ids, action);
+}
+
+static const uint8_t TENANT_PUB[64] = TFW_IMX95_HSM_TENANT_PUB;
+
+const uint8_t *tfw_hsm_port_key(void)
+{
+    return TENANT_PUB;
 }
 
 tfw_status_t tfw_hsm_port_measure(const tfw_hsm_set_t *set)
