@@ -42,7 +42,7 @@ ARCH_CRYPTO_SRCS_enclave = src/crypto/sha256.c src/crypto/mcxn94x/provider_els.c
 I2C               ?= 0
 BOARD_DEFS         = $(if $(filter 1,$(I2C)),-DTFW_CM_I2C=1)
 BOARD_FEATURES_ON := $(if $(filter 1,$(I2C)),I2C)
-BOARD_ROWS        := soft:I2C=1 enclave
+BOARD_ROWS        := soft:I2C=1
 
 # Written through the board's on-board MCU-Link, a CMSIS-DAP probe, with pyOCD and NXP's CMSIS pack for the part (pyocd pack install mcxn947vdf); mk/arch/cortex-m.mk holds the recipes.
 CM_FLASH_TOOL    := pyocd
