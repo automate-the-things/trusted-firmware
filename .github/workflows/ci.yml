@@ -1504,7 +1504,17 @@ env:
   # (the packages they import, their compose files, the image inputs). The
   # default matches every file, so every ci:full PR runs Integration. The
   # merge_group run and main never read it: they are always the full tier.
-  INTEGRATION_PATTERN: '.'
+  # #1492: what `make integration-test` (IT_CMD) builds or reads, by group:
+  #   integration test tree: test/integration/, test/app/, test/testdata/, testdata/
+  #   AVR firmware it builds (simavr atmega328p, tfw-boot atmega2560): src/
+  #     except src/hal/cortex-m/ and src/hal/esp32/, include/, boards/atmega*/,
+  #     boot/, third_party/
+  #   Go modules and commands it builds: sdk/, xkms/, tools/
+  #   build rules: Makefile, mk/
+  #   scripts the job calls: the scripts/*.sh and app_symbols.py named below
+  #   image and compose inputs: build/docker/, docker/, .dockerignore
+  #   the workflow itself: .github/workflows/ci.yml
+  INTEGRATION_PATTERN: '^(test/(integration|app|testdata)/|testdata/|src/(hal/avr/|[^h])|include/|boards/atmega[^/]*/|boot/|third_party/|sdk/|xkms/|tools/|Makefile$|mk/|scripts/(ci-mask-lan|ci-registry-login|ci-image-history|reap-stale-ci-stacks|tool-pins|docker-tag|ensure-image|boot_link_report)\.sh$|scripts/app_symbols\.py$|build/docker/|docker/|\.dockerignore$|\.github/workflows/ci\.yml$)'
   # v1.24 (Tenant Agent m749, m751 (a)): the files a docs-only PR may touch. CUSTOMIZE: narrow it
   # in a repo that embeds or generates from docs/ (go:embed, OpenAPI, protos).
   DOCS_ONLY_PATTERN: '(\.md$|^docs/)'
