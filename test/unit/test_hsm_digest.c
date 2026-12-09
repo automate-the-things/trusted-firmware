@@ -285,7 +285,7 @@ static void test_a_head_past_the_bound_encodes_as_full(void)
     TEST_ASSERT_EQUAL_UINT16(sizeof want + TFW_HSM_RECORD_MAX * sizeof entry, len);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(want, buf, sizeof want);
     for (uint8_t i = 0u; i < TFW_HSM_RECORD_MAX; i++) {
-        TEST_ASSERT_EQUAL_HEX8_ARRAY(entry, buf + sizeof want + i * sizeof entry, sizeof entry);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(entry, &buf[sizeof want + (size_t)i * sizeof entry], sizeof entry);
     }
 }
 
