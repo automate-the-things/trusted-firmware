@@ -10,7 +10,7 @@
  *
  * It answers the session, key store, key management, KEY_GENERATE (one
  * volatile NIST P-256 key at a time), signature generation, PUB_KEY_RECOVERY
- * (the public key export) and signature verification. The key is real P-256
+ * (the public key export), signature verification and GET_RANDOM. The key is real P-256
  * on micro-ecc and stays in the model: only its public half leaves. The
  * model's own RNG, a fixed stream, feeds micro-ecc. The enclave reaches
  * the caller's buffers by DMA; the model reaches them through the regions a
@@ -36,6 +36,7 @@ struct tfw_imx95_ele_model {
     uint32_t last_len;
     uint32_t answered;                           /* requests answered with success */
     uint32_t refused;                            /* requests answered with failure */
+    uint32_t random_bytes;                       /* bytes GET_RANDOM has written */
 };
 
 /* Forget every handle, the key and the regions; the RNG restarts. */
