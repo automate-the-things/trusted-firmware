@@ -116,6 +116,16 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    template walker, the UCCS encoder and the PSA Crypto provider, and at
    3.5 KiB of flash by either figure it comes in under the plan's estimate
    (4 to 6 KB).
+   Those figures predate the partition's crypto addition (#608 slice 9a):
+   profile_medium has no deterministic ECDSA, which the partition signs
+   with, so the DICE build appends `src/tz/tfm/crypto_extra_config.h`
+   (`PSA_WANT_ALG_DETERMINISTIC_ECDSA`) and TF-PSA-Crypto links its software
+   ECDSA beside p256-m. A local build (arm-none-eabi-gcc 13.3.1 20240614,
+   otherwise as above) gives the secure image with the partition 101580 B
+   (99.1 KiB) of flash and 48824 B (47.6 KiB) of RAM, a difference of
+   20184 B (19.7 KiB) of flash over the image without it, of which the
+   partition's own archive is still 3526 B; the rest is that ECDSA. The
+   secure image fills 31% of the H573's secure flash.
    The row #590 `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
    world: it is kept, frozen, as the SAU and NSC fixture QEMU mps2-an505 runs
    (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
@@ -139,11 +149,13 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    `scripts/tfm-qemu-run.sh`. The smoke calls `DEVICEID_PUB` and `ATTEST`
    through `psa_call` and passes only on `tfw-dice-smoke: PASS`, the key
    matching the one `make tfm-smoke-expected` derives on the host from the
-   same development inputs. No lane has had an Arm toolchain or QEMU, so the
-   first green tfm-secure run is the answer; a boot failure at the pin is
-   recorded here (QEMU version, failing stage, log lines), and the step is
-   dropped rather than a platform written. `scripts/test_tfm_qemu_run.py`
-   tests the run script with a stub QEMU.
+   same development inputs. The answer, from a local run of the step's
+   commands (Arm GNU 13.3.rel1, QEMU 10.0.13, TF-M v2.3.1): yes, BL2, the
+   secure image and the smoke boot at the pin and the smoke prints
+   `tfw-dice-smoke: PASS`, once the partition's deterministic ECDSA is in the
+   crypto configuration (above); without it `ATTEST` answered
+   `TFW_ERR_CRYPTO`. The first green tfm-secure run confirms it on CI.
+   `scripts/test_tfm_qemu_run.py` tests the run script with a stub QEMU.
 3. **cppcheck on the Cortex-M HAL** (#14 follow-up "the lint gates"): done.
    `make lint` already ran it, one run per `LINT_ARCH_RUNS` board with
    `-Isrc/hal/cortex-m` and that board's header; each run now prints its
