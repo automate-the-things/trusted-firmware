@@ -71,4 +71,13 @@ uint8_t tfw_boot_handoff_device_seed(uint8_t out[TFW_BOOT_SEED_LEN]);
  */
 uint8_t *tfw_boot_handoff_seed_store(void);
 
+/*
+ * Where tfw_boot_handoff_init keeps the CDI until a provider takes it:
+ * TFW_BOOT_MEASURE_LEN bytes from the weak default in handoff.c, or NULL from
+ * src/core/handoff_cdi_none.c, linked by the tiers whose provider never reads
+ * the CDI, so their images keep none (#55). With NULL the CDI is parsed into
+ * a stack scratch, zeroed, and never offered: take_cdi reports nothing.
+ */
+uint8_t *tfw_boot_handoff_cdi_store(void);
+
 #endif /* TFW_CORE_HANDOFF_H */
