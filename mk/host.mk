@@ -174,6 +174,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_imx95_adc.c \
                             test/unit/test_imx95_lpi2c.c \
                             test/unit/test_imx95_ele_mu.c test/unit/test_imx95_hsm_port.c \
+                            test/unit/test_imx95_hsm_image.c \
                             test/unit/test_imx95_hsm_intake.c test/unit/test_stm32h5_tone.c \
                             test/unit/test_stm32h5_rng.c \
                             test/unit/test_h5_eth_mdio.c test/unit/test_h5_eth_mdio_regs.c \
@@ -1075,12 +1076,14 @@ $(HOST_DIR)/test_imx95_console_pins: test/unit/test_imx95_console_pins.c test/mo
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The response engine's port, A1 and A2 (slice 5), A4 and S3 (slice 6), over
-# the same channels and model, compiled against the board's zero ids.
+# the same channels and model, compiled against the board's zero ids; the
+# tenant key (#50 slice 2) against the verify the HSM image links.
 $(HOST_DIR)/test_imx95_hsm_port: test/unit/test_imx95_hsm_port.c test/model/imx95_model.c \
                         src/hal/cortex-m/imx95/hsm_port.c src/hal/cortex-m/imx95/ele_mu.c \
                         src/hal/cortex-m/imx95/hsm_intake.c \
                         src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c \
-                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+                        src/crypto/soft/verify_p256.c src/crypto/sha256.c \
+                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # test_imx95_hsm_intake  slice 10's intake (S1, S2, S5) through the loop's
@@ -1090,6 +1093,32 @@ $(HOST_DIR)/test_imx95_hsm_intake: test/unit/test_imx95_hsm_intake.c test/model/
                         src/core/hsm_loop.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# test_imx95_hsm_image  #50 slice 9: the real engine, the SUIT reader and the
+# soft verifier over the board's own port on the register model, the board's
+# zero ids and zero tenant key. test_imx95_hsm_image_ids is the same file with
+# stand-in ids and the test vectors' tenant key (SUIT_TENANT_PUB) by -D; the
+# stand-ins are test values, no source names the board's.
+IMX95_HSM_IMAGE_SRCS = test/unit/test_imx95_hsm_image.c test/model/imx95_model.c \
+                       src/hal/cortex-m/imx95/hsm_port.c src/hal/cortex-m/imx95/hsm_intake.c \
+                       src/hal/cortex-m/imx95/ele_mu.c \
+                       src/hal/cortex-m/imx95/scmi.c src/hal/cortex-m/imx95/scmi_mu.c \
+                       src/core/hsm_engine.c src/core/hsm_payload.c src/core/hsm_cmd.c \
+                       src/core/hsm_loop.c src/core/hsm_record.c src/core/hsm_store_ram.c \
+                       src/core/reader.c src/core/writer.c \
+                       src/core/suit.c src/core/suit_integrated.c tools/suit-emit/emit.c \
+                       src/crypto/soft/verify_p256.c src/crypto/sha256.c \
+                       $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o
+IMX95_HSM_IMAGE_IDS = -DTFW_HSM_IMAGE_IDS=1 \
+                      -DTFW_IMX95_HSM_PHY_POWER=0x21u -DTFW_IMX95_HSM_A55_POWER=0x22u \
+                      -DTFW_IMX95_HSM_S1_PROTO=0x81u -DTFW_IMX95_HSM_S1_MSG=0x01u \
+                      -DTFW_IMX95_ELE_MU_BASE=0x60200000uL -DTFW_IMX95_ELE_DEL_CMD=0x99u \
+                      '-DTFW_IMX95_HSM_TENANT_PUB={0x68,0xec,0x7c,0xf0,0x8c,0xd4,0x10,0x6e,0x43,0xb1,0x4d,0xe8,0x95,0x42,0x65,0x22,0xbd,0x0a,0x45,0x15,0x0c,0x02,0x7e,0x45,0xc7,0x95,0x34,0x34,0xd7,0x47,0xe7,0xba,0xe3,0xaf,0x39,0xa8,0x8e,0xbb,0xee,0x86,0x79,0xbb,0x61,0xe7,0x84,0x5c,0x3a,0x89,0xcb,0x9b,0x5a,0x32,0x37,0xc3,0xfd,0xb0,0xb0,0x58,0x7d,0xba,0xf4,0x15,0x11,0x8d}'
+$(HOST_DIR)/test_imx95_hsm_image: $(IMX95_HSM_IMAGE_SRCS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_imx95_hsm_image_ids: $(IMX95_HSM_IMAGE_SRCS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -Itools/suit-emit $(IMX95_HSM_IMAGE_IDS) $(EXTRA_CFLAGS) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 $(HOST_DIR)/test_imx95_ele_mu: test/unit/test_imx95_ele_mu.c test/model/imx95_model.c \
                         src/hal/cortex-m/imx95/ele_mu.c \
@@ -1789,6 +1818,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_board_rp2350-pico2w_default \
                     $(HOST_DIR)/test_imx95_lpi2c \
                     $(HOST_DIR)/test_imx95_ele_mu $(HOST_DIR)/test_imx95_hsm_port \
+                    $(HOST_DIR)/test_imx95_hsm_image $(HOST_DIR)/test_imx95_hsm_image_ids \
                     $(HOST_DIR)/test_imx95_hsm_intake $(HOST_DIR)/test_stm32h5_tone \
                     $(HOST_DIR)/test_stm32h5_rng \
                     $(HOST_DIR)/test_h5_eth_mdio $(HOST_DIR)/test_h5_eth_mdio_regs \

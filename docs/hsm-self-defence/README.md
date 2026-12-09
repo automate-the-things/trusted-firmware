@@ -16,7 +16,10 @@ links the engine and its loop into the mps2-an505 QEMU image
 `make integration-test-cortex-m`. The i.MX 95 port's code (slices 5–10) and
 the A6 record and its read (slices 11a, 11b-1, 11b-2) are on main and
 host-tested. No M7 image links the engine yet (O2); what remains is in
-[m7-design.md](m7-design.md).
+[m7-design.md](m7-design.md). By the owner's answers (ruling 1873, item 459),
+A4 on the board answers unsupported until go-xkms defines the seam, and the
+row closes at simulator and CI level: the bench on the FRDM-IMX95
+(production) leaves this row and becomes its own.
 
 | Document | What it holds |
 |---|---|
