@@ -183,6 +183,81 @@ class OpteeTa(unittest.TestCase):
                      "tfw-ta-check: PASS, 21 of 21 passed"):
             self.assertIn("'" + line + "'", mk)
 
+    # The vault TA (#1389, docs/plans/1389.md item 4).
+    VAULT_UUID = "5d6a0cd6-896f-4bf2-853c-320dfd1fd741"
+    VAULT_LINES = (
+        "tfw-ta-check: ok vault-get-info", "tfw-ta-check: ok vault-store-fetch",
+        "tfw-ta-check: ok vault-wipe", "tfw-ta-check: ok vault-fetch-wiped",
+        "tfw-ta-check: ok vault-handle-fresh", "tfw-ta-check: ok vault-store-over",
+        "tfw-ta-check: ok vault-fetch-short", "tfw-ta-check: ok vault-bad-types",
+        "tfw-ta-check: ok vault-unknown-id", "tfw-ta-check: ok vault-maint-refused",
+        "tfw-ta-check: ok vault-public-refused",
+    )
+
+    def build(self, *args):
+        """optee-qemu's recipe, as make -n prints it, with the cache in a temporary directory."""
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = os.path.join(tmp, "cache")
+            root = os.path.join(cache, var("OPTEE_RELEASE"))
+            rc, out = make("-n", "--assume-old=optee-tools", "OPTEE_CACHE=" + cache,
+                           *args, "optee-qemu")
+            self.assertEqual(rc, 0, out)
+            self.assertFalse(os.path.exists(cache), "make -n wrote the cache")
+            return root, out
+
+    def test_the_vault_uuid_is_the_literal_in_the_make_the_ta_and_its_header(self):
+        self.assertEqual(var("OPTEE_VAULT_UUID"), self.VAULT_UUID)
+        self.assertIn("BINARY = " + self.VAULT_UUID + "\n", self.read("optee", "vault", "Makefile"))
+        hexes = self.VAULT_UUID.replace("-", "")
+        fields = [hexes[0:8], hexes[8:12], hexes[12:16]]
+        node = ",".join("0x%su" % hexes[i:i + 2] for i in range(16, 32, 2))
+        want = "{%s,{%s}}" % (",".join("0x%su" % f for f in fields), node)
+        header = self.read("optee", "ta", "include", "tfw_vault_ta.h")
+        m = re.search(r"#define TFW_VAULT_TA_UUID((?:[^\n]*\\\n)*[^\n]*)", header)
+        self.assertIsNotNone(m, "tfw_vault_ta.h defines no TFW_VAULT_TA_UUID")
+        self.assertEqual(re.sub(r"[\s\\]", "", m.group(1)), want)
+
+    def test_the_vault_ta_is_built_between_the_two_passes_and_installed(self):
+        root, out = self.build()
+        ta = out.index("-C " + REPO + "/optee/ta ")
+        vault = out.index("-C " + REPO + "/optee/vault ")
+        check = out.index("-C " + REPO + "/optee/check ")
+        self.assertLess(out.index(" all"), vault)
+        self.assertLess(ta, vault)
+        self.assertLess(vault, check)
+        self.assertIn(" all", out[check:])
+        self.assertIn("O=" + root + "/tfw/vault", out)
+        self.assertIn(root + "/tfw/vault/" + self.VAULT_UUID + ".ta", out)
+        self.assertIn(root + "/tfw/overlay/lib/optee_armtz/" + self.VAULT_UUID + ".ta", out)
+        # A cache built before the vault TA has another marker, so it rebuilds.
+        self.assertEqual(os.path.basename(var("OPTEE_BUILT")), ".tfw-built-vault")
+
+    def test_the_vault_heap_size_reaches_the_ta_build(self):
+        self.assertEqual(var("OPTEE_VAULT_DATA_SIZE"), "65536")
+        _, out = self.build("OPTEE_VAULT_DATA_SIZE=12288")
+        vault = out[out.index("-C " + REPO + "/optee/vault "):]
+        check = out[out.index("-C " + REPO + "/optee/check "):]
+        self.assertIn("TFW_VAULT_DATA_SIZE=12288", vault.split("\n")[0])
+        self.assertIn("TFW_VAULT_DATA_SIZE=12288", check.split("\n")[0])
+        # Each make hands the value on as the define its sources read.
+        self.assertIn("-DTFW_VAULT_DATA_SIZE=$(TFW_VAULT_DATA_SIZE)",
+                      self.read("optee", "vault", "Makefile"))
+        self.assertIn("-DTFW_VAULT_DATA_SIZE=$(TFW_VAULT_DATA_SIZE)u",
+                      self.read("optee", "check", "Makefile"))
+        self.assertIn("TA_DATA_SIZE   TFW_VAULT_DATA_SIZE",
+                      self.read("optee", "vault", "user_ta_header_defines.h"))
+
+    def test_the_integration_test_requires_every_vault_line(self):
+        mk = self.read("mk", "optee.mk")
+        for line in self.VAULT_LINES:
+            self.assertIn("'" + line + "'", mk)
+        n = len(self.VAULT_LINES)
+        self.assertIn("'tfw-ta-check: vault PASS, %d of %d passed'" % (n, n), mk)
+        # The check's own case names are the required lines, one for one.
+        names = re.findall(r'tfw_check_verdict\(&c, "(vault-[a-z-]+)"',
+                           self.read("optee", "check", "vault.c"))
+        self.assertEqual(["tfw-ta-check: ok " + x for x in names], list(self.VAULT_LINES))
+
 
 class OpteeJobs(unittest.TestCase):
     """The default job count is the smaller of the CPUs and one job per 2 GiB
