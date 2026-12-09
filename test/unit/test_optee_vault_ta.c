@@ -8,8 +8,10 @@
  * (go-enclave #549) sees it. Then the access rules (owner decision, ruling
  * 1876, item 491) on optee/vault/tfw_vault_core.c, which the TA wraps: public
  * login refused, another client's items invisible, handles random, the
- * maintenance set only for the maintenance identity. The TA body is a later
- * slice.
+ * maintenance set only for the maintenance identity. Then the TA,
+ * optee/vault/tfw_vault_ta.c, through the TEE Client API and the host's TEE of
+ * test/mock/gp_bridge.c: logins, paramTypes, ids, the round trip, other
+ * clients, the maintenance set, and the wipe at the instance's end.
  */
 
 #include <stdint.h>
@@ -22,6 +24,9 @@
 #include "tfw_ta.h"
 #include "tfw_vault_ta.h"
 #include "tfw_vault_core.h"
+#include "gp_bridge.h"
+#include "tee_crypto_mock.h"
+#include "tee_session_mock.h"
 /* By its path: the firmware's own testdata/ is on the -I list. */
 #include "../../optee/testdata/vault_vectors.h"
 
@@ -417,6 +422,524 @@ static void test_maintenance_identity_counts_and_wipes_all(void)
     tfw_vault_fini(&vault);
 }
 
+/*
+ * The TA (optee/vault/tfw_vault_ta.c) through the TEE Client API and
+ * test/mock/gp_bridge.c: one instance kept alive across sessions, each
+ * session with its own login and client UUID. The maintenance identity is the
+ * build's: TFW_VAULT_MAINT_LOGIN and TFW_VAULT_MAINT_UUID, from mk/host.mk.
+ */
+static const TEEC_UUID vault_uuid = TFW_VAULT_TA_UUID;
+static const uint8_t maint_uuid[16] = { TFW_VAULT_MAINT_UUID };
+static TEEC_Context ta_ctx;
+
+static void ta_up(void)
+{
+    tfw_gp_mock_reset();
+    tfw_tee_session_mock_reset();
+    tfw_tee_crypto_mock_reset();
+    tfw_gp_mock.uuid = &vault_uuid;
+    tfw_gp_mock.single_instance = 1;
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, TEEC_InitializeContext(NULL, &ta_ctx));
+}
+
+static void ta_down(void)
+{
+    tfw_gp_instance_end();
+    TEEC_FinalizeContext(&ta_ctx);
+    TEST_ASSERT_EQUAL_INT(0, tfw_tee_mock_live);
+}
+
+/* A session opened with this login and client UUID. */
+static TEEC_Result ta_open_as(TEEC_Session *s, uint32_t login, const uint8_t uuid[16],
+                              TEEC_Operation *op)
+{
+    uint32_t origin = 0;
+    memcpy(tfw_gp_mock.client, uuid, 16);
+    return TEEC_OpenSession(&ta_ctx, s, &vault_uuid, login, NULL, op, &origin);
+}
+
+/* An application-login session of client `who`: its UUID is 16 bytes of `who`. */
+static void ta_open(TEEC_Session *s, uint8_t who)
+{
+    uint8_t uuid[16];
+    memset(uuid, who, sizeof(uuid));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS,
+                            ta_open_as(s, TEEC_LOGIN_APPLICATION, uuid, NULL));
+}
+
+static TEEC_Result ta_invoke(TEEC_Session *s, uint32_t cmd, TEEC_Operation *op)
+{
+    uint32_t origin = 0;
+    TEEC_Result rc = TEEC_InvokeCommand(s, cmd, op, &origin);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_ORIGIN_TRUSTED_APP, origin);
+    return rc;
+}
+
+static void ta_mem(TEEC_Operation *op, unsigned i, const void *buf, size_t len)
+{
+    op->params[i].tmpref.buffer = (void *)(uintptr_t)buf;
+    op->params[i].tmpref.size = len;
+}
+
+static TEEC_Result ta_store(TEEC_Session *s, const void *bytes, size_t len, uint8_t handle[HS])
+{
+    TEEC_Operation op;
+    memset(&op, 0, sizeof(op));
+    op.paramTypes = TFW_VAULT_TA_PT_STORE;
+    ta_mem(&op, 0, bytes, len);
+    ta_mem(&op, 1, handle, HS);
+    return ta_invoke(s, TFW_VAULT_TA_CMD_STORE, &op);
+}
+
+static TEEC_Result ta_fetch(TEEC_Session *s, const uint8_t handle[HS], void *out, size_t *len)
+{
+    TEEC_Operation op;
+    memset(&op, 0, sizeof(op));
+    op.paramTypes = TFW_VAULT_TA_PT_FETCH;
+    ta_mem(&op, 0, handle, HS);
+    ta_mem(&op, 1, out, *len);
+    TEEC_Result rc = ta_invoke(s, TFW_VAULT_TA_CMD_FETCH, &op);
+    *len = op.params[1].tmpref.size;
+    return rc;
+}
+
+static TEEC_Result ta_wipe(TEEC_Session *s, const uint8_t handle[HS])
+{
+    TEEC_Operation op;
+    memset(&op, 0, sizeof(op));
+    op.paramTypes = TFW_VAULT_TA_PT_WIPE;
+    ta_mem(&op, 0, handle, HS);
+    return ta_invoke(s, TFW_VAULT_TA_CMD_WIPE, &op);
+}
+
+static TEEC_Result ta_list(TEEC_Session *s, void *out, size_t *len)
+{
+    TEEC_Operation op;
+    memset(&op, 0, sizeof(op));
+    op.paramTypes = TFW_VAULT_TA_PT_LIST;
+    ta_mem(&op, 0, out, *len);
+    TEEC_Result rc = ta_invoke(s, TFW_VAULT_TA_CMD_LIST, &op);
+    *len = op.params[0].tmpref.size;
+    return rc;
+}
+
+/* GET_INFO and the maintenance commands: one VALUE_OUTPUT. */
+static TEEC_Result ta_value(TEEC_Session *s, uint32_t cmd, uint32_t *a, uint32_t *b)
+{
+    TEEC_Operation op;
+    memset(&op, 0, sizeof(op));
+    op.paramTypes = TEEC_PARAM_TYPES(TEEC_VALUE_OUTPUT, TEEC_NONE, TEEC_NONE, TEEC_NONE);
+    op.params[0].value.a = 0xA5A5A5A5u;
+    op.params[0].value.b = 0xA5A5A5A5u;
+    TEEC_Result rc = ta_invoke(s, cmd, &op);
+    *a = op.params[0].value.a;
+    *b = op.params[0].value.b;
+    return rc;
+}
+
+static void test_a_public_login_is_refused_at_open(void)
+{
+    static const uint32_t refused[] = { TEEC_LOGIN_PUBLIC, TEEC_LOGIN_USER, 0x00000003u,
+                                        TEE_LOGIN_TRUSTED_APP };
+    static const uint32_t allowed[] = { TEEC_LOGIN_GROUP, TEEC_LOGIN_APPLICATION,
+                                        TEEC_LOGIN_USER_APPLICATION,
+                                        TEEC_LOGIN_GROUP_APPLICATION };
+    uint8_t uuid[16];
+    memset(uuid, 0x11, sizeof(uuid));
+    ta_up();
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
+        TEEC_Session s;
+        TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ACCESS_DENIED, ta_open_as(&s, refused[i], uuid, NULL));
+    }
+    TEST_ASSERT_EQUAL_INT(0, tfw_gp_mock.sessions);
+    for (size_t i = 0; i < sizeof(allowed) / sizeof(allowed[0]); i++) {
+        TEEC_Session s;
+        TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_open_as(&s, allowed[i], uuid, NULL));
+        TEEC_CloseSession(&s);
+    }
+    ta_down();
+}
+
+static void test_an_open_with_a_parameter_is_refused(void)
+{
+    TEEC_Operation op;
+    TEEC_Session s;
+    uint8_t uuid[16];
+    memset(uuid, 0x11, sizeof(uuid));
+    memset(&op, 0, sizeof(op));
+    op.paramTypes = TEEC_PARAM_TYPES(TEEC_VALUE_INPUT, TEEC_NONE, TEEC_NONE, TEEC_NONE);
+    ta_up();
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_BAD_PARAMETERS,
+                            ta_open_as(&s, TEEC_LOGIN_APPLICATION, uuid, &op));
+    ta_down();
+}
+
+static void test_an_open_whose_identity_read_fails_is_refused(void)
+{
+    TEEC_Session s;
+    uint8_t uuid[16];
+    memset(uuid, 0x11, sizeof(uuid));
+    ta_up();
+    tfw_tee_session_mock.client_result = TEE_ERROR_GENERIC;
+    TEST_ASSERT_EQUAL_HEX32(TEE_ERROR_GENERIC, ta_open_as(&s, TEEC_LOGIN_APPLICATION, uuid, NULL));
+    ta_down();
+}
+
+static void test_get_info_answers_the_version(void)
+{
+    TEEC_Session s;
+    uint32_t a = 0, b = 0;
+    ta_up();
+    ta_open(&s, 0x11);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_value(&s, TFW_VAULT_TA_CMD_GET_INFO, &a, &b));
+    TEST_ASSERT_EQUAL_UINT32(TFW_VAULT_TA_INTERFACE_VERSION, a);
+    TEST_ASSERT_EQUAL_UINT32(TFW_VAULT_TA_INFO_FLAGS, b);
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
+static void test_store_fetch_wipe_round_trip_through_the_entry_points(void)
+{
+    static const uint8_t secret[] = "the bytes the client keeps";
+    TEEC_Session s;
+    uint8_t h[HS];
+    uint8_t out[64];
+    size_t len = sizeof(out);
+    ta_up();
+    ta_open(&s, 0x11);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s, secret, sizeof(secret), h));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_fetch(&s, h, out, &len));
+    TEST_ASSERT_EQUAL_size_t(sizeof(secret), len);
+    TEST_ASSERT_EQUAL_MEMORY(secret, out, sizeof(secret));
+    len = sizeof(out);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_list(&s, out, &len));
+    TEST_ASSERT_EQUAL_size_t(HS, len);
+    TEST_ASSERT_EQUAL_MEMORY(h, out, HS);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_wipe(&s, h));
+    len = sizeof(out);
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ITEM_NOT_FOUND, ta_fetch(&s, h, out, &len));
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ITEM_NOT_FOUND, ta_wipe(&s, h));
+    len = sizeof(out);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_list(&s, out, &len));
+    TEST_ASSERT_EQUAL_size_t(0, len);
+    TEST_ASSERT_EQUAL_UINT(1, tfw_tee_mock_frees);
+    TEST_ASSERT_EQUAL_UINT(0, tfw_tee_mock_frees_dirty);
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
+static void test_a_fetch_or_list_into_a_short_buffer_answers_the_size_needed(void)
+{
+    TEEC_Session s;
+    uint8_t h[HS];
+    uint8_t out[8];
+    size_t len = 3;
+    ta_up();
+    ta_open(&s, 0x11);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s, "abcdef", 6, h));
+    memset(out, 0xEE, sizeof(out));
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SHORT_BUFFER, ta_fetch(&s, h, out, &len));
+    TEST_ASSERT_EQUAL_size_t(6, len);
+    TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, out, sizeof(out));
+    len = 4;
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SHORT_BUFFER, ta_list(&s, out, &len));
+    TEST_ASSERT_EQUAL_size_t(HS, len);
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
+static void test_a_store_copies_the_shared_input_once(void)
+{
+    TEEC_Session s;
+    uint8_t in[5] = { 1, 2, 3, 4, 5 };
+    uint8_t h[HS];
+    uint8_t out[5];
+    size_t len = sizeof(out);
+    ta_up();
+    ta_open(&s, 0x11);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s, in, sizeof(in), h));
+    memset(in, 0, sizeof(in));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_fetch(&s, h, out, &len));
+    static const uint8_t want[5] = { 1, 2, 3, 4, 5 };
+    TEST_ASSERT_EQUAL_MEMORY(want, out, sizeof(want));
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
+static void test_items_follow_the_published_lifecycle_across_sessions(void)
+{
+    TEEC_Session s1, s2;
+    uint8_t h[HS];
+    uint8_t out[8];
+    size_t len = sizeof(out);
+    ta_up();
+    ta_open(&s1, 0x11);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s1, "keep", 4, h));
+    TEEC_CloseSession(&s1);
+    TEST_ASSERT_EQUAL_INT(1, tfw_gp_mock.instances);
+    ta_open(&s2, 0x11);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_fetch(&s2, h, out, &len));
+    TEST_ASSERT_EQUAL_MEMORY("keep", out, 4);
+    TEEC_CloseSession(&s2);
+    ta_down();
+}
+
+static void test_another_client_cannot_fetch_wipe_or_list_the_item(void)
+{
+    TEEC_Session mine, other, group;
+    uint8_t h[HS];
+    uint8_t out[32];
+    size_t len = sizeof(out);
+    uint8_t uuid[16];
+    ta_up();
+    ta_open(&mine, 0x11);
+    ta_open(&other, 0x22);
+    memset(uuid, 0x11, sizeof(uuid));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_open_as(&group, TEEC_LOGIN_GROUP, uuid, NULL));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&mine, "mine", 4, h));
+    TEEC_Session *strangers[] = { &other, &group };
+    for (size_t i = 0; i < 2; i++) {
+        len = sizeof(out);
+        TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ITEM_NOT_FOUND, ta_fetch(strangers[i], h, out, &len));
+        TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ITEM_NOT_FOUND, ta_wipe(strangers[i], h));
+        len = sizeof(out);
+        TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_list(strangers[i], out, &len));
+        TEST_ASSERT_EQUAL_size_t(0, len);
+    }
+    len = sizeof(out);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_fetch(&mine, h, out, &len));
+    TEST_ASSERT_EQUAL_MEMORY("mine", out, 4);
+    TEEC_CloseSession(&group);
+    TEEC_CloseSession(&other);
+    TEEC_CloseSession(&mine);
+    ta_down();
+}
+
+static void test_maintenance_commands_are_refused_to_a_client(void)
+{
+    TEEC_Session s, wrong_login;
+    uint8_t h[HS];
+    uint32_t a = 0, b = 0;
+    ta_up();
+    ta_open(&s, 0x11);
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ACCESS_DENIED,
+                            ta_value(&s, TFW_VAULT_TA_CMD_MAINT_STATS, &a, &b));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s, "kept", 4, h));
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ACCESS_DENIED,
+                            ta_value(&s, TFW_VAULT_TA_CMD_MAINT_WIPE_ALL, &a, &b));
+    /* The maintenance UUID under another login is not the maintenance identity. */
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS,
+                            ta_open_as(&wrong_login, TEEC_LOGIN_GROUP, maint_uuid, NULL));
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ACCESS_DENIED,
+                            ta_value(&wrong_login, TFW_VAULT_TA_CMD_MAINT_WIPE_ALL, &a, &b));
+    uint8_t out[4];
+    size_t len = sizeof(out);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_fetch(&s, h, out, &len));
+    TEEC_CloseSession(&wrong_login);
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
+static void test_the_maintenance_identity_counts_and_wipes_all(void)
+{
+    TEEC_Session a1, b1, m;
+    uint8_t h[HS];
+    uint32_t a = 0, b = 0;
+    ta_up();
+    ta_open(&a1, 0x11);
+    ta_open(&b1, 0x22);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&a1, "aaa", 3, h));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&b1, "bbbbb", 5, h));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS,
+                            ta_open_as(&m, TFW_VAULT_MAINT_LOGIN, maint_uuid, NULL));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_value(&m, TFW_VAULT_TA_CMD_MAINT_STATS, &a, &b));
+    TEST_ASSERT_EQUAL_UINT32(2, a);
+    TEST_ASSERT_EQUAL_UINT32(8, b);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_value(&m, TFW_VAULT_TA_CMD_MAINT_WIPE_ALL, &a, &b));
+    TEST_ASSERT_EQUAL_UINT32(2, a);
+    TEST_ASSERT_EQUAL_UINT32(0, b);
+    TEST_ASSERT_EQUAL_UINT(2, tfw_tee_mock_frees);
+    TEST_ASSERT_EQUAL_UINT(0, tfw_tee_mock_frees_dirty);
+    uint8_t out[8];
+    size_t len = sizeof(out);
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ITEM_NOT_FOUND, ta_fetch(&b1, h, out, &len));
+    TEEC_CloseSession(&m);
+    TEEC_CloseSession(&b1);
+    TEEC_CloseSession(&a1);
+    ta_down();
+}
+
+static void test_each_command_refuses_the_wrong_param_types(void)
+{
+    static const uint32_t cmds[] = { TFW_VAULT_TA_CMD_GET_INFO, TFW_VAULT_TA_CMD_STORE,
+                                     TFW_VAULT_TA_CMD_FETCH, TFW_VAULT_TA_CMD_WIPE,
+                                     TFW_VAULT_TA_CMD_LIST, TFW_VAULT_TA_CMD_MAINT_STATS,
+                                     TFW_VAULT_TA_CMD_MAINT_WIPE_ALL };
+    static const uint32_t wrong[] = {
+        TEEC_PARAM_TYPES(TEEC_NONE, TEEC_NONE, TEEC_NONE, TEEC_NONE),
+        TEEC_PARAM_TYPES(TEEC_MEMREF_TEMP_INOUT, TEEC_MEMREF_TEMP_OUTPUT, TEEC_VALUE_INPUT,
+                         TEEC_NONE),
+    };
+    TEEC_Session s, m;
+    uint8_t buf[HS];
+    ta_up();
+    ta_open(&s, 0x11);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS,
+                            ta_open_as(&m, TFW_VAULT_MAINT_LOGIN, maint_uuid, NULL));
+    for (size_t c = 0; c < sizeof(cmds) / sizeof(cmds[0]); c++) {
+        for (size_t w = 0; w < sizeof(wrong) / sizeof(wrong[0]); w++) {
+            TEEC_Operation op;
+            memset(&op, 0, sizeof(op));
+            op.paramTypes = wrong[w];
+            ta_mem(&op, 0, buf, sizeof(buf));
+            ta_mem(&op, 1, buf, sizeof(buf));
+            TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_BAD_PARAMETERS,
+                                    ta_invoke(cmds[c] >= 0x100u ? &m : &s, cmds[c], &op));
+        }
+    }
+    /* A handle of another size, and a store outside the bounds. */
+    uint8_t h[HS];
+    uint8_t out[8];
+    size_t len = sizeof(out);
+    TEEC_Operation op;
+    memset(&op, 0, sizeof(op));
+    op.paramTypes = TFW_VAULT_TA_PT_WIPE;
+    ta_mem(&op, 0, buf, HS - 1);
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_BAD_PARAMETERS, ta_invoke(&s, TFW_VAULT_TA_CMD_WIPE, &op));
+    ta_mem(&op, 0, NULL, HS);
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_BAD_PARAMETERS, ta_invoke(&s, TFW_VAULT_TA_CMD_WIPE, &op));
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_BAD_PARAMETERS, ta_store(&s, "x", 0, h));
+    memset(&op, 0, sizeof(op));
+    op.paramTypes = TFW_VAULT_TA_PT_STORE;
+    ta_mem(&op, 0, "x", 1);
+    ta_mem(&op, 1, h, HS + 1);
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_BAD_PARAMETERS, ta_invoke(&s, TFW_VAULT_TA_CMD_STORE, &op));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s, "x", 1, h));
+    memset(&op, 0, sizeof(op));
+    op.paramTypes = TFW_VAULT_TA_PT_FETCH;
+    ta_mem(&op, 0, h, HS);
+    ta_mem(&op, 1, NULL, len);
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_BAD_PARAMETERS, ta_invoke(&s, TFW_VAULT_TA_CMD_FETCH, &op));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_fetch(&s, h, out, &len));
+    TEEC_CloseSession(&m);
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
+static void test_an_unknown_command_id_is_not_supported(void)
+{
+    static const uint32_t unknown[] = { 0x00000000u, 0x00000006u, 0x00000100u, 0x00000103u,
+                                        0xFFFFFFFFu };
+    TEEC_Session s;
+    ta_up();
+    ta_open(&s, 0x11);
+    for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); i++) {
+        TEEC_Operation op;
+        memset(&op, 0, sizeof(op));
+        TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_NOT_SUPPORTED, ta_invoke(&s, unknown[i], &op));
+    }
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
+static void test_a_failed_identity_read_refuses_every_command(void)
+{
+    static const uint32_t cmds[] = { TFW_VAULT_TA_CMD_STORE, TFW_VAULT_TA_CMD_FETCH,
+                                     TFW_VAULT_TA_CMD_WIPE, TFW_VAULT_TA_CMD_LIST };
+    static const uint32_t types[] = { TFW_VAULT_TA_PT_STORE, TFW_VAULT_TA_PT_FETCH,
+                                      TFW_VAULT_TA_PT_WIPE, TFW_VAULT_TA_PT_LIST };
+    TEEC_Session s;
+    uint8_t h[HS];
+    uint32_t a = 0, b = 0;
+    ta_up();
+    ta_open(&s, 0x11);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s, "kept", 4, h));
+    tfw_tee_session_mock.client_result = TEE_ERROR_GENERIC;
+    for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        uint8_t buf[HS];
+        TEEC_Operation op;
+        memcpy(buf, h, HS);
+        memset(&op, 0, sizeof(op));
+        op.paramTypes = types[i];
+        ta_mem(&op, 0, buf, HS);
+        ta_mem(&op, 1, buf, HS);
+        TEST_ASSERT_EQUAL_HEX32(TEE_ERROR_GENERIC, ta_invoke(&s, cmds[i], &op));
+    }
+    TEST_ASSERT_EQUAL_HEX32(TEE_ERROR_GENERIC, ta_value(&s, TFW_VAULT_TA_CMD_MAINT_STATS, &a, &b));
+    TEST_ASSERT_EQUAL_HEX32(TEE_ERROR_GENERIC,
+                            ta_value(&s, TFW_VAULT_TA_CMD_MAINT_WIPE_ALL, &a, &b));
+    tfw_tee_session_mock.client_result = TEE_SUCCESS;
+    uint8_t out[4];
+    size_t len = sizeof(out);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_fetch(&s, h, out, &len));
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
+static void test_destroy_wipes_every_item(void)
+{
+    TEEC_Session s, t;
+    uint8_t h[HS];
+    ta_up();
+    ta_open(&s, 0x11);
+    ta_open(&t, 0x22);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s, "one", 3, h));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s, "two!", 4, h));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&t, "three", 5, h));
+    TEEC_CloseSession(&t);
+    TEEC_CloseSession(&s);
+    TEST_ASSERT_EQUAL_INT(3, tfw_tee_mock_live);
+    tfw_gp_instance_end();
+    TEST_ASSERT_EQUAL_INT(0, tfw_tee_mock_live);
+    TEST_ASSERT_EQUAL_UINT(3, tfw_tee_mock_frees);
+    TEST_ASSERT_EQUAL_UINT(0, tfw_tee_mock_frees_dirty);
+    /* A new instance starts empty. */
+    uint8_t out[8];
+    size_t len = sizeof(out);
+    ta_open(&s, 0x11);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_list(&s, out, &len));
+    TEST_ASSERT_EQUAL_size_t(0, len);
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
+static void test_a_store_whose_handle_draw_fails_keeps_nothing(void)
+{
+    TEEC_Session s;
+    uint8_t h[HS];
+    uint8_t out[HS];
+    size_t len = sizeof(out);
+    ta_up();
+    ta_open(&s, 0x11);
+    memset(h, 0x5A, sizeof(h));
+    tfw_gp_mock.stuck_random = 1;
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_GENERIC, ta_store(&s, "lost", 4, h));
+    TEST_ASSERT_EACH_EQUAL_HEX8(0x5A, h, sizeof(h));
+    tfw_gp_mock.stuck_random = 0;
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_list(&s, out, &len));
+    TEST_ASSERT_EQUAL_size_t(0, len);
+    TEST_ASSERT_EQUAL_INT(0, tfw_tee_mock_live);
+    TEST_ASSERT_EQUAL_UINT(0, tfw_tee_mock_frees_dirty);
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
+static void test_no_key_operation_is_linked(void)
+{
+    /* The crypto mock's handles stay at zero across a whole round trip. */
+    TEEC_Session s;
+    uint8_t h[HS];
+    ta_up();
+    ta_open(&s, 0x11);
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s, "abc", 3, h));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_wipe(&s, h));
+    TEST_ASSERT_EQUAL_INT(0, tfw_tee_mock_live);
+    TEST_ASSERT_EQUAL_UINT(0, tfw_tee_session_mock.opens);
+    TEST_ASSERT_EQUAL_UINT(0, tfw_tee_session_mock.app_id_reads);
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -436,5 +959,22 @@ int main(void)
     RUN_TEST(test_store_refuses_bad_parameters_and_keeps_nothing);
     RUN_TEST(test_maintenance_is_refused_to_ordinary_sessions);
     RUN_TEST(test_maintenance_identity_counts_and_wipes_all);
+    RUN_TEST(test_a_public_login_is_refused_at_open);
+    RUN_TEST(test_an_open_with_a_parameter_is_refused);
+    RUN_TEST(test_an_open_whose_identity_read_fails_is_refused);
+    RUN_TEST(test_get_info_answers_the_version);
+    RUN_TEST(test_store_fetch_wipe_round_trip_through_the_entry_points);
+    RUN_TEST(test_a_fetch_or_list_into_a_short_buffer_answers_the_size_needed);
+    RUN_TEST(test_a_store_copies_the_shared_input_once);
+    RUN_TEST(test_items_follow_the_published_lifecycle_across_sessions);
+    RUN_TEST(test_another_client_cannot_fetch_wipe_or_list_the_item);
+    RUN_TEST(test_maintenance_commands_are_refused_to_a_client);
+    RUN_TEST(test_the_maintenance_identity_counts_and_wipes_all);
+    RUN_TEST(test_each_command_refuses_the_wrong_param_types);
+    RUN_TEST(test_an_unknown_command_id_is_not_supported);
+    RUN_TEST(test_a_failed_identity_read_refuses_every_command);
+    RUN_TEST(test_destroy_wipes_every_item);
+    RUN_TEST(test_a_store_whose_handle_draw_fails_keeps_nothing);
+    RUN_TEST(test_no_key_operation_is_linked);
     return UNITY_END();
 }

@@ -44,6 +44,8 @@ uint8_t tfw_tee_mock_aad[TFW_TEE_MOCK_AAD_MAX];
 size_t tfw_tee_mock_aad_len;
 int tfw_tee_mock_live;
 void (*tfw_tee_mock_on_decrypt)(void);
+unsigned int tfw_tee_mock_frees;
+unsigned int tfw_tee_mock_frees_dirty;
 
 void tfw_tee_crypto_mock_reset(void)
 {
@@ -51,6 +53,8 @@ void tfw_tee_crypto_mock_reset(void)
     tfw_tee_mock_aad_len = 0u;
     tfw_tee_mock_live = 0;
     tfw_tee_mock_on_decrypt = NULL;
+    tfw_tee_mock_frees = 0u;
+    tfw_tee_mock_frees_dirty = 0u;
 }
 
 TEE_Result TEE_AllocateOperation(TEE_OperationHandle *operation, uint32_t algorithm,
@@ -296,21 +300,41 @@ void TEE_MemMove(void *dest, const void *src, size_t size)
 }
 
 /* GP: a zero-size request still answers a pointer, which TEE_Free accepts. */
+/*
+ * Each block carries its size in a prefix, so TEE_Free can record whether the
+ * block it frees is all zero (a wipe before the free).
+ */
+#define TFW_TEE_MOCK_PREFIX 16u
+
 void *TEE_Malloc(size_t size, uint32_t hint)
 {
-    void *p;
+    uint8_t *p;
 
     (void)hint;
-    p = calloc(1u, size != 0u ? size : 1u);
-    if (p != NULL)
-        tfw_tee_mock_live++;
-    return p;
+    p = calloc(1u, TFW_TEE_MOCK_PREFIX + (size != 0u ? size : 1u));
+    if (p == NULL)
+        return NULL;
+    memcpy(p, &size, sizeof(size));
+    tfw_tee_mock_live++;
+    return p + TFW_TEE_MOCK_PREFIX;
 }
 
 void TEE_Free(void *buffer)
 {
+    uint8_t *p;
+    size_t size;
+    size_t i;
+    uint8_t d = 0u;
+
     if (buffer == NULL)
         return;
-    free(buffer);
+    p = (uint8_t *)buffer - TFW_TEE_MOCK_PREFIX;
+    memcpy(&size, p, sizeof(size));
+    for (i = 0u; i < size; i++)
+        d |= ((const uint8_t *)buffer)[i];
+    tfw_tee_mock_frees++;
+    if (d != 0u)
+        tfw_tee_mock_frees_dirty++;
+    free(p);
     tfw_tee_mock_live--;
 }

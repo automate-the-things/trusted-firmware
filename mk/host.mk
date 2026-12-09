@@ -1125,14 +1125,23 @@ $(HOST_DIR)/test_optee_ta: test/unit/test_optee_ta.c optee/ta/tfw_ta.c optee/ta/
 
 # The vault TA's interface (#1389): every literal of tfw_vault_ta.h against
 # optee/testdata/vault_vectors.h and the GP headers' host doubles, and the
-# access rules of optee/vault/tfw_vault_core.c (owner ruling 1876, item 491).
+# access rules of optee/vault/tfw_vault_core.c (owner ruling 1876, item 491),
+# and the TA, optee/vault/tfw_vault_ta.c, through test/mock/gp_bridge.c. Its own
+# link: both TAs define the TA_*EntryPoint symbols, so it cannot join
+# test_optee_ta. The maintenance identity is the build's, as the dev kit's is.
 $(HOST_DIR)/test_optee_vault_ta: test/unit/test_optee_vault_ta.c optee/vault/tfw_vault_core.c \
+                              optee/vault/tfw_vault_ta.c test/mock/gp_bridge.c \
+                              test/mock/gp/tee_crypto_mock.c test/mock/gp/tee_session_mock.c \
                               $(HOST_DIR)/unity.o optee/vault/tfw_vault_core.h \
                               optee/ta/include/tfw_vault_ta.h optee/ta/include/tfw_ta.h \
                               optee/testdata/vault_vectors.h test/mock/gp/tee_internal_api.h \
-                              test/mock/gp/tee_client_api.h | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) -Itest/mock/gp -Ioptee/ta/include -Ioptee/vault $(EXTRA_CFLAGS) \
-	   -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS)
+                              test/mock/gp/tee_client_api.h test/mock/gp_bridge.h \
+                              test/mock/gp/tee_crypto_mock.h \
+                              test/mock/gp/tee_session_mock.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -Itest/mock -Itest/mock/gp -Ioptee/ta/include -Ioptee/vault \
+	   -DTFW_VAULT_MAINT_LOGIN=0x00000006u \
+	   -DTFW_VAULT_MAINT_UUID=0x4d,0x41,0x49,0x4e,0x54,0x2d,0x40,0x00,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x01 \
+	   $(EXTRA_CFLAGS) -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS) -lcrypto
 
 # The same decision against the test's own nvm read, EEPROM write and UART
 # byte, not the mock: a failed write, a failed read-back and a busy UART are
@@ -2335,6 +2344,8 @@ coverage:
 	@# files are out, as no host test links one.
 	@# The OP-TEE TA's dispatch, optee/ta/tfw_ta.c, and its check,
 	@# optee/check/check.c, are in (test_optee_ta); the check's main.c is out.
+	@# So are the vault TA, optee/vault/tfw_vault_ta.c, and its access rules,
+	@# optee/vault/tfw_vault_core.c (test_optee_vault_ta).
 	@# boot_cose.c, OTA_AUTH's COSE_Sign1 check, is in (the boot suites that
 	@# link it). So are the address providers, dhcp.c (test_dhcp_w5100,
 	@# test_dhcp_w5500, test_link_dhcp) and dhcp_none.c (test_link_eth), the
@@ -2354,7 +2365,7 @@ coverage:
 	       --filter 'boot/verify/(verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c' \
 	       --filter 'boot/boot_prev\.c' --filter 'src/crypto/sha256_small\.c' \
 	       --filter 'tools/(suit-emit/emit|platform-bake/bake)\.c' \
-	       --filter 'optee/(ta/tfw_ta|check/check)\.c' \
+	       --filter 'optee/(ta/tfw_ta|check/check|vault/tfw_vault_core|vault/tfw_vault_ta)\.c' \
 	       --exclude 'src/hal/avr/' --print-summary \
 	       --html-details coverage/index.html --fail-under-line $(COVERAGE_FLOOR)
 

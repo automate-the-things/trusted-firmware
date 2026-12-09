@@ -43,10 +43,10 @@ static int same_id(const tfw_vault_id_t *a, const tfw_vault_id_t *b)
     return a->login == b->login && same_bytes(a->uuid, b->uuid, sizeof(a->uuid));
 }
 
+/* The whole record, owner, handle, length and bytes, is zero when freed. */
 static void drop(const tfw_vault_t *v, tfw_vault_item_t *it)
 {
-    wipe_bytes(it->bytes, it->len);
-    wipe_bytes(it->handle, sizeof(it->handle));
+    wipe_bytes(it, sizeof(*it) + it->len);
     v->release(it);
 }
 
