@@ -45,6 +45,8 @@ endif
 APP_BASE       := 0x00000000
 FWHASH_BASE    := $(APP_BASE)
 BOARD_FEATURES_ON += IMXBOOT
+# No resource table: remoteproc is development-only and the M7 is closed to the A55 outside it (owner ruling 1873 item 459, Q7; #50). The default image, the one remoteproc loads, keeps it.
+BOARD_HAL_OPTIONAL += src/hal/cortex-m/imx95/rsc_table.c
 endif
 
 # The soft root until the EdgeLock enclave tier lands: the row's key tier is the enclave, and this slice does not touch it.
