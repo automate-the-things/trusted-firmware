@@ -586,6 +586,27 @@ static void test_the_boards_port_is_unsupported_and_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
+/* A4 on the board answers unsupported until go-xkms defines the seam (the
+ * owner's answer to #50 plan question 5, ruling 1873, item 459): the profile
+ * names no store, nonce, key or delete command, and the wipe sends nothing,
+ * no session opened. The test_a4_* cases drive the driver with test ids. */
+static void test_the_boards_a4_is_unsupported_until_go_xkms_names_its_store(void)
+{
+    static const uint32_t keys[] = { TFW_IMX95_HSM_WIPE_KEYS };
+    uint32_t k;
+
+    TEST_ASSERT_EQUAL_UINT32(0u, TFW_IMX95_HSM_KEY_STORE);
+    TEST_ASSERT_EQUAL_UINT32(0u, TFW_IMX95_HSM_KEY_NONCE);
+    for (k = 0u; k < sizeof keys / sizeof keys[0]; k++) {
+        TEST_ASSERT_EQUAL_UINT32(0u, keys[k]);
+    }
+    TEST_ASSERT_EQUAL_UINT32(0u, TFW_IMX95_ELE_DEL_CMD);
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_UNSUPPORTED, tfw_hsm_port_act(TFW_HSM_ACT_KEYS_WIPE));
+    TEST_ASSERT_EQUAL_UINT32(0u, ele_n);             /* no session opened */
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
 /* The board's S3: no enclave MU, so nothing is asked and nothing raised. */
 static void test_the_boards_measure_is_unsupported_and_sends_nothing(void)
 {
@@ -1384,6 +1405,7 @@ int main(void)
     RUN_TEST(test_a5_a_channel_error_is_unrecognised);
     RUN_TEST(test_a5_unpermitted_or_no_channel_is_unsupported_and_sends_nothing);
     RUN_TEST(test_the_boards_port_is_unsupported_and_sends_nothing);
+    RUN_TEST(test_the_boards_a4_is_unsupported_until_go_xkms_names_its_store);
     RUN_TEST(test_the_boards_measure_is_unsupported_and_sends_nothing);
     RUN_TEST(test_a4_acknowledged_deletes_every_key_strictly_and_closes);
     RUN_TEST(test_a4_all_four_key_slots_are_deleted_and_none_past_them);

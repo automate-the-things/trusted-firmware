@@ -246,7 +246,10 @@
 #define TFW_IMX95_ELE_MU_IRQ     0u
 /* The key store A4 opens and the keys it deletes are go-xkms's (architecture
  * H18, question 19), and the enclave binds a store to the domain and MU that
- * created it (question 4), so the M7 may be refused it. */
+ * created it (question 4), so the M7 may be refused it. A4 here is
+ * unsupported until go-xkms defines the seam (the owner's answer to #50 plan
+ * question 5, ruling 1873, item 459), and the key-group delete waits on an
+ * NXP source for its request (RM00284 does not give it, A Q5). */
 #define TFW_IMX95_HSM_KEY_STORE  0u             /* the store's id */
 #define TFW_IMX95_HSM_KEY_NONCE  0u             /* its nonce */
 #define TFW_IMX95_HSM_WIPE_KEYS  0u             /* the key ids, at most four */
