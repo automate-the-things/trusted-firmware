@@ -841,6 +841,14 @@ $(HOST_DIR)/test_pin_coord: test/unit/test_pin_coord.c src/core/board_lookup.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
+# handoff.c with no CDI store, as the element, OPTIGA and unattested tiers link it (#55).
+HOST_EXTRA_BINS += $(HOST_DIR)/test_handoff_cdi_none
+$(HOST_DIR)/test_handoff_cdi_none: test/unit/test_handoff_cdi_none.c src/core/handoff_cdi_none.c \
+                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The MCXN94x LPUART's BAUD arithmetic, the one part of that SoC's HAL that is
 # not a register access: its own file, linked alone, with no Cortex-M header.
 $(HOST_DIR)/test_mcxn_lpuart: test/unit/test_mcxn_lpuart.c src/hal/cortex-m/mcxn94x/lpuart_baud.c \
