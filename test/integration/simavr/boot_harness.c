@@ -2938,20 +2938,28 @@ static int net_answered(void)
 
 /* One request over TCP and its answer's status, or -1 for none in budget. One
  * frame in flight at a time, so the model's 2 KB RX buffer never wraps. */
-static int net_exchange(uint8_t seq, uint8_t cmd, const uint8_t *payload, uint8_t plen,
-                        long budget)
+static int net_exchange_rsp(uint8_t seq, uint8_t cmd, const uint8_t *payload, uint8_t plen,
+                            long budget, uint8_t *out, uint8_t *outlen)
 {
     uint8_t  wire[TFW_MAX_PAYLOAD + 8u];
-    uint8_t  status, rlen, buf[256];
+    uint8_t  status;
     unsigned n = frame_request(wire, seq, cmd, payload, plen);
 
     from_device_n = 0u;
     w5x_model_peer_send(wire, (uint16_t)n);
     wait_for_seq = seq;
-    if (!run_until(net_answered, budget) || !find_response(seq, &status, buf, &rlen)) {
+    if (!run_until(net_answered, budget) || !find_response(seq, &status, out, outlen)) {
         return -1;
     }
     return status;
+}
+
+static int net_exchange(uint8_t seq, uint8_t cmd, const uint8_t *payload, uint8_t plen,
+                        long budget)
+{
+    uint8_t buf[256], rlen;
+
+    return net_exchange_rsp(seq, cmd, payload, plen, budget, buf, &rlen);
 }
 
 static void put_u32(uint8_t *out, uint32_t v)
@@ -3373,6 +3381,123 @@ static void test_an_element_tier_activate_refuses_without_a_session(elf_firmware
     check(el.counter == 2u, "the floor is where it was");
 }
 
+/* Where needle sits in hay, or 0: the harness's nonce in an answer. */
+static int holds_bytes(const uint8_t *hay, unsigned hn, const uint8_t *needle, unsigned nn)
+{
+    for (unsigned i = 0u; nn <= hn && i <= hn - nn; i++) {
+        if (memcmp(&hay[i], needle, nn) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * #55 slice 2a, the simulator rehearsal of the bench's TestEthernet* rows
+ * (sdk/go/cmd/tfwctl): the Mega's default image, ETH=1 on the W5100 and
+ * CRYPTO=auto, dials the harness over TCP, and the harness, as the peer,
+ * sends what the board run sends. Not the board proof: the W5100 is
+ * test/model/w5x00_model.c, the element is this harness's model.
+ *
+ * Every id on tfw_link_eth_allows' list must reach the image and answer;
+ * the attestation ids answer whatever this tier's identity can give under
+ * the model (the element model signs no alias), so the check is that the
+ * link admitted them -- anything but TFW_ERR_UNKNOWN_CMD -- and, where one
+ * answers TFW_OK, that it is bound to the harness's nonce. Every id off the
+ * list gets the link's refusal, TFW_ERR_UNKNOWN_CMD, and the connection
+ * answers the next frame.
+ */
+static void test_the_mega_answers_and_attests_over_tcp(elf_firmware_t *boot,
+                                                       elf_firmware_t *app)
+{
+    static const uint8_t nonce16[TFW_ATTEST_NONCE_LEN] = {
+        0xA5u, 0x5Au, 0x01u, 0x02u, 0x03u, 0x04u, 0x05u, 0x06u,
+        0x07u, 0x08u, 0x09u, 0x0Au, 0x0Bu, 0x0Cu, 0x0Du, 0x0Eu
+    };
+    uint8_t  nonce32[TFW_ALIAS_NONCE_LEN];
+    uint8_t  out[256], outlen = 0u, status = 0u, seq = 0u;
+    uint8_t  wire[64];
+    unsigned n;
+    int      st;
+
+    for (unsigned i = 0u; i < sizeof nonce32; i++) {
+        nonce32[i] = (uint8_t)(0xC0u ^ i);
+    }
+
+    printf("store row, over the network: the Mega answers and attests over TCP:\n");
+    build_image(app, 2u, -1);
+    tfw_nor_model_reset();
+    nor_overrun = 0;
+    build_eeprom_state(TFW_BOOT_STATE_GOOD, TFW_BOOT_OTA_IDLE);
+    boot_with_store(boot, 2u);
+    provision_netcfg();
+    attach_eth();
+    check(run_until(app_booted, boot_store_budget()), "the image boots");
+    check(run_until(net_up, BUDGET_NET_UP),
+          "it connects out through the W5100 and the harness takes the connection");
+
+    /* The enrolment ids: what the part holds and the profile it runs under. */
+    st = net_exchange_rsp(++seq, TFW_CMD_CAPS, NULL, 0u, BUDGET_NET_FRAME, out, &outlen);
+    check(st == TFW_OK && outlen > 0u, "CAPS over TCP answers");
+    st = net_exchange_rsp(++seq, TFW_CMD_APP_INFO, NULL, 0u, BUDGET_NET_FRAME, out, &outlen);
+    printf("  APP_INFO answered %d (%u bytes)\n", st, (unsigned)outlen);
+    check(st == TFW_OK && outlen > 0u, "APP_INFO over TCP answers");
+
+    /* The attestation ids, each with the harness's nonce. */
+    st = net_exchange_rsp(++seq, TFW_CMD_ATTEST, nonce16, sizeof nonce16,
+                          boot_store_budget(), out, &outlen);
+    printf("  ATTEST answered %d (%u bytes)\n", st, (unsigned)outlen);
+    check(st >= 0 && st != TFW_ERR_UNKNOWN_CMD, "ATTEST over TCP is admitted and answered");
+    if (st == TFW_OK) {
+        check(holds_bytes(out, outlen, nonce16, sizeof nonce16),
+              "and the evidence carries the harness's nonce");
+    }
+    st = net_exchange_rsp(++seq, TFW_CMD_ATTEST_CERT, nonce32, sizeof nonce32,
+                          boot_store_budget(), out, &outlen);
+    printf("  ATTEST_CERT answered %d (%u bytes)\n", st, (unsigned)outlen);
+    check(st >= 0 && st != TFW_ERR_UNKNOWN_CMD, "ATTEST_CERT over TCP is admitted and answered");
+    if (st == TFW_OK) {
+        check(outlen > 3u, "and page 0 of the alias certificate comes back");
+    }
+    st = net_exchange_rsp(++seq, TFW_CMD_ATTEST_CSR, nonce32, sizeof nonce32,
+                          boot_store_budget(), out, &outlen);
+    printf("  ATTEST_CSR answered %d (%u bytes)\n", st, (unsigned)outlen);
+    check(st >= 0 && st != TFW_ERR_UNKNOWN_CMD, "ATTEST_CSR over TCP is admitted and answered");
+    if (st == TFW_OK) {
+        check(outlen == 64u, "and the answer is the 64-byte r||s over the nonce's CSR");
+    }
+
+    /* Off the list: the link's refusal, and the connection carries on. */
+    st = net_exchange(++seq, TFW_CMD_SYS_INFO, NULL, 0u, BUDGET_NET_FRAME);
+    check(st == TFW_ERR_UNKNOWN_CMD, "SYS_INFO over TCP gets the link's refusal");
+    st = net_exchange(++seq, TFW_CMD_OTA_AUTH, staged_auth, (uint8_t)sizeof staged_auth,
+                      BUDGET_NET_FRAME);
+    check(st == TFW_ERR_UNKNOWN_CMD, "OTA_AUTH over TCP gets the link's refusal");
+    {
+        const uint8_t mode = 0u;
+
+        st = net_exchange(++seq, TFW_CMD_OTA_ACTIVATE, &mode, 1u, BUDGET_NET_FRAME);
+        check(st == TFW_ERR_UNKNOWN_CMD, "OTA_ACTIVATE over TCP gets the link's refusal");
+    }
+    check(memcmp(&tfw_nor_model_mem()[TFW_OTA_STORE_MARK_ADDR], "TFSG", 4u) != 0,
+          "and no MARK is written");
+    st = net_exchange(++seq, TFW_CMD_CAPS, NULL, 0u, BUDGET_NET_FRAME);
+    check(st == TFW_OK, "the connection answers CAPS after the refusals");
+
+    /* Side by side: the UART answers while the TCP connection is open. */
+    from_device_n = 0u;
+    n = frame_request(wire, ++seq, TFW_CMD_CAPS, NULL, 0u);
+    send(wire, n);
+    wait_for_seq = seq;
+    run_until(response_arrived, BUDGET_EXCHANGE);
+    check(find_response(seq, &status, out, &outlen) && status == TFW_OK,
+          "CAPS over serial answers with the TCP connection open");
+    check(w5x_model_sock(W5X_S0_SR) == W5X_SR_ESTAB, "and the TCP connection is still up");
+    st = net_exchange(++seq, TFW_CMD_CAPS, NULL, 0u, BUDGET_NET_FRAME);
+    check(st == TFW_OK, "and TCP answers again after the serial exchange");
+    check(eth_overrun == 0, "no W5100 frame ran past four bytes under its select");
+}
+
 int main(int argc, char **argv)
 {
     elf_firmware_t boot, app;
@@ -3428,6 +3553,12 @@ int main(int argc, char **argv)
     }
     if (argc > 3 && strcmp(argv[3], "net-gate") == 0) {
         test_an_element_tier_activate_refuses_without_a_session(&boot, &app);
+        store_bus_report();
+        printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
+        return failures ? 1 : 0;
+    }
+    if (argc > 3 && strcmp(argv[3], "net-attest") == 0) {
+        test_the_mega_answers_and_attests_over_tcp(&boot, &app);
         store_bus_report();
         printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
         return failures ? 1 : 0;
