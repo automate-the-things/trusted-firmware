@@ -55,12 +55,11 @@ main on 2026-11-16 (#459). Every test is a `RUN_TEST` in the file named;
    `boot/hal/cortex-m/mcxn94x/mcxn_flash.c` into the platform sector, proved
    by a new case in `test/unit/test_mcxn94x_eeprom.c`; host-only, but it
    touches tfw-boot's platform block, so the design is the owner's call.
-2. **EdgeLock DICE tier**: a driver for the EdgeLock secure subsystem under
-   `src/hal/cortex-m/mcxn94x/` (and the boot side under
-   `boot/hal/cortex-m/mcxn94x/`), a new tier in `profile.mk` `BOARD_TIERS`,
-   proved by a new `test/unit/test_mcxn94x_els.c` against a model; needs the
-   NXP reference manual (nxp.com refused the lane), so an owner decision on
-   the source first, then a board run.
+2. **EdgeLock DICE tier**: **done** (#1445) on the host: the ELS driver
+   `src/hal/cortex-m/mcxn94x/els.c` and its boot side under
+   `boot/hal/cortex-m/mcxn94x/`, proven by `test/unit/test_mcxn94x_els.c`
+   against a model, and the `enclave` tier in `profile.mk` `BOARD_TIERS`
+   (#426); its board run is slice 3's.
 3. **First run on the board**: `make board-record`, `make boot-flash` and
    `make flash` on a FRDM-MCXN947 over the MCU-Link, the link answering on
    LPUART4; needs hardware: the board is at the bench, "Arrived", not yet
