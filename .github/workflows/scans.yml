@@ -1,4 +1,4 @@
-# scans-template: v1.1.0 (customized): the scheduled scans on main, every check that fails on the state of the world rather than on a change.
+# scans-template: v1.1.1 (customized): the scheduled scans on main, every check that fails on the state of the world rather than on a change.
 # v1.1.1 (2026-12-04, ci-template v1.81): the reusable workflow's output
 # `issue` is the `security` issue this run opened or commented on (empty
 # when it wrote none); nightly.yml passes it to failure-issue.yml.
