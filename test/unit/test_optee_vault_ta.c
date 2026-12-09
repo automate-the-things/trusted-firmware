@@ -177,9 +177,23 @@ static int rng_stuck(void *ctx, uint8_t *out, size_t len)
 }
 
 static int alloc_fail;
+/* Blocks the core holds: alloc_t adds one, release_t takes one away. */
+static long alloc_live;
 static void *alloc_t(size_t n)
 {
-    return alloc_fail ? NULL : malloc(n);
+    void *p = alloc_fail ? NULL : malloc(n);
+    if (p != NULL) {
+        alloc_live++;
+    }
+    return p;
+}
+
+static void release_t(void *p)
+{
+    if (p != NULL) {
+        alloc_live--;
+    }
+    free(p);
 }
 
 static const tfw_vault_id_t client_a = {TEE_LOGIN_APPLICATION, {0xA1, 0x01}};
@@ -194,7 +208,8 @@ static void vault_up(tfw_vault_rng_fn rng)
     rng_state = 1;
     rng_fail = 0;
     alloc_fail = 0;
-    tfw_vault_init(&vault, &maint, rng, NULL, alloc_t, free);
+    alloc_live = 0;
+    tfw_vault_init(&vault, &maint, rng, NULL, alloc_t, release_t);
 }
 
 static void store_ok(const tfw_vault_id_t *who, const char *s, uint8_t *h)
@@ -415,6 +430,41 @@ static void test_a_wipe_without_memory_still_retires_the_handle(void)
     TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_GENERIC,
                             tfw_vault_store(&vault, &client_a, (const uint8_t *)"two", 3, h2, HS));
     tfw_vault_fini(&vault);
+}
+
+/*
+ * Store and wipe up to TFW_VAULT_RETIRED_MAX handles, one wipe without
+ * memory (its zeroed item counts too) and the last item left live: every
+ * handle differs, the next STORE answers OUT_OF_MEMORY, wiping the live item
+ * still works and leaves the records at the cap, and fini frees every block.
+ */
+static void test_store_is_refused_once_the_retired_records_reach_the_cap(void)
+{
+    static uint8_t seen[TFW_VAULT_RETIRED_MAX][HS];
+    vault_up(rng_mix);
+    for (size_t i = 0; i < TFW_VAULT_RETIRED_MAX; i++) {
+        store_ok(&client_a, "k", seen[i]);
+        for (size_t j = 0; j < i; j++) {
+            TEST_ASSERT_NOT_EQUAL(0, memcmp(seen[i], seen[j], HS));
+        }
+        if (i + 1 < TFW_VAULT_RETIRED_MAX) {
+            alloc_fail = (i == 1);
+            TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SUCCESS,
+                                    tfw_vault_wipe(&vault, &client_a, seen[i], HS));
+            alloc_fail = 0;
+        }
+    }
+    uint8_t h[HS];
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_OUT_OF_MEMORY,
+                            tfw_vault_store(&vault, &client_b, (const uint8_t *)"k", 1, h, HS));
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SUCCESS,
+                            tfw_vault_wipe(&vault, &client_a, seen[TFW_VAULT_RETIRED_MAX - 1], HS));
+    TEST_ASSERT_EQUAL_INT32(TFW_VAULT_RETIRED_MAX, alloc_live);
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_OUT_OF_MEMORY,
+                            tfw_vault_store(&vault, &client_a, (const uint8_t *)"k", 1, h, HS));
+    TEST_ASSERT_EQUAL_INT32(TFW_VAULT_RETIRED_MAX, alloc_live);
+    tfw_vault_fini(&vault);
+    TEST_ASSERT_EQUAL_INT32(0, alloc_live);
 }
 
 static void test_store_refuses_bad_parameters_and_keeps_nothing(void)
@@ -1198,6 +1248,7 @@ int main(void)
     RUN_TEST(test_a_wiped_handle_is_drawn_again_not_reissued);
     RUN_TEST(test_a_handle_wiped_by_wipe_all_is_never_reissued);
     RUN_TEST(test_a_wipe_without_memory_still_retires_the_handle);
+    RUN_TEST(test_store_is_refused_once_the_retired_records_reach_the_cap);
     RUN_TEST(test_store_refuses_bad_parameters_and_keeps_nothing);
     RUN_TEST(test_maintenance_is_refused_to_ordinary_sessions);
     RUN_TEST(test_maintenance_identity_counts_and_wipes_all);

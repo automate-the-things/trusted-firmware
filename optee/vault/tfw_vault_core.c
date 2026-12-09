@@ -138,6 +138,7 @@ void tfw_vault_init(tfw_vault_t *v, const tfw_vault_id_t *maint, tfw_vault_rng_f
 {
     v->items = NULL;
     v->retired = NULL;
+    v->drawn = 0;
     v->maint = *maint;
     v->rng = rng;
     v->rng_ctx = rng_ctx;
@@ -174,6 +175,9 @@ uint32_t tfw_vault_store(tfw_vault_t *v, const tfw_vault_id_t *client, const uin
         len < TFW_VAULT_TA_ITEM_MIN || len > TFW_VAULT_TA_ITEM_MAX) {
         return TFW_VAULT_TA_BAD_PARAMETERS;
     }
+    if (v->drawn >= TFW_VAULT_RETIRED_MAX) {
+        return TFW_VAULT_TA_OUT_OF_MEMORY;
+    }
     tfw_vault_item_t *it = v->alloc(sizeof(*it) + len);
     if (it == NULL) {
         return TFW_VAULT_TA_OUT_OF_MEMORY;
@@ -189,6 +193,7 @@ uint32_t tfw_vault_store(tfw_vault_t *v, const tfw_vault_id_t *client, const uin
     memcpy(it->bytes, bytes, len);
     it->next = v->items;
     v->items = it;
+    v->drawn++;
     memcpy(handle, it->handle, TFW_VAULT_TA_HANDLE_SIZE);
     return TFW_VAULT_TA_SUCCESS;
 }
