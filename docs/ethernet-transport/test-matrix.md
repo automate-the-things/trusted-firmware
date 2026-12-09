@@ -73,7 +73,8 @@ reads the same with either.
 
 Before any board run, `make integration-test-boot` rehearses items 3 to 6 on
 the simulator: its `net-attest` mode runs the Mega's default image (`ETH=1`,
-W5100, `CRYPTO=auto`) under simavr against the W5100 model, with the harness
+W5100, `CRYPTO=auto`), with the example application linked so APP_INFO has a
+profile to answer, under simavr against the W5100 model, with the harness
 as the TCP peer the device dials, and checks CAPS, APP_INFO and the
 attestation ids are answered, SYS_INFO, OTA_AUTH and OTA_ACTIVATE are refused
 with the connection kept, and serial answers beside it (#55). It is not the
