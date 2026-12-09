@@ -278,6 +278,23 @@ else
 $(error unknown CRYPTO tier "$(CRYPTO)" -- expected none, soft, atecc608a, auto or optiga$(if $(ARCH_CRYPTO_TIERS), or $(ARCH_CRYPTO_TIERS) on $(ARCH)))
 endif
 
+# The TF-M identity backend (#608 slice 5), by file selection: TFM_NS=1 on a board whose profile.mk names TFM_IDENTITY_SRCS links the non-secure client of the DICE partition (src/tz/dice_client_psa.c), which answers ATTEST, ATTEST_CERT and ATTEST_CSR through psa_call, and CAPS reports TFW_CRYPTO_TRUSTZONE (owner question 323).
+# The soft builders stay linked, their three handlers renamed out of the dispatch's way, and the provider's tier is renamed under the client's, so commands.def and the C carry no conditional.
+# TFM_NS_INCLUDE is the non-secure interface make tfm-secure installs (psa/client.h, psa_manifest/sid.h), TFM_NS_LIBS its psa_call; the TF-M image layout and signing are slice 9's.
+TFM_NS ?= 0
+ifeq ($(TFM_NS),1)
+ifeq ($(strip $(TFM_IDENTITY_SRCS)),)
+$(error TFM_NS=1: $(BOARD) has no TF-M identity backend (TFM_IDENTITY_SRCS in its profile.mk))
+endif
+ifeq ($(wildcard $(TFM_NS_INCLUDE)/psa/client.h),)
+$(error TFM_NS=1 needs TFM_NS_INCLUDE, the interface/include directory make tfm-secure installs, with psa/client.h in it)
+endif
+TFM_NS_SRCS := $(TFM_IDENTITY_SRCS)
+else
+TFM_NS_SRCS :=
+TFM_NS_LIBS :=
+endif
+
 # The SUIT manifest reader and activation gate, by file selection: on the element tier, whose stored image key verifies the manifest's ES256, and only on a board whose profile.mk opts in with OTA_MANIFEST := 1, the ATmega2560 today.
 ifneq ($(filter $(BOARD),atmega328p atmega32u4),)
 ifeq ($(OTA_MANIFEST),1)
@@ -436,7 +453,7 @@ FW_SRCS := $(sort \
   src/caps/sys.c src/caps/gpio.c src/caps/sched.c \
   src/caps/analog.c $(STORAGE_SRCS) $(EEPROM_HAL_SRCS) src/caps/attest.c \
   $(PULSE_SRCS) $(PWM_SRCS) $(BUS_SRCS) $(BUS_HELD_SRCS) $(TONE_SRCS) $(PROV_SRCS) \
-  $(CRYPTO_SRCS) $(ALIAS_SRCS) $(AUTH_SRCS) $(MANIFEST_SRCS) $(STAGE_SRCS) $(OTACTL_SRCS) $(HSM_SRCS) \
+  $(CRYPTO_SRCS) $(ALIAS_SRCS) $(TFM_NS_SRCS) $(AUTH_SRCS) $(MANIFEST_SRCS) $(STAGE_SRCS) $(OTACTL_SRCS) $(HSM_SRCS) \
   $(BOARD_DIR)/board.c $(UART_SRCS) $(ARCH_FW_SRCS) $(ETH_MAC_SRCS) \
   $(filter-out $(HAL_OPTIONAL),$(wildcard $(HAL_DIR)/*.c $(if $(HAL_SOC_DIR),$(HAL_SOC_DIR)/*.c))))
 
@@ -484,6 +501,16 @@ $(FW_DIR)/src/crypto/soft/provider.o: FW_CFLAGS += $(call CRYPTO_RENAME,soft)
 $(FW_DIR)/src/crypto/soft/verify_p256.o: FW_CFLAGS += -Isrc/third_party/micro-ecc \
                                          -Dtfw_crypto_verify_operator=tfw_crypto_soft_verify_p256
 endif
+# TFM_NS=1: the client answers the three attestation commands and the tier; the soft handlers and the provider's tier step aside under other names.
+ifeq ($(TFM_NS),1)
+$(patsubst %.c,$(FW_DIR)/%.o,$(TFM_NS_SRCS)): FW_CFLAGS += -I$(TFM_NS_INCLUDE) \
+  -Dtfw_dice_client_attest_cmd=tfw_attest_cmd -Dtfw_dice_client_cert_cmd=tfw_alias_cmd \
+  -Dtfw_dice_client_csr_cmd=tfw_csr_cmd -Dtfw_dice_client_tier=tfw_crypto_tier
+$(FW_DIR)/src/caps/attest.o: FW_CFLAGS += -Dtfw_attest_cmd=tfw_attest_soft_cmd
+$(FW_DIR)/src/caps/alias.o:  FW_CFLAGS += -Dtfw_alias_cmd=tfw_alias_soft_cmd
+$(FW_DIR)/src/caps/csr.o:    FW_CFLAGS += -Dtfw_csr_cmd=tfw_csr_soft_cmd
+$(patsubst %.c,$(FW_DIR)/%.o,$(CRYPTO_SRCS)): FW_CFLAGS += -Dtfw_crypto_tier=tfw_crypto_provider_tier
+endif
 # The STM32H5 provider turns the HASH, RNG and PKA clocks on through the SoC's RCC, named in the SoC's soc_regs.h, which it includes by its own name.
 $(FW_DIR)/src/crypto/stm32h5/provider.o: FW_CFLAGS += -I$(HAL_DIR)/stm32h5
 # The RP2350's flash EEPROM includes tfw-boot's flash helper by its own name, as the boot's files do: a path through hal/reads to lint-arch-leak as ESP-IDF.
@@ -521,7 +548,7 @@ $(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c
 endif
 
 $(TARGET).elf: $(FW_OBJS) $(APP_FW_OBJS) $(APP_FW_CONFIG)
-	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(FW_OBJS) $(APP_FW_OBJS)
+	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(FW_OBJS) $(APP_FW_OBJS) $(TFM_NS_LIBS)
 
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.
 $(TARGET).hex: $(TARGET).elf
