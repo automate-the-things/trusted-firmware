@@ -28,7 +28,7 @@
  * WHY A TEMPLATE. Every field of the TBS except three is the same in every
  * certificate this firmware will ever issue -- the algorithm identifiers, the
  * names, the validity, the extension's OID and every DER length around it. A
- * template is 249 bytes of flash and a table of steps for src/caps/tmpl.c to
+ * template is 264 bytes of flash and a table of steps for src/caps/tmpl.c to
  * walk; a general DER writer is a length stack, a two-pass size computation and
  * a class of bug where the lengths and the contents disagree. The builder is
  * already the largest thing this firmware gained; a general writer is not a
@@ -37,7 +37,7 @@
  * THE THREE HOLES are the serial number, the subject public key and the claims
  * set. The first two sit inside the prefix; the claims set is the last thing in
  * the TBS, so it is appended rather than patched, which is why the template
- * stops at 249 bytes and carries no room for it.
+ * stops at 264 bytes and carries no room for it.
  *
  * WHAT THE SPEC ASKS FOR THAT THIS CANNOT GIVE. Section 6.1.4 says the issuer
  * MUST ensure that non-constant elements of the extension contributed to the
@@ -148,7 +148,9 @@ static void put_int(tfw_emit_t *e, const uint8_t *v)
 }
 
 /* Whether the certificate is SOFT_STEPS's rather than STEPS's. Only the
- * software root sets notSecure; every other tier leaves the flags clear. */
+ * software root sets notSecure and names the software root type in
+ * vendorInfo; every other tier leaves the flags clear and names a hardware
+ * root. */
 static uint8_t soft_root(const tfw_alias_parts_t *p)
 {
     return (uint8_t)(p->tier == TFW_CRYPTO_SOFTWARE);
