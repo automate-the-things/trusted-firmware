@@ -104,8 +104,8 @@ left needs a board, another project or an owner decision.
    says and recorded there. Nothing waits on it.
 6. **Coordinator or owner, docs only.** The row's 328P figure in
    `docs/SPEC.md` (18 036 / 16 384 bytes, 1 652 over) predates the measurement
-   in [Flash and RAM](#flash-and-ram) (21 612 / 16 384 bytes, 5 228 over, and
-   97 bytes over in RAM). One sentence of `docs/SPEC.md`, docs only, with no
+   and the #55 Q1 answer in [Flash and RAM](#flash-and-ram) (the element tier
+   with `ETH=1` now fits: 21 852 / 28 672 bytes, RAM 1 014 / 1 024). One sentence of `docs/SPEC.md`, docs only, with no
    test to add. The lane's policy guards that file.
 
 When slices 1 and 2 close, and 3 to 5 are ruled on or run, the row's status
@@ -171,16 +171,18 @@ change to `shipped` is the owner's.
 
 ## Flash and RAM
 
-Measured on main 48d85486 with avr-gcc 14.2.0 by `make firmware`'s size check,
-against each board's flash and RAM budgets: 16 384 and 1 024 bytes on the
-ATmega328P, 65 536 and 2 048 on the ATmega2560. The Mega builds `ETH=1` by
+Measured with avr-gcc 14.2.0 by `make firmware`'s size check, against each
+board's flash and RAM budgets: 28 672 and 1 024 bytes on the ATmega328P
+(#55 Q1, ruling 1881: the flash budget is the application region below
+tfw-boot), 65 536 and 2 048 on the ATmega2560. The 328P rows were measured on
+the #55 Q1 branch, the Mega's on main 48d85486. The Mega builds `ETH=1` by
 default, so its serial-only rows pass `ETH=0`; `auto` is the default crypto.
 
 | Image | Flash / budget | RAM / budget | Result |
 |---|---|---|---|
-| ATmega328P, `CRYPTO=atecc608a` | 16 138 / 16 384 | 987 / 1 024 | passes |
-| ATmega328P, `CRYPTO=atecc608a ETH=1` (W5100) | 21 612 / 16 384 | 1 121 / 1 024 | **over by 5 228 and 97** |
-| ATmega328P, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 21 668 / 16 384 | 1 121 / 1 024 | **over by 5 284 and 97** |
+| ATmega328P, `CRYPTO=atecc608a` | 16 286 / 28 672 | 875 / 1 024 | passes |
+| ATmega328P, `CRYPTO=atecc608a ETH=1` (W5100) | 21 852 / 28 672 | 1 014 / 1 024 | passes |
+| ATmega328P, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 21 906 / 28 672 | 1 014 / 1 024 | passes |
 | ATmega2560, `CRYPTO=atecc608a ETH=0` | 18 626 / 65 536 | 1 058 / 2 048 | passes |
 | ATmega2560, `CRYPTO=atecc608a ETH=1` (W5100) | 28 802 / 65 536 | 1 210 / 2 048 | passes |
 | ATmega2560, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 28 858 / 65 536 | 1 210 / 2 048 | passes |
@@ -190,8 +192,14 @@ default, so its serial-only rows pass `ETH=0`; `auto` is the default crypto.
 | ATmega2560, `ETH=1 DHCP=1` | 41 322 / 65 536 | 1 520 / 2 048 | passes |
 
 Owner ruling 2026-10-17 made the 328P element-only and refuses
-`CRYPTO=soft` on it at build time. No 328P row builds Ethernet: its one tier,
-the element, is over both its flash and its RAM budget with `ETH=1`.
+`CRYPTO=soft` on it at build time. Its one tier, the element, builds Ethernet
+since #55 Q1 (option (a), ruling 1881): the flash budget is the 28 672-byte
+application region, and 112 bytes of RAM were trimmed to fit. The handoff
+keeps no CDI copy on a tier whose provider never reads one
+(`src/core/handoff_cdi_none.c`, 32 bytes), and the 328P's UART rings are 32
+(RX) and 16 (TX) bytes, not 64 and 64 (`boards/atmega328p/board_profile.h`
+says why neither loses a byte, 80 bytes). `make firmware-matrix` builds both
+`ETH=1` rows.
 
 On the Mega's `CRYPTO=atecc608a` image, Ethernet costs 10 176 bytes of flash and
 152 of RAM. The DHCP client costs 4 030 bytes of flash and 44 of RAM on both Mega
