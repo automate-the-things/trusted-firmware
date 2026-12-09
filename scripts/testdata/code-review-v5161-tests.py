@@ -28,7 +28,11 @@ import tempfile
 HERE = pathlib.Path(__file__).resolve().parent
 WORKFLOW = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else HERE.parent / "code-review.yml"
 README = HERE.parent / "README.md"
-CEILING = 480_000
+# Local: the template's ceiling is 480,000 and the v5.19.0 template is
+# 479,959 bytes. This repository's copy adds the config-only class's patch
+# count check to CONFIG_ONLY_PR (311 bytes), so its ceiling is 481,000;
+# GitHub's own workflow limit is 512 KiB.
+CEILING = 481_000
 FAILS = []
 
 
