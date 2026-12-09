@@ -165,7 +165,9 @@ for ref in $refs; do
   # takes it without the fraction and the zone name. A never-tagged image
   # reports the zero time, a large negative number.
   # An image whose tag time cannot be read is kept: its age is not known.
-  if ! tagged=$(dk image inspect -f '{{.Metadata.LastTagTime}}' "$ref" 2>/dev/null); then
+  # v6: so is one whose inspect succeeds but prints nothing (`date -d ""` is
+  # today's midnight, which would age it from then).
+  if ! tagged=$(dk image inspect -f '{{.Metadata.LastTagTime}}' "$ref" 2>/dev/null) || [ -z "$tagged" ]; then
     echo "keep  image $ref (its tag time could not be read)"
     continue
   fi

@@ -295,6 +295,12 @@ class TestReaper(unittest.TestCase):
         self.assertIn("keep  image tf-xit:aaaa (its tag time could not be read)", got.stdout)
         self.assertEqual(self.removals(), [])
 
+    def test_an_image_whose_tag_time_is_empty_is_kept(self):
+        got = self.reap({"images": [dict(IMAGE, tagged="")]})
+        self.assert_reaped(got, 0, 0)
+        self.assertIn("keep  image tf-xit:aaaa (its tag time could not be read)", got.stdout)
+        self.assertEqual(self.removals(), [])
+
     def test_a_container_whose_inspect_does_not_answer_is_kept(self):
         fixture = json.loads(json.dumps(STACK))
         fixture["containers"][0]["hang"] = True
