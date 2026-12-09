@@ -93,6 +93,7 @@ tfw_status_t tfw_app_runner_evidence(uint8_t out[TFW_APP_EVIDENCE_LEN])
 static unsigned     s_calls;
 static psa_handle_t s_handle;
 static psa_status_t s_force;  /* PSA_SUCCESS: hand over; else answer this */
+static uint8_t      s_short0; /* nonzero: out[0] comes back one byte short */
 
 psa_status_t psa_call(psa_handle_t handle, int32_t type,
                       const psa_invec *in_vec, size_t in_len,
@@ -126,6 +127,9 @@ psa_status_t psa_call(psa_handle_t handle, int32_t type,
         size_t         n;
         const uint8_t *b = psa_fake_written((uint32_t)i, &n);
 
+        if (i == 0u && s_short0 && n > 0u) {
+            n--;
+        }
         if (n > 0u) {
             memcpy(out_vec[i].base, b, n);
         }
@@ -182,6 +186,7 @@ void setUp(void)
     s_calls       = 0u;
     s_handle      = 0;
     s_force       = PSA_SUCCESS;
+    s_short0      = 0u;
 }
 
 void tearDown(void) {}
@@ -419,6 +424,25 @@ void test_a_failed_nonce_forgets_the_last_evidence_and_certificate(void)
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, run(tfw_dice_client_cert_cmd, &page, 1u, out, &n));
 }
 
+/* A short alias-cert header is refused before any of it is read. */
+void test_alias_cert_short_header_is_refused(void)
+{
+    uint8_t out[TFW_MAX_PAYLOAD];
+    uint8_t n;
+    uint8_t page = 0u;
+
+    init_core();
+    s_short0 = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, run(tfw_dice_client_cert_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
+    TEST_ASSERT_EQUAL_UINT8(0u, n);
+    TEST_ASSERT_EQUAL_UINT(1u, s_calls);
+    s_short0 = 0u;
+    /* No certificate is held: a page request is refused without a call. */
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, run(tfw_dice_client_cert_cmd, &page, 1u, out, &n));
+    TEST_ASSERT_EQUAL_UINT8(0u, n);
+    TEST_ASSERT_EQUAL_UINT(1u, s_calls);
+}
+
 /* ---- the evidence emitter (slice 6) --------------------------------------------- */
 
 /*
@@ -526,5 +550,6 @@ int main(int argc, char **argv)
     RUN_TEST(test_a_core_refusal_reaches_the_wire_unchanged);
     RUN_TEST(test_a_psa_framework_error_is_a_crypto_failure);
     RUN_TEST(test_a_failed_nonce_forgets_the_last_evidence_and_certificate);
+    RUN_TEST(test_alias_cert_short_header_is_refused);
     return UNITY_END();
 }

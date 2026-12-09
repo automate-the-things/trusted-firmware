@@ -28,7 +28,7 @@ read at one commit each:
 | Pin table | `zephyrproject-rtos/hal_stm32` @ `9dd7ccaefb5df6bf750d4d52cfd4b88eed2d0923` | `dts/st/h5/stm32h573iikxq-pinctrl.dtsi` |
 
 The repositories are on github.com. The reference manual RM0481 and the
-datasheet DS14053 have not been read, so a register's behaviour that only they
+datasheet DS14121 have not been read, so a register's behaviour that only they
 state is **not confirmed** and is named below where the port leans on it.
 
 ## The board
@@ -37,7 +37,7 @@ state is **not confirmed** and is named below where the port leans on it.
 |---|---|---|
 | Board id | `0x43`, recorded in [`board-id-registry.md`](board-id-registry.md) | `boards/stm32h573i-dk/board_profile.h` |
 | MCU | STM32H573II | UM3143, *Discovery kit with STM32H573II MCU*, introduction; revision and section not confirmed |
-| Core | Arm Cortex-M33 with TrustZone, 250 MHz | ST product page *STM32H573II* (a web page, no document number); not confirmed against the datasheet DS14053 |
+| Core | Arm Cortex-M33 with TrustZone, 250 MHz | ST product page *STM32H573II* (a web page, no document number); not confirmed against the datasheet DS14121 |
 | Flash | 2 Mbytes at `0x08000000` (Non-secure alias), two banks of 1 Mbyte, 8 Kbyte sectors | CMSIS header: `FLASH_BASE_NS`, `FLASH_SIZE_DEFAULT`, `FLASH_BANK_SIZE`, `FLASH_SECTOR_SIZE` |
 | RAM | 640 Kbytes; the port uses SRAM1, 256 Kbytes at `0x20000000` | ST product page *STM32H573II*; CMSIS header: `SRAM1_BASE_NS`, `SRAM1_SIZE` |
 | Debug probe | STLINK-V3EC on the board, with mass storage, a Virtual COM port and a debug port | UM3143, introduction (features) |
@@ -91,7 +91,7 @@ is in [`../reference/README.md`](../reference/README.md).
 | | | Source |
 |---|---|---|
 | Kernel clock | HCLK (CCIPR5 ADCDACSEL 0), so no PLL starts and `TFW_CM_CPU_HZ` stays the core's: 64 MHz | `stm32h5xx_ll_rcc.h` `LL_RCC_ADCDAC_CLKSOURCE_HCLK` |
-| ADC clock | the kernel clock over 2 (CCR CKMODE 0, PRESC 1): 32 MHz. The ADC's highest clock is in DS14053, not read, so the slower of the dividers that need no PLL is taken | `stm32h5xx_ll_adc.h` `LL_ADC_CLOCK_ASYNC_DIV2` |
+| ADC clock | the kernel clock over 2 (CCR CKMODE 0, PRESC 1): 32 MHz. The ADC's highest clock is in DS14121, not read, so the slower of the dividers that need no PLL is taken | `stm32h5xx_ll_adc.h` `LL_ADC_CLOCK_ASYNC_DIV2` |
 | Sample time | 640.5 ADC clock cycles on every channel, the longest, so a high-impedance source settles: about 20 µs a sample | `stm32h5xx_ll_adc.h` `LL_ADC_SAMPLINGTIME_640CYCLES_5` |
 | Bring-up | out of deep power-down, regulator on and 20 µs waited, single-ended calibration, 4 ADC clock cycles, ADEN then ADRDY; 12 bits, right aligned, single conversion, an overrun overwrites. INP0's pin switch (OR OP0) is on | HAL: `HAL_ADC_Init`, `ADC_Enable`, `HAL_ADCEx_Calibration_Start`; `stm32h5xx_ll_adc.h` `LL_ADC_DELAY_INTERNAL_REGUL_STAB_US`, `LL_ADC_DELAY_CALIB_ENABLE_ADC_CYCLES`, `LL_ADC_EnableChannel0_GPIO` |
 | Poll bound | 10 ms on the calibration, ADRDY and EOC, past each; a miss is `TFW_ERR_TIMEOUT` | the calibration's length is RM0481's, not read, so the longer bound is taken |
@@ -126,7 +126,7 @@ voltage, so it shows only that a high level reads high.
 count (no source wired on the bench; issue to file: wire a divider or the
 3V3/GND header pins to A0 to A5 and record the counts). `adc-ref internal`
 is refused on this build, so VREFINT cannot stand in for it. Also not
-confirmed against RM0481 and DS14053: the ADC's highest clock and so the
+confirmed against RM0481 and DS14121: the ADC's highest clock and so the
 divider; the calibration's length; that 640.5 cycles is the sample time a
 header source needs. The register model in `test/unit/test_stm32h5_adc.c`
 checks the order and the values written.
@@ -146,7 +146,7 @@ tfw-boot stm32h573i-dk flash   8756 / 32768    ram  8516 / 262144 (soft tier, p2
 
 | | | Source |
 |---|---|---|
-| TrustZone-M | yes: Armv8-M with the Security Extension | ST product page *STM32H573II*; not confirmed against DS14053 |
+| TrustZone-M | yes: Armv8-M with the Security Extension | ST product page *STM32H573II*; not confirmed against DS14121 |
 | ST's secure world | **STM32Trust TEE Secure Manager** (STM32TRUSTEE-SM): a PSA-compliant secure world for Armv8-M, with secure boot, cryptography, internal trusted storage, initial attestation and firmware update. **Not taken** as this project's secure world | UM3254, *Secure Manager for STM32H573xx microcontrollers*, Rev 8, August 2025; section not confirmed. Feature list also on ST's STM32TRUSTEE-SM page |
 | Secure Manager access kit | X-CUBE-SEC-M-H5, distributed under export-control conditions | ST's STM32TRUSTEE-SM page |
 | Certification targets | PSA Certified Level 3 and SESIP 3 are the part's targets; the SESIP guidance is UM3238 | ST product page *STM32H573II*; UM3238, *STM32H573xx STM32TrusteeSM security guidance for SESIP 3 certification*, revision not confirmed |
@@ -258,6 +258,44 @@ bench node, not in the repository.
   external, BORRSTF as power-on and the watchdog flags as the watchdog;
   `peerBoards["stm32h573i-dk"]` expects unknown after the probe's reset.
   Not run on the board since: nothing is open.
+
+## TF-M bench run (slice 9)
+
+Not run yet: #608's slice 9 hardware gate is the owner's. Everything a host can
+check is in place, so after the option bytes the run is the commands below, in
+this order. `<serial>` is the kit's ST-LINK serial, `<port>` its console.
+
+1. **The board record.** `make board-record BOARD=stm32h573i-dk
+   CM_PROBE_SERIAL=<serial>` reads the whole flash and the option bytes into
+   `build/records/`; it writes nothing.
+2. **TZEN and the secure watermark: the owner's action only (CA 583).** The
+   owner sets TrustZone on and the secure-area watermarks in the option bytes.
+   No lane does this and no file here carries a command for it. Then step 1
+   again: `make tfm-flash` reads TZEN from the newest record (`0xB4` on, the
+   factory `0xC3` off) and refuses while it shows off.
+3. **The secure image.** `make tfm-secure BOARD=stm32h573i-dk` builds BL2
+   (MCUboot) and TF-M v2.3.1 with our DICE partition.
+4. **The firmware.** Our application, linked for TF-M's non-secure slot and
+   MCUboot-signed with TF-M's test key (`TFM_NS_IMAGE`); `make tfm-image-set
+   BOARD=stm32h573i-dk TFM_NS_IMAGE=<signed image>` gathers BL2, the secure
+   image and it with their addresses from the build's `flash_layout.h`
+   (`scripts/tfm-flash-layout.sh`) and their SHA-256 list.
+5. **The write.** `make tfm-flash BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>`
+   writes the three and reads each back. It refuses without a whole record,
+   when the record does not show TZEN on, or when the set does not match its
+   list (not one build). It writes no option byte, RDP, watermark, OTP or key.
+6. **The wire.** `make hw-test BOARD=stm32h573i-dk PORT=<port>
+   CM_PROBE_SERIAL=<serial> HW_TFM=1` runs the tfwctl suite, then
+   `xkms/e2e/tfm_wire_test.go`: `ATTEST`, `ATTEST_CERT` and `ATTEST_CSR` over
+   the wire, and the enrolment through device-attest-01 accepted by go-xkms.
+
+What the run shows and what it does not:
+
+- **Development evidence, not DICE layer 0 (plan Q6).** The part has no DICE
+  engine in ROM; the chain starts at BL2 in flash, so the relying party admits
+  it as not secure, and nothing from this board is production evidence.
+- **BL2 runs TF-M's test keys (plan Q8, open).** Nothing is provisioned; which
+  keys a production board carries is the owner's question.
 
 ## Feature matrix
 

@@ -44,7 +44,7 @@ needs a record of:
   The documents are:
   - RM0481, the STM32H563/H573 reference manual (product state, option bytes,
     TrustZone, HDP, the boot paths);
-  - DS14053, the STM32H573xx datasheet;
+  - DS14121, the STM32H573xx datasheet;
   - UM3143, *Discovery kit with STM32H573II MCU*;
   - UM3254, *Secure Manager for STM32H573xx microcontrollers* (Rev 8, August
     2025, per the board page);
@@ -61,7 +61,7 @@ needs a record of:
     `tcg-dice-UCCS-evidence`.
 - **What the board is** (board page): an STM32H573II, a Cortex-M33 with
   TrustZone-M, 2 MB of flash and 640 KB of RAM (neither confirmed against
-  DS14053), an on-board STLINK-V3EC with a Virtual COM port, and 10/100 Ethernet
+  DS14121), an on-board STLINK-V3EC with a Virtual COM port, and 10/100 Ethernet
   from the MCU's MAC. It is an upstream TF-M platform at v2.3.1 (ADR #15).
 
 ## Requirements (audit, #460)
@@ -114,7 +114,7 @@ started.
 3. The same first run on the NUCLEO-H563ZI, recorded in
    `docs/boards/nucleo-h563zi.md`; needs hardware.
 4. Replace every "to confirm" in this ADR and `docs/boards/stm32h573i-dk.md`
-   with cited sections of RM0481, DS14053, UM3143, UM3254, UM3238 and UM2237;
+   with cited sections of RM0481, DS14121, UM3143, UM3254, UM3238 and UM2237;
    needs a lane with network access (open question 9), docs only.
 5. **Landed (#579, #582, #584).** An Ethernet MAC driver for the STM32H5:
    `src/hal/cortex-m/stm32h5/hal_eth_mac.c` with lwIP under
@@ -290,7 +290,7 @@ no longer offered for this board.
    implements them, or must the revision a port reads be pinned elsewhere?
 8. **Board id.** The board takes an id in the Cortex-M range `0x40`–`0x7F`
    when the port starts. Allocated then, or now?
-9. **The ST documents.** RM0481, DS14053, UM3143, UM3254, UM3238 and UM2237 could
+9. **The ST documents.** RM0481, DS14121, UM3143, UM3254, UM3238 and UM2237 could
    not be read. Should a lane with network access fetch them and replace every
    "to confirm" here and on the board page before the port starts?
 
