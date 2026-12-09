@@ -202,6 +202,24 @@ static void test_every_key_block_used_leaves_none_unused(void)
     TEST_ASSERT_EQUAL_INT(EFUSE_BLK_KEY_MAX, esp_efuse_find_unused_key_block());
 }
 
+/* Every bit position of a source byte burns alone, bit 7 included: the
+ * blob burn reads each source bit unsigned and LSB first. */
+static void test_each_source_bit_burns_only_its_own_bit(void)
+{
+    uint8_t key[32];
+    uint8_t back[32];
+
+    memset(key, 0, sizeof key);
+    for (unsigned i = 0; i < 8u; i++) {
+        key[i] = (uint8_t)(1u << i);
+    }
+    key[31] = 0x80u;
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_write_field_blob(ESP_EFUSE_KEY0, key, 256));
+    memset(back, 0xA5, sizeof back);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_read_field_blob(ESP_EFUSE_KEY0, back, 256));
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(key, back, sizeof key);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -216,5 +234,6 @@ int main(void)
     RUN_TEST(test_a_field_burn_with_no_field_is_refused);
     RUN_TEST(test_a_key_burn_protects_its_block);
     RUN_TEST(test_every_key_block_used_leaves_none_unused);
+    RUN_TEST(test_each_source_bit_burns_only_its_own_bit);
     return UNITY_END();
 }

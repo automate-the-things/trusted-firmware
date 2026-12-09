@@ -117,6 +117,13 @@ esp_err_t esp_efuse_read_field_cnt(const esp_efuse_desc_t *field[], size_t *out_
     return ESP_OK;
 }
 
+/* Bit n of the source blob, LSB first in each byte; unsigned throughout so
+ * -Wconversion's sign check holds under gcc. */
+static bool src_bit(const uint8_t *in, size_t n)
+{
+    return (((unsigned)in[n / 8u] >> (unsigned)(n % 8u)) & 1u) != 0u;
+}
+
 esp_err_t esp_efuse_write_field_blob(const esp_efuse_desc_t *field[], const void *src, size_t src_size_bits)
 {
     const uint8_t *in = src;
@@ -131,14 +138,14 @@ esp_err_t esp_efuse_write_field_blob(const esp_efuse_desc_t *field[], const void
     for (size_t n = 0; n < src_size_bits; n++) {
         unsigned blk, bit;
         locate(field, n, &blk, &bit);
-        if (((in[n / 8u] >> (n % 8u)) & 1u) && get_bit(blk, bit)) {
+        if (src_bit(in, n) && get_bit(blk, bit)) {
             return ESP_ERR_EFUSE_REPEATED_PROG;
         }
     }
     for (size_t n = 0; n < src_size_bits; n++) {
         unsigned blk, bit;
         locate(field, n, &blk, &bit);
-        if ((in[n / 8u] >> (n % 8u)) & 1u) {
+        if (src_bit(in, n)) {
             set_bit(blk, bit);
         }
     }
