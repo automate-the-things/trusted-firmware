@@ -3361,12 +3361,21 @@ jobs:
       # as well.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -3847,14 +3856,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       # v1.21.1: the image job's masking step, first, as in every job.
-      - name: Free hosted runner disk
-        if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -3997,14 +3998,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       # v1.21.1: the image job's masking step, first, as in every job.
-      - name: Free hosted runner disk
-        if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4127,9 +4120,9 @@ jobs:
     # CUSTOMIZE (#1368): run 47018597725's image job, the steps below: the
     # seven board builds ~3-4 s each (23 s), integration-test-cortex-m 92 s,
     # integration-test-cortex-m-wire 311 s, the three other boards 10 s: 436 s,
-    # ~8 min. Before them Free hosted runner disk (122 s) and the toolchain
-    # image, pulled by digest or, on a miss, built (at most ~14 min: that
-    # run's three-image build took 817 s): 2 + 14 + 8 = 24, plus margin.
+    # ~8 min. Before them the toolchain image, pulled by digest or, on a
+    # miss, built (at most ~14 min: that run's three-image build took 817 s):
+    # 14 + 8 = 22, plus margin. (#1493 dropped the 122 s disk-free step here.)
     timeout-minutes: 40
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
@@ -4144,14 +4137,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       # v1.21.1: the image job's masking step, first, as in every job.
-      - name: Free hosted runner disk
-        if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4339,10 +4324,18 @@ jobs:
 
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}
-        # Owner ruling 999, as cortex-m.
+        # Owner ruling 999 and #1493, as esp32-build: rm only below NEED GB free.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4497,12 +4490,21 @@ jobs:
       # v1.21.1: the image job's masking step, first, as in every job.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4602,12 +4604,21 @@ jobs:
       # v1.21.1: the image job's masking step, first, as in every job.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4692,12 +4703,21 @@ jobs:
       # v1.21.1: the image job's masking step, first, as in every job.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4857,12 +4877,21 @@ jobs:
       # v1.21.1: the image job's masking step, first, as in every job.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -5009,12 +5038,21 @@ jobs:
       # v1.21.1: mask the forge credentials before any other step (as above).
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -5154,12 +5192,21 @@ jobs:
       # as well.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -5316,12 +5363,21 @@ jobs:
       # v1.21.1: mask the forge credentials before any other step (as above).
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
