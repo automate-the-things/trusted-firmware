@@ -101,6 +101,13 @@ class CodeReviewWorkflowTests(unittest.TestCase):
         # ready_for_review or the code-review label. It ends "0 failed".
         self.run_suite("code-review-v5180-tests.py", done="\n0 failed\n")
 
+    def test_v5_19_0(self):
+        # code-review v5.19.0 and code-review-claude.yml v1.2.x suite, from
+        # handbook main (it reads code-review-claude.yml beside the workflow
+        # and its paths fixture beside itself): the no-runner probe and the
+        # one head approval. It ends "0 failed".
+        self.run_suite("code-review-v5190-tests.py", done="\n0 failed\n")
+
     def config_only(self, files):
         """CONFIG_ONLY_PR over a live same-repository PR labelled ci by an approver."""
         src = (ROOT / ".github" / "workflows" / "code-review.yml").read_text()
