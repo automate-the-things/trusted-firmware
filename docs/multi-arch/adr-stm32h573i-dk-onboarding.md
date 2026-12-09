@@ -5,7 +5,7 @@
 > ([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md)),
 > #15 ([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)),
 > board page [`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md)
-> · Scope: trusted-firmware, documentation only · Last verified: 2026-11-21
+> · Scope: trusted-firmware, documentation only · Last verified: 2026-12-09
 >
 > Owner ruling, 2026-10-17 05:51Z, queue item 26: each arrived board gets one
 > docs-only onboarding ADR. This is the STM32H573I-DK's. The port itself stays
@@ -89,11 +89,9 @@ what has run on the STM32H573I-DK is in
 | 11 | Onboarding: read-only factory record before any write; flash refused without it; restore writes the record back; no option-byte operation (section 4) | done (host-tested; never run) | `mk/arch/cortex-m.mk` (`board-record`, `flash`, `board-restore`), `boards/stm32h573i-dk/profile.mk` (`CM_FLASH_TOOL := stm32cubeprog`) | `scripts/test_cortex_m_flash.py`: `TestRecordWriteRestore.test_stm32h573i_dk`, `TestRefusals.test_write_without_record_is_refused`, `TestDryRun.test_no_refused_operation_in_any_line` |
 | 12 | Runs on the STM32H573I-DK (console, `CAPS`, tfw-boot verify and boot) | partial: ran on the board 2026-11-17 (#535; `docs/boards/stm32h573i-dk.md`, "Bench run" and "Feature matrix"): console, `CAPS` (board 0x43, root of trust software), tfw-boot's P-256 verify then boot of the bench image. Still open there: main as it is leaves the board silent (no provisioning step for a Cortex-M silicon board), no tampered-image refusal is recorded, and `make hw-test` cannot drive the board (no `boardImages`, no `peerBoards`) | `boards/stm32h573i-dk/`, `mk/arch/cortex-m.mk` (`boot-flash`, `flash`) | the bench run on the board page; `test/integration/cortex-m/cm_image.c` signs the bench image |
 | 13 | Enrols over Ethernet through the MCU's MAC (no W5x00) | partial: the MAC, PHY, frames and DHCP lease verified on the board 2026-11-17, and tfw-wire over the earlier inbound TCP listener (#582) (`docs/boards/stm32h573i-dk.md`, "The board": Ethernet PHY to tfw-wire over TCP); lwIP per [`adr-stm32h5-ethernet.md`](adr-stm32h5-ethernet.md). Not run: the outbound transport since fix-584k, `make hw-test PORT=tcp-listen:<host-port>` (the page's "to re-run"); enrolment over it waits on rows 14 and 19 | `src/hal/cortex-m/stm32h5/hal_eth_mdio.c`, `hal_eth_mac.c`, `hal_eth_wire_tcp.c`, `src/hal/cortex-m/stm32h5/lwipopts.h` | `test/unit/test_h5_eth_mdio.c`, `test/unit/test_h5_eth_mac.c`, `test/unit/test_h5_wire_connect.c`, `test/unit/test_h5_netif.c` |
-| 14 | Cortex-M33 TrustZone secure world: ADR #15 (b1), TF-M Profile Medium with our DICE partition, MCUboot as BL2 | not started | none: the part runs with TrustZone off (`src/hal/cortex-m/stm32h5/soc_regs.h`) | none |
-| 15 | Hardware crypto on the STM32H573 (PKA, HASH, RNG) | partial: the `CRYPTO=stm32h5` tier drives the HASH and the PKA (#544), built in CI (`.github/workflows/ci.yml` job `cortex-m`, step `make firmware BOARD=stm32h573i-dk CRYPTO=stm32h5 (toolchain image)`); on the kit 2026-11-17 `CAPS` and the PKA start ran (`docs/boards/stm32h573i-dk.md`, "Hardware crypto on the kit"). Not run on the kit: the PKA verify and the HASH SHA-256; the default image stays `soft`; the AES is not driven | `src/crypto/stm32h5/` (`h5_pka.c`, `h5_hash.c`, `provider.c`) | `test/unit/test_h5_pka.c`, `test/unit/test_h5_hash.c`, `test/unit/test_h5_crypto_provider.c` |
-| 16 | ST Secure Manager with its PSA attestation token verified on go-xkms's EAT path | not taken (ruling 935: no Secure Manager, no PSA token verifier; open questions 1 and 5 closed) | none | none |
+| 14 | Cortex-M33 TrustZone secure world: ADR #15 (b1), TF-M Profile Medium with our DICE partition, MCUboot as BL2 | partial (built in CI, host-tested; never run on the board; #608): `make tfm-secure BOARD=stm32h573i-dk` builds BL2 and TF-M v2.3.1's `stm/stm32h573i_dk` with our DICE partition, link only, in `.github/workflows/ci.yml` job `tfm-secure`, step `make tfm-secure BOARD=stm32h573i-dk, size check, measure (toolchain image)`; the partition's size is in [`../cortex-m/engineering.md`](../cortex-m/engineering.md), remaining slice 2. `make tfm-image-set` and `make tfm-flash` are in place and never run; `make tfm-flash` refuses while the newest board record does not show TZEN `0xB4` (`boards/stm32h573i-dk/profile.mk` `TFM_TZEN_ON`). The board still runs with TrustZone off (TZEN `0xC3`, the factory state; `docs/boards/stm32h573i-dk.md`, "Bench run"), and the default image is the non-TF-M one (`src/hal/cortex-m/stm32h5/soc_regs.h`). Owner ruling 1881 (2026-12-09) lets a lane set and regress TZEN and the secure watermark option bytes on this dev board; nothing permanent. Open: the bench run, `docs/boards/stm32h573i-dk.md` "TF-M bench run (slice 9)" | `src/tz/tfm/` (`dice_partition_tfm.c`, `tfw_dice.yaml`, `CMakeLists.txt`), `src/tz/dice_core.c`, `scripts/tfm-build.sh`, `scripts/tfm-pins.sh`, `scripts/tfm-secure-check.sh`, `scripts/tfm-flash-layout.sh`, `mk/arch/cortex-m-targets.mk` (`tfm-image-set`, `tfm-flash`) | `test/unit/test_dice_partition.c`, `test/unit/test_dice_core.c`, `scripts/test_tfm_build.py`, `scripts/test_tfm_secure_check.py`, `scripts/test_tfm_flash_mk.py`, `scripts/test_tfm_measure.py`; on the board, `xkms/e2e/tfm_wire_test.go` under `make hw-test HW_TFM=1` (never run) |
 | 17 | Factory device certificate as the DeviceID's endorsement | not started (open question 4; unconfirmed in any ST document; go-xkms) | none | none |
-| 18 | NUCLEO-H563ZI proves our own secure world and software crypto on a part without ST's services | not started (the SPEC text predates ADR #15 (b1); see Follow-ups) | none | none |
+| 18 | NUCLEO-H563ZI proves our own secure world and software crypto on a part without ST's services | not started (the SPEC text predates ADR #15 (b1); see Follow-ups): TF-M v2.3.1 has no platform for the NUCLEO-H563ZI, and `docs/plans/608.md` Q5 recommends it stay soft tier, application only. The row #590 `TZ=1` split names it (`boards/nucleo-h563zi/profile.mk` `TZ_MAP`, `src/hal/cortex-m/tz/tz_map_nucleo_h563zi.h`, `mk/arch/cortex-m-targets.mk` `tz-firmware`), but no CI step builds it and no host test names that map | `boards/nucleo-h563zi/profile.mk` (`TZ_MAP`) | none |
 | 19 | DICE layer 0 and UDS on the part (open questions 2, 3) | not started | none | none |
 | 20 | Every "to confirm" replaced by a cited ST document section (open question 9) | not started (needs network access to st.com) | none | none |
 
@@ -122,12 +120,31 @@ started.
    `test/unit/test_h5_eth_mac.c`, and verified on the board 2026-11-17
    (`docs/boards/stm32h573i-dk.md`, "The board", row 13). Not run: the
    outbound transport since fix-584k (`make hw-test PORT=tcp-listen:<host-port>`).
-6. The M33 secure world on this board: upstream TF-M Profile Medium with our
-   DICE partition, MCUboot as BL2, per ADR #15 (b1) and ruling 1024
+6. **Built, not run (#608).** The M33 secure world on this board: upstream
+   TF-M Profile Medium with our DICE partition, MCUboot as BL2, per ADR #15
+   (b1) and ruling 1024
    ([`adr-mcu-dice-attestation.md`](adr-mcu-dice-attestation.md), its "Amended
    by ruling 1024" section and slices (a) to (d)); not ST's Secure Manager.
+   On main: `make tfm-secure BOARD=stm32h573i-dk` (`src/tz/tfm/`,
+   `scripts/tfm-build.sh`), run by `.github/workflows/ci.yml` job
+   `tfm-secure` with `scripts/tfm-secure-check.sh` and
+   `scripts/tfm-measure.sh` (row 14); `make tfm-image-set` and
+   `make tfm-flash` in `mk/arch/cortex-m-targets.mk`, held by
+   `scripts/test_tfm_flash_mk.py`. Left: the bench run in
+   `docs/boards/stm32h573i-dk.md`, "TF-M bench run (slice 9)" (`docs/plans/608.md`
+   slice 9): a board record, TZEN and the secure watermark set, which owner
+   ruling 1881 (2026-12-09) allows on this dev board and which can be
+   regressed, then `make tfm-flash` and `make hw-test HW_TFM=1`
+   (`xkms/e2e/tfm_wire_test.go`). The board page's step 2 and the
+   `tfm-flash` refusal text still name the setting as the owner's (CA 583);
+   ruling 1881 supersedes that for dev boards. Still gated there:
+   `TFM_NS_IMAGE` (our firmware linked for TF-M's non-secure slot) and plan
+   questions Q6, Q7 and Q8.
 7. DICE layer 0 and the UDS on the part (open question 3), then
-   enrolment (device-attest-01) over Ethernet; blocked on slices 5 and 6.
+   enrolment (device-attest-01) over Ethernet; blocked on slice 6's bench
+   run, the outbound transport's run (slice 5) and `docs/plans/608.md` Q6.
+   No OTP, fuse or lock write for a UDS before the first v1 release
+   candidate (owner ruling 1881).
 8. **Landed (#544, #596).** Hardware crypto as a tier beside `soft`: the
    `CRYPTO=stm32h5` tier (`src/crypto/stm32h5/`, the HASH and the PKA), built
    in CI by job `cortex-m`, step `make firmware BOARD=stm32h573i-dk
