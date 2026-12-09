@@ -13,7 +13,9 @@
  *         instances' bases (below, for reference; which one the System
  *         Manager gives the M7 is open, imx95-design.md question 17, so the
  *         base the HAL uses is board_profile.h's TFW_IMX95_TPM_BASE).
- * IMX95RM is not held: every value here is TO CONFIRM against it. */
+ * IMX95RM is not held: the six bases are confirmed by the board read
+ * (imx95-design.md section 9.4.1); every other value here is TO CONFIRM
+ * against it (docs/plans/1440.md slice 9). */
 
 #ifndef TFW_IMX95_TPM_H
 #define TFW_IMX95_TPM_H
