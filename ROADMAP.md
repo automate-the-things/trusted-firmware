@@ -20,6 +20,7 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **dice-attestation** — DeviceID possession ADR, `ATTEST_CSR` (0x64) — [#6](../../issues/6), [#30](../../issues/30) — done
 - **device-provisioning** — provisioning commands and `tfwprov` — [v0.3.0-alpha](../../releases/tag/v0.3.0-alpha) — done
 - **host-sdk** — `tfw_` rename, `Device.AttestCSR`, host rebuild on header change, `sdk/go` — [#2](../../issues/2), [#31](../../issues/31), [#29](../../issues/29), [sdk/go/v0.3.0-alpha](../../releases/tag/sdk/go/v0.3.0-alpha) — done
+- **optee-vault-ta** — the vault TA for go-enclave's arm-trustzone backend: store, fetch and wipe by handle, secure-world RAM only, configurable heap (owner ruling 586); kept in trusted-firmware as its TrustZone-A component, an OP-TEE client, not a Cortex-A port (owner rulings 771 and 840, 2026-11-17) — [#1389](../../issues/1389) — done
 
 ## Now
 
@@ -50,7 +51,6 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **optiga-trust-m** — the OPTIGA Trust M element tier; next: the provider (signing, the element tier's board and config) on the read-only command layer in `src/crypto/optiga/`; the AVR gate (#7) waits on [#130](../../issues/130) and go-xkms's signing key, not on the element — [docs/multi-arch/](docs/multi-arch/architecture.md) — blocked: AVR gate (#7)
 - **nrf54l15** — nRF54L15 on the nRF54L15-DK; docs-only onboarding ADR [#129](../../issues/129); port: the board builds on the generic cortex-m HAL and tfw-boot's soft row builds, neither run on the board yet; next the KMU and TrustZone; not in ruling 269's hardware order — [#17](../../issues/17), [docs/multi-arch/](docs/multi-arch/architecture.md) — open
 - **optee-trustzone** — OP-TEE / Arm TrustZone-A: the trusted-firmware side of a TrustZone-A secure world (owner ruling 2026-10-15, go-enclave #206); no milestone, no lane; go-enclave owns its arm-trustzone row — open
-- **optee-vault-ta** — the vault TA for go-enclave's arm-trustzone backend: store, fetch and wipe by handle, secure-world RAM only, configurable heap (owner ruling 586); kept in trusted-firmware as its TrustZone-A component, an OP-TEE client, not a Cortex-A port (owner rulings 771 and 840, 2026-11-17) — [#1389](../../issues/1389) — open
 - **device-onboarding** — DICE-only devices enroll by device profile through the adapter seam; T1 (`tfwprov --record`) and T2 done, T3 and T4 wait on the owner — [#53](../../issues/53) — open
 
 ## Dependencies
