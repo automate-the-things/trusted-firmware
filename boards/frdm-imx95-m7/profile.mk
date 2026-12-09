@@ -47,8 +47,10 @@ FWHASH_BASE    := $(APP_BASE)
 BOARD_FEATURES_ON += IMXBOOT
 endif
 
-# The soft root until the EdgeLock enclave tier lands: the row's key tier is the enclave, and this slice does not touch it.
-BOARD_TIERS    := soft
+# The soft root, and CRYPTO=ele: the EdgeLock secure enclave as the key tier (src/crypto/ele/provider.c over the HAL's ele_mu.c, tier TFW_CRYPTO_SOC_ENCLAVE). Built, not run: TFW_IMX95_ELE_MU_BASE is zero until its citation lands (docs/plans/1440.md item 10), so tfw_crypto_init refuses and sends nothing.
+BOARD_TIERS    := soft ele
+ARCH_CRYPTO_TIERS  := ele
+ARCH_CRYPTO_SRCS_ele = src/crypto/sha256.c src/crypto/ele/provider.c
 
 # PWM on the M7's TPM (src/hal/cortex-m/imx95/hal_pwm.c), off by default: the TPM instance the System Manager gives the M7 is open (imx95-design.md question 17), so TFW_IMX95_TPM_BASE is zero and every PWM call answers unsupported.
 PWM               ?= 0
