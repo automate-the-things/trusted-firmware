@@ -1,4 +1,28 @@
-# ci-template: v1.81.1 — canonical CI for all first-party Go repos.
+# ci-template: v1.83.0 — canonical CI for all first-party Go repos.
+# v1.83.0 (2026-12-09, Tenant Agent order 05:35Z: runner capacity limits
+# every merge; a pull request with a change request at its head runs
+# nothing until a new head arrives). `Hold a pull request run` also reads
+# the PR's reviews on github.com and holds the run when any reviewer's
+# latest approve, change request or dismissal is a change request on this
+# head. CI Gate reports it HELD as any other hold. A review read that fails
+# holds nothing. Drafts and conflicting PRs were already held (v1.26,
+# v1.67). testdata/hold-tests.py H12-H19 hold the cases.
+# v1.82.0 (2026-12-09, Tenant Agent order 03:34Z: go-xkms merged nothing for
+# three hours while 31 jobs queued on bigdisk and bigdisk-docker, and its
+# merge queue runs waited behind pull request runs; three queue pools carry
+# the `merge-queue` label and no job asked for it). On a merge_group run
+# with CI_QUEUE_RUNNER_LABEL set and valid, `Balanced runner pool (ruling
+# 1137)` now APPENDS the label to each self-hosted list it outputs and keeps
+# the pool label: [self-hosted, linux, x64, bigdisk, merge-queue] and
+# [self-hosted, linux, x64, bigdisk-docker, merge-queue]. v1.68 replaced the
+# pool label with the queue label or `<label>-docker`, which no runner
+# carried. Every other event is unchanged, as is a hosted selection. The
+# label stays a per-repository switch (unset or empty: unchanged). The
+# Infra Department sets it in a repository once that repository has
+# runners carrying both labels, because a job asking for a label no runner
+# carries waits for ever. A pull request job can still take a queue runner
+# that carries bigdisk or bigdisk-docker. Only queue jobs are limited to
+# those runners. testdata/runner-select-tests.py part Q holds the cases.
 # v1.81.1 (2026-12-04, Tenant Agent order 19:35Z, defect fix found on
 # trusted-firmware #1388, #1400 and #1402): ci.yml's pull_request trigger
 # never takes `labeled` or `unlabeled`, and CI Gate's `name:` is the literal
@@ -1503,7 +1527,17 @@ env:
   # (the packages they import, their compose files, the image inputs). The
   # default matches every file, so every ci:full PR runs Integration. The
   # merge_group run and main never read it: they are always the full tier.
-  INTEGRATION_PATTERN: '.'
+  # #1492: what `make integration-test` (IT_CMD) builds or reads, by group:
+  #   integration test tree: test/integration/, test/app/, test/testdata/, testdata/
+  #   AVR firmware it builds (simavr atmega328p, tfw-boot atmega2560): src/
+  #     except src/hal/cortex-m/ and src/hal/esp32/, include/, boards/atmega*/,
+  #     boot/, third_party/
+  #   Go modules and commands it builds: sdk/, xkms/, tools/
+  #   build rules: Makefile, mk/
+  #   scripts the job calls: the scripts/*.sh and app_symbols.py named below
+  #   image and compose inputs: build/docker/, docker/, .dockerignore
+  #   the workflow itself: .github/workflows/ci.yml
+  INTEGRATION_PATTERN: '^(test/(integration|app|testdata)/|testdata/|src/(hal/avr/|[^h])|include/|boards/atmega[^/]*/|boot/|third_party/|sdk/|xkms/|tools/|Makefile$|mk/|scripts/(ci-mask-lan|ci-registry-login|ci-image-history|reap-stale-ci-stacks|tool-pins|docker-tag|ensure-image|boot_link_report)\.sh$|scripts/app_symbols\.py$|build/docker/|docker/|\.dockerignore$|\.github/workflows/ci\.yml$)'
   # v1.24 (Tenant Agent m749, m751 (a)): the files a docs-only PR may touch. CUSTOMIZE: narrow it
   # in a repo that embeds or generates from docs/ (go:embed, OpenAPI, protos).
   DOCS_ONLY_PATTERN: '(\.md$|^docs/)'
@@ -1683,6 +1717,7 @@ jobs:
       # event payload's draft and labels and no conflict check: any doubt
       # runs the tier. It checks nothing out and runs no repository code.
       # merge_group, push, schedule and workflow_dispatch are never held.
+      # v1.83.0: so is a run whose head carries a standing change request.
       - name: Hold a pull request run (v1.67)
         id: hold
         if: ${{ github.event_name == 'pull_request' }}
@@ -1693,6 +1728,11 @@ jobs:
           EV_DRAFT: ${{ github.event.pull_request.draft }}
           EV_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           HOLD_LABELS: 'needs-owner'   # v1.69: needs-owner only
+          # v1.83.0 (Tenant review F2): only these reviewers' change requests
+          # hold a run (code-review.yml's allowlist and the Codex reviewer);
+          # on a public repository any account can request changes.
+          REVIEW_APPROVERS: ${{ vars.REVIEW_APPROVERS || 'jeremyhahn,automatethethings-codex-review[bot],automatethethings-agent[bot],dept-software-agent[bot]' }}
+          CODEX_REVIEWER: ${{ vars.CODEX_REVIEWER }}
         run: |
           set -uo pipefail
           draft=$EV_DRAFT state=
@@ -1714,13 +1754,48 @@ jobs:
               [ "$try" = 3 ] || sleep 5
             done
           fi
+          # v1.83.0: a change request standing at the head holds the run
+          # until a new head arrives: each allowlisted reviewer's latest
+          # approve, change request or dismissal counts (REVIEW_APPROVERS and
+          # CODEX_REVIEWER; any other account's review is not read), and only
+          # one on this head. Any read that fails holds nothing (any doubt
+          # runs the tier). No PR read (off github.com, a failed read): no
+          # review read, and the step goes on under bash -e (Tenant review F1).
+          changereq='' head=''
+          if [ -n "$state" ]; then
+            head=$(jq -r '.head.sha // empty' "$RUNNER_TEMP/pr.json") || head=
+          fi
+          if [ -n "$head" ]; then
+            revs='[]' page=1
+            while :; do
+              code=$(curl -sS --max-time 30 -o "$RUNNER_TEMP/reviews.json" -w '%{http_code}' \
+                -H @<(printf 'Authorization: Bearer %s\n' "$JOB_TOKEN") \
+                -H 'Accept: application/vnd.github+json' "$PR_API/reviews?per_page=100&page=$page") || code="curl exit $?"
+              if [ "$code" != 200 ] || ! jq -e 'type == "array"' "$RUNNER_TEMP/reviews.json" >/dev/null 2>&1; then
+                echo "::warning::the review read got HTTP $code: no change-request check is made"
+                revs= && break
+              fi
+              [ "$(jq length "$RUNNER_TEMP/reviews.json")" -gt 0 ] || break
+              revs=$(jq -c --argjson a "$revs" '$a + .' "$RUNNER_TEMP/reviews.json")
+              page=$((page + 1))
+            done
+            if [ -n "$revs" ]; then
+              changereq=$(jq -r --arg h "$head" --arg l "${REVIEW_APPROVERS:-},${CODEX_REVIEWER:-}" '
+                ($l | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $ok
+                | [.[] | select((.user.login // "") as $u | any($ok[]; . == $u))
+                       | select(.state == "APPROVED" or .state == "CHANGES_REQUESTED" or .state == "DISMISSED")]
+                | group_by(.user.id) | map(max_by(.submitted_at // "")) | map(select(.state == "CHANGES_REQUESTED" and .commit_id == $h))
+                | map(.user.login // "?") | join(" ")' <<<"$revs")
+            fi
+          fi
           reason=
           if [ "$draft" = true ]; then reason="draft"; fi
           if [ "$state" = dirty ]; then reason="${reason:+$reason, }conflicts with the base (mergeable_state dirty)"; fi
+          if [ -n "$changereq" ]; then reason="${reason:+$reason, }changes requested at the head by $changereq"; fi
           for l in $HOLD_LABELS; do
             if grep -qxF -- "$l" <<<"$labels"; then reason="${reason:+$reason, }label $l"; fi
           done
-          echo "draft: $draft; mergeable_state: ${state:-not read}; labels: $(tr '\n' ' ' <<<"$labels")"
+          echo "draft: $draft; mergeable_state: ${state:-not read}; changes requested at the head: ${changereq:-none}; labels: $(tr '\n' ' ' <<<"$labels")"
           if [ -n "$reason" ]; then echo "::notice::held: $reason; every job skips and CI Gate reports HELD"; fi
           echo "reason=$reason" >> "$GITHUB_OUTPUT"
 
@@ -1930,6 +2005,8 @@ jobs:
       # v1.68 (dept-software 772): on a merge_group run, CI_QUEUE_RUNNER_LABEL
       # replaces the pool label in each self-hosted list (<label>-docker for
       # bigdisk-docker); a push to main never takes it. Tests: part Q.
+      # v1.82 (Tenant Agent order 2026-12-09 03:34Z): it is appended to each
+      # self-hosted list instead, beside the pool label. Tests: part Q.
       - name: Balanced runner pool (ruling 1137)
         id: runner
         if: ${{ steps.guard.outputs.verdict != 'held' }}   # v1.67
@@ -1968,7 +2045,8 @@ jobs:
           # runner matched. Unset or empty: unchanged, as in v1.66 (a label no
           # runner has yet would leave the jobs waiting for ever). An invalid
           # value: unchanged, with a ::warning. A pull request and a hosted
-          # selection never take it.
+          # selection never take it. v1.82: appended beside the pool label,
+          # not in its place; see queued() below.
           QEXTRA=
           case "$EVENT" in
             merge_group)
@@ -1982,13 +2060,16 @@ jobs:
               fi ;;
           esac
           selfhosted() { printf '["self-hosted","linux","x64","%s"]' "$1"; }
-          # queued <runs-on JSON>: a self-hosted list replaced by the queue
-          # label, QEXTRA-docker for a host-Docker list (its pool label ends
-          # in -docker), QEXTRA for any other; a hosted value unchanged.
+          # queued <runs-on JSON>: v1.82 (Tenant Agent order 2026-12-09
+          # 03:34Z) appends the queue label to a self-hosted list and keeps
+          # its pool label: [self-hosted, linux, x64, bigdisk, QEXTRA] and
+          # [self-hosted, linux, x64, bigdisk-docker, QEXTRA]. Only a runner
+          # that carries both labels takes the job. v1.68 replaced the pool
+          # label with QEXTRA or QEXTRA-docker, which no runner carried. A
+          # hosted value is unchanged.
           queued() {
             case "$1" in
-              '['*'-docker"]') selfhosted "$QEXTRA-docker" ;;
-              '['*) selfhosted "$QEXTRA" ;;
+              '['*']') printf '%s,"%s"]' "${1%]}" "$QEXTRA" ;;
               *) printf '%s' "$1" ;;
             esac
           }
@@ -1996,7 +2077,7 @@ jobs:
             local r=$1 rd=$2
             if [ -n "$QEXTRA" ] && { [ "${r:0:1}" = "[" ] || [ "${rd:0:1}" = "[" ]; }; then
               r=$(queued "$r") rd=$(queued "$rd")
-              echo "::notice::runner selection: a merge_group run; every self-hosted job of this run runs only on the queue runner label $QEXTRA (host-Docker jobs: $QEXTRA-docker) from CI_QUEUE_RUNNER_LABEL, in place of its pool label (ci-template v1.68)"
+              echo "::notice::runner selection: a merge_group run; every self-hosted job of this run runs only on a runner with its pool label and the queue runner label $QEXTRA from CI_QUEUE_RUNNER_LABEL (ci-template v1.82)"
             fi
             echo "runner: $r; runner_docker: $rd"
             { echo "runner=$r"; echo "runner_docker=$rd"; } >> "$GITHUB_OUTPUT"
@@ -3360,12 +3441,21 @@ jobs:
       # as well.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -3846,14 +3936,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       # v1.21.1: the image job's masking step, first, as in every job.
-      - name: Free hosted runner disk
-        if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -3996,14 +4078,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       # v1.21.1: the image job's masking step, first, as in every job.
-      - name: Free hosted runner disk
-        if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4134,9 +4208,9 @@ jobs:
     # CUSTOMIZE (#1368): run 47018597725's image job, the steps below: the
     # seven board builds ~3-4 s each (23 s), integration-test-cortex-m 92 s,
     # integration-test-cortex-m-wire 311 s, the three other boards 10 s: 436 s,
-    # ~8 min. Before them Free hosted runner disk (122 s) and the toolchain
-    # image, pulled by digest or, on a miss, built (at most ~14 min: that
-    # run's three-image build took 817 s): 2 + 14 + 8 = 24, plus margin.
+    # ~8 min. Before them the toolchain image, pulled by digest or, on a
+    # miss, built (at most ~14 min: that run's three-image build took 817 s):
+    # 14 + 8 = 22, plus margin. (#1493 dropped the 122 s disk-free step here.)
     timeout-minutes: 40
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
@@ -4151,14 +4225,6 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
       # v1.21.1: the image job's masking step, first, as in every job.
-      - name: Free hosted runner disk
-        if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
-        run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
-          df -h /
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4304,6 +4370,12 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=frdm-mcxn947 CRYPTO=soft
 
+      # The same board on tier 5 (#426): the application's enclave provider
+      # over ELS (src/crypto/mcxn94x/provider_els.c) in the soft one's place.
+      - name: make firmware BOARD=frdm-mcxn947 CRYPTO=enclave (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=frdm-mcxn947 CRYPTO=enclave
+
       # The image job's Tear down, less its integration-image lease: this job
       # takes none (the suites run in the toolchain image).
       - name: Tear down
@@ -4346,10 +4418,18 @@ jobs:
 
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}
-        # Owner ruling 999, as cortex-m.
+        # Owner ruling 999 and #1493, as esp32-build: rm only below NEED GB free.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4504,12 +4584,21 @@ jobs:
       # v1.21.1: the image job's masking step, first, as in every job.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4609,12 +4698,21 @@ jobs:
       # v1.21.1: the image job's masking step, first, as in every job.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4699,12 +4797,21 @@ jobs:
       # v1.21.1: the image job's masking step, first, as in every job.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -4864,12 +4971,21 @@ jobs:
       # v1.21.1: the image job's masking step, first, as in every job.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -5016,12 +5132,21 @@ jobs:
       # v1.21.1: mask the forge credentials before any other step (as above).
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -5161,12 +5286,21 @@ jobs:
       # as well.
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
@@ -5323,12 +5457,21 @@ jobs:
       # v1.21.1: mask the forge credentials before any other step (as above).
       - name: Free hosted runner disk
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
-        # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
-        # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # Owner ruling 999: drop the preinstalled toolchains no job here uses
+        # when / is short of what this job's images need. #1493: run
+        # 48147415437 showed 110G free of 145G on /, so the rm runs only below
+        # NEED GB free (the job's images plus margin); a job out of disk fails.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
