@@ -38,6 +38,12 @@ if [ -n "${IN_IMAGE_CACHE:-}" ]; then
     /*:/*) ;;
     *) echo "IN_IMAGE_CACHE must be <absolute runner dir>:<absolute container dir>: $IN_IMAGE_CACHE" >&2; exit 2 ;;
   esac
+  # The restore below sends the tree under ${cache_ctr##*/} into
+  # ${cache_ctr%/*}: a top-level path has no parent and a trailing slash no name.
+  if [ -z "${cache_ctr%/*}" ] || [ -z "${cache_ctr##*/}" ]; then
+    echo "IN_IMAGE_CACHE container dir must be below a top-level dir, without a trailing /: $IN_IMAGE_CACHE" >&2
+    exit 2
+  fi
 fi
 cache_save=${IN_IMAGE_CACHE_SAVE:-0}
 case $cache_save in
@@ -186,8 +192,11 @@ else
     docker cp -a - "$name:/src"
 fi
 if [ -n "$cache_host" ] && [ -d "$cache_host" ]; then # CUSTOMIZE: IN_IMAGE_CACHE
-  tar -C "$cache_host" --owner="$uid" --group="$uid" --numeric-owner -cf - . |
-    docker cp -a - "$name:$cache_ctr"
+  # docker cp - needs an existing directory, and the container has no
+  # $cache_ctr yet: send the tree under its own name into the parent.
+  tar -C "$cache_host" --owner="$uid" --group="$uid" --numeric-owner \
+    --transform "s,^\.,${cache_ctr##*/},S" -cf - . |
+    docker cp -a - "$name:${cache_ctr%/*}"
 fi
 rc=0
 docker start -a "$name" || rc=$?

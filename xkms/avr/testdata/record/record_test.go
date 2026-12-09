@@ -25,6 +25,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -123,4 +124,22 @@ func TestRecord(t *testing.T) {
 		require.NoError(t, err)
 		show(t, "csr "+keyAuth, link.drain())
 	}
+
+	// Under TFWSIM_ALIAS_TMPL=v2 (make tfwsim-atecc608a TFWSIM_ALIAS_TMPL=v2)
+	// the certificates above carry the empty record's digest and AttestKey's
+	// record read is the one HSM_RECORD_READ answered with a range error.
+	// A reported signal then grows the record, and one more enrolment
+	// records the grown record's certificate and HSM_RECORD_READ answers
+	// (xkms/avr/record_vectors_test.go).
+	if os.Getenv("TFWSIM_ALIAS_TMPL") != "v2" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err = device.HSMReport(ctx, tfw.HSMSignalIMAViolation)
+	require.NoError(t, err)
+	link.drain()
+	_, err = backend.AttestKey(ctx, &types.KeyAttributes{CN: avr.DefaultKeyCN}, deviceattest01.DICENonce("recorded-token.recorded-thumbprint"))
+	require.NoError(t, err)
+	show(t, "grown", link.drain())
 }

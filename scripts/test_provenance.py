@@ -16,6 +16,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -390,6 +391,49 @@ class ItcmSlotBoard(unittest.TestCase):
             extra = make_value("frdm-imx95-m7", "BOARD_DIR_SUFFIX", "IMX_BOOT=1",
                                "BUILD_DIR=" + d).strip()
         self.assertEqual(extra, "")
+
+    # Owner ruling 1873 item 459, Q7: remoteproc is development-only, so the
+    # boot container's image (IMX_BOOT=1) carries no resource table (#50).
+    @unittest.skipUnless(shutil.which("arm-none-eabi-gcc") and shutil.which("arm-none-eabi-readelf"),
+                         "no Arm cross toolchain (arm-none-eabi-gcc, arm-none-eabi-readelf): CI runs it")
+    def test_imx_boot_links_no_resource_table(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(resource_table_size("IMX_BOOT=1", "BUILD_DIR=" + d), 0)
+
+    @unittest.skipUnless(shutil.which("arm-none-eabi-gcc") and shutil.which("arm-none-eabi-readelf"),
+                         "no Arm cross toolchain (arm-none-eabi-gcc, arm-none-eabi-readelf): CI runs it")
+    def test_the_slot_image_keeps_its_resource_table(self):
+        # The default image is the development one remoteproc loads.
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(resource_table_size("BUILD_DIR=" + d), 16)
+
+    def test_imx_boot_compiles_no_resource_table_source(self):
+        # The source list behind both ELF tests, checked without a toolchain.
+        rsc = "src/hal/cortex-m/imx95/rsc_table.c"
+        with tempfile.TemporaryDirectory() as d:
+            slot = make_value("frdm-imx95-m7", "FW_SRCS", "BUILD_DIR=" + d).split()
+            imx = make_value("frdm-imx95-m7", "FW_SRCS", "IMX_BOOT=1", "BUILD_DIR=" + d).split()
+        self.assertIn(rsc, slot)
+        self.assertNotIn(rsc, imx)
+
+
+def resource_table_size(*make_vars):
+    """The size of .resource_table in the ELF a real `make firmware` links for
+    frdm-imx95-m7 with make_vars; 0 if the section is absent."""
+    run = subprocess.run(
+        ["make", "-s", "--no-print-directory", "-C", _ROOT, "BOARD=frdm-imx95-m7",
+         *make_vars, "firmware"],
+        capture_output=True, text=True, check=False)
+    if run.returncode != 0:
+        raise AssertionError(f"make firmware: rc={run.returncode}\n{run.stdout[-4000:]}{run.stderr[-4000:]}")
+    elf = os.path.join(_ROOT, make_value("frdm-imx95-m7", "TARGET", *make_vars).strip() + ".elf")
+    out = subprocess.run(["arm-none-eabi-readelf", "-S", "-W", elf],
+                         capture_output=True, text=True, check=True).stdout
+    for line in out.splitlines():
+        fields = line.replace("[ ", "[").split()
+        if len(fields) > 5 and fields[1] == ".resource_table":
+            return int(fields[5], 16)
+    return 0
 
 
 if __name__ == "__main__":
