@@ -44,6 +44,7 @@ static uint8_t  up;
 static uint8_t  cur = WIRE_SERIAL;
 static uint8_t  peer_changed;   /* for tfw_link_take_reset() */
 static uint8_t  peer_eof;       /* the peer sent FIN: finish, then close */
+static uint8_t  conn;           /* tfw_link_conn() of the TCP peer, never 0 */
 static uint8_t  tx_stalled;     /* the last send took nothing ... */
 static tfw_ms_t tx_stall_since; /* ... and since when */
 
@@ -85,7 +86,11 @@ static void wire_reset(void)
 void tfw_h5_wire_open(void)
 {
     wire_reset();
-    up = 1u;
+    up   = 1u;
+    conn = (uint8_t)(conn + 1u);        /* a new connection, a new id */
+    if (conn == 0u) {
+        conn = 1u;                      /* 0 is the UART's */
+    }
 }
 
 void tfw_h5_wire_drop(void)
@@ -277,4 +282,9 @@ uint8_t tfw_link_take_reset(void)
 
     peer_changed = 0u;
     return r;
+}
+
+uint8_t tfw_link_conn(void)
+{
+    return (cur == WIRE_SERIAL) ? 0u : conn;
 }

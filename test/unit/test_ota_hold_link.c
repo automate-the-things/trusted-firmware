@@ -291,6 +291,20 @@ static void reconnect(void)
     tfw_link_poll();
 }
 
+/* reconnect(), once more: a third connection. */
+static void reconnect_again(void)
+{
+    unsigned before = eth.starts;
+
+    eth.state = TFW_ETH_DOWN;
+    tfw_link_poll();
+    tfw_mock_advance(LONGEST_BACKOFF_MS + 1u);
+    tfw_link_poll();
+    TEST_ASSERT_EQUAL_UINT(before + 1u, eth.starts);
+    eth.state = TFW_ETH_UP;
+    tfw_link_poll();
+}
+
 static const uint8_t M0 = 0u;      /* OTA_ACTIVATE's mode byte */
 
 /* ------------------------------------------------------------------- tests */
@@ -317,21 +331,48 @@ static void test_a_request_off_the_ethernet_list_drops_the_hold(void)
     TEST_ASSERT_FALSE(marked());
 }
 
-static void test_ota_activate_off_the_ethernet_list_does_not_take_the_hold(void)
+/* An OTA authorization is its connection's (owner ruling 1881 TF-1, the
+ * plan's recommendation on docs/ota/engineering.md): one taken on serial does
+ * not reach an OTA_ACTIVATE over TCP, and the attempt spends it. */
+static void test_a_serial_ota_auth_does_not_authorize_an_activate_over_ethernet(void)
 {
     connect_up();
     stage();
     authorize(0x31u);
-    TEST_ASSERT_EQUAL(TFW_ERR_UNKNOWN_CMD, over_eth(0x32u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, over_eth(0x32u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
     TEST_ASSERT_FALSE(marked());
     TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, serial(0x33u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
     TEST_ASSERT_FALSE(marked());
 }
 
+/* OTA_AUTH then OTA_ACTIVATE on one TCP connection: the update needs no serial step. */
+static void test_ota_auth_then_activate_over_ethernet_marks_the_image(void)
+{
+    uint8_t sig[TFW_OTA_AUTH_SIG_LEN];
+
+    memset(sig, 0xA5, sizeof sig);
+    connect_up();
+    stage();
+    TEST_ASSERT_EQUAL(TFW_OK, over_eth(0x34u, TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, over_eth(0x35u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_TRUE(marked());
+}
+
+/* Without an OTA_AUTH on its connection, an OTA_ACTIVATE over TCP is refused. */
+static void test_an_activate_over_ethernet_without_an_auth_is_refused(void)
+{
+    connect_up();
+    stage();
+    TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, over_eth(0x36u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_FALSE(marked());
+}
+
 /* The ADR's open question 8, decided (ruling 109, Software 2026-10-26, #257):
- * an authorization ends with its connection, as well as at reset. OTA_AUTH is
- * off the Ethernet list (owner item 48), so a connection opens none, and the
- * next connection after the peer goes finds nothing held for it. */
+ * an authorization ends with its connection, as well as at reset. One taken
+ * over TCP is gone once the peer goes: the next connection, and serial, find
+ * nothing held. The drop is the transport's (handle(), on tfw_link_conn), the
+ * same for any command; OTA_CONFIRM takes the hold through the same
+ * tfw_ota_auth_take as OTA_ACTIVATE, and this image carries no OTA_CONFIRM. */
 static void test_an_ota_auth_over_ethernet_holds_nothing_past_its_connection(void)
 {
     uint8_t sig[TFW_OTA_AUTH_SIG_LEN];
@@ -339,11 +380,27 @@ static void test_an_ota_auth_over_ethernet_holds_nothing_past_its_connection(voi
     memset(sig, 0xA5, sizeof sig);
     connect_up();
     stage();
-    TEST_ASSERT_EQUAL(TFW_ERR_UNKNOWN_CMD, over_eth(0x71u, TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, over_eth(0x71u, TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, 0u));
     reconnect();
-    TEST_ASSERT_EQUAL(TFW_ERR_UNKNOWN_CMD, over_eth(0x72u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, over_eth(0x72u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
     TEST_ASSERT_FALSE(marked());
-    TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, serial(0x73u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, over_eth(0x73u, TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, 0u));
+    reconnect_again();
+    TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, serial(0x75u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_FALSE(marked());
+}
+
+/* A second connection cannot spend the first's: an OTA_AUTH over TCP does not
+ * reach an OTA_ACTIVATE on serial. */
+static void test_an_ota_auth_over_ethernet_does_not_authorize_serial(void)
+{
+    uint8_t sig[TFW_OTA_AUTH_SIG_LEN];
+
+    memset(sig, 0xA5, sizeof sig);
+    connect_up();
+    stage();
+    TEST_ASSERT_EQUAL(TFW_OK, over_eth(0x76u, TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, 0u));
+    TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, serial(0x77u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
     TEST_ASSERT_FALSE(marked());
 }
 
@@ -404,8 +461,8 @@ static void test_an_admitted_ethernet_request_drops_the_serial_hold(void)
     TEST_ASSERT_FALSE(marked());
 }
 
-/* An OTA_AUTH refused off the Ethernet list is a command in between too, though its opcode is OTA_AUTH. */
-static void test_an_ota_auth_refused_over_ethernet_drops_the_serial_hold(void)
+/* An OTA_AUTH over TCP is a command in between too: it drops the serial hold. */
+static void test_an_ota_auth_over_ethernet_drops_the_serial_hold(void)
 {
     uint8_t sig[TFW_OTA_AUTH_SIG_LEN];
 
@@ -413,7 +470,7 @@ static void test_an_ota_auth_refused_over_ethernet_drops_the_serial_hold(void)
     stage();
     authorize(0xA1u);
     memset(sig, 0xA5, sizeof sig);
-    TEST_ASSERT_EQUAL(TFW_ERR_UNKNOWN_CMD, over_eth(0xA2u, TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, 0u));
+    TEST_ASSERT_EQUAL(TFW_OK, over_eth(0xA2u, TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, 0u));
     TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, serial(0xA3u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
     TEST_ASSERT_FALSE(marked());
 }
@@ -423,13 +480,16 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_ota_auth_then_activate_through_the_transport_marks_the_image);
     RUN_TEST(test_a_request_off_the_ethernet_list_drops_the_hold);
-    RUN_TEST(test_ota_activate_off_the_ethernet_list_does_not_take_the_hold);
+    RUN_TEST(test_a_serial_ota_auth_does_not_authorize_an_activate_over_ethernet);
+    RUN_TEST(test_ota_auth_then_activate_over_ethernet_marks_the_image);
+    RUN_TEST(test_an_activate_over_ethernet_without_an_auth_is_refused);
+    RUN_TEST(test_an_ota_auth_over_ethernet_does_not_authorize_serial);
     RUN_TEST(test_an_ota_auth_over_ethernet_holds_nothing_past_its_connection);
     RUN_TEST(test_a_tcp_connection_closing_leaves_the_serial_hold);
     RUN_TEST(test_a_bad_crc_frame_over_serial_drops_the_hold);
     RUN_TEST(test_a_bad_crc_frame_over_ethernet_drops_the_hold);
     RUN_TEST(test_a_bad_crc_ota_auth_holds_nothing);
     RUN_TEST(test_an_admitted_ethernet_request_drops_the_serial_hold);
-    RUN_TEST(test_an_ota_auth_refused_over_ethernet_drops_the_serial_hold);
+    RUN_TEST(test_an_ota_auth_over_ethernet_drops_the_serial_hold);
     return UNITY_END();
 }

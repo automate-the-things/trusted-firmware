@@ -45,4 +45,10 @@ uint8_t tfw_link_admits(uint8_t cmd);
  * frame's tail. */
 uint8_t tfw_link_take_reset(void);
 
+/* Which connection the current frame arrived on: 0 for serial, and for a TCP
+ * peer a value that changes with every new connection. The transport drops
+ * what one connection left held (OTA_AUTH's authorization) when the next frame
+ * comes from another. */
+uint8_t tfw_link_conn(void);
+
 #endif /* TFW_LINK_H */
