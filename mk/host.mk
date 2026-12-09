@@ -175,6 +175,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_imx95_lpi2c.c \
                             test/unit/test_imx95_ele_mu.c test/unit/test_imx95_hsm_port.c \
                             test/unit/test_ele_crypto_provider.c \
+                            test/unit/test_imx95_hsm_image.c \
                             test/unit/test_imx95_hsm_intake.c test/unit/test_stm32h5_tone.c \
                             test/unit/test_stm32h5_rng.c \
                             test/unit/test_h5_eth_mdio.c test/unit/test_h5_eth_mdio_regs.c \
@@ -184,7 +185,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_h5_sign_yield.c \
                             test/unit/test_imx95_tpm.c \
                             test/unit/test_platform_bake.c test/unit/test_platform_bake_mutate.c \
-                            test/unit/test_optee_ta.c \
+                            test/unit/test_optee_ta.c test/unit/test_optee_vault_ta.c \
                             test/unit/test_app_none.c test/unit/test_app_cmd_none.c test/unit/test_app_cmd_gate.c \
                             test/unit/test_app_example.c \
                             test/unit/test_w5x00.c test/unit/test_w5x00_nocs.c test/unit/test_link_eth.c test/unit/test_netcfg_mutate.c test/unit/test_ota_hold_link.c \
@@ -1076,12 +1077,14 @@ $(HOST_DIR)/test_imx95_console_pins: test/unit/test_imx95_console_pins.c test/mo
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The response engine's port, A1 and A2 (slice 5), A4 and S3 (slice 6), over
-# the same channels and model, compiled against the board's zero ids.
+# the same channels and model, compiled against the board's zero ids; the
+# tenant key (#50 slice 2) against the verify the HSM image links.
 $(HOST_DIR)/test_imx95_hsm_port: test/unit/test_imx95_hsm_port.c test/model/imx95_model.c \
                         src/hal/cortex-m/imx95/hsm_port.c src/hal/cortex-m/imx95/ele_mu.c \
                         src/hal/cortex-m/imx95/hsm_intake.c \
                         src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c \
-                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+                        src/crypto/soft/verify_p256.c src/crypto/sha256.c \
+                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # test_imx95_hsm_intake  slice 10's intake (S1, S2, S5) through the loop's
@@ -1100,6 +1103,32 @@ $(HOST_DIR)/test_ele_crypto_provider: test/unit/test_ele_crypto_provider.c \
                         src/hal/cortex-m/imx95/ele_mu.c \
                         $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# test_imx95_hsm_image  #50 slice 9: the real engine, the SUIT reader and the
+# soft verifier over the board's own port on the register model, the board's
+# zero ids and zero tenant key. test_imx95_hsm_image_ids is the same file with
+# stand-in ids and the test vectors' tenant key (SUIT_TENANT_PUB) by -D; the
+# stand-ins are test values, no source names the board's.
+IMX95_HSM_IMAGE_SRCS = test/unit/test_imx95_hsm_image.c test/model/imx95_model.c \
+                       src/hal/cortex-m/imx95/hsm_port.c src/hal/cortex-m/imx95/hsm_intake.c \
+                       src/hal/cortex-m/imx95/ele_mu.c \
+                       src/hal/cortex-m/imx95/scmi.c src/hal/cortex-m/imx95/scmi_mu.c \
+                       src/core/hsm_engine.c src/core/hsm_payload.c src/core/hsm_cmd.c \
+                       src/core/hsm_loop.c src/core/hsm_record.c src/core/hsm_store_ram.c \
+                       src/core/reader.c src/core/writer.c \
+                       src/core/suit.c src/core/suit_integrated.c tools/suit-emit/emit.c \
+                       src/crypto/soft/verify_p256.c src/crypto/sha256.c \
+                       $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o
+IMX95_HSM_IMAGE_IDS = -DTFW_HSM_IMAGE_IDS=1 \
+                      -DTFW_IMX95_HSM_PHY_POWER=0x21u -DTFW_IMX95_HSM_A55_POWER=0x22u \
+                      -DTFW_IMX95_HSM_S1_PROTO=0x81u -DTFW_IMX95_HSM_S1_MSG=0x01u \
+                      -DTFW_IMX95_ELE_MU_BASE=0x60200000uL -DTFW_IMX95_ELE_DEL_CMD=0x99u \
+                      '-DTFW_IMX95_HSM_TENANT_PUB={0x68,0xec,0x7c,0xf0,0x8c,0xd4,0x10,0x6e,0x43,0xb1,0x4d,0xe8,0x95,0x42,0x65,0x22,0xbd,0x0a,0x45,0x15,0x0c,0x02,0x7e,0x45,0xc7,0x95,0x34,0x34,0xd7,0x47,0xe7,0xba,0xe3,0xaf,0x39,0xa8,0x8e,0xbb,0xee,0x86,0x79,0xbb,0x61,0xe7,0x84,0x5c,0x3a,0x89,0xcb,0x9b,0x5a,0x32,0x37,0xc3,0xfd,0xb0,0xb0,0x58,0x7d,0xba,0xf4,0x15,0x11,0x8d}'
+$(HOST_DIR)/test_imx95_hsm_image: $(IMX95_HSM_IMAGE_SRCS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_imx95_hsm_image_ids: $(IMX95_HSM_IMAGE_SRCS) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -Itools/suit-emit $(IMX95_HSM_IMAGE_IDS) $(EXTRA_CFLAGS) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 $(HOST_DIR)/test_imx95_ele_mu: test/unit/test_imx95_ele_mu.c test/model/imx95_model.c \
                         test/model/imx95_ele_model.c src/hal/cortex-m/imx95/ele_mu.c \
@@ -1132,6 +1161,31 @@ $(HOST_DIR)/test_optee_ta: test/unit/test_optee_ta.c optee/ta/tfw_ta.c optee/ta/
                         test/mock/gp/tee_session_mock.h | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -Itest/mock/gp -Ioptee/ta/include -Ioptee/check $(EXTRA_CFLAGS) \
 	   -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS) -lcrypto
+
+# The vault TA's interface (#1389): every literal of tfw_vault_ta.h against
+# optee/testdata/vault_vectors.h and the GP headers' host doubles, and the
+# access rules of optee/vault/tfw_vault_core.c (owner ruling 1876, item 491),
+# and the TA, optee/vault/tfw_vault_ta.c, through test/mock/gp_bridge.c. Its own
+# link: both TAs define the TA_*EntryPoint symbols, so it cannot join
+# test_optee_ta. The maintenance identity is the build's, as the dev kit's is.
+# The guest check's vault cases, optee/check/vault.c, run against the same TA
+# (slice 4), built with the heap the crypto mock's TEE_Malloc budget stands for.
+$(HOST_DIR)/test_optee_vault_ta: test/unit/test_optee_vault_ta.c optee/vault/tfw_vault_core.c \
+                              optee/vault/tfw_vault_ta.c test/mock/gp_bridge.c \
+                              optee/check/check.c optee/check/vault.c \
+                              optee/check/check.h optee/testdata/vectors.h \
+                              test/mock/gp/tee_crypto_mock.c test/mock/gp/tee_session_mock.c \
+                              $(HOST_DIR)/unity.o optee/vault/tfw_vault_core.h \
+                              optee/ta/include/tfw_vault_ta.h optee/ta/include/tfw_ta.h \
+                              optee/testdata/vault_vectors.h test/mock/gp/tee_internal_api.h \
+                              test/mock/gp/tee_client_api.h test/mock/gp_bridge.h \
+                              test/mock/gp/tee_crypto_mock.h \
+                              test/mock/gp/tee_session_mock.h | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -Itest/mock -Itest/mock/gp -Ioptee/ta/include -Ioptee/vault \
+	   -Ioptee/check -DTFW_VAULT_DATA_SIZE=16384u \
+	   -DTFW_VAULT_MAINT_LOGIN=0x00000006u \
+	   -DTFW_VAULT_MAINT_UUID=0x4d,0x41,0x49,0x4e,0x54,0x2d,0x40,0x00,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x01 \
+	   $(EXTRA_CFLAGS) -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS) -lcrypto
 
 # The same decision against the test's own nvm read, EEPROM write and UART
 # byte, not the mock: a failed write, a failed read-back and a busy UART are
@@ -1808,6 +1862,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_imx95_lpi2c \
                     $(HOST_DIR)/test_imx95_ele_mu $(HOST_DIR)/test_imx95_hsm_port \
                     $(HOST_DIR)/test_ele_crypto_provider \
+                    $(HOST_DIR)/test_imx95_hsm_image $(HOST_DIR)/test_imx95_hsm_image_ids \
                     $(HOST_DIR)/test_imx95_hsm_intake $(HOST_DIR)/test_stm32h5_tone \
                     $(HOST_DIR)/test_stm32h5_rng \
                     $(HOST_DIR)/test_h5_eth_mdio $(HOST_DIR)/test_h5_eth_mdio_regs \
@@ -1820,7 +1875,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_board_frdm-imx95-m7_pwm_handoff \
                     $(HOST_DIR)/test_board_frdm-imx95-m7_adc_pwm_base \
                     $(HOST_DIR)/test_platform_bake $(HOST_DIR)/test_platform_bake_mutate \
-                    $(HOST_DIR)/test_optee_ta \
+                    $(HOST_DIR)/test_optee_ta $(HOST_DIR)/test_optee_vault_ta \
                     $(HOST_DIR)/test_tier_atecc608a_mutate \
                     $(HOST_DIR)/test_tfwsim_main_mutate \
                     $(HOST_DIR)/test_suit_emit_main_mutate $(HOST_DIR)/test_suit_emit_main_unbound \
@@ -2343,6 +2398,8 @@ coverage:
 	@# files are out, as no host test links one.
 	@# The OP-TEE TA's dispatch, optee/ta/tfw_ta.c, and its check,
 	@# optee/check/check.c, are in (test_optee_ta); the check's main.c is out.
+	@# So are the vault TA, optee/vault/tfw_vault_ta.c, and its access rules,
+	@# optee/vault/tfw_vault_core.c (test_optee_vault_ta).
 	@# boot_cose.c, OTA_AUTH's COSE_Sign1 check, is in (the boot suites that
 	@# link it). So are the address providers, dhcp.c (test_dhcp_w5100,
 	@# test_dhcp_w5500, test_link_dhcp) and dhcp_none.c (test_link_eth), the
@@ -2362,7 +2419,7 @@ coverage:
 	       --filter 'boot/verify/(verify_ed25519_donna|verify_atecc608a|donna_shim|verify_p256_soft|p256_key_slot)\.c' \
 	       --filter 'boot/boot_prev\.c' --filter 'src/crypto/sha256_small\.c' \
 	       --filter 'tools/(suit-emit/emit|platform-bake/bake)\.c' \
-	       --filter 'optee/(ta/tfw_ta|check/check)\.c' \
+	       --filter 'optee/(ta/tfw_ta|check/check|vault/tfw_vault_core|vault/tfw_vault_ta)\.c' \
 	       --exclude 'src/hal/avr/' --print-summary \
 	       --html-details coverage/index.html --fail-under-line $(COVERAGE_FLOOR)
 
@@ -3653,6 +3710,13 @@ $(HOST_DIR)/test_mcxn94x_tone: test/unit/test_mcxn94x_tone.c test/model/cortex-m
                                src/hal/cortex-m/mcxn94x/hal_tone.c \
                                $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The MCXN94x ELS driver (row #426 slice 3) against the suite's own reactive
+# ELS model, which defines tfw_mcxn_model_reg in place of mcxn_model.c. A
+# small wait bound keeps the hang tests' access log short.
+$(HOST_DIR)/test_mcxn94x_els: test/unit/test_mcxn94x_els.c src/hal/cortex-m/mcxn94x/els.c \
+                              $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The OPTIGA Trust M transport against recorded frames (row optiga-trust-m):
 # optiga_i2c.c alone, with the bus faked in the suite. It stays in TEST_SRCS;
