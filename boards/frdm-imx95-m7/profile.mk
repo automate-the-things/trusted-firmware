@@ -19,20 +19,16 @@ RAM_BUDGET     := 65536
 FLASH_TOTAL    := 262144
 RAM_TOTAL      := 262144
 
-APP_BASE       := 0x00008000
+# AHAB alone (docs/plans/1440.md O6, owner ruling 1881 TF-1 (a)): the ROM and the System Manager are layer 0 and start the M7 from its vector at the ITCM base, so this board has no tfw-boot region (no BOOT_SECTION, BOOT_BASE or BOOT_BUDGET; scripts/board-check.py, the part's boot="soc") and the application links at ITCM 0.
+APP_BASE       := 0x00000000
 RAM_BASE       := 0x20000000
 RAM_END        := 0x2003FFFF
 
-# The region tfw-boot measures (mk/release.mk's provenance): the application slot, TFW_APP_REGION_BASE and TFW_APP_REGION_SIZE in board_profile.h.
+# The region the release's provenance measures (mk/release.mk): the application, TFW_APP_REGION_BASE and TFW_APP_REGION_SIZE in board_profile.h.
 FWHASH_BASE    := $(APP_BASE)
 FWHASH_SIZE    := $(FLASH_BUDGET)
 
-# Tfw-boot's geometry, reserved for its port; mk/arch/cortex-m.mk computes the load limit from it.
-BOOT_SECTION   := 32768
-BOOT_BASE      := 0x00000000
-BOOT_BUDGET    := 32768
-
-# IMX_BOOT=1: the image the boot container carries, linked and measured from ITCM 0 in its own BUILD_DIR (FW_DIR suffix -imxboot).
+# IMX_BOOT=1: the image the boot container carries. It links at the same ITCM base as the default image but leaves the resource table out (below), so it builds in its own BUILD_DIR (FW_DIR suffix -imxboot).
 IMX_BOOT       ?= 0
 ifneq ($(filter-out 0 1,$(IMX_BOOT)),)
 $(error IMX_BOOT is 0 or 1, not "$(IMX_BOOT)")
@@ -40,10 +36,8 @@ endif
 ifeq ($(IMX_BOOT),1)
 # Absolute paths: build/, ./build and the repo's absolute build/ all match.
 ifeq ($(abspath $(BUILD_DIR)),$(abspath build))
-$(error IMX_BOOT=1 links the application at ITCM 0, not the slot: give it its own BUILD_DIR (make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware), or the ELF linked for the other mode is reused)
+$(error IMX_BOOT=1 links the boot container's image, which has no resource table: give it its own BUILD_DIR (make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware), or the ELF linked for the other mode is reused)
 endif
-APP_BASE       := 0x00000000
-FWHASH_BASE    := $(APP_BASE)
 BOARD_FEATURES_ON += IMXBOOT
 # No resource table: remoteproc is development-only and the M7 is closed to the A55 outside it (owner ruling 1873 item 459, Q7; #50). The default image, the one remoteproc loads, keeps it.
 BOARD_HAL_OPTIONAL += src/hal/cortex-m/imx95/rsc_table.c
