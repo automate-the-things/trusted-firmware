@@ -37,8 +37,11 @@ static void            *cb_arg;
 static uint8_t          sent[TFW_MAX_FRAME * 4u];
 static unsigned         sent_len;
 static unsigned         close_calls, abort_calls;
+static struct tcp_pcb  *closed;                 /* the pcb tcp_close took last */
 static unsigned         sent_at_close;
 static unsigned         recved_total;
+static unsigned         output_calls;           /* tcp_output calls */
+static unsigned         sent_at_output;         /* sent_len at the last one */
 static uint8_t          fail_new;               /* tcp_new: out of pcbs */
 static err_t            fail_connect, fail_write, fail_close;
 
@@ -102,7 +105,13 @@ void tcp_arg(struct tcp_pcb *pcb, void *arg) { (void)pcb; cb_arg = arg; }
 void tcp_recv(struct tcp_pcb *pcb, tcp_recv_fn recv) { (void)pcb; recv_cb = recv; }
 void tcp_err(struct tcp_pcb *pcb, tcp_err_fn err) { (void)pcb; err_cb = err; }
 void tcp_recved(struct tcp_pcb *pcb, u16_t len) { (void)pcb; recved_total += len; }
-err_t tcp_output(struct tcp_pcb *pcb) { (void)pcb; return ERR_OK; }
+err_t tcp_output(struct tcp_pcb *pcb)
+{
+    (void)pcb;
+    output_calls++;
+    sent_at_output = sent_len;
+    return ERR_OK;
+}
 
 err_t tcp_write(struct tcp_pcb *pcb, const void *dataptr, u16_t len, u8_t apiflags)
 {
@@ -118,14 +127,24 @@ err_t tcp_write(struct tcp_pcb *pcb, const void *dataptr, u16_t len, u8_t apifla
 
 err_t tcp_close(struct tcp_pcb *pcb)
 {
-    (void)pcb;
+    closed = pcb;
     close_calls++;
     sent_at_close = sent_len;
     return fail_close;
 }
 
 void tcp_abort(struct tcp_pcb *pcb) { (void)pcb; abort_calls++; }
-u8_t pbuf_free(struct pbuf *p) { (void)p; return 1u; }
+/* Every pbuf lwIP hands the receive callback is the callback's to free, once:
+ * a missed free leaks a PBUF_POOL buffer per segment until reception stops. */
+static unsigned            free_calls;
+static const struct pbuf  *freed;
+
+u8_t pbuf_free(struct pbuf *p)
+{
+    free_calls++;
+    freed = p;
+    return 1u;
+}
 
 /* --- the network block: RFC 5737 endpoint, a 02:00:00 test MAC ------------- */
 static void put_block(uint16_t port)
@@ -190,6 +209,10 @@ void setUp(void)
     TEST_ASSERT_NOT_NULL(recv_cb);
     new_calls = connect_calls = 0u;     /* connect_ip and connect_port stay */
     sent_len = close_calls = abort_calls = sent_at_close = recved_total = 0u;
+    free_calls = 0u;
+    output_calls = sent_at_output = 0u;
+    freed = NULL;
+    closed = NULL;
     (void)tfw_link_take_reset();
 }
 
@@ -401,6 +424,31 @@ static void drop_and_wait(void)
     tfw_mock_advance(TFW_H5_WIRE_REDIAL_MS);
 }
 
+/* hal_eth_wire_tcp.c:126-129: every connection, the first and a redialled
+ * one, is probed after 15 s of silence, then 3 times 5 s apart, so a dead
+ * peer is found 30 s after its last byte. */
+static void test_each_connection_probes_after_15_s_then_3_times_5_s_apart(void)
+{
+#if LWIP_TCP_KEEPALIVE
+    TEST_ASSERT_EQUAL_UINT32(15000u, TFW_H5_WIRE_KEEP_IDLE_MS);
+    TEST_ASSERT_EQUAL_UINT32(5000u, TFW_H5_WIRE_KEEP_INTVL_MS);
+    TEST_ASSERT_EQUAL_UINT32(3u, TFW_H5_WIRE_KEEP_CNT);
+    TEST_ASSERT_EQUAL_UINT32(15000u, conn.keep_idle);
+    TEST_ASSERT_EQUAL_UINT32(5000u, conn.keep_intvl);
+    TEST_ASSERT_EQUAL_UINT32(3u, conn.keep_cnt);
+    drop_and_wait();
+    tfw_h5_wire_dial_poll();            /* tcp_new hands back a zeroed pcb */
+    TEST_ASSERT_EQUAL_UINT(1, connect_calls);
+    connect_answers(ERR_OK);
+    TEST_ASSERT_TRUE(ip_get_option(&conn, SOF_KEEPALIVE) != 0);
+    TEST_ASSERT_EQUAL_UINT32(15000u, conn.keep_idle);
+    TEST_ASSERT_EQUAL_UINT32(5000u, conn.keep_intvl);
+    TEST_ASSERT_EQUAL_UINT32(3u, conn.keep_cnt);
+#else
+    TEST_FAIL_MESSAGE("LWIP_TCP_KEEPALIVE is off: a silent peer is never found dead");
+#endif
+}
+
 /* hal_eth_wire_tcp.c:155-156: tcp_new out of pcbs, the next try after the wait. */
 static void test_no_pcb_from_lwip_dials_nothing_until_the_backoff(void)
 {
@@ -512,6 +560,70 @@ static void test_data_on_another_pcb_is_dropped(void)
     request_is_answered(15u);
 }
 
+/* hal_eth_wire_tcp.c:83-86, 93-96 and 102: data on the connection, data on
+ * another pcb and data with an error each free their pbuf exactly once. */
+static void test_each_received_pbuf_is_freed_once(void)
+{
+    uint8_t  wire[TFW_MAX_FRAME];
+    uint16_t len = tfw_frame_encode_request(wire, sizeof wire, 18u, TFW_CMD_CAPS, 0, 0u);
+    struct tcp_pcb other;
+    struct pbuf p;
+
+    TEST_ASSERT_NOT_EQUAL(0u, len);
+    memset(&other, 0, sizeof other);
+    memset(&p, 0, sizeof p);
+    p.payload = wire;
+    p.len     = len;
+    p.tot_len = len;
+    TEST_ASSERT_EQUAL(ERR_OK, recv_cb(cb_arg, &conn, &p, ERR_OK));
+    TEST_ASSERT_EQUAL_UINT(1, free_calls);
+    TEST_ASSERT_EQUAL_PTR(&p, freed);
+
+    freed = NULL;
+    TEST_ASSERT_EQUAL(ERR_OK, recv_cb(cb_arg, &other, &p, ERR_OK));
+    TEST_ASSERT_EQUAL_UINT(2, free_calls);
+    TEST_ASSERT_EQUAL_PTR(&p, freed);
+
+    freed = NULL;
+    TEST_ASSERT_EQUAL(ERR_OK, recv_cb(cb_arg, &other, &p, ERR_ABRT));
+    TEST_ASSERT_EQUAL_UINT(3, free_calls);
+    TEST_ASSERT_EQUAL_PTR(&p, freed);
+    TEST_ASSERT_EQUAL_UINT(1, close_calls);
+    TEST_ASSERT_EQUAL_PTR(&other, closed);
+
+    for (unsigned i = 0u; i < 4u; i++) { tfw_transport_poll(&t); }
+    TEST_ASSERT_TRUE(answered(18u));    /* the connection's copy only */
+}
+
+/* hal_eth_wire_tcp.c:79 takes a FIN from the connection only: a FIN on an
+ * old pcb closes that pcb and leaves the open connection alone (87-88). */
+static void test_a_fin_on_another_pcb_closes_it_and_keeps_the_connection(void)
+{
+    struct tcp_pcb other;
+
+    memset(&other, 0, sizeof other);
+    TEST_ASSERT_EQUAL(ERR_OK, recv_cb(cb_arg, &other, NULL, ERR_OK));
+    TEST_ASSERT_EQUAL_UINT(1, close_calls);
+    TEST_ASSERT_EQUAL_PTR(&other, closed);
+    TEST_ASSERT_EQUAL_UINT(0, free_calls);
+    request_is_answered(19u);
+    TEST_ASSERT_EQUAL_UINT(1, close_calls);
+}
+
+/* hal_eth_wire_tcp.c:83-90: an error on an old pcb closes that pcb only. */
+static void test_an_error_on_another_pcb_closes_it_and_keeps_the_connection(void)
+{
+    struct tcp_pcb other;
+
+    memset(&other, 0, sizeof other);
+    TEST_ASSERT_EQUAL(ERR_OK, recv_cb(cb_arg, &other, NULL, ERR_ABRT));
+    TEST_ASSERT_EQUAL_UINT(1, close_calls);
+    TEST_ASSERT_EQUAL_PTR(&other, closed);
+    TEST_ASSERT_EQUAL_UINT(0, free_calls);
+    request_is_answered(20u);
+    TEST_ASSERT_EQUAL_UINT(1, close_calls);
+}
+
 /* hal_eth_wire_tcp.c:78-85 with p == NULL, then 173-174: no connection. */
 static void test_an_error_with_no_data_closes_and_later_sends_are_dropped(void)
 {
@@ -546,6 +658,103 @@ static void test_a_write_lwip_refuses_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT(0, sent_len);
 }
 
+/* hal_eth_wire_tcp.c:181-182: the send is clipped to tcp_sndbuf's room. */
+static void test_a_send_larger_than_the_send_buffer_is_clipped_to_it(void)
+{
+    static const uint8_t bytes[4] = { 1u, 2u, 3u, 4u };
+
+    conn.snd_buf = 2u;
+    TEST_ASSERT_EQUAL_UINT16(2u, tfw_h5_wire_send(bytes, 4u));
+    TEST_ASSERT_EQUAL_UINT(2, sent_len);
+    TEST_ASSERT_EQUAL_HEX8(1u, sent[0]);
+    TEST_ASSERT_EQUAL_HEX8(2u, sent[1]);
+}
+
+/* hal_eth_wire_tcp.c:189-194: the bytes tcp_write queued go out at once,
+ * tcp_output after the write, not on lwIP's next timer tick. */
+static void test_a_send_pushes_its_segment_out_after_the_write(void)
+{
+    static const uint8_t bytes[4] = { 1u, 2u, 3u, 4u };
+
+    TEST_ASSERT_EQUAL_UINT16(4u, tfw_h5_wire_send(bytes, 4u));
+    TEST_ASSERT_EQUAL_UINT(1, output_calls);
+    TEST_ASSERT_EQUAL_UINT(4, sent_at_output);
+}
+
+/* hal_eth_wire_tcp.c:182-184 and 189-191: a send that takes nothing, for no
+ * room or a write lwIP refuses, still pushes what is already queued. */
+static void test_a_send_that_takes_nothing_still_pushes_the_queue(void)
+{
+    static const uint8_t bytes[4] = { 1u, 2u, 3u, 4u };
+
+    conn.snd_buf = 0u;
+    TEST_ASSERT_EQUAL_UINT16(0u, tfw_h5_wire_send(bytes, 4u));
+    TEST_ASSERT_EQUAL_UINT(1, output_calls);
+    conn.snd_buf = 4096u;
+    fail_write = ERR_MEM;
+    TEST_ASSERT_EQUAL_UINT16(0u, tfw_h5_wire_send(bytes, 4u));
+    TEST_ASSERT_EQUAL_UINT(2, output_calls);
+    TEST_ASSERT_EQUAL_UINT(0, sent_len);
+}
+
+/* hal_eth_wire_tcp.c:92-95: each pbuf of a chain is pushed, in order. */
+static void test_a_request_split_across_a_pbuf_chain_is_answered(void)
+{
+    uint8_t  wire[TFW_MAX_FRAME];
+    uint16_t len = tfw_frame_encode_request(wire, sizeof wire, 16u, TFW_CMD_CAPS, 0, 0u);
+    struct pbuf a, b;
+
+    TEST_ASSERT_TRUE(len > 3u);
+    memset(&a, 0, sizeof a);
+    memset(&b, 0, sizeof b);
+    a.payload = wire;
+    a.len     = 3u;
+    a.tot_len = len;
+    a.next    = &b;
+    b.payload = wire + 3;
+    b.len     = (u16_t)(len - 3u);
+    b.tot_len = b.len;
+    TEST_ASSERT_EQUAL(ERR_OK, recv_cb(cb_arg, &conn, &a, ERR_OK));
+    for (unsigned i = 0u; i < 4u; i++) { tfw_transport_poll(&t); }
+    TEST_ASSERT_TRUE(answered(16u));
+    TEST_ASSERT_EQUAL_UINT(len, recved_total);
+    TEST_ASSERT_EQUAL_UINT(0, close_calls);
+}
+
+/* A full lwIP receive window, TCP_WND bytes in a two-pbuf chain, lands whole:
+ * the ring takes every byte (it holds TFW_H5_WIRE_RX_RING - 1, at least
+ * TCP_WND), the transport reads them all and reopens the whole window, and the
+ * request at the window's very end, behind filler the framer drops, is
+ * answered. */
+static void test_a_full_receive_window_lands_whole(void)
+{
+    static uint8_t window[TCP_WND];
+    uint8_t  wire[TFW_MAX_FRAME];
+    uint16_t len = tfw_frame_encode_request(wire, sizeof wire, 17u, TFW_CMD_CAPS, 0, 0u);
+    struct pbuf a, b;
+
+    TEST_ASSERT_TRUE(len > 0u && len <= TCP_WND / 2u);
+    memset(window, 0x00, sizeof window);
+    memcpy(window + sizeof window - len, wire, len);
+    memset(&a, 0, sizeof a);
+    memset(&b, 0, sizeof b);
+    a.payload = window;
+    a.len     = (u16_t)(TCP_WND / 2u);
+    a.tot_len = (u16_t)TCP_WND;
+    a.next    = &b;
+    b.payload = window + TCP_WND / 2u;
+    b.len     = (u16_t)(TCP_WND - TCP_WND / 2u);
+    b.tot_len = b.len;
+    TEST_ASSERT_EQUAL(ERR_OK, recv_cb(cb_arg, &conn, &a, ERR_OK));
+    for (unsigned i = 0u; i < 64u && recved_total < TCP_WND; i++) {
+        tfw_transport_poll(&t);
+    }
+    for (unsigned i = 0u; i < 4u; i++) { tfw_transport_poll(&t); }
+    TEST_ASSERT_TRUE(answered(17u));
+    TEST_ASSERT_EQUAL_UINT(TCP_WND, recved_total);
+    TEST_ASSERT_EQUAL_UINT(0, close_calls);
+}
+
 /* hal_eth_wire_tcp.c:221-222: tcp_close fails, so the pcb is aborted. */
 static void test_a_close_with_no_memory_for_the_fin_resets(void)
 {
@@ -554,6 +763,65 @@ static void test_a_close_with_no_memory_for_the_fin_resets(void)
     tfw_transport_poll(&t);
     TEST_ASSERT_EQUAL_UINT(1, close_calls);
     TEST_ASSERT_EQUAL_UINT(1, abort_calls);
+}
+
+/* hal_eth_wire_tcp.c:83-94: an error on the connection closes the pcb once
+ * and hands it to lwIP. The linked lwIP's tcp_close answers a FIN it has no
+ * memory for with ERR_OK and TF_CLOSEPEND, and tcp_fasttmr sends the FIN
+ * later (third_party/lwip/src/core/tcp.c, tcp_close_shutdown_fin), so the
+ * fake's ERR_OK close is that deferred close: the callback must not reset
+ * the pcb, must not tell lwIP ERR_ABRT for a pcb it did not abort (tcp.h,
+ * tcp_recv_fn), and the link has let the connection go. */
+static void test_an_error_on_the_connection_leaves_its_deferred_close_to_lwip(void)
+{
+    static const uint8_t bytes[2] = { 1u, 2u };
+
+    TEST_ASSERT_EQUAL(ERR_OK, recv_cb(cb_arg, &conn, NULL, ERR_ABRT));
+    TEST_ASSERT_EQUAL_UINT(1, close_calls);
+    TEST_ASSERT_EQUAL_PTR(&conn, closed);
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+    TEST_ASSERT_NULL(err_cb);                                  /* no wire_err for it */
+    TEST_ASSERT_EQUAL_UINT16(2u, tfw_h5_wire_send(bytes, 2u)); /* gone: dropped */
+    TEST_ASSERT_EQUAL_UINT(0, sent_len);
+}
+
+/* hal_eth_wire_tcp.c:204-212 and 199-200: the link's abort resets the open
+ * connection once and unhooks it; with nothing open a second abort resets
+ * nothing, no window goes back and no byte goes out to the gone pcb, and the
+ * redial waits out the backoff the abort began. */
+static void test_an_abort_resets_the_connection_once_and_redials_after_the_wait(void)
+{
+    static const uint8_t bytes[2] = { 1u, 2u };
+
+    tfw_h5_wire_abort();
+    TEST_ASSERT_EQUAL_UINT(1, abort_calls);
+    TEST_ASSERT_EQUAL_UINT(0, close_calls);
+    TEST_ASSERT_NULL(recv_cb);
+    TEST_ASSERT_NULL(err_cb);
+
+    tfw_h5_wire_abort();                /* nothing open: no second RST */
+    TEST_ASSERT_EQUAL_UINT(1, abort_calls);
+    tfw_h5_wire_recved(5u);
+    TEST_ASSERT_EQUAL_UINT(0, recved_total);
+    TEST_ASSERT_EQUAL_UINT16(2u, tfw_h5_wire_send(bytes, 2u));     /* dropped */
+    TEST_ASSERT_EQUAL_UINT(0, sent_len);
+
+    tfw_h5_wire_dial_poll();
+    TEST_ASSERT_EQUAL_UINT(0, connect_calls);
+    tfw_mock_advance(TFW_H5_WIRE_REDIAL_MS);
+    tfw_h5_wire_dial_poll();
+    TEST_ASSERT_EQUAL_UINT(1, connect_calls);
+    connect_answers(ERR_OK);
+}
+
+/* hal_eth_wire_tcp.c:122 and 199-200: Nagle is off on the connection, so a
+ * reply goes out at once, and the window reopens by exactly what was read. */
+static void test_the_connection_sends_at_once_and_reopens_the_window_it_read(void)
+{
+    TEST_ASSERT_TRUE(tcp_nagle_disabled(&conn));
+    tfw_h5_wire_recved(7u);
+    tfw_h5_wire_recved(1u);
+    TEST_ASSERT_EQUAL_UINT(8, recved_total);
 }
 
 int main(void)
@@ -568,15 +836,27 @@ int main(void)
     RUN_TEST(test_a_redial_reconciles_the_netif_with_the_block_it_dials);
     RUN_TEST(test_no_dial_while_the_netif_is_not_ready_on_the_block);
     RUN_TEST(test_a_silent_peer_is_found_dead_by_keepalive_and_redialled);
+    RUN_TEST(test_each_connection_probes_after_15_s_then_3_times_5_s_apart);
     RUN_TEST(test_no_pcb_from_lwip_dials_nothing_until_the_backoff);
     RUN_TEST(test_a_connect_lwip_refuses_aborts_the_pcb_and_doubles_the_wait);
     RUN_TEST(test_the_redial_wait_stops_doubling_at_its_cap);
     RUN_TEST(test_a_connected_callback_with_an_error_aborts_and_backs_off);
     RUN_TEST(test_a_connected_callback_for_another_pcb_is_refused);
     RUN_TEST(test_data_on_another_pcb_is_dropped);
+    RUN_TEST(test_each_received_pbuf_is_freed_once);
+    RUN_TEST(test_a_fin_on_another_pcb_closes_it_and_keeps_the_connection);
+    RUN_TEST(test_an_error_on_another_pcb_closes_it_and_keeps_the_connection);
     RUN_TEST(test_an_error_with_no_data_closes_and_later_sends_are_dropped);
     RUN_TEST(test_a_full_send_window_sends_nothing);
     RUN_TEST(test_a_write_lwip_refuses_sends_nothing);
+    RUN_TEST(test_a_send_larger_than_the_send_buffer_is_clipped_to_it);
+    RUN_TEST(test_a_send_pushes_its_segment_out_after_the_write);
+    RUN_TEST(test_a_send_that_takes_nothing_still_pushes_the_queue);
+    RUN_TEST(test_a_request_split_across_a_pbuf_chain_is_answered);
+    RUN_TEST(test_a_full_receive_window_lands_whole);
     RUN_TEST(test_a_close_with_no_memory_for_the_fin_resets);
+    RUN_TEST(test_an_error_on_the_connection_leaves_its_deferred_close_to_lwip);
+    RUN_TEST(test_an_abort_resets_the_connection_once_and_redials_after_the_wait);
+    RUN_TEST(test_the_connection_sends_at_once_and_reopens_the_window_it_read);
     return UNITY_END();
 }

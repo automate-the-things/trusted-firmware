@@ -7,7 +7,7 @@
  * soc_regs.h cites, not taken from soc_regs.h: a register the SoC code moves
  * becomes an unmodelled access, and the test that drove it fails.
  *
- *   LPUART3  0x42570000: GLOBAL +0x08 (RST bit 1), BAUD +0x10, STAT +0x14
+ *   LPUART7  0x42690000: GLOBAL +0x08 (RST bit 1), BAUD +0x10, STAT +0x14
  *            (TDRE bit 23, TC 22, RDRF 21, OR 19), CTRL +0x18 (TIE bit 23,
  *            RIE 21, TE 19, RE 18), DATA +0x1C (RXEMPT bit 12)
  *   RGPIO    GPIO1 0x47400000, GPIO2 0x43810000, GPIO3 0x43820000,
@@ -29,7 +29,7 @@
 
 #include "imx95_model.h"
 
-#define LPUART      0x42570000u
+#define LPUART      0x42690000u
 #define WDOG        0x424B0000u
 
 #define STAT_TAG    0x00000001u   /* the model's: no code reads STAT bit 0 */
@@ -204,6 +204,10 @@ static void on_read(enum reg r, uint32_t idx)
 {
     struct tfw_imx95_model *m = &tfw_imx95_model;
 
+    if (r == R_CS && m->wdog.ulk_wait != 0u && --m->wdog.ulk_wait == 0u) {
+        m->wdog.unlocked = 1u;   /* the unlock window opens late */
+    }
+
     if (r == R_SHM && idx == 1u) {
         m->scmi.status_reads++;   /* channel_status, +0x04 */
     }
@@ -249,7 +253,8 @@ static void wdog_write_cnt(uint32_t v)
     struct tfw_imx95_model *m = &tfw_imx95_model;
 
     if (v == KEY_UNLOCK && !m->wdog.fixed) {
-        m->wdog.unlocked = 1u;
+        m->wdog.unlocked = m->wdog.ulk_reads == 0u;
+        m->wdog.ulk_wait = m->wdog.ulk_reads;
         m->wdog.rcs      = 0u;
         m->wdog.unlocks++;
     } else if (v == KEY_REFRESH && (m->wdog.cs & CS_CMD32EN) != 0u) {
@@ -377,11 +382,25 @@ static void settle(void)
 
 volatile uint32_t *tfw_imx95_model_reg(uintptr_t addr)
 {
+    struct tfw_imx95_model *m = &tfw_imx95_model;
+
     settle();
     pending = decode(addr, &pending_idx);
     if (pending == R_OTHER) {
-        tfw_imx95_model.unmodelled++;
-        tfw_imx95_model.unmodelled_addr = addr;
+        m->unmodelled++;
+        m->unmodelled_addr = addr;
+    }
+    if (pending == R_GCR) {
+        /* Counted here, at the access, so a read-modify-write counts once and
+         * a take lands before the value is presented. */
+        m->scmi.gcr_reads++;
+        if (m->scmi.gcr_take_after != 0u && m->scmi.gcr_reads == m->scmi.gcr_take_after) {
+            m->scmi.taken_rings  = m->scmi.rings;
+            m->scmi.taken_hdr    = m->scmi.shm[6];
+            m->scmi.taken_len    = m->scmi.shm[5];
+            m->scmi.taken_status = m->scmi.shm[1];
+            m->scmi.gcr = 0u;   /* the platform takes what was pending */
+        }
     }
     presented = view(pending, pending_idx);
     cell      = presented;

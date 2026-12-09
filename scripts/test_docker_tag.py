@@ -36,13 +36,14 @@ RULES = (
 
 class DockerTagRace(unittest.TestCase):
     def build(self, rule, var, target_id, tag_error=None,
-              built_label="", target_label=""):
+              built_label="", target_label="", mode=""):
         with tempfile.TemporaryDirectory() as tmp:
             log = os.path.join(tmp, "calls")
             env = dict(os.environ, IMAGE_BUILD_ID="leg-1",
                        STUB_BUILT_ID=BUILT, STUB_TARGET_ID=target_id,
                        STUB_BUILT_LABEL=built_label,
-                       STUB_TARGET_LABEL=target_label, STUB_LOG=log)
+                       STUB_TARGET_LABEL=target_label, STUB_LOG=log,
+                       STUB_MODE=mode, DOCKER_TAG_RETRY_SLEEP="0")
             if tag_error is not None:
                 env["STUB_TAG_ERROR"] = tag_error
             r = subprocess.run(
@@ -156,6 +157,41 @@ class DockerTagRace(unittest.TestCase):
             with self.subTest(rule=rule):
                 r = self.build(rule, var, "")
                 self.assertNotEqual(r.returncode, 0)
+
+    def test_lowercase_already_exists_unreadable_target_retries(self):
+        # Main run 46440088341: "already exists, but accessing it also failed".
+        for rule, var in RULES:
+            with self.subTest(rule=rule):
+                r = self.build(rule, var, "", built_label=INPUTS,
+                               mode="exists_unreadable")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                tags = [c for c in r.calls.splitlines()
+                        if c.startswith("tag ") and c.endswith(" " + IMAGE)]
+                self.assertEqual(len(tags), 2, r.calls)
+                self.assertEqual(tags[0], tags[1], r.calls)
+
+    def test_lowercase_unreadable_target_published_mid_recovery_is_never_removed(self):
+        # Codex round 1 on #1310: another leg publishes the name between this
+        # leg's failed inspect and its next step; recovery must not remove it.
+        for rule, var in RULES:
+            with self.subTest(rule=rule):
+                r = self.build(rule, var, "", built_label=INPUTS,
+                               mode="publish_between")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("kept", r.stdout)
+                self.assertNotIn("image rm " + IMAGE + "\n", r.calls + "\n")
+                self.assertNotIn("rmi " + IMAGE + "\n", r.calls + "\n")
+
+    def test_lowercase_already_exists_readable_same_image_kept(self):
+        error = ("Error response from daemon: creating image docker.io/library/" + IMAGE
+                 + " failed because it already exists, but accessing it also failed")
+        for rule, var in RULES:
+            with self.subTest(rule=rule):
+                r = self.build(rule, var, BUILT, error)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("kept", r.stdout)
+                self.assertNotIn("image rm " + IMAGE + "\n", r.calls + "\n")
+                self.assertNotIn("rmi " + IMAGE + "\n", r.calls + "\n")
 
     def test_any_other_tag_error_fails(self):
         for rule, var in RULES:

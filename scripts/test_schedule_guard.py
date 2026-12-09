@@ -66,14 +66,15 @@ def read_workflow():
 
 
 def step_script(job, step_id):
-    """The `run:` script of the step with `id: step_id` in `job`, dedented."""
+    """The `run:` script of the step with `id: step_id` (or, given as
+    `name: <step name>`, the step of that name) in `job`, dedented."""
     text = read_workflow()
     m = re.search(r"^  %s:\n(.*?)(?=^  [a-z]|\Z)" % re.escape(job), text, re.MULTILINE | re.DOTALL)
     if not m:
         raise AssertionError("ci.yml has no job %s" % job)
     body = m.group(1)
     if step_id:
-        s = body.index("id: %s\n" % step_id)
+        s = body.index((step_id if step_id.startswith("name: ") else "id: %s" % step_id) + "\n")
         body = body[s:]
     r = re.search(r"^(\s+)run: \|\n((?:\1 .*\n|\s*\n)+)", body, re.MULTILINE)
     if not r:
@@ -218,21 +219,27 @@ class Workflow(unittest.TestCase):
             head = body.split("    steps:")[0]
             if not re.search(r"needs: *(\[[^]]*)?preflight", head) or "if:" not in head:
                 continue
-            if name == "ci-gate":
+            # The reporters run always(): CI Gate, and v1.81's failure-issue,
+            # which files the schedule run's verdict and builds nothing.
+            if name in ("ci-gate", "failure-issue"):
                 continue
             checked += 1
             with self.subTest(job=name):
                 self.assertIn("needs.preflight.outputs.verdict == 'run'", head)
         self.assertGreater(checked, 5, "found too few jobs that need preflight: has the workflow's layout changed?")
 
-    def test_ci_gate_is_skipped_on_busy_only(self):
+    def test_ci_gate_is_skipped_on_busy_or_held_draft(self):
         cond = re.search(r"^    if: (.*)$", job_block("ci-gate"), re.MULTILINE).group(1)
         self.assertIn("needs.preflight.outputs.verdict != 'busy'", cond)
-        self.assertEqual(re.findall(r"verdict [!=]= '([a-z]+)'", cond), ["busy"])
+        # v1.73: the draft skip under the merge queue reads the `held` verdict.
+        self.assertEqual(re.findall(r"verdict [!=]= '([a-z]+)'", cond), ["busy", "held"])
         self.assertIn("always()", cond)
 
     def run_gate(self, schedule, verdict):
-        script = re.sub(r"\$\{\{[^}]*\}\}", "success", step_script("ci-gate", None))
+        # v1.70: CI Gate's first step reports a held run; the verdict check
+        # is `Fail closed on any non-success`.
+        script = re.sub(r"\$\{\{[^}]*\}\}", "success",
+                        step_script("ci-gate", "name: Fail closed on any non-success"))
         env = {"PATH": os.environ["PATH"], "FULL_TIER": "true", "NIGHTLY": "true",
                "DRAFT": "false", "SCHEDULE": schedule, "SCHEDULE_GUARD": verdict,
                "DOCS_ONLY": "false", "ESP32_CHANGED": "true", "ESP32_PR": "false",

@@ -99,7 +99,7 @@ reaches for by task.
 |---|---|
 | liveness / framing check | `Ping(ctx, msg []byte) ([]byte, error)` |
 | discover the board | `Caps(ctx) (*Caps, error)`, `PinInfo(ctx, pin) (*PinInfo, error)` |
-| runtime state | `SysInfo(ctx) (*SysInfo, error)`, `AppInfo(ctx) (*AppInfo, error)` |
+| runtime state | `SysInfo(ctx) (*SysInfo, error)`, `AppInfo(ctx) (*AppInfo, error)`, `AppCommand(ctx, op, args) ([]byte, error)` |
 | GPIO | `SetPinMode`, `DigitalRead`, `DigitalWrite` |
 | device-held timers | `TimerSet`, `TimerCancel`, `TimerQuery` |
 | analog | `AnalogRead`, `SetADCReference` |
@@ -195,6 +195,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.FeatureAuthSession` | `const FeatureAuthSession` (bit 14) | Issue #4's AUTH_CHALLENGE/AUTH_RESPONSE session -- element tier only. |
 | `tfw.FeatureAttestCSR` | `const FeatureAttestCSR` (bit 15) | Issue #30's ATTEST_CSR -- the possession signature over a device-templated CertificationRequestInfo. |
 | `tfw.NetConfigAddr`, `tfw.NetConfigLen` | `const NetConfigAddr = EEPROMReservedEnd` (0x140), `const NetConfigLen = 32` | The network block, [0x140, 0x160) on the device, where the bootloader's reserved span ends (#231), mirroring include/tfw/eth.h's TFW_NETCFG_*. The tfwsim harness asks the binary (`tfwsim --netcfg-addr`) instead of using `NetConfigAddr`. |
+| `tfw.AppConfigBase` | `const AppConfigBase = NetConfigAddr + NetConfigLen` (0x160) | The EEPROM address of an application's config offset 0: the first byte above the network block, on every image, Ethernet or not, mirroring include/tfw/app.h's TFW_APP_CONFIG_BASE (#640). Config an out-of-tree application stored at 0x140 must be re-provisioned here. A host writes config offset `n` at `AppConfigBase + n`. |
 | `tfw.OTAActivateAtReset` | `const OTAActivateAtReset byte = 0` | OTA_ACTIVATE mode: tried at the next reset. |
 | `tfw.OTAActivateResetNow` | `const OTAActivateResetNow byte = 1` | OTA_ACTIVATE mode: the device resets once the reply is out. |
 | `tfw.SlotFellBack` | `const SlotFellBack uint8 = 1 << 0` | SlotInfo flag: the last boot fell back. |
@@ -209,7 +210,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.CSRSigLen` | `const CSRSigLen = 64` | The length of the ATTEST_CSR response: a P-256 signature as raw r\|\|s (TFW_SIG_LEN). |
 | `tfw.DefaultBootWait` | `const DefaultBootWait = 2 * time.Second` | How long New waits for the firmware's BOOT event before proceeding anyway. |
 | `tfw.EEPROMChunk` | `const EEPROMChunk = 8` | The largest read or write the device accepts in one command. |
-| `tfw.EEPROMReservedEnd` | `const EEPROMReservedEnd = 0xC0` | The first address past the platform block, [0x000, 0x0C0) on every board. |
+| `tfw.EEPROMReservedEnd` | `const EEPROMReservedEnd = 0x140` | The first address past the bootloader's reserved EEPROM, [0x000, 0x140), on every board. |
 | `tfw.HSMSignalIMAViolation`, `tfw.HSMSignalHotplug` | `const byte` 4, 5 | The signals the A55 may report (architecture.md section 1). |
 | `tfw.HSMVerdictClear`, `tfw.HSMVerdictCompromised` | `const byte` 0, 1 | The verifier's verdict V. |
 | `tfw.HSMStateLen` | `const HSMStateLen = 6` | The reply every HSM command carries when it is not refused. |
@@ -222,7 +223,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.OTAChunk` | `const OTAChunk = 60` | The most image bytes one OTA_DATA carries: the payload less the offset. |
 | `tfw.OTAInfoLen` | `const OTAInfoLen = 44` | OTA_INFO's reply length. |
 | `tfw.OTAAuthSigLen` | `const OTAAuthSigLen = 64` | OTA_AUTH's payload, the ES256 r\|\|s (#137). |
-| `tfw.ImagePage`, `tfw.ImageTrailerLen`, `tfw.ImageTrailerVersion` | `const` 256, 128, 1 | The OTA stream tools/image-seal writes: whole pages of TFW_OTA_PAGE_MAX, the trailer (TFW_BOOT_TRAILER_LEN) in the last bytes, the one trailer layout ParseImage reads. |
+| `tfw.ImagePage`, `tfw.ImageTrailerLen`, `tfw.ImageTrailerVersion`, `tfw.ImageEnvelopeMax` | `const` 256, 128, 1, 320 | The OTA stream tools/image-seal writes: whole pages of TFW_OTA_PAGE_MAX, the trailer (TFW_BOOT_TRAILER_LEN) in the last bytes, the one trailer layout ParseImage reads, and the longest manifest envelope ParseImage accepts, TFW_SUIT_ENVELOPE_MAX (src/core/suit.h). |
 | `tfw.ErrImagePages`, `tfw.ErrImageMagic`, `tfw.ErrImageVersion`, `tfw.ErrImageLength`, `tfw.ErrImageBoard`, `tfw.ErrImageEnvelope` | `var error` | ParseImage's refusals, each wrapped with its numbers: not whole pages; trailer magic; trailer version not 1; image_len zero or into the trailer; board_id zero; a manifest envelope of length zero or past the padding. |
 | `tfw.ErrUploadCount` | `var ErrUploadCount error` | Upload's refusal of an OTA_STATUS count, after a failed OTA_DATA, that is neither the start nor the end of the chunk in flight, wrapped with the numbers. |
 | `tfw.ErrShortFrame` | `var ErrShortFrame error` | A buffer does not yet hold the frame its length field claims. |
@@ -232,6 +233,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.ErrTimeout` | `var ErrTimeout error` | The category of a device that did not answer in time. |
 | `tfw.AliasUCCS` | `func AliasUCCS(der []byte) ([]byte, error)` | Returns the claims set the alias certificate der carries in its tcg-dice-UCCS-evidence extension. |
 | `tfw.ApplicationEvidence` | `func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error)` | Returns the 32 bytes in the measurements claim (273) of the claims set uccs. |
+| `tfw.SecurityEventDigest` | `func SecurityEventDigest(uccs []byte) ([]byte, bool, error)` | Returns the "a6" entry of the submods claim (266) of the claims set uccs exactly as the device wrote it. |
 | `tfw.BuildPlatformBlock` | `func BuildPlatformBlock(serial [SerialLen]byte, pubkeyHash [PubkeyHashLen]byte, operatorPubkey [OperatorPubkeyLen]byte) [PlatformBlockLen]byte` | Serialises a factory-fresh platform block: magic, layout version, pubkey hash, serial, operator key and a CRC. |
 | `tfw.CRC16` | `func CRC16(b []byte) uint16` | Computes the CRC of a buffer. |
 | `tfw.CRC16Update` | `func CRC16Update(crc uint16, b byte) uint16` | Folds one byte into a running CRC. |
@@ -245,6 +247,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.NewListener` | `func NewListener(l net.Listener, opts ...Option) *Listener` | Wraps a listener the caller already owns -- one with TLS in front of it, say. |
 | `tfw.WithBootWait` | `func WithBootWait(d time.Duration) Option` | Overrides how long New waits for the BOOT event. |
 | `tfw.WithTimeout` | `func WithTimeout(d time.Duration) Option` | Sets how long to wait for a reply. |
+| `tfw.WithClock` | `func WithClock(clock func() time.Time) Option` | Sets the clock Do and the boot wait read their deadlines and TimeoutError.Elapsed from (default: the real time). |
 | `tfw.UploadProgress` | `func UploadProgress(fn func(sent, total uint32)) UploadOption` | Has Upload call fn after each chunk with the bytes the device holds and the stream's length. |
 | `tfw.ADCReference` | `type ADCReference uint8` | Selects what the converter measures against. |
 | `tfw.ADCRefVCC`, `tfw.ADCRefExternal`, `tfw.ADCRefInternal` | `const ADCReference` 0, 1, 2 | The supply rail, the AREF pin, the internal bandgap. |
@@ -271,7 +274,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.Caps` | `type Caps struct` | What a device reports about itself. |
 | `tfw.Caps.Has` | `func (c Caps) Has(feature uint32) bool` | Reports whether a feature was compiled into this build. |
 | `tfw.Cmd` | `type Cmd uint8` | A command id. |
-| `tfw.CmdCaps`, `tfw.CmdPing`, `tfw.CmdReset`, `tfw.CmdSysInfo`, `tfw.CmdAppInfo`, `tfw.CmdPinMode`, `tfw.CmdDigitalRead`, `tfw.CmdDigitalWrite`, `tfw.CmdTimerSet`, `tfw.CmdTimerCancel`, `tfw.CmdTimerQuery`, `tfw.CmdAnalogRead`, `tfw.CmdADCRef`, `tfw.CmdEEPROMRead`, `tfw.CmdEEPROMWrite`, `tfw.CmdPWMWrite`, `tfw.CmdTone`, `tfw.CmdNoTone`, `tfw.CmdPulseIn`, `tfw.CmdPulseCapture`, `tfw.CmdI2CXfer`, `tfw.CmdSPIXfer`, `tfw.CmdOneWireReset`, `tfw.CmdOneWireWrite`, `tfw.CmdOneWireRead`, `tfw.CmdI2CConfig`, `tfw.CmdSPIConfig`, `tfw.CmdAttest` | `const Cmd` 0x00…0x60 | Commands. |
+| `tfw.CmdCaps`, `tfw.CmdPing`, `tfw.CmdReset`, `tfw.CmdSysInfo`, `tfw.CmdAppInfo`, `tfw.CmdAppCmd`, `tfw.CmdPinMode`, `tfw.CmdDigitalRead`, `tfw.CmdDigitalWrite`, `tfw.CmdTimerSet`, `tfw.CmdTimerCancel`, `tfw.CmdTimerQuery`, `tfw.CmdAnalogRead`, `tfw.CmdADCRef`, `tfw.CmdEEPROMRead`, `tfw.CmdEEPROMWrite`, `tfw.CmdPWMWrite`, `tfw.CmdTone`, `tfw.CmdNoTone`, `tfw.CmdPulseIn`, `tfw.CmdPulseCapture`, `tfw.CmdI2CXfer`, `tfw.CmdSPIXfer`, `tfw.CmdOneWireReset`, `tfw.CmdOneWireWrite`, `tfw.CmdOneWireRead`, `tfw.CmdI2CConfig`, `tfw.CmdSPIConfig`, `tfw.CmdAttest` | `const Cmd` 0x00…0x60 | Commands. |
 | `tfw.CmdAttestCert`, `tfw.CmdAttestCSR` | `const Cmd` 0x63, 0x64 | ATTEST_CERT, and ATTEST_CSR: request [b:32], response [sig:64], issue #30. |
 | `tfw.CmdAuthChallenge`, `tfw.CmdAuthResponse` | `const Cmd` 0x61, 0x62 | The operator-signature auth session -- issue #4. |
 | `tfw.CmdOTABegin`, `tfw.CmdOTAData`, `tfw.CmdOTAEnd`, `tfw.CmdOTAStatus`, `tfw.CmdOTAInfo`, `tfw.CmdOTAActivate` | `const Cmd` 0x68…0x6D | The OTA session: [total_len:4]; [offset:4]bytes; END; -> [state:1][received:4]; [slot:1] -> SlotInfo; [mode:1]. |
@@ -288,6 +291,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.Device.Activate` | `func (d *Device) Activate(ctx context.Context, now bool) error` | ADR section 13's name for OTAActivate: now true is OTAActivateResetNow, false OTAActivateAtReset. |
 | `tfw.Device.AnalogRead` | `func (d *Device) AnalogRead(ctx context.Context, pin uint8) (uint16, error)` | Returns the RAW converter count, 0..1023 on a 10-bit ADC. |
 | `tfw.Device.AppInfo` | `func (d *Device) AppInfo(ctx context.Context) (*AppInfo, error)` | Reads the application linked into the image and its runner's state. |
+| `tfw.Device.AppCommand` | `func (d *Device) AppCommand(ctx context.Context, op uint8, args []byte) ([]byte, error)` | APP_CMD (0x07): sends `[op][args]` to the linked application and returns its reply bytes undecoded; an empty reply is a nil-error result. More than 63 bytes of args is an `*ArgRangeError`, with nothing sent. The device answers StatusErrUnknownCmd with no application linked (and over Ethernet, which does not admit APP_CMD), StatusErrBadState when it is not running, StatusErrUnsupported for an op it lacks and StatusErrAuthRequired when it wants a session (docs/application-sdk/adr-application-wire-commands.md). |
 | `tfw.Device.Attest` | `func (d *Device) Attest(ctx context.Context, nonce []byte) ([]byte, error)` | Asks the device for nonce-bound attestation evidence. |
 | `tfw.Device.AttestCSR` | `func (d *Device) AttestCSR(ctx context.Context, b [AliasNonceLen]byte) ([CSRSigLen]byte, error)` | Asks for the possession signature ACME finalize needs, as the 64 raw bytes r\|\|s the device sent. |
 | `tfw.Device.AttestCert` | `func (d *Device) AttestCert(ctx context.Context, nonce []byte) ([]byte, error)` | Asks the device to mint an alias certificate carrying the challenge, and returns it as DER. |

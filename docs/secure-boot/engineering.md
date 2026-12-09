@@ -90,9 +90,10 @@ state answers `TFW_ERR_BAD_STATE` and changes nothing — see
 tfw_boot_reset_action_t tfw_boot_trial_at_reset(const tfw_boot_platform_t *p);
 tfw_status_t tfw_boot_trial_arm(tfw_boot_platform_t *p);      // PENDING -> TRIAL
 tfw_status_t tfw_boot_trial_fail(tfw_boot_platform_t *p);     // TRIAL or PENDING -> TRIAL, FAILED
+tfw_status_t tfw_boot_trial_fall_back(tfw_boot_platform_t *p); // as fail, then GOOD: the 2560 put the previous image back
 tfw_status_t tfw_boot_trial_settle(tfw_boot_platform_t *p, uint32_t version,
                                    uint32_t floor, uint32_t *next); // CONFIRMED -> GOOD
-// no wire id yet (decision 8's ids are proposed): reached from tests only
+// confirm: OTA_CONFIRM (0x6E, src/core/ota_ctl.c) and tfw-boot's settle at reset (boot/boot_swap.c); activate: tests only, the wire's OTA_ACTIVATE writes the MARK (src/core/ota_activate.c)
 tfw_status_t tfw_boot_trial_confirm(tfw_boot_platform_t *p);  // TRIAL -> CONFIRMED
 tfw_status_t tfw_boot_trial_activate(tfw_boot_platform_t *p,
                                      const uint8_t measurement[TFW_BOOT_MEASURE_LEN],
@@ -263,7 +264,7 @@ Selected in `mk/boot.mk`, each resolving to exactly one linked file set:
 |---|---|---|---|
 | `BOOT_TIER` | `soft`, `atecc608a` | `atecc608a` on a 4 KB section, else `soft` | `boot/tier/cdi_{soft,atecc}.c` |
 | `BOOT_MEASURE` | `soft`, `atecc608a` | `BOOT_TIER` | `boot/measure/measure_{soft,atecc608a}.c` |
-| `BOOT_SIG` | `ed25519-donna`, `atecc608a`, `p256-soft` | the row's P-256 verifier, `atecc608a` or `p256-soft` (item 79, owner ruling 2026-10-17); `ed25519-donna` for the measuring targets | `boot/verify/verify_{ed25519_donna,atecc608a,p256_soft}.c` |
+| `BOOT_SIG` | `ed25519-donna`, `atecc608a`, `p256-soft` | the row's P-256 verifier, `atecc608a` or `p256-soft`; `ed25519-donna` for the measuring targets | `boot/verify/verify_{ed25519_donna,atecc608a,p256_soft}.c` |
 | `BOOT_OTA` | `0`, `1` | `1` with `BOOT_SIG=atecc608a` on an 8 KB section, else `0` | `recovery_ota.c` + the OTA/session sources, or `recovery_halt.c` alone |
 | `BOARD` | a `boards/*/profile.mk` name | — | `BOOT_BASE`, `BOOT_SECTION`, `BOOT_BUDGET`, `FLASH_TOTAL`, `RAM_TOTAL`, MCU |
 
@@ -288,7 +289,7 @@ atmega2560:soft:soft:p256-soft:0:0
 `BOOT_STORE=1` links the external store's read, check and copy (issue #75);
 it is off by default and in no 4 KB row.
 
-Item 79 (owner ruling 2026-10-17): the verifier is P-256 on every row, the
+Item 79: the verifier is P-256 on every row, the
 element's `Verify` on the element rows and `p256-soft` on the soft row.
 `ed25519-donna` never appears in a supported row: its verify path alone is
 72,930 bytes against every boot section this family has. It stays buildable

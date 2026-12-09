@@ -20,6 +20,11 @@
 #include "lwip/pbuf.h"
 #include "lwip/ip_addr.h"
 
+/* The receive ring holds one byte less than its size and must hold a full
+ * receive window, or wire_recv drops bytes the peer was allowed to send. */
+_Static_assert(TCP_WND <= TFW_H5_WIRE_RX_RING - 1u,
+               "TFW_H5_WIRE_RX_RING - 1 must hold lwIP's TCP_WND, or wire_recv loses window bytes");
+
 static struct tcp_pcb *wire_pcb;        /* the open connection */
 static struct tcp_pcb *wire_dial_pcb;   /* a connect not yet answered */
 static tfw_ms_t        wire_dial_ms;    /* when the wait began */
@@ -82,6 +87,9 @@ static err_t wire_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err
         if (pcb == wire_pcb) {
             wire_forget();
         }
+        /* The pcb is lwIP's from here: a FIN with no memory is ERR_OK with
+         * TF_CLOSEPEND set, and tcp_fasttmr sends it later (tcp.c,
+         * tcp_close_shutdown_fin), so there is no error to act on. */
         (void)tcp_close(pcb);
         return ERR_OK;
     }

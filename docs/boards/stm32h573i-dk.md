@@ -147,7 +147,7 @@ tfw-boot stm32h573i-dk flash   8756 / 32768    ram  8516 / 262144 (soft tier, p2
 | | | Source |
 |---|---|---|
 | TrustZone-M | yes: Armv8-M with the Security Extension | ST product page *STM32H573II*; not confirmed against DS14053 |
-| ST's secure world | **STM32Trust TEE Secure Manager** (STM32TRUSTEE-SM): a PSA-compliant secure world for Armv8-M, with secure boot, cryptography, internal trusted storage, initial attestation and firmware update. **Not taken** as this project's secure world (ruling 935, [`../multi-arch/adr-mcu-dice-attestation.md`](../multi-arch/adr-mcu-dice-attestation.md)) | UM3254, *Secure Manager for STM32H573xx microcontrollers*, Rev 8, August 2025; section not confirmed. Feature list also on ST's STM32TRUSTEE-SM page |
+| ST's secure world | **STM32Trust TEE Secure Manager** (STM32TRUSTEE-SM): a PSA-compliant secure world for Armv8-M, with secure boot, cryptography, internal trusted storage, initial attestation and firmware update. **Not taken** as this project's secure world | UM3254, *Secure Manager for STM32H573xx microcontrollers*, Rev 8, August 2025; section not confirmed. Feature list also on ST's STM32TRUSTEE-SM page |
 | Secure Manager access kit | X-CUBE-SEC-M-H5, distributed under export-control conditions | ST's STM32TRUSTEE-SM page |
 | Certification targets | PSA Certified Level 3 and SESIP 3 are the part's targets; the SESIP guidance is UM3238 | ST product page *STM32H573II*; UM3238, *STM32H573xx STM32TrusteeSM security guidance for SESIP 3 certification*, revision not confirmed |
 | Factory device certificate | **not confirmed** (the `stm32h5` row states one; no ST document was read that says so) | |
@@ -178,6 +178,26 @@ mass-erased.
 As ADR #15 states it ("Platforms upstream at v2.3.1"): the STM32H573I-DK is an
 upstream TF-M platform at **v2.3.1**; the NUCLEO-H563ZI is not.
 
+The secure image is TF-M Profile Medium with our DICE partition
+(`src/tz/tfm`, #608), built by `make tfm-secure BOARD=stm32h573i-dk`; nothing of
+it has been flashed. In that build tfw-boot has no row: "none; BL2 is MCUboot"
+(ADR #15 F4); the soft-tier tfw-boot row above is the TrustZone-off image's.
+Footprint, `scripts/tfm-measure.sh`:
+
+| Partition | flash | RAM |
+|---|---|---|
+| the stub (tf-m-extras' example partition), ADR #15's F1 table | 580 B | 576 B |
+| our DICE partition (link map, `libtfm_app_rot_partition_tfw_dice.a`) | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) |
+
+Measured in CI run 47879440671 (tfm-secure job): TF-M TF-Mv2.3.1
+(0b40d7806136), `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel,
+arm-none-eabi-gcc 14.2.1 20241119. The link map counts our archive only; the
+secure image's growth with the partition, which also counts the manifest, the
+SPM tables and alignment, is 3672 B (3.5 KiB) of flash and 4192 B (4.0 KiB) of
+RAM. BL2 (MCUboot) is 49220 B (48.0 KiB) of flash and 26168 B (25.5 KiB) of
+RAM; BL2 and the secure image with the partition together are 135232 B
+(132.0 KiB) and 74992 B (73.2 KiB). See `docs/cortex-m/engineering.md`.
+
 ## Bench run
 
 Run on 2026-11-17 (#535) at commit c97a2728 (main f2a88d8c with the pyOCD
@@ -187,8 +207,15 @@ bench node, not in the repository.
 
 - **Main as it is leaves the board silent.** `make boot-flash` then `make
   flash` write and read back equal, but tfw-boot has no platform block and no
-  pinned key, so it halts before the application. Main has no provisioning
-  step for a Cortex-M silicon board; that defect is for an issue.
+  pinned key, so it halts before the application. Main had no provisioning
+  step for a Cortex-M silicon board then. **Answered on main** for the
+  bench: `make cortex-m-dk-image BOARD=stm32h573i-dk`
+  (`mk/arch/cortex-m-targets.mk`, with `cortex-m-dk-sign`) builds the signed
+  set, tfw-boot with the bench key pinned, the signed application and the
+  platform block, packed for `make boot-flash BOOT_FLASH_HEX=`; it ran on the
+  board 2026-11-20 (the attestation row below). **Still open, host side:**
+  `make boot-flash` then `make flash` of the plain build still write no
+  pinned key and no platform block, so that path still halts.
 - **The bench image.** The QEMU integration's signer
   (`test/integration/cortex-m/cm_image.c`), built for this board with its load
   addresses on the compiler line, pins a P-256 key in tfw-boot, signs the
@@ -210,16 +237,33 @@ bench node, not in the repository.
 - **The rows were driven with `tfwctl`.** `make hw-test BOARD=stm32h573i-dk`
   cannot run here: the board has no row list (`boardImages`) and no pin facts
   (`peerBoards`), and its DTR reset does not reset the board through the
-  ST-LINK VCOM, so its ping gets no reply. That is for an issue.
+  ST-LINK VCOM, so its ping gets no reply. **Answered on main:** the DK
+  has its row list (`boardImages["stm32h573i-dk"]` in
+  `sdk/go/cmd/tfwctl/e2e_rows_test.go`) and its pin facts
+  (`peerBoards["stm32h573i-dk"]` in `e2e_pins_test.go`), and the reset goes
+  through the probe with `HW_RESET='cmd:pyocd reset ...'`, not the VCOM's
+  DTR; the rows in\n  "Feature matrix: the hw-test rows" ran that way on the board.
 - CAPS: protocol 2.0, board id 0x43, 13 pins, 8 schedule slots, max payload 64,
   root of trust software, features gpio sched analog pwm tone pulse eeprom
   attest (and i2c on the `I2C=1` image), ecdsa-p256-sha256. `SYS` gives the
-  last reset as unknown, after a debugger reset too; that is for an issue.
+  last reset as unknown, after a debugger reset too. **The observation
+  still holds on main, by design:** `tfw_cm_soc_reset_cause`
+  (`src/hal/cortex-m/stm32h5/hal_soc.c`) decodes RCC_RSR through
+  `tfw_h5_reset_decode` (`soc_reset.c`), which reports SFTRSTF as software
+  only behind the firmware's reset-request mark; a debugger's SYSRESETREQ
+  sets SFTRSTF without the mark, so it reads unknown
+  (`test_a_software_reset_is_software_only_with_the_request_mark` and
+  `test_a_mark_one_bit_off_the_request_is_not_the_request` in
+  `test/unit/test_stm32h5_soc.c`). A pin reset alone (PINRSTF) decodes as
+  external, BORRSTF as power-on and the watchdog flags as the watchdog;
+  `peerBoards["stm32h573i-dk"]` expects unknown after the probe's reset.
+  Not run on the board since: nothing is open.
 
 ## Feature matrix
 
 One line per `docs/SPEC.md` row that names this board; each claim is
-verified (date, evidence), fails (what, an issue to file) or owner (a write
+verified (date, evidence), fails (what, and whether main has answered it
+or it is still open) or owner (a write
 CA 583 forbids: option bytes or provisioning).
 
 **`stm32h5`**
@@ -243,11 +287,14 @@ CA 583 forbids: option bytes or provisioning).
 - tfw-boot's flash writes: not runnable, no OTA row for this board; the shared
   sequence ran from the application's EEPROM.
 - Cortex-M33 with TrustZone: owner (TZEN is an option byte; CA 583).
-- Hardware crypto: fails, CAPS offers the soft tier only (issue to file:
-  PKA/HASH not ported).
+- Hardware crypto: the default image is the soft tier (CAPS offers it only);
+  the `CRYPTO=stm32h5` tier drives the HASH and the PKA (#544) and is built in
+  CI (#596).
 - ST Secure Manager: not taken (ruling 935,
   [`../multi-arch/adr-mcu-dice-attestation.md`](../multi-arch/adr-mcu-dice-attestation.md));
-  the secure world is our own TrustZone-M firmware.
+  the secure world is upstream TF-M Profile Medium with our DICE layer as an
+  Application RoT partition (ruling 1024, ADR #15 (b1)), not our own
+  TrustZone-M firmware.
 - Factory device certificate: not the identity root under ruling 935; whether
   the part carries one is a hardware fact, owner (provisioning writes; CA 583).
 - Ethernet PHY and link: verified 2026-11-17, commit 889bddc7, the
@@ -312,7 +359,7 @@ CA 583 forbids: option bytes or provisioning).
     BOARD=stm32h573i-dk PORT=tcp:<the bound line's address>:21574
     HW_RESET='cmd:pyocd reset -t stm32h573iikx'`: the board's row
     selection for a `tcp:` port passes (`ok`, 93 s).
-- The hw-test form for the outbound transport (#584, Codex round 5): `make
+- The hw-test form for the outbound transport: `make
   hw-test BOARD=stm32h573i-dk PORT=tcp-listen:<host-port>`. The host
   listens on `<host-port>` (all interfaces; `<host>:<port>` binds one) and
   accepts the connection the board dials to the endpoint in its network
@@ -327,10 +374,10 @@ CA 583 forbids: option bytes or provisioning).
   netif is reconciled with the block first (address, DHCP, MAC), and the
   lwIP and DHCP timers run while a signature is computed (#584).
 - PR #584's outbound-transport image on the board, 2026-11-20 (lane
-  hw-584g, slice 22 of docs/plans/543.md): built at 0bb49390 with `make
+  hw-584g, slice 22 of #543): built at 0bb49390 with `make
   BOARD=stm32h573i-dk ETH_MAC=1 cortex-m-dk-image` (application 40952
   bytes, size-check passes).
-  - App-partition-only flash (ruling 945 (3)): failed 2026-11-20. `app.bin`
+  - App-partition-only flash: failed 2026-11-20. `app.bin`
     alone written with `pyocd load -e sector` at the `addrs.env` address;
     tfw-boot then refused it on every reset (status-only event, status 14,
     `TFW_ERR_CRYPTO`, no BOOT event): `cortex-m-dk-image` signs each build
@@ -371,9 +418,14 @@ CA 583 forbids: option bytes or provisioning).
 - tfw-boot verifies a P-256 signature in software and boots the firmware:
   verified 2026-11-17, the bench image (above).
 - A boot of the main image without a provisioning step: fails, tfw-boot halts
-  silently (issue to file).
-- `make hw-test` on the board: fails, no row list, no pin facts, no reset
-  through the VCOM (issue to file).
+  silently. Answered on main for the bench by `make cortex-m-dk-image`
+  (signed set with the bench key, run on the board 2026-11-20); still open,
+  host side: the plain `make boot-flash` and `make flash` path writes no key
+  and no platform block.
+- `make hw-test` on the board: failed 2026-11-17, no row list, no pin facts,
+  no reset through the VCOM. Answered on main: `boardImages` and
+  `peerBoards` carry `stm32h573i-dk` (`sdk/go/cmd/tfwctl/e2e_rows_test.go`,
+  `e2e_pins_test.go`) and the reset is the probe's (`HW_RESET`); the rows in\n  "Feature matrix: the hw-test rows" ran that way.
 - No option-byte, protection, lock, OTP or fuse operation: verified, none run.
 
 **`ota`**
@@ -471,8 +523,7 @@ that row passing in the whole-list run, 385 s, every row from a probe reset.
   `attest` answers "no provisioned identity" in the 2.0 s a `caps` takes.
   The board was left on the same set's `boot.bin` (provisioned).
   - 2026-11-20, ruling 1021, full three-image flash (lane hw-570): one
-    `make BOARD=stm32h573i-dk cortex-m-dk-image` build at 17d109c9 (SHA-256
-    in docs/plans/570.md), `boot-unprovisioned.bin`, `app.bin` and
+    `make BOARD=stm32h573i-dk cortex-m-dk-image` build at 17d109c9, `boot-unprovisioned.bin`, `app.bin` and
     `platform.bin` written with `pyocd load -t stm32h573iikx -e sector` at
     the `addrs.env` addresses (`stm32h573iikx` after `pyocd pack install`),
     then `pyocd reset`. The console sent the BOOT event (status 0) and no

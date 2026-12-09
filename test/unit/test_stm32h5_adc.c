@@ -30,7 +30,7 @@ static volatile uint32_t *model_reg(uintptr_t addr);
 
 #include "unity.h"
 
-enum { EV_KERCLK, EV_CLK, EV_DEEPPWD_OFF, EV_VREG, EV_CAL, EV_EN, EV_START };
+enum { EV_KERCLK, EV_CLK, EV_DEEPPWD_OFF, EV_VREG, EV_CAL, EV_EN, EV_START, EV_DIS };
 
 static struct {
     uint32_t ccipr5, ahb2enr, ccr;
@@ -38,9 +38,10 @@ static struct {
     uint32_t moder[TFW_H5_GPIO_BANKS], pupdr[TFW_H5_GPIO_BANKS];
     uint32_t other;                   /* any address not modelled */
     unsigned unmodelled, errors;
-    uint8_t  hang_cal, hang_rdy, hang_eoc, hang_stp;
+    uint8_t  hang_cal, hang_rdy, hang_eoc, hang_stp, hang_dis;
     uint8_t  pend, pend_ch;           /* a hung conversion still running, of pend_ch */
     unsigned late_eoc;                /* ISR reads until the hung one ends; 0: never */
+    unsigned late_cal;                /* CR reads until a hung ADCAL clears; 0: never */
     uint32_t cal_dif;                 /* ADCALDIF at the calibration's start */
     uint16_t sample[TFW_H5_ADC_CHANNELS];
     uint8_t  ev[32];
@@ -135,6 +136,9 @@ static void write_cr(uint32_t v, uint32_t old)
 {
     uint32_t keep = TFW_H5_ADC_CR_DEEPPWD | TFW_H5_ADC_CR_ADVREGEN | TFW_H5_ADC_CR_ADCALDIF;
 
+    if ((m.cr & TFW_H5_ADC_CR_ADEN) && ((m.cr ^ v) & (TFW_H5_ADC_CR_DEEPPWD | TFW_H5_ADC_CR_ADVREGEN))) {
+        m.errors++;                               /* the regulator changed under an enabled ADC */
+    }
     m.cr = (m.cr & ~keep) | (v & keep);
     if ((old & TFW_H5_ADC_CR_DEEPPWD) && !(m.cr & TFW_H5_ADC_CR_DEEPPWD)) {
         event(EV_DEEPPWD_OFF);
@@ -153,6 +157,15 @@ static void write_cr(uint32_t v, uint32_t old)
         m.cal_dif = v & TFW_H5_ADC_CR_ADCALDIF;
         if (m.hang_cal) {
             m.cr |= TFW_H5_ADC_CR_ADCAL;
+        }
+    }
+    if (v & TFW_H5_ADC_CR_ADDIS) {
+        event(EV_DIS);
+        if (!(m.cr & TFW_H5_ADC_CR_ADEN) || (m.cr & TFW_H5_ADC_CR_ADSTART) ||
+            (v & TFW_H5_ADC_CR_ADEN)) {
+            m.errors++;                           /* ADDIS only on an enabled, idle ADC */
+        } else if (!m.hang_dis) {
+            m.cr &= ~TFW_H5_ADC_CR_ADEN;
         }
     }
     if (v & TFW_H5_ADC_CR_ADEN) {
@@ -223,6 +236,9 @@ static volatile uint32_t *model_reg(uintptr_t addr)
     if (cur == &m.isr && m.pend && m.late_eoc != 0u && --m.late_eoc == 0u) {
         finish_late();
     }
+    if (cur == &m.cr && (m.cr & TFW_H5_ADC_CR_ADCAL) && m.late_cal != 0u && --m.late_cal == 0u) {
+        m.cr &= ~TFW_H5_ADC_CR_ADCAL;             /* the hung calibration ends after all */
+    }
     if (adc_reg(cur) && !(m.ahb2enr & TFW_H5_RCC_AHB2ENR_ADCEN)) {
         m.errors++;
     }
@@ -267,6 +283,78 @@ static void test_init_brings_the_adc_up_in_order(void)
                                           TFW_H5_ADC_CFGR_CONT));
     TEST_ASSERT_TRUE(m.cfgr & TFW_H5_ADC_CFGR_OVRMOD);
     TEST_ASSERT_EQUAL_UINT(0u, m.nconv);
+}
+
+static void test_init_clears_a_leftover_clock_mode_and_differential_selection(void)
+{
+    m.ccr = TFW_H5_ADC_CCR_CKMODE | TFW_H5_ADC_CCR_PRESC;   /* an earlier owner's sync clock */
+    m.difsel = 0x000FFFFFu;                                  /* every input differential */
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    TEST_ASSERT_EQUAL_UINT(0u, m.unmodelled);
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_ADC_PRESC_CODE << TFW_H5_ADC_CCR_PRESC_POS, m.ccr);
+    TEST_ASSERT_EQUAL_HEX32(0u, m.difsel);
+}
+
+static void test_init_clears_leftover_resolution_alignment_and_continuous_mode(void)
+{
+    m.cfgr |= TFW_H5_ADC_CFGR_RES | TFW_H5_ADC_CFGR_ALIGN | TFW_H5_ADC_CFGR_CONT;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    TEST_ASSERT_EQUAL_UINT(0u, m.unmodelled);
+    TEST_ASSERT_EQUAL_HEX32(0u, m.cfgr & (TFW_H5_ADC_CFGR_RES | TFW_H5_ADC_CFGR_ALIGN |
+                                          TFW_H5_ADC_CFGR_CONT));
+    TEST_ASSERT_TRUE(m.cfgr & TFW_H5_ADC_CFGR_OVRMOD);
+}
+
+static void test_init_keeps_the_other_fields_of_the_shared_rcc_registers(void)
+{
+    m.ccipr5 = 0xC0000031u;   /* CKPERSEL 3, RNGSEL 3, ADCDACSEL SYSCLK */
+    m.ahb2enr = 0x000001FFu;  /* GPIOA..GPIOI clocked by their owners */
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    TEST_ASSERT_EQUAL_HEX32(0xC0000030u, m.ccipr5);
+    TEST_ASSERT_EQUAL_HEX32(0x000005FFu, m.ahb2enr);
+}
+
+static void test_init_keeps_the_common_registers_reference_and_sensor_bits(void)
+{
+    m.ccr = 0x01C00000u | TFW_H5_ADC_CCR_CKMODE;   /* VREFEN, VSENSESEL, VBATSEL; sync clock */
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    TEST_ASSERT_EQUAL_HEX32(0x01C40000u, m.ccr);
+}
+
+static void test_init_leaves_cfgr_at_its_reset_value_plus_ovrmod(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    TEST_ASSERT_EQUAL_HEX32(0x80001000u, m.cfgr);   /* JQDIS | OVRMOD */
+}
+
+static void test_a_read_clears_a_stale_overrun_flag(void)
+{
+    uint16_t raw = 0xFFFFu;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    m.sample[3] = 0x0333u;
+    m.isr |= TFW_H5_ADC_ISR_OVR;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(3u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0x0333u, raw);
+    TEST_ASSERT_EQUAL_HEX32(0x0000000Du, m.isr);    /* ADRDY | EOC | EOS */
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
 }
 
 static void test_each_channel_is_one_conversion_of_its_12_bits(void)
@@ -322,6 +410,42 @@ static void test_a_read_puts_its_pin_back_to_analog_no_pull(void)
     TEST_ASSERT_EQUAL_UINT(0u, m.unmodelled);
 }
 
+/* A read sets only its own channel's 3-bit sample time: every other field
+ * of SMPR1 and SMPR2, left at 0b010 by another owner, survives it. */
+static void test_a_read_keeps_the_other_channels_sample_times(void)
+{
+    uint16_t raw;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    m.smpr1 = m.smpr2 = 0x12492492u;                 /* every field 0b010 */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(3u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX32(0x12492E92u, m.smpr1);   /* SMP3 640.5 cycles */
+    TEST_ASSERT_EQUAL_HEX32(0x12492492u, m.smpr2);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(13u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX32(0x12492E92u, m.smpr1);
+    TEST_ASSERT_EQUAL_HEX32(0x12492E92u, m.smpr2);   /* SMP13 640.5 cycles */
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
+/* A read writes SQR1 whole: a stale four-conversion sequence (L 3, SQ1 31,
+ * SQ2 5) never survives into its one conversion. */
+static void test_a_read_replaces_a_stale_sequence_with_one_conversion(void)
+{
+    uint16_t raw;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    m.sqr1 = (5u << 12) | (0x1Fu << 6) | 0x3u;       /* SQ2 5, SQ1 31, L 3 */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(6u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX32(0x00000180u, m.sqr1);    /* SQ1 6, L 0 */
+    TEST_ASSERT_EQUAL_UINT(1u, m.nconv);
+    TEST_ASSERT_EQUAL_UINT8(6u, m.conv_ch[0]);
+    TEST_ASSERT_EQUAL_UINT8(0u, m.conv_len[0]);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
 static void test_a_calibration_that_never_ends_is_a_timeout(void)
 {
     uint16_t raw;
@@ -333,6 +457,31 @@ static void test_a_calibration_that_never_ends_is_a_timeout(void)
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_adc_read(9u, &raw));
     settle();
     TEST_ASSERT_EQUAL_UINT(0u, m.nconv);
+}
+
+/* The calibration wait polls CR exactly its bound: an ADCAL that clears on the
+ * last poll is a calibration that ended, one that clears a poll later is a
+ * timeout and the converter is never enabled. */
+static void test_the_calibration_wait_polls_cr_exactly_its_bound(void)
+{
+    uint32_t bound = tfw_h5_spins_us(TFW_CM_CPU_HZ, TFW_H5_ADC_POLL_US);
+    uint16_t raw   = 0xFFFFu;
+
+    m.hang_cal = 1u;
+    m.late_cal = bound;                      /* ends on the last poll */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_TRUE((m.cr & TFW_H5_ADC_CR_ADEN) != 0u);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    m.late_cal = bound + 1u;                 /* one poll past the bound */
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_FALSE(m.cr & TFW_H5_ADC_CR_ADEN);                   /* never enabled */
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_adc_read(9u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);
+    TEST_ASSERT_EQUAL_UINT(0u, m.nconv);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
 }
 
 static void test_adrdy_never_set_is_a_timeout(void)
@@ -358,6 +507,47 @@ static void test_eoc_never_set_is_a_timeout(void)
     TEST_ASSERT_EQUAL_UINT(1u, m.nconv);
 }
 
+static void test_a_second_init_waits_for_its_own_adrdy(void)
+{
+    uint16_t raw = 0xFFFFu;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_TRUE(m.isr & TFW_H5_ADC_ISR_ADRDY);     /* the first init's, left set */
+    m.isr |= TFW_H5_ADC_ISR_EOS;    /* so the init's ADRDY clear is a visible write */
+    m.hang_rdy = 1u;
+    m.errors = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_FALSE(m.isr & TFW_H5_ADC_ISR_ADRDY);
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_adc_read(0u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);
+    TEST_ASSERT_EQUAL_UINT(0u, m.nconv);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
+static void test_a_read_does_not_take_the_last_reads_eoc_for_its_own(void)
+{
+    uint16_t raw = 0xFFFFu;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    m.sample[3] = 0x0333u;
+    m.sample[6] = 0x0666u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(3u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0x0333u, raw);
+    TEST_ASSERT_TRUE(m.isr & TFW_H5_ADC_ISR_EOC);       /* the model leaves it set */
+    m.hang_eoc = 1u;
+    raw = 0xFFFFu;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_read(6u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);                          /* not written */
+    TEST_ASSERT_EQUAL_UINT(2u, m.nconv);
+    TEST_ASSERT_EQUAL_UINT8(6u, m.conv_ch[1]);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
 static void test_a_timed_out_conversion_never_answers_the_next_read(void)
 {
     uint16_t raw = 0xFFFFu;
@@ -374,6 +564,30 @@ static void test_a_timed_out_conversion_never_answers_the_next_read(void)
     settle();
     TEST_ASSERT_EQUAL_HEX16(0x0222u, raw);   /* channel 1's, never channel 0's */
     TEST_ASSERT_EQUAL_UINT8(1u, m.conv_ch[m.nconv - 1u]);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
+/* The wait for EOC gives up after exactly tfw_h5_spins_us(TFW_CM_CPU_HZ,
+ * TFW_H5_ADC_POLL_US) ISR polls: a conversion ending on the last poll is
+ * taken, one ending a poll later is a timeout. */
+static void test_the_eoc_wait_polls_isr_exactly_its_bound(void)
+{
+    uint32_t bound = tfw_h5_spins_us(TFW_CM_CPU_HZ, TFW_H5_ADC_POLL_US);
+    uint16_t raw   = 0xFFFFu;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    m.sample[2] = 0x0222u;
+    m.hang_eoc  = 1u;
+    m.late_eoc  = bound;                     /* ends on the last poll */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(2u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0x0222u, raw);
+    raw        = 0xFFFFu;
+    m.late_eoc = bound + 1u;                 /* one poll past the bound */
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_read(2u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);                          /* not written */
+    TEST_ASSERT_EQUAL_UINT(2u, m.nconv);
     TEST_ASSERT_EQUAL_UINT(0u, m.errors);
 }
 
@@ -394,6 +608,27 @@ static void test_a_conversion_that_will_not_stop_refuses_later_reads(void)
     TEST_ASSERT_EQUAL_UINT(0u, m.errors);
 }
 
+/* A hung conversion that will not stop but ends as the read gives up (on the
+ * ISR access after the stop's wait) leaves no EOC, EOS or OVR behind: the
+ * timeout path clears ISR's conversion flags last, so only ADRDY stays. */
+static void test_a_conversion_ending_as_the_read_gives_up_leaves_no_flag(void)
+{
+    uint32_t bound = tfw_h5_spins_us(TFW_CM_CPU_HZ, TFW_H5_ADC_POLL_US);
+    uint16_t raw   = 0xFFFFu;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    m.sample[2] = 0x0222u;
+    m.hang_eoc  = 1u;
+    m.hang_stp  = 1u;
+    m.late_eoc  = bound + 1u;                /* ends on the clear after the stop */
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_read(2u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);                          /* not written */
+    TEST_ASSERT_EQUAL_UINT(0u, m.pend);                             /* it did end */
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_ADC_ISR_ADRDY, m.isr);           /* EOC, EOS cleared */
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
 static void test_a_channel_past_the_board_is_refused_before_any_access(void)
 {
     static const uint8_t bad[] = { TFW_ADC_COUNT, TFW_ADC_COUNT + 1u, 0x80u, 0xFFu };
@@ -406,6 +641,145 @@ static void test_a_channel_past_the_board_is_refused_before_any_access(void)
     }
     settle();
     TEST_ASSERT_EQUAL_UINT(0u, m.nconv);
+}
+
+/* A refused read touches nothing: a channel past the board (RANGE, checked
+ * first, so before init too) and any read while the converter is not up
+ * (UNSUPPORTED) leave the pin's mode and pull, SMPR1/SMPR2, SQR1, ISR and CR
+ * as they were, not only start no conversion. */
+static void test_a_refused_read_writes_no_register(void)
+{
+    uint8_t  before[sizeof m];
+    uint16_t raw = 0xFFFFu;
+
+    memcpy(before, &m, sizeof m);                                   /* no init */
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_adc_read(TFW_ADC_COUNT, &raw));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_adc_read(0xFFu, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_MEMORY(before, &m, sizeof m);
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);
+
+    m.hang_cal = 1u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_init());
+    settle();
+    m.moder[1] = 0x1u;                          /* PB0, channel 9's A0 pin: output */
+    m.pupdr[1] = 0x1u;                          /* pull-up */
+    memcpy(before, &m, sizeof m);
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_adc_read(9u, &raw));
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_adc_read(10u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_MEMORY(before, &m, sizeof m);
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+
+    m.hang_cal = 0u;
+    m.cr      &= ~TFW_H5_ADC_CR_ADCAL;          /* the hung calibration ends after all */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    memcpy(before, &m, sizeof m);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_adc_read(TFW_ADC_COUNT, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_MEMORY(before, &m, sizeof m);
+}
+
+/* The index of event e's first occurrence at or past `from`; m.nev if none. */
+static unsigned ev_at(uint8_t e, unsigned from)
+{
+    while (from < m.nev && m.ev[from] != e) {
+        from++;
+    }
+    return from;
+}
+
+static void test_a_second_init_disables_the_adc_first(void)
+{
+    uint16_t raw = 0xFFFFu;
+    unsigned dis;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    m.nev    = 0u;
+    m.errors = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    dis = ev_at(EV_DIS, 0u);
+    TEST_ASSERT_TRUE(dis < m.nev);
+    TEST_ASSERT_TRUE(ev_at(EV_VREG, 0u) > dis);    /* no regulator, no calibration before it */
+    TEST_ASSERT_TRUE(ev_at(EV_CAL, 0u) > dis);
+    TEST_ASSERT_TRUE(ev_at(EV_CAL, dis) < m.nev);  /* the calibration follows it */
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_ADC_CR_ADVREGEN | TFW_H5_ADC_CR_ADEN, m.cr);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_read(0u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
+static void test_init_stops_a_running_conversion_before_disabling(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    m.cr    |= TFW_H5_ADC_CR_ADSTART;                               /* a conversion left running */
+    m.nev    = 0u;
+    m.errors = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);          /* ADDIS under ADSTART would count one */
+    TEST_ASSERT_TRUE(ev_at(EV_DIS, 0u) < m.nev);
+    TEST_ASSERT_FALSE(m.cr & TFW_H5_ADC_CR_ADSTART);
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_ADC_CR_ADVREGEN | TFW_H5_ADC_CR_ADEN, m.cr);
+}
+
+static void test_an_adc_that_will_not_disable_fails_init(void)
+{
+    uint16_t raw = 0xFFFFu;
+    unsigned dis;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    m.hang_dis = 1u;
+    m.nev      = 0u;
+    m.errors   = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_init());
+    settle();
+    dis = ev_at(EV_DIS, 0u);
+    TEST_ASSERT_TRUE(dis < m.nev);
+    TEST_ASSERT_EQUAL_UINT(m.nev, ev_at(EV_CAL, dis));             /* no calibration after it */
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_adc_read(0u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+}
+
+static void test_a_conversion_that_will_not_stop_fails_init(void)
+{
+    const uint32_t vreg = TFW_H5_ADC_CR_DEEPPWD | TFW_H5_ADC_CR_ADVREGEN;
+    uint16_t raw = 0xFFFFu;
+    uint32_t ccr;
+    uint32_t reg;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_adc_init());
+    settle();
+    m.cr |= TFW_H5_ADC_CR_ADSTART;                                 /* a conversion left running */
+    m.hang_stp = 1u;
+    ccr        = m.ccr;
+    reg        = m.cr & vreg;
+    m.nev      = 0u;
+    m.errors   = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_hal_adc_init());
+    settle();
+    TEST_ASSERT_EQUAL_UINT(m.nev, ev_at(EV_DIS, 0u));              /* no ADDIS under ADSTART */
+    TEST_ASSERT_EQUAL_UINT(m.nev, ev_at(EV_CAL, 0u));
+    TEST_ASSERT_EQUAL_UINT(m.nev, ev_at(EV_VREG, 0u));
+    TEST_ASSERT_EQUAL_HEX32(ccr, m.ccr);
+    TEST_ASSERT_EQUAL_HEX32(reg, m.cr & vreg);
+    TEST_ASSERT_TRUE((m.cr & TFW_H5_ADC_CR_ADEN) != 0u);
+    TEST_ASSERT_TRUE((m.cr & TFW_H5_ADC_CR_ADSTART) != 0u);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
+    m.hang_stp = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_hal_adc_read(0u, &raw));
+    settle();
+    TEST_ASSERT_EQUAL_HEX16(0xFFFFu, raw);
+    TEST_ASSERT_EQUAL_UINT(0u, m.errors);
 }
 
 static void test_vref_plus_is_the_one_reference(void)
@@ -431,14 +805,32 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_init_brings_the_adc_up_in_order);
+    RUN_TEST(test_init_clears_a_leftover_clock_mode_and_differential_selection);
+    RUN_TEST(test_init_clears_leftover_resolution_alignment_and_continuous_mode);
+    RUN_TEST(test_init_keeps_the_other_fields_of_the_shared_rcc_registers);
+    RUN_TEST(test_init_keeps_the_common_registers_reference_and_sensor_bits);
+    RUN_TEST(test_init_leaves_cfgr_at_its_reset_value_plus_ovrmod);
+    RUN_TEST(test_a_read_clears_a_stale_overrun_flag);
     RUN_TEST(test_each_channel_is_one_conversion_of_its_12_bits);
     RUN_TEST(test_a_read_puts_its_pin_back_to_analog_no_pull);
+    RUN_TEST(test_a_read_keeps_the_other_channels_sample_times);
+    RUN_TEST(test_a_read_replaces_a_stale_sequence_with_one_conversion);
     RUN_TEST(test_a_calibration_that_never_ends_is_a_timeout);
+    RUN_TEST(test_the_calibration_wait_polls_cr_exactly_its_bound);
     RUN_TEST(test_adrdy_never_set_is_a_timeout);
     RUN_TEST(test_eoc_never_set_is_a_timeout);
+    RUN_TEST(test_a_second_init_waits_for_its_own_adrdy);
+    RUN_TEST(test_a_read_does_not_take_the_last_reads_eoc_for_its_own);
     RUN_TEST(test_a_timed_out_conversion_never_answers_the_next_read);
+    RUN_TEST(test_the_eoc_wait_polls_isr_exactly_its_bound);
     RUN_TEST(test_a_conversion_that_will_not_stop_refuses_later_reads);
+    RUN_TEST(test_a_conversion_ending_as_the_read_gives_up_leaves_no_flag);
     RUN_TEST(test_a_channel_past_the_board_is_refused_before_any_access);
+    RUN_TEST(test_a_refused_read_writes_no_register);
+    RUN_TEST(test_a_second_init_disables_the_adc_first);
+    RUN_TEST(test_init_stops_a_running_conversion_before_disabling);
+    RUN_TEST(test_an_adc_that_will_not_disable_fails_init);
+    RUN_TEST(test_a_conversion_that_will_not_stop_fails_init);
     RUN_TEST(test_vref_plus_is_the_one_reference);
     RUN_TEST(test_the_arithmetic);
     return UNITY_END();

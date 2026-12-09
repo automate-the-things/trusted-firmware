@@ -3,11 +3,14 @@
 /*
  * Tone: a 50 % square wave on any GPIO, from an LEDC timer and channel the
  * PWM table never names (the last of each), so a tone never steals a PWM
- * output. One tone at a time, as on the AVR.
+ * output. One tone at a time on one pin, as on the AVR: a start on another
+ * pin takes the old pin back, as MODE does (#48).
  */
 
+#include "driver/gpio.h"
 #include "driver/ledc.h"
 
+#include "tfw/config.h"
 #include "tfw/hal.h"
 
 #include "hal_esp32.h"
@@ -17,10 +20,12 @@
 #define TONE_MODE    LEDC_LOW_SPEED_MODE
 
 static uint8_t running;
+static uint16_t tone_hz;           /* the frequency the running tone was started at */
 static int     tone_gpio = -1;    /* the pin the LEDC channel drives */
 /* The pin whose pad output the LEDC channel holds through the GPIO matrix.
  * A stop leaves it there, driving the idle level, so it outlives `running`:
- * only MODE's gpio_reset_pin takes the pin back (#561, Codex P1). */
+ * only MODE's gpio_reset_pin, or a start on another pin, takes the pin back
+ * (#561, Codex P1; #48). */
 static int     owned_gpio = -1;
 
 tfw_status_t tfw_hal_tone_start(const tfw_pinref_t *p, uint16_t hz)
@@ -49,10 +54,30 @@ tfw_status_t tfw_hal_tone_start(const tfw_pinref_t *p, uint16_t hz)
             return TFW_ERR_RANGE;       /* a frequency the timer cannot divide to */
         }
         if (ledc_channel_config(&chan) != ESP_OK) {
+            if (running != 0u) {
+                /* the timer is shared, so a refused channel puts the running tone's frequency back */
+                ledc_timer_config_t back = timer;
+
+                back.freq_hz = tone_hz;
+                (void)ledc_timer_config(&back);
+            }
             return TFW_ERR_INTERNAL;
         }
     }
+    /* ledc_channel_config leaves the old pin routed to the channel too; it was
+     * a pin the channel accepted, so a valid GPIO and the reset cannot fail.
+     * The reset takes the old pin off any LEDC PWM channel too, so it is no
+     * longer PWM-driven, and ends a MODE output there, so a later capture
+     * on it is input-only (#48). */
+    if (owned_gpio >= 0 && owned_gpio != p->gpio) {
+#if TFW_FEATURE_PWM
+        tfw_esp_pwm_release(owned_gpio);
+#endif
+        tfw_esp_gpio_release(owned_gpio);
+        (void)gpio_reset_pin((gpio_num_t)owned_gpio);
+    }
     running    = 1u;
+    tone_hz    = hz;
     tone_gpio  = p->gpio;
     owned_gpio = p->gpio;
     return TFW_OK;

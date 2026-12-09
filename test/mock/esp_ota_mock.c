@@ -3,7 +3,9 @@
 /*
  * esp_ota, esp_partition_get_sha256 and _read, esp_image_get_metadata, the
  * eFuse secure-version read and the tfw_auth write on the host, for
- * src/hal/esp32/hal_ota.c. The controls are in esp32/esp_ota_mock.h.
+ * src/hal/esp32/hal_ota.c. The controls are in esp32/esp_ota_mock.h; among
+ * them no_hash (metadata with no appended SHA-256) and read_err (a failed
+ * esp_partition_read).
  */
 #include <string.h>
 #include "esp_ota_mock.h"
@@ -61,6 +63,7 @@ void mock_esp_reset(void)
 {
     memset(&mock_esp, 0, sizeof mock_esp);
     memset(mock_esp.flash, 0xFF, sizeof mock_esp.flash);
+    memset(mock_esp.floor, 0xFF, sizeof mock_esp.floor);
     mock_esp.state[0] = ESP_OTA_IMG_VALID;
     mock_esp.state[1] = ESP_OTA_IMG_UNDEFINED;
     mock_esp.len[0]   = 1024u;
@@ -286,6 +289,9 @@ esp_err_t esp_partition_read(const esp_partition_t *partition, size_t src_offset
     if (i < 0 || dst == NULL || src_offset > MOCK_ESP_SLOT_LEN || size > MOCK_ESP_SLOT_LEN - src_offset) {
         return ESP_ERR_INVALID_ARG;
     }
+    if (mock_esp.read_err != ESP_OK) {
+        return mock_esp.read_err;
+    }
     memcpy(dst, &mock_esp.flash[i][src_offset], size);
     return ESP_OK;
 }
@@ -309,18 +315,56 @@ esp_err_t esp_image_get_metadata(const esp_partition_pos_t *part, esp_image_meta
     memset(metadata, 0, sizeof *metadata);
     metadata->start_addr          = part->offset;
     metadata->image.magic         = MOCK_ESP_IMG_MAGIC;
-    metadata->image.hash_appended = 1u;
+    metadata->image.hash_appended = (uint8_t)(mock_esp.no_hash ? 0u : 1u);
     metadata->image_len           = image_end((uint8_t)i);
     return ESP_OK;
 }
 
+/* Only tfw_floor's two copies are readable here: the floor record at 0 and at
+ * TFW_BOOT_FLOOR_COPY_SPAN. No tfw_floor partition answers as hal_eeprom.c's
+ * does for a missing label, TFW_ERR_UNSUPPORTED. */
+tfw_status_t tfw_esp_part_read(const char *label, uint32_t off, uint8_t *buf, uint32_t len)
+{
+    uint32_t copy = off / TFW_BOOT_FLOOR_COPY_SPAN;
+
+    if (strcmp(label, TFW_ESP_PART_FLOOR) != 0 || mock_esp.no_floor) {
+        return TFW_ERR_UNSUPPORTED;
+    }
+    mock_esp.floor_reads++;
+    if (mock_esp.floor_read_err != TFW_OK) {
+        return mock_esp.floor_read_err;
+    }
+    if (copy > 1u || off % TFW_BOOT_FLOOR_COPY_SPAN != 0u || len > TFW_L0_FLOOR_LEN) {
+        return TFW_ERR_RANGE;
+    }
+    memcpy(buf, mock_esp.floor[copy], len);
+    return TFW_OK;
+}
+
 tfw_status_t tfw_esp_part_write(const char *label, uint32_t off, const uint8_t *buf, uint32_t len)
 {
-    mock_esp.auth_writes++;
+    /* Two shapes are accepted: the OTA_ACTIVATE record at 0 and the
+     * OTA_CONFIRM request at TFW_BOOT_AUTH_CONFIRM_AT, both in tfw_auth. */
+    int is_auth = strcmp(label, TFW_ESP_PART_AUTH) == 0;
+    int confirm = is_auth && off == TFW_BOOT_AUTH_CONFIRM_AT && len == TFW_BOOT_CONFIRM_LEN;
+
+    if (strcmp(label, TFW_ESP_PART_FLOOR) == 0) {
+        mock_esp.floor_writes++;   /* only layer 0 writes the floor */
+        return TFW_ERR_RANGE;
+    }
+    if (confirm) {
+        mock_esp.confirm_writes++;
+    } else {
+        mock_esp.auth_writes++;
+    }
     if (mock_esp.auth_err != TFW_OK) {
         return mock_esp.auth_err;
     }
-    if (strcmp(label, TFW_ESP_PART_AUTH) != 0 || off != 0u || len != TFW_BOOT_AUTH_LEN) {
+    if (confirm) {
+        memcpy(mock_esp.confirm, buf, len);
+        return TFW_OK;
+    }
+    if (!is_auth || off != 0u || len != TFW_BOOT_AUTH_LEN) {
         return TFW_ERR_RANGE;
     }
     memcpy(mock_esp.auth, buf, len);

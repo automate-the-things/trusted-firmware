@@ -13,10 +13,12 @@
  * parse as another.
  */
 
+#include <stdio.h>
 #include <string.h>
 #include "unity.h"
 #include "csr.h"
 #include "alias.h"
+#include "alias_tmpl.h"
 #include "attest.h"
 #include "uccs.h"
 #include "uccs_vectors.h"
@@ -346,6 +348,45 @@ static void test_the_ueid_is_named_in_lowercase_hex(void)
     TEST_ASSERT_EQUAL_HEX8(0x30u, got[191]);
 }
 
+/* The PermanentIdentifier spells, in lowercase hex, the bytes the version
+ * header names: TFW_ALIAS_CLAIMS_UEID_LEN of them at TFW_ALIAS_CLAIMS_OFF_UEID
+ * in the claims set this version encodes, and spells them once, straight
+ * after its 0C 22 header. */
+static void test_the_ueid_hex_is_the_claims_bytes_at_the_header_offset(void)
+{
+    static const char digits[] = "0123456789abcdef";
+    tfw_alias_parts_t p = pinned();
+    uint8_t          claims[TFW_ALIAS_CLAIMS_LEN];
+    uint8_t          want[2u * TFW_ALIAS_CLAIMS_UEID_LEN];
+    uint8_t          got[DOC_MAX];
+    uint16_t         n, i, at = 0u, seen = 0u;
+    tfw_writer_t     w;
+
+    tfw_writer_init(&w, claims, (uint8_t)TFW_ALIAS_CLAIMS_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_claims(&w, &p));
+    TEST_ASSERT_EQUAL_UINT16(TFW_ALIAS_CLAIMS_LEN, tfw_writer_len(&w));
+    /* The bytes there are the UEID: type 01, then the device id. */
+    TEST_ASSERT_EQUAL_UINT16(1u + TFW_ATTEST_ID_LEN, TFW_ALIAS_CLAIMS_UEID_LEN);
+    TEST_ASSERT_EQUAL_HEX8(0x01u, claims[TFW_ALIAS_CLAIMS_OFF_UEID]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(p.ueid, &claims[TFW_ALIAS_CLAIMS_OFF_UEID + 1u],
+                                 TFW_ATTEST_ID_LEN);
+    for (i = 0u; i < TFW_ALIAS_CLAIMS_UEID_LEN; i++) {
+        want[2u * i]      = (uint8_t)digits[claims[TFW_ALIAS_CLAIMS_OFF_UEID + i] >> 4];
+        want[2u * i + 1u] = (uint8_t)digits[claims[TFW_ALIAS_CLAIMS_OFF_UEID + i] & 0x0Fu];
+    }
+
+    n = collect(&p, got);
+    for (i = 2u; (uint16_t)(i + sizeof want) <= n; i++) {
+        if (memcmp(&got[i], want, sizeof want) == 0) {
+            at = i;
+            seen++;
+        }
+    }
+    TEST_ASSERT_EQUAL_UINT16(1u, seen);
+    TEST_ASSERT_EQUAL_HEX8(0x0Cu, got[at - 2u]);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)sizeof want, got[at - 1u]);
+}
+
 /* b is a fixed-width field: any value of it leaves every length where it was,
  * and moves the digest. */
 static void test_b_changes_the_digest_and_nothing_else_about_the_shape(void)
@@ -378,6 +419,54 @@ static void test_a_window_past_the_end_is_refused(void)
 
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_csr_cri(&p, TFWV_CSR_CRI_LEN, buf,
                                                (uint8_t)sizeof buf, &total, &got));
+}
+
+/* Every window from offset 300 to 370 at caps 1, 59 and 60: one that starts
+ * inside the 365 bytes yields what is left of them, up to the last byte; one
+ * that starts at or past the end is refused and writes neither length. */
+static void test_every_window_at_the_tail_and_past_it(void)
+{
+    static const uint8_t caps[] = { 1u, 59u, 60u };
+    tfw_alias_parts_t    p = pinned();
+    uint8_t              buf[60];
+    uint16_t             total;
+    uint8_t              got;
+    char                 msg[32];
+    unsigned             off;
+    size_t               i;
+
+    for (off = 300u; off <= 370u; off++) {
+        for (i = 0; i < sizeof caps; i++) {
+            unsigned want = TFWV_CSR_CRI_LEN - off;
+
+            (void)snprintf(msg, sizeof msg, "off %u cap %u", off, caps[i]);
+            total = 0xA5A5u;
+            got   = 0x5Au;
+            if (off < TFWV_CSR_CRI_LEN) {
+                if (want > caps[i]) {
+                    want = caps[i];
+                }
+                TEST_ASSERT_EQUAL_MESSAGE(TFW_OK,
+                    tfw_csr_cri(&p, (uint16_t)off, buf, caps[i], &total, &got),
+                    msg);
+                TEST_ASSERT_EQUAL_UINT16_MESSAGE(TFWV_CSR_CRI_LEN, total, msg);
+                TEST_ASSERT_EQUAL_UINT8_MESSAGE(want, got, msg);
+                TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(&CRI[off], buf, got, msg);
+            } else {
+                TEST_ASSERT_EQUAL_MESSAGE(TFW_ERR_RANGE,
+                    tfw_csr_cri(&p, (uint16_t)off, buf, caps[i], &total, &got),
+                    msg);
+                TEST_ASSERT_EQUAL_HEX16_MESSAGE(0xA5A5u, total, msg);
+                TEST_ASSERT_EQUAL_HEX8_MESSAGE(0x5Au, got, msg);
+            }
+        }
+    }
+    total = 0xA5A5u;
+    got   = 0x5Au;
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_csr_cri(&p, 0xFFFFu, buf,
+                                               (uint8_t)sizeof buf, &total, &got));
+    TEST_ASSERT_EQUAL_HEX16(0xA5A5u, total);
+    TEST_ASSERT_EQUAL_HEX8(0x5Au, got);
 }
 
 /* ----------------------------------------------------------- confusion */
@@ -750,8 +839,10 @@ int main(void)
     RUN_TEST(test_the_alias_certificate_is_unchanged_beside_it);
     RUN_TEST(test_the_request_info_is_well_formed_der);
     RUN_TEST(test_the_ueid_is_named_in_lowercase_hex);
+    RUN_TEST(test_the_ueid_hex_is_the_claims_bytes_at_the_header_offset);
     RUN_TEST(test_b_changes_the_digest_and_nothing_else_about_the_shape);
     RUN_TEST(test_a_window_past_the_end_is_refused);
+    RUN_TEST(test_every_window_at_the_tail_and_past_it);
     RUN_TEST(test_the_request_info_parses_as_nothing_else);
     RUN_TEST(test_the_alias_tbs_parses_as_nothing_else);
     RUN_TEST(test_the_evidence_frame_parses_as_nothing_else);

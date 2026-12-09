@@ -95,6 +95,13 @@ var (
 	// rather than at the CA.
 	ErrPossessionMismatch = errors.New("avr backend: the device signed a different possession request")
 
+	// ErrSecurityEventMismatch reports a security-event record whose
+	// Detached Submodule Digest is not the one the verified alias
+	// certificate's claims set carries, twice in a row under one hold of the
+	// wire, or whose replies disagree on Count or Dropped both times. The
+	// record read beside the evidence is not the record the device signed.
+	ErrSecurityEventMismatch = errors.New("avr backend: the security-event record does not match the digest the alias certificate carries")
+
 	// ErrDecryptionUnsupported indicates the wire protocol defines no
 	// decryption command. The element's key is a signing identity.
 	ErrDecryptionUnsupported = errors.New("avr backend: decryption not supported")

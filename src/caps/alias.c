@@ -55,243 +55,53 @@
 
 #include <string.h>
 #include "alias.h"
+#include "alias_tmpl.h"
 #include "attest.h"
 #include "tmpl.h"
-#include "uccs.h"
 #include "tfw/config.h"
 #include "tfw/crypto.h"
 #include "tfw/progmem.h"
 #include "tfw/protocol.h"
 #include "../crypto/sha256.h"
 
-/* Offsets of the two holes inside the prefix, and the widths that bound them.
- * They are literals checked by the vectors, not computed from the template --
- * a computed offset agrees with a broken template as readily as with a right
- * one. */
-#define TBS_OFF_SERIAL 11u
-#define TBS_OFF_SPKI  139u
-
 /*
- * The TBSCertificate prefix: everything up to and including the OCTET STRING
- * header that the claims set fills.
- *
- * Read it against RFC 5280 section 4.1. The lengths are baked in, so a change
- * to any constant below -- a longer common name, a different validity -- moves
- * three or four of them at once, and the vectors are what catch a move that was
- * not carried all the way through.
+ * The template itself -- the TBS prefix, the software root's prefix and the two
+ * step tables that walk them -- is the claims-set version's, behind
+ * alias_tmpl.h: alias_tmpl_v1.c in every image today. The holes, the lengths
+ * and the assertions that pin them are there with the bytes they describe.
  */
-static const uint8_t TBS_PREFIX[] TFW_PROGMEM = {
-    /* TBSCertificate SEQUENCE, 0x018C = 396 bytes of content */
-    0x30, 0x82, 0x01, 0x8C,
-    /* version [0] EXPLICIT INTEGER 2 -- v3, which extensions require */
-    0xA0, 0x03, 0x02, 0x01, 0x02,
-    /* serialNumber INTEGER, 8 bytes. THE HOLE: see SERIAL_LEN for why the
-     * leading byte is forced into 0x40..0x7F. */
-    0x02, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    /* signature AlgorithmIdentifier: ecdsa-with-SHA256, 1.2.840.10045.4.3.2.
-     * No parameters, per RFC 5758 section 3.2. */
-    0x30, 0x0A, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02,
-    /* issuer RDNSequence: CN=tfw DeviceID. A product constant: the DeviceID
-     * certificate is issued off-device at provisioning, so the device knows its
-     * issuer's name and not its key. */
-    0x30, 0x17, 0x31, 0x15, 0x30, 0x13, 0x06, 0x03, 0x55, 0x04, 0x03, 0x13,
-    0x0C, 0x74, 0x66, 0x77, 0x20, 0x44, 0x65, 0x76, 0x69, 0x63, 0x65, 0x49,
-    0x44,
-    /* validity: notBefore 20200101000000Z as UTCTime, notAfter
-     * 99991231235959Z as GeneralizedTime. RFC 5280 section 4.1.2.5 gives that
-     * value for "no well-defined expiration", and section 4.1.2.5.1 is why the
-     * two use different types: through 2049 UTCTime, from 2050 GeneralizedTime.
-     * NO PART IN THIS FAMILY HAS A CLOCK, so these dates carry no information
-     * and must not be read as any. Freshness is the nonce, always. */
-    0x30, 0x20, 0x17, 0x0D, 0x32, 0x30, 0x30, 0x31, 0x30, 0x31, 0x30, 0x30,
-    0x30, 0x30, 0x30, 0x30, 0x5A, 0x18, 0x0F, 0x39, 0x39, 0x39, 0x39, 0x31,
-    0x32, 0x33, 0x31, 0x32, 0x33, 0x35, 0x39, 0x35, 0x39, 0x5A,
-    /* subject RDNSequence: CN=tfw Alias. The per-device identity is the ueid
-     * claim, not a name -- a name assembled from a DeviceID would have to be
-     * hex-formatted on the device for no verifier's benefit. */
-    0x30, 0x14, 0x31, 0x12, 0x30, 0x10, 0x06, 0x03, 0x55, 0x04, 0x03, 0x13,
-    0x09, 0x74, 0x66, 0x77, 0x20, 0x41, 0x6C, 0x69, 0x61, 0x73,
-    /* subjectPublicKeyInfo: id-ecPublicKey with prime256v1, then a BIT STRING
-     * of 0 unused bits holding 0x04 and the uncompressed point. THE HOLE. */
-    0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02,
-    0x01, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03,
-    0x42, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    /* extensions [3] EXPLICIT SEQUENCE OF Extension, holding exactly two.
-     *
-     * The first is the TCG DICE Attestation Architecture r23 section 6.1.1
-     * DiceTcbInfo, non-critical, carrying only flags:
-     *   06 06 67 81 05 05 04 01   tcg-dice-TcbInfo, 2.23.133.5.4.1
-     *   04 05                     extnValue OCTET STRING, wrapping
-     *   30 03                       DiceTcbInfo ::= SEQUENCE {
-     *   87 01 00                      flags [7] IMPLICIT OperationalFlags }
-     * flags is a BIT STRING with no bit set: this template is the element
-     * root's, which does not set notSecure (bit 1). A software root sets it --
-     * 87 02 06 40 -- and SOFT_PREFIX below carries that and the six lengths it
-     * lengthens; the auto provider without an element mints one. There is
-     * no vendorInfo: its content is go-xkms's to define in its DICE profile
-     * (owner ruling 76, CA m502), so the device writes none until it does.
-     *
-     * The second is the evidence:
-     *   06 06 67 81 05 05 04 06   tcg-dice-UCCS-evidence, 2.23.133.5.4.6
-     *   01 01 FF                  critical
-     *   04 81 9D ...              extnValue OCTET STRING, wrapping
-     *   30 81 9A                    UccsEvidence ::= SEQUENCE {
-     *   04 81 97                      uccs OCTET STRING }  -- THE HOLE
-     *
-     * CRITICAL on purpose. This is not a general-purpose identity certificate
-     * and must not be mistaken for one: a relying party that cannot read the
-     * evidence has no business accepting the key it certifies, and a
-     * non-critical extension is one a parser may silently drop. */
-    0xA3, 0x81, 0xC2, 0x30, 0x81, 0xBF,
-    0x30, 0x0F, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x05,
-    0x30, 0x03, 0x87, 0x01, 0x00,
-    0x30, 0x81, 0xAB, 0x06, 0x06, 0x67,
-    0x81, 0x05, 0x05, 0x04, 0x06, 0x01, 0x01, 0xFF, 0x04, 0x81, 0x9D, 0x30,
-    0x81, 0x9A, 0x04, 0x81, 0x97
-};
-
-#define TBS_PREFIX_LEN ((uint16_t)sizeof TBS_PREFIX)
-#define TBS_LEN        ((uint16_t)(TBS_PREFIX_LEN + TFW_UCCS_LEN))
-
-/* The claims set is the tail of the TBS, not a patch into it. If that ever
- * stopped being true the template would need room for it and this file would
- * need a third hole, so it is asserted rather than remembered. */
-_Static_assert(TBS_PREFIX_LEN == 249u, "the TBS template prefix changed size");
-_Static_assert(TBS_LEN == 400u, "the TBSCertificate changed size");
-/* The extensions field's constant part: the [3] wrapper, the SEQUENCE OF, the
- * whole DiceTcbInfo Extension, then the evidence Extension, its OID, the
- * critical flag and the three nested length headers down to the claims set. */
-#define TBS_EXT_HEADER_LEN 46u
-_Static_assert(TBS_OFF_SPKI + TFW_ALIAS_POINT_LEN
-                   == TBS_PREFIX_LEN - TBS_EXT_HEADER_LEN,
-               "the public key hole no longer ends where the extensions begin");
-/* The spans the possession CSR reads out of this template. Each ends exactly
- * where it must: the key header at the key, the Extension at the claims set. */
-_Static_assert(TFW_ALIAS_TBS_OFF_SPKI_HDR + TFW_ALIAS_TBS_SPKI_HDR_LEN
-                   == TBS_OFF_SPKI,
-               "the SubjectPublicKeyInfo header no longer ends at the point");
-_Static_assert(TFW_ALIAS_TBS_OFF_UCCS_EXT + TFW_ALIAS_TBS_UCCS_EXT_LEN
-                   == TBS_PREFIX_LEN,
-               "the evidence Extension no longer ends at the claims set");
-
-/*
- * The serial number, from the nonce.
- *
- * A CA that reissues one serial with different contents has broken the one
- * thing a serial is for, so this varies per challenge. The leading byte is read
- * TFW_TMPL_POS, which clears its high bit and sets its 0x40 bit and so puts it
- * in 0x40..0x7F: DER INTEGERs are signed and minimally encoded, so a leading
- * byte of 0x00 would need stripping and one at or above 0x80 would need a zero
- * prepended. Either would make the serial's width depend on the nonce, and a
- * template cannot have a field that changes length.
- */
-#define SERIAL_LEN 8u
-
-/* The signature AlgorithmIdentifier inside the TBS, which RFC 5280 section
- * 4.1.1.2 requires Certificate.signatureAlgorithm to repeat. It is read twice
- * from the one copy, so the two cannot differ. */
-#define TBS_OFF_SIG_ALG 19u
-#define SIG_ALG_LEN     12u
-_Static_assert(TBS_OFF_SERIAL + SERIAL_LEN == TBS_OFF_SIG_ALG,
-               "the AlgorithmIdentifier no longer follows the serial");
-
-#define S_TBS(k)  ((uint8_t)((k) | TFW_ALIAS_SRC_TBS))
-
-/*
- * The certificate's template: the TBS, then the signatureAlgorithm that follows
- * it. The first TBS_STEPS are the TBSCertificate -- the bytes the DeviceID key
- * signs -- and the last is read only by the windowing pass.
- */
-static const tfw_tmpl_step_t STEPS[] TFW_PROGMEM = {
-    { S_TBS(TFW_TMPL_PGM), 0u, TBS_OFF_SERIAL },
-    { TFW_TMPL_POS | TFW_ALIAS_SRC_NONCE, 0u, 1u },
-    { TFW_TMPL_RAM | TFW_ALIAS_SRC_NONCE, 1u, SERIAL_LEN - 1u },
-    { S_TBS(TFW_TMPL_PGM), TBS_OFF_SIG_ALG, TBS_OFF_SPKI - TBS_OFF_SIG_ALG },
-    { TFW_TMPL_RAM | TFW_ALIAS_SRC_PUBKEY, 0u, TFW_ALIAS_POINT_LEN },
-    { S_TBS(TFW_TMPL_PGM), TBS_OFF_SPKI + TFW_ALIAS_POINT_LEN, TBS_EXT_HEADER_LEN },
-    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_UCCS_LEN },
-    /* Certificate.signatureAlgorithm */
-    { S_TBS(TFW_TMPL_PGM), TBS_OFF_SIG_ALG, SIG_ALG_LEN }
-};
-
-#define CERT_STEPS ((uint8_t)(sizeof STEPS / sizeof STEPS[0]))
-#define TBS_STEPS  ((uint8_t)(CERT_STEPS - 1u))
-
-/*
- * A software root's certificate: SOFT_PREFIX, read as the own source, beside
- * TBS_PREFIX.
- *
- * TCG DICE Attestation Architecture r23 has a software root set notSecure, bit
- * 1 of OperationalFlags, and as a DER named-bit BIT STRING that is 87 02 06 40:
- * one byte more than the element's 87 01 00. So the DiceTcbInfo, its OCTET
- * STRING, its Extension, the SEQUENCE OF, [3] and the TBS each grow by one, and
- * the certificate with them. Those are the only bytes that differ: the TBS
- * header first, then the extensions down to the end of the DiceTcbInfo
- * Extension. Everything else is TBS_PREFIX's, so the two cannot drift apart.
- */
-static const uint8_t SOFT_PREFIX[] TFW_PROGMEM = {
-    0x30, 0x82, 0x01, 0x8D,
-    0xA3, 0x81, 0xC3, 0x30, 0x81, 0xC0,
-    0x30, 0x10, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x06,
-    0x30, 0x04, 0x87, 0x02, 0x06, 0x40
-};
-
-#define SOFT_TBS_HDR_LEN 4u   /* 30 82 hi lo */
-#define SOFT_TCB_EXT_LEN 24u  /* [3], SEQUENCE OF, the DiceTcbInfo Extension */
-#define SOFT_TBS_LEN     ((uint16_t)(TBS_LEN + 1u))
-_Static_assert(sizeof SOFT_PREFIX == SOFT_TBS_HDR_LEN + SOFT_TCB_EXT_LEN,
-               "the software root's template changed size");
-_Static_assert(SOFT_TBS_LEN == 401u, "the software root's TBS changed size");
-/* The element's counterpart of SOFT_TCB_EXT_LEN is the 23 bytes between the
- * key and the evidence Extension; the software root's replaces exactly those. */
-_Static_assert(TBS_OFF_SPKI + TFW_ALIAS_POINT_LEN + SOFT_TCB_EXT_LEN - 1u
-                   == TFW_ALIAS_TBS_OFF_UCCS_EXT,
-               "the DiceTcbInfo Extension no longer ends at the evidence");
-
-#define S_OWN(k)  ((uint8_t)((k) | TFW_ALIAS_SRC_OWN))
-
-static const tfw_tmpl_step_t SOFT_STEPS[] TFW_PROGMEM = {
-    { S_OWN(TFW_TMPL_PGM), 0u, SOFT_TBS_HDR_LEN },
-    { S_TBS(TFW_TMPL_PGM), SOFT_TBS_HDR_LEN, TBS_OFF_SERIAL - SOFT_TBS_HDR_LEN },
-    { TFW_TMPL_POS | TFW_ALIAS_SRC_NONCE, 0u, 1u },
-    { TFW_TMPL_RAM | TFW_ALIAS_SRC_NONCE, 1u, SERIAL_LEN - 1u },
-    { S_TBS(TFW_TMPL_PGM), TBS_OFF_SIG_ALG, TBS_OFF_SPKI - TBS_OFF_SIG_ALG },
-    { TFW_TMPL_RAM | TFW_ALIAS_SRC_PUBKEY, 0u, TFW_ALIAS_POINT_LEN },
-    { S_OWN(TFW_TMPL_PGM), SOFT_TBS_HDR_LEN, SOFT_TCB_EXT_LEN },
-    { S_TBS(TFW_TMPL_PGM), TFW_ALIAS_TBS_OFF_UCCS_EXT, TFW_ALIAS_TBS_UCCS_EXT_LEN },
-    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_UCCS_LEN },
-    /* Certificate.signatureAlgorithm */
-    { S_TBS(TFW_TMPL_PGM), TBS_OFF_SIG_ALG, SIG_ALG_LEN }
-};
-
-#define SOFT_CERT_STEPS ((uint8_t)(sizeof SOFT_STEPS / sizeof SOFT_STEPS[0]))
+#define TBS_LEN         TFW_ALIAS_TBS_LEN
+#define SOFT_TBS_LEN    TFW_ALIAS_SOFT_TBS_LEN
+#define SIG_ALG_LEN     TFW_ALIAS_SIG_ALG_LEN
+#define STEPS           tfw_alias_tmpl_steps
+#define SOFT_STEPS      tfw_alias_tmpl_soft_steps
+#define SOFT_PREFIX     tfw_alias_tmpl_soft_prefix
+#define CERT_STEPS      ((uint8_t)TFW_ALIAS_CERT_STEPS)
+#define TBS_STEPS       ((uint8_t)(CERT_STEPS - 1u))
+#define SOFT_CERT_STEPS ((uint8_t)TFW_ALIAS_SOFT_CERT_STEPS)
 #define SOFT_TBS_STEPS  ((uint8_t)(SOFT_CERT_STEPS - 1u))
 
 tfw_status_t tfw_alias_sources(const tfw_alias_parts_t *p, const uint8_t *own,
-                             uint8_t uccs[TFW_UCCS_LEN],
+                             uint8_t uccs[TFW_ALIAS_CLAIMS_LEN],
                              const uint8_t *src[TFW_ALIAS_SRC_COUNT])
 {
     tfw_writer_t uw;
     tfw_status_t st;
 
-    tfw_writer_init(&uw, uccs, (uint8_t)TFW_UCCS_LEN);
-    st = tfw_uccs_encode(&uw, p->nonce, TFW_ALIAS_NONCE_LEN, p->ueid, p->fw_hash);
+    tfw_writer_init(&uw, uccs, (uint8_t)TFW_ALIAS_CLAIMS_LEN);
+    st = tfw_alias_tmpl_claims(&uw, p);
     if (st != TFW_OK) {
         return st;
     }
-    /* The template's length fields were computed for exactly TFW_UCCS_LEN bytes.
-     * A claims set of any other length would produce a certificate whose DER
-     * lengths describe a different document than the one that follows them --
-     * which is the failure mode that parses somewhere and means nothing. */
-    if (tfw_writer_len(&uw) != TFW_UCCS_LEN) {
+    /* The template's length fields were computed for exactly
+     * TFW_ALIAS_CLAIMS_LEN bytes. A claims set of any other length would
+     * produce a certificate whose DER lengths describe a different document
+     * than the one that follows them -- which is the failure mode that parses
+     * somewhere and means nothing. */
+    if (tfw_writer_len(&uw) != TFW_ALIAS_CLAIMS_LEN) {
         return TFW_ERR_INTERNAL;
     }
-    src[TFW_ALIAS_SRC_TBS]    = TBS_PREFIX;
+    src[TFW_ALIAS_SRC_TBS]    = tfw_alias_tmpl_prefix;
     src[TFW_ALIAS_SRC_OWN]    = own;
     src[TFW_ALIAS_SRC_NONCE]  = p->nonce;
     src[TFW_ALIAS_SRC_PUBKEY] = p->pubkey;
@@ -356,7 +166,7 @@ static tfw_status_t emit_cert(tfw_emit_t *e, const tfw_alias_parts_t *p)
     uint8_t  soft = soft_root(p);
     uint16_t body = (uint16_t)((soft ? SOFT_TBS_LEN : TBS_LEN)
                                + SIG_ALG_LEN + 2u + bits);
-    uint8_t        uccs[TFW_UCCS_LEN];
+    uint8_t        uccs[TFW_ALIAS_CLAIMS_LEN];
     const uint8_t *src[TFW_ALIAS_SRC_COUNT];
     tfw_status_t   st;
 
@@ -387,7 +197,7 @@ tfw_status_t tfw_alias_tbs_digest(const tfw_alias_parts_t *p,
                                 uint8_t out[TFW_SHA256_LEN])
 {
     uint8_t        soft = soft_root(p);
-    uint8_t        uccs[TFW_UCCS_LEN];
+    uint8_t        uccs[TFW_ALIAS_CLAIMS_LEN];
     const uint8_t *src[TFW_ALIAS_SRC_COUNT];
     tfw_status_t   st;
 
@@ -503,6 +313,13 @@ static tfw_status_t mint(const uint8_t *challenge)
     }
 
     tfw_attest_measurement(measurement);
+    /* Whatever the claims-set version binds beyond the parts, taken once here
+     * and kept: a page request and ATTEST_CSR re-encode from it and never take
+     * it again. A refusal leaves have_cert 0. */
+    st = tfw_alias_tmpl_take();
+    if (st != TFW_OK) {
+        return st;
+    }
     gather(&p);
     st = tfw_alias_tbs_digest(&p, digest);
     if (st != TFW_OK) {
@@ -531,7 +348,7 @@ static tfw_status_t mint(const uint8_t *challenge)
  * it. The difference is the header -- a certificate is longer than 255 bytes,
  * so the total is two bytes where the evidence frame's is one.
  *
- *   response  [page:1][total:2 little-endian][bytes:0..TFW_ALIAS_PAGE]
+ *   response  [page:1][total:2 little-endian][bytes:1..TFW_ALIAS_PAGE]
  *
  * A host reads total from page 0 and asks for ceil(total / TFW_ALIAS_PAGE)
  * pages. The pages are regenerated, not cached, so they are consistent only for

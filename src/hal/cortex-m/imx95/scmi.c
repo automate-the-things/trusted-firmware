@@ -68,12 +68,33 @@ void tfw_scmi_power_state_set(struct tfw_scmi_msg *m, uint32_t token, uint32_t d
     put32(m, power_state);
 }
 
+int32_t tfw_scmi_pinctrl_settings_configure(struct tfw_scmi_msg *m, uint32_t token,
+                                            uint32_t pin_id, const uint32_t *types,
+                                            const uint32_t *values, uint32_t n)
+{
+    uint32_t i;
+
+    if (n > TFW_SCMI_PINCTRL_CONFIGS_MAX) {
+        return TFW_SCMI_E_TOO_LONG;   /* checked before a byte is written */
+    }
+    start(m, TFW_SCMI_PROTO_PINCTRL, TFW_SCMI_PINCTRL_SETTINGS_CONFIGURE, token);
+    put32(m, pin_id);
+    put32(m, 0u);              /* function id: none (bit 10 clear) */
+    put32(m, n << 2);          /* selector 0: a pin; n configs */
+    for (i = 0u; i < n; i++) {
+        put32(m, types[i]);
+        put32(m, values[i]);
+    }
+    return 0;
+}
+
 void tfw_scmi_reset(struct tfw_scmi_msg *m, uint32_t token, uint32_t domain_id,
                     uint32_t flags, uint32_t reset_state)
 {
     start(m, TFW_SCMI_PROTO_RESET, TFW_SCMI_RESET, token);
     put32(m, domain_id);
-    put32(m, flags);
+    /* bits 31 to 3 reserved, zero */
+    put32(m, flags & (TFW_SCMI_RESET_AUTONOMOUS | TFW_SCMI_RESET_ASSERT | TFW_SCMI_RESET_ASYNC));
     put32(m, reset_state);
 }
 
@@ -119,6 +140,9 @@ int32_t tfw_scmi_check(const struct tfw_scmi_msg *cmd, const struct tfw_scmi_msg
     }
     if (tfw_scmi_word(rsp, 0u, &status) != TFW_SCMI_SUCCESS) {
         return TFW_SCMI_E_SHORT;
+    }
+    if ((int32_t)status > 0) {
+        return TFW_SCMI_E_UNNUMBERED;
     }
     return (int32_t)status;
 }

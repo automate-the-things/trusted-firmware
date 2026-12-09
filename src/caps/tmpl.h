@@ -11,22 +11,40 @@
  * The emit sink: one pass hashes, the other windows, and a document is
  * described once for both.
  *
- * A signed document here is 365 to 490 bytes and an element-backed 328P image
- * has 239 bytes of its RAM budget left, so none is ever held whole. The bytes
+ * A signed document here is 365 to 597 bytes:
+ *   - the CSR request info is 365 bytes in version 1 and 470 in version 2;
+ *   - an alias certificate is its TBS plus 27 to 91 bytes: the 4-byte outer
+ *     header, 12 of signatureAlgorithm, the BIT STRING's 2-byte header and
+ *     unused-bits byte, the ECDSA SEQUENCE's 2-byte header, and two INTEGERs
+ *     of 2 + 1 to 2 + 33 bytes each (25 + 2..66);
+ *   - the TBS is 249 + 151 = 400 bytes in version 1 and 253 + 252 = 505 in
+ *     version 2, one more when software-rooted;
+ * so version 1 spans 365 to 401 + 91 = 492 and version 2 spans 470 to
+ * 506 + 91 = 597. An element-backed 328P image has 239 bytes of its RAM
+ * budget left, so none is ever held whole. The bytes
  * are generated afresh for every window -- once to be signed, once per page to
  * be sent -- which costs time on a device that is idle between frames anyway,
  * and costs no RAM at all.
  */
-typedef struct {
-    tfw_sha256_t *hash;   /* the signing pass */
+typedef struct tfw_emit tfw_emit_t;
+struct tfw_emit {
+    /* The signing pass, set by tfw_emit_hash (tmpl_digest.c): every byte
+     * goes to hash_put. The walker calls through the pointer and names no
+     * hash itself, so a build without src/crypto/ (the TF-M partition)
+     * links tmpl.c and leaves tmpl_digest.c out. */
+    tfw_sha256_t *hash;
+    void        (*hash_put)(tfw_sha256_t *hash, uint8_t b);
     uint8_t     *out;    /* the windowing pass */
     uint16_t     from;   /* first offset the window wants */
     uint8_t      cap;    /* how many bytes it can take */
     uint16_t     pos;    /* offsets emitted so far; the total, at the end */
     uint8_t      got;    /* bytes placed in the window */
-} tfw_emit_t;
+};
 
 void tfw_emit_put(tfw_emit_t *e, uint8_t b);
+
+/* Makes e's signing pass hash into h (NULL: no signing pass). tmpl_digest.c. */
+void tfw_emit_hash(tfw_emit_t *e, tfw_sha256_t *h);
 
 /*
  * A TEMPLATE IS A TABLE OF STEPS, each one "n bytes of source s, from offset
@@ -64,7 +82,7 @@ typedef struct {
 void tfw_tmpl_emit(tfw_emit_t *e, const tfw_tmpl_step_t *steps, uint8_t count,
                    const uint8_t *const *src);
 
-/* SHA-256 over the steps' bytes: the hashing pass on its own. */
+/* SHA-256 over the steps' bytes: the hashing pass on its own. tmpl_digest.c. */
 void tfw_tmpl_digest(const tfw_tmpl_step_t *steps, uint8_t count,
                      const uint8_t *const *src, uint8_t out[TFW_SHA256_LEN]);
 

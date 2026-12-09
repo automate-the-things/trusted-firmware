@@ -5,8 +5,14 @@
  * fake descriptor rings: configuration, the OWN hand-off both ways, ring
  * wrap, the tail pointers and the error paths.
  */
+/* sigaction and setitimer. */
+#define _GNU_SOURCE
+#include <signal.h>
+#include <sys/time.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "unity.h"
 #include "hal_eth_mac.h"
@@ -82,6 +88,29 @@ static void test_half_duplex_10m_clears_fes_and_dm(void)
     TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_ACS | TFW_ETH_MACCR_CST, R(TFW_ETH_MACCR));
 }
 
+/* hal_eth_netif.c line 305 inits the MAC again at every link-up, over the
+ * same rings: hal_eth_mac.c lines 67-81 must zero every TX descriptor and
+ * rewind the tail to tx[0], or a slot left owned blocks TX for good. */
+static void test_init_again_takes_back_a_used_tx_ring(void)
+{
+    uint8_t frame[64] = { 0 };
+
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_mac_tx(&m, frame, sizeof frame));
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_mac_tx(&m, frame, sizeof frame));
+    memset(tx, 0xA5, sizeof tx);
+    tfw_eth_mac_init(&m, mac_addr, TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM);
+    for (uint32_t i = 0u; i < TFW_ETH_DESC_COUNT; i++) {
+        TEST_ASSERT_EQUAL_HEX32(0u, tx[i].des0);
+        TEST_ASSERT_EQUAL_HEX32(0u, tx[i].des1);
+        TEST_ASSERT_EQUAL_HEX32(0u, tx[i].des2);
+        TEST_ASSERT_EQUAL_HEX32(0u, tx[i].des3);
+    }
+    TEST_ASSERT_EQUAL_HEX32(addr32(&tx[0]), R(TFW_ETH_DMACTDTPR));
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_mac_tx(&m, frame, 42u));
+    TEST_ASSERT_EQUAL_UINT32(42u, tx[0].des2);
+    TEST_ASSERT_EQUAL_HEX32(addr32(&tx[1]), R(TFW_ETH_DMACTDTPR));
+}
+
 static void test_start_and_stop(void)
 {
     tfw_eth_mac_start(&m);
@@ -96,10 +125,155 @@ static void test_start_and_stop(void)
     TEST_ASSERT_TRUE(R(TFW_ETH_DMACRCR) & TFW_ETH_DMA_PBL32);
 }
 
+/* start clears the DMA status and only adds its enable bits; stop only takes
+ * them away: init's speed, duplex, CRC strip and DMA burst setup survive. */
+static void check_start_stop_keep(uint32_t speed)
+{
+    uint32_t cr = R(TFW_ETH_MACCR);
+    uint32_t tcr = R(TFW_ETH_DMACTCR);
+    uint32_t rcr = R(TFW_ETH_DMACRCR);
+
+    TEST_ASSERT_EQUAL_HEX32(speed | TFW_ETH_MACCR_ACS | TFW_ETH_MACCR_CST, cr);
+    R(TFW_ETH_DMACSR) = 0u;
+    tfw_eth_mac_start(&m);
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFFFFu, R(TFW_ETH_DMACSR));
+    TEST_ASSERT_EQUAL_HEX32(cr | TFW_ETH_MACCR_TE | TFW_ETH_MACCR_RE, R(TFW_ETH_MACCR));
+    TEST_ASSERT_EQUAL_HEX32(tcr | TFW_ETH_DMA_ST_SR, R(TFW_ETH_DMACTCR));
+    TEST_ASSERT_EQUAL_HEX32(rcr | TFW_ETH_DMA_ST_SR, R(TFW_ETH_DMACRCR));
+    tfw_eth_mac_stop(&m);
+    TEST_ASSERT_EQUAL_HEX32(cr, R(TFW_ETH_MACCR));
+    TEST_ASSERT_EQUAL_HEX32(tcr, R(TFW_ETH_DMACTCR));
+    TEST_ASSERT_EQUAL_HEX32(rcr, R(TFW_ETH_DMACRCR));
+}
+
+static void test_start_clears_dma_status_and_start_stop_keep_inits_setup(void)
+{
+    /* setUp ran init at 100M full duplex. */
+    check_start_stop_keep(TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM);
+    /* 10M half duplex: start must not add FES or DM. */
+    tfw_eth_mac_init(&m, mac_addr, 0u);
+    check_start_stop_keep(0u);
+}
+
 static void test_reset_times_out_when_swr_sticks(void)
 {
     TEST_ASSERT_EQUAL_INT(-1, tfw_eth_mac_reset(&m, 10u));
     TEST_ASSERT_TRUE(R(TFW_ETH_DMAMR) & TFW_ETH_DMAMR_SWR);
+}
+
+/* The reset sets SWR with a read-modify-write of DMAMR: the mode bits
+ * already there are kept beside it, and a budget of no spins times out
+ * on the first look. */
+/* A one-shot tick of 50 ms of the process's own user CPU (ITIMER_VIRTUAL)
+ * stands in for the DMA: it clears SWR. Time spent descheduled never advances
+ * it, so correct code (one look, well under a microsecond of CPU) never sees
+ * it; a reset that keeps polling (the 2^32-poll `--spin == 0u` mutant, or one
+ * that never stops) is freed by it and returns 0, so the test fails, not hangs.
+ * 50 ms is over five scheduler ticks of CPU charge even at HZ=100. */
+static volatile sig_atomic_t vt_cleared;
+
+static void on_vt_tick(int sig)
+{
+    (void)sig;
+    R(TFW_ETH_DMAMR) &= ~TFW_ETH_DMAMR_SWR;
+    vt_cleared = 1;
+}
+
+static void assert_zero_budget_reset_looks_once(void)
+{
+    struct sigaction sa;
+    struct sigaction old_vt;
+    struct itimerval on = {{0, 0}, {0, 50000}};
+    struct itimerval off = {{0, 0}, {0, 0}};
+
+    R(TFW_ETH_DMAMR) = 0x00010802u;
+    vt_cleared = 0;
+    sa.sa_handler = on_vt_tick;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    TEST_ASSERT_EQUAL_INT(0, sigaction(SIGVTALRM, &sa, &old_vt));
+    TEST_ASSERT_EQUAL_INT(0, setitimer(ITIMER_VIRTUAL, &on, NULL));
+    int rc = tfw_eth_mac_reset(&m, 0u);
+    TEST_ASSERT_EQUAL_INT(0, setitimer(ITIMER_VIRTUAL, &off, NULL));
+    TEST_ASSERT_EQUAL_INT(0, sigaction(SIGVTALRM, &old_vt, NULL));
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, vt_cleared, "zero-budget reset kept polling past its one look");
+    TEST_ASSERT_EQUAL_INT(-1, rc);
+    TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, R(TFW_ETH_DMAMR));
+}
+
+static void test_reset_sets_swr_beside_dmamrs_other_bits(void)
+{
+    assert_zero_budget_reset_looks_once();
+}
+
+/* A timer signal stands in for the DMA finishing its soft reset: the
+ * handler waits for the reset to set SWR, then notes DMAMR as the spinning
+ * reset left it and clears SWR, once. A tick that lands before the reset
+ * has set SWR (a late timer start) does nothing. A reset that does not wait
+ * returns before SWR is cleared. Tick 10 and later clear SWR again only as
+ * a hang guard, so a broken wait cannot hang the suite. */
+static volatile sig_atomic_t ticks;
+static volatile uint32_t seen_dmamr;
+static struct sigaction old_action;
+static volatile sig_atomic_t swr_cleared;
+
+static void on_tick(int sig)
+{
+    (void)sig;
+    ticks++;
+    if (!swr_cleared && (R(TFW_ETH_DMAMR) & TFW_ETH_DMAMR_SWR) != 0u) {
+        seen_dmamr = R(TFW_ETH_DMAMR);
+        R(TFW_ETH_DMAMR) &= ~TFW_ETH_DMAMR_SWR;
+        swr_cleared = 1;
+    } else if (ticks >= 10) {
+        R(TFW_ETH_DMAMR) &= ~TFW_ETH_DMAMR_SWR;
+    }
+}
+
+static void arm(void)
+{
+    struct sigaction sa;
+    struct itimerval it = {{0, 2000}, {0, 2000}};
+
+    ticks = 0;
+    swr_cleared = 0;
+    seen_dmamr = 0u;
+    sa.sa_handler = on_tick;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    TEST_ASSERT_EQUAL_INT(0, sigaction(SIGALRM, &sa, &old_action));
+    TEST_ASSERT_EQUAL_INT(0, setitimer(ITIMER_REAL, &it, NULL));
+}
+
+static void disarm(void)
+{
+    struct itimerval it = {{0, 0}, {0, 0}};
+
+    TEST_ASSERT_EQUAL_INT(0, setitimer(ITIMER_REAL, &it, NULL));
+    TEST_ASSERT_EQUAL_INT(0, sigaction(SIGALRM, &old_action, NULL));
+}
+
+/* The reset spins while SWR is set and returns 0 once the DMA clears it,
+ * within the budget: at the first tick DMAMR holds its mode bits and SWR,
+ * and afterwards the mode bits alone. */
+static void test_reset_returns_0_once_the_dma_clears_swr(void)
+{
+    R(TFW_ETH_DMAMR) = 0x00010802u;
+    arm();
+    int rc = tfw_eth_mac_reset(&m, 0xFFFFFFFFu);
+    disarm();
+    TEST_ASSERT_EQUAL_INT(0, rc);
+    TEST_ASSERT_EQUAL_INT(1, swr_cleared);
+    TEST_ASSERT_EQUAL_HEX32(0x00010802u | TFW_ETH_DMAMR_SWR, seen_dmamr);
+    TEST_ASSERT_EQUAL_HEX32(0x00010802u, R(TFW_ETH_DMAMR));
+}
+
+/* A budget of no spins is one look and no more: the CPU-time tick of
+ * assert_zero_budget_reset_looks_once() frees any reset that polls on, which
+ * then returns 0 and fails, while descheduling cannot touch correct code. */
+static void test_a_reset_with_no_budget_gives_up_before_the_dma_can_finish(void)
+{
+    assert_zero_budget_reset_looks_once();
 }
 
 static void test_tx_fills_the_descriptor_and_moves_the_tail(void)
@@ -144,6 +318,56 @@ static void test_tx_rejects_empty_and_oversize(void)
     TEST_ASSERT_EQUAL_HEX32(0u, tx[0].des3);
 }
 
+/*
+ * hal_eth_mac.c tfw_eth_mac_tx refuses a send before it touches the ring:
+ * -1 while the next descriptor is still the DMA's, -2 on a zero or
+ * oversized length. A refused send must leave the frame the DMA is still
+ * sending, its descriptor, the ring index and the tail pointer as they were.
+ */
+static void test_a_refused_tx_leaves_the_ring_alone(void)
+{
+    static uint8_t big[TFW_ETH_BUF_SIZE + 1u];
+    uint8_t frame[64];
+    uint8_t keep_buf[TFW_ETH_BUF_SIZE];
+    tfw_eth_desc_t keep_desc;
+    uint32_t keep_ix;
+    uint32_t keep_tail;
+
+    for (uint32_t i = 0u; i < TFW_ETH_DESC_COUNT; i++) {
+        memset(frame, (int)(0x10u + i), sizeof frame);
+        TEST_ASSERT_EQUAL_INT(0, tfw_eth_mac_tx(&m, frame, sizeof frame));
+    }
+    memcpy(keep_buf, txbuf[0], sizeof keep_buf);
+    keep_desc = tx[0];
+    keep_ix = m.tx_ix;
+    keep_tail = R(TFW_ETH_DMACTDTPR);
+
+    /* tx[0] is still the DMA's: the send waits and writes nothing. */
+    memset(frame, 0x5A, sizeof frame);
+    TEST_ASSERT_EQUAL_INT(-1, tfw_eth_mac_tx(&m, frame, 42u));
+    TEST_ASSERT_EQUAL_MEMORY(keep_buf, txbuf[0], sizeof keep_buf);
+    TEST_ASSERT_EQUAL_HEX32(keep_desc.des0, tx[0].des0);
+    TEST_ASSERT_EQUAL_HEX32(keep_desc.des1, tx[0].des1);
+    TEST_ASSERT_EQUAL_HEX32(keep_desc.des2, tx[0].des2);
+    TEST_ASSERT_EQUAL_HEX32(keep_desc.des3, tx[0].des3);
+    TEST_ASSERT_EQUAL_UINT32(keep_ix, m.tx_ix);
+    TEST_ASSERT_EQUAL_HEX32(keep_tail, R(TFW_ETH_DMACTDTPR));
+
+    /* The DMA is done with tx[0], but a bad length is still refused whole. */
+    tx[0].des3 &= ~TFW_ETH_DES3_OWN;
+    keep_desc = tx[0];
+    memset(big, 0xC3, sizeof big);
+    TEST_ASSERT_EQUAL_INT(-2, tfw_eth_mac_tx(&m, big, 0u));
+    TEST_ASSERT_EQUAL_INT(-2, tfw_eth_mac_tx(&m, big, sizeof big));
+    TEST_ASSERT_EQUAL_MEMORY(keep_buf, txbuf[0], sizeof keep_buf);
+    TEST_ASSERT_EQUAL_HEX32(keep_desc.des0, tx[0].des0);
+    TEST_ASSERT_EQUAL_HEX32(keep_desc.des1, tx[0].des1);
+    TEST_ASSERT_EQUAL_HEX32(keep_desc.des2, tx[0].des2);
+    TEST_ASSERT_EQUAL_HEX32(keep_desc.des3, tx[0].des3);
+    TEST_ASSERT_EQUAL_UINT32(keep_ix, m.tx_ix);
+    TEST_ASSERT_EQUAL_HEX32(keep_tail, R(TFW_ETH_DMACTDTPR));
+}
+
 static void test_rx_nothing_while_the_dma_owns_it(void)
 {
     uint8_t out[TFW_ETH_BUF_SIZE];
@@ -186,6 +410,232 @@ static void test_rx_drops_errors_splits_and_overlong(void)
     TEST_ASSERT_EQUAL_UINT32(3u, m.rx_ix);
 }
 
+/*
+ * A dropped frame copies no byte into the caller's buffer, whatever the
+ * DMA wrote into PL, and hands its descriptor straight back to the DMA.
+ */
+static void test_rx_a_dropped_frame_copies_nothing_and_rearms(void)
+{
+    static uint8_t out[TFW_ETH_BUF_SIZE + 64u];
+    static const struct {
+        uint32_t len, extra, clear_ld;
+        size_t cap;
+    } drop[] = {
+        { 0u, 0u, 0u, sizeof out },                     /* zero length */
+        { 65u, 0u, 0u, 64u },                           /* over the caller's cap */
+        { TFW_ETH_BUF_SIZE + 1u, 0u, 0u, sizeof out },  /* past the DMA buffer */
+        { 60u, TFW_ETH_DES3_ES, 0u, sizeof out },       /* error summary */
+        { 60u, 0u, 1u, sizeof out },                    /* first of a split frame */
+    };
+
+    memset(out, 0xEE, sizeof out);
+    for (uint32_t n = 0u; n < sizeof drop / sizeof drop[0]; n++) {
+        uint32_t i = n % TFW_ETH_DESC_COUNT;
+
+        dma_rx(i, drop[n].len, drop[n].extra);
+        if (drop[n].clear_ld != 0u) {
+            rx[i].des3 &= ~TFW_ETH_DES3_LD;
+        }
+        rx[i].des0 = 0u;                                /* the write-back */
+        TEST_ASSERT_EQUAL_INT(-1, tfw_eth_mac_rx(&m, out, drop[n].cap));
+        for (size_t k = 0u; k < sizeof out; k++) {
+            TEST_ASSERT_EQUAL_HEX8(0xEEu, out[k]);
+        }
+        TEST_ASSERT_EQUAL_HEX32(TFW_ETH_DES3_OWN | TFW_ETH_DES3_IOC | TFW_ETH_DES3_BUF1V,
+                                rx[i].des3);
+        TEST_ASSERT_EQUAL_HEX32(addr32(rxbuf[i]), rx[i].des0);
+        TEST_ASSERT_EQUAL_HEX32(addr32(&rx[i]), R(TFW_ETH_DMACRDTPR));
+        TEST_ASSERT_EQUAL_UINT32((i + 1u) % TFW_ETH_DESC_COUNT, m.rx_ix);
+    }
+
+    /* The next whole frame is copied, and no byte past it. */
+    dma_rx(1u, 100u, 0u);
+    TEST_ASSERT_EQUAL_INT(100, tfw_eth_mac_rx(&m, out, sizeof out));
+    TEST_ASSERT_EQUAL_MEMORY(rxbuf[1], out, 100u);
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, out[100]);
+}
+
+static void test_tx_takes_a_full_buffer_frame(void)
+{
+    static uint8_t frame[TFW_ETH_BUF_SIZE];
+
+    for (uint32_t i = 0u; i < TFW_ETH_BUF_SIZE; i++) {
+        frame[i] = (uint8_t)(i * 3u);
+    }
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_mac_tx(&m, frame, TFW_ETH_BUF_SIZE));
+    TEST_ASSERT_EQUAL_UINT32(TFW_ETH_BUF_SIZE, tx[0].des2);
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_DES3_OWN | TFW_ETH_DES3_FD | TFW_ETH_DES3_LD | 1536u,
+                            tx[0].des3);
+    TEST_ASSERT_EQUAL_MEMORY(frame, txbuf[0], TFW_ETH_BUF_SIZE);
+    TEST_ASSERT_EQUAL_HEX32(addr32(&tx[1]), R(TFW_ETH_DMACTDTPR));
+}
+
+/* tfw_eth_mac_tx copies len bytes, no more (hal_eth_mac.h: "Copy one frame
+ * to the next TX descriptor"): the slot's byte after the frame keeps what it
+ * held, though the caller's buffer runs on past len. */
+static void test_tx_copies_the_frame_and_not_the_byte_after_it(void)
+{
+    uint8_t src[64];
+
+    memset(src, 0x5A, sizeof src);
+    for (unsigned i = 0u; i < 60u; i++) {
+        src[i] = (uint8_t)(0x80u + i);
+    }
+    memset(txbuf[0], 0xEE, sizeof txbuf[0]);
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_mac_tx(&m, src, 60u));
+    TEST_ASSERT_EQUAL_UINT32(60u, tx[0].des2);
+    TEST_ASSERT_EQUAL_MEMORY(src, txbuf[0], 60u);
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, txbuf[0][60]);
+}
+
+static void test_rx_takes_a_frame_exactly_the_callers_cap(void)
+{
+    uint8_t out[65];
+
+    memset(out, 0xEE, sizeof out);
+    dma_rx(0u, 64u, 0u);
+    TEST_ASSERT_EQUAL_INT(64, tfw_eth_mac_rx(&m, out, 64u));
+    TEST_ASSERT_EQUAL_MEMORY(rxbuf[0], out, 64u);
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, out[64]);
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_DES3_OWN | TFW_ETH_DES3_IOC | TFW_ETH_DES3_BUF1V,
+                            rx[0].des3);
+    TEST_ASSERT_EQUAL_UINT32(1u, m.rx_ix);
+}
+
+static void test_rx_takes_a_full_buffer_frame(void)
+{
+    static uint8_t out[TFW_ETH_BUF_SIZE + 64u];
+
+    memset(out, 0xEE, sizeof out);
+    dma_rx(0u, TFW_ETH_BUF_SIZE, 0u);
+    TEST_ASSERT_EQUAL_INT(1536, tfw_eth_mac_rx(&m, out, sizeof out));
+    TEST_ASSERT_EQUAL_MEMORY(rxbuf[0], out, TFW_ETH_BUF_SIZE);
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, out[TFW_ETH_BUF_SIZE]);
+}
+
+static void test_rx_drops_a_split_frames_later_descriptors(void)
+{
+    static uint8_t out[TFW_ETH_BUF_SIZE];
+    static const uint32_t clear[] = {
+        TFW_ETH_DES3_FD,                    /* the last descriptor */
+        TFW_ETH_DES3_FD | TFW_ETH_DES3_LD,  /* a middle descriptor */
+    };
+
+    memset(out, 0xEE, sizeof out);
+    for (uint32_t i = 0u; i < sizeof clear / sizeof clear[0]; i++) {
+        dma_rx(i, 60u, 0u);
+        rx[i].des3 &= ~clear[i];
+        rx[i].des0 = 0u;                    /* the write-back */
+        TEST_ASSERT_EQUAL_INT(-1, tfw_eth_mac_rx(&m, out, sizeof out));
+        for (size_t k = 0u; k < sizeof out; k++) {
+            TEST_ASSERT_EQUAL_HEX8(0xEEu, out[k]);
+        }
+        TEST_ASSERT_EQUAL_HEX32(TFW_ETH_DES3_OWN | TFW_ETH_DES3_IOC | TFW_ETH_DES3_BUF1V,
+                                rx[i].des3);
+        TEST_ASSERT_EQUAL_HEX32(addr32(rxbuf[i]), rx[i].des0);
+        TEST_ASSERT_EQUAL_HEX32(addr32(&rx[i]), R(TFW_ETH_DMACRDTPR));
+        TEST_ASSERT_EQUAL_UINT32(i + 1u, m.rx_ix);
+    }
+}
+
+static void test_init_takes_only_speed_and_duplex_from_its_argument(void)
+{
+    tfw_eth_mac_init(&m, mac_addr, 0xFFFFFFFFu);
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM |
+                            TFW_ETH_MACCR_ACS | TFW_ETH_MACCR_CST,
+                            R(TFW_ETH_MACCR));
+
+    tfw_eth_mac_init(&m, mac_addr, ~(TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_ACS | TFW_ETH_MACCR_CST, R(TFW_ETH_MACCR));
+}
+
+static void test_init_sets_the_dma_bus_and_tx_burst_and_clears_skip_and_filter(void)
+{
+    R(TFW_ETH_DMASBMR) = 0xFFFFFFFFu;
+    R(TFW_ETH_DMACCR) = 0xFFFFFFFFu;
+    R(TFW_ETH_DMACTCR) = 0xFFFFFFFFu;
+    R(TFW_ETH_MACPFR) = 0xFFFFFFFFu;
+
+    tfw_eth_mac_init(&m, mac_addr, TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM);
+
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_DMASBMR_FB | TFW_ETH_DMASBMR_AAL, R(TFW_ETH_DMASBMR));
+    TEST_ASSERT_EQUAL_HEX32(0u, R(TFW_ETH_DMACCR));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_DMA_PBL32, R(TFW_ETH_DMACTCR));
+    TEST_ASSERT_EQUAL_HEX32(0u, R(TFW_ETH_MACPFR));
+}
+
+/*
+ * hal_eth_mac.c tfw_eth_mac_tx copies each frame into the current slot's
+ * own buffer and rewrites DES0 and DES1 over the DMA's write-back: six
+ * sends round the four-slot ring land in their own slots, a reused slot
+ * loses the write-back, and the wrapped sends leave slots 2 and 3 alone.
+ */
+static void test_tx_fills_each_slots_own_buffer_across_the_wrap(void)
+{
+    uint8_t frame[TFW_ETH_DESC_COUNT + 2u][60u + TFW_ETH_DESC_COUNT + 2u];
+
+    for (uint32_t n = 0u; n < TFW_ETH_DESC_COUNT + 2u; n++) {
+        uint32_t i = n % TFW_ETH_DESC_COUNT;
+
+        if (n >= TFW_ETH_DESC_COUNT) {
+            /* The DMA sent tx[i] and wrote back over it. */
+            tx[i].des0 = 0xDEADBEEFu;
+            tx[i].des1 = 0xCAFEF00Du;
+            tx[i].des3 = TFW_ETH_DES3_LD;
+        }
+        memset(frame[n], (int)(0x30u + n), sizeof frame[n]);
+        TEST_ASSERT_EQUAL_INT(0, tfw_eth_mac_tx(&m, frame[n], 60u + n));
+        TEST_ASSERT_EQUAL_HEX32(addr32(txbuf[i]), tx[i].des0);
+        TEST_ASSERT_EQUAL_HEX32(0u, tx[i].des1);
+        TEST_ASSERT_EQUAL_UINT32(60u + n, tx[i].des2);
+        TEST_ASSERT_EQUAL_HEX32(TFW_ETH_DES3_OWN | TFW_ETH_DES3_FD | TFW_ETH_DES3_LD |
+                                (60u + n), tx[i].des3);
+        TEST_ASSERT_EQUAL_MEMORY(frame[n], txbuf[i], 60u + n);
+        TEST_ASSERT_EQUAL_HEX32(addr32(&tx[(i + 1u) % TFW_ETH_DESC_COUNT]),
+                                R(TFW_ETH_DMACTDTPR));
+    }
+    /* The wrapped sends wrote only slots 0 and 1. */
+    TEST_ASSERT_EQUAL_MEMORY(frame[2], txbuf[2], 62u);
+    TEST_ASSERT_EQUAL_MEMORY(frame[3], txbuf[3], 63u);
+}
+
+/*
+ * hal_eth_mac.c rx_arm clears DES1 and DES2 before it hands a descriptor
+ * back: after a frame, after a dropped frame and at init, the DMA's
+ * write-back status words are gone.
+ */
+static void test_rx_rearm_clears_the_write_back_words(void)
+{
+    uint8_t out[TFW_ETH_BUF_SIZE];
+    static const struct {
+        uint32_t extra;
+        int want;
+    } c[] = {
+        { 0u, 60 },                 /* a whole frame */
+        { TFW_ETH_DES3_ES, -1 },    /* a dropped frame */
+    };
+
+    for (uint32_t i = 0u; i < sizeof c / sizeof c[0]; i++) {
+        dma_rx(i, 60u, c[i].extra);
+        rx[i].des0 = 0u;                    /* the write-back */
+        rx[i].des1 = 0xFFFFFFFFu;
+        rx[i].des2 = 0xFFFFFFFFu;
+        TEST_ASSERT_EQUAL_INT(c[i].want, tfw_eth_mac_rx(&m, out, sizeof out));
+        TEST_ASSERT_EQUAL_HEX32(addr32(rxbuf[i]), rx[i].des0);
+        TEST_ASSERT_EQUAL_HEX32(0u, rx[i].des1);
+        TEST_ASSERT_EQUAL_HEX32(0u, rx[i].des2);
+        TEST_ASSERT_EQUAL_HEX32(TFW_ETH_DES3_OWN | TFW_ETH_DES3_IOC | TFW_ETH_DES3_BUF1V,
+                                rx[i].des3);
+    }
+
+    memset(rx, 0xA5, sizeof rx);
+    tfw_eth_mac_init(&m, mac_addr, TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM);
+    for (uint32_t i = 0u; i < TFW_ETH_DESC_COUNT; i++) {
+        TEST_ASSERT_EQUAL_HEX32(0u, rx[i].des1);
+        TEST_ASSERT_EQUAL_HEX32(0u, rx[i].des2);
+    }
+}
+
 static void test_phy_speed_decode(void)
 {
     uint32_t cr = 0u;
@@ -204,20 +654,57 @@ static void test_phy_speed_decode(void)
     TEST_ASSERT_EQUAL_INT(0, tfw_eth_phy_speed(TFW_PHY_BMSR_ANDONE, 0u, &cr));
 }
 
+static void test_phy_speed_refuses_the_reserved_codes_011_111_and_100(void)
+{
+    uint32_t cr = 0u;
+
+    /* PSCSR speed indication 011, 111 and 100 name no speed: 100M full, 0. */
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_phy_speed(TFW_PHY_BMSR_ANDONE, 3u << 2, &cr));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM, cr);
+    cr = 0u;
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_phy_speed(TFW_PHY_BMSR_ANDONE, 7u << 2, &cr));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM, cr);
+    cr = 0u;
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_phy_speed(TFW_PHY_BMSR_ANDONE, 4u << 2, &cr));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM, cr);
+    /* Bits outside 4:2 (autodone at 12, reserved 1:0) and a full BMSR. */
+    TEST_ASSERT_EQUAL_INT(1, tfw_eth_phy_speed(0x782Du, 0x1003u | (5u << 2), &cr));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_DM, cr);
+    TEST_ASSERT_EQUAL_INT(1, tfw_eth_phy_speed(0x782Du, 0xFFE3u | (2u << 2), &cr));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_FES, cr);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_init_configures_mac_mtl_and_dma);
     RUN_TEST(test_init_hands_every_rx_descriptor_to_the_dma);
     RUN_TEST(test_half_duplex_10m_clears_fes_and_dm);
+    RUN_TEST(test_init_again_takes_back_a_used_tx_ring);
     RUN_TEST(test_start_and_stop);
+    RUN_TEST(test_start_clears_dma_status_and_start_stop_keep_inits_setup);
     RUN_TEST(test_reset_times_out_when_swr_sticks);
+    RUN_TEST(test_reset_sets_swr_beside_dmamrs_other_bits);
+    RUN_TEST(test_reset_returns_0_once_the_dma_clears_swr);
+    RUN_TEST(test_a_reset_with_no_budget_gives_up_before_the_dma_can_finish);
     RUN_TEST(test_tx_fills_the_descriptor_and_moves_the_tail);
     RUN_TEST(test_tx_waits_for_the_dma_and_wraps);
     RUN_TEST(test_tx_rejects_empty_and_oversize);
+    RUN_TEST(test_a_refused_tx_leaves_the_ring_alone);
     RUN_TEST(test_rx_nothing_while_the_dma_owns_it);
     RUN_TEST(test_rx_copies_rearms_and_wraps);
     RUN_TEST(test_rx_drops_errors_splits_and_overlong);
+    RUN_TEST(test_rx_a_dropped_frame_copies_nothing_and_rearms);
+    RUN_TEST(test_tx_takes_a_full_buffer_frame);
+    RUN_TEST(test_tx_copies_the_frame_and_not_the_byte_after_it);
+    RUN_TEST(test_rx_takes_a_frame_exactly_the_callers_cap);
+    RUN_TEST(test_rx_takes_a_full_buffer_frame);
+    RUN_TEST(test_rx_drops_a_split_frames_later_descriptors);
+    RUN_TEST(test_init_takes_only_speed_and_duplex_from_its_argument);
+    RUN_TEST(test_init_sets_the_dma_bus_and_tx_burst_and_clears_skip_and_filter);
+    RUN_TEST(test_tx_fills_each_slots_own_buffer_across_the_wrap);
+    RUN_TEST(test_rx_rearm_clears_the_write_back_words);
     RUN_TEST(test_phy_speed_decode);
+    RUN_TEST(test_phy_speed_refuses_the_reserved_codes_011_111_and_100);
     return UNITY_END();
 }

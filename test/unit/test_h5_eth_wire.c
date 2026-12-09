@@ -46,6 +46,7 @@ static unsigned sent_len;
 static uint16_t send_room;              /* what the fake TCP's buffer has left */
 static unsigned send_calls;
 static unsigned recved_total;
+static uint16_t send_over;              /* the fake claims this many bytes more than it took */
 
 void tfw_h5_wire_dial_poll(void) { }
 
@@ -57,7 +58,7 @@ uint16_t tfw_h5_wire_send(const uint8_t *buf, uint16_t len)
     memcpy(sent + sent_len, buf, n);
     sent_len += n;
     send_room = (uint16_t)(send_room - n);
-    return n;
+    return (uint16_t)(n + send_over);
 }
 
 void tfw_h5_wire_recved(uint16_t n) { recved_total += n; }
@@ -103,6 +104,7 @@ void setUp(void)
     sent_len = send_calls = recved_total = finish_calls = abort_calls = 0u;
     fake_ms = 1000u;
     send_room = 0xFFFFu;
+    send_over = 0u;
     tfw_h5_wire_drop();
     /* Leave the link on the UART, as a fresh boot is. */
     uart_feed("x");
@@ -193,6 +195,148 @@ static void test_the_ring_takes_no_more_than_it_has_room_for(void)
     TEST_ASSERT_EQUAL_UINT16(0, tfw_h5_wire_push(big, 1u));
 }
 
+static void test_bytes_read_from_a_full_ring_free_exactly_that_much_room(void)
+{
+    static uint8_t big[TFW_H5_WIRE_RX_RING + 8u];
+    uint8_t        b = 0u;
+
+    memset(big, 'z', sizeof big);
+    tfw_h5_wire_open();
+    TEST_ASSERT_EQUAL_UINT16(TFW_H5_WIRE_RX_RING - 1u,
+                             tfw_h5_wire_push(big, (uint16_t)sizeof big));
+    TEST_ASSERT_EQUAL(1u, tfw_link_rx(&b, 0u));
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL(1u, tfw_link_rx(&b, 1u));
+    }
+    TEST_ASSERT_EQUAL_UINT16(5, tfw_h5_wire_push(big, 8u));
+    TEST_ASSERT_EQUAL_UINT16(0, tfw_h5_wire_push(big, 1u));
+}
+
+static void test_bytes_pushed_across_the_ring_end_are_read_in_order(void)
+{
+    static uint8_t fill[2000u];
+    uint8_t        seq[60];
+    uint8_t        b = 0u;
+
+    memset(fill, 'z', sizeof fill);
+    tfw_h5_wire_open();
+    TEST_ASSERT_EQUAL_UINT16(2000, tfw_h5_wire_push(fill, (uint16_t)sizeof fill));
+    TEST_ASSERT_EQUAL(1u, tfw_link_rx(&b, 0u));
+    for (int i = 1; i < 2000; i++) {
+        TEST_ASSERT_EQUAL(1u, tfw_link_rx(&b, 1u));
+    }
+    TEST_ASSERT_EQUAL(0u, tfw_link_rx(&b, 1u));
+
+    for (int i = 0; i < 60; i++) {
+        seq[i] = (uint8_t)(0x40 + i);
+    }
+    /* The head runs 2000..2047, then wraps to 0..11. */
+    TEST_ASSERT_EQUAL_UINT16(60, tfw_h5_wire_push(seq, (uint16_t)sizeof seq));
+    for (int i = 0; i < 60; i++) {
+        TEST_ASSERT_EQUAL(1u, tfw_link_rx(&b, 1u));
+        TEST_ASSERT_EQUAL_HEX8(seq[i], b);
+    }
+    TEST_ASSERT_EQUAL(0u, tfw_link_rx(&b, 1u));
+}
+
+static void test_a_uart_frame_holds_the_uart_while_a_tcp_byte_waits(void)
+{
+    uint8_t b = 0u;
+
+    tfw_h5_wire_open();
+    uart_feed("uv");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_CHAR('u', b);
+    TEST_ASSERT_EQUAL_UINT16(1, tcp_feed("t"));
+    /* Mid-frame on the UART: the frame's next byte comes from the UART. */
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 1u));
+    TEST_ASSERT_EQUAL_CHAR('v', b);
+    /* The UART is empty and the frame still held: the TCP byte waits. */
+    TEST_ASSERT_EQUAL_UINT8(0, tfw_link_rx(&b, 1u));
+    /* Frame done: TCP is read and its reply goes back on TCP. */
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_CHAR('t', b);
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try('r', 0u));
+    tfw_link_tx_done(0u);
+    TEST_ASSERT_EQUAL_UINT(1, sent_len);
+    TEST_ASSERT_EQUAL_UINT(0, uart_out_len);
+}
+
+static void test_a_stall_across_the_millisecond_wrap_is_bounded_the_same(void)
+{
+    uint8_t b = 0u;
+
+    fake_ms = (tfw_ms_t)0u - (TFW_H5_WIRE_TX_STALL_MS / 2u);
+    tfw_h5_wire_open();
+    (void)tcp_feed("a");
+    (void)tfw_link_rx(&b, 0u);
+    send_room = 0u;                                 /* the peer reads nothing */
+    for (unsigned i = 0u; i < TFW_H5_WIRE_TX_BUF; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try((uint8_t)i, 0u));
+    }
+    TEST_ASSERT_EQUAL_UINT8(0, tfw_link_tx_try(0xAA, 0u));   /* the stall starts */
+    fake_ms += 1u;
+    tfw_link_poll();
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+    /* Past the counter's wrap, 1 ms short of the bound. */
+    fake_ms += TFW_H5_WIRE_TX_STALL_MS - 2u;
+    tfw_link_poll();
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+    fake_ms += 1u;                                  /* the bound is reached */
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try(0xAA, 0u));
+    TEST_ASSERT_EQUAL_UINT(1, abort_calls);
+}
+
+/* An event's end on the UART leaves a part-built TCP reply batched: it goes
+ * out as one send when its own frame ends (#599). */
+static void test_an_event_end_leaves_a_part_built_tcp_reply_batched(void)
+{
+    uint8_t b = 0u;
+
+    tfw_h5_wire_open();
+    TEST_ASSERT_EQUAL_UINT16(1, tcp_feed("a"));
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try('R', 0u));
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try('E', 1u));
+    tfw_link_tx_done(1u);
+    TEST_ASSERT_EQUAL_UINT(1, uart_out_len);
+    TEST_ASSERT_EQUAL_HEX8('E', uart_out[0]);
+    TEST_ASSERT_EQUAL_UINT(0, send_calls);          /* still batched */
+    TEST_ASSERT_EQUAL_UINT(0, sent_len);
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try('S', 0u));
+    tfw_link_tx_done(0u);
+    TEST_ASSERT_EQUAL_UINT(1, send_calls);
+    TEST_ASSERT_EQUAL_UINT(2, sent_len);
+    TEST_ASSERT_EQUAL_MEMORY("RS", sent, 2);
+    TEST_ASSERT_EQUAL_UINT(1, uart_out_len);
+}
+
+/* With TCP current, between frames the UART gets the first look: a waiting
+ * UART byte is read before a waiting TCP byte, serial control commands are
+ * admitted again, and the TCP byte is read next (#599). */
+static void test_a_uart_byte_is_read_before_a_waiting_tcp_byte_between_frames(void)
+{
+    uint8_t b = 0u;
+
+    tfw_h5_wire_open();
+    TEST_ASSERT_EQUAL_UINT16(2, tcp_feed("ab"));
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_CHAR('a', b);
+    TEST_ASSERT_EQUAL_UINT8(0, tfw_link_admits(TFW_CMD_RESET));
+    uart_feed("u");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_CHAR('u', b);
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_admits(TFW_CMD_RESET));
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try('U', 0u));
+    tfw_link_tx_done(0u);
+    TEST_ASSERT_EQUAL_UINT(1, uart_out_len);
+    TEST_ASSERT_EQUAL_HEX8('U', uart_out[0]);
+    TEST_ASSERT_EQUAL_UINT(0, sent_len);
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_CHAR('b', b);
+    TEST_ASSERT_EQUAL_UINT8(0, tfw_link_admits(TFW_CMD_RESET));
+}
+
 static void test_a_full_batch_flushes_and_a_full_tcp_buffer_waits(void)
 {
     uint8_t b;
@@ -212,6 +356,32 @@ static void test_a_full_batch_flushes_and_a_full_tcp_buffer_waits(void)
     tfw_link_tx_done(0u);
     TEST_ASSERT_EQUAL_UINT(TFW_H5_WIRE_TX_BUF + 1u, sent_len);
     TEST_ASSERT_EQUAL_HEX8(0xAA, sent[TFW_H5_WIRE_TX_BUF]);
+}
+
+/* A full batch that TCP takes only part of has room again: the next reply
+ * byte is taken at once, not held until the whole batch is out, and the rest
+ * follows in order when the frame ends. */
+static void test_a_full_batch_part_taken_takes_the_next_byte_at_once(void)
+{
+    uint8_t b;
+
+    tfw_h5_wire_open();
+    (void)tcp_feed("a");
+    (void)tfw_link_rx(&b, 0u);
+    for (unsigned i = 0u; i < TFW_H5_WIRE_TX_BUF; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try((uint8_t)i, 0u));
+    }
+    send_room = 100u;                               /* TCP takes part of it */
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try(0xAA, 0u));
+    TEST_ASSERT_EQUAL_UINT(100, sent_len);
+    send_room = 1000u;
+    tfw_link_tx_done(0u);
+    TEST_ASSERT_EQUAL_UINT(TFW_H5_WIRE_TX_BUF + 1u, sent_len);
+    for (unsigned i = 0u; i < TFW_H5_WIRE_TX_BUF; i++) {
+        TEST_ASSERT_EQUAL_HEX8((uint8_t)i, sent[i]);
+    }
+    TEST_ASSERT_EQUAL_HEX8(0xAA, sent[TFW_H5_WIRE_TX_BUF]);
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
 }
 
 /* A TCP peer that stops reading: its reply waits TFW_H5_WIRE_TX_STALL_MS at
@@ -294,6 +464,33 @@ static void test_a_partly_sent_reply_finishes_on_the_next_poll(void)
     TEST_ASSERT_EQUAL_MEMORY("123", sent, 3);
 }
 
+/* A send that claims more than it was handed counts as the whole batch: the
+ * batch is emptied, never wound past its start, no stall is begun, and the
+ * next reply goes out alone. */
+static void test_a_send_that_claims_more_than_the_batch_empties_it_and_no_more(void)
+{
+    uint8_t b;
+
+    tfw_h5_wire_open();
+    (void)tcp_feed("a");
+    (void)tfw_link_rx(&b, 0u);
+    (void)tfw_link_tx_try('1', 0u);
+    (void)tfw_link_tx_try('2', 0u);
+    send_over = 3u;
+    tfw_link_tx_done(0u);
+    TEST_ASSERT_EQUAL_UINT(1, send_calls);
+    TEST_ASSERT_EQUAL_UINT(2, sent_len);
+    send_over = 0u;
+    tfw_link_poll();
+    TEST_ASSERT_EQUAL_UINT(1, send_calls);      /* nothing left to send */
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try('3', 0u));
+    tfw_link_tx_done(0u);
+    TEST_ASSERT_EQUAL_UINT(2, send_calls);
+    TEST_ASSERT_EQUAL_UINT(3, sent_len);
+    TEST_ASSERT_EQUAL_MEMORY("123", sent, 3);
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+}
+
 static void test_a_reply_owed_to_a_dropped_peer_is_discarded(void)
 {
     uint8_t b;
@@ -329,6 +526,39 @@ static void test_a_new_connection_starts_clean(void)
     TEST_ASSERT_EQUAL_UINT(0, sent_len);
     tfw_link_poll();
     TEST_ASSERT_EQUAL_UINT(1, recved_total);
+}
+
+/* The stall bound is the peer's own: a peer dropped while its reply stalled
+ * leaves no stall behind, so the next peer, stalling a whole bound later, is
+ * given a whole TFW_H5_WIRE_TX_STALL_MS from its own first refused send. */
+static void test_a_new_peer_starts_its_own_stall_bound(void)
+{
+    uint8_t b;
+
+    tfw_h5_wire_open();
+    (void)tcp_feed("a");
+    (void)tfw_link_rx(&b, 0u);
+    send_room = 0u;                                 /* the peer reads nothing */
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try('1', 0u));
+    tfw_link_tx_done(0u);                           /* its stall starts at 1000 */
+    tfw_h5_wire_drop();                             /* the listener replaces it */
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+
+    fake_ms += TFW_H5_WIRE_TX_STALL_MS;             /* 3000 */
+    tfw_h5_wire_open();
+    (void)tcp_feed("b");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_HEX8('b', b);
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try('2', 0u));
+    tfw_link_tx_done(0u);                           /* the new stall starts */
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+    fake_ms += TFW_H5_WIRE_TX_STALL_MS - 1u;        /* 4999 */
+    tfw_link_poll();
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+    fake_ms += 1u;                                  /* 5000: its own bound */
+    tfw_link_poll();
+    TEST_ASSERT_EQUAL_UINT(1, abort_calls);
+    TEST_ASSERT_EQUAL_UINT(0, sent_len);
 }
 
 static void test_tcp_admits_the_ethernet_allow_list_only(void)
@@ -431,6 +661,150 @@ static void test_a_frame_waits_for_a_queued_diagnostic(void)
     TEST_ASSERT_EQUAL_UINT(16, uart_out_len);
 }
 
+/*
+ * hal_eth_wire.c tfw_h5_wire_say keeps a line only when all of it fits in
+ * the room left behind the lines still queued: a line that would overflow
+ * say_buf is dropped whole, and a later line that fits is still queued.
+ */
+static void test_a_line_with_no_room_behind_a_queued_one_is_dropped_whole(void)
+{
+    char first[16];
+    char wide[61];
+    char last[21];
+
+    memset(first, 'a', sizeof first - 1u);
+    first[sizeof first - 1u] = '\0';
+    memset(wide, 'b', sizeof wide - 1u);
+    wide[sizeof wide - 1u] = '\0';
+    memset(last, 'c', sizeof last - 1u);
+    last[sizeof last - 1u] = '\0';
+    TEST_ASSERT_TRUE(15u + 60u > TFW_H5_WIRE_SAY_BUF);
+    TEST_ASSERT_TRUE(15u + 20u <= TFW_H5_WIRE_SAY_BUF);
+
+    uart_room = 0u;
+    tfw_h5_wire_say(first);
+    tfw_h5_wire_say(wide);
+    tfw_h5_wire_say(last);
+    TEST_ASSERT_EQUAL_UINT(0, uart_out_len);
+
+    uart_room = ~0u;
+    tfw_h5_wire_say_poll();
+    TEST_ASSERT_EQUAL_UINT(35, uart_out_len);
+    TEST_ASSERT_EQUAL_MEMORY(first, uart_out, 15);
+    TEST_ASSERT_EQUAL_MEMORY(last, uart_out + 15, 20);
+    for (uint32_t k = 0u; k < uart_out_len; k++) {
+        TEST_ASSERT_NOT_EQUAL('b', uart_out[k]);
+    }
+}
+
+/*
+ * hal_eth_wire.c tfw_h5_wire_say counts the room behind the bytes still
+ * queued, not behind bytes the UART ring has already taken: a line that
+ * fits once the sent part of say_buf is let go is kept whole, behind the
+ * rest of the first line, and nothing is sent twice.
+ */
+static void test_a_partly_sent_line_frees_its_sent_bytes_for_the_next(void)
+{
+    char first[16];
+    char wide[56];
+    memset(first, 'a', sizeof first - 1u);
+    first[sizeof first - 1u] = '\0';
+    memset(wide, 'b', sizeof wide - 1u);
+    wide[sizeof wide - 1u] = '\0';
+    TEST_ASSERT_TRUE(15u + 55u > TFW_H5_WIRE_SAY_BUF);
+    TEST_ASSERT_TRUE(5u + 55u <= TFW_H5_WIRE_SAY_BUF);
+    uart_room = 10u;
+    tfw_h5_wire_say(first);
+    TEST_ASSERT_EQUAL_UINT(10, uart_out_len);
+    uart_room = 0u;
+    tfw_h5_wire_say(wide);
+    uart_room = ~0u;
+    tfw_h5_wire_say_poll();
+    TEST_ASSERT_EQUAL_UINT(70, uart_out_len);
+    TEST_ASSERT_EQUAL_MEMORY(first, uart_out, 15);
+    TEST_ASSERT_EQUAL_MEMORY(wide, uart_out + 15, 55);
+}
+
+/* A TCP connect or disconnect while the UART is the current wire leaves the
+ * transport's UART frame alone: no reset is raised (#599). */
+static void test_a_tcp_peer_change_while_the_uart_is_current_keeps_its_frame(void)
+{
+    uint8_t b;
+
+    (void)tfw_link_take_reset();        /* setUp's drop may have raised it */
+    uart_feed("u");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_CHAR('u', b);
+    tfw_h5_wire_open();
+    TEST_ASSERT_EQUAL_UINT8(0, tfw_link_take_reset());
+    tfw_h5_wire_drop();
+    TEST_ASSERT_EQUAL_UINT8(0, tfw_link_take_reset());
+}
+
+/* A TCP peer dropped while TCP is the current wire raises the reset, and the
+ * transport reads it once. */
+static void test_a_tcp_peer_change_while_tcp_is_current_is_reported_once(void)
+{
+    uint8_t b;
+
+    (void)tfw_link_take_reset();
+    tfw_h5_wire_open();
+    TEST_ASSERT_EQUAL_UINT16(1, tcp_feed("t"));
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_CHAR('t', b);
+    tfw_h5_wire_drop();
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_take_reset());
+    TEST_ASSERT_EQUAL_UINT8(0, tfw_link_take_reset());
+}
+
+static void test_a_line_that_fills_the_buffer_exactly_goes_out_whole(void)
+{
+    char full[TFW_H5_WIRE_SAY_BUF + 1u];
+
+    memset(full, 'f', sizeof full - 1u);
+    full[sizeof full - 1u] = '\0';
+
+    tfw_h5_wire_say(full);
+    tfw_h5_wire_say_poll();
+    TEST_ASSERT_EQUAL_UINT(TFW_H5_WIRE_SAY_BUF, uart_out_len);
+    TEST_ASSERT_EQUAL_MEMORY(full, uart_out, TFW_H5_WIRE_SAY_BUF);
+}
+
+static void test_a_line_that_fills_the_room_exactly_is_kept_and_one_more_is_dropped(void)
+{
+    char first[16];
+    char fits[50];
+    char over[51];
+
+    memset(first, 'a', sizeof first - 1u);
+    first[sizeof first - 1u] = '\0';
+    memset(fits, 'b', sizeof fits - 1u);
+    fits[sizeof fits - 1u] = '\0';
+    memset(over, 'c', sizeof over - 1u);
+    over[sizeof over - 1u] = '\0';
+    TEST_ASSERT_TRUE(15u + 49u == TFW_H5_WIRE_SAY_BUF);
+
+    uart_room = 0u;
+    tfw_h5_wire_say(first);
+    tfw_h5_wire_say(fits);
+    TEST_ASSERT_EQUAL_UINT(0, uart_out_len);
+    uart_room = ~0u;
+    tfw_h5_wire_say_poll();
+    TEST_ASSERT_EQUAL_UINT(64, uart_out_len);
+    TEST_ASSERT_EQUAL_MEMORY(first, uart_out, 15);
+    TEST_ASSERT_EQUAL_MEMORY(fits, uart_out + 15, 49);
+
+    uart_out_len = 0u;
+    uart_room = 0u;
+    tfw_h5_wire_say(first);
+    tfw_h5_wire_say(over);
+    TEST_ASSERT_EQUAL_UINT(0, uart_out_len);
+    uart_room = ~0u;
+    tfw_h5_wire_say_poll();
+    TEST_ASSERT_EQUAL_UINT(15, uart_out_len);
+    TEST_ASSERT_EQUAL_MEMORY(first, uart_out, 15);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -439,15 +813,30 @@ int main(void)
     RUN_TEST(test_hold_keeps_the_frame_on_its_wire);
     RUN_TEST(test_the_window_reopens_only_as_bytes_are_read);
     RUN_TEST(test_the_ring_takes_no_more_than_it_has_room_for);
+    RUN_TEST(test_bytes_read_from_a_full_ring_free_exactly_that_much_room);
+    RUN_TEST(test_bytes_pushed_across_the_ring_end_are_read_in_order);
+    RUN_TEST(test_a_uart_frame_holds_the_uart_while_a_tcp_byte_waits);
+    RUN_TEST(test_a_stall_across_the_millisecond_wrap_is_bounded_the_same);
+    RUN_TEST(test_an_event_end_leaves_a_part_built_tcp_reply_batched);
+    RUN_TEST(test_a_uart_byte_is_read_before_a_waiting_tcp_byte_between_frames);
     RUN_TEST(test_a_full_batch_flushes_and_a_full_tcp_buffer_waits);
+    RUN_TEST(test_a_full_batch_part_taken_takes_the_next_byte_at_once);
     RUN_TEST(test_a_peer_that_stops_reading_is_reset_and_serial_is_answered);
     RUN_TEST(test_a_slow_reader_is_not_reset);
     RUN_TEST(test_a_partly_sent_reply_finishes_on_the_next_poll);
+    RUN_TEST(test_a_send_that_claims_more_than_the_batch_empties_it_and_no_more);
     RUN_TEST(test_a_reply_owed_to_a_dropped_peer_is_discarded);
     RUN_TEST(test_a_new_connection_starts_clean);
+    RUN_TEST(test_a_new_peer_starts_its_own_stall_bound);
     RUN_TEST(test_tcp_admits_the_ethernet_allow_list_only);
     RUN_TEST(test_a_half_closed_peer_is_answered_then_closed);
     RUN_TEST(test_a_diagnostic_waits_for_the_frame_in_flight);
     RUN_TEST(test_a_frame_waits_for_a_queued_diagnostic);
+    RUN_TEST(test_a_line_with_no_room_behind_a_queued_one_is_dropped_whole);
+    RUN_TEST(test_a_partly_sent_line_frees_its_sent_bytes_for_the_next);
+    RUN_TEST(test_a_tcp_peer_change_while_the_uart_is_current_keeps_its_frame);
+    RUN_TEST(test_a_tcp_peer_change_while_tcp_is_current_is_reported_once);
+    RUN_TEST(test_a_line_that_fills_the_buffer_exactly_goes_out_whole);
+    RUN_TEST(test_a_line_that_fills_the_room_exactly_is_kept_and_one_more_is_dropped);
     return UNITY_END();
 }

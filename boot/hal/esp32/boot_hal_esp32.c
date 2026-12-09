@@ -13,7 +13,7 @@
  *             the part erases (#11: the contract's 16-bit page size and
  *             256-byte OTA page are the AVR's; this answers 4096).
  *   nvm       the `tfw_plat` data partition, found in the partition table
- *             by label -- the same block the application reads through
+ *             by type and label -- the same block the application reads through
  *             tfw_hal_nvm_read; and `tfw_auth`, the activate authorization
  *             the application writes (tfw_l0_auth_read)
  *   uart      the ROM console, polled
@@ -36,11 +36,15 @@
 #include "boot_hal.h"
 #include "flash_span.h"
 #include "l0_gate.h"
+#if TFW_L0_FUSE_FLOOR /* l0_floor.h, through l0_gate.h: off by default */
+#include "esp_efuse.h"
+#endif
 #include "tfw/boot.h"
 
 #define FLASH_PAGE 4096u
 #define PLAT_LABEL "tfw_plat"
 #define AUTH_LABEL "tfw_auth"
+#define FLOOR_LABEL "tfw_floor"         /* TFW_ESP_PART_FLOOR, src/hal/esp32/hal_esp32.h */
 #define BOUNCE     256u                 /* bytes; a multiple of 4 (flash_span.h) */
 
 /* Every read in this file. bootloader_flash_read refuses a source, length or
@@ -93,7 +97,11 @@ uint16_t tfw_boot_flash_page_size(void)
     return (uint16_t)FLASH_PAGE;
 }
 
-/* A data partition's offset and size, by label, from the partition table. */
+/* A data partition's offset and size, by label, from the partition table.
+ * Only a data entry matches, as the application's
+ * esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ...) in
+ * src/hal/esp32/hal_eeprom.c: an app entry with the same label is another
+ * partition. */
 static int find_partition(const char *label, uint32_t *offset, uint32_t *size)
 {
     const esp_partition_info_t *t;
@@ -108,7 +116,8 @@ static int find_partition(const char *label, uint32_t *offset, uint32_t *size)
         if (t[i].magic != ESP_PARTITION_MAGIC) {
             break;
         }
-        if (strncmp((const char *)t[i].label, label, sizeof t[i].label) == 0) {
+        if (t[i].type == PART_TYPE_DATA &&
+            strncmp((const char *)t[i].label, label, sizeof t[i].label) == 0) {
             *offset = t[i].pos.offset;
             *size   = t[i].pos.size;
             found   = 1;
@@ -150,6 +159,125 @@ tfw_status_t tfw_l0_auth_read(uint8_t rec[TFW_BOOT_AUTH_LEN])
     return flash_read(off, rec, TFW_BOOT_AUTH_LEN, false) == ESP_OK ? TFW_OK : TFW_ERR_INTERNAL;
 }
 
+tfw_status_t tfw_l0_confirm_read(uint8_t rec[TFW_BOOT_CONFIRM_LEN])
+{
+    uint32_t off;
+    uint32_t size;
+
+    if (!find_partition(AUTH_LABEL, &off, &size)) {
+        return TFW_ERR_AUTH_REQUIRED;
+    }
+    if (size < TFW_BOOT_AUTH_CONFIRM_AT + TFW_BOOT_CONFIRM_LEN) {
+        return TFW_ERR_RANGE;
+    }
+    return flash_read(off + TFW_BOOT_AUTH_CONFIRM_AT, rec, TFW_BOOT_CONFIRM_LEN, false) == ESP_OK
+               ? TFW_OK
+               : TFW_ERR_INTERNAL;
+}
+
+void tfw_l0_auth_clear(void)
+{
+    uint32_t off;
+    uint32_t size;
+    uint8_t  first = 0xFFu;
+    uint8_t  magic = 0xFFu;
+
+    if (!find_partition(AUTH_LABEL, &off, &size) || size == 0u) {
+        return;
+    }
+    /* A failed read reads as written: the sector is erased, not left. */
+    if (flash_read(off, &first, 1u, false) != ESP_OK) {
+        first = 0x00u;
+    }
+    if (size > TFW_BOOT_AUTH_CONFIRM_AT
+        && flash_read(off + TFW_BOOT_AUTH_CONFIRM_AT, &magic, 1u, false) != ESP_OK) {
+        magic = 0x00u;
+    }
+    if (first != 0xFFu || magic != 0xFFu) {
+        (void)bootloader_flash_erase_sector(off / FLASH_PAGE);
+    }
+}
+
+tfw_status_t tfw_l0_otadata_write(uint32_t offset, const uint8_t *entry, uint32_t len)
+{
+    /* Words: bootloader_flash_write refuses a source not 4-byte aligned. */
+    uint32_t words[8];
+
+    if (offset % FLASH_PAGE != 0u || len > sizeof words) {
+        return TFW_ERR_RANGE;
+    }
+    memset(words, 0xFF, sizeof words);
+    memcpy(words, entry, len);
+    if (bootloader_flash_erase_sector(offset / FLASH_PAGE) != ESP_OK ||
+        bootloader_flash_write(offset, words, (len + 3u) & ~3u, esp_flash_encryption_enabled()) != ESP_OK) {
+        return TFW_ERR_INTERNAL;
+    }
+    return TFW_OK;
+}
+
+/* The tfw_floor partition, both copies in it: a table without it, or with one
+ * too small, is TFW_ERR_CRC (never floor 0: a table edit must not turn the
+ * floor off). */
+static tfw_status_t floor_partition(uint32_t *off)
+{
+    uint32_t size;
+
+    if (!find_partition(FLOOR_LABEL, off, &size) || size < 2u * TFW_BOOT_FLOOR_COPY_SPAN
+        || *off % FLASH_PAGE != 0u) {
+        return TFW_ERR_CRC;
+    }
+    return TFW_OK;
+}
+
+tfw_status_t tfw_l0_floor_read(uint8_t a[TFW_L0_FLOOR_LEN], uint8_t b[TFW_L0_FLOOR_LEN])
+{
+    uint32_t     off;
+    tfw_status_t st = floor_partition(&off);
+
+    if (st != TFW_OK) {
+        return st;
+    }
+    /* Plain reads: tfw_floor is not `encrypted`, as tfw_auth is not. */
+    if (flash_read(off, a, TFW_L0_FLOOR_LEN, false) != ESP_OK
+        || flash_read(off + TFW_BOOT_FLOOR_COPY_SPAN, b, TFW_L0_FLOOR_LEN, false) != ESP_OK) {
+        return TFW_ERR_INTERNAL;
+    }
+    return TFW_OK;
+}
+
+tfw_status_t tfw_l0_floor_write(uint8_t copy, const uint8_t rec[TFW_L0_FLOOR_LEN])
+{
+    /* Words: bootloader_flash_write refuses a source not 4-byte aligned. */
+    static uint32_t words[(TFW_L0_FLOOR_LEN + 3u) / 4u];
+    uint32_t        off;
+    tfw_status_t    st;
+
+    if (copy > 1u) {
+        return TFW_ERR_RANGE;
+    }
+    st = floor_partition(&off);
+    if (st != TFW_OK) {
+        return st;
+    }
+    off += (uint32_t)copy * TFW_BOOT_FLOOR_COPY_SPAN;
+    memset(words, 0xFF, sizeof words);
+    memcpy(words, rec, TFW_L0_FLOOR_LEN);
+    if (bootloader_flash_erase_sector(off / FLASH_PAGE) != ESP_OK
+        || bootloader_flash_write(off, words, sizeof words, false) != ESP_OK) {
+        return TFW_ERR_INTERNAL;
+    }
+    return TFW_OK;
+}
+
+#if TFW_L0_FUSE_FLOOR
+tfw_status_t tfw_l0_fuse_floor_read(uint32_t *out)
+{
+    /* Read only: layer 0 never burns the fuse; ESP-IDF's anti-rollback does. */
+    *out = esp_efuse_read_secure_version();
+    return TFW_OK;
+}
+#endif
+
 tfw_status_t tfw_boot_nvm_write(uint16_t addr, const uint8_t *buf, uint8_t len)
 {
     static uint8_t sector[FLASH_PAGE];
@@ -159,7 +287,9 @@ tfw_status_t tfw_boot_nvm_write(uint16_t addr, const uint8_t *buf, uint8_t len)
     if (!find_partition(PLAT_LABEL, &off, &size)) {
         return TFW_ERR_UNSUPPORTED;
     }
-    if ((uint32_t)addr + len > size || (uint32_t)addr + len > FLASH_PAGE) {
+    /* The write rewrites the partition's whole first sector, so a partition
+     * smaller than a sector is refused rather than erasing the flash after it. */
+    if (size < FLASH_PAGE || (uint32_t)addr + len > size || (uint32_t)addr + len > FLASH_PAGE) {
         return TFW_ERR_RANGE;
     }
     if (flash_read(off, sector, FLASH_PAGE, true) != ESP_OK) {
@@ -202,13 +332,19 @@ void tfw_boot_handoff_read(uint8_t *buf, uint8_t len)
  * software reset is named, but the ROM cannot tell a requested restart from a
  * panic -- both end in a software reset -- so it reports TFW_RESET_SOFTWARE and
  * the application refines it from ESP-IDF's own record (#48). Deep-sleep wakes
- * have no wire value and read as unknown. */
+ * have no wire value and read as unknown. Timer group 1 is ESP-IDF's interrupt
+ * watchdog, whose last stage resets the system. The super watchdog, which the
+ * P4's and the C3's ROMs name alike, is a watchdog reset; the classic ESP32's
+ * ROM has no such reason. */
 tfw_reset_cause_t tfw_boot_reset_cause(void)
 {
     switch (esp_rom_get_reset_reason(0)) {
     case RESET_REASON_CHIP_POWER_ON: return TFW_RESET_POWER_ON;
     case RESET_REASON_SYS_BROWN_OUT: return TFW_RESET_BROWNOUT;
     case RESET_REASON_CORE_SW:       return TFW_RESET_SOFTWARE;
+#if !CONFIG_IDF_TARGET_ESP32
+    case RESET_REASON_SYS_SUPER_WDT: return TFW_RESET_WATCHDOG;
+#endif
 #if CONFIG_IDF_TARGET_ESP32P4
     case RESET_REASON_CPU_SW:        return TFW_RESET_SOFTWARE;
     /* The P4's ROM names its watchdog resets without an instance number. */
@@ -220,6 +356,7 @@ tfw_reset_cause_t tfw_boot_reset_cause(void)
 #else
     case RESET_REASON_CPU0_SW:       return TFW_RESET_SOFTWARE;
     case RESET_REASON_CORE_MWDT0:
+    case RESET_REASON_CORE_MWDT1:
     case RESET_REASON_CORE_RTC_WDT:
     case RESET_REASON_CPU0_MWDT0:
     case RESET_REASON_CPU0_RTC_WDT:
