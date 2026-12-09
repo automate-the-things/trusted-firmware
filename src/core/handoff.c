@@ -10,15 +10,27 @@
 
 static uint8_t have;
 static uint8_t tier;
-static uint8_t cdi[TFW_BOOT_MEASURE_LEN];
 static uint8_t have_cdi;
 static uint8_t measurement[TFW_BOOT_MEASURE_LEN];
 static uint8_t reset_cause;
+
+/* Where the CDI waits for its provider. A tier whose provider never reads the
+ * CDI (the element, OPTIGA and unattested tiers) links handoff_cdi_none.c,
+ * whose store is NULL, and this default with its 32 bytes of RAM drops out of
+ * the image (#55: the 328P element image). */
+__attribute__((weak)) uint8_t *tfw_boot_handoff_cdi_store(void)
+{
+    static uint8_t store[TFW_BOOT_MEASURE_LEN];
+    return store;
+}
 
 void tfw_boot_handoff_init(void)
 {
     uint8_t    *block = tfw_hal_handoff_block();
     uint8_t    *seed  = tfw_boot_handoff_seed_store();
+    uint8_t    *kept  = tfw_boot_handoff_cdi_store();
+    uint8_t     scratch[TFW_BOOT_MEASURE_LEN];
+    uint8_t    *cdi   = (kept != NULL) ? kept : scratch;
     uint32_t    image_version;
     tfw_status_t st;
 
@@ -50,12 +62,12 @@ void tfw_boot_handoff_init(void)
          * hands FWHash. See src/crypto/soft/provider.c's own comment on the
          * point and docs/dice-attestation/architecture.md.
          */
-        for (i = 0u; i < sizeof cdi; i++) {
+        for (i = 0u; i < TFW_BOOT_MEASURE_LEN; i++) {
             if (cdi[i] != 0u) { cdi_is_zero = 0u; }
         }
-        have_cdi = (uint8_t)(cdi_is_zero ? 0u : 1u);
+        /* With no store, nothing will take it: it is not offered. */
+        have_cdi = (uint8_t)((cdi_is_zero || kept == NULL) ? 0u : 1u);
     } else {
-        tfw_secure_zero(cdi, sizeof cdi);
         /* The DeviceID seed (version 4) is kept where something reads it
          * (handoff_seed.c); an image without the P-256 DeviceID has nowhere
          * to keep it, and a NULL store folds this away (#173). */
@@ -66,6 +78,11 @@ void tfw_boot_handoff_init(void)
         tier        = 0u;
         reset_cause = 0u;
     }
+    /* A CDI nobody keeps, or one that is not offered, does not outlive this call. */
+    if (!have_cdi) {
+        tfw_secure_zero(cdi, TFW_BOOT_MEASURE_LEN);
+    }
+    tfw_secure_zero(scratch, sizeof scratch);
 
     /* Consumed. Whatever the parse decided, the raw block does not outlive
      * this call -- a stack that later grows this far finds zero, not a CDI. */
@@ -100,11 +117,13 @@ const uint8_t *tfw_boot_handoff_tier(void)
 
 uint8_t tfw_boot_handoff_take_cdi(uint8_t out[TFW_BOOT_MEASURE_LEN])
 {
-    if (!have_cdi) {
+    uint8_t *cdi = tfw_boot_handoff_cdi_store();
+
+    if (!have_cdi || cdi == NULL) {
         return 0u;
     }
-    memcpy(out, cdi, sizeof cdi);
-    tfw_secure_zero(cdi, sizeof cdi);
+    memcpy(out, cdi, TFW_BOOT_MEASURE_LEN);
+    tfw_secure_zero(cdi, TFW_BOOT_MEASURE_LEN);
     have_cdi = 0u;
     return 1u;
 }

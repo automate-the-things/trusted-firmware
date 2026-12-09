@@ -380,6 +380,7 @@ FW_LDFLAGS := $(strip $(ARCH_LDFLAGS) $(ARCH_FW_PLACEMENT_LDFLAGS))
 ifneq ($(RAM_END)$(ARCH_HANDOFF),)
 IDENTITY_SRCS := src/core/handoff.c src/core/platform_id.c \
                  $(if $(filter src/crypto/soft/id_p256.c,$(CRYPTO_SRCS)),src/core/handoff_seed.c,src/core/handoff_seed_none.c) \
+                 $(if $(filter atecc608a optiga none,$(CRYPTO)),src/core/handoff_cdi_none.c) \
                  src/core/update_request.c \
                  boot/boot_handoff.c boot/boot_platform.c boot/boot_request.c
 else
