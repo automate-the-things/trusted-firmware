@@ -246,7 +246,7 @@ L2 say.
     RRAM (about 1.49 MiB, not 1.5 MB) and RAM up to 256 KB. The per-part figure
     was not confirmed from the section read.
   - **STM32H573:** 2 MB and 640 KB match ST's product page, but not the
-    datasheet DS14053, which could not be retrieved. The figure is not confirmed.
+    datasheet DS14121, which could not be retrieved. The figure is not confirmed.
   - **RP2350:** 520 KB of SRAM is confirmed (product brief RP-008374-DS-1).
     "External flash" is 4 MB on the Pico 2 W. The RP2350A has no internal flash,
     and the RP2354 variants carry 2 MB stacked.
@@ -915,9 +915,11 @@ questions 2 to 13, which stay open:
   carries the measurement only if open question 11 is answered yes. Measure the
   (c) privileged layer in the M7 build (`mps2-an500` is #14's question 8).
   Replace every estimate in this ADR with the measured figure.
-  **(b1) done 2026-11-16 (#483):** see "Measured on 2026-11-16". Still open:
-  our partition's own code once it is built, (c)'s privileged layer, and
-  (a), which has no build.
+  **(b1) done 2026-11-16 (#483):** see "Measured on 2026-11-16". **Our partition, done
+  (#608 slice 8):** our DICE partition links 3536 B of flash and 4151 B of
+  RAM on the STM32H573I-DK (its archive in `tfm_s.map`, CI run 47879440671;
+  [`engineering.md`](engineering.md) remaining slice 2). Still open: (c)'s
+  privileged layer, and (a), which has no build.
 - **F2.** Once open question 4 is answered, the coordinator files the go-xkms
   and go-quicbaas gaps it names. This ADR touches neither repository.
 - **F3.** When the owner accepts a model, update `docs/multi-arch/architecture.md`
