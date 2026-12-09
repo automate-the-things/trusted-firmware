@@ -127,7 +127,18 @@ cm_pyocd = -t $(CM_PROBE_TARGET) -u $(CM_PROBE_SERIAL) $(CM_PROBE_ARGS)
 # savemem halts nothing, and a running STM32H573 image reads back as zeros, so the core is halted first; pyOCD resumes it on disconnect.
 cm_read_pyocd  = pyocd cmd $(cm_pyocd) -c "halt" -c "savemem $(1) $(2) $(3)"
 cm_write_pyocd = pyocd load $(cm_pyocd) --format bin --base-address $(2) $(1)
-cm_extra_pyocd = echo '$(CM_NOEXTRA_WHY)' > $(1)
+# A board whose option bytes are registers (STM32H5's FLASH_*_CUR) lists them, CM_PYOCD_OB_REGS (NAME=ADDR), and the bytes in them a recipe reads, CM_PYOCD_OB_BYTES
+# (NAME=REG:SHIFT): pyOCD reads each register, read only, and the record has one "NAME : 0xVALUE" line for each, the form TFM_TZEN_GUARD reads.
+cm_ob_word = $(word $(2),$(subst =, ,$(subst :, ,$(1))))
+cm_ob_pyocd = \
+  pyocd cmd $(cm_pyocd) $(foreach r,$(CM_PYOCD_OB_REGS),-c "read32 $(call cm_ob_word,$(r),2)") > $(1).raw || exit 1; \
+  { $(foreach r,$(CM_PYOCD_OB_REGS),v=$$(grep -i '^$(patsubst 0x%,%,$(call cm_ob_word,$(r),2)):' $(1).raw | tr -s ' ' | cut -d' ' -f2); \
+      [ -n "$$v" ] || { echo "$@: pyocd read no $(call cm_ob_word,$(r),1) at $(call cm_ob_word,$(r),2)" >&2; exit 1; }; \
+      ob_$(call cm_ob_word,$(r),1)=$$v; echo "$(call cm_ob_word,$(r),1) : 0x$$v";) \
+    $(foreach b,$(CM_PYOCD_OB_BYTES),printf '%s : 0x%02X\n' $(call cm_ob_word,$(b),1) \
+      $$(( (0x$$ob_$(call cm_ob_word,$(b),2) >> $(call cm_ob_word,$(b),3)) & 255 ));) } > $(1) || exit 1; \
+  rm -f $(1).raw
+cm_extra_pyocd = $(if $(CM_PYOCD_OB_REGS),$(cm_ob_pyocd),echo '$(CM_NOEXTRA_WHY)' > $(1))
 CM_EXTRA_NAME_pyocd := extra.txt
 
 CM_EXTRA_NAME = $(CM_EXTRA_NAME_$(CM_FLASH_TOOL))
