@@ -30,6 +30,16 @@
 #define TFW_BOARD_NAME "frdm-imx95-m7"
 #define TFW_BOARD_ID   0x41u   /* provisional */
 
+/* The policy-set and script class ids, UUIDv5(TFW_SUIT_VENDOR_ID,
+ * "frdm-imx95-m7/policy") and (..., "frdm-imx95-m7/script")
+ * (docs/hsm-self-defence/adr-response-policy-format.md D2): the image links
+ * the tamper-response engine in the soft:HSM=1 row (profile.mk HSM).
+ * 99dd3c21-d78d-579c-b2c0-2a55af31ac48, afa1411b-43a7-543a-9339-6a36a8ceff4c. */
+#define TFW_SUIT_POLICY_CLASS_ID { 0x99u, 0xddu, 0x3cu, 0x21u, 0xd7u, 0x8du, 0x57u, 0x9cu, \
+                                   0xb2u, 0xc0u, 0x2au, 0x55u, 0xafu, 0x31u, 0xacu, 0x48u }
+#define TFW_SUIT_SCRIPT_CLASS_ID { 0xafu, 0xa1u, 0x41u, 0x1bu, 0x43u, 0xa7u, 0x54u, 0x3au, \
+                                   0x93u, 0x39u, 0x6au, 0x36u, 0xa8u, 0xceu, 0xffu, 0x4cu }
+
 /* The SAR ADC is built only in the soft:ADC=1 row (profile.mk): -DTFW_CM_ADC=1
  * appends the analog pins after the two GPIO pins and names the channels. */
 #ifndef TFW_CM_ADC
@@ -227,14 +237,24 @@
 #ifndef TFW_IMX95_ADC_BASE
 #define TFW_IMX95_ADC_BASE       0x00000000uL   /* the SAR ADC's base */
 #endif
+#ifndef TFW_IMX95_HSM_PHY_RESET
 #define TFW_IMX95_HSM_PHY_RESET  0u             /* A1: the PHYs' reset domain */
+#endif
+#ifndef TFW_IMX95_HSM_PHY_POWER
 #define TFW_IMX95_HSM_PHY_POWER  0u             /* A1: the PHYs' power domain */
+#endif
+#ifndef TFW_IMX95_HSM_A55_POWER
 #define TFW_IMX95_HSM_A55_POWER  0u             /* A2: the A55's power domain */
+#endif
+#ifndef TFW_IMX95_HSM_A55_LM
 #define TFW_IMX95_HSM_A55_LM     0u             /* A2: the A55's logical machine (imx-sm LMM) */
+#endif
 /* A5 names no domain: SYSTEM_POWER_STATE_SET (DEN0056E section 4.4.2.5, in
  * scmi.c) acts on the whole system. What is open is whether the M7's agent may
  * send it (hsm-self-defence architecture question 7); 1 once it may. */
+#ifndef TFW_IMX95_HSM_SHUTDOWN
 #define TFW_IMX95_HSM_SHUTDOWN   0u
+#endif
 
 /* The enclave's side of the engine, S3 and A4 (hsm_port.c; hsm-self-defence
  * engineering.md slice 6). Every value here is a PLACEHOLDER: no document
@@ -245,23 +265,50 @@
  *
  * The M7's MU to the enclave, and its interrupt index in SESSION_OPEN: OPEN,
  * docs/multi-arch/imx95-design.md question 3. */
+#ifndef TFW_IMX95_ELE_MU_BASE
 #define TFW_IMX95_ELE_MU_BASE    0x00000000uL
+#endif
+#ifndef TFW_IMX95_ELE_MU_IRQ
 #define TFW_IMX95_ELE_MU_IRQ     0u
+#endif
 /* The key store A4 opens and the keys it deletes are go-xkms's (architecture
  * H18, question 19), and the enclave binds a store to the domain and MU that
- * created it (question 4), so the M7 may be refused it. */
+ * created it (question 4), so the M7 may be refused it. A4 here is
+ * unsupported until go-xkms defines the seam (the owner's answer to #50 plan
+ * question 5, ruling 1873, item 459), and the key-group delete waits on an
+ * NXP source for its request (RM00284 does not give it, A Q5). */
+#ifndef TFW_IMX95_HSM_KEY_STORE
 #define TFW_IMX95_HSM_KEY_STORE  0u             /* the store's id */
+#endif
+#ifndef TFW_IMX95_HSM_KEY_NONCE
 #define TFW_IMX95_HSM_KEY_NONCE  0u             /* its nonce */
+#endif
+#ifndef TFW_IMX95_HSM_WIPE_KEYS
 #define TFW_IMX95_HSM_WIPE_KEYS  0u             /* the key ids, at most four */
+#endif
 /* The delete-key message (ele_mu.h struct tfw_ele_del_layout): RM00284 gives
  * the call and its strict flag, not the message's id or words. */
+#ifndef TFW_IMX95_ELE_DEL_CMD
 #define TFW_IMX95_ELE_DEL_CMD          0u       /* the message id */
+#endif
+#ifndef TFW_IMX95_ELE_DEL_CMD_WORDS
 #define TFW_IMX95_ELE_DEL_CMD_WORDS    0u       /* request words, header counted */
+#endif
+#ifndef TFW_IMX95_ELE_DEL_RSP_WORDS
 #define TFW_IMX95_ELE_DEL_RSP_WORDS    0u       /* response words */
+#endif
+#ifndef TFW_IMX95_ELE_DEL_W_HANDLE
 #define TFW_IMX95_ELE_DEL_W_HANDLE     0u       /* the key management handle's word */
+#endif
+#ifndef TFW_IMX95_ELE_DEL_W_KEY
 #define TFW_IMX95_ELE_DEL_W_KEY        0u       /* the key id's word */
+#endif
+#ifndef TFW_IMX95_ELE_DEL_W_FLAGS
 #define TFW_IMX95_ELE_DEL_W_FLAGS      0u       /* the flags' word */
+#endif
+#ifndef TFW_IMX95_ELE_DEL_FLAGS_SHIFT
 #define TFW_IMX95_ELE_DEL_FLAGS_SHIFT  0u       /* the flags' bit offset in it */
+#endif
 /* S3's expected-value keys in the policy set (adr-response-policy-format.md
  * question 9), one per field the attestation reports; 0 is no key, and an
  * expected value under a key the port does not know is a mismatch. */
@@ -274,63 +321,155 @@
  * RM00284 section 3.13 names both fields, but no source this project holds
  * gives their byte offset or length in the response. Length 0: the port
  * cannot read them, so a policy that expects either is a mismatch. */
+#ifndef TFW_IMX95_ELE_INFO_ROM_PATCH_OFF
 #define TFW_IMX95_ELE_INFO_ROM_PATCH_OFF  0u
+#endif
+#ifndef TFW_IMX95_ELE_INFO_ROM_PATCH_LEN
 #define TFW_IMX95_ELE_INFO_ROM_PATCH_LEN  0u
+#endif
+#ifndef TFW_IMX95_ELE_INFO_OEM_SRKH_OFF
 #define TFW_IMX95_ELE_INFO_OEM_SRKH_OFF   0u
+#endif
+#ifndef TFW_IMX95_ELE_INFO_OEM_SRKH_LEN
 #define TFW_IMX95_ELE_INFO_OEM_SRKH_LEN   0u
+#endif
 /* Where GET_INFO's buffer holds the SRK revocation bits: length 0, the port
  * cannot read them, so a policy that expects them is a mismatch. */
+#ifndef TFW_IMX95_ELE_INFO_SRK_REVOKE_OFF
 #define TFW_IMX95_ELE_INFO_SRK_REVOKE_OFF  0u
+#endif
+#ifndef TFW_IMX95_ELE_INFO_SRK_REVOKE_LEN
 #define TFW_IMX95_ELE_INFO_SRK_REVOKE_LEN  0u
+#endif
 /* The signal intake (#50 slice 10, hsm_intake.h), zero until known: an id of
  * 0 is never matched and nothing is sent to look for it. S1 is the System
  * Manager's notification, its protocol and message ids open (IMX95SRM). */
+#ifndef TFW_IMX95_HSM_S1_PROTO
 #define TFW_IMX95_HSM_S1_PROTO  0u
+#endif
+#ifndef TFW_IMX95_HSM_S1_MSG
 #define TFW_IMX95_HSM_S1_MSG    0u
+#endif
 /* S2 is polled with hsm_get_event (architecture question 6 (a), unconfirmed
  * until the slice 10 bench test): its event code, the message's id and words
  * (ele_mu.h struct tfw_ele_event_layout) are open (IMX95RM,
  * imx-secure-enclave). */
+#ifndef TFW_IMX95_HSM_S2_EVENT
 #define TFW_IMX95_HSM_S2_EVENT         0u
+#endif
+#ifndef TFW_IMX95_ELE_EVT_CMD
 #define TFW_IMX95_ELE_EVT_CMD          0u       /* the message id */
+#endif
+#ifndef TFW_IMX95_ELE_EVT_CMD_WORDS
 #define TFW_IMX95_ELE_EVT_CMD_WORDS    0u       /* request words, header counted */
+#endif
+#ifndef TFW_IMX95_ELE_EVT_RSP_WORDS
 #define TFW_IMX95_ELE_EVT_RSP_WORDS    0u       /* response words */
+#endif
+#ifndef TFW_IMX95_ELE_EVT_W_SESSION
 #define TFW_IMX95_ELE_EVT_W_SESSION    0u       /* the session handle's word */
+#endif
+#ifndef TFW_IMX95_ELE_EVT_W_COUNT
 #define TFW_IMX95_ELE_EVT_W_COUNT      0u       /* the response's event count word */
+#endif
+#ifndef TFW_IMX95_ELE_EVT_W_FIRST
 #define TFW_IMX95_ELE_EVT_W_FIRST      0u       /* the response's first event word */
+#endif
 /* S5 is an M7 GPIO pin interrupt (question 1 (a)); its pad and the interrupt
  * the System Manager assigns it are open (board schematic, question 11 (c)).
  * IRQ 0 is a real number, so the vector is installed only once ARMED is 1. */
+#ifndef TFW_IMX95_HSM_S5_IRQ
 #define TFW_IMX95_HSM_S5_IRQ    0u
+#endif
+#ifndef TFW_IMX95_HSM_S5_ARMED
 #define TFW_IMX95_HSM_S5_ARMED  0u
+#endif
 
 /* The device attestation message (ele_mu.h struct tfw_ele_attest_layout;
  * m7-design.md slice 9): RM00284 section 3.12 gives the call, its nonce and
  * the fields it reports, not the message's id or words, nor the report's
  * size and layout (architecture question 17). While the id is zero S3 asks
  * GET_INFO instead, as above. */
+#ifndef TFW_IMX95_ELE_ATT_CMD
 #define TFW_IMX95_ELE_ATT_CMD          0u       /* the message id */
+#endif
+#ifndef TFW_IMX95_ELE_ATT_CMD_WORDS
 #define TFW_IMX95_ELE_ATT_CMD_WORDS    0u       /* request words, header counted */
+#endif
+#ifndef TFW_IMX95_ELE_ATT_RSP_WORDS
 #define TFW_IMX95_ELE_ATT_RSP_WORDS    0u       /* response words */
+#endif
+#ifndef TFW_IMX95_ELE_ATT_W_SESSION
 #define TFW_IMX95_ELE_ATT_W_SESSION    0u       /* the session handle's word; 0, none */
+#endif
+#ifndef TFW_IMX95_ELE_ATT_W_NONCE
 #define TFW_IMX95_ELE_ATT_W_NONCE      0u       /* the nonce's first word */
+#endif
+#ifndef TFW_IMX95_ELE_ATT_W_ADDR_HI
 #define TFW_IMX95_ELE_ATT_W_ADDR_HI    0u       /* the report buffer's address, high */
+#endif
+#ifndef TFW_IMX95_ELE_ATT_W_ADDR_LO
 #define TFW_IMX95_ELE_ATT_W_ADDR_LO    0u       /* low */
+#endif
+#ifndef TFW_IMX95_ELE_ATT_W_SIZE
 #define TFW_IMX95_ELE_ATT_W_SIZE       0u       /* the report buffer's size */
+#endif
+#ifndef TFW_IMX95_ELE_ATT_REPORT_LEN
 #define TFW_IMX95_ELE_ATT_REPORT_LEN   0u       /* the report's size in bytes */
+#endif
 /* Where the report holds each field S3 compares, under the keys above.
  * Length 0: the port cannot read it, so a policy that expects it is a
  * mismatch. */
+#ifndef TFW_IMX95_ELE_ATT_LMDA_OFF
 #define TFW_IMX95_ELE_ATT_LMDA_OFF        0u
+#endif
+#ifndef TFW_IMX95_ELE_ATT_LMDA_LEN
 #define TFW_IMX95_ELE_ATT_LMDA_LEN        0u
+#endif
+#ifndef TFW_IMX95_ELE_ATT_ROM_PATCH_OFF
 #define TFW_IMX95_ELE_ATT_ROM_PATCH_OFF   0u
+#endif
+#ifndef TFW_IMX95_ELE_ATT_ROM_PATCH_LEN
 #define TFW_IMX95_ELE_ATT_ROM_PATCH_LEN   0u
+#endif
+#ifndef TFW_IMX95_ELE_ATT_SHA_FW_OFF
 #define TFW_IMX95_ELE_ATT_SHA_FW_OFF      0u
+#endif
+#ifndef TFW_IMX95_ELE_ATT_SHA_FW_LEN
 #define TFW_IMX95_ELE_ATT_SHA_FW_LEN      0u
+#endif
+#ifndef TFW_IMX95_ELE_ATT_OEM_SRKH_OFF
 #define TFW_IMX95_ELE_ATT_OEM_SRKH_OFF    0u
+#endif
+#ifndef TFW_IMX95_ELE_ATT_OEM_SRKH_LEN
 #define TFW_IMX95_ELE_ATT_OEM_SRKH_LEN    0u
+#endif
+#ifndef TFW_IMX95_ELE_ATT_SRK_REVOKE_OFF
 #define TFW_IMX95_ELE_ATT_SRK_REVOKE_OFF  0u
+#endif
+#ifndef TFW_IMX95_ELE_ATT_SRK_REVOKE_LEN
 #define TFW_IMX95_ELE_ATT_SRK_REVOKE_LEN  0u
+#endif
+
+/* The tenant's public key the M7 checks a policy set or script under
+ * (tfw_hsm_port_key, hsm_port.c; tfw_crypto_verify_operator,
+ * src/crypto/soft/verify_p256.c), uncompressed P-256 X || Y. ALL ZERO until
+ * go-trusted-platform names the key and how it enters the build
+ * (adr-response-policy-format.md D3 and question 11; docs/plans/50.md
+ * question 2, its recommended answer, which the owner may overrule). The
+ * zero point is off the curve, so every load is refused and the default,
+ * lockdown, stands. The test vectors' key (testdata/suit_vectors.h
+ * SUIT_TENANT_PUB, whose private scalar is public) is never this board's:
+ * only the host binary test_imx95_hsm_image_ids passes it by -D (mk/host.mk).
+ * Each HSM and ELE id above is under #ifndef for the same reason (#50 slice
+ * 9): that binary sets stand-ins; no firmware build overrides any of them. */
+#ifndef TFW_IMX95_HSM_TENANT_PUB
+#define TFW_IMX95_HSM_TENANT_PUB { \
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, \
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, \
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, \
+    0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u }
+#endif
 
 /* Board sizing deviations from config.h: none. */
 
