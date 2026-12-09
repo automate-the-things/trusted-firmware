@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/x509"
+	"errors"
 	"strconv"
 
 	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
@@ -127,6 +128,13 @@ type Attestation struct {
 	// roots. False means no roots were configured -- never that anchoring was
 	// attempted and skipped, which refuses.
 	Anchored bool
+
+	// SecurityEvents is the device's security-event record, read under the
+	// same hold of the wire as the certificate and checked against the
+	// Detached Submodule Digest its claims set carries (submods "a6"). Nil
+	// for a version-1 device: a claims set without submods is no record, and
+	// no HSM_RECORD_READ frame is sent.
+	SecurityEvents *SecurityEventRecord
 }
 
 // AttestKey asks the device to mint an alias certificate carrying the
@@ -208,15 +216,62 @@ func (b *Backend) AttestKey(ctx context.Context, attrs *types.KeyAttributes, non
 	// comment in Backend.Identity. It matters more here than anywhere else,
 	// because AttestCert is the multi-frame exchange every other caller is
 	// queued behind.
+	//
+	// The security-event record is read under the same hold: the certificate
+	// carries the record's digest as of its mint, and nothing else may reach
+	// the device between the two. The record can still move under the read
+	// (the engine appends in the device's own loop), so a mismatch retakes the
+	// pair, certificate then record, once, and a second refuses.
 	b.wire.Lock()
-	ctx, cancel := context.WithTimeout(ctx, b.config.RequestTimeout)
-	der, err := b.device.AttestCert(ctx, nonce)
+	defer b.wire.Unlock()
+	att, err := b.attestPair(ctx, nonce)
+	if errors.Is(err, errRecordMoved) {
+		att, err = b.attestPair(ctx, nonce)
+		if errors.Is(err, errRecordMoved) {
+			return nil, &errs.Joined{Lead: ErrSecurityEventMismatch, Cause: err}
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return att, nil
+}
+
+// attestPair takes one certificate for nonce and, when its verified claims set
+// carries a security-event digest, the record beside it. The caller holds
+// b.wire. Each exchange has its own RequestTimeout.
+func (b *Backend) attestPair(ctx context.Context, nonce []byte) (*Attestation, error) {
+	cctx, cancel := context.WithTimeout(ctx, b.config.RequestTimeout)
+	der, err := b.device.AttestCert(cctx, nonce)
 	cancel()
-	b.wire.Unlock()
 	if err != nil {
 		return nil, deviceError(err)
 	}
-	return b.checkAliasCertificate(der, nonce)
+	att, err := b.checkAliasCertificate(der, nonce)
+	if err != nil {
+		return nil, err
+	}
+	// The digest is read from the claims set dice.Verify has just verified,
+	// by sdk/go, which owns the claim format.
+	uccs, err := tfw.AliasUCCS(der)
+	if err != nil {
+		return nil, err
+	}
+	claim, ok, err := tfw.SecurityEventDigest(uccs)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return att, nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, b.config.RequestTimeout)
+	defer cancel()
+	rec, err := b.readSecurityEventRecord(rctx, claim)
+	if err != nil {
+		return nil, err
+	}
+	att.SecurityEvents = rec
+	return att, nil
 }
 
 // checkAliasCertificate is everything that happens after the bytes arrive.

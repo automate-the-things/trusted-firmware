@@ -59,6 +59,10 @@ BOARD_ROWS        := soft:I2C=1 soft:ETH_MAC=1
 
 # The secure world (row #608): TF-M v2.3.1's platform for this kit, MCUboot as BL2, with the DICE partition; make tfm-secure builds it (mk/arch/cortex-m-targets.mk).
 TFM_PLATFORM   := stm/stm32h573i_dk
+# make tfm-flash (slice 9): TF-M's flash_layout.h gives offsets; these are the part's flash aliases they add to (ST's stm32h573xx.h FLASH_BASE_S and FLASH_BASE_NS), BL2 and the secure image through the secure one. TZEN reads 0xB4 in the option bytes when TrustZone is on (0xC3 is the factory's off); tfm-flash reads it from the board record only.
+TFM_FLASH_S_BASE  := 0x0C000000
+TFM_FLASH_NS_BASE := 0x08000000
+TFM_TZEN_ON       := 0xB4
 
 # Written through the kit's ST-LINK/V3E with ST's STM32CubeProgrammer CLI (UM2237), which reads and writes the STM32H5's flash and prints its option bytes; mk/arch/cortex-m.mk holds the recipes.
 CM_FLASH_TOOL  := stm32cubeprog
