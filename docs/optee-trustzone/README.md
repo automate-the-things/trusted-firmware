@@ -218,7 +218,9 @@ the identity the TA binds each item to.
 **Handles are never reused** while the TA instance lives: a wiped item's handle
 (`WIPE` or `MAINT_WIPE_ALL`) is kept on a retired list that every draw checks,
 invisible to `FETCH`, `LIST`, `WIPE` and `MAINT_STATS`, and freed only when the
-instance ends.
+instance ends. So the list stays bounded, an instance draws at most
+`TFW_VAULT_RETIRED_MAX` handles (256 by default, live and retired together), and
+a `STORE` past that answers `TFW_VAULT_TA_OUT_OF_MEMORY` until the instance ends.
 
 **Version:** `GET_INFO` answers interface version 1, flags 0.
 
