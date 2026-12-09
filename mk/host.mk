@@ -1541,6 +1541,16 @@ HOST_HMAC_LIB_SRCS := $(filter-out src/crypto/soft/id_p256.c,$(HOST_LIB_SRCS)) s
 $(HOST_DIR)/test_dice_evidence: test/unit/test_dice_evidence.c $(HOST_HMAC_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -o $@ $< $(HOST_HMAC_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
+# The same chain on tier 5 (#426): the MCXN947's enclave provider in the soft
+# provider's place, over the ELS driver and its register model (the model's
+# cm_regs.h is the one els.c's soc_regs.h finds).
+HOST_ENCLAVE_LIB_SRCS := $(filter-out src/crypto/soft/provider.c src/crypto/soft/id_hmac.c,$(HOST_HMAC_LIB_SRCS)) \
+                         src/crypto/mcxn94x/provider_els.c src/hal/cortex-m/mcxn94x/els.c
+$(HOST_DIR)/test_dice_evidence_enclave: test/unit/test_dice_evidence.c $(HOST_ENCLAVE_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Itest/model/cortex-m/mcxn94x -Isrc/crypto \
+	    $(HOST_CFLAGS) $(HOST_APP_DEFS) -DTFW_DICE_EVIDENCE_ENCLAVE -DTFW_ELS_WAIT_POLLS=64u -idirafter src/hal/cortex-m/mcxn94x $(EXTRA_CFLAGS) \
+	    -o $@ $< $(HOST_ENCLAVE_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+
 # The eFuse-UDS provisioning backend (issue #48) under the shared wire
 # handlers, over a mock part in place of src/hal/esp32/prov_uds.c.
 $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate: $(HOST_DIR)/%: test/unit/%.c src/caps/provision.c \
