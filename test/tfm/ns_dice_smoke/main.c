@@ -39,10 +39,13 @@ static const uint8_t want_pub[TFW_DICE_PSA_DEVICEID_PUB_OUT0] = TFW_DICE_SMOKE_D
 
 static const char *smoke(void)
 {
-    uint8_t      pub[TFW_DICE_PSA_DEVICEID_PUB_OUT0];
-    uint8_t      challenge[TFW_DICE_PSA_ATTEST_IN0];
-    uint8_t      frame[TFW_DICE_PSA_ATTEST_OUT0];
-    psa_status_t st;
+    /* Static: the platform's non-secure stack (NS_STACK_SIZE) is 0x1e0
+     * bytes on an521, too small for these beside psa_call's and printf's
+     * frames; an overflow faults on the next exception entry. */
+    static uint8_t pub[TFW_DICE_PSA_DEVICEID_PUB_OUT0];
+    static uint8_t challenge[TFW_DICE_PSA_ATTEST_IN0];
+    static uint8_t frame[TFW_DICE_PSA_ATTEST_OUT0];
+    psa_status_t   st;
 
     {
         psa_outvec out[] = { { pub, sizeof pub } };
