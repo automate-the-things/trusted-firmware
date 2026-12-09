@@ -106,7 +106,7 @@ static void test_a_full_record_carries_its_dropped_count(void)
     for (uint8_t i = 0u; i < TFW_HSM_RECORD_MAX; i++) {
         TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_append(TFW_HSM_REC_SIGNAL, i, TFW_OK, 100u + i));
         /* A4 01 18 at 02 01 03 what 04 00; `what` takes 18 xx from 24 */
-        expect += (uint16_t)(10u + (i >= 24u ? 1u : 0u));
+        expect = (uint16_t)(expect + 10u + (i >= 24u ? 1u : 0u));
     }
     for (uint16_t i = 0u; i < 300u; i++) {
         TEST_ASSERT_EQUAL(TFW_ERR_NO_SLOT, tfw_hsm_record_append(TFW_HSM_REC_SIGNAL, 1u, TFW_OK, i));
