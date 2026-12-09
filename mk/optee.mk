@@ -23,11 +23,14 @@ OPTEE_ROOT     = $(OPTEE_CACHE)/$(OPTEE_RELEASE)
 OPTEE_REPO_DIR = $(OPTEE_CACHE)/git-repo-$(OPTEE_REPO_TAG)
 OPTEE_SYNCED   = $(OPTEE_ROOT)/.tfw-synced
 OPTEE_TOOLS    = $(OPTEE_ROOT)/.tfw-toolchains
-# Named for the TA: a cache built before the TA existed has only .tfw-built.
-OPTEE_BUILT    = $(OPTEE_ROOT)/.tfw-built-ta
+# Named for the vault TA (#1389): a cache built before it existed has only .tfw-built or .tfw-built-ta, and rebuilds.
+OPTEE_BUILT    = $(OPTEE_ROOT)/.tfw-built-vault
 
-# The TA and tfw-ta-check, built from optee/into the cache and put in the guest's root filesystem by a second Buildroot overlay: the TA where tee-supplicant loads TAs from, the check on PATH.
+# The TAs and tfw-ta-check, built from optee/into the cache and put in the guest's root filesystem by a second Buildroot overlay: the TAs where tee-supplicant loads TAs from, the check on PATH.
 OPTEE_TA_UUID := 23751b49-3a76-4e49-b63c-e5853742fa1f
+# The vault TA (optee/vault, #1389), its UUID that of optee/ta/include/tfw_vault_ta.h, and its heap in bytes (TA_DATA_SIZE), the room its items share. tfw-ta-check is built with the same heap and checks the TA against it.
+OPTEE_VAULT_UUID := 5d6a0cd6-896f-4bf2-853c-320dfd1fd741
+OPTEE_VAULT_DATA_SIZE ?= 65536
 OPTEE_TFW      = $(OPTEE_ROOT)/tfw
 OPTEE_OVERLAY  = $(OPTEE_TFW)/overlay
 # Buildroot's staging tree: the guest's C library and the libteec it staged.
@@ -113,10 +116,15 @@ define optee-tfw-build
 	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES make --no-print-directory \
 	   -C $(CURDIR)/optee/ta CROSS_COMPILE="$$cc" TA_DEV_KIT_DIR="$$kit" O=$(OPTEE_TFW)/ta; \
 	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES make --no-print-directory \
-	   -C $(CURDIR)/optee/check CROSS_COMPILE="$$cc" \
+	   -C $(CURDIR)/optee/vault CROSS_COMPILE="$$cc" TA_DEV_KIT_DIR="$$kit" \
+	   TFW_VAULT_DATA_SIZE=$(OPTEE_VAULT_DATA_SIZE) O=$(OPTEE_TFW)/vault; \
+	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES make --no-print-directory \
+	   -C $(CURDIR)/optee/check CROSS_COMPILE="$$cc" TFW_VAULT_DATA_SIZE=$(OPTEE_VAULT_DATA_SIZE) \
 	   SYSROOT=$(OPTEE_STAGING) TEEC_EXPORT=$(OPTEE_STAGING)/usr O=$(OPTEE_TFW)/check; \
 	install -D -m 0444 $(OPTEE_TFW)/ta/$(OPTEE_TA_UUID).ta \
 	   $(OPTEE_OVERLAY)/lib/optee_armtz/$(OPTEE_TA_UUID).ta; \
+	install -D -m 0444 $(OPTEE_TFW)/vault/$(OPTEE_VAULT_UUID).ta \
+	   $(OPTEE_OVERLAY)/lib/optee_armtz/$(OPTEE_VAULT_UUID).ta; \
 	install -D -m 0755 $(OPTEE_TFW)/check/tfw-ta-check $(OPTEE_OVERLAY)/usr/bin/tfw-ta-check
 endef
 
@@ -147,7 +155,7 @@ optee-run:
 	cd $(OPTEE_ROOT)/out/bin && \
 	python3 -B $(CURDIR)/scripts/optee_run.py --mount $(OPTEE_MOUNT) --cmd "$$OPTEE_GUEST_CMD" "$$qemu"
 
-## integration-test-optee: optee-run with xtest and then tfw-ta-check, which calls the TA's version, rng, SEAL and UNSEAL commands; fails on any failure of either
+## integration-test-optee: optee-run with xtest and then tfw-ta-check, which calls the TA's version, rng, SEAL and UNSEAL commands and the vault TA's store, fetch and wipe; fails on any failure of either
 OPTEE_IT_LOG = $(OPTEE_TFW)/integration-test.log
 integration-test-optee:
 	$(optee-cache-check)
@@ -162,7 +170,14 @@ integration-test-optee:
 	for line in 'tfw-ta-check: ok get-info' 'tfw-ta-check: ok get-random' \
 	            'tfw-ta-check: ok seal-unseal' 'tfw-ta-check: ok unseal-mac-invalid' \
 	            'tfw-ta-check: ok seal-max' 'tfw-ta-check: ok seal-over' \
-	            'tfw-ta-check: ok unseal-over' 'tfw-ta-check: PASS, 21 of 21 passed'; do \
+	            'tfw-ta-check: ok unseal-over' 'tfw-ta-check: PASS, 21 of 21 passed' \
+	            'tfw-ta-check: ok vault-get-info' 'tfw-ta-check: ok vault-store-fetch' \
+	            'tfw-ta-check: ok vault-wipe' 'tfw-ta-check: ok vault-fetch-wiped' \
+	            'tfw-ta-check: ok vault-handle-fresh' 'tfw-ta-check: ok vault-store-over' \
+	            'tfw-ta-check: ok vault-fetch-short' 'tfw-ta-check: ok vault-bad-types' \
+	            'tfw-ta-check: ok vault-unknown-id' 'tfw-ta-check: ok vault-maint-refused' \
+	            'tfw-ta-check: ok vault-public-refused' \
+	            'tfw-ta-check: vault PASS, 11 of 11 passed'; do \
 	   grep -qxF "$$line" $(OPTEE_IT_LOG).txt || { \
 	     echo "$@: the console has no line '$$line': $(OPTEE_IT_LOG)"; exit 1; }; done
 	@echo "integration-test-optee: xtest and tfw-ta-check pass on OP-TEE $(OPTEE_RELEASE)"

@@ -17,8 +17,10 @@ scratch mutation run); it is never set in the gate.
 
 import json
 import os
+import posixpath
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 
@@ -27,7 +29,8 @@ SCRIPT = os.environ.get("IN_IMAGE_TEST_SCRIPT") or os.path.join(HERE, "in-toolch
 PREFIX = "t-ci-"
 
 # The stub docker: it appends each argv, as one JSON line, to STUB_RECORD.
-# `info` prints STUB_NCPU (fails when it is `fail`), `cp` drains stdin and
+# `info` prints STUB_NCPU (fails when it is `fail`), `cp` drains stdin
+# (saving each tar to STUB_CP_SAVE when set) and
 # `start` exits STUB_RC.
 STUB = r'''
 import json, os, sys
@@ -42,7 +45,12 @@ if cmd == "info":
         sys.exit(1)
     print(ncpu)
 elif cmd == "cp":
-    sys.stdin.buffer.read()
+    data = sys.stdin.buffer.read()
+    save = os.environ.get("STUB_CP_SAVE")
+    if save and args[-2] == "-":
+        n = len([x for x in os.listdir(save)])
+        with open(os.path.join(save, f"cp{n}.tar"), "wb") as f:
+            f.write(data)
 elif cmd == "start":
     sys.exit(int(os.environ.get("STUB_RC") or 0))
 '''
@@ -122,6 +130,67 @@ class TestInToolchainImage(unittest.TestCase):
                 self.assertEqual(p.returncode, 2, p.stderr)
                 self.assertIn(var, p.stderr)
                 self.assertFalse([c for c in calls if c[0] in ("create", "run")], calls)
+
+    def test_image_cache_restored_under_its_name_into_the_parent(self):
+        cache = os.path.join(self.dir, "cache")
+        os.makedirs(os.path.join(cache, "build"))
+        with open(os.path.join(cache, "build", "f"), "w") as f:
+            f.write("x")
+        # A relative symlink, as in the OP-TEE kernel tree (syscall.tbl):
+        # its target must come through as is, not renamed like a member.
+        os.makedirs(os.path.join(cache, "build", "sub"))
+        os.symlink("../f", os.path.join(cache, "build", "sub", "link"))
+        # A hardlink: tar stores it as a link to the first member's name,
+        # so its target must be renamed with the members.
+        os.link(os.path.join(cache, "build", "f"), os.path.join(cache, "build", "sub", "hard"))
+        save = os.path.join(self.dir, "cp")
+        os.mkdir(save)
+        p, calls = self.run_script(IN_IMAGE_CACHE=f"{cache}:/var/tmp/tfm-work", STUB_CP_SAVE=save)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        cps = [c for c in calls if c and c[0] == "cp" and c[-2] == "-"]
+        self.assertTrue(cps[-1][-1].endswith(":/var/tmp"), cps)
+        last = os.path.join(save, f"cp{len(cps) - 1}.tar")
+        with tarfile.open(last) as tf:
+            names = tf.getnames()
+            members = tf.getmembers()
+            link = tf.getmember("tfm-work/build/sub/link")
+        self.assertIn("tfm-work/build/f", names)
+        self.assertFalse([n for n in names if not n.startswith("tfm-work")], names)
+        self.assertTrue(link.issym(), link)
+        self.assertEqual(link.linkname, "../f")
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(link.name), link.linkname))
+        self.assertIn(target, names)
+        hards = [m for m in members if m.islnk()]
+        self.assertEqual(len(hards), 1, hards)
+        self.assertTrue(hards[0].linkname.startswith("tfm-work/build/"), hards[0])
+        self.assertIn(hards[0].linkname, names)
+        out = os.path.join(self.dir, "out")
+        os.mkdir(out)
+        with tarfile.open(last) as tf:
+            tf.extractall(out, filter="tar")
+        a = os.stat(os.path.join(out, "tfm-work", "build", "f"))
+        b = os.stat(os.path.join(out, "tfm-work", "build", "sub", "hard"))
+        self.assertEqual((a.st_dev, a.st_ino), (b.st_dev, b.st_ino))
+        self.assertEqual(a.st_nlink, 2)
+
+    def assert_cache_refused(self, ctr):
+        cache = os.path.join(self.dir, "cache")
+        os.makedirs(cache, exist_ok=True)
+        p, calls = self.run_script(IN_IMAGE_CACHE=f"{cache}:{ctr}")
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("IN_IMAGE_CACHE", p.stderr)
+        self.assertEqual(len(p.stderr.strip().splitlines()), 1, p.stderr)
+        self.assertFalse([c for c in calls if c[0] in ("create", "cp", "run")], calls)
+
+    def test_image_cache_top_level_container_dir_refused(self):
+        # Its parent is empty: nowhere to send the tree under its name.
+        for ctr in ("/", "/work"):
+            with self.subTest(ctr=ctr):
+                self.assert_cache_refused(ctr)
+
+    def test_image_cache_trailing_slash_container_dir_refused(self):
+        # Its name is empty: the tree would go in under no name.
+        self.assert_cache_refused("/var/tmp/tfm-work/")
 
     def test_cpus_capped_at_daemon(self):
         p, calls = self.run_script(IN_IMAGE_CPUS="64", STUB_NCPU="4")

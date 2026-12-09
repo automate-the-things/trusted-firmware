@@ -1296,6 +1296,7 @@ BOOT_INT_STORE_ROW := BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a BOOT_SIG=atecc6
                       BOOT_STORE=1
 
 # The first row's application is CRYPTO=soft by name: test_signed_image_boots (test/integration/simavr/boot_harness.c) proves a soft application refuses the element-derived CDI tfw-boot hands off.
+# The net-attest row links the example application (APP_DIR): "APP_INFO over TCP answers" asks for the device profile an enrolment reads, and an image with no application has no APP_INFO handler and answers TFW_ERR_UNKNOWN_CMD, the same status as the link's refusal, so only an image with an application tells the link's admission apart.
 integration-test-boot:
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_ROW) ETH=0 CRYPTO=soft
@@ -1307,6 +1308,9 @@ integration-test-boot:
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net CRYPTO=soft
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net-gate CRYPTO=auto
+	@$(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net-attest CRYPTO=auto \
+	   APP_DIR=test/app/example
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=0 BOOT_HARNESS_MODE=soft
 
