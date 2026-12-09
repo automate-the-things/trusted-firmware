@@ -62,7 +62,7 @@ says the same with the bench runs beside it.
 | The ATECC608C element tier runs once the owner wires it | not started: the owner's wiring; nothing waits on it (slice 5) | `src/crypto/atecc608a/provider.c` | `test_crypto_auto.c` `test_an_element_that_answers_is_chosen` (host only) |
 | `ETH=1` is the ATmega2560 default; the shieldless bench Mega is an explicit `ETH=0` row | done | `ETH ?= 1` and `BOARD_ROWS` in `boards/atmega2560/profile.mk` | `scripts/test_board_rows.py` `test_the_mega_keeps_its_soft_and_auto_tiers`; every row built by `make firmware-matrix` |
 | The soft-crypto 328P Ethernet node is withdrawn; no 328P row builds Ethernet | done | `boards/atmega328p/profile.mk` (no `BOARD_ROWS`, `BOARD_REFUSED_TIERS := soft auto`); the refusal in `mk/firmware.mk` | `scripts/test_board_rows.py` `test_the_matrix_builds_no_soft_nano`, `test_crypto_soft_on_the_nano_is_refused` |
-| The 328P element image is over its flash budget with `ETH=1` (W5100) | done, but the row's figure is stale (slice 6) | `size-check` in `mk/firmware.mk` | [Flash and RAM](#flash-and-ram) below: 21 612 / 16 384 bytes and 1 121 / 1 024 of RAM; the row still says 18 036 and 1 652 over |
+| The 328P element image is over its flash budget with `ETH=1` (W5100) | superseded by #55 Q1, option (a): the image now fits; the row's sentence is stale (slice 6) | `size-check` in `mk/firmware.mk` | [Flash and RAM](#flash-and-ram) below: 21 852 / 28 672 bytes and 1 014 / 1 024 of RAM; the row still says 18 036 / 16 384 and 1 652 over |
 | `sdk/go` gains a TCP transport beside serial | done | `sdk/go/tcp.go` | `sdk/go/tcp_test.go` `TestAcceptReturnsAWorkingDeviceWithoutWaitingForBoot`; `sdk/go/tfwsim/fake_test.go` `TestStartElementEthernetAcceptsTheConnectionTheDeviceOpens` |
 | Serial or network chosen at build time by object list, never `#if` in logic | done | `LINK_SRCS` in `mk/firmware.mk` (`link_eth.c` or `link_serial.c`); `TFW_PIN_ETH` in `include/tfw/board.h` uses the flag as a value | `lint-conditionals` in `mk/host.mk` |
 | Seam: go-trusted-platform's device-facing endpoint accepts these connections | not started here: that repository's side (slice 2) | none in this repository | none in this repository |
@@ -88,13 +88,16 @@ left needs a board, another project or an owner decision.
 2. **Another project.** go-trusted-platform's device-facing endpoint accepts
    these connections and its SPEC names the seam. That is its repository's
    work, and it is proved there; slice 1 then proves it end to end.
-3. **Owner decision.** The row names the Nano with a W5100 shield as a
-   reference board, but its one tier with `ETH=1` is 5 228 bytes of flash and
-   97 of RAM over budget, so no Nano Ethernet image can be built. The owner
-   either drops the Nano as an Ethernet reference board or names the image
-   that fits (the #52 ADR's image choice). A ruling to drop it changes
-   `docs/SPEC.md` only. A ruling to fit it touches `boards/atmega328p/profile.mk`
-   and the sources it links, proved by `make firmware-matrix`.
+3. **Owner decision, answered.** The Nano stays an Ethernet reference board:
+   option (a) of the ADR's 328P budget (#55 Q1, ruling 1881, 2026-12-09). Its
+   budget is the 28 672-byte application region and its element tier with
+   `ETH=1` fits ([Flash and RAM](#flash-and-ram)). The
+   [ADR](adr-wire-protocol-over-w5x00.md) is ACCEPTED on ruling 1881 TF-1
+   (2026-12-09): the shield is a W5100, the Mega's soft-root enrolment is a
+   development identity, the DHCP lease renews on socket 1, and `DHCP=1`,
+   `SYS_INFO` and `tfw.DerivedMAC`'s `id` keep their defaults. Slices 1, 2,
+   4 and 5 above still need the bench, another project or the owner's
+   hardware.
 4. **Owner input.** The shields' MAC values. They go in through
    `tfwctl netcfg set` or `tfwprov --bake-netblock` and never in `src/`, so no
    code changes; `sdk/go/netcfg_test.go` `TestDerivedAndStickerMACsAreAccepted`
