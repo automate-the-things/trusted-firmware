@@ -2,11 +2,16 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The i.MX 95 peripherals the M7 port drives, at the addresses the M7 sees.
- * Every address, interrupt number and bit is TO CONFIRM against NXP IMX95RM
- * ("i.MX 95 Applications Processor Reference Manual"), which this project does
- * not hold: the addresses are those NXP's i.MX 95 device trees in Linux give
- * the same blocks, the register layouts those of NXP's LPUART, RGPIO and
- * WDOG32 blocks as other i.MX parts document them.
+ * NXP IMX95RM ("i.MX 95 Applications Processor Reference Manual") is not held.
+ * The bases the board's live device tree shows are confirmed by that read
+ * (docs/multi-arch/imx95-design.md section 9.4.1, the board read of
+ * 2026-11-14, docs/development/bench/frdm-imx95.md): LPUART7 here, GPIO1 to
+ * GPIO5 in soc_calc.c, the TPM instances in tpm.h. The M7 agent's SCMI
+ * channel is cited in boards/frdm-imx95-m7/board_profile.h (IMX95RM Rev. 7
+ * section 3.5, design question 21). Every other offset, interrupt number and
+ * bit stays TO CONFIRM against IMX95RM (docs/plans/1440.md slice 9): the
+ * register layouts are those of NXP's LPUART, RGPIO and WDOG32 blocks as
+ * other i.MX parts document them.
  *
  *   LPUART7  the byte link, the M7 console on port 2 of the FRDM-IMX95-PRO
  *   GPIO1-5  RGPIO banks; their addresses are in soc_calc.c, which the host
@@ -27,7 +32,7 @@
  * LPUART7 on GPIO_IO36/37 (PR #449 bench record section 14: the vendor M7
  * demo prints there; the third LPUART's pads do not reach it). Base from the board's
  * live device tree (A55 view): serial@42690000, the seventh LPUART. The
- * offsets below stay TO CONFIRM. */
+ * offsets below stay TO CONFIRM (IMX95RM; docs/plans/1440.md slice 9). */
 #define TFW_IMX95_LPUART7_BASE  0x42690000u
 #define TFW_IMX95_LPUART_GLOBAL TFW_CM_REG(TFW_IMX95_LPUART7_BASE + 0x08u)
 #define TFW_IMX95_LPUART_BAUD   TFW_CM_REG(TFW_IMX95_LPUART7_BASE + 0x10u)
@@ -54,7 +59,9 @@
 _Static_assert(TFW_IMX95_LPUART7_BASE == 0x42690000u && TFW_IMX95_LPUART7_IRQ == 68u,
                "the i.MX 95 M7 console is LPUART7 (owner ruling 1243, #474)");
 
-/* ---- RGPIO: the port registers, offsets from a bank's base */
+/* ---- RGPIO: the port registers, offsets from a bank's base (TO CONFIRM
+ * against IMX95RM, docs/plans/1440.md slice 9; the bases are confirmed, see
+ * soc_calc.c) */
 #define TFW_IMX95_GPIO_PSOR 0x44u   /* set */
 #define TFW_IMX95_GPIO_PCOR 0x48u   /* clear */
 #define TFW_IMX95_GPIO_PDIR 0x50u   /* input level */
@@ -64,7 +71,8 @@ _Static_assert(TFW_IMX95_LPUART7_BASE == 0x42690000u && TFW_IMX95_LPUART7_IRQ ==
 /* ---- WDOG5, a WDOG32 */
 /* TO CONFIRM: the stock image's device tree has no node at 0x424B0000 (its
  * only watchdog is 0x42490000), so the board read neither confirms nor
- * refutes WDOG5 here. */
+ * refutes WDOG5 here (imx95-design.md section 9.4.1; docs/plans/1440.md
+ * slice 9). */
 #define TFW_IMX95_WDOG5_BASE  0x424B0000u
 #define TFW_IMX95_WDOG_CS     TFW_CM_REG(TFW_IMX95_WDOG5_BASE + 0x0u)
 #define TFW_IMX95_WDOG_CNT    TFW_CM_REG(TFW_IMX95_WDOG5_BASE + 0x4u)

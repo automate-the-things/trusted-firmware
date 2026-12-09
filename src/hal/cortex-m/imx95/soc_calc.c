@@ -12,8 +12,12 @@
 
 #include "soc_calc.h"
 
-/* RGPIO banks GPIO1 to GPIO5 (TO CONFIRM against NXP IMX95RM, the memory map:
- * these are the addresses NXP's i.MX 95 device tree in Linux gives them). */
+/* RGPIO banks GPIO1 to GPIO5: the addresses NXP's i.MX 95 device tree in
+ * Linux gives them, confirmed by the board read of 2026-11-14 (the stock
+ * image's live device tree, A55 view: gpio@47400000, disabled for Linux,
+ * gpio@43810000, gpio@43820000, gpio@43840000, gpio@43850000;
+ * docs/multi-arch/imx95-design.md section 9.4.1,
+ * docs/development/bench/frdm-imx95.md). */
 static const uint32_t gpio_bases[TFW_IMX95_GPIO_PORTS] = {
     0x47400000u,   /* GPIO1, in the AON domain */
     0x43810000u,   /* GPIO2 */
