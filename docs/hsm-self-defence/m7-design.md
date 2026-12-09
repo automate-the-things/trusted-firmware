@@ -246,6 +246,11 @@ PROPOSED on `main`.
 9. **O9. The record's reader.** Does go-trusted-platform read A6 over the
    channel, or does it reach the verifier only as go-xkms's evidence? Answered: "173 trusted-firmware #50 O9, option (b) xkms
    evidence through the tf xkms adapter, the new command id is allowed". The
-   command id is `HSM_RECORD_READ` (`0x7C`), slice 11b-1; the evidence through
-   the adapter is not in this slice.
+   command id is `HSM_RECORD_READ` (`0x7C`), slice 11b-1. The evidence through
+   the adapter is row `device-security-event-evidence` (#283): the
+   version-2 alias certificate carries the record's digest, taken at each
+   `ATTEST_CERT`, and the xkms adapter reads the record and checks it against
+   that digest (`xkms/avr/record.go`, #1446); see
+   `docs/xkms-adapter/engineering.md`, "Requirements:
+   device-security-event-evidence".
 10. The policy-format questions, ADR Q1–Q11, stand as written there.
