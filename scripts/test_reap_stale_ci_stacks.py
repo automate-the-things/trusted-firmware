@@ -8,7 +8,10 @@ case writes a fixture of containers, images, networks and volumes and a stub
 `docker` first on PATH that answers from it and records every argv, then runs
 the real script. A compose project goes only when every container is stale, a
 prefixed `it` image only under the image lock, when neither created nor tagged
-within REAP_IMAGE_MIN_AGE and with no container on its id. No Docker daemon.
+within REAP_IMAGE_MIN_AGE and with no container on its id. The reaper is
+bounded: a docker call that does not answer within REAP_CMD_TIMEOUT keeps its
+item, nothing starts once REAP_BUDGET is spent, and an image whose tag time
+cannot be read is kept. No Docker daemon.
 
 REAP_TEST_SCRIPT names another copy of the script to run instead (a scratch
 mutation run); it is never set in the gate.
@@ -30,7 +33,7 @@ NEVER_TAGGED = "0001-01-01 00:00:00 +0000 UTC"
 # The stub docker: it answers the calls the script makes from STUB_FIXTURE and
 # appends each argv, as one JSON line, to STUB_RECORD.
 STUB = r'''
-import json, os, sys
+import json, os, sys, time
 
 NEVER_TAGGED = "''' + NEVER_TAGGED + r'''"
 args = sys.argv[1:]
@@ -93,6 +96,10 @@ def ps():
 
 def inspect(what):
     if what is None:
+        sys.exit(1)
+    if what.get("hang"):
+        time.sleep(30)
+    if what.get("tag_fail") and "{{.Metadata.LastTagTime}}" in fmt():
         sys.exit(1)
     out = fmt()
     for field, key in (("{{.State.Status}}", "state"), ("{{.State.FinishedAt}}", "finished"),
@@ -185,7 +192,7 @@ class TestReaper(unittest.TestCase):
             json.dump(fixture, f)
         run_env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ.get("PATH", ""),
                        STUB_FIXTURE=path, STUB_RECORD=self.record, **env)
-        for k in ("REAP_DRY_RUN", "REAP_IMAGE_MIN_AGE", "REAP_LOCK_WAIT"):
+        for k in ("REAP_DRY_RUN", "REAP_IMAGE_MIN_AGE", "REAP_LOCK_WAIT", "REAP_CMD_TIMEOUT", "REAP_BUDGET"):
             if k not in env:
                 run_env.pop(k, None)
         got = subprocess.run(["bash", SCRIPT, *(args or ("tf-x",))], env=run_env,
@@ -282,9 +289,33 @@ class TestReaper(unittest.TestCase):
         self.assertEqual(self.removals(), [])
         self.assertEqual([c for c in self.calls() if c[0] in ("create", "import", "rm")], [])
 
+    def test_an_image_whose_tag_time_cannot_be_read_is_kept(self):
+        got = self.reap({"images": [dict(IMAGE, tag_fail=True)]})
+        self.assert_reaped(got, 0, 0)
+        self.assertIn("keep  image tf-xit:aaaa (its tag time could not be read)", got.stdout)
+        self.assertEqual(self.removals(), [])
+
+    def test_a_container_whose_inspect_does_not_answer_is_kept(self):
+        fixture = json.loads(json.dumps(STACK))
+        fixture["containers"][0]["hang"] = True
+        start = time.monotonic()
+        got = self.reap(fixture, REAP_CMD_TIMEOUT="1")
+        self.assertLess(time.monotonic() - start, 20)
+        self.assert_reaped(got, 0, 0)
+        self.assertIn("warn  container c1 kept (inspect failed or did not answer within 1s)", got.stdout)
+        self.assertEqual(self.removals(), [])
+
+    def test_a_spent_budget_starts_nothing_and_exits_0(self):
+        got = self.reap(dict(STACK, images=[IMAGE]), REAP_BUDGET="0")
+        self.assert_reaped(got, 0, 0)
+        self.assertIn("::warning::reaper: the 0s budget is spent", got.stdout)
+        self.assertEqual(self.removals(), [])
+
     def test_a_bad_argument_exits_2_and_calls_no_docker(self):
         for args, env in (((("bad/x",)), {}), (("tf-x", "1h"), {}),
-                          (("tf-x",), {"REAP_IMAGE_MIN_AGE": "x"})):
+                          (("tf-x",), {"REAP_IMAGE_MIN_AGE": "x"}),
+                          (("tf-x",), {"REAP_CMD_TIMEOUT": "0"}),
+                          (("tf-x",), {"REAP_BUDGET": "x"})):
             with self.subTest(args=args, env=env):
                 got = self.reap({}, *args, **env)
                 self.assertEqual(got.returncode, 2, got.stdout)
