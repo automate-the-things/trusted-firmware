@@ -18,14 +18,9 @@
 #include "ota_store.h"
 #include "suit.h"
 
-/* 1 on the FRDM-IMX95 M7 (its profile.mk): no tfw-boot, so OTA_ACTIVATE's
- * manifest check is the M7's whole install-time gate (#1440 slice 11). */
-#ifndef TFW_OTA_GATE_IMX95
-#define TFW_OTA_GATE_IMX95 0
-#endif
-#if TFW_OTA_GATE_IMX95
+/* The gate a board with no tfw-boot names in TFW_OTA_INSTALL_GATE
+ * (include/tfw/config.h): the FRDM-IMX95 M7's (#1440 slice 11). */
 #include "ota_gate_imx95.h"
-#endif
 
 /* In pieces: the store moves at most TFW_STORE_CHUNK bytes a read. */
 static tfw_status_t get(uint32_t at, uint8_t *buf, uint16_t len)
@@ -47,11 +42,10 @@ static tfw_status_t get(uint32_t at, uint8_t *buf, uint16_t len)
 tfw_status_t tfw_ota_manifest(tfw_boot_platform_t *p)
 {
     uint8_t            buf[TFW_SUIT_ENVELOPE_MAX];
-#if TFW_OTA_GATE_IMX95
-    uint8_t            raw[TFW_BOOT_TRAILER_LEN];
-#else
-    uint8_t           *raw = buf;
-#endif
+    /* The staged trailer, kept apart from the envelope where the board's gate
+     * checks it (TFW_OTA_GATE_TRAILER_LEN); read into buf elsewhere. */
+    uint8_t            keep[TFW_OTA_GATE_TRAILER_LEN];
+    uint8_t           *raw = (sizeof keep >= TFW_BOOT_TRAILER_LEN) ? keep : buf;
     uint8_t            digest[TFW_BOOT_MEASURE_LEN];
     tfw_boot_trailer_t tr;
     uint32_t           tot;
@@ -92,13 +86,8 @@ tfw_status_t tfw_ota_manifest(tfw_boot_platform_t *p)
     if (st != TFW_OK) {
         return st;
     }
-#if TFW_OTA_GATE_IMX95
-    /* No tfw-boot checks this trailer at the next reset (#1440 O6 (a), AHAB
-     * alone): the running M7 checks board id 0x41, the SUIT gate and the
-     * trailer's signature under the pinned image key here, before
-     * OTA_ACTIVATE's tfw_stage_authorize writes anything. */
-    return tfw_imx95_ota_gate(p, raw, digest, tr.image_len, buf, len);
-#else
-    return tfw_suit_gate(p, &tr, digest, tr.image_len, buf, len);
-#endif
+    /* The SUIT gate; on a board with no tfw-boot (#1440 O6 (a), AHAB alone)
+     * its own gate, which also checks the trailer's board id and signature
+     * here, before OTA_ACTIVATE's tfw_stage_authorize writes anything. */
+    return TFW_OTA_INSTALL_GATE(p, raw, &tr, digest, tr.image_len, buf, len);
 }

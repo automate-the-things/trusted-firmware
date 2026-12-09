@@ -14,9 +14,8 @@
 #include "ota_gate_imx95.h"
 
 /* tfw_suit_gate binds the trailer to TFW_BOARD_ID: on the board that is 0x41. */
-#if TFW_BOARD_ID != TFW_IMX95_OTA_BOARD_ID
-#error "the i.MX 95 OTA gate builds only where TFW_BOARD_ID is 0x41"
-#endif
+_Static_assert(TFW_BOARD_ID == TFW_IMX95_OTA_BOARD_ID,
+               "the i.MX 95 OTA gate builds only where TFW_BOARD_ID is 0x41");
 
 tfw_status_t tfw_imx95_ota_gate(tfw_boot_platform_t *p, const uint8_t *raw,
                                 const uint8_t staged_digest[32], uint32_t staged_len,
