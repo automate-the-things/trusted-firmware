@@ -53,9 +53,9 @@ value is marked TO CONFIRM in the file that states it (the design, section
 | | | Source |
 |---|---|---|
 | Architecture | `CPU := cortex-m7`: the M7 is ARMv7E-M with **no TrustZone-M**, so isolation on it is its MPU and the SoC's resource domain controller (TRDC), which the System Manager configuration sets. IMX95CEC Table 1 says "Arm v8-M supporting Trustzone-M"; the ref ADR's decision 1 says Armv7E-M, which the build follows | `boards/frdm-imx95-m7/profile.mk`; the design, sections 1 and 2.1, question 2 (open) |
-| Memory map | ITCM at M7 `0x00000000`: 32 KiB reserved for tfw-boot, the application slot of 192 KiB at `0x00008000`, the platform block in the last 4 KiB at `0x0003F000`; DTCM at `0x20000000`: `.data`, `.bss`, the stack, the reset marker and the handoff block. The A55 sees the ITCM at `0x203C0000` and the DTCM at `0x20400000`. TCM is RAM, so nothing survives a power cycle | `boards/frdm-imx95-m7/profile.mk`; the design, section 9.1; **to confirm against IMX95RM** (question 1) |
-| Loaders | the boot container (AHAB, trusted-imx95's) or Linux's remoteproc on the A55. Remoteproc is development-only (owner ruling 1873 item 459, Q7), so only the default image carries the empty remoteproc resource table. The `IMX_BOOT=1` image leaves `rsc_table.c` out, and its `.resource_table` is empty (#50) | `profile.mk` (`BOARD_HAL_OPTIONAL`); `scripts/test_provenance.py` (`ItcmSlotBoard`); the design, sections 9.1 and 9.2 |
-| Boot-container image | `IMX_BOOT=1` (#473) links the application at ITCM `0x00000000` and measures it from there. That is where the System Manager loads the container's M7 image and starts it from the vector. The default build links and measures from the `0x00008000` slot. tfw-boot's reserved 32 KiB is not used, because no tfw-boot is built for this board. make tracks no flag, so this build takes its own `BUILD_DIR` (`make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware`). It is refused in the default `build/`, and an `IMX_BOOT` other than 0 or 1 is refused. The container itself is trusted-imx95's | `profile.mk` (`IMX_BOOT`); `scripts/test_provenance.py` (`ItcmSlotBoard`); the design, R12 |
+| Memory map | ITCM at M7 `0x00000000`: the application's 192 KiB from the ITCM's base (AHAB alone, no tfw-boot region; #1440 slice 8), the platform block in the last 4 KiB at `0x0003F000`; DTCM at `0x20000000`: `.data`, `.bss`, the stack, the reset marker and the handoff block. The A55 sees the ITCM at `0x203C0000` and the DTCM at `0x20400000`. TCM is RAM, so nothing survives a power cycle | `boards/frdm-imx95-m7/profile.mk`; the design, section 9.1; **to confirm against IMX95RM** (question 1) |
+| Loaders | the boot container (AHAB, trusted-imx95's) or Linux's remoteproc on the A55. Remoteproc is development-only (owner ruling 1873 item 459, Q7), so only the default image carries the empty remoteproc resource table. The `IMX_BOOT=1` image leaves `rsc_table.c` out, and its `.resource_table` is empty (#50) | `profile.mk` (`BOARD_HAL_OPTIONAL`); `scripts/test_provenance.py` (`ItcmBoard`); the design, sections 9.1 and 9.2 |
+| Boot-container image | `IMX_BOOT=1` (#473) is the container's image: it links and measures from ITCM `0x00000000`, where the System Manager loads the container's M7 image and starts it from the vector, as the default build does; it differs only in leaving the resource table out. make tracks no flag, so this build takes its own `BUILD_DIR` (`make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware`). It is refused in the default `build/`, and an `IMX_BOOT` other than 0 or 1 is refused. The container itself is trusted-imx95's | `profile.mk` (`IMX_BOOT`); `scripts/test_provenance.py` (`ItcmBoard`); the design, R12 |
 | Clock | `TFW_CM_CPU_HZ` 800 MHz; the LPUART root at 24 MHz | `board_profile.h`; the design, section 9.4; **to confirm against IMX95RM** |
 | Clocks, pins, power | none set by us: the System Manager on the M33 owns them, reached over SCMI. The SCMI client is called only by `hsm_port.c`'s A1 and A2 actions, host-tested; not in this board's image, whose `profile.mk` does not set `HSM := 1` (question 21) | the design, sections 9.3 and 9.6 |
 | Crypto tier | `BOARD_TIERS := soft ele`: `CRYPTO=ele` links the EdgeLock Enclave provider (`src/crypto/ele/`, tier `TFW_CRYPTO_SOC_ENCLAVE`), built and not run; its init refuses while the MU base is zero (#1440) | `profile.mk`; the design, section 4 |
@@ -63,11 +63,13 @@ value is marked TO CONFIRM in the file that states it (the design, section
 
 ## tfw-boot
 
-Not built for this board. `profile.mk` reserves its 32 KiB at the ITCM's base
-(`BOOT_BASE`, `BOOT_BUDGET`), and `mk/boot.mk` has no row for it. Whether the
-board gets tfw-boot on the M7 or relies on AHAB alone is the owner's open
-question 19 of the design; section 10 of the design says what each answer
-changes.
+None for this board: AHAB alone (owner ruling 1881 TF-1 (a), `docs/plans/1440.md`
+O6, the design's question 19). NXP's ROM, the EdgeLock enclave and the System
+Manager are layer 0 and start the M7 from the container. `profile.mk` states no
+`BOOT_SECTION`, `BOOT_BASE` or `BOOT_BUDGET`, `board_profile.h`'s
+`TFW_BOOT_REGION_SIZE` is 0, the application links at the ITCM's base, and
+`mk/boot.mk` has no row for it; `scripts/board-check.py` holds the part to that
+(`boot="soc"`).
 
 ## Security facilities
 

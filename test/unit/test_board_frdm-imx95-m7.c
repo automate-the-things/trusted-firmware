@@ -35,6 +35,17 @@ static void test_the_board_is_the_next_provisional_cortex_m_id(void)
     TEST_ASSERT_EQUAL_STRING("frdm-imx95-m7", tfw_board_name());
 }
 
+/* AHAB alone (docs/plans/1440.md O6, owner ruling 1881 TF-1 (a)): no
+ * tfw-boot region, the application at the ITCM base, below the platform
+ * block. */
+static void test_ahab_alone_leaves_no_boot_region_and_the_app_at_itcm_0(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0u, TFW_BOOT_REGION_SIZE);
+    TEST_ASSERT_EQUAL_HEX32(0x00000000u, TFW_APP_REGION_BASE);
+    TEST_ASSERT_TRUE(TFW_APP_REGION_BASE + TFW_APP_REGION_SIZE <= TFW_CM_PLATFORM_BASE);
+    TEST_ASSERT_TRUE(TFW_CM_PLATFORM_BASE + TFW_CM_PLATFORM_SIZE <= TFW_FLASH_TOTAL);
+}
+
 static void test_the_pins_are_four_gpio2_lines(void)
 {
     TEST_ASSERT_EQUAL_UINT8((TFW_CM_ADC ? 4u : 2u) + TFW_GPIO_PWM_PINS, TFW_PIN_COUNT);
@@ -178,6 +189,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_the_board_is_the_next_provisional_cortex_m_id);
+    RUN_TEST(test_ahab_alone_leaves_no_boot_region_and_the_app_at_itcm_0);
     RUN_TEST(test_the_pins_are_four_gpio2_lines);
     RUN_TEST(test_no_pin_offers_an_adc_or_a_pwm);
 #if TFW_FEATURE_PWM && TFW_IMX95_PWM_LIVE

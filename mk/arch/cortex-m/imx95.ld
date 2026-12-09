@@ -27,8 +27,11 @@ ASSERT((__tfw_text_base & 0x1FF) == 0, "the vector table needs a 512-byte aligne
  * the section in its flow, after .ARM.exidx and before .data's initial values,
  * because a section placed from here, after that script's last section, would
  * take an address below ld's location counter, which GNU ld warns of on every
- * link ("dot moved backwards"). Only the application links rsc_table.c
- * (src/hal/cortex-m/imx95/), so a tfw-boot image has no table. */
+ * link ("dot moved backwards"). Only the default image links rsc_table.c
+ * (src/hal/cortex-m/imx95/): the development image remoteproc loads into RAM.
+ * The boot container's image (IMX_BOOT=1) has no table, and under AHAB alone
+ * (docs/plans/1440.md O6) there is no tfw-boot image; both images link at the
+ * ITCM base. */
 ASSERT(SIZEOF(.resource_table) == 0 || SIZEOF(.resource_table) >= 16,
        "the resource table is shorter than its 16-byte header")
 ASSERT(SIZEOF(.resource_table) == 0 || (ADDR(.resource_table) & 3) == 0,
