@@ -50,10 +50,19 @@ jobs:
         if: ${{ runner.environment == 'github-hosted' }}   # v1.48: overflow runs on the Dells
         # Owner ruling 999: ubuntu-latest leaves about 14 GB free on /; the
         # devcontainer images this job builds or pulls need more, so drop the
-        # preinstalled toolchains no job here uses instead of a self-hosted host.
+        # preinstalled toolchains no job here uses instead of a self-hosted host,
+        # as ci.yml's esp32-qemu-test (#1493): rm only below NEED GB free.
+        env:
+          NEED: 40
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
           df -h /
+          avail=$(df --output=avail -B1G / | tail -1 | tr -d ' ')
+          if [ "$avail" -lt "$NEED" ]; then
+            sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+            df -h /
+          else
+            echo "${avail}G free on /, need ${NEED}G: nothing removed"
+          fi
       - name: Mask the forge credentials
         run: |
           for v in GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
