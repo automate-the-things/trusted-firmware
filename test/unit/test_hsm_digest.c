@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
  * A6, the record as evidence (#283): its Claims-Set and SHA-256 Detached
- * Submodule Digest, over the RAM store. The byte source is go-xkms
+ * Submodule Digest, over a RAM store of its own. The byte source is go-xkms
  * pkg/attestation/securityevent at v0.65.0-alpha (go-xkms #2204): claims.go
  * (ClaimKey -71765, record keys count 1, dropped 2, entries 3; entry keys
  * at 1, kind 2, what 3, result 4; Encode in RFC 8949 section 4.2.1 core
@@ -23,8 +23,54 @@
 static uint8_t  buf[TFW_HSM_CLAIMS_MAX];
 static uint16_t len;
 
+/* The store, in RAM, with a head read that can be made to fail. */
+static tfw_hsm_store_head_t g_head;
+static tfw_hsm_entry_t      g_slot[TFW_HSM_RECORD_MAX];
+static tfw_status_t         g_head_get_st;
+
+tfw_status_t tfw_hsm_store_head_get(tfw_hsm_store_head_t *out)
+{
+    if (g_head_get_st != TFW_OK) {
+        return g_head_get_st;
+    }
+    *out = g_head;
+    return TFW_OK;
+}
+
+tfw_status_t tfw_hsm_store_head_put(const tfw_hsm_store_head_t *head)
+{
+    g_head = *head;
+    return TFW_OK;
+}
+
+tfw_status_t tfw_hsm_store_get(uint8_t slot, tfw_hsm_entry_t *out)
+{
+    if (slot >= TFW_HSM_RECORD_MAX) {
+        return TFW_ERR_RANGE;
+    }
+    *out = g_slot[slot];
+    return TFW_OK;
+}
+
+tfw_status_t tfw_hsm_store_put(uint8_t slot, const tfw_hsm_entry_t *e)
+{
+    if (slot >= TFW_HSM_RECORD_MAX) {
+        return TFW_ERR_RANGE;
+    }
+    g_slot[slot] = *e;
+    return TFW_OK;
+}
+
+tfw_status_t tfw_hsm_store_erase(void)
+{
+    memset(&g_head, 0, sizeof g_head);
+    memset(g_slot, 0, sizeof g_slot);
+    return TFW_OK;
+}
+
 void setUp(void)
 {
+    g_head_get_st = TFW_OK;
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_erase());
     memset(buf, 0, sizeof buf);
     len = 0u;
@@ -192,6 +238,57 @@ static void test_the_spare_byte_is_never_encoded(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(want, &buf[HEAD_LEN], sizeof want);
 }
 
+/* #283 Codex P1: with the head unreadable the record has no count, so the
+ * encoder would read no entry; it must not then pass the empty record's
+ * Claims-Set or digest off as the device's evidence. */
+static void test_a_failed_head_read_fails_the_claims_set_and_leaves_it(void)
+{
+    uint8_t  out[TFW_HSM_CLAIMS_MAX];
+    uint16_t olen = 0xAAAAu;
+
+    memset(out, 0xAA, sizeof(out));
+    g_head_get_st = TFW_ERR_NO_STORE;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_NO_STORE, tfw_hsm_claims_encode(out, sizeof(out), &olen));
+    TEST_ASSERT_EQUAL_UINT16(0xAAAAu, olen);
+    for (size_t i = 0u; i < sizeof(out); i++) {
+        TEST_ASSERT_EQUAL_HEX8(0xAAu, out[i]);
+    }
+}
+
+static void test_a_failed_head_read_fails_the_digest_and_leaves_it(void)
+{
+    uint8_t dsd[TFW_HSM_DSD_LEN];
+
+    memset(dsd, 0xAA, sizeof(dsd));
+    g_head_get_st = TFW_ERR_NO_STORE;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_NO_STORE, tfw_hsm_claims_dsd(dsd));
+    for (size_t i = 0u; i < sizeof(dsd); i++) {
+        TEST_ASSERT_EQUAL_HEX8(0xAAu, dsd[i]);
+    }
+}
+
+/* A head counting past the record's bound encodes as a full record, as the
+ * record itself reads it. */
+static void test_a_head_past_the_bound_encodes_as_full(void)
+{
+    static const uint8_t want[] = { 0xA1, 0x3A, 0x00, 0x01, 0x18, 0x54, 0xA3,
+                                    0x01, 0x18, 0x20, 0x02, 0x00,
+                                    0x03, 0x98, 0x20 };
+    static const uint8_t entry[] = { 0xA4, 0x01, 0x00, 0x02, 0x00,
+                                     0x03, 0x00, 0x04, 0x00 };
+    tfw_hsm_store_head_t head;
+
+    memset(&head, 0, sizeof head);
+    head.n = 40u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_store_head_put(&head));
+    encode();
+    TEST_ASSERT_EQUAL_UINT16(sizeof want + TFW_HSM_RECORD_MAX * sizeof entry, len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, buf, sizeof want);
+    for (uint8_t i = 0u; i < TFW_HSM_RECORD_MAX; i++) {
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(entry, buf + sizeof want + i * sizeof entry, sizeof entry);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -204,5 +301,8 @@ int main(void)
     RUN_TEST(test_the_detached_digest_is_sha256_of_the_claims_set);
     RUN_TEST(test_a_changed_entry_changes_the_digest);
     RUN_TEST(test_the_spare_byte_is_never_encoded);
+    RUN_TEST(test_a_failed_head_read_fails_the_claims_set_and_leaves_it);
+    RUN_TEST(test_a_failed_head_read_fails_the_digest_and_leaves_it);
+    RUN_TEST(test_a_head_past_the_bound_encodes_as_full);
     return UNITY_END();
 }
