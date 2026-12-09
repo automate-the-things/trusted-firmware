@@ -373,38 +373,32 @@ root; a test is `file: name`.
    The grown template carries its version in `eat_profile` (RFC 9711 section
    4.3.2, key 265), a URI ending in the version number; version 1 is the
    unchanged 151-byte form without it.
-2. **Firmware: the digest claim.** After slice 1: the claims set takes the
-   digest of the A6 record (`src/caps/uccs.c`, `src/caps/uccs.h`,
-   `src/caps/alias.c`'s `mint()` taking the digest per `ATTEST_CERT`, and
-   `src/caps/csr.c` too if slice 1 has the CSR take its own; the digest
-   helper beside `src/core/hsm_record.c` is done, `src/core/hsm_digest.c`), new pinned vectors in
-   `testdata/uccs_vectors.h` and their Go mirror in `sdk/go/`; proved by new
-   cases in `test/unit/test_uccs.c` and `test/unit/test_uccs_mutate.c` (an
-   empty record, one entry, a full record with its dropped count, and a
-   changed entry changing the digest) under `make host-test`. A wire or
-   vector change, so the owner's go-ahead per ruling 109.
-   The versioned claims set is built (`src/caps/uccs_v2.c`,
-   `tfw_uccs_encode_v2`, `test/unit/test_uccs_v2.c`): version 2, 252 bytes,
-   carries the digest under `submods` (key 266) as `"a6"`; the mint wiring,
-   the alias template and the vectors remain (2b). No firmware image links
-   both today: `HSM` needs `CRYPTO=soft` in `mk/firmware.mk`, and the soft
-   tier drops the alias sources unless `MEASURE_SOFT_CSR=1`, so only the HSM
-   simulator has both; `src/caps/uccs_v2.c` is its own file so that only an
-   HSM image links it (no preprocessor conditional in `src/`).
-3. **Adapter: the route.** After slice 2 and an `sdk/go` tag that carries
-   `HSMRecordReadAll`: `xkms/avr/` reads the record through the SDK and
-   returns it beside the evidence, and checks that its digest matches the
-   claim (`xkms/avr/attestation.go` or a new `xkms/avr/record.go`, the
-   `sdk/go` requirement in `xkms/go.mod`); proved by unit tests in a new
-   `xkms/avr/record_test.go` (a record whose digest matches, one changed
-   entry refused, an image without `TFW_FEATURE_HSM` refused before the
-   wire) under `make xkms-test`, and the go-xkms verifier's tests in go-xkms.
-4. **Hardware.** The record and its digest from a real board: needs the M7
+2. **Firmware: the digest claim.** Done: plan `docs/plans/283.md` slices 1
+   to 4 (#1396 and the PRs after it). The version-2 alias template
+   (`src/caps/alias_tmpl_v2.c`) takes the digest at each `ATTEST_CERT`;
+   `ATTEST_CSR` takes none of its own and carries the claims set that
+   certificate carried. `sdk/go` reads version 2 (`SecurityEventDigest`,
+   tagged `sdk/go/v0.5.0-alpha`), and the element simulator mints version 2
+   under `TFWSIM_ALIAS_TMPL=v2`. No firmware image links both the record and
+   the alias builder: `HSM` needs `CRYPTO=soft`, and the soft tier drops the
+   alias sources unless `MEASURE_SOFT_CSR=1`.
+3. **Adapter: the route.** Done: plan slice 6 (#1446). `xkms/avr/record.go`
+   reads the record under the wire lock that served the certificate, checks it
+   against the claim with go-xkms's `securityevent`, and returns it as
+   `Attestation.SecurityEvents`; `xkms/avr/record_test.go` proves it on
+   recorded version-2 frames under `make xkms-test`. The docs (plan slice 7)
+   are this table.
+4. **Open: go-xkms and the simulator default.** Plan slice 5: go-xkms
+   v0.65.0-alpha refuses the version-2 claims set in the device-attest-01
+   possession request (go-xkms#2569). When a go-xkms release closes it, one
+   commit raises go-xkms in `xkms/go.mod` and makes `v2` the default of
+   `TFWSIM_ALIAS_TMPL` in `mk/host.mk`, so the field-link tests of
+   `make xkms-test` run the route against the simulator. Requirement 4 is done
+   then.
+5. **Hardware.** The record and its digest from a real board: needs the M7
    of row `imx95` running the engine (row `hsm-self-defence`, slice 3 on
    QEMU first) and the A6 durable store (slice 11b-3); recorded in
-   `docs/development/bench/frdm-imx95.md`, proved by the slice 3 test run
-   against the board.
+   `docs/development/bench/frdm-imx95.md`, proved by the adapter's route
+   against the board. It stays with rows `imx95` and `hsm-self-defence`.
 
-None is a lane's work in this repository until go-xkms #1765 fixes the
-format and the owner rules on slice 1; slices 2 and 3 can then be seated in
-order, and slice 4 waits on the board. The SPEC status change is the owner's.
+The SPEC status change is the owner's.
