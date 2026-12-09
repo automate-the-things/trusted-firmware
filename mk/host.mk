@@ -1818,6 +1818,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_board_lookup_mutate \
                     $(HOST_DIR)/test_deviceid_p256 $(HOST_DIR)/test_deviceid_p256_mutate $(HOST_DIR)/test_soft_id_p256 $(HOST_DIR)/test_dice_evidence $(HOST_DIR)/test_dice_service $(HOST_DIR)/test_dice_core \
                     $(HOST_DIR)/test_dice_crypto_psa $(HOST_DIR)/test_dice_core_psa $(HOST_DIR)/test_dice_partition \
+                    $(HOST_DIR)/test_dice_core_els \
                     $(HOST_DIR)/test_ota_trial_block_mutate $(HOST_DIR)/test_provision_atecc_mutate \
                     $(HOST_DIR)/test_suit_integrated \
                     $(HOST_DIR)/test_suit_integrated_mutate \
@@ -3641,6 +3642,26 @@ $(HOST_DIR)/test_mcxn94x_tone: test/unit/test_mcxn94x_tone.c test/model/cortex-m
 $(HOST_DIR)/test_mcxn94x_els: test/unit/test_mcxn94x_els.c src/hal/cortex-m/mcxn94x/els.c \
                               $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The MCXN947 EdgeLock DICE provider (row #426 slice 4) over the ELS driver and
+# the same ELS model (test/model/cortex-m/mcxn94x/els_model.h), with the
+# model's P-256 hooks (els_model_p256.h) so keys and signatures are real.
+MCXN94X_DICE_ELS_SRCS = src/crypto/mcxn94x/dice_crypto_els.c src/hal/cortex-m/mcxn94x/els.c \
+                        src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c
+$(HOST_DIR)/test_dice_crypto_els: test/unit/test_dice_crypto_els.c $(MCXN94X_DICE_ELS_SRCS) \
+                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# test_dice_core.c's vectors, unchanged, over the EdgeLock provider in place
+# of the soft one, as test_dice_core_psa runs them over the PSA provider:
+# test/mock/dice_crypto_els_core.c brings the ELS model up around each call.
+$(HOST_DIR)/test_dice_core_els: test/unit/test_dice_core.c test/mock/dice_crypto_els_core.c \
+                                src/tz/dice_core.c $(MCXN94X_DICE_ELS_SRCS) src/caps/attest.c \
+                                src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                                src/core/reader.c src/core/writer.c \
+                                $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) \
+	   -Dtfw_dice_crypto_soft=tfw_dice_crypto_els_core -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The OPTIGA Trust M transport against recorded frames (row optiga-trust-m):
 # optiga_i2c.c alone, with the bus faked in the suite. It stays in TEST_SRCS;
