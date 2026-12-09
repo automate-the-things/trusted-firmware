@@ -174,6 +174,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_imx95_adc.c \
                             test/unit/test_imx95_lpi2c.c \
                             test/unit/test_imx95_ele_mu.c test/unit/test_imx95_hsm_port.c \
+                            test/unit/test_ele_crypto_provider.c \
                             test/unit/test_imx95_hsm_intake.c test/unit/test_stm32h5_tone.c \
                             test/unit/test_stm32h5_rng.c \
                             test/unit/test_h5_eth_mdio.c test/unit/test_h5_eth_mdio_regs.c \
@@ -1092,6 +1093,14 @@ $(HOST_DIR)/test_imx95_hsm_intake: test/unit/test_imx95_hsm_intake.c test/model/
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The model enclave (#1440 slice 2) signs with micro-ecc, the model's uECC.o.
+# The crypto provider over the enclave, against the model enclave (#1440 slice 3).
+$(HOST_DIR)/test_ele_crypto_provider: test/unit/test_ele_crypto_provider.c \
+                        src/crypto/ele/provider.c src/crypto/sha256.c \
+                        test/model/imx95_model.c test/model/imx95_ele_model.c \
+                        src/hal/cortex-m/imx95/ele_mu.c \
+                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
+
 $(HOST_DIR)/test_imx95_ele_mu: test/unit/test_imx95_ele_mu.c test/model/imx95_model.c \
                         test/model/imx95_ele_model.c src/hal/cortex-m/imx95/ele_mu.c \
                         $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -1790,6 +1799,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_board_rp2350-pico2w_default \
                     $(HOST_DIR)/test_imx95_lpi2c \
                     $(HOST_DIR)/test_imx95_ele_mu $(HOST_DIR)/test_imx95_hsm_port \
+                    $(HOST_DIR)/test_ele_crypto_provider \
                     $(HOST_DIR)/test_imx95_hsm_intake $(HOST_DIR)/test_stm32h5_tone \
                     $(HOST_DIR)/test_stm32h5_rng \
                     $(HOST_DIR)/test_h5_eth_mdio $(HOST_DIR)/test_h5_eth_mdio_regs \
