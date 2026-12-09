@@ -22,7 +22,7 @@ CI runs. "none" means this audit found no test that proves it.
 | 6 | AVR: the application stages into the external SPI store; tfw-boot verifies and copies | done | `src/core/ota_stage.c`, `boot/boot_stage.c` | `test/unit/boot/test_boot_stage.c: test_a_valid_image_copies_and_enters_its_trial` |
 | 7 | ATmega2560: A/B slots by swap-move | done | `boot/boot_swap.c` | `test/unit/boot/test_boot_swap.c: test_an_image_refused_in_the_secondary_is_never_swapped`; `test/unit/boot/test_boot_swap.c: test_a_cut_at_any_page_resumes` |
 | 8 | ATmega328P: one internal slot, the backup in the store (row limit: no restore, owner queue 176 (a)) | partial | `boot/boot_swap_none.c`, `boards/atmega328p/profile.mk` (`BOOT_PREV`) | none: the store row overflows its boot section by 1498 B and is not in `BOOT_SUPPORTED` (slice 1) |
-| 9 | ATmega32U4: one internal slot with the restore from the store | not started | `boot/boot_prev.c` (written, on no supported row) | none on a supported row (slice 2) |
+| 9 | ATmega32U4: one internal slot with the restore from the store | not started | `boot/boot_prev.c` (written, on no supported row: 1 730 B over its 4 096-byte boot section at `383ec3b5`, [below](#the-32u4-measured-2026-12-09)) | none on a supported row (slice 2) |
 | 10 | ATtiny85: no OTA | done | nothing linked | none: a decision |
 | 11 | Cortex-M33: MCUboot, TF-M and PSA Firmware Update composed | not started | none | none (slice 9) |
 | 12 | Generic Cortex-M port: the same swap-move as boot-HAL data | done | `boot/boot_swap.c`, `boot/hal/cortex-m/boot_slots.h` | `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go: TestQEMUABRollback`; `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go: TestQEMUABFloor` |
@@ -66,8 +66,8 @@ CI runs. "none" means this audit found no test that proves it.
 ### Remaining slices
 
 1. ATmega328P store row: make it fit its 4 KB boot section or take the owner's ruling (#52); touches `boot/`, `boards/atmega328p/profile.mk`; proved by `make bootloader-check`; owner decision.
-2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 724 B or an owner ruling.
-3. ATmega32U4 `ETH=1` stager measured against its 14 336 B budget; touches `boards/atmega32u4/profile.mk`; proved by the coordinator's size check.
+2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 730 B (measured 2026-12-09 at `383ec3b5`, [below](#the-32u4-measured-2026-12-09)) or an owner ruling.
+3. ATmega32U4 `ETH=1` stager: measured 2026-12-09 at `383ec3b5`, 18 490 / 14 336, 4 154 B over ([below](#the-32u4-measured-2026-12-09)); a core shrink or the owner's ruling before it is a supported image.
 4. Manifest check on the soft tier with a key home; touches `src/core/ota_manifest.c`, `mk/firmware.mk`; proved by a soft-row case in `test/unit/test_ota_manifest.c`; owner question 5 first.
 5. `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP; touches `src/proto/link_eth.c`; proved by `test/unit/test_link_eth.c` and `TestE2EOTAControlIsSerialOnly` turned to admit them; owner item 48 first.
 6. Done as built (#618, owner q316 b, option b): the ESP32 confirm signature is verified in layer 0, not in `src/hal/esp32/hal_ota.c`. `OTA_CONFIRM` writes the request to `tfw_auth` at `TFW_BOOT_AUTH_CONFIRM_AT` and never calls `esp_ota_mark_app_valid_cancel_rollback`; at the next reset `settle_trial` (`boot/hal/esp32/boot_l0.c`) verifies it with the image key (`tfw_l0_confirmed`), raises the `tfw_floor` record to its version (`tfw_l0_floor_commit`, #52) and then writes the entry `VALID`. A request whose signature is not the image key's (one bit of r or of s wrong, all zero, all ones) is refused: `test/unit/boot/test_boot_l0_esp32.c: test_a_confirm_request_with_a_bad_signature_is_refused`; the refused trial stays `PENDING_VERIFY` and the floor is not raised: `test/unit/boot/test_boot_l0_esp32_mutate.c: test_an_unconfirmed_trial_is_left_to_be_aborted`. Row 26 names the other cases.
@@ -142,9 +142,11 @@ base row fits at 3712 / 4096; activation on the 328P goes back to the owner
 (#52)):
 
 1. **No tfw-boot to load.** The 32U4's `BOOT_STORE=1` row is not in
-   `BOOT_SUPPORTED`, because its boot image does not fit: it is 1 724 bytes
-   over the 4 096-byte section, measured with `make bootloader-candidate` on
-   the CI image, avr-gcc 14.2.0, at `9a338a82` ([architecture.md](architecture.md)).
+   `BOOT_SUPPORTED`, because its boot image does not fit: it is 1 730 bytes
+   over the 4 096-byte section, measured with `make bootloader-candidate`,
+   avr-gcc 14.2.0, at `383ec3b5` on 2026-12-09 (1 724 at `9a338a82`;
+   [architecture.md](architecture.md); the breakdown is
+   [below](#the-32u4-measured-2026-12-09)).
    The row stays out of `BOOT_SUPPORTED`, and `integration-test-boot-prev`
    stays stopped at the boot budget gate. The CI image measures a
    candidate row, without adding it, with
@@ -162,6 +164,48 @@ base row fits at 3712 / 4096; activation on the 328P goes back to the owner
 
 The restore logic itself is covered on the host by
 `test/unit/boot/test_boot_prev.c` (328P profile).
+
+### The 32U4 measured (2026-12-09)
+
+Both 32U4 OTA images, measured at `383ec3b5` with avr-gcc 14.2.0 and the
+tree's own flags (`-Os -flto -ffunction-sections -fdata-sections`,
+`--gc-sections --relax`, and for tfw-boot `-mcall-prologues -mstrict-X`,
+`mk/arch/avr.mk`). Neither fits, and neither is cut to fit: no check is
+dropped or weakened to save bytes.
+
+| Image | Command | Flash | RAM | Result |
+|---|---|---|---|---|
+| application, `ETH=0` (default) | `make firmware BOARD=atmega32u4` | 12 852 / 14 336 | 773 / 1 280 | fits |
+| application, `ETH=1`, no stager | `make firmware BOARD=atmega32u4 ETH=1 OTA_STAGE=0` | 14 982 / 14 336 | 798 / 1 280 | 646 B over |
+| application, `ETH=1`, the stager (`OTA_STAGE` follows `ETH` with `OTA_STORE=spi_nor`) | `make firmware BOARD=atmega32u4 ETH=1` | 18 490 / 14 336 | 912 / 1 280 | 4 154 B over |
+| tfw-boot, row `:0:1` with the `PREV` restore | `make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1` | ld: `text` overflowed by 1 730 B; core 5 992 / 4 096 | 639 | 1 730 B over |
+
+The W5100 driver and the network stack alone take the application 646 bytes
+past its line; the stager adds 3 508 more.
+
+**The boot overrun.** The `:0:1` core (`measure/core.elf` of the candidate
+build) is 5 880 bytes of text and 112 of initialised data, against the `:0:0`
+row's 3 816. Its ten largest symbols (`avr-nm --size-sort -S`, text):
+
+| Symbol | Bytes | What it holds |
+|---|---|---|
+| `main` | 2 080 | the boot flow (`boot/boot_main.c`) with the callees LTO inlined into it |
+| `tfw_boot_evaluate` | 504 | the gate (`boot/boot_policy.c`): trailer, binding, rollback floor, measure, verify |
+| `copy_page` | 354 | one application page from the store (`boot/boot_stage.c`) |
+| `tfw_atecc_exec.part.0` | 328 | the ATECC608A command exchange |
+| `tfw_boot_measure_from.constprop.0` | 316 | the image hash through the element |
+| `tfw_boot_trailer_parse` | 214 | magic, layout, length bound, version |
+| `tfw_hal_i2c_xfer` | 198 | the element's I2C link |
+| `tfw_atecc_wake` | 150 | the element's wake |
+| `tfw_boot_floor_read.part.0` | 138 | the rollback floor read |
+| `copy` | 126 | the page loop, body first and the trailer page last (`boot/boot_stage.c`) |
+
+The tree already builds tfw-boot with every size flag above, so no flag
+change recovers 1 730 bytes, 42 % of the section; BOOTSZ is at its 4 096
+maximum. Every listed symbol is a check or the copy the restore needs. The
+row stays out of `BOOT_SUPPORTED`, requirement 9 stays not started, and the
+32U4's rollback goes back to the owner (#52): a core shrink of 1 730 bytes, or
+a ruling as the 328P's (owner queue 176, option (a)).
 
 ### The split gate, measured per row
 
@@ -210,13 +254,13 @@ measure the application.
 | `atmega2560:soft:soft:p256-soft:0:0` | 8 064 / 8 192, rec. (`mk/boot.mk`) | ≤ 304, rec. (`48d85486`, avr-gcc 14.2.0) | not built: the soft row keeps the full gate | 128 with the full gate, rec. | n/a | full, by ruling 121 |
 | `mps2-an505:soft:soft:p256-soft:0:0` | 6 956 / 32 768, rec. (`make bootloader-check` at 48d85486, arm-none-eabi-gcc 14.2.1); ram 324 / 32 768 | not measured | not built: soft row | 25 812 with the full gate, rec. | n/a | full, by ruling 121 |
 | `atmega328p:atecc608a:atecc608a:atecc608a:0:1` (with the `PREV` restore, now dropped: the row links no restore, is not in `BOOT_SUPPORTED`, and measured 1498 bytes over without it) | 5 814 / 4 096: 1 718 over, rec. (`make bootloader-candidate` on the CI image, slice 6) | ≤ 600, rec. (`48d85486`, avr-gcc 14.2.0, the `-noprev` build), two call sites | ≥ 5 214 | ≥ 1 118 over | ≤ 100, est.; app about 19 267 with `ETH=1` and the stager, already over the 16 384 policy line, rec. (`architecture.md`) | does not fit either way |
-| `atmega32u4:atecc608a:atecc608a:atecc608a:0:1` (candidate) | 5 804 / 4 096: 1 708 over, rec. (as above) | ≤ 600, rec. (`48d85486`, avr-gcc 14.2.0), two call sites | ≥ 5 204 | ≥ 1 108 over | ≤ 100, est.; app not measured (`ETH=1` builds with the W5100 `profile.mk` names; not measured), budget 14 336 | does not fit either way; not in `BOOT_SUPPORTED` |
+| `atmega32u4:atecc608a:atecc608a:atecc608a:0:1` (candidate) | 5 804 / 4 096: 1 708 over, rec. (as above); 1 730 over at `383ec3b5` (2026-12-09, `make bootloader-candidate`, avr-gcc 14.2.0) | ≤ 600, rec. (`48d85486`, avr-gcc 14.2.0), two call sites | ≥ 5 204 | ≥ 1 108 over | ≤ 100, est.; app with `ETH=1` and the stager 18 490 / 14 336, 4 154 over, rec. (`383ec3b5`, `make firmware BOARD=atmega32u4 ETH=1`) | does not fit either way; not in `BOOT_SUPPORTED` |
 
 **The result.** No row needs the split:
 
 - Every `BOOT_SUPPORTED` row already fits with the full gate.
 - The two rows that do not fit, the 328P and 32U4 store rows with the restore,
-  are 1 718 and 1 708 bytes over (the 32U4's, 1 724 at `9a338a82`; the 328P's restore is dropped since, owner
+  are 1 718 and 1 708 bytes over (the 32U4's, 1 724 at `9a338a82` and 1 730 at `383ec3b5`; the 328P's restore is dropped since, owner
   queue 176, option (a)), and the 328P store row without it measured 1498 bytes
   over at `cb104cf4`. Moving the field checks out recovers 600 bytes at
   most, measured (two call sites of 300), so both stay more than 1 100 bytes
