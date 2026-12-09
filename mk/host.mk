@@ -3838,3 +3838,10 @@ $(HOST_DIR)/test_link_dhcp: test/unit/test_link_dhcp.c \
                         src/proto/link_eth.c src/net/netcfg.c src/net/dhcp.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -DTFW_FEATURE_ETHERNET=1 -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The alias certificate vectors of testdata/uccs_vectors.h and their Go mirror,
+# derived from the header's inputs and signed by the TEST DeviceID key (#48).
+# xkms/avr/internal/vecgen's TestHeaderIsCurrent fails when they are stale.
+.PHONY: vectors
+vectors:
+	cd xkms && go run ./avr/internal/vecgen -header ../testdata/uccs_vectors.h -mirror avr/vectors_test.go

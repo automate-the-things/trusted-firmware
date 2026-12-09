@@ -273,10 +273,12 @@ func TestSoftRootEnrollsThroughDeviceAttest01(t *testing.T) {
 			assert.EqualValues(t, evidenceAlgES256Soft, ev[evidenceAlgOffset], "the evidence AlgID")
 
 			// The alias certificate's DiceTcbInfo sets notSecure, and the chain
-			// enrolled only because this relying party permits it; it declares
-			// no root type, so the verdict records none.
-			assert.Equal(t, dice.RootTypeUnreported, verified.RootType,
-				"the chain now declares a root type: update docs/dice-attestation/engineering.md")
+			// enrolled only because this relying party permits it. Since #48 its
+			// vendorInfo declares the software root type, but go-xkms reads the
+			// root type only from a chain that verified to a trusted DICE root
+			// (the endorsed DeviceID path, CA m452); this raw-key record has
+			// none, so the verdict records RootTypeUnreported.
+			local.verifier.RequireRootType(t, dice.RootTypeUnreported)
 		})
 	}
 }
