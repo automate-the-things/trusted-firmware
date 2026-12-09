@@ -259,6 +259,44 @@ bench node, not in the repository.
   `peerBoards["stm32h573i-dk"]` expects unknown after the probe's reset.
   Not run on the board since: nothing is open.
 
+## TF-M bench run (slice 9)
+
+Not run yet: #608's slice 9 hardware gate is the owner's. Everything a host can
+check is in place, so after the option bytes the run is the commands below, in
+this order. `<serial>` is the kit's ST-LINK serial, `<port>` its console.
+
+1. **The board record.** `make board-record BOARD=stm32h573i-dk
+   CM_PROBE_SERIAL=<serial>` reads the whole flash and the option bytes into
+   `build/records/`; it writes nothing.
+2. **TZEN and the secure watermark: the owner's action only (CA 583).** The
+   owner sets TrustZone on and the secure-area watermarks in the option bytes.
+   No lane does this and no file here carries a command for it. Then step 1
+   again: `make tfm-flash` reads TZEN from the newest record (`0xB4` on, the
+   factory `0xC3` off) and refuses while it shows off.
+3. **The secure image.** `make tfm-secure BOARD=stm32h573i-dk` builds BL2
+   (MCUboot) and TF-M v2.3.1 with our DICE partition.
+4. **The firmware.** Our application, linked for TF-M's non-secure slot and
+   MCUboot-signed with TF-M's test key (`TFM_NS_IMAGE`); `make tfm-image-set
+   BOARD=stm32h573i-dk TFM_NS_IMAGE=<signed image>` gathers BL2, the secure
+   image and it with their addresses from the build's `flash_layout.h`
+   (`scripts/tfm-flash-layout.sh`) and their SHA-256 list.
+5. **The write.** `make tfm-flash BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>`
+   writes the three and reads each back. It refuses without a whole record,
+   when the record does not show TZEN on, or when the set does not match its
+   list (not one build). It writes no option byte, RDP, watermark, OTP or key.
+6. **The wire.** `make hw-test BOARD=stm32h573i-dk PORT=<port>
+   CM_PROBE_SERIAL=<serial> HW_TFM=1` runs the tfwctl suite, then
+   `xkms/e2e/tfm_wire_test.go`: `ATTEST`, `ATTEST_CERT` and `ATTEST_CSR` over
+   the wire, and the enrolment through device-attest-01 accepted by go-xkms.
+
+What the run shows and what it does not:
+
+- **Development evidence, not DICE layer 0 (plan Q6).** The part has no DICE
+  engine in ROM; the chain starts at BL2 in flash, so the relying party admits
+  it as not secure, and nothing from this board is production evidence.
+- **BL2 runs TF-M's test keys (plan Q8, open).** Nothing is provisioned; which
+  keys a production board carries is the owner's question.
+
 ## Feature matrix
 
 One line per `docs/SPEC.md` row that names this board; each claim is
