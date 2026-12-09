@@ -131,7 +131,7 @@ concurrency:
 env:
   BRANCH: ci/deps-bump
   PR_TITLE: 'deps: scheduled scan fixes, bump dependencies to latest (ruling 742)'
-  GO_BUILD_TAGS: ""   # CUSTOMIZE: ci.yml's GO_BUILD_TAGS
+  GO_BUILD_TAGS: "codec_json"   # CUSTOMIZE: ci.yml's GO_BUILD_TAGS
   # The one issue's title; the job finds the open issue by this exact title.
   SCAN_ISSUE_TITLE: 'scans: findings the scheduled bump cannot clear (ruling 742)'
   # v1.1.0: the nightly security scan's one issue, found by this exact title
