@@ -25,6 +25,7 @@
 #include "tfw_vault_ta.h"
 #include "tfw_vault_core.h"
 #include "gp_bridge.h"
+#include "check.h"
 #include "tee_crypto_mock.h"
 #include "tee_session_mock.h"
 /* By its path: the firmware's own testdata/ is on the -I list. */
@@ -940,6 +941,169 @@ static void test_no_key_operation_is_linked(void)
     ta_down();
 }
 
+/*
+ * Slice 4: the guest check's vault cases, optee/check/vault.c, against the TA
+ * through the bridge, with TEE_Malloc's budget standing for the build's heap
+ * (TFW_VAULT_DATA_SIZE, as mk/host.mk passes it), and against broken answers.
+ */
+static char vault_text[8192];
+
+static int vault_run(void)
+{
+    FILE *f = tmpfile();
+    size_t n;
+    int rc;
+    TEST_ASSERT_NOT_NULL(f);
+    rc = tfw_vault_check(f);
+    rewind(f);
+    n = fread(vault_text, 1, sizeof(vault_text) - 1u, f);
+    vault_text[n] = '\0';
+    fclose(f);
+    return rc;
+}
+
+static int vault_says(const char *line)
+{
+    char want[128];
+    snprintf(want, sizeof(want), "%s\n", line);
+    return strstr(vault_text, want) != NULL;
+}
+
+/* The TA, a single instance, the next session's client, and the build's heap. */
+static void vault_check_up(size_t heap)
+{
+    static const uint8_t client[16] = { 0xC4, 0x01 };
+    ta_up();
+    memcpy(tfw_gp_mock.client, client, sizeof(client));
+    tfw_tee_mock_heap = heap;
+}
+
+static void vault_check_down(void)
+{
+    tfw_gp_instance_end();
+    TEEC_FinalizeContext(&ta_ctx);
+    TEST_ASSERT_EQUAL_INT(0, tfw_tee_mock_live);
+    TEST_ASSERT_EQUAL_size_t(0, tfw_tee_mock_heap_used);
+    TEST_ASSERT_EQUAL_INT(0, tfw_gp_mock.sessions);
+}
+
+static void test_the_vault_check_passes_every_case_against_the_ta(void)
+{
+    static const char *const lines[] = {
+        "tfw-ta-check: ok vault-get-info",      "tfw-ta-check: ok vault-store-fetch",
+        "tfw-ta-check: ok vault-wipe",          "tfw-ta-check: ok vault-fetch-wiped",
+        "tfw-ta-check: ok vault-handle-fresh",  "tfw-ta-check: ok vault-store-over",
+        "tfw-ta-check: ok vault-fetch-short",   "tfw-ta-check: ok vault-bad-types",
+        "tfw-ta-check: ok vault-unknown-id",    "tfw-ta-check: ok vault-maint-refused",
+        "tfw-ta-check: ok vault-public-refused",
+        "tfw-ta-check: vault built with heap 16384 bytes, maintenance login 0x00000006",
+        "tfw-ta-check: vault PASS, 11 of 11 passed",
+    };
+    size_t i;
+    vault_check_up(TFW_VAULT_DATA_SIZE);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(0, vault_run(), vault_text);
+    for (i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
+        TEST_ASSERT_TRUE_MESSAGE(vault_says(lines[i]), lines[i]);
+    TEST_ASSERT_NULL(strstr(vault_text, "FAIL"));
+    vault_check_down();
+}
+
+static void test_a_fetch_that_returns_other_bytes_fails_vault_store_fetch(void)
+{
+    vault_check_up(TFW_VAULT_DATA_SIZE);
+    tfw_gp_mock.force = 1;
+    tfw_gp_mock.force_cmd = TFW_VAULT_TA_CMD_FETCH;
+    tfw_gp_mock.force_rc = TEEC_SUCCESS;
+    tfw_gp_mock.force_origin = TEEC_ORIGIN_TRUSTED_APP;
+    TEST_ASSERT_NOT_EQUAL(0, vault_run());
+    TEST_ASSERT_TRUE(vault_says("tfw-ta-check: FAIL vault-store-fetch"));
+    TEST_ASSERT_TRUE(vault_says("tfw-ta-check: ok vault-get-info"));
+    tfw_gp_mock.force = 0;
+    vault_check_down();
+}
+
+static void test_a_wiped_handle_that_still_fetches_fails_vault_wipe(void)
+{
+    vault_check_up(TFW_VAULT_DATA_SIZE);
+    tfw_gp_mock.force = 1;
+    tfw_gp_mock.force_cmd = TFW_VAULT_TA_CMD_FETCH;
+    tfw_gp_mock.force_rc = TEEC_SUCCESS;
+    tfw_gp_mock.force_origin = TEEC_ORIGIN_TRUSTED_APP;
+    TEST_ASSERT_NOT_EQUAL(0, vault_run());
+    TEST_ASSERT_TRUE(vault_says("tfw-ta-check: FAIL vault-wipe"));
+    TEST_ASSERT_TRUE(vault_says("tfw-ta-check: FAIL vault-fetch-wiped"));
+    tfw_gp_mock.force = 0;
+    vault_check_down();
+}
+
+static void test_a_reused_handle_fails_vault_handle_fresh(void)
+{
+    vault_check_up(TFW_VAULT_DATA_SIZE);
+    tfw_gp_mock.stuck_random = 1;
+    TEST_ASSERT_NOT_EQUAL(0, vault_run());
+    TEST_ASSERT_TRUE(vault_says("tfw-ta-check: FAIL vault-handle-fresh"));
+    vault_check_down();
+}
+
+/* A TA whose heap is not the build's: more items fit than the build's heap holds. */
+static void test_a_heap_larger_than_the_build_fails_vault_store_over(void)
+{
+    vault_check_up(4u * TFW_VAULT_DATA_SIZE);
+    TEST_ASSERT_NOT_EQUAL(0, vault_run());
+    TEST_ASSERT_TRUE(vault_says("tfw-ta-check: FAIL vault-store-over"));
+    TEST_ASSERT_TRUE(vault_says("tfw-ta-check: ok vault-fetch-short"));
+    vault_check_down();
+}
+
+/* An error that is not the TA's own (origin TEE) fails the case that expects it. */
+static void test_an_error_from_the_tee_not_the_ta_fails_vault_maint_refused(void)
+{
+    vault_check_up(TFW_VAULT_DATA_SIZE);
+    tfw_gp_mock.force = 1;
+    tfw_gp_mock.force_cmd = TFW_VAULT_TA_CMD_MAINT_STATS;
+    tfw_gp_mock.force_rc = TFW_VAULT_TA_ACCESS_DENIED;
+    tfw_gp_mock.force_origin = TEEC_ORIGIN_TEE;
+    TEST_ASSERT_NOT_EQUAL(0, vault_run());
+    TEST_ASSERT_TRUE(vault_says("tfw-ta-check: FAIL vault-maint-refused"));
+    tfw_gp_mock.force = 0;
+    vault_check_down();
+}
+
+static void test_no_session_answers_minus_one_and_says_why(void)
+{
+    vault_check_up(TFW_VAULT_DATA_SIZE);
+    tfw_gp_mock.open_result = TEEC_ERROR_ITEM_NOT_FOUND;
+    TEST_ASSERT_EQUAL_INT(-1, vault_run());
+    TEST_ASSERT_NOT_NULL(strstr(vault_text, "tfw-ta-check: FAIL vault session 0xffff0008"));
+    tfw_gp_mock.open_result = TEEC_SUCCESS;
+    vault_check_down();
+}
+
+/* Out of memory at the TA's entry point: the store keeps nothing, and the next one fits. */
+static void test_a_store_that_does_not_fit_the_heap_answers_out_of_memory(void)
+{
+    static uint8_t big[TFW_VAULT_TA_ITEM_MAX];
+    TEEC_Session s;
+    uint8_t h[HS];
+    uint8_t out[8];
+    size_t len = sizeof(out);
+    int live;
+    ta_up();
+    ta_open(&s, 0x11);
+    tfw_tee_mock_heap = tfw_tee_mock_heap_used + TFW_VAULT_TA_ITEM_MAX / 2u;
+    live = tfw_tee_mock_live;
+    memset(h, 0xA5, sizeof(h));
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_OUT_OF_MEMORY, ta_store(&s, big, sizeof(big), h));
+    TEST_ASSERT_EQUAL_INT(live, tfw_tee_mock_live);
+    TEST_ASSERT_EACH_EQUAL_HEX8(0xA5, h, sizeof(h));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s, "fits", 4, h));
+    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_fetch(&s, h, out, &len));
+    TEST_ASSERT_EQUAL_size_t(4, len);
+    TEST_ASSERT_EQUAL_MEMORY("fits", out, 4);
+    TEEC_CloseSession(&s);
+    ta_down();
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -976,5 +1140,13 @@ int main(void)
     RUN_TEST(test_destroy_wipes_every_item);
     RUN_TEST(test_a_store_whose_handle_draw_fails_keeps_nothing);
     RUN_TEST(test_no_key_operation_is_linked);
+    RUN_TEST(test_the_vault_check_passes_every_case_against_the_ta);
+    RUN_TEST(test_a_fetch_that_returns_other_bytes_fails_vault_store_fetch);
+    RUN_TEST(test_a_wiped_handle_that_still_fetches_fails_vault_wipe);
+    RUN_TEST(test_a_reused_handle_fails_vault_handle_fresh);
+    RUN_TEST(test_a_heap_larger_than_the_build_fails_vault_store_over);
+    RUN_TEST(test_an_error_from_the_tee_not_the_ta_fails_vault_maint_refused);
+    RUN_TEST(test_no_session_answers_minus_one_and_says_why);
+    RUN_TEST(test_a_store_that_does_not_fit_the_heap_answers_out_of_memory);
     return UNITY_END();
 }

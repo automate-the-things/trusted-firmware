@@ -1129,8 +1129,12 @@ $(HOST_DIR)/test_optee_ta: test/unit/test_optee_ta.c optee/ta/tfw_ta.c optee/ta/
 # and the TA, optee/vault/tfw_vault_ta.c, through test/mock/gp_bridge.c. Its own
 # link: both TAs define the TA_*EntryPoint symbols, so it cannot join
 # test_optee_ta. The maintenance identity is the build's, as the dev kit's is.
+# The guest check's vault cases, optee/check/vault.c, run against the same TA
+# (slice 4), built with the heap the crypto mock's TEE_Malloc budget stands for.
 $(HOST_DIR)/test_optee_vault_ta: test/unit/test_optee_vault_ta.c optee/vault/tfw_vault_core.c \
                               optee/vault/tfw_vault_ta.c test/mock/gp_bridge.c \
+                              optee/check/check.c optee/check/vault.c \
+                              optee/check/check.h optee/testdata/vectors.h \
                               test/mock/gp/tee_crypto_mock.c test/mock/gp/tee_session_mock.c \
                               $(HOST_DIR)/unity.o optee/vault/tfw_vault_core.h \
                               optee/ta/include/tfw_vault_ta.h optee/ta/include/tfw_ta.h \
@@ -1139,6 +1143,7 @@ $(HOST_DIR)/test_optee_vault_ta: test/unit/test_optee_vault_ta.c optee/vault/tfw
                               test/mock/gp/tee_crypto_mock.h \
                               test/mock/gp/tee_session_mock.h | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -Itest/mock -Itest/mock/gp -Ioptee/ta/include -Ioptee/vault \
+	   -Ioptee/check -DTFW_VAULT_DATA_SIZE=16384u \
 	   -DTFW_VAULT_MAINT_LOGIN=0x00000006u \
 	   -DTFW_VAULT_MAINT_UUID=0x4d,0x41,0x49,0x4e,0x54,0x2d,0x40,0x00,0x80,0x00,0x00,0x00,0x00,0x00,0x00,0x01 \
 	   $(EXTRA_CFLAGS) -o $@ $(filter %.c %.o,$^) $(EXTRA_LDFLAGS) -lcrypto

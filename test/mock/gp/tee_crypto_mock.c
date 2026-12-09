@@ -46,6 +46,8 @@ int tfw_tee_mock_live;
 void (*tfw_tee_mock_on_decrypt)(void);
 unsigned int tfw_tee_mock_frees;
 unsigned int tfw_tee_mock_frees_dirty;
+size_t tfw_tee_mock_heap;
+size_t tfw_tee_mock_heap_used;
 
 void tfw_tee_crypto_mock_reset(void)
 {
@@ -55,6 +57,8 @@ void tfw_tee_crypto_mock_reset(void)
     tfw_tee_mock_on_decrypt = NULL;
     tfw_tee_mock_frees = 0u;
     tfw_tee_mock_frees_dirty = 0u;
+    tfw_tee_mock_heap = 0u;
+    tfw_tee_mock_heap_used = 0u;
 }
 
 TEE_Result TEE_AllocateOperation(TEE_OperationHandle *operation, uint32_t algorithm,
@@ -311,10 +315,13 @@ void *TEE_Malloc(size_t size, uint32_t hint)
     uint8_t *p;
 
     (void)hint;
+    if (tfw_tee_mock_heap != 0u && size > tfw_tee_mock_heap - tfw_tee_mock_heap_used)
+        return NULL;
     p = calloc(1u, TFW_TEE_MOCK_PREFIX + (size != 0u ? size : 1u));
     if (p == NULL)
         return NULL;
     memcpy(p, &size, sizeof(size));
+    tfw_tee_mock_heap_used += size;
     tfw_tee_mock_live++;
     return p + TFW_TEE_MOCK_PREFIX;
 }
@@ -336,5 +343,6 @@ void TEE_Free(void *buffer)
     if (d != 0u)
         tfw_tee_mock_frees_dirty++;
     free(p);
+    tfw_tee_mock_heap_used -= size;
     tfw_tee_mock_live--;
 }
