@@ -320,6 +320,9 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
    (§3.22.3.2, p99); how the per-store session count (§3.22.2.3, p98) fits
    one service per store; whether a second opener is refused while the A55
    holds the service. IMX95SRM.
+   **Owner (ruling 1873, item 459; #50 plan question 5):** not yet. A4 (key
+   deletion) answers "unsupported" until go-xkms defines the seam; on the
+   board A4 answers `TFW_ERR_UNSUPPORTED` and sends nothing.
 5. **The deletion call, and the strict operation that makes a wipe durable.**
    **Answered for keys** (RM00284 Rev. 4.5): `hsm_delete_key` with flag bit 7,
    `HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION` (§3.2.6.1, p20; §3.2.3.1, p15).
@@ -331,6 +334,10 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
    flags selects it, and its strict flag has no description (§3.2 macro
    list, p8–9). Wiping a whole store needs a signed reprovisioning message
    (§3.22.1, p98; §3.22.5.3, p100) whose format RM00284 does not give.
+   **Owner (ruling 1873, item 459; #50 plan question 5):** not yet. A4
+   answers "unsupported" until go-xkms defines the seam (store id, nonce, key
+   ids or groups); the key-group delete still waits on an NXP source for its
+   request.
 6. **How the M7 hears of an AHAB failure of a container loaded for the A55.**
    RM00284 Rev. 4.5 does not mention AHAB. The nearest mechanism is
    `hsm_get_event` (§3.30, p110–111): the enclave logs up to eight events
@@ -344,6 +351,9 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
 8. **Whether the configuration stops the A55 halting, resetting or writing the
    M7 or its TCM.** IMX95RM (TRDC chapter), the System Manager interface
    document, trusted-imx95 (trust ADR open question 7).
+   **Owner (ruling 1873, item 459; #50 plan question 7):** yes. The M7 is
+   closed to the A55 outside development; remoteproc is development-only.
+   How the configuration does it stays with IMX95RM and trusted-imx95.
 9. **The A55–M7 channel:** which messaging unit and shared memory, and who
    assigns them. IMX95RM (MU chapter), trusted-imx95. What it carries is
    settled (slice 4, §2): the wire-protocol commands `0x76`–`0x7A` and `0x7C`; only the
@@ -403,3 +413,6 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
     §3.22.1 (p98) are confirmed; §3.8 did not support the claim cited for it
     and question 12 is corrected.
 19. **The name of go-xkms's seam row for this one.** go-xkms's SPEC.
+    **Owner (ruling 1873, item 459; #50 plan question 5):** not yet. A4
+    answers "unsupported" until go-xkms defines the seam; filing the seam
+    issue in go-xkms is the coordinator's.
