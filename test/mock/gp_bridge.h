@@ -25,11 +25,24 @@ struct tfw_gp_mock {
     int contexts;          /* contexts initialised and not yet finalised */
     int sessions;          /* sessions opened and not yet closed */
     size_t random_bytes;   /* bytes TEE_GenerateRandom has written */
+    /*
+     * The TA under test. uuid NULL: the first TA (TFW_TA_UUID), opened with
+     * TEEC_LOGIN_PUBLIC only, an instance per session. uuid set: the TA with
+     * that TEEC_UUID, opened with any login, which the bridge reports with
+     * client as the session's gpd.client.identity.
+     */
+    const void *uuid;      /* a TEEC_UUID, or NULL */
+    int single_instance;   /* one instance for every session, kept alive after the last close */
+    int instances;         /* instances created and not yet destroyed */
+    uint8_t client[16];    /* the next session's client UUID, timeLow first, big-endian */
 };
 
 extern struct tfw_gp_mock tfw_gp_mock;
 
 /* Every knob off, every count zero, the random stream from its start. */
 void tfw_gp_mock_reset(void);
+
+/* The instance ends, as at a reboot: TA_DestroyEntryPoint if one is live. */
+void tfw_gp_instance_end(void);
 
 #endif /* TFW_GP_BRIDGE_H */

@@ -28,9 +28,12 @@ typedef struct {
     int open;
 } TEEC_Context;
 
+/* login and client: the identity the host's TEE reports for this session. */
 typedef struct {
     TEEC_Context *ctx;
     void *ta;
+    uint32_t login;
+    TEEC_UUID client;
 } TEEC_Session;
 
 typedef struct {
@@ -65,7 +68,12 @@ typedef struct {
 #define TEEC_ORIGIN_TEE         0x00000003u
 #define TEEC_ORIGIN_TRUSTED_APP 0x00000004u
 
-#define TEEC_LOGIN_PUBLIC 0x00000000u
+#define TEEC_LOGIN_PUBLIC            0x00000000u
+#define TEEC_LOGIN_USER              0x00000001u
+#define TEEC_LOGIN_GROUP             0x00000002u
+#define TEEC_LOGIN_APPLICATION       0x00000004u
+#define TEEC_LOGIN_USER_APPLICATION  0x00000005u
+#define TEEC_LOGIN_GROUP_APPLICATION 0x00000006u
 
 #define TEEC_NONE               0x00000000u
 #define TEEC_VALUE_INPUT        0x00000001u

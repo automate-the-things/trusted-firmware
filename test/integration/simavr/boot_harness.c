@@ -3452,6 +3452,7 @@ static void test_the_mega_answers_and_attests_over_tcp(elf_firmware_t *boot,
     st = net_exchange_rsp(++seq, TFW_CMD_CAPS, NULL, 0u, BUDGET_NET_FRAME, out, &outlen);
     check(st == TFW_OK && outlen > 0u, "CAPS over TCP answers");
     st = net_exchange_rsp(++seq, TFW_CMD_APP_INFO, NULL, 0u, BUDGET_NET_FRAME, out, &outlen);
+    printf("  APP_INFO answered %d (%u bytes)\n", st, (unsigned)outlen);
     check(st == TFW_OK && outlen > 0u, "APP_INFO over TCP answers");
 
     /* The attestation ids, each with the harness's nonce. */
