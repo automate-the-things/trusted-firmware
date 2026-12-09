@@ -69,6 +69,20 @@ uint16_t tfw_hsm_record_dropped(void)
     return head.dropped;
 }
 
+tfw_status_t tfw_hsm_record_head(uint8_t *count, uint16_t *dropped)
+{
+    tfw_hsm_store_head_t head;
+    tfw_status_t         st;
+
+    st = tfw_hsm_store_head_get(&head);
+    if (st != TFW_OK) {
+        return st;
+    }
+    *count   = kept(&head);
+    *dropped = head.dropped;
+    return TFW_OK;
+}
+
 tfw_status_t tfw_hsm_record_read(uint8_t i, tfw_hsm_entry_t *out)
 {
     tfw_hsm_store_head_t head;

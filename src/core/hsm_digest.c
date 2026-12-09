@@ -63,19 +63,24 @@ static void put_pair(writer_t *w, uint8_t key, uint32_t v)
 
 static tfw_status_t emit(writer_t *w)
 {
-    uint8_t         count = tfw_hsm_record_count();
+    uint8_t         count;
+    uint16_t        dropped;
     tfw_hsm_entry_t e;
+    /* An unreadable head is an error, never the empty record's evidence. */
+    tfw_status_t    st = tfw_hsm_record_head(&count, &dropped);
 
+    if (st != TFW_OK) {
+        return st;
+    }
     put_uint(w, MAJOR_MAP, 1u);
     put_uint(w, MAJOR_NINT, CLAIM_KEY_NINT);
     put_uint(w, MAJOR_MAP, 3u);
     put_pair(w, 1u, count);
-    put_pair(w, 2u, tfw_hsm_record_dropped());
+    put_pair(w, 2u, dropped);
     put_uint(w, MAJOR_UINT, 3u);
     put_uint(w, MAJOR_ARR, count);
     for (uint8_t i = 0u; i < count; i++) {
-        tfw_status_t st = tfw_hsm_record_read(i, &e);
-
+        st = tfw_hsm_record_read(i, &e);
         if (st != TFW_OK) {
             return st;
         }
