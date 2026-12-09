@@ -1255,6 +1255,7 @@ endif
 $(BOOT_INT_DIR)/boot_harness: test/integration/simavr/boot_harness.c $(BOOT_HARNESS_AB_SRC) $(BOOT_INT_PREV_SRC) \
         src/proto/crc16.c src/proto/crc16_update.c \
         src/crypto/sha256.c src/crypto/atecc608a/atecc.c src/core/secure_zero.c \
+        src/crypto/deviceid_p256.c \
         boot/boot_image.c boot/boot_platform.c boot/boot_request.c \
         test/model/spi_nor_model.c test/model/w5x00_model.c $(BOOT_INT_DIR)/uECC.o
 	@mkdir -p $(BOOT_INT_DIR)
