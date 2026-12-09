@@ -3671,6 +3671,15 @@ $(HOST_DIR)/test_dice_core_els: test/unit/test_dice_core.c test/mock/dice_crypto
 	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) \
 	   -Dtfw_dice_crypto_soft=tfw_dice_crypto_els_core -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The application's enclave tier (row #426 slice 5a), tfw_crypto_* over the
+# ELS driver and the same model with real P-256; the suite answers tfw-boot's
+# handoff itself.
+$(HOST_DIR)/test_mcxn94x_provider_els: test/unit/test_mcxn94x_provider_els.c \
+                                       src/crypto/mcxn94x/provider_els.c src/hal/cortex-m/mcxn94x/els.c \
+                                       src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                                       $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The OPTIGA Trust M transport against recorded frames (row optiga-trust-m):
 # optiga_i2c.c alone, with the bus faked in the suite. It stays in TEST_SRCS;
 # this explicit rule takes the place of the pattern rule.
