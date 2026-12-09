@@ -1605,6 +1605,16 @@ HOST_HMAC_LIB_SRCS := $(filter-out src/crypto/soft/id_p256.c,$(HOST_LIB_SRCS)) s
 $(HOST_DIR)/test_dice_evidence: test/unit/test_dice_evidence.c $(HOST_HMAC_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -o $@ $< $(HOST_HMAC_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
+# The same chain on tier 5 (#426): the MCXN947's enclave provider in the soft
+# provider's place, over the ELS driver and its register model (the model's
+# cm_regs.h is the one els.c's soc_regs.h finds).
+HOST_ENCLAVE_LIB_SRCS := $(filter-out src/crypto/soft/provider.c src/crypto/soft/id_hmac.c,$(HOST_HMAC_LIB_SRCS)) \
+                         src/crypto/mcxn94x/provider_els.c src/hal/cortex-m/mcxn94x/els.c
+$(HOST_DIR)/test_dice_evidence_enclave: test/unit/test_dice_evidence.c $(HOST_ENCLAVE_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Itest/model/cortex-m/mcxn94x -Isrc/crypto \
+	    $(HOST_CFLAGS) $(HOST_APP_DEFS) -DTFW_DICE_EVIDENCE_ENCLAVE -DTFW_ELS_WAIT_POLLS=64u -idirafter src/hal/cortex-m/mcxn94x $(EXTRA_CFLAGS) \
+	    -o $@ $< $(HOST_ENCLAVE_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+
 # The eFuse-UDS provisioning backend (issue #48) under the shared wire
 # handlers, over a mock part in place of src/hal/esp32/prov_uds.c.
 $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate: $(HOST_DIR)/%: test/unit/%.c src/caps/provision.c \
@@ -1892,6 +1902,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_board_lookup_mutate \
                     $(HOST_DIR)/test_deviceid_p256 $(HOST_DIR)/test_deviceid_p256_mutate $(HOST_DIR)/test_soft_id_p256 $(HOST_DIR)/test_dice_evidence $(HOST_DIR)/test_dice_service $(HOST_DIR)/test_dice_core \
                     $(HOST_DIR)/test_dice_crypto_psa $(HOST_DIR)/test_dice_core_psa $(HOST_DIR)/test_dice_partition $(HOST_DIR)/test_dice_client_psa \
+                    $(HOST_DIR)/test_dice_core_els \
                     $(HOST_DIR)/test_ota_trial_block_mutate $(HOST_DIR)/test_provision_atecc_mutate \
                     $(HOST_DIR)/test_suit_integrated \
                     $(HOST_DIR)/test_suit_integrated_mutate \
@@ -3716,6 +3727,35 @@ $(HOST_DIR)/test_mcxn94x_tone: test/unit/test_mcxn94x_tone.c test/model/cortex-m
 # small wait bound keeps the hang tests' access log short.
 $(HOST_DIR)/test_mcxn94x_els: test/unit/test_mcxn94x_els.c src/hal/cortex-m/mcxn94x/els.c \
                               $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The MCXN947 EdgeLock DICE provider (row #426 slice 4) over the ELS driver and
+# the same ELS model (test/model/cortex-m/mcxn94x/els_model.h), with the
+# model's P-256 hooks (els_model_p256.h) so keys and signatures are real.
+MCXN94X_DICE_ELS_SRCS = src/crypto/mcxn94x/dice_crypto_els.c src/hal/cortex-m/mcxn94x/els.c \
+                        src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c
+$(HOST_DIR)/test_dice_crypto_els: test/unit/test_dice_crypto_els.c $(MCXN94X_DICE_ELS_SRCS) \
+                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# test_dice_core.c's vectors, unchanged, over the EdgeLock provider in place
+# of the soft one, as test_dice_core_psa runs them over the PSA provider:
+# test/mock/dice_crypto_els_core.c brings the ELS model up around each call.
+$(HOST_DIR)/test_dice_core_els: test/unit/test_dice_core.c test/mock/dice_crypto_els_core.c \
+                                src/tz/dice_core.c $(MCXN94X_DICE_ELS_SRCS) src/caps/attest.c \
+                                src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                                src/core/reader.c src/core/writer.c \
+                                $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) \
+	   -Dtfw_dice_crypto_soft=tfw_dice_crypto_els_core -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The application's enclave tier (row #426 slice 5a), tfw_crypto_* over the
+# ELS driver and the same model with real P-256; the suite answers tfw-boot's
+# handoff itself.
+$(HOST_DIR)/test_mcxn94x_provider_els: test/unit/test_mcxn94x_provider_els.c \
+                                       src/crypto/mcxn94x/provider_els.c src/hal/cortex-m/mcxn94x/els.c \
+                                       src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                                       $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_MCXN94X_CFLAGS) -DTFW_ELS_WAIT_POLLS=64u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The OPTIGA Trust M transport against recorded frames (row optiga-trust-m):

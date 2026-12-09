@@ -4292,6 +4292,12 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=frdm-mcxn947 CRYPTO=soft
 
+      # The same board on tier 5 (#426): the application's enclave provider
+      # over ELS (src/crypto/mcxn94x/provider_els.c) in the soft one's place.
+      - name: make firmware BOARD=frdm-mcxn947 CRYPTO=enclave (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=frdm-mcxn947 CRYPTO=enclave
+
       # The image job's Tear down, less its integration-image lease: this job
       # takes none (the suites run in the toolchain image).
       - name: Tear down
