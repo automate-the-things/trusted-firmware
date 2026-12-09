@@ -39,13 +39,7 @@ _Static_assert(TEEC_LOGIN_PUBLIC == TFW_TA_VEC_LOGIN_PUBLIC, "login");
 /* The two draws GET_RANDOM's case compares. */
 #define TFW_CHECK_DRAW 32u
 
-struct tfw_check {
-    FILE *out;
-    int passed;
-    int failed;
-};
-
-static void tfw_check_verdict(struct tfw_check *c, const char *name, int ok)
+void tfw_check_verdict(struct tfw_check *c, const char *name, int ok)
 {
     fprintf(c->out, "tfw-ta-check: %s %s\n", ok ? "ok" : "FAIL", name);
     if (ok) {
@@ -55,19 +49,19 @@ static void tfw_check_verdict(struct tfw_check *c, const char *name, int ok)
     }
 }
 
-static void tfw_check_op(TEEC_Operation *op, uint32_t paramTypes)
+void tfw_check_op(TEEC_Operation *op, uint32_t paramTypes)
 {
     memset(op, 0, sizeof(*op));
     op->paramTypes = paramTypes;
 }
 
 /* A success comes from anywhere; an error must be the TA's own answer. */
-static int tfw_check_answer(TEEC_Result rc, uint32_t origin, uint32_t want)
+int tfw_check_answer(TEEC_Result rc, uint32_t origin, uint32_t want)
 {
     return rc == want && (want == TFW_TA_VEC_SUCCESS || origin == TFW_TA_VEC_ORIGIN_TRUSTED_APP);
 }
 
-static int tfw_check_invoke(TEEC_Session *s, uint32_t cmd, TEEC_Operation *op, uint32_t want)
+int tfw_check_invoke(TEEC_Session *s, uint32_t cmd, TEEC_Operation *op, uint32_t want)
 {
     uint32_t origin = 0;
     TEEC_Result rc = TEEC_InvokeCommand(s, cmd, op, &origin);
