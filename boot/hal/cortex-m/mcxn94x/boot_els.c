@@ -36,9 +36,9 @@ tfw_status_t tfw_boot_cdi_init(void)
 
 uint8_t tfw_boot_cdi_tier(void)
 {
-    /* A hardware key store with a non-exportable key; the plan's own
-     * enclave tier value (slice 2) is not on this branch. */
-    return (uint8_t)TFW_CRYPTO_SECURE_ELEMENT;
+    /* The CDI stays in an ELS slot: the application's enclave tier
+     * (src/crypto/mcxn94x/provider_els.c) accepts only this handoff. */
+    return (uint8_t)TFW_CRYPTO_SOC_ENCLAVE;
 }
 
 static void boot_els_scrub(void)

@@ -285,6 +285,12 @@ static void test_no_seed_no_floor(void)
     TEST_ASSERT_EQUAL_size_t(0u, nlog);
 }
 
+/* The handoff names tier 5, the only one provider_els.c accepts. */
+static void test_the_handoff_names_the_enclave_tier(void)
+{
+    TEST_ASSERT_EQUAL_UINT8((uint8_t)TFW_CRYPTO_SOC_ENCLAVE, tfw_boot_cdi_tier());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -296,5 +302,6 @@ int main(void)
     RUN_TEST(test_dead_device_key_leaves_no_slot);
     RUN_TEST(test_lock_failure_leaves_no_slot);
     RUN_TEST(test_no_seed_no_floor);
+    RUN_TEST(test_the_handoff_names_the_enclave_tier);
     return UNITY_END();
 }

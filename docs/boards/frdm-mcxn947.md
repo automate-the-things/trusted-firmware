@@ -23,7 +23,7 @@ main on 2026-11-16 (#459). Every test is a `RUN_TEST` in the file named;
 
 | Requirement | Status | Code | Test |
 |---|---|---|---|
-| Board as data: id `0x46`, soft tier only, pin table | done | `boards/frdm-mcxn947/board.c`, `board_profile.h`, `profile.mk` | `test/unit/test_board_frdm-mcxn947.c`: `test_the_board_is_the_registered_mcxn947_id`, `test_the_pins_are_the_rgb_led_the_switches_and_the_tone_pin` |
+| Board as data: id `0x46`, soft and enclave tiers, pin table | done | `boards/frdm-mcxn947/board.c`, `board_profile.h`, `profile.mk` | `test/unit/test_board_frdm-mcxn947.c`: `test_the_board_is_the_registered_mcxn947_id`, `test_the_pins_are_the_rgb_led_the_switches_and_the_tone_pin` |
 | MCXN94x clock (FRO12M), pin banks, RAM ECC off | done | `src/hal/cortex-m/mcxn94x/hal_soc.c` | `test/unit/test_mcxn_soc.c`: `test_early_runs_the_core_from_fro12m`, `test_early_clocks_and_releases_the_five_pin_banks` |
 | Watchdog (WWDT0) | done | `src/hal/cortex-m/mcxn94x/hal_soc.c` | `test/unit/test_mcxn_soc.c`: `test_arm_loads_tc_and_mod_then_feeds`, `test_pet_is_the_feed_alone` |
 | Reset cause | done | `src/hal/cortex-m/mcxn94x/soc_reset.c` | `test/unit/test_mcxn94x_reset.c`: `test_each_source_with_a_value_maps_to_it` |
@@ -42,7 +42,7 @@ main on 2026-11-16 (#459). Every test is a `RUN_TEST` in the file named;
 | tfw-boot flash writer through the boot ROM driver | done | `boot/hal/cortex-m/mcxn94x/boot_flash.c`, `mcxn_flash.c` | `boot/hal/cortex-m/mcxn94x/test/test_mcxn_flash.c`: `test_a_platform_write_erases_and_programs_one_sector`, `test_the_rom_interface_is_pinned` |
 | tfw-boot fit in the 32 KB region | done (measured, "tfw-boot" below); the SPEC row still says "not yet measured" | `mk/boot.mk` `boot-size-check` | `make bootloader` size line, no unit test |
 | DICE evidence, soft root | done (generic) | `boards/frdm-mcxn947/profile.mk` `BOARD_TIERS := soft` | `test/unit/test_dice_evidence.c`: `test_the_soft_root_evidence_frame_matches_the_literal` |
-| DICE evidence on the EdgeLock secure subsystem | not started | none: nothing under `src/hal/cortex-m/mcxn94x/` drives EdgeLock (`hal_soc.c` header) | none |
+| DICE evidence on the EdgeLock secure subsystem (`CRYPTO=enclave`, CAPS tier 5, #426) | done, host-tested only: the DeviceID is made and signs inside ELS from the CDI slot tfw-boot leaves; whether that slot's properties allow HKDF is **not confirmed** until a board run (#426 slice 7) | `boards/frdm-mcxn947/profile.mk:36` `BOARD_TIERS := soft enclave`; `src/crypto/mcxn94x/provider_els.c:62` `tfw_crypto_init`, `:127` `tfw_crypto_sign`; `boot/hal/cortex-m/mcxn94x/boot_els.c:37` `tfw_boot_cdi_tier` | `test/unit/test_mcxn94x_provider_els.c`: `test_the_deviceid_derives_from_the_cdi_slot_not_the_device_key`, `test_sign_is_es256_and_verifies_under_the_exported_key`, `test_another_tier_handoff_derives_nothing`, `test_a_sign_error_deletes_the_slot_and_refuses_after`; `test/unit/test_dice_evidence.c:272` (built as `test_dice_evidence_enclave`): `test_the_enclave_evidence_frame_is_es256_under_the_deviceid`; `boot/hal/cortex-m/mcxn94x/test/test_mcxn_els_boot.c`: `test_the_handoff_names_the_enclave_tier`; `firmware-matrix` and the CI step `make firmware BOARD=frdm-mcxn947 CRYPTO=enclave` build the row |
 | Enrollment through go-xkms into go-trusted-platform | not started on this board | the generic enrollment path only | none on this board: needs an image run on a board |
 | Writing the part over the MCU-Link (pyOCD), record first | partial: recipes written, never run | `boards/frdm-mcxn947/profile.mk` `CM_FLASH_TOOL`, `mk/arch/cortex-m.mk` | none: needs the board |
 | OTA_CONFIRM's request reaches flash | done, host-tested only: a read-modify-write of the platform sector through `tfw_mcxn_flash_update` (#626); a power loss mid-rewrite can lose the platform block ("EEPROM") | `src/hal/cortex-m/mcxn94x/hal_eeprom.c` | `test/unit/test_mcxn94x_eeprom.c`: `test_the_confirm_request_is_programmed_into_the_platform_sector` |
@@ -55,12 +55,11 @@ main on 2026-11-16 (#459). Every test is a `RUN_TEST` in the file named;
    `boot/hal/cortex-m/mcxn94x/mcxn_flash.c` into the platform sector, proved
    by a new case in `test/unit/test_mcxn94x_eeprom.c`; host-only, but it
    touches tfw-boot's platform block, so the design is the owner's call.
-2. **EdgeLock DICE tier**: a driver for the EdgeLock secure subsystem under
-   `src/hal/cortex-m/mcxn94x/` (and the boot side under
-   `boot/hal/cortex-m/mcxn94x/`), a new tier in `profile.mk` `BOARD_TIERS`,
-   proved by a new `test/unit/test_mcxn94x_els.c` against a model; needs the
-   NXP reference manual (nxp.com refused the lane), so an owner decision on
-   the source first, then a board run.
+2. **EdgeLock DICE tier**: **done** (#1445) on the host: the ELS driver
+   `src/hal/cortex-m/mcxn94x/els.c` and its boot side under
+   `boot/hal/cortex-m/mcxn94x/`, proven by `test/unit/test_mcxn94x_els.c`
+   against a model, and the `enclave` tier in `profile.mk` `BOARD_TIERS`
+   (#426); its board run is slice 3's.
 3. **First run on the board**: `make board-record`, `make boot-flash` and
    `make flash` on a FRDM-MCXN947 over the MCU-Link, the link answering on
    LPUART4; needs hardware: the board is at the bench, "Arrived", not yet

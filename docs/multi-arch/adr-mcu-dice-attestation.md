@@ -10,7 +10,8 @@
 > board pages [`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md),
 > [`../boards/nucleo-h563zi.md`](../boards/nucleo-h563zi.md),
 > [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md),
-> [`../boards/esp32p4-poe.md`](../boards/esp32p4-poe.md)
+> [`../boards/esp32p4-poe.md`](../boards/esp32p4-poe.md) ·
+> Last verified: 2026-11-20
 >
 > This ADR records a decision. Nothing it describes for the STM32H5, the
 > nRF54L15 or the ESP32-P4 is built yet; the slices that build it are listed
