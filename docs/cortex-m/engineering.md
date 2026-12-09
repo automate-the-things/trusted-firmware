@@ -101,11 +101,21 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    | Partition | flash | RAM | Source |
    |---|---|---|---|
    | tf-m-extras' example partition (the stub, one IPC service) | 580 B | 576 B | the script before #608 slice 8, ADR #15's F1 table (#483) |
-   | our DICE partition | reported by CI's tfm-secure job (slice 8) | reported by CI's tfm-secure job (slice 8) | `scripts/tfm-measure.sh`, run by the tfm-secure job on its build tree, writes the table to the job summary; no lane has had an Arm toolchain and CMake, so no figure is given here until a green run reports one |
+   | our DICE partition | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) | the link map (`libtfm_app_rot_partition_tfw_dice.a` in `tfm_s.map`), from `scripts/tfm-measure.sh` in CI run 47879440671 (tfm-secure job): TF-M TF-Mv2.3.1 (0b40d7806136), `stm/stm32h573i_dk`, `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119, CMake 3.31.6 |
+
+   The two figures for the partition differ in what they count. The link map
+   counts our archive only: 3536 B of flash and 4151 B of RAM. The difference
+   between the secure image with the partition (86012 B flash, 48824 B RAM)
+   and without it (82340 B flash, 44632 B RAM) also counts the partition's
+   manifest, the SPM's tables for it and alignment: 3672 B (3.5 KiB) of flash
+   and 4192 B (4.0 KiB) of RAM. In the same run BL2 (MCUboot) is 49220 B
+   (48.0 KiB) of flash and 26168 B (25.5 KiB) of RAM, and BL2 with the secure
+   image with the partition 135232 B (132.0 KiB) and 74992 B (73.2 KiB).
 
    The stub had no crypto and no builders; ours links the DICE core, the
-   template walker, the UCCS encoder and the PSA Crypto provider, so the plan's
-   estimate (4 to 6 KB of flash) stands until the CI figure replaces it.
+   template walker, the UCCS encoder and the PSA Crypto provider, and at
+   3.5 KiB of flash by either figure it comes in under the plan's estimate
+   (4 to 6 KB).
    The row #590 `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
    world: it is kept, frozen, as the SAU and NSC fixture QEMU mps2-an505 runs
    (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
