@@ -33,7 +33,7 @@ NEVER_TAGGED = "0001-01-01 00:00:00 +0000 UTC"
 # The stub docker: it answers the calls the script makes from STUB_FIXTURE and
 # appends each argv, as one JSON line, to STUB_RECORD.
 STUB = r'''
-import json, os, sys, time
+import json, os, signal, sys
 
 NEVER_TAGGED = "''' + NEVER_TAGGED + r'''"
 args = sys.argv[1:]
@@ -98,7 +98,7 @@ def inspect(what):
     if what is None:
         sys.exit(1)
     if what.get("hang"):
-        time.sleep(30)
+        signal.pause()  # a daemon that never answers, until the reaper's timeout kills it
     if what.get("tag_fail") and "{{.Metadata.LastTagTime}}" in fmt():
         sys.exit(1)
     out = fmt()
