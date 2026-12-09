@@ -30,6 +30,12 @@
 #define TFW_BOARD_NAME "frdm-imx95-m7"
 #define TFW_BOARD_ID   0x41u   /* provisional */
 
+/* UUIDv5(TFW_SUIT_VENDOR_ID, "frdm-imx95-m7"): the SUIT class id a manifest
+ * for this board names, so the M7's install-time gate (#1440 slice 11) binds.
+ * 1f552c3e-d5c1-5c82-a908-e8c3912522d9. */
+#define TFW_SUIT_CLASS_ID { 0x1fu, 0x55u, 0x2cu, 0x3eu, 0xd5u, 0xc1u, 0x5cu, 0x82u, \
+                            0xa9u, 0x08u, 0xe8u, 0xc3u, 0x91u, 0x25u, 0x22u, 0xd9u }
+
 /* The policy-set and script class ids, UUIDv5(TFW_SUIT_VENDOR_ID,
  * "frdm-imx95-m7/policy") and (..., "frdm-imx95-m7/script")
  * (docs/hsm-self-defence/adr-response-policy-format.md D2): the image links
