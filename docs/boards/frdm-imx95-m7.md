@@ -58,7 +58,7 @@ value is marked TO CONFIRM in the file that states it (the design, section
 | Boot-container image | `IMX_BOOT=1` (#473) links the application at ITCM `0x00000000` and measures it from there. That is where the System Manager loads the container's M7 image and starts it from the vector. The default build links and measures from the `0x00008000` slot. tfw-boot's reserved 32 KiB is not used, because no tfw-boot is built for this board. make tracks no flag, so this build takes its own `BUILD_DIR` (`make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware`). It is refused in the default `build/`, and an `IMX_BOOT` other than 0 or 1 is refused. The container itself is trusted-imx95's | `profile.mk` (`IMX_BOOT`); `scripts/test_provenance.py` (`ItcmSlotBoard`); the design, R12 |
 | Clock | `TFW_CM_CPU_HZ` 800 MHz; the LPUART root at 24 MHz | `board_profile.h`; the design, section 9.4; **to confirm against IMX95RM** |
 | Clocks, pins, power | none set by us: the System Manager on the M33 owns them, reached over SCMI. The SCMI client is called only by `hsm_port.c`'s A1 and A2 actions, host-tested; not in this board's image, whose `profile.mk` does not set `HSM := 1` (question 21) | the design, sections 9.3 and 9.6 |
-| Crypto tier | `BOARD_TIERS := soft` until the EdgeLock Enclave tier lands | `profile.mk`; the design, section 4 |
+| Crypto tier | `BOARD_TIERS := soft ele`: `CRYPTO=ele` links the EdgeLock Enclave provider (`src/crypto/ele/`, tier `TFW_CRYPTO_SOC_ENCLAVE`), built and not run; its init refuses while the MU base is zero (#1440) | `profile.mk`; the design, section 4 |
 | Writing the board | nothing is flashed: the image is loaded into TCM | `profile.mk` |
 
 ## tfw-boot
