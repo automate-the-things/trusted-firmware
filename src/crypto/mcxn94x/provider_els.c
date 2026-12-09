@@ -32,9 +32,7 @@
 
 /* The DeviceID slot: clear of tfw-boot's device key (0), level-0 (2) and
  * CDI (4) slots. */
-#ifndef TFW_ELS_DEVID_SLOT
 #define TFW_ELS_DEVID_SLOT 6u
-#endif
 
 /* The DeviceID's key properties, as slice 4's provider makes the same key:
  * an HKDF output that may only seed KEYGEN, then a signing key. */
