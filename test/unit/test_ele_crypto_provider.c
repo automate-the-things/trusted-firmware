@@ -259,11 +259,12 @@ void test_no_persistent_key_is_requested(void)
     TEST_ASSERT_EQUAL_UINT32(0u, tfw_imx95_ele_model_get()->refused);
 }
 
-void test_tier_is_none_until_ruled(void)
+void test_tier_is_soc_enclave(void)
 {
-    TEST_ASSERT_EQUAL(TFW_CRYPTO_NONE, tfw_crypto_tier());
+    TEST_ASSERT_EQUAL(5, TFW_CRYPTO_SOC_ENCLAVE);
+    TEST_ASSERT_EQUAL(TFW_CRYPTO_SOC_ENCLAVE, tfw_crypto_tier());
     up();
-    TEST_ASSERT_EQUAL(TFW_CRYPTO_NONE, tfw_crypto_tier());
+    TEST_ASSERT_EQUAL(TFW_CRYPTO_SOC_ENCLAVE, tfw_crypto_tier());
 }
 
 int main(void)
@@ -278,6 +279,6 @@ int main(void)
     RUN_TEST(test_counter_hmac_verify_image_are_unsupported);
     RUN_TEST(test_enclave_error_fails_closed);
     RUN_TEST(test_no_persistent_key_is_requested);
-    RUN_TEST(test_tier_is_none_until_ruled);
+    RUN_TEST(test_tier_is_soc_enclave);
     return UNITY_END();
 }

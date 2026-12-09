@@ -173,8 +173,8 @@ tfw_status_t tfw_crypto_init(void)
 
 tfw_crypto_tier_t tfw_crypto_tier(void)
 {
-    /* No enclave tier until it is ruled (slice 5). */
-    return TFW_CRYPTO_NONE;
+    /* The enclave tier (#1440 slice 6): the board's CRYPTO=ele row links this provider. */
+    return TFW_CRYPTO_SOC_ENCLAVE;
 }
 
 uint16_t tfw_crypto_algorithms(void)
