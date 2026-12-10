@@ -11,3 +11,8 @@
   nightly; a pull request already skipped `go-mod-verify` and `xkms-security`.
   Nothing it verifies is dropped. `scripts/test_go_mod_verify_mk.py` proves it
   from make's rule database.
+- **`make scripts-test` runs the ci-template v1.86 suite.**
+  `scripts/test_ci_v186.py` runs `scripts/testdata/ci-v186-tests.py`; until the
+  v1.86 port lands it prints one line naming the missing suite, and it fails
+  once `.github/ci-template-data.json` says v1.86 and the suite is still
+  missing. The toolchain image installs `python3-yaml`, which the suite needs.
