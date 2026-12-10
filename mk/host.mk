@@ -1561,6 +1561,10 @@ $(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c src/tz/tfm/dice
                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The non-secure client end to end: its psa_call hands each call to the partition's dispatch, over the core and the soft provider.
+# The same binary is the partition path's evidence emitter (--emit-alias-cert), which xkms-test's
+# device-attest-01 test runs (#608 slice 6).
+.PHONY: dice-psa-evidence
+dice-psa-evidence: $(HOST_DIR)/test_dice_client_psa
 $(HOST_DIR)/test_dice_client_psa: test/unit/test_dice_client_psa.c src/tz/dice_client_psa.c src/tz/tfm/dice_partition.c \
                                   test/mock/psa_fake.c src/tz/dice_core.c src/tz/dice_crypto_soft.c src/caps/attest.c \
                                   src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
@@ -2210,6 +2214,21 @@ $(HOST_DIR)/test_esp_prov_uds_mutate: test/unit/test_esp_prov_uds_mutate.c src/h
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/prov \
 	    -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_prov_uds_mutate
+
+# The host eFuse simulation tier (#618 slice 11, owner ruling 1881): its own
+# rules, then src/hal/esp32/prov_uds.c's UDS burn over it unchanged, with the
+# HMAC, RNG, ADC lock and log stand-ins of test/mock/esp32/prov/. The fuse
+# floor over it is mk/boot.mk's test_boot_hal_esp32_fuse.
+$(HOST_DIR)/test_efuse_sim: test/unit/test_efuse_sim.c test/mock/esp32/efuse_sim.c \
+                            $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
+HOST_EXTRA_BINS += $(HOST_DIR)/test_efuse_sim
+
+$(HOST_DIR)/test_efuse_sim_uds: test/unit/test_efuse_sim_uds.c test/mock/esp32/efuse_sim.c \
+                                src/hal/esp32/prov_uds.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 \
+	    -Itest/mock/esp32/prov -o $@ $^ $(EXTRA_LDFLAGS)
+HOST_EXTRA_BINS += $(HOST_DIR)/test_efuse_sim_uds
 
 # The ESP32 pin HALs (#163): src/hal/esp32/hal_gpio.c, hal_pulse.c, hal_pwm.c,
 # hal_tone.c and hal_adc.c against the gpio, LEDC and oneshot ADC drivers and

@@ -92,7 +92,7 @@ XKMS_COVERAGE_FLOOR ?= 90
 XKMS_SIM_DIR        ?= $(abspath build/host)
 
 ## xkms-test: run the xkms adapter's tests, all but the e2e package
-xkms-test: tfwsim tfwsim-atecc608a
+xkms-test: tfwsim tfwsim-atecc608a dice-psa-evidence
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) \
 	  $$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) ./... | grep -v '/e2e$$')
 

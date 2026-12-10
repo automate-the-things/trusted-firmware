@@ -1,0 +1,3 @@
+### Added
+
+- **device-attest-01 against the TF-M partition path** (#608 slice 6): `test_dice_client_psa --emit-alias-cert NONCE CERT PUB` writes the alias certificate and DeviceID key the partition path returns (`make dice-psa-evidence`; `make xkms-test` builds it), and `xkms/avr/tz_partition_attest_test.go` hands them to go-xkms v0.65.0-alpha's endorsement path, with a DeviceID certificate the test issues as the provisioning CA. go-xkms accepts the evidence on a policy that permits the soft tier's notSecure state, refuses it on its strictest policy for that state alone, and refuses it for another challenge, another UEID and a changed alias certificate. Refs #608.
