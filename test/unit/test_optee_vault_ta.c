@@ -453,12 +453,7 @@ static void test_a_wiped_handle_stays_not_found_after_later_stores(void)
     tfw_vault_fini(&vault);
 }
 
-/*
- * Store and wipe up to TFW_VAULT_RETIRED_MAX handles, one wipe without
- * memory (its zeroed item counts too) and the last item left live: every
- * handle differs, the next STORE answers OUT_OF_MEMORY, wiping the live item
- * still works and leaves the records at the cap, and fini frees every block.
- */
+/* STORE and WIPE pairs, past what any cap would have allowed. */
 #define PAIRS 1000u
 
 /* (a) A thousand STORE and WIPE pairs all succeed and no handle repeats. */
