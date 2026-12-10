@@ -346,17 +346,17 @@ static void test_handles_are_random_not_sequential(void)
     tfw_vault_fini(&vault);
 }
 
-static void test_a_handle_that_collides_is_drawn_again_then_refused(void)
+static void test_a_stuck_random_source_still_draws_unique_handles(void)
 {
     vault_up(rng_stuck);
     uint8_t h1[HS], h2[HS];
     store_ok(&client_a, "one", h1);
-    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_GENERIC,
-                            tfw_vault_store(&vault, &client_b, (const uint8_t *)"two", 3, h2, HS));
+    store_ok(&client_b, "two", h2);
+    TEST_ASSERT_FALSE(memcmp(h1, h2, HS) == 0);
     uint32_t n = 0;
     uint32_t b = 0;
     TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SUCCESS, tfw_vault_maint_stats(&vault, &maint, &n, &b));
-    TEST_ASSERT_EQUAL_UINT32(1, n);
+    TEST_ASSERT_EQUAL_UINT32(2, n);
     tfw_vault_fini(&vault);
 }
 
@@ -397,38 +397,59 @@ static void test_a_wiped_handle_is_drawn_again_not_reissued(void)
     tfw_vault_fini(&vault);
 }
 
+/* (c) After MAINT_WIPE_ALL, later STOREs never return an earlier handle. */
 static void test_a_handle_wiped_by_wipe_all_is_never_reissued(void)
 {
     vault_up(rng_stuck);
-    uint8_t h1[HS], h2[HS];
-    store_ok(&client_a, "one", h1);
+    uint8_t before[3][HS], after[3][HS];
+    for (size_t i = 0; i < 3; i++) {
+        store_ok(&client_a, "one", before[i]);
+    }
     uint32_t wiped = 0;
     TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SUCCESS, tfw_vault_maint_wipe_all(&vault, &maint, &wiped));
-    TEST_ASSERT_EQUAL_UINT32(1, wiped);
-    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_GENERIC,
-                            tfw_vault_store(&vault, &client_b, (const uint8_t *)"two", 3, h2, HS));
+    TEST_ASSERT_EQUAL_UINT32(3, wiped);
+    TEST_ASSERT_EQUAL_INT32(0, alloc_live);
+    for (size_t i = 0; i < 3; i++) {
+        store_ok(i == 0 ? &client_b : &client_a, "two", after[i]);
+        for (size_t j = 0; j < 3; j++) {
+            TEST_ASSERT_FALSE(memcmp(after[i], before[j], HS) == 0);
+        }
+    }
+    uint8_t out[16];
+    size_t len = sizeof(out);
+    for (size_t j = 0; j < 3; j++) {
+        len = sizeof(out);
+        TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ITEM_NOT_FOUND,
+                                tfw_vault_fetch(&vault, &client_a, before[j], HS, out, &len));
+    }
     tfw_vault_fini(&vault);
 }
 
-static void test_a_wipe_without_memory_still_retires_the_handle(void)
+/* (b) A wiped handle stays not found, to FETCH, WIPE and LIST, after later STOREs. */
+static void test_a_wiped_handle_stays_not_found_after_later_stores(void)
 {
     vault_up(rng_stuck);
-    uint8_t h1[HS], h2[HS];
+    uint8_t h1[HS], h[HS];
     store_ok(&client_a, "one", h1);
-    alloc_fail = 1;
     TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SUCCESS, tfw_vault_wipe(&vault, &client_a, h1, HS));
-    alloc_fail = 0;
-    uint8_t out[16];
-    size_t len = sizeof(out);
-    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ITEM_NOT_FOUND,
-                            tfw_vault_fetch(&vault, &client_a, h1, HS, out, &len));
-    uint32_t n = 1;
-    uint32_t b = 1;
-    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SUCCESS, tfw_vault_maint_stats(&vault, &maint, &n, &b));
-    TEST_ASSERT_EQUAL_UINT32(0, n);
-    TEST_ASSERT_EQUAL_UINT32(0, b);
-    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_GENERIC,
-                            tfw_vault_store(&vault, &client_a, (const uint8_t *)"two", 3, h2, HS));
+    for (size_t i = 0; i < 100; i++) {
+        store_ok(&client_a, "two", h);
+        TEST_ASSERT_FALSE(memcmp(h, h1, HS) == 0);
+        uint8_t out[16];
+        size_t len = sizeof(out);
+        TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ITEM_NOT_FOUND,
+                                tfw_vault_fetch(&vault, &client_a, h1, HS, out, &len));
+        TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_ITEM_NOT_FOUND,
+                                tfw_vault_wipe(&vault, &client_a, h1, HS));
+    }
+    static uint8_t listed[100][HS];
+    size_t len = sizeof(listed);
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SUCCESS,
+                            tfw_vault_list(&vault, &client_a, &listed[0][0], &len));
+    TEST_ASSERT_EQUAL_size_t(sizeof(listed), len);
+    for (size_t i = 0; i < 100; i++) {
+        TEST_ASSERT_FALSE(memcmp(listed[i], h1, HS) == 0);
+    }
     tfw_vault_fini(&vault);
 }
 
@@ -438,33 +459,55 @@ static void test_a_wipe_without_memory_still_retires_the_handle(void)
  * handle differs, the next STORE answers OUT_OF_MEMORY, wiping the live item
  * still works and leaves the records at the cap, and fini frees every block.
  */
-static void test_store_is_refused_once_the_retired_records_reach_the_cap(void)
+#define PAIRS 1000u
+
+/* (a) A thousand STORE and WIPE pairs all succeed and no handle repeats. */
+static void test_a_thousand_store_wipe_pairs_never_repeat_a_handle(void)
 {
-    static uint8_t seen[TFW_VAULT_RETIRED_MAX][HS];
+    static uint8_t seen[PAIRS][HS];
     vault_up(rng_mix);
-    for (size_t i = 0; i < TFW_VAULT_RETIRED_MAX; i++) {
-        store_ok(&client_a, "k", seen[i]);
+    for (size_t i = 0; i < PAIRS; i++) {
+        store_ok(i % 2 == 0 ? &client_a : &client_b, "k", seen[i]);
+        TEST_ASSERT_EQUAL_HEX32(
+            TFW_VAULT_TA_SUCCESS,
+            tfw_vault_wipe(&vault, i % 2 == 0 ? &client_a : &client_b, seen[i], HS));
+    }
+    for (size_t i = 0; i < PAIRS; i++) {
         for (size_t j = 0; j < i; j++) {
             TEST_ASSERT_NOT_EQUAL(0, memcmp(seen[i], seen[j], HS));
         }
-        if (i + 1 < TFW_VAULT_RETIRED_MAX) {
-            alloc_fail = (i == 1);
-            TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SUCCESS,
-                                    tfw_vault_wipe(&vault, &client_a, seen[i], HS));
-            alloc_fail = 0;
-        }
     }
-    uint8_t h[HS];
-    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_OUT_OF_MEMORY,
-                            tfw_vault_store(&vault, &client_b, (const uint8_t *)"k", 1, h, HS));
-    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SUCCESS,
-                            tfw_vault_wipe(&vault, &client_a, seen[TFW_VAULT_RETIRED_MAX - 1], HS));
-    TEST_ASSERT_EQUAL_INT32(TFW_VAULT_RETIRED_MAX, alloc_live);
-    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_OUT_OF_MEMORY,
-                            tfw_vault_store(&vault, &client_a, (const uint8_t *)"k", 1, h, HS));
-    TEST_ASSERT_EQUAL_INT32(TFW_VAULT_RETIRED_MAX, alloc_live);
+    tfw_vault_fini(&vault);
+}
+
+/* (d) STORE and WIPE pairs do not grow the memory held: a wipe frees the item. */
+static void test_store_wipe_pairs_do_not_grow_memory(void)
+{
+    vault_up(rng_stuck);
+    uint8_t keep[HS], h[HS];
+    store_ok(&client_a, "kept", keep);
+    TEST_ASSERT_EQUAL_INT32(1, alloc_live);
+    for (size_t i = 0; i < PAIRS; i++) {
+        store_ok(&client_b, "k", h);
+        TEST_ASSERT_EQUAL_INT32(2, alloc_live);
+        TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SUCCESS, tfw_vault_wipe(&vault, &client_b, h, HS));
+        TEST_ASSERT_EQUAL_INT32(1, alloc_live);
+    }
     tfw_vault_fini(&vault);
     TEST_ASSERT_EQUAL_INT32(0, alloc_live);
+}
+
+/* The serial never wraps: at its last value STORE is refused and keeps nothing. */
+static void test_store_is_refused_when_the_serial_would_wrap(void)
+{
+    vault_up(rng_mix);
+    vault.serial = UINT64_MAX;
+    uint8_t h[HS];
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_GENERIC,
+                            tfw_vault_store(&vault, &client_a, (const uint8_t *)"k", 1, h, HS));
+    TEST_ASSERT_EQUAL_INT32(0, alloc_live);
+    TEST_ASSERT_TRUE(vault.serial == UINT64_MAX);
+    tfw_vault_fini(&vault);
 }
 
 static void test_store_refuses_bad_parameters_and_keeps_nothing(void)
@@ -1051,7 +1094,7 @@ static void test_no_key_operation_is_linked(void)
 {
     /*
      * The crypto mock's handles stay at zero across a whole round trip: the
-     * one live block is the wiped handle's retired record (freed by ta_down).
+     * wipe frees the item, so no block is left live.
      */
     TEEC_Session s;
     uint8_t h[HS];
@@ -1059,7 +1102,7 @@ static void test_no_key_operation_is_linked(void)
     ta_open(&s, 0x11);
     TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_store(&s, "abc", 3, h));
     TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_wipe(&s, h));
-    TEST_ASSERT_EQUAL_INT(1, tfw_tee_mock_live);
+    TEST_ASSERT_EQUAL_INT(0, tfw_tee_mock_live);
     TEST_ASSERT_EQUAL_UINT(0, tfw_tee_session_mock.opens);
     TEST_ASSERT_EQUAL_UINT(0, tfw_tee_session_mock.app_id_reads);
     TEEC_CloseSession(&s);
@@ -1163,10 +1206,26 @@ static void test_a_wiped_handle_that_still_fetches_fails_vault_wipe(void)
 
 static void test_a_reused_handle_fails_vault_handle_fresh(void)
 {
+    /*
+     * The TA cannot reuse a handle, so a TA that does is faked: STORE and WIPE
+     * answer success without it, and every STORE hands back the same bytes.
+     */
     vault_check_up(TFW_VAULT_DATA_SIZE);
-    tfw_gp_mock.stuck_random = 1;
+    tfw_gp_mock.skip_cmds = (1u << TFW_VAULT_TA_CMD_STORE) | (1u << TFW_VAULT_TA_CMD_WIPE);
     TEST_ASSERT_NOT_EQUAL(0, vault_run());
     TEST_ASSERT_TRUE(vault_says("tfw-ta-check: FAIL vault-handle-fresh"));
+    tfw_gp_mock.skip_cmds = 0;
+    vault_check_down();
+}
+
+/* A stuck random source still gives eight different handles: the serial differs. */
+static void test_a_stuck_random_source_still_passes_vault_handle_fresh(void)
+{
+    vault_check_up(TFW_VAULT_DATA_SIZE);
+    tfw_gp_mock.stuck_random = 1;
+    vault_run();
+    TEST_ASSERT_TRUE(vault_says("tfw-ta-check: ok vault-handle-fresh"));
+    tfw_gp_mock.stuck_random = 0;
     vault_check_down();
 }
 
@@ -1244,11 +1303,13 @@ int main(void)
     RUN_TEST(test_another_clients_handle_answers_not_found);
     RUN_TEST(test_list_answers_only_the_callers_handles);
     RUN_TEST(test_handles_are_random_not_sequential);
-    RUN_TEST(test_a_handle_that_collides_is_drawn_again_then_refused);
+    RUN_TEST(test_a_stuck_random_source_still_draws_unique_handles);
     RUN_TEST(test_a_wiped_handle_is_drawn_again_not_reissued);
     RUN_TEST(test_a_handle_wiped_by_wipe_all_is_never_reissued);
-    RUN_TEST(test_a_wipe_without_memory_still_retires_the_handle);
-    RUN_TEST(test_store_is_refused_once_the_retired_records_reach_the_cap);
+    RUN_TEST(test_a_wiped_handle_stays_not_found_after_later_stores);
+    RUN_TEST(test_a_thousand_store_wipe_pairs_never_repeat_a_handle);
+    RUN_TEST(test_store_wipe_pairs_do_not_grow_memory);
+    RUN_TEST(test_store_is_refused_when_the_serial_would_wrap);
     RUN_TEST(test_store_refuses_bad_parameters_and_keeps_nothing);
     RUN_TEST(test_maintenance_is_refused_to_ordinary_sessions);
     RUN_TEST(test_maintenance_identity_counts_and_wipes_all);
@@ -1273,6 +1334,7 @@ int main(void)
     RUN_TEST(test_a_fetch_that_returns_other_bytes_fails_vault_store_fetch);
     RUN_TEST(test_a_wiped_handle_that_still_fetches_fails_vault_wipe);
     RUN_TEST(test_a_reused_handle_fails_vault_handle_fresh);
+    RUN_TEST(test_a_stuck_random_source_still_passes_vault_handle_fresh);
     RUN_TEST(test_a_heap_larger_than_the_build_fails_vault_store_over);
     RUN_TEST(test_an_error_from_the_tee_not_the_ta_fails_vault_maint_refused);
     RUN_TEST(test_no_session_answers_minus_one_and_says_why);
