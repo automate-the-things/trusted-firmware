@@ -102,6 +102,22 @@ class TfmFlashTest(unittest.TestCase):
         env = (self.work / "flash" / "layout.env").read_text()
         self.assertEqual(env.split(), ["BL2_AT=0x0C000000", "S_AT=0x0C010000", "NS_AT=0x08100000"])
 
+    def test_layout_target_runs_the_checked_layout(self):
+        rc, out = self.make("tfm-layout", dry=True)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f'scripts/tfm-flash-layout.sh "stm/stm32h573i_dk" "{self.work}" 0x0C000000 0x08000000', out)
+        self.assertIn(f"scripts/tfm-layout-check.sh 0x0C000000 0x08000000 {FLASH_TOTAL}", out)
+        rc, out = self.make("tfm-layout")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.split(), ["BL2_AT=0x0C000000", "S_AT=0x0C010000", "NS_AT=0x08100000"])
+
+    def test_layout_missing_macro_fails(self):
+        inc = self.work / "tf-m" / "platform" / "ext" / "target" / "stm" / "stm32h573i_dk" / "include"
+        (inc / "flash_layout.h").write_text(LAYOUT.replace("FLASH_AREA_1_OFFSET", "FLASH_AREA_NS_OFFSET"))
+        rc, out = self.make("tfm-layout")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("does not define FLASH_AREA_1_OFFSET", out)
+
     def test_refuses_without_record(self):
         self.image_set()
         rc, out = self.flash()
@@ -169,6 +185,44 @@ class TfmFlashTest(unittest.TestCase):
         self.assertIn("REFUSED", out)
         self.assertEqual(self.calls(), [])
 
+
+
+class TfmLayoutCheck(unittest.TestCase):
+    GOOD = "BL2_AT=0x0C000000\nS_AT=0x0C010000\nNS_AT=0x08100000\n"
+
+    def check(self, text):
+        r = subprocess.run(["scripts/tfm-layout-check.sh", "0x0C000000", "0x08000000", str(FLASH_TOTAL)], cwd=REPO,
+                           input=text, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout, r.stderr
+
+    def test_passes_a_good_layout_through(self):
+        rc, out, err = self.check(self.GOOD)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, self.GOOD)
+
+    def test_refuses_a_missing_address(self):
+        rc, _, err = self.check("BL2_AT=0x0C000000\nNS_AT=0x08100000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("no S_AT", err)
+
+    def test_refuses_a_duplicate_address(self):
+        rc, _, err = self.check("BL2_AT=0x0C010000\nS_AT=0x0C010000\nNS_AT=0x08100000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("the same address", err)
+        rc, _, err = self.check("BL2_AT=0x0C000000\nS_AT=0x0C010000\nNS_AT=0x08010000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("the same flash offset", err)
+        rc, _, err = self.check(self.GOOD + "NS_AT=0x08100000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("NS_AT given twice", err)
+
+    def test_refuses_an_address_outside_the_flash(self):
+        rc, _, err = self.check("BL2_AT=0x0C000000\nS_AT=0x0C010000\nNS_AT=0x08200000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("NS_AT 0x08200000 is outside the flash", err)
+        rc, _, err = self.check("BL2_AT=0x08000000\nS_AT=0x0C010000\nNS_AT=0x08100000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("BL2_AT 0x08000000 is outside the flash", err)
 
 
 class HwTestTfmWiring(unittest.TestCase):
