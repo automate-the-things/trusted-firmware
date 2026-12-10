@@ -503,10 +503,16 @@ static void test_store_is_refused_when_the_serial_would_wrap(void)
     vault_up(rng_mix);
     vault.serial = UINT64_MAX;
     uint8_t h[HS];
+    uint8_t out[HS];
+    size_t len = sizeof(out);
+    memset(h, 0x5A, sizeof(h));
     TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_GENERIC,
                             tfw_vault_store(&vault, &client_a, (const uint8_t *)"k", 1, h, HS));
+    TEST_ASSERT_EACH_EQUAL_HEX8(0x5A, h, sizeof(h));
     TEST_ASSERT_EQUAL_INT32(0, alloc_live);
     TEST_ASSERT_TRUE(vault.serial == UINT64_MAX);
+    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_SUCCESS, tfw_vault_list(&vault, &client_a, out, &len));
+    TEST_ASSERT_EQUAL_size_t(0, len);
     tfw_vault_fini(&vault);
 }
 
@@ -1069,27 +1075,6 @@ static void test_destroy_wipes_every_item(void)
     ta_down();
 }
 
-static void test_a_store_whose_handle_draw_fails_keeps_nothing(void)
-{
-    TEEC_Session s;
-    uint8_t h[HS];
-    uint8_t out[HS];
-    size_t len = sizeof(out);
-    ta_up();
-    ta_open(&s, 0x11);
-    memset(h, 0x5A, sizeof(h));
-    tfw_gp_mock.stuck_random = 1;
-    TEST_ASSERT_EQUAL_HEX32(TFW_VAULT_TA_GENERIC, ta_store(&s, "lost", 4, h));
-    TEST_ASSERT_EACH_EQUAL_HEX8(0x5A, h, sizeof(h));
-    tfw_gp_mock.stuck_random = 0;
-    TEST_ASSERT_EQUAL_HEX32(TEEC_SUCCESS, ta_list(&s, out, &len));
-    TEST_ASSERT_EQUAL_size_t(0, len);
-    TEST_ASSERT_EQUAL_INT(0, tfw_tee_mock_live);
-    TEST_ASSERT_EQUAL_UINT(0, tfw_tee_mock_frees_dirty);
-    TEEC_CloseSession(&s);
-    ta_down();
-}
-
 static void test_no_key_operation_is_linked(void)
 {
     /*
@@ -1208,7 +1193,7 @@ static void test_a_reused_handle_fails_vault_handle_fresh(void)
 {
     /*
      * The TA cannot reuse a handle, so a TA that does is faked: STORE and WIPE
-     * answer success without it, and every STORE hands back the same bytes.
+     * answer success without it, so every STORE leaves the cleared handle as it was.
      */
     vault_check_up(TFW_VAULT_DATA_SIZE);
     tfw_gp_mock.skip_cmds = (1u << TFW_VAULT_TA_CMD_STORE) | (1u << TFW_VAULT_TA_CMD_WIPE);
@@ -1328,7 +1313,6 @@ int main(void)
     RUN_TEST(test_an_unknown_command_id_is_not_supported);
     RUN_TEST(test_a_failed_identity_read_refuses_every_command);
     RUN_TEST(test_destroy_wipes_every_item);
-    RUN_TEST(test_a_store_whose_handle_draw_fails_keeps_nothing);
     RUN_TEST(test_no_key_operation_is_linked);
     RUN_TEST(test_the_vault_check_passes_every_case_against_the_ta);
     RUN_TEST(test_a_fetch_that_returns_other_bytes_fails_vault_store_fetch);
