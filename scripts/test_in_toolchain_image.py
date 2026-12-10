@@ -314,6 +314,21 @@ class TestInToolchainImage(unittest.TestCase):
         self.assertFalse([v for v in flag_values(run, "-v") if ":/m/" in v], run)
         self.assertTrue(run[-1].startswith("for d in /c/*"), run[-1])
 
+    def test_seed_expands_in_the_container_not_on_the_host(self):
+        # The seed is built double-quoted with escaped `$`: every expansion
+        # reaches the container's sh as text, none is made by the host's bash.
+        seed = self.seed_script("pr")
+        for text in ("/m/$k ]", "$(du -sk /c/$k", "$(ls -A /c/$k", "$((${c:-0} * 4))", '"${m:-0}"', "cp -a /m/$k/. /c/$k/"):
+            self.assertIn(text, seed)
+
+    def test_seed_carries_no_lint_suppression(self):
+        # Project rule: a lint suppression is never added to pass a gate.
+        with open(SCRIPT) as f:
+            text = f.read()
+        block = text[text.index("  seed=\n"):text.index("  margs=()")]
+        self.assertIn("seed+=", block)
+        self.assertNotIn("shellcheck", block)
+
     def test_cache_off_bridge_modcache_in_var_tmp(self):
         p, calls = self.run_script(IN_IMAGE_NETWORK="bridge")
         self.assertEqual(p.returncode, 0, p.stderr)
