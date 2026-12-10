@@ -3510,6 +3510,208 @@ static void test_the_mega_answers_and_attests_over_tcp(elf_firmware_t *boot,
     check(eth_overrun == 0, "no W5100 frame ran past four bytes under its select");
 }
 
+/* net-dhcp: the ETH=1 DHCP=1 image takes its address from the harness, which
+ * plays the DHCP server on the W5100 model's socket 1 (as test_dhcp_w5100
+ * does) and the TCP endpoint on socket 0. RFC 5737 addresses throughout. The
+ * NAK and decline paths are the unit tests' (test_dhcp, test_link_dhcp). */
+#define DHCP_MSG_LEN    300u                 /* the client pads to the BOOTP minimum */
+#define DHCP_LEASE_S    8u                   /* T1 at 4 s: inside the cycle budget */
+#define DHCP_CYCLES(s)  ((uint64_t)(s) * F_CPU_HZ)
+#define W5X_COMMON_SIPR 0x000Fu              /* the W5100's source IP */
+#define W5X_SN_MODEL_PORT  0x04u
+#define W5X_SN_MODEL_DIPR  0x0Cu
+#define W5X_SN_MODEL_DPORT 0x10u
+#define W5X_SR_UDP_MODEL   0x22u
+
+static const uint8_t dhcp_server[4] = { 192u, 0u, 2u, 1u };
+static const uint8_t dhcp_offered[4] = { 192u, 0u, 2u, 50u };
+static const uint8_t dhcp_endpoint[4] = { 192u, 0u, 2u, 10u };
+static uint8_t  dhcp_msg[2u * DHCP_MSG_LEN];
+static uint16_t dhcp_msg_n;
+static int      dhcp_probe_seen;
+static uint8_t  dhcp_probe_sipr[4];
+
+/* The network block asking for a lease: flags bit 0, no address of its own. */
+static void provision_netcfg_dhcp(void)
+{
+    uint8_t raw[TFW_NETCFG_LEN];
+    uint16_t crc;
+    static const uint8_t mac[6] = { 0x02u, 0x54u, 0x46u, 0x57u, 0x00u, 0x02u };
+    avr_eeprom_desc_t d = { .ee = raw, .offset = TFW_NETCFG_ADDR, .size = TFW_NETCFG_LEN };
+
+    memset(raw, 0, sizeof raw);
+    raw[0] = 'T'; raw[1] = 'F'; raw[2] = 'N'; raw[3] = 'C';
+    raw[4] = TFW_NETCFG_VERSION;
+    raw[5] = TFW_NETCFG_DHCP;
+    memcpy(&raw[6], mac, sizeof mac);
+    memcpy(&raw[24], dhcp_endpoint, 4u);
+    raw[28] = (uint8_t)(9000u >> 8); raw[29] = (uint8_t)(9000u & 0xFFu);
+    crc = tfw_crc16(raw, 30u);
+    raw[30] = (uint8_t)(crc & 0xFFu);
+    raw[31] = (uint8_t)(crc >> 8);
+    avr_ioctl(avr, AVR_IOCTL_EEPROM_SET, &d);
+}
+
+static uint16_t sock1_16(uint16_t off)
+{
+    uint16_t v;
+
+    w5x_model_socket(1u);
+    v = w5x_model_sock16(off);
+    w5x_model_socket(0u);
+    return v;
+}
+
+static uint8_t sock1_8(uint16_t off)
+{
+    uint8_t v;
+
+    w5x_model_socket(1u);
+    v = w5x_model_sock(off);
+    w5x_model_socket(0u);
+    return v;
+}
+
+/* A whole client message is on the wire (socket 0 is idle meanwhile). */
+static int dhcp_sent(void)
+{
+    if (dhcp_msg_n < sizeof dhcp_msg) {
+        dhcp_msg_n = (uint16_t)(dhcp_msg_n +
+                                w5x_model_peer_recv(&dhcp_msg[dhcp_msg_n],
+                                                    (uint16_t)(sizeof dhcp_msg - dhcp_msg_n)));
+    }
+    return dhcp_msg_n >= DHCP_MSG_LEN;
+}
+
+/* The client's message type (option 53, first after the cookie), or 0. */
+static uint8_t dhcp_wait_msg(uint64_t cycles)
+{
+    dhcp_msg_n = 0u;
+    run_until_cycles(dhcp_sent, cycles);
+    if (dhcp_msg_n != DHCP_MSG_LEN || sock1_16(W5X_SN_MODEL_DPORT) != 67u ||
+        dhcp_msg[0] != 1u || dhcp_msg[240] != 53u || dhcp_msg[241] != 1u) {
+        return 0u;
+    }
+    return dhcp_msg[242];
+}
+
+/* The server's answer to the last client message, on socket 1. */
+static void dhcp_reply(uint8_t type)
+{
+    uint8_t  d[8u + DHCP_MSG_LEN];
+    uint8_t *m = d + 8u;
+    uint16_t n = 240u;
+
+    memset(d, 0, sizeof d);
+    m[0] = 2u; m[1] = 1u; m[2] = 6u;
+    memcpy(m + 4, dhcp_msg + 4, 4u);                         /* xid */
+    memcpy(m + 16, dhcp_offered, 4u);                        /* yiaddr */
+    memcpy(m + 20, dhcp_server, 4u);                         /* siaddr */
+    memcpy(m + 28, dhcp_msg + 28, 6u);                       /* chaddr */
+    m[236] = 99u; m[237] = 130u; m[238] = 83u; m[239] = 99u;
+    m[n++] = 53u; m[n++] = 1u; m[n++] = type;
+    m[n++] = 54u; m[n++] = 4u; memcpy(m + n, dhcp_server, 4u); n += 4u;
+    m[n++] = 51u; m[n++] = 4u;
+    m[n++] = 0u; m[n++] = 0u; m[n++] = 0u; m[n++] = (uint8_t)DHCP_LEASE_S;
+    m[n++] = 1u; m[n++] = 4u;
+    m[n++] = 255u; m[n++] = 255u; m[n++] = 255u; m[n++] = 0u;
+    m[n++] = 3u; m[n++] = 4u; memcpy(m + n, dhcp_server, 4u); n += 4u;
+    m[n++] = 255u;
+    memcpy(d, dhcp_server, 4u);
+    d[4] = 0u; d[5] = 67u;
+    d[6] = (uint8_t)(DHCP_MSG_LEN >> 8); d[7] = (uint8_t)(DHCP_MSG_LEN & 0xFFu);
+    w5x_model_socket(1u);
+    w5x_model_peer_send(d, (uint16_t)sizeof d);
+    w5x_model_socket(0u);
+}
+
+/* The probe: socket 1 sends to the offered address (port 9) and its ARP
+ * goes unanswered; the source address then is still none. */
+static int dhcp_probed(void)
+{
+    if (!dhcp_probe_seen && sock1_16(W5X_SN_MODEL_DPORT) == 9u) {
+        w5x_model_socket(1u);
+        dhcp_probe_seen = 1;
+        for (unsigned i = 0u; i < 4u; i++) {
+            dhcp_probe_seen &= w5x_model_sock((uint16_t)(W5X_SN_MODEL_DIPR + i)) ==
+                               dhcp_offered[i];
+            dhcp_probe_sipr[i] = w5x_model_common((uint16_t)(W5X_COMMON_SIPR + i));
+        }
+        w5x_model_socket(0u);
+    }
+    return dhcp_probe_seen;
+}
+
+static int sipr_is(const uint8_t *ip)
+{
+    for (unsigned i = 0u; i < 4u; i++) {
+        if (w5x_model_common((uint16_t)(W5X_COMMON_SIPR + i)) != ip[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void test_the_mega_takes_a_lease_and_renews_it_beside_the_connection(
+    elf_firmware_t *boot, elf_firmware_t *app)
+{
+    static const uint8_t none[4] = { 0u, 0u, 0u, 0u };
+    uint8_t out[256], outlen = 0u, seq = 0u, type;
+    int     st, dialled = 1;
+
+    printf("store row, DHCP=1: the Mega takes a lease, dials from it and renews it:\n");
+    build_image(app, 2u, -1);
+    tfw_nor_model_reset();
+    nor_overrun = 0;
+    build_eeprom_state(TFW_BOOT_STATE_GOOD, TFW_BOOT_OTA_IDLE);
+    boot_with_store(boot, 2u);
+    provision_netcfg_dhcp();
+    attach_eth();
+    w5x_model_arp_silent(dhcp_offered);      /* nobody else holds the address */
+    dhcp_probe_seen = 0;
+    check(run_until(app_booted, boot_store_budget()), "the image boots");
+
+    /* DISCOVER (1 s + up to 9 s after start) -> OFFER, REQUEST -> ACK. */
+    type = dhcp_wait_msg(DHCP_CYCLES(12u));
+    check(type == 1u, "a DHCPDISCOVER goes out on socket 1 to port 67");
+    check(sock1_16(W5X_SN_MODEL_PORT) == 68u, "from port 68");
+    check(sipr_is(none), "with no address of its own");
+    dhcp_reply(2u);
+    type = dhcp_wait_msg(DHCP_CYCLES(2u));
+    check(type == 3u, "the OFFER is answered with a DHCPREQUEST");
+    dhcp_reply(5u);
+
+    /* The probe of the offered address before the address is used. */
+    check(run_until_cycles(dhcp_probed, DHCP_CYCLES(5u)) < DHCP_CYCLES(5u) && dhcp_probe_seen,
+          "the ACK is followed by a probe of the offered address");
+    check(memcmp(dhcp_probe_sipr, none, 4u) == 0, "sent before the address is taken");
+
+    /* The connection, from the leased address. */
+    check(run_until(net_up, BUDGET_NET_UP * 4L),
+          "it connects out through the W5100 and the harness takes the connection");
+    check(sipr_is(dhcp_offered), "from the leased address");
+    for (unsigned i = 0u; i < 4u; i++) {
+        dialled &= w5x_model_sock((uint16_t)(W5X_SN_MODEL_DIPR + i)) == dhcp_endpoint[i];
+    }
+    check(dialled, "to the provisioned endpoint");
+    st = net_exchange_rsp(++seq, TFW_CMD_CAPS, NULL, 0u, BUDGET_NET_FRAME, out, &outlen);
+    check(st == TFW_OK && outlen > 0u, "CAPS over TCP answers");
+
+    /* T1 (half the 8 s lease): the renewal goes beside the connection. */
+    type = dhcp_wait_msg(DHCP_CYCLES(DHCP_LEASE_S));
+    check(type == 3u, "at T1 a renewing DHCPREQUEST goes out");
+    check(sock1_8(0x03u) == W5X_SR_UDP_MODEL && sock1_16(W5X_SN_MODEL_PORT) == 68u,
+          "on socket 1, UDP port 68");
+    check(memcmp(&dhcp_msg[12], dhcp_offered, 4u) == 0, "naming the lease as ciaddr");
+    check(w5x_model_sock(W5X_S0_SR) == W5X_SR_ESTAB, "while socket 0 stays ESTABLISHED");
+    dhcp_reply(5u);
+    st = net_exchange(++seq, TFW_CMD_CAPS, NULL, 0u, BUDGET_NET_FRAME);
+    check(st == TFW_OK, "CAPS answers after the renewal");
+    check(sipr_is(dhcp_offered) && w5x_model_sock(W5X_S0_SR) == W5X_SR_ESTAB,
+          "on the same address and connection");
+    check(eth_overrun == 0, "no W5100 frame ran past four bytes under its select");
+}
+
 /* ------------------------------------------------ net-identity (#55 slice 3)
  *
  * The soft-root row over the network: the identity a verifier enrols over TCP
@@ -3758,6 +3960,12 @@ int main(int argc, char **argv)
     }
     if (argc > 3 && strcmp(argv[3], "net-attest") == 0) {
         test_the_mega_answers_and_attests_over_tcp(&boot, &app);
+        store_bus_report();
+        printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
+        return failures ? 1 : 0;
+    }
+    if (argc > 3 && strcmp(argv[3], "net-dhcp") == 0) {
+        test_the_mega_takes_a_lease_and_renews_it_beside_the_connection(&boot, &app);
         store_bus_report();
         printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
         return failures ? 1 : 0;
