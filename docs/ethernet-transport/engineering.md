@@ -89,7 +89,10 @@ left needs a board, another project or an owner decision.
    these connections and its SPEC names the seam. That is its repository's
    work, and it is proved there; slice 1 then proves it end to end.
 3. **Owner decision, answered.** The Nano stays an Ethernet reference board:
-   option (a) of the ADR's 328P budget (#55 Q1, ruling 1881, 2026-12-09). Its
+   option (a) of the ADR's 328P budget (#55 Q1), settled by the owner rulings
+   of 2026-10-17: the #51 328P proposal was accepted with an element-tier
+   budget of 28 672 bytes, and network OTA over the W5x00 is required on every
+   board, the 328P included. Its
    budget is the 28 672-byte application region and its element tier with
    `ETH=1` fits ([Flash and RAM](#flash-and-ram)). The
    [ADR](adr-wire-protocol-over-w5x00.md) is ACCEPTED on ruling 1881 TF-1
@@ -176,7 +179,7 @@ change to `shipped` is the owner's.
 
 Measured with avr-gcc 14.2.0 by `make firmware`'s size check, against each
 board's flash and RAM budgets: 28 672 and 1 024 bytes on the ATmega328P
-(#55 Q1, ruling 1881: the flash budget is the application region below
+(#55 Q1, owner rulings of 2026-10-17: the flash budget is the application region below
 tfw-boot), 65 536 and 2 048 on the ATmega2560. The 328P rows were measured on
 the #55 Q1 branch, the Mega's on main 48d85486. The Mega builds `ETH=1` by
 default, so its serial-only rows pass `ETH=0`; `auto` is the default crypto.
@@ -196,7 +199,7 @@ default, so its serial-only rows pass `ETH=0`; `auto` is the default crypto.
 
 Owner ruling 2026-10-17 made the 328P element-only and refuses
 `CRYPTO=soft` on it at build time. Its one tier, the element, builds Ethernet
-since #55 Q1 (option (a), ruling 1881): the flash budget is the 28 672-byte
+since #55 Q1 (option (a), owner rulings of 2026-10-17): the flash budget is the 28 672-byte
 application region, and 112 bytes of RAM were trimmed to fit. The handoff
 keeps no CDI copy on a tier whose provider never reads one
 (`src/core/handoff_cdi_none.c`, 32 bytes), and the 328P's UART rings are 32

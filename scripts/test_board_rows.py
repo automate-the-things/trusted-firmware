@@ -32,7 +32,7 @@ class NanoRowsTest(unittest.TestCase):
         got = make("firmware-matrix-list")
         self.assertEqual(0, got.returncode, got.stderr)
         nano = [line.split() for line in got.stdout.splitlines() if line.startswith("atmega328p ")]
-        # The element tier, and the same with Ethernet on either shield (#55 Q1, ruling 1881).
+        # The element tier, and the same with Ethernet on either shield (#55 Q1, owner rulings of 2026-10-17).
         self.assertEqual([["atmega328p", "atecc608a"],
                           ["atmega328p", "atecc608a", "ETH=1"],
                           ["atmega328p", "atecc608a", "ETH=1", "ETH_CHIP=w5500"]], nano)

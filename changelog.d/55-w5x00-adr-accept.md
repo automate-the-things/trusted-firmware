@@ -6,5 +6,6 @@
   identity, the DHCP lease renews on socket 1 beside the connection
   (Q-DHCP-1), and `DHCP=1` (off), `SYS_INFO` (off the Ethernet allow-list) and
   `tfw.DerivedMAC`'s `id` (the serial) keep their defaults. The ADR's 328P
-  budget section and follow-ups record option (a) and the answers. The run on
+  budget section and follow-ups record option (a), which the owner rulings of
+  2026-10-17 settle (not 1881), and the answers. The run on
   the Mega, its enrolment and the seam end to end still need the bench.
