@@ -33,8 +33,10 @@
    ci-template v1.59: a listing short of its total_count is a lower bound,
    counted and still chosen from, with a ::notice (C8, C9, C12, C13).
 8. Codex round 1 P1 on #1042: the balancing decision is run against a fake
-   API with run and job lists per URL: the lower of hosted use H/HS and
-   self-hosted use max(S1/C1, S2/C2) wins and a tie goes self-hosted; one
+   API with run and job lists per URL. v1.85.2 (ruling 1914): hosted first,
+   so the run goes hosted while H < HS; the Dells are full when S1 >= C1,
+   when S2 plus this run's RUN_D bigdisk-docker jobs passes C2, or when a
+   self-hosted job of this repository is queued; one
    full pool sends the run to the other, both full take the shorter queue
    and equal queues go self-hosted; uncounted jobs stay uncounted; a fork's head
    stays hosted where self-hosted would win, and so does an event the
@@ -413,14 +415,13 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_85_1(self):
+    def test_header_names_v1_86_0(self):
         # The file opens with the template's own one-line title; its changelog
-        # follows on the next lines (v1.85.1 changes only the version line, so
-        # v1.85.0's entry opens the changelog).
+        # follows on the next lines, v1.86.0's entry first.
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.85.1 — canonical CI for all first-party Go repos.\n")
-            self.assertTrue(f.readline().startswith("# v1.85.0 (Tenant Agent order"))
+                             "# ci-template: v1.86.0 — canonical CI for all first-party Go repos.\n")
+            self.assertTrue(f.readline().startswith("# v1.86.0 (owner ruling 1926"))
 
     def test_merge_group_trigger_and_gate(self):
         # v1.64: a merge_group trigger (checks_requested), and CI Gate keeps
@@ -567,18 +568,21 @@ class OverflowShortList(unittest.TestCase):
             [["runs?status=queued", 200, runs()],
              ["runs?status=in_progress&per_page=100&page=1", 200, runs(101, total=5)],
              ["runs?status=in_progress&per_page=100&page=2", 200, runs(total=5)],
-             ["runs/101/jobs", 200, jobs(*[jobj(101, "in_progress", HOSTED_LABELS) for _ in range(9)])]])
+             ["runs/101/jobs", 200, jobs(*[jobj(101, "in_progress", HOSTED_LABELS) for _ in range(10)])]])
         self.assertEqual(outputs, SELF_OUT, out)
-        for s in ("::notice::", "1 of 5 entries", "lower bound", "hosted 9 of CI_HOSTED_SHARE=10"):
+        for s in ("::notice::", "1 of 5 entries", "lower bound", "hosted 10 of CI_HOSTED_SHARE=10"):
             self.assertIn(s, out)
 
     def test_c9_short_job_list_is_a_lower_bound_still_chosen(self):
+        # v1.85.2 (ruling 1914): hosted first, so the counted 10 hosted jobs
+        # put hosted at its share and the lower bound still picks the Dells.
         out, outputs = self.short(
             pool(h=1)[:2] + [["runs/101/jobs?filter=latest&per_page=100&page=1", 200,
-                              jobs(jobj(101, "in_progress", HOSTED_LABELS), total=4)],
-                             ["runs/101/jobs?filter=latest&per_page=100&page=2", 200, jobs(total=4)]])
+                              jobs(*[jobj(101, "in_progress", HOSTED_LABELS) for _ in range(10)], total=13)],
+                             ["runs/101/jobs?filter=latest&per_page=100&page=2", 200, jobs(total=13)]])
         self.assertEqual(outputs, SELF_OUT, out)
-        for s in ("::notice::", "runs/101/jobs?filter=latest: 1 of 4 entries", "lower bound"):
+        for s in ("::notice::", "runs/101/jobs?filter=latest: 10 of 13 entries", "lower bound",
+                  "the hosted pool is full (10 of 10)"):
             self.assertIn(s, out)
 
     def test_c12_short_queued_list_hosted_full_goes_self_hosted(self):
@@ -628,8 +632,10 @@ class OverflowShortList(unittest.TestCase):
     def test_same_repository_head_reads_the_pool(self):
         out, outputs = self.select(event="pull_request", head="o/r")
         self.assertNotIn("::warning::", out)
-        self.assertIn("::notice::runner selection: use hosted 0/12", out)
-        self.assertEqual(outputs, SELF_OUT, out)
+        # v1.85.2 (ruling 1914): an idle repository goes hosted first.
+        self.assertIn("::notice::runner selection: hosted first (ruling 1914): hosted 0/12, bigdisk 0/2, "
+                      "bigdisk-docker 0/1", out)
+        self.assert_hosted(outputs)
 
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
@@ -638,7 +644,10 @@ class BalancedPool(unittest.TestCase):
     testdata/runner-select-tests.py parts A, B and E mirrored. The step runs
     as the runner runs it, against a fake API that answers run and job lists
     by URL (run 100 is this run). Every test also asserts a case on the
-    other side of its boundary, so an unconditional hosted pick fails it."""
+    other side of its boundary, so an unconditional hosted pick fails it.
+    v1.85.2 (ruling 1914): hosted first; RUN_D is 5, the workflow's value,
+    unless a case sets it. A case that tests something other than the pool
+    choice puts hosted at its share (h=10) so the Dells are still chosen."""
 
     def balance(self, routes, hs="10", c1="10", c2="10", event="push", head="", ref="refs/heads/main",
                 extra_env=None):
@@ -659,7 +668,8 @@ class BalancedPool(unittest.TestCase):
                        SERVER="https://github.com", EVENT=event, HEAD_REPO=head, REPO="o/r", REF=ref,
                        API="https://api.github.com/repos/o/r/actions", RUN_ID="100", JOB_TOKEN=TOKEN,
                        HS=hs, C1=c1, C2=c2, RUNNER_TEMP=d, GITHUB_OUTPUT=paths["out"],
-                       FAKE_ROUTES=paths["routes.json"], FAKE_LOG=paths["log"], FAKE_TOKEN=TOKEN, POOL="balanced")
+                       FAKE_ROUTES=paths["routes.json"], FAKE_LOG=paths["log"], FAKE_TOKEN=TOKEN, POOL="balanced",
+                       RUN_D="5")
             # v1.64: CI_RUNNER_POOL=balanced is the v1.63 selection every case
             # above tests; extra_env may set POOL to another value or to None
             # (unset).
@@ -712,108 +722,131 @@ class BalancedPool(unittest.TestCase):
         self.assert_v64_hosted("selfhosted")
 
     def test_v64_balanced_keeps_the_v1_63_selection(self):
-        out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env={"POOL": "balanced"})
+        out, outputs, _ = self.balance(pool(h=10, s1=0), extra_env={"POOL": "balanced"})
         self.assertEqual(outputs, SELF_OUT, out)
         self.assertNotIn("ci-template v1.64", out)
 
-    # A. balance: hosted H/HS against max(S1/C1, S2/C2); a tie goes self-hosted.
+    # A. v1.85.2 (ruling 1914): hosted first. The run goes hosted while
+    # H < HS; the Dells take it when hosted is at its share and they are not
+    # full (S1 < C1, S2 + RUN_D <= C2, no self-hosted job queued).
+
+    HF = "hosted first (ruling 1914)"
 
     def test_self_hosted_outputs_are_the_two_label_lists(self):
-        out, outputs, _ = self.balance(pool(h=5, s1=2, s2=2))
+        out, outputs, _ = self.balance(pool(h=10, s1=2, s2=2))
         self.assertEqual(outputs, 'runner=["self-hosted","linux","x64","bigdisk"]\n'
                                   'runner_docker=["self-hosted","linux","x64","bigdisk-docker"]\n')
-        self.assertIn("::notice::runner selection: use hosted 5/10, bigdisk 2/10, bigdisk-docker 2/10", out)
+        self.assertIn("::notice::runner selection: the hosted pool is full (10 of 10); this run's jobs run on the Dells", out)
 
-    def test_lower_utilization_wins(self):
+    def test_hosted_below_its_share_goes_hosted(self):
+        # A1, A2: the v1.54 balance sent h=5 against s1=2 to the Dells.
         self.assert_pick("hosted", pool(h=2, s1=5), ["hosted 2 of CI_HOSTED_SHARE=10",
-                         "bigdisk 5 of CI_SELF_HOSTED_BIGDISK=10", "bigdisk-docker 0 of CI_SELF_HOSTED_BIGDISK_DOCKER=10"])
-        self.assert_pick("self", pool(h=5, s1=2))
-        self.assert_pick("hosted", pool(h=2, s2=5))
-        self.assert_pick("self", pool(h=5, s2=2))
+                         "bigdisk 5 of CI_SELF_HOSTED_BIGDISK=10", "bigdisk-docker 0 of CI_SELF_HOSTED_BIGDISK_DOCKER=10",
+                         self.HF])
+        self.assert_pick("hosted", pool(h=5, s1=2), ["::notice::runner selection: hosted first (ruling 1914): "
+                         "hosted 5/10, bigdisk 2/10, bigdisk-docker 0/10"])
+        self.assert_pick("hosted", pool(h=9, s2=2), [self.HF])
+        self.assert_pick("self", pool(h=10, s1=2), ["the hosted pool is full (10 of 10)"])
+        self.assert_pick("self", pool(h=10, s2=2))
 
-    def test_tie_goes_self_hosted(self):
-        self.assert_pick("self", pool(h=3, s2=3), ["use hosted 3/10, bigdisk 0/10, bigdisk-docker 3/10"])
-        self.assert_pick("hosted", pool(h=3, s2=4))
-        self.assert_pick("self", pool(h=1, s1=1))
-        self.assert_pick("hosted", pool(h=1, s1=2))
-        self.assert_pick("self", pool(), ["hosted 0 of", "bigdisk 0 of", "bigdisk-docker 0 of"])
-        self.assert_pick("hosted", pool(s1=1))
+    def test_idle_repository_goes_hosted(self):
+        # A3: never the v1.54 tie at 0, which went self-hosted.
+        self.assert_pick("hosted", pool(), ["hosted 0 of", "bigdisk 0 of", "bigdisk-docker 0 of",
+                         "hosted first (ruling 1914): hosted 0/10, bigdisk 0/10, bigdisk-docker 0/10"])
+        self.assert_pick("hosted", pool(h=3, s2=3), ["hosted first (ruling 1914): hosted 3/10, bigdisk 0/10, bigdisk-docker 3/10"])
+        self.assert_pick("self", pool(h=10))
 
-    def test_tie_by_cross_multiplication(self):
-        # 2/10 against 4/20, and 4/20 against 3/15 with HS=20, C2=15.
-        self.assert_pick("self", pool(h=2, s1=4), c1="20")
-        self.assert_pick("hosted", pool(h=2, s1=5), c1="20")
-        self.assert_pick("self", pool(h=4, s2=3), hs="20", c2="15")
-        self.assert_pick("hosted", pool(h=4, s2=4), hs="20", c2="15")
+    def test_a_queued_self_hosted_job_marks_the_dells_full(self):
+        # A4, A5: the units are shared, so one queued self-hosted job of this
+        # repository fills the Dells however few are in progress.
+        self.assert_pick("hosted", pool(h=10, s2q=1), ["both pools full: hosted 0 queued, self-hosted 1 queued"])
+        self.assert_pick("hosted", pool(h=10, s1q=1), ["both pools full: hosted 0 queued, self-hosted 1 queued"])
+        self.assert_pick("hosted", pool(h=3, s1q=1), ["the self-hosted pool is full", "1 self-hosted queued"])
+        self.assert_pick("self", pool(h=10, s1=1), ["the hosted pool is full (10 of 10)"])
 
-    def test_larger_self_hosted_kind_decides(self):
-        # S2/C2 3/6 is above hosted 4/20 though S1 is 0; 9/20 is above 1/6 and 1/6.
-        self.assert_pick("hosted", pool(h=4, s2=3), hs="20", c2="6")
-        self.assert_pick("self", pool(h=9, s1=1, s2=1), hs="20", c1="6", c2="6")
-        self.assert_pick("hosted", pool(h=9, s1=1, s2=3), hs="20", c1="6", c2="6")
+    def test_this_runs_bigdisk_docker_jobs_count_against_c2(self):
+        # A6, A7: S2 + RUN_D passes C2 (6 + 5 of 10) fills the Dells; 5 + 5 fits.
+        self.assert_pick("hosted", pool(h=4, s2=6), ["bigdisk-docker 6 and this run's 5 of 10"])
+        self.assert_pick("self", pool(h=10, s2=6), ["both pools full: hosted 0 queued, self-hosted 0 queued"])
+        self.assert_pick("self", pool(h=10, s2=5), ["the hosted pool is full (10 of 10)", "run on the Dells"])
+        self.assert_pick("hosted", pool(h=4, s2=3), ["bigdisk-docker 3 and this run's 5 of 7"], c2="7")
+        self.assert_pick("hosted", pool(h=4, s2=2), [self.HF], c2="7")
+
+    def test_run_d_unset_or_invalid_reads_as_1(self):
+        # A8: 9 + 1 of 10 fits, so the Dells are not full; 9 + 5 would fill them.
+        for run_d in (None, "", "x", "1234"):
+            with self.subTest(run_d=run_d):
+                self.assert_pick("hosted", pool(h=4, s2=9), ["bigdisk-docker 9 of CI_SELF_HOSTED_BIGDISK_DOCKER=10", self.HF],
+                                 extra_env={"RUN_D": run_d})
+        self.assert_pick("hosted", pool(h=4, s2=9), ["bigdisk-docker 9 and this run's 5 of 10"])
 
     def test_queued_jobs_count_with_in_progress_ones(self):
-        self.assert_pick("self", pool(h=1, hq=3, s1=1, s1q=1, s2q=1), ["hosted 4 of", "(3 queued)",
+        # A9: queued self-hosted jobs fill the Dells; queued hosted ones count in H.
+        self.assert_pick("hosted", pool(h=1, hq=3, s1=1, s1q=1, s2q=1), ["hosted 4 of", "(3 queued)",
                          "bigdisk 2 of", "bigdisk-docker 1 of", "(2 self-hosted queued)"])
-        self.assert_pick("hosted", pool(h=1, s1=1, s1q=1, s2q=1))
+        self.assert_pick("self", pool(h=7, hq=3), ["hosted 10 of", "(3 queued)", "the hosted pool is full (10 of 10)"])
+        self.assert_pick("hosted", pool(h=7, hq=2), ["hosted 9 of", self.HF])
 
     def test_uncounted_jobs(self):
         # Completed, unlabelled and other self-hosted jobs, and a self-hosted
-        # job naming a hosted image, count nowhere: with one hosted job or none
-        # the run goes self-hosted, which one counted self-hosted job would stop.
+        # job naming a hosted image, count nowhere: with hosted at its share
+        # the run goes self-hosted on the Dells' empty counts, and one short of
+        # its share it stays hosted, which one of them counted as hosted would stop.
         extra = ([jobj(101, "completed", SH_DOCKER) for _ in range(30)]
                  + [jobj(101, "in_progress", []) for _ in range(5)]
                  + [jobj(101, "in_progress", ["self-hosted", "linux", "x64", "release"])]
                  + [jobj(101, "in_progress", ["self-hosted", "ubuntu-latest"])])
-        self.assert_pick("self", pool(h=1, extra=extra), ["hosted 1 of", "bigdisk 0 of", "bigdisk-docker 0 of"])
-        self.assert_pick("self", pool(extra=extra), ["hosted 0 of", "bigdisk 0 of"])
+        self.assert_pick("self", pool(h=10, extra=extra), ["hosted 10 of", "bigdisk 0 of", "bigdisk-docker 0 of"])
+        self.assert_pick("hosted", pool(h=9, extra=extra), ["hosted 9 of", "bigdisk 0 of"])
 
     def test_bigdisk_docker_job_counts_as_s2_only(self):
         both = [jobj(101, "in_progress", ["self-hosted", "bigdisk", "bigdisk-docker"])]
-        self.assert_pick("self", pool(h=5, extra=both), ["bigdisk 0 of", "bigdisk-docker 1 of"])
+        self.assert_pick("self", pool(h=10, extra=both), ["bigdisk 0 of", "bigdisk-docker 1 of"])
         self.assert_pick("hosted", pool(extra=both), ["bigdisk-docker 1 of"])
 
     def test_this_runs_jobs_are_not_read(self):
         mine = [["runs/100/jobs", 200, jobs(*[jobj(100, "in_progress", SH_DOCKER) for _ in range(50)])]]
-        out, outputs, calls = self.balance(pool(h=1) + mine)
+        out, outputs, calls = self.balance(pool(h=10) + mine)
         self.assertEqual(outputs, SELF_OUT, out)
+        self.assertIn("bigdisk-docker 0 of", out)
         self.assertFalse([c for c in calls if "/runs/100/" in c], calls)
 
     def test_run_listed_twice_is_read_once(self):
         routes = [["runs?status=queued", 200, runs(101)], ["runs?status=in_progress", 200, runs(100, 101)],
-                  ["runs/101/jobs", 200, jobs(*[jobj(101, "in_progress", HOSTED_LABELS) for _ in range(3)])]]
+                  ["runs/101/jobs", 200, jobs(*[jobj(101, "in_progress", HOSTED_LABELS) for _ in range(10)])]]
         out, outputs, calls = self.balance(routes)
         self.assertEqual(outputs, SELF_OUT, out)
-        self.assertIn("hosted 3 of", out)
+        self.assertIn("hosted 10 of", out)
         self.assertEqual(len(calls), 3, calls)
 
     def test_second_page_is_read(self):
         routes = [["runs?status=queued", 200, runs()],
                   ["runs?status=in_progress&per_page=100&page=1", 200, runs(100, total=2)],
                   ["runs?status=in_progress&per_page=100&page=2", 200, runs(101, total=2)],
-                  ["runs/101/jobs", 200, jobs(*[jobj(101, "in_progress", HOSTED_LABELS) for _ in range(4)])]]
-        self.assert_pick("self", routes, ["hosted 4 of"])
+                  ["runs/101/jobs", 200, jobs(*[jobj(101, "in_progress", HOSTED_LABELS) for _ in range(10)])]]
+        self.assert_pick("self", routes, ["hosted 10 of"])
 
     # B. full pools.
 
     def test_hosted_full_goes_self_hosted(self):
-        self.assert_pick("self", pool(h=10, s1=9, s2=9), ["the hosted pool is full (10 of 10)"])
-        self.assert_pick("hosted", pool(h=8, s1=9, s2=9))
+        self.assert_pick("self", pool(h=10, s1=9, s2=5), ["the hosted pool is full (10 of 10)"])
+        self.assert_pick("hosted", pool(h=8, s1=9, s2=5))
 
     def test_self_hosted_full_goes_hosted(self):
         self.assert_pick("hosted", pool(h=9, s1=10, s2=10), ["the self-hosted pool is full"])
-        self.assert_pick("self", pool(h=10, s1=9, s2=9))
+        self.assert_pick("self", pool(h=10, s1=9, s2=5))
 
     def test_bigdisk_alone_full(self):
         # S1 >= C1 alone fills the self-hosted pool; one more C1 frees it.
         self.assert_pick("hosted", pool(h=9, s1=2), ["the self-hosted pool is full (bigdisk 2 of 2, "
-                         "bigdisk-docker 0 of 10)"], c1="2")
-        self.assert_pick("self", pool(h=9, s1=2), c1="3")
+                         "bigdisk-docker 0 and this run's 5 of 10, 0 self-hosted queued)"], c1="2")
+        self.assert_pick("self", pool(h=10, s1=2), ["the hosted pool is full (10 of 10)"], c1="3")
 
     def test_bigdisk_docker_alone_full(self):
+        # S2 + RUN_D past C2 alone fills it (3 + 5 of 7); one more C2 frees it.
         self.assert_pick("hosted", pool(h=9, s2=3), ["the self-hosted pool is full (bigdisk 0 of 10, "
-                         "bigdisk-docker 3 of 3)"], c2="3")
-        self.assert_pick("self", pool(h=9, s2=3), c2="4")
+                         "bigdisk-docker 3 and this run's 5 of 7, 0 self-hosted queued)"], c2="7")
+        self.assert_pick("self", pool(h=10, s2=3), ["the hosted pool is full (10 of 10)"], c2="8")
 
     def test_both_full_shorter_queue_wins(self):
         self.assert_pick("self", pool(h=6, hq=4, s1=9, s1q=1),
@@ -832,7 +865,7 @@ class BalancedPool(unittest.TestCase):
     # E. a fork's head stays hosted even where self-hosted would win.
 
     def test_fork_head_stays_hosted_where_self_hosted_wins(self):
-        win = pool(h=9)
+        win = pool(h=10)   # hosted at its share: the Dells
         self.assert_pick("self", win)
         self.assert_pick("self", win, event="pull_request", head="o/r")
         for event, head in (("pull_request", "fork/r"), ("pull_request", ""), ("pull_request_target", "fork/r")):
@@ -847,7 +880,7 @@ class BalancedPool(unittest.TestCase):
     # push to main and a same-repository pull request only): hosted, no call.
 
     def test_refused_event_stays_hosted_where_self_hosted_wins(self):
-        win = pool(h=9)
+        win = pool(h=10)   # hosted at its share: the Dells
         self.assert_pick("self", win, event="push", ref="refs/heads/main")
         for event, ref in (("schedule", "refs/heads/main"), ("workflow_dispatch", "refs/heads/main"),
                            ("push", "refs/heads/feature"), ("pull_request_target", "refs/heads/main")):
@@ -903,7 +936,7 @@ class MainOnlyRunners(unittest.TestCase):
         for kw in ({"event": "pull_request", "ref": "refs/pull/1/merge", "head": "o/r"},
                    {"event": "push", "ref": "refs/heads/feature"}):
             with self.subTest(**kw):
-                out, outputs, _ = self.balance(pool(h=9), extra_env=self.MAIN, **kw)
+                out, outputs, _ = self.balance(pool(h=10), extra_env=self.MAIN, **kw)
                 self.assertNotIn("main-only", out)
                 self.assertNotEqual(outputs, MAIN_OUT, out)
 
@@ -911,7 +944,7 @@ class MainOnlyRunners(unittest.TestCase):
         for env in ({}, {"ML": "", "MLD": ""}, {"ML": "tfw-main"}, {"MLD": "tfw-main-docker"},
                     {"ML": "tfw-main", "MLD": ""}):
             with self.subTest(env=env):
-                out, outputs, calls = self.balance(pool(h=9), extra_env=env)
+                out, outputs, calls = self.balance(pool(h=10), extra_env=env)
                 self.assertEqual(outputs, SELF_OUT, out)
                 self.assertNotEqual(calls, [])
                 self.assertNotIn("::warning::", out)
@@ -924,7 +957,7 @@ class MainOnlyRunners(unittest.TestCase):
                           ("CI_MAIN_RUNNER_LABEL", {"ML": "a" * 40, "MLD": "tfw-main-docker"}),
                           ("CI_MAIN_RUNNER_LABEL_DOCKER", {"ML": "tfw-main", "MLD": "x'y"})):
             with self.subTest(env=env):
-                out, outputs, calls = self.balance(pool(h=9), extra_env=env)
+                out, outputs, calls = self.balance(pool(h=10), extra_env=env)
                 self.assertEqual(outputs, SELF_OUT, out)
                 self.assertNotEqual(calls, [])
                 self.assertIn("::warning::runner selection: %s=" % name, out)
@@ -950,7 +983,7 @@ class QueueRunnerLabel(unittest.TestCase):
                  'runner_docker=["self-hosted","linux","x64","bigdisk-docker","merge-queue"]\n')
 
     def test_q1_merge_group_appends_the_queue_label_to_the_pool(self):
-        out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env={"QL": "merge-queue"},
+        out, outputs, _ = self.balance(pool(h=10, s1=0), extra_env={"QL": "merge-queue"},
                                        event="merge_group", ref=self.QREF)
         self.assertEqual(outputs, self.QSELF_OUT, out)
         self.assertIn("a merge_group run; every self-hosted job of this run runs only on a runner with its"
@@ -967,7 +1000,7 @@ class QueueRunnerLabel(unittest.TestCase):
                         ({}, {}), ({}, {"QL": ""}), ({}, {"QL": "merge-queue"}),
                         (pr, {}), (pr, {"QL": "merge-queue"})):
             with self.subTest(kw=kw, env=env):
-                out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env=env, **kw)
+                out, outputs, _ = self.balance(pool(h=10, s1=0), extra_env=env, **kw)
                 self.assertEqual(outputs, SELF_OUT, out)
                 self.assertNotIn("ci-template v1.82", out)
 
@@ -986,7 +1019,7 @@ class QueueRunnerLabel(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_q12_an_invalid_label_is_not_added(self):
-        out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env={"QL": 'bad","x'},
+        out, outputs, _ = self.balance(pool(h=10, s1=0), extra_env={"QL": 'bad","x'},
                                        event="merge_group", ref=self.QREF)
         self.assertEqual(outputs, SELF_OUT, out)
         self.assertIn("::warning::runner selection: CI_QUEUE_RUNNER_LABEL=", out)
@@ -1001,56 +1034,99 @@ class QueueAgeOverflow(unittest.TestCase):
     public repository a queued bigdisk or bigdisk-docker job older than OW
     (90 s), with no hosted job queued that long, sends the run hosted whatever
     CI_HOSTED_SHARE says; a queued hosted job older than OW with no
-    self-hosted backlog sends it self-hosted. A private repository, or one
-    whose PRIVATE is unset, keeps the balance, and both backlogs together keep
-    the v1.62 choice. Ages 60 and 120 keep clear of the 90 s edge (the
-    template's testdata/runner-select-tests.py parts O and W)."""
+    self-hosted backlog sends it self-hosted, but only when this repository
+    is at its hosted share (H >= HS, v1.85.2), so matrix legs held by
+    max-parallel are no backlog. v1.85.2 (ruling 1914): the v1.62 WAIT_LIMIT
+    branch is gone; any queued self-hosted job marks the Dells full, so a
+    private repository, one whose PRIVATE is unset, a wait within OW and both
+    backlogs together are both pools full, the shorter queue. Ages 60 and 120
+    keep clear of the 90 s edge (the template's testdata/runner-select-tests.py
+    parts O and W)."""
 
     balance, pick, assert_pick = BalancedPool.balance, BalancedPool.pick, BalancedPool.assert_pick
-    PUBLIC = {"PRIVATE": "false", "WAIT_LIMIT": "600", "OW": "90"}
-    PRIVATE = {"PRIVATE": "true", "WAIT_LIMIT": "600", "OW": "90"}
+    PUBLIC = {"PRIVATE": "false", "OW": "90"}
+    PRIVATE = {"PRIVATE": "true", "OW": "90"}
     SELF_BACKLOG = "two-way overflow (v1.79), self-hosted backlogged"
     HOSTED_BACKLOG = "two-way overflow (v1.79), hosted backlogged"
+    HF = BalancedPool.HF
 
     @staticmethod
     def win(*extra):
-        """A pool where self-hosted wins the balance (hosted 5 of 10)."""
-        return pool(h=5, s1=1, extra=extra)
+        """Hosted at its share (10 of 10), with one fresh queued hosted job
+        for each queued self-hosted job in extra: without the overflow both
+        pools are full with equal queues, which goes self-hosted."""
+        q = sum(1 for j in extra if j["status"] == "queued" and "self-hosted" in j["labels"])
+        return pool(h=10 - q, hq=q, s1=1, extra=extra)
+
+    @staticmethod
+    def equal(n):
+        return "both pools full: hosted %d queued, self-hosted %d queued" % (n, n)
 
     def test_old_bigdisk_queue_goes_hosted_in_a_public_repository(self):
         old = aged("queued", SH_BIGDISK, 700)
         self.assert_pick("hosted", self.win(old), [self.SELF_BACKLOG], extra_env=self.PUBLIC)
-        self.assert_pick("self", self.win(old), extra_env=self.PRIVATE)
-        self.assert_pick("self", self.win(old), extra_env={"WAIT_LIMIT": "600", "OW": "90"})
+        self.assert_pick("self", self.win(old), [self.equal(1)], extra_env=self.PRIVATE)
+        self.assert_pick("self", self.win(old), [self.equal(1)], extra_env={"OW": "90"})
 
     def test_old_bigdisk_docker_queue_goes_hosted_in_a_public_repository(self):
         old = aged("queued", SH_DOCKER, 700)
         self.assert_pick("hosted", self.win(old), [self.SELF_BACKLOG], extra_env=self.PUBLIC)
-        self.assert_pick("self", self.win(old), extra_env=self.PRIVATE)
+        self.assert_pick("self", self.win(old), [self.equal(1)], extra_env=self.PRIVATE)
 
     def test_a_queue_within_ow_stays_self_hosted(self):
         for labels in (SH_BIGDISK, SH_DOCKER):
             with self.subTest(labels=labels):
-                self.assert_pick("self", self.win(aged("queued", labels, 60)), extra_env=self.PUBLIC)
-                self.assert_pick("hosted", self.win(aged("queued", labels, 120)), extra_env=self.PUBLIC)
+                self.assert_pick("self", self.win(aged("queued", labels, 60)), [self.equal(1)], extra_env=self.PUBLIC)
+                self.assert_pick("hosted", self.win(aged("queued", labels, 120)), [self.SELF_BACKLOG],
+                                 extra_env=self.PUBLIC)
+
+    def test_a_queued_self_hosted_job_marks_the_dells_full(self):
+        # v1.85.2: the v1.62 WAIT_LIMIT overflow is gone; one queued
+        # self-hosted job within OW fills the Dells, so a longer self-hosted
+        # queue than the hosted one goes hosted, an equal one self-hosted.
+        young = aged("queued", SH_BIGDISK, 60)
+        self.assert_pick("hosted", pool(h=10, s1=1, extra=[young]), ["both pools full: hosted 0 queued, self-hosted 1 queued"],
+                         extra_env=self.PUBLIC)
+        self.assert_pick("hosted", pool(h=3, extra=[young]), ["the self-hosted pool is full", "1 self-hosted queued"],
+                         extra_env=self.PUBLIC)
+        self.assert_pick("self", pool(h=10, s1=1), ["the hosted pool is full (10 of 10)"], extra_env=self.PUBLIC)
 
     def test_the_oldest_queued_job_decides(self):
         young = [aged("queued", SH_BIGDISK, 30), aged("queued", SH_BIGDISK, 60)]
-        self.assert_pick("self", self.win(*young), extra_env=self.PUBLIC)
-        self.assert_pick("hosted", self.win(*young, aged("queued", SH_BIGDISK, 120)), extra_env=self.PUBLIC)
+        self.assert_pick("self", self.win(*young), [self.equal(2)], extra_env=self.PUBLIC)
+        self.assert_pick("hosted", self.win(*young, aged("queued", SH_BIGDISK, 120)), [self.SELF_BACKLOG],
+                         extra_env=self.PUBLIC)
 
     def test_an_old_job_in_progress_is_no_wait_and_an_old_hosted_queue_stays_self_hosted(self):
-        routes = pool(h=4, extra=[aged("in_progress", SH_BIGDISK, 5000), aged("queued", HOSTED_LABELS, 5000)])
-        self.assert_pick("self", routes, [self.HOSTED_BACKLOG], extra_env=self.PUBLIC)
+        # Hosted at its share (9 in progress and the old queued one).
+        routes = pool(h=9, extra=[aged("in_progress", SH_BIGDISK, 5000), aged("queued", HOSTED_LABELS, 5000)])
+        self.assert_pick("self", routes, [self.HOSTED_BACKLOG, "oldest queued bigdisk 0s, bigdisk-docker 0s"],
+                         extra_env=self.PUBLIC)
+        # v1.85.2: below its share a queued hosted job is no backlog (matrix
+        # legs held by max-parallel), so the run goes hosted first.
+        routes = pool(h=3, extra=[aged("in_progress", SH_BIGDISK, 5000)] + [aged("queued", HOSTED_LABELS, 120)] * 3)
+        out, outputs, _ = self.balance(routes, extra_env=self.PUBLIC)
+        self.assertEqual(outputs, HOSTED_OUT, out)
+        self.assertIn(self.HF, out)
+        self.assertNotIn(self.HOSTED_BACKLOG, out)
 
     def test_a_used_hosted_share_still_takes_the_overflow(self):
         old = aged("queued", SH_BIGDISK, 700)
         self.assert_pick("hosted", pool(h=10, extra=[old]), [self.SELF_BACKLOG], extra_env=self.PUBLIC)
 
-    def test_both_backlogged_keep_the_v1_62_choice(self):
+    def test_both_backlogged_take_the_shorter_queue(self):
+        # Neither overflow applies: both pools full, equal queues self-hosted,
+        # a longer self-hosted queue hosted (the v1.62 WAIT_LIMIT choice is gone).
         both = [aged("queued", SH_BIGDISK, 700), aged("queued", HOSTED_LABELS, 120)]
-        self.assert_pick("hosted", self.win(*both),
-                         ["overflow: the oldest queued self-hosted job waited past 600s"], extra_env=self.PUBLIC)
+        out, outputs, _ = self.balance(pool(h=9, s2=2, extra=both), extra_env=self.PUBLIC)
+        self.assertEqual(outputs, SELF_OUT, out)
+        self.assertIn(self.equal(1), out)
+        self.assertNotIn(self.SELF_BACKLOG, out)
+        self.assertNotIn(self.HOSTED_BACKLOG, out)
+        out, outputs, _ = self.balance(pool(h=9, s2=2, extra=both + [aged("queued", SH_DOCKER, 700)]),
+                                       extra_env=self.PUBLIC)
+        self.assertEqual(outputs, HOSTED_OUT, out)
+        self.assertIn("both pools full: hosted 1 queued, self-hosted 2 queued", out)
 
 
 class PullRequestTarget(unittest.TestCase):

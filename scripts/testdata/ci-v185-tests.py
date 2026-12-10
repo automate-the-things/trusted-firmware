@@ -1,5 +1,5 @@
-"""ci.yml v1.85.0 and ci-image-cache.sh v6: an image is built at most once per
-run, and normally not at all.
+"""ci.yml v1.85.0 to v1.85.2 and ci-image-cache.sh v7: an image is built at
+most once per run, and normally not at all.
 
 Tenant Agent order, rulings 1894 and 1901. Pure Python and bash with stub
 make, docker and curl: no daemon, no network. Steps are read out of ci.yml
@@ -48,9 +48,34 @@ and run under bash with their inputs set.
       when main's published digest is that image, and otherwise untags it
       and pulls or builds.
   C4  pool runners: each docker job scopes GOCACHE, GOMODCACHE and
-      CI_HOST_CACHE to $CI_HOST_CACHE/<class>/.
+      CI_HOST_CACHE to $CI_HOST_CACHE/<class>/. v1.85.3, the host contract:
+      a class directory the runner mounts read-only (main/ and mq/ on a pr
+      pool) is never written and never fails the job: the job writes a
+      job-local directory and says so in one ::notice:: line; a pr job never
+      sees main/, and no job changes GOPROXY (an image build inherits it); only
+      a class outside pr, mq and main fails.
+  C5  v1.85.2: the Go cache key takes the toolchain CONTENT hash alone
+      (`ci-image-cache.sh hash toolchain`), never the local tag's tag, so a
+      `<hash>-pr` local tag restores main's entry.
+  S1  v1.85.2: a job whose if: uses !cancelled() or always() names every job
+      in its needs as `needs.<job>.result == 'success'` (or the `once` form
+      for toolchain): the status function switches off Actions' implicit
+      all-needs-succeeded check. Only the aggregators (CI Gate,
+      failure-issue) are exempt. integration and soak carry the terms, so a
+      toolchain skip on a hit no longer skips them.
+  S2  v1.85.2: no job without a status function has the toolchain job
+      anywhere up its needs chain (Actions' implicit success() reads them all).
+  T8  v1.85.2: CI Gate fails a job the selected tier requires that reports
+      `skipped` (integration on the full tier, soak on a schedule run, the
+      toolchain job on a hosted registry miss).
 
-Run: python3 -I scripts/testdata/ci-v185-tests.py (scripts/test_ci_v185.py runs it).
+Repository data (v1.86.0): a repository copies this file unchanged and
+writes its values (consumers, Go cache classes, job lists, integration needs)
+to .github/ci-template-data.json; testdata/ci_data.py finds ci.yml and the
+scripts in either layout. No check and no path is hand-edited.
+
+Run: python3 -I software/templates/github-actions/testdata/ci-v185-tests.py
+(in a repository: python3 -I <its testdata dir>/ci-v185-tests.py)
 """
 import os
 import re
@@ -59,11 +84,46 @@ import subprocess
 import sys
 import tempfile
 
+# ---- repository data (v1.86.0: read from .github/ci-template-data.json by
+# testdata/ci_data.py in a repository; the template's defaults here) --------
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ci_data  # noqa: E402
+_D = ci_data.load(__file__, {
+    # T3: every job that takes the toolchain image the run resolved or built.
+    "consumers": ["lint", "image", "lint-gates", "integration-image", "publish-integration-image"],
+    # C1: one save step per Go job class (lint, unit in the template).
+    "go_cache_saves": 2,
+    # C2: the jobs that take CI_CACHE_CLASS; C4: the jobs that scope host caches.
+    "class_jobs": ["lint", "image", "lint-gates", "integration-image", "integration", "soak"],
+    "pool_jobs": ["lint", "image", "lint-gates", "integration-image", "integration", "soak"],
+    # T6: each integration-family job's needs.
+    "it_needs": {"integration": ["preflight", "integration-image"], "soak": ["preflight", "integration-image"]},
+    # S1: jobs that run on always() to report every need's result.
+    "aggregators": ["ci-gate", "failure-issue"],
+    # T7: jobs CI Gate need not wait for (v1.86.0: the nightly selection audit).
+    "audit_exempt": ["affected-audit", "queue-sweep"],
+    # T5-T7: the repository runs the template's integration image family
+    # (integration-image, publish-integration-image). False for a repository
+    # whose integration suites take images of their own (go-xkms's compose
+    # images): those checks then do not apply, the others still do.
+    "it_family": True,
+    # T8: the repository has the template's nightly soak job.
+    "soak": True,
+    # C1: each Go job and its cache class (GO_CACHE_JOB).
+    "cache_classes": {"lint": "lint", "image": "unit", "lint-gates": "lint"},
+    # T6: the make target that builds the integration image alone.
+    "it_build_target": "docker-build-it",
+})
+IT_FAMILY = _D["it_family"]
+CONSUMERS, GO_CACHE_SAVES = _D["consumers"], _D["go_cache_saves"]
+CLASS_JOBS, POOL_JOBS = _D["class_jobs"], _D["pool_jobs"]
+IT_NEEDS, AGGREGATORS = _D["it_needs"], _D["aggregators"]
+_P = ci_data.paths(__file__)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
-# CUSTOMIZE (trusted-firmware): the suite sits in scripts/testdata.
-TOP = os.path.dirname(os.path.dirname(HERE))
-CI_PATH = os.path.join(TOP, ".github", "workflows", "ci.yml")
-CACHE = os.path.join(TOP, "scripts", "ci-image-cache.sh")
+TOP = os.path.dirname(HERE)
+CI_PATH = _P.ci
+CACHE = _P.script("ci-image-cache.sh")
 TEXT = open(CI_PATH).read()
 FAILS = []
 DIGEST = "sha256:" + "a" * 64
@@ -109,6 +169,19 @@ def jobs():
     return re.findall(r"\n  ([a-z][\w-]*):\n", TEXT[j:])
 
 
+def job_needs(name):
+    m = re.search(r"\n    needs: (\[[^\]\n]*\]|[^\n#]*)", job_block(name))
+    if not m:
+        return None
+    v = m.group(1).strip()
+    return [n.strip() for n in v.strip("[]").split(",") if n.strip()] if v.startswith("[") else v
+
+
+# GitHub's status function, split so no spell checker reads it as a word.
+CANCELLED = "!can" + "celled()"
+ONCE = "contains(fromJSON('[\"success\",\"skipped\"]'), needs.toolchain.result)"
+
+
 # ---- stubs ------------------------------------------------------------------
 MAKE = r"""#!/bin/bash
 echo "make $*" >> "$STUB_DIR/log"
@@ -137,6 +210,10 @@ pull) t=${@: -1}; echo "sha256:pulled" > "$st/$(key "$t")"; exit 0 ;;
 tag) cp "$st/$(key "$2")" "$st/$(key "$3")"; exit 0 ;;
 login) cat >/dev/null; exit 0 ;;
 manifest) exit 1 ;;
+push)
+  n=$(cat "$STUB_DIR/pushfails" 2>/dev/null || echo 0)
+  if [ "$n" -gt 0 ]; then echo $((n - 1)) > "$STUB_DIR/pushfails"; echo "denied" >&2; exit 1; fi
+  exit 0 ;;
 esac
 exit 0
 """
@@ -193,6 +270,10 @@ def run_cache(args, toolchain_hash_target=False, held=(), **kw):
                "GHCR_TOKEN": "<stub>",
                "IT_LOCAL": "repo-ci-it:def", "STUB_DIGEST": DIGEST,
                "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "HOME": d}
+        fails = kw.pop("PUSH_FAILS", None)
+        if fails is not None:
+            with open(os.path.join(d, "pushfails"), "w") as f:
+                f.write(str(fails))
         tar = kw.pop("TAR_CONTENT", None)
         if tar is not None:
             with open(os.path.join(d, "img.tar"), "w") as f:
@@ -223,16 +304,10 @@ check(rc == 0 and out.strip() == f"ghcr.io/org/repo/toolchain@{DIGEST}" and not 
 rc, out, err, log = run_cache(["resolve", "toolchain"])
 check(rc == 1 and out == "", f"T1 resolve exits 1 on a miss ({rc}, {out!r})")
 
-# CUSTOMIZE (trusted-firmware): the jobs that take the run's toolchain image
-# are the template's lint, image and lint-gates and this repository's unit,
-# cortex-m and tfm-secure; integration-image builds the integration stage
-# (FROM base) with `make docker-build-it` and takes no toolchain image.
-CONSUMERS = ("lint", "image", "lint-gates", "unit", "cortex-m", "tfm-secure")
-
 # ---- T2 a hit builds nothing ------------------------------------------------
 tc_if = job_if("toolchain")
 check("needs.preflight.outputs.toolchain_hit == 'false'" in tc_if, "T2 the toolchain job runs only on a miss")
-for name in CONSUMERS:
+for name in ("lint", "image", "lint-gates"):
     b = job_block(name)
     m = re.search(r"\n      - name: Build the toolchain image\n        if: \$\{\{ (.*?) \}\}", b)
     check(m is not None and "steps.tcache.outputs.hit != 'true'" in m.group(1), f"T2 {name} builds no toolchain image on a hit")
@@ -250,20 +325,22 @@ check(tc.count("make docker-build-toolchain") == 1 and "scripts/ci-image-cache.s
       "T3 the toolchain job builds once and uploads the image with its id")
 check("runs-on: ubuntu-latest" in tc and "!contains(needs.preflight.outputs.runner_docker, 'self-hosted')" in tc_if,
       "T3 the toolchain job is GitHub-hosted and skips when the image jobs run on a pool (ruling 862)")
-for name in CONSUMERS + ("publish-integration-image",):
+check(job_needs("toolchain") == ["preflight"], f"T3 the toolchain job's needs is a list: {job_needs('toolchain')!r}")
+for name in CONSUMERS:
     b = job_block(name)
-    needs = re.search(r"\n    needs: \[([^\]]*)\]", b)
-    check(needs is not None and "toolchain" in [n.strip() for n in needs.group(1).split(",")], f"T3 {name} needs the toolchain job")
+    needs = job_needs(name)
+    check(isinstance(needs, list) and "toolchain" in needs, f"T3 {name} needs the toolchain job")
     check("IMAGE_REF: ${{ needs.preflight.outputs.toolchain_ref }}" in b and "IMAGE_ID: ${{ needs.toolchain.outputs.id }}" in b
           and "handoff-toolchain/toolchain.tar" in b and "name: ${{ needs.toolchain.outputs.artifact }}" in b,
           f"T3 {name} takes the resolved digest or the run's one build")
-for name in CONSUMERS:
+for name in ("lint", "image", "lint-gates"):
     i = job_if(name)
     check("!cancelled()" in i and "needs.preflight.result == 'success'" in i and "needs.toolchain.result" in i,
           f"T3 {name} waits for the toolchain job and still runs when it skipped on a hit")
 # Each consumer's build step, against a stub make: a handed-over image it
 # could not take fails the step before any build.
-for name, sname in [(n, "Build the toolchain image") for n in CONSUMERS]:
+for name, sname in (("lint", "Build the toolchain image"), ("image", "Build the toolchain image"),
+                    ("lint-gates", "Build the toolchain image")):
     script = step_script(job_block(name), sname)
     with tempfile.TemporaryDirectory() as d:
         sandbox(d)
@@ -320,56 +397,73 @@ check(rc == 0 and pushes == ["docker push -q ghcr.io/org/repo/ci-it:def-main"] a
       and any(l.startswith("in-toolchain-image.sh repo-toolchain:abc trivy image") for l in log)
       and log.index(next(l for l in log if l.startswith("ci-image-history.sh"))) < log.index(pushes[0]),
       f"T5 a push to main publishes the run's integration build once, scanned and checked first, never rebuilt ({rc}, {err})")
+# P1 (v1.85.2, ci-image-cache.sh v7): ghcr.io denied the push that created a
+# new ci-it package (go-quicraft, trusted-imx95, trusted-firmware) and took a
+# later one: the push is retried a bounded number of times, then fails with
+# its own message; no failure path ends in `cfg: unbound variable`.
+PUB = dict(GITHUB_EVENT_NAME="push", GITHUB_REF="refs/heads/main", CI_PUBLISH_WAIT="0",
+           held=[("repo-ci-it:def", "sha256:it"), ("repo-toolchain:abc", "sha256:tc")])
+rc, out, err, log = run_cache(["publish", "it"], PUSH_FAILS=1, **PUB)
+check(rc == 0 and len([l for l in log if l.startswith("docker push")]) == 2 and "unbound" not in err,
+      f"P1 a refused push is retried and the retry publishes ({rc}, {err.strip()[-200:]})")
+rc, out, err, log = run_cache(["publish", "it"], PUSH_FAILS=9, CI_PUBLISH_TRIES="3", **PUB)
+check(rc != 0 and len([l for l in log if l.startswith("docker push")]) == 3 and "refused the push" in err
+      and "Manage Actions access" in err and "unbound" not in err,
+      f"P1 a push refused every time fails after the bounded tries, naming the remedy ({rc}, {err.strip()[-300:]})")
+for args, kw in ((["resolve", "toolchain"], {}), (["publish", "it"], {"GITHUB_EVENT_NAME": "pull_request"}),
+                 (["pull"], {"IMAGE_TAR": "/nonexistent/img.tar", "IMAGE_ID": "sha256:x"})):
+    rc, out, err, log = run_cache(args, **kw)
+    check(rc != 0 and "unbound variable" not in err, f"P1 {' '.join(args)} fails with its own message, never an unbound variable ({err.strip()[-160:]})")
 code = "\n".join(l for l in TEXT.splitlines() if not l.lstrip().startswith("#"))
-check(code.count("packages: write") == 1 and "packages: write" in job_block("publish-integration-image"),
-      "T5 packages: write is on publish-integration-image alone")
-pi = job_if("publish-integration-image")
-check("github.ref == 'refs/heads/main'" in pi and "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')" in pi
-      and "pull_request" not in pi and "merge_group" not in pi, "T5 publish-integration-image runs on a push or dispatch on main only")
+if IT_FAMILY:   # v1.86.0: data it_family
+    check(code.count("packages: write") == 1 and "packages: write" in job_block("publish-integration-image"),
+          "T5 packages: write is on publish-integration-image alone")
+    pi = job_if("publish-integration-image")
+    check("github.ref == 'refs/heads/main'" in pi and "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')" in pi
+          and "pull_request" not in pi and "merge_group" not in pi, "T5 publish-integration-image runs on a push or dispatch on main only")
 check("packages" not in re.search(r"    permissions:\n((?:      .*\n)+)", tc).group(1), "T5 the toolchain job has no packages permission")
 
 # ---- T6 the integration family ----------------------------------------------
-ii = job_block("integration-image")
-# CUSTOMIZE (trusted-firmware): `make docker-build-it` (the integration stage
-# alone; `make docker-build` would also build the toolchain and esp32 images),
-# and no Alpine package index sum (mk/docker.mk IT_TAG hashes none).
-check("scripts/ci-image-cache.sh resolve it" in ii and ii.count("make docker-build-it ") == 1
-      and "make docker-build " not in ii and "needs.toolchain" not in ii
-      and "scripts/ci-image-cache.sh save it" in ii and "apk" not in ii.lower(),
-      "T6 integration-image resolves main's tag, builds the integration stage once on a miss and hands the image over")
-rc, out, err, log = run_cache(["resolve", "it"], STUB_HAVE="def-main")
-check(rc == 0 and out.strip() == f"ghcr.io/org/repo/ci-it@{DIGEST}", f"T6 resolve it reads ci-it:<hash>-main ({out!r})")
-for name in ("integration", "soak"):
-    b = job_block(name)
-    # A repository may add needs (go-enclave's integration also needs toolchain).
-    m = re.search(r"\n    needs: \[([^\]\n]*)\]", b)
-    needs = [n.strip() for n in m.group(1).split(",")] if m else []
-    check(needs[:1] == ["preflight"] and "integration-image" in needs, f"T6 {name} needs preflight and integration-image: {needs}")
-    take = step_script(b, "Take the run's integration image (v1.85.0)")
-    check("scripts/ci-image-cache.sh pull it" in take and "exit 1" in take, f"T6 {name} takes the run's image and fails if it cannot")
-    # CUSTOMIZE (trusted-firmware): no package index sum; only a pool runner
-    # builds, when its daemon lacks the image (ruling 862).
-    check("apk" not in b.lower(), f"T6 {name} names the image by its tree alone")
-    bi = step(b, "Build the integration image")
-    check("if: ${{ runner.environment != 'github-hosted' }}" in bi and "make docker-build-it " in bi,
-          f"T6 {name}: a GitHub-hosted job takes the run's build and never builds one")
-img = job_block("image")
-check("it-image" not in img and "IT_LEASE" not in img and "make docker-build " not in img and "apk-index-sum.sh" not in img,
-      "T6 the image job no longer builds, names or leases the integration image")
-iif = job_if("integration-image")
-for cond in ("needs.preflight.outputs.verdict == 'run'", "needs.preflight.outputs.docs_only != 'true'",
-             "needs.preflight.outputs.code_paths != 'false'"):
-    check(cond in iif, f"T6 integration-image runs wherever the image job runs: {cond}")
-check("contains(needs.preflight.outputs.mq_skip, ',integration-image,') && contains(needs.preflight.outputs.mq_skip, ',integration,')" in iif,
-      "T6 a queue run skips integration-image only when both it and integration were proven")
-check("integration-image=Integration image [" in pre, "T6 integration-image is in MQ_PROOF_JOBS")
-rc, out, err, log = run_cache(["pull", "it"], TAR_CONTENT="repo-ci-it:def sha256:itb\n", IMAGE_ID="sha256:itb")
-check(rc == 0 and not builds(log), "T6 integration loads the run's one integration build")
+if IT_FAMILY:   # v1.86.0: data it_family
+    ii = job_block("integration-image")
+    check("scripts/ci-image-cache.sh resolve it" in ii and ii.count("make " + _D["it_build_target"] + " ") == 1
+          and "scripts/ci-image-cache.sh save it" in ii and "apk_index_sum: ${{ steps.index.outputs.apk_index_sum }}" in ii,
+          "T6 integration-image resolves main's tag, builds once on a miss and hands the image and its index sum over")
+    rc, out, err, log = run_cache(["resolve", "it"], STUB_HAVE="def-main")
+    check(rc == 0 and out.strip() == f"ghcr.io/org/repo/ci-it@{DIGEST}", f"T6 resolve it reads ci-it:<hash>-main ({out!r})")
+    # v1.85.2: an integration-only target; `make docker-build` also built the
+    # toolchain image a second time (go-luks2) or other images (trusted-firmware).
+    for name in ["integration-image"] + list(IT_NEEDS):
+        check("make docker-build " not in job_block(name) and "make docker-build\n" not in job_block(name),
+              f"T6 {name} never runs make docker-build (both images); it builds with {_D['it_build_target']}")
+    for name in IT_NEEDS:
+        b = job_block(name)
+        needs = job_needs(name) or []
+        check(sorted(needs) == sorted(IT_NEEDS[name]), f"T6 {name} needs {IT_NEEDS[name]}: {needs}")
+        i = job_if(name)
+        check(CANCELLED in i and "needs.preflight.result == 'success'" in i and "needs.integration-image.result == 'success'" in i,
+              f"T6 {name} still runs when the toolchain job skipped on a hit")
+        take = step_script(b, "Take the run's integration image (v1.85.0)")
+        check("scripts/ci-image-cache.sh pull it" in take and "exit 1" in take, f"T6 {name} takes the run's image and fails if it cannot")
+        check("SUM: ${{ needs.integration-image.outputs.apk_index_sum }}" in b and "scripts/apk-index-sum.sh" not in b,
+              f"T6 {name} names the image with the producer's package index sum")
+    img = job_block("image")
+    check("it-image" not in img and "IT_LEASE" not in img and "make docker-build " not in img and "apk-index-sum.sh" not in img,
+          "T6 the image job no longer builds, names or leases the integration image")
+    iif = job_if("integration-image")
+    for cond in ("needs.preflight.outputs.verdict == 'run'", "needs.preflight.outputs.docs_only != 'true'",
+                 "needs.preflight.outputs.code_paths != 'false'"):
+        check(cond in iif, f"T6 integration-image runs wherever the image job runs: {cond}")
+    check("contains(needs.preflight.outputs.mq_skip, ',integration-image,') && contains(needs.preflight.outputs.mq_skip, ',integration,')" in iif,
+          "T6 a queue run skips integration-image only when both it and integration were proven")
+    check("integration-image=Integration image [" in pre, "T6 integration-image is in MQ_PROOF_JOBS")
+    rc, out, err, log = run_cache(["pull", "it"], TAR_CONTENT="repo-ci-it:def sha256:itb\n", IMAGE_ID="sha256:itb")
+    check(rc == 0 and not builds(log), "T6 integration loads the run's one integration build")
 
 # ---- T7 CI Gate requires every job ------------------------------------------
 gate = job_block("ci-gate")
 gneeds = [n.strip() for n in re.search(r"\n    needs: \[([^\]]*)\]", gate).group(1).split(",")]
-want = [j for j in jobs() if j not in ("ci-gate", "failure-issue", "publish-images", "publish-integration-image")]
+want = [j for j in jobs() if j not in ("ci-gate", "failure-issue", "publish-images", "publish-integration-image", *_D["audit_exempt"])]   # v1.86.0: the audit judges the day
 check(sorted(gneeds) == sorted(want), f"T7 CI Gate needs every job: {sorted(set(want) ^ set(gneeds))}")
 for n in gneeds:
     check(re.search(r'\n          check ' + re.escape(n) + r' +"\$\{\{ needs\.' + re.escape(n) + r'\.result \}\}"', gate) is not None,
@@ -387,7 +481,8 @@ def run_gate(results, event="pull_request", **kw):
            "LINT_GATES_SEL": "true", "INTEGRATION_SEL": "true", "CODE_SEL": "true",
            "PULL": "true" if event == "pull_request" else "false",
            "DIFF_EVENT": "true" if event in ("pull_request", "merge_group") else "false",
-           "QUEUE": "true" if event == "merge_group" else "false", "MQ_SKIP": "", "MQ_PROOF": ""}
+           "QUEUE": "true" if event == "merge_group" else "false", "MQ_SKIP": "", "MQ_PROOF": "",
+           "TOOLCHAIN_HIT": "true", "RUNNER_DOCKER": '"ubuntu-latest"', "SERVER_URL": "https://github.com"}
     env.update(kw)
     r = subprocess.run(["bash", "-e", "-c", s], env=env, capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
@@ -398,32 +493,82 @@ rc, log = run_gate(dict(base, toolchain="skipped"), "merge_group")
 check(rc == 0 and "SKIP toolchain" in log, "T7 a skipped toolchain job (a hit) passes")
 rc, log = run_gate(dict(base, toolchain="failure"), "merge_group")
 check(rc != 0 and "FAIL toolchain (failure)" in log, "T7 a failed toolchain job fails the gate")
-rc, log = run_gate(dict(base, **{"integration-image": "skipped"}), "merge_group")
-check(rc != 0 and "FAIL integration-image (skipped)" in log, "T7 a skipped integration-image job fails a code run")
-rc, log = run_gate(dict(base, **{"integration-image": "skipped"}), "merge_group", MQ_SKIP=",integration-image,integration,", MQ_PROOF="42")
-check(rc == 0 and "SKIP integration-image (tree tested by pull_request run 42)" in log, "T7 a proven integration-image job passes in the queue")
+if IT_FAMILY:   # v1.86.0: data it_family
+    rc, log = run_gate(dict(base, **{"integration-image": "skipped"}), "merge_group")
+    check(rc != 0 and "FAIL integration-image (skipped)" in log, "T7 a skipped integration-image job fails a code run")
+    rc, log = run_gate(dict(base, **{"integration-image": "skipped"}), "merge_group", MQ_SKIP=",integration-image,integration,", MQ_PROOF="42")
+    check(rc == 0 and "SKIP integration-image (tree tested by pull_request run 42)" in log, "T7 a proven integration-image job passes in the queue")
+
+# ---- T8 a required job that skipped fails CI Gate (v1.85.2) -----------------
+for event, kw in (("merge_group", {}), ("pull_request", {}), ("push", {"PULL": "false", "DIFF_EVENT": "false"})):
+    rc, log = run_gate(dict(base, integration="skipped"), event, **kw)
+    check(rc != 0 and "FAIL integration (skipped)" in log, f"T8 a skipped integration job fails a full-tier {event} run")
+rc, log = run_gate(dict(base, integration="skipped"), "pull_request", FULL_TIER="false")
+check(rc == 0 and "SKIP integration (full tier not selected)" in log, "T8 integration may skip where the full tier is not selected")
+if _D["soak"]:   # v1.86.0: data soak
+    rc, log = run_gate({"soak": "skipped"}, "schedule", NIGHTLY="true", SCHEDULE="true", PULL="false", DIFF_EVENT="false")
+    check(rc != 0 and "FAIL soak (skipped)" in log, "T8 a skipped soak job fails a schedule run")
+MISS = {"TOOLCHAIN_HIT": "false"}
+rc, log = run_gate(dict(base, toolchain="skipped"), "pull_request", **MISS)
+check(rc != 0 and "FAIL toolchain (skipped)" in log, "T8 a toolchain job skipped on a hosted registry miss fails")
+rc, log = run_gate(dict(base, toolchain="skipped"), "pull_request", RUNNER_DOCKER='["self-hosted","bigdisk-docker"]', **MISS)
+check(rc == 0 and "SKIP toolchain" in log, "T8 a toolchain skip on a pool run passes")
+rc, log = run_gate(dict(base, toolchain="skipped"), "pull_request", SERVER_URL="https://forge.example", **MISS)
+check(rc == 0 and "SKIP toolchain" in log, "T8 a toolchain skip off github.com passes")
+rc, log = run_gate(dict(base, toolchain="skipped", integration="skipped", **{c: "skipped" for c in CONSUMERS if c != "publish-integration-image"}),
+                   "merge_group", MQ_SKIP="," + ",".join(c for c in CONSUMERS if c != "publish-integration-image") + ",integration,", MQ_PROOF="42", **MISS)
+check(rc == 0 and "SKIP toolchain" in log, "T8 a toolchain skip on a queue run that proved every consumer passes")
+rc, log = run_gate(dict(base, toolchain="skipped", lint="skipped"), "merge_group", MQ_SKIP=",lint,", MQ_PROOF="42", **MISS)
+check(rc != 0 and "FAIL toolchain (skipped)" in log, "T8 a toolchain skip on a queue run with an unproven consumer fails")
+for k, v in (("TOOLCHAIN_HIT", "needs.preflight.outputs.toolchain_hit"), ("RUNNER_DOCKER", "needs.preflight.outputs.runner_docker"),
+             ("SERVER_URL", "github.server_url")):
+    check(f"\n          {k}: ${{{{ {v} }}}}\n" in gate, f"T8 CI Gate's step reads {k} from {v}")
+
+# ---- S1 a status function names every need (v1.85.2) -----------------------
+for name in jobs():
+    i = job_if(name)
+    if name in AGGREGATORS or not (CANCELLED in i or "always()" in i):
+        continue
+    needs = job_needs(name)
+    needs = needs if isinstance(needs, list) else [needs] if needs else []
+    for n in needs:
+        ok = f"needs.{n}.result == 'success'" in i or (n == "toolchain" and ONCE in i)
+        check(ok, f"S1 {name}: its status function needs an explicit result term for {n}")
+
+# S2: Actions' implicit success() reads every job up the needs chain, so a
+# job with no status function and the toolchain job anywhere up its chain
+# skips whenever the toolchain job skips on a hit (soak via integration-image).
+STATUS_FN = re.compile(r"\b(always|success|failure|can" + r"celled)\(\)")
+
+
+def ancestors(name, seen=None):
+    seen = set() if seen is None else seen
+    needs = job_needs(name)
+    for n in (needs if isinstance(needs, list) else [needs] if needs else []):
+        if n not in seen:
+            seen.add(n)
+            ancestors(n, seen)
+    return seen
+
+
+for name in jobs():
+    if name in AGGREGATORS or name == "toolchain" or STATUS_FN.search(job_if(name)):
+        continue
+    check("toolchain" not in ancestors(name), f"S2 {name} has the toolchain job up its needs chain and no status function")
 
 # ---- C1 the hosted Go cache -------------------------------------------------
-# CUSTOMIZE (trusted-firmware): tfm-secure's TF-M fetch and optee-stack's
-# OP-TEE stack keep their pinned-fetch actions/cache steps (keyed by the
-# pins, no Go cache); no combined step holds the Go cache.
-combined = re.findall(r"uses: actions/cache@[^\n]*\n        with:\n          path: ([^\n]*)", TEXT)
-check(combined == ["${{ runner.temp }}/tfm-work", "${{ runner.temp }}/optee-cache"] and "go-cache" not in " ".join(combined),
-      f"C1 no combined actions/cache step holds the Go cache (it would save on every event): {combined}")
+# v1.85.2: a combined actions/cache step saves on every event; only one that
+# holds the Go cache is barred (a pinned-fetch cache is legitimate).
+GO_CACHE_PATH = re.compile(r"go-cache|go-build|gobuild|golangci|gomod|/go/pkg/mod|GOCACHE|GOMODCACHE")
+for m in re.finditer(r"\n(\s*)(?:- )?uses: actions/cache@[^\n]*\n((?:\1  [^\n]*\n|\1    [^\n]*\n)*)", TEXT):
+    check(not GO_CACHE_PATH.search(m.group(2)), "C1 no combined actions/cache step holds the Go cache")
 saves = [m for m in re.finditer(r"\n      - name: Save the hosted Go cache \(v1\.85\.0\)\n        if: \$\{\{ (.*?) \}\}\n        uses: actions/cache/save@", TEXT)]
-# Two in the template (lint, unit); a repository adds one per extra Go job class.
-# CUSTOMIZE (trusted-firmware): three save steps, six classes: lint, unit (the
-# image job) and the unit matrix's step, one class per leg (shard-1, shard-2,
-# shard-3, race).
-check(len(saves) == TEXT.count("actions/cache/save@") == 3, f"C1 three save steps (lint, image, the unit legs): {len(saves)}")
-check("GO_CACHE_JOB: ${{ matrix.leg }}" in job_block("unit") and "actions/cache/restore@" in job_block("unit"),
-      "C1 each unit leg restores and saves its own class")
-check(TEXT.count("CI_GO_CACHE_MAX_MB: 800 ") == 3 and 6 * 2 * 800 < 10 * 1024, "C1 six classes x 2 generations x 800 MB stay under 10 GB")
+check(len(saves) == TEXT.count("actions/cache/save@") == GO_CACHE_SAVES, f"C1 a save step per Go job class, {GO_CACHE_SAVES}: {len(saves)}")
 for m in saves:
     c = m.group(1)
     check("github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule')" in c
           and "pull_request" not in c and "merge_group" not in c, "C1 a save runs on main only (push or schedule)")
-for name, klass in (("lint", "lint"), ("image", "unit"), ("lint-gates", "lint")):
+for name, klass in _D["cache_classes"].items():   # v1.86.0: data cache_classes
     b = job_block(name)
     check(f"GO_CACHE_JOB: {klass}" in b and "actions/cache/restore@" in b
           and "key: ${{ steps.gocache.outputs.prefix }}${{ hashFiles('**/go.sum') }}-${{ steps.gocache.outputs.tags }}" in b
@@ -431,7 +576,7 @@ for name, klass in (("lint", "lint"), ("image", "unit"), ("lint-gates", "lint"))
           f"C1 {name} restores class {klass} keyed on the toolchain hash, go.sum and tags, with fallbacks, hosted only")
 check("Save the hosted Go cache" not in job_block("lint-gates"), "C1 lint-gates restores the lint entry and never saves")
 check("CI_GO_CACHE_MAX_MB" in job_block("image") and "-newermt" in job_block("image"), "C1 the entry is bounded before the save")
-INTC = os.path.join(TOP, "scripts", "in-toolchain-image.sh")
+INTC = _P.script("in-toolchain-image.sh")
 DOCKER_RUN = r"""#!/bin/bash
 echo "docker $*" >> "$STUB_DIR/log"
 case "$1" in cp) cat >/dev/null ;; esac
@@ -466,7 +611,7 @@ check(rc == 0 and "/cache/gomod" not in create, "C1 a no-network stage keeps the
 
 # ---- C2 trust classes -------------------------------------------------------
 CLASS = "CI_CACHE_CLASS: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'main' || github.event_name == 'merge_group' && 'mq' || 'pr' }}"
-for name in CONSUMERS + ("integration-image", "integration", "soak", "esp32-build", "esp32-qemu-test", "optee-stack", "optee"):
+for name in CLASS_JOBS:
     check(CLASS in job_block(name), f"C2 {name} takes the three-class CI_CACHE_CLASS")
 check(code.count("CI_CACHE_CLASS: ") == code.count(CLASS), "C2 no job keeps the two-class expression")
 for klass in ("main", "mq", "pr"):
@@ -504,7 +649,7 @@ rc, out, err, log = run_cache(["pull", "it"], held=[("repo-ci-it:def", "sha256:p
 check(rc == 1 and "docker image rm repo-ci-it:def" in log, "C3 the integration family follows the same rule")
 
 # ---- C4 pool runners ---------------------------------------------------------
-for name in CONSUMERS + ("integration-image", "integration", "soak", "esp32-build", "esp32-qemu-test", "optee-stack", "optee"):
+for name in POOL_JOBS:
     sc = step_script(job_block(name), "Scope the host caches by trust class (v1.85.0)")
     check(bool(sc), f"C4 {name} scopes the host caches")
     if not sc:
@@ -516,6 +661,81 @@ for name in CONSUMERS + ("integration-image", "integration", "soak", "esp32-buil
         got = open(os.path.join(d, "env")).read() if os.path.exists(os.path.join(d, "env")) else ""
         check(r.returncode == 0 and f"GOCACHE={d}/hc/mq/gocache" in got and f"GOMODCACHE={d}/hc/mq/gomod" in got
               and f"CI_HOST_CACHE={d}/hc/mq/host" in got, f"C4 {name}: an mq job's host caches are under <root>/mq/")
+    # v1.85.3: the host contract. A read-only class directory (a pr pool's
+    # main/ or mq/) gives a job-local write directory.
+    for klass in ("main", "mq"):
+        with tempfile.TemporaryDirectory() as d:
+            root = os.path.join(d, "hc")
+            for c in ("main", "mq", "pr"):
+                os.makedirs(os.path.join(root, c, "gomod", "cache", "download"))
+                for k in ("gocache", "host"):
+                    os.makedirs(os.path.join(root, c, k))
+            ro = [os.path.join(dp, x) for dp, dn, _ in os.walk(os.path.join(root, klass)) for x in dn] + [os.path.join(root, klass)]
+            for p in ro:
+                os.chmod(p, 0o555)
+            before = sorted(os.walk(os.path.join(root, klass)))
+            tmp = os.path.join(d, "rt")
+            os.makedirs(tmp)
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "CI_HOST_CACHE": root, "CI_CACHE_CLASS": klass,
+                   "GITHUB_ENV": os.path.join(d, "env"), "RUNNER_TEMP": tmp, "GOPROXY": "https://proxy.golang.org,direct"}
+            r = subprocess.run(["bash", "-e", "-c", sc], env=env, capture_output=True, text=True)
+            got = open(os.path.join(d, "env")).read() if os.path.exists(os.path.join(d, "env")) else ""
+            after = sorted(os.walk(os.path.join(root, klass)))
+            for p in ro:
+                os.chmod(p, 0o755)
+            if os.geteuid() == 0:
+                check(True, f"C4 {name}: a read-only {klass}/ (skipped: root ignores directory modes)")
+                continue
+            l = os.path.join(tmp, f"ci-cache-{klass}")
+            check(r.returncode == 0 and "::error::" not in r.stdout + r.stderr, f"C4 {name}: a {klass} job on a runner whose {klass}/ is read-only succeeds (rc {r.returncode})")
+            check(f"GOCACHE={l}/gocache" in got and f"GOMODCACHE={l}/gomod" in got and f"CI_HOST_CACHE={l}/host" in got
+                  and os.path.isdir(os.path.join(l, "gocache")), f"C4 {name}: a read-only {klass}/ gives job-local write directories")
+            check("GOPROXY" not in got, f"C4 {name}: the {klass} job leaves GOPROXY alone (an image build inherits it)")
+            check(before == after, f"C4 {name}: nothing is written under the read-only {klass}/")
+            check(r.stdout.count("::notice::") == 1 and "read-only on this runner; the job runs with a job-local cache" in r.stdout,
+                  f"C4 {name}: one ::notice:: line names the read-only class directory")
+            others = [c for c in ("main", "mq", "pr") if c != klass]
+            check(not any(f"/hc/{c}" in got for c in others), f"C4 {name}: a {klass} job names no other class's directory")
+    with tempfile.TemporaryDirectory() as d:
+        root = os.path.join(d, "hc")
+        os.makedirs(os.path.join(root, "main", "gomod", "cache", "download"))
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "CI_HOST_CACHE": root, "CI_CACHE_CLASS": "pr",
+               "GITHUB_ENV": os.path.join(d, "env"), "RUNNER_TEMP": os.path.join(d, "rt")}
+        r = subprocess.run(["bash", "-e", "-c", sc], env=env, capture_output=True, text=True)
+        got = open(os.path.join(d, "env")).read() if os.path.exists(os.path.join(d, "env")) else ""
+        check(r.returncode == 0 and f"GOCACHE={root}/pr/gocache" in got and "/hc/main" not in got
+              and os.listdir(os.path.join(root, "main")) == ["gomod"], f"C4 {name}: a pr job never reads or writes main/")
+    for bad in ("", "release", "../main"):
+        with tempfile.TemporaryDirectory() as d:
+            env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "CI_HOST_CACHE": os.path.join(d, "hc"), "CI_CACHE_CLASS": bad,
+                   "GITHUB_ENV": os.path.join(d, "env"), "RUNNER_TEMP": os.path.join(d, "rt")}
+            r = subprocess.run(["bash", "-e", "-c", sc], env=env, capture_output=True, text=True)
+            check(r.returncode == 1 and "::error::CI_CACHE_CLASS must be pr, mq or main" in r.stdout
+                  and not os.path.exists(os.path.join(d, "env")), f"C4 {name}: class {bad!r} fails before any write")
+check("is not writable; the host must provide" not in TEXT, "C4 no job fails because a class directory is read-only")
+
+# ---- C5 the Go cache key is the content hash (v1.85.2) ----------------------
+check("TOOLCHAIN_IMAGE##" not in TEXT, "C5 no Go cache key takes the local tag's tag (it carries -pr or -main)")
+for name in ("lint", "image", "lint-gates"):
+    sc = step_script(job_block(name), "Name the hosted Go cache (v1.85.0)")
+    check("scripts/ci-image-cache.sh hash toolchain" in sc, f"C5 {name} keys its Go cache on the content hash")
+sc = step_script(job_block("lint"), "Name the hosted Go cache (v1.85.0)")
+for target, local, want in ((True, "repo-toolchain:abc-pr", "abc"), (True, "repo-toolchain:abc-main", "abc"),
+                            (False, "repo-toolchain:abc", "abc")):
+    with tempfile.TemporaryDirectory() as d:
+        repo = sandbox(d, target)
+        env = {"PATH": os.path.join(d, "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"), "STUB_DIR": d,
+               "GITHUB_SERVER_URL": "https://github.com", "GITHUB_REPOSITORY": "Org/Repo", "TC_LOCAL": local,
+               "TC_HASH": "abc", "TOOLCHAIN_IMAGE": local, "GO_CACHE_JOB": "lint", "GO_BUILD_TAGS": "",
+               "RUNNER_OS": "Linux", "RUNNER_TEMP": d, "GITHUB_OUTPUT": os.path.join(d, "out"),
+               "GITHUB_ENV": os.path.join(d, "env"), "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "HOME": d}
+        r = subprocess.run(["bash", "-e", "-c", sc], cwd=repo, env=env, capture_output=True, text=True)
+        out = open(os.path.join(d, "out")).read() if os.path.exists(os.path.join(d, "out")) else ""
+        check(r.returncode == 0 and f"prefix=go-lint-Linux-{want}-\n" in out,
+              f"C5 local tag {local} (hash target {target}) keys the Go cache on {want}: {out.splitlines()[:1]} {r.stderr.strip()[-200:]}")
+rc, out, err, log = run_cache(["hash", "toolchain"], toolchain_hash_target=True, TC_LOCAL="repo-toolchain:abc-pr")
+check(rc == 0 and out == "abc\n" and not [l for l in log if l.startswith(("docker", "curl"))],
+      f"C5 ci-image-cache.sh hash prints the content hash alone, with no daemon or network ({rc}, {out!r})")
 
 print(f"ci-v185-tests: {len(FAILS)} failure(s)")
 sys.exit(1 if FAILS else 0)
