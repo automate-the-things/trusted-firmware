@@ -390,6 +390,24 @@ static void test_an_ota_auth_over_ethernet_holds_nothing_past_its_connection(voi
     TEST_ASSERT_FALSE(marked());
 }
 
+/* A peer that resets the socket 255 times with no frame handled between
+ * comes back to no connection the authorization was given on: the link
+ * latches every open, so no id wraps back onto OTA_AUTH's (#618 review). */
+static void test_an_ota_auth_holds_nothing_past_255_reconnects(void)
+{
+    uint8_t sig[TFW_OTA_AUTH_SIG_LEN];
+
+    memset(sig, 0xA5, sizeof sig);
+    connect_up();
+    stage();
+    TEST_ASSERT_EQUAL(TFW_OK, over_eth(0x71u, TFW_CMD_OTA_AUTH, sig, (uint8_t)sizeof sig, 0u));
+    for (unsigned i = 0u; i < 255u; i++) {
+        reconnect_again();
+    }
+    TEST_ASSERT_EQUAL(TFW_ERR_AUTH_REQUIRED, over_eth(0x72u, TFW_CMD_OTA_ACTIVATE, &M0, 1u, 0u));
+    TEST_ASSERT_FALSE(marked());
+}
+
 /* A second connection cannot spend the first's: an OTA_AUTH over TCP does not
  * reach an OTA_ACTIVATE on serial. */
 static void test_an_ota_auth_over_ethernet_does_not_authorize_serial(void)
@@ -485,6 +503,7 @@ int main(void)
     RUN_TEST(test_an_activate_over_ethernet_without_an_auth_is_refused);
     RUN_TEST(test_an_ota_auth_over_ethernet_does_not_authorize_serial);
     RUN_TEST(test_an_ota_auth_over_ethernet_holds_nothing_past_its_connection);
+    RUN_TEST(test_an_ota_auth_holds_nothing_past_255_reconnects);
     RUN_TEST(test_a_tcp_connection_closing_leaves_the_serial_hold);
     RUN_TEST(test_a_bad_crc_frame_over_serial_drops_the_hold);
     RUN_TEST(test_a_bad_crc_frame_over_ethernet_drops_the_hold);

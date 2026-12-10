@@ -48,8 +48,9 @@ static tfw_ms_t next_ms;            /* earliest next attempt while DOWN */
 static uint8_t  cur;                /* the wire of the current or last frame */
 static uint8_t  tx_stalled;         /* the last byte offered was refused */
 static tfw_ms_t tx_stall_ms;        /* since when */
-static uint8_t  conn;               /* the TCP connection's id, never 0 */
-static uint8_t  frame_conn;         /* the last frame's: 0 serial, else conn */
+static uint8_t  opened;             /* a TCP connection was opened since the
+                                     * last tfw_link_new_conn() on TCP */
+static uint8_t  frame_wire;         /* the wire of the last frame handled */
 
 static void retry_later(tfw_ms_t now)
 {
@@ -86,9 +87,10 @@ void tfw_link_poll(void)
             tfw_eth_start(&cfg, (uint16_t)(PORT_EPHEMERAL + (now & 0x3FFFu))) == TFW_OK) {
             phase      = TFW_ETH_BUSY;
             tx_stalled = 0u;
-            /* A new connection, a new id: 1..255 in turn, never 0, which is
-             * serial's. */
-            conn       = (uint8_t)((conn % 255u) + 1u);
+            /* A new connection: whatever the last one held ends at the
+             * next TCP frame, however many opens came between (no id to
+             * wrap back onto an old connection's). */
+            opened     = 1u;
         } else {
             retry_later(now);
         }
@@ -194,11 +196,15 @@ uint8_t tfw_link_take_reset(void)
 
 uint8_t tfw_link_new_conn(void)
 {
-    uint8_t now = (cur == WIRE_SERIAL) ? 0u : conn;
+    /* Another wire, or a TCP frame after a connection was opened: a new
+     * connection. The latch is the TCP frame's to clear: an open with no
+     * frame on it leaves a serial session alone, and the next TCP frame
+     * changes the wire anyway. */
+    uint8_t r = (uint8_t)(cur != frame_wire || (cur == WIRE_ETH && opened));
 
-    if (now == frame_conn) {
-        return 0u;
+    frame_wire = cur;
+    if (cur == WIRE_ETH) {
+        opened = 0u;
     }
-    frame_conn = now;
-    return 1u;
+    return r;
 }
