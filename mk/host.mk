@@ -2475,7 +2475,7 @@ LINT_CPPCHECK = cppcheck --enable=warning,style,performance,portability \
 	          --suppress=unusedFunction \
 	          -DTFW_BOARD_HEADER='"board_profile.h"' -DTFW_PROGMEM= \
 	          -Iinclude -Isrc
-LINT_ARCH_RUNS := cortex-m:mps2-an505:mps2 cortex-m:stm32h573i-dk:stm32h5 cortex-m:nucleo-h563zi:stm32h5 cortex-m:rp2350-pico2w:rp2350 cortex-m:nrf54l15-dk:nrf54l cortex-m:frdm-mcxn947:mcxn94x
+LINT_ARCH_RUNS := cortex-m:mps2-an505:mps2 cortex-m:stm32h573i-dk:stm32h5 cortex-m:nucleo-h563zi:stm32h5 cortex-m:rp2350-pico2w:rp2350 cortex-m:nrf54l15-dk:nrf54l cortex-m:frdm-mcxn947:mcxn94x cortex-m:frdm-imx95-m7:imx95
 lint-arch-dirs = src/hal/$(1) boot/hal/$(1) boards/$(2)
 # A SoC whose HAL files are built only in a named row is analysed in that row:
 # the rp2350's PWM, converter, tone and flash EEPROM are PERIPH=1 only (the
