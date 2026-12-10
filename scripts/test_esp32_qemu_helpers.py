@@ -225,5 +225,73 @@ class TestEsp32QemuParts(unittest.TestCase):
                     self.h.parts_to_run(asked, "esp32", prov)
 
 
+class TestEsp32QemuMainParts(unittest.TestCase):
+    """main() under --part (#1535): the steps each selection runs, its QEMU
+    steps stubbed. With no --part every step runs, provisioning last; the
+    ota part's own locals (its partition table) cannot reach the selection."""
+
+    STEPS = ("boots", "gate", "ota_session", "provisioning")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.h = load_harness(cls.tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_main(self, asked):
+        """main() on a machine with a UDS and a <prov-build-out>: the steps
+        it ran, in order, and the last line it logged."""
+        h = self.h
+        out = Path(self.tmp.name, "build", "out")
+        (out / "idf").mkdir(parents=True, exist_ok=True)
+        (out / "idf" / "trusted-firmware.bin").write_bytes(b"\x00" * 64)
+        machine = next(m for m, c in sorted(h.MACHINES.items()) if c["identity"])
+        ran, logged = [], []
+
+        def step(name):
+            return lambda *a, **k: ran.append(name)
+
+        asymmetric = types.ModuleType("cryptography.hazmat.primitives.asymmetric")
+        asymmetric.ec = mock.MagicMock()
+        crypto = {name: types.ModuleType(name) for name in (
+            "cryptography", "cryptography.hazmat", "cryptography.hazmat.primitives")}
+        crypto["cryptography.hazmat.primitives.asymmetric"] = asymmetric
+        image = types.SimpleNamespace(stored_digest=b"\x00" * 32, data_length=0x100)
+        patches = {name: step(name) for name in self.STEPS}
+        patches.update(
+            ARGV=["qemu_test.py", str(out), machine, "wc", "suit-emit", str(out.parent / "prov")],
+            PARTS_ASKED=asked,
+            LoadFirmwareImage=lambda *a: image,
+            make_flash=lambda out, machine, path: path.write_bytes(b"\xff" * 0x20000),
+            provision_efuses=lambda work, *a: work / "efuse.bin",
+            partitions=lambda raw: {"ota_0": (0x10000, 0x8000), "ota_1": (0x18000, 0x8000),
+                                    "otadata": (0xd000, 0x2000)},
+            image_key_path=lambda: Path("image-key.pem"),
+            l0_seal=types.SimpleNamespace(load_p256=lambda path: "image-key"),
+            log=logged.append,
+        )
+        with mock.patch.dict(sys.modules, crypto), mock.patch.multiple(h, **patches):
+            h.main()
+        return ran, logged[-1]
+
+    def test_no_part_runs_every_step_provisioning_last(self):
+        ran, last = self.run_main(None)
+        self.assertEqual(ran, ["boots", "gate", "ota_session", "provisioning"])
+        self.assertEqual(last, "green")
+
+    def test_each_part_runs_its_steps_alone(self):
+        for asked, want in (({"ota"}, ["boots", "ota_session"]),
+                            ({"gate"}, ["gate"]),
+                            ({"prov"}, ["provisioning"]),
+                            ({"ota", "prov"}, ["boots", "ota_session", "provisioning"])):
+            with self.subTest(asked=asked):
+                ran, last = self.run_main(asked)
+                self.assertEqual(ran, want)
+                self.assertEqual(last, "green")
+
+
 if __name__ == "__main__":
     unittest.main()

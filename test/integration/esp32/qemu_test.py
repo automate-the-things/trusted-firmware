@@ -154,6 +154,7 @@ def image_key_path():
     """The key esp32-build sealed with: ESP_IMAGE_KEY as esp32-qemu-test exports it, else the same default."""
     return Path(os.environ.get('ESP_IMAGE_KEY') or DEV_IMAGE_KEY)
 
+
 FLASH_SIZE = 4 * 1024 * 1024
 WIRE_PORT = 21574              # TFW_ESP_WIRE_PORT, src/hal/esp32/hal_esp32.h
 BOARD_ID = 0x81                # boards/esp32-qemu/board_profile.h
@@ -838,6 +839,90 @@ def boots(machine, work, efuse, wc, wlog, link, tier, attest, mark, measurement,
                'no CDI and no DeviceID on a part with no HMAC peripheral (none tier)')
 
 
+def gate(machine, work, efuse, wc, wlog, link, tier, attest, sealed, tampered, base, app, hashed,
+         unsealed, image_key, stranger, sign_key, suit_emit, anti_rollback, app_out):
+    """4 to 7, the gate part: the tampered image, the trailer flip, the
+    gate's refusals, and the example application's image."""
+    def flip(at):
+        def tamper(raw):
+            raw[at] ^= 0x01
+        return tamper
+
+    q, port = boot(machine, tampered, efuse, work / 'boot-tampered.log')
+    try:
+        q.wait_for(r'tfw-l0: app at 0x[0-9a-f]+ failed verification', timeout=BOOT_TIMEOUT)
+        sb_refused = wirecheck(wc, port, wlog, wait=15) != 0
+    finally:
+        q.stop()
+    text = (work / 'boot-tampered.log').read_text(errors='replace')
+    facts = boot_facts(text)
+    expect(sb_refused and SB_REFUSED.search(text)
+           and not facts['measurement'] and not facts['wire'],
+           'tampered image, checksum and SHA-256 fixed up: the secure boot v2 signature refused it; '
+           'no measurement, no wire')
+
+    # 5: the padding question. The trailer sits between the appended SHA-256
+    # and the 4 KB boundary where the signature sector starts, in the span
+    # espsecure pads. One byte of it flipped -- a reserved byte, which the gate
+    # itself would never look at -- and nothing re-signed must fail secure boot
+    # v2, or the RSA signature does not cover the trailer.
+    padflip = bytearray(sealed.read_bytes())
+    padflip[hashed + 32 + l0_seal.TRAILER_LEN - 1] ^= 0x01
+    text, ok = refused(machine, with_app(work, base, app, padflip, 'trailer-flip'), efuse, wc, wlog,
+                       work / 'boot-trailer-flip.log', r'tfw-l0: app at 0x[0-9a-f]+ failed verification')
+    expect(ok and SB_REFUSED.search(text),
+           'a trailer byte flipped, not re-signed: secure boot v2 refused it -- the span between the '
+           'appended SHA-256 and the signature sector is signed; no measurement, no wire')
+
+    # 6: re-signed for secure boot v2, so only layer 0's gate stands in the way.
+    # The trailer and the envelope are sealed by one call; a case tampers with
+    # one of them. The manifest's last byte is inside the COSE payload, so its
+    # signature no longer holds while the trailer's still does.
+    cases = [
+        ('another-board', 0x80, 1, image_key, None, None, ERR_UNSUPPORTED,
+         'an image sealed for board 0x80 (esp32p4-poe)'),
+        ('another-key', BOARD_ID, 1, stranger, None, None, ERR_CRYPTO,
+         'an image signed by an ES256 key the device was not paired with'),
+        ('measurement-flip', BOARD_ID, 1, image_key, flip(16), None, ERR_CRYPTO,
+         "an image whose trailer measurement is not the image's SHA-256"),
+        ('signature-flip', BOARD_ID, 1, image_key, flip(48), None, ERR_CRYPTO,
+         'an image with one bit of its ES256 signature flipped'),
+        ('manifest-flip', BOARD_ID, 1, image_key, None, flip(-1), ERR_CRYPTO,
+         'an image whose SUIT manifest has one byte flipped under a valid trailer'),
+    ]
+    if anti_rollback:
+        # The build stamps one number into both; boot_l0.c refuses two.
+        cases.append(('version-mismatch', BOARD_ID, 2, image_key, None, None,
+                      ERR_PROTECTED_REGION,
+                      'an image of secure_version 1 sealed with trailer version 2'))
+    for name, board, version, key, tamper, tamper_envelope, status, what in cases:
+        image = work / f'app-{name}.bin'
+        l0_seal.seal(unsealed, board, version, key, sign_key, image, suit_emit, tamper,
+                     tamper_envelope)
+        text, ok = refused(machine, with_app(work, base, app, image.read_bytes(), name), efuse, wc, wlog,
+                           work / f'boot-{name}.log', r'tfw-l0: app at 0x[0-9a-f]+ refused by the trailer gate')
+        expect(ok and f'refused by the trailer gate (status {status})' in text
+               and not SB_REFUSED.search(text),
+               f'{what}, re-signed for secure boot v2: the gate refused it (status {status}); '
+               'no measurement, no wire')
+
+    # 7: the example application's image, before any OTA round raises the
+    # eFuse floor past its secure_version. A flash of its own, so ota_0 of
+    # flash.bin is what step 8 compares against. Sealed by the same build
+    # keys, it boots behind this flash's bootloader and tfw_plat.
+    if app_out:
+        app_flash = with_app(work, base, app, (app_out / 'trusted-firmware.bin').read_bytes(), 'app-example')
+        alog = work / 'wirecheck-app.log'
+        q, port = boot(machine, app_flash, efuse, work / 'boot-app.log')
+        try:
+            q.wait_for(link)
+            expect(wirecheck(wc, port, alog, '-tier', str(tier), *attest, '-app-name', 'heartbeat') == 0,
+                   'the example application image: it boots, and APP_INFO names heartbeat, running',
+                   logs=(alog, q.logpath))
+        finally:
+            q.stop()
+
+
 def parts_to_run(asked, machine, prov):
     """The parts main() runs: all of them when --part named none, else the
     ones it named; a name that is no part, or prov with no <prov-build-out>,
@@ -853,7 +938,6 @@ def parts_to_run(asked, machine, prov):
 
 
 def main():
-    from cryptography.hazmat.primitives import serialization
     from cryptography.hazmat.primitives.asymmetric import ec
     out, machine, wc = Path(ARGV[1]).resolve(), ARGV[2], Path(ARGV[3]).resolve()
     suit_emit = Path(ARGV[4]).resolve()
@@ -861,7 +945,7 @@ def main():
     app_out = Path(ARGV[6]).resolve() if len(ARGV) > 6 else None
     if machine not in MACHINES:
         raise Failure(f'machine {machine}: not one of {", ".join(MACHINES)}')
-    parts = parts_to_run(PARTS_ASKED, machine, prov)
+    selected = parts_to_run(PARTS_ASKED, machine, prov)
     identity = MACHINES[machine]['identity']
     anti_rollback = MACHINES[machine]['anti_rollback']
     if prov and not identity:
@@ -871,7 +955,7 @@ def main():
     work = out / 'qemu'
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
-    log(f'{machine}: {out.name}, logs in {work}, parts {", ".join(p for p in PARTS if p in parts)}')
+    log(f'{machine}: {out.name}, logs in {work}, parts {", ".join(p for p in PARTS if p in selected)}')
 
     sealed = out / 'trusted-firmware.bin'
     measurement = LoadFirmwareImage(machine, str(sealed)).stored_digest
@@ -892,9 +976,8 @@ def main():
 
     # Boot 1, then the soft reset it ends with: boot 2 in the same QEMU. The
     # ota part only: boot 1 writes the EEPROM mark boot 5 reads back.
-    if 'ota' in parts:
+    if 'ota' in selected:
         boots(machine, work, efuse, wc, wlog, link, tier, attest, mark, measurement, identity)
-
 
     # 4: a tampered image, tampered the way an attacker would: one byte of code
     # flipped, and the image's checksum and appended SHA-256 both fixed up to
@@ -912,99 +995,26 @@ def main():
     image_key = l0_seal.load_p256(image_key_path())
     stranger = ec.generate_private_key(ec.SECP256R1())
 
-    def flip(at):
-        def tamper(raw):
-            raw[at] ^= 0x01
-        return tamper
+    if 'gate' in selected:
+        gate(machine, work, efuse, wc, wlog, link, tier, attest, sealed, tampered, base, app, hashed,
+             unsealed, image_key, stranger, sign_key, suit_emit, anti_rollback, app_out)
 
-    # 4 to 7: the gate part.
-    def gate():
-        q, port = boot(machine, tampered, efuse, work / 'boot-tampered.log')
-        try:
-            q.wait_for(r'tfw-l0: app at 0x[0-9a-f]+ failed verification', timeout=BOOT_TIMEOUT)
-            sb_refused = wirecheck(wc, port, wlog, wait=15) != 0
-        finally:
-            q.stop()
-        text = (work / 'boot-tampered.log').read_text(errors='replace')
-        facts = boot_facts(text)
-        expect(sb_refused and SB_REFUSED.search(text)
-               and not facts['measurement'] and not facts['wire'],
-               'tampered image, checksum and SHA-256 fixed up: the secure boot v2 signature refused it; '
-               'no measurement, no wire')
-
-        # 5: the padding question. The trailer sits between the appended SHA-256
-        # and the 4 KB boundary where the signature sector starts, in the span
-        # espsecure pads. One byte of it flipped -- a reserved byte, which the gate
-        # itself would never look at -- and nothing re-signed must fail secure boot
-        # v2, or the RSA signature does not cover the trailer.
-        padflip = bytearray(sealed.read_bytes())
-        padflip[hashed + 32 + l0_seal.TRAILER_LEN - 1] ^= 0x01
-        text, ok = refused(machine, with_app(work, base, app, padflip, 'trailer-flip'), efuse, wc, wlog,
-                           work / 'boot-trailer-flip.log', r'tfw-l0: app at 0x[0-9a-f]+ failed verification')
-        expect(ok and SB_REFUSED.search(text),
-               'a trailer byte flipped, not re-signed: secure boot v2 refused it -- the span between the '
-               'appended SHA-256 and the signature sector is signed; no measurement, no wire')
-
-        # 6: re-signed for secure boot v2, so only layer 0's gate stands in the way.
-        # The trailer and the envelope are sealed by one call; a case tampers with
-        # one of them. The manifest's last byte is inside the COSE payload, so its
-        # signature no longer holds while the trailer's still does.
-        cases = [
-            ('another-board', 0x80, 1, image_key, None, None, ERR_UNSUPPORTED,
-             'an image sealed for board 0x80 (esp32p4-poe)'),
-            ('another-key', BOARD_ID, 1, stranger, None, None, ERR_CRYPTO,
-             'an image signed by an ES256 key the device was not paired with'),
-            ('measurement-flip', BOARD_ID, 1, image_key, flip(16), None, ERR_CRYPTO,
-             "an image whose trailer measurement is not the image's SHA-256"),
-            ('signature-flip', BOARD_ID, 1, image_key, flip(48), None, ERR_CRYPTO,
-             'an image with one bit of its ES256 signature flipped'),
-            ('manifest-flip', BOARD_ID, 1, image_key, None, flip(-1), ERR_CRYPTO,
-             'an image whose SUIT manifest has one byte flipped under a valid trailer'),
-        ]
-        if anti_rollback:
-            # The build stamps one number into both; boot_l0.c refuses two.
-            cases.append(('version-mismatch', BOARD_ID, 2, image_key, None, None,
-                          ERR_PROTECTED_REGION,
-                          'an image of secure_version 1 sealed with trailer version 2'))
-        for name, board, version, key, tamper, tamper_envelope, status, what in cases:
-            image = work / f'app-{name}.bin'
-            l0_seal.seal(unsealed, board, version, key, sign_key, image, suit_emit, tamper,
-                         tamper_envelope)
-            text, ok = refused(machine, with_app(work, base, app, image.read_bytes(), name), efuse, wc, wlog,
-                               work / f'boot-{name}.log', r'tfw-l0: app at 0x[0-9a-f]+ refused by the trailer gate')
-            expect(ok and f'refused by the trailer gate (status {status})' in text
-                   and not SB_REFUSED.search(text),
-                   f'{what}, re-signed for secure boot v2: the gate refused it (status {status}); '
-                   'no measurement, no wire')
-
-        # 7: the example application's image, before any OTA round raises the
-        # eFuse floor past its secure_version. A flash of its own, so ota_0 of
-        # flash.bin is what step 8 compares against. Sealed by the same build
-        # keys, it boots behind this flash's bootloader and tfw_plat.
-        if app_out:
-            app_flash = with_app(work, base, app, (app_out / 'trusted-firmware.bin').read_bytes(), 'app-example')
-            alog = work / 'wirecheck-app.log'
-            q, port = boot(machine, app_flash, efuse, work / 'boot-app.log')
-            try:
-                q.wait_for(link)
-                expect(wirecheck(wc, port, alog, '-tier', str(tier), *attest, '-app-name', 'heartbeat') == 0,
-                       'the example application image: it boots, and APP_INFO names heartbeat, running',
-                       logs=(alog, q.logpath))
-            finally:
-                q.stop()
-
-    if 'gate' in parts:
-        gate()
+    if 'ota' in selected:
+        ota_session(machine, work, efuse, wc, wlog, link, tier, attest, mark, measurement, sealed, unsealed,
+                    image_key, stranger, sign_key, suit_emit, flash, app, anti_rollback)
 
     # 12: the provisioning image, on fresh eFuses and a flash of its own; last.
-    def last():
-        if 'prov' in parts and prov:
-            provisioning(prov, machine, sign_key, wc, work, out)
-        log('green')
+    if 'prov' in selected and prov:
+        provisioning(prov, machine, sign_key, wc, work, out)
+    log('green')
 
-    if 'ota' not in parts:
-        last()
-        return
+
+def ota_session(machine, work, efuse, wc, wlog, link, tier, attest, mark, measurement, sealed, unsealed,
+                image_key, stranger, sign_key, suit_emit, flash, app, anti_rollback):
+    """8 to 11c, the ota part: boots 4 and 5, then the OTA rounds side by side,
+    then the floor rounds on a machine with no eFuse anti-rollback. flash is
+    the tampered flash main() built, app the offset of its ota_0."""
+    from cryptography.hazmat.primitives import serialization
 
     # 8: the OTA session (#48), after the tampered boot: with ota_1 holding a
     # good app, the loader would fall back to it from a tampered ota_0. The
@@ -1101,7 +1111,7 @@ def main():
         expect(f'on trial has no activate authorization (status {ERR_AUTH_REQUIRED})' in text
                and len(re.findall(on_trial, text)) == 1
                and verified(blog) == [(f'{o0:x}', m1)] * 3,
-               f'at reset layer 0 refused the trial (AUTH_REQUIRED) and ota_0 ran; the next reset did '
+               'at reset layer 0 refused the trial (AUTH_REQUIRED) and ota_0 ran; the next reset did '
                'not try it again', logs=(blog,))
         want = (STATE_GOOD, v1, v1, FLAG_FELL_BACK, m1)
         refused = (STATE_GOOD, v1, v1, FLAG_FELL_BACK | FLAG_REFUSED, m1)
@@ -1231,8 +1241,6 @@ def main():
     if not anti_rollback:
         floor_rounds(machine, work, wc, attest, link, sealed, unsealed, image_key, image_pem,
                      sign_key, suit_emit, rounds[2].result(), parts, m2)
-
-    last()
 
 
 if __name__ == '__main__':

@@ -91,6 +91,7 @@ def spans(mk_text):
         "description": (t0 + 1, d1 + 1),
     }
 
+
 def targets_cites(page_text):
     """Every esp32-targets.mk cite on the page: (page line, first, last)."""
     out = []
@@ -112,14 +113,14 @@ def check_targets_cites(page_text, mk_text):
         if hit:
             cited.update(hit)
             continue
-        name, (f, l) = min(want.items(),
-                           key=lambda kv: abs(kv[1][0] - a) + abs(kv[1][1] - b))
+        name, (f, last) = min(want.items(),
+                              key=lambda kv: abs(kv[1][0] - a) + abs(kv[1][1] - b))
         problems.append("%s:%d cites %s:%d–%d; the %s span is %d–%d"
-                        % (PAGE, n, TARGETS_MK, a, b, name, f, l))
+                        % (PAGE, n, TARGETS_MK, a, b, name, f, last))
     for name in sorted(set(want) - cited):
-        f, l = want[name]
+        f, last = want[name]
         problems.append("%s cites no %s:%d–%d, the %s span"
-                        % (PAGE, TARGETS_MK, f, l, name))
+                        % (PAGE, TARGETS_MK, f, last, name))
     return problems
 
 
@@ -160,8 +161,8 @@ class Esp32QemuPageTest(unittest.TestCase):
 
     def test_spans_found(self):
         want = spans(self.targets)
-        for name, (f, l) in want.items():
-            self.assertLessEqual(f, l, name)
+        for name, (f, last) in want.items():
+            self.assertLessEqual(f, last, name)
 
     def test_targets_cites(self):
         self.assertEqual(check_targets_cites(self.page, self.targets), [])
