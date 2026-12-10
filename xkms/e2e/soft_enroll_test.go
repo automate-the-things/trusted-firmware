@@ -277,7 +277,9 @@ func TestSoftRootEnrollsThroughDeviceAttest01(t *testing.T) {
 			// vendorInfo declares the software root type, but go-xkms reads the
 			// root type only from a chain that verified to a trusted DICE root
 			// (the endorsed DeviceID path, CA m452); this raw-key record has
-			// none, so the verdict records RootTypeUnreported.
+			// none, so the verdict records RootTypeUnreported. The same certificate
+			// anchored at its DeviceID reports RootTypeSoftware
+			// (TestAliasCertificateRootTypeThroughDiceVerify, root_type_test.go).
 			local.verifier.RequireRootType(t, dice.RootTypeUnreported)
 		})
 	}
