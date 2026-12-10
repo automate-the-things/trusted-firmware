@@ -10,8 +10,9 @@
  *
  * It answers the session, key store, key management, KEY_GENERATE (one
  * volatile NIST P-256 key at a time), signature generation, PUB_KEY_RECOVERY
- * (the public key export), signature verification and GET_RANDOM. The key is real P-256
- * on micro-ecc and stays in the model: only its public half leaves. The
+ * (the public key export), signature verification and GET_RANDOM. The key
+ * is real P-256 on micro-ecc and stays in the model: only its public half
+ * leaves. The
  * model's own RNG, a fixed stream, feeds micro-ecc. The enclave reaches
  * the caller's buffers by DMA; the model reaches them through the regions a
  * test maps, enclave address to host memory. A request it cannot serve, an
