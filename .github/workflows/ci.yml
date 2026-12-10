@@ -511,7 +511,7 @@
 # one-file bump that keeps the CUSTOMIZE blocks.
 # customized: Devcontainer image [lint, build] keeps make lint in the image job; no separate Lint job.
 # customized: Unit and race [leg] shards run the unit suite under -race (make coverage) beside the image job.
-# customized: Lint [golangci-lint, mod verify] runs the tree-only lint gates of make security-novuln (v1.80: gosec, govulncheck and trivy in scans.yml).
+# customized: Lint [golangci-lint] runs the tree-only lint gates of make security-novuln (v1.80: gosec, go mod verify, govulncheck and trivy in scans.yml).
 # customized: Cortex-M [cortex-m] builds the Cortex-M boards and runs their QEMU suites beside the image job.
 # customized: ESP32 Build [esp32-build] and ESP32 QEMU Test [esp32-qemu-test] for the ESP32 port.
 # customized: OP-TEE stack [optee-tools, optee-qemu] and OP-TEE [optee-qemu, integration-test-optee] on QEMU.
@@ -3713,7 +3713,7 @@ jobs:
       # CUSTOMIZE (trusted-firmware): this repo's `make lint` is the C
       # firmware's (cppcheck, the preprocessor-confinement and __DATE__ greps,
       # the arch-leak gate). The Go modules' gofmt, vet and golangci-lint run in
-      # the lint job (sdk-lint, go-golangci, xkms mod verify and golangci-lint;
+      # the lint job (sdk-lint, go-golangci, xkms golangci-lint;
       # v1.80) and in the module step below (gofmt and vet).
       - name: make lint
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
@@ -4121,10 +4121,12 @@ jobs:
     # and go-vet already run in the image job, so `-o` skips them here.
     # secrets-scan (trivy's secret scanner) leaves the PR too: the gitleaks
     # job scans the PR's diff for secrets, and scans.yml's trivy fs scans
-    # main's tree with the secret scanner nightly. golangci-lint, go mod
-    # verify and the sdk and vendor checks stay. The job needs preflight
-    # alone and starts beside the image job, as unit does.
-    name: Lint [golangci-lint, mod verify]
+    # main's tree with the secret scanner nightly. golangci-lint and the sdk
+    # and vendor checks stay. The job needs preflight alone and starts beside
+    # the image job, as unit does.
+    # v1.80 (owner order, ruling 1794; ci-standard.md §1): go mod verify
+    # (go-mod-verify and xkms's) runs nightly in scans.yml, not here.
+    name: Lint [golangci-lint]
     needs: [preflight]   # v1.80
     # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && !contains(needs.preflight.outputs.mq_skip, ',lint,') }}   # v1.80: as unit
@@ -4203,31 +4205,32 @@ jobs:
 
       # v1.42 (ruling 742 (1)): make security-novuln, make security without
       # govulncheck (mk/stages.mk). The bridge stays for the module downloads
-      # go mod verify may make; no gate in it reads an advisory database.
+      # the Go gates may make; no gate in it reads an advisory database.
       # v1.80: `-o` marks the gates that run elsewhere as up to date: lint
-      # and go-vet (the image job), go-gosec, go-govulncheck and
-      # xkms-security (scans.yml; the next step keeps xkms's
-      # mod verify and golangci-lint on the PR), and secrets-scan (trivy's
-      # secret scanner: scans.yml nightly, gitleaks on the PR diff). `-o` acts on prerequisites
-      # of this make only, so a gate security-novuln runs as a sub-make
-      # still runs here: slower, never weaker.
-      - name: make security-novuln (lint gates; gosec nightly)
+      # and go-vet (the image job), go-mod-verify, go-gosec, go-govulncheck
+      # and xkms-security (scans.yml nightly; the next step keeps xkms's
+      # golangci-lint on the PR), and secrets-scan (trivy's secret scanner:
+      # scans.yml nightly, gitleaks on the PR diff). `-o` acts on
+      # prerequisites of this make only, so a gate security-novuln runs as a
+      # sub-make still runs here: slower, never weaker.
+      - name: make security-novuln (lint gates; gosec and mod verify nightly)
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
           IN_IMAGE_NETWORK: bridge
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make -o lint -o go-vet -o go-gosec -o go-govulncheck -o xkms-security -o secrets-scan security-novuln GO_BUILD_TAGS='$GO_BUILD_TAGS'"
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make -o lint -o go-vet -o go-mod-verify -o go-gosec -o go-govulncheck -o xkms-security -o secrets-scan security-novuln GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
-      # v1.80: xkms-security's go mod verify and golangci-lint, the two of its
-      # four gates that stay on the PR (gosec and govulncheck run nightly).
+      # v1.80: xkms-security's golangci-lint, the one of its four gates that
+      # stays on the PR (go mod verify, gosec and govulncheck run nightly in
+      # scans.yml; ruling 1794).
       # The rule is defined on the command line so XKMS_DIR, XKMS_TAGS and
       # go-tags come from the Makefile, as in xkms-security.
-      - name: xkms go mod verify and golangci-lint
+      - name: xkms golangci-lint
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
           IN_IMAGE_NETWORK: bridge
           XKMS_LINT_SCRIPT: |
             set -eu
-            make --no-print-directory --eval 'ci-xkms-lint: ; @cd $(XKMS_DIR) && $(GO) mod verify && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(XKMS_TAGS)) ./...' ci-xkms-lint
+            make --no-print-directory --eval 'ci-xkms-lint: ; @cd $(XKMS_DIR) && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(XKMS_TAGS)) ./...' ci-xkms-lint
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "$XKMS_LINT_SCRIPT"
 
       # v1.81 (Tenant Agent order 2026-12-04 12:40Z): the v1.74 step is back.
