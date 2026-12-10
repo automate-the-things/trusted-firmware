@@ -78,8 +78,9 @@ sdk-lint: api-doc-check
 	@echo "sdk/go: gofmt and vet clean"
 
 ## sdk-verify: check the module graph carries no in-house dependency
+# sdk/go's `go mod verify` is go-mod-verify's (mk/stages.mk): it reads the
+# network, so it runs nightly (scans.yml), not on every pull request.
 sdk-verify:
-	@cd $(SDK_DIR) && $(GO) mod verify >/dev/null
 	@if cd $(SDK_DIR) && $(GO) list -m all | grep -E 'jeremyhahn/(go-|xkey)' | grep -v 'trusted-firmware'; then \
 	  echo "LAYER 0 VIOLATION: sdk/go depends on an in-house module (see above)"; exit 1; \
 	fi
