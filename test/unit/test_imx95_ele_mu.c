@@ -2894,7 +2894,6 @@ void test_model_sign_then_verify_round_trip(void)
     /* the signature holds under the exported key outside the enclave too */
     TEST_ASSERT_EQUAL_INT(1, uECC_verify(model_pub, digest_buf, 32u, model_sig, uECC_secp256r1()));
 
-
     TEST_ASSERT_EQUAL_INT32(0, tfw_ele_sign_ver_close(&chan, r.sver, NULL));
     TEST_ASSERT_EQUAL_INT32(0, tfw_ele_sign_gen_close(&chan, r.sgen, NULL));
     TEST_ASSERT_EQUAL_INT32(0, tfw_ele_key_mgmt_close(&chan, r.mgmt, NULL));
@@ -2952,6 +2951,7 @@ void test_model_answers_get_random(void)
     TEST_ASSERT_EQUAL_HEX32(0x29u, status & 0xFFu);
     TEST_ASSERT_EQUAL_UINT32(1u, tfw_imx95_ele_model_get()->refused);
 }
+
 int main(void)
 {
     UNITY_BEGIN();

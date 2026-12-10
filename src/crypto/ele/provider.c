@@ -197,6 +197,7 @@ tfw_status_t tfw_crypto_random(uint8_t *out, uint8_t len)
                            tfw_ele_provider_addr(g_dma.rnd), len,
                            NULL) != 0) {
         memset(out, 0, len);
+        memset(g_dma.rnd, 0, sizeof(g_dma.rnd));
         return TFW_ERR_CRYPTO;
     }
     memcpy(out, g_dma.rnd, len);

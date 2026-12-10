@@ -245,6 +245,9 @@ void test_enclave_error_fails_closed(void)
     memset(rnd, 0xA5, sizeof rnd);
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_random(rnd, sizeof rnd));
     TEST_ASSERT_EQUAL_MEMORY(zero, rnd, sizeof rnd);
+    /* No byte the enclave wrote before failing stays in the DMA buffer. */
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, tfw_ele_provider_dma()->rnd,
+                                 sizeof tfw_ele_provider_dma()->rnd);
 
     fail_cmd = 0u;
     TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sign(digest, sig, &alg));
