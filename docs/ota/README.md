@@ -40,7 +40,8 @@ No standard covers the image container of a raw AVR flash image, so trailer v1
 format is composed instead (ADR decision 11): MCUboot's on the Cortex-M33 under
 TF-M, ESP-IDF's app image on the ESP32-P4, AHAB's container on the i.MX 95 M7.
 The CoRIM is not ours: go-xkms encodes and signs it and appraises `FWHash`
-against it, and go-quicbaas stores it. The device never parses one.
+against it, and keeps it in its reference-values store, which go-quicbaas
+re-exports. The device never parses one.
 
 ## Slot layout per board class
 
@@ -130,7 +131,8 @@ requirements on each repo are in the ADR, "Seams".
 | Owner | Seam | Issue |
 |---|---|---|
 | go-trusted-platform | `device-ota`: the device-facing endpoint delivers the image and sends `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM` through `sdk/go`; control-plane confirm after attestation | to file |
-| go-quicbaas | `firmware-reference-values`: each image, its SUIT envelope and its signed CoRIM, keyed by board id, application and security version | to file |
+| go-xkms | `firmware-reference-values`: each image's signed CoRIM in the reference-values store, keyed by board id, application and security version; re-exported by go-quicbaas | to file |
+| go-quicbaas | each image and its signed SUIT envelope, keyed the same way, served through `sdk/go` | to file |
 | go-xkms | the image key and manifest signer, one per board id; signing the authorization; the provisioning row that places the verification key in the element | to file |
 | qrdb | `ota-permissions`: `ota.activate` and `ota.confirm`, tenant-scoped | to file |
 
