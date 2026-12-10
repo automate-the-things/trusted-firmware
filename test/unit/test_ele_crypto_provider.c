@@ -112,7 +112,8 @@ void test_init_refuses_a_zero_base_and_sends_nothing(void)
 {
     uint8_t pub[64];
 
-    /* The board's base is zero until slice 10: init refuses on it. */
+    /* TFW_IMX95_ELE_MU_BASE stays zero until slice 10 fills it from IMX95SRM,
+     * after slice 6 links the provider: init refuses on it. */
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_crypto_init());
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_ele_provider_init_on(0u));
     m = tfw_imx95_model_get();

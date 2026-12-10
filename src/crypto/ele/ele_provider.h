@@ -43,7 +43,9 @@ tfw_status_t tfw_ele_provider_init_on(uintptr_t mu);
 /* The provider's DMA buffers. */
 struct tfw_ele_provider_dma *tfw_ele_provider_dma(void);
 
-/* The enclave address of a provider buffer (exact on the M7). */
+/* The enclave address of a provider buffer: for now the M7's own address.
+ * How the enclave sees M7 TCM is to be confirmed against IMX95RM in slice 10,
+ * with the MU base, before the provider talks to a real enclave. */
 uint32_t tfw_ele_provider_addr(const void *p);
 
 #endif /* TFW_CRYPTO_ELE_PROVIDER_H */
