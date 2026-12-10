@@ -32,7 +32,7 @@ version. "none" means the surface has no version of its own today.
 
 | Surface | Defined in | Version source = current value | Guard today |
 |---|---|---|---|
-| Wire protocol: frame format | `include/tfw/protocol.h`, `sdk/go/codec.go` | `include/tfw/protocol.h:TFW_PROTO_VERSION_MAJOR = 2`, `include/tfw/protocol.h:TFW_PROTO_VERSION_MINOR = 0`, `sdk/go/codec.go:ProtoVersionMajor = 2`, `sdk/go/codec.go:ProtoVersionMinor = 0` | `make verify-vectors`, `sdk/go/protocol_constants_test.go` |
+| Wire protocol: frame format | `include/tfw/protocol.h`, `sdk/go/codec.go` | `include/tfw/protocol.h:TFW_PROTO_VERSION_MAJOR = 2`, `include/tfw/protocol.h:TFW_PROTO_VERSION_MINOR = 0`, `sdk/go/codec.go:ProtoVersionMajor = 2`, `sdk/go/codec.go:ProtoVersionMinor = 0` | `make verify-vectors`, `sdk/go/protocol_constants_test.go`, `sdk/go/frames_golden_test.go` (frames recorded from `tfwsim` in `sdk/go/testdata/frames/`, named with the release whose image answered) |
 | Wire protocol: command ids | `src/core/commands.def`, `include/tfw/protocol.h`, `sdk/go/commands.go` | the protocol version above: `include/tfw/protocol.h:TFW_PROTO_VERSION_MAJOR = 2` | `make verify-vectors`, `sdk/go/protocol_constants_test.go` |
 | Wire protocol: status codes | `include/tfw/status.h`, `sdk/go/errors.go` | the protocol version above: `include/tfw/protocol.h:TFW_PROTO_VERSION_MAJOR = 2` | `sdk/go/status_mirror_test.go`, `scripts/test_status_mirror.py` |
 | Go SDK exported API | `sdk/go` | the release version: `VERSION = 0.4.0-alpha` (the module path has no `/vN` suffix) | `make api-doc-check` |
@@ -47,15 +47,12 @@ version. "none" means the surface has no version of its own today.
 | Attestation evidence: ATTEST response | `include/tfw/protocol.h` | `include/tfw/protocol.h:TFW_ATTEST_VERSION = 1` | `sdk/go/attest_golden_test.go` (responses recorded from `tfwsim` in `sdk/go/testdata/attest/`, named with the release they were recorded at) |
 | Attestation evidence: alias certificate | `src/caps/alias.c`, `src/caps/alias_tmpl.h` | none (the claims-set version is chosen at link time: `src/caps/alias_tmpl_v1.c` or `src/caps/alias_tmpl_v2.c`) | `sdk/go/appevidence_test.go` |
 | Attestation evidence: UCCS claims | `src/caps/uccs_v2.h`, `sdk/go/appevidence.go` | `src/caps/uccs_v2.h:TFW_UCCS_VERSION = 2` | `sdk/go/appevidence_test.go` |
-| Attestation evidence: DICE PSA token (TF-M) | `include/tfw/dice_psa.h` | `include/tfw/dice_psa.h:TFW_DICE_PSA_VERSION = 1` | none yet |
+| Attestation evidence: DICE PSA token (TF-M) | `include/tfw/dice_psa.h` | `include/tfw/dice_psa.h:TFW_DICE_PSA_VERSION = 1` | `xkms/avr/tz_partition_golden_test.go` under `make xkms-test` (golden tokens in `xkms/avr/testdata/dice-psa/`, named with the release they stand for) |
 
 ## Next slices
 
 The guards row #1547 names that do not exist yet, one per line:
 
-- **Recorded device frames replayed**: frames recorded from each released
-  image, replayed against the current SDK and `tfwsim`; a Go test under
-  `sdk/go` with the recordings in `testdata/`.
 - **Golden images and trailers from earlier releases**: each release's signed
   image and trailer kept in `testdata/`, verified by the current boot code in
   the boot test harness (`make boot-test`).
@@ -66,5 +63,3 @@ The guards row #1547 names that do not exist yet, one per line:
   recorded records read by the current `tfwprov`.
 - **External store and EEPROM boot records**: a layout version, and golden
   dumps from earlier releases read by the current image in `tfwsim`.
-- **DICE PSA token**: a golden token from each release checked by the xkms
-  adapter tests (`make xkms-test`).
