@@ -85,10 +85,9 @@ void tfw_link_poll(void)
             tfw_eth_start(&cfg, (uint16_t)(PORT_EPHEMERAL + (now & 0x3FFFu))) == TFW_OK) {
             phase      = TFW_ETH_BUSY;
             tx_stalled = 0u;
-            conn       = (uint8_t)(conn + 1u);  /* a new connection, a new id */
-            if (conn == 0u) {
-                conn = 1u;                      /* 0 is serial's */
-            }
+            /* A new connection, a new id: 1..255 in turn, never 0, which is
+             * serial's. */
+            conn       = (uint8_t)((conn % 255u) + 1u);
         } else {
             retry_later(now);
         }
