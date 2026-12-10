@@ -227,6 +227,21 @@ class CiCryptoTiersTest(unittest.TestCase):
         self.assertIn(("nucleo-h563zi", "soft"),
                       missing_cortex_m_builds("".join(no_tier)))
 
+    def test_the_imx95_m7_is_linted_and_built(self):
+        # The FRDM-IMX95 M7 (#49) is arch-linted and has its own soft
+        # `make firmware` step; dropping that step is reported.
+        self.assertIn("frdm-imx95-m7", lint_cortex_m_boards())
+        self.assertNotIn(("frdm-imx95-m7", "soft"),
+                         missing_cortex_m_builds(self.ci))
+        lines = self.ci.splitlines(keepends=True)
+        hits = [i for i, l in enumerate(lines)
+                if l.lstrip().startswith("run:")
+                and "BOARD=frdm-imx95-m7" in l]
+        self.assertTrue(hits, "ci.yml has no frdm-imx95-m7 run command")
+        dropped = "".join(l for i, l in enumerate(lines) if i not in hits)
+        self.assertIn(("frdm-imx95-m7", "soft"),
+                      missing_cortex_m_builds(dropped))
+
     def test_the_scan_sees_a_missing_step(self):
         builds = ci_firmware_builds(
             "make firmware BOARD=stm32h573i-dk CRYPTO=soft\n")

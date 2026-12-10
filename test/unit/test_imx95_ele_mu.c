@@ -21,7 +21,9 @@
 
 #include "unity.h"
 #include "imx95_model.h"
+#include "imx95_ele_model.h"
 #include "ele_mu.h"
+#include "uECC.h"
 
 #define MU 0x60200000u
 
@@ -2755,6 +2757,84 @@ static void test_a_verification_open_answered_with_handle_0_is_a_verification_er
     TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
+/* The model enclave (test/model/imx95_ele_model.c), real P-256 under a key it
+ * holds, behind the same MU. The buffers the enclave reaches by DMA are the
+ * test's, mapped at the addresses the requests name. */
+static uint8_t gen_pub[64], digest_buf[32], model_sig[64], model_pub[64];
+
+struct model_run {
+    uint32_t session, store, mgmt, sgen, sver, id;
+};
+
+static void model_open(struct model_run *r)
+{
+    const struct tfw_ele_key_gen k = p256();
+    uint32_t i;
+
+    tfw_imx95_ele_model_reset();
+    m->ele.enclave = tfw_imx95_ele_model_answer;
+    TEST_ASSERT_EQUAL_INT(0, tfw_imx95_ele_model_map(0x20480000u, gen_pub, sizeof gen_pub));
+    TEST_ASSERT_EQUAL_INT(0, tfw_imx95_ele_model_map(0x20481000u, digest_buf, sizeof digest_buf));
+    TEST_ASSERT_EQUAL_INT(0, tfw_imx95_ele_model_map(0x20482000u, model_sig, sizeof model_sig));
+    TEST_ASSERT_EQUAL_INT(0, tfw_imx95_ele_model_map(0x20483000u, model_pub, sizeof model_pub));
+    memset(gen_pub, 0, sizeof gen_pub);
+    memset(model_sig, 0, sizeof model_sig);
+    memset(model_pub, 0, sizeof model_pub);
+    for (i = 0u; i < sizeof digest_buf; i++) {
+        digest_buf[i] = (uint8_t)(0x30u + 7u * i);
+    }
+    memset(r, 0, sizeof *r);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_session_open(&chan, 0u, &r->session, NULL));
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_key_store_open(&chan, r->session, 0x95u, 0x1234ABCDu, 1u,
+                                                      &r->store, NULL));
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_key_mgmt_open(&chan, r->store, &r->mgmt, NULL));
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_key_generate(&chan, r->mgmt, &k, &r->id, NULL));
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_sign_gen_open(&chan, r->store, &r->sgen, NULL));
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_sign_ver_open(&chan, r->session, &r->sver, NULL));
+}
+
+static void model_sign_and_export(const struct model_run *r)
+{
+    struct tfw_ele_sign s = es256();
+    struct tfw_ele_key_export x = p256_export();
+
+    s.key_id = r->id;
+    x.key_id = r->id;
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_sign_generate(&chan, r->sgen, &s, NULL));
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_pub_key_export(&chan, r->store, &x, NULL));
+}
+
+void test_model_sign_then_verify_round_trip(void)
+{
+    const struct tfw_ele_verify v = es256_verify();
+    struct model_run r;
+    uint32_t verdict = 0u, status = 0u;
+
+    model_open(&r);
+    model_sign_and_export(&r);
+    /* the key generated is the key exported, and only its public half */
+    TEST_ASSERT_EQUAL_MEMORY(gen_pub, model_pub, sizeof model_pub);
+    TEST_ASSERT_EQUAL_MEMORY(tfw_imx95_ele_model_get()->pub, model_pub, sizeof model_pub);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_sign_verify(&chan, r.sver, &v, &verdict, &status));
+    TEST_ASSERT_EQUAL_HEX32(0x5A3CC3A5u, verdict);
+    TEST_ASSERT_EQUAL_HEX32(0xD6u, status);
+    /* the signature holds under the exported key outside the enclave too */
+    TEST_ASSERT_EQUAL_INT(1, uECC_verify(model_pub, digest_buf, 32u, model_sig, uECC_secp256r1()));
+
+
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_sign_ver_close(&chan, r.sver, NULL));
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_sign_gen_close(&chan, r.sgen, NULL));
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_key_mgmt_close(&chan, r.mgmt, NULL));
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_key_store_close(&chan, r.store, NULL));
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_session_close(&chan, r.session, NULL));
+    m = tfw_imx95_model_get();   /* the last read lands */
+    TEST_ASSERT_EQUAL_UINT32(14u, m->ele.requests);
+    TEST_ASSERT_EQUAL_UINT32(14u, tfw_imx95_ele_model_get()->answered);
+    TEST_ASSERT_EQUAL_UINT32(0u, tfw_imx95_ele_model_get()->refused);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
 /* GET_RANDOM, 0xCD: header, reserved and flags (zero, no reseed), the
  * output address and the size; four words, so no CRC word. */
 void test_get_random_cmd_layout(void)
@@ -2794,6 +2874,28 @@ void test_get_random_copies_the_reply(void)
     TEST_ASSERT_EQUAL_UINT32(2u, m->ele.rsp_pos);
     TEST_ASSERT_EQUAL_MEMORY(rnd_image, rnd_out, sizeof rnd_out);
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+void test_model_refuses_a_changed_digest(void)
+{
+    const struct tfw_ele_verify v = es256_verify();
+    struct model_run r;
+    uint32_t verdict = 0u;
+
+    model_open(&r);
+    model_sign_and_export(&r);
+    digest_buf[5] ^= 0x01u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIG_BAD, tfw_ele_sign_verify(&chan, r.sver, &v, &verdict, NULL));
+    TEST_ASSERT_EQUAL_HEX32(0x2B4DD4B2u, verdict);
+    digest_buf[5] ^= 0x01u;
+    model_sig[40] ^= 0x80u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIG_BAD, tfw_ele_sign_verify(&chan, r.sver, &v, &verdict, NULL));
+    TEST_ASSERT_EQUAL_HEX32(0x2B4DD4B2u, verdict);
+    model_sig[40] ^= 0x80u;
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_sign_verify(&chan, r.sver, &v, &verdict, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, tfw_imx95_ele_model_get()->refused);
     TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
@@ -3000,6 +3102,8 @@ int main(void)
     RUN_TEST(test_a_key_management_open_answered_with_handle_0_is_a_key_management_error);
     RUN_TEST(test_a_signature_open_answered_with_handle_0_is_a_signature_error);
     RUN_TEST(test_a_verification_open_answered_with_handle_0_is_a_verification_error);
+    RUN_TEST(test_model_sign_then_verify_round_trip);
+    RUN_TEST(test_model_refuses_a_changed_digest);
     RUN_TEST(test_get_random_cmd_layout);
     RUN_TEST(test_get_random_copies_the_reply);
     RUN_TEST(test_get_random_refuses_a_short_or_failed_reply);
