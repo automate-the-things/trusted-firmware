@@ -1,0 +1,300 @@
+{
+  "release": "v0.4.2-alpha",
+  "image": "tfwsim",
+  "calls": [
+    {
+      "call": "Ping",
+      "frames": [
+        {
+          "req": "a5080101676f6c64656ebf0d",
+          "resp": "a509018100676f6c64656ec656"
+        }
+      ],
+      "value": "Z29sZGVu",
+      "status": 0
+    },
+    {
+      "call": "Caps",
+      "frames": [
+        {
+          "req": "a50202009ec4",
+          "resp": "a51302800002000001000116084001ff070000010040d5"
+        }
+      ],
+      "value": {
+        "ProtoMajor": 2,
+        "ProtoMinor": 0,
+        "FirmwareMajor": 0,
+        "FirmwareMinor": 1,
+        "FirmwarePatch": 0,
+        "BoardID": 1,
+        "PinCount": 22,
+        "SchedSlots": 8,
+        "MaxPayload": 64,
+        "CryptoTier": 1,
+        "Features": 2047,
+        "Algorithms": 1
+      },
+      "status": 0
+    },
+    {
+      "call": "PinInfo/13",
+      "frames": [
+        {
+          "req": "a50303000de197",
+          "resp": "a5090380000d810005ff003f3a"
+        }
+      ],
+      "value": {
+        "Pin": 13,
+        "Flags": 129,
+        "HasPort": true,
+        "Port": 0,
+        "Bit": 5,
+        "HasADC": false,
+        "ADCChannel": 0,
+        "PWM": 0
+      },
+      "status": 0
+    },
+    {
+      "call": "PinInfo/14",
+      "frames": [
+        {
+          "req": "a50304000e1222",
+          "resp": "a5090480000e05010000001970"
+        }
+      ],
+      "value": {
+        "Pin": 14,
+        "Flags": 5,
+        "HasPort": true,
+        "Port": 1,
+        "Bit": 0,
+        "HasADC": true,
+        "ADCChannel": 0,
+        "PWM": 0
+      },
+      "status": 0
+    },
+    {
+      "call": "SysInfo",
+      "frames": [
+        {
+          "req": "a50205036a6d",
+          "resp": "a5120583000500000000040100000000000400000341"
+        }
+      ],
+      "value": {
+        "Uptime": 5000000,
+        "FreeRAM": 1024,
+        "ResetCause": 1,
+        "ErrCRC": 0,
+        "ErrFormat": 0
+      },
+      "status": 0
+    },
+    {
+      "call": "AppInfo",
+      "frames": [
+        {
+          "req": "a50206069c68",
+          "resp": "a503068604065c"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "SetPinMode/13/output",
+      "frames": [
+        {
+          "req": "a50407100d0139ec",
+          "resp": "a5030790006782"
+        }
+      ],
+      "value": null,
+      "status": 0
+    },
+    {
+      "call": "DigitalWrite/13/high",
+      "frames": [
+        {
+          "req": "a50408120d01b756",
+          "resp": "a50308920034c8"
+        }
+      ],
+      "value": null,
+      "status": 0
+    },
+    {
+      "call": "DigitalRead/13",
+      "frames": [
+        {
+          "req": "a50309110d6260",
+          "resp": "a504099100015534"
+        }
+      ],
+      "value": true,
+      "status": 0
+    },
+    {
+      "call": "TimerSet/13/low/5s",
+      "frames": [
+        {
+          "req": "a5080a140d0088130000c75a",
+          "resp": "a5040a9400005854"
+        }
+      ],
+      "value": 0,
+      "status": 0
+    },
+    {
+      "call": "TimerQuery/13",
+      "frames": [
+        {
+          "req": "a5030b160d9597",
+          "resp": "a5090b9600010087130000f453"
+        }
+      ],
+      "value": {
+        "Active": true,
+        "HeldLevel": false,
+        "Remaining": 4999000000
+      },
+      "status": 0
+    },
+    {
+      "call": "TimerCancel/13",
+      "frames": [
+        {
+          "req": "a5040c150d00f709",
+          "resp": "a5030c9500638d"
+        }
+      ],
+      "value": null,
+      "status": 0
+    },
+    {
+      "call": "SetADCReference/vcc",
+      "frames": [
+        {
+          "req": "a5030d21009a68",
+          "resp": "a5030da1000273"
+        }
+      ],
+      "value": null,
+      "status": 0
+    },
+    {
+      "call": "AnalogRead/14",
+      "frames": [
+        {
+          "req": "a5030e200e35e3",
+          "resp": "a5050ea0000000cf68"
+        }
+      ],
+      "value": 0,
+      "status": 0
+    },
+    {
+      "call": "EEPROMWrite/0x200",
+      "frames": [
+        {
+          "req": "a5080f410002deadbeef160d",
+          "resp": "a5030fc1004816"
+        }
+      ],
+      "value": null,
+      "status": 0
+    },
+    {
+      "call": "EEPROMRead/0x200",
+      "frames": [
+        {
+          "req": "a50510400002043101",
+          "resp": "a50710c000deadbeef3abb"
+        }
+      ],
+      "value": "3q2+7w==",
+      "status": 0
+    },
+    {
+      "call": "EEPROMWrite/0x000/protected",
+      "frames": [
+        {
+          "req": "a505114100000032fb",
+          "resp": "a50311c1101b5c"
+        }
+      ],
+      "value": null,
+      "status": 16
+    },
+    {
+      "call": "PWMWrite/9",
+      "frames": [
+        {
+          "req": "a5041222098073ad",
+          "resp": "a50312a2000349"
+        }
+      ],
+      "value": null,
+      "status": 0
+    },
+    {
+      "call": "Tone/8/440",
+      "frames": [
+        {
+          "req": "a505132308b8012f25",
+          "resp": "a50313a307e53d"
+        }
+      ],
+      "value": null,
+      "status": 7
+    },
+    {
+      "call": "NoTone/8",
+      "frames": [
+        {
+          "req": "a50314240895cb",
+          "resp": "a50314a4000551"
+        }
+      ],
+      "value": null,
+      "status": 0
+    },
+    {
+      "call": "SetI2CClock/100k",
+      "frames": [
+        {
+          "req": "a5061555a0860100b66f",
+          "resp": "a50315d5005d5d"
+        }
+      ],
+      "value": null,
+      "status": 0
+    },
+    {
+      "call": "ConfigureSPI/mode0",
+      "frames": [
+        {
+          "req": "a50516560003003f83",
+          "resp": "a50316d6005e51"
+        }
+      ],
+      "value": null,
+      "status": 0
+    },
+    {
+      "call": "DigitalRead/255/bad-pin",
+      "frames": [
+        {
+          "req": "a5031711ff5df7",
+          "resp": "a503179106f392"
+        }
+      ],
+      "value": null,
+      "status": 6
+    }
+  ]
+}
