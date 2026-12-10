@@ -135,8 +135,8 @@ import time
 import zlib
 from pathlib import Path
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ec
+# cryptography is imported where it is used (deviceid_point, main), so the
+# part-selection helpers load where it is not installed (make scripts-test).
 
 sys.path.insert(0, os.path.join(os.environ['IDF_PATH'], 'tools'))
 from idf_py_actions.qemu_ext import QEMU_TARGETS  # noqa: E402  Espressif's eFuse defaults
@@ -351,6 +351,7 @@ def deviceid_point(uds):
     """The DeviceID point x||y of a UDS, derived as src/crypto/deviceid_p256.c
     does -- seed HMAC-SHA256(UDS, label), rehashed until it is in [1, n-1] --
     by Python's own P-256."""
+    from cryptography.hazmat.primitives.asymmetric import ec
     d = hmac.new(uds, b'tfw-deviceid-v1', hashlib.sha256).digest()
     while not 0 < int.from_bytes(d, 'big') < P256_N:
         d = hashlib.sha256(d).digest()
@@ -852,6 +853,8 @@ def parts_to_run(asked, machine, prov):
 
 
 def main():
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
     out, machine, wc = Path(ARGV[1]).resolve(), ARGV[2], Path(ARGV[3]).resolve()
     suit_emit = Path(ARGV[4]).resolve()
     prov = Path(ARGV[5]).resolve() if len(ARGV) > 5 else None
