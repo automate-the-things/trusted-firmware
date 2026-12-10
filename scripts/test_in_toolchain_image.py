@@ -253,6 +253,67 @@ class TestInToolchainImage(unittest.TestCase):
         self.assertIn("GOMODCACHE=/cache/gomod", flag_values(create, "--env"))
         self.assertEqual(flag_values(create, "--network"), ["bridge"])
 
+    def seed_script(self, klass):
+        """The seed half of the volume-prep `docker run`'s sh -c script."""
+        p, calls = self.run_script(CI_CACHE="on", CI_CACHE_CLASS=klass)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        run = self.only(calls, "run")
+        return run[-1].split("for d in /c/*")[0]
+
+    def run_seed(self, seed, c_kib, m_kib, c_files=("old",), main_dirs=("gobuild", "golangci", "gomod")):
+        """Runs the seed against a scratch /c and /m with a `du` that reports
+        c_kib for the class volume and m_kib for main's; returns the kinds
+        main's file reached."""
+        root = os.path.join(self.dir, "vols")
+        for k in ("gobuild", "golangci", "gomod"):
+            os.makedirs(os.path.join(root, "c", k))
+            for f in c_files:
+                with open(os.path.join(root, "c", k, f), "w") as fh:
+                    fh.write("x")
+        for k in main_dirs:
+            os.makedirs(os.path.join(root, "m", k))
+            with open(os.path.join(root, "m", k, "main-file"), "w") as fh:
+                fh.write("m")
+        dubin = os.path.join(self.dir, "dubin")
+        os.makedirs(dubin, exist_ok=True)
+        du = os.path.join(dubin, "du")
+        with open(du, "w") as fh:
+            fh.write('#!/bin/sh\ncase "$2" in "$DU_CROOT"/*) s=$DU_C ;; *) s=$DU_M ;; esac\nprintf \'%s\\t%s\\n\' "$s" "$2"\n')
+        os.chmod(du, 0o755)
+        script = seed.replace("/c/", root + "/c/").replace("/m/", root + "/m/")
+        env = {"PATH": dubin + ":/usr/bin:/bin", "DU_CROOT": root + "/c", "DU_C": str(c_kib), "DU_M": str(m_kib)}
+        p = subprocess.run(["sh", "-c", script], env=env, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        got = sorted(k for k in ("gobuild", "golangci", "gomod")
+                     if os.path.exists(os.path.join(root, "c", k, "main-file")))
+        for k in ("gobuild", "golangci", "gomod"):
+            for f in c_files:
+                self.assertTrue(os.path.exists(os.path.join(root, "c", k, f)), "the seed never removes what the volume holds")
+        subprocess.run(["rm", "-rf", root], check=True)
+        return got
+
+    def test_seed_v8_nearly_empty_volume_seeded_from_main(self):
+        # ci-template v1.85.3 (3): under 512 MiB and under a quarter of main's.
+        all3 = ["gobuild", "golangci", "gomod"]
+        for klass in ("pr", "mq"):
+            with self.subTest(klass=klass):
+                seed = self.seed_script(klass)
+                self.assertEqual(self.run_seed(seed, 0, 100, c_files=()), all3, "an empty volume is seeded")
+                self.assertEqual(self.run_seed(seed, 4, 4, c_files=()), all3, "an empty volume is seeded whatever main's size")
+                self.assertEqual(self.run_seed(seed, 1000, 4001), all3, "a nearly empty volume is seeded")
+                self.assertEqual(self.run_seed(seed, 1000, 4000), [], "a quarter of main's is not nearly empty")
+                self.assertEqual(self.run_seed(seed, 524288, 10 * 524288), [], "512 MiB is not nearly empty")
+                self.assertEqual(self.run_seed(seed, 524287, 10 * 524288), all3, "just under 512 MiB is")
+                self.assertEqual(self.run_seed(seed, 0, 100, c_files=(), main_dirs=("gomod",)), ["gomod"],
+                                 "a kind main has no volume for is left alone")
+
+    def test_seed_main_class_never_seeds(self):
+        p, calls = self.run_script(CI_CACHE="on", CI_CACHE_CLASS="main")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        run = self.only(calls, "run")
+        self.assertFalse([v for v in flag_values(run, "-v") if ":/m/" in v], run)
+        self.assertTrue(run[-1].startswith("for d in /c/*"), run[-1])
+
     def test_cache_off_bridge_modcache_in_var_tmp(self):
         p, calls = self.run_script(IN_IMAGE_NETWORK="bridge")
         self.assertEqual(p.returncode, 0, p.stderr)
