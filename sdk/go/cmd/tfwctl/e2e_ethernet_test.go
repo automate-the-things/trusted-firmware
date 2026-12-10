@@ -37,10 +37,10 @@ import (
 // on TFW_HW_PORT, whose network block dials TFW_HW_ETH. One row is the
 // cross-implementation check in CI and the bench check on a board.
 //
-// What the CLI cannot send is pinned in C instead: a raw AUTH_RESPONSE and
-// OTA_CONFIRM over Ethernet by test/unit/test_link_eth.c
-// test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else
-// and test_an_update_command_past_0x6b_is_answered_unknown_over_ethernet, and an
+// What the CLI cannot send is pinned in C instead: a raw AUTH_RESPONSE over
+// Ethernet by test/unit/test_link_eth.c
+// test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else
+// and test_every_id_off_the_list_is_answered_unknown_over_ethernet, and an
 // END before the declared length by test/unit/test_ota_stage.c
 // test_write_past_the_end_is_refused.
 

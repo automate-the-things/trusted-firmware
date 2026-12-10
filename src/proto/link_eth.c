@@ -11,7 +11,9 @@
  *              not carry the last one is read first, so neither starves.
  *   Events.    Serial only. They are for the bench host that owns the pins.
  *   Allow-list Ethernet runs the attestation and enrolment commands and the
- *              OTA staging four (0x68-0x6B, link_eth.h) and nothing else.
+ *              OTA staging four (0x68-0x6B), OTA_ACTIVATE, OTA_CONFIRM and
+ *              OTA_AUTH (0x6D-0x6F, ruling 1881 TF-1; link_eth.h) and
+ *              nothing else.
  *              Everything else is answered as a command the image does
  *              not have -- which, from the network, it does not.
  *   Reconnect. On a deadline in tfw_hal_millis() time, never a delay: 1 s after

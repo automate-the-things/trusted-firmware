@@ -128,17 +128,22 @@ The Ethernet link accepts exactly these commands:
 - The check runs in the transport before dispatch, from a table in the Ethernet
   link's file. A serial-only image has no table and no check. A unit test pins all
   128 command ids against the literal list above.
-- **Widened since, by the OTA ADR, and narrowed to `0x68`–`0x6B`.**
+- **Widened since, by the OTA ADR.**
   `src/proto/link_eth.c` also admits `OTA_BEGIN`, `OTA_DATA`, `OTA_END` and
   `OTA_STATUS`, for staging into the external store
   ([OTA ADR](../ota/adr-ota-image-format-and-trust.md), decision 8). An image
   without the stager answers them `TFW_ERR_UNKNOWN_CMD`, as above. The OTA ADR
   proposed `AUTH_CHALLENGE` `0x61`, `AUTH_RESPONSE` `0x62` and `0x6C`–`0x6E` as
   well; the owner's ruling on issue #55 (item 48, 2026-10-17) narrowed the
-  update commands to `0x68`–`0x6B`, so those answer `TFW_ERR_UNKNOWN_CMD` over
-  Ethernet like any other id off the list (`test/unit/test_link_eth.c`,
-  `test_an_update_command_past_0x6b_is_answered_unknown_over_ethernet`). No
-  status code and no command id changed.
+  update commands to `0x68`–`0x6B`, and owner ruling 1881 TF-1 (2026-12-09)
+  then admitted `OTA_ACTIVATE` `0x6D`, `OTA_CONFIRM` `0x6E` and `OTA_AUTH`
+  `0x6F`, an authorization held only by the connection that sent it
+  (`tfw_link_new_conn`, `include/tfw/link.h`). `AUTH_CHALLENGE`,
+  `AUTH_RESPONSE` and `OTA_INFO` answer `TFW_ERR_UNKNOWN_CMD` over Ethernet
+  like any other id off the list (`test/unit/test_link_eth.c`,
+  `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`,
+  `test_every_id_off_the_list_is_answered_unknown_over_ethernet`). No status
+  code and no command id changed.
 
 ### 3. Addressing
 

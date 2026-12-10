@@ -569,14 +569,17 @@ where only one fits, its image links one link file, chosen by its profile, as
   the element tier, as for `RESET` mode 1, and answers `TFW_ERR_AUTH_REQUIRED`
   (17) without one.
 - **The Ethernet allow-list.** The session is frame-level and
-  link-independent, but the narrowed list below keeps it on serial.
+  link-independent, and is bound to the connection it was opened on.
   The Ethernet allow-list widens from `0x00`, `0x06`, `0x60`, `0x63`, `0x64` to
-  add `0x68`–`0x6B` and no more: the owner's ruling on issue #55 (item 48,
-  2026-10-17) narrowed the proposed `0x61`, `0x62` and `0x68`–`0x6E` to the four
-  staging commands, so the session, `OTA_INFO`, `OTA_ACTIVATE` and
-  `OTA_CONFIRM` stay on serial. **Settled**: a
-  session opened on a connection ends when that connection closes, as well as
-  at reset, so a reconnecting peer starts unauthenticated (open question 8).
+  add the four staging commands `0x68`–`0x6B` (the owner's ruling on issue #55,
+  item 48, 2026-10-17) and `OTA_ACTIVATE` `0x6D`, `OTA_CONFIRM` `0x6E` and
+  `OTA_AUTH` `0x6F` (owner ruling 1881 TF-1, 2026-12-09, which replaces item
+  48's narrowing to the four). `AUTH_CHALLENGE`, `AUTH_RESPONSE` and
+  `OTA_INFO` stay on serial. **Settled**: a session or an `OTA_AUTH` hold
+  opened on a connection ends when the next frame comes on another connection
+  (a TCP redial, or serial after TCP and the reverse), as well as at reset, so a
+  reconnecting peer starts unauthenticated (open question 8;
+  `tfw_link_new_conn`, `include/tfw/link.h`).
 - **`OTA_END`, then `OTA_ACTIVATE`.** `OTA_END` verifies the stream and leaves
   the image `VERIFIED` in RAM; it writes no MARK, so a reset after it takes
   nothing. `OTA_ACTIVATE` alone makes an image `PENDING`: it requires
@@ -585,8 +588,7 @@ where only one fits, its image links one link file, chosen by its profile, as
   `TFW_ERR_BAD_STATE`. The split keeps one owner per transition: the stream's
   end is the stager's, the decision to boot it is the control plane's, and an
   image changed in the store between the two is refused rather than tried.
-  `OTA_ACTIVATE` is served on serial only for now and answers
-  `TFW_ERR_UNKNOWN_CMD` over TCP.
+  `OTA_ACTIVATE` is served on serial and, by ruling 1881 TF-1, over TCP.
 - **The confirm request record.** `OTA_CONFIRM` does not write the platform
   block, whose only writer is tfw-boot (`include/tfw/hal.h`). It leaves a
   request that tfw-boot applies at the next reset:
@@ -1038,10 +1040,10 @@ reference value. A gap there is filed against go-xkms.
    the region holds (495 and 496 pages).
 8. **The auth session's scope on TCP.** Settled (ruling 109, Software
    2026-10-26, #257): the session ends when its connection closes, as well as
-   at reset (decision 8). It changes no wire, and it does nothing until a
-   ruling admits `OTA_AUTH` over TCP, which is still serial only (owner item
-   48): no auth state opens on a TCP connection today, so a close has nothing
-   to clear. `test/unit/test_ota_hold_link.c` and
+   at reset (decision 8). It changes no wire. Ruling 1881 TF-1 admits
+   `OTA_AUTH` over TCP, so the transport drops the hold and the session when
+   a frame comes on another connection than the last (`tfw_link_new_conn`,
+   `include/tfw/link.h`). `test/unit/test_ota_hold_link.c` and
    `TestE2EOTAAuthSessionEndsWithItsConnection` pin it.
 9. **The Cortex-M33 path**, with the trust-model ADR's open questions 1 and 6:
    - the RP2350 under TF-M and MCUboot, or its boot ROM's own A/B;
@@ -1092,9 +1094,10 @@ reference value. A gap there is filed against go-xkms.
 - The new status code `TFW_ERR_BAD_STATE`, with its wire vector and the Go
   mirror. Done: `include/tfw/status.h`, `testdata/vectors.h`,
   `sdk/go/status.go`.
-- OTA commands over Ethernet: the allow-list widened to `0x68`–`0x6B` only, as
-  narrowed by the owner's ruling on issue #55 (item 48). Done:
-  `src/proto/link_eth.c`, `test/unit/test_link_eth.c`.
+- OTA commands over Ethernet: the allow-list widened to `0x68`–`0x6B` (item 48
+  on issue #55) and `0x6D`–`0x6F` (ruling 1881 TF-1), the authorization bound
+  to its connection. Done: `src/proto/link_eth.c`, `src/proto/transport.c`,
+  `test/unit/test_link_eth.c`, `test/unit/test_ota_hold_link.c`.
 - The provisioning seam: `tfwprov` writes go-xkms's exported key into the
   element's slot; mirror go-xkms's row in the SPEC once it lands.
 - The one trial: the watchdog arm in `tfw-boot`, and the deadline and the
