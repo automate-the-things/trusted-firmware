@@ -4990,6 +4990,11 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=nucleo-h563zi CRYPTO=soft
 
+      # CUSTOMIZE (trusted-firmware): the FRDM-IMX95 M7 (#49) is built and size-checked here, never loaded on the board; QEMU models no i.MX 95.
+      - name: make firmware BOARD=frdm-imx95-m7 (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=frdm-imx95-m7 CRYPTO=soft
+
       - name: make integration-test-cortex-m (toolchain image)
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make integration-test-cortex-m
