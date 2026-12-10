@@ -3754,12 +3754,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
@@ -4309,12 +4324,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       # v1.85.0: the run's one toolchain build, handed over as an artifact
       # when preflight's lookup missed. Only a GitHub-hosted job downloads it;
@@ -4553,12 +4583,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       # v1.85.0: the run's one toolchain build, handed over as an artifact
       # when preflight's lookup missed. Only a GitHub-hosted job downloads it;
@@ -4816,12 +4861,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       # v1.85.0: the run's one toolchain build, handed over as an artifact
       # when preflight's lookup missed. Only a GitHub-hosted job downloads it;
@@ -5067,12 +5127,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       # v1.85.0: the run's one toolchain build, handed over as an artifact
       # when preflight's lookup missed. Only a GitHub-hosted job downloads it;
@@ -5306,12 +5381,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
@@ -5440,12 +5530,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
@@ -5559,12 +5664,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       # CUSTOMIZE (trusted-firmware, #253, the page's open question 6 as
       # proposed): OPTEE_CACHE, the fetched release, its toolchains and the
@@ -5753,12 +5873,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       # CUSTOMIZE (trusted-firmware, #253, the page's open question 6 as
       # proposed): OPTEE_CACHE is cached by the pin in mk/optee.mk (`make -s
@@ -5944,12 +6079,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       # A source check on the runner's shell: no make recipe runs here.
       - name: Does the Makefile define lint-gates?
@@ -6187,12 +6337,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
@@ -6370,12 +6535,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
@@ -6601,12 +6781,27 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory and reads its own class's module cache as a read-only seed.
+          # A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
+          if [ -r "$d/gomod/cache/download" ]; then
+            echo "GOPROXY=file://$d/gomod/cache/download,${GOPROXY:-https://proxy.golang.org,direct}" >> "$GITHUB_ENV"
+          fi
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
