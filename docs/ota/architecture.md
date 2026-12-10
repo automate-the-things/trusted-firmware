@@ -823,7 +823,7 @@ the manifest gate at `OTA_ACTIVATE` under simavr (over `tfwsim` it is
 `tfwsim-manifest`, the element tier with `src/core/ota_manifest.c` linked and
 `--provision-element`'s TEST image key, derived from a published string, in
 slot 2, driven by `tfwctl` in `e2e_ota_manifest_test.go`; every other simulator links
-`src/core/ota_manifest_none.c`);. `OTA_ACTIVATE` and `OTA_CONFIRM` are admitted over TCP by ruling 1881 TF-1:
+`src/core/ota_manifest_none.c`). `OTA_ACTIVATE` and `OTA_CONFIRM` are admitted over TCP by ruling 1881 TF-1:
 `TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP` pins
 `TFW_ERR_AUTH_REQUIRED` for each with no session, and
 `TestE2EOTAControlOverTCPNeedsASessionOfItsOwn` pins that a session opened on
