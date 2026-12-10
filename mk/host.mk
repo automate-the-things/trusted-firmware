@@ -2229,6 +2229,21 @@ $(HOST_DIR)/test_esp_prov_uds_mutate: test/unit/test_esp_prov_uds_mutate.c src/h
 	    -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_prov_uds_mutate
 
+# The host eFuse simulation tier (#618 slice 11, owner ruling 1881): its own
+# rules, then src/hal/esp32/prov_uds.c's UDS burn over it unchanged, with the
+# HMAC, RNG, ADC lock and log stand-ins of test/mock/esp32/prov/. The fuse
+# floor over it is mk/boot.mk's test_boot_hal_esp32_fuse.
+$(HOST_DIR)/test_efuse_sim: test/unit/test_efuse_sim.c test/mock/esp32/efuse_sim.c \
+                            $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
+HOST_EXTRA_BINS += $(HOST_DIR)/test_efuse_sim
+
+$(HOST_DIR)/test_efuse_sim_uds: test/unit/test_efuse_sim_uds.c test/mock/esp32/efuse_sim.c \
+                                src/hal/esp32/prov_uds.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 \
+	    -Itest/mock/esp32/prov -o $@ $^ $(EXTRA_LDFLAGS)
+HOST_EXTRA_BINS += $(HOST_DIR)/test_efuse_sim_uds
+
 # The ESP32 pin HALs (#163): src/hal/esp32/hal_gpio.c, hal_pulse.c, hal_pwm.c,
 # hal_tone.c and hal_adc.c against the gpio, LEDC and oneshot ADC drivers and
 # clock in test/mock/esp_pins_mock.c. src/hal/esp32 goes

@@ -758,3 +758,26 @@ int32_t tfw_ele_dev_attest(const struct tfw_ele_chan *c, const struct tfw_ele_at
     }
     return rc;
 }
+
+void tfw_ele_get_random_cmd(struct tfw_ele_msg *m, uint32_t out_addr, uint32_t size)
+{
+    msg_start(m, TFW_ELE_GET_RANDOM, TFW_ELE_GET_RANDOM_CMD_WORDS);
+    /* w[1]: reserved in bits 15:0, the flags in bits 31:16, all zero */
+    m->w[2] = out_addr;
+    m->w[3] = size;
+}
+
+int32_t tfw_ele_get_random(const struct tfw_ele_chan *c, uint32_t session, uint32_t out_addr,
+                           uint32_t size, uint32_t *status)
+{
+    struct tfw_ele_msg cmd, rsp;
+
+    if (session == 0u) {
+        return TFW_ELE_E_SESSION;
+    }
+    if (size == 0u) {
+        return TFW_ELE_E_BUFFER;
+    }
+    tfw_ele_get_random_cmd(&cmd, out_addr, size);
+    return tfw_ele_call(c, &cmd, TFW_ELE_GET_RANDOM_RSP_WORDS, &rsp, status);
+}
