@@ -187,5 +187,43 @@ class TestEsp32QemuHelpers(unittest.TestCase):
         })
 
 
+class TestEsp32QemuParts(unittest.TestCase):
+    """--part (#1535): CI's legs each run some parts; with none, all run, and
+    a selector that would run nothing fails rather than passes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.h = load_harness(cls.tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_split_parts_takes_the_selector_out_of_the_arguments(self):
+        argv, parts = self.h.split_parts(["q.py", "out", "esp32c3", "wc", "se", "--part=ota,gate"])
+        self.assertEqual(argv, ["q.py", "out", "esp32c3", "wc", "se"])
+        self.assertEqual(parts, {"ota", "gate"})
+        argv, parts = self.h.split_parts(["q.py", "--part=prov", "out", "esp32c3", "--part=ota"])
+        self.assertEqual(argv, ["q.py", "out", "esp32c3"])
+        self.assertEqual(parts, {"prov", "ota"})
+
+    def test_no_selector_runs_every_part(self):
+        _, parts = self.h.split_parts(["q.py", "out", "esp32", "wc", "se"])
+        self.assertIsNone(parts)
+        self.assertEqual(self.h.parts_to_run(None, "esp32", None), {"ota", "gate", "prov"})
+        self.assertEqual(set(self.h.PARTS), {"ota", "gate", "prov"})
+
+    def test_named_parts_run_alone(self):
+        self.assertEqual(self.h.parts_to_run({"gate"}, "esp32", None), {"gate"})
+        self.assertEqual(self.h.parts_to_run({"prov", "ota"}, "esp32c3", Path("p")), {"prov", "ota"})
+
+    def test_a_selector_that_runs_nothing_fails(self):
+        for asked, prov in (({""}, None), ({"boot"}, None), ({"ota", "OTA"}, None), ({"prov"}, None)):
+            with self.subTest(asked=asked):
+                with self.assertRaises(self.h.Failure):
+                    self.h.parts_to_run(asked, "esp32", prov)
+
+
 if __name__ == "__main__":
     unittest.main()
