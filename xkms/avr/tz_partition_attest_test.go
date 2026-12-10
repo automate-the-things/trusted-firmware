@@ -14,19 +14,30 @@ package avr
 // that came back over the wire. go-xkms, at the version xkms/go.mod pins,
 // must accept that evidence and refuse it for another challenge, another
 // UEID and a changed alias certificate.
+//
+// The partition path is two-tier: the alias certificate carries the alias
+// key and is signed by the DeviceID key. That is go-xkms's endorsement path
+// (ProvisionedDevice.DeviceIDCertificate): the registry holds the DeviceID
+// certificate a provisioning CA issued for the DeviceID key, anchored in the
+// DICE roots and naming the device's UEID. The device never serves that
+// certificate; the test plays the provisioning CA and issues it for the key
+// the partition returned.
 
 import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	deviceattest01 "github.com/jeremyhahn/go-xkms/pkg/acme/challenges/device-attest-01"
 	"github.com/jeremyhahn/go-xkms/pkg/attestation/dice"
@@ -39,25 +50,11 @@ import (
 // the RAND type byte, then the emitter's 16-byte attest id (01, 11..1f).
 const tzUeidHex = "01" + "01111213141516171819" + "1a1b1c1d1e1f"
 
-// tzRawKeyQuestion is the open go-xkms question that keeps the acceptance
-// (and the refusals that need an accepted baseline) skipped. The partition
-// path emits a two-tier chain: the alias certificate carries the alias key
-// and is signed by the DeviceID key (checked by hand: the DeviceID key from
-// TFW_DICE_PSA_DEVICEID_PUB verifies its signature). go-xkms v0.65.0-alpha's
-// raw-key path (ProvisionedDevice.DeviceIDKey) requires the alias
-// certificate to carry exactly the DeviceID key and refuses with "the
-// attested key is not the provisioned DeviceID key"; its endorsement path
-// needs a DeviceID certificate the partition does not serve.
-const tzRawKeyQuestion = "go-xkms open question (#608 slice 6 gate): device-attest-01's raw-key path " +
-	"requires the alias certificate to carry the provisioned DeviceID key; the TF-M partition's alias " +
-	"certificate carries the alias key, signed by the DeviceID key, so go-xkms v0.65.0-alpha refuses it " +
-	"with \"the attested key is not the provisioned DeviceID key\". Does go-xkms accept a DeviceID-signed " +
-	"alias key against a raw DeviceIDKey record?"
-
 // tzEvidence is what the partition path returned for one challenge.
 type tzEvidence struct {
-	cert []byte // alias certificate DER
-	spki []byte // DeviceID key as PKIX SubjectPublicKeyInfo
+	cert  []byte            // alias certificate DER
+	alias *x509.Certificate // the same, parsed
+	key   *ecdsa.PublicKey  // DeviceID public key
 }
 
 func emitTZEvidence(t *testing.T, keyAuth string) tzEvidence {
@@ -79,15 +76,90 @@ func emitTZEvidence(t *testing.T, keyAuth string) tzEvidence {
 	pub, err := os.ReadFile(pubPath)
 	require.NoError(t, err)
 	require.Len(t, pub, 64, "the DeviceID key is X||Y on P-256")
+	alias, err := x509.ParseCertificate(cert)
+	require.NoError(t, err)
 
 	key := &ecdsa.PublicKey{
 		Curve: elliptic.P256(),
 		X:     new(big.Int).SetBytes(pub[:32]),
 		Y:     new(big.Int).SetBytes(pub[32:]),
 	}
-	spki, err := x509.MarshalPKIXPublicKey(key)
+	return tzEvidence{cert: cert, alias: alias, key: key}
+}
+
+// tzProvisioning is the provisioning CA's side: its root, and the DeviceID
+// certificate it issued for the partition's DeviceID key.
+type tzProvisioning struct {
+	root     *x509.Certificate
+	deviceID []byte
+}
+
+// provisionTZDevice issues the DeviceID certificate for ev's DeviceID key,
+// naming ueidHex in a tcg-dice-Ueid extension. Its subject and key identifier
+// are the alias certificate's issuer and authority key identifier, which is
+// the DeviceID certificate's name the partition signs under.
+func provisionTZDevice(t *testing.T, ev tzEvidence, ueidHex string) tzProvisioning {
+	t.Helper()
+	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
-	return tzEvidence{cert: cert, spki: spki}
+	rootTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "tfw Provisioning Root"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTmpl, rootTmpl, &rootKey.PublicKey, rootKey)
+	require.NoError(t, err)
+	root, err := x509.ParseCertificate(rootDER)
+	require.NoError(t, err)
+
+	ueid, err := hex.DecodeString(ueidHex)
+	require.NoError(t, err)
+	ueidExt, err := dice.CreateUeidExtension(ueid)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(2),
+		RawSubject:            ev.alias.RawIssuer,
+		SubjectKeyId:          ev.alias.AuthorityKeyId,
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+		ExtraExtensions:       []pkix.Extension{ueidExt},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, root, ev.key, rootKey)
+	require.NoError(t, err)
+	return tzProvisioning{root: root, deviceID: der}
+}
+
+// tzSoftTierPolicy is the DICE policy a verifier states for the host path:
+// the soft provider reports a software-only tier, so its alias certificate
+// says notSecure, and only a verifier that permits that state accepts it.
+var tzSoftTierPolicy = deviceattest01.DICEPolicy{
+	RequireDeviceSignedLeaf: true,
+	PermittedFlags:          dice.OperationalFlags{NotSecure: true},
+}
+
+// tzVerifier is go-xkms's verifier anchored in the provisioning root, with
+// the DeviceID certificate recorded under recordUeid, on the soft-tier policy.
+func tzVerifier(t *testing.T, p tzProvisioning, recordUeid string) *deviceattest01.TrustAnchorVerifier {
+	t.Helper()
+	return tzVerifierWith(t, p, recordUeid, tzSoftTierPolicy)
+}
+
+func tzVerifierWith(t *testing.T, p tzProvisioning, recordUeid string, policy deviceattest01.DICEPolicy) *deviceattest01.TrustAnchorVerifier {
+	t.Helper()
+	verifier, err := deviceattest01.NewTrustAnchorVerifier(deviceattest01.TrustAnchors{
+		DICERoots: []*x509.Certificate{p.root},
+		Devices:   deviceRegistry{recordUeid: {DeviceIDCertificate: p.deviceID}},
+		DICE:      policy,
+	})
+	require.NoError(t, err)
+	return verifier
 }
 
 func tzRequest(t *testing.T, der []byte) []byte {
@@ -101,28 +173,43 @@ func tzRequest(t *testing.T, der []byte) []byte {
 }
 
 func TestTZPartitionEvidenceIsAccepted(t *testing.T) {
-	t.Skip(tzRawKeyQuestion)
 	ev := emitTZEvidence(t, recKeyAuth)
-
-	cert, err := x509.ParseCertificate(ev.cert)
-	require.NoError(t, err)
-	identity, err := deviceattest01.DeviceIdentityFromCertificate(deviceattest01.FormatDICE, cert)
+	identity, err := deviceattest01.DeviceIdentityFromCertificate(deviceattest01.FormatDICE, ev.alias)
 	require.NoError(t, err)
 	assert.Equal(t, tzUeidHex, identity, "the identity is the partition's ueid, type byte included")
 
-	verifier := recordedVerifier(t, deviceRegistry{tzUeidHex: {DeviceIDKey: ev.spki}})
+	p := provisionTZDevice(t, ev, tzUeidHex)
+	verifier := tzVerifier(t, p, tzUeidHex)
 	verified, err := deviceattest01.VerifyAttestation(context.Background(), verifier, tzRequest(t, ev.cert), recKeyAuth)
 	require.NoError(t, err)
+
 	served, err := verified.DeviceIdentity()
 	require.NoError(t, err)
 	assert.Equal(t, identity, served)
+	spki, err := x509.MarshalPKIXPublicKey(ev.key)
+	require.NoError(t, err)
+	assert.Equal(t, spki, verified.AttestedSPKI, "the attested key is the partition's DeviceID key")
 	require.NoError(t, verified.ConfirmRegistration(context.Background(), verifier))
 }
 
-func TestTZPartitionEvidenceRefusedForAnotherChallenge(t *testing.T) {
-	t.Skip("needs the accepted baseline: " + tzRawKeyQuestion)
+// The soft provider's evidence says what it is: go-xkms's strictest policy
+// (no operational flag tolerated) refuses it for its notSecure state, and for
+// nothing else.
+func TestTZPartitionEvidenceSaysNotSecure(t *testing.T) {
 	ev := emitTZEvidence(t, recKeyAuth)
-	verifier := recordedVerifier(t, deviceRegistry{tzUeidHex: {DeviceIDKey: ev.spki}})
+	strict := tzVerifierWith(t, provisionTZDevice(t, ev, tzUeidHex), tzUeidHex,
+		deviceattest01.DICEPolicy{RequireDeviceSignedLeaf: true})
+
+	_, err := deviceattest01.VerifyAttestation(context.Background(), strict, tzRequest(t, ev.cert), recKeyAuth)
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "notSecure")
+	assert.NotErrorIs(t, err, deviceattest01.ErrDeviceNotAuthorized, "the record vouched for the device")
+}
+
+func TestTZPartitionEvidenceRefusedForAnotherChallenge(t *testing.T) {
+	ev := emitTZEvidence(t, recKeyAuth)
+	verifier := tzVerifier(t, provisionTZDevice(t, ev, tzUeidHex), tzUeidHex)
 
 	_, err := deviceattest01.VerifyAttestation(context.Background(), verifier, tzRequest(t, ev.cert), recAnotherKeyAuth)
 
@@ -132,19 +219,30 @@ func TestTZPartitionEvidenceRefusedForAnotherChallenge(t *testing.T) {
 func TestTZPartitionEvidenceRefusedForAnotherUeid(t *testing.T) {
 	ev := emitTZEvidence(t, recKeyAuth)
 	other := "01" + hex.EncodeToString(bytes.Repeat([]byte{0xa5}, 15))
-	verifier := recordedVerifier(t, deviceRegistry{other: {DeviceIDKey: ev.spki}})
 
-	_, err := deviceattest01.VerifyAttestation(context.Background(), verifier, tzRequest(t, ev.cert), recKeyAuth)
+	t.Run("no record for the partition's ueid", func(t *testing.T) {
+		verifier := tzVerifier(t, provisionTZDevice(t, ev, other), other)
 
-	assert.ErrorIs(t, err, deviceattest01.ErrDeviceNotAuthorized)
-	assert.ErrorIs(t, err, deviceattest01.ErrDeviceNotProvisioned)
-	assert.NotErrorIs(t, err, dice.ErrNonceMismatch, "the nonce was right: the refusal is about the ueid")
+		_, err := deviceattest01.VerifyAttestation(context.Background(), verifier, tzRequest(t, ev.cert), recKeyAuth)
+
+		assert.ErrorIs(t, err, deviceattest01.ErrDeviceNotAuthorized)
+		assert.ErrorIs(t, err, deviceattest01.ErrDeviceNotProvisioned)
+		assert.NotErrorIs(t, err, dice.ErrNonceMismatch, "the nonce was right: the refusal is about the ueid")
+	})
+	t.Run("the DeviceID certificate names another ueid", func(t *testing.T) {
+		verifier := tzVerifier(t, provisionTZDevice(t, ev, other), tzUeidHex)
+
+		_, err := deviceattest01.VerifyAttestation(context.Background(), verifier, tzRequest(t, ev.cert), recKeyAuth)
+
+		assert.ErrorIs(t, err, deviceattest01.ErrDeviceNotAuthorized)
+		assert.ErrorIs(t, err, deviceattest01.ErrDeviceEndorsementInvalid)
+		assert.NotErrorIs(t, err, dice.ErrNonceMismatch, "the nonce was right: the refusal is about the ueid")
+	})
 }
 
 func TestTZPartitionEvidenceRefusedForAChangedAliasCertificate(t *testing.T) {
-	t.Skip("needs the accepted baseline: " + tzRawKeyQuestion)
 	ev := emitTZEvidence(t, recKeyAuth)
-	verifier := recordedVerifier(t, deviceRegistry{tzUeidHex: {DeviceIDKey: ev.spki}})
+	verifier := tzVerifier(t, provisionTZDevice(t, ev, tzUeidHex), tzUeidHex)
 
 	changed := bytes.Clone(ev.cert)
 	at := bytes.Index(changed, []byte("tfw Alias"))
@@ -153,6 +251,7 @@ func TestTZPartitionEvidenceRefusedForAChangedAliasCertificate(t *testing.T) {
 
 	_, err := deviceattest01.VerifyAttestation(context.Background(), verifier, tzRequest(t, changed), recKeyAuth)
 
-	assert.Error(t, err, "a changed alias certificate is not the one the DeviceID key signed")
+	assert.ErrorIs(t, err, deviceattest01.ErrDeviceNotAuthorized, "a changed alias certificate is not the one the DeviceID key signed")
+	assert.ErrorIs(t, err, deviceattest01.ErrDeviceEndorsementInvalid)
 	assert.NotErrorIs(t, err, dice.ErrNonceMismatch)
 }

@@ -50,11 +50,12 @@ main on 2026-11-16 (#459). Every test is a `RUN_TEST` in the file named;
 
 ### Remaining slices
 
-1. **OTA_CONFIRM through the ROM flash driver**: route the confirm request in
-   `src/hal/cortex-m/mcxn94x/hal_eeprom.c` through
-   `boot/hal/cortex-m/mcxn94x/mcxn_flash.c` into the platform sector, proved
-   by a new case in `test/unit/test_mcxn94x_eeprom.c`; host-only, but it
-   touches tfw-boot's platform block, so the design is the owner's call.
+1. **OTA_CONFIRM through the ROM flash driver**: **done** (#626): the confirm
+   request in `src/hal/cortex-m/mcxn94x/hal_eeprom.c` goes through
+   `boot/hal/cortex-m/mcxn94x/mcxn_flash.c` (`tfw_mcxn_flash_update`) into the
+   platform sector, proven by `test_the_confirm_request_is_programmed_into_the_platform_sector`
+   in `test/unit/test_mcxn94x_eeprom.c`; a power loss mid-rewrite can still
+   lose the platform block, as the requirement table says.
 2. **EdgeLock DICE tier**: **done** (#1445) on the host: the ELS driver
    `src/hal/cortex-m/mcxn94x/els.c` and its boot side under
    `boot/hal/cortex-m/mcxn94x/`, proven by `test/unit/test_mcxn94x_els.c`

@@ -427,6 +427,18 @@ TFM_SET_DIR  = $(TFM_WORK)/flash
 TFM_NS_IMAGE ?=
 TFM_SET      := bl2.bin s.bin ns.bin layout.env
 
+# The one place the layout's arguments are written: scripts/tfm-flash-layout.sh on TFM_WORK's checkout and build with the board's flash aliases, its output
+# checked by scripts/tfm-layout-check.sh (each address once, distinct, inside the part's FLASH_TOTAL). tfm-layout and tfm-image-set both run it; a missing
+# macro or a bad address fails either with the script's message.
+TFM_LAYOUT_CMD = layout=$$(scripts/tfm-flash-layout.sh "$(TFM_PLATFORM)" "$(TFM_WORK)" $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE)) && \
+  printf '%s\n' "$$layout" | scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL)
+
+## tfm-layout: TF-M boards: print BL2_AT, S_AT and NS_AT, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure first); no board, no image
+tfm-layout:
+	@if [ -z "$(TFM_PLATFORM)" ]; then \
+	   echo "$@: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)" >&2; exit 1; fi
+	@$(TFM_LAYOUT_CMD)
+
 ## tfm-image-set: never run; TF-M boards: BL2 and the secure image of TFM_WORK's build with the signed non-secure firmware TFM_NS_IMAGE, and their addresses from the build's flash_layout.h, as one set in TFM_WORK/flash; no board
 tfm-image-set:
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
@@ -438,7 +450,7 @@ tfm-image-set:
 	@if [ $(TFM_NS_IMAGE) -ot $(TFM_BIN)/tfm_s_signed.bin ]; then \
 	   echo "$@: REFUSED. $(TFM_NS_IMAGE) is older than $(TFM_BIN)/tfm_s_signed.bin: not signed against this build" >&2; exit 1; fi
 	@rm -rf $(TFM_SET_DIR) && mkdir -p $(TFM_SET_DIR)
-	@scripts/tfm-flash-layout.sh "$(TFM_PLATFORM)" "$(TFM_WORK)" $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) > $(TFM_SET_DIR)/layout.env
+	@$(TFM_LAYOUT_CMD) > $(TFM_SET_DIR)/layout.env
 	@cp $(TFM_BIN)/bl2.bin $(TFM_SET_DIR)/bl2.bin && cp $(TFM_BIN)/tfm_s_signed.bin $(TFM_SET_DIR)/s.bin && \
 	 cp $(TFM_NS_IMAGE) $(TFM_SET_DIR)/ns.bin
 	@cd $(TFM_SET_DIR) && sha256sum $(TFM_SET) > images.sha256
@@ -470,7 +482,7 @@ tfm-flash:
 	   f=$(TFM_SET_DIR)/$$1; $(call cm_write_verify,$$f,$$2); echo "$@: $$1 at $$2, read back equal"; done; \
 	 echo "$@: $(BOARD) has BL2, the secure image and the non-secure firmware of one build"
 
-.PHONY: tfm-secure tfm-secure-dev tfm-image-set tfm-flash tfm-ns-image tfm-ns-target
+.PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash tfm-ns-image tfm-ns-target
 
 .PHONY: integration-test-cortex-m cortex-m-qemu-run cortex-m-qemu-image \
         integration-test-cortex-m-wire cortex-m-qemu-wire-run cortex-m-qemu-pulse-wire cortex-m-qemu-store-wire cortex-m-qemu-ab-wire \

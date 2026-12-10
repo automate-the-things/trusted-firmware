@@ -77,7 +77,11 @@ W5100, `CRYPTO=auto`), with the example application linked so APP_INFO has a
 profile to answer, under simavr against the W5100 model, with the harness
 as the TCP peer the device dials, and checks CAPS, APP_INFO and the
 attestation ids are answered, SYS_INFO, OTA_AUTH and OTA_ACTIVATE are refused
-with the connection kept, and serial answers beside it (#55). It is not the
+with the connection kept, and serial answers beside it (#55). Its `net-dhcp`
+mode runs the Mega's `ETH=1 DHCP=1` image with the harness as DHCP server:
+the lease is taken after a probe, the device dials from it, and the T1
+renewal goes out on socket 1 with the connection held; it is not slice 2's
+board measurement, and `DHCP=1` stays off by default. It is not the
 board proof: the items below still need the board.
 
 1. **Flash.** The Ethernet image is built for the board's shield and flashed;
