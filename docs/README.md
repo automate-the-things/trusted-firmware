@@ -36,6 +36,7 @@ Cross-cutting material that belongs to no single feature:
 | | |
 |---|---|
 | [`device-onboarding/architecture.md`](device-onboarding/architecture.md) | first power-on to enrolled: each step, its owning repository, what this repo provides at the seam, and the requirements on the others (draft, #53); with [`api.md`](device-onboarding/api.md), [`user.md`](device-onboarding/user.md) and [`engineering.md`](device-onboarding/engineering.md) |
+| [`public-surfaces.md`](public-surfaces.md) | every public surface (wire protocol, SDK and `tfwctl`, image trailer and manifest, provisioning record, persistent layouts, attestation evidence), its version source and its compatibility guard (#1547) |
 | [`security/threat-model.md`](security/threat-model.md) | attacker classes, what each profile defends against, the named residual gaps |
 | [`security/fuses-and-lockbits.md`](security/fuses-and-lockbits.md) | the fuse and lock-bit reference the provisioning procedure applies |
 | [`attestation/cryptoauthlib-evaluation.md`](attestation/cryptoauthlib-evaluation.md) | why not Microchip's own library, with the licence clause and the measured size |
