@@ -11,13 +11,12 @@
 > [`../boards/nucleo-h563zi.md`](../boards/nucleo-h563zi.md),
 > [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md),
 > [`../boards/esp32p4-poe.md`](../boards/esp32p4-poe.md) ·
-> Last verified: 2026-11-20
+> Last verified: 2026-12-10
 >
-> This ADR records a decision. Nothing it describes for the STM32H5, the
-> nRF54L15 or the ESP32-P4 is built yet; the slices that build it are listed
-> at the end as future rows. It changes no code, no wire vector and no SPEC
-> row: aligning the `stm32h5` row in `docs/SPEC.md` is a later slice that
-> needs a policy grant.
+> This ADR records a decision and changes no code, no wire vector and no SPEC
+> row itself. The `stm32h5` row in `docs/SPEC.md` now cites it (rulings 935
+> and 1024). On main, slices (a) to (c) below are built in simulation and host
+> tests, and nothing of it has run on a board ("Implementation slices").
 
 ## Amended by ruling 1024 (owner, 2026-11-20)
 
@@ -41,8 +40,8 @@ says the same.
 
 ## Context
 
-The `stm32h5` row in [`../SPEC.md`](../SPEC.md) leaves one design decision
-open, verbatim:
+Before this ADR, the `stm32h5` row in [`../SPEC.md`](../SPEC.md) left one
+design decision open, verbatim:
 
 > "One design decision is open: ST's Secure Manager as the secure world, with
 > its PSA attestation token verified by go-xkms's EAT path, or our own
@@ -109,7 +108,12 @@ Stays:
 
 ## Implementation slices
 
-Future rows; none is built.
+On main: (a) is built as row #590's own split (`src/hal/cortex-m/tz/`) on
+QEMU mps2-an505 and the NUCLEO-H563ZI map; (b) and (c) are built under row
+#608 on TF-M, host side, the device-attest-01 test being
+`xkms/avr/tz_partition_attest_test.go`; (d) and (e) have not run on a board;
+for (f) the ESP32-P4's HMAC-peripheral DeviceID is built
+(`src/hal/esp32/crypto_hmac_p256.c`) and ESP-TEE still waits on ESP-IDF.
 
 Under ruling 1024, slices (a) and (b) are built on TF-M: (a) is TF-M's own
 secure/non-secure split for the board, not one written here (what row #590's own
