@@ -32,7 +32,6 @@ typedef struct {
     tfw_ms_t     last_rx_ms;   /* for the partial-frame idle guard */
     uint8_t     in_frame;     /* a frame is partially received */
     uint8_t     out_event;    /* the pending bytes are an event: serial only */
-    uint8_t     conn;         /* tfw_link_conn() of the last frame handled */
 } tfw_transport_t;
 
 void tfw_transport_init(tfw_transport_t *t);

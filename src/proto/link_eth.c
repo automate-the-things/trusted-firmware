@@ -48,7 +48,8 @@ static tfw_ms_t next_ms;            /* earliest next attempt while DOWN */
 static uint8_t  cur;                /* the wire of the current or last frame */
 static uint8_t  tx_stalled;         /* the last byte offered was refused */
 static tfw_ms_t tx_stall_ms;        /* since when */
-static uint8_t  conn;               /* tfw_link_conn() of the TCP connection, never 0 */
+static uint8_t  conn;               /* the TCP connection's id, never 0 */
+static uint8_t  frame_conn;         /* the last frame's: 0 serial, else conn */
 
 static void retry_later(tfw_ms_t now)
 {
@@ -191,7 +192,13 @@ uint8_t tfw_link_take_reset(void)
     return 0u;                  /* this link keeps its own per-socket state */
 }
 
-uint8_t tfw_link_conn(void)
+uint8_t tfw_link_new_conn(void)
 {
-    return (cur == WIRE_SERIAL) ? 0u : conn;
+    uint8_t now = (cur == WIRE_SERIAL) ? 0u : conn;
+
+    if (now == frame_conn) {
+        return 0u;
+    }
+    frame_conn = now;
+    return 1u;
 }

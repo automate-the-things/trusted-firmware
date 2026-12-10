@@ -18,7 +18,6 @@ void tfw_transport_init(tfw_transport_t *t)
     t->last_rx_ms = 0u;
     t->in_frame   = 0u;
     t->out_event  = 0u;
-    t->conn       = 0u;
 }
 
 /* Pushes as much of the pending response as the link will take. Returns 1 if
@@ -66,8 +65,7 @@ static void handle(tfw_transport_t *t)
      * connection and end here (owner ruling 1881 TF-1; the ADR's open
      * question 8, ruling 109). Without the second, a session opened on serial
      * would let an OTA_AUTH sent over TCP activate. */
-    if (tfw_link_conn() != t->conn) {
-        t->conn = tfw_link_conn();
+    if (tfw_link_new_conn()) {
         tfw_dispatch_refused(op);
         tfw_auth_session_init();
     }

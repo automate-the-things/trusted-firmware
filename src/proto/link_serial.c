@@ -40,7 +40,7 @@ uint8_t tfw_link_take_reset(void)
     return 0u;                  /* one UART, one peer */
 }
 
-uint8_t tfw_link_conn(void)
+uint8_t tfw_link_new_conn(void)
 {
     return 0u;                  /* one UART, one connection */
 }

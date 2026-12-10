@@ -370,7 +370,7 @@ static void test_an_activate_over_ethernet_without_an_auth_is_refused(void)
 /* The ADR's open question 8, decided (ruling 109, Software 2026-10-26, #257):
  * an authorization ends with its connection, as well as at reset. One taken
  * over TCP is gone once the peer goes: the next connection, and serial, find
- * nothing held. The drop is the transport's (handle(), on tfw_link_conn), the
+ * nothing held. The drop is the transport's (handle(), on tfw_link_new_conn), the
  * same for any command; OTA_CONFIRM takes the hold through the same
  * tfw_ota_auth_take as OTA_ACTIVATE, and this image carries no OTA_CONFIRM. */
 static void test_an_ota_auth_over_ethernet_holds_nothing_past_its_connection(void)
