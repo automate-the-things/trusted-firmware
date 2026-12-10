@@ -54,8 +54,8 @@ def run_commands(text):
     the lines indented deeper than its key, a line ending in a backslash joined
     with the next. Step names and `#` comment lines are not commands, so
     they never count as a build; a trailing comment stays here and
-    simple_commands() strips it. The YAML is read as text: PyYAML is not in
-    the image.
+    simple_commands() strips it. The YAML is read as text: the scripts tests
+    use the standard library alone (scripts/test_ci_workflow_text.py).
     """
     commands = []
     block_indent = None
