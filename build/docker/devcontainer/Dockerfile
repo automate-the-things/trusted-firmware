@@ -12,19 +12,24 @@ ARG ESP_IDF_DIGEST=sha256:a9231d0697ab8f7517cc072e93b7c83e04907bfbfba80b6440d7db
 # The esp32 image's own base: the Ubuntu release the ESP-IDF image is built on, by the digest of its multi-architecture index, so the IDF Python environment copied out of it finds the python3 it was made with.
 ARG ESP_BASE_IMAGE=ubuntu:24.04
 ARG ESP_BASE_DIGEST=sha256:73b999393d07f2bf65a40373778a44dc9a6d54ad7718d29247d8ff9413c4d6a8
-# Build-time module and tool downloads go through this proxy.
-ARG GO_BUILD_PROXY=https://proxy.golang.org
+# Build-time module and tool downloads read the caller's module proxy chain
+# (GO_BUILD_PROXY) from the `goproxy` BuildKit secret, never a build argument:
+# BuildKit records a build argument in the history entry of every RUN in its
+# scope, and an ENV lands in the image config. An empty or absent secret means
+# https://proxy.golang.org.
 
 # ---------------------------------------------------------------------------
 FROM ${GO_IMAGE} AS tools
-ARG GO_BUILD_PROXY
 ARG TARGETARCH
-ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=${GO_BUILD_PROXY} GOBIN=/out
+ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOBIN=/out
 RUN apk add --no-cache curl tar
 COPY scripts/tool-pins.sh /tmp/tool-pins.sh
 # gosec builds in a throwaway module so x/tools and x/net can be raised to XTOOLS_VERSION and XNET_VERSION (see tool-pins.sh); the others build with the x/tools their go.mod names.
-RUN set -eu; \
+RUN --mount=type=secret,id=goproxy \
+    set -eu; \
     . /tmp/tool-pins.sh; \
+    GO_BUILD_PROXY="$(cat /run/secrets/goproxy 2>/dev/null || :)"; \
+    GOPROXY="${GO_BUILD_PROXY:-https://proxy.golang.org}"; export GOPROXY; \
     retry() { n=1; until "$@"; do [ "$n" -ge 3 ] && return 1; echo "retry $n: $*" >&2; n=$((n+1)); sleep $((n*5)); done; }; \
     retry go install "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@${GOLANGCI_VERSION}"; \
     retry go install "github.com/rhysd/actionlint/cmd/actionlint@${ACTIONLINT_VERSION}"; \
@@ -60,8 +65,7 @@ RUN set -eu; \
 
 # github.com/jeremyhahn/* modules resolve from the forge through git, so this stage has git and base does not.
 FROM ${GO_IMAGE} AS modules
-ARG GO_BUILD_PROXY
-ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMODCACHE=/gomodcache GOPROXY=${GO_BUILD_PROXY}
+ENV GOTOOLCHAIN=local GOFLAGS=-mod=readonly GOMODCACHE=/gomodcache
 RUN apk add --no-cache git
 WORKDIR /src
 
@@ -69,8 +73,10 @@ WORKDIR /src
 COPY sdk/go/go.mod sdk/go/go.sum ./sdk/go/
 COPY test/integration/esp32/go.mod test/integration/esp32/go.sum ./test/integration/esp32/
 COPY xkms/go.mod xkms/go.sum ./xkms/
-RUN --mount=type=secret,id=gomodauth \
+RUN --mount=type=secret,id=gomodauth --mount=type=secret,id=goproxy \
     set -eu; \
+    GO_BUILD_PROXY="$(cat /run/secrets/goproxy 2>/dev/null || :)"; \
+    GOPROXY="${GO_BUILD_PROXY:-https://proxy.golang.org}"; export GOPROXY; \
     if [ -s /run/secrets/gomodauth ]; then \
       set -a; . /run/secrets/gomodauth; set +a; \
       echo "==> go mod download: Gitea module credentials mounted"; \
