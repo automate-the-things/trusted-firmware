@@ -461,6 +461,31 @@ static void test_a_software_rooted_certificate_sets_not_secure(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(want, d, TFW_SHA256_LEN);
 }
 
+/* Only the hardware tiers, named one by one, declare a hardware root. A tier
+ * that is not one of them -- TFW_CRYPTO_NONE, or a value this build does not
+ * know -- takes the software template's notSecure and software vendorInfo,
+ * never the element's. */
+static void test_only_the_named_hardware_tiers_declare_a_hardware_root(void)
+{
+    static const uint8_t hw[] = { TFW_CRYPTO_SECURE_ELEMENT, TFW_CRYPTO_TPM2,
+                                  TFW_CRYPTO_TRUSTZONE, TFW_CRYPTO_SOC_ENCLAVE };
+    static const uint8_t not_hw[] = { TFW_CRYPTO_NONE, TFW_CRYPTO_SOFTWARE, 0x7Fu };
+    tfw_alias_parts_t p = pinned();
+    uint8_t          got[CERT_MAX];
+    size_t           i;
+
+    for (i = 0; i < sizeof hw; i++) {
+        p.tier = (tfw_crypto_tier_t)hw[i];
+        TEST_ASSERT_EQUAL_UINT16(TFWV_ALIAS_CERT_LEN, collect(&p, got));
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(EXT_ELEMENT, &got[CERT_OFF_EXT], sizeof EXT_ELEMENT);
+    }
+    for (i = 0; i < sizeof not_hw; i++) {
+        p.tier = (tfw_crypto_tier_t)not_hw[i];
+        TEST_ASSERT_EQUAL_UINT16(TFWV_ALIAS_CERT_LEN + 1u, collect(&p, got));
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(EXT_SOFT, &got[CERT_OFF_EXT], sizeof EXT_SOFT);
+    }
+}
+
 /* Every tier but the soft root is a hardware root: a TPM 2.0 carries the
  * element's extension bytes, the hardware vendorInfo included. */
 static void test_a_tpm_rooted_certificate_reports_a_hardware_root(void)
@@ -1118,6 +1143,7 @@ int main(void)
     RUN_TEST(test_the_emitted_certificate_is_well_formed_der);
     RUN_TEST(test_an_element_rooted_certificate_leaves_the_flags_clear);
     RUN_TEST(test_a_software_rooted_certificate_sets_not_secure);
+    RUN_TEST(test_only_the_named_hardware_tiers_declare_a_hardware_root);
     RUN_TEST(test_a_tpm_rooted_certificate_reports_a_hardware_root);
     RUN_TEST(test_the_structural_check_rejects_a_moved_outer_length);
     RUN_TEST(test_the_structural_check_rejects_evidence_broken_inside_the_extension);
