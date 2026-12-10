@@ -236,7 +236,7 @@ constructor option or a CLI flag (see `cli.md`):
 | `sdk-test` | `go test -count=1 ./...` with the `tfwsim` build tag, the cross-implementation suite; depends on `tfwsim`, `tfwsim-atecc608a`, `tfwsim-auto` and `tfwsim-app-example` |
 | `sdk-coverage` | the unit tests alone (no `tfwsim` tag, no simulator), failing if any package is under 90 % (CA m655) |
 | `sdk-lint` | `go fmt` (fails if it rewrites anything) + `go vet` |
-| `sdk-verify` | `go mod verify` + the Layer 0 dependency grep |
+| `sdk-verify` | the Layer 0 dependency grep (sdk/go's `go mod verify` is `go-mod-verify`'s, nightly) |
 | `verify-vectors` | asserts `internal/vectors` and `testdata/vectors.h` agree |
 | `tfwsim` | builds `build/host/tfwsim` from the real firmware + mock HAL |
 | `tfwsim-atecc608a` | builds `build/host/tfwsim-atecc608a`: the same, with the real ATECC608A driver over the software element model; `sdk-test` depends on it too |
