@@ -176,11 +176,14 @@ go-govulncheck:
 	  (cd $$d && govulncheck$(call go-tags,-tags) ./...) || fail=1; done; exit $$fail
 
 # sdk/go's simulator-driven tests carry the tfwsim tag, so its second pass lints them too.
+# go-golangci-run: lint module $(1) with the extra build tags $(2), on the packages of go-lint-sel inside it.
+go-golangci-run = $(if $(call go-pkgs,$(1),$(go-lint-sel)), \
+	(cd $(1) && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(2)) $(call go-pkgs,$(1),$(go-lint-sel))) || fail=1;, \
+	echo "$(1): no package selected by GO_LINT_PKGS/GO_TEST_PKGS, no golangci-lint";)
+
 go-golangci:
-	@fail=0; for d in $(GO_MODULES); do echo "--- golangci-lint $$d"; \
-	  (cd $$d && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags) ./...) || fail=1; done; \
-	echo "--- golangci-lint $(SDK_DIR) (tfwsim)"; \
-	(cd $(SDK_DIR) && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,tfwsim) ./...) || fail=1; \
+	@fail=0; $(foreach d,$(GO_MODULES),echo "--- golangci-lint $(d)"; $(call go-golangci-run,$(d),)) \
+	echo "--- golangci-lint $(SDK_DIR) (tfwsim)"; $(call go-golangci-run,$(SDK_DIR),tfwsim) \
 	exit $$fail
 
 ## secrets-scan: trivy's secret scanner over the tree, failing on any finding
@@ -201,7 +204,8 @@ xkms-security:
 	@cd $(XKMS_DIR) && $(GO) mod verify
 	@cd $(XKMS_DIR) && GOFLAGS=-mod=readonly GOPROXY=off GOMODCACHE=$(DEPS_SEED_GOMODCACHE) $(GO) list -deps -test$(call go-tags,-tags,$(XKMS_TAGS)) ./... >/dev/null
 	@cd $(XKMS_DIR) && gosec -quiet$(call go-tags,-tags,$(XKMS_TAGS)) ./...
-	@cd $(XKMS_DIR) && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(XKMS_TAGS)) ./...
+	@$(call go-none,$(XKMS_DIR),$(go-lint-sel),GO_LINT_PKGS/GO_TEST_PKGS,golangci-lint) \
+	 cd $(XKMS_DIR) && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(XKMS_TAGS)) $(call go-pkgs,$(XKMS_DIR),$(go-lint-sel))
 
 ## xkms-vuln: govulncheck for xkms/ (needs go-xkms); reads the vulnerability database
 xkms-vuln:
