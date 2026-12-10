@@ -847,13 +847,14 @@
 # Agent rulings 261(c) and 262(a); handbook f9730b11f): each image build
 # passes GO_BUILD_PROXY=<DEVCACHE_GOPROXY>|https://proxy.golang.org when
 # the runner sets DEVCACHE_GOPROXY and the cache answers a 5-second probe, as
-# one quoted make argument, and the Makefile quotes it on its docker build
-# line, where an unquoted `|` is a shell pipe; the schedule guard reads
+# one quoted make argument, which mk/docker.mk hands to the docker build as
+# the `goproxy` BuildKit secret, never a build argument (a build argument is
+# recorded in the image history); the schedule guard reads
 # waiting before in_progress; scripts/in-toolchain-image.sh v5. This repository's
 # copy already read waiting first and keeps its scratch on the container
 # layer's /var/tmp; it takes the memory bound, GOTMPDIR and the Athens-first
 # bridge GOPROXY, and every toolchain, esp32, optee and integration image
-# build takes GO_BUILD_PROXY.
+# build takes GO_BUILD_PROXY as that secret.
 # v1.29.2 (ruling 239(8), 2026-10-28): comments only; no job,
 # gate or tier changes. A CUSTOMIZE job gated on a changes output (a path-gated
 # suite) needs the image job too and tests an output of the image job in its
@@ -991,9 +992,10 @@
 # `|` as everywhere else (devops.md §2a): Go falls through a `,` only on a
 # 404 or 410, and through a `|` on any error, so a cache that answers the
 # probe and then fails a fetch no longer fails the build. "$bp" stays one
-# quoted make argument; the repository's Makefile quotes the value on its
-# docker build line (`--build-arg "GO_BUILD_PROXY=$(GO_BUILD_PROXY)"`), where
-# an unquoted `|` is a shell pipe. v1.29.4's `,` and its Makefile exception
+# quoted make argument; mk/docker.mk writes the value to a private temporary
+# file, passed as `--secret id=goproxy,src=<file>` and deleted when the build
+# returns, so neither the docker command line nor the image history carries
+# it and an unquoted `|` never reaches a shell. v1.29.4's `,` and its Makefile exception
 # go. Every job, gate, tier and in-toolchain-image.sh v4 is v1.29.4's. A
 # repository adopts v1.29.5 in the one CI-file PR that adopts v1.29.4, with
 # its Makefile's quoting line.
@@ -3836,8 +3838,8 @@ jobs:
           # v1.29.4: the build's module fetches go through Athens first when
           # the runner sets DEVCACHE_GOPROXY and the cache answers, with the
           # proxy.golang.org fallback. v1.29.5: the separator is `|`, so any
-          # error falls through, and "$bp" is one quoted make argument; the
-          # Makefile quotes it on the docker build line.
+          # error falls through, and "$bp" is one quoted make argument;
+          # mk/docker.mk hands it to the build as the goproxy secret.
           bp=
           if [ -n "${DEVCACHE_GOPROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_GOPROXY/"; then
             bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
@@ -6118,8 +6120,9 @@ jobs:
   # build (`make docker-build-it`; `make docker-build` would also build the
   # toolchain and esp32 images) reads no toolchain image, so this job does
   # not need `toolchain` and builds nothing else. The tag carries no Alpine
-  # package index sum (mk/docker.mk IT_TAG hashes the tree and
-  # GO_BUILD_PROXY), so the job reads none and hands none over.
+  # package index sum (mk/docker.mk IT_TAG hashes the tree; GO_BUILD_PROXY
+  # reaches the build as the goproxy secret and changes no layer), so the job
+  # reads none and hands none over.
   integration-image:
     name: Integration image [build once, hand to the jobs]
     needs: [preflight]
