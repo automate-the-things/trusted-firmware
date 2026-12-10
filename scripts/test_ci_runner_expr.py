@@ -413,13 +413,13 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_81(self):
-        # v1.81 opens with the template's own one-line title; its changelog
+    def test_header_names_v1_84(self):
+        # The file opens with the template's own one-line title; its changelog
         # follows on the next lines.
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.81.1 — canonical CI for all first-party Go repos.\n")
-            self.assertTrue(f.readline().startswith("# v1.81.1 (2026-12-04"))
+                             "# ci-template: v1.84.0 — canonical CI for all first-party Go repos.\n")
+            self.assertTrue(f.readline().startswith("# v1.84.0 (2026-12-09"))
 
     def test_merge_group_trigger_and_gate(self):
         # v1.64: a merge_group trigger (checks_requested), and CI Gate keeps
@@ -936,24 +936,27 @@ class MainOnlyRunners(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
 class QueueRunnerLabel(unittest.TestCase):
-    """ci-template v1.68 (the template's runner-select-tests.py part Q): on a
-    merge_group run, CI_QUEUE_RUNNER_LABEL (QL) replaces the pool label in
-    every self-hosted list (QL-docker for bigdisk-docker); a push to main never
-    takes it; unset or empty changes nothing, an invalid value changes nothing
-    with a warning, and a pull request or a hosted pick never takes it."""
+    """ci-template v1.82 (the template's runner-select-tests.py part Q): on a
+    merge_group run, CI_QUEUE_RUNNER_LABEL (QL) is appended to every
+    self-hosted list beside its pool label (v1.68 replaced the pool label,
+    with QL-docker for bigdisk-docker, which no runner carried); a push to main
+    never takes it; unset or empty changes nothing, an invalid value changes
+    nothing with a warning, and a pull request or a hosted pick never takes it."""
 
     balance = BalancedPool.balance
     QREF = BalancedPool.QREF
-    QSELF_OUT = ('runner=["self-hosted","linux","x64","merge-queue"]\n'
-                 'runner_docker=["self-hosted","linux","x64","merge-queue-docker"]\n')
+    QSELF_OUT = ('runner=["self-hosted","linux","x64","bigdisk","merge-queue"]\n'
+                 'runner_docker=["self-hosted","linux","x64","bigdisk-docker","merge-queue"]\n')
 
-    def test_q1_merge_group_takes_the_queue_label_in_place_of_the_pool(self):
+    def test_q1_merge_group_appends_the_queue_label_to_the_pool(self):
         out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env={"QL": "merge-queue"},
                                        event="merge_group", ref=self.QREF)
         self.assertEqual(outputs, self.QSELF_OUT, out)
-        self.assertIn("a merge_group run; every self-hosted job of this run runs only on the queue runner"
-                      " label merge-queue (host-Docker jobs: merge-queue-docker)", out)
-        self.assertIn("ci-template v1.68", out)
+        self.assertIn("a merge_group run; every self-hosted job of this run runs only on a runner with its"
+                      " pool label and the queue runner label merge-queue", out)
+        self.assertIn("ci-template v1.82", out)
+        self.assertNotIn("merge-queue-docker", out + outputs)
+        self.assertNotIn("ci-template v1.68", out)
 
     def test_q2_to_q8_push_to_main_unset_empty_or_pull_request_unchanged(self):
         # v1.68: a push to main never takes the queue label.
@@ -965,13 +968,13 @@ class QueueRunnerLabel(unittest.TestCase):
             with self.subTest(kw=kw, env=env):
                 out, outputs, _ = self.balance(pool(h=9, s1=0), extra_env=env, **kw)
                 self.assertEqual(outputs, SELF_OUT, out)
-                self.assertNotIn("ci-template v1.68", out)
+                self.assertNotIn("ci-template v1.82", out)
 
     def test_q9_a_hosted_pick_takes_no_label(self):
         out, outputs, _ = self.balance(pool(h=2, s1=5), extra_env={"QL": "merge-queue"},
                                        event="merge_group", ref=self.QREF)
         self.assertEqual(outputs, HOSTED_OUT, out)
-        self.assertNotIn("ci-template v1.68", out)
+        self.assertNotIn("ci-template v1.82", out)
 
     def test_q11_main_only_lists_never_take_the_label(self):
         # v1.68: v1.67 appended the queue label to the main-only lists, which
