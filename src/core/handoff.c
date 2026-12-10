@@ -14,15 +14,9 @@ static uint8_t have_cdi;
 static uint8_t measurement[TFW_BOOT_MEASURE_LEN];
 static uint8_t reset_cause;
 
-/* Where the CDI waits for its provider. A tier whose provider never reads the
- * CDI (the element, OPTIGA and unattested tiers) links handoff_cdi_none.c,
- * whose store is NULL, and this default with its 32 bytes of RAM drops out of
- * the image (#55: the 328P element image). */
-__attribute__((weak)) uint8_t *tfw_boot_handoff_cdi_store(void)
-{
-    static uint8_t store[TFW_BOOT_MEASURE_LEN];
-    return store;
-}
+/* The CDI waits for its provider in tfw_boot_handoff_cdi_store(): handoff_cdi.c
+ * keeps it, and handoff_cdi_none.c, linked by the tiers whose provider never
+ * reads it (the element, OPTIGA and unattested tiers), keeps nothing (#55). */
 
 void tfw_boot_handoff_init(void)
 {
