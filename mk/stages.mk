@@ -181,10 +181,19 @@ go-golangci-run = $(if $(call go-pkgs,$(1),$(go-lint-sel)), \
 	(cd $(1) && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(2)) $(call go-pkgs,$(1),$(go-lint-sel))) || fail=1;, \
 	echo "$(1): no package selected by GO_LINT_PKGS/GO_TEST_PKGS, no golangci-lint";)
 
+#  With no selection (or ./...) it runs the loop it ran before GO_LINT_PKGS, one invocation per line.
 go-golangci:
+ifneq ($(call go-pkgs-everything,$(go-lint-sel)),)
+	@fail=0; for d in $(GO_MODULES); do echo "--- golangci-lint $$d"; \
+	  (cd $$d && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags) ./...) || fail=1; done; \
+	echo "--- golangci-lint $(SDK_DIR) (tfwsim)"; \
+	(cd $(SDK_DIR) && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,tfwsim) ./...) || fail=1; \
+	exit $$fail
+else
 	@fail=0; $(foreach d,$(GO_MODULES),echo "--- golangci-lint $(d)"; $(call go-golangci-run,$(d),)) \
 	echo "--- golangci-lint $(SDK_DIR) (tfwsim)"; $(call go-golangci-run,$(SDK_DIR),tfwsim) \
 	exit $$fail
+endif
 
 ## secrets-scan: trivy's secret scanner over the tree, failing on any finding
 secrets-scan:
