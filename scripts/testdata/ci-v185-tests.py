@@ -51,9 +51,9 @@ and run under bash with their inputs set.
       CI_HOST_CACHE to $CI_HOST_CACHE/<class>/. v1.85.3, the host contract:
       a class directory the runner mounts read-only (main/ and mq/ on a pr
       pool) is never written and never fails the job: the job writes a
-      job-local directory, says so in one ::notice:: line, and reads its own
-      class's module cache as a read-only GOPROXY seed; a pr job never sees
-      main/; only a class outside pr, mq and main fails.
+      job-local directory and says so in one ::notice:: line; a pr job never
+      sees main/, and no job changes GOPROXY (an image build inherits it); only
+      a class outside pr, mq and main fails.
 
 Run: python3 -I scripts/testdata/ci-v185-tests.py (scripts/test_ci_v185.py runs it).
 """
@@ -522,7 +522,7 @@ for name in CONSUMERS + ("integration-image", "integration", "soak", "esp32-buil
         check(r.returncode == 0 and f"GOCACHE={d}/hc/mq/gocache" in got and f"GOMODCACHE={d}/hc/mq/gomod" in got
               and f"CI_HOST_CACHE={d}/hc/mq/host" in got, f"C4 {name}: an mq job's host caches are under <root>/mq/")
     # v1.85.3: the host contract. A read-only class directory (a pr pool's
-    # main/ or mq/) gives a job-local write directory and a read-only seed.
+    # main/ or mq/) gives a job-local write directory.
     for klass in ("main", "mq"):
         with tempfile.TemporaryDirectory() as d:
             root = os.path.join(d, "hc")
@@ -550,8 +550,7 @@ for name in CONSUMERS + ("integration-image", "integration", "soak", "esp32-buil
             check(r.returncode == 0 and "::error::" not in r.stdout + r.stderr, f"C4 {name}: a {klass} job on a runner whose {klass}/ is read-only succeeds (rc {r.returncode})")
             check(f"GOCACHE={l}/gocache" in got and f"GOMODCACHE={l}/gomod" in got and f"CI_HOST_CACHE={l}/host" in got
                   and os.path.isdir(os.path.join(l, "gocache")), f"C4 {name}: a read-only {klass}/ gives job-local write directories")
-            check(f"GOPROXY=file://{root}/{klass}/gomod/cache/download,https://proxy.golang.org,direct" in got,
-                  f"C4 {name}: the {klass} job reads its own class's module cache as a read-only seed")
+            check("GOPROXY" not in got, f"C4 {name}: the {klass} job leaves GOPROXY alone (an image build inherits it)")
             check(before == after, f"C4 {name}: nothing is written under the read-only {klass}/")
             check(r.stdout.count("::notice::") == 1 and "read-only on this runner; the job runs with a job-local cache" in r.stdout,
                   f"C4 {name}: one ::notice:: line names the read-only class directory")
@@ -565,7 +564,7 @@ for name in CONSUMERS + ("integration-image", "integration", "soak", "esp32-buil
         r = subprocess.run(["bash", "-e", "-c", sc], env=env, capture_output=True, text=True)
         got = open(os.path.join(d, "env")).read() if os.path.exists(os.path.join(d, "env")) else ""
         check(r.returncode == 0 and f"GOCACHE={root}/pr/gocache" in got and "/hc/main" not in got
-              and os.listdir(os.path.join(root, "main")) == ["gomod"], f"C4 {name}: a pr job never mounts, seeds from or writes main/")
+              and os.listdir(os.path.join(root, "main")) == ["gomod"], f"C4 {name}: a pr job never reads or writes main/")
     for bad in ("", "release", "../main"):
         with tempfile.TemporaryDirectory() as d:
             env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "CI_HOST_CACHE": os.path.join(d, "hc"), "CI_CACHE_CLASS": bad,
