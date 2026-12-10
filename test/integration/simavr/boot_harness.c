@@ -78,6 +78,7 @@
 #include "boot_harness_ab.h"
 #include "boot_harness_io.h"
 #include "sha256.h"
+#include "deviceid_p256.h"  /* net-identity: the DeviceID key the soft root signs with */
 #include "crc16.h"
 #include "spi_nor_model.h"
 #include "tfw/config.h"
@@ -462,6 +463,17 @@ static const uint8_t SOFT_UDS[32] = {
     0x10u, 0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u, 0x17u,
     0x18u, 0x19u, 0x1Au, 0x1Bu, 0x1Cu, 0x1Du, 0x1Eu, 0xA5u
 };
+/* Another part's UDS: net-identity's negative, a different soft root that must
+ * not answer with SOFT_UDS's DeviceID. */
+static const uint8_t OTHER_UDS[32] = {
+    0xA5u, 0xF1u, 0xE2u, 0xD3u, 0xC4u, 0xB5u, 0xA6u, 0x97u,
+    0x88u, 0x79u, 0x6Au, 0x5Bu, 0x4Cu, 0x3Du, 0x2Eu, 0x1Fu,
+    0x0Fu, 0x1Eu, 0x2Du, 0x3Cu, 0x4Bu, 0x5Au, 0x69u, 0x78u,
+    0x87u, 0x96u, 0xA5u, 0xB4u, 0xC3u, 0xD2u, 0xE1u, 0x5Au
+};
+/* The UDS install() patches into the boot's uds_slot: SOFT_UDS but for that
+ * negative. */
+static const uint8_t *soft_uds = SOFT_UDS;
 
 static void sign_digest(const uint8_t digest[32], uint8_t sig[64])
 {
@@ -1186,7 +1198,7 @@ static void install(elf_firmware_t *boot, uint32_t counter)
 
     if (soft_row) {
         soft_patch_slot(boot, "tfw_boot_p256_key", soft_pub, sizeof soft_pub);
-        soft_patch_slot(boot, "uds_slot", SOFT_UDS, sizeof SOFT_UDS);
+        soft_patch_slot(boot, "uds_slot", soft_uds, sizeof SOFT_UDS);
     }
 
     /* The application image goes straight into the emulated program memory,
@@ -1201,11 +1213,11 @@ static void install(elf_firmware_t *boot, uint32_t counter)
         memcpy(avr->flash + boot->flashbase, boot->flash, boot->flashsize);
         if (soft_row) {
             soft_patch_slot(boot, "tfw_boot_p256_key", soft_pub, sizeof soft_pub);
-            soft_patch_slot(boot, "uds_slot", SOFT_UDS, sizeof SOFT_UDS);
+            soft_patch_slot(boot, "uds_slot", soft_uds, sizeof SOFT_UDS);
         }
         if (ed_row) {
             soft_patch_slot(boot, "pubkey_slot", ed_pub, sizeof ed_pub);
-            soft_patch_slot(boot, "uds_slot", SOFT_UDS, sizeof SOFT_UDS);
+            soft_patch_slot(boot, "uds_slot", soft_uds, sizeof SOFT_UDS);
         }
     }
 
@@ -3700,6 +3712,193 @@ static void test_the_mega_takes_a_lease_and_renews_it_beside_the_connection(
     check(eth_overrun == 0, "no W5100 frame ran past four bytes under its select");
 }
 
+/* ------------------------------------------------ net-identity (#55 slice 3)
+ *
+ * The soft-root row over the network: the identity a verifier enrols over TCP
+ * is the one it reads again after a reset (plan 55, item 7). The soft tier
+ * links no alias certificate and no ATTEST_CSR, so its identity is the key
+ * that signs the evidence: the DeviceID P-256 key, derived from
+ * HMAC-SHA256(UDS, TFW_DEVICEID_LABEL). The harness derives the expected
+ * public key from the UDS it patched into the boot, with the firmware's own
+ * src/crypto/deviceid_p256.c, and verifies the full 164-byte evidence under
+ * it before and after the reset; a part with another UDS signs evidence that
+ * key refuses. The simulator rehearsal only: the bench run on the Mega is the
+ * row's proof. */
+
+/* The evidence's layout (src/caps/attest.c): what the harness checks of it. */
+#define EV_OFF_VERSION   0u
+#define EV_OFF_NONCE     1u
+#define EV_OFF_SERIAL    17u
+#define EV_OFF_ALG       73u
+#define EV_OFF_SIG       74u
+
+/* What the harness reads of the identity, one boot's worth. */
+struct net_identity {
+    uint8_t ev[TFW_ATTEST_LEN];
+    int     ok;
+};
+
+/* The DeviceID public key a part with this UDS must sign with: the seed
+ * tfw-boot hands off (src/core/handoff.h), then the firmware's derivation. */
+static void deviceid_public_for(const uint8_t uds[32], uint8_t pub[64])
+{
+    uint8_t seed[32];
+
+    tfw_hmac_sha256(uds, 32u, (const uint8_t *)TFW_DEVICEID_LABEL,
+                    (uint16_t)TFW_DEVICEID_LABEL_LEN, seed);
+    if (!tfw_deviceid_p256_public(seed, pub)) {
+        fprintf(stderr, "tfw_deviceid_p256_public failed\n");
+        exit(2);
+    }
+}
+
+/* Whether the evidence's signature is the key `pub`'s over everything
+ * before the AlgID, the span the firmware hashes and signs. */
+static int evidence_verifies(const uint8_t *ev, const uint8_t pub[64])
+{
+    uint8_t digest[32];
+
+    tfw_sha256(ev, (uint16_t)EV_OFF_ALG, digest);
+    return uECC_verify(pub, digest, sizeof digest, &ev[EV_OFF_SIG], uECC_secp256r1());
+}
+
+/* ATTEST with the nonce, then pages 1..3: the whole 164-byte evidence. Each
+ * answer is [page][total length][up to TFW_ATTEST_PAGE bytes]. */
+static int net_read_evidence(uint8_t *seq, const uint8_t *nonce16, uint8_t *ev)
+{
+    uint8_t out[256], outlen = 0u;
+    int     st;
+
+    for (unsigned page = 0u; page * TFW_ATTEST_PAGE < TFW_ATTEST_LEN; page++) {
+        const unsigned off  = page * TFW_ATTEST_PAGE;
+        const unsigned want = TFW_ATTEST_LEN - off < TFW_ATTEST_PAGE ? TFW_ATTEST_LEN - off
+                                                                     : TFW_ATTEST_PAGE;
+        const uint8_t  p    = (uint8_t)page;
+
+        if (page == 0u) {
+            st = net_exchange_rsp(++*seq, TFW_CMD_ATTEST, nonce16, TFW_ATTEST_NONCE_LEN,
+                                  BUDGET_BOOT_SOFT_MAX, out, &outlen);
+        } else {
+            st = net_exchange_rsp(++*seq, TFW_CMD_ATTEST, &p, 1u, BUDGET_NET_FRAME,
+                                  out, &outlen);
+        }
+        if (st != TFW_OK || outlen != 2u + want || out[0] != p || out[1] != TFW_ATTEST_LEN) {
+            printf("  ATTEST page %u answered %d (%u bytes)\n", page, st, (unsigned)outlen);
+            return 0;
+        }
+        memcpy(&ev[off], &out[2], want);
+    }
+    return 1;
+}
+
+/* One boot: the image comes up, connects, and its evidence is read whole and
+ * checked against the nonce, the AlgID and the provisioned serial. */
+static void net_identity_boot(elf_firmware_t *boot, const char *what, int provision,
+                              const uint8_t *nonce16, struct net_identity *id)
+{
+    uint8_t seq = 0u;
+    int     st;
+
+    memset(id, 0, sizeof *id);
+    boot_with_store(boot, 0u);
+    if (provision) {
+        provision_netcfg();
+    }
+    attach_eth();
+    printf("  %s:\n", what);
+    st = run_until(app_booted, BUDGET_BOOT_SOFT_MAX);
+    check(st, "the soft-root image boots");
+    if (!st) {
+        return;
+    }
+    st = run_until(net_up, BUDGET_NET_UP);
+    check(st, "it connects out through the W5100 and the harness takes the connection");
+    if (!st) {
+        return;
+    }
+    st = net_read_evidence(&seq, nonce16, id->ev);
+    check(st, "ATTEST over TCP returns the whole 164-byte evidence, pages 0 to 3");
+    check(eth_overrun == 0, "no W5100 frame ran past four bytes under its select");
+    if (!st) {
+        return;
+    }
+    check(id->ev[EV_OFF_VERSION] == TFW_ATTEST_VERSION, "the evidence is version 1");
+    check(memcmp(&id->ev[EV_OFF_NONCE], nonce16, TFW_ATTEST_NONCE_LEN) == 0,
+          "it carries the nonce it was asked with");
+    check(id->ev[EV_OFF_ALG] == TFW_ALG_ECDSA_P256_SHA256_SOFT,
+          "its AlgID is 0x11, ES256 by the soft root");
+    check(memcmp(&id->ev[EV_OFF_SERIAL], TEST_DEVICE_SERIAL, TFW_ATTEST_ID_LEN) == 0,
+          "its DeviceID field is the provisioned platform serial");
+    id->ok = 1;
+}
+
+static void test_the_mega_keeps_its_identity_over_tcp(elf_firmware_t *boot, elf_firmware_t *app)
+{
+    static const uint8_t nonce16[TFW_ATTEST_NONCE_LEN] = {
+        0x5Au, 0x10u, 0x11u, 0x12u, 0x13u, 0x14u, 0x15u, 0x16u,
+        0x17u, 0x18u, 0x19u, 0x1Au, 0x1Bu, 0x1Cu, 0x1Du, 0x1Eu
+    };
+    static const uint8_t fresh16[TFW_ATTEST_NONCE_LEN] = {
+        0xC3u, 0x3Cu, 0x21u, 0x22u, 0x23u, 0x24u, 0x25u, 0x26u,
+        0x27u, 0x28u, 0x29u, 0x2Au, 0x2Bu, 0x2Cu, 0x2Du, 0x2Eu
+    };
+    static struct net_identity before, after, other;
+    uint8_t soft_id[64], other_id[64];
+
+    soft_row = 1;
+    if (!uECC_make_key(soft_pub, soft_priv, uECC_secp256r1())) {
+        fprintf(stderr, "uECC_make_key failed\n");
+        exit(2);
+    }
+    deviceid_public_for(SOFT_UDS, soft_id);
+    deviceid_public_for(OTHER_UDS, other_id);
+    check(memcmp(soft_id, other_id, sizeof soft_id) != 0,
+          "the two UDSs derive two DeviceID keys on the host");
+
+    printf("soft row, over the network: the Mega keeps one identity across a reset:\n");
+    build_image(app, 3u, -1);
+    build_eeprom();
+    tfw_nor_model_reset();
+    nor_overrun = 0;
+    net_identity_boot(boot, "first boot", 1, nonce16, &before);
+    if (before.ok) {
+        check(evidence_verifies(before.ev, soft_id),
+              "the evidence verifies under the DeviceID key the host derives from the UDS");
+    }
+
+    /* The reset: flash and EEPROM carried (the network config with them, so
+     * it is not provisioned again), the W5100 power-cycled with the part. The
+     * fresh nonce proves the evidence after it is new, not replayed. */
+    carry();
+    net_identity_boot(boot, "after a reset", 0, fresh16, &after);
+    if (after.ok) {
+        check(evidence_verifies(after.ev, soft_id),
+              "after the reset, evidence over a fresh nonce verifies under the same key");
+    }
+    if (before.ok && after.ok) {
+        check(memcmp(&before.ev[EV_OFF_SERIAL], &after.ev[EV_OFF_SERIAL],
+                     TFW_ATTEST_ID_LEN) == 0,
+              "the serial is unchanged across the reset");
+    }
+
+    /* The negative: the same image on a part with another UDS is another
+     * identity, or the verification above proves nothing. */
+    printf("soft row, over the network: another UDS is another identity:\n");
+    build_image(app, 3u, -1);
+    build_eeprom();
+    tfw_nor_model_reset();
+    nor_overrun = 0;
+    soft_uds = OTHER_UDS;
+    net_identity_boot(boot, "another part", 1, nonce16, &other);
+    soft_uds = SOFT_UDS;
+    if (other.ok) {
+        check(!evidence_verifies(other.ev, soft_id),
+              "the other part's evidence fails under the first part's DeviceID key");
+        check(evidence_verifies(other.ev, other_id),
+              "and verifies under the key its own UDS derives");
+    }
+}
+
 int main(int argc, char **argv)
 {
     elf_firmware_t boot, app;
@@ -3767,6 +3966,12 @@ int main(int argc, char **argv)
     }
     if (argc > 3 && strcmp(argv[3], "net-dhcp") == 0) {
         test_the_mega_takes_a_lease_and_renews_it_beside_the_connection(&boot, &app);
+        store_bus_report();
+        printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
+        return failures ? 1 : 0;
+    }
+    if (argc > 3 && strcmp(argv[3], "net-identity") == 0) {
+        test_the_mega_keeps_its_identity_over_tcp(&boot, &app);
         store_bus_report();
         printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
         return failures ? 1 : 0;

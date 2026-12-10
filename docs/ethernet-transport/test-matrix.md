@@ -81,8 +81,14 @@ with the connection kept, and serial answers beside it (#55). Its `net-dhcp`
 mode runs the Mega's `ETH=1 DHCP=1` image with the harness as DHCP server:
 the lease is taken after a probe, the device dials from it, and the T1
 renewal goes out on socket 1 with the connection held; it is not slice 2's
-board measurement, and `DHCP=1` stays off by default. It is not the
-board proof: the items below still need the board.
+board measurement, and `DHCP=1` stays off by default. Its `net-identity` mode
+rehearses item 7 the same way on the soft-root image (`ETH=1`, `CRYPTO=soft`),
+which links no alias certificate and no ATTEST_CSR: the whole 164-byte
+evidence read over TCP verifies, before and after a reset, under the DeviceID
+P-256 key the harness derives from the UDS, with AlgID 0x11, the nonce asked
+and the provisioned serial; evidence from the same image under another UDS
+fails under that key. None of these is the board proof: the items below,
+item 7 among them, still need the board.
 
 1. **Flash.** The Ethernet image is built for the board's shield and flashed;
    its size-check passes.
