@@ -550,7 +550,7 @@
 # customized: Lint [golangci-lint] runs the tree-only lint gates of make security-novuln (v1.80: gosec, govulncheck, go mod verify and trivy in scans.yml).
 # customized: Cortex-M [cortex-m] builds the Cortex-M boards and runs their QEMU suites beside the image job.
 # customized: ESP32 Build [esp32-build] and ESP32 QEMU Test [esp32-qemu-test] for the ESP32 port.
-# customized: OP-TEE stack [optee-tools, optee-qemu] and OP-TEE [optee-qemu, integration-test-optee] on QEMU.
+# customized: OP-TEE stack [optee-tools, optee-qemu] and OP-TEE [<leg>, optee-qemu, <targets>] on QEMU, one leg per xtest group (ruling 1906).
 # customized: the OP-TEE stack restore step has a 45-minute timeout.
 # customized: Integration and Soak run this repository's targets on the integration image.
 # customized: Lint Gates runs this repository's make lint-gates in the toolchain image.
@@ -5781,7 +5781,14 @@ jobs:
     # PR that changes only docs/optee-trustzone/ still runs it. Ruling 250
     # (a): the optee-stack job ahead of it builds and caches the stack; this
     # job only restores it and never builds it cold.
-    name: OP-TEE [optee-qemu, integration-test-optee]
+    # CUSTOMIZE (trusted-firmware, Tenant 04:53Z 12-10, owner ruling 1906,
+    # 30-minute CI budget): one leg per xtest group (mk/optee.mk
+    # OPTEE_XTEST_LEGS) on its own guest, tfw-ta-check in the `rest` leg.
+    # The one job's guest ran xtest and the check in a single 21.7-minute
+    # step (27 min a job, run 48471369738); the legs together run every
+    # xtest case and every tfw-ta-check line it ran. Every name starts
+    # `OP-TEE [`, preflight's MQ_PROOF_JOBS prefix for the key optee.
+    name: OP-TEE [${{ matrix.leg }}, optee-qemu, ${{ matrix.targets }}]
     # CUSTOMIZE (trusted-firmware, #253; modelled on the ESP32 job, rulings
     # 218(9), 219(5)): on a PR only when the `preflight` job saw an OP-TEE path
     # change or the PR is labelled ci:full; otherwise a push to main and the
@@ -5816,7 +5823,27 @@ jobs:
       CI_CACHE_CLASS: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'main' || github.event_name == 'merge_group' && 'mq' || 'pr' }}   # v1.85.0: merge_group is `mq`
       IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
       IMAGE_TRUSTED_CLASS: ${{ github.event_name != 'push' && 'main' || '' }}
-      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.leg }}
+      OPTEE_XTEST_LEG: ${{ matrix.leg }}
+      OPTEE_TARGETS: ${{ matrix.targets }}
+    # Ruling 1906: the legs of integration-test-optee. fail-fast off: every
+    # leg reports, and the CI Gate's `check optee` reads the matrix's
+    # combined result, so any red leg fails the gate. A leg list that is
+    # not OPTEE_XTEST_LEGS fails scripts/test_optee_mk.py.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: regression_1
+            targets: integration-test-optee-xtest
+          - leg: regression_4
+            targets: integration-test-optee-xtest
+          - leg: regression_6
+            targets: integration-test-optee-xtest
+          - leg: pkcs11
+            targets: integration-test-optee-xtest
+          - leg: rest
+            targets: integration-test-optee-xtest integration-test-optee-tachk
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -5934,13 +5961,13 @@ jobs:
 
       # Host-local OP-TEE cache (v1.36): a copy renamed into place, so a
       # concurrent job either sees the whole stack or none; the loser of a
-      # race removes its copy.
+      # race removes its copy. The legs of one run copy side by side, so the name has the leg.
       - name: Keep the OP-TEE stack on this host
         if: ${{ steps.host.outputs.enabled == 'true' && steps.host.outputs.hit != 'true' }}
         env:
           OPTEE_HOST_DIR: ${{ steps.host.outputs.dir }}
         run: |
-          tmp="$(dirname "$OPTEE_HOST_DIR")/.tmp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          tmp="$(dirname "$OPTEE_HOST_DIR")/.tmp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-$OPTEE_XTEST_LEG"
           mkdir -p "$tmp"
           cp -a "$RUNNER_TEMP/optee-cache/." "$tmp/"
           if mv -T "$tmp" "$OPTEE_HOST_DIR" 2>/dev/null; then
@@ -5971,13 +5998,15 @@ jobs:
       # a restored build holds the TA of the commit that saved it, not this
       # one's. The network is kept for any fetch optee-qemu's prerequisites
       # make.
-      - name: make optee-qemu, integration-test-optee (optee image)
+      # Ruling 1906: each leg runs its own targets (matrix.targets) with its
+      # OPTEE_XTEST_LEG; the leg's guest runs only its group of xtest cases.
+      - name: make optee-qemu, the leg's targets (optee image)
         env:
           IN_IMAGE_NETWORK: bridge
           # v1.36: the host's copy when this host holds the stack.
           IN_IMAGE_CACHE: ${{ steps.host.outputs.hit == 'true' && steps.host.outputs.dir || format('{0}/optee-cache', runner.temp) }}:/var/cache/tfw-optee
           IN_IMAGE_CACHE_SAVE: '0'
-        run: scripts/in-toolchain-image.sh "$OPTEE_IMAGE" "make optee-qemu OPTEE_CACHE=/var/cache/tfw-optee && make integration-test-optee OPTEE_CACHE=/var/cache/tfw-optee"
+        run: scripts/in-toolchain-image.sh "$OPTEE_IMAGE" "make optee-qemu OPTEE_CACHE=/var/cache/tfw-optee && make $OPTEE_TARGETS OPTEE_CACHE=/var/cache/tfw-optee OPTEE_XTEST_LEG=$OPTEE_XTEST_LEG"
 
       - name: Tear down
         if: always()
