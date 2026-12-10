@@ -243,7 +243,7 @@ HOST_LIB_SRCS := src/proto/crc16.c \
                  src/caps/tmpl.c src/caps/tmpl_digest.c \
                  src/caps/csr.c \
                  src/caps/uccs.c \
-                 src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c \
+                 src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c \
                  src/core/secure_zero.c \
                  src/core/auth_session_none.c \
                  src/core/update_request.c boot/boot_request.c \
@@ -279,7 +279,7 @@ $(HOST_DIR)/test_atecc: test/unit/test_atecc.c $(ELEMENT_MODEL) \
                         src/crypto/atecc608a/atecc.c \
                         src/crypto/atecc608a/provider.c \
                         src/crypto/sha256.c \
-                        src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -290,7 +290,7 @@ $(HOST_DIR)/test_atecc: test/unit/test_atecc.c $(ELEMENT_MODEL) \
 $(HOST_DIR)/test_atecc_cdi_clear: test/unit/test_atecc_cdi_clear.c $(ELEMENT_MODEL) \
                                   src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                                   src/crypto/sha256.c \
-                                  src/core/handoff.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                                  src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -315,7 +315,7 @@ $(HOST_DIR)/test_crypto_auto: test/unit/test_crypto_auto.c $(ELEMENT_MODEL) \
                               src/core/ota_floor_auto.c $(HOST_DIR)/floor_auto_soft.o $(HOST_DIR)/floor_auto_element.o \
                               src/core/auth_session_auto.c \
                               src/crypto/sha256.c test/mock/uds_mock.c \
-                              src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                              src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                               $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -326,7 +326,7 @@ $(HOST_DIR)/test_crypto_auto_mutate: test/unit/test_crypto_auto_mutate.c $(ELEME
                               src/core/ota_floor_auto.c $(HOST_DIR)/floor_auto_soft.o $(HOST_DIR)/floor_auto_element.o \
                               src/core/auth_session_auto.c \
                               src/crypto/sha256.c test/mock/uds_mock.c \
-                              src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                              src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                               $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -358,7 +358,7 @@ $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_mutate: $(HOST_DIR)/%: test/unit/%.c
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
                        src/crypto/sha256.c \
-                       src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                       src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                        $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -383,7 +383,7 @@ $(HOST_DIR)/test_suit_integrated_unbound: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
                        src/crypto/sha256.c \
-                       src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                       src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                        $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(CFLAGS_SUIT) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -435,7 +435,7 @@ $(HOST_DIR)/test_hsm_loop: $(HOST_DIR)/%: test/unit/%.c \
                        src/crypto/atecc608a/atecc.c \
                        src/crypto/atecc608a/provider.c \
                        src/crypto/sha256.c \
-                       src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                       src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                        $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) -Itools/suit-emit $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -492,7 +492,7 @@ $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate: $(HOST_DIR)/%: test/unit/%
                         src/core/reader.c src/core/writer.c \
                         src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                         src/crypto/sha256.c src/caps/attest.c \
-                        src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
                         boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
@@ -506,7 +506,7 @@ $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate: $(HOST_DIR)/%: test/unit/%.c $
                       src/core/reader.c src/core/writer.c \
                       src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                       src/crypto/sha256.c src/caps/attest.c \
-                      src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
+                      src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
                       boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                       $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
@@ -523,7 +523,7 @@ TFW_V2_TEST_SRCS := $(ELEMENT_MODEL) \
                     src/core/reader.c src/core/writer.c \
                     src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                     src/crypto/sha256.c src/caps/attest.c \
-                    src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
+                    src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
                     boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                     $(HOST_DIR)/unity.o
 # The defines ride in the recipe, not in a target-specific EXTRA_CFLAGS +=:
@@ -568,7 +568,7 @@ $(HOST_DIR)/test_bus_element: test/unit/test_bus_element.c \
                                src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                                src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                                src/crypto/sha256.c \
-                               src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c \
+                               src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c \
                                src/proto/crc16.c src/proto/crc16_update.c \
                                $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
@@ -722,7 +722,7 @@ $(HOST_DIR)/test_mps2_pwm: test/unit/test_mps2_pwm.c src/hal/cortex-m/mps2/hal_p
 # nothing without the tier that refuses everything instead.
 $(HOST_DIR)/test_crypto_none: test/unit/test_crypto_none.c \
                         src/crypto/none/provider.c \
-                        src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         test/mock/hal_mock.c test/mock/uds_mock.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -731,7 +731,7 @@ $(HOST_DIR)/test_crypto_none: test/unit/test_crypto_none.c \
 # tfw_secure_zero records what it is handed.
 $(HOST_DIR)/test_crypto_none_mutate: test/unit/test_crypto_none_mutate.c \
                         src/crypto/none/provider.c \
-                        src/core/handoff.c src/core/handoff_seed.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         test/mock/hal_mock.c test/mock/uds_mock.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -743,7 +743,7 @@ $(HOST_DIR)/test_crypto_none_mutate: test/unit/test_crypto_none_mutate.c \
 $(HOST_DIR)/test_uds_flash: $(HOST_DIR)/%: test/unit/%.c \
                         src/crypto/soft/uds_flash.c src/crypto/soft/provider.c src/crypto/sha256.c \
                         $(SOFT_ID_SRCS) $(HOST_DIR)/uECC.o \
-                        src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         test/mock/hal_mock.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -796,7 +796,7 @@ $(HOST_DIR)/test_none_mutate: test/unit/test_none_mutate.c \
 # The same stand-ins on the wire (#130): the whole host library with them where
 # handoff.c and platform_id.c would be, so ATTEST answers as a no-boot board's.
 $(HOST_DIR)/test_noboot_wire: test/unit/test_noboot_wire.c \
-                        $(filter-out src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c,$(HOST_LIB_SRCS)) \
+                        $(filter-out src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c,$(HOST_LIB_SRCS)) \
                         src/core/handoff_none.c src/core/platform_id_none.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -804,7 +804,7 @@ $(HOST_DIR)/test_noboot_wire: test/unit/test_noboot_wire.c \
 # OTA_INFO on that build (#130): test_ota_stage's link with the same two
 # stand-ins in place of handoff.c and platform_id.c.
 $(HOST_DIR)/test_noboot_ota: test/unit/test_noboot_ota.c \
-                        $(filter-out src/core/handoff.c src/core/handoff_seed.c src/core/platform_id.c,$(HOST_STAGE_LIB_SRCS)) \
+                        $(filter-out src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c,$(HOST_STAGE_LIB_SRCS)) \
                         src/core/handoff_none.c src/core/platform_id_none.c \
                         src/core/ota_stage.c src/core/ota_prev.c src/store/spi_nor.c test/model/spi_nor_model.c test/model/spi_nor_hal.c \
                         src/core/ota_ctl.c src/core/ota_activate.c src/core/ota_manifest_none.c src/core/ota_auth.c boot/boot_trial.c boot/boot_image.c src/core/ota_trial_none.c \
@@ -818,7 +818,7 @@ $(HOST_DIR)/test_noboot_ota: test/unit/test_noboot_ota.c \
 # test_ota_trial_mutate mutates that block on the same link.
 $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate: $(HOST_DIR)/%: test/unit/%.c src/core/ota_trial.c src/core/ota_trial_block.c \
                         test/mock/runner_fake.c \
-                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c \
+                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c \
                         src/core/secure_zero.c boot/boot_handoff.c \
                         src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -826,7 +826,7 @@ $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate: $(HOST_DIR)/%: tes
 
 # test_ota_trial_block_mutate pins tfw_ota_trial_on on its own (#163).
 $(HOST_DIR)/test_ota_trial_block_mutate: test/unit/test_ota_trial_block_mutate.c src/core/ota_trial_block.c \
-                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c \
+                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c \
                         src/core/secure_zero.c boot/boot_handoff.c \
                         src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -836,7 +836,7 @@ $(HOST_DIR)/test_ota_trial_block_mutate: test/unit/test_ota_trial_block_mutate.c
 # real board has -- so it links board_lookup.c and the mock HAL without
 # boards/$(HOST_BOARD)/board.c, whose tables would be second definitions.
 $(HOST_DIR)/test_pin_coord: test/unit/test_pin_coord.c src/core/board_lookup.c \
-                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1138,7 +1138,7 @@ $(HOST_DIR)/test_imx95_ele_mu: test/unit/test_imx95_ele_mu.c test/model/imx95_mo
 # the firmware's, and not this file's HOST_LIB_SRCS -- and must stay that way.
 $(HOST_DIR)/test_platform_bake: test/unit/test_platform_bake.c tools/platform-bake/bake.c \
                         boot/boot_platform.c \
-                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o tools/platform-bake/bake.h | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -Itools/platform-bake $(EXTRA_CFLAGS) -o $@ \
@@ -1205,7 +1205,7 @@ $(HOST_DIR)/test_auth_session $(HOST_DIR)/test_auth_mutate $(HOST_DIR)/test_auth
                                 src/core/reader.c src/core/writer.c \
                                 src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                                 src/crypto/sha256.c src/proto/crc16.c src/proto/crc16_update.c \
-                                src/core/platform_id.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                                src/core/platform_id.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                                 src/core/update_request.c boot/boot_request.c \
                                 boot/boot_platform.c boot/boot_handoff.c \
                                 src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
@@ -1465,7 +1465,7 @@ $(HOST_DIR)/test_ota_manifest: test/unit/test_ota_manifest.c $(ELEMENT_MODEL) \
                         src/core/suit.c boot/boot_image.c boot/boot_platform.c \
                         src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c src/crypto/sha256.c \
                         src/core/reader.c src/core/writer.c test/mock/hal_mock.c src/core/board_lookup.c boards/atmega2560/board.c \
-                        src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) -Itest/model -Isrc/core -Isrc/crypto -DTFW_FEATURE_OTA_STAGE=1 -DTFW_FEATURE_OTA_ACTIVATE=1 -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1478,7 +1478,7 @@ STORAGE_2560_CFLAGS := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/atmega2560 ,\
                          $(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS)))
 $(HOST_DIR)/test_storage_2560: test/unit/test_storage_2560.c src/caps/storage.c \
                                src/core/reader.c src/core/writer.c test/mock/hal_mock.c \
-                               src/core/handoff.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                               src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                                src/core/secure_zero.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(STORAGE_2560_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1517,7 +1517,7 @@ $(HOST_DIR)/test_atecc_provider_mutate: test/unit/test_atecc_provider_mutate.c $
                         src/crypto/atecc608a/atecc.c \
                         src/crypto/atecc608a/provider.c \
                         src/crypto/sha256.c \
-                        src/core/handoff.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1717,7 +1717,7 @@ $(HOST_DIR)/test_esp_pulse_rmt: test/unit/test_esp_pulse_rmt.c src/hal/esp32/hal
 # the DeviceID and signature pinned to test_deviceid_p256's literals.
 $(HOST_DIR)/test_esp_crypto_hmac_p256: test/unit/test_esp_crypto_hmac_p256.c \
                                        src/hal/esp32/crypto_hmac_p256.c src/crypto/deviceid_p256.c \
-                                       src/crypto/sha256.c src/core/handoff.c src/core/handoff_seed_none.c \
+                                       src/crypto/sha256.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed_none.c \
                                        src/core/secure_zero.c boot/boot_handoff.c \
                                        src/proto/crc16.c src/proto/crc16_update.c \
                                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -1730,7 +1730,7 @@ $(HOST_DIR)/test_esp_alias_hmac_p256: test/unit/test_esp_alias_hmac_p256.c \
                                       src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c src/caps/csr.c \
                                       src/caps/attest.c src/core/reader.c src/core/writer.c \
                                       src/core/platform_id.c boot/boot_platform.c \
-                                      src/crypto/sha256.c src/core/handoff.c src/core/handoff_seed_none.c \
+                                      src/crypto/sha256.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed_none.c \
                                       src/core/secure_zero.c boot/boot_handoff.c \
                                       src/proto/crc16.c src/proto/crc16_update.c \
                                       $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -1741,7 +1741,7 @@ $(HOST_DIR)/test_esp_alias_hmac_p256: test/unit/test_esp_alias_hmac_p256.c \
 $(HOST_DIR)/test_esp_opsess: test/unit/test_esp_opsess.c src/core/auth_session.c \
                              src/core/platform_id.c src/core/reader.c src/core/writer.c \
                              src/hal/esp32/crypto_hmac_p256.c src/crypto/deviceid_p256.c \
-                             src/crypto/sha256.c src/core/handoff.c src/core/handoff_seed_none.c \
+                             src/crypto/sha256.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed_none.c \
                              src/core/secure_zero.c boot/boot_handoff.c boot/boot_platform.c \
                              src/proto/crc16.c src/proto/crc16_update.c \
                              $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -2265,7 +2265,7 @@ $(HOST_DIR)/test_stubs_none: test/unit/test_stubs_none.c \
                         src/caps/bus_none.c src/core/handoff_seed_none.c \
                         src/core/ota_manifest_none.c src/core/ota_prev_none.c \
                         src/core/ota_stage_none.c src/core/ota_trial_none.c \
-                        src/core/handoff.c src/core/secure_zero.c boot/boot_handoff.c \
+                        src/core/handoff.c src/core/handoff_cdi.c src/core/secure_zero.c boot/boot_handoff.c \
                         src/proto/crc16.c src/proto/crc16_update.c \
                         test/mock/hal_mock.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -3123,7 +3123,7 @@ $(HOST_DIR)/tfwsim-auto$(APP_SUFFIX): $(TFWSIM_COMMON) tools/tfwsim/tier_atecc60
 # TEST_SRCS: the pattern rule there would link neither the tier nor the model.
 $(HOST_DIR)/test_tier_atecc608a_mutate: test/unit/test_tier_atecc608a_mutate.c tools/tfwsim/tier_atecc608a.c $(TFWSIM_IMAGE_KEY_NONE) \
                                         $(ELEMENT_MODEL) src/crypto/atecc608a/atecc.c test/mock/hal_mock.c \
-                                        boot/boot_handoff.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                                        boot/boot_handoff.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                                         src/proto/crc16.c src/proto/crc16_update.c \
                                         src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itools/tfwsim $(MODEL_INC) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -3303,7 +3303,7 @@ $(HOST_DIR)/test_cm_reset_cause $(HOST_DIR)/test_cm_fault_frame: $(HOST_DIR)/%: 
 # HOST_LIB_SRCS carries bus.c, a second tfw_bus_init. It stays in TEST_SRCS;
 # this explicit rule takes the place of the pattern rule.
 $(HOST_DIR)/test_caps_none_stubs_mutate: test/unit/test_caps_none_stubs_mutate.c src/caps/bus_none.c \
-                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -3813,7 +3813,7 @@ $(HOST_DIR)/test_bus_optiga: test/unit/test_bus_optiga.c src/caps/bus.c \
 # place of the pattern rule.
 $(HOST_DIR)/test_ota_trial_leave: test/unit/test_ota_trial_leave.c src/core/ota_trial.c src/core/ota_trial_block.c \
                         test/mock/runner_fake.c \
-                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_seed.c \
+                        boot/boot_platform.c test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c \
                         src/core/secure_zero.c boot/boot_handoff.c \
                         src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
