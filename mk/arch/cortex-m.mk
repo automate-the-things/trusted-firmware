@@ -82,7 +82,8 @@ ARCH_FW_SRCS := src/proto/crc16_update.c
 
 # The SBCon's and the PL022's register access, linked beside the SoC's hal_bus.c when a bus is on (mk/firmware.mk BUS_SRCS) and kept out of the HAL wildcard otherwise.
 ARCH_BUS_SRCS      = $(if $(HAL_SOC_DIR),$(wildcard $(HAL_SOC_DIR)/sbcon.c $(HAL_SOC_DIR)/pl022.c))
-ARCH_HAL_OPTIONAL  = $(ARCH_BUS_SRCS)
+ARCH_HAL_OPTIONAL  = $(ARCH_BUS_SRCS) $(BOARD_HAL_OPTIONAL)
+# BOARD_HAL_OPTIONAL: SoC-directory sources a board's profile.mk leaves out of an image (frdm-imx95-m7: the resource table under IMX_BOOT=1); the profile is read before this file, so it names them there.
 
 # Writing
 CM_PROBE_SERIAL ?=

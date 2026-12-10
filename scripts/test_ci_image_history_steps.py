@@ -131,8 +131,10 @@ class ImageJobDocsOnly(unittest.TestCase):
     def test_docs_only_checks_the_toolchain_image_alone(self):
         self.assertEqual(self.checked("true"), ["tf-ci-toolchain:t"])
 
-    def test_code_path_checks_all_three_images(self):
-        want = ["tf-ci-toolchain:t", "tf-ci-esp32:e", "tf-ci-it:i"]
+    def test_code_path_checks_the_toolchain_and_esp32_images(self):
+        # ci-template v1.85.0: the integration image is the integration-image
+        # job's (built once per run and checked there), not the image job's.
+        want = ["tf-ci-toolchain:t", "tf-ci-esp32:e"]
         self.assertEqual(self.checked(None), want)
         self.assertEqual(self.checked("false"), want)
 
