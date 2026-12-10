@@ -392,7 +392,10 @@ root; a test is `file: name`.
    are this table.
 4. **Open: go-xkms and the simulator default.** Plan slice 5: go-xkms
    v0.65.0-alpha refuses the version-2 claims set in the device-attest-01
-   possession request (go-xkms#2569). When a go-xkms release closes it, one
+   possession request (go-xkms#2569). v0.66.0-alpha, the latest tag on
+   2026-12-10, does too: its `possession.go` is v0.65.0-alpha's, byte for
+   byte. go-xkms#2569 is open, and its SPEC row PR, go-xkms#2770
+   (`dice-claims-set-v2`), is not merged. When a go-xkms release closes it, one
    commit raises go-xkms in `xkms/go.mod` and makes `v2` the default of
    `TFWSIM_ALIAS_TMPL` in `mk/host.mk`, so the field-link tests of
    `make xkms-test` run the route against the simulator. Requirement 4 is done
