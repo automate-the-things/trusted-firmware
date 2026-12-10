@@ -437,7 +437,9 @@ the dispatch chose soft; the element provider never derives from the handoff.
 
 Since #48 every image writes DiceTcbInfo vendorInfo: the alias template
 carries the `.24.1`/`.24.2` root-type statement, the software value under the
-soft root and the hardware value on every other tier. go-xkms reads it only on
+soft root and on a build with no crypto tier, and the hardware value on the
+secure element, TPM 2.0, TrustZone and SoC-enclave tiers (`soft_root()` in
+`src/caps/alias.c` names them). go-xkms reads it only on
 the endorsed DeviceID path, so the hardware root type is asserted only there.
 No status code changes.
 
