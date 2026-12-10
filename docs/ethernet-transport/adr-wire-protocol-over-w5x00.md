@@ -397,8 +397,8 @@ The owner ruled on 2026-10-15 at 16:15Z, verbatim:
 - **What the ruling did not settle**, both since ruled: `ETH=1` is the
   ATmega2560's default image (item 48, 2026-10-17), which changes the default
   `CAPS` reply (tone refused, the shield's pins reserved) and the CI matrix;
-  and the 328P budget, option (a) (ruling 1881, 2026-12-09; The 328P budget,
-  below).
+  and the 328P budget, option (a) (owner rulings of 2026-10-17; The 328P
+  budget, below).
 
 ## The 328P budget
 
@@ -443,8 +443,10 @@ Whichever is chosen, the 328P cannot enrol through device-attest-01 until it
 also carries `ATTEST_CSR`, which the owner excluded on flash grounds. Option (a)
 is the only one that also fits that.
 
-**Answered 2026-12-09, option (a)** (#55 Q1, ruling 1881): the 328P's flash
-budget is its 28 672-byte application region, and 112 bytes of RAM were
+**Settled: option (a)** (#55 Q1, by the owner rulings of 2026-10-17: the #51
+328P proposal was accepted with an element-tier budget of 28 672 bytes, and
+network OTA over the W5x00 is required on every board, the 328P included).
+The 328P's flash budget is its 28 672-byte application region, and 112 bytes of RAM were
 trimmed. The element tier with `ETH=1` (W5100) measures 21 852 / 28 672 bytes
 of flash and 1 014 / 1 024 of RAM
 ([engineering.md](engineering.md#flash-and-ram)).
@@ -475,8 +477,8 @@ of flash and 1 014 / 1 024 of RAM
 
 - **Ruled 2026-10-15 16:15Z:** how an image selects its transport, by object
   list at build time (decision 7).
-- **Answered 2026-12-09 (ruling 1881):** the choice for the 328P, option (a)
-  (The 328P budget, above).
+- **Ruled 2026-10-17 (the #51 328P proposal, network OTA on every board):**
+  the choice for the 328P, option (a) (The 328P budget, above).
 - **Ruled 2026-10-17 (item 48):** `ETH=1` is the Mega's default image.
 - **Answered 2026-12-09 (ruling 1881 TF-1):** the shield is a W5100, as the
   probe read on the reference Mega (`docs/development/wiznet-probe.md`); the
