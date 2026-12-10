@@ -4,7 +4,8 @@
 # when it wrote none); nightly.yml passes it to failure-issue.yml.
 # v1.80 (Tenant Agent order 2026-12-03 15:33Z): the nightly security
 # workflow. Every security scan of the PR pipeline runs here, on main only:
-# gosec (go-gosec and xkms's, which left ci.yml's lint job), govulncheck
+# gosec and go mod verify (GO_MODULES' and xkms's, which left ci.yml's lint
+# job), govulncheck
 # (make vuln), deps-check, trivy fs (moved from nightly.yml) and trivy image.
 # A finding fails its job; the security-issue job then opens ONE issue
 # labelled `security`, titled "Nightly security scan findings", or comments
@@ -94,7 +95,12 @@ jobs:
       # xkms's gosec with its tags (xkms-security's gosec line, as a rule
       # defined on the command line so XKMS_DIR and XKMS_TAGS come from the
       # Makefile). The gosec pin is the toolchain image's, unchanged.
-      - name: Scans (deps-check, gosec, make vuln, trivy image)
+      # v1.80 (owner order, ruling 1794; ci-standard.md §1): go mod verify
+      # runs nightly, not on the PR or queue path: make go-mod-verify over
+      # GO_MODULES, then xkms's go mod verify (xkms-security's first line, as
+      # a rule defined on the command line, as the gosec line is). Both left
+      # ci.yml's Lint job.
+      - name: Scans (deps-check, go mod verify, gosec, make vuln, trivy image)
         id: scans
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
@@ -102,6 +108,8 @@ jobs:
         run: |
           fired=
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make deps-check || fired="$fired deps-check"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make go-mod-verify || fired="$fired mod-verify"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make --no-print-directory --eval 'ci-xkms-mod-verify: ; @cd \$(XKMS_DIR) && \$(GO) mod verify' ci-xkms-mod-verify" || fired="$fired mod-verify-xkms"
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make go-gosec GO_BUILD_TAGS='$GO_BUILD_TAGS'" || fired="$fired gosec"
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make --no-print-directory --eval 'ci-xkms-gosec: ; @cd \$(XKMS_DIR) && gosec -quiet\$(call go-tags,-tags,\$(XKMS_TAGS)) ./...' ci-xkms-gosec" || fired="$fired gosec-xkms"
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make vuln GO_BUILD_TAGS='$GO_BUILD_TAGS'" || fired="$fired vuln"
@@ -266,7 +274,7 @@ jobs:
             what="${what:+$what }Trivy job (trivy fs, vuln and secret, CRITICAL and HIGH) result: $TRIVY_RESULT; its gate step log names each finding."
           fi
           body=$(printf '%s\n\n%s\n\n%s\n' \
-            'The nightly security scans on main (scans.yml: deps-check, gosec, govulncheck, trivy fs, trivy image) fired. Each finding needs a fix PR or a documented reason (devops.md §9).' \
+            'The nightly security scans on main (scans.yml: deps-check, go mod verify, gosec, govulncheck, trivy fs, trivy image) fired. Each finding needs a fix PR or a documented reason (devops.md §9).' \
             "$what" \
             "Run: $RUN_URL")
           issue=$(gh api --paginate "repos/$REPO/issues?state=open&labels=$SCAN_ISSUE_LABEL&per_page=100" \
