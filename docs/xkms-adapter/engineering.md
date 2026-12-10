@@ -1,6 +1,6 @@
 # AVR Device Backend — Engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Moved from go-xkms `v0.51.0-alpha` (trusted-firmware#28) · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Moved from go-xkms `v0.51.0-alpha` (trusted-firmware#28) · Last verified: 2026-12-09
 > Conflicts with this document are defects. Fix them here first.
 
 Module: `github.com/jeremyhahn/trusted-firmware/xkms`, in `xkms/`, tagged
@@ -9,7 +9,7 @@ Module: `github.com/jeremyhahn/trusted-firmware/xkms`, in `xkms/`, tagged
 registers the backend with go-xkms and re-exports the `avr` surface (see below).
 
 The module sits above both of its dependencies. It imports go-xkms (Layer 3),
-pinned in `xkms/go.mod` to `github.com/jeremyhahn/go-xkms v0.64.2-alpha`, and
+pinned in `xkms/go.mod` to `github.com/jeremyhahn/go-xkms v0.65.0-alpha`, and
 `github.com/jeremyhahn/trusted-firmware/sdk/go` (Layer 0), required at
 `v0.4.2-alpha`. Neither is replaced; the file's one `replace` pins the
 third-party `github.com/armon/go-metrics`. `sdk/go` is a separate module on purpose:
@@ -67,7 +67,7 @@ what CI runs.
 1. **Owner decision (SPEC text).** Row `xkms-adapter` in `docs/SPEC.md` names
    `TestDeviceAttestDICE*`, which matches no test (the tests are
    `TestDeviceAttest*` in `xkms/avr/device_attest_test.go`), and pins go-xkms
-   `v0.55.0-alpha` where `xkms/go.mod` requires `v0.64.2-alpha`; correcting
+   `v0.55.0-alpha` where `xkms/go.mod` requires `v0.65.0-alpha`; correcting
    both touches `docs/SPEC.md` only and is proved by `git grep` finding the
    names it states.
 2. **Done:** the comment on `enrollOnce` in `xkms/e2e/hw_enroll_test.go`
@@ -124,10 +124,12 @@ change is the owner's.
 | `Identity` | `Serial`, `SerialBytes`, `Revision`, `ConfigLocked`, `DataLocked`, `Provisioned()`. |
 | `FormatDICE` | `"dice"`, the same string `device-attest-01` uses for this evidence. |
 | `Config`, `DefaultConfig()`, `Config.Validate()` | `KeyCN`, `Slot`, `RequestTimeout`, `Attestation`, `Logger`. |
+| `SecurityEventRecord`, `ErrSecurityEventMismatch` | The device's security-event record (#283), read over `HSM_RECORD_READ` and matched to the digest the alias certificate carries; a record that does not match is `ErrSecurityEventMismatch`. |
 
 The root package re-exports these from `xkms/backends_avr.go` under an `AVR`
 prefix — `AVRBackend`, `AVRConfig`, `NewAVRBackend`, `DefaultAVRConfig`,
-`ErrAVR<Name>` — and `xkms/register.go` adds `AVRBackendType`,
+`AVRSecurityEventRecord`, `ErrAVR<Name>` (among them
+`ErrAVRSecurityEventMismatch`) — and `xkms/register.go` adds `AVRBackendType`,
 `AVRConfigKeyDevice`, `AVRConfigKeyConfig` and `RegisterAVRBackend`. They are
 not in `sdk/go`: that module carries no AVR backend symbols, because it must not
 depend on go-xkms. The device itself comes from `trusted-firmware/sdk/go`, which
