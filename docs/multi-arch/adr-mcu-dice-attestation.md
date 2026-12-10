@@ -108,8 +108,9 @@ Stays:
 
 ## Implementation slices
 
-On main: (a) is built as row #590's own split (`src/hal/cortex-m/tz/`) on
-QEMU mps2-an505 and the NUCLEO-H563ZI map; (b) and (c) are built under row
+On main: row #590's own split (`src/hal/cortex-m/tz/`) is built on QEMU
+mps2-an505 and the NUCLEO-H563ZI map, while (a) itself is TF-M's split, not
+that one (ruling 1024, below); (b) and (c) are built under row
 #608 on TF-M, host side, the device-attest-01 test being
 `xkms/avr/tz_partition_attest_test.go`; (d) and (e) have not run on a board;
 for (f) the ESP32-P4's HMAC-peripheral DeviceID is built
