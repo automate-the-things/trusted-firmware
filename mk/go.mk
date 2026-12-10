@@ -107,11 +107,16 @@ XKMS_SIM_DIR        ?= $(abspath build/host)
 
 ## xkms-test: run the xkms adapter's tests, all but the e2e package
 xkms-test: tfwsim tfwsim-atecc608a dice-psa-evidence
+ifneq ($(call go-pkgs-everything,$(GO_TEST_PKGS)),)
+	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) \
+	  $$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) ./... | grep -v '/e2e$$')
+else
 	@$(call go-none,$(XKMS_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,go test) \
 	 cd $(XKMS_DIR) && list=$$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) $(call go-pkgs,$(XKMS_DIR),$(GO_TEST_PKGS))) || exit 1; \
 	  pkgs=$$(printf '%s\n' "$$list" | grep -v '/e2e$$'); \
 	  if [ -z "$$pkgs" ]; then echo "$(XKMS_DIR): GO_TEST_PKGS selects only its e2e package, no go test"; exit 0; fi; \
 	  TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) $$pkgs
+endif
 
 ## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root
 xkms-e2e-soft: tfwsim-auto
