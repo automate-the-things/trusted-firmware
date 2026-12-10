@@ -5382,12 +5382,35 @@ jobs:
     # = 120, plus margin. Ruling 220(j): esp32-build left this job; the
     # timeout stays.
     timeout-minutes: 120
+    # CUSTOMIZE (trusted-firmware, #1535, owner ruling 1906: no job over 20
+    # min): main's push run 48467363412 spent 50.4 min here, 41.1 of it in one
+    # `make esp32-qemu-test`. The job is a matrix of legs, one machine and one
+    # part of qemu_test.py each (--part, through ESP_QEMU_PART), each building
+    # only the images its part boots; their union is the whole of `make
+    # esp32-qemu-test` (scripts/test_esp32_mk.py Esp32QemuJobLegs holds it).
+    # ota: boots 1-3, the OTA session and rounds; gate: secure boot v2 and the
+    # gate's refusals, the example application; prov: the provisioning image.
+    # CI Gate reads the matrix as one result: any failed leg fails it.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: esp32c3
+            part: ota
+          - target: esp32c3
+            part: gate
+          - target: esp32c3
+            part: prov
+          - target: esp32
+            part: ota
+          - target: esp32
+            part: gate
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       CI_CACHE_CLASS: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'main' || github.event_name == 'merge_group' && 'mq' || 'pr' }}   # v1.85.0: merge_group is `mq`
       IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
       IMAGE_TRUSTED_CLASS: ${{ github.event_name != 'push' && 'main' || '' }}
-      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.target }}-${{ matrix.part }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -5463,9 +5486,9 @@ jobs:
           echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV"
 
       # The esp32-qemu firmware, built in the esp32 image and run under
-      # Espressif's QEMU.
-      - name: make esp32-qemu-test (esp32 image)
-        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-qemu-test
+      # Espressif's QEMU: this leg's machine and part (#1535).
+      - name: make esp32-qemu-test-${{ matrix.target }} ESP_QEMU_PART=${{ matrix.part }} (esp32 image)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-qemu-test-${{ matrix.target }} ESP_QEMU_PART=${{ matrix.part }}
 
       - name: Tear down
         if: always()
