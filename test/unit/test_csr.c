@@ -480,7 +480,7 @@ static void test_the_request_info_parses_as_nothing_else(void)
     /* and by the headers a reader keys on: neither the frame's version byte nor
      * the alias TBS's opening */
     TEST_ASSERT_NOT_EQUAL(TFW_ATTEST_VERSION, CRI[0]);
-    TEST_ASSERT_FALSE(memcmp(CRI, "\x30\x82\x01\x8C\xA0\x03", 6u) == 0);
+    TEST_ASSERT_FALSE(memcmp(CRI, "\x30\x82\x01\x9B\xA0\x03", 6u) == 0);
 }
 
 /* The alias TBS reads as one, and as neither of the others. It is the

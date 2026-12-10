@@ -149,11 +149,23 @@ static void put_int(tfw_emit_t *e, const uint8_t *v)
 
 /* Whether the certificate is SOFT_STEPS's rather than STEPS's. Only the
  * software root sets notSecure and names the software root type in
- * vendorInfo; every other tier leaves the flags clear and names a hardware
- * root. */
+ * vendorInfo; only the hardware tiers, each named below, leave the flags
+ * clear and name a hardware root. A tier that is not one of them -- the
+ * software root, TFW_CRYPTO_NONE, or a value this build does not know --
+ * takes the software template: no tier claims a hardware root by default. */
 static uint8_t soft_root(const tfw_alias_parts_t *p)
 {
-    return (uint8_t)(p->tier == TFW_CRYPTO_SOFTWARE);
+    switch (p->tier) {
+    case TFW_CRYPTO_SECURE_ELEMENT:
+    case TFW_CRYPTO_TPM2:
+    case TFW_CRYPTO_TRUSTZONE:
+    case TFW_CRYPTO_SOC_ENCLAVE:
+        return 0u;
+    default:
+        /* TFW_CRYPTO_SOFTWARE, TFW_CRYPTO_NONE and any value this build does
+         * not know: never a hardware root. */
+        return 1u;
+    }
 }
 
 static tfw_status_t emit_cert(tfw_emit_t *e, const tfw_alias_parts_t *p)
