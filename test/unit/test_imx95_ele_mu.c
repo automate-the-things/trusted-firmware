@@ -42,6 +42,10 @@ static uint32_t write_pub;
 static uint8_t  sig_out[64];     /* the caller's signature buffer, written as DMA would */
 static uint8_t  sig_image[64];
 static uint32_t write_sig;
+/* The random bytes the enclave writes to the output address, as DMA would. */
+static uint8_t  rnd_out[32];
+static uint8_t  rnd_image[32];
+static uint32_t write_rnd;
 
 static void enclave(struct tfw_imx95_model *mm)
 {
@@ -60,6 +64,9 @@ static void enclave(struct tfw_imx95_model *mm)
     }
     if (write_sig) {
         memcpy(sig_out, sig_image, sizeof sig_out);
+    }
+    if (write_rnd) {
+        memcpy(rnd_out, rnd_image, sizeof rnd_out);
     }
 }
 
@@ -83,6 +90,9 @@ void setUp(void)
     write_sig = 0u;
     memset(sig_out, 0, sizeof sig_out);
     memset(sig_image, 0, sizeof sig_image);
+    write_rnd = 0u;
+    memset(rnd_out, 0, sizeof rnd_out);
+    memset(rnd_image, 0, sizeof rnd_image);
 }
 
 void tearDown(void) {}
@@ -2825,6 +2835,48 @@ void test_model_sign_then_verify_round_trip(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
+/* GET_RANDOM, 0xCD: header, reserved and flags (zero, no reseed), the
+ * output address and the size; four words, so no CRC word. */
+void test_get_random_cmd_layout(void)
+{
+    struct tfw_ele_msg cmd;
+
+    tfw_ele_get_random_cmd(&cmd, 0x20484000u, 32u);
+    TEST_ASSERT_EQUAL_HEX32(0x17CD0406u, cmd.w[0]);
+    TEST_ASSERT_EQUAL_HEX32(0u, cmd.w[1]);
+    TEST_ASSERT_EQUAL_HEX32(0x20484000u, cmd.w[2]);
+    TEST_ASSERT_EQUAL_HEX32(32u, cmd.w[3]);
+    TEST_ASSERT_EQUAL_HEX32(0u, cmd.w[4]);
+}
+
+/* The reply's random bytes reach the caller's buffer: the enclave writes
+ * them to the output address, and the response is the header and the
+ * status only, so nothing is copied out of the response words. */
+void test_get_random_copies_the_reply(void)
+{
+    uint32_t status = 0u;
+    uint32_t i;
+
+    for (i = 0u; i < sizeof rnd_image; i++) {
+        rnd_image[i] = (uint8_t)(0xA5u ^ i);
+    }
+    write_rnd = 1u;
+    reply[0] = 0xE1CD0206u;
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_get_random(&chan, 0x11223344u, 0x20484000u, 32u,
+                                                   &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xD6u, status);
+    TEST_ASSERT_EQUAL_UINT32(4u, m->ele.req_len);
+    TEST_ASSERT_EQUAL_HEX32(0x17CD0406u, m->ele.req[0]);
+    TEST_ASSERT_EQUAL_HEX32(0u, m->ele.req[1]);
+    TEST_ASSERT_EQUAL_HEX32(0x20484000u, m->ele.req[2]);
+    TEST_ASSERT_EQUAL_HEX32(32u, m->ele.req[3]);
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_MEMORY(rnd_image, rnd_out, sizeof rnd_out);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
 void test_model_refuses_a_changed_digest(void)
 {
     const struct tfw_ele_verify v = es256_verify();
@@ -2846,6 +2898,38 @@ void test_model_refuses_a_changed_digest(void)
     TEST_ASSERT_EQUAL_UINT32(0u, tfw_imx95_ele_model_get()->refused);
     TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
+
+void test_get_random_refuses_a_short_or_failed_reply(void)
+{
+    uint32_t status = 0u;
+
+    /* a failed status: an error, the status echoed */
+    reply[0] = 0xE1CD0206u;
+    reply[1] = 0x00000429u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_STATUS, tfw_ele_get_random(&chan, 1u, 0x20484000u,
+                                                                  32u, &status));
+    TEST_ASSERT_EQUAL_HEX32(0x00000429u, status);
+
+    /* a reply of the wrong size */
+    setUp();
+    reply[0] = 0xE1CD0306u;
+    reply[2] = 0u;
+    reply_n  = 3u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_get_random(&chan, 1u, 0x20484000u,
+                                                                32u, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+
+    /* session 0 and size 0 are refused unsent */
+    setUp();
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SESSION, tfw_ele_get_random(&chan, 0u, 0x20484000u,
+                                                                   32u, &status));
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_BUFFER, tfw_ele_get_random(&chan, 1u, 0x20484000u,
+                                                                  0u, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -3020,5 +3104,8 @@ int main(void)
     RUN_TEST(test_a_verification_open_answered_with_handle_0_is_a_verification_error);
     RUN_TEST(test_model_sign_then_verify_round_trip);
     RUN_TEST(test_model_refuses_a_changed_digest);
+    RUN_TEST(test_get_random_cmd_layout);
+    RUN_TEST(test_get_random_copies_the_reply);
+    RUN_TEST(test_get_random_refuses_a_short_or_failed_reply);
     return UNITY_END();
 }
