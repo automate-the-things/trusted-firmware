@@ -4,8 +4,11 @@
  * NXP FRDM-IMX95-PRO, the i.MX 95's Cortex-M7 (SPEC row `imx95`): a board of
  * the generic Cortex-M port. The board is NXP UM12527 ("FRDM-IMX95-PRO Board
  * User Manual", Rev. 1.0), the SoC NXP IMX95RM ("i.MX 95 Applications
- * Processor Reference Manual"), which this project does not hold: every SoC
- * fact here and in src/hal/cortex-m/imx95/ is TO CONFIRM against it.
+ * Processor Reference Manual"), which this project does not hold: a SoC fact
+ * here or in src/hal/cortex-m/imx95/ with no citation where it is stated is
+ * TO CONFIRM against it (docs/plans/1440.md slice 9 lists them). The board
+ * read (docs/multi-arch/imx95-design.md section 9.4.1) confirmed the GPIO1 to
+ * GPIO5 and TPM bases; the SCMI channel below cites its sources.
  *
  * The byte link is LPUART7, the M7 console on port 2 of the board, on
  * GPIO_IO36/37 at ALT2 (owner ruling 1243, #474; PR #449 bench record
@@ -122,7 +125,8 @@
 
 /* The M7's TPM for PWM (src/hal/cortex-m/imx95/hal_pwm.c, tpm.h). The low-
  * power domain has two, tpm1 and tpm2 (Linux imx95.dtsi; tpm.h lists every
- * base), and which one the System Manager gives the M7 is open
+ * base, each confirmed by the board read, docs/multi-arch/imx95-design.md
+ * section 9.4.1), and which one the System Manager gives the M7 is open
  * (docs/multi-arch/imx95-design.md question 17): zero, unsupported, until it
  * is known; every PWM call answers TFW_ERR_UNSUPPORTED and touches no
  * register. Its clock root, the 24 MHz oscillator as LPUART7's, is TO
