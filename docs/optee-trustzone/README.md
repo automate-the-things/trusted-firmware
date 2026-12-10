@@ -207,7 +207,18 @@ fails unless every `tfw-ta-check: ok vault-<case>` line below and
 `tfw-ta-check: vault PASS, 11 of 11 passed` are in the guest's log. On the
 host, `test_optee_vault_ta` (`make host-test`) runs the access rules, the
 TA's entry points and the check's cases. go-enclave #549 pins interface
-version 1 at the trusted-firmware tag named in the seam table below.
+version 1 at the trusted-firmware tag named in the seam table below. The row
+`optee-vault-ta` stays in progress, backendtest pending, until go-enclave #549
+runs its `backendtest` against the vault; then it flips to shipped.
+
+**Kernel:** the client binding needs Linux 5.8 or later in the normal world:
+the TEE driver's REE-side group and application login support, which fills in
+the identity the TA binds each item to.
+
+**Handles are never reused** while the TA instance lives: a wiped item's handle
+(`WIPE` or `MAINT_WIPE_ALL`) is kept on a retired list that every draw checks,
+invisible to `FETCH`, `LIST`, `WIPE` and `MAINT_STATS`, and freed only when the
+instance ends.
 
 **Version:** `GET_INFO` answers interface version 1, flags 0.
 
