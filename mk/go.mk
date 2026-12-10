@@ -14,6 +14,18 @@ go_tags_comma := ,
 go-tag-list = $(subst $(go_tags_space),$(go_tags_comma),$(sort $(1) $(GO_BUILD_TAGS)))
 go-tags = $(if $(call go-tag-list,$(2)), $(1) $(call go-tag-list,$(2)))
 
+# go-pkgs: the packages of module $(1) (a repo-root-relative directory) a Go target runs, module-relative, for
+# the selection $(2) (GO_TEST_PKGS or go-lint-sel, declared in the root Makefile): ./... when the selection is
+# empty or names ./..., else the selected packages inside $(1), none when it names none there.
+go-pkgs-norm = $(patsubst %/,%,$(patsubst ./%,%,$(1)))
+go-pkgs-everything = $(if $(strip $(1)),$(filter ./... ...,$(strip $(1))),all)
+go-pkgs-in = $(strip $(foreach p,$(call go-pkgs-norm,$(2)),$(if $(filter $(1),$(p)),.,$(if $(filter $(1)/%,$(p)),./$(patsubst $(1)/%,%,$(p))))))
+go-pkgs = $(if $(call go-pkgs-everything,$(2)),./...,$(call go-pkgs-in,$(1),$(2)))
+# go-lint-sel: lint's selection, GO_LINT_PKGS, or GO_TEST_PKGS when that is unset.
+go-lint-sel = $(or $(strip $(GO_LINT_PKGS)),$(strip $(GO_TEST_PKGS)))
+# go-none: a shell guard that ends a recipe line with one message when module $(1) has none of the selection $(2) ($(3) names it, $(4) what is not run).
+go-none = if [ -z '$(call go-pkgs,$(1),$(2))' ]; then echo "$(1): no package selected by $(3), no $(4)"; exit 0; fi;
+
 # go-cover-floor prints a `go test -cover` log ($(2)) and fails if any one package in it is under the floor ($(1)).
 go-cover-floor = ( low=0; while IFS= read -r l; do printf '%s\n' "$$l"; \
   case $$l in *'coverage: '*'% of statements'*) p=$${l\#\#*coverage: }; p=$${p%%.*}; \
@@ -27,13 +39,15 @@ sdk-build:
 
 ## sdk-test: run the Go tests, including the cross-implementation suite
 sdk-test: tfwsim tfwsim-atecc608a tfwsim-auto tfwsim-app-example tfwsim-prov tfwsim-otaboot tfwsim-manifest
-	@cd $(SDK_DIR) && TFWSIM_ALIAS_TMPL=$(TFWSIM_ALIAS_TMPL) $(GO) test -count=1$(call go-tags,-tags,tfwsim) ./...
+	@$(call go-none,$(SDK_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,go test) \
+	 cd $(SDK_DIR) && TFWSIM_ALIAS_TMPL=$(TFWSIM_ALIAS_TMPL) $(GO) test -count=1$(call go-tags,-tags,tfwsim) $(call go-pkgs,$(SDK_DIR),$(GO_TEST_PKGS))
 
 ## sdk-coverage: Go SDK unit-test statement coverage, failing if it or any package is under the floor
 SDK_COVERAGE_FLOOR ?= 90
 sdk-coverage:
 	@mkdir -p coverage
-	@cd $(SDK_DIR) && { $(GO) test -count=1$(call go-tags,-tags) -coverprofile=../../coverage/sdk.out ./... \
+	@$(call go-none,$(SDK_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,coverage run) \
+	 cd $(SDK_DIR) && { $(GO) test -count=1$(call go-tags,-tags) -coverprofile=../../coverage/sdk.out $(call go-pkgs,$(SDK_DIR),$(GO_TEST_PKGS)) \
 	    > ../../coverage/sdk-packages.txt 2>&1; rc=$$?; \
 	  $(call go-cover-floor,$(SDK_COVERAGE_FLOOR),../../coverage/sdk-packages.txt) && [ $$rc -eq 0 ]; } && \
 	  total=$$($(GO) tool cover -func=../../coverage/sdk.out | tail -n 1 | tr -s ' \t' ' ' | cut -d' ' -f3 | tr -d '%') && \
@@ -93,8 +107,11 @@ XKMS_SIM_DIR        ?= $(abspath build/host)
 
 ## xkms-test: run the xkms adapter's tests, all but the e2e package
 xkms-test: tfwsim tfwsim-atecc608a dice-psa-evidence
-	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) \
-	  $$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) ./... | grep -v '/e2e$$')
+	@$(call go-none,$(XKMS_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,go test) \
+	 cd $(XKMS_DIR) && list=$$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) $(call go-pkgs,$(XKMS_DIR),$(GO_TEST_PKGS))) || exit 1; \
+	  pkgs=$$(printf '%s\n' "$$list" | grep -v '/e2e$$'); \
+	  if [ -z "$$pkgs" ]; then echo "$(XKMS_DIR): GO_TEST_PKGS selects only its e2e package, no go test"; exit 0; fi; \
+	  TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) $$pkgs
 
 ## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root
 xkms-e2e-soft: tfwsim-auto
@@ -104,7 +121,10 @@ xkms-e2e-soft: tfwsim-auto
 ## xkms-coverage: xkms adapter unit-test statement coverage, failing if it or any package is under the floor
 xkms-coverage:
 	@mkdir -p coverage
-	@cd $(XKMS_DIR) && pkgs=$$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS)) ./... | grep -v '/e2e$$') && \
+	@$(call go-none,$(XKMS_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,coverage run) \
+	 cd $(XKMS_DIR) && list=$$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS)) $(call go-pkgs,$(XKMS_DIR),$(GO_TEST_PKGS))) || exit 1; \
+	  pkgs=$$(printf '%s\n' "$$list" | grep -v '/e2e$$'); \
+	  if [ -z "$$pkgs" ]; then echo "$(XKMS_DIR): GO_TEST_PKGS selects only its e2e package, no coverage run"; exit 0; fi; \
 	  { $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -coverprofile=../coverage/xkms.out $$pkgs \
 	    > ../coverage/xkms-packages.txt 2>&1; rc=$$?; \
 	  $(call go-cover-floor,$(XKMS_COVERAGE_FLOOR),../coverage/xkms-packages.txt) && [ $$rc -eq 0 ]; } && \
