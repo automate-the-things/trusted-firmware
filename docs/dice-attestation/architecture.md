@@ -306,7 +306,7 @@ OTA, never verification.
 
 **Not wired up: an Alias keypair on the software tier.** Issue #7 asked for
 one, Ed25519, derived from the CDI, held in SRAM, certified by
-`ATTEST_CERT`. It is not implemented: the alias certificate's fixed 249-byte
+`ATTEST_CERT`. It is not implemented: the alias certificate's fixed 264-byte
 TBS template (`src/caps/alias.c`) hard-codes an ECDSA P-256
 `subjectPublicKeyInfo` (a 65-byte uncompressed point at a fixed offset) and
 an `ecdsa-with-SHA256` `signatureAlgorithm` — an Ed25519 key (32-byte raw
