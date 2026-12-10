@@ -25,25 +25,17 @@ typedef struct {
 /* Fills out with len random bytes; answers 0 on success. */
 typedef int (*tfw_vault_rng_fn)(void *ctx, uint8_t *out, size_t len);
 
-/*
- * The most handles one TA instance draws, live and retired together. A wiped
- * item's handle stays on the retired list until fini, so it is never drawn
- * again; STORE answers OUT_OF_MEMORY once this many handles are drawn, which
- * keeps the retired records at or under the cap whatever is wiped later. A
- * record costs one handle-only item, 56 bytes on a 64-bit build plus the
- * allocator's header: 256 records take about 14 KiB of the 64 KiB default
- * TFW_VAULT_DATA_SIZE heap.
- */
-#define TFW_VAULT_RETIRED_MAX 256u
-
 typedef struct tfw_vault_item tfw_vault_item_t;
 
 typedef struct {
     tfw_vault_item_t *items;
-    /* Handles of wiped items: no bytes, refused by every draw until fini. */
-    tfw_vault_item_t *retired;
-    /* Handles drawn since init, live and retired: never above TFW_VAULT_RETIRED_MAX. */
-    uint32_t drawn;
+    /*
+     * Serial of the next handle drawn: set to 0 by init, only ever goes up,
+     * never reset while the instance lives. A handle is 8 random bytes then
+     * this serial, so two handles of one instance never match, whatever was
+     * wiped, and no record of a wiped handle is kept.
+     */
+    uint64_t serial;
     tfw_vault_id_t maint;
     tfw_vault_rng_fn rng;
     void *rng_ctx;
