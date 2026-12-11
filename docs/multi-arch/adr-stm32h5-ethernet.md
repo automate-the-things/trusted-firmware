@@ -7,14 +7,18 @@
 > the Ethernet transport ADR
 > ([`../ethernet-transport/adr-wire-protocol-over-w5x00.md`](../ethernet-transport/adr-wire-protocol-over-w5x00.md)),
 > board page [`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md)
-> · Scope: trusted-firmware, documentation only · Last verified: 2026-11-17
+> · Scope: trusted-firmware, documentation only · Last verified: 2026-12-10
 >
 > Ruling 768's completion plan includes the STM32H573I-DK's Ethernet rows:
 > link up, a DHCP lease, and tfw-wire over TCP from the bench host, verified
 > on the board. Which IP stack runs on the part is an architecture decision,
 > so this ADR proposes one and decides nothing: the choice is the owner's
 > (open question 1). It changes no code, no `mk/` file, no board profile and
-> no `docs/SPEC.md` row.
+> no `docs/SPEC.md` row. On main, option (a) is built: lwIP vendored under
+> `third_party/lwip` with the driver and netif in `src/hal/cortex-m/stm32h5/`
+> (`hal_eth_mac.c`, `hal_eth_netif.c`, `hal_eth_wire_tcp.c`), and it ran on the
+> board on 2026-11-17 (#581, "The hardware" below); the Status line stays the
+> owner's.
 
 ## Context
 
