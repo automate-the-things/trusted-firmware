@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 """Runs the CI template's v1.85 suite (handbook testdata/ci-v185-tests.py,
-adapted for this repository: scripts/testdata/ci-v185-tests.py) against
+copied unchanged to scripts/testdata/ci-v185-tests.py; this repository's
+values are in .github/ci-template-data.json, read by ci_data.py) against
 .github/workflows/ci.yml, scripts/ci-image-cache.sh and
 scripts/in-toolchain-image.sh: every image is built at most once per run, the
 hosted Go cache is saved on main only, and the cache trust classes hold.
