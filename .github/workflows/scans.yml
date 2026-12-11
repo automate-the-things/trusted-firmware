@@ -1,4 +1,4 @@
-# scans-template: v1.1.0 (customized): the scheduled scans on main, every check that fails on the state of the world rather than on a change.
+# scans-template: v1.1.1 (customized): the scheduled scans on main, every check that fails on the state of the world rather than on a change.
 # v1.1.1 (2026-12-04, ci-template v1.81): the reusable workflow's output
 # `issue` is the `security` issue this run opened or commented on (empty
 # when it wrote none); nightly.yml passes it to failure-issue.yml.
@@ -6,6 +6,8 @@
 # workflow. Every security scan of the PR pipeline runs here, on main only:
 # gosec (go-gosec and xkms's, which left ci.yml's lint job), govulncheck
 # (make vuln), deps-check, trivy fs (moved from nightly.yml) and trivy image.
+# ci-template v1.80 places go mod verify here too: make go-mod-verify and
+# xkms's go mod verify left ci.yml's lint job (ci-template v1.85.1 port).
 # A finding fails its job; the security-issue job then opens ONE issue
 # labelled `security`, titled "Nightly security scan findings", or comments
 # on the open one. A clean run leaves the issue alone. GITHUB_TOKEN only.
@@ -94,7 +96,11 @@ jobs:
       # xkms's gosec with its tags (xkms-security's gosec line, as a rule
       # defined on the command line so XKMS_DIR and XKMS_TAGS come from the
       # Makefile). The gosec pin is the toolchain image's, unchanged.
-      - name: Scans (deps-check, gosec, make vuln, trivy image)
+      # ci-template v1.80: go mod verify as make security runs it:
+      # go-mod-verify over GO_MODULES but sdk/go (whose sdk-verify keeps its
+      # own on the PR), then xkms's (xkms-security's mod verify line, as a
+      # rule defined on the command line, as above).
+      - name: Scans (deps-check, gosec, go mod verify, make vuln, trivy image)
         id: scans
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
@@ -104,6 +110,8 @@ jobs:
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make deps-check || fired="$fired deps-check"
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make go-gosec GO_BUILD_TAGS='$GO_BUILD_TAGS'" || fired="$fired gosec"
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make --no-print-directory --eval 'ci-xkms-gosec: ; @cd \$(XKMS_DIR) && gosec -quiet\$(call go-tags,-tags,\$(XKMS_TAGS)) ./...' ci-xkms-gosec" || fired="$fired gosec-xkms"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make go-mod-verify || fired="$fired mod-verify"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make --no-print-directory --eval 'ci-xkms-mod-verify: ; @cd \$(XKMS_DIR) && \$(GO) mod verify' ci-xkms-mod-verify" || fired="$fired mod-verify-xkms"
           scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make vuln GO_BUILD_TAGS='$GO_BUILD_TAGS'" || fired="$fired vuln"
           if docker save -o it-image.tar "$IT_IMAGE"; then
             scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" \
