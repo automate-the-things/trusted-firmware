@@ -413,6 +413,10 @@ $(BOOT_TEST_DIR)/test_boot_ed25519_slot: test/unit/boot/test_boot_ed25519_slot.c
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The golden signed images (docs/public-surfaces.md) the policy suite verifies.
+$(BOOT_TEST_DIR)/test_boot_policy: \
+    BOOT_TEST_CFLAGS += -DBOOT_IMAGES_GOLDEN_DIR='"$(CURDIR)/test/data/boot-images"'
+
 $(BOOT_TEST_DIR)/test_boot_policy: test/unit/boot/test_boot_policy.c \
         boot/boot_policy.c $(BOOT_LOGIC_SRCS) $(BOOT_TEST_DIR)/donna.o $(BOOT_TEST_DIR)/donna_shim.o \
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
@@ -889,6 +893,14 @@ $(BOOT_TEST_DIR)/test_boot_store_mutate: test/unit/boot/test_boot_store_mutate.c
 BOOT_STAGE_TEST_SRCS := test/unit/boot/test_boot_stage.c boot/boot_stage.c boot/boot_cose.c \
                         test/model/spi_nor_model.c test/mock/boot_verify_mock.c $(BOOT_LOGIC_SRCS)
 
+# The golden boot-record dumps (docs/public-surfaces.md) the store and request
+# suites read.
+$(BOOT_TEST_DIR)/test_boot_stage $(BOOT_TEST_DIR)/test_boot_stage_2560 $(BOOT_TEST_DIR)/test_boot_request \
+$(BOOT_TEST_DIR)/test_boot_swap: \
+    BOOT_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
+$(BOOT_TEST_DIR)/test_boot_l0_esp32 $(BOOT_TEST_DIR)/test_boot_l0_esp32_rom $(BOOT_TEST_DIR)/test_boot_l0_esp32_sha: \
+    L0_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
+
 $(BOOT_TEST_DIR)/test_boot_stage: $(BOOT_STAGE_TEST_SRCS) $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1284,6 +1296,7 @@ endif
 $(BOOT_INT_DIR)/boot_harness: test/integration/simavr/boot_harness.c $(BOOT_HARNESS_AB_SRC) $(BOOT_INT_PREV_SRC) \
         src/proto/crc16.c src/proto/crc16_update.c \
         src/crypto/sha256.c src/crypto/atecc608a/atecc.c src/core/secure_zero.c \
+        src/crypto/deviceid_p256.c \
         boot/boot_image.c boot/boot_platform.c boot/boot_request.c \
         test/model/spi_nor_model.c test/model/w5x00_model.c $(BOOT_INT_DIR)/uECC.o
 	@mkdir -p $(BOOT_INT_DIR)
@@ -1323,9 +1336,14 @@ integration-test-boot:
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net-attest CRYPTO=auto \
 	   APP_DIR=test/app/example
 	@$(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 ETH_CHIP=w5500 BOOT_HARNESS_MODE=net-attest CRYPTO=auto \
+	   APP_DIR=test/app/example
+	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 DHCP=1 BOOT_HARNESS_MODE=net-dhcp CRYPTO=soft
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=0 BOOT_HARNESS_MODE=soft
+	@$(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-identity CRYPTO=soft
 
 ## integration-test-boot-prev: BOARD's BOOT_STORE=1 restore from PREV under simavr
 ifneq ($(filter integration-test-boot-prev,$(MAKECMDGOALS)),)
@@ -1345,7 +1363,7 @@ boot-bridge-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 
 # The application .elf is a prerequisite and not an assumption: "a correctly signed image boots" is observed by the application answering CAPS after the jump, so the image in the emulated flash has to be code that runs.
 boot-harness-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
-	@./$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf $(BOOT_HARNESS_MODE)
+	@./$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf $(BOOT_HARNESS_MODE)$(if $(filter 1,$(ETH)), $(ETH_CHIP))
 
 .PHONY: integration-test-boot integration-test-boot-prev boot-harness-run boot-bridge-run
 
