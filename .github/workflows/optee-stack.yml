@@ -21,7 +21,7 @@ on:
       - scripts/optee-stack-build.sh
       - .github/workflows/optee-stack.yml
   schedule:
-    - cron: '17 3 * * 0'
+    - cron: '29 3 * * 0'
   workflow_dispatch:
 
 concurrency:
