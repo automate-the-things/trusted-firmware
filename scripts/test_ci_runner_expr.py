@@ -645,7 +645,7 @@ class BalancedPool(unittest.TestCase):
     as the runner runs it, against a fake API that answers run and job lists
     by URL (run 100 is this run). Every test also asserts a case on the
     other side of its boundary, so an unconditional hosted pick fails it.
-    v1.85.2 (ruling 1914): hosted first; RUN_D is 5, the workflow's value,
+    v1.85.2 (ruling 1914): hosted first; RUN_D is 5 (the workflow sets 10),
     unless a case sets it. A case that tests something other than the pool
     choice puts hosted at its share (h=10) so the Dells are still chosen."""
 

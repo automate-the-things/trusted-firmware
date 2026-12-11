@@ -2277,7 +2277,7 @@ jobs:
           HS: ${{ vars.CI_HOSTED_SHARE }}
           PRIVATE: ${{ github.event.repository.private }}
           OW: 90                                              # v1.79 two-way overflow
-          RUN_D: 5   # v1.85.2 CUSTOMIZE: this run's bigdisk-docker jobs, matrix legs counted
+          RUN_D: 10   # v1.85.2 CUSTOMIZE (trusted-firmware): a pull request run: image, lint, lint-gates, integration-image, ESP32 Build, Cortex-M and four unit shards (a merge_group run: 8)
           C1: ${{ vars.CI_SELF_HOSTED_BIGDISK }}
           C2: ${{ vars.CI_SELF_HOSTED_BIGDISK_DOCKER }}
           POOL: ${{ vars.CI_RUNNER_POOL }}                    # v1.64
