@@ -1,0 +1,7 @@
+$ tfwctl tone 3 440
+pin 3 <- 440 Hz
+$ tfwctl -json tone 3 440
+{
+  "hz": 440,
+  "pin": 3
+}
