@@ -28,6 +28,23 @@ if [ -n "$trusted" ] && have "$trusted"; then
   adopt "$trusted" "$trusted from the daemon"
   exit 0
 fi
+# On github.com, with the job's GITHUB_TOKEN as GHCR_TOKEN (packages: read):
+# main's build of the same content hash from ghcr.io, `<family>:<hash>-main`,
+# which only toolchain-image.yml writes, on main (scripts/ci-image-cache.sh
+# v9). A pull request or merge queue run that changes an input of the hash
+# misses and builds below; the job never takes an image of other inputs.
+family=${target#docker-build-}
+if [ "${GITHUB_SERVER_URL:-}" = https://github.com ] && [ -n "${GHCR_TOKEN:-}" ]; then
+  case $family in
+    toolchain | esp32 | optee)
+      if env -u IMAGE_REF -u IMAGE_TAR -u IMAGE_ID "$here/ci-image-cache.sh" pull "$family"; then
+        have "$image" || { echo "==> $image: the ghcr.io pull did not leave it on the daemon" >&2; exit 1; }
+        echo "==> $image: main's build from ghcr.io, not built"
+        exit 0
+      fi
+      ;;
+  esac
+fi
 if [ "${IMAGE_PULL:-0}" = 1 ]; then
   for ref in "$image" ${trusted:+"$trusted"}; do
     if docker pull -q "$ref" >/dev/null 2>&1; then

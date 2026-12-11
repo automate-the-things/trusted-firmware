@@ -6,13 +6,16 @@
 > [`architecture.md`](architecture.md) §6,
 > [`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md) (#14),
 > [`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md) (#15) ·
-> Last verified: 2026-11-16
+> Last verified: 2026-12-10
 >
 > Documentation only. Owner ruling 2026-10-17 05:51Z, queue item 26: each
 > arrived board gets one docs-only onboarding ADR, written now; the port itself
 > stays behind the AVR dev-complete gate (#7). This ADR changes no code, no
 > `mk/` file, no board profile and no wire vector, and decides nothing the owner
-> has not ruled: every choice is an open question below.
+> has not ruled: every choice is an open question below. On main, the driver's
+> I2C transport, its read-only command layer and the crypto provider are
+> written and host-tested (`src/crypto/optiga/`, SPEC row `optiga-trust-m`);
+> no board's tiers name it, and nothing of it has run on the shield.
 >
 > Written when no vendor document was readable. Since then the *Solution
 > Reference Manual* is pinned in
