@@ -1,0 +1,14 @@
+$ tfwctl 1wire-reset 3
+presence
+$ tfwctl -json 1wire-reset 3
+{
+  "pin": 3,
+  "present": true
+}
+$ tfwctl 1wire-reset 4
+no device
+$ tfwctl -json 1wire-reset 4
+{
+  "pin": 4,
+  "present": false
+}

@@ -420,8 +420,7 @@ Linux's `drivers/remoteproc/imx_rproc.c`.
 
 | Region | M7 base | A55 base | Size | Holds |
 |---|---|---|---|---|
-| ITCM | `0x00000000` | `0x203C0000` | 32 KiB | reserved for tfw-boot, which has no row for this board yet |
-| ITCM | `0x00008000` | `0x203C8000` | 192 KiB slot | the application |
+| ITCM | `0x00000000` | `0x203C0000` | 192 KiB | the application, from the ITCM's base, where the System Manager starts the container's M7 image (AHAB alone, #1440 slice 8: no tfw-boot region) |
 | ITCM top | `0x0003F000` | `0x203FF000` | 4 KiB | the platform block |
 | DTCM | `0x20000000` | `0x20400000` | 256 KiB | `.data`, `.bss`, the stack, the reset marker, the handoff block |
 
@@ -483,7 +482,7 @@ the file that states it.
 |---|---|---|---|
 | The M7's UART | `board_profile.h`, `soc_regs.h` | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2 | owner ruling 1243 (#474), from the PR #449 bench record, sections 14 and 15 |
 | The watchdog | `soc_regs.h`, `hal_soc.c` | WDOG5 at `0x424B0000`, WDOG32 on the 32 kHz LPO | unverifiable (question 17) |
-| The start address | `profile.mk` | ITCM at M7 `0x00000000` = A55 `0x203C0000`, application at `0x00008000` | unverifiable. SPSDK loads `cortex_m7_app` at `0x303C0000` (d12); whether that is the other alias of the same TCM is open |
+| The start address | `profile.mk` | ITCM at M7 `0x00000000` = A55 `0x203C0000`, the application at the ITCM's base | unverifiable. SPSDK loads `cortex_m7_app` at `0x303C0000` (d12); whether that is the other alias of the same TCM is open |
 | The clock | `board_profile.h` | the M7 at 800 MHz, the LPUART root at 24 MHz | unverifiable. 800 MHz agrees with IMX95CEC Table 1 as section 2.1 cites it, a datasheet `docs/reference/` does not hold |
 | The pins | `board.c`, `soc_calc.c` | GPIO2_IO00 and GPIO2_IO01; GPIO1 to GPIO5 at `0x47400000`, `0x43810000`, `0x43820000`, `0x43840000`, `0x43850000` | unverifiable |
 
@@ -1093,7 +1092,7 @@ links it in CI on Arm's toolchain; nothing runs on the board yet.
 | The remoteproc resource table | met | `src/hal/cortex-m/imx95/rsc_table.c`, `mk/arch/cortex-m/image.ld` | `test/unit/test_imx95_rsc_table.c`; as Linux's loader parses it: `test_linux_takes_the_images_table`, `test_the_parser_reads_a_carveout_and_a_vdev`, the mutation `test_a_corrupted_field_is_refused` |
 | The boot-HAL pieces specific to the board | none to test | `boot/hal/cortex-m/` has no `imx95/`; `hal_soc.c` joins a tfw-boot link only with a `mk/boot.mk` row, which waits on question 19 | `test/unit/test_imx95_hal.c` covers `hal_soc.c` as the application links it |
 | The board in the board sweeps: its part, its registry row, its Go name | done | `scripts/board-check.py` (`mimx9596-m7`), `../boards/board-id-registry.md`, `sdk/go/boardid.go` | `scripts/test_board_check.py`, `sdk/go/boardid_test.go`, `make board-sweep` |
-| The boot: tfw-boot on the M7, or AHAB alone | open, the owner's (question 19) | — | — |
+| The boot: AHAB alone, the row's plan (`docs/plans/1440.md`, slice 8) | the layout done: no tfw-boot region, the application at the ITCM's base; the resource table kept (below) | `boards/frdm-imx95-m7/profile.mk` (no `BOOT_*`, `APP_BASE`), `board_profile.h` (`TFW_BOOT_REGION_SIZE` 0, `TFW_APP_REGION_BASE` 0), `scripts/board-check.py` (`mimx9596-m7`, no `boot_end`) | `scripts/test_provenance.py` (`ItcmSlotBoard`), `scripts/test_board_check.py` |
 | The SCMI client (slice 2 of section 7) | met (host, register model); not called until question 21 is answered | `src/hal/cortex-m/imx95/scmi.c`, `scmi_mu.c`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_scmi.c` (each command's bytes, every status: `test_every_status_code_reads_back_as_numbered`, `test_a_wrong_message_or_type_is_refused`); `test/unit/test_imx95_scmi_mu.c` (`test_a_wrong_token_is_refused`, `test_a_wrong_protocol_is_refused`, `test_a_channel_left_busy_after_the_send_times_out`, `test_a_reply_longer_than_the_channel_is_refused`) |
 | Tier value 5 (slice 4) | not started | `include/tfw/types.h`, `testdata/vectors.h`, the Go mirror | the literal vector |
 | The enclave's message layer and GET_INFO (the first piece of slice 5, section 9.7) | met (host, register model); not called until question 3 is answered | `src/hal/cortex-m/imx95/ele_mu.c`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_ele_mu.c` (`test_get_info_is_four_words_through_tr0_to_tr3`, `test_a_wrong_tag_is_refused`, `test_a_wrong_version_is_refused`, `test_a_wrong_size_is_refused_unread`, `test_a_failure_status_is_refused_with_its_word`, `test_a_response_that_never_comes_times_out`, `test_the_information_buffer_parses`) |
@@ -1116,6 +1115,12 @@ DTCM, and the OTA gate is slice 6's install-time check. *tfw-boot on the M7*:
 the board gets a `mk/boot.mk` row in the reserved region, as `mps2-an505` has,
 and tfw-boot's trailer, SUIT and soft-root code runs on it unchanged. If
 remoteproc is ruled out as a loader, the resource table and its `.ld` lines go.
+The row's plan takes AHAB alone, and #1440 slice 8 built its layout: the
+32 KiB, `BOOT_*`, the boot region (`TFW_BOOT_REGION_SIZE` is 0) and `boot_end`
+are gone and the application links at ITCM `0x00000000`. Remoteproc is
+development-only (owner ruling 1873 item 459, Q7), not ruled out, so the
+default image keeps the resource table and `IMX_BOOT=1` still leaves it out.
+The handoff block and the OTA gate are not touched by that slice.
 
 ### 10.1 The SPEC row, requirement by requirement (audit, #487)
 
@@ -1130,7 +1135,7 @@ on the M7, because QEMU has no i.MX 95 and no slice has reached the bench.
 | R2 | The board as data, `boards/frdm-imx95-m7`, id `0x41` in the Cortex-M range `0x40`–`0x7F`, provisional | done; the id stays provisional until the owner allocates it (question 20) | `boards/frdm-imx95-m7/board_profile.h` (`TFW_BOARD_ID`), `board.c`, `sdk/go/boardid.go` (`BoardFRDMIMX95M7`), `docs/boards/board-id-registry.md` | `test/unit/test_board_frdm-imx95-m7.c`: `test_the_board_is_the_next_provisional_cortex_m_id`; `sdk/go/boardid_test.go`: `TestBoardIDsAreThePublishedValues`, `TestBoardIDEveryValue`; `scripts/test_board_check.py`: `test_id_outside_its_family_range_fails` |
 | R3 | The M7's TCM map and the addresses the A55 loads it at | partial: linked and asserted at the M7's addresses; the A55's aliases are a comment in `profile.mk`, and both are TO CONFIRM (question 1, section 9.4) | `boards/frdm-imx95-m7/profile.mk`, `mk/arch/cortex-m/imx95.ld`, `src/hal/cortex-m/imx95/rsc_table.c` | `imx95.ld`'s `ASSERT`s (512-byte vector alignment, the resource table's size and alignment) under `firmware-matrix`; `test/unit/test_imx95_rsc_table.c`: `test_linux_takes_the_images_table` |
 | R4 | The M7 console on LPUART7, RGPIO and WDOG5 under `src/hal/cortex-m/imx95/` (owner ruling 1243) | done on the host against the register model; not run | `src/hal/cortex-m/imx95/hal_uart.c`, `hal_gpio.c`, `hal_soc.c`, `soc_calc.c`, `soc_regs.h`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_hal.c`: `test_uart_init_programs_the_divisor_and_enables`, `test_gpio_output_drives_psor_and_pcor`, `test_arm_marks_and_sets_eight_seconds`; `test/unit/test_imx95_soc_calc.c`: `test_9600_is_exact`, `test_the_gpio_banks` |
-| R5 | The soft root, until the enclave tier | partial: the board builds at `soft` with `TFW_FEATURE_ATTEST`, but its UDS sits in tfw-boot's region and its CDI is handed over by tfw-boot, which this board does not build (question 19), so nothing derives it on the M7 | `boards/frdm-imx95-m7/profile.mk` (`BOARD_TIERS := soft`), `board_profile.h` (`TFW_FEATURE_ATTEST`, `TFW_BOOT_REGION_*`) | `firmware-matrix`'s `frdm-imx95-m7 soft` row; the soft path itself runs only on `mps2-an505`, under `make integration-test-cortex-m` (`mk/arch/cortex-m-targets.mk`) |
+| R5 | The soft root, until the enclave tier | partial: the board builds at `soft` with `TFW_FEATURE_ATTEST`, but its UDS sits in tfw-boot's region and its CDI is handed over by tfw-boot, which this board does not build (question 19), so nothing derives it on the M7 | `boards/frdm-imx95-m7/profile.mk` (`BOARD_TIERS := soft`), `board_profile.h` (`TFW_FEATURE_ATTEST`; `TFW_BOOT_REGION_SIZE` 0, no tfw-boot region) | `firmware-matrix`'s `frdm-imx95-m7 soft` row; the soft path itself runs only on `mps2-an505`, under `make integration-test-cortex-m` (`mk/arch/cortex-m-targets.mk`) |
 | R6 | Built in CI but not run | done | `mk/stages.mk` (`build: ... firmware-matrix`), `mk/firmware.mk` (`firmware-matrix`, `firmware-matrix-list`) | `make build` in CI; the host tests under `make host-test` (`mk/host.mk`'s `test_imx95_*` and `test_board_frdm-imx95-m7` binaries) |
 | R7 | Every SoC fact confirmed against NXP IMX95RM | partial: IMX95RM is not held. The board read (section 9.4.1) confirms the LPUART3, GPIO1–GPIO5 and TPM bases, and the PR #449 bench record gives the console's, LPUART7 at `0x42690000` (#474); WDOG5's base, the M7's interrupt lines, the clocks, the ITCM alias and the pads stay TO CONFIRM | the "TO CONFIRM" marks in `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/soc_regs.h` | none: a document check, sections 9.4 and 9.4.1; the register model pins the layouts as stated, not as the silicon has them |
 | R8 | The key tier is the EdgeLock enclave: the DICE root and keys held there, no key leaves it in the clear | partial: the M7's half of the enclave's messaging and one P-256 key's life (generate, sign, export the public half, verify) are built on the host; the tier value 5, the provider behind `crypto.h` and the DICE root in the enclave are not started | `src/hal/cortex-m/imx95/ele_mu.c`, `ele_mu.h` | `test/unit/test_imx95_ele_mu.c`: `test_get_info_is_four_words_through_tr0_to_tr3`, `test_a_generated_key_signs_exports_and_verifies` |
@@ -1159,7 +1164,8 @@ on the M7, because QEMU has no i.MX 95 and no slice has reached the bench.
    `boards/frdm-imx95-m7/profile.mk`, `board_profile.h` and
    `scripts/board-check.py` (AHAB alone), or add the board's `mk/boot.mk` row
    (tfw-boot on the M7); proven by `firmware-matrix` and, for tfw-boot, the
-   boot size check. Needs the owner's ruling on question 19.
+   boot size check. Done for AHAB alone by #1440 slice 8 (the row's plan);
+   the resource table stays while remoteproc is a development loader.
 5. **SCMI on the board.** Fill `TFW_IMX95_SCMI_*` in `board_profile.h` and
    enable LPUART7's clock through `scmi.c` at start-up; proven by
    `test/unit/test_imx95_scmi.c` with the board's ids, then the console on the
