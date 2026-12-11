@@ -3191,7 +3191,8 @@ $(HOST_DIR)/test_tier_atecc608a_mutate: test/unit/test_tier_atecc608a_mutate.c t
 # model: the provisioned slot verifies the seed's key and no other (#163).
 $(HOST_DIR)/test_image_key: test/unit/test_image_key.c tools/tfwsim/image_key.c \
                             $(ELEMENT_MODEL) src/crypto/atecc608a/atecc.c test/mock/hal_mock.c \
-                            boot/boot_handoff.c src/core/handoff.c src/core/handoff_seed.c src/core/secure_zero.c \
+                            boot/boot_handoff.c src/core/handoff.c src/core/handoff_cdi_none.c \
+                            src/core/handoff_seed.c src/core/secure_zero.c \
                             src/proto/crc16.c src/proto/crc16_update.c \
                             src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itools/tfwsim $(MODEL_INC) -o $@ $^ $(EXTRA_LDFLAGS)
