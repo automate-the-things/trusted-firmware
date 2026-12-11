@@ -136,6 +136,11 @@ class ShardLists(unittest.TestCase):
         self.assertIsNotNone(first, "the unit job runs no make test-shard-N step")
         for s in steps[first + 1:]:
             name = s.splitlines()[0].strip()
+            # ci-template v1.85.0: the hosted Go cache's bound and save run on
+            # main only and after a green leg alone (a failed leg's cache is
+            # never saved); they report no shard.
+            if name in ("- name: Bound the hosted Go cache (v1.85.0)", "- name: Save the hosted Go cache (v1.85.0)"):
+                continue
             with self.subTest(step=name):
                 cond = step_if(s)
                 self.assertTrue("!cancelled()" in cond or "always()" in cond,

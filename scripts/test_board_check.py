@@ -403,49 +403,16 @@ class TestBudgets(FixtureTree):
         errors = self.assertFails("BOOT_BASE 0x7000 + BOOT_SECTION 2048 is not the top of flash 32768")
         self.assertNotIn("boot region", "\n".join(errors))
 
-    def with_soc_boot(self):
-        # A part whose own boot is layer 0, as the i.MX 95 M7 under AHAB alone
-        # (docs/plans/1440.md O6): the alpha board made one, with no tfw-boot
-        # region and the application at flash 0.
-        saved = bc.PARTS["atmega328p"]
-        bc.PARTS["atmega328p"] = dict(saved, boot="soc")
-        self.addCleanup(bc.PARTS.__setitem__, "atmega328p", saved)
-        self.edit("boards/alpha/profile.mk",
-                  "BOOT_SECTION   := 4096\nBOOT_BASE      := 0x7000\nBOOT_BUDGET    := 4096\n",
-                  "APP_BASE       := 0x0000\n")
-        self.edit("boards/alpha/board_profile.h",
-                  "#define TFW_BOOT_REGION_SIZE  4096uL\n"
-                  "#define TFW_BOOT_REGION_BASE  (TFW_FLASH_TOTAL - TFW_BOOT_REGION_SIZE)\n",
-                  "#define TFW_BOOT_REGION_SIZE  0uL\n"
-                  "#define TFW_BOOT_REGION_BASE  TFW_FLASH_TOTAL\n"
-                  "#define TFW_APP_REGION_BASE   0x0000uL\n")
-        # No tfw-boot region, so no mk/boot.mk row either.
-        self.edit("mk/boot.mk", "  alpha:soft:soft:p256-soft:0:0 \\\n  alpha:atecc608a:atecc608a:atecc608a:0:0\n",
-                  "\n")
-
-    def test_soc_boot_passes_with_no_boot_region_and_keeps_its_tiers(self):
-        self.with_soc_boot()
-        self.assertEqual([], bc.check(self.root))
-
-    def test_soc_boot_refuses_a_boot_region_in_profile_mk(self):
-        self.with_soc_boot()
-        self.edit("boards/alpha/profile.mk", "APP_BASE       := 0x0000\n",
-                  "APP_BASE       := 0x0000\nBOOT_SECTION   := 4096\n")
-        self.assertFails("the atmega328p boots from the SoC's own boot, with no tfw-boot region, "
-                         "but profile.mk states BOOT_SECTION")
-
-    def test_soc_boot_refuses_an_application_off_the_flash_base(self):
-        self.with_soc_boot()
-        self.edit("boards/alpha/profile.mk", "APP_BASE       := 0x0000", "APP_BASE       := 0x1000")
-        self.edit("boards/alpha/board_profile.h", "TFW_APP_REGION_BASE   0x0000uL",
-                  "TFW_APP_REGION_BASE   0x1000uL")
-        self.assertFails("APP_BASE 0x1000, but the atmega328p's application links at its flash base 0x0",
-                         "TFW_APP_REGION_BASE 0x1000, but the atmega328p's application starts at its flash base 0x0")
-
-    def test_soc_boot_refuses_a_boot_region_in_board_profile_h(self):
-        self.with_soc_boot()
-        self.edit("boards/alpha/board_profile.h", "TFW_BOOT_REGION_SIZE  0uL", "TFW_BOOT_REGION_SIZE  4096uL")
-        self.assertFails("TFW_BOOT_REGION_SIZE 4096, but the atmega328p has no tfw-boot region")
+    def test_imx95_m7_reserves_no_tfw_boot_region(self):
+        # AHAB alone (#1440 slice 8): the System Manager starts the M7 image
+        # from ITCM 0, so the part has no boot_end and the board no BOOT_*.
+        part = bc.PARTS["mimx9596-m7"]
+        self.assertNotIn("boot_end", part)
+        self.assertTrue(part["boot"])
+        mk = bc.read_mk(os.path.join(REPO, "boards", "frdm-imx95-m7", "profile.mk"))
+        for name in ("BOOT_SECTION", "BOOT_BASE", "BOOT_BUDGET"):
+            self.assertNotIn(name, mk)
+        self.assertEqual(int(mk["APP_BASE"], 0), 0)
 
     def test_no_boot_part_with_a_soft_tier_fails(self):
         self.edit("boards/tiny/profile.mk", "BOARD_TIERS    := none", "BOARD_TIERS := soft none")

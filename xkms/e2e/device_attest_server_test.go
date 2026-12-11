@@ -67,7 +67,7 @@ type attestingCA struct {
 var oidCTPoison = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 11129, 2, 4, 3}
 
 // ReserveSerial reserves the serial the ACME issuer signs its precertificate
-// and then its final certificate under (go-xkms v0.64.2-alpha). It fixes the
+// and then its final certificate under (go-xkms v0.65.0-alpha). It fixes the
 // validity window with the serial, so the two tbsCertificates match.
 func (a *attestingCA) ReserveSerial(context.Context) (*big.Int, error) {
 	serial := big.NewInt(time.Now().UnixNano())

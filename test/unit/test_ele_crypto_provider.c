@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
 /*
  * The crypto provider over the i.MX 95 EdgeLock Enclave (src/crypto/ele),
  * run against the model enclave behind the register model's ELE MU.
@@ -110,7 +112,8 @@ void test_init_refuses_a_zero_base_and_sends_nothing(void)
 {
     uint8_t pub[64];
 
-    /* The board's base is zero until slice 10: init refuses on it. */
+    /* TFW_IMX95_ELE_MU_BASE stays zero until slice 10 fills it from IMX95SRM,
+     * after slice 6 links the provider: init refuses on it. */
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_crypto_init());
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_ele_provider_init_on(0u));
     m = tfw_imx95_model_get();
@@ -243,6 +246,9 @@ void test_enclave_error_fails_closed(void)
     memset(rnd, 0xA5, sizeof rnd);
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_random(rnd, sizeof rnd));
     TEST_ASSERT_EQUAL_MEMORY(zero, rnd, sizeof rnd);
+    /* No byte the enclave wrote before failing stays in the DMA buffer. */
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, tfw_ele_provider_dma()->rnd,
+                                 sizeof tfw_ele_provider_dma()->rnd);
 
     fail_cmd = 0u;
     TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sign(digest, sig, &alg));

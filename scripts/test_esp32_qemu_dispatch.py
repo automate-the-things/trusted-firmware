@@ -34,6 +34,24 @@ def steps_without_if(job):
     return [{k: v for k, v in step.items() if k != "if"} for step in job.get("steps") or []]
 
 
+# #1535: ci.yml's esp32-qemu-test is a matrix of legs, one machine and one
+# part each, whose union is `make esp32-qemu-test`; the dispatch runs that
+# whole target in one job. These are the leg's words for it.
+LEG = "-test-${{ matrix.target }} ESP_QEMU_PART=${{ matrix.part }}"
+LEG_BUILD_ID = "-${{ matrix.target }}-${{ matrix.part }}"
+
+
+def as_one_run(value):
+    """ci.yml's leg text as the whole run's: the matrix's target and part dropped."""
+    if isinstance(value, dict):
+        return {k: as_one_run(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [as_one_run(v) for v in value]
+    if isinstance(value, str):
+        return value.replace(LEG, "-test").replace(LEG_BUILD_ID, "")
+    return value
+
+
 class Esp32QemuDispatchTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -67,13 +85,13 @@ class Esp32QemuDispatchTests(unittest.TestCase):
 
     def test_d3_steps_follow_ci(self):
         ours = steps_without_if(self.wf["jobs"]["esp32-qemu-dispatch"])
-        theirs = steps_without_if(self.ci["jobs"]["esp32-qemu-test"])
+        theirs = as_one_run(steps_without_if(self.ci["jobs"]["esp32-qemu-test"]))
         self.assertTrue(theirs, "ci.yml has no esp32-qemu-test steps")
         self.assertEqual(ours, theirs, "esp32-qemu-dispatch.yml's steps differ from ci.yml's esp32-qemu-test")
 
     def test_d3_env_and_timeout_follow_ci(self):
         ours, theirs = self.wf["jobs"]["esp32-qemu-dispatch"], self.ci["jobs"]["esp32-qemu-test"]
-        self.assertEqual(ours.get("env"), theirs.get("env"))
+        self.assertEqual(ours.get("env"), as_one_run(theirs.get("env")))
         self.assertEqual(ours.get("timeout-minutes"), theirs.get("timeout-minutes"))
 
 

@@ -13,9 +13,8 @@
  *         instances' bases (below, for reference; which one the System
  *         Manager gives the M7 is open, imx95-design.md question 17, so the
  *         base the HAL uses is board_profile.h's TFW_IMX95_TPM_BASE).
- * IMX95RM is not held: the six bases are confirmed by the board read
- * (imx95-design.md section 9.4.1); every other value here is TO CONFIRM
- * against it (docs/plans/1440.md slice 9). */
+ * IMX95RM is not held: every value here but the six bases (confirmed on the
+ * board, below) is TO CONFIRM against it (docs/plans/1440.md slice 9). */
 
 #ifndef TFW_IMX95_TPM_H
 #define TFW_IMX95_TPM_H
@@ -27,7 +26,8 @@
 /* Instance bases [DTSI]: tpm1 and tpm2 in the low-power (AON) domain, tpm3
  * to tpm6 in the wakeup domain. Not used by the HAL. Confirmed on the board
  * (2026-11-14, the stock image's live device tree, A55 view): pwm@ nodes at
- * all six bases, docs/development/bench/frdm-imx95.md. */
+ * all six bases, docs/multi-arch/imx95-design.md section 9.4.1 (pwm@44310000,
+ * 44320000, 424e0000, 424f0000, 42500000, 42510000). */
 #define TFW_IMX95_TPM1_BASE 0x44310000u
 #define TFW_IMX95_TPM2_BASE 0x44320000u
 #define TFW_IMX95_TPM3_BASE 0x424E0000u

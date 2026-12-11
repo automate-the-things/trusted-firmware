@@ -272,20 +272,21 @@ class LowSlotBoards(unittest.TestCase):
                     build_manifest(text, board)
 
 
-# frdm-imx95-m7's application region, 192 KiB from ITCM 0 in both images (AHAB
-# alone, docs/plans/1440.md O6: no tfw-boot region): its first byte, its last,
-# 0x0002FFFF, and the first byte past it, 0x00030000 (the platform block's side).
+# frdm-imx95-m7's application region, 192 KiB from ITCM 0 (#1440 slice 8,
+# AHAB alone): one byte at its base, its last byte, 0x0002FFFF, and the first
+# byte past it, 0x00030000.
 ITCM_BASE_HEX = ":01000000AA55\n:00000001FF\n"
 ITCM_LAST_HEX = ":020000040002F8\n:01FFFF00AA57\n:00000001FF\n"
 ITCM_PAST_HEX = ":020000040003F7\n:01000000AA55\n:00000001FF\n"
 
 
-class ItcmBoard(unittest.TestCase):
-    """frdm-imx95-m7: AHAB alone (docs/plans/1440.md O6, owner ruling 1881
-    TF-1 (a)), so no tfw-boot region and the application at the ITCM base in
-    the default image and in IMX_BOOT=1's (#473). Its profile.mk sets
-    FWHASH_BASE, FWHASH_SIZE and F_CPU as board_profile.h's
-    TFW_APP_REGION_BASE, TFW_APP_REGION_SIZE and TFW_CM_CPU_HZ (#49)."""
+class ItcmSlotBoard(unittest.TestCase):
+    """frdm-imx95-m7: the application at the M7's ITCM base, 0x00000000, where
+    the System Manager starts the boot container's M7 image (AHAB alone, #1440
+    slice 8; no tfw-boot region). Its profile.mk sets FWHASH_BASE, FWHASH_SIZE
+    and F_CPU as board_profile.h's TFW_APP_REGION_BASE, TFW_APP_REGION_SIZE
+    and TFW_CM_CPU_HZ (#49). IMX_BOOT=1 (#473) is the same layout without the
+    remoteproc resource table."""
 
     def test_an_image_measures_from_the_itcm_base(self):
         m, image = build_manifest(GAP_HEX, "frdm-imx95-m7")
@@ -295,14 +296,8 @@ class ItcmBoard(unittest.TestCase):
         self.assertIn("(0x00000000 on this board)", m["note"])
         self.assertEqual((m["arch"], m["f_cpu_hz"]), ("cortex-m", 800000000))
 
-    def test_the_old_slot_base_is_no_longer_the_start(self):
-        # A record at 0x8000 alone: measured from ITCM 0, so the gap below it
-        # is part of the image.
-        m, _ = build_manifest(SLOT_8000_HEX, "frdm-imx95-m7")
-        self.assertEqual(m["image_len"], 0x8120)
-
     def test_an_imx_boot_image_measures_from_the_itcm_base(self):
-        # IMX_BOOT=1 (#473): the boot container's image, linked at ITCM 0 too.
+        # IMX_BOOT=1 (#473): the boot container's image, linked at ITCM 0.
         with tempfile.TemporaryDirectory() as build_dir:
             m, image = build_manifest(ITCM_BASE_HEX, "frdm-imx95-m7",
                                       "IMX_BOOT=1", "BUILD_DIR=" + build_dir)
@@ -325,7 +320,7 @@ class ItcmBoard(unittest.TestCase):
 
     def test_an_image_measures_to_the_end_of_its_region_and_no_further(self):
         # FWHASH_SIZE is FLASH_BUDGET, the 192 KiB the image is linked into
-        # (__tfw_text_size): the region is [0, 0x30000) in both images.
+        # (__tfw_text_size): the region is [0, 0x30000) in both modes.
         with tempfile.TemporaryDirectory() as build_dir:
             for make_vars in ((), ("IMX_BOOT=1", "BUILD_DIR=" + build_dir)):
                 with self.subTest(make_vars=make_vars):
@@ -336,23 +331,28 @@ class ItcmBoard(unittest.TestCase):
                         build_manifest(ITCM_PAST_HEX, "frdm-imx95-m7", *make_vars)
 
     def test_imx_boot_other_than_0_or_1_is_refused(self):
-        # A typo must not link the slot image silently.
+        # A typo must not build the image with the resource table silently.
         for v in ("yes", "true", "2"):
             with self.subTest(imx_boot=v):
                 with self.assertRaisesRegex(AssertionError, "IMX_BOOT is 0 or 1"):
                     build_manifest(ITCM_BASE_HEX, "frdm-imx95-m7",
                                    "IMX_BOOT=" + v)
 
-    def test_both_images_link_the_application_at_the_itcm_base(self):
+    def test_the_application_links_at_the_itcm_base(self):
         # The linker's text base, not only the measurement's: the System
-        # Manager starts the M7 from the vector at ITCM 0 (AHAB alone, O6).
+        # Manager starts the container's M7 image from the vector at ITCM 0.
         with tempfile.TemporaryDirectory() as build_dir:
-            for make_vars, base in (((), "0x00000000"),
-                                    (("IMX_BOOT=1", "BUILD_DIR=" + build_dir), "0x00000000")):
+            for make_vars in ((), ("IMX_BOOT=1", "BUILD_DIR=" + build_dir)):
                 with self.subTest(make_vars=make_vars):
                     flags = make_value("frdm-imx95-m7", "ARCH_FW_PLACEMENT_LDFLAGS", *make_vars)
-                    self.assertIn("--defsym=__tfw_text_base=" + base + " ", flags)
+                    self.assertIn("--defsym=__tfw_text_base=0x00000000 ", flags)
                     self.assertIn("--defsym=__tfw_text_size=196608 ", flags)
+
+    def test_no_tfw_boot_region_is_reserved(self):
+        # AHAB alone: no BOOT_* geometry, so no boot placement or load limit.
+        for name in ("BOOT_SECTION", "BOOT_BASE", "BOOT_BUDGET"):
+            with self.subTest(name=name):
+                self.assertEqual(make_value("frdm-imx95-m7", name).strip(), "")
 
     def test_imx_boot_and_the_slot_image_never_share_a_directory(self):
         # make tracks no flag: in one BUILD_DIR the ELF linked for the other

@@ -18,8 +18,9 @@ never touches a board.
 The tool's banner (its version, the port, the connection progress dots, the
 chip's MAC as the banner prints it) is not a field: only the table after
 `=== Run "summary" command ===` is compared. A field whose name says MAC,
-chip id, unique id, key block or digest is reported by name only; its value
-is never printed. A summary cut short (no table, no field, a field without its
+chip id, unique id, key block or digest, or that is one of the classic ESP32's
+key blocks BLOCK1, BLOCK2 and BLOCK3, is reported by name only; its value is
+never printed. A summary cut short (no table, no field, a field without its
 value, a last line without its newline) is refused, never read as empty.
 Exit 2 on a file that cannot be read or parsed.
 """
@@ -44,6 +45,9 @@ class SummaryError(Exception):
 TABLE_HEADER = "EFUSE_NAME (Block) Description"
 # The names whose values identify the part or hold a secret.
 SENSITIVE = re.compile(r"MAC|CHIP_ID|UNIQUE_ID|BLOCK_KEY|KEY_BLOCK|DIGEST")
+# The classic ESP32 names its key blocks (flash encryption key, secure boot
+# key, user block) by the block alone: the whole name, so BLOCK0 stays shown.
+SENSITIVE_NAMES = re.compile(r"BLOCK[123]")
 HIDDEN = "(value not printed)"
 # The field ESP-IDF's summary names the anti-rollback counter (secure version)
 # by, per chip. A chip not named here has no floor this script will guess.
@@ -57,7 +61,7 @@ _CHIP = re.compile(r"(?:Detecting chip type\.\.\.|Connected to|Chip type:|Chip i
 
 
 def sensitive(name):
-    return bool(SENSITIVE.search(name))
+    return bool(SENSITIVE.search(name) or SENSITIVE_NAMES.fullmatch(name))
 
 
 def _value(name, text):

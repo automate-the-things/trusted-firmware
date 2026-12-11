@@ -61,7 +61,7 @@ CI runs. "none" means this audit found no test that proves it.
 | 45 | ESP32: an unconfirmed trial rolls back at 60 s | done | `src/hal/esp32/hal_ota.c` | `test/unit/test_esp_ota.c: test_a_confirm_does_not_stop_the_deadline_reset`; `test/unit/test_esp_ota.c: test_no_confirm_at_the_deadline_resets_into_the_rollback` |
 | 46 | ESP32: ESP-IDF's anti-rollback; which releases advance the eFuse floor | partial | the software floor runs on every ESP32 target: a two-copy record in `tfw_floor`, checked by layer 0 at boot and by the application at `OTA_ACTIVATE` (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after a verified confirm (`boot/hal/esp32/l0_floor_store.c`, `settle_trial` in `boot/hal/esp32/boot_l0.c`); ESP-IDF's eFuse anti-rollback on the esp32c3 QEMU machine only, where `TFW_L0_FUSE_FLOOR` is on (`mk/arch/esp32-targets.mk`), off by default; the eFuse release policy is the owner's (question 9) | `make esp32-qemu-test` (slice 11); `test/integration/esp32/qemu_test.py: floor_rounds` (#52: on the esp32, outside `ESP_ANTI_ROLLBACK_TARGETS`, layer 0's `tfw_floor` record holds floor 2 with no eFuse: release 1 refused at `OTA_ACTIVATE`, release 1 written to ota_0 by hand not booted, release 3's unconfirmed trial leaves floor 2) |
 | 47 | Every board reflashed with an image that carries its board id | partial | the 2560 and the ESP32-P4 done; the Nano not | none: bench records (slice 12) |
-| 48 | Seams: go-trusted-platform `device-ota`, go-quicbaas reference values, qrdb `ota.activate`/`ota.confirm`, go-xkms signer and provisioning row | not started | other projects ([README.md](README.md), "Seams") | none in this repository (slice 13) |
+| 48 | Seams: go-trusted-platform `device-ota`, go-xkms reference values, go-quicbaas image store, qrdb `ota.activate`/`ota.confirm`, go-xkms signer and provisioning row | not started | other projects ([README.md](README.md), "Seams") | none in this repository (slice 13) |
 
 ### Remaining slices
 
@@ -75,7 +75,7 @@ CI runs. "none" means this audit found no test that proves it.
 8. Done (#618), on main: row 45, the ESP32 trial's 60 s deadline, `test/unit/test_esp_ota.c: test_a_confirm_does_not_stop_the_deadline_reset` and `test/unit/test_esp_ota.c: test_no_confirm_at_the_deadline_resets_into_the_rollback`.
 9. Cortex-M33 under TF-M: `0x68`–`0x6E` mapped onto PSA Firmware Update, the trailer beside MCUboot's signature; owner question 8 first.
 10. i.MX 95 M7 under AHAB, the trailer beside the container signature; with #15 and trusted-imx95.
-11. ESP32-P4 eFuse anti-rollback on the board; hardware, and owner question 9, which owner ruling 1881 (2026-12-09) answers: no fuse burn on any board until the first v1 release candidate, after a fuse simulation tier. The board's floor is the software record in `tfw_floor` meanwhile (row 46); the fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off by default.
+11. ESP32-P4 eFuse anti-rollback on the board; hardware, and owner question 9, which owner ruling 1881 (2026-12-09) answers: no fuse burn on any board until the first v1 release candidate, after a fuse simulation tier. The board's floor is the software record in `tfw_floor` meanwhile (row 46); the fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off by default. The fuse simulation tier: Status: done on the branch (`row/618-efuse-sim`). `test/mock/esp32/efuse_sim.c` holds the fuse rules on the host behind ESP-IDF's eFuse calls (write-once bits that only OR in, a unary secure version, a burn past a field's width or behind its write-disable bit refused, a refused burn changes nothing: `test/unit/test_efuse_sim.c`); `src/hal/esp32/prov_uds.c` burns the UDS once over it and refuses the second burn (`test/unit/test_efuse_sim_uds.c: test_a_second_burn_is_refused_and_the_first_uds_stays`); `tfw_l0_fuse_floor_read` with `TFW_L0_FUSE_FLOOR=1` follows the simulated secure version and never goes back (`test/unit/boot/test_boot_hal_esp32_mutate.c: test_the_fuse_floor_advances_and_never_goes_back`, built as `test_boot_hal_esp32_fuse`). The board burn stays the owner's, at the v1 release candidate.
 12. Bench reflash of every board with a board-id image (the Nano waits on the ISP cabling question); hardware.
 13. The seams in go-trusted-platform, go-quicbaas, qrdb and go-xkms, and `tfwprov` placing go-xkms's key once its row lands; other projects.
 14. The W5500 on a real network; hardware.
@@ -84,10 +84,10 @@ CI runs. "none" means this audit found no test that proves it.
 
 Nothing is built for this until a ruling admits it.
 
-- **What the allow-list says.** `tfw_link_admits` (`src/proto/link_eth.c`)
+- **What the allow-list says.** `tfw_link_eth_allows` (`src/proto/link_eth.h`)
   admits, over TCP, `CAPS`, `APP_INFO`, the three attestation reads and the four
   staging ids `OTA_BEGIN` to `OTA_STATUS` (0x68 to 0x6B). The ADR's decision 8
-  narrowed it this way (owner item 48 on #55). `OTA_AUTH` (0x61, 0x62),
+  added the four (owner answer 8), and owner item 48 on #55 kept the rest off. `OTA_AUTH` (0x61, 0x62),
   `OTA_ACTIVATE` (0x6D) and `OTA_CONFIRM` (0x6E) are serial only: over TCP they
   answer `TFW_ERR_UNKNOWN_CMD`, which `TestE2EOTAControlIsSerialOnly` pins. The
   harness's network leg stages over TCP and activates over the UART

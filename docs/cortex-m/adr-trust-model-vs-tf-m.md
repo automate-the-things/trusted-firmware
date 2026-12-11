@@ -7,10 +7,14 @@
 > the Security Extension (TrustZone-M) is the Armv8-M Architecture Reference
 > Manual's (DDI 0553), and the CI machine's board is AN505's (DAI 0505), both
 > listed in [`../reference/README.md`](../reference/README.md#cortex-m-sources) ·
-> Last verified: 2026-11-16
+> Last verified: 2026-12-10
 >
-> Nothing here is implemented. The owner accepted the trust model per core on
-> 2026-11-14; the open questions it does not answer stay open.
+> The owner accepted the trust model per core on 2026-11-14; the open
+> questions it does not answer stay open. On main, the M33's TrustZone-M split
+> and NSC veneer (`src/hal/cortex-m/tz/`, row #590) and the DICE layer as a
+> TF-M Application RoT partition (row #608) are built and tested on QEMU and
+> the host; nothing of it has run on a board, and the M7 parts of the model
+> are not built.
 > This ADR changes no code, no wire vector and no SPEC row.
 
 ## Amended by ruling 1024 (owner, 2026-11-20)
@@ -210,8 +214,8 @@ L2 say.
   cannot.
 - **Ownership.** This project owns "the device firmware, the secure world and
   on-device key handling" (SPEC, Purpose). go-xkms owns DICE ASN.1, EAT, CoRIM
-  and the evidence-level verification. go-quicbaas owns the Verifier and the
-  reference-value store (handbook `00-ownership-and-sdk-boundary.md`, L1). A gap
+  and the evidence-level verification, the Verifier and the reference-value
+  store; go-quicbaas re-exports them (handbook `00-ownership-and-sdk-boundary.md`, L1). A gap
   in either is reported, not worked around.
 - **The parts in view** (SPEC rows, and #14,
   [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md),
@@ -381,7 +385,7 @@ Under the recommended option (b1), one owner per capability (L1):
 | The partition manifest and the board integration | this project |
 | The non-secure firmware: wire protocol, capabilities, application | this project |
 | DICE ASN.1, EAT, CoRIM, evidence verification | go-xkms |
-| Verifier and reference values | go-quicbaas |
+| Verifier and reference values | go-xkms, re-exported by go-quicbaas |
 
 TF-M is consumed by release tag and checksum, with no local fork. A fix TF-M
 needs goes upstream (open question 10).
@@ -400,7 +404,7 @@ and none of them applies; the ELE's interface is NXP's.
     token of our own.
   - §3 fixes the report as an RFC 9783 token. Its claims (RFC 9783 §4) and the
     TF-M profile (§5.2) are the token's whole format; we add no claim.
-  - Verification is RFC 9783 §8, and it is go-xkms's and go-quicbaas's.
+  - Verification is RFC 9783 §8, and it is go-xkms's, reached through go-quicbaas.
   - Whether the token is offered at all is open question 4.
 - **Crypto.** PSA Certified Crypto API 1.5 (IHI 0086, issue 0, June 2026,
   <https://arm-software.github.io/psa-api/crypto/1.5/>), used inside our
@@ -547,7 +551,7 @@ There are two shapes, and only one of them keeps the signing rule.
   - The binding between the IAK's Instance ID and our DeviceID. Which side
     proves that binding is a design question for go-xkms, not for us.
 
-  go-quicbaas's Verifier would need IAK endorsements and PSA reference values
+  go-xkms's Verifier would need IAK endorsements and PSA reference values
   (implementation ID, software component measurements and signer IDs) in its
   store. The SPEC row `stm32h5` assumed go-xkms's EAT path verifies a
   PSA token, from ST's Secure Manager. **Not taken**: no PSA
@@ -819,7 +823,8 @@ questions 2 to 13, which stay open:
 4. **The PSA token.** Do we offer RFC 9783 tokens beside our evidence? If yes,
    the coordinator files the gaps:
    - go-xkms: the PSA token on its EAT path, and the IAK-to-DeviceID binding.
-   - go-quicbaas: IAK endorsements and PSA reference values in its store.
+   - go-xkms also: IAK endorsements and PSA reference values in its stores;
+     go-quicbaas re-exports them.
 
    Who provisions the IAK: the silicon vendor, or our bench through `tfwprov`?
 5. **Crypto tier values.** Add `CAPS` tier values for "TrustZone-isolated key"
@@ -830,7 +835,7 @@ questions 2 to 13, which stay open:
    as the alias subject as on the element tier? go-xkms must accept whichever is
    chosen.
 7. **Where the CoRIM check runs under MCUboot.** On the device, in our partition
-   before the image is accepted, or only at attestation in go-quicbaas's
+   before the image is accepted, or only at attestation in go-xkms's
    Verifier?
 8. **TF-M release policy.** Track LTS only (2.3, to April 2029), and what is
    our response time to a TF-M advisory?
@@ -915,9 +920,11 @@ questions 2 to 13, which stay open:
   carries the measurement only if open question 11 is answered yes. Measure the
   (c) privileged layer in the M7 build (`mps2-an500` is #14's question 8).
   Replace every estimate in this ADR with the measured figure.
-  **(b1) done 2026-11-16 (#483):** see "Measured on 2026-11-16". Still open:
-  our partition's own code once it is built, (c)'s privileged layer, and
-  (a), which has no build.
+  **(b1) done 2026-11-16 (#483):** see "Measured on 2026-11-16". **Our partition, done
+  (#608 slice 8):** our DICE partition links 3536 B of flash and 4151 B of
+  RAM on the STM32H573I-DK (its archive in `tfm_s.map`, CI run 47879440671;
+  [`engineering.md`](engineering.md) remaining slice 2). Still open: (c)'s
+  privileged layer, and (a), which has no build.
 - **F2.** Once open question 4 is answered, the coordinator files the go-xkms
   and go-quicbaas gaps it names. This ADR touches neither repository.
 - **F3.** When the owner accepts a model, update `docs/multi-arch/architecture.md`

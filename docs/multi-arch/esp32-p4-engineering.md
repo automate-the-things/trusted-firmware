@@ -1,6 +1,6 @@
 # ESP32-P4 row: engineering status
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-10
 > Conflicts with this document are defects. Fix them here first.
 
 The `esp32-p4` row of [SPEC.md](../SPEC.md) (#48), requirement by requirement,
