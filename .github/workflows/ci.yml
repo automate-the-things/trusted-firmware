@@ -244,9 +244,9 @@
 # passes it on that run (`mq_proof`). A different tree (main moved, a group
 # of two or more PRs) or any failed read runs every job. CUSTOMIZE
 # (trusted-firmware): unit, cortex-m, esp32-build, optee-stack and optee are
-# proof keys beside the template's; the image job still runs in the queue
-# when the change touches an ESP32 path, because esp32-qemu-test (merge
-# queue only on a change) reads its `built` output.
+# proof keys beside the template's. Tenant CI speed order 12-11:
+# esp32-qemu-test no longer reads the image job's `built`, so a proven image
+# job skips in the queue on an ESP32 change too.
 # (4) Each job needs preflight alone where it can: unit, lint, cortex-m,
 # esp32-build, optee-stack and optee start beside the image job and pull the
 # toolchain image from the registry cache; on a hosted runner the image job
@@ -656,7 +656,7 @@
 # customized: the Signatures job stays in ci.yml (no signatures.yml in this repository yet).
 # customized: no publish-images job yet: it waits on the release runner, RELEASE_RUNNER and an owner ruling (#615 slice 2).
 # customized: preflight keeps the v1.65/v1.66 balanced runs-on expression and its 10-minute timeout; v1.76's ubuntu-latest preflight is not adopted (the balanced runner pool, ruling 1149, DS-10280).
-# customized: v1.85.0's toolchain handover reaches every job that takes the toolchain image: lint, image, lint-gates, unit, cortex-m and tfm-secure (and publish-integration-image); each needs toolchain, carries the three handover terms in its if:, and builds only on a pool runner's miss (make docker-build-toolchain). The toolchain job and every consumer set IMAGE_CLASS, so the handed-over image loads under the consumers' local tag (mk/docker.mk); the ghcr.io tag is make -s toolchain-hash, `<hash>-main`. The esp32 and optee images stay their own families (ensure-image.sh); the image job builds the esp32 image on a pool runner only.
+# customized: v1.85.0's toolchain handover reaches every job that takes the toolchain image: lint, image, lint-gates, unit, cortex-m and tfm-secure (and publish-integration-image); each needs toolchain, carries the three handover terms in its if:, and builds only on a pool runner's miss (make docker-build-toolchain). The toolchain job and every consumer set IMAGE_CLASS, so the handed-over image loads under the consumers' local tag (mk/docker.mk); the ghcr.io tag is make -s toolchain-hash, `<hash>-main`. The esp32 and optee images stay their own families (ensure-image.sh); the image job builds the esp32 image on a pool runner only. Tenant CI speed order 12-11: on github.com esp32-build, esp32-qemu-test, optee-stack and optee take main's esp32 and optee images from ghcr.io by content hash (`make -s esp32-hash`, `make -s optee-hash`; ci-image-cache.sh v9 through ensure-image.sh, GHCR_TOKEN with packages: read), which toolchain-image.yml publishes on main; a miss builds in the job, as before.
 # customized: integration-image builds `make docker-build-it` (the integration stage, FROM base) and needs no toolchain; its tag hashes no Alpine package index sum, so it hands none over; integration and soak build only on a pool runner's miss.
 # customized: the hosted Go cache classes are lint, unit (the image job) and one per unit leg (shard-1 to shard-6, race); CI_GO_CACHE_MAX_MB is 800, and 50 on the C-only unit legs shard-2, shard-4 and shard-5 (#1560); the key takes the toolchain content hash without the IMAGE_CLASS suffix.
 # customized: CI Gate keeps its 10-minute timeout; v1.30's 5-minute gate timeout is not adopted.
@@ -3773,14 +3773,14 @@ jobs:
   # CUSTOMIZE (trusted-firmware): the jobs that take the image are lint,
   # image, lint-gates, unit, cortex-m and tfm-secure (and, on main,
   # publish-integration-image); a queue run skips this job only when all six
-  # were proven and the image job does not run for an ESP32 change. The
+  # were proven. The
   # integration image is FROM base and its build reads no toolchain image,
   # so integration-image does not take it. The esp32 and optee images are
   # their own families (ESP-IDF base, the OP-TEE stage) and stay outside it.
   toolchain:
     name: Toolchain image [build once, hand to the jobs]
     needs: [preflight]   # v1.85.2: a list, as in every job
-    if: ${{ github.server_url == 'https://github.com' && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.toolchain_hit == 'false' && !contains(needs.preflight.outputs.runner_docker, 'self-hosted') && !(contains(needs.preflight.outputs.mq_skip, ',lint,') && contains(needs.preflight.outputs.mq_skip, ',image,') && contains(needs.preflight.outputs.mq_skip, ',lint-gates,') && contains(needs.preflight.outputs.mq_skip, ',unit,') && contains(needs.preflight.outputs.mq_skip, ',cortex-m,') && contains(needs.preflight.outputs.mq_skip, ',tfm-secure,') && needs.preflight.outputs.esp32 != 'true') }}
+    if: ${{ github.server_url == 'https://github.com' && needs.preflight.outputs.verdict == 'run' && needs.preflight.outputs.toolchain_hit == 'false' && !contains(needs.preflight.outputs.runner_docker, 'self-hosted') && !(contains(needs.preflight.outputs.mq_skip, ',lint,') && contains(needs.preflight.outputs.mq_skip, ',image,') && contains(needs.preflight.outputs.mq_skip, ',lint-gates,') && contains(needs.preflight.outputs.mq_skip, ',unit,') && contains(needs.preflight.outputs.mq_skip, ',cortex-m,') && contains(needs.preflight.outputs.mq_skip, ',tfm-secure,')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60       # CUSTOMIZE: ceil(1.5 x a cold toolchain build's p95)
     permissions:
@@ -3909,10 +3909,11 @@ jobs:
     needs: [preflight, toolchain]   # v1.24 (CA m749, m751 (a)); v1.29.3; v1.34; v1.85.0
     # v1.29.3: on a schedule run, only on the schedule guard's `run`.
     # v1.80: a merge_group run skips it when a green PR run of the same tree proved it.
-    # CUSTOMIZE (trusted-firmware): not when the change touches an ESP32 path:
-    # esp32-qemu-test runs in the queue then and starts on this job's `built`.
+    # Tenant CI speed order 12-11: esp32-qemu-test needs preflight alone and
+    # reads no output of this job, so an ESP32 change no longer keeps a
+    # proven image job running in the queue.
     # v1.85.0: it waits for the toolchain job, which skips on a hit.
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && (needs.preflight.outputs.esp32 == 'true' || !contains(needs.preflight.outputs.mq_skip, ',image,')) }}   # v1.26
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) && !github.event.pull_request.draft && needs.preflight.outputs.verdict == 'run' && !contains(needs.preflight.outputs.mq_skip, ',image,') }}   # v1.26
     # CUSTOMIZE: give the stages honest headroom. A cold BuildKit cache builds
     # the three images in 55 min (run 55218); a warm one reuses them. Then lint
     # and build ~2, the module and cross-arch loops ~6 and trivy image ~5 (run
@@ -4110,8 +4111,9 @@ jobs:
       # forge registry, and builds only when both miss (scripts/ensure-image.sh).
       # On a GitHub-hosted runner no other job shares this daemon (esp32-build
       # builds or pulls its own), so only a self-hosted runner builds it here,
-      # for esp32-qemu-test, which shares its daemon. The legs start on
-      # `built`. CUSTOMIZE (trusted-firmware, DS-3166): a docs-only PR runs
+      # where a later esp32 job on the same host finds it on the daemon.
+      # `built` is no longer read (Tenant CI speed order 12-11: the
+      # esp32-qemu-test legs need preflight alone). CUSTOMIZE (trusted-firmware, DS-3166): a docs-only PR runs
       # `make lint` alone here, which needs only the toolchain image
       # (cppcheck), so it builds no esp32 image and never writes `built`: the
       # legs skip, and the gate reads them as `docs`. A failed `preflight`
@@ -5585,6 +5587,9 @@ jobs:
       IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
       IMAGE_TRUSTED_CLASS: ${{ github.event_name != 'push' && 'main' || '' }}
       IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    permissions:            # Tenant CI speed order 12-11: packages: read pulls main's image from ghcr.io
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -5653,6 +5658,11 @@ jobs:
         run: scripts/ci-registry-login.sh
 
       - name: Reuse the esp32 image
+        env:
+          # Tenant CI speed order 12-11: on github.com ensure-image.sh takes
+          # main's build of this content hash from ghcr.io (packages: read)
+          # before it builds; a miss builds, as before.
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public
@@ -5708,8 +5718,15 @@ jobs:
     # esp32-build); the queue adds this job's ~70 min, for ESP32 changes only. CI Gate fails a skipped run in the queue
     # when the change touched an ESP32 path.
     name: ESP32 QEMU Test [esp32-qemu-test]
-    needs: [image, preflight]   # v1.29.3
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.image.outputs.built == 'true' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.preflight.outputs.esp32 == 'true') || (github.event_name == 'push' && needs.preflight.outputs.verdict == 'run')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}
+    # Tenant CI speed order 12-11 (as esp32-build in v1.80): each leg takes
+    # or builds its own esp32 image (ensure-image.sh: the daemon, main's
+    # build from ghcr.io, a build), so it needs preflight alone and starts
+    # beside the image job, not after it. Merge queue run 48806778857 started
+    # the legs 15 to 19 min after preflight, behind the image job. The image
+    # job's `built` meant a run that is not docs-only and changes code, the
+    # verdict `run` and no draft; those terms stand here in its place.
+    needs: [preflight]   # v1.29.3; Tenant CI speed order 12-11
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.code_paths != 'false' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'merge_group' && needs.preflight.outputs.esp32 == 'true') || (github.event_name == 'push' && needs.preflight.outputs.verdict == 'run')) && (github.event_name != 'schedule' || needs.preflight.outputs.verdict == 'run') }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
     # CUSTOMIZE: run 245908: esp32-build 2 min; esp32-qemu-test's three QEMU
     # builds ~6, the esp32c3 run 34 (to 20:40:58; each OTA round ~6), and the
@@ -5747,6 +5764,9 @@ jobs:
       IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
       IMAGE_TRUSTED_CLASS: ${{ github.event_name != 'push' && 'main' || '' }}
       IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.target }}-${{ matrix.part }}
+    permissions:            # Tenant CI speed order 12-11: packages: read pulls main's image from ghcr.io
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -5815,6 +5835,11 @@ jobs:
         run: scripts/ci-registry-login.sh
 
       - name: Reuse the esp32 image
+        env:
+          # Tenant CI speed order 12-11: on github.com ensure-image.sh takes
+          # main's build of this content hash from ghcr.io (packages: read)
+          # before it builds; a miss builds, as before.
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public
@@ -5871,6 +5896,9 @@ jobs:
       IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
       IMAGE_TRUSTED_CLASS: ${{ github.event_name != 'push' && 'main' || '' }}
       IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    permissions:            # Tenant CI speed order 12-11: packages: read pulls main's image from ghcr.io
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -5988,6 +6016,11 @@ jobs:
       # cache dir, which it copies back out for the post step to save.
       - name: make optee-tools, optee-qemu (optee image)
         if: ${{ steps.host.outputs.hit != 'true' && steps.cache.outputs.cache-hit != 'true' }}
+        env:
+          # Tenant CI speed order 12-11: on github.com ensure-image.sh takes
+          # main's build of this content hash from ghcr.io (packages: read)
+          # before it builds; a miss builds, as before.
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}
         run: scripts/optee-stack-build.sh "$RUNNER_TEMP/optee-cache"
 
       # Host-local OP-TEE cache (v1.36): a copy renamed into place, so a
@@ -6083,6 +6116,9 @@ jobs:
             targets: integration-test-optee-xtest
           - leg: rest
             targets: integration-test-optee-xtest integration-test-optee-tachk
+    permissions:            # Tenant CI speed order 12-11: packages: read pulls main's image from ghcr.io
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -6215,6 +6251,11 @@ jobs:
         run: scripts/ci-registry-login.sh
 
       - name: Reuse the optee image
+        env:
+          # Tenant CI speed order 12-11: on github.com ensure-image.sh takes
+          # main's build of this content hash from ghcr.io (packages: read)
+          # before it builds; a miss builds, as before.
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public
