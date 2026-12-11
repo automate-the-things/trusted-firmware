@@ -3425,15 +3425,19 @@ jobs:
       # ESP32_PATHS is what
       # mk/arch/esp32-targets.mk's esp32-build and esp32-qemu-test read: FW_SRCS
       # (src/, src/hal/esp32), layer 0's component (boot/, boot/hal/esp32),
-      # include/, the ESP32 boards, the make files and the IDF project
-      # (mk/arch/esp32), tfwprov (sdk/go), suit-emit (tools/suit-emit), the
-      # QEMU harness and wirecheck (test/integration/esp32), the heartbeat app
-      # app-firmware-check builds and qemu_test.py boots (test/app/example,
-      # #1368), the esp32 image's
-      # inputs (mk/docker.mk ESP32_INPUTS) and the scripts and workflow the job
-      # runs. ESP32_PATHS_EXCLUDE takes out the other arches' HALs and make
-      # files, which no ESP32 build reads, and markdown. A failed diff fails
-      # this job, and the CI Gate with it.
+      # include/, the ESP32 boards, the IDF project (mk/arch/esp32) and the
+      # make files the build reads (the Makefile; mk/ firmware, boot, app, suit,
+      # docker, go, host, platform-bake and ccdeps.sh, not the stage, OP-TEE,
+      # integration, bench or release files), tfwprov (sdk/go's root package,
+      # serialport and cmd/tfwprov, go list -deps; no other sdk/go package),
+      # suit-emit (tools/suit-emit), the QEMU harness and wirecheck
+      # (test/integration/esp32), the heartbeat app app-firmware-check builds
+      # and qemu_test.py boots (test/app/example, #1368), the esp32 image's
+      # inputs (mk/docker.mk ESP32_INPUTS: the Dockerfile, not compose.yaml)
+      # and the scripts and workflow the job runs. ESP32_PATHS_EXCLUDE takes
+      # out the other arches' HALs, Go test files and markdown, which no ESP32
+      # build reads (#1560: sdk/go/ and mk/ whole selected it on most PRs). A
+      # failed diff fails this job, and the CI Gate with it.
       - name: Does any changed file feed the ESP32 build?
         id: esp32
         if: ${{ steps.guard.outputs.verdict != 'held' }}   # v1.67
@@ -3441,8 +3445,8 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}  # #1348: merge_group diffs as a PR
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EVENT: ${{ github.event_name }}
-          ESP32_PATHS: '^(src/|boot/|include/|boards/esp32|mk/|Makefile$|sdk/go/|tools/suit-emit/|test/integration/esp32/|test/app/example/|xkms/go\.(mod|sum)$|build/docker/devcontainer/|scripts/(tool-pins|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|\.github/workflows/ci\.yml$)'
-          ESP32_PATHS_EXCLUDE: '^(src/hal/(avr|cortex-m)/|boot/hal/(avr|cortex-m|host)/|mk/arch/(avr|cortex-m))|\.md$'
+          ESP32_PATHS: '^(src/|boot/|include/|boards/esp32|Makefile$|mk/(arch/esp32|(app|boot|docker|firmware|go|host|platform-bake|suit)\.mk$|ccdeps\.sh$)|sdk/go/([^/]+\.go$|go\.(mod|sum)$|serialport/|cmd/tfwprov/)|tools/suit-emit/|test/integration/esp32/|test/app/example/|xkms/go\.(mod|sum)$|build/docker/devcontainer/Dockerfile$|scripts/(tool-pins|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|\.github/workflows/ci\.yml$)'
+          ESP32_PATHS_EXCLUDE: '^(src/hal/(avr|cortex-m)/|boot/hal/(avr|cortex-m|host)/)|_test\.go$|\.md$'
         run: |
           esp32=false
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
