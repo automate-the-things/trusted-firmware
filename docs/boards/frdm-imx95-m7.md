@@ -100,7 +100,7 @@ exists off the board. A row that is not this board's says why.
 | `host-sdk` | shipped | not this board's | 2026-11-20 | host side; reaches the board over the wire protocol | — |
 | `xkms-adapter` | in progress | not this board's | 2026-11-20 | the AVR backend for go-xkms | — |
 | `ethernet-transport` | in progress | not this board's | 2026-11-20 | the AVR boards' W5x00 transport; the M7's Ethernet is the design's question 14 | — |
-| `cortex-m` | in progress | not run | 2026-11-20 | built in `firmware-matrix`; QEMU has no i.MX 95 (the design, section 9.5) | #161 |
+| `cortex-m` | in progress | not run | 2026-11-20 | built in CI's `make firmware BOARD=frdm-imx95-m7 (toolchain image)` step; QEMU has no i.MX 95 (the design, section 9.5) | #161 |
 | `stm32h5` | in progress | not this board's | 2026-11-20 | another Cortex-M board | — |
 | `secure-element-se05x` | future | not this board's | 2026-11-20 | an element tier; this board's key tier is the enclave | — |
 | `optiga-trust-m` | future | not this board's | 2026-11-20 | an element tier; this board's key tier is the enclave | — |
