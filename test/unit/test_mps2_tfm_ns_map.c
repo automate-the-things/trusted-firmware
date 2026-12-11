@@ -87,6 +87,38 @@ static void test_secure_map_is_unchanged(void)
 
 #endif
 
+#if defined(TFW_MPS2_TFM_NS)
+
+/* The IoT Kit's Secure aliases set address bit 28 (0x1xxxxxxx code,
+ * 0x3xxxxxxx RAM, 0x5xxxxxxx peripherals); none of the four may carry it. */
+static int is_secure_alias(unsigned long addr)
+{
+    return (addr & 0x10000000uL) != 0u;
+}
+
+static void test_the_four_are_upstream_non_secure_values(void)
+{
+    /* platform_retarget.h CMSDK_TIMER0_BASE_NS */
+    TEST_ASSERT_EQUAL_HEX32(0x40000000uL, TFW_MPS2_TIMER0_BASE);
+    /* region_defs.h NS_CODE_START, 0x180400 in this build (mk/host.mk) */
+    TEST_ASSERT_EQUAL_HEX32(0x00180400uL, TFW_APP_REGION_BASE);
+    /* region_defs.h NS_DATA_START + NS_DATA_SIZE, less the 4 KiB block */
+    TEST_ASSERT_EQUAL_HEX32(0x281FF000uL, TFW_CM_PLATFORM_BASE);
+    /* the 0x42000-byte store just below it */
+    TEST_ASSERT_EQUAL_HEX32(0x281BD000uL, TFW_OTA_STORE_MEM_BASE);
+
+    TEST_ASSERT_FALSE(is_secure_alias(TFW_MPS2_TIMER0_BASE));
+    TEST_ASSERT_FALSE(is_secure_alias(TFW_APP_REGION_BASE));
+    TEST_ASSERT_FALSE(is_secure_alias(TFW_APP_REGION_BASE + TFW_APP_REGION_SIZE - 1u));
+    TEST_ASSERT_FALSE(is_secure_alias(TFW_CM_LOAD_APP_AT));
+    TEST_ASSERT_FALSE(is_secure_alias(TFW_CM_PLATFORM_BASE));
+    TEST_ASSERT_FALSE(is_secure_alias(TFW_CM_LOAD_PLATFORM_AT));
+    TEST_ASSERT_FALSE(is_secure_alias(TFW_OTA_STORE_MEM_BASE));
+    TEST_ASSERT_FALSE(is_secure_alias(TFW_OTA_STORE_MEM_BASE + TFW_OTA_STORE_MEM_SIZE - 1u));
+}
+
+#endif
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -95,6 +127,7 @@ int main(void)
     RUN_TEST(test_app_region_is_tf_m_ns_code_start);
     RUN_TEST(test_platform_block_is_in_ns_data);
     RUN_TEST(test_store_is_in_ns_data_below_the_block);
+    RUN_TEST(test_the_four_are_upstream_non_secure_values);
 #else
     RUN_TEST(test_secure_map_is_unchanged);
 #endif
