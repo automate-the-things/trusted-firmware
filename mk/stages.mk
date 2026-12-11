@@ -121,8 +121,8 @@ integration-test-tools:
 #      __DATE__ and test-sleep greps and the arch-leak gate), verify-vendor (the vendored
 #      code's hashes) and releasability.
 #   Go, every module in GO_MODULES: gofmt and vet (sdk-lint, go-vet), gosec,
-#      govulncheck, golangci-lint with .golangci.yml, go mod verify (sdk-verify,
-#      go-mod-verify), and sdk/go's Layer 0 invariant.
+#      govulncheck, golangci-lint with .golangci.yml, go mod verify
+#      (go-mod-verify, sdk/go included), and sdk/go's Layer 0 invariant (sdk-verify).
 #   Both: trivy fs --scanners secret over the tree (secrets-scan).
 #
 # security is security-novuln and vuln (ci-template v1.42, owner ruling 742
@@ -158,14 +158,20 @@ vuln: security-tools go-govulncheck xkms-vuln
 security-tools:
 	$(call require-tools,cppcheck $(GO) gosec govulncheck golangci-lint trivy git)
 
-# sdk-lint and sdk-verify cover sdk/go; these cover every module in GO_MODULES.
+# sdk-lint covers sdk/go; go-vet covers every other module in GO_MODULES.
 go-vet:
 	@set -e; for d in $(filter-out $(SDK_DIR),$(GO_MODULES)); do \
 	  out=$$(cd $$d && gofmt -l .); if [ -n "$$out" ]; then echo "$$d: gofmt:"; echo "$$out"; exit 1; fi; \
 	  (cd $$d && $(GO) vet$(call go-tags,-tags) ./...); echo "$$d: gofmt and vet clean"; done
 
+# go-mod-verify: `go mod verify` for every module in GO_MODULES, sdk/go
+# included. It reads the module cache and the network, so no pull-request target runs it:
+# ci.yml's Lint job skips it (-o go-mod-verify) and scans.yml runs it nightly
+# (ci-template v1.80). sdk/go's is here too, not in sdk-verify, which a pull
+# request runs (ci-template v1.86.0); xkms/'s is xkms-security's, which a pull
+# request skips and scans.yml runs on its own.
 go-mod-verify:
-	@set -e; for d in $(filter-out $(SDK_DIR),$(GO_MODULES)); do (cd $$d && $(GO) mod verify); done
+	@set -e; for d in $(GO_MODULES); do (cd $$d && $(GO) mod verify); done
 
 go-gosec:
 	@fail=0; for d in $(GO_MODULES); do echo "--- gosec $$d"; \

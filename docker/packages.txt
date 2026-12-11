@@ -38,6 +38,7 @@ gcovr            # [toolchain] coverage, with the 90% floor
 lcov             # [toolchain]
 
 python3
+python3-yaml     # [toolchain] PyYAML: the ci-template suites make scripts-test runs (scripts/test_ci_v186.py)
 python3-venv     # scripts/tfm-build.sh's venv for TF-M's pinned CMake, Ninja and Python tools (#608)
 
 openssl          # tfwctl auth's external signer: the operator key is read only in

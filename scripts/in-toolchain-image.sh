@@ -136,7 +136,14 @@ elif [ "$cache" = on ]; then
   main="${prefix}cache-main"
   seed=
   if [ "$class" != main ]; then
-    seed="for k in gobuild golangci gomod; do [ -n \"\$(ls -A /c/\$k 2>/dev/null)\" ] || [ ! -d /m/\$k ] || cp -a /m/\$k/. /c/\$k/ 2>/dev/null || true; done; "
+    # v8 (ci-template v1.85.3 (3)): a pr or mq volume is seeded from main's
+    # when it is empty, or nearly empty: under 512 MiB and under a quarter of
+    # main's (a run that wrote a little before main's cache existed would
+    # otherwise keep its class cold for good). The sizes are du's KiB.
+    seed="for k in gobuild golangci gomod; do [ -d /m/\$k ] || continue; "
+    seed+="c=\$(du -sk /c/\$k 2>/dev/null | cut -f1); m=\$(du -sk /m/\$k 2>/dev/null | cut -f1); "
+    seed+="if [ -z \"\$(ls -A /c/\$k 2>/dev/null)\" ] || { [ \"\${c:-0}\" -lt 524288 ] && [ \$((\${c:-0} * 4)) -lt \"\${m:-0}\" ]; }; then "
+    seed+="cp -a /m/\$k/. /c/\$k/ 2>/dev/null || true; fi; done; "
   fi
   margs=()
   if [ -n "$seed" ]; then
