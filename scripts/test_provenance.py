@@ -272,95 +272,87 @@ class LowSlotBoards(unittest.TestCase):
                     build_manifest(text, board)
 
 
-# The fixture at frdm-imx95-m7's application slot, 0x00008000: GAP_HEX with each
-# record's address moved up by 0x8000, so the same bytes from the slot's base.
-ITCM_SLOT_HEX = SLOT_8000_HEX
-# tfw-boot's region at the ITCM's base, below the slot.
-ITCM_BOOT_REGION_HEX = ":01000000AA55\n:00000001FF\n"
-# The first byte past the 192 KiB slot, 0x00038000 (the platform block's side).
-ITCM_PAST_SLOT_HEX = ":020000040003F7\n:01800000AAD5\n:00000001FF\n"
-# IMX_BOOT=1's region, 192 KiB from ITCM 0: its last byte, 0x0002FFFF, and the
-# first byte past it, 0x00030000, which is inside the slot's region.
-ITCM_BOOT_LAST_HEX = ":020000040002F8\n:01FFFF00AA57\n:00000001FF\n"
-ITCM_BOOT_PAST_HEX = ":020000040003F7\n:01000000AA55\n:00000001FF\n"
+# frdm-imx95-m7's application region, 192 KiB from ITCM 0 (#1440 slice 8,
+# AHAB alone): one byte at its base, its last byte, 0x0002FFFF, and the first
+# byte past it, 0x00030000.
+ITCM_BASE_HEX = ":01000000AA55\n:00000001FF\n"
+ITCM_LAST_HEX = ":020000040002F8\n:01FFFF00AA57\n:00000001FF\n"
+ITCM_PAST_HEX = ":020000040003F7\n:01000000AA55\n:00000001FF\n"
 
 
 class ItcmSlotBoard(unittest.TestCase):
-    """frdm-imx95-m7: the application slot at 0x00008000 in the M7's ITCM,
-    tfw-boot's region below it. Its profile.mk sets FWHASH_BASE, FWHASH_SIZE
+    """frdm-imx95-m7: the application at the M7's ITCM base, 0x00000000, where
+    the System Manager starts the boot container's M7 image (AHAB alone, #1440
+    slice 8; no tfw-boot region). Its profile.mk sets FWHASH_BASE, FWHASH_SIZE
     and F_CPU as board_profile.h's TFW_APP_REGION_BASE, TFW_APP_REGION_SIZE
-    and TFW_CM_CPU_HZ (#49). IMX_BOOT=1 (#473) moves FWHASH_BASE with APP_BASE
-    to ITCM 0; board_profile.h keeps the slot's."""
+    and TFW_CM_CPU_HZ (#49). IMX_BOOT=1 (#473) is the same layout without the
+    remoteproc resource table."""
 
-    def test_a_slot_image_measures_from_the_slot_base(self):
-        m, image = build_manifest(ITCM_SLOT_HEX, "frdm-imx95-m7")
+    def test_an_image_measures_from_the_itcm_base(self):
+        m, image = build_manifest(GAP_HEX, "frdm-imx95-m7")
         self.assertEqual(m["fwhash_sha256"], GAP_MEASUREMENT)
         self.assertEqual(m["image_len"], 0x120)
         self.assertEqual(hashlib.sha256(image).hexdigest(), GAP_MEASUREMENT)
-        self.assertIn("(0x00008000 on this board)", m["note"])
+        self.assertIn("(0x00000000 on this board)", m["note"])
         self.assertEqual((m["arch"], m["f_cpu_hz"]), ("cortex-m", 800000000))
-
-    def test_a_record_outside_the_slot_writes_no_manifest(self):
-        for text in (ITCM_BOOT_REGION_HEX, ITCM_PAST_SLOT_HEX, GAP_HEX):
-            with self.subTest(text=text), self.assertRaises(AssertionError):
-                build_manifest(text, "frdm-imx95-m7")
 
     def test_an_imx_boot_image_measures_from_the_itcm_base(self):
         # IMX_BOOT=1 (#473): the boot container's image, linked at ITCM 0.
         with tempfile.TemporaryDirectory() as build_dir:
-            m, image = build_manifest(ITCM_BOOT_REGION_HEX, "frdm-imx95-m7",
+            m, image = build_manifest(ITCM_BASE_HEX, "frdm-imx95-m7",
                                       "IMX_BOOT=1", "BUILD_DIR=" + build_dir)
         self.assertIn("(0x00000000 on this board)", m["note"])
         self.assertEqual(m["image_len"], 1)
         self.assertEqual(m["fwhash_sha256"], hashlib.sha256(image).hexdigest())
 
     def test_imx_boot_in_the_default_build_dir_is_refused(self):
-        # make tracks no flag: build/ would reuse the ELF linked at the slot.
+        # make tracks no flag: build/ would reuse the ELF with the resource table.
         with self.assertRaisesRegex(AssertionError, "IMX_BOOT=1.*BUILD_DIR"):
-            build_manifest(ITCM_BOOT_REGION_HEX, "frdm-imx95-m7", "IMX_BOOT=1")
+            build_manifest(ITCM_BASE_HEX, "frdm-imx95-m7", "IMX_BOOT=1")
 
     def test_imx_boot_in_the_default_build_dir_is_refused_however_spelled(self):
         # The guard compares paths, not strings: a trailing slash is build/.
         for d in ("build/", "./build", "build//", os.path.join(_ROOT, "build")):
             with self.subTest(build_dir=d):
                 with self.assertRaisesRegex(AssertionError, "IMX_BOOT=1.*BUILD_DIR"):
-                    build_manifest(ITCM_BOOT_REGION_HEX, "frdm-imx95-m7",
+                    build_manifest(ITCM_BASE_HEX, "frdm-imx95-m7",
                                    "IMX_BOOT=1", "BUILD_DIR=" + d)
 
-    def test_an_imx_boot_image_measures_to_the_end_of_its_region_and_no_further(self):
+    def test_an_image_measures_to_the_end_of_its_region_and_no_further(self):
         # FWHASH_SIZE is FLASH_BUDGET, the 192 KiB the image is linked into
-        # (__tfw_text_size): the region is [0, 0x30000) under IMX_BOOT=1.
+        # (__tfw_text_size): the region is [0, 0x30000) in both modes.
         with tempfile.TemporaryDirectory() as build_dir:
-            m, image = build_manifest(ITCM_BOOT_LAST_HEX, "frdm-imx95-m7",
-                                      "IMX_BOOT=1", "BUILD_DIR=" + build_dir)
-            self.assertEqual(m["image_len"], 196608)
-            self.assertEqual(m["fwhash_sha256"], hashlib.sha256(image).hexdigest())
-            with self.assertRaises(AssertionError):
-                build_manifest(ITCM_BOOT_PAST_HEX, "frdm-imx95-m7",
-                               "IMX_BOOT=1", "BUILD_DIR=" + build_dir)
-            # The same byte is inside the slot's region, so the refusal above
-            # is the ITCM-0 region's end.
-            m, _ = build_manifest(ITCM_BOOT_PAST_HEX, "frdm-imx95-m7")
-            self.assertEqual(m["image_len"], 0x28001)
+            for make_vars in ((), ("IMX_BOOT=1", "BUILD_DIR=" + build_dir)):
+                with self.subTest(make_vars=make_vars):
+                    m, image = build_manifest(ITCM_LAST_HEX, "frdm-imx95-m7", *make_vars)
+                    self.assertEqual(m["image_len"], 196608)
+                    self.assertEqual(m["fwhash_sha256"], hashlib.sha256(image).hexdigest())
+                    with self.assertRaises(AssertionError):
+                        build_manifest(ITCM_PAST_HEX, "frdm-imx95-m7", *make_vars)
 
     def test_imx_boot_other_than_0_or_1_is_refused(self):
-        # A typo must not link the slot image silently.
+        # A typo must not build the image with the resource table silently.
         for v in ("yes", "true", "2"):
             with self.subTest(imx_boot=v):
                 with self.assertRaisesRegex(AssertionError, "IMX_BOOT is 0 or 1"):
-                    build_manifest(ITCM_BOOT_REGION_HEX, "frdm-imx95-m7",
+                    build_manifest(ITCM_BASE_HEX, "frdm-imx95-m7",
                                    "IMX_BOOT=" + v)
 
-    def test_imx_boot_links_the_application_at_the_itcm_base(self):
+    def test_the_application_links_at_the_itcm_base(self):
         # The linker's text base, not only the measurement's: the System
         # Manager starts the container's M7 image from the vector at ITCM 0.
         with tempfile.TemporaryDirectory() as build_dir:
-            for make_vars, base in (((), "0x00008000"),
-                                    (("IMX_BOOT=1", "BUILD_DIR=" + build_dir), "0x00000000")):
+            for make_vars in ((), ("IMX_BOOT=1", "BUILD_DIR=" + build_dir)):
                 with self.subTest(make_vars=make_vars):
                     flags = make_value("frdm-imx95-m7", "ARCH_FW_PLACEMENT_LDFLAGS", *make_vars)
-                    self.assertIn("--defsym=__tfw_text_base=" + base + " ", flags)
+                    self.assertIn("--defsym=__tfw_text_base=0x00000000 ", flags)
                     self.assertIn("--defsym=__tfw_text_size=196608 ", flags)
+
+    def test_no_tfw_boot_region_is_reserved(self):
+        # AHAB alone: no BOOT_* geometry, so no boot placement or load limit.
+        for name in ("BOOT_SECTION", "BOOT_BASE", "BOOT_BUDGET"):
+            with self.subTest(name=name):
+                self.assertEqual(make_value("frdm-imx95-m7", name).strip(), "")
 
     def test_imx_boot_and_the_slot_image_never_share_a_directory(self):
         # make tracks no flag: in one BUILD_DIR the ELF linked for the other

@@ -2498,7 +2498,13 @@ LINT_CPPCHECK = cppcheck --enable=warning,style,performance,portability \
 	          -DTFW_BOARD_HEADER='"board_profile.h"' -DTFW_PROGMEM= \
 	          -Iinclude -Isrc
 LINT_ARCH_RUNS := cortex-m:mps2-an505:mps2 cortex-m:stm32h573i-dk:stm32h5 cortex-m:nucleo-h563zi:stm32h5 cortex-m:rp2350-pico2w:rp2350 cortex-m:nrf54l15-dk:nrf54l cortex-m:frdm-mcxn947:mcxn94x cortex-m:frdm-imx95-m7:imx95
-lint-arch-dirs = src/hal/$(1) boot/hal/$(1) boards/$(2)
+# A board that builds no tfw-boot (TFW_BOOT_REGION_SIZE 0) leaves the boot HAL
+# out of its run: under its header the application region sits at 0, as under
+# the 328P's, and the boot HAL's findings would be about a build that does not
+# exist. The boot HAL is still analysed in the other rows of its architecture.
+# frdm-imx95-m7 boots under AHAB alone (#1440 slice 8).
+LINT_NO_BOOT_BOARDS := frdm-imx95-m7
+lint-arch-dirs = src/hal/$(1) $(if $(filter $(2),$(LINT_NO_BOOT_BOARDS)),,boot/hal/$(1)) boards/$(2)
 # A SoC whose HAL files are built only in a named row is analysed in that row:
 # the rp2350's PWM, converter, tone and flash EEPROM are PERIPH=1 only (the
 # SPEC gate, boards/rp2350-pico2w/profile.mk), and under the default header
