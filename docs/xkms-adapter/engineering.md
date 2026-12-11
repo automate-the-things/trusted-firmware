@@ -69,7 +69,8 @@ what CI runs.
    `TestDeviceAttest*` in `xkms/avr/device_attest_test.go`), and pins go-xkms
    `v0.55.0-alpha` where `xkms/go.mod` requires `v0.65.0-alpha`; correcting
    both touches `docs/SPEC.md` only and is proved by `git grep` finding the
-   names it states.
+   names it states. **Done:** the row names `TestDeviceAttest*` and go-xkms
+   `v0.65.0-alpha`; the owner approves the row text in review.
 2. **Done:** the comment on `enrollOnce` in `xkms/e2e/hw_enroll_test.go`
    named a DICE test that does not exist; it now names
    `TestSoftRootEnrollsThroughDeviceAttest01`, proved by `make xkms-e2e-soft`
