@@ -37,7 +37,8 @@ device does with it.
 | The upload helper: driving `OTA_*` on a device connection | trusted-firmware (`sdk/go`) | owns it |
 | Which device gets which image, when, in which wave; pausing a rollout; the confirm after attestation | go-trusted-platform (fleet policy, rollout, control plane) | none: states the seam |
 | The device-facing endpoint the device connects to | go-trusted-platform | none: states the seam |
-| Image bytes, their signed SUIT envelope and their signed CoRIM | go-quicbaas (reference-values store) | none: states the seam |
+| Image bytes and their signed SUIT envelope | go-quicbaas | none: states the seam |
+| The signed CoRIM of each image | go-xkms (reference-values store), reached through go-quicbaas | none: states the seam |
 | The image key and the manifest signer, per board id; CoRIM signing; appraisal of the post-update `FWHash` | go-xkms, reached through go-quicbaas | none: states the need |
 | Placing the verification key in the element's slot | go-xkms's provisioning seam row; `tfwprov` writes the slot on the bench | the bench write |
 | The permissions `ota.activate` and `ota.confirm` | qrdb (RBAC vocabulary), checked by go-trusted-platform | none: states the seam |
@@ -56,7 +57,7 @@ build (reproducible) ──► image + trailer v1 TBS (48 B) + SUIT manifest TBS
                      signed image + signed SUIT envelope + signed CoRIM
                               │      (one measurement in all three)
                               ▼
-                 go-quicbaas reference-values store
+     go-quicbaas (image, envelope) and go-xkms reference-values store (CoRIM)
                               │
    go-trusted-platform ───────┤ picks an image for (board id, application, profile)
    rollout                    │ checks the digest against the CoRIM and the envelope
