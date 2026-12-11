@@ -1,0 +1,102 @@
+# CUSTOMIZE (trusted-firmware): repository workflow, not a ci-template file.
+# The built OP-TEE stack (OPTEE_CACHE after make optee-tools and optee-qemu,
+# about 5 GB) is cached in the Actions cache under `optee-<make -s
+# optee-stack-key>`, the content hash of the pins and flags it is built from.
+# A pull request or merge queue run can restore only its own ref's caches and
+# main's; CI on main runs no job a merge queue run proved, so before this
+# workflow no run ever saved the stack on main and every pull request and
+# queue run that touched OP-TEE built it cold (about 60 minutes on a hosted
+# runner) before its xtest legs. This workflow saves it on main: on a push
+# that changes an input of the key, by hand, and weekly so the entry is never
+# evicted for age (seven days unread). A hit does nothing; a miss builds the
+# stack and the cache post step saves it. ci.yml's optee-stack job still
+# builds on a miss of its own, so nothing skips when this cache is absent.
+name: OP-TEE stack
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - mk/optee.mk
+      - scripts/optee-stack-build.sh
+      - .github/workflows/optee-stack.yml
+  schedule:
+    - cron: '17 3 * * 0'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  stack:
+    name: Save the OP-TEE stack on main
+    runs-on: ubuntu-latest
+    if: ${{ github.ref == 'refs/heads/main' }}
+    # A cold build took 57 to 65 minutes on a hosted runner (merge_group run
+    # 48778824371); ci.yml's optee-stack job keeps 180 for the same build.
+    timeout-minutes: 180
+    env:
+      CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
+      CI_CACHE_CLASS: main
+      IMAGE_CLASS: main
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Free the hosted runner's disk in the background
+        env:
+          CI_FREE_DISK_MIN_GB: ${{ vars.CI_FREE_DISK_MIN_GB }}
+        run: scripts/ci-free-disk.sh start
+
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one.
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: The OP-TEE stack key
+        id: pin
+        run: echo "key=$(make -s optee-stack-key)" >> "$GITHUB_OUTPUT"
+
+      # lookup-only: a hit downloads nothing and the job ends; a miss leaves
+      # the post step to save the build below on main.
+      - name: Look up the OP-TEE stack
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/optee-cache
+          key: optee-${{ steps.pin.outputs.key }}
+          lookup-only: true
+
+      - name: Wait for the freed disk
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        run: scripts/ci-free-disk.sh wait
+
+      - name: Log in to the forge registry
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        run: scripts/ci-registry-login.sh
+
+      - name: make optee-tools, optee-qemu (optee image)
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        run: scripts/optee-stack-build.sh "$RUNNER_TEMP/optee-cache"
+
+      - name: Tear down
+        if: always()
+        run: rm -rf "${RUNNER_TEMP:?}/docker-config"
+
+  failure-issue:
+    name: Failure issue
+    needs: [stack]
+    if: ${{ always() && github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/failure-issue.yml
+    with:
+      needs: ${{ toJSON(needs) }}
