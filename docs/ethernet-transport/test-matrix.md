@@ -19,7 +19,7 @@ and test that proves it, or why it is open. Audited 2026-11-13.
 | A device reaches the network, enrols (device-attest-01, through go-trusted-platform) and attests without a serial host | open: needs the Mega's enrolment run over Ethernet against go-trusted-platform's device-facing endpoint on the bench; the [2026-10-21 run](#the-mega-over-tcp-on-the-bench-network-block-2026-10-21-171) stopped at the board not answering on the bench block (#171) |
 | The hardware TCP/IP stack carries the existing frames unchanged over a TCP connection the device opens | `test/unit/test_link_eth.c` `test_a_frame_over_ethernet_is_answered_over_ethernet`; `sdk/go/cmd/tfwctl/e2e_ethernet_test.go` `TestEthernetDeviceAnswersCapsOverTCP` (the device dials the listener) |
 | Frames, command ids and wire vectors do not change | one framer for both links (`src/proto/link_eth.c`, `link_serial.c`); `e2e_ethernet_test.go` `TestEthernetAndSerialAreAnsweredSideBySide`; the wire vectors' tests (`sdk/go/cmd/tfwctl/e2e_wire_test.go`) are unchanged by this row |
-| The Ethernet link accepts only attestation and enrolment, the allow-list widened by item 48 to the staging ids 0x68–0x6B | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceAdmitsTheOTAIdsOverTCP`, `TestEthernetDeviceRefusesAuthAndOTAActivateOverTCP` |
+| The Ethernet link accepts only attestation and enrolment, and the staging ids 0x68–0x6B the OTA ADR's decision 8 added (owner answer 8) | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceAdmitsTheOTAIdsOverTCP`, `TestEthernetDeviceRefusesAuthAndOTAActivateOverTCP` |
 | Provisioning and the capabilities stay on serial | `test_link_eth.c` `test_serial_admits_every_command`, `test_events_go_to_serial_only`; `e2e_ethernet_test.go` `TestEthernetNetworkBlockReadsBackOverSerial` |
 | One driver file per controller, chosen by the board profile, over the HAL's SPI | `src/net/w5100.c`, `src/net/w5500.c`; `ETH_CHIP` in `boards/*/profile.mk`, checked against `src/net/*.c` by `mk/firmware.mk`; `test_w5100`, `test_w5500` (each chip's driver and the wrong-chip refusal against `test/model/w5x00_model.c` behind the mock SPI) |
 | No IP stack, TLS or ACME client of ours on the device | the controller's sockets only (`include/tfw/eth.h`, `src/net/w5x00.c`); the ACME client is go-trusted-platform's |
@@ -77,12 +77,20 @@ W5100, `CRYPTO=auto`), with the example application linked so APP_INFO has a
 profile to answer, under simavr against the W5100 model, with the harness
 as the TCP peer the device dials, and checks CAPS, APP_INFO and the
 attestation ids are answered, SYS_INFO, OTA_AUTH and OTA_ACTIVATE are refused
-with the connection kept, and serial answers beside it (#55). Its `net-dhcp`
+with the connection kept, and serial answers beside it (#55). The same checks
+run on the Mega's `ETH_CHIP=w5500` image (Shield 2's part) against the model's
+W5500 framing, so both chips' drivers answer under simavr. Its `net-dhcp`
 mode runs the Mega's `ETH=1 DHCP=1` image with the harness as DHCP server:
 the lease is taken after a probe, the device dials from it, and the T1
 renewal goes out on socket 1 with the connection held; it is not slice 2's
-board measurement, and `DHCP=1` stays off by default. It is not the
-board proof: the items below still need the board.
+board measurement, and `DHCP=1` stays off by default. Its `net-identity` mode
+rehearses item 7 the same way on the soft-root image (`ETH=1`, `CRYPTO=soft`),
+which links no alias certificate and no ATTEST_CSR: the whole 164-byte
+evidence read over TCP verifies, before and after a reset, under the DeviceID
+P-256 key the harness derives from the UDS, with AlgID 0x11, the nonce asked
+and the provisioned serial; evidence from the same image under another UDS
+fails under that key. None of these is the board proof: the items below,
+item 7 among them, still need the board.
 
 1. **Flash.** The Ethernet image is built for the board's shield and flashed;
    its size-check passes.

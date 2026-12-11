@@ -93,6 +93,61 @@ static void test_a_second_seed_is_the_first(void)
     TEST_ASSERT_EACH_EQUAL_HEX8(0x00u, tfw_mock_handoff(), TFW_BOOT_HANDOFF_LEN);
 }
 
+/* --uds: 64 hex characters, any case, or nothing is taken. */
+static int uds_option(char *hex, int argc)
+{
+    char  opt[] = "--uds";
+    char *argv[] = { opt, hex };
+
+    return tfwsim_tier_option(argc, argv);
+}
+
+static void test_a_uds_without_its_value_fails(void)
+{
+    char hex[] = "";
+
+    TEST_ASSERT_EQUAL_INT(-1, uds_option(hex, 1));
+}
+
+static void test_a_uds_of_the_wrong_length_fails(void)
+{
+    char short_hex[] = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeef";
+    char long_hex[]  = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff0";
+
+    TEST_ASSERT_EQUAL_INT(-1, uds_option(short_hex, 2));
+    TEST_ASSERT_EQUAL_INT(-1, uds_option(long_hex, 2));
+}
+
+static void test_a_uds_with_a_non_hex_character_fails(void)
+{
+    char bad_hi[] = "g0112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    char bad_lo[] = "0g112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    char bad_end[] = "00112233445566778899aabbccddeeff00112233445566778899aabbccddee:f";
+
+    TEST_ASSERT_EQUAL_INT(-1, uds_option(bad_hi, 2));
+    TEST_ASSERT_EQUAL_INT(-1, uds_option(bad_lo, 2));
+    TEST_ASSERT_EQUAL_INT(-1, uds_option(bad_end, 2));
+}
+
+/* Last: a good --uds stays set for the rest of the process. */
+static void test_a_uds_in_any_case_is_taken_and_seeds_the_device(void)
+{
+    char hex[] = "00112233445566778899aAbBcCdDeEfF00112233445566778899AABBCCDDEEFF";
+    static uint8_t ee[0x10000];
+    uint8_t ho[TFW_BOOT_HANDOFF_LEN];
+    size_t  ee_n = tfw_mock_eeprom_size();
+
+    TEST_ASSERT_TRUE(ee_n <= sizeof ee);
+    TEST_ASSERT_EQUAL_INT(2, uds_option(hex, 2));
+    memcpy(ee, tfw_mock_eeprom(), ee_n);
+    memcpy(ho, tfw_mock_handoff(), sizeof ho);
+
+    tfwsim_tier_seed();
+
+    TEST_ASSERT_TRUE(memcmp(ee, tfw_mock_eeprom(), ee_n) != 0 ||
+                     memcmp(ho, tfw_mock_handoff(), sizeof ho) != 0);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -100,5 +155,9 @@ int main(void)
     RUN_TEST(test_the_usage_names_the_uds_option);
     RUN_TEST(test_the_seed_leaves_the_reset_device_as_it_was);
     RUN_TEST(test_a_second_seed_is_the_first);
+    RUN_TEST(test_a_uds_without_its_value_fails);
+    RUN_TEST(test_a_uds_of_the_wrong_length_fails);
+    RUN_TEST(test_a_uds_with_a_non_hex_character_fails);
+    RUN_TEST(test_a_uds_in_any_case_is_taken_and_seeds_the_device);
     return UNITY_END();
 }

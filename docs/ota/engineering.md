@@ -84,10 +84,10 @@ CI runs. "none" means this audit found no test that proves it.
 
 Nothing is built for this until a ruling admits it.
 
-- **What the allow-list says.** `tfw_link_admits` (`src/proto/link_eth.c`)
+- **What the allow-list says.** `tfw_link_eth_allows` (`src/proto/link_eth.h`)
   admits, over TCP, `CAPS`, `APP_INFO`, the three attestation reads and the four
   staging ids `OTA_BEGIN` to `OTA_STATUS` (0x68 to 0x6B). The ADR's decision 8
-  narrowed it this way (owner item 48 on #55). `OTA_AUTH` (0x61, 0x62),
+  added the four (owner answer 8), and owner item 48 on #55 kept the rest off. `OTA_AUTH` (0x61, 0x62),
   `OTA_ACTIVATE` (0x6D) and `OTA_CONFIRM` (0x6E) are serial only: over TCP they
   answer `TFW_ERR_UNKNOWN_CMD`, which `TestE2EOTAControlIsSerialOnly` pins. The
   harness's network leg stages over TCP and activates over the UART
