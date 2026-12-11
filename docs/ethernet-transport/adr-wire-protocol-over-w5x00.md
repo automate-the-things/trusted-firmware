@@ -138,7 +138,7 @@ The Ethernet link accepts exactly these commands:
   well; the owner's ruling on issue #55 (item 48, 2026-10-17) kept those off
   the list, so they answer `TFW_ERR_UNKNOWN_CMD` over
   Ethernet like any other id off the list (`test/unit/test_link_eth.c`,
-  `test_an_update_command_past_0x6b_is_answered_unknown_over_ethernet`). No
+  `test_every_id_off_the_list_is_answered_unknown_over_ethernet`). No
   status code and no command id changed.
 
 ### 3. Addressing
