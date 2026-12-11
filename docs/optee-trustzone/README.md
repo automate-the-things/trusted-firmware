@@ -246,7 +246,8 @@ identity has its own command set. The rules live in
 - **Handles.** A handle is 16 bytes: 8 from the TA's random source, so it
   cannot be guessed, then the instance's 64-bit serial (big-endian), so it is
   unique. If the source fails, `STORE` answers `TEE_ERROR_GENERIC` and keeps
-  nothing.
+  nothing. The serial is visible, so a client can tell how many `STORE`s all
+  clients together have made since boot; the handle stays unguessable.
 - **Own items only.** `FETCH`, `WIPE` and `LIST` act on the caller's own items.
   Another client's handle answers `TEE_ERROR_ITEM_NOT_FOUND`, exactly as one
   never handed out, so a caller cannot tell the two apart.
