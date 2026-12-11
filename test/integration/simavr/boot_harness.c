@@ -1014,6 +1014,43 @@ static void build_image(const elf_firmware_t *app, uint32_t version, long tamper
     build_image_for(app, version, (uint8_t)TFW_BOARD_ID, tamper_at);
 }
 
+/* A recorded running image: its body, image_len bytes, then the trailer as
+ * TFW_BOOT_TRAILER_ADDR holds it. Nothing is re-signed on the way in: the
+ * current tfw-boot verifies the trailer the release wrote. */
+static void save_image(const char *path)
+{
+    FILE *f = fopen(path, "wb");
+
+    if (f == NULL || fwrite(image, 1u, image_len, f) != image_len
+        || fwrite(&image[TFW_BOOT_TRAILER_ADDR], 1u, TFW_BOOT_TRAILER_LEN, f) != TFW_BOOT_TRAILER_LEN
+        || fclose(f) != 0) {
+        fprintf(stderr, "cannot write the image to %s\n", path);
+        exit(2);
+    }
+}
+
+static void load_image(const char *path)
+{
+    static uint8_t buf[TFW_BOOT_TRAILER_ADDR + TFW_BOOT_TRAILER_LEN + 1u];
+    FILE  *f = fopen(path, "rb");
+    size_t n;
+
+    if (f == NULL) {
+        fprintf(stderr, "cannot read %s\n", path);
+        exit(2);
+    }
+    n = fread(buf, 1u, sizeof buf, f);
+    (void)fclose(f);
+    if (n <= TFW_BOOT_TRAILER_LEN || n == sizeof buf) {
+        fprintf(stderr, "%s: %zu bytes is no image and trailer for this board\n", path, n);
+        exit(2);
+    }
+    memset(image, 0xFF, sizeof image);
+    image_len = (uint32_t)(n - TFW_BOOT_TRAILER_LEN);
+    memcpy(image, buf, image_len);
+    memcpy(&image[TFW_BOOT_TRAILER_ADDR], &buf[image_len], TFW_BOOT_TRAILER_LEN);
+}
+
 /*
  * The step budget of a store-row boot, the one that takes a staged image the
  * longest: the store pass, the copy and both measurements over the image last
@@ -2716,13 +2753,14 @@ static void bridge_until_reset(FILE *host, int *eof)
 }
 
 static void test_a_host_staged_image_runs_its_trial(elf_firmware_t *boot,
-                                                    elf_firmware_t *app, const char *out)
+                                                    elf_firmware_t *app, const char *out,
+                                                    const char *running)
 {
     static uint8_t stream[TFW_OTA_STORE_STAGE_LEN];
     char     tmp[4096];
     uint32_t total;
     FILE    *f, *host;
-    int      fd, eof = 0;
+    int      fd, up, eof = 0;
     tfw_boot_platform_t p;
 
     /* stdout is the UART from here on; the report goes to stderr. */
@@ -2747,12 +2785,26 @@ static void test_a_host_staged_image_runs_its_trial(elf_firmware_t *boot,
         exit(2);
     }
 
-    build_image(app, 2u, -1);
+    /* The running image is this build's, or, given one, an image recorded at
+     * an earlier release: the update from the previous release
+     * (docs/public-surfaces.md). */
+    if (running != NULL) {
+        printf("  the running image: %s\n", running);
+        load_image(running);
+    } else {
+        build_image(app, 2u, -1);
+    }
     tfw_nor_model_reset();
     nor_overrun = 0;
     build_eeprom_state(TFW_BOOT_STATE_GOOD, TFW_BOOT_OTA_IDLE);
     boot_with_store(boot, 2u);
-    check(run_until(app_booted, boot_store_budget()), "the running image boots, the store empty");
+    up = run_until(app_booted, boot_store_budget());
+    check(up, "the running image boots, the store empty");
+    if (!up) {
+        /* Nothing answers the host: end here, and its reads end at once. */
+        printf("FAIL: %d failure(s)\n", failures);
+        exit(1);
+    }
     from_device_n = 0u;
     bridge_until_reset(host, &eof);
 
@@ -3988,8 +4040,16 @@ int main(int argc, char **argv)
 
     /* The BOOT_STORE=1 row has no session in the boot, so the session tests
      * are not its tests; the row is named by the caller, mk/boot.mk. */
+    /* "image <file>": the running image the bridge boots, as a release records
+     * it (make boot-release-image), its body and then its trailer. */
+    if (argc > 4 && strcmp(argv[3], "image") == 0) {
+        build_image(&app, 2u, -1);
+        save_image(argv[4]);
+        printf("wrote %s: %u bytes and the trailer\n", argv[4], (unsigned)image_len);
+        return 0;
+    }
     if (argc > 4 && strcmp(argv[3], "bridge") == 0) {
-        test_a_host_staged_image_runs_its_trial(&boot, &app, argv[4]);
+        test_a_host_staged_image_runs_its_trial(&boot, &app, argv[4], argc > 5 ? argv[5] : NULL);
         store_bus_report();
         printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
         return failures ? 1 : 0;
