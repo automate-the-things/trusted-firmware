@@ -192,7 +192,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_dhcp_robust.c test/unit/test_w5x00_robust.c \
                            test/unit/test_link_dhcp.c \
                             test/unit/test_suit.c test/unit/test_suit_emit.c test/unit/test_suit_mutate.c test/unit/test_suit_integrated.c \
-                            test/unit/test_suit_integrated_mutate.c test/unit/test_suit_integrated_unbound.c \
+                            test/unit/test_suit_integrated_mutate.c test/unit/test_suit_integrated_unbound.c test/unit/test_suit_golden.c \
                             test/unit/test_suit_emit_mutate.c test/unit/test_tier_soft_mutate.c \
                             test/unit/test_eth_socket_mutate.c \
                            test/unit/test_ota_stage.c test/unit/test_ota_stage_mutate.c test/unit/test_ota_ctl_mutate.c test/unit/test_ota_mutate.c test/unit/test_appstate_mutate.c test/unit/test_ota_activate_mutate.c test/unit/test_ota_prev_mutate.c test/unit/test_ota_floor_eeprom_mutate.c test/unit/test_spi_nor.c test/unit/test_spi_nor_mutate.c test/unit/test_ota_info_atecc.c test/unit/test_ota_single.c test/unit/test_ota_single_mutate.c test/unit/test_ota_manifest.c \
@@ -373,11 +373,13 @@ SUIT_UNBOUND_CFLAGS := $(filter-out -DTFW_FEATURE_ATTEST=% -DTFW_FEATURE_ALIAS_C
                          $(subst -Iboards/$(HOST_BOARD) ,-Iboards/attiny85 ,$(HOST_CFLAGS)))
 $(HOST_DIR)/test_suit_integrated_unbound: CFLAGS_SUIT = $(SUIT_UNBOUND_CFLAGS)
 $(HOST_DIR)/test_suit_integrated: CFLAGS_SUIT = $(SUIT_TEST_CFLAGS)
+# The golden envelopes (docs/public-surfaces.md): files in test/data/suit/.
+$(HOST_DIR)/test_suit_golden: CFLAGS_SUIT = $(SUIT_TEST_CFLAGS) -DSUIT_GOLDEN_DIR='"$(CURDIR)/test/data/suit"'
 # The mutation test signs its cases with the build's emitter.
 $(HOST_DIR)/test_suit_integrated_mutate: CFLAGS_SUIT = $(SUIT_TEST_CFLAGS) -Itools/suit-emit
 $(HOST_DIR)/test_suit_integrated_mutate: tools/suit-emit/emit.c
 $(HOST_DIR)/test_suit_integrated $(HOST_DIR)/test_suit_integrated_mutate \
-$(HOST_DIR)/test_suit_integrated_unbound: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
+$(HOST_DIR)/test_suit_integrated_unbound $(HOST_DIR)/test_suit_golden: $(HOST_DIR)/%: test/unit/%.c $(ELEMENT_MODEL) \
                        src/core/suit.c src/core/suit_integrated.c \
                        boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
                        src/crypto/atecc608a/atecc.c \
@@ -1900,6 +1902,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_suit_integrated \
                     $(HOST_DIR)/test_suit_integrated_mutate \
                     $(HOST_DIR)/test_suit_integrated_unbound \
+                    $(HOST_DIR)/test_suit_golden \
                     $(HOST_DIR)/test_hsm_payload \
                     $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd $(HOST_DIR)/test_hsm_loop $(HOST_DIR)/test_hsm_record $(HOST_DIR)/test_hsm_record_fail $(HOST_DIR)/test_hsm_digest $(HOST_DIR)/test_uccs_v2 $(HOST_DIR)/test_verify_p256 \
                     $(HOST_DIR)/boot/test_boot_l0_esp32 $(HOST_DIR)/boot/test_boot_l0_esp32_rom \
