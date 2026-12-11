@@ -569,12 +569,16 @@ where only one fits, its image links one link file, chosen by its profile, as
   the element tier, as for `RESET` mode 1, and answers `TFW_ERR_AUTH_REQUIRED`
   (17) without one.
 - **The Ethernet allow-list.** The session is frame-level and
-  link-independent, but the narrowed list below keeps it on serial.
-  The Ethernet allow-list widens from `0x00`, `0x06`, `0x60`, `0x63`, `0x64` to
-  add `0x68`–`0x6B` and no more: the owner's ruling on issue #55 (item 48,
-  2026-10-17) narrowed the proposed `0x61`, `0x62` and `0x68`–`0x6E` to the four
-  staging commands, so the session, `OTA_INFO`, `OTA_ACTIVATE` and
-  `OTA_CONFIRM` stay on serial. **Settled**: a
+  link-independent, but the Ethernet allow-list keeps it on serial. This
+  decision widened the list from `0x00`, `0x06`, `0x60`, `0x63`, `0x64`
+  (`CAPS`, `APP_INFO`, `ATTEST`, `ATTEST_CERT`, `ATTEST_CSR`) by the four
+  staging commands `0x68`–`0x6B` (`OTA_BEGIN`, `OTA_DATA`, `OTA_END`,
+  `OTA_STATUS`) and no more, on owner answer 8 (`tfw_link_eth_allows`,
+  `src/proto/link_eth.h`). The proposal also listed `0x61`, `0x62` and
+  `0x6C`–`0x6E`; the owner's ruling on issue #55 (item 48, 2026-10-17) kept
+  them off the list, so the session, `OTA_INFO`, `OTA_ACTIVATE` and
+  `OTA_CONFIRM` stay on serial and answer `TFW_ERR_UNKNOWN_CMD` over
+  Ethernet. **Settled**: a
   session opened on a connection ends when that connection closes, as well as
   at reset, so a reconnecting peer starts unauthenticated (open question 8).
 - **`OTA_END`, then `OTA_ACTIVATE`.** `OTA_END` verifies the stream and leaves
@@ -1092,9 +1096,10 @@ reference value. A gap there is filed against go-xkms.
 - The new status code `TFW_ERR_BAD_STATE`, with its wire vector and the Go
   mirror. Done: `include/tfw/status.h`, `testdata/vectors.h`,
   `sdk/go/status.go`.
-- OTA commands over Ethernet: the allow-list widened to `0x68`–`0x6B` only, as
-  narrowed by the owner's ruling on issue #55 (item 48). Done:
-  `src/proto/link_eth.c`, `test/unit/test_link_eth.c`.
+- OTA commands over Ethernet: the allow-list widened by the four staging ids
+  `0x68`–`0x6B` (decision 8, owner answer 8); the owner's ruling on issue #55
+  (item 48) keeps `0x61`, `0x62` and `0x6C`–`0x6E` off it. Done:
+  `tfw_link_eth_allows` (`src/proto/link_eth.h`), `test/unit/test_link_eth.c`.
 - The provisioning seam: `tfwprov` writes go-xkms's exported key into the
   element's slot; mirror go-xkms's row in the SPEC once it lands.
 - The one trial: the watchdog arm in `tfw-boot`, and the deadline and the
