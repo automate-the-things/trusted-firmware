@@ -42,8 +42,8 @@ version. "none" means the surface has no version of its own today.
 | Provisioning record | `sdk/go/cmd/tfwprov/record.go` | `sdk/go/cmd/tfwprov/record.go:recordVersion = 1` (the record's `version` member; a record without it is version 1, and version 1 is written without it, so released records and readers are unchanged) | `sdk/go/cmd/tfwprov/record_golden_test.go` (records written by `tfwprov` in `sdk/go/cmd/tfwprov/testdata/records/`, named with the release that wrote them, read and rewritten byte for byte by the current `tfwprov`) |
 | Persistent layout: EEPROM platform block | `include/tfw/boot.h`, `sdk/go/platform.go` | `include/tfw/boot.h:TFW_BOOT_EE_VERSION = 2`, `sdk/go/platform.go:platformVersion = 2` | `sdk/go/platform_constants_test.go` |
 | Persistent layout: EEPROM network configuration | `include/tfw/eth.h`, `sdk/go/netcfg.go` | `include/tfw/eth.h:TFW_NETCFG_VERSION = 1`, `sdk/go/netcfg.go:netcfgVersion = 1` | `sdk/go/header_mirrors_test.go` |
-| Persistent layout: EEPROM boot records (confirm, update request, auth) | `include/tfw/boot.h` | none (each record has a magic, no version) | none yet |
-| Persistent layout: the external store | `src/core/ota_store.h`, `src/core/ota_stage.h` | none (the staged image carries its own trailer version) | none yet |
+| Persistent layout: EEPROM boot records (confirm, update request, auth) | `include/tfw/boot.h` | `include/tfw/boot.h:TFW_BOOT_RECORDS_VERSION = 1` (no version byte: the magic is the version slot, so a record with today's magic is version 1 and a later layout takes a new magic) | `test/unit/boot/test_boot_request.c` under `make boot-test` (the update-session request in `test/data/boot-records/`, named with the release that wrote it, honoured by the current tfw-boot) |
+| Persistent layout: the external store | `src/core/ota_store.h`, `src/core/ota_stage.h` | `include/tfw/boot.h:TFW_STAGE_MARK_VERSION = 1` for the MARK, authorization and mode byte (the magic is the version slot, as for the boot records); the staged image carries its own trailer version | `test/unit/boot/test_boot_stage.c` under `make boot-test` (the store's MARK, authorization and mode byte in `test/data/boot-records/`, named with the release that wrote them, taken by the current tfw-boot) |
 | Attestation evidence: ATTEST response | `include/tfw/protocol.h` | `include/tfw/protocol.h:TFW_ATTEST_VERSION = 1` | `sdk/go/attest_golden_test.go` (responses recorded from `tfwsim` in `sdk/go/testdata/attest/`, named with the release they were recorded at) |
 | Attestation evidence: alias certificate | `src/caps/alias.c`, `src/caps/alias_tmpl.h` | none (the claims-set version is chosen at link time: `src/caps/alias_tmpl_v1.c` or `src/caps/alias_tmpl_v2.c`) | `sdk/go/appevidence_test.go` |
 | Attestation evidence: UCCS claims | `src/caps/uccs_v2.h`, `sdk/go/appevidence.go` | `src/caps/uccs_v2.h:TFW_UCCS_VERSION = 2` | `sdk/go/appevidence_test.go` |
@@ -59,5 +59,7 @@ The guards row #1547 names that do not exist yet, one per line:
 - **Update from the previous release's image**: `tfwsim` boots the previous
   release's image, takes an OTA update to the current one, and reads its EEPROM
   and external store; an integration target beside the OTA tests.
-- **External store and EEPROM boot records**: a layout version, and golden
-  dumps from earlier releases read by the current image in `tfwsim`.
+- **EEPROM confirm request and ESP32 activate authorization**: golden
+  records read by the current tfw-boot (`confirm_requested` in
+  `boot/boot_swap.c` and `boot/hal/esp32/l0_gate.c`); their layout version,
+  `TFW_BOOT_RECORDS_VERSION`, is in place.
