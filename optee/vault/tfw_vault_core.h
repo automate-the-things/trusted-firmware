@@ -29,6 +29,8 @@ typedef struct tfw_vault_item tfw_vault_item_t;
 
 typedef struct {
     tfw_vault_item_t *items;
+    /* Handles of wiped items: no bytes, refused by every draw until fini. */
+    tfw_vault_item_t *retired;
     tfw_vault_id_t maint;
     tfw_vault_rng_fn rng;
     void *rng_ctx;

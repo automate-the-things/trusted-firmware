@@ -22,6 +22,8 @@
  * what its unprovisioned slot does, is asserted in test_boot_ed25519.c.
  */
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "unity.h"
 #include "boot_policy.h"
@@ -439,6 +441,61 @@ static void test_a_failed_pin_read_is_passed_on_and_nothing_is_verified(void)
     TEST_ASSERT_EQUAL_UINT(0u, g_verify_calls);
 }
 
+/* Golden signed images (docs/public-surfaces.md): each is the application
+ * region, IMAGE_LEN bytes, then its trailer, TFW_BOOT_TRAILER_LEN bytes, signed
+ * with this suite's key and named with the release that wrote it. The current
+ * boot code must parse each trailer, check its measurement and verify its
+ * signature: a change to the trailer layout or to what the signature covers
+ * fails here. TFW_RECORD_BOOT_GOLDENS=<release> writes this build's under that
+ * name first. */
+static const char *const IMAGE_GOLDENS[] = {
+    "v0.4.0-alpha-signed-image.bin",
+};
+
+static void test_every_golden_signed_image_is_accepted(void)
+{
+    const char *rel = getenv("TFW_RECORD_BOOT_GOLDENS");
+    static uint8_t img[IMAGE_LEN + TFW_BOOT_TRAILER_LEN + 1u];
+    uint8_t     expect[TFW_BOOT_MEASURE_LEN];
+    char        path[512];
+    size_t      i;
+    size_t      n;
+    FILE       *f;
+    tfw_boot_verdict_t v;
+
+    TEST_ASSERT_EQUAL_UINT(1u, TFW_BOOT_TRAILER_VERSION);
+    if (rel != NULL) {
+        install_signed_image(3u, 0x5Au);
+        memcpy(img, tfw_boot_mock_flash(), IMAGE_LEN);
+        memcpy(img + IMAGE_LEN, tfw_boot_mock_flash() + TFW_BOOT_TRAILER_ADDR, TFW_BOOT_TRAILER_LEN);
+        snprintf(path, sizeof path, "%s/%s-signed-image.bin", BOOT_IMAGES_GOLDEN_DIR, rel);
+        f = fopen(path, "wb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+        TEST_ASSERT_EQUAL_UINT(IMAGE_LEN + TFW_BOOT_TRAILER_LEN,
+                               fwrite(img, 1u, IMAGE_LEN + TFW_BOOT_TRAILER_LEN, f));
+        fclose(f);
+    }
+    for (i = 0u; i < sizeof IMAGE_GOLDENS / sizeof IMAGE_GOLDENS[0]; i++) {
+        snprintf(path, sizeof path, "%s/%s", BOOT_IMAGES_GOLDEN_DIR, IMAGE_GOLDENS[i]);
+        f = fopen(path, "rb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+        n = fread(img, 1u, sizeof img, f);
+        fclose(f);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(IMAGE_LEN + TFW_BOOT_TRAILER_LEN, n, path);
+
+        /* A device provisioned with this suite's key, then the golden image. */
+        install_signed_image(1u, 0x00u);
+        memset(tfw_boot_mock_flash(), 0xFF, IMAGE_LEN);
+        memcpy(tfw_boot_mock_flash(), img, IMAGE_LEN);
+        memcpy(tfw_boot_mock_flash() + TFW_BOOT_TRAILER_ADDR, img + IMAGE_LEN, TFW_BOOT_TRAILER_LEN);
+
+        TEST_ASSERT_EQUAL_INT_MESSAGE(TFW_OK, tfw_boot_evaluate(0u, &v), path);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(IMAGE_LEN, v.trailer.image_len, path);
+        tfw_sha256(img, IMAGE_LEN, expect);
+        TEST_ASSERT_EQUAL_UINT8_ARRAY_MESSAGE(expect, v.measurement, TFW_BOOT_MEASURE_LEN, path);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -463,5 +520,6 @@ int main(void)
     RUN_TEST(test_the_pin_check_accepts_the_matching_key);
     RUN_TEST(test_a_failing_key_seam_is_passed_on_and_nothing_is_verified);
     RUN_TEST(test_a_failed_pin_read_is_passed_on_and_nothing_is_verified);
+    RUN_TEST(test_every_golden_signed_image_is_accepted);
     return UNITY_END();
 }

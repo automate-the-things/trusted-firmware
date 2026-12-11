@@ -2,10 +2,13 @@
 # SPDX-License-Identifier: commercial
 """Tests for mk/arch/esp32-targets.mk's make logic (make scripts-test).
 
-Through a dry run (make -n) of the target itself, so they need no ESP-IDF and
-no QEMU: esp32-qemu-test runs its esp32c3 QEMU session to the end before it
-starts the esp32 one, neither backgrounded, so neither starves the other on a
-shared runner (#319), and the esp32 session still runs when esp32c3 fails."""
+Through a dry run (make -n) of the targets themselves, so they need no ESP-IDF
+and no QEMU: esp32-qemu-test runs esp32-qemu-test-esp32c3 to the end before it
+starts esp32-qemu-test-esp32, neither backgrounded, so neither QEMU starves the
+other on a shared runner (#319), and the esp32 run still runs when esp32c3's
+fails. Each machine's target builds the images its qemu_test.py run boots, and
+ESP_QEMU_PART narrows a run to some of its parts: CI's ESP32 QEMU Test legs,
+whose union is the whole of esp32-qemu-test (#1535)."""
 
 import os
 import re
@@ -14,9 +17,15 @@ import subprocess
 import tempfile
 import unittest
 
+from test_ci_workflow_text import load
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CI = os.path.join(REPO, ".github", "workflows", "ci.yml")
 
 QEMU_TEST = "test/integration/esp32/qemu_test.py"
+# Every part of qemu_test.py's --part, per machine: the esp32 has no
+# provisioning image (none tier).
+MACHINE_PARTS = {"esp32c3": {"ota", "gate", "prov"}, "esp32": {"ota", "gate"}}
 
 
 def make(*args):
@@ -28,55 +37,67 @@ def make(*args):
     return p.returncode, p.stdout
 
 
-def qemu_command():
-    """The one shell command of the dry run that runs the QEMU sessions."""
-    rc, out = make("-n", "esp32-qemu-test")
+def dry_run(target="esp32-qemu-test", *args):
+    """The dry run's lines, each shell command on one line."""
+    rc, out = make("-n", target, *args)
     if rc != 0:
-        raise AssertionError(f"make -n esp32-qemu-test: {out}")
-    commands = [c for c in out.replace("\\\n", " ").splitlines()
-                if QEMU_TEST in c]
-    if len(commands) != 1:
-        raise AssertionError(
-            f"want both {QEMU_TEST} runs in one shell command, "
-            f"got {len(commands)}: {commands}")
-    return commands[0]
+        raise AssertionError(f"make -n {target} {' '.join(args)}: {out}")
+    return out.replace("\\\n", " ").splitlines()
 
 
-class Esp32QemuTestRunsOneSessionAtATime(unittest.TestCase):
-
-    def test_esp32c3_runs_before_esp32(self):
-        runs = re.findall(re.escape(QEMU_TEST) + r" \S+ (\S+)", qemu_command())
-        self.assertEqual(runs, ["esp32c3", "esp32"])
-
-    def test_neither_session_is_backgrounded(self):
-        command = qemu_command()
-        self.assertNotRegex(command, r"(?<![&|>])&(?![&>])")
-        self.assertNotRegex(command, r"\bwait\b")
-
-    def test_each_failure_is_kept_and_esp32_still_runs(self):
-        command = qemu_command()
-        self.assertNotIn("&&", command)
-        for session in command.split(QEMU_TEST)[1:]:
-            self.assertRegex(session, r"\|\| rc=1;")
-        self.assertRegex(command, r"exit \$rc$")
+def qemu_commands(target="esp32-qemu-test", *args):
+    """Each shell command of the dry run that runs qemu_test.py, in order."""
+    return [c for c in dry_run(target, *args) if QEMU_TEST in c]
 
 
-def qemu_runs():
-    """Each qemu_test.py run of the dry run: {target: [its arguments]}."""
+def qemu_runs(target="esp32-qemu-test", *args):
+    """Each qemu_test.py run of the dry run: {machine: [its arguments]}."""
     runs = {}
-    for session in qemu_command().split(QEMU_TEST)[1:]:
-        args = session.split("||")[0].split()
-        runs[args[1]] = args
+    for command in qemu_commands(target, *args):
+        argv = command.split(QEMU_TEST, 1)[1].split()
+        runs[argv[1]] = argv
     return runs
 
 
-def build_lines():
+def build_lines(target="esp32-qemu-test", *args):
     """The esp32-build sub-make lines of the dry run, their variables split."""
-    rc, out = make("-n", "esp32-qemu-test")
-    if rc != 0:
-        raise AssertionError(f"make -n esp32-qemu-test: {out}")
-    return [line.split()[3:] for line in out.splitlines()
+    return [line.split()[3:] for line in dry_run(target, *args)
             if re.match(r"\S*make --no-print-directory esp32-build ", line)]
+
+
+class Esp32QemuTestRunsOneMachineAtATime(unittest.TestCase):
+
+    def test_esp32c3_runs_before_esp32(self):
+        runs = [c.split(QEMU_TEST, 1)[1].split()[1] for c in qemu_commands()]
+        self.assertEqual(runs, ["esp32c3", "esp32"])
+
+    def test_each_machine_target_runs_and_each_failure_is_kept(self):
+        tops = [c for c in dry_run() if c.startswith("rc=0;")]
+        self.assertEqual(len(tops), 1, tops)
+        self.assertRegex(
+            tops[0],
+            r"rc=0; \S*make --no-print-directory esp32-qemu-test-esp32c3 \|\| rc=1; +"
+            r"\S*make --no-print-directory esp32-qemu-test-esp32 \|\| rc=1; +exit \$rc$")
+
+    def test_no_run_is_backgrounded(self):
+        for command in qemu_commands() + [c for c in dry_run() if "rc=0;" in c]:
+            with self.subTest(command=command[:60]):
+                self.assertNotRegex(command, r"(?<![&|>])&(?![&>])")
+                self.assertNotRegex(command, r"\bwait\b")
+
+    def test_each_machine_target_runs_its_machine_alone(self):
+        for machine in MACHINE_PARTS:
+            with self.subTest(machine=machine):
+                self.assertEqual(list(qemu_runs(f"esp32-qemu-test-{machine}")), [machine])
+
+    def test_each_run_checks_the_qemu_version_first(self):
+        for machine in MACHINE_PARTS:
+            with self.subTest(machine=machine):
+                lines = dry_run(f"esp32-qemu-test-{machine}")
+                check = [i for i, c in enumerate(lines) if "qemu-system-riscv32 --version" in c]
+                run = [i for i, c in enumerate(lines) if QEMU_TEST in c]
+                self.assertEqual(len(check), 1, lines)
+                self.assertLess(check[0], run[0])
 
 
 class Esp32QemuTestBootsTheExampleApplication(unittest.TestCase):
@@ -111,6 +132,74 @@ class Esp32QemuTestBootsTheExampleApplication(unittest.TestCase):
         for key, skips in want.items():
             with self.subTest(build=key):
                 self.assertEqual("ESP_APP_EXAMPLE=0" in builds[key], skips)
+
+
+class Esp32QemuParts(unittest.TestCase):
+    """ESP_QEMU_PART: qemu_test.py's --part, and only the images the parts
+    boot. With none, every part and every image, as before #1535."""
+
+    def builds(self, machine, part):
+        return sorted(" ".join(line) for line in
+                      build_lines(f"esp32-qemu-test-{machine}", f"ESP_QEMU_PART={part}"))
+
+    def test_no_part_passes_no_selector(self):
+        for command in qemu_commands():
+            self.assertNotIn("--part", command)
+
+    def test_the_part_reaches_the_run(self):
+        for machine, parts in MACHINE_PARTS.items():
+            for part in sorted(parts) + ["ota,gate"]:
+                with self.subTest(machine=machine, part=part):
+                    args = qemu_runs(f"esp32-qemu-test-{machine}", f"ESP_QEMU_PART={part}")[machine]
+                    self.assertEqual(args[-1], f"--part={part}")
+
+    def test_each_part_builds_the_images_it_boots(self):
+        c3 = "BOARD=esp32-qemu ESP_TARGET=esp32c3"
+        want = {
+            ("esp32c3", "ota"): [f"{c3} ESP_APP_EXAMPLE=0"],
+            ("esp32c3", "gate"): [c3],
+            ("esp32c3", "prov"): [f"{c3} ESP_APP_EXAMPLE=0", f"{c3} PROVISION=1 ESP_APP_EXAMPLE=0"],
+            ("esp32", "ota"): ["BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0"],
+            ("esp32", "gate"): ["BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0"],
+        }
+        for (machine, part), builds in want.items():
+            with self.subTest(machine=machine, part=part):
+                self.assertEqual(self.builds(machine, part), sorted(builds))
+
+
+class Esp32QemuJobLegs(unittest.TestCase):
+    """CI's ESP32 QEMU Test job is a matrix of legs (#1535): one machine and
+    one part each, whose union runs every part of both machines, so nothing
+    make esp32-qemu-test proves is dropped; and one leg's failure leaves the
+    others running."""
+
+    def job(self):
+        return load(CI)["jobs"]["esp32-qemu-test"]
+
+    def test_the_legs_cover_every_part_of_every_machine_once(self):
+        legs = self.job()["strategy"]["matrix"]["include"]
+        got = {}
+        for leg in legs:
+            self.assertIn(leg["target"], MACHINE_PARTS, leg)
+            self.assertIn(leg["part"], MACHINE_PARTS[leg["target"]], leg)
+            got.setdefault(leg["target"], []).append(leg["part"])
+        self.assertEqual({m: sorted(p) for m, p in got.items()},
+                         {m: sorted(p) for m, p in MACHINE_PARTS.items()})
+
+    def test_no_leg_stops_another(self):
+        self.assertEqual(str(self.job()["strategy"]["fail-fast"]).lower(), "false")
+
+    def test_each_leg_runs_its_machine_and_part(self):
+        runs = [s["run"] for s in self.job()["steps"]
+                if "esp32-qemu-test" in str(s.get("run", ""))]
+        self.assertEqual(len(runs), 1, runs)
+        self.assertIn("make esp32-qemu-test-${{ matrix.target }} ESP_QEMU_PART=${{ matrix.part }}",
+                      runs[0])
+
+    def test_each_leg_builds_an_image_tag_of_its_own(self):
+        bid = self.job()["env"]["IMAGE_BUILD_ID"]
+        self.assertIn("${{ matrix.target }}", bid)
+        self.assertIn("${{ matrix.part }}", bid)
 
 
 MAIN_CMAKE = "mk/arch/esp32/main/CMakeLists.txt"

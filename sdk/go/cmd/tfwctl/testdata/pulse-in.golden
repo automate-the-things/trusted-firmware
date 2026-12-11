@@ -1,0 +1,7 @@
+$ tfwctl pulse-in 3 1 50ms
+250 us
+$ tfwctl -json pulse-in 3 1 50ms
+{
+  "pin": 3,
+  "us": 250
+}
