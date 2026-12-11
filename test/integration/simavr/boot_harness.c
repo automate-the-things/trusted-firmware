@@ -3534,12 +3534,14 @@ static void test_the_mega_answers_and_attests_over_tcp(elf_firmware_t *boot,
     check(st == TFW_ERR_UNKNOWN_CMD, "SYS_INFO over TCP gets the link's refusal");
     st = net_exchange(++seq, TFW_CMD_OTA_AUTH, staged_auth, (uint8_t)sizeof staged_auth,
                       BUDGET_NET_FRAME);
-    check(st == TFW_ERR_UNKNOWN_CMD, "OTA_AUTH over TCP gets the link's refusal");
+    /* Ruling 1881 TF-1: OTA_AUTH and OTA_ACTIVATE are on the list, the
+     * authorization held by this connection (tfw_link_new_conn). */
+    check(st != TFW_ERR_UNKNOWN_CMD, "OTA_AUTH over TCP is admitted");
     {
         const uint8_t mode = 0u;
 
         st = net_exchange(++seq, TFW_CMD_OTA_ACTIVATE, &mode, 1u, BUDGET_NET_FRAME);
-        check(st == TFW_ERR_UNKNOWN_CMD, "OTA_ACTIVATE over TCP gets the link's refusal");
+        check(st != TFW_ERR_UNKNOWN_CMD, "OTA_ACTIVATE over TCP is admitted");
     }
     check(memcmp(&tfw_nor_model_mem()[TFW_OTA_STORE_MARK_ADDR], "TFSG", 4u) != 0,
           "and no MARK is written");
