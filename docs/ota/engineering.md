@@ -82,8 +82,9 @@ CI runs. "none" means this audit found no test that proves it.
 
 ### `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP
 
-Owner ruling 1881 TF-1 (2026-12-09) admits them; it replaces item 48's
-narrowing to `0x68`–`0x6B`.
+Owner ruling 1881 TF-1 (2026-12-09) admits them, beside the four staging ids
+`0x68`–`0x6B` the ADR's decision 8 added (owner answer 8); owner item 48 on
+#55 had kept them off.
 
 - **What the allow-list says.** `tfw_link_eth_allows` (`src/proto/link_eth.h`)
   admits, over TCP, `CAPS`, `APP_INFO`, the three attestation reads, the
