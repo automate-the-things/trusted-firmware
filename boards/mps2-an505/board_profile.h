@@ -289,7 +289,9 @@
  * up, and the MARK sector is last. 264 KiB at 2 MiB into the bank: clear of
  * the application slot below and of the platform block above. Under TF-M
  * (TFM_NS=1) it sits just below the platform block at the top of TF-M's
- * Non-secure data (NS_DATA_START and NS_DATA_SIZE above, ruling 109). */
+ * Non-secure data: TF-M v2.3.1 platform/ext/target/arm/mps2/an521/partition/
+ * region_defs.h, NS_DATA_START and NS_DATA_SIZE (0x28100000..0x281FFFFF, the
+ * span above), so 0x281BD000..0x281FEFFF on the NS RAM alias (ruling 109). */
 #if defined(TFW_MPS2_TFM_NS)
 #define TFW_OTA_STORE_MEM_BASE    (TFW_CM_PLATFORM_BASE - TFW_OTA_STORE_MEM_SIZE)
 #else
