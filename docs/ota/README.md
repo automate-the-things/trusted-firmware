@@ -72,7 +72,9 @@ Over the commands on main (`src/core/commands.def`, [api.md](api.md)):
 3. It sends `OTA_AUTH` (`0x6F`), the row key's 64-byte ES256 signature over
    the action, the measurement and the version, then `OTA_ACTIVATE` (`0x6D`).
    On the ATmega2560's element tier the application checks the manifest there,
-   before it writes the authorization. Serial only today.
+   before it writes the authorization. This leg runs over serial or TCP
+   (owner ruling 1881 TF-1); the `OTA_AUTH` holds only on the connection it
+   came on, so the `OTA_ACTIVATE` it authorizes goes on the same one.
 4. At the next reset tfw-boot checks the activate authorization, the trailer's
    board id, the image signature and the floor, copies or swaps the image in,
    arms the watchdog and boots it once on trial. The application calls
