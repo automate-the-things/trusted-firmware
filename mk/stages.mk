@@ -52,19 +52,42 @@ build-tools:
 # test-asan halves start with clean-host, which deletes $(HOST_DIR) while
 # host-test, boot-test or board-sweep could be building into it under `make -j`.
 # Serial here, so `make -j8 ci` and `make ci` run the same thing; each sub-make
-# still uses -j. test-asan is here as its two halves, test-asan-host and
-# test-asan-boot, so CI can run them in different shards (ruling 218(9)).
-TEST_GATES := host-test boot-test board-sweep coverage test-asan-host test-asan-boot verify-vectors xkms-coverage sdk-coverage scripts-test
+# still uses -j. test-asan is here as test-asan-boot and test-asan-host's
+# two halves (#1560), so CI can run them in different shards (ruling 218(9)).
+TEST_GATES := host-test boot-test board-sweep coverage test-asan-host-1 test-asan-host-2 test-asan-boot verify-vectors xkms-coverage sdk-coverage scripts-test
+
+## test-asan-host-N: test-asan-host in two halves (TEST_GATES, two CI Unit shards)
+# #1560: test-asan-host alone took 13.6 min of a shard. Half 1 runs host-test
+# over every other binary of HOST_TEST_BINS, starting at the first, with
+# host-test's other prerequisites; half 2 builds and runs the rest and reads
+# their verdict. Together they run what test-asan-host runs.
+asan-host-bins = $(foreach i,$(shell seq $(1) 2 $(words $(HOST_TEST_BINS))),$(word $(i),$(HOST_TEST_BINS)))
+
+test-asan-host-1:
+	@$(MAKE) --no-print-directory clean-host
+	@$(MAKE) --no-print-directory host-test HOST_TEST_BINS='$(call asan-host-bins,1)' EXTRA_CFLAGS="$(SAN_FLAGS)" EXTRA_LDFLAGS="$(SAN_FLAGS)"
+
+test-asan-host-2:
+	@$(MAKE) --no-print-directory clean-host
+	@$(MAKE) --no-print-directory $(addsuffix .run,$(call asan-host-bins,2)) EXTRA_CFLAGS="$(SAN_FLAGS)" EXTRA_LDFLAGS="$(SAN_FLAGS)"
+	@$(call test-verdict,$(call asan-host-bins,2))
 
 test: test-tools
 	@for g in $(TEST_GATES); do $(MAKE) --no-print-directory $$g || exit 1; done
 	@echo "stage test: green"
 
 ## test-shard-N: one CI Unit shard of TEST_GATES, every gate run, PASS/FAIL each
-TEST_SHARD_1 := host-test board-sweep test-asan-boot xkms-coverage
-TEST_SHARD_2 := boot-test coverage verify-vectors sdk-coverage scripts-test
-TEST_SHARD_3 := test-asan-host
-TEST_SHARDS  := 1 2 3
+# #1560: six shards of about 9 minutes or less on a hosted runner, from the
+# gates' times on main (min): host-test 5.5, boot-test 2.5, board-sweep 1,
+# coverage 8, test-asan-host 13.6 (two halves of about 7), test-asan-boot 9,
+# xkms-coverage 2.5, sdk-coverage 2, scripts-test 5, verify-vectors under 1.
+TEST_SHARD_1 := host-test board-sweep xkms-coverage
+TEST_SHARD_2 := coverage verify-vectors
+TEST_SHARD_3 := test-asan-host-1 sdk-coverage
+TEST_SHARD_4 := test-asan-host-2
+TEST_SHARD_5 := test-asan-boot
+TEST_SHARD_6 := boot-test scripts-test
+TEST_SHARDS  := 1 2 3 4 5 6
 
 test-shard-%: test-tools
 	@gates='$(TEST_SHARD_$*)'; \
@@ -253,4 +276,4 @@ deps-check-tools:
 .PHONY: build build-tools test test-tools integration-test integration-test-host integration-test-tools \
         security security-novuln vuln security-tools go-vet go-mod-verify go-gosec go-govulncheck go-golangci \
         secrets-scan trivy-image xkms-security xkms-vuln deps-check xkms-deps-check deps-check-tools scripts-test \
-        test-shards-list
+        test-shards-list test-asan-host-1 test-asan-host-2

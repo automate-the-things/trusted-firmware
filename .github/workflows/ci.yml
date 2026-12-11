@@ -658,7 +658,7 @@
 # customized: preflight keeps the v1.65/v1.66 balanced runs-on expression and its 10-minute timeout; v1.76's ubuntu-latest preflight is not adopted (the balanced runner pool, ruling 1149, DS-10280).
 # customized: v1.85.0's toolchain handover reaches every job that takes the toolchain image: lint, image, lint-gates, unit, cortex-m and tfm-secure (and publish-integration-image); each needs toolchain, carries the three handover terms in its if:, and builds only on a pool runner's miss (make docker-build-toolchain). The toolchain job and every consumer set IMAGE_CLASS, so the handed-over image loads under the consumers' local tag (mk/docker.mk); the ghcr.io tag is make -s toolchain-hash, `<hash>-main`. The esp32 and optee images stay their own families (ensure-image.sh); the image job builds the esp32 image on a pool runner only.
 # customized: integration-image builds `make docker-build-it` (the integration stage, FROM base) and needs no toolchain; its tag hashes no Alpine package index sum, so it hands none over; integration and soak build only on a pool runner's miss.
-# customized: the hosted Go cache classes are lint, unit (the image job) and one per unit leg (shard-1, shard-2, shard-3, race); CI_GO_CACHE_MAX_MB is 800; the key takes the toolchain content hash without the IMAGE_CLASS suffix.
+# customized: the hosted Go cache classes are lint, unit (the image job) and one per unit leg (shard-1 to shard-6, race); CI_GO_CACHE_MAX_MB is 800, and 50 on the C-only unit legs shard-2, shard-4 and shard-5 (#1560); the key takes the toolchain content hash without the IMAGE_CLASS suffix.
 # customized: CI Gate keeps its 10-minute timeout; v1.30's 5-minute gate timeout is not adopted.
 # v1.81.1 (2026-12-04, Tenant Agent order 19:35Z) drops v1.70's `unlabeled` customization: a skipped `unlabeled` run left the head with no CI Gate (trusted-firmware #1388, #1400, #1402).
 #
@@ -4355,7 +4355,7 @@ jobs:
         id: gobound
         if: ${{ steps.gocache.outputs.prefix != '' && steps.gorestore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
         env:
-          CI_GO_CACHE_MAX_MB: 800   # CUSTOMIZE (trusted-firmware): six classes (lint, unit, shard-1, shard-2, shard-3, race) x 2 toolchain generations x 800 MB stay under 10 GB
+          CI_GO_CACHE_MAX_MB: 800   # CUSTOMIZE (trusted-firmware, #1560): six Go classes (lint, unit, race, shard-1, shard-3, shard-6) x 2 toolchain generations x 800 MB, and the C-only shard-2, shard-4 and shard-5 x 2 x 50 MB, stay under 10 GB
         run: |
           sudo chown -R "$(id -u):$(id -g)" "$CI_GO_CACHE_DIR"
           find "$CI_GO_CACHE_DIR" -type f ! -newermt "@$((GO_CACHE_T0 - 7200))" -delete
@@ -4485,15 +4485,15 @@ jobs:
   # they took 96 to 110 min on loaded runners against a 120 min timeout, side
   # by side each leg takes one shard's time. Each leg pulls the image itself.
   # Each shard step runs `make test-shard-N`: every gate in its shard even after
-  # one fails (make -k), one PASS or FAIL line each; the three together run every
+  # one fails (make -k), one PASS or FAIL line each; the shards together run every
   # gate of `make test` once (scripts/test_unit_shards.py holds the shard
   # lists to TEST_GATES and these steps to the shards).
   #
   # The shards' minutes were read from the steps' timestamps of main push run
   # 47018597725 on 2026-12-03: shard-1 11.5, shard-2 15.2, shard-3 13.6 (the
   # test-asan-host gate alone), with 6 min of setup a job (runner disk 2, image
-  # 4). #1368 moved xkms-coverage (about 2.5 min) from shard 2 to shard 1,
-  # for about 14, 12.7 and 13.6.
+  # 4). #1560 (PR jobs of about 10 min) made them six of about 9 min or less,
+  # test-asan-host in two halves (mk/stages.mk TEST_SHARD_N has the minutes).
   #
   # The make test steps, all three: make coverage runs the whole unit suite
   # with -race (make test's flags), the PR tier's unit test and race checks in
@@ -4527,7 +4527,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [shard-1, shard-2, shard-3, race]
+        # CUSTOMIZE (trusted-firmware, #1560): one leg per TEST_SHARD_N
+        leg: [shard-1, shard-2, shard-3, shard-4, shard-5, shard-6, race]
     timeout-minutes: 60
     permissions:            # v1.80: packages: read pulls the toolchain image from ghcr.io
       contents: read
@@ -4675,7 +4676,7 @@ jobs:
         id: gocache
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' && github.server_url == 'https://github.com' && runner.environment == 'github-hosted' }}
         env:
-          GO_CACHE_JOB: ${{ matrix.leg }}   # CUSTOMIZE (trusted-firmware): shard-1, shard-2, shard-3, race: one class per leg
+          GO_CACHE_JOB: ${{ matrix.leg }}   # CUSTOMIZE (trusted-firmware, #1560): shard-1 to shard-6, race: one class per leg
         run: |
           tags=$(printf '%s' "$GO_BUILD_TAGS" | sha256sum | cut -c1-12)
           hash=$(scripts/ci-image-cache.sh hash toolchain)   # v1.85.2: no -pr/-main suffix
@@ -4700,17 +4701,29 @@ jobs:
 
       # The test stage (m601 (c)), one step per shard: see above the job. Each
       # leg runs only its own step (`matrix.leg`); any failed step fails the leg.
-      - name: make test-shard-1 (host suites, board sweep, boot suites sanitized, xkms coverage) # CUSTOMIZE: ruling 218(9)
+      - name: make test-shard-1 (host suites, board sweep, xkms coverage) # CUSTOMIZE: ruling 218(9), #1560
         if: ${{ !cancelled() && matrix.leg == 'shard-1' && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make test-shard-1 GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
-      - name: make test-shard-2 (boot suites, coverage floors, wire vectors, scripts) # CUSTOMIZE: ruling 218(9)
+      - name: make test-shard-2 (coverage floor, wire vectors) # CUSTOMIZE: ruling 218(9), #1560
         if: ${{ !cancelled() && matrix.leg == 'shard-2' && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make test-shard-2 GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
-      - name: make test-shard-3 (host suites sanitized) # CUSTOMIZE: ruling 218(9)
+      - name: make test-shard-3 (host suites sanitized, first half; sdk coverage) # CUSTOMIZE: ruling 218(9), #1560
         if: ${{ !cancelled() && matrix.leg == 'shard-3' && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make test-shard-3 GO_BUILD_TAGS='$GO_BUILD_TAGS'"
+
+      - name: make test-shard-4 (host suites sanitized, second half) # CUSTOMIZE: #1560
+        if: ${{ !cancelled() && matrix.leg == 'shard-4' && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make test-shard-4 GO_BUILD_TAGS='$GO_BUILD_TAGS'"
+
+      - name: make test-shard-5 (boot suites sanitized) # CUSTOMIZE: #1560
+        if: ${{ !cancelled() && matrix.leg == 'shard-5' && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make test-shard-5 GO_BUILD_TAGS='$GO_BUILD_TAGS'"
+
+      - name: make test-shard-6 (boot suites, scripts) # CUSTOMIZE: #1560
+        if: ${{ !cancelled() && matrix.leg == 'shard-6' && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make test-shard-6 GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
       # CUSTOMIZE (trusted-firmware): sdk/go's suite under -race, with the
       # cross-implementation suite against tfwsim (the real firmware compiled
@@ -4750,7 +4763,7 @@ jobs:
         id: gobound
         if: ${{ steps.gocache.outputs.prefix != '' && steps.gorestore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
         env:
-          CI_GO_CACHE_MAX_MB: 800   # CUSTOMIZE (trusted-firmware): six classes (lint, unit, shard-1, shard-2, shard-3, race) x 2 toolchain generations x 800 MB stay under 10 GB
+          CI_GO_CACHE_MAX_MB: ${{ contains(fromJSON('["shard-2","shard-4","shard-5"]'), matrix.leg) && 50 || 800 }}   # CUSTOMIZE (trusted-firmware, #1560): six Go classes (lint, unit, race, shard-1, shard-3, shard-6) x 2 toolchain generations x 800 MB, and the C-only shard-2, shard-4 and shard-5 x 2 x 50 MB, stay under 10 GB
         run: |
           sudo chown -R "$(id -u):$(id -g)" "$CI_GO_CACHE_DIR"
           find "$CI_GO_CACHE_DIR" -type f ! -newermt "@$((GO_CACHE_T0 - 7200))" -delete
@@ -5013,7 +5026,7 @@ jobs:
         id: gobound
         if: ${{ steps.gocache.outputs.prefix != '' && steps.gorestore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
         env:
-          CI_GO_CACHE_MAX_MB: 800   # CUSTOMIZE (trusted-firmware): six classes (lint, unit, shard-1, shard-2, shard-3, race) x 2 toolchain generations x 800 MB stay under 10 GB
+          CI_GO_CACHE_MAX_MB: 800   # CUSTOMIZE (trusted-firmware, #1560): six Go classes (lint, unit, race, shard-1, shard-3, shard-6) x 2 toolchain generations x 800 MB, and the C-only shard-2, shard-4 and shard-5 x 2 x 50 MB, stay under 10 GB
         run: |
           sudo chown -R "$(id -u):$(id -g)" "$CI_GO_CACHE_DIR"
           find "$CI_GO_CACHE_DIR" -type f ! -newermt "@$((GO_CACHE_T0 - 7200))" -delete
