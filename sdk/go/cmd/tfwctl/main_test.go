@@ -33,6 +33,8 @@ func TestMain(m *testing.M) {
 			}
 		}
 		flag.CommandLine = flag.NewFlagSet("tfwctl", flag.ExitOnError)
+		// As the real CommandLine does: -h prints whatever main set flag.Usage to.
+		flag.CommandLine.Usage = func() { flag.Usage() }
 		main()
 		os.Exit(0)
 	}

@@ -1,0 +1,13 @@
+$ tfwctl sys
+uptime 1m1s
+free RAM 2048 bytes
+last reset power-on
+framer errors  crc 1 format 2
+$ tfwctl -json sys
+{
+  "Uptime": 61000000000,
+  "FreeRAM": 2048,
+  "ResetCause": 1,
+  "ErrCRC": 1,
+  "ErrFormat": 2
+}

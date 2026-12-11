@@ -1,0 +1,16 @@
+$ tfwctl reset
+reset accepted; the device acknowledged before restarting
+$ tfwctl -json reset
+{
+  "mode": [],
+  "reset": true
+}
+$ tfwctl reset boot
+reset accepted; the device acknowledged before restarting
+$ tfwctl -json reset boot
+{
+  "mode": [
+    "boot"
+  ],
+  "reset": true
+}

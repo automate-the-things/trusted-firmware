@@ -1,0 +1,7 @@
+$ tfwctl analog 3
+564
+$ tfwctl -json analog 3
+{
+  "pin": 3,
+  "raw": 564
+}
