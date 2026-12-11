@@ -1,0 +1,21 @@
+$ tfwctl mode 3 in
+pin 3 -> in
+$ tfwctl -json mode 3 in
+{
+  "mode": "in",
+  "pin": 3
+}
+$ tfwctl mode 3 out
+pin 3 -> out
+$ tfwctl -json mode 3 out
+{
+  "mode": "out",
+  "pin": 3
+}
+$ tfwctl mode 3 pullup
+pin 3 -> pullup
+$ tfwctl -json mode 3 pullup
+{
+  "mode": "pullup",
+  "pin": 3
+}
