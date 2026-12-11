@@ -11,7 +11,8 @@ Codex round 1 on #613 found two P1s:
   image already on the daemon: a cold daemon took no lease, skipped the
   check, and `make integration-test` then built and ran the image unchecked.
   The jobs now build the image first, the lease fails without it, and the
-  check always runs on a pool runner, before the run step.
+  check always runs, on every runner kind (ci-template v1.85.3), before the
+  run step.
 
 Stdlib only; `make scripts-test` discovers it.
 """
@@ -192,7 +193,8 @@ class IntegrationImageBuiltBeforeCheck(unittest.TestCase):
             with self.subTest(job=job):
                 cond = step_if(step(job, CHECK))
                 self.assertNotIn("IT_LEASE_ID != ''", cond)
-                self.assertIn("runner.environment != 'github-hosted'", cond)
+                # ci-template v1.85.3: on every runner kind, not a pool runner only.
+                self.assertNotIn("runner.environment", cond)
                 self.assertIn('"$IT_LEASE_ID"', run_script(step(job, CHECK)))
 
     def lease(self, job, image_present):
