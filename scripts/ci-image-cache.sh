@@ -1,4 +1,15 @@
 #!/usr/bin/env bash
+# ci-image-cache.sh v9 (trusted-firmware, Tenant CI speed order 12-11): the
+# github.com path takes two more families, esp32 and optee, with the
+# toolchain's rules: ghcr.io/<owner>/<repo>/esp32:<hash>-main and
+# .../optee:<hash>-main, <hash> from `make -s esp32-hash` and `make -s
+# optee-hash`, written only by toolchain-image.yml on a push or dispatch on
+# main and read by every event class. `publish esp32|optee` builds the image
+# (make docker-build-<family>) and scans it in the toolchain image, which it
+# takes first (make docker-image-toolchain). scripts/ensure-image.sh pulls
+# them, so every job that runs `make docker-image-esp32` or `make
+# docker-image-optee` with GHCR_TOKEN set takes main's build of the same
+# inputs and builds only on a miss.
 # ci-image-cache.sh v8 (ci-template v1.85.3): `save` runs
 # scripts/ci-image-history.sh (v2) on the image before it writes the hand-off
 # file, as publish does before every push: a workflow artifact of a public
@@ -152,7 +163,7 @@ ghcr() {
   # (v7; a local cfg ended every failure in `cfg: unbound variable`).
   local cmd=${1:-} fam=toolchain local_tag repo path hash tag ref digest want got try
   [ $# -gt 0 ] && shift
-  case ${1:-} in toolchain|it) fam=$1; shift ;; esac
+  case ${1:-} in toolchain|it|esp32|optee) fam=$1; shift ;; esac   # v9: esp32, optee
   local_tag=$(make -s "$fam-image") || die "make -s $fam-image failed"
   case $local_tag in
     *:*) ;;
@@ -160,7 +171,7 @@ ghcr() {
   esac
   repo=${GITHUB_REPOSITORY:-}
   [ -n "$repo" ] || die "GITHUB_REPOSITORY is not set"
-  path="$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')/$([ "$fam" = it ] && echo ci-it || echo toolchain)"
+  path="$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')/$([ "$fam" = it ] && echo ci-it || echo "$fam")"
   hash=$(content_hash "$fam" "$local_tag") || exit 1
   # The ONE tag every event class reads, and only main writes.
   tag="$hash-main"
@@ -262,7 +273,7 @@ ghcr() {
     save)
       # v6: `save <family> <file>` writes the image the daemon holds as
       # $local_tag to <file> for the run's other jobs and prints its id.
-      [ -n "${1:-}" ] || die "usage: ci-image-cache.sh save toolchain|it <file>"
+      [ -n "${1:-}" ] || die "usage: ci-image-cache.sh save toolchain|it|esp32|optee <file>"
       got=$(docker image inspect -f '{{.Id}}' "$local_tag" 2>/dev/null) || die "the daemon holds no $local_tag to save"
       # v8: a hand-off is a workflow artifact, which anyone who can read a
       # public repository's runs can download: the image is checked first.
@@ -284,6 +295,11 @@ ghcr() {
       fi
       if [ "$fam" = toolchain ]; then
         make docker-build-toolchain "$@"
+      elif [ "$fam" = esp32 ] || [ "$fam" = optee ]; then
+        # v9: built from this commit as the toolchain is; the scan below runs
+        # in the toolchain image, taken from ghcr.io or built.
+        make "docker-build-$fam" "$@"
+        make docker-image-toolchain "$@"
       else
         # v6: the integration image is published as the run built it (its
         # build upgrades Alpine packages, so a rebuild can differ); never
@@ -320,7 +336,7 @@ ghcr() {
       exit 0
       ;;
     *)
-      die "usage: ci-image-cache.sh resolve|pull [toolchain|it] | save toolchain|it <file> | publish [toolchain|it] [make args]"
+      die "usage: ci-image-cache.sh resolve|pull|hash [toolchain|it|esp32|optee] | save toolchain|it|esp32|optee <file> | publish [toolchain|it|esp32|optee] [make args]"
       ;;
   esac
 }

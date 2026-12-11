@@ -39,6 +39,9 @@ jobs:
     # A cold build took 57 to 65 minutes on a hosted runner (merge_group run
     # 48778824371); ci.yml's optee-stack job keeps 180 for the same build.
     timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: read   # main's optee image from ghcr.io (toolchain-image.yml publishes it)
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       CI_CACHE_CLASS: main
@@ -89,6 +92,10 @@ jobs:
 
       - name: make optee-tools, optee-qemu (optee image)
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
+        env:
+          # ensure-image.sh takes main's optee image of this content hash
+          # from ghcr.io before it builds; a miss builds.
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: scripts/optee-stack-build.sh "$RUNNER_TEMP/optee-cache"
 
       - name: Tear down
