@@ -550,7 +550,7 @@
 # customized: Lint [golangci-lint] runs the tree-only lint gates of make security-novuln (v1.80: gosec, govulncheck, go mod verify and trivy in scans.yml).
 # customized: Cortex-M [cortex-m] builds the Cortex-M boards and runs their QEMU suites beside the image job.
 # customized: ESP32 Build [esp32-build] and ESP32 QEMU Test [esp32-qemu-test] for the ESP32 port.
-# customized: OP-TEE stack [optee-tools, optee-qemu] and OP-TEE [optee-qemu, integration-test-optee] on QEMU.
+# customized: OP-TEE stack [optee-tools, optee-qemu] and OP-TEE [<leg>, optee-qemu, <targets>] on QEMU, one leg per xtest group (ruling 1906).
 # customized: the OP-TEE stack restore step has a 45-minute timeout.
 # customized: Integration and Soak run this repository's targets on the integration image.
 # customized: Lint Gates runs this repository's make lint-gates in the toolchain image.
@@ -847,13 +847,14 @@
 # Agent rulings 261(c) and 262(a); handbook f9730b11f): each image build
 # passes GO_BUILD_PROXY=<DEVCACHE_GOPROXY>|https://proxy.golang.org when
 # the runner sets DEVCACHE_GOPROXY and the cache answers a 5-second probe, as
-# one quoted make argument, and the Makefile quotes it on its docker build
-# line, where an unquoted `|` is a shell pipe; the schedule guard reads
+# one quoted make argument, which mk/docker.mk hands to the docker build as
+# the `goproxy` BuildKit secret, never a build argument (a build argument is
+# recorded in the image history); the schedule guard reads
 # waiting before in_progress; scripts/in-toolchain-image.sh v5. This repository's
 # copy already read waiting first and keeps its scratch on the container
 # layer's /var/tmp; it takes the memory bound, GOTMPDIR and the Athens-first
 # bridge GOPROXY, and every toolchain, esp32, optee and integration image
-# build takes GO_BUILD_PROXY.
+# build takes GO_BUILD_PROXY as that secret.
 # v1.29.2 (ruling 239(8), 2026-10-28): comments only; no job,
 # gate or tier changes. A CUSTOMIZE job gated on a changes output (a path-gated
 # suite) needs the image job too and tests an output of the image job in its
@@ -991,9 +992,10 @@
 # `|` as everywhere else (devops.md §2a): Go falls through a `,` only on a
 # 404 or 410, and through a `|` on any error, so a cache that answers the
 # probe and then fails a fetch no longer fails the build. "$bp" stays one
-# quoted make argument; the repository's Makefile quotes the value on its
-# docker build line (`--build-arg "GO_BUILD_PROXY=$(GO_BUILD_PROXY)"`), where
-# an unquoted `|` is a shell pipe. v1.29.4's `,` and its Makefile exception
+# quoted make argument; mk/docker.mk writes the value to a private temporary
+# file, passed as `--secret id=goproxy,src=<file>` and deleted when the build
+# returns, so neither the docker command line nor the image history carries
+# it and an unquoted `|` never reaches a shell. v1.29.4's `,` and its Makefile exception
 # go. Every job, gate, tier and in-toolchain-image.sh v4 is v1.29.4's. A
 # repository adopts v1.29.5 in the one CI-file PR that adopts v1.29.4, with
 # its Makefile's quoting line.
@@ -3754,12 +3756,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
@@ -3836,8 +3849,8 @@ jobs:
           # v1.29.4: the build's module fetches go through Athens first when
           # the runner sets DEVCACHE_GOPROXY and the cache answers, with the
           # proxy.golang.org fallback. v1.29.5: the separator is `|`, so any
-          # error falls through, and "$bp" is one quoted make argument; the
-          # Makefile quotes it on the docker build line.
+          # error falls through, and "$bp" is one quoted make argument;
+          # mk/docker.mk hands it to the build as the goproxy secret.
           bp=
           if [ -n "${DEVCACHE_GOPROXY:-}" ] && curl -s -o /dev/null --max-time 5 "$DEVCACHE_GOPROXY/"; then
             bp="GO_BUILD_PROXY=$DEVCACHE_GOPROXY|https://proxy.golang.org"
@@ -4309,12 +4322,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       # v1.85.0: the run's one toolchain build, handed over as an artifact
       # when preflight's lookup missed. Only a GitHub-hosted job downloads it;
@@ -4553,12 +4577,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       # v1.85.0: the run's one toolchain build, handed over as an artifact
       # when preflight's lookup missed. Only a GitHub-hosted job downloads it;
@@ -4816,12 +4851,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       # v1.85.0: the run's one toolchain build, handed over as an artifact
       # when preflight's lookup missed. Only a GitHub-hosted job downloads it;
@@ -4946,6 +4992,11 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=nucleo-h563zi CRYPTO=soft
 
+      # CUSTOMIZE (trusted-firmware): the FRDM-IMX95 M7 (#49) is built and size-checked here, never loaded on the board; QEMU models no i.MX 95.
+      - name: make firmware BOARD=frdm-imx95-m7 (toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=frdm-imx95-m7 CRYPTO=soft
+
       - name: make integration-test-cortex-m (toolchain image)
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make integration-test-cortex-m
@@ -5067,12 +5118,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       # v1.85.0: the run's one toolchain build, handed over as an artifact
       # when preflight's lookup missed. Only a GitHub-hosted job downloads it;
@@ -5306,12 +5368,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
@@ -5382,12 +5455,35 @@ jobs:
     # = 120, plus margin. Ruling 220(j): esp32-build left this job; the
     # timeout stays.
     timeout-minutes: 120
+    # CUSTOMIZE (trusted-firmware, #1535, owner ruling 1906: no job over 20
+    # min): main's push run 48467363412 spent 50.4 min here, 41.1 of it in one
+    # `make esp32-qemu-test`. The job is a matrix of legs, one machine and one
+    # part of qemu_test.py each (--part, through ESP_QEMU_PART), each building
+    # only the images its part boots; their union is the whole of `make
+    # esp32-qemu-test` (scripts/test_esp32_mk.py Esp32QemuJobLegs holds it).
+    # ota: boots 1-3, the OTA session and rounds; gate: secure boot v2 and the
+    # gate's refusals, the example application; prov: the provisioning image.
+    # CI Gate reads the matrix as one result: any failed leg fails it.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: esp32c3
+            part: ota
+          - target: esp32c3
+            part: gate
+          - target: esp32c3
+            part: prov
+          - target: esp32
+            part: ota
+          - target: esp32
+            part: gate
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       CI_CACHE_CLASS: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'main' || github.event_name == 'merge_group' && 'mq' || 'pr' }}   # v1.85.0: merge_group is `mq`
       IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
       IMAGE_TRUSTED_CLASS: ${{ github.event_name != 'push' && 'main' || '' }}
-      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.target }}-${{ matrix.part }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -5440,12 +5536,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       - name: Log in to the forge registry
         run: scripts/ci-registry-login.sh
@@ -5463,9 +5570,9 @@ jobs:
           echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV"
 
       # The esp32-qemu firmware, built in the esp32 image and run under
-      # Espressif's QEMU.
-      - name: make esp32-qemu-test (esp32 image)
-        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-qemu-test
+      # Espressif's QEMU: this leg's machine and part (#1535).
+      - name: make esp32-qemu-test-${{ matrix.target }} ESP_QEMU_PART=${{ matrix.part }} (esp32 image)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-qemu-test-${{ matrix.target }} ESP_QEMU_PART=${{ matrix.part }}
 
       - name: Tear down
         if: always()
@@ -5559,12 +5666,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       # CUSTOMIZE (trusted-firmware, #253, the page's open question 6 as
       # proposed): OPTEE_CACHE, the fetched release, its toolchains and the
@@ -5665,7 +5783,14 @@ jobs:
     # PR that changes only docs/optee-trustzone/ still runs it. Ruling 250
     # (a): the optee-stack job ahead of it builds and caches the stack; this
     # job only restores it and never builds it cold.
-    name: OP-TEE [optee-qemu, integration-test-optee]
+    # CUSTOMIZE (trusted-firmware, Tenant 04:53Z 12-10, owner ruling 1906,
+    # 30-minute CI budget): one leg per xtest group (mk/optee.mk
+    # OPTEE_XTEST_LEGS) on its own guest, tfw-ta-check in the `rest` leg.
+    # The one job's guest ran xtest and the check in a single 21.7-minute
+    # step (27 min a job, run 48471369738); the legs together run every
+    # xtest case and every tfw-ta-check line it ran. Every name starts
+    # `OP-TEE [`, preflight's MQ_PROOF_JOBS prefix for the key optee.
+    name: OP-TEE [${{ matrix.leg }}, optee-qemu, ${{ matrix.targets }}]
     # CUSTOMIZE (trusted-firmware, #253; modelled on the ESP32 job, rulings
     # 218(9), 219(5)): on a PR only when the `preflight` job saw an OP-TEE path
     # change or the PR is labelled ci:full; otherwise a push to main and the
@@ -5700,7 +5825,27 @@ jobs:
       CI_CACHE_CLASS: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'main' || github.event_name == 'merge_group' && 'mq' || 'pr' }}   # v1.85.0: merge_group is `mq`
       IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
       IMAGE_TRUSTED_CLASS: ${{ github.event_name != 'push' && 'main' || '' }}
-      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.leg }}
+      OPTEE_XTEST_LEG: ${{ matrix.leg }}
+      OPTEE_TARGETS: ${{ matrix.targets }}
+    # Ruling 1906: the legs of integration-test-optee. fail-fast off: every
+    # leg reports, and the CI Gate's `check optee` reads the matrix's
+    # combined result, so any red leg fails the gate. A leg list that is
+    # not OPTEE_XTEST_LEGS fails scripts/test_optee_mk.py.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: regression_1
+            targets: integration-test-optee-xtest
+          - leg: regression_4
+            targets: integration-test-optee-xtest
+          - leg: regression_6
+            targets: integration-test-optee-xtest
+          - leg: pkcs11
+            targets: integration-test-optee-xtest
+          - leg: rest
+            targets: integration-test-optee-xtest integration-test-optee-tachk
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -5753,12 +5898,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       # CUSTOMIZE (trusted-firmware, #253, the page's open question 6 as
       # proposed): OPTEE_CACHE is cached by the pin in mk/optee.mk (`make -s
@@ -5807,13 +5963,13 @@ jobs:
 
       # Host-local OP-TEE cache (v1.36): a copy renamed into place, so a
       # concurrent job either sees the whole stack or none; the loser of a
-      # race removes its copy.
+      # race removes its copy. The legs of one run copy side by side, so the name has the leg.
       - name: Keep the OP-TEE stack on this host
         if: ${{ steps.host.outputs.enabled == 'true' && steps.host.outputs.hit != 'true' }}
         env:
           OPTEE_HOST_DIR: ${{ steps.host.outputs.dir }}
         run: |
-          tmp="$(dirname "$OPTEE_HOST_DIR")/.tmp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB"
+          tmp="$(dirname "$OPTEE_HOST_DIR")/.tmp-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$GITHUB_JOB-$OPTEE_XTEST_LEG"
           mkdir -p "$tmp"
           cp -a "$RUNNER_TEMP/optee-cache/." "$tmp/"
           if mv -T "$tmp" "$OPTEE_HOST_DIR" 2>/dev/null; then
@@ -5844,13 +6000,15 @@ jobs:
       # a restored build holds the TA of the commit that saved it, not this
       # one's. The network is kept for any fetch optee-qemu's prerequisites
       # make.
-      - name: make optee-qemu, integration-test-optee (optee image)
+      # Ruling 1906: each leg runs its own targets (matrix.targets) with its
+      # OPTEE_XTEST_LEG; the leg's guest runs only its group of xtest cases.
+      - name: make optee-qemu, the leg's targets (optee image)
         env:
           IN_IMAGE_NETWORK: bridge
           # v1.36: the host's copy when this host holds the stack.
           IN_IMAGE_CACHE: ${{ steps.host.outputs.hit == 'true' && steps.host.outputs.dir || format('{0}/optee-cache', runner.temp) }}:/var/cache/tfw-optee
           IN_IMAGE_CACHE_SAVE: '0'
-        run: scripts/in-toolchain-image.sh "$OPTEE_IMAGE" "make optee-qemu OPTEE_CACHE=/var/cache/tfw-optee && make integration-test-optee OPTEE_CACHE=/var/cache/tfw-optee"
+        run: scripts/in-toolchain-image.sh "$OPTEE_IMAGE" "make optee-qemu OPTEE_CACHE=/var/cache/tfw-optee && make $OPTEE_TARGETS OPTEE_CACHE=/var/cache/tfw-optee OPTEE_XTEST_LEG=$OPTEE_XTEST_LEG"
 
       - name: Tear down
         if: always()
@@ -5944,12 +6102,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       # A source check on the runner's shell: no make recipe runs here.
       - name: Does the Makefile define lint-gates?
@@ -6118,8 +6287,9 @@ jobs:
   # build (`make docker-build-it`; `make docker-build` would also build the
   # toolchain and esp32 images) reads no toolchain image, so this job does
   # not need `toolchain` and builds nothing else. The tag carries no Alpine
-  # package index sum (mk/docker.mk IT_TAG hashes the tree and
-  # GO_BUILD_PROXY), so the job reads none and hands none over.
+  # package index sum (mk/docker.mk IT_TAG hashes the tree; GO_BUILD_PROXY
+  # reaches the build as the goproxy secret and changes no layer), so the job
+  # reads none and hands none over.
   integration-image:
     name: Integration image [build once, hand to the jobs]
     needs: [preflight]
@@ -6187,12 +6357,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
@@ -6370,12 +6551,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"
@@ -6601,12 +6793,23 @@ jobs:
             echo "no CI_HOST_CACHE on this runner; the job uses its class-scoped volumes only"
             exit 0
           fi
+          # v1.85.3, the host contract: a job writes $CI_HOST_CACHE/<class> only
+          # when the runner mounts it writable; a pr pool mounts main/ and mq/
+          # read-only, so a main, schedule or mq job there writes a job-local
+          # directory instead. A job never touches another class's directory.
+          case $CI_CACHE_CLASS in
+            pr | mq | main) ;;
+            *) echo "::error::CI_CACHE_CLASS must be pr, mq or main, not '$CI_CACHE_CLASS': the job would write outside its trust class"; exit 1 ;;
+          esac
           d="$CI_HOST_CACHE/$CI_CACHE_CLASS"
-          if ! mkdir -p "$d/gocache" "$d/gomod" "$d/host"; then
-            echo "::error::the runner's $d is not writable; the host must provide one cache directory per trust class (main, mq, pr)"
-            exit 1
+          if mkdir -p "$d/gocache" "$d/gomod" "$d/host" 2>/dev/null && [ -w "$d/gocache" ] && [ -w "$d/gomod" ] && [ -w "$d/host" ]; then
+            { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+            exit 0
           fi
-          { echo "GOCACHE=$d/gocache"; echo "GOMODCACHE=$d/gomod"; echo "CI_HOST_CACHE=$d/host"; } >> "$GITHUB_ENV"
+          l="${RUNNER_TEMP:?}/ci-cache-$CI_CACHE_CLASS"
+          mkdir -p "$l/gocache" "$l/gomod" "$l/host"
+          echo "::notice::the runner's $d is read-only on this runner; the job runs with a job-local cache"
+          { echo "GOCACHE=$l/gocache"; echo "GOMODCACHE=$l/gomod"; echo "CI_HOST_CACHE=$l/host"; } >> "$GITHUB_ENV"
 
       - name: Reap stale CI stacks
         run: scripts/reap-stale-ci-stacks.sh "$CI_STACK_PREFIX"

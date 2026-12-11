@@ -15,8 +15,8 @@
 The SPEC row `ota` asks for signed updates of the whole image, A/B slots where a
 part has room, automatic fallback when a new image does not confirm, and an
 anti-rollback floor. Images come from go-trusted-platform's control plane; the
-fleet's record of each image is a signed CoRIM in go-quicbaas's reference-values
-store. This ADR decides:
+fleet's record of each image is a signed CoRIM in go-xkms's reference-values
+store, reached through go-quicbaas. This ADR decides:
 
 - the image format and its signature;
 - the manifest the device verifies;
@@ -93,7 +93,7 @@ Every image carries four facts under the
 image key's signature, in two forms on the device (the trailer and, where it
 fits, the manifest of decision 3) and in a third form for the fleet (the CoRIM):
 
-| Fact | Trailer v1 | Manifest (decision 3) | CoRIM (go-quicbaas, the verifier's) |
+| Fact | Trailer v1 | Manifest (decision 3) | CoRIM (go-xkms, the verifier's) |
 |---|---|---|---|
 | security version | `image_version` @8 | `suit-manifest-sequence-number` | the reference value's security version |
 | length | `image_len` @12 | `suit-parameter-image-size` | the measured length |
@@ -569,12 +569,16 @@ where only one fits, its image links one link file, chosen by its profile, as
   the element tier, as for `RESET` mode 1, and answers `TFW_ERR_AUTH_REQUIRED`
   (17) without one.
 - **The Ethernet allow-list.** The session is frame-level and
-  link-independent, but the narrowed list below keeps it on serial.
-  The Ethernet allow-list widens from `0x00`, `0x06`, `0x60`, `0x63`, `0x64` to
-  add `0x68`–`0x6B` and no more: the owner's ruling on issue #55 (item 48,
-  2026-10-17) narrowed the proposed `0x61`, `0x62` and `0x68`–`0x6E` to the four
-  staging commands, so the session, `OTA_INFO`, `OTA_ACTIVATE` and
-  `OTA_CONFIRM` stay on serial. **Settled**: a
+  link-independent, but the Ethernet allow-list keeps it on serial. This
+  decision widened the list from `0x00`, `0x06`, `0x60`, `0x63`, `0x64`
+  (`CAPS`, `APP_INFO`, `ATTEST`, `ATTEST_CERT`, `ATTEST_CSR`) by the four
+  staging commands `0x68`–`0x6B` (`OTA_BEGIN`, `OTA_DATA`, `OTA_END`,
+  `OTA_STATUS`) and no more, on owner answer 8 (`tfw_link_eth_allows`,
+  `src/proto/link_eth.h`). The proposal also listed `0x61`, `0x62` and
+  `0x6C`–`0x6E`; the owner's ruling on issue #55 (item 48, 2026-10-17) kept
+  them off the list, so the session, `OTA_INFO`, `OTA_ACTIVATE` and
+  `OTA_CONFIRM` stay on serial and answer `TFW_ERR_UNKNOWN_CMD` over
+  Ethernet. **Settled**: a
   session opened on a connection ends when that connection closes, as well as
   at reset, so a reconnecting peer starts unauthenticated (open question 8).
 - **`OTA_END`, then `OTA_ACTIVATE`.** `OTA_END` verifies the stream and leaves
@@ -938,8 +942,9 @@ those repos' work; this ADR only reports them.
 > application and device profile; the waves; and pausing a rollout on a failure
 > rate. It learns a device's application, profile and version from `APP_INFO`
 > (`0x06`) and its OTA state from `OTA_INFO` (`0x6C`), through `sdk/go`. Before
-> sending an image it fetches the image, its signed SUIT envelope and its CoRIM
-> from go-quicbaas's reference-values store, and refuses one whose digest does
+> sending an image it fetches the image and its signed SUIT envelope from
+> go-quicbaas and its CoRIM from go-xkms's reference-values store, through the
+> go-quicbaas SDK, and refuses one whose digest does
 > not match. It drives the transfer through `sdk/go`'s upload helper and never
 > encodes the frames itself. It sends `OTA_ACTIVATE` and `OTA_CONFIRM` only for
 > a principal holding `ota.activate` or `ota.confirm` in the device's tenant,
@@ -961,13 +966,11 @@ commands. It now issues `AUTH_CHALLENGE`, `AUTH_RESPONSE` and `0x68`–`0x6E` to
 
 ### go-quicbaas
 
-> **firmware-reference-values** — The reference-values store holds, for each
-> trusted-firmware image, the image bytes, its signed SUIT envelope and a signed
-> CoRIM whose reference value is the image's SHA-256 measurement. Each is keyed
-> by board id, application and security version. An entry is immutable once
-> written. The store refuses an image whose digest differs from its CoRIM's or
-> its envelope's. It serves the image and envelope to go-trusted-platform, and
-> the CoRIM to the verifier that appraises a device's `FWHash`. It is the path
+> **firmware-images** — go-quicbaas holds, for each trusted-firmware image, the
+> image bytes and its signed SUIT envelope, keyed by board id, application and
+> security version. An entry is immutable once written. It refuses an image
+> whose digest differs from its envelope's or from the CoRIM go-xkms holds for
+> it, and serves the image and envelope to go-trusted-platform. It is the path
 > through which the image build reaches go-xkms's signer. trusted-firmware keeps
 > no copy and no store of its own. trusted-firmware's SPEC (`ota`) names the
 > same seam.
@@ -978,6 +981,13 @@ The provisioning seam row is go-xkms's (decision 10 states what it
 must expose). The image key and the manifest signer are also go-xkms's, as are
 CoRIM encoding and signing and the appraisal of a DICE `FWHash` against a CoRIM
 reference value. A gap there is filed against go-xkms.
+
+> **firmware-reference-values** — go-xkms's reference-values store holds, for
+> each trusted-firmware image, a signed CoRIM whose reference value is the
+> image's SHA-256 measurement, keyed by board id, application and security
+> version and immutable once written. The Verifier appraises a device's
+> `FWHash` against it. go-quicbaas re-exports the store and the appraisal.
+> trusted-firmware's SPEC (`ota`) names the same seam.
 
 ### qrdb
 
@@ -1086,9 +1096,10 @@ reference value. A gap there is filed against go-xkms.
 - The new status code `TFW_ERR_BAD_STATE`, with its wire vector and the Go
   mirror. Done: `include/tfw/status.h`, `testdata/vectors.h`,
   `sdk/go/status.go`.
-- OTA commands over Ethernet: the allow-list widened to `0x68`–`0x6B` only, as
-  narrowed by the owner's ruling on issue #55 (item 48). Done:
-  `src/proto/link_eth.c`, `test/unit/test_link_eth.c`.
+- OTA commands over Ethernet: the allow-list widened by the four staging ids
+  `0x68`–`0x6B` (decision 8, owner answer 8); the owner's ruling on issue #55
+  (item 48) keeps `0x61`, `0x62` and `0x6C`–`0x6E` off it. Done:
+  `tfw_link_eth_allows` (`src/proto/link_eth.h`), `test/unit/test_link_eth.c`.
 - The provisioning seam: `tfwprov` writes go-xkms's exported key into the
   element's slot; mirror go-xkms's row in the SPEC once it lands.
 - The one trial: the watchdog arm in `tfw-boot`, and the deadline and the

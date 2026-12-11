@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """The scripts tests run on the standard library alone (#613, Codex round 5).
 
-scripts-test runs in the toolchain image, whose Python has no PyYAML
-(docker/packages.txt installs no python3-yaml). Every scripts/test_*.py
+scripts-test runs in the toolchain image and on hosts whose Python may have
+no PyYAML. The toolchain image installs python3-yaml (docker/packages.txt)
+for the ci-template suites under scripts/testdata/, which
+scripts/test_ci_v186.py runs as a child process; every scripts/test_*.py
 imports only standard-library modules and the repository's own scripts.
 The CI tests read a workflow with load() below, as text, the way the
 `Runner labels (ruling 633)` step does: block mappings and sequences by
