@@ -36,8 +36,8 @@ import (
 // current SDK, with the recorder in frames_record_tfwsim_test.go:
 //
 //	make tfwsim  # in a checkout of the tag
-//	cd sdk/go && TFWSIM_DIR=<tag checkout>/build/host go test -tags tfwsim \
-//	  -run '^TestRecordFrames$' -update-frames -frames-release v0.4.2-alpha .
+//	cd sdk/go && TFWSIM_DIR=<tag checkout>/build/host go test -tags tfwsim . \
+//	  -run '^TestRecordFrames$' -update-frames -frames-release v0.4.2-alpha
 //
 // The replay runs one Device over the whole recording, in the recorded
 // order, so the sequence numbers run as they did. Every request the current
