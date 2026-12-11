@@ -152,15 +152,15 @@
 #define TFW_IMX95_PWM_LIVE (TFW_IMX95_TPM_BASE != 0u && TFW_IMX95_PWM_PAD_HANDOFF)
 #define TFW_IMX95_TPM_CLK_HZ  24000000uL
 
-/* Flash geometry for tfw-boot, as addresses in the M7's ITCM. TFW_FLASH_TOTAL
- * is the ITCM's end (include/tfw/boot.h asserts both regions fit below it and
- * do not overlap). The application region is the code budget, FLASH_BUDGET.
- * An IMX_BOOT=1 image (profile.mk, #473) is linked and measured from ITCM 0;
- * these stay the slot's, since only tfw-boot and OTA staging read them and
- * this board builds neither. */
-#define TFW_BOOT_REGION_BASE  0x00000000uL
-#define TFW_BOOT_REGION_SIZE  0x00008000uL   /* 32 KiB, BOOT_SECTION */
-#define TFW_APP_REGION_BASE   0x00008000uL
+/* Flash geometry, as addresses in the M7's ITCM. TFW_FLASH_TOTAL is the
+ * ITCM's end (include/tfw/boot.h asserts the application region fits below
+ * it). AHAB alone (#1440 slice 8): the System Manager starts the boot
+ * container's M7 image from ITCM 0, so the application region is at the
+ * ITCM's base, the code budget FLASH_BUDGET long, and no tfw-boot region is
+ * reserved (size 0, as on the ESP32 boards, whose loader is outside the
+ * slots). */
+#define TFW_BOOT_REGION_SIZE  0uL   /* AHAB in the boot container, no tfw-boot */
+#define TFW_APP_REGION_BASE   0x00000000uL
 #define TFW_APP_REGION_SIZE   0x00030000uL   /* 192 KiB, FLASH_BUDGET */
 #define TFW_FLASH_TOTAL       0x00040000uL   /* 256 KiB of ITCM */
 
