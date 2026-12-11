@@ -264,5 +264,5 @@ $(OPTEE_TOOLS): $(OPTEE_SYNCED)
 	@$(OPTEE_MAKE) toolchains
 	@touch $@
 
-.PHONY: optee-pin optee-stack-key optee-toolsoptee-qemu optee-run integration-test-optee \
+.PHONY: optee-pin optee-stack-key optee-tools optee-qemu optee-run integration-test-optee \
         integration-test-optee-xtest integration-test-optee-tachk

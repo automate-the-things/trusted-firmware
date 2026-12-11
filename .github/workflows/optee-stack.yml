@@ -7,8 +7,8 @@
 # workflow no run ever saved the stack on main and every pull request and
 # queue run that touched OP-TEE built it cold (about 60 minutes on a hosted
 # runner) before its xtest legs. This workflow saves it on main: on a push
-# that changes an input of the key, by hand, and weekly so the entry is never
-# evicted for age (seven days unread). A hit does nothing; a miss builds the
+# that changes an input of the key, by hand, and weekly, restoring it, so the
+# entry is never evicted for age (seven days unread). A hit builds nothing; a miss builds the
 # stack and the cache post step saves it. ci.yml's optee-stack job still
 # builds on a miss of its own, so nothing skips when this cache is absent.
 name: OP-TEE stack
@@ -65,19 +65,23 @@ jobs:
         id: pin
         run: echo "key=$(make -s optee-stack-key)" >> "$GITHUB_OUTPUT"
 
-      # lookup-only: a hit downloads nothing and the job ends; a miss leaves
-      # the post step to save the build below on main.
+      - name: Wait for the freed disk
+        run: scripts/ci-free-disk.sh wait
+
+      # On a push or dispatch, lookup-only: a hit downloads nothing and the
+      # job ends; a miss leaves the post step to save the build below on
+      # main. The weekly run restores the entry in full, a read that sets its
+      # last access, so an entry no queue run read for a week is not evicted
+      # for age (a lookup-only check is not documented to count as a read).
       - name: Look up the OP-TEE stack
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '45'   # as ci.yml's optee legs restore it
         with:
           path: ${{ runner.temp }}/optee-cache
           key: optee-${{ steps.pin.outputs.key }}
-          lookup-only: true
-
-      - name: Wait for the freed disk
-        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
-        run: scripts/ci-free-disk.sh wait
+          lookup-only: ${{ github.event_name != 'schedule' }}
 
       - name: Log in to the forge registry
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
