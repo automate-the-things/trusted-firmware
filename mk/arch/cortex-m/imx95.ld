@@ -28,7 +28,8 @@ ASSERT((__tfw_text_base & 0x1FF) == 0, "the vector table needs a 512-byte aligne
  * because a section placed from here, after that script's last section, would
  * take an address below ld's location counter, which GNU ld warns of on every
  * link ("dot moved backwards"). Only the application links rsc_table.c
- * (src/hal/cortex-m/imx95/), so a tfw-boot image has no table. */
+ * (src/hal/cortex-m/imx95/); no tfw-boot is built for this board (AHAB
+ * alone, #1440 slice 8). */
 ASSERT(SIZEOF(.resource_table) == 0 || SIZEOF(.resource_table) >= 16,
        "the resource table is shorter than its 16-byte header")
 ASSERT(SIZEOF(.resource_table) == 0 || (ADDR(.resource_table) & 3) == 0,
