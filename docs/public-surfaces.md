@@ -34,9 +34,9 @@ version. "none" means the surface has no version of its own today.
 |---|---|---|---|
 | Wire protocol: frame format | `include/tfw/protocol.h`, `sdk/go/codec.go` | `include/tfw/protocol.h:TFW_PROTO_VERSION_MAJOR = 2`, `include/tfw/protocol.h:TFW_PROTO_VERSION_MINOR = 0`, `sdk/go/codec.go:ProtoVersionMajor = 2`, `sdk/go/codec.go:ProtoVersionMinor = 0` | `make verify-vectors`, `sdk/go/protocol_constants_test.go` |
 | Wire protocol: command ids | `src/core/commands.def`, `include/tfw/protocol.h`, `sdk/go/commands.go` | the protocol version above: `include/tfw/protocol.h:TFW_PROTO_VERSION_MAJOR = 2` | `make verify-vectors`, `sdk/go/protocol_constants_test.go` |
-| Wire protocol: status codes | `include/tfw/status.h`, `sdk/go/errors.go` | the protocol version above: `include/tfw/protocol.h:TFW_PROTO_VERSION_MAJOR = 2` | none yet (no test mirrors `include/tfw/status.h` in the SDK) |
+| Wire protocol: status codes | `include/tfw/status.h`, `sdk/go/errors.go` | the protocol version above: `include/tfw/protocol.h:TFW_PROTO_VERSION_MAJOR = 2` | `sdk/go/status_mirror_test.go`, `scripts/test_status_mirror.py` |
 | Go SDK exported API | `sdk/go` | the release version: `VERSION = 0.4.0-alpha` (the module path has no `/vN` suffix) | `make api-doc-check` |
-| `tfwctl` verbs, flags and output | `sdk/go/cmd/tfwctl`, `docs/host-sdk/cli.md` | the release version: `VERSION = 0.4.0-alpha` | `scripts/cli-doc-check.py` (verbs and flags only; output none yet) |
+| `tfwctl` verbs, flags and output | `sdk/go/cmd/tfwctl`, `docs/host-sdk/cli.md` | the release version: `VERSION = 0.4.0-alpha` | `scripts/cli-doc-check.py` (verbs and flags), `sdk/go/cmd/tfwctl/golden_test.go` (usage text and each verb's output, goldens in `sdk/go/cmd/tfwctl/testdata/`) |
 | Image trailer | `include/tfw/boot.h`, `sdk/go/image.go` | `include/tfw/boot.h:TFW_BOOT_TRAILER_VERSION = 1`, `sdk/go/image.go:ImageTrailerVersion = 1` | `sdk/go/image_constants_test.go`, `sdk/go/image_vectors_test.go`, `sdk/go/trailer_vectors_test.go` |
 | Signed manifest subset an image carries (SUIT) | `src/core/suit_cbor.h`, `src/core/suit_integrated.c` | `src/core/suit_cbor.h:TFW_SUIT_MAN_VERSION = 1` (the suit-manifest-version key; its value, 1, is a literal in `src/core/suit_integrated.c`) | none yet |
 | Provisioning record | `sdk/go/cmd/tfwprov/record.go` | none (a JSON object `{ueid, cnf}` with no version field) | none yet |
@@ -66,12 +66,8 @@ The guards row #1547 names that do not exist yet, one per line:
   current `src/core/suit_integrated.c` in the host tests.
 - **Provisioning record**: a version field in the `tfwprov` record, and
   recorded records read by the current `tfwprov`.
-- **`tfwctl` output**: golden output of each verb compared under the
-  `sdk/go/cmd/tfwctl` tests.
 - **External store and EEPROM boot records**: a layout version, and golden
   dumps from earlier releases read by the current image in `tfwsim`.
-- **Status codes**: a test under `sdk/go` that reads `include/tfw/status.h`
-  and asserts each code the SDK maps, beside `sdk/go/header_mirrors_test.go`.
 - **ATTEST response**: golden ATTEST responses from earlier releases parsed by
   the current SDK, a Go test under `sdk/go` with the recordings in `testdata/`.
 - **DICE PSA token**: a golden token from each release checked by the xkms
