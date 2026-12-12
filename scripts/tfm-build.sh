@@ -82,6 +82,7 @@ cmake -S "$WORK/tf-m" -B "$BUILD" -G Ninja \
 	-DTFW_DICE_DEV_INPUTS="$DEV_INPUTS" \
 	-DTFM_EXTRA_MANIFEST_LIST_FILES="$PARTITION/manifest_list.yaml" \
 	-DTFM_EXTRA_PARTITION_PATHS="$PARTITION" \
+	-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH="$PARTITION/crypto_extra_config.h" \
 	>"$LOGS/configure.log" 2>&1 ||
 	die "configure failed; see $LOGS/configure.log"
 cmake --build "$BUILD" -- install >"$LOGS/build.log" 2>&1 ||

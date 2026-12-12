@@ -116,6 +116,16 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    template walker, the UCCS encoder and the PSA Crypto provider, and at
    3.5 KiB of flash by either figure it comes in under the plan's estimate
    (4 to 6 KB).
+   Those figures predate the partition's crypto addition (#608 slice 9a):
+   profile_medium has no deterministic ECDSA, which the partition signs
+   with, so the DICE build appends `src/tz/tfm/crypto_extra_config.h`
+   (`PSA_WANT_ALG_DETERMINISTIC_ECDSA`) and TF-PSA-Crypto links its software
+   ECDSA beside p256-m. A local build (arm-none-eabi-gcc 13.3.1 20240614,
+   otherwise as above) gives the secure image with the partition 101580 B
+   (99.1 KiB) of flash and 48824 B (47.6 KiB) of RAM, a difference of
+   20184 B (19.7 KiB) of flash over the image without it, of which the
+   partition's own archive is still 3526 B; the rest is that ECDSA. The
+   secure image fills 31% of the H573's secure flash.
    The row #590 `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
    world: it is kept, frozen, as the SAU and NSC fixture QEMU mps2-an505 runs
    (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
@@ -126,6 +136,27 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    ADR's remaining slice 6 (`docs/multi-arch/adr-stm32h573i-dk-onboarding.md`).
    Owner ruling 1881 (2026-12-09) allows TZEN and the secure watermark to be
    set and regressed on the dev board; nothing permanent.
+
+   Q4 (ADR #15 open question 11; #608 slice 9a): TF-M's own `arm/mps2/an521`
+   platform is the upstream one QEMU models (`mps2-an521`, the
+   `qemu-system-arm` of the toolchain image), so the partition runs under
+   emulation with no platform code of ours. The tfm-secure job's
+   "DICE smoke on QEMU mps2-an521" step runs `scripts/tfm-qemu-smoke.sh`,
+   which builds that platform with the
+   development inputs (`scripts/tfm-build.sh --dev-inputs arm/mps2/an521`,
+   reusing the job's fetch), builds the non-secure smoke image
+   `test/tfm/ns_dice_smoke` against its `api_ns` export, signs it with TF-M's
+   wrapper and boots BL2, the secure image and the smoke image with
+   `scripts/tfm-qemu-run.sh`. The smoke calls `DEVICEID_PUB` and `ATTEST`
+   through `psa_call` and passes only on `tfw-dice-smoke: PASS`, the key
+   matching the one `make tfm-smoke-expected` derives on the host from the
+   same development inputs. The answer, from a local run of the step's
+   commands (Arm GNU 13.3.rel1, QEMU 10.0.13, TF-M v2.3.1): yes, BL2, the
+   secure image and the smoke boot at the pin and the smoke prints
+   `tfw-dice-smoke: PASS`, once the partition's deterministic ECDSA is in the
+   crypto configuration (above); without it `ATTEST` answered
+   `TFW_ERR_CRYPTO`. The first green tfm-secure run confirms it on CI.
+   `scripts/test_tfm_qemu_run.py` tests the run script with a stub QEMU.
 
    Our firmware is TF-M's non-secure image on QEMU mps2-an521 (#608 slice 9):
    `make tfm-ns-image BOARD=mps2-an505 TFM_WORK=...` reads the non-secure

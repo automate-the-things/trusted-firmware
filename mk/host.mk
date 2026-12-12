@@ -1596,6 +1596,21 @@ $(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c src/tz/tfm/dice
                                  src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The TF-M DICE smoke's expected DeviceID key (#608 slice 9a): the partition's
+# own development inputs over the soft provider, never a copied constant.
+TFM_SMOKE_EXPECTED := $(HOST_DIR)/tfm_smoke/tfw_dice_smoke_expected.h
+$(HOST_DIR)/tfm_smoke_expected: test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm/dice_inputs_dev.c \
+                                src/tz/dice_core.c src/tz/dice_crypto_soft.c \
+                                src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                                $(HOST_DIR)/uECC.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Wl,--gc-sections -ffunction-sections -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -o $@ $^ $(EXTRA_LDFLAGS)
+$(TFM_SMOKE_EXPECTED): $(HOST_DIR)/tfm_smoke_expected
+	@mkdir -p $(@D)
+	@$< > $@.tmp && mv $@.tmp $@
+## tfm-smoke-expected: the TF-M DICE smoke's expected DeviceID key header, from the partition's development inputs on the host
+tfm-smoke-expected: $(TFM_SMOKE_EXPECTED)
+	@echo "tfm-smoke-expected: $(abspath $(TFM_SMOKE_EXPECTED))"
+.PHONY: tfm-smoke-expected
 # The non-secure client end to end: its psa_call hands each call to the partition's dispatch, over the core and the soft provider.
 # The same binary is the partition path's evidence emitter (--emit-alias-cert), which xkms-test's
 # device-attest-01 test runs (#608 slice 6).
