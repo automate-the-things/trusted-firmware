@@ -9,6 +9,10 @@
 *.elf
 *.hex
 *.bin
+# golden boot-record dumps, signed images and release images the boot tests read (docs/public-surfaces.md)
+!/test/data/boot-records/*.bin
+!/test/data/boot-images/*.bin
+!/test/data/release-images/*.bin
 *.map
 *.lst
 *.su

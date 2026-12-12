@@ -757,6 +757,61 @@ static void test_a_tcp_peer_change_while_tcp_is_current_is_reported_once(void)
     TEST_ASSERT_EQUAL_UINT8(0, tfw_link_take_reset());
 }
 
+/* tfw_link_new_conn() on the H5 wire, the authorization boundary (#618):
+ * serial frames are one connection; the first TCP frame is a new one, the
+ * next on that peer is not; a drop and reopen makes the next TCP frame new
+ * again, and so does a return to the UART. */
+static void test_new_conn_answers_serial_then_open_then_drop_and_reopen(void)
+{
+    uint8_t b;
+
+    (void)tfw_link_new_conn();          /* setUp's UART frame */
+    uart_feed("s");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_UINT8(0, tfw_link_new_conn());     /* serial again */
+
+    tfw_h5_wire_open();
+    uart_feed("s");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_CHAR('s', b);
+    TEST_ASSERT_EQUAL_UINT8(0, tfw_link_new_conn());     /* an open alone ends nothing */
+
+    (void)tcp_feed("ab");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_new_conn());     /* the first TCP frame */
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_UINT8(0, tfw_link_new_conn());     /* the same peer */
+
+    tfw_h5_wire_drop();
+    tfw_h5_wire_open();
+    (void)tcp_feed("c");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_new_conn());     /* a new peer */
+
+    uart_feed("u");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_new_conn());     /* back on the UART */
+}
+
+/* However many times the peer is dropped and reopened with no frame read,
+ * the next TCP frame is a new connection: no id wraps back to an old one. */
+static void test_new_conn_after_255_reopens_is_new(void)
+{
+    uint8_t b;
+
+    tfw_h5_wire_open();
+    (void)tcp_feed("a");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    (void)tfw_link_new_conn();
+    for (unsigned i = 0u; i < 255u; i++) {
+        tfw_h5_wire_drop();
+        tfw_h5_wire_open();
+    }
+    (void)tcp_feed("b");
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_rx(&b, 0u));
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_new_conn());
+}
+
 static void test_a_line_that_fills_the_buffer_exactly_goes_out_whole(void)
 {
     char full[TFW_H5_WIRE_SAY_BUF + 1u];
@@ -836,6 +891,8 @@ int main(void)
     RUN_TEST(test_a_partly_sent_line_frees_its_sent_bytes_for_the_next);
     RUN_TEST(test_a_tcp_peer_change_while_the_uart_is_current_keeps_its_frame);
     RUN_TEST(test_a_tcp_peer_change_while_tcp_is_current_is_reported_once);
+    RUN_TEST(test_new_conn_answers_serial_then_open_then_drop_and_reopen);
+    RUN_TEST(test_new_conn_after_255_reopens_is_new);
     RUN_TEST(test_a_line_that_fills_the_buffer_exactly_goes_out_whole);
     RUN_TEST(test_a_line_that_fills_the_room_exactly_is_kept_and_one_more_is_dropped);
     return UNITY_END();

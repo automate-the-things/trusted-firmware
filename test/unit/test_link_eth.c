@@ -632,12 +632,15 @@ static void test_events_go_to_serial_only(void)
 /* THE ALLOW-LIST, as literals. Every id a request can carry, against the link
  * with the current frame on Ethernet. A change here is a decision about what
  * the network may ask the device for, made in the ADR first. */
-static void test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else(void)
+static void test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else(void)
 {
-    /* 0x68..0x6B: OTA staging, ADR decision 8 and owner answer 8 (issue #75),
-     * and no further update command: owner ruling, issue #55 item 48. */
+    /* 0x68..0x6B: OTA staging, ADR decision 8 and owner answer 8 (issue #75).
+     * 0x6D (OTA_ACTIVATE), 0x6E (OTA_CONFIRM), 0x6F (OTA_AUTH): owner
+     * ruling 1881 TF-1 (2026-12-09), the authorization bound to its
+     * connection (test_ota_hold_link.c). */
     static const uint8_t admitted[] = { 0x00u, 0x06u, 0x60u, 0x63u, 0x64u,
-                                        0x68u, 0x69u, 0x6Au, 0x6Bu };
+                                        0x68u, 0x69u, 0x6Au, 0x6Bu,
+                                        0x6Du, 0x6Eu, 0x6Fu };
     unsigned id, i;
     uint8_t  want;
 
@@ -748,7 +751,7 @@ int main(void)
     RUN_TEST(test_a_peer_that_reads_nothing_is_closed_after_the_stall_bound_and_serial_carries_on);
     RUN_TEST(test_a_slow_peer_that_takes_a_byte_within_each_stall_bound_is_kept);
     RUN_TEST(test_events_go_to_serial_only);
-    RUN_TEST(test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else);
+    RUN_TEST(test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else);
     RUN_TEST(test_serial_admits_every_command);
     RUN_TEST(test_a_command_off_the_list_is_answered_unknown_and_does_not_run);
     RUN_TEST(test_every_id_off_the_list_is_answered_unknown_over_ethernet);

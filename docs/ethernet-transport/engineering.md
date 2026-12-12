@@ -45,7 +45,7 @@ says the same with the bench runs beside it.
 | A device reaches the network, enrols (device-attest-01, through go-trusted-platform) and attests without a serial host | partial: done on `tfwsim` over TCP; no board has enrolled over Ethernet | `src/proto/link_eth.c`, `src/net/w5x00.c` | `sdk/go/cmd/tfwctl/e2e_ethernet_test.go` `TestEthernetDeviceAttestsOverTCP`, `TestEthernetDeviceSignsTheCSRDigestOverTCP`; the board run: slices 1 and 2 |
 | The controller's TCP/IP stack carries the existing frames unchanged over a TCP connection the device opens | done | `src/proto/link_eth.c`, `src/net/w5x00.c` | `test/unit/test_link_eth.c` `test_a_frame_over_ethernet_is_answered_over_ethernet`; `e2e_ethernet_test.go` `TestEthernetDeviceAnswersCapsOverTCP` |
 | Frames, command ids and wire vectors do not change | done | `src/proto/frame.c`, `src/proto/transport.c` (one framer for both links) | `e2e_ethernet_test.go` `TestEthernetAndSerialAreAnsweredSideBySide` |
-| The Ethernet link accepts only attestation and enrolment, and 0x68–0x6B (item 48) | done | the allow-list table `tfw_link_eth_allows` in `src/proto/link_eth.h`, checked by `src/proto/link_eth.c` (and by `src/hal/cortex-m/stm32h5/hal_eth_wire.c`) | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceRefusesAuthAndOTAActivateOverTCP` |
+| The Ethernet link accepts only attestation and enrolment, 0x68–0x6B (OTA ADR decision 8, owner answer 8) and 0x6D–0x6F (ruling 1881 TF-1), an authorization held only by its connection | done | the allow-list table `tfw_link_eth_allows` in `src/proto/link_eth.h`, checked by `src/proto/link_eth.c` (and by `src/hal/cortex-m/stm32h5/hal_eth_wire.c`); `tfw_link_new_conn` (`include/tfw/link.h`) in `src/proto/transport.c` | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `test_ota_hold_link.c` `test_an_ota_auth_holds_nothing_past_255_reconnects`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP` |
 | Provisioning and the capabilities stay on serial, which the host SDK keeps | done | `src/proto/link_eth.c` (only Ethernet frames go through `tfw_link_eth_allows`, `src/proto/link_eth.h`) | `test_link_eth.c` `test_serial_admits_every_command`, `test_events_go_to_serial_only`; `e2e_ethernet_test.go` `TestEthernetNetworkBlockReadsBackOverSerial` |
 | One driver file per controller, chosen by the board profile, over the HAL's SPI | done | `src/net/w5100.c`, `src/net/w5500.c`; `ETH_CHIP` in `boards/atmega2560/profile.mk` and `boards/atmega328p/profile.mk`, checked by `mk/firmware.mk` | `test/unit/test_w5x00.c` `test_start_refuses_the_other_chip_and_never_writes_to_it` (built as `test_w5100` and `test_w5500`) |
 | No IP stack, TLS or ACME client of ours on the device | done (an absence: the Ethernet objects are `LINK_SRCS` in `mk/firmware.mk`, the controller's sockets only) | `include/tfw/eth.h`, `src/net/w5x00.c` | `test_w5x00.c` `test_send_puts_each_reply_on_the_wire` |
@@ -62,7 +62,7 @@ says the same with the bench runs beside it.
 | The ATECC608C element tier runs once the owner wires it | not started: the owner's wiring; nothing waits on it (slice 5) | `src/crypto/atecc608a/provider.c` | `test_crypto_auto.c` `test_an_element_that_answers_is_chosen` (host only) |
 | `ETH=1` is the ATmega2560 default; the shieldless bench Mega is an explicit `ETH=0` row | done | `ETH ?= 1` and `BOARD_ROWS` in `boards/atmega2560/profile.mk` | `scripts/test_board_rows.py` `test_the_mega_keeps_its_soft_and_auto_tiers`; every row built by `make firmware-matrix` |
 | The soft-crypto 328P Ethernet node is withdrawn; no 328P row builds Ethernet | done | `boards/atmega328p/profile.mk` (no `BOARD_ROWS`, `BOARD_REFUSED_TIERS := soft auto`); the refusal in `mk/firmware.mk` | `scripts/test_board_rows.py` `test_the_matrix_builds_no_soft_nano`, `test_crypto_soft_on_the_nano_is_refused` |
-| The 328P element image is over its flash budget with `ETH=1` (W5100) | done, but the row's figure is stale (slice 6) | `size-check` in `mk/firmware.mk` | [Flash and RAM](#flash-and-ram) below: 21 612 / 16 384 bytes and 1 121 / 1 024 of RAM; the row still says 18 036 and 1 652 over |
+| The 328P element image is over its flash budget with `ETH=1` (W5100) | superseded by #55 Q1, option (a): the image now fits; the row's sentence is stale (slice 6) | `size-check` in `mk/firmware.mk` | [Flash and RAM](#flash-and-ram) below: 21 852 / 28 672 bytes and 1 014 / 1 024 of RAM; the row still says 18 036 / 16 384 and 1 652 over |
 | `sdk/go` gains a TCP transport beside serial | done | `sdk/go/tcp.go` | `sdk/go/tcp_test.go` `TestAcceptReturnsAWorkingDeviceWithoutWaitingForBoot`; `sdk/go/tfwsim/fake_test.go` `TestStartElementEthernetAcceptsTheConnectionTheDeviceOpens` |
 | Serial or network chosen at build time by object list, never `#if` in logic | done | `LINK_SRCS` in `mk/firmware.mk` (`link_eth.c` or `link_serial.c`); `TFW_PIN_ETH` in `include/tfw/board.h` uses the flag as a value | `lint-conditionals` in `mk/host.mk` |
 | Seam: go-trusted-platform's device-facing endpoint accepts these connections | not started here: that repository's side (slice 2) | none in this repository | none in this repository |
@@ -88,13 +88,19 @@ left needs a board, another project or an owner decision.
 2. **Another project.** go-trusted-platform's device-facing endpoint accepts
    these connections and its SPEC names the seam. That is its repository's
    work, and it is proved there; slice 1 then proves it end to end.
-3. **Owner decision.** The row names the Nano with a W5100 shield as a
-   reference board, but its one tier with `ETH=1` is 5 228 bytes of flash and
-   97 of RAM over budget, so no Nano Ethernet image can be built. The owner
-   either drops the Nano as an Ethernet reference board or names the image
-   that fits (the #52 ADR's image choice). A ruling to drop it changes
-   `docs/SPEC.md` only. A ruling to fit it touches `boards/atmega328p/profile.mk`
-   and the sources it links, proved by `make firmware-matrix`.
+3. **Owner decision, answered.** The Nano stays an Ethernet reference board:
+   option (a) of the ADR's 328P budget (#55 Q1), settled by the owner rulings
+   of 2026-10-17: the #51 328P proposal was accepted with an element-tier
+   budget of 28 672 bytes, and network OTA over the W5x00 is required on every
+   board, the 328P included. Its
+   budget is the 28 672-byte application region and its element tier with
+   `ETH=1` fits ([Flash and RAM](#flash-and-ram)). The
+   [ADR](adr-wire-protocol-over-w5x00.md) is ACCEPTED on ruling 1881 TF-1
+   (2026-12-09): the shield is a W5100, the Mega's soft-root enrolment is a
+   development identity, the DHCP lease renews on socket 1, and `DHCP=1`,
+   `SYS_INFO` and `tfw.DerivedMAC`'s `id` keep their defaults. Slices 1, 2,
+   4 and 5 above still need the bench, another project or the owner's
+   hardware.
 4. **Owner input.** The shields' MAC values. They go in through
    `tfwctl netcfg set` or `tfwprov --bake-netblock` and never in `src/`, so no
    code changes; `sdk/go/netcfg_test.go` `TestDerivedAndStickerMACsAreAccepted`
@@ -104,8 +110,8 @@ left needs a board, another project or an owner decision.
    says and recorded there. Nothing waits on it.
 6. **Coordinator or owner, docs only.** The row's 328P figure in
    `docs/SPEC.md` (18 036 / 16 384 bytes, 1 652 over) predates the measurement
-   in [Flash and RAM](#flash-and-ram) (21 612 / 16 384 bytes, 5 228 over, and
-   97 bytes over in RAM). One sentence of `docs/SPEC.md`, docs only, with no
+   and the #55 Q1 answer in [Flash and RAM](#flash-and-ram) (the element tier
+   with `ETH=1` now fits: 21 852 / 28 672 bytes, RAM 1 014 / 1 024). One sentence of `docs/SPEC.md`, docs only, with no
    test to add. The lane's policy guards that file.
 
 When slices 1 and 2 close, and 3 to 5 are ruled on or run, the row's status
@@ -171,16 +177,18 @@ change to `shipped` is the owner's.
 
 ## Flash and RAM
 
-Measured on main 48d85486 with avr-gcc 14.2.0 by `make firmware`'s size check,
-against each board's flash and RAM budgets: 16 384 and 1 024 bytes on the
-ATmega328P, 65 536 and 2 048 on the ATmega2560. The Mega builds `ETH=1` by
+Measured with avr-gcc 14.2.0 by `make firmware`'s size check, against each
+board's flash and RAM budgets: 28 672 and 1 024 bytes on the ATmega328P
+(#55 Q1, owner rulings of 2026-10-17: the flash budget is the application region below
+tfw-boot), 65 536 and 2 048 on the ATmega2560. The 328P rows were measured on
+the #55 Q1 branch, the Mega's on main 48d85486. The Mega builds `ETH=1` by
 default, so its serial-only rows pass `ETH=0`; `auto` is the default crypto.
 
 | Image | Flash / budget | RAM / budget | Result |
 |---|---|---|---|
-| ATmega328P, `CRYPTO=atecc608a` | 16 138 / 16 384 | 987 / 1 024 | passes |
-| ATmega328P, `CRYPTO=atecc608a ETH=1` (W5100) | 21 612 / 16 384 | 1 121 / 1 024 | **over by 5 228 and 97** |
-| ATmega328P, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 21 668 / 16 384 | 1 121 / 1 024 | **over by 5 284 and 97** |
+| ATmega328P, `CRYPTO=atecc608a` | 16 286 / 28 672 | 875 / 1 024 | passes |
+| ATmega328P, `CRYPTO=atecc608a ETH=1` (W5100) | 21 852 / 28 672 | 1 014 / 1 024 | passes |
+| ATmega328P, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 21 906 / 28 672 | 1 014 / 1 024 | passes |
 | ATmega2560, `CRYPTO=atecc608a ETH=0` | 18 626 / 65 536 | 1 058 / 2 048 | passes |
 | ATmega2560, `CRYPTO=atecc608a ETH=1` (W5100) | 28 802 / 65 536 | 1 210 / 2 048 | passes |
 | ATmega2560, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 28 858 / 65 536 | 1 210 / 2 048 | passes |
@@ -190,8 +198,14 @@ default, so its serial-only rows pass `ETH=0`; `auto` is the default crypto.
 | ATmega2560, `ETH=1 DHCP=1` | 41 322 / 65 536 | 1 520 / 2 048 | passes |
 
 Owner ruling 2026-10-17 made the 328P element-only and refuses
-`CRYPTO=soft` on it at build time. No 328P row builds Ethernet: its one tier,
-the element, is over both its flash and its RAM budget with `ETH=1`.
+`CRYPTO=soft` on it at build time. Its one tier, the element, builds Ethernet
+since #55 Q1 (option (a), owner rulings of 2026-10-17): the flash budget is the 28 672-byte
+application region, and 112 bytes of RAM were trimmed to fit. The handoff
+keeps no CDI copy on a tier whose provider never reads one
+(`src/core/handoff_cdi_none.c`, 32 bytes), and the 328P's UART rings are 32
+(RX) and 16 (TX) bytes, not 64 and 64 (`boards/atmega328p/board_profile.h`
+says why neither loses a byte, 80 bytes). `make firmware-matrix` builds both
+`ETH=1` rows.
 
 On the Mega's `CRYPTO=atecc608a` image, Ethernet costs 10 176 bytes of flash and
 152 of RAM. The DHCP client costs 4 030 bytes of flash and 44 of RAM on both Mega

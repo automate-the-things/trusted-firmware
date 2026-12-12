@@ -29,7 +29,7 @@ BOARD_DEFS        = $(if $(filter 1,$(BOOT_AB)),-DTFW_CM_AB=1) $(if $(filter 1,$
                     $(if $(filter 1,$(PULSE)),-DTFW_CM_PULSE=1) \
                     $(if $(filter 1,$(ONEWIRE)),-DTFW_CM_ONEWIRE=1) \
                     $(if $(filter 1,$(PWM)),-DTFW_CM_PWM=1) \
-                    $(if $(filter 1,$(TFM_NS)),-DTFW_MPS2_TFM_NS=1)
+                    $(if $(filter 1,$(TFM_NS)),-DTFW_MPS2_TFM_NS=1 -DTFW_MPS2_TFM_NS_CODE_START=$(TFM_NS_CODE_START)uL)
 APP_BASE         := $(if $(filter 1,$(BOOT_AB)),0x38040000,0x38000000)
 RAM_BASE       := 0x30000000
 RAM_END        := 0x30007FFF
@@ -43,7 +43,8 @@ $(error TFM_NS=1 on $(BOARD) links in TF-M's non-secure region: make tfm-ns-imag
 endif
 APP_BASE       := $(TFM_NS_CODE_START)
 RAM_BASE       := $(TFM_NS_DATA_START)
-RAM_END        := $(shell printf '0x%X' $$(( $(TFM_NS_DATA_START) + $(TFM_NS_DATA_SIZE) - 1 )))
+# RAM_END stops 0x43000 short of the end of TF-M's NS data: board_profile.h puts the image store (0x42000) and the platform block (0x1000) there under TFW_MPS2_TFM_NS (ruling 109).
+RAM_END        := $(shell printf '0x%X' $$(( $(TFM_NS_DATA_START) + $(TFM_NS_DATA_SIZE) - 0x43000 - 1 )))
 endif
 
 # The region tfw-boot measures (mk/release.mk's provenance): the application slot, TFW_APP_REGION_BASE and TFW_APP_REGION_SIZE in board_profile.h, which boot/hal/cortex-m reads by address.

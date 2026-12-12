@@ -159,7 +159,17 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    `scripts/tfm-qemu-run.sh bl2.axf tfm_s_signed.bin tfw_ns_signed.bin@<NS slot>`.
    With `TFM_NS=1` the image runs Non-secure: its startup stops the
    Non-secure watchdog (0x4008_1000), not the Secure one, and writes no SAU,
-   NSACR or Secure-alias SCB register. `TFM_NS=0` builds as before.
+   NSACR or Secure-alias SCB register. Decided: NS aliases under
+   `TFM_NS=1` (ruling 109). `boards/mps2-an505/board_profile.h` then puts
+   TIMER0 at its Non-secure alias 0x4000_0000, the application region at
+   TF-M's `NS_CODE_START` (passed in as `TFW_MPS2_TFM_NS_CODE_START`), and
+   the platform block (0x281F_F000) and the image store (0x281B_D000,
+   264 KiB) at the top of TF-M's Non-secure data, 0x2810_0000 to
+   0x281F_FFFF (TF-M an521 `region_defs.h`, `target_cfg.c`); `RAM_END`
+   stops below them. The Secure aliases' plain NS twins would still fault:
+   0x2800_0000 is TF-M's Secure data and the SRAM3 MPC above 0x2820_0000 is
+   left Secure. `test_mps2_map_ns` and `test_mps2_map_s` (`make host-test`)
+   pin both maps. `TFM_NS=0` builds as before.
 
    The wire run (#608 slice 9e): the tfm-secure job's "Wire suite on our
    non-secure image" step builds that image against the an521 tree and runs
@@ -175,12 +185,8 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    measures the image here, not tfw-boot), the CSR digest row (go-xkms's
    certificate profile) and every non-identity row, which the soft image
    runs. `scripts/test_qemu_tfm_wire_args.py` tests the script with a stub
-   QEMU. The image store, platform block and application region in
-   `board_profile.h` are still Secure addresses under `TFM_NS=1`; TF-M's SAU
-   leaves only its non-secure regions Non-secure, so a path that reaches one
-   faults whichever alias it names, and the fix there is a region inside
-   TF-M's non-secure data, not an alias. The first green or red run of the
-   step records which.
+   QEMU. The image store, platform block and application region are in
+   TF-M's non-secure memory under `TFM_NS=1`, as above.
 3. **cppcheck on the Cortex-M HAL** (#14 follow-up "the lint gates"): done.
    `make lint` already ran it, one run per `LINT_ARCH_RUNS` board with
    `-Isrc/hal/cortex-m` and that board's header; each run now prints its
