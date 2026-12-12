@@ -35,16 +35,18 @@
 #   AttestCertSignatureVerifiesUnderTheDeviceIDKey,
 #   AttestCertSignatureRejectsTamperingAndOtherKeys and
 #   AttestCertDiffersWithTheNonce: ATTEST_CERT;
-#   AttestCSRPrintsTheSignatureAsHex, AttestCSRSignatureIsOverTheNonce and
-#   AttestCSRRefusesBWithNoCertificateMintedForIt: ATTEST_CSR.
+#   AttestCSRPrintsTheSignatureAsHex,
+#   AttestCSRSignatureVerifiesOverTheKnownDigest,
+#   AttestCSRSignatureIsOverTheNonce and
+#   AttestCSRRefusesBWithNoCertificateMintedForIt: ATTEST_CSR, with CRI_DIGEST
+#   the digest of the CertificationRequestInfo for b = 00 01 .. 1f, which the
+#   same header carries.
 #
 # Left out by name, each with its reason:
 #
 #   AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement: under TF-M
 #   the measurement is BL2's record of the non-secure image, not tfw-boot's
 #   of an application slot, so the row's expectation does not apply.
-#   AttestCSRSignatureVerifiesOverTheKnownDigest: needs CRI_DIGEST, the
-#   certificate profile's digest, which is go-xkms's (slice 6 and the bench).
 #   SoftwareTierStillCannotIssueACertificate,
 #   AttestCSRReportsADeviceThatCannotIssueOne, RefusesAttestCSRItsCapsLacks,
 #   ElementWithoutTheCapsBitIsRefusedAsUnsupported, BlankElementRefusesToAttest
@@ -90,14 +92,19 @@ done
 deviceid=$(sed -n 's/.*DEVICEID_PUB {\(.*\)}.*/\1/p' "$expected" | sed 's/0x//g; s/[ ,]//g')
 [ ${#deviceid} -eq 130 ] && [ "${deviceid#04}" != "$deviceid" ] && deviceid=${deviceid#04}
 [ ${#deviceid} -eq 128 ] || die "$expected holds no 64-byte (or 0x04-prefixed 65-byte) DeviceID point"
+# CRI_DIGEST: the SHA-256 of the CertificationRequestInfo the partition signs
+# for b = 00 01 .. 1f, which the same header carries, as hex.
+cri=$(sed -n 's/.*CRI_DIGEST {\(.*\)}.*/\1/p' "$expected" | sed 's/0x//g; s/[ ,]//g')
+[ ${#cri} -eq 64 ] || die "$expected holds no 32-byte CertificationRequestInfo digest"
 
 caps='Caps|CapsNamesAttestCSROnADeviceThatOffersIt'
 attest='AttestEvidenceFrame|EvidenceFrameRejectsTamperingAndOtherKeys|EvidenceAndCertificateShareOneKey'
 cert='AttestCertIsDICEEvidenceBoundToTheCallersNonce|AttestCertSignatureVerifiesUnderTheDeviceIDKey|AttestCertSignatureRejectsTamperingAndOtherKeys|AttestCertDiffersWithTheNonce'
-csr='AttestCSRPrintsTheSignatureAsHex|AttestCSRSignatureIsOverTheNonce|AttestCSRRefusesBWithNoCertificateMintedForIt'
+csr='AttestCSRPrintsTheSignatureAsHex|AttestCSRSignatureVerifiesOverTheKnownDigest|AttestCSRSignatureIsOverTheNonce|AttestCSRRefusesBWithNoCertificateMintedForIt'
 rows="^TestFirmware($caps|$attest|$cert|$csr)\$"
 echo "qemu_tfm_wire_test: runs $rows"
 echo "qemu_tfm_wire_test: DEVICEID $deviceid (from $expected)"
+echo "qemu_tfm_wire_test: CRI_DIGEST $cri (from $expected)"
 
 # The sockets in a short directory of their own (a Unix socket's path is
 # limited to about a hundred bytes); the logs beside the non-secure image.
@@ -133,7 +140,7 @@ pty=$(python3 -I "$here/qmp_pty.py" "$qmp" serial0 10) ||
 echo "qemu_tfm_wire_test: $board tfm: QEMU $pid, serial0 on $pty, QMP at $qmp"
 
 "$make" --no-print-directory hw-test BOARD="$board" PORT="$pty" HW_RESET="qmp:$qmp" \
-    DEVICEID="$deviceid" HW_TEST_RUN="$rows" ||
+    DEVICEID="$deviceid" CRI_DIGEST="$cri" HW_TEST_RUN="$rows" ||
     die "$board tfm: the wire suite failed (QEMU's log: $log)"
 kill -0 "$pid" 2>/dev/null || die "$board tfm: QEMU exited during the run (its log: $log)"
 stop
