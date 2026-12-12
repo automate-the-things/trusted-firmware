@@ -53,9 +53,9 @@ value is marked TO CONFIRM in the file that states it (the design, section
 | | | Source |
 |---|---|---|
 | Architecture | `CPU := cortex-m7`: the M7 is ARMv7E-M with **no TrustZone-M**, so isolation on it is its MPU and the SoC's resource domain controller (TRDC), which the System Manager configuration sets. IMX95CEC Table 1 says "Arm v8-M supporting Trustzone-M"; the ref ADR's decision 1 says Armv7E-M, which the build follows | `boards/frdm-imx95-m7/profile.mk`; the design, sections 1 and 2.1, question 2 (open) |
-| Memory map | ITCM at M7 `0x00000000`: 32 KiB reserved for tfw-boot, the application slot of 192 KiB at `0x00008000`, the platform block in the last 4 KiB at `0x0003F000`; DTCM at `0x20000000`: `.data`, `.bss`, the stack, the reset marker and the handoff block. The A55 sees the ITCM at `0x203C0000` and the DTCM at `0x20400000`. TCM is RAM, so nothing survives a power cycle | `boards/frdm-imx95-m7/profile.mk`; the design, section 9.1; **to confirm against IMX95RM** (question 1) |
+| Memory map | ITCM at M7 `0x00000000`: the application's 192 KiB from the ITCM's base (AHAB alone, #1440 slice 8: no tfw-boot region), the platform block in the last 4 KiB at `0x0003F000`; DTCM at `0x20000000`: `.data`, `.bss`, the stack, the reset marker and the handoff block. The A55 sees the ITCM at `0x203C0000` and the DTCM at `0x20400000`. TCM is RAM, so nothing survives a power cycle | `boards/frdm-imx95-m7/profile.mk`; the design, section 9.1; **to confirm against IMX95RM** (question 1) |
 | Loaders | the boot container (AHAB, trusted-imx95's) or Linux's remoteproc on the A55. Remoteproc is development-only (owner ruling 1873 item 459, Q7), so only the default image carries the empty remoteproc resource table. The `IMX_BOOT=1` image leaves `rsc_table.c` out, and its `.resource_table` is empty (#50) | `profile.mk` (`BOARD_HAL_OPTIONAL`); `scripts/test_provenance.py` (`ItcmSlotBoard`); the design, sections 9.1 and 9.2 |
-| Boot-container image | `IMX_BOOT=1` (#473) links the application at ITCM `0x00000000` and measures it from there. That is where the System Manager loads the container's M7 image and starts it from the vector. The default build links and measures from the `0x00008000` slot. tfw-boot's reserved 32 KiB is not used, because no tfw-boot is built for this board. make tracks no flag, so this build takes its own `BUILD_DIR` (`make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware`). It is refused in the default `build/`, and an `IMX_BOOT` other than 0 or 1 is refused. The container itself is trusted-imx95's | `profile.mk` (`IMX_BOOT`); `scripts/test_provenance.py` (`ItcmSlotBoard`); the design, R12 |
+| Boot-container image | Every build links the application at ITCM `0x00000000` and measures it from there (#1440 slice 8). That is where the System Manager loads the container's M7 image and starts it from the vector. `IMX_BOOT=1` (#473) is the same layout without the resource table. make tracks no flag, so this build takes its own `BUILD_DIR` (`make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware`). It is refused in the default `build/`, and an `IMX_BOOT` other than 0 or 1 is refused. The container itself is trusted-imx95's | `profile.mk` (`IMX_BOOT`); `scripts/test_provenance.py` (`ItcmSlotBoard`); the design, R12 |
 | Clock | `TFW_CM_CPU_HZ` 800 MHz; the LPUART root at 24 MHz | `board_profile.h`; the design, section 9.4; **to confirm against IMX95RM** |
 | Clocks, pins, power | none set by us: the System Manager on the M33 owns them, reached over SCMI. The SCMI client is called only by `hsm_port.c`'s A1 and A2 actions, host-tested; not in this board's image, whose `profile.mk` does not set `HSM := 1` (question 21) | the design, sections 9.3 and 9.6 |
 | Crypto tier | `BOARD_TIERS := soft` until the EdgeLock Enclave tier lands | `profile.mk`; the design, section 4 |
@@ -63,11 +63,11 @@ value is marked TO CONFIRM in the file that states it (the design, section
 
 ## tfw-boot
 
-Not built for this board. `profile.mk` reserves its 32 KiB at the ITCM's base
-(`BOOT_BASE`, `BOOT_BUDGET`), and `mk/boot.mk` has no row for it. Whether the
-board gets tfw-boot on the M7 or relies on AHAB alone is the owner's open
-question 19 of the design; section 10 of the design says what each answer
-changes.
+Not built for this board. The row's plan (`docs/plans/1440.md`, slice 8)
+takes AHAB alone: the boot container's AHAB verifies the M7 image and the
+System Manager starts it, so `profile.mk` reserves no tfw-boot region (no
+`BOOT_*`), `board_profile.h` sets `TFW_BOOT_REGION_SIZE` to 0, board-check's
+`mimx9596-m7` has no `boot_end`, and `mk/boot.mk` has no row for the board.
 
 ## Security facilities
 
@@ -95,7 +95,7 @@ exists off the board. A row that is not this board's says why.
 | `device-capabilities` | shipped | not run | 2026-11-20 | GPIO, UART, watchdog and pulse timing (`PULSE_IN`, `PULSE_CAPTURE`, on SysTick) linked by default; PWM on a TPM, the SAR ADC, I²C on an LPI2C and tone on a GPT built only in their opt-in rows (`soft:PWM=1`, `soft:ADC=1`, `soft:I2C=1`, `soft:TONE=1`), host-tested on register models, and answering unsupported until their bases are known (PWM also until the pad handoff, `TFW_IMX95_PWM_PAD_HANDOFF`) (the design, question 17); EEPROM, SPI and 1-Wire not linked | #49 |
 | `boards` | shipped | not run | 2026-11-20 | `test/unit/test_board_frdm-imx95-m7.c`; `make board-sweep` | #49 |
 | `dice-attestation` | shipped | not run | 2026-11-20 | soft tier only; the enclave tier's message layer built and host-tested (`test/unit/test_imx95_ele_mu.c`), not called until questions 3 and 4 are answered | #49 |
-| `secure-boot` | shipped | not run | 2026-11-20 | no tfw-boot row; the boot is open (question 19) | #49 |
+| `secure-boot` | shipped | not run | 2026-11-20 | no tfw-boot row; AHAB alone (#1440 slice 8), the container is trusted-imx95's | #49 |
 | `device-provisioning` | shipped | not run | 2026-11-20 | nothing board-specific built | #49 |
 | `host-sdk` | shipped | not this board's | 2026-11-20 | host side; reaches the board over the wire protocol | — |
 | `xkms-adapter` | in progress | not this board's | 2026-11-20 | the AVR backend for go-xkms | — |
