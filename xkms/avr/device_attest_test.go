@@ -82,6 +82,15 @@ func provisioned(spki []byte) deviceRegistry {
 	return deviceRegistry{recUeidHex: {DeviceIDKey: spki}}
 }
 
+// recordedApplicationReference is the application evidence (UCCS claim 273)
+// the recorded alias certificate carries: the value go-xkms v0.67.0-alpha
+// makes VerifyPossessionCSR compare the possession request's measurements to.
+func recordedApplicationReference(t *testing.T) []byte {
+	t.Helper()
+	_, att := recordedAttestation(t, recAttestCertPages, recAttestCSRHex, recKeyAuth)
+	return att.Claims.Other[273]
+}
+
 // recordedVerifier is the verifier a server enrolling this profile runs: DICE,
 // a device-signed leaf, anchored in the provisioning record.
 func recordedVerifier(t *testing.T, devices deviceattest01.DeviceResolver) *deviceattest01.TrustAnchorVerifier {
@@ -146,14 +155,19 @@ func TestDeviceAttestAcceptsTheRecordedEnrolment(t *testing.T) {
 	served, err := verified.DeviceIdentity()
 	require.NoError(t, err)
 	assert.Equal(t, identity, served, "client and server read one identity from the evidence")
-	require.NoError(t, verified.ConfirmRegistration(context.Background(), verifier))
+	ctx := context.Background()
+	record, err := verified.RegistrySnapshot(ctx, verifier)
+	require.NoError(t, err)
+	require.NoError(t, verified.ConfirmRegistration(ctx, verifier, record))
+	reference, err := verified.ApplicationReferenceIn(ctx, verifier, record)
+	require.NoError(t, err)
 
 	signer, err := b.PossessionSigner(att)
 	require.NoError(t, err)
 	der, err := deviceattest01.SignPossessionCSR(signer, att.Claims, att.Nonce)
 	require.NoError(t, err, "the device signed the request go-xkms builds, byte for byte")
 	csr := parseCSR(t, der)
-	require.NoError(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(identity)))
+	require.NoError(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(identity), reference))
 	require.NoError(t, verified.BindCSRKey(csr))
 	assert.True(t, csr.PublicKey.(*ecdsa.PublicKey).Equal(recordedDeviceID(t)),
 		"the request is for the key the device attested")
@@ -172,7 +186,7 @@ func TestDeviceAttestRefusesARequestNamingAnotherUeid(t *testing.T) {
 	require.NoError(t, err)
 
 	another := hex.EncodeToString(append([]byte{0x01}, []byte("another-device-1")...))
-	err = verified.VerifyPossessionCSR(parseCSR(t, der), ueidIdentifiers(another))
+	err = verified.VerifyPossessionCSR(parseCSR(t, der), ueidIdentifiers(another), recordedApplicationReference(t))
 
 	assert.ErrorIs(t, err, deviceattest01.ErrPossessionIdentifierMismatch)
 }
@@ -196,7 +210,7 @@ func TestDeviceAttestRefusesARequestForAnotherKey(t *testing.T) {
 	require.NoError(t, err)
 	csr := parseCSR(t, der)
 
-	assert.ErrorIs(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(recUeidHex)), deviceattest01.ErrPossessionKeyMismatch)
+	assert.ErrorIs(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(recUeidHex), recordedApplicationReference(t)), deviceattest01.ErrPossessionKeyMismatch)
 	assert.Error(t, verified.BindCSRKey(csr))
 }
 
@@ -220,7 +234,7 @@ func TestDeviceAttestRefusesTheDevicesRequestForAnotherNonce(t *testing.T) {
 	csr := parseCSR(t, der)
 	require.NoError(t, csr.CheckSignature(), "the recorded signature is the device's over this request")
 
-	assert.ErrorIs(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(recUeidHex)), deviceattest01.ErrPossessionNonceMismatch)
+	assert.ErrorIs(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(recUeidHex), recordedApplicationReference(t)), deviceattest01.ErrPossessionNonceMismatch)
 }
 
 // The adapter's own check: a signer made for one challenge's attestation

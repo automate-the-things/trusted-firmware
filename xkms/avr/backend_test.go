@@ -176,7 +176,7 @@ func TestTypeIsTFW(t *testing.T) {
 	b := newTestBackend(t, secureElementLink())
 
 	assert.Equal(t, types.BackendType("tfw"), b.Type())
-	assert.NotEqual(t, types.BackendTypeAVR, b.Type())
+	assert.NotEqual(t, types.BackendType("avr"), b.Type())
 }
 
 // The attestation level comes from the device's crypto tier and from nothing
