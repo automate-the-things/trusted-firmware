@@ -1,0 +1,7 @@
+$ tfwctl pwm 3 128
+pin 3 <- duty 128
+$ tfwctl -json pwm 3 128
+{
+  "duty": 128,
+  "pin": 3
+}
