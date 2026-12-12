@@ -174,7 +174,7 @@ FROM ${ESP_IDF_IMAGE}@${ESP_IDF_DIGEST} AS esp32-build
 # No pipefail: `qemu --version | head -n 1` may take SIGPIPE once head is done.
 SHELL ["/bin/bash", "-c"]
 
-# What the ADR pins, installed by ESP-IDF's own idf_tools.py.
+# What the ADR pins, installed by ESP-IDF's own idf_tools.py; then the IDF venv (export.sh's IDF_PYTHON_ENV_PATH) takes certifi, cryptography and urllib3 past their fixed CVEs (#1581), and the esp32 stage's export.sh + idf.py probe proves IDF still runs on them.
 ARG ESP_IDF_IMAGE
 ARG ESP_CHIPS=esp32,esp32c3,esp32p4
 ARG ESP_QEMU_VERSION=esp_develop_9.2.2_20260417
@@ -184,6 +184,9 @@ RUN rm -f "$IDF_TOOLS_PATH/idf-env.json" \
          cmake ninja qemu-riscv32 qemu-xtensa \
     && python3 "$IDF_PATH/tools/idf_tools.py" export --format key-value > /tmp/idf-export \
     && . "$IDF_PATH/export.sh" >/dev/null \
+    && [ -x "${IDF_PYTHON_ENV_PATH:?}/bin/python" ] \
+    && "$IDF_PYTHON_ENV_PATH/bin/python" -m pip install --no-cache-dir --disable-pip-version-check \
+         'certifi>=2026.10.18' 'cryptography>=50.0.0' 'urllib3>=2.8.0' \
     && qemu-system-riscv32 --version | head -n 1 | grep -qF "${ESP_QEMU_VERSION}" \
     && qemu-system-xtensa --version | head -n 1 | grep -qF "${ESP_QEMU_VERSION}" \
     && for d in "$IDF_TOOLS_PATH"/tools/*/; do \
