@@ -1,156 +1,252 @@
-# ADR: per-layer claims-set layout and the root type
+# ADR: per-layer evidence on EAT, CoRIM and CoSWID
 
 > **Status: PROPOSED** · Row: `manifest-device-layers` (#1555) · Scope:
-> trusted-firmware (device and `sdk/go`) · Last verified: 2026-12-12, against
-> `src/caps/uccs.h`, `src/caps/uccs.c`, `src/caps/uccs_v2.h`,
-> `include/tfw/types.h` and `sdk/go/appevidence.go`
+> trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) ·
+> Last verified: 2026-12-12, against `src/caps/uccs.h`, `src/caps/uccs.c`,
+> `src/caps/uccs_v2.h`, `src/caps/uccs_v2.c`, `src/core/hsm_digest.c`,
+> `src/caps/alias_tmpl_v1.c` and `include/tfw/types.h`
 >
-> Nothing in the code changes until the owner rules. Each decision below
-> answers one open question of [engineering.md](engineering.md#open-questions-for-the-owner)
-> with a recommendation and its alternatives. go-xkms's
-> `hardware-root-endorsement` row consumes the result and should concur
-> before slice 2 starts.
+> Redone per owner ruling 1978 (2026-12-12): the earlier draft's home-made
+> "claims-set version 3" is withdrawn. Evidence is EAT (RFC 9711, a CBOR
+> claims set on the device); reference values and endorsements are CoRIM
+> (IETF RATS); firmware baseline manifests are TCG RIM / CoSWID (RFC 9393);
+> verification results are EAR; build provenance is in-toto / SLSA. Nothing
+> in the code changes until the owner rules, and the format is agreed with
+> go-xkms in go-xkms#2933, which has no answer yet.
 
 ## The question
 
 The claims set names one measurement today: claim 273 holds one
 `[258, CoSWID]` entry whose CoSWID has one evidence file, fs-name `"app"`,
 holding the application's 32 bytes or, without an application, the
-firmware's (`coswid` in `src/caps/uccs.c`). The row needs each layer named
-with its own measurement and the type of the hardware root in the set. This
-ADR picks the version, the shape of the layers, their names, the root-type
-claim, the boot-stage source and the fixed widths.
+firmware's (`coswid` in `src/caps/uccs.c`). The row needs each layer
+measured on its own and the hardware root's type and crypto tier known to
+the Verifier. This ADR maps each of those onto registered EAT claims and
+CoRIM / CoSWID structures, names the EAT profile, and works out the encoded
+size against the writer's 255-byte cap.
 
-## The constraint that decides the version
-
-Version 2 is `TFW_UCCS_V2_LEN` 252 bytes and must stay at or under 255,
-because the writer's cap is a `uint8_t` (`src/caps/uccs_v2.h`). One more
-layer costs about 44 bytes as an evidence file (below), and the root type
-about 6. Version 2 plus one layer and the root type is about 302 bytes: it
-does not fit. Version 1 has room but no eat_profile, so a Verifier cannot
-tell a changed version 1 from the old one.
+Every claim key below is a registered one, from the IANA "CBOR Web Token
+(CWT) Claims" registry (RFC 9711 section 10 registers the EAT claims there);
+CoSWID keys are from RFC 9393's CoSWID Items registry; hash algorithms from
+the IANA "Named Information Hash Algorithm" registry; content formats from
+the IANA "CoAP Content-Formats" registry. The recommended layout has no
+private-use claim.
 
 ## Decisions (recommended)
 
-### 1. Version: a new version 3
+### 1. EAT profile: the one go-xkms#2933 is asked to publish (OPEN)
 
-Recommended: claims-set version 3, `TFW_UCCS_VERSION` 3 with the eat_profile
-URI's last character moving with it (as version 2's header requires), its own
-translation unit (`src/caps/uccs_v3.c`), its own certificate template and
-vectors. Versions 1 and 2 stay byte for byte as they are, pinned by
-`TFWV_UCCS` and `TFWV_UCCS_V2`, so a released Verifier keeps working.
+The device declares its profile in **eat_profile** (CWT Claims registry key
+265, RFC 9711 section 4.3.2).
 
-Version 3 carries version 1's claims, eat_profile (265), the layers in claim
-273, the root-type claim, and, on `TFW_FEATURE_HSM` images only, submods (266)
-with `"a6"` as in version 2.
+No published profile fits as it stands. RFC 9711 section 6.3's Constrained
+Device Standard Profile, as read here, expects the claims set signed as a
+COSE_Sign1 CWT; this device's claims set is an unsigned claims set carried
+inside its DICE alias certificate (extension `tcg-dice-UCCS-evidence`,
+2.23.133.5.4.6) and signed by that certificate, and the profile does not fix
+the measurement format or the layer names the Verifier must appraise. The
+URI version 2 sends today (below) names a profile nobody published.
 
-The writer's length cap and the certificate template's DER length heads grow
-to two bytes for version 3 only (a length over 255 needs the `0x82` long
-form).
+Recommended: the device declares the profile go-xkms publishes for this
+device family in answer to go-xkms#2933, written to the checklist of RFC
+9711 section 6.2 (encoding, carrier, key and algorithm, freshness by
+eat_nonce, the claims required, and the measurement format of decision 2).
+Its identifier, URI or OID, is go-xkms's to choose and is **open**. An OID
+costs about 14 bytes against the 58 of version 2's URI (decision 4).
+
+### 2. Per-layer measurements: measurements (273), one CoSWID, one evidence file per layer
+
+Recommended: **measurements** (key 273, RFC 9711 section 4.2.16) carries one
+`measurements-format` entry, `[258, bstr .cbor concise-swid-tag]`, where 258
+is `application/swid+cbor` in the CoAP Content-Formats registry: the shape
+shipped today. The CoSWID (RFC 9393 `concise-swid-tag`) keeps its required
+items, `tag-id` (0), `tag-version` (12), `software-name` (1) and `entity`
+(2) with `role` (33) `tag-creator`, and its `evidence` (3) item's `file`
+(17) becomes an array of `file-entry`, one per layer, each
+`{hash (7): [1, h32], fs-name (24): name}`; hash algorithm 1 is `sha-256`
+in the Named Information registry. RFC 9393 allows a `file` item to be one
+entry or an array.
+
+Appraisal against CoRIM: the image's firmware baseline manifest is a CoSWID
+with a `payload` (6) item listing the same files by the same fs-names and
+digests, published as a TCG RIM or carried in a CoRIM `corim-map` as a
+`concise-swid-tag`. The Verifier matches each evidence `file-entry` to the
+payload `file-entry` of the same fs-name, the way RFC 9393 sets `evidence`
+(what was observed) against `payload` (what the creator shipped). The
+evidence CoSWID's `tag-id` equals the reference tag's, so the Verifier finds
+the reference by it. The same digests can equally be CoMID
+`reference-triples` (`environment-map` with `class-map` naming the layer,
+`measurement-map` with `digests`), if go-xkms prefers triples; that choice is
+go-xkms's (open).
+
+Compared:
+
+| | measurements (273), one CoSWID, file per layer | submods (266), one submodule per layer |
+|---|---|---|
+| Cost per added layer (arithmetic) | 43 to 45 bytes (one `file-entry`) | about 97 bytes: a name, a claims-set map and a measurements claim with its own CoSWID (the four required CoSWID items are 36 bytes, plus an evidence file) |
+| Cost of 3 layers (arithmetic) | 183 bytes for the whole measurements claim (decision 4) | about 290 bytes for three submodules, before the rest of the claims set |
+| Appraisal | one evidence tag against one reference tag (TCG RIM / CoSWID), file by fs-name; or CoMID reference-triples per layer | each submodule is its own claims set to appraise; RFC 9711 section 4.2.18 meant for a separate attesting environment, which the layers are not (one firmware measures them all) |
+| Fits the 255-byte cap | no, at 3 layers (decision 4) | no, at 2 layers |
+
+Recommended: **measurements (273)**. Submods stay for what they hold in
+version 2: the security-event record's Detached Submodule Digest
+(section 4.2.18.2).
+
+Layer fs-names, short so each stays 2 to 4 bytes of text: `"boot"` (the
+boot stage, only where it hands a measurement over, slice 5), `"fw"`,
+`"app"`, `"s"` (TrustZone secure side), `"m7"` (the i.MX 95 co-processor),
+`"ta"` (OP-TEE TA). No registry names firmware layers, so the names are
+fixed in the go-xkms profile (decision 1), and the reference CoSWID uses the
+same names. `"app"` means the application only: never the firmware's hash
+(the fallback version 1 and 2 ship is withdrawn, see the inventory).
+
+The layer set is a per-image constant (firmware always; application when
+the image links one; the others where the board has them), so each image's
+length is one constant and the certificate template still bakes its DER
+lengths; a layer whose measurement is missing at run time is sent as 32 zero
+bytes, which never matches a reference digest.
+
+### 3. Hardware root type and crypto tier: oemid + hwmodel, tier in a CoRIM endorsement
+
+Recommended, registered claims first:
+
+- **oemid** (key 258, RFC 9711 section 4.2.3) names the OEM: an IANA Private
+  Enterprise Number if the project gets one (an int), else 16 random bytes.
+  Which one is an owner question (open).
+- **hwmodel** (key 259, RFC 9711 section 4.2.4) names the hardware model
+  relative to oemid. A board built with a secure element and the same board
+  without one are different hardware models, so the root type is part of
+  the model: one hwmodel value per board and root (for example the AVR board
+  with the ATECC608, the same board with the software root, the STM32H5
+  with TrustZone). The value is a byte string the profile lists.
+- **The crypto tier is not a device claim.** It is a property of the model,
+  so it is endorsed: a CoRIM `endorsed-triples` entry whose `environment-map`
+  `class-map` carries the vendor and model (matching oemid and hwmodel) and
+  whose `measurement-map` asserts the tier. CoRIM's `measurement-values-map`
+  has no tier item, so go-xkms's CoRIM profile defines the tier value in its
+  extension point there (open in go-xkms#2933). go-xkms reports the outcome
+  in EAR, in the trustworthiness vector's `hardware` claim.
+- The software root keeps the standard signal it already sends: DiceTcbInfo
+  `flags` with `notSecure` set (TCG DICE, `src/caps/alias_tmpl_v1.c`).
+
+hwversion (260, section 4.2.5) and dbgstat (263, section 4.2.9) are not
+needed for the root type: hwversion is the board revision, and dbgstat
+states debug status, which the firmware cannot read truthfully on every
+platform (AVR fuses, for one). Either can be added later at 4 to 6 bytes.
+
+No private-use claim is needed: oemid and hwmodel place the root, and the
+tier lives at the Verifier side in a CoRIM endorsement. The earlier draft's
+private-use tier claim is withdrawn.
 
 Alternatives:
 
-- An additive change to version 2: refused by the 255-byte cap above, unless
-  the cap widens for version 2 too, which changes a released layout under
-  the same version number.
-- A change to version 1: indistinguishable to a Verifier (no eat_profile).
+- An endorsement keyed by each device's instance (CoRIM `identity-triples`
+  or `attest-key-triples` on the DeviceID key or the ueid): no bytes on the
+  device, but one endorsement per device made at provisioning.
+- A private-use claim with the `TFW_CRYPTO_*` number: refused by ruling 1978,
+  since oemid + hwmodel + an endorsement leave the standards a place for it.
 
-### 2. Shape of the layers: one CoSWID, one evidence file per layer
+### 4. The 255-byte cap: the recommended layout does not fit; the cap widens
 
-Recommended: claim 273 keeps exactly one `[258, CoSWID]` entry; the CoSWID's
-evidence `file` (key 17) becomes an array with one file entry per layer, each
-`{hash (7): [1, h32], fs-name (24): name}`. CoSWID allows a file entry or an
-array of them, so the CoSWID stays valid, and measurements (RFC 9711 section
-4.2.16) is the claim whose meaning is "the measured software".
+Arithmetic, not a measurement: CBOR head sizes per RFC 8949 (a key or length
+under 24 is 1 byte, under 256 is 2, under 65536 is 3). A device with three
+layers, `"boot"`, `"fw"`, `"app"`:
 
-Cost of one layer: map head 1, hash key 1, array head 1, algorithm 1, bstr
-head 2, digest 32, fs-name key 2, name about 3: about 43 bytes, plus 1 for
-the array head once.
+| Field | Bytes | How |
+|---|---|---|
+| map head (6 entries) | 1 | |
+| eat_nonce (10) | 35 | key 1 + bstr head 2 + 32 |
+| ueid (256) | 21 | key 3 + bstr head 1 + 17 (type byte and 16) |
+| eat_profile (265), URI of 53 characters as version 2's | 58 | key 3 + tstr head 2 + 53 |
+| oemid (258), 16 random bytes | 20 | key 3 + bstr head 1 + 16 (a PEN up to 2^32: 8) |
+| hwmodel (259), 8 bytes | 12 | key 3 + bstr head 1 + 8 |
+| measurements (273) wrapper | 10 | key 3 + array 1 + array 1 + content-format 258 3 + bstr head 2 |
+| CoSWID map head, tag-id (16-byte UUID), software-name `"tfw"` | 24 | 1 + (1 + 1 + 16) + (1 + 1 + 3) |
+| entity `{entity-name "tfw", role tag-creator}` | 11 | key 1 + map 1 + key 31 2 + 4 + key 33 2 + 1 |
+| evidence, file array head | 4 | key 3 1 + map 1 + key 17 1 + array 1 |
+| file `"boot"` | 45 | map 1 + key 7 1 + array 1 + alg 1 + bstr head 2 + 32 + key 24 2 + tstr 1 + 4 |
+| file `"fw"` | 43 | as above with 2 characters |
+| file `"app"` | 44 | as above with 3 characters |
+| tag-version 0 | 2 | |
+| **Total** | **330** | measurements claim 183 of it (CoSWID 173) |
 
-Alternatives:
+On `TFW_FEATURE_HSM` images submods (266) adds 43 bytes (key 3 + map 1 +
+`"a6"` 3 + Detached Submodule Digest 36): 373. With an OID profile (about 14
+bytes) and a PEN oemid (8), the 3-layer set is 274: still over. Even the
+measurements claim and the freshness claims alone (1 + 35 + 21 + 183 = 240)
+leave 15 bytes for the profile.
 
-- One `[258, CoSWID]` entry per layer: each CoSWID repeats tag-id, software
-  name and entity, about 84 bytes per layer (`TFW_UCCS_COSWID_LEN`), double
-  the cost for no added meaning the Verifier uses.
-- One submodule per layer under submods (266), beside `"a6"`: a Detached
-  Submodule Digest is the digest of a submodule's claims set (RFC 9711
-  section 4.2.18), not a measurement of code, so carrying a code hash there
-  misstates it; a full submodule claims set per layer costs more than a
-  CoSWID entry.
+So the 255-byte cap cannot hold a standard 3-layer layout. The cap is this
+repository's, not a standard's: the writer's length is a `uint8_t`
+(`src/caps/uccs_v2.h`) and the certificate template's DER length heads are
+one byte. Recommended: the cap widens to a `uint16_t` length and the DER
+heads take the `0x82` long form, for the new layout only. Versions 1 and 2
+stay byte for byte as shipped until go-xkms#2933 fixes their migration.
 
-### 3. Layer names
+## What goes where (the five formats)
 
-Recommended fs-names, short tstrs so each stays about 3 to 5 bytes:
-
-| Layer | fs-name |
+| Format | Here |
 |---|---|
-| Boot stage (tfw-boot, ESP32 layer 0, the vendor ROM/secure boot) | `"boot"` |
-| Firmware | `"fw"` |
-| Application | `"app"` (unchanged) |
-| TrustZone secure side | `"s"` |
-| Co-processor (M7 on i.MX 95) | `"m7"` |
-| OP-TEE TA | `"ta"` |
+| EAT (RFC 9711) | the device's claims set: eat_nonce, ueid, eat_profile, oemid, hwmodel, measurements, submods |
+| CoSWID (RFC 9393) / TCG RIM | evidence tag on the device (decision 2); the image's reference tag with `payload`, made at build |
+| CoRIM | the reference tag carried in a `corim-map`, and the tier endorsement (decision 3) |
+| EAR | go-xkms's verdict, per layer and for the hardware |
+| in-toto / SLSA | the build's provenance for the image whose digests the reference tag lists |
 
-`"app"` keeps its meaning, the application's evidence; on version 3 it is
-present on every image that links an application (32 zero bytes when the
-application answers no evidence, decision 6), and `"fw"` is always present. No standard registry names firmware layers in
-CoSWID, so the names are this project's, listed in the vector header and the
-user docs.
+## Own format in the shipped claims sets
 
-`sdk/go`'s `ApplicationEvidence` keeps answering on version 3 as it does
-today: the `"app"` file if present and not all zero, otherwise the `"fw"` file, so a caller
-sees the same 32 bytes it sees on versions 1 and 2. `DeviceLayers` (slice 4)
-returns every layer by name.
+Versions 1 (`TFW_UCCS_LEN` 151) and 2 (`TFW_UCCS_V2_LEN` 252) as encoded by
+`tfw_uccs_encode` (`src/caps/uccs.c`), `tfw_uccs_encode_v2`
+(`src/caps/uccs_v2.c`) and `tfw_hsm_claims_encode` (`src/core/hsm_digest.c`),
+carried in the alias certificate (`src/caps/alias_tmpl_v1.c`).
 
-### 4. Root-type claim: a private-use claim with the tier number
+| Field | Key | Version | Standard or own | Migrates to |
+|---|---|---|---|---|
+| Carrier: X.509 extension `tcg-dice-UCCS-evidence` | OID 2.23.133.5.4.6 | 1, 2 | standard (TCG DICE) | unchanged |
+| DiceTcbInfo `flags`, `notSecure` on the software root | OID 2.23.133.5.4.1 | 1, 2 | standard (TCG DICE) | unchanged |
+| eat_nonce, 32 bytes | 10 | 1, 2 | standard (RFC 9711 section 4.1) | unchanged |
+| ueid, type 0x01 random | 256 | 1, 2 | standard (RFC 9711 section 4.2.1) | unchanged |
+| measurements, one `[258, CoSWID]` | 273 | 1, 2 | standard (RFC 9711 section 4.2.16) | unchanged, one file per layer |
+| CoSWID tag-id, one fixed 16-byte value for every image | CoSWID 0 | 1, 2 | **own convention** in a standard item: it names no published reference tag | the tag-id of the image's reference CoSWID (TCG RIM / CoRIM) |
+| CoSWID software-name `"tfw"` | CoSWID 1 | 1, 2 | standard | unchanged |
+| CoSWID entity `"tfw"`, role tag-creator | CoSWID 2, 31, 33 | 1, 2 | standard | unchanged |
+| CoSWID evidence file hash `[1, h32]` | CoSWID 3, 17, 7 | 1, 2 | standard (RFC 9393, Named Information sha-256) | unchanged |
+| CoSWID fs-name `"app"`, holding the application's hash or, without one, the firmware's | CoSWID 24 | 1, 2 | **own convention** in a standard item: one name for two different things | `"fw"` and `"app"` files, names fixed in the go-xkms profile |
+| CoSWID tag-version 0 | CoSWID 12 | 1, 2 | standard | unchanged |
+| eat_profile value `https://github.com/jeremyhahn/trusted-firmware/uccs/2`, its last digit the claims-set version | 265 | 2 | **own format**: an unpublished profile of ours, at a path that does not resolve | the go-xkms profile (decision 1) |
+| submods | 266 | 2 | standard (RFC 9711 section 4.2.18) | unchanged |
+| submodule name `"a6"` | text key in submods | 2 | **own format** (RFC 9711 leaves names to the profile; ours is unpublished) | the name the go-xkms profile fixes |
+| Detached Submodule Digest `[-16, h32]` | in submods | 2 | standard (RFC 9711 section 4.2.18.2, COSE alg -16 SHA-256) | unchanged |
+| security-event record claim | -71765 (private use, go-xkms `securityevent` ClaimKey) | 2 | **own format** (the record behind the digest) | open in go-xkms#2933: no EAT or CoRIM structure holds an event log, so a private-use claim stays only if the profile defines it and says why |
+| record map: count, dropped, entries | 1, 2, 3 inside -71765 | 2 | **own format** | defined in the go-xkms profile, or replaced with -71765 |
+| record entry: at, kind, what, result | 1, 2, 3, 4 per entry | 2 | **own format** | as the record map |
 
-Recommended: a private-use claim key in the claims set (RFC 9711 reserves
-keys below -65536 for private use; one such key costs 5 bytes) whose value is
-the `TFW_CRYPTO_*` tier number as it is in `include/tfw/types.h`: 0 none,
-1 software, 2 secure element, 3 TPM 2.0, 4 TrustZone, 5 SoC enclave. The
-value set extends and never renumbers, like the status codes. go-xkms maps
-the numbers to its appraisal policy.
-
-The claims set is the place because it travels in both the alias certificate
-and the signed `ATTEST_CSR` request; the DiceTcbInfo `type` field reaches
-only the certificate.
-
-Alternatives:
-
-- The DiceTcbInfo `type` field in the certificate: certificate-only, and
-  DiceTcbInfo's `type` names a TCB component, not a root kind.
-- A registry go-xkms defines: adds a mapping both projects must keep in step;
-  the tier numbers already exist and CAPS reports them.
-
-### 5. Boot-stage measurement source: only where the boot stage hands one over
-
-Recommended: the `"boot"` layer is present only on a platform whose boot
-stage hands the firmware a measurement of itself (slice 5, per platform). On
-AVR tfw-boot hands none today, and on composed platforms the vendor chain
-(MCUboot/TF-M, ESP-IDF, AHAB) owns it, so version 3 on those images carries
-no `"boot"` file until that platform's hand-off exists. The firmware never
-claims a measurement it did not receive or compute.
-
-### 6. Fixed width: the layer set is a per-image constant
-
-Recommended: the set of layers is fixed at link time by the board and the
-feature set (firmware always; application when the image links one; boot,
-secure side, co-processor and TA where the board has them), so each image's
-version-3 length is one constant pinned by one vector per layer set, and the
-certificate template still bakes its DER lengths. A layer whose measurement
-is not available at run time (an application that answers no evidence) is
-filled with 32 zero bytes rather than dropped, so the length never moves at
-run time.
+Count: **7 own fields**, 5 own format (the eat_profile value, the `"a6"`
+name, the -71765 record claim, its map keys, its entry keys; all version 2)
+and 2 own conventions inside standard CoSWID items (the fixed tag-id and
+the two-meaning `"app"` fs-name; versions 1 and 2). Version 1 has no
+own-format field, only the two conventions. Everything else is a registered
+claim or item used as its standard says.
 
 ## Effect on the slices
 
 With these answers the slices in [engineering.md](engineering.md#remaining-slices)
-read: slice 2 adds `src/caps/uccs_v3.h`/`uccs_v3.c` and `TFWV_UCCS_V3`
-vectors (one per layer set the boards use first: `fw`, and `fw`+`app`);
-slice 3 fills `"fw"`, `"app"` and the tier in the mint; slice 4 adds
-`DeviceLayers`; slice 5 adds `"boot"` per platform.
+read: slice 2 encodes the layout above under the go-xkms profile, widens the
+writer and template lengths, and pins one vector per layer set (`fw`, and
+`fw`+`app`); slice 3 fills `"fw"`, `"app"`, oemid and hwmodel in the mint and
+emits the reference CoSWID at build; slice 4 adds `DeviceLayers` to
+`sdk/go`; slice 5 adds `"boot"` per platform.
 
-## Open questions
+## Open questions (go-xkms#2933 and the owner)
 
-Each decision above is open until the owner rules; go-xkms's concurrence on
-2, 3 and 4 is asked in the same ruling.
+1. go-xkms: the profile's identifier (URI or OID) and its text per RFC 9711
+   section 6.2.
+2. go-xkms: per-layer reference values as a CoSWID `payload` tag (TCG RIM)
+   or as CoMID `reference-triples`; the layer fs-names.
+3. go-xkms: the tier's encoding in a CoRIM endorsement extension, and the
+   class-map match against oemid and hwmodel.
+4. go-xkms: the EAR it returns (per-layer submods, `hardware` claim).
+5. go-xkms: the migration of versions 1 and 2 (table above), and whether the
+   security-event record stays a private-use claim.
+6. Owner: an IANA Private Enterprise Number for oemid, or 16 random bytes.
+7. Owner: widening the 255-byte cap for the new layout (decision 4).
