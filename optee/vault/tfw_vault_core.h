@@ -29,8 +29,13 @@ typedef struct tfw_vault_item tfw_vault_item_t;
 
 typedef struct {
     tfw_vault_item_t *items;
-    /* Handles of wiped items: no bytes, refused by every draw until fini. */
-    tfw_vault_item_t *retired;
+    /*
+     * Serial of the next handle drawn: set to 0 by init, only ever goes up,
+     * never reset while the instance lives. A handle is 8 random bytes then
+     * this serial, so two handles of one instance never match, whatever was
+     * wiped, and no record of a wiped handle is kept.
+     */
+    uint64_t serial;
     tfw_vault_id_t maint;
     tfw_vault_rng_fn rng;
     void *rng_ctx;

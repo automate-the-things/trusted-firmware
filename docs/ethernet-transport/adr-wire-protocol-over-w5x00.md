@@ -1,6 +1,7 @@
 # ADR: the wire protocol over a WIZnet W5100 or W5500
 
-> **Status: PROPOSED** · Issue: #55 · Scope: trusted-firmware (device
+> **Status: ACCEPTED** (2026-12-09, owner ruling 1881 TF-1: every plan
+> recommendation that writes nothing permanent is accepted) · Issue: #55 · Scope: trusted-firmware (device
 > and `sdk/go`), go-trusted-platform (device-facing endpoint, seam only)
 > · Last verified: 2026-10-16 for the build selection (Drivers, Transport per
 > image), the Ethernet link and its allow-list, and the `sdk/go` listener,
@@ -11,11 +12,11 @@
 > (`tfw_link_admits`, `src/proto/link_eth.c`): the four `OTA_*` ids, which the
 > OTA ADR's decision 8 admits (#75, #55).
 >
-> Every decision below is taken and implemented on the branch except one: how
-> the ATmega328P carries Ethernet within its flash. That needs the owner's choice
-> ("The 328P budget", below). The owner ruled on 2026-10-15 how an image selects
-> its transport (decision 7); that ruling does not make the choice. Nothing shipped changes until then: Ethernet is off
-> in every default image.
+> 2026-12-09: accepted. The 328P budget is answered, option (a) (#55 Q1):
+> its budget is the 28 672-byte application region and its element-tier
+> `ETH=1` image fits. Q-DHCP-1 is answered: the lease is renewed on socket 1,
+> beside the connection, as built. The three defaults the follow-ups left to
+> the owner stay as they are (`docs/plans/55.md`, questions 2 to 5).
 
 ## The question
 
@@ -265,10 +266,10 @@ The Ethernet link accepts exactly these commands:
         socket 0 is untouched, so the connection carries frames while the
         lease is renewed. WIZnet's own ioLibrary DHCP client takes the same
         shape: its own socket, beside the application's.
-      - **Open owner question (Q-DHCP-1).** Is renewing on socket 1, beside
-        the connection, the shape the owner wants? Or should a lease end the
-        connection at T1, accepting the gap, and leave all four sockets but
-        one free? Nothing else in the image uses sockets 1 to 3 today.
+      - **Q-DHCP-1, answered 2026-12-09 (ruling 1881 TF-1): keep socket 1.**
+        The lease is renewed on socket 1, beside the connection, as built
+        and tested; a lease never ends the connection at T1. Sockets 2 and
+        3 stay free.
     - Deviation from §4.4.5: T1 and T2 are always the defaults, half and
       seven eighths of the lease. The server's options 58 and 59 are not
       read, because holding them would cost 8 more bytes of RAM on a Mega
@@ -393,11 +394,11 @@ The owner ruled on 2026-10-15 at 16:15Z, verbatim:
   carries both, and fits (The 328P budget, below).
 - **The 328P's split is the OTA ADR's.** Which 328P images carry serial,
   Ethernet or both is stated in the OTA ADR rewrite (#52), not here.
-- **What the ruling does not settle**, both the owner's:
-  - whether `ETH=1` becomes the ATmega2560's default image, which changes the
-    default `CAPS` reply (tone refused, the shield's pins reserved) and the CI
-    matrix;
-  - the 328P budget choice among options (a)-(d) below.
+- **What the ruling did not settle**, both since ruled: `ETH=1` is the
+  ATmega2560's default image (item 48, 2026-10-17), which changes the default
+  `CAPS` reply (tone refused, the shield's pins reserved) and the CI matrix;
+  and the 328P budget, option (a) (owner rulings of 2026-10-17; The 328P
+  budget, below).
 
 ## The 328P budget
 
@@ -442,11 +443,13 @@ Whichever is chosen, the 328P cannot enrol through device-attest-01 until it
 also carries `ATTEST_CSR`, which the owner excluded on flash grounds. Option (a)
 is the only one that also fits that.
 
-No option is applied. Nothing is dropped: the 328P's profile names its controller
-so the image can be measured, and its default image is unchanged. Since owner
-ruling 2026-10-17 no 328P row builds Ethernet: the element tier is the
-328P's only tier, and with `ETH=1` it is 1 652 bytes over the flash budget
-(table above).
+**Settled: option (a)** (#55 Q1, by the owner rulings of 2026-10-17: the #51
+328P proposal was accepted with an element-tier budget of 28 672 bytes, and
+network OTA over the W5x00 is required on every board, the 328P included).
+The 328P's flash budget is its 28 672-byte application region, and 112 bytes of RAM were
+trimmed. The element tier with `ETH=1` (W5100) measures 21 852 / 28 672 bytes
+of flash and 1 014 / 1 024 of RAM
+([engineering.md](engineering.md#flash-and-ram)).
 
 ## Rejected alternatives
 
@@ -474,20 +477,24 @@ ruling 2026-10-17 no 328P row builds Ethernet: the element tier is the
 
 - **Ruled 2026-10-15 16:15Z:** how an image selects its transport, by object
   list at build time (decision 7).
-- Open, the owner's: the choice for the 328P among (a)-(d) (above); the ruling
-  does not make it.
-- Open, the owner's: whether `ETH=1` becomes the Mega's default image, which
-  removes tone there and changes the default `CAPS` reply, and the CI matrix
-  entry for whichever Ethernet images ship; the ruling does not make it.
-- The Nano's shield, which could not be probed. A W5100 is expected.
+- **Ruled 2026-10-17 (the #51 328P proposal, network OTA on every board):**
+  the choice for the 328P, option (a) (The 328P budget, above).
+- **Ruled 2026-10-17 (item 48):** `ETH=1` is the Mega's default image.
+- **Answered 2026-12-09 (ruling 1881 TF-1):** the shield is a W5100, as the
+  probe read on the reference Mega (`docs/development/wiznet-probe.md`); the
+  Nano's profile names the same chip.
 - The sticker MAC of each shield, which replaces the derived one when supplied.
 - DHCP, when the boot node serves the bench network (see Addressing): the
   client is in (`DHCP=1`, amended 2026-10-20), with the ARP probe and renewal
-  at T1/T2 (slice 2). Left: its size on the Mega, the owner's Q-DHCP-1
-  (renewal on socket 1), and whether `DHCP=1` joins the Mega's default image,
-  which is the owner's.
+  at T1/T2 (slice 2). Its size on the Mega is measured (decision 3). Answered
+  2026-12-09 (ruling 1881 TF-1): Q-DHCP-1, renewal stays on socket 1; `DHCP=1`
+  stays off by default until the bench measures a lease on the board.
 - go-trusted-platform's `device-endpoint-tcp` row (above).
 - A hardware run on both boards, under the physical end-to-end issue, as the
   [test matrix](test-matrix.md) lays out.
-- Whether `SYS_INFO` should join the allow-list so the adapter's health check
-  works over Ethernet.
+- **Answered 2026-12-09 (ruling 1881 TF-1):** `SYS_INFO` stays off the
+  Ethernet allow-list (item 48 narrowed it), and `tfw.DerivedMAC`'s `id` on
+  the Mega's soft root stays the serial.
+- Still open, and they need the bench: the Mega's run over TCP, its
+  enrolment on the soft root (a development identity, ruling 1881 TF-1), and
+  the seam end to end (`docs/plans/55.md`, slices 2 to 4).

@@ -7,7 +7,8 @@ AVRDUDE_PART   := m328p
 AVRDUDE_PROG   := arduino
 AVRDUDE_PORT   ?= /dev/ttyUSB0
 AVRDUDE_BAUD   := 115200
-FLASH_BUDGET   := 16384
+# The flash budget is the whole application region below tfw-boot (0x0000-0x6FFF, 28 672 bytes), option (a) of #55 Q1, settled by the owner rulings of 2026-10-17: the #51 328P proposal was accepted with an element-tier budget of 28 672 bytes, and network OTA over the W5x00 is required on every board, the 328P included. That element-tier ETH=1 image measures 21 852 bytes (W5100), 6 820 under the region; the margin also leaves room for ATTEST_CSR.
+FLASH_BUDGET   := 28672
 RAM_BUDGET     := 1024
 FLASH_TOTAL    := 32768
 RAM_TOTAL      := 2048
@@ -32,6 +33,9 @@ ETH_CHIP       ?= w5100
 CRYPTO         ?= atecc608a
 BOARD_TIERS    := atecc608a
 BOARD_REFUSED_TIERS := soft auto
+
+# firmware-matrix also builds the element tier with Ethernet, on either shield's controller (#55 Q1): it must stay inside the budgets above.
+BOARD_ROWS     := atecc608a:ETH=1 atecc608a:ETH=1,ETH_CHIP=w5500
 
 # The external store the OTA stager writes into: its driver is src/store/$(OTA_STORE).c, linked by mk/firmware.mk when OTA_STAGE=1.
 OTA_STORE      := spi_nor
