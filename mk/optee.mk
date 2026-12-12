@@ -84,9 +84,21 @@ define optee-cache-check
 	   exit 1;; esac
 endef
 
-## optee-pin: print the pinned OP-TEE release tag (`make -s optee-pin`), CI's cache key for OPTEE_CACHE
+## optee-pin: print the pinned OP-TEE release tag (`make -s optee-pin`)
 optee-pin:
 	@echo $(OPTEE_RELEASE)
+
+## optee-stack-key: print the built stack's cache key (`make -s optee-stack-key`): the release and a hash of every pin and flag the stack build reads
+# CI caches OPTEE_CACHE after optee-tools and optee-qemu under this key, so a
+# change to any pin or flag misses and builds the stack again. The TAs and
+# tfw-ta-check are not in it: optee-qemu rebuilds them from the tree on every
+# run over a restored stack. The flags are hashed as written, not expanded, so
+# the key does not depend on where OPTEE_CACHE is.
+OPTEE_STACK_INPUTS = $(OPTEE_RELEASE) $(OPTEE_MANIFEST_URL) $(OPTEE_MANIFEST_COMMIT) $(OPTEE_MANIFEST_FILE) \
+                     $(OPTEE_GP_CORE_API) $(OPTEE_REPO_URL) $(OPTEE_REPO_TAG) $(OPTEE_REPO_COMMIT) \
+                     $(subst ',,$(value OPTEE_BUILD_FLAGS))
+optee-stack-key:
+	@printf '%s-%s\n' '$(OPTEE_RELEASE)' "$$(printf '%s' '$(OPTEE_STACK_INPUTS)' | sha256sum | cut -c1-12)"
 
 ## optee-tools: check the host packages OP-TEE's build needs, fetch the pinned release and its toolchains into OPTEE_CACHE
 optee-tools:
@@ -155,32 +167,74 @@ optee-run:
 	cd $(OPTEE_ROOT)/out/bin && \
 	python3 -B $(CURDIR)/scripts/optee_run.py --mount $(OPTEE_MOUNT) --cmd "$$OPTEE_GUEST_CMD" "$$qemu"
 
+# The lines tfw-ta-check must print: one per case of the TA's check and of the vault TA's, and each one's PASS.
+OPTEE_TACHK_LINES := 'tfw-ta-check: ok get-info' 'tfw-ta-check: ok get-random' \
+                     'tfw-ta-check: ok seal-unseal' 'tfw-ta-check: ok unseal-mac-invalid' \
+                     'tfw-ta-check: ok seal-max' 'tfw-ta-check: ok seal-over' \
+                     'tfw-ta-check: ok unseal-over' 'tfw-ta-check: PASS, 21 of 21 passed' \
+                     'tfw-ta-check: ok vault-get-info' 'tfw-ta-check: ok vault-store-fetch' \
+                     'tfw-ta-check: ok vault-wipe' 'tfw-ta-check: ok vault-fetch-wiped' \
+                     'tfw-ta-check: ok vault-handle-fresh' 'tfw-ta-check: ok vault-store-over' \
+                     'tfw-ta-check: ok vault-fetch-short' 'tfw-ta-check: ok vault-bad-types' \
+                     'tfw-ta-check: ok vault-unknown-id' 'tfw-ta-check: ok vault-maint-refused' \
+                     'tfw-ta-check: ok vault-public-refused' \
+                     'tfw-ta-check: vault PASS, 11 of 11 passed'
+
+# The xtest legs, which CI runs side by side, each on its own guest (Tenant 04:53Z 12-10, owner ruling 1906: no job over 20 minutes).
+# A group is an xtest test-ID filter: xtest runs every case whose ID holds it (regression_4 is regression_4001 to regression_4117).
+# The leg `rest` runs every case no group names (xtest -x per group), so the legs together run exactly the cases `xtest -l 0` runs, each once.
+OPTEE_XTEST_GROUPS := regression_1 regression_4 regression_6 pkcs11
+OPTEE_XTEST_LEGS   := $(OPTEE_XTEST_GROUPS) rest
+OPTEE_XTEST_LEG    ?=
+OPTEE_XTEST_ARGS    = $(if $(filter rest,$(OPTEE_XTEST_LEG)),$(foreach g,$(OPTEE_XTEST_GROUPS),-x $(g)),$(OPTEE_XTEST_LEG))
+
+# Boots one guest that runs $(1) and logs its console to $(2); fails when $(1) exits nonzero. $(2).txt is the log without carriage returns.
+define optee-it-boot
+	$(optee-cache-check)
+	@[ -f $(OPTEE_BUILT) ] || $(MAKE) --no-print-directory optee-qemu
+	@mkdir -p $(OPTEE_TFW) && rm -f $(2) $(2).rc $(2).txt
+	@{ $(MAKE) --no-print-directory optee-run OPTEE_SHARE= \
+	     OPTEE_GUEST_CMD='$(1)'; echo $$? > $(2).rc; } | \
+	   tee $(2)
+	@rc=$$(cat $(2).rc); [ "$$rc" = 0 ] || { \
+	   echo "$@: the guest's $(1) exited $$rc: $(2)"; exit 1; }
+	@tr -d '\r' < $(2) > $(2).txt
+endef
+
+# xtest's summary in the console log $(1): at least one test case ran and none failed, so a filter that names no case fails too.
+define optee-xtest-check
+	@grep -qE '(^|[^0-9])[1-9][0-9]* test cases? of which 0 failed' $(1).txt || { \
+	   echo "$@: the console has no xtest summary of one or more test cases with none failed: $(1)"; exit 1; }
+endef
+
+# Every line of OPTEE_TACHK_LINES in the console log $(1).
+define optee-tachk-check
+	@for line in $(OPTEE_TACHK_LINES); do \
+	   grep -qxF "$$line" $(1).txt || { \
+	     echo "$@: the console has no line '$$line': $(1)"; exit 1; }; done
+endef
+
 ## integration-test-optee: optee-run with xtest and then tfw-ta-check, which calls the TA's version, rng, SEAL and UNSEAL commands and the vault TA's store, fetch and wipe; fails on any failure of either
 OPTEE_IT_LOG = $(OPTEE_TFW)/integration-test.log
 integration-test-optee:
-	$(optee-cache-check)
-	@[ -f $(OPTEE_BUILT) ] || $(MAKE) --no-print-directory optee-qemu
-	@mkdir -p $(OPTEE_TFW) && rm -f $(OPTEE_IT_LOG) $(OPTEE_IT_LOG).rc
-	@{ $(MAKE) --no-print-directory optee-run OPTEE_SHARE= \
-	     OPTEE_GUEST_CMD='xtest -l 0 && tfw-ta-check'; echo $$? > $(OPTEE_IT_LOG).rc; } | \
-	   tee $(OPTEE_IT_LOG)
-	@rc=$$(cat $(OPTEE_IT_LOG).rc); [ "$$rc" = 0 ] || { \
-	   echo "$@: the guest's xtest and tfw-ta-check exited $$rc: $(OPTEE_IT_LOG)"; exit 1; }
-	@tr -d '\r' < $(OPTEE_IT_LOG) > $(OPTEE_IT_LOG).txt && \
-	for line in 'tfw-ta-check: ok get-info' 'tfw-ta-check: ok get-random' \
-	            'tfw-ta-check: ok seal-unseal' 'tfw-ta-check: ok unseal-mac-invalid' \
-	            'tfw-ta-check: ok seal-max' 'tfw-ta-check: ok seal-over' \
-	            'tfw-ta-check: ok unseal-over' 'tfw-ta-check: PASS, 21 of 21 passed' \
-	            'tfw-ta-check: ok vault-get-info' 'tfw-ta-check: ok vault-store-fetch' \
-	            'tfw-ta-check: ok vault-wipe' 'tfw-ta-check: ok vault-fetch-wiped' \
-	            'tfw-ta-check: ok vault-handle-fresh' 'tfw-ta-check: ok vault-store-over' \
-	            'tfw-ta-check: ok vault-fetch-short' 'tfw-ta-check: ok vault-bad-types' \
-	            'tfw-ta-check: ok vault-unknown-id' 'tfw-ta-check: ok vault-maint-refused' \
-	            'tfw-ta-check: ok vault-public-refused' \
-	            'tfw-ta-check: vault PASS, 11 of 11 passed'; do \
-	   grep -qxF "$$line" $(OPTEE_IT_LOG).txt || { \
-	     echo "$@: the console has no line '$$line': $(OPTEE_IT_LOG)"; exit 1; }; done
+	$(call optee-it-boot,xtest -l 0 && tfw-ta-check,$(OPTEE_IT_LOG))
+	$(call optee-xtest-check,$(OPTEE_IT_LOG))
+	$(call optee-tachk-check,$(OPTEE_IT_LOG))
 	@echo "integration-test-optee: xtest and tfw-ta-check pass on OP-TEE $(OPTEE_RELEASE)"
+
+## integration-test-optee-xtest: one leg of integration-test-optee's xtest on its own guest, OPTEE_XTEST_LEG one of OPTEE_XTEST_LEGS; the legs together run all of `xtest -l 0`
+integration-test-optee-xtest:
+	@case " $(OPTEE_XTEST_LEGS) " in *" $(OPTEE_XTEST_LEG) "*) [ -n "$(OPTEE_XTEST_LEG)" ];; *) false;; esac || { \
+	   echo "$@: OPTEE_XTEST_LEG=$(OPTEE_XTEST_LEG) is none of $(OPTEE_XTEST_LEGS)"; exit 1; }
+	$(call optee-it-boot,xtest -l 0 $(OPTEE_XTEST_ARGS),$(OPTEE_TFW)/integration-test-xtest-$(OPTEE_XTEST_LEG).log)
+	$(call optee-xtest-check,$(OPTEE_TFW)/integration-test-xtest-$(OPTEE_XTEST_LEG).log)
+	@echo "$@: xtest leg $(OPTEE_XTEST_LEG) (xtest -l 0 $(OPTEE_XTEST_ARGS)) passes on OP-TEE $(OPTEE_RELEASE)"
+
+## integration-test-optee-tachk: integration-test-optee's tfw-ta-check alone on its own guest, every line it requires
+integration-test-optee-tachk:
+	$(call optee-it-boot,tfw-ta-check,$(OPTEE_TFW)/integration-test-tachk.log)
+	$(call optee-tachk-check,$(OPTEE_TFW)/integration-test-tachk.log)
+	@echo "$@: tfw-ta-check passes on OP-TEE $(OPTEE_RELEASE)"
 
 # The pinned repo tool, at the tag, and the commit checked.
 $(OPTEE_REPO_DIR)/.tfw-fetched:
@@ -210,4 +264,5 @@ $(OPTEE_TOOLS): $(OPTEE_SYNCED)
 	@$(OPTEE_MAKE) toolchains
 	@touch $@
 
-.PHONY: optee-pin optee-tools optee-qemu optee-run integration-test-optee
+.PHONY: optee-pin optee-stack-key optee-tools optee-qemu optee-run integration-test-optee \
+        integration-test-optee-xtest integration-test-optee-tachk

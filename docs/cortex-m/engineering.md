@@ -156,6 +156,32 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    crypto configuration (above); without it `ATTEST` answered
    `TFW_ERR_CRYPTO`. The first green tfm-secure run confirms it on CI.
    `scripts/test_tfm_qemu_run.py` tests the run script with a stub QEMU.
+
+   Our firmware is TF-M's non-secure image on QEMU mps2-an521 (#608 slice 9):
+   `make tfm-ns-image BOARD=mps2-an505 TFM_WORK=...` reads the non-secure
+   code and data region from the TF-M build in `TFM_WORK`
+   (`scripts/tfm-ns-layout.sh`, through the preprocessor with the build's
+   `CMakeCache.txt`), links the firmware there with `TFM_NS=1` (the DICE
+   partition's client answers the attestation commands), and signs its
+   `.bin` with TF-M's `wrapper.py` as slice 9a's smoke image is signed,
+   writing `TFM_WORK/tfw-ns/tfw_ns_signed.bin` and printing its SHA-256. The
+   key is the TF-M checkout's non-secure development key
+   (`bl2/ext/mcuboot/root-EC-P256_1.pem`), public in TF-M's tree: never a
+   provisioned one, and none of ours is made. Slice 9a's script boots it as
+   `scripts/tfm-qemu-run.sh bl2.axf tfm_s_signed.bin tfw_ns_signed.bin@<NS slot>`.
+   With `TFM_NS=1` the image runs Non-secure: its startup stops the
+   Non-secure watchdog (0x4008_1000), not the Secure one, and writes no SAU,
+   NSACR or Secure-alias SCB register. Decided: NS aliases under
+   `TFM_NS=1` (ruling 109). `boards/mps2-an505/board_profile.h` then puts
+   TIMER0 at its Non-secure alias 0x4000_0000, the application region at
+   TF-M's `NS_CODE_START` (passed in as `TFW_MPS2_TFM_NS_CODE_START`), and
+   the platform block (0x281F_F000) and the image store (0x281B_D000,
+   264 KiB) at the top of TF-M's Non-secure data, 0x2810_0000 to
+   0x281F_FFFF (TF-M an521 `region_defs.h`, `target_cfg.c`); `RAM_END`
+   stops below them. The Secure aliases' plain NS twins would still fault:
+   0x2800_0000 is TF-M's Secure data and the SRAM3 MPC above 0x2820_0000 is
+   left Secure. `test_mps2_map_ns` and `test_mps2_map_s` (`make host-test`)
+   pin both maps. `TFM_NS=0` builds as before.
 3. **cppcheck on the Cortex-M HAL** (#14 follow-up "the lint gates"): done.
    `make lint` already ran it, one run per `LINT_ARCH_RUNS` board with
    `-Isrc/hal/cortex-m` and that board's header; each run now prints its

@@ -1,0 +1,16 @@
+$ tfwctl timer-query 3
+held 1, 1.5s remaining
+$ tfwctl -json timer-query 3
+{
+  "Active": true,
+  "HeldLevel": true,
+  "Remaining": 1500000000
+}
+$ tfwctl timer-query 0
+no timer on that pin
+$ tfwctl -json timer-query 0
+{
+  "Active": false,
+  "HeldLevel": false,
+  "Remaining": 0
+}

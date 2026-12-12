@@ -45,6 +45,11 @@ type peerBoard struct {
 	timerPin   uint8          // a digital output the timer scenario drives and reads back
 	pulsePin   uint8          // a digital pin nothing drives, so pulse-in times out
 	tonePin    uint8          // the board's TFW_TONE_PIN, the one pin TONE drives
+	// spiSelect is the pin SPI_XFER takes as the select in the loopback
+	// scenario (#569): a free digital pin the table allows as a select, never
+	// the LED pin, the bus's own pins or an Ethernet or OTA-store select. -1
+	// where the board has no SPI or the select is not derivable from the tree.
+	spiSelect int
 	// pwmHz is the frequency the HAL's PWM runs pwmPin at: PWM_HZ in
 	// src/hal/esp32/hal_pwm.c, TFW_H5_PWM_HZ in
 	// src/hal/cortex-m/stm32h5/h5_calc.h. TestFirmwarePWM times the pin
@@ -74,6 +79,9 @@ var peerBoards = map[string]peerBoard{
 		pwmPin: 9, // OC1A
 		ledPin: 13, txPin: 1, timerPin: 2,
 		pulsePin: 9, tonePin: 11, // OC2A, PB3
+		// boards/atmega328p/board.c "7  D7  PD7": plain digital. Not D10
+		// (PB2, the hardware SS, flagged TFW_PIN_ETH: the WIZnet's select).
+		spiSelect: 7,
 	},
 	"atmega2560": {
 		resetCause: tfw.ResetUnknown,
@@ -85,6 +93,9 @@ var peerBoards = map[string]peerBoard{
 		pwmPin: 9, // OC2B
 		ledPin: 13, txPin: 1, timerPin: 2,
 		pulsePin: 9, tonePin: 10, // OC2A, PB4: not the 328P's 11
+		// boards/atmega2560/board.c "22  D22 PA0": plain digital. Not D53
+		// (PB0, the hardware SS, flagged TFW_PIN_ETH).
+		spiSelect: 22,
 	},
 	// The STM32H573I-DK's 13-pin table as #535 ran it (row 543): LD1 to LD4
 	// (pins 0-3, lit low), D6 and D5 on TIM5 (4, 5), A0-A5 (6-11) analog
@@ -100,7 +111,10 @@ var peerBoards = map[string]peerBoard{
 		pwmPin:  4, tickPin: -1, noPWMPin: 12, // D6 TIM5_CH1; D3
 		ledPin: 0, txPin: -1, timerPin: 1, // LD2
 		pulsePin: 5, tonePin: 12, // D5, idle; D3 TIM3
-		pwmHz: 1000, // TFW_H5_PWM_HZ
+		// boards/stm32h573i-dk/board_profile.h builds TFW_FEATURE_SPI 0: no
+		// SPI bus, so no select.
+		spiSelect: -1,
+		pwmHz:     1000, // TFW_H5_PWM_HZ
 	},
 	// The MPS2 boards QEMU models (boards/mps2-an505/board.c and
 	// boards/mps2-an500/board.c, the same table): three pins, user LEDs 0 and
@@ -115,11 +129,17 @@ var peerBoards = map[string]peerBoard{
 		resetCause: tfw.ResetPowerOn,
 		ledPort:    0, ledBit: 0, ledPWM: tfw.PWMNone, // LED0
 		ledPin: 0, txPin: -1, timerPin: 1, // LED1
+		// The table's pin 2, shield 0's SPI select (MISC port 1 bit 8): the
+		// one select the SPI=1 image's HAL accepts.
+		spiSelect: 2,
 	},
 	"mps2-an500": {
 		resetCause: tfw.ResetPowerOn,
 		ledPort:    0, ledBit: 0, ledPWM: tfw.PWMNone, // LED0
 		ledPin: 0, txPin: -1, timerPin: 1, // LED1
+		// The table's pin 2, shield 0's SPI select (MISC port 1 bit 8): the
+		// one select the SPI=1 image's HAL accepts.
+		spiSelect: 2,
 	},
 	// boards/esp32p4-poe/board.c: no LED on the header, so the plain GPIO32
 	// (pin 11, port 1 bit 0) stands in; GPIO20 is ADC1 channel 4 and a
@@ -140,7 +160,11 @@ var peerBoards = map[string]peerBoard{
 		pwmPin: 0,                                        // GPIO2, LEDC0
 		ledPin: 11, noLED: true, txPin: -1, timerPin: 12, // GPIO33
 		pulsePin: 9, tonePin: 4, // GPIO22, idle; GPIO6, the first pin with no LEDC channel
-		pwmHz: 1000, // PWM_HZ
+		// boards/esp32p4-poe/board.c "12  GPIO33": plain digital, not the
+		// LED stand-in (11, GPIO32) and not the bus's own GPIO46/47/48 (13-15).
+		// src/hal/esp32/hal_bus.c drives any GPIO as the select.
+		spiSelect: 12,
+		pwmHz:     1000, // PWM_HZ
 	},
 }
 

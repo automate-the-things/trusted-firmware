@@ -185,7 +185,7 @@ func TestCheckAliasCertificate_UnknownCryptoTierFailsSafeAndLogs(t *testing.T) {
 }
 
 // The device's own certificate must page across the wire and reassemble byte
-// for byte: 489 bytes is nine pages of 60, and the last one is short.
+// for byte: 504 bytes is nine pages of 60, and the last one is short.
 func TestAttestKeyReassemblesAPagedCertificate(t *testing.T) {
 	der, err := hex.DecodeString(vecAliasCertHex)
 	require.NoError(t, err)
@@ -198,7 +198,7 @@ func TestAttestKeyReassemblesAPagedCertificate(t *testing.T) {
 	result, err := b.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
 	require.NoError(t, err)
 
-	assert.Len(t, result.(*Attestation).CertificateDER, 489)
+	assert.Len(t, result.(*Attestation).CertificateDER, 504)
 	assert.Equal(t, der, result.(*Attestation).CertificateDER, "the pages reassemble byte for byte")
 	attestRequests := 0
 	for _, req := range link.requests {
@@ -206,7 +206,7 @@ func TestAttestKeyReassemblesAPagedCertificate(t *testing.T) {
 			attestRequests++
 		}
 	}
-	assert.Equal(t, 9, attestRequests, "489 bytes is nine pages of sixty")
+	assert.Equal(t, 9, attestRequests, "504 bytes is nine pages of sixty")
 }
 
 // ------------------------------------------------------------------ the nonce
@@ -656,8 +656,8 @@ func TestCapabilitiesNowClaimAttestation(t *testing.T) {
 
 // aliasDevice mints alias certificates the way the firmware does: a DeviceID
 // key that signs, and a leaf carrying tcg-dice-UCCS-evidence, critical. The
-// firmware's leaf also carries a non-critical DiceTcbInfo with flags only
-// (#130, the 489-byte vector); this helper leaves it out, because r23 section
+// firmware's leaf also carries a non-critical DiceTcbInfo with flags and
+// vendorInfo (#130, #48, the 504-byte vector); this helper leaves it out, because r23 section
 // 6.1.4 lets UCCS stand in place of DiceTcbInfo and dice.Verify accepts
 // either. Neither emits tcg-dice-Ueid: the ueid and the firmware measurement
 // travel as CWT claims inside the evidence extension, since the certificate
@@ -876,11 +876,13 @@ func TestDiceVerifyAcceptsTheProfileTheDeviceEmits(t *testing.T) {
 	})
 	require.NoError(t, err, "the device's leaf is conforming and must verify")
 	require.NotNil(t, evidence)
-	// Since #130 the leaf carries DiceTcbInfo with flags only: the element root
-	// sets no bit, and vendorInfo is absent until go-xkms's profile defines it.
+	// The leaf carries DiceTcbInfo (#130): the element root sets no flag bit,
+	// and since #48 vendorInfo states the hardware root type.
 	require.NotNil(t, evidence.TcbInfo, "the AVR profile carries DiceTcbInfo")
 	assert.NotNil(t, evidence.TcbInfo.Flags, "the root is stated in flags")
-	assert.Nil(t, evidence.TcbInfo.VendorInfo, "no vendorInfo until go-xkms defines it")
+	hw, err := dice.RootTypeVendorInfo(dice.RootTypeHardware)
+	require.NoError(t, err)
+	assert.Equal(t, hw, evidence.TcbInfo.VendorInfo, "vendorInfo is the hardware root type")
 	require.NotNil(t, evidence.Claims)
 	assert.Equal(t, nonce, evidence.Claims.Nonce)
 }

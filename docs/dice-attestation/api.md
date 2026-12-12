@@ -88,8 +88,8 @@ request 2: ATTEST_CERT(page[1])     return a later page
 response:  [page:1][total:2 little-endian][bytes:0..60]
 ```
 
-`total` is 489 with neither INTEGER of the ECDSA signature padded, up to 491
-with both, less when an INTEGER has leading zeros (488 is pinned); one more on
+`total` is 504 with neither INTEGER of the ECDSA signature padded, up to 506
+with both, less when an INTEGER has leading zeros (504 is pinned); one more on
 the software root's certificate. Pages are regenerated per request, never cached — a 328P
 does not have the RAM to hold the certificate whole. A page at or past the
 end is `TFW_ERR_RANGE`.
@@ -105,14 +105,15 @@ end is `TFW_ERR_RANGE`.
 | validity | `20200101000000Z` .. `99991231235959Z` — RFC 5280 §4.1.2.5's "no well-defined expiration"; carries no information, no board here has a clock |
 | subject | `CN=tfw Alias` |
 | subjectPublicKeyInfo | `id-ecPublicKey` / `prime256v1`; **the DeviceID point: the element's, or the soft root's P-256 one** — there is no separate Alias key (`architecture.md`) |
-| extensions | two: `DiceTcbInfo` (`2.23.133.5.4.1`), non-critical, `flags` only (#130); then `tcg-dice-UCCS-evidence`, **critical** |
+| extensions | two: `DiceTcbInfo` (`2.23.133.5.4.1`), non-critical, `flags` (#130) and `vendorInfo` naming the root type (go-xkms `RootTypeVendorInfo`: hardware for the element tiers, software for the soft root; #48); then `tcg-dice-UCCS-evidence`, **critical** |
 
-`TBSCertificate` is a 249-byte PROGMEM template (`TBS_PREFIX`) with two holes
+`TBSCertificate` is a 264-byte PROGMEM template (`TBS_PREFIX`) with two holes
 patched in place (serial number, SPKI) plus the 151-byte claims set appended
-as the tail — `_Static_assert(TBS_PREFIX_LEN == 249)`,
-`_Static_assert(TBS_LEN == 400)`. The software root's TBS swaps the header and
-`DiceTcbInfo` for `SOFT_PREFIX` (whose `flags` set `notSecure`) —
-`_Static_assert(SOFT_TBS_LEN == 401)`.
+as the tail — `_Static_assert(TBS_PREFIX_LEN == 264)`,
+`_Static_assert(TBS_LEN == 415)`. The software root's TBS swaps the header and
+`DiceTcbInfo` for `SOFT_PREFIX` (whose `flags` set `notSecure` and whose
+`vendorInfo` names the software root type) —
+`_Static_assert(SOFT_TBS_LEN == 416)`.
 
 ### The UCCS claims set — `tcg-dice-UCCS-evidence`, OID `2.23.133.5.4.6`
 
