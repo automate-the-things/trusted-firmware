@@ -43,8 +43,32 @@ static void test_a_provisioned_uds_derives_the_hmac(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(kCdi, cdi, sizeof cdi);
 }
 
+/* The measurement above with its last byte 0x3F turned to 0x3E, under the same
+ * UDS, computed with Python's hmac module -- not with the code under test. */
+static const uint8_t kCdiOther[TFW_BOOT_MEASURE_LEN] = {
+    0x7b, 0xc1, 0xbf, 0x33, 0x95, 0x44, 0xa6, 0xda, 0x79, 0x3e, 0x25, 0x0c, 0x71, 0x6e, 0x06, 0x2b,
+    0xb5, 0x5a, 0xbf, 0x9d, 0x43, 0xe0, 0xc5, 0x37, 0x13, 0x74, 0x43, 0x29, 0xcd, 0x8f, 0x1a, 0xbc,
+};
+
 /* A different measurement is a different CDI: the measurement is in the key's
  * input, not ignored. */
+static void test_another_measurement_derives_another_cdi(void)
+{
+    uint8_t m[TFW_BOOT_MEASURE_LEN];
+    uint8_t first[TFW_BOOT_MEASURE_LEN], other[TFW_BOOT_MEASURE_LEN];
+
+    measurement(m);
+    memset(first, 0, sizeof first);
+    memset(other, 0, sizeof other);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_boot_cdi_init());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_boot_cdi_derive(m, first));
+    m[TFW_BOOT_MEASURE_LEN - 1u] ^= 0x01u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_boot_cdi_derive(m, other));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(kCdiOther, other, sizeof other);
+    TEST_ASSERT_TRUE(memcmp(kCdi, other, sizeof other) != 0);
+    TEST_ASSERT_TRUE(memcmp(first, other, sizeof other) != 0);
+}
+
 /* HMAC-SHA256 keyed by the same UDS over "tfw-deviceid-v1"
  * (TFW_DEVICEID_LABEL), computed with Python's hmac module (#173). */
 static const uint8_t kSeed[TFW_BOOT_SEED_LEN] = {
@@ -87,6 +111,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_a_provisioned_uds_derives_the_hmac);
+    RUN_TEST(test_another_measurement_derives_another_cdi);
     RUN_TEST(test_a_provisioned_uds_derives_the_device_seed);
     RUN_TEST(test_the_device_seed_is_not_the_cdi);
     RUN_TEST(test_the_tier_and_floor_do_not_depend_on_the_uds);

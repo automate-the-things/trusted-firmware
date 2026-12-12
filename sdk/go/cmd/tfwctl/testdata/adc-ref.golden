@@ -1,0 +1,18 @@
+$ tfwctl adc-ref vcc
+adc reference -> vcc
+$ tfwctl -json adc-ref vcc
+{
+  "reference": "vcc"
+}
+$ tfwctl adc-ref external
+adc reference -> external
+$ tfwctl -json adc-ref external
+{
+  "reference": "external"
+}
+$ tfwctl adc-ref internal
+adc reference -> internal
+$ tfwctl -json adc-ref internal
+{
+  "reference": "internal"
+}

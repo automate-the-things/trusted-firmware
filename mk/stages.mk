@@ -52,19 +52,42 @@ build-tools:
 # test-asan halves start with clean-host, which deletes $(HOST_DIR) while
 # host-test, boot-test or board-sweep could be building into it under `make -j`.
 # Serial here, so `make -j8 ci` and `make ci` run the same thing; each sub-make
-# still uses -j. test-asan is here as its two halves, test-asan-host and
-# test-asan-boot, so CI can run them in different shards (ruling 218(9)).
-TEST_GATES := host-test boot-test board-sweep coverage test-asan-host test-asan-boot verify-vectors xkms-coverage sdk-coverage scripts-test
+# still uses -j. test-asan is here as test-asan-boot and test-asan-host's
+# two halves (#1560), so CI can run them in different shards (ruling 218(9)).
+TEST_GATES := host-test boot-test board-sweep coverage test-asan-host-1 test-asan-host-2 test-asan-boot verify-vectors xkms-coverage sdk-coverage scripts-test
+
+## test-asan-host-N: test-asan-host in two halves (TEST_GATES, two CI Unit shards)
+# #1560: test-asan-host alone took 13.6 min of a shard. Half 1 runs host-test
+# over every other binary of HOST_TEST_BINS, starting at the first, with
+# host-test's other prerequisites; half 2 builds and runs the rest and reads
+# their verdict. Together they run what test-asan-host runs.
+asan-host-bins = $(foreach i,$(shell seq $(1) 2 $(words $(HOST_TEST_BINS))),$(word $(i),$(HOST_TEST_BINS)))
+
+test-asan-host-1:
+	@$(MAKE) --no-print-directory clean-host
+	@$(MAKE) --no-print-directory host-test HOST_TEST_BINS='$(call asan-host-bins,1)' EXTRA_CFLAGS="$(SAN_FLAGS)" EXTRA_LDFLAGS="$(SAN_FLAGS)"
+
+test-asan-host-2:
+	@$(MAKE) --no-print-directory clean-host
+	@$(MAKE) --no-print-directory $(addsuffix .run,$(call asan-host-bins,2)) EXTRA_CFLAGS="$(SAN_FLAGS)" EXTRA_LDFLAGS="$(SAN_FLAGS)"
+	@$(call test-verdict,$(call asan-host-bins,2))
 
 test: test-tools
 	@for g in $(TEST_GATES); do $(MAKE) --no-print-directory $$g || exit 1; done
 	@echo "stage test: green"
 
 ## test-shard-N: one CI Unit shard of TEST_GATES, every gate run, PASS/FAIL each
-TEST_SHARD_1 := host-test board-sweep test-asan-boot xkms-coverage
-TEST_SHARD_2 := boot-test coverage verify-vectors sdk-coverage scripts-test
-TEST_SHARD_3 := test-asan-host
-TEST_SHARDS  := 1 2 3
+# #1560: six shards of about 9 minutes or less on a hosted runner, from the
+# gates' times on main (min): host-test 5.5, boot-test 2.5, board-sweep 1,
+# coverage 8, test-asan-host 13.6 (two halves of about 7), test-asan-boot 9,
+# xkms-coverage 2.5, sdk-coverage 2, scripts-test 5, verify-vectors under 1.
+TEST_SHARD_1 := host-test board-sweep xkms-coverage
+TEST_SHARD_2 := coverage verify-vectors
+TEST_SHARD_3 := test-asan-host-1 sdk-coverage
+TEST_SHARD_4 := test-asan-host-2
+TEST_SHARD_5 := test-asan-boot
+TEST_SHARD_6 := boot-test scripts-test
+TEST_SHARDS  := 1 2 3 4 5 6
 
 test-shard-%: test-tools
 	@gates='$(TEST_SHARD_$*)'; \
@@ -121,8 +144,8 @@ integration-test-tools:
 #      __DATE__ and test-sleep greps and the arch-leak gate), verify-vendor (the vendored
 #      code's hashes) and releasability.
 #   Go, every module in GO_MODULES: gofmt and vet (sdk-lint, go-vet), gosec,
-#      govulncheck, golangci-lint with .golangci.yml, go mod verify (sdk-verify,
-#      go-mod-verify), and sdk/go's Layer 0 invariant.
+#      govulncheck, golangci-lint with .golangci.yml, go mod verify
+#      (go-mod-verify, sdk/go included), and sdk/go's Layer 0 invariant (sdk-verify).
 #   Both: trivy fs --scanners secret over the tree (secrets-scan).
 #
 # security is security-novuln and vuln (ci-template v1.42, owner ruling 742
@@ -158,14 +181,20 @@ vuln: security-tools go-govulncheck xkms-vuln
 security-tools:
 	$(call require-tools,cppcheck $(GO) gosec govulncheck golangci-lint trivy git)
 
-# sdk-lint and sdk-verify cover sdk/go; these cover every module in GO_MODULES.
+# sdk-lint covers sdk/go; go-vet covers every other module in GO_MODULES.
 go-vet:
 	@set -e; for d in $(filter-out $(SDK_DIR),$(GO_MODULES)); do \
 	  out=$$(cd $$d && gofmt -l .); if [ -n "$$out" ]; then echo "$$d: gofmt:"; echo "$$out"; exit 1; fi; \
 	  (cd $$d && $(GO) vet$(call go-tags,-tags) ./...); echo "$$d: gofmt and vet clean"; done
 
+# go-mod-verify: `go mod verify` for every module in GO_MODULES, sdk/go
+# included. It reads the module cache and the network, so no pull-request target runs it:
+# ci.yml's Lint job skips it (-o go-mod-verify) and scans.yml runs it nightly
+# (ci-template v1.80). sdk/go's is here too, not in sdk-verify, which a pull
+# request runs (ci-template v1.86.0); xkms/'s is xkms-security's, which a pull
+# request skips and scans.yml runs on its own.
 go-mod-verify:
-	@set -e; for d in $(filter-out $(SDK_DIR),$(GO_MODULES)); do (cd $$d && $(GO) mod verify); done
+	@set -e; for d in $(GO_MODULES); do (cd $$d && $(GO) mod verify); done
 
 go-gosec:
 	@fail=0; for d in $(GO_MODULES); do echo "--- gosec $$d"; \
@@ -176,12 +205,24 @@ go-govulncheck:
 	  (cd $$d && govulncheck$(call go-tags,-tags) ./...) || fail=1; done; exit $$fail
 
 # sdk/go's simulator-driven tests carry the tfwsim tag, so its second pass lints them too.
+# go-golangci-run: lint module $(1) with the extra build tags $(2), on the packages of go-lint-sel inside it.
+go-golangci-run = $(if $(call go-pkgs,$(1),$(go-lint-sel)), \
+	(cd $(1) && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(2)) $(call go-pkgs,$(1),$(go-lint-sel))) || fail=1;, \
+	echo "$(1): no package selected by GO_LINT_PKGS/GO_TEST_PKGS, no golangci-lint";)
+
+#  With no selection (or ./...) it runs the loop it ran before GO_LINT_PKGS, one invocation per line.
 go-golangci:
+ifneq ($(call go-pkgs-everything,$(go-lint-sel)),)
 	@fail=0; for d in $(GO_MODULES); do echo "--- golangci-lint $$d"; \
 	  (cd $$d && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags) ./...) || fail=1; done; \
 	echo "--- golangci-lint $(SDK_DIR) (tfwsim)"; \
 	(cd $(SDK_DIR) && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,tfwsim) ./...) || fail=1; \
 	exit $$fail
+else
+	@fail=0; $(foreach d,$(GO_MODULES),echo "--- golangci-lint $(d)"; $(call go-golangci-run,$(d),)) \
+	echo "--- golangci-lint $(SDK_DIR) (tfwsim)"; $(call go-golangci-run,$(SDK_DIR),tfwsim) \
+	exit $$fail
+endif
 
 ## secrets-scan: trivy's secret scanner over the tree, failing on any finding
 secrets-scan:
@@ -201,7 +242,8 @@ xkms-security:
 	@cd $(XKMS_DIR) && $(GO) mod verify
 	@cd $(XKMS_DIR) && GOFLAGS=-mod=readonly GOPROXY=off GOMODCACHE=$(DEPS_SEED_GOMODCACHE) $(GO) list -deps -test$(call go-tags,-tags,$(XKMS_TAGS)) ./... >/dev/null
 	@cd $(XKMS_DIR) && gosec -quiet$(call go-tags,-tags,$(XKMS_TAGS)) ./...
-	@cd $(XKMS_DIR) && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(XKMS_TAGS)) ./...
+	@$(call go-none,$(XKMS_DIR),$(go-lint-sel),GO_LINT_PKGS/GO_TEST_PKGS,golangci-lint) \
+	 cd $(XKMS_DIR) && golangci-lint run --config $(CURDIR)/.golangci.yml$(call go-tags,--build-tags,$(XKMS_TAGS)) $(call go-pkgs,$(XKMS_DIR),$(go-lint-sel))
 
 ## xkms-vuln: govulncheck for xkms/ (needs go-xkms); reads the vulnerability database
 xkms-vuln:
@@ -240,4 +282,4 @@ deps-check-tools:
 .PHONY: build build-tools test test-tools integration-test integration-test-host integration-test-tools \
         security security-novuln vuln security-tools go-vet go-mod-verify go-gosec go-govulncheck go-golangci \
         secrets-scan trivy-image xkms-security xkms-vuln deps-check xkms-deps-check deps-check-tools scripts-test \
-        test-shards-list
+        test-shards-list test-asan-host-1 test-asan-host-2

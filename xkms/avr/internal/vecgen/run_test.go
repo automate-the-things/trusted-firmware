@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
+
+package main
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"flag"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+const (
+	headerPath = "../../../../testdata/uccs_vectors.h"
+	mirrorPath = "../../vectors_test.go"
+)
+
+// copyTo writes src's bytes to a file in dir and returns its path.
+func copyTo(t *testing.T, dir, src string) string {
+	t.Helper()
+	b, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, filepath.Base(src))
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestRunLeavesCurrentFilesAsTheyAre(t *testing.T) {
+	dir := t.TempDir()
+	h, m := copyTo(t, dir, headerPath), copyTo(t, dir, mirrorPath)
+	if err := run(h, m); err != nil {
+		t.Fatal(err)
+	}
+	for got, want := range map[string]string{h: headerPath, m: mirrorPath} {
+		g, _ := os.ReadFile(got)
+		w, _ := os.ReadFile(want)
+		if !bytes.Equal(g, w) {
+			t.Errorf("run rewrote %s", want)
+		}
+	}
+}
+
+func TestMainRewritesTheNamedFiles(t *testing.T) {
+	dir := t.TempDir()
+	h, m := copyTo(t, dir, headerPath), copyTo(t, dir, mirrorPath)
+	args, fs := os.Args, flag.CommandLine
+	t.Cleanup(func() { os.Args, flag.CommandLine = args, fs })
+	flag.CommandLine = flag.NewFlagSet("vecgen", flag.ContinueOnError)
+	os.Args = []string{"vecgen", "-header", h, "-mirror", m}
+	main()
+	g, _ := os.ReadFile(h)
+	w, _ := os.ReadFile(headerPath)
+	if !bytes.Equal(g, w) {
+		t.Error("main rewrote the current header")
+	}
+}
+
+func TestRunRefusesWhatItCannotRead(t *testing.T) {
+	dir := t.TempDir()
+	h := copyTo(t, dir, headerPath)
+	empty := filepath.Join(dir, "empty.h")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][2]string{
+		"no header":         {filepath.Join(dir, "absent.h"), mirrorPath},
+		"header w/o values": {empty, mirrorPath},
+		"no mirror":         {h, filepath.Join(dir, "absent.go")},
+		"mirror w/o cert":   {h, empty},
+	} {
+		if err := run(args[0], args[1]); err == nil {
+			t.Errorf("%s: run returned nil", name)
+		}
+	}
+}
+
+func TestCheckRefusesAChainThatIsNotTheElements(t *testing.T) {
+	h, err := os.ReadFile(headerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := Derive(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := TestKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tcb, err := tcbInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := check(v, key, tcb, v.TBSDigest); err != nil {
+		t.Fatalf("the derived vectors: %v", err)
+	}
+
+	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	garbled := *v
+	garbled.CertPad = []byte{0x30, 0x00}
+	for name, c := range map[string]func() error{
+		"another key":     func() error { return check(v, other, tcb, v.TBSDigest) },
+		"another digest":  func() error { return check(v, key, tcb, make([]byte, 32)) },
+		"another tcbInfo": func() error { return check(v, key, append(bytes.Clone(tcb), 0), v.TBSDigest) },
+		"an unparsable":   func() error { return check(&garbled, key, tcb, v.TBSDigest) },
+	} {
+		if err := c(); err == nil {
+			t.Errorf("%s: check returned nil", name)
+		}
+	}
+}
+
+func TestSpliceRefusesAFileWithoutTheDefines(t *testing.T) {
+	h, err := os.ReadFile(headerPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := Derive(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SpliceHeader([]byte("/* empty */\n"), v); err == nil {
+		t.Error("SpliceHeader of a header without the defines returned nil")
+	}
+	noLen := bytes.ReplaceAll(h, []byte("TFWV_ALIAS_CERT_LEN"), []byte("TFWV_ALIAS_CERT_SIZE"))
+	if _, err := SpliceHeader(noLen, v); err == nil {
+		t.Error("SpliceHeader of a header without TFWV_ALIAS_CERT_LEN returned nil")
+	}
+	if _, err := SpliceMirror([]byte("package avr\n"), v); err == nil {
+		t.Error("SpliceMirror of a file without the certificate returned nil")
+	}
+	if _, err := Derive(nil); err == nil {
+		t.Error("Derive of an empty header returned nil")
+	}
+}

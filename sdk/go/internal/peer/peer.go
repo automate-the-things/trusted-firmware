@@ -54,6 +54,11 @@ const (
 	// socket, for an emulated board whose port is a pty, which has no modem
 	// lines (`make integration-test-cortex-m-wire`).
 	ResetEnv = "TFW_HW_RESET"
+	// SPILoopbackEnv, set to 1, declares the bench has a jumper from the
+	// board's SPI MOSI to its MISO and nothing else on the bus, so a transfer
+	// reads back what it sent (#569; make hw-test HW_SPI_LOOPBACK=1). Unset
+	// or 0 means no jumper.
+	SPILoopbackEnv = "TFW_HW_SPI_LOOPBACK"
 	// SimListen is where the simulator's Ethernet link is listened for: a
 	// loopback port the kernel picks, which the test writes into the
 	// simulator's network block.
@@ -100,6 +105,9 @@ type Target struct {
 	// line carries DTR to no reset (the ST-LINK VCOM); empty for DTR or QMP.
 	ResetCmd string
 	Hook     string // the command that resets a TCP board (cmd:); empty for none
+	// SPILoopback is SPILoopbackEnv's declaration: MOSI is jumpered to MISO.
+	// Always false for the simulator, which has no bus to jumper.
+	SPILoopback bool
 }
 
 // Hardware reports whether the target is a real board.
@@ -177,8 +185,12 @@ func (t Target) Endpoint(bound netip.AddrPort) (netip.AddrPort, error) {
 // otherwise run the simulator under a hardware label.
 func FromEnv() (Target, error) {
 	port, board, eth, listen := os.Getenv(PortEnv), os.Getenv(BoardEnv), os.Getenv(EthEnv), os.Getenv(EthListenEnv)
-	reset := os.Getenv(ResetEnv)
+	reset, loop := os.Getenv(ResetEnv), os.Getenv(SPILoopbackEnv)
 	switch {
+	case loop != "" && loop != "0" && loop != "1":
+		return Target{}, fmt.Errorf("%s=%s: want 1 (MOSI jumpered to MISO) or unset", SPILoopbackEnv, loop)
+	case port == "" && loop == "1":
+		return Target{}, fmt.Errorf("%s=1 declares a jumper on a board's SPI bus but %s names no port", SPILoopbackEnv, PortEnv)
 	case port == "" && reset != "":
 		return Target{}, fmt.Errorf("%s=%s names how to reset a board but %s names no port", ResetEnv, reset, PortEnv)
 	case port == "" && eth != "":
@@ -198,7 +210,7 @@ func FromEnv() (Target, error) {
 	if err != nil {
 		return Target{}, err
 	}
-	t := Target{Port: port, Board: board, Eth: eth, EthListen: listen, QMP: qmp, ResetCmd: cmd}
+	t := Target{Port: port, Board: board, Eth: eth, EthListen: listen, QMP: qmp, ResetCmd: cmd, SPILoopback: loop == "1"}
 	if !t.Resets() {
 		t.Hook = cmd
 	}

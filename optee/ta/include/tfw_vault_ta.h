@@ -19,8 +19,9 @@
  *     any other login answer TEE_ERROR_ACCESS_DENIED.
  *   - An item is bound to the client identity (login and UUID, as OP-TEE
  *     reports it for the session) that stored it.
- *   - A handle is 16 random bytes from the TA's random source, never a
- *     counter. FETCH, WIPE and LIST act on the caller's own items only; another
+ *   - A handle is 16 bytes: 8 from the TA's random source (unguessable), then
+ *     the instance's 64-bit serial (unique while the instance lives).
+ *   - FETCH, WIPE and LIST act on the caller's own items only; another
  *     client's handle answers TEE_ERROR_ITEM_NOT_FOUND, exactly as a handle
  *     never handed out does.
  *   - One maintenance identity, fixed at the TA's build, has a separate command
@@ -112,7 +113,7 @@
 #define TFW_VAULT_TA_ITEM_MIN 1u
 #define TFW_VAULT_TA_ITEM_MAX 4096u
 
-/* A handle is 16 random bytes (128 bits); a handle of any other size is refused. */
+/* A handle is 16 bytes (8 random, 8 serial); a handle of any other size is refused. */
 #define TFW_VAULT_TA_HANDLE_SIZE 16u
 
 /*
