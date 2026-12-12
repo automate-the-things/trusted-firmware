@@ -19,7 +19,7 @@ scripts/spec-roadmap-check.py`, in a temporary checkout:
   A11 it agrees with the Software Department's hand-run check on every
       case (the same check() body).
 
-Run: python3 -I software/templates/github-actions/testdata/spec-roadmap-check-tests.py
+Run: python3 -I scripts/testdata/spec-roadmap-check-tests.py
 """
 import os
 import re
@@ -31,7 +31,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 TPL = os.path.dirname(HERE)
 SCRIPT = os.path.join(TPL, "spec-roadmap-check.py")
-YML = os.path.join(TPL, "ci.yml")
+YML = os.path.join(os.path.dirname(TPL), ".github", "workflows", "ci.yml")
 FAILS = []
 
 SPEC = """# SPEC
