@@ -44,10 +44,16 @@ class TfmQemuRun(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_it(self, out, sleep="30", timeout="5", images=None, rc="0"):
+    def run_it(self, out, sleep="30", timeout="5", images=None, rc="0", log=True,
+               tmpdir=None):
         env = dict(os.environ, QEMU=self.qemu, STUB_OUT=out, STUB_SLEEP=sleep,
-                   STUB_ARGS=self.args, STUB_RC=rc, TFM_QEMU_TIMEOUT=timeout,
-                   TFM_QEMU_LOG=self.log)
+                   STUB_ARGS=self.args, STUB_RC=rc, TFM_QEMU_TIMEOUT=timeout)
+        if log:
+            env["TFM_QEMU_LOG"] = self.log
+        else:
+            env.pop("TFM_QEMU_LOG", None)
+        if tmpdir:
+            env["TMPDIR"] = tmpdir
         start = time.monotonic()
         r = subprocess.run(
             ["bash", SCRIPT, *(images or (self.bl2, self.img))],
@@ -115,6 +121,39 @@ class TfmQemuRun(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("is not 0x-hex", r.stderr)
         self.assertFalse(os.path.exists(self.args))
+
+    def test_load_address_with_trailing_text_fails(self):
+        for addr in ("0x1,file=/x", "0x", "0x10080000 ", "0x1g"):
+            with self.subTest(addr=addr):
+                r, _ = self.run_it("", images=(self.bl2, self.img + "@" + addr))
+                self.assertEqual(r.returncode, 1)
+                self.assertIn("is not 0x-hex", r.stderr)
+                self.assertFalse(os.path.exists(self.args))
+
+    def test_image_path_with_a_comma_fails(self):
+        img = os.path.join(self.dir, "a,file=b.bin")
+        with open(img, "w") as f:
+            f.write("x")
+        r, _ = self.run_it("", images=(self.bl2, img + "@0x10080000"))
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("holds a comma", r.stderr)
+        self.assertFalse(os.path.exists(self.args))
+
+    def test_temporary_log_is_removed(self):
+        for out, rc in (("tfw-dice-smoke: PASS\\n", 0),
+                        ("tfw-dice-smoke: FAIL attest\\n", 1)):
+            with self.subTest(out=out):
+                tmpdir = os.path.join(self.dir, "tmp-" + str(rc))
+                os.mkdir(tmpdir)
+                r, _ = self.run_it(out, log=False, tmpdir=tmpdir)
+                self.assertEqual(r.returncode, rc, r.stderr)
+                self.assertEqual(os.listdir(tmpdir), [])
+
+    def test_named_log_is_kept(self):
+        r, _ = self.run_it("tfw-dice-smoke: PASS\\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(self.log) as f:
+            self.assertIn("tfw-dice-smoke: PASS", f.read())
 
     def test_missing_argument_fails(self):
         r = subprocess.run(["bash", SCRIPT, self.bl2], capture_output=True,
