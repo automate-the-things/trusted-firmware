@@ -9,4 +9,8 @@
   passes only on `tfw-dice-smoke: PASS`, with the DeviceID key equal to the one
   `make tfm-smoke-expected` derives on the host from the same inputs. No
   platform code of ours and no TF-M patch. `scripts/test_tfm_qemu_run.py`
-  tests the run script with a stub QEMU.
+  tests the run script with a stub QEMU. TF-M's profile_medium has no
+  deterministic ECDSA, which the partition signs with, so for this smoke build
+  only (`arm/mps2/an521`) `scripts/tfm-build.sh` appends
+  `src/tz/tfm/crypto_extra_config.h` to the TF-PSA-Crypto configuration; the
+  STM32H573I-DK secure image is unchanged.

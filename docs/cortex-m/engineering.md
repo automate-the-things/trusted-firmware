@@ -116,6 +116,9 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    template walker, the UCCS encoder and the PSA Crypto provider, and at
    3.5 KiB of flash by either figure it comes in under the plan's estimate
    (4 to 6 KB).
+   The STM32H573I-DK secure image those figures measure keeps TF-M's own
+   crypto configuration: #608 slice 9a changes the QEMU smoke's build only
+   (below).
    The row #590 `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
    world: it is kept, frozen, as the SAU and NSC fixture QEMU mps2-an505 runs
    (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
@@ -131,7 +134,8 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    platform is the upstream one QEMU models (`mps2-an521`, the
    `qemu-system-arm` of the toolchain image), so the partition runs under
    emulation with no platform code of ours. The tfm-secure job's
-   "DICE smoke on QEMU mps2-an521" step builds that platform with the
+   "DICE smoke on QEMU mps2-an521" step runs `scripts/tfm-qemu-smoke.sh`,
+   which builds that platform with the
    development inputs (`scripts/tfm-build.sh --dev-inputs arm/mps2/an521`,
    reusing the job's fetch), builds the non-secure smoke image
    `test/tfm/ns_dice_smoke` against its `api_ns` export, signs it with TF-M's
@@ -139,11 +143,22 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    `scripts/tfm-qemu-run.sh`. The smoke calls `DEVICEID_PUB` and `ATTEST`
    through `psa_call` and passes only on `tfw-dice-smoke: PASS`, the key
    matching the one `make tfm-smoke-expected` derives on the host from the
-   same development inputs. No lane has had an Arm toolchain or QEMU, so the
-   first green tfm-secure run is the answer; a boot failure at the pin is
-   recorded here (QEMU version, failing stage, log lines), and the step is
-   dropped rather than a platform written. `scripts/test_tfm_qemu_run.py`
-   tests the run script with a stub QEMU.
+   same development inputs. CI's tfm-secure job runs the smoke; its result
+   is Q4's answer, and this page gives none before that job has passed.
+   profile_medium has no deterministic ECDSA (its P-256 signing is p256-m's
+   randomized one), which the partition signs with, so without it `ATTEST`
+   answers `TFW_ERR_CRYPTO`. For the smoke build only, `scripts/tfm-build.sh`
+   passes `-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH` with
+   `src/tz/tfm/crypto_extra_config.h` (`PSA_WANT_ALG_DETERMINISTIC_ECDSA`) when
+   the platform is `arm/mps2/an521`. TF-M v2.3.1 declares the variable empty
+   in `config/config_base.cmake:198` and reads it in
+   `secure_fw/partitions/crypto/CMakeLists.txt:129`, which turns it into
+   `TF_PSA_CRYPTO_USER_CONFIG_FILE` for TF-PSA-Crypto; the platform's
+   `platform/ext/target/arm/mps2/an521/config.cmake` does not set it. The
+   STM32H573I-DK build gets no extra configuration, so its `ATTEST` under
+   TF-M is unchanged by this slice; changing the production secure crypto is
+   a separate change.
+   `scripts/test_tfm_qemu_run.py` tests the run script with a stub QEMU.
 
    Our firmware is TF-M's non-secure image on QEMU mps2-an521 (#608 slice 9):
    `make tfm-ns-image BOARD=mps2-an505 TFM_WORK=...` reads the non-secure
