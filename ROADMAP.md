@@ -1,6 +1,6 @@
 # Roadmap
 
-> **Status: REFERENCE** · Last verified: 2026-12-10
+> **Status: REFERENCE** · Last verified: 2026-12-12
 > What is complete and what remains, in milestone order. Features and requirements: [docs/SPEC.md](docs/SPEC.md); an issue marked closed is closed on the forge while its row may still be open.
 
 ## Mission
@@ -21,6 +21,7 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **device-provisioning** — provisioning commands and `tfwprov` — [v0.3.0-alpha](../../releases/tag/v0.3.0-alpha) — done
 - **host-sdk** — `tfw_` rename, `Device.AttestCSR`, host rebuild on header change, `sdk/go` — [#2](../../issues/2), [#31](../../issues/31), [#29](../../issues/29), [sdk/go/v0.3.0-alpha](../../releases/tag/sdk/go/v0.3.0-alpha) — done
 - **application-sdk** — the application interface for `trusted-firmware-<application>` repositories: APP_INFO, the evidence claims, the update hooks and APP_CMD — [#51](../../issues/51) closed — done
+- **public-surface-stability** — the wire protocol, the host SDK and CLI, the image and provisioning formats, the persistent layouts and the evidence listed with versions; additive-only from the platform's version 1 freeze; guarded by the SDK export check, recorded frames, golden images and an update-from-previous run — [docs/public-surfaces.md](docs/public-surfaces.md), [#1547](../../issues/1547) closed — done
 
 ## Now
 
@@ -43,7 +44,6 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 ## Later
 
 - **device-security-event-evidence** — the device's security-event record bound as a Detached Submodule Digest in the device-signed EAT evidence, carried by the xkms adapter; the format is go-xkms's row of the same name — [#283](../../issues/283), [go-xkms #1765](../../../go-xkms/issues/1765) — open
-- **public-surface-stability** — the wire protocol, the host SDK and CLI, the image and provisioning formats, the persistent layouts and the evidence listed with versions; additive-only from the platform's version 1 freeze; guarded by the SDK export check, recorded frames, golden images and an update-from-previous run — [docs/SPEC.md](docs/SPEC.md#features) — open
 - **manifest-device-layers** — the device's UCCS evidence names each measured layer (boot stage, firmware, application and any further layer) with its measurement, and the type of its hardware root, for go-xkms's `hardware-root-endorsement` row to appraise; claim keys, version and layout wait on the owner — [#1555](../../issues/1555), [docs/manifest-device-layers/](docs/manifest-device-layers/engineering.md) — open
 
 ## Future
