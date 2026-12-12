@@ -153,30 +153,8 @@ static void put_int(tfw_emit_t *e, const uint8_t *v)
  * clear and name a hardware root. A tier that is not one of them -- the
  * software root, TFW_CRYPTO_NONE, or a value this build does not know --
  * takes the software template: no tier claims a hardware root by default. */
-/*
- * TFW_ALIAS_SOFT_ROOT 0 says this image can never certify a software root, so
- * soft_root is the constant 0 and the software template is not linked. The
- * ATmega328P is the one such image: its profile builds the element tier only
- * (boards/atmega328p/profile.mk refuses soft and auto), whose provider names
- * TFW_CRYPTO_NONE only when no element answered, and then tfw_crypto_pubkey
- * refuses and mint stops before any template is read, so a 328P never emits a
- * software root's certificate either way. The 73 bytes of template and the
- * code that chooses between the two are what the part's 16 KiB budget lacks.
- */
-#ifndef TFW_ALIAS_SOFT_ROOT
-#if defined(__AVR_ATmega328P__)
-#define TFW_ALIAS_SOFT_ROOT 0
-#else
-#define TFW_ALIAS_SOFT_ROOT 1
-#endif
-#endif
-
 static uint8_t soft_root(const tfw_alias_parts_t *p)
 {
-#if !TFW_ALIAS_SOFT_ROOT
-    (void)p;
-    return 0u;
-#else
     switch (p->tier) {
     case TFW_CRYPTO_SECURE_ELEMENT:
     case TFW_CRYPTO_TPM2:
@@ -188,7 +166,6 @@ static uint8_t soft_root(const tfw_alias_parts_t *p)
          * not know: never a hardware root. */
         return 1u;
     }
-#endif
 }
 
 static tfw_status_t emit_cert(tfw_emit_t *e, const tfw_alias_parts_t *p)
