@@ -53,6 +53,10 @@ case $TIMEOUT in
 esac
 
 tmp_log=
+pid=
+# One exit trap from the log's creation on: QEMU is stopped and the temporary
+# log removed on every exit path; a TFM_QEMU_LOG stays.
+trap '[ -z "$pid" ] || kill "$pid" 2>/dev/null || true; [ -z "$tmp_log" ] || rm -f "$tmp_log"' EXIT
 if [ -n "${TFM_QEMU_LOG:-}" ]; then
 	LOG=$TFM_QEMU_LOG
 	: >"$LOG"
@@ -66,17 +70,11 @@ tail_log() {
 	tail -n 40 "$LOG" >&2 || true
 }
 
-# The temporary log goes once the verdict is out; a TFM_QEMU_LOG stays.
-drop_tmp_log() {
-	[ -z "$tmp_log" ] || rm -f "$tmp_log"
-}
-
 echo "tfm-qemu-run: $("$QEMU" --version | head -n 1), -M $MACHINE, timeout ${TIMEOUT}s" >&2
 "$QEMU" -M "$MACHINE" -display none -monitor none -serial stdio \
 	-kernel "$BL2" "${loads[@]}" \
 	</dev/null >"$LOG" 2>&1 &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true; drop_tmp_log' EXIT
 
 # Poll the log: a verdict line ends the run at once; QEMU exiting or the
 # deadline without one is a failure.
@@ -106,12 +104,11 @@ while :; do
 done
 kill "$pid" 2>/dev/null || true
 wait "$pid" 2>/dev/null || true
-trap - EXIT
+pid=
 
 case $verdict in
 pass)
 	grep -F "$PASS_LINE" "$LOG" | head -n 1
-	drop_tmp_log
 	exit 0
 	;;
 fail)
@@ -125,5 +122,4 @@ timeout)
 	;;
 esac
 tail_log
-drop_tmp_log
 exit 1
