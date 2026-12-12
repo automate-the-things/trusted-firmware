@@ -7,21 +7,30 @@ import importlib.util
 import os
 import unittest
 
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
-
 HERE = os.path.dirname(os.path.abspath(__file__))
-spec = importlib.util.spec_from_file_location(
-    "tfm_smoke_attest_check", os.path.join(HERE, "tfm-smoke-attest-check.py"))
-chk = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(chk)
+
+# cryptography is optional on the host (the stdlib-only rule of
+# test_ci_workflow_text.py): the check script imports it too, so it is
+# loaded inside the same guard and the tests skip without it.
+try:
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+
+    spec = importlib.util.spec_from_file_location(
+        "tfm_smoke_attest_check", os.path.join(HERE, "tfm-smoke-attest-check.py"))
+    chk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(chk)
+    HAVE_CRYPTOGRAPHY = True
+except ImportError:
+    HAVE_CRYPTOGRAPHY = False
 
 
 def c_bytes(name, b):
     return "#define %s { %s }\n" % (name, ", ".join("0x%02x" % v for v in b))
 
 
+@unittest.skipUnless(HAVE_CRYPTOGRAPHY, "the ATTEST check needs cryptography")
 class AttestCheck(unittest.TestCase):
     def setUp(self):
         self.key = ec.generate_private_key(ec.SECP256R1())
