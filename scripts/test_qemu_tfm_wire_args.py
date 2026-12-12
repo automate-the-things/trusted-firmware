@@ -22,6 +22,7 @@ SCRIPT = os.path.join(REPO, "test", "integration", "cortex-m", "qemu_tfm_wire_te
 USAGE = ("usage: qemu_tfm_wire_test.sh <bl2.axf> <tfm_s_signed.bin>[@ADDR] "
          "<tfw_ns_signed.bin>@ADDR\n")
 POINT = bytes(range(1, 65))
+CRI = bytes(range(0x80, 0xa0))
 
 
 class TestTfmWireArgs(unittest.TestCase):
@@ -43,11 +44,13 @@ class TestTfmWireArgs(unittest.TestCase):
     def path(self, name):
         return os.path.join(self.dir, name)
 
-    def write_header(self, key):
+    def write_header(self, key, cri=CRI):
         body = ", ".join(f"0x{b:02x}" for b in key)
+        digest = ", ".join(f"0x{b:02x}" for b in cri)
         with open(self.path("expected.h"), "w") as f:
             f.write("/* Generated */\n#ifndef X\n#define X\n"
-                    f"#define TFW_DICE_SMOKE_DEVICEID_PUB {{ {body} }}\n#endif\n")
+                    f"#define TFW_DICE_SMOKE_DEVICEID_PUB {{ {body} }}\n"
+                    f"#define TFW_DICE_SMOKE_CRI_DIGEST {{ {digest} }}\n#endif\n")
 
     def run_script(self, *args):
         env = dict(os.environ, QEMU=self.qemu, MAKE="false",
@@ -81,10 +84,11 @@ class TestTfmWireArgs(unittest.TestCase):
         out = self.run_script(*self.images()).stdout
         rows = next(l for l in out.splitlines() if " runs " in l)
         for name in ("Caps", "AttestEvidenceFrame", "AttestCertSignatureVerifiesUnderTheDeviceIDKey",
-                     "AttestCSRSignatureIsOverTheNonce", "EvidenceAndCertificateShareOneKey"):
+                     "AttestCSRSignatureIsOverTheNonce", "AttestCSRSignatureVerifiesOverTheKnownDigest",
+                     "EvidenceAndCertificateShareOneKey"):
             self.assertIn(f"|{name}|" if name != "Caps" else "(Caps|", rows)
         for name in ("SoftwareTierStillCannotIssueACertificate", "AttestCSRReportsADeviceThatCannotIssueOne",
-                     "AttestCSRSignatureVerifiesOverTheKnownDigest", "EEPROM", "Ping",
+                     "EEPROM", "Ping",
                      "AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement"):
             self.assertNotIn(name, rows)
 
@@ -100,6 +104,17 @@ class TestTfmWireArgs(unittest.TestCase):
         got = self.run_script(*self.images())
         self.assertEqual(got.returncode, 1)
         self.assertIn("64-byte", got.stderr)
+        self.assertFalse(os.path.exists(self.argv))
+
+    def test_cri_digest_is_the_header_digest_as_hex(self):
+        out = self.run_script(*self.images()).stdout
+        self.assertIn(f"qemu_tfm_wire_test: CRI_DIGEST {CRI.hex()} ", out)
+
+    def test_a_header_without_a_cri_digest_is_refused_before_the_boot(self):
+        self.write_header(b"\x04" + POINT, cri=CRI[:16])
+        got = self.run_script(*self.images())
+        self.assertEqual(got.returncode, 1)
+        self.assertIn("CertificationRequestInfo digest", got.stderr)
         self.assertFalse(os.path.exists(self.argv))
 
     def test_a_missing_image_is_refused_before_the_boot(self):
