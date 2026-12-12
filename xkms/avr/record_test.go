@@ -43,6 +43,19 @@ func attestRecorded(t *testing.T, b *Backend) (*Attestation, error) {
 	return result.(*Attestation), nil
 }
 
+// newProvisionedBackend is a backend holding the device's provisioned
+// DeviceID key, the anchor go-xkms v0.67 requires before it accepts a
+// version-2 claims set from a chain with no trust store.
+func newProvisionedBackend(t *testing.T, link *fakeLink) *Backend {
+	t.Helper()
+	cfg := testConfig()
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: unhex(t, recDeviceIDSPKIHex)}
+	b, err := NewBackend(context.Background(), cfg, newTestDevice(link))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, b.Close()) })
+	return b
+}
+
 // commands lists the ATTEST_CERT and HSM_RECORD_READ frames the backend sent,
 // in order.
 func commands(link *fakeLink) []tfw.Cmd {
@@ -77,7 +90,7 @@ func changed(at int, v string) []string {
 
 func TestAttestKeyReturnsTheRecordBesideTheChain(t *testing.T) {
 	link := v2Link(t, recV2GrownAttestCertPages, recV2GrownRecord)
-	att, err := attestRecorded(t, newTestBackend(t, link))
+	att, err := attestRecorded(t, newProvisionedBackend(t, link))
 	require.NoError(t, err)
 
 	require.NotEmpty(t, att.Chain)
@@ -106,7 +119,7 @@ func TestAttestKeyRefusesARecordWhoseEntryChanged(t *testing.T) {
 	// the changed record.
 	bad := changed(9, "01")
 	link := v2Link(t, recV2GrownAttestCertPages, append(append([]string{}, bad...), bad...))
-	_, err := attestRecorded(t, newTestBackend(t, link))
+	_, err := attestRecorded(t, newProvisionedBackend(t, link))
 	require.ErrorIs(t, err, ErrSecurityEventMismatch)
 	assert.Equal(t, 2*len(recV2GrownAttestCertPages), count(commands(link), tfw.CmdAttestCert), "the pair is retaken once")
 }
@@ -115,14 +128,14 @@ func TestAttestKeyRefusesARecordWhoseDroppedCountChanged(t *testing.T) {
 	// Bytes 1 and 2 are dropped (LE16).
 	bad := changed(1, "01")
 	link := v2Link(t, recV2GrownAttestCertPages, append(append([]string{}, bad...), bad...))
-	_, err := attestRecorded(t, newTestBackend(t, link))
+	_, err := attestRecorded(t, newProvisionedBackend(t, link))
 	require.ErrorIs(t, err, ErrSecurityEventMismatch)
 
 	// Replies that disagree on dropped within one read count the same.
 	mixed := append([]string{}, recV2GrownRecord...)
 	mixed[2] = bad[2]
 	link = v2Link(t, recV2GrownAttestCertPages, append(append([]string{}, mixed...), mixed...))
-	_, err = attestRecorded(t, newTestBackend(t, link))
+	_, err = attestRecorded(t, newProvisionedBackend(t, link))
 	require.ErrorIs(t, err, ErrSecurityEventMismatch)
 }
 
@@ -130,7 +143,7 @@ func TestAttestKeyRetakesOnceWhenTheRecordMovedUnderTheRead(t *testing.T) {
 	// The first read sees an entry that is not the one minted; the retake
 	// reads the record the certificate carries.
 	link := v2Link(t, recV2GrownAttestCertPages, append(changed(9, "07"), recV2GrownRecord...))
-	att, err := attestRecorded(t, newTestBackend(t, link))
+	att, err := attestRecorded(t, newProvisionedBackend(t, link))
 	require.NoError(t, err)
 	require.NotNil(t, att.SecurityEvents)
 	assert.Equal(t, uint8(5), att.SecurityEvents.Count)
@@ -143,13 +156,13 @@ func TestAttestKeyRetakesOnceWhenTheRecordMovedUnderTheRead(t *testing.T) {
 	grew := append([]string{}, recV2GrownRecord...)
 	grew[3] = "06" + grew[3][2:]
 	link = v2Link(t, recV2GrownAttestCertPages, append(grew, recV2GrownRecord...))
-	_, err = attestRecorded(t, newTestBackend(t, link))
+	_, err = attestRecorded(t, newProvisionedBackend(t, link))
 	require.NoError(t, err)
 }
 
 func TestAttestKeyReadsNoRecordFromAVersion1Device(t *testing.T) {
 	link := recordedLink(t, recAttestCertPages, recAttestCSRHex)
-	att, err := attestRecorded(t, newTestBackend(t, link))
+	att, err := attestRecorded(t, newProvisionedBackend(t, link))
 	require.NoError(t, err)
 	assert.Nil(t, att.SecurityEvents, "a claims set without submods is no record")
 	assert.Zero(t, count(commands(link), tfw.CmdHSMRecordRead), "no HSM_RECORD_READ frame")
@@ -157,7 +170,7 @@ func TestAttestKeyReadsNoRecordFromAVersion1Device(t *testing.T) {
 
 func TestAttestKeyAcceptsAnEmptyRecord(t *testing.T) {
 	link := v2Link(t, recV2EmptyAttestCertPages, nil)
-	att, err := attestRecorded(t, newTestBackend(t, link))
+	att, err := attestRecorded(t, newProvisionedBackend(t, link))
 	require.NoError(t, err)
 	rec := att.SecurityEvents
 	require.NotNil(t, rec)
@@ -170,7 +183,7 @@ func TestAttestKeyAcceptsAnEmptyRecord(t *testing.T) {
 
 	// The empty record's certificate refuses a record that has an entry.
 	link = v2Link(t, recV2EmptyAttestCertPages, recV2GrownRecord)
-	_, err = attestRecorded(t, newTestBackend(t, link))
+	_, err = attestRecorded(t, newProvisionedBackend(t, link))
 	require.ErrorIs(t, err, ErrSecurityEventMismatch)
 }
 
@@ -205,6 +218,7 @@ func TestTheRecordReadHoldsTheWireWithTheCertificate(t *testing.T) {
 	link := &interposer{fakeLink: v2Link(t, recV2GrownAttestCertPages, recV2GrownRecord)}
 	cfg := testConfig()
 	cfg.RequestTimeout = 5 * time.Second // the interposed pause is not a slow device
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: unhex(t, recDeviceIDSPKIHex)}
 	b, err := NewBackend(context.Background(), cfg, tfw.New(link, tfw.WithTimeout(5*time.Second)))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, b.Close()) })

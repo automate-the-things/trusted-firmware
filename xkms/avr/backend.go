@@ -16,6 +16,7 @@ package avr
 import (
 	"context"
 	"crypto"
+	"crypto/ecdsa"
 	"crypto/x509"
 	"log/slog"
 	"strconv"
@@ -80,6 +81,10 @@ type Backend struct {
 	intermediates *x509.CertPool
 	// intermediateCerts is the same set as a chain, for dice.Verify.
 	intermediateCerts []*x509.Certificate
+
+	// deviceIDKey is AttestationConfig.DeviceIDKey parsed, for
+	// dice.VerifyOptions.LeafSignerKey; nil when none is configured.
+	deviceIDKey *ecdsa.PublicKey
 
 	closed atomic.Bool
 }
@@ -201,6 +206,18 @@ func (b *Backend) initAttestation() error {
 			b.intermediateCerts = append(b.intermediateCerts, cert)
 		}
 		b.intermediates = pool
+	}
+
+	if spki := b.config.Attestation.DeviceIDKey; len(spki) > 0 {
+		pub, err := x509.ParsePKIXPublicKey(spki)
+		if err != nil {
+			return &errs.Joined{Lead: ErrTrustStoreInit, Detail: "device id key", Cause: err}
+		}
+		key, ok := pub.(*ecdsa.PublicKey)
+		if !ok {
+			return &errs.Joined{Lead: ErrTrustStoreInit, Detail: "device id key is not an ECDSA key"}
+		}
+		b.deviceIDKey = key
 	}
 
 	if b.config.Attestation.TrustStore == nil {

@@ -56,6 +56,17 @@ type AttestationConfig struct {
 	// operator supplies them here.
 	Intermediates [][]byte `yaml:"intermediates" json:"intermediates"`
 
+	// DeviceIDKey is the device's provisioned DeviceID public key, a DER
+	// SubjectPublicKeyInfo: the key the provisioning record holds and the
+	// one that signs the alias certificate. When it is set, AttestKey checks
+	// the alias certificate is signed by exactly this key
+	// (dice.VerifyOptions.LeafSignerKey), which anchors the chain in place of
+	// a trust store -- device-attest-01's raw-key path. go-xkms refuses a
+	// version-2 claims set (the one carrying the security-event record
+	// digest) from a chain anchored by neither, so a device minting one needs
+	// a trust store or this key.
+	DeviceIDKey []byte `yaml:"device_id_key" json:"device_id_key"`
+
 	// PermittedFlags are the operational states the verify tolerates, passed
 	// to dice.VerifyOptions.PermittedFlags unchanged. The zero value permits
 	// none, so a software root, which reports notSecure, is refused unless
@@ -311,6 +322,7 @@ func (b *Backend) checkAliasCertificate(der, nonce []byte) (*Attestation, error)
 		// backend whose documentation promises the one algorithm the element
 		// emits.
 		RequireDeviceSignedLeaf: true,
+		LeafSignerKey:           b.deviceIDKey,
 	}
 	if b.config != nil && b.config.Attestation != nil {
 		opts.PermittedFlags = b.config.Attestation.PermittedFlags
@@ -361,7 +373,7 @@ func (b *Backend) checkAliasCertificate(der, nonce []byte) (*Attestation, error)
 		// Whether anchoring RAN, never conflated with whether it passed: a
 		// chain from an unknown issuer with roots configured is refused above,
 		// not reported here with Anchored false.
-		Anchored: b.roots != nil,
+		Anchored: b.roots != nil || b.deviceIDKey != nil,
 	}, nil
 }
 
