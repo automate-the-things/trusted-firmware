@@ -3520,7 +3520,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EVENT: ${{ github.event_name }}
-          TFM_PATHS: '^(src/tz/|src/caps/|src/core/|src/crypto/|include/tfw/|mk/arch/cortex-m|boards/stm32h573i-dk/|scripts/(tfm-[a-z-]+|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|scripts/test_tfm_measure\.py$|docker/packages\.txt$|build/docker/devcontainer/|\.github/workflows/ci\.yml$)'
+          TFM_PATHS: '^(src/tz/|src/caps/|src/core/|src/crypto/|include/tfw/|mk/arch/cortex-m|boards/stm32h573i-dk/|scripts/(tfm-[a-z-]+|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|scripts/test_tfm_(measure|qemu_run)\.py$|test/tfm/|mk/host\.mk$|docker/packages\.txt$|build/docker/devcontainer/|\.github/workflows/ci\.yml$)'
         run: |
           tfm=false
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
@@ -5369,12 +5369,9 @@ jobs:
     needs: [preflight, toolchain]   # v1.85.0
     if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.tfm == 'true')) && !contains(needs.preflight.outputs.mq_skip, ',tfm-secure,') }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as cortex-m
-    # Free hosted runner disk (~2 min) and the toolchain image, pulled by
-    # digest or built on a miss (at most ~14 min, as cortex-m), then the TF-M
-    # fetch, its pip tools and the build (estimated ~15 min before a first
-    # run measures it), and the measurement's base tree (one more secure
-    # build, ~10 min): 2 + 14 + 15 + 10 = 41, plus margin.
-    timeout-minutes: 60
+    # Disk 2 min, toolchain image <=14, TF-M build 15, measure base 10, the
+    # an521 QEMU smoke (#608 9a) 12: 53, plus margin.
+    timeout-minutes: 75
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       CI_CACHE_CLASS: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'main' || github.event_name == 'merge_group' && 'mq' || 'pr' }}   # v1.85.0: merge_group is `mq`
@@ -5565,11 +5562,22 @@ jobs:
           cat "$m"
           { echo "### TF-M secure image sizes, STM32H573I-DK (scripts/tfm-measure.sh)"; echo; cat "$m"; } >> "$GITHUB_STEP_SUMMARY"
 
-      # A red build names its log: tfm-build.sh writes them to TFM_WORK/logs.
+      # #608 slice 9a: the DICE partition on TF-M's arm/mps2/an521 under QEMU;
+      # scripts/tfm-qemu-smoke.sh and docs/plans/608.md say how.
+      - name: DICE smoke on QEMU mps2-an521 (tfm-qemu, toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+          IN_IMAGE_CACHE: ${{ runner.temp }}/tfm-work:/var/tmp/tfm-work
+          IN_IMAGE_CACHE_SAVE: '1'
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" scripts/tfm-qemu-smoke.sh
+
+      # A red build names its log: tfm-build.sh writes them to TFM_WORK/logs
+      # (TFM_WORK/an521/logs for the an521 tree and the smoke image).
       - name: Show the TF-M build logs
         if: ${{ failure() }}
         run: |
-          for f in "$RUNNER_TEMP/tfm-work"/logs/*.log; do
+          for f in "$RUNNER_TEMP/tfm-work"/logs/*.log "$RUNNER_TEMP/tfm-work"/an521/logs/*.log; do
             [ -f "$f" ] || continue
             echo "::group::$f (last 80 lines)"
             tail -n 80 "$f"
@@ -5578,7 +5586,7 @@ jobs:
 
       - name: Keep only the fetch for the cache
         if: ${{ always() }}
-        run: rm -rf "$RUNNER_TEMP/tfm-work/build" "$RUNNER_TEMP/tfm-work/build-base" "$RUNNER_TEMP/tfm-work/logs" "$RUNNER_TEMP/tfm-work/measure.md" "$RUNNER_TEMP/tfm-work/layout.env"
+        run: rm -rf "$RUNNER_TEMP/tfm-work/build" "$RUNNER_TEMP/tfm-work/build-base" "$RUNNER_TEMP/tfm-work/logs" "$RUNNER_TEMP/tfm-work/measure.md" "$RUNNER_TEMP/tfm-work/layout.env" "$RUNNER_TEMP/tfm-work/an521"
 
       - name: Tear down
         if: always()
