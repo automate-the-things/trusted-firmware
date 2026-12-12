@@ -65,6 +65,27 @@ func TestPeerBoardFactsSayWhatTheBoardLacks(t *testing.T) {
 	}
 }
 
+// TestPeerBoardSPISelectIsAFreePin pins the select the SPI loopback scenario
+// (#569) hands SPI_XFER against boards/esp32p4-poe/board.c: pin 12, GPIO33,
+// a plain digital pin; not the LED stand-in (pin 11, GPIO32) and not the
+// bus's own MOSI, MISO and SCK (GPIO46/47/48, pins 13-15), which a select
+// toggled between bytes would corrupt.
+func TestPeerBoardSPISelectIsAFreePin(t *testing.T) {
+	p4 := peerBoards["esp32p4-poe"]
+	assert.Equal(t, 12, p4.spiSelect, "esp32p4-poe's select is GPIO33, table pin 12")
+	assert.NotEqual(t, int(p4.ledPin), p4.spiSelect, "the select is not the LED pin")
+	for _, bus := range []int{13, 14, 15} { // GPIO46 MOSI, GPIO47 MISO, GPIO48 SCK
+		assert.NotEqual(t, bus, p4.spiSelect, "the select is not one of the bus's own pins")
+	}
+	for name, b := range peerBoards {
+		if b.spiSelect < 0 {
+			continue
+		}
+		assert.NotEqual(t, int(b.ledPin), b.spiSelect, "%s: the select is not the LED pin", name)
+	}
+	assert.Negative(t, peerBoards["stm32h573i-dk"].spiSelect, "stm32h573i-dk builds no SPI")
+}
+
 // startFirmware opens the device the seam names. A missing simulator binary or
 // a port that does not answer fails the scenario; neither is a skip.
 func startFirmware(t *testing.T, opts ...tfw.Option) *tfw.Device {
@@ -1101,6 +1122,40 @@ func TestFirmwareSPIConfig(t *testing.T) {
 	var ae *tfw.ArgRangeError
 	require.ErrorAs(t, run(ctx, dev, "spi-config", []string{"4", fmt.Sprint(uint8(tfw.SPIClockDiv4)), "msb"}, false, &strings.Builder{}),
 		&ae, "a mode past 3")
+}
+
+// TestFirmwareSPILoopback is #569's board run: with MOSI jumpered to MISO
+// and nothing else on the bus, an SPI_XFER reads back the bytes it sent. It
+// is the one scenario that makes a transfer on a real bus, so the HAL's
+// lazily created driver (src/hal/esp32/hal_bus.c) is built and used. It
+// skips unless the bench declares the jumper (make hw-test
+// HW_SPI_LOOPBACK=1), which tfwsim never does. Both bit orders are sent: a
+// loopback echoes either way, and each setting reaches a real transfer.
+func TestFirmwareSPILoopback(t *testing.T) {
+	_, b := firmwareBoard(t)
+	target, err := peer.FromEnv()
+	require.NoError(t, err)
+	dev := startFirmware(t)
+	ctx := context.Background()
+	requireFeature(t, dev, tfw.FeatureSPI)
+	if !target.SPILoopback {
+		t.Skipf("#569: no MOSI-to-MISO jumper declared (%s=1, make hw-test HW_SPI_LOOPBACK=1)", peer.SPILoopbackEnv)
+	}
+	if b.spiSelect < 0 {
+		t.Skipf("#569: %s names no SPI select in peerBoards", target.Board)
+	}
+	const pattern = "a55a00ff3c"
+	cs := strconv.Itoa(b.spiSelect)
+	mode0, slow := fmt.Sprint(uint8(tfw.SPIMode0)), fmt.Sprint(uint8(tfw.SPIClockDiv128))
+	for _, order := range []string{"msb", "lsb"} {
+		require.NoError(t, run(ctx, dev, "spi-config", []string{mode0, slow, order}, false, &strings.Builder{}),
+			"SPI_CONFIG mode 0, the slowest divider, %s first", order)
+		var out strings.Builder
+		require.NoError(t, run(ctx, dev, "spi", []string{cs, pattern}, false, &out),
+			"SPI_XFER on pin %s, %s first", cs, order)
+		assert.Equal(t, pattern+"\n", out.String(),
+			"SPI_XFER, %s first: a MOSI-to-MISO jumper echoes the bytes sent", order)
+	}
 }
 
 func TestFirmwareOneWire(t *testing.T) {
