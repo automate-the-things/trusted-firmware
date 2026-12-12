@@ -29,6 +29,12 @@
 #
 # CUSTOMIZE: none. The job runs on ubuntu-latest, never on a `release` runner
 # (ruling 633 applies to the label, and this job does not take it).
+# CUSTOMIZE (trusted-firmware, Tenant CI speed order 12-11): the
+# publish-families job publishes the esp32 and optee images the same way,
+# ghcr.io/<owner>/<repo>/esp32:<hash>-main and .../optee:<hash>-main
+# (scripts/ci-image-cache.sh v9), after the toolchain image, whose scan
+# image it takes. ci.yml's esp32 and optee jobs pull them through
+# scripts/ensure-image.sh instead of building them in every job.
 name: Toolchain image
 
 on:
@@ -74,11 +80,66 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/gomodauth.env"
 
+  # CUSTOMIZE (trusted-firmware, Tenant CI speed order 12-11): the esp32 and
+  # optee images, each built once per content hash on main, scanned (trivy
+  # and the history check, in the toolchain image) and pushed with
+  # GITHUB_TOKEN; a hash ghcr.io holds is not built again.
+  publish-families:
+    name: Publish the ${{ matrix.family }} image
+    needs: [publish]
+    runs-on: ubuntu-latest
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    # A cold esp32 build took 8 to 11 minutes in a hosted ci.yml job and
+    # the optee build 4 to 7; the scan and the push add a few: 1.5 x ~20.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write         # the push to ghcr.io, with GITHUB_TOKEN alone
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [esp32, optee]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Free the hosted runner's disk in the background
+        env:
+          CI_FREE_DISK_MIN_GB: ${{ vars.CI_FREE_DISK_MIN_GB }}
+        run: scripts/ci-free-disk.sh start
+
+      # Ruling 887: the LAN addresses this runner's environment names, masked
+      # before any step that builds can print one.
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Wait for the freed disk
+        run: scripts/ci-free-disk.sh wait
+
+      - name: Publish the ${{ matrix.family }} image when ghcr.io lacks its hash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IN_IMAGE_NETWORK: bridge   # the scan reads the trivy database
+          FAMILY: ${{ matrix.family }}
+        run: |
+          ( umask 077; : > "$RUNNER_TEMP/gomodauth.env"
+            for v in GOPRIVATE GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0; do
+              if [ -n "${!v:-}" ]; then printf '%s=%s\n' "$v" "${!v}" >> "$RUNNER_TEMP/gomodauth.env"; fi
+            done )
+          scripts/ci-image-cache.sh publish "$FAMILY" MODULE_ENV_FILE="$RUNNER_TEMP/gomodauth.env"
+
+      - name: Tear down
+        if: always()
+        run: rm -f "$RUNNER_TEMP/gomodauth.env"
+
   # v2 (ci-template v1.81): the workflow's ONE failure issue, opened or
   # updated by a failed publish on main and closed by a green one.
   failure-issue:
     name: Failure issue
-    needs: [publish]
+    needs: [publish, publish-families]
     if: ${{ always() && github.server_url == 'https://github.com' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     permissions:
       issues: write

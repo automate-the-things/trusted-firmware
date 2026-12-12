@@ -215,10 +215,12 @@ runs its `backendtest` against the vault; then it flips to shipped.
 the TEE driver's REE-side group and application login support, which fills in
 the identity the TA binds each item to.
 
-**Handles are never reused** while the TA instance lives: a wiped item's handle
-(`WIPE` or `MAINT_WIPE_ALL`) is kept on a retired list that every draw checks,
-invisible to `FETCH`, `LIST`, `WIPE` and `MAINT_STATS`, and freed only when the
-instance ends.
+**Handles are never reused** while the TA instance lives, by construction: each
+handle carries a 64-bit serial that the instance counts up and never resets, so
+no two handles it draws are the same, and no list of old handles is kept. A
+wiped item (`WIPE` or `MAINT_WIPE_ALL`) is freed at once, its handle answers
+`TEE_ERROR_ITEM_NOT_FOUND` from then on, and there is no cap on how many handles
+an instance draws: only the heap bounds what is held.
 
 **Version:** `GET_INFO` answers interface version 1, flags 0.
 
@@ -241,9 +243,11 @@ identity has its own command set. The rules live in
   session that stored it (`gpd.client.identity`: login and UUID). The same
   client in another session sees it; a client with another login or UUID does
   not.
-- **Handles.** A handle is 16 bytes from the TA's random source, never a
-  counter. A draw that is all zero or already live is drawn again; if the
-  source fails, `STORE` answers `TEE_ERROR_GENERIC` and keeps nothing.
+- **Handles.** A handle is 16 bytes: 8 from the TA's random source, so it
+  cannot be guessed, then the instance's 64-bit serial (big-endian), so it is
+  unique. If the source fails, `STORE` answers `TEE_ERROR_GENERIC` and keeps
+  nothing. The serial is visible, so a client can tell how many `STORE`s all
+  clients together have made since boot; the handle stays unguessable.
 - **Own items only.** `FETCH`, `WIPE` and `LIST` act on the caller's own items.
   Another client's handle answers `TEE_ERROR_ITEM_NOT_FOUND`, exactly as one
   never handed out, so a caller cannot tell the two apart.
@@ -266,7 +270,7 @@ answers `TEE_ERROR_BAD_PARAMETERS`.
 |---|---|---|---|---|---|
 | `0x00000000` | — | | | | reserved, never assigned |
 | `0x00000001` | `GET_INFO` | `0x00000002` | `VALUE_OUTPUT`: `a` = version (1), `b` = 0 | | `TEE_SUCCESS` |
-| `0x00000002` | `STORE` | `0x00000065` | `MEMREF_TEMP_INPUT`: the bytes, 1 to 4096 | `MEMREF_TEMP_OUTPUT`: the 16-byte handle | `TEE_SUCCESS`; `TEE_ERROR_OUT_OF_MEMORY` (`0xFFFF000C`) when the item does not fit the heap; `TEE_ERROR_GENERIC` (`0xFFFF0000`) when the random source fails; `TEE_ERROR_BAD_PARAMETERS` for size 0 or above 4096 |
+| `0x00000002` | `STORE` | `0x00000065` | `MEMREF_TEMP_INPUT`: the bytes, 1 to 4096 | `MEMREF_TEMP_OUTPUT`: the 16-byte handle | `TEE_SUCCESS`; `TEE_ERROR_OUT_OF_MEMORY` (`0xFFFF000C`) when the item does not fit the heap; `TEE_ERROR_GENERIC` (`0xFFFF0000`) when the random source fails or the 64-bit handle serial is spent (2^64 - 1 handles, never in practice), keeping nothing; `TEE_ERROR_BAD_PARAMETERS` for size 0 or above 4096 |
 | `0x00000003` | `FETCH` | `0x00000065` | `MEMREF_TEMP_INPUT`: the handle | `MEMREF_TEMP_OUTPUT`: the bytes; its size becomes the item's length | `TEE_SUCCESS`; `TEE_ERROR_SHORT_BUFFER` (`0xFFFF0010`) with the needed size and nothing copied; `TEE_ERROR_ITEM_NOT_FOUND` (`0xFFFF0008`) for a handle not the caller's |
 | `0x00000004` | `WIPE` | `0x00000005` | `MEMREF_TEMP_INPUT`: the handle | | `TEE_SUCCESS`; `TEE_ERROR_ITEM_NOT_FOUND` for a handle not the caller's |
 | `0x00000005` | `LIST` | `0x00000006` | `MEMREF_TEMP_OUTPUT`: the caller's handles, 16 bytes each, in no set order; its size becomes 16 times the count | | `TEE_SUCCESS`; `TEE_ERROR_SHORT_BUFFER` with the needed size |
@@ -278,9 +282,10 @@ in secure-world RAM, never REE FS or RPMB, all or nothing: a store that does
 not fit keeps nothing. The heap is set at build time (`TA_DATA_SIZE`), so how
 many items fit is a size, not a count. *Open:* the handle `STORE` answers names
 the item for its owner. *Use:* `FETCH` copies the bytes out, as often as asked.
-*Close:* `WIPE` zeroes the bytes and the handle, then frees them; a later
-`FETCH` or `WIPE` of it answers `TEE_ERROR_ITEM_NOT_FOUND`. `MAINT_WIPE_ALL`
-or a reboot drops every item.
+*Close:* `WIPE` zeroes the bytes and the handle and frees the memory at once;
+the handle is never drawn again while the instance lives, so a later `FETCH`
+or `WIPE` of it answers `TEE_ERROR_ITEM_NOT_FOUND`. `MAINT_WIPE_ALL` drops
+every item the same way; a reboot ends the instance and every item with it.
 
 The vault holds no key, does no key operation and no attestation: it stores
 bytes and gives them back.

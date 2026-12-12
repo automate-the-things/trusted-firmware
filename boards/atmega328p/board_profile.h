@@ -46,6 +46,18 @@
 #define TFW_MAX_PAYLOAD 64u
 #define TFW_SCHED_SLOTS 8u
 
+/* UART rings of 32 (RX) and 16 (TX) bytes, not the HAL's 64 and 64 (#55: the
+ * element-tier ETH=1 image is RAM-bound). TX loses nothing: a full ring is not
+ * an error (src/proto/transport.h); the emit cursor stays put and the next
+ * poll continues, so a reply only drains over more polls. RX holds bytes only
+ * between two polls of the main loop, which move them into the framer's own
+ * frame buffer: 32 bytes is 2.7 ms of line at 115200 baud, and no step of the
+ * loop that runs while the host is still sending (the W5x00 poll, the
+ * scheduler) takes that long; the slow work (a signature, an EEPROM or flash
+ * write) runs in answer to a request, while the host waits for its reply. */
+#define TFW_UART_RX_RING 32u
+#define TFW_UART_TX_RING 16u
+
 /* Attestation is on. This part has the flash for it, and a device that cannot
  * say what it is running is not the device this project is for.
  *

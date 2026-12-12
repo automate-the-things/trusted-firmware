@@ -1,0 +1,7 @@
+$ tfwctl ota-status
+complete, 4096 bytes received
+$ tfwctl -json ota-status
+{
+  "received": 4096,
+  "state": "complete"
+}

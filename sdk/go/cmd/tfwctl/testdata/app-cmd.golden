@@ -1,0 +1,6 @@
+$ tfwctl app-cmd 0x00
+be0c
+$ tfwctl -json app-cmd 0x00
+{
+  "reply": "be0c"
+}

@@ -6,6 +6,7 @@
 #include "tfw/config.h"
 #include "tfw/link.h"
 #include "../core/dispatch.h"
+#include "../core/auth_session.h"
 #include "../core/reader.h"
 #include "../core/writer.h"
 
@@ -57,6 +58,17 @@ static void handle(tfw_transport_t *t)
 
     tfw_reader_init(&r, tfw_frame_payload(&t->framer), tfw_frame_payload_len(&t->framer));
     tfw_writer_init(&w, payload, (uint8_t)sizeof payload);
+
+    /* A frame from another connection than the last one's finds no command
+     * before it and no operator session: what the last left held (OTA_AUTH's
+     * authorization) and the session AUTH_RESPONSE opened belong to their own
+     * connection and end here (owner ruling 1881 TF-1; the ADR's open
+     * question 8, ruling 109). Without the second, a session opened on serial
+     * would let an OTA_AUTH sent over TCP activate. */
+    if (tfw_link_new_conn()) {
+        tfw_dispatch_refused(op);
+        tfw_auth_session_init();
+    }
 
     /* A command the link does not carry gets the answer a command absent from
      * the image gets: from that wire's side, it is absent. */

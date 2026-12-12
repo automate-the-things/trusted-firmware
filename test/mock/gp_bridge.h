@@ -22,6 +22,7 @@ struct tfw_gp_mock {
     uint32_t force_origin;
     uint32_t value_a_xor;  /* xored into param 0's value.a after the TA answers */
     int stuck_random;      /* TEE_GenerateRandom writes zeros */
+    uint32_t skip_cmds;    /* bit n set: command n answers success without the TA, outputs untouched */
     int contexts;          /* contexts initialised and not yet finalised */
     int sessions;          /* sessions opened and not yet closed */
     size_t random_bytes;   /* bytes TEE_GenerateRandom has written */
