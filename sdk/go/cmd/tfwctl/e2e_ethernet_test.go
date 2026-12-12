@@ -37,10 +37,10 @@ import (
 // on TFW_HW_PORT, whose network block dials TFW_HW_ETH. One row is the
 // cross-implementation check in CI and the bench check on a board.
 //
-// What the CLI cannot send is pinned in C instead: a raw AUTH_RESPONSE and
-// OTA_CONFIRM over Ethernet by test/unit/test_link_eth.c
-// test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else
-// and test_an_update_command_past_0x6b_is_answered_unknown_over_ethernet, and an
+// What the CLI cannot send is pinned in C instead: a raw AUTH_RESPONSE over
+// Ethernet by test/unit/test_link_eth.c
+// test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else
+// and test_every_id_off_the_list_is_answered_unknown_over_ethernet, and an
 // END before the declared length by test/unit/test_ota_stage.c
 // test_write_past_the_end_is_refused.
 
@@ -300,25 +300,26 @@ func TestEthernetDeviceAdmitsTheOTAIdsOverTCP(t *testing.T) {
 	assert.Equal(t, otaStatus{tfw.OTAComplete.String(), 512}, s, "BEGIN, DATA and END over TCP")
 }
 
-// The OTA ADR (docs/ota/adr-ota-image-format-and-trust.md, decision 8, :516-517)
-// names AUTH_CHALLENGE, AUTH_RESPONSE and OTA_INFO, OTA_ACTIVATE and
-// OTA_CONFIRM for the Ethernet allow-list too; the code admits none of them
-// today, and the owner has not ruled which is right. This pins today's code.
-func TestEthernetDeviceRefusesAuthAndOTAActivateOverTCP(t *testing.T) {
+// The OTA ADR (docs/ota/adr-ota-image-format-and-trust.md, decision 8) and
+// owner ruling 1881 TF-1: over TCP, OTA_AUTH, OTA_ACTIVATE and OTA_CONFIRM
+// are admitted, and an activate or a confirm with no operator session is
+// AUTH_REQUIRED; AUTH_CHALLENGE and OTA_INFO stay off the allow-list.
+func TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP(t *testing.T) {
 	p := startEthernet(t)
 	_, keyPath := writeOperatorKey(t)
 
 	for _, tc := range []struct {
 		verb string
 		args []string
+		want tfw.Status
 	}{
-		{"auth", []string{hex.EncodeToString(p.serialNumber(t)), keyPath}}, // AUTH_CHALLENGE
-		{"ota-info", []string{"0"}},
-		{"ota-activate", []string{heldSig}},
-		{"ota-confirm", []string{heldSig}},
+		{"auth", []string{hex.EncodeToString(p.serialNumber(t)), keyPath}, tfw.StatusErrUnknownCmd}, // AUTH_CHALLENGE
+		{"ota-info", []string{"0"}, tfw.StatusErrUnknownCmd},
+		{"ota-activate", []string{heldSig}, tfw.StatusErrAuthRequired},
+		{"ota-confirm", []string{heldSig}, tfw.StatusErrAuthRequired},
 	} {
 		t.Run(tc.verb, func(t *testing.T) {
-			assert.Equal(t, tfw.StatusErrUnknownCmd, cliStatus(t, p.eth, tc.verb, tc.args...))
+			assert.Equal(t, tc.want, cliStatus(t, p.eth, tc.verb, tc.args...))
 		})
 	}
 }

@@ -53,7 +53,11 @@ places.
   (`src/proto/link_eth.h`) lists: the five enrolment and attestation ids and
   the four staging ids. The transport calls it before dispatch and answers
   `TFW_ERR_UNKNOWN_CMD` (4) for anything else (`src/proto/transport.c:63-68`).
-  Nothing on that path knows who the peer is.
+  Nothing on that path knows who the peer is. Since this ADR, owner ruling
+  1881 TF-1 (2026-12-09) also admits `OTA_ACTIVATE`, `OTA_CONFIRM` and
+  `OTA_AUTH` (`0x6D`–`0x6F`), each authorization held only by its connection;
+  the staging ids `0x68`–`0x6B` still need none
+  ([OTA engineering](../ota/engineering.md#ota_activate-and-ota_confirm-over-tcp)).
 - **`EEPROM_WRITE` to the network block needs no session.** The dispatch table
   has no auth flag: an entry is `TFW_CMD_ENTRY(id, NAME, handler, min, max)`
   (`src/core/commands.def:8`, the `EEPROM_WRITE` row at `:75`).

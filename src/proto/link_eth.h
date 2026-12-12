@@ -28,6 +28,9 @@ static inline uint8_t tfw_link_eth_allows(uint8_t cmd)
     case TFW_CMD_OTA_DATA:      /* decision 8's widening, owner answer 8; an */
     case TFW_CMD_OTA_END:       /* image without the stager answers these */
     case TFW_CMD_OTA_STATUS:    /* UNKNOWN_CMD as it always did */
+    case TFW_CMD_OTA_AUTH:      /* the update without a serial step: owner */
+    case TFW_CMD_OTA_ACTIVATE:  /* ruling 1881 TF-1; the authorization is */
+    case TFW_CMD_OTA_CONFIRM:   /* its connection's (tfw_link_new_conn, transport.c) */
         return 1u;
     default:
         return 0u;
