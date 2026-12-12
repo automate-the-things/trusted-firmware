@@ -28,14 +28,16 @@ mkdir -p "$an521"
 ln -sfn "$work/tf-m" "$an521/tf-m"
 ln -sfn "$work/venv" "$an521/venv"
 scripts/tfm-build.sh --dev-inputs arm/mps2/an521 "$an521"
+# The api_ns tree signs the smoke image with mcuboot_imagesign_wrapper, a
+# console script of the venv.
+export PATH="$work/venv/bin:$PATH"
 "$work/venv/bin/cmake" -S test/tfm/ns_dice_smoke -B "$an521/ns" -G Ninja \
 	-DCMAKE_MAKE_PROGRAM="$work/venv/bin/ninja" \
 	-DCONFIG_SPE_PATH="$an521/build/api_ns" \
-	-DTFM_SOURCE="$work/tf-m" \
 	-DTFW_SMOKE_EXPECTED_DIR=build/host/tfm_smoke \
 	-DPython3_EXECUTABLE="$work/venv/bin/python" \
 	>"$an521/logs/ns-configure.log" 2>&1
 "$work/venv/bin/cmake" --build "$an521/ns" >"$an521/logs/ns-build.log" 2>&1
 scripts/tfm-qemu-run.sh "$an521/build/bin/bl2.axf" \
 	"$an521/build/bin/tfm_s_signed.bin@0x10080000" \
-	"$an521/ns/tfw_dice_smoke_signed.bin@0x10100000"
+	"$an521/ns/bin/tfw_dice_smoke_signed.bin@0x10100000"
