@@ -113,6 +113,10 @@ toolchain-hash:
 esp32-hash:
 	@echo $(ESP32_TAG)
 
+## optee-hash: print the hash of the optee image's inputs, its tag
+optee-hash:
+	@echo $(OPTEE_IMAGE_TAG)
+
 ## docker-build: build the toolchain, integration and esp32 images
 docker-build: docker-build-it docker-build-toolchain docker-build-esp32
 
@@ -177,4 +181,4 @@ docker-ci:
 docker-firmware:
 	@$(DOCKER) run --rm $(DOCKER_USER) $(DOCKER_ENV) -v "$(CURDIR)":/src $(TOOLCHAIN_IMAGE) make firmware BOARD=$(BOARD)
 
-.PHONY: optee-image docker-image-optee docker-build-optee toolchain-image esp32-image it-image toolchain-hash esp32-hash docker-build docker-images docker-image-toolchain docker-image-esp32 docker-build-toolchain docker-build-esp32 docker-build-it docker-run docker-ci docker-firmware
+.PHONY: optee-image docker-image-optee docker-build-optee toolchain-image esp32-image it-image toolchain-hash esp32-hash optee-hash docker-build docker-images docker-image-toolchain docker-image-esp32 docker-build-toolchain docker-build-esp32 docker-build-it docker-run docker-ci docker-firmware
