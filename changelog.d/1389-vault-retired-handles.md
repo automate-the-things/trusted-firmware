@@ -1,11 +1,10 @@
 ### Fixed
 
 - **A wiped vault handle is never issued again** (#1389, row
-  `optee-vault-ta`). The vault TA's handle draw refused only live handles; a
-  handle wiped by `WIPE` or `MAINT_WIPE_ALL` now stays on a retired list for
-  the TA instance's life, so a draw that replays it draws again. A wipe never
-  fails for the bookkeeping, and the retired handles are invisible to `FETCH`,
-  `LIST`, `WIPE` and `MAINT_STATS`.
+  `optee-vault-ta`). The vault TA's handle draw refused only live handles, so
+  a handle wiped by `WIPE` or `MAINT_WIPE_ALL` could be drawn again. Each
+  handle now carries the TA instance's 64-bit serial, so no handle repeats
+  while the instance lives, and a wipe never fails for the bookkeeping.
 
 ### Changed
 
