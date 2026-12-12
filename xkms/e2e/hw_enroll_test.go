@@ -278,7 +278,7 @@ func newRunEnrollment(t *testing.T, target enrollTarget, element *diceElement) *
 		}
 	}
 
-	local := newDiceEnrollment(t, provisioningRecord(t, element.identity, target.deviceID(t, element)), target.permitted)
+	local := newDiceEnrollment(t, provisioningRecord(t, element, target.deviceID(t, element)), target.permitted)
 	how := "provisioned DeviceID"
 	if target.permitted.NotSecure {
 		how = "soft root: notSecure permitted, DeviceID read from the device"

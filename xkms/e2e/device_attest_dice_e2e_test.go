@@ -62,11 +62,16 @@ import (
 // its ueid and the DeviceID public key read from it at the factory (the
 // raw-key path of deviceattest01.ProvisionedDevice). The alias certificate
 // must carry that key and verify under it; only the public key crosses over.
-func provisioningRecord(t *testing.T, ueid string, deviceID *ecdsa.PublicKey) deviceRegistry {
+func provisioningRecord(t *testing.T, element *diceElement, deviceID *ecdsa.PublicKey) deviceRegistry {
 	t.Helper()
 	spki, err := x509.MarshalPKIXPublicKey(deviceID)
 	require.NoError(t, err)
-	return deviceRegistry{ueid: {DeviceIDKey: spki}}
+	// The application reference is the application evidence (UCCS claim 273)
+	// the device reports, recorded at provisioning: go-xkms v0.67.0-alpha
+	// compares the possession request's measurements to it.
+	att, err := element.attest(deviceattest01.DICENonce("provisioning"))
+	require.NoError(t, err)
+	return deviceRegistry{element.identity: {DeviceIDKey: spki, ApplicationReference: att.ApplicationEvidence[:]}}
 }
 
 // deviceRegistry is the device registry the server anchors "dice" evidence
