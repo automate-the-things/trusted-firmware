@@ -106,7 +106,10 @@ test file.
 
 ## Open questions for the owner
 
-None of these is decided here.
+None of these is decided here. [adr-claims-layout.md](adr-claims-layout.md)
+(PROPOSED) recommends an answer to each, with its alternatives: version 3,
+one evidence file per layer in the one CoSWID, short fs-names, a private-use
+claim carrying the `TFW_CRYPTO_*` tier, and a fixed layer set per image.
 
 1. **Version.** A new claims-set version 3 (new `TFW_UCCS_VERSION`, new
    eat_profile URI, new template and vectors), or an additive change to
