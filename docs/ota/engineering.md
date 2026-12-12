@@ -47,7 +47,7 @@ CI runs. "none" means this audit found no test that proves it.
 | 31 | A failed trial rolls back by itself; recovery is another OTA round | done | `boot/boot_trial.c`, `boot/boot_swap.c` | `test/unit/boot/test_boot_main.c: test_an_unconfirmed_trial_ends_at_the_next_reset_and_never_runs_again`; `test/unit/boot/test_boot_swap.c: test_a_failed_trial_swaps_back_and_boots_a`; `test/unit/boot/test_boot_swap.c: test_an_image_refused_after_the_swap_swaps_back` |
 | 32 | An anti-rollback floor, advanced at confirm, never lowered | done | `boot/boot_image.c` (`tfw_boot_rollback_permit`), `boot/boot_trial.c` | `test/unit/boot/test_boot_trial.c: test_settle_advances_the_floor_to_the_confirmed_version`; `test/unit/boot/test_boot_trial.c: test_settle_never_lowers_the_floor`; `test/unit/boot/test_boot_main.c: test_an_image_under_the_floor_is_refused` |
 | 33 | A status code for the wrong OTA state | done | `include/tfw/status.h` (`TFW_ERR_BAD_STATE`) | `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestE2EOTARefusesAnUnsettledConfirm`; `test/unit/test_esp_ota.c: test_confirm_off_trial_is_bad_state` |
-| 34 | `OTA_INFO`, `OTA_ACTIVATE`, `OTA_CONFIRM` are 0x6C to 0x6E, serial only | done | `src/core/ota_ctl.c`, `src/core/ota_activate.c` | `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAInfo`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAActivate`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAConfirm`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestE2EOTAControlIsSerialOnly` |
+| 34 | `OTA_INFO`, `OTA_ACTIVATE`, `OTA_CONFIRM` are 0x6C to 0x6E; `OTA_INFO` is serial only, and row 43 admits `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP | done | `src/core/ota_ctl.c`, `src/core/ota_activate.c` | `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAInfo`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAActivate`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAConfirm`; `sdk/go/cmd/tfwctl/e2e_ethernet_test.go: TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP` |
 | 35 | A block that cannot be verified fails closed | done | `boot/boot_stage.c`, `src/core/ota_stage.c` | `test/unit/boot/test_boot_stage.c: test_a_bad_hash_copies_nothing`; `test/unit/boot/test_boot_stage.c: test_a_wrong_board_id_copies_nothing` |
 | 36 | The store `MARK` cleared at fallback (item 56) | done | `boot/boot_stage.c` | `test/unit/boot/test_boot_stage.c: test_a_fallback_clears_the_mark_and_the_next_reset_takes_nothing`; `test/unit/boot/test_boot_swap.c: test_a_failed_trial_that_falls_back_forgets_its_mark` |
 | 37 | ATmega2560 store and soft rows shed OTA before verification (item 79) | done | `mk/boot.mk` (`BOOT_SUPPORTED` has one soft 2560 row, `atmega2560:soft:soft:p256-soft:0:0`) | `scripts/test_boot_shed_ota.py: BootShedOta.test_ota_and_the_store_are_refused_on_the_soft_tier`; `scripts/test_boot_shed_ota.py: BootShedOta.test_the_default_soft_row_is_the_base_row` |
@@ -56,7 +56,7 @@ CI runs. "none" means this audit found no test that proves it.
 | 40 | `make image-tbs` and `make image-seal` seal an AVR image for its board | done | `tools/image-seal/` | `test/unit/test_image_seal.c: test_the_span_is_the_wire_vector_for_this_board` |
 | 41 | `tfwsim --boot-key` runs the real tfw-boot through the round (#52) | done | `boot/boot_trial.c`, `boot/boot_stage.c` | `sdk/go/cmd/tfwctl/e2e_ota_round_test.go: TestE2EOTARoundBootsTheActivatedImageOnTrial`; `sdk/go/cmd/tfwctl/e2e_ota_round_test.go: TestE2EOTARoundUnconfirmedTrialEndsAtTheNextReset`; `sdk/go/cmd/tfwctl/e2e_ota_round_test.go: TestE2EOTARoundImageBelowTheFloorIsNotTaken` |
 | 42 | A TCP session's authorization ends with its connection | done | `src/proto/link_eth.c`, `src/core/ota_auth.c` | `test/unit/test_ota_hold_link.c: test_an_ota_auth_over_ethernet_holds_nothing_past_its_connection`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestE2EOTAAuthSessionEndsWithItsConnection` |
-| 43 | `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP | not started | `src/proto/link_eth.c` keeps them off the allow-list (owner item 48) | `test/unit/test_link_eth.c: test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else` pins today's refusal (slice 5) |
+| 43 | `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP | done on `row/618-ota-tcp-auth` (owner ruling 1881 TF-1) | `src/proto/link_eth.h` admits `OTA_AUTH` (0x6F), `OTA_ACTIVATE` (0x6D) and `OTA_CONFIRM` (0x6E); `src/proto/transport.c` drops the hold at every new connection (`tfw_link_new_conn`, `src/proto/link_eth.c`, `src/hal/cortex-m/stm32h5/hal_eth_wire.c`) | `test/unit/test_link_eth.c: test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`; `test/unit/test_ota_hold_link.c: test_ota_auth_then_activate_over_ethernet_marks_the_image`; `test/unit/test_ota_hold_link.c: test_an_ota_auth_holds_nothing_past_255_reconnects`; `test/unit/test_h5_eth_wire.c: test_new_conn_answers_serial_then_open_then_drop_and_reopen`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestE2EOTAControlOverTCPNeedsASessionOfItsOwn` |
 | 44 | ESP32: layer 0 verifies the activate authorization at the trial boot and boots the previous slot when refused | done | `boot/hal/esp32/boot_l0.c` | `test/unit/boot/test_boot_l0_esp32_mutate.c: test_a_trial_not_authorized_falls_back`; `test/unit/boot/test_boot_l0_esp32_mutate.c: test_a_trial_slot_with_its_authorization_is_loaded` |
 | 45 | ESP32: an unconfirmed trial rolls back at 60 s | done | `src/hal/esp32/hal_ota.c` | `test/unit/test_esp_ota.c: test_a_confirm_does_not_stop_the_deadline_reset`; `test/unit/test_esp_ota.c: test_no_confirm_at_the_deadline_resets_into_the_rollback` |
 | 46 | ESP32: ESP-IDF's anti-rollback; which releases advance the eFuse floor | partial | the software floor runs on every ESP32 target: a two-copy record in `tfw_floor`, checked by layer 0 at boot and by the application at `OTA_ACTIVATE` (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after a verified confirm (`boot/hal/esp32/l0_floor_store.c`, `settle_trial` in `boot/hal/esp32/boot_l0.c`); ESP-IDF's eFuse anti-rollback on the esp32c3 QEMU machine only, where `TFW_L0_FUSE_FLOOR` is on (`mk/arch/esp32-targets.mk`), off by default; the eFuse release policy is the owner's (question 9) | `make esp32-qemu-test` (slice 11); `test/integration/esp32/qemu_test.py: floor_rounds` (#52: on the esp32, outside `ESP_ANTI_ROLLBACK_TARGETS`, layer 0's `tfw_floor` record holds floor 2 with no eFuse: release 1 refused at `OTA_ACTIVATE`, release 1 written to ota_0 by hand not booted, release 3's unconfirmed trial leaves floor 2) |
@@ -69,7 +69,7 @@ CI runs. "none" means this audit found no test that proves it.
 2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 730 B (measured 2026-12-09 at `383ec3b5`, [below](#the-32u4-measured-2026-12-09)) or an owner ruling.
 3. ATmega32U4 `ETH=1` stager: measured 2026-12-09 at `383ec3b5`, 18 490 / 14 336, 4 154 B over ([below](#the-32u4-measured-2026-12-09)); a core shrink or the owner's ruling before it is a supported image.
 4. Manifest check on the soft tier with a key home; touches `src/core/ota_manifest.c`, `mk/firmware.mk`; proved by a soft-row case in `test/unit/test_ota_manifest.c`; owner question 5 first.
-5. `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP; touches `src/proto/link_eth.c`; proved by `test/unit/test_link_eth.c` and `TestE2EOTAControlIsSerialOnly` turned to admit them; owner item 48 first.
+5. Done on `row/618-ota-tcp-auth` (owner ruling 1881 TF-1): `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP, row 43.
 6. Done as built (#618, owner q316 b, option b): the ESP32 confirm signature is verified in layer 0, not in `src/hal/esp32/hal_ota.c`. `OTA_CONFIRM` writes the request to `tfw_auth` at `TFW_BOOT_AUTH_CONFIRM_AT` and never calls `esp_ota_mark_app_valid_cancel_rollback`; at the next reset `settle_trial` (`boot/hal/esp32/boot_l0.c`) verifies it with the image key (`tfw_l0_confirmed`), raises the `tfw_floor` record to its version (`tfw_l0_floor_commit`, #52) and then writes the entry `VALID`. A request whose signature is not the image key's (one bit of r or of s wrong, all zero, all ones) is refused: `test/unit/boot/test_boot_l0_esp32.c: test_a_confirm_request_with_a_bad_signature_is_refused`; the refused trial stays `PENDING_VERIFY` and the floor is not raised: `test/unit/boot/test_boot_l0_esp32_mutate.c: test_an_unconfirmed_trial_is_left_to_be_aborted`. Row 26 names the other cases.
 7. Done (#618), on main: row 28, the element tier keeps its operator session and adds the check, `test/unit/test_ota_auth_mutate.c: test_the_element_session_and_ota_auth_are_each_needed_to_activate`; row 37, item 79's shed-before-verification on the 2560, `scripts/test_boot_shed_ota.py: BootShedOta.test_ota_and_the_store_are_refused_on_the_soft_tier` and `scripts/test_boot_shed_ota.py: BootShedOta.test_the_default_soft_row_is_the_base_row`.
 8. Done (#618), on main: row 45, the ESP32 trial's 60 s deadline, `test/unit/test_esp_ota.c: test_a_confirm_does_not_stop_the_deadline_reset` and `test/unit/test_esp_ota.c: test_no_confirm_at_the_deadline_resets_into_the_rollback`.
@@ -80,40 +80,32 @@ CI runs. "none" means this audit found no test that proves it.
 13. The seams in go-trusted-platform, go-quicbaas, qrdb and go-xkms, and `tfwprov` placing go-xkms's key once its row lands; other projects.
 14. The W5500 on a real network; hardware.
 
-### Open question: `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP
+### `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP
 
-Nothing is built for this until a ruling admits it.
+Owner ruling 1881 TF-1 (2026-12-09) admits them, beside the four staging ids
+`0x68`–`0x6B` the ADR's decision 8 added (owner answer 8); owner item 48 on
+#55 had kept them off.
 
 - **What the allow-list says.** `tfw_link_eth_allows` (`src/proto/link_eth.h`)
-  admits, over TCP, `CAPS`, `APP_INFO`, the three attestation reads and the four
-  staging ids `OTA_BEGIN` to `OTA_STATUS` (0x68 to 0x6B). The ADR's decision 8
-  added the four (owner answer 8), and owner item 48 on #55 kept the rest off. `OTA_AUTH` (0x61, 0x62),
-  `OTA_ACTIVATE` (0x6D) and `OTA_CONFIRM` (0x6E) are serial only: over TCP they
-  answer `TFW_ERR_UNKNOWN_CMD`, which `TestE2EOTAControlIsSerialOnly` pins. The
-  harness's network leg stages over TCP and activates over the UART
-  (`net_activate`).
-- **What admitting them would change.**
-  - `tfw_link_admits` gains three cases: `OTA_AUTH`, `OTA_ACTIVATE` and
-    `OTA_CONFIRM`. Either both `OTA_AUTH` ids are admitted, or the authorization
-    travels inside the activate and confirm frames, which is a wire change.
-  - A TCP session's authorization ends when its connection closes (the ADR's
-    open question 8, settled under ruling 109 on 2026-10-26). Otherwise a token
-    taken on one connection could be spent on another. No auth state opens on
-    a TCP connection today, so a close has nothing to clear;
-    `test/unit/test_ota_hold_link.c` and
-    `TestE2EOTAAuthSessionEndsWithItsConnection` pin that.
-  - `TestE2EOTAControlIsSerialOnly` flips, and the harness's network leg could
-    activate over TCP instead of the UART. New cases are needed: an activate
-    over TCP refused without a session, and a session lost at connection
-    close.
-  - No command id and no status code changes. tfw-boot gains no byte, because
-    it reads the same request record whichever link wrote it.
-  - The ADR's requirement that every board update over the network (it names
-    the 328P) is then met over Ethernet with no serial step.
-- **Recommendation.** Admit all three, with a session bound to its connection
-  (open question 8, now settled). Until then, a fleet update over
-  Ethernet still needs a serial step on every device, and the network leg
-  exists only to stage.
+  admits, over TCP, `CAPS`, `APP_INFO`, the three attestation reads, the
+  staging ids `OTA_BEGIN` to `OTA_STATUS` (0x68 to 0x6B), `OTA_ACTIVATE`
+  (0x6D), `OTA_CONFIRM` (0x6E) and `OTA_AUTH` (0x6F). Device control and
+  provisioning stay on serial.
+- **A session per connection.** The authorization `OTA_AUTH` holds ends with
+  its connection (the ADR's open question 8, settled under ruling 109). The
+  transport asks the link, once per frame, whether the frame came on another
+  connection than the last (`tfw_link_new_conn`, `include/tfw/link.h`); if so
+  it drops the hold and the session before the allow-list check. The links
+  latch every TCP open, so a peer that redials any number of times without a
+  frame never comes back on the connection an authorization was given on.
+- **An admitted TCP frame ends a serial session.** The serial link and a TCP
+  connection are two connections, so any admitted TCP frame, such as a
+  periodic `OTA_STATUS` poll, drops what an operator's `OTA_AUTH` holds on
+  serial; the operator authorizes again. A TCP open with no frame on it does
+  not.
+- **What is unchanged.** No command id and no status code changes. tfw-boot
+  gains no byte, because it reads the same request record whichever link
+  wrote it.
 
 ### What the simavr harness lacks for the 328P and 32U4
 

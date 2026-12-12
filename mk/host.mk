@@ -156,7 +156,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_bus_element.c test/unit/test_mps2_bus.c test/unit/test_mps2_spi_row.c test/unit/test_mps2_pwm.c test/unit/test_mps2_tone.c test/unit/test_mps2_onewire.c test/unit/test_mps2_gpio_line.c test/unit/test_cm_hal_eeprom.c test/unit/test_cm_pulse.c test/unit/test_stm32h5_eeprom.c test/unit/test_mcxn94x_eeprom.c test/unit/test_rp2350_eeprom.c test/unit/test_rp2350_uart.c \
                             test/unit/test_mps2_uart.c \
                             test/unit/test_mps2_gpio.c \
-                            test/unit/test_mps2_soc.c test/unit/test_tz_regions.c \
+                            test/unit/test_mps2_soc.c test/unit/test_tz_regions.c test/unit/test_mps2_tfm_ns_map.c \
                             test/unit/test_mps2_bus_regs.c test/unit/test_mps2_adc.c \
                             test/unit/test_crypto_none.c test/unit/test_uds_flash.c \
                             test/unit/test_sys_noboot.c test/unit/test_sys_store.c test/unit/test_ota_trial.c test/unit/test_ota_trial_mutate.c \
@@ -183,7 +183,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_h5_eth_wire.c test/unit/test_h5_wire_transport.c \
                             test/unit/test_h5_wire_connect.c test/unit/test_h5_netif.c \
                             test/unit/test_h5_sign_yield.c \
-                            test/unit/test_imx95_tpm.c \
+                            test/unit/test_imx95_tpm.c test/unit/test_imx95_ota_gate.c \
                             test/unit/test_platform_bake.c test/unit/test_platform_bake_mutate.c \
                             test/unit/test_optee_ta.c test/unit/test_optee_vault_ta.c \
                             test/unit/test_app_none.c test/unit/test_app_cmd_none.c test/unit/test_app_cmd_gate.c \
@@ -362,6 +362,21 @@ $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_mutate: $(HOST_DIR)/%: test/unit/%.c
                        src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                        $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The i.MX 95 M7's install-time OTA gate (#1440 slice 11), the same link plus
+# the gate and the emitter that signs its cases, with the frdm-imx95-m7
+# profile: board id 0x41 and that board's SUIT class id.
+IMX95_GATE_CFLAGS := $(subst -Iboards/$(HOST_BOARD) ,-Iboards/frdm-imx95-m7 ,$(HOST_CFLAGS)) -Itools/suit-emit
+$(HOST_DIR)/test_imx95_ota_gate: test/unit/test_imx95_ota_gate.c $(ELEMENT_MODEL) \
+                       src/core/ota_gate_imx95.c src/core/suit.c tools/suit-emit/emit.c \
+                       boot/boot_trial.c boot/boot_image.c boot/boot_platform.c \
+                       src/crypto/atecc608a/atecc.c \
+                       src/crypto/atecc608a/provider.c \
+                       src/crypto/sha256.c \
+                       src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                       $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(IMX95_GATE_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The integrated-payload reader (docs/hsm-self-defence/ row 1), the same link
@@ -1850,6 +1865,19 @@ $(HOST_DIR)/test_tz_regions_%: test/unit/test_tz_regions.c src/hal/cortex-m/tz/t
 	@$(HOST_CC) -include src/hal/cortex-m/tz/tz_map_$*.h -Isrc/hal/cortex-m/tz $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
 	  -o $@ test/unit/test_tz_regions.c src/hal/cortex-m/tz/tz_regions.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
+# test_mps2_map_ns and test_mps2_map_s check mps2-an505's map under TF-M (#608
+# slice 9c, ruling 109): one source, built with profile.mk's TFM_NS=1 defines
+# (NS_CODE_START as the test fixture of scripts/test_tfm_ns_layout.py reads it)
+# and without them, the Secure build.
+$(HOST_DIR)/test_mps2_map_ns: test/unit/test_mps2_tfm_ns_map.c boards/mps2-an505/board_profile.h \
+                              $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Iboards/mps2-an505 -DTFW_MPS2_TFM_NS=1 -DTFW_MPS2_TFM_NS_CODE_START=0x180400uL \
+	  $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ test/unit/test_mps2_tfm_ns_map.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_mps2_map_s: test/unit/test_mps2_tfm_ns_map.c boards/mps2-an505/board_profile.h \
+                             $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Iboards/mps2-an505 $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
+	  -o $@ test/unit/test_mps2_tfm_ns_map.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+
 # test_rp2350_eeprom links the RP2350's flash EEPROM and tfw-boot's
 # read-modify-write and the Cortex-M millisecond clock over a NOR, TIMER0 and
 # SysTick model; the model's cm_regs.h comes ahead of src/hal/cortex-m/.
@@ -1869,6 +1897,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_mps2_soc \
                     $(HOST_DIR)/test_mps2_bus_regs $(HOST_DIR)/test_mps2_adc \
                     $(HOST_DIR)/test_tz_regions_mps2_an505 $(HOST_DIR)/test_tz_regions_nucleo_h563zi \
+                    $(HOST_DIR)/test_mps2_map_ns $(HOST_DIR)/test_mps2_map_s \
                     $(HOST_DIR)/test_auth_session $(HOST_DIR)/test_auth_mutate $(HOST_DIR)/test_auth_session_mutate $(HOST_DIR)/test_auth_robust $(HOST_DIR)/test_pin_coord \
                     $(HOST_DIR)/test_mcxn_lpuart $(HOST_DIR)/test_mcxn_lpi2c \
                     $(HOST_DIR)/test_mcxn_ctimer_pwm \
@@ -1912,6 +1941,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_w5100_mutate $(HOST_DIR)/test_w5500_mutate \
                     $(HOST_DIR)/test_suit $(HOST_DIR)/test_suit_emit $(HOST_DIR)/test_suit_mutate \
                     $(HOST_DIR)/test_suit_emit_mutate $(HOST_DIR)/test_tier_soft_mutate \
+                    $(HOST_DIR)/test_imx95_ota_gate \
                     $(HOST_DIR)/test_eth_socket_mutate \
                     $(HOST_DIR)/test_storage_2560 $(HOST_DIR)/test_sha256_small $(HOST_DIR)/test_sha256_small_mutate \
                     $(HOST_DIR)/test_board_lookup_mutate \
@@ -3915,3 +3945,10 @@ $(HOST_DIR)/test_link_dhcp: test/unit/test_link_dhcp.c \
                         src/proto/link_eth.c src/net/netcfg.c src/net/dhcp.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -DTFW_FEATURE_ETHERNET=1 -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The alias certificate vectors of testdata/uccs_vectors.h and their Go mirror,
+# derived from the header's inputs and signed by the TEST DeviceID key (#48).
+# xkms/avr/internal/vecgen's TestHeaderIsCurrent fails when they are stale.
+.PHONY: vectors
+vectors:
+	cd xkms && go run ./avr/internal/vecgen -header ../testdata/uccs_vectors.h -mirror avr/vectors_test.go

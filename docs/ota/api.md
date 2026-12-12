@@ -62,8 +62,10 @@ next reset ([architecture.md](architecture.md)).
 
 ### Activate, confirm and info
 
-ADR decision 8's three control commands (`src/core/commands.def`). They are
-serial only: none is on the Ethernet allow-list. `OTA_ACTIVATE` is linked on
+ADR decision 8's three control commands (`src/core/commands.def`). `OTA_INFO` is
+serial only; `OTA_ACTIVATE` and `OTA_CONFIRM`, with the `OTA_AUTH` before them,
+are on the Ethernet allow-list too (ruling 1881 TF-1), and an authorization
+holds only on the connection that sent it. `OTA_ACTIVATE` is linked on
 every stager, single-slot or A/B (`TFW_FEATURE_OTA_ACTIVATE`); `OTA_INFO` and
 `OTA_CONFIRM` on an image that boots a trial (`TFW_FEATURE_OTA_CTL`). An image
 without one answers `TFW_ERR_UNKNOWN_CMD` (4).

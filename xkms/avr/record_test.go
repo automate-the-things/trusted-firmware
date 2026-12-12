@@ -86,8 +86,8 @@ func TestAttestKeyReturnsTheRecordBesideTheChain(t *testing.T) {
 	assert.Equal(t, uint8(5), rec.Count)
 	assert.Zero(t, rec.Dropped)
 	require.Len(t, rec.Entries, 5)
-	assert.Equal(t, securityevent.Entry{At: 0x1c, Kind: tfw.HSMRecordSignal, What: 0x04, Result: 0}, rec.Entries[0])
-	assert.Equal(t, securityevent.Entry{At: 0x1c, Kind: tfw.HSMRecordAction, What: 0x06, Result: 0}, rec.Entries[4])
+	assert.Equal(t, securityevent.Entry{At: 0x1e, Kind: tfw.HSMRecordSignal, What: 0x04, Result: 0}, rec.Entries[0])
+	assert.Equal(t, securityevent.Entry{At: 0x1e, Kind: tfw.HSMRecordAction, What: 0x06, Result: 0}, rec.Entries[4])
 
 	uccs, err := tfw.AliasUCCS(att.CertificateDER)
 	require.NoError(t, err)

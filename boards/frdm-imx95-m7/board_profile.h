@@ -27,7 +27,20 @@
 #define TFW_BOARD_FRDM_IMX95_M7_H
 
 #define TFW_BOARD_NAME "frdm-imx95-m7"
-#define TFW_BOARD_ID   0x41u   /* provisional */
+#define TFW_BOARD_ID   0x41u   /* confirmed, owner ruling 1881 TF-1 */
+
+/* No tfw-boot (AHAB alone, docs/plans/1440.md slice 8): OTA_ACTIVATE's manifest
+ * check runs the M7's own install-time gate on the kept staged trailer
+ * (src/core/ota_gate_imx95.c, slice 11; include/tfw/config.h). */
+#define TFW_OTA_INSTALL_GATE(p, raw, tr, digest, len, env, env_len) \
+    tfw_imx95_ota_gate((p), (raw), (digest), (len), (env), (env_len))
+#define TFW_OTA_GATE_TRAILER_LEN 128u
+
+/* UUIDv5(TFW_SUIT_VENDOR_ID, "frdm-imx95-m7"): the SUIT class id a manifest
+ * for this board names, so the M7's install-time gate (#1440 slice 11) binds.
+ * 1f552c3e-d5c1-5c82-a908-e8c3912522d9. */
+#define TFW_SUIT_CLASS_ID { 0x1fu, 0x55u, 0x2cu, 0x3eu, 0xd5u, 0xc1u, 0x5cu, 0x82u, \
+                            0xa9u, 0x08u, 0xe8u, 0xc3u, 0x91u, 0x25u, 0x22u, 0xd9u }
 
 /* The policy-set and script class ids, UUIDv5(TFW_SUIT_VENDOR_ID,
  * "frdm-imx95-m7/policy") and (..., "frdm-imx95-m7/script")

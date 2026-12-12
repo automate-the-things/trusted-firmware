@@ -229,6 +229,18 @@ func (r *verdictRecorder) Verified() *deviceattest01.VerifiedAttestation {
 	return r.verified.Load()
 }
 
+// RequireRootType fails t unless go-xkms accepted an attestation and
+// recorded want as its root type. Since #48 the alias certificate declares
+// its root type in DiceTcbInfo vendorInfo, but go-xkms reports it only on the
+// endorsed DeviceID path (a chain verified to a trusted DICE root, CA m452);
+// a raw-key record reports RootTypeUnreported.
+func (r *verdictRecorder) RequireRootType(t *testing.T, want dice.RootType) {
+	t.Helper()
+	verified := r.Verified()
+	require.NotNil(t, verified, "go-xkms accepted no attestation")
+	require.Equal(t, want, verified.RootType, "the root type the alias certificate declares")
+}
+
 // diceEnrollment is a device-attest-01 ACME server anchored the way a
 // deployment anchors it, and a client for it.
 type diceEnrollment struct {

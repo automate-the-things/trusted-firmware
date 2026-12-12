@@ -9,7 +9,7 @@
  * It is a second template, not version 1 with patched lengths: the claims set
  * grows from 151 to 252 bytes, so every DER length above it that crosses 255
  * moves from the 81 to the 82 form, the evidence Extension's header grows from
- * 23 to 25 bytes and the prefix from 249 to 253. Everything before the
+ * 23 to 25 bytes and the prefix from 264 to 268. Everything before the
  * extensions is version 1's byte for byte; why a template at all, and what
  * each hole is, is in alias.c's header comment and alias_tmpl_v1.c. The pinned
  * vectors in test/unit/test_alias_v2.c and test_csr_v2.c hold the bytes still.
@@ -42,8 +42,8 @@
  *   04 81 FC                      uccs OCTET STRING }  -- THE HOLE, 252
  */
 const uint8_t tfw_alias_tmpl_prefix[] TFW_PROGMEM = {
-    /* TBSCertificate SEQUENCE, 0x01F5 = 501 bytes of content */
-    0x30, 0x82, 0x01, 0xF5,
+    /* TBSCertificate SEQUENCE, 0x0204 = 516 bytes of content */
+    0x30, 0x82, 0x02, 0x04,
     /* version [0] EXPLICIT INTEGER 2 -- v3 */
     0xA0, 0x03, 0x02, 0x01, 0x02,
     /* serialNumber INTEGER, 8 bytes. THE HOLE. */
@@ -71,11 +71,17 @@ const uint8_t tfw_alias_tmpl_prefix[] TFW_PROGMEM = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    /* extensions [3] EXPLICIT, 298 bytes; SEQUENCE OF Extension, 294 */
-    0xA3, 0x82, 0x01, 0x2A, 0x30, 0x82, 0x01, 0x26,
-    /* DiceTcbInfo, non-critical, flags only: the element root's, version 1's */
-    0x30, 0x0F, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x05,
-    0x30, 0x03, 0x87, 0x01, 0x00,
+    /* extensions [3] EXPLICIT, 313 bytes; SEQUENCE OF Extension, 309 */
+    0xA3, 0x82, 0x01, 0x39, 0x30, 0x82, 0x01, 0x35,
+    /* DiceTcbInfo, non-critical, flags and vendorInfo: the element root's,
+     * version 1's. vendorInfo [8] is the hardware root type, the bytes
+     * go-xkms v0.65.0-alpha's RootTypeVendorInfo returns
+     * (pkg/attestation/dice/roottype.go): 06 0B 2B 06 01 04 01 81 E5 41 65 18
+     * 01, OID 1.3.6.1.4.1.29377.101.24.1. */
+    0x30, 0x1E, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x14,
+    0x30, 0x12, 0x87, 0x01, 0x00,
+    0x88, 0x0D, 0x06, 0x0B, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xE5, 0x41,
+    0x65, 0x18, 0x01,
     /* the evidence Extension, CRITICAL, down to the claims set */
     0x30, 0x82, 0x01, 0x11, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x06,
     0x01, 0x01, 0xFF, 0x04, 0x82, 0x01, 0x02, 0x30, 0x81, 0xFF, 0x04, 0x81,
@@ -90,8 +96,8 @@ const uint8_t tfw_alias_tmpl_prefix[] TFW_PROGMEM = {
 #define UCCS_OCT_LEN  (3u + TFW_ALIAS_CLAIMS_LEN)                /* 255 */
 #define EVID_OCT_LEN  (3u + UCCS_OCT_LEN)                        /* 258 */
 #define EVID_EXT_LEN  (8u + 3u + 4u + EVID_OCT_LEN)              /* 273 */
-#define EXTS_SEQ_LEN  (17u + 4u + EVID_EXT_LEN)                  /* 294 */
-#define EXTS_TAG_LEN  (4u + EXTS_SEQ_LEN)                        /* 298 */
+#define EXTS_SEQ_LEN  (32u + 4u + EVID_EXT_LEN)                  /* 309 */
+#define EXTS_TAG_LEN  (4u + EXTS_SEQ_LEN)                        /* 313 */
 _Static_assert(TFW_ALIAS_CLAIMS_LEN == TFW_UCCS_V2_LEN,
                "version 2's claims set is uccs_v2.c's");
 _Static_assert(TFW_ALIAS_CLAIMS_OFF_UEID == TFW_UCCS_V2_OFF_UEID
@@ -101,19 +107,19 @@ _Static_assert(TFW_ALIAS_CLAIMS_LEN == 0xFCu && UCCS_OCT_LEN == 0xFFu,
                "the claims set's two headers left the 81 form: 04 81 FC, 30 81 FF");
 _Static_assert(EVID_OCT_LEN == 0x0102u, "extnValue is not 04 82 01 02");
 _Static_assert(EVID_EXT_LEN == 0x0111u, "the evidence Extension is not 30 82 01 11");
-_Static_assert(EXTS_SEQ_LEN == 0x0126u, "the SEQUENCE OF is not 30 82 01 26");
-_Static_assert(EXTS_TAG_LEN == 0x012Au, "extensions [3] is not A3 82 01 2A");
-_Static_assert(TBS_LEN - 4u == 0x01F5u, "the TBSCertificate is not 30 82 01 F5");
-_Static_assert(TBS_PREFIX_LEN == 253u, "the TBS template prefix changed size");
+_Static_assert(EXTS_SEQ_LEN == 0x0135u, "the SEQUENCE OF is not 30 82 01 35");
+_Static_assert(EXTS_TAG_LEN == 0x0139u, "extensions [3] is not A3 82 01 39");
+_Static_assert(TBS_LEN - 4u == 0x0204u, "the TBSCertificate is not 30 82 02 04");
+_Static_assert(TBS_PREFIX_LEN == 268u, "the TBS template prefix changed size");
 /* Declared [] (review round 28, L2): a short initializer would otherwise be
  * zero-filled to the header's length and pass every size check. */
 _Static_assert(sizeof tfw_alias_tmpl_prefix == TFW_ALIAS_TBS_PREFIX_LEN,
                "the TBS prefix initializer is not TFW_ALIAS_TBS_PREFIX_LEN bytes");
-_Static_assert(TBS_LEN == 505u, "the TBSCertificate changed size");
+_Static_assert(TBS_LEN == 520u, "the TBSCertificate changed size");
 
 /* The extensions field's constant part: [3], the SEQUENCE OF, the DiceTcbInfo
  * Extension, then the evidence Extension down to the claims set. */
-#define TBS_EXT_HEADER_LEN 50u
+#define TBS_EXT_HEADER_LEN 65u
 _Static_assert(TBS_OFF_SPKI + TFW_ALIAS_POINT_LEN
                    == TBS_PREFIX_LEN - TBS_EXT_HEADER_LEN,
                "the public key hole no longer ends where the extensions begin");
@@ -157,17 +163,22 @@ _Static_assert(sizeof tfw_alias_tmpl_steps / sizeof tfw_alias_tmpl_steps[0]
  * A software root's certificate: notSecure set (87 02 06 40), one byte more
  * than the element's, so the DiceTcbInfo, its OCTET STRING, its Extension, the
  * SEQUENCE OF, [3] and the TBS each grow by one -- the last three in the 82
- * form here. These are the only bytes that differ from the TBS prefix.
+ * form here. Its vendorInfo is the software root type, the same length as the
+ * element's hardware one. These are the only bytes that differ from the TBS
+ * prefix.
  */
 const uint8_t tfw_alias_tmpl_soft_prefix[] TFW_PROGMEM = {
-    0x30, 0x82, 0x01, 0xF6,
-    0xA3, 0x82, 0x01, 0x2B, 0x30, 0x82, 0x01, 0x27,
-    0x30, 0x10, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x06,
-    0x30, 0x04, 0x87, 0x02, 0x06, 0x40
+    0x30, 0x82, 0x02, 0x05,
+    0xA3, 0x82, 0x01, 0x3A, 0x30, 0x82, 0x01, 0x36,
+    0x30, 0x1F, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x15,
+    0x30, 0x13, 0x87, 0x02, 0x06, 0x40,
+    /* vendorInfo: RootTypeVendorInfo's software OID, 1.3.6.1.4.1.29377.101.24.2 */
+    0x88, 0x0D, 0x06, 0x0B, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xE5, 0x41,
+    0x65, 0x18, 0x02
 };
 
 #define SOFT_TBS_HDR_LEN 4u   /* 30 82 hi lo */
-#define SOFT_TCB_EXT_LEN 26u  /* [3], SEQUENCE OF, the DiceTcbInfo Extension */
+#define SOFT_TCB_EXT_LEN 41u  /* [3], SEQUENCE OF, the DiceTcbInfo Extension */
 #define SOFT_TBS_LEN     TFW_ALIAS_SOFT_TBS_LEN
 _Static_assert(sizeof tfw_alias_tmpl_soft_prefix
                    == SOFT_TBS_HDR_LEN + SOFT_TCB_EXT_LEN,
@@ -176,11 +187,11 @@ _Static_assert(sizeof tfw_alias_tmpl_soft_prefix
  * zero-filled to the header's length and pass every size check. */
 _Static_assert(sizeof tfw_alias_tmpl_soft_prefix == TFW_ALIAS_SOFT_PREFIX_LEN,
                "the software root's prefix initializer is not TFW_ALIAS_SOFT_PREFIX_LEN bytes");
-_Static_assert(SOFT_TBS_LEN == 506u && SOFT_TBS_LEN - 4u == 0x01F6u,
-               "the software root's TBS is not 30 82 01 F6");
-_Static_assert(EXTS_TAG_LEN + 1u == 0x012Bu && EXTS_SEQ_LEN + 1u == 0x0127u,
-               "the software root's [3] and SEQUENCE OF are not 01 2B and 01 27");
-/* The element's counterpart of SOFT_TCB_EXT_LEN is the 25 bytes between the
+_Static_assert(SOFT_TBS_LEN == 521u && SOFT_TBS_LEN - 4u == 0x0205u,
+               "the software root's TBS is not 30 82 02 05");
+_Static_assert(EXTS_TAG_LEN + 1u == 0x013Au && EXTS_SEQ_LEN + 1u == 0x0136u,
+               "the software root's [3] and SEQUENCE OF are not 01 3A and 01 36");
+/* The element's counterpart of SOFT_TCB_EXT_LEN is the 40 bytes between the
  * key and the evidence Extension; the software root's replaces exactly those. */
 _Static_assert(TBS_OFF_SPKI + TFW_ALIAS_POINT_LEN + SOFT_TCB_EXT_LEN - 1u
                    == TFW_ALIAS_TBS_OFF_UCCS_EXT,

@@ -380,6 +380,45 @@ tfm-secure-dev:
 	   echo "tfm-secure-dev: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
 	@scripts/tfm-build.sh --dev-inputs "$(TFM_PLATFORM)" "$(TFM_WORK)"
 
+# Our firmware as TF-M's non-secure image (#608 slice 9), from the TF-M build make tfm-secure left in TFM_WORK: the application links with TFM_NS=1 at the build's non-secure region (scripts/tfm-ns-layout.sh), against its installed interface (TFM_API_NS) and psa_call, and is signed for BL2's non-secure slot by TF-M's own wrapper with the checkout's non-secure key, the arguments test/tfm/ns_dice_smoke signs with. That key is TF-M's public development key (plan Q8): never a provisioned one.
+TFM_API_NS          ?= $(TFM_WORK)/build/api_ns
+TFM_NS_OUT          ?= $(TFM_WORK)/tfw-ns
+TFM_NS_API_SRCS     ?= $(TFM_API_NS)/interface/src/tfm_psa_ns_api.c \
+                       $(TFM_API_NS)/interface/src/os_wrapper/tfm_ns_interface_bare_metal.c
+TFM_NS_VENEERS      ?= $(TFM_API_NS)/interface/lib/s_veneers.o
+TFM_NS_SIGN_LAYOUT  ?= $(TFM_API_NS)/image_signing/layout_files/signing_layout_ns.o
+TFM_NS_SIGN_WRAPPER ?= $(TFM_WORK)/tf-m/bl2/ext/mcuboot/scripts/wrapper/wrapper.py
+TFM_NS_SIGN_KEY     ?= $(TFM_WORK)/tf-m/bl2/ext/mcuboot/root-EC-P256_1.pem
+TFM_PYTHON          ?= $(TFM_WORK)/venv/bin/python
+
+## tfm-ns-image: never run; mps2-an505: our firmware linked (TFM_NS=1) at TFM_WORK's TF-M build's non-secure region and signed for BL2's non-secure slot with TF-M's development key, written to TFM_WORK/tfw-ns/tfw_ns_signed.bin
+tfm-ns-image:
+	@[ -n "$(TFM_IDENTITY_SRCS)" ] || { echo "tfm-ns-image: $(BOARD) has no TFM_IDENTITY_SRCS in its profile.mk (mps2-an505 has)"; exit 1; }
+	@set -e; layout=$$(scripts/tfm-ns-layout.sh "$(TFM_WORK)"); \
+	 for kv in $$layout; do case "$$kv" in NS_*=0x*) eval "$$kv" ;; *) echo "tfm-ns-image: $$kv"; exit 1 ;; esac; done; \
+	 if [ $$(( NS_CODE_SIZE )) -lt $(FLASH_BUDGET) ]; then \
+	   echo "tfm-ns-image: TF-M's non-secure code region ($$NS_CODE_SIZE) is smaller than FLASH_BUDGET ($(FLASH_BUDGET))"; exit 1; fi; \
+	 echo "tfm-ns-image: non-secure code at $$NS_CODE_START ($$NS_CODE_SIZE), data at $$NS_DATA_START ($$NS_DATA_SIZE)"; \
+	 mkdir -p "$(TFM_NS_OUT)"; libs="$(TFM_NS_VENEERS)"; \
+	 for s in $(TFM_NS_API_SRCS); do o="$(TFM_NS_OUT)/$$(basename "$$s" .c).o"; \
+	   $(ARCH_CC) $(ARCH_MACH_CFLAGS) -Os -I"$(TFM_API_NS)/interface/include" -c "$$s" -o "$$o"; libs="$$libs $$o"; done; \
+	 set -- BOARD=$(BOARD) TFM_NS=1 TFM_NS_INCLUDE="$(TFM_API_NS)/interface/include" TFM_NS_LIBS="$$libs" \
+	   TFM_NS_CODE_START=$$NS_CODE_START TFM_NS_CODE_SIZE=$$NS_CODE_SIZE \
+	   TFM_NS_DATA_START=$$NS_DATA_START TFM_NS_DATA_SIZE=$$NS_DATA_SIZE; \
+	 $(MAKE) --no-print-directory firmware "$$@"; \
+	 target=$$($(MAKE) -s --no-print-directory tfm-ns-target "$$@"); \
+	 $(ARCH_OBJCOPY) -O binary "$$target.elf" "$(TFM_NS_OUT)/tfw_ns.bin"; \
+	 "$(TFM_PYTHON)" "$(TFM_NS_SIGN_WRAPPER)" -v 0.0.0 --layout "$(TFM_NS_SIGN_LAYOUT)" -k "$(TFM_NS_SIGN_KEY)" \
+	   --public-key-format full --align 1 --pad --pad-header -H 0x400 -s 1 --measured-boot-record \
+	   "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_NS_OUT)/tfw_ns_signed.bin"; \
+	 echo "tfm-ns-image: $(TFM_NS_OUT)/tfw_ns_signed.bin (signed with TF-M's development key $(TFM_NS_SIGN_KEY))"; \
+	 sha256sum "$(TFM_NS_OUT)/tfw_ns_signed.bin"
+
+# The image's path without its suffix, for tfm-ns-image: mk/firmware.mk's TARGET under the same variables.
+tfm-ns-target:
+	@echo "$(TARGET)"
+
+
 # The bench set (slice 9): BL2 and the secure image from TFM_WORK's build, and the non-secure firmware, MCUboot-signed for that build's non-secure slot with TF-M's
 # default test key (plan Q8), named by TFM_NS_IMAGE. tfm-image-set gathers them in TFM_SET_DIR with the addresses scripts/tfm-flash-layout.sh reads from the
 # build's flash_layout.h, and a SHA-256 list over all four files: that list is what makes them one build, and tfm-flash writes nothing it does not match.
@@ -443,7 +482,7 @@ tfm-flash:
 	   f=$(TFM_SET_DIR)/$$1; $(call cm_write_verify,$$f,$$2); echo "$@: $$1 at $$2, read back equal"; done; \
 	 echo "$@: $(BOARD) has BL2, the secure image and the non-secure firmware of one build"
 
-.PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash
+.PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash tfm-ns-image tfm-ns-target
 
 .PHONY: integration-test-cortex-m cortex-m-qemu-run cortex-m-qemu-image \
         integration-test-cortex-m-wire cortex-m-qemu-wire-run cortex-m-qemu-pulse-wire cortex-m-qemu-store-wire cortex-m-qemu-ab-wire \
