@@ -234,7 +234,7 @@ func TestSoftRootEnrollsThroughDeviceAttest01(t *testing.T) {
 		t.Run(link.name, func(t *testing.T) {
 			device := link.start(t)
 			element := newDiceElementOn(t, device, softRootPermitted)
-			local := newDiceEnrollment(t, provisioningRecord(t, element.identity, deviceID), softRootPermitted)
+			local := newDiceEnrollment(t, provisioningRecord(t, element, deviceID), softRootPermitted)
 
 			// (a) The enrolment completes and the production verifier accepted it.
 			cert, err := deviceAttest(local.client, element)
