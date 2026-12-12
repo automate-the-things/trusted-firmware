@@ -3,8 +3,11 @@
 /*
  * The DICE partition's development inputs (#608 slice 4b, plan Q6, Q7):
  * nothing provisions a UDS yet and the boot record BL2 hands over is not read
- * yet, so a development build initialises the core from fixed test values at
- * the software tier, and the evidence it signs is development evidence.
+ * yet, so a development build initialises the core from fixed test values,
+ * and the evidence it signs is development evidence. The tier is TrustZone's
+ * (owner question 323), as the non-secure client reports it in CAPS: the
+ * DeviceID key is TF-M's Crypto partition's (dice_crypto_psa.c), so the
+ * evidence's AlgID and the alias certificate name the root CAPS names.
  * src/tz/tfm/CMakeLists.txt compiles this file in place of dice_inputs_none.c
  * only when TFW_DICE_DEV_INPUTS is on (scripts/tfm-build.sh --dev-inputs, make
  * tfm-secure-dev); the choice is the build's, so the C has no conditional.
@@ -38,7 +41,7 @@ tfw_status_t tfw_dice_partition_inputs(void)
     uint8_t      cdi[32];
     uint8_t      ueid[TFW_ATTEST_ID_LEN];
     uint8_t      fw_hash[32];
-    tfw_dice_inputs_t in = { uds, cdi, ueid, fw_hash, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { uds, cdi, ueid, fw_hash, TFW_CRYPTO_TRUSTZONE };
     tfw_status_t st;
 
     /* A read the linker cannot drop, so --gc-sections keeps the marker. */
