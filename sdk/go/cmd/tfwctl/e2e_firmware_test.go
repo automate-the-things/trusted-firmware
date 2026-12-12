@@ -535,6 +535,11 @@ func capsTierRow(t *testing.T, c tfw.Caps, soft tfw.AlgorithmSet) {
 			"algorithms = %s, want ecdsa-p256-sha256 and hmac-sha256", c.Algorithms)
 	case "none":
 		assert.Zero(t, c.Algorithms, "algorithms = %s, want none on a CRYPTO=none image", c.Algorithms)
+	case "trustzone":
+		// A TF-M non-secure image (TFM_NS=1): the DICE partition signs with
+		// the DeviceID key's ES256, and the image's own provider is soft.
+		assert.True(t, c.Algorithms.Can(tfw.AlgECDSAP256SHA256),
+			"algorithms = %s, want ecdsa-p256-sha256", c.Algorithms)
 	default:
 		t.Fatalf("crypto tier %s: no facts for it", tier)
 	}
