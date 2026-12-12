@@ -12,7 +12,7 @@
 # read from the platform's partition/region_defs.h in the TF-M checkout
 # WORK/tf-m (default WORK: $TFM_WORK), through the C preprocessor, with the
 # definitions the build in WORK/build configured (its CMakeCache.txt: the
-# platform, BL2 and MCUBOOT_IMAGE_NUMBER), so the numbers are the build's and
+# platform, BL2, MCUBOOT_IMAGE_NUMBER, BL2_HEADER_SIZE and BL2_TRAILER_SIZE), so the numbers are the build's and
 # none is written down here. make tfm-ns-image links our firmware at them.
 #
 # TFM_CPP names the preprocessor (default cpp). A macro that is not defined,
@@ -50,9 +50,14 @@ DEFS=()
 case "$(cache BL2 || true)" in
 ON | on | TRUE | true | 1) DEFS+=(-DBL2) ;;
 esac
-if n=$(cache MCUBOOT_IMAGE_NUMBER); then
-	DEFS+=("-DMCUBOOT_IMAGE_NUMBER=$n")
-fi
+# BL2's header and trailer sizes are CMake cache variables TF-M passes as
+# compile definitions, not macros of a header; the region's start and size
+# are written in them.
+for v in MCUBOOT_IMAGE_NUMBER BL2_HEADER_SIZE BL2_TRAILER_SIZE; do
+	if n=$(cache "$v"); then
+		DEFS+=("-D$v=$n")
+	fi
+done
 
 NAMES=(NS_CODE_START NS_CODE_SIZE NS_DATA_START NS_DATA_SIZE)
 src='#include "region_defs.h"'$'\n'

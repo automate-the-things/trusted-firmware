@@ -166,11 +166,11 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    (`scripts/tfm-ns-layout.sh`, through the preprocessor with the build's
    `CMakeCache.txt`), links the firmware there with `TFM_NS=1` (the DICE
    partition's client answers the attestation commands), and signs its
-   `.bin` with TF-M's `wrapper.py` as slice 9a's smoke image is signed,
-   writing `TFM_WORK/tfw-ns/tfw_ns_signed.bin` and printing its SHA-256. The
-   key is the TF-M checkout's non-secure development key
-   (`bl2/ext/mcuboot/root-EC-P256_1.pem`), public in TF-M's tree: never a
-   provisioned one, and none of ours is made. Slice 9a's script boots it as
+   `.bin` with `scripts/tfm-ns-sign.sh`: the build's `api_ns` export's
+   `wrapper.py`, layout, non-secure key and `spe_config.cmake` MCUboot
+   settings, as slice 9a's smoke image is signed, writing
+   `TFM_WORK/tfw-ns/tfw_ns_signed.bin` and printing its SHA-256. The key is
+   the build's non-secure development key: never a provisioned one, and none of ours is made. Slice 9a's script boots it as
    `scripts/tfm-qemu-run.sh bl2.axf tfm_s_signed.bin tfw_ns_signed.bin@<NS slot>`.
    With `TFM_NS=1` the image runs Non-secure: its startup stops the
    Non-secure watchdog (0x4008_1000), not the Secure one, and writes no SAU,
