@@ -39,7 +39,7 @@ version. "none" means the surface has no version of its own today.
 | `tfwctl` verbs, flags and output | `sdk/go/cmd/tfwctl`, `docs/host-sdk/cli.md` | the release version: `VERSION = 0.4.0-alpha` | `scripts/cli-doc-check.py` (verbs and flags), `sdk/go/cmd/tfwctl/golden_test.go` (usage text and each verb's output, goldens in `sdk/go/cmd/tfwctl/testdata/`) |
 | Image trailer | `include/tfw/boot.h`, `sdk/go/image.go` | `include/tfw/boot.h:TFW_BOOT_TRAILER_VERSION = 1`, `sdk/go/image.go:ImageTrailerVersion = 1` | `sdk/go/image_constants_test.go`, `sdk/go/image_vectors_test.go`, `sdk/go/trailer_vectors_test.go` |
 | Signed manifest subset an image carries (SUIT) | `src/core/suit_cbor.h`, `src/core/suit_integrated.c` | `src/core/suit_cbor.h:TFW_SUIT_MAN_VERSION = 1` (the suit-manifest-version key; its value, 1, is a literal in `src/core/suit_integrated.c`) | `test/unit/test_suit_golden.c` (golden envelopes in `test/data/suit/`, named with the release they were recorded at) |
-| Provisioning record | `sdk/go/cmd/tfwprov/record.go` | none (a JSON object `{ueid, cnf}` with no version field) | none yet |
+| Provisioning record | `sdk/go/cmd/tfwprov/record.go` | `sdk/go/cmd/tfwprov/record.go:recordVersion = 1` (the record's `version` member; a record without it is version 1, and version 1 is written without it, so released records and readers are unchanged) | `sdk/go/cmd/tfwprov/record_golden_test.go` (records written by `tfwprov` in `sdk/go/cmd/tfwprov/testdata/records/`, named with the release that wrote them, read and rewritten byte for byte by the current `tfwprov`) |
 | Persistent layout: EEPROM platform block | `include/tfw/boot.h`, `sdk/go/platform.go` | `include/tfw/boot.h:TFW_BOOT_EE_VERSION = 2`, `sdk/go/platform.go:platformVersion = 2` | `sdk/go/platform_constants_test.go` |
 | Persistent layout: EEPROM network configuration | `include/tfw/eth.h`, `sdk/go/netcfg.go` | `include/tfw/eth.h:TFW_NETCFG_VERSION = 1`, `sdk/go/netcfg.go:netcfgVersion = 1` | `sdk/go/header_mirrors_test.go` |
 | Persistent layout: EEPROM boot records (confirm, update request, auth) | `include/tfw/boot.h` | none (each record has a magic, no version) | none yet |
@@ -59,7 +59,5 @@ The guards row #1547 names that do not exist yet, one per line:
 - **Update from the previous release's image**: `tfwsim` boots the previous
   release's image, takes an OTA update to the current one, and reads its EEPROM
   and external store; an integration target beside the OTA tests.
-- **Provisioning record**: a version field in the `tfwprov` record, and
-  recorded records read by the current `tfwprov`.
 - **External store and EEPROM boot records**: a layout version, and golden
   dumps from earlier releases read by the current image in `tfwsim`.
