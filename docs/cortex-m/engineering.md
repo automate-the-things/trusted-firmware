@@ -141,7 +141,8 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    platform is the upstream one QEMU models (`mps2-an521`, the
    `qemu-system-arm` of the toolchain image), so the partition runs under
    emulation with no platform code of ours. The tfm-secure job's
-   "DICE smoke on QEMU mps2-an521" step builds that platform with the
+   "DICE smoke on QEMU mps2-an521" step runs `scripts/tfm-qemu-smoke.sh`,
+   which builds that platform with the
    development inputs (`scripts/tfm-build.sh --dev-inputs arm/mps2/an521`,
    reusing the job's fetch), builds the non-secure smoke image
    `test/tfm/ns_dice_smoke` against its `api_ns` export, signs it with TF-M's

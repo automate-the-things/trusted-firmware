@@ -5369,13 +5369,8 @@ jobs:
     needs: [preflight, toolchain]   # v1.85.0
     if: ${{ !cancelled() && needs.preflight.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.toolchain.result) && needs.preflight.outputs.docs_only != 'true' && needs.preflight.outputs.verdict == 'run' && !github.event.pull_request.draft && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.preflight.outputs.tfm == 'true')) && !contains(needs.preflight.outputs.mq_skip, ',tfm-secure,') }}
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as cortex-m
-    # Free hosted runner disk (~2 min) and the toolchain image, pulled by
-    # digest or built on a miss (at most ~14 min, as cortex-m), then the TF-M
-    # fetch, its pip tools and the build (estimated ~15 min before a first
-    # run measures it), the measurement's base tree (one more secure
-    # build, ~10 min) and the an521 tree with its QEMU smoke (#608 slice 9a,
-    # one more secure build and the small non-secure image, ~12 min):
-    # 2 + 14 + 15 + 10 + 12 = 53, plus margin.
+    # Disk 2 min, toolchain image <=14, TF-M build 15, measure base 10, the
+    # an521 QEMU smoke (#608 9a) 12: 53, plus margin.
     timeout-minutes: 75
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
@@ -5567,38 +5562,15 @@ jobs:
           cat "$m"
           { echo "### TF-M secure image sizes, STM32H573I-DK (scripts/tfm-measure.sh)"; echo; cat "$m"; } >> "$GITHUB_STEP_SUMMARY"
 
-      # #608 slice 9a (the plan's Q4): the DICE partition under TF-M's own
-      # arm/mps2/an521 platform, no platform code of ours, booted on QEMU's
-      # mps2-an521 in the same image and cache. The an521 tree reuses the
-      # fetch and the venv above (TFM_WORK/an521), builds with the development
-      # inputs, and the non-secure smoke image (test/tfm/ns_dice_smoke) built
-      # against its api_ns export asks the partition for its DeviceID key and
-      # an attestation; the run passes only on the smoke's PASS line, the key
-      # matching the host's (make tfm-smoke-expected).
+      # #608 slice 9a: the DICE partition on TF-M's arm/mps2/an521 under QEMU;
+      # scripts/tfm-qemu-smoke.sh and docs/plans/608.md say how.
       - name: DICE smoke on QEMU mps2-an521 (tfm-qemu, toolchain image)
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
           IN_IMAGE_NETWORK: bridge
           IN_IMAGE_CACHE: ${{ runner.temp }}/tfm-work:/var/tmp/tfm-work
           IN_IMAGE_CACHE_SAVE: '1'
-        run: >-
-          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE"
-          "make tfm-smoke-expected
-          && mkdir -p /var/tmp/tfm-work/an521
-          && ln -sfn /var/tmp/tfm-work/tf-m /var/tmp/tfm-work/an521/tf-m
-          && ln -sfn /var/tmp/tfm-work/venv /var/tmp/tfm-work/an521/venv
-          && scripts/tfm-build.sh --dev-inputs arm/mps2/an521 /var/tmp/tfm-work/an521
-          && /var/tmp/tfm-work/venv/bin/cmake -S test/tfm/ns_dice_smoke -B /var/tmp/tfm-work/an521/ns -G Ninja
-          -DCMAKE_MAKE_PROGRAM=/var/tmp/tfm-work/venv/bin/ninja
-          -DCONFIG_SPE_PATH=/var/tmp/tfm-work/an521/build/api_ns
-          -DTFM_SOURCE=/var/tmp/tfm-work/tf-m
-          -DTFW_SMOKE_EXPECTED_DIR=build/host/tfm_smoke
-          -DPython3_EXECUTABLE=/var/tmp/tfm-work/venv/bin/python
-          > /var/tmp/tfm-work/an521/logs/ns-configure.log 2>&1
-          && /var/tmp/tfm-work/venv/bin/cmake --build /var/tmp/tfm-work/an521/ns > /var/tmp/tfm-work/an521/logs/ns-build.log 2>&1
-          && scripts/tfm-qemu-run.sh /var/tmp/tfm-work/an521/build/bin/bl2.axf
-          /var/tmp/tfm-work/an521/build/bin/tfm_s_signed.bin@0x10080000
-          /var/tmp/tfm-work/an521/ns/tfw_dice_smoke_signed.bin@0x10100000"
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" scripts/tfm-qemu-smoke.sh
 
       # A red build names its log: tfm-build.sh writes them to TFM_WORK/logs
       # (TFM_WORK/an521/logs for the an521 tree and the smoke image).
