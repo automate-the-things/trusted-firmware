@@ -127,6 +127,24 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    Owner ruling 1881 (2026-12-09) allows TZEN and the secure watermark to be
    set and regressed on the dev board; nothing permanent.
 
+   Q4 (ADR #15 open question 11; #608 slice 9a): TF-M's own `arm/mps2/an521`
+   platform is the upstream one QEMU models (`mps2-an521`, the
+   `qemu-system-arm` of the toolchain image), so the partition runs under
+   emulation with no platform code of ours. The tfm-secure job's
+   "DICE smoke on QEMU mps2-an521" step builds that platform with the
+   development inputs (`scripts/tfm-build.sh --dev-inputs arm/mps2/an521`,
+   reusing the job's fetch), builds the non-secure smoke image
+   `test/tfm/ns_dice_smoke` against its `api_ns` export, signs it with TF-M's
+   wrapper and boots BL2, the secure image and the smoke image with
+   `scripts/tfm-qemu-run.sh`. The smoke calls `DEVICEID_PUB` and `ATTEST`
+   through `psa_call` and passes only on `tfw-dice-smoke: PASS`, the key
+   matching the one `make tfm-smoke-expected` derives on the host from the
+   same development inputs. No lane has had an Arm toolchain or QEMU, so the
+   first green tfm-secure run is the answer; a boot failure at the pin is
+   recorded here (QEMU version, failing stage, log lines), and the step is
+   dropped rather than a platform written. `scripts/test_tfm_qemu_run.py`
+   tests the run script with a stub QEMU.
+
    Our firmware is TF-M's non-secure image on QEMU mps2-an521 (#608 slice 9):
    `make tfm-ns-image BOARD=mps2-an505 TFM_WORK=...` reads the non-secure
    code and data region from the TF-M build in `TFM_WORK`
@@ -152,6 +170,23 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    0x2800_0000 is TF-M's Secure data and the SRAM3 MPC above 0x2820_0000 is
    left Secure. `test_mps2_map_ns` and `test_mps2_map_s` (`make host-test`)
    pin both maps. `TFM_NS=0` builds as before.
+
+   The wire run (#608 slice 9e): the tfm-secure job's "Wire suite on our
+   non-secure image" step builds that image against the an521 tree and runs
+   `make integration-test-tfm-wire BOARD=mps2-an505 TFM_WORK=...`, which
+   boots BL2, the secure image and ours on one QEMU `mps2-an521`
+   (`test/integration/cortex-m/qemu_tfm_wire_test.sh`, the UART on a pty and
+   QMP on a socket, as `qemu_wire_test.sh`) and runs `make hw-test` with the
+   identity rows only: CAPS, the `ATTEST` evidence frame, `ATTEST_CERT` and
+   `ATTEST_CSR`, every signature verified against the development DeviceID
+   key `make tfm-smoke-expected` derives on the host (`DEVICEID`). The rows
+   it leaves out are named in the script's header with their reasons: the
+   soft and element tiers' refusals, the firmware-measurement row (BL2
+   measures the image here, not tfw-boot), the CSR digest row (go-xkms's
+   certificate profile) and every non-identity row, which the soft image
+   runs. `scripts/test_qemu_tfm_wire_args.py` tests the script with a stub
+   QEMU. The image store, platform block and application region are in
+   TF-M's non-secure memory under `TFM_NS=1`, as above.
 3. **cppcheck on the Cortex-M HAL** (#14 follow-up "the lint gates"): done.
    `make lint` already ran it, one run per `LINT_ARCH_RUNS` board with
    `-Isrc/hal/cortex-m` and that board's header; each run now prints its
