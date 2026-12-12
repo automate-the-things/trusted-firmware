@@ -480,7 +480,7 @@ static void test_the_request_info_parses_as_nothing_else(void)
     /* and by the headers a reader keys on: neither the frame's version byte nor
      * the alias TBS's opening */
     TEST_ASSERT_NOT_EQUAL(TFW_ATTEST_VERSION, CRI[0]);
-    TEST_ASSERT_FALSE(memcmp(CRI, "\x30\x82\x01\x8C\xA0\x03", 6u) == 0);
+    TEST_ASSERT_FALSE(memcmp(CRI, "\x30\x82\x01\x9B\xA0\x03", 6u) == 0);
 }
 
 /* The alias TBS reads as one, and as neither of the others. It is the
@@ -490,7 +490,7 @@ static void test_the_alias_tbs_parses_as_nothing_else(void)
     const uint8_t *tbs = &CERT[4];
     uint16_t       n   = (uint16_t)(4u + (((uint32_t)tbs[2] << 8) | (uint32_t)tbs[3]));
 
-    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x30\x82\x01\x8C\xA0\x03", tbs, 6u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x30\x82\x01\x9B\xA0\x03", tbs, 6u);
     TEST_ASSERT_TRUE(reads_as_tbs(tbs, n));
     TEST_ASSERT_FALSE(reads_as_cri(tbs, n));
     TEST_ASSERT_FALSE(reads_as_evidence(tbs, n));

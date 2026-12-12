@@ -433,7 +433,7 @@ static void test_a_take_refused_partway_keeps_the_last_taken_digest(void)
 
 /* The bounds tmpl.h states for version 2: a certificate is its TBS plus 27
  * bytes when both signature INTEGERs are one byte, and the software-rooted
- * TBS plus 91 -- 597, the largest document either version signs -- when both
+ * TBS plus 91 -- 612, the largest document either version signs -- when both
  * need a 0x00 pad. */
 static void test_the_v2_certificate_spans_the_bounds_tmpl_h_states(void)
 {
@@ -442,19 +442,69 @@ static void test_the_v2_certificate_spans_the_bounds_tmpl_h_states(void)
     tfw_alias_parts_t p = pinned();
 
     TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_take());
-    TEST_ASSERT_EQUAL_UINT16(505u, TFW_ALIAS_TBS_LEN);
+    TEST_ASSERT_EQUAL_UINT16(520u, TFW_ALIAS_TBS_LEN);
 
     memset(sig, 0x00, sizeof sig);
     sig[31] = 0x01u;
     sig[63] = 0x01u;
     p.sig = sig;
-    TEST_ASSERT_EQUAL_UINT16(505u + 27u, collect(&p, got));
-    TEST_ASSERT_TRUE(der_exact(got, 532u));
+    TEST_ASSERT_EQUAL_UINT16(520u + 27u, collect(&p, got));
+    TEST_ASSERT_TRUE(der_exact(got, 547u));
 
     memset(sig, 0xFF, sizeof sig);
     p.tier = TFW_CRYPTO_SOFTWARE;
-    TEST_ASSERT_EQUAL_UINT16(506u + 91u, collect(&p, got));
-    TEST_ASSERT_TRUE(der_exact(got, 597u));
+    TEST_ASSERT_EQUAL_UINT16(521u + 91u, collect(&p, got));
+    TEST_ASSERT_TRUE(der_exact(got, 612u));
+}
+
+/* DiceTcbInfo vendorInfo [8], after flags [7]: the bytes RootTypeVendorInfo
+ * returns (go-xkms v0.65.0-alpha, pkg/attestation/dice/roottype.go), the OID
+ * 1.3.6.1.4.1.29377.101.24.1 for a hardware root, .24.2 for the soft root. */
+static const uint8_t TCB_HARDWARE[] = {
+    0x30, 0x1E, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x14,
+    0x30, 0x12, 0x87, 0x01, 0x00,
+    0x88, 0x0D, 0x06, 0x0B, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xE5, 0x41,
+    0x65, 0x18, 0x01
+};
+static const uint8_t TCB_SOFTWARE[] = {
+    0x30, 0x1F, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x15,
+    0x30, 0x13, 0x87, 0x02, 0x06, 0x40,
+    0x88, 0x0D, 0x06, 0x0B, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xE5, 0x41,
+    0x65, 0x18, 0x02
+};
+
+/* Each tier's v2 certificate carries its root type; only the soft root is
+ * software, and its TBS is the one byte longer the flags make it. */
+static void test_each_v2_tier_carries_its_root_type(void)
+{
+    static uint8_t       got[CERT_MAX];
+    static const tfw_crypto_tier_t hw[] = { TFW_CRYPTO_SECURE_ELEMENT,
+                                            TFW_CRYPTO_TPM2 };
+    tfw_alias_parts_t    p = pinned();
+    uint8_t              d[TFW_SHA256_LEN], want[TFW_SHA256_LEN];
+    uint16_t             n;
+    size_t               i;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_take());
+    for (i = 0u; i < sizeof hw / sizeof hw[0]; i++) {
+        p.tier = hw[i];
+        n = collect(&p, got);
+        TEST_ASSERT_TRUE(der_exact(got, n));
+        TEST_ASSERT_TRUE(carries(got, n, TCB_HARDWARE, sizeof TCB_HARDWARE));
+        TEST_ASSERT_FALSE(carries(got, n, TCB_SOFTWARE, sizeof TCB_SOFTWARE));
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tbs_digest(&p, d));
+        tfw_sha256(&got[4], 520u, want);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(want, d, TFW_SHA256_LEN);
+    }
+
+    p.tier = TFW_CRYPTO_SOFTWARE;
+    n = collect(&p, got);
+    TEST_ASSERT_TRUE(der_exact(got, n));
+    TEST_ASSERT_TRUE(carries(got, n, TCB_SOFTWARE, sizeof TCB_SOFTWARE));
+    TEST_ASSERT_FALSE(carries(got, n, TCB_HARDWARE, sizeof TCB_HARDWARE));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tbs_digest(&p, d));
+    tfw_sha256(&got[4], 521u, want);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, d, TFW_SHA256_LEN);
 }
 
 /* The header length of the minimal-DER TLV at p: 2, 3 or 4. */
@@ -544,6 +594,7 @@ int main(void)
     RUN_TEST(test_an_unreadable_record_refuses_the_mint_and_leaves_no_certificate);
     RUN_TEST(test_a_take_refused_partway_keeps_the_last_taken_digest);
     RUN_TEST(test_the_v2_certificate_spans_the_bounds_tmpl_h_states);
+    RUN_TEST(test_each_v2_tier_carries_its_root_type);
     RUN_TEST(test_the_v2_signature_is_over_the_tbs_the_device_paged_out);
     return UNITY_END();
 }
