@@ -5,11 +5,11 @@
  * the api_ns tree a TF-M build exports (no tf-m-tests), booted by BL2 after
  * the secure image on QEMU mps2-an521 (scripts/tfm-qemu-run.sh). It calls the
  * partition's service twice through psa_call, DEVICEID_PUB and ATTEST, prints
- * one "tfw-dice-smoke: PASS" or "tfw-dice-smoke: FAIL <step>" line on the
+ * the ATTEST frame as a "tfw-dice-smoke: ATTEST <hex>" line, then one "tfw-dice-smoke: PASS" or "tfw-dice-smoke: FAIL <step>" line on the
  * UART and halts.
  *
- * The expected DeviceID key is TFW_DICE_SMOKE_DEVICEID_PUB from the header
- * make tfm-smoke-expected generates on the host from the partition's own
+ * The expected DeviceID key, the ATTEST challenge and the frame's head and
+ * AlgID come from the header make tfm-smoke-expected generates on the host from the partition's own
  * development inputs (test/tfm/ns_dice_smoke/expected_key.c); the secure
  * image is a development build (scripts/tfm-build.sh --dev-inputs).
  */
@@ -36,6 +36,14 @@ __attribute__((weak)) int32_t tfm_ns_interface_dispatch(veneer_fn fn, uint32_t a
 }
 
 static const uint8_t want_pub[TFW_DICE_PSA_DEVICEID_PUB_OUT0] = TFW_DICE_SMOKE_DEVICEID_PUB;
+static const uint8_t want_challenge[TFW_DICE_PSA_ATTEST_IN0] = TFW_DICE_SMOKE_CHALLENGE;
+static const uint8_t want_head[TFW_DICE_SMOKE_ATTEST_HEAD_LEN] = TFW_DICE_SMOKE_ATTEST_HEAD;
+
+/* include/tfw/protocol.h's frame: ...[UptimeMs:4][AlgID:1][Signature:64]
+ * [Reserved:26]. */
+#define ATTEST_OFF_ALG      73u
+#define ATTEST_OFF_RESERVED 138u
+_Static_assert(TFW_DICE_SMOKE_ATTEST_HEAD_LEN <= ATTEST_OFF_ALG, "the head ends before the AlgID");
 
 static const char *smoke(void)
 {
@@ -63,23 +71,38 @@ static const char *smoke(void)
     {
         psa_invec  in[]  = { { challenge, sizeof challenge } };
         psa_outvec out[] = { { frame, sizeof frame } };
-        uint8_t    any   = 0;
+        uint8_t    tail  = 0;
 
-        for (unsigned i = 0; i < sizeof challenge; i++) {
-            challenge[i] = (uint8_t)(0xa0u + i);
-        }
+        memcpy(challenge, want_challenge, sizeof challenge);
         memset(frame, 0, sizeof frame);
         st = psa_call(TFW_DICE_SERVICE_HANDLE, TFW_DICE_PSA_ATTEST, in, 1, out, 1);
         if (st != PSA_SUCCESS) {
             printf("tfw-dice-smoke: ATTEST status %ld\r\n", (long)st);
             return "attest";
         }
+        /* Version, the challenge, the UEID and the firmware hash are the
+         * host's for the same inputs; the AlgID names the soft DeviceID
+         * root; the reserved tail is zero. */
+        if (memcmp(frame, want_head, sizeof want_head) != 0) {
+            return "attest_head";
+        }
+        if (frame[ATTEST_OFF_ALG] != TFW_DICE_SMOKE_ATTEST_ALG) {
+            return "attest_alg";
+        }
+        for (unsigned i = ATTEST_OFF_RESERVED; i < sizeof frame; i++) {
+            tail |= frame[i];
+        }
+        if (tail != 0) {
+            return "attest_reserved";
+        }
+        /* The signature over the bytes before the AlgID is checked against
+         * the DeviceID key on the host (scripts/tfm-smoke-attest-check.py),
+         * from this line. */
+        printf("tfw-dice-smoke: ATTEST ");
         for (unsigned i = 0; i < sizeof frame; i++) {
-            any |= frame[i];
+            printf("%02x", frame[i]);
         }
-        if (any == 0) {
-            return "attest_frame";
-        }
+        printf("\r\n");
     }
     return NULL;
 }

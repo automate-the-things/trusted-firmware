@@ -1607,7 +1607,7 @@ $(HOST_DIR)/tfm_smoke_expected: test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm
 $(TFM_SMOKE_EXPECTED): $(HOST_DIR)/tfm_smoke_expected
 	@mkdir -p $(@D)
 	@$< > $@.tmp && mv $@.tmp $@
-## tfm-smoke-expected: the TF-M DICE smoke's expected DeviceID key header, from the partition's development inputs on the host
+## tfm-smoke-expected: the TF-M DICE smoke's expected DeviceID key and ATTEST frame head header, from the partition's development inputs on the host
 tfm-smoke-expected: $(TFM_SMOKE_EXPECTED)
 	@echo "tfm-smoke-expected: $(abspath $(TFM_SMOKE_EXPECTED))"
 .PHONY: tfm-smoke-expected
