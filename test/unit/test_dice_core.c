@@ -218,7 +218,7 @@ static void reset_counts(void)
 
 static tfw_status_t init_with(const tfw_dice_crypto_t *c)
 {
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
     return tfw_dice_core_init(c, &in);
 }
 
@@ -330,6 +330,29 @@ static void test_soft_alias_cert_is_the_reference_chain(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, got, rn);
 }
 
+/* Fixed development inputs on the TrustZone tier (dice_inputs_dev.c): the key
+ * sits in the Crypto partition, but a public UDS is no hardware root, so the
+ * signed certificate keeps notSecure (87 02 06 40) and the software root
+ * type; the same tier without dev_inputs is the hardware root's 87 01 00. */
+static void test_dev_inputs_keep_not_secure_on_the_trustzone_tier(void)
+{
+    static const uint8_t NOT_SECURE[] = { 0x87, 0x02, 0x06, 0x40 };
+    static const uint8_t HW_FLAGS[]   = { 0x87, 0x01, 0x00, 0x88 };
+    tfw_dice_inputs_t dev = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_TRUSTZONE, 1u };
+    tfw_dice_inputs_t hw  = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_TRUSTZONE, 0u };
+    uint8_t  got[640];
+    uint16_t n;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_init(&tfw_dice_crypto_soft, &dev));
+    n = core_cert(got, sizeof got, 255u);
+    TEST_ASSERT_TRUE(contains(got, n, NOT_SECURE, sizeof NOT_SECURE));
+    TEST_ASSERT_FALSE(contains(got, n, HW_FLAGS, sizeof HW_FLAGS));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_init(&tfw_dice_crypto_soft, &hw));
+    n = core_cert(got, sizeof got, 255u);
+    TEST_ASSERT_FALSE(contains(got, n, NOT_SECURE, sizeof NOT_SECURE));
+    TEST_ASSERT_TRUE(contains(got, n, HW_FLAGS, sizeof HW_FLAGS));
+}
+
 static void test_soft_alias_sign_verifies_under_the_alias_pub_only(void)
 {
     uint8_t sig[64], pub[64];
@@ -362,7 +385,7 @@ static void test_before_init_and_after_clear_is_not_provisioned(void)
 
 static void test_a_null_provider_or_input_is_refused(void)
 {
-    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
 
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, init_with(NULL));
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_core_init(&COUNTING, NULL));
@@ -545,7 +568,7 @@ static void test_soft_attest_is_the_soft_tier_frame_signed_by_deviceid(void)
 static void test_attest_names_the_tier_and_signs_the_providers_hash(void)
 {
     uint8_t frame[TFW_ATTEST_LEN], digest[32];
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SECURE_ELEMENT };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SECURE_ELEMENT, 0u };
 
     s_mark = 1u;
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_init(&COUNTING, &in));
@@ -813,6 +836,7 @@ int main(void)
     RUN_TEST(test_soft_deviceid_pub_is_the_pinned_point);
     RUN_TEST(test_soft_alias_pub_is_the_cdi_derived_key);
     RUN_TEST(test_soft_alias_cert_is_the_reference_chain);
+    RUN_TEST(test_dev_inputs_keep_not_secure_on_the_trustzone_tier);
     RUN_TEST(test_soft_alias_sign_verifies_under_the_alias_pub_only);
     RUN_TEST(test_before_init_and_after_clear_is_not_provisioned);
     RUN_TEST(test_a_null_provider_or_input_is_refused);

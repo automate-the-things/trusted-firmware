@@ -41,7 +41,11 @@ tfw_status_t tfw_dice_partition_inputs(void)
     uint8_t      cdi[32];
     uint8_t      ueid[TFW_ATTEST_ID_LEN];
     uint8_t      fw_hash[32];
-    tfw_dice_inputs_t in = { uds, cdi, ueid, fw_hash, TFW_CRYPTO_TRUSTZONE };
+    /* The key sits in the Crypto partition (the TrustZone tier, as CAPS says),
+     * but the UDS and CDI are fixed public values: dev_inputs keeps the
+     * signed certificate's development provenance (notSecure, the software
+     * root type) whatever tier CAPS reports (SPEC.md). */
+    tfw_dice_inputs_t in = { uds, cdi, ueid, fw_hash, TFW_CRYPTO_TRUSTZONE, 1u };
     tfw_status_t st;
 
     /* A read the linker cannot drop, so --gc-sections keeps the marker. */
