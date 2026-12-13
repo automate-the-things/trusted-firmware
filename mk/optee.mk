@@ -150,6 +150,29 @@ optee-qemu: optee-tools
 	@touch $(OPTEE_BUILT)
 	@echo "optee-qemu: OP-TEE $(OPTEE_RELEASE) is built in $(OPTEE_ROOT)"
 
+# Build once per CI run (#1594): over a restored stack optee-qemu rebuilds only the root filesystem (the TAs and tfw-ta-check, OPTEE_OVERLAY).
+# The key of what it built from: the stack's inputs, the vault heap and every file under optee/.
+OPTEE_TFW_KEY = $(shell { printf '%s %s\n' '$(OPTEE_STACK_INPUTS)' '$(OPTEE_VAULT_DATA_SIZE)'; \
+                  cd $(CURDIR) && find optee -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; } | sha256sum | cut -c1-12)
+OPTEE_PREBUILT_STAMP = $(OPTEE_ROOT)/.tfw-prebuilt
+OPTEE_PREBUILT ?=
+
+## optee-qemu-pack: after optee-qemu, write to stdout a tar of what it rebuilt over the stack (the root filesystem, OPTEE_OVERLAY), stamped with OPTEE_TFW_KEY
+optee-qemu-pack:
+	@[ -f $(OPTEE_BUILT) ] || { echo "$@: no optee-qemu build in $(OPTEE_ROOT)" >&2; exit 1; }
+	@echo '$(OPTEE_TFW_KEY)' > $(OPTEE_PREBUILT_STAMP)
+	@tar -C $(OPTEE_ROOT) -cf - .tfw-prebuilt out-br/images/rootfs.cpio.gz tfw/overlay
+
+## optee-qemu-unpack: put OPTEE_PREBUILT, optee-qemu-pack's tar, over the restored stack, so the integration tests boot it with no optee-qemu; refuses a tar of other TA sources
+optee-qemu-unpack:
+	$(optee-cache-check)
+	@[ -f $(OPTEE_BUILT) ] || { echo "$@: no restored stack in $(OPTEE_ROOT)"; exit 1; }
+	@[ -f '$(OPTEE_PREBUILT)' ] || { echo "$@: OPTEE_PREBUILT='$(OPTEE_PREBUILT)' is no file"; exit 1; }
+	@got=$$(tar -xOf '$(OPTEE_PREBUILT)' .tfw-prebuilt) && [ "$$got" = '$(OPTEE_TFW_KEY)' ] || { \
+	   echo "$@: $(OPTEE_PREBUILT) was built from key '$$got', not this tree's $(OPTEE_TFW_KEY)"; exit 1; }
+	@tar -C $(OPTEE_ROOT) -xf '$(abspath $(OPTEE_PREBUILT))'
+	@echo "$@: the optee-qemu build $(OPTEE_TFW_KEY) is in $(OPTEE_ROOT)"
+
 ## optee-run: boot the OP-TEE stack on QEMU virt headless, OPTEE_SHARE mounted, and exit with OPTEE_GUEST_CMD's status
 optee-run:
 	$(optee-cache-check)
@@ -264,5 +287,5 @@ $(OPTEE_TOOLS): $(OPTEE_SYNCED)
 	@$(OPTEE_MAKE) toolchains
 	@touch $@
 
-.PHONY: optee-pin optee-stack-key optee-tools optee-qemu optee-run integration-test-optee \
+.PHONY: optee-pin optee-stack-key optee-tools optee-qemu optee-qemu-pack optee-qemu-unpack optee-run integration-test-optee \
         integration-test-optee-xtest integration-test-optee-tachk
