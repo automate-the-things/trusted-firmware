@@ -4047,6 +4047,7 @@ static int bridge_copy(int fd)
         }
         n = w5x_model_peer_recv(buf, (uint16_t)sizeof buf);
         if (n > 0u) {
+            tfw_bridge_trace('>', (double)avr->cycle / 16e6, buf, n);
             if (tfw_bridge_write(fd, buf, n) != 0) {
                 printf("  the listener went away mid-write\n");
                 return 0;
@@ -4056,11 +4057,13 @@ static int bridge_copy(int fd)
         r = tfw_bridge_read(fd, buf, sizeof buf);
         if (r < 0) {
             printf("  the listener closed the connection\n");
+            tfw_bridge_trace_note((double)avr->cycle / 16e6, "listener closed");
             w5x_model_peer_close();
             run_cycles(BRIDGE_SLICE);
             return 1;
         }
         if (r > 0) {
+            tfw_bridge_trace('<', (double)avr->cycle / 16e6, buf, (size_t)r);
             w5x_model_peer_send(buf, (uint16_t)r);
             idle_until = time(NULL) + BRIDGE_IDLE_S;
         }
@@ -4123,6 +4126,7 @@ static void test_the_mega_enrols_over_a_bridge(elf_firmware_t *boot, elf_firmwar
         return;
     }
     w5x_model_peer_accept();
+    tfw_bridge_trace_note((double)avr->cycle / 16e6, "accepted");
     eth_accepts++;
     check(bridge_copy(fd), "the bridge carries the connection until a side closes it");
     tfw_bridge_close(fd);
