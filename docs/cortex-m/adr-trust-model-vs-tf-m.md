@@ -246,7 +246,7 @@ L2 say.
     RRAM (about 1.49 MiB, not 1.5 MB) and RAM up to 256 KB. The per-part figure
     was not confirmed from the section read.
   - **STM32H573:** 2 MB and 640 KB match ST's product page, but not the
-    datasheet DS14053, which could not be retrieved. The figure is not confirmed.
+    datasheet DS14121, which could not be retrieved. The figure is not confirmed.
   - **RP2350:** 520 KB of SRAM is confirmed (product brief RP-008374-DS-1).
     "External flash" is 4 MB on the Pico 2 W. The RP2350A has no internal flash,
     and the RP2354 variants carry 2 MB stacked.

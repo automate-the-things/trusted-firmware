@@ -75,7 +75,7 @@ CI runs. "none" means this audit found no test that proves it.
 8. Done (#618), on main: row 45, the ESP32 trial's 60 s deadline, `test/unit/test_esp_ota.c: test_a_confirm_does_not_stop_the_deadline_reset` and `test/unit/test_esp_ota.c: test_no_confirm_at_the_deadline_resets_into_the_rollback`.
 9. Cortex-M33 under TF-M: `0x68`–`0x6E` mapped onto PSA Firmware Update, the trailer beside MCUboot's signature; owner question 8 first.
 10. i.MX 95 M7 under AHAB, the trailer beside the container signature; with #15 and trusted-imx95.
-11. ESP32-P4 eFuse anti-rollback on the board; hardware, and owner question 9. The board's floor is the software record in `tfw_floor` meanwhile (row 46); the fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off by default.
+11. ESP32-P4 eFuse anti-rollback on the board; hardware, and owner question 9, which owner ruling 1881 (2026-12-09) answers: no fuse burn on any board until the first v1 release candidate, after a fuse simulation tier. The board's floor is the software record in `tfw_floor` meanwhile (row 46); the fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off by default.
 12. Bench reflash of every board with a board-id image (the Nano waits on the ISP cabling question); hardware.
 13. The seams in go-trusted-platform, go-quicbaas, qrdb and go-xkms, and `tfwprov` placing go-xkms's key once its row lands; other projects.
 14. The W5500 on a real network; hardware.
