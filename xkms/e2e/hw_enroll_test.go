@@ -70,6 +70,11 @@ const (
 	// notSecure, and with no DeviceID given the registry takes the device's
 	// own (deviceIDFromAttestation). Unset, a soft root is refused.
 	envSoftRoot = "TFW_HW_SOFT_ROOT"
+	// envListenReady is a path (a file or a FIFO) a TCP run writes the port
+	// it listens on to, in decimal and a newline, once it listens: a caller
+	// that names port 0 learns the port the kernel bound and hands it to the
+	// board (make integration-test-boot-enrol). Unset, nothing is written.
+	envListenReady = "TFW_HW_LISTEN_READY"
 )
 
 // defaultConnectWait covers a board's boot, its link coming up and its first
@@ -199,14 +204,35 @@ func acceptTCPBoard(t *testing.T, addr string) *tfw.Device {
 	}
 	raw, err := net.Listen("tcp", addr)
 	require.NoError(t, err, "listening on %s", addr)
+	if path := os.Getenv(envListenReady); path != "" {
+		require.NoError(t, publishListenPort(path, raw.Addr()), "%s", envListenReady)
+	}
 	ln := tfw.NewListener(raw)
 	t.Cleanup(func() { _ = ln.Close() })
 	require.NoError(t, raw.(*net.TCPListener).SetDeadline(time.Now().Add(connectWait)))
 	eth, err := ln.Accept()
 	require.NoError(t, err, "no device connected to %s within %s: check the board's network block names "+
-		"this address as its endpoint, and raise %s if it boots slowly", addr, connectWait, envConnectWait)
+		"this address as its endpoint, and raise %s if it boots slowly", raw.Addr(), connectWait, envConnectWait)
 	t.Cleanup(func() { _ = eth.Close() })
 	return eth.Device
+}
+
+// publishListenPort writes the port a listener bound to path (envListenReady).
+// The listener is up before this runs, so a board told this port connects.
+func publishListenPort(path string, addr net.Addr) error {
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("listening on a %T, not TCP", addr)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(f, "%d\n", tcp.Port); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func operatorDeviceID(t *testing.T, _ *diceElement) *ecdsa.PublicKey {
@@ -504,6 +530,25 @@ func runHardwareEnrollment(t *testing.T) []*runRecord {
 // TestEnrollTargetsTransportFromDevice pins the rule `make hw-enroll` documents:
 // the form of DEVICE picks the transport, and an unset DEVICE runs the
 // simulator over both.
+// TestPublishListenPortNamesTheBoundPort: a run told to listen on port 0
+// writes the port the kernel bound, and a dial to that port reaches the
+// listener (make integration-test-boot-enrol hands it to the harness).
+func TestPublishListenPortNamesTheBoundPort(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	path := filepath.Join(t.TempDir(), "listen-ready")
+	require.NoError(t, publishListenPort(path, ln.Addr()))
+	written, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.True(t, strings.HasSuffix(string(written), "\n"), "%q", written)
+	port := strings.TrimSuffix(string(written), "\n")
+	require.Equal(t, fmt.Sprint(ln.Addr().(*net.TCPAddr).Port), port)
+	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", port))
+	require.NoError(t, err, "nothing listens on the published port")
+	_ = conn.Close()
+}
+
 func TestEnrollTargetsTransportFromDevice(t *testing.T) {
 	for _, tc := range []struct {
 		device string
