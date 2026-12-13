@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: commercial
+"""integration-test-boot-enrol (mk/boot.mk, #55) stays on the in-process
+ACME server and reaps its listener when the harness fails (make scripts-test).
+
+The recipe runs with MAKE pointed at a stub, so no firmware, simulator or Go
+test runs: the stub records each sub-make's arguments, fails the harness at
+once and keeps the hw-enroll listener (and a child of it) waiting, as a
+listener in CONNECT_WAIT does."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+
+SCRUB = ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "MAKEOVERRIDES", "BOARD", "CRYPTO", "ETH", "DEVICE")
+
+STUB = """#!%s
+import json, os, subprocess, sys
+out = os.environ["STUB_OUT"]
+args = sys.argv[1:]
+if "hw-enroll" in args:
+    child = subprocess.Popen(["sleep", "300"])
+    with open(os.path.join(out, "enrol.json"), "w") as f:
+        json.dump({"args": args, "child": child.pid}, f)
+    child.wait()
+    sys.exit(0)
+if "boot-harness-run" in args:
+    import time
+    while not os.path.exists(os.path.join(out, "enrol.json")):
+        time.sleep(0.05)
+    sys.exit(3)
+sys.exit(0)
+"""
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    # A zombie not yet reaped by init still answers kill(0): read its state.
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+    except OSError:
+        return False
+
+
+class TestBootEnrolTarget(unittest.TestCase):
+    def test_external_acme_never_reached_and_listener_reaped(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = os.path.join(tmp, "make-stub")
+            with open(stub, "w") as f:
+                f.write(STUB % sys.executable)
+            os.chmod(stub, 0o755)
+            env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+            # A bench environment that names an external ACME server and a device.
+            env.update(STUB_OUT=tmp, ACME_DIRECTORY="https://acme.example.invalid/directory",
+                       ACME_ROOTS="/nonexistent/roots.pem", DEVICEID="04" + "11" * 64)
+            began = time.monotonic()
+            try:
+                run = subprocess.run(["make", "--no-print-directory", "integration-test-boot-enrol",
+                                      "MAKE=" + stub, "BUILD_DIR=" + os.path.join(tmp, "build")],
+                                     cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                self.fail("the recipe waited on the listener after the harness failed")
+            took = time.monotonic() - began
+            self.assertNotEqual(0, run.returncode, run.stdout + run.stderr)
+            self.assertIn("harness rc=3", run.stdout)
+            self.assertLess(took, 30, "the listener was not killed on harness failure")
+            with open(os.path.join(tmp, "enrol.json")) as f:
+                enrol = json.load(f)
+            args = enrol["args"]
+            for empty in ("ACME_DIRECTORY=", "ACME_ROOTS=", "DEVICEID="):
+                self.assertIn(empty, args)
+            self.assertIn("DEVICE=127.0.0.1:47055", args)
+            deadline = time.monotonic() + 5
+            while alive(enrol["child"]) and time.monotonic() < deadline:
+                time.sleep(0.1)
+            self.assertFalse(alive(enrol["child"]), "the listener's child survived")
+
+
+if __name__ == "__main__":
+    unittest.main()
