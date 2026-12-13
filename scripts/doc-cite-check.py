@@ -13,21 +13,25 @@ vendor text).
 
 A cited C test is one a .c or .h file defines, `void test_x(...) {` with its
 body, read with comments, the text of string and character literals and
-`#if 0` code blanked. A definition alone proves nothing: the test counts
+the code of a branch a constant `#if` drops (`#if 0`, `#if (0)`, `#if !1`)
+blanked. A definition alone proves nothing: the test counts
 only with evidence that it runs. A citation's clause is the part of its
 line between `;`, `|` or sentence ends; every C file the clause names
 binds every citation in it (`test_x.c`: `test_a`, `test_b`). A named file
-that does not exist is a miss. When the clause names test sources (C files
-with a test or a main), the citation is the definitions those files are or
-include, and a miss when there is none: it is never resolved by searching
-elsewhere, so a board's removed test never falls back to another board's.
+that does not exist is a miss. When the clause names test files (C files
+with a test or a main, `test_*` files, or files only such sources include,
+like a suite's cases.h, even with no test left in them), the citation is
+the definitions those files are or include, and a miss when there is none:
+it is never resolved by searching elsewhere, so a board's removed test
+never falls back to another board's.
 A clause naming no test source cites every definition of the name, and
 each needs its evidence. Anything ambiguous is no evidence: an #include two
-files tie for (the build's -I flags pick one), a call or a registration two
-definitions could satisfy. The evidence is:
+files could satisfy (the build's -I order picks one, never the nearer
+directory), a call or a registration two definitions could satisfy. The evidence is:
 
-  - without --ran: a `main` registers it, `RUN_TEST(test_x`, or calls it,
-    `test_x(` (the simavr boot_harness.c calls its tests directly), in main
+  - without --ran: a `main` registers it, `RUN_TEST(test_x` or a macro
+    that does (`#define RUN_CASE(f) RUN_TEST(f)`, its own or an included
+    file's), or calls it, `test_x(` (the simavr boot_harness.c calls its tests directly), in main
     or in a function main reaches by calls (a name only mentioned, its
     address taken, is not followed). A call binds to the calling file's
     function, else the one included file's, else the one non-static C
@@ -43,7 +47,9 @@ definitions could satisfy. The evidence is:
     it does not list is never read, so a stale output proves nothing. Unity
     names the file of the main that called UNITY_BEGIN, so a test is
     host-run when a main that registers it (as above) is named by a result
-    line or is a .c whose name is a listed binary's; it then counts only
+    line, or is a .c whose name is a listed binary's or a $(HOST_DIR)
+    binary's a make file names (a suite dropped from host-test's list keeps
+    its rule, so it still needs its PASS); it then counts only
     with a PASS line for the name from such a main, which covers a suite
     split across main.c and cases.c. IGNORE does not count; FAIL already
     fails host-test. A test no host-run main registers (an integration,
@@ -69,6 +75,7 @@ writing and registering the test the clause needs.
 Usage: doc-cite-check.py [--root DIR] [--ran RESULT.out]...
 """
 
+import ast
 import os
 import re
 import subprocess
@@ -90,9 +97,18 @@ CALL = re.compile(r"\b(?!(?:if|while|for|switch|return|sizeof)\b)([A-Za-z_]\w*)\
 C_TOKEN = re.compile(r'//[^\n]*|/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\\n])*"?|\'(?:\\.|[^\'\\\n])*\'?', re.S)
 CLAUSE_END = re.compile(r"[;|]|\.\s")
 PP_COND = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
+# An #if condition the check evaluates: integer literals and operators only.
+PP_CONST = re.compile(r"^[\s()!~0-9a-fA-FxXuUlL&|=<>+\-*/%^]+$")
+PP_NUM_SUFFIX = re.compile(r"\b((?:0[xX][0-9a-fA-F]+)|[0-9]+)[uUlL]+\b")
+PP_NODES = (ast.Expression, ast.BoolOp, ast.UnaryOp, ast.BinOp, ast.Compare, ast.Constant,
+            ast.And, ast.Or, ast.Not, ast.Invert, ast.UAdd, ast.USub, ast.Add, ast.Sub,
+            ast.Mult, ast.FloorDiv, ast.Div, ast.Mod, ast.LShift, ast.RShift, ast.BitAnd,
+            ast.BitOr, ast.BitXor, ast.Eq, ast.NotEq, ast.Lt, ast.LtE, ast.Gt, ast.GtE)
 INCLUDE_LINE = re.compile(r"[ \t]*#[ \t]*include\b")
 # A C file a citing line names: `test/unit/test_x.c`, `cases.h`.
 C_PATH = re.compile(r"(?<![\w./-])([\w./-]+\.[ch])(?![\w.])")
+# A function-like macro: #define NAME(params) body (continued lines too).
+C_MACRO = re.compile(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)\(([^()]*)\)((?:\\\n|[^\n])*)", re.M)
 C_INCLUDE = re.compile(r'^\s*#\s*include\s*["<]([^">]+)[">]', re.M)
 # Unity: file:line:test_x:PASS  (FAIL and IGNORE may carry a message).
 # Unity names a test with any C identifier (emit_alias_cert), not only the
@@ -112,6 +128,8 @@ SOURCE_EXTS = {".go", ".py"}
 WORD = re.compile(r"[A-Za-z0-9_]+")
 # make: NAME =, :=, ::=, :::=, +=, ?=, != (with override/export), not a rule.
 MAKE_ASSIGN = re.compile(r"^\s*(?:(?:override|export|private)\s+)*[^:#=\s]+\s*(?::{1,3}|[+?!])?=")
+# A host-test binary a make file builds or lists: $(HOST_DIR)/test_x.
+HOST_BIN = re.compile(r"\$\(HOST_DIR\)/([A-Za-z0-9_-]+)(?![\w./%-])")
 MAKE_PATH = re.compile(r"/([A-Za-z0-9_]+)(?![A-Za-z0-9_./-])")
 EXCLUDED_DOC_DIRS = ("docs/plans/", "docs/reference/")
 SKIP_WALK = {".git", "build", "node_modules"}
@@ -164,6 +182,28 @@ def strip_c(text):
     return drop_disabled(C_TOKEN.sub(blank, text))
 
 
+def pp_const(cond):
+    """"0" or "1" when an #if condition is a constant expression of integer
+    literals (`0`, `(0)`, `!1`, `0 && X`... not: a macro or defined() makes
+    it unknown), else None."""
+    if not PP_CONST.match(cond):
+        return None
+    expr = re.sub(r"\b0([0-7]+)\b", r"0o\1", PP_NUM_SUFFIX.sub(r"\1", cond))
+    expr = expr.replace("&&", " and ").replace("||", " or ").replace("/", "//")
+    expr = re.sub(r"!(?!=)", " not ", expr)
+    try:
+        tree = ast.parse(expr.strip(), mode="eval")
+    except SyntaxError:
+        return None
+    if not all(isinstance(n, PP_NODES) for n in ast.walk(tree)):
+        return None
+    try:
+        value = eval(compile(tree, "<if>", "eval"), {"__builtins__": {}})
+    except (ArithmeticError, ValueError, TypeError):
+        return None
+    return "1" if value else "0"
+
+
 def drop_disabled(code):
     """code without the lines of a branch the preprocessor never keeps:
     `#if 0`, the `#else`/`#elif` after a taken `#if 1`. A condition on a
@@ -173,7 +213,7 @@ def drop_disabled(code):
         m = PP_COND.match(line)
         if m:
             word, cond = m.group(1), m.group(2).strip()
-            const = cond if cond in ("0", "1") and word in ("if", "elif") else None
+            const = pp_const(cond) if word in ("if", "elif") else None
             if word in ("if", "ifdef", "ifndef"):
                 state = {"0": "off", "1": "on"}.get(const, "any")
                 stack.append([state, state == "on", state == "any"])
@@ -215,6 +255,30 @@ def functions(code):
     return found
 
 
+def macro_args(text, macro, index):
+    """The plain names every use of macro in text passes at index (nested
+    parentheses kept together, commas inside them not splitting)."""
+    found = set()
+    for m in re.finditer(r"\b%s\s*\(" % re.escape(macro), text):
+        depth, args, cur = 0, [], []
+        for ch in text[m.end():]:
+            if ch == "(":
+                depth += 1
+            elif ch == ")" and depth == 0:
+                args.append("".join(cur).strip())
+                break
+            elif ch == ")":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                args.append("".join(cur).strip())
+                cur = []
+                continue
+            cur.append(ch)
+        if index < len(args) and re.fullmatch(r"[A-Za-z_]\w*", args[index]):
+            found.add(args[index])
+    return found
+
+
 def make_words(text):
     """The words of a makefile's rule lines and recipes, without comments
     or variable assignments."""
@@ -245,6 +309,7 @@ class CTree:
         self.statics = {}   # file -> {static function}
         self.by_base = {}   # basename -> [file]
         self.where = {}     # function -> {file}
+        self.macros = {}    # file -> [(macro, [param], body)]
         for rel in files:
             if os.path.splitext(rel)[1] in C_EXTS:
                 code = strip_c(read(root, rel))
@@ -252,6 +317,8 @@ class CTree:
                 self.by_base.setdefault(os.path.basename(rel), []).append(rel)
                 for static, name in C_DEF.findall(code):
                     self.defs.setdefault(name, {})[rel] = bool(static)
+                self.macros[rel] = [(m, [p.strip() for p in params.split(",")], body)
+                                    for m, params, body in C_MACRO.findall(code)]
                 fs = self.funcs[rel] = {}
                 st = self.statics[rel] = set()
                 for fname, body, static in functions(code):
@@ -263,21 +330,26 @@ class CTree:
         self._includes = {}
         self._reach = {}
         self._regs = {}
+        self._wraps = {}
 
     def resolve(self, rel, inc):
         """The tree file `#include "inc"` in rel names: the path beside rel,
-        else the one file whose path ends in inc nearest to rel; none when
-        two tie (the build's -I flags pick one, which the check cannot see)."""
+        else the one file whose path ends in inc; none when two do (the
+        build's -I order picks one, which the check cannot see: a nearer
+        directory is no evidence)."""
         beside = os.path.normpath(os.path.join(os.path.dirname(rel), inc)).replace(os.sep, "/")
         if beside in self.code:
             return [beside]
         found = [f for f in self.by_base.get(os.path.basename(inc), ())
                  if f == inc or f.endswith("/" + inc)]
-        if len(found) < 2:
-            return found
-        near = {f: len(os.path.commonprefix([f.split("/"), rel.split("/")])) for f in found}
-        best = [f for f in found if near[f] == max(near.values())]
-        return best if len(best) == 1 else []
+        return found if len(found) == 1 else []
+
+    def direct(self, rel):
+        """The paths of the files rel includes itself."""
+        if rel not in self._direct:
+            self._direct[rel] = {p for inc in C_INCLUDE.findall(self.code.get(rel, ""))
+                                 for p in self.resolve(rel, inc)}
+        return self._direct[rel]
 
     def includes(self, rel):
         """The paths of every file rel includes, directly or through another
@@ -286,10 +358,7 @@ class CTree:
             seen, todo = set(), [rel]
             while todo:
                 f = todo.pop()
-                if f not in self._direct:
-                    self._direct[f] = {p for inc in C_INCLUDE.findall(self.code.get(f, ""))
-                                       for p in self.resolve(f, inc)}
-                for p in self._direct[f] - seen:
+                for p in self.direct(f) - seen:
                     seen.add(p)
                     todo.append(p)
             seen.discard(rel)
@@ -338,6 +407,34 @@ class CTree:
         ext = [f for f, static in defs.items() if not static and f.endswith(".c")]
         return ext[0] if len(ext) == 1 else None
 
+    def wrappers(self, rel):
+        """{macro: argument index} for every function-like macro rel sees
+        (its own or an included file's) that registers or calls the test its
+        argument at that index names: `#define RUN_CASE(f) RUN_TEST(f)`,
+        through other such macros too. Two visible definitions of a macro
+        that disagree leave it out."""
+        if rel not in self._wraps:
+            defs = {}
+            for f in [rel] + sorted(self.includes(rel)):
+                for m, params, body in self.macros.get(f, ()):
+                    defs.setdefault(m, set()).add((tuple(params), body))
+            defs = {m: next(iter(d)) for m, d in defs.items() if len(d) == 1}
+            wraps, grown = {}, True
+            while grown:
+                grown = False
+                for m, (params, body) in defs.items():
+                    if m in wraps:
+                        continue
+                    for i, p in enumerate(params):
+                        if p and re.fullmatch(r"[A-Za-z_]\w*", p) and (
+                                re.search(r"\bRUN_TEST\s*\(\s*%s\b|\b%s\s*\(" % (p, p), body)
+                                or any(p in macro_args(body, w, j) for w, j in wraps.items())):
+                            wraps[m] = i
+                            grown = True
+                            break
+            self._wraps[rel] = wraps
+        return self._wraps[rel]
+
     def registrations(self, main_file, name):
         """The definitions of name that functions main_file's main reaches
         register with RUN_TEST or call."""
@@ -346,7 +443,11 @@ class CTree:
             rx = re.compile(r"\bRUN_TEST\s*\(\s*%s\b|\b%s\s*\(" % (name, name))
             found = set()
             for f, fn in self.reached(main_file):
-                if name in self.code[f] and any(rx.search(b) for b in self.funcs[f][fn]):
+                if name not in self.code[f]:
+                    continue
+                wraps = self.wrappers(f).items()
+                if any(rx.search(b) or any(name in macro_args(b, w, i) for w, i in wraps)
+                       for b in self.funcs[f][fn]):
                     d = self.bind(f, name)
                     if d:
                         found.add(d)
@@ -359,6 +460,16 @@ class CTree:
     def runners_of(self, name, rel):
         """The files whose main registers the definition of name in rel."""
         return [m for m in self.mains() if rel in self.registrations(m, name)]
+
+    def test_file(self, rel):
+        """A file a citation's clause can name as the test's own: a test
+        source, a `test_*` file, or a file only test sources include (a
+        suite's cases.h), even with no test left in it."""
+        tests = self.test_sources()
+        if rel in tests or os.path.basename(rel).startswith("test_"):
+            return True
+        users = [f for f in self.code if rel in self.direct(f)]
+        return bool(users) and all(f in tests for f in users)
 
     def test_sources(self):
         """Every C file that defines a test or a main."""
@@ -449,14 +560,13 @@ def cited_defs(line, span, defs, ctree):
     definitions those files are or include, or none and a miss: it never
     falls back to a same-named test elsewhere. A clause naming no test
     source cites every definition."""
-    tests = ctree.test_sources()
     cited, missing = set(), []
     for p in own_paths(line, span):
         found = [p] if p in ctree.code else [f for f in ctree.by_base.get(os.path.basename(p), ())
                                              if f.endswith("/" + p)]
         if not found:
             missing.append("the citation names %s, which does not exist" % p)
-        cited.update(f for f in found if f in tests)
+        cited.update(f for f in found if ctree.test_file(f))
     if not cited:
         return ([] if missing else sorted(defs)), missing
     covered = sorted(f for f in defs if any(f == c or f in ctree.includes(c) for c in cited))
@@ -474,11 +584,14 @@ def misses(root, results=None):
     passed, sources, binaries = set(), set(), set()
     if results is not None:
         passed, sources, binaries = ran_tests(root, results)
+    host_bins = {b for rel in files if is_make_file(rel) for b in HOST_BIN.findall(read(root, rel))}
 
     def host_runner(m):
-        """A main host-test ran: a result line names it, or a listed
-        binary has its name."""
-        return m in sources or os.path.splitext(os.path.basename(m))[0] in binaries
+        """A main host-test owns: a result line names it, a listed binary
+        has its name, or the make files build a $(HOST_DIR) binary of its
+        name, whether or not host-test still lists and ran it."""
+        stem = os.path.splitext(os.path.basename(m))[0]
+        return m in sources or stem in binaries or stem in host_bins
 
     def failure(name, f):
         runners = ctree.runners_of(name, f)
