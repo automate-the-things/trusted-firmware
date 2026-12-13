@@ -122,6 +122,15 @@ else
 	  TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) $$pkgs
 endif
 
+## xkms-test-v1: the version-1 leg: field-link and enrolment tests on simulators built with TFWSIM_ALIAS_TMPL=v1
+XKMS_V1_BUILD_DIR ?= build/tmpl-v1
+xkms-test-v1:
+	@$(MAKE) --no-print-directory BUILD_DIR=$(XKMS_V1_BUILD_DIR) TFWSIM_ALIAS_TMPL=v1 tfwsim tfwsim-atecc608a
+	@cd $(XKMS_DIR) && TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR=$(abspath $(XKMS_V1_BUILD_DIR)/host) \
+	  $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) -run '^TestFieldLink' ./avr
+	@cd $(XKMS_DIR) && TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR=$(abspath $(XKMS_V1_BUILD_DIR)/host) \
+	  $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '^TestHardwareEnrollment$$' ./e2e
+
 ## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root
 xkms-e2e-soft: tfwsim-auto tfwsim-atecc608a
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) \
@@ -171,5 +180,5 @@ go-tags-bridge-prereqs:
 verify-vectors:
 	@./scripts/verify-vectors.sh
 
-.PHONY: sdk-build sdk-test sdk-coverage hw-test api-doc-check sdk-lint sdk-verify verify-vectors xkms-test xkms-e2e-soft xkms-coverage hw-enroll \
+.PHONY: sdk-build sdk-test sdk-coverage hw-test api-doc-check sdk-lint sdk-verify verify-vectors xkms-test xkms-test-v1 xkms-e2e-soft xkms-coverage hw-enroll \
         go-tags-selftest go-tags-bridge-prereqs

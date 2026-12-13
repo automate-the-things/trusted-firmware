@@ -11,8 +11,8 @@ package avr
 // version-1 frames in device_attest_vectors_test.go. Captured by
 // testdata/record/record_test.go, run as
 //
-//	make tfwsim-atecc608a TFWSIM_ALIAS_TMPL=v2
-//	cd xkms && TFWSIM_ALIAS_TMPL=v2 TFWSIM_DIR=$PWD/../build/host go test -tags tfwsim -count=1 -v ./avr/testdata/record
+//	make tfwsim-atecc608a
+//	cd xkms && TFWSIM_DIR=$PWD/../build/host go test -tags tfwsim -count=1 -v ./avr/testdata/record
 //
 // and pasted verbatim; the same rules as the version-1 frames hold (literals,
 // replaced whole, never to make a failing test pass). Both answer
@@ -24,6 +24,8 @@ package avr
 //     the record to five entries (the signal, the decision, three actions),
 //     and recV2GrownRecord the five HSM_RECORD_READ answers beside them:
 //     count, dropped (LE16), at (LE32), kind, what, result.
+//   - recV2GrownAttestCSRHex is the ATTEST_CSR answer after the grown
+//     certificate, the version-2 possession request's signature.
 
 var recV2EmptyAttestCertPages = []string{
 	"0063023082025f30820204a00302010202087dbfb1d106fe27ba300a06082a8648ce3d0403023017311530130603550403130c746677204465766963654944",
@@ -60,3 +62,11 @@ var recV2GrownRecord = []string{
 	"0500001e000000030300",
 	"0500001e000000030600",
 }
+
+// recV2GrownAttestCSRHex is the ATTEST_CSR answer beside
+// recV2GrownAttestCertPages: the device's signature over the possession
+// request go-xkms builds from that certificate's version-2 claims set
+// (eat_profile and submods, go-xkms#2569) and DICENonce(recKeyAuth).
+const recV2GrownAttestCSRHex = "" +
+	"ea1ea880a983857945831bc0a13c515e2b9509ca0e18be80a897a1acd22bd982" +
+	"110d8637f3527ee6b106fab8894bfac43d2f923feef4e8410afb9044427a6986"

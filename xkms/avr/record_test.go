@@ -7,6 +7,7 @@ package avr
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"sync"
 	"testing"
 	"time"
@@ -171,9 +172,12 @@ func TestAttestKeyReadsNoRecordFromAVersion1Device(t *testing.T) {
 // Over the network link the device refuses HSM_RECORD_READ (the Ethernet
 // allow-list, src/proto/link_eth.h, keeps it serial-only), so a backend told
 // it is on that link sends no record read: the version-2 chain is still
-// verified and returned, with no record beside it.
+// verified and returned, with no record beside it, and the enrolment goes on
+// past AttestKey: the device signs the version-2 possession request (its
+// eat_profile and submods, go-xkms#2569) and go-xkms accepts it.
 func TestAttestKeyReadsNoRecordOverTheNetworkLink(t *testing.T) {
-	link := v2Link(t, recV2GrownAttestCertPages, recV2GrownRecord)
+	link := v2Link(t, recV2GrownAttestCertPages, recV2GrownRecord).
+		answer(tfw.CmdAttestCSR, unhex(t, recV2GrownAttestCSRHex))
 	cfg := testConfig()
 	cfg.Attestation = &AttestationConfig{DeviceIDKey: unhex(t, recDeviceIDSPKIHex), NetworkLink: true}
 	b, err := NewBackend(context.Background(), cfg, newTestDevice(link))
@@ -186,6 +190,20 @@ func TestAttestKeyReadsNoRecordOverTheNetworkLink(t *testing.T) {
 	assert.True(t, att.Anchored, "the version-2 chain is anchored by the DeviceID key")
 	assert.Nil(t, att.SecurityEvents, "the network link reads no record")
 	assert.Zero(t, count(commands(link), tfw.CmdHSMRecordRead), "no HSM_RECORD_READ frame on the network link")
+
+	// The approved image's reference comes from the separate version-1
+	// recording of the same image, never from this attestation.
+	verifier := recordedVerifier(t, provisioned(t, unhex(t, recDeviceIDSPKIHex)))
+	verified := verifyRecorded(t, verifier, att)
+	signer, err := b.PossessionSigner(att)
+	require.NoError(t, err)
+	der, err := deviceattest01.SignPossessionCSR(signer, att.Claims, att.Nonce)
+	require.NoError(t, err, "the device signed the version-2 request go-xkms builds, byte for byte")
+	csr := parseCSR(t, der)
+	require.NoError(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(recUeidHex), recordedApplicationReference(t)))
+	require.NoError(t, verified.BindCSRKey(csr))
+	assert.True(t, csr.PublicKey.(*ecdsa.PublicKey).Equal(recordedDeviceID(t)),
+		"the request is for the key the device attested")
 }
 
 func TestAttestKeyAcceptsAnEmptyRecord(t *testing.T) {
