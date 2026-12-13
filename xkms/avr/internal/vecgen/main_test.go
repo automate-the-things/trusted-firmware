@@ -96,15 +96,24 @@ func TestRunRefusesANameOutsideTheRoot(t *testing.T) {
 	if err := os.Symlink(outsideM, filepath.Join(root, "link.go")); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"../uccs_vectors.h", "sub/../../uccs_vectors.h", outside, "link.h"} {
-		if err := run(root, name, m); !isPathError(err) {
-			t.Errorf("%s: run = %v, want a path error", name, err)
+	// A name that is not local is refused by the lexical check itself
+	// (errNotUnderRoot), not by os.Root; a local symlink out of the root is
+	// refused by os.Root.
+	for _, name := range []string{"../uccs_vectors.h", "sub/../../uccs_vectors.h", outside} {
+		if err := run(root, name, m); !errors.Is(err, errNotUnderRoot) {
+			t.Errorf("%s: run = %v, want errNotUnderRoot", name, err)
 		}
 	}
-	for _, name := range []string{"../vectors_test.go", "sub/../../vectors_test.go", outsideM, "link.go"} {
-		if err := run(root, h, name); !isPathError(err) {
-			t.Errorf("mirror %s: run = %v, want a path error", name, err)
+	if err := run(root, "link.h", m); !isPathError(err) {
+		t.Errorf("link.h: run = %v, want a path error", err)
+	}
+	for _, name := range []string{"../vectors_test.go", "sub/../../vectors_test.go", outsideM} {
+		if err := run(root, h, name); !errors.Is(err, errNotUnderRoot) {
+			t.Errorf("mirror %s: run = %v, want errNotUnderRoot", name, err)
 		}
+	}
+	if err := run(root, h, "link.go"); !isPathError(err) {
+		t.Errorf("mirror link.go: run = %v, want a path error", err)
 	}
 	if !bytes.Equal(mustRead(t, outside), stale) {
 		t.Error("run rewrote a header outside the root")
@@ -152,7 +161,13 @@ func TestRunRefusedMirrorLeavesTheHeader(t *testing.T) {
 	if err := os.WriteFile(hp, stale, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{mp, "../root/" + filepath.Base(mp), "absent.go"} {
+	// A mirror that is read but cannot be spliced (no vecAliasCertHex)
+	// must leave the header as it is too.
+	malformed := filepath.Join(root, "malformed_test.go")
+	if err := os.WriteFile(malformed, []byte("package avr\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{mp, "../root/" + filepath.Base(mp), "absent.go", filepath.Base(malformed)} {
 		if err := run(root, filepath.Base(hp), name); err == nil {
 			t.Errorf("mirror %s: run returned nil", name)
 		}
@@ -192,6 +207,18 @@ func TestRunResolvesASymlinkBeforeDotDot(t *testing.T) {
 	}
 	if !bytes.Equal(mustRead(t, top), staleTop) {
 		t.Error("run rewrote vectors_test.go at the root")
+	}
+	// link/../../vectors_test.go is lexically not local, yet os.Root resolves
+	// link first and lands on vectors_test.go inside the root: only the
+	// lexical check refuses it.
+	if err := run(root, h, "link/../../vectors_test.go"); !errors.Is(err, errNotUnderRoot) {
+		t.Errorf("mirror link/../../vectors_test.go: run = %v, want errNotUnderRoot", err)
+	}
+	if err := run(root, "link/../../"+h, "fixtures/vectors_test.go"); !errors.Is(err, errNotUnderRoot) {
+		t.Errorf("header link/../../%s: run = %v, want errNotUnderRoot", h, err)
+	}
+	if !bytes.Equal(mustRead(t, top), staleTop) {
+		t.Error("run rewrote vectors_test.go at the root through link/../..")
 	}
 }
 
