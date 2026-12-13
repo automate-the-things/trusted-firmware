@@ -106,9 +106,12 @@ optee-stack-key:
 
 ## optee-tools: check the host packages OP-TEE's build needs, fetch the pinned release and its toolchains into OPTEE_CACHE
 # A cached stack synced under another stack key (other pins or flags, the same release) is removed first: it syncs and builds afresh.
+# No marker is a fresh sync; a marker it cannot read is refused, never taken for the current key (#1603).
 optee-tools:
 	$(optee-cache-check)
-	@k=$$(cat $(OPTEE_SYNCED) 2>/dev/null) || exit 0; [ "$$k" = '$(OPTEE_STACK_KEY)' ] || { \
+	@[ -e $(OPTEE_SYNCED) ] || [ -L $(OPTEE_SYNCED) ] || exit 0; k=$$(cat $(OPTEE_SYNCED)) || { \
+	   echo "$@: cannot read the sync marker $(OPTEE_SYNCED): remove it to sync afresh"; exit 1; }; \
+	[ "$$k" = '$(OPTEE_STACK_KEY)' ] || { \
 	   echo "$@: the stack in $(OPTEE_ROOT) is stack key '$$k', not this tree's $(OPTEE_STACK_KEY): removing it"; \
 	   rm -rf $(OPTEE_ROOT) $(OPTEE_REPO_DIR)/.tfw-fetched; }
 	@miss=0; \
@@ -190,7 +193,8 @@ optee-qemu-pack:
 	@tar -C $(OPTEE_ROOT) -cf - $(OPTEE_PREBUILT_FILES)
 
 ## optee-qemu-unpack: put OPTEE_PREBUILT, optee-qemu-pack's tar, over the restored stack, so the integration tests boot it with no optee-qemu; refuses a stack of other pins, a tar of other TA sources or one short of the payload
-# It stages the payload, drops the ready markers, moves each file in, and only then writes the markers back: a failure leaves no marker.
+# It stages the payload, refuses a member that is not a regular file (a symlink above all), drops the ready markers, moves each file in, and only then writes the markers back: a failure leaves no marker.
+# It removes the restored stack's TA and checker build outputs too: the stamp it installs vouches only for the payload, so a later optee-qemu rebuilds them from the tree (#1603).
 optee-qemu-unpack:
 	$(optee-cache-check)
 	@[ -f $(OPTEE_BUILT) ] || { echo "$@: no restored stack in $(OPTEE_ROOT)"; exit 1; }
@@ -203,7 +207,10 @@ optee-qemu-unpack:
 	   printf '%s\n' "$$list" | grep -qxF "$$m" || { echo "$@: $(OPTEE_PREBUILT) holds no $$m"; exit 1; }; done
 	@set -e; t=$$(mktemp -d $(OPTEE_ROOT)/.tfw-unpack.XXXXXX); trap 'rm -rf "$$t"' EXIT; \
 	tar -C "$$t" -xf '$(abspath $(OPTEE_PREBUILT))' $(OPTEE_PREBUILT_FILES); \
+	for m in $(OPTEE_PREBUILT_FILES); do [ -f "$$t/$$m" ] && [ ! -L "$$t/$$m" ] || { \
+	   echo "$@: $(OPTEE_PREBUILT)'s $$m is not a regular file"; exit 1; }; done; \
 	rm -f $(OPTEE_PREBUILT_STAMP) $(OPTEE_BUILT); \
+	rm -rf $(OPTEE_TFW)/ta $(OPTEE_TFW)/vault $(OPTEE_TFW)/check; \
 	for m in $(filter-out .tfw-prebuilt,$(OPTEE_PREBUILT_FILES)); do mv -fT "$$t/$$m" "$(OPTEE_ROOT)/$$m"; done; \
 	echo '$(OPTEE_STACK_KEY)' > $(OPTEE_BUILT); mv -fT "$$t/.tfw-prebuilt" $(OPTEE_PREBUILT_STAMP)
 	@echo "$@: the optee-qemu build $(OPTEE_TFW_KEY) is in $(OPTEE_ROOT)"
