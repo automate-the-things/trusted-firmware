@@ -96,9 +96,12 @@ optee-pin:
 # the key does not depend on where OPTEE_CACHE is.
 OPTEE_STACK_INPUTS = $(OPTEE_RELEASE) $(OPTEE_MANIFEST_URL) $(OPTEE_MANIFEST_COMMIT) $(OPTEE_MANIFEST_FILE) \
                      $(OPTEE_GP_CORE_API) $(OPTEE_REPO_URL) $(OPTEE_REPO_TAG) $(OPTEE_REPO_COMMIT) \
-                     $(subst ',,$(value OPTEE_BUILD_FLAGS))
+                     $(subst ',,$(value OPTEE_BUILD_FLAGS)) $(OPTEE_STACK_FORMAT)
+# Bumped when what a built stack records changes, so a cache of the older form misses: 2, OPTEE_BUILT holds the stack key (#1594).
+OPTEE_STACK_FORMAT := stack-format-2
+OPTEE_STACK_KEY = $(OPTEE_RELEASE)-$(shell printf '%s' '$(OPTEE_STACK_INPUTS)' | sha256sum | cut -c1-12)
 optee-stack-key:
-	@printf '%s-%s\n' '$(OPTEE_RELEASE)' "$$(printf '%s' '$(OPTEE_STACK_INPUTS)' | sha256sum | cut -c1-12)"
+	@echo '$(OPTEE_STACK_KEY)'
 
 ## optee-tools: check the host packages OP-TEE's build needs, fetch the pinned release and its toolchains into OPTEE_CACHE
 optee-tools:
@@ -149,7 +152,7 @@ optee-qemu: optee-tools
 	$(optee-tfw-build)
 	@$(OPTEE_MAKE) BR2_JLEVEL=$(OPTEE_JOBS) -j$(OPTEE_JOBS) all
 	@ln -sf ../../out-br/images/rootfs.cpio.gz $(OPTEE_ROOT)/out/bin/rootfs.cpio.gz
-	@touch $(OPTEE_BUILT)
+	@echo '$(OPTEE_STACK_KEY)' > $(OPTEE_BUILT)
 	@echo '$(OPTEE_TFW_KEY)' > $(OPTEE_PREBUILT_STAMP)
 	@echo "optee-qemu: OP-TEE $(OPTEE_RELEASE) is built in $(OPTEE_ROOT)"
 
@@ -175,16 +178,23 @@ optee-qemu-pack:
 	   echo "$@: the stack in $(OPTEE_ROOT) was built from key '$$got', not this tree's $(OPTEE_TFW_KEY): run optee-qemu" >&2; exit 1; }
 	@tar -C $(OPTEE_ROOT) -cf - $(OPTEE_PREBUILT_FILES)
 
-## optee-qemu-unpack: put OPTEE_PREBUILT, optee-qemu-pack's tar, over the restored stack, so the integration tests boot it with no optee-qemu; refuses a tar of other TA sources or one short of the payload
+## optee-qemu-unpack: put OPTEE_PREBUILT, optee-qemu-pack's tar, over the restored stack, so the integration tests boot it with no optee-qemu; refuses a stack of other pins, a tar of other TA sources or one short of the payload
+# It stages the payload, drops the ready markers, moves each file in, and only then writes the markers back: a failure leaves no marker.
 optee-qemu-unpack:
 	$(optee-cache-check)
 	@[ -f $(OPTEE_BUILT) ] || { echo "$@: no restored stack in $(OPTEE_ROOT)"; exit 1; }
+	@got=$$(cat $(OPTEE_BUILT)); [ "$$got" = '$(OPTEE_STACK_KEY)' ] || { \
+	   echo "$@: the stack in $(OPTEE_ROOT) is stack key '$$got', not this tree's $(OPTEE_STACK_KEY)"; exit 1; }
 	@[ -f '$(OPTEE_PREBUILT)' ] || { echo "$@: OPTEE_PREBUILT='$(OPTEE_PREBUILT)' is no file"; exit 1; }
 	@got=$$(tar -xOf '$(OPTEE_PREBUILT)' .tfw-prebuilt) && [ "$$got" = '$(OPTEE_TFW_KEY)' ] || { \
 	   echo "$@: $(OPTEE_PREBUILT) was built from key '$$got', not this tree's $(OPTEE_TFW_KEY)"; exit 1; }
 	@list=$$(tar -tf '$(OPTEE_PREBUILT)') || exit 1; for m in $(OPTEE_PREBUILT_FILES); do \
 	   printf '%s\n' "$$list" | grep -qxF "$$m" || { echo "$@: $(OPTEE_PREBUILT) holds no $$m"; exit 1; }; done
-	@tar -C $(OPTEE_ROOT) -xf '$(abspath $(OPTEE_PREBUILT))' $(OPTEE_PREBUILT_FILES)
+	@set -e; t=$$(mktemp -d $(OPTEE_ROOT)/.tfw-unpack.XXXXXX); trap 'rm -rf "$$t"' EXIT; \
+	tar -C "$$t" -xf '$(abspath $(OPTEE_PREBUILT))' $(OPTEE_PREBUILT_FILES); \
+	rm -f $(OPTEE_PREBUILT_STAMP) $(OPTEE_BUILT); \
+	for m in $(filter-out .tfw-prebuilt,$(OPTEE_PREBUILT_FILES)); do mv -fT "$$t/$$m" "$(OPTEE_ROOT)/$$m"; done; \
+	echo '$(OPTEE_STACK_KEY)' > $(OPTEE_BUILT); mv -fT "$$t/.tfw-prebuilt" $(OPTEE_PREBUILT_STAMP)
 	@echo "$@: the optee-qemu build $(OPTEE_TFW_KEY) is in $(OPTEE_ROOT)"
 
 ## optee-run: boot the OP-TEE stack on QEMU virt headless, OPTEE_SHARE mounted, and exit with OPTEE_GUEST_CMD's status
