@@ -515,6 +515,8 @@ class OpteePrebuilt(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.read(root, "out-br/images/rootfs.cpio.gz"), "this commit")
         self.assertEqual(self.read(root, "tfw/overlay/usr/bin/tfw-ta-check"), "this commit check")
+        for u in ("OPTEE_TA_UUID", "OPTEE_VAULT_UUID"):
+            self.assertEqual(self.read(root, "tfw/overlay/lib/optee_armtz/%s.ta" % var(u)), "this commit " + u)
         self.assertEqual(self.read(root, ".tfw-prebuilt").strip(), var("OPTEE_TFW_KEY"))
         self.assertEqual(self.read(root, ".tfw-built-vault").strip(), var("OPTEE_STACK_KEY"))
         self.assertEqual([n for n in os.listdir(root) if n.startswith(".tfw-unpack")], [])
@@ -525,6 +527,50 @@ class OpteePrebuilt(unittest.TestCase):
         for name, key in (("other", var("OPTEE_STACK_KEY", "OPTEE_MANIFEST_COMMIT=0")), ("old", "")):
             cache, root = self.stack(name, "the saving commit", stack_key=key)
             self.refused(cache, root, tar, "not this tree's " + var("OPTEE_STACK_KEY"))
+
+    def test_unpack_refuses_a_build_for_another_guest_mount_point(self):
+        mount = "OPTEE_MOUNT=/mnt/other"
+        self.assertNotEqual(var("OPTEE_STACK_KEY"), var("OPTEE_STACK_KEY", mount))
+        built, _ = self.stack("built", "another mount", var("OPTEE_TFW_KEY", mount), var("OPTEE_STACK_KEY", mount))
+        tar = self.pack(built, mount)
+        cache, root = self.stack("leg", "the saving commit")
+        self.refused(cache, root, tar, "not this tree's " + var("OPTEE_TFW_KEY"))
+
+    def test_tools_removes_a_stack_synced_under_another_key_and_the_sync_records_it(self):
+        nohost = "OPTEE_HOST_CMDS=tfw-no-such-command:none"
+        for name, key in (("other", var("OPTEE_STACK_KEY", "OPTEE_MANIFEST_COMMIT=0")), ("old", ""),
+                          ("same", var("OPTEE_STACK_KEY"))):
+            with self.subTest(synced=name):
+                cache, root = self.stack(name, "a warm build")
+                with open(os.path.join(root, ".tfw-synced"), "w", encoding="utf-8") as f:
+                    f.write(key + "\n")
+                rc, out = make("optee-tools", "OPTEE_CACHE=" + cache, nohost)
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("missing tfw-no-such-command", out)
+                self.assertEqual(os.path.exists(root), name == "same", out)
+                self.assertEqual("removing it" in out, name != "same", out)
+        cache = os.path.join(self.tmp, "fresh")
+        synced = os.path.join(cache, self.release, ".tfw-synced")
+        rc, out = make("-n", "OPTEE_CACHE=" + cache, synced)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("echo '%s' > %s" % (var("OPTEE_STACK_KEY"), synced), out)
+
+    def test_optee_qemu_drops_the_ta_and_checker_builds_of_another_key(self):
+        outs = ("tfw/ta/x.ta", "tfw/vault/x.ta", "tfw/check/tfw-ta-check")
+        for name, stamp in (("same", var("OPTEE_TFW_KEY")), ("other", "0123456789ab"), ("none", None)):
+            with self.subTest(stamp=name):
+                cache, root = self.stack(name, "a warm build", stamp)
+                for rel in outs:
+                    os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+                    with open(os.path.join(root, rel), "w", encoding="utf-8") as f:
+                        f.write("another tree's build")
+                rc, out = make("--eval", "tfw-fresh: ; $(optee-tfw-fresh)", "tfw-fresh", "OPTEE_CACHE=" + cache)
+                self.assertEqual(rc, 0, out)
+                for rel in outs:
+                    self.assertEqual(os.path.exists(os.path.join(root, rel)), name == "same", rel)
+        rc, out = make("-n", "--assume-old=optee-tools", "OPTEE_CACHE=" + os.path.join(self.tmp, "n"), "optee-qemu")
+        self.assertEqual(rc, 0, out)
+        self.assertLess(out.index("/tfw/check"), out.index("rm -f "), out)
 
     def test_a_failed_install_leaves_no_ready_marker(self):
         built, _ = self.built("built", "this commit")

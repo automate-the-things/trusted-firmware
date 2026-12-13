@@ -96,16 +96,21 @@ optee-pin:
 # the key does not depend on where OPTEE_CACHE is.
 OPTEE_STACK_INPUTS = $(OPTEE_RELEASE) $(OPTEE_MANIFEST_URL) $(OPTEE_MANIFEST_COMMIT) $(OPTEE_MANIFEST_FILE) \
                      $(OPTEE_GP_CORE_API) $(OPTEE_REPO_URL) $(OPTEE_REPO_TAG) $(OPTEE_REPO_COMMIT) \
-                     $(subst ',,$(value OPTEE_BUILD_FLAGS)) $(OPTEE_STACK_FORMAT)
-# Bumped when what a built stack records changes, so a cache of the older form misses: 2, OPTEE_BUILT holds the stack key (#1594).
-OPTEE_STACK_FORMAT := stack-format-2
+                     $(subst ',,$(value OPTEE_BUILD_FLAGS)) OPTEE_MOUNT=$(OPTEE_MOUNT) $(OPTEE_STACK_FORMAT)
+# Bumped when what a built stack records changes, so a cache of the older form misses: 2, OPTEE_BUILT holds the stack key (#1594);
+# 3, OPTEE_SYNCED holds it too, and the key holds the guest's mount point.
+OPTEE_STACK_FORMAT := stack-format-3
 OPTEE_STACK_KEY = $(OPTEE_RELEASE)-$(shell printf '%s' '$(OPTEE_STACK_INPUTS)' | sha256sum | cut -c1-12)
 optee-stack-key:
 	@echo '$(OPTEE_STACK_KEY)'
 
 ## optee-tools: check the host packages OP-TEE's build needs, fetch the pinned release and its toolchains into OPTEE_CACHE
+# A cached stack synced under another stack key (other pins or flags, the same release) is removed first: it syncs and builds afresh.
 optee-tools:
 	$(optee-cache-check)
+	@k=$$(cat $(OPTEE_SYNCED) 2>/dev/null) || exit 0; [ "$$k" = '$(OPTEE_STACK_KEY)' ] || { \
+	   echo "$@: the stack in $(OPTEE_ROOT) is stack key '$$k', not this tree's $(OPTEE_STACK_KEY): removing it"; \
+	   rm -rf $(OPTEE_ROOT) $(OPTEE_REPO_DIR)/.tfw-fetched; }
 	@miss=0; \
 	for t in $(OPTEE_HOST_CMDS); do command -v $${t%%:*} >/dev/null || { \
 	   echo "$@: missing $${t%%:*}: install the Debian package $${t#*:}"; miss=1; }; done; \
@@ -144,8 +149,14 @@ define optee-tfw-build
 	install -D -m 0755 $(OPTEE_TFW)/check/tfw-ta-check $(OPTEE_OVERLAY)/usr/bin/tfw-ta-check
 endef
 
+# A stamp of another key, or none, removes the TA and checker build outputs: make's timestamps alone may keep another tree's build.
+define optee-tfw-fresh
+	@[ "$$(cat $(OPTEE_PREBUILT_STAMP) 2>/dev/null)" = '$(OPTEE_TFW_KEY)' ] || rm -rf $(OPTEE_TFW)/ta $(OPTEE_TFW)/vault $(OPTEE_TFW)/check
+endef
+
 ## optee-qemu: build the pinned OP-TEE stack for QEMU virt (v8): TF-A, OP-TEE OS, Linux, Buildroot with xtest, and QEMU, the TA and tfw-ta-check in its root filesystem
 optee-qemu: optee-tools
+	$(optee-tfw-fresh)
 	@rm -f $(OPTEE_PREBUILT_STAMP)
 	@mkdir -p $(OPTEE_OVERLAY)
 	@$(OPTEE_MAKE) BR2_JLEVEL=$(OPTEE_JOBS) -j$(OPTEE_JOBS) all
@@ -304,7 +315,7 @@ $(OPTEE_SYNCED): $(OPTEE_REPO_DIR)/.tfw-fetched
 	   gcc -fsyntax-only -x c -I$(OPTEE_ROOT)/optee_os/lib/libutee/include \
 	       -I$(OPTEE_ROOT)/optee_os/lib/libutils/ext/include - || { \
 	   echo "optee_os $(OPTEE_RELEASE) does not declare the GP Internal Core API $(OPTEE_GP_CORE_API)"; exit 1; }
-	@touch $@
+	@echo '$(OPTEE_STACK_KEY)' > $@
 
 # The toolchains the pinned build repository names, fetched by its own target.
 $(OPTEE_TOOLS): $(OPTEE_SYNCED)
