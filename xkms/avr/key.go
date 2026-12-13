@@ -116,7 +116,7 @@ func (b *Backend) keyAttributes() *types.KeyAttributes {
 		CN:            b.config.KeyCN,
 		KeyAlgorithm:  x509.ECDSA,
 		KeyType:       types.KeyTypeIDevID,
-		StoreType:     types.StoreType(BackendType),
+		StoreType:     types.StoreType(b.Type()),
 		ECCAttributes: &types.ECCAttributes{Curve: elliptic.P256()},
 		Hash:          crypto.SHA256,
 		AttestLevel:   level,

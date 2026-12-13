@@ -169,9 +169,9 @@ func TestAttachLineVersionsKeepEachFieldInItsPlace(t *testing.T) {
 
 // -------------------------------------------------------------- what it reports
 
-// "tfw", not "avr": go-xkms holds "avr" for its built-in backend until
-// go-xkms#1439 step 3. That the name round-trips through the store parser once
-// registered is pinned where the registration happens, in the parent package.
+// A backend built by NewBackend reports "tfw"; the "avr" name is the legacy
+// factory's (NewLegacyKeyProvider). That both names round-trip through the
+// store parser once registered is pinned in xkms/registration.
 func TestTypeIsTFW(t *testing.T) {
 	b := newTestBackend(t, secureElementLink())
 

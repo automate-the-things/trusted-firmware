@@ -91,6 +91,11 @@ type Backend struct {
 	// SubjectPublicKeyInfo must equal byte for byte.
 	deviceIDSPKI []byte
 
+	// backendType is the name this backend was constructed under: BackendType,
+	// or LegacyBackendType when AutoInitialize built it from the "avr" entry.
+	// Empty reads as BackendType.
+	backendType types.BackendType
+
 	closed atomic.Bool
 }
 
@@ -275,15 +280,22 @@ func (b *Backend) anchorRoots(store rootSource) error {
 
 // BackendType is the type this backend registers under with go-xkms, and the
 // backend segment of every Key ID it holds ("tfw:<type>:<algorithm>:<cn>").
-//
-// It is "tfw" and not "avr" because go-xkms still compiles in a backend of its
-// own under "avr" (pkg/backend/avr) until go-xkms#1439 step 3 removes it, and a
-// registry name is held once per process. Key IDs written as "avr:..." do not
-// resolve to this backend; see CHANGELOG.md.
 const BackendType types.BackendType = "tfw"
 
-// Type returns the backend type identifier.
-func (b *Backend) Type() types.BackendType { return BackendType }
+// LegacyBackendType is the name the backend also registers under so Key IDs
+// and configurations written as "avr:..." still resolve. go-xkms v0.67.0-alpha
+// removed its built-in AVR backend and leaves the name to this adapter; a
+// backend AutoInitialize builds from BackendConfigs["avr"] reports this type
+// and stamps it as the store type of its key.
+const LegacyBackendType types.BackendType = "avr"
+
+// Type returns the backend type identifier: the name it was constructed under.
+func (b *Backend) Type() types.BackendType {
+	if b.backendType == "" {
+		return BackendType
+	}
+	return b.backendType
+}
 
 // Capabilities reports what this backend can do, derived from what the device
 // said about itself.
