@@ -413,6 +413,10 @@ $(BOOT_TEST_DIR)/test_boot_ed25519_slot: test/unit/boot/test_boot_ed25519_slot.c
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The golden signed images (docs/public-surfaces.md) the policy suite verifies.
+$(BOOT_TEST_DIR)/test_boot_policy: \
+    BOOT_TEST_CFLAGS += -DBOOT_IMAGES_GOLDEN_DIR='"$(CURDIR)/test/data/boot-images"'
+
 $(BOOT_TEST_DIR)/test_boot_policy: test/unit/boot/test_boot_policy.c \
         boot/boot_policy.c $(BOOT_LOGIC_SRCS) $(BOOT_TEST_DIR)/donna.o $(BOOT_TEST_DIR)/donna_shim.o \
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
@@ -891,8 +895,11 @@ BOOT_STAGE_TEST_SRCS := test/unit/boot/test_boot_stage.c boot/boot_stage.c boot/
 
 # The golden boot-record dumps (docs/public-surfaces.md) the store and request
 # suites read.
-$(BOOT_TEST_DIR)/test_boot_stage $(BOOT_TEST_DIR)/test_boot_stage_2560 $(BOOT_TEST_DIR)/test_boot_request: \
+$(BOOT_TEST_DIR)/test_boot_stage $(BOOT_TEST_DIR)/test_boot_stage_2560 $(BOOT_TEST_DIR)/test_boot_request \
+$(BOOT_TEST_DIR)/test_boot_swap: \
     BOOT_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
+$(BOOT_TEST_DIR)/test_boot_l0_esp32 $(BOOT_TEST_DIR)/test_boot_l0_esp32_rom $(BOOT_TEST_DIR)/test_boot_l0_esp32_sha: \
+    L0_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
 
 $(BOOT_TEST_DIR)/test_boot_stage: $(BOOT_STAGE_TEST_SRCS) $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1321,6 +1328,7 @@ integration-test-boot:
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 BOOT_HARNESS_MODE=store
 	@$(MAKE) --no-print-directory boot-bridge-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft
+	@$(MAKE) --no-print-directory integration-test-boot-upgrade
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net CRYPTO=soft
 	@$(MAKE) --no-print-directory boot-harness-run \
@@ -1352,13 +1360,38 @@ integration-test-boot-prev:
 boot-bridge-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	@cd $(SDK_DIR) && TFW_BOOT_HARNESS=$(abspath $(BOOT_INT_DIR)/boot_harness) \
 	   TFW_BOOT_ELF=$(abspath $(BOOT_TARGET).elf) TFW_APP_ELF=$(abspath $(TARGET).elf) \
+	   TFW_PREV_IMAGE=$(if $(BOOT_PREV_IMAGE),$(abspath $(BOOT_PREV_IMAGE))) \
 	   $(GO) test -count=1$(call go-tags,-tags,simavr) -run '^TestOTAStageThroughTfwBoot$$' ./cmd/tfwctl/
 
 # The application .elf is a prerequisite and not an assumption: "a correctly signed image boots" is observed by the application answering CAPS after the jump, so the image in the emulated flash has to be code that runs.
 boot-harness-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	@./$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf $(BOOT_HARNESS_MODE)$(if $(filter 1,$(ETH)), $(ETH_CHIP))
 
-.PHONY: integration-test-boot integration-test-boot-prev boot-harness-run boot-bridge-run
+## integration-test-boot-upgrade: the update from each recorded earlier release's image to this one under simavr
+# The store row's running image as each release recorded it (make boot-release-image), in
+# test/data/release-images/ named with that release: tfw-boot boots it, it stages this build's
+# image from the host and activates it, and this image comes up on trial from the store and the
+# EEPROM the earlier one left, is confirmed and settles (docs/public-surfaces.md).
+BOOT_RELEASE_IMAGES_DIR := test/data/release-images
+BOOT_RELEASE_IMAGES      = $(sort $(wildcard $(BOOT_RELEASE_IMAGES_DIR)/v*-$(BOOT_INT_BOARD)-store.bin))
+integration-test-boot-upgrade:
+	@[ -n "$(BOOT_RELEASE_IMAGES)" ] || { echo "no recorded release image in $(BOOT_RELEASE_IMAGES_DIR)"; exit 1; }
+	@set -e; for img in $(BOOT_RELEASE_IMAGES); do \
+	   echo "update from $$img"; \
+	   $(MAKE) --no-print-directory boot-bridge-run \
+	     BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft BOOT_PREV_IMAGE=$$img; \
+	 done
+
+## boot-release-image: record this release's store-row running image for integration-test-boot-upgrade
+boot-release-image:
+	@$(MAKE) --no-print-directory boot-release-image-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft
+boot-release-image-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
+	@mkdir -p $(BOOT_RELEASE_IMAGES_DIR)
+	@./$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image \
+	   $(BOOT_RELEASE_IMAGES_DIR)/v$(VERSION)-$(BOARD)-store.bin
+
+.PHONY: integration-test-boot integration-test-boot-prev integration-test-boot-upgrade boot-harness-run boot-bridge-run boot-release-image boot-release-image-run
 
 # tfw_boot_measure through the boot HAL flash on the ESP32 measure.
 $(BOOT_TEST_DIR)/test_boot_measure_esp32_flash: test/unit/boot/test_boot_measure_esp32_flash.c $(ESP_SHA_HOST) \

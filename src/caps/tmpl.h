@@ -11,16 +11,16 @@
  * The emit sink: one pass hashes, the other windows, and a document is
  * described once for both.
  *
- * A signed document here is 365 to 597 bytes:
+ * A signed document here is 365 to 612 bytes:
  *   - the CSR request info is 365 bytes in version 1 and 470 in version 2;
  *   - an alias certificate is its TBS plus 27 to 91 bytes: the 4-byte outer
  *     header, 12 of signatureAlgorithm, the BIT STRING's 2-byte header and
  *     unused-bits byte, the ECDSA SEQUENCE's 2-byte header, and two INTEGERs
  *     of 2 + 1 to 2 + 33 bytes each (25 + 2..66);
- *   - the TBS is 249 + 151 = 400 bytes in version 1 and 253 + 252 = 505 in
+ *   - the TBS is 264 + 151 = 415 bytes in version 1 and 268 + 252 = 520 in
  *     version 2, one more when software-rooted;
- * so version 1 spans 365 to 401 + 91 = 492 and version 2 spans 470 to
- * 506 + 91 = 597. An element-backed 328P image has 239 bytes of its RAM
+ * so version 1 spans 365 to 416 + 91 = 507 and version 2 spans 470 to
+ * 521 + 91 = 612. An element-backed 328P image has 239 bytes of its RAM
  * budget left, so none is ever held whole. The bytes
  * are generated afresh for every window -- once to be signed, once per page to
  * be sent -- which costs time on a device that is idle between frames anyway,

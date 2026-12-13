@@ -6,6 +6,8 @@
  * images that fill the slot to its last byte.
  */
 #include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "unity.h"
@@ -1130,6 +1132,73 @@ static void test_a_confirmed_store_trial_keeps_its_mark(void)
     assert_slots(img_s, img_a);
 }
 
+/* Golden confirm requests (docs/public-surfaces.md), named with the release
+ * whose application wrote them: the trailer's signed span the request names,
+ * the EEPROM confirm record, then the Sig_structure the row key signed (a
+ * length byte, then its bytes). The current tfw-boot must take the record at
+ * its address and build the same Sig_structure from the trailer, or a device
+ * updated from that release fails its trial. TFW_RECORD_BOOT_GOLDENS=<release>
+ * writes this build's under that name first. */
+static const char *const CONFIRM_GOLDENS[] = {
+    "v0.4.0-alpha-confirm-request.bin",
+};
+
+#define CONFIRM_GOLDEN_LEN(msg_len) \
+    (TFW_BOOT_TR_SIGNED_LEN + TFW_BOOT_CONFIRM_LEN + 1u + (msg_len))
+
+static void test_every_golden_confirm_request_settles_the_trial(void)
+{
+    const char *rel = getenv("TFW_RECORD_BOOT_GOLDENS");
+    static uint8_t g[CONFIRM_GOLDEN_LEN(TFW_BOOT_COSE_CONFIRM_MAX) + 1u];
+    static uint8_t msg[TFW_BOOT_COSE_CONFIRM_MAX];
+    char           path[512];
+    size_t         i;
+    size_t         n;
+    uint8_t        mlen;
+    FILE          *f;
+
+    TEST_ASSERT_EQUAL_UINT(1u, TFW_BOOT_RECORDS_VERSION);
+    if (rel != NULL) {
+        on_trial();
+        signer(0u);
+        request(TFW_BOOT_CONFIRM_MAGIC, 0u);
+        tfw_boot_flash_read(TFW_BOOT_TRAILER_ADDR, g, TFW_BOOT_TR_SIGNED_LEN);
+        memcpy(&g[TFW_BOOT_TR_SIGNED_LEN], conf(), TFW_BOOT_CONFIRM_LEN);
+        g[TFW_BOOT_TR_SIGNED_LEN + TFW_BOOT_CONFIRM_LEN] = signer_len;
+        memcpy(&g[CONFIRM_GOLDEN_LEN(0u)], signer_msg, signer_len);
+        snprintf(path, sizeof path, "%s/%s-confirm-request.bin", BOOT_RECORDS_GOLDEN_DIR, rel);
+        f = fopen(path, "wb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+        TEST_ASSERT_EQUAL_UINT(CONFIRM_GOLDEN_LEN(signer_len),
+                               fwrite(g, 1u, CONFIRM_GOLDEN_LEN(signer_len), f));
+        fclose(f);
+        setUp();
+    }
+    for (i = 0u; i < sizeof CONFIRM_GOLDENS / sizeof CONFIRM_GOLDENS[0]; i++) {
+        snprintf(path, sizeof path, "%s/%s", BOOT_RECORDS_GOLDEN_DIR, CONFIRM_GOLDENS[i]);
+        f = fopen(path, "rb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+        n = fread(g, 1u, sizeof g, f);
+        fclose(f);
+        TEST_ASSERT_TRUE_MESSAGE(n > CONFIRM_GOLDEN_LEN(0u), path);
+        mlen = g[TFW_BOOT_TR_SIGNED_LEN + TFW_BOOT_CONFIRM_LEN];
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(CONFIRM_GOLDEN_LEN(mlen), n, path);
+        memcpy(msg, &g[CONFIRM_GOLDEN_LEN(0u)], mlen);
+
+        /* B on trial with the golden's trailer, the golden record in EEPROM,
+         * and a verifier that takes only the golden's signature over the
+         * golden's Sig_structure. */
+        setUp();
+        on_trial();
+        memcpy(tfw_boot_mock_flash() + TFW_BOOT_TRAILER_ADDR, g, TFW_BOOT_TR_SIGNED_LEN);
+        memcpy(conf(), &g[TFW_BOOT_TR_SIGNED_LEN], TFW_BOOT_CONFIRM_LEN);
+        tfw_boot_verify_mock_want(&g[TFW_BOOT_TR_SIGNED_LEN + TFW_BOOT_CONFIRM_O_SIG]);
+        tfw_boot_verify_mock_want_msg(msg, mlen);
+        TEST_ASSERT_EQUAL_MESSAGE(TFW_BOOT_RESET_SETTLE, reset(), path);
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(TFW_BOOT_STATE_CONFIRMED, stored.boot_state, path);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1171,6 +1240,7 @@ int main(void)
     RUN_TEST(test_a_confirm_request_with_no_signature_fails_the_trial);
     RUN_TEST(test_a_confirm_request_in_the_old_layout_fails_the_trial);
     RUN_TEST(test_a_confirm_request_without_a_provisioned_key_fails_the_trial);
+    RUN_TEST(test_every_golden_confirm_request_settles_the_trial);
     RUN_TEST(test_a_failed_trial_that_falls_back_forgets_its_mark);
     RUN_TEST(test_a_confirmed_store_trial_keeps_its_mark);
     RUN_TEST(test_a_store_image_below_the_floor_never_reaches_a_slot);
