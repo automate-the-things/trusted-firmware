@@ -415,13 +415,13 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_86_0(self):
+    def test_header_names_v1_86_1(self):
         # The file opens with the template's own one-line title; its changelog
-        # follows on the next lines, v1.86.0's entry first.
+        # follows on the next lines, v1.86.1's entry first.
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.86.0 — canonical CI for all first-party Go repos.\n")
-            self.assertTrue(f.readline().startswith("# v1.86.0 (owner ruling 1926"))
+                             "# ci-template: v1.86.1 — canonical CI for all first-party Go repos.\n")
+            self.assertTrue(f.readline().startswith("# v1.86.1 (owner order 12-11, ruling 1959"))
 
     def test_merge_group_trigger_and_gate(self):
         # v1.64: a merge_group trigger (checks_requested), and CI Gate keeps
