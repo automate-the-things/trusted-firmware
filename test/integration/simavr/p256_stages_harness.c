@@ -66,8 +66,6 @@ int main(int argc, char **argv)
     unsigned i;
     int ok;
     int st;
-    uint16_t watch;
-    uint8_t watched;
 
     if (argc < 2) {
         fprintf(stderr, "usage: %s p256_stages.elf [limit_ms]\n", argv[0]);
@@ -88,23 +86,12 @@ int main(int argc, char **argv)
     avr_load_firmware(avr, &fw);
     avr_register_io_write(avr, GPIOR0_ADDR, on_marker, NULL);
 
-    /* P256_STAGES_WATCH=<data address>: report every change of that byte and
-     * the instruction that made it (finding what overwrote a stack slot). */
-    watch = getenv("P256_STAGES_WATCH") != NULL
-                ? (uint16_t)strtoul(getenv("P256_STAGES_WATCH"), NULL, 0) : 0u;
-    watched = watch != 0u ? avr->data[watch] : 0u;
     st = cpu_Running;
     while (!done) {
         ring_pc[ring_at % RING] = avr->pc;
         ring_sp[ring_at % RING] = (uint16_t)(avr->data[0x5D] | (avr->data[0x5E] << 8));
         ring_at++;
         st = avr_run(avr);
-        if (watch != 0u && avr->data[watch] != watched) {
-            fprintf(stderr, "p256-stages: watch 0x%04X: 0x%02X -> 0x%02X at pc 0x%05X (cycle %llu)\n",
-                    watch, watched, avr->data[watch], (unsigned)ring_pc[(ring_at - 1u) % RING],
-                    (unsigned long long)avr->cycle);
-            watched = avr->data[watch];
-        }
         if (st == cpu_Done || st == cpu_Crashed) {
             break;
         }
