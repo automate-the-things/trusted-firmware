@@ -36,8 +36,9 @@
 #                replay     a set below the floor: refused, the held set stays
 #                silence    a 300 ms heartbeat left to lapse: the loop locks
 #                           down with no message sent, LED 0 lit, no wipe
-#                wipe       compromised verdict, then S5: wiped and locked,
-#                           LEDs 0 and 1 lit
+#                reported   compromised verdict, then S5 by HSM_REPORT: the
+#                           rule's [record] alone, no wipe, no LED (a reported
+#                           signal never starts R3's wipe)
 #                noverdict  S5 with no verdict: the rule's [record] alone
 #
 # A refusal on this row (BOOT_OTA=0) is recovery_halt.c: tfw-boot stops and
@@ -152,7 +153,7 @@ echo "qemu_test: unprovisioned: refused, TFW_ERR_NOT_PROVISIONED announced, QEMU
 # with the engine (hsm) only.
 hsm_rows=
 if [ "$hsm" = hsm ]; then
-    hsm_rows="noset forged replay silence wipe noverdict"
+    hsm_rows="noset forged replay silence reported noverdict"
 fi
 for row in $hsm_rows; do
     start "hsm-$row" app.bin

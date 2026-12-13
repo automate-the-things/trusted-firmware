@@ -10,7 +10,7 @@
 Issue #7's exit is a recorded run that shows the certificate each board was
 issued. `make hw-enroll` makes that run one command. It enrolls a flashed,
 provisioned board through device-attest-01, using go-xkms's ACME client and
-the same flow as `TestDeviceAttestDICEEnrollsTheRealFirmware`. It then writes
+the same flow as `TestSoftRootEnrollsThroughDeviceAttest01`. It then writes
 a run record, which the operator commits.
 
 The harness is `TestHardwareEnrollment` in `xkms/e2e`, and `make hw-enroll`

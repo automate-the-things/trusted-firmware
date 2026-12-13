@@ -36,13 +36,15 @@ def read(path):
 
 
 def spans(mk_text):
-    """The four spans of esp32-targets.mk the page cites, 1-based (first, last).
+    """The five spans of esp32-targets.mk the page cites, 1-based (first, last).
 
     build: the rule esp32-build: to the last line of its recipe, the line
     before the next blank one; test: the ## esp32-qemu-test: help line to the
-    line that says it is green; builds: the three esp32-build BOARD=esp32-qemu
-    lines; description: the help line to the last comment line before the
-    rule esp32-qemu-test:."""
+    line that says the last machine's target, esp32-qemu-test-esp32:, is
+    green; builds-esp32c3: the two esp32-build BOARD=esp32-qemu lines of
+    esp32-qemu-test-esp32c3:, consecutive, the second PROVISION=1;
+    builds-esp32: the one of esp32-qemu-test-esp32:; description: the help
+    line to the last comment line before the rule esp32-qemu-test:."""
     lines = mk_text.split("\n")
 
     def first(pred, start=0):
@@ -51,18 +53,32 @@ def spans(mk_text):
                 return i
         raise ValueError("%s: no line found" % TARGETS_MK)
 
+    def rule_of(i):
+        """The rule whose recipe line i is in."""
+        while i >= 0 and (lines[i].startswith(("\t", " ")) or not lines[i]):
+            i -= 1
+        return lines[i].split(":", 1)[0] if i >= 0 else None
+
     b0 = first(lambda s: s.startswith("esp32-build:"))
     b1 = first(lambda s: not s.strip(), b0) - 1
 
     t0 = first(lambda s: s.startswith("## esp32-qemu-test:"))
-    t1 = first(lambda s: "esp32-qemu-test: green" in s, t0)
+    t1 = first(lambda s: "esp32-qemu-test-esp32: green" in s, t0)
 
     builds = [i for i, s in enumerate(lines)
               if "esp32-build BOARD=esp32-qemu" in s]
-    if len(builds) != 3 or builds[-1] - builds[0] != 2:
-        raise ValueError("%s: esp32-build BOARD=esp32-qemu on lines %s, not "
-                         "three consecutive" % (TARGETS_MK,
-                                                [i + 1 for i in builds]))
+    where = [(i + 1, rule_of(i)) for i in builds]
+    c3 = [i for i in builds if rule_of(i) == "esp32-qemu-test-esp32c3"]
+    e32 = [i for i in builds if rule_of(i) == "esp32-qemu-test-esp32"]
+    if (len(builds) != 3 or len(c3) != 2 or c3[1] - c3[0] != 1
+            or len(e32) != 1
+            or not all("ESP_TARGET=esp32c3" in lines[i] for i in c3)
+            or "PROVISION=1" not in lines[c3[1]]
+            or "ESP_TARGET=esp32 " not in lines[e32[0]] + " "):
+        raise ValueError("%s: esp32-build BOARD=esp32-qemu at %s, not two "
+                         "consecutive esp32c3 builds (the second PROVISION=1) "
+                         "in esp32-qemu-test-esp32c3 and one esp32 build in "
+                         "esp32-qemu-test-esp32" % (TARGETS_MK, where))
 
     rule = first(lambda s: s.startswith("esp32-qemu-test:"), t0)
     d1 = max(i for i in range(t0, rule) if lines[i].startswith("#"))
@@ -70,7 +86,8 @@ def spans(mk_text):
     return {
         "build": (b0 + 1, b1 + 1),
         "test": (t0 + 1, t1 + 1),
-        "builds": (builds[0] + 1, builds[-1] + 1),
+        "builds-esp32c3": (c3[0] + 1, c3[1] + 1),
+        "builds-esp32": (e32[0] + 1, e32[0] + 1),
         "description": (t0 + 1, d1 + 1),
     }
 
@@ -96,14 +113,14 @@ def check_targets_cites(page_text, mk_text):
         if hit:
             cited.update(hit)
             continue
-        name, (f, l) = min(want.items(),
-                           key=lambda kv: abs(kv[1][0] - a) + abs(kv[1][1] - b))
+        name, (f, last) = min(want.items(),
+                              key=lambda kv: abs(kv[1][0] - a) + abs(kv[1][1] - b))
         problems.append("%s:%d cites %s:%d–%d; the %s span is %d–%d"
-                        % (PAGE, n, TARGETS_MK, a, b, name, f, l))
+                        % (PAGE, n, TARGETS_MK, a, b, name, f, last))
     for name in sorted(set(want) - cited):
-        f, l = want[name]
+        f, last = want[name]
         problems.append("%s cites no %s:%d–%d, the %s span"
-                        % (PAGE, TARGETS_MK, f, l, name))
+                        % (PAGE, TARGETS_MK, f, last, name))
     return problems
 
 
@@ -144,8 +161,8 @@ class Esp32QemuPageTest(unittest.TestCase):
 
     def test_spans_found(self):
         want = spans(self.targets)
-        for name, (f, l) in want.items():
-            self.assertLessEqual(f, l, name)
+        for name, (f, last) in want.items():
+            self.assertLessEqual(f, last, name)
 
     def test_targets_cites(self):
         self.assertEqual(check_targets_cites(self.page, self.targets), [])

@@ -48,11 +48,16 @@ places.
 ### What the code does today
 
 - **The Ethernet check admits `0x68`–`0x6B` and stops there.**
-  `tfw_link_admits` (`src/proto/link_eth.c:150-169`) returns 1 for every
-  command on serial, and on Ethernet for the five enrolment ids and the four
-  staging ids (`:161-164`). The transport calls it before dispatch and answers
+  `tfw_link_admits` (`src/proto/link_eth.c`) returns 1 for every command on
+  serial, and on Ethernet for what `tfw_link_eth_allows`
+  (`src/proto/link_eth.h`) lists: the five enrolment and attestation ids and
+  the four staging ids. The transport calls it before dispatch and answers
   `TFW_ERR_UNKNOWN_CMD` (4) for anything else (`src/proto/transport.c:63-68`).
-  Nothing on that path knows who the peer is.
+  Nothing on that path knows who the peer is. Since this ADR, owner ruling
+  1881 TF-1 (2026-12-09) also admits `OTA_ACTIVATE`, `OTA_CONFIRM` and
+  `OTA_AUTH` (`0x6D`–`0x6F`), each authorization held only by its connection;
+  the staging ids `0x68`–`0x6B` still need none
+  ([OTA engineering](../ota/engineering.md#ota_activate-and-ota_confirm-over-tcp)).
 - **`EEPROM_WRITE` to the network block needs no session.** The dispatch table
   has no auth flag: an entry is `TFW_CMD_ENTRY(id, NAME, handler, min, max)`
   (`src/core/commands.def:8`, the `EEPROM_WRITE` row at `:75`).
@@ -74,7 +79,8 @@ places.
   when the element is the tier in use (`src/core/auth_session_auto.c:22-28`).
   On the element tier a session opens only against the operator public key,
   which lives in the reserved region (`src/core/auth_session.c:61-116`).
-  Owner item 48 makes the 328P's Ethernet node the soft tier
+  Owner item 48 made the 328P's Ethernet node the soft tier; item 79 (CA
+  m522) withdrew that node, and no 328P row builds Ethernet today
   ([test-matrix.md](test-matrix.md)).
 - **`OTA_BEGIN` destroys before it checks anything.** `tfw_stage_cmd_begin`
   (`src/core/ota_stage.c:134-167`) bounds the length, probes the store, erases
@@ -152,7 +158,7 @@ after the serial cable is gone.
 | A. Accept and document | nothing | none | 0 | 0 |
 | **B. Bound the stager (chosen)** | the denied update after `OTA_ACTIVATE`; wear, bounded per boot | none new: `TFW_ERR_BAD_STATE` (19), which already exists, from `OTA_BEGIN` in two more cases | RAM 1 B; flash ≈ 30–50 B | the Ethernet image does not build today ([the 328P budget](adr-wire-protocol-over-w5x00.md#the-328p-budget)); a serial image with `OTA_STAGE=1` pays the same ≈ 30–50 B of its ≈ 320 free |
 | C. An authorised stage: `OTA_BEGIN` needs a held `OTA_AUTH` signature over a stage message | every effect, for a peer without the row key | `0x6F` added to the allow-list (reopens item 48); a new COSE context for the stage message; a device nonce against replay, as a new reply field or command id. All extensions | element: the verify is the element's, ≈ 150–250 B; soft: a P-256 verify in the application beside uECC's sign, ≈ 0.5–1 KB | the soft tier has an HMAC identity and no asymmetric verify in the application, so several KB, which does not fit |
-| D. The session over Ethernet: `0x61`/`0x62` admitted, `OTA_BEGIN` gated on `tfw_auth_gate()`, the session ending with its connection (OTA ADR open question 8) | every effect, on the element tier only | two ids added to the allow-list (reopens item 48) | ≈ 20–40 B; RAM 0 | closes nothing: item 48's 328P Ethernet node is the soft tier, whose gate is the permissive stub |
+| D. The session over Ethernet: `0x61`/`0x62` admitted, `OTA_BEGIN` gated on `tfw_auth_gate()`, the session ending with its connection (OTA ADR open question 8) | every effect, on the element tier only | two ids added to the allow-list (reopens item 48) | ≈ 20–40 B; RAM 0 | closed nothing: item 48's 328P Ethernet node was the soft tier, whose gate is the permissive stub (item 79 has since withdrawn that node) |
 | E. Rate-limit `OTA_BEGIN` by time | the wear rate, not its total | none new | RAM 4 B (a deadline); flash ≈ 30 B | as B |
 
 The owner chose **B**. It makes `OTA_BEGIN` answer `TFW_ERR_BAD_STATE`, before it erases
@@ -183,7 +189,8 @@ ones erase nothing. It does not remove the starvation inside the one that is
 admitted.
 
 **Rejected.** A closes nothing. C closes everything, but it reopens the
-owner's narrowing of the list to `0x68`–`0x6B` (item 48). It needs a new
+owner's ruling that the OTA ADR adds `0x68`–`0x6B` to the list and no more
+(item 48). It needs a new
 signed message and a nonce exchange, and it does not fit the 328P's soft tier.
 It is additive on top of B if the owner wants it later ([open question 3](#owner-rulings-and-open-questions)). D
 reopens the same ruling and is a no-op on the soft tier. E bounds the rate but

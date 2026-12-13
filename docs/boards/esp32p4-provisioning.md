@@ -110,7 +110,12 @@ id first):
 
    ```sh
    espefuse --chip esp32p4 --port $ESP_PORT summary > efuse-after.txt
+   python3 scripts/efuse_summary.py diff efuse-before.txt efuse-after.txt
    ```
+
+   The diff reads the two files only: exit 0 and no output when no eFuse
+   field differs (esptool's banner is not compared); otherwise it names each
+   changed field, never printing a MAC, chip id or key value.
 
 5. **Boot check.** One reset (EN through RTS, IO0 high; no serial break) and
    the console: `tfw-l0: app at 0x20000 verified, measurement …` and `boot:

@@ -38,6 +38,8 @@ func TestTrustForClassifiesEveryKnownTier(t *testing.T) {
 		{"software", tfw.CryptoSoftware, types.AttestLevelSoftware, types.SecurityLevelLow, false},
 		{"secure element", tfw.CryptoSecureElement, types.AttestLevelHardware, types.SecurityLevelHigh, true},
 		{"discrete tpm2", tfw.CryptoTPM2, types.AttestLevelHardware, types.SecurityLevelVeryHigh, true},
+		{"trustzone", tfw.CryptoTier(4), types.AttestLevelHardware, types.SecurityLevelHigh, true},
+		{"soc enclave", tfw.CryptoTier(5), types.AttestLevelHardware, types.SecurityLevelHigh, true},
 	}
 
 	for _, tt := range tests {
@@ -56,7 +58,7 @@ func TestTrustForClassifiesEveryKnownTier(t *testing.T) {
 // stronger root of trust, and assuming it did would grant an unknown provider
 // the standing reserved for a secure element.
 func TestTrustForRefusesToGuessAtAnUnknownTier(t *testing.T) {
-	for _, tier := range []tfw.CryptoTier{4, 7, 255} {
+	for _, tier := range []tfw.CryptoTier{6, 7, 255} {
 		got, known := trustFor(tier)
 
 		assert.False(t, known, "tier %d", tier)

@@ -1,0 +1,7 @@
+$ tfwctl 1wire-write 3 cc44
+wrote 2 bytes
+$ tfwctl -json 1wire-write 3 cc44
+{
+  "bytes": 2,
+  "pin": 3
+}

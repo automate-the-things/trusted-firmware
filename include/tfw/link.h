@@ -45,4 +45,12 @@ uint8_t tfw_link_admits(uint8_t cmd);
  * frame's tail. */
 uint8_t tfw_link_take_reset(void);
 
+/* 1 when the frame being handled arrived on another connection than the last
+ * frame handled -- the other wire, or a TCP peer that has reconnected since --
+ * and 0 otherwise; the transport asks once per frame. It then drops what the
+ * last connection left held (OTA_AUTH's authorization) and its session. A
+ * serial-only link has one connection and always answers 0, so an image
+ * without Ethernet carries none of that. */
+uint8_t tfw_link_new_conn(void);
+
 #endif /* TFW_LINK_H */

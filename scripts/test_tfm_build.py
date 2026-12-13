@@ -78,7 +78,7 @@ def write(path, body, mode=0o644):
 
 class TfmBuildTest(unittest.TestCase):
     def run_script(self, args=None, head=TFM_COMMIT, symbols=GOOD_SYMBOLS, cwd=None,
-                   work_rel="work", dev=False):
+                   work_rel="work", dev=False, platform=PLATFORM):
         """Runs the script with PLATFORM and the case's work directory
         (after --dev-inputs when dev)."""
         tmp = tempfile.TemporaryDirectory()
@@ -104,7 +104,7 @@ class TfmBuildTest(unittest.TestCase):
         env["PATH"] = os.path.join(stub, "bin") + os.pathsep + env.get("PATH", "")
         env["STUB"] = stub
         if args is None:
-            args = ["--dev-inputs"] * dev + [PLATFORM, work]
+            args = ["--dev-inputs"] * dev + [platform, work]
         proc = subprocess.run(["bash", SCRIPT] + args, env=env, capture_output=True,
                               text=True, timeout=60, cwd=cwd or root)
         with open(os.path.join(stub, "cmake.log"), encoding="utf-8") as f:
@@ -133,6 +133,16 @@ class TfmBuildTest(unittest.TestCase):
         self.assertEqual(cmake_calls[1:], ["--build %s -- install" % os.path.join(work, "build")])
         self.assertIn("secure image: %s" % os.path.join(work, "build", "bin", "tfm_s.axf"),
                       proc.stdout)
+
+    def test_only_the_an521_smoke_build_gets_the_extra_crypto_config(self):
+        flag = "-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH="
+        proc, _, cmake_calls, _ = self.run_script()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse([a for a in self.configure(cmake_calls) if a.startswith(flag)])
+        proc, _, cmake_calls, _ = self.run_script(platform="arm/mps2/an521")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn(flag + os.path.join(PARTITION, "crypto_extra_config.h"),
+                      self.configure(cmake_calls))
 
     def test_the_extra_paths_are_the_partition_in_the_tree(self):
         for name in ("manifest_list.yaml", "tfw_dice.yaml", "CMakeLists.txt"):

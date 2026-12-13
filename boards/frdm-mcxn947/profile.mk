@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 #
-# NXP FRDM-MCXN947: the MCXN947, a dual Cortex-M33 with the EdgeLock secure subsystem, of which this port runs core 0 only and drives no EdgeLock function (SPEC row mcxn947, docs/boards/frdm-mcxn947.md).
+# NXP FRDM-MCXN947: the MCXN947, a dual Cortex-M33 with the EdgeLock secure subsystem, of which this port runs core 0 only and drives EdgeLock's ELS on CRYPTO=enclave alone (SPEC row mcxn947, #426, docs/boards/frdm-mcxn947.md).
 ARCH           := cortex-m
 CPU            := cortex-m33
 SOC            := mcxn94x
@@ -32,8 +32,11 @@ BOOT_SECTION   := 32768
 BOOT_BASE      := 0x10000000
 BOOT_BUDGET    := 32768
 
-# The soft root only: the EdgeLock subsystem is not driven, and no element is fitted (SPEC row mcxn947).
-BOARD_TIERS    := soft
+# The soft root, and CRYPTO=enclave (#426): CAPS tier 5, the DeviceID made and kept in an ELS slot from the CDI slot tfw-boot's BOOT_TIER=enclave leaves (src/crypto/mcxn94x/provider_els.c). No element is fitted.
+BOARD_TIERS    := soft enclave
+ARCH_CRYPTO_TIERS      := enclave
+ARCH_CRYPTO_SRCS_enclave = src/crypto/sha256.c src/crypto/mcxn94x/provider_els.c \
+                           src/hal/cortex-m/mcxn94x/els.c
 
 # I2C on LP_FLEXCOMM2 as LPI2C2 (src/hal/cortex-m/mcxn94x/hal_bus.c), off by default: no element is fitted.
 I2C               ?= 0

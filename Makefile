@@ -10,6 +10,14 @@ SHELL := /bin/bash
 
 VERSION := $(shell cat VERSION)
 
+# The Go packages the unit, coverage and lint targets run, as repo-root-relative package paths
+# (./sdk/go/cmd/tfwctl ./xkms/avr ...), space separated: the CI template passes the packages a
+# change reaches. Each target runs the selected packages inside its own module, from that module,
+# and none for a module the selection does not reach. Unset, or ./..., runs every package.
+# GO_LINT_PKGS is lint's own selection; unset, lint takes GO_TEST_PKGS (mk/go.mk go-pkgs).
+GO_TEST_PKGS ?=
+GO_LINT_PKGS ?=
+
 # First: host.mk and firmware.mk both name their outputs after APP_DIR's application, and link the empty runner, app_runner_none.c, when there is none.
 include mk/app.mk
 include mk/host.mk

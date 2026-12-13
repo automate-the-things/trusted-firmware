@@ -277,7 +277,10 @@ app's RSA signature (`CONFIG_SECURE_SIGNED_ON_BOOT_NO_SECURE_BOOT=n`). Layer
    espefuse --port $ESP_PORT summary
    ```
 
-   The SHA-256 equals the record's, and the eFuses are still as in step 1.
+   The SHA-256 equals the record's, and the eFuses are still as in step 1:
+   with step 1's summary saved as `efuse-before.txt` and this one as
+   `efuse-after.txt`, `python3 scripts/efuse_summary.py diff efuse-before.txt
+   efuse-after.txt` exits 0 and prints nothing.
 
 ### Runs
 
