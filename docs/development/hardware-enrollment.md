@@ -230,3 +230,5 @@ to it, is where the suite listens, as in
 On a run with no `TFW_HW_DEVICE` the TCP target is `tfwsim.StartElementEthernet`: the
 simulator boots with a network block whose endpoint is a loopback listener,
 dials it, and is enrolled over that connection. Its record says `tcp`.
+
+`make integration-test-boot-enrol` runs `make hw-enroll DEVICE=127.0.0.1:0 SOFT_ROOT=1 LISTEN_READY=<file>` against the soft-root Mega under simavr: the listener binds a port the kernel picks and writes it to `<file>` (`TFW_HW_LISTEN_READY`), and the recipe bridges the simulated device's TCP connection to that port (#55): a rehearsal of the bench run, not a board record.

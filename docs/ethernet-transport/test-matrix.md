@@ -90,7 +90,101 @@ evidence read over TCP verifies, before and after a reset, under the DeviceID
 P-256 key the harness derives from the UDS, with AlgID 0x11, the nonce asked
 and the provisioned serial; evidence from the same image under another UDS
 fails under that key. None of these is the board proof: the items below,
-item 7 among them, still need the board.
+item 7 among them, still need the board. `make integration-test-boot-enrol` rehearses the soft-root
+enrolment (docs/plans/55.md, slice 3): the harness's `net-bridge` mode carries
+the soft-root Mega's TCP connection (`ETH=1`, `CRYPTO=auto` with no element on
+the bus, so the soft root answers) to a loopback listener, and
+`make hw-enroll DEVICE=localhost:<port> SOFT_ROOT=1` enrols it through the
+in-process go-xkms server. It proves, on the simulator only, over loopback and
+with a development UDS, that the enrolment flow the bench runs completes
+against the image's own wire answers; it proves nothing of the W5100 hardware,
+the bench network or a provisioned identity. It is its own target, outside
+`integration-test-host`, until a run's time on the integration image is
+measured; the bench run of slice 3 on the board is still open.
+
+**The rehearsal was red, and the cause was the soft root's speed (2026-12-13; green since, below).**
+The bridge's frame trace (`TFW_SIMAVR_BRIDGE_TRACE=<file>`, one line per
+chunk with its simulated and wall time) shows CAPS answered at once and the
+ATTEST_CERT request (32-byte nonce) delivered whole. The device's answer, page
+0 of a 505-byte alias certificate with `TFW_OK`, leaves it 796 simulated seconds
+later: about 13 minutes on a 16 MHz Mega, so the board would miss the deadline too.
+`xkms/e2e` `diceElement.attest` gives each attestation 10 s, so hw-enroll fails
+with "context deadline exceeded" before any ACME order. Nothing is lost on the
+wire. The application compiles micro-ecc with the boot's `UECC_DEFS`, at the
+boot's `UECC_OPT` 0 (portable C, no fast reduction); the mint is
+`tfw_crypto_pubkey` plus an RFC 6979 sign in `src/crypto/deviceid_p256.c`.
+Compiling only the application's micro-ecc at level 2 (the AVR assembly
+multiply) was tried and is not a fix: the device closed the connection about
+480 s after the request without answering. Open: find out why the level-2
+image fails (under simavr or in the firmware), or pick another way to make
+the mint fast; the 10 s bound stays as it is.
+
+The breakdown (#55 slice 3, `make p256-stages-run`: the mint's calls on the
+2560 under simavr, cycles per stage, 16 MHz): the mint is three P-256
+multiplications, `tfw_crypto_pubkey`'s derive, `tfw_crypto_sign`'s derive of
+the same scalar, and the sign, plus a 0.1 s TBS digest. The bench calls the
+production paths for both mints (`tfw_soft_id_pubkey`, `tfw_alias_tbs_digest`
+over the 416-byte template); a run with no end marker within 120 simulated
+seconds fails and names its last stage.
+
+| micro-ecc level | pubkey | sign's derive | sign | whole mint |
+|---|---|---|---|---|
+| 0 (now) | 264.4 s | 264.4 s | 265.0 s | 793.8 s |
+| 1 | 4.5 s | 4.5 s | 5.1 s | 14.1 s |
+| 2 (with patches/0003) | 4.1 s | 4.1 s | 4.6 s | 13.0 s |
+
+Level 2's failure was micro-ecc's: its AVR add and subtract never load the
+result pointer when one curve is built, and the first multiplication
+overwrote its own return address (fixed by
+`src/third_party/micro-ecc/patches/0003-avr-asm-add-sub-one-curve.patch`).
+With that fixed, the level-2 mint ran to the end but its signature did not
+verify (the bench's own `uECC_verify`, and three "evidence verifies under the
+DeviceID key" checks of `integration-test-boot`'s net-identity run). The cause
+was micro-ecc's too: none of `asm_avr.inc`'s blocks names `"memory"` in its
+clobbers, though each loads and stores through pointers it receives in
+registers, so under `-Os -flto` the compiler kept values across a block that had
+rewritten them. Level 1 had the same fault in the "small" add, subtract,
+multiply and square (its public point was wrong too); level 0 happened to
+compile into code that did not show it.
+`src/third_party/micro-ecc/patches/0004-avr-asm-memory-clobber.patch` adds the
+clobber to every block the build compiles, and `make uecc-avr-vectors-run`
+(the first step of `integration-test-boot`) checks levels 1 and 2 on the 2560
+under simavr: add and subtract on their carry, borrow and modulus edges, then
+RFC 6979 A.2.5's key and signature byte for byte. Before the patch it failed
+at its first check. The level 1 and 2 timings in the table above were taken
+before it, with wrong results; the table below is after it.
+
+**One derive per boot, level 2 in the application (#55 slice 3d).** The sign
+now derives only its scalar, by compares and hashes (micro-ecc refuses exactly
+1, n-2 and n-1, which `tfw_deviceid_p256_reduce` skips without a
+multiplication); `src/crypto/soft/id_p256.c` keeps the public point from the
+boot's first `PUBKEY`, and the seed and scalar are still zeroed after every
+call. `FW_UECC_OPT` (mk/firmware.mk) builds the application's micro-ecc alone
+at level 2 on the 2560; tfw-boot keeps `UECC_OPT` 0 (8 164 / 8 192 bytes,
+unchanged). Level 3 and up need `asm_avr_mult_square.inc`, which the vendored
+tree does not carry. `make p256-stages-run` now times the boot's first mint
+and a later one:
+
+| application micro-ecc | first mint: pubkey | sign's scalar | sign | first mint | later mint |
+|---|---|---|---|---|---|
+| 0 (`FW_UECC_OPT=0`) | 264.4 s | 0.0 s | 265.0 s | 529.5 s | 265.1 s |
+| 2 (the 2560's default; patches/0004, the signature verifies) | 4.3 s | 0.0 s | 4.8 s | 9.1 s | 4.9 s |
+
+The application at level 2, with patches/0004: flash 39 540 / 65 536 bytes,
+RAM 1 552 bytes (38 934 before the patch, whose clobbers make the compiler
+reload what it had kept in registers; 37 574 and 1 550 at level 0 before it;
+`make size-check BOARD=atmega2560 ETH=1 CRYPTO=auto` with the soft boot row).
+
+**The rehearsal is green (2026-12-13, #55 slice 3).** With patches/0004 and
+level 2 in the application, `make integration-test-boot-enrol` passes:
+`make hw-enroll` registers its ACME account, starts device-attest-01, and
+go-xkms accepts the soft root's evidence and issues the leaf 4 s after the
+attestation began (wall time, simulator on the lane's host), inside
+`diceElement.attest`'s unchanged 10 s bound; the whole target, boot and module
+downloads included, took 160 s. `make integration-test-boot`, with
+`uecc-avr-vectors-run` first, passes on the same tip, its net-identity run's
+three "verifies under the key" checks among them. What the rehearsal proves
+and does not prove is as above; the bench run on the board stays open.
 
 1. **Flash.** The Ethernet image is built for the board's shield and flashed;
    its size-check passes.

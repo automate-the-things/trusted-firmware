@@ -13,6 +13,7 @@
 #include "unity.h"
 #include "tfw/eth.h"
 #include "tfw/board.h"
+#include "tfw/hal.h"
 #include "w5x00_model.h"
 
 #define CHIP   ((uint8_t)W5X_TEST_CHIP)
@@ -501,6 +502,92 @@ static void test_a_received_size_of_exactly_the_ring_is_read_and_the_link_stays(
     TEST_ASSERT_EQUAL_UINT8(TFW_ETH_UP, tfw_eth_state());
 }
 
+/* #55 bridge: a peer burst past the free receive space is held back, never
+ * written over the unread bytes a firmware busy signing has not yet taken. */
+static void test_a_peer_burst_past_the_free_space_never_overwrites_unread_bytes(void)
+{
+    static uint8_t ring[2048];
+    static const uint8_t late[10] = { 0xEEu, 0xEEu, 0xEEu, 0xEEu, 0xEEu,
+                                      0xEEu, 0xEEu, 0xEEu, 0xEEu, 0xEEu };
+    uint8_t  got;
+    uint16_t i;
+
+    for (i = 0u; i < sizeof ring; i++) {
+        ring[i] = (uint8_t)(i ^ 0x5Au);
+    }
+    connect();
+    TEST_ASSERT_EQUAL_UINT16(2048u, w5x_model_rx_free());
+    TEST_ASSERT_EQUAL_UINT16(2048u, w5x_model_peer_send(ring, 2048u));
+    TEST_ASSERT_EQUAL_UINT16(0u, w5x_model_rx_free());
+    TEST_ASSERT_EQUAL_UINT16(0u, w5x_model_peer_send(late, 10u));     /* window closed */
+    for (i = 0u; i < sizeof ring; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_eth_rx(&got));
+        TEST_ASSERT_EQUAL_HEX8(ring[i], got);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_eth_rx(&got));
+    TEST_ASSERT_EQUAL_UINT16(2048u, w5x_model_rx_free());             /* handed back */
+    TEST_ASSERT_EQUAL_UINT16(10u, w5x_model_peer_send(late, 10u));
+}
+
+/* One socket-0 register or receive-buffer byte through a raw SPI frame,
+ * the way the driver issues each byte of a pointer. */
+static void raw_frame(uint8_t rx_buf, uint16_t off, uint8_t write, uint8_t *v)
+{
+    static const tfw_pinref_t cs = { 0u, 0u };
+    uint8_t f[4], r[4];
+    uint16_t a;
+
+    if (CHIP == W5X_MODEL_W5100) {
+        a    = (uint16_t)((rx_buf ? 0x6000u : 0x0400u) + off);
+        f[0] = write ? 0xF0u : 0x0Fu;
+        f[1] = (uint8_t)(a >> 8);
+        f[2] = (uint8_t)a;
+    } else {
+        f[0] = (uint8_t)(off >> 8);
+        f[1] = (uint8_t)off;
+        f[2] = (uint8_t)(((rx_buf ? 3u : 1u) << 3) | (write ? 0x04u : 0u) | 0x01u);
+    }
+    f[3] = write ? *v : 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_spi_xfer(&cs, f, r, 4u));
+    if (!write) {
+        *v = r[3];
+    }
+}
+
+/* Codex round 3: the bridge may poll between the two Sn_RX_RD byte writes.
+ * Across a 256-byte boundary the half-written pointer reads 0x01F0 for a
+ * real 0x00F0 -> 0x0110 step: 256 bytes of space that are not there. The
+ * window opens only at RECV, and only by what was taken. */
+static void test_a_peer_write_between_the_two_pointer_bytes_leaves_unread_bytes_intact(void)
+{
+    static uint8_t ring[2048], burst[256];
+    uint8_t  v;
+    uint16_t i;
+
+    for (i = 0u; i < sizeof ring; i++) {
+        ring[i] = (uint8_t)(i ^ 0x5Au);
+    }
+    memset(burst, 0xEE, sizeof burst);
+    w5x_model_seed_pointers(0x00F0u);
+    connect();
+    TEST_ASSERT_EQUAL_UINT16(2048u, w5x_model_peer_send(ring, 2048u));
+    v = 0x01u;                                 /* high byte of 0x0110 */
+    raw_frame(0u, S_RX_RD, 1u, &v);
+    TEST_ASSERT_EQUAL_UINT16(0u, w5x_model_rx_free());
+    TEST_ASSERT_EQUAL_UINT16(0u, w5x_model_peer_send(burst, sizeof burst));
+    v = 0x10u;                                 /* low byte, still no RECV */
+    raw_frame(0u, (uint16_t)(S_RX_RD + 1u), 1u, &v);
+    TEST_ASSERT_EQUAL_UINT16(0u, w5x_model_peer_send(burst, sizeof burst));
+    v = 0x40u;                                 /* RECV */
+    raw_frame(0u, 0x0001u, 1u, &v);
+    TEST_ASSERT_EQUAL_UINT16(0x20u, w5x_model_rx_free());
+    TEST_ASSERT_EQUAL_UINT16(0x20u, w5x_model_peer_send(burst, sizeof burst));
+    for (i = 0x20u; i < sizeof ring; i++) {
+        raw_frame(1u, (uint16_t)((0x00F0u + i) & 0x07FFu), 0u, &v);
+        TEST_ASSERT_EQUAL_HEX8(ring[i], v);
+    }
+}
+
 /* w5x00.c:207: the same bound on the UDP socket. */
 static void test_a_udp_size_of_exactly_the_ring_is_read_and_the_socket_stays(void)
 {
@@ -579,6 +666,8 @@ int main(void)
     RUN_TEST(test_a_udp_size_above_the_ring_closes_the_udp_socket_and_reads_nothing);
     RUN_TEST(test_a_udp_size_that_never_settles_reads_as_nothing_and_the_socket_stays);
     RUN_TEST(test_a_received_size_of_exactly_the_ring_is_read_and_the_link_stays);
+    RUN_TEST(test_a_peer_burst_past_the_free_space_never_overwrites_unread_bytes);
+    RUN_TEST(test_a_peer_write_between_the_two_pointer_bytes_leaves_unread_bytes_intact);
     RUN_TEST(test_a_udp_size_of_exactly_the_ring_is_read_and_the_socket_stays);
     RUN_TEST(test_a_datagram_of_exactly_the_free_space_is_sent);
     RUN_TEST(test_a_datagram_after_a_noarp_one_reads_its_own_result);

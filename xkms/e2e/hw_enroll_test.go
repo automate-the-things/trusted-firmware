@@ -72,6 +72,11 @@ const (
 	// notSecure, and with no DeviceID given the registry takes the device's
 	// own (deviceIDFromAttestation). Unset, a soft root is refused.
 	envSoftRoot = "TFW_HW_SOFT_ROOT"
+	// envListenReady is a path (a file or a FIFO) a TCP run writes the port
+	// it listens on to, in decimal and a newline, once it listens: a caller
+	// that names port 0 learns the port the kernel bound and hands it to the
+	// board (make integration-test-boot-enrol). Unset, nothing is written.
+	envListenReady = "TFW_HW_LISTEN_READY"
 	// envAppReference is the board's application reference as its
 	// provisioning record holds it: the hex of the 32-byte measurements claim
 	// (273) of the approved image, recorded at provisioning
@@ -326,14 +331,35 @@ func acceptTCPBoard(t *testing.T, addr string) *tfw.Device {
 	}
 	raw, err := net.Listen("tcp", addr)
 	require.NoError(t, err, "listening on %s", addr)
+	if path := os.Getenv(envListenReady); path != "" {
+		require.NoError(t, publishListenPort(path, raw.Addr()), "%s", envListenReady)
+	}
 	ln := tfw.NewListener(raw)
 	t.Cleanup(func() { _ = ln.Close() })
 	require.NoError(t, raw.(*net.TCPListener).SetDeadline(time.Now().Add(connectWait)))
 	eth, err := ln.Accept()
 	require.NoError(t, err, "no device connected to %s within %s: check the board's network block names "+
-		"this address as its endpoint, and raise %s if it boots slowly", addr, connectWait, envConnectWait)
+		"this address as its endpoint, and raise %s if it boots slowly", raw.Addr(), connectWait, envConnectWait)
 	t.Cleanup(func() { _ = eth.Close() })
 	return eth.Device
+}
+
+// publishListenPort writes the port a listener bound to path (envListenReady).
+// The listener is up before this runs, so a board told this port connects.
+func publishListenPort(path string, addr net.Addr) error {
+	tcp, ok := addr.(*net.TCPAddr)
+	if !ok {
+		return fmt.Errorf("listening on a %T, not TCP", addr)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(f, "%d\n", tcp.Port); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
 
 func operatorDeviceID(t *testing.T, _ *diceElement) *ecdsa.PublicKey {
@@ -407,6 +433,46 @@ type enrollment struct {
 	confirm func(t *testing.T, cert *x509.Certificate)
 }
 
+// softRootVerdict is nil when go-xkms judged this run's verified alias
+// certificate software-rooted and the certificate's signed DiceTcbInfo flags
+// include notSecure (docs/SPEC.md row #55: a soft root is told apart from a
+// hardware one). Permitting notSecure and learning the DeviceID from the
+// device let issuance succeed for a software-signed certificate that claims
+// a hardware root; this refuses that run.
+func softRootVerdict(verified *deviceattest01.VerifiedAttestation) error {
+	if verified == nil || verified.Leaf == nil {
+		return fmt.Errorf("go-xkms accepted no attestation")
+	}
+	// go-xkms reports RootType only on the endorsed DeviceID path; on the
+	// raw-key record this run makes it is unreported (RequireRootType), so
+	// the verified leaf goes through go-xkms's own classifier as well.
+	if verified.RootType != dice.RootTypeUnreported && verified.RootType != dice.RootTypeSoftware {
+		return fmt.Errorf("go-xkms reported the alias certificate's root as %v, not %v",
+			verified.RootType, dice.RootTypeSoftware)
+	}
+	root, err := dice.RootTypeFromPaths([][]*x509.Certificate{{verified.Leaf}})
+	if err != nil {
+		return fmt.Errorf("classifying the alias certificate's root: %w", err)
+	}
+	if root != dice.RootTypeSoftware {
+		return fmt.Errorf("go-xkms classifies the alias certificate's root as %v, not %v", root, dice.RootTypeSoftware)
+	}
+	for _, ext := range verified.Leaf.Extensions {
+		if !ext.Id.Equal(dice.OIDTcbInfo) {
+			continue
+		}
+		info, err := dice.ParseTcbInfo(ext.Value)
+		if err != nil {
+			return fmt.Errorf("the alias certificate's DiceTcbInfo: %w", err)
+		}
+		if info.Flags == nil || !info.Flags.NotSecure {
+			return fmt.Errorf("the alias certificate's signed flags do not include notSecure")
+		}
+		return nil
+	}
+	return fmt.Errorf("the alias certificate carries no DiceTcbInfo")
+}
+
 func newRunEnrollment(t *testing.T, target enrollTarget, element *diceElement) *enrollment {
 	t.Helper()
 	if directory := os.Getenv(envACMEDirectory); directory != "" {
@@ -440,6 +506,9 @@ func newRunEnrollment(t *testing.T, target enrollTarget, element *diceElement) *
 		client: local.client,
 		verdict: func(t *testing.T) string {
 			require.NoError(t, local.verifier.Refusal())
+			if target.permitted.NotSecure {
+				require.NoError(t, softRootVerdict(local.verifier.Verified()))
+			}
 			return "accepted by go-xkms deviceattest01.TrustAnchorVerifier (DICE, device-signed leaf, " + how + ")"
 		},
 		issuer: local.issuer,
@@ -638,6 +707,25 @@ func runHardwareEnrollment(t *testing.T) []*runRecord {
 // TestEnrollTargetsTransportFromDevice pins the rule `make hw-enroll` documents:
 // the form of DEVICE picks the transport, and an unset DEVICE runs the
 // simulator over both.
+// TestPublishListenPortNamesTheBoundPort: a run told to listen on port 0
+// writes the port the kernel bound, and a dial to that port reaches the
+// listener (make integration-test-boot-enrol hands it to the harness).
+func TestPublishListenPortNamesTheBoundPort(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	path := filepath.Join(t.TempDir(), "listen-ready")
+	require.NoError(t, publishListenPort(path, ln.Addr()))
+	written, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.True(t, strings.HasSuffix(string(written), "\n"), "%q", written)
+	port := strings.TrimSuffix(string(written), "\n")
+	require.Equal(t, fmt.Sprint(ln.Addr().(*net.TCPAddr).Port), port)
+	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", port))
+	require.NoError(t, err, "nothing listens on the published port")
+	_ = conn.Close()
+}
+
 func TestEnrollTargetsTransportFromDevice(t *testing.T) {
 	for _, tc := range []struct {
 		device string

@@ -26,6 +26,10 @@
  * so in [1, n-1] and neither 1 nor n-1. The caller zeroes it. */
 int tfw_deviceid_p256_scalar(const uint8_t seed[32], uint8_t d[32]);
 
+/* The same scalar by compares and hashes alone, no point multiplication, so
+ * it never refuses: what the sign uses (#55). The caller zeroes it. */
+void tfw_deviceid_p256_reduce(const uint8_t seed[32], uint8_t d[32]);
+
 /* The DeviceID's public point d.G, X || Y big-endian: the wire's PUBKEY. */
 int tfw_deviceid_p256_public(const uint8_t seed[32], uint8_t pub[64]);
 
