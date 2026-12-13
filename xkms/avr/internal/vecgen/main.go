@@ -80,7 +80,14 @@ func run(rootDir, headerName, mirrorName string) (err error) {
 			err = cerr
 		}
 	}()
+	// Both files are read and both replacements prepared before the first
+	// write: a mirror that cannot be read or spliced leaves the header as it
+	// is, so the C and Go fixtures never carry different certificates.
 	h, err := readFile(root, headerName)
+	if err != nil {
+		return err
+	}
+	m, err := readFile(root, mirrorName)
 	if err != nil {
 		return err
 	}
@@ -92,26 +99,29 @@ func run(rootDir, headerName, mirrorName string) (err error) {
 	if err != nil {
 		return err
 	}
-	if err := writeFile(root, headerName, out); err != nil {
-		return err
-	}
-	m, err := readFile(root, mirrorName)
-	if err != nil {
-		return err
-	}
 	mout, err := SpliceMirror(m, v)
 	if err != nil {
+		return err
+	}
+	if err := writeFile(root, headerName, out); err != nil {
 		return err
 	}
 	return writeFile(root, mirrorName, mout)
 }
 
-// localName refuses a name that is absolute or leaves the root's directory.
+// errNotUnderRoot is the error for a name that is absolute or leaves -root.
+var errNotUnderRoot = errors.New("not a name under the root")
+
+// localName refuses a name that is absolute or leaves the root's directory
+// lexically. It returns the name as given, not cleaned: cleaning
+// "link/../f" to "f" would name another file when link is a symlink to a
+// subdirectory; os.Root resolves the name component by component, symlinks
+// included, and refuses one that escapes.
 func localName(name string) (string, error) {
 	if !filepath.IsLocal(name) {
-		return "", fmt.Errorf("%q is not a name under the root", name)
+		return "", fmt.Errorf("%q: %w", name, errNotUnderRoot)
 	}
-	return filepath.Clean(name), nil
+	return name, nil
 }
 
 // readFile reads name under root; os.Root refuses a symlink out of it too.
