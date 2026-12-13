@@ -1,0 +1,24 @@
+$ tfwctl app
+name heartbeat
+profile bench
+state running
+version 1.2.3
+abi 1
+required caps 0x00000005
+overruns 7
+ota slots 2
+config 16 bytes
+$ tfwctl -json app
+{
+  "State": 1,
+  "Overruns": 7,
+  "ABI": 1,
+  "OTASlots": 2,
+  "VersionMajor": 1,
+  "VersionMinor": 2,
+  "VersionPatch": 3,
+  "ConfigLen": 16,
+  "RequiredCaps": 5,
+  "Name": "heartbeat",
+  "Profile": "bench"
+}

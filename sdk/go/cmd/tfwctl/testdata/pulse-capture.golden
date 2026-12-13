@@ -1,0 +1,10 @@
+$ tfwctl pulse-capture 3 1 4 50ms
+10 20
+$ tfwctl -json pulse-capture 3 1 4 50ms
+{
+  "edges_us": [
+    10,
+    20
+  ],
+  "pin": 3
+}

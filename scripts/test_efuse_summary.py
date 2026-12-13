@@ -79,6 +79,33 @@ BLOCK_KEY0 (BLOCK4)                                Key0 or user data
    = 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 R/W
 """
 
+# esptool v4 on a classic ESP32: the key blocks are fields named BLOCK1, BLOCK2
+# and BLOCK3. Each block holds a different made-up pattern so a leak is seen.
+V4_ESP32 = """\
+espefuse.py v4.7.0
+Connecting....
+Detecting chip type... ESP32
+
+=== Run "summary" command ===
+EFUSE_NAME (Block) Description  = [Meaningful Value] [Readable/Writeable] (Hex Value)
+----------------------------------------------------------------------------------------
+Config fuses:
+WR_DIS (BLOCK0)                                    Efuse write disable mask                           = 0 R/W (0x0000)
+RD_DIS (BLOCK0)                                    Disable reading from BlOCK1-3                      = 0 R/W (0x0)
+
+Flash Encryption fuses:
+FLASH_CRYPT_CNT (BLOCK0)                           Flash encryption is enabled if this field has an o = 0 R/W (0b0000000)
+                                                   dd number of bits set
+
+Security fuses:
+BLOCK1 (BLOCK1)                                    Flash encryption key
+   = 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 11 R/W
+BLOCK2 (BLOCK2)                                    Security boot key
+   = 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 22 R/W
+BLOCK3 (BLOCK3)                                    Variable Block 3
+   = 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 33 R/W
+"""
+
 FIXTURES = {"v4": V4_C3, "v5": V5_P4}
 
 
@@ -170,6 +197,43 @@ class Diff(unittest.TestCase):
         after = V5_P4.replace("= USER R/W (0x0)", "= USER R/- (0x0)")
         lines = efuse_summary.diff(efuse_summary.parse(V5_P4), efuse_summary.parse(after))
         self.assertEqual(lines, ["KEY_PURPOSE_0: USER R/W (0x0) -> USER R/- (0x0)"])
+
+
+class ClassicKeyBlocks(unittest.TestCase):
+    """The classic ESP32 names its key blocks BLOCK1/2/3 (#1482)."""
+
+    KEYS = ("11 11", "22 22", "33 33")
+
+    def test_the_classic_key_blocks_are_sensitive_by_whole_name(self):
+        for name in ("BLOCK1", "BLOCK2", "BLOCK3"):
+            self.assertTrue(efuse_summary.sensitive(name), name)
+        for name in ("BLOCK0", "BLOCK4", "BLOCK10", "BLOCK1_X", "XBLOCK1", "RD_DIS", "FLASH_CRYPT_CNT"):
+            self.assertFalse(efuse_summary.sensitive(name), name)
+
+    def test_parse_never_prints_a_classic_key_block(self):
+        with tempfile.TemporaryDirectory() as d:
+            rc, out, _ = CommandLine.run_main(self, "parse", write(d, "esp32.txt", V4_ESP32))
+        self.assertEqual(rc, 0)
+        for name in ("BLOCK1", "BLOCK2", "BLOCK3"):
+            self.assertIn(f"{name} = (value not printed) R/W\n", out)
+        for value in self.KEYS:
+            self.assertNotIn(value, out)
+        # The BLOCK0 fields are not secrets and are still shown.
+        self.assertIn("WR_DIS = 0 R/W (0x0000)\n", out)
+        self.assertIn("FLASH_CRYPT_CNT = 0 R/W (0b0000000)\n", out)
+
+    def test_a_changed_classic_key_block_is_diffed_by_name_only(self):
+        after = (V4_ESP32.replace("11 11 R/W", "aa aa -/-").replace("22 22 R/W", "bb bb -/-")
+                 .replace("33 33 R/W", "cc cc -/-")
+                 .replace("= 0 R/W (0b0000000)", "= 1 R/W (0b0000001)"))
+        lines = efuse_summary.diff(efuse_summary.parse(V4_ESP32), efuse_summary.parse(after))
+        self.assertEqual(lines, ["FLASH_CRYPT_CNT: 0 R/W (0b0000000) -> 1 R/W (0b0000001)",
+                                 "BLOCK1: changed (value not printed)",
+                                 "BLOCK2: changed (value not printed)",
+                                 "BLOCK3: changed (value not printed)"])
+        text = "\n".join(lines)
+        for value in self.KEYS + ("aa aa", "bb bb", "cc cc", "-/-"):
+            self.assertNotIn(value, text)
 
 
 class Floor(unittest.TestCase):

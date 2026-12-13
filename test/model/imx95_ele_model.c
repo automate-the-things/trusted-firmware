@@ -16,8 +16,8 @@
  *   KEY_GENERATE 0x42 (sab_key_generate.h), signature generation 0x70/0x71
  *   and SIGNATURE_GENERATE 0x72 (sab_sign_gen.h), PUB_KEY_RECOVERY 0x32
  *   (sab_key_recovery.h), signature verification 0x80/0x81 and
- *   SIGNATURE_VERIFY 0x82 (sab_verify_sign.h), RNG_GET_RANDOM 0xCD
- *   (sab_rng.h); NIST P-256 key type 0x7112, public key type 0x4112, ECDSA
+ *   SIGNATURE_VERIFY 0x82 (sab_verify_sign.h); NIST P-256 key type 0x7112,
+ *   public key type 0x4112, ECDSA
  *   with SHA-256 0x06000609, verification status 0x5A3CC3A5 passed and
  *   0x2B4DD4B2 failed (hsm_key.h, hsm_common_def.h, hsm_verify_sign.h).
  *
@@ -51,7 +51,7 @@
 #define C_SVER_OPEN      0x80u
 #define C_SVER_CLOSE     0x81u
 #define C_VERIFY         0x82u
-#define C_RANDOM         0xCDu
+#define C_RANDOM         0xCDu   /* SAB_RNG_GET_RANDOM, src/common/include/sab_msg_def.h */
 
 #define KEY_TYPE_NIST    0x7112u
 #define PUB_TYPE_NIST    0x4112u
@@ -274,6 +274,25 @@ static void export_key(struct tfw_imx95_model *m)
     ok(m, C_EXPORT, 3u, 64u, 0u);
 }
 
+/* GET_RANDOM (src/common/sab_msg/include/sab_rng.h): header, reserved and
+ * flags, the output address and the size, four words and no CRC word. The
+ * bytes go to the output address from the model's RNG; the response is the
+ * header and the status. The wire carries no session handle. */
+static void random_bytes(struct tfw_imx95_model *m)
+{
+    const uint32_t *q = m->ele.req;
+    uint8_t *out;
+
+    out = (m->ele.req_len == 4u && q[3] != 0u) ? dma(q[2], q[3]) : NULL;
+    if (out == NULL) {
+        fail(m, C_RANDOM, 0u);
+        return;
+    }
+    (void)model_rng(out, q[3]);
+    st.random_bytes += q[3];
+    ok(m, C_RANDOM, 2u, 0u, 0u);
+}
+
 /* SIGNATURE_VERIFY: w[1] the service, w[2] the key, w[3] the digest, w[4] the
  * signature, w[5] the digest's size, w[6] the signature's (15:0) and the key's
  * (31:16) sizes, w[7] the bits (15:0) and public key type (31:16), w[9] the
@@ -298,25 +317,6 @@ static void verify(struct tfw_imx95_model *m)
     }
     verdict = uECC_verify(key, digest, 32u, sig, uECC_secp256r1()) ? PASSED : FAILED;
     ok(m, C_VERIFY, 3u, verdict, 0u);
-}
-
-/* RNG_GET_RANDOM: w[2] the buffer, w[3] its size. The request carries no
- * handle; the model serves it only inside an open session. */
-static void random_bytes(struct tfw_imx95_model *m)
-{
-    const uint32_t *q = m->ele.req;
-    uint8_t *out = dma(q[2], q[3]);
-    uint32_t i;
-
-    if (st.session == 0u || q[3] == 0u || out == NULL) {
-        fail(m, C_RANDOM, 0u);
-        return;
-    }
-    for (i = 0u; i < q[3]; i++) {
-        out[i] = rng_byte();
-    }
-    st.random_bytes += q[3];
-    ok(m, C_RANDOM, 2u, 0u, 0u);
 }
 
 static int well_formed(const struct tfw_imx95_model *m)

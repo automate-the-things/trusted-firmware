@@ -13,5 +13,4 @@
   secure-world RAM only and are lost at reboot; the TA holds no key.
   `optee/vault/tfw_vault_core.c` holds the access rules for the TA to wrap;
   `test/unit/test_optee_vault_ta.c` pins every literal to
-  `optee/testdata/vault_vectors.h` and drives the rules. The TA itself is a
-  later slice.
+  `optee/testdata/vault_vectors.h` and drives the rules.

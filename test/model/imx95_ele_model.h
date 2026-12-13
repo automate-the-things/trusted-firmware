@@ -9,13 +9,14 @@
  * PSA_COMPLIANT layouts, and none is taken from src/hal/cortex-m/imx95/.
  *
  * It answers the session, key store, key management, KEY_GENERATE (one
- * volatile NIST P-256 key at a time), signature generation, PUB_KEY_EXPORT,
- * signature verification and GET_RANDOM. The key is real P-256 on micro-ecc
- * and stays in the model: only its public half leaves. The enclave reaches
- * the caller's buffers by DMA; the model reaches them through the regions a
- * test maps, enclave address to host memory. A request it cannot serve, an
- * address no region covers among them, is answered with the failure status,
- * as the enclave would answer, and counted.
+ * volatile NIST P-256 key at a time), signature generation, PUB_KEY_RECOVERY
+ * (the public key export), signature verification and GET_RANDOM. The key
+ * is real P-256 on micro-ecc and stays in the model: only its public half
+ * leaves. The model's own RNG, a fixed stream, feeds micro-ecc. The enclave
+ * reaches the caller's buffers by DMA; the model reaches them through the
+ * regions a test maps, enclave address to host memory. A request it cannot
+ * serve, an address no region covers among them, is answered with the
+ * failure status, as the enclave would answer, and counted.
  */
 #ifndef TFW_TEST_IMX95_ELE_MODEL_H
 #define TFW_TEST_IMX95_ELE_MODEL_H
@@ -35,7 +36,7 @@ struct tfw_imx95_ele_model {
     uint32_t last_len;
     uint32_t answered;                           /* requests answered with success */
     uint32_t refused;                            /* requests answered with failure */
-    uint32_t random_bytes;                       /* bytes GET_RANDOM wrote */
+    uint32_t random_bytes;                       /* bytes GET_RANDOM has written */
 };
 
 /* Forget every handle, the key and the regions; the RNG restarts. */

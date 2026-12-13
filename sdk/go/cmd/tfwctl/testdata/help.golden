@@ -1,0 +1,99 @@
+tfwctl -- talk to an trusted-firmware device
+
+  tfwctl [flags] <port> <command> [args]
+
+<port> is a serial port, or tcp://host:port for an Ethernet device: tfwctl
+listens there, the device's network-block endpoint, and runs the command on
+the first device to connect within -timeout. Over Ethernet the device answers
+only CAPS, APP_INFO, the attestation commands and OTA staging. unix:<path> is
+an emulator's UART on a Unix socket (QEMU -serial unix:<path>,server=on):
+tfwctl dials it within -timeout and talks to it as to a serial port.
+
+commands
+  ping [text]        echo text through the device
+  caps               what the device is and what it can do
+  pin <pin>          one pin's descriptor: port, adc channel, pwm
+  sys                uptime, free RAM, why it last reset
+  app                the application: name, state, version, the caps it needs
+  app-cmd <op> [hex-args]
+                     one application command: op 0-255, at most 63 bytes of
+                     args; prints the reply as hex. Serial only: over
+                     Ethernet the device answers an unknown command
+  reset [soft|boot]  restart; boot enters the bootloader
+  mode <pin> <in|out|pullup>
+  read <pin>
+  write <pin> <0|1>
+  timer <pin> <0|1> <duration>   drive a pin, the DEVICE reverts it
+  timer-cancel <pin> [apply]
+  timer-query <pin>
+  ota-stage [--activate[=now]] <image>
+                     stage an image file; the DEVICE gates it. --activate
+                     sends ota-activate [now] on the same connection: the
+                     one way on a board that resets on open (the Mega 2560)
+  ota-status         the OTA session's state and bytes received
+  ota-info <slot>    OTA_INFO for slot 0 (running) or 1 (staged)
+  ota-activate [now] take the staged, verified image at the next reset, or
+                     reset now; ota-stage does not (OTA ADR decision 8).
+                     Needs a transport that does not reset the board on open
+  netcfg set --mac <mac> --ip <addr> --mask <addr> --gateway <addr> --endpoint <addr:port>
+                     write the network block an Ethernet build dials with;
+                     the SDK refuses a block the device would not use
+  netcfg set --mac <mac> --dhcp --endpoint <addr:port>
+                     the same, with the address, mask and gateway leased by
+                     DHCP (a DHCP=1 build; any other refuses the block)
+  netcfg get         read the network block back
+  hsm-heartbeat                    the A55 is alive; the engine's state
+  hsm-report <ima|hotplug|n>       report signal S4 or S5
+  hsm-verdict <clear|compromised|n>
+                                   the verifier's verdict
+  hsm-select <index>               apply that policy of the held set
+  hsm-load <envelope file>         a signed policy set or script envelope
+  hsm-record <index>               one entry of the A6 record
+  hsm-records                      the A6 record, first entry to last
+  ports              list the serial ports this host can see
+
+  analog <pin>                     one conversion, raw counts
+  adc-ref <vcc|external|internal>
+  pwm <pin> <duty 0-255>
+  tone <pin> <hz>                  notone <pin>
+  pulse-in <pin> <0|1> <timeout>   one pulse width
+  pulse-capture <pin> <0|1> <max-edges> <timeout>
+  eeprom-read <addr> <count>       eeprom-write <addr> <hex>
+  i2c <addr7> <hex|-> <read-count>
+  i2c-config <clock hz>             the generic bus's clock; boots at 100 kHz
+  spi <cs pin> <hex>
+  spi-config <mode 0-3> <clkdiv 0-3> <msb|lsb>   boots at mode 0, slowest, msb
+  1wire-reset <pin>                1wire-write <pin> <hex>   1wire-read <pin> <count>
+  attest <16 hex bytes>            runtime evidence, nonce is YOURS
+  attest-cert <32 hex bytes>       the alias certificate, DER
+  attest-csr --nonce <32 hex bytes>
+                                   the possession signature, r||s as hex
+                                   for that challenge: DER on stdout, or PEM
+  auth <16 hex bytes> <key.pem> [-- <verb> <args...>]
+                                   element tier only: authenticate with the
+                                   operator key (PEM EC private key path;
+                                   never read by tfwctl itself -- see
+                                   externalECKeySigner) against the given
+                                   device serial, opening eeprom-read below
+                                   the reserved boundary, 0x140 (the Mega
+                                   2560's swap journal lies below it) until
+                                   the device resets (reset boot is gated
+                                   too). Unauthenticated, those reads get
+                                   StatusErrAuthRequired on the Mega 2560
+                                   and 32U4 element tier; every other build
+                                   leaves them ungated. A gated verb after --
+                                   runs in the SAME connection, which matters
+                                   on boards (the Mega 2560) that reset on
+                                   reopen and would otherwise discard the
+                                   session before a second invocation reaches
+                                   the device
+
+flags
+  -baud int
+    	serial baud rate (default 115200)
+  -boot-wait duration
+    	how long to wait for the firmware's BOOT event after opening the port before sending the first command; 0 disables the wait. Raise this for an tfw-boot BOOT_MEASURE=atecc608a image, which can take several seconds to measure a large application before it starts (default 2s)
+  -json
+    	emit JSON instead of text
+  -timeout duration
+    	how long to wait for a reply (default 10s)

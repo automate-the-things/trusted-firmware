@@ -7,7 +7,7 @@
  * bounded wait. The commands here are GET_INFO, the open and close of the
  * session, the key store and the key management service, KEY_GENERATE for
  * one NIST P-256 key, the signature generation and verification services and
- * their SIGN_GENERATE and SIGN_VERIFY, PUB_KEY_EXPORT, key delete, get event
+ * their SIGN_GENERATE and SIGN_VERIFY, PUB_KEY_EXPORT, key delete, get event,
  * device attestation and GET_RANDOM.
  *
  * NXP RM00284 Rev. 4.5, "EdgeLock Enclave Hardware Security Module API", is

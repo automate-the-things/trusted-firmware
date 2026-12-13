@@ -366,11 +366,13 @@ const espWireHold = 512
 // host on accept; what it sends with no host after that is dropped.
 func serveESPWire(ln net.Listener, board io.ReadWriter, onAccept func()) {
 	var (
-		mu       sync.Mutex
-		client   net.Conn
-		accepted bool
-		holding  = true
-		held     []byte
+		mu     sync.Mutex
+		client net.Conn
+		// clientDone closes when client's copy to the board has ended.
+		clientDone chan struct{}
+		accepted   bool
+		holding    = true
+		held       []byte
 		// booted closes once the reader has taken the board's first output
 		// (the boot event): the accept loop waits on it, so the first host is
 		// always accepted after that output, as on the device, never racing it.
@@ -410,11 +412,25 @@ func serveESPWire(ln net.Listener, board io.ReadWriter, onAccept func()) {
 			onAccept()
 			mu.Lock()
 			if client != nil {
+				// A host that has closed is gone once its copy below sees
+				// EOF, which runs apart from this loop: wait for that, so a
+				// host that dials as the last one leaves is not refused on
+				// the race. One still connected is refused.
+				prev := clientDone
 				mu.Unlock()
-				_ = c.Close()
-				continue
+				select {
+				case <-prev:
+				case <-time.After(2 * time.Second):
+				}
+				mu.Lock()
+				if client != nil {
+					mu.Unlock()
+					_ = c.Close()
+					continue
+				}
 			}
-			client, accepted = c, true
+			done := make(chan struct{})
+			client, clientDone, accepted = c, done, true
 			_, _ = c.Write(held)
 			held = nil
 			mu.Unlock()
@@ -425,6 +441,7 @@ func serveESPWire(ln net.Listener, board io.ReadWriter, onAccept func()) {
 					client = nil
 				}
 				mu.Unlock()
+				close(done)
 			}()
 		}
 	}()

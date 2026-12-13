@@ -35,7 +35,7 @@ static void test_the_board_is_the_next_provisional_cortex_m_id(void)
     TEST_ASSERT_EQUAL_STRING("frdm-imx95-m7", tfw_board_name());
 }
 
-/* AHAB alone (docs/plans/1440.md O6, owner ruling 1881 TF-1 (a)): no
+/* AHAB alone (docs/plans/1440.md slice 8, owner ruling 1881 TF-1 (a)): no
  * tfw-boot region, the application at the ITCM base, below the platform
  * block. */
 static void test_ahab_alone_leaves_no_boot_region_and_the_app_at_itcm_0(void)

@@ -9,6 +9,8 @@
 *.elf
 *.hex
 *.bin
+# golden boot-record dumps the boot tests read (docs/public-surfaces.md)
+!/test/data/boot-records/*.bin
 *.map
 *.lst
 *.su

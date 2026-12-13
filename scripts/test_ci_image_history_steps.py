@@ -11,7 +11,8 @@ Codex round 1 on #613 found two P1s:
   image already on the daemon: a cold daemon took no lease, skipped the
   check, and `make integration-test` then built and ran the image unchecked.
   The jobs now build the image first, the lease fails without it, and the
-  check always runs on a pool runner, before the run step.
+  check always runs, on every runner kind (ci-template v1.85.3), before the
+  run step.
 
 Stdlib only; `make scripts-test` discovers it.
 """
@@ -131,8 +132,10 @@ class ImageJobDocsOnly(unittest.TestCase):
     def test_docs_only_checks_the_toolchain_image_alone(self):
         self.assertEqual(self.checked("true"), ["tf-ci-toolchain:t"])
 
-    def test_code_path_checks_all_three_images(self):
-        want = ["tf-ci-toolchain:t", "tf-ci-esp32:e", "tf-ci-it:i"]
+    def test_code_path_checks_the_toolchain_and_esp32_images(self):
+        # ci-template v1.85.0: the integration image is the integration-image
+        # job's (built once per run and checked there), not the image job's.
+        want = ["tf-ci-toolchain:t", "tf-ci-esp32:e"]
         self.assertEqual(self.checked(None), want)
         self.assertEqual(self.checked("false"), want)
 
@@ -190,7 +193,8 @@ class IntegrationImageBuiltBeforeCheck(unittest.TestCase):
             with self.subTest(job=job):
                 cond = step_if(step(job, CHECK))
                 self.assertNotIn("IT_LEASE_ID != ''", cond)
-                self.assertIn("runner.environment != 'github-hosted'", cond)
+                # ci-template v1.85.3: on every runner kind, not a pool runner only.
+                self.assertNotIn("runner.environment", cond)
                 self.assertIn('"$IT_LEASE_ID"', run_script(step(job, CHECK)))
 
     def lease(self, job, image_present):

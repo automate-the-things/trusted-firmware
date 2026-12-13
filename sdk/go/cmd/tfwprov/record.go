@@ -34,13 +34,35 @@ import (
 //
 // The SDK computes no RFC 7638 thumbprint, so the record carries none; the
 // JWK's required members are exactly what one would hash.
+//
+// The record's layout has a version, recordVersion, in the one member that is
+// ours, "version". A record without it is version 1, the layout above, and
+// version 1 is written without it: every record tfwprov has written carries
+// none, and the device registry and released tfwprov builds, which refuse an
+// unknown member, read today's bytes unchanged. A later layout writes its
+// number there; this build refuses any version but 1 rather than rewrite a
+// layout it does not know (docs/public-surfaces.md, "Provisioning record").
 
 // ueidTypeRAND is RFC 9711 §4.2.1's UEID type byte for a random number.
 const ueidTypeRAND = 0x01
 
+// recordVersion is the record layout this build reads and writes; a record
+// with no "version" member is this version (see above).
+const recordVersion = 1
+
 type provRecord struct {
-	UEID string        `json:"ueid"`
-	Cnf  *confirmation `json:"cnf,omitempty"`
+	Version *int          `json:"version,omitempty"`
+	UEID    string        `json:"ueid"`
+	Cnf     *confirmation `json:"cnf,omitempty"`
+}
+
+// layout is the record's layout version: its "version" member, or 1 when it
+// has none.
+func (r *provRecord) layout() int {
+	if r.Version == nil {
+		return 1
+	}
+	return *r.Version
 }
 
 type confirmation struct {
@@ -94,6 +116,9 @@ func readRecord(path string) (*provRecord, error) {
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, &recordError{path + " is not a provisioning record: bytes after its object"}
+	}
+	if r.Version != nil && *r.Version != recordVersion {
+		return nil, &recordError{fmt.Sprintf("%s: record version %d is not %d, the version this tfwprov reads", path, *r.Version, recordVersion)}
 	}
 	id, err := base64.RawURLEncoding.DecodeString(r.UEID)
 	if err != nil || len(id) != 1+tfw.SerialLen || id[0] != ueidTypeRAND {

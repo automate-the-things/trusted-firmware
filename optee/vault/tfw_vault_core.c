@@ -68,14 +68,50 @@ static const tfw_vault_item_t *find_own(const tfw_vault_t *v, const tfw_vault_id
     return NULL;
 }
 
-static int handle_live(const tfw_vault_t *v, const uint8_t *handle)
+static int handle_in(const tfw_vault_item_t *list, const uint8_t *handle)
 {
-    for (const tfw_vault_item_t *it = v->items; it != NULL; it = it->next) {
+    for (const tfw_vault_item_t *it = list; it != NULL; it = it->next) {
         if (same_bytes(it->handle, handle, TFW_VAULT_TA_HANDLE_SIZE)) {
             return 1;
         }
     }
     return 0;
+}
+
+/* A handle is taken while its item lives and, once wiped, for the instance's life. */
+static int handle_taken(const tfw_vault_t *v, const uint8_t *handle)
+{
+    return handle_in(v->items, handle) || handle_in(v->retired, handle);
+}
+
+/*
+ * Wipe a live item (already unlinked) and keep its handle on the retired list.
+ * Never fails: when no small record can be had, the zeroed item itself is kept.
+ */
+static void retire(tfw_vault_t *v, tfw_vault_item_t *it)
+{
+    tfw_vault_item_t *r = v->alloc(sizeof(*r));
+    if (r == NULL) {
+        wipe_bytes(it->bytes, it->len);
+        wipe_bytes(&it->owner, sizeof(it->owner));
+        it->len = 0;
+        r = it;
+    } else {
+        memset(r, 0, sizeof(*r));
+        memcpy(r->handle, it->handle, TFW_VAULT_TA_HANDLE_SIZE);
+        drop(v, it);
+    }
+    r->next = v->retired;
+    v->retired = r;
+}
+
+static void drop_all(const tfw_vault_t *v, tfw_vault_item_t **list)
+{
+    while (*list != NULL) {
+        tfw_vault_item_t *it = *list;
+        *list = it->next;
+        drop(v, it);
+    }
 }
 
 static int handle_zero(const uint8_t *handle)
@@ -90,7 +126,7 @@ static uint32_t draw_handle(const tfw_vault_t *v, uint8_t *handle)
         if (v->rng(v->rng_ctx, handle, TFW_VAULT_TA_HANDLE_SIZE) != 0) {
             return TFW_VAULT_TA_GENERIC;
         }
-        if (!handle_zero(handle) && !handle_live(v, handle)) {
+        if (!handle_zero(handle) && !handle_taken(v, handle)) {
             return TFW_VAULT_TA_SUCCESS;
         }
     }
@@ -101,6 +137,7 @@ void tfw_vault_init(tfw_vault_t *v, const tfw_vault_id_t *maint, tfw_vault_rng_f
                     void *rng_ctx, void *(*alloc)(size_t n), void (*release)(void *p))
 {
     v->items = NULL;
+    v->retired = NULL;
     v->maint = *maint;
     v->rng = rng;
     v->rng_ctx = rng_ctx;
@@ -110,11 +147,8 @@ void tfw_vault_init(tfw_vault_t *v, const tfw_vault_id_t *maint, tfw_vault_rng_f
 
 void tfw_vault_fini(tfw_vault_t *v)
 {
-    while (v->items != NULL) {
-        tfw_vault_item_t *it = v->items;
-        v->items = it->next;
-        drop(v, it);
-    }
+    drop_all(v, &v->items);
+    drop_all(v, &v->retired);
 }
 
 int tfw_vault_login_ok(uint32_t login)
@@ -197,7 +231,7 @@ uint32_t tfw_vault_wipe(tfw_vault_t *v, const tfw_vault_id_t *client, const uint
         tfw_vault_item_t *it = *link;
         if (is_own(it, client, handle)) {
             *link = it->next;
-            drop(v, it);
+            retire(v, it);
             return TFW_VAULT_TA_SUCCESS;
         }
     }
@@ -269,7 +303,7 @@ uint32_t tfw_vault_maint_wipe_all(tfw_vault_t *v, const tfw_vault_id_t *client, 
     while (v->items != NULL) {
         tfw_vault_item_t *it = v->items;
         v->items = it->next;
-        drop(v, it);
+        retire(v, it);
         n++;
     }
     *wiped = n;
