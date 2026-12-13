@@ -352,6 +352,35 @@ class OpteeTa(unittest.TestCase):
         self.assertIn("fail-fast: false", job.group(1))
 
 
+class OpteeCheckBuild(unittest.TestCase):
+    """optee/check rebuilds tfw-ta-check when its build command changes, not
+    only when a source does: a warm O never keeps a checker of another heap."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        os.makedirs(os.path.join(self.tmp, "bin"))
+        gcc = os.path.join(self.tmp, "bin", "gcc")
+        with open(gcc, "w", encoding="utf-8") as f:
+            f.write('#!/bin/sh\nout=\nfor a; do [ "$prev" = -o ] && out=$a; prev=$a; done\n'
+                    'printf \'%s\\n\' "$*" > "$out"\n')
+        os.chmod(gcc, 0o755)
+
+    def build(self, size):
+        out = os.path.join(self.tmp, "out")
+        rc, log = make("-C", "optee/check", "CROSS_COMPILE=" + os.path.join(self.tmp, "bin") + "/",
+                       "TFW_VAULT_DATA_SIZE=" + size, "SYSROOT=/x", "TEEC_EXPORT=/x/usr", "O=" + out)
+        self.assertEqual(rc, 0, log)
+        with open(os.path.join(out, "tfw-ta-check"), encoding="utf-8") as f:
+            return f.read()
+
+    def test_a_new_heap_size_alone_rebuilds_the_checker(self):
+        self.assertIn("-DTFW_VAULT_DATA_SIZE=65536u", self.build("65536"))
+        self.assertIn("-DTFW_VAULT_DATA_SIZE=4096u", self.build("4096"))
+        os.remove(os.path.join(self.tmp, "bin", "gcc"))
+        self.assertIn("-DTFW_VAULT_DATA_SIZE=4096u", self.build("4096"))
+
+
 class OpteeJobs(unittest.TestCase):
     """The default job count is the smaller of the CPUs and one job per 2 GiB
     of the memory the build may use: the cgroup limit, else MemAvailable."""
