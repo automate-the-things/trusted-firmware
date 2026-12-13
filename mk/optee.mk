@@ -129,7 +129,8 @@ define optee-tfw-build
 	   -C $(CURDIR)/optee/ta CROSS_COMPILE="$$cc" TA_DEV_KIT_DIR="$$kit" O=$(OPTEE_TFW)/ta; \
 	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES make --no-print-directory \
 	   -C $(CURDIR)/optee/vault CROSS_COMPILE="$$cc" TA_DEV_KIT_DIR="$$kit" \
-	   TFW_VAULT_DATA_SIZE=$(OPTEE_VAULT_DATA_SIZE) O=$(OPTEE_TFW)/vault; \
+	   TFW_VAULT_DATA_SIZE=$(OPTEE_VAULT_DATA_SIZE) TFW_VAULT_MAINT_LOGIN='$(TFW_VAULT_MAINT_LOGIN)' \
+	   TFW_VAULT_MAINT_UUID='$(TFW_VAULT_MAINT_UUID)' O=$(OPTEE_TFW)/vault; \
 	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES make --no-print-directory \
 	   -C $(CURDIR)/optee/check CROSS_COMPILE="$$cc" TFW_VAULT_DATA_SIZE=$(OPTEE_VAULT_DATA_SIZE) \
 	   SYSROOT=$(OPTEE_STAGING) TEEC_EXPORT=$(OPTEE_STAGING)/usr O=$(OPTEE_TFW)/check; \
@@ -142,35 +143,48 @@ endef
 
 ## optee-qemu: build the pinned OP-TEE stack for QEMU virt (v8): TF-A, OP-TEE OS, Linux, Buildroot with xtest, and QEMU, the TA and tfw-ta-check in its root filesystem
 optee-qemu: optee-tools
+	@rm -f $(OPTEE_PREBUILT_STAMP)
 	@mkdir -p $(OPTEE_OVERLAY)
 	@$(OPTEE_MAKE) BR2_JLEVEL=$(OPTEE_JOBS) -j$(OPTEE_JOBS) all
 	$(optee-tfw-build)
 	@$(OPTEE_MAKE) BR2_JLEVEL=$(OPTEE_JOBS) -j$(OPTEE_JOBS) all
 	@ln -sf ../../out-br/images/rootfs.cpio.gz $(OPTEE_ROOT)/out/bin/rootfs.cpio.gz
 	@touch $(OPTEE_BUILT)
+	@echo '$(OPTEE_TFW_KEY)' > $(OPTEE_PREBUILT_STAMP)
 	@echo "optee-qemu: OP-TEE $(OPTEE_RELEASE) is built in $(OPTEE_ROOT)"
 
 # Build once per CI run (#1594): over a restored stack optee-qemu rebuilds only the root filesystem (the TAs and tfw-ta-check, OPTEE_OVERLAY).
-# The key of what it built from: the stack's inputs, the vault heap and every file under optee/.
-OPTEE_TFW_KEY = $(shell { printf '%s %s\n' '$(OPTEE_STACK_INPUTS)' '$(OPTEE_VAULT_DATA_SIZE)'; \
+# The vault TA's maintenance identity (optee/vault/Makefile); optee-qemu builds the vault with these values, so the key holds them.
+TFW_VAULT_MAINT_LOGIN ?= 0
+TFW_VAULT_MAINT_UUID ?= 0
+# The key of what it built from: the stack's inputs, the vault heap, the maintenance identity and every file under optee/.
+# optee-qemu writes it to OPTEE_PREBUILT_STAMP when it finishes; pack refuses a stack whose stamp is not the current key.
+OPTEE_TFW_KEY = $(shell { printf '%s %s %s %s\n' '$(OPTEE_STACK_INPUTS)' '$(OPTEE_VAULT_DATA_SIZE)' \
+                    '$(TFW_VAULT_MAINT_LOGIN)' '$(TFW_VAULT_MAINT_UUID)'; \
                   cd $(CURDIR) && find optee -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; } | sha256sum | cut -c1-12)
 OPTEE_PREBUILT_STAMP = $(OPTEE_ROOT)/.tfw-prebuilt
 OPTEE_PREBUILT ?=
+# The payload of the tar, the one set of members unpack extracts: the stamp, the root filesystem and what optee-tfw-build installs.
+OPTEE_PREBUILT_FILES = .tfw-prebuilt out-br/images/rootfs.cpio.gz tfw/overlay/lib/optee_armtz/$(OPTEE_TA_UUID).ta \
+                       tfw/overlay/lib/optee_armtz/$(OPTEE_VAULT_UUID).ta tfw/overlay/usr/bin/tfw-ta-check
 
-## optee-qemu-pack: after optee-qemu, write to stdout a tar of what it rebuilt over the stack (the root filesystem, OPTEE_OVERLAY), stamped with OPTEE_TFW_KEY
+## optee-qemu-pack: after optee-qemu, write to stdout a tar of what it rebuilt over the stack (the root filesystem, OPTEE_OVERLAY), with its stamp; refuses a stack optee-qemu did not build from this tree
 optee-qemu-pack:
 	@[ -f $(OPTEE_BUILT) ] || { echo "$@: no optee-qemu build in $(OPTEE_ROOT)" >&2; exit 1; }
-	@echo '$(OPTEE_TFW_KEY)' > $(OPTEE_PREBUILT_STAMP)
-	@tar -C $(OPTEE_ROOT) -cf - .tfw-prebuilt out-br/images/rootfs.cpio.gz tfw/overlay
+	@got=$$(cat $(OPTEE_PREBUILT_STAMP) 2>/dev/null); [ "$$got" = '$(OPTEE_TFW_KEY)' ] || { \
+	   echo "$@: the stack in $(OPTEE_ROOT) was built from key '$$got', not this tree's $(OPTEE_TFW_KEY): run optee-qemu" >&2; exit 1; }
+	@tar -C $(OPTEE_ROOT) -cf - $(OPTEE_PREBUILT_FILES)
 
-## optee-qemu-unpack: put OPTEE_PREBUILT, optee-qemu-pack's tar, over the restored stack, so the integration tests boot it with no optee-qemu; refuses a tar of other TA sources
+## optee-qemu-unpack: put OPTEE_PREBUILT, optee-qemu-pack's tar, over the restored stack, so the integration tests boot it with no optee-qemu; refuses a tar of other TA sources or one short of the payload
 optee-qemu-unpack:
 	$(optee-cache-check)
 	@[ -f $(OPTEE_BUILT) ] || { echo "$@: no restored stack in $(OPTEE_ROOT)"; exit 1; }
 	@[ -f '$(OPTEE_PREBUILT)' ] || { echo "$@: OPTEE_PREBUILT='$(OPTEE_PREBUILT)' is no file"; exit 1; }
 	@got=$$(tar -xOf '$(OPTEE_PREBUILT)' .tfw-prebuilt) && [ "$$got" = '$(OPTEE_TFW_KEY)' ] || { \
 	   echo "$@: $(OPTEE_PREBUILT) was built from key '$$got', not this tree's $(OPTEE_TFW_KEY)"; exit 1; }
-	@tar -C $(OPTEE_ROOT) -xf '$(abspath $(OPTEE_PREBUILT))'
+	@list=$$(tar -tf '$(OPTEE_PREBUILT)') || exit 1; for m in $(OPTEE_PREBUILT_FILES); do \
+	   printf '%s\n' "$$list" | grep -qxF "$$m" || { echo "$@: $(OPTEE_PREBUILT) holds no $$m"; exit 1; }; done
+	@tar -C $(OPTEE_ROOT) -xf '$(abspath $(OPTEE_PREBUILT))' $(OPTEE_PREBUILT_FILES)
 	@echo "$@: the optee-qemu build $(OPTEE_TFW_KEY) is in $(OPTEE_ROOT)"
 
 ## optee-run: boot the OP-TEE stack on QEMU virt headless, OPTEE_SHARE mounted, and exit with OPTEE_GUEST_CMD's status

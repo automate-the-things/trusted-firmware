@@ -252,6 +252,17 @@ class OpteeTa(unittest.TestCase):
         self.assertIn("TA_DATA_SIZE   TFW_VAULT_DATA_SIZE",
                       self.read("optee", "vault", "user_ta_header_defines.h"))
 
+    def test_the_maintenance_identity_reaches_the_vault_build_and_the_stamp_comes_last(self):
+        maint = ("TFW_VAULT_MAINT_LOGIN=6", "TFW_VAULT_MAINT_UUID=1,2,3")
+        root, out = self.build(*maint)
+        vault = out[out.index("-C " + REPO + "/optee/vault "):].split("O=")[0]
+        self.assertIn("TFW_VAULT_MAINT_LOGIN='6'", vault)
+        self.assertIn("TFW_VAULT_MAINT_UUID='1,2,3'", vault)
+        stamp = root + "/.tfw-prebuilt"
+        self.assertLess(out.index("rm -f " + stamp), out.index("-C " + REPO + "/optee/vault "))
+        self.assertTrue(out.rstrip().split("\n")[-2].endswith(
+            "echo '%s' > %s" % (var("OPTEE_TFW_KEY", *maint), stamp)), out[-300:])
+
     def test_the_integration_test_requires_every_vault_line(self):
         mk = self.read("mk", "optee.mk")
         for line in self.VAULT_LINES:
@@ -416,17 +427,27 @@ class OpteePrebuilt(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         self.release = var("OPTEE_RELEASE")
 
-    def stack(self, name, rootfs):
-        """A stand-in restored stack: the built stamp, a root filesystem and the overlay."""
+    def stack(self, name, rootfs, stamp=None):
+        """A stand-in restored stack: the built stamp, a root filesystem, the overlay and,
+        given one, the stamp optee-qemu writes when it finishes."""
         cache = os.path.join(self.tmp, name)
         root = os.path.join(cache, self.release)
-        for rel, text in ((".tfw-built-vault", ""), ("out-br/images/rootfs.cpio.gz", rootfs),
-                          ("tfw/overlay/usr/bin/tfw-ta-check", rootfs + " check")):
+        files = [(".tfw-built-vault", ""), ("out-br/images/rootfs.cpio.gz", rootfs),
+                 ("tfw/overlay/usr/bin/tfw-ta-check", rootfs + " check")]
+        files += [("tfw/overlay/lib/optee_armtz/%s.ta" % var(u), rootfs + " " + u)
+                  for u in ("OPTEE_TA_UUID", "OPTEE_VAULT_UUID")]
+        if stamp is not None:
+            files.append((".tfw-prebuilt", stamp + "\n"))
+        for rel, text in files:
             path = os.path.join(root, rel)
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
         return cache, root
+
+    def built(self, name, rootfs, *args):
+        """A stack optee-qemu built from this tree, with make args `args`."""
+        return self.stack(name, rootfs, var("OPTEE_TFW_KEY", *args))
 
     def pack(self, cache, *args):
         p = subprocess.run(["make", "-s", "--no-print-directory", "optee-qemu-pack",
@@ -442,8 +463,20 @@ class OpteePrebuilt(unittest.TestCase):
         with open(os.path.join(root, rel), encoding="utf-8") as f:
             return f.read()
 
+    def refused(self, cache, root, tar, why, *args, cwd=REPO):
+        """Unpack `tar` over the stack in `cache` from `cwd`; assert it is refused for `why`
+        and the restored stack is as it was."""
+        p = subprocess.run(["make", "-s", "--no-print-directory", *args, "optee-qemu-unpack",
+                            "OPTEE_CACHE=" + cache, "OPTEE_PREBUILT=" + tar],
+                           cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           check=False)
+        self.assertNotEqual(p.returncode, 0, p.stdout)
+        self.assertIn(why, p.stdout)
+        self.assertEqual(self.read(root, "out-br/images/rootfs.cpio.gz"), "the saving commit")
+        self.assertEqual(self.read(root, "tfw/overlay/usr/bin/tfw-ta-check"), "the saving commit check")
+
     def test_unpack_puts_the_packed_build_over_a_restored_stack(self):
-        built, _ = self.stack("built", "this commit")
+        built, _ = self.built("built", "this commit")
         tar = self.pack(built)
         cache, root = self.stack("leg", "the saving commit")
         rc, out = make("optee-qemu-unpack", "OPTEE_CACHE=" + cache, "OPTEE_PREBUILT=" + tar)
@@ -453,17 +486,49 @@ class OpteePrebuilt(unittest.TestCase):
         self.assertEqual(self.read(root, ".tfw-prebuilt").strip(), var("OPTEE_TFW_KEY"))
 
     def test_unpack_refuses_a_build_of_other_ta_sources_and_changes_nothing(self):
-        built, _ = self.stack("built", "other sources")
-        tar = self.pack(built, "OPTEE_VAULT_DATA_SIZE=4096")
+        built, _ = self.built("built", "other sources")
+        tar = self.pack(built)
         cache, root = self.stack("leg", "the saving commit")
+        checkout = os.path.join(self.tmp, "checkout")
+        for d in ("mk", "optee"):
+            shutil.copytree(os.path.join(REPO, d), os.path.join(checkout, d))
+        with open(os.path.join(checkout, "optee", "vault", "Makefile"), "a", encoding="utf-8") as f:
+            f.write("# a changed TA source\n")
+        self.refused(cache, root, tar, "not this tree's", "-f", "mk/optee.mk", cwd=checkout)
+
+    def test_unpack_refuses_a_build_of_another_maintenance_identity(self):
+        maint = ("TFW_VAULT_MAINT_LOGIN=0x00000006u", "TFW_VAULT_MAINT_UUID=" + ",".join(["0x01"] * 16))
+        built, _ = self.built("built", "another identity", *maint)
+        tar = self.pack(built, *maint)
+        cache, root = self.stack("leg", "the saving commit")
+        self.refused(cache, root, tar, "not this tree's")
+
+    def test_pack_refuses_a_stack_built_from_other_inputs_or_never_stamped(self):
+        for name, stamp in (("stale", var("OPTEE_TFW_KEY", "OPTEE_VAULT_DATA_SIZE=4096")), ("none", None)):
+            cache, _ = self.stack(name, "an old build", stamp)
+            rc, out = make("optee-qemu-pack", "OPTEE_CACHE=" + cache)
+            self.assertNotEqual(rc, 0, out)
+            self.assertIn("run optee-qemu", out)
+
+    def test_unpack_refuses_a_tar_short_of_the_payload_and_extracts_only_the_payload(self):
+        built, broot = self.built("built", "this commit")
+        tar = os.path.join(self.tmp, "short.tar")
+        subprocess.run(["tar", "-C", broot, "-cf", tar, ".tfw-prebuilt", "tfw/overlay"], check=True)
+        cache, root = self.stack("leg", "the saving commit")
+        self.refused(cache, root, tar, "holds no out-br/images/rootfs.cpio.gz")
+        with open(os.path.join(broot, "extra"), "w", encoding="utf-8") as f:
+            f.write("not the payload")
+        tar = self.pack(built)
+        subprocess.run(["tar", "-C", broot, "-rf", tar, "extra"], check=True)
         rc, out = make("optee-qemu-unpack", "OPTEE_CACHE=" + cache, "OPTEE_PREBUILT=" + tar)
-        self.assertNotEqual(rc, 0, out)
-        self.assertIn("not this tree's", out)
-        self.assertEqual(self.read(root, "out-br/images/rootfs.cpio.gz"), "the saving commit")
+        self.assertEqual(rc, 0, out)
+        self.assertFalse(os.path.exists(os.path.join(root, "extra")))
 
     def test_the_key_follows_the_vault_heap(self):
         self.assertRegex(var("OPTEE_TFW_KEY"), r"^[0-9a-f]{12}$")
         self.assertNotEqual(var("OPTEE_TFW_KEY"), var("OPTEE_TFW_KEY", "OPTEE_VAULT_DATA_SIZE=4096"))
+        for maint in ("TFW_VAULT_MAINT_LOGIN=6", "TFW_VAULT_MAINT_UUID=1,2"):
+            self.assertNotEqual(var("OPTEE_TFW_KEY"), var("OPTEE_TFW_KEY", maint))
 
     def test_pack_and_unpack_refuse_without_a_stack_or_a_tar(self):
         cache = os.path.join(self.tmp, "none")
