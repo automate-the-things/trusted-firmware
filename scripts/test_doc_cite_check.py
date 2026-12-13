@@ -77,10 +77,51 @@ class TestFixtureTree(unittest.TestCase):
         self.assertIn("docs/x/engineering.md:5: test_an_spi_transfer_is_full_duplex", out)
 
     def test_a_c_registration_without_a_definition_is_a_miss(self):
-        self.write("test/unit/runner.c", "    RUN_TEST(test_never_written);\n")
+        self.write("test/unit/runner.c",
+                   "void test_never_written(void);\n\n"
+                   "int main(void)\n{\n    RUN_TEST(test_never_written);\n}\n")
         self.cite("test_never_written")
         rc, _ = self.run_check()
         self.assertEqual(1, rc)
+
+    def assertMiss(self, name):
+        rc, out = self.run_check()
+        self.assertEqual(1, rc, out)
+        self.assertIn("docs/x/engineering.md:5: %s" % name, out)
+
+    def test_c_text_in_a_python_file_is_not_a_c_test(self):
+        self.write("scripts/fixture.py",
+                   'C = """\nvoid test_x(void) {\n}\nint main(void) {\n    RUN_TEST(test_x);\n}\n"""\n')
+        self.cite("test_x")
+        self.assertMiss("test_x")
+
+    def test_a_commented_out_registration_is_a_miss(self):
+        self.write("test/unit/test_bus.c",
+                   "static void test_x(void)\n{\n}\n\n"
+                   "int main(void)\n{\n    // RUN_TEST(test_x);\n    /* RUN_TEST(test_x); */\n"
+                   "    puts(\"RUN_TEST(test_x);\");\n}\n")
+        self.cite("test_x")
+        self.assertMiss("test_x")
+
+    def test_a_forward_declaration_alone_is_a_miss(self):
+        self.write("test/unit/test_bus.c",
+                   "static void test_x(void);\n\nint main(void)\n{\n    RUN_TEST(test_x);\n}\n")
+        self.cite("test_x")
+        self.assertMiss("test_x")
+
+    def test_a_call_outside_main_is_a_miss(self):
+        self.write("test/integration/simavr/boot_harness.c",
+                   "static void test_x(void)\n{\n}\n\n"
+                   "static void unused(void)\n{\n    test_x();\n}\n\n"
+                   "int main(void)\n{\n    return 0;\n}\n")
+        self.cite("test_x")
+        self.assertMiss("test_x")
+
+    def test_a_call_in_a_one_line_main_is_accepted(self):
+        self.write("test/integration/simavr/boot_harness.c",
+                   "static void test_x(void) { }\nint main(void) { test_x(); }\n")
+        self.cite("test_x")
+        self.assertPasses()
 
     def test_a_go_test_function_is_accepted(self):
         self.write("sdk/go/x_test.go", "package x\n\nfunc TestTheThingWorks(t *testing.T) {}\n")
