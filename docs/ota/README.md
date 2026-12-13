@@ -40,7 +40,8 @@ No standard covers the image container of a raw AVR flash image, so trailer v1
 format is composed instead (ADR decision 11): MCUboot's on the Cortex-M33 under
 TF-M, ESP-IDF's app image on the ESP32-P4, AHAB's container on the i.MX 95 M7.
 The CoRIM is not ours: go-xkms encodes and signs it and appraises `FWHash`
-against it, and go-quicbaas stores it. The device never parses one.
+against it, and keeps it in its reference-values store, which go-quicbaas
+re-exports. The device never parses one.
 
 ## Slot layout per board class
 
@@ -52,7 +53,7 @@ decision 7.
 | ATtiny85 | 8 KB, no boot section | none: no secure boot, so no verified update | proposed (ADR open question 3) |
 | ATmega328P | 32 KB, 4 KB boot, 16 384 B application budget | one internal slot; no boot-time rollback (owner queue 176, option (a)): tfw-boot verifies and copies the staged image, and a failed activation is recovered by reflash | the store row, without the `PREV` restore, is not in `BOOT_SUPPORTED`: measured 1498 bytes over its 4096-byte boot section ([architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)) |
 | ATmega2560 | 256 KB, 8 KB boot | A/B by swap-move: 64 KB primary at `0x00000`, secondary at `0x10100` (`TFW_SWAP_SLOT_LEN`), progress journalled at EEPROM `0x0E0`–`0x0E9` | runs on the `BOOT_OTA=1` and `BOOT_STORE=1` rows ([architecture.md](architecture.md#atmega2560-ab-by-swap-move)) |
-| ATmega32U4 | 32 KB, 4 KB boot, 14 336 B budget | as the 328P | written, not run: the `PREV` restore is not on a `BOOT_SUPPORTED` row (1 724 B over its 4 096-byte boot section at `9a338a82`); the W5100 is named in the build (`ETH_CHIP ?= w5100`; the `ETH=1` image is not measured) |
+| ATmega32U4 | 32 KB, 4 KB boot, 14 336 B budget | as the 328P | written, not run: the `PREV` restore is not on a `BOOT_SUPPORTED` row (1 730 B over its 4 096-byte boot section at `383ec3b5`, 2026-12-09); the W5100 is named in the build (`ETH_CHIP ?= w5100`); the `ETH=1` stager measured 18 490 / 14 336 at `383ec3b5`, 4 154 B over ([engineering.md](engineering.md#the-32u4-measured-2026-12-09)) |
 | ESP32-P4, esp32-qemu | 16 MB | ESP-IDF's `ota_0`/`ota_1`, `otadata` and app rollback, composed | runs (#48) |
 | Cortex-M33 under TF-M | per part | MCUboot's primary and secondary, written through PSA Firmware Update, composed | not started (ADR open question 9) |
 | Cortex-M on tfw-boot (mps2-an505) | per part | A/B: the part's bank swap, swap-move otherwise; geometry is boot-HAL data | runs under QEMU (`sdk/go/cmd/tfwctl/ota_ab_qemu_test.go`, CI) |
@@ -71,7 +72,9 @@ Over the commands on main (`src/core/commands.def`, [api.md](api.md)):
 3. It sends `OTA_AUTH` (`0x6F`), the row key's 64-byte ES256 signature over
    the action, the measurement and the version, then `OTA_ACTIVATE` (`0x6D`).
    On the ATmega2560's element tier the application checks the manifest there,
-   before it writes the authorization. Serial only today.
+   before it writes the authorization. This leg runs over serial or TCP
+   (owner ruling 1881 TF-1); the `OTA_AUTH` holds only on the connection it
+   came on, so the `OTA_ACTIVATE` it authorizes goes on the same one.
 4. At the next reset tfw-boot checks the activate authorization, the trailer's
    board id, the image signature and the floor, copies or swaps the image in,
    arms the watchdog and boots it once on trial. The application calls
@@ -130,7 +133,8 @@ requirements on each repo are in the ADR, "Seams".
 | Owner | Seam | Issue |
 |---|---|---|
 | go-trusted-platform | `device-ota`: the device-facing endpoint delivers the image and sends `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM` through `sdk/go`; control-plane confirm after attestation | to file |
-| go-quicbaas | `firmware-reference-values`: each image, its SUIT envelope and its signed CoRIM, keyed by board id, application and security version | to file |
+| go-xkms | `firmware-reference-values`: each image's signed CoRIM in the reference-values store, keyed by board id, application and security version; re-exported by go-quicbaas | to file |
+| go-quicbaas | each image and its signed SUIT envelope, keyed the same way, served through `sdk/go` | to file |
 | go-xkms | the image key and manifest signer, one per board id; signing the authorization; the provisioning row that places the verification key in the element | to file |
 | qrdb | `ota-permissions`: `ota.activate` and `ota.confirm`, tenant-scoped | to file |
 
@@ -140,11 +144,11 @@ One PR per row. Items 3, 7, 8 and 11 are done on main, each with where;
 every other item is unmet on main ([engineering.md](engineering.md)).
 
 1. The ATmega328P store row does not fit its boot section. Question 1 is ruled, option (a): the 328P's tfw-boot keeps signature verification and activation and drops the `PREV` restore and the confirm. There is no boot-time rollback on the 328P row; a failed activation is recovered by reflash; rollback stays on the 2560 and 32U4 rows where it fits. The row links `boot_swap_none.c` in place of `boot_prev.c` (`BOOT_PREV` in the 328P's `profile.mk`). tfw-boot links no manifest check on any AVR row, and the 328P application already links `ota_manifest_none.c` (`OTA_MANIFEST` is set only in the 2560's `profile.mk`). At `cb104cf4`, `make bootloader-check` (avr-gcc 14.2.0) found the 328P store row with the restore dropped overflows its 4096-byte boot section (the part's largest `BOOTSZ`) by 1498 bytes, while the base row fits at 3712 / 4096. The 328P store row is therefore not in `BOOT_SUPPORTED`, and activation on the 328P goes back to the owner (#52) ([architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)).
-2. The ATmega32U4: the same, with an Ethernet controller wired and the stager measured. The controller is wired in the build: `boards/atmega32u4/profile.mk` names `ETH_CHIP ?= w5100`, and `board.c` flags the shield's D4, D10 and ICSP pins (14 to 16) `TFW_PIN_ETH`; no physical wire is needed. `ETH` stays 0 by default and the `ETH=1` image is not measured against the 14 336 budget (the coordinator's verify measures it). The restore from `PREV` is not on a `BOOT_SUPPORTED` row: its candidate, `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, is recorded 1 724 B over the 4 096 section at `9a338a82` ([engineering.md](engineering.md), [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)), BOOTSZ is at its maximum, and the owner's ruling of 2026-10-30 (OD-4) keeps the 32U4's rollback only where it fits. Until the core shrinks or the row is measured to fit, the 32U4 boot is the `:0:0` row.
+2. The ATmega32U4: the same, with an Ethernet controller wired and the stager measured. The controller is wired in the build: `boards/atmega32u4/profile.mk` names `ETH_CHIP ?= w5100`, and `board.c` flags the shield's D4, D10 and ICSP pins (14 to 16) `TFW_PIN_ETH`; no physical wire is needed. `ETH` stays 0 by default (12 852 / 14 336, fits). The stager is measured: at `383ec3b5` (2026-12-09, avr-gcc 14.2.0), `make firmware BOARD=atmega32u4 ETH=1` is 18 490 / 14 336, 4 154 B over its budget (RAM 912 / 1 280), and the network image without the stager (`OTA_STAGE=0`) 14 982, 646 over; a core shrink or the owner's ruling. The restore from `PREV` is not on a `BOOT_SUPPORTED` row: its candidate, `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, is 1 730 B over the 4 096 section at `383ec3b5` (1 724 at `9a338a82`; [engineering.md](engineering.md#the-32u4-measured-2026-12-09), [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)), BOOTSZ is at its maximum, and the owner's ruling of 2026-10-30 (OD-4) keeps the 32U4's rollback only where it fits. Until the core shrinks or the row is measured to fit, the 32U4 boot is the `:0:0` row.
 3. The ATmega2560 application's size with the manifest check, measured before and after on the CI image. Done: measured at f2e8d4e3 ("Measurements" below; [engineering.md](engineering.md), "The row on main").
 4. The manifest check on the 328P and 32U4. Ruled: not on these parts (owner queue 176, option (a)). Both applications link `ota_manifest_none.c`, and `make` refuses `OTA_MANIFEST=1` on `BOARD=atmega328p` and `BOARD=atmega32u4` (`mk/firmware.mk`; `scripts/test_manifest_refused.py`).
 5. The manifest check on the soft tier, with a home for its verification key (question 5).
-6. `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP, the authorization ending with its connection (question 4). The scope's docs and host tests are done (`test/unit/test_ota_hold_link.c`, `TestE2EOTAAuthSessionEndsWithItsConnection`); admitting the three over TCP is still with the owner (item 48).
+6. `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP, the authorization ending with its connection (question 4). The scope's docs and host tests are done (`test/unit/test_ota_hold_link.c`, `TestE2EOTAAuthSessionEndsWithItsConnection`); done: owner ruling 1881 TF-1 (2026-12-09) admits the three over TCP (`src/proto/link_eth.c`), and the transport drops the authorization when a frame comes on another connection (`tfw_link_new_conn`; `TestE2EOTAControlOverTCPNeedsASessionOfItsOwn`).
 7. The ATmega2560 row with both OTA in boot and the store, or link files that pick one update path per image (question 6). Done: one update path per image, decided 2026-10-26, and `make bootloader` refuses a 2560 build with both ([architecture.md](architecture.md), "The 2560 with OTA and the store").
 8. The stale `MARK` after a UART update, closed before any row links both a boot session and the store (question 7). Done: closed by one update path per image (question 6): no row links both. A future row that does takes option 3, the boot taking a staged image only when the platform block says the application staged one.
 9. Every bench board reflashed with an image whose trailer carries its board id.
@@ -179,10 +183,10 @@ Each is already open in the docs named. This page only gathers them.
 1. The 328P and 32U4 application budget, 28 672 against the 16 384 policy line, and how the 32U4's restore fits a 4 KB boot section (ADR open question 1, ruled for the 328P: option (a), no restore; [architecture.md](architecture.md), "The store on the 4 KB parts").
 2. The external store's select: decided 2026-10-26 under ruling 109 (#52 comment 152690), D8 on every AVR board (ADR open question 2; architecture.md, "The selects").
 3. The ATtiny85: decided 2026-10-26 under ruling 109 (#52 comment 152690), the one board without OTA (ADR open question 3).
-4. The authorization's scope on TCP: decided 2026-10-26 under ruling 109 (Software, #257), it ends with its connection as well as at reset; docs and host tests done. Whether the ATmega2560's activate and confirm move to TCP is still with the owner (item 48) (ADR open question 8; [engineering.md](engineering.md), the TCP open question).
+4. The authorization's scope on TCP: decided 2026-10-26 under ruling 109 (Software, #257), it ends with its connection as well as at reset; docs and host tests done. Activate and confirm over TCP: ruled by owner ruling 1881 TF-1 (2026-12-09), admitted (ADR open question 8; [engineering.md](engineering.md#ota_activate-and-ota_confirm-over-tcp)).
 5. One key per board id for both the trailer and the manifest, and whether the soft tier gets a stored key to check the manifest (ADR open question 4; engineering.md).
 6. The 2560 with OTA and the store: decided 2026-10-26, one update path per image, which the build now enforces (architecture.md, "The 2560 with OTA and the store").
 7. The stale `MARK` after a UART update: decided 2026-10-26 under ruling 109 (#52 comment 152690). One update path per image (question 6) closes it today; a future row with both a boot session and the store takes option 3 (architecture.md, "A stale mark after a UART update").
 8. The Cortex-M33 path: the RP2350 under TF-M or its boot ROM's A/B; PSA FWU as the device side of `device-ota`; whether `tfw.ParseImage` reads MCUboot's header (ADR open question 9).
-9. Which releases advance a board's eFuse floor on the ESP32-P4 ([api.md](api.md), "ESP32").
+9. Which releases advance a board's eFuse floor on the ESP32-P4: decided 2026-12-09 under owner ruling 1881, none before the first v1 production release candidate; no fuse burn on any board until then, and a fuse simulation tier comes first. Until then the floor is the software record in `tfw_floor` ([api.md](api.md), "ESP32"; [engineering.md](engineering.md), remaining slice 11).
 10. What had shipped while still marked PROPOSED in the ADR: decided 2026-10-26. The 2560's 64 KB slots under ruling 109 (Software, #257; open question 7), and the EEPROM records and bound, which #125 settled at `0x140` (#52 comment 152690; open questions 10 and 12).

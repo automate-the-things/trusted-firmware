@@ -95,7 +95,8 @@ typedef struct {
  *
  *   TFW_ERR_UNSUPPORTED  a type, map key, version, signal or action the CDDL
  *                        lacks; a longer form than the shortest; expected
- *                        values out of order; trailing bytes
+ *                        values out of order; trailing bytes; a rule pairing
+ *                        S4 (reported only, so never R3's) with a wipe
  *   TFW_ERR_RANGE        truncated; a count past its bound or below 1; an
  *                        expected value too long; an integer past 32 bits */
 tfw_status_t tfw_hsm_read_set(const uint8_t *p, uint16_t n, tfw_hsm_set_t *out);
@@ -146,8 +147,13 @@ tfw_status_t tfw_hsm_select(tfw_hsm_t *h, uint8_t index);
 /* The model's verdict at `now`: recorded, never acted on (R4). */
 void tfw_hsm_verdict(tfw_hsm_t *h, uint8_t verdict, uint32_t now);
 
-/* A signal at `now`: decides and acts, through hsm_port.h (R1-R3, R5, R6). */
+/* A signal the M7 observes itself at `now`: decides and acts, through
+ * hsm_port.h (R1-R3, R5, R6). */
 void tfw_hsm_signal(tfw_hsm_t *h, uint8_t signal, uint32_t now);
+
+/* A signal the A55 reports (HSM_REPORT) at `now`: as tfw_hsm_signal, except
+ * that it never starts R3's wipe; its rule's other actions run. */
+void tfw_hsm_report(tfw_hsm_t *h, uint8_t signal, uint32_t now);
 
 /* The detector's heartbeat, and the timer that turns its absence past the
  * set's period into S6. With no set there is no period, and no S6 by time. */

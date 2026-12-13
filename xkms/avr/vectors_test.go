@@ -30,10 +30,10 @@ package avr
 //
 // It is mirrored rather than imported because the SDK does not export it: the
 // vector lives beside the firmware's own contract file, not in the Go module.
-// That makes this a second copy, which is a cost accepted deliberately, and the
-// reason it is acceptable is that neither copy is generated -- both are frozen
-// literals of the same fact, so a drift is a test failure rather than two
-// implementations agreeing with each other about something wrong.
+// That makes this a second copy, which is a cost accepted deliberately. Both
+// copies are written by avr/internal/vecgen, which encodes the certificate
+// independently of the firmware's template, and its TestHeaderIsCurrent fails
+// when either drifts from what it writes.
 const (
 	// vecAliasCertNonceHex is the enrolment challenge inside the vector: 00..1F,
 	// THIRTY-TWO bytes. Not the evidence frame's sixteen; the two widths are
@@ -44,23 +44,25 @@ const (
 	// with its leading 0x01 RAND type byte.
 	vecAliasCertUeidHex = "01a1b2c3d4e5f60718293a4b5c6d7e8f90"
 
-	// vecAliasCertHex is the whole certificate, 489 bytes of DER since #130
-	// added the non-critical DiceTcbInfo (2.23.133.5.4.1) carrying only flags.
+	// vecAliasCertHex is the whole certificate, 504 bytes of DER since #48
+	// put the hardware root type in the non-critical DiceTcbInfo's
+	// (2.23.133.5.4.1) vendorInfo beside its flags. avr/internal/vecgen
+	// writes it with the header.
 	vecAliasCertHex = "" +
-		"308201e53082018ca00302010202084001020304050607300a06082a8648ce3d" +
+		"308201f43082019ba00302010202084001020304050607300a06082a8648ce3d" +
 		"0403023017311530130603550403130c7466772044657669636549443020170d" +
 		"3230303130313030303030305a180f39393939313233313233353935395a3014" +
 		"311230100603550403130974667720416c6961733059301306072a8648ce3d02" +
 		"0106082a8648ce3d03010703420004798953e7e8134fdf3c139f63d3fbccc252" +
 		"a28b6ca5059e618374a81231240f3fc83267aec725e18b66176c3685d1257201" +
-		"a67033819585a22a296350159ae70ba381c23081bf300f060667810505040104" +
-		"0530038701003081ab06066781050504060101ff04819d30819a048197a30a58" +
-		"20000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e" +
-		"1f1901005101a1b2c3d4e5f60718293a4b5c6d7e8f9019011181821901025854" +
-		"a50050bcc710071a6653c1967ef0d3d5ede421016374667702a2181f63746677" +
-		"18210103a111a20782015820ba7816bf8f01cfea414140de5dae2223b00361a3" +
-		"96177a9cb410ff61f20015ad1818636170700c00300a06082a8648ce3d040302" +
-		"0347003044022068e95175c9e00a28fc8b0219fc0b335b8c4e08a4f224f14c7a" +
-		"650c406025472f022015c00f3691562d463592405b9b97a5f639237c81eab099" +
-		"63766f5ba88981cc5c"
+		"a67033819585a22a296350159ae70ba381d13081ce301e060667810505040104" +
+		"143012870100880d060b2b0601040181e5416518013081ab0606678105050406" +
+		"0101ff04819d30819a048197a30a5820000102030405060708090a0b0c0d0e0f" +
+		"101112131415161718191a1b1c1d1e1f1901005101a1b2c3d4e5f60718293a4b" +
+		"5c6d7e8f9019011181821901025854a50050bcc710071a6653c1967ef0d3d5ed" +
+		"e421016374667702a2181f6374667718210103a111a20782015820ba7816bf8f" +
+		"01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad1818636170" +
+		"700c00300a06082a8648ce3d040302034700304402202d6eed4a129054f070e6" +
+		"4fba55bc853e8489b4249e4a6425c17a7d3d3be025d10220590b5ea127dc17f6" +
+		"6c8f4375ab5cf15cc0ade4107610e447ab0463114a0ea078"
 )

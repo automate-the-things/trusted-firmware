@@ -516,6 +516,18 @@ def expression_evaluator():
         exec(compile(text[:-len("main()")], path, "exec"), ns)
     finally:
         sys.argv = saved
+    # ci-template v1.85.0: a job that needs `toolchain` reads
+    # contains(fromJSON('["success","skipped"]'), needs.toolchain.result);
+    # the vendored suite (verbatim) has no fromJSON, so it is added here.
+    expr = ns["Expr"]
+    call = expr.call
+
+    def call_with_fromjson(self, name, args):
+        if name.lower() == "fromjson":
+            return json.loads(args[0])
+        return call(self, name, args)
+
+    expr.call = call_with_fromjson
     return ns["evaluate"], ns["truthy"]
 
 

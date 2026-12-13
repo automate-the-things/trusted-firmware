@@ -176,12 +176,169 @@ class OpteeTa(unittest.TestCase):
 
     def test_the_integration_test_runs_xtest_then_the_check_and_reads_both_commands(self):
         mk = self.read("mk", "optee.mk")
-        self.assertIn("OPTEE_GUEST_CMD='xtest -l 0 && tfw-ta-check'", mk)
+        self.assertIn("$(call optee-it-boot,xtest -l 0 && tfw-ta-check,$(OPTEE_IT_LOG))", mk)
+        self.assertIn("OPTEE_GUEST_CMD='$(1)'", mk)
+        _, out = self.recipe("integration-test-optee")
+        self.assertIn("OPTEE_GUEST_CMD='xtest -l 0 && tfw-ta-check'", out)
+        self.assertIn("test cases? of which 0 failed", out)
+        self.assertIn("'tfw-ta-check: vault PASS, 11 of 11 passed'", out)
         for line in ("tfw-ta-check: ok get-info", "tfw-ta-check: ok get-random",
                      "tfw-ta-check: ok seal-max", "tfw-ta-check: ok seal-over",
                      "tfw-ta-check: ok unseal-over",
                      "tfw-ta-check: PASS, 21 of 21 passed"):
             self.assertIn("'" + line + "'", mk)
+
+    # The vault TA (#1389, docs/plans/1389.md item 4).
+    VAULT_UUID = "5d6a0cd6-896f-4bf2-853c-320dfd1fd741"
+    VAULT_LINES = (
+        "tfw-ta-check: ok vault-get-info", "tfw-ta-check: ok vault-store-fetch",
+        "tfw-ta-check: ok vault-wipe", "tfw-ta-check: ok vault-fetch-wiped",
+        "tfw-ta-check: ok vault-handle-fresh", "tfw-ta-check: ok vault-store-over",
+        "tfw-ta-check: ok vault-fetch-short", "tfw-ta-check: ok vault-bad-types",
+        "tfw-ta-check: ok vault-unknown-id", "tfw-ta-check: ok vault-maint-refused",
+        "tfw-ta-check: ok vault-public-refused",
+    )
+
+    def build(self, *args):
+        """optee-qemu's recipe, as make -n prints it, with the cache in a temporary directory."""
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = os.path.join(tmp, "cache")
+            root = os.path.join(cache, var("OPTEE_RELEASE"))
+            rc, out = make("-n", "--assume-old=optee-tools", "OPTEE_CACHE=" + cache,
+                           *args, "optee-qemu")
+            self.assertEqual(rc, 0, out)
+            self.assertFalse(os.path.exists(cache), "make -n wrote the cache")
+            return root, out
+
+    def test_the_vault_uuid_is_the_literal_in_the_make_the_ta_and_its_header(self):
+        self.assertEqual(var("OPTEE_VAULT_UUID"), self.VAULT_UUID)
+        self.assertIn("BINARY = " + self.VAULT_UUID + "\n", self.read("optee", "vault", "Makefile"))
+        hexes = self.VAULT_UUID.replace("-", "")
+        fields = [hexes[0:8], hexes[8:12], hexes[12:16]]
+        node = ",".join("0x%su" % hexes[i:i + 2] for i in range(16, 32, 2))
+        want = "{%s,{%s}}" % (",".join("0x%su" % f for f in fields), node)
+        header = self.read("optee", "ta", "include", "tfw_vault_ta.h")
+        m = re.search(r"#define TFW_VAULT_TA_UUID((?:[^\n]*\\\n)*[^\n]*)", header)
+        self.assertIsNotNone(m, "tfw_vault_ta.h defines no TFW_VAULT_TA_UUID")
+        self.assertEqual(re.sub(r"[\s\\]", "", m.group(1)), want)
+
+    def test_the_vault_ta_is_built_between_the_two_passes_and_installed(self):
+        root, out = self.build()
+        ta = out.index("-C " + REPO + "/optee/ta ")
+        vault = out.index("-C " + REPO + "/optee/vault ")
+        check = out.index("-C " + REPO + "/optee/check ")
+        self.assertLess(out.index(" all"), vault)
+        self.assertLess(ta, vault)
+        self.assertLess(vault, check)
+        self.assertIn(" all", out[check:])
+        self.assertIn("O=" + root + "/tfw/vault", out)
+        self.assertIn(root + "/tfw/vault/" + self.VAULT_UUID + ".ta", out)
+        self.assertIn(root + "/tfw/overlay/lib/optee_armtz/" + self.VAULT_UUID + ".ta", out)
+        # A cache built before the vault TA has another marker, so it rebuilds.
+        self.assertEqual(os.path.basename(var("OPTEE_BUILT")), ".tfw-built-vault")
+
+    def test_the_vault_heap_size_reaches_the_ta_build(self):
+        self.assertEqual(var("OPTEE_VAULT_DATA_SIZE"), "65536")
+        _, out = self.build("OPTEE_VAULT_DATA_SIZE=12288")
+        vault = out[out.index("-C " + REPO + "/optee/vault "):]
+        check = out[out.index("-C " + REPO + "/optee/check "):]
+        self.assertIn("TFW_VAULT_DATA_SIZE=12288", vault.split("\n")[0])
+        self.assertIn("TFW_VAULT_DATA_SIZE=12288", check.split("\n")[0])
+        # Each make hands the value on as the define its sources read.
+        self.assertIn("-DTFW_VAULT_DATA_SIZE=$(TFW_VAULT_DATA_SIZE)",
+                      self.read("optee", "vault", "Makefile"))
+        self.assertIn("-DTFW_VAULT_DATA_SIZE=$(TFW_VAULT_DATA_SIZE)u",
+                      self.read("optee", "check", "Makefile"))
+        self.assertIn("TA_DATA_SIZE   TFW_VAULT_DATA_SIZE",
+                      self.read("optee", "vault", "user_ta_header_defines.h"))
+
+    def test_the_integration_test_requires_every_vault_line(self):
+        mk = self.read("mk", "optee.mk")
+        for line in self.VAULT_LINES:
+            self.assertIn("'" + line + "'", mk)
+        n = len(self.VAULT_LINES)
+        self.assertIn("'tfw-ta-check: vault PASS, %d of %d passed'" % (n, n), mk)
+        # The check's own case names are the required lines, one for one.
+        names = re.findall(r'tfw_check_verdict\(&c, "(vault-[a-z-]+)"',
+                           self.read("optee", "check", "vault.c"))
+        self.assertEqual(["tfw-ta-check: ok " + x for x in names], list(self.VAULT_LINES))
+
+    # The legs CI runs side by side (Tenant 04:53Z 12-10, owner ruling 1906).
+    def recipe(self, target, *args):
+        """target's recipe, as make -n prints it, with the cache in a temporary directory."""
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = os.path.join(tmp, "cache")
+            rc, out = make("-n", "OPTEE_CACHE=" + cache, *args, target)
+            self.assertFalse(os.path.exists(cache), "make -n wrote the cache")
+            return rc, out
+
+    def guest_cmd(self, out):
+        m = re.findall(r"OPTEE_GUEST_CMD='([^']*)'", out)
+        self.assertEqual(len(m), 1, out)
+        return m[0]
+
+    def test_each_xtest_leg_runs_its_group_and_rest_runs_every_other_case(self):
+        groups = var("OPTEE_XTEST_GROUPS").split()
+        self.assertEqual(var("OPTEE_XTEST_LEGS").split(), groups + ["rest"])
+        self.assertEqual(len(set(groups)), len(groups))
+        for g in groups:
+            with self.subTest(leg=g):
+                rc, out = self.recipe("integration-test-optee-xtest", "OPTEE_XTEST_LEG=" + g)
+                self.assertEqual(rc, 0, out)
+                self.assertEqual(self.guest_cmd(out), "xtest -l 0 " + g)
+                self.assertIn("test cases? of which 0 failed", out)
+                self.assertIn("integration-test-xtest-%s.log" % g, out)
+        rc, out = self.recipe("integration-test-optee-xtest", "OPTEE_XTEST_LEG=rest")
+        self.assertEqual(rc, 0, out)
+        # Only -x terms: xtest starts from every case and drops each group's.
+        self.assertEqual(self.guest_cmd(out),
+                         "xtest -l 0 " + " ".join("-x " + g for g in groups))
+        self.assertIn("test cases? of which 0 failed", out)
+
+    def test_no_group_names_another_groups_cases(self):
+        # xtest matches a filter anywhere in the case ID: no group may hold another.
+        groups = var("OPTEE_XTEST_GROUPS").split()
+        for a in groups:
+            for b in groups:
+                if a != b:
+                    self.assertNotIn(a, b)
+
+    def test_an_unknown_or_missing_xtest_leg_is_refused(self):
+        for args in (("OPTEE_XTEST_LEG=regression",), ("OPTEE_XTEST_LEG=bogus",), ()):
+            with self.subTest(args=args):
+                with tempfile.TemporaryDirectory() as tmp:
+                    cache = os.path.join(tmp, "cache")
+                    rc, out = make("integration-test-optee-xtest", "OPTEE_CACHE=" + cache, *args)
+                    self.assertNotEqual(rc, 0, out)
+                    self.assertIn("is none of", out)
+                    self.assertFalse(os.path.exists(cache), "a refused leg wrote the cache")
+
+    def test_the_tachk_leg_runs_the_check_alone_and_requires_every_line(self):
+        rc, out = self.recipe("integration-test-optee-tachk")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.guest_cmd(out), "tfw-ta-check")
+        self.assertNotIn("xtest", out.replace("integration-test-optee", ""))
+        block = re.search(r"\nOPTEE_TACHK_LINES := (.*?[^\\])\n", self.read("mk", "optee.mk"), re.S)
+        self.assertIsNotNone(block, "mk/optee.mk sets no OPTEE_TACHK_LINES")
+        lines = re.findall(r"'(tfw-ta-check: [^']*)'", block.group(1))
+        self.assertEqual(len(lines), 20)
+        for line in lines:
+            self.assertIn("'" + line + "'", out)
+        _, whole = self.recipe("integration-test-optee")
+        self.assertEqual(re.findall(r"'(tfw-ta-check: [^']*)'", whole), lines)
+
+    def test_the_ci_matrix_runs_every_leg_and_the_check(self):
+        with open(os.path.join(REPO, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            ci = f.read()
+        job = re.search(r"\n  optee:\n(.*?)\n  [a-z][a-z0-9-]*:\n", ci, re.S)
+        self.assertIsNotNone(job, "ci.yml has no optee job")
+        legs = re.findall(r"\n          - leg: (\S+)\n            targets: ([^\n]+)", job.group(1))
+        self.assertEqual([l for l, _ in legs], var("OPTEE_XTEST_LEGS").split())
+        targets = {l: t.split() for l, t in legs}
+        for leg, t in targets.items():
+            self.assertEqual(t[0], "integration-test-optee-xtest", leg)
+        self.assertEqual(sum(t.count("integration-test-optee-tachk") for t in targets.values()), 1)
+        self.assertIn("fail-fast: false", job.group(1))
 
 
 class OpteeJobs(unittest.TestCase):

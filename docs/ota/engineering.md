@@ -22,7 +22,7 @@ CI runs. "none" means this audit found no test that proves it.
 | 6 | AVR: the application stages into the external SPI store; tfw-boot verifies and copies | done | `src/core/ota_stage.c`, `boot/boot_stage.c` | `test/unit/boot/test_boot_stage.c: test_a_valid_image_copies_and_enters_its_trial` |
 | 7 | ATmega2560: A/B slots by swap-move | done | `boot/boot_swap.c` | `test/unit/boot/test_boot_swap.c: test_an_image_refused_in_the_secondary_is_never_swapped`; `test/unit/boot/test_boot_swap.c: test_a_cut_at_any_page_resumes` |
 | 8 | ATmega328P: one internal slot, the backup in the store (row limit: no restore, owner queue 176 (a)) | partial | `boot/boot_swap_none.c`, `boards/atmega328p/profile.mk` (`BOOT_PREV`) | none: the store row overflows its boot section by 1498 B and is not in `BOOT_SUPPORTED` (slice 1) |
-| 9 | ATmega32U4: one internal slot with the restore from the store | not started | `boot/boot_prev.c` (written, on no supported row) | none on a supported row (slice 2) |
+| 9 | ATmega32U4: one internal slot with the restore from the store | not started | `boot/boot_prev.c` (written, on no supported row: 1 730 B over its 4 096-byte boot section at `383ec3b5`, [below](#the-32u4-measured-2026-12-09)) | none on a supported row (slice 2) |
 | 10 | ATtiny85: no OTA | done | nothing linked | none: a decision |
 | 11 | Cortex-M33: MCUboot, TF-M and PSA Firmware Update composed | not started | none | none (slice 9) |
 | 12 | Generic Cortex-M port: the same swap-move as boot-HAL data | done | `boot/boot_swap.c`, `boot/hal/cortex-m/boot_slots.h` | `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go: TestQEMUABRollback`; `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go: TestQEMUABFloor` |
@@ -47,7 +47,7 @@ CI runs. "none" means this audit found no test that proves it.
 | 31 | A failed trial rolls back by itself; recovery is another OTA round | done | `boot/boot_trial.c`, `boot/boot_swap.c` | `test/unit/boot/test_boot_main.c: test_an_unconfirmed_trial_ends_at_the_next_reset_and_never_runs_again`; `test/unit/boot/test_boot_swap.c: test_a_failed_trial_swaps_back_and_boots_a`; `test/unit/boot/test_boot_swap.c: test_an_image_refused_after_the_swap_swaps_back` |
 | 32 | An anti-rollback floor, advanced at confirm, never lowered | done | `boot/boot_image.c` (`tfw_boot_rollback_permit`), `boot/boot_trial.c` | `test/unit/boot/test_boot_trial.c: test_settle_advances_the_floor_to_the_confirmed_version`; `test/unit/boot/test_boot_trial.c: test_settle_never_lowers_the_floor`; `test/unit/boot/test_boot_main.c: test_an_image_under_the_floor_is_refused` |
 | 33 | A status code for the wrong OTA state | done | `include/tfw/status.h` (`TFW_ERR_BAD_STATE`) | `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestE2EOTARefusesAnUnsettledConfirm`; `test/unit/test_esp_ota.c: test_confirm_off_trial_is_bad_state` |
-| 34 | `OTA_INFO`, `OTA_ACTIVATE`, `OTA_CONFIRM` are 0x6C to 0x6E, serial only | done | `src/core/ota_ctl.c`, `src/core/ota_activate.c` | `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAInfo`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAActivate`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAConfirm`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestE2EOTAControlIsSerialOnly` |
+| 34 | `OTA_INFO`, `OTA_ACTIVATE`, `OTA_CONFIRM` are 0x6C to 0x6E; `OTA_INFO` is serial only, and row 43 admits `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP | done | `src/core/ota_ctl.c`, `src/core/ota_activate.c` | `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAInfo`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAActivate`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestFirmwareOTAConfirm`; `sdk/go/cmd/tfwctl/e2e_ethernet_test.go: TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP` |
 | 35 | A block that cannot be verified fails closed | done | `boot/boot_stage.c`, `src/core/ota_stage.c` | `test/unit/boot/test_boot_stage.c: test_a_bad_hash_copies_nothing`; `test/unit/boot/test_boot_stage.c: test_a_wrong_board_id_copies_nothing` |
 | 36 | The store `MARK` cleared at fallback (item 56) | done | `boot/boot_stage.c` | `test/unit/boot/test_boot_stage.c: test_a_fallback_clears_the_mark_and_the_next_reset_takes_nothing`; `test/unit/boot/test_boot_swap.c: test_a_failed_trial_that_falls_back_forgets_its_mark` |
 | 37 | ATmega2560 store and soft rows shed OTA before verification (item 79) | done | `mk/boot.mk` (`BOOT_SUPPORTED` has one soft 2560 row, `atmega2560:soft:soft:p256-soft:0:0`) | `scripts/test_boot_shed_ota.py: BootShedOta.test_ota_and_the_store_are_refused_on_the_soft_tier`; `scripts/test_boot_shed_ota.py: BootShedOta.test_the_default_soft_row_is_the_base_row` |
@@ -56,64 +56,56 @@ CI runs. "none" means this audit found no test that proves it.
 | 40 | `make image-tbs` and `make image-seal` seal an AVR image for its board | done | `tools/image-seal/` | `test/unit/test_image_seal.c: test_the_span_is_the_wire_vector_for_this_board` |
 | 41 | `tfwsim --boot-key` runs the real tfw-boot through the round (#52) | done | `boot/boot_trial.c`, `boot/boot_stage.c` | `sdk/go/cmd/tfwctl/e2e_ota_round_test.go: TestE2EOTARoundBootsTheActivatedImageOnTrial`; `sdk/go/cmd/tfwctl/e2e_ota_round_test.go: TestE2EOTARoundUnconfirmedTrialEndsAtTheNextReset`; `sdk/go/cmd/tfwctl/e2e_ota_round_test.go: TestE2EOTARoundImageBelowTheFloorIsNotTaken` |
 | 42 | A TCP session's authorization ends with its connection | done | `src/proto/link_eth.c`, `src/core/ota_auth.c` | `test/unit/test_ota_hold_link.c: test_an_ota_auth_over_ethernet_holds_nothing_past_its_connection`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestE2EOTAAuthSessionEndsWithItsConnection` |
-| 43 | `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP | not started | `src/proto/link_eth.c` keeps them off the allow-list (owner item 48) | `test/unit/test_link_eth.c: test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else` pins today's refusal (slice 5) |
+| 43 | `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP | done on `row/618-ota-tcp-auth` (owner ruling 1881 TF-1) | `src/proto/link_eth.h` admits `OTA_AUTH` (0x6F), `OTA_ACTIVATE` (0x6D) and `OTA_CONFIRM` (0x6E); `src/proto/transport.c` drops the hold at every new connection (`tfw_link_new_conn`, `src/proto/link_eth.c`, `src/hal/cortex-m/stm32h5/hal_eth_wire.c`) | `test/unit/test_link_eth.c: test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`; `test/unit/test_ota_hold_link.c: test_ota_auth_then_activate_over_ethernet_marks_the_image`; `test/unit/test_ota_hold_link.c: test_an_ota_auth_holds_nothing_past_255_reconnects`; `test/unit/test_h5_eth_wire.c: test_new_conn_answers_serial_then_open_then_drop_and_reopen`; `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestE2EOTAControlOverTCPNeedsASessionOfItsOwn` |
 | 44 | ESP32: layer 0 verifies the activate authorization at the trial boot and boots the previous slot when refused | done | `boot/hal/esp32/boot_l0.c` | `test/unit/boot/test_boot_l0_esp32_mutate.c: test_a_trial_not_authorized_falls_back`; `test/unit/boot/test_boot_l0_esp32_mutate.c: test_a_trial_slot_with_its_authorization_is_loaded` |
 | 45 | ESP32: an unconfirmed trial rolls back at 60 s | done | `src/hal/esp32/hal_ota.c` | `test/unit/test_esp_ota.c: test_a_confirm_does_not_stop_the_deadline_reset`; `test/unit/test_esp_ota.c: test_no_confirm_at_the_deadline_resets_into_the_rollback` |
-| 46 | ESP32: ESP-IDF's anti-rollback; which releases advance the eFuse floor | partial | the software floor runs on every ESP32 target: a two-copy record in `tfw_floor`, checked by layer 0 at boot and by the application at `OTA_ACTIVATE` (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after a verified confirm (`boot/hal/esp32/l0_floor_store.c`, `settle_trial` in `boot/hal/esp32/boot_l0.c`); ESP-IDF's eFuse anti-rollback on the esp32c3 QEMU machine only, where `TFW_L0_FUSE_FLOOR` is on (`mk/arch/esp32-targets.mk`), off by default; the eFuse release policy is the owner's (question 9) | `make esp32-qemu-test` (slice 11); `test/integration/esp32/qemu_test.py: floor_rounds` (#52: on the esp32, outside `ESP_ANTI_ROLLBACK_TARGETS`, layer 0's `tfw_floor` record holds floor 2 with no eFuse: release 1 refused at `OTA_ACTIVATE`, release 1 written to ota_0 by hand not booted, release 3's unconfirmed trial leaves floor 2) |
+| 46 | ESP32: ESP-IDF's anti-rollback; which releases advance the eFuse floor | partial | the software floor runs on every ESP32 target: a two-copy record in `tfw_floor`, checked by layer 0 at boot and by the application at `OTA_ACTIVATE` (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after a verified confirm (`boot/hal/esp32/l0_floor_store.c`, `settle_trial` in `boot/hal/esp32/boot_l0.c`); ESP-IDF's eFuse anti-rollback on the esp32c3 QEMU machine only, where `TFW_L0_FUSE_FLOOR` is on (`mk/arch/esp32-targets.mk`), off by default; the eFuse release policy is decided (question 9, owner ruling 1881): no board's eFuse floor advances before the first v1 release candidate (remaining slice 11) | `make esp32-qemu-test` (slice 11); `test/integration/esp32/qemu_test.py: floor_rounds` (#52: on the esp32, outside `ESP_ANTI_ROLLBACK_TARGETS`, layer 0's `tfw_floor` record holds floor 2 with no eFuse: release 1 refused at `OTA_ACTIVATE`, release 1 written to ota_0 by hand not booted, release 3's unconfirmed trial leaves floor 2) |
 | 47 | Every board reflashed with an image that carries its board id | partial | the 2560 and the ESP32-P4 done; the Nano not | none: bench records (slice 12) |
-| 48 | Seams: go-trusted-platform `device-ota`, go-quicbaas reference values, qrdb `ota.activate`/`ota.confirm`, go-xkms signer and provisioning row | not started | other projects ([README.md](README.md), "Seams") | none in this repository (slice 13) |
+| 48 | Seams: go-trusted-platform `device-ota`, go-xkms reference values, go-quicbaas image store, qrdb `ota.activate`/`ota.confirm`, go-xkms signer and provisioning row | not started | other projects ([README.md](README.md), "Seams") | none in this repository (slice 13) |
 
 ### Remaining slices
 
 1. ATmega328P store row: make it fit its 4 KB boot section or take the owner's ruling (#52); touches `boot/`, `boards/atmega328p/profile.mk`; proved by `make bootloader-check`; owner decision.
-2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 724 B or an owner ruling.
-3. ATmega32U4 `ETH=1` stager measured against its 14 336 B budget; touches `boards/atmega32u4/profile.mk`; proved by the coordinator's size check.
+2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 730 B (measured 2026-12-09 at `383ec3b5`, [below](#the-32u4-measured-2026-12-09)) or an owner ruling.
+3. ATmega32U4 `ETH=1` stager: measured 2026-12-09 at `383ec3b5`, 18 490 / 14 336, 4 154 B over ([below](#the-32u4-measured-2026-12-09)); a core shrink or the owner's ruling before it is a supported image.
 4. Manifest check on the soft tier with a key home; touches `src/core/ota_manifest.c`, `mk/firmware.mk`; proved by a soft-row case in `test/unit/test_ota_manifest.c`; owner question 5 first.
-5. `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP; touches `src/proto/link_eth.c`; proved by `test/unit/test_link_eth.c` and `TestE2EOTAControlIsSerialOnly` turned to admit them; owner item 48 first.
+5. Done on `row/618-ota-tcp-auth` (owner ruling 1881 TF-1): `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP, row 43.
 6. Done as built (#618, owner q316 b, option b): the ESP32 confirm signature is verified in layer 0, not in `src/hal/esp32/hal_ota.c`. `OTA_CONFIRM` writes the request to `tfw_auth` at `TFW_BOOT_AUTH_CONFIRM_AT` and never calls `esp_ota_mark_app_valid_cancel_rollback`; at the next reset `settle_trial` (`boot/hal/esp32/boot_l0.c`) verifies it with the image key (`tfw_l0_confirmed`), raises the `tfw_floor` record to its version (`tfw_l0_floor_commit`, #52) and then writes the entry `VALID`. A request whose signature is not the image key's (one bit of r or of s wrong, all zero, all ones) is refused: `test/unit/boot/test_boot_l0_esp32.c: test_a_confirm_request_with_a_bad_signature_is_refused`; the refused trial stays `PENDING_VERIFY` and the floor is not raised: `test/unit/boot/test_boot_l0_esp32_mutate.c: test_an_unconfirmed_trial_is_left_to_be_aborted`. Row 26 names the other cases.
 7. Done (#618), on main: row 28, the element tier keeps its operator session and adds the check, `test/unit/test_ota_auth_mutate.c: test_the_element_session_and_ota_auth_are_each_needed_to_activate`; row 37, item 79's shed-before-verification on the 2560, `scripts/test_boot_shed_ota.py: BootShedOta.test_ota_and_the_store_are_refused_on_the_soft_tier` and `scripts/test_boot_shed_ota.py: BootShedOta.test_the_default_soft_row_is_the_base_row`.
 8. Done (#618), on main: row 45, the ESP32 trial's 60 s deadline, `test/unit/test_esp_ota.c: test_a_confirm_does_not_stop_the_deadline_reset` and `test/unit/test_esp_ota.c: test_no_confirm_at_the_deadline_resets_into_the_rollback`.
 9. Cortex-M33 under TF-M: `0x68`–`0x6E` mapped onto PSA Firmware Update, the trailer beside MCUboot's signature; owner question 8 first.
 10. i.MX 95 M7 under AHAB, the trailer beside the container signature; with #15 and trusted-imx95.
-11. ESP32-P4 eFuse anti-rollback on the board; hardware, and owner question 9. The board's floor is the software record in `tfw_floor` meanwhile (row 46); the fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off by default.
+11. ESP32-P4 eFuse anti-rollback on the board; hardware, and owner question 9, which owner ruling 1881 (2026-12-09) answers: no fuse burn on any board until the first v1 release candidate, after a fuse simulation tier. The board's floor is the software record in `tfw_floor` meanwhile (row 46); the fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off by default. The fuse simulation tier: Status: done on the branch (`row/618-efuse-sim`). `test/mock/esp32/efuse_sim.c` holds the fuse rules on the host behind ESP-IDF's eFuse calls (write-once bits that only OR in, a unary secure version, a burn past a field's width or behind its write-disable bit refused, a refused burn changes nothing: `test/unit/test_efuse_sim.c`); `src/hal/esp32/prov_uds.c` burns the UDS once over it and refuses the second burn (`test/unit/test_efuse_sim_uds.c: test_a_second_burn_is_refused_and_the_first_uds_stays`); `tfw_l0_fuse_floor_read` with `TFW_L0_FUSE_FLOOR=1` follows the simulated secure version and never goes back (`test/unit/boot/test_boot_hal_esp32_mutate.c: test_the_fuse_floor_advances_and_never_goes_back`, built as `test_boot_hal_esp32_fuse`). The board burn stays the owner's, at the v1 release candidate.
 12. Bench reflash of every board with a board-id image (the Nano waits on the ISP cabling question); hardware.
 13. The seams in go-trusted-platform, go-quicbaas, qrdb and go-xkms, and `tfwprov` placing go-xkms's key once its row lands; other projects.
 14. The W5500 on a real network; hardware.
 
-### Open question: `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP
+### `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP
 
-Nothing is built for this until a ruling admits it.
+Owner ruling 1881 TF-1 (2026-12-09) admits them, beside the four staging ids
+`0x68`–`0x6B` the ADR's decision 8 added (owner answer 8); owner item 48 on
+#55 had kept them off.
 
-- **What the allow-list says.** `tfw_link_admits` (`src/proto/link_eth.c`)
-  admits, over TCP, `CAPS`, `APP_INFO`, the three attestation reads and the four
-  staging ids `OTA_BEGIN` to `OTA_STATUS` (0x68 to 0x6B). The ADR's decision 8
-  narrowed it this way (owner item 48 on #55). `OTA_AUTH` (0x61, 0x62),
-  `OTA_ACTIVATE` (0x6D) and `OTA_CONFIRM` (0x6E) are serial only: over TCP they
-  answer `TFW_ERR_UNKNOWN_CMD`, which `TestE2EOTAControlIsSerialOnly` pins. The
-  harness's network leg stages over TCP and activates over the UART
-  (`net_activate`).
-- **What admitting them would change.**
-  - `tfw_link_admits` gains three cases: `OTA_AUTH`, `OTA_ACTIVATE` and
-    `OTA_CONFIRM`. Either both `OTA_AUTH` ids are admitted, or the authorization
-    travels inside the activate and confirm frames, which is a wire change.
-  - A TCP session's authorization ends when its connection closes (the ADR's
-    open question 8, settled under ruling 109 on 2026-10-26). Otherwise a token
-    taken on one connection could be spent on another. No auth state opens on
-    a TCP connection today, so a close has nothing to clear;
-    `test/unit/test_ota_hold_link.c` and
-    `TestE2EOTAAuthSessionEndsWithItsConnection` pin that.
-  - `TestE2EOTAControlIsSerialOnly` flips, and the harness's network leg could
-    activate over TCP instead of the UART. New cases are needed: an activate
-    over TCP refused without a session, and a session lost at connection
-    close.
-  - No command id and no status code changes. tfw-boot gains no byte, because
-    it reads the same request record whichever link wrote it.
-  - The ADR's requirement that every board update over the network (it names
-    the 328P) is then met over Ethernet with no serial step.
-- **Recommendation.** Admit all three, with a session bound to its connection
-  (open question 8, now settled). Until then, a fleet update over
-  Ethernet still needs a serial step on every device, and the network leg
-  exists only to stage.
+- **What the allow-list says.** `tfw_link_eth_allows` (`src/proto/link_eth.h`)
+  admits, over TCP, `CAPS`, `APP_INFO`, the three attestation reads, the
+  staging ids `OTA_BEGIN` to `OTA_STATUS` (0x68 to 0x6B), `OTA_ACTIVATE`
+  (0x6D), `OTA_CONFIRM` (0x6E) and `OTA_AUTH` (0x6F). Device control and
+  provisioning stay on serial.
+- **A session per connection.** The authorization `OTA_AUTH` holds ends with
+  its connection (the ADR's open question 8, settled under ruling 109). The
+  transport asks the link, once per frame, whether the frame came on another
+  connection than the last (`tfw_link_new_conn`, `include/tfw/link.h`); if so
+  it drops the hold and the session before the allow-list check. The links
+  latch every TCP open, so a peer that redials any number of times without a
+  frame never comes back on the connection an authorization was given on.
+- **An admitted TCP frame ends a serial session.** The serial link and a TCP
+  connection are two connections, so any admitted TCP frame, such as a
+  periodic `OTA_STATUS` poll, drops what an operator's `OTA_AUTH` holds on
+  serial; the operator authorizes again. A TCP open with no frame on it does
+  not.
+- **What is unchanged.** No command id and no status code changes. tfw-boot
+  gains no byte, because it reads the same request record whichever link
+  wrote it.
 
 ### What the simavr harness lacks for the 328P and 32U4
 
@@ -142,9 +134,11 @@ base row fits at 3712 / 4096; activation on the 328P goes back to the owner
 (#52)):
 
 1. **No tfw-boot to load.** The 32U4's `BOOT_STORE=1` row is not in
-   `BOOT_SUPPORTED`, because its boot image does not fit: it is 1 724 bytes
-   over the 4 096-byte section, measured with `make bootloader-candidate` on
-   the CI image, avr-gcc 14.2.0, at `9a338a82` ([architecture.md](architecture.md)).
+   `BOOT_SUPPORTED`, because its boot image does not fit: it is 1 730 bytes
+   over the 4 096-byte section, measured with `make bootloader-candidate`,
+   avr-gcc 14.2.0, at `383ec3b5` on 2026-12-09 (1 724 at `9a338a82`;
+   [architecture.md](architecture.md); the breakdown is
+   [below](#the-32u4-measured-2026-12-09)).
    The row stays out of `BOOT_SUPPORTED`, and `integration-test-boot-prev`
    stays stopped at the boot budget gate. The CI image measures a
    candidate row, without adding it, with
@@ -162,6 +156,48 @@ base row fits at 3712 / 4096; activation on the 328P goes back to the owner
 
 The restore logic itself is covered on the host by
 `test/unit/boot/test_boot_prev.c` (328P profile).
+
+### The 32U4 measured (2026-12-09)
+
+Both 32U4 OTA images, measured at `383ec3b5` with avr-gcc 14.2.0 and the
+tree's own flags (`-Os -flto -ffunction-sections -fdata-sections`,
+`--gc-sections --relax`, and for tfw-boot `-mcall-prologues -mstrict-X`,
+`mk/arch/avr.mk`). Neither fits, and neither is cut to fit: no check is
+dropped or weakened to save bytes.
+
+| Image | Command | Flash | RAM | Result |
+|---|---|---|---|---|
+| application, `ETH=0` (default) | `make firmware BOARD=atmega32u4` | 12 852 / 14 336 | 773 / 1 280 | fits |
+| application, `ETH=1`, no stager | `make firmware BOARD=atmega32u4 ETH=1 OTA_STAGE=0` | 14 982 / 14 336 | 798 / 1 280 | 646 B over |
+| application, `ETH=1`, the stager (`OTA_STAGE` follows `ETH` with `OTA_STORE=spi_nor`) | `make firmware BOARD=atmega32u4 ETH=1` | 18 490 / 14 336 | 912 / 1 280 | 4 154 B over |
+| tfw-boot, row `:0:1` with the `PREV` restore | `make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1` | ld: `text` overflowed by 1 730 B; core 5 992 / 4 096 | 639 | 1 730 B over |
+
+The W5100 driver and the network stack alone take the application 646 bytes
+past its line; the stager adds 3 508 more.
+
+**The boot overrun.** The `:0:1` core (`measure/core.elf` of the candidate
+build) is 5 880 bytes of text and 112 of initialised data, against the `:0:0`
+row's 3 816. Its ten largest symbols (`avr-nm --size-sort -S`, text):
+
+| Symbol | Bytes | What it holds |
+|---|---|---|
+| `main` | 2 080 | the boot flow (`boot/boot_main.c`) with the callees LTO inlined into it |
+| `tfw_boot_evaluate` | 504 | the gate (`boot/boot_policy.c`): trailer, binding, rollback floor, measure, verify |
+| `copy_page` | 354 | one application page from the store (`boot/boot_stage.c`) |
+| `tfw_atecc_exec.part.0` | 328 | the ATECC608A command exchange |
+| `tfw_boot_measure_from.constprop.0` | 316 | the image hash through the element |
+| `tfw_boot_trailer_parse` | 214 | magic, layout, length bound, version |
+| `tfw_hal_i2c_xfer` | 198 | the element's I2C link |
+| `tfw_atecc_wake` | 150 | the element's wake |
+| `tfw_boot_floor_read.part.0` | 138 | the rollback floor read |
+| `copy` | 126 | the page loop, body first and the trailer page last (`boot/boot_stage.c`) |
+
+The tree already builds tfw-boot with every size flag above, so no flag
+change recovers 1 730 bytes, 42 % of the section; BOOTSZ is at its 4 096
+maximum. Every listed symbol is a check or the copy the restore needs. The
+row stays out of `BOOT_SUPPORTED`, requirement 9 stays not started, and the
+32U4's rollback goes back to the owner (#52): a core shrink of 1 730 bytes, or
+a ruling as the 328P's (owner queue 176, option (a)).
 
 ### The split gate, measured per row
 
@@ -210,13 +246,13 @@ measure the application.
 | `atmega2560:soft:soft:p256-soft:0:0` | 8 064 / 8 192, rec. (`mk/boot.mk`) | ≤ 304, rec. (`48d85486`, avr-gcc 14.2.0) | not built: the soft row keeps the full gate | 128 with the full gate, rec. | n/a | full, by ruling 121 |
 | `mps2-an505:soft:soft:p256-soft:0:0` | 6 956 / 32 768, rec. (`make bootloader-check` at 48d85486, arm-none-eabi-gcc 14.2.1); ram 324 / 32 768 | not measured | not built: soft row | 25 812 with the full gate, rec. | n/a | full, by ruling 121 |
 | `atmega328p:atecc608a:atecc608a:atecc608a:0:1` (with the `PREV` restore, now dropped: the row links no restore, is not in `BOOT_SUPPORTED`, and measured 1498 bytes over without it) | 5 814 / 4 096: 1 718 over, rec. (`make bootloader-candidate` on the CI image, slice 6) | ≤ 600, rec. (`48d85486`, avr-gcc 14.2.0, the `-noprev` build), two call sites | ≥ 5 214 | ≥ 1 118 over | ≤ 100, est.; app about 19 267 with `ETH=1` and the stager, already over the 16 384 policy line, rec. (`architecture.md`) | does not fit either way |
-| `atmega32u4:atecc608a:atecc608a:atecc608a:0:1` (candidate) | 5 804 / 4 096: 1 708 over, rec. (as above) | ≤ 600, rec. (`48d85486`, avr-gcc 14.2.0), two call sites | ≥ 5 204 | ≥ 1 108 over | ≤ 100, est.; app not measured (`ETH=1` builds with the W5100 `profile.mk` names; not measured), budget 14 336 | does not fit either way; not in `BOOT_SUPPORTED` |
+| `atmega32u4:atecc608a:atecc608a:atecc608a:0:1` (candidate) | 5 804 / 4 096: 1 708 over, rec. (as above); 1 730 over at `383ec3b5` (2026-12-09, `make bootloader-candidate`, avr-gcc 14.2.0) | ≤ 600, rec. (`48d85486`, avr-gcc 14.2.0), two call sites | ≥ 5 204 | ≥ 1 108 over | ≤ 100, est.; app with `ETH=1` and the stager 18 490 / 14 336, 4 154 over, rec. (`383ec3b5`, `make firmware BOARD=atmega32u4 ETH=1`) | does not fit either way; not in `BOOT_SUPPORTED` |
 
 **The result.** No row needs the split:
 
 - Every `BOOT_SUPPORTED` row already fits with the full gate.
 - The two rows that do not fit, the 328P and 32U4 store rows with the restore,
-  are 1 718 and 1 708 bytes over (the 32U4's, 1 724 at `9a338a82`; the 328P's restore is dropped since, owner
+  are 1 718 and 1 708 bytes over (the 32U4's, 1 724 at `9a338a82` and 1 730 at `383ec3b5`; the 328P's restore is dropped since, owner
   queue 176, option (a)), and the 328P store row without it measured 1498 bytes
   over at `cb104cf4`. Moving the field checks out recovers 600 bytes at
   most, measured (two call sites of 300), so both stay more than 1 100 bytes

@@ -15,6 +15,7 @@ package xkms_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	deviceattest01 "github.com/jeremyhahn/go-xkms/pkg/acme/challenges/device-attest-01"
@@ -137,6 +138,19 @@ func TestAVRErrorsAreTheCanonicalSentinels(t *testing.T) {
 			assert.Same(t, pair.pkg, pair.sdk, "the SDK re-exports a copy rather than the sentinel")
 		})
 	}
+}
+
+// TestAVRSecurityEventReExports proves the SDK's security-event record and its
+// mismatch sentinel are the avr package's own, so a caller holding either name
+// matches the other.
+func TestAVRSecurityEventReExports(t *testing.T) {
+	assert.IsType(t, &avr.SecurityEventRecord{}, &xkms.AVRSecurityEventRecord{},
+		"the SDK record is a distinct type rather than the avr record")
+
+	assert.Same(t, avr.ErrSecurityEventMismatch, xkms.ErrAVRSecurityEventMismatch,
+		"the SDK re-exports a copy rather than the sentinel")
+	wrapped := fmt.Errorf("attest: %w", avr.ErrSecurityEventMismatch)
+	assert.ErrorIs(t, wrapped, xkms.ErrAVRSecurityEventMismatch)
 }
 
 // The format string is the one the ACME challenge uses for the same evidence.

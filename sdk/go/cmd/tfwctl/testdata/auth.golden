@@ -1,0 +1,13 @@
+$ tfwctl auth abababababababababababababababab <key.pem>
+authenticated
+$ tfwctl -json auth abababababababababababababababab <key.pem>
+{
+  "authenticated": true
+}
+$ tfwctl auth abababababababababababababababab <key.pem> -- read 3
+1
+$ tfwctl -json auth abababababababababababababababab <key.pem> -- read 3
+{
+  "high": true,
+  "pin": 3
+}

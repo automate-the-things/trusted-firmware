@@ -126,22 +126,47 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	   echo "esp32-build: the example application's image took $$(( $$(date +%s) - start )) s"),true)
 
 ## esp32-qemu-test: Espressif's QEMU: secure boot v2 and layer 0's ES256 gate, CDI and DeviceID across reboots, tampered and mis-sealed images and manifests refused, the wire over Ethernet
+# The esp32c3 machine's run, then the esp32's: one at a time, so neither QEMU
+# starves the other of CPU on a shared runner (#319), and the esp32 run still
+# runs when the esp32c3's fails. CI runs each machine's targets as legs of one
+# job (#1535), and ESP_QEMU_PART as more legs.
 esp32-qemu-test:
-	@v=$$(qemu-system-riscv32 --version 2>/dev/null | head -n 1); case "$$v" in *"$(ESP_QEMU_VERSION)"*) ;; \
-	   *) echo "esp32-qemu-test: QEMU is '$$v'; this tree is pinned to $(ESP_QEMU_VERSION)"; exit 1;; esac
-	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3
-	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 ESP_APP_EXAMPLE=0
-	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0
-	@mkdir -p $(ESP_ROOT)
-	@cd test/integration/esp32 && $(GO) build$(call go-tags,-tags) -o $(abspath $(ESP_ROOT))/wirecheck ./wirecheck
-# The two runs go one at a time, so neither QEMU starves the other of CPU on a shared runner.
-	@rc=0; export ESP_IMAGE_KEY='$(abspath $(ESP_IMAGE_KEY))'; python test/integration/esp32/qemu_test.py $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256 esp32c3 $(ESP_ROOT)/wirecheck \
-	   $(BUILD_DIR)/tools/suit-emit-esp32-qemu $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-prov \
-	   $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-app-heartbeat || rc=1; \
-	 python test/integration/esp32/qemu_test.py $(ESP_ROOT)/esp32-qemu-esp32-none esp32 $(ESP_ROOT)/wirecheck \
-	   $(BUILD_DIR)/tools/suit-emit-esp32-qemu || rc=1; \
+	@rc=0; $(MAKE) --no-print-directory esp32-qemu-test-esp32c3 || rc=1; \
+	 $(MAKE) --no-print-directory esp32-qemu-test-esp32 || rc=1; \
 	 exit $$rc
 	@echo "esp32-qemu-test: green"
+
+# ESP_QEMU_PART: which of qemu_test.py's parts a run takes, comma-separated
+# (ota, gate, prov; its --part); empty, every part. A leg builds only the
+# images its parts boot: the example application's for gate, the PROVISION=1
+# image for prov.
+ESP_QEMU_PART ?=
+esp_comma     := ,
+esp_qemu_parts = $(subst $(esp_comma),$(esp_space),$(ESP_QEMU_PART))
+esp_qemu_part  = $(if $(strip $(ESP_QEMU_PART)),$(filter $(1),$(esp_qemu_parts)),$(1))
+esp_qemu_run   = export ESP_IMAGE_KEY='$(abspath $(ESP_IMAGE_KEY))'; python test/integration/esp32/qemu_test.py $(1)$(if $(strip $(ESP_QEMU_PART)), --part=$(ESP_QEMU_PART))
+
+esp32-qemu-prep:
+	@v=$$(qemu-system-riscv32 --version 2>/dev/null | head -n 1); case "$$v" in *"$(ESP_QEMU_VERSION)"*) ;; \
+	   *) echo "esp32-qemu-test: QEMU is '$$v'; this tree is pinned to $(ESP_QEMU_VERSION)"; exit 1;; esac
+	@mkdir -p $(ESP_ROOT)
+	@cd test/integration/esp32 && $(GO) build$(call go-tags,-tags) -o $(abspath $(ESP_ROOT))/wirecheck ./wirecheck
+
+## esp32-qemu-test-esp32c3: esp32-qemu-test's esp32c3 run alone (hmac-p256 tier, its PROVISION=1 and example application images); ESP_QEMU_PART=ota|gate|prov for one part
+esp32-qemu-test-esp32c3: esp32-qemu-prep
+	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3$(if $(call esp_qemu_part,gate),, ESP_APP_EXAMPLE=0)
+	@$(if $(call esp_qemu_part,prov),$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 ESP_APP_EXAMPLE=0,true)
+	@$(call esp_qemu_run,$(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256 esp32c3 $(ESP_ROOT)/wirecheck \
+	   $(BUILD_DIR)/tools/suit-emit-esp32-qemu $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-prov \
+	   $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-app-heartbeat)
+	@echo "esp32-qemu-test-esp32c3: green"
+
+## esp32-qemu-test-esp32: esp32-qemu-test's esp32 run alone (none tier); ESP_QEMU_PART=ota|gate for one part
+esp32-qemu-test-esp32: esp32-qemu-prep
+	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0
+	@$(call esp_qemu_run,$(ESP_ROOT)/esp32-qemu-esp32-none esp32 $(ESP_ROOT)/wirecheck \
+	   $(BUILD_DIR)/tools/suit-emit-esp32-qemu)
+	@echo "esp32-qemu-test-esp32: green"
 
 ## esp32-overlay-selftest: ESP_SDKCONFIG_EXTRA's files reach SDKCONFIG_DEFAULTS in order, and a missing one stops the build
 esp32-overlay-selftest:
@@ -161,4 +186,4 @@ esp32-overlay-selftest:
 	  *) echo "selftest: esp32-build did not name the missing overlay"; exit 1 ;; esac
 	@echo "esp32-overlay-selftest: green"
 
-.PHONY: esp32-build esp32-qemu-test esp32-overlay-selftest
+.PHONY: esp32-build esp32-qemu-test esp32-qemu-prep esp32-qemu-test-esp32c3 esp32-qemu-test-esp32 esp32-overlay-selftest

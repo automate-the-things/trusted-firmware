@@ -100,7 +100,18 @@ att.Claims.Other[256]     // the ueid, as the raw CBOR the device encoded
 att.Claims.Other[273]     // the measurement (application evidence, else the firmware's), likewise
 att.AttestLevel           // from the device's crypto tier
 att.Anchored              // false means no roots were configured -- not that anchoring failed
+att.SecurityEvents        // the security-event record, checked against the claims set's digest; nil on version 1
 ```
+
+`Attestation.SecurityEvents` (`*avr.SecurityEventRecord`: `Entries`, `Count`,
+`Dropped`, `ClaimsSet`, `Digest`) is read only when the verified claims set
+carries `submods` with the record's Detached Submodule Digest (`"a6"`, #283);
+a version-1 claims set sends no `HSM_RECORD_READ` and leaves it nil. The record
+is read under the same hold of the wire as the certificate, and its Claims-Set
+(go-xkms `securityevent.Encode`) must digest to the claim, compared in constant
+time. On a mismatch, or replies that disagree on `Count` or `Dropped`,
+`AttestKey` takes the certificate and the record once more and then refuses
+with `ErrSecurityEventMismatch`.
 
 Anchoring is configured, not passed per call:
 

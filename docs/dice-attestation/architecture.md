@@ -128,7 +128,7 @@ Three structures, and only these:
 | | Command | Host contributes | Built in |
 |---|---|---|---|
 | the evidence frame, bytes `[0, 73)` | `ATTEST` 0x60 | a 16-byte nonce | `src/caps/attest.c` |
-| the alias `TBSCertificate`, 400 bytes (a 249-byte template prefix and the 151-byte UCCS claims set, `src/caps/alias.c`); 401 under the software root, whose 24-byte DiceTcbInfo Extension takes the place of 23 template bytes | `ATTEST_CERT` 0x63 | a 32-byte nonce | `src/caps/alias.c` |
+| the alias `TBSCertificate`, 415 bytes (a 264-byte template prefix, whose DiceTcbInfo carries the 15-byte root-type `vendorInfo` since #48, and the 151-byte UCCS claims set, `src/caps/alias.c`); 416 under the software root, whose DiceTcbInfo Extension is one byte longer; the v2 TBS is 520 bytes, 521 under the software root | `ATTEST_CERT` 0x63 | a 32-byte nonce | `src/caps/alias.c` |
 | a PKCS#10 `CertificationRequestInfo`, 365 bytes | `ATTEST_CSR` 0x64 | a 32-byte `b` | `src/caps/csr.c` |
 
 **The rule: only fixed templates with fixed-width host fields are ever
@@ -306,7 +306,7 @@ OTA, never verification.
 
 **Not wired up: an Alias keypair on the software tier.** Issue #7 asked for
 one, Ed25519, derived from the CDI, held in SRAM, certified by
-`ATTEST_CERT`. It is not implemented: the alias certificate's fixed 249-byte
+`ATTEST_CERT`. It is not implemented: the alias certificate's fixed 264-byte
 TBS template (`src/caps/alias.c`) hard-codes an ECDSA P-256
 `subjectPublicKeyInfo` (a 65-byte uncompressed point at a fixed offset) and
 an `ecdsa-with-SHA256` `signatureAlgorithm` — an Ed25519 key (32-byte raw
@@ -435,8 +435,13 @@ refusal of a CDI handed off for the other tier stays where it is, in the soft
 provider's init (`src/crypto/soft/provider.c:120`–`:131`), and runs only when
 the dispatch chose soft; the element provider never derives from the handoff.
 
-No image writes DiceTcbInfo vendorInfo today (the alias template carries none),
-so the `.24.1`/`.24.2` statement is not yet emitted by any tier. No wire byte and no status code changes.
+Since #48 every image writes DiceTcbInfo vendorInfo: the alias template
+carries the `.24.1`/`.24.2` root-type statement, the software value under the
+soft root and on a build with no crypto tier, and the hardware value on the
+secure element, TPM 2.0, TrustZone and SoC-enclave tiers (`soft_root()` in
+`src/caps/alias.c` names them). go-xkms reads it only on
+the endorsed DeviceID path, so the hardware root type is asserted only there.
+No status code changes.
 
 **Cost.** `make size-check BOARD=atmega2560` (the default is now `CRYPTO=auto`)
 against `make size-check BOARD=atmega2560 CRYPTO=soft` and `CRYPTO=atecc608a`

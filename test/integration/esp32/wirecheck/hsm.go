@@ -27,7 +27,7 @@ var hsmCases = map[string]func(context.Context, *tfw.Device, string, time.Durati
 	"forged":    hsmForged,
 	"replay":    hsmReplay,
 	"silence":   hsmSilence,
-	"wipe":      hsmWipe,
+	"reported":  hsmReported,
 	"noverdict": hsmNoVerdict,
 }
 
@@ -84,16 +84,18 @@ func hsmSilence(ctx context.Context, d *tfw.Device, dir string, wait time.Durati
 	hsmState("heartbeat", st, err, tfw.HSMSetHeld|tfw.HSMLocked, 0)
 }
 
-// R3: S5's rule wipes when a compromised verdict corroborates it, then locks
-// down.
-func hsmWipe(ctx context.Context, d *tfw.Device, dir string, _ time.Duration) {
+// R3: S5's rule names a wipe and a compromised verdict is inside W, but S5
+// arrives by HSM_REPORT, so the keys stay and the rule's [record] alone runs.
+func hsmReported(ctx context.Context, d *tfw.Device, dir string, _ time.Duration) {
 	st, err := d.HSMLoad(ctx, hsmSet(dir, "hsm-long.cose"))
 	hsmState("load", st, err, tfw.HSMSetHeld, 0)
 	st, err = d.HSMVerdict(ctx, tfw.HSMVerdictCompromised)
 	hsmState("verdict", st, err, tfw.HSMSetHeld, 0)
+	// R3 (plan 50 slice 1): a signal the A55 reports never starts the wipe,
+	// even with its compromised verdict inside W; the rule's [record] runs.
 	st, err = d.HSMReport(ctx, tfw.HSMSignalHotplug)
-	hsmState("report S5", st, err, tfw.HSMSetHeld|tfw.HSMLocked|tfw.HSMWiped, 0)
-	hsmLEDs(ctx, d, true, true)
+	hsmState("report S5", st, err, tfw.HSMSetHeld, 0)
+	hsmLEDs(ctx, d, false, false)
 }
 
 // R2, R3: with no verdict there is no wipe, only the rule's own actions.

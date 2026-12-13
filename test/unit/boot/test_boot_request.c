@@ -22,6 +22,8 @@
  *   R9  encode: the magic written in both places
  */
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "unity.h"
 #include "boot_request.h"
@@ -230,6 +232,44 @@ static void test_take_leaves_the_rest_of_the_region_alone(void)
                                   TFW_BOOT_HANDOFF_LEN - TFW_BOOT_REQUEST_LEN);
 }
 
+/* The update-session request is a public surface (docs/public-surfaces.md): an
+ * application of one release asks the tfw-boot of another. test/data/boot-records/
+ * keeps the request each release's application writes, named with the release;
+ * the current tfw-boot must honour each on a watchdog reset.
+ * TFW_RECORD_BOOT_GOLDENS=<release> writes this build's under that name first. */
+static const char *const REQUEST_GOLDENS[] = {
+    "v0.4.0-alpha-update-request.bin",
+};
+
+static void test_every_golden_request_is_honoured(void)
+{
+    const char *rel = getenv("TFW_RECORD_BOOT_GOLDENS");
+    char        path[512];
+    uint8_t     req[TFW_BOOT_REQUEST_LEN + 1u];
+    size_t      i;
+    size_t      n;
+    FILE       *f;
+
+    TEST_ASSERT_EQUAL_UINT(1u, TFW_BOOT_RECORDS_VERSION);
+    if (rel != NULL) {
+        tfw_boot_request_encode(req);
+        snprintf(path, sizeof path, "%s/%s-update-request.bin", BOOT_RECORDS_GOLDEN_DIR, rel);
+        f = fopen(path, "wb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+        TEST_ASSERT_EQUAL_UINT(TFW_BOOT_REQUEST_LEN, fwrite(req, 1u, TFW_BOOT_REQUEST_LEN, f));
+        fclose(f);
+    }
+    for (i = 0u; i < sizeof REQUEST_GOLDENS / sizeof REQUEST_GOLDENS[0]; i++) {
+        snprintf(path, sizeof path, "%s/%s", BOOT_RECORDS_GOLDEN_DIR, REQUEST_GOLDENS[i]);
+        f = fopen(path, "rb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+        n = fread(req, 1u, sizeof req, f);
+        fclose(f);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(TFW_BOOT_REQUEST_LEN, n, path);
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(1u, tfw_boot_request_valid(req, TFW_RESET_WATCHDOG), path);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -246,5 +286,6 @@ int main(void)
     RUN_TEST(test_take_clears_a_request_it_refuses);
     RUN_TEST(test_take_ignores_garbage);
     RUN_TEST(test_take_leaves_the_rest_of_the_region_alone);
+    RUN_TEST(test_every_golden_request_is_honoured);
     return UNITY_END();
 }

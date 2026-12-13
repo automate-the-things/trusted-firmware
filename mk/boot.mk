@@ -21,9 +21,15 @@ else ifeq ($(BOOT_TIER),atecc608a)
 BOOT_TIER_SRCS := boot/tier/cdi_atecc.c src/crypto/atecc608a/atecc.c \
                   $(HAL_DIR)/hal_bus.c $(HAL_DIR)/hal_sys.c src/core/board_lookup.c \
                   boards/$(BOARD)/board.c
+else ifeq ($(BOOT_TIER),enclave)
+# The MCXN947's ELS holds the CDI (#426 slice 5): the ELS driver the application links, not a second copy of it.
+BOOT_TIER_SRCS := $(BOOT_HAL_DIR)/$(SOC)/boot_els.c $(HAL_DIR)/$(SOC)/els.c
+BOOT_TIER_INC  := -I$(HAL_DIR)/$(SOC)
 else
-$(error unknown BOOT_TIER "$(BOOT_TIER)" -- expected soft or atecc608a)
+$(error unknown BOOT_TIER "$(BOOT_TIER)" -- expected soft, atecc608a or enclave)
 endif
+# boot_els.c is the enclave tier's, not the SoC's: off every other tier's link.
+BOOT_SOC_SRCS := $(filter-out %/boot_els.c,$(BOOT_SOC_SRCS))
 
 # The signature backend.
 BOOT_MEASURING_GOAL := $(filter bootloader-budget boot-core-size,$(MAKECMDGOALS))
@@ -53,7 +59,7 @@ BOOT_SIG_SU_CFLAGS ?= $(DONNA_CFLAGS)
 BOOT_SIG_SU_FN     ?= ed25519_sign_open
 
 # Where the measurement is computed.
-BOOT_MEASURE ?= $(BOOT_TIER)
+BOOT_MEASURE ?= $(if $(filter enclave,$(BOOT_TIER)),soft,$(BOOT_TIER))
 ifeq ($(BOOT_MEASURE),soft)
 # The size-first SHA-256: the same digest, sha256.h's API, a third of the bytes.
 BOOT_MEASURE_SRCS := boot/measure/measure_soft.c src/crypto/sha256_small.c
@@ -132,7 +138,7 @@ BOOT_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) \
                -ffile-prefix-map=$(CURDIR)=. \
                -Iinclude -Isrc -Isrc/proto -Isrc/crypto -Isrc/crypto/atecc608a \
                -I$(HAL_DIR) -Isrc/third_party/ed25519-donna -Isrc/third_party/micro-ecc \
-               -Iboot -Iboot/verify -I$(BOOT_HAL_DIR) -I$(BOARD_DIR) \
+               -Iboot -Iboot/verify -I$(BOOT_HAL_DIR) -I$(BOARD_DIR) $(BOOT_TIER_INC) \
                -DTFW_BOARD_HEADER='"board_profile.h"' $(BOOT_OTA_DEFS) $(BOARD_DEFS) \
                $(ARCH_BOOT_OPT_CFLAGS) $(BOOT_SIG_OPT_CFLAGS) $(BOOT_OPT_EXTRA)
 
@@ -244,6 +250,9 @@ $(BOOT_TARGET).hex: $(BOOT_TARGET).elf
 #   frdm-mcxn947 32 KB region  the same on the MCXN947's core 0 (row mcxn947);
 #                              its writes go through the boot ROM's flash
 #                              driver (boot/hal/cortex-m/mcxn94x/mcxn_flash.c)
+#   frdm-mcxn947 enclave row   the same with the CDI in the ELS (#426 slice 5,
+#                              boot_els.c); not yet measured, no Arm toolchain
+#                              in the lane that added it
 #
 # The MPS2 OTA, store and A/B rows are not yet measured: no lane that added
 # them had an Arm toolchain, so their bytes used are this target's first run.
@@ -296,7 +305,8 @@ BOOT_SUPPORTED := \
   stm32h573i-dk:soft:soft:p256-soft:0:0 \
   rp2350-pico2w:soft:soft:p256-soft:0:0 \
   nrf54l15-dk:soft:soft:p256-soft:0:0 \
-  frdm-mcxn947:soft:soft:p256-soft:0:0
+  frdm-mcxn947:soft:soft:p256-soft:0:0 \
+  frdm-mcxn947:enclave:soft:p256-soft:0:0
 
 # A row's optional seventh field, ab, is BOOT_AB=1; a row without it leaves BOOT_AB to the board's profile.mk (1 on the 2560, 0 on the MPS2 boards).
 bootloader-check: cm-frame-bound-check
@@ -402,6 +412,10 @@ $(BOOT_TEST_DIR)/test_boot_ed25519_slot: test/unit/boot/test_boot_ed25519_slot.c
         $(BOOT_TEST_DIR)/verify_ed25519_slot.o $(BOOT_TEST_DIR)/donna.o $(BOOT_TEST_DIR)/donna_shim.o \
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The golden signed images (docs/public-surfaces.md) the policy suite verifies.
+$(BOOT_TEST_DIR)/test_boot_policy: \
+    BOOT_TEST_CFLAGS += -DBOOT_IMAGES_GOLDEN_DIR='"$(CURDIR)/test/data/boot-images"'
 
 $(BOOT_TEST_DIR)/test_boot_policy: test/unit/boot/test_boot_policy.c \
         boot/boot_policy.c $(BOOT_LOGIC_SRCS) $(BOOT_TEST_DIR)/donna.o $(BOOT_TEST_DIR)/donna_shim.o \
@@ -549,6 +563,14 @@ $(BOOT_TEST_DIR)/test_mcxn_boot_uart: boot/hal/cortex-m/mcxn94x/test/test_mcxn_b
         boot/hal/cortex-m/mcxn94x/boot_uart.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_MCXN_CFLAGS) -Iboot/hal/cortex-m/rp2350/test -Iboot/hal/cortex-m/mcxn94x \
 	  -Isrc/hal/cortex-m $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# The enclave tier's DICE layer 0 (#426 slice 5), boot_els.c on the shared ELS driver over slice 3's register model: test/model's cm_regs.h sends every ELS and clock access to the test.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_mcxn_els_boot
+$(BOOT_TEST_DIR)/test_mcxn_els_boot: boot/hal/cortex-m/mcxn94x/test/test_mcxn_els_boot.c \
+        boot/hal/cortex-m/mcxn94x/boot_els.c src/hal/cortex-m/mcxn94x/els.c \
+        src/core/secure_zero.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_MCXN_CFLAGS) -Itest/model/cortex-m/mcxn94x -Isrc/hal/cortex-m/mcxn94x \
+	  -Iboot/hal/cortex-m/mcxn94x -Isrc/hal/cortex-m -DTFW_ELS_WAIT_POLLS=64u \
+	  $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The Pico 2 W's flash map by literal, under its own profile: the regions tfw-boot writes, and the 4 MiB flash they must fit (pico-sdk's pico2_w.h).
 BOOT_TEST_RP2350_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/rp2350-pico2w,\
@@ -652,6 +674,17 @@ $(BOOT_TEST_DIR)/test_boot_hal_esp32_mutate: test/unit/boot/test_boot_hal_esp32_
 	@$(HOST_CC) $(L0_TEST_CFLAGS) $(UECC_HOST_DEFS) -Itest/unit/boot/boot_hal_esp32 -Iboot/hal/esp32 \
 	   -Itools/suit-emit -Isrc/third_party/micro-ecc -DCONFIG_IDF_TARGET_ESP32P4=0 \
 	   $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The same over the host eFuse simulation tier (#618 slice 11, owner ruling
+# 1881) with TFW_L0_FUSE_FLOOR=1: tfw_l0_fuse_floor_read and layer 0's floor
+# store read the simulated secure version; no fuse on a board is burned.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse
+$(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse: test/unit/boot/test_boot_hal_esp32_mutate.c \
+        $(BOOT_HAL_ESP32_HOST) boot/hal/esp32/l0_floor.c boot/hal/esp32/l0_floor_store.c \
+        test/mock/esp32/efuse_sim.c | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(L0_TEST_CFLAGS) $(UECC_HOST_DEFS) -Itest/unit/boot/boot_hal_esp32 -Iboot/hal/esp32 \
+	   -Itools/suit-emit -Isrc/third_party/micro-ecc -Itest/mock/esp32 -DCONFIG_IDF_TARGET_ESP32P4=1 \
+	   -DTFW_L0_FUSE_FLOOR=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_hal_esp32_mutate_p4
 $(BOOT_TEST_DIR)/test_boot_hal_esp32_mutate_p4: test/unit/boot/test_boot_hal_esp32_mutate.c \
@@ -859,6 +892,14 @@ $(BOOT_TEST_DIR)/test_boot_store_mutate: test/unit/boot/test_boot_store_mutate.c
 # The external store's read, check and copy, against the software nor part on the mock's store bus.
 BOOT_STAGE_TEST_SRCS := test/unit/boot/test_boot_stage.c boot/boot_stage.c boot/boot_cose.c \
                         test/model/spi_nor_model.c test/mock/boot_verify_mock.c $(BOOT_LOGIC_SRCS)
+
+# The golden boot-record dumps (docs/public-surfaces.md) the store and request
+# suites read.
+$(BOOT_TEST_DIR)/test_boot_stage $(BOOT_TEST_DIR)/test_boot_stage_2560 $(BOOT_TEST_DIR)/test_boot_request \
+$(BOOT_TEST_DIR)/test_boot_swap: \
+    BOOT_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
+$(BOOT_TEST_DIR)/test_boot_l0_esp32 $(BOOT_TEST_DIR)/test_boot_l0_esp32_rom $(BOOT_TEST_DIR)/test_boot_l0_esp32_sha: \
+    L0_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
 
 $(BOOT_TEST_DIR)/test_boot_stage: $(BOOT_STAGE_TEST_SRCS) $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1255,6 +1296,7 @@ endif
 $(BOOT_INT_DIR)/boot_harness: test/integration/simavr/boot_harness.c test/integration/simavr/boot_harness_bridge.c $(BOOT_HARNESS_AB_SRC) $(BOOT_INT_PREV_SRC) \
         src/proto/crc16.c src/proto/crc16_update.c \
         src/crypto/sha256.c src/crypto/atecc608a/atecc.c src/core/secure_zero.c \
+        src/crypto/deviceid_p256.c \
         boot/boot_image.c boot/boot_platform.c boot/boot_request.c \
         test/model/spi_nor_model.c test/model/w5x00_model.c $(BOOT_INT_DIR)/uECC.o
 	@mkdir -p $(BOOT_INT_DIR)
@@ -1278,6 +1320,7 @@ BOOT_INT_STORE_ROW := BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a BOOT_SIG=atecc6
                       BOOT_STORE=1
 
 # The first row's application is CRYPTO=soft by name: test_signed_image_boots (test/integration/simavr/boot_harness.c) proves a soft application refuses the element-derived CDI tfw-boot hands off.
+# The net-attest row links the example application (APP_DIR): "APP_INFO over TCP answers" asks for the device profile an enrolment reads, and an image with no application has no APP_INFO handler and answers TFW_ERR_UNKNOWN_CMD, the same status as the link's refusal, so only an image with an application tells the link's admission apart.
 integration-test-boot:
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_ROW) ETH=0 CRYPTO=soft
@@ -1285,12 +1328,19 @@ integration-test-boot:
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 BOOT_HARNESS_MODE=store
 	@$(MAKE) --no-print-directory boot-bridge-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft
+	@$(MAKE) --no-print-directory integration-test-boot-upgrade
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net CRYPTO=soft
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net-gate CRYPTO=auto
 	@$(MAKE) --no-print-directory boot-harness-run \
-	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net-attest CRYPTO=auto
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net-attest CRYPTO=auto \
+	   APP_DIR=test/app/example
+	@$(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 ETH_CHIP=w5500 BOOT_HARNESS_MODE=net-attest CRYPTO=auto \
+	   APP_DIR=test/app/example
+	@$(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 DHCP=1 BOOT_HARNESS_MODE=net-dhcp CRYPTO=soft
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=0 BOOT_HARNESS_MODE=soft
 	@$(MAKE) --no-print-directory boot-harness-run \
@@ -1328,13 +1378,38 @@ integration-test-boot-prev:
 boot-bridge-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	@cd $(SDK_DIR) && TFW_BOOT_HARNESS=$(abspath $(BOOT_INT_DIR)/boot_harness) \
 	   TFW_BOOT_ELF=$(abspath $(BOOT_TARGET).elf) TFW_APP_ELF=$(abspath $(TARGET).elf) \
+	   TFW_PREV_IMAGE=$(if $(BOOT_PREV_IMAGE),$(abspath $(BOOT_PREV_IMAGE))) \
 	   $(GO) test -count=1$(call go-tags,-tags,simavr) -run '^TestOTAStageThroughTfwBoot$$' ./cmd/tfwctl/
 
 # The application .elf is a prerequisite and not an assumption: "a correctly signed image boots" is observed by the application answering CAPS after the jump, so the image in the emulated flash has to be code that runs.
 boot-harness-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
-	@./$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf $(BOOT_HARNESS_MODE)
+	@./$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf $(BOOT_HARNESS_MODE)$(if $(filter 1,$(ETH)), $(ETH_CHIP))
 
-.PHONY: integration-test-boot integration-test-boot-prev integration-test-boot-enrol boot-harness-run boot-bridge-run
+## integration-test-boot-upgrade: the update from each recorded earlier release's image to this one under simavr
+# The store row's running image as each release recorded it (make boot-release-image), in
+# test/data/release-images/ named with that release: tfw-boot boots it, it stages this build's
+# image from the host and activates it, and this image comes up on trial from the store and the
+# EEPROM the earlier one left, is confirmed and settles (docs/public-surfaces.md).
+BOOT_RELEASE_IMAGES_DIR := test/data/release-images
+BOOT_RELEASE_IMAGES      = $(sort $(wildcard $(BOOT_RELEASE_IMAGES_DIR)/v*-$(BOOT_INT_BOARD)-store.bin))
+integration-test-boot-upgrade:
+	@[ -n "$(BOOT_RELEASE_IMAGES)" ] || { echo "no recorded release image in $(BOOT_RELEASE_IMAGES_DIR)"; exit 1; }
+	@set -e; for img in $(BOOT_RELEASE_IMAGES); do \
+	   echo "update from $$img"; \
+	   $(MAKE) --no-print-directory boot-bridge-run \
+	     BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft BOOT_PREV_IMAGE=$$img; \
+	 done
+
+## boot-release-image: record this release's store-row running image for integration-test-boot-upgrade
+boot-release-image:
+	@$(MAKE) --no-print-directory boot-release-image-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft
+boot-release-image-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
+	@mkdir -p $(BOOT_RELEASE_IMAGES_DIR)
+	@./$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image \
+	   $(BOOT_RELEASE_IMAGES_DIR)/v$(VERSION)-$(BOARD)-store.bin
+
+.PHONY: integration-test-boot integration-test-boot-prev integration-test-boot-upgrade integration-test-boot-enrol boot-harness-run boot-bridge-run boot-release-image boot-release-image-run
 
 # tfw_boot_measure through the boot HAL flash on the ESP32 measure.
 $(BOOT_TEST_DIR)/test_boot_measure_esp32_flash: test/unit/boot/test_boot_measure_esp32_flash.c $(ESP_SHA_HOST) \

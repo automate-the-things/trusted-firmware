@@ -11,6 +11,8 @@
  * staged stream is copied far past the end of what STAGE holds.
  */
 #include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "unity.h"
@@ -570,6 +572,54 @@ static void test_a_store_silent_in_the_measurement_copies_nothing_and_keeps_the_
     TEST_ASSERT_EQUAL_HEX8((uint8_t)TFW_STAGE_MARK_MAGIC, tfw_nor_model_mem()[MARK]);
 }
 
+/* The external store's records are a public surface (docs/public-surfaces.md):
+ * a store an earlier image staged must still be taken by the current tfw-boot.
+ * test/data/boot-records/ keeps the MARK, authorization and mode byte, from
+ * MARK to the mode byte inclusive, named with the release that wrote them; the
+ * image under them is stage()'s. TFW_RECORD_BOOT_GOLDENS=<release> writes this
+ * build's dump under that name before reading the list. */
+#define MARK_SPAN (TFW_STAGE_MARK_O_MODE + 1u)
+
+static const char *const STORE_GOLDENS[] = {
+    "v0.4.0-alpha-store-mark.bin",
+};
+
+static void test_every_golden_store_mark_is_taken(void)
+{
+    const char *rel = getenv("TFW_RECORD_BOOT_GOLDENS");
+    char        path[512];
+    uint8_t     rec[MARK_SPAN + 1u];
+    size_t      i;
+    size_t      n;
+    FILE       *f;
+
+    TEST_ASSERT_EQUAL_UINT(1u, TFW_STAGE_MARK_VERSION);
+    if (rel != NULL) {
+        stage(1000u, 1200u, TFW_BOARD_ID, 1);
+        snprintf(path, sizeof path, "%s/%s-store-mark.bin", BOOT_RECORDS_GOLDEN_DIR, rel);
+        f = fopen(path, "wb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+        TEST_ASSERT_EQUAL_UINT(MARK_SPAN, fwrite(tfw_nor_model_mem() + MARK, 1u, MARK_SPAN, f));
+        fclose(f);
+    }
+    for (i = 0u; i < sizeof STORE_GOLDENS / sizeof STORE_GOLDENS[0]; i++) {
+        snprintf(path, sizeof path, "%s/%s", BOOT_RECORDS_GOLDEN_DIR, STORE_GOLDENS[i]);
+        f = fopen(path, "rb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+        n = fread(rec, 1u, sizeof rec, f);
+        fclose(f);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(MARK_SPAN, n, path);
+
+        tearDown();
+        setUp();
+        tfw_boot_verify_mock_want(good_sig); /* the authorization where it was */
+        stage(1000u, 1200u, TFW_BOARD_ID, 0);
+        tfw_nor_model_load(MARK, rec, MARK_SPAN);
+        TEST_ASSERT_EQUAL_MESSAGE(TFW_OK, tfw_boot_stage_take(&plat, VERSION), path);
+        assert_installed(1200u);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -602,5 +652,6 @@ int main(void)
     RUN_TEST(test_a_maker_byte_of_zero_alone_is_not_an_absent_part);
     RUN_TEST(test_a_maker_byte_of_ones_alone_is_not_an_absent_part);
     RUN_TEST(test_a_store_silent_in_the_measurement_copies_nothing_and_keeps_the_mark);
+    RUN_TEST(test_every_golden_store_mark_is_taken);
     return UNITY_END();
 }
