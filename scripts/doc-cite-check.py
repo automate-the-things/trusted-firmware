@@ -10,9 +10,10 @@ test name in docs/**/*.md (docs/plans/ and docs/reference/ excepted: plans
 name tests still to be written, the reference pages are vendor text) and
 requires one of:
 
-  - a definition in the tree: C `void test_x(` (static or not) that a Unity
-    runner also registers with `RUN_TEST(test_x)` or a harness calls as a
-    statement (`test_x(&boot, &app);`), Go
+  - a definition in the tree: C `void test_x(...) {` (static or not, with
+    its body, in a .c or .h file) that a Unity runner also registers with
+    `RUN_TEST(test_x)` or a harness main calls as a statement in its body
+    (`test_x(&boot, &app);`), comments and string literals not counted, Go
     `func TestX(` (a method too) or a Go `var`/`const`/`type TestX` (the
     SDK's exported test fixtures), Python `def test_x(` or a unittest
     `class TestX(`;
@@ -38,16 +39,24 @@ import subprocess
 import sys
 
 CITE = re.compile(r"`(test_[a-z0-9_]+|Test[A-Z][A-Za-z0-9_]*)`")
-# C: void test_x(  (static, inline or not). A C name counts only when a
-# Unity runner also registers it (RUN_TEST below): defined but never run is
-# no proof (#1567).
-C_DEF = re.compile(r"\bvoid\s+(test_[a-z0-9_]+)\s*\(")
+# C sources and headers are the only files read for C definitions and
+# registrations; a .py or .md file holding C text proves nothing (#1567).
+C_EXTS = {".c", ".h"}
+# C comments and string or character literals, blanked before any C pattern
+# runs so a commented-out RUN_TEST or a name in a message never counts.
+C_NOISE = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
+# C: void test_x(...) {  (static, inline or not): a definition, with its
+# body; a forward declaration void test_x(void); is not one. A C name counts
+# only when a Unity runner also registers it (RUN_TEST below): defined but
+# never run is no proof (#1567).
+C_DEF = re.compile(r"\bvoid\s+(test_[a-z0-9_]+)\s*\([^;{}]*\)\s*\{")
 # C: RUN_TEST(test_x)  or  RUN_TEST(test_x, line)
 C_RUN = re.compile(r"\bRUN_TEST\s*\(\s*(test_[a-z0-9_]+)\s*[,)]")
+# C: the head of a main definition, int main(void) {
+C_MAIN = re.compile(r"\bmain\s*\([^;{}]*\)\s*\{")
 # C: a harness main that calls its test as a statement, test_x(&boot, &app);
-# (test/integration/simavr/boot_harness.c). A definition or prototype starts
-# with its return type, so it never matches.
-C_CALL = re.compile(r"^[ \t]*(test_[a-z0-9_]+)\s*\([^;{}]*\)\s*;", re.M)
+# (test/integration/simavr/boot_harness.c), matched only inside main's body.
+C_CALL = re.compile(r"(?:(?<=[;{}])|^)\s*(test_[a-z0-9_]+)\s*\([^;{}]*\)\s*;", re.M)
 DEFS = (
     # Go: func TestX(  or  func (s *S) TestX(
     re.compile(r"\bfunc\s+(?:\([^)]*\)\s*)?(Test[A-Za-z0-9_]*)\s*\("),
@@ -58,7 +67,7 @@ DEFS = (
     # Python: class TestX(  (a unittest case class)
     re.compile(r"\bclass\s+(Test[A-Za-z0-9_]*)\s*[(:]"),
 )
-SOURCE_EXTS = {".c", ".h", ".go", ".py"}
+SOURCE_EXTS = {".go", ".py"}
 WORD = re.compile(r"[A-Za-z0-9_]+")
 EXCLUDED_DOC_DIRS = ("docs/plans/", "docs/reference/")
 SKIP_WALK = {".git", "build", "node_modules"}
@@ -94,6 +103,27 @@ def read(root, rel):
         return ""
 
 
+def strip_c(text):
+    """text with C comments and literals blanked, newlines kept."""
+    return C_NOISE.sub(lambda m: "\n" * m.group().count("\n") if m.group()[0] == "/" else '""', text)
+
+
+def main_bodies(text):
+    """The brace-balanced body of every main definition in C text."""
+    for m in C_MAIN.finditer(text):
+        depth, start = 0, m.end() - 1
+        for i in range(start, len(text)):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    yield text[start + 1:i]
+                    break
+        else:
+            yield text[start + 1:]
+
+
 def known_names(root, files):
     """Every name a citation may resolve to: definitions, file stems, make words."""
     names = set()
@@ -108,9 +138,12 @@ def known_names(root, files):
             text = read(root, rel)
             for rx in DEFS:
                 names.update(rx.findall(text))
+        elif ext in C_EXTS:
+            text = strip_c(read(root, rel))
             c_defined.update(C_DEF.findall(text))
             c_registered.update(C_RUN.findall(text))
-            c_registered.update(C_CALL.findall(text))
+            for body in main_bodies(text):
+                c_registered.update(C_CALL.findall(body))
         elif is_make_file(rel):
             names.update(WORD.findall(read(root, rel)))
     names.update(c_defined & c_registered)
