@@ -146,9 +146,10 @@ started without the backend would fail later, on a device, far from the cause. A
 second call to `RegisterAVRBackend` returns an error satisfying
 `errors.Is(err, types.ErrBackendTypeRegistered)`.
 
-The registry type is `tfw`, not `avr`: go-xkms keeps `avr` for its own built-in
-backend until go-xkms#1439 step 3, so a Key ID written `avr:...` does not resolve
-to this backend.
+The registry type is `tfw`. go-xkms v0.67.0-alpha removed its own built-in `avr`
+backend, so `init` also registers `avr` (`RegisterAVRLegacyBackend`, factory
+`avr.NewLegacyKeyProvider`) and a Key ID or configuration written `avr:...`
+resolves to this backend, which then reports `avr` as its type.
 
 `GenerateKey`, `Signer`, `Decrypter`, `DeleteKey` and `RotateKey` exist to
 satisfy `types.KeyProvider` and always refuse. Each refusal names a permanent
