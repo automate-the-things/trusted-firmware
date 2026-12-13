@@ -317,7 +317,7 @@ func TestTheRecordReadHoldsTheWireWithTheCertificate(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, b.Close()) })
 
-	link.wire = &b.wire
+	link.wire = b.wire
 	second := make(chan error, 1)
 	link.start = func() {
 		go func() {
