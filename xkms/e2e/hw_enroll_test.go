@@ -155,17 +155,17 @@ func enrollTargets(t *testing.T) []enrollTarget {
 			return factoryApplicationReference(t, startSoftSerial, softRootPermitted, nil)
 		}
 		return []enrollTarget{{
-			name:         "tfwsim-auto-serial",
-			transport:    "serial",
-			open:         startSoftSerial,
+			name:           "tfwsim-auto-serial",
+			transport:      "serial",
+			open:           startSoftSerial,
 			deviceID:       deviceIDFromAttestation,
 			appReference:   softReference,
 			permitted:      permitted,
 			expectSoftRoot: true,
 		}, {
-			name:         "tfwsim-auto-tcp",
-			transport:    "tcp",
-			open:         startSoftEthernet,
+			name:           "tfwsim-auto-tcp",
+			transport:      "tcp",
+			open:           startSoftEthernet,
 			deviceID:       deviceIDFromAttestation,
 			appReference:   softReference,
 			permitted:      permitted,
@@ -200,8 +200,8 @@ func enrollTargets(t *testing.T) []enrollTarget {
 	}
 	if _, _, err := net.SplitHostPort(spec); err == nil {
 		return []enrollTarget{{
-			name:         "operator-tcp",
-			transport:    "tcp",
+			name:           "operator-tcp",
+			transport:      "tcp",
 			open:           func(t *testing.T) *tfw.Device { return acceptTCPBoard(t, spec) },
 			deviceID:       operatorID,
 			pinned:         operatorPin,
@@ -211,8 +211,8 @@ func enrollTargets(t *testing.T) []enrollTarget {
 		}}
 	}
 	return []enrollTarget{{
-		name:         "operator-serial",
-		transport:    "serial",
+		name:           "operator-serial",
+		transport:      "serial",
 		open:           func(t *testing.T) *tfw.Device { return openSerialBoard(t, spec) },
 		deviceID:       operatorID,
 		pinned:         operatorPin,
