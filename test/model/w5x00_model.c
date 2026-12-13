@@ -492,17 +492,34 @@ void w5x_model_peer_close(void)
     }
 }
 
-void w5x_model_peer_send(const uint8_t *b, uint16_t n)
+/* The receive ring's free space: what the far end may still put in it without
+ * overwriting a byte the firmware has not taken (RX_RD is handed back on RECV). */
+uint16_t w5x_model_rx_free(void)
 {
-    sock_t  *s = &socks[peer_sn];
+    sock_t  *s      = &socks[peer_sn];
+    uint16_t unread = (uint16_t)(s->rx_wr - get16(s->sock, S_RX_RD));
+
+    return unread >= BUF_SIZE ? 0u : (uint16_t)(BUF_SIZE - unread);
+}
+
+/* A TCP peer never sends past the advertised window: bytes beyond the free
+ * space stay with the sender, and the count taken is returned. */
+uint16_t w5x_model_peer_send(const uint8_t *b, uint16_t n)
+{
+    sock_t  *s    = &socks[peer_sn];
+    uint16_t room = w5x_model_rx_free();
     uint16_t i;
 
+    if (n > room) {
+        n = room;
+    }
     for (i = 0u; i < n; i++) {
         s->rxbuf[s->rx_wr & BUF_MASK] = b[i];
         s->rx_wr++;
     }
     put16(s->sock, S_RX_WR, s->rx_wr);
     s->rsr = (uint16_t)(s->rsr + n);
+    return n;
 }
 
 uint16_t w5x_model_peer_recv(uint8_t *out, uint16_t cap)

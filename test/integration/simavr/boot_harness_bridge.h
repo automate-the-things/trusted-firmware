@@ -13,8 +13,12 @@
 int  tfw_bridge_connect(uint16_t port, unsigned wait_s);
 /* Write all n bytes: 0, or -1 when the far end is gone. */
 int  tfw_bridge_write(int fd, const uint8_t *b, size_t n);
-/* Bytes ready now, without waiting: the count, 0 for none, -1 when the far end
- * closed or failed. */
+/* Bytes ready now, without waiting, at most cap (the rest stays queued in TCP):
+ * the count, 0 for none or cap 0, TFW_BRIDGE_EOF when the far end closed in
+ * order, TFW_BRIDGE_ERR when the poll or the receive failed for good (a reset,
+ * a bad socket): a failed transfer, never a clean close. */
+#define TFW_BRIDGE_EOF (-1L)
+#define TFW_BRIDGE_ERR (-2L)
 long tfw_bridge_read(int fd, uint8_t *b, size_t cap);
 void tfw_bridge_close(int fd);
 /* The frame trace, on when TFW_SIMAVR_BRIDGE_TRACE names a file: one line per

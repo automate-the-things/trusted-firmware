@@ -1334,6 +1334,13 @@ $(HOST_DIR)/test_w5500_nocs: $(W5X_NOCS_SRCS) src/net/w5500.c $(HOST_DIR)/unity.
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=2 \
 	   -DTFW_ETH_CS_PIN=21u -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The simavr net-bridge's loopback socket (#55): its read cap and its EOF and
+# error outcomes, on a real loopback TCP pair; no simulator.
+$(HOST_DIR)/test_boot_harness_bridge: test/unit/test_boot_harness_bridge.c \
+        test/integration/simavr/boot_harness_bridge.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/integration/simavr \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
+
 # The DHCP client (src/net/dhcp.c, DHCP=1) on the same drivers and model, its
 # server the test, which reads each datagram off the model's wire and hands
 # replies up behind the header the chip prepends. The clock is the suite's.
@@ -1939,6 +1946,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_h5_eth_wire $(HOST_DIR)/test_h5_wire_transport \
                     $(HOST_DIR)/test_h5_wire_connect $(HOST_DIR)/test_h5_netif \
                     $(HOST_DIR)/test_h5_sign_yield \
+                    $(HOST_DIR)/test_boot_harness_bridge \
                     $(HOST_DIR)/test_imx95_tpm $(HOST_DIR)/test_imx95_tpm_base \
                     $(HOST_DIR)/test_board_frdm-imx95-m7_pwm $(HOST_DIR)/test_board_frdm-imx95-m7_pwm_base \
                     $(HOST_DIR)/test_board_frdm-imx95-m7_pwm_handoff \

@@ -4032,14 +4032,17 @@ static int net_syn(void)
     return w5x_model_sock(W5X_S0_SR) == W5X_SR_SYNSENT;
 }
 
-/* 1 when a side closed cleanly, 0 on a stall or a failed write. */
+/* 1 when a side closed cleanly, 0 on a stall, a failed write or a receive
+ * error. Each read takes at most the W5100's free receive space: what does not
+ * fit stays queued in TCP, as a real peer holds it behind the closed window,
+ * and is never written over bytes the firmware has not yet read. */
 static int bridge_copy(int fd)
 {
     uint8_t buf[512];
     time_t  idle_until = time(NULL) + BRIDGE_IDLE_S;
 
     for (;;) {
-        uint16_t n;
+        uint16_t n, room;
         long     r;
 
         for (long i = 0; i < BRIDGE_SLICE; i++) {
@@ -4054,7 +4057,13 @@ static int bridge_copy(int fd)
             }
             idle_until = time(NULL) + BRIDGE_IDLE_S;
         }
-        r = tfw_bridge_read(fd, buf, sizeof buf);
+        room = w5x_model_rx_free();
+        r    = tfw_bridge_read(fd, buf, room < sizeof buf ? room : sizeof buf);
+        if (r == TFW_BRIDGE_ERR) {
+            printf("  the connection to the listener failed\n");
+            tfw_bridge_trace_note((double)avr->cycle / 16e6, "receive error");
+            return 0;
+        }
         if (r < 0) {
             printf("  the listener closed the connection\n");
             tfw_bridge_trace_note((double)avr->cycle / 16e6, "listener closed");
@@ -4064,7 +4073,10 @@ static int bridge_copy(int fd)
         }
         if (r > 0) {
             tfw_bridge_trace('<', (double)avr->cycle / 16e6, buf, (size_t)r);
-            w5x_model_peer_send(buf, (uint16_t)r);
+            if (w5x_model_peer_send(buf, (uint16_t)r) != (uint16_t)r) {
+                printf("  the W5100 took fewer bytes than its free space\n");
+                return 0;
+            }
             idle_until = time(NULL) + BRIDGE_IDLE_S;
         }
         if (w5x_model_sock(W5X_S0_SR) != W5X_SR_ESTAB) {

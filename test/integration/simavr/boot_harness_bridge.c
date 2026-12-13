@@ -116,17 +116,33 @@ long tfw_bridge_read(int fd, uint8_t *b, size_t cap)
     struct pollfd p;
     ssize_t       r;
 
+    if (cap == 0u) {
+        return 0;
+    }
     p.fd      = fd;
     p.events  = POLLIN;
     p.revents = 0;
-    if (poll(&p, 1u, 0) <= 0) {
+    r         = poll(&p, 1u, 0);
+    if (r < 0) {
+        return errno == EINTR ? 0 : TFW_BRIDGE_ERR;
+    }
+    if (r == 0) {
         return 0;
+    }
+    if (p.revents & POLLNVAL) {
+        return TFW_BRIDGE_ERR;
     }
     r = recv(fd, b, cap, 0);
-    if (r < 0 && (errno == EINTR || errno == EAGAIN)) {
+    if (r > 0) {
+        return (long)r;
+    }
+    if (r == 0) {
+        return TFW_BRIDGE_EOF;
+    }
+    if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) {
         return 0;
     }
-    return r > 0 ? (long)r : -1;
+    return TFW_BRIDGE_ERR;
 }
 
 void tfw_bridge_close(int fd)
