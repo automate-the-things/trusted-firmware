@@ -350,7 +350,9 @@ FW_UECC_OPT_DEFAULT := $(if $(filter atmega2560,$(BOARD)),2,$(or $(UECC_OPT),0))
 FW_UECC_OPT         ?= $(FW_UECC_OPT_DEFAULT)
 FW_UECC_DEFS         = $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(UECC_DEFS)) -DuECC_OPTIMIZATION_LEVEL=$(FW_UECC_OPT)
 # The soft root's identity and micro-ecc's optimisation level (FW_UECC_OPT) change a soft or auto image's objects but not its tier; a level other than the board's own (FW_UECC_OPT_BOARD, whether UECC_OPT or FW_UECC_OPT set it) names the directory.
-ID_SUFFIX := $(if $(filter $(SOFT_ID_SRCS),$(CRYPTO_SRCS)),$(if $(filter-out $(SOFT_ID_DEFAULT),$(SOFT_ID)),-$(SOFT_ID)))$(if $(and $(filter src/third_party/micro-ecc/uECC.c,$(CRYPTO_SRCS)),$(filter-out $(FW_UECC_OPT_BOARD),$(FW_UECC_OPT))),-uecc$(FW_UECC_OPT))
+# An image links micro-ecc through its tier (CRYPTO_SRCS) or, on an HSM board at CRYPTO=soft, through the engine's signature check (HSM_SRCS below links uECC.c beside verify_p256.c): either way the level changes uECC.o.
+FW_UECC_LINKED := $(or $(filter src/third_party/micro-ecc/uECC.c,$(CRYPTO_SRCS)),$(filter 1soft,$(HSM)$(CRYPTO)))
+ID_SUFFIX := $(if $(filter $(SOFT_ID_SRCS),$(CRYPTO_SRCS)),$(if $(filter-out $(SOFT_ID_DEFAULT),$(SOFT_ID)),-$(SOFT_ID)))$(if $(and $(FW_UECC_LINKED),$(filter-out $(FW_UECC_OPT_BOARD),$(FW_UECC_OPT))),-uecc$(FW_UECC_OPT))
 
 # Likewise -ab, only on a board where two slots are a choice (BOOT_AB_OPTIONAL in profile.mk, the MPS2 boards); the 2560 always has two and keeps its paths.
 AB_SUFFIX := $(if $(BOOT_AB_OPTIONAL),$(if $(filter 1,$(BOOT_AB)),-ab))

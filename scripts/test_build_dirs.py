@@ -94,6 +94,12 @@ class TestFirmwareFlags(unittest.TestCase):
         self.assertEqual(fw(*p256) + "-uecc1", fw(*p256, "UECC_OPT=1"))
         self.assertEqual(fw(*p256, "UECC_OPT=1"), fw(*p256, "FW_UECC_OPT=1"))
 
+    def test_uecc_opt_of_the_hsm_verifier(self):
+        # The MPS2 HSM engine links uECC.c for its signature check even where SOFT_ID=hmac leaves the tier without it.
+        hsm = ("BOARD=mps2-an505", "CRYPTO=soft", "SOFT_ID=hmac", "ARCH_CC=arm-none-eabi-gcc")
+        self.assertEqual(fw(*hsm), fw(*hsm, "FW_UECC_OPT=0"))
+        self.assertEqual(fw(*hsm) + "-uecc1", fw(*hsm, "FW_UECC_OPT=1"))
+
     def test_uecc_opt_where_the_image_links_no_micro_ecc(self):
         # The 328P's element tier carries no micro-ecc.
         self.assertEqual(fw(), fw("UECC_OPT=1"))
