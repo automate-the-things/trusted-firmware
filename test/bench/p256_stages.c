@@ -19,13 +19,14 @@
 
 #include <stdint.h>
 #include <string.h>
-#include <avr/io.h>
 #include "sha256.h"
 #include "uECC.h"
 #include "deviceid_p256.h"
 
-/* The stage markers; 0xFF or 0xFE ends the run. */
-#define STAGE(n) (GPIOR0 = (uint8_t)(n))
+/* The stage markers, written to GPIOR0 at the data address mk/boot.mk passes
+ * (TFW_BENCH_MARK_ADDR); 0xFF or 0xFE ends the run. */
+#define BENCH_MARK (*(volatile uint8_t *)(TFW_BENCH_MARK_ADDR))
+#define STAGE(n) (BENCH_MARK = (uint8_t)(n))
 
 static uint8_t seed[32] = {
     0x54, 0x46, 0x57, 0x2d, 0x70, 0x32, 0x35, 0x36,

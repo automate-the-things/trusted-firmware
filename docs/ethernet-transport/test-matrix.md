@@ -102,7 +102,7 @@ the bench network or a provisioned identity. It is its own target, outside
 `integration-test-host`, until a run's time on the integration image is
 measured; the bench run of slice 3 on the board is still open.
 
-**The rehearsal is red, and the cause is the soft root's speed (2026-12-13).**
+**The rehearsal was red, and the cause was the soft root's speed (2026-12-13; green since, below).**
 The bridge's frame trace (`TFW_SIMAVR_BRIDGE_TRACE=<file>`, one line per
 chunk with its simulated and wall time) shows CAPS answered at once and the
 ATTEST_CERT request (32-byte nonce) delivered whole. The device's answer, page
@@ -167,9 +167,21 @@ and a later one:
 | 0 (`FW_UECC_OPT=0`) | 264.4 s | 0.0 s | 265.0 s | 529.5 s | 265.1 s |
 | 2 (the 2560's default; patches/0004, the signature verifies) | 4.3 s | 0.0 s | 4.8 s | 9.1 s | 4.9 s |
 
-The application at level 2: flash 38 934 / 65 536 bytes, RAM 1 552 bytes
-(37 574 and 1 550 at level 0; `make size-check BOARD=atmega2560 ETH=1
-CRYPTO=auto` with the soft boot row).
+The application at level 2, with patches/0004: flash 39 540 / 65 536 bytes,
+RAM 1 552 bytes (38 934 before the patch, whose clobbers make the compiler
+reload what it had kept in registers; 37 574 and 1 550 at level 0 before it;
+`make size-check BOARD=atmega2560 ETH=1 CRYPTO=auto` with the soft boot row).
+
+**The rehearsal is green (2026-12-13, #55 slice 3).** With patches/0004 and
+level 2 in the application, `make integration-test-boot-enrol` passes:
+`make hw-enroll` registers its ACME account, starts device-attest-01, and
+go-xkms accepts the soft root's evidence and issues the leaf 4 s after the
+attestation began (wall time, simulator on the lane's host), inside
+`diceElement.attest`'s unchanged 10 s bound; the whole target, boot and module
+downloads included, took 160 s. `make integration-test-boot`, with
+`uecc-avr-vectors-run` first, passes on the same tip, its net-identity run's
+three "verifies under the key" checks among them. What the rehearsal proves
+and does not prove is as above; the bench run on the board stays open.
 
 1. **Flash.** The Ethernet image is built for the board's shield and flashed;
    its size-check passes.
