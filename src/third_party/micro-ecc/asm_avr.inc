@@ -142,6 +142,8 @@ uECC_VLI_API uECC_word_t uECC_vli_add(uECC_word_t *result,
     #if (uECC_MAX_WORDS != uECC_MIN_WORDS)
         IJMP
         REPEATM(uECC_MAX_WORDS, ADD_RJPM_TABLE)
+    #else
+        "movw r30, %A[result] \n\t" /* tfw: one curve, no table: z = result here */
     #endif
 
         REPEATM(uECC_MAX_WORDS, ADD_RJPM_DEST)
@@ -189,6 +191,8 @@ uECC_VLI_API uECC_word_t uECC_vli_sub(uECC_word_t *result,
     #if (uECC_MAX_WORDS != uECC_MIN_WORDS)
         IJMP
         REPEATM(uECC_MAX_WORDS, SUB_RJPM_TABLE)
+    #else
+        "movw r30, %A[result] \n\t" /* tfw: one curve, no table: z = result here */
     #endif
 
         REPEATM(uECC_MAX_WORDS, SUB_RJPM_DEST)

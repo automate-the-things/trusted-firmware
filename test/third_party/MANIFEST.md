@@ -112,8 +112,11 @@ changes" and as `patches/0001-verify-shamir-doubling-and-infinity.patch`:
 rejects; and `patches/0002-ladder-yield-hook.patch`: the scalar-multiplication
 ladder calls an optional hook after every step (`uECC_set_yield`, unset by
 default), so the STM32H5 ETH_MAC image keeps deadlines running through a
-software sign (#584). The `uECC.c` hash below therefore pins upstream plus those patches; every
-other file is upstream's bytes. Upstream's `LICENSE.txt` is committed as
+software sign (#584); and `patches/0003-avr-asm-add-sub-one-curve.patch`: the
+AVR assembly add and subtract (`uECC_OPTIMIZATION_LEVEL` 2) load their result
+pointer when one curve is built (#55). The `uECC.c` and `asm_avr.inc` hashes
+below therefore pin upstream plus those patches; every other file is upstream's
+bytes. Upstream's `LICENSE.txt` is committed as
 `LICENSE.micro-ecc.txt`, because `make verify-vendor` finds files by name and
 Unity already owns `LICENSE.txt`. Curve and word selection are made on the
 compiler command line, not by editing `uECC.h`.
@@ -128,5 +131,5 @@ host. The ARM `asm_*.inc` files are not: no build here selects an ARM platform.
     61bd255c0dca4c69dfc779cc5c1fe1cbff47039d4bb7f37578a88f63b7fca466  types.h
     9e9d8d6771731dce2e084a4469d0dd2e9ac6245c8773766198a83f82d24b6313  curve-specific.inc
     e0f036628b47fb7180bfaeb0903a41edbbcda8e1ef99098456eb3b1cdcb4531e  platform-specific.inc
-    bc29567dfe556f669c64fbb8ec1b352a0dfcb2ca00a1a5378ae2a8b7fb2b4749  asm_avr.inc
+    e1b331cba1e991b11685fb36b4b2b7ca8873da586d27089a90ef1dbe331b06f3  asm_avr.inc
     ffd8b033d2df7568c25a98866bd92b1656f7da82d7f813c0b2eb85ec36611193  LICENSE.micro-ecc.txt
