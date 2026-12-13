@@ -116,5 +116,31 @@ class TestP256StagesSettings(unittest.TestCase):
         self.assertTrue(line[-1].rstrip().endswith("p256_stages.elf"), line[-1])
 
 
+class TestBootHarnessLauncher(unittest.TestCase):
+    def test_absolute_build_dir_runs_the_built_harness(self):
+        """boot-harness-run and boot-release-image-run call the harness at
+        $(BOOT_INT_DIR) as made: with an absolute BUILD_DIR a "./" prefix
+        names a path under the repository that was never built (Codex round 3)."""
+        env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+        with tempfile.TemporaryDirectory() as tmp:
+            build = os.path.join(tmp, "build")
+            for goal in ("boot-harness-run", "boot-release-image-run"):
+                run = subprocess.run(["make", "-n", "--no-print-directory", "BOARD=atmega2560", goal,
+                                      "BOOT_TIER=soft", "BOOT_MEASURE=soft", "BOOT_SIG=p256-soft",
+                                      "BOOT_OTA=0", "BOOT_STORE=0", "ETH=0", "CRYPTO=soft",
+                                      "BUILD_DIR=" + build,
+                                      # The images are not this test's: taken as made, never rebuilt.
+                                      "BOOT_TARGET=" + os.path.join(tmp, "boot"), "TARGET=" + os.path.join(tmp, "app"),
+                                      "-o", os.path.join(tmp, "boot.elf"), "-o", os.path.join(tmp, "app.elf")],
+                                     cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+                harness = os.path.join(build, "integration", "atmega2560", "boot_harness")
+                runs = [ln.strip() for ln in run.stdout.splitlines() if ln.strip().split(" ", 1)[0].endswith("/boot_harness")]
+                self.assertTrue(runs, "%s: no harness run in\n%s" % (goal, run.stdout))
+                for ln in runs:
+                    self.assertEqual(harness, ln.split(" ", 1)[0], goal + ": " + ln)
+                    self.assertTrue(os.path.isabs(ln.split(" ", 1)[0]))
+
+
 if __name__ == "__main__":
     unittest.main()
