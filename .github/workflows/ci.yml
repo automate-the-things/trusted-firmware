@@ -6071,7 +6071,7 @@ jobs:
         with:
           name: optee-qemu
           path: ${{ runner.temp }}/optee-qemu.tar
-          retention-days: 1
+          retention-days: 30
           compression-level: 0
           overwrite: true
           if-no-files-found: error

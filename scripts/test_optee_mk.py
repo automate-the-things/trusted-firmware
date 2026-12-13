@@ -606,6 +606,8 @@ class OpteePrebuilt(unittest.TestCase):
         stack, legs = jobs["optee-stack"].group(1), jobs["optee"].group(1)
         self.assertIn('scripts/optee-stack-build.sh "$OPTEE_DIR" "$RUNNER_TEMP/optee-qemu.tar"', stack)
         self.assertRegex(stack, r"upload-artifact@.*\n\s+with:\n\s+name: optee-qemu\n")
+        # A failed leg can be re-run alone for 30 days (GitHub's re-run window): the artifact outlives it.
+        self.assertGreaterEqual(int(re.search(r"optee-qemu\.tar\n\s+retention-days: (\d+)", stack).group(1)), 30)
         self.assertRegex(legs, r"download-artifact@.*\n\s+with:\n\s+name: optee-qemu\n")
         self.assertIn('"make optee-qemu-unpack OPTEE_CACHE=/var/cache/tfw-optee '
                       'OPTEE_PREBUILT=optee-qemu.tar && make $OPTEE_TARGETS', legs)
@@ -613,6 +615,42 @@ class OpteePrebuilt(unittest.TestCase):
         with open(os.path.join(REPO, "scripts", "optee-stack-build.sh"), encoding="utf-8") as f:
             build = f.read()
         self.assertIn("optee-qemu-pack OPTEE_CACHE=$c\" >\"$pack\"", build)
+
+    def produce(self, save):
+        """Run scripts/optee-stack-build.sh with make and the image runner stubbed; return the
+        command it ran in the image, the cache save it asked for and the pack file."""
+        scripts, bin_ = os.path.join(self.tmp, "scripts"), os.path.join(self.tmp, "bin")
+        os.makedirs(scripts)
+        os.makedirs(bin_)
+        shutil.copy(os.path.join(REPO, "scripts", "optee-stack-build.sh"), scripts)
+        log = os.path.join(self.tmp, "image.log")
+        stubs = {os.path.join(bin_, "make"): '[ "$1" = -s ] && echo tfw-optee:stub; exit 0\n',
+                 os.path.join(scripts, "in-toolchain-image.sh"):
+                 'printf \'%s\\n%s\\n\' "$2" "$IN_IMAGE_CACHE_SAVE" > "$TFW_LOG"; printf the-tar\n'}
+        for path, text in stubs.items():
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\n" + text)
+            os.chmod(path, 0o755)
+        env = dict(os.environ, PATH=bin_ + os.pathsep + os.environ["PATH"], OPTEE_STACK_SAVE=save, TFW_LOG=log)
+        env.pop("DEVCACHE_GOPROXY", None)
+        pack = os.path.join(self.tmp, "optee-qemu.tar")
+        subprocess.run(["bash", os.path.join(scripts, "optee-stack-build.sh"),
+                        os.path.join(self.tmp, "cache"), pack], env=env, check=True)
+        with open(log, encoding="utf-8") as f:
+            cmd, saved = f.read().splitlines()
+        with open(pack, encoding="utf-8") as f:
+            return cmd, saved, f.read()
+
+    def test_the_producer_runs_optee_qemu_once_then_packs_on_a_hit_and_a_miss(self):
+        for save in ("0", "1"):
+            with self.subTest(hit=save == "0"):
+                shutil.rmtree(self.tmp)
+                os.makedirs(self.tmp)
+                cmd, saved, pack = self.produce(save)
+                self.assertEqual(re.findall(r"\bmake(?: -\S+)* (optee-[a-z-]+)", cmd),
+                                 ["optee-tools", "optee-qemu", "optee-qemu-pack"], cmd)
+                self.assertEqual(saved, save)
+                self.assertEqual(pack, "the-tar")
 
 
 class OpteeNotInCi(unittest.TestCase):
