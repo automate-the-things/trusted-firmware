@@ -511,6 +511,89 @@ class TestFixtureTree(unittest.TestCase):
             self.assertEqual(2, dcc.main(["--nope"]))
 
 
+    # --- review of #1592 at 0eaf48ac (#1602)
+
+    HOST_MK = "$(HOST_DIR)/test_mcxn94x_eeprom: test/unit/test_mcxn94x_eeprom.c | $(HOST_DIR)\n"
+
+    def test_a_host_suite_dropped_from_host_test_is_a_miss(self):
+        # Finding 1: with the binary gone from the list and so from the
+        # results, the registration alone passed.
+        self.write("test/unit/test_mcxn94x_eeprom.c", EEPROM % EEPROM_RUN)
+        self.write("mk/host.mk", self.HOST_MK)
+        self.cite("test_a_second_write_keeps_the_rest_of_the_sector", before=self.MCXN_CITE)
+        self.assertPasses()
+        other = [self.ran("test_bus", "test/unit/test_bus.c:7:test_something_else:PASS\n")]
+        out = self.assertMiss("test_a_second_write_keeps_the_rest_of_the_sector", ran=other)
+        self.assertIn("no host-test run of that file passed it", out)
+        mcxn = self.ran("test_mcxn94x_eeprom",
+                        "test/unit/test_mcxn94x_eeprom.c:9:test_a_second_write_keeps_the_rest_of_the_sector:PASS\n")
+        self.assertPasses(ran=other + [mcxn])
+        # A runner another target builds keeps the registration fallback.
+        self.write("mk/host.mk", "$(BOOT_TEST_DIR)/test_mcxn94x_eeprom: test/unit/test_mcxn94x_eeprom.c\n")
+        self.assertPasses(ran=other)
+
+    def test_a_named_header_that_lost_its_last_test_is_a_miss(self):
+        # Finding 2: the emptied header left test_sources() and a
+        # namesake in another board's header satisfied the citation.
+        self.boards_cases("boards/b/cases.h")
+        self.write("boards/b/test_cases_b.c", '#include "cases.h"\nint main(void) { return 0; }\n')
+        self.write("boards/b/cases.h", "/* no test left */\n")
+        out = self.assertMiss("test_a_shared_case")
+        self.assertIn("names boards/b/cases.h, which does not define it", out)
+        self.assertMiss("test_a_shared_case",
+                        ran=[self.ran("test_cases", "boards/a/test_cases.c:2:test_a_shared_case:PASS\n")])
+
+    def test_a_nearer_header_is_not_the_one_the_build_includes(self):
+        # Finding 3: the longest common directory picked board A's header
+        # for a runner whose -I may name board B's.
+        for board in ("a", "b"):
+            self.write("boards/%s/include/cases.h" % board, "static void test_a_shared_case(void)\n{\n}\n")
+        self.write("boards/a/tests/test_cases.c", '#include "cases.h"\nint main(void) { RUN_TEST(test_a_shared_case); }\n')
+        self.cite("test_a_shared_case", before="`boards/a/include/cases.h`: ")
+        self.assertMiss("test_a_shared_case")
+        self.assertMiss("test_a_shared_case",
+                        ran=[self.ran("test_cases", "boards/a/tests/test_cases.c:2:test_a_shared_case:PASS\n")])
+
+    def test_a_harness_call_under_a_constant_false_condition_is_a_miss(self):
+        # Finding 4: only the exact `#if 0` was recognised.
+        other = [self.ran("test_bus", "test/unit/test_bus.c:7:test_something_else:PASS\n")]
+        self.cite("test_downgrade_refuses")
+        for cond in ("(0)", "!1", "0 && 1", "( 0 )", "0x0", "1 - 1", "0UL"):
+            self.write("test/integration/simavr/boot_harness.c",
+                       HARNESS % ("#if %s\n    test_downgrade_refuses(&boot, &app);\n#endif\n" % cond))
+            self.assertMiss("test_downgrade_refuses")
+            self.assertMiss("test_downgrade_refuses", ran=other)
+        for cond in ("(1)", "!0", "0 || 1", "HAVE_SIMAVR", "defined(X)"):
+            self.write("test/integration/simavr/boot_harness.c",
+                       HARNESS % ("#if %s\n    test_downgrade_refuses(&boot, &app);\n#endif\n" % cond))
+            self.assertPasses()
+        self.write("test/integration/simavr/boot_harness.c",
+                   HARNESS % ("#if (1)\n#else\n    test_downgrade_refuses(&boot, &app);\n#endif\n"))
+        self.assertMiss("test_downgrade_refuses")
+
+    WRAP = ("#define RUN_CASE(f) RUN_TEST(f)\n"
+            "static void test_an_spi_transfer_is_full_duplex(void)\n{\n}\n\n"
+            "int main(void)\n{\n    UNITY_BEGIN();\n    %s(test_an_spi_transfer_is_full_duplex);\n"
+            "    return UNITY_END();\n}\n")
+
+    def test_a_registration_through_a_wrapping_macro_is_accepted(self):
+        # Finding 5: RUN_CASE(test_x) runs test_x, but neither RUN_TEST(
+        # nor test_x( appears in main.
+        self.define_bus_test(self.WRAP % "RUN_CASE")
+        self.assertPasses()
+        out = self.ran("test_bus", "test/unit/test_bus.c:9:test_an_spi_transfer_is_full_duplex:PASS\n")
+        self.assertPasses(ran=[out])
+        # A macro wrapping the wrapper, defined in an included header.
+        self.write("test/unit/wrap.h", "#define CASE(n, f) \\\n    RUN_CASE(f)\n")
+        self.define_bus_test('#include "wrap.h"\n' + (self.WRAP % "CASE").replace(
+            "CASE(test_an", "CASE(1, test_an"))
+        self.assertPasses(ran=[out])
+        # A macro that does not register its argument proves nothing.
+        self.define_bus_test(self.WRAP.replace("RUN_TEST(f)", "(void)f") % "RUN_CASE")
+        self.assertMiss("test_an_spi_transfer_is_full_duplex")
+        self.assertMiss("test_an_spi_transfer_is_full_duplex", ran=[out])
+
+
 class TestRealTree(unittest.TestCase):
     def test_every_test_the_docs_cite_exists_and_is_registered(self):
         out = io.StringIO()
