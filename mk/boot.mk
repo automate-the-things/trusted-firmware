@@ -662,6 +662,8 @@ BOOT_SOC_HOST_TEST_BINS := $(BOOT_TEST_DIR)/test_boot_rp2350_uart $(BOOT_TEST_DI
 boot-soc-host-test: $(BOOT_SOC_HOST_TEST_BINS) $(addsuffix .run,$(BOOT_SOC_HOST_TEST_BINS))
 	@$(call test-verdict,$(BOOT_SOC_HOST_TEST_BINS))
 host-test: boot-soc-host-test
+# doc-cite-check --ran reads these suites' results too (mk/host.mk, #1567).
+DOC_CITE_RAN_BINS += $(BOOT_SOC_HOST_TEST_BINS)
 
 # The ESP32 boot HAL itself, boot/hal/esp32/boot_hal_esp32.c, over stand-ins for the ESP-IDF bootloader calls it makes, which live beside its test (test/unit/boot/boot_hal_esp32/).
 BOOT_HAL_ESP32_HOST := boot/hal/esp32/boot_hal_esp32.c boot/hal/esp32/flash_span.c \
