@@ -125,7 +125,7 @@ endif
 ## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root
 xkms-e2e-soft: tfwsim-auto tfwsim-atecc608a
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) \
-	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestEnrollTargetsTransportFromDevice)$$' ./e2e
+	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestSoftRootVerdictRefusesAHardwareRootTemplate|TestEnrollTargetsTransportFromDevice)$$' ./e2e
 
 ## xkms-coverage: xkms adapter unit-test statement coverage, failing if it or any package is under the floor
 xkms-coverage:

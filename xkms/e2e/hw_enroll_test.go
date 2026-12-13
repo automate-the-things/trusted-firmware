@@ -260,6 +260,46 @@ type enrollment struct {
 	confirm func(t *testing.T, cert *x509.Certificate)
 }
 
+// softRootVerdict is nil when go-xkms judged this run's verified alias
+// certificate software-rooted and the certificate's signed DiceTcbInfo flags
+// include notSecure (docs/SPEC.md row #55: a soft root is told apart from a
+// hardware one). Permitting notSecure and learning the DeviceID from the
+// device let issuance succeed for a software-signed certificate that claims
+// a hardware root; this refuses that run.
+func softRootVerdict(verified *deviceattest01.VerifiedAttestation) error {
+	if verified == nil || verified.Leaf == nil {
+		return fmt.Errorf("go-xkms accepted no attestation")
+	}
+	// go-xkms reports RootType only on the endorsed DeviceID path; on the
+	// raw-key record this run makes it is unreported (RequireRootType), so
+	// the verified leaf goes through go-xkms's own classifier as well.
+	if verified.RootType != dice.RootTypeUnreported && verified.RootType != dice.RootTypeSoftware {
+		return fmt.Errorf("go-xkms reported the alias certificate's root as %v, not %v",
+			verified.RootType, dice.RootTypeSoftware)
+	}
+	root, err := dice.RootTypeFromPaths([][]*x509.Certificate{{verified.Leaf}})
+	if err != nil {
+		return fmt.Errorf("classifying the alias certificate's root: %w", err)
+	}
+	if root != dice.RootTypeSoftware {
+		return fmt.Errorf("go-xkms classifies the alias certificate's root as %v, not %v", root, dice.RootTypeSoftware)
+	}
+	for _, ext := range verified.Leaf.Extensions {
+		if !ext.Id.Equal(dice.OIDTcbInfo) {
+			continue
+		}
+		info, err := dice.ParseTcbInfo(ext.Value)
+		if err != nil {
+			return fmt.Errorf("the alias certificate's DiceTcbInfo: %w", err)
+		}
+		if info.Flags == nil || !info.Flags.NotSecure {
+			return fmt.Errorf("the alias certificate's signed flags do not include notSecure")
+		}
+		return nil
+	}
+	return fmt.Errorf("the alias certificate carries no DiceTcbInfo")
+}
+
 func newRunEnrollment(t *testing.T, target enrollTarget, element *diceElement) *enrollment {
 	t.Helper()
 	if directory := os.Getenv(envACMEDirectory); directory != "" {
@@ -290,6 +330,9 @@ func newRunEnrollment(t *testing.T, target enrollTarget, element *diceElement) *
 		client: local.client,
 		verdict: func(t *testing.T) string {
 			require.NoError(t, local.verifier.Refusal())
+			if target.permitted.NotSecure {
+				require.NoError(t, softRootVerdict(local.verifier.Verified()))
+			}
 			return "accepted by go-xkms deviceattest01.TrustAnchorVerifier (DICE, device-signed leaf, " + how + ")"
 		},
 		issuer: local.issuer,
