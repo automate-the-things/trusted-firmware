@@ -5,7 +5,7 @@
  * p256-stages-run): runs test/bench/p256_stages.c under simavr and prints the
  * cycles and the 16 MHz seconds each stage took, from the GPIOR0 marker writes.
  * Exits non-zero when the run does not reach its end marker, a call failed,
- * or the whole mint passes the limit given as the second
+ * or the first mint passes the limit given as the second
  * argument in milliseconds (0: no limit).
  */
 
@@ -23,10 +23,14 @@
 
 static const char *const stage_name[] = {
     "",
-    "pubkey (derive: one multiplication)",
-    "TBS SHA-256 (505 bytes)",
-    "sign: derive the scalar (one multiplication)",
-    "sign: RFC 6979 + ECDSA (one multiplication)",
+    "first mint: pubkey (derive: one multiplication)",
+    "first mint: TBS SHA-256 (505 bytes)",
+    "first mint: sign: the scalar (compares, hashes)",
+    "first mint: sign: RFC 6979 + ECDSA (one mult.)",
+    "later mint: pubkey (the kept point)",
+    "later mint: TBS SHA-256 (505 bytes)",
+    "later mint: sign: the scalar (compares, hashes)",
+    "later mint: sign: RFC 6979 + ECDSA (one mult.)",
 };
 
 static avr_cycle_count_t stamp[256];
@@ -117,21 +121,25 @@ int main(int argc, char **argv)
     ok = last == 0xFFu;
 
     hz = (double)fw.frequency;
-    for (i = 1u; i <= 4u; i++) {
-        avr_cycle_count_t end = i < 4u ? stamp[i + 1u] : stamp[0xFF];
+    for (i = 1u; i <= 8u; i++) {
+        avr_cycle_count_t end = i < 8u ? stamp[i + 1u] : stamp[0xFF];
         avr_cycle_count_t n = end - stamp[i];
-        printf("p256-stages: %-46s %12llu cycles %9.3f s\n", stage_name[i],
+        printf("p256-stages: %-48s %12llu cycles %9.3f s\n", stage_name[i],
                (unsigned long long)n, (double)n / hz);
     }
-    total = (double)(stamp[0xFF] - stamp[1]) / hz;
-    printf("p256-stages: %-46s %12llu cycles %9.3f s\n", "the whole mint",
-           (unsigned long long)(stamp[0xFF] - stamp[1]), total);
+    /* The limit bounds the first mint, the slower. */
+    total = (double)(stamp[5] - stamp[1]) / hz;
+    printf("p256-stages: %-48s %12llu cycles %9.3f s\n", "the first mint",
+           (unsigned long long)(stamp[5] - stamp[1]), total);
+    printf("p256-stages: %-48s %12llu cycles %9.3f s\n", "a later mint",
+           (unsigned long long)(stamp[0xFF] - stamp[5]),
+           (double)(stamp[0xFF] - stamp[5]) / hz);
     if (!ok) {
         fprintf(stderr, "p256-stages: a call in the mint failed (end marker 0x%02X)\n", last);
         return 1;
     }
     if (limit_ms != 0ul && total * 1000.0 > (double)limit_ms) {
-        fprintf(stderr, "p256-stages: the mint took %.3f s, over %lu ms\n", total, limit_ms);
+        fprintf(stderr, "p256-stages: the first mint took %.3f s, over %lu ms\n", total, limit_ms);
         return 1;
     }
     return 0;

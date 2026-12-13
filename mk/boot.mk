@@ -1378,8 +1378,10 @@ endif
 $(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -o $@ $< -lsimavr -lelf
+# The directory names the 2560's application level (mk/firmware.mk FW_UECC_OPT), so the run itself is made with BOARD=atmega2560.
 p256-stages-run:
-	@$(MAKE) --no-print-directory BOARD=atmega2560 $(P256_STAGES_DIR)/p256_stages.elf $(P256_STAGES_DIR)/p256_stages_harness
+	@$(MAKE) --no-print-directory BOARD=atmega2560 p256-stages-exec
+p256-stages-exec: $(P256_STAGES_DIR)/p256_stages.elf $(P256_STAGES_DIR)/p256_stages_harness
 	@$(P256_STAGES_DIR)/p256_stages_harness $(P256_STAGES_DIR)/p256_stages.elf $(P256_STAGES_LIMIT_MS)
 
 ## integration-test-boot-prev: BOARD's BOOT_STORE=1 restore from PREV under simavr

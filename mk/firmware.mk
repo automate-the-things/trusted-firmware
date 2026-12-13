@@ -343,8 +343,12 @@ STAGE_DEFS :=
 endif
 # The output path says so only where the choice is not ETH's default, so every image that existed before keeps its path; an ARCH_OTA_SRCS image always stages.
 STAGE_SUFFIX := $(if $(ARCH_OTA_SRCS),,$(if $(filter 1,$(OTA_STAGE)),$(if $(filter 1,$(ETH)),,-stage),$(if $(and $(filter 1,$(ETH)),$(OTA_STORE)),-nostage,)))
-# The soft root's identity and micro-ecc's optimisation level (mk/boot.mk UECC_OPT) change a soft or auto image's objects but not its tier.
-ID_SUFFIX := $(if $(filter $(SOFT_ID_SRCS),$(CRYPTO_SRCS)),$(if $(filter-out $(SOFT_ID_DEFAULT),$(SOFT_ID)),-$(SOFT_ID)))$(if $(and $(filter src/third_party/micro-ecc/uECC.c,$(CRYPTO_SRCS)),$(filter-out 0,$(UECC_OPT))),-uecc$(UECC_OPT))
+# The application's micro-ecc optimisation level (#55), apart from the boot's (mk/boot.mk UECC_OPT, which stays 0 to fit the 2560's 8 KB boot section): the application's flash has room for level 2, which takes the soft root's ATTEST_CERT mint on the 2560 from 794 s to seconds (docs/ethernet-transport/test-matrix.md).
+FW_UECC_OPT_DEFAULT := $(if $(filter atmega2560,$(BOARD)),2,$(UECC_OPT))
+FW_UECC_OPT         ?= $(FW_UECC_OPT_DEFAULT)
+FW_UECC_DEFS         = $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(UECC_DEFS)) -DuECC_OPTIMIZATION_LEVEL=$(FW_UECC_OPT)
+# The soft root's identity and micro-ecc's optimisation level (FW_UECC_OPT) change a soft or auto image's objects but not its tier.
+ID_SUFFIX := $(if $(filter $(SOFT_ID_SRCS),$(CRYPTO_SRCS)),$(if $(filter-out $(SOFT_ID_DEFAULT),$(SOFT_ID)),-$(SOFT_ID)))$(if $(and $(filter src/third_party/micro-ecc/uECC.c,$(CRYPTO_SRCS)),$(filter-out $(FW_UECC_OPT_DEFAULT),$(FW_UECC_OPT))),-uecc$(FW_UECC_OPT))
 
 # Likewise -ab, only on a board where two slots are a choice (BOOT_AB_OPTIONAL in profile.mk, the MPS2 boards); the 2560 always has two and keeps its paths.
 AB_SUFFIX := $(if $(BOOT_AB_OPTIONAL),$(if $(filter 1,$(BOOT_AB)),-ab))
@@ -358,7 +362,7 @@ TARGET     := $(FW_DIR)/trusted-firmware
 
 # The row, for the bench images that compile with FW_CFLAGS in a directory of their own (mk/bench.mk, mk/platform-bake.mk, mk/wiznet-probe.mk): FW_CFLAGS carries every row flag's defines, so a row flag reaches their objects too.
 FW_ROW        := $(notdir $(FW_DIR))
-FW_ROW_FLAGS  := CRYPTO PROVISION ETH ETH_CHIP DHCP ETH_MAC OTA_STAGE MEASURE_SOFT_CSR SOFT_ID UECC_OPT APP_DIR SPI
+FW_ROW_FLAGS  := CRYPTO PROVISION ETH ETH_CHIP DHCP ETH_MAC OTA_STAGE MEASURE_SOFT_CSR SOFT_ID UECC_OPT FW_UECC_OPT APP_DIR SPI
 FW_ROW_SUFFIX := $(if $(filter command environment override,$(foreach v,$(FW_ROW_FLAGS),$(firstword $(origin $(v))))),-$(FW_ROW))
 
 # The toolchain binaries and the flags that name a machine, an optimisation policy and a link placement are the architecture's (mk/arch/$(ARCH).mk).
@@ -483,9 +487,9 @@ $(1)/src/core/auth_session.o:         FW_CFLAGS += $(AUTH_RENAME)
 $(1)/src/core/ota_floor_atecc.o:      FW_CFLAGS += $(call FLOOR_RENAME,element)
 $(1)/src/core/ota_floor_eeprom.o:     FW_CFLAGS += $(call FLOOR_RENAME,soft)
 endef
-# The soft root's P-256 objects (SOFT_ID=p256): the vendored micro-ecc is compiled as the boot compiles it (mk/boot.mk UECC_DEFS), without our warning set, an upstream's warnings are not ours to fix, and deviceid_p256.c finds uECC.h.
+# The soft root's P-256 objects (SOFT_ID=p256): the vendored micro-ecc is compiled with the boot's configuration (mk/boot.mk UECC_DEFS) at the application's level (FW_UECC_DEFS), without our warning set, an upstream's warnings are not ours to fix, and deviceid_p256.c finds uECC.h.
 FW_UECC_CFLAGS = -std=gnu11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) \
-                 -ffile-prefix-map=$(CURDIR)=. $(UECC_DEFS) $(ARCH_UECC_CFLAGS) \
+                 -ffile-prefix-map=$(CURDIR)=. $(FW_UECC_DEFS) $(ARCH_UECC_CFLAGS) \
                  -Isrc/third_party/micro-ecc
 define SOFT_ID_RULES
 $(1)/src/third_party/micro-ecc/uECC.o: FW_CFLAGS = $$(FW_UECC_CFLAGS)

@@ -5,16 +5,20 @@
  * test/integration/simavr/p256_stages_harness.c (#55 slice 3; make
  * p256-stages-run). Test-only: never linked into an image.
  *
- * src/caps/alias.c's mint() runs, on the soft row, tfw_crypto_pubkey (one
- * P-256 derive: a public-key multiplication), a SHA-256 over the TBS, and
- * tfw_crypto_sign (a second derive, then the RFC 6979 sign). This program runs
- * the same calls from src/crypto/deviceid_p256.c, with the same micro-ecc
+ * src/caps/alias.c's mint() runs, on the soft row, tfw_crypto_pubkey, a
+ * SHA-256 over the TBS, and tfw_crypto_sign. The first PUBKEY of a boot
+ * derives the public point (one P-256 multiplication) and
+ * src/crypto/soft/id_p256.c keeps it; every sign derives the scalar by
+ * compares and hashes alone and runs one multiplication, its own (#55). This
+ * program runs two mints, the boot's first and a later one, with the same
+ * calls from src/crypto/deviceid_p256.c, with the same micro-ecc
  * objects and flags as the application, and writes a stage number to GPIOR0
  * before each; the harness stamps the cycle counter on each write. The end
  * marker is the result: 0xFF when every call succeeded, 0xFE when one failed.
  */
 
 #include <stdint.h>
+#include <string.h>
 #include <avr/io.h>
 #include "sha256.h"
 #include "deviceid_p256.h"
@@ -38,13 +42,24 @@ int main(void)
     uint8_t sig[64];
     uint8_t ok = 1u;
 
-    STAGE(1);   /* tfw_crypto_pubkey: derive, one multiplication */
+    uint8_t kept[64];
+
+    STAGE(1);   /* the first tfw_crypto_pubkey: derive, one multiplication */
     ok &= (uint8_t)tfw_deviceid_p256_public(seed, pub);
+    memcpy(kept, pub, sizeof kept);
     STAGE(2);   /* the TBS digest */
     tfw_sha256(tbs, sizeof tbs, digest);
-    STAGE(3);   /* tfw_crypto_sign's derive: the scalar, a second multiplication */
-    ok &= (uint8_t)tfw_deviceid_p256_scalar(seed, d);
+    STAGE(3);   /* tfw_crypto_sign's scalar: compares and hashes */
+    tfw_deviceid_p256_reduce(seed, d);
     STAGE(4);   /* the RFC 6979 sign itself */
+    ok &= (uint8_t)tfw_p256_sign_rfc6979(d, digest, sig);
+    STAGE(5);   /* a later mint's tfw_crypto_pubkey: the kept point */
+    memcpy(pub, kept, sizeof pub);
+    STAGE(6);
+    tfw_sha256(tbs, sizeof tbs, digest);
+    STAGE(7);
+    tfw_deviceid_p256_reduce(seed, d);
+    STAGE(8);
     ok &= (uint8_t)tfw_p256_sign_rfc6979(d, digest, sig);
     STAGE(ok == 1u ? 0xFF : 0xFE);
     for (;;) {
