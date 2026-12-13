@@ -280,9 +280,9 @@ func TestSimAliasCarriesTheRecordDigest(t *testing.T) {
 	empty := mintDigest(0x11)
 	assert.Equal(t, recordDigest(), empty, "an empty record's digest")
 
-	_, err := d.HSMLoad(ctx, simPolicyFor(t, HSMSignalIMAViolation))
-	require.NoError(t, err)
-	_, err = d.HSMReport(ctx, HSMSignalIMAViolation)
+	// The provisioned element refuses HSM_LOAD; its built-in policy answers
+	// the signal, as the xkms recorder's capture shows (five entries).
+	_, err := d.HSMReport(ctx, HSMSignalIMAViolation)
 	require.NoError(t, err)
 
 	grown := mintDigest(0x22)
