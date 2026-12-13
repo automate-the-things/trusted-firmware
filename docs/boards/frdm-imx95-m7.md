@@ -23,7 +23,7 @@ Owner ruling 771 (2026-11-17) fixes who owns which part of the i.MX 95:
 | Cortex-A55 secure world | upstream Arm Trusted Firmware-A and OP-TEE, from NXP's BSP | Not code of this project. go-trusted-platform and go-xkms run in Linux on the A55 and reach TrustZone through OP-TEE: the firmware TPM trusted application through the kernel's TPM resource-manager device, the PKCS#11 trusted application through go-xkms's PKCS#11 backend, and the kernel's TEE device for any custom trusted application |
 | Cortex-M33 | NXP | The System Manager, NXP firmware |
 | EdgeLock Enclave | NXP | The hardware root |
-| Cortex-M7 | **this project** | trusted-firmware: the firmware core and the application, board id `0x41`, provisional |
+| Cortex-M7 | **this project** | trusted-firmware: the firmware core and the application, board id `0x41` |
 
 trusted-firmware stays the Cortex-M product, and on the i.MX 95 that is the M7.
 The design's section 1 already splits the M7's work three ways (ours,
@@ -35,7 +35,7 @@ and on the i.MX 95 that world is the BSP's.
 
 | | | Source |
 |---|---|---|
-| Board id | `0x41`, **provisional**, recorded in [`board-id-registry.md`](board-id-registry.md) | `boards/frdm-imx95-m7/board_profile.h` (`TFW_BOARD_ID`); the design, question 20 |
+| Board id | `0x41`, confirmed (owner ruling 1881 TF-1, [`../plans/1440.md`](../plans/1440.md) O16), recorded in [`board-id-registry.md`](board-id-registry.md) | `boards/frdm-imx95-m7/board_profile.h` (`TFW_BOARD_ID`); the design, question 20 |
 | Board | NXP FRDM-IMX95-PRO | UM12527 Rev. 1.0, as the design's sources cite it |
 | SoC | i.MX 95, MIMX9596AVZXNAC; its silicon revision is open | UM12527 §1.2 Table 1; the design, question 16 |
 | Cores | up to six Cortex-A55, one Cortex-M33, one Cortex-M7; the M7 and M33 are two independent real-time domains | the design, section 2.1 (UM12527 §1.2 Table 1, §2.1) |
@@ -128,8 +128,8 @@ exists off the board. A row that is not this board's says why.
 - **The design's question 2.** Ruling 771's brief has the M7 as ARMv7-M with
   no TrustZone-M, which agrees with the ref ADR and the build and not with
   IMX95CEC Table 1.
-- **The design's question 20.** The board id stays `0x41`, provisional, until
-  the owner allocates it.
+- **The design's question 20.** Answered: the board id is `0x41` (owner
+  ruling 1881 TF-1, [`../plans/1440.md`](../plans/1440.md) O16).
 
 ## What is not verified
 

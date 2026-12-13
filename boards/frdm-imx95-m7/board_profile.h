@@ -22,13 +22,14 @@
  * M7, so the HAL muxes nothing: a pin the configuration did not give the M7
  * does not move.
  *
- * The board id is PROVISIONAL (boards/frdm-imx95-m7/profile.mk).
+ * The board id is 0x41, confirmed (docs/plans/1440.md O16, owner ruling 1881
+ * TF-1; docs/boards/board-id-registry.md).
  */
 #ifndef TFW_BOARD_FRDM_IMX95_M7_H
 #define TFW_BOARD_FRDM_IMX95_M7_H
 
 #define TFW_BOARD_NAME "frdm-imx95-m7"
-#define TFW_BOARD_ID   0x41u   /* provisional */
+#define TFW_BOARD_ID   0x41u
 
 /* No tfw-boot (AHAB alone, docs/plans/1440.md O6): OTA_ACTIVATE's manifest
  * check runs the M7's own install-time gate on the kept staged trailer
