@@ -46,6 +46,12 @@ func fieldBackend(t *testing.T, device *tfw.Device) *Backend {
 	t.Helper()
 	cfg := DefaultConfig()
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	// The simulator's provisioned DeviceID key anchors the alias chain, as the
+	// operator's record does in the field: a version-2 claims set
+	// (TFWSIM_ALIAS_TMPL=v2) is refused unanchored.
+	spki, err := x509.MarshalPKIXPublicKey(tfwsim.TestDeviceIDPublicKey())
+	require.NoError(t, err)
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: spki}
 	provider, err := NewKeyProvider(map[string]interface{}{
 		ConfigKeyDevice: device,
 		ConfigKeyConfig: cfg,
