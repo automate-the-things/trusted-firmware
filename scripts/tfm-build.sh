@@ -4,7 +4,8 @@
 #
 # Build TF-M v2.3.1, the TrustZone-M secure world (#608 slice 2, ruling 1024
 # (a)), for one board: BL2 (MCUboot), the secure image at Profile Medium with
-# the Initial Attestation partition off (ruling 935: no PSA token), and
+# the Initial Attestation partition off (ruling 935: no PSA token) and our
+# DICE partition (src/tz/tfm) and tf-m-extras' Measured Boot on, and
 # tf-m-extras' example non-secure application against the secure build's
 # api_ns, all three signed by TF-M's default image signing.
 #
@@ -36,6 +37,7 @@ set -euo pipefail
 
 BOARD=${1:-}
 WORK=${2:-$HOME/.cache/trusted-firmware/tfm}
+REPO=$(cd "$(dirname "$0")/.." && pwd)
 
 die() { echo "tfm-build: $*" >&2; exit 1; }
 step() { echo "tfm-build: $*" >&2; }
@@ -78,6 +80,12 @@ step "fetching TF-M $TFM_TAG and tf-m-extras"
 fetch "$WORK/tf-m" "$TFM_URL" "$TFM_TAG" "$TFM_COMMIT"
 fetch "$WORK/tf-m-extras" "$EXTRAS_URL" "$EXTRAS_COMMIT" "$EXTRAS_COMMIT"
 
+# The DICE partition (src/tz/tfm, #608 slice 3) reads the NS image's
+# measurement through tf-m-extras' Measured Boot partition, built in beside it.
+MB_DIR=$WORK/tf-m-extras/partitions/measured_boot
+MB_LIST=$MB_DIR/measured_boot_manifest_list.yaml
+[ -f "$MB_LIST" ] || die "$MB_LIST not found at tf-m-extras $EXTRAS_COMMIT"
+
 step "installing CMake $CMAKE_PIN and TF-M's Python tools"
 if [ ! -x "$WORK/venv/bin/python" ]; then
 	python3 -m venv "$WORK/venv"
@@ -98,6 +106,14 @@ cmake -S "$WORK/tf-m" -B "$BUILD_S" -G Ninja \
 	-DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
 	-DBL2=ON \
 	-DTFM_PARTITION_INITIAL_ATTESTATION=OFF \
+	-DTFM_EXTRAS_REPO_PATH="$WORK/tf-m-extras" \
+	-DTFM_EXTRA_MANIFEST_LIST_FILES="$REPO/src/tz/tfm/tfw_dice_manifest_list.yaml;$MB_LIST" \
+	-DTFM_EXTRA_PARTITION_PATHS="$REPO/src/tz/tfm;$MB_DIR" \
+	-DTFM_PARTITION_TFW_DICE=ON \
+	-DTFW_MEASURED_BOOT_DIR="$MB_DIR" \
+	-DTFM_PARTITION_MEASURED_BOOT=ON \
+	-DCONFIG_TFM_BOOT_STORE_MEASUREMENTS=ON \
+	-DMCUBOOT_DATA_SHARING=ON \
 	>"$LOGS/configure-$BOARD-s.log" 2>&1 ||
 	die "configure $BOARD secure failed; see $LOGS/configure-$BOARD-s.log"
 cmake --build "$BUILD_S" -- install >"$LOGS/build-$BOARD-s.log" 2>&1 ||
@@ -145,6 +161,6 @@ if [ "$BOARD" = an521 ]; then
 fi
 
 echo "TF-M $TFM_TAG ($TFM_COMMIT), tf-m-extras $EXTRAS_COMMIT"
-echo "platform $PLATFORM, $PROFILE, BL2 on, Initial Attestation off, CMAKE_BUILD_TYPE=$BUILD_TYPE"
+echo "platform $PLATFORM, $PROFILE, BL2 on, Initial Attestation off, Measured Boot and TFW_SP_DICE on, CMAKE_BUILD_TYPE=$BUILD_TYPE"
 cat "$OUT/sizes.txt"
 echo "tfm-build: $BOARD images in $OUT"
