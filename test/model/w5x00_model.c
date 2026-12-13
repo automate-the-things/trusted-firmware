@@ -496,10 +496,12 @@ void w5x_model_peer_close(void)
  * overwriting a byte the firmware has not taken (RX_RD is handed back on RECV). */
 uint16_t w5x_model_rx_free(void)
 {
-    sock_t  *s      = &socks[peer_sn];
-    uint16_t unread = (uint16_t)(s->rx_wr - get16(s->sock, S_RX_RD));
+    /* The committed size, not Sn_RX_RD: the driver writes the pointer one
+     * byte per transaction and hands the space back only with RECV, so a
+     * half-written pointer must never open the window. */
+    sock_t *s = &socks[peer_sn];
 
-    return unread >= BUF_SIZE ? 0u : (uint16_t)(BUF_SIZE - unread);
+    return s->rsr >= BUF_SIZE ? 0u : (uint16_t)(BUF_SIZE - s->rsr);
 }
 
 /* A TCP peer never sends past the advertised window: bytes beyond the free
