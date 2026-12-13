@@ -2401,7 +2401,8 @@ $(HOST_DIR)/test_mps2_hsm_port: src/hal/cortex-m/mps2/test/test_mps2_hsm_port.c 
 # The tier-5 DICE evidence build (#426): docs/boards/frdm-mcxn947.md cites its
 # frame test, so host-test runs it (#1567).
 HOST_EXTRA_BINS += $(HOST_DIR)/test_dice_evidence_enclave
-HOST_TEST_BINS := $(sort $(TEST_BINS) $(HOST_EXTRA_BINS))
+HOST_ALL_TEST_BINS := $(sort $(TEST_BINS) $(HOST_EXTRA_BINS))
+HOST_TEST_BINS := $(HOST_ALL_TEST_BINS)
 
 $(HOST_DIR)/%.run: $(HOST_DIR)/%
 	@./$< > $<.out 2>&1; echo $$? > $<.rc; printf -- '--- %s\n%s\n' '$<' "$$(< $<.out)"
@@ -2414,10 +2415,14 @@ test-verdict = fail=0; for t in $(1); do read -r rc < $$t.rc; \
 # After the verdict, every C test a document cites that a host-test source
 # defines must have printed a Unity PASS line in a <binary>.out (#1567): a
 # cited test the runner never runs, or ignores, fails here. C tests of the
-# harnesses host-test does not run need only their definition.
+# harnesses host-test does not run need only their definition. The check
+# reads every binary's .out, so it runs only when host-test runs all of
+# HOST_ALL_TEST_BINS: test-asan-host-1 runs host-test over half of them, and
+# the other half's PASS lines are not there to read (the full host-test gate
+# runs the check).
 host-test: $(HOST_TEST_BINS) $(addsuffix .run,$(HOST_TEST_BINS))
 	@$(call test-verdict,$(HOST_TEST_BINS))
-	@python3 -B scripts/doc-cite-check.py --ran $(HOST_DIR)
+	@$(if $(filter-out $(HOST_TEST_BINS),$(HOST_ALL_TEST_BINS)),echo 'doc-cite --ran: not run (this host-test runs a subset of HOST_ALL_TEST_BINS)',python3 -B scripts/doc-cite-check.py --ran $(HOST_DIR))
 
 # The TZ=1 QEMU case's fault-report parse (#591) over fixed CRLF and LF
 # reports: no QEMU, so host-test carries it.
