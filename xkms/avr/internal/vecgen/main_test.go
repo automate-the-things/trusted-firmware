@@ -287,6 +287,34 @@ func TestWriteFileRefusesASymlinkOutOfTheRoot(t *testing.T) {
 	}
 }
 
+
+func TestReadFileRefusesASymlinkOutOfTheRoot(t *testing.T) {
+	dir := t.TempDir()
+	rootDir := filepath.Join(dir, "root")
+	if err := os.Mkdir(rootDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "outside.h")
+	if err := os.WriteFile(target, []byte("outside\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(rootDir, "link.h")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	b, err := readFile(root, "link.h")
+	if !isPathError(err) {
+		t.Errorf("readFile link.h = %v, want a path error", err)
+	}
+	if b != nil {
+		t.Errorf("readFile link.h returned %q, want no data", b)
+	}
+}
+
 func mustRead(t *testing.T, p string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(p)

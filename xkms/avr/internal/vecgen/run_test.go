@@ -51,15 +51,31 @@ func TestRunLeavesCurrentFilesAsTheyAre(t *testing.T) {
 func TestMainRewritesTheNamedFiles(t *testing.T) {
 	dir := t.TempDir()
 	h, m := copyTo(t, dir, headerPath), copyTo(t, dir, mirrorPath)
+	// Both files start stale: a zero signature in the header and another
+	// certificate in the mirror, so main must write each to match.
+	staleH, err := replaceDefine(mustRead(t, h), "TFWV_ALIAS_CERT_SIG", make([]byte, 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h, staleH, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m, staleMirror(t, mustRead(t, m), 40), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(staleH, mustRead(t, headerPath)) {
+		t.Fatal("the seeded header is not stale")
+	}
 	args, fs := os.Args, flag.CommandLine
 	t.Cleanup(func() { os.Args, flag.CommandLine = args, fs })
 	flag.CommandLine = flag.NewFlagSet("vecgen", flag.ContinueOnError)
 	os.Args = []string{"vecgen", "-root", dir, "-header", filepath.Base(h), "-mirror", filepath.Base(m)}
 	main()
-	g, _ := os.ReadFile(h)
-	w, _ := os.ReadFile(headerPath)
-	if !bytes.Equal(g, w) {
-		t.Error("main rewrote the current header")
+	if !bytes.Equal(mustRead(t, h), mustRead(t, headerPath)) {
+		t.Error("main left the stale header unlike the checked-in header")
+	}
+	if !bytes.Equal(mustRead(t, m), mustRead(t, mirrorPath)) {
+		t.Error("main left the stale mirror unlike the checked-in mirror")
 	}
 }
 
