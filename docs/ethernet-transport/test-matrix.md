@@ -122,7 +122,10 @@ the mint fast; the 10 s bound stays as it is.
 The breakdown (#55 slice 3, `make p256-stages-run`: the mint's calls on the
 2560 under simavr, cycles per stage, 16 MHz): the mint is three P-256
 multiplications, `tfw_crypto_pubkey`'s derive, `tfw_crypto_sign`'s derive of
-the same scalar, and the sign, plus a 0.1 s TBS digest.
+the same scalar, and the sign, plus a 0.1 s TBS digest. The bench calls the
+production paths for both mints (`tfw_soft_id_pubkey`, `tfw_alias_tbs_digest`
+over the 416-byte template); a run with no end marker within 120 simulated
+seconds fails and names its last stage.
 
 | micro-ecc level | pubkey | sign's derive | sign | whole mint |
 |---|---|---|---|---|

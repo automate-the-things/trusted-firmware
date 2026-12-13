@@ -1351,17 +1351,19 @@ integration-test-boot:
 # hw-enroll listens on loopback as the bench host does and runs as this recipe's own child, its output in BOOT_ENROL_LOG; the harness's net-bridge mode boots the soft row with an auto image and no element (so the soft root answers) and carries its TCP connection to that port. The target fails unless both pass.
 # BOOT_ENROL_HW_VARS are command-line variables of the hw-enroll make, so they beat a bench environment's ACME_DIRECTORY/ACME_ROOTS/DEVICEID: the rehearsal enrols against the e2e test's in-process ACME server only, never an external one (docs/SPEC.md row #55 keeps it apart from control-plane enrolment).
 # hw-enroll runs in its own session (setsid), so a harness failure or an interrupt kills it and its go test at once instead of leaving the listener in CONNECT_WAIT (scripts/test_boot_enrol_target.py).
-BOOT_ENROL_PORT ?= 47055
+# The port is the recipe's own, never a setting: a free loopback port the kernel hands out (bind to port 0) just before hw-enroll listens on it, passed to both sides.
 BOOT_ENROL_DIR  := $(BUILD_DIR)/integration/boot-enrol
 BOOT_ENROL_LOG  := $(BOOT_ENROL_DIR)/hw-enroll.log
-BOOT_ENROL_HW_VARS = DEVICE=127.0.0.1:$(BOOT_ENROL_PORT) SOFT_ROOT=1 CONNECT_WAIT=30m \
+BOOT_ENROL_HW_VARS = SOFT_ROOT=1 CONNECT_WAIT=30m \
                      ACME_DIRECTORY= ACME_ROOTS= DEVICEID= HW_ENROLL_RECORDS=$(BOOT_ENROL_DIR)/records
 integration-test-boot-enrol:
 	@mkdir -p $(BOOT_ENROL_DIR)
-	@GOFLAGS='$(GOFLAGS) -timeout=60m' setsid $(MAKE) --no-print-directory hw-enroll $(BOOT_ENROL_HW_VARS) \
+	@port=$$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])') \
+	   || { echo "integration-test-boot-enrol: no free loopback port"; exit 1; }; \
+	 GOFLAGS='$(GOFLAGS) -timeout=60m' setsid $(MAKE) --no-print-directory hw-enroll DEVICE=127.0.0.1:$$port $(BOOT_ENROL_HW_VARS) \
 	   > $(BOOT_ENROL_LOG) 2>&1 & enrol=$$!; \
 	 trap 'kill -TERM -- -$$enrol 2>/dev/null || kill -TERM $$enrol 2>/dev/null; wait $$enrol; exit 130' INT TERM; \
-	 TFW_SIMAVR_NET_PEER=$(BOOT_ENROL_PORT) $(MAKE) --no-print-directory boot-harness-run \
+	 TFW_SIMAVR_NET_PEER=$$port $(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-bridge CRYPTO=auto; \
 	 harness=$$?; \
 	 if [ $$harness -ne 0 ]; then kill -TERM -- -$$enrol 2>/dev/null || kill -TERM $$enrol 2>/dev/null; fi; \
@@ -1370,12 +1372,15 @@ integration-test-boot-enrol:
 	 echo "integration-test-boot-enrol: harness rc=$$harness, hw-enroll rc=$$enrolled (log: $(BOOT_ENROL_LOG))"; \
 	 test $$harness -eq 0 && test $$enrolled -eq 0
 
-## p256-stages-run: the soft root's ATTEST_CERT mint on the 2560 under simavr, cycles per stage (#55 slice 3; P256_STAGES_LIMIT_MS bounds the whole mint)
-# test/bench/p256_stages.c runs the mint's calls from src/crypto/deviceid_p256.c with the application's micro-ecc flags (mk/firmware.mk FW_UECC_CFLAGS); the harness stamps the cycle counter at each stage marker. Test-only: the image is linked nowhere else.
+## p256-stages-run: the soft root's ATTEST_CERT mint on the 2560 under simavr, cycles per stage (#55 slice 3)
+# test/bench/p256_stages.c runs the mint's production calls (src/crypto/soft/id_p256.c's kept public point, src/caps/alias.c's TBS digest over the soft root's template, the sign's halves from src/crypto/deviceid_p256.c) with the application's micro-ecc flags (mk/firmware.mk FW_UECC_CFLAGS) and the Mega's alias sources (mk/firmware.mk ALIAS_SRCS); the harness stamps the cycle counter at each stage marker and stops the run at its own simulated-cycle budget. Test-only: the image is linked nowhere else.
 P256_STAGES_DIR      := $(BUILD_DIR)/bench/p256-stages$(if $(filter-out 0,$(FW_UECC_OPT)),-uecc$(FW_UECC_OPT))
 P256_STAGES_SRCS     := test/bench/p256_stages.c src/crypto/deviceid_p256.c src/crypto/sha256.c \
-                        src/core/secure_zero.c src/third_party/micro-ecc/uECC.c
-P256_STAGES_LIMIT_MS ?= 0
+                        src/core/secure_zero.c src/third_party/micro-ecc/uECC.c src/crypto/soft/id_p256.c \
+                        src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                        src/core/writer.c
+P256_STAGES_INC      := -Isrc/crypto -Isrc/crypto/soft -Isrc/core -Isrc/caps -Iinclude -DTFW_FEATURE_ALIAS_CERT=1 \
+                        -ffunction-sections -fdata-sections -Wl,--gc-sections
 # uECC.c includes the rest of the vendored tree (asm_avr.inc on AVR): a change there rebuilds the image.
 UECC_INCLUDED        := $(wildcard src/third_party/micro-ecc/*.h src/third_party/micro-ecc/*.inc)
 # The bench images' marker: GPIOR0 on the 2560 (I/O 0x1E, data address 0x3E), named here so test/bench spells no AVR header (lint-arch-leak).
@@ -1383,16 +1388,27 @@ BENCH_MARK_DEFS      := -DTFW_BENCH_MARK_ADDR=0x3E
 ifeq ($(BOARD),atmega2560)
 $(P256_STAGES_DIR)/p256_stages.elf: $(P256_STAGES_SRCS) $(UECC_INCLUDED)
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) -Isrc/crypto -Isrc/core -Iinclude -o $@ $(P256_STAGES_SRCS)
+	@$(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) $(P256_STAGES_INC) -o $@ $(P256_STAGES_SRCS)
 endif
 $(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c
 	@mkdir -p $(dir $@)
 	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -o $@ $< -lsimavr -lelf
 # The directory names the 2560's application level (mk/firmware.mk FW_UECC_OPT), so the run itself is made with BOARD=atmega2560.
 p256-stages-run:
-	@$(MAKE) --no-print-directory BOARD=atmega2560 p256-stages-exec
+	@$(MAKE) --no-print-directory BOARD=atmega2560 p256-stages-hang-exec p256-stages-exec
 p256-stages-exec: $(P256_STAGES_DIR)/p256_stages.elf $(P256_STAGES_DIR)/p256_stages_harness
-	@$(P256_STAGES_DIR)/p256_stages_harness $(P256_STAGES_DIR)/p256_stages.elf $(P256_STAGES_LIMIT_MS)
+	@$(P256_STAGES_DIR)/p256_stages_harness $(P256_STAGES_DIR)/p256_stages.elf
+# The probe's own test: test/bench/p256_stages_hang.c loops after stage 2 without its end marker; the harness must stop it at a cycle cap (lowered to one simulated second here) and name stage 2. The timeout only turns a harness that runs forever into a failure.
+ifeq ($(BOARD),atmega2560)
+$(P256_STAGES_DIR)/p256_stages_hang.elf: test/bench/p256_stages_hang.c
+	@mkdir -p $(dir $@)
+	@$(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) -o $@ $<
+endif
+p256-stages-hang-exec: $(P256_STAGES_DIR)/p256_stages_hang.elf $(P256_STAGES_DIR)/p256_stages_harness
+	@out=$$(timeout 120 $(P256_STAGES_DIR)/p256_stages_harness $(P256_STAGES_DIR)/p256_stages_hang.elf 16000000 2>&1); rc=$$?; \
+	 echo "$$out" | tail -n 1; \
+	 test $$rc -eq 1 && echo "$$out" | grep -q 'no end marker within 16000000 cycles.*last stage 2' \
+	   || { echo "p256-stages-hang-exec: the probe did not stop a mint that never ends (rc=$$rc)"; exit 1; }
 
 ## uecc-avr-vectors-run: micro-ecc's AVR assembly against known answers on the 2560 under simavr, at levels 1 and 2 (#55 slice 3)
 # test/bench/uecc_avr_vectors.c: add and subtract on their carry, borrow and modulus edges, then RFC 6979 A.2.5's P-256 key and signature, built with the application's flags (FW_UECC_CFLAGS) at each level; level 0 runs the same assembly and takes minutes. Test-only: the image is linked nowhere else.
