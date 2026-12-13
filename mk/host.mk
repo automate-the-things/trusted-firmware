@@ -2413,16 +2413,20 @@ test-verdict = fail=0; for t in $(1); do read -r rc < $$t.rc; \
                done; exit $$fail
 
 # After the verdict, every C test a document cites that a host-test source
-# defines must have printed a Unity PASS line in a <binary>.out (#1567): a
-# cited test the runner never runs, or ignores, fails here. C tests of the
-# harnesses host-test does not run need only their definition. The check
-# reads every binary's .out, so it runs only when host-test runs all of
-# HOST_ALL_TEST_BINS: test-asan-host-1 runs host-test over half of them, and
-# the other half's PASS lines are not there to read (the full host-test gate
-# runs the check).
+# defines must have printed a Unity PASS line, from its own file, in the
+# result of a binary this host-test ran (#1567): a cited test the runner never
+# runs, or ignores, fails here, and so does a listed result file that is
+# missing. The check reads only the files DOC_CITE_RAN_BINS names (boot.mk
+# adds its nested suites under $(HOST_DIR)/boot), never a stale .out left in
+# the directory. C tests of the harnesses host-test does not run need a
+# RUN_TEST registration or a call from the harness's main. It runs only when
+# host-test runs all of HOST_ALL_TEST_BINS: test-asan-host-1 runs host-test
+# over half of them, and the other half's PASS lines are not there to read
+# (the full host-test gate runs the check).
+DOC_CITE_RAN_BINS += $(HOST_TEST_BINS)
 host-test: $(HOST_TEST_BINS) $(addsuffix .run,$(HOST_TEST_BINS))
 	@$(call test-verdict,$(HOST_TEST_BINS))
-	@$(if $(filter-out $(HOST_TEST_BINS),$(HOST_ALL_TEST_BINS)),echo 'doc-cite --ran: not run (this host-test runs a subset of HOST_ALL_TEST_BINS)',python3 -B scripts/doc-cite-check.py --ran $(HOST_DIR))
+	@$(if $(filter-out $(HOST_TEST_BINS),$(HOST_ALL_TEST_BINS)),echo 'doc-cite --ran: not run (this host-test runs a subset of HOST_ALL_TEST_BINS)',python3 -B scripts/doc-cite-check.py $(foreach b,$(sort $(DOC_CITE_RAN_BINS)),--ran $(b).out))
 
 # The TZ=1 QEMU case's fault-report parse (#591) over fixed CRLF and LF
 # reports: no QEMU, so host-test carries it.
