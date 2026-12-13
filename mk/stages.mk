@@ -128,7 +128,7 @@ integration-test: docker-build-it
 	exit $$status
 
 ## integration-test-host: the real images under simavr, and tfwsim against the Go SDK and xkms
-integration-test-host: integration-test-tools integration-test-simavr integration-test-boot sdk-test app-sdk-check xkms-test xkms-e2e-soft
+integration-test-host: integration-test-tools integration-test-simavr integration-test-boot sdk-test app-sdk-check xkms-test xkms-test-v1 xkms-e2e-soft
 	@echo "stage integration-test: green"
 
 integration-test-tools:

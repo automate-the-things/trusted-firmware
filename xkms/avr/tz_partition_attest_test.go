@@ -189,7 +189,10 @@ func TestTZPartitionEvidenceIsAccepted(t *testing.T) {
 	spki, err := x509.MarshalPKIXPublicKey(ev.key)
 	require.NoError(t, err)
 	assert.Equal(t, spki, verified.AttestedSPKI, "the attested key is the partition's DeviceID key")
-	require.NoError(t, verified.ConfirmRegistration(context.Background(), verifier))
+	ctx := context.Background()
+	record, err := verified.RegistrySnapshot(ctx, verifier)
+	require.NoError(t, err)
+	require.NoError(t, verified.ConfirmRegistration(ctx, verifier, record))
 }
 
 // The soft provider's evidence says what it is: go-xkms's strictest policy

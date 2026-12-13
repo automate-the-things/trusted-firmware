@@ -314,7 +314,7 @@ policy,element}.c`, run by `make boot-test`) against
   valid and tampered.
 - `test_boot_ota.c` covers the state machine's failure cases: a truncated
   transfer, a failing page write, an out-of-order offset.
-- `test_boot_image.c` includes `test_a_relabelled_version_is_refused` — a
+- `test_boot_policy.c` includes `test_a_relabelled_version_is_refused` — a
   genuine old image relabelled with a high version, refused because the
   version sits inside the signed span.
 

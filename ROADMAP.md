@@ -44,6 +44,7 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 ## Later
 
 - **device-security-event-evidence** — the device's security-event record bound as a Detached Submodule Digest in the device-signed EAT evidence, carried by the xkms adapter; the format is go-xkms's row of the same name — [#283](../../issues/283), [go-xkms #1765](../../../go-xkms/issues/1765) — open
+- **manifest-device-layers** — the device's UCCS evidence names each measured layer (boot stage, firmware, application and any further layer) with its measurement, and the type of its hardware root, for go-xkms's `hardware-root-endorsement` row to appraise; claim keys, version and layout wait on the owner — [#1555](../../issues/1555), [docs/manifest-device-layers/](docs/manifest-device-layers/engineering.md) — open
 
 ## Future
 

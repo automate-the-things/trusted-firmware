@@ -241,6 +241,18 @@ class HwTestTfmWiring(unittest.TestCase):
         out = self.run_n(f"BOARD={BOARD}")
         self.assertIn('[ "0" = 1 ]', out)
 
+    def test_hw_tfm_forwards_the_application_reference(self):
+        ref = "5a" * 32
+        out = self.run_n(f"BOARD={BOARD}", "HW_TFM=1", f"APP_REFERENCE={ref}")
+        self.assertIn(f"TFW_HW_APP_REFERENCE='{ref}'", out)
+
+    def test_hw_tfm_refuses_without_an_application_reference(self):
+        r = subprocess.run(["make", "-s", "--no-print-directory", "hw-test", "GO=true", "PORT=tcp-listen:127.0.0.1:7020",
+                            f"BOARD={BOARD}", "HW_TFM=1", "APP_REFERENCE="],
+                           cwd=REPO, capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("APP_REFERENCE=<hex 32 bytes>", r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

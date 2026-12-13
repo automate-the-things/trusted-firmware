@@ -100,13 +100,17 @@ func TestRecord(t *testing.T) {
 		link.ReadWriter = rw
 		return link
 	})
+	// The simulator's known DeviceID key is pinned before the backend is
+	// built: a version-2 claims set is refused unanchored, so without the
+	// pin the version-2 capture below would never run.
+	spki, err := x509.MarshalPKIXPublicKey(tfwsim.TestDeviceIDPublicKey())
+	require.NoError(t, err)
 	cfg := avr.DefaultConfig()
+	cfg.Attestation = &avr.AttestationConfig{DeviceIDKey: spki}
 	backend, err := avr.NewBackend(context.Background(), cfg, device)
 	require.NoError(t, err)
 	show(t, "caps", link.drain())
 
-	spki, err := x509.MarshalPKIXPublicKey(tfwsim.TestDeviceIDPublicKey())
-	require.NoError(t, err)
 	t.Logf("%s", literal("deviceIDSPKI", spki))
 	t.Logf("%s", literal("ueid", append([]byte{0x01}, tfwsim.TestSerial[:]...)))
 
@@ -125,13 +129,13 @@ func TestRecord(t *testing.T) {
 		show(t, "csr "+keyAuth, link.drain())
 	}
 
-	// Under TFWSIM_ALIAS_TMPL=v2 (make tfwsim-atecc608a TFWSIM_ALIAS_TMPL=v2)
+	// Under TFWSIM_ALIAS_TMPL=v2, the default (make tfwsim-atecc608a)
 	// the certificates above carry the empty record's digest and AttestKey's
 	// record read is the one HSM_RECORD_READ answered with a range error.
 	// A reported signal then grows the record, and one more enrolment
 	// records the grown record's certificate and HSM_RECORD_READ answers
 	// (xkms/avr/record_vectors_test.go).
-	if os.Getenv("TFWSIM_ALIAS_TMPL") != "v2" {
+	if os.Getenv("TFWSIM_ALIAS_TMPL") == "v1" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -139,7 +143,16 @@ func TestRecord(t *testing.T) {
 	_, err = device.HSMReport(ctx, tfw.HSMSignalIMAViolation)
 	require.NoError(t, err)
 	link.drain()
-	_, err = backend.AttestKey(ctx, &types.KeyAttributes{CN: avr.DefaultKeyCN}, deviceattest01.DICENonce("recorded-token.recorded-thumbprint"))
+	grownNonce := deviceattest01.DICENonce("recorded-token.recorded-thumbprint")
+	_, err = backend.AttestKey(ctx, &types.KeyAttributes{CN: avr.DefaultKeyCN}, grownNonce)
 	require.NoError(t, err)
 	show(t, "grown", link.drain())
+
+	// The possession request over the grown certificate's claims set, which
+	// carries eat_profile and submods (go-xkms#2569).
+	var grownBinding [tfw.AliasNonceLen]byte
+	copy(grownBinding[:], grownNonce)
+	_, err = device.AttestCSR(ctx, grownBinding)
+	require.NoError(t, err)
+	show(t, "grown csr", link.drain())
 }

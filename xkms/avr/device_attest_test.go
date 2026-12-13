@@ -78,8 +78,18 @@ func (r deviceRegistry) ResolveDevice(_ context.Context, ueid string) (*deviceat
 	return record, nil
 }
 
-func provisioned(spki []byte) deviceRegistry {
-	return deviceRegistry{recUeidHex: {DeviceIDKey: spki}}
+func provisioned(t *testing.T, spki []byte) deviceRegistry {
+	t.Helper()
+	return deviceRegistry{recUeidHex: {DeviceIDKey: spki, ApplicationReference: recordedApplicationReference(t)}}
+}
+
+// recordedApplicationReference is the application evidence (UCCS claim 273)
+// the recorded alias certificate carries: the value go-xkms v0.67.0-alpha
+// makes VerifyPossessionCSR compare the possession request's measurements to.
+func recordedApplicationReference(t *testing.T) []byte {
+	t.Helper()
+	_, att := recordedAttestation(t, recAttestCertPages, recAttestCSRHex, recKeyAuth)
+	return att.ApplicationEvidence[:]
 }
 
 // recordedVerifier is the verifier a server enrolling this profile runs: DICE,
@@ -141,19 +151,24 @@ func TestDeviceAttestAcceptsTheRecordedEnrolment(t *testing.T) {
 	assert.True(t, att.Certificate.PublicKey.(*ecdsa.PublicKey).Equal(recordedDeviceID(t)),
 		"the attested key is the provisioned DeviceID key")
 
-	verifier := recordedVerifier(t, provisioned(unhex(t, recDeviceIDSPKIHex)))
+	verifier := recordedVerifier(t, provisioned(t, unhex(t, recDeviceIDSPKIHex)))
 	verified := verifyRecorded(t, verifier, att)
 	served, err := verified.DeviceIdentity()
 	require.NoError(t, err)
 	assert.Equal(t, identity, served, "client and server read one identity from the evidence")
-	require.NoError(t, verified.ConfirmRegistration(context.Background(), verifier))
+	ctx := context.Background()
+	record, err := verified.RegistrySnapshot(ctx, verifier)
+	require.NoError(t, err)
+	require.NoError(t, verified.ConfirmRegistration(ctx, verifier, record))
+	reference, err := verified.ApplicationReferenceIn(ctx, verifier, record)
+	require.NoError(t, err)
 
 	signer, err := b.PossessionSigner(att)
 	require.NoError(t, err)
 	der, err := deviceattest01.SignPossessionCSR(signer, att.Claims, att.Nonce)
 	require.NoError(t, err, "the device signed the request go-xkms builds, byte for byte")
 	csr := parseCSR(t, der)
-	require.NoError(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(identity)))
+	require.NoError(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(identity), reference))
 	require.NoError(t, verified.BindCSRKey(csr))
 	assert.True(t, csr.PublicKey.(*ecdsa.PublicKey).Equal(recordedDeviceID(t)),
 		"the request is for the key the device attested")
@@ -165,21 +180,21 @@ func TestDeviceAttestAcceptsTheRecordedEnrolment(t *testing.T) {
 
 func TestDeviceAttestRefusesARequestNamingAnotherUeid(t *testing.T) {
 	b, att := recordedAttestation(t, recAttestCertPages, recAttestCSRHex, recKeyAuth)
-	verified := verifyRecorded(t, recordedVerifier(t, provisioned(unhex(t, recDeviceIDSPKIHex))), att)
+	verified := verifyRecorded(t, recordedVerifier(t, provisioned(t, unhex(t, recDeviceIDSPKIHex))), att)
 	signer, err := b.PossessionSigner(att)
 	require.NoError(t, err)
 	der, err := deviceattest01.SignPossessionCSR(signer, att.Claims, att.Nonce)
 	require.NoError(t, err)
 
 	another := hex.EncodeToString(append([]byte{0x01}, []byte("another-device-1")...))
-	err = verified.VerifyPossessionCSR(parseCSR(t, der), ueidIdentifiers(another))
+	err = verified.VerifyPossessionCSR(parseCSR(t, der), ueidIdentifiers(another), recordedApplicationReference(t))
 
 	assert.ErrorIs(t, err, deviceattest01.ErrPossessionIdentifierMismatch)
 }
 
 func TestDeviceAttestRefusesEvidenceForAnotherChallenge(t *testing.T) {
 	_, att := recordedAttestation(t, recAttestCertPages, recAttestCSRHex, recKeyAuth)
-	verifier := recordedVerifier(t, provisioned(unhex(t, recDeviceIDSPKIHex)))
+	verifier := recordedVerifier(t, provisioned(t, unhex(t, recDeviceIDSPKIHex)))
 
 	_, err := deviceattest01.VerifyAttestation(context.Background(), verifier, attestationRequest(t, att), recAnotherKeyAuth)
 
@@ -189,14 +204,14 @@ func TestDeviceAttestRefusesEvidenceForAnotherChallenge(t *testing.T) {
 
 func TestDeviceAttestRefusesARequestForAnotherKey(t *testing.T) {
 	_, att := recordedAttestation(t, recAttestCertPages, recAttestCSRHex, recKeyAuth)
-	verified := verifyRecorded(t, recordedVerifier(t, provisioned(unhex(t, recDeviceIDSPKIHex))), att)
+	verified := verifyRecorded(t, recordedVerifier(t, provisioned(t, unhex(t, recDeviceIDSPKIHex))), att)
 	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	require.NoError(t, err)
 	der, err := deviceattest01.SignPossessionCSR(other, att.Claims, att.Nonce)
 	require.NoError(t, err)
 	csr := parseCSR(t, der)
 
-	assert.ErrorIs(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(recUeidHex)), deviceattest01.ErrPossessionKeyMismatch)
+	assert.ErrorIs(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(recUeidHex), recordedApplicationReference(t)), deviceattest01.ErrPossessionKeyMismatch)
 	assert.Error(t, verified.BindCSRKey(csr))
 }
 
@@ -205,7 +220,7 @@ func TestDeviceAttestRefusesARequestForAnotherKey(t *testing.T) {
 // for its nonce.
 func TestDeviceAttestRefusesTheDevicesRequestForAnotherNonce(t *testing.T) {
 	_, att := recordedAttestation(t, recAttestCertPages, recAttestCSRHex, recKeyAuth)
-	verified := verifyRecorded(t, recordedVerifier(t, provisioned(unhex(t, recDeviceIDSPKIHex))), att)
+	verified := verifyRecorded(t, recordedVerifier(t, provisioned(t, unhex(t, recDeviceIDSPKIHex))), att)
 
 	cri, err := deviceattest01.BuildPossessionCRI(recordedDeviceID(t), att.Claims, deviceattest01.DICENonce(recAnotherKeyAuth))
 	require.NoError(t, err)
@@ -220,7 +235,7 @@ func TestDeviceAttestRefusesTheDevicesRequestForAnotherNonce(t *testing.T) {
 	csr := parseCSR(t, der)
 	require.NoError(t, csr.CheckSignature(), "the recorded signature is the device's over this request")
 
-	assert.ErrorIs(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(recUeidHex)), deviceattest01.ErrPossessionNonceMismatch)
+	assert.ErrorIs(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(recUeidHex), recordedApplicationReference(t)), deviceattest01.ErrPossessionNonceMismatch)
 }
 
 // The adapter's own check: a signer made for one challenge's attestation
@@ -244,7 +259,7 @@ func TestDeviceAttestRefusesAnotherProvisionedKey(t *testing.T) {
 	spki, err := x509.MarshalPKIXPublicKey(&stranger.PublicKey)
 	require.NoError(t, err)
 
-	_, err = deviceattest01.VerifyAttestation(context.Background(), recordedVerifier(t, provisioned(spki)),
+	_, err = deviceattest01.VerifyAttestation(context.Background(), recordedVerifier(t, provisioned(t, spki)),
 		attestationRequest(t, att), recKeyAuth)
 
 	assert.ErrorIs(t, err, deviceattest01.ErrDeviceNotAuthorized)

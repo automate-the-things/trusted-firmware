@@ -2406,7 +2406,11 @@ $(HOST_DIR)/test_mps2_hsm_port: src/hal/cortex-m/mps2/test/test_mps2_hsm_port.c 
 # runs once when one make is asked for both. The binaries themselves stay
 # prerequisites, or make would take those only a pattern rule names for
 # intermediates and delete them after the run.
-HOST_TEST_BINS := $(sort $(TEST_BINS) $(HOST_EXTRA_BINS))
+# The tier-5 DICE evidence build (#426): docs/boards/frdm-mcxn947.md cites its
+# frame test, so host-test runs it (#1567).
+HOST_EXTRA_BINS += $(HOST_DIR)/test_dice_evidence_enclave
+HOST_ALL_TEST_BINS := $(sort $(TEST_BINS) $(HOST_EXTRA_BINS))
+HOST_TEST_BINS := $(HOST_ALL_TEST_BINS)
 
 $(HOST_DIR)/%.run: $(HOST_DIR)/%
 	@./$< > $<.out 2>&1; echo $$? > $<.rc; printf -- '--- %s\n%s\n' '$<' "$$(< $<.out)"
@@ -2416,8 +2420,21 @@ test-verdict = fail=0; for t in $(1); do read -r rc < $$t.rc; \
                  if [ "$$rc" != 0 ]; then echo "FAILED: $$t (exit $$rc)"; fail=1; fi; \
                done; exit $$fail
 
+# After the verdict, every C test a document cites that a host-test source
+# defines must have printed a Unity PASS line, from its own file, in the
+# result of a binary this host-test ran (#1567): a cited test the runner never
+# runs, or ignores, fails here, and so does a listed result file that is
+# missing. The check reads only the files DOC_CITE_RAN_BINS names (boot.mk
+# adds its nested suites under $(HOST_DIR)/boot), never a stale .out left in
+# the directory. C tests of the harnesses host-test does not run need a
+# RUN_TEST registration or a call from the harness's main. It runs only when
+# host-test runs all of HOST_ALL_TEST_BINS: test-asan-host-1 runs host-test
+# over half of them, and the other half's PASS lines are not there to read
+# (the full host-test gate runs the check).
+DOC_CITE_RAN_BINS += $(HOST_TEST_BINS)
 host-test: $(HOST_TEST_BINS) $(addsuffix .run,$(HOST_TEST_BINS))
 	@$(call test-verdict,$(HOST_TEST_BINS))
+	@$(if $(filter-out $(HOST_TEST_BINS),$(HOST_ALL_TEST_BINS)),echo 'doc-cite --ran: not run (this host-test runs a subset of HOST_ALL_TEST_BINS)',python3 -B scripts/doc-cite-check.py $(foreach b,$(sort $(DOC_CITE_RAN_BINS)),--ran $(b).out))
 
 # The TZ=1 QEMU case's fault-report parse (#591) over fixed CRLF and LF
 # reports: no QEMU, so host-test carries it.
@@ -3091,16 +3108,16 @@ TFWSIM_HSM_SRCS := src/core/suit.c src/core/suit_integrated.c src/core/hsm_paylo
                    src/core/hsm_engine.c src/core/hsm_cmd.c \
                    src/core/hsm_record.c src/core/hsm_store_ram.c tools/tfwsim/hsm_port.c
 TFWSIM_HSM_DEFS := -DTFW_FEATURE_HSM=1
-# The alias claims set's version these two simulators mint (#283). A firmware
-# image that keeps the security-event record mints version 2 (mk/firmware.mk),
-# but the simulators stay on version 1 by default: the pinned go-xkms
-# (xkms/go.mod) accepts only the version-1 claims set in device-attest-01, and
-# the tfwsim field-link tests drive these binaries against it. Plan slice 5
-# (docs/plans/283.md) flips the default to v2 with the go-xkms raise; until then
-# TFWSIM_ALIAS_TMPL=v2 swaps alias_tmpl_v1.c for alias_tmpl_v2.c with its claims
-# encoder and the record's digest, and names version 2's numbers' header.
+# The alias claims set's version these two simulators mint (#283). Version 2 by
+# default, as a firmware image that keeps the security-event record mints
+# (mk/firmware.mk): the pinned go-xkms (xkms/go.mod, v0.67.0-alpha, go-xkms#2569)
+# accepts its eat_profile and submods in device-attest-01, so enrolment and the
+# tfwsim field-link tests run on it (docs/plans/283.md slice 5). v2 swaps
+# alias_tmpl_v1.c for alias_tmpl_v2.c with its claims encoder and the record's
+# digest, and names version 2's numbers' header. TFWSIM_ALIAS_TMPL=v1 keeps the
+# version-1 leg, which xkms-test-v1 (mk/go.mk) runs in its own build directory.
 # File selection only.
-TFWSIM_ALIAS_TMPL ?= v1
+TFWSIM_ALIAS_TMPL ?= v2
 ifeq ($(TFWSIM_ALIAS_TMPL),v2)
 TFWSIM_HSM_SRCS += src/caps/alias_tmpl_v2.c src/caps/uccs_v2.c src/core/hsm_digest.c
 TFWSIM_HSM_DEFS += -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v2.h"'
@@ -3974,4 +3991,4 @@ $(HOST_DIR)/test_link_dhcp: test/unit/test_link_dhcp.c \
 # xkms/avr/internal/vecgen's TestHeaderIsCurrent fails when they are stale.
 .PHONY: vectors
 vectors:
-	cd xkms && go run ./avr/internal/vecgen -header ../testdata/uccs_vectors.h -mirror avr/vectors_test.go
+	cd xkms && go run ./avr/internal/vecgen -root .. -header testdata/uccs_vectors.h -mirror xkms/avr/vectors_test.go
