@@ -62,7 +62,6 @@ func TestDeriveIsDeterministic(t *testing.T) {
 	}
 }
 
-
 // TestRunRefusesANameOutsideTheRoot: -header and -mirror name files under
 // -root; a name that leaves it, absolute, through .. or through a symlink,
 // is refused and the file outside is left as it is.
