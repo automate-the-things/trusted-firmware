@@ -30,7 +30,9 @@
 #   Caps and CapsNamesAttestCSROnADeviceThatOffersIt: CAPS;
 #   AttestEvidenceFrame, EvidenceFrameRejectsTamperingAndOtherKeys and
 #   EvidenceAndCertificateShareOneKey: ATTEST's evidence frame, verified
-#   against DEVICEID;
+#   against DEVICEID (on this tier the certificate is DICE layer 1's, its
+#   subject the per-boot alias key and its issuer DEVICEID, plan 608 Q2, so
+#   the shared key is the certificate's issuer, not its subject);
 #   AttestCertIsDICEEvidenceBoundToTheCallersNonce,
 #   AttestCertSignatureVerifiesUnderTheDeviceIDKey,
 #   AttestCertSignatureRejectsTamperingAndOtherKeys and
