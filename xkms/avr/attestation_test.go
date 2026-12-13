@@ -929,7 +929,6 @@ func TestAttestKeyRefusesAnAliasThatIsNotECDSASHA256Signed(t *testing.T) {
 	require.NoError(t, err)
 }
 
-
 // pinnedBackend is a backend whose only anchor is the provisioned DeviceID
 // key pin, the raw-key path: no trust store, no intermediates.
 func pinnedBackend(t *testing.T, link *fakeLink, pin *ecdsa.PublicKey) *Backend {
