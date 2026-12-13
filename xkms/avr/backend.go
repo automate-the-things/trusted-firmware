@@ -213,7 +213,13 @@ func (b *Backend) initAttestation() error {
 		b.intermediates = pool
 	}
 
-	if spki := b.config.Attestation.DeviceIDKey; len(spki) > 0 {
+	// nil means no pin; a non-nil empty value is a pin that lost its bytes
+	// (an empty file, a blank flag), and is refused rather than read as
+	// "omitted", which would silently disable pinning.
+	if spki := b.config.Attestation.DeviceIDKey; spki != nil {
+		if len(spki) == 0 {
+			return &errs.Joined{Lead: ErrTrustStoreInit, Detail: "device id key is empty"}
+		}
 		pub, err := x509.ParsePKIXPublicKey(spki)
 		if err != nil {
 			return &errs.Joined{Lead: ErrTrustStoreInit, Detail: "device id key", Cause: err}

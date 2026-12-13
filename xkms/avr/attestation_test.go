@@ -947,6 +947,13 @@ func pinnedBackend(t *testing.T, link *fakeLink, pin *ecdsa.PublicKey) *Backend 
 // is the DeviceID key itself, and the DeviceID key signs it.
 func (d *aliasDevice) mintOverDeviceID(t *testing.T, nonce []byte) []byte {
 	t.Helper()
+	return d.mintCarrying(t, nonce, &d.deviceID.PublicKey)
+}
+
+// mintCarrying is an alias certificate this device's DeviceID key signs over
+// subject, whatever key that is.
+func (d *aliasDevice) mintCarrying(t *testing.T, nonce []byte, subject *ecdsa.PublicKey) []byte {
+	t.Helper()
 	ext, err := dice.CreateUccsEvidenceExtension(aliasClaims(nonce))
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{
@@ -956,7 +963,7 @@ func (d *aliasDevice) mintOverDeviceID(t *testing.T, nonce []byte) []byte {
 		NotAfter:        time.Now().Add(24 * time.Hour),
 		ExtraExtensions: []pkix.Extension{ext},
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, d.deviceIDCert, &d.deviceID.PublicKey, d.deviceID)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, d.deviceIDCert, subject, d.deviceID)
 	require.NoError(t, err)
 	return der
 }
@@ -997,12 +1004,34 @@ func TestAttestKeyRefusesAnAliasCarryingThePinButSignedByAnother(t *testing.T) {
 	device := newAliasDevice(t)
 	other := newAliasDevice(t)
 	nonce := bytes.Repeat([]byte{0x34}, tfw.AliasNonceLen)
-	// other's DeviceID key signs a leaf carrying other's key; pin device's.
-	der := other.mintOverDeviceID(t, nonce)
+	// The leaf carries the pinned key, so the subject comparison passes and
+	// only the signature check can refuse it: other's DeviceID key signs it.
+	der := other.mintCarrying(t, nonce, &device.deviceID.PublicKey)
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	require.True(t, leaf.PublicKey.(*ecdsa.PublicKey).Equal(&device.deviceID.PublicKey),
+		"the leaf must carry the pin, or the subject comparison refuses it instead")
 
 	b := pinnedBackend(t, secureElementLink().answerAttestCert(der), &device.deviceID.PublicKey)
-	_, err := b.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
-	require.Error(t, err)
+	att, err := b.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
+	require.ErrorIs(t, err, dice.ErrChainVerificationFailed)
+	assert.NotErrorIs(t, err, ErrDeviceIDKeyMismatch)
+	assert.Nil(t, att)
+}
+
+// nil DeviceIDKey is no pin; a non-nil empty one is a pin that lost its bytes
+// and is refused when the backend is built, never read as omitted.
+func TestInitAttestationRefusesAnEmptyDeviceIDKey(t *testing.T) {
+	cfg := testConfig()
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: []byte{}}
+	_, err := NewBackend(context.Background(), cfg, newTestDevice(secureElementLink()))
+	require.ErrorIs(t, err, ErrTrustStoreInit)
+
+	cfg = testConfig()
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: nil}
+	b, err := NewBackend(context.Background(), cfg, newTestDevice(secureElementLink()))
+	require.NoError(t, err)
+	require.NoError(t, b.Close())
 }
 
 // The pin is P-256 or nothing, as go-xkms holds a provisioning record to: a

@@ -114,8 +114,12 @@ make hw-enroll DEVICE=/dev/ttyACM0 DEVICEID=<hex X||Y from tfwprov> APP_REFERENC
 
 The in-process registry admits a device only if its alias certificate's
 measurement (claim 273) equals the 32-byte application reference its record
-holds; any other image is refused (`dice.ErrApplicationEvidenceMismatch`).
-The reference is the approved image's, recorded once per image at the factory
+holds; a mismatch is refused (`dice.ErrApplicationEvidenceMismatch`). Claim
+273 is 32 opaque bytes the application supplies through `tfw_app_evidence`,
+so two images can report the same value: the check refuses an image whose
+value differs, it does not identify an exact image. Identifying one needs
+evidence bound to its measured contents (a measured-boot digest of the image
+itself), not a value the image states. The reference is the approved image's, recorded once per image at the factory
 and never read from the device being enrolled:
 
 1. On a board running the approved image, read its evidence over serial with
@@ -145,10 +149,18 @@ is optional; without it the system pool is used.
 make hw-enroll DEVICE=/dev/ttyACM0 ACME_DIRECTORY=https://<control plane>/acme/directory ACME_ROOTS=<pem>
 ```
 
+The control plane anchors the evidence on its own record, so this run needs
+neither `APP_REFERENCE` nor, for a version-1 device, `DEVICEID`. A version-2
+device (alias template v2, whose alias certificate the DeviceID key signs over
+itself) still needs `DEVICEID` here: the adapter on this host anchors that
+certificate on the provisioned DeviceID key before any request leaves, and
+with no local anchor it refuses the version-2 claims set
+(`dice.ErrClaimsSetV2Unanchored`).
+
 | Variable | Meaning |
 |---|---|
 | `DEVICE` | required. The board. Its form picks the transport: a `host:port` is TCP, the address this host listens on; anything else is a serial port |
-| `DEVICEID` | the in-process server only. The 64-byte X‖Y DeviceID key, in hex |
+| `DEVICEID` | the 64-byte X‖Y DeviceID key, in hex. Required with the in-process server; with `ACME_DIRECTORY`, required for a version-2 device (the local anchor, above) and optional for version 1 |
 | `APP_REFERENCE` | the in-process server only. The approved image's 32-byte application reference, in hex: `app_evidence` from `tfwctl -json <port> attest-cert <nonce>` (above). Passed as `TFW_HW_APP_REFERENCE`; missing or not 32 bytes fails the run |
 | `ACME_DIRECTORY` | an external ACME directory URL. Unset, the in-process server |
 | `ACME_ROOTS` | a PEM file of the roots the directory's TLS chains to |

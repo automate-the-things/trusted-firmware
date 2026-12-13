@@ -16,6 +16,7 @@
 package e2e
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/x509"
@@ -123,6 +124,13 @@ func enrollTargets(t *testing.T) []enrollTarget {
 			operatorPin = nil
 		}
 	}
+	if os.Getenv(envACMEDirectory) != "" && os.Getenv(envDeviceID) == "" {
+		// The external server anchors the evidence on its own record, so
+		// the local pin is optional: version-1 evidence enrols without it.
+		// Version-2 evidence still needs one here, as the adapter anchors
+		// the raw-key alias leaf on it (docs/development/hardware-enrollment.md).
+		operatorPin = nil
+	}
 	spec := os.Getenv(envDevice)
 	if spec == "" && soft {
 		softReference := func(t *testing.T) []byte {
@@ -199,6 +207,19 @@ func (tg enrollTarget) pin(t *testing.T) *ecdsa.PublicKey {
 		return nil
 	}
 	return tg.pinned(t)
+}
+
+// reference is the approved image's application reference the registry
+// records, supplied apart from the enrolment connection. A target that names
+// none is a configuration error, reported as one rather than a nil call.
+func (tg enrollTarget) reference(t *testing.T) ([]byte, error) {
+	t.Helper()
+	if tg.appReference == nil {
+		return nil, fmt.Errorf("configuration: enrolment target %q has no application reference for the approved image: "+
+			"set %s to the hex of its 32-byte measurement, or name a control plane with %s",
+			tg.name, envAppReference, envACMEDirectory)
+	}
+	return tg.appReference(t), nil
 }
 
 // operatorApplicationReference is the board's application reference from its
@@ -383,7 +404,9 @@ func newRunEnrollment(t *testing.T, target enrollTarget, element *diceElement) *
 		}
 	}
 
-	record := provisioningRecord(t, element.identity, target.deviceID(t, element), target.appReference(t))
+	reference, err := target.reference(t)
+	require.NoError(t, err)
+	record := provisioningRecord(t, element.identity, target.deviceID(t, element), reference)
 	local := newDiceEnrollment(t, record, target.permitted)
 	how := "provisioned DeviceID"
 	if target.permitted.NotSecure {
@@ -594,4 +617,52 @@ func TestEnrollTargetsTransportFromDevice(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// An external control plane anchors the evidence on its own record: an
+// operator run that names only its directory builds its targets without the
+// local DeviceID pin, so version-1 evidence enrols without TFW_HW_DEVICEID.
+func TestExternalEnrollmentNeedsNoLocalPin(t *testing.T) {
+	for _, device := range []string{"/dev/ttyACM0", "192.0.2.1:7000"} {
+		t.Run(device, func(t *testing.T) {
+			t.Setenv(envDevice, device)
+			t.Setenv(envSoftRoot, "")
+			t.Setenv(envDeviceID, "")
+			t.Setenv(envACMEDirectory, "https://acme.example/directory")
+			targets := enrollTargets(t)
+			require.Len(t, targets, 1)
+			assert.Nil(t, targets[0].pin(t), "an external run without %s pins nothing locally", envDeviceID)
+		})
+	}
+}
+
+// With a DeviceID named, the external run still pins it locally, which is
+// what a version-2 device's raw-key alias leaf needs.
+func TestExternalEnrollmentPinsANamedDeviceID(t *testing.T) {
+	key := tfwsim.TestDeviceIDPublicKey()
+	xy := append(key.X.FillBytes(make([]byte, 32)), key.Y.FillBytes(make([]byte, 32))...)
+	t.Setenv(envDevice, "/dev/ttyACM0")
+	t.Setenv(envSoftRoot, "")
+	t.Setenv(envDeviceID, hex.EncodeToString(xy))
+	t.Setenv(envACMEDirectory, "https://acme.example/directory")
+	targets := enrollTargets(t)
+	require.Len(t, targets, 1)
+	pin := targets[0].pin(t)
+	require.NotNil(t, pin)
+	assert.True(t, pin.Equal(key))
+}
+
+// A target without an application reference is a configuration error, never
+// a nil call: the TF-M bench target takes the operator's reference.
+func TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError(t *testing.T) {
+	_, err := enrollTarget{name: "bare"}.reference(t)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "configuration")
+	assert.Contains(t, err.Error(), envAppReference)
+
+	ref := bytes.Repeat([]byte{0x5A}, tfw.ApplicationEvidenceLen)
+	t.Setenv(envAppReference, hex.EncodeToString(ref))
+	got, err := tfmWireTarget("stm32h573i-dk", "serial", nil).reference(t)
+	require.NoError(t, err)
+	assert.Equal(t, ref, got)
 }
