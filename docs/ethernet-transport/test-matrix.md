@@ -134,6 +134,22 @@ Level 2's failure was micro-ecc's: its AVR add and subtract never load the
 result pointer when one curve is built, and the first multiplication
 overwrote its own return address (fixed by
 `src/third_party/micro-ecc/patches/0003-avr-asm-add-sub-one-curve.patch`).
+With that fixed, the level-2 mint ran to the end but its signature did not
+verify (the bench's own `uECC_verify`, and three "evidence verifies under the
+DeviceID key" checks of `integration-test-boot`'s net-identity run). The cause
+was micro-ecc's too: none of `asm_avr.inc`'s blocks names `"memory"` in its
+clobbers, though each loads and stores through pointers it receives in
+registers, so under `-Os -flto` the compiler kept values across a block that had
+rewritten them. Level 1 had the same fault in the "small" add, subtract,
+multiply and square (its public point was wrong too); level 0 happened to
+compile into code that did not show it.
+`src/third_party/micro-ecc/patches/0004-avr-asm-memory-clobber.patch` adds the
+clobber to every block the build compiles, and `make uecc-avr-vectors-run`
+(the first step of `integration-test-boot`) checks levels 1 and 2 on the 2560
+under simavr: add and subtract on their carry, borrow and modulus edges, then
+RFC 6979 A.2.5's key and signature byte for byte. Before the patch it failed
+at its first check. The level 1 and 2 timings in the table above were taken
+before it, with wrong results; the table below is after it.
 
 **One derive per boot, level 2 in the application (#55 slice 3d).** The sign
 now derives only its scalar, by compares and hashes (micro-ecc refuses exactly
@@ -149,7 +165,7 @@ and a later one:
 | application micro-ecc | first mint: pubkey | sign's scalar | sign | first mint | later mint |
 |---|---|---|---|---|---|
 | 0 (`FW_UECC_OPT=0`) | 264.4 s | 0.0 s | 265.0 s | 529.5 s | 265.1 s |
-| 2 (the 2560's default) | 4.1 s | 0.0 s | 4.6 s | 8.9 s | 4.7 s |
+| 2 (the 2560's default; patches/0004, the signature verifies) | 4.3 s | 0.0 s | 4.8 s | 9.1 s | 4.9 s |
 
 The application at level 2: flash 38 934 / 65 536 bytes, RAM 1 552 bytes
 (37 574 and 1 550 at level 0; `make size-check BOARD=atmega2560 ETH=1
