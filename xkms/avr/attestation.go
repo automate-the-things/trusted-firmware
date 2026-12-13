@@ -44,10 +44,14 @@ type AttestationConfig struct {
 	// Optional, and the shape of the decision rather than an oversight. A
 	// device on a bench has nowhere to anchor to and its certificate is still
 	// worth collecting; a device enrolling with a CA is anchored by the CA,
-	// which holds the roots and is not this process. When it is nil, AttestKey
-	// still checks everything that does not need a root -- the challenge, the
-	// curve, the signature algorithm -- and reports Anchored false so a caller
-	// cannot mistake one for the other.
+	// which holds the roots and is not this process. When it is nil and
+	// DeviceIDKey is set, the provisioned key anchors the evidence instead
+	// (Attestation.Anchored true, with no root behind it). When both are nil,
+	// AttestKey still checks everything that does not need an anchor -- the
+	// challenge, the curve, the signature algorithm -- and reports Anchored
+	// false so a caller cannot mistake one for the other; a version-2 claims
+	// set is then refused (dice.ErrClaimsSetV2Unanchored), because go-xkms
+	// never accepts one unanchored.
 	TrustStore *truststore.Config `yaml:"trust_store" json:"trust_store"`
 
 	// Intermediates are DER certificates between the device's alias
@@ -135,9 +139,16 @@ type Attestation struct {
 	// said rather than this host's classification of it.
 	CryptoTier tfw.CryptoTier
 
-	// Anchored reports whether the certificate was verified against configured
-	// roots. False means no roots were configured -- never that anchoring was
-	// attempted and skipped, which refuses.
+	// Anchored reports whether the certificate was anchored, which it is in
+	// one of two ways: its chain verified to a root in TrustStore, or (with
+	// AttestationConfig.DeviceIDKey set) the alias leaf carries exactly the
+	// provisioned DeviceID key and is signed by it -- the raw-key path, which
+	// proves the device holds the provisioned key, not that any root vouched
+	// for it. False means neither a trust store nor a DeviceID key was
+	// configured -- never that anchoring was attempted and failed, which
+	// refuses. A version-2 claims set (one carrying the security-event record
+	// digest) is refused outright when unanchored, so Anchored false only
+	// ever accompanies version-1 evidence.
 	Anchored bool
 
 	// SecurityEvents is the device's security-event record, read under the
@@ -307,6 +318,13 @@ func (b *Backend) checkAliasCertificate(der, nonce []byte) (*Attestation, error)
 	// round is gone and there is one implementation of what DICE evidence means.
 	// The alias certificate now carries a TCG DiceTcbInfo beside the UCCS
 	// evidence (#213).
+	// The raw-key path anchors on the provisioned DeviceID key twice, as
+	// go-xkms's verifier does: the leaf carries exactly that key, and is
+	// signed by it (LeafSignerKey below). A leaf the pinned key signed over
+	// some other subject key is not the device's.
+	if b.deviceIDKey != nil && !bytes.Equal(leaf.RawSubjectPublicKeyInfo, b.deviceIDSPKI) {
+		return nil, ErrDeviceIDKeyMismatch
+	}
 	chain := append([]*x509.Certificate{leaf}, b.intermediateCerts...)
 	opts := dice.VerifyOptions{
 		ExpectedNonce: nonce,

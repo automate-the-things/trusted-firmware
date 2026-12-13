@@ -929,6 +929,100 @@ func TestAttestKeyRefusesAnAliasThatIsNotECDSASHA256Signed(t *testing.T) {
 	require.NoError(t, err)
 }
 
+
+// pinnedBackend is a backend whose only anchor is the provisioned DeviceID
+// key pin, the raw-key path: no trust store, no intermediates.
+func pinnedBackend(t *testing.T, link *fakeLink, pin *ecdsa.PublicKey) *Backend {
+	t.Helper()
+	spki, err := x509.MarshalPKIXPublicKey(pin)
+	require.NoError(t, err)
+	cfg := testConfig()
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: spki}
+	b, err := NewBackend(context.Background(), cfg, newTestDevice(link))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, b.Close()) })
+	return b
+}
+
+// mintOverDeviceID is the raw-key profile's alias certificate: its subject key
+// is the DeviceID key itself, and the DeviceID key signs it.
+func (d *aliasDevice) mintOverDeviceID(t *testing.T, nonce []byte) []byte {
+	t.Helper()
+	ext, err := dice.CreateUccsEvidenceExtension(aliasClaims(nonce))
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:    big.NewInt(4),
+		Subject:         pkix.Name{CommonName: "tfw Alias"},
+		NotBefore:       time.Now().Add(-time.Hour),
+		NotAfter:        time.Now().Add(24 * time.Hour),
+		ExtraExtensions: []pkix.Extension{ext},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, d.deviceIDCert, &d.deviceID.PublicKey, d.deviceID)
+	require.NoError(t, err)
+	return der
+}
+
+// A leaf the pinned DeviceID key signed correctly, but over some other subject
+// key, is not the device's: go-xkms's raw-key verifier refuses it
+// (ErrAttestedKeyMismatch), so the adapter must not report it anchored.
+func TestAttestKeyRefusesASignedAliasCarryingAnotherKey(t *testing.T) {
+	device := newAliasDevice(t)
+	nonce := bytes.Repeat([]byte{0x32}, tfw.AliasNonceLen)
+	der := device.mint(t, nonce)
+
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	require.NoError(t, leaf.CheckSignatureFrom(device.deviceIDCert),
+		"the alias must be signed by the pinned key, or the signature check refuses it instead")
+
+	b := pinnedBackend(t, secureElementLink().answerAttestCert(der), &device.deviceID.PublicKey)
+	att, err := b.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
+	require.ErrorIs(t, err, ErrDeviceIDKeyMismatch)
+	assert.Nil(t, att)
+}
+
+// The leaf that carries the pinned key and is signed by it is anchored.
+func TestAttestKeyAnchorsAnAliasCarryingThePinnedKey(t *testing.T) {
+	device := newAliasDevice(t)
+	nonce := bytes.Repeat([]byte{0x33}, tfw.AliasNonceLen)
+
+	b := pinnedBackend(t, secureElementLink().answerAttestCert(device.mintOverDeviceID(t, nonce)), &device.deviceID.PublicKey)
+	result, err := b.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
+	require.NoError(t, err)
+	assert.True(t, result.(*Attestation).Anchored)
+}
+
+// A leaf carrying the pinned key but signed by another key is refused by the
+// signature check (LeafSignerKey), never anchored.
+func TestAttestKeyRefusesAnAliasCarryingThePinButSignedByAnother(t *testing.T) {
+	device := newAliasDevice(t)
+	other := newAliasDevice(t)
+	nonce := bytes.Repeat([]byte{0x34}, tfw.AliasNonceLen)
+	// other's DeviceID key signs a leaf carrying other's key; pin device's.
+	der := other.mintOverDeviceID(t, nonce)
+
+	b := pinnedBackend(t, secureElementLink().answerAttestCert(der), &device.deviceID.PublicKey)
+	_, err := b.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
+	require.Error(t, err)
+}
+
+// The pin is P-256 or nothing, as go-xkms holds a provisioning record to: a
+// key on any other curve is refused when the backend is built.
+func TestInitAttestationRefusesANonP256DeviceIDKey(t *testing.T) {
+	for _, curve := range []elliptic.Curve{elliptic.P224(), elliptic.P384(), elliptic.P521()} {
+		t.Run(curve.Params().Name, func(t *testing.T) {
+			key, err := ecdsa.GenerateKey(curve, rand.Reader)
+			require.NoError(t, err)
+			spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+			require.NoError(t, err)
+			cfg := testConfig()
+			cfg.Attestation = &AttestationConfig{DeviceIDKey: spki}
+			_, err = NewBackend(context.Background(), cfg, newTestDevice(secureElementLink()))
+			require.ErrorIs(t, err, ErrTrustStoreInit)
+		})
+	}
+}
+
 // testMeasurement is the application evidence the synthetic alias
 // certificates carry in claim 273.
 var testMeasurement = bytes.Repeat([]byte{0xA5}, tfw.ApplicationEvidenceLen)

@@ -95,6 +95,12 @@ var (
 	// rather than at the CA.
 	ErrPossessionMismatch = errors.New("avr backend: the device signed a different possession request")
 
+	// ErrDeviceIDKeyMismatch indicates an alias certificate whose subject
+	// key is not the provisioned DeviceID key AttestationConfig.DeviceIDKey
+	// pins. go-xkms's raw-key verifier refuses such a leaf even when that
+	// key signed it, so the adapter never reports it as anchored.
+	ErrDeviceIDKeyMismatch = errors.New("avr backend: the alias certificate does not carry the provisioned DeviceID key")
+
 	// ErrSecurityEventMismatch reports a security-event record whose
 	// Detached Submodule Digest is not the one the verified alias
 	// certificate's claims set carries, twice in a row under one hold of the
