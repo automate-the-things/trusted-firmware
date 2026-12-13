@@ -214,8 +214,9 @@ cannot be bound, or no device connecting within `CONNECT_WAIT`, fails the run.
 
 The Ethernet link's allow-list (`src/proto/link_eth.h`) keeps the
 security-event record read, `HSM_RECORD_READ`, on serial, so over TCP the
-harness builds its backend with `AttestationConfig.NetworkLink` and a device
-minting a version-2 claims set enrolls without it; its record is read over
+harness builds its backend with `AttestationConfig.NetworkLink` and
+`AttestationConfig.CertificateOnly` (an enrolment asks for the certificate
+alone), and a device minting a version-2 claims set enrolls without it; its record is read over
 serial (`tfwctl hsm-records`). Read the application reference over serial too.
 
 `hw-enroll` only listens on `DEVICE` and writes no network block, so behind a

@@ -547,6 +547,21 @@ func TestHardwareEnrollmentAdmitsASoftRootWhenAsked(t *testing.T) {
 	}
 }
 
+// TestSimulatorEnrollment enrolls the two tfwsim targets, serial and TCP,
+// through the same harness as TestHardwareEnrollment, with every operator
+// variable cleared so no board is reached. It is the CI form of the
+// harness: TestHardwareEnrollment stays the bench's (make hw-enroll), and
+// make xkms-test-v1 runs this one on the version-1 simulators.
+func TestSimulatorEnrollment(t *testing.T) {
+	t.Setenv(envDevice, "")
+	t.Setenv(envDeviceID, "")
+	t.Setenv(envACMEDirectory, "")
+	t.Setenv(envRecordDir, "")
+	t.Setenv(envSoftRoot, "")
+	t.Setenv(envAppReference, "")
+	require.Len(t, runHardwareEnrollment(t), 2, "the tfwsim serial and TCP targets")
+}
+
 // runHardwareEnrollment enrolls each target once, writes its record and reads
 // it back, and returns the records.
 func runHardwareEnrollment(t *testing.T) []*runRecord {

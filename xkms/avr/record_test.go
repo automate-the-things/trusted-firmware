@@ -13,6 +13,7 @@ import (
 	"time"
 
 	deviceattest01 "github.com/jeremyhahn/go-xkms/pkg/acme/challenges/device-attest-01"
+	"github.com/jeremyhahn/go-xkms/pkg/attestation/dice"
 	"github.com/jeremyhahn/go-xkms/pkg/attestation/securityevent"
 	"github.com/jeremyhahn/go-xkms/pkg/types"
 	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
@@ -175,11 +176,66 @@ func TestAttestKeyReadsNoRecordFromAVersion1Device(t *testing.T) {
 // verified and returned, with no record beside it, and the enrolment goes on
 // past AttestKey: the device signs the version-2 possession request (its
 // eat_profile and submods, go-xkms#2569) and go-xkms accepts it.
+// TestAttestKeyRefusesARecordItCannotReadOverTheNetworkLink pins the evidence
+// contract: a version-2 claims set describes a security-event record that
+// travels beside the envelope, so over the network link, which cannot carry
+// HSM_RECORD_READ, a caller that did not ask for the certificate alone is
+// refused rather than handed evidence without its record.
+func TestAttestKeyRefusesARecordItCannotReadOverTheNetworkLink(t *testing.T) {
+	link := v2Link(t, recV2GrownAttestCertPages, recV2GrownRecord)
+	cfg := testConfig()
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: unhex(t, recDeviceIDSPKIHex), NetworkLink: true}
+	b, err := NewBackend(context.Background(), cfg, newTestDevice(link))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, b.Close()) })
+
+	att, err := attestRecorded(t, b)
+	require.ErrorIs(t, err, ErrSecurityEventsUnavailable)
+	assert.Nil(t, att)
+	assert.Zero(t, count(commands(link), tfw.CmdHSMRecordRead), "no HSM_RECORD_READ frame on the network link")
+}
+
+// TestAttestKeyRefusesAnUnanchoredVersion2Certificate drives AttestKey with
+// the recorded version-2 certificate and neither a trust store nor a
+// DeviceID key: go-xkms never reads a version-2 claims set unanchored, so
+// AttestKey refuses it and hands back no attestation.
+func TestAttestKeyRefusesAnUnanchoredVersion2Certificate(t *testing.T) {
+	link := v2Link(t, recV2GrownAttestCertPages, recV2GrownRecord)
+	cfg := testConfig()
+	cfg.Attestation = &AttestationConfig{}
+	b, err := NewBackend(context.Background(), cfg, newTestDevice(link))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, b.Close()) })
+
+	att, err := attestRecorded(t, b)
+	require.ErrorIs(t, err, dice.ErrClaimsSetV2Unanchored)
+	assert.Nil(t, att)
+	assert.Zero(t, count(commands(link), tfw.CmdHSMRecordRead), "no record is read for refused evidence")
+}
+
+// TestAttestKeyCertificateOnlyReadsNoRecordOverSerial pins that a
+// certificate-only request reads no record on serial either: the chain and
+// claims are verified, the record is not asked for.
+func TestAttestKeyCertificateOnlyReadsNoRecordOverSerial(t *testing.T) {
+	link := v2Link(t, recV2GrownAttestCertPages, recV2GrownRecord)
+	cfg := testConfig()
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: unhex(t, recDeviceIDSPKIHex), CertificateOnly: true}
+	b, err := NewBackend(context.Background(), cfg, newTestDevice(link))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, b.Close()) })
+
+	att, err := attestRecorded(t, b)
+	require.NoError(t, err)
+	assert.True(t, att.Anchored)
+	assert.Nil(t, att.SecurityEvents, "a certificate-only request reads no record")
+	assert.Zero(t, count(commands(link), tfw.CmdHSMRecordRead), "no HSM_RECORD_READ frame for a certificate-only request")
+}
+
 func TestAttestKeyReadsNoRecordOverTheNetworkLink(t *testing.T) {
 	link := v2Link(t, recV2GrownAttestCertPages, recV2GrownRecord).
 		answer(tfw.CmdAttestCSR, unhex(t, recV2GrownAttestCSRHex))
 	cfg := testConfig()
-	cfg.Attestation = &AttestationConfig{DeviceIDKey: unhex(t, recDeviceIDSPKIHex), NetworkLink: true}
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: unhex(t, recDeviceIDSPKIHex), NetworkLink: true, CertificateOnly: true}
 	b, err := NewBackend(context.Background(), cfg, newTestDevice(link))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, b.Close()) })

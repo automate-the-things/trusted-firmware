@@ -56,7 +56,7 @@ sdk-coverage:
 	    echo "sdk/go coverage is below the floor"; exit 1; \
 	  fi
 
-## hw-test: run the cross-implementation suite against a real board (BOARD=, PORT=, HW_ETH=, HW_ETH_LISTEN=, HW_RESET=, HW_SPI_LOOPBACK=, HW_TFM=1 on a TF-M board)
+## hw-test: run the cross-implementation suite against a real board (BOARD=, PORT=, HW_ETH=, HW_ETH_LISTEN=, HW_RESET=, HW_SPI_LOOPBACK=, HW_TFM=1 APP_REFERENCE=<hex> on a TF-M board)
 HW_TEST_RUN ?=
 # HW_SPI_LOOPBACK=1 declares a jumper from the board's SPI MOSI to its MISO,
 # nothing else on the bus: TestFirmwareSPILoopback runs instead of skipping (#569).
@@ -70,10 +70,11 @@ hw-test:
 	    '') echo "hw-test: REFUSED. $(BOARD) resets through its probe: name it, make hw-test BOARD=$(BOARD) PORT=$(PORT) CM_PROBE_SERIAL=<serial>" >&2; exit 1;; \
 	    *[!A-Za-z0-9_-]*) echo "hw-test: REFUSED. CM_PROBE_SERIAL '$(CM_PROBE_SERIAL)' is not letters, digits, - and _" >&2; exit 1;; esac; fi
 	@if [ -z "$(filter tcp:% tcp-listen:%,$(PORT))" ] && [ ! -e "$(PORT)" ]; then echo "hw-test: $(PORT) does not exist -- is the board plugged in?"; exit 1; fi
+	@if [ "$(HW_TFM)" = 1 ] && [ -z "$(APP_REFERENCE)" ]; then echo "hw-test: HW_TFM=1 enrols the board: name its approved image's reference, APP_REFERENCE=<hex 32 bytes> (docs/development/hardware-enrollment.md)" >&2; exit 1; fi
 	@cd $(SDK_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_ESP_TARGET='$(ESP_TARGET)' TFW_HW_ETH='$(HW_ETH)' TFW_HW_ETH_LISTEN='$(HW_ETH_LISTEN)' TFW_HW_RESET='$(HW_RESET)' TFW_HW_RESET_PORT='$(RESET_PORT)' TFW_HW_SPI_LOOPBACK='$(HW_SPI_LOOPBACK)' TFW_HW_DEVICEID='$(DEVICEID)' TFW_HW_CRI_DIGEST='$(CRI_DIGEST)' TFW_HW_OPERATOR_KEY='$(if $(OPERATOR_KEY),$(abspath $(OPERATOR_KEY)))' TFW_HW_ROWS='$(if $(HW_TEST_RUN),,1)' $(GO) test -count=1$(call go-tags,-tags,tfwsim hwtest) -p 1$(if $(HW_TEST_RUN), -run '$(HW_TEST_RUN)') ./cmd/tfwctl
 	@if [ "$(HW_TFM)" = 1 ]; then \
 	   if [ -z "$(filter $(BOARD),$(HW_TFM_BOARDS))" ]; then echo "hw-test: HW_TFM=1 is for a board with TF-M under it ($(HW_TFM_BOARDS)), not $(BOARD)" >&2; exit 1; fi; \
-	   cd $(XKMS_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
+	   cd $(XKMS_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_APP_REFERENCE='$(APP_REFERENCE)' TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
 	     $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '$(HW_TFM_RUN)' -v ./e2e/; fi
 
 # HW_TFM=1 (#608 slice 9): the board runs make tfm-flash's set, so hw-test also asks the DICE partition for ATTEST, ATTEST_CERT and ATTEST_CSR over the wire and enrols it with go-xkms (xkms/e2e/tfm_wire_test.go).
@@ -123,18 +124,20 @@ else
 endif
 
 ## xkms-test-v1: the version-1 leg: field-link and enrolment tests on simulators built with TFWSIM_ALIAS_TMPL=v1
+# TestSimulatorEnrollment, never TestHardwareEnrollment: the bench test is
+# make hw-enroll's alone, so CI enrols no simulator through it (docs/SPEC.md).
 XKMS_V1_BUILD_DIR ?= build/tmpl-v1
 xkms-test-v1:
 	@$(MAKE) --no-print-directory BUILD_DIR=$(XKMS_V1_BUILD_DIR) TFWSIM_ALIAS_TMPL=v1 tfwsim tfwsim-atecc608a
 	@cd $(XKMS_DIR) && TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR=$(abspath $(XKMS_V1_BUILD_DIR)/host) \
 	  $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) -run '^TestFieldLink' ./avr
 	@cd $(XKMS_DIR) && TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR=$(abspath $(XKMS_V1_BUILD_DIR)/host) \
-	  $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '^TestHardwareEnrollment$$' ./e2e
+	  $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '^TestSimulatorEnrollment$$' ./e2e
 
-## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root
-xkms-e2e-soft: tfwsim-auto tfwsim-atecc608a
+## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root, and the operator-configuration tests of the enrolment harness
+xkms-e2e-soft: tfwsim tfwsim-auto tfwsim-atecc608a
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) \
-	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference)$$' ./e2e
+	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError)$$' ./e2e
 
 ## xkms-coverage: xkms adapter unit-test statement coverage, failing if it or any package is under the floor
 xkms-coverage:

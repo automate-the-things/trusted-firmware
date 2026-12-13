@@ -287,9 +287,13 @@ this order. `<serial>` is the kit's ST-LINK serial, `<port>` its console.
    when the record does not show TZEN on, or when the set does not match its
    list (not one build). It writes no option byte, RDP, watermark, OTP or key.
 6. **The wire.** `make hw-test BOARD=stm32h573i-dk PORT=<port>
-   CM_PROBE_SERIAL=<serial> HW_TFM=1` runs the tfwctl suite, then
+   CM_PROBE_SERIAL=<serial> HW_TFM=1 APP_REFERENCE=<hex 32 bytes>` runs the
+   tfwctl suite, then
    `xkms/e2e/tfm_wire_test.go`: `ATTEST`, `ATTEST_CERT` and `ATTEST_CSR` over
    the wire, and the enrolment through device-attest-01 accepted by go-xkms.
+   `APP_REFERENCE` is the approved image's reference, read over serial as for
+   `make hw-enroll` (`docs/development/hardware-enrollment.md`); `HW_TFM=1`
+   refuses without it.
 
 What the run shows and what it does not:
 

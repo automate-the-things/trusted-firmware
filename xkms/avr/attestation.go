@@ -83,12 +83,22 @@ type AttestationConfig struct {
 	// allow-list (src/proto/link_eth.h; docs/SPEC.md, ethernet-transport)
 	// admits only the attestation, enrolment and OTA commands, so the
 	// security-event record read, HSM_RECORD_READ (0x7C), stays serial-only
-	// and the device refuses it there. With NetworkLink set, AttestKey reads
-	// no record: a version-2 claims set is still verified whole by
-	// dice.Verify, digest claim included, and Attestation.SecurityEvents is
-	// nil; the record is read over serial (tfwctl hsm-records). Unset, a
-	// version-2 claims set is answered with the record beside it.
+	// and the device refuses it there. With NetworkLink set, AttestKey cannot
+	// deliver the record a version-2 claims set describes, so it refuses
+	// such evidence with ErrSecurityEventsUnavailable unless CertificateOnly
+	// is also set; the record is read over serial (tfwctl hsm-records).
+	// Unset, a version-2 claims set is answered with the record beside it.
 	NetworkLink bool `yaml:"network_link" json:"network_link"`
+
+	// CertificateOnly says the caller asks for the attested certificate
+	// alone -- an enrolment, which needs the verified chain and claims but
+	// not the security-event record -- and accepts Attestation.SecurityEvents
+	// nil for version-2 evidence. AttestKey then reads no record on any link;
+	// the version-2 claims set is still verified whole by dice.Verify, digest
+	// claim included. Unset, a version-2 claims set is answered with the
+	// record beside it, or refused where the link cannot carry the read
+	// (NetworkLink): the record travels beside the envelope (docs/SPEC.md).
+	CertificateOnly bool `yaml:"certificate_only" json:"certificate_only"`
 }
 
 // Attestation is what the device answered and what this host made of it.
@@ -295,8 +305,14 @@ func (b *Backend) attestPair(ctx context.Context, nonce []byte) (*Attestation, e
 	if err != nil {
 		return nil, err
 	}
-	if !ok || b.networkLink() {
+	if !ok || b.certificateOnly() {
 		return att, nil
+	}
+	if b.networkLink() {
+		return nil, &errs.Detail{
+			Err:    ErrSecurityEventsUnavailable,
+			Detail: "the network link carries no HSM_RECORD_READ; set CertificateOnly for an enrolment, or read the record over serial",
+		}
 	}
 	rctx, cancel := context.WithTimeout(ctx, b.config.RequestTimeout)
 	defer cancel()
@@ -312,6 +328,12 @@ func (b *Backend) attestPair(ctx context.Context, nonce []byte) (*Attestation, e
 // over the network link, whose allow-list carries no HSM_RECORD_READ.
 func (b *Backend) networkLink() bool {
 	return b.config != nil && b.config.Attestation != nil && b.config.Attestation.NetworkLink
+}
+
+// certificateOnly reports AttestationConfig.CertificateOnly: the caller asks
+// for the attested certificate without the security-event record.
+func (b *Backend) certificateOnly() bool {
+	return b.config != nil && b.config.Attestation != nil && b.config.Attestation.CertificateOnly
 }
 
 // checkAliasCertificate is everything that happens after the bytes arrive.

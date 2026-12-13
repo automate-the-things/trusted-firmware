@@ -53,7 +53,7 @@ func fieldBackend(t *testing.T, device *tfw.Device, network bool) *Backend {
 	// (TFWSIM_ALIAS_TMPL=v2) is refused unanchored.
 	spki, err := x509.MarshalPKIXPublicKey(tfwsim.TestDeviceIDPublicKey())
 	require.NoError(t, err)
-	cfg.Attestation = &AttestationConfig{DeviceIDKey: spki, NetworkLink: network}
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: spki, NetworkLink: network, CertificateOnly: network}
 	provider, err := NewKeyProvider(map[string]interface{}{
 		ConfigKeyDevice: device,
 		ConfigKeyConfig: cfg,

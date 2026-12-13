@@ -146,7 +146,7 @@ func newDiceElementOver(t *testing.T, device *tfw.Device, network bool, permitte
 	t.Helper()
 	cfg := avr.DefaultConfig()
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg.Attestation = &avr.AttestationConfig{PermittedFlags: permitted, NetworkLink: network}
+	cfg.Attestation = &avr.AttestationConfig{PermittedFlags: permitted, NetworkLink: network, CertificateOnly: network}
 	if deviceID != nil {
 		spki, err := x509.MarshalPKIXPublicKey(deviceID)
 		require.NoError(t, err)

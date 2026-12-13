@@ -101,6 +101,14 @@ var (
 	// key signed it, so the adapter never reports it as anchored.
 	ErrDeviceIDKeyMismatch = errors.New("avr backend: the alias certificate does not carry the provisioned DeviceID key")
 
+	// ErrSecurityEventsUnavailable reports version-2 evidence, whose claims
+	// set describes a security-event record, from a device reached over a
+	// link that cannot carry the record read (AttestationConfig.NetworkLink)
+	// when the caller did not ask for the certificate alone
+	// (AttestationConfig.CertificateOnly). The record travels beside the
+	// envelope, so evidence without it is not answered as if complete.
+	ErrSecurityEventsUnavailable = errors.New("avr backend: the security-event record the claims set describes cannot be read over this link")
+
 	// ErrSecurityEventMismatch reports a security-event record whose
 	// Detached Submodule Digest is not the one the verified alias
 	// certificate's claims set carries, twice in a row under one hold of the
