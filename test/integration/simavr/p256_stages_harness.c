@@ -4,9 +4,10 @@
  * The cycle probe of the soft root's ATTEST_CERT mint (#55 slice 3; make
  * p256-stages-run): runs test/bench/p256_stages.c under simavr and prints the
  * cycles and the 16 MHz seconds each stage took, from the GPIOR0 marker writes.
- * Exits non-zero when the run does not reach its end marker, a call failed,
- * or the first mint passes the limit given as the second
- * argument in milliseconds (0: no limit).
+ * Exits non-zero when a call failed, or when the run does not reach its end
+ * marker: the image stopped, or it ran past CYCLE_CAP simulated cycles (a loop
+ * that never writes the marker), reported with the last stage it reached. A
+ * second argument lowers the cap, for the target's own hang test only.
  */
 
 #include <stdint.h>
@@ -21,14 +22,18 @@
 /* GPIOR0's data-space address on the ATmega640/1280/2560. */
 #define GPIOR0_ADDR 0x3Eu
 
+/* 120 s of the 2560's 16 MHz: both mints take a few seconds; past this the
+ * image is lost. */
+#define CYCLE_CAP (16000000ull * 120ull)
+
 static const char *const stage_name[] = {
     "",
     "first mint: pubkey (derive: one multiplication)",
-    "first mint: TBS SHA-256 (505 bytes)",
+    "first mint: TBS digest (claims, 416-byte template)",
     "first mint: sign: the scalar (compares, hashes)",
     "first mint: sign: RFC 6979 + ECDSA (one mult.)",
     "later mint: pubkey (the kept point)",
-    "later mint: TBS SHA-256 (505 bytes)",
+    "later mint: TBS digest (claims, 416-byte template)",
     "later mint: sign: the scalar (compares, hashes)",
     "later mint: sign: RFC 6979 + ECDSA (one mult.)",
 };
@@ -60,7 +65,7 @@ int main(int argc, char **argv)
 {
     elf_firmware_t fw;
     avr_t *avr;
-    unsigned long limit_ms;
+    unsigned long long cap;
     double hz;
     double total;
     unsigned i;
@@ -68,10 +73,13 @@ int main(int argc, char **argv)
     int st;
 
     if (argc < 2) {
-        fprintf(stderr, "usage: %s p256_stages.elf [limit_ms]\n", argv[0]);
+        fprintf(stderr, "usage: %s p256_stages.elf [cycle_cap]\n", argv[0]);
         return 2;
     }
-    limit_ms = argc > 2 ? strtoul(argv[2], NULL, 10) : 0ul;
+    cap = argc > 2 ? strtoull(argv[2], NULL, 10) : 0ull;
+    if (cap == 0ull || cap > CYCLE_CAP) {
+        cap = CYCLE_CAP;
+    }
     memset(&fw, 0, sizeof fw);
     if (elf_read_firmware(argv[1], &fw) != 0) {
         fprintf(stderr, "p256-stages: cannot read %s\n", argv[1]);
@@ -95,6 +103,12 @@ int main(int argc, char **argv)
         if (st == cpu_Done || st == cpu_Crashed) {
             break;
         }
+        if (avr->cycle >= cap) {
+            fprintf(stderr, "p256-stages: no end marker within %llu cycles (%.1f s at 16 MHz), "
+                            "last stage %u\n",
+                    cap, (double)cap / 16e6, last);
+            return 1;
+        }
     }
     if (!done) {
         fprintf(stderr, "p256-stages: the image stopped (state %d, pc 0x%05X, cycle %llu) after stage %u\n",
@@ -114,7 +128,6 @@ int main(int argc, char **argv)
         printf("p256-stages: %-48s %12llu cycles %9.3f s\n", stage_name[i],
                (unsigned long long)n, (double)n / hz);
     }
-    /* The limit bounds the first mint, the slower. */
     total = (double)(stamp[5] - stamp[1]) / hz;   /* stage 9, the check, is not timed */
     printf("p256-stages: %-48s %12llu cycles %9.3f s\n", "the first mint",
            (unsigned long long)(stamp[5] - stamp[1]), total);
@@ -123,10 +136,6 @@ int main(int argc, char **argv)
            (double)(stamp[9] - stamp[5]) / hz);
     if (!ok) {
         fprintf(stderr, "p256-stages: a call in the mint failed (end marker 0x%02X)\n", last);
-        return 1;
-    }
-    if (limit_ms != 0ul && total * 1000.0 > (double)limit_ms) {
-        fprintf(stderr, "p256-stages: the first mint took %.3f s, over %lu ms\n", total, limit_ms);
         return 1;
     }
     return 0;

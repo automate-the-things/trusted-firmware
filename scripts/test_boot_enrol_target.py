@@ -34,6 +34,8 @@ if "hw-enroll" in args:
     child.wait()
     sys.exit(0)
 if "boot-harness-run" in args:
+    with open(os.path.join(out, "peer"), "w") as f:
+        f.write(os.environ.get("TFW_SIMAVR_NET_PEER", ""))
     with open(os.path.join(out, "started")) as f:  # blocks until the listener stub is up
         f.read()
     sys.exit(3)
@@ -69,8 +71,11 @@ class TestBootEnrolTarget(unittest.TestCase):
                        ACME_ROOTS="/nonexistent/roots.pem", DEVICEID="04" + "11" * 64)
             began = time.monotonic()
             try:
+                # BOOT_ENROL_PORT is no setting (Codex round 2): a caller's value
+                # must not reach either side.
                 run = subprocess.run(["make", "--no-print-directory", "integration-test-boot-enrol",
-                                      "MAKE=" + stub, "BUILD_DIR=" + os.path.join(tmp, "build")],
+                                      "MAKE=" + stub, "BUILD_DIR=" + os.path.join(tmp, "build"),
+                                      "BOOT_ENROL_PORT=1"],
                                      cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
             except subprocess.TimeoutExpired:
                 self.fail("the recipe waited on the listener after the harness failed")
@@ -83,8 +88,32 @@ class TestBootEnrolTarget(unittest.TestCase):
             args = enrol["args"]
             for empty in ("ACME_DIRECTORY=", "ACME_ROOTS=", "DEVICEID="):
                 self.assertIn(empty, args)
-            self.assertIn("DEVICE=127.0.0.1:47055", args)
+            with open(os.path.join(tmp, "peer")) as f:
+                peer = f.read()
+            self.assertTrue(peer.isdigit(), "the harness was given no port: %r" % peer)
+            self.assertTrue(1024 <= int(peer) <= 65535, "not an ephemeral port: " + peer)
+            self.assertIn("DEVICE=127.0.0.1:" + peer, args)
+            self.assertFalse([a for a in args if a.startswith("DEVICE=") and a != "DEVICE=127.0.0.1:" + peer],
+                             "hw-enroll was given another endpoint than the harness")
             self.assertTrue(exits_within(enrol["child"], 5), "the listener's child survived")
+
+
+class TestP256StagesSettings(unittest.TestCase):
+    def test_no_caller_threshold_reaches_the_probe(self):
+        """p256-stages-exec runs the probe with no caller-chosen pass/fail
+        threshold: P256_STAGES_LIMIT_MS is gone, and the run's only bound is
+        the harness's own cycle cap."""
+        env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+        with tempfile.TemporaryDirectory() as tmp:
+            run = subprocess.run(["make", "-n", "--no-print-directory", "BOARD=atmega2560",
+                                  "p256-stages-exec", "P256_STAGES_LIMIT_MS=98765",
+                                  "BUILD_DIR=" + os.path.join(tmp, "build")],
+                                 cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+        line = [ln for ln in run.stdout.splitlines() if "p256_stages_harness " in ln and "p256_stages.elf" in ln]
+        self.assertTrue(line, run.stdout)
+        self.assertNotIn("98765", line[-1])
+        self.assertTrue(line[-1].rstrip().endswith("p256_stages.elf"), line[-1])
 
 
 if __name__ == "__main__":
