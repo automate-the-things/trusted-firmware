@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
@@ -1055,6 +1056,9 @@ func TestInitAttestationRefusesAnEmptyDeviceIDKey(t *testing.T) {
 	cfg.Attestation = &AttestationConfig{DeviceIDKey: []byte{}}
 	_, err := NewBackend(context.Background(), cfg, newTestDevice(secureElementLink()))
 	require.ErrorIs(t, err, ErrTrustStoreInit)
+	// The refusal renders: an error with no cause must not panic in Error.
+	require.NotPanics(t, func() { _ = err.Error() })
+	assert.Equal(t, ErrTrustStoreInit.Error()+": device id key is empty", err.Error())
 
 	cfg = testConfig()
 	cfg.Attestation = &AttestationConfig{DeviceIDKey: nil}
@@ -1066,18 +1070,33 @@ func TestInitAttestationRefusesAnEmptyDeviceIDKey(t *testing.T) {
 // The pin is P-256 or nothing, as go-xkms holds a provisioning record to: a
 // key on any other curve is refused when the backend is built.
 func TestInitAttestationRefusesANonP256DeviceIDKey(t *testing.T) {
+	want := ErrTrustStoreInit.Error() + ": device id key is not an ECDSA P-256 key"
+	refuse := func(t *testing.T, spki []byte) {
+		t.Helper()
+		cfg := testConfig()
+		cfg.Attestation = &AttestationConfig{DeviceIDKey: spki}
+		_, err := NewBackend(context.Background(), cfg, newTestDevice(secureElementLink()))
+		require.ErrorIs(t, err, ErrTrustStoreInit)
+		// The refusal renders: an error with no cause must not panic in Error.
+		require.NotPanics(t, func() { _ = err.Error() })
+		assert.Equal(t, want, err.Error())
+	}
 	for _, curve := range []elliptic.Curve{elliptic.P224(), elliptic.P384(), elliptic.P521()} {
 		t.Run(curve.Params().Name, func(t *testing.T) {
 			key, err := ecdsa.GenerateKey(curve, rand.Reader)
 			require.NoError(t, err)
 			spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
 			require.NoError(t, err)
-			cfg := testConfig()
-			cfg.Attestation = &AttestationConfig{DeviceIDKey: spki}
-			_, err = NewBackend(context.Background(), cfg, newTestDevice(secureElementLink()))
-			require.ErrorIs(t, err, ErrTrustStoreInit)
+			refuse(t, spki)
 		})
 	}
+	t.Run("Ed25519", func(t *testing.T) {
+		pub, _, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		spki, err := x509.MarshalPKIXPublicKey(pub)
+		require.NoError(t, err)
+		refuse(t, spki)
+	})
 }
 
 // testMeasurement is the application evidence the synthetic alias
