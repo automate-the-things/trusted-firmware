@@ -1364,6 +1364,24 @@ integration-test-boot-enrol:
 	 echo "integration-test-boot-enrol: harness rc=$$harness, hw-enroll rc=$$enrolled (log: $(BOOT_ENROL_LOG))"; \
 	 test $$harness -eq 0 && test $$enrolled -eq 0
 
+## p256-stages-run: the soft root's ATTEST_CERT mint on the 2560 under simavr, cycles per stage (#55 slice 3; P256_STAGES_LIMIT_MS bounds the whole mint)
+# test/bench/p256_stages.c runs the mint's calls from src/crypto/deviceid_p256.c with the application's micro-ecc flags (mk/firmware.mk FW_UECC_CFLAGS); the harness stamps the cycle counter at each stage marker. Test-only: the image is linked nowhere else.
+P256_STAGES_DIR      := $(BUILD_DIR)/bench/p256-stages$(if $(filter-out 0,$(FW_UECC_OPT)),-uecc$(FW_UECC_OPT))
+P256_STAGES_SRCS     := test/bench/p256_stages.c src/crypto/deviceid_p256.c src/crypto/sha256.c \
+                        src/core/secure_zero.c src/third_party/micro-ecc/uECC.c
+P256_STAGES_LIMIT_MS ?= 0
+ifeq ($(BOARD),atmega2560)
+$(P256_STAGES_DIR)/p256_stages.elf: $(P256_STAGES_SRCS)
+	@mkdir -p $(dir $@)
+	@$(ARCH_CC) $(FW_UECC_CFLAGS) -Isrc/crypto -Isrc/core -Iinclude -o $@ $(P256_STAGES_SRCS)
+endif
+$(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c
+	@mkdir -p $(dir $@)
+	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -o $@ $< -lsimavr -lelf
+p256-stages-run:
+	@$(MAKE) --no-print-directory BOARD=atmega2560 $(P256_STAGES_DIR)/p256_stages.elf $(P256_STAGES_DIR)/p256_stages_harness
+	@$(P256_STAGES_DIR)/p256_stages_harness $(P256_STAGES_DIR)/p256_stages.elf $(P256_STAGES_LIMIT_MS)
+
 ## integration-test-boot-prev: BOARD's BOOT_STORE=1 restore from PREV under simavr
 ifneq ($(filter integration-test-boot-prev,$(MAKECMDGOALS)),)
 ifneq ($(BOOT_INT_HAS_PREV),1)
