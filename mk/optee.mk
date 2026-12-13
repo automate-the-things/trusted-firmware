@@ -84,9 +84,21 @@ define optee-cache-check
 	   exit 1;; esac
 endef
 
-## optee-pin: print the pinned OP-TEE release tag (`make -s optee-pin`), CI's cache key for OPTEE_CACHE
+## optee-pin: print the pinned OP-TEE release tag (`make -s optee-pin`)
 optee-pin:
 	@echo $(OPTEE_RELEASE)
+
+## optee-stack-key: print the built stack's cache key (`make -s optee-stack-key`): the release and a hash of every pin and flag the stack build reads
+# CI caches OPTEE_CACHE after optee-tools and optee-qemu under this key, so a
+# change to any pin or flag misses and builds the stack again. The TAs and
+# tfw-ta-check are not in it: optee-qemu rebuilds them from the tree on every
+# run over a restored stack. The flags are hashed as written, not expanded, so
+# the key does not depend on where OPTEE_CACHE is.
+OPTEE_STACK_INPUTS = $(OPTEE_RELEASE) $(OPTEE_MANIFEST_URL) $(OPTEE_MANIFEST_COMMIT) $(OPTEE_MANIFEST_FILE) \
+                     $(OPTEE_GP_CORE_API) $(OPTEE_REPO_URL) $(OPTEE_REPO_TAG) $(OPTEE_REPO_COMMIT) \
+                     $(subst ',,$(value OPTEE_BUILD_FLAGS))
+optee-stack-key:
+	@printf '%s-%s\n' '$(OPTEE_RELEASE)' "$$(printf '%s' '$(OPTEE_STACK_INPUTS)' | sha256sum | cut -c1-12)"
 
 ## optee-tools: check the host packages OP-TEE's build needs, fetch the pinned release and its toolchains into OPTEE_CACHE
 optee-tools:
@@ -252,5 +264,5 @@ $(OPTEE_TOOLS): $(OPTEE_SYNCED)
 	@$(OPTEE_MAKE) toolchains
 	@touch $@
 
-.PHONY: optee-pin optee-tools optee-qemu optee-run integration-test-optee \
+.PHONY: optee-pin optee-stack-key optee-tools optee-qemu optee-run integration-test-optee \
         integration-test-optee-xtest integration-test-optee-tachk

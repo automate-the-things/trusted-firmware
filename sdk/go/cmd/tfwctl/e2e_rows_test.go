@@ -257,6 +257,7 @@ var firmwareRowNeeds = map[string]rowNeed{
 	"TestFirmwareI2C":                                    {caps: tfw.FeatureI2C},
 	"TestFirmwareI2CConfig":                              {caps: tfw.FeatureI2C},
 	"TestFirmwareSPIConfig":                              {caps: tfw.FeatureSPI},
+	"TestFirmwareSPILoopback":                            {caps: tfw.FeatureSPI},
 	"TestFirmwareOneWire":                                {caps: tfw.FeatureOneWire},
 	"TestFirmwarePulseIn":                                {caps: tfw.FeaturePulse},
 

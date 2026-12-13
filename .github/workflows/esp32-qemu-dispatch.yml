@@ -42,6 +42,9 @@ jobs:
       IMAGE_CLASS: ${{ github.event_name == 'push' && 'main' || 'pr' }}
       IMAGE_TRUSTED_CLASS: ${{ github.event_name != 'push' && 'main' || '' }}
       IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+    permissions:            # Tenant CI speed order 12-11: packages: read pulls main's esp32 image from ghcr.io
+      contents: read
+      packages: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
@@ -110,6 +113,11 @@ jobs:
         run: scripts/ci-registry-login.sh
 
       - name: Reuse the esp32 image
+        env:
+          # Tenant CI speed order 12-11: on github.com ensure-image.sh takes
+          # main's build of this content hash from ghcr.io (packages: read)
+          # before it builds; a miss builds, as before.
+          GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}
         run: |
           # v1.29.4 and v1.29.5: Athens first when the runner sets DEVCACHE_GOPROXY
           # and the cache answers, `|` so any error falls through to the public

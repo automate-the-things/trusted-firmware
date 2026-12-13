@@ -34,8 +34,8 @@
  * not carried all the way through.
  */
 const uint8_t tfw_alias_tmpl_prefix[TFW_ALIAS_TBS_PREFIX_LEN] TFW_PROGMEM = {
-    /* TBSCertificate SEQUENCE, 0x018C = 396 bytes of content */
-    0x30, 0x82, 0x01, 0x8C,
+    /* TBSCertificate SEQUENCE, 0x019B = 411 bytes of content */
+    0x30, 0x82, 0x01, 0x9B,
     /* version [0] EXPLICIT INTEGER 2 -- v3, which extensions require */
     0xA0, 0x03, 0x02, 0x01, 0x02,
     /* serialNumber INTEGER, 8 bytes. THE HOLE: see SERIAL_LEN for why the
@@ -77,17 +77,24 @@ const uint8_t tfw_alias_tmpl_prefix[TFW_ALIAS_TBS_PREFIX_LEN] TFW_PROGMEM = {
     /* extensions [3] EXPLICIT SEQUENCE OF Extension, holding exactly two.
      *
      * The first is the TCG DICE Attestation Architecture r23 section 6.1.1
-     * DiceTcbInfo, non-critical, carrying only flags:
+     * DiceTcbInfo, non-critical, carrying flags and vendorInfo:
      *   06 06 67 81 05 05 04 01   tcg-dice-TcbInfo, 2.23.133.5.4.1
-     *   04 05                     extnValue OCTET STRING, wrapping
-     *   30 03                       DiceTcbInfo ::= SEQUENCE {
-     *   87 01 00                      flags [7] IMPLICIT OperationalFlags }
+     *   04 14                     extnValue OCTET STRING, wrapping
+     *   30 12                       DiceTcbInfo ::= SEQUENCE {
+     *   87 01 00                      flags [7] IMPLICIT OperationalFlags,
+     *   88 0D ...                     vendorInfo [8] IMPLICIT OCTET STRING }
      * flags is a BIT STRING with no bit set: this template is the element
      * root's, which does not set notSecure (bit 1). A software root sets it --
-     * 87 02 06 40 -- and SOFT_PREFIX below carries that and the six lengths it
-     * lengthens; the auto provider without an element mints one. There is
-     * no vendorInfo: its content is go-xkms's to define in its DICE profile
-     * (owner ruling 76, CA m502), so the device writes none until it does.
+     * 87 02 06 40 -- and SOFT_PREFIX below carries that, the software root
+     * type and the six lengths they lengthen; the auto provider without an
+     * element mints one.
+     *
+     * vendorInfo names the root type. Its content is exactly the bytes
+     * go-xkms v0.65.0-alpha's RootTypeVendorInfo returns
+     * (pkg/attestation/dice/roottype.go), the DER of an OID:
+     *   hardware  06 0B 2B 06 01 04 01 81 E5 41 65 18 01   1.3.6.1.4.1.29377.101.24.1
+     *   software  06 0B 2B 06 01 04 01 81 E5 41 65 18 02   1.3.6.1.4.1.29377.101.24.2
+     * Every tier but the soft root -- an element, a TPM -- is a hardware root.
      *
      * The second is the evidence:
      *   06 06 67 81 05 05 04 06   tcg-dice-UCCS-evidence, 2.23.133.5.4.6
@@ -100,9 +107,11 @@ const uint8_t tfw_alias_tmpl_prefix[TFW_ALIAS_TBS_PREFIX_LEN] TFW_PROGMEM = {
      * and must not be mistaken for one: a relying party that cannot read the
      * evidence has no business accepting the key it certifies, and a
      * non-critical extension is one a parser may silently drop. */
-    0xA3, 0x81, 0xC2, 0x30, 0x81, 0xBF,
-    0x30, 0x0F, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x05,
-    0x30, 0x03, 0x87, 0x01, 0x00,
+    0xA3, 0x81, 0xD1, 0x30, 0x81, 0xCE,
+    0x30, 0x1E, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x14,
+    0x30, 0x12, 0x87, 0x01, 0x00,
+    0x88, 0x0D, 0x06, 0x0B, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xE5, 0x41,
+    0x65, 0x18, 0x01,
     0x30, 0x81, 0xAB, 0x06, 0x06, 0x67,
     0x81, 0x05, 0x05, 0x04, 0x06, 0x01, 0x01, 0xFF, 0x04, 0x81, 0x9D, 0x30,
     0x81, 0x9A, 0x04, 0x81, 0x97
@@ -114,8 +123,8 @@ const uint8_t tfw_alias_tmpl_prefix[TFW_ALIAS_TBS_PREFIX_LEN] TFW_PROGMEM = {
 /* The claims set is the tail of the TBS, not a patch into it. If that ever
  * stopped being true the template would need room for it and alias.c would
  * need a third hole, so it is asserted rather than remembered. */
-_Static_assert(TBS_PREFIX_LEN == 249u, "the TBS template prefix changed size");
-_Static_assert(TBS_LEN == 400u, "the TBSCertificate changed size");
+_Static_assert(TBS_PREFIX_LEN == 264u, "the TBS template prefix changed size");
+_Static_assert(TBS_LEN == 415u, "the TBSCertificate changed size");
 _Static_assert(TFW_ALIAS_CLAIMS_LEN == TFW_UCCS_LEN,
                "version 1's claims set is uccs.c's");
 _Static_assert(TFW_ALIAS_CLAIMS_OFF_UEID == TFW_UCCS_OFF_UEID
@@ -124,7 +133,7 @@ _Static_assert(TFW_ALIAS_CLAIMS_OFF_UEID == TFW_UCCS_OFF_UEID
 /* The extensions field's constant part: the [3] wrapper, the SEQUENCE OF, the
  * whole DiceTcbInfo Extension, then the evidence Extension, its OID, the
  * critical flag and the three nested length headers down to the claims set. */
-#define TBS_EXT_HEADER_LEN 46u
+#define TBS_EXT_HEADER_LEN 61u
 _Static_assert(TBS_OFF_SPKI + TFW_ALIAS_POINT_LEN
                    == TBS_PREFIX_LEN - TBS_EXT_HEADER_LEN,
                "the public key hole no longer ends where the extensions begin");
@@ -187,27 +196,32 @@ _Static_assert(sizeof tfw_alias_tmpl_steps / sizeof tfw_alias_tmpl_steps[0]
  *
  * TCG DICE Attestation Architecture r23 has a software root set notSecure, bit
  * 1 of OperationalFlags, and as a DER named-bit BIT STRING that is 87 02 06 40:
- * one byte more than the element's 87 01 00. So the DiceTcbInfo, its OCTET
- * STRING, its Extension, the SEQUENCE OF, [3] and the TBS each grow by one, and
- * the certificate with them. Those are the only bytes that differ: the TBS
- * header first, then the extensions down to the end of the DiceTcbInfo
- * Extension. Everything else is the TBS prefix's, so the two cannot drift apart.
+ * one byte more than the element's 87 01 00. Its vendorInfo names the software
+ * root type, the same length as the element's hardware one. So the
+ * DiceTcbInfo, its OCTET STRING, its Extension, the SEQUENCE OF, [3] and the
+ * TBS each grow by one, and the certificate with them. Those are the only
+ * bytes that differ: the TBS header first, then the extensions down to the end
+ * of the DiceTcbInfo Extension. Everything else is the TBS prefix's, so the two
+ * cannot drift apart.
  */
 const uint8_t tfw_alias_tmpl_soft_prefix[TFW_ALIAS_SOFT_PREFIX_LEN] TFW_PROGMEM = {
-    0x30, 0x82, 0x01, 0x8D,
-    0xA3, 0x81, 0xC3, 0x30, 0x81, 0xC0,
-    0x30, 0x10, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x06,
-    0x30, 0x04, 0x87, 0x02, 0x06, 0x40
+    0x30, 0x82, 0x01, 0x9C,
+    0xA3, 0x81, 0xD2, 0x30, 0x81, 0xCF,
+    0x30, 0x1F, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x15,
+    0x30, 0x13, 0x87, 0x02, 0x06, 0x40,
+    /* vendorInfo: RootTypeVendorInfo's software OID, 1.3.6.1.4.1.29377.101.24.2 */
+    0x88, 0x0D, 0x06, 0x0B, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xE5, 0x41,
+    0x65, 0x18, 0x02
 };
 
 #define SOFT_TBS_HDR_LEN 4u   /* 30 82 hi lo */
-#define SOFT_TCB_EXT_LEN 24u  /* [3], SEQUENCE OF, the DiceTcbInfo Extension */
+#define SOFT_TCB_EXT_LEN 39u  /* [3], SEQUENCE OF, the DiceTcbInfo Extension */
 #define SOFT_TBS_LEN     TFW_ALIAS_SOFT_TBS_LEN
 _Static_assert(sizeof tfw_alias_tmpl_soft_prefix
                    == SOFT_TBS_HDR_LEN + SOFT_TCB_EXT_LEN,
                "the software root's template changed size");
-_Static_assert(SOFT_TBS_LEN == 401u, "the software root's TBS changed size");
-/* The element's counterpart of SOFT_TCB_EXT_LEN is the 23 bytes between the
+_Static_assert(SOFT_TBS_LEN == 416u, "the software root's TBS changed size");
+/* The element's counterpart of SOFT_TCB_EXT_LEN is the 38 bytes between the
  * key and the evidence Extension; the software root's replaces exactly those. */
 _Static_assert(TBS_OFF_SPKI + TFW_ALIAS_POINT_LEN + SOFT_TCB_EXT_LEN - 1u
                    == TFW_ALIAS_TBS_OFF_UCCS_EXT,

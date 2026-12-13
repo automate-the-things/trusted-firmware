@@ -645,12 +645,12 @@ class BalancedPool(unittest.TestCase):
     as the runner runs it, against a fake API that answers run and job lists
     by URL (run 100 is this run). Every test also asserts a case on the
     other side of its boundary, so an unconditional hosted pick fails it.
-    v1.85.2 (ruling 1914): hosted first; RUN_D is 5, the workflow's value,
+    v1.85.2 (ruling 1914): hosted first; RUN_D is 5 (the workflow sets 10),
     unless a case sets it. A case that tests something other than the pool
     choice puts hosted at its share (h=10) so the Dells are still chosen."""
 
     def balance(self, routes, hs="10", c1="10", c2="10", event="push", head="", ref="refs/heads/main",
-                extra_env=None):
+                extra_env=None, rc=0):
         run = step_run(CI, "Balanced runner pool (ruling 1137)")
         with tempfile.TemporaryDirectory() as d:
             bindir = os.path.join(d, "bin")
@@ -681,7 +681,7 @@ class BalancedPool(unittest.TestCase):
                 outputs = f.read()
             with open(paths["log"], encoding="utf-8") as f:
                 calls = f.read().splitlines()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
         self.assertNotIn(TOKEN, r.stdout + r.stderr)
         return r.stdout, outputs, calls
 
@@ -697,29 +697,64 @@ class BalancedPool(unittest.TestCase):
         for s in says:
             self.assertIn(s, out)
 
-    # V. ci-template v1.64 (DS-10938, the template's runner-select-tests.py
-    # part V): hosted unless CI_RUNNER_POOL is `balanced`, with a ::notice and
-    # no API call; `balanced` is the v1.63 selection every other case sets.
+    # V. ci-template v1.86.1 (owner order 12-11, ruling 1959; the template's
+    # runner-select-tests.py parts V and T): CI_RUNNER_POOL is hosted,
+    # self-hosted or balanced. Any other value, unset or empty included,
+    # fails preflight with an ::error::, no output and no API call (v1.64
+    # made it hosted). `balanced` is the selection every other case sets.
 
     QREF = "refs/heads/gh-readonly-queue/main/pr-1-0123456789abcdef0123456789abcdef01234567"
 
-    def assert_v64_hosted(self, pool_value, **kw):
-        out, outputs, calls = self.balance(pool(h=9, s1=0), extra_env={"POOL": pool_value}, **kw)
-        self.assertEqual(outputs, HOSTED_OUT, out)
-        self.assertIn("ci-template v1.64", out)
+    def assert_v861_refused(self, pool_value, **kw):
+        out, outputs, calls = self.balance(pool(h=9, s1=0), extra_env={"POOL": pool_value}, rc=1, **kw)
+        self.assertEqual(outputs, "", out)
+        self.assertIn("::error::runner selection: CI_RUNNER_POOL=", out)
+        self.assertIn("is not hosted, self-hosted or balanced", out)
         self.assertEqual(calls, [], out)
 
-    def test_v64_pool_unset_push_to_main_is_hosted(self):
-        self.assert_v64_hosted(None)
+    def test_v861_pool_unset_push_to_main_fails(self):
+        self.assert_v861_refused(None)
 
-    def test_v64_pool_empty_pull_request_is_hosted(self):
-        self.assert_v64_hosted("", event="pull_request", head="o/r", ref="refs/pull/1/merge")
+    def test_v861_pool_empty_pull_request_fails(self):
+        self.assert_v861_refused("", event="pull_request", head="o/r", ref="refs/pull/1/merge")
 
-    def test_v64_pool_unset_merge_group_is_hosted(self):
-        self.assert_v64_hosted(None, event="merge_group", ref=self.QREF)
+    def test_v861_pool_unset_merge_group_fails(self):
+        self.assert_v861_refused(None, event="merge_group", ref=self.QREF)
 
-    def test_v64_pool_other_value_is_hosted(self):
-        self.assert_v64_hosted("selfhosted")
+    def test_v861_pool_other_value_fails(self):
+        for v in ("selfhosted", "self_hosted", "Balanced", "balanced ", "HOSTED"):
+            with self.subTest(pool=v):
+                self.assert_v861_refused(v)
+
+    def test_v861_hosted_runs_every_job_hosted_with_no_call(self):
+        for kw in ({}, dict(event="pull_request", head="o/r", ref="refs/pull/1/merge"),
+                   dict(event="merge_group", ref=self.QREF)):
+            with self.subTest(**kw):
+                out, outputs, calls = self.balance(pool(h=10, s1=0), extra_env={"POOL": "hosted"}, hs="", c1="", c2="", **kw)
+                self.assertEqual(outputs, HOSTED_OUT, out)
+                self.assertIn("CI_RUNNER_POOL=hosted", out)
+                self.assertEqual(calls, [], out)
+
+    def test_v861_self_hosted_runs_every_job_self_hosted_with_no_call(self):
+        for kw in ({}, dict(event="pull_request", head="o/r", ref="refs/pull/1/merge")):
+            with self.subTest(**kw):
+                out, outputs, calls = self.balance(pool(h=0, s1=10, s2=10), extra_env={"POOL": "self-hosted"},
+                                                   hs="", c1="", c2="", **kw)
+                self.assertEqual(outputs, SELF_OUT, out)
+                self.assertIn("CI_RUNNER_POOL=self-hosted", out)
+                self.assertEqual(calls, [], out)
+        # A fork's pull request stays hosted under self-hosted.
+        out, outputs, calls = self.balance(pool(h=0), extra_env={"POOL": "self-hosted"}, event="pull_request", head="fork/r")
+        self.assertEqual(outputs, HOSTED_OUT, out)
+        self.assertEqual(calls, [], out)
+
+    def test_v861_balanced_needs_its_caps(self):
+        for kw in (dict(c1=""), dict(c2="0"), dict(hs="x")):
+            with self.subTest(**kw):
+                out, outputs, calls = self.balance(pool(h=10), rc=1, **kw)
+                self.assertEqual(outputs, "", out)
+                self.assertIn("::error::runner selection: CI_RUNNER_POOL=balanced needs", out)
+                self.assertEqual(calls, [], out)
 
     def test_v64_balanced_keeps_the_v1_63_selection(self):
         out, outputs, _ = self.balance(pool(h=10, s1=0), extra_env={"POOL": "balanced"})
@@ -1047,7 +1082,7 @@ class QueueAgeOverflow(unittest.TestCase):
     PUBLIC = {"PRIVATE": "false", "OW": "90"}
     PRIVATE = {"PRIVATE": "true", "OW": "90"}
     SELF_BACKLOG = "two-way overflow (v1.79), self-hosted backlogged"
-    HOSTED_BACKLOG = "hosted backlogged (v1.86.0)"
+    HOSTED_BACKLOG = "hosted backlogged (v1.86.1)"
     HF = BalancedPool.HF
 
     @staticmethod
@@ -1097,15 +1132,20 @@ class QueueAgeOverflow(unittest.TestCase):
         self.assert_pick("hosted", self.win(*young, aged("queued", SH_BIGDISK, 120)), [self.SELF_BACKLOG],
                          extra_env=self.PUBLIC)
 
-    def test_an_old_job_in_progress_is_no_wait_and_an_old_hosted_queue_stays_hosted(self):
-        # Hosted at its share (9 in progress and the old queued one). v1.86.0:
-        # a hosted backlog with no self-hosted backlog keeps the run hosted
-        # (the hosted limit ramps only while hosted jobs wait); v1.79 sent it
-        # self-hosted.
+    def test_an_old_job_in_progress_is_no_wait_and_an_old_hosted_queue_overflows_self_hosted(self):
+        # Hosted at its share (9 in progress and the old queued one). v1.86.1
+        # (owner order 12-11): a hosted backlog with no self-hosted backlog
+        # and the self-hosted pools under their caps sends the run
+        # self-hosted (v1.86.0 kept it hosted).
         routes = pool(h=9, extra=[aged("in_progress", SH_BIGDISK, 5000), aged("queued", HOSTED_LABELS, 5000)])
-        self.assert_pick("hosted", routes, [self.HOSTED_BACKLOG, "oldest queued bigdisk 0s, bigdisk-docker 0s",
-                                            "ramps only while hosted jobs wait"],
+        self.assert_pick("self", routes, [self.HOSTED_BACKLOG, "oldest queued bigdisk 0s, bigdisk-docker 0s",
+                                          "under their caps"],
                          extra_env=self.PUBLIC)
+        # With bigdisk at its cap it is no longer the backlog overflow.
+        routes = pool(h=9, s1=10, extra=[aged("queued", HOSTED_LABELS, 5000)])
+        out, outputs, _ = self.balance(routes, extra_env=self.PUBLIC)
+        self.assertNotIn(self.HOSTED_BACKLOG, out)
+        self.assertIn("both pools full", out)
         # v1.85.2: below its share a queued hosted job is no backlog (matrix
         # legs held by max-parallel), so the run goes hosted first.
         routes = pool(h=3, extra=[aged("in_progress", SH_BIGDISK, 5000)] + [aged("queued", HOSTED_LABELS, 120)] * 3)

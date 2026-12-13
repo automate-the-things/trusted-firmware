@@ -72,7 +72,9 @@ Over the commands on main (`src/core/commands.def`, [api.md](api.md)):
 3. It sends `OTA_AUTH` (`0x6F`), the row key's 64-byte ES256 signature over
    the action, the measurement and the version, then `OTA_ACTIVATE` (`0x6D`).
    On the ATmega2560's element tier the application checks the manifest there,
-   before it writes the authorization. Serial only today.
+   before it writes the authorization. This leg runs over serial or TCP
+   (owner ruling 1881 TF-1); the `OTA_AUTH` holds only on the connection it
+   came on, so the `OTA_ACTIVATE` it authorizes goes on the same one.
 4. At the next reset tfw-boot checks the activate authorization, the trailer's
    board id, the image signature and the floor, copies or swaps the image in,
    arms the watchdog and boots it once on trial. The application calls
@@ -146,7 +148,7 @@ every other item is unmet on main ([engineering.md](engineering.md)).
 3. The ATmega2560 application's size with the manifest check, measured before and after on the CI image. Done: measured at f2e8d4e3 ("Measurements" below; [engineering.md](engineering.md), "The row on main").
 4. The manifest check on the 328P and 32U4. Ruled: not on these parts (owner queue 176, option (a)). Both applications link `ota_manifest_none.c`, and `make` refuses `OTA_MANIFEST=1` on `BOARD=atmega328p` and `BOARD=atmega32u4` (`mk/firmware.mk`; `scripts/test_manifest_refused.py`).
 5. The manifest check on the soft tier, with a home for its verification key (question 5).
-6. `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP, the authorization ending with its connection (question 4). The scope's docs and host tests are done (`test/unit/test_ota_hold_link.c`, `TestE2EOTAAuthSessionEndsWithItsConnection`); admitting the three over TCP is still with the owner (item 48).
+6. `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP, the authorization ending with its connection (question 4). The scope's docs and host tests are done (`test/unit/test_ota_hold_link.c`, `TestE2EOTAAuthSessionEndsWithItsConnection`); done: owner ruling 1881 TF-1 (2026-12-09) admits the three over TCP (`src/proto/link_eth.c`), and the transport drops the authorization when a frame comes on another connection (`tfw_link_new_conn`; `TestE2EOTAControlOverTCPNeedsASessionOfItsOwn`).
 7. The ATmega2560 row with both OTA in boot and the store, or link files that pick one update path per image (question 6). Done: one update path per image, decided 2026-10-26, and `make bootloader` refuses a 2560 build with both ([architecture.md](architecture.md), "The 2560 with OTA and the store").
 8. The stale `MARK` after a UART update, closed before any row links both a boot session and the store (question 7). Done: closed by one update path per image (question 6): no row links both. A future row that does takes option 3, the boot taking a staged image only when the platform block says the application staged one.
 9. Every bench board reflashed with an image whose trailer carries its board id.
@@ -181,7 +183,7 @@ Each is already open in the docs named. This page only gathers them.
 1. The 328P and 32U4 application budget, 28 672 against the 16 384 policy line, and how the 32U4's restore fits a 4 KB boot section (ADR open question 1, ruled for the 328P: option (a), no restore; [architecture.md](architecture.md), "The store on the 4 KB parts").
 2. The external store's select: decided 2026-10-26 under ruling 109 (#52 comment 152690), D8 on every AVR board (ADR open question 2; architecture.md, "The selects").
 3. The ATtiny85: decided 2026-10-26 under ruling 109 (#52 comment 152690), the one board without OTA (ADR open question 3).
-4. The authorization's scope on TCP: decided 2026-10-26 under ruling 109 (Software, #257), it ends with its connection as well as at reset; docs and host tests done. Whether the ATmega2560's activate and confirm move to TCP is still with the owner (item 48) (ADR open question 8; [engineering.md](engineering.md), the TCP open question).
+4. The authorization's scope on TCP: decided 2026-10-26 under ruling 109 (Software, #257), it ends with its connection as well as at reset; docs and host tests done. Activate and confirm over TCP: ruled by owner ruling 1881 TF-1 (2026-12-09), admitted (ADR open question 8; [engineering.md](engineering.md#ota_activate-and-ota_confirm-over-tcp)).
 5. One key per board id for both the trailer and the manifest, and whether the soft tier gets a stored key to check the manifest (ADR open question 4; engineering.md).
 6. The 2560 with OTA and the store: decided 2026-10-26, one update path per image, which the build now enforces (architecture.md, "The 2560 with OTA and the store").
 7. The stale `MARK` after a UART update: decided 2026-10-26 under ruling 109 (#52 comment 152690). One update path per image (question 6) closes it today; a future row with both a boot session and the store takes option 3 (architecture.md, "A stale mark after a UART update").

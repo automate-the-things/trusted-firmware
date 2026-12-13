@@ -14,6 +14,8 @@
  */
 
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "unity.h"
 #include "boot_hal_mock.h"
@@ -777,6 +779,66 @@ static void test_an_activate_signature_does_not_confirm(void)
                           tfw_l0_confirmed(tr.measurement, tr.image_version, rec));
 }
 
+/* Golden ESP32 tfw_auth records (docs/public-surfaces.md), named with the
+ * release whose application wrote them: the image key's public half (64
+ * bytes), the trial image's measurement (32) and image_version (4, little
+ * endian), the activate authorization in mode 0 and in mode 1
+ * (TFW_BOOT_AUTH_LEN each), then the confirm request (TFW_BOOT_CONFIRM_LEN).
+ * The current L0 gate must take each with that key, or a device updated from
+ * that release is refused its activate or fails its trial.
+ * TFW_RECORD_BOOT_GOLDENS=<release> writes this build's under that name first. */
+static const char *const AUTH_GOLDENS[] = {
+    "v0.4.0-alpha-esp32-auth.bin",
+};
+
+#define AUTH_GOLDEN_O_REC  (64u + 32u + 4u)
+#define AUTH_GOLDEN_LEN    (AUTH_GOLDEN_O_REC + 2u * TFW_BOOT_AUTH_LEN + TFW_BOOT_CONFIRM_LEN)
+
+static void test_every_golden_esp32_auth_record_is_taken(void)
+{
+    const char        *rel = getenv("TFW_RECORD_BOOT_GOLDENS");
+    static uint8_t     g[AUTH_GOLDEN_LEN + 1u];
+    char               path[512];
+    size_t             i;
+    size_t             n;
+    FILE              *f;
+    tfw_boot_trailer_t tr;
+    const uint8_t     *rec;
+
+    TEST_ASSERT_EQUAL_UINT(1u, TFW_BOOT_RECORDS_VERSION);
+    if (rel != NULL) {
+        memcpy(g, tfw_boot_p256_key, 64u);
+        memcpy(&g[64], digest, 32u);
+        tfw_boot_wr_u32(&g[96], 3u);
+        auth_record(&g[AUTH_GOLDEN_O_REC], digest, 3u, 0u, 0u, image_key);
+        auth_record(&g[AUTH_GOLDEN_O_REC + TFW_BOOT_AUTH_LEN], digest, 3u, 1u, 1u, image_key);
+        confirm_record(&g[AUTH_GOLDEN_O_REC + 2u * TFW_BOOT_AUTH_LEN], digest, 3u, image_key);
+        snprintf(path, sizeof path, "%s/%s-esp32-auth.bin", BOOT_RECORDS_GOLDEN_DIR, rel);
+        f = fopen(path, "wb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+        TEST_ASSERT_EQUAL_UINT(AUTH_GOLDEN_LEN, fwrite(g, 1u, AUTH_GOLDEN_LEN, f));
+        fclose(f);
+    }
+    for (i = 0u; i < sizeof AUTH_GOLDENS / sizeof AUTH_GOLDENS[0]; i++) {
+        snprintf(path, sizeof path, "%s/%s", BOOT_RECORDS_GOLDEN_DIR, AUTH_GOLDENS[i]);
+        f = fopen(path, "rb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+        n = fread(g, 1u, sizeof g, f);
+        fclose(f);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(AUTH_GOLDEN_LEN, n, path);
+
+        memcpy(tfw_boot_p256_key, g, 64u);
+        memset(&tr, 0, sizeof tr);
+        memcpy(tr.measurement, &g[64], 32u);
+        tr.image_version = tfw_boot_rd_u32(&g[96]);
+        rec = &g[AUTH_GOLDEN_O_REC];
+        TEST_ASSERT_EQUAL_INT_MESSAGE(TFW_OK, tfw_l0_authorized(&tr, rec), path);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(TFW_OK, tfw_l0_authorized(&tr, rec + TFW_BOOT_AUTH_LEN), path);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(TFW_OK,
+            tfw_l0_confirmed(tr.measurement, tr.image_version, rec + 2u * TFW_BOOT_AUTH_LEN), path);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -824,5 +886,6 @@ int main(void)
     RUN_TEST(test_another_images_confirm_request_is_unconfirmed);
     RUN_TEST(test_a_confirm_request_by_another_key_is_unconfirmed);
     RUN_TEST(test_an_activate_signature_does_not_confirm);
+    RUN_TEST(test_every_golden_esp32_auth_record_is_taken);
     return UNITY_END();
 }

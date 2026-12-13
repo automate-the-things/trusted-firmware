@@ -116,6 +116,9 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    template walker, the UCCS encoder and the PSA Crypto provider, and at
    3.5 KiB of flash by either figure it comes in under the plan's estimate
    (4 to 6 KB).
+   The STM32H573I-DK secure image those figures measure keeps TF-M's own
+   crypto configuration: #608 slice 9a changes the QEMU smoke's build only
+   (below).
    The row #590 `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
    world: it is kept, frozen, as the SAU and NSC fixture QEMU mps2-an505 runs
    (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
@@ -126,6 +129,62 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    ADR's remaining slice 6 (`docs/multi-arch/adr-stm32h573i-dk-onboarding.md`).
    Owner ruling 1881 (2026-12-09) allows TZEN and the secure watermark to be
    set and regressed on the dev board; nothing permanent.
+
+   Q4 (ADR #15 open question 11; #608 slice 9a): TF-M's own `arm/mps2/an521`
+   platform is the upstream one QEMU models (`mps2-an521`, the
+   `qemu-system-arm` of the toolchain image), so the partition runs under
+   emulation with no platform code of ours. The tfm-secure job's
+   "DICE smoke on QEMU mps2-an521" step runs `scripts/tfm-qemu-smoke.sh`,
+   which builds that platform with the
+   development inputs (`scripts/tfm-build.sh --dev-inputs arm/mps2/an521`,
+   reusing the job's fetch), builds the non-secure smoke image
+   `test/tfm/ns_dice_smoke` against its `api_ns` export, signs it with TF-M's
+   wrapper and boots BL2, the secure image and the smoke image with
+   `scripts/tfm-qemu-run.sh`. The smoke calls `DEVICEID_PUB` and `ATTEST`
+   through `psa_call` and passes only on `tfw-dice-smoke: PASS`, the key
+   matching the one `make tfm-smoke-expected` derives on the host from the
+   same development inputs. CI's tfm-secure job runs the smoke; its result
+   is Q4's answer, and this page gives none before that job has passed.
+   profile_medium has no deterministic ECDSA (its P-256 signing is p256-m's
+   randomized one), which the partition signs with, so without it `ATTEST`
+   answers `TFW_ERR_CRYPTO`. For the smoke build only, `scripts/tfm-build.sh`
+   passes `-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH` with
+   `src/tz/tfm/crypto_extra_config.h` (`PSA_WANT_ALG_DETERMINISTIC_ECDSA`) when
+   the platform is `arm/mps2/an521`. TF-M v2.3.1 declares the variable empty
+   in `config/config_base.cmake:198` and reads it in
+   `secure_fw/partitions/crypto/CMakeLists.txt:129`, which turns it into
+   `TF_PSA_CRYPTO_USER_CONFIG_FILE` for TF-PSA-Crypto; the platform's
+   `platform/ext/target/arm/mps2/an521/config.cmake` does not set it. The
+   STM32H573I-DK build gets no extra configuration, so its `ATTEST` under
+   TF-M is unchanged by this slice; changing the production secure crypto is
+   a separate change.
+   `scripts/test_tfm_qemu_run.py` tests the run script with a stub QEMU.
+
+   Our firmware is TF-M's non-secure image on QEMU mps2-an521 (#608 slice 9):
+   `make tfm-ns-image BOARD=mps2-an505 TFM_WORK=...` reads the non-secure
+   code and data region from the TF-M build in `TFM_WORK`
+   (`scripts/tfm-ns-layout.sh`, through the preprocessor with the build's
+   `CMakeCache.txt`), links the firmware there with `TFM_NS=1` (the DICE
+   partition's client answers the attestation commands), and signs its
+   `.bin` with TF-M's `wrapper.py` as slice 9a's smoke image is signed,
+   writing `TFM_WORK/tfw-ns/tfw_ns_signed.bin` and printing its SHA-256. The
+   key is the TF-M checkout's non-secure development key
+   (`bl2/ext/mcuboot/root-EC-P256_1.pem`), public in TF-M's tree: never a
+   provisioned one, and none of ours is made. Slice 9a's script boots it as
+   `scripts/tfm-qemu-run.sh bl2.axf tfm_s_signed.bin tfw_ns_signed.bin@<NS slot>`.
+   With `TFM_NS=1` the image runs Non-secure: its startup stops the
+   Non-secure watchdog (0x4008_1000), not the Secure one, and writes no SAU,
+   NSACR or Secure-alias SCB register. Decided: NS aliases under
+   `TFM_NS=1` (ruling 109). `boards/mps2-an505/board_profile.h` then puts
+   TIMER0 at its Non-secure alias 0x4000_0000, the application region at
+   TF-M's `NS_CODE_START` (passed in as `TFW_MPS2_TFM_NS_CODE_START`), and
+   the platform block (0x281F_F000) and the image store (0x281B_D000,
+   264 KiB) at the top of TF-M's Non-secure data, 0x2810_0000 to
+   0x281F_FFFF (TF-M an521 `region_defs.h`, `target_cfg.c`); `RAM_END`
+   stops below them. The Secure aliases' plain NS twins would still fault:
+   0x2800_0000 is TF-M's Secure data and the SRAM3 MPC above 0x2820_0000 is
+   left Secure. `test_mps2_map_ns` and `test_mps2_map_s` (`make host-test`)
+   pin both maps. `TFM_NS=0` builds as before.
 3. **cppcheck on the Cortex-M HAL** (#14 follow-up "the lint gates"): done.
    `make lint` already ran it, one run per `LINT_ARCH_RUNS` board with
    `-Isrc/hal/cortex-m` and that board's header; each run now prints its

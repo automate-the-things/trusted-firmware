@@ -163,6 +163,16 @@ difference.
 | esp32-p4 | UDS / HMAC DICE identity (`hmac-p256`) | owner | needs the UDS written to an eFuse key block (CA 583) |
 | esp32 | the ESP-IDF port on the P4 | verified 2026-11-17 in part | the rows above; the rest as the `esp32-p4` lines |
 
+SPI loopback (#569, not yet run): the SPI line above moves only on a
+recorded transfer. The bench wiring is one jumper from GPIO46 (MOSI) to
+GPIO47 (MISO), with nothing else on the bus; GPIO48 (SCK) stays free. The
+scenario `TestFirmwareSPILoopback` configures mode 0 at the slowest divider,
+sends `a5 5a 00 ff 3c` with GPIO33 (pin 12) as the select, MSB first and then
+LSB first, and asserts each transfer reads back the bytes sent. It skips
+unless the bench declares the jumper with `HW_SPI_LOOPBACK=1`:
+
+`make hw-test BOARD=esp32p4-poe PORT=<dev> HW_SPI_LOOPBACK=1 HW_TEST_RUN='^TestFirmwareSPILoopback$'`
+
 Run 2026-11-19 (#561) on the HIL-0 image of "Building and HIL-0": `make
 esp32-build BOARD=esp32p4-poe CRYPTO=none
 ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, built from the merge

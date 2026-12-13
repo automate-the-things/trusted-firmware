@@ -199,9 +199,10 @@ is on; two builds of one commit gave the same image digest.
   (`ARCH_UPDATE_REQUEST := none`), not silently turned into a soft reset: it
   asks for a bootloader session this bootloader never opens.
 - **Anti-rollback is on in QEMU only.** The esp32c3 QEMU machine runs ESP-IDF's
-  anti-rollback on its file-backed eFuses; no board does. Which releases
-  advance a board's eFuse floor is the owner's decision, and no eFuse is
-  burned until it is made.
+  anti-rollback on its file-backed eFuses; no board does. No release
+  advances a board's eFuse floor, and no eFuse is burned, before the first v1
+  production release candidate, after a fuse simulation tier (owner ruling
+  1881).
 - **The EEPROM capability wears a flash sector per write**, about 100 000
   cycles. Acceptable for configuration; not for counters.
 - **The wire is unauthenticated on a network,** as it is on a serial cable,

@@ -206,6 +206,10 @@ TEEC_Result TEEC_InvokeCommand(TEEC_Session *session, uint32_t commandID,
         *returnOrigin = tfw_gp_mock.force_origin;
         return tfw_gp_mock.force_rc;
     }
+    if (commandID < 32u && (tfw_gp_mock.skip_cmds & (1u << commandID)) != 0u) {
+        *returnOrigin = TEEC_ORIGIN_TRUSTED_APP;
+        return TEEC_SUCCESS;
+    }
     tfw_gp_to_ta(operation, params);
     tfw_gp_client(session->login, &session->client);
     rc = TA_InvokeCommandEntryPoint(session->ta, commandID, tfw_gp_types(operation), params);
