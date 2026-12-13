@@ -9,15 +9,15 @@
 // true, and this file is why sdk/go never needs to change for it.
 module github.com/jeremyhahn/trusted-firmware/xkms
 
-go 1.27.4
+go 1.27.5
 
-// The versions below are the module graph go-xkms v0.65.0-alpha resolved. They
+// The versions below are the module graph go-xkms v0.67.0-alpha resolved. They
 // are listed here so the graph is pruned (every module's go.mod is not needed
 // to build), which is what lets this module build from a populated module cache
 // with GOPROXY=off.
 require (
 	github.com/gorilla/mux v1.8.1
-	github.com/jeremyhahn/go-xkms v0.65.0-alpha
+	github.com/jeremyhahn/go-xkms v0.67.0-alpha
 	github.com/jeremyhahn/trusted-firmware/sdk/go v0.5.0-alpha
 	github.com/stretchr/testify v1.12.1
 )
@@ -71,14 +71,10 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sts v1.54.0 // indirect
 	github.com/aws/smithy-go v1.28.13 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
-	github.com/bytedance/gopkg v0.1.4 // indirect
-	github.com/bytedance/sonic v1.15.5 // indirect
-	github.com/bytedance/sonic/loader v0.5.3 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/chewxy/math32 v1.12.0 // indirect
 	github.com/cloudflare/circl v1.6.5 // indirect
-	github.com/cloudwego/base64x v0.1.7 // indirect
 	github.com/cncf/xds/go v0.0.0-20260202195803-dba9d589def2 // indirect
 	github.com/cockroachdb/apd/v3 v3.2.3 // indirect
 	github.com/cockroachdb/crlib v0.0.0-20261124235842-79757bfad8dc // indirect
@@ -94,28 +90,22 @@ require (
 	github.com/dolthub/go-mysql-server v0.20.1-0.20260812191550-bda99d66b4bf // indirect
 	github.com/dolthub/jsonpath v0.0.2-0.20260807003725-336cd89c1c76 // indirect
 	github.com/dolthub/vitess v0.0.0-20260728212736-0542037326d7 // indirect
+	github.com/dunglas/httpsfv v1.1.1 // indirect
 	github.com/envoyproxy/go-control-plane/envoy v1.40.0 // indirect
 	github.com/envoyproxy/protoc-gen-validate v1.3.3 // indirect
 	github.com/felixge/httpsnoop v1.1.0 // indirect
 	github.com/flynn/noise v1.1.0 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
 	github.com/fxamacker/cbor/v2 v2.10.0 // indirect
-	github.com/gabriel-vasile/mimetype v1.4.16 // indirect
 	github.com/getsentry/sentry-go v0.50.0 // indirect
-	github.com/gin-contrib/sse v1.2.1 // indirect
-	github.com/gin-gonic/gin v1.12.0 // indirect
 	github.com/go-chi/chi/v5 v5.5.0 // indirect
 	github.com/go-jose/go-jose/v4 v4.1.9 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
-	github.com/go-playground/locales v0.14.2 // indirect
-	github.com/go-playground/universal-translator v0.18.2 // indirect
-	github.com/go-playground/validator/v10 v10.30.6 // indirect
 	github.com/go-viper/mapstructure/v2 v2.5.0 // indirect
 	github.com/go-webauthn/webauthn v0.18.2 // indirect
 	github.com/go-webauthn/x v0.4.1 // indirect
 	github.com/goccy/go-json v0.12.0 // indirect
-	github.com/goccy/go-yaml v1.19.2 // indirect
 	github.com/gogo/protobuf v1.3.2 // indirect
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
@@ -143,24 +133,22 @@ require (
 	github.com/hashicorp/vault/api v1.23.0 // indirect
 	github.com/jackc/pgx/v5 v5.13.0 // indirect
 	github.com/jeremyhahn/go-codec v1.5.1-alpha // indirect
-	github.com/jeremyhahn/go-enclave v0.8.0-alpha // indirect; held: v0.11.1-alpha (DS-7466) removes enclave.MemoryEnclave and NewMemoryEnclave, which go-xkms v0.65.0-alpha (pkg/pintpm2), go-quicraft v0.22.0-alpha and go-truststrap v0.6.0-alpha still call; go-xkms v0.65.0-alpha requires v0.8.0-alpha
+	github.com/jeremyhahn/go-enclave v0.13.0-alpha // indirect
 	github.com/jeremyhahn/go-frost v0.3.1-alpha // indirect
-	github.com/jeremyhahn/go-objstore v0.4.0-alpha // indirect; held: v0.9.1-alpha (DS-7466) raises go-enclave past v0.8.0-alpha, which breaks go-quicraft v0.22.0-alpha (enclave.NewMemoryEnclave); go-xkms v0.65.0-alpha requires v0.4.0-alpha
-	github.com/jeremyhahn/go-qrdb v0.51.0-alpha // indirect; held: v0.58.1-alpha (DS-7466) removes qrdbsdk.NewMemoryStorage and NewFileStorage, which go-xkms v0.65.0-alpha (pkg/storage/qrdb) still calls; go-xkms v0.65.0-alpha requires v0.51.0-alpha
-	github.com/jeremyhahn/go-qrdb/sdk/go v0.51.0-alpha // indirect; held: v0.58.1-alpha (DS-7466) removes NewMemoryStorage and NewFileStorage, which go-xkms v0.65.0-alpha (pkg/storage/qrdb) still calls; go-xkms v0.65.0-alpha requires v0.51.0-alpha
-	github.com/jeremyhahn/go-quicraft v0.22.0-alpha // indirect; held: v0.24.3-alpha (DS-7466) requires go-enclave v0.10.0-alpha, which breaks go-truststrap v0.6.0-alpha (enclave.MemoryEnclave); go-xkms v0.65.0-alpha requires v0.22.0-alpha
-	github.com/jeremyhahn/go-truststrap v0.6.0-alpha // indirect; held: v0.7.1-alpha (DS-7466) raises go-enclave past v0.8.0-alpha, which breaks go-quicraft v0.22.0-alpha (enclave.NewMemoryEnclave); go-xkms v0.65.0-alpha requires v0.6.0-alpha
-	github.com/jeremyhahn/go-xkms/sdk/go v0.65.0-alpha // indirect
+	github.com/jeremyhahn/go-objstore v0.9.2-alpha // indirect
+	github.com/jeremyhahn/go-qrdb v0.58.7-alpha // indirect
+	github.com/jeremyhahn/go-qrdb/sdk/go v0.58.7-alpha // indirect
+	github.com/jeremyhahn/go-quicraft v0.24.3-alpha // indirect; held: v1.0.0-rc.1 and v1.0.0-rc.2 add a ...quicraft.ConfigChangeOption parameter to raft.HostAdapter.RequestAddNodeWithIdentity, so it no longer implements service.AdminHost in go-qrdb v0.58.7-alpha (pkg/server, tenant_host.go), which go-xkms v0.67.0-alpha (pkg/xkms, via go-qrdb/sdk/go/server) imports; go-xkms v0.67.0-alpha requires v0.24.3-alpha
+	github.com/jeremyhahn/go-truststrap v0.7.1-alpha // indirect
+	github.com/jeremyhahn/go-xkms/sdk/go v0.67.0-alpha // indirect
 	github.com/jeroenrinzema/psql-wire v0.20.0 // indirect
 	github.com/jmespath/go-jmespath v0.4.0 // indirect
-	github.com/json-iterator/go v1.1.12 // indirect
 	github.com/kevinburke/ssh_config v1.6.0 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/klauspost/cpuid/v2 v2.4.2 // indirect
 	github.com/kr/pretty v0.3.1 // indirect
 	github.com/kr/text v0.2.0 // indirect
 	github.com/kylelemons/godebug v1.1.0 // indirect
-	github.com/leodido/go-urn v1.5.0 // indirect
 	github.com/lestrrat-go/blackmagic v1.0.4 // indirect
 	github.com/lestrrat-go/httpcc v1.0.1 // indirect
 	github.com/lestrrat-go/httprc v1.0.6 // indirect
@@ -170,14 +158,11 @@ require (
 	github.com/lestrrat-go/strftime v1.2.1 // indirect
 	github.com/mark3labs/mcp-go v1.7.0 // indirect
 	github.com/mattn/go-ieproxy v0.0.12 // indirect
-	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/miekg/dns v1.1.74 // indirect
 	github.com/miekg/pkcs11 v1.1.2 // indirect
 	github.com/minio/minlz v1.3.2 // indirect
 	github.com/mitchellh/go-homedir v1.1.0 // indirect
 	github.com/mitchellh/mapstructure v1.5.1-0.20231216201459-8508981c8b6c // indirect
-	github.com/modern-go/concurrent v0.0.0-20180306012644-bacd9c7ef1dd // indirect
-	github.com/modern-go/reflect2 v1.0.3-0.20250322232337-35a7c28c31ee // indirect
 	github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 // indirect
 	github.com/pandatix/go-abnf v0.5.5 // indirect
 	github.com/pelletier/go-toml v1.9.5 // indirect
@@ -192,7 +177,7 @@ require (
 	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
-	github.com/quic-go/quic-go v0.66.0 // indirect
+	github.com/quic-go/quic-go v0.65.0 // indirect; held: v0.66.0 makes streamer.HTTPStream return one value, and go-qrdb v0.58.7-alpha (internal/webtransport, server.go) still takes two; go-xkms v0.67.0-alpha (pkg/xkms, via go-qrdb/sdk/go/server and pkg/api/rest) imports it; go-xkms v0.67.0-alpha requires v0.65.0
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	github.com/ryanuber/go-glob v1.0.0 // indirect
 	github.com/sagikazarmark/locafero v0.12.0 // indirect
@@ -209,10 +194,8 @@ require (
 	github.com/tidwall/btree v1.8.2 // indirect
 	github.com/tinylib/msgp v1.6.5 // indirect
 	github.com/transparency-dev/merkle v0.0.2 // indirect
-	github.com/twitchyliquid64/golang-asm v0.15.1 // indirect
-	github.com/ugorji/go/codec v1.3.2 // indirect
 	github.com/veraison/corim v1.1.2 // indirect
-	github.com/veraison/eat v0.0.0-20210331113810-3da8a4dd42ff // indirect; held: v0.0.0-20261009144514-752feb05b2e9 makes eat.UEID a struct, and veraison/corim v1.1.2 (its latest, which go-xkms v0.65.0-alpha requires) still converts it to and from []byte in comid/ueid.go; it moves when corim does
+	github.com/veraison/eat v0.0.0-20210331113810-3da8a4dd42ff // indirect; held: v0.0.0-20261009144514-752feb05b2e9 makes eat.UEID a struct, and veraison/corim v1.1.2 (its latest, which go-xkms v0.67.0-alpha requires) still converts it to and from []byte in comid/ueid.go; it moves when corim does
 	github.com/veraison/go-cose v1.3.0 // indirect
 	github.com/veraison/swid v1.1.1-0.20230911094910-8ffdd07a22ca // indirect
 	github.com/viterin/partial v1.1.0 // indirect
@@ -230,7 +213,6 @@ require (
 	go.bug.st/serial v1.8.0 // indirect
 	go.etcd.io/etcd/api/v3 v3.7.4 // indirect
 	go.mongodb.org/mongo-driver v1.17.10 // indirect
-	go.mongodb.org/mongo-driver/v2 v2.10.1 // indirect
 	go.opentelemetry.io/auto/sdk v1.2.2 // indirect
 	go.opentelemetry.io/contrib/detectors/gcp v1.47.0 // indirect
 	go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.72.0 // indirect
@@ -242,11 +224,10 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.48.0 // indirect
 	go.opentelemetry.io/otel/trace v1.48.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
-	golang.org/x/arch v0.33.0 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/exp v0.0.0-20261204235906-32bfc6760be1 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect

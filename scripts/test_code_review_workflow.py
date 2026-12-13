@@ -108,6 +108,12 @@ class CodeReviewWorkflowTests(unittest.TestCase):
         # one head approval. It ends "0 failed".
         self.run_suite("code-review-v5190-tests.py", done="\n0 failed\n")
 
+    def test_v5_20_6(self):
+        # code-review v5.20.6 suite, verbatim from handbook #291 (owner ruling
+        # 1993): the blocking set is the repository variable REVIEW_BLOCKING.
+        # It ends "0 failed".
+        self.run_suite("code-review-v5206-tests.py", done="\n0 failed\n")
+
     def config_only(self, files):
         """CONFIG_ONLY_PR over a live same-repository PR labelled ci by an approver."""
         src = (ROOT / ".github" / "workflows" / "code-review.yml").read_text()

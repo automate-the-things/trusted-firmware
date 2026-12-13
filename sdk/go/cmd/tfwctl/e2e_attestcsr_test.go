@@ -48,14 +48,15 @@ import (
 // the model's rather than the simulator's; this is the same template filled with
 // the simulator's DeviceID, UEID and measurements. The element simulator mints
 // the claims set's version make built it with (TFWSIM_ALIAS_TMPL, mk/host.mk,
-// #283): version 1 by default, and under TFWSIM_ALIAS_TMPL=v2 the request
-// carries the empty record's Detached Submodule Digest under submods. make
-// sdk-test passes the variable through; unset means the default, version 1.
+// #283): version 2 by default, whose request carries the empty record's
+// Detached Submodule Digest under submods, and version 1 under
+// TFWSIM_ALIAS_TMPL=v1. make sdk-test passes the variable through; unset means
+// the default, version 2.
 var csrDigestForTestIdentity = func() string {
-	if os.Getenv("TFWSIM_ALIAS_TMPL") == "v2" {
-		return "f153166f6921444df310cebb86e99b6f298dadb75ed0e5c9f8d27942111ca947"
+	if os.Getenv("TFWSIM_ALIAS_TMPL") == "v1" {
+		return "ae9c167beb85d288c4d5c792e059cce6eef82327d1c2b3dc9f4fc0a28262bc4b"
 	}
-	return "ae9c167beb85d288c4d5c792e059cce6eef82327d1c2b3dc9f4fc0a28262bc4b"
+	return "f153166f6921444df310cebb86e99b6f298dadb75ed0e5c9f8d27942111ca947"
 }()
 
 // cliCSR runs `attest-csr --nonce <b>` with --json and returns the signature.

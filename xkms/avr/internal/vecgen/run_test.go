@@ -36,7 +36,7 @@ func copyTo(t *testing.T, dir, src string) string {
 func TestRunLeavesCurrentFilesAsTheyAre(t *testing.T) {
 	dir := t.TempDir()
 	h, m := copyTo(t, dir, headerPath), copyTo(t, dir, mirrorPath)
-	if err := run(h, m); err != nil {
+	if err := run(dir, filepath.Base(h), filepath.Base(m)); err != nil {
 		t.Fatal(err)
 	}
 	for got, want := range map[string]string{h: headerPath, m: mirrorPath} {
@@ -51,32 +51,49 @@ func TestRunLeavesCurrentFilesAsTheyAre(t *testing.T) {
 func TestMainRewritesTheNamedFiles(t *testing.T) {
 	dir := t.TempDir()
 	h, m := copyTo(t, dir, headerPath), copyTo(t, dir, mirrorPath)
+	// Both files start stale: a zero signature in the header and another
+	// certificate in the mirror, so main must write each to match.
+	staleH, err := replaceDefine(mustRead(t, h), "TFWV_ALIAS_CERT_SIG", make([]byte, 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(h, staleH, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m, staleMirror(t, mustRead(t, m), 40), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(staleH, mustRead(t, headerPath)) {
+		t.Fatal("the seeded header is not stale")
+	}
 	args, fs := os.Args, flag.CommandLine
 	t.Cleanup(func() { os.Args, flag.CommandLine = args, fs })
 	flag.CommandLine = flag.NewFlagSet("vecgen", flag.ContinueOnError)
-	os.Args = []string{"vecgen", "-header", h, "-mirror", m}
+	os.Args = []string{"vecgen", "-root", dir, "-header", filepath.Base(h), "-mirror", filepath.Base(m)}
 	main()
-	g, _ := os.ReadFile(h)
-	w, _ := os.ReadFile(headerPath)
-	if !bytes.Equal(g, w) {
-		t.Error("main rewrote the current header")
+	if !bytes.Equal(mustRead(t, h), mustRead(t, headerPath)) {
+		t.Error("main left the stale header unlike the checked-in header")
+	}
+	if !bytes.Equal(mustRead(t, m), mustRead(t, mirrorPath)) {
+		t.Error("main left the stale mirror unlike the checked-in mirror")
 	}
 }
 
 func TestRunRefusesWhatItCannotRead(t *testing.T) {
 	dir := t.TempDir()
-	h := copyTo(t, dir, headerPath)
-	empty := filepath.Join(dir, "empty.h")
-	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+	h := filepath.Base(copyTo(t, dir, headerPath))
+	m := filepath.Base(copyTo(t, dir, mirrorPath))
+	if err := os.WriteFile(filepath.Join(dir, "empty.h"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for name, args := range map[string][2]string{
-		"no header":         {filepath.Join(dir, "absent.h"), mirrorPath},
-		"header w/o values": {empty, mirrorPath},
-		"no mirror":         {h, filepath.Join(dir, "absent.go")},
-		"mirror w/o cert":   {h, empty},
+	for name, args := range map[string][3]string{
+		"no root":           {filepath.Join(dir, "absent"), h, m},
+		"no header":         {dir, "absent.h", m},
+		"header w/o values": {dir, "empty.h", m},
+		"no mirror":         {dir, h, "absent.go"},
+		"mirror w/o cert":   {dir, h, "empty.h"},
 	} {
-		if err := run(args[0], args[1]); err == nil {
+		if err := run(args[0], args[1], args[2]); err == nil {
 			t.Errorf("%s: run returned nil", name)
 		}
 	}

@@ -49,6 +49,20 @@ func tfmWireOpen(t *testing.T, port string) (*tfw.Device, string) {
 	return openSerialBoard(t, port), "serial"
 }
 
+// tfmWireTarget is the TF-M board's enrolment target. Its application
+// reference is the approved image's, supplied apart from the board
+// (envAppReference), never read off the connection being enrolled.
+func tfmWireTarget(board, transport string, device *tfw.Device) enrollTarget {
+	return enrollTarget{
+		name:         board + "-tfm",
+		transport:    transport,
+		open:         func(*testing.T) *tfw.Device { return device },
+		deviceID:     deviceIDFromAttestation,
+		appReference: operatorApplicationReference,
+		permitted:    tfmWirePermitted,
+	}
+}
+
 func TestTFMWire(t *testing.T) {
 	port, board := os.Getenv(envHWPort), os.Getenv(envHWBoard)
 	if port == "" {
@@ -82,13 +96,7 @@ func TestTFMWire(t *testing.T) {
 	})
 
 	t.Run("enrol", func(t *testing.T) {
-		record := enrollOnce(t, enrollTarget{
-			name:      board + "-tfm",
-			transport: transport,
-			open:      func(*testing.T) *tfw.Device { return device },
-			deviceID:  deviceIDFromAttestation,
-			permitted: tfmWirePermitted,
-		})
+		record := enrollOnce(t, tfmWireTarget(board, transport, device))
 		require.Contains(t, record.Verdict, "accepted", "go-xkms did not accept the enrolment")
 		t.Logf("%s over %s: firmware %s, tier %s, level %s, verdict %s",
 			record.Board, record.Transport, record.Firmware, record.CryptoTier, record.AttestLevel, record.Verdict)
