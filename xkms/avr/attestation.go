@@ -77,6 +77,18 @@ type AttestationConfig struct {
 	// the caller permits it. Fleet policy belongs to the relying party: this
 	// adapter adds no default and no switch on the crypto tier.
 	PermittedFlags dice.OperationalFlags `yaml:"permitted_flags" json:"permitted_flags"`
+
+	// NetworkLink says the backend's device is reached over a network link
+	// (Ethernet, the TCP transport) rather than serial. The network link's
+	// allow-list (src/proto/link_eth.h; docs/SPEC.md, ethernet-transport)
+	// admits only the attestation, enrolment and OTA commands, so the
+	// security-event record read, HSM_RECORD_READ (0x7C), stays serial-only
+	// and the device refuses it there. With NetworkLink set, AttestKey reads
+	// no record: a version-2 claims set is still verified whole by
+	// dice.Verify, digest claim included, and Attestation.SecurityEvents is
+	// nil; the record is read over serial (tfwctl hsm-records). Unset, a
+	// version-2 claims set is answered with the record beside it.
+	NetworkLink bool `yaml:"network_link" json:"network_link"`
 }
 
 // Attestation is what the device answered and what this host made of it.
@@ -283,7 +295,7 @@ func (b *Backend) attestPair(ctx context.Context, nonce []byte) (*Attestation, e
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
+	if !ok || b.networkLink() {
 		return att, nil
 	}
 	rctx, cancel := context.WithTimeout(ctx, b.config.RequestTimeout)
@@ -294,6 +306,12 @@ func (b *Backend) attestPair(ctx context.Context, nonce []byte) (*Attestation, e
 	}
 	att.SecurityEvents = rec
 	return att, nil
+}
+
+// networkLink reports AttestationConfig.NetworkLink: the device is reached
+// over the network link, whose allow-list carries no HSM_RECORD_READ.
+func (b *Backend) networkLink() bool {
+	return b.config != nil && b.config.Attestation != nil && b.config.Attestation.NetworkLink
 }
 
 // checkAliasCertificate is everything that happens after the bytes arrive.

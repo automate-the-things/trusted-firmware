@@ -168,6 +168,26 @@ func TestAttestKeyReadsNoRecordFromAVersion1Device(t *testing.T) {
 	assert.Zero(t, count(commands(link), tfw.CmdHSMRecordRead), "no HSM_RECORD_READ frame")
 }
 
+// Over the network link the device refuses HSM_RECORD_READ (the Ethernet
+// allow-list, src/proto/link_eth.h, keeps it serial-only), so a backend told
+// it is on that link sends no record read: the version-2 chain is still
+// verified and returned, with no record beside it.
+func TestAttestKeyReadsNoRecordOverTheNetworkLink(t *testing.T) {
+	link := v2Link(t, recV2GrownAttestCertPages, recV2GrownRecord)
+	cfg := testConfig()
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: unhex(t, recDeviceIDSPKIHex), NetworkLink: true}
+	b, err := NewBackend(context.Background(), cfg, newTestDevice(link))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, b.Close()) })
+
+	att, err := attestRecorded(t, b)
+	require.NoError(t, err)
+	require.NotEmpty(t, att.Chain)
+	assert.True(t, att.Anchored, "the version-2 chain is anchored by the DeviceID key")
+	assert.Nil(t, att.SecurityEvents, "the network link reads no record")
+	assert.Zero(t, count(commands(link), tfw.CmdHSMRecordRead), "no HSM_RECORD_READ frame on the network link")
+}
+
 func TestAttestKeyAcceptsAnEmptyRecord(t *testing.T) {
 	link := v2Link(t, recV2EmptyAttestCertPages, nil)
 	att, err := attestRecorded(t, newProvisionedBackend(t, link))

@@ -134,9 +134,19 @@ type diceElement struct {
 // for a soft root whose key is read on first use, which then mints version 1.
 func newDiceElementOn(t *testing.T, device *tfw.Device, permitted dice.OperationalFlags, deviceID *ecdsa.PublicKey) *diceElement {
 	t.Helper()
+	return newDiceElementOver(t, device, false, permitted, deviceID)
+}
+
+// newDiceElementOver is newDiceElementOn on a link the caller names: network
+// true is the device's Ethernet link, whose allow-list (src/proto/link_eth.h)
+// carries no security-event record read (HSM_RECORD_READ stays serial-only,
+// docs/SPEC.md ethernet-transport), so the backend is told it reads none
+// (avr.AttestationConfig.NetworkLink) and a version-2 device still enrolls.
+func newDiceElementOver(t *testing.T, device *tfw.Device, network bool, permitted dice.OperationalFlags, deviceID *ecdsa.PublicKey) *diceElement {
+	t.Helper()
 	cfg := avr.DefaultConfig()
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg.Attestation = &avr.AttestationConfig{PermittedFlags: permitted}
+	cfg.Attestation = &avr.AttestationConfig{PermittedFlags: permitted, NetworkLink: network}
 	if deviceID != nil {
 		spki, err := x509.MarshalPKIXPublicKey(deviceID)
 		require.NoError(t, err)
