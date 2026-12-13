@@ -36,7 +36,7 @@ func copyTo(t *testing.T, dir, src string) string {
 func TestRunLeavesCurrentFilesAsTheyAre(t *testing.T) {
 	dir := t.TempDir()
 	h, m := copyTo(t, dir, headerPath), copyTo(t, dir, mirrorPath)
-	if err := run(h, m); err != nil {
+	if err := run(dir, filepath.Base(h), filepath.Base(m)); err != nil {
 		t.Fatal(err)
 	}
 	for got, want := range map[string]string{h: headerPath, m: mirrorPath} {
@@ -54,7 +54,7 @@ func TestMainRewritesTheNamedFiles(t *testing.T) {
 	args, fs := os.Args, flag.CommandLine
 	t.Cleanup(func() { os.Args, flag.CommandLine = args, fs })
 	flag.CommandLine = flag.NewFlagSet("vecgen", flag.ContinueOnError)
-	os.Args = []string{"vecgen", "-header", h, "-mirror", m}
+	os.Args = []string{"vecgen", "-root", dir, "-header", filepath.Base(h), "-mirror", filepath.Base(m)}
 	main()
 	g, _ := os.ReadFile(h)
 	w, _ := os.ReadFile(headerPath)
@@ -65,18 +65,19 @@ func TestMainRewritesTheNamedFiles(t *testing.T) {
 
 func TestRunRefusesWhatItCannotRead(t *testing.T) {
 	dir := t.TempDir()
-	h := copyTo(t, dir, headerPath)
-	empty := filepath.Join(dir, "empty.h")
-	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+	h := filepath.Base(copyTo(t, dir, headerPath))
+	m := filepath.Base(copyTo(t, dir, mirrorPath))
+	if err := os.WriteFile(filepath.Join(dir, "empty.h"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for name, args := range map[string][2]string{
-		"no header":         {filepath.Join(dir, "absent.h"), mirrorPath},
-		"header w/o values": {empty, mirrorPath},
-		"no mirror":         {h, filepath.Join(dir, "absent.go")},
-		"mirror w/o cert":   {h, empty},
+	for name, args := range map[string][3]string{
+		"no root":           {filepath.Join(dir, "absent"), h, m},
+		"no header":         {dir, "absent.h", m},
+		"header w/o values": {dir, "empty.h", m},
+		"no mirror":         {dir, h, "absent.go"},
+		"mirror w/o cert":   {dir, h, "empty.h"},
 	} {
-		if err := run(args[0], args[1]); err == nil {
+		if err := run(args[0], args[1], args[2]); err == nil {
 			t.Errorf("%s: run returned nil", name)
 		}
 	}
