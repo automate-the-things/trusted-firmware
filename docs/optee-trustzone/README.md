@@ -33,6 +33,12 @@
 > tests. In run 138 the stack job hit the cache and finished in seconds; the
 > test job ran in 30 minutes.
 >
+> Since #1594 the stack job also runs `make optee-qemu` once per run for the
+> commit's TAs. It hands the rebuilt root filesystem to the five `OP-TEE [<leg>,
+> ...]` legs as the artifact `optee-qemu`, packed by `make optee-qemu-pack`.
+> Each leg restores the stack, runs `make optee-qemu-unpack` and then its xtest
+> group; it no longer runs `optee-qemu` itself.
+>
 > This page is the row's first deliverable: what is
 > composed, what this project adds, the trusted application's interface, the
 > test split and the slices. SPEC rows change at merge.

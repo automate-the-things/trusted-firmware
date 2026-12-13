@@ -72,7 +72,7 @@ class OpteeCache(unittest.TestCase):
             self.assertFalse(os.path.abspath(cache).startswith(REPO + os.sep), cache)
 
     def test_a_cache_inside_the_checkout_is_refused_before_anything_is_made(self):
-        for name in ("optee-tools", "optee-qemu", "optee-run", "integration-test-optee"):
+        for name in ("optee-tools", "optee-qemu", "optee-qemu-unpack", "optee-run", "integration-test-optee"):
             with self.subTest(target=name):
                 inside = tempfile.mkdtemp(prefix="optee-cache-", dir=os.path.join(REPO, "build"))
                 os.rmdir(inside)
@@ -405,6 +405,95 @@ class OpteeJobs(unittest.TestCase):
             self.assertIn(" -j3 ", line)
             self.assertIn(" BR2_JLEVEL=3 ", line)
         self.assertFalse(os.path.exists(cache), "make -n wrote the cache")
+
+
+class OpteePrebuilt(unittest.TestCase):
+    """#1594: CI runs optee-qemu once a run; optee-qemu-pack hands its rebuilt
+    root filesystem to the legs, which optee-qemu-unpack over their stack."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.release = var("OPTEE_RELEASE")
+
+    def stack(self, name, rootfs):
+        """A stand-in restored stack: the built stamp, a root filesystem and the overlay."""
+        cache = os.path.join(self.tmp, name)
+        root = os.path.join(cache, self.release)
+        for rel, text in ((".tfw-built-vault", ""), ("out-br/images/rootfs.cpio.gz", rootfs),
+                          ("tfw/overlay/usr/bin/tfw-ta-check", rootfs + " check")):
+            path = os.path.join(root, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        return cache, root
+
+    def pack(self, cache, *args):
+        p = subprocess.run(["make", "-s", "--no-print-directory", "optee-qemu-pack",
+                            "OPTEE_CACHE=" + cache, *args],
+                           cwd=REPO, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        tar = os.path.join(self.tmp, "optee-qemu.tar")
+        with open(tar, "wb") as f:
+            f.write(p.stdout)
+        return tar
+
+    def read(self, root, rel):
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            return f.read()
+
+    def test_unpack_puts_the_packed_build_over_a_restored_stack(self):
+        built, _ = self.stack("built", "this commit")
+        tar = self.pack(built)
+        cache, root = self.stack("leg", "the saving commit")
+        rc, out = make("optee-qemu-unpack", "OPTEE_CACHE=" + cache, "OPTEE_PREBUILT=" + tar)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(self.read(root, "out-br/images/rootfs.cpio.gz"), "this commit")
+        self.assertEqual(self.read(root, "tfw/overlay/usr/bin/tfw-ta-check"), "this commit check")
+        self.assertEqual(self.read(root, ".tfw-prebuilt").strip(), var("OPTEE_TFW_KEY"))
+
+    def test_unpack_refuses_a_build_of_other_ta_sources_and_changes_nothing(self):
+        built, _ = self.stack("built", "other sources")
+        tar = self.pack(built, "OPTEE_VAULT_DATA_SIZE=4096")
+        cache, root = self.stack("leg", "the saving commit")
+        rc, out = make("optee-qemu-unpack", "OPTEE_CACHE=" + cache, "OPTEE_PREBUILT=" + tar)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("not this tree's", out)
+        self.assertEqual(self.read(root, "out-br/images/rootfs.cpio.gz"), "the saving commit")
+
+    def test_the_key_follows_the_vault_heap(self):
+        self.assertRegex(var("OPTEE_TFW_KEY"), r"^[0-9a-f]{12}$")
+        self.assertNotEqual(var("OPTEE_TFW_KEY"), var("OPTEE_TFW_KEY", "OPTEE_VAULT_DATA_SIZE=4096"))
+
+    def test_pack_and_unpack_refuse_without_a_stack_or_a_tar(self):
+        cache = os.path.join(self.tmp, "none")
+        rc, out = make("optee-qemu-pack", "OPTEE_CACHE=" + cache)
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("no optee-qemu build", out)
+        rc, out = make("optee-qemu-unpack", "OPTEE_CACHE=" + cache, "OPTEE_PREBUILT=x.tar")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("no restored stack", out)
+        cache, _ = self.stack("leg", "old")
+        rc, out = make("optee-qemu-unpack", "OPTEE_CACHE=" + cache,
+                       "OPTEE_PREBUILT=" + os.path.join(self.tmp, "missing.tar"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("is no file", out)
+
+    def test_ci_builds_optee_qemu_once_and_every_leg_unpacks_it(self):
+        with open(os.path.join(REPO, ".github", "workflows", "ci.yml"), encoding="utf-8") as f:
+            ci = f.read()
+        jobs = {n: re.search(r"\n  %s:\n(.*?)\n  [a-z][a-z0-9-]*:\n" % n, ci, re.S)
+                for n in ("optee-stack", "optee")}
+        stack, legs = jobs["optee-stack"].group(1), jobs["optee"].group(1)
+        self.assertIn('scripts/optee-stack-build.sh "$OPTEE_DIR" "$RUNNER_TEMP/optee-qemu.tar"', stack)
+        self.assertRegex(stack, r"upload-artifact@.*\n\s+with:\n\s+name: optee-qemu\n")
+        self.assertRegex(legs, r"download-artifact@.*\n\s+with:\n\s+name: optee-qemu\n")
+        self.assertIn('"make optee-qemu-unpack OPTEE_CACHE=/var/cache/tfw-optee '
+                      'OPTEE_PREBUILT=optee-qemu.tar && make $OPTEE_TARGETS', legs)
+        self.assertIsNone(re.search(r"make optee-qemu(?![-\w])", legs), "a leg runs optee-qemu")
+        with open(os.path.join(REPO, "scripts", "optee-stack-build.sh"), encoding="utf-8") as f:
+            build = f.read()
+        self.assertIn("optee-qemu-pack OPTEE_CACHE=$c\" >\"$pack\"", build)
 
 
 class OpteeNotInCi(unittest.TestCase):

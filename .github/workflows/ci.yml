@@ -5911,9 +5911,9 @@ jobs:
     # esp32-build job ahead of esp32-qemu-test): the OP-TEE stack (the
     # fetched release, its toolchains and the built stack) is built and
     # cached here, ahead of the optee job, so the test job always starts
-    # from a warm cache. On a hit this job only looks the key up and passes
-    # in minutes; on a miss it builds the stack cold and actions/cache's post
-    # step saves it. It runs under the optee job's own needs and if.
+    # from a warm cache. On a miss it builds the stack cold and actions/cache's
+    # post step saves it. #1594: it runs optee-qemu, this commit's TAs, once a
+    # run for the legs (artifact optee-qemu). It runs under the optee job's if.
     name: OP-TEE stack [optee-tools, optee-qemu]
     # v1.80 (trusted-firmware, PR pipeline target 30 min): it builds or
     # reuses its own image, so it needs preflight, not the image job, and
@@ -6039,34 +6039,42 @@ jobs:
           echo "host cache: enabled=$enabled hit=$hit ${dir:+dir=$dir}"
           { echo "enabled=$enabled"; echo "hit=$hit"; echo "dir=$dir"; } >> "$GITHUB_OUTPUT"
 
-      # lookup-only: a hit downloads nothing, since the optee job restores
-      # the stack itself; a miss leaves the post step to save the build. With
-      # a host cache that lacks the stack (v1.36) the step restores it, for
-      # the keep step below; a host hit skips it.
+      # A hit restores the stack for optee-qemu (#1594; a host hit skips
+      # this); a miss leaves the post step to save the build.
       - name: Look up the OP-TEE stack
         id: cache
         if: ${{ steps.host.outputs.hit != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '45'
         with:
           path: ${{ runner.temp }}/optee-cache
           key: optee-${{ steps.pin.outputs.key }}
-          lookup-only: ${{ steps.host.outputs.enabled != 'true' }}
 
       - name: Log in to the forge registry
-        if: ${{ steps.host.outputs.hit != 'true' && steps.cache.outputs.cache-hit != 'true' }}
         run: scripts/ci-registry-login.sh
 
-      # On a miss only: scripts/optee-stack-build.sh reuses or builds the
-      # optee image and builds the stack in one container into the empty
-      # cache dir, which it copies back out for the post step to save.
-      - name: make optee-tools, optee-qemu (optee image)
-        if: ${{ steps.host.outputs.hit != 'true' && steps.cache.outputs.cache-hit != 'true' }}
+      # scripts/optee-stack-build.sh reuses or builds the optee image and, in
+      # one container, builds the stack (warm: only the TAs) and packs the
+      # rebuilt rootfs; only a miss copies the stack back out for the save.
+      - name: make optee-tools, optee-qemu, optee-qemu-pack (optee image)
         env:
+          OPTEE_STACK_SAVE: ${{ steps.host.outputs.hit != 'true' && steps.cache.outputs.cache-hit != 'true' && '1' || '0' }}
+          OPTEE_DIR: ${{ steps.host.outputs.hit == 'true' && steps.host.outputs.dir || format('{0}/optee-cache', runner.temp) }}
           # Tenant CI speed order 12-11: on github.com ensure-image.sh takes
           # main's build of this content hash from ghcr.io (packages: read)
           # before it builds; a miss builds, as before.
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}
-        run: scripts/optee-stack-build.sh "$RUNNER_TEMP/optee-cache"
+        run: scripts/optee-stack-build.sh "$OPTEE_DIR" "$RUNNER_TEMP/optee-qemu.tar"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: optee-qemu
+          path: ${{ runner.temp }}/optee-qemu.tar
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
 
       # Host-local OP-TEE cache (v1.36): a copy renamed into place, so a
       # concurrent job either sees the whole stack or none; the loser of a
@@ -6129,11 +6137,8 @@ jobs:
     # and this job restores it. On ubuntu-latest (DS-7400) both jobs share the
     # repository's Actions cache.
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
-    # CUSTOMIZE: run 70765 on a cold cache: setup and image 2 min,
-    # integration-test-optee 26. Warm, the restore and the copy into the
-    # container add about what the save (over 2) and the copy out (13) took,
-    # and optee-qemu rebuilds only the TA: 2 + 2 + 13 + 26 = 43 warm, so
-    # about twice that, 90.
+    # CUSTOMIZE: run 70765: setup and image 2 min, the restore 2, the copy into
+    # the container 13, the tests 26: 43, so about twice that, 90.
     timeout-minutes: 90
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
@@ -6312,21 +6317,23 @@ jobs:
           make docker-image-optee ${bp:+"$bp"}
           echo "OPTEE_IMAGE=$(make -s optee-image)" >> "$GITHUB_ENV"
 
-      # One container, so the cache is copied in once (IN_IMAGE_CACHE in
-      # in-toolchain-image.sh) and never back out. optee-qemu runs every time:
-      # integration-test-optee builds only when the cache holds no build, and
-      # a restored build holds the TA of the commit that saved it, not this
-      # one's. The network is kept for any fetch optee-qemu's prerequisites
-      # make.
-      # Ruling 1906: each leg runs its own targets (matrix.targets) with its
-      # OPTEE_XTEST_LEG; the leg's guest runs only its group of xtest cases.
-      - name: make optee-qemu, the leg's targets (optee image)
+      # #1594: optee-stack's optee-qemu-pack, this commit's rootfs.
+      - name: Download the run's optee-qemu build
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: optee-qemu
+
+      # One container; the cache is copied in once (IN_IMAGE_CACHE) and never
+      # back out. A restored build holds the TAs of the commit that saved it:
+      # optee-qemu-unpack puts this commit's, built once by optee-stack, over
+      # it, so no leg runs optee-qemu. Ruling 1906: each leg runs its targets
+      # with its OPTEE_XTEST_LEG, so its guest runs only its xtest group.
+      - name: make optee-qemu-unpack, the leg's targets (optee image)
         env:
-          IN_IMAGE_NETWORK: bridge
           # v1.36: the host's copy when this host holds the stack.
           IN_IMAGE_CACHE: ${{ steps.host.outputs.hit == 'true' && steps.host.outputs.dir || format('{0}/optee-cache', runner.temp) }}:/var/cache/tfw-optee
           IN_IMAGE_CACHE_SAVE: '0'
-        run: scripts/in-toolchain-image.sh "$OPTEE_IMAGE" "make optee-qemu OPTEE_CACHE=/var/cache/tfw-optee && make $OPTEE_TARGETS OPTEE_CACHE=/var/cache/tfw-optee OPTEE_XTEST_LEG=$OPTEE_XTEST_LEG"
+        run: scripts/in-toolchain-image.sh "$OPTEE_IMAGE" "make optee-qemu-unpack OPTEE_CACHE=/var/cache/tfw-optee OPTEE_PREBUILT=optee-qemu.tar && make $OPTEE_TARGETS OPTEE_CACHE=/var/cache/tfw-optee OPTEE_XTEST_LEG=$OPTEE_XTEST_LEG"
 
       - name: Tear down
         if: always()
