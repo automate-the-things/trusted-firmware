@@ -96,15 +96,30 @@ func TestRunRefusesANameOutsideTheRoot(t *testing.T) {
 	if err := os.Symlink(outsideM, filepath.Join(root, "link.go")); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"../uccs_vectors.h", "sub/../../uccs_vectors.h", outside, "link.h"} {
-		if err := run(root, name, m); !isPathError(err) {
-			t.Errorf("%s: run = %v, want a path error", name, err)
+	// link points at fixtures/subdir, so link/../.. resolves back to the
+	// root: os.Root alone opens link/../../<name>, only the lexical check
+	// refuses it.
+	if err := os.MkdirAll(filepath.Join(root, "fixtures", "subdir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("fixtures", "subdir"), filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"../uccs_vectors.h", "sub/../../uccs_vectors.h", outside, "link/../../" + h} {
+		if err := run(root, name, m); !errors.Is(err, errNotUnderRoot) {
+			t.Errorf("%s: run = %v, want errNotUnderRoot", name, err)
 		}
 	}
-	for _, name := range []string{"../vectors_test.go", "sub/../../vectors_test.go", outsideM, "link.go"} {
-		if err := run(root, h, name); !isPathError(err) {
-			t.Errorf("mirror %s: run = %v, want a path error", name, err)
+	for _, name := range []string{"../vectors_test.go", "sub/../../vectors_test.go", outsideM, "link/../../" + m} {
+		if err := run(root, h, name); !errors.Is(err, errNotUnderRoot) {
+			t.Errorf("mirror %s: run = %v, want errNotUnderRoot", name, err)
 		}
+	}
+	if err := run(root, "link.h", m); !isPathError(err) {
+		t.Errorf("link.h: run = %v, want a path error", err)
+	}
+	if err := run(root, h, "link.go"); !isPathError(err) {
+		t.Errorf("mirror link.go: run = %v, want a path error", err)
 	}
 	if !bytes.Equal(mustRead(t, outside), stale) {
 		t.Error("run rewrote a header outside the root")
@@ -152,7 +167,12 @@ func TestRunRefusedMirrorLeavesTheHeader(t *testing.T) {
 	if err := os.WriteFile(hp, stale, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{mp, "../root/" + filepath.Base(mp), "absent.go"} {
+	// A readable mirror without vecAliasCertHex: the read succeeds and only
+	// SpliceMirror fails, so a header write ahead of the splice shows here.
+	if err := os.WriteFile(filepath.Join(root, "malformed.go"), []byte("package vecgen\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{mp, "../root/" + filepath.Base(mp), "absent.go", "malformed.go"} {
 		if err := run(root, filepath.Base(hp), name); err == nil {
 			t.Errorf("mirror %s: run returned nil", name)
 		}
