@@ -119,6 +119,26 @@ multiply) was tried and is not a fix: the device closed the connection about
 image fails (under simavr or in the firmware), or pick another way to make
 the mint fast; the 10 s bound stays as it is.
 
+The breakdown (#55 slice 3, `make p256-stages-run`: the mint's calls on the
+2560 under simavr, cycles per stage, 16 MHz): the mint is three P-256
+multiplications, `tfw_crypto_pubkey`'s derive, `tfw_crypto_sign`'s derive of
+the same scalar, and the sign, plus a 0.1 s TBS digest.
+
+| micro-ecc level | pubkey | sign's derive | sign | whole mint |
+|---|---|---|---|---|
+| 0 (now) | 264.4 s | 264.4 s | 265.0 s | 793.8 s |
+| 1 | 4.5 s | 4.5 s | 5.1 s | 14.1 s |
+| 2 (with patches/0003) | 4.1 s | 4.1 s | 4.6 s | 13.0 s |
+
+Level 2's failure was micro-ecc's: its AVR add and subtract never load the
+result pointer when one curve is built, and the first multiplication
+overwrote its own return address (fixed by
+`src/third_party/micro-ecc/patches/0003-avr-asm-add-sub-one-curve.patch`).
+Open: derive the soft root's key pair once per boot (two of the three
+multiplications are the same derive), giving about 8.8 s for the first mint
+and 4.7 s for each later one at level 2, and build the application's
+micro-ecc (only) at level 1 or 2.
+
 1. **Flash.** The Ethernet image is built for the board's shield and flashed;
    its size-check passes.
 2. **Firmware tests over serial.** The serial suite runs as on any image, with
