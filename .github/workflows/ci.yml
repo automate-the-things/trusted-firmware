@@ -3550,7 +3550,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}  # #1348: merge_group diffs as a PR
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EVENT: ${{ github.event_name }}
-          OPTEE_PATHS: '^(optee/|mk/optee\.mk$|docs/optee-trustzone/|scripts/optee_run\.py$|mk/docker\.mk$|build/docker/devcontainer/Dockerfile$|docker/packages\.txt$|scripts/(tool-pins|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|\.github/workflows/ci\.yml$)'
+          OPTEE_PATHS: '^(optee/|mk/optee\.mk$|docs/optee-trustzone/|scripts/optee_run\.py$|mk/docker\.mk$|build/docker/devcontainer/Dockerfile$|docker/packages\.txt$|scripts/(tool-pins|in-toolchain-image|ci-registry-login|ensure-image|optee-stack-build)\.sh$|\.github/workflows/ci\.yml$)'
         run: |
           optee=false
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
