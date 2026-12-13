@@ -3983,4 +3983,4 @@ $(HOST_DIR)/test_link_dhcp: test/unit/test_link_dhcp.c \
 # xkms/avr/internal/vecgen's TestHeaderIsCurrent fails when they are stale.
 .PHONY: vectors
 vectors:
-	cd xkms && go run ./avr/internal/vecgen -header ../testdata/uccs_vectors.h -mirror avr/vectors_test.go
+	cd xkms && go run ./avr/internal/vecgen -root .. -header testdata/uccs_vectors.h -mirror xkms/avr/vectors_test.go
