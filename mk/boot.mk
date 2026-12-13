@@ -1461,7 +1461,7 @@ boot-bridge-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 
 # The application .elf is a prerequisite and not an assumption: "a correctly signed image boots" is observed by the application answering CAPS after the jump, so the image in the emulated flash has to be code that runs.
 boot-harness-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
-	@./$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf $(BOOT_HARNESS_MODE)$(if $(filter 1,$(ETH)), $(ETH_CHIP))
+	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf $(BOOT_HARNESS_MODE)$(if $(filter 1,$(ETH)), $(ETH_CHIP))
 
 ## integration-test-boot-upgrade: the update from each recorded earlier release's image to this one under simavr
 # The store row's running image as each release recorded it (make boot-release-image), in
@@ -1484,7 +1484,7 @@ boot-release-image:
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft
 boot-release-image-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	@mkdir -p $(BOOT_RELEASE_IMAGES_DIR)
-	@./$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image \
+	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image \
 	   $(BOOT_RELEASE_IMAGES_DIR)/v$(VERSION)-$(BOARD)-store.bin
 
 .PHONY: integration-test-boot integration-test-boot-prev integration-test-boot-upgrade integration-test-boot-enrol boot-harness-run boot-bridge-run boot-release-image boot-release-image-run
