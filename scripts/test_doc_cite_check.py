@@ -45,9 +45,42 @@ class TestFixtureTree(unittest.TestCase):
         self.assertEqual(0, rc, out)
 
     def test_a_c_test_function_is_accepted(self):
-        self.write("test/unit/test_bus.c", "static void test_an_spi_transfer_is_full_duplex(void)\n{\n}\n")
+        self.write("test/unit/test_bus.c",
+                   "static void test_an_spi_transfer_is_full_duplex(void)\n{\n}\n\n"
+                   "int main(void)\n{\n    UNITY_BEGIN();\n"
+                   "    RUN_TEST(test_an_spi_transfer_is_full_duplex);\n    return UNITY_END();\n}\n")
         self.cite("test_an_spi_transfer_is_full_duplex")
         self.assertPasses()
+
+    def test_a_c_test_registered_with_a_line_argument_is_accepted(self):
+        self.write("test/unit/test_bus.c", "static void test_a_frame_is_acked(void)\n{\n}\n")
+        self.write("test/unit/runner.c", "    RUN_TEST( test_a_frame_is_acked , 12 );\n")
+        self.cite("test_a_frame_is_acked")
+        self.assertPasses()
+
+    def test_a_c_test_a_harness_main_calls_is_accepted(self):
+        self.write("test/integration/simavr/boot_harness.c",
+                   "static void test_downgrade_refuses(elf_firmware_t *boot,\n"
+                   "                                   elf_firmware_t *app)\n{\n}\n\n"
+                   "int main(void)\n{\n    test_downgrade_refuses(&boot, &app);\n}\n")
+        self.cite("test_downgrade_refuses")
+        self.assertPasses()
+
+    def test_a_c_test_no_runner_registers_is_a_miss(self):
+        self.write("test/unit/test_bus.c",
+                   "static void test_an_spi_transfer_is_full_duplex(void);\n\n"
+                   "static void test_an_spi_transfer_is_full_duplex(void)\n{\n}\n\n"
+                   "int main(void)\n{\n    UNITY_BEGIN();\n    return UNITY_END();\n}\n")
+        self.cite("test_an_spi_transfer_is_full_duplex")
+        rc, out = self.run_check()
+        self.assertEqual(1, rc)
+        self.assertIn("docs/x/engineering.md:5: test_an_spi_transfer_is_full_duplex", out)
+
+    def test_a_c_registration_without_a_definition_is_a_miss(self):
+        self.write("test/unit/runner.c", "    RUN_TEST(test_never_written);\n")
+        self.cite("test_never_written")
+        rc, _ = self.run_check()
+        self.assertEqual(1, rc)
 
     def test_a_go_test_function_is_accepted(self):
         self.write("sdk/go/x_test.go", "package x\n\nfunc TestTheThingWorks(t *testing.T) {}\n")
