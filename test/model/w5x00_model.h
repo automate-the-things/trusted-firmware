@@ -20,7 +20,8 @@ void     w5x_model_reset(uint8_t chip);
 /* The far end of the TCP connection. */
 void     w5x_model_peer_accept(void);              /* SYNSENT -> ESTABLISHED */
 void     w5x_model_peer_close(void);               /* ESTABLISHED -> CLOSE_WAIT */
-void     w5x_model_peer_send(const uint8_t *b, uint16_t n);
+uint16_t w5x_model_peer_send(const uint8_t *b, uint16_t n); /* takes at most rx_free; returns count */
+uint16_t w5x_model_rx_free(void);                  /* receive ring space the firmware has handed back */
 uint16_t w5x_model_peer_recv(uint8_t *out, uint16_t cap);  /* what SEND put on the wire */
 uint8_t  w5x_model_sends(void);                    /* SEND commands seen */
 
