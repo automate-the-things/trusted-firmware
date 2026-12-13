@@ -10,12 +10,18 @@
 // It is a recorder, not a test: it lives under testdata so `./...` never
 // compiles it and no gate runs it. It was run once, as
 //
-//	make tfwsim-atecc608a
-//	cd xkms && TFWSIM_DIR=$PWD/../build/host go test -count=1 -v ./avr/testdata/record
+//	make BUILD_DIR=build/tmpl-v1 TFWSIM_ALIAS_TMPL=v1 tfwsim-atecc608a
+//	dir=$(make -s --no-print-directory BUILD_DIR=build/tmpl-v1 TFWSIM_ALIAS_TMPL=v1 host-dir | tail -n 1)
+//	cd xkms && TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR=$PWD/../$dir go test -count=1 -v ./avr/testdata/record
 //
 // and its output pasted. Running it again prints new signatures (the element
 // signs with a fresh k), so its output is never compared with the pinned
 // literals; a re-recording replaces them, with this command beside them.
+//
+// TFWSIM_ALIAS_TMPL=v1 on both the build and the run: the default build is
+// version 2 now, whose certificates the version-1 replay refuses (it
+// configures no anchor), and the build directory of its own keeps the two
+// templates' objects apart, as make xkms-test-v1 does.
 package record
 
 import (
