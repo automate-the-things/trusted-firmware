@@ -147,17 +147,18 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    is Q4's answer, and this page gives none before that job has passed.
    profile_medium has no deterministic ECDSA (its P-256 signing is p256-m's
    randomized one), which the partition signs with, so without it `ATTEST`
-   answers `TFW_ERR_CRYPTO`. For the smoke build only, `scripts/tfm-build.sh`
+   answers `TFW_ERR_CRYPTO`. For every platform, `scripts/tfm-build.sh`
    passes `-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH` with
-   `src/tz/tfm/crypto_extra_config.h` (`PSA_WANT_ALG_DETERMINISTIC_ECDSA`) when
-   the platform is `arm/mps2/an521`. TF-M v2.3.1 declares the variable empty
+   `src/tz/tfm/crypto_extra_config.h` (`PSA_WANT_ALG_DETERMINISTIC_ECDSA`). TF-M v2.3.1 declares the variable empty
    in `config/config_base.cmake:198` and reads it in
    `secure_fw/partitions/crypto/CMakeLists.txt:129`, which turns it into
    `TF_PSA_CRYPTO_USER_CONFIG_FILE` for TF-PSA-Crypto; the platform's
-   `platform/ext/target/arm/mps2/an521/config.cmake` does not set it. The
-   STM32H573I-DK build gets no extra configuration, so its `ATTEST` under
-   TF-M is unchanged by this slice; changing the production secure crypto is
-   a separate change.
+   `platform/ext/target/arm/mps2/an521/config.cmake` does not set it. Until #1586 the
+   STM32H573I-DK build got no extra configuration, so its `ATTEST` under
+   TF-M answered `TFW_ERR_CRYPTO`; #1586 passes the same file to its secure
+   image, which fixes that in the build. The fixed image has not yet run on
+   the board, and its size with the extra configuration is CI's tfm-secure
+   job's measure, not this page's.
    `scripts/test_tfm_qemu_run.py` tests the run script with a stub QEMU.
 
    Our firmware is TF-M's non-secure image on QEMU mps2-an521 (#608 slice 9):
