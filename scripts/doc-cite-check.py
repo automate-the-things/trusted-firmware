@@ -10,7 +10,9 @@ test name in docs/**/*.md (docs/plans/ and docs/reference/ excepted: plans
 name tests still to be written, the reference pages are vendor text) and
 requires one of:
 
-  - a definition in the tree: C `void test_x(` (static or not), Go
+  - a definition in the tree: C `void test_x(` (static or not) that a Unity
+    runner also registers with `RUN_TEST(test_x)` or a harness calls as a
+    statement (`test_x(&boot, &app);`), Go
     `func TestX(` (a method too) or a Go `var`/`const`/`type TestX` (the
     SDK's exported test fixtures), Python `def test_x(` or a unittest
     `class TestX(`;
@@ -36,9 +38,17 @@ import subprocess
 import sys
 
 CITE = re.compile(r"`(test_[a-z0-9_]+|Test[A-Z][A-Za-z0-9_]*)`")
+# C: void test_x(  (static, inline or not). A C name counts only when a
+# Unity runner also registers it (RUN_TEST below): defined but never run is
+# no proof (#1567).
+C_DEF = re.compile(r"\bvoid\s+(test_[a-z0-9_]+)\s*\(")
+# C: RUN_TEST(test_x)  or  RUN_TEST(test_x, line)
+C_RUN = re.compile(r"\bRUN_TEST\s*\(\s*(test_[a-z0-9_]+)\s*[,)]")
+# C: a harness main that calls its test as a statement, test_x(&boot, &app);
+# (test/integration/simavr/boot_harness.c). A definition or prototype starts
+# with its return type, so it never matches.
+C_CALL = re.compile(r"^[ \t]*(test_[a-z0-9_]+)\s*\([^;{}]*\)\s*;", re.M)
 DEFS = (
-    # C: void test_x(  (static, inline or not)
-    re.compile(r"\bvoid\s+(test_[a-z0-9_]+)\s*\("),
     # Go: func TestX(  or  func (s *S) TestX(
     re.compile(r"\bfunc\s+(?:\([^)]*\)\s*)?(Test[A-Za-z0-9_]*)\s*\("),
     # Go: var/const/type TestX, a test fixture the SDK exports (TestFWHash)
@@ -87,6 +97,8 @@ def read(root, rel):
 def known_names(root, files):
     """Every name a citation may resolve to: definitions, file stems, make words."""
     names = set()
+    c_defined = set()
+    c_registered = set()
     for rel in files:
         base = rel.rsplit("/", 1)[-1]
         stem, ext = os.path.splitext(base)
@@ -96,8 +108,12 @@ def known_names(root, files):
             text = read(root, rel)
             for rx in DEFS:
                 names.update(rx.findall(text))
+            c_defined.update(C_DEF.findall(text))
+            c_registered.update(C_RUN.findall(text))
+            c_registered.update(C_CALL.findall(text))
         elif is_make_file(rel):
             names.update(WORD.findall(read(root, rel)))
+    names.update(c_defined & c_registered)
     return names
 
 
