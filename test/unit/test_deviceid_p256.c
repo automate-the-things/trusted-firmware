@@ -365,6 +365,46 @@ static void test_a_refusal_that_persists_is_returned_with_the_output_zeroed(void
     TEST_ASSERT_TRUE(all_zero(sig, sizeof sig));
 }
 
+/* A blinding RNG that fails once and then recovers (Codex on #1599, #1607):
+ * micro-ecc refuses the first attempt, the retry takes the same scalar, and
+ * the DeviceID is still the pinned point, under which a signature made from
+ * the original seed verifies. A retry that hashed the scalar again would
+ * publish another point. */
+static unsigned fail_once_calls;
+
+static int fail_once_rng(uint8_t *dest, unsigned size)
+{
+    unsigned i;
+
+    if (fail_once_calls++ == 0u) {
+        return 0;
+    }
+    for (i = 0u; i < size; i++) {
+        dest[i] = (uint8_t)(0x5Au + 31u * (fail_once_calls + i));
+    }
+    return 1;
+}
+
+static void test_a_transient_rng_failure_keeps_the_seed_scalar_and_its_point(void)
+{
+    uint8_t d[32], pub[64], sig[64];
+
+    fail_once_calls = 0u;
+    uECC_set_rng(fail_once_rng);
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_public(SEED, pub));
+    TEST_ASSERT_TRUE_MESSAGE(fail_once_calls >= 2u, "the RNG's one failure was not met by a retry");
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(SEED_PUB, pub, 64);
+
+    fail_once_calls = 0u;
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_scalar(SEED, d));
+    TEST_ASSERT_TRUE(fail_once_calls >= 2u);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(SEED, d, 32);
+
+    uECC_set_rng(0);
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_sign(SEED, DIGEST, sig));
+    TEST_ASSERT_TRUE(verifies(pub, DIGEST, sig));
+}
+
 static void test_the_signer_refuses_a_scalar_outside_the_range(void)
 {
     uint8_t zero[32], sig[64];
@@ -457,6 +497,7 @@ int main(void)
     RUN_TEST(test_the_seeds_one_and_n_minus_one_are_hashed_again);
     RUN_TEST(test_the_seed_n_minus_two_is_hashed_again_and_n_minus_three_is_kept);
     RUN_TEST(test_a_refusal_that_persists_is_returned_with_the_output_zeroed);
+    RUN_TEST(test_a_transient_rng_failure_keeps_the_seed_scalar_and_its_point);
     RUN_TEST(test_the_signer_refuses_a_scalar_outside_the_range);
     RUN_TEST(test_the_seed_signs_the_pinned_es256_signature_and_it_verifies);
     RUN_TEST(test_a_digest_above_n_signs_as_the_rfc_reduces_it);
