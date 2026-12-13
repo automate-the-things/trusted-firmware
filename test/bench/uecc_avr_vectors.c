@@ -30,8 +30,9 @@
 #include "deviceid_p256.h"
 
 #ifdef __AVR__
-#include <avr/io.h>
-#define CHECK(n) (GPIOR0 = (uint8_t)(n))
+/* GPIOR0, at the data address mk/boot.mk passes (TFW_BENCH_MARK_ADDR). */
+#define BENCH_MARK (*(volatile uint8_t *)(TFW_BENCH_MARK_ADDR))
+#define CHECK(n) (BENCH_MARK = (uint8_t)(n))
 #else
 #include <stdio.h>
 #include <stdlib.h>
@@ -43,7 +44,7 @@ static void expect(int cond)
 {
     if (!cond) {
 #ifdef __AVR__
-        GPIOR0 = 0xFEu;
+        BENCH_MARK = 0xFEu;
         for (;;) {
         }
 #else
@@ -171,7 +172,7 @@ int main(void)
 #endif
     rfc6979_vectors();
 #ifdef __AVR__
-    GPIOR0 = 0xFFu;
+    BENCH_MARK = 0xFFu;
     for (;;) {
     }
 #else

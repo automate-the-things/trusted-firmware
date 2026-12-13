@@ -1373,10 +1373,12 @@ P256_STAGES_SRCS     := test/bench/p256_stages.c src/crypto/deviceid_p256.c src/
 P256_STAGES_LIMIT_MS ?= 0
 # uECC.c includes the rest of the vendored tree (asm_avr.inc on AVR): a change there rebuilds the image.
 UECC_INCLUDED        := $(wildcard src/third_party/micro-ecc/*.h src/third_party/micro-ecc/*.inc)
+# The bench images' marker: GPIOR0 on the 2560 (I/O 0x1E, data address 0x3E), named here so test/bench spells no AVR header (lint-arch-leak).
+BENCH_MARK_DEFS      := -DTFW_BENCH_MARK_ADDR=0x3E
 ifeq ($(BOARD),atmega2560)
 $(P256_STAGES_DIR)/p256_stages.elf: $(P256_STAGES_SRCS) $(UECC_INCLUDED)
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(FW_UECC_CFLAGS) -Isrc/crypto -Isrc/core -Iinclude -o $@ $(P256_STAGES_SRCS)
+	@$(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) -Isrc/crypto -Isrc/core -Iinclude -o $@ $(P256_STAGES_SRCS)
 endif
 $(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c
 	@mkdir -p $(dir $@)
@@ -1396,7 +1398,7 @@ UECC_VECTOR_LEVELS := 1 2
 ifeq ($(BOARD),atmega2560)
 $(UECC_VECTORS_DIR)/uecc_avr_vectors-%.elf: $(UECC_VECTORS_SRCS) src/third_party/micro-ecc/uECC.c $(UECC_INCLUDED)
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* \
+	@$(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* $(BENCH_MARK_DEFS) \
 	   -Isrc/crypto -Isrc/core -Iinclude -o $@ $(UECC_VECTORS_SRCS)
 endif
 $(UECC_VECTORS_DIR)/uecc_vectors_harness: test/integration/simavr/uecc_vectors_harness.c
