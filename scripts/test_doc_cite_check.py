@@ -53,8 +53,9 @@ class TestFixtureTree(unittest.TestCase):
         self.assertPasses()
 
     def test_a_c_test_registered_with_a_line_argument_is_accepted(self):
-        self.write("test/unit/test_bus.c", "static void test_a_frame_is_acked(void)\n{\n}\n")
-        self.write("test/unit/runner.c", "    RUN_TEST( test_a_frame_is_acked , 12 );\n")
+        self.write("test/unit/test_bus.c",
+                   "static void test_a_frame_is_acked(void)\n{\n}\n\n"
+                   "int main(void)\n{\n    RUN_TEST( test_a_frame_is_acked , 12 );\n}\n")
         self.cite("test_a_frame_is_acked")
         self.assertPasses()
 
@@ -122,6 +123,105 @@ class TestFixtureTree(unittest.TestCase):
                    "static void test_x(void) { }\nint main(void) { test_x(); }\n")
         self.cite("test_x")
         self.assertPasses()
+
+    def test_a_registration_in_a_helper_no_main_calls_is_a_miss(self):
+        self.write("test/unit/test_bus.c",
+                   "static void test_x(void)\n{\n}\n\n"
+                   "static void run_all(void)\n{\n    RUN_TEST(test_x);\n}\n\n"
+                   "int main(void)\n{\n    return 0;\n}\n")
+        self.cite("test_x")
+        self.assertMiss("test_x")
+
+    def test_a_registration_in_a_helper_main_calls_is_accepted(self):
+        self.write("test/unit/test_bus.c",
+                   "static void test_x(void)\n{\n}\n\n"
+                   "static void run_bus(void)\n{\n    RUN_TEST(test_x);\n}\n\n"
+                   "static void run_all(void)\n{\n    if (1) {\n        run_bus();\n    }\n}\n\n"
+                   "int main(void)\n{\n    run_all();\n    return 0;\n}\n")
+        self.cite("test_x")
+        self.assertPasses()
+
+    def test_a_registration_under_if_0_is_a_miss(self):
+        self.write("test/unit/test_bus.c",
+                   "static void test_x(void)\n{\n}\n\n"
+                   "int main(void)\n{\n#if 0\n    RUN_TEST(test_x);\n#endif\n    return 0;\n}\n")
+        self.cite("test_x")
+        self.assertMiss("test_x")
+
+    def test_the_else_arm_of_an_if_1_is_a_miss(self):
+        self.write("test/unit/test_bus.c",
+                   "static void test_x(void)\n{\n}\n\n"
+                   "int main(void)\n{\n# if (1)\n    return 0;\n#elif DEBUG\n    RUN_TEST(test_x);\n"
+                   "#else\n    RUN_TEST(test_x);\n#endif\n}\n")
+        self.cite("test_x")
+        self.assertMiss("test_x")
+
+    def test_the_else_arm_of_a_nested_if_0_is_accepted(self):
+        self.write("test/unit/test_bus.c",
+                   "static void test_x(void)\n{\n}\n\n"
+                   "int main(void)\n{\n#if 0\n#ifdef X\n    RUN_TEST(test_x);\n#else\n    RUN_TEST(test_x);\n"
+                   "#endif\n#else\n    RUN_TEST(test_x);\n#endif\n}\n")
+        self.cite("test_x")
+        self.assertPasses()
+
+    def test_a_definition_under_if_0_is_a_miss(self):
+        self.write("test/unit/test_bus.c",
+                   "#if 0\nstatic void test_x(void)\n{\n}\n#endif\n\n"
+                   "int main(void)\n{\n    RUN_TEST(test_x);\n}\n")
+        self.cite("test_x")
+        self.assertMiss("test_x")
+
+    def test_either_ifdef_arm_main_may_register(self):
+        self.write("test/unit/test_bus.c",
+                   "static void test_x(void)\n{\n}\n\n"
+                   "#ifdef ENCLAVE\nint main(void)\n{\n    return 0;\n}\n#else\n"
+                   "int main(void)\n{\n    RUN_TEST(test_x);\n}\n#endif\n")
+        self.cite("test_x")
+        self.assertPasses()
+
+    def test_a_static_test_registered_from_another_file_is_a_miss(self):
+        self.write("test/unit/test_bus.c", "static void test_x(void)\n{\n}\n")
+        self.write("test/unit/runner.c",
+                   "void test_x(void);\n\nint main(void)\n{\n    RUN_TEST(test_x);\n}\n")
+        self.cite("test_x")
+        self.assertMiss("test_x")
+
+    def test_a_static_helper_called_from_another_file_is_a_miss(self):
+        self.write("test/unit/test_bus.c",
+                   "void test_x(void)\n{\n}\n\nstatic void run_bus(void)\n{\n    RUN_TEST(test_x);\n}\n")
+        self.write("test/unit/runner.c",
+                   "void run_bus(void);\n\nint main(void)\n{\n    run_bus();\n}\n")
+        self.cite("test_x")
+        self.assertMiss("test_x")
+
+    def test_an_external_test_registered_from_another_file_is_accepted(self):
+        self.write("test/unit/test_bus.c", "void test_x(void)\n{\n}\n")
+        self.write("test/unit/runner.c",
+                   "void test_x(void);\n\nint main(void)\n{\n    RUN_TEST(test_x);\n}\n")
+        self.cite("test_x")
+        self.assertPasses()
+
+    def test_a_block_scope_declaration_is_not_a_call(self):
+        self.write("test/integration/simavr/boot_harness.c",
+                   "static void test_x(void)\n{\n}\n\nint main(void)\n{\n    void test_x(void);\n    return 0;\n}\n")
+        self.cite("test_x")
+        self.assertMiss("test_x")
+
+    def test_a_call_in_a_controlled_statement_is_accepted(self):
+        layouts = (
+            "    if (enabled) test_x();\n",
+            "    if (enabled)\n        test_x();\n",
+            "    if (!enabled) return 1; else test_x();\n",
+            "    switch (n) { case 1: test_x(); break; }\n",
+            "    enabled ? test_x() : (void)0;\n",
+            "    (void)0, test_x();\n",
+        )
+        for body in layouts:
+            with self.subTest(body=body):
+                self.write("test/integration/simavr/boot_harness.c",
+                           "static void test_x(void)\n{\n}\n\nint main(void)\n{\n" + body + "}\n")
+                self.cite("test_x")
+                self.assertPasses()
 
     def test_a_go_test_function_is_accepted(self):
         self.write("sdk/go/x_test.go", "package x\n\nfunc TestTheThingWorks(t *testing.T) {}\n")
