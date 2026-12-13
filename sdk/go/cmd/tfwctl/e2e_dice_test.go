@@ -150,11 +150,18 @@ func TestFirmwareAttestCertSignatureVerifiesUnderTheDeviceIDKey(t *testing.T) {
 func TestFirmwareAttestCertSignatureRejectsTamperingAndOtherKeys(t *testing.T) {
 	p := certServing(t)
 	cert := parseCert(t, cliAttestCert(t, p.serial, aliasNonce(0x40)))
+	// The issuer's key, the DeviceID key, on every tier: on the TrustZone
+	// tier the subject is the alias key, which signed nothing, so a check
+	// under it would fail for any TBS and prove nothing. The original must
+	// verify first, so the failures below are the tampering's.
+	deviceID := p.deviceID(t)
+	require.True(t, verifiesUnder(deviceID, cert.RawTBSCertificate, cert.Signature),
+		"the certificate does not verify under its issuer, the DeviceID key")
 
 	// One flipped bit anywhere in the signed bytes.
 	tampered := append([]byte(nil), cert.RawTBSCertificate...)
 	tampered[len(tampered)/2] ^= 0x01
-	assert.Error(t, cert.CheckSignature(cert.SignatureAlgorithm, tampered, cert.Signature),
+	assert.False(t, verifiesUnder(deviceID, tampered, cert.Signature),
 		"a certificate with a modified TBS still verified")
 
 	// A key that is not the device's.
@@ -163,6 +170,13 @@ func TestFirmwareAttestCertSignatureRejectsTamperingAndOtherKeys(t *testing.T) {
 	tbs := sha256.Sum256(cert.RawTBSCertificate)
 	assert.False(t, ecdsa.VerifyASN1(&other.PublicKey, tbs[:], cert.Signature),
 		"the certificate verified under an unrelated key")
+}
+
+// verifiesUnder reports whether sig, an ECDSA-SHA256 certificate signature,
+// verifies over tbs under pub: the issuer's key, whatever the subject's is.
+func verifiesUnder(pub *ecdsa.PublicKey, tbs, sig []byte) bool {
+	digest := sha256.Sum256(tbs)
+	return ecdsa.VerifyASN1(pub, digest[:], sig)
 }
 
 func TestFirmwareAttestCertDiffersWithTheNonce(t *testing.T) {
@@ -175,9 +189,12 @@ func TestFirmwareAttestCertDiffersWithTheNonce(t *testing.T) {
 
 	// The signature is over a digest that covers the nonce, so it must move too.
 	assert.NotEqual(t, ca.Signature, cb.Signature, "the certificate signature did not change with the nonce")
-	// ...and each is valid for ITS nonce only: a's signature does not verify
-	// over b's TBS.
-	assert.Error(t, ca.CheckSignature(ca.SignatureAlgorithm, cb.RawTBSCertificate, ca.Signature),
+	// ...and each is valid for ITS nonce only: under the issuer's DeviceID
+	// key a's signature verifies over a's TBS and not over b's.
+	deviceID := p.deviceID(t)
+	require.True(t, verifiesUnder(deviceID, ca.RawTBSCertificate, ca.Signature),
+		"the certificate does not verify under its issuer, the DeviceID key")
+	assert.False(t, verifiesUnder(deviceID, cb.RawTBSCertificate, ca.Signature),
 		"a signature verified over a certificate bound to a different nonce")
 
 	na, _, _ := claimsOf(t, uccsOf(t, ca))
