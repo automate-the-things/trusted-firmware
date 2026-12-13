@@ -123,6 +123,30 @@ class TestTfmWireArgs(unittest.TestCase):
         self.assertIn("no image", got.stderr)
         self.assertFalse(os.path.exists(self.argv))
 
+    def test_a_path_with_a_space_is_one_loader_argument(self):
+        sub = self.path("with space")
+        os.mkdir(sub)
+        shutil.copy(self.path("tfw_ns_signed.bin"), sub)
+        self.run_script(*self.images(ns="with space/tfw_ns_signed.bin@0x10100000"))
+        with open(self.argv) as f:
+            argv = f.read().split("\n")
+        self.assertIn(f"loader,file={sub}/tfw_ns_signed.bin,addr=0x10100000", argv)
+
+    def test_a_path_with_a_comma_is_refused_before_the_boot(self):
+        sub = self.path("a,b")
+        os.mkdir(sub)
+        shutil.copy(self.path("tfw_ns_signed.bin"), sub)
+        got = self.run_script(*self.images(ns="a,b/tfw_ns_signed.bin@0x10100000"))
+        self.assertEqual(got.returncode, 1)
+        self.assertIn("holds a comma", got.stderr)
+        self.assertFalse(os.path.exists(self.argv))
+
+    def test_an_address_that_is_not_all_hex_is_refused_before_the_boot(self):
+        got = self.run_script(*self.images(ns="tfw_ns_signed.bin@0x1010zz"))
+        self.assertEqual(got.returncode, 1)
+        self.assertIn("is not 0x-hex", got.stderr)
+        self.assertFalse(os.path.exists(self.argv))
+
     def test_bad_arguments_end_at_the_usage_line(self):
         bl2, s, ns = self.images()
         for args in ((), (bl2, s), (bl2, s, self.path("tfw_ns_signed.bin")), (bl2, s, ns, ns)):

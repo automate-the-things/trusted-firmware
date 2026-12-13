@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 #
@@ -79,14 +79,20 @@ die() { echo "qemu_tfm_wire_test: $*" >&2; exit 1; }
 
 [ -f "$bl2" ] || die "no image $bl2"
 # image[@ADDR] -> one QEMU loader each; the secure image defaults to its slot.
-loads=
+# Each loader is one array element, so a path with a space stays one argument;
+# the checks are scripts/tfm-qemu-run.sh's.
+loads=()
 for arg in "$2" "$3"; do
     img=${arg%@*}
     addr=0x10080000
     [ "$img" = "$arg" ] || addr=${arg##*@}
     [ -f "$img" ] || die "no image $img"
-    case $addr in 0x[0-9a-fA-F]*) ;; *) die "load address $addr of $img is not 0x-hex" ;; esac
-    loads="$loads -device loader,file=$img,addr=$addr"
+    # A comma would end QEMU's file= suboption and start another.
+    case $img in
+    *,*) die "image path $img holds a comma, which QEMU's -device loader cannot take" ;;
+    esac
+    [[ $addr =~ ^0x[0-9a-fA-F]+$ ]] || die "load address $addr of $img is not 0x-hex"
+    loads+=(-device "loader,file=$img,addr=$addr")
 done
 
 # DEVICEID: the header's byte list as hex, the 0x04 prefix dropped, 64 bytes.
@@ -126,11 +132,10 @@ stop() {
 trap 'stop; rm -rf "$sockdir"' EXIT
 
 rm -f "$pidfile" "$log"
-# shellcheck disable=SC2086 # $loads is word-split into the loader options on purpose
 "$qemu" -M "$machine" -display none -monitor none \
     -serial pty \
     -qmp "unix:$qmp,server=on,wait=off" \
-    -kernel "$bl2" $loads \
+    -kernel "$bl2" "${loads[@]}" \
     -d guest_errors,unimp -D "$log" \
     -daemonize -pidfile "$pidfile" ||
     die "$board tfm: $qemu -M $machine did not start (its log: $log)"
