@@ -640,7 +640,9 @@ func TestExternalEnrollmentNeedsNoLocalPin(t *testing.T) {
 // what a version-2 device's raw-key alias leaf needs.
 func TestExternalEnrollmentPinsANamedDeviceID(t *testing.T) {
 	key := tfwsim.TestDeviceIDPublicKey()
-	xy := append(key.X.FillBytes(make([]byte, 32)), key.Y.FillBytes(make([]byte, 32))...)
+	raw, err := key.Bytes()
+	require.NoError(t, err)
+	xy := raw[1:] // the uncompressed point without its 0x04 prefix: X || Y
 	t.Setenv(envDevice, "/dev/ttyACM0")
 	t.Setenv(envSoftRoot, "")
 	t.Setenv(envDeviceID, hex.EncodeToString(xy))
