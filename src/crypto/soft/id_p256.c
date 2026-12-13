@@ -7,7 +7,7 @@
  * seed; it reaches this file through the CDI handoff (include/tfw/boot.h,
  * version 4), never the UDS. Copied per call and zeroed before return; the
  * scalar is zeroed inside deviceid_p256.c. The public point alone is kept,
- * from the first PUBKEY of a boot. Linked in place of id_hmac.c by the
+ * from the first PUBKEY after tfw_crypto_init. Linked in place of id_hmac.c by the
  * object list (mk/firmware.mk SOFT_ID).
  */
 
@@ -20,13 +20,13 @@
 #include "../../core/secure_zero.h"
 #include "id.h"
 
-/* The public point, derived once per boot (#55): it is public, so it stays.
+/* The public point, derived once per tfw_crypto_init (#55): it is public, so it stays.
  * The seed and scalar never do: each call reads the seed again, and the sign
  * derives only the scalar, zeroed before it returns. */
 static uint8_t pub_cache[64];
 static uint8_t pub_cached;
 
-void tfw_soft_id_p256_forget(void)
+void tfw_soft_id_forget(void)
 {
     memset(pub_cache, 0x00, sizeof pub_cache);
     pub_cached = 0u;

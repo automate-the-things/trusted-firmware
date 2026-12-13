@@ -99,12 +99,17 @@ void tfw_sign_yield(void)
     yields++;
 }
 
+/* micro-ecc's ladder hook (src/third_party/micro-ecc, patched): installed by
+ * the test before a whole tfw_soft_id_sign, it counts every multiplication of
+ * the call, a public-key one before the sign installs it too. */
+void uECC_set_yield(void (*yield_function)(void));
+
 void setUp(void)
 {
     for (uint8_t i = 0u; i < sizeof UDS; i++) { UDS[i] = i; }
     memset(CDI, 0xD0, sizeof CDI);
     uds_ptr = UDS;
-    tfw_soft_id_p256_forget();
+    tfw_soft_id_forget();
     yields = 0u;
     zero_calls = 0u;
     memset(zero_len, 0, sizeof zero_len);
@@ -119,7 +124,11 @@ static int failing_rng(uint8_t *dest, unsigned size)
     return 0;
 }
 
-void tearDown(void) { uECC_set_rng(0); }
+void tearDown(void)
+{
+    uECC_set_rng(0);
+    uECC_set_yield(0);
+}
 
 static void test_the_only_algorithm_is_es256(void)
 {
@@ -281,7 +290,8 @@ static void test_a_second_pubkey_derives_nothing(void)
 }
 
 /* #55: a sign runs one point multiplication, its own: the scalar comes from
- * the seed by compares and hashes, never by deriving the public point. */
+ * the seed by compares and hashes, never by deriving the public point. The
+ * hook counts from before tfw_soft_id_sign, not only inside the sign. */
 static void test_a_sign_runs_one_multiplication(void)
 {
     uint8_t       pub[64], sig[64], ref[64];
@@ -293,12 +303,14 @@ static void test_a_sign_runs_one_multiplication(void)
     TEST_ASSERT_TRUE(one > 0u);
 
     yields = 0u;
+    uECC_set_yield(tfw_sign_yield);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_soft_id_sign(CDI, DIGEST, sig, &alg));
     TEST_ASSERT_EQUAL_UINT32(one, yields);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, sig, 64);
 
     TEST_ASSERT_EQUAL(TFW_OK, tfw_soft_id_pubkey(pub));
     yields = 0u;
+    uECC_set_yield(tfw_sign_yield);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_soft_id_sign(CDI, DIGEST, sig, &alg));
     TEST_ASSERT_EQUAL_UINT32(one, yields);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(SEED_SIG, sig, 64);
