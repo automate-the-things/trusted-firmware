@@ -6,10 +6,67 @@
 #include <errno.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+
+static FILE  *trace_f;
+static int    trace_on = -1;
+static double trace_t0;
+
+static double wall_s(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+static FILE *trace_file(void)
+{
+    if (trace_on < 0) {
+        const char *path = getenv("TFW_SIMAVR_BRIDGE_TRACE");
+
+        trace_on = 0;
+        if (path && *path) {
+            trace_f = fopen(path, "w");
+            if (trace_f) {
+                trace_on = 1;
+                trace_t0 = wall_s();
+            }
+        }
+    }
+    return trace_on ? trace_f : NULL;
+}
+
+void tfw_bridge_trace(char dir, double sim_s, const uint8_t *b, size_t n)
+{
+    FILE *f = trace_file();
+
+    if (!f) {
+        return;
+    }
+    fprintf(f, "%c sim=%.6f wall=%.3f n=%zu ", dir, sim_s, wall_s() - trace_t0, n);
+    for (size_t i = 0; i < n; i++) {
+        fprintf(f, "%02x", (unsigned)b[i]);
+    }
+    fputc('\n', f);
+    fflush(f);
+}
+
+void tfw_bridge_trace_note(double sim_s, const char *what)
+{
+    FILE *f = trace_file();
+
+    if (!f) {
+        return;
+    }
+    fprintf(f, "# sim=%.6f wall=%.3f %s\n", sim_s, wall_s() - trace_t0, what);
+    fflush(f);
+}
 
 int tfw_bridge_connect(uint16_t port, unsigned wait_s)
 {

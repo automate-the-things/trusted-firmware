@@ -17,5 +17,12 @@ int  tfw_bridge_write(int fd, const uint8_t *b, size_t n);
  * closed or failed. */
 long tfw_bridge_read(int fd, uint8_t *b, size_t cap);
 void tfw_bridge_close(int fd);
+/* The frame trace, on when TFW_SIMAVR_BRIDGE_TRACE names a file: one line per
+ * chunk that crosses the bridge, its direction ('>' device to listener, '<'
+ * listener to device), the simulated and the wall time in seconds, its length
+ * and its bytes in hex. Off, it costs one getenv. */
+void tfw_bridge_trace(char dir, double sim_s, const uint8_t *b, size_t n);
+/* A note in the trace (a state change, an end): the same times, no bytes. */
+void tfw_bridge_trace_note(double sim_s, const char *what);
 
 #endif /* TFW_BOOT_HARNESS_BRIDGE_H */
