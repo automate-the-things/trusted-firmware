@@ -9,6 +9,7 @@ once and keeps the hw-enroll listener (and a child of it) waiting, as a
 listener in CONNECT_WAIT does."""
 
 import os
+import select
 import subprocess
 import sys
 import tempfile
@@ -28,28 +29,29 @@ if "hw-enroll" in args:
     child = subprocess.Popen(["sleep", "300"])
     with open(os.path.join(out, "enrol.json"), "w") as f:
         json.dump({"args": args, "child": child.pid}, f)
+    with open(os.path.join(out, "started"), "w") as f:  # the FIFO: wakes the harness stub
+        f.write("1")
     child.wait()
     sys.exit(0)
 if "boot-harness-run" in args:
-    import time
-    while not os.path.exists(os.path.join(out, "enrol.json")):
-        time.sleep(0.05)
+    with open(os.path.join(out, "started")) as f:  # blocks until the listener stub is up
+        f.read()
     sys.exit(3)
 sys.exit(0)
 """
 
 
-def alive(pid):
+def exits_within(pid, seconds):
+    """1 when pid has exited (a zombie counts) within seconds: a pidfd turns
+    readable at the exit, so this waits on the event, not the clock."""
     try:
-        os.kill(pid, 0)
+        fd = os.pidfd_open(pid)
     except ProcessLookupError:
-        return False
-    # A zombie not yet reaped by init still answers kill(0): read its state.
+        return True
     try:
-        with open("/proc/%d/stat" % pid) as f:
-            return f.read().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return False
+        return bool(select.select([fd], [], [], seconds)[0])
+    finally:
+        os.close(fd)
 
 
 class TestBootEnrolTarget(unittest.TestCase):
@@ -62,6 +64,7 @@ class TestBootEnrolTarget(unittest.TestCase):
             os.chmod(stub, 0o755)
             env = {k: v for k, v in os.environ.items() if k not in SCRUB}
             # A bench environment that names an external ACME server and a device.
+            os.mkfifo(os.path.join(tmp, "started"))
             env.update(STUB_OUT=tmp, ACME_DIRECTORY="https://acme.example.invalid/directory",
                        ACME_ROOTS="/nonexistent/roots.pem", DEVICEID="04" + "11" * 64)
             began = time.monotonic()
@@ -81,10 +84,7 @@ class TestBootEnrolTarget(unittest.TestCase):
             for empty in ("ACME_DIRECTORY=", "ACME_ROOTS=", "DEVICEID="):
                 self.assertIn(empty, args)
             self.assertIn("DEVICE=127.0.0.1:47055", args)
-            deadline = time.monotonic() + 5
-            while alive(enrol["child"]) and time.monotonic() < deadline:
-                time.sleep(0.1)
-            self.assertFalse(alive(enrol["child"]), "the listener's child survived")
+            self.assertTrue(exits_within(enrol["child"], 5), "the listener's child survived")
 
 
 if __name__ == "__main__":
