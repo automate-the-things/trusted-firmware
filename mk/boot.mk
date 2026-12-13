@@ -1349,18 +1349,23 @@ integration-test-boot:
 
 ## integration-test-boot-enrol: the soft-root Mega under simavr enrols through `make hw-enroll` over a loopback TCP bridge (#55; a rehearsal, not the board proof)
 # hw-enroll listens on loopback as the bench host does and runs as this recipe's own child, its output in BOOT_ENROL_LOG; the harness's net-bridge mode boots the soft row with an auto image and no element (so the soft root answers) and carries its TCP connection to that port. The target fails unless both pass.
+# BOOT_ENROL_HW_VARS are command-line variables of the hw-enroll make, so they beat a bench environment's ACME_DIRECTORY/ACME_ROOTS/DEVICEID: the rehearsal enrols against the e2e test's in-process ACME server only, never an external one (docs/SPEC.md row #55 keeps it apart from control-plane enrolment).
+# hw-enroll runs in its own session (setsid), so a harness failure or an interrupt kills it and its go test at once instead of leaving the listener in CONNECT_WAIT (scripts/test_boot_enrol_target.py).
 BOOT_ENROL_PORT ?= 47055
 BOOT_ENROL_DIR  := $(BUILD_DIR)/integration/boot-enrol
 BOOT_ENROL_LOG  := $(BOOT_ENROL_DIR)/hw-enroll.log
+BOOT_ENROL_HW_VARS = DEVICE=127.0.0.1:$(BOOT_ENROL_PORT) SOFT_ROOT=1 CONNECT_WAIT=30m \
+                     ACME_DIRECTORY= ACME_ROOTS= DEVICEID= HW_ENROLL_RECORDS=$(BOOT_ENROL_DIR)/records
 integration-test-boot-enrol:
 	@mkdir -p $(BOOT_ENROL_DIR)
-	@GOFLAGS='$(GOFLAGS) -timeout=60m' $(MAKE) --no-print-directory hw-enroll \
-	   DEVICE=localhost:$(BOOT_ENROL_PORT) SOFT_ROOT=1 CONNECT_WAIT=30m \
-	   HW_ENROLL_RECORDS=$(BOOT_ENROL_DIR)/records > $(BOOT_ENROL_LOG) 2>&1 & enrol=$$!; \
+	@GOFLAGS='$(GOFLAGS) -timeout=60m' setsid $(MAKE) --no-print-directory hw-enroll $(BOOT_ENROL_HW_VARS) \
+	   > $(BOOT_ENROL_LOG) 2>&1 & enrol=$$!; \
+	 trap 'kill -TERM -- -$$enrol 2>/dev/null || kill -TERM $$enrol 2>/dev/null; wait $$enrol; exit 130' INT TERM; \
 	 TFW_SIMAVR_NET_PEER=$(BOOT_ENROL_PORT) $(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-bridge CRYPTO=auto; \
 	 harness=$$?; \
-	 wait $$enrol; enrolled=$$?; \
+	 if [ $$harness -ne 0 ]; then kill -TERM -- -$$enrol 2>/dev/null || kill -TERM $$enrol 2>/dev/null; fi; \
+	 wait $$enrol; enrolled=$$?; trap - INT TERM; \
 	 tail -n 40 $(BOOT_ENROL_LOG); \
 	 echo "integration-test-boot-enrol: harness rc=$$harness, hw-enroll rc=$$enrolled (log: $(BOOT_ENROL_LOG))"; \
 	 test $$harness -eq 0 && test $$enrolled -eq 0
