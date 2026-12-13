@@ -4,7 +4,8 @@ check in CI, from a local checkout with no token.
 The script is run as a repository runs it, `python3 -I
 scripts/spec-roadmap-check.py`, in a temporary checkout:
 
-  A0  ci.yml's lint job runs it after the masking steps, on every event.
+  A0  ci.yml runs it in a step with no condition, after the job's masking
+      steps, each of which must exist.
   A1  agreement: PASS, exit 0.
   A2  in progress in Now or in Next: PASS.
   A3  a SPEC feature in no ROADMAP section: FAIL.
@@ -18,6 +19,7 @@ scripts/spec-roadmap-check.py`, in a temporary checkout:
   A10 the script reads no network and no token: it imports neither.
   A11 it agrees with the Software Department's hand-run check on every
       case (the same check() body).
+  A12 a feature in two SPEC rows: FAIL, naming both statuses.
 
 Run: python3 -I scripts/testdata/spec-roadmap-check-tests.py
 """
@@ -107,18 +109,23 @@ def run(spec, roadmap):
 
 def lint_step():
     text = open(YML).read()
-    i = text.find("\n  lint:\n")
-    j = re.compile(r"\n  [a-z][\w-]*:\n").search(text, i + 1)
-    job = text[i:j.start()]
-    k = job.find("- name: SPEC and ROADMAP agree (roadmap.md §2a)")
-    check(k > 0, "A0 the lint job has the agreement step")
+    name = "- name: SPEC and ROADMAP agree (roadmap.md §2a)"
+    k = text.find(name)
+    check(k > 0, "A0 ci.yml has the agreement step")
     if k < 0:
         return
+    heads = list(re.compile(r"\n  [a-z][\w-]*:\n").finditer(text, 0, k))
+    i = heads[-1].start() if heads else 0
+    j = re.compile(r"\n  [a-z][\w-]*:\n").search(text, k)
+    job = text[i:j.start() if j else len(text)]
+    k = job.find(name)
     nxt = job.find("- name:", k + 1)
-    step = job[k:nxt if nxt > 0 else len(job)]
-    check("run: python3 -I scripts/spec-roadmap-check.py" in step, "A0 the step runs scripts/spec-roadmap-check.py")
-    check("if:" not in step, "A0 the step runs on every event, a docs-only pull request included")
-    check(job.find("- name: Mask the LAN addresses") < k, "A0 it runs after the masking steps")
+    step = job[k:nxt if nxt > 0 else len(job)].split("\n\n")[0]
+    check("python3 -I scripts/spec-roadmap-check.py" in step, "A0 the step runs scripts/spec-roadmap-check.py")
+    check("if:" not in step, "A0 the step has no condition")
+    for mask in ("- name: Mask the forge credentials", "- name: Mask the LAN addresses"):
+        m_at = job.find(mask)
+        check(0 <= m_at < k, f"A0 the job has '{mask[8:]}' before the agreement step")
 
 
 def main():
@@ -144,6 +151,12 @@ def main():
     check(rc == 1 and "missing docs/SPEC.md" in out, f"A8 no docs/SPEC.md: FAIL (rc {rc})")
     rc, out = run(SPEC, None)
     check(rc == 1 and "missing ROADMAP.md" in out, f"A8 no ROADMAP.md: FAIL (rc {rc})")
+    rc, out = run(SPEC.replace("| Mesh | future | R5 | x |\n", "| Mesh | future | R5 | x |\n| Export | shipped | R4 | x |\n"),
+                  ROADMAP.replace("- **Export** — #14.\n", "").replace("- **Store** — done.\n", "- **Store** — done.\n- **Export** — #14.\n"))
+    check(rc == 1 and "SPEC 'Export' has more than one row (planned, shipped)" in out,
+          f"A12 two rows for one feature, the later shipped, the earlier planned: FAIL (rc {rc})")
+    rc, out = run(SPEC.replace("| Mesh | future | R5 | x |\n", "| Mesh | future | R5 | x |\n| Mesh | future | R5 | x |\n"), ROADMAP)
+    check(rc == 1 and "SPEC 'Mesh' has more than one row" in out, f"A12 two rows with one status: FAIL (rc {rc})")
     rc, out = run(SPEC, ROADMAP)
     check(rc == 0 and "Not read" not in out and "Not a feature" not in out,
           f"A9 other tables and sections are not read (rc {rc})")

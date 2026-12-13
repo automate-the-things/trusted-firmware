@@ -15,6 +15,9 @@ the section its status names:
   shipped -> Complete; in progress -> Now or Next; planned -> Later;
   future -> Future.
 
+A feature named in more than one SPEC row fails, whatever the statuses, so a
+merge that leaves two rows cannot hide one behind the other.
+
 Prints PASS, or FAIL with one ::error line per mismatch, and exits 1 on any
 mismatch or a missing file. testdata/spec-roadmap-check-tests.py holds the
 cases.
@@ -27,7 +30,7 @@ SECTIONS = {"shipped": {"Complete"}, "in progress": {"Now", "Next"}, "planned": 
 ROADMAP_SECTIONS = {"Complete", "Now", "Next", "Later", "Future"}
 
 
-def spec_features(text):
+def spec_features(text, dups=None):
     feats, in_sec, in_table = {}, False, False
     for line in text.splitlines():
         if line.startswith("## "):
@@ -43,7 +46,10 @@ def spec_features(text):
             in_table = True
             continue
         if in_table and not re.fullmatch(r"[-: ]*", "".join(cells)):
-            feats[cells[0]] = cells[1].lower() if len(cells) > 1 else ""
+            st = cells[1].lower() if len(cells) > 1 else ""
+            if cells[0] in feats and dups is not None:
+                dups.append(f"SPEC '{cells[0]}' has more than one row ({feats[cells[0]]}, {st})")
+            feats[cells[0]] = st
     return feats
 
 
@@ -62,7 +68,8 @@ def roadmap_features(text):
 def check(spec, roadmap):
     if spec is None or roadmap is None:
         return ["missing " + " and ".join(n for n, t in (("docs/SPEC.md", spec), ("ROADMAP.md", roadmap)) if t is None)]
-    errs, feats, rm = [], spec_features(spec), roadmap_features(roadmap)
+    errs = []
+    feats, rm = spec_features(spec, errs), roadmap_features(roadmap)
     if not feats:
         errs.append("SPEC.md has no `## Features` table with a `| Feature | Status |` header")
     for f, st in feats.items():
