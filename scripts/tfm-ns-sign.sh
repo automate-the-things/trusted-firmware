@@ -17,7 +17,14 @@ set -euo pipefail
 die() { echo "tfm-ns-sign: $*" >&2; exit 1; }
 
 [ $# -eq 3 ] || die "usage: tfm-ns-sign.sh WORK IN OUT"
-work=$1 in=$2 out=$3
+# Every path is made absolute here: the wrapper runs after a cd into the
+# export, so a relative WORK (TFM_WORK=../tfm) or TFM_PYTHON would name a
+# file under that directory. A TFM_PYTHON without a slash stays a PATH lookup.
+work=$(realpath -m "$1") in=$2 out=$3
+py=${TFM_PYTHON:-$work/venv/bin/python}
+case $py in
+*/*) py=$(realpath -m "$py") ;;
+esac
 api=$work/build/api_ns
 spe=$api/cmake/spe_config.cmake
 [ -f "$spe" ] || die "no api_ns export at $api (make tfm-secure-dev TFM_WORK=$work)"
@@ -74,4 +81,4 @@ out=$(realpath -m "$out")
 # The export's wrapper imports its siblings (imgtool, macro_parser) from its
 # own directory, where the export runs it.
 cd "$api/image_signing/scripts"
-"${TFM_PYTHON:-$work/venv/bin/python}" wrapper.py "${args[@]}" "$in" "$out"
+"$py" wrapper.py "${args[@]}" "$in" "$out"
