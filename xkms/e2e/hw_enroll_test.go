@@ -447,6 +447,9 @@ type runRecord struct {
 	Verdict     string
 	Time        time.Time
 	Chain       []*x509.Certificate
+	// ClaimsV2 is whether the device's alias evidence carried the version-2
+	// claims set (dice.IsClaimsSetV2); not rendered in the record.
+	ClaimsV2 bool
 }
 
 // enrollOnce enrolls the target through the same flow as
@@ -490,6 +493,7 @@ func enrollOnce(t *testing.T, target enrollTarget) *runRecord {
 		Verdict:     verdict,
 		Time:        time.Now().UTC(),
 		Chain:       chain,
+		ClaimsV2:    att.Claims != nil && dice.IsClaimsSetV2(att.Claims),
 	}
 }
 
@@ -550,8 +554,11 @@ func TestHardwareEnrollmentAdmitsASoftRootWhenAsked(t *testing.T) {
 // TestSimulatorEnrollment enrolls the two tfwsim targets, serial and TCP,
 // through the same harness as TestHardwareEnrollment, with every operator
 // variable cleared so no board is reached. It is the CI form of the
-// harness: TestHardwareEnrollment stays the bench's (make hw-enroll), and
-// make xkms-test-v1 runs this one on the version-1 simulators.
+// harness: TestHardwareEnrollment stays the bench's (make hw-enroll). make
+// xkms-e2e-soft runs this one on the default, version-2 simulators and make
+// xkms-test-v1 on the version-1 ones (TFWSIM_ALIAS_TMPL=v1); each target's
+// alias evidence carries the claims set of the template the simulator was
+// built with, TCP as well as serial.
 func TestSimulatorEnrollment(t *testing.T) {
 	t.Setenv(envDevice, "")
 	t.Setenv(envDeviceID, "")
@@ -559,7 +566,12 @@ func TestSimulatorEnrollment(t *testing.T) {
 	t.Setenv(envRecordDir, "")
 	t.Setenv(envSoftRoot, "")
 	t.Setenv(envAppReference, "")
-	require.Len(t, runHardwareEnrollment(t), 2, "the tfwsim serial and TCP targets")
+	wantV2 := os.Getenv("TFWSIM_ALIAS_TMPL") != "v1"
+	records := runHardwareEnrollment(t)
+	require.Len(t, records, 2, "the tfwsim serial and TCP targets")
+	for _, record := range records {
+		assert.Equal(t, wantV2, record.ClaimsV2, "%s: version-2 claims set", record.Transport)
+	}
 }
 
 // runHardwareEnrollment enrolls each target once, writes its record and reads

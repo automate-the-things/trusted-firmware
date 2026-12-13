@@ -126,18 +126,25 @@ endif
 ## xkms-test-v1: the version-1 leg: field-link and enrolment tests on simulators built with TFWSIM_ALIAS_TMPL=v1
 # TestSimulatorEnrollment, never TestHardwareEnrollment: the bench test is
 # make hw-enroll's alone, so CI enrols no simulator through it (docs/SPEC.md).
+# The tests run the simulators in the directory the recursive build wrote,
+# asked of its host-dir with the same settings: HOST_BOARD and HOST_EXTRA_DEFS
+# rename it (host-<board>, a checksum suffix), so it is never assumed.
 XKMS_V1_BUILD_DIR ?= build/tmpl-v1
 xkms-test-v1:
 	@$(MAKE) --no-print-directory BUILD_DIR=$(XKMS_V1_BUILD_DIR) TFWSIM_ALIAS_TMPL=v1 tfwsim tfwsim-atecc608a
-	@cd $(XKMS_DIR) && TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR=$(abspath $(XKMS_V1_BUILD_DIR)/host) \
-	  $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) -run '^TestFieldLink' ./avr
-	@cd $(XKMS_DIR) && TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR=$(abspath $(XKMS_V1_BUILD_DIR)/host) \
-	  $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '^TestSimulatorEnrollment$$' ./e2e
+	@dir=$$($(MAKE) -s --no-print-directory BUILD_DIR=$(XKMS_V1_BUILD_DIR) TFWSIM_ALIAS_TMPL=v1 host-dir | tail -n 1) && \
+	  [ -n "$$dir" ] || { echo "xkms-test-v1: host-dir printed nothing"; exit 1; }; \
+	  case "$$dir" in /*) ;; *) dir="$(CURDIR)/$$dir" ;; esac; \
+	  [ -x "$$dir/tfwsim" ] || { echo "xkms-test-v1: no tfwsim in $$dir"; exit 1; }; \
+	  cd $(XKMS_DIR) && TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR="$$dir" \
+	    $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) -run '^TestFieldLink' ./avr && \
+	  TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR="$$dir" \
+	    $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '^TestSimulatorEnrollment$$' ./e2e
 
-## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root, and the operator-configuration tests of the enrolment harness
+## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root, the default (version-2) simulators over serial and TCP (TestSimulatorEnrollment), and the operator-configuration tests of the enrolment harness
 xkms-e2e-soft: tfwsim tfwsim-auto tfwsim-atecc608a
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) \
-	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError)$$' ./e2e
+	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestSimulatorEnrollment|TestEnrolmentAsksForTheCertificateAloneOnEveryTransport|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError)$$' ./e2e
 
 ## xkms-coverage: xkms adapter unit-test statement coverage, failing if it or any package is under the floor
 xkms-coverage:

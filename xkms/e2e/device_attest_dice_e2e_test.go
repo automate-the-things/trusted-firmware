@@ -142,11 +142,33 @@ func newDiceElementOn(t *testing.T, device *tfw.Device, permitted dice.Operation
 // carries no security-event record read (HSM_RECORD_READ stays serial-only,
 // docs/SPEC.md ethernet-transport), so the backend is told it reads none
 // (avr.AttestationConfig.NetworkLink) and a version-2 device still enrolls.
+// enrolmentAttestation is the attestation configuration an enrolment element
+// runs with. CertificateOnly on every transport: the enrolment client consumes
+// the certificate, its claims and the possession signature, never the
+// security-event record, so it reads none -- a record that changed between two
+// reads must not fail an enrolment the CA has already issued for. NetworkLink
+// says which link the device is reached over, and nothing else.
+func enrolmentAttestation(network bool, permitted dice.OperationalFlags) *avr.AttestationConfig {
+	return &avr.AttestationConfig{PermittedFlags: permitted, NetworkLink: network, CertificateOnly: true}
+}
+
+// Serial and TCP enrolment both ask for the certificate alone; only
+// NetworkLink follows the transport.
+func TestEnrolmentAsksForTheCertificateAloneOnEveryTransport(t *testing.T) {
+	permitted := dice.OperationalFlags{NotSecure: true}
+	for _, network := range []bool{false, true} {
+		cfg := enrolmentAttestation(network, permitted)
+		require.True(t, cfg.CertificateOnly, "network=%v", network)
+		require.Equal(t, network, cfg.NetworkLink)
+		require.Equal(t, permitted, cfg.PermittedFlags)
+	}
+}
+
 func newDiceElementOver(t *testing.T, device *tfw.Device, network bool, permitted dice.OperationalFlags, deviceID *ecdsa.PublicKey) *diceElement {
 	t.Helper()
 	cfg := avr.DefaultConfig()
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg.Attestation = &avr.AttestationConfig{PermittedFlags: permitted, NetworkLink: network, CertificateOnly: network}
+	cfg.Attestation = enrolmentAttestation(network, permitted)
 	if deviceID != nil {
 		spki, err := x509.MarshalPKIXPublicKey(deviceID)
 		require.NoError(t, err)
@@ -163,6 +185,7 @@ func newDiceElementOver(t *testing.T, device *tfw.Device, network bool, permitte
 	// server reads it with, so client and server cannot disagree.
 	probe, err := element.attest(deviceattest01.DICENonce("identity-probe"))
 	require.NoError(t, err)
+	require.Nil(t, probe.SecurityEvents, "an enrolment asks for the certificate alone and reads no security-event record")
 	element.identity, err = deviceattest01.DeviceIdentityFromCertificate(deviceattest01.FormatDICE, probe.Certificate)
 	require.NoError(t, err)
 	return element
