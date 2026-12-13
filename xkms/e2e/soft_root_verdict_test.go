@@ -1,3 +1,5 @@
+//go:build codec_json
+
 // Copyright (c) 2026 Jeremy Hahn
 // Copyright (c) 2026 Automate The Things, LLC
 //
@@ -19,10 +21,13 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"math/big"
 	"testing"
 	"time"
 
+	"github.com/jeremyhahn/trusted-firmware/sdk/go/tfwsim"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	deviceattest01 "github.com/jeremyhahn/go-xkms/pkg/acme/challenges/device-attest-01"
@@ -73,4 +78,40 @@ func TestSoftRootVerdictRefusesAHardwareRootTemplate(t *testing.T) {
 	require.Error(t, softRootVerdict(nil), "no accepted attestation")
 	require.NoError(t, softRootVerdict(aliasLeaf(t, dice.RootTypeSoftware, &dice.OperationalFlags{NotSecure: true})),
 		"the soft root's template")
+}
+
+// TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID: SOFT_ROOT=1
+// asks for the software-root verdict only when the registry takes the
+// device's own DeviceID; with a provisioned DEVICEID the pin anchors the
+// chain, so a CRYPTO=auto board whose element answers enrols on its hardware
+// root (Codex on #1599, #1607). The simulator soft targets read the device's
+// own key, so they always expect a software root.
+func TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID(t *testing.T) {
+	hardware := aliasLeaf(t, dice.RootTypeHardware, &dice.OperationalFlags{})
+	soft := aliasLeaf(t, dice.RootTypeSoftware, &dice.OperationalFlags{NotSecure: true})
+	point, err := tfwsim.TestDeviceIDPublicKey().Bytes()
+	require.NoError(t, err)
+	provisioned := hex.EncodeToString(point[1:])
+	t.Setenv(envSoftRoot, "1")
+	t.Setenv(envACMEDirectory, "")
+	for _, device := range []string{"192.0.2.1:7000", "/dev/ttyACM0", ""} {
+		for _, deviceID := range []string{"", provisioned} {
+			t.Run(device+"/deviceid="+deviceID, func(t *testing.T) {
+				t.Setenv(envDevice, device)
+				t.Setenv(envDeviceID, deviceID)
+				targets := enrollTargets(t)
+				require.NotEmpty(t, targets)
+				for _, target := range targets {
+					want := device == "" || deviceID == ""
+					assert.Equal(t, want, target.expectSoftRoot, "%s", target.name)
+					assert.NoError(t, target.rootVerdict(soft), "%s: the soft root", target.name)
+					if want {
+						assert.Error(t, target.rootVerdict(hardware), "%s: a hardware root on the device's own key", target.name)
+					} else {
+						assert.NoError(t, target.rootVerdict(hardware), "%s: a hardware root on a provisioned DeviceID", target.name)
+					}
+				}
+			})
+		}
+	}
 }
