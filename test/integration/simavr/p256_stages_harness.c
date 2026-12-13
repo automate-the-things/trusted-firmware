@@ -5,8 +5,9 @@
  * p256-stages-run): runs test/bench/p256_stages.c under simavr and prints the
  * cycles and the 16 MHz seconds each stage took, from the GPIOR0 marker writes.
  * Exits non-zero when a call failed, or when the run does not reach its end
- * marker: the image stopped, or it ran past CYCLE_CAP simulated cycles (a loop
- * that never writes the marker), reported with the last stage it reached. A
+ * marker: the image stopped, or it ran past CYCLE_CAP simulated cycles, the
+ * budget of its micro-ecc level (p256_stages_budget.h; a loop that never
+ * writes the marker), reported with the last stage it reached. A
  * second argument lowers the cap, for the target's own hang test only.
  */
 
@@ -22,9 +23,13 @@
 /* GPIOR0's data-space address on the ATmega640/1280/2560. */
 #define GPIOR0_ADDR 0x3Eu
 
-/* 120 s of the 2560's 16 MHz: both mints take a few seconds; past this the
- * image is lost. */
-#define CYCLE_CAP (16000000ull * 120ull)
+#include "p256_stages_budget.h"
+
+/* The budget of the level the image was built at (mk/boot.mk passes it). */
+#ifndef P256_STAGES_UECC_OPT
+#error "P256_STAGES_UECC_OPT: the micro-ecc level of the probed image"
+#endif
+#define CYCLE_CAP p256_stages_cycle_budget(P256_STAGES_UECC_OPT)
 
 static const char *const stage_name[] = {
     "",

@@ -1044,6 +1044,12 @@ $(BOOT_TEST_DIR)/test_boot_harness_io: $(BOOT_HARNESS_IO_SRCS) | $(BOOT_TEST_DIR
 	@$(HOST_CC) $(BOOT_HARNESS_IO_CFLAGS) -DEXPECT_STORE_CS_PORT="'B'" -DEXPECT_STORE_CS_BIT=0u \
 	   -DEXPECT_UART="'0'" -DEXPECT_UCSRA=0xC0u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The p256 stage probe's per-level cycle budget covers a healthy run (host-only; the harness needs simavr).
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_p256_stages_budget
+$(BOOT_TEST_DIR)/test_p256_stages_budget: test/integration/simavr/test_p256_stages_budget.c \
+        test/integration/simavr/p256_stages_budget.h $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Itest/integration/simavr $(EXTRA_CFLAGS) -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_harness_io_2560
 $(BOOT_TEST_DIR)/test_boot_harness_io_2560: $(BOOT_HARNESS_IO_SRCS) | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_2560_CFLAGS) -Itest/integration/simavr \
@@ -1390,9 +1396,9 @@ $(P256_STAGES_DIR)/p256_stages.elf: $(P256_STAGES_SRCS) $(UECC_INCLUDED)
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) $(P256_STAGES_INC) -o $@ $(P256_STAGES_SRCS)
 endif
-$(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c
+$(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c test/integration/simavr/p256_stages_budget.h
 	@mkdir -p $(dir $@)
-	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -o $@ $< -lsimavr -lelf
+	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -DP256_STAGES_UECC_OPT=$(FW_UECC_OPT)u -o $@ $< -lsimavr -lelf
 # The directory names the 2560's application level (mk/firmware.mk FW_UECC_OPT), so the run itself is made with BOARD=atmega2560.
 p256-stages-run:
 	@$(MAKE) --no-print-directory BOARD=atmega2560 p256-stages-hang-exec p256-stages-exec
