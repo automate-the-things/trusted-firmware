@@ -70,7 +70,13 @@ type Backend struct {
 	// The device's own SDK says so ("must not be called concurrently on one
 	// device"), and types.KeyProvider requires implementations to be
 	// thread-safe. This is where those two meet.
-	wire   sync.Mutex
+	//
+	// The mutex belongs to the DEVICE, not to this backend: every Backend
+	// built on the same *tfw.Device holds the same one (see acquireWire). A
+	// migration that registers one device under both "tfw" and "avr" gets two
+	// providers, and two private locks over one conversation would let them
+	// consume each other's replies.
+	wire   *sync.Mutex
 	device *tfw.Device
 
 	caps tfw.Caps
@@ -138,11 +144,14 @@ func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backe
 	// is a Config field that lies.
 	tfw.WithTimeout(config.RequestTimeout)(device)
 
+	wire := acquireWire(device)
+	wire.Lock()
 	ctx, cancel := context.WithTimeout(ctx, config.RequestTimeout)
-	defer cancel()
-
 	caps, err := device.Caps(ctx)
+	cancel()
+	wire.Unlock()
 	if err != nil {
+		releaseWire(device)
 		// Caps returns what the device said ALONGSIDE a version error, and
 		// that is the one thing worth logging when a host refuses to talk to
 		// a device — but it is not a reason to proceed, because on a major
@@ -156,11 +165,13 @@ func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backe
 	logger := config.Logger.With("component", "avr_backend")
 	b := &Backend{
 		config: config,
+		wire:   wire,
 		device: device,
 		caps:   *caps,
 		logger: logger,
 	}
 	if err := b.initAttestation(); err != nil {
+		releaseWire(device)
 		return nil, err
 	}
 
@@ -223,7 +234,7 @@ func (b *Backend) initAttestation() error {
 	// "omitted", which would silently disable pinning.
 	if spki := b.config.Attestation.DeviceIDKey; spki != nil {
 		if len(spki) == 0 {
-			return &errs.Joined{Lead: ErrTrustStoreInit, Detail: "device id key is empty"}
+			return &errs.Detail{Err: ErrTrustStoreInit, Detail: "device id key is empty"}
 		}
 		pub, err := x509.ParsePKIXPublicKey(spki)
 		if err != nil {
@@ -234,7 +245,7 @@ func (b *Backend) initAttestation() error {
 		// pin on another curve could anchor what the server refuses.
 		key, ok := pub.(*ecdsa.PublicKey)
 		if !ok || key.Curve != elliptic.P256() {
-			return &errs.Joined{Lead: ErrTrustStoreInit, Detail: "device id key is not an ECDSA P-256 key"}
+			return &errs.Detail{Err: ErrTrustStoreInit, Detail: "device id key is not an ECDSA P-256 key"}
 		}
 		b.deviceIDKey = key
 		b.deviceIDSPKI = bytes.Clone(spki)
@@ -537,11 +548,58 @@ func (b *Backend) RotateKey(ctx context.Context, attrs *types.KeyAttributes) err
 	return ErrRotationUnsupported
 }
 
-// Close marks the backend closed. The link underneath belongs to the caller
-// who opened it and is not closed here.
+// Close marks the backend closed and lets go of its share of the device's
+// lock. The link underneath belongs to the caller who opened it and is not
+// closed here.
 func (b *Backend) Close() error {
-	b.closed.Store(true)
+	if !b.closed.Swap(true) {
+		releaseWire(b.device)
+	}
 	return nil
+}
+
+// deviceWire is the one lock over a device's conversation, shared by every
+// Backend built on that device, and the count of those backends.
+type deviceWire struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// wires maps each device a live Backend is built on to its shared lock. An
+// entry lives while any Backend on that device is open, so a device the host
+// has finished with is not kept reachable from here.
+var (
+	wiresMu sync.Mutex
+	wires   = map[*tfw.Device]*deviceWire{}
+)
+
+// acquireWire returns the lock every Backend on device shares, taking a
+// reference that releaseWire gives back.
+func acquireWire(device *tfw.Device) *sync.Mutex {
+	wiresMu.Lock()
+	defer wiresMu.Unlock()
+	w, ok := wires[device]
+	if !ok {
+		w = &deviceWire{}
+		wires[device] = w
+	}
+	w.refs++
+	return &w.mu
+}
+
+// releaseWire gives back one reference acquireWire took on device's lock,
+// dropping the entry with the last one.
+func releaseWire(device *tfw.Device) {
+	wiresMu.Lock()
+	defer wiresMu.Unlock()
+	w, ok := wires[device]
+	if !ok {
+		return
+	}
+	w.refs--
+	if w.refs <= 0 {
+		delete(wires, device)
+	}
 }
 
 // hasDeviceKey reports whether the device has a crypto provider to hold an
