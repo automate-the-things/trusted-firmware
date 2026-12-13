@@ -71,15 +71,12 @@ fi
 	die "pip install failed; see $LOGS/pip.log"
 export PATH="$WORK/venv/bin:$PATH"
 
-# The QEMU smoke's platform only: crypto_extra_config.h adds deterministic
-# ECDSA to TF-PSA-Crypto for the an521 smoke build (TF-M v2.3.1 reads the
-# variable in secure_fw/partitions/crypto/CMakeLists.txt:129). Every other
-# platform's secure image, the STM32H573I-DK's included, keeps TF-M's own
-# crypto configuration.
-EXTRA_CRYPTO=()
-if [ "$PLATFORM" = arm/mps2/an521 ]; then
-	EXTRA_CRYPTO=(-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH="$PARTITION/crypto_extra_config.h")
-fi
+# Every secure image this script builds carries the DICE partition, which
+# signs ATTEST with deterministic ECDSA; TF-M's profiles (profile_medium on
+# the STM32H573I-DK) leave PSA_ALG_DETERMINISTIC_ECDSA out, so every platform,
+# the STM32H573I-DK's included, takes crypto_extra_config.h (#1586). TF-M
+# v2.3.1 reads the variable in secure_fw/partitions/crypto/CMakeLists.txt:129.
+EXTRA_CRYPTO=(-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH="$PARTITION/crypto_extra_config.h")
 
 step "building BL2 and the secure image for $PLATFORM with the DICE partition"
 cmake -S "$WORK/tf-m" -B "$BUILD" -G Ninja \

@@ -61,7 +61,7 @@ const uint8_t *tfw_attest_device_id(void) { return UEID; }
 
 static void init_service(void)
 {
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_service_init(&in));
 }
 
@@ -255,7 +255,7 @@ static void test_alias_sign_does_not_verify_under_the_deviceid_pub(void)
 static void test_alias_sign_before_alias_derivation_is_refused_untouched(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
 
     tfw_dice_service_clear();
     memset(buf, 0xEE, sizeof buf);
@@ -340,7 +340,7 @@ static void test_no_answer_carries_a_secret(void)
 static void test_an_init_without_a_uds_is_refused_and_forgets_the_last_one(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t in = { NULL, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { NULL, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));
@@ -352,7 +352,7 @@ static void test_an_init_without_a_uds_is_refused_and_forgets_the_last_one(void)
 static void test_an_init_without_a_ueid_is_refused(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t in = { UDS, CDI, NULL, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { UDS, CDI, NULL, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));
@@ -364,7 +364,7 @@ static void test_an_init_without_a_ueid_is_refused(void)
 static void test_an_init_without_a_fw_hash_is_refused(void)
 {
     uint8_t           buf[255];
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, NULL, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, NULL, TFW_CRYPTO_SOFTWARE, 0u };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));

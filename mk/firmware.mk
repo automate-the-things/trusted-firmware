@@ -290,6 +290,8 @@ ifeq ($(wildcard $(TFM_NS_INCLUDE)/psa/client.h),)
 $(error TFM_NS=1 needs TFM_NS_INCLUDE, the interface/include directory make tfm-secure installs, with psa/client.h in it)
 endif
 TFM_NS_SRCS := $(TFM_IDENTITY_SRCS)
+# The client answers ATTEST_CERT and ATTEST_CSR whatever CRYPTO links, so both are in the dispatch and in CAPS.
+ALIAS_DEFS  := -DTFW_FEATURE_ALIAS_CERT=1 -DTFW_FEATURE_ATTEST_CSR=1
 else
 TFM_NS_SRCS :=
 TFM_NS_LIBS :=

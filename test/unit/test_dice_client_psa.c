@@ -142,7 +142,7 @@ psa_status_t psa_call(psa_handle_t handle, int32_t type,
 
 static void init_core(void)
 {
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
 
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_init(&tfw_dice_crypto_soft, &in));
     s_init_status = TFW_OK;
@@ -344,10 +344,35 @@ void test_csr_is_the_cores_signature(void)
     uint8_t n;
 
     init_core();
+    /* As an enrollment does: the certificate for b first, then its request. */
+    TEST_ASSERT_EQUAL(TFW_OK, run(tfw_dice_client_cert_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
     TEST_ASSERT_EQUAL(TFW_OK, run(tfw_dice_client_csr_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
     TEST_ASSERT_EQUAL_UINT8(TFW_SIG_LEN, n);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_csr(NONCE, want));
     TEST_ASSERT_EQUAL_MEMORY(want, out, TFW_SIG_LEN);
+}
+
+void test_csr_for_a_b_with_no_certificate_minted_is_refused(void)
+{
+    uint8_t other[TFW_ALIAS_NONCE_LEN];
+    uint8_t out[TFW_MAX_PAYLOAD];
+    uint8_t n;
+    unsigned calls;
+
+    memcpy(other, NONCE, sizeof other);
+    other[0] ^= 0xFFu;
+    init_core();
+    /* Nothing minted yet: refused without a call into the partition. */
+    calls = s_calls;
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, run(tfw_dice_client_csr_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
+    TEST_ASSERT_EQUAL_UINT8(0u, n);
+    TEST_ASSERT_EQUAL(calls, s_calls);
+    /* A certificate for another b does not admit this one, as csr.c says. */
+    TEST_ASSERT_EQUAL(TFW_OK, run(tfw_dice_client_cert_cmd, other, TFW_ALIAS_NONCE_LEN, out, &n));
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, run(tfw_dice_client_csr_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
+    TEST_ASSERT_EQUAL_UINT8(0u, n);
+    TEST_ASSERT_EQUAL(TFW_OK, run(tfw_dice_client_csr_cmd, other, TFW_ALIAS_NONCE_LEN, out, &n));
+    TEST_ASSERT_EQUAL_UINT8(TFW_SIG_LEN, n);
 }
 
 void test_csr_wrong_length_is_refused(void)
@@ -377,6 +402,21 @@ void test_a_core_refusal_reaches_the_wire_unchanged(void)
                       run(tfw_dice_client_cert_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
     TEST_ASSERT_EQUAL_UINT8(0u, n);
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, run(tfw_dice_client_cert_cmd, &page, 1u, out, &n));
+    /* ATTEST_CSR never reaches the core: no certificate was minted for b. */
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC,
+                      run(tfw_dice_client_csr_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
+    TEST_ASSERT_EQUAL_UINT8(0u, n);
+}
+
+void test_a_core_csr_refusal_reaches_the_wire_unchanged(void)
+{
+    uint8_t out[TFW_MAX_PAYLOAD];
+    uint8_t n;
+
+    /* The certificate minted, then the core gone: its refusal is the wire's. */
+    init_core();
+    TEST_ASSERT_EQUAL(TFW_OK, run(tfw_dice_client_cert_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
+    tfw_dice_core_clear();
     TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED,
                       run(tfw_dice_client_csr_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
     TEST_ASSERT_EQUAL_UINT8(0u, n);
@@ -394,15 +434,18 @@ void test_a_psa_framework_error_is_a_crypto_failure(void)
 
     init_core();
     for (i = 0u; i < sizeof errs / sizeof errs[0]; i++) {
+        /* A certificate minted first, so ATTEST_CSR reaches psa_call. */
+        s_force = PSA_SUCCESS;
+        TEST_ASSERT_EQUAL(TFW_OK, run(tfw_dice_client_cert_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
         s_force = errs[i];
         TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO,
                           run(tfw_dice_client_attest_cmd, NONCE, TFW_ATTEST_NONCE_LEN, out, &n));
         TEST_ASSERT_EQUAL_UINT8(0u, n);
         TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO,
-                          run(tfw_dice_client_cert_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
+                          run(tfw_dice_client_csr_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
         TEST_ASSERT_EQUAL_UINT8(0u, n);
         TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO,
-                          run(tfw_dice_client_csr_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
+                          run(tfw_dice_client_cert_cmd, NONCE, TFW_ALIAS_NONCE_LEN, out, &n));
         TEST_ASSERT_EQUAL_UINT8(0u, n);
     }
 }
@@ -547,6 +590,8 @@ int main(int argc, char **argv)
     RUN_TEST(test_alias_cert_page_before_a_nonce_and_wrong_length_are_refused);
     RUN_TEST(test_csr_is_the_cores_signature);
     RUN_TEST(test_csr_wrong_length_is_refused);
+    RUN_TEST(test_csr_for_a_b_with_no_certificate_minted_is_refused);
+    RUN_TEST(test_a_core_csr_refusal_reaches_the_wire_unchanged);
     RUN_TEST(test_a_core_refusal_reaches_the_wire_unchanged);
     RUN_TEST(test_a_psa_framework_error_is_a_crypto_failure);
     RUN_TEST(test_a_failed_nonce_forgets_the_last_evidence_and_certificate);

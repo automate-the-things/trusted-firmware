@@ -147,17 +147,18 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    is Q4's answer, and this page gives none before that job has passed.
    profile_medium has no deterministic ECDSA (its P-256 signing is p256-m's
    randomized one), which the partition signs with, so without it `ATTEST`
-   answers `TFW_ERR_CRYPTO`. For the smoke build only, `scripts/tfm-build.sh`
+   answers `TFW_ERR_CRYPTO`. For every platform, `scripts/tfm-build.sh`
    passes `-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH` with
-   `src/tz/tfm/crypto_extra_config.h` (`PSA_WANT_ALG_DETERMINISTIC_ECDSA`) when
-   the platform is `arm/mps2/an521`. TF-M v2.3.1 declares the variable empty
+   `src/tz/tfm/crypto_extra_config.h` (`PSA_WANT_ALG_DETERMINISTIC_ECDSA`). TF-M v2.3.1 declares the variable empty
    in `config/config_base.cmake:198` and reads it in
    `secure_fw/partitions/crypto/CMakeLists.txt:129`, which turns it into
    `TF_PSA_CRYPTO_USER_CONFIG_FILE` for TF-PSA-Crypto; the platform's
-   `platform/ext/target/arm/mps2/an521/config.cmake` does not set it. The
-   STM32H573I-DK build gets no extra configuration, so its `ATTEST` under
-   TF-M is unchanged by this slice; changing the production secure crypto is
-   a separate change.
+   `platform/ext/target/arm/mps2/an521/config.cmake` does not set it. Until #1586 the
+   STM32H573I-DK build got no extra configuration, so its `ATTEST` under
+   TF-M answered `TFW_ERR_CRYPTO`; #1586 passes the same file to its secure
+   image, which fixes that in the build. The fixed image has not yet run on
+   the board, and its size with the extra configuration is CI's tfm-secure
+   job's measure, not this page's.
    `scripts/test_tfm_qemu_run.py` tests the run script with a stub QEMU.
 
    Our firmware is TF-M's non-secure image on QEMU mps2-an521 (#608 slice 9):
@@ -166,11 +167,11 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    (`scripts/tfm-ns-layout.sh`, through the preprocessor with the build's
    `CMakeCache.txt`), links the firmware there with `TFM_NS=1` (the DICE
    partition's client answers the attestation commands), and signs its
-   `.bin` with TF-M's `wrapper.py` as slice 9a's smoke image is signed,
-   writing `TFM_WORK/tfw-ns/tfw_ns_signed.bin` and printing its SHA-256. The
-   key is the TF-M checkout's non-secure development key
-   (`bl2/ext/mcuboot/root-EC-P256_1.pem`), public in TF-M's tree: never a
-   provisioned one, and none of ours is made. Slice 9a's script boots it as
+   `.bin` with `scripts/tfm-ns-sign.sh`: the build's `api_ns` export's
+   `wrapper.py`, layout, non-secure key and `spe_config.cmake` MCUboot
+   settings, as slice 9a's smoke image is signed, writing
+   `TFM_WORK/tfw-ns/tfw_ns_signed.bin` and printing its SHA-256. The key is
+   the build's non-secure development key: never a provisioned one, and none of ours is made. Slice 9a's script boots it as
    `scripts/tfm-qemu-run.sh bl2.axf tfm_s_signed.bin tfw_ns_signed.bin@<NS slot>`.
    With `TFM_NS=1` the image runs Non-secure: its startup stops the
    Non-secure watchdog (0x4008_1000), not the Secure one, and writes no SAU,
@@ -185,6 +186,23 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    0x2800_0000 is TF-M's Secure data and the SRAM3 MPC above 0x2820_0000 is
    left Secure. `test_mps2_map_ns` and `test_mps2_map_s` (`make host-test`)
    pin both maps. `TFM_NS=0` builds as before.
+
+   The wire run (#608 slice 9e): the tfm-secure job's "Wire suite on our
+   non-secure image" step builds that image against the an521 tree and runs
+   `make integration-test-tfm-wire BOARD=mps2-an505 TFM_WORK=...`, which
+   boots BL2, the secure image and ours on one QEMU `mps2-an521`
+   (`test/integration/cortex-m/qemu_tfm_wire_test.sh`, the UART on a pty and
+   QMP on a socket, as `qemu_wire_test.sh`) and runs `make hw-test` with the
+   identity rows only: CAPS, the `ATTEST` evidence frame, `ATTEST_CERT` and
+   `ATTEST_CSR`, every signature verified against the development DeviceID
+   key `make tfm-smoke-expected` derives on the host (`DEVICEID`). The rows
+   it leaves out are named in the script's header with their reasons: the
+   soft and element tiers' refusals, the firmware-measurement row (BL2
+   measures the image here, not tfw-boot), the CSR digest row (go-xkms's
+   certificate profile) and every non-identity row, which the soft image
+   runs. `scripts/test_qemu_tfm_wire_args.py` tests the script with a stub
+   QEMU. The image store, platform block and application region are in
+   TF-M's non-secure memory under `TFM_NS=1`, as above.
 3. **cppcheck on the Cortex-M HAL** (#14 follow-up "the lint gates"): done.
    `make lint` already ran it, one run per `LINT_ARCH_RUNS` board with
    `-Isrc/hal/cortex-m` and that board's header; each run now prints its

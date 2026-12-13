@@ -22,6 +22,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -355,11 +356,31 @@ func deviceIDFromAttestation(t *testing.T, element *diceElement) *ecdsa.PublicKe
 	t.Helper()
 	att, err := element.attest(deviceattest01.DICENonce("factory"))
 	require.NoError(t, err)
-	pub, ok := att.Certificate.PublicKey.(*ecdsa.PublicKey)
-	require.True(t, ok, "the soft root certified a %T", att.Certificate.PublicKey)
-	require.NoError(t, att.Certificate.CheckSignature(x509.ECDSAWithSHA256, att.Certificate.RawTBSCertificate, att.Certificate.Signature),
-		"the soft root's alias certificate does not verify under its DeviceID")
+	pub, err := deviceIDOf(att.Certificate, att.Chain)
+	require.NoError(t, err)
 	return pub
+}
+
+// deviceIDOf is the DeviceID key the alias certificate leaf verifies under.
+// The soft root's is self-signed by its DeviceID key; on the TrustZone tier
+// the subject is the per-boot alias key and the DeviceID key is the issuer's,
+// the chain's next certificate (plan 608 Q2). chain[0] is leaf's DER.
+func deviceIDOf(leaf *x509.Certificate, chain [][]byte) (*ecdsa.PublicKey, error) {
+	issuers := []*x509.Certificate{leaf}
+	for i := 1; i < len(chain); i++ {
+		c, err := x509.ParseCertificate(chain[i])
+		if err != nil {
+			return nil, fmt.Errorf("chain certificate %d: %w", i, err)
+		}
+		issuers = append(issuers, c)
+	}
+	for _, issuer := range issuers {
+		pub, ok := issuer.PublicKey.(*ecdsa.PublicKey)
+		if ok && issuer.CheckSignature(x509.ECDSAWithSHA256, leaf.RawTBSCertificate, leaf.Signature) == nil {
+			return pub, nil
+		}
+	}
+	return nil, errors.New("the alias certificate verifies under no DeviceID key of its chain")
 }
 
 // parseDeviceID reads the 64-byte X||Y point tfwprov prints.

@@ -134,15 +134,18 @@ class TfmBuildTest(unittest.TestCase):
         self.assertIn("secure image: %s" % os.path.join(work, "build", "bin", "tfm_s.axf"),
                       proc.stdout)
 
-    def test_only_the_an521_smoke_build_gets_the_extra_crypto_config(self):
+    def test_every_secure_image_gets_the_deterministic_ecdsa_config(self):
+        # #1586: the DICE partition signs ATTEST with deterministic ECDSA,
+        # which profile_medium (the STM32H573I-DK's) leaves out.
         flag = "-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH="
-        proc, _, cmake_calls, _ = self.run_script()
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertFalse([a for a in self.configure(cmake_calls) if a.startswith(flag)])
-        proc, _, cmake_calls, _ = self.run_script(platform="arm/mps2/an521")
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn(flag + os.path.join(PARTITION, "crypto_extra_config.h"),
-                      self.configure(cmake_calls))
+        config = os.path.join(PARTITION, "crypto_extra_config.h")
+        for platform in (PLATFORM, "arm/mps2/an521"):
+            with self.subTest(platform=platform):
+                proc, _, cmake_calls, _ = self.run_script(platform=platform)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn(flag + config, self.configure(cmake_calls))
+        with open(config, encoding="utf-8") as f:
+            self.assertRegex(f.read(), r"(?m)^#define PSA_WANT_ALG_DETERMINISTIC_ECDSA 1$")
 
     def test_the_extra_paths_are_the_partition_in_the_tree(self):
         for name in ("manifest_list.yaml", "tfw_dice.yaml", "CMakeLists.txt"):

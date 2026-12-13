@@ -383,12 +383,9 @@ tfm-secure-dev:
 # Our firmware as TF-M's non-secure image (#608 slice 9), from the TF-M build make tfm-secure left in TFM_WORK: the application links with TFM_NS=1 at the build's non-secure region (scripts/tfm-ns-layout.sh), against its installed interface (TFM_API_NS) and psa_call, and is signed for BL2's non-secure slot by TF-M's own wrapper with the checkout's non-secure key, the arguments test/tfm/ns_dice_smoke signs with. That key is TF-M's public development key (plan Q8): never a provisioned one.
 TFM_API_NS          ?= $(TFM_WORK)/build/api_ns
 TFM_NS_OUT          ?= $(TFM_WORK)/tfw-ns
-TFM_NS_API_SRCS     ?= $(TFM_API_NS)/interface/src/tfm_psa_ns_api.c \
+TFM_NS_API_SRCS     ?= $(TFM_API_NS)/interface/src/tfm_tz_psa_ns_api.c \
                        $(TFM_API_NS)/interface/src/os_wrapper/tfm_ns_interface_bare_metal.c
 TFM_NS_VENEERS      ?= $(TFM_API_NS)/interface/lib/s_veneers.o
-TFM_NS_SIGN_LAYOUT  ?= $(TFM_API_NS)/image_signing/layout_files/signing_layout_ns.o
-TFM_NS_SIGN_WRAPPER ?= $(TFM_WORK)/tf-m/bl2/ext/mcuboot/scripts/wrapper/wrapper.py
-TFM_NS_SIGN_KEY     ?= $(TFM_WORK)/tf-m/bl2/ext/mcuboot/root-EC-P256_1.pem
 TFM_PYTHON          ?= $(TFM_WORK)/venv/bin/python
 
 ## tfm-ns-image: never run; mps2-an505: our firmware linked (TFM_NS=1) at TFM_WORK's TF-M build's non-secure region and signed for BL2's non-secure slot with TF-M's development key, written to TFM_WORK/tfw-ns/tfw_ns_signed.bin
@@ -408,10 +405,8 @@ tfm-ns-image:
 	 $(MAKE) --no-print-directory firmware "$$@"; \
 	 target=$$($(MAKE) -s --no-print-directory tfm-ns-target "$$@"); \
 	 $(ARCH_OBJCOPY) -O binary "$$target.elf" "$(TFM_NS_OUT)/tfw_ns.bin"; \
-	 "$(TFM_PYTHON)" "$(TFM_NS_SIGN_WRAPPER)" -v 0.0.0 --layout "$(TFM_NS_SIGN_LAYOUT)" -k "$(TFM_NS_SIGN_KEY)" \
-	   --public-key-format full --align 1 --pad --pad-header -H 0x400 -s 1 --measured-boot-record \
-	   "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_NS_OUT)/tfw_ns_signed.bin"; \
-	 echo "tfm-ns-image: $(TFM_NS_OUT)/tfw_ns_signed.bin (signed with TF-M's development key $(TFM_NS_SIGN_KEY))"; \
+	 TFM_PYTHON="$(TFM_PYTHON)" scripts/tfm-ns-sign.sh "$(TFM_WORK)" "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_NS_OUT)/tfw_ns_signed.bin"; \
+	 echo "tfm-ns-image: $(TFM_NS_OUT)/tfw_ns_signed.bin (signed with the build's development non-secure key, scripts/tfm-ns-sign.sh)"; \
 	 sha256sum "$(TFM_NS_OUT)/tfw_ns_signed.bin"
 
 # The image's path without its suffix, for tfm-ns-image: mk/firmware.mk's TARGET under the same variables.
@@ -483,6 +478,18 @@ tfm-flash:
 	 echo "$@: $(BOARD) has BL2, the secure image and the non-secure firmware of one build"
 
 .PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash tfm-ns-image tfm-ns-target
+
+# Our firmware answering the tfwctl wire suite as TF-M's non-secure image (#608 slice 9e): BL2, the secure image and make tfm-ns-image's signed image, from the TF-M build in TFM_WORK, on one QEMU mps2-an521 (test/integration/cortex-m/qemu_tfm_wire_test.sh), with the DeviceID key make tfm-smoke-expected derives on the host from the partition's development inputs. The load addresses are the an521's primary slots as BL2 reads them, slice 9a's.
+TFM_WIRE_S_AT  ?= 0x10080000
+TFM_WIRE_NS_AT ?= 0x10100000
+
+## integration-test-tfm-wire: never run; mps2-an505 under TF-M: CAPS, ATTEST, ATTEST_CERT and ATTEST_CSR over the wire from our non-secure image on QEMU mps2-an521, after make tfm-secure-dev and make tfm-ns-image in TFM_WORK
+integration-test-tfm-wire: tfm-smoke-expected
+	@TFM_WIRE_EXPECTED="$(TFM_SMOKE_EXPECTED)" test/integration/cortex-m/qemu_tfm_wire_test.sh \
+	   "$(TFM_WORK)/build/bin/bl2.axf" "$(TFM_WORK)/build/bin/tfm_s_signed.bin@$(TFM_WIRE_S_AT)" \
+	   "$(TFM_NS_OUT)/tfw_ns_signed.bin@$(TFM_WIRE_NS_AT)"
+
+.PHONY: integration-test-tfm-wire
 
 .PHONY: integration-test-cortex-m cortex-m-qemu-run cortex-m-qemu-image \
         integration-test-cortex-m-wire cortex-m-qemu-wire-run cortex-m-qemu-pulse-wire cortex-m-qemu-store-wire cortex-m-qemu-ab-wire \
