@@ -4079,8 +4079,23 @@ static int bridge_copy(int fd)
     }
 }
 
+/* 1 when socket 0's SYN goes to ip:port (Sn_DIPR, Sn_DPORT big-endian), the
+ * endpoint provisioned: the bridge opens its host socket on its own port
+ * argument, so without this a firmware that swapped the port bytes or dropped
+ * the address would still enrol here and never reach the bench host. */
+static int s0_dialled(const uint8_t ip[4], uint16_t port)
+{
+    int ok = w5x_model_sock16(W5X_SN_MODEL_DPORT) == port;
+
+    for (unsigned i = 0u; i < 4u; i++) {
+        ok &= w5x_model_sock((uint16_t)(W5X_SN_MODEL_DIPR + i)) == ip[i];
+    }
+    return ok;
+}
+
 static void test_the_mega_enrols_over_a_bridge(elf_firmware_t *boot, elf_firmware_t *app)
 {
+    static const uint8_t elsewhere[4] = { 127u, 0u, 0u, 2u };
     static const uint8_t loopback[4] = { 127u, 0u, 0u, 1u };
     const char   *peer = getenv("TFW_SIMAVR_NET_PEER");
     char         *end  = NULL;
@@ -4117,6 +4132,16 @@ static void test_the_mega_enrols_over_a_bridge(elf_firmware_t *boot, elf_firmwar
     }
     st = run_until(net_syn, BUDGET_NET_UP);
     check(st, "it opens its TCP connection through the W5100");
+    if (!st) {
+        return;
+    }
+    st = s0_dialled(loopback, (uint16_t)port);
+    check(st, "to the provisioned address and port (Sn_DIPR, Sn_DPORT)");
+    check(!s0_dialled(elsewhere, (uint16_t)port) &&
+              ((port >> 8) == (port & 0xFFu) ||
+               !s0_dialled(loopback, (uint16_t)((port >> 8) | ((port & 0xFFu) << 8)))) &&
+              !s0_dialled(loopback, (uint16_t)(port + 1u)),
+          "and the check refuses another address, swapped port bytes or another port");
     if (!st) {
         return;
     }

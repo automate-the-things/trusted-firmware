@@ -50,7 +50,7 @@ it.
   (`uECC_MAX_WORDS != uECC_MIN_WORDS`). With secp256r1 alone, as every build
   here is, Z is whatever the caller left in r30:r31 and the sum is stored
   there: on the 2560 the first public-key multiplication overwrote its own
-  return address (`make p256-stages-run`, `P256_STAGES_WATCH`). The patch
+  return address (found with `make p256-stages-run`). The patch
   loads Z from the result in the one-curve branch.
 - `patches/0004-avr-asm-memory-clobber.patch`, in `asm_avr.inc` (#55): the
   clobber list of every block the build compiles (level 2's clear, set,
