@@ -111,18 +111,8 @@ class CodeReviewWorkflowTests(unittest.TestCase):
     def test_v5_20_6(self):
         # code-review v5.20.6 suite, verbatim from handbook #291 (owner ruling
         # 1993): the blocking set is the repository variable REVIEW_BLOCKING.
-        # Its changelog check reads .github/workflows/CHANGELOG-code-review.md,
-        # whose entries stop at v5.20.3 here (the v5.20.4 to v5.20.6 entries
-        # are not carried yet): that one check may fail, every other must pass.
-        suite = ROOT / "scripts" / "testdata" / "code-review-v5206-tests.py"
-        r = subprocess.run([sys.executable, "-I", str(suite), str(ROOT / ".github" / "workflows" / "code-review.yml")],
-                           capture_output=True, text=True, timeout=300)
-        out = r.stdout + r.stderr
-        fails = [line for line in r.stdout.splitlines() if line.startswith("FAIL")]
-        self.assertTrue(all(line.startswith("FAIL W the changelog has the v5.20.6 entry first") for line in fails), out)
-        self.assertRegex(r.stdout, r"\n[01] failed\n", out)
-        self.assertEqual(r.returncode, 1 if fails else 0, out)
-        self.assertGreater(r.stdout.count("\nok  "), 40, out)
+        # It ends "0 failed".
+        self.run_suite("code-review-v5206-tests.py", done="\n0 failed\n")
 
     def config_only(self, files):
         """CONFIG_ONLY_PR over a live same-repository PR labelled ci by an approver."""
