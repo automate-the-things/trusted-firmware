@@ -1357,18 +1357,28 @@ integration-test-boot:
 # hw-enroll listens on loopback as the bench host does and runs as this recipe's own child, its output in BOOT_ENROL_LOG; the harness's net-bridge mode boots the soft row with an auto image and no element (so the soft root answers) and carries its TCP connection to that port. The target fails unless both pass.
 # BOOT_ENROL_HW_VARS are command-line variables of the hw-enroll make, so they beat a bench environment's ACME_DIRECTORY/ACME_ROOTS/DEVICEID: the rehearsal enrols against the e2e test's in-process ACME server only, never an external one (docs/SPEC.md row #55 keeps it apart from control-plane enrolment).
 # hw-enroll runs in its own session (setsid), so a harness failure or an interrupt kills it and its go test at once instead of leaving the listener in CONNECT_WAIT (scripts/test_boot_enrol_target.py).
-# The port is the recipe's own, never a setting: a free loopback port the kernel hands out (bind to port 0) just before hw-enroll listens on it, passed to both sides.
+# The port is the listener's own, never a setting: hw-enroll binds 127.0.0.1:0 and writes the port the kernel gave it, with a newline, to BOOT_ENROL_READY (LISTEN_READY, mk/go.mk) once it listens; the recipe waits for that line and hands it to the harness, so no other process can take the port in between (Codex round 3). If hw-enroll exits before it publishes, the recipe fails at once with its log.
 BOOT_ENROL_DIR  := $(BUILD_DIR)/integration/boot-enrol
 BOOT_ENROL_LOG  := $(BOOT_ENROL_DIR)/hw-enroll.log
+BOOT_ENROL_READY := $(BOOT_ENROL_DIR)/listen-ready
 BOOT_ENROL_HW_VARS = SOFT_ROOT=1 CONNECT_WAIT=30m \
                      ACME_DIRECTORY= ACME_ROOTS= DEVICEID= HW_ENROLL_RECORDS=$(BOOT_ENROL_DIR)/records
 integration-test-boot-enrol:
 	@mkdir -p $(BOOT_ENROL_DIR)
-	@port=$$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])') \
-	   || { echo "integration-test-boot-enrol: no free loopback port"; exit 1; }; \
-	 GOFLAGS='$(GOFLAGS) -timeout=60m' setsid $(MAKE) --no-print-directory hw-enroll DEVICE=127.0.0.1:$$port $(BOOT_ENROL_HW_VARS) \
-	   > $(BOOT_ENROL_LOG) 2>&1 & enrol=$$!; \
+	@rm -f $(BOOT_ENROL_READY); \
+	 GOFLAGS='$(GOFLAGS) -timeout=60m' setsid $(MAKE) --no-print-directory hw-enroll DEVICE=127.0.0.1:0 LISTEN_READY=$(BOOT_ENROL_READY) \
+	   $(BOOT_ENROL_HW_VARS) > $(BOOT_ENROL_LOG) 2>&1 & enrol=$$!; \
 	 trap 'kill -TERM -- -$$enrol 2>/dev/null || kill -TERM $$enrol 2>/dev/null; wait $$enrol; exit 130' INT TERM; \
+	 port=; \
+	 until [ -s $(BOOT_ENROL_READY) ] && read -r port < $(BOOT_ENROL_READY) && [ -n "$$port" ]; do \
+	   if ! kill -0 $$enrol 2>/dev/null; then \
+	     wait $$enrol; enrolled=$$?; trap - INT TERM; tail -n 40 $(BOOT_ENROL_LOG); \
+	     echo "integration-test-boot-enrol: hw-enroll exited (rc=$$enrolled) before it published its port (log: $(BOOT_ENROL_LOG))"; exit 1; \
+	   fi; \
+	   sleep 0.2; \
+	 done; \
+	 case $$port in *[!0-9]*) kill -TERM -- -$$enrol 2>/dev/null || kill -TERM $$enrol 2>/dev/null; wait $$enrol; \
+	   echo "integration-test-boot-enrol: hw-enroll published no port: '$$port'"; exit 1;; esac; \
 	 TFW_SIMAVR_NET_PEER=$$port $(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-bridge CRYPTO=auto; \
 	 harness=$$?; \
