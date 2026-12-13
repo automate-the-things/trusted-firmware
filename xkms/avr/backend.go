@@ -14,9 +14,11 @@
 package avr
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/x509"
 	"log/slog"
 	"strconv"
@@ -85,6 +87,9 @@ type Backend struct {
 	// deviceIDKey is AttestationConfig.DeviceIDKey parsed, for
 	// dice.VerifyOptions.LeafSignerKey; nil when none is configured.
 	deviceIDKey *ecdsa.PublicKey
+	// deviceIDSPKI is the same key as configured, the DER the alias leaf's
+	// SubjectPublicKeyInfo must equal byte for byte.
+	deviceIDSPKI []byte
 
 	closed atomic.Bool
 }
@@ -213,11 +218,15 @@ func (b *Backend) initAttestation() error {
 		if err != nil {
 			return &errs.Joined{Lead: ErrTrustStoreInit, Detail: "device id key", Cause: err}
 		}
+		// P-256 only, as go-xkms's raw-key verifier holds a provisioning
+		// record to: the element's DeviceID key is never anything else, so a
+		// pin on another curve could anchor what the server refuses.
 		key, ok := pub.(*ecdsa.PublicKey)
-		if !ok {
-			return &errs.Joined{Lead: ErrTrustStoreInit, Detail: "device id key is not an ECDSA key"}
+		if !ok || key.Curve != elliptic.P256() {
+			return &errs.Joined{Lead: ErrTrustStoreInit, Detail: "device id key is not an ECDSA P-256 key"}
 		}
 		b.deviceIDKey = key
+		b.deviceIDSPKI = bytes.Clone(spki)
 	}
 
 	if b.config.Attestation.TrustStore == nil {
