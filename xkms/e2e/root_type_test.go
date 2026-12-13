@@ -10,6 +10,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"errors"
 	"math/big"
 	"testing"
 	"time"
@@ -79,6 +80,11 @@ func verifyRootType(t *testing.T, element *diceElement, deviceID *ecdsa.PublicKe
 		opts.TrustedRoots = roots
 	}
 	ev, err := dice.Verify([]*x509.Certificate{leaf}, opts)
+	if !anchored && errors.Is(err, dice.ErrClaimsSetV2Unanchored) {
+		// A version-2 claims set (TFWSIM_ALIAS_TMPL=v2) is never read
+		// unanchored: nothing vouched for its DiceTcbInfo, so no root type.
+		return dice.RootTypeUnreported
+	}
 	require.NoError(t, err)
 	return ev.RootType
 }
