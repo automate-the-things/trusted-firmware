@@ -8,6 +8,12 @@
 MAKEFLAGS += --no-builtin-rules
 SHELL := /bin/bash
 
+# APP_REFERENCE (hw-test, hw-enroll; mk/go.mk) comes from a provisioning record and is data. make
+# exports a command-line variable to every $(shell) and recipe, and exporting a recursive one
+# expands it, so a $(shell ...) inside it would run at the first $(shell) below. Pinned to its
+# literal text here, before any $(shell), it is never expanded.
+override APP_REFERENCE := $(value APP_REFERENCE)
+
 VERSION := $(shell cat VERSION)
 
 # The Go packages the unit, coverage and lint targets run, as repo-root-relative package paths
