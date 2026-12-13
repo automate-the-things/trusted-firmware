@@ -345,11 +345,12 @@ endif
 STAGE_SUFFIX := $(if $(ARCH_OTA_SRCS),,$(if $(filter 1,$(OTA_STAGE)),$(if $(filter 1,$(ETH)),,-stage),$(if $(and $(filter 1,$(ETH)),$(OTA_STORE)),-nostage,)))
 # The application's micro-ecc optimisation level (#55), apart from the boot's (mk/boot.mk UECC_OPT, which stays 0 to fit the 2560's 8 KB boot section): the application's flash has room for level 2, which takes the soft root's ATTEST_CERT mint on the 2560 from 794 s to seconds (docs/ethernet-transport/test-matrix.md).
 # mk/boot.mk sets UECC_OPT ?= 0 after this file is included: until then an unset UECC_OPT is that 0.
+FW_UECC_OPT_BOARD   := $(if $(filter atmega2560,$(BOARD)),2,0)
 FW_UECC_OPT_DEFAULT := $(if $(filter atmega2560,$(BOARD)),2,$(or $(UECC_OPT),0))
 FW_UECC_OPT         ?= $(FW_UECC_OPT_DEFAULT)
 FW_UECC_DEFS         = $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(UECC_DEFS)) -DuECC_OPTIMIZATION_LEVEL=$(FW_UECC_OPT)
-# The soft root's identity and micro-ecc's optimisation level (FW_UECC_OPT) change a soft or auto image's objects but not its tier.
-ID_SUFFIX := $(if $(filter $(SOFT_ID_SRCS),$(CRYPTO_SRCS)),$(if $(filter-out $(SOFT_ID_DEFAULT),$(SOFT_ID)),-$(SOFT_ID)))$(if $(and $(filter src/third_party/micro-ecc/uECC.c,$(CRYPTO_SRCS)),$(filter-out $(FW_UECC_OPT_DEFAULT),$(FW_UECC_OPT))),-uecc$(FW_UECC_OPT))
+# The soft root's identity and micro-ecc's optimisation level (FW_UECC_OPT) change a soft or auto image's objects but not its tier; a level other than the board's own (FW_UECC_OPT_BOARD, whether UECC_OPT or FW_UECC_OPT set it) names the directory.
+ID_SUFFIX := $(if $(filter $(SOFT_ID_SRCS),$(CRYPTO_SRCS)),$(if $(filter-out $(SOFT_ID_DEFAULT),$(SOFT_ID)),-$(SOFT_ID)))$(if $(and $(filter src/third_party/micro-ecc/uECC.c,$(CRYPTO_SRCS)),$(filter-out $(FW_UECC_OPT_BOARD),$(FW_UECC_OPT))),-uecc$(FW_UECC_OPT))
 
 # Likewise -ab, only on a board where two slots are a choice (BOOT_AB_OPTIONAL in profile.mk, the MPS2 boards); the 2560 always has two and keeps its paths.
 AB_SUFFIX := $(if $(BOOT_AB_OPTIONAL),$(if $(filter 1,$(BOOT_AB)),-ab))
