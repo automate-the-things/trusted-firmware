@@ -1322,6 +1322,7 @@ BOOT_INT_STORE_ROW := BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a BOOT_SIG=atecc6
 # The first row's application is CRYPTO=soft by name: test_signed_image_boots (test/integration/simavr/boot_harness.c) proves a soft application refuses the element-derived CDI tfw-boot hands off.
 # The net-attest row links the example application (APP_DIR): "APP_INFO over TCP answers" asks for the device profile an enrolment reads, and an image with no application has no APP_INFO handler and answers TFW_ERR_UNKNOWN_CMD, the same status as the link's refusal, so only an image with an application tells the link's admission apart.
 integration-test-boot:
+	@$(MAKE) --no-print-directory uecc-avr-vectors-run
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_ROW) ETH=0 CRYPTO=soft
 	@$(MAKE) --no-print-directory boot-harness-run \
@@ -1370,8 +1371,10 @@ P256_STAGES_DIR      := $(BUILD_DIR)/bench/p256-stages$(if $(filter-out 0,$(FW_U
 P256_STAGES_SRCS     := test/bench/p256_stages.c src/crypto/deviceid_p256.c src/crypto/sha256.c \
                         src/core/secure_zero.c src/third_party/micro-ecc/uECC.c
 P256_STAGES_LIMIT_MS ?= 0
+# uECC.c includes the rest of the vendored tree (asm_avr.inc on AVR): a change there rebuilds the image.
+UECC_INCLUDED        := $(wildcard src/third_party/micro-ecc/*.h src/third_party/micro-ecc/*.inc)
 ifeq ($(BOARD),atmega2560)
-$(P256_STAGES_DIR)/p256_stages.elf: $(P256_STAGES_SRCS)
+$(P256_STAGES_DIR)/p256_stages.elf: $(P256_STAGES_SRCS) $(UECC_INCLUDED)
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(FW_UECC_CFLAGS) -Isrc/crypto -Isrc/core -Iinclude -o $@ $(P256_STAGES_SRCS)
 endif
@@ -1383,6 +1386,32 @@ p256-stages-run:
 	@$(MAKE) --no-print-directory BOARD=atmega2560 p256-stages-exec
 p256-stages-exec: $(P256_STAGES_DIR)/p256_stages.elf $(P256_STAGES_DIR)/p256_stages_harness
 	@$(P256_STAGES_DIR)/p256_stages_harness $(P256_STAGES_DIR)/p256_stages.elf $(P256_STAGES_LIMIT_MS)
+
+## uecc-avr-vectors-run: micro-ecc's AVR assembly against known answers on the 2560 under simavr, at levels 1 and 2 (#55 slice 3)
+# test/bench/uecc_avr_vectors.c: add and subtract on their carry, borrow and modulus edges, then RFC 6979 A.2.5's P-256 key and signature, built with the application's flags (FW_UECC_CFLAGS) at each level; level 0 runs the same assembly and takes minutes. Test-only: the image is linked nowhere else.
+UECC_VECTORS_DIR  := $(BUILD_DIR)/bench/uecc-avr-vectors
+UECC_VECTORS_SRCS := test/bench/uecc_avr_vectors.c src/crypto/deviceid_p256.c src/crypto/sha256.c \
+                     src/core/secure_zero.c
+UECC_VECTOR_LEVELS := 1 2
+ifeq ($(BOARD),atmega2560)
+$(UECC_VECTORS_DIR)/uecc_avr_vectors-%.elf: $(UECC_VECTORS_SRCS) src/third_party/micro-ecc/uECC.c $(UECC_INCLUDED)
+	@mkdir -p $(dir $@)
+	@$(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* \
+	   -Isrc/crypto -Isrc/core -Iinclude -o $@ $(UECC_VECTORS_SRCS)
+endif
+$(UECC_VECTORS_DIR)/uecc_vectors_harness: test/integration/simavr/uecc_vectors_harness.c
+	@mkdir -p $(dir $@)
+	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -o $@ $< -lsimavr -lelf
+uecc-avr-vectors-run:
+	@$(MAKE) --no-print-directory BOARD=atmega2560 uecc-avr-vectors-exec
+uecc-avr-vectors-exec: $(foreach l,$(UECC_VECTOR_LEVELS),$(UECC_VECTORS_DIR)/uecc_avr_vectors-$(l).elf) \
+                       $(UECC_VECTORS_DIR)/uecc_vectors_harness
+	@for l in $(UECC_VECTOR_LEVELS); do \
+	   printf 'level %s: ' $$l; \
+	   $(UECC_VECTORS_DIR)/uecc_vectors_harness $(UECC_VECTORS_DIR)/uecc_avr_vectors-$$l.elf || exit 1; \
+	 done
+
+.PHONY: p256-stages-run p256-stages-exec uecc-avr-vectors-run uecc-avr-vectors-exec
 
 ## integration-test-boot-prev: BOARD's BOOT_STORE=1 restore from PREV under simavr
 ifneq ($(filter integration-test-boot-prev,$(MAKECMDGOALS)),)

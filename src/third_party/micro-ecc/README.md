@@ -52,3 +52,15 @@ it.
   there: on the 2560 the first public-key multiplication overwrote its own
   return address (`make p256-stages-run`, `P256_STAGES_WATCH`). The patch
   loads Z from the result in the one-curve branch.
+- `patches/0004-avr-asm-memory-clobber.patch`, in `asm_avr.inc` (#55): the
+  clobber list of every block the build compiles (level 2's clear, set,
+  right shift, add and subtract; the "small" add, subtract, multiply and
+  square every level links) gains `"memory"`. Each block loads and stores
+  through pointers it receives in registers, which tells the compiler nothing
+  about the bytes behind them, so with `-flto` it kept values in registers
+  across a call that had rewritten them and moved stores past one that read
+  them. On the 2560 level 2's and level 1's signatures did not verify and
+  their public points were wrong; `make uecc-avr-vectors-run` checks the add
+  and subtract edges and RFC 6979 A.2.5's key and signature at both levels,
+  and failed at its first check before the patch. Level 3's blocks and the
+  other curves' reductions are not compiled here and are left as upstream.
