@@ -651,7 +651,6 @@
 # customized: Lint Gates runs this repository's make lint-gates in the toolchain image.
 # customized: the Releasability (private patterns) step reads the RELEASABILITY_PATTERNS secret.
 # customized: pull_request also fires on ready_for_review (#376).
-# customized: v1.56's "SPEC and ROADMAP agree" step is not adopted yet: docs/SPEC.md's maintenance row status `standing` fails scripts/spec-roadmap-check.py; it adopts after a docs PR makes the check pass on main.
 # customized: the Row job's if: adds the schedule clause every job that needs preflight carries here (a no-op on pull_request).
 # customized: the Signatures job stays in ci.yml (no signatures.yml in this repository yet).
 # customized: no publish-images job yet: it waits on the release runner, RELEASE_RUNNER and an owner ruling (#615 slice 2).
@@ -4918,6 +4917,14 @@ jobs:
         with:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
+
+      # v1.56 (2026-11-22, the Tenant Agent's 12:47Z order): the SPEC/ROADMAP
+      # agreement check (handbook roadmap.md §2a), from the checkout, with no
+      # token and no network. Every feature in docs/SPEC.md's `## Features`
+      # table sits in the ROADMAP.md section its status names, and ROADMAP.md
+      # names no other. It runs on every event, a docs-only PR included.
+      - name: SPEC and ROADMAP agree (roadmap.md §2a)
+        run: python3 -I scripts/spec-roadmap-check.py
 
       # v1.80 (trusted-firmware): the registry cache first, as cortex-m and
       # lint-gates: a hit names TOOLCHAIN_IMAGE and the build step below does
