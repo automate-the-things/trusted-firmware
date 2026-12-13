@@ -15,4 +15,8 @@ tfw_status_t tfw_soft_id_sign(const uint8_t cdi[32], const uint8_t digest[32],
                               uint8_t sig[64], uint8_t *alg_id);
 tfw_status_t tfw_soft_id_pubkey(uint8_t out[64]);
 
+/* id_p256.c only: drop the public point it keeps from the first
+ * tfw_soft_id_pubkey of a boot, so the next call derives it again. */
+void tfw_soft_id_p256_forget(void);
+
 #endif /* TFW_SOFT_ID_H */

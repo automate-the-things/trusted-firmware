@@ -90,11 +90,22 @@ static const uint8_t SEED_SIG[64] = {
 /* Ignored by id_p256.c: the DeviceID is the UDS's, not the CDI's. */
 static uint8_t CDI[32];
 
+/* Steps of the point-multiplication ladder the sign runs (the weak hook in
+ * deviceid_p256.c): one multiplication is one ladder's count. */
+static unsigned long yields;
+
+void tfw_sign_yield(void)
+{
+    yields++;
+}
+
 void setUp(void)
 {
     for (uint8_t i = 0u; i < sizeof UDS; i++) { UDS[i] = i; }
     memset(CDI, 0xD0, sizeof CDI);
     uds_ptr = UDS;
+    tfw_soft_id_p256_forget();
+    yields = 0u;
     zero_calls = 0u;
     memset(zero_len, 0, sizeof zero_len);
     memset(zero_before, 0, sizeof zero_before);
@@ -248,6 +259,51 @@ static void test_a_refused_pubkey_is_crypto(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(SEED_PUB, pub, 64);
 }
 
+/* #55: the first PUBKEY derives the key pair; a second one reads the seed
+ * only to know the device is provisioned, zeroes it, and derives nothing: a
+ * blinding RNG that fails, which refuses any derivation, does not refuse it. */
+static void test_a_second_pubkey_derives_nothing(void)
+{
+    uint8_t pub[64];
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_soft_id_pubkey(pub));
+    zero_calls = 0u;
+    uECC_set_rng(failing_rng);
+    memset(pub, 0xA5, sizeof pub);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_soft_id_pubkey(pub));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(SEED_PUB, pub, 64);
+    TEST_ASSERT_EQUAL_UINT(1u, zero_calls);
+    TEST_ASSERT_EQUAL_UINT(32u, zero_len[0]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(SEED, zero_before[0], 32);
+
+    uds_ptr = 0;
+    TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED, tfw_soft_id_pubkey(pub));
+}
+
+/* #55: a sign runs one point multiplication, its own: the scalar comes from
+ * the seed by compares and hashes, never by deriving the public point. */
+static void test_a_sign_runs_one_multiplication(void)
+{
+    uint8_t       pub[64], sig[64], ref[64];
+    uint8_t       alg = TFW_ALG_NONE;
+    unsigned long one;
+
+    TEST_ASSERT_TRUE(tfw_p256_sign_rfc6979(SEED, DIGEST, ref));
+    one = yields;
+    TEST_ASSERT_TRUE(one > 0u);
+
+    yields = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_soft_id_sign(CDI, DIGEST, sig, &alg));
+    TEST_ASSERT_EQUAL_UINT32(one, yields);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, sig, 64);
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_soft_id_pubkey(pub));
+    yields = 0u;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_soft_id_sign(CDI, DIGEST, sig, &alg));
+    TEST_ASSERT_EQUAL_UINT32(one, yields);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(SEED_SIG, sig, 64);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -261,5 +317,7 @@ int main(void)
     RUN_TEST(test_no_uds_is_not_provisioned_and_writes_nothing);
     RUN_TEST(test_a_refused_sign_is_crypto_and_sets_no_alg);
     RUN_TEST(test_a_refused_pubkey_is_crypto);
+    RUN_TEST(test_a_second_pubkey_derives_nothing);
+    RUN_TEST(test_a_sign_runs_one_multiplication);
     return UNITY_END();
 }
