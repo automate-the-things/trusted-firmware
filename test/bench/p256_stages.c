@@ -21,6 +21,7 @@
 #include <string.h>
 #include <avr/io.h>
 #include "sha256.h"
+#include "uECC.h"
 #include "deviceid_p256.h"
 
 /* The stage markers; 0xFF or 0xFE ends the run. */
@@ -61,6 +62,8 @@ int main(void)
     tfw_deviceid_p256_reduce(seed, d);
     STAGE(8);
     ok &= (uint8_t)tfw_p256_sign_rfc6979(d, digest, sig);
+    STAGE(9);   /* not timed: the signature verifies under the kept point */
+    ok &= (uint8_t)uECC_verify(kept, digest, sizeof digest, sig, uECC_secp256r1());
     STAGE(ok == 1u ? 0xFF : 0xFE);
     for (;;) {
     }

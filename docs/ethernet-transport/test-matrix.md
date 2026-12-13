@@ -134,10 +134,26 @@ Level 2's failure was micro-ecc's: its AVR add and subtract never load the
 result pointer when one curve is built, and the first multiplication
 overwrote its own return address (fixed by
 `src/third_party/micro-ecc/patches/0003-avr-asm-add-sub-one-curve.patch`).
-Open: derive the soft root's key pair once per boot (two of the three
-multiplications are the same derive), giving about 8.8 s for the first mint
-and 4.7 s for each later one at level 2, and build the application's
-micro-ecc (only) at level 1 or 2.
+
+**One derive per boot, level 2 in the application (#55 slice 3d).** The sign
+now derives only its scalar, by compares and hashes (micro-ecc refuses exactly
+1, n-2 and n-1, which `tfw_deviceid_p256_reduce` skips without a
+multiplication); `src/crypto/soft/id_p256.c` keeps the public point from the
+boot's first `PUBKEY`, and the seed and scalar are still zeroed after every
+call. `FW_UECC_OPT` (mk/firmware.mk) builds the application's micro-ecc alone
+at level 2 on the 2560; tfw-boot keeps `UECC_OPT` 0 (8 164 / 8 192 bytes,
+unchanged). Level 3 and up need `asm_avr_mult_square.inc`, which the vendored
+tree does not carry. `make p256-stages-run` now times the boot's first mint
+and a later one:
+
+| application micro-ecc | first mint: pubkey | sign's scalar | sign | first mint | later mint |
+|---|---|---|---|---|---|
+| 0 (`FW_UECC_OPT=0`) | 264.4 s | 0.0 s | 265.0 s | 529.5 s | 265.1 s |
+| 2 (the 2560's default) | 4.1 s | 0.0 s | 4.6 s | 8.9 s | 4.7 s |
+
+The application at level 2: flash 38 934 / 65 536 bytes, RAM 1 552 bytes
+(37 574 and 1 550 at level 0; `make size-check BOARD=atmega2560 ETH=1
+CRYPTO=auto` with the soft boot row).
 
 1. **Flash.** The Ethernet image is built for the board's shield and flashed;
    its size-check passes.

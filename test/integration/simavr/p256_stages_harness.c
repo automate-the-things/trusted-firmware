@@ -122,18 +122,18 @@ int main(int argc, char **argv)
 
     hz = (double)fw.frequency;
     for (i = 1u; i <= 8u; i++) {
-        avr_cycle_count_t end = i < 8u ? stamp[i + 1u] : stamp[0xFF];
+        avr_cycle_count_t end = stamp[i + 1u];
         avr_cycle_count_t n = end - stamp[i];
         printf("p256-stages: %-48s %12llu cycles %9.3f s\n", stage_name[i],
                (unsigned long long)n, (double)n / hz);
     }
     /* The limit bounds the first mint, the slower. */
-    total = (double)(stamp[5] - stamp[1]) / hz;
+    total = (double)(stamp[5] - stamp[1]) / hz;   /* stage 9, the check, is not timed */
     printf("p256-stages: %-48s %12llu cycles %9.3f s\n", "the first mint",
            (unsigned long long)(stamp[5] - stamp[1]), total);
     printf("p256-stages: %-48s %12llu cycles %9.3f s\n", "a later mint",
-           (unsigned long long)(stamp[0xFF] - stamp[5]),
-           (double)(stamp[0xFF] - stamp[5]) / hz);
+           (unsigned long long)(stamp[9] - stamp[5]),
+           (double)(stamp[9] - stamp[5]) / hz);
     if (!ok) {
         fprintf(stderr, "p256-stages: a call in the mint failed (end marker 0x%02X)\n", last);
         return 1;
