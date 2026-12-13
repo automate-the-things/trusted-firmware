@@ -107,8 +107,36 @@ Enrol, against the in-process go-xkms server. Its registry holds the DeviceID
 you recorded:
 
 ```sh
-make hw-enroll DEVICE=/dev/ttyACM0 DEVICEID=<hex X||Y from tfwprov>
+make hw-enroll DEVICE=/dev/ttyACM0 DEVICEID=<hex X||Y from tfwprov> APP_REFERENCE=<hex 32 bytes>
 ```
+
+### The application reference
+
+The in-process registry admits a device only if its alias certificate's
+measurement (claim 273) equals the 32-byte application reference its record
+holds; any other image is refused (`dice.ErrApplicationEvidenceMismatch`).
+The reference is the approved image's, recorded once per image at the factory
+and never read from the device being enrolled:
+
+1. On a board running the approved image, read its evidence over serial with
+   any 32-byte hex nonce:
+
+   ```sh
+   tfwctl -json /dev/ttyACM0 attest-cert <64 hex digits>
+   ```
+
+2. Record the `app_evidence` field of the JSON it prints, 64 hex digits: a
+   running application's evidence, or the firmware measurement where the image
+   supplies none (`sdk/go/cmd/tfwctl/peripherals.go`).
+3. Pass it to the run as `APP_REFERENCE` (the harness reads it as
+   `TFW_HW_APP_REFERENCE`).
+
+A new device takes the reference of the image it is flashed with, beside the
+DeviceID `tfwprov` recorded. An existing device keeps its DeviceID; its record
+takes the reference of the image approved for it now, read from a board running
+that image, never from the device's own enrolment connection: a device running
+another image must be refused, not have its measurement recorded. A new
+approved image means a new reference in every record that runs it.
 
 Or enrol against the control plane, which holds its own registry. ACME_ROOTS
 is optional; without it the system pool is used.
@@ -121,6 +149,7 @@ make hw-enroll DEVICE=/dev/ttyACM0 ACME_DIRECTORY=https://<control plane>/acme/d
 |---|---|
 | `DEVICE` | required. The board. Its form picks the transport: a `host:port` is TCP, the address this host listens on; anything else is a serial port |
 | `DEVICEID` | the in-process server only. The 64-byte X‖Y DeviceID key, in hex |
+| `APP_REFERENCE` | the in-process server only. The approved image's 32-byte application reference, in hex: `app_evidence` from `tfwctl -json <port> attest-cert <nonce>` (above). Passed as `TFW_HW_APP_REFERENCE`; missing or not 32 bytes fails the run |
 | `ACME_DIRECTORY` | an external ACME directory URL. Unset, the in-process server |
 | `ACME_ROOTS` | a PEM file of the roots the directory's TLS chains to |
 | `SOFT_ROOT` | `1` admits a soft root (#7): the relying party permits `notSecure`, which a soft root's alias certificate sets, and with no `DEVICEID` the in-process registry takes the DeviceID the device attests on the run's connection, trust on first use, since a soft root has no `tfwprov` provisioning. Unset, a soft root is refused. Any other value fails the run |
@@ -163,13 +192,19 @@ as over serial. Which device connected is read from its evidence, never from
 its source address.
 
 ```sh
-make hw-enroll DEVICE=192.0.2.1:7000 DEVICEID=<hex X||Y from tfwprov>
+make hw-enroll DEVICE=192.0.2.1:7000 DEVICEID=<hex X||Y from tfwprov> APP_REFERENCE=<hex 32 bytes>
 make hw-enroll DEVICE=192.0.2.1:7000 ACME_DIRECTORY=https://<control plane>/acme/directory ACME_ROOTS=<pem>
 ```
 
 `192.0.2.1` stands for the operator host's address on the board's network
 (RFC 5737 documentation range); take the real one from the bench. A port that
 cannot be bound, or no device connecting within `CONNECT_WAIT`, fails the run.
+
+The Ethernet link's allow-list (`src/proto/link_eth.h`) keeps the
+security-event record read, `HSM_RECORD_READ`, on serial, so over TCP the
+harness builds its backend with `AttestationConfig.NetworkLink` and a device
+minting a version-2 claims set enrolls without it; its record is read over
+serial (`tfwctl hsm-records`). Read the application reference over serial too.
 
 `hw-enroll` only listens on `DEVICE` and writes no network block, so behind a
 published port `DEVICE` is the listen address, a wildcard included:

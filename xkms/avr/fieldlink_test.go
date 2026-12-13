@@ -39,10 +39,12 @@ import (
 func fieldLink(t *testing.T) (serial, eth *Backend, ethDevice *tfw.TCPDevice) {
 	t.Helper()
 	serialDevice, ethDevice := tfwsim.StartElementEthernet(t)
-	return fieldBackend(t, serialDevice), fieldBackend(t, ethDevice.Device), ethDevice
+	return fieldBackend(t, serialDevice, false), fieldBackend(t, ethDevice.Device, true), ethDevice
 }
 
-func fieldBackend(t *testing.T, device *tfw.Device) *Backend {
+// network is the Ethernet link, whose allow-list carries no HSM_RECORD_READ
+// (AttestationConfig.NetworkLink).
+func fieldBackend(t *testing.T, device *tfw.Device, network bool) *Backend {
 	t.Helper()
 	cfg := DefaultConfig()
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -51,7 +53,7 @@ func fieldBackend(t *testing.T, device *tfw.Device) *Backend {
 	// (TFWSIM_ALIAS_TMPL=v2) is refused unanchored.
 	spki, err := x509.MarshalPKIXPublicKey(tfwsim.TestDeviceIDPublicKey())
 	require.NoError(t, err)
-	cfg.Attestation = &AttestationConfig{DeviceIDKey: spki}
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: spki, NetworkLink: network}
 	provider, err := NewKeyProvider(map[string]interface{}{
 		ConfigKeyDevice: device,
 		ConfigKeyConfig: cfg,
@@ -202,7 +204,7 @@ func TestFieldLinkCloseLeavesTheConnection(t *testing.T) {
 	require.NoError(t, err, "the connection outlives the backend")
 	assert.Equal(t, eth.Caps(), *caps)
 
-	next := fieldBackend(t, ethDevice.Device)
+	next := fieldBackend(t, ethDevice.Device, true)
 	att := fieldAttest(t, next, "next-backend")
 	assert.Equal(t, deviceattest01.DICENonce("next-backend"), att.Nonce)
 }

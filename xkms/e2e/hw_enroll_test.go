@@ -430,7 +430,7 @@ type runRecord struct {
 // TestSoftRootEnrollsThroughDeviceAttest01 and checks what it was issued.
 func enrollOnce(t *testing.T, target enrollTarget) *runRecord {
 	t.Helper()
-	element := newDiceElementOn(t, target.open(t), target.permitted, target.pin(t))
+	element := newDiceElementOver(t, target.open(t), target.transport == "tcp", target.permitted, target.pin(t))
 	acme := newRunEnrollment(t, target, element)
 
 	cert, err := deviceAttest(acme.client, element)

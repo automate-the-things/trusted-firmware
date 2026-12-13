@@ -106,7 +106,13 @@ att.SecurityEvents        // the security-event record, checked against the clai
 `Attestation.SecurityEvents` (`*avr.SecurityEventRecord`: `Entries`, `Count`,
 `Dropped`, `ClaimsSet`, `Digest`) is read only when the verified claims set
 carries `submods` with the record's Detached Submodule Digest (`"a6"`, #283);
-a version-1 claims set sends no `HSM_RECORD_READ` and leaves it nil. The record
+a version-1 claims set sends no `HSM_RECORD_READ` and leaves it nil. A backend
+whose device is reached over the Ethernet link sets
+`AttestationConfig.NetworkLink` (`network_link`): that link's allow-list
+(`src/proto/link_eth.h`, SPEC ethernet-transport) keeps `HSM_RECORD_READ`
+serial-only, so `AttestKey` reads no record there, verifies the version-2
+claims set whole as on serial, and leaves `SecurityEvents` nil; the record is
+read over serial (`tfwctl hsm-records`). The record
 is read under the same hold of the wire as the certificate, and its Claims-Set
 (go-xkms `securityevent.Encode`) must digest to the claim, compared in constant
 time. On a mismatch, or replies that disagree on `Count` or `Dropped`,
