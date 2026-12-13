@@ -14,36 +14,40 @@ vendor text).
 A cited C test is one a .c or .h file defines, `void test_x(...) {` with its
 body, read with comments, the text of string and character literals and
 `#if 0` code blanked. A definition alone proves nothing: the test counts
-only with evidence that it runs. When the citing line names a defining file
-(`test/unit/test_mcxn94x_eeprom.c`, or its basename), the citation is that
-file's definition. Otherwise, when the citation names a test source (a C
-file with a test or a main) in its own clause, the citation is the
-definitions that source is or includes, and a miss when there is none: a
-board's removed test never falls back to another board's. A citation that
-names no file is every definition of the name, and each needs its
-evidence. The evidence is:
+only with evidence that it runs. A citation's clause is the part of its
+line between `;`, `|` or sentence ends; every C file the clause names
+binds every citation in it (`test_x.c`: `test_a`, `test_b`). A named file
+that does not exist is a miss. When the clause names test sources (C files
+with a test or a main), the citation is the definitions those files are or
+include, and a miss when there is none: it is never resolved by searching
+elsewhere, so a board's removed test never falls back to another board's.
+A clause naming no test source cites every definition of the name, and
+each needs its evidence. Anything ambiguous is no evidence: an #include two
+files tie for (the build's -I flags pick one), a call or a registration two
+definitions could satisfy. The evidence is:
 
-  - without --ran: a function a `main` reaches (main itself, or a helper a
-    reached function names, in any file) registers it, `RUN_TEST(test_x`,
-    or calls it, `test_x(` (the simavr boot_harness.c calls its tests
-    directly). A static test in a .c file must be run from that same file;
-    a test in a header by that header or a file that includes it (the
-    #include resolved to its path); a non-static one by any C file;
+  - without --ran: a `main` registers it, `RUN_TEST(test_x`, or calls it,
+    `test_x(` (the simavr boot_harness.c calls its tests directly), in main
+    or in a function main reaches by calls (a name only mentioned, its
+    address taken, is not followed). A call binds to the calling file's
+    function, else the one included file's, else the one non-static C
+    definition. A registration binds the same way to the definition its
+    translation unit sees: the file's own test, else the one included
+    header's, else the one non-static C definition; a static namesake's
+    registration never runs another file's test;
   - with --ran: make passes the result file of every test binary the current
     host-test ran (<binary>.out, nested suites such as build/host/boot/
     included); each listed file must be readable and hold a Unity result
-    line (a suite that ran no test names no source) or the check fails, and a
-    file it does not list is never read, so a stale output proves nothing.
-    Unity prints `path:line:test_x:PASS` per test it runs, the path being
-    the runner's source. A definition in a host-test source (a file a result
-    line names, a .c whose name is a listed binary's, or a header such a
-    file includes) counts only with a PASS line for the name whose path is
-    the defining file, a file that includes the defining header, or, for a
-    non-static definition, any runner that does not define the name itself.
-    A PASS of another board's same-named static test never counts. IGNORE
-    does not count; FAIL already fails host-test. A definition outside the
-    host-test sources (an integration, Cortex-M or boot harness) needs the
-    evidence of the mode without --ran.
+    line, `path:line:name:PASS|FAIL|IGNORE` for any C identifier name (a
+    suite that ran no test names no source), or the check fails, and a file
+    it does not list is never read, so a stale output proves nothing. Unity
+    names the file of the main that called UNITY_BEGIN, so a test is
+    host-run when a main that registers it (as above) is named by a result
+    line or is a .c whose name is a listed binary's; it then counts only
+    with a PASS line for the name from such a main, which covers a suite
+    split across main.c and cases.c. IGNORE does not count; FAIL already
+    fails host-test. A test no host-run main registers (an integration,
+    Cortex-M or boot harness) needs the evidence of the mode without --ran.
 
 Any other cited name needs one of: a Go `func TestX(` (a method too) or a Go
 `var`/`const`/`type TestX` (the SDK's exported test fixtures), a Python
@@ -80,6 +84,9 @@ C_DEF = re.compile(r"(\bstatic\s+(?:inline\s+)?)?\bvoid\s+(test_[a-z0-9_]+)\s*\(
 FUNC_HEAD = re.compile(r"\b([A-Za-z_]\w*)\s*\((?:[^()]|\([^()]*\))*\)\s*$")
 # A comment, or a string or character literal (an unterminated one ends at
 # its line).
+# A call: `name(`, not a keyword's parenthesis (if, while, ...); a name
+# that is only mentioned (its address taken, a table entry) is not a call.
+CALL = re.compile(r"\b(?!(?:if|while|for|switch|return|sizeof)\b)([A-Za-z_]\w*)\s*\(")
 C_TOKEN = re.compile(r'//[^\n]*|/\*.*?(?:\*/|\Z)|"(?:\\.|[^"\\\n])*"?|\'(?:\\.|[^\'\\\n])*\'?', re.S)
 CLAUSE_END = re.compile(r"[;|]|\.\s")
 PP_COND = re.compile(r"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
@@ -88,7 +95,9 @@ INCLUDE_LINE = re.compile(r"[ \t]*#[ \t]*include\b")
 C_PATH = re.compile(r"(?<![\w./-])([\w./-]+\.[ch])(?![\w.])")
 C_INCLUDE = re.compile(r'^\s*#\s*include\s*["<]([^">]+)[">]', re.M)
 # Unity: file:line:test_x:PASS  (FAIL and IGNORE may carry a message).
-UNITY_RESULT = re.compile(r"^(.+?):[0-9]+:(test_[a-z0-9_]+):(PASS|FAIL|IGNORE)\b", re.M)
+# Unity names a test with any C identifier (emit_alias_cert), not only the
+# narrower citation pattern; an execution time may follow ("PASS (0 ms)").
+UNITY_RESULT = re.compile(r"^(.+?):[0-9]+:([A-Za-z_]\w*):(PASS|FAIL|IGNORE)\b", re.M)
 DEFS = (
     # Go: func TestX(  or  func (s *S) TestX(
     re.compile(r"\bfunc\s+(?:\([^)]*\)\s*)?(Test[A-Za-z0-9_]*)\s*\("),
@@ -185,8 +194,8 @@ def drop_disabled(code):
 
 
 def functions(code):
-    """[(name, body)] for every top-level function definition in C code
-    stripped by strip_c."""
+    """[(name, body, static)] for every top-level function definition in C
+    code stripped by strip_c."""
     found, depth, start, head_end = [], 0, 0, 0
     for i, ch in enumerate(code):
         if ch == "{":
@@ -198,7 +207,8 @@ def functions(code):
             if depth == 0:
                 m = FUNC_HEAD.search(code, start, head_end)
                 if m:
-                    found.append((m.group(1), code[head_end + 1:i]))
+                    static = re.search(r"\bstatic\b", code[start:m.start()]) is not None
+                    found.append((m.group(1), code[head_end + 1:i], static))
                 start = i + 1
         elif ch == ";" and depth == 0:
             start = i + 1
@@ -224,12 +234,15 @@ def make_words(text):
 
 class CTree:
     """Every C file's stripped text, its test definitions, its functions
-    and the files it includes, and which functions a `main` reaches."""
+    and the files it includes, and which registrations each `main` reaches.
+    Anything ambiguous (an include two files tie for, a call two files
+    define) resolves to nothing: no evidence, never a guess."""
 
     def __init__(self, root, files):
         self.code = {}
         self.defs = {}      # name -> {file: static}
         self.funcs = {}     # file -> {function: [body]}
+        self.statics = {}   # file -> {static function}
         self.by_base = {}   # basename -> [file]
         self.where = {}     # function -> {file}
         for rel in files:
@@ -240,16 +253,21 @@ class CTree:
                 for static, name in C_DEF.findall(code):
                     self.defs.setdefault(name, {})[rel] = bool(static)
                 fs = self.funcs[rel] = {}
-                for fname, body in functions(code):
+                st = self.statics[rel] = set()
+                for fname, body, static in functions(code):
                     fs.setdefault(fname, []).append(body)
                     self.where.setdefault(fname, set()).add(rel)
+                    if static:
+                        st.add(fname)
         self._direct = {}
         self._includes = {}
-        self._reach = None
+        self._reach = {}
+        self._regs = {}
 
     def resolve(self, rel, inc):
-        """The tree files `#include "inc"` in rel names: the path beside rel,
-        else every file whose path ends in inc, the nearest to rel."""
+        """The tree file `#include "inc"` in rel names: the path beside rel,
+        else the one file whose path ends in inc nearest to rel; none when
+        two tie (the build's -I flags pick one, which the check cannot see)."""
         beside = os.path.normpath(os.path.join(os.path.dirname(rel), inc)).replace(os.sep, "/")
         if beside in self.code:
             return [beside]
@@ -258,8 +276,8 @@ class CTree:
         if len(found) < 2:
             return found
         near = {f: len(os.path.commonprefix([f.split("/"), rel.split("/")])) for f in found}
-        best = max(near.values())
-        return [f for f in found if near[f] == best]
+        best = [f for f in found if near[f] == max(near.values())]
+        return best if len(best) == 1 else []
 
     def includes(self, rel):
         """The paths of every file rel includes, directly or through another
@@ -278,57 +296,75 @@ class CTree:
             self._includes[rel] = seen
         return self._includes[rel]
 
-    def reached(self):
-        """(file, function) for every function a `main` reaches: a name a
-        reached body uses is that file's function, else the function of a
-        file it includes, else every file's."""
-        if self._reach is None:
-            todo = [(f, "main") for f, fs in self.funcs.items() if "main" in fs]
+    def link(self, rel, fn):
+        """The file whose function fn a call in rel runs: rel's own, else
+        the one included file's, else the one other C file's non-static
+        definition; None when there is none or more than one."""
+        where = self.where.get(fn, set())
+        if rel in where:
+            return rel
+        inc = sorted(where & self.includes(rel))
+        if inc:
+            return inc[0] if len(inc) == 1 else None
+        ext = [f for f in where if f.endswith(".c") and fn not in self.statics[f]]
+        return ext[0] if len(ext) == 1 else None
+
+    def reached(self, main_file):
+        """(file, function) for every function main_file's main reaches by
+        a call `fn(`, a name in a body that is not called is not followed."""
+        if main_file not in self._reach:
+            todo = [(main_file, "main")]
             seen = set(todo)
             while todo:
                 f, fn = todo.pop()
-                for word in {w for body in self.funcs[f][fn] for w in WORD.findall(body)}:
-                    where = self.where.get(word)
-                    if not where:
-                        continue
-                    if f in where:
-                        targets = [f]
-                    else:
-                        targets = sorted(where & self.includes(f)) or sorted(where)
-                    for g in targets:
-                        if (g, word) not in seen:
-                            seen.add((g, word))
-                            todo.append((g, word))
-            self._reach = seen
-        return self._reach
+                for word in {w for body in self.funcs[f][fn] for w in CALL.findall(body)}:
+                    g = self.link(f, word) if word in self.where else None
+                    if g and (g, word) not in seen:
+                        seen.add((g, word))
+                        todo.append((g, word))
+            self._reach[main_file] = seen
+        return self._reach[main_file]
 
-    def runs(self, rel, name):
-        """A function of rel that a main reaches registers name with
-        RUN_TEST or calls it."""
-        code = self.code.get(rel, "")
-        if name not in code:
-            return False
-        rx = re.compile(r"\bRUN_TEST\s*\(\s*%s\b|\b%s\s*\(" % (name, name))
-        reach = self.reached()
-        return any(rx.search(body) for fn, bodies in self.funcs[rel].items()
-                   if (rel, fn) in reach for body in bodies)
+    def bind(self, rel, name):
+        """The definition of name that a registration in rel runs: rel's
+        own, else the one header rel includes that defines it, else the one
+        non-static definition in a C file; None when ambiguous or absent."""
+        defs = self.defs.get(name, {})
+        if rel in defs:
+            return rel
+        inc = [f for f in defs if f in self.includes(rel)]
+        if inc:
+            return inc[0] if len(inc) == 1 else None
+        ext = [f for f, static in defs.items() if not static and f.endswith(".c")]
+        return ext[0] if len(ext) == 1 else None
 
-    def registered(self, name, rel):
-        """A reached function runs the definition of name in rel: one of
-        rel's own for a static .c test, one of a file that includes rel (or
-        rel's) for a header test, any file's for a non-static .c test."""
-        if rel.endswith(".h"):
-            return self.runs(rel, name) or any(self.runs(f, name) for f in self.code
-                                               if rel in self.includes(f))
-        if self.defs[name][rel]:
-            return self.runs(rel, name)
-        return any(self.runs(f, name) for f in self.code)
+    def registrations(self, main_file, name):
+        """The definitions of name that functions main_file's main reaches
+        register with RUN_TEST or call."""
+        key = (main_file, name)
+        if key not in self._regs:
+            rx = re.compile(r"\bRUN_TEST\s*\(\s*%s\b|\b%s\s*\(" % (name, name))
+            found = set()
+            for f, fn in self.reached(main_file):
+                if name in self.code[f] and any(rx.search(b) for b in self.funcs[f][fn]):
+                    d = self.bind(f, name)
+                    if d:
+                        found.add(d)
+            self._regs[key] = found
+        return self._regs[key]
+
+    def mains(self):
+        return sorted(f for f, fs in self.funcs.items() if "main" in fs)
+
+    def runners_of(self, name, rel):
+        """The files whose main registers the definition of name in rel."""
+        return [m for m in self.mains() if rel in self.registrations(m, name)]
 
     def test_sources(self):
         """Every C file that defines a test or a main."""
         if not hasattr(self, "_tests"):
             self._tests = {f for d in self.defs.values() for f in d}
-            self._tests.update(f for f, fs in self.funcs.items() if "main" in fs)
+            self._tests.update(self.mains())
         return self._tests
 
 
@@ -396,44 +432,37 @@ def citations(text):
             yield i, line, m.group(1), m.span()
 
 
-def names_file(line, f):
-    return f in line or re.search(r"(?<![\w./-])%s(?![\w.])" % re.escape(os.path.basename(f)), line)
-
-
 def own_paths(line, span):
-    """The C paths the citation at span owns: each path on the line belongs
-    to its nearest citation in the same clause (no `;`, `|` or sentence end
-    between them; the earlier on a tie)."""
-    cites = [m.span() for m in CITE.finditer(line)]
-    own = []
-    for m in C_PATH.finditer(line):
-        dist = []
-        for k, c in enumerate(cites):
-            gap = (m.end(), c[0]) if m.end() <= c[0] else (c[1], m.start())
-            if not CLAUSE_END.search(line, *gap):
-                dist.append((gap[1] - gap[0], k))
-        if dist and cites[min(dist)[1]] == span:
-            own.append(m.group(1))
-    return own
+    """The C paths in the citation's clause: the part of the line between
+    the `;`, `|` or sentence ends around it. Every citation of a list
+    (`test_x.c`: `test_a`, `test_b`) owns the list's path."""
+    cuts = [0] + [m.end() for m in CLAUSE_END.finditer(line)] + [len(line) + 1]
+    lo = max(c for c in cuts if c <= span[0])
+    hi = min(c for c in cuts if c >= span[1])
+    return [m.group(1) for m in C_PATH.finditer(line) if m.start() >= lo and m.end() <= hi]
 
 
 def cited_defs(line, span, defs, ctree):
-    """(definitions, miss) for the citation at span: the definitions the
-    line names by path or basename; else, when the citation owns a test
-    source, the definitions that source is or includes, or none and the
-    miss; else every definition."""
-    named = [f for f in defs if names_file(line, f)]
-    if named:
-        return sorted(named), None
+    """(definitions, misses) for the citation at span. When its clause
+    names a C file that no longer exists, that is a miss. When it names
+    test sources (a C file with a test or a main), the citation is the
+    definitions those files are or include, or none and a miss: it never
+    falls back to a same-named test elsewhere. A clause naming no test
+    source cites every definition."""
     tests = ctree.test_sources()
-    cited = sorted({f for p in own_paths(line, span)
-                    for f in ([p] if p in tests else [g for g in ctree.by_base.get(p, ()) if g in tests])})
+    cited, missing = set(), []
+    for p in own_paths(line, span):
+        found = [p] if p in ctree.code else [f for f in ctree.by_base.get(os.path.basename(p), ())
+                                             if f.endswith("/" + p)]
+        if not found:
+            missing.append("the citation names %s, which does not exist" % p)
+        cited.update(f for f in found if f in tests)
     if not cited:
-        return sorted(defs), None
-    covered = sorted(f for f in defs if any(f in ctree.includes(c) for c in cited))
+        return ([] if missing else sorted(defs)), missing
+    covered = sorted(f for f in defs if any(f == c or f in ctree.includes(c) for c in cited))
     if covered:
-        return covered, None
-    return [], "the citation names %s, which does not define it" % ", ".join(cited)
+        return covered, missing
+    return [], missing + ["the citation names %s, which does not define it" % ", ".join(sorted(cited))]
 
 
 def misses(root, results=None):
@@ -446,40 +475,28 @@ def misses(root, results=None):
     if results is not None:
         passed, sources, binaries = ran_tests(root, results)
 
-    def runner(f):
-        stem = os.path.splitext(f.rsplit("/", 1)[-1])[0]
-        return f in sources or (f.endswith(".c") and stem in binaries)
-
-    runners = sorted(f for f in ctree.code if runner(f))
-
-    def host_source(f):
-        if runner(f):
-            return True
-        return f.endswith(".h") and any(f in ctree.includes(r) for r in runners)
-
-    def pass_counts(src, name, f):
-        if src == f:
-            return True
-        if f.endswith(".h"):
-            return f in ctree.includes(src)
-        return not ctree.defs[name][f] and src not in ctree.defs[name]
+    def host_runner(m):
+        """A main host-test ran: a result line names it, or a listed
+        binary has its name."""
+        return m in sources or os.path.splitext(os.path.basename(m))[0] in binaries
 
     def failure(name, f):
-        if results is not None and host_source(f):
-            if any(n == name and pass_counts(src, name, f) for src, n in passed):
-                return None
-            return "%s defines it for host-test, but no host-test run of that file passed it" % f
-        if ctree.registered(name, f):
+        runners = ctree.runners_of(name, f)
+        if not runners:
+            return "%s defines it, but no runner registers it (RUN_TEST) and no harness main calls it" % f
+        if results is None:
             return None
-        return "%s defines it, but no runner registers it (RUN_TEST) and no harness main calls it" % f
+        host = [m for m in runners if host_runner(m)]
+        if not host or any((m, name) in passed for m in host):
+            return None
+        return "%s defines it for host-test, but no host-test run of that file passed it" % f
 
     out = []
     for rel in doc_files(files):
         for line, text, name, span in citations(read(root, rel)):
             if name in ctree.defs:
-                found, miss = cited_defs(text, span, ctree.defs[name], ctree)
-                if miss:
-                    out.append((rel, line, name, miss))
+                found, missed = cited_defs(text, span, ctree.defs[name], ctree)
+                out.extend((rel, line, name, m) for m in missed)
                 for f in found:
                     reason = failure(name, f)
                     if reason:

@@ -310,6 +310,86 @@ class TestFixtureTree(unittest.TestCase):
         self.cite("test_a_shared_case")
         self.assertMiss("test_a_shared_case")
 
+    # --- round 2 review of #1592
+
+    def test_every_test_of_a_list_keeps_the_lists_file(self):
+        # Finding 1: only the first test of `file.c`: `a`, `b` kept the file,
+        # so the second fell back to another board's definition.
+        self.write("boot/mcxn/test/test_mcxn_flash.c",
+                   "static void test_a_write_programs_one_sector(void)\n{\n}\n"
+                   "int main(void) { RUN_TEST(test_a_write_programs_one_sector); }\n")
+        self.write("boot/rp2350/test/test_rp2350_flash.c",
+                   "static void test_the_rom_interface_is_pinned(void)\n{\n}\n"
+                   "int main(void) { RUN_TEST(test_the_rom_interface_is_pinned); }\n")
+        self.cite("test_the_rom_interface_is_pinned",
+                  before="`boot/mcxn/test/test_mcxn_flash.c`: `test_a_write_programs_one_sector`, ")
+        out = self.assertMiss("test_the_rom_interface_is_pinned")
+        self.assertIn("names boot/mcxn/test/test_mcxn_flash.c, which does not define it", out)
+
+    def test_a_cited_file_that_no_longer_exists_is_a_miss(self):
+        # Finding 2: a deleted suite dropped out of the citation, which then
+        # took the RP2350 definition and its PASS.
+        self.write("test/unit/test_rp2350_eeprom.c", EEPROM % EEPROM_RUN)
+        self.cite("test_a_second_write_keeps_the_rest_of_the_sector", before=self.MCXN_CITE)
+        out = self.assertMiss("test_a_second_write_keeps_the_rest_of_the_sector")
+        self.assertIn("names test/unit/test_mcxn94x_eeprom.c, which does not exist", out)
+        rp = self.ran("test_rp2350_eeprom",
+                      "test/unit/test_rp2350_eeprom.c:9:test_a_second_write_keeps_the_rest_of_the_sector:PASS\n")
+        self.assertMiss("test_a_second_write_keeps_the_rest_of_the_sector", ran=[rp])
+
+    def test_a_helper_whose_address_is_taken_but_never_called_is_a_miss(self):
+        # Finding 3: every name in main's body was followed.
+        helper = ("static void test_an_spi_transfer_is_full_duplex(void)\n{\n}\n"
+                  "static void run_bus_cases(void)\n{\n    RUN_TEST(test_an_spi_transfer_is_full_duplex);\n}\n"
+                  "int main(void)\n{\n    void (*cases)(void) = run_bus_cases;\n%s    return 0;\n}\n")
+        self.define_bus_test(helper % "    (void)cases;\n")
+        self.assertMiss("test_an_spi_transfer_is_full_duplex")
+        self.define_bus_test(helper % "    cases = 0;\n    if (!cases)\n        run_bus_cases();\n")
+        self.assertPasses()
+
+    def test_a_split_suite_needs_a_pass_of_its_test_from_its_main(self):
+        # Finding 4: Unity names main.c, the binary is test_bus, so cases.c
+        # was no host source and its IGNORE passed on registration alone.
+        self.write("test/unit/bus/cases.c", "static void test_a_bus_case(void)\n{\n}\n"
+                                            "void run_cases(void)\n{\n    RUN_TEST(test_a_bus_case);\n}\n")
+        self.write("test/unit/bus/main.c", "void run_cases(void);\n"
+                                           "int main(void) { UNITY_BEGIN(); run_cases(); return UNITY_END(); }\n")
+        self.cite("test_a_bus_case")
+        ignored = self.ran("test_bus", "test/unit/bus/main.c:2:test_a_bus_case:IGNORE\n"
+                                       "test/unit/bus/main.c:2:test_another_case:PASS\n")
+        out = self.assertMiss("test_a_bus_case", ran=[ignored])
+        self.assertIn("no host-test run of that file passed it", out)
+        self.assertPasses(ran=[self.ran("test_bus", "test/unit/bus/main.c:2:test_a_bus_case:PASS\n")])
+
+    def test_an_include_two_boards_tie_for_is_no_evidence(self):
+        # Finding 5: `cases.h` resolved to both boards' headers.
+        for board in ("a", "b"):
+            self.write("boards/%s/cases.h" % board, "static void test_a_shared_case(void)\n{\n}\n")
+        self.write("test/shared/test_cases.c", '#include "cases.h"\nint main(void) { RUN_TEST(test_a_shared_case); }\n')
+        self.cite("test_a_shared_case", before="`boards/b/cases.h`: ")
+        self.assertMiss("test_a_shared_case")
+        self.assertMiss("test_a_shared_case",
+                        ran=[self.ran("test_cases", "test/shared/test_cases.c:2:test_a_shared_case:PASS\n")])
+
+    def test_a_static_namesakes_registration_does_not_run_an_external_test(self):
+        # Finding 6: any file's RUN_TEST of the name ran a non-static test.
+        self.write("test/unit/test_one.c", "void test_a_common_name(void)\n{\n}\n")
+        self.write("test/unit/test_two.c", "static void test_a_common_name(void)\n{\n}\n"
+                                           "int main(void) { RUN_TEST(test_a_common_name); }\n")
+        self.cite("test_a_common_name", before="`test/unit/test_one.c`: ")
+        self.assertMiss("test_a_common_name")
+        self.write("test/unit/test_two.c", "void test_a_common_name(void);\n"
+                                           "int main(void) { RUN_TEST(test_a_common_name); }\n")
+        self.assertPasses()
+
+    def test_unity_results_with_names_outside_the_citation_pattern_are_read(self):
+        # Finding 7: a suite of emit_alias_cert-style names "ran no test".
+        self.define_bus_test()
+        bus = self.ran("test_bus", "test/unit/test_bus.c:7:test_an_spi_transfer_is_full_duplex:PASS\n")
+        certs = self.ran("test_certs", "test/unit/test_certs.c:3:emit_alias_cert:PASS\n"
+                                       "test/unit/test_certs.c:9:test_a_board_refuses_0x0E0:PASS (0 ms)\n")
+        self.assertPasses(ran=[bus, certs])
+
     def test_a_registration_with_a_line_argument_is_accepted(self):
         # Finding 6.
         self.define_bus_test(BUS_TEST.replace("full_duplex);", "full_duplex, 12);"))
