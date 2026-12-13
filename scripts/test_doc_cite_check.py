@@ -34,194 +34,105 @@ class TestFixtureTree(unittest.TestCase):
     def cite(self, name, doc="docs/x/engineering.md"):
         self.write(doc, "# x\n\n| row | proof |\n|---|---|\n| a | `%s` |\n" % name)
 
-    def run_check(self):
+    def run_check(self, ran=None):
+        argv = ["--root", self.root]
+        if ran is not None:
+            argv += ["--ran", os.path.join(self.root, ran)]
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
-            rc = dcc.main(["--root", self.root])
+            rc = dcc.main(argv)
         return rc, out.getvalue()
 
-    def assertPasses(self):
-        rc, out = self.run_check()
+    def assertPasses(self, ran=None):
+        rc, out = self.run_check(ran)
         self.assertEqual(0, rc, out)
 
-    def test_a_c_test_function_is_accepted(self):
+    def assertMiss(self, name, ran=None):
+        rc, out = self.run_check(ran)
+        self.assertEqual(1, rc, out)
+        self.assertIn("docs/x/engineering.md:5: %s" % name, out)
+        return out
+
+    # The host-test outputs live under build/, which the walk skips.
+    HOST = "build/host"
+
+    def ran(self, binary, text):
+        self.write("%s/%s.out" % (self.HOST, binary), text)
+
+    def define_bus_test(self):
         self.write("test/unit/test_bus.c",
                    "static void test_an_spi_transfer_is_full_duplex(void)\n{\n}\n\n"
                    "int main(void)\n{\n    UNITY_BEGIN();\n"
                    "    RUN_TEST(test_an_spi_transfer_is_full_duplex);\n    return UNITY_END();\n}\n")
         self.cite("test_an_spi_transfer_is_full_duplex")
-        self.assertPasses()
 
-    def test_a_c_test_registered_with_a_line_argument_is_accepted(self):
-        self.write("test/unit/test_bus.c",
-                   "static void test_a_frame_is_acked(void)\n{\n}\n\n"
-                   "int main(void)\n{\n    RUN_TEST( test_a_frame_is_acked , 12 );\n}\n")
-        self.cite("test_a_frame_is_acked")
-        self.assertPasses()
-
-    def test_a_c_test_a_harness_main_calls_is_accepted(self):
-        self.write("test/integration/simavr/boot_harness.c",
-                   "static void test_downgrade_refuses(elf_firmware_t *boot,\n"
-                   "                                   elf_firmware_t *app)\n{\n}\n\n"
-                   "int main(void)\n{\n    test_downgrade_refuses(&boot, &app);\n}\n")
-        self.cite("test_downgrade_refuses")
-        self.assertPasses()
-
-    def test_a_c_test_no_runner_registers_is_a_miss(self):
-        self.write("test/unit/test_bus.c",
-                   "static void test_an_spi_transfer_is_full_duplex(void);\n\n"
-                   "static void test_an_spi_transfer_is_full_duplex(void)\n{\n}\n\n"
-                   "int main(void)\n{\n    UNITY_BEGIN();\n    return UNITY_END();\n}\n")
+    def test_a_c_test_definition_is_accepted_without_ran(self):
+        self.write("test/unit/test_bus.c", "static void test_an_spi_transfer_is_full_duplex(void)\n{\n}\n")
         self.cite("test_an_spi_transfer_is_full_duplex")
-        rc, out = self.run_check()
-        self.assertEqual(1, rc)
-        self.assertIn("docs/x/engineering.md:5: test_an_spi_transfer_is_full_duplex", out)
-
-    def test_a_c_registration_without_a_definition_is_a_miss(self):
-        self.write("test/unit/runner.c",
-                   "void test_never_written(void);\n\n"
-                   "int main(void)\n{\n    RUN_TEST(test_never_written);\n}\n")
-        self.cite("test_never_written")
-        rc, _ = self.run_check()
-        self.assertEqual(1, rc)
-
-    def assertMiss(self, name):
-        rc, out = self.run_check()
-        self.assertEqual(1, rc, out)
-        self.assertIn("docs/x/engineering.md:5: %s" % name, out)
-
-    def test_c_text_in_a_python_file_is_not_a_c_test(self):
-        self.write("scripts/fixture.py",
-                   'C = """\nvoid test_x(void) {\n}\nint main(void) {\n    RUN_TEST(test_x);\n}\n"""\n')
-        self.cite("test_x")
-        self.assertMiss("test_x")
-
-    def test_a_commented_out_registration_is_a_miss(self):
-        self.write("test/unit/test_bus.c",
-                   "static void test_x(void)\n{\n}\n\n"
-                   "int main(void)\n{\n    // RUN_TEST(test_x);\n    /* RUN_TEST(test_x); */\n"
-                   "    puts(\"RUN_TEST(test_x);\");\n}\n")
-        self.cite("test_x")
-        self.assertMiss("test_x")
+        self.assertPasses()
 
     def test_a_forward_declaration_alone_is_a_miss(self):
-        self.write("test/unit/test_bus.c",
-                   "static void test_x(void);\n\nint main(void)\n{\n    RUN_TEST(test_x);\n}\n")
-        self.cite("test_x")
-        self.assertMiss("test_x")
+        self.write("test/unit/test_bus.c", "void test_never_written(void);\n")
+        self.cite("test_never_written")
+        self.assertMiss("test_never_written")
 
-    def test_a_call_outside_main_is_a_miss(self):
+    def test_c_text_in_a_python_file_is_not_a_c_test(self):
+        self.write("scripts/fixture.py", 'C = "void test_only_in_python(void) {}"\n')
+        self.cite("test_only_in_python")
+        self.assertMiss("test_only_in_python")
+
+    def test_a_cited_c_test_that_passed_is_accepted(self):
+        self.define_bus_test()
+        self.ran("test_bus", "test/unit/test_bus.c:7:test_an_spi_transfer_is_full_duplex:PASS\n"
+                             "\n-----------------------\n1 Tests 0 Failures 0 Ignored\nOK\n")
+        self.assertPasses(ran=self.HOST)
+
+    def test_a_result_line_with_an_absolute_path_is_read(self):
+        self.define_bus_test()
+        self.ran("test_bus", "%s/test/unit/test_bus.c:7:test_an_spi_transfer_is_full_duplex:PASS\r\n"
+                 % self.root)
+        self.assertPasses(ran=self.HOST)
+
+    def test_a_defined_test_absent_from_the_run_is_a_miss(self):
+        # main's check accepted this: the definition alone was enough.
+        self.define_bus_test()
+        self.ran("test_bus", "test/unit/test_bus.c:9:test_another_test:PASS\n")
+        out = self.assertMiss("test_an_spi_transfer_is_full_duplex", ran=self.HOST)
+        self.assertIn("no host-test run passed it", out)
+
+    def test_a_binary_that_ran_no_test_still_marks_its_source(self):
+        self.define_bus_test()
+        self.ran("test_bus", "\n-----------------------\n0 Tests 0 Failures 0 Ignored\nOK\n")
+        self.assertMiss("test_an_spi_transfer_is_full_duplex", ran=self.HOST)
+
+    def test_an_ignored_test_is_a_miss(self):
+        self.define_bus_test()
+        self.ran("test_bus", "test/unit/test_bus.c:7:test_an_spi_transfer_is_full_duplex:IGNORE: later\n")
+        self.assertMiss("test_an_spi_transfer_is_full_duplex", ran=self.HOST)
+
+    def test_a_pass_printed_by_another_binary_counts(self):
+        self.write("test/unit/cases.h", "static void test_a_shared_case(void)\n{\n}\n")
+        self.cite("test_a_shared_case")
+        self.ran("test_bus", "test/unit/test_bus.c:7:test_a_shared_case:PASS\n")
+        self.assertPasses(ran=self.HOST)
+
+    def test_a_test_of_another_harness_needs_only_its_definition(self):
         self.write("test/integration/simavr/boot_harness.c",
-                   "static void test_x(void)\n{\n}\n\n"
-                   "static void unused(void)\n{\n    test_x();\n}\n\n"
-                   "int main(void)\n{\n    return 0;\n}\n")
-        self.cite("test_x")
-        self.assertMiss("test_x")
+                   "static void test_downgrade_refuses(elf_firmware_t *boot,\n"
+                   "                                   elf_firmware_t *app)\n{\n}\n")
+        self.cite("test_downgrade_refuses")
+        self.ran("test_bus", "test/unit/test_bus.c:7:test_something_else:PASS\n")
+        self.assertPasses(ran=self.HOST)
 
-    def test_a_call_in_a_one_line_main_is_accepted(self):
-        self.write("test/integration/simavr/boot_harness.c",
-                   "static void test_x(void) { }\nint main(void) { test_x(); }\n")
-        self.cite("test_x")
-        self.assertPasses()
+    def test_a_python_test_is_not_read_from_the_run(self):
+        self.write("scripts/test_x.py", "class T:\n    def test_duplicate_id_fails(self):\n        pass\n")
+        self.cite("test_duplicate_id_fails")
+        self.ran("test_bus", "")
+        self.assertPasses(ran=self.HOST)
 
-    def test_a_registration_in_a_helper_no_main_calls_is_a_miss(self):
-        self.write("test/unit/test_bus.c",
-                   "static void test_x(void)\n{\n}\n\n"
-                   "static void run_all(void)\n{\n    RUN_TEST(test_x);\n}\n\n"
-                   "int main(void)\n{\n    return 0;\n}\n")
-        self.cite("test_x")
-        self.assertMiss("test_x")
-
-    def test_a_registration_in_a_helper_main_calls_is_accepted(self):
-        self.write("test/unit/test_bus.c",
-                   "static void test_x(void)\n{\n}\n\n"
-                   "static void run_bus(void)\n{\n    RUN_TEST(test_x);\n}\n\n"
-                   "static void run_all(void)\n{\n    if (1) {\n        run_bus();\n    }\n}\n\n"
-                   "int main(void)\n{\n    run_all();\n    return 0;\n}\n")
-        self.cite("test_x")
-        self.assertPasses()
-
-    def test_a_registration_under_if_0_is_a_miss(self):
-        self.write("test/unit/test_bus.c",
-                   "static void test_x(void)\n{\n}\n\n"
-                   "int main(void)\n{\n#if 0\n    RUN_TEST(test_x);\n#endif\n    return 0;\n}\n")
-        self.cite("test_x")
-        self.assertMiss("test_x")
-
-    def test_the_else_arm_of_an_if_1_is_a_miss(self):
-        self.write("test/unit/test_bus.c",
-                   "static void test_x(void)\n{\n}\n\n"
-                   "int main(void)\n{\n# if (1)\n    return 0;\n#elif DEBUG\n    RUN_TEST(test_x);\n"
-                   "#else\n    RUN_TEST(test_x);\n#endif\n}\n")
-        self.cite("test_x")
-        self.assertMiss("test_x")
-
-    def test_the_else_arm_of_a_nested_if_0_is_accepted(self):
-        self.write("test/unit/test_bus.c",
-                   "static void test_x(void)\n{\n}\n\n"
-                   "int main(void)\n{\n#if 0\n#ifdef X\n    RUN_TEST(test_x);\n#else\n    RUN_TEST(test_x);\n"
-                   "#endif\n#else\n    RUN_TEST(test_x);\n#endif\n}\n")
-        self.cite("test_x")
-        self.assertPasses()
-
-    def test_a_definition_under_if_0_is_a_miss(self):
-        self.write("test/unit/test_bus.c",
-                   "#if 0\nstatic void test_x(void)\n{\n}\n#endif\n\n"
-                   "int main(void)\n{\n    RUN_TEST(test_x);\n}\n")
-        self.cite("test_x")
-        self.assertMiss("test_x")
-
-    def test_either_ifdef_arm_main_may_register(self):
-        self.write("test/unit/test_bus.c",
-                   "static void test_x(void)\n{\n}\n\n"
-                   "#ifdef ENCLAVE\nint main(void)\n{\n    return 0;\n}\n#else\n"
-                   "int main(void)\n{\n    RUN_TEST(test_x);\n}\n#endif\n")
-        self.cite("test_x")
-        self.assertPasses()
-
-    def test_a_static_test_registered_from_another_file_is_a_miss(self):
-        self.write("test/unit/test_bus.c", "static void test_x(void)\n{\n}\n")
-        self.write("test/unit/runner.c",
-                   "void test_x(void);\n\nint main(void)\n{\n    RUN_TEST(test_x);\n}\n")
-        self.cite("test_x")
-        self.assertMiss("test_x")
-
-    def test_a_static_helper_called_from_another_file_is_a_miss(self):
-        self.write("test/unit/test_bus.c",
-                   "void test_x(void)\n{\n}\n\nstatic void run_bus(void)\n{\n    RUN_TEST(test_x);\n}\n")
-        self.write("test/unit/runner.c",
-                   "void run_bus(void);\n\nint main(void)\n{\n    run_bus();\n}\n")
-        self.cite("test_x")
-        self.assertMiss("test_x")
-
-    def test_an_external_test_registered_from_another_file_is_accepted(self):
-        self.write("test/unit/test_bus.c", "void test_x(void)\n{\n}\n")
-        self.write("test/unit/runner.c",
-                   "void test_x(void);\n\nint main(void)\n{\n    RUN_TEST(test_x);\n}\n")
-        self.cite("test_x")
-        self.assertPasses()
-
-    def test_a_block_scope_declaration_is_not_a_call(self):
-        self.write("test/integration/simavr/boot_harness.c",
-                   "static void test_x(void)\n{\n}\n\nint main(void)\n{\n    void test_x(void);\n    return 0;\n}\n")
-        self.cite("test_x")
-        self.assertMiss("test_x")
-
-    def test_a_call_in_a_controlled_statement_is_accepted(self):
-        layouts = (
-            "    if (enabled) test_x();\n",
-            "    if (enabled)\n        test_x();\n",
-            "    if (!enabled) return 1; else test_x();\n",
-            "    switch (n) { case 1: test_x(); break; }\n",
-            "    enabled ? test_x() : (void)0;\n",
-            "    (void)0, test_x();\n",
-        )
-        for body in layouts:
-            with self.subTest(body=body):
-                self.write("test/integration/simavr/boot_harness.c",
-                           "static void test_x(void)\n{\n}\n\nint main(void)\n{\n" + body + "}\n")
-                self.cite("test_x")
-                self.assertPasses()
+    def test_a_missing_ran_directory_exits_two(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(2, dcc.main(["--root", self.root, "--ran", os.path.join(self.root, "nope")]))
 
     def test_a_go_test_function_is_accepted(self):
         self.write("sdk/go/x_test.go", "package x\n\nfunc TestTheThingWorks(t *testing.T) {}\n")

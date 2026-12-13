@@ -2398,6 +2398,9 @@ $(HOST_DIR)/test_mps2_hsm_port: src/hal/cortex-m/mps2/test/test_mps2_hsm_port.c 
 # runs once when one make is asked for both. The binaries themselves stay
 # prerequisites, or make would take those only a pattern rule names for
 # intermediates and delete them after the run.
+# The tier-5 DICE evidence build (#426): docs/boards/frdm-mcxn947.md cites its
+# frame test, so host-test runs it (#1567).
+HOST_EXTRA_BINS += $(HOST_DIR)/test_dice_evidence_enclave
 HOST_TEST_BINS := $(sort $(TEST_BINS) $(HOST_EXTRA_BINS))
 
 $(HOST_DIR)/%.run: $(HOST_DIR)/%
@@ -2408,8 +2411,13 @@ test-verdict = fail=0; for t in $(1); do read -r rc < $$t.rc; \
                  if [ "$$rc" != 0 ]; then echo "FAILED: $$t (exit $$rc)"; fail=1; fi; \
                done; exit $$fail
 
+# After the verdict, every C test a document cites that a host-test source
+# defines must have printed a Unity PASS line in a <binary>.out (#1567): a
+# cited test the runner never runs, or ignores, fails here. C tests of the
+# harnesses host-test does not run need only their definition.
 host-test: $(HOST_TEST_BINS) $(addsuffix .run,$(HOST_TEST_BINS))
 	@$(call test-verdict,$(HOST_TEST_BINS))
+	@python3 -B scripts/doc-cite-check.py --ran $(HOST_DIR)
 
 # The TZ=1 QEMU case's fault-report parse (#591) over fixed CRLF and LF
 # reports: no QEMU, so host-test carries it.

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
-"""Every test a document cites by its exact name exists (#1443).
+"""Every test a document cites by its exact name exists (#1443), and a cited
+C test that host-test builds has run (#1567).
 
 A requirement table proves a clause by naming the test that checks it. When
 the test is renamed or removed, the table keeps citing it and the clause loses
@@ -10,19 +11,27 @@ test name in docs/**/*.md (docs/plans/ and docs/reference/ excepted: plans
 name tests still to be written, the reference pages are vendor text) and
 requires one of:
 
-  - a definition in the tree: C `void test_x(...) {` (static or not, with
-    its body, in a .c or .h file) that a Unity runner registers with
-    `RUN_TEST(test_x)` or a harness calls as a statement
-    (`test_x(&boot, &app);`, `if (on) test_x();`) in a `main` or in a
-    function a `main` reaches by calls; a static test or helper is reached
-    only from its own file, an arm a constant `#if 0` (or the `#else` of an
-    `#if 1`) leaves out never counts, nor do comments or string literals; Go
-    `func TestX(` (a method too) or a Go `var`/`const`/`type TestX` (the
-    SDK's exported test fixtures), Python `def test_x(` or a unittest
-    `class TestX(`;
+  - a definition in the tree: C `void test_x(...) {` (with its body, in a .c
+    or .h file), Go `func TestX(` (a method too) or a Go `var`/`const`/`type
+    TestX` (the SDK's exported test fixtures), Python `def test_x(` or a
+    unittest `class TestX(`;
   - a file whose basename, without its extension, is the name (a test
     binary such as `test_bus`, built from test_bus.c);
   - a word of a make target or recipe (Makefile, mk/*.mk) naming it.
+
+With --ran DIR (host-test passes its build directory), a cited C test must
+also have run. A C source does not say whether a runner registers a test, a
+main reaches that runner, or the preprocessor keeps it, so the check does not
+parse C: it reads what the run printed. Every host-test binary keeps its
+output in DIR/<binary>.out, and Unity prints one `file:line:test_x:PASS` line
+per test it runs. A cited C test defined in a host-test source (a file a
+result line names, or one whose name is a binary's, test_bus.c for
+DIR/test_bus.out) counts only with a PASS line under its name. IGNORE does
+not count: an ignored test proves nothing; FAIL already fails host-test. A C
+test defined only outside the host-test sources (an integration, Cortex-M or
+boot harness, which host-test does not run) needs its definition, as without
+--ran. A test defined in a helper file that is no binary's source, nor named
+by a result line, also needs only its definition.
 
 A name is `test_[a-z0-9_]+` or `Test[A-Z][A-Za-z0-9_]*`, alone between
 backticks. A name with a glob `*` (`TestDeviceAttest*`) names a prefix family,
@@ -30,10 +39,10 @@ not one test, and is out of scope; so is a path (`test_bus.c`) or a subtest
 (`TestX/case`).
 
 Each miss prints as `file:line: name` and the check exits 1. There is no
-allow-list: a miss is fixed by citing the test that exists or by writing the
-test the clause needs.
+allow-list: a miss is fixed by citing the test that exists or by writing (and
+registering) the test the clause needs.
 
-Usage: doc-cite-check.py [--root DIR]
+Usage: doc-cite-check.py [--root DIR] [--ran DIR]
 """
 
 import os
@@ -42,33 +51,13 @@ import subprocess
 import sys
 
 CITE = re.compile(r"`(test_[a-z0-9_]+|Test[A-Z][A-Za-z0-9_]*)`")
-# C sources and headers are the only files read for C definitions and
-# registrations; a .py or .md file holding C text proves nothing (#1567).
+# C sources and headers are the only files read for C definitions; a .py or
+# .md file holding C text proves nothing (#1567).
 C_EXTS = {".c", ".h"}
-# C comments and string or character literals, blanked before any C pattern
-# runs so a commented-out RUN_TEST or a name in a message never counts.
-C_NOISE = re.compile(r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'""", re.S)
-# C: RUN_TEST(test_x)  or  RUN_TEST(test_x, line)
-C_RUN = re.compile(r"\bRUN_TEST\s*\(\s*(test_[a-z0-9_]+)\s*[,)]")
-# C: the head of a function definition, name(...) {, read only at file
-# scope: each body is skipped whole, so an if (x) { in one is never a head.
-C_FUNC = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*\{")
-# C: a static in front of a function head gives it internal linkage: only
-# its own file can call or register it.
-C_STATIC = re.compile(r"\bstatic\b")
-C_VOID_END = re.compile(r"\bvoid\s*$")
-# C: any call, name(  (the call graph from main to the helpers it runs).
-C_CALLEE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(")
-# C: a test a harness calls as a statement, test_x(&boot, &app);
-# (test/integration/simavr/boot_harness.c): at a line start, after ; { } )
-# : ? or , (if (on) test_x();, case 1: test_x();, on ? test_x() : ...),
-# or after else or do. A block-scope declaration void test_x(void); is not
-# a call: void is none of these.
-C_CALL = re.compile(r"(?:(?<=[;{}():?,])|^|\belse\b|\bdo\b)\s*(test_[a-z0-9_]+)\s*\([^;{}]*\)\s*[;,:)]", re.M)
-# C: a preprocessor conditional line: #if 0, # elif 1, #else, #endif.
-C_PP = re.compile(r"^[ \t]*#[ \t]*(if|ifdef|ifndef|elif|else|endif)\b(.*)$")
-C_PP_CONST = re.compile(r"([0-9]+)[uUlL]*")
-C_KEYWORDS = {"if", "for", "while", "switch", "return", "sizeof", "do", "else", "case"}
+# C: void test_x(...) {, a definition with its body (static or not).
+C_DEF = re.compile(r"\bvoid\s+(test_[a-z0-9_]+)\s*\([^;{}]*\)\s*\{")
+# Unity: file:line:test_x:PASS  (FAIL and IGNORE may carry a message).
+UNITY_RESULT = re.compile(r"^(.+?):[0-9]+:(test_[a-z0-9_]+):(PASS|FAIL|IGNORE)\b", re.M)
 DEFS = (
     # Go: func TestX(  or  func (s *S) TestX(
     re.compile(r"\bfunc\s+(?:\([^)]*\)\s*)?(Test[A-Za-z0-9_]*)\s*\("),
@@ -115,132 +104,11 @@ def read(root, rel):
         return ""
 
 
-def strip_c(text):
-    """text with C comments and literals blanked, newlines kept."""
-    return C_NOISE.sub(lambda m: "\n" * m.group().count("\n") if m.group()[0] == "/" else '""', text)
-
-
-def pp_value(cond):
-    """True or False for a constant #if condition (0, 1, (0)); None when the
-    condition names a macro, which may go either way."""
-    cond = cond.strip()
-    while cond.startswith("(") and cond.endswith(")"):
-        cond = cond[1:-1].strip()
-    m = C_PP_CONST.fullmatch(cond)
-    return None if m is None else int(m.group(1)) != 0
-
-
-def drop_inactive(text):
-    """text with every arm a constant conditional never compiles blanked,
-    newlines kept: #if 0 up to its #elif, #else or #endif, and the arms after
-    an #if 1 or #elif 1; nested conditionals are tracked."""
-    out = []
-    stack = []  # per open #if: [outer active, an earlier arm always taken]
-    active = True
-    continued = False
-    for line in text.split("\n"):
-        if continued:
-            continued = line.endswith("\\")
-            out.append("")
-            continue
-        m = C_PP.match(line)
-        if not m:
-            out.append(line if active else "")
-            continue
-        continued = line.endswith("\\")
-        kind, cond = m.groups()
-        if kind in ("if", "ifdef", "ifndef"):
-            v = pp_value(cond) if kind == "if" else None
-            stack.append([active, v is True])
-            active = active and v is not False
-        elif stack and kind == "elif":
-            outer, taken = stack[-1]
-            v = pp_value(cond)
-            active = outer and not taken and v is not False
-            stack[-1][1] = taken or v is True
-        elif stack and kind == "else":
-            outer, taken = stack[-1]
-            active = outer and not taken
-            stack[-1][1] = True
-        elif stack and kind == "endif":
-            active = stack.pop()[0]
-        out.append("")
-    return "\n".join(out)
-
-
-def close_brace(text, start):
-    """The index of the brace closing the one at start (the end if none)."""
-    depth = 0
-    for i in range(start, len(text)):
-        if text[i] == "{":
-            depth += 1
-        elif text[i] == "}":
-            depth -= 1
-            if depth == 0:
-                return i
-    return len(text)
-
-
-def c_functions(text):
-    """(name, static, is_test, body) for every function C text defines at
-    file scope. is_test: a void test_x(...) definition."""
-    pos = 0
-    while True:
-        m = C_FUNC.search(text, pos)
-        if not m:
-            return
-        end = close_brace(text, m.end() - 1)
-        name = m.group(1)
-        if name not in C_KEYWORDS:
-            cut = max(text.rfind(";", 0, m.start()), text.rfind("}", 0, m.start()))
-            head = "\n".join(l for l in text[cut + 1:m.start()].split("\n")
-                             if not l.lstrip().startswith("#"))
-            is_test = bool(re.fullmatch(r"test_[a-z0-9_]+", name)) and bool(C_VOID_END.search(head))
-            yield name, bool(C_STATIC.search(head)), is_test, text[m.end():end]
-        pos = end + 1
-
-
-def c_run_tests(c_files):
-    """Every C test a runner runs: a void test_x(...) definition that a
-    Unity RUN_TEST(test_x) or a call statement registers in a main, or in a
-    function a main reaches by calls. A name resolves to its own file's
-    definition first, else to a non-static one in any file, so a static
-    test or helper is reached only from its own file (#1567)."""
-    defs = {}  # (file, name) -> [(is_test, body)], one per #ifdef arm
-    public = {}
-    for rel, funcs in c_files.items():
-        for name, static, is_test, body in funcs:
-            defs.setdefault((rel, name), []).append((is_test, body))
-            if not static and rel not in public.setdefault(name, []):
-                public[name].append(rel)
-
-    def resolve(rel, name):
-        if (rel, name) in defs:
-            return [(rel, name)]
-        return [(r, name) for r in public.get(name, ())]
-
-    run = set()
-    seen = set()
-    todo = [k for k in defs if k[1] == "main"]
-    while todo:
-        key = todo.pop()
-        if key in seen:
-            continue
-        seen.add(key)
-        rel = key[0]
-        for _, body in defs[key]:
-            for name in C_RUN.findall(body) + C_CALL.findall(body):
-                if any(t for k in resolve(rel, name) for t, _ in defs[k]):
-                    run.add(name)
-            for name in C_CALLEE.findall(body):
-                todo.extend(resolve(rel, name))
-    return run
-
-
 def known_names(root, files):
-    """Every name a citation may resolve to: definitions, file stems, make words."""
+    """(names, c_defs): every name a citation may resolve to (definitions,
+    file stems, make words), and each C test name's defining files."""
     names = set()
-    c_files = {}
+    c_defs = {}
     for rel in files:
         base = rel.rsplit("/", 1)[-1]
         stem, ext = os.path.splitext(base)
@@ -251,11 +119,38 @@ def known_names(root, files):
             for rx in DEFS:
                 names.update(rx.findall(text))
         elif ext in C_EXTS:
-            c_files[rel] = list(c_functions(drop_inactive(strip_c(read(root, rel)))))
+            for name in C_DEF.findall(read(root, rel)):
+                c_defs.setdefault(name, set()).add(rel)
         elif is_make_file(rel):
             names.update(WORD.findall(read(root, rel)))
-    names.update(c_run_tests(c_files))
-    return names
+    return names, c_defs
+
+
+def ran_tests(root, ran_dir):
+    """(passed, sources, binaries) from the Unity output kept in
+    ran_dir/*.out: the test names with a PASS line, the files the result
+    lines name (relative to root), and the binaries' names."""
+    passed, sources, binaries = set(), set(), set()
+    try:
+        entries = sorted(os.listdir(ran_dir))
+    except OSError:
+        entries = []
+    for entry in entries:
+        if not entry.endswith(".out"):
+            continue
+        binaries.add(entry[:-len(".out")])
+        try:
+            with open(os.path.join(ran_dir, entry), encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        except OSError:
+            continue
+        for path, name, verdict in UNITY_RESULT.findall(text.replace("\r", "")):
+            if os.path.isabs(path):
+                path = os.path.relpath(path, root)
+            sources.add(os.path.normpath(path).replace(os.sep, "/"))
+            if verdict == "PASS":
+                passed.add(name)
+    return passed, sources, binaries
 
 
 def doc_files(files):
@@ -271,32 +166,53 @@ def citations(text):
             yield i, name
 
 
-def misses(root):
+def misses(root, ran_dir=None):
+    """(file, line, name, reason) for every citation that fails."""
     files = tree_files(root)
-    names = known_names(root, files)
+    names, c_defs = known_names(root, files)
+    if ran_dir is not None:
+        passed, sources, binaries = ran_tests(root, ran_dir)
+
+    def host_source(rel):
+        stem = os.path.splitext(rel.rsplit("/", 1)[-1])[0]
+        return rel in sources or (rel.endswith(".c") and stem in binaries)
+
     out = []
     for rel in doc_files(files):
         for line, name in citations(read(root, rel)):
-            if name not in names:
-                out.append((rel, line, name))
+            if name in c_defs:
+                if (ran_dir is not None and name not in passed and name not in names
+                        and any(host_source(f) for f in c_defs[name])):
+                    out.append((rel, line, name, "a host-test source defines it, but no host-test run passed it"))
+            elif name not in names:
+                out.append((rel, line, name, "cited as a test, but no test, test binary or make target has that name"))
     return out
 
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    if len(argv) == 2 and argv[0] == "--root":
-        root = argv[1]
-    elif argv:
-        print(__doc__.strip().splitlines()[-1], file=sys.stderr)
+    ran_dir = None
+    args = list(argv)
+    while args:
+        if len(args) >= 2 and args[0] == "--root":
+            root = args[1]
+        elif len(args) >= 2 and args[0] == "--ran":
+            ran_dir = args[1]
+        else:
+            print(__doc__.strip().splitlines()[-1], file=sys.stderr)
+            return 2
+        args = args[2:]
+    if ran_dir is not None and not os.path.isdir(ran_dir):
+        print(f"doc-cite-check: --ran {ran_dir}: no such directory", file=sys.stderr)
         return 2
-    found = misses(root)
-    for rel, line, name in found:
-        print(f"{rel}:{line}: {name}: cited as a test, but no test, test binary or make target has that name")
+    found = misses(root, ran_dir)
+    for rel, line, name, reason in found:
+        print(f"{rel}:{line}: {name}: {reason}")
     if found:
         print(f"doc-cite-check: {len(found)} cited test name(s) not found", file=sys.stderr)
         return 1
-    print("doc-cite-check: every cited test exists")
+    print("doc-cite-check: every cited test exists" + (" and every cited host-test C test ran" if ran_dir else ""))
     return 0
 
 
