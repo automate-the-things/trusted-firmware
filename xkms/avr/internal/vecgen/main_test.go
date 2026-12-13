@@ -257,6 +257,36 @@ func TestWriteFileMode(t *testing.T) {
 	}
 }
 
+// TestWriteFileRefusesASymlinkOutOfTheRoot writes through a name that is
+// local but is a symlink to a file outside the root: os.Root must refuse it
+// and leave the target as it was.
+func TestWriteFileRefusesASymlinkOutOfTheRoot(t *testing.T) {
+	dir := t.TempDir()
+	rootDir := filepath.Join(dir, "root")
+	if err := os.Mkdir(rootDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(dir, "outside.h")
+	want := []byte("outside\n")
+	if err := os.WriteFile(target, want, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(rootDir, "link.h")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	if err := writeFile(root, "link.h", []byte("rewritten\n")); !isPathError(err) {
+		t.Errorf("writeFile link.h = %v, want a path error", err)
+	}
+	if got := mustRead(t, target); !bytes.Equal(got, want) {
+		t.Errorf("target outside the root is %q, want %q", got, want)
+	}
+}
+
 func mustRead(t *testing.T, p string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(p)

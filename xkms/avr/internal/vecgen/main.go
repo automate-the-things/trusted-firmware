@@ -82,7 +82,8 @@ func run(rootDir, headerName, mirrorName string) (err error) {
 	}()
 	// Both files are read and both replacements prepared before the first
 	// write: a mirror that cannot be read or spliced leaves the header as it
-	// is, so the C and Go fixtures never carry different certificates.
+	// is. A mirror write that fails after the header write still leaves the
+	// two files out of step; run returns that error.
 	h, err := readFile(root, headerName)
 	if err != nil {
 		return err
