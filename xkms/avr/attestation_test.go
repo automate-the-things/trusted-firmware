@@ -929,6 +929,157 @@ func TestAttestKeyRefusesAnAliasThatIsNotECDSASHA256Signed(t *testing.T) {
 	require.NoError(t, err)
 }
 
+// pinnedBackend is a backend whose only anchor is the provisioned DeviceID
+// key pin, the raw-key path: no trust store, no intermediates.
+func pinnedBackend(t *testing.T, link *fakeLink, pin *ecdsa.PublicKey) *Backend {
+	t.Helper()
+	spki, err := x509.MarshalPKIXPublicKey(pin)
+	require.NoError(t, err)
+	cfg := testConfig()
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: spki}
+	b, err := NewBackend(context.Background(), cfg, newTestDevice(link))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, b.Close()) })
+	return b
+}
+
+// mintOverDeviceID is the raw-key profile's alias certificate: its subject key
+// is the DeviceID key itself, and the DeviceID key signs it.
+func (d *aliasDevice) mintOverDeviceID(t *testing.T, nonce []byte) []byte {
+	t.Helper()
+	return d.mintCarrying(t, nonce, &d.deviceID.PublicKey)
+}
+
+// mintCarrying is an alias certificate this device's DeviceID key signs over
+// subject, whatever key that is.
+func (d *aliasDevice) mintCarrying(t *testing.T, nonce []byte, subject *ecdsa.PublicKey) []byte {
+	t.Helper()
+	ext, err := dice.CreateUccsEvidenceExtension(aliasClaims(nonce))
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:    big.NewInt(4),
+		Subject:         pkix.Name{CommonName: "tfw Alias"},
+		NotBefore:       time.Now().Add(-time.Hour),
+		NotAfter:        time.Now().Add(24 * time.Hour),
+		ExtraExtensions: []pkix.Extension{ext},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, d.deviceIDCert, subject, d.deviceID)
+	require.NoError(t, err)
+	return der
+}
+
+// A leaf the pinned DeviceID key signed correctly, but over some other subject
+// key, is not the device's: go-xkms's raw-key verifier refuses it
+// (ErrAttestedKeyMismatch), so the adapter must not report it anchored.
+func TestAttestKeyRefusesASignedAliasCarryingAnotherKey(t *testing.T) {
+	device := newAliasDevice(t)
+	nonce := bytes.Repeat([]byte{0x32}, tfw.AliasNonceLen)
+	der := device.mint(t, nonce)
+
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	require.NoError(t, leaf.CheckSignatureFrom(device.deviceIDCert),
+		"the alias must be signed by the pinned key, or the signature check refuses it instead")
+
+	b := pinnedBackend(t, secureElementLink().answerAttestCert(der), &device.deviceID.PublicKey)
+	att, err := b.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
+	require.ErrorIs(t, err, ErrDeviceIDKeyMismatch)
+	assert.Nil(t, att)
+}
+
+// The leaf that carries the pinned key and is signed by it is anchored.
+func TestAttestKeyAnchorsAnAliasCarryingThePinnedKey(t *testing.T) {
+	device := newAliasDevice(t)
+	nonce := bytes.Repeat([]byte{0x33}, tfw.AliasNonceLen)
+
+	b := pinnedBackend(t, secureElementLink().answerAttestCert(device.mintOverDeviceID(t, nonce)), &device.deviceID.PublicKey)
+	result, err := b.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
+	require.NoError(t, err)
+	assert.True(t, result.(*Attestation).Anchored)
+	assert.Equal(t, testMeasurement, result.(*Attestation).ApplicationEvidence[:])
+}
+
+// A leaf that carries the pinned key and is signed by it, but whose claim 273
+// CoSWID omits its producer fields and orders its file keys wrongly, is
+// refused: go-xkms's enrolment verifier refuses that claim even when its hash
+// matches the registered reference, so the adapter never reports it anchored.
+func TestAttestKeyRefusesAPinnedAliasWithAMalformedCoSWID(t *testing.T) {
+	device := newAliasDevice(t)
+	nonce := bytes.Repeat([]byte{0x35}, tfw.AliasNonceLen)
+	ext, err := dice.CreateUccsEvidenceExtension(&dice.ClaimsSet{
+		Nonce: nonce,
+		Other: map[int64][]byte{273: producerlessMeasurementClaim("app", testMeasurement)},
+	})
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:    big.NewInt(5),
+		Subject:         pkix.Name{CommonName: "tfw Alias"},
+		NotBefore:       time.Now().Add(-time.Hour),
+		NotAfter:        time.Now().Add(24 * time.Hour),
+		ExtraExtensions: []pkix.Extension{ext},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, device.deviceIDCert, &device.deviceID.PublicKey, device.deviceID)
+	require.NoError(t, err)
+
+	b := pinnedBackend(t, secureElementLink().answerAttestCert(der), &device.deviceID.PublicKey)
+	att, err := b.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
+	require.ErrorIs(t, err, dice.ErrMeasurementsShape)
+	assert.Nil(t, att)
+}
+
+// A leaf carrying the pinned key but signed by another key is refused by the
+// signature check (LeafSignerKey), never anchored.
+func TestAttestKeyRefusesAnAliasCarryingThePinButSignedByAnother(t *testing.T) {
+	device := newAliasDevice(t)
+	other := newAliasDevice(t)
+	nonce := bytes.Repeat([]byte{0x34}, tfw.AliasNonceLen)
+	// The leaf carries the pinned key, so the subject comparison passes and
+	// only the signature check can refuse it: other's DeviceID key signs it.
+	der := other.mintCarrying(t, nonce, &device.deviceID.PublicKey)
+	leaf, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	require.True(t, leaf.PublicKey.(*ecdsa.PublicKey).Equal(&device.deviceID.PublicKey),
+		"the leaf must carry the pin, or the subject comparison refuses it instead")
+
+	b := pinnedBackend(t, secureElementLink().answerAttestCert(der), &device.deviceID.PublicKey)
+	att, err := b.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
+	require.ErrorIs(t, err, dice.ErrChainVerificationFailed)
+	assert.NotErrorIs(t, err, ErrDeviceIDKeyMismatch)
+	assert.Nil(t, att)
+}
+
+// nil DeviceIDKey is no pin; a non-nil empty one is a pin that lost its bytes
+// and is refused when the backend is built, never read as omitted.
+func TestInitAttestationRefusesAnEmptyDeviceIDKey(t *testing.T) {
+	cfg := testConfig()
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: []byte{}}
+	_, err := NewBackend(context.Background(), cfg, newTestDevice(secureElementLink()))
+	require.ErrorIs(t, err, ErrTrustStoreInit)
+
+	cfg = testConfig()
+	cfg.Attestation = &AttestationConfig{DeviceIDKey: nil}
+	b, err := NewBackend(context.Background(), cfg, newTestDevice(secureElementLink()))
+	require.NoError(t, err)
+	require.NoError(t, b.Close())
+}
+
+// The pin is P-256 or nothing, as go-xkms holds a provisioning record to: a
+// key on any other curve is refused when the backend is built.
+func TestInitAttestationRefusesANonP256DeviceIDKey(t *testing.T) {
+	for _, curve := range []elliptic.Curve{elliptic.P224(), elliptic.P384(), elliptic.P521()} {
+		t.Run(curve.Params().Name, func(t *testing.T) {
+			key, err := ecdsa.GenerateKey(curve, rand.Reader)
+			require.NoError(t, err)
+			spki, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+			require.NoError(t, err)
+			cfg := testConfig()
+			cfg.Attestation = &AttestationConfig{DeviceIDKey: spki}
+			_, err = NewBackend(context.Background(), cfg, newTestDevice(secureElementLink()))
+			require.ErrorIs(t, err, ErrTrustStoreInit)
+		})
+	}
+}
+
 // testMeasurement is the application evidence the synthetic alias
 // certificates carry in claim 273.
 var testMeasurement = bytes.Repeat([]byte{0xA5}, tfw.ApplicationEvidenceLen)
@@ -942,28 +1093,69 @@ func aliasClaims(nonce []byte) *dice.ClaimsSet {
 	}
 }
 
-// measurementClaim encodes claim 273 as the firmware does:
-// [[258, bstr .cbor {3: {17: {24: name, 7: [1, hash]}}}]]. Hand-encoded so the
-// test does not borrow the decoder it checks. name and hash are under 256
-// bytes.
-func measurementClaim(name string, hash []byte) []byte {
-	head := func(major byte, n int) []byte {
-		if n < 24 {
-			return []byte{major | byte(n)}
-		}
+// cborHead is a CBOR item head for a length or value under 65536.
+func cborHead(major byte, n int) []byte {
+	switch {
+	case n < 24:
+		return []byte{major | byte(n)}
+	case n < 256:
 		return []byte{major | 24, byte(n)}
+	default:
+		return []byte{major | 25, byte(n >> 8), byte(n)}
 	}
+}
+
+// claim273 wraps a CoSWID as claim 273: [[258, bstr .cbor coswid]].
+func claim273(coswid []byte) []byte {
+	claim := []byte{0x81, 0x82, 0x19, 0x01, 0x02} // [[258,
+	claim = append(claim, cborHead(0x40, len(coswid))...)
+	return append(claim, coswid...) // bstr]]
+}
+
+// measurementClaim encodes claim 273 as src/caps/uccs.c does: a CoSWID carrying
+// tag-id, software-name, entity {entity-name, role tag-creator}, evidence
+// {file {hash [1, hash], fs-name name}} and tag-version 0, every map's keys in
+// canonical order. Hand-encoded so the test does not borrow the decoder it
+// checks.
+func measurementClaim(name string, hash []byte) []byte {
+	tstr := func(s string) []byte { return append(cborHead(0x60, len(s)), s...) }
+	var file []byte
+	file = append(file, 0xA2, 0x07, 0x82, 0x01) // map(2), key 7 (hash): [1 (sha-256),
+	file = append(file, cborHead(0x40, len(hash))...)
+	file = append(file, hash...)    // hash-value]
+	file = append(file, 0x18, 0x18) // key 24 (fs-name)
+	file = append(file, tstr(name)...)
+
+	tagID := bytes.Repeat([]byte{0xBC}, 16)
+	var coswid []byte
+	coswid = append(coswid, 0xA5)             // map(5)
+	coswid = append(coswid, 0x00, 0x50)       // 0 (tag-id): bstr(16)
+	coswid = append(coswid, tagID...)         //
+	coswid = append(coswid, 0x01)             // 1 (software-name)
+	coswid = append(coswid, tstr("tfw")...)   //
+	coswid = append(coswid, 0x02, 0xA2)       // 2 (entity): map(2)
+	coswid = append(coswid, 0x18, 0x1F)       //   31 (entity-name)
+	coswid = append(coswid, tstr("tfw")...)   //
+	coswid = append(coswid, 0x18, 0x21, 0x01) //   33 (role): 1 (tag-creator)
+	coswid = append(coswid, 0x03, 0xA1, 0x11) // 3 (evidence): {17 (file):
+	coswid = append(coswid, file...)          //   file}
+	coswid = append(coswid, 0x0C, 0x00)       // 12 (tag-version): 0
+	return claim273(coswid)
+}
+
+// producerlessMeasurementClaim is claim 273 with a CoSWID that omits the
+// producer fields (tag-id, software-name, entity, tag-version) and encodes its
+// file keys out of order (24 before 7): the hash is still where a lenient
+// reader finds it, but go-xkms's enrolment verifier refuses the claim.
+func producerlessMeasurementClaim(name string, hash []byte) []byte {
 	var file []byte
 	file = append(file, 0xA2, 0x18, 0x18) // map(2), key 24 (fs-name)
-	file = append(file, head(0x60, len(name))...)
+	file = append(file, cborHead(0x60, len(name))...)
 	file = append(file, name...)
 	file = append(file, 0x07, 0x82, 0x01) // key 7 (hash), [1 (sha-256),
-	file = append(file, head(0x40, len(hash))...)
-	file = append(file, hash...)                              // hash-value]
-	coswid := append([]byte{0xA1, 0x03, 0xA1, 0x11}, file...) // {3: {17: file}}
-	claim := []byte{0x81, 0x82, 0x19, 0x01, 0x02}             // [[258,
-	claim = append(claim, head(0x40, len(coswid))...)
-	return append(claim, coswid...) // bstr]]
+	file = append(file, cborHead(0x40, len(hash))...)
+	file = append(file, hash...)                                     // hash-value]
+	return claim273(append([]byte{0xA1, 0x03, 0xA1, 0x11}, file...)) // {3: {17: file}}
 }
 
 func TestAttestKeyReportsTheMeasurementSdkGoDecodes(t *testing.T) {
@@ -979,9 +1171,10 @@ func TestAttestKeyReportsTheMeasurementSdkGoDecodes(t *testing.T) {
 	assert.Equal(t, testMeasurement, att.ApplicationEvidence[:])
 }
 
-// TestAttestKeyRefusesAMeasurementSdkGoRefuses: a chain dice.Verify accepts is
-// still refused when sdk/go, the owner of the claim format, refuses claim 273.
-func TestAttestKeyRefusesAMeasurementSdkGoRefuses(t *testing.T) {
+// TestAttestKeyRefusesAMeasurementTheEnrolmentServerRefuses: a chain
+// dice.Verify accepts is still refused when claim 273 is not the shape go-xkms's
+// enrolment server reads (dice.ApplicationEvidence).
+func TestAttestKeyRefusesAMeasurementTheEnrolmentServerRefuses(t *testing.T) {
 	cases := []struct {
 		name  string
 		other map[int64][]byte
@@ -990,6 +1183,7 @@ func TestAttestKeyRefusesAMeasurementSdkGoRefuses(t *testing.T) {
 		{"a 31-byte hash", map[int64][]byte{273: measurementClaim("app", testMeasurement[:31])}},
 		{"a file that is not app", map[int64][]byte{273: measurementClaim("bin", testMeasurement)}},
 		{"claim 273 that is not an array", map[int64][]byte{273: {0x01}}},
+		{"a CoSWID without its producer fields", map[int64][]byte{273: producerlessMeasurementClaim("app", testMeasurement)}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1001,9 +1195,8 @@ func TestAttestKeyRefusesAMeasurementSdkGoRefuses(t *testing.T) {
 			b := newTestBackend(t, secureElementLink().answerAttestCert(device.sign(t, []pkix.Extension{ext})))
 			_, err = b.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
 
-			assert.ErrorIs(t, err, tfw.ErrBadFormat)
-			var evidenceErr *tfw.EvidenceError
-			assert.ErrorAs(t, err, &evidenceErr, "the refusal is sdk/go's")
+			assert.ErrorIs(t, err, ErrMalformedCertificate)
+			assert.ErrorIs(t, err, dice.ErrMeasurementsShape, "the refusal is the enrolment server's decoder's")
 		})
 	}
 }

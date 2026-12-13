@@ -5,8 +5,8 @@
 
 // Package registration_test pins what a consumer gets from a BLANK import of
 // the adapter module and nothing else: the AVR backend registered with
-// go-xkms under "tfw", constructed by AutoInitialize from its BackendConfigs
-// entry, and the name held against a second claim.
+// go-xkms under "tfw" and the legacy "avr", constructed by AutoInitialize from
+// its BackendConfigs entry, and the name held against a second claim.
 //
 // It is its own package so the import below is the only one that could have
 // registered anything.
@@ -108,4 +108,43 @@ func TestAutoInitializeConstructsTheAVRBackend(t *testing.T) {
 	assert.Equal(t, types.BackendType(tfwType), backend.KeyProvider().Type())
 	assert.IsType(t, &avr.Backend{}, backend.KeyProvider())
 	assert.Equal(t, types.StoreType(tfwType), backend.Type())
+}
+
+// go-xkms v0.67.0-alpha removed its built-in "avr" backend; the adapter claims
+// the name, so a Key ID stored as "avr:..." still parses, names a backend
+// AutoInitialize builds from BackendConfigs["avr"], and resolves to it.
+func TestAnExistingAVRKeyIDResolvesThroughAutoInitialize(t *testing.T) {
+	const avrType = "avr"
+	assert.True(t, goxkms.IsBackendSupported(avrType))
+	assert.True(t, types.StoreType(avrType).IsValid())
+
+	device := tfw.New(&capsLink{}, tfw.WithTimeout(time.Second))
+	config := avr.DefaultConfig()
+	config.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	goxkms.Reset()
+	t.Cleanup(func() {
+		_ = goxkms.Close()
+		goxkms.Reset()
+	})
+
+	require.NoError(t, goxkms.AutoInitialize(&goxkms.AutoConfig{
+		BackendConfigs: map[goxkms.BackendType]map[string]interface{}{
+			avrType: {
+				avr.ConfigKeyDevice: device,
+				avr.ConfigKeyConfig: config,
+			},
+		},
+	}))
+
+	name, _, _, _, err := goxkms.ParseKeyID("avr:idevid:ecdsa-p256:device-identity")
+	require.NoError(t, err)
+	require.Equal(t, avrType, name)
+
+	backend, err := goxkms.GetBackend(name)
+	require.NoError(t, err, "AutoInitialize did not construct the avr backend")
+	require.NotNil(t, backend.KeyProvider())
+	assert.IsType(t, &avr.Backend{}, backend.KeyProvider())
+	assert.Equal(t, types.BackendType(avrType), backend.KeyProvider().Type())
+	assert.Equal(t, types.StoreType(avrType), backend.Type())
 }
