@@ -102,6 +102,23 @@ the bench network or a provisioned identity. It is its own target, outside
 `integration-test-host`, until a run's time on the integration image is
 measured; the bench run of slice 3 on the board is still open.
 
+**The rehearsal is red, and the cause is the soft root's speed (2026-12-13).**
+The bridge's frame trace (`TFW_SIMAVR_BRIDGE_TRACE=<file>`, one line per
+chunk with its simulated and wall time) shows CAPS answered at once and the
+ATTEST_CERT request (32-byte nonce) delivered whole. The device's answer, page
+0 of a 505-byte alias certificate with `TFW_OK`, leaves it 796 simulated seconds
+later: about 13 minutes on a 16 MHz Mega, so the board would miss the deadline too.
+`xkms/e2e` `diceElement.attest` gives each attestation 10 s, so hw-enroll fails
+with "context deadline exceeded" before any ACME order. Nothing is lost on the
+wire. The application compiles micro-ecc with the boot's `UECC_DEFS`, at the
+boot's `UECC_OPT` 0 (portable C, no fast reduction); the mint is
+`tfw_crypto_pubkey` plus an RFC 6979 sign in `src/crypto/deviceid_p256.c`.
+Compiling only the application's micro-ecc at level 2 (the AVR assembly
+multiply) was tried and is not a fix: the device closed the connection about
+480 s after the request without answering. Open: find out why the level-2
+image fails (under simavr or in the firmware), or pick another way to make
+the mint fast; the 10 s bound stays as it is.
+
 1. **Flash.** The Ethernet image is built for the board's shield and flashed;
    its size-check passes.
 2. **Firmware tests over serial.** The serial suite runs as on any image, with
