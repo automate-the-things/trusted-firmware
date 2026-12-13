@@ -390,16 +390,22 @@ func (b *Backend) checkAliasCertificate(der, nonce []byte) (*Attestation, error)
 		return nil, err
 	}
 
-	// Claim 273 is read by sdk/go, which owns its format, and not decoded a
-	// second time here. dice.Verify keeps it verbatim in Claims.Other; this is
-	// the same extension it read, so the two cannot describe different bytes.
-	uccs, err := tfw.AliasUCCS(der)
-	if err != nil {
-		return nil, err
+	// Claim 273 is read from the claims dice.Verify verified, by the decoder
+	// go-xkms's enrolment server applies to the same claim
+	// (dice.ApplicationEvidence): a CoSWID that server refuses -- a producer
+	// field missing, file keys out of canonical order -- is refused here too,
+	// never reported anchored for an enrolment that would then fail.
+	var claim273 []byte
+	if evidence.Claims != nil {
+		claim273 = evidence.Claims.Other[dice.ClaimMeasurements]
 	}
-	measurement, err := tfw.ApplicationEvidence(uccs)
+	value, err := dice.ApplicationEvidence(claim273)
 	if err != nil {
-		return nil, err
+		return nil, &errs.Joined{Lead: ErrMalformedCertificate, Detail: "claim 273", Cause: err}
+	}
+	var measurement [tfw.ApplicationEvidenceLen]byte
+	if copy(measurement[:], value) != len(measurement) || len(value) != len(measurement) {
+		return nil, &errs.Joined{Lead: ErrMalformedCertificate, Detail: "claim 273", Cause: dice.ErrMeasurementsShape}
 	}
 
 	// Not fatal, and deliberately so -- see the identical fail-safe-to-
