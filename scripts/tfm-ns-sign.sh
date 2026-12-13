@@ -20,10 +20,12 @@ die() { echo "tfm-ns-sign: $*" >&2; exit 1; }
 # Every path is made absolute here: the wrapper runs after a cd into the
 # export, so a relative WORK (TFM_WORK=../tfm) or TFM_PYTHON would name a
 # file under that directory. A TFM_PYTHON without a slash stays a PATH lookup.
-work=$(realpath -m "$1") in=$2 out=$3
+# -s keeps symlinks: a venv's bin/python is one, and the interpreter it names
+# finds the venv (and TF-M's Python tools) only when started by that name.
+work=$(realpath -ms "$1") in=$2 out=$3
 py=${TFM_PYTHON:-$work/venv/bin/python}
 case $py in
-*/*) py=$(realpath -m "$py") ;;
+*/*) py=$(realpath -ms "$py") ;;
 esac
 api=$work/build/api_ns
 spe=$api/cmake/spe_config.cmake
