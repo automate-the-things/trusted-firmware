@@ -46,14 +46,14 @@ class TestFixtureTree(unittest.TestCase):
     def cite(self, name, doc="docs/x/engineering.md", before=""):
         self.write(doc, "# x\n\n| row | proof |\n|---|---|\n| a | %s`%s` |\n" % (before, name))
 
-    def run_check(self, ran=None):
+    def run_check(self, ran=None, stderr=False):
         argv = ["--root", self.root]
         for rel in ran or ():
             argv += ["--ran", os.path.join(self.root, rel)]
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = dcc.main(argv)
-        return rc, out.getvalue()
+        return rc, (err if stderr else out).getvalue()
 
     def assertPasses(self, ran=None):
         rc, out = self.run_check(ran)
@@ -155,10 +155,19 @@ class TestFixtureTree(unittest.TestCase):
         msg = self.assertMiss("test_an_spi_transfer_is_full_duplex", ran=[out])
         self.assertIn("no host-test run of that file passed it", msg)
 
-    def test_a_binary_that_ran_no_test_still_marks_its_source(self):
-        self.define_bus_test()
-        out = self.ran("test_bus", "\n-----------------------\n0 Tests 0 Failures 0 Ignored\nOK\n")
-        self.assertMiss("test_an_spi_transfer_is_full_duplex", ran=[out])
+    def test_a_suite_that_ran_no_test_fails_the_check(self):
+        # Round 1 finding 2: test_w5100 and test_w5500 both build
+        # test_w5x00.c; had both exited before their registrations, no
+        # result named the source, no binary matched its stem, and the
+        # RUN_TEST text was the evidence.
+        self.write("test/unit/test_w5x00.c", "static void test_a_socket_opens(void)\n{\n}\n"
+                                             "int main(void) { RUN_TEST(test_a_socket_opens); }\n")
+        self.cite("test_a_socket_opens")
+        for text in ("", "\n-----------------------\n0 Tests 0 Failures 0 Ignored\nOK\n"):
+            ran = [self.ran("test_w5100", text), self.ran("test_w5500", text)]
+            rc, err = self.run_check(ran, stderr=True)
+            self.assertEqual(1, rc)
+            self.assertIn("test_w5100.out: no Unity result line", err)
 
     def test_an_ignored_test_is_a_miss(self):
         self.define_bus_test()
@@ -193,7 +202,7 @@ class TestFixtureTree(unittest.TestCase):
         self.cite("test_a_second_write_keeps_the_rest_of_the_sector", before="`test/unit/test_mcxn94x_eeprom.c`: ")
         rp = self.ran("test_rp2350_eeprom",
                       "test/unit/test_rp2350_eeprom.c:9:test_a_second_write_keeps_the_rest_of_the_sector:PASS\n")
-        mcxn = self.ran("test_mcxn94x_eeprom", "\n0 Tests 0 Failures 0 Ignored\nOK\n")
+        mcxn = self.ran("test_mcxn94x_eeprom", "test/unit/test_mcxn94x_eeprom.c:3:test_other:PASS\n")
         out = self.assertMiss("test_a_second_write_keeps_the_rest_of_the_sector", ran=[rp, mcxn])
         self.assertIn("test_mcxn94x_eeprom.c defines it", out)
         self.write("test/unit/test_mcxn94x_eeprom.c", EEPROM % EEPROM_RUN)
@@ -206,6 +215,111 @@ class TestFixtureTree(unittest.TestCase):
         self.write("test/unit/test_rp2350_eeprom.c", EEPROM % EEPROM_RUN)
         self.cite("test_a_second_write_keeps_the_rest_of_the_sector")
         self.assertMiss("test_a_second_write_keeps_the_rest_of_the_sector")
+
+    # --- round 1 review of #1592
+
+    MCXN_CITE = "`test/unit/test_mcxn94x_eeprom.c`: "
+
+    def test_a_cited_boards_removed_test_is_not_redirected_to_another_board(self):
+        # Finding 1: with the MCXN947 definition gone, the citation fell
+        # back to the RP2350 one and its PASS.
+        self.write("test/unit/test_mcxn94x_eeprom.c", "int main(void) { UNITY_BEGIN(); return UNITY_END(); }\n")
+        self.write("test/unit/test_rp2350_eeprom.c", EEPROM % EEPROM_RUN)
+        self.cite("test_a_second_write_keeps_the_rest_of_the_sector", before=self.MCXN_CITE)
+        out = self.assertMiss("test_a_second_write_keeps_the_rest_of_the_sector")
+        self.assertIn("names test/unit/test_mcxn94x_eeprom.c, which does not define it", out)
+        rp = self.ran("test_rp2350_eeprom",
+                      "test/unit/test_rp2350_eeprom.c:9:test_a_second_write_keeps_the_rest_of_the_sector:PASS\n")
+        mcxn = self.ran("test_mcxn94x_eeprom", "test/unit/test_mcxn94x_eeprom.c:1:test_other:PASS\n")
+        self.assertMiss("test_a_second_write_keeps_the_rest_of_the_sector", ran=[rp, mcxn])
+
+    def test_a_cited_runner_covers_the_file_it_includes(self):
+        self.write("test/unit/boot/cases.h", "static void test_a_shared_case(void)\n{\n}\n")
+        self.write("test/unit/boot/test_boot_image.c",
+                   '#include "cases.h"\nint main(void) { RUN_TEST(test_a_shared_case); }\n')
+        self.cite("test_a_shared_case", before="`test_boot_image.c` includes ")
+        self.assertPasses()
+
+    def test_a_file_in_another_clause_is_not_the_citations_file(self):
+        self.define_bus_test()
+        self.write("test/unit/test_hsm_payload.c", "static void test_a_payload(void)\n{\n}\n"
+                                                   "int main(void) { RUN_TEST(test_a_payload); }\n")
+        self.cite("test_an_spi_transfer_is_full_duplex", before="`test/unit/test_hsm_payload.c`; through the bus, ")
+        self.assertPasses()
+
+    def test_a_registration_no_main_reaches_is_a_miss(self):
+        # Finding 3: RUN_TEST anywhere in the file counted.
+        unused = ("static void test_an_spi_transfer_is_full_duplex(void)\n{\n}\n"
+                  "static void run_bus_cases(void)\n{\n    RUN_TEST(test_an_spi_transfer_is_full_duplex);\n}\n"
+                  "int main(void)\n{\n    UNITY_BEGIN();\n%s    return UNITY_END();\n}\n")
+        self.define_bus_test(unused % "")
+        self.assertMiss("test_an_spi_transfer_is_full_duplex")
+        self.define_bus_test(unused % "    run_bus_cases();\n")
+        self.assertPasses()
+
+    def test_a_registration_under_if_0_is_a_miss(self):
+        self.define_bus_test(BUS_TEST.replace("    RUN_TEST(", "#if 0\n    RUN_TEST(").replace(
+            "duplex);\n", "duplex);\n#endif\n"))
+        self.assertMiss("test_an_spi_transfer_is_full_duplex")
+        self.define_bus_test(BUS_TEST.replace("    RUN_TEST(", "#if 1\n#else\n#endif\n    RUN_TEST("))
+        self.assertPasses()
+
+    def test_a_board_sweep_helper_another_files_main_calls_counts(self):
+        self.write("test/unit/sweep/cases.c", "static void test_a_board_boots(void)\n{\n}\n"
+                                              "void sweep_cases(void)\n{\n    RUN_TEST(test_a_board_boots);\n}\n")
+        self.write("test/unit/sweep/main.c", "void sweep_cases(void);\nint main(void) { sweep_cases(); return 0; }\n")
+        self.cite("test_a_board_boots")
+        self.assertPasses()
+        self.write("test/unit/sweep/main.c", "int main(void) { return 0; }\n")
+        self.assertMiss("test_a_board_boots")
+
+    def test_a_call_inside_a_string_literal_is_not_a_call(self):
+        # Finding 4: a diagnostic's text supplied the call.
+        self.write("test/integration/simavr/boot_harness.c",
+                   HARNESS % '    fprintf(stderr, "test_downgrade_refuses(boot, app) failed\\n");\n')
+        self.cite("test_downgrade_refuses")
+        self.assertMiss("test_downgrade_refuses")
+
+    def test_a_brace_inside_a_string_literal_does_not_end_main(self):
+        self.write("test/integration/simavr/boot_harness.c",
+                   HARNESS % '    puts("}");\n    test_downgrade_refuses(&boot, &app);\n')
+        self.cite("test_downgrade_refuses")
+        self.assertPasses()
+
+    def boards_cases(self, cite):
+        for board in ("a", "b"):
+            self.write("boards/%s/cases.h" % board, "static void test_a_shared_case(void)\n{\n}\n")
+        self.write("boards/a/test_cases.c", '#include "cases.h"\nint main(void) { RUN_TEST(test_a_shared_case); }\n')
+        self.write("boards/b/test_cases_b.c", '#include "cases.h"\nint main(void) { return 0; }\n')
+        self.cite("test_a_shared_case", before="`%s`: " % cite)
+
+    def test_a_header_test_needs_a_runner_that_includes_that_header(self):
+        # Finding 5: any runner, or one including a same-named header, counted.
+        self.boards_cases("boards/b/cases.h")
+        self.assertMiss("test_a_shared_case")
+        ran = [self.ran("test_cases", "boards/a/test_cases.c:2:test_a_shared_case:PASS\n"),
+               self.ran("test_cases_b", "boards/b/test_cases_b.c:2:test_other:PASS\n")]
+        self.assertMiss("test_a_shared_case", ran=ran)
+        self.boards_cases("boards/a/cases.h")
+        self.assertPasses()
+        self.assertPasses(ran=ran)
+
+    def test_a_header_test_registered_by_a_file_that_does_not_include_it_is_a_miss(self):
+        self.write("test/unit/cases.h", "static void test_a_shared_case(void)\n{\n}\n")
+        self.write("test/unit/test_bus.c", "int main(void) { RUN_TEST(test_a_shared_case); }\n")
+        self.cite("test_a_shared_case")
+        self.assertMiss("test_a_shared_case")
+
+    def test_a_registration_with_a_line_argument_is_accepted(self):
+        # Finding 6.
+        self.define_bus_test(BUS_TEST.replace("full_duplex);", "full_duplex, 12);"))
+        self.assertPasses()
+
+    def test_a_registration_without_a_definition_is_a_miss(self):
+        # Finding 6.
+        self.write("test/unit/test_bus.c", "int main(void) { RUN_TEST(test_never_written); }\n")
+        self.cite("test_never_written")
+        self.assertMiss("test_never_written")
 
     def test_a_stale_unlisted_result_file_is_not_read(self):
         # Finding 5: a retired binary's PASS satisfied the citation.
@@ -232,7 +346,7 @@ class TestFixtureTree(unittest.TestCase):
     def test_a_python_test_is_not_read_from_the_run(self):
         self.write("scripts/test_x.py", "class T:\n    def test_duplicate_id_fails(self):\n        pass\n")
         self.cite("test_duplicate_id_fails")
-        self.assertPasses(ran=[self.ran("test_bus", "")])
+        self.assertPasses(ran=[self.ran("test_bus", "test/unit/test_bus.c:7:test_something_else:PASS\n")])
 
     def test_a_go_test_function_is_accepted(self):
         self.write("sdk/go/x_test.go", "package x\n\nfunc TestTheThingWorks(t *testing.T) {}\n")
