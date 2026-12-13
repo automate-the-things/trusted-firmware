@@ -287,7 +287,6 @@ func TestWriteFileRefusesASymlinkOutOfTheRoot(t *testing.T) {
 	}
 }
 
-
 func TestReadFileRefusesASymlinkOutOfTheRoot(t *testing.T) {
 	dir := t.TempDir()
 	rootDir := filepath.Join(dir, "root")
