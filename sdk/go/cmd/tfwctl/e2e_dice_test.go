@@ -122,16 +122,26 @@ func TestFirmwareAttestCertSignatureVerifiesUnderTheDeviceIDKey(t *testing.T) {
 	cert := parseCert(t, cliAttestCert(t, p.serial, aliasNonce(0x40)))
 	deviceID := p.deviceID(t)
 
-	// The subject key IS the DeviceID key (docs/dice-attestation: there is no
-	// separately derived Alias key), and it is the one the device was
-	// provisioned with.
 	subject, ok := cert.PublicKey.(*ecdsa.PublicKey)
-	require.True(t, ok && subject.Equal(deviceID), "subject public key = %v, want the DeviceID key", cert.PublicKey)
+	require.True(t, ok, "certificate subject is not an ECDSA key: %v", cert.PublicKey)
 	require.Equal(t, x509.ECDSAWithSHA256, cert.SignatureAlgorithm)
+	if p.tier(t) == tfw.CryptoTrustZone {
+		// The TrustZone tier's DICE partition keeps a per-boot alias key
+		// derived from the CDI (plan 608 Q2): the certificate is layer 1's,
+		// its subject the alias key and its issuer the DeviceID key, so it
+		// is not self-signed and its subject is not the DeviceID key.
+		assert.False(t, subject.Equal(deviceID),
+			"the TrustZone tier's certificate names the DeviceID key as its subject, not the alias key")
+	} else {
+		// The subject key IS the DeviceID key (docs/dice-attestation: there is
+		// no separately derived Alias key), and it is the one the device was
+		// provisioned with.
+		require.True(t, subject.Equal(deviceID), "subject public key = %v, want the DeviceID key", cert.PublicKey)
+		require.NoError(t, cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature))
+	}
 
-	// Both ways: the library's own check, and the digest worked out by hand, so a
-	// quirk in either does not hide a wrong signature.
-	require.NoError(t, cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature))
+	// Every tier: the digest worked out by hand verifies under the DeviceID
+	// key, so the certificate chains to the key the device was provisioned with.
 	tbs := sha256.Sum256(cert.RawTBSCertificate)
 	assert.True(t, ecdsa.VerifyASN1(deviceID, tbs[:], cert.Signature),
 		"ecdsa.VerifyASN1 rejects the certificate signature under the DeviceID key")
@@ -237,8 +247,20 @@ func TestFirmwareEvidenceAndCertificateShareOneKey(t *testing.T) {
 	p := certServing(t)
 	d := p.serial
 	ev := cliAttest(t, d, attestNonce(0x33))
-	subject, ok := parseCert(t, cliAttestCert(t, d, aliasNonce(0x33))).PublicKey.(*ecdsa.PublicKey)
+	cert := parseCert(t, cliAttestCert(t, d, aliasNonce(0x33)))
+	subject, ok := cert.PublicKey.(*ecdsa.PublicKey)
 	require.True(t, ok, "certificate subject is not an ECDSA key")
+	if p.tier(t) == tfw.CryptoTrustZone {
+		// Layer 1's certificate (plan 608 Q2): the one key is its issuer, the
+		// DeviceID key, which signs both the evidence frame and the
+		// certificate; the subject is the per-boot alias key.
+		deviceID := p.deviceID(t)
+		tbs := sha256.Sum256(cert.RawTBSCertificate)
+		require.True(t, ecdsa.VerifyASN1(deviceID, tbs[:], cert.Signature),
+			"the certificate does not verify under the DeviceID key")
+		assert.True(t, verifyFrame(deviceID, ev), "the evidence frame does not verify under the certificate's issuer key")
+		return
+	}
 	assert.True(t, verifyFrame(subject, ev), "the evidence frame does not verify under the certificate's subject key")
 }
 
