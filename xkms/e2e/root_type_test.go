@@ -112,7 +112,7 @@ func TestAliasCertificateRootTypeThroughDiceVerify(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deviceID := tc.deviceID(t)
-			element := newDiceElementOn(t, tc.open(t), tc.permitted)
+			element := newDiceElementOn(t, tc.open(t), tc.permitted, deviceID)
 
 			require.Equal(t, tc.want, verifyRootType(t, element, deviceID, tc.permitted, true),
 				"go-xkms's root type for a chain anchored at the DeviceID")

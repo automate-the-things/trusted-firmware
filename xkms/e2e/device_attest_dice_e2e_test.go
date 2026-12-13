@@ -16,6 +16,7 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -62,16 +63,30 @@ import (
 // its ueid and the DeviceID public key read from it at the factory (the
 // raw-key path of deviceattest01.ProvisionedDevice). The alias certificate
 // must carry that key and verify under it; only the public key crosses over.
-func provisioningRecord(t *testing.T, element *diceElement, deviceID *ecdsa.PublicKey) deviceRegistry {
+//
+// appReference is the approved image's application reference (UCCS claim
+// 273), which go-xkms v0.67.0-alpha holds the challenge and the possession
+// request to. It is recorded at provisioning, from the approved image or the
+// operator's record (factoryApplicationReference, operatorApplicationReference),
+// and never read from the candidate's own enrolment connection: a device
+// running another image must be refused, not have its measurement installed.
+func provisioningRecord(t *testing.T, ueid string, deviceID *ecdsa.PublicKey, appReference []byte) deviceRegistry {
 	t.Helper()
+	require.Len(t, appReference, tfw.ApplicationEvidenceLen, "the application reference is one sha-256 value")
 	spki, err := x509.MarshalPKIXPublicKey(deviceID)
 	require.NoError(t, err)
-	// The application reference is the application evidence (UCCS claim 273)
-	// the device reports, recorded at provisioning: go-xkms v0.67.0-alpha
-	// compares the possession request's measurements to it.
-	att, err := element.attest(deviceattest01.DICENonce("provisioning"))
+	return deviceRegistry{ueid: {DeviceIDKey: spki, ApplicationReference: bytes.Clone(appReference)}}
+}
+
+// factoryApplicationReference is the provisioning step's application
+// reference: a separate boot of the approved image, opened by open apart from
+// the candidate's connection, reports the measurement the registry records.
+func factoryApplicationReference(t *testing.T, open func(*testing.T) *tfw.Device, permitted dice.OperationalFlags, deviceID *ecdsa.PublicKey) []byte {
+	t.Helper()
+	element := newDiceElementOn(t, open(t), permitted, deviceID)
+	att, err := element.attest(deviceattest01.DICENonce("factory-application-reference"))
 	require.NoError(t, err)
-	return deviceRegistry{element.identity: {DeviceIDKey: spki, ApplicationReference: att.ApplicationEvidence[:]}}
+	return bytes.Clone(att.ApplicationEvidence[:])
 }
 
 // deviceRegistry is the device registry the server anchors "dice" evidence
@@ -110,11 +125,23 @@ type diceElement struct {
 //
 // permitted is the operational states the adapter's own verify tolerates: the
 // caller's policy, as it is in production, so a soft root needs notSecure.
-func newDiceElementOn(t *testing.T, device *tfw.Device, permitted dice.OperationalFlags) *diceElement {
+//
+// deviceID is the device's provisioned DeviceID key when the caller holds it
+// (the simulator's pinned point, the operator's tfwprov record), handed to the
+// backend before its first attestation: it anchors the alias chain, without
+// which a version-2 claims set (TFWSIM_ALIAS_TMPL=v2, or a board minting one)
+// is refused at the identity probe as dice.ErrClaimsSetV2Unanchored. Nil only
+// for a soft root whose key is read on first use, which then mints version 1.
+func newDiceElementOn(t *testing.T, device *tfw.Device, permitted dice.OperationalFlags, deviceID *ecdsa.PublicKey) *diceElement {
 	t.Helper()
 	cfg := avr.DefaultConfig()
 	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg.Attestation = &avr.AttestationConfig{PermittedFlags: permitted}
+	if deviceID != nil {
+		spki, err := x509.MarshalPKIXPublicKey(deviceID)
+		require.NoError(t, err)
+		cfg.Attestation.DeviceIDKey = spki
+	}
 	backend, err := avr.NewBackend(context.Background(), cfg, device)
 	require.NoError(t, err)
 
