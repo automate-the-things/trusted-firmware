@@ -133,12 +133,13 @@ integration-test-host: integration-test-tools $(IT_GATES)
 	@echo "stage integration-test: green"
 
 ## integration-test-shard-N: one CI Integration shard, integration-test-host-shard-N in the integration image
-# #1622: the job took 12 to 15 min, about 2.5 of them taking the image, and
-# integration-test-boot's two OTA staging runs over the emulated UART (the
-# bridge and the upgrade) about 200 s each. Five shards, each about 7 min or
-# less of make: integration-test-boot in its three parts (mk/boot.mk), each
-# with one of the long runs, and the Go suites in two. The shards together
-# are IT_GATES, integration-test-boot as its parts (scripts/test_it_shards.py).
+# #1622: the job took 12 to 15 min, about 2.5 of them taking the image. Measured
+# (queue run 12-14): simavr and boot's store/OTA/network rows about 2.4 min, the
+# two soft-root rows (soft, net-identity) about 200 s each, the Go suites about
+# 3 min. Five shards, each about 4 min or less of make: integration-test-simavr
+# with boot part 1, each soft-root row a boot part of its own (mk/boot.mk), and
+# the Go suites in two. The shards together are IT_GATES, integration-test-boot
+# as its parts (scripts/test_it_shards.py).
 IT_SHARD_1 := integration-test-simavr integration-test-boot-1
 IT_SHARD_2 := integration-test-boot-2
 IT_SHARD_3 := integration-test-boot-3
