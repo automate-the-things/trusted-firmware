@@ -5782,8 +5782,9 @@ jobs:
     # part of qemu_test.py each (--part, through ESP_QEMU_PART), each building
     # only the images its part boots; their union is the whole of `make
     # esp32-qemu-test` (scripts/test_esp32_mk.py Esp32QemuJobLegs holds it).
-    # ota: boots 1-3, the OTA session and rounds; gate: secure boot v2 and the
-    # gate's refusals, the example application; prov: the provisioning image.
+    # ota: boots 1-3, the OTA session; ota-rounds, ota-confirm: the OTA rounds
+    # (#1621: esp32 ota took 27 min); gate: secure boot v2 and the gate's
+    # refusals, the example application; prov: the provisioning image.
     # CI Gate reads the matrix as one result: any failed leg fails it.
     strategy:
       fail-fast: false
@@ -5792,11 +5793,19 @@ jobs:
           - target: esp32c3
             part: ota
           - target: esp32c3
+            part: ota-rounds
+          - target: esp32c3
+            part: ota-confirm
+          - target: esp32c3
             part: gate
           - target: esp32c3
             part: prov
           - target: esp32
             part: ota
+          - target: esp32
+            part: ota-rounds
+          - target: esp32
+            part: ota-confirm
           - target: esp32
             part: gate
     env:
