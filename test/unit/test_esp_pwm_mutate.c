@@ -376,6 +376,24 @@ static void test_a_speed_mode_outside_the_record_configures_its_timer_every_writ
     tfw_esp_pwm_release(4);
 }
 
+/* A timer outside the record is LEDC's to refuse: in a mode inside the
+ * record, the write configures that timer every time and marks no bit, so
+ * the next write on it reaches ledc_timer_config again. */
+static void test_a_timer_outside_the_record_configures_every_write(void)
+{
+    const tfw_pwmref_t p = { 1u, 2u, (uint8_t)LEDC_TIMER_MAX, (uint8_t)LEDC_HIGH_SPEED_MODE };
+    unsigned w;
+
+    for (w = 0u; w < 3u; w++) {
+        n_timer = n_chan = 0u;
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_pwm_write(&p, 9u));
+        TEST_ASSERT_EQUAL_UINT(1u, n_timer);
+        TEST_ASSERT_EQUAL_UINT(1u, n_chan);
+        TEST_ASSERT_EQUAL(LEDC_HIGH_SPEED_MODE, timer_seen.speed_mode);
+        TEST_ASSERT_EQUAL(LEDC_TIMER_MAX, timer_seen.timer_num);
+    }
+}
+
 /* Pin 63 is the bitmap's last bit: a write marks it, drives reports it and
  * release clears it, and its neighbour stays clear. */
 static void test_the_last_pin_of_the_bitmap_is_marked_reported_and_released(void)
@@ -469,6 +487,7 @@ int main(void)
     RUN_TEST(test_a_failed_write_leaves_the_tone_alone);
     RUN_TEST(test_release_clears_the_pin);
     RUN_TEST(test_a_speed_mode_outside_the_record_configures_its_timer_every_write);
+    RUN_TEST(test_a_timer_outside_the_record_configures_every_write);
     RUN_TEST(test_the_last_pin_of_the_bitmap_is_marked_reported_and_released);
     RUN_TEST(test_a_pin_past_the_bitmap_marks_nothing);
     RUN_TEST(test_a_pin_off_the_bitmap_is_never_driven_and_releases_nothing);
