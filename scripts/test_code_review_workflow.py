@@ -55,6 +55,10 @@ class CodeReviewWorkflowTests(unittest.TestCase):
         # Reads its v5.12.7 and v5.12.13 sibling suites from scripts/testdata.
         self.run_suite("code-review-v5142-tests.py")
 
+    def test_v5_14_3(self):
+        # handbook issue 172: code-review v5.14.3 suite, vendored from handbook main.
+        self.run_suite("code-review-v5143-tests.py")
+
 
 if __name__ == "__main__":
     unittest.main()
