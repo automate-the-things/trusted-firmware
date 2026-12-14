@@ -137,7 +137,7 @@ esp32-qemu-test:
 	@echo "esp32-qemu-test: green"
 
 # ESP_QEMU_PART: which of qemu_test.py's parts a run takes, comma-separated
-# (ota, gate, prov; its --part); empty, every part. A leg builds only the
+# (ota, ota-rounds, ota-confirm, gate, prov; its --part); empty, every part. A leg builds only the
 # images its parts boot: the example application's for gate, the PROVISION=1
 # image for prov.
 ESP_QEMU_PART ?=
@@ -152,7 +152,7 @@ esp32-qemu-prep:
 	@mkdir -p $(ESP_ROOT)
 	@cd test/integration/esp32 && $(GO) build$(call go-tags,-tags) -o $(abspath $(ESP_ROOT))/wirecheck ./wirecheck
 
-## esp32-qemu-test-esp32c3: esp32-qemu-test's esp32c3 run alone (hmac-p256 tier, its PROVISION=1 and example application images); ESP_QEMU_PART=ota|gate|prov for one part
+## esp32-qemu-test-esp32c3: esp32-qemu-test's esp32c3 run alone (hmac-p256 tier, its PROVISION=1 and example application images); ESP_QEMU_PART=ota|ota-rounds|ota-confirm|gate|prov for one part
 esp32-qemu-test-esp32c3: esp32-qemu-prep
 	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3$(if $(call esp_qemu_part,gate),, ESP_APP_EXAMPLE=0)
 	@$(if $(call esp_qemu_part,prov),$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 ESP_APP_EXAMPLE=0,true)
@@ -161,7 +161,7 @@ esp32-qemu-test-esp32c3: esp32-qemu-prep
 	   $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-app-heartbeat)
 	@echo "esp32-qemu-test-esp32c3: green"
 
-## esp32-qemu-test-esp32: esp32-qemu-test's esp32 run alone (none tier); ESP_QEMU_PART=ota|gate for one part
+## esp32-qemu-test-esp32: esp32-qemu-test's esp32 run alone (none tier); ESP_QEMU_PART=ota|ota-rounds|ota-confirm|gate for one part
 esp32-qemu-test-esp32: esp32-qemu-prep
 	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0
 	@$(call esp_qemu_run,$(ESP_ROOT)/esp32-qemu-esp32-none esp32 $(ESP_ROOT)/wirecheck \
