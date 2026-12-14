@@ -1363,7 +1363,8 @@ $(HOST_DIR)/test_dice_service: test/unit/test_dice_service.c src/tz/dice_service
 # that does what TF-M's SPM does with the vectors; test/unit/tz_s_client has
 # the psa/client.h and psa_manifest/sid.h it compiles against.
 $(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c src/tz/dice_partition.c \
-                                 src/tz/tz_s_client.c src/tz/dice_service.c $(SOFT_ID_SRCS) \
+                                 src/tz/tz_s_client.c src/tz/tfm/ns/dice_report.c \
+                                 src/tz/dice_service.c $(SOFT_ID_SRCS) \
                                  src/caps/alias.c src/caps/tmpl.c src/caps/uccs.c \
                                  src/core/reader.c src/core/writer.c src/core/secure_zero.c \
                                  src/crypto/sha256.c $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)

@@ -6,8 +6,9 @@
 # (a)), for one board: BL2 (MCUboot), the secure image at Profile Medium with
 # the Initial Attestation partition off (ruling 935: no PSA token) and our
 # DICE partition (src/tz/tfm) and tf-m-extras' Measured Boot on, and
-# tf-m-extras' example non-secure application against the secure build's
-# api_ns, all three signed by TF-M's default image signing.
+# our non-secure application (src/tz/tfm/ns: the DICE report over the
+# partition's NS client) against the secure build's api_ns, all three signed
+# by TF-M's default image signing.
 #
 # No TF-M source enters this repository: TF-M and tf-m-extras are fetched at
 # the pins in scripts/tfm-pins.sh (the ones scripts/tfm-measure.sh measured)
@@ -119,12 +120,14 @@ cmake -S "$WORK/tf-m" -B "$BUILD_S" -G Ninja \
 cmake --build "$BUILD_S" -- install >"$LOGS/build-$BOARD-s.log" 2>&1 ||
 	die "build $BOARD secure failed; see $LOGS/build-$BOARD-s.log"
 
-# The example application pulls in api_ns's own CMakeLists, whose default
-# image signing (BL2 on) signs both images in the non-secure build's `all`.
+# Our application (src/tz/tfm/ns, built as tf-m-extras' example is) pulls in
+# api_ns's own CMakeLists, whose default image signing (BL2 on) signs both
+# images in the non-secure build's `all`.
 step "building the non-secure application for $BOARD"
-cmake -S "$WORK/tf-m-extras/examples/tf-m-example-ns-app" -B "$BUILD_NS" \
+cmake -S "$REPO/src/tz/tfm/ns" -B "$BUILD_NS" \
 	-G Ninja \
 	-DCONFIG_SPE_PATH="$BUILD_S/api_ns" \
+	-DTFM_EXTRAS_REPO_PATH="$WORK/tf-m-extras" \
 	-DTFM_TOOLCHAIN_FILE="$BUILD_S/api_ns/cmake/toolchain_ns_GNUARM.cmake" \
 	-DCMAKE_BUILD_TYPE="$BUILD_TYPE" >"$LOGS/configure-$BOARD-ns.log" 2>&1 ||
 	die "configure $BOARD ns failed; see $LOGS/configure-$BOARD-ns.log"
@@ -161,6 +164,6 @@ if [ "$BOARD" = an521 ]; then
 fi
 
 echo "TF-M $TFM_TAG ($TFM_COMMIT), tf-m-extras $EXTRAS_COMMIT"
-echo "platform $PLATFORM, $PROFILE, BL2 on, Initial Attestation off, Measured Boot and TFW_SP_DICE on, CMAKE_BUILD_TYPE=$BUILD_TYPE"
+echo "platform $PLATFORM, $PROFILE, BL2 on, Initial Attestation off, Measured Boot and TFW_SP_DICE on, NS src/tz/tfm/ns, CMAKE_BUILD_TYPE=$BUILD_TYPE"
 cat "$OUT/sizes.txt"
 echo "tfm-build: $BOARD images in $OUT"

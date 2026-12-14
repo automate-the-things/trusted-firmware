@@ -30,6 +30,9 @@
 #include "../../src/caps/attest.h"
 #include "../../src/tz/dice_service.h"
 #include "../../src/tz/dice_partition.h"
+#include "../../src/tz/tfm/ns/dice_report.h"
+#include <stdio.h>
+#include <stdlib.h>
 
 static uint8_t UDS[32];
 static uint8_t MEAS[32];
@@ -95,6 +98,7 @@ static unsigned     s_calls;
 static psa_status_t s_framework_error; /* nonzero: psa_call answers it */
 static int          s_lie_vec = -1;     /* >= 0: psa_call reports s_lie_len */
 static size_t       s_lie_len;          /* as that out-vector's length */
+static unsigned     s_fail_from;        /* nonzero: that call and later refused */
 
 psa_status_t psa_call(psa_handle_t handle, int32_t type,
                       const psa_invec *in_vec, size_t in_len,
@@ -105,6 +109,9 @@ psa_status_t psa_call(psa_handle_t handle, int32_t type,
     tfw_status_t   st;
 
     s_calls++;
+    if (s_fail_from != 0u && s_calls >= s_fail_from) {
+        return PSA_ERROR_CONNECTION_REFUSED;
+    }
     if (s_framework_error != PSA_SUCCESS) {
         return s_framework_error;
     }
@@ -241,6 +248,50 @@ static void assert_nothing_written(void)
     TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, s_out1, sizeof s_out1);
 }
 
+/* ---- the NS application's report (src/tz/tfm/ns/dice_report.c) ---------- */
+
+static char   s_rep[8192];
+static size_t s_rep_len;
+
+static void rep_put(const char *s, void *ctx)
+{
+    size_t n = strlen(s);
+
+    TEST_ASSERT_EQUAL_PTR(&s_rep, ctx);
+    TEST_ASSERT_TRUE(n < sizeof s_rep - s_rep_len);
+    memcpy(&s_rep[s_rep_len], s, n + 1u);
+    s_rep_len += n;
+}
+
+/* hex_line appends "tfw-ns: dice <label> <hex of b>\r\n" to out. */
+static void hex_line(char *out, size_t cap, const char *label, const uint8_t *b, size_t n)
+{
+    size_t k = strlen(out);
+
+    k += (size_t)snprintf(&out[k], cap - k, "tfw-ns: dice %s ", label);
+    for (size_t i = 0u; i < n; i++) {
+        k += (size_t)snprintf(&out[k], cap - k, "%02x", b[i]);
+    }
+    TEST_ASSERT_TRUE(k + 2u < cap);
+    memcpy(&out[k], "\r\n", 3u);
+}
+
+/* client_cert_all reads the whole certificate through the client in the
+ * partition's largest page; returns its length. */
+static size_t client_cert_all(const uint8_t nonce[32], uint8_t *cert, size_t cap)
+{
+    size_t   got = 0u;
+    uint32_t total = 0u;
+    uint32_t off = 0u;
+
+    do {
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_cert(nonce, off, &cert[off], 255u, &got, &total));
+        TEST_ASSERT_TRUE(total <= cap);
+        off += (uint32_t)got;
+    } while (off < total);
+    return total;
+}
+
 void setUp(void)
 {
     for (uint8_t i = 0u; i < sizeof UDS; i++) { UDS[i] = i; }
@@ -250,6 +301,9 @@ void setUp(void)
     s_calls = 0u;
     s_framework_error = PSA_SUCCESS;
     s_lie_vec = -1;
+    s_fail_from = 0u;
+    s_rep_len = 0u;
+    s_rep[0] = '\0';
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_partition_start(UDS, MEAS, TFW_CRYPTO_SOFTWARE));
 }
 
@@ -518,6 +572,86 @@ static void test_without_start_every_call_is_not_provisioned(void)
     TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED, tfw_s_dice_alias_pub(buf));
 }
 
+/* The NS application's report is the partition's answers, through the
+ * client, in the lines the QEMU test reads: the fixed nonce, the DeviceID
+ * point, the alias point and the whole certificate for that nonce, then ok.
+ * TFW_NS_REPORT_OUT names a file to keep it in (xkms/cmd/tfw-dice-check's
+ * host run, make tfm-dice-host-check). */
+static void test_ns_report_is_the_partitions_answers(void)
+{
+    static char    want[8192];
+    static uint8_t cert[TFW_NS_DICE_CERT_MAX];
+    const uint8_t *nonce = (const uint8_t *)TFW_NS_DICE_NONCE;
+    uint8_t        pub[64];
+    size_t         n;
+    unsigned       calls;
+    const char    *keep = getenv("TFW_NS_REPORT_OUT");
+
+    TEST_ASSERT_EQUAL_INT(0, tfw_ns_dice_report(rep_put, &s_rep));
+    calls = s_calls;
+
+    want[0] = '\0';
+    hex_line(want, sizeof want, "nonce", nonce, 32u);
+    hex_line(want, sizeof want, "deviceid-pub", SEED_PUB, 64u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_pub(pub));
+    hex_line(want, sizeof want, "alias-pub", pub, 64u);
+    n = client_cert_all(nonce, cert, sizeof cert);
+    hex_line(want, sizeof want, "alias-cert", cert, n);
+    /* Two key calls, then one call per 128-byte page. */
+    TEST_ASSERT_EQUAL_UINT(2u + (n + TFW_NS_DICE_PAGE - 1u) / TFW_NS_DICE_PAGE, calls);
+    strcat(want, "tfw-ns: dice ok\r\n");
+    TEST_ASSERT_EQUAL_STRING(want, s_rep);
+
+    if (keep != NULL && keep[0] != '\0') {
+        FILE *fp = fopen(keep, "w");
+
+        TEST_ASSERT_NOT_NULL(fp);
+        TEST_ASSERT_EQUAL_size_t(s_rep_len, fwrite(s_rep, 1u, s_rep_len, fp));
+        TEST_ASSERT_EQUAL_INT(0, fclose(fp));
+    }
+}
+
+/* A partition that did not start fails the first call: the nonce line, then
+ * the FAIL line naming it and its status, and nothing after. */
+static void test_ns_report_stops_at_the_first_refusal(void)
+{
+    char want[256];
+
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_partition_start(NULL, MEAS, TFW_CRYPTO_SOFTWARE));
+    TEST_ASSERT_EQUAL_INT(-1, tfw_ns_dice_report(rep_put, &s_rep));
+    TEST_ASSERT_EQUAL_UINT(1u, s_calls);
+    want[0] = '\0';
+    hex_line(want, sizeof want, "nonce", (const uint8_t *)TFW_NS_DICE_NONCE, 32u);
+    snprintf(&want[strlen(want)], sizeof want - strlen(want),
+             "tfw-ns: dice FAIL deviceid-pub %u\r\n", (unsigned)TFW_ERR_NOT_PROVISIONED);
+    TEST_ASSERT_EQUAL_STRING(want, s_rep);
+}
+
+/* A certificate page refused after the first ends the certificate line and
+ * puts the FAIL on a line of its own, with no ok. */
+static void test_ns_report_page_refusal_ends_the_cert_line(void)
+{
+    static const char tail[] = "\r\ntfw-ns: dice FAIL alias-cert-page 18\r\n";
+    size_t            t = sizeof tail - 1u;
+
+    TEST_ASSERT_EQUAL_UINT(18u, (unsigned)TFW_ERR_INTERNAL);
+    s_fail_from = 4u; /* deviceid-pub, alias-pub, the first page, then refused */
+    TEST_ASSERT_EQUAL_INT(-1, tfw_ns_dice_report(rep_put, &s_rep));
+    TEST_ASSERT_NOT_NULL(strstr(s_rep, "\r\ntfw-ns: dice alias-cert "));
+    TEST_ASSERT_TRUE(s_rep_len > t);
+    TEST_ASSERT_EQUAL_STRING(tail, &s_rep[s_rep_len - t]);
+    TEST_ASSERT_NULL(strstr(s_rep, "dice ok"));
+}
+
+/* The first page's failure is "alias-cert", before any certificate line. */
+static void test_ns_report_first_page_refusal_has_no_cert_line(void)
+{
+    s_fail_from = 3u;
+    TEST_ASSERT_EQUAL_INT(-1, tfw_ns_dice_report(rep_put, &s_rep));
+    TEST_ASSERT_NULL(strstr(s_rep, "dice alias-cert "));
+    TEST_ASSERT_NOT_NULL(strstr(s_rep, "\r\ntfw-ns: dice FAIL alias-cert 18\r\n"));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -538,5 +672,9 @@ int main(void)
     RUN_TEST(test_exact_outputs_are_written_once);
     RUN_TEST(test_unknown_operations_are_refused_untouched);
     RUN_TEST(test_without_start_every_call_is_not_provisioned);
+    RUN_TEST(test_ns_report_is_the_partitions_answers);
+    RUN_TEST(test_ns_report_stops_at_the_first_refusal);
+    RUN_TEST(test_ns_report_page_refusal_ends_the_cert_line);
+    RUN_TEST(test_ns_report_first_page_refusal_has_no_cert_line);
     return UNITY_END();
 }
