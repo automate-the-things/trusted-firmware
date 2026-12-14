@@ -146,7 +146,7 @@ func TestRunRefuses(t *testing.T) {
 			return nil
 		}, 2, "tfm-dice-check: -cert:"},
 		{"unknown flag", func(e *evidence) []string { return append(e.args(), "-bogus") }, 2, "-bogus"},
-		{"another nonce", func(e *evidence) []string { e.nonce = hex.EncodeToString(seq(0x40)); return nil }, 1, "tfm-dice-check: tfmdice: nonce"},
+		{"another nonce", func(e *evidence) []string { e.nonce = hex.EncodeToString(seq(0x40)); return nil }, 1, "tfm-dice-check: tfmdice: dice: dice: attestation nonce mismatch"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
