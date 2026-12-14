@@ -143,6 +143,37 @@ static void test_a_pin_beyond_the_board_is_refused(void)
     TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_board_pin(TFW_PIN_COUNT, &r));
 }
 
+#if TFW_FEATURE_PWM && TFW_IMX95_PWM_LIVE && !TFW_CM_ADC
+/* The PWM=1 row with the TPM known and the pad handoff, ADC=0: pins 2 and 3
+ * carry TPM channels. Only mk/host.mk's test_board_frdm-imx95-m7_pwm_handoff
+ * builds this row, so these two tests run there alone. */
+static void test_only_the_live_pwm_pins_report_a_pwm_state(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_board_pin_pwm_state(0u));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_board_pin_pwm_state(1u));
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_board_pin_pwm_state(2u));
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_board_pin_pwm_state(3u));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_board_pin_pwm_state(TFW_PIN_COUNT));
+}
+
+static void test_the_pwm_pins_pages_carry_their_rows(void)
+{
+    uint8_t page[6];
+    uint8_t i;
+
+    for (i = 2u; i <= 3u; i++) {
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_board_pin_page(i, page));
+        TEST_ASSERT_EQUAL_UINT8(i, page[0]);
+        TEST_ASSERT_EQUAL_HEX8(TFW_PIN_DIGITAL | TFW_PIN_PWM, page[1]);
+        TEST_ASSERT_EQUAL_UINT8(1u, page[2]);
+        TEST_ASSERT_EQUAL_UINT8(i, page[3]);
+        TEST_ASSERT_EQUAL_HEX8(TFW_ADC_NONE, page[4]);
+        TEST_ASSERT_EQUAL_UINT8(1u, page[5]);
+    }
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_PIN, tfw_board_pin_page(TFW_PIN_COUNT, page));
+}
+#endif
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -162,5 +193,9 @@ int main(void)
     RUN_TEST(test_the_row_off_has_no_channel);
 #endif
     RUN_TEST(test_a_pin_beyond_the_board_is_refused);
+#if TFW_FEATURE_PWM && TFW_IMX95_PWM_LIVE && !TFW_CM_ADC
+    RUN_TEST(test_only_the_live_pwm_pins_report_a_pwm_state);
+    RUN_TEST(test_the_pwm_pins_pages_carry_their_rows);
+#endif
     return UNITY_END();
 }

@@ -28,8 +28,10 @@
    older one.
 7. ci-template v1.54 (ruling 1137; DS-10280 / ruling 1149: v1.54 ported):
    preflight's `Balanced runner pool (ruling 1137)` step sends a run hosted
-   with a ::warning on a short listing or a reply that is not 200, and a
-   fork's head to the hosted default with a ::notice.
+   with a ::warning on a failed call (a reply that is not 200, more than 1000
+   entries), and a fork's head to the hosted default with a ::notice.
+   ci-template v1.59: a listing short of its total_count is a lower bound,
+   counted and still chosen from, with a ::notice (C8, C9, C12, C13).
 8. Codex round 1 P1 on #1042: the balancing decision is run against a fake
    API with run and job lists per URL: the lower of hosted use H/HS and
    self-hosted use max(S1/C1, S2/C2) wins and a tie goes self-hosted; one
@@ -64,6 +66,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 from test_ci_workflow_text import load
@@ -292,7 +295,11 @@ class ReleaseGuardBranches(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0, r.stdout)
 
 
-PRE_RO = (OPEN + " github.server_url == 'https://github.com' && ((github.event_name == 'push' && github.ref == 'refs/heads/main')"
+# v1.63: a push to main takes the main-only runner when both main labels are set.
+PRE_RO = (OPEN + " github.server_url == 'https://github.com' && github.event_name == 'push'"
+          " && github.ref == 'refs/heads/main' && vars.CI_MAIN_RUNNER_LABEL && vars.CI_MAIN_RUNNER_LABEL_DOCKER"
+          " && fromJSON(format('[\"self-hosted\",\"linux\",\"x64\",\"{0}\"]', vars.CI_MAIN_RUNNER_LABEL)) ||"
+          " github.server_url == 'https://github.com' && ((github.event_name == 'push' && github.ref == 'refs/heads/main')"
           " || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))"
           " && fromJSON(vars.CI_PREFLIGHT_RUNS_ON"
           " || '[\"self-hosted\",\"linux\",\"x64\",\"bigdisk\"]') || 'ubuntu-latest' }}")
@@ -360,14 +367,19 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertEqual(len(bots), 1)
         self.assertTrue(bots[0].startswith("${{ github.server_url != 'https://github.com' && "), bots[0])
 
-    def test_header_names_v1_54(self):
+    def test_header_names_v1_63(self):
         with open(CI, encoding="utf-8") as f:
-            self.assertEqual(f.readline(), "# ci-template: v1.54 (customized)\n")
+            self.assertEqual(f.readline(),
+                             "# ci-template: v1.63 main-only runner label + v1.62 pool overflow"
+                             " + v1.61 main-push group on v1.60 (customized)\n")
 
     def test_main_group_is_per_event(self):
+        # v1.61: a push to main gets its own group per commit, so a later push
+        # never cancels an earlier main run; other main events stay per event.
         group = load(CI)["concurrency"]["group"]
+        self.assertIn("github.ref == 'refs/heads/main' && github.event_name == 'push' && format('main-push-{0}', github.sha) ||", group)
         self.assertIn("github.ref == 'refs/heads/main' && format('main-{0}', github.event_name) ||", group)
-        self.assertNotIn("github.sha", group)
+        self.assertEqual(group.count("github.sha"), 1)
         self.assertEqual(load(CI)["concurrency"]["cancel-in-progress"], "true")
 
 
@@ -445,9 +457,11 @@ def pool(h=0, hq=0, s1=0, s1q=0, s2=0, s2q=0, extra=()):
 
 @unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
 class OverflowShortList(unittest.TestCase):
-    """ci-template v1.54 (ruling 1137): the balanced runner pool falls back to
-    the hosted default, with a ::warning on a short listing or a reply that is
-    not 200, and with a ::notice for a fork's head."""
+    """ci-template v1.59 (ruling 1137, v1.54 step): the balanced runner pool
+    falls back to the hosted default with a ::warning only on a failed call (a
+    reply that is not 200, more than 1000 entries), and with a ::notice for a
+    fork's head. A listing short of its total_count is a lower bound: counted,
+    still chosen from, with a ::notice naming the shortfall (C8, C9, C12, C13)."""
 
     def select(self, event="push", head="", code="200", body='{"total_count": 0, "workflow_runs": []}',
                ref="refs/heads/main"):
@@ -474,10 +488,63 @@ class OverflowShortList(unittest.TestCase):
     def assert_hosted(self, outputs):
         self.assertEqual(outputs, 'runner="ubuntu-latest"\nrunner_docker="ubuntu-latest"\n')
 
-    def test_short_listing_goes_hosted_with_warning(self):
-        out, outputs = self.select(body='{"total_count": 3, "workflow_runs": []}')
+    # C8, C9, C12, C13 (v1.59, the template's testdata/runner-select-tests.py):
+    # a list short of its total_count is a lower bound, counted and still
+    # chosen from, with a ::notice; never hosted for it.
+
+    def short(self, routes):
+        out, outputs, _ = BalancedPool.balance(self, routes)
+        self.assertNotIn("::warning::", out)
+        return out, outputs
+
+    def test_c8_short_run_list_is_a_lower_bound_still_chosen(self):
+        out, outputs = self.short(
+            [["runs?status=queued", 200, runs()],
+             ["runs?status=in_progress&per_page=100&page=1", 200, runs(101, total=5)],
+             ["runs?status=in_progress&per_page=100&page=2", 200, runs(total=5)],
+             ["runs/101/jobs", 200, jobs(*[jobj(101, "in_progress", HOSTED_LABELS) for _ in range(9)])]])
+        self.assertEqual(outputs, SELF_OUT, out)
+        for s in ("::notice::", "1 of 5 entries", "lower bound", "hosted 9 of CI_HOSTED_SHARE=10"):
+            self.assertIn(s, out)
+
+    def test_c9_short_job_list_is_a_lower_bound_still_chosen(self):
+        out, outputs = self.short(
+            pool(h=1)[:2] + [["runs/101/jobs?filter=latest&per_page=100&page=1", 200,
+                              jobs(jobj(101, "in_progress", HOSTED_LABELS), total=4)],
+                             ["runs/101/jobs?filter=latest&per_page=100&page=2", 200, jobs(total=4)]])
+        self.assertEqual(outputs, SELF_OUT, out)
+        for s in ("::notice::", "runs/101/jobs?filter=latest: 1 of 4 entries", "lower bound"):
+            self.assertIn(s, out)
+
+    def test_c12_short_queued_list_hosted_full_goes_self_hosted(self):
+        # go-qrdb #1680: runs?status=queued gives 1 of 2 entries.
+        out, outputs = self.short(
+            [["runs?status=queued&per_page=100&page=1", 200, runs(101, total=2)],
+             ["runs?status=queued&per_page=100&page=2", 200, runs(total=2)],
+             ["runs?status=in_progress", 200, runs(100)],
+             ["runs/101/jobs", 200, jobs(*[jobj(101, "queued", HOSTED_LABELS) for _ in range(10)])]])
+        self.assertEqual(outputs, SELF_OUT, out)
+        for s in ("::notice::", "runs?status=queued: 1 of 2 entries", "the hosted pool is full (10 of 10)"):
+            self.assertIn(s, out)
+        self.assertNotIn("no complete run list", out)
+
+    def test_c13_short_list_hosted_lower_goes_hosted_with_notice(self):
+        out, outputs = self.short(
+            [["runs?status=queued&per_page=100&page=1", 200, runs(101, total=2)],
+             ["runs?status=queued&per_page=100&page=2", 200, runs(total=2)],
+             ["runs?status=in_progress", 200, runs(100)],
+             ["runs/101/jobs", 200, jobs(jobj(101, "in_progress", HOSTED_LABELS),
+                                         *[jobj(101, "in_progress", SH_BIGDISK) for _ in range(5)])]])
+        self.assertEqual(outputs, HOSTED_OUT, out)
+        for s in ("::notice::", "1 of 2 entries", "hosted 1 of CI_HOSTED_SHARE=10"):
+            self.assertIn(s, out)
+
+    def test_more_than_1000_entries_goes_hosted_with_warning(self):
+        out, outputs, _ = BalancedPool.balance(
+            self, [["runs?status=queued", 200, runs(101, total=5000)],
+                   ["runs?status=in_progress", 200, runs(100)]])
         self.assertIn("::warning::runner selection: the Actions API gave no complete run list", out)
-        self.assertIn("0 of 3 entries", out)
+        self.assertIn("more than 1000 entries", out)
         self.assert_hosted(outputs)
 
     def test_reply_not_200_goes_hosted_with_warning(self):
@@ -508,7 +575,8 @@ class BalancedPool(unittest.TestCase):
     by URL (run 100 is this run). Every test also asserts a case on the
     other side of its boundary, so an unconditional hosted pick fails it."""
 
-    def balance(self, routes, hs="10", c1="10", c2="10", event="push", head="", ref="refs/heads/main"):
+    def balance(self, routes, hs="10", c1="10", c2="10", event="push", head="", ref="refs/heads/main",
+                extra_env=None):
         run = step_run(CI, "Balanced runner pool (ruling 1137)")
         with tempfile.TemporaryDirectory() as d:
             bindir = os.path.join(d, "bin")
@@ -526,7 +594,7 @@ class BalancedPool(unittest.TestCase):
                        SERVER="https://github.com", EVENT=event, HEAD_REPO=head, REPO="o/r", REF=ref,
                        API="https://api.github.com/repos/o/r/actions", RUN_ID="100", JOB_TOKEN=TOKEN,
                        HS=hs, C1=c1, C2=c2, RUNNER_TEMP=d, GITHUB_OUTPUT=paths["out"],
-                       FAKE_ROUTES=paths["routes.json"], FAKE_LOG=paths["log"], FAKE_TOKEN=TOKEN)
+                       FAKE_ROUTES=paths["routes.json"], FAKE_LOG=paths["log"], FAKE_TOKEN=TOKEN, **(extra_env or {}))
             r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run],
                                env=env, capture_output=True, text=True, timeout=60)
             with open(paths["out"], encoding="utf-8") as f:
@@ -695,6 +763,129 @@ class BalancedPool(unittest.TestCase):
         out, outputs, calls = self.balance(pool(), event="schedule")
         self.assertEqual(outputs, HOSTED_OUT, out)
         self.assertEqual(calls, [])
+
+
+def aged(status, labels, seconds):
+    """A run 101 job created the given seconds ago, in the ISO 8601 form the
+    step's jq fromdateiso8601 reads."""
+    j = jobj(101, status, labels)
+    j["created_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - seconds))
+    return j
+
+
+MAIN_OUT = ('runner=["self-hosted","linux","x64","tfw-main"]\n'
+            'runner_docker=["self-hosted","linux","x64","tfw-main-docker"]\n')
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+class MainOnlyRunners(unittest.TestCase):
+    """Codex round 1 P1 on #1237: the v1.63 main-only early return. A push to
+    main with CI_MAIN_RUNNER_LABEL (ML) and CI_MAIN_RUNNER_LABEL_DOCKER (MLD)
+    both set and valid takes those labels with no API call; any other event,
+    an unset, empty or partial pair, or an invalid label balances as in v1.62.
+    tfw-main and tfw-main-docker are made-up labels."""
+
+    balance, pick, assert_pick = BalancedPool.balance, BalancedPool.pick, BalancedPool.assert_pick
+    MAIN = {"ML": "tfw-main", "MLD": "tfw-main-docker"}
+
+    def test_push_to_main_with_both_labels_makes_no_call(self):
+        out, outputs, calls = self.balance(pool(h=1, s1=9), extra_env=self.MAIN)
+        self.assertEqual(outputs, MAIN_OUT, out)
+        self.assertEqual(calls, [])
+        self.assertIn("::notice::runner selection: a push to main with CI_MAIN_RUNNER_LABEL=tfw-main"
+                      " and CI_MAIN_RUNNER_LABEL_DOCKER=tfw-main-docker set", out)
+        self.assertNotIn("::warning::", out)
+        # The same pool without the labels counts and goes hosted.
+        out, outputs, calls = self.balance(pool(h=1, s1=9))
+        self.assertEqual(outputs, HOSTED_OUT, out)
+        self.assertNotEqual(calls, [])
+
+    def test_other_events_ignore_the_labels(self):
+        for kw in ({"event": "pull_request", "ref": "refs/pull/1/merge", "head": "o/r"},
+                   {"event": "push", "ref": "refs/heads/feature"}):
+            with self.subTest(**kw):
+                out, outputs, _ = self.balance(pool(h=9), extra_env=self.MAIN, **kw)
+                self.assertNotIn("main-only", out)
+                self.assertNotEqual(outputs, MAIN_OUT, out)
+
+    def test_unset_empty_or_partial_labels_balance_silently(self):
+        for env in ({}, {"ML": "", "MLD": ""}, {"ML": "tfw-main"}, {"MLD": "tfw-main-docker"},
+                    {"ML": "tfw-main", "MLD": ""}):
+            with self.subTest(env=env):
+                out, outputs, calls = self.balance(pool(h=9), extra_env=env)
+                self.assertEqual(outputs, SELF_OUT, out)
+                self.assertNotEqual(calls, [])
+                self.assertNotIn("::warning::", out)
+                self.assertNotIn("main-only", out)
+
+    def test_an_invalid_label_balances_with_a_warning(self):
+        for name, env in (("CI_MAIN_RUNNER_LABEL", {"ML": "tfw_main", "MLD": "tfw-main-docker"}),
+                          ("CI_MAIN_RUNNER_LABEL_DOCKER", {"ML": "tfw-main", "MLD": "Tfw-main"}),
+                          ("CI_MAIN_RUNNER_LABEL", {"ML": "-tfw", "MLD": "tfw-main-docker"}),
+                          ("CI_MAIN_RUNNER_LABEL", {"ML": "a" * 40, "MLD": "tfw-main-docker"}),
+                          ("CI_MAIN_RUNNER_LABEL_DOCKER", {"ML": "tfw-main", "MLD": "x'y"})):
+            with self.subTest(env=env):
+                out, outputs, calls = self.balance(pool(h=9), extra_env=env)
+                self.assertEqual(outputs, SELF_OUT, out)
+                self.assertNotEqual(calls, [])
+                self.assertIn("::warning::runner selection: %s=" % name, out)
+                self.assertIn("balances as in v1.62", out)
+        # 39 characters is the longest label; one character the shortest.
+        out, outputs, calls = self.balance(pool(h=9), extra_env={"ML": "a" * 39, "MLD": "b"})
+        self.assertIn('"%s"' % ("a" * 39), outputs, out)
+        self.assertEqual(calls, [])
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("jq"), "needs bash and jq")
+class QueueAgeOverflow(unittest.TestCase):
+    """Codex round 1 P1 on #1237: the v1.62 overflow. In a public repository a
+    queued bigdisk or bigdisk-docker job older than WAIT_LIMIT (600 s) sends
+    the run hosted when hosted has a free slot; a private repository, or one
+    whose PRIVATE is unset, keeps the balance. Ages 500 and 700 keep clear of
+    the 600 s edge."""
+
+    balance, pick, assert_pick = BalancedPool.balance, BalancedPool.pick, BalancedPool.assert_pick
+    PUBLIC = {"PRIVATE": "false", "WAIT_LIMIT": "600"}
+    PRIVATE = {"PRIVATE": "true", "WAIT_LIMIT": "600"}
+    SAYS = ("::notice::runner selection: overflow: the oldest queued self-hosted job waited past 600s",
+            "hosted has a free slot (5 of 10)")
+
+    @staticmethod
+    def win(*extra):
+        """A pool where self-hosted wins the balance (hosted 5 of 10)."""
+        return pool(h=5, s1=1, extra=extra)
+
+    def test_old_bigdisk_queue_goes_hosted_in_a_public_repository(self):
+        old = aged("queued", SH_BIGDISK, 700)
+        self.assert_pick("hosted", self.win(old), self.SAYS, extra_env=self.PUBLIC)
+        self.assert_pick("self", self.win(old), extra_env=self.PRIVATE)
+        self.assert_pick("self", self.win(old), extra_env={"WAIT_LIMIT": "600"})
+
+    def test_old_bigdisk_docker_queue_goes_hosted_in_a_public_repository(self):
+        old = aged("queued", SH_DOCKER, 700)
+        self.assert_pick("hosted", self.win(old), ["overflow:"], extra_env=self.PUBLIC)
+        self.assert_pick("self", self.win(old), extra_env=self.PRIVATE)
+
+    def test_a_queue_within_the_limit_stays_self_hosted(self):
+        for labels in (SH_BIGDISK, SH_DOCKER):
+            with self.subTest(labels=labels):
+                self.assert_pick("self", self.win(aged("queued", labels, 500)), extra_env=self.PUBLIC)
+                self.assert_pick("hosted", self.win(aged("queued", labels, 700)), extra_env=self.PUBLIC)
+
+    def test_the_oldest_queued_job_decides(self):
+        young = [aged("queued", SH_BIGDISK, 100), aged("queued", SH_BIGDISK, 200)]
+        self.assert_pick("self", self.win(*young), extra_env=self.PUBLIC)
+        self.assert_pick("hosted", self.win(*young, aged("queued", SH_BIGDISK, 700)), extra_env=self.PUBLIC)
+
+    def test_an_old_job_in_progress_or_hosted_is_no_wait(self):
+        routes = pool(h=4, extra=[aged("in_progress", SH_BIGDISK, 5000), aged("queued", HOSTED_LABELS, 5000)])
+        self.assert_pick("self", routes, extra_env=self.PUBLIC)
+
+    def test_a_full_hosted_pool_takes_no_overflow(self):
+        old = aged("queued", SH_BIGDISK, 700)
+        self.assert_pick("self", pool(h=10, extra=[old]), ["the hosted pool is full (10 of 10)"],
+                         extra_env=self.PUBLIC)
+        self.assert_pick("hosted", pool(h=9, extra=[old]), ["overflow:", "(9 of 10)"], extra_env=self.PUBLIC)
 
 
 class PullRequestTarget(unittest.TestCase):

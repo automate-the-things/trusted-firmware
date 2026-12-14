@@ -497,7 +497,7 @@ void tfw_hal_eth_poll(void)
              * block written with no lease), and connects only once ready. */
             tfw_h5_wire_dial_poll();
         }
-        if (!eth_bound_said && dhcp_supplied_address(&eth_netif)) {
+        if (eth_state == ETH_RUNNING && !eth_bound_said && dhcp_supplied_address(&eth_netif)) {
             eth_bound_said = 1u;
             eth_say_bound();
         }

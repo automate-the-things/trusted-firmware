@@ -24,6 +24,7 @@
 
 /* RM0481 register addresses, for the register file's peek. */
 #define RCC_CR_ADDR     ((uintptr_t)TFW_H5_RCC_BASE + 0x00u)
+#define RCC_RSR_ADDR    ((uintptr_t)TFW_H5_RCC_BASE + 0xF4u)
 #define FLASH_ACR_ADDR  0x40022000u
 #define IWDG_KR_ADDR    0x40003000u
 #define IWDG_PR_ADDR    0x40003004u
@@ -41,17 +42,22 @@
  * with --defsym, so no architecture name is spelt outside its directories
  * (lint-arch-leak): the watchdog through the portable tfw_hal_watchdog_arm
  * and tfw_hal_watchdog_pet, as hal_sys.c forwards them, the early hook and
- * the reset marker through h5_soc_early and h5_reset_mark. */
+ * the reset marker through h5_soc_early and h5_reset_mark, the reset cause
+ * through h5_soc_reset_cause. */
 void h5_soc_early(void);
+tfw_reset_cause_t h5_soc_reset_cause(uint32_t mark);
 volatile uint32_t h5_reset_mark;
 
 volatile uint32_t *__real_tfw_cm_model_reg(uintptr_t addr);
 volatile uint32_t *__wrap_tfw_cm_model_reg(uintptr_t addr);
 
 static uint32_t  kr_keys[LOG_MAX];
+static uint32_t  kr_mark[LOG_MAX];
 static unsigned  kr_n;
 static uint32_t  access_log[LOG_MAX];
 static unsigned  access_n;
+static unsigned  cr_n;           /* RCC_CR accesses so far */
+static unsigned  cr_divf_at;     /* nonzero: the RCC_CR access that sets HSIDIVF */
 
 volatile uint32_t *__wrap_tfw_cm_model_reg(uintptr_t addr)
 {
@@ -59,7 +65,11 @@ volatile uint32_t *__wrap_tfw_cm_model_reg(uintptr_t addr)
     access_log[access_n++] = (uint32_t)addr;
     if (addr == IWDG_KR_ADDR) {
         TEST_ASSERT_TRUE_MESSAGE(kr_n < LOG_MAX, "key log full");
+        kr_mark[kr_n] = h5_reset_mark;
         return (volatile uint32_t *)&kr_keys[kr_n++];
+    }
+    if (addr == RCC_CR_ADDR && ++cr_n == cr_divf_at) {
+        *__real_tfw_cm_model_reg(addr) |= 1u << 5;   /* the divider has switched */
     }
     return __real_tfw_cm_model_reg(addr);
 }
@@ -75,6 +85,8 @@ void setUp(void)
     regfile_model_reset();
     kr_n              = 0u;
     access_n          = 0u;
+    cr_n              = 0u;
+    cr_divf_at        = 0u;
     h5_reset_mark = 0u;
     preset(FLASH_ACR_ADDR, FLASH_ACR_RESET);
     preset(RCC_CR_ADDR, RCC_CR_RESET);
@@ -101,6 +113,19 @@ static void test_early_clears_hsidiv_only(void)
     TEST_ASSERT_EQUAL_HEX32(RCC_CR_RESET & ~(0x3u << 3), regfile_model_peek(RCC_CR_ADDR));
 }
 
+/* A previous image may leave HSIDIV at HSI/4 (10) or HSI/8 (11): both bits
+ * are cleared to HSI/1, not only the reset value's bit 3. */
+static void test_early_clears_both_hsidiv_bits_from_any_divider(void)
+{
+    preset(RCC_CR_ADDR, 0x00000033u);
+    h5_soc_early();
+    TEST_ASSERT_EQUAL_HEX32(0x00000023u, regfile_model_peek(RCC_CR_ADDR));
+
+    preset(RCC_CR_ADDR, 0x0000003Bu);
+    h5_soc_early();
+    TEST_ASSERT_EQUAL_HEX32(0x00000023u, regfile_model_peek(RCC_CR_ADDR));
+}
+
 /* Early reloads a watchdog a previous image may have left running, with the
  * reload key and no other. */
 static void test_early_writes_the_reload_key_once(void)
@@ -108,6 +133,61 @@ static void test_early_writes_the_reload_key_once(void)
     h5_soc_early();
     TEST_ASSERT_EQUAL_UINT(1u, kr_n);
     TEST_ASSERT_EQUAL_HEX32(0xAAAAu, kr_keys[0]);
+}
+
+/* hal_soc.c lines 13-16: the wait states are written first and read back,
+ * and the divider second, as the order of a clock raise must be. */
+static void test_early_raises_the_wait_states_before_the_divider(void)
+{
+    static const uint32_t want[] = {
+        IWDG_KR_ADDR,
+        FLASH_ACR_ADDR, FLASH_ACR_ADDR, FLASH_ACR_ADDR,
+        (uint32_t)RCC_CR_ADDR, (uint32_t)RCC_CR_ADDR, (uint32_t)RCC_CR_ADDR,
+    };
+
+    h5_soc_early();
+    TEST_ASSERT_EQUAL_UINT(sizeof want / sizeof want[0], access_n);
+    TEST_ASSERT_EQUAL_HEX32_ARRAY(want, access_log, sizeof want / sizeof want[0]);
+}
+
+/* hal_soc.c: the clock raise replaces LATENCY alone, so the prefetch
+ * (PRFTEN, bit 8) and write delay (WRHIGHFREQ, bits 5:4) an earlier image
+ * set are kept beside it. */
+static void test_early_keeps_prefetch_and_write_delay_beside_the_latency(void)
+{
+    preset(FLASH_ACR_ADDR, 0x00000113u);
+    h5_soc_early();
+    TEST_ASSERT_EQUAL_HEX32(0x00000113u, regfile_model_peek(FLASH_ACR_ADDR));
+
+    preset(FLASH_ACR_ADDR, 0x00000101u);
+    h5_soc_early();
+    TEST_ASSERT_EQUAL_HEX32(0x00000103u, regfile_model_peek(FLASH_ACR_ADDR));
+}
+
+/* The early hook runs before .data and .bss exist and touches no global
+ * (hal_early.h), so the mark the last image wrote is still there for
+ * tfw_cm_soc_reset_cause to decode. */
+static void test_early_leaves_the_reset_mark_alone(void)
+{
+    h5_reset_mark = TFW_CM_MARK_PANIC;
+    h5_soc_early();
+    TEST_ASSERT_EQUAL_HEX32(TFW_CM_MARK_PANIC, h5_reset_mark);
+}
+
+/* RM0481 RCC_CR: HSIDIVF (bit 5) reads 0 from the HSIDIV write until the
+ * divider has switched. The early hook polls that flag, not HSIRDY beside it
+ * nor the HSIDIV field it just wrote: with HSIDIVF clear after the write and
+ * set only on the fourth RCC_CR access, it reads RCC_CR once more than the
+ * read, the write and one poll, and returns with the flag set. */
+static void test_early_waits_for_hsidivf_after_the_divider_write(void)
+{
+    preset(RCC_CR_ADDR, 0x0000000Bu);       /* HSION, HSIRDY, HSIDIV 01, HSIDIVF 0 */
+    cr_divf_at = 4u;
+    h5_soc_early();
+    TEST_ASSERT_EQUAL_UINT(4u, cr_n);
+    TEST_ASSERT_EQUAL_UINT(8u, access_n);
+    TEST_ASSERT_EQUAL_HEX32((uint32_t)RCC_CR_ADDR, access_log[7]);
+    TEST_ASSERT_EQUAL_HEX32(0x00000023u, regfile_model_peek(RCC_CR_ADDR));
 }
 
 /* RM0481 IWDG: 0xCCCC starts it, 0x5555 opens PR and RLR, 0xAAAA reloads. */
@@ -160,6 +240,24 @@ static void test_arm_marks_the_watchdog(void)
     TEST_ASSERT_EQUAL_HEX32(TFW_CM_MARK_WATCHDOG, h5_reset_mark);
 }
 
+/* hal_early.h: the mark is in when the start key is written, so a bite
+ * before the arm returns still decodes as the watchdog. */
+static void test_arm_marks_the_watchdog_before_the_start_key(void)
+{
+    tfw_hal_watchdog_arm();
+    TEST_ASSERT_EQUAL_HEX32(0xCCCCu, kr_keys[0]);
+    TEST_ASSERT_EQUAL_HEX32(TFW_CM_MARK_WATCHDOG, kr_mark[0]);
+}
+
+/* A reset-request mark still set when the trial arms its watchdog is
+ * replaced, not OR-ed into a value that is neither cause. */
+static void test_arm_replaces_a_reset_request_mark_with_the_watchdog(void)
+{
+    h5_reset_mark = TFW_CM_MARK_RESETREQ;
+    tfw_hal_watchdog_arm();
+    TEST_ASSERT_EQUAL_HEX32(TFW_CM_MARK_WATCHDOG, h5_reset_mark);
+}
+
 /* A pet is the reload key alone, touching no other register. */
 static void test_pet_writes_the_reload_key_only(void)
 {
@@ -169,17 +267,80 @@ static void test_pet_writes_the_reload_key_only(void)
     TEST_ASSERT_EQUAL_UINT(1u, access_n);
 }
 
+/* RM0481 RCC_RSR: RMVF (bit 23) clears the flags, PINRSTF (26) is set by
+ * every reset, SFTRSTF (28) by SYSRESETREQ, IWDGRSTF (29) by the watchdog. */
+#define RSR_RMVF     (1u << 23)
+#define RSR_PINRSTF  (1u << 26)
+#define RSR_SFTRSTF  (1u << 28)
+#define RSR_IWDGRSTF (1u << 29)
+
+/* The cause read from RSR latched as rsr, with the mark the firmware left. */
+static tfw_reset_cause_t cause_for(uint32_t rsr, uint32_t mark)
+{
+    preset(RCC_RSR_ADDR, rsr);
+    return h5_soc_reset_cause(mark);
+}
+
+/* hal_soc.c: SFTRSTF is also set by a lockup or a debugger's reset, so it is
+ * the software cause only behind the firmware's reset-request mark; each read
+ * clears RCC_RSR with RMVF. */
+static void test_a_software_reset_is_software_only_with_the_request_mark(void)
+{
+    const uint32_t rsr = RSR_SFTRSTF | RSR_PINRSTF;
+
+    TEST_ASSERT_EQUAL_INT(TFW_RESET_SOFTWARE, cause_for(rsr, TFW_CM_MARK_RESETREQ));
+    TEST_ASSERT_EQUAL_HEX32(RSR_RMVF, *__real_tfw_cm_model_reg(RCC_RSR_ADDR));
+    TEST_ASSERT_EQUAL_INT(TFW_RESET_UNKNOWN, cause_for(rsr, 0u));
+    TEST_ASSERT_EQUAL_HEX32(RSR_RMVF, *__real_tfw_cm_model_reg(RCC_RSR_ADDR));
+    TEST_ASSERT_EQUAL_INT(TFW_RESET_UNKNOWN, cause_for(rsr, TFW_CM_MARK_WATCHDOG));
+    TEST_ASSERT_EQUAL_HEX32(RSR_RMVF, *__real_tfw_cm_model_reg(RCC_RSR_ADDR));
+}
+
+/* IWDGRSTF is the watchdog whichever mark the firmware left. */
+static void test_a_watchdog_reset_is_the_watchdog_whatever_the_mark(void)
+{
+    static const uint32_t marks[] = { TFW_CM_MARK_WATCHDOG, TFW_CM_MARK_RESETREQ, 0u };
+    unsigned i;
+
+    for (i = 0u; i < sizeof marks / sizeof marks[0]; i++) {
+        TEST_ASSERT_EQUAL_INT(TFW_RESET_WATCHDOG, cause_for(RSR_IWDGRSTF | RSR_PINRSTF, marks[i]));
+        TEST_ASSERT_EQUAL_HEX32(RSR_RMVF, *__real_tfw_cm_model_reg(RCC_RSR_ADDR));
+    }
+}
+
+/* Only the exact reset-request mark makes SFTRSTF software: a mark one bit
+ * off it, in the low byte or the top bit, is a lockup or debugger reset. */
+static void test_a_mark_one_bit_off_the_request_is_not_the_request(void)
+{
+    const uint32_t rsr = RSR_SFTRSTF | RSR_PINRSTF;
+
+    TEST_ASSERT_EQUAL_INT(TFW_RESET_UNKNOWN, cause_for(rsr, TFW_CM_MARK_RESETREQ ^ 0x00000001u));
+    TEST_ASSERT_EQUAL_HEX32(RSR_RMVF, *__real_tfw_cm_model_reg(RCC_RSR_ADDR));
+    TEST_ASSERT_EQUAL_INT(TFW_RESET_UNKNOWN, cause_for(rsr, TFW_CM_MARK_RESETREQ ^ 0x80000000u));
+    TEST_ASSERT_EQUAL_HEX32(RSR_RMVF, *__real_tfw_cm_model_reg(RCC_RSR_ADDR));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_early_sets_flash_latency_3_for_64mhz);
     RUN_TEST(test_early_clears_hsidiv_only);
+    RUN_TEST(test_early_clears_both_hsidiv_bits_from_any_divider);
     RUN_TEST(test_early_writes_the_reload_key_once);
+    RUN_TEST(test_early_raises_the_wait_states_before_the_divider);
+    RUN_TEST(test_early_keeps_prefetch_and_write_delay_beside_the_latency);
+    RUN_TEST(test_early_leaves_the_reset_mark_alone);
+    RUN_TEST(test_early_waits_for_hsidivf_after_the_divider_write);
     RUN_TEST(test_arm_writes_start_access_reload_keys_in_order);
     RUN_TEST(test_arm_writes_pr_and_rlr_then_waits_on_sr);
     RUN_TEST(test_arm_sets_pr_3_and_rlr_3999);
     RUN_TEST(test_arm_timeout_is_4_seconds);
     RUN_TEST(test_arm_marks_the_watchdog);
+    RUN_TEST(test_arm_marks_the_watchdog_before_the_start_key);
+    RUN_TEST(test_arm_replaces_a_reset_request_mark_with_the_watchdog);
     RUN_TEST(test_pet_writes_the_reload_key_only);
+    RUN_TEST(test_a_software_reset_is_software_only_with_the_request_mark);
+    RUN_TEST(test_a_watchdog_reset_is_the_watchdog_whatever_the_mark);
+    RUN_TEST(test_a_mark_one_bit_off_the_request_is_not_the_request);
     return UNITY_END();
 }

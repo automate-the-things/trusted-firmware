@@ -242,6 +242,9 @@ static int g_i2c_addr;
 static int g_i2c_probe;
 static int g_spi_cs_at_xfer;
 static int g_spi_xfers;
+/* What the SPI check last passed to spi_init and spi_xfer. */
+static int g_spi_mode, g_spi_clkdiv, g_spi_lsb, g_spi_len;
+static uint8_t g_spi_wr[4];
 /* Set-up steps the bus checks take before their probe: the status each
  * driver init, 1-Wire reset and read returns, and a logical pin the board
  * refuses to resolve (-1: none). */
@@ -426,9 +429,9 @@ tfw_status_t tfw_hal_i2c_xfer(uint8_t addr7, const uint8_t *wr, uint8_t wlen,
 tfw_status_t tfw_hal_spi_init(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
 {
     trace("spi_init ", 0u);
-    (void)mode;
-    (void)clkdiv;
-    (void)lsb_first;
+    g_spi_mode = mode;
+    g_spi_clkdiv = clkdiv;
+    g_spi_lsb = lsb_first;
     return g_spi_init_st;
 }
 
@@ -437,7 +440,8 @@ tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
 {
     trace("spi ", 0u);
     (void)cs;
-    (void)wr;
+    g_spi_len = len;
+    memcpy(g_spi_wr, wr, len < sizeof g_spi_wr ? len : sizeof g_spi_wr);
     memset(rd, 0xff, len);
     g_spi_cs_at_xfer = g_gpio_mode == TFW_PIN_OUTPUT && g_gpio_level == 1u;
     g_spi_xfers++;
@@ -585,6 +589,23 @@ static void test_the_spi_transfer_runs_with_the_chip_select_high_then_released(v
     TEST_ASSERT_EQUAL_INT(TFW_PIN_INPUT, g_gpio_mode);
 }
 
+static void test_the_spi_check_sends_a5_5a_at_mode_0_1_mhz_msb_first(void)
+{
+    g_spi_mode = 0xff;
+    g_spi_clkdiv = 0xff;
+    g_spi_lsb = 0xff;
+    g_spi_len = 0;
+    memset(g_spi_wr, 0, sizeof g_spi_wr);
+    tfw_esp_selfcheck();
+    TEST_ASSERT_EQUAL_INT(0, g_spi_mode);
+    TEST_ASSERT_EQUAL_INT(1, g_spi_clkdiv); /* 1 MHz: hal_bus.c's spi_hz[1] */
+    TEST_ASSERT_EQUAL_INT(0, g_spi_lsb);
+    TEST_ASSERT_EQUAL_INT(2, g_spi_len);
+    TEST_ASSERT_EQUAL_HEX8(0xa5, g_spi_wr[0]);
+    TEST_ASSERT_EQUAL_HEX8(0x5a, g_spi_wr[1]);
+    TEST_ASSERT_TRUE(verdict_is("hal_bus_spi", "PASS"));
+}
+
 static void test_a_failed_spi_transfer_fails_and_still_releases_the_chip_select(void)
 {
     g_spi_st = TFW_ERR_INTERNAL;
@@ -707,6 +728,39 @@ static void test_an_adc_value_out_of_range_fails(void)
     g_adc_st = TFW_ERR_INTERNAL;
     tfw_esp_selfcheck();
     TEST_ASSERT_TRUE(verdict_is("hal_adc", "FAIL"));
+}
+
+/* The hal_adc line carries the status and the raw reading the check judged:
+ * a 12-bit top that passes, and a refused read with the value the driver
+ * left, each printed as it came back. */
+static void test_the_adc_line_reports_the_status_and_the_raw_reading(void)
+{
+    g_adc_raw = 4095u;
+    tfw_esp_selfcheck();
+    TEST_ASSERT_NOT_NULL(strstr(line_of("hal_adc"), "hal_adc PASS status 0, raw 4095\n"));
+
+    setUp();
+    g_adc_st  = TFW_ERR_TIMEOUT;
+    g_adc_raw = 1234u;
+    tfw_esp_selfcheck();
+    TEST_ASSERT_NOT_NULL(strstr(line_of("hal_adc"), "hal_adc FAIL status 9, raw 1234\n"));
+}
+
+/* The hal_bus_1wire line carries the presence the reset saw and the byte the
+ * read returned, in that order: an idle line, then a stray presence pulse
+ * with a byte that is not all ones. */
+static void test_the_1wire_line_reports_the_presence_then_the_byte(void)
+{
+    tfw_esp_selfcheck();
+    TEST_ASSERT_NOT_NULL(strstr(line_of("hal_bus_1wire"),
+                                "hal_bus_1wire PASS presence (0 expected) 0, byte read 255\n"));
+
+    setUp();
+    g_ow_presence = 1u;
+    g_ow_byte     = 0x5Au;
+    tfw_esp_selfcheck();
+    TEST_ASSERT_NOT_NULL(strstr(line_of("hal_bus_1wire"),
+                                "hal_bus_1wire FAIL presence (0 expected) 1, byte read 90\n"));
 }
 
 static void test_a_wrong_pwm_duty_fails(void)
@@ -1213,6 +1267,7 @@ int main(void)
     RUN_TEST(test_an_i2c_ack_at_the_empty_address_fails);
     RUN_TEST(test_an_i2c_bus_held_low_fails);
     RUN_TEST(test_the_spi_transfer_runs_with_the_chip_select_high_then_released);
+    RUN_TEST(test_the_spi_check_sends_a5_5a_at_mode_0_1_mhz_msb_first);
     RUN_TEST(test_a_failed_spi_transfer_fails_and_still_releases_the_chip_select);
     RUN_TEST(test_a_presence_pulse_on_the_free_pin_fails);
     RUN_TEST(test_a_1wire_line_that_reads_low_fails);
@@ -1227,6 +1282,8 @@ int main(void)
     RUN_TEST(test_a_refused_1wire_read_fails_though_the_line_looks_idle);
     RUN_TEST(test_a_gpio_readback_that_differs_fails);
     RUN_TEST(test_an_adc_value_out_of_range_fails);
+    RUN_TEST(test_the_adc_line_reports_the_status_and_the_raw_reading);
+    RUN_TEST(test_the_1wire_line_reports_the_presence_then_the_byte);
     RUN_TEST(test_a_wrong_pwm_duty_fails);
     RUN_TEST(test_a_tone_that_fails_to_start_or_stop_fails);
     RUN_TEST(test_a_refused_tone_start_waits_for_nothing_and_stops_nothing);

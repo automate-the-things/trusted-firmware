@@ -36,6 +36,7 @@
 #define SR_EOP     (0x1u << 16)
 #define SR_WRPERR  (0x1u << 17)
 #define SR_PGSERR  (0x1u << 18)
+#define SR_OPTCHANGEERR (0x1u << 23)   /* the last of NSSR's error flags */
 #define CR_LOCK    (0x1u << 0)
 #define CR_PG      (0x1u << 1)
 #define CR_SER     (0x1u << 2)
@@ -58,6 +59,7 @@ static const struct tfw_h5_flash flash = { regs, (uint8_t *)mem_words };
 static struct {
     int      key_ok;       /* the part takes the key */
     uint32_t fail;         /* NSSR error flags the next operation raises */
+    unsigned fail_skip;    /* operations that complete before hw.fail is raised */
     int      drop;         /* the next program does nothing and says nothing */
     unsigned keys, erases, programs, violations;
     uint32_t erased;       /* the last erased sector's offset */
@@ -140,6 +142,8 @@ static void do_program(void)
 void tfw_h5_flash_wait(const struct tfw_h5_flash *f)
 {
     uint32_t cr = regs[CR];
+    uint32_t held = 0u;
+    int erase;
 
     (void)f;                                  /* always `flash`, on regs */
     regs[SR] &= ~regs[CCR];
@@ -156,18 +160,25 @@ void tfw_h5_flash_wait(const struct tfw_h5_flash *f)
         hw.violations++;
         return;
     }
-    if ((cr & (CR_SER | CR_STRT)) == (CR_SER | CR_STRT)) {
+    erase = (cr & (CR_SER | CR_STRT)) == (CR_SER | CR_STRT);
+    if (!erase && (cr & CR_PG) == 0u) {
+        return;
+    }
+    if (hw.fail_skip != 0u) {                 /* this one completes; hw.fail waits */
+        hw.fail_skip--;
+        held = hw.fail;
+        hw.fail = 0u;
+    }
+    if (erase) {
         regs[CR] &= ~CR_STRT;
         if (hw.fail == 0u) {
             do_erase(cr);
         }
-    } else if ((cr & CR_PG) != 0u) {
-        do_program();
     } else {
-        return;
+        do_program();
     }
     regs[SR] |= hw.fail != 0u ? hw.fail : SR_EOP;
-    hw.fail = 0u;
+    hw.fail = held;
 }
 
 /* The stores between save and restore are the pending quad-word: none may be
@@ -454,6 +465,39 @@ static void test_a_write_across_two_sectors_rewrites_both(void)
     assert_settled();
 }
 
+static void test_a_programmed_quad_word_the_write_repeats_is_not_programmed_again(void)
+{
+    uint8_t page[32];
+
+    fill(page, sizeof page, 11u);
+    seed(0x8000u, page, QWORD);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, 0x8000u, page, sizeof page));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.keys);
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+    TEST_ASSERT_EQUAL_UINT(1u, hw.programs);
+    TEST_ASSERT_EQUAL_MEMORY(page, MEM + 0x8000u, sizeof page);
+    assert_settled();
+}
+
+static void test_a_rewrite_erases_its_own_sector_over_a_stale_sector_field(void)
+{
+    static uint8_t old[SECTOR];
+    uint8_t now[QWORD];
+
+    /* left by an earlier erase: bank 2, sector 127 */
+    regs[CR] = CR_LOCK | CR_BKSEL | (0x7Fu << 6);
+    fill(old, sizeof old, 9u);
+    fill(now, sizeof now, 60u);
+    seed(0x8000u, old, sizeof old);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, 0x8000u, now, sizeof now));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.erases);
+    TEST_ASSERT_EQUAL_HEX32(0x8000u, hw.erased);
+    TEST_ASSERT_EQUAL_MEMORY(now, MEM + 0x8000u, sizeof now);
+    TEST_ASSERT_EQUAL_MEMORY(old + QWORD, MEM + 0x8010u, SECTOR - QWORD);
+    TEST_ASSERT_TRUE(blank(MEM + 0x1FE000u, SECTOR));
+    assert_settled();
+}
+
 /* ------------------------------------------------------------------ errors */
 
 static void test_a_write_past_bank_2_is_out_of_range(void)
@@ -465,6 +509,56 @@ static void test_a_write_past_bank_2_is_out_of_range(void)
     TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_h5_flash_update(&flash, 0xFFFFFFF0u, buf, sizeof buf));
     TEST_ASSERT_EQUAL_INT(TFW_ERR_RANGE, tfw_h5_flash_update(&flash, 0x200001u, buf, 0u));
     TEST_ASSERT_EQUAL_UINT(0u, hw.keys);
+    assert_settled();
+}
+
+static void test_a_write_ending_at_the_last_byte_is_programmed(void)
+{
+    uint8_t buf[QWORD];
+
+    fill(buf, sizeof buf, 7u);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, FLASH_BYTES, buf, 0u));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.keys);
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, 0x1FFFF0u, buf, sizeof buf));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+    TEST_ASSERT_EQUAL_UINT(1u, hw.programs);
+    TEST_ASSERT_EQUAL_MEMORY(buf, MEM + 0x1FFFF0u, sizeof buf);
+    assert_settled();
+}
+
+static void test_the_last_sector_of_bank_2_is_erased_through_bksel(void)
+{
+    uint8_t old[QWORD];
+    uint8_t now[QWORD];
+
+    fill(old, sizeof old, 21u);
+    fill(now, sizeof now, 41u);
+    seed(0x1FFFF0u, old, sizeof old);                          /* bank 2, sector 127 */
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, 0x1FFFF0u, now, sizeof now));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.erases);
+    TEST_ASSERT_EQUAL_HEX32(0x1FE000u, hw.erased);
+    TEST_ASSERT_EQUAL_MEMORY(now, MEM + 0x1FFFF0u, sizeof now);
+    assert_settled();
+}
+
+/* The first sector of bank 2 sits exactly at the bank boundary: BKSEL is set
+ * for an offset equal to the bank size, so bank 1's sector 0 is not erased. */
+static void test_the_first_sector_of_bank_2_is_erased_through_bksel(void)
+{
+    uint8_t keep[QWORD];
+    uint8_t old[QWORD];
+    uint8_t now[QWORD];
+
+    fill(keep, sizeof keep, 22u);
+    fill(old, sizeof old, 23u);
+    fill(now, sizeof now, 43u);
+    seed(0x0u, keep, sizeof keep);                             /* bank 1, sector 0 */
+    seed(0x100000u, old, sizeof old);                          /* bank 2, sector 0 */
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, 0x100000u, now, sizeof now));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.erases);
+    TEST_ASSERT_EQUAL_HEX32(0x100000u, hw.erased);
+    TEST_ASSERT_EQUAL_MEMORY(now, MEM + 0x100000u, sizeof now);
+    TEST_ASSERT_EQUAL_MEMORY(keep, MEM, sizeof keep);
     assert_settled();
 }
 
@@ -492,6 +586,22 @@ static void test_a_write_protection_error_is_a_protected_region(void)
     assert_settled();
 }
 
+/* WRPERR raised with another error flag is still a write protection error:
+ * the update is a protected region, not internal, and both flags are cleared
+ * through NSCCR in one write. */
+static void test_a_write_protection_error_beside_another_is_a_protected_region(void)
+{
+    static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
+
+    hw.fail = SR_WRPERR | SR_PGSERR;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_PROTECTED_REGION,
+                          tfw_h5_flash_update(&flash, 0xFE000u, field, sizeof field));
+    TEST_ASSERT_EQUAL_HEX32(SR_WRPERR | SR_PGSERR, regs[CCR]);
+    TEST_ASSERT_EQUAL_UINT(0u, hw.programs);
+    TEST_ASSERT_TRUE(blank(MEM + 0xFE000u, QWORD));
+    assert_settled();
+}
+
 static void test_a_programming_error_is_internal(void)
 {
     static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
@@ -500,6 +610,36 @@ static void test_a_programming_error_is_internal(void)
     TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL,
                           tfw_h5_flash_update(&flash, 0xFE000u, field, sizeof field));
     TEST_ASSERT_EQUAL_HEX32(SR_PGSERR, regs[CCR]);
+    assert_settled();
+}
+
+/* OPTCHANGEERR, NSSR bit 23, is the last flag of TFW_H5_FLASH_SR_ERRORS: an
+ * operation that raises it fails as internal and the flag is cleared through
+ * NSCCR, as PGSERR's is. */
+static void test_the_last_error_flag_is_internal_and_cleared(void)
+{
+    static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
+
+    hw.fail = SR_OPTCHANGEERR;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL,
+                          tfw_h5_flash_update(&flash, 0xFE000u, field, sizeof field));
+    TEST_ASSERT_EQUAL_HEX32(SR_OPTCHANGEERR, regs[CCR]);
+    TEST_ASSERT_EQUAL_UINT(0u, hw.programs);
+    TEST_ASSERT_TRUE(blank(MEM + 0xFE000u, QWORD));
+    assert_settled();
+}
+
+/* An OPTCHANGEERR an earlier operation left is cleared before the write, which
+ * then lands: a set error flag would refuse it. */
+static void test_a_stale_last_error_flag_is_cleared_first(void)
+{
+    static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
+
+    regs[SR] = SR_OPTCHANGEERR;
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, 0xFE000u, field, sizeof field));
+    TEST_ASSERT_EQUAL_HEX32(SR_OPTCHANGEERR, hw.cleared & SR_OPTCHANGEERR);
+    TEST_ASSERT_EQUAL_UINT(1u, hw.programs);
+    TEST_ASSERT_EQUAL_MEMORY(field, MEM + 0xFE000u, sizeof field);
     assert_settled();
 }
 
@@ -519,6 +659,50 @@ static void test_an_erase_error_stops_the_rewrite(void)
     assert_settled();
 }
 
+static void test_a_programming_error_stops_a_two_quad_word_write(void)
+{
+    uint8_t now[2u * QWORD];
+
+    fill(now, sizeof now, 60u);
+    hw.fail = SR_PGSERR;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL,
+                          tfw_h5_flash_update(&flash, 0xFE000u, now, sizeof now));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.programs);
+    TEST_ASSERT_TRUE(blank(MEM + 0xFE010u, QWORD));
+    assert_settled();
+}
+
+static void test_an_erase_error_stops_a_two_sector_rewrite(void)
+{
+    uint8_t old[32];
+    uint8_t now[16];
+
+    fill(old, sizeof old, 50u);
+    fill(now, sizeof now, 90u);
+    seed(0x9FF0u, old, sizeof old);
+    hw.fail = SR_PGSERR;
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL, tfw_h5_flash_update(&flash, 0x9FF8u, now, sizeof now));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.erases);
+    TEST_ASSERT_EQUAL_MEMORY(old + 16u, MEM + 0xA000u, 16u);
+    assert_settled();
+}
+
+static void test_a_programming_error_stops_the_sector_rewrite(void)
+{
+    uint8_t old[2u * QWORD];
+    uint8_t now[QWORD];
+
+    fill(old, sizeof old, 70u);
+    fill(now, sizeof now, 110u);
+    seed(0x8000u, old, sizeof old);
+    hw.fail = SR_PGSERR;
+    hw.fail_skip = 1u;                        /* the erase passes, the first program fails */
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_INTERNAL, tfw_h5_flash_update(&flash, 0x8000u, now, sizeof now));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.erases);
+    TEST_ASSERT_EQUAL_UINT(0u, hw.programs);
+    assert_settled();
+}
+
 static void test_flags_an_earlier_operation_left_are_cleared_first(void)
 {
     static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
@@ -527,6 +711,24 @@ static void test_flags_an_earlier_operation_left_are_cleared_first(void)
     TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, 0xFE000u, field, sizeof field));
     TEST_ASSERT_EQUAL_HEX32(SR_PGSERR | SR_EOP, hw.cleared & (SR_PGSERR | SR_EOP));
     TEST_ASSERT_EQUAL_UINT(1u, hw.programs);
+    assert_settled();
+}
+
+/* An interface a caller left unlocked takes no key, and the flags an earlier
+ * operation left are cleared all the same: a stale WRPERR would otherwise fail
+ * the write that just landed as a protected region. */
+static void test_stale_flags_are_cleared_on_an_interface_left_unlocked(void)
+{
+    static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
+
+    regs[CR] = 0u;
+    regs[SR] = SR_WRPERR | SR_PGSERR | SR_EOP;
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, 0xFE000u, field, sizeof field));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.keys);
+    TEST_ASSERT_EQUAL_HEX32(SR_WRPERR | SR_PGSERR | SR_EOP,
+                            hw.cleared & (SR_WRPERR | SR_PGSERR | SR_EOP));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.programs);
+    TEST_ASSERT_EQUAL_MEMORY(field, MEM + 0xFE000u, sizeof field);
     assert_settled();
 }
 
@@ -556,12 +758,24 @@ int main(void)
     RUN_TEST(test_the_model_counts_stores_outside_the_mask);
     RUN_TEST(test_a_sector_in_bank_2_is_erased_through_bksel);
     RUN_TEST(test_a_write_across_two_sectors_rewrites_both);
+    RUN_TEST(test_a_programmed_quad_word_the_write_repeats_is_not_programmed_again);
+    RUN_TEST(test_a_rewrite_erases_its_own_sector_over_a_stale_sector_field);
     RUN_TEST(test_a_write_past_bank_2_is_out_of_range);
+    RUN_TEST(test_a_write_ending_at_the_last_byte_is_programmed);
+    RUN_TEST(test_the_last_sector_of_bank_2_is_erased_through_bksel);
+    RUN_TEST(test_the_first_sector_of_bank_2_is_erased_through_bksel);
     RUN_TEST(test_an_interface_that_stays_locked_is_a_protected_region);
     RUN_TEST(test_a_write_protection_error_is_a_protected_region);
+    RUN_TEST(test_a_write_protection_error_beside_another_is_a_protected_region);
     RUN_TEST(test_a_programming_error_is_internal);
+    RUN_TEST(test_the_last_error_flag_is_internal_and_cleared);
+    RUN_TEST(test_a_stale_last_error_flag_is_cleared_first);
     RUN_TEST(test_an_erase_error_stops_the_rewrite);
+    RUN_TEST(test_a_programming_error_stops_a_two_quad_word_write);
+    RUN_TEST(test_an_erase_error_stops_a_two_sector_rewrite);
+    RUN_TEST(test_a_programming_error_stops_the_sector_rewrite);
     RUN_TEST(test_flags_an_earlier_operation_left_are_cleared_first);
+    RUN_TEST(test_stale_flags_are_cleared_on_an_interface_left_unlocked);
     RUN_TEST(test_data_that_does_not_read_back_is_internal);
     return UNITY_END();
 }
