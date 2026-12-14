@@ -13,6 +13,7 @@ import select
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -30,7 +31,12 @@ if "hw-enroll" in args:
         json.dump({"args": args}, f)
     if os.environ.get("STUB_PUBLISH") != "1":
         sys.exit(4)  # a listener that fails before it binds: nothing published
-    time.sleep(float(os.environ.get("STUB_DELAY", "0")))  # a slow go test build
+    gate = os.environ.get("STUB_GATE")
+    if gate:  # a slow go test build: held until the test opens the gate
+        with open(gate + ".reached", "w") as f:  # FIFO: tells the test it is held
+            f.write("1")
+        with open(gate) as f:  # FIFO: blocks until the test releases it
+            f.read()
     device = [a[len("DEVICE="):] for a in args if a.startswith("DEVICE=")][-1]
     host, port = device.rsplit(":", 1)
     ln = socket.socket()
@@ -69,7 +75,15 @@ def exits_within(pid, seconds):
         os.close(fd)
 
 
-def recipe(tmp, publish, build=None, delay=0):
+def within(seconds, fn):
+    """Runs fn (a blocking FIFO open) and waits for it to return, failing
+    after seconds: the wait is on fn's event, the bound only catches a hang."""
+    done = threading.Event()
+    threading.Thread(target=lambda: (fn(), done.set()), daemon=True).start()
+    return done.wait(seconds)
+
+
+def recipe(tmp, publish, build=None, gate=None):
     """The integration-test-boot-enrol command with MAKE pointed at the stub,
     in a bench environment that names an external ACME server and a device."""
     stub = os.path.join(tmp, "make-stub")
@@ -78,9 +92,14 @@ def recipe(tmp, publish, build=None, delay=0):
     os.chmod(stub, 0o755)
     env = {k: v for k, v in os.environ.items() if k not in SCRUB}
     os.mkfifo(os.path.join(tmp, "started"))
-    env.update(STUB_OUT=tmp, STUB_PUBLISH="1" if publish else "0", STUB_DELAY=str(delay),
+    env.update(STUB_OUT=tmp, STUB_PUBLISH="1" if publish else "0",
                ACME_DIRECTORY="https://acme.example.invalid/directory",
                ACME_ROOTS="/nonexistent/roots.pem", DEVICEID="04" + "11" * 64)
+    env.pop("STUB_GATE", None)
+    if gate:
+        os.mkfifo(gate)
+        os.mkfifo(gate + ".reached")
+        env["STUB_GATE"] = gate
     # BOOT_ENROL_PORT is no setting (Codex round 2): a caller's value must
     # not reach either side.
     args = ["make", "--no-print-directory", "integration-test-boot-enrol",
@@ -147,21 +166,38 @@ class TestBootEnrolTarget(unittest.TestCase):
         import json
         with tempfile.TemporaryDirectory() as root:
             build = os.path.join(root, "build")
+            gate = os.path.join(root, "gate")
             runs = []
-            for name, delay in (("a", 1.5), ("b", 0)):
+            for name in ("a", "b"):
                 tmp = os.path.join(root, name)
                 os.mkdir(tmp)
-                args, env = recipe(tmp, publish=True, build=build, delay=delay)
+                args, env = recipe(tmp, publish=True, build=build, gate=gate if name == "a" else None)
                 runs.append((tmp, subprocess.Popen(args, cwd=REPO, env=env, stdout=subprocess.PIPE,
                                                    stderr=subprocess.STDOUT, text=True)))
-                time.sleep(0.5)
-            logs = []
-            for tmp, proc in runs:
+                if name == "a":
+                    # Run a is held in its listener before it binds.
+                    reached = lambda: open(gate + ".reached").read()
+                    if not within(60, reached):
+                        runs[0][1].kill()
+                        self.fail("the first rehearsal never reached its listener")
+            outs = {}
+            # Run b publishes and finishes while a is held; only then is a
+            # released, so the first listener binds after the second published.
+            for tmp, proc in reversed(runs):
                 try:
-                    out, _ = proc.communicate(timeout=60)
+                    outs[tmp], _ = proc.communicate(timeout=60)
                 except subprocess.TimeoutExpired:
-                    proc.kill()
+                    for _, p in runs:
+                        p.kill()
                     self.fail("a rehearsal waited on a listener no harness reached")
+                if proc is runs[1][1]:
+                    release = lambda: open(gate, "w").close()
+                    if not within(60, release):
+                        runs[0][1].kill()
+                        self.fail("the first rehearsal left its listener before it was released")
+            logs = []
+            for tmp, _ in runs:
+                out = outs[tmp]
                 self.assertIn("harness rc=3", out)
                 logs += [ln.rsplit("(log: ", 1)[1] for ln in out.splitlines() if "harness rc=" in ln]
                 with open(os.path.join(tmp, "enrol.json")) as f:
