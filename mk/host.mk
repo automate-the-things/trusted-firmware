@@ -199,7 +199,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_stage_marked.c test/unit/test_ota_begin_budget.c test/unit/test_esp_ota.c test/unit/test_esp_wire.c test/unit/test_esp_wire_auth.c test/unit/test_esp_app_ota.c test/unit/test_esp_prov_uds_mutate.c \
                             test/unit/test_storage_2560.c test/unit/test_otactl_floor_mutate.c test/unit/test_sha256_small.c \
                             test/unit/test_deviceid_p256.c test/unit/test_deviceid_p256_mutate.c test/unit/test_provision_uds.c test/unit/test_provision_uds_mutate.c \
-                            test/unit/test_esp_crypto_hmac_p256.c test/unit/test_esp_board.c \
+                            test/unit/test_esp_crypto_hmac_p256.c test/unit/test_esp_alias_hmac_p256.c test/unit/test_esp_board.c \
                             test/unit/test_esp_hal_eeprom.c \
                             test/unit/test_soft_id_p256.c test/unit/test_dice_evidence.c test/unit/test_dice_service.c \
                             test/unit/test_attest_root.c, \
@@ -1569,6 +1569,20 @@ $(HOST_DIR)/test_esp_crypto_hmac_p256: test/unit/test_esp_crypto_hmac_p256.c \
                                        src/proto/crc16.c src/proto/crc16_update.c \
                                        $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/mock/esp32 -o $@ $^ $(EXTRA_LDFLAGS)
+# The P4's alias certificate (#48, device-attest-01): ATTEST_CERT and
+# ATTEST_CSR through alias.c and csr.c over the same hmac-p256 provider, the
+# subject key and the signer the DeviceID of the faked UDS.
+$(HOST_DIR)/test_esp_alias_hmac_p256: test/unit/test_esp_alias_hmac_p256.c \
+                                      src/hal/esp32/crypto_hmac_p256.c src/crypto/deviceid_p256.c \
+                                      src/caps/alias.c src/caps/tmpl.c src/caps/uccs.c src/caps/csr.c \
+                                      src/caps/attest.c src/core/reader.c src/core/writer.c \
+                                      src/core/platform_id.c boot/boot_platform.c \
+                                      src/crypto/sha256.c src/core/handoff.c src/core/handoff_seed_none.c \
+                                      src/core/secure_zero.c boot/boot_handoff.c \
+                                      src/proto/crc16.c src/proto/crc16_update.c \
+                                      $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
+	    -Itest/mock/esp32 -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 # The P4's operator session (row #606): auth_session.c over that provider, the
 # operator key bound to the faked UDS (docs/multi-arch/esp32-p4-design.md 2.5).
 $(HOST_DIR)/test_esp_opsess: test/unit/test_esp_opsess.c src/core/auth_session.c \
@@ -1889,6 +1903,7 @@ $(HOST_DIR)/test_esp_hmac_p256_mutate: test/unit/test_esp_hmac_p256_mutate.c \
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 -Itest/mock/esp32/hmac \
 	    -Itest/mock/esp32 -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_hmac_p256_mutate
+HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_alias_hmac_p256
 
 # src/hal/avr one unit at a time (#163): register-level over test/mock/avr_regs's
 # <avr/...> and <util/...> stand-ins, which each suite implements, with
