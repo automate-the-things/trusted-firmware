@@ -72,11 +72,6 @@ const (
 	// notSecure, and with no DeviceID given the registry takes the device's
 	// own (deviceIDFromAttestation). Unset, a soft root is refused.
 	envSoftRoot = "TFW_HW_SOFT_ROOT"
-	// envListenReady is a path (a file or a FIFO) a TCP run writes the port
-	// it listens on to, in decimal and a newline, once it listens: a caller
-	// that names port 0 learns the port the kernel bound and hands it to the
-	// board (make integration-test-boot-enrol). Unset, nothing is written.
-	envListenReady = "TFW_HW_LISTEN_READY"
 	// envAppReference is the board's application reference as its
 	// provisioning record holds it: the hex of the 32-byte measurements claim
 	// (273) of the approved image, recorded at provisioning
@@ -109,6 +104,21 @@ type enrollTarget struct {
 	// permitted is the relying party's policy: none by default, notSecure
 	// when the run is asked to admit a soft root.
 	permitted dice.OperationalFlags
+	// expectSoftRoot is set when the registry takes the device's own DeviceID
+	// (deviceIDFromAttestation): nothing provisioned anchors the key, so the
+	// run passes only on a software root (softRootVerdict). A soft-root run
+	// with a provisioned DeviceID admits either root: a CRYPTO=auto board
+	// whose element answers enrols on its hardware root (docs/SPEC.md #55).
+	expectSoftRoot bool
+}
+
+// rootVerdict is softRootVerdict for a target that expects a software root,
+// and nil for any other: a pinned DeviceID anchors either root.
+func (tg enrollTarget) rootVerdict(verified *deviceattest01.VerifiedAttestation) error {
+	if !tg.expectSoftRoot {
+		return nil
+	}
+	return softRootVerdict(verified)
 }
 
 // enrollTargets is the operator's board when one is named, else the
@@ -123,11 +133,13 @@ func enrollTargets(t *testing.T) []enrollTarget {
 	var permitted dice.OperationalFlags
 	operatorID := operatorDeviceID
 	operatorPin := func(t *testing.T) *ecdsa.PublicKey { return operatorDeviceID(t, nil) }
+	operatorSoft := false
 	if soft {
 		permitted = softRootPermitted
 		if os.Getenv(envDeviceID) == "" {
 			operatorID = deviceIDFromAttestation
 			operatorPin = nil
+			operatorSoft = true
 		}
 	}
 	if os.Getenv(envACMEDirectory) != "" && os.Getenv(envDeviceID) == "" {
@@ -143,19 +155,21 @@ func enrollTargets(t *testing.T) []enrollTarget {
 			return factoryApplicationReference(t, startSoftSerial, softRootPermitted, nil)
 		}
 		return []enrollTarget{{
-			name:         "tfwsim-auto-serial",
-			transport:    "serial",
-			open:         startSoftSerial,
-			deviceID:     deviceIDFromAttestation,
-			appReference: softReference,
-			permitted:    permitted,
+			name:           "tfwsim-auto-serial",
+			transport:      "serial",
+			open:           startSoftSerial,
+			deviceID:       deviceIDFromAttestation,
+			appReference:   softReference,
+			permitted:      permitted,
+			expectSoftRoot: true,
 		}, {
-			name:         "tfwsim-auto-tcp",
-			transport:    "tcp",
-			open:         startSoftEthernet,
-			deviceID:     deviceIDFromAttestation,
-			appReference: softReference,
-			permitted:    permitted,
+			name:           "tfwsim-auto-tcp",
+			transport:      "tcp",
+			open:           startSoftEthernet,
+			deviceID:       deviceIDFromAttestation,
+			appReference:   softReference,
+			permitted:      permitted,
+			expectSoftRoot: true,
 		}}
 	}
 	if spec == "" {
@@ -186,23 +200,25 @@ func enrollTargets(t *testing.T) []enrollTarget {
 	}
 	if _, _, err := net.SplitHostPort(spec); err == nil {
 		return []enrollTarget{{
-			name:         "operator-tcp",
-			transport:    "tcp",
-			open:         func(t *testing.T) *tfw.Device { return acceptTCPBoard(t, spec) },
-			deviceID:     operatorID,
-			pinned:       operatorPin,
-			appReference: operatorApplicationReference,
-			permitted:    permitted,
+			name:           "operator-tcp",
+			transport:      "tcp",
+			open:           func(t *testing.T) *tfw.Device { return acceptTCPBoard(t, spec) },
+			deviceID:       operatorID,
+			pinned:         operatorPin,
+			appReference:   operatorApplicationReference,
+			permitted:      permitted,
+			expectSoftRoot: operatorSoft,
 		}}
 	}
 	return []enrollTarget{{
-		name:         "operator-serial",
-		transport:    "serial",
-		open:         func(t *testing.T) *tfw.Device { return openSerialBoard(t, spec) },
-		deviceID:     operatorID,
-		pinned:       operatorPin,
-		appReference: operatorApplicationReference,
-		permitted:    permitted,
+		name:           "operator-serial",
+		transport:      "serial",
+		open:           func(t *testing.T) *tfw.Device { return openSerialBoard(t, spec) },
+		deviceID:       operatorID,
+		pinned:         operatorPin,
+		appReference:   operatorApplicationReference,
+		permitted:      permitted,
+		expectSoftRoot: operatorSoft,
 	}}
 }
 
@@ -331,9 +347,7 @@ func acceptTCPBoard(t *testing.T, addr string) *tfw.Device {
 	}
 	raw, err := net.Listen("tcp", addr)
 	require.NoError(t, err, "listening on %s", addr)
-	if path := os.Getenv(envListenReady); path != "" {
-		require.NoError(t, publishListenPort(path, raw.Addr()), "%s", envListenReady)
-	}
+	t.Log(listeningLine(raw.Addr()))
 	ln := tfw.NewListener(raw)
 	t.Cleanup(func() { _ = ln.Close() })
 	require.NoError(t, raw.(*net.TCPListener).SetDeadline(time.Now().Add(connectWait)))
@@ -344,22 +358,18 @@ func acceptTCPBoard(t *testing.T, addr string) *tfw.Device {
 	return eth.Device
 }
 
-// publishListenPort writes the port a listener bound to path (envListenReady).
-// The listener is up before this runs, so a board told this port connects.
-func publishListenPort(path string, addr net.Addr) error {
-	tcp, ok := addr.(*net.TCPAddr)
-	if !ok {
-		return fmt.Errorf("listening on a %T, not TCP", addr)
+// listeningPrefix starts the line a TCP run logs once it listens, the bound
+// port after it. A run that names port 0 learns the port from its own output
+// (make integration-test-boot-enrol reads it from the child's log): the run
+// writes no file.
+const listeningPrefix = "hw-enroll listening on port "
+
+// listeningLine is that line for the listener's address.
+func listeningLine(addr net.Addr) string {
+	if tcp, ok := addr.(*net.TCPAddr); ok {
+		return fmt.Sprintf("%s%d", listeningPrefix, tcp.Port)
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
-	}
-	if _, err := fmt.Fprintf(f, "%d\n", tcp.Port); err != nil {
-		_ = f.Close()
-		return err
-	}
-	return f.Close()
+	return fmt.Sprintf("hw-enroll listening on %s", addr)
 }
 
 func operatorDeviceID(t *testing.T, _ *diceElement) *ecdsa.PublicKey {
@@ -506,9 +516,7 @@ func newRunEnrollment(t *testing.T, target enrollTarget, element *diceElement) *
 		client: local.client,
 		verdict: func(t *testing.T) string {
 			require.NoError(t, local.verifier.Refusal())
-			if target.permitted.NotSecure {
-				require.NoError(t, softRootVerdict(local.verifier.Verified()))
-			}
+			require.NoError(t, target.rootVerdict(local.verifier.Verified()))
 			return "accepted by go-xkms deviceattest01.TrustAnchorVerifier (DICE, device-signed leaf, " + how + ")"
 		},
 		issuer: local.issuer,
@@ -704,28 +712,25 @@ func runHardwareEnrollment(t *testing.T) []*runRecord {
 	return records
 }
 
-// TestEnrollTargetsTransportFromDevice pins the rule `make hw-enroll` documents:
-// the form of DEVICE picks the transport, and an unset DEVICE runs the
-// simulator over both.
-// TestPublishListenPortNamesTheBoundPort: a run told to listen on port 0
-// writes the port the kernel bound, and a dial to that port reaches the
-// listener (make integration-test-boot-enrol hands it to the harness).
-func TestPublishListenPortNamesTheBoundPort(t *testing.T) {
+// TestListeningLineNamesTheBoundPort: a run told to listen on port 0 logs the
+// port the kernel bound, and a dial to that port reaches the listener (make
+// integration-test-boot-enrol reads it from the run's own output).
+func TestListeningLineNamesTheBoundPort(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
-	path := filepath.Join(t.TempDir(), "listen-ready")
-	require.NoError(t, publishListenPort(path, ln.Addr()))
-	written, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.True(t, strings.HasSuffix(string(written), "\n"), "%q", written)
-	port := strings.TrimSuffix(string(written), "\n")
+	line := listeningLine(ln.Addr())
+	require.True(t, strings.HasPrefix(line, listeningPrefix), "%q", line)
+	port := strings.TrimPrefix(line, listeningPrefix)
 	require.Equal(t, fmt.Sprint(ln.Addr().(*net.TCPAddr).Port), port)
 	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", port))
-	require.NoError(t, err, "nothing listens on the published port")
+	require.NoError(t, err, "nothing listens on the logged port")
 	_ = conn.Close()
 }
 
+// TestEnrollTargetsTransportFromDevice pins the rule `make hw-enroll` documents:
+// the form of DEVICE picks the transport, and an unset DEVICE runs the
+// simulator over both.
 func TestEnrollTargetsTransportFromDevice(t *testing.T) {
 	for _, tc := range []struct {
 		device string

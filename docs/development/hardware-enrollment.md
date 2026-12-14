@@ -164,7 +164,7 @@ with no local anchor it refuses the version-2 claims set
 | `APP_REFERENCE` | the in-process server only. The approved image's 32-byte application reference, in hex: `app_evidence` from `tfwctl -json <port> attest-cert <nonce>` (above). Passed as `TFW_HW_APP_REFERENCE`; missing or not 32 bytes fails the run |
 | `ACME_DIRECTORY` | an external ACME directory URL. Unset, the in-process server |
 | `ACME_ROOTS` | a PEM file of the roots the directory's TLS chains to |
-| `SOFT_ROOT` | `1` admits a soft root (#7): the relying party permits `notSecure`, which a soft root's alias certificate sets, and with no `DEVICEID` the in-process registry takes the DeviceID the device attests on the run's connection, trust on first use, since a soft root has no `tfwprov` provisioning. Unset, a soft root is refused. Any other value fails the run |
+| `SOFT_ROOT` | `1` admits a soft root (#7): the relying party permits `notSecure`, which a soft root's alias certificate sets, and with no `DEVICEID` the in-process registry takes the DeviceID the device attests on the run's connection, trust on first use, since a soft root has no `tfwprov` provisioning; that run passes only on a software root (the alias certificate classifies as software-rooted and its signed flags carry `notSecure`). With a provisioned `DEVICEID` the pin anchors the chain, so either root enrols: a `CRYPTO=auto` board whose secure element answers enrols on its hardware root. Unset, a soft root is refused. Any other value fails the run |
 | `BOOT_WAIT` | serial only. How long to wait for the board's BOOT event after the port opens (Go duration). Raise it for a `BOOT_MEASURE=atecc608a` boot |
 | `CONNECT_WAIT` | TCP only. How long to wait for the board to connect (Go duration). Default `1m` |
 | `HW_ENROLL_RECORDS` | where the record goes. Default `docs/development/enrollment-runs` |
@@ -231,4 +231,4 @@ On a run with no `TFW_HW_DEVICE` the TCP target is `tfwsim.StartElementEthernet`
 simulator boots with a network block whose endpoint is a loopback listener,
 dials it, and is enrolled over that connection. Its record says `tcp`.
 
-`make integration-test-boot-enrol` runs `make hw-enroll DEVICE=127.0.0.1:0 SOFT_ROOT=1 LISTEN_READY=<file>` against the soft-root Mega under simavr: the listener binds a port the kernel picks and writes it to `<file>` (`TFW_HW_LISTEN_READY`), and the recipe bridges the simulated device's TCP connection to that port (#55): a rehearsal of the bench run, not a board record.
+`make integration-test-boot-enrol` runs `make hw-enroll DEVICE=127.0.0.1:0 SOFT_ROOT=1` against the soft-root Mega under simavr: the listener binds a port the kernel picks and logs `hw-enroll listening on port <n>`, which the recipe reads from that run's own log (each invocation has its own directory under `build/integration/boot-enrol`), and the recipe bridges the simulated device's TCP connection to that port (#55): a rehearsal of the bench run, not a board record.
