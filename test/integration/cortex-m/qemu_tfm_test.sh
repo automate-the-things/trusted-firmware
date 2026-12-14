@@ -5,10 +5,14 @@
 # TF-M v2.3.1 on QEMU's mps2-an521 (#608 slice 2, ruling 1024 (a)): BL2
 # (MCUboot) verifies and boots the signed secure image, TF-M prints its
 # "Booting TF-M" banner and enters the non-secure image, and the non-secure
-# application prints its first line. TF-M is built out of tree by
-# scripts/tfm-build.sh (mk/arch/tfm-targets.mk tfm-qemu-test).
+# application prints <ns-marker>. Our NS application (src/tz/tfm/ns) writes
+# the DICE partition's report before its marker (#608 slice 3): no report line
+# may be a FAIL, and <check>, given, is run on the UART log
+# (xkms/cmd/tfw-dice-check: the alias certificate against go-xkms's dice
+# verifier). TF-M is built out of tree by scripts/tfm-build.sh
+# (mk/arch/tfm-targets.mk tfm-qemu-test).
 #
-#   qemu_tfm_test.sh <dir> <ns-marker>
+#   qemu_tfm_test.sh <dir> <ns-marker> [<check>]
 #
 # <dir> holds bl2.axf and load.txt, one "<file> <address>" line per signed
 # image QEMU loads into flash (tfm-build.sh writes it from TF-M's flash
@@ -21,6 +25,7 @@ set -eu
 
 dir=$1
 ns_marker=$2
+check=${3:-}
 qemu=${QEMU:-qemu-system-arm}
 timeout=${TFM_QEMU_TIMEOUT:-120}
 log=$dir/tfm.uart.log
@@ -80,4 +85,12 @@ fi
 if grep -qa 'FATAL ERROR\|HardFault\|panic' "$log"; then
     fail "a fault on the way to the non-secure image"
 fi
-echo "qemu_tfm_test: green (BL2, TF-M secure image, non-secure '$ns_marker')"
+if grep -qaF 'tfw-ns: dice FAIL' "$log"; then
+    fail "the non-secure application's DICE report failed"
+fi
+what="non-secure '$ns_marker'"
+if [ -n "$check" ]; then
+    "$check" "$log" || fail "the DICE report did not check ($check)"
+    what="$what, DICE report checked"
+fi
+echo "qemu_tfm_test: green (BL2, TF-M secure image, $what)"
