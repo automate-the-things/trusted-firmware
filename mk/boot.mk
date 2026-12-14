@@ -1356,38 +1356,37 @@ integration-test-boot:
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-identity CRYPTO=soft
 
 ## integration-test-boot-enrol: the soft-root Mega under simavr enrols through `make hw-enroll` over a loopback TCP bridge (#55; a rehearsal, not the board proof)
-# hw-enroll listens on loopback as the bench host does and runs as this recipe's own child, its output in BOOT_ENROL_LOG; the harness's net-bridge mode boots the soft row with an auto image and no element (so the soft root answers) and carries its TCP connection to that port. The target fails unless both pass.
+# hw-enroll listens on loopback as the bench host does and runs as this recipe's own child, its output in the invocation's own log (below); the harness's net-bridge mode boots the soft row with an auto image and no element (so the soft root answers) and carries its TCP connection to that port. The target fails unless both pass.
 # BOOT_ENROL_HW_VARS are command-line variables of the hw-enroll make, so they beat a bench environment's ACME_DIRECTORY/ACME_ROOTS/DEVICEID: the rehearsal enrols against the e2e test's in-process ACME server only, never an external one (docs/SPEC.md row #55 keeps it apart from control-plane enrolment).
 # hw-enroll runs in its own session (setsid), so a harness failure or an interrupt kills it and its go test at once instead of leaving the listener in CONNECT_WAIT (scripts/test_boot_enrol_target.py).
-# The port is the listener's own, never a setting: hw-enroll binds 127.0.0.1:0 and writes the port the kernel gave it, with a newline, to BOOT_ENROL_READY (LISTEN_READY, mk/go.mk) once it listens; the recipe waits for that line and hands it to the harness, so no other process can take the port in between (Codex round 3). If hw-enroll exits before it publishes, the recipe fails at once with its log.
+# The port is the listener's own, never a setting: hw-enroll binds 127.0.0.1:0 and its go test logs "hw-enroll listening on port <n>" once it listens (xkms/e2e listeningLine); the recipe waits for that line in its own log and hands the port to the harness, so no other process can take the port in between (Codex round 3) and hw-enroll writes no file of a caller's choosing (#1607). If hw-enroll exits before it logs the port, the recipe fails at once with its log.
+# Each invocation has its own directory under BOOT_ENROL_DIR (mktemp): its log and run records, so two rehearsals in one BUILD_DIR never read each other's port or write one log (#1607).
 BOOT_ENROL_DIR  := $(BUILD_DIR)/integration/boot-enrol
-BOOT_ENROL_LOG  := $(BOOT_ENROL_DIR)/hw-enroll.log
-BOOT_ENROL_READY := $(BOOT_ENROL_DIR)/listen-ready
+BOOT_ENROL_PORT_SED := 's/^.*hw-enroll listening on port \([0-9][0-9]*\)$$/\1/p'
 BOOT_ENROL_HW_VARS = SOFT_ROOT=1 CONNECT_WAIT=30m \
-                     ACME_DIRECTORY= ACME_ROOTS= DEVICEID= HW_ENROLL_RECORDS=$(BOOT_ENROL_DIR)/records
+                     ACME_DIRECTORY= ACME_ROOTS= DEVICEID=
 integration-test-boot-enrol:
 	@mkdir -p $(BOOT_ENROL_DIR)
-	@rm -f $(BOOT_ENROL_READY); \
-	 GOFLAGS='$(GOFLAGS) -timeout=60m' setsid $(MAKE) --no-print-directory hw-enroll DEVICE=127.0.0.1:0 LISTEN_READY=$(BOOT_ENROL_READY) \
-	   $(BOOT_ENROL_HW_VARS) > $(BOOT_ENROL_LOG) 2>&1 & enrol=$$!; \
+	@run=$$(mktemp -d $(abspath $(BOOT_ENROL_DIR))/run.XXXXXX) || exit 1; log=$$run/hw-enroll.log; \
+	 GOFLAGS='$(GOFLAGS) -timeout=60m' setsid $(MAKE) --no-print-directory hw-enroll DEVICE=127.0.0.1:0 \
+	   $(BOOT_ENROL_HW_VARS) HW_ENROLL_RECORDS=$$run/records > $$log 2>&1 & enrol=$$!; \
 	 trap 'kill -TERM -- -$$enrol 2>/dev/null || kill -TERM $$enrol 2>/dev/null; wait $$enrol; exit 130' INT TERM; \
 	 port=; \
-	 until [ -s $(BOOT_ENROL_READY) ] && read -r port < $(BOOT_ENROL_READY) && [ -n "$$port" ]; do \
+	 until port=$$(sed -n $(BOOT_ENROL_PORT_SED) $$log | head -n 1) && [ -n "$$port" ]; do \
 	   if ! kill -0 $$enrol 2>/dev/null; then \
-	     wait $$enrol; enrolled=$$?; trap - INT TERM; tail -n 40 $(BOOT_ENROL_LOG); \
-	     echo "integration-test-boot-enrol: hw-enroll exited (rc=$$enrolled) before it published its port (log: $(BOOT_ENROL_LOG))"; exit 1; \
+	     port=$$(sed -n $(BOOT_ENROL_PORT_SED) $$log | head -n 1); [ -n "$$port" ] && break; \
+	     wait $$enrol; enrolled=$$?; trap - INT TERM; tail -n 40 $$log; \
+	     echo "integration-test-boot-enrol: hw-enroll exited (rc=$$enrolled) before it published its port (log: $$log)"; exit 1; \
 	   fi; \
 	   sleep 0.2; \
 	 done; \
-	 case $$port in *[!0-9]*) kill -TERM -- -$$enrol 2>/dev/null || kill -TERM $$enrol 2>/dev/null; wait $$enrol; \
-	   echo "integration-test-boot-enrol: hw-enroll published no port: '$$port'"; exit 1;; esac; \
 	 TFW_SIMAVR_NET_PEER=$$port $(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-bridge CRYPTO=auto; \
 	 harness=$$?; \
 	 if [ $$harness -ne 0 ]; then kill -TERM -- -$$enrol 2>/dev/null || kill -TERM $$enrol 2>/dev/null; fi; \
 	 wait $$enrol; enrolled=$$?; trap - INT TERM; \
-	 tail -n 40 $(BOOT_ENROL_LOG); \
-	 echo "integration-test-boot-enrol: harness rc=$$harness, hw-enroll rc=$$enrolled (log: $(BOOT_ENROL_LOG))"; \
+	 tail -n 40 $$log; \
+	 echo "integration-test-boot-enrol: harness rc=$$harness, hw-enroll rc=$$enrolled (log: $$log)"; \
 	 test $$harness -eq 0 && test $$enrolled -eq 0
 
 ## p256-stages-run: the soft root's ATTEST_CERT mint on the 2560 under simavr, cycles per stage (#55 slice 3)
@@ -1403,10 +1402,13 @@ P256_STAGES_INC      := -Isrc/crypto -Isrc/crypto/soft -Isrc/core -Isrc/caps -Ii
 UECC_INCLUDED        := $(wildcard src/third_party/micro-ecc/*.h src/third_party/micro-ecc/*.inc)
 # The bench images' marker: GPIOR0 on the 2560 (I/O 0x1E, data address 0x3E), named here so test/bench spells no AVR header (lint-arch-leak).
 BENCH_MARK_DEFS      := -DTFW_BENCH_MARK_ADDR=0x3E
+# The compiler lists the headers the probe's sources include (-MM) in p256_stages.elf.d, read back below: a change to a production header the mint uses (src/caps/alias_tmpl_v1.h's template lengths, say) rebuilds the image, so a repeated run never reports a stale image's timings (#1607). -MP keeps a header that was removed from failing the make.
 ifeq ($(BOARD),atmega2560)
 $(P256_STAGES_DIR)/p256_stages.elf: $(P256_STAGES_SRCS) $(UECC_INCLUDED)
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) $(P256_STAGES_INC) -o $@ $(P256_STAGES_SRCS)
+	@$(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) $(P256_STAGES_INC) -MM -MP -MT $@ $(P256_STAGES_SRCS) > $@.d.tmp && mv $@.d.tmp $@.d
+-include $(P256_STAGES_DIR)/p256_stages.elf.d
 endif
 $(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c test/integration/simavr/p256_stages_budget.h
 	@mkdir -p $(dir $@)

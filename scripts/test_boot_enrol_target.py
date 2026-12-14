@@ -13,6 +13,7 @@ import select
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 
@@ -22,7 +23,7 @@ REPO = os.path.dirname(HERE)
 SCRUB = ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "MAKEOVERRIDES", "BOARD", "CRYPTO", "ETH", "DEVICE")
 
 STUB = """#!%s
-import json, os, socket, subprocess, sys
+import json, os, socket, subprocess, sys, time
 out = os.environ["STUB_OUT"]
 args = sys.argv[1:]
 if "hw-enroll" in args:
@@ -30,15 +31,20 @@ if "hw-enroll" in args:
         json.dump({"args": args}, f)
     if os.environ.get("STUB_PUBLISH") != "1":
         sys.exit(4)  # a listener that fails before it binds: nothing published
+    gate = os.environ.get("STUB_GATE")
+    if gate:  # a slow go test build: held until the test opens the gate
+        with open(gate + ".reached", "w") as f:  # FIFO: tells the test it is held
+            f.write("1")
+        with open(gate) as f:  # FIFO: blocks until the test releases it
+            f.read()
     device = [a[len("DEVICE="):] for a in args if a.startswith("DEVICE=")][-1]
     host, port = device.rsplit(":", 1)
     ln = socket.socket()
     ln.bind((host, int(port)))  # port 0: the kernel picks, as net.Listen does
     ln.listen(1)
     bound = ln.getsockname()[1]
-    ready = [a[len("LISTEN_READY="):] for a in args if a.startswith("LISTEN_READY=")][-1]
-    with open(ready, "w") as f:
-        f.write("%%d\\n" %% bound)
+    # go test -v streams the run's t.Log line (xkms/e2e listeningLine) to the recipe's log.
+    print("    hw_enroll_test.go:1: hw-enroll listening on port %%d" %% bound, flush=True)
     child = subprocess.Popen(["sleep", "300"])
     with open(os.path.join(out, "enrol.json"), "w") as f:
         json.dump({"args": args, "child": child.pid, "bound": bound}, f)
@@ -69,9 +75,17 @@ def exits_within(pid, seconds):
         os.close(fd)
 
 
-def run_recipe(tmp, publish, timeout):
-    """Runs integration-test-boot-enrol with MAKE pointed at the stub, in a
-    bench environment that names an external ACME server and a device."""
+def within(seconds, fn):
+    """Runs fn (a blocking FIFO open) and waits for it to return, failing
+    after seconds: the wait is on fn's event, the bound only catches a hang."""
+    done = threading.Event()
+    threading.Thread(target=lambda: (fn(), done.set()), daemon=True).start()
+    return done.wait(seconds)
+
+
+def recipe(tmp, publish, build=None, gate=None):
+    """The integration-test-boot-enrol command with MAKE pointed at the stub,
+    in a bench environment that names an external ACME server and a device."""
     stub = os.path.join(tmp, "make-stub")
     with open(stub, "w") as f:
         f.write(STUB % sys.executable)
@@ -81,12 +95,22 @@ def run_recipe(tmp, publish, timeout):
     env.update(STUB_OUT=tmp, STUB_PUBLISH="1" if publish else "0",
                ACME_DIRECTORY="https://acme.example.invalid/directory",
                ACME_ROOTS="/nonexistent/roots.pem", DEVICEID="04" + "11" * 64)
+    env.pop("STUB_GATE", None)
+    if gate:
+        os.mkfifo(gate)
+        os.mkfifo(gate + ".reached")
+        env["STUB_GATE"] = gate
     # BOOT_ENROL_PORT is no setting (Codex round 2): a caller's value must
     # not reach either side.
-    return subprocess.run(["make", "--no-print-directory", "integration-test-boot-enrol",
-                           "MAKE=" + stub, "BUILD_DIR=" + os.path.join(tmp, "build"),
-                           "BOOT_ENROL_PORT=1"],
-                          cwd=REPO, env=env, capture_output=True, text=True, timeout=timeout)
+    args = ["make", "--no-print-directory", "integration-test-boot-enrol",
+            "MAKE=" + stub, "BUILD_DIR=" + (build or os.path.join(tmp, "build")),
+            "BOOT_ENROL_PORT=1"]
+    return args, env
+
+
+def run_recipe(tmp, publish, timeout):
+    args, env = recipe(tmp, publish)
+    return subprocess.run(args, cwd=REPO, env=env, capture_output=True, text=True, timeout=timeout)
 
 
 class TestBootEnrolTarget(unittest.TestCase):
@@ -110,8 +134,9 @@ class TestBootEnrolTarget(unittest.TestCase):
             # The listener binds port 0 itself (Codex round 3): no port is
             # picked, released and handed over before it listens.
             self.assertEqual(["DEVICE=127.0.0.1:0"], [a for a in args if a.startswith("DEVICE=")])
-            self.assertTrue([a for a in args if a.startswith("LISTEN_READY=") and len(a) > len("LISTEN_READY=")],
-                            "hw-enroll was given no readiness file: %r" % args)
+            # The port comes back through hw-enroll's own output (#1607): it
+            # is given no file to write.
+            self.assertEqual([], [a for a in args if a.startswith("LISTEN_READY=")], args)
             with open(os.path.join(tmp, "peer")) as f:
                 peer = f.read()
             self.assertEqual(str(enrol["bound"]), peer, "the harness was not given the port the listener bound")
@@ -134,6 +159,53 @@ class TestBootEnrolTarget(unittest.TestCase):
             with open(os.path.join(tmp, "enrol.json")) as f:
                 self.assertIn("DEVICE=127.0.0.1:0", json.load(f)["args"])
 
+    def test_concurrent_rehearsals_each_reach_their_own_listener(self):
+        """Two rehearsals in one BUILD_DIR (#1607): the first listener binds
+        late, after the second has published, and each harness is still handed
+        its own listener's port, each run writing its own log."""
+        import json
+        with tempfile.TemporaryDirectory() as root:
+            build = os.path.join(root, "build")
+            gate = os.path.join(root, "gate")
+            runs = []
+            for name in ("a", "b"):
+                tmp = os.path.join(root, name)
+                os.mkdir(tmp)
+                args, env = recipe(tmp, publish=True, build=build, gate=gate if name == "a" else None)
+                runs.append((tmp, subprocess.Popen(args, cwd=REPO, env=env, stdout=subprocess.PIPE,
+                                                   stderr=subprocess.STDOUT, text=True)))
+                if name == "a":
+                    # Run a is held in its listener before it binds.
+                    reached = lambda: open(gate + ".reached").read()
+                    if not within(60, reached):
+                        runs[0][1].kill()
+                        self.fail("the first rehearsal never reached its listener")
+            outs = {}
+            # Run b publishes and finishes while a is held; only then is a
+            # released, so the first listener binds after the second published.
+            for tmp, proc in reversed(runs):
+                try:
+                    outs[tmp], _ = proc.communicate(timeout=60)
+                except subprocess.TimeoutExpired:
+                    for _, p in runs:
+                        p.kill()
+                    self.fail("a rehearsal waited on a listener no harness reached")
+                if proc is runs[1][1]:
+                    release = lambda: open(gate, "w").close()
+                    if not within(60, release):
+                        runs[0][1].kill()
+                        self.fail("the first rehearsal left its listener before it was released")
+            logs = []
+            for tmp, _ in runs:
+                out = outs[tmp]
+                self.assertIn("harness rc=3", out)
+                logs += [ln.rsplit("(log: ", 1)[1] for ln in out.splitlines() if "harness rc=" in ln]
+                with open(os.path.join(tmp, "enrol.json")) as f:
+                    bound = json.load(f)["bound"]
+                with open(os.path.join(tmp, "peer")) as f:
+                    self.assertEqual(str(bound), f.read(), "a harness was handed another rehearsal's port")
+            self.assertEqual(2, len(set(logs)), "the rehearsals shared a log: %r" % logs)
+
 
 class TestP256StagesSettings(unittest.TestCase):
     def test_no_caller_threshold_reaches_the_probe(self):
@@ -151,6 +223,41 @@ class TestP256StagesSettings(unittest.TestCase):
         self.assertTrue(line, run.stdout)
         self.assertNotIn("98765", line[-1])
         self.assertTrue(line[-1].rstrip().endswith("p256_stages.elf"), line[-1])
+
+
+    def test_a_header_the_probe_includes_rebuilds_the_image(self):
+        """The probe's ELF rule records the headers its sources include
+        (-MM, #1607) and reads them back: an image older than such a header
+        is out of date, so p256-stages-run never times a stale image."""
+        env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+        with tempfile.TemporaryDirectory() as tmp:
+            build = os.path.join(tmp, "build")
+            show = subprocess.run(["make", "-n", "--no-print-directory", "BOARD=atmega2560",
+                                   "p256-stages-exec", "BUILD_DIR=" + build],
+                                  cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(0, show.returncode, show.stdout + show.stderr)
+            deps = [ln for ln in show.stdout.splitlines() if " -MM " in ln and "p256_stages.elf" in ln]
+            self.assertTrue(deps, "the ELF rule records no header dependencies:\n" + show.stdout)
+            elf = deps[-1].split(" -MT ", 1)[1].split(" ", 1)[0]
+            os.makedirs(os.path.dirname(elf))
+            with open(elf, "w"):
+                pass
+            header = os.path.join(tmp, "alias_tmpl_v1.h")
+            with open(header, "w"):
+                pass
+            with open(elf + ".d", "w") as f:
+                f.write("%s: %s\n%s:\n" % (elf, header, header))
+            ahead = time.time() + 60
+            os.utime(header, (ahead, ahead))
+            q = subprocess.run(["make", "-q", "--no-print-directory", "BOARD=atmega2560", elf,
+                                "BUILD_DIR=" + build],
+                               cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(1, q.returncode, "an image older than a header it includes is up to date: " + q.stdout + q.stderr)
+            os.utime(header, (ahead - 3600, ahead - 3600))
+            q = subprocess.run(["make", "-q", "--no-print-directory", "BOARD=atmega2560", elf,
+                                "BUILD_DIR=" + build],
+                               cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(0, q.returncode, "the image is rebuilt with nothing newer: " + q.stdout + q.stderr)
 
 
 class TestBootHarnessLauncher(unittest.TestCase):
