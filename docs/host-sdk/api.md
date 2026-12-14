@@ -283,7 +283,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.CmdHSMHeartbeat`, `tfw.CmdHSMReport`, `tfw.CmdHSMVerdict`, `tfw.CmdHSMSelect`, `tfw.CmdHSMLoad` | `const Cmd` 0x76…0x7A | The HSM self-defence channel -- docs/hsm-self-defence/; answered only by an image built with the channel, any other answers StatusErrUnknownCmd. |
 | `tfw.CmdHSMRecordRead` | `const Cmd` 0x7C | The A6 record read back, one entry per call: `[index:1]` -> `[count:1][dropped:2][at:4][kind:1][what:1][result:1]`. On the same channel, so the same image; 0x7B is PROV_WRITE_PUBKEY. |
 | `tfw.CryptoTier` | `type CryptoTier uint8` | How strong the device's root of trust is. |
-| `tfw.CryptoNone`, `tfw.CryptoSoftware`, `tfw.CryptoSecureElement`, `tfw.CryptoTPM2` | `const CryptoTier` 0…3 | The crypto tiers, numbered as TFW_CRYPTO_* in include/tfw/types.h. |
+| `tfw.CryptoNone`, `tfw.CryptoSoftware`, `tfw.CryptoSecureElement`, `tfw.CryptoTPM2`, `tfw.CryptoTrustZone`, `tfw.CryptoSoCEnclave` | `const CryptoTier` 0…5 | The crypto tiers, numbered as TFW_CRYPTO_* in include/tfw/types.h. |
 | `tfw.CryptoTier.String` | `func (c CryptoTier) String() string` | Names the tier, or says it is unrecognised with its number. |
 | `tfw.Device` | `type Device struct` | One attached board. |
 | `tfw.Device.Activate` | `func (d *Device) Activate(ctx context.Context, now bool) error` | ADR section 13's name for OTAActivate: now true is OTAActivateResetNow, false OTAActivateAtReset. |
