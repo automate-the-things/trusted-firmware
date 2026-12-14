@@ -128,8 +128,43 @@ integration-test: docker-build-it
 	exit $$status
 
 ## integration-test-host: the real images under simavr, and tfwsim against the Go SDK and xkms
-integration-test-host: integration-test-tools integration-test-simavr integration-test-boot sdk-test app-sdk-check xkms-test xkms-test-v1 xkms-e2e-soft
+IT_GATES := integration-test-simavr integration-test-boot sdk-test app-sdk-check xkms-test xkms-test-v1 xkms-e2e-soft
+integration-test-host: integration-test-tools $(IT_GATES)
 	@echo "stage integration-test: green"
+
+## integration-test-shard-N: one CI Integration shard, integration-test-host-shard-N in the integration image
+# #1622: the job took 12 to 15 min, about 2.5 of them taking the image, and
+# integration-test-boot's two OTA staging runs over the emulated UART (the
+# bridge and the upgrade) about 200 s each. Five shards, each about 7 min or
+# less of make: integration-test-boot in its three parts (mk/boot.mk), each
+# with one of the long runs, and the Go suites in two. The shards together
+# are IT_GATES, integration-test-boot as its parts (scripts/test_it_shards.py).
+IT_SHARD_1 := integration-test-simavr integration-test-boot-1
+IT_SHARD_2 := integration-test-boot-2
+IT_SHARD_3 := integration-test-boot-3
+IT_SHARD_4 := sdk-test app-sdk-check
+IT_SHARD_5 := xkms-test xkms-test-v1 xkms-e2e-soft
+IT_SHARDS  := 1 2 3 4 5
+
+integration-test-shard-%:
+	@$(MAKE) --no-print-directory integration-test IT_CMD='make integration-test-host-shard-$*'
+
+# integration-test-host-shard-N: the shard's gates in this tree, every gate run, PASS/FAIL each.
+integration-test-host-shard-%: integration-test-tools
+	@gates='$(IT_SHARD_$*)'; \
+	 if [ -z "$$gates" ]; then echo "$@: no such shard; the shards are $(IT_SHARDS)"; exit 1; fi; \
+	 fail=0; for g in $$gates; do start=$$(date +%s); \
+	   if $(MAKE) --no-print-directory $$g; then r=PASS; else r=FAIL; fail=1; fi; \
+	   echo "$@: $$r $$g $$(( $$(date +%s) - start ))s"; \
+	 done; \
+	 if [ $$fail != 0 ]; then echo "$@: failed"; exit 1; fi; \
+	 echo "$@: green"
+
+# it-shards-list: IT_GATES, the boot parts and each shard's list, one per line, for the test.
+it-shards-list:
+	@echo 'IT_GATES $(IT_GATES)'
+	@echo 'BOOT_INT_PARTS $(BOOT_INT_PARTS)'
+	@$(foreach n,$(IT_SHARDS),echo 'IT_SHARD_$(n) $(IT_SHARD_$(n))';)
 
 integration-test-tools:
 	$(call require-tools,avr-gcc gcc $(GO))
@@ -282,4 +317,4 @@ deps-check-tools:
 .PHONY: build build-tools test test-tools integration-test integration-test-host integration-test-tools \
         security security-novuln vuln security-tools go-vet go-mod-verify go-gosec go-govulncheck go-golangci \
         secrets-scan trivy-image xkms-security xkms-vuln deps-check xkms-deps-check deps-check-tools scripts-test \
-        test-shards-list test-asan-host-1 test-asan-host-2
+        test-shards-list it-shards-list test-asan-host-1 test-asan-host-2
