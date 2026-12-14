@@ -214,6 +214,38 @@ void test_tone_stop_drives_the_pin_low(void)
     TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x2u);
 }
 
+/* Zero hertz names a pin but stops the one tone: the sounding pin is driven
+ * low and the timer halted, and the named pin, not the tone's, is not made an
+ * output. */
+void test_zero_hertz_on_another_pin_stops_the_tone_and_leaves_that_pin_an_input(void)
+{
+    const tfw_pinref_t other = { .port = 1u, .bit = 2u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0x2u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 0u));
+    TEST_ASSERT_EQUAL_HEX32(0u, gpt[TFW_IMX95_GPT_CR / 4u]);
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x2u);
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pddr & 0x4u);
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL_HEX32(0u, M->gpio[1].pdor & 0x6u);
+}
+
+/* The named pin is the caller's ordinary output: zero hertz leaves its level. */
+void test_zero_hertz_on_another_pin_leaves_its_driven_level_alone(void)
+{
+    const tfw_pinref_t other = { .port = 1u, .bit = 2u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_mode(&other, TFW_PIN_OUTPUT));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_gpio_write(&other, 1u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&pin, 440u));
+    tfw_cm_irq0();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hal_tone_start(&other, 0u));
+    TEST_ASSERT_EQUAL_HEX32(0u, gpt[TFW_IMX95_GPT_CR / 4u]);
+    TEST_ASSERT_EQUAL_HEX32(0x4u, M->gpio[1].pdor & 0x6u);
+}
+
 /* A stop acknowledges the pending compare, so the next enable takes no stale
  * interrupt, and a match that lands after the stop is still acknowledged
  * (the vector is level-triggered) without touching the pin. SR is a plain
@@ -441,6 +473,8 @@ int main(void)
         RUN_TEST(test_tone_restart_retunes);
         RUN_TEST(test_tone_retune_restarts_the_counter);
         RUN_TEST(test_tone_stop_drives_the_pin_low);
+        RUN_TEST(test_zero_hertz_on_another_pin_stops_the_tone_and_leaves_that_pin_an_input);
+        RUN_TEST(test_zero_hertz_on_another_pin_leaves_its_driven_level_alone);
         RUN_TEST(test_a_stop_acknowledges_the_compare_and_a_late_match_is_still_acknowledged);
         RUN_TEST(test_a_stop_with_no_tone_sounding_leaves_the_last_pin_alone);
         RUN_TEST(test_tone_bad_pin_is_refused);

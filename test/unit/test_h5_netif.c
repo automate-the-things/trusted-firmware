@@ -1358,6 +1358,38 @@ static void test_a_new_block_mac_reprograms_the_mac_before_the_next_dial(void)
     TEST_ASSERT_EQUAL_INT(0, in_child(new_mac));
 }
 
+/* A new block MAC on a DHCP block drops the lease the old MAC held: the
+ * address goes at once, and at the next link up DHCP starts over from
+ * DISCOVER with the new MAC rather than asking to keep the old lease. */
+static void dhcp_new_mac(void)
+{
+    put_block(TFW_NETCFG_DHCP, mac_a);
+    link_up_flag = 1u;
+    run_for(5000u);
+    bind_by_hand(netif_default);
+    TEST_ASSERT_TRUE(dhcp_supplied_address(netif_default));
+
+    put_block(TFW_NETCFG_DHCP, mac_b);
+    dhcp_sent = 0u;
+    TEST_ASSERT_EQUAL_INT(0, reconcile_from_block());   /* relinks first */
+    TEST_ASSERT_EQUAL_UINT(1u << DHCP_RELEASE, dhcp_sent);   /* the old lease let go */
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(mac_a, tx_last + 70, 6);    /* chaddr: the old MAC's */
+    TEST_ASSERT_TRUE(ip4_addr_isany_val(*netif_ip4_addr(netif_default)));
+    TEST_ASSERT_FALSE(dhcp_supplied_address(netif_default));
+    TEST_ASSERT_FALSE(mac_running);
+    dhcp_sent = 0u;
+    run_for(2000u);
+    TEST_ASSERT_TRUE(mac_running);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(mac_b, mac_seen, 6);
+    TEST_ASSERT_EQUAL_UINT(1u << DHCP_DISCOVER, dhcp_sent);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(mac_b, tx_last + 70, 6);   /* chaddr */
+}
+
+static void test_a_new_block_mac_on_dhcp_drops_the_lease_and_discovers_again(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(dhcp_new_mac));
+}
+
 /* --- the PHY link is read LINK_POLL_MS (100 ms) after bring-up and after
  * each poll, no sooner and not a period late (#599). run_for steps 100 ms,
  * so these step now_ms by hand to land on either side of the edge. */
@@ -1810,6 +1842,7 @@ int main(void)
     RUN_TEST(test_the_bound_line_keeps_the_hundreds_digit_of_an_octet_of_100);
     RUN_TEST(test_a_lost_link_does_not_say_the_bound_line_again);
     RUN_TEST(test_a_new_block_mac_reprograms_the_mac_before_the_next_dial);
+    RUN_TEST(test_a_new_block_mac_on_dhcp_drops_the_lease_and_discovers_again);
     RUN_TEST(test_the_link_is_first_polled_link_poll_ms_after_bring_up);
     RUN_TEST(test_a_lost_link_is_seen_link_poll_ms_after_the_last_poll);
     RUN_TEST(test_a_link_coming_up_is_taken_from_the_second_bmsr_read);

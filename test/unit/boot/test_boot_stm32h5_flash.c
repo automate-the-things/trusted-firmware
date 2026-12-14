@@ -698,6 +698,24 @@ static void test_flags_an_earlier_operation_left_are_cleared_first(void)
     assert_settled();
 }
 
+/* An interface a caller left unlocked takes no key, and the flags an earlier
+ * operation left are cleared all the same: a stale WRPERR would otherwise fail
+ * the write that just landed as a protected region. */
+static void test_stale_flags_are_cleared_on_an_interface_left_unlocked(void)
+{
+    static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
+
+    regs[CR] = 0u;
+    regs[SR] = SR_WRPERR | SR_PGSERR | SR_EOP;
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_h5_flash_update(&flash, 0xFE000u, field, sizeof field));
+    TEST_ASSERT_EQUAL_UINT(0u, hw.keys);
+    TEST_ASSERT_EQUAL_HEX32(SR_WRPERR | SR_PGSERR | SR_EOP,
+                            hw.cleared & (SR_WRPERR | SR_PGSERR | SR_EOP));
+    TEST_ASSERT_EQUAL_UINT(1u, hw.programs);
+    TEST_ASSERT_EQUAL_MEMORY(field, MEM + 0xFE000u, sizeof field);
+    assert_settled();
+}
+
 static void test_data_that_does_not_read_back_is_internal(void)
 {
     static const uint8_t field[4] = { 1u, 2u, 3u, 4u };
@@ -740,6 +758,7 @@ int main(void)
     RUN_TEST(test_an_erase_error_stops_a_two_sector_rewrite);
     RUN_TEST(test_a_programming_error_stops_the_sector_rewrite);
     RUN_TEST(test_flags_an_earlier_operation_left_are_cleared_first);
+    RUN_TEST(test_stale_flags_are_cleared_on_an_interface_left_unlocked);
     RUN_TEST(test_data_that_does_not_read_back_is_internal);
     return UNITY_END();
 }

@@ -249,7 +249,8 @@ void setUp(void)
     reset_part();
 }
 
-void tearDown(void) {}
+/* setUp derives pub_k3 before reset_part: an RNG left at zeros would refuse it. */
+void tearDown(void) { rand_zero = 0; }
 
 static void init_both(void)
 {
@@ -363,6 +364,26 @@ static void test_a_refused_seed_at_signing_is_a_crypto_error(void)
     TEST_ASSERT_EQUAL_HEX8(0xEEu, alg);
     TEST_ASSERT_EACH_EQUAL_HEX8(0x44u, sig, 64u);
     TEST_ASSERT_TRUE(seed_zeroed(garbage));
+}
+
+/* micro-ecc refusing the scalar at signing (an RNG gone to zeros leaves it no
+ * blinding) is a crypto error like a refused seed: no algorithm id, the
+ * signature buffer the derivation's zeros, and the seed zeroed where the
+ * peripheral wrote it, not left on the stack. */
+static void test_a_scalar_micro_ecc_refuses_at_signing_is_a_crypto_error(void)
+{
+    static const uint8_t digest[32] = { 2u };
+    uint8_t sig[64], alg = 0xEEu;
+
+    init_both();
+    nzeroed = hmac_calls = 0u;
+    rand_zero = 1;
+    memset(sig, 0x44, sizeof sig);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_sign(digest, sig, &alg));
+    TEST_ASSERT_EQUAL_UINT(1u, hmac_calls);
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, alg);
+    TEST_ASSERT_EACH_EQUAL_HEX8(0x00u, sig, 64u);
+    TEST_ASSERT_TRUE_MESSAGE(seed_zeroed(seed_k3), "the seed is zeroed where the peripheral wrote it");
 }
 
 static void assert_no_cdi(void)
@@ -558,6 +579,7 @@ int main(void)
     RUN_TEST(test_slot_0_is_the_hmac_under_the_cdi);
     RUN_TEST(test_a_signature_is_es256_by_the_deviceid);
     RUN_TEST(test_a_refused_seed_at_signing_is_a_crypto_error);
+    RUN_TEST(test_a_scalar_micro_ecc_refuses_at_signing_is_a_crypto_error);
     RUN_TEST(test_no_handoff_leaves_no_cdi);
     RUN_TEST(test_a_handoff_for_another_tier_is_drained_and_leaves_no_cdi);
     RUN_TEST(test_a_handoff_with_no_cdi_leaves_none);
