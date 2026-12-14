@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 
+#include <string.h>
+
 #include "l0_gate.h"
 #include "tfw/progmem.h"
 #include "boot_hal.h"
@@ -9,6 +11,7 @@
 #include "boot_platform.h"
 #include "boot_policy.h"
 #include "boot_verify.h"
+#include "crc16.h"
 #include "suit.h"
 
 /* The image key, X || Y: p256_key_slot.c's slot, which the ESP32 build
@@ -138,6 +141,27 @@ tfw_status_t tfw_l0_authorized(const tfw_boot_trailer_t *tr, const uint8_t rec[T
     len = tfw_boot_cose_activate(msg, tr->measurement, tr->image_version, mode);
     /* The key the trailer verified with, and the pin tfw_l0_gate checked. */
     if (tfw_boot_verify(msg, len, &rec[TFW_BOOT_AUTH_O_SIG], 0) != TFW_OK) {
+        return TFW_ERR_AUTH_REQUIRED;
+    }
+    return TFW_OK;
+}
+
+tfw_status_t tfw_l0_confirmed(const uint8_t measurement[TFW_BOOT_MEASURE_LEN], uint32_t version,
+                              const uint8_t rec[TFW_BOOT_CONFIRM_LEN])
+{
+    uint8_t msg[TFW_BOOT_COSE_CONFIRM_MAX];
+    uint8_t len;
+
+    if (rec[0] != TFW_BOOT_CONFIRM_MAGIC
+        || tfw_crc16(rec, TFW_BOOT_CONFIRM_O_CRC)
+               != (uint16_t)(rec[TFW_BOOT_CONFIRM_O_CRC]
+                             | ((uint16_t)rec[TFW_BOOT_CONFIRM_O_CRC + 1u] << 8))
+        || memcmp(&rec[TFW_BOOT_CONFIRM_O_MEAS], measurement, TFW_BOOT_CONFIRM_MEAS_LEN) != 0) {
+        return TFW_ERR_AUTH_REQUIRED;
+    }
+    len = tfw_boot_cose_confirm(msg, measurement, version);
+    /* The image key, as tfw_l0_authorized: the pin tfw_l0_gate checked. */
+    if (tfw_boot_verify(msg, len, &rec[TFW_BOOT_CONFIRM_O_SIG], 0) != TFW_OK) {
         return TFW_ERR_AUTH_REQUIRED;
     }
     return TFW_OK;

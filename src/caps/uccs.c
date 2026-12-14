@@ -52,9 +52,9 @@
  * one encoding -- otherwise the verifier re-encodes what it parsed, gets
  * different bytes, and the contribution no longer means what the spec says.
  * Three rules produce it and all three are structural here: definite lengths
- * only (head() has no indefinite form), the smallest head that fits the
- * argument (head() picks it), and map keys in ascending order (written that way
- * throughout, including inside the CoSWID).
+ * only (tfw_uccs_head() has no indefinite form), the smallest head that fits
+ * the argument (tfw_uccs_head() picks it), and map keys in ascending order
+ * (written that way throughout, including inside the CoSWID).
  */
 
 #include <string.h>
@@ -143,7 +143,7 @@ static const uint8_t FS_NAME[3]  TFW_PROGMEM = { 'a', 'p', 'p' };
  * longer than 65535, and an encoder that could emit a form it never emits is
  * flash spent on a branch no test can reach.
  */
-static void head(tfw_writer_t *w, uint8_t major, uint16_t arg)
+void tfw_uccs_head(tfw_writer_t *w, uint8_t major, uint16_t arg)
 {
     uint8_t mt = (uint8_t)(major << 5);
 
@@ -161,11 +161,11 @@ static void head(tfw_writer_t *w, uint8_t major, uint16_t arg)
 
 /* A byte or text string whose content is in flash. One routine for both,
  * because the only difference between them is the major type. */
-static void str_pgm(tfw_writer_t *w, uint8_t major, const uint8_t *p, uint8_t n)
+void tfw_uccs_str_pgm(tfw_writer_t *w, uint8_t major, const uint8_t *p, uint8_t n)
 {
     uint8_t i;
 
-    head(w, major, n);
+    tfw_uccs_head(w, major, n);
     for (i = 0u; i < n; i++) {
         tfw_write_u8(w, tfw_pgm_u8(&p[i]));
     }
@@ -173,7 +173,7 @@ static void str_pgm(tfw_writer_t *w, uint8_t major, const uint8_t *p, uint8_t n)
 
 static void bstr(tfw_writer_t *w, const uint8_t *p, uint8_t n)
 {
-    head(w, MT_BSTR, n);
+    tfw_uccs_head(w, MT_BSTR, n);
     tfw_write_blob(w, p, n);
 }
 
@@ -190,34 +190,61 @@ static void bstr(tfw_writer_t *w, const uint8_t *p, uint8_t n)
  */
 static void coswid(tfw_writer_t *w, const uint8_t *fw_hash)
 {
-    head(w, MT_MAP, 5u);
+    tfw_uccs_head(w, MT_MAP, 5u);
 
-    head(w, MT_UINT, CO_TAG_ID);
-    str_pgm(w, MT_BSTR, TAG_ID, (uint8_t)sizeof TAG_ID);
+    tfw_uccs_head(w, MT_UINT, CO_TAG_ID);
+    tfw_uccs_str_pgm(w, MT_BSTR, TAG_ID, (uint8_t)sizeof TAG_ID);
 
-    head(w, MT_UINT, CO_SOFTWARE_NAME);
-    str_pgm(w, MT_TSTR, SW_NAME, (uint8_t)sizeof SW_NAME);
+    tfw_uccs_head(w, MT_UINT, CO_SOFTWARE_NAME);
+    tfw_uccs_str_pgm(w, MT_TSTR, SW_NAME, (uint8_t)sizeof SW_NAME);
 
-    head(w, MT_UINT, CO_ENTITY);
-    head(w, MT_MAP, 2u);
-    head(w, MT_UINT, CO_ENTITY_NAME);
-    str_pgm(w, MT_TSTR, ENT_NAME, (uint8_t)sizeof ENT_NAME);
-    head(w, MT_UINT, CO_ROLE);
-    head(w, MT_UINT, ROLE_TAG_CREATOR);
+    tfw_uccs_head(w, MT_UINT, CO_ENTITY);
+    tfw_uccs_head(w, MT_MAP, 2u);
+    tfw_uccs_head(w, MT_UINT, CO_ENTITY_NAME);
+    tfw_uccs_str_pgm(w, MT_TSTR, ENT_NAME, (uint8_t)sizeof ENT_NAME);
+    tfw_uccs_head(w, MT_UINT, CO_ROLE);
+    tfw_uccs_head(w, MT_UINT, ROLE_TAG_CREATOR);
 
-    head(w, MT_UINT, CO_EVIDENCE);
-    head(w, MT_MAP, 1u);
-    head(w, MT_UINT, CO_FILE);
-    head(w, MT_MAP, 2u);
-    head(w, MT_UINT, CO_HASH);
-    head(w, MT_ARRAY, 2u);          /* hash-entry = [hash-alg-id, hash-value] */
-    head(w, MT_UINT, NI_SHA256);
+    tfw_uccs_head(w, MT_UINT, CO_EVIDENCE);
+    tfw_uccs_head(w, MT_MAP, 1u);
+    tfw_uccs_head(w, MT_UINT, CO_FILE);
+    tfw_uccs_head(w, MT_MAP, 2u);
+    tfw_uccs_head(w, MT_UINT, CO_HASH);
+    tfw_uccs_head(w, MT_ARRAY, 2u);          /* hash-entry = [hash-alg-id, hash-value] */
+    tfw_uccs_head(w, MT_UINT, NI_SHA256);
     bstr(w, fw_hash, TFW_SHA256_LEN);
-    head(w, MT_UINT, CO_FS_NAME);
-    str_pgm(w, MT_TSTR, FS_NAME, (uint8_t)sizeof FS_NAME);
+    tfw_uccs_head(w, MT_UINT, CO_FS_NAME);
+    tfw_uccs_str_pgm(w, MT_TSTR, FS_NAME, (uint8_t)sizeof FS_NAME);
 
-    head(w, MT_UINT, CO_TAG_VERSION);
-    head(w, MT_UINT, 0u);
+    tfw_uccs_head(w, MT_UINT, CO_TAG_VERSION);
+    tfw_uccs_head(w, MT_UINT, 0u);
+}
+
+/* The nonce and ueid claims, the first two of either version's map. */
+void tfw_uccs_nonce_ueid(tfw_writer_t *w, const uint8_t *nonce, const uint8_t *ueid)
+{
+    tfw_uccs_head(w, MT_UINT, CLAIM_NONCE);
+    bstr(w, nonce, TFW_ALIAS_NONCE_LEN);
+
+    /* The type byte is part of the UEID, not a wrapper around it: RFC 9711
+     * gives it as the first byte of the value, which is why this emits a
+     * 17-byte string and not a 16-byte one inside something. */
+    tfw_uccs_head(w, MT_UINT, CLAIM_UEID);
+    tfw_uccs_head(w, MT_BSTR, TFW_UCCS_UEID_LEN);
+    tfw_write_u8(w, UEID_TYPE_RAND);
+    tfw_write_blob(w, ueid, TFW_ATTEST_ID_LEN);
+}
+
+/* The measurements claim, the last of either version's map (273 sorts after
+ * every other key either version carries). */
+void tfw_uccs_measurements(tfw_writer_t *w, const uint8_t *fw_hash)
+{
+    tfw_uccs_head(w, MT_UINT, CLAIM_MEASUREMENTS);
+    tfw_uccs_head(w, MT_ARRAY, 1u);          /* measurements-type = [+ format] */
+    tfw_uccs_head(w, MT_ARRAY, 2u);          /* [content-type, content] */
+    tfw_uccs_head(w, MT_UINT, CF_SWID_CBOR);
+    tfw_uccs_head(w, MT_BSTR, TFW_UCCS_COSWID_LEN);
+    coswid(w, fw_hash);
 }
 
 tfw_status_t tfw_uccs_encode(tfw_writer_t *w,
@@ -232,25 +259,9 @@ tfw_status_t tfw_uccs_encode(tfw_writer_t *w,
         return TFW_ERR_RANGE;
     }
 
-    head(w, MT_MAP, 3u);
-
-    head(w, MT_UINT, CLAIM_NONCE);
-    bstr(w, nonce, TFW_ALIAS_NONCE_LEN);
-
-    /* The type byte is part of the UEID, not a wrapper around it: RFC 9711
-     * gives it as the first byte of the value, which is why this emits a
-     * 17-byte string and not a 16-byte one inside something. */
-    head(w, MT_UINT, CLAIM_UEID);
-    head(w, MT_BSTR, TFW_UCCS_UEID_LEN);
-    tfw_write_u8(w, UEID_TYPE_RAND);
-    tfw_write_blob(w, ueid, TFW_ATTEST_ID_LEN);
-
-    head(w, MT_UINT, CLAIM_MEASUREMENTS);
-    head(w, MT_ARRAY, 1u);          /* measurements-type = [+ format] */
-    head(w, MT_ARRAY, 2u);          /* [content-type, content] */
-    head(w, MT_UINT, CF_SWID_CBOR);
-    head(w, MT_BSTR, TFW_UCCS_COSWID_LEN);
-    coswid(w, fw_hash);
+    tfw_uccs_head(w, MT_MAP, 3u);
+    tfw_uccs_nonce_ueid(w, nonce, ueid);
+    tfw_uccs_measurements(w, fw_hash);
 
     /* Asked once, at the end. The writer refuses an overflowing write outright
      * rather than truncating it, so what is in the buffer is either all of the

@@ -252,6 +252,22 @@ static void test_boot_line_prints_address_10_in_two_digits_and_hex_9_and_a(void)
     TEST_ASSERT_EQUAL_STRING("eth: phy addr=9 id=89AB:9A10 link=up\r\n", buf);
 }
 
+static void test_boot_line_refuses_an_address_past_31(void)
+{
+    char buf[48];
+    tfw_phy_probe_t p = { 32u, 0x0007u, 0xC131u, 1u };
+
+    memset(buf, 'x', sizeof buf);
+    TEST_ASSERT_EQUAL_size_t(0u, tfw_phy_format(&p, buf, sizeof buf));    /* clause 22: 0-31 */
+    TEST_ASSERT_EACH_EQUAL_CHAR('x', buf, sizeof buf);                     /* nothing written */
+    p.addr = 255u;                                                         /* '0' + 25 is 'I' */
+    TEST_ASSERT_EQUAL_size_t(0u, tfw_phy_format(&p, buf, sizeof buf));
+    TEST_ASSERT_EACH_EQUAL_CHAR('x', buf, sizeof buf);
+    p.addr = 31u;                                                          /* the last one prints */
+    TEST_ASSERT_EQUAL_size_t(39u, tfw_phy_format(&p, buf, sizeof buf));
+    TEST_ASSERT_EQUAL_STRING("eth: phy addr=31 id=0007:C131 link=up\r\n", buf);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -269,5 +285,6 @@ int main(void)
     RUN_TEST(test_scan_skips_addresses_that_read_all_zeros);
     RUN_TEST(test_scan_skips_an_address_whose_phyid1_or_phyid2_read_alone_fails);
     RUN_TEST(test_boot_line_prints_address_10_in_two_digits_and_hex_9_and_a);
+    RUN_TEST(test_boot_line_refuses_an_address_past_31);
     return UNITY_END();
 }

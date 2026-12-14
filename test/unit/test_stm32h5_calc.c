@@ -369,6 +369,30 @@ static void test_tone_two_counts_a_match_is_the_fastest_rate_taken(void)
     TEST_ASSERT_EQUAL_UINT16(0xEEEEu, arr);
 }
 
+/* ------------------------------------------------------------ busy-wait spins */
+
+static void test_spins_at_64_mhz_are_64_a_microsecond(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(1280u, tfw_h5_spins_us(64000000u, 20u));
+    TEST_ASSERT_EQUAL_UINT32(640000u, tfw_h5_spins_us(64000000u, 10000u));
+    TEST_ASSERT_EQUAL_UINT32(0u, tfw_h5_spins_us(64000000u, 0u));
+}
+
+/* The wait is never shorter than asked (h5_calc.h): a clock that is not a
+ * whole MHz rounds its spins up, never down to a short or zero wait. */
+static void test_spins_round_a_clock_that_is_not_whole_mhz_up(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(3u, tfw_h5_spins_us(1500000u, 2u));
+    TEST_ASSERT_EQUAL_UINT32(1u, tfw_h5_spins_us(999999u, 1u));
+    TEST_ASSERT_EQUAL_UINT32(2u, tfw_h5_spins_us(1000001u, 1u));
+}
+
+/* A product past 32 bits saturates at the longest wait, never wraps short. */
+static void test_spins_past_32_bits_saturate_not_wrap(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0xFFFFFFFFu, tfw_h5_spins_us(0xFFFFFFFFu, 0xFFFFFFFFu));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -399,5 +423,8 @@ int main(void)
     RUN_TEST(test_tone_a_match_that_rounds_past_the_counter_takes_the_next_prescaler);
     RUN_TEST(test_tone_a_rate_above_the_timer_clock_is_refused_untouched);
     RUN_TEST(test_tone_two_counts_a_match_is_the_fastest_rate_taken);
+    RUN_TEST(test_spins_at_64_mhz_are_64_a_microsecond);
+    RUN_TEST(test_spins_round_a_clock_that_is_not_whole_mhz_up);
+    RUN_TEST(test_spins_past_32_bits_saturate_not_wrap);
     return UNITY_END();
 }

@@ -654,6 +654,26 @@ static void test_phy_speed_decode(void)
     TEST_ASSERT_EQUAL_INT(0, tfw_eth_phy_speed(TFW_PHY_BMSR_ANDONE, 0u, &cr));
 }
 
+static void test_phy_speed_refuses_the_reserved_codes_011_111_and_100(void)
+{
+    uint32_t cr = 0u;
+
+    /* PSCSR speed indication 011, 111 and 100 name no speed: 100M full, 0. */
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_phy_speed(TFW_PHY_BMSR_ANDONE, 3u << 2, &cr));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM, cr);
+    cr = 0u;
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_phy_speed(TFW_PHY_BMSR_ANDONE, 7u << 2, &cr));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM, cr);
+    cr = 0u;
+    TEST_ASSERT_EQUAL_INT(0, tfw_eth_phy_speed(TFW_PHY_BMSR_ANDONE, 4u << 2, &cr));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_FES | TFW_ETH_MACCR_DM, cr);
+    /* Bits outside 4:2 (autodone at 12, reserved 1:0) and a full BMSR. */
+    TEST_ASSERT_EQUAL_INT(1, tfw_eth_phy_speed(0x782Du, 0x1003u | (5u << 2), &cr));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_DM, cr);
+    TEST_ASSERT_EQUAL_INT(1, tfw_eth_phy_speed(0x782Du, 0xFFE3u | (2u << 2), &cr));
+    TEST_ASSERT_EQUAL_HEX32(TFW_ETH_MACCR_FES, cr);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -685,5 +705,6 @@ int main(void)
     RUN_TEST(test_tx_fills_each_slots_own_buffer_across_the_wrap);
     RUN_TEST(test_rx_rearm_clears_the_write_back_words);
     RUN_TEST(test_phy_speed_decode);
+    RUN_TEST(test_phy_speed_refuses_the_reserved_codes_011_111_and_100);
     return UNITY_END();
 }

@@ -52,8 +52,9 @@ void tfw_ota_trial_poll(void)
     if ((tfw_ms_t)(tfw_hal_millis() - started) >= TRIAL_MS) {
         /* Confirmed or not on the AVR (#137), where boot_state stays TRIAL
          * until tfw-boot settles it by OTA_CONFIRM's request or rolls back.
-         * On ESP32 a confirm ended the trial, and only an unconfirmed one
-         * resets into ESP-IDF's rollback. */
+         * On ESP32 likewise (#618, owner q316 b): OTA_CONFIRM only writes a
+         * request, the entry stays PENDING_VERIFY, and layer 0 settles it
+         * at this reset. A trial that is no longer on stops the deadline. */
         if (tfw_ota_trial_on() == 0u) {
             armed = 0u;
             return;
