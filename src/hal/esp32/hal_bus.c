@@ -10,7 +10,9 @@
  * configuration; a later init with a new one tears the driver down so the
  * next transfer rebuilds it. An SPI transfer makes its caller's CS an output
  * itself, as the AVR transfer does, and takes the pad off LEDC, so the pin is
- * no longer the tone's or PWM-driven, as MODE does.
+ * no longer the tone's or PWM-driven, as MODE does. The bus init takes the
+ * MISO pad for input, so it ends MODE's output record there; MOSI, SCK and CS
+ * stay outputs the SPI or the transfer drives, so a capture loops them back.
  *
  * 1-Wire is bit-banged on an open-drain GPIO with tfw_hal_delay_us -- the
  * one place a busy-wait is the protocol, exactly as on the AVR. The slots are
@@ -53,7 +55,11 @@ static const uint32_t spi_hz[4] = { 4000000u, 1000000u, 250000u, 125000u };
 tfw_status_t tfw_hal_i2c_init(uint32_t hz)
 {
     if (i2c_bus != NULL && hz != i2c_hz) {
-        (void)i2c_del_master_bus(i2c_bus);
+        /* a bus the driver will not delete is still ours: keeping its handle and
+         * rate keeps I2C working; dropping it leaves no new bus on these pins */
+        if (i2c_del_master_bus(i2c_bus) != ESP_OK) {
+            return TFW_ERR_INTERNAL;
+        }
         i2c_bus = NULL;
     }
     i2c_hz = hz;
@@ -71,9 +77,16 @@ static tfw_status_t i2c_up(void)
     };
 
     cfg.flags.enable_internal_pullup = 1;
-    if (i2c_bus == NULL && i2c_new_master_bus(&cfg, &i2c_bus) != ESP_OK) {
-        i2c_bus = NULL;
-        return TFW_ERR_UNSUPPORTED;
+    if (i2c_bus == NULL) {
+        if (i2c_new_master_bus(&cfg, &i2c_bus) != ESP_OK) {
+            i2c_bus = NULL;
+            return TFW_ERR_UNSUPPORTED;
+        }
+        /* The bus init takes SDA and SCL open-drain, so they are no longer
+         * MODE outputs a capture loops back (#48, Codex P1). A refused bus
+         * takes no pad and releases nothing. */
+        tfw_esp_gpio_release(TFW_ESP_I2C_SDA_GPIO);
+        tfw_esp_gpio_release(TFW_ESP_I2C_SCL_GPIO);
     }
     return TFW_OK;
 }
@@ -133,7 +146,12 @@ tfw_status_t tfw_hal_spi_init(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
         return TFW_ERR_RANGE;
     }
     if (spi_dev != NULL && (mode != spi_mode || clkdiv != spi_clkdiv || lsb_first != spi_lsb)) {
-        (void)spi_bus_remove_device(spi_dev);
+        /* A device the driver will not remove is still attached: keeping its
+         * handle and settings keeps SPI working, where dropping it would leak
+         * the bus's device slot on every later change. */
+        if (spi_bus_remove_device(spi_dev) != ESP_OK) {
+            return TFW_ERR_INTERNAL;
+        }
         spi_dev = NULL;
     }
     spi_mode   = mode;
@@ -156,6 +174,10 @@ static tfw_status_t spi_up(void)
         if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_DISABLED) != ESP_OK) {
             return TFW_ERR_UNSUPPORTED;
         }
+        /* The bus init takes the MISO pad for the SPI input, so it is no
+         * longer a MODE output a capture loops back (#48, Codex P1). The bus
+         * is never torn down, so this runs once. */
+        tfw_esp_gpio_release(TFW_ESP_SPI_MISO_GPIO);
         spi_bus_up = 1u;
     }
     if (spi_dev == NULL) {
@@ -222,7 +244,11 @@ static void ow_release(gpio_num_t n)
 }
 
 /* The open-drain output enable takes the pad off LEDC, so the pin is no
- * longer the tone's or PWM-driven, as MODE and the SPI CS do (#48). */
+ * longer the tone's or PWM-driven, as MODE and the SPI CS do (#48). It
+ * also ends MODE's output record there: the bus owns the pad now, so a
+ * later capture on it is input-only and never drives the open-drain bus.
+ * The pad is made open-drain first; a pin the driver refuses is BAD_PIN and
+ * keeps its routing, its tone and its PWM. */
 static void ow_take(gpio_num_t n)
 {
 #if TFW_FEATURE_TONE
@@ -231,7 +257,7 @@ static void ow_take(gpio_num_t n)
 #if TFW_FEATURE_PWM
     tfw_esp_pwm_release((int)n);
 #endif
-    (void)n;
+    tfw_esp_gpio_release((int)n);
 }
 
 tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
@@ -239,9 +265,12 @@ tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
     gpio_num_t n = (gpio_num_t)p->gpio;
     int        level;
 
-    ow_take(n);
     (void)gpio_set_pull_mode(n, GPIO_PULLUP_ONLY);
-    ow_low(n);
+    if (gpio_set_direction(n, GPIO_MODE_INPUT_OUTPUT_OD) != ESP_OK) {
+        return TFW_ERR_BAD_PIN;
+    }
+    ow_take(n);
+    (void)gpio_set_level(n, 0u);
     tfw_hal_delay_us(480u);
     taskDISABLE_INTERRUPTS();
     ow_release(n);
@@ -285,6 +314,9 @@ tfw_status_t tfw_hal_ow_write(const tfw_pinref_t *p, const uint8_t *buf, uint8_t
     uint8_t    b;
 
     if (len > 0u) {
+        if (gpio_set_direction(n, GPIO_MODE_INPUT_OUTPUT_OD) != ESP_OK) {
+            return TFW_ERR_BAD_PIN;
+        }
         ow_take(n);
     }
     for (i = 0u; i < len; i++) {
@@ -302,6 +334,9 @@ tfw_status_t tfw_hal_ow_read(const tfw_pinref_t *p, uint8_t *buf, uint8_t len)
     uint8_t    b;
 
     if (len > 0u) {
+        if (gpio_set_direction(n, GPIO_MODE_INPUT_OUTPUT_OD) != ESP_OK) {
+            return TFW_ERR_BAD_PIN;
+        }
         ow_take(n);
     }
     for (i = 0u; i < len; i++) {

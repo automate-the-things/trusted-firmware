@@ -36,13 +36,15 @@
  * bound is many times that at the M7's clock (TO CONFIRM on the board). */
 #define LPI2C_SPIN 200000u
 
+/* When ALF is set with NDF or FEF, lost arbitration wins: TFW_ERR_BUSY,
+ * no STOP. */
 static tfw_status_t flag_status(uint32_t msr)
 {
-    if (msr & TFW_LPI2C_MSR_NDF) {
-        return TFW_ERR_NACK;
-    }
     if (msr & TFW_LPI2C_MSR_ALF) {
         return TFW_ERR_BUSY;
+    }
+    if (msr & TFW_LPI2C_MSR_NDF) {
+        return TFW_ERR_NACK;
     }
     return TFW_ERR_INTERNAL;
 }

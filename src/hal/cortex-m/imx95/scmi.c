@@ -93,7 +93,8 @@ void tfw_scmi_reset(struct tfw_scmi_msg *m, uint32_t token, uint32_t domain_id,
 {
     start(m, TFW_SCMI_PROTO_RESET, TFW_SCMI_RESET, token);
     put32(m, domain_id);
-    put32(m, flags);
+    /* bits 31 to 3 reserved, zero */
+    put32(m, flags & (TFW_SCMI_RESET_AUTONOMOUS | TFW_SCMI_RESET_ASSERT | TFW_SCMI_RESET_ASYNC));
     put32(m, reset_state);
 }
 

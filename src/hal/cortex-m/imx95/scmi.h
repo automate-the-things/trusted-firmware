@@ -163,6 +163,9 @@ void tfw_scmi_power_state_set(struct tfw_scmi_msg *m, uint32_t token, uint32_t d
 int32_t tfw_scmi_pinctrl_settings_configure(struct tfw_scmi_msg *m, uint32_t token,
                                          uint32_t pin_id, const uint32_t *types,
                                          const uint32_t *values, uint32_t n);
+/* RESET of `domain_id`: `flags` and `reset_state` as the specification
+ * numbers them; reserved flag bits (31 to 3) are cleared, as they must be
+ * zero. */
 void tfw_scmi_reset(struct tfw_scmi_msg *m, uint32_t token, uint32_t domain_id,
                     uint32_t flags, uint32_t reset_state);
 /* `flags` and `system_state` as the specification numbers them; reserved

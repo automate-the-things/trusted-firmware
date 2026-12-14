@@ -6,8 +6,8 @@
  * shared memory and a System Manager written here. The area's layout is
  * written out from Arm DEN0056E, section 5.1.2, Table 25, as word indexes:
  * 1 channel_status (bit 0 free, bit 1 error), 4 channel_flags, 5 length,
- * 6 message header, 7 on the payload. The MU's GCR is +0x114 (Linux
- * imx-mailbox.c's; unconfirmed against IMX95RM). The wait's
+ * 6 message header, 7 on the payload. The MU's GCR is +0x114 (IMX95RM
+ * Rev. 7, section 55.7.1.13; Linux imx-mailbox.c agrees). The wait's
  * bound is pinned as 100000 reads. No value is taken from the code under test.
  *
  * The bases are the test's: no document gives the M7 agent's MU or area
@@ -205,6 +205,101 @@ static void test_a_channel_left_busy_after_the_send_times_out(void)
     m = tfw_imx95_model_get();
     TEST_ASSERT_EQUAL_UINT32(1u + 100000u, m->scmi.status_reads);
     TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+}
+
+/* This channel's doorbell (GCR bit 2) is still raised from an earlier ring
+ * the platform has not taken: the agent waits for it to drop and, when it
+ * never does, gives up having written nothing and rung nothing. */
+static void test_a_doorbell_still_pending_is_waited_out_unsent(void)
+{
+    m->scmi.gcr = 0x4u;              /* doorbell 2, not taken */
+    tfw_scmi_protocol_version(&cmd, TFW_SCMI_PROTO_BASE, 0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_TIMEOUT, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.status_reads);   /* the one free check */
+    TEST_ASSERT_EQUAL_HEX32(0x0u, m->scmi.shm[6]);        /* no header */
+    TEST_ASSERT_EQUAL_HEX32(0x0u, m->scmi.shm[5]);        /* no length */
+    TEST_ASSERT_EQUAL_HEX32(0x1u, m->scmi.shm[1]);        /* still free */
+    TEST_ASSERT_EQUAL_HEX32(0x1u, m->scmi.shm[4]);        /* flags untouched */
+    TEST_ASSERT_EQUAL_HEX32(0x4u, m->scmi.gcr);
+    TEST_ASSERT_EQUAL_UINT32(100000u, m->scmi.gcr_reads); /* the bound, every poll */
+}
+
+static void test_a_doorbell_taken_after_several_polls_is_then_rung_once(void)
+{
+    m->scmi.gcr            = 0x4u;   /* doorbell 2, not yet taken */
+    m->scmi.gcr_take_after = 5u;     /* the platform takes it on the fifth poll */
+    tfw_scmi_clock_config_set(&cmd, 5u, 0x00030000u, 42u, 1u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    m = tfw_imx95_model_get();
+    /* Before the take: nothing written, the channel still free. */
+    TEST_ASSERT_EQUAL_UINT32(0u, m->scmi.taken_rings);
+    TEST_ASSERT_EQUAL_HEX32(0x0u, m->scmi.taken_hdr);
+    TEST_ASSERT_EQUAL_HEX32(0x0u, m->scmi.taken_len);
+    TEST_ASSERT_EQUAL_HEX32(0x1u, m->scmi.taken_status);
+    /* After it: one ring, of bit 2, with the command laid out. */
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_HEX32(0x4u, m->scmi.rung);
+    TEST_ASSERT_EQUAL_UINT32(5u + 1u, m->scmi.gcr_reads); /* five polls, then the ring's read-modify-write */
+    TEST_ASSERT_EQUAL_HEX32(0x00000000u, seen[0]);   /* flags: polled */
+    TEST_ASSERT_EQUAL_HEX32(0x00000010u, seen[1]);   /* length: header + 12 */
+    TEST_ASSERT_EQUAL_HEX32(0x00145007u, seen[2]);   /* header */
+    TEST_ASSERT_EQUAL_HEX32(0x0000002Au, seen[3]);   /* clock_id */
+    TEST_ASSERT_EQUAL_HEX32(0x00000001u, seen[4]);   /* attributes: enable */
+    TEST_ASSERT_EQUAL_HEX32(0x00000000u, seen[5]);   /* extended_config_val */
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void test_a_doorbell_taken_on_the_last_allowed_poll_is_rung(void)
+{
+    m->scmi.gcr            = 0x4u;
+    m->scmi.gcr_take_after = 100000u;   /* the last poll the bound allows */
+    tfw_scmi_clock_config_set(&cmd, 5u, 0x00030000u, 42u, 1u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_HEX32(0x4u, m->scmi.rung);
+    TEST_ASSERT_EQUAL_UINT32(100000u + 1u, m->scmi.gcr_reads); /* every poll, then the ring */
+}
+
+/* The MU has four general-purpose interrupts, GCR bits 0 to 3; the rest of
+ * the GCR is reserved. A doorbell past them is refused before anything is
+ * read, written or rung. */
+static void test_a_doorbell_the_mu_lacks_is_not_used(void)
+{
+    static const uint32_t bells[2] = { 4u, 31u };
+    uint32_t i;
+
+    for (i = 0u; i < 2u; i++) {
+        setUp();
+        chan.doorbell = bells[i];
+        tfw_scmi_protocol_version(&cmd, TFW_SCMI_PROTO_BASE, 0u);
+        TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_CHANNEL, tfw_scmi_xfer(&chan, &cmd, &rsp));
+        m = tfw_imx95_model_get();
+        TEST_ASSERT_EQUAL_UINT32(0u, m->scmi.rings);
+        TEST_ASSERT_EQUAL_UINT32(0u, m->scmi.status_reads);
+        TEST_ASSERT_EQUAL_HEX32(0x0u, m->scmi.shm[6]);
+        TEST_ASSERT_EQUAL_HEX32(0x1u, m->scmi.shm[1]);
+        TEST_ASSERT_EQUAL_HEX32(0x0u, m->scmi.gcr);
+        TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+    }
+}
+
+static void test_each_of_the_four_doorbells_rings_its_own_bit(void)
+{
+    uint32_t n;
+
+    for (n = 0u; n < 4u; n++) {
+        setUp();
+        chan.doorbell = n;
+        tfw_scmi_protocol_version(&cmd, TFW_SCMI_PROTO_BASE, 0u);
+        TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+        m = tfw_imx95_model_get();
+        TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+        TEST_ASSERT_EQUAL_HEX32(1u << n, m->scmi.rung);
+        TEST_ASSERT_EQUAL_HEX32(0x0u, m->scmi.gcr);   /* taken */
+    }
 }
 
 static void test_a_reply_longer_than_the_channel_is_refused(void)
@@ -425,6 +520,11 @@ int main(void)
     RUN_TEST(test_a_wrong_protocol_is_refused);
     RUN_TEST(test_a_channel_busy_before_the_send_times_out_unrung);
     RUN_TEST(test_a_channel_left_busy_after_the_send_times_out);
+    RUN_TEST(test_a_doorbell_still_pending_is_waited_out_unsent);
+    RUN_TEST(test_a_doorbell_taken_after_several_polls_is_then_rung_once);
+    RUN_TEST(test_a_doorbell_taken_on_the_last_allowed_poll_is_rung);
+    RUN_TEST(test_a_doorbell_the_mu_lacks_is_not_used);
+    RUN_TEST(test_each_of_the_four_doorbells_rings_its_own_bit);
     RUN_TEST(test_a_reply_longer_than_the_channel_is_refused);
     RUN_TEST(test_a_reply_longer_than_the_buffer_is_refused);
     RUN_TEST(test_a_command_longer_than_the_channel_is_not_sent);

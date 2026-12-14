@@ -10,9 +10,12 @@
  * time, a clock that wraps. It holds:
  *
  *   - init: the Ethernet status passed up, each socket call's failure mapped
- *     to TFW_ERR_INTERNAL with the listener closed and never accepted on, and
- *     the listener bound to INADDR_ANY:TFW_ESP_WIRE_PORT, reusable, backlog 1,
- *     non-blocking with its other flags kept;
+ *     to TFW_ERR_INTERNAL with the listener closed and never accepted on, a
+ *     listener fcntl will not make non-blocking closed with its own warning,
+ *     and the listener bound to INADDR_ANY:TFW_ESP_WIRE_PORT, reusable,
+ *     backlog 1, non-blocking with its other flags kept;
+ *   - a host whose socket will not go non-blocking closed at the door with a
+ *     warning, the current host, its session and the boot hold kept;
  *   - the one-host rule at TFW_ESP_WIRE_IDLE_MS and one under it, across a
  *     wrap of the clock, with a host heard at its accept, its recv and its
  *     send, and a refused or replaced host closed with a warning;
@@ -66,6 +69,8 @@ typedef struct {
     int      recv_flags, send_flags;
     int      listening;      /* listen succeeded and no close since */
     unsigned close_seq;      /* k.seq at its last close */
+    int      getfl_err;      /* nonzero: fcntl F_GETFL fails with it */
+    int      setfl_err;      /* nonzero: fcntl F_SETFL fails with it */
 } fd_t;
 
 static struct {
@@ -294,9 +299,17 @@ int lwip_fcntl(int s, int cmd, int val)
     }
     f = &k.fd[s];
     if (cmd == F_GETFL) {
+        if (f->getfl_err != 0) {
+            errno = f->getfl_err;
+            return -1;
+        }
         return f->fl;
     }
     TEST_ASSERT_EQUAL_INT(F_SETFL, cmd);
+    if (f->setfl_err != 0) {
+        errno = f->setfl_err;
+        return -1;
+    }
     f->fl = val;
     return 0;
 }
@@ -1088,6 +1101,81 @@ static void test_a_byte_after_a_discarded_hold_is_not_held(void)
     TEST_ASSERT_EQUAL_UINT(0u, k.fd[3].out_len);
 }
 
+/* A listener left blocking would make the first accept() wait for a host and
+ * stop the superloop: init refuses it, closes it and says why. */
+static void check_listener_not_nonblocking(void)
+{
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_hal_uart_init(0u));
+    TEST_ASSERT_EQUAL_UINT(1u, k.fd[LSN_FD].closes);   /* setUp's, closed by the re-init */
+    TEST_ASSERT_EQUAL_UINT(1u, k.fd[8].closes);
+    TEST_ASSERT_EQUAL_UINT(1u, k.warns);
+    TEST_ASSERT_EQUAL_STRING("tfw-wire: no wire: tcp/21574 would not go non-blocking, errno 22",
+                             k.last_warn);
+    TEST_ASSERT_EQUAL_HEX(OTHER_FL, k.fd[8].fl);
+    arrive(3);
+    idle_pass();
+    TEST_ASSERT_EQUAL_UINT(0u, k.accepts);
+    TEST_ASSERT_EQUAL_UINT(0u, k.accepts_off_listener);
+}
+
+static void test_a_listener_whose_flags_cannot_be_read_is_closed_and_says_why(void)
+{
+    fake_reset();
+    k.socket_fd         = 8;
+    k.fd[8].getfl_err   = EINVAL;
+    check_listener_not_nonblocking();
+}
+
+static void test_a_listener_that_will_not_go_nonblocking_is_closed_and_says_why(void)
+{
+    fake_reset();
+    k.socket_fd         = 8;
+    k.fd[8].setfl_err   = EINVAL;
+    check_listener_not_nonblocking();
+}
+
+/* A host taken on a socket in an unknown mode could block the superloop: it
+ * is refused at the door and was never the peer, so the hold waits on. */
+static void test_a_host_that_will_not_go_nonblocking_is_refused_and_the_hold_kept(void)
+{
+    session_ends = 0u;
+    send_str("boot");
+    k.fd[3].setfl_err = EINVAL;
+    arrive(3);
+    idle_pass();
+    TEST_ASSERT_EQUAL_UINT(1u, k.fd[3].closes);
+    TEST_ASSERT_EQUAL_UINT(0u, k.fd[3].recvs);
+    TEST_ASSERT_EQUAL_UINT(0u, k.fd[3].sends);
+    TEST_ASSERT_EQUAL_INT(0, k.fd[3].nodelay);
+    TEST_ASSERT_EQUAL_STRING("tfw-wire: refused a host: its socket would not go non-blocking, errno 22",
+                             k.last_warn);
+    TEST_ASSERT_EQUAL_UINT(0u, session_ends);
+    take(4);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+    TEST_ASSERT_EQUAL_UINT(4u, k.fd[4].out_len);
+    TEST_ASSERT_EQUAL_MEMORY("boot", k.fd[4].out, 4u);
+}
+
+static void test_a_new_host_that_will_not_go_nonblocking_leaves_the_quiet_host_in_place(void)
+{
+    uint8_t b = 0u;
+
+    take(3);
+    session_ends = 0u;
+    now += TFW_ESP_WIRE_IDLE_MS;
+    k.fd[4].getfl_err = EBADF;
+    arrive(4);
+    idle_pass();
+    TEST_ASSERT_EQUAL_UINT(1u, k.fd[4].closes);
+    TEST_ASSERT_EQUAL_UINT(0u, k.fd[3].closes);
+    TEST_ASSERT_EQUAL_UINT(0u, session_ends);
+    TEST_ASSERT_EQUAL_STRING("tfw-wire: refused a host: its socket would not go non-blocking, errno 9",
+                             k.last_warn);
+    feed(3, (const uint8_t *)"A", 1u);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+    TEST_ASSERT_EQUAL_UINT8('A', b);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1135,5 +1223,9 @@ int main(void)
     RUN_TEST(test_the_hold_keeps_exactly_tx_buf_for_the_first_host);
     RUN_TEST(test_the_byte_past_a_full_hold_discards_it_whole);
     RUN_TEST(test_a_byte_after_a_discarded_hold_is_not_held);
+    RUN_TEST(test_a_listener_whose_flags_cannot_be_read_is_closed_and_says_why);
+    RUN_TEST(test_a_listener_that_will_not_go_nonblocking_is_closed_and_says_why);
+    RUN_TEST(test_a_host_that_will_not_go_nonblocking_is_refused_and_the_hold_kept);
+    RUN_TEST(test_a_new_host_that_will_not_go_nonblocking_leaves_the_quiet_host_in_place);
     return UNITY_END();
 }

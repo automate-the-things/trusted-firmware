@@ -34,7 +34,9 @@
  *
  * Never blocks, as the contract says. Every socket is non-blocking; bytes
  * written while no host is connected are dropped, exactly as a UART with
- * nothing on its TX pin drops them.
+ * nothing on its TX pin drops them. A socket that will not go non-blocking
+ * is closed and says why: the listener's is no wire, init's TFW_ERR_INTERNAL;
+ * a host's is refused at the door, and ends nothing.
  */
 
 #include <errno.h>
@@ -66,11 +68,15 @@ static uint16_t tx_len;
  * held bytes are discarded whole, never sent cut. */
 static uint8_t holding = 1u;
 
-static void nonblocking(int fd)
+/* 0 once fd is non-blocking, else the errno of the fcntl that refused. */
+static int nonblocking(int fd)
 {
     int fl = fcntl(fd, F_GETFL, 0);
 
-    (void)fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    if (fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) {
+        return errno;
+    }
+    return 0;
 }
 
 static void heard(void)
@@ -98,7 +104,9 @@ static void drop_peer(void)
 static void accept_peer(void)
 {
     int fd;
+    int err;
     int one = 1;
+    tfw_ms_t quiet = 0u;
 
     if (listener < 0) {
         return;
@@ -108,18 +116,25 @@ static void accept_peer(void)
         return;
     }
     if (peer >= 0) {
-        tfw_ms_t quiet = (tfw_ms_t)(tfw_hal_millis() - peer_heard);
-
+        quiet = (tfw_ms_t)(tfw_hal_millis() - peer_heard);
         if (quiet < TFW_ESP_WIRE_IDLE_MS) {
             ESP_LOGW(TAG, "refused a second host: the current one moved a byte %u ms ago",
                      (unsigned)quiet);
             (void)close(fd);
             return;
         }
+    }
+    /* Checked before the current host is dropped: a refused host ends nothing. */
+    err = nonblocking(fd);
+    if (err != 0) {
+        ESP_LOGW(TAG, "refused a host: its socket would not go non-blocking, errno %d", err);
+        (void)close(fd);
+        return;
+    }
+    if (peer >= 0) {
         ESP_LOGW(TAG, "a new host replaces one quiet for %u ms", (unsigned)quiet);
         drop_peer();
     }
-    nonblocking(fd);
     /* A response is one small frame the host is waiting on: send it now. */
     (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof one);
     peer    = fd;
@@ -155,6 +170,7 @@ tfw_status_t tfw_hal_uart_init(uint32_t baud)
 {
     struct sockaddr_in addr;
     int one = 1;
+    int err;
     tfw_status_t st;
 
     (void)baud;
@@ -177,15 +193,21 @@ tfw_status_t tfw_hal_uart_init(uint32_t baud)
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     if (bind(listener, (struct sockaddr *)&addr, sizeof addr) != 0 ||
         listen(listener, 1) != 0) {
-        int err = errno;
-
+        err = errno;
         ESP_LOGW(TAG, "no wire: tcp/%u would not bind or listen, errno %d",
                  (unsigned)TFW_ESP_WIRE_PORT, err);
         (void)close(listener);
         listener = -1;
         return TFW_ERR_INTERNAL;
     }
-    nonblocking(listener);
+    err = nonblocking(listener);
+    if (err != 0) {
+        ESP_LOGW(TAG, "no wire: tcp/%u would not go non-blocking, errno %d",
+                 (unsigned)TFW_ESP_WIRE_PORT, err);
+        (void)close(listener);
+        listener = -1;
+        return TFW_ERR_INTERNAL;
+    }
     if (peer < 0) {
         holding = 1u;           /* init is boot: hold for the first host */
         tx_len  = 0u;

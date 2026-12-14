@@ -29,6 +29,19 @@ static struct {
 } calls[8];
 static unsigned n_calls;
 static unsigned refuse_at; /* 1-based call index that fails; 0: none */
+static unsigned logs;
+
+/*
+ * The esp_log.h stand-in, counting only: the refusal line is pinned by
+ * test_esp_board_mutate.c, and a held enable says nothing here.
+ */
+void mock_esp_log(char level, const char *tag, const char *fmt, ...)
+{
+    (void)level;
+    (void)tag;
+    (void)fmt;
+    logs++;
+}
 
 static esp_err_t record(enum call what, gpio_num_t pin, uint32_t level,
                         const gpio_config_t *cfg)
@@ -64,6 +77,7 @@ void setUp(void)
     memset(calls, 0, sizeof calls);
     n_calls   = 0u;
     refuse_at = 0u;
+    logs      = 0u;
 }
 
 void tearDown(void) {}
@@ -85,6 +99,7 @@ static void test_the_enable_is_low_before_it_is_an_output_and_then_held(void)
 
     TEST_ASSERT_EQUAL(HOLD, calls[3].what);
     TEST_ASSERT_EQUAL(TFW_ESP_COPROC_EN_GPIO, calls[3].pin);
+    TEST_ASSERT_EQUAL_UINT(0u, logs);
 }
 
 int main(void)

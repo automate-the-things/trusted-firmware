@@ -26,6 +26,20 @@ static int wait_free(const struct tfw_scmi_chan *c)
     return 0;
 }
 
+/* 1 once this channel's GCR request bit reads 0: the other side has taken
+ * the doorbell's earlier ring (IMX95RM Rev. 7, section 55.7.1.13). */
+static int wait_gir_clear(const struct tfw_scmi_chan *c)
+{
+    uint32_t i;
+
+    for (i = 0u; i < TFW_IMX95_SCMI_POLLS; i++) {
+        if ((TFW_CM_REG(c->mu + TFW_IMX95_MU_GCR) & (1u << c->doorbell)) == 0u) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 uint32_t tfw_scmi_token(struct tfw_scmi_chan *c)
 {
     uint32_t t = c->token & TFW_SCMI_TOKEN_MASK;
@@ -72,8 +86,14 @@ int32_t tfw_scmi_xfer(const struct tfw_scmi_chan *c, const struct tfw_scmi_msg *
     if (cmd->len > room || cmd->len > TFW_SCMI_PAYLOAD_MAX || (cmd->len & 3u) != 0u) {
         return TFW_SCMI_E_TOO_LONG;
     }
+    if (c->doorbell >= TFW_IMX95_MU_GIRS) {
+        return TFW_SCMI_E_CHANNEL;   /* a reserved GCR bit, or past the register */
+    }
     if (!wait_free(c)) {
         return TFW_SCMI_E_TIMEOUT;
+    }
+    if (!wait_gir_clear(c)) {
+        return TFW_SCMI_E_TIMEOUT;   /* the earlier ring is still not taken */
     }
 
     SHM(c, TFW_SCMI_SHM_FLAGS)  = 0u;   /* polled: no completion interrupt */

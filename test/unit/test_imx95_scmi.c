@@ -165,6 +165,21 @@ static void test_reset_is_domain_flags_state(void)
     TEST_ASSERT_EQUAL_HEX32(0x4u, TFW_SCMI_RESET_ASYNC);
 }
 
+/* DEN0056E section 4.8.2.6: RESET's flag bits 31 to 3 are reserved and must be zero,
+ * so they are cleared, as SYSTEM_POWER_STATE_SET's and LMM_SHUTDOWN's are. */
+static void test_reset_clears_reserved_flags(void)
+{
+    static const uint8_t want[12] = {
+        0x03, 0x00, 0x00, 0x00,   /* domain_id 3 */
+        0x02, 0x00, 0x00, 0x00,   /* flags: explicit assert, bits 31 to 3 zero */
+        0x00, 0x00, 0x00, 0x00,   /* reset_state: cold */
+    };
+
+    tfw_scmi_reset(&cmd, 3u, 3u, 0xFFFFFFF8u | TFW_SCMI_RESET_ASSERT, TFW_SCMI_RESET_COLD);
+    TEST_ASSERT_EQUAL_UINT32(12u, cmd.len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, cmd.payload, 12);
+}
+
 /* DEN0056E section 4.4.2.5, SYSTEM_POWER_STATE_SET: protocol 0x12, message 0x3,
  * parameters flags then system_state. */
 static void test_system_power_state_set_is_flags_state(void)
@@ -535,6 +550,7 @@ int main(void)
     RUN_TEST(test_clock_rate_get_is_the_clock_id);
     RUN_TEST(test_power_state_set_is_flags_domain_state);
     RUN_TEST(test_reset_is_domain_flags_state);
+    RUN_TEST(test_reset_clears_reserved_flags);
     RUN_TEST(test_system_power_state_set_is_flags_state);
     RUN_TEST(test_system_power_state_set_clears_reserved_flags);
     RUN_TEST(test_the_system_states_are_the_specifications);
