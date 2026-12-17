@@ -182,3 +182,80 @@ cannot be minted. Self-provisioned device identities are cheap to mint if the
 provisioning CA leaks, which makes them a Sybil vector against a global network
 rather than a local one. Devices attest locally and reach the wider network
 through a gateway that is itself attested.
+
+## The deployed product
+
+trusted-firmware is a device application framework and SDK. It includes:
+
+- bare-metal firmware for AVR, Cortex-M7 and Cortex-M33 boards, and the device wire protocol;
+- a host-side Go SDK for that protocol, with few third-party dependencies;
+- an adapter that lets go-xkms use a device as a key backend;
+- an OP-TEE trusted application that acts as a key vault on Arm TrustZone.
+
+This threat model describes the product design. The release notes for your version list the controls it contains.
+
+## Security properties the product provides
+
+- **The device is the key custodian.** Private keys are generated and held on the device. The host SDK holds no private key.
+- **A minimal host SDK.** The SDK has few third-party dependencies, which keeps the attack surface on the host small.
+- **A choice of tamper class.**
+  - An AVR target offers lock-bit protection only.
+  - A Cortex-M33 target offers TrustZone-M isolation.
+  - The OP-TEE vault offers TrustZone isolation, with secure storage keyed from the hardware unique key.
+- **go-xkms integration.** A device appears as a go-xkms backend, so its keys are governed by go-xkms key policy and audit.
+
+## Scope
+
+### Deployment models
+
+- A USB- or serial-attached device used by go-xkms, go-xkey or a platform boot image.
+- An OP-TEE vault trusted application on an Arm board with TrustZone.
+- Supported architectures: AVR, Cortex-M7 and Cortex-M33. A board is described by data.
+
+### Assets
+
+| Asset | Notes |
+|---|---|
+| Device-held keys | In EEPROM or flash, in Cortex-M secure storage, or in OP-TEE secure storage. |
+| Firmware images and their signing key | Whoever signs firmware controls the device. |
+| The wire-protocol session | Commands to sign, decrypt and generate keys. |
+| The trusted application's signing key and secure-storage key | — |
+
+### Actors
+
+- **Legitimate:** go-xkms through the adapter; go-xkey and platform boot images over USB; device owners.
+- **Adversaries:**
+  - a person with physical access to the device, through debug ports, fuse readout, glitching or power analysis;
+  - a malicious USB host;
+  - local malware on the host that talks to the device.
+
+### Trust boundaries
+
+1. **Host to device,** over the wire protocol (USB or serial).
+2. **Normal world to secure world** (OP-TEE, TrustZone-M).
+3. **A firmware image to the device,** at update time.
+
+### Entry points
+
+- The device's command parser.
+- The bootloader and update path.
+- Debug interfaces: ISP, JTAG, SWD and UART.
+- Invocation of the trusted application.
+
+## Threats
+
+| ID | STRIDE | Threat | How the product mitigates it | Residual risk | What the operator must do |
+|---|---|---|---|---|---|
+| T1 | Spoofing | Any host process that can open the device asks it to sign or decrypt. | Access is limited to processes that can open the device node, as the host operating system allows. When the device is a go-xkms backend, go-xkms key policy applies. | — | Restrict the device node to the service account with udev rules. Dedicate each device to one host. |
+| T2 | Information disclosure | Keys are extracted physically from an AVR device. | Lock bits. | **AVR devices are not tamper-resistant.** Lock bits can be defeated by glitching. | Use a Cortex-M33 or TrustZone target for high-value keys. Physically secure AVR devices. |
+| T3 | Tampering | Unsigned or older firmware is installed on a device. | Bootloader targets verify a signed image and a rollback floor. | — | Flash devices only from trusted hosts. Lock the debug and programming interfaces after provisioning. |
+| T7 | Spoofing, Tampering | A device moved to a hostile USB host is commanded or reflashed. | The same controls as T1 and T3. | — | Treat a device that has been on an untrusted host as compromised: re-provision it. |
+| T9 | Information disclosure | Host software built on the SDK starts handling private keys. | The SDK holds no private key by design. | — | Keep private keys on the device or in go-xkms. |
+
+## Out of scope
+
+- The go-xkms service.
+- Applications built on this SDK, such as a secure BMC or a board-specific HSM, which have their own models.
+- Host operating-system security.
+- Laboratory-grade physical attacks on AVR parts, which are not defended against.
+- The build and release process of the firmware.
