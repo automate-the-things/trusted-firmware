@@ -558,7 +558,24 @@ $(ALIAS_V3_ID_H): FORCE
 	   --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$inputs" \
 	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES) $(if $(APP_NAME),$(wildcard $(APP_ABS)/app.mk)))
 # The normal build produces the pair: the image and its reference (mk/release.mk).
+# One image directory has one build at a time (review #1645 item 3): a build
+# with another VERSION or APP_EVIDENCE_REF writes the same header, objects, HEX
+# and reference, so `make firmware` and `make coswid-ref` run themselves again
+# under the directory's lock (scripts/build_lock.py), held from the header
+# through the publication of the HEX and its reference. The make that holds it
+# says so with the lock's path (TFW_ALIAS_V3_LOCKED), so a make it starts for
+# another image's directory takes that one's. A target asked for by its file
+# name (an object, the header) is built without the lock.
+ALIAS_V3_LOCK := $(FW_DIR)/build.lock
+ifneq ($(TFW_ALIAS_V3_LOCKED),$(ALIAS_V3_LOCK))
+ALIAS_V3_OUTER := 1
+.PHONY: firmware coswid-ref
+firmware coswid-ref:
+	@TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts/build_lock.py '$(ALIAS_V3_LOCK)' \
+	   $(MAKE) --no-print-directory $@
+else
 firmware: $(TARGET).coswid
+endif
 else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")
 endif
@@ -793,8 +810,10 @@ ifeq ($(TZ),1)
 firmware: tz-firmware
 size-check: tz-size-check
 else
+ifeq ($(ALIAS_V3_OUTER),)
 firmware: $(TARGET).hex size-check
 	@echo "built $(TARGET).hex"
+endif
 
 ## size-check: fail the build when an image exceeds its board's budget
 size-check: $(TARGET).elf

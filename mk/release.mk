@@ -46,8 +46,11 @@ FWHASH_SIZE ?= $(FLASH_TOTAL)
 REF_COSWID ?= python3 -B scripts/ref_coswid.py
 .PHONY: coswid-ref
 ifeq ($(ALIAS_UCCS_V3),1)
+# Outside the image directory's lock, mk/firmware.mk's rule runs this one again under it.
+ifeq ($(ALIAS_V3_OUTER),)
 coswid-ref: $(TARGET).coswid
 	@echo "coswid-ref: $(TARGET).coswid"
+endif
 # The measurement's status is checked on its own assignment before its fields are split, as
 # provenance-one does: `set -- $$(cmd) || exit 1` tests set's status, which is always 0.
 # The reference's inputs (the measurement, APP_EVIDENCE_REF, the header) are checked again on
