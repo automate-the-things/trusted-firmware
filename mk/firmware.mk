@@ -951,10 +951,17 @@ ifeq ($(ALIAS_V3_OUTER),)
 # this image's. It removes only what version 3's rules write (the reference,
 # the id header and the layout header, review #1645 round 4), then their
 # directory if nothing else is in it: a file the build did not make stays.
-# The locked v3 make shares this rule and keeps its own.
+# The locked v3 make shares this rule and keeps its own. The headers'
+# directory is entered only when it is a directory and not a symbolic link,
+# and only a regular file is removed in it (review #1645 round 7): a link
+# there would take the removal to files outside the image directory.
 firmware: $(TARGET).hex size-check
-	$(if $(filter 1,$(ALIAS_UCCS_V3)),,@rm -f $(TARGET).coswid $(ALIAS_V3_ID_H) $(ALIAS_V3_LAYOUT_H) && \
-	 { rmdir $(ALIAS_V3_ID_DIR) 2>/dev/null || true; })
+	$(if $(filter 1,$(ALIAS_UCCS_V3)),,@rm -f $(TARGET).coswid && \
+	 d='$(ALIAS_V3_ID_DIR)'; if [ -d "$$d" ] && [ ! -L "$$d" ]; then \
+	   for h in "$$d/alias_v3_id.h" "$$d/alias_v3_layout.h"; do \
+	     if [ -f "$$h" ] && [ ! -L "$$h" ]; then rm -f "$$h"; fi; \
+	   done; rmdir "$$d" 2>/dev/null || true; \
+	 fi)
 	@echo "built $(TARGET).hex"
 endif
 

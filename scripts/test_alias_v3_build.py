@@ -350,6 +350,30 @@ class AliasV3BuildTest(unittest.TestCase):
         with open(kept) as f:
             self.assertEqual("planted\n", f.read(), "a v1 build removed a file it did not make")
 
+    def test_a_v1_build_removes_nothing_through_a_symbolic_link(self):
+        # Review #1645 round 7: the cleanup enters the headers' directory only
+        # when it is a real directory, and removes only regular files in it,
+        # so a link at alias-v3 (or at a header) reaches nothing outside.
+        d = self._make("firmware-dir", _BOARD).stdout.strip()
+        os.makedirs(d)
+        elsewhere = os.path.join(self.build, "elsewhere")
+        os.makedirs(elsewhere)
+        kept = [os.path.join(elsewhere, n) for n in ("alias_v3_id.h", "alias_v3_layout.h")]
+        for p in kept:
+            with open(p, "w") as f:
+                f.write("not the build's\n")
+        os.symlink(elsewhere, os.path.join(d, "alias-v3"))
+        self._make("firmware", _BOARD)
+        for p in kept:
+            self.assertTrue(os.path.exists(p), p + " was removed through the link")
+        os.unlink(os.path.join(d, "alias-v3"))
+        os.makedirs(os.path.join(d, "alias-v3"))
+        link = os.path.join(d, "alias-v3", "alias_v3_id.h")
+        os.symlink(kept[0], link)
+        self._make("firmware", _BOARD)
+        self.assertTrue(os.path.lexists(link), "a link the build did not make was removed")
+        self.assertTrue(os.path.exists(kept[0]))
+
     def test_auxiliary_images_wait_for_the_image_lock(self):
         # Review #1645 round 4 item 1: the bench images that compile with
         # FW_CFLAGS read the layout header, so outside the lock they are built
