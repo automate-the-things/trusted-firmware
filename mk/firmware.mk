@@ -539,7 +539,9 @@ FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alia
 # by its bytes (the linker's --verbose list: the crt object, the toolchain's
 # libraries and default script, -l and TFM_NS_LIBS archives, INCLUDE'd
 # scripts; review #1645 round 3), the compiler's, linker's and objcopy's
-# versions and the HEX's objcopy flags, alias_tmpl_v3.c's own inputs (the compiler's
+# versions (the probe and the version queries run under LC_ALL=C, so a
+# translated trace or banner neither breaks nor moves the tag-id; review #1645
+# round 4) and the HEX's objcopy flags, alias_tmpl_v3.c's own inputs (the compiler's
 # -MM list for it: the source and every header it reads but the id header)
 # and its compile flags, the validated application digest (APP_EVIDENCE_REF,
 # checked above) and VERSION. Then the header is written, alias_tmpl_v3.o
@@ -780,11 +782,11 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	@set -e; work=$$(mktemp -d $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -rf "$$work"' EXIT; \
 	 $(ARCH_CC) $(FW_CFLAGS) -MM -MG $(ALIAS_V3_ID_OBJ:$(FW_DIR)/%.o=%.c) > "$$work/inputs"; \
 	 mkdir "$$work/tmp"; \
-	 TMPDIR="$$work/tmp" $(FW_CC_PWD) $(ARCH_CC) $(FW_LDFLAGS) -Wl,--verbose \
+	 LC_ALL=C TMPDIR="$$work/tmp" $(FW_CC_PWD) $(ARCH_CC) $(FW_LDFLAGS) -Wl,--verbose \
 	   -Wl,--unresolved-symbols=ignore-all -Wl,--noinhibit-exec -o "$$work/probe.elf" \
 	   $(ALIAS_V3_ID_OBJS) $(TFM_NS_LIBS) > "$$work/link" 2>&1 || \
 	   { echo "the probe link of $(ALIAS_V3_ID_H) failed:" >&2; cat "$$work/link" >&2; exit 1; }; \
-	 { $(ARCH_CC) --version; $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
+	 { LC_ALL=C $(ARCH_CC) --version; LC_ALL=C $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
 	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
 	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
