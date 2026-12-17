@@ -1329,7 +1329,14 @@ BOOT_INT_STORE_ROW := BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a BOOT_SIG=atecc6
 
 # The first row's application is CRYPTO=soft by name: test_signed_image_boots (test/integration/simavr/boot_harness.c) proves a soft application refuses the element-derived CDI tfw-boot hands off.
 # The net-attest row links the example application (APP_DIR): "APP_INFO over TCP answers" asks for the device profile an enrolment reads, and an image with no application has no APP_INFO handler and answers TFW_ERR_UNKNOWN_CMD, the same status as the link's refusal, so only an image with an application tells the link's admission apart.
+# #1622: CI's Integration shards run it in three parts (mk/stages.mk IT_SHARD_N); run in
+# order, the parts are the whole of it. The soft-root rows (soft, net-identity) take about
+# 200 s each under simavr, so each is a part of its own; part 1 is the rest, about 2 min.
+BOOT_INT_PARTS := 1 2 3
 integration-test-boot:
+	@for p in $(BOOT_INT_PARTS); do $(MAKE) --no-print-directory integration-test-boot-$$p || exit 1; done
+
+integration-test-boot-1:
 	@$(MAKE) --no-print-directory uecc-avr-vectors-run
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_ROW) ETH=0 CRYPTO=soft
@@ -1350,8 +1357,12 @@ integration-test-boot:
 	   APP_DIR=test/app/example
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 DHCP=1 BOOT_HARNESS_MODE=net-dhcp CRYPTO=soft
+
+integration-test-boot-2:
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=0 BOOT_HARNESS_MODE=soft
+
+integration-test-boot-3:
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-identity CRYPTO=soft
 
@@ -1501,7 +1512,7 @@ boot-release-image-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET
 	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image \
 	   $(BOOT_RELEASE_IMAGES_DIR)/v$(VERSION)-$(BOARD)-store.bin
 
-.PHONY: integration-test-boot integration-test-boot-prev integration-test-boot-upgrade integration-test-boot-enrol boot-harness-run boot-bridge-run boot-release-image boot-release-image-run
+.PHONY: integration-test-boot integration-test-boot-1 integration-test-boot-2 integration-test-boot-3 integration-test-boot-prev integration-test-boot-upgrade integration-test-boot-enrol boot-harness-run boot-bridge-run boot-release-image boot-release-image-run
 
 # tfw_boot_measure through the boot HAL flash on the ESP32 measure.
 $(BOOT_TEST_DIR)/test_boot_measure_esp32_flash: test/unit/boot/test_boot_measure_esp32_flash.c $(ESP_SHA_HOST) \

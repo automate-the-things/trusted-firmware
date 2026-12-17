@@ -6781,7 +6781,7 @@ jobs:
   # first (v1.18) and keeps its own teardown last under `if: always()`.
   # v1.23: full tier only (CI_FULL_TIER's expression). v1.41: every PR.
   integration:
-    name: Integration [integration image]
+    name: Integration [integration image, shard ${{ matrix.shard }}]
     # v1.26: never on a draft PR, ci:full or not. v1.29.3: on a schedule run,
     # only on the schedule guard's `run`. v1.30: only on `run` on every event
     # (a proven main push and a refused run skip it).
@@ -6801,10 +6801,16 @@ jobs:
     # `make integration-test-host`: the real AVR images under simavr, and
     # tfwsim against the Go SDK, the example application and the xkms adapter.
     timeout-minutes: 60       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95), ci-standard.md §12
+    # CUSTOMIZE (trusted-firmware, #1622): one leg per mk/stages.mk IT_SHARD_N
+    # (scripts/test_it_shards.py); CI Gate reads the matrix as one result.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       CI_CACHE_CLASS: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'main' || github.event_name == 'merge_group' && 'mq' || 'pr' }}   # v1.85.0: merge_group is `mq`
-      IT_PROJECT: ${{ github.event.repository.name }}-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      IT_PROJECT: ${{ github.event.repository.name }}-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
       # CUSTOMIZE (trusted-firmware, Company Agent m644): the image job's trust
       # classes. This job computes the same hash-tagged toolchain image name
       # from the same commit (mk/docker.mk) and builds the integration image
@@ -6815,7 +6821,7 @@ jobs:
       # this image at once on a schedule or dispatch run; each builds under its
       # own temporary tag, and docker.mk's tag to IT_IMAGE is the one write of
       # the shared name.
-      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.shard }}
     permissions:            # v1.85.0: packages: read pulls main's integration image by digest
       contents: read
       packages: read
@@ -7026,7 +7032,7 @@ jobs:
             docker tag "$IT_LEASE_ID" "$IT_IMAGE"
             image_unlock
           fi
-          make integration-test IT_PROJECT="$IT_PROJECT" IT_IMAGE="$IT_IMAGE" GO_BUILD_TAGS="$GO_BUILD_TAGS"
+          make integration-test-shard-${{ matrix.shard }} IT_PROJECT="$IT_PROJECT" IT_IMAGE="$IT_IMAGE" GO_BUILD_TAGS="$GO_BUILD_TAGS"
 
       - name: Tear down
         if: always()
