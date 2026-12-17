@@ -14,9 +14,9 @@
  *
  * The claims set (175 bytes with a five-character version) keeps every
  * length above it in the 81 form, as version 1's 151 does: the prefix is
- * version 1's 264 bytes. A longer version can take any of them to the 82
- * form (alias_tmpl_v3_der.h). The CSR's Extensions pass 255 and take the 82
- * form, as version 2's do.
+ * version 1's 264 bytes. A longer version can take any of them, the claims
+ * set's own OCTET STRING too, to the 82 form (alias_tmpl_v3_der.h). The CSR's
+ * Extensions pass 255 and take the 82 form, as version 2's do.
  */
 
 #include <stdint.h>
@@ -34,8 +34,8 @@
 #define TFW_ALIAS_CLAIMS_LEN       TFW_UCCS_V3_LEN(0u, 0u, TFW_ALIAS_V3_SW_VERSION_LEN)
 #define TFW_ALIAS_CLAIMS_OFF_UEID  40u
 #define TFW_ALIAS_CLAIMS_UEID_LEN  17u
-#define TFW_ALIAS_CERT_STEPS       8u
-#define TFW_ALIAS_SOFT_CERT_STEPS  10u
+#define TFW_ALIAS_CERT_STEPS       9u
+#define TFW_ALIAS_SOFT_CERT_STEPS  11u
 
 /* The layer set: 0, "fw" only. alias_tmpl_v3.c passes the application's
  * layer to the encoder only where this is 1. */
@@ -43,6 +43,7 @@
 
 /* The DER heads' forms, this layer set's from alias_v3_id.h, and the
  * lengths they move. */
+#define TFW_ALIAS_V3_F_CLAIMS    TFW_ALIAS_V3_FW_F_CLAIMS
 #define TFW_ALIAS_V3_F_UCCS      TFW_ALIAS_V3_FW_F_UCCS
 #define TFW_ALIAS_V3_F_EVID_OCT  TFW_ALIAS_V3_FW_F_EVID_OCT
 #define TFW_ALIAS_V3_F_EVID_EXT  TFW_ALIAS_V3_FW_F_EVID_EXT

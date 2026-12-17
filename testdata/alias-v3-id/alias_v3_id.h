@@ -9,11 +9,13 @@
 #define TFW_ALIAS_V3_SW_VERSION "0.5.1"
 /* The DER length form, 1 (81 n) or 2 (82 n n), of each head around the
  * claims set, per layer set (alias_tmpl_v3.h FW, alias_tmpl_v3_app.h APP). */
+#define TFW_ALIAS_V3_FW_F_CLAIMS 1
 #define TFW_ALIAS_V3_FW_F_UCCS 1
 #define TFW_ALIAS_V3_FW_F_EVID_OCT 1
 #define TFW_ALIAS_V3_FW_F_EVID_EXT 1
 #define TFW_ALIAS_V3_FW_F_EXTS_SEQ 1
 #define TFW_ALIAS_V3_FW_F_EXTS_TAG 1
+#define TFW_ALIAS_V3_APP_F_CLAIMS 1
 #define TFW_ALIAS_V3_APP_F_UCCS 1
 #define TFW_ALIAS_V3_APP_F_EVID_OCT 1
 #define TFW_ALIAS_V3_APP_F_EVID_EXT 1

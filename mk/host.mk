@@ -592,12 +592,24 @@ $(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata
 #                         the form its length needs, read from
 #                         testdata/alias-v3-id-long ("fw" and "app": all 82)
 # test_alias_v3_forms_fw  the same for "fw" alone ([3] and SEQUENCE OF in 82)
+# test_alias_v3_forms_xl{,_fw}  the same with a 120-character version, from
+#                         testdata/alias-v3-id-xl: the claims set past 255
+#                         bytes (ADR decision 4's uint16 length), every head 82
 TFW_V3_LONG_ID := testdata/alias-v3-id-long/alias_v3_id.h src/caps/alias_tmpl_v3_der.h
+TFW_V3_XL_ID   := testdata/alias-v3-id-xl/alias_v3_id.h src/caps/alias_tmpl_v3_der.h
+TFW_V3_LONG_DEFS := -Itestdata/alias-v3-id-long -DTFWT_V3_VERSION_LEN=38u -DTFWT_V3_PAST_255=0u
+TFW_V3_XL_DEFS   := -Itestdata/alias-v3-id-xl -DTFWT_V3_VERSION_LEN=120u -DTFWT_V3_PAST_255=1u
 $(HOST_DIR)/test_alias_v3_forms: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_LONG_ID) | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' -Itestdata/alias-v3-id-long $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_LONG_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_alias_v3_forms_fw: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_LONG_ID) | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' -Itestdata/alias-v3-id-long $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_LONG_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_alias_v3_forms_xl: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_XL_ID) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_XL_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_alias_v3_forms_xl_fw: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_XL_ID) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_XL_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 
 # ATTEST_CSR's refusal of a signature that is not ES256. No shipped provider
@@ -1958,7 +1970,7 @@ $(HOST_DIR)/test_rp2350_eeprom: test/unit/test_rp2350_eeprom.c src/hal/cortex-m/
 	@$(HOST_CC) -Iboards/rp2350-pico2w -DTFW_CM_PERIPH=1 -Itest/model/cortex-m/rp2350/eeprom -Isrc/hal/cortex-m/rp2350 \
 	  -Iboot/hal/cortex-m/rp2350 $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eeprom $(HOST_DIR)/test_stm32h5_ee_flash_port $(HOST_DIR)/test_stm32h5_uart_usart3 $(HOST_DIR)/test_cm_pulse $(HOST_DIR)/test_rp2350_eeprom $(HOST_DIR)/test_rp2350_uart $(HOST_DIR)/test_esp_pulse_rmt $(HOST_DIR)/test_esp_crypto_hmac_p256 $(HOST_DIR)/test_esp_board $(HOST_DIR)/test_esp_hal_eeprom $(HOST_DIR)/test_cm_hal_eeprom $(HOST_DIR)/test_atecc_cdi_clear $(HOST_DIR)/test_ota_stage $(HOST_DIR)/test_ota_stage_mutate $(HOST_DIR)/test_ota_ctl_mutate $(HOST_DIR)/test_ota_mutate $(HOST_DIR)/test_appstate_mutate $(HOST_DIR)/test_ota_activate_mutate $(HOST_DIR)/test_ota_prev_mutate $(HOST_DIR)/test_ota_floor_eeprom_mutate $(HOST_DIR)/test_stage_marked $(HOST_DIR)/test_spi_nor $(HOST_DIR)/test_spi_nor_mutate $(HOST_DIR)/test_otactl_floor_mutate $(HOST_DIR)/test_ota_info_atecc $(HOST_DIR)/test_ota_single $(HOST_DIR)/test_ota_single_mutate $(HOST_DIR)/test_ota_manifest $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate $(HOST_DIR)/test_link_eth $(HOST_DIR)/test_link_eth_mutate $(HOST_DIR)/test_netcfg_mutate $(HOST_DIR)/test_ota_hold_link $(HOST_DIR)/test_model_p256 $(HOST_DIR)/test_sys_noboot $(HOST_DIR)/test_sys_store $(HOST_DIR)/test_none_variants $(HOST_DIR)/test_none_standins $(HOST_DIR)/test_noboot_wire $(HOST_DIR)/test_noboot_ota $(HOST_DIR)/test_atecc $(HOST_DIR)/test_crypto_auto $(HOST_DIR)/test_provision $(HOST_DIR)/test_provision_mutate $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate $(HOST_DIR)/test_csr_alg $(HOST_DIR)/test_alias_v2 $(HOST_DIR)/test_csr_v2 $(HOST_DIR)/test_csr_v3 $(HOST_DIR)/test_csr_v3_fw $(HOST_DIR)/test_alias_v3_forms $(HOST_DIR)/test_alias_v3_forms_fw $(HOST_DIR)/test_attest_root \
+HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eeprom $(HOST_DIR)/test_stm32h5_ee_flash_port $(HOST_DIR)/test_stm32h5_uart_usart3 $(HOST_DIR)/test_cm_pulse $(HOST_DIR)/test_rp2350_eeprom $(HOST_DIR)/test_rp2350_uart $(HOST_DIR)/test_esp_pulse_rmt $(HOST_DIR)/test_esp_crypto_hmac_p256 $(HOST_DIR)/test_esp_board $(HOST_DIR)/test_esp_hal_eeprom $(HOST_DIR)/test_cm_hal_eeprom $(HOST_DIR)/test_atecc_cdi_clear $(HOST_DIR)/test_ota_stage $(HOST_DIR)/test_ota_stage_mutate $(HOST_DIR)/test_ota_ctl_mutate $(HOST_DIR)/test_ota_mutate $(HOST_DIR)/test_appstate_mutate $(HOST_DIR)/test_ota_activate_mutate $(HOST_DIR)/test_ota_prev_mutate $(HOST_DIR)/test_ota_floor_eeprom_mutate $(HOST_DIR)/test_stage_marked $(HOST_DIR)/test_spi_nor $(HOST_DIR)/test_spi_nor_mutate $(HOST_DIR)/test_otactl_floor_mutate $(HOST_DIR)/test_ota_info_atecc $(HOST_DIR)/test_ota_single $(HOST_DIR)/test_ota_single_mutate $(HOST_DIR)/test_ota_manifest $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate $(HOST_DIR)/test_link_eth $(HOST_DIR)/test_link_eth_mutate $(HOST_DIR)/test_netcfg_mutate $(HOST_DIR)/test_ota_hold_link $(HOST_DIR)/test_model_p256 $(HOST_DIR)/test_sys_noboot $(HOST_DIR)/test_sys_store $(HOST_DIR)/test_none_variants $(HOST_DIR)/test_none_standins $(HOST_DIR)/test_noboot_wire $(HOST_DIR)/test_noboot_ota $(HOST_DIR)/test_atecc $(HOST_DIR)/test_crypto_auto $(HOST_DIR)/test_provision $(HOST_DIR)/test_provision_mutate $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate $(HOST_DIR)/test_csr_alg $(HOST_DIR)/test_alias_v2 $(HOST_DIR)/test_csr_v2 $(HOST_DIR)/test_csr_v3 $(HOST_DIR)/test_csr_v3_fw $(HOST_DIR)/test_alias_v3_forms $(HOST_DIR)/test_alias_v3_forms_fw $(HOST_DIR)/test_alias_v3_forms_xl $(HOST_DIR)/test_alias_v3_forms_xl_fw $(HOST_DIR)/test_attest_root \
                     $(HOST_DIR)/test_bus_element $(HOST_DIR)/test_mps2_bus $(HOST_DIR)/test_mps2_spi_row $(HOST_DIR)/test_mps2_pwm $(HOST_DIR)/test_mps2_tone $(HOST_DIR)/test_mps2_onewire $(HOST_DIR)/test_mps2_gpio_line $(HOST_DIR)/test_crypto_none $(HOST_DIR)/test_uds_flash \
                     $(HOST_DIR)/test_mps2_uart \
                     $(HOST_DIR)/test_board_nrf54l15_i2c0 $(HOST_DIR)/test_board_nrf54l15_i2c1 \

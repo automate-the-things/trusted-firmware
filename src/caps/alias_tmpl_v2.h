@@ -17,6 +17,9 @@
 #include "uccs_v2.h"
 
 #define TFW_ALIAS_CLAIMS_LEN       TFW_UCCS_V2_LEN
+/* One step copies the claims set: it is under 256 bytes. */
+#define TFW_ALIAS_CLAIMS_STEPS \
+    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_ALIAS_CLAIMS_LEN }
 #define TFW_ALIAS_TBS_PREFIX_LEN   268u
 #define TFW_ALIAS_SOFT_PREFIX_LEN  45u
 #define TFW_ALIAS_TBS_OFF_UCCS_EXT 243u

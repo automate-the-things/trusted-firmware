@@ -203,23 +203,28 @@ class AliasV3BuildTest(unittest.TestCase):
 
     def test_a_longer_version_widens_the_heads_and_builds(self):
         # 60 characters: the claims set stays under 256 bytes, the extensions
-        # [3] and SEQUENCE OF pass 255 and take the 82 form; the template
-        # compiles (its asserts hold each head to its length) and the
-        # reference carries the version.
-        version = "0.5.1-rc.1+build.20261217." + "x" * 34
-        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version)
-        (d,) = self._v3_dirs()
-        with open(self._header(d), encoding="ascii") as f:
-            text = f.read()
-        self.assertIn("#define TFW_ALIAS_V3_FW_F_EXTS_TAG 2", text)
-        self.assertIn("#define TFW_ALIAS_V3_FW_F_EVID_EXT 1", text)
-        with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
-            self.assertIn(version.encode(), f.read())
+        # [3] and SEQUENCE OF pass 255 and take the 82 form. 120: the claims
+        # set itself passes 255 (ADR decision 4's uint16 length) and every
+        # head takes the 82 form. The template compiles each (its asserts
+        # hold each head to its length) and the reference carries the version.
+        for extra, claims, ext in ((34, 1, 1), (94, 2, 2)):
+            version = "0.5.1-rc.1+build.20261217." + "x" * extra
+            with self.subTest(version=len(version)):
+                before = set(self._v3_dirs())
+                self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version)
+                (d,) = (set(self._v3_dirs()) - before) or self._v3_dirs()
+                with open(self._header(d), encoding="ascii") as f:
+                    text = f.read()
+                self.assertIn("#define TFW_ALIAS_V3_FW_F_EXTS_TAG 2", text)
+                self.assertIn(f"#define TFW_ALIAS_V3_FW_F_EVID_EXT {ext}", text)
+                self.assertIn(f"#define TFW_ALIAS_V3_FW_F_CLAIMS {claims}", text)
+                with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
+                    self.assertIn(version.encode(), f.read())
 
     def test_a_version_the_template_cannot_carry_is_refused(self):
-        # 85 characters take the one-layer claims set past 255 bytes; 26 put
-        # the software root's [3] in another form than the element's.
-        for version in ("v" * 85, "v" * 26):
+        # 256 characters pass the claims set's text string's 255; 26 put the
+        # software root's [3] in another form than the element's.
+        for version in ("v" * 256, "v" * 26):
             p = self._make(_BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version, "alias-v3-id",
                            ok=False)
             self.assertNotEqual(0, p.returncode, version)

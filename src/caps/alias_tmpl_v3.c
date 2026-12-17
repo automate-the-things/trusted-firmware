@@ -38,6 +38,7 @@
 #define HI(n) ((uint8_t)((n) >> 8))
 #define LO(n) ((uint8_t)((n) & 0xFFu))
 
+#define F_CLAIMS   TFW_ALIAS_V3_F_CLAIMS
 #define F_UCCS     TFW_ALIAS_V3_F_UCCS
 #define F_EVID_OCT TFW_ALIAS_V3_F_EVID_OCT
 #define F_EVID_EXT TFW_ALIAS_V3_F_EVID_EXT
@@ -48,7 +49,7 @@
 
 /* Each length from what it encloses: the claims set, UccsEvidence,
  * extnValue, the evidence Extension, the SEQUENCE OF, [3], the TBS. */
-#define UCCS_OCT_LEN  (3u + TFW_ALIAS_CLAIMS_LEN)
+#define UCCS_OCT_LEN  (HLEN(F_CLAIMS) + TFW_ALIAS_CLAIMS_LEN)
 #define EVID_OCT_LEN  (HLEN(F_UCCS) + UCCS_OCT_LEN)
 #define EVID_EXT_LEN  (8u + 3u + HLEN(F_EVID_OCT) + EVID_OCT_LEN)
 #define EXTS_SEQ_LEN  (32u + HLEN(F_EVID_EXT) + EVID_EXT_LEN)
@@ -58,8 +59,9 @@
 
 /*
  * The TBSCertificate prefix, read against RFC 5280 section 4.1. The evidence
- * Extension's four heads, in the 81 form with a short version under both
- * layer sets (each takes 82 n n where its length passes 255):
+ * Extension's four heads and the claims set's, in the 81 form with a short
+ * version under both layer sets (each takes 82 n n where its length passes
+ * 255):
  *   30 81 nn                  Extension
  *   06 06 67 81 05 05 04 06   tcg-dice-UCCS-evidence, 2.23.133.5.4.6
  *   01 01 FF                  critical
@@ -110,7 +112,7 @@ const uint8_t tfw_alias_tmpl_prefix[] TFW_PROGMEM = {
     0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x06, 0x01, 0x01, 0xFF,
     HEAD(F_EVID_OCT, 0x04, EVID_OCT_LEN),
     HEAD(F_UCCS, 0x30, UCCS_OCT_LEN),
-    0x04, 0x81, LO(TFW_ALIAS_CLAIMS_LEN)
+    HEAD(F_CLAIMS, 0x04, TFW_ALIAS_CLAIMS_LEN)
 };
 
 #define TBS_PREFIX_LEN ((uint16_t)sizeof tfw_alias_tmpl_prefix)
@@ -121,10 +123,12 @@ const uint8_t tfw_alias_tmpl_prefix[] TFW_PROGMEM = {
  * serves both. The TBS in the 82. */
 #define FORM_FITS(f, n) ((f) == 1 ? ((n) >= 0x80u && (n) <= 0xFFu) \
                                   : ((f) == 2 && (n) > 0xFFu && (n) <= 0xFFFFu))
-/* The claims set stays in the 81 form: the steps below copy it with an
- * 8-bit count. */
-_Static_assert(FORM_FITS(1, TFW_ALIAS_CLAIMS_LEN),
-               "the claims set passes 255 bytes, more than a template step copies");
+/* The claims set's own head, and the two steps that copy it with 8-bit
+ * counts (alias_tmpl_v3_der.h) cover it. */
+_Static_assert(FORM_FITS(F_CLAIMS, TFW_ALIAS_CLAIMS_LEN),
+               "the claims set's head is not its length's form");
+_Static_assert(TFW_ALIAS_CLAIMS_LEN <= 2u * 0xFFu,
+               "the claims set passes what two template steps copy");
 _Static_assert(FORM_FITS(F_UCCS, UCCS_OCT_LEN),
                "UccsEvidence's head is not its length's form");
 _Static_assert(FORM_FITS(F_EVID_OCT, EVID_OCT_LEN),
@@ -166,7 +170,7 @@ _Static_assert(TFW_ALIAS_TBS_OFF_UCCS_EXT + TFW_ALIAS_TBS_UCCS_EXT_LEN
                    == TBS_PREFIX_LEN,
                "the evidence Extension no longer ends at the claims set");
 _Static_assert(TFW_ALIAS_TBS_UCCS_EXT_LEN
-                   == HLEN(F_EVID_EXT) + 8u + 3u + HLEN(F_EVID_OCT) + HLEN(F_UCCS) + 3u,
+                   == HLEN(F_EVID_EXT) + 8u + 3u + HLEN(F_EVID_OCT) + HLEN(F_UCCS) + HLEN(F_CLAIMS),
                "the evidence Extension's header is not its heads, OID and flag");
 
 #define SERIAL_LEN 8u
@@ -185,7 +189,7 @@ const tfw_tmpl_step_t tfw_alias_tmpl_steps[TFW_ALIAS_CERT_STEPS] TFW_PROGMEM = {
     { S_TBS(TFW_TMPL_PGM), TBS_OFF_SIG_ALG, TBS_OFF_SPKI - TBS_OFF_SIG_ALG },
     { TFW_TMPL_RAM | TFW_ALIAS_SRC_PUBKEY, 0u, TFW_ALIAS_POINT_LEN },
     { S_TBS(TFW_TMPL_PGM), TBS_OFF_SPKI + TFW_ALIAS_POINT_LEN, TBS_EXT_HEADER_LEN },
-    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_ALIAS_CLAIMS_LEN },
+    TFW_ALIAS_CLAIMS_STEPS,
     /* Certificate.signatureAlgorithm */
     { S_TBS(TFW_TMPL_PGM), TBS_OFF_SIG_ALG, SIG_ALG_LEN }
 };
@@ -238,7 +242,7 @@ const tfw_tmpl_step_t tfw_alias_tmpl_soft_steps[TFW_ALIAS_SOFT_CERT_STEPS] TFW_P
     { TFW_TMPL_RAM | TFW_ALIAS_SRC_PUBKEY, 0u, TFW_ALIAS_POINT_LEN },
     { S_OWN(TFW_TMPL_PGM), SOFT_TBS_HDR_LEN, SOFT_TCB_EXT_LEN },
     { S_TBS(TFW_TMPL_PGM), TFW_ALIAS_TBS_OFF_UCCS_EXT, TFW_ALIAS_TBS_UCCS_EXT_LEN },
-    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_ALIAS_CLAIMS_LEN },
+    TFW_ALIAS_CLAIMS_STEPS,
     /* Certificate.signatureAlgorithm */
     { S_TBS(TFW_TMPL_PGM), TBS_OFF_SIG_ALG, SIG_ALG_LEN }
 };
@@ -308,16 +312,13 @@ static const uint8_t v3_sw_version[] TFW_PROGMEM = TFW_ALIAS_V3_SW_VERSION;
  * set has it; an image without one encodes "fw" alone whatever p holds. A
  * two-layer image handed no application layer encodes the one-layer set, and
  * tfw_alias_sources refuses its length. */
-tfw_status_t tfw_alias_tmpl_claims(tfw_writer_t *w,
+tfw_status_t tfw_alias_tmpl_claims(uint8_t *out, uint16_t cap, uint16_t *len,
                                    const struct tfw_alias_parts *p)
 {
     tfw_uccs_v3_t  v3;
     tfw_writer16_t w16;
     tfw_status_t   st;
 
-    if (!tfw_writer_ok(w)) {
-        return TFW_ERR_TOO_LONG;
-    }
     v3.nonce          = p->nonce;
     v3.nonce_len      = TFW_ALIAS_NONCE_LEN;
     v3.ueid           = p->ueid;
@@ -328,14 +329,10 @@ tfw_status_t tfw_alias_tmpl_claims(tfw_writer_t *w,
     v3.fw_hash        = p->layer_fw;
     v3.app_hash       = TFW_ALIAS_V3_LAYER_APP ? p->layer_app : NULL;
     v3.dsd            = NULL;
-    /* The encoder writes through the 16-bit writer, straight into w's room;
-     * the set is under 256 bytes here (its OCTET STRING's 81 form, asserted
-     * above), so w then takes it as written. */
-    tfw_writer16_init(&w16, &w->buf[w->pos], tfw_writer_remaining(w));
-    st = tfw_uccs_encode_v3(&w16, &v3);
-    if (st != TFW_OK) {
-        return st;
-    }
-    w->pos = (uint8_t)(w->pos + tfw_writer16_len(&w16));
-    return TFW_OK;
+    /* The encoder writes through the 16-bit writer: the set may pass 255
+     * bytes (claims-layout ADR decision 4). */
+    tfw_writer16_init(&w16, out, cap);
+    st   = tfw_uccs_encode_v3(&w16, &v3);
+    *len = tfw_writer16_len(&w16);
+    return st;
 }

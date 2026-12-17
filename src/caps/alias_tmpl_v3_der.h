@@ -9,8 +9,9 @@
  * version, so the build computes them (scripts/ref_coswid.py der_forms) into
  * alias_v3_id.h and the layer set's header names its own as TFW_ALIAS_V3_F_*:
  * 1 is the 81 form (tag, 81, one length byte), 2 the 82 form (tag, 82, two).
- * The claims set's own OCTET STRING head is always 81: the template's steps
- * copy at most 255 bytes, so the build refuses a version that makes it longer.
+ * The claims set's own OCTET STRING head is one of them, F_CLAIMS: the
+ * claims-layout ADR (decision 4, owner ruling 2040) widens the set's length
+ * to 16 bits, and a version up to 255 bytes long takes the set to 472.
  * alias_tmpl_v3.c asserts each form against the length it heads, so a header
  * that disagrees with the lengths does not compile. Every number below that
  * the heads move is computed here from the forms.
@@ -33,9 +34,10 @@
 
 /* The evidence Extension down to the claims set: its head, the OID (8), the
  * critical flag (3), extnValue's head, UccsEvidence's, then the claims'
- * OCTET STRING's 04 81 n (3). */
+ * OCTET STRING's. */
 #define TFW_ALIAS_TBS_UCCS_EXT_LEN                                             \
-    (14u + TFW_ALIAS_V3_HEAD_LEN(TFW_ALIAS_V3_F_EVID_EXT)                     \
+    (11u + TFW_ALIAS_V3_HEAD_LEN(TFW_ALIAS_V3_F_EVID_EXT)                     \
+         + TFW_ALIAS_V3_HEAD_LEN(TFW_ALIAS_V3_F_CLAIMS)                       \
          + TFW_ALIAS_V3_HEAD_LEN(TFW_ALIAS_V3_F_EVID_OCT)                     \
          + TFW_ALIAS_V3_HEAD_LEN(TFW_ALIAS_V3_F_UCCS))
 
@@ -54,5 +56,16 @@
 #define TFW_ALIAS_CSR_EXTS_HDR_LEN 4u
 #define TFW_ALIAS_CSR_DER_LEN(n)   0x82, (uint8_t)((n) >> 8), (uint8_t)((n) & 0xFFu)
 #define TFW_ALIAS_CSR_CRI_LEN      (193u + TFW_ALIAS_TBS_UCCS_EXT_LEN + TFW_ALIAS_CLAIMS_LEN)
+
+/* The claims set is copied in two steps, since a step counts its bytes in 8
+ * bits (tmpl.h): its first 255 bytes, or all of a shorter set, then the rest,
+ * an empty step for a set under 256. Two cover the longest set, 472 bytes;
+ * alias_tmpl_v3.c asserts it. */
+#define TFW_ALIAS_V3_CLAIMS_N0 \
+    (TFW_ALIAS_CLAIMS_LEN > 0xFFu ? 0xFFu : TFW_ALIAS_CLAIMS_LEN)
+#define TFW_ALIAS_V3_CLAIMS_N1 (TFW_ALIAS_CLAIMS_LEN - TFW_ALIAS_V3_CLAIMS_N0)
+#define TFW_ALIAS_CLAIMS_STEPS                                                 \
+    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_ALIAS_V3_CLAIMS_N0 },         \
+    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, TFW_ALIAS_V3_CLAIMS_N0, TFW_ALIAS_V3_CLAIMS_N1 }
 
 #endif

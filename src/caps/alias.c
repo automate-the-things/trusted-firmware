@@ -85,11 +85,10 @@ tfw_status_t tfw_alias_sources(const tfw_alias_parts_t *p, const uint8_t *own,
                              uint8_t uccs[TFW_ALIAS_CLAIMS_LEN],
                              const uint8_t *src[TFW_ALIAS_SRC_COUNT])
 {
-    tfw_writer_t uw;
+    uint16_t     len = 0u;
     tfw_status_t st;
 
-    tfw_writer_init(&uw, uccs, (uint8_t)TFW_ALIAS_CLAIMS_LEN);
-    st = tfw_alias_tmpl_claims(&uw, p);
+    st = tfw_alias_tmpl_claims(uccs, (uint16_t)TFW_ALIAS_CLAIMS_LEN, &len, p);
     if (st != TFW_OK) {
         return st;
     }
@@ -98,7 +97,7 @@ tfw_status_t tfw_alias_sources(const tfw_alias_parts_t *p, const uint8_t *own,
      * produce a certificate whose DER lengths describe a different document
      * than the one that follows them -- which is the failure mode that parses
      * somewhere and means nothing. */
-    if (tfw_writer_len(&uw) != TFW_ALIAS_CLAIMS_LEN) {
+    if (len != TFW_ALIAS_CLAIMS_LEN) {
         return TFW_ERR_INTERNAL;
     }
     src[TFW_ALIAS_SRC_TBS]    = tfw_alias_tmpl_prefix;

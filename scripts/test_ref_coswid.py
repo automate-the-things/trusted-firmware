@@ -35,6 +35,35 @@ def as_reference(evidence_set, ref):
     return bytes(ev), self_check
 
 
+def der_head(tag, n, form):
+    """A DER head in form 1 (tag 81 n) or 2 (tag 82 n n), as the template's."""
+    return bytes([tag, 0x80 + form]) + n.to_bytes(form, "big")
+
+
+def der_evidence(claims, forms):
+    """The evidence Extension around a claims set, in alias_tmpl_v3.c's order."""
+    b = der_head(0x04, len(claims), forms["CLAIMS"]) + claims
+    b = der_head(0x30, len(b), forms["UCCS"]) + b
+    b = der_head(0x04, len(b), forms["EVID_OCT"]) + b
+    b = bytes([0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x06, 0x01, 0x01, 0xFF]) + b
+    return der_head(0x30, len(b), forms["EVID_EXT"]) + b
+
+
+def der_tlv(d, at, tag):
+    """The content offset and length of the DER element at at, its length in
+    the minimal form (X.690 10.1)."""
+    assert d[at] == tag, (at, d[at], tag)
+    first = d[at + 1]
+    if first < 0x80:
+        return at + 2, first
+    k = first - 0x80
+    assert k in (1, 2), first
+    n = int.from_bytes(d[at + 2:at + 2 + k], "big")
+    assert n >= (0x80 if k == 1 else 0x100), (k, n)
+    assert at + 2 + k + n <= len(d)
+    return at + 2 + k, n
+
+
 class Reference(unittest.TestCase):
     def test_one_layer_is_the_evidence_coswid_with_payload_for_evidence(self):
         ref = ref_coswid.reference(TAG_ID, VERSION, [("fw", vector("TFWV_UCCS_FWHASH"))])
@@ -152,27 +181,58 @@ class Reference(unittest.TestCase):
         self.assertEqual({k: 1 for k in ref_coswid.DER_HEADS}, forms)
         self.assertEqual((175, 230, 233), (lens["CLAIMS"], lens["EXTS_SEQ"], lens["EXTS_TAG"]))
         forms, _ = ref_coswid.der_forms(5, True)
-        self.assertEqual((1, 1, 1, 2, 2), tuple(forms[k] for k in ref_coswid.DER_HEADS))
+        self.assertEqual((1, 1, 1, 1, 2, 2), tuple(forms[k] for k in ref_coswid.DER_HEADS))
         # Each head is 82 exactly when its length passes 255, and each length
-        # counts the heads inside it.
-        for app, top in ((False, 84), (True, 39)):
-            for v in range(1, top + 1):
+        # counts the heads inside it, for every version the build accepts.
+        refused = []
+        for app in (False, True):
+            for v in range(1, 256):
                 try:
                     forms, lens = ref_coswid.der_forms(v, app)
                 except ValueError:
-                    self.assertIn((app, v), ((False, 26), (False, 29)))
+                    refused.append((app, v))
                     continue
                 for k in ref_coswid.DER_HEADS:
                     self.assertEqual(2 if lens[k] > 255 else 1, forms[k], (app, v, k))
+                self.assertEqual(lens["CLAIMS"] + 2 + forms["CLAIMS"], lens["UCCS"])
                 self.assertEqual(lens["UCCS"] + 2 + forms["UCCS"], lens["EVID_OCT"])
                 self.assertEqual(lens["EXTS_SEQ"] + 2 + forms["EXTS_SEQ"], lens["EXTS_TAG"])
-        # Past 255 bytes the claims set does not fit the template's steps.
-        for app, v in ((False, 85), (True, 40)):
-            with self.assertRaises(ValueError):
-                ref_coswid.der_forms(v, app)
+        # Only where the software root's one extra byte would change the
+        # form of [3] or the SEQUENCE OF.
+        self.assertEqual([(False, 26), (False, 29)], refused)
+        # The longest version makes the longest set, which two template steps
+        # still copy.
+        self.assertEqual(472, ref_coswid.der_forms(255, True)[1]["CLAIMS"])
         header = ref_coswid.id_header("tfw:t", "v" * 60, False)
         self.assertIn("#define TFW_ALIAS_V3_FW_F_EXTS_TAG 2", header)
         self.assertNotIn("_APP_F_", header)
+
+    def test_a_claims_set_past_byte_255_decodes_exactly(self):
+        # A version that takes the claims set past 255 bytes: its OCTET
+        # STRING head and every head around it take the 82 form, and each
+        # element, decoded as DER, ends where its parent does.
+        for app in (False, True):
+            v = 120
+            forms, lens = ref_coswid.der_forms(v, app)
+            self.assertGreater(lens["CLAIMS"], 255)
+            self.assertEqual(2, forms["CLAIMS"])
+            claims = bytes(i & 0xFF for i in range(lens["CLAIMS"]))
+            ext = der_evidence(claims, forms)
+            self.assertEqual(lens["EVID_EXT"], len(ext) - 2 - forms["EVID_EXT"])
+            at, n = der_tlv(ext, 0, 0x30)
+            self.assertEqual(len(ext), at + n)
+            self.assertEqual(lens["EVID_EXT"], n)
+            at = at + 8 + 3
+            at, n = der_tlv(ext, at, 0x04)
+            self.assertEqual((lens["EVID_OCT"], len(ext)), (n, at + n))
+            at, n = der_tlv(ext, at, 0x30)
+            self.assertEqual((lens["UCCS"], len(ext)), (n, at + n))
+            at, n = der_tlv(ext, at, 0x04)
+            self.assertEqual((lens["CLAIMS"], len(ext)), (n, at + n))
+            self.assertEqual(claims, ext[at:])
+            # The reference CoSWID carries the long version as one text string.
+            ref = ref_coswid.reference(TAG_ID, "v" * v, [("fw", DIGEST)])
+            self.assertIn(bytes([0x78, v]) + b"v" * v, ref)
 
     def test_main_writes_the_file(self):
         with tempfile.TemporaryDirectory() as d:
