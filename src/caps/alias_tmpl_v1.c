@@ -10,8 +10,10 @@
  * hole is, is in alias.c's header comment.
  */
 
+#include <stddef.h>
 #include "alias.h"
 #include "alias_tmpl.h"
+#include "attest.h"
 #include "tmpl.h"
 #include "uccs.h"
 #include "tfw/progmem.h"
@@ -251,6 +253,23 @@ _Static_assert(sizeof tfw_alias_tmpl_soft_steps / sizeof tfw_alias_tmpl_soft_ste
 tfw_status_t tfw_alias_tmpl_take(void)
 {
     return TFW_OK;
+}
+
+/* The measurement only: version 1 binds no layers, so it keeps none. */
+void tfw_alias_tmpl_measure(uint8_t out[32])
+{
+    tfw_attest_measurement(out);
+}
+
+void tfw_alias_tmpl_layers(struct tfw_alias_parts *p)
+{
+    p->layer_fw  = NULL;
+    p->layer_app = NULL;
+    p->hwmodel   = NULL;
+}
+
+void tfw_alias_tmpl_reset(void)
+{
 }
 
 tfw_status_t tfw_alias_tmpl_claims(tfw_writer_t *w,

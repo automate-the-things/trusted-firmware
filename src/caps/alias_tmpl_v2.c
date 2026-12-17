@@ -15,10 +15,12 @@
  * vectors in test/unit/test_alias_v2.c and test_csr_v2.c hold the bytes still.
  */
 
+#include <stddef.h>
 #include <string.h>
 
 #include "alias.h"
 #include "alias_tmpl.h"
+#include "attest.h"
 #include "tmpl.h"
 #include "uccs_v2.h"
 #include "../core/hsm_digest.h"
@@ -244,6 +246,23 @@ tfw_status_t tfw_alias_tmpl_take(void)
         memcpy(dsd, taken, sizeof dsd);
     }
     return st;
+}
+
+/* The measurement only: version 2 binds no layers, so it keeps none. */
+void tfw_alias_tmpl_measure(uint8_t out[32])
+{
+    tfw_attest_measurement(out);
+}
+
+void tfw_alias_tmpl_layers(struct tfw_alias_parts *p)
+{
+    p->layer_fw  = NULL;
+    p->layer_app = NULL;
+    p->hwmodel   = NULL;
+}
+
+void tfw_alias_tmpl_reset(void)
+{
 }
 
 tfw_status_t tfw_alias_tmpl_claims(tfw_writer_t *w,

@@ -18,11 +18,15 @@
  */
 
 #include <stddef.h>
+#include <string.h>
 #include "alias.h"
 #include "alias_tmpl.h"
+#include "attest.h"
+#include "../core/app_runner.h"
 #include "tmpl.h"
 #include "uccs_v3.h"
 #include "../core/writer16.h"
+#include "../crypto/sha256.h"
 #include "tfw/progmem.h"
 #include "tfw/protocol.h"
 
@@ -221,10 +225,51 @@ _Static_assert(sizeof tfw_alias_tmpl_soft_steps / sizeof tfw_alias_tmpl_soft_ste
                "the software root's step count changed");
 
 /* Version 3 binds nothing beyond the parts: the layers and hwmodel are parts,
- * kept by alias.c's mint. */
+ * kept by tfw_alias_tmpl_measure below. */
 tfw_status_t tfw_alias_tmpl_take(void)
 {
     return TFW_OK;
+}
+
+/* Version 3's layers and root, kept for the same reason alias.c keeps the
+ * measurement: the firmware's hash, the application's evidence (zeros when it
+ * supplies none) and hwmodel, as the mint took them, so a page and ATTEST_CSR
+ * re-encode the values the certificate was signed over. */
+_Static_assert(TFW_APP_EVIDENCE_LEN == TFW_SHA256_LEN,
+               "the application's evidence is not one 32-byte layer hash");
+static uint8_t layer_fw[TFW_SHA256_LEN];
+static uint8_t layer_app[TFW_SHA256_LEN];
+static uint8_t hwmodel[TFW_ALIAS_HWMODEL_LEN];
+
+/* The layers are each their own: "fw" the firmware's hash, "app" the
+ * evidence, or 32 zero bytes when it supplies none -- a value that never
+ * matches a reference digest (ADR decision 2), where the firmware's hash in
+ * its place would pass for the application's. The measurement is
+ * tfw_attest_measurement's, from the same one read of the evidence. */
+void tfw_alias_tmpl_measure(uint8_t out[TFW_SHA256_LEN])
+{
+    memcpy(layer_fw, tfw_attest_fw_hash(), sizeof layer_fw);
+    if (tfw_app_runner_evidence(layer_app) == TFW_OK) {
+        memcpy(out, layer_app, sizeof layer_app);
+    } else {
+        memset(layer_app, 0, sizeof layer_app);
+        memcpy(out, layer_fw, sizeof layer_fw);
+    }
+    tfw_alias_hwmodel(tfw_crypto_tier(), hwmodel);
+}
+
+void tfw_alias_tmpl_layers(struct tfw_alias_parts *p)
+{
+    p->layer_fw  = layer_fw;
+    p->layer_app = layer_app;
+    p->hwmodel   = hwmodel;
+}
+
+void tfw_alias_tmpl_reset(void)
+{
+    memset(layer_fw, 0, sizeof layer_fw);
+    memset(layer_app, 0, sizeof layer_app);
+    memset(hwmodel, 0, sizeof hwmodel);
 }
 
 /* The image's reference tag-id and software version (alias_tmpl_v3.h), in
