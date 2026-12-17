@@ -82,6 +82,29 @@ class Reference(unittest.TestCase):
                                              "--layer", "fw=" + DIGEST.hex(),
                                              "--layer", "app=" + "0" * 64, "--out", os.devnull]))
 
+    def test_inputs_are_named_by_place_and_read_for_bytes(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name in ("a.c", "a.h", "b.h", "app.c"):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write(name)
+            deps = os.path.join(d, "inputs.d")
+            with open(deps, "w") as f:
+                f.write(f"a.o: {d}/a.c {d}/a.h \\\n {d}/b.h gone.h\napp.o: {d}/app.c {d}/a.h\n")
+            got = ref_coswid.read_inputs(deps)
+            self.assertEqual([f"{d}/a.c", f"{d}/a.h", f"{d}/b.h", "gone.h", f"{d}/app.c"], got)
+            self.assertEqual("app/app.c", ref_coswid.input_key(f"{d}/app.c", [("app", d)]))
+            self.assertEqual(os.path.abspath("/elsewhere/x.h"), ref_coswid.input_key("/elsewhere/x.h"))
+            base = ref_coswid.build_tag_name("n", "i", got, [("app", d)])
+            # The order and the header being written do not move it; a byte does.
+            self.assertEqual(base, ref_coswid.build_tag_name("n", "i", list(reversed(got)), [("app", d)]))
+            self.assertEqual(base, ref_coswid.build_tag_name("n", "i", got + [f"{d}/id.h"], [("app", d)],
+                                                             skip=[f"{d}/id.h"]))
+            self.assertEqual(base, ref_coswid.build_tag_name("n", "i", got + ["id.h"], [("app", d)],
+                                                             skip=[f"{d}/id.h"]))
+            with open(os.path.join(d, "b.h"), "a") as f:
+                f.write(" ")
+            self.assertNotEqual(base, ref_coswid.build_tag_name("n", "i", got, [("app", d)]))
+
     def test_id_header_round_trips_and_names_the_build(self):
         a = ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DX")
         self.assertNotEqual(a, ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DY"))

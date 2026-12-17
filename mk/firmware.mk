@@ -363,9 +363,13 @@ ROW_FEATURE_SUFFIX := $(if $(strip $(BOARD_FEATURES_ON)),-$(subst $() ,-,$(shell
                       '$(strip $(BOARD_FEATURES_ON))' | tr A-Z a-z)))
 
 # Every make variable that changes the image's objects names the directory, and only where it differs from its default, so every default image keeps its path.
-# The alias claims set's version 3 (#1555), below: its own output directory.
+# The alias claims set's version 3 (#1555), below, is a path component of its
+# own (uccs-v3/ between the board and the variant), never a suffix a variant
+# name could also end in: a v3 image and a v1 image never share a directory.
 ALIAS_UCCS_V3 ?= 0
-FW_DIR     := $(BUILD_DIR)/$(BOARD)/$(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(APP_SUFFIX)$(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)$(if $(filter 1,$(ALIAS_UCCS_V3)),-v3,)
+FW_CLAIMS  := $(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3/)
+FW_VARIANT := $(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(APP_SUFFIX)$(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)
+FW_DIR     := $(BUILD_DIR)/$(BOARD)/$(FW_CLAIMS)$(FW_VARIANT)
 TARGET     := $(FW_DIR)/trusted-firmware
 # Version 3's build-written header (below) and the name its tag-id is drawn from.
 ALIAS_V3_ID_DIR   := $(FW_DIR)/alias-v3
@@ -373,8 +377,8 @@ ALIAS_V3_ID_H     := $(ALIAS_V3_ID_DIR)/alias_v3_id.h
 ALIAS_V3_TAG_NAME  = tfw:$(BOARD):$(CRYPTO):$(or $(APP_NAME),none):$(VERSION)
 
 # The row, for the bench images that compile with FW_CFLAGS in a directory of their own (mk/bench.mk, mk/platform-bake.mk, mk/wiznet-probe.mk): FW_CFLAGS carries every row flag's defines, so a row flag reaches their objects too.
-FW_ROW        := $(notdir $(FW_DIR))
-FW_ROW_FLAGS  := CRYPTO PROVISION ETH ETH_CHIP DHCP ETH_MAC OTA_STAGE MEASURE_SOFT_CSR SOFT_ID UECC_OPT FW_UECC_OPT APP_DIR SPI
+FW_ROW        := $(FW_CLAIMS)$(FW_VARIANT)
+FW_ROW_FLAGS  := CRYPTO PROVISION ETH ETH_CHIP DHCP ETH_MAC OTA_STAGE MEASURE_SOFT_CSR SOFT_ID UECC_OPT FW_UECC_OPT APP_DIR SPI ALIAS_UCCS_V3
 FW_ROW_SUFFIX := $(if $(filter command environment override,$(foreach v,$(FW_ROW_FLAGS),$(firstword $(origin $(v))))),-$(FW_ROW))
 
 # The toolchain binaries and the flags that name a machine, an optimisation policy and a link placement are the architecture's (mk/arch/$(ARCH).mk).
@@ -494,26 +498,44 @@ FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alia
 # --id-header), which alias_tmpl_v3.h includes. The tag-id is the image's
 # reference tag's (ADR decision 2, make coswid-ref, which reads it back from
 # this header): a name-based UUID (RFC 9562 version 5) over the board, the
-# tier, the application, the version and a digest of the build's identity, so
-# every image with its own reference measurements has its own: the source
-# revision, the effective configuration (the output directory's variant name,
-# the source list and the compiler flags, with the build and checkout paths
-# taken out so two builders of one revision agree) and the application's
-# inputs (its sources' and app.mk's bytes, which live outside this tree).
-# The header is rewritten only when its bytes change, and every object that
-# includes it lists it in its .d, so a change of VERSION, revision or
-# configuration recompiles exactly those objects; a generator that fails
-# fails the build (a recipe, never $(shell), whose status make discards).
-ALIAS_V3_IDENTITY = commit=$(SOURCE_COMMIT) dir=$(patsubst $(BUILD_DIR)/%,%,$(FW_DIR)) \
-  srcs=$(FW_SRCS) cflags=$(subst $(CURDIR)/,,$(subst $(BUILD_DIR)/,,$(FW_CFLAGS))) \
-  app=$(APP_NAME) appsrcs=$(APP_SRCS) appcflags=$(APP_CFLAGS) $(if $(APP_NAME),$(APP_CONFIG_TEXT))
-ALIAS_V3_APP_INPUTS = $(if $(APP_NAME),$(addprefix $(APP_ABS)/,$(APP_SRCS)) $(wildcard $(APP_ABS)/app.mk))
+# tier, the application, the version and a digest of what is built, so every
+# image with its own reference measurements has its own. What is built is the
+# source revision (never empty), the variant's name, the compile flags of the
+# firmware and the application, the link flags, the bytes of every file the
+# preprocessor reads for each source (ALIAS_V3_INPUTS: the compiler's own -MM
+# list over the image's sources, headers included transitively), the linker
+# scripts and app.mk. Each path is named relative to the checkout (or as app/
+# under the application's directory), and the flags lose the checkout's and
+# the application's absolute paths and the build directory, so two checkouts
+# of one tree in two directories agree. The header is rewritten only when its
+# bytes change, and every object that includes it lists it in its .d, so a
+# change of any of these recompiles exactly those objects; a generator that
+# fails fails the build (a recipe, never $(shell), whose status make discards).
+ALIAS_V3_COMMA    := ,
+ALIAS_V3_INPUTS    = $(ALIAS_V3_ID_DIR)/inputs.d
+# The include directories a few objects add for themselves (target-specific
+# FW_CFLAGS above and below), so the scan finds their headers too; a header it
+# still cannot find (-MG) is named in the digest without its bytes.
+ALIAS_V3_SCAN_INC  = -Isrc/third_party/micro-ecc $(if $(filter 1,$(ETH_MAC)),$(ETH_MAC_INC))
+ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_LDFLAGS))))
+ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1)))
+ALIAS_V3_IDENTITY  = commit=$(SOURCE_COMMIT) dir=$(patsubst $(BUILD_DIR)/%,%,$(FW_DIR)) \
+  cflags=$(call ALIAS_V3_PATHLESS,$(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
+  ldflags=$(call ALIAS_V3_PATHLESS,$(FW_LDFLAGS)) \
+  app=$(APP_NAME) appcflags=$(call ALIAS_V3_PATHLESS,$(if $(APP_NAME),$(APP_FW_CFLAGS))) \
+  $(if $(APP_NAME),$(APP_CONFIG_TEXT))
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_IDENTITY = $(ALIAS_V3_IDENTITY)
+$(ALIAS_V3_ID_H): export TFW_SOURCE_COMMIT = $(strip $(SOURCE_COMMIT))
 $(ALIAS_V3_ID_H): FORCE
+	@if [ -z "$$TFW_SOURCE_COMMIT" ]; then \
+	  echo "$@: SOURCE_COMMIT is empty and no .git is reachable: the tag-id names the source revision, pass SOURCE_COMMIT=<revision>" >&2; exit 1; fi
 	@mkdir -p $(dir $@)
+	@$(ARCH_CC) $(FW_CFLAGS) $(ALIAS_V3_SCAN_INC) -MM -MG $(FW_SRCS) > $(ALIAS_V3_INPUTS)
+	$(if $(APP_NAME),@$(ARCH_CC) $(APP_FW_CFLAGS) -MM -MG $(addprefix $(APP_ABS)/,$(APP_SRCS)) >> $(ALIAS_V3_INPUTS))
 	@python3 -B scripts/ref_coswid.py --id-header $@ --tag-name '$(ALIAS_V3_TAG_NAME)' \
-	   --version '$(VERSION)' $(if $(APP_NAME),--app) --identity-env TFW_ALIAS_V3_IDENTITY \
-	   $(addprefix --identity-file ,$(ALIAS_V3_APP_INPUTS))
+	   --version '$(VERSION)' $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
+	   --identity-env TFW_ALIAS_V3_IDENTITY --inputs $(ALIAS_V3_INPUTS) \
+	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES) $(if $(APP_NAME),$(wildcard $(APP_ABS)/app.mk)))
 # The normal build produces the pair: the image and its reference (mk/release.mk).
 firmware: $(TARGET).coswid
 # The header alone (scripts/test_alias_v3_build.py).
@@ -626,7 +648,18 @@ APP_FW_CONFIG := $(FW_DIR)/app/app-config.txt
 $(APP_FW_CONFIG): FORCE
 	$(APP_CONFIG_STAMP)
 
-$(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c
+# The application's effective compile flags, in a stamp rewritten only when
+# they change: the objects' path does not name APP_CFLAGS (app.mk's or the
+# command line's), so without it a changed flag would keep the old objects.
+# The flags reach the stamp through the environment, never a shell's quotes.
+APP_FW_CFLAGS_STAMP := $(FW_DIR)/app/cflags.txt
+$(APP_FW_CFLAGS_STAMP): export TFW_APP_FW_CFLAGS = $(APP_FW_CFLAGS)
+$(APP_FW_CFLAGS_STAMP): FORCE
+	@mkdir -p $(dir $@)
+	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_APP_FW_CFLAGS" > "$$t" && \
+	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+
+$(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(APP_FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
 
