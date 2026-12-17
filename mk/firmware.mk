@@ -886,9 +886,12 @@ ifeq ($(ALIAS_V3_OUTER),)
 # this image's. It removes only what version 3's rules write (the reference,
 # the id header and the layout header, review #1645 round 4), then their
 # directory if nothing else is in it: a file the build did not make stays.
+# It removes a regular file or a symbolic link (not its target), never a FIFO,
+# a device or a directory at one of those paths (review #1645 round 5).
 # The locked v3 make shares this rule and keeps its own.
 firmware: $(TARGET).hex size-check
-	$(if $(filter 1,$(ALIAS_UCCS_V3)),,@rm -f $(TARGET).coswid $(ALIAS_V3_ID_H) $(ALIAS_V3_LAYOUT_H) && \
+	$(if $(filter 1,$(ALIAS_UCCS_V3)),,@for f in $(TARGET).coswid $(ALIAS_V3_ID_H) $(ALIAS_V3_LAYOUT_H); do \
+	   if [ -L "$$f" ] || [ -f "$$f" ]; then rm -f "$$f" || exit 1; fi; done; \
 	 { rmdir $(ALIAS_V3_ID_DIR) 2>/dev/null || true; })
 	@echo "built $(TARGET).hex"
 endif

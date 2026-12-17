@@ -13,6 +13,7 @@ import fcntl
 import glob
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -163,6 +164,20 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertNotEqual(0, p.returncode)
         self.assertFalse(os.path.exists(ref), "a failed measurement's digest was published")
 
+    def test_a_refused_destination_survives_the_failed_reference(self):
+        # Review #1645 round 5 item 1: the writer refuses a FIFO at the
+        # reference's path, and the recipe's cleanup removes only a regular
+        # file, so the FIFO is left as it was.
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        ref = os.path.join(d, "trusted-firmware.coswid")
+        os.remove(ref)
+        os.mkfifo(ref)
+        p = self._make("coswid-ref", _BOARD, "ALIAS_UCCS_V3=1", ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("not a regular file", p.stdout + p.stderr)
+        self.assertTrue(stat.S_ISFIFO(os.lstat(ref).st_mode), "the failed reference removed a FIFO")
+
     def _checkout(self, name):
         # The tracked tree as it is on disk, in a directory of its own.
         dst = os.path.join(self.build, name)
@@ -310,6 +325,15 @@ class AliasV3BuildTest(unittest.TestCase):
             self.assertFalse(os.path.exists(p), p)
         with open(kept) as f:
             self.assertEqual("planted\n", f.read(), "a v1 build removed a file it did not make")
+
+    def test_a_v1_build_keeps_a_fifo_at_the_reference_path(self):
+        # Review #1645 round 5 item 1: the cleanup removes regular files only.
+        d = self._make("firmware-dir", _BOARD).stdout.strip()
+        os.makedirs(d, exist_ok=True)
+        fifo = os.path.join(d, "trusted-firmware.coswid")
+        os.mkfifo(fifo)
+        self._make("firmware", _BOARD)
+        self.assertTrue(stat.S_ISFIFO(os.lstat(fifo).st_mode), "a v1 build removed a FIFO")
 
     def test_auxiliary_images_wait_for_the_image_lock(self):
         # Review #1645 round 4 item 1: the bench images that compile with
