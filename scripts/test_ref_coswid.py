@@ -237,9 +237,36 @@ class Reference(unittest.TestCase):
         # The longest version makes the longest set, which two template steps
         # still copy.
         self.assertEqual(472, ref_coswid.der_forms(255, True)[1]["CLAIMS"])
-        header = ref_coswid.id_header("tfw:t", "v" * 60, False)
+        header = ref_coswid.layout_header("v" * 60, False)
         self.assertIn("#define TFW_ALIAS_V3_FW_F_EXTS_TAG 2", header)
+        self.assertIn("#define TFW_ALIAS_V3_SW_VERSION_LEN 60u", header)
         self.assertNotIn("_APP_F_", header)
+        both = ref_coswid.layout_header("v" * 60, False, both_sets=True)
+        self.assertIn("#define TFW_ALIAS_V3_APP_F_EXTS_TAG 2", both)
+
+    def test_the_layout_header_never_carries_the_tag_id(self):
+        # Review #1645 decision (a): alias.c, csr.c and dispatch.c take the
+        # layout numbers from a header without the tag-id, so a new tag-id
+        # recompiles alias_tmpl_v3.c alone. The layout header is written from
+        # the version and the layer set; the id header carries no layout.
+        idh = ref_coswid.id_header("tfw:t", VERSION, True)
+        self.assertNotIn("_F_", idh)
+        self.assertNotIn("SW_VERSION_LEN", idh)
+        with tempfile.TemporaryDirectory() as d:
+            lay = os.path.join(d, "alias_v3_layout.h")
+            self.assertEqual(0, ref_coswid.main(["--layout-header", lay, "--version", VERSION,
+                                                 "--app"]))
+            with open(lay, encoding="ascii") as f:
+                text = f.read()
+            self.assertEqual(ref_coswid.layout_header(VERSION, True), text)
+            self.assertNotIn("TAG_ID", text)
+            self.assertIn(f"#define TFW_ALIAS_V3_SW_VERSION_LEN {len(VERSION)}u", text)
+            self.assertIn("#define TFW_ALIAS_V3_APP_F_EXTS_TAG", text)
+            os.remove(lay)
+            # A version whose forms the template cannot carry writes nothing.
+            self.assertEqual(2, ref_coswid.main(["--layout-header", lay, "--version", "v" * 26]))
+            self.assertFalse(os.path.exists(lay))
+            self.assertEqual(2, ref_coswid.main(["--layout-header", lay]))
 
     def test_a_claims_set_past_byte_255_decodes_exactly(self):
         # A version that takes the claims set past 255 bytes: its OCTET

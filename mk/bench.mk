@@ -16,11 +16,13 @@ $(eval $(call SOFT_ID_RULES,$(BENCH_DIR)))
 ifeq ($(CRYPTO),auto)
 $(eval $(call AUTO_RENAMES,$(BENCH_DIR)))
 endif
-# Version 3's build-written header (mk/firmware.mk), which these objects include
-# through alias_tmpl.h and which this rule has no .d to find: before they
-# compile, and again whenever its bytes change.
+# Version 3's build-written headers (mk/firmware.mk), which these objects
+# include through alias_tmpl.h and which this rule has no .d to find: before
+# they compile, and again whenever their bytes change. The id header reaches
+# alias_tmpl_v3.o alone.
 ifeq ($(ALIAS_UCCS_V3),1)
-$(BENCH_OBJS): $(ALIAS_V3_ID_H)
+$(BENCH_OBJS): $(ALIAS_V3_LAYOUT_H)
+$(BENCH_DIR)/src/caps/alias_tmpl_v3.o: $(ALIAS_V3_ID_H)
 endif
 $(BENCH_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)

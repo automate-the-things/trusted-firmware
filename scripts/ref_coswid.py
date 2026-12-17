@@ -183,12 +183,14 @@ def der_forms(version_len, has_app):
     return forms, lens
 
 
-def id_header(tag_name, version, has_app, both_sets=False):
-    """The header the firmware build writes for alias_tmpl_v3.h: the image's
-    tag-id, software version and the DER forms of its layer set's heads
-    (both sets' with both_sets, for the host tests' shared stand-in)."""
+def id_header(tag_name, version, has_app):
+    """The header the firmware build writes for alias_tmpl_v3.c alone: the
+    image's tag-id and software version. Nothing else includes it, so a new
+    tag-id recompiles that one object (the layout numbers are in
+    layout_header's file, which does not depend on the tag-id)."""
     check_version(version)
     check_tag_name(tag_name)
+    der_forms(len(version), has_app)
     tag_id = tag_id_for(tag_name)
     if len(tag_id) != 16:
         raise ValueError(f"a tag-id is a 16-byte UUID, not {len(tag_id)} bytes")
@@ -198,6 +200,21 @@ def id_header(tag_name, version, has_app, both_sets=False):
         f" * layers {'fw, app' if has_app else 'fw'} */",
         "#define TFW_ALIAS_V3_TAG_ID " + ",".join(f"0x{b:02X}" for b in tag_id),
         f'#define TFW_ALIAS_V3_SW_VERSION "{version}"',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def layout_header(version, has_app, both_sets=False):
+    """The header alias_tmpl_v3.h and alias_tmpl_v3_app.h include: the
+    software version's length and the DER forms of the layer set's heads
+    around the claims set (both sets' with both_sets, for the host tests'
+    shared stand-in). It depends on the version and the layer set only, never
+    on the tag-id, which is a fixed 16 bytes."""
+    check_version(version)
+    lines = [
+        "/* Written by scripts/ref_coswid.py --layout-header for one image: do not edit.",
+        f" * layers {'fw, app' if has_app or both_sets else 'fw'} */",
+        f"#define TFW_ALIAS_V3_SW_VERSION_LEN {len(version)}u",
         "/* The DER length form, 1 (81 n) or 2 (82 n n), of each head around the",
         " * claims set, per layer set (alias_tmpl_v3.h FW, alias_tmpl_v3_app.h APP). */",
     ]
@@ -315,8 +332,12 @@ def main(argv=None):
     ap.add_argument("--id-header", metavar="FILE",
                     help="write the firmware's tag-id and version header to FILE "
                          "(with --tag-name and --version) and exit")
+    ap.add_argument("--layout-header", metavar="FILE",
+                    help="write the layout header (the version's length and the DER "
+                         "forms, never the tag-id) to FILE (with --version) and exit")
     ap.add_argument("--app", action="store_true",
-                    help="with --id-header: the image carries the \"app\" layer")
+                    help="with --id-header or --layout-header: the image carries the "
+                         "\"app\" layer")
     ap.add_argument("--identity-env", metavar="VAR",
                     help="with --id-header: the environment variable holding the "
                          "build's identity text, digested into the tag name")
@@ -344,6 +365,17 @@ def main(argv=None):
         t = tag_id_for(a.tag_id_for)
         print(",".join(f"0x{b:02X}" for b in t) if a.c else t.hex())
         return 0
+    if a.layout_header is not None:
+        if not a.version:
+            print("ref_coswid: --layout-header needs --version", file=sys.stderr)
+            return 2
+        try:
+            text = layout_header(a.version, a.app)
+        except ValueError as e:
+            print(f"ref_coswid: {e}", file=sys.stderr)
+            return 2
+        write_if_changed(a.layout_header, text.encode("ascii"))
+        return 0
     if a.id_header is not None:
         if not (a.tag_name and a.version):
             print("ref_coswid: --id-header needs --tag-name and --version", file=sys.stderr)
@@ -370,7 +402,12 @@ def main(argv=None):
                 roots.append((root_name, root))
             try:
                 files = list(a.identity_file) + (read_inputs(a.inputs) if a.inputs else [])
-                name = build_tag_name(name, identity, files, roots, skip=[a.id_header])
+                # The two generated headers are named by the build directory's
+                # path, which is not part of what is built: the id header is
+                # this output, the layout header's bytes are the version's
+                # and the layer set's, both already in the name.
+                layout = os.path.join(os.path.dirname(a.id_header), "alias_v3_layout.h")
+                name = build_tag_name(name, identity, files, roots, skip=[a.id_header, layout])
             except OSError as e:
                 print(f"ref_coswid: {e}", file=sys.stderr)
                 return 2

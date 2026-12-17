@@ -569,7 +569,8 @@ $(HOST_DIR)/test_csr_v2: test/unit/test_csr_v2.c src/caps/csr.c $(TFW_V2_TEST_SR
 # test_csr_v3_fw  the same test for an image with "fw" alone (alias_tmpl_v3.h)
 # Both read the tag-id and software version of testdata/uccs_vectors.h's
 # TFWV_UCCS_V3_TAG_ID and TFWV_UCCS_V3_SWVER from testdata/alias-v3-id, the
-# stand-in for the alias_v3_id.h mk/firmware.mk writes for an image.
+# stand-in for the alias_v3_id.h and alias_v3_layout.h mk/firmware.mk writes
+# for an image.
 TFW_V3_TEST_DEFS := -Itestdata/alias-v3-id
 TFW_V3_TEST_SRCS := $(ELEMENT_MODEL) \
                     src/caps/alias.c src/caps/alias_tmpl_v3.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c \
@@ -580,10 +581,10 @@ TFW_V3_TEST_SRCS := $(ELEMENT_MODEL) \
                     src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
                     boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                     $(HOST_DIR)/unity.o
-$(HOST_DIR)/test_csr_v3: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata/alias-v3-id/alias_v3_id.h | $(HOST_DIR)
+$(HOST_DIR)/test_csr_v3: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
-$(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata/alias-v3-id/alias_v3_id.h | $(HOST_DIR)
+$(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 
@@ -595,8 +596,8 @@ $(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata
 # test_alias_v3_forms_xl{,_fw}  the same with a 120-character version, from
 #                         testdata/alias-v3-id-xl: the claims set past 255
 #                         bytes (ADR decision 4's uint16 length), every head 82
-TFW_V3_LONG_ID := testdata/alias-v3-id-long/alias_v3_id.h src/caps/alias_tmpl_v3_der.h
-TFW_V3_XL_ID   := testdata/alias-v3-id-xl/alias_v3_id.h src/caps/alias_tmpl_v3_der.h
+TFW_V3_LONG_ID := testdata/alias-v3-id-long/alias_v3_id.h testdata/alias-v3-id-long/alias_v3_layout.h src/caps/alias_tmpl_v3_der.h
+TFW_V3_XL_ID   := testdata/alias-v3-id-xl/alias_v3_id.h testdata/alias-v3-id-xl/alias_v3_layout.h src/caps/alias_tmpl_v3_der.h
 TFW_V3_LONG_DEFS := -Itestdata/alias-v3-id-long -DTFWT_V3_VERSION_LEN=38u -DTFWT_V3_PAST_255=0u
 TFW_V3_XL_DEFS   := -Itestdata/alias-v3-id-xl -DTFWT_V3_VERSION_LEN=120u -DTFWT_V3_PAST_255=1u
 $(HOST_DIR)/test_alias_v3_forms: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_LONG_ID) | $(HOST_DIR)

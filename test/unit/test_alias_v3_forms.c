@@ -18,6 +18,7 @@
 #include "csr.h"
 #include "alias.h"
 #include "alias_tmpl.h"
+#include "alias_v3_id.h"
 #include "attest.h"
 #include "uccs_vectors.h"
 #include "vectors.h"

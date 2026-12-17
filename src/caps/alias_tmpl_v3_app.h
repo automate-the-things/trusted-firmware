@@ -17,14 +17,14 @@
 #include <stdint.h>
 #include "uccs_v3.h"
 
-/* The image's reference CoSWID tag-id and software version, which the build
- * writes (scripts/ref_coswid.py --id-header, from mk/firmware.mk and, for the
- * tests, mk/host.mk) into alias_v3_id.h on the include path:
- * TFW_ALIAS_V3_TAG_ID, the TFW_UCCS_V3_TAG_ID_LEN bytes as a comma-separated
- * list, and TFW_ALIAS_V3_SW_VERSION, the version as a string literal. The
+/* The image's layout numbers, which the build writes (scripts/ref_coswid.py
+ * --layout-header, from mk/firmware.mk and, for the tests, mk/host.mk) into
+ * alias_v3_layout.h on the include path: TFW_ALIAS_V3_SW_VERSION_LEN, the
+ * software version's length, and each layer set's DER forms. It never holds
+ * the tag-id: that and the version's bytes are in alias_v3_id.h, which only
+ * alias_tmpl_v3.c includes, so a new tag-id recompiles that object alone. The
  * claims set's length follows from the version's. */
-#include "alias_v3_id.h"
-#define TFW_ALIAS_V3_SW_VERSION_LEN (sizeof TFW_ALIAS_V3_SW_VERSION - 1u)
+#include "alias_v3_layout.h"
 
 #define TFW_ALIAS_CLAIMS_LEN       TFW_UCCS_V3_LEN(1u, 0u, TFW_ALIAS_V3_SW_VERSION_LEN)
 #define TFW_ALIAS_CLAIMS_OFF_UEID  40u
@@ -35,7 +35,7 @@
 /* The layer set: 1, "fw" and "app". */
 #define TFW_ALIAS_V3_LAYER_APP     1u
 
-/* The DER heads' forms, this layer set's from alias_v3_id.h, and the
+/* The DER heads' forms, this layer set's from alias_v3_layout.h, and the
  * lengths they move. */
 #define TFW_ALIAS_V3_F_CLAIMS    TFW_ALIAS_V3_APP_F_CLAIMS
 #define TFW_ALIAS_V3_F_UCCS      TFW_ALIAS_V3_APP_F_UCCS

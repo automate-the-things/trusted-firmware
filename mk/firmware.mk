@@ -371,9 +371,13 @@ FW_CLAIMS  := $(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3/)
 FW_VARIANT := $(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(APP_SUFFIX)$(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)
 FW_DIR     := $(BUILD_DIR)/$(BOARD)/$(FW_CLAIMS)$(FW_VARIANT)
 TARGET     := $(FW_DIR)/trusted-firmware
-# Version 3's build-written header (below) and the name its tag-id is drawn from.
+# Version 3's build-written headers (below) and the name its tag-id is drawn
+# from: the layout header every v3 object may include, and the id header only
+# alias_tmpl_v3.c includes.
 ALIAS_V3_ID_DIR   := $(FW_DIR)/alias-v3
 ALIAS_V3_ID_H     := $(ALIAS_V3_ID_DIR)/alias_v3_id.h
+ALIAS_V3_LAYOUT_H := $(ALIAS_V3_ID_DIR)/alias_v3_layout.h
+ALIAS_V3_ID_OBJ   := $(FW_DIR)/src/caps/alias_tmpl_v3.o
 ALIAS_V3_TAG_NAME  = tfw:$(BOARD):$(CRYPTO):$(or $(APP_NAME),none):$(VERSION)
 
 # The row, for the bench images that compile with FW_CFLAGS in a directory of their own (mk/bench.mk, mk/platform-bake.mk, mk/wiznet-probe.mk): FW_CFLAGS carries every row flag's defines, so a row flag reaches their objects too.
@@ -525,9 +529,14 @@ ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
               src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c
 FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alias_tmpl_v3.h)"' \
              -I$(ALIAS_V3_ID_DIR)
-# The evidence CoSWID's tag-id and software-version, and the DER length forms
-# they decide, are in a header the build writes (scripts/ref_coswid.py
-# --id-header), which alias_tmpl_v3.h includes. The tag-id is the image's
+# The software version's length and the DER length forms it decides are in a
+# header the build writes from VERSION and the layer set alone
+# (scripts/ref_coswid.py --layout-header, alias_v3_layout.h), which
+# alias_tmpl_v3.h and alias_tmpl_v3_app.h include, so alias.c, csr.c and
+# dispatch.c see them. No layout number depends on the tag-id, a fixed 16
+# bytes. The tag-id and the version's bytes are in a second header
+# (--id-header, alias_v3_id.h) that alias_tmpl_v3.c alone includes (review
+# #1645 decision (a)): a new tag-id recompiles that one object. The tag-id is the image's
 # reference tag's (ADR decision 2, make coswid-ref, which reads it back from
 # this header): a name-based UUID (RFC 9562 version 5) over the board, the
 # tier, the application, the version and a digest of what is built, so every
@@ -556,11 +565,16 @@ ALIAS_V3_IDENTITY  = commit=$(SOURCE_COMMIT) dir=$(patsubst $(BUILD_DIR)/%,%,$(F
   ldflags=$(call ALIAS_V3_PATHLESS,$(FW_LDFLAGS)) \
   app=$(APP_NAME) appcflags=$(call ALIAS_V3_PATHLESS,$(if $(APP_NAME),$(APP_FW_CFLAGS))) \
   $(if $(APP_NAME),$(APP_CONFIG_TEXT))
+$(ALIAS_V3_LAYOUT_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
+$(ALIAS_V3_LAYOUT_H): FORCE
+	@mkdir -p $(dir $@)
+	@python3 -B scripts/ref_coswid.py --layout-header $@ --version-env TFW_ALIAS_V3_VERSION \
+	   $(if $(APP_NAME),--app)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_IDENTITY = $(ALIAS_V3_IDENTITY)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
 $(ALIAS_V3_ID_H): export TFW_SOURCE_COMMIT = $(strip $(SOURCE_COMMIT))
-$(ALIAS_V3_ID_H): FORCE
+$(ALIAS_V3_ID_H): FORCE | $(ALIAS_V3_LAYOUT_H)
 	@if [ -z "$$TFW_SOURCE_COMMIT" ]; then \
 	  echo "$@: SOURCE_COMMIT is empty and no .git is reachable: the tag-id names the source revision, pass SOURCE_COMMIT=<revision>" >&2; exit 1; fi
 	@mkdir -p $(dir $@)
@@ -609,9 +623,12 @@ FW_SRCS := $(sort \
   $(filter-out $(HAL_OPTIONAL),$(wildcard $(HAL_DIR)/*.c $(if $(HAL_SOC_DIR),$(HAL_SOC_DIR)/*.c))))
 
 FW_OBJS := $(patsubst %.c,$(FW_DIR)/%.o,$(FW_SRCS))
-# Version 3's header before any object compiles; after that, each object's .d names it.
+# Version 3's headers before any object that may include them compiles (the
+# layout header before every object, the id header before alias_tmpl_v3.o
+# alone); after that, each object's .d names what it includes.
 ifeq ($(ALIAS_UCCS_V3),1)
-$(FW_OBJS): | $(ALIAS_V3_ID_H)
+$(FW_OBJS): | $(ALIAS_V3_LAYOUT_H)
+$(ALIAS_V3_ID_OBJ): | $(ALIAS_V3_ID_H)
 endif
 
 # LwIP is third-party code under its own warnings; the glue is ours and keeps the project's.
