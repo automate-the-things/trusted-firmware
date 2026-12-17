@@ -597,6 +597,17 @@ class AliasV3BuildTest(unittest.TestCase):
                 p = self._make("-n", "firmware", "ALIAS_UCCS_V3=1", *args, ok=False)
                 self.assertNotEqual(0, p.returncode)
                 self.assertIn(why, p.stderr)
+        # Review #1645 round 5: the TF-M secure image's entry points, whose
+        # partition links alias_tmpl_v1.c from its own CMake list, refuse
+        # version 3 on a board whose firmware passes every check above; the
+        # same targets without it still expand.
+        tfm = ("BOARD=stm32h573i-dk", "CRYPTO=stm32h5")
+        for goal in ("tfm-secure", "tfm-secure-dev"):
+            with self.subTest(goal=goal):
+                p = self._make("-n", goal, "ALIAS_UCCS_V3=1", *tfm, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn(goal + ": ALIAS_UCCS_V3=1: the TF-M secure partition", p.stderr)
+                self._make("-n", goal, *tfm)
 
 
 if __name__ == "__main__":
