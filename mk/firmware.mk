@@ -718,7 +718,28 @@ $(FW_DIR)/%.cflags: FORCE
 # getpwd falls back to the real directory, which reaches no linked image.
 FW_CC_PWD := PWD=/proc/self/cwd
 
-$(FW_DIR)/%.o: %.c $(FW_DIR)/%.cflags
+# The compiler's identity (review #1645 round 5): the flag stamps name ARCH_CC
+# by its command, so a toolchain upgraded in place, at the same path, would
+# leave them as they are and keep objects of the old compiler beside new ones
+# (a mixed image, or an LTO link that fails where a clean build passes). This
+# stamp holds what the driver says of itself (-v, under LC_ALL=C) and the
+# digests of the driver and of the programs it runs (cc1, lto1, lto-wrapper,
+# collect2, where it names a file), and it is rewritten only when that text
+# changes: every firmware and application object depends on it, so another
+# compiler rebuilds them all and the same one rebuilds none.
+FW_CC_ID := $(FW_DIR)/compiler.id
+$(FW_CC_ID): FORCE
+	@mkdir -p $(dir $@)
+	@t=$$(mktemp $@.XXXXXX) && \
+	 { LC_ALL=C $(ARCH_CC) -v 2>&1; \
+	   for p in "$$(command -v $(firstword $(ARCH_CC)))" \
+	            $$(for n in cc1 cc1plus lto1 lto-wrapper collect2; do \
+	                 LC_ALL=C $(ARCH_CC) -print-prog-name=$$n 2>/dev/null; done); do \
+	     if [ -f "$$p" ]; then sha256sum "$$p"; fi; \
+	   done; } > "$$t" && \
+	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+
+$(FW_DIR)/%.o: %.c $(FW_DIR)/%.cflags $(FW_CC_ID)
 	@mkdir -p $(dir $@)
 	@$(FW_CC_PWD) $(ARCH_CC) $(FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
 
@@ -755,7 +776,7 @@ $(APP_FW_CFLAGS_STAMP): FORCE
 	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_APP_FW_CFLAGS" > "$$t" && \
 	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 
-$(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP)
+$(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP) $(FW_CC_ID)
 	@mkdir -p $(dir $@)
 	@$(FW_CC_PWD) $(ARCH_CC) $(APP_FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
 
