@@ -449,7 +449,7 @@ $(HOST_DIR)/test_uccs_v2: test/unit/test_uccs_v2.c src/caps/uccs.c src/caps/uccs
 # test_uccs_v3  the version-3 claims set of the claims-layout ADR (#1555): fw
 #               and fw+app vectors, versions 1 and 2 unchanged beside it
 $(HOST_DIR)/test_uccs_v3: test/unit/test_uccs_v3.c src/caps/uccs.c src/caps/uccs_v2.c src/caps/uccs_v3.c \
-                          src/core/writer.c src/core/hsm_digest.c src/core/hsm_record.c \
+                          src/core/writer.c src/core/writer16.c src/core/hsm_digest.c src/core/hsm_record.c \
                           src/core/hsm_store_ram.c src/crypto/sha256.c \
                           $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_FEATURE_HSM=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
