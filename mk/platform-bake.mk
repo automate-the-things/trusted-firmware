@@ -46,6 +46,10 @@ $(PLATBAKE_GEN)/block.c: $(TFWPROV_BIN) FORCE
 	 } > $@.tmp
 	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
 
+# Version 3's build-written header (mk/firmware.mk), which FW_CFLAGS reaches.
+ifeq ($(ALIAS_UCCS_V3),1)
+$(PLATBAKE_OBJS): $(ALIAS_V3_ID_H)
+endif
 $(PLATBAKE_DIR)/%.o: %.c $(PLATBAKE_SRC_DIR)/bake.h
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(FW_CFLAGS) -I$(PLATBAKE_SRC_DIR) -frandom-seed=$(notdir $<) -c -o $@ $<

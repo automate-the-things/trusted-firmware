@@ -50,12 +50,18 @@ coswid-ref: $(TARGET).coswid
 	@echo "coswid-ref: $(TARGET).coswid"
 # The measurement's status is checked on its own assignment before its fields are split, as
 # provenance-one does: `set -- $$(cmd) || exit 1` tests set's status, which is always 0.
-$(TARGET).coswid: $(TARGET).hex $(ALIAS_V3_ID_H)
-	@$(if $(and $(APP_NAME),$(if $(APP_EVIDENCE_REF),,1)),echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; exit 1)
-	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || exit 1; \
+# The reference's inputs (the measurement, APP_EVIDENCE_REF, the header) are checked again on
+# every run, also when the file is newer than all of them: APP_EVIDENCE_REF is a variable no
+# timestamp covers. ref_coswid.py rewrites the file only when its bytes change, and any refusal
+# removes it, so a stale reference is never left beside an image it no longer describes.
+# APP_EVIDENCE_REF reaches the generator through the environment, never a shell's quotes.
+$(TARGET).coswid: export TFW_APP_EVIDENCE_REF = $(APP_EVIDENCE_REF)
+$(TARGET).coswid: $(TARGET).hex $(ALIAS_V3_ID_H) FORCE
+	@$(if $(and $(APP_NAME),$(if $(APP_EVIDENCE_REF),,1)),echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; rm -f $@; exit 1)
+	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || { rm -f $@; exit 1; }; \
 	 set -- $$meas; \
-	 $(REF_COSWID) --from-header $(ALIAS_V3_ID_H) --layer fw=$$1 \
-	   $(if $(APP_NAME),--layer app=$(APP_EVIDENCE_REF)) --out $@
+	 $(REF_COSWID) --from-header $(ALIAS_V3_ID_H) --layer "fw=$$1" \
+	   $(if $(APP_NAME),--layer "app=$$TFW_APP_EVIDENCE_REF") --out $@ || { rm -f $@; exit 1; }
 else
 coswid-ref:
 	@echo "coswid-ref: this image mints the version-$(if $(HSM_DEFS),2,1) claims set (ALIAS_UCCS_V3=0), whose evidence no reference CoSWID matches: build with ALIAS_UCCS_V3=1"; exit 1

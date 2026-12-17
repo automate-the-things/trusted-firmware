@@ -41,17 +41,17 @@ class AliasV3BuildTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.build = tmp.name
 
-    def _make(self, *args, ok=True):
+    def _make(self, *args, ok=True, repo=_REPO, build=None):
         p = subprocess.run(
-            [_MAKE, "-s", "--no-print-directory", "-C", _REPO,
-             "BUILD_DIR=" + self.build] + list(args),
+            [_MAKE, "-s", "--no-print-directory", "-C", repo,
+             "BUILD_DIR=" + (build or self.build)] + list(args),
             env=_env(), capture_output=True, text=True, timeout=900)
         if ok:
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return p
 
     def _v3_dirs(self):
-        return sorted(glob.glob(os.path.join(self.build, "atmega2560", "*-v3")))
+        return sorted(glob.glob(os.path.join(self.build, "atmega2560", "uccs-v3", "*")))
 
     def _header(self, d):
         return os.path.join(d, "alias-v3", "alias_v3_id.h")
@@ -102,6 +102,86 @@ class AliasV3BuildTest(unittest.TestCase):
                        "FWHASH=sh -c 'echo " + "ab" * 32 + " 100; exit 1' fwhash", ok=False)
         self.assertNotEqual(0, p.returncode)
         self.assertFalse(os.path.exists(ref), "a failed measurement's digest was published")
+
+    def _checkout(self, name):
+        # The tracked tree as it is on disk, in a directory of its own.
+        dst = os.path.join(self.build, name)
+        files = subprocess.run(["git", "-C", _REPO, "ls-files", "-z"], capture_output=True,
+                               check=True).stdout.decode().split("\0")
+        for rel in files:
+            src = os.path.join(_REPO, rel)
+            if rel and os.path.isfile(src):
+                os.makedirs(os.path.dirname(os.path.join(dst, rel)), exist_ok=True)
+                shutil.copy2(src, os.path.join(dst, rel))
+        return dst
+
+    def _tag_id(self, *args, repo=_REPO, build=None):
+        build = build or self.build
+        self._make(_BOARD, "ALIAS_UCCS_V3=1", *args, "alias-v3-id", repo=repo, build=build)
+        (h,) = glob.glob(os.path.join(build, "atmega2560", "uccs-v3", "*", "alias-v3", "alias_v3_id.h"))
+        return ref_coswid.read_id_header(h)[0]
+
+    def test_identity_is_what_is_built_not_where(self):
+        # Two checkouts of one tree in two directories, each with its own
+        # build directory, agree; a transitively included header's byte, the
+        # link flags and the revision each move the tag-id.
+        rev = "SOURCE_COMMIT=" + "1" * 40
+        a, b = self._checkout("one"), self._checkout("two")
+        ida = self._tag_id(rev, repo=a, build=os.path.join(self.build, "ba"))
+        self.assertEqual(ida, self._tag_id(rev, repo=b, build=os.path.join(self.build, "bb")),
+                         "two checkouts of one tree got different tag-ids")
+        self.assertNotEqual(ida, self._tag_id("SOURCE_COMMIT=" + "2" * 40, repo=b,
+                                              build=os.path.join(self.build, "bc")))
+        self.assertNotEqual(ida, self._tag_id(rev, "ARCH_LDFLAGS=-mmcu=atmega2560 -Os", repo=b,
+                                              build=os.path.join(self.build, "bd")))
+        with open(os.path.join(b, "src", "caps", "alias_tmpl_v3_der.h"), "a") as f:
+            f.write("/* a byte */\n")
+        self.assertNotEqual(ida, self._tag_id(rev, repo=b, build=os.path.join(self.build, "be")),
+                            "a transitively included header did not reach the tag-id")
+
+    def test_an_empty_source_revision_fails(self):
+        p = self._make(_BOARD, "ALIAS_UCCS_V3=1", "SOURCE_COMMIT=", "alias-v3-id", ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("SOURCE_COMMIT is empty", p.stderr)
+        for d in self._v3_dirs():
+            self.assertFalse(os.path.exists(self._header(d)))
+
+    def test_the_claims_version_is_a_path_component(self):
+        v1 = self._make("firmware-dir", _BOARD).stdout.strip()
+        v3 = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        self.assertEqual(os.path.join(self.build, "atmega2560", "uccs-v3", os.path.basename(v1)), v3)
+        b1 = self._make("bench-dir", _BOARD).stdout.strip()
+        b3 = self._make("bench-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        self.assertNotEqual(b1, b3)
+        self.assertIn(os.sep + "uccs-v3" + os.sep, b3)
+
+    def test_bench_objects_wait_for_the_header(self):
+        d = self._make("bench-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        obj = os.path.join(d, "src", "caps", "alias_tmpl_v3.o")
+        self._make(obj, _BOARD, "ALIAS_UCCS_V3=1")
+        self.assertTrue(os.path.exists(obj))
+
+    def test_app_objects_follow_their_compile_flags(self):
+        app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),)
+        self._make("firmware", _BOARD, *app, "APP_CFLAGS=-DTFW_TEST_FLAG=1")
+        (obj,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "app", "*.o"))
+        m = os.stat(obj).st_mtime_ns
+        self._make("firmware", _BOARD, *app, "APP_CFLAGS=-DTFW_TEST_FLAG=1")
+        self.assertEqual(m, os.stat(obj).st_mtime_ns, "unchanged flags recompiled the application")
+        self._make("firmware", _BOARD, *app, "APP_CFLAGS=-DTFW_TEST_FLAG=2")
+        self.assertNotEqual(m, os.stat(obj).st_mtime_ns, "a changed APP_CFLAGS kept the old object")
+
+    def test_coswid_ref_checks_its_inputs_on_every_run(self):
+        # The reference is up to date; a measurement the generator refuses
+        # (the all-zero digest) still fails the run and removes it.
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        ref = os.path.join(d, "trusted-firmware.coswid")
+        self.assertTrue(os.path.exists(ref))
+        p = self._make("coswid-ref", _BOARD, "ALIAS_UCCS_V3=1",
+                       "FWHASH=sh -c 'echo " + "00" * 32 + " 100' fwhash", ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertFalse(os.path.exists(ref), "a refused reference was left in place")
 
     def test_build_identity_separates_tag_ids(self):
         # The Ethernet and serial-only ATmega2560 images share board, tier,

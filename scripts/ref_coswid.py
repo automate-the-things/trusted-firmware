@@ -25,6 +25,7 @@ import hashlib
 import os
 import re
 import sys
+import tempfile
 import uuid
 
 SOFTWARE_NAME = "tfw"
@@ -51,17 +52,67 @@ def tag_id_for(name):
     return uuid.uuid5(uuid.NAMESPACE_URL, name).bytes
 
 
-def build_tag_name(name, identity, files=()):
+def read_inputs(path):
+    """The files a make dependency list (the compiler's -MM -MG output) names
+    as prerequisites, in order and each once: every source and every header
+    the preprocessor read for it."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read().replace("\\\n", " ")
+    seen, out = set(), []
+    for line in text.splitlines():
+        _, colon, deps = line.partition(": ")
+        if not colon:
+            continue
+        for tok in re.split(r"(?<!\\)\s+", deps.strip()):
+            tok = tok.replace("\\ ", " ")
+            if tok and tok not in seen:
+                seen.add(tok)
+                out.append(tok)
+    return out
+
+
+def input_key(path, roots=()):
+    """The name a build input is digested under: relative to a named root
+    (NAME/rel, the application's directory as app/), else to the checkout
+    (the working directory), else its absolute path, so two checkouts of one
+    tree in two directories name each file alike."""
+    p = os.path.abspath(path)
+    for name, root in roots:
+        root = os.path.abspath(root)
+        if p.startswith(root + os.sep):
+            return name + "/" + os.path.relpath(p, root)
+    cwd = os.getcwd()
+    if p.startswith(cwd + os.sep):
+        return os.path.relpath(p, cwd)
+    return p
+
+
+def build_tag_name(name, identity, files=(), roots=(), skip=()):
     """The build's tag name: name, then a SHA-256 over the build's identity
-    text and the bytes of each file in files (the application's inputs, which
-    no source revision covers), so two images that differ in any of them get
-    different tag-ids even where board, tier, application and version agree."""
+    text and, for each file in files, its name (input_key) and its bytes, so
+    two images that differ in any of them get different tag-ids even where
+    board, tier, application and version agree. A file that does not exist (a
+    header the dependency scan could not find) is digested by its name alone;
+    a path in skip (the header being written), or a missing file of its name
+    (what -MG names before the header's first write), is left out."""
     h = hashlib.sha256()
     h.update(len(identity.encode()).to_bytes(4, "big") + identity.encode())
+    skip_names = {os.path.basename(p) for p in skip}
+    skip = {os.path.abspath(p) for p in skip}
+    keyed = {}
     for path in files:
-        with open(path, "rb") as f:
-            data = f.read()
-        h.update(len(data).to_bytes(4, "big") + data)
+        gone = not os.path.exists(path) and os.path.basename(path) in skip_names
+        if os.path.abspath(path) not in skip and not gone:
+            keyed.setdefault(input_key(path, roots), path)
+    for key in sorted(keyed):
+        h.update(len(key.encode()).to_bytes(4, "big") + key.encode())
+        try:
+            with open(keyed[key], "rb") as f:
+                data = f.read()
+        except FileNotFoundError:
+            h.update(b"\xff")
+            continue
+        h.update(b"\x00" + len(data).to_bytes(4, "big") + data)
     return f"{name}:{h.hexdigest()}"
 
 
@@ -167,10 +218,15 @@ def write_if_changed(path, data):
                 return
     except FileNotFoundError:
         pass
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp",
+                               dir=os.path.dirname(path) or ".")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
 
 
 def head(major, n):
@@ -250,6 +306,11 @@ def main(argv=None):
                          "build's identity text, digested into the tag name")
     ap.add_argument("--identity-file", action="append", default=[], metavar="FILE",
                     help="with --id-header: a file whose bytes are part of the build's identity")
+    ap.add_argument("--inputs", metavar="FILE",
+                    help="with --id-header: a make dependency list (cc -MM -MG) whose "
+                         "prerequisites' names and bytes are part of the build's identity")
+    ap.add_argument("--input-root", action="append", default=[], metavar="NAME=DIR",
+                    help="with --id-header: name the inputs under DIR as NAME/...")
     ap.add_argument("--from-header", metavar="FILE",
                     help="take the tag-id and version from an --id-header FILE")
     a = ap.parse_args(argv)
@@ -268,8 +329,16 @@ def main(argv=None):
                 print(f"ref_coswid: --identity-env {a.identity_env} is unset or empty",
                       file=sys.stderr)
                 return 2
+            roots = []
+            for spec in a.input_root:
+                root_name, eq, root = spec.partition("=")
+                if not (eq and root_name and root):
+                    print(f"ref_coswid: --input-root wants NAME=DIR, not {spec!r}", file=sys.stderr)
+                    return 2
+                roots.append((root_name, root))
             try:
-                name = build_tag_name(name, identity, a.identity_file)
+                files = list(a.identity_file) + (read_inputs(a.inputs) if a.inputs else [])
+                name = build_tag_name(name, identity, files, roots, skip=[a.id_header])
             except OSError as e:
                 print(f"ref_coswid: {e}", file=sys.stderr)
                 return 2
@@ -307,10 +376,7 @@ def main(argv=None):
     except ValueError as e:
         print(f"ref_coswid: {e}", file=sys.stderr)
         return 2
-    tmp = a.out + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(tag)
-    os.replace(tmp, a.out)
+    write_if_changed(a.out, tag)
     return 0
 
 

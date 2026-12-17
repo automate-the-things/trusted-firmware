@@ -14,6 +14,10 @@ WIZPROBE_SRCS := $(WIZPROBE_SRC_DIR)/main.c $(WIZPROBE_SRC_DIR)/wizprobe.c \
                  src/core/board_lookup.c $(BOARD_DIR)/board.c
 WIZPROBE_OBJS := $(patsubst %.c,$(WIZPROBE_DIR)/%.o,$(WIZPROBE_SRCS))
 
+# Version 3's build-written header (mk/firmware.mk), which FW_CFLAGS reaches.
+ifeq ($(ALIAS_UCCS_V3),1)
+$(WIZPROBE_OBJS): $(ALIAS_V3_ID_H)
+endif
 $(WIZPROBE_DIR)/%.o: %.c $(WIZPROBE_SRC_DIR)/wizprobe.h
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(FW_CFLAGS) -I$(WIZPROBE_SRC_DIR) -frandom-seed=$(notdir $<) -c -o $@ $<
