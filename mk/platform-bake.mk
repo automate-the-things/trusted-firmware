@@ -48,6 +48,9 @@ $(PLATBAKE_GEN)/block.c: $(TFWPROV_BIN) FORCE
 
 # Version 3's build-written layout header (mk/firmware.mk), which FW_CFLAGS
 # reaches; these objects link no alias_tmpl_v3.c, so never the id header.
+# Outside the image directory's lock the bake image is built by a make under
+# it (mk/firmware.mk, ALIAS_V3_LOCKED_MAKE), so these objects read the header
+# while no firmware build rewrites it.
 ifeq ($(ALIAS_UCCS_V3),1)
 $(PLATBAKE_OBJS): $(ALIAS_V3_LAYOUT_H)
 endif
@@ -58,11 +61,16 @@ $(PLATBAKE_DIR)/%.o: %.c $(PLATBAKE_SRC_DIR)/bake.h
 $(PLATBAKE_GEN)/block.o: $(PLATBAKE_GEN)/block.c $(PLATBAKE_SRC_DIR)/bake.h
 	@$(ARCH_CC) $(FW_CFLAGS) -I$(PLATBAKE_SRC_DIR) -frandom-seed=$(notdir $<) -c -o $@ $<
 
+ifeq ($(ALIAS_V3_OUTER),)
 $(PLATBAKE_TARGET).elf: $(PLATBAKE_OBJS)
 	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(PLATBAKE_OBJS)
 
 $(PLATBAKE_TARGET).hex: $(PLATBAKE_TARGET).elf
 	@$(ARCH_OBJCOPY) -O ihex -R .eeprom $< $@
+else
+$(PLATBAKE_TARGET).elf $(PLATBAKE_TARGET).hex &: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $(PLATBAKE_TARGET).hex
+endif
 
 ## platform-bake: build the bench image that bakes a platform identity block (BOARD=, SERIAL=)
 platform-bake: $(PLATBAKE_TARGET).hex

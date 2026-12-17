@@ -557,11 +557,6 @@ ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
   cflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
   ldflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)) \
   hex=$(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
-$(ALIAS_V3_LAYOUT_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
-$(ALIAS_V3_LAYOUT_H): FORCE
-	@mkdir -p $(dir $@)
-	@python3 -B scripts/ref_coswid.py --layout-header $@ --version-env TFW_ALIAS_V3_VERSION \
-	   $(if $(APP_NAME),--app)
 # The normal build produces the pair: the image and its reference (mk/release.mk).
 # One image directory has one build at a time (review #1645 item 3): a build
 # with another VERSION or APP_EVIDENCE_REF writes the same header, objects, HEX
@@ -575,8 +570,14 @@ $(ALIAS_V3_LAYOUT_H): FORCE
 # files: outside the lock, the ELF, the HEX, the reference and the id header
 # have one rule, which runs `make firmware` under the lock, so they are built
 # and published as a pair there and never beside it. Their own rules (below
-# and mk/release.mk) are the locked make's alone. An object asked for by its
-# file name is built without the lock.
+# and mk/release.mk) are the locked make's alone. The bench images that
+# compile with FW_CFLAGS (bench-run's, platform-bake's and wiznet-probe's:
+# mk/bench.mk, mk/platform-bake.mk, mk/wiznet-probe.mk) include the layout
+# header, so outside the lock their ELF and HEX are built by a make under this
+# directory's lock too (review #1645 round 4): the header is written and read
+# under it, never while the firmware's objects compile. Outside the lock the
+# layout header itself is written by a make under the lock, so an object asked
+# for by its file name, which compiles without the lock, never writes it.
 ALIAS_V3_LOCK := $(FW_DIR)/build.lock
 ALIAS_V3_LOCKED_MAKE = TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts/build_lock.py \
   '$(ALIAS_V3_LOCK)' $(MAKE) --no-print-directory
@@ -587,8 +588,15 @@ firmware coswid-ref:
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 $(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) firmware
+$(ALIAS_V3_LAYOUT_H): FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
 else
 firmware: $(TARGET).coswid
+$(ALIAS_V3_LAYOUT_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
+$(ALIAS_V3_LAYOUT_H): FORCE
+	@mkdir -p $(dir $@)
+	@python3 -B scripts/ref_coswid.py --layout-header $@ --version-env TFW_ALIAS_V3_VERSION \
+	   $(if $(APP_NAME),--app)
 endif
 else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")
