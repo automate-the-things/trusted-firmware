@@ -165,14 +165,18 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertFalse(os.path.exists(ref), "a failed measurement's digest was published")
 
     def test_a_response_file_in_the_link_is_refused(self):
-        # Review #1645 round 5: the linker expands a response file, but the
-        # identity would see only its name; generating the id header refuses
-        # one, so no header, image or reference is written.
-        for libs in ("-Wl,@link.rsp", "-Xlinker @link.rsp"):
-            with self.subTest(libs=libs):
-                p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "TFM_NS_LIBS=" + libs, ok=False)
+        # Review #1645 rounds 5 and 6: the linker expands a response file, but
+        # the identity would see only its name; generating the id header
+        # refuses any "@" in a flag variable, in every spelling, naming the
+        # variable, so no header, image or reference is written.
+        for var, value in (("TFM_NS_LIBS", "@link.rsp"), ("TFM_NS_LIBS", "-Wl,@link.rsp"),
+                           ("TFM_NS_LIBS", "-Xlinker @link.rsp"),
+                           ("TFM_NS_LIBS", '"@link.rsp"'),
+                           ("FW_LDFLAGS", "-mmcu=atmega2560 -Wl,@link.rsp")):
+            with self.subTest(var=var, value=value):
+                p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", var + "=" + value, ok=False)
                 self.assertNotEqual(0, p.returncode)
-                self.assertIn("@link.rsp: a response file's options", p.stderr)
+                self.assertIn("ALIAS_UCCS_V3=1: " + var + ': an "@"', p.stderr)
                 (d,) = self._v3_dirs()
                 for name in (self._header(d), os.path.join(d, "trusted-firmware.hex"),
                              os.path.join(d, "trusted-firmware.coswid")):
