@@ -1672,7 +1672,7 @@ $(HOST_DIR)/tfm_smoke_expected: test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Wl,--gc-sections -ffunction-sections -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -o $@ $^ $(EXTRA_LDFLAGS)
 $(TFM_SMOKE_EXPECTED): $(HOST_DIR)/tfm_smoke_expected
 	@mkdir -p $(@D)
-	@$< > $@.tmp && mv $@.tmp $@
+	@t=$$(mktemp $@.XXXXXX) && { $< > "$$t" && mv -f "$$t" $@ || { rm -f "$$t"; exit 1; }; }
 ## tfm-smoke-expected: the TF-M DICE smoke's expected DeviceID key, ATTEST frame head and ATTEST_CSR CertificationRequestInfo digest header, from the partition's development inputs on the host
 tfm-smoke-expected: $(TFM_SMOKE_EXPECTED)
 	@echo "tfm-smoke-expected: $(abspath $(TFM_SMOKE_EXPECTED))"
@@ -2431,8 +2431,8 @@ HOST_EXTRA_BINS += $(HOST_DIR)/test_stubs_none
 # in the recipe and never at parse time.
 BOOT_ROWS_STAMP := $(HOST_DIR)/boot/boot-supported.txt
 $(BOOT_ROWS_STAMP): FORCE | $(HOST_DIR)/boot
-	@printf '%s\n' '$(strip $(BOOT_SUPPORTED))' > $@.tmp
-	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' '$(strip $(BOOT_SUPPORTED))' > "$$t" && \
+	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 
 $(HOST_DIR)/boot/test_boot_rows_2560: test/unit/boot/test_boot_rows_2560.c \
                                       $(HOST_DIR)/unity.o $(BOOT_ROWS_STAMP) | $(HOST_DIR)/boot
@@ -3192,8 +3192,8 @@ endif
 # changes, as mk/app.mk's selection stamp.
 TFWSIM_TMPL_STAMP := $(HOST_DIR)/tfwsim-alias-tmpl.config
 $(TFWSIM_TMPL_STAMP): FORCE | $(HOST_DIR)
-	@printf '%s\n' 'TFWSIM_ALIAS_TMPL=$(TFWSIM_ALIAS_TMPL)' > $@.tmp
-	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' 'TFWSIM_ALIAS_TMPL=$(TFWSIM_ALIAS_TMPL)' > "$$t" && \
+	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 # The element tier's image-slot key where there is none (tools/tfwsim/image_key.h):
 # on every element variant's list but tfwsim-manifest's, which links image_key.c.
 TFWSIM_IMAGE_KEY_NONE := tools/tfwsim/image_key_none.c

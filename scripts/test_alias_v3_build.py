@@ -56,6 +56,17 @@ class AliasV3BuildTest(unittest.TestCase):
     def _header(self, d):
         return os.path.join(d, "alias-v3", "alias_v3_id.h")
 
+    def _id_header(self, *args, ok=True, repo=_REPO, build=None):
+        # The generated header asked for by its file target (review #1644
+        # item 8): make names the image's directory, the test makes the file.
+        d = self._make("firmware-dir", *args, repo=repo, build=build).stdout.strip()
+        h = self._header(d)
+        p = self._make(*args, h, ok=ok, repo=repo, build=build)
+        if ok:
+            self.assertEqual(["alias_v3_id.h"], os.listdir(os.path.dirname(h)),
+                             "the header's generator left a file beside it")
+        return h, p
+
     def test_v3_builds_its_own_dir_and_pair_and_rebuilds_on_version(self):
         self._make("firmware", _BOARD)
         v1 = glob.glob(os.path.join(self.build, "atmega2560", "*", "trusted-firmware.hex"))
@@ -117,8 +128,7 @@ class AliasV3BuildTest(unittest.TestCase):
 
     def _tag_id(self, *args, repo=_REPO, build=None):
         build = build or self.build
-        self._make(_BOARD, "ALIAS_UCCS_V3=1", *args, "alias-v3-id", repo=repo, build=build)
-        (h,) = glob.glob(os.path.join(build, "atmega2560", "uccs-v3", "*", "alias-v3", "alias_v3_id.h"))
+        h, _ = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", *args, repo=repo, build=build)
         return ref_coswid.read_id_header(h)[0]
 
     def test_identity_is_what_is_built_not_where(self):
@@ -140,8 +150,9 @@ class AliasV3BuildTest(unittest.TestCase):
                             "a transitively included header did not reach the tag-id")
 
     def test_an_empty_source_revision_fails(self):
-        p = self._make(_BOARD, "ALIAS_UCCS_V3=1", "SOURCE_COMMIT=", "alias-v3-id", ok=False)
+        h, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "SOURCE_COMMIT=", ok=False)
         self.assertNotEqual(0, p.returncode)
+        self.assertFalse(os.path.exists(h))
         self.assertIn("SOURCE_COMMIT is empty", p.stderr)
         for d in self._v3_dirs():
             self.assertFalse(os.path.exists(self._header(d)))
@@ -188,10 +199,8 @@ class AliasV3BuildTest(unittest.TestCase):
         # application and version, and must not share a tag-id.
         ids = []
         for eth in ("ETH=1", "ETH=0"):
-            before = set(self._v3_dirs())
-            self._make(_BOARD, "ALIAS_UCCS_V3=1", eth, "alias-v3-id")
-            (d,) = set(self._v3_dirs()) - before
-            ids.append(ref_coswid.read_id_header(self._header(d))[0])
+            h, _ = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", eth)
+            ids.append(ref_coswid.read_id_header(h)[0])
         self.assertNotEqual(ids[0], ids[1])
 
     def test_version_text_a_shell_or_comment_misreads_is_refused_first(self):
@@ -229,9 +238,11 @@ class AliasV3BuildTest(unittest.TestCase):
         # 256 characters pass the claims set's text string's 255; 26 put the
         # software root's [3] in another form than the element's.
         for version in ("v" * 256, "v" * 26):
-            p = self._make(_BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version, "alias-v3-id",
-                           ok=False)
+            h, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version, ok=False)
             self.assertNotEqual(0, p.returncode, version)
+            self.assertFalse(os.path.exists(h))
+            self.assertEqual([], os.listdir(os.path.dirname(h)),
+                             "a refused generator left a temporary file")
             for d in self._v3_dirs():
                 self.assertFalse(os.path.exists(self._header(d)))
 

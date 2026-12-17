@@ -520,8 +520,9 @@ FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alia
 # image with its own reference measurements has its own. What is built is the
 # source revision (never empty), the variant's name, the compile flags of the
 # firmware and the application, the link flags, the bytes of every file the
-# preprocessor reads for each source (ALIAS_V3_INPUTS: the compiler's own -MM
-# list over the image's sources, headers included transitively), the linker
+# preprocessor reads for each source (the compiler's own -MM list over the
+# image's sources, headers included transitively, in a temporary file each run
+# names for itself and removes), the linker
 # scripts and app.mk. Each path is named relative to the checkout (or as app/
 # under the application's directory), and the flags lose the checkout's and
 # the application's absolute paths and the build directory, so two checkouts
@@ -530,7 +531,6 @@ FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alia
 # change of any of these recompiles exactly those objects; a generator that
 # fails fails the build (a recipe, never $(shell), whose status make discards).
 ALIAS_V3_COMMA    := ,
-ALIAS_V3_INPUTS    = $(ALIAS_V3_ID_DIR)/inputs.d
 # The include directories a few objects add for themselves (target-specific
 # FW_CFLAGS above and below), so the scan finds their headers too; a header it
 # still cannot find (-MG) is named in the digest without its bytes.
@@ -550,17 +550,15 @@ $(ALIAS_V3_ID_H): FORCE
 	@if [ -z "$$TFW_SOURCE_COMMIT" ]; then \
 	  echo "$@: SOURCE_COMMIT is empty and no .git is reachable: the tag-id names the source revision, pass SOURCE_COMMIT=<revision>" >&2; exit 1; fi
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(FW_CFLAGS) $(ALIAS_V3_SCAN_INC) -MM -MG $(FW_SRCS) > $(ALIAS_V3_INPUTS)
-	$(if $(APP_NAME),@$(ARCH_CC) $(APP_FW_CFLAGS) -MM -MG $(addprefix $(APP_ABS)/,$(APP_SRCS)) >> $(ALIAS_V3_INPUTS))
-	@python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
+	@set -e; inputs=$$(mktemp $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -f "$$inputs"' EXIT; \
+	 $(ARCH_CC) $(FW_CFLAGS) $(ALIAS_V3_SCAN_INC) -MM -MG $(FW_SRCS) > "$$inputs"; \
+	 $(if $(APP_NAME),$(ARCH_CC) $(APP_FW_CFLAGS) -MM -MG $(addprefix $(APP_ABS)/,$(APP_SRCS)) >> "$$inputs";) \
+	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
-	   --identity-env TFW_ALIAS_V3_IDENTITY --inputs $(ALIAS_V3_INPUTS) \
+	   --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$inputs" \
 	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES) $(if $(APP_NAME),$(wildcard $(APP_ABS)/app.mk)))
 # The normal build produces the pair: the image and its reference (mk/release.mk).
 firmware: $(TARGET).coswid
-# The header alone (scripts/test_alias_v3_build.py).
-.PHONY: alias-v3-id
-alias-v3-id: $(ALIAS_V3_ID_H)
 else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")
 endif
