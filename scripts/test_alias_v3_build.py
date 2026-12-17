@@ -13,6 +13,7 @@ import fcntl
 import glob
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -162,6 +163,26 @@ class AliasV3BuildTest(unittest.TestCase):
                        "FWHASH=sh -c 'echo " + "ab" * 32 + " 100; exit 1' fwhash", ok=False)
         self.assertNotEqual(0, p.returncode)
         self.assertFalse(os.path.exists(ref), "a failed measurement's digest was published")
+
+    def test_coswid_ref_leaves_a_destination_that_is_not_a_regular_file(self):
+        # Review #1645 round 5: the writer refuses a FIFO or a symbolic link
+        # at the reference's path, and make coswid-ref then fails without
+        # removing it: its stale-reference cleanup reaches regular files only.
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        ref = os.path.join(d, "trusted-firmware.coswid")
+        for kind in ("fifo", "symlink"):
+            with self.subTest(kind=kind):
+                os.remove(ref)
+                if kind == "fifo":
+                    os.mkfifo(ref)
+                else:
+                    os.symlink(os.path.join(self.build, "elsewhere"), ref)
+                p = self._make("coswid-ref", _BOARD, "ALIAS_UCCS_V3=1", ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertTrue(os.path.lexists(ref), kind + " removed by make coswid-ref")
+                mode = os.lstat(ref).st_mode
+                self.assertTrue(stat.S_ISFIFO(mode) if kind == "fifo" else stat.S_ISLNK(mode), kind)
 
     def _checkout(self, name):
         # The tracked tree as it is on disk, in a directory of its own.
