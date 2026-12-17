@@ -149,7 +149,10 @@ func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error) {
 // ApplicationEvidence refuses: the claims set is read whole. A version-3
 // claims set is read as DeviceLayers reads it, and refused as it refuses, so
 // a malformed layer set never reports a digest or its absence; a valid one
-// without an "app" layer answers as any other. Whether the
+// without an "app" layer answers as any other. A set without oemid (258)
+// and hwmodel (259) whose measurement names version 3's layers (a file array,
+// or one file not named "app") is a version-3 set without its root: refused,
+// a6 or not, never answered as version 1. Whether the
 // digest matches a record is go-xkms's to decide.
 func SecurityEventDigest(uccs []byte) ([]byte, bool, error) {
 	c, err := readClaims(uccs)
@@ -163,6 +166,8 @@ func SecurityEventDigest(uccs []byte) ([]byte, bool, error) {
 		if _, err := c.deviceLayers(); err != nil {
 			return nil, false, err
 		}
+	} else if c.namesLayers() {
+		return nil, false, evidenceErr("measurements name version-3 layers without oemid (258) and hwmodel (259): a version-3 set without its root")
 	}
 	if c.a6 == nil {
 		return nil, false, nil

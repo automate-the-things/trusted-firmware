@@ -208,7 +208,13 @@ func TestDeviceLayersMutations(t *testing.T) {
 			var ev [ApplicationEvidenceLen]byte
 			var everr error
 			noPanic(t, m, func() { ev, everr = ApplicationEvidence(m.b) })
-			for _, e := range []error{err, everr} {
+			var dsd []byte
+			var sederr error
+			noPanic(t, m, func() { dsd, _, sederr = SecurityEventDigest(m.b) })
+			if sederr != nil && dsd != nil {
+				t.Fatalf("%s %v: SecurityEventDigest refused with a digest", name, m)
+			}
+			for _, e := range []error{err, everr, sederr} {
 				var ee *EvidenceError
 				if e != nil && !errors.As(e, &ee) {
 					t.Fatalf("%s %v: error %v is not an *EvidenceError", name, m, e)

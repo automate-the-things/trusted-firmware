@@ -837,3 +837,196 @@ func TestSecurityEventDigestRefusesMalformedVersion3(t *testing.T) {
 		})
 	}
 }
+
+// insert puts k: v into a claims set or CoSWID at its ascending place.
+func insert(k uint64, v any) func(cmap) cmap {
+	return func(c cmap) cmap {
+		out := cmap{}
+		done := false
+		for _, e := range c {
+			if !done && e.k > k {
+				out = append(out, kv{k, v})
+				done = true
+			}
+			out = append(out, e)
+		}
+		if !done {
+			out = append(out, kv{k, v})
+		}
+		return out
+	}
+}
+
+func then(fs ...func(cmap) cmap) func(cmap) cmap {
+	return func(c cmap) cmap {
+		for _, f := range fs {
+			if f != nil {
+				c = f(c)
+			}
+		}
+		return c
+	}
+}
+
+// TestVersion3Items is the table of docs/plans/1555.md, slice 4, row for
+// row: every item of the version-3 claims set, required, optional or
+// forbidden, through DeviceLayers and SecurityEventDigest, each case with
+// and without the HSM's submods "a6". A required item has a missing and a
+// wrong-shape case, a forbidden one a present case. dl and sed are the
+// refusal each function gives ("" = answered).
+func TestVersion3Items(t *testing.T) {
+	fwHash := uccsVector(t, "TFWV_UCCS_FWHASH")
+	appHash := uccsVector(t, "TFWV_UCCS_APPHASH")
+	hw := uccsVector(t, "TFWV_UCCS_HWMODEL")
+	fw, app := v3File("fw", fwHash), v3File("app", appHash)
+	a6 := insert(266, rawCBOR(append([]byte{0xA1, 0x62, 'a', '6'}, uccsV2A6...)))
+	noRoot := then(without(258), without(259))
+	swap01 := func(c cmap) cmap { return append(cmap{c[1], c[0]}, c[2:]...) }
+	evidence := func(items cmap) func(cmap) cmap { return with(3, items) }
+	type row struct {
+		item, name string
+		file       any
+		coswid     func(cmap) cmap
+		claims     func(cmap) cmap
+		dl, sed    string
+		noA6       bool // the case is a submods; no second one
+	}
+	both := func(item, name string, file any, coswid, claims func(cmap) cmap, why string) row {
+		return row{item: item, name: name, file: file, coswid: coswid, claims: claims, dl: why, sed: why}
+	}
+	ok := func(item, name string, file any) row { return both(item, name, file, nil, nil, "") }
+	unordered := "not in ascending order"
+	rows := []row{
+		// The claims set.
+		both("claims set", "keys reordered", fw, nil, swap01, unordered),
+		both("eat_nonce (10)", "missing", fw, nil, without(10), "eat_nonce (10)"),
+		both("eat_nonce (10)", "31 bytes", fw, nil, with(10, make([]byte, 31)), "eat_nonce (10)"),
+		both("eat_nonce (10)", "text", fw, nil, with(10, string(make([]byte, 32))), "eat_nonce (10)"),
+		both("ueid (256)", "missing", fw, nil, without(256), "ueid (256)"),
+		both("ueid (256)", "EUI type", fw, nil, with(256, append([]byte{0x02}, make([]byte, 16)...)), "ueid (256)"),
+		both("ueid (256)", "16 bytes", fw, nil, with(256, append([]byte{0x01}, make([]byte, 15)...)), "ueid (256)"),
+		both("oemid (258)", "missing", fw, nil, without(258), "no oemid (258) beside hwmodel (259)"),
+		both("oemid (258)", "byte string", fw, nil, with(258, []byte{0x72, 0xC1}), "oemid (258) is not an unsigned integer"),
+		both("oemid (258)", "another PEN", fw, nil, with(258, uint64(29378)), "not PEN 29377"),
+		both("hwmodel (259)", "missing", fw, nil, without(259), "hwmodel (259)"),
+		both("hwmodel (259)", "7 bytes", fw, nil, with(259, hw[:7]), "hwmodel (259)"),
+		both("hwmodel (259)", "text", fw, nil, with(259, "tfw-test"), "hwmodel (259)"),
+		{item: "oemid and hwmodel", name: "both missing, file array", file: []any{fw, app}, claims: noRoot,
+			dl: "no oemid (258)", sed: "without oemid (258) and hwmodel (259)"},
+		{item: "oemid and hwmodel", name: "both missing, one fw file", file: fw, claims: noRoot,
+			dl: "no oemid (258)", sed: "without oemid (258) and hwmodel (259)"},
+		{item: "oemid and hwmodel", name: "both missing, one app file", file: app, claims: noRoot,
+			dl: "no oemid (258)", sed: ""},
+		both("eat_profile (265)", "present", fw, nil, insert(265, uccsProfileV2), "eat_profile (265)"),
+		{item: "submods (266)", name: "a6 short", file: fw, noA6: true,
+			claims: insert(266, rawCBOR([]byte{0xA1, 0x62, 'a', '6', 0x82, 0x2F, 0x41, 0x00})),
+			dl:     "submods (266)", sed: "submods (266)"},
+		{item: "submods (266)", name: "two entries", file: fw, noA6: true,
+			claims: insert(266, cmap{{0, uint64(0)}, {1, uint64(0)}}),
+			dl:     "submods (266)", sed: "submods (266)"},
+		both("measurements (273)", "missing", fw, nil, without(273), "no measurements claim (273)"),
+		both("measurements (273)", "two entries", fw, nil, func(c cmap) cmap {
+			m := c[len(c)-1].v.([]any)
+			return with(273, []any{m[0], m[0]})(c)
+		}, "not exactly one entry"),
+		both("measurements (273)", "content type 257", fw, nil, func(c cmap) cmap {
+			m := c[len(c)-1].v.([]any)[0].([]any)
+			return with(273, []any{[]any{uint64(257), m[1]}})(c)
+		}, "content type is not 258"),
+		both("measurements (273)", "content an integer", fw, nil,
+			with(273, []any{[]any{uint64(258), uint64(0)}}), "not a byte string"),
+		both("any other claim", "iat (6)", fw, nil, insert(6, uint64(0)), "claims set: item 6"),
+		both("any other claim", "key 999", fw, nil, insert(999, uint64(0)), "claims set: item 999"),
+		// The evidence CoSWID.
+		both("CoSWID", "keys reordered", fw, swap01, nil, unordered),
+		both("tag-id (0)", "missing", fw, without(0), nil, "tag-id (0)"),
+		both("tag-id (0)", "15 bytes", fw, with(0, make([]byte, 15)), nil, "tag-id (0)"),
+		both("software-name (1)", "missing", fw, without(1), nil, "software-name (1)"),
+		both("software-name (1)", "empty", fw, with(1, ""), nil, "software-name (1)"),
+		both("entity (2)", "missing", fw, without(2), nil, "entity (2) is not"),
+		both("entity (2)", "text", fw, with(2, "tfw"), nil, "entity (2) is not"),
+		both("entity-name (2/31)", "missing", fw, with(2, cmap{{33, uint64(1)}}), nil, "entity-name (31)"),
+		both("entity-name (2/31)", "empty", fw, with(2, cmap{{31, ""}, {33, uint64(1)}}), nil, "entity-name (31)"),
+		both("role (2/33)", "missing", fw, with(2, cmap{{31, "tfw"}}), nil, "role (33)"),
+		both("role (2/33)", "not tag-creator", fw, with(2, cmap{{31, "tfw"}, {33, uint64(2)}}), nil, "role (33)"),
+		both("entity: any other item", "reg-id (32)", fw, with(2, cmap{{31, "tfw"}, {32, "example.com"}, {33, uint64(1)}}), nil, "CoSWID entity (2): item 32"),
+		both("entity: any other item", "keys reordered", fw, with(2, cmap{{33, uint64(1)}, {31, "tfw"}}), nil, unordered),
+		both("evidence (3)", "missing", fw, without(3), nil, "no evidence map (3)"),
+		both("evidence (3)", "not a map", fw, with(3, uint64(0)), nil, "no evidence map (3)"),
+		both("payload (6)", "beside evidence (3)", fw, insert(6, cmap{{17, fw}}), nil, "payload (6)"),
+		both("payload (6)", "in place of evidence (3)", fw, then(without(3), insert(6, cmap{{17, fw}})), nil, "payload (6)"),
+		both("tag-version (12)", "missing", fw, without(12), nil, "tag-version (12)"),
+		both("tag-version (12)", "text", fw, with(12, "0"), nil, "tag-version (12)"),
+		both("software-version (13)", "missing", fw, without(13), nil, "software-version (13)"),
+		both("software-version (13)", "empty", fw, with(13, ""), nil, "software-version (13)"),
+		both("CoSWID: any other item", "media (10)", fw, insert(10, "text/html"), nil, "CoSWID: item 10"),
+		both("CoSWID: any other item", "lang (15)", fw, insert(15, "en"), nil, "CoSWID: item 15"),
+		// The evidence map and its files.
+		both("file (3/17)", "missing", fw, evidence(cmap{{18, fw}}), nil, "not exactly a file item (17)"),
+		both("file (3/17)", "text", "fw", nil, nil, "neither a file-entry"),
+		both("file (3/17)", "array of one", []any{fw}, nil, nil, "fewer than two entries"),
+		both("file (3/17)", "empty array", []any{}, nil, nil, "fewer than two entries"),
+		both("evidence: any other item", "beside file", fw, evidence(cmap{{17, fw}, {18, uint64(0)}}), nil, "not exactly a file item (17)"),
+		both("hash (17/7)", "missing", cmap{{24, "fw"}}, nil, nil, "file 0: not exactly"),
+		both("hash (17/7)", "sha-384 id", cmap{{7, []any{uint64(7), fwHash}}, {24, "fw"}}, nil, nil, "file 0: hash-alg-id"),
+		both("hash (17/7)", "31 bytes", []any{fw, v3File("app", fwHash[:31])}, nil, nil, "file 1: hash-value is not 32 bytes"),
+		both("hash (17/7)", "three entries", cmap{{7, []any{uint64(1), fwHash, uint64(0)}}, {24, "fw"}}, nil, nil, "file 0: hash is not"),
+		both("fs-name (17/24)", "missing", cmap{{7, []any{uint64(1), fwHash}}}, nil, nil, "file 0: not exactly"),
+		both("fs-name (17/24)", "empty", v3File("", fwHash), nil, nil, "file 0: not exactly"),
+		both("file entry: any other item", "size (20)", cmap{{7, []any{uint64(1), fwHash}}, {20, uint64(0)}, {24, "fw"}}, nil, nil, "file 0: not exactly"),
+		both("file entry: any other item", "keys reordered", cmap{{24, "fw"}, {7, []any{uint64(1), fwHash}}}, nil, nil, unordered),
+		// The layers.
+		ok(`layer "fw"`, "fw only", fw),
+		both(`layer "fw"`, "missing", app, nil, nil, `no "fw" layer`),
+		ok(`layer "app"`, "fw and app", []any{fw, app}),
+		both("each layer once", "fw twice", []any{fw, fw}, nil, nil, `layer "fw" appears twice`),
+	}
+	pen := uint64(29377)
+	for _, r := range rows {
+		for _, hsm := range []bool{false, true} {
+			if hsm && r.noA6 {
+				continue
+			}
+			name := r.item + "/" + r.name
+			claims := r.claims
+			if hsm {
+				name += "/a6"
+				claims = then(r.claims, a6)
+			}
+			t.Run(name, func(t *testing.T) {
+				uccs := buildV3Full(t, pen, hw, r.file, r.coswid, claims)
+				set, err := DeviceLayers(uccs)
+				if r.dl == "" {
+					require.NoError(t, err)
+					require.Equal(t, pen, set.OEMID)
+					require.Equal(t, layerFW, set.Layers[0].Name)
+				} else {
+					requireV3Refusal(t, err, r.dl)
+					require.Equal(t, DeviceLayerSet{}, set)
+				}
+				dsd, present, err := SecurityEventDigest(uccs)
+				if r.sed == "" {
+					require.NoError(t, err)
+					require.Equal(t, hsm, present)
+					if hsm {
+						require.Equal(t, uccsV2A6, dsd)
+					} else {
+						require.Nil(t, dsd)
+					}
+					return
+				}
+				requireV3Refusal(t, err, r.sed)
+				require.False(t, present)
+				require.Nil(t, dsd)
+			})
+		}
+	}
+}
+
+func requireV3Refusal(t *testing.T, err error, why string) {
+	t.Helper()
+	require.ErrorIs(t, err, ErrBadFormat)
+	var e *EvidenceError
+	require.ErrorAs(t, err, &e)
+	require.Contains(t, e.Reason, why)
+}

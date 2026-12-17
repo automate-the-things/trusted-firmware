@@ -6,6 +6,7 @@ package tfw
 import (
 	"bytes"
 	"fmt"
+	"slices"
 )
 
 // Claim keys of the version-3 claims set (src/caps/uccs_v3.c,
@@ -42,6 +43,7 @@ const (
 	coSoftwareName    = 1
 	coEntity          = 2
 	coEvidence        = 3
+	coPayload         = 6
 	coTagVersion      = 12
 	coSoftwareVersion = 13
 	coEntityName      = 31
@@ -86,8 +88,11 @@ type DeviceLayerSet struct {
 // (256) 17 bytes, the first the RAND type 0x01; oemid is PEN 29377, hwmodel
 // is exactly 8 bytes,
 // the CoSWID carries tag-id, tag-version, software-name, entity and
-// software-version, and the layers include "fw". An incomplete set is an
-// *EvidenceError, never a partial result.
+// software-version, and the layers include "fw". The set is closed: a claim,
+// CoSWID, entity, evidence or file-entry item the device does not write is
+// refused, payload (6) on the evidence tag among them (the table is
+// docs/plans/1555.md, slice 4). An incomplete set is an *EvidenceError, never
+// a partial result.
 //
 // A version-1 or version-2 claims set (neither oemid nor hwmodel) is refused: its one file,
 // "app", is the application's hash or, without one, the firmware's, so it
@@ -124,6 +129,11 @@ func (c uccsClaims) deviceLayers() (DeviceLayerSet, error) {
 		// Version 3 omits eat_profile until it has its own profile
 		// identifier (ADR decision 1); the one readClaims accepts is v2's.
 		return DeviceLayerSet{}, evidenceErr("eat_profile (265) on a version-3 set: the profile it names is version 2's")
+	}
+	// The set carries what the device writes and nothing else; submods
+	// (266), the one optional claim, readClaims has read already.
+	if err := onlyKeys("claims set", c.claims, claimNonce, claimUEID, claimOEMID, claimHWModel, claimMeasurements); err != nil {
+		return DeviceLayerSet{}, err
 	}
 	// Whether the nonce is the caller's challenge is the verifier's to check;
 	// here only that the set carries one, and the device's identifier.
@@ -222,7 +232,61 @@ func coswidIdentity(coswid map[uint64]any) error {
 	if v, ok := coswid[coSoftwareVersion].(string); !ok || v == "" {
 		return evidenceErr("CoSWID software-version (13) is not non-empty text")
 	}
-	return nil
+	if err := onlyKeys("CoSWID entity (2)", entity, coEntityName, coRole); err != nil {
+		return err
+	}
+	if _, ok := coswid[coPayload]; ok {
+		// An evidence tag reports what the device measured; a payload is
+		// what a reference tag says it should be (RFC 9393 section 2.9.2).
+		return evidenceErr("CoSWID payload (6) on the evidence tag: the device reports evidence (3) only")
+	}
+	return onlyKeys("CoSWID", coswid, coTagID, coSoftwareName, coEntity, coEvidence, coTagVersion, coSoftwareVersion)
+}
+
+// onlyKeys refuses a map with a key outside allowed, naming the smallest such
+// key so the error does not depend on map order.
+func onlyKeys(what string, m map[uint64]any, allowed ...uint64) error {
+	var extra []uint64
+	for k := range m {
+		if !slices.Contains(allowed, k) {
+			extra = append(extra, k)
+		}
+	}
+	if len(extra) == 0 {
+		return nil
+	}
+	return evidenceErr(fmt.Sprintf("%s: item %d is not one the device writes", what, slices.Min(extra)))
+}
+
+// namesLayers reports whether a set without the root claims carries version
+// 3's layers: a measurement whose CoSWID's evidence file (17) is an array, or
+// one file named other than "app". Versions 1 and 2 write one "app" file, so
+// such a set is a version-3 set that lost oemid (258) and hwmodel (259). A
+// measurement that does not decode that far shows no layers, as before.
+func (c uccsClaims) namesLayers() bool {
+	meas, _ := c.claims[claimMeasurements].([]any)
+	for _, m := range meas {
+		pair, _ := m.([]any)
+		if len(pair) != 2 {
+			continue
+		}
+		tag, _ := pair[1].([]byte)
+		v, err := cborDecode(tag)
+		if err != nil {
+			continue
+		}
+		coswid, _ := v.(map[uint64]any)
+		evidence, _ := coswid[coEvidence].(map[uint64]any)
+		switch f := evidence[coFile].(type) {
+		case []any:
+			return true
+		case map[uint64]any:
+			if name, ok := f[24].(string); ok && name != layerApp {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // measurementTag returns the evidence CoSWID of the measurements claim (273):
