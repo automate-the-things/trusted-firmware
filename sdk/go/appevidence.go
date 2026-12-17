@@ -178,14 +178,14 @@ func legacyIdentity(coswid map[uint64]any) error {
 	if id, ok := coswid[coTagID].([]byte); !ok || !bytes.Equal(id, legacyTagID[:]) {
 		return evidenceErr("CoSWID tag-id (0) is not the version-1/2 tag id bcc71007-1a66-53c1-967e-f0d3d5ede421")
 	}
-	if name, ok := coswid[coSoftwareName].(string); !ok || name != legacyName {
+	if name, ok := coswid[coSoftwareName].(string); !ok || name != coswidName {
 		return evidenceErr(`CoSWID software-name (1) is not "tfw"`)
 	}
 	entity, ok := coswid[coEntity].(map[uint64]any)
 	if !ok {
 		return evidenceErr("CoSWID entity (2) is not an entity map")
 	}
-	if name, ok := entity[coEntityName].(string); !ok || name != legacyName {
+	if name, ok := entity[coEntityName].(string); !ok || name != coswidName {
 		return evidenceErr(`CoSWID entity (2) entity-name (31) is not "tfw"`)
 	}
 	if role, ok := entity[coRole].(uint64); !ok || role != roleTagCreator {
@@ -194,7 +194,7 @@ func legacyIdentity(coswid map[uint64]any) error {
 	if err := onlyKeys("CoSWID entity (2)", entity, coEntityName, coRole); err != nil {
 		return err
 	}
-	if v, ok := coswid[coTagVersion].(uint64); !ok || v != 0 {
+	if v, ok := coswid[coTagVersion].(uint64); !ok || v != coswidTagVersion {
 		return evidenceErr("CoSWID tag-version (12) is not 0")
 	}
 	return onlyKeys("CoSWID", coswid, coTagID, coSoftwareName, coEntity, coEvidence, coTagVersion)
@@ -257,9 +257,6 @@ const (
 	submodSecurity    = "a6"
 	// dsdLen is the "a6" entry's width: 82 2F 58 20 and 32 digest bytes.
 	dsdLen = 36
-	// legacyName is the software-name (1) and entity-name (31) of the
-	// version-1/2 CoSWID (SW_NAME and ENT_NAME in src/caps/uccs.c).
-	legacyName = "tfw"
 )
 
 // legacyTagID is the version-1/2 CoSWID's tag-id (0), TAG_ID in

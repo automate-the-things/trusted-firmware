@@ -53,6 +53,16 @@ const (
 	roleTagCreator = 1
 	// tagIDLen is the tag-id's length: a 16-byte UUID (ADR decision 2).
 	tagIDLen = 16
+	// coswidName is the software-name (1) and entity-name (31) of every
+	// CoSWID the device writes: SW_NAME and ENT_NAME in src/caps/uccs.c,
+	// SW_NAME in src/caps/uccs_v3.c.
+	coswidName = "tfw"
+	// coswidTagVersion is the tag-version (12) of every CoSWID the device
+	// writes, versions 1 to 3.
+	coswidTagVersion = 0
+	// softwareVersionMax is the longest software-version (13) uccs_v3.c
+	// writes: its length is one byte.
+	softwareVersionMax = 255
 )
 
 // Layer is one measured layer of the device: its fs-name in the evidence
@@ -204,33 +214,34 @@ func (c uccsClaims) deviceLayers() (DeviceLayerSet, error) {
 	return DeviceLayerSet{Layers: layers, OEMID: oemid, HWModel: bytes.Clone(hw)}, nil
 }
 
-// coswidIdentity checks the evidence CoSWID's identity items, each required
-// and shaped as the device writes it (ADR decision 2, RFC 9393): tag-id (0) a
-// 16-byte UUID, software-name (1) and software-version (13) non-empty text,
-// entity (2) {entity-name (31) non-empty text, role (33) tag-creator}, and
-// tag-version (12) an unsigned integer.
+// coswidIdentity checks the evidence CoSWID's identity items, each exactly
+// what src/caps/uccs_v3.c writes (ADR decision 2, RFC 9393): tag-id (0) a
+// 16-byte UUID, the image's own; software-name (1) "tfw"; entity (2)
+// {entity-name (31) "tfw", role (33) tag-creator}; tag-version (12) 0; and
+// software-version (13) text of 1 to 255 bytes. The name and tag-version are
+// the constants legacyIdentity holds versions 1 and 2 to.
 func coswidIdentity(coswid map[uint64]any) error {
 	if id, ok := coswid[coTagID].([]byte); !ok || len(id) != tagIDLen {
 		return evidenceErr("CoSWID tag-id (0) is not a 16-byte UUID")
 	}
-	if _, ok := coswid[coTagVersion].(uint64); !ok {
-		return evidenceErr("CoSWID tag-version (12) is not an unsigned integer")
+	if v, ok := coswid[coTagVersion].(uint64); !ok || v != coswidTagVersion {
+		return evidenceErr("CoSWID tag-version (12) is not 0")
 	}
-	if name, ok := coswid[coSoftwareName].(string); !ok || name == "" {
-		return evidenceErr("CoSWID software-name (1) is not non-empty text")
+	if name, ok := coswid[coSoftwareName].(string); !ok || name != coswidName {
+		return evidenceErr(`CoSWID software-name (1) is not "tfw"`)
 	}
 	entity, ok := coswid[coEntity].(map[uint64]any)
 	if !ok {
 		return evidenceErr("CoSWID entity (2) is not an entity map")
 	}
-	if name, ok := entity[coEntityName].(string); !ok || name == "" {
-		return evidenceErr("CoSWID entity (2) has no non-empty entity-name (31)")
+	if name, ok := entity[coEntityName].(string); !ok || name != coswidName {
+		return evidenceErr(`CoSWID entity (2) entity-name (31) is not "tfw"`)
 	}
 	if role, ok := entity[coRole].(uint64); !ok || role != roleTagCreator {
 		return evidenceErr("CoSWID entity (2) role (33) is not tag-creator (1)")
 	}
-	if v, ok := coswid[coSoftwareVersion].(string); !ok || v == "" {
-		return evidenceErr("CoSWID software-version (13) is not non-empty text")
+	if v, ok := coswid[coSoftwareVersion].(string); !ok || v == "" || len(v) > softwareVersionMax {
+		return evidenceErr("CoSWID software-version (13) is not text of 1 to 255 bytes")
 	}
 	if err := onlyKeys("CoSWID entity (2)", entity, coEntityName, coRole); err != nil {
 		return err
