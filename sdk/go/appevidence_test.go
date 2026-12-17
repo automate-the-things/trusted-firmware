@@ -4,6 +4,7 @@
 package tfw
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -479,6 +480,13 @@ func v3File(name string, hash []byte) cmap {
 // evidence file item; tests vary those to reach each refusal.
 func buildV3(t *testing.T, oemid, hwmodel, file any) []byte {
 	t.Helper()
+	return buildV3With(t, oemid, hwmodel, file, nil)
+}
+
+// buildV3With is buildV3 with edit applied to the evidence CoSWID's items
+// before encoding (nil leaves them as the device writes them).
+func buildV3With(t *testing.T, oemid, hwmodel, file any, edit func(cmap) cmap) []byte {
+	t.Helper()
 	base := uccsVector(t, "TFWV_UCCS_V3_FW")
 	coswid := cmap{
 		{0, uccsVector(t, "TFWV_UCCS_V3_TAG_ID")},
@@ -487,6 +495,9 @@ func buildV3(t *testing.T, oemid, hwmodel, file any) []byte {
 		{3, cmap{{17, file}}},
 		{12, uint64(0)},
 		{13, string(uccsVector(t, "TFWV_UCCS_V3_SWVER"))},
+	}
+	if edit != nil {
+		coswid = edit(coswid)
 	}
 	return enc(cmap{
 		{10, base[4:36]},
@@ -570,6 +581,28 @@ func TestDeviceLayersRefusals(t *testing.T) {
 		{"sha-384 id", buildV3(t, pen, hw, cmap{{7, []any{uint64(7), fwHash}}, {24, "fw"}}), "file 0: hash-alg-id"},
 		{"short hash", buildV3(t, pen, hw, []any{fw, v3File("app", fwHash[:31])}), "file 1: hash-value is not 32 bytes"},
 		{"three-entry hash", buildV3(t, pen, hw, cmap{{7, []any{uint64(1), fwHash, uint64(0)}}, {24, "fw"}}), "file 0: hash is not"},
+		{"oemid another PEN", buildV3(t, uint64(29378), hw, fw), "oemid (258) is 29378, not PEN 29377"},
+		{"oemid zero", buildV3(t, uint64(0), hw, fw), "not PEN 29377"},
+		{"hwmodel 7 bytes", buildV3(t, pen, hw[:7], fw), "hwmodel (259) is not a byte string of exactly 8 bytes"},
+		{"hwmodel 9 bytes", buildV3(t, pen, append(bytes.Clone(hw), 0), fw), "hwmodel (259) is not a byte string of exactly 8 bytes"},
+		{"app only", buildV3(t, pen, hw, v3File("app", fwHash)), `no "fw" layer`},
+		{"app and boot, no fw", buildV3(t, pen, hw, []any{v3File("boot", fwHash), v3File("app", fwHash)}), `no "fw" layer`},
+		{"empty file array", buildV3(t, pen, hw, []any{}), "fewer than two entries"},
+		{"no tag-id", buildV3With(t, pen, hw, fw, without(0)), "tag-id (0)"},
+		{"tag-id 15 bytes", buildV3With(t, pen, hw, fw, with(0, make([]byte, 15))), "tag-id (0)"},
+		{"tag-id text", buildV3With(t, pen, hw, fw, with(0, "0123456789abcdef")), "tag-id (0)"},
+		{"no tag-version", buildV3With(t, pen, hw, fw, without(12)), "tag-version (12)"},
+		{"tag-version text", buildV3With(t, pen, hw, fw, with(12, "0")), "tag-version (12)"},
+		{"no software-name", buildV3With(t, pen, hw, fw, without(1)), "software-name (1)"},
+		{"empty software-name", buildV3With(t, pen, hw, fw, with(1, "")), "software-name (1)"},
+		{"no entity", buildV3With(t, pen, hw, fw, without(2)), "entity (2) is not"},
+		{"entity text", buildV3With(t, pen, hw, fw, with(2, "tfw")), "entity (2) is not"},
+		{"entity no name", buildV3With(t, pen, hw, fw, with(2, cmap{{33, uint64(1)}})), "entity-name (31)"},
+		{"entity no role", buildV3With(t, pen, hw, fw, with(2, cmap{{31, "tfw"}})), "role (33)"},
+		{"entity other role", buildV3With(t, pen, hw, fw, with(2, cmap{{31, "tfw"}, {33, uint64(2)}})), "role (33)"},
+		{"no software-version", buildV3With(t, pen, hw, fw, without(13)), "software-version (13)"},
+		{"empty software-version", buildV3With(t, pen, hw, fw, with(13, "")), "software-version (13)"},
+		{"evidence only", buildV3With(t, pen, hw, fw, func(c cmap) cmap { return cmap{c[3]} }), "tag-id (0)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := DeviceLayers(tc.uccs)
@@ -578,6 +611,31 @@ func TestDeviceLayersRefusals(t *testing.T) {
 			require.ErrorAs(t, err, &e)
 			require.Contains(t, e.Reason, tc.why)
 		})
+	}
+}
+
+// without drops CoSWID item k; with replaces its value.
+func without(k uint64) func(cmap) cmap {
+	return func(c cmap) cmap {
+		out := cmap{}
+		for _, e := range c {
+			if e.k != k {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+}
+
+func with(k uint64, v any) func(cmap) cmap {
+	return func(c cmap) cmap {
+		out := append(cmap{}, c...)
+		for i := range out {
+			if out[i].k == k {
+				out[i].v = v
+			}
+		}
+		return out
 	}
 }
 
@@ -592,6 +650,20 @@ func TestApplicationEvidenceOnVersion3(t *testing.T) {
 	_, err := ApplicationEvidence(uccsVector(t, "TFWV_UCCS_V3_FW"))
 	require.ErrorIs(t, err, ErrBadFormat)
 	require.ErrorContains(t, err, `no "app" layer`)
+	// An incomplete set is refused, never answered in part.
+	hw := uccsVector(t, "TFWV_UCCS_HWMODEL")
+	for name, uccs := range map[string][]byte{
+		"app only":            buildV3(t, uint64(29377), hw, v3File("app", appHash)),
+		"empty file array":    buildV3(t, uint64(29377), hw, []any{}),
+		"another PEN":         buildV3(t, uint64(1), hw, []any{v3File("fw", appHash), v3File("app", appHash)}),
+		"no software-version": buildV3With(t, uint64(29377), hw, []any{v3File("fw", appHash), v3File("app", appHash)}, without(13)),
+	} {
+		ev, err := ApplicationEvidence(uccs)
+		require.ErrorIs(t, err, ErrBadFormat, name)
+		var e *EvidenceError
+		require.ErrorAs(t, err, &e, name)
+		require.Equal(t, [ApplicationEvidenceLen]byte{}, ev, name)
+	}
 }
 
 func TestSecurityEventDigestOnVersion3(t *testing.T) {

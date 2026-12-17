@@ -1,6 +1,6 @@
 ### Added
 
-- **`DeviceLayers` in `sdk/go`** (row `manifest-device-layers`, #1555 slice 4): decodes a version-3 claims set into each measured layer's fs-name and sha-256 measurement, in the order the device wrote them, and the hardware root's oemid (PEN 29377) and hwmodel. A malformed set is an `*EvidenceError` (`errors.Is` `ErrBadFormat`); a version-1 or version-2 set, which carries no oemid and whose one `"app"` file names no layer, is refused.
+- **`DeviceLayers` in `sdk/go`** (row `manifest-device-layers`, #1555 slice 4): decodes a version-3 claims set into each measured layer's fs-name and sha-256 measurement, in the order the device wrote them, and the hardware root's oemid (PEN 29377) and hwmodel. Only a complete set decodes: oemid must be PEN 29377, hwmodel exactly 8 bytes, the evidence CoSWID must carry tag-id, tag-version, software-name, entity (tag-creator) and software-version, and the layers must include `"fw"`. A malformed or incomplete set is an `*EvidenceError` (`errors.Is` `ErrBadFormat`), never a partial result; a version-1 or version-2 set, which carries no oemid and whose one `"app"` file names no layer, is refused.
 
 ### Changed
 
