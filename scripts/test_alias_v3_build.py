@@ -406,6 +406,36 @@ class AliasV3BuildTest(unittest.TestCase):
         self._make("firmware", _BOARD, *app, "ARCH_CC=" + _AVR)
         self.assertNotEqual(m, os.stat(obj).st_mtime_ns, "a changed ARCH_CC kept the old object")
 
+    def test_objects_follow_a_compiler_upgraded_in_place(self):
+        # Review #1645 round 5: ARCH_CC names the same path before and after
+        # an upgrade, so the flag stamps alone would keep the old objects.
+        # The shared compiler-identity stamp holds the driver's digest: a new
+        # driver at the same path rebuilds the firmware's and the
+        # application's objects, and the same driver rebuilds neither.
+        app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),)
+        cc = os.path.join(self.build, "toolchain", "avr-gcc")
+        os.makedirs(os.path.dirname(cc))
+
+        def install(note):
+            with open(cc, "w") as f:
+                f.write("#!/bin/sh\n# " + note + "\nexec " + _AVR + ' "$@"\n')
+            os.chmod(cc, 0o755)
+
+        install("release 1")
+        args = ("firmware", _BOARD, "ARCH_CC=" + cc) + app
+        self._make(*args)
+        (fw,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "src", "main.o"))
+        (ap,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "app", "*.o"))
+        m = [os.stat(o).st_mtime_ns for o in (fw, ap)]
+        self._make(*args)
+        self.assertEqual(m, [os.stat(o).st_mtime_ns for o in (fw, ap)],
+                         "the same compiler rebuilt the objects")
+        install("release 2")
+        self._make(*args)
+        for o, before in zip((fw, ap), m):
+            self.assertNotEqual(before, os.stat(o).st_mtime_ns,
+                                o + ": a compiler upgraded in place kept the old object")
+
     def test_a_new_tag_id_recompiles_only_the_template(self):
         # Review #1645 decision (a): only alias_tmpl_v3.c includes the id
         # header; alias.c, csr.c and dispatch.c take the layout numbers from
