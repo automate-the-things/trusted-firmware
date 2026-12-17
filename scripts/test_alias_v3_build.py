@@ -252,6 +252,21 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertNotEqual(b1, b3)
         self.assertIn(os.sep + "uccs-v3" + os.sep, b3)
 
+    def test_a_v1_build_removes_v3_files_from_its_image_directory(self):
+        d = self._make("firmware-dir", _BOARD).stdout.strip()
+        os.makedirs(os.path.join(d, "alias-v3"))
+        planted = [os.path.join(d, "trusted-firmware.coswid"),
+                   os.path.join(d, "alias-v3", "alias_v3_id.h"),
+                   os.path.join(d, "alias-v3", "alias_v3_layout.h")]
+        for p in planted:
+            with open(p, "w") as f:
+                f.write("stale\n")
+        self._make("firmware", _BOARD)
+        self.assertTrue(os.path.exists(os.path.join(d, "trusted-firmware.hex")))
+        for p in planted:
+            self.assertFalse(os.path.exists(p), p)
+        self.assertFalse(os.path.exists(os.path.join(d, "alias-v3")))
+
     def test_bench_objects_wait_for_the_header(self):
         d = self._make("bench-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
         obj = os.path.join(d, "src", "caps", "alias_tmpl_v3.o")
