@@ -186,7 +186,9 @@ layers, `"boot"`, `"fw"`, `"app"`:
 | **Total** | **323** | measurements claim 190 of it (CoSWID 180) |
 
 On `TFW_FEATURE_HSM` images submods (266) adds 43 bytes (key 3 + map 1 +
-`"a6"` 3 + Detached Submodule Digest 36): 366. With an OID profile (about 14
+`"a6"` 3 + Detached Submodule Digest 36): 366. The version-3 encoder writes
+it between hwmodel (259) and measurements (273), in key order; its `fw`+`app`
+HSM set is 263 bytes (`TFWV_UCCS_V3_FW_APP_HSM`). With an OID profile (about 14
 bytes) the 3-layer set is 279: still over. The PEN oemid (6 bytes) saves 14
 bytes against the 16 random bytes (20) an earlier draft of this ruling
 named. Even the

@@ -12,6 +12,7 @@
  * (docs/manifest-device-layers/adr-claims-layout.md, owner ruling 2040):
  *
  *   {10: eat_nonce, 256: ueid, 258: oemid, 259: hwmodel,
+ *    266: {"a6": Detached-Submodule-Digest},   -- an image with an HSM only
  *    273: [[258, CoSWID]]}
  *
  * oemid is the IANA Private Enterprise Number 29377 as a CBOR unsigned
@@ -19,7 +20,9 @@
  * measurements holds ONE evidence CoSWID whose file item holds one file-entry
  * per layer: "fw" always, "app" when the image has one. One layer is the bare
  * file-entry and two an array of them, RFC 9393's one-or-more (an array of
- * one is not valid).
+ * one is not valid). On an image with an HSM, submods (266) carries the
+ * HSM's Detached Submodule Digest under "a6", as version 2 does (RFC 9711
+ * section 4.2.18): the same 36 bytes, the same submodule name.
  *
  * eat_profile (265) is not written: its identifier is pending go-xkms#2933.
  * A verifier tells this set from versions 1 and 2 by oemid and hwmodel
@@ -46,11 +49,16 @@
 #define TFW_UCCS_V3_COSWID_LEN(has_app, ver_len)                          \
     (24u + 11u + 3u + 43u + ((has_app) ? (1u + 44u) : 0u) + 2u +            \
      1u + TFW_UCCS_V3_HEAD_LEN(ver_len) + (ver_len))
-/* The set: map head, eat_nonce, ueid, oemid, hwmodel (75); measurements' key,
- * both array heads and content-format 258 (8); the CoSWID's bstr head and the
- * CoSWID. One constant per image: its layers and its version are its own. */
-#define TFW_UCCS_V3_LEN(has_app, ver_len)                                 \
-    (75u + 8u + TFW_UCCS_V3_HEAD_LEN(TFW_UCCS_V3_COSWID_LEN(has_app, ver_len)) + \
+/* submods on an HSM image: key 266 (3), a map of one (1), "a6" (3) and the
+ * 36-byte Detached Submodule Digest, as version 2 writes it. */
+#define TFW_UCCS_V3_SUBMODS_LEN 43u
+/* The set: map head, eat_nonce, ueid, oemid, hwmodel (75); submods on an
+ * HSM image (43); measurements' key, both array heads and content-format 258
+ * (8); the CoSWID's bstr head and the CoSWID. One constant per image: its
+ * layers, its HSM and its version are its own. */
+#define TFW_UCCS_V3_LEN(has_app, has_hsm, ver_len)                        \
+    (75u + ((has_hsm) ? TFW_UCCS_V3_SUBMODS_LEN : 0u) + 8u +                \
+     TFW_UCCS_V3_HEAD_LEN(TFW_UCCS_V3_COSWID_LEN(has_app, ver_len)) +        \
      TFW_UCCS_V3_COSWID_LEN(has_app, ver_len))
 /* The UEID bstr's bytes: the map head is one byte, as in versions 1 and 2. */
 #define TFW_UCCS_V3_OFF_UEID    40u
@@ -70,6 +78,9 @@
  * firmware's SHA-256; app_hash the application's, or NULL for an image
  * without one (the layer set is the image's, never chosen per call). A
  * missing measurement in a layer the image has is passed as 32 zero bytes.
+ * dsd is the HSM's Detached Submodule Digest, TFW_HSM_DSD_LEN bytes
+ * (tfw_hsm_claims_dsd), taken fresh per call as in version 2; NULL on an
+ * image without an HSM.
  */
 typedef struct {
     const uint8_t *nonce;
@@ -81,10 +92,11 @@ typedef struct {
     uint8_t        sw_version_len;
     const uint8_t *fw_hash;
     const uint8_t *app_hash;
+    const uint8_t *dsd;
 } tfw_uccs_v3_t;
 
-/* The length of the set p encodes: TFW_UCCS_V3_LEN for its layers and its
- * version. */
+/* The length of the set p encodes: TFW_UCCS_V3_LEN for its layers, its HSM
+ * and its version. */
 uint16_t tfw_uccs_v3_len(const tfw_uccs_v3_t *p);
 
 /*

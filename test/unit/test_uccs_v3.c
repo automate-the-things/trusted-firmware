@@ -2,8 +2,9 @@
 /*
  * The version-3 claims set (#1555), the layout of the claims-layout ADR
  * (owner ruling 2040): eat_nonce, ueid, oemid (PEN 29377, uint), hwmodel and
- * measurements (273) with one CoSWID and one file-entry per layer. Pins the
- * fw and fw+app vectors byte for byte, and checks that versions 1 and 2, built
+ * measurements (273) with one CoSWID and one file-entry per layer, and submods
+ * (266) with the HSM's Detached Submodule Digest on an HSM image. Pins the
+ * fw, fw+app and fw+app+HSM vectors byte for byte, and checks that versions 1 and 2, built
  * beside it with -DTFW_FEATURE_HSM=1, keep the bytes TFWV_UCCS and TFWV_UCCS_V2
  * pin. The tag-id is the caller's, the image's reference CoSWID's.
  */
@@ -28,6 +29,7 @@ static const uint8_t V1[]      = TFWV_UCCS;
 static const uint8_t V2[]      = TFWV_UCCS_V2;
 static const uint8_t V3_FW[]   = TFWV_UCCS_V3_FW;
 static const uint8_t V3_APP[]  = TFWV_UCCS_V3_FW_APP;
+static const uint8_t V3_HSM[]  = TFWV_UCCS_V3_FW_APP_HSM;
 
 /* Offsets from the ADR's decision 4 table: map 1, nonce 35, ueid 21. */
 #define OFF_OEMID    57u
@@ -35,8 +37,9 @@ static const uint8_t V3_APP[]  = TFWV_UCCS_V3_FW_APP;
 #define OFF_MEAS     75u
 #define OFF_TAG_ID   88u   /* measurements 10, CoSWID map head, key, bstr head */
 /* The image's lengths, its layer set and its version. */
-#define LEN_FW       ((uint16_t)TFW_UCCS_V3_LEN(0u, TFWV_UCCS_V3_SWVER_LEN))
-#define LEN_FW_APP   ((uint16_t)TFW_UCCS_V3_LEN(1u, TFWV_UCCS_V3_SWVER_LEN))
+#define LEN_FW       ((uint16_t)TFW_UCCS_V3_LEN(0u, 0u, TFWV_UCCS_V3_SWVER_LEN))
+#define LEN_FW_APP   ((uint16_t)TFW_UCCS_V3_LEN(1u, 0u, TFWV_UCCS_V3_SWVER_LEN))
+#define LEN_HSM      ((uint16_t)TFW_UCCS_V3_LEN(1u, 1u, TFWV_UCCS_V3_SWVER_LEN))
 
 static uint8_t        buf[320];
 static tfw_writer16_t w;
@@ -53,7 +56,7 @@ static tfw_uccs_v3_t parts(const uint8_t *app)
 {
     tfw_uccs_v3_t p = {
         NONCE, TFW_ALIAS_NONCE_LEN, UEID, HWMODEL, TAG_ID,
-        SWVER, TFWV_UCCS_V3_SWVER_LEN, FWHASH, app
+        SWVER, TFWV_UCCS_V3_SWVER_LEN, FWHASH, app, NULL
     };
     return p;
 }
@@ -227,7 +230,7 @@ static void test_v3_encodes_a_set_past_byte_255(void)
 
     p.sw_version     = ver;
     p.sw_version_len = (uint8_t)sizeof ver;
-    TEST_ASSERT_EQUAL_UINT(266u, TFW_UCCS_V3_LEN(1u, 50u));
+    TEST_ASSERT_EQUAL_UINT(266u, TFW_UCCS_V3_LEN(1u, 0u, 50u));
     TEST_ASSERT_EQUAL_UINT(266u, tfw_uccs_v3_len(&p));
 
     tfw_writer16_init(&w16, buf, 266u);
@@ -286,6 +289,37 @@ static void test_a_wrong_nonce_width_is_refused(void)
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_uccs_encode_v3(&w, &p));
 }
 
+/* An image with an HSM: submods (266) = {"a6": DSD} between hwmodel and
+ * measurements, the DSD tfw_hsm_claims_dsd takes from the record, as version
+ * 2 carries it. 263 bytes, so the 16-bit writer carries it whole. */
+static void test_v3_hsm_is_the_bytes_the_vector_pins(void)
+{
+    uint8_t        dsd[TFW_HSM_DSD_LEN];
+    tfw_uccs_v3_t  p = parts(APPHASH);
+    tfw_writer16_t w16;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_erase());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_claims_dsd(dsd));
+    p.dsd = dsd;
+    TEST_ASSERT_EQUAL_UINT(TFWV_UCCS_V3_FW_APP_HSM_LEN, LEN_HSM);
+    TEST_ASSERT_EQUAL_UINT(LEN_HSM, tfw_uccs_v3_len(&p));
+
+    tfw_writer16_init(&w16, buf, LEN_HSM);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w16, &p));
+    TEST_ASSERT_EQUAL_UINT(LEN_HSM, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(V3_HSM, buf, TFWV_UCCS_V3_FW_APP_HSM_LEN);
+    TEST_ASSERT_EQUAL_HEX8(0xA6u, buf[0]);                    /* six claims */
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x19\x01\x0A\xA1\x62\x61\x36", &buf[OFF_MEAS], 7u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(dsd, &buf[OFF_MEAS + 7u], TFW_HSM_DSD_LEN);
+    /* past the submods, the fw+app set's measurements, byte for byte */
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_APP[OFF_MEAS], &buf[OFF_MEAS + TFW_UCCS_V3_SUBMODS_LEN],
+                                 TFWV_UCCS_V3_FW_APP_LEN - OFF_MEAS);
+
+    memset(buf, 0xCC, sizeof buf);
+    tfw_writer16_init(&w16, buf, (uint16_t)(LEN_HSM - 1u));
+    TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, tfw_uccs_encode_v3(&w16, &p));
+}
+
 static void test_v1_is_unchanged(void)
 {
     uint8_t      one[TFW_UCCS_LEN];
@@ -325,6 +359,7 @@ int main(void)
     RUN_TEST(test_writer16_crosses_byte_255);
     RUN_TEST(test_v3_encodes_a_set_past_byte_255);
     RUN_TEST(test_a_wrong_nonce_width_is_refused);
+    RUN_TEST(test_v3_hsm_is_the_bytes_the_vector_pins);
     RUN_TEST(test_v1_is_unchanged);
     RUN_TEST(test_v2_is_unchanged);
     return UNITY_END();

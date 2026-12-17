@@ -16,6 +16,7 @@
 #include "tfw/crypto.h"
 #include "tfw/progmem.h"
 #include "tfw/protocol.h"
+#include "../core/hsm_digest.h"
 #include "../core/writer16.h"
 
 /* CBOR major types, RFC 8949 section 3.1. */
@@ -30,6 +31,7 @@
 #define CLAIM_UEID         256u
 #define CLAIM_OEMID        258u
 #define CLAIM_HWMODEL      259u
+#define CLAIM_SUBMODS      266u
 #define CLAIM_MEASUREMENTS 273u
 
 /* CoAP Content-Format for application/swid+cbor, RFC 9393 section 6.4. */
@@ -59,6 +61,9 @@
  * decision 2): no fixed product-wide value. */
 static const uint8_t SW_NAME[3] TFW_PROGMEM = { 't', 'f', 'w' };
 
+/* The submodule's name, version 2's: "a6", after the record it digests. */
+static const uint8_t SUBMOD_A6[2] TFW_PROGMEM = { 'a', '6' };
+
 /* The layer fs-names the ADR fixes (decision 2). */
 static const uint8_t FS_FW[2]  TFW_PROGMEM = { 'f', 'w' };
 static const uint8_t FS_APP[3] TFW_PROGMEM = { 'a', 'p', 'p' };
@@ -79,6 +84,8 @@ _Static_assert(V3_HEAD_LEN == TFW_UCCS_V3_OFF_UEID + TFW_UCCS_UEID_LEN,
                "version 3 moved the UEID the possession CSR reads");
 _Static_assert(V3_HEAD_LEN + V3_OEMID_LEN + V3_HWMODEL_LEN == 75u,
                "TFW_UCCS_V3_LEN's claims before measurements disagree with the encoder");
+_Static_assert(3u + 1u + 1u + sizeof SUBMOD_A6 + TFW_HSM_DSD_LEN == TFW_UCCS_V3_SUBMODS_LEN,
+               "TFW_UCCS_V3_SUBMODS_LEN disagrees with the encoder");
 _Static_assert(V3_COSWID_ID == 24u + 11u,
                "TFW_UCCS_V3_COSWID_LEN's identity items disagree with the encoder");
 _Static_assert(V3_FILE_LEN(sizeof FS_FW) == 43u && V3_FILE_LEN(sizeof FS_APP) == 44u,
@@ -86,10 +93,10 @@ _Static_assert(V3_FILE_LEN(sizeof FS_FW) == 43u && V3_FILE_LEN(sizeof FS_APP) ==
 
 uint16_t tfw_uccs_v3_len(const tfw_uccs_v3_t *p)
 {
-    return (uint16_t)TFW_UCCS_V3_LEN(p->app_hash != NULL, (uint16_t)p->sw_version_len);
+    return (uint16_t)TFW_UCCS_V3_LEN(p->app_hash != NULL, p->dsd != NULL,
+                                     (uint16_t)p->sw_version_len);
 }
 
-/* One evidence file-entry: {7: [1, h'hash'], 24: name}. */
 /* uccs.c's encoder pieces over the 16-bit cursor, the same bytes: one CBOR
  * head (RFC 8949 section 3) in the shortest form its argument needs. */
 static void head(tfw_writer16_t *w, uint8_t major, uint16_t arg)
@@ -132,6 +139,7 @@ static void nonce_ueid(tfw_writer16_t *w, const uint8_t *nonce, const uint8_t *u
     tfw_write16_blob(w, ueid, TFW_ATTEST_ID_LEN);
 }
 
+/* One evidence file-entry: {7: [1, h'hash'], 24: name}. */
 static void file_entry(tfw_writer16_t *w, const uint8_t *hash,
                        const uint8_t *name, uint8_t name_len)
 {
@@ -199,7 +207,7 @@ tfw_status_t tfw_uccs_encode_v3(tfw_writer16_t *w, const tfw_uccs_v3_t *p)
         return TFW_ERR_RANGE;
     }
 
-    head(w, MT_MAP, 5u);
+    head(w, MT_MAP, (p->dsd != NULL) ? 6u : 5u);
     nonce_ueid(w, p->nonce, p->ueid);
 
     head(w, MT_UINT, CLAIM_OEMID);
@@ -208,6 +216,15 @@ tfw_status_t tfw_uccs_encode_v3(tfw_writer16_t *w, const tfw_uccs_v3_t *p)
     head(w, MT_UINT, CLAIM_HWMODEL);
     head(w, MT_BSTR, TFW_UCCS_V3_HWMODEL_LEN);
     tfw_write16_blob(w, p->hwmodel, TFW_UCCS_V3_HWMODEL_LEN);
+
+    if (p->dsd != NULL) {
+        /* submods = { "a6": Detached-Submodule-Digest }, copied as handed
+         * over: the caller takes it fresh per call (owner, item 388 c). */
+        head(w, MT_UINT, CLAIM_SUBMODS);
+        head(w, MT_MAP, 1u);
+        str_pgm(w, MT_TSTR, SUBMOD_A6, (uint8_t)sizeof SUBMOD_A6);
+        tfw_write16_blob(w, p->dsd, TFW_HSM_DSD_LEN);
+    }
 
     head(w, MT_UINT, CLAIM_MEASUREMENTS);
     head(w, MT_ARRAY, 1u);          /* measurements-type = [+ format] */
