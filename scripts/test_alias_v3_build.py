@@ -11,6 +11,7 @@
 
 import fcntl
 import glob
+import json
 import os
 import shutil
 import stat
@@ -709,6 +710,29 @@ class AliasV3BuildTest(unittest.TestCase):
         for goal, out in (("flash", flashed), ("provenance-one", manifest)):
             self._make(goal, _BOARD, "ARCH_FLASH=touch " + flashed, "SOURCE_COMMIT=" + "1" * 40)
             self.assertTrue(os.path.exists(out), out)
+
+    def test_the_manifest_carries_the_builds_version(self):
+        # Review #1645 round 7: the manifest's version is the VERSION the
+        # build used, the command line's when it names one, not the VERSION
+        # file read again; under version 3 it is checked against the version
+        # the id header carries, and a header that disagrees is refused.
+        manifest = os.path.join(self.build, "release", "atmega2560-auto.json")
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=" + v3,
+                           "VERSION=9.9.9-test", "SOURCE_COMMIT=" + "1" * 40)
+                with open(manifest) as f:
+                    self.assertEqual("9.9.9-test", json.load(f)["version"])
+                os.unlink(manifest)
+        other = os.path.join(self.build, "other_version.py")
+        with open(other, "w") as f:
+            f.write("print('0.0.1')\n")
+        p = self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=9.9.9-test",
+                       "REF_COSWID=" + sys.executable + " -B " + other,
+                       "SOURCE_COMMIT=" + "1" * 40, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("carries version 0.0.1, not VERSION 9.9.9-test", p.stdout + p.stderr)
+        self.assertFalse(os.path.exists(manifest), manifest)
 
     def test_size_check_refuses_a_failed_reading(self):
         # Review #1645 round 7: each reading is checked on its own and a
