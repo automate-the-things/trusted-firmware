@@ -16,7 +16,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -331,9 +330,11 @@ class AliasV3BuildTest(unittest.TestCase):
                     [_MAKE, "-s", "--no-print-directory", "-C", _REPO,
                      "BUILD_DIR=" + self.build, _BOARD, "ALIAS_UCCS_V3=1", target],
                     env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                self.addCleanup(lambda p=p: p.poll() is None and p.kill())
                 try:
-                    time.sleep(3)
-                    self.assertIsNone(p.poll(), target + " did not wait for the lock")
+                    with self.assertRaises(subprocess.TimeoutExpired,
+                                           msg=target + " did not wait for the lock"):
+                        p.wait(timeout=5)
                     self.assertFalse(os.path.exists(self._layout(d)),
                                      target + " wrote the layout header outside the lock")
                     self.assertFalse(os.path.exists(target), target)
