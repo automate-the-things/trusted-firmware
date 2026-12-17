@@ -37,6 +37,12 @@ NI_SHA256 = 1  # IANA Named Information Hash Algorithm registry
 # The ADR's layer fs-names, fixed in the go-xkms profile.
 LAYERS = ("boot", "fw", "app", "s", "m7", "ta")
 
+# What the firmware sends for a layer whose measurement is missing at run time
+# (the application stopped, or one that supplies no evidence): the ADR's
+# decision 2 keeps it apart from every reference digest, so a reference never
+# carries it, or a Verifier would accept the absent layer.
+MISSING = bytes(32)
+
 
 def tag_id_for(name):
     """The image's 16-byte tag-id for the build's name."""
@@ -81,6 +87,9 @@ def reference(tag_id, version, layers):
             raise ValueError(f"fs-name {fs_name!r} is not one of the ADR's layers {LAYERS}")
         if len(digest) != 32:
             raise ValueError(f"a sha-256 digest is 32 bytes, not {len(digest)}")
+        if digest == MISSING:
+            raise ValueError(f"layer {fs_name!r}: 32 zero bytes is the digest the firmware "
+                             "sends for a missing measurement, never a reference")
         entries += (head(5, 2)
                     + uint(CO_HASH) + head(4, 2) + uint(NI_SHA256) + bstr(digest)
                     + uint(CO_FS_NAME) + tstr(fs_name))

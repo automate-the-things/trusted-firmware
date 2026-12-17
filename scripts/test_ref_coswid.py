@@ -70,6 +70,18 @@ class Reference(unittest.TestCase):
                                              "--layer", "fw=zz", "--out", os.devnull]))
         self.assertEqual(2, ref_coswid.main(["--layer", "fw=" + DIGEST.hex()]))
 
+    def test_the_missing_measurement_is_never_a_reference(self):
+        # The firmware sends 32 zero bytes for a layer it has no measurement
+        # for (a stopped application): a reference carrying them would match
+        # the absent layer, so neither layer may name them.
+        for fs_name in ("fw", "app"):
+            with self.assertRaises(ValueError):
+                ref_coswid.reference(TAG_ID, VERSION, [("fw", DIGEST), (fs_name, bytes(32))]
+                                     if fs_name == "app" else [(fs_name, bytes(32))])
+        self.assertEqual(2, ref_coswid.main(["--tag-name", "n", "--version", VERSION,
+                                             "--layer", "fw=" + DIGEST.hex(),
+                                             "--layer", "app=" + "0" * 64, "--out", os.devnull]))
+
     def test_main_writes_the_file(self):
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, "image.coswid")
