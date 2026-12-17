@@ -477,6 +477,21 @@ endif
 # whose sealer measures a sealed binary and not a HEX) or that links none is
 # refused, never quietly left on version 1.
 ifeq ($(ALIAS_UCCS_V3),1)
+# The version is checked here, at parse time, before any recipe's shell or the
+# generated header's C comment sees it: its raw text ($(value), so a "$(" is
+# not expanded away) must be letters, digits and . + _ - only, so a quote,
+# "*/", "$(", a space or a newline is refused. It then reaches the generator
+# through the environment (TFW_ALIAS_V3_VERSION, below), never a shell's
+# quotes, and scripts/ref_coswid.py checks it again with its length.
+ALIAS_V3_VCHARS := 0 1 2 3 4 5 6 7 8 9 a b c d e f g h i j k l m n o p q r s t u v w x y z \
+  A B C D E F G H I J K L M N O P Q R S T U V W X Y Z . + _ -
+ALIAS_V3_DROP = $(if $(2),$(call ALIAS_V3_DROP,$(subst $(firstword $(2)),,$(1)),$(wordlist 2,99,$(2))),$(1))
+ifeq ($(value VERSION),)
+$(error ALIAS_UCCS_V3=1: VERSION is empty: the claims set carries the image's software version)
+endif
+ifneq ($(call ALIAS_V3_DROP,$(value VERSION),$(ALIAS_V3_VCHARS)),)
+$(error ALIAS_UCCS_V3=1: VERSION may hold only letters, digits and . + _ - (it reaches a shell and a C comment); it holds others)
+endif
 ifeq ($(TFM_NS),1)
 $(error ALIAS_UCCS_V3=1: under TFM_NS=1 the secure DICE partition mints ATTEST_CERT and links alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet)
 endif
@@ -525,6 +540,8 @@ ALIAS_V3_IDENTITY  = commit=$(SOURCE_COMMIT) dir=$(patsubst $(BUILD_DIR)/%,%,$(F
   app=$(APP_NAME) appcflags=$(call ALIAS_V3_PATHLESS,$(if $(APP_NAME),$(APP_FW_CFLAGS))) \
   $(if $(APP_NAME),$(APP_CONFIG_TEXT))
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_IDENTITY = $(ALIAS_V3_IDENTITY)
+$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
+$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
 $(ALIAS_V3_ID_H): export TFW_SOURCE_COMMIT = $(strip $(SOURCE_COMMIT))
 $(ALIAS_V3_ID_H): FORCE
 	@if [ -z "$$TFW_SOURCE_COMMIT" ]; then \
@@ -532,8 +549,8 @@ $(ALIAS_V3_ID_H): FORCE
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(FW_CFLAGS) $(ALIAS_V3_SCAN_INC) -MM -MG $(FW_SRCS) > $(ALIAS_V3_INPUTS)
 	$(if $(APP_NAME),@$(ARCH_CC) $(APP_FW_CFLAGS) -MM -MG $(addprefix $(APP_ABS)/,$(APP_SRCS)) >> $(ALIAS_V3_INPUTS))
-	@python3 -B scripts/ref_coswid.py --id-header $@ --tag-name '$(ALIAS_V3_TAG_NAME)' \
-	   --version '$(VERSION)' $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
+	@python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
+	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
 	   --identity-env TFW_ALIAS_V3_IDENTITY --inputs $(ALIAS_V3_INPUTS) \
 	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES) $(if $(APP_NAME),$(wildcard $(APP_ABS)/app.mk)))
 # The normal build produces the pair: the image and its reference (mk/release.mk).

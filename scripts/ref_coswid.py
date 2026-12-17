@@ -117,11 +117,20 @@ def build_tag_name(name, identity, files=(), roots=(), skip=()):
 
 
 def check_version(version):
-    """A software version the firmware can carry as a C string literal and the
-    claims set as a 1- to 255-byte text string."""
-    if not re.fullmatch(r"[\x21-\x7e]{1,255}", version) or '"' in version or "\\" in version:
-        raise ValueError(f"the software version must be 1 to 255 printable ASCII bytes "
-                         f"without quotes or backslashes, not {version!r}")
+    """A software version the claims set can carry as a 1- to 255-byte text
+    string and the header as a C string literal and in a C comment: letters,
+    digits and . + _ - only, so no quote, "*/", "$(", space or newline."""
+    if not re.fullmatch(r"[0-9A-Za-z.+_-]{1,255}", version):
+        raise ValueError(f"the software version must be 1 to 255 letters, digits "
+                         f"and . + _ -, not {version!r}")
+
+
+def check_tag_name(name):
+    """A build name the header can name in its C comment: letters, digits and
+    . + _ - : only, so no "*/" or newline ends the comment early."""
+    if not re.fullmatch(r"[0-9A-Za-z.+_:-]{1,512}", name):
+        raise ValueError(f"the tag name must be 1 to 512 letters, digits and . + _ - :, "
+                         f"not {name!r}")
 
 
 DER_HEADS = ("CLAIMS", "UCCS", "EVID_OCT", "EVID_EXT", "EXTS_SEQ", "EXTS_TAG")
@@ -179,6 +188,7 @@ def id_header(tag_name, version, has_app, both_sets=False):
     tag-id, software version and the DER forms of its layer set's heads
     (both sets' with both_sets, for the host tests' shared stand-in)."""
     check_version(version)
+    check_tag_name(tag_name)
     tag_id = tag_id_for(tag_name)
     if len(tag_id) != 16:
         raise ValueError(f"a tag-id is a 16-byte UUID, not {len(tag_id)} bytes")
@@ -294,6 +304,11 @@ def main(argv=None):
                     help="with --tag-id-for: print it as a C byte list")
     ap.add_argument("--tag-name", help="the build's name, whose tag-id the tag carries")
     ap.add_argument("--version", help="the image's software version")
+    ap.add_argument("--tag-name-env", metavar="VAR",
+                    help="take --tag-name from the environment variable VAR (the build "
+                         "passes it so, never through a shell's quotes)")
+    ap.add_argument("--version-env", metavar="VAR",
+                    help="take --version from the environment variable VAR")
     ap.add_argument("--layer", action="append", default=[], metavar="FS=HEX",
                     help="a layer's fs-name and sha-256 (64 hex digits), in order")
     ap.add_argument("--out", help="the file to write")
@@ -315,6 +330,16 @@ def main(argv=None):
     ap.add_argument("--from-header", metavar="FILE",
                     help="take the tag-id and version from an --id-header FILE")
     a = ap.parse_args(argv)
+    for opt, var in (("tag_name", a.tag_name_env), ("version", a.version_env)):
+        if var is not None:
+            if getattr(a, opt) is not None:
+                print(f"ref_coswid: --{opt.replace('_', '-')} and --{opt.replace('_', '-')}-env "
+                      "are exclusive", file=sys.stderr)
+                return 2
+            if var not in os.environ:
+                print(f"ref_coswid: {var} is unset", file=sys.stderr)
+                return 2
+            setattr(a, opt, os.environ[var])
     if a.tag_id_for is not None:
         t = tag_id_for(a.tag_id_for)
         print(",".join(f"0x{b:02X}" for b in t) if a.c else t.hex())
@@ -324,6 +349,12 @@ def main(argv=None):
             print("ref_coswid: --id-header needs --tag-name and --version", file=sys.stderr)
             return 2
         name = a.tag_name
+        try:
+            check_version(a.version)
+            check_tag_name(name)
+        except ValueError as e:
+            print(f"ref_coswid: {e}", file=sys.stderr)
+            return 2
         if a.identity_env is not None:
             identity = os.environ.get(a.identity_env, "")
             if not identity.strip():

@@ -194,12 +194,16 @@ class AliasV3BuildTest(unittest.TestCase):
             ids.append(ref_coswid.read_id_header(self._header(d))[0])
         self.assertNotEqual(ids[0], ids[1])
 
-    def test_a_failing_generator_fails_the_build(self):
-        p = self._make(_BOARD, "ALIAS_UCCS_V3=1", 'VERSION=bad"version', "alias-v3-id",
-                       ok=False)
-        self.assertNotEqual(0, p.returncode)
-        for d in self._v3_dirs():
-            self.assertFalse(os.path.exists(self._header(d)))
+    def test_version_text_a_shell_or_comment_misreads_is_refused_first(self):
+        # Review #1644 item 6: make refuses it while it parses, before any
+        # recipe's shell or the generator runs, so nothing is built.
+        for bad in ('1"2', "1*/2", "1$(id)2", "1\n2", "1 2", ""):
+            with self.subTest(version=bad):
+                p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + bad,
+                               ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("ALIAS_UCCS_V3=1: VERSION ", p.stderr)
+                self.assertEqual([], self._v3_dirs(), "a recipe ran on a refused version")
 
     def test_a_longer_version_widens_the_heads_and_builds(self):
         # 60 characters: the claims set stays under 256 bytes, the extensions
