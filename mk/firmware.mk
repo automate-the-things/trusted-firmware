@@ -801,9 +801,16 @@ endif
 
 # The link's own flags the same way: a changed link flag relinks.
 FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
+# And the HEX's conversion (review #1645 round 7): objcopy and its flags, on
+# every claims version, so a changed FW_HEX_FLAGS converts the ELF again and
+# `make flash` never programs the previous conversion.
+FW_HEX_FLAGS_STAMP := $(FW_DIR)/hex.flags
 ifeq ($(ALIAS_V3_OUTER),)
 $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
 $(FW_LDFLAGS_STAMP): FORCE
+	$(FLAGS_STAMP)
+$(FW_HEX_FLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
+$(FW_HEX_FLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 else
 # Outside the image directory's lock (review #1645 round 5), an object or a
@@ -815,7 +822,7 @@ $(FW_DIR)/%.o: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 $(FW_DIR)/%.cflags: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $@
-$(FW_CC_ID) $(FW_LDFLAGS_STAMP) $(APP_FW_CONFIG) $(APP_FW_CFLAGS_STAMP): FORCE
+$(FW_CC_ID) $(FW_LDFLAGS_STAMP) $(FW_HEX_FLAGS_STAMP) $(APP_FW_CONFIG) $(APP_FW_CFLAGS_STAMP): FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 endif
 
@@ -856,7 +863,7 @@ endif
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.
 FW_HEX_FLAGS := -O ihex -R .eeprom
 ifeq ($(ALIAS_V3_OUTER),)
-$(TARGET).hex: $(TARGET).elf
+$(TARGET).hex: $(TARGET).elf $(FW_HEX_FLAGS_STAMP)
 	@$(ARCH_OBJCOPY) $(FW_HEX_FLAGS) $< $@
 endif
 

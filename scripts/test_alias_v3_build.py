@@ -519,6 +519,24 @@ class AliasV3BuildTest(unittest.TestCase):
         with open(path, "rb") as f:
             return f.read()
 
+    def test_the_hex_follows_its_conversion_flags(self):
+        # Review #1645 round 7: the HEX depends on a stamp of objcopy and
+        # FW_HEX_FLAGS on every claims version, so changing only the
+        # conversion's flags converts the ELF again.
+        padded = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0x30000"
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                v = "ALIAS_UCCS_V3=" + v3
+                hex_path = os.path.join(self._make("firmware-dir", _BOARD, v).stdout.strip(),
+                                        "trusted-firmware.hex")
+                seen = []
+                for flags in ((), (padded,), ()):
+                    self._make("firmware", _BOARD, v, *flags)
+                    with open(hex_path) as f:
+                        seen.append(f.read())
+                self.assertNotEqual(seen[0], seen[1], "the new flags left the old conversion")
+                self.assertEqual(seen[0], seen[2], "the old flags left the new conversion")
+
     def test_an_incremental_build_equals_a_clean_one(self):
         # Review #1645 item 2: each object depends on a stamp of the flags it
         # is really compiled with, so a changed F_CPU (every object) or a
