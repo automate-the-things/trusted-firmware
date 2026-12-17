@@ -165,6 +165,27 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertNotEqual(ida, self._tag_id(rev, repo=b, build=os.path.join(self.build, "be")),
                             "a transitively included header did not reach the tag-id")
 
+    def test_a_linked_library_moves_the_tag_id_by_its_bytes(self):
+        # Review #1645 round 3 item 2: the libraries the link opens (the
+        # toolchain's, -l's, TFM_NS_LIBS' archives) are digested by their
+        # bytes: one archive path, two contents, two tag-ids.
+        lib = os.path.join(self.build, "lib", "libextra.a")
+        os.makedirs(os.path.dirname(lib))
+        ids = []
+        for n, body in enumerate(("int tfw_extra(void) { return 1; }",
+                                  "int tfw_extra(void) { return 2; }")):
+            src = os.path.join(self.build, "extra.c")
+            with open(src, "w") as f:
+                f.write(body + "\n")
+            obj = src[:-2] + ".o"
+            subprocess.run([_AVR, "-mmcu=atmega2560", "-Os", "-c", "-o", obj, src], check=True)
+            if os.path.exists(lib):
+                os.remove(lib)
+            subprocess.run([_AVR[:-3] + "ar", "rcD", lib, obj], check=True)
+            ids.append(self._tag_id("TFM_NS_LIBS=" + lib,
+                                    build=os.path.join(self.build, "lib%d" % n)))
+        self.assertNotEqual(ids[0], ids[1], "a linked archive's bytes did not reach the tag-id")
+
     def test_the_id_header_follows_every_other_object(self):
         # Review #1645 item 1: step one compiles every object but
         # alias_tmpl_v3.o, step two writes the header from them, so the

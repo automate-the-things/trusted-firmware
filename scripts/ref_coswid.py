@@ -87,7 +87,60 @@ def input_key(path, roots=()):
     return p
 
 
-def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=()):
+_LD_OPENED = re.compile(r"^(?:attempt to open (.+) succeeded|opened script file (.+))$")
+
+
+def read_link_trace(path, roots=(), skip_dirs=(), skip=()):
+    """What a probe link of the image (the linker's --verbose output) shows
+    contributes to it beyond the image's own objects: the linker's version
+    line, the default linker script it prints when it uses an internal one,
+    and every file it opened (crt objects, the toolchain's libraries and the
+    ones -l or TFM_NS_LIBS name, every linker script, INCLUDE's too), in the
+    order opened and each once. Returns (text, [(key, path)]): a file inside
+    the checkout or a root is keyed as input_key names it, any other (the
+    toolchain's) by its file name alone, so its bytes and not its install
+    path are digested. Files under skip_dirs (the probe's own temporaries,
+    LTO's partitions) and the paths in skip (the objects digested in link
+    order) are left out."""
+    with open(path, encoding="utf-8", errors="replace") as f:
+        lines = f.read().splitlines()
+    text, files, seen = [], [], set()
+    skip = {os.path.abspath(p) for p in skip}
+    skip_dirs = [os.path.abspath(d) + os.sep for d in skip_dirs]
+    script = None
+    for line in lines:
+        if script is not None:
+            if line.startswith("=========="):
+                if script:
+                    text.append("\n".join(script))
+                    script = None
+                else:
+                    script = [""]
+            elif script:
+                script.append(line)
+            continue
+        if line.startswith("GNU ld"):
+            text.append(line)
+        elif line.startswith("using internal linker script"):
+            script = []
+            continue
+        m = _LD_OPENED.match(line)
+        if not m:
+            continue
+        p = os.path.abspath(m.group(1) or m.group(2))
+        if p in skip or p in seen or any(p.startswith(d) for d in skip_dirs):
+            continue
+        seen.add(p)
+        key = input_key(p, roots)
+        if os.path.isabs(key):
+            key = "toolchain/" + os.path.basename(p)
+        files.append((key, p))
+    if not files:
+        raise ValueError(f"the link trace {path} names no file the link opened")
+    return "\n".join(text), files
+
+
+def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), linked=()):
     """The build's tag name: name, then a SHA-256 over the build's identity
     text, then each file in ordered (the image's compiled objects, in link
     order: each must exist) by its name (input_key) and bytes in the order
@@ -103,6 +156,12 @@ def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=()):
     h.update(len(ordered).to_bytes(4, "big"))
     for path in ordered:
         key = input_key(path, roots)
+        with open(path, "rb") as f:
+            data = f.read()
+        h.update(len(key.encode()).to_bytes(4, "big") + key.encode()
+                 + len(data).to_bytes(4, "big") + data)
+    h.update(len(linked).to_bytes(4, "big"))
+    for key, path in linked:
         with open(path, "rb") as f:
             data = f.read()
         h.update(len(key.encode()).to_bytes(4, "big") + key.encode()
@@ -359,6 +418,16 @@ def main(argv=None):
     ap.add_argument("--inputs", metavar="FILE",
                     help="with --id-header: a make dependency list (cc -MM -MG) whose "
                          "prerequisites' names and bytes are part of the build's identity")
+    ap.add_argument("--link-trace", metavar="FILE",
+                    help="with --id-header: a probe link's --verbose output; every file "
+                         "the link opened (libraries, crt objects, linker scripts) is "
+                         "part of the build's identity by its bytes, in the order opened")
+    ap.add_argument("--link-tmp", action="append", default=[], metavar="DIR",
+                    help="with --link-trace: the probe's temporary directory, whose files "
+                         "(LTO's partitions) are left out")
+    ap.add_argument("--tools", metavar="FILE",
+                    help="with --id-header: the toolchain's version text (compiler, "
+                         "objcopy), part of the build's identity")
     ap.add_argument("--input-root", action="append", default=[], metavar="NAME=DIR",
                     help="with --id-header: name the inputs under DIR as NAME/...")
     ap.add_argument("--from-header", metavar="FILE",
@@ -420,9 +489,16 @@ def main(argv=None):
                 # this output, the layout header's bytes are the version's
                 # and the layer set's, both already in the name.
                 layout = os.path.join(os.path.dirname(a.id_header), "alias_v3_layout.h")
+                linked = []
+                if a.link_trace:
+                    trace, linked = read_link_trace(a.link_trace, roots, a.link_tmp, a.object)
+                    identity += "\nlink=" + trace
+                if a.tools:
+                    with open(a.tools, encoding="utf-8", errors="replace") as f:
+                        identity += "\ntools=" + f.read()
                 name = build_tag_name(name, identity, files, roots, skip=[a.id_header, layout],
-                                      ordered=a.object)
-            except OSError as e:
+                                      ordered=a.object, linked=linked)
+            except (OSError, ValueError) as e:
                 print(f"ref_coswid: {e}", file=sys.stderr)
                 return 2
         try:
