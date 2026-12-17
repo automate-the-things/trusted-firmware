@@ -608,6 +608,27 @@ class AliasV3BuildTest(unittest.TestCase):
                 if want:
                     self.assertTrue(os.path.exists(want), want)
 
+    def test_flash_and_provenance_refuse_an_image_over_budget(self):
+        # Review #1645 round 6: flash and provenance-one run size-check
+        # first, on version 1 and under version 3's lock, so an image over
+        # its board's RAM budget is neither programmed nor published. The
+        # programmer is a stub that leaves a file when it runs.
+        flashed = os.path.join(self.build, "flashed")
+        manifest = os.path.join(self.build, "release", "atmega2560-auto.json")
+        for v3 in ("0", "1"):
+            for goal, out in (("flash", flashed), ("provenance-one", manifest)):
+                with self.subTest(v3=v3, goal=goal):
+                    p = self._make(goal, _BOARD, "ALIAS_UCCS_V3=" + v3, "RAM_BUDGET=1",
+                                   "ARCH_FLASH=touch " + flashed,
+                                   "SOURCE_COMMIT=" + "1" * 40, ok=False)
+                    self.assertNotEqual(0, p.returncode)
+                    self.assertIn("RAM BUDGET EXCEEDED", p.stdout + p.stderr)
+                    self.assertFalse(os.path.exists(out), out)
+        # Within the budget the same stub programs and the manifest is written.
+        for goal, out in (("flash", flashed), ("provenance-one", manifest)):
+            self._make(goal, _BOARD, "ARCH_FLASH=touch " + flashed, "SOURCE_COMMIT=" + "1" * 40)
+            self.assertTrue(os.path.exists(out), out)
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.
