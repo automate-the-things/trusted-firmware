@@ -60,7 +60,7 @@ endif
 # APP_EVIDENCE_REF reaches the generator through the environment, never a shell's quotes.
 $(TARGET).coswid: export TFW_APP_EVIDENCE_REF = $(APP_EVIDENCE_REF)
 $(TARGET).coswid: $(TARGET).hex $(ALIAS_V3_ID_H) FORCE
-	@$(if $(and $(APP_NAME),$(if $(APP_EVIDENCE_REF),,1)),echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; rm -f $@; exit 1)
+	@$(if $(APP_NAME),if [ -z "$$TFW_APP_EVIDENCE_REF" ]; then echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; rm -f $@; exit 1; fi)
 	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || { rm -f $@; exit 1; }; \
 	 set -- $$meas; \
 	 $(REF_COSWID) --from-header $(ALIAS_V3_ID_H) --layer "fw=$$1" \
