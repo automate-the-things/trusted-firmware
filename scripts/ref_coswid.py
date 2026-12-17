@@ -73,9 +73,59 @@ def check_version(version):
                          f"without quotes or backslashes, not {version!r}")
 
 
-def id_header(tag_name, version, has_app):
+DER_HEADS = ("UCCS", "EVID_OCT", "EVID_EXT", "EXTS_SEQ", "EXTS_TAG")
+
+
+def cbor_head_len(n):
+    """uccs_v3.h's TFW_UCCS_V3_HEAD_LEN: a CBOR head's bytes for length n."""
+    return 1 if n < 24 else 2 if n < 256 else 3
+
+
+def der_forms(version_len, has_app):
+    """The DER length form, 1 (81 n) or 2 (82 n n), of each head around the
+    claims set in the alias certificate's evidence extension, innermost first
+    (alias_tmpl_v3.c's order), and each head's content length.
+
+    The claims set itself stays under 256 bytes, in the 81 form: the template
+    steps that copy it (src/caps/tmpl.h) and the writer it is encoded into
+    count in 8 bits, so a version that takes it past 255 is refused.
+
+    The claims set's length is uccs_v3.h's TFW_UCCS_V3_LEN without the HSM
+    submods (version 3 refuses HSM_DEFS); each wider head lengthens what
+    contains it, so each form is chosen from the length the heads inside it
+    left. The software root's extensions [3] and SEQUENCE OF carry one byte
+    more (its DiceTcbInfo's longer version); a version whose extra byte would
+    change their form is refused, since one template serves both."""
+    coswid = 24 + 11 + 3 + 43 + (45 if has_app else 0) + 2 + 1 \
+        + cbor_head_len(version_len) + version_len
+    claims = 75 + 8 + cbor_head_len(coswid) + coswid
+
+    def form(n):
+        if not 0x80 <= n <= 0xFFFF:
+            raise ValueError(f"a {n}-byte DER content is outside the template's 81 and 82 forms")
+        return 1 if n <= 0xFF else 2
+
+    if claims > 0xFF:
+        raise ValueError(f"a {version_len}-character version makes a {claims}-byte claims set; "
+                         "the alias template carries at most 255")
+    lens = {"CLAIMS": claims}
+    lens["UCCS"] = 2 + form(lens["CLAIMS"]) + lens["CLAIMS"]
+    lens["EVID_OCT"] = 2 + form(lens["UCCS"]) + lens["UCCS"]
+    lens["EVID_EXT"] = 8 + 3 + 2 + form(lens["EVID_OCT"]) + lens["EVID_OCT"]
+    lens["EXTS_SEQ"] = 32 + 2 + form(lens["EVID_EXT"]) + lens["EVID_EXT"]
+    lens["EXTS_TAG"] = 2 + form(lens["EXTS_SEQ"]) + lens["EXTS_SEQ"]
+    forms = {k: form(lens[k]) for k in DER_HEADS}
+    for k in ("EXTS_SEQ", "EXTS_TAG"):
+        if form(lens[k] + 1) != forms[k]:
+            raise ValueError(f"a {version_len}-character version puts the software root's "
+                             f"{k} head in another DER form than the alias certificate's")
+    return forms, lens
+
+
+def id_header(tag_name, version, has_app, both_sets=False):
     """The header the firmware build writes for alias_tmpl_v3.h: the image's
-    tag-id and software version."""
+    tag-id, software version and the DER forms of its layer set's heads
+    (both sets' with both_sets, for the host tests' shared stand-in)."""
     check_version(version)
     tag_id = tag_id_for(tag_name)
     if len(tag_id) != 16:
@@ -86,7 +136,13 @@ def id_header(tag_name, version, has_app):
         f" * layers {'fw, app' if has_app else 'fw'} */",
         "#define TFW_ALIAS_V3_TAG_ID " + ",".join(f"0x{b:02X}" for b in tag_id),
         f'#define TFW_ALIAS_V3_SW_VERSION "{version}"',
+        "/* The DER length form, 1 (81 n) or 2 (82 n n), of each head around the",
+        " * claims set, per layer set (alias_tmpl_v3.h FW, alias_tmpl_v3_app.h APP). */",
     ]
+    sets = (("FW", False), ("APP", True))
+    for name, app in sets if both_sets else [sets[1 if has_app else 0]]:
+        forms, _ = der_forms(len(version), app)
+        lines += [f"#define TFW_ALIAS_V3_{name}_F_{k} {forms[k]}" for k in DER_HEADS]
     return "\n".join(lines) + "\n"
 
 

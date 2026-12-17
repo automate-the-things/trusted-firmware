@@ -9,9 +9,10 @@
  * One file for both layer sets. The makefile names the set's numbers in
  * TFW_ALIAS_TMPL_HEADER: alias_tmpl_v3.h for "fw" alone, alias_tmpl_v3_app.h
  * for "fw" and "app". Every length below is computed from the set's claims
- * length, and the two heads whose form the set decides -- the extensions [3]
- * and the SEQUENCE OF Extension, 81 under 256 bytes, 82 from 256 -- are the
- * header's TFW_ALIAS_V3_EXTS_HEAD. Everything before the extensions is
+ * length, and each head around the claims set takes the form its length
+ * decides -- 81 under 256 bytes, 82 from 256 -- which the build writes as
+ * TFW_ALIAS_V3_F_* (alias_tmpl_v3_der.h) and the asserts below hold to the
+ * lengths. Everything before the extensions is
  * version 1's byte for byte but for the TBS length; why a template at all,
  * and what each hole is, is in alias.c's header comment and alias_tmpl_v1.c.
  * The pinned vectors in test/unit/test_csr_v3.c hold the bytes still.
@@ -37,21 +38,28 @@
 #define HI(n) ((uint8_t)((n) >> 8))
 #define LO(n) ((uint8_t)((n) & 0xFFu))
 
-#define HEAD_LEN TFW_ALIAS_V3_EXTS_HEAD_LEN
+#define F_UCCS     TFW_ALIAS_V3_F_UCCS
+#define F_EVID_OCT TFW_ALIAS_V3_F_EVID_OCT
+#define F_EVID_EXT TFW_ALIAS_V3_F_EVID_EXT
+#define F_EXTS_SEQ TFW_ALIAS_V3_F_EXTS_SEQ
+#define F_EXTS_TAG TFW_ALIAS_V3_F_EXTS_TAG
+#define HEAD(f, tag, n) TFW_ALIAS_V3_DER_HEAD(f, tag, n)
+#define HLEN(f)         TFW_ALIAS_V3_HEAD_LEN(f)
 
 /* Each length from what it encloses: the claims set, UccsEvidence,
  * extnValue, the evidence Extension, the SEQUENCE OF, [3], the TBS. */
 #define UCCS_OCT_LEN  (3u + TFW_ALIAS_CLAIMS_LEN)
-#define EVID_OCT_LEN  (3u + UCCS_OCT_LEN)
-#define EVID_EXT_LEN  (8u + 3u + 3u + EVID_OCT_LEN)
-#define EXTS_SEQ_LEN  (32u + 3u + EVID_EXT_LEN)
-#define EXTS_TAG_LEN  (HEAD_LEN + EXTS_SEQ_LEN)
+#define EVID_OCT_LEN  (HLEN(F_UCCS) + UCCS_OCT_LEN)
+#define EVID_EXT_LEN  (8u + 3u + HLEN(F_EVID_OCT) + EVID_OCT_LEN)
+#define EXTS_SEQ_LEN  (32u + HLEN(F_EVID_EXT) + EVID_EXT_LEN)
+#define EXTS_TAG_LEN  (HLEN(F_EXTS_SEQ) + EXTS_SEQ_LEN)
 #define TBS_LEN       TFW_ALIAS_TBS_LEN
 #define TBS_BODY_LEN  (TBS_LEN - 4u)
 
 /*
  * The TBSCertificate prefix, read against RFC 5280 section 4.1. The evidence
- * Extension's four heads are in the 81 form under both layer sets:
+ * Extension's four heads, in the 81 form with a short version under both
+ * layer sets (each takes 82 n n where its length passes 255):
  *   30 81 nn                  Extension
  *   06 06 67 81 05 05 04 06   tcg-dice-UCCS-evidence, 2.23.133.5.4.6
  *   01 01 FF                  critical
@@ -88,9 +96,9 @@ const uint8_t tfw_alias_tmpl_prefix[] TFW_PROGMEM = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    /* extensions [3] EXPLICIT; SEQUENCE OF Extension: the layer set's form */
-    TFW_ALIAS_V3_EXTS_HEAD(0xA3, EXTS_TAG_LEN),
-    TFW_ALIAS_V3_EXTS_HEAD(0x30, EXTS_SEQ_LEN),
+    /* extensions [3] EXPLICIT; SEQUENCE OF Extension */
+    HEAD(F_EXTS_TAG, 0xA3, EXTS_TAG_LEN),
+    HEAD(F_EXTS_SEQ, 0x30, EXTS_SEQ_LEN),
     /* DiceTcbInfo, non-critical, flags and vendorInfo: the element root's,
      * version 1's (hardware root type, 1.3.6.1.4.1.29377.101.24.1). */
     0x30, 0x1E, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x14,
@@ -98,21 +106,35 @@ const uint8_t tfw_alias_tmpl_prefix[] TFW_PROGMEM = {
     0x88, 0x0D, 0x06, 0x0B, 0x2B, 0x06, 0x01, 0x04, 0x01, 0x81, 0xE5, 0x41,
     0x65, 0x18, 0x01,
     /* the evidence Extension, CRITICAL, down to the claims set */
-    0x30, 0x81, LO(EVID_EXT_LEN), 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04,
-    0x06, 0x01, 0x01, 0xFF, 0x04, 0x81, LO(EVID_OCT_LEN), 0x30, 0x81,
-    LO(UCCS_OCT_LEN), 0x04, 0x81, LO(TFW_ALIAS_CLAIMS_LEN)
+    HEAD(F_EVID_EXT, 0x30, EVID_EXT_LEN),
+    0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x06, 0x01, 0x01, 0xFF,
+    HEAD(F_EVID_OCT, 0x04, EVID_OCT_LEN),
+    HEAD(F_UCCS, 0x30, UCCS_OCT_LEN),
+    0x04, 0x81, LO(TFW_ALIAS_CLAIMS_LEN)
 };
 
 #define TBS_PREFIX_LEN ((uint16_t)sizeof tfw_alias_tmpl_prefix)
 
-/* Each head in its form's range: the four evidence heads in the 81 form, the
- * two the layer set decides in its own, the TBS in the 82. */
-_Static_assert(TFW_ALIAS_CLAIMS_LEN >= 0x80u && EVID_EXT_LEN <= 0xFFu,
-               "the evidence Extension's heads left the 81 form");
-_Static_assert(HEAD_LEN == 3u ? (EXTS_SEQ_LEN >= 0x80u && EXTS_TAG_LEN + 1u <= 0xFFu)
-                              : (HEAD_LEN == 4u && EXTS_SEQ_LEN > 0xFFu
-                                 && EXTS_TAG_LEN + 1u <= 0xFFFFu),
-               "the extensions left the layer set's length form");
+/* Each head in the minimal form for its length (DER, X.690 10.1): 81 from
+ * 128 to 255, 82 from 256; the software root's extensions [3] and SEQUENCE
+ * OF, one byte longer, in the same form as the element's, since one form
+ * serves both. The TBS in the 82. */
+#define FORM_FITS(f, n) ((f) == 1 ? ((n) >= 0x80u && (n) <= 0xFFu) \
+                                  : ((f) == 2 && (n) > 0xFFu && (n) <= 0xFFFFu))
+/* The claims set stays in the 81 form: the steps below copy it with an
+ * 8-bit count. */
+_Static_assert(FORM_FITS(1, TFW_ALIAS_CLAIMS_LEN),
+               "the claims set passes 255 bytes, more than a template step copies");
+_Static_assert(FORM_FITS(F_UCCS, UCCS_OCT_LEN),
+               "UccsEvidence's head is not its length's form");
+_Static_assert(FORM_FITS(F_EVID_OCT, EVID_OCT_LEN),
+               "extnValue's head is not its length's form");
+_Static_assert(FORM_FITS(F_EVID_EXT, EVID_EXT_LEN),
+               "the evidence Extension's head is not its length's form");
+_Static_assert(FORM_FITS(F_EXTS_SEQ, EXTS_SEQ_LEN) && FORM_FITS(F_EXTS_SEQ, EXTS_SEQ_LEN + 1u),
+               "the SEQUENCE OF Extension's head is not its length's form");
+_Static_assert(FORM_FITS(F_EXTS_TAG, EXTS_TAG_LEN) && FORM_FITS(F_EXTS_TAG, EXTS_TAG_LEN + 1u),
+               "the extensions [3] head is not its length's form");
 _Static_assert(TBS_BODY_LEN > 0xFFu && TBS_BODY_LEN + 1u <= 0xFFFFu,
                "the TBSCertificate left the 82 form");
 _Static_assert(TFW_ALIAS_CLAIMS_LEN
@@ -133,7 +155,7 @@ _Static_assert(sizeof tfw_alias_tmpl_prefix == TFW_ALIAS_TBS_PREFIX_LEN,
 
 /* The extensions field's constant part: [3], the SEQUENCE OF, the DiceTcbInfo
  * Extension, then the evidence Extension down to the claims set. */
-#define TBS_EXT_HEADER_LEN (2u * HEAD_LEN + 32u + TFW_ALIAS_TBS_UCCS_EXT_LEN)
+#define TBS_EXT_HEADER_LEN (TFW_ALIAS_V3_EXTS_HEADS_LEN + 32u + TFW_ALIAS_TBS_UCCS_EXT_LEN)
 _Static_assert(TBS_OFF_SPKI + TFW_ALIAS_POINT_LEN
                    == TBS_PREFIX_LEN - TBS_EXT_HEADER_LEN,
                "the public key hole no longer ends where the extensions begin");
@@ -143,8 +165,9 @@ _Static_assert(TFW_ALIAS_TBS_OFF_SPKI_HDR + TFW_ALIAS_TBS_SPKI_HDR_LEN
 _Static_assert(TFW_ALIAS_TBS_OFF_UCCS_EXT + TFW_ALIAS_TBS_UCCS_EXT_LEN
                    == TBS_PREFIX_LEN,
                "the evidence Extension no longer ends at the claims set");
-_Static_assert(TFW_ALIAS_TBS_UCCS_EXT_LEN == 3u + 8u + 3u + 3u + 3u + 3u,
-               "the evidence Extension's header is not 23 bytes");
+_Static_assert(TFW_ALIAS_TBS_UCCS_EXT_LEN
+                   == HLEN(F_EVID_EXT) + 8u + 3u + HLEN(F_EVID_OCT) + HLEN(F_UCCS) + 3u,
+               "the evidence Extension's header is not its heads, OID and flag");
 
 #define SERIAL_LEN 8u
 
@@ -180,8 +203,8 @@ _Static_assert(sizeof tfw_alias_tmpl_steps / sizeof tfw_alias_tmpl_steps[0]
 #define SOFT_BODY_LEN (TBS_BODY_LEN + 1u)
 const uint8_t tfw_alias_tmpl_soft_prefix[] TFW_PROGMEM = {
     0x30, 0x82, HI(SOFT_BODY_LEN), LO(SOFT_BODY_LEN),
-    TFW_ALIAS_V3_EXTS_HEAD(0xA3, EXTS_TAG_LEN + 1u),
-    TFW_ALIAS_V3_EXTS_HEAD(0x30, EXTS_SEQ_LEN + 1u),
+    HEAD(F_EXTS_TAG, 0xA3, EXTS_TAG_LEN + 1u),
+    HEAD(F_EXTS_SEQ, 0x30, EXTS_SEQ_LEN + 1u),
     0x30, 0x1F, 0x06, 0x06, 0x67, 0x81, 0x05, 0x05, 0x04, 0x01, 0x04, 0x15,
     0x30, 0x13, 0x87, 0x02, 0x06, 0x40,
     /* vendorInfo: RootTypeVendorInfo's software OID, 1.3.6.1.4.1.29377.101.24.2 */
@@ -190,7 +213,7 @@ const uint8_t tfw_alias_tmpl_soft_prefix[] TFW_PROGMEM = {
 };
 
 #define SOFT_TBS_HDR_LEN 4u                          /* 30 82 hi lo */
-#define SOFT_TCB_EXT_LEN (2u * HEAD_LEN + 33u)       /* [3], SEQUENCE OF, DiceTcbInfo */
+#define SOFT_TCB_EXT_LEN (TFW_ALIAS_V3_EXTS_HEADS_LEN + 33u) /* [3], SEQUENCE OF, DiceTcbInfo */
 _Static_assert(sizeof tfw_alias_tmpl_soft_prefix
                    == SOFT_TBS_HDR_LEN + SOFT_TCB_EXT_LEN,
                "the software root's template changed size");
@@ -306,8 +329,8 @@ tfw_status_t tfw_alias_tmpl_claims(tfw_writer_t *w,
     v3.app_hash       = TFW_ALIAS_V3_LAYER_APP ? p->layer_app : NULL;
     v3.dsd            = NULL;
     /* The encoder writes through the 16-bit writer, straight into w's room;
-     * the set is under 256 bytes here (the evidence Extension's 81 form,
-     * asserted above), so w then takes it as written. */
+     * the set is under 256 bytes here (its OCTET STRING's 81 form, asserted
+     * above), so w then takes it as written. */
     tfw_writer16_init(&w16, &w->buf[w->pos], tfw_writer_remaining(w));
     st = tfw_uccs_encode_v3(&w16, &v3);
     if (st != TFW_OK) {

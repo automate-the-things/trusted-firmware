@@ -10,7 +10,8 @@
  *
  * The claims set (220 bytes with a five-character version) takes the SEQUENCE OF Extension past 255 bytes, so
  * it and the extensions [3] around it move from the 81 to the 82 form: the
- * prefix is two bytes longer than the one-layer set's, 266.
+ * prefix is two bytes longer than the one-layer set's, 266. A longer version
+ * can move the inner heads too (alias_tmpl_v3_der.h).
  */
 
 #include <stdint.h>
@@ -26,10 +27,6 @@
 #define TFW_ALIAS_V3_SW_VERSION_LEN (sizeof TFW_ALIAS_V3_SW_VERSION - 1u)
 
 #define TFW_ALIAS_CLAIMS_LEN       TFW_UCCS_V3_LEN(1u, 0u, TFW_ALIAS_V3_SW_VERSION_LEN)
-#define TFW_ALIAS_TBS_PREFIX_LEN   266u
-#define TFW_ALIAS_SOFT_PREFIX_LEN  45u
-#define TFW_ALIAS_TBS_OFF_UCCS_EXT 243u
-#define TFW_ALIAS_TBS_UCCS_EXT_LEN 23u
 #define TFW_ALIAS_CLAIMS_OFF_UEID  40u
 #define TFW_ALIAS_CLAIMS_UEID_LEN  17u
 #define TFW_ALIAS_CERT_STEPS       8u
@@ -38,15 +35,13 @@
 /* The layer set: 1, "fw" and "app". */
 #define TFW_ALIAS_V3_LAYER_APP     1u
 
-/* The extensions [3] and the SEQUENCE OF Extension pass 255 bytes: each head
- * is the tag, 0x82 and two length bytes. */
-#define TFW_ALIAS_V3_EXTS_HEAD_LEN 4u
-#define TFW_ALIAS_V3_EXTS_HEAD(tag, n) \
-    (tag), 0x82, (uint8_t)((n) >> 8), (uint8_t)((n) & 0xFFu)
-
-/* The possession CSR's Extensions and their SET OF: the 82 form. */
-#define TFW_ALIAS_CSR_EXTS_HDR_LEN 4u
-#define TFW_ALIAS_CSR_DER_LEN(n)   0x82, (uint8_t)((n) >> 8), (uint8_t)((n) & 0xFFu)
-#define TFW_ALIAS_CSR_CRI_LEN      (216u + TFW_ALIAS_CLAIMS_LEN)
+/* The DER heads' forms, this layer set's from alias_v3_id.h, and the
+ * lengths they move. */
+#define TFW_ALIAS_V3_F_UCCS      TFW_ALIAS_V3_APP_F_UCCS
+#define TFW_ALIAS_V3_F_EVID_OCT  TFW_ALIAS_V3_APP_F_EVID_OCT
+#define TFW_ALIAS_V3_F_EVID_EXT  TFW_ALIAS_V3_APP_F_EVID_EXT
+#define TFW_ALIAS_V3_F_EXTS_SEQ  TFW_ALIAS_V3_APP_F_EXTS_SEQ
+#define TFW_ALIAS_V3_F_EXTS_TAG  TFW_ALIAS_V3_APP_F_EXTS_TAG
+#include "alias_tmpl_v3_der.h"
 
 #endif

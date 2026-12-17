@@ -122,6 +122,35 @@ class Reference(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ref_coswid.id_header("n", bad, False)
 
+    def test_der_forms_follow_the_lengths(self):
+        # The shipped five-character version: every head 81 under "fw"; [3]
+        # and the SEQUENCE OF 82 under "fw" and "app" (the pinned vectors).
+        forms, lens = ref_coswid.der_forms(5, False)
+        self.assertEqual({k: 1 for k in ref_coswid.DER_HEADS}, forms)
+        self.assertEqual((175, 230, 233), (lens["CLAIMS"], lens["EXTS_SEQ"], lens["EXTS_TAG"]))
+        forms, _ = ref_coswid.der_forms(5, True)
+        self.assertEqual((1, 1, 1, 2, 2), tuple(forms[k] for k in ref_coswid.DER_HEADS))
+        # Each head is 82 exactly when its length passes 255, and each length
+        # counts the heads inside it.
+        for app, top in ((False, 84), (True, 39)):
+            for v in range(1, top + 1):
+                try:
+                    forms, lens = ref_coswid.der_forms(v, app)
+                except ValueError:
+                    self.assertIn((app, v), ((False, 26), (False, 29)))
+                    continue
+                for k in ref_coswid.DER_HEADS:
+                    self.assertEqual(2 if lens[k] > 255 else 1, forms[k], (app, v, k))
+                self.assertEqual(lens["UCCS"] + 2 + forms["UCCS"], lens["EVID_OCT"])
+                self.assertEqual(lens["EXTS_SEQ"] + 2 + forms["EXTS_SEQ"], lens["EXTS_TAG"])
+        # Past 255 bytes the claims set does not fit the template's steps.
+        for app, v in ((False, 85), (True, 40)):
+            with self.assertRaises(ValueError):
+                ref_coswid.der_forms(v, app)
+        header = ref_coswid.id_header("tfw:t", "v" * 60, False)
+        self.assertIn("#define TFW_ALIAS_V3_FW_F_EXTS_TAG 2", header)
+        self.assertNotIn("_APP_F_", header)
+
     def test_main_writes_the_file(self):
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, "image.coswid")

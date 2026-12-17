@@ -121,6 +121,31 @@ class AliasV3BuildTest(unittest.TestCase):
         for d in self._v3_dirs():
             self.assertFalse(os.path.exists(self._header(d)))
 
+    def test_a_longer_version_widens_the_heads_and_builds(self):
+        # 60 characters: the claims set stays under 256 bytes, the extensions
+        # [3] and SEQUENCE OF pass 255 and take the 82 form; the template
+        # compiles (its asserts hold each head to its length) and the
+        # reference carries the version.
+        version = "0.5.1-rc.1+build.20261217." + "x" * 34
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version)
+        (d,) = self._v3_dirs()
+        with open(self._header(d), encoding="ascii") as f:
+            text = f.read()
+        self.assertIn("#define TFW_ALIAS_V3_FW_F_EXTS_TAG 2", text)
+        self.assertIn("#define TFW_ALIAS_V3_FW_F_EVID_EXT 1", text)
+        with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
+            self.assertIn(version.encode(), f.read())
+
+    def test_a_version_the_template_cannot_carry_is_refused(self):
+        # 85 characters take the one-layer claims set past 255 bytes; 26 put
+        # the software root's [3] in another form than the element's.
+        for version in ("v" * 85, "v" * 26):
+            p = self._make(_BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version, "alias-v3-id",
+                           ok=False)
+            self.assertNotEqual(0, p.returncode, version)
+            for d in self._v3_dirs():
+                self.assertFalse(os.path.exists(self._header(d)))
+
     def test_images_that_cannot_carry_v3_are_refused(self):
         p = self._make("coswid-ref", _BOARD, ok=False)
         self.assertNotEqual(0, p.returncode)
