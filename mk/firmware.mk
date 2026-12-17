@@ -973,10 +973,13 @@ reproducible-check:
 
 ## flash: write the firmware to a connected board
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, mk/firmware.mk's
-# rule runs this one again under it.
+# rule runs this one again under it. flash and provenance-one (mk/release.mk)
+# run size-check first (review #1645 round 6): an image over its board's
+# budget is neither programmed nor published.
 ifeq ($(ALIAS_V3_OUTER),)
-flash: $(TARGET).hex
+flash: $(TARGET).hex size-check
 	$(ARCH_FLASH)
+provenance-one: size-check
 endif
 
 .PHONY: firmware size-check reproducible-check flash
