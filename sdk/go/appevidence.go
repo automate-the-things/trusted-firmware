@@ -76,15 +76,24 @@ func AliasUCCS(der []byte) ([]byte, error) {
 // which is go-xkms's. Any other width, and any other shape, is an
 // *EvidenceError: there is no shorter or longer evidence to fall back on.
 func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error) {
-	var out [ApplicationEvidenceLen]byte
-
 	c, err := readClaims(uccs)
 	if err != nil {
-		return out, err
+		return [ApplicationEvidenceLen]byte{}, err
 	}
 	if c.v3() {
 		return c.appLayer()
 	}
+	return c.legacyApp()
+}
+
+// legacyApp reads the measurement a version-1 or version-2 claims set
+// carries, the one the device writes (tfw_uccs_measurements in
+// src/caps/uccs.c, called by both versions): exactly one CoSWID whose
+// evidence is one file "app" and its SHA-256 hash. Anything else, a tag that
+// does not decode, a map without evidence or version 3's layers, is an
+// *EvidenceError; ApplicationEvidence and SecurityEventDigest both read it.
+func (c uccsClaims) legacyApp() ([ApplicationEvidenceLen]byte, error) {
+	var out [ApplicationEvidenceLen]byte
 	meas, ok := c.claims[claimMeasurements]
 	if !ok {
 		return out, evidenceErr("no measurements claim (273)")
@@ -150,10 +159,11 @@ func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error) {
 // claims set is read as DeviceLayers reads it, and refused as it refuses, so
 // a malformed layer set never reports a digest or its absence; a valid one
 // without an "app" layer answers as any other. A set without oemid (258)
-// and hwmodel (259) whose measurement names version 3's layers (a file array,
-// or one file not named "app") is a version-3 set without its root: refused,
-// a6 or not, never answered as version 1. Whether the
-// digest matches a record is go-xkms's to decide.
+// and hwmodel (259) is read as version 1 or 2: its one measurement must be
+// the "app" file ApplicationEvidence reads. A version-3 set that lost its
+// root (a file array, or one file not named "app"), or a measurement whose
+// tag does not decode or holds no evidence, is refused, a6 or not, never
+// answered as version 1 or 2. Whether the digest matches a record is go-xkms's to decide.
 func SecurityEventDigest(uccs []byte) ([]byte, bool, error) {
 	c, err := readClaims(uccs)
 	if err != nil {
@@ -166,8 +176,15 @@ func SecurityEventDigest(uccs []byte) ([]byte, bool, error) {
 		if _, err := c.deviceLayers(); err != nil {
 			return nil, false, err
 		}
-	} else if c.namesLayers() {
-		return nil, false, evidenceErr("measurements name version-3 layers without oemid (258) and hwmodel (259): a version-3 set without its root")
+	} else if _, err := c.legacyApp(); err != nil {
+		// Without oemid (258) and hwmodel (259) the set is version 1 or 2,
+		// whose one measurement is the "app" file: a version-3 set that lost
+		// its root, or a tag that does not decode, is refused.
+		reason := err.Error()
+		if ee := (*EvidenceError)(nil); errors.As(err, &ee) {
+			reason = ee.Reason
+		}
+		return nil, false, evidenceErr("without oemid (258) and hwmodel (259) the set is version 1 or 2, and its measurement is not: " + reason)
 	}
 	if c.a6 == nil {
 		return nil, false, nil
