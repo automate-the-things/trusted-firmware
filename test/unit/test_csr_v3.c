@@ -299,6 +299,7 @@ static void test_the_mint_fills_the_layers_and_the_root(void)
     static uint8_t   cert[DOC_MAX];
     uint8_t          want_hw[TFW_ALIAS_HWMODEL_LEN];
     uint8_t          d_paged[TFW_SHA256_LEN], d_built[TFW_SHA256_LEN];
+    uint8_t          other[TFW_ALIAS_NONCE_LEN];
     uint16_t         n;
     tfw_alias_parts_t p;
 
@@ -330,8 +331,10 @@ static void test_the_mint_fills_the_layers_and_the_root(void)
     tfw_sha256(&cert[4], TFW_ALIAS_TBS_LEN, d_paged);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(d_built, d_paged, TFW_SHA256_LEN);
 
-    /* Another nonce has no layers behind it. */
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, tfw_alias_layers_for(UEID, &p));
+    /* Another nonce, one bit off the minted one, has no layers behind it. */
+    memcpy(other, NONCE, sizeof other);
+    other[sizeof other - 1u] ^= 0x01u;
+    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, tfw_alias_layers_for(other, &p));
 }
 
 /* An application that supplies no evidence: its layer is 32 zero bytes,
