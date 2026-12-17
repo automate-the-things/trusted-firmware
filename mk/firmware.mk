@@ -461,14 +461,22 @@ endif
 # Version 3 does not carry the record's digest, so an image that keeps the
 # record stays on version 2.
 ALIAS_UCCS_V3 ?= 0
+# The name the image's tag-id is drawn from (below, and make coswid-ref's).
+ALIAS_V3_TAG_NAME = tfw:$(BOARD):$(CRYPTO):$(or $(APP_NAME),none):$(VERSION)
 ifeq ($(ALIAS_UCCS_V3),1)
 ifneq ($(HSM_DEFS),)
 $(error ALIAS_UCCS_V3=1: an image that keeps the security-event record (HSM=1) carries version 2's claims set)
 endif
 ifneq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
 ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
-              src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c
+              src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c
 FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alias_tmpl_v3.h)"'
+# The evidence CoSWID's tag-id is the image's reference tag's (ADR decision 2,
+# make coswid-ref): a name-based UUID (RFC 9562 version 5) over the board, the
+# tier, the application and the version, so every image with its own reference
+# measurements has its own; its software-version is VERSION.
+FW_CFLAGS += -DTFW_ALIAS_V3_TAG_ID=$(shell python3 -B scripts/ref_coswid.py --tag-id-for '$(ALIAS_V3_TAG_NAME)' --c) \
+             -DTFW_ALIAS_V3_SW_VERSION='"$(VERSION)"'
 endif
 else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")

@@ -12,15 +12,28 @@
  * template bakes its DER heads. alias_tmpl_v3.c asserts each number against
  * its bytes; what each one is, is in alias_tmpl.h.
  *
- * The 169-byte claims set keeps every length above it in the 81 form, as
- * version 1's 151 does: the prefix is version 1's 264 bytes. The CSR's
+ * The claims set (175 bytes with a five-character version) keeps every
+ * length above it in the 81 form, as version 1's 151 does: the prefix is version 1's 264 bytes. The CSR's
  * Extensions pass 255 and take the 82 form, as version 2's do.
  */
 
 #include <stdint.h>
 #include "uccs_v3.h"
 
-#define TFW_ALIAS_CLAIMS_LEN       TFW_UCCS_V3_LEN_FW
+/* The image's reference CoSWID tag-id and software version, which the build
+ * names (mk/firmware.mk; mk/host.mk for the tests): TFW_ALIAS_V3_TAG_ID, the
+ * TFW_UCCS_V3_TAG_ID_LEN bytes as a comma-separated list, and
+ * TFW_ALIAS_V3_SW_VERSION, the version as a string literal. The claims set's
+ * length follows from the version's. */
+#ifndef TFW_ALIAS_V3_TAG_ID
+#error "TFW_ALIAS_V3_TAG_ID: the build names the image's reference tag-id"
+#endif
+#ifndef TFW_ALIAS_V3_SW_VERSION
+#error "TFW_ALIAS_V3_SW_VERSION: the build names the image's software version"
+#endif
+#define TFW_ALIAS_V3_SW_VERSION_LEN (sizeof TFW_ALIAS_V3_SW_VERSION - 1u)
+
+#define TFW_ALIAS_CLAIMS_LEN       TFW_UCCS_V3_LEN(0u, 0u, TFW_ALIAS_V3_SW_VERSION_LEN)
 #define TFW_ALIAS_TBS_PREFIX_LEN   264u
 #define TFW_ALIAS_SOFT_PREFIX_LEN  43u
 #define TFW_ALIAS_TBS_OFF_UCCS_EXT 241u
@@ -43,6 +56,6 @@
  * bytes of content: each header is a tag, 0x82 and two length bytes. */
 #define TFW_ALIAS_CSR_EXTS_HDR_LEN 4u
 #define TFW_ALIAS_CSR_DER_LEN(n)   0x82, (uint8_t)((n) >> 8), (uint8_t)((n) & 0xFFu)
-#define TFW_ALIAS_CSR_CRI_LEN      385u
+#define TFW_ALIAS_CSR_CRI_LEN      (216u + TFW_ALIAS_CLAIMS_LEN)
 
 #endif

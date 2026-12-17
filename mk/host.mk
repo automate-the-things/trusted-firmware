@@ -567,20 +567,24 @@ $(HOST_DIR)/test_csr_v2: test/unit/test_csr_v2.c src/caps/csr.c $(TFW_V2_TEST_SR
 #                 mk/firmware.mk selects it for an image with an application
 #                 (alias_tmpl_v3_app.h, the 82-form extensions)
 # test_csr_v3_fw  the same test for an image with "fw" alone (alias_tmpl_v3.h)
+# Both name the tag-id and software version of testdata/uccs_vectors.h's
+# TFWV_UCCS_V3_TAG_ID and TFWV_UCCS_V3_SWVER, as mk/firmware.mk names the image's.
+TFW_V3_TEST_DEFS := -DTFW_ALIAS_V3_TAG_ID=0x6F,0x9C,0x2B,0x1E,0x3D,0x4A,0x4C,0x5B,0x8E,0x7F,0x0A,0x1B,0x2C,0x3D,0x4E,0x5F \
+                    -DTFW_ALIAS_V3_SW_VERSION='"0.5.1"'
 TFW_V3_TEST_SRCS := $(ELEMENT_MODEL) \
                     src/caps/alias.c src/caps/alias_tmpl_v3.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c \
                     src/caps/uccs.c src/caps/uccs_v3.c \
-                    src/core/reader.c src/core/writer.c \
+                    src/core/reader.c src/core/writer.c src/core/writer16.c \
                     src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
                     src/crypto/sha256.c src/caps/attest.c \
                     src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
                     boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                     $(HOST_DIR)/unity.o
 $(HOST_DIR)/test_csr_v3: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # ATTEST_CSR's refusal of a signature that is not ES256. No shipped provider
