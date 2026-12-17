@@ -76,6 +76,10 @@ coswid-ref:
 	@echo "coswid-ref: this image mints the version-$(if $(HSM_DEFS),2,1) claims set (ALIAS_UCCS_V3=0), whose evidence no reference CoSWID matches: build with ALIAS_UCCS_V3=1"; exit 1
 endif
 
+# Under ALIAS_UCCS_V3=1 outside the image directory's lock, mk/firmware.mk's rule runs this one
+# again under it, so the HEX it measures, the ELF and HEX it hashes and the manifest it writes are
+# one build's (review #1645 round 5).
+ifeq ($(ALIAS_V3_OUTER),)
 provenance-one: $(TARGET).elf $(TARGET).hex
 	@mkdir -p $(REL_DIR)
 	@if [ -z "$(SOURCE_COMMIT)" ]; then 	  echo "provenance: SOURCE_COMMIT is empty and no .git is reachable."; 	  echo "  A manifest that cannot name its source cannot be rebuilt from, which is"; 	  echo "  the only thing it is for. Pass it: make provenance SOURCE_COMMIT=\$$(git rev-parse HEAD)"; 	  exit 1; 	fi
@@ -129,6 +133,7 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 printf '  "note": "fwhash_sha256 is the measurement tfw-boot takes: SHA-256 over [base, base + image_len) of the application flash image, base the first address of the application region ($(FWHASH_BASE) on this board), a gap in the hex read as 0xFF as the erased flash reads -- the value a device attests and a verifier compares, and the value a signing tool writes into the image trailer. elf_sha256 and hex_sha256 identify the ARTEFACT and are different numbers; comparing one of those against device evidence would report a good device as tampered with."\n' >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
 	 printf '}\n'                                        >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json
 	@echo "  $(REL_DIR)/$(BOARD)-$(CRYPTO).json"
+endif
 
 ## sbom: what this image is built from, by content hash
 sbom:

@@ -572,9 +572,12 @@ ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
 # under the directory's lock (scripts/build_lock.py), held from the header
 # through the publication of the HEX and its reference. The make that holds it
 # says so with the lock's path (TFW_ALIAS_V3_LOCKED), so a make it starts for
-# another image's directory takes that one's. Every other target that reaches
-# the image (flash, size-check, bench-run, integration-test-simavr, the boot
-# harness runs, provenance-one; review #1645 round 3) reaches it through its
+# another image's directory takes that one's. flash, size-check and
+# provenance-one, which read the image's files after they are built, run
+# under the lock too (review #1645 round 5): another build cannot replace a
+# file between their reads, so they flash and record one build's image. Every
+# other target that reaches the image (bench-run, integration-test-simavr,
+# the boot harness runs; review #1645 round 3) reaches it through its
 # files: outside the lock, the ELF, the HEX, the reference and the id header
 # have one rule, which runs `make firmware` under the lock, so they are built
 # and published as a pair there and never beside it. Their own rules (below
@@ -591,8 +594,8 @@ ALIAS_V3_LOCKED_MAKE = TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts
   '$(ALIAS_V3_LOCK)' $(MAKE) --no-print-directory
 ifneq ($(TFW_ALIAS_V3_LOCKED),$(ALIAS_V3_LOCK))
 ALIAS_V3_OUTER := 1
-.PHONY: firmware coswid-ref
-firmware coswid-ref:
+.PHONY: firmware coswid-ref flash provenance-one size-check
+firmware coswid-ref flash provenance-one size-check:
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 $(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) firmware
@@ -944,6 +947,7 @@ firmware: $(TARGET).hex size-check
 endif
 
 ## size-check: fail the build when an image exceeds its board's budget
+ifeq ($(ALIAS_V3_OUTER),)
 size-check: $(TARGET).elf
 	@flash=$$($(ARCH_SIZE) --format=berkeley $< | awk 'NR==2{print $$1+$$2}'); \
 	 ram=$$($(call ARCH_RAM_USED,$<)); \
@@ -956,6 +960,7 @@ size-check: $(TARGET).elf
 	 if [ "$$ram"   -gt "$(RAM_BUDGET)"   ]; then echo "RAM BUDGET EXCEEDED for $(BOARD)";   fail=1; fi; \
 	 exit $$fail
 endif
+endif
 
 ## reproducible-check: build twice from clean copies of HEAD and diff the image
 reproducible-check:
@@ -965,7 +970,11 @@ reproducible-check:
 	   BOARD=$(BOARD) CRYPTO=$(CRYPTO) $(TARGET).hex
 
 ## flash: write the firmware to a connected board
+# Under ALIAS_UCCS_V3=1 outside the image directory's lock, mk/firmware.mk's
+# rule runs this one again under it.
+ifeq ($(ALIAS_V3_OUTER),)
 flash: $(TARGET).hex
 	$(ARCH_FLASH)
+endif
 
 .PHONY: firmware size-check reproducible-check flash
