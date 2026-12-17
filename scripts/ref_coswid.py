@@ -326,15 +326,21 @@ def write_if_changed(path, data):
     what a real change reaches. A path that exists and is not a regular file
     (a device such as /dev/null, a FIFO, a directory) is refused before any
     read or temporary file (review #1645 round 4): the atomic rename would
-    replace it with a file, and reading a FIFO would block."""
+    replace it with a file, and reading a FIFO would block. The directory
+    entry itself is checked (lstat), so a symbolic link is refused too, a
+    dangling one included (review #1645 round 5): a link to matching bytes
+    would publish whatever its referent later holds, and a dangling one is
+    not an absent destination. The read does not follow a link either."""
     try:
-        st = os.stat(path)
+        st = os.lstat(path)
     except FileNotFoundError:
         st = None
+    if st is not None and stat.S_ISLNK(st.st_mode):
+        raise ValueError(f"{path} is a symbolic link; refusing to read or replace it")
     if st is not None and not stat.S_ISREG(st.st_mode):
         raise ValueError(f"{path} exists and is not a regular file; refusing to replace it")
     try:
-        with open(path, "rb") as f:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as f:
             if f.read() == data:
                 return
     except FileNotFoundError:
