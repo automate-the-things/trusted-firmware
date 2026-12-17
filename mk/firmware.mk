@@ -551,13 +551,16 @@ FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alia
 # directories agree; the objects hold no path (-ffile-prefix-map). The header
 # is rewritten only when its bytes change; a generator that fails fails the
 # build (a recipe, never $(shell), whose status make discards). A response
-# file (@file, -Wl,@file, -Xlinker @file) in the compile or link flags or the
-# TF-M libraries is refused when the header is generated (review #1645 round
-# 5): the compiler and the linker expand it, but the identity would see only
-# its name, so a changed option in it (an AVR relaxation) would move the
-# image and not its tag-id.
+# file (@file, -Wl,@file, -Xlinker @file, quoted or not) in a flag variable
+# the compile, the link, the application or the identity reads is refused
+# when the header is generated (review #1645 rounds 5 and 6): the compiler
+# and the linker expand it, but the identity would see only its name, so a
+# changed option in it (an AVR relaxation) would move the image and not its
+# tag-id. Any "@" in such a variable is refused, with no parsing of quotes or
+# words; ALIAS_V3_AT_VARS names the variables that carry one.
 ALIAS_V3_COMMA    := ,
-ALIAS_V3_FILE_OPTS = $(filter @%,$(subst $(ALIAS_V3_COMMA), ,$(FW_CFLAGS) $(FW_LDFLAGS) $(TFM_NS_LIBS)))
+ALIAS_V3_FLAG_VARS := FW_CFLAGS FW_LDFLAGS TFM_NS_LIBS APP_FW_CFLAGS FW_HEX_FLAGS
+ALIAS_V3_AT_VARS   = $(strip $(foreach v,$(ALIAS_V3_FLAG_VARS),$(if $(findstring @,$($(v))),$(v))))
 ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_LDFLAGS))))
 ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1))))
 ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
@@ -832,7 +835,7 @@ $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
 $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.cflags) FORCE \
                   | $(ALIAS_V3_LAYOUT_H)
-	$(if $(ALIAS_V3_FILE_OPTS),$(error ALIAS_UCCS_V3=1: $(ALIAS_V3_FILE_OPTS): a response file's options reach the compiler or the linker, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
+	$(if $(ALIAS_V3_AT_VARS),$(error ALIAS_UCCS_V3=1: $(ALIAS_V3_AT_VARS): an "@" (a response file) in these flags: a response file's options reach the compiler or the linker, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
 	@mkdir -p $(dir $@)
 	@set -e; work=$$(mktemp -d $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -rf "$$work"' EXIT; \
 	 $(ARCH_CC) $(FW_CFLAGS) -MM -MG $(ALIAS_V3_ID_OBJ:$(FW_DIR)/%.o=%.c) > "$$work/inputs"; \
