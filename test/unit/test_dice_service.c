@@ -57,6 +57,13 @@ tfw_crypto_tier_t tfw_crypto_tier(void) { return TFW_CRYPTO_SOFTWARE; }
 void tfw_attest_measurement(uint8_t out[TFW_SHA256_LEN]) { memcpy(out, FW_HASH, 32u); }
 const uint8_t *tfw_attest_device_id(void) { return UEID; }
 
+/* No application: the mint reads its evidence once (#1555 slice 3). */
+tfw_status_t tfw_app_runner_evidence(uint8_t out[32])
+{
+    (void)out;
+    return TFW_ERR_UNSUPPORTED;
+}
+
 /* ---- helpers ------------------------------------------------------------- */
 
 static void init_service(void)

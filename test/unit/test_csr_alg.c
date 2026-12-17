@@ -28,6 +28,13 @@ const uint8_t *tfw_attest_device_id(void) { return ID; }
 const uint8_t *tfw_attest_fw_hash(void)   { return FW; }
 void tfw_attest_measurement(uint8_t out[TFW_SHA256_LEN]) { memcpy(out, FW, TFW_SHA256_LEN); }
 
+/* No application: the mint reads its evidence once (#1555 slice 3). */
+tfw_status_t tfw_app_runner_evidence(uint8_t out[32])
+{
+    (void)out;
+    return TFW_ERR_UNSUPPORTED;
+}
+
 tfw_status_t tfw_crypto_pubkey(uint8_t out[64])
 {
     memset(out, 0x44u, 64u);
