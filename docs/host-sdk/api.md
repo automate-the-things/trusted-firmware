@@ -234,6 +234,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.AliasUCCS` | `func AliasUCCS(der []byte) ([]byte, error)` | Returns the claims set the alias certificate der carries in its tcg-dice-UCCS-evidence extension. |
 | `tfw.ApplicationEvidence` | `func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error)` | Returns the 32 bytes in the measurements claim (273) of the claims set uccs. |
 | `tfw.SecurityEventDigest` | `func SecurityEventDigest(uccs []byte) ([]byte, bool, error)` | Returns the "a6" entry of the submods claim (266) of the claims set uccs exactly as the device wrote it. |
+| `tfw.DeviceLayers` | `func DeviceLayers(uccs []byte) (DeviceLayerSet, error)` | Decodes the version-3 claims set uccs: each layer's fs-name and measurement, oemid and hwmodel; versions 1 and 2 are refused. |
 | `tfw.BuildPlatformBlock` | `func BuildPlatformBlock(serial [SerialLen]byte, pubkeyHash [PubkeyHashLen]byte, operatorPubkey [OperatorPubkeyLen]byte) [PlatformBlockLen]byte` | Serialises a factory-fresh platform block: magic, layout version, pubkey hash, serial, operator key and a CRC. |
 | `tfw.CRC16` | `func CRC16(b []byte) uint16` | Computes the CRC of a buffer. |
 | `tfw.CRC16Update` | `func CRC16Update(crc uint16, b byte) uint16` | Folds one byte into a running CRC. |
@@ -352,6 +353,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.Device.TimerSet` | `func (d *Device) TimerSet(ctx context.Context, pin uint8, high bool, dur time.Duration) (uint8, error)` | Drives a pin to a level and has the DEVICE drive it back after dur. |
 | `tfw.Device.Tone` | `func (d *Device) Tone(ctx context.Context, pin uint8, hz uint16) error` | Drives a square wave on a pin. |
 | `tfw.Device.WriteNetConfig` | `func (d *Device) WriteNetConfig(ctx context.Context, c NetConfig) error` | Writes the block in EEPROMChunk-sized EEPROM_WRITEs. |
+| `tfw.DeviceLayerSet` | `type DeviceLayerSet struct` | What a version-3 claims set says about the device: each measured layer, in the order the device wrote them, and the hardware root's oemid (258) and hwmodel (259). |
 | `tfw.ElementInfo` | `type ElementInfo struct` | What a provisioning jig can learn about the part before it writes anything. |
 | `tfw.EvidenceError` | `type EvidenceError struct` | A certificate or claims set that is not the shape the device writes. |
 | `tfw.EvidenceError.Error` | `func (e *EvidenceError) Error() string` | Implements error. |
@@ -366,6 +368,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.HSMRecordEntry` | `type HSMRecordEntry struct` | One entry of the A6 record with the record's own totals: Count, Dropped (capped at 0xFFFF), At, Kind, What, Result. |
 | `tfw.HSMState` | `type HSMState struct` | The engine's state after a command: [flags:1][selected:1][refused:4]. |
 | `tfw.Image` | `type Image struct` | An OTA stream whose structure ParseImage checked: the stream, the trailer's board_id, image_flags, image_version, image_len and measurement, and the manifest envelope (nil when none). Nothing in it is authenticated. |
+| `tfw.Layer` | `type Layer struct` | One measured layer of the device: its fs-name in the evidence CoSWID and the sha-256 hash-value the device wrote for it. |
 | `tfw.LinkError` | `type LinkError struct` | A failure of the byte stream underneath the protocol, wrapping whatever the transport said. |
 | `tfw.LinkError.Error` | `func (e *LinkError) Error() string` | Implements error. |
 | `tfw.LinkError.Unwrap` | `func (e *LinkError) Unwrap() error` | Returns the underlying error, so errors.Is and errors.As see through it. |
