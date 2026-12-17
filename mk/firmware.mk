@@ -481,21 +481,10 @@ endif
 # whose sealer measures a sealed binary and not a HEX) or that links none is
 # refused, never quietly left on version 1.
 ifeq ($(ALIAS_UCCS_V3),1)
-# The version is checked here, at parse time, before any recipe's shell or the
-# generated header's C comment sees it: its raw text ($(value), so a "$(" is
-# not expanded away) must be letters, digits and . + _ - only, so a quote,
-# "*/", "$(", a space or a newline is refused. It then reaches the generator
-# through the environment (TFW_ALIAS_V3_VERSION, below), never a shell's
-# quotes, and scripts/ref_coswid.py checks it again with its length.
-ALIAS_V3_VCHARS := 0 1 2 3 4 5 6 7 8 9 a b c d e f g h i j k l m n o p q r s t u v w x y z \
-  A B C D E F G H I J K L M N O P Q R S T U V W X Y Z . + _ -
-ALIAS_V3_DROP = $(if $(2),$(call ALIAS_V3_DROP,$(subst $(firstword $(2)),,$(1)),$(wordlist 2,99,$(2))),$(1))
-ifeq ($(value VERSION),)
-$(error ALIAS_UCCS_V3=1: VERSION is empty: the claims set carries the image's software version)
-endif
-ifneq ($(call ALIAS_V3_DROP,$(value VERSION),$(ALIAS_V3_VCHARS)),)
-$(error ALIAS_UCCS_V3=1: VERSION may hold only letters, digits and . + _ - (it reaches a shell and a C comment); it holds others)
-endif
+# The version's characters are the Makefile's check, on every build (review
+# #1645 round 3); it reaches the generator through the environment
+# (TFW_ALIAS_V3_VERSION, below), never a shell's quotes, and
+# scripts/ref_coswid.py checks the length version 3 can carry.
 # The application's reference, whatever set it (app.mk, or the command line,
 # where the Makefile pinned it to its text): 64 hex digits, or none (make
 # coswid-ref refuses an application without one). The identity below takes it
@@ -503,7 +492,7 @@ endif
 ALIAS_V3_HEX := 0 1 2 3 4 5 6 7 8 9 a b c d e f A B C D E F
 ALIAS_V3_SPACED = $(if $(2),$(call ALIAS_V3_SPACED,$(subst $(firstword $(2)),$(firstword $(2)) ,$(1)),$(wordlist 2,99,$(2))),$(1))
 ifneq ($(and $(APP_NAME),$(APP_EVIDENCE_REF)),)
-ifneq ($(call ALIAS_V3_DROP,$(APP_EVIDENCE_REF),$(ALIAS_V3_HEX)),)
+ifneq ($(call VERSION_DROP,$(APP_EVIDENCE_REF),$(ALIAS_V3_HEX)),)
 $(error ALIAS_UCCS_V3=1: APP_EVIDENCE_REF must be 64 hex digits (the application's evidence digest); it holds others)
 endif
 ifneq ($(words $(call ALIAS_V3_SPACED,$(APP_EVIDENCE_REF),$(ALIAS_V3_HEX))),64)
