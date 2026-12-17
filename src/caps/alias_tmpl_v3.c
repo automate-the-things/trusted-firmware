@@ -22,6 +22,7 @@
 #include "alias_tmpl.h"
 #include "tmpl.h"
 #include "uccs_v3.h"
+#include "../core/writer16.h"
 #include "tfw/progmem.h"
 #include "tfw/protocol.h"
 
@@ -111,9 +112,11 @@ _Static_assert(HEAD_LEN == 3u ? (EXTS_SEQ_LEN >= 0x80u && EXTS_TAG_LEN + 1u <= 0
 _Static_assert(TBS_BODY_LEN > 0xFFu && TBS_BODY_LEN + 1u <= 0xFFFFu,
                "the TBSCertificate left the 82 form");
 _Static_assert(TFW_ALIAS_CLAIMS_LEN
-                   == (TFW_ALIAS_V3_LAYER_APP ? TFW_UCCS_V3_LEN_FW_APP
-                                              : TFW_UCCS_V3_LEN_FW),
+                   == TFW_UCCS_V3_LEN(TFW_ALIAS_V3_LAYER_APP, 0u,
+                                      TFW_ALIAS_V3_SW_VERSION_LEN),
                "the header's claims length is not its layer set's");
+_Static_assert(TFW_ALIAS_V3_SW_VERSION_LEN >= 1u && TFW_ALIAS_V3_SW_VERSION_LEN <= 255u,
+               "the software version is 1 to 255 bytes");
 _Static_assert(TFW_ALIAS_CLAIMS_OFF_UEID == TFW_UCCS_V3_OFF_UEID
                    && TFW_ALIAS_CLAIMS_UEID_LEN == 17u,
                "the CSR reads version 3's UEID where uccs_v3.c does not put it");
@@ -224,6 +227,11 @@ tfw_status_t tfw_alias_tmpl_take(void)
     return TFW_OK;
 }
 
+/* The image's reference tag-id and software version (alias_tmpl_v3.h), in
+ * flash as the encoder reads them. */
+static const uint8_t v3_tag_id[TFW_UCCS_V3_TAG_ID_LEN] TFW_PROGMEM = { TFW_ALIAS_V3_TAG_ID };
+static const uint8_t v3_sw_version[] TFW_PROGMEM = TFW_ALIAS_V3_SW_VERSION;
+
 /* The application's layer goes to the encoder only in an image whose layer
  * set has it; an image without one encodes "fw" alone whatever p holds. A
  * two-layer image handed no application layer encodes the one-layer set, and
@@ -231,7 +239,31 @@ tfw_status_t tfw_alias_tmpl_take(void)
 tfw_status_t tfw_alias_tmpl_claims(tfw_writer_t *w,
                                    const struct tfw_alias_parts *p)
 {
-    return tfw_uccs_encode_v3(w, p->nonce, TFW_ALIAS_NONCE_LEN, p->ueid,
-                              p->hwmodel, p->layer_fw,
-                              TFW_ALIAS_V3_LAYER_APP ? p->layer_app : NULL);
+    tfw_uccs_v3_t  v3;
+    tfw_writer16_t w16;
+    tfw_status_t   st;
+
+    if (!tfw_writer_ok(w)) {
+        return TFW_ERR_TOO_LONG;
+    }
+    v3.nonce          = p->nonce;
+    v3.nonce_len      = TFW_ALIAS_NONCE_LEN;
+    v3.ueid           = p->ueid;
+    v3.hwmodel        = p->hwmodel;
+    v3.tag_id         = v3_tag_id;
+    v3.sw_version     = v3_sw_version;
+    v3.sw_version_len = (uint8_t)TFW_ALIAS_V3_SW_VERSION_LEN;
+    v3.fw_hash        = p->layer_fw;
+    v3.app_hash       = TFW_ALIAS_V3_LAYER_APP ? p->layer_app : NULL;
+    v3.dsd            = NULL;
+    /* The encoder writes through the 16-bit writer, straight into w's room;
+     * the set is under 256 bytes here (the evidence Extension's 81 form,
+     * asserted above), so w then takes it as written. */
+    tfw_writer16_init(&w16, &w->buf[w->pos], tfw_writer_remaining(w));
+    st = tfw_uccs_encode_v3(&w16, &v3);
+    if (st != TFW_OK) {
+        return st;
+    }
+    w->pos = (uint8_t)(w->pos + tfw_writer16_len(&w16));
+    return TFW_OK;
 }

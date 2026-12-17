@@ -150,8 +150,8 @@ func writeFile(root *os.Root, name string, b []byte) error {
 
 // Vectors are the derived values.
 type Vectors struct {
-	Sig, TBSDigest, Cert, CertPad, BadOuter, BadInner []byte
-	V2TBSDigest, V2Cert                               []byte
+	Sig, TBSDigest, Cert, CertPad, BadOuter, BadInner  []byte
+	V2TBSDigest, V2Cert                                []byte
 	V3FwTBSDigest, V3FwCert, V3AppTBSDigest, V3AppCert []byte
 }
 

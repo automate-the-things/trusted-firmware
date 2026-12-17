@@ -8,7 +8,7 @@
  * application linked): alias_tmpl_v3.h's counterpart, read the same way and
  * by the same template file, alias_tmpl_v3.c.
  *
- * The 213-byte claims set takes the SEQUENCE OF Extension past 255 bytes, so
+ * The claims set (220 bytes with a five-character version) takes the SEQUENCE OF Extension past 255 bytes, so
  * it and the extensions [3] around it move from the 81 to the 82 form: the
  * prefix is two bytes longer than the one-layer set's, 266.
  */
@@ -16,7 +16,20 @@
 #include <stdint.h>
 #include "uccs_v3.h"
 
-#define TFW_ALIAS_CLAIMS_LEN       TFW_UCCS_V3_LEN_FW_APP
+/* The image's reference CoSWID tag-id and software version, which the build
+ * names (mk/firmware.mk; mk/host.mk for the tests): TFW_ALIAS_V3_TAG_ID, the
+ * TFW_UCCS_V3_TAG_ID_LEN bytes as a comma-separated list, and
+ * TFW_ALIAS_V3_SW_VERSION, the version as a string literal. The claims set's
+ * length follows from the version's. */
+#ifndef TFW_ALIAS_V3_TAG_ID
+#error "TFW_ALIAS_V3_TAG_ID: the build names the image's reference tag-id"
+#endif
+#ifndef TFW_ALIAS_V3_SW_VERSION
+#error "TFW_ALIAS_V3_SW_VERSION: the build names the image's software version"
+#endif
+#define TFW_ALIAS_V3_SW_VERSION_LEN (sizeof TFW_ALIAS_V3_SW_VERSION - 1u)
+
+#define TFW_ALIAS_CLAIMS_LEN       TFW_UCCS_V3_LEN(1u, 0u, TFW_ALIAS_V3_SW_VERSION_LEN)
 #define TFW_ALIAS_TBS_PREFIX_LEN   266u
 #define TFW_ALIAS_SOFT_PREFIX_LEN  45u
 #define TFW_ALIAS_TBS_OFF_UCCS_EXT 243u
@@ -38,6 +51,6 @@
 /* The possession CSR's Extensions and their SET OF: the 82 form. */
 #define TFW_ALIAS_CSR_EXTS_HDR_LEN 4u
 #define TFW_ALIAS_CSR_DER_LEN(n)   0x82, (uint8_t)((n) >> 8), (uint8_t)((n) & 0xFFu)
-#define TFW_ALIAS_CSR_CRI_LEN      429u
+#define TFW_ALIAS_CSR_CRI_LEN      (216u + TFW_ALIAS_CLAIMS_LEN)
 
 #endif

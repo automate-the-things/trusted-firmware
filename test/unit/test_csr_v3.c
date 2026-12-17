@@ -219,8 +219,7 @@ static void test_the_claims_inside_are_the_slice_2_vector(void)
     int              at = find(got, n, UCCS, UCCS_LEN);
 
     TEST_ASSERT_EQUAL_UINT16(UCCS_LEN, TFW_ALIAS_CLAIMS_LEN);
-    TEST_ASSERT_EQUAL_UINT16(HAS_APP ? TFW_UCCS_V3_LEN_FW_APP : TFW_UCCS_V3_LEN_FW,
-                             tfw_uccs_v3_len(HAS_APP ? 1u : 0u));
+    TEST_ASSERT_EQUAL_UINT16(UCCS_LEN, TFW_UCCS_V3_LEN(HAS_APP, 0u, TFWV_UCCS_V3_SWVER_LEN));
     TEST_ASSERT_EQUAL_INT(4 + (int)TFW_ALIAS_TBS_LEN - (int)UCCS_LEN, at);
     /* The one-layer set never carries the application's hash. */
     TEST_ASSERT_EQUAL(HAS_APP, find(got, n, APPHASH, TFW_SHA256_LEN) >= 0);
@@ -247,15 +246,15 @@ static void test_the_extension_heads_are_in_the_layer_sets_form(void)
         TEST_ASSERT_EQUAL_HEX8(0x82u, got[CERT_OFF_EXTS + 1u]);
         TEST_ASSERT_EQUAL_HEX8(0x30u, got[CERT_OFF_EXTS + 4u]);
         TEST_ASSERT_EQUAL_HEX8(0x82u, got[CERT_OFF_EXTS + 5u]);
-        TEST_ASSERT_EQUAL_UINT16(0x0110u, tag);
-        TEST_ASSERT_EQUAL_UINT16(0x010Cu, seq);
+        TEST_ASSERT_EQUAL_UINT16(0x0117u, tag);
+        TEST_ASSERT_EQUAL_UINT16(0x0113u, seq);
         TEST_ASSERT_EQUAL_UINT16(4u + seq, tag);
     } else {
         TEST_ASSERT_EQUAL_HEX8(0x81u, got[CERT_OFF_EXTS + 1u]);
-        TEST_ASSERT_EQUAL_HEX8(0xE3u, got[CERT_OFF_EXTS + 2u]);
+        TEST_ASSERT_EQUAL_HEX8(0xE9u, got[CERT_OFF_EXTS + 2u]);
         TEST_ASSERT_EQUAL_HEX8(0x30u, got[CERT_OFF_EXTS + 3u]);
         TEST_ASSERT_EQUAL_HEX8(0x81u, got[CERT_OFF_EXTS + 4u]);
-        TEST_ASSERT_EQUAL_HEX8(0xE0u, got[CERT_OFF_EXTS + 5u]);
+        TEST_ASSERT_EQUAL_HEX8(0xE6u, got[CERT_OFF_EXTS + 5u]);
     }
 }
 

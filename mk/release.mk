@@ -33,25 +33,21 @@ FWHASH ?= python3 -B scripts/fwhash.py
 FWHASH_BASE ?= 0
 FWHASH_SIZE ?= $(FLASH_TOTAL)
 
-## coswid-ref: each layer's reference CoSWID next to the image (#1555): $(TARGET).fw.coswid, and $(TARGET).app.coswid for an application that names APP_EVIDENCE_REF
-# "fw" is the measurement tfw-boot takes (the provenance manifest's fwhash_sha256); "app" is the
-# application's own evidence, opaque to the build, so its reference is the 64 hex digits the
-# application's app.mk names as APP_EVIDENCE_REF. An application that names none gets no "app"
-# file, and the build says so: no file is better than one a Verifier would match against nothing.
+## coswid-ref: the image's reference CoSWID next to it (#1555): $(TARGET).coswid, one payload file-entry per layer ("fw", and "app" for an application that names APP_EVIDENCE_REF)
+# One tag per image, with the tag-id and software-version the firmware's evidence CoSWID carries
+# (ALIAS_V3_TAG_NAME and VERSION, mk/firmware.mk), so the Verifier finds it by tag-id. "fw" is the
+# measurement tfw-boot takes (the provenance manifest's fwhash_sha256); "app" is the application's
+# own evidence, opaque to the build, so its reference is the 64 hex digits the application's app.mk
+# names as APP_EVIDENCE_REF. An image with an application that names none is refused: its evidence
+# carries two layers, and a reference with one would match against nothing.
 REF_COSWID ?= python3 -B scripts/ref_coswid.py
 .PHONY: coswid-ref
 coswid-ref: $(TARGET).hex
+	@$(if $(and $(APP_NAME),$(if $(APP_EVIDENCE_REF),,1)),echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; exit 1)
 	@set -- $$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || exit 1; \
-	 $(REF_COSWID) --fs-name fw --digest $$1 --out $(TARGET).fw.coswid || exit 1; \
-	 echo "coswid-ref: $(TARGET).fw.coswid"
-ifneq ($(APP_NAME),)
-ifneq ($(APP_EVIDENCE_REF),)
-	@$(REF_COSWID) --fs-name app --digest $(APP_EVIDENCE_REF) --out $(TARGET).app.coswid && \
-	 echo "coswid-ref: $(TARGET).app.coswid"
-else
-	@echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no app layer reference"
-endif
-endif
+	 $(REF_COSWID) --tag-name '$(ALIAS_V3_TAG_NAME)' --version '$(VERSION)' --layer fw=$$1 \
+	   $(if $(APP_NAME),--layer app=$(APP_EVIDENCE_REF)) --out $(TARGET).coswid || exit 1; \
+	 echo "coswid-ref: $(TARGET).coswid"
 
 provenance-one: $(TARGET).elf $(TARGET).hex
 	@mkdir -p $(REL_DIR)
