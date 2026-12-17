@@ -585,6 +585,62 @@ class OpteePrebuilt(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(root, marker)), marker)
         self.assertEqual([n for n in os.listdir(root) if n.startswith(".tfw-unpack")], [])
 
+    def test_unpack_drops_the_restored_stacks_ta_and_checker_builds(self):
+        # #1603: the installed stamp vouches for the payload alone; the restored stack's
+        # build outputs, of the saving commit, would otherwise pass as current.
+        built, _ = self.built("built", "this commit")
+        tar = self.pack(built)
+        cache, root = self.stack("leg", "the saving commit", var("OPTEE_TFW_KEY"))
+        outs = ("tfw/ta/x.ta", "tfw/vault/x.ta", "tfw/check/tfw-ta-check")
+        for rel in outs:
+            os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
+            with open(os.path.join(root, rel), "w", encoding="utf-8") as f:
+                f.write("the saving commit's build")
+        rc, out = make("optee-qemu-unpack", "OPTEE_CACHE=" + cache, "OPTEE_PREBUILT=" + tar)
+        self.assertEqual(rc, 0, out)
+        for rel in outs:
+            self.assertFalse(os.path.exists(os.path.join(root, rel)), rel)
+        self.assertEqual(self.read(root, "tfw/overlay/usr/bin/tfw-ta-check"), "this commit check")
+
+    def test_unpack_refuses_a_symlink_or_directory_in_place_of_a_payload_file(self):
+        # #1603: a member of the right name that is not a regular file fails before either marker is removed.
+        for kind in ("dangling", "inside", "directory"):
+            with self.subTest(member=kind):
+                built, broot = self.built("built-" + kind, "this commit")
+                tar = self.pack(built)
+                staged = os.path.join(self.tmp, "staged-" + kind)
+                os.makedirs(staged)
+                subprocess.run(["tar", "-C", staged, "-xf", tar], check=True)
+                rootfs = os.path.join(staged, "out-br/images/rootfs.cpio.gz")
+                os.remove(rootfs)
+                if kind == "dangling":
+                    os.symlink("/nonexistent/rootfs.cpio.gz", rootfs)
+                elif kind == "inside":
+                    os.symlink("../../.tfw-prebuilt", rootfs)
+                else:
+                    os.makedirs(rootfs)
+                bad = os.path.join(self.tmp, "bad-%s.tar" % kind)
+                subprocess.run(["tar", "-C", staged, "-cf", bad, *var("OPTEE_PREBUILT_FILES").split()],
+                               check=True)
+                cache, root = self.stack("leg-" + kind, "the saving commit", var("OPTEE_TFW_KEY"))
+                # tar lists a directory as `name/`, so the member check refuses it first.
+                why = "holds no out-br/images/rootfs.cpio.gz" if kind == "directory" else \
+                      "rootfs.cpio.gz is not a regular file"
+                self.refused(cache, root, bad, why)
+                for marker in (".tfw-prebuilt", ".tfw-built-vault"):
+                    self.assertTrue(os.path.exists(os.path.join(root, marker)), marker)
+                self.assertEqual([n for n in os.listdir(root) if n.startswith(".tfw-unpack")], [])
+
+    def test_tools_refuses_a_sync_marker_it_cannot_read(self):
+        # #1603: a read error is not an absent marker; the stack is kept and nothing is synced.
+        cache, root = self.stack("unreadable", "a warm build")
+        os.makedirs(os.path.join(root, ".tfw-synced"))
+        rc, out = make("optee-tools", "OPTEE_CACHE=" + cache, "OPTEE_HOST_CMDS=tfw-no-such-command:none")
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("cannot read the sync marker", out)
+        self.assertNotIn("missing tfw-no-such-command", out)
+        self.assertTrue(os.path.exists(os.path.join(root, ".tfw-built-vault")), out)
+
     def test_unpack_refuses_a_build_of_other_ta_sources_and_changes_nothing(self):
         built, _ = self.built("built", "other sources")
         tar = self.pack(built)
