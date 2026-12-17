@@ -492,6 +492,9 @@ endif
 ifneq ($(call ALIAS_V3_DROP,$(value VERSION),$(ALIAS_V3_VCHARS)),)
 $(error ALIAS_UCCS_V3=1: VERSION may hold only letters, digits and . + _ - (it reaches a shell and a C comment); it holds others)
 endif
+ifeq ($(TZ),1)
+$(error ALIAS_UCCS_V3=1: the TZ=1 split build (tz-firmware) does not measure its own secure and non-secure images yet, so its claims set would name a measurement and tag-id of no image it ships; build without TZ=1)
+endif
 ifeq ($(TFM_NS),1)
 $(error ALIAS_UCCS_V3=1: under TFM_NS=1 the secure DICE partition mints ATTEST_CERT and links alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet)
 endif
