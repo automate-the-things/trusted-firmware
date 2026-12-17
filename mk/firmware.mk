@@ -628,7 +628,7 @@ FW_OBJS := $(patsubst %.c,$(FW_DIR)/%.o,$(FW_SRCS))
 # Version 3's headers before any object that may include them compiles (the
 # layout header before every object, the id header before alias_tmpl_v3.o
 # alone); after that, each object's .d names what it includes.
-ifeq ($(ALIAS_UCCS_V3),1)
+ifeq ($(ALIAS_UCCS_V3)$(ALIAS_V3_OUTER),1)
 $(FW_OBJS): | $(ALIAS_V3_LAYOUT_H)
 $(ALIAS_V3_ID_OBJ): | $(ALIAS_V3_ID_H)
 endif
@@ -705,10 +705,14 @@ define FLAGS_STAMP
 @t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_STAMP_FLAGS" > "$$t" && \
  if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 endef
+# Under ALIAS_UCCS_V3=1 outside the image directory's lock, the objects and
+# every stamp are built by the rules below FW_LDFLAGS_STAMP's, under it.
+ifeq ($(ALIAS_V3_OUTER),)
 .PRECIOUS: $(FW_DIR)/%.cflags
 $(FW_DIR)/%.cflags: export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_CFLAGS)
 $(FW_DIR)/%.cflags: FORCE
 	$(FLAGS_STAMP)
+endif
 
 # An object holds no path (review #1645 item 1): -ffile-prefix-map maps the
 # checkout in file names, but GCC's LTO streams its working directory raw into
@@ -728,6 +732,7 @@ FW_CC_PWD := PWD=/proc/self/cwd
 # changes: every firmware and application object depends on it, so another
 # compiler rebuilds them all and the same one rebuilds none.
 FW_CC_ID := $(FW_DIR)/compiler.id
+ifeq ($(ALIAS_V3_OUTER),)
 $(FW_CC_ID): FORCE
 	@mkdir -p $(dir $@)
 	@t=$$(mktemp $@.XXXXXX) && \
@@ -742,6 +747,7 @@ $(FW_CC_ID): FORCE
 $(FW_DIR)/%.o: %.c $(FW_DIR)/%.cflags $(FW_CC_ID)
 	@mkdir -p $(dir $@)
 	@$(FW_CC_PWD) $(ARCH_CC) $(FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
+endif
 
 # The headers each object read, written by -MMD beside it.
 -include $(FW_OBJS:.o=.d)
@@ -760,6 +766,8 @@ APP_FW_CONFIG :=
 
 ifneq ($(APP_SRCS),)
 APP_FW_CONFIG := $(FW_DIR)/app/app-config.txt
+APP_FW_CFLAGS_STAMP := $(FW_DIR)/app/cflags.txt
+ifeq ($(ALIAS_V3_OUTER),)
 $(APP_FW_CONFIG): FORCE
 	$(APP_CONFIG_STAMP)
 
@@ -769,7 +777,6 @@ $(APP_FW_CONFIG): FORCE
 # The compiler (ARCH_CC) is in it too, as in the firmware objects' stamps
 # (review #1645 round 4). The flags reach the stamp through the environment,
 # never a shell's quotes.
-APP_FW_CFLAGS_STAMP := $(FW_DIR)/app/cflags.txt
 $(APP_FW_CFLAGS_STAMP): export TFW_APP_FW_CFLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
 $(APP_FW_CFLAGS_STAMP): FORCE
 	@mkdir -p $(dir $@)
@@ -779,15 +786,30 @@ $(APP_FW_CFLAGS_STAMP): FORCE
 $(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP) $(FW_CC_ID)
 	@mkdir -p $(dir $@)
 	@$(FW_CC_PWD) $(ARCH_CC) $(APP_FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
+endif
 
 -include $(APP_FW_OBJS:.o=.d)
 endif
 
 # The link's own flags the same way: a changed link flag relinks.
 FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
+ifeq ($(ALIAS_V3_OUTER),)
 $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
 $(FW_LDFLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
+else
+# Outside the image directory's lock (review #1645 round 5), an object or a
+# stamp asked for by its file name is built by a make under the lock, as the
+# image is: a compile outside it could replace an object the identity has
+# read before the link reads it, so the image would hold bytes its tag-id
+# never covered. Their own rules (above) are the locked make's alone.
+$(FW_DIR)/%.o: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+$(FW_DIR)/%.cflags: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+$(FW_CC_ID) $(FW_LDFLAGS_STAMP) $(APP_FW_CONFIG) $(APP_FW_CFLAGS_STAMP): FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+endif
 
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, the ELF, the HEX
 # and the id header are built by the rule above, under it.
