@@ -11,7 +11,9 @@
 # A clean copy is `git archive HEAD`: tracked files at the commit, so no
 # build/, no untracked file and no uncommitted edit reaches it, and an image a
 # previous build left behind cannot satisfy the check. SOURCE_DATE_EPOCH is the
-# commit time, so anything time-derived is pinned to the source. A --dir is
+# commit time, so anything time-derived is pinned to the source, and
+# SOURCE_COMMIT is HEAD's id, resolved once in the original checkout (a copy
+# has no .git to resolve it from), so both copies are of that one commit. A --dir is
 # removed and refilled, so one that is, or holds, the source tree is refused.
 # The calling make's command-line variables are passed to both builds, so a
 # BUILD_DIR the caller chose holds each copy's outputs (#473).
@@ -26,25 +28,36 @@ import subprocess
 import sys
 
 
-def commit_epoch(src):
-    out = subprocess.run(["git", "-C", src, "log", "-1", "--format=%ct", "HEAD"],
+def head_commit(src):
+    """HEAD's commit id in the original checkout, resolved once (review #1645
+    item 5): both copies are archived at it and both builds get it as
+    SOURCE_COMMIT, which a copy without .git cannot resolve for itself."""
+    out = subprocess.run(["git", "-C", src, "rev-parse", "--verify", "HEAD^{commit}"],
                          capture_output=True, text=True, check=True).stdout.strip()
-    if not out.isdigit():
-        raise SystemExit(f"repro_build: no commit time for HEAD in {src}: {out!r}")
+    if len(out) not in (40, 64) or any(c not in "0123456789abcdef" for c in out):
+        raise SystemExit(f"repro_build: no commit id for HEAD in {src}: {out!r}")
     return out
 
 
-def clean_copy(src, dst):
-    """Extract `git archive HEAD` of src into an empty dst."""
+def commit_epoch(src, rev="HEAD"):
+    out = subprocess.run(["git", "-C", src, "log", "-1", "--format=%ct", rev],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    if not out.isdigit():
+        raise SystemExit(f"repro_build: no commit time for {rev} in {src}: {out!r}")
+    return out
+
+
+def clean_copy(src, dst, rev="HEAD"):
+    """Extract `git archive <rev>` of src into an empty dst."""
     if os.path.lexists(dst):
         shutil.rmtree(dst)
     os.makedirs(dst)
-    archive = subprocess.Popen(["git", "-C", src, "archive", "--format=tar", "HEAD"],
+    archive = subprocess.Popen(["git", "-C", src, "archive", "--format=tar", rev],
                                stdout=subprocess.PIPE)
     subprocess.run(["tar", "-x", "-f", "-", "-C", dst], stdin=archive.stdout, check=True)
     archive.stdout.close()
     if archive.wait() != 0:
-        raise SystemExit(f"repro_build: git archive HEAD in {src} exited {archive.returncode}")
+        raise SystemExit(f"repro_build: git archive {rev} in {src} exited {archive.returncode}")
 
 
 def app_dir_arg(src, app_dir):
@@ -105,15 +118,15 @@ def forwarded_vars(makeflags):
     return words
 
 
-def build(make, tree, args, epoch):
+def build(make, tree, args, epoch, commit):
     # The sub-make is started here, not by make, so the caller's jobserver
     # descriptors are not inherited: drop the flags that name them.
     env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
     env["SOURCE_DATE_EPOCH"] = epoch
     # A command-line variable beats the environment in make, so the commit
-    # epoch also goes last on the command line, after any forwarded one.
+    # epoch and id also go last on the command line, after any forwarded one.
     run = subprocess.run([make, "-C", tree, "--no-print-directory"] + args
-                         + [f"SOURCE_DATE_EPOCH={epoch}"],
+                         + [f"SOURCE_COMMIT={commit}", f"SOURCE_DATE_EPOCH={epoch}"],
                          env=env, capture_output=True, text=True, check=False)
     if run.returncode != 0:
         tail = "\n".join((run.stdout + run.stderr).splitlines()[-30:])
@@ -160,14 +173,15 @@ def main(argv):
         app, in_copy = app_dir_arg(a.src, a.app_dir)
         args.append(f"APP_DIR={app}")
 
-    epoch = commit_epoch(a.src)
+    commit = head_commit(a.src)
+    epoch = commit_epoch(a.src, commit)
     images = []
     for d in a.dir:
-        clean_copy(a.src, d)
+        clean_copy(a.src, d, commit)
         if in_copy is not None and not os.path.isfile(os.path.join(d, in_copy, "app.mk")):
             raise SystemExit(f"repro_build: --app-dir {a.app_dir} has no committed app.mk "
                              f"(the copy is git archive HEAD)")
-        build(a.make, d, args, epoch)
+        build(a.make, d, args, epoch, commit)
         path = os.path.join(d, a.image)
         if not os.path.isfile(path):
             raise SystemExit(f"repro_build: make {' '.join(a.args)} built no {a.image} in {d}")
