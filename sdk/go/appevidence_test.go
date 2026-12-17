@@ -12,6 +12,9 @@ import (
 	"encoding/asn1"
 	"encoding/binary"
 	"math/big"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -395,5 +398,211 @@ func TestSecurityEventDigestRefusesAMalformedSubmods(t *testing.T) {
 			_, err = ApplicationEvidence(uccs)
 			require.ErrorAs(t, err, &ee)
 		})
+	}
+}
+
+// uccsVectorsH is the C header that pins the claims sets and certificates
+// src/caps writes; the version-3 tests read their bytes from it, not a copy.
+const uccsVectorsH = "../../testdata/uccs_vectors.h"
+
+// uccsVector returns the bytes of `#define <name> "..." "..."` in
+// testdata/uccs_vectors.h: the C string literals joined, \xNN escapes and
+// plain characters both, checked against <name>_LEN where there is one.
+func uccsVector(t *testing.T, name string) []byte {
+	t.Helper()
+	src, err := os.ReadFile(uccsVectorsH)
+	require.NoError(t, err)
+	lines := strings.Split(string(src), "\n")
+	var out []byte
+	found := false
+	var wantLen int64 = -1
+	for i, line := range lines {
+		if rest, ok := strings.CutPrefix(line, "#define "+name+"_LEN "); ok {
+			wantLen, err = strconv.ParseInt(strings.TrimSuffix(strings.TrimSpace(rest), "u"), 10, 32)
+			require.NoError(t, err)
+		}
+		rest, ok := strings.CutPrefix(line, "#define "+name+" ")
+		if !ok || found {
+			continue
+		}
+		found = true
+		for j := i; ; j++ {
+			text := lines[j]
+			if j == i {
+				text = rest
+			}
+			out = append(out, cStringBytes(t, text)...)
+			if !strings.HasSuffix(strings.TrimSpace(text), `\`) {
+				break
+			}
+		}
+	}
+	require.True(t, found, "%s: #define %s not found", uccsVectorsH, name)
+	if wantLen >= 0 {
+		require.Len(t, out, int(wantLen), "%s: %s is not %s_LEN bytes", uccsVectorsH, name, name)
+	}
+	return out
+}
+
+// cStringBytes returns the bytes of the C string literals on one line.
+func cStringBytes(t *testing.T, line string) []byte {
+	t.Helper()
+	var out []byte
+	in := false
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		switch {
+		case !in:
+			in = ch == '"'
+		case ch == '"':
+			in = false
+		case ch == '\\' && i+3 < len(line) && line[i+1] == 'x':
+			b, err := strconv.ParseUint(line[i+2:i+4], 16, 8)
+			require.NoError(t, err, "bad escape in %q", line)
+			out = append(out, byte(b))
+			i += 3
+		default:
+			require.NotEqual(t, byte('\\'), ch, "unexpected escape in %q", line)
+			out = append(out, ch)
+		}
+	}
+	return out
+}
+
+// v3File is one file-entry of the evidence CoSWID: {7: [1, hash], 24: name}.
+func v3File(name string, hash []byte) cmap {
+	return cmap{{7, []any{uint64(1), hash}}, {24, name}}
+}
+
+// buildV3 encodes a version-3 claims set in the device's key order with the
+// vector identity of base (nonce, ueid) and the given oemid, hwmodel and
+// evidence file item; tests vary those to reach each refusal.
+func buildV3(t *testing.T, oemid, hwmodel, file any) []byte {
+	t.Helper()
+	base := uccsVector(t, "TFWV_UCCS_V3_FW")
+	coswid := cmap{
+		{0, uccsVector(t, "TFWV_UCCS_V3_TAG_ID")},
+		{1, "tfw"},
+		{2, cmap{{31, "tfw"}, {33, uint64(1)}}},
+		{3, cmap{{17, file}}},
+		{12, uint64(0)},
+		{13, string(uccsVector(t, "TFWV_UCCS_V3_SWVER"))},
+	}
+	return enc(cmap{
+		{10, base[4:36]},
+		{256, base[40:57]},
+		{258, oemid},
+		{259, hwmodel},
+		{273, []any{[]any{uint64(258), enc(coswid)}}},
+	})
+}
+
+func TestBuildV3MatchesTheVersion3Vectors(t *testing.T) {
+	fw := v3File("fw", uccsVector(t, "TFWV_UCCS_FWHASH"))
+	app := v3File("app", uccsVector(t, "TFWV_UCCS_APPHASH"))
+	hw := uccsVector(t, "TFWV_UCCS_HWMODEL")
+	require.Equal(t, uccsVector(t, "TFWV_UCCS_V3_FW"), buildV3(t, uint64(29377), hw, fw))
+	require.Equal(t, uccsVector(t, "TFWV_UCCS_V3_FW_APP"), buildV3(t, uint64(29377), hw, []any{fw, app}))
+}
+
+func TestDeviceLayersReadsTheVersion3Vectors(t *testing.T) {
+	fwHash := [ApplicationEvidenceLen]byte(uccsVector(t, "TFWV_UCCS_FWHASH"))
+	appHash := [ApplicationEvidenceLen]byte(uccsVector(t, "TFWV_UCCS_APPHASH"))
+	fw := Layer{Name: "fw", Measurement: fwHash}
+	app := Layer{Name: "app", Measurement: appHash}
+	for _, tc := range []struct {
+		vector string
+		want   []Layer
+	}{
+		{"TFWV_UCCS_V3_FW", []Layer{fw}},
+		{"TFWV_UCCS_V3_FW_APP", []Layer{fw, app}},
+		{"TFWV_UCCS_V3_FW_APP_HSM", []Layer{fw, app}},
+	} {
+		t.Run(tc.vector, func(t *testing.T) {
+			got, err := DeviceLayers(uccsVector(t, tc.vector))
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.Layers)
+			require.Equal(t, uint64(29377), got.OEMID)
+			require.Equal(t, []byte("tfw-test"), got.HWModel)
+		})
+	}
+}
+
+func TestDeviceLayersReadsTheVersion3Certificates(t *testing.T) {
+	for _, name := range []string{"TFWV_UCCS_V3_FW", "TFWV_UCCS_V3_FW_APP"} {
+		uccs, err := AliasUCCS(uccsVector(t, strings.Replace(name, "UCCS", "ALIAS", 1)+"_CERT"))
+		require.NoError(t, err, name)
+		require.Equal(t, uccsVector(t, name), uccs, name)
+		_, err = DeviceLayers(uccs)
+		require.NoError(t, err, name)
+	}
+}
+
+func TestDeviceLayersRefusesVersions1And2(t *testing.T) {
+	for i, v := range [][]byte{[]byte(vectors.AppEvWithUccs), []byte(vectors.AppEvWithoutUccs), uccsV2} {
+		_, err := DeviceLayers(v)
+		require.ErrorIs(t, err, ErrBadFormat, "vector %d", i)
+		var e *EvidenceError
+		require.ErrorAs(t, err, &e, "vector %d", i)
+		require.Contains(t, e.Reason, "no oemid (258)", "vector %d", i)
+	}
+}
+
+func TestDeviceLayersRefusals(t *testing.T) {
+	fwHash := uccsVector(t, "TFWV_UCCS_FWHASH")
+	hw := uccsVector(t, "TFWV_UCCS_HWMODEL")
+	fw := v3File("fw", fwHash)
+	pen := uint64(29377)
+	for _, tc := range []struct {
+		name string
+		uccs []byte
+		why  string
+	}{
+		{"oemid a byte string", buildV3(t, []byte{0x72, 0xC1}, hw, fw), "oemid (258) is not an unsigned integer"},
+		{"hwmodel empty", buildV3(t, pen, []byte{}, fw), "hwmodel (259)"},
+		{"hwmodel text", buildV3(t, pen, "tfw-test", fw), "hwmodel (259)"},
+		{"hwmodel 33 bytes", buildV3(t, pen, make([]byte, 33), fw), "hwmodel (259)"},
+		{"array of one file", buildV3(t, pen, hw, []any{fw}), "fewer than two entries"},
+		{"file not an entry", buildV3(t, pen, hw, uint64(1)), "neither a file-entry"},
+		{"duplicate layer", buildV3(t, pen, hw, []any{fw, fw}), `layer "fw" appears twice`},
+		{"empty name", buildV3(t, pen, hw, v3File("", fwHash)), "file 0: not exactly"},
+		{"extra item", buildV3(t, pen, hw, cmap{{7, []any{uint64(1), fwHash}}, {24, "fw"}, {25, uint64(0)}}), "file 0: not exactly"},
+		{"sha-384 id", buildV3(t, pen, hw, cmap{{7, []any{uint64(7), fwHash}}, {24, "fw"}}), "file 0: hash-alg-id"},
+		{"short hash", buildV3(t, pen, hw, []any{fw, v3File("app", fwHash[:31])}), "file 1: hash-value is not 32 bytes"},
+		{"three-entry hash", buildV3(t, pen, hw, cmap{{7, []any{uint64(1), fwHash, uint64(0)}}, {24, "fw"}}), "file 0: hash is not"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := DeviceLayers(tc.uccs)
+			require.ErrorIs(t, err, ErrBadFormat)
+			var e *EvidenceError
+			require.ErrorAs(t, err, &e)
+			require.Contains(t, e.Reason, tc.why)
+		})
+	}
+}
+
+func TestApplicationEvidenceOnVersion3(t *testing.T) {
+	appHash := uccsVector(t, "TFWV_UCCS_APPHASH")
+	for _, name := range []string{"TFWV_UCCS_V3_FW_APP", "TFWV_UCCS_V3_FW_APP_HSM"} {
+		ev, err := ApplicationEvidence(uccsVector(t, name))
+		require.NoError(t, err, name)
+		require.Equal(t, appHash, ev[:], name)
+	}
+	// No application: version 3 never answers the firmware's hash as "app".
+	_, err := ApplicationEvidence(uccsVector(t, "TFWV_UCCS_V3_FW"))
+	require.ErrorIs(t, err, ErrBadFormat)
+	require.ErrorContains(t, err, `no "app" layer`)
+}
+
+func TestSecurityEventDigestOnVersion3(t *testing.T) {
+	dsd, ok, err := SecurityEventDigest(uccsVector(t, "TFWV_UCCS_V3_FW_APP_HSM"))
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, uccsV2A6, dsd)
+	for _, name := range []string{"TFWV_UCCS_V3_FW", "TFWV_UCCS_V3_FW_APP"} {
+		dsd, ok, err := SecurityEventDigest(uccsVector(t, name))
+		require.NoError(t, err, name)
+		require.False(t, ok, name)
+		require.Nil(t, dsd, name)
 	}
 }

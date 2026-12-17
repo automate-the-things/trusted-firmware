@@ -64,7 +64,10 @@ func AliasUCCS(der []byte) ([]byte, error) {
 // the claims set uccs: the value of the one sha-256 hash-entry of the one file,
 // "app", in the evidence CoSWID of the one [258, CoSWID] entry. The claims set
 // is version 1 or version 2 (eat_profile 265 and submods 266 beside 273, see
-// SecurityEventDigest); either answers the same 32 bytes.
+// SecurityEventDigest); either answers the same 32 bytes. A version-3 claims
+// set (oemid 258 present) answers its "app" layer, as DeviceLayers reads it,
+// and one without an "app" layer is an *EvidenceError: version 3 never puts
+// the firmware's hash in the application's place.
 //
 // The bytes are opaque. Which bytes they are is the device's choice: those a
 // running application supplied through tfw_app_evidence, or, where none did,
@@ -78,6 +81,9 @@ func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error) {
 	c, err := readClaims(uccs)
 	if err != nil {
 		return out, err
+	}
+	if _, v3 := c.claims[claimOEMID]; v3 {
+		return c.appLayer()
 	}
 	meas, ok := c.claims[claimMeasurements]
 	if !ok {
@@ -172,7 +178,7 @@ type uccsClaims struct {
 	a6     []byte
 }
 
-// readClaims decodes a version-1 or version-2 claims set. The generic decoder
+// readClaims decodes a version-1, version-2 or version-3 claims set. The generic decoder
 // takes no text-keyed map and no negative integer, which only submods holds,
 // so the top-level map is walked here and submods read by its one shape.
 func readClaims(uccs []byte) (uccsClaims, error) {
