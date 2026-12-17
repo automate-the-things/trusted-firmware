@@ -19,7 +19,9 @@ endif
 # Version 3's build-written headers (mk/firmware.mk), which these objects
 # include through alias_tmpl.h and which this rule has no .d to find: before
 # they compile, and again whenever their bytes change. The id header reaches
-# alias_tmpl_v3.o alone.
+# alias_tmpl_v3.o alone. Outside the image directory's lock the benchmark's
+# ELF is built by a make under it (mk/firmware.mk, ALIAS_V3_LOCKED_MAKE), so
+# these objects read the headers while no firmware build rewrites them.
 ifeq ($(ALIAS_UCCS_V3),1)
 $(BENCH_OBJS): $(ALIAS_V3_LAYOUT_H)
 $(BENCH_DIR)/src/caps/alias_tmpl_v3.o: $(ALIAS_V3_ID_H)
@@ -28,8 +30,13 @@ $(BENCH_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(FW_CFLAGS) -frandom-seed=$(notdir $<) -c -o $@ $<
 
+ifeq ($(ALIAS_V3_OUTER),)
 $(BENCH_TARGET).elf: $(BENCH_OBJS)
 	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(BENCH_OBJS)
+else
+$(BENCH_TARGET).elf: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+endif
 
 # The harness.
 BENCH_HARNESS_SRCS := test/integration/simavr/bench_harness.c \

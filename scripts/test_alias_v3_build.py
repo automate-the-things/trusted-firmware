@@ -9,12 +9,14 @@
 # cannot carry version 3 (v1, TF-M, ESP-IDF) are refused. Builds the
 # ATmega2560 in a temporary build directory, so it needs make and avr-gcc.
 
+import fcntl
 import glob
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -283,6 +285,38 @@ class AliasV3BuildTest(unittest.TestCase):
             self.assertFalse(os.path.exists(p), p)
         with open(kept) as f:
             self.assertEqual("planted\n", f.read(), "a v1 build removed a file it did not make")
+
+    def test_auxiliary_images_wait_for_the_image_lock(self):
+        # Review #1645 round 4 item 1: the bench images that compile with
+        # FW_CFLAGS read the layout header, so outside the lock they are built
+        # under the firmware image directory's lock: while a firmware build
+        # holds it, they neither write the header nor compile.
+        d = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        bench = self._make("bench-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        probe = self._make("wiznet-probe-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        os.makedirs(d)
+        for target in (os.path.join(bench, "agbench.elf"),
+                       os.path.join(probe, "wiznet-probe.hex")):
+            if os.path.exists(self._layout(d)):
+                os.unlink(self._layout(d))
+            with open(os.path.join(d, "build.lock"), "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                p = subprocess.Popen(
+                    [_MAKE, "-s", "--no-print-directory", "-C", _REPO,
+                     "BUILD_DIR=" + self.build, _BOARD, "ALIAS_UCCS_V3=1", target],
+                    env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                try:
+                    time.sleep(3)
+                    self.assertIsNone(p.poll(), target + " did not wait for the lock")
+                    self.assertFalse(os.path.exists(self._layout(d)),
+                                     target + " wrote the layout header outside the lock")
+                    self.assertFalse(os.path.exists(target), target)
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                    out = p.communicate(timeout=900)[0]
+            self.assertEqual(0, p.returncode, out)
+            self.assertTrue(os.path.exists(target), target)
+            self.assertTrue(os.path.exists(self._layout(d)))
 
     def test_bench_objects_wait_for_the_header(self):
         d = self._make("bench-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
