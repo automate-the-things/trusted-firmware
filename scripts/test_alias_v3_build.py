@@ -136,16 +136,28 @@ class AliasV3BuildTest(unittest.TestCase):
         return ref_coswid.read_id_header(h)[0]
 
     def test_identity_is_what_is_built_not_where(self):
-        # Two checkouts of one tree in two directories, each with its own
-        # build directory, agree; a transitively included header's byte, the
-        # link flags and the revision each move the tag-id.
+        # Review #1645 item 1: the tag-id is a digest of what is built. Two
+        # checkouts of one tree in two directories, each with its own build
+        # directory, build the same objects (they hold no path) and agree; a
+        # source revision that changes no byte built does not move it; the
+        # link flags and a byte of a header alias_tmpl_v3.c reads each do.
         rev = "SOURCE_COMMIT=" + "1" * 40
         a, b = self._checkout("one"), self._checkout("two")
-        ida = self._tag_id(rev, repo=a, build=os.path.join(self.build, "ba"))
-        self.assertEqual(ida, self._tag_id(rev, repo=b, build=os.path.join(self.build, "bb")),
+        ba, bb = os.path.join(self.build, "ba"), os.path.join(self.build, "bb")
+        ida = self._tag_id(rev, repo=a, build=ba)
+        self.assertEqual(ida, self._tag_id(rev, repo=b, build=bb),
                          "two checkouts of one tree got different tag-ids")
-        self.assertNotEqual(ida, self._tag_id("SOURCE_COMMIT=" + "2" * 40, repo=b,
-                                              build=os.path.join(self.build, "bc")))
+        objs = [os.path.relpath(o, ba) for o in
+                glob.glob(os.path.join(ba, "**", "*.o"), recursive=True)]
+        self.assertGreater(len(objs), 10)
+        for rel in objs:
+            with open(os.path.join(ba, rel), "rb") as fa, open(os.path.join(bb, rel), "rb") as fb:
+                self.assertEqual(fa.read(), fb.read(), rel + " differs between two checkouts")
+            with open(os.path.join(ba, rel), "rb") as fa:
+                self.assertNotIn(a.encode(), fa.read(), rel + " holds the checkout's path")
+        self.assertEqual(ida, self._tag_id("SOURCE_COMMIT=" + "2" * 40, repo=b,
+                                           build=os.path.join(self.build, "bc")),
+                         "a revision that changes no byte built moved the tag-id")
         self.assertNotEqual(ida, self._tag_id(rev, "ARCH_LDFLAGS=-mmcu=atmega2560 -Os", repo=b,
                                               build=os.path.join(self.build, "bd")))
         with open(os.path.join(b, "src", "caps", "alias_tmpl_v3_der.h"), "a") as f:
@@ -153,13 +165,19 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertNotEqual(ida, self._tag_id(rev, repo=b, build=os.path.join(self.build, "be")),
                             "a transitively included header did not reach the tag-id")
 
-    def test_an_empty_source_revision_fails(self):
-        h, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "SOURCE_COMMIT=", ok=False)
-        self.assertNotEqual(0, p.returncode)
-        self.assertFalse(os.path.exists(h))
-        self.assertIn("SOURCE_COMMIT is empty", p.stderr)
-        for d in self._v3_dirs():
-            self.assertFalse(os.path.exists(self._header(d)))
+    def test_the_id_header_follows_every_other_object(self):
+        # Review #1645 item 1: step one compiles every object but
+        # alias_tmpl_v3.o, step two writes the header from them, so the
+        # header is never older than an object it digests and the template
+        # object is never older than the header.
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        h = os.stat(self._header(d)).st_mtime_ns
+        tmpl = os.path.join(d, "src", "caps", "alias_tmpl_v3.o")
+        for o in glob.glob(os.path.join(d, "**", "*.o"), recursive=True):
+            if o != tmpl:
+                self.assertLessEqual(os.stat(o).st_mtime_ns, h, o)
+        self.assertGreaterEqual(os.stat(tmpl).st_mtime_ns, h)
 
     def test_the_claims_version_is_a_path_component(self):
         v1 = self._make("firmware-dir", _BOARD).stdout.strip()
@@ -206,6 +224,24 @@ class AliasV3BuildTest(unittest.TestCase):
                          if os.stat(o).st_mtime_ns != before[o])
         self.assertEqual([os.path.join("src", "caps", "alias_tmpl_v3.o")], rebuilt)
 
+    def _built_tag_id(self, build):
+        (path,) = glob.glob(os.path.join(build, "atmega2560", "uccs-v3", "*",
+                                         "alias-v3", "alias_v3_id.h"))
+        return ref_coswid.read_id_header(path)[0]
+
+    def test_the_app_digest_moves_the_tag_id(self):
+        # Review #1645 item 1: the validated effective application digest is
+        # part of the identity: two references for one application's code
+        # give two tag-ids.
+        app = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        ids = []
+        for n, ref in enumerate(("ab" * 32, "cd" * 32)):
+            b = os.path.join(self.build, "app%d" % n)
+            self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", app, "APP_EVIDENCE_REF=" + ref,
+                       build=b)
+            ids.append(self._built_tag_id(b))
+        self.assertNotEqual(ids[0], ids[1])
+
     def _hex(self, build):
         (path,) = glob.glob(os.path.join(build, "atmega2560", "uccs-v3", "*",
                                          "trusted-firmware.hex"))
@@ -221,6 +257,7 @@ class AliasV3BuildTest(unittest.TestCase):
         inc = os.path.join(self.build, "inc")
         self._make("firmware", *base, build=inc)
         old = self._hex(inc)
+        old_id = self._built_tag_id(inc)
         for n, change in enumerate((
                 "F_CPU=8000000",
                 "ARCH_UECC_CFLAGS=-DuECC_WORD_SIZE=1 -DuECC_SQUARE_FUNC=1")):
@@ -231,6 +268,11 @@ class AliasV3BuildTest(unittest.TestCase):
                 self.assertNotEqual(old, self._hex(inc), change + " left the image as it was")
                 self.assertEqual(self._hex(clean), self._hex(inc),
                                  "the incremental build is not the clean one after " + change)
+                # Item 1: the objects changed, so the tag-id did, and the
+                # incremental and the clean build agree on it.
+                self.assertNotEqual(old_id, self._built_tag_id(inc),
+                                    change + " left the tag-id as it was")
+                self.assertEqual(self._built_tag_id(clean), self._built_tag_id(inc))
 
     def test_one_build_at_a_time_in_an_image_directory(self):
         # Review #1645 item 3: make firmware waits for the image directory's

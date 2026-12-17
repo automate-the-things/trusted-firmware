@@ -87,16 +87,26 @@ def input_key(path, roots=()):
     return p
 
 
-def build_tag_name(name, identity, files=(), roots=(), skip=()):
+def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=()):
     """The build's tag name: name, then a SHA-256 over the build's identity
-    text and, for each file in files, its name (input_key) and its bytes, so
-    two images that differ in any of them get different tag-ids even where
-    board, tier, application and version agree. A file that does not exist (a
-    header the dependency scan could not find) is digested by its name alone;
-    a path in skip (the header being written), or a missing file of its name
-    (what -MG names before the header's first write), is left out."""
+    text, then each file in ordered (the image's compiled objects, in link
+    order: each must exist) by its name (input_key) and bytes in the order
+    given, then, for each file in files, its name and its bytes in name order,
+    so two images that differ in any of them get different tag-ids even where
+    board, tier, application and version agree. A file in files that does not
+    exist (a header the dependency scan could not find) is digested by its
+    name alone; a path in skip (the header being written), or a missing file
+    of its name (what -MG names before the header's first write), is left
+    out."""
     h = hashlib.sha256()
     h.update(len(identity.encode()).to_bytes(4, "big") + identity.encode())
+    h.update(len(ordered).to_bytes(4, "big"))
+    for path in ordered:
+        key = input_key(path, roots)
+        with open(path, "rb") as f:
+            data = f.read()
+        h.update(len(key.encode()).to_bytes(4, "big") + key.encode()
+                 + len(data).to_bytes(4, "big") + data)
     skip_names = {os.path.basename(p) for p in skip}
     skip = {os.path.abspath(p) for p in skip}
     keyed = {}
@@ -343,6 +353,9 @@ def main(argv=None):
                          "build's identity text, digested into the tag name")
     ap.add_argument("--identity-file", action="append", default=[], metavar="FILE",
                     help="with --id-header: a file whose bytes are part of the build's identity")
+    ap.add_argument("--object", action="append", default=[], metavar="FILE",
+                    help="with --id-header: a compiled object of the image, in link order, "
+                         "whose name and bytes are part of the build's identity")
     ap.add_argument("--inputs", metavar="FILE",
                     help="with --id-header: a make dependency list (cc -MM -MG) whose "
                          "prerequisites' names and bytes are part of the build's identity")
@@ -407,7 +420,8 @@ def main(argv=None):
                 # this output, the layout header's bytes are the version's
                 # and the layer set's, both already in the name.
                 layout = os.path.join(os.path.dirname(a.id_header), "alias_v3_layout.h")
-                name = build_tag_name(name, identity, files, roots, skip=[a.id_header, layout])
+                name = build_tag_name(name, identity, files, roots, skip=[a.id_header, layout],
+                                      ordered=a.object)
             except OSError as e:
                 print(f"ref_coswid: {e}", file=sys.stderr)
                 return 2
