@@ -108,6 +108,49 @@ class AliasV3BuildTest(unittest.TestCase):
         with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
             self.assertIn(b"0.4.1-test", f.read())
 
+    def _embedded_tag_id(self, d):
+        # The tag-id the shipped image carries: the template's v3_tag_id, at
+        # the address and size the ELF's symbol table gives, read out of the
+        # HEX a programmer flashes.
+        elf = os.path.join(d, "trusted-firmware.elf")
+        syms = subprocess.run([_AVR[:-3] + "nm", "-S", "--defined-only", elf],
+                              capture_output=True, text=True, check=True).stdout.split("\n")
+        (addr, size), = [(int(f[0], 16), int(f[1], 16)) for f in map(str.split, syms)
+                         if len(f) == 4 and f[3].split(".")[0] == "v3_tag_id"]
+        self.assertEqual(16, size)
+        image = {}
+        base = 0
+        with open(os.path.join(d, "trusted-firmware.hex"), encoding="ascii") as f:
+            for line in f:
+                rec = bytes.fromhex(line.strip()[1:])
+                n, off, kind, data = rec[0], int.from_bytes(rec[1:3], "big"), rec[3], rec[4:4 + rec[0]]
+                if kind == 0:
+                    for i in range(n):
+                        image[base + off + i] = data[i]
+                elif kind == 2:
+                    base = int.from_bytes(data, "big") << 4
+                elif kind == 4:
+                    base = int.from_bytes(data, "big") << 16
+        return bytes(image[addr + i] for i in range(size))
+
+    def test_the_shipped_image_embeds_the_header_and_reference_tag_id(self):
+        # Review #1645 round 3 item 5: the tag-id in the linked image is the
+        # header's and the reference's, and two images built from different
+        # inputs embed different ones.
+        got = []
+        for n, version in enumerate(("0.4.0-alpha", "0.4.1-test")):
+            b = os.path.join(self.build, "img%d" % n)
+            self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version, build=b)
+            (d,) = glob.glob(os.path.join(b, "atmega2560", "uccs-v3", "*"))
+            embedded = self._embedded_tag_id(d)
+            tag_id, _ = ref_coswid.read_id_header(self._header(d))
+            self.assertEqual(tag_id, embedded, "the image does not embed the header's tag-id")
+            with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
+                self.assertIn(b"\x50" + embedded, f.read(),
+                              "the reference does not carry the image's tag-id")
+            got.append(embedded)
+        self.assertNotEqual(got[0], got[1], "two images with different inputs embed one tag-id")
+
     def test_a_failing_measurement_publishes_nothing(self):
         self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
         (d,) = self._v3_dirs()
@@ -299,23 +342,34 @@ class AliasV3BuildTest(unittest.TestCase):
         # Review #1645 item 3: make firmware waits for the image directory's
         # lock and holds it through the HEX and its reference, so a build
         # with another VERSION cannot pair its header with this one's image.
+        # Round 3 item 3: so does every other target that reaches the image
+        # (size-check, provenance-one, flash, the simavr runs) and the
+        # image's files asked for by name; each leaves the pair behind.
         import fcntl
         d = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
-        os.makedirs(d)
-        with open(os.path.join(d, "build.lock"), "w") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            p = subprocess.Popen(
-                [_MAKE, "-s", "--no-print-directory", "-C", _REPO, "BUILD_DIR=" + self.build,
-                 "firmware", _BOARD, "ALIAS_UCCS_V3=1"],
-                env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-            self.addCleanup(lambda: p.poll() is None and p.kill())
-            with self.assertRaises(subprocess.TimeoutExpired):
-                p.wait(timeout=5)
-            self.assertFalse(os.path.exists(self._header(d)), "a build ran beside the lock's holder")
-        out, _ = p.communicate(timeout=900)
-        self.assertEqual(0, p.returncode, out)
-        for name in ("trusted-firmware.hex", "trusted-firmware.coswid"):
-            self.assertTrue(os.path.exists(os.path.join(d, name)), name)
+        hexfile = os.path.join(d, "trusted-firmware.hex")
+        for goal in ("firmware", "size-check", "provenance-one", hexfile):
+            with self.subTest(goal=goal):
+                shutil.rmtree(d, ignore_errors=True)
+                os.makedirs(d)
+                with open(os.path.join(d, "build.lock"), "w") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    p = subprocess.Popen(
+                        [_MAKE, "-s", "--no-print-directory", "-C", _REPO,
+                         "BUILD_DIR=" + self.build, goal, _BOARD, "ALIAS_UCCS_V3=1",
+                         "SOURCE_COMMIT=" + "1" * 40],
+                        env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    self.addCleanup(lambda p=p: p.poll() is None and p.kill())
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        p.wait(timeout=5)
+                    self.assertFalse(os.path.exists(self._header(d)),
+                                     goal + " ran beside the lock's holder")
+                    self.assertFalse(glob.glob(os.path.join(d, "**", "*.o"), recursive=True),
+                                     goal + " compiled beside the lock's holder")
+                out, _ = p.communicate(timeout=900)
+                self.assertEqual(0, p.returncode, out)
+                for name in ("trusted-firmware.hex", "trusted-firmware.coswid"):
+                    self.assertTrue(os.path.exists(os.path.join(d, name)), goal + ": " + name)
 
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses

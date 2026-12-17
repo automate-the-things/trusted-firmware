@@ -569,15 +569,24 @@ $(ALIAS_V3_LAYOUT_H): FORCE
 # under the directory's lock (scripts/build_lock.py), held from the header
 # through the publication of the HEX and its reference. The make that holds it
 # says so with the lock's path (TFW_ALIAS_V3_LOCKED), so a make it starts for
-# another image's directory takes that one's. A target asked for by its file
-# name (an object, the header) is built without the lock.
+# another image's directory takes that one's. Every other target that reaches
+# the image (flash, size-check, bench-run, integration-test-simavr, the boot
+# harness runs, provenance-one; review #1645 round 3) reaches it through its
+# files: outside the lock, the ELF, the HEX, the reference and the id header
+# have one rule, which runs `make firmware` under the lock, so they are built
+# and published as a pair there and never beside it. Their own rules (below
+# and mk/release.mk) are the locked make's alone. An object asked for by its
+# file name is built without the lock.
 ALIAS_V3_LOCK := $(FW_DIR)/build.lock
+ALIAS_V3_LOCKED_MAKE = TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts/build_lock.py \
+  '$(ALIAS_V3_LOCK)' $(MAKE) --no-print-directory
 ifneq ($(TFW_ALIAS_V3_LOCKED),$(ALIAS_V3_LOCK))
 ALIAS_V3_OUTER := 1
 .PHONY: firmware coswid-ref
 firmware coswid-ref:
-	@TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts/build_lock.py '$(ALIAS_V3_LOCK)' \
-	   $(MAKE) --no-print-directory $@
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+$(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) firmware
 else
 firmware: $(TARGET).coswid
 endif
@@ -741,12 +750,16 @@ $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_
 $(FW_LDFLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 
+# Under ALIAS_UCCS_V3=1 outside the image directory's lock, the ELF, the HEX
+# and the id header are built by the rule above, under it.
+ifeq ($(ALIAS_V3_OUTER),)
 $(TARGET).elf: $(FW_OBJS) $(APP_FW_OBJS) $(APP_FW_CONFIG) $(FW_LDFLAGS_STAMP)
 	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(FW_OBJS) $(APP_FW_OBJS) $(TFM_NS_LIBS)
+endif
 
 # Version 3's second step (above, ALIAS_V3_IDENTITY): the id header after
 # every object it does not reach, from their bytes in link order.
-ifeq ($(ALIAS_UCCS_V3),1)
+ifeq ($(ALIAS_UCCS_V3)$(ALIAS_V3_OUTER),1)
 ALIAS_V3_ID_OBJS := $(filter-out $(ALIAS_V3_ID_OBJ),$(FW_OBJS)) $(APP_FW_OBJS)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_IDENTITY = $(ALIAS_V3_IDENTITY)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
@@ -772,8 +785,10 @@ endif
 
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.
 FW_HEX_FLAGS := -O ihex -R .eeprom
+ifeq ($(ALIAS_V3_OUTER),)
 $(TARGET).hex: $(TARGET).elf
 	@$(ARCH_OBJCOPY) $(FW_HEX_FLAGS) $< $@
+endif
 
 ## firmware-matrix: build EVERY board and crypto tier, as CI does
 BOARD_TIERS     ?= soft atecc608a

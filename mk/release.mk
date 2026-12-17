@@ -58,6 +58,8 @@ endif
 # timestamp covers. ref_coswid.py rewrites the file only when its bytes change, and any refusal
 # removes it, so a stale reference is never left beside an image it no longer describes.
 # APP_EVIDENCE_REF reaches the generator through the environment, never a shell's quotes.
+# Outside the lock, mk/firmware.mk's rule builds the file under it.
+ifeq ($(ALIAS_V3_OUTER),)
 $(TARGET).coswid: export TFW_APP_EVIDENCE_REF = $(APP_EVIDENCE_REF)
 $(TARGET).coswid: $(TARGET).hex $(ALIAS_V3_ID_H) FORCE
 	@$(if $(APP_NAME),if [ -z "$$TFW_APP_EVIDENCE_REF" ]; then echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; rm -f $@; exit 1; fi)
@@ -65,6 +67,7 @@ $(TARGET).coswid: $(TARGET).hex $(ALIAS_V3_ID_H) FORCE
 	 set -- $$meas; \
 	 $(REF_COSWID) --from-header $(ALIAS_V3_ID_H) --layer "fw=$$1" \
 	   $(if $(APP_NAME),--layer "app=$$TFW_APP_EVIDENCE_REF") --out $@ || { rm -f $@; exit 1; }
+endif
 else
 coswid-ref:
 	@echo "coswid-ref: this image mints the version-$(if $(HSM_DEFS),2,1) claims set (ALIAS_UCCS_V3=0), whose evidence no reference CoSWID matches: build with ALIAS_UCCS_V3=1"; exit 1
