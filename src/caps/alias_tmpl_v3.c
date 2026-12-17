@@ -17,6 +17,7 @@
  * The pinned vectors in test/unit/test_csr_v3.c hold the bytes still.
  */
 
+#include <stddef.h>
 #include "alias.h"
 #include "alias_tmpl.h"
 #include "tmpl.h"

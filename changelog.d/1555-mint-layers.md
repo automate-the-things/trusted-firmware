@@ -1,0 +1,4 @@
+### Added
+
+- **The alias mint fills the version-3 claims set** (row `manifest-device-layers`, #1555 slice 3): an image built with `ALIAS_UCCS_V3=1` links `src/caps/alias_tmpl_v3.c`, whose certificate carries the claims-layout ADR's set: one evidence file per layer (`"fw"`, and `"app"` for an image with an application), oemid (PEN 29377) and hwmodel. The application's evidence is its own `"app"` layer, 32 zero bytes when it supplies none, never the firmware's hash. An image with an application carries the extensions in the `0x82` form; versions 1 and 2 are unchanged byte for byte. `test/unit/test_csr_v3.c` pins both certificates.
+- **`make coswid-ref`** writes each layer's reference CoSWID (RFC 9393, a `payload` with that layer's file-entry) next to the image: `trusted-firmware.fw.coswid` from the measurement tfw-boot takes, and `trusted-firmware.app.coswid` from the `APP_EVIDENCE_REF` an application's `app.mk` names (`scripts/ref_coswid.py`).

@@ -33,6 +33,26 @@ FWHASH ?= python3 -B scripts/fwhash.py
 FWHASH_BASE ?= 0
 FWHASH_SIZE ?= $(FLASH_TOTAL)
 
+## coswid-ref: each layer's reference CoSWID next to the image (#1555): $(TARGET).fw.coswid, and $(TARGET).app.coswid for an application that names APP_EVIDENCE_REF
+# "fw" is the measurement tfw-boot takes (the provenance manifest's fwhash_sha256); "app" is the
+# application's own evidence, opaque to the build, so its reference is the 64 hex digits the
+# application's app.mk names as APP_EVIDENCE_REF. An application that names none gets no "app"
+# file, and the build says so: no file is better than one a Verifier would match against nothing.
+REF_COSWID ?= python3 -B scripts/ref_coswid.py
+.PHONY: coswid-ref
+coswid-ref: $(TARGET).hex
+	@set -- $$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || exit 1; \
+	 $(REF_COSWID) --fs-name fw --digest $$1 --out $(TARGET).fw.coswid || exit 1; \
+	 echo "coswid-ref: $(TARGET).fw.coswid"
+ifneq ($(APP_NAME),)
+ifneq ($(APP_EVIDENCE_REF),)
+	@$(REF_COSWID) --fs-name app --digest $(APP_EVIDENCE_REF) --out $(TARGET).app.coswid && \
+	 echo "coswid-ref: $(TARGET).app.coswid"
+else
+	@echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no app layer reference"
+endif
+endif
+
 provenance-one: $(TARGET).elf $(TARGET).hex
 	@mkdir -p $(REL_DIR)
 	@if [ -z "$(SOURCE_COMMIT)" ]; then 	  echo "provenance: SOURCE_COMMIT is empty and no .git is reachable."; 	  echo "  A manifest that cannot name its source cannot be rebuilt from, which is"; 	  echo "  the only thing it is for. Pass it: make provenance SOURCE_COMMIT=\$$(git rev-parse HEAD)"; 	  exit 1; 	fi
