@@ -642,7 +642,25 @@ $(FW_DIR)/src/hal/cortex-m/rp2350/hal_eeprom.o: FW_CFLAGS += -Iboot/hal/cortex-m
 # The MCXN947's ELS provider reads tfw-boot's boot_els.h, which includes the SoC's ELS driver header, els.h, by its own name, as tfw-boot's build reaches it.
 $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 
-$(FW_DIR)/%.o: %.c
+# Each object depends on a stamp of the flags it is really compiled with
+# (#1555 review 3, item 2): the compiler and its FW_CFLAGS, the target-specific
+# ones above included (a stamp is a prerequisite of its one object, so it sees
+# that object's FW_CFLAGS: uECC.o's FW_UECC_CFLAGS, a rename's -D). The stamp is
+# rewritten only when its text changes, and it is a normal prerequisite, so a
+# changed flag (F_CPU, a micro-ecc option) recompiles the objects it reaches
+# and an incremental build equals a clean one. The flags reach the stamp through
+# the environment, never a shell's quotes.
+define FLAGS_STAMP
+@mkdir -p $(dir $@)
+@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_STAMP_FLAGS" > "$$t" && \
+ if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+endef
+.PRECIOUS: $(FW_DIR)/%.cflags
+$(FW_DIR)/%.cflags: export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_CFLAGS)
+$(FW_DIR)/%.cflags: FORCE
+	$(FLAGS_STAMP)
+
+$(FW_DIR)/%.o: %.c $(FW_DIR)/%.cflags
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
 
@@ -684,7 +702,13 @@ $(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP)
 -include $(APP_FW_OBJS:.o=.d)
 endif
 
-$(TARGET).elf: $(FW_OBJS) $(APP_FW_OBJS) $(APP_FW_CONFIG)
+# The link's own flags the same way: a changed link flag relinks.
+FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
+$(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
+$(FW_LDFLAGS_STAMP): FORCE
+	$(FLAGS_STAMP)
+
+$(TARGET).elf: $(FW_OBJS) $(APP_FW_OBJS) $(APP_FW_CONFIG) $(FW_LDFLAGS_STAMP)
 	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(FW_OBJS) $(APP_FW_OBJS) $(TFM_NS_LIBS)
 
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.

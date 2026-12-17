@@ -182,6 +182,32 @@ class AliasV3BuildTest(unittest.TestCase):
         self._make("firmware", _BOARD, *app, "APP_CFLAGS=-DTFW_TEST_FLAG=2")
         self.assertNotEqual(m, os.stat(obj).st_mtime_ns, "a changed APP_CFLAGS kept the old object")
 
+    def _hex(self, build):
+        (path,) = glob.glob(os.path.join(build, "atmega2560", "uccs-v3", "*",
+                                         "trusted-firmware.hex"))
+        with open(path, "rb") as f:
+            return f.read()
+
+    def test_an_incremental_build_equals_a_clean_one(self):
+        # Review #1645 item 2: each object depends on a stamp of the flags it
+        # is really compiled with, so a changed F_CPU (every object) or a
+        # changed micro-ecc option (uECC.o's own flags only) recompiles what
+        # it reaches, and the incremental image is the clean one's.
+        base = (_BOARD, "ALIAS_UCCS_V3=1", "SOURCE_COMMIT=" + "1" * 40)
+        inc = os.path.join(self.build, "inc")
+        self._make("firmware", *base, build=inc)
+        old = self._hex(inc)
+        for n, change in enumerate((
+                "F_CPU=8000000",
+                "ARCH_UECC_CFLAGS=-DuECC_WORD_SIZE=1 -DuECC_SQUARE_FUNC=1")):
+            with self.subTest(change=change):
+                self._make("firmware", *base, change, build=inc)
+                clean = os.path.join(self.build, "clean%d" % n)
+                self._make("firmware", *base, change, build=clean)
+                self.assertNotEqual(old, self._hex(inc), change + " left the image as it was")
+                self.assertEqual(self._hex(clean), self._hex(inc),
+                                 "the incremental build is not the clean one after " + change)
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.
