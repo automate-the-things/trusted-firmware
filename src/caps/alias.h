@@ -116,6 +116,7 @@ tfw_status_t tfw_alias_measurement_for(const uint8_t *b,
  * Version 3's counterpart for ATTEST_CSR: points p's layer_fw, layer_app and
  * hwmodel at the values the certificate last minted for the nonce b carried,
  * kept from that mint, and refuses exactly as tfw_alias_measurement_for does.
+ * An image on version 1 or 2 keeps no layers, and gets the three NULL.
  */
 tfw_status_t tfw_alias_layers_for(const uint8_t *b, tfw_alias_parts_t *p);
 
