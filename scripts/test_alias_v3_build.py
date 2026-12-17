@@ -574,6 +574,40 @@ class AliasV3BuildTest(unittest.TestCase):
                 for name in ("trusted-firmware.hex", "trusted-firmware.coswid"):
                     self.assertTrue(os.path.exists(os.path.join(d, name)), goal + ": " + name)
 
+    def test_the_image_lock_is_held_while_the_image_is_read(self):
+        # Review #1645 round 5: flash, provenance-one and size-check read the
+        # image's files after they are built; outside the lock each runs
+        # under it, so another build cannot replace a file between the reads.
+        # The tool each one runs (the programmer, the measurement, the size
+        # reader) is wrapped in a check that the image directory's lock is
+        # held by another process while it runs, and refuses otherwise.
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        lockfile = os.path.join(d, "build.lock")
+        check = os.path.join(self.build, "lockcheck.py")
+        with open(check, "w") as f:
+            f.write("import fcntl, os, sys\n"
+                    "with open(sys.argv[1]) as f:\n"
+                    "    try:\n"
+                    "        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                    "    except BlockingIOError:\n"
+                    "        os.execvp(sys.argv[2], sys.argv[2:])\n"
+                    "sys.exit('lockcheck: run outside the image lock')\n")
+        held = sys.executable + " -B " + check + " " + lockfile + " "
+        p = subprocess.run(held.split() + ["true"], capture_output=True, text=True)
+        self.assertNotEqual(0, p.returncode, "the check passed with no lock held")
+        flashed = os.path.join(self.build, "flashed")
+        for goal, var, want in (
+                ("flash", "ARCH_FLASH=" + held + "touch " + flashed, flashed),
+                ("provenance-one", "FWHASH=" + held + "python3 -B scripts/fwhash.py",
+                 os.path.join(self.build, "release", "atmega2560-auto.json")),
+                ("size-check", "ARCH_SIZE=" + held + "avr-size", None)):
+            with self.subTest(goal=goal):
+                p = self._make(goal, _BOARD, "ALIAS_UCCS_V3=1", var, "SOURCE_COMMIT=" + "1" * 40)
+                self.assertNotIn("lockcheck", p.stdout + p.stderr)
+                if want:
+                    self.assertTrue(os.path.exists(want), want)
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.
