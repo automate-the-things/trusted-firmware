@@ -1072,7 +1072,6 @@ func TestVersion3Items(t *testing.T) {
 	hw := uccsVector(t, "TFWV_UCCS_HWMODEL")
 	fw, app := v3File("fw", fwHash), v3File("app", appHash)
 	a6 := insert(266, rawCBOR(append([]byte{0xA1, 0x62, 'a', '6'}, uccsV2A6...)))
-	noRoot := then(without(258), without(259))
 	swap01 := func(c cmap) cmap { return append(cmap{c[1], c[0]}, c[2:]...) }
 	evidence := func(items cmap) func(cmap) cmap { return with(3, items) }
 	type row struct {
@@ -1103,14 +1102,6 @@ func TestVersion3Items(t *testing.T) {
 		both("hwmodel (259)", "missing", fw, nil, without(259), "hwmodel (259)"),
 		both("hwmodel (259)", "7 bytes", fw, nil, with(259, hw[:7]), "hwmodel (259)"),
 		both("hwmodel (259)", "text", fw, nil, with(259, "tfw-test"), "hwmodel (259)"),
-		{item: "oemid and hwmodel", name: "both missing, file array", file: []any{fw, app}, claims: noRoot,
-			dl: "no oemid (258)", sed: "without oemid (258) and hwmodel (259)"},
-		{item: "oemid and hwmodel", name: "both missing, one fw file", file: fw, claims: noRoot,
-			dl: "no oemid (258)", sed: "without oemid (258) and hwmodel (259)"},
-		// Without the root the set is version 1 or 2, and neither writes
-		// software-version (13): coswid() in src/caps/uccs.c.
-		{item: "oemid and hwmodel", name: "both missing, one app file", file: app, claims: noRoot,
-			dl: "no oemid (258)", sed: "without oemid (258) and hwmodel (259)"},
 		both("eat_profile (265)", "present", fw, nil, insert(265, uccsProfileV2), "eat_profile (265)"),
 		{item: "submods (266)", name: "a6 short", file: fw, noA6: true,
 			claims: insert(266, rawCBOR([]byte{0xA1, 0x62, 'a', '6', 0x82, 0x2F, 0x41, 0x00})),
@@ -1210,6 +1201,62 @@ func TestVersion3Items(t *testing.T) {
 					return
 				}
 				requireV3Refusal(t, err, r.sed)
+				require.False(t, present)
+				require.Nil(t, dsd)
+			})
+		}
+	}
+}
+
+// A set without oemid (258) and hwmodel (259) is version 1 or 2, and its
+// evidence is exactly one "app" file: each case starts from the valid
+// version-1 and version-2 vector, changes only the file item (17), and is
+// refused on the file's shape, the reason exactly, by ApplicationEvidence and
+// SecurityEventDigest both.
+func TestRootlessFileShape(t *testing.T) {
+	const notOneFile = "evidence is not exactly one file (17)"
+	const notApp = `file is not exactly fs-name (24) "app" and a hash (7)`
+	for _, version := range []struct {
+		name  string
+		ev    []byte
+		claim func(cmap) cmap
+		valid []byte
+	}{
+		{"v1", []byte(vectors.AppEvExample), func(c cmap) cmap { return c }, []byte(vectors.AppEvWithUccs)},
+		{"v2", uccsV2FWHash, legacyV2, uccsV2},
+	} {
+		appFile := cmap{{7, []any{uint64(1), version.ev}}, {24, "app"}}
+		fwFile := cmap{{7, []any{uint64(1), version.ev}}, {24, "fw"}}
+		vector := func(file any) []byte {
+			return build(t, version.ev, func(l string, p *parts) {
+				switch {
+				case l == "evidence" && file != nil:
+					p.evidence = with(17, file)(p.evidence)
+				case l == "claims":
+					p.claims = version.claim(p.claims)
+				}
+			})
+		}
+		require.Equal(t, version.valid, vector(nil), version.name)
+		for _, tc := range []struct {
+			name string
+			file any
+			why  string
+		}{
+			{"file array of fw and app", []any{fwFile, appFile}, notOneFile},
+			{"file array of app alone", []any{appFile}, notOneFile},
+			{"one fw file", fwFile, notApp},
+		} {
+			t.Run(version.name+"/"+tc.name, func(t *testing.T) {
+				uccs := vector(tc.file)
+				var ee *EvidenceError
+				out, err := ApplicationEvidence(uccs)
+				require.ErrorAs(t, err, &ee)
+				require.Equal(t, tc.why, ee.Reason)
+				require.Equal(t, [ApplicationEvidenceLen]byte{}, out)
+				dsd, present, err := SecurityEventDigest(uccs)
+				require.ErrorAs(t, err, &ee)
+				require.Equal(t, "without oemid (258) and hwmodel (259) the set is version 1 or 2, and is not what the device writes: "+tc.why, ee.Reason)
 				require.False(t, present)
 				require.Nil(t, dsd)
 			})
