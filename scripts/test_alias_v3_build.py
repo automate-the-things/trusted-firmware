@@ -246,6 +246,9 @@ class AliasV3BuildTest(unittest.TestCase):
                             "TFM_NS_CODE_SIZE=0x00080000", "TFM_NS_DATA_START=0x28100000",
                             "TFM_NS_DATA_SIZE=0x00040000"), "secure DICE partition"),
                           (("BOARD=esp32-qemu",), "ESP-IDF"),
+                          # Review #1644 item 7: refused while make parses, so
+                          # no Cortex-M toolchain is needed to see it.
+                          (("BOARD=nucleo-h563zi", "TZ=1"), "the TZ=1 split build"),
                           (("BOARD=atmega2560", "CRYPTO=soft"), "no alias certificate builder")):
             with self.subTest(args=args):
                 p = self._make("-n", "firmware", "ALIAS_UCCS_V3=1", *args, ok=False)
