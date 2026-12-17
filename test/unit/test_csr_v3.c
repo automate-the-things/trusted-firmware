@@ -266,10 +266,10 @@ static void test_a_short_buffer_and_a_missing_layer_are_refused(void)
     tfw_alias_parts_t p = pinned();
     uint8_t          buf[TFW_ALIAS_CLAIMS_LEN];
     uint8_t          d[TFW_SHA256_LEN];
-    tfw_writer_t     w;
+    uint16_t         len = 0u;
 
-    tfw_writer_init(&w, buf, (uint8_t)(TFW_ALIAS_CLAIMS_LEN - 1u));
-    TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, tfw_alias_tmpl_claims(&w, &p));
+    TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG,
+                      tfw_alias_tmpl_claims(buf, TFW_ALIAS_CLAIMS_LEN - 1u, &len, &p));
 
     p.layer_app = NULL;
     TEST_ASSERT_EQUAL(HAS_APP ? TFW_ERR_INTERNAL : TFW_OK, tfw_alias_tbs_digest(&p, d));

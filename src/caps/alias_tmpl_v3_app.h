@@ -29,14 +29,15 @@
 #define TFW_ALIAS_CLAIMS_LEN       TFW_UCCS_V3_LEN(1u, 0u, TFW_ALIAS_V3_SW_VERSION_LEN)
 #define TFW_ALIAS_CLAIMS_OFF_UEID  40u
 #define TFW_ALIAS_CLAIMS_UEID_LEN  17u
-#define TFW_ALIAS_CERT_STEPS       8u
-#define TFW_ALIAS_SOFT_CERT_STEPS  10u
+#define TFW_ALIAS_CERT_STEPS       9u
+#define TFW_ALIAS_SOFT_CERT_STEPS  11u
 
 /* The layer set: 1, "fw" and "app". */
 #define TFW_ALIAS_V3_LAYER_APP     1u
 
 /* The DER heads' forms, this layer set's from alias_v3_id.h, and the
  * lengths they move. */
+#define TFW_ALIAS_V3_F_CLAIMS    TFW_ALIAS_V3_APP_F_CLAIMS
 #define TFW_ALIAS_V3_F_UCCS      TFW_ALIAS_V3_APP_F_UCCS
 #define TFW_ALIAS_V3_F_EVID_OCT  TFW_ALIAS_V3_APP_F_EVID_OCT
 #define TFW_ALIAS_V3_F_EVID_EXT  TFW_ALIAS_V3_APP_F_EVID_EXT

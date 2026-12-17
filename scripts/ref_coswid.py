@@ -124,7 +124,7 @@ def check_version(version):
                          f"without quotes or backslashes, not {version!r}")
 
 
-DER_HEADS = ("UCCS", "EVID_OCT", "EVID_EXT", "EXTS_SEQ", "EXTS_TAG")
+DER_HEADS = ("CLAIMS", "UCCS", "EVID_OCT", "EVID_EXT", "EXTS_SEQ", "EXTS_TAG")
 
 
 def cbor_head_len(n):
@@ -137,9 +137,10 @@ def der_forms(version_len, has_app):
     claims set in the alias certificate's evidence extension, innermost first
     (alias_tmpl_v3.c's order), and each head's content length.
 
-    The claims set itself stays under 256 bytes, in the 81 form: the template
-    steps that copy it (src/caps/tmpl.h) and the writer it is encoded into
-    count in 8 bits, so a version that takes it past 255 is refused.
+    The claims set's own OCTET STRING head is one of them: its length is
+    16 bits (claims-layout ADR decision 4, owner ruling 2040), and a version
+    up to 255 bytes long takes it to 472, which the alias template copies in
+    two 8-bit steps (alias_tmpl_v3_der.h); a longer set is refused.
 
     The claims set's length is uccs_v3.h's TFW_UCCS_V3_LEN without the HSM
     submods (version 3 refuses HSM_DEFS); each wider head lengthens what
@@ -156,9 +157,9 @@ def der_forms(version_len, has_app):
             raise ValueError(f"a {n}-byte DER content is outside the template's 81 and 82 forms")
         return 1 if n <= 0xFF else 2
 
-    if claims > 0xFF:
+    if claims > 2 * 0xFF:
         raise ValueError(f"a {version_len}-character version makes a {claims}-byte claims set; "
-                         "the alias template carries at most 255")
+                         "the alias template carries at most 510")
     lens = {"CLAIMS": claims}
     lens["UCCS"] = 2 + form(lens["CLAIMS"]) + lens["CLAIMS"]
     lens["EVID_OCT"] = 2 + form(lens["UCCS"]) + lens["UCCS"]

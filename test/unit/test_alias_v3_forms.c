@@ -7,7 +7,10 @@
  * testdata/alias-v3-id-long, whose 38-character version puts every head
  * around the claims set in the 82 form under "fw" and "app"
  * (test_alias_v3_forms) and only the extensions [3] and SEQUENCE OF under
- * "fw" alone (test_alias_v3_forms_fw). The test walks the certificate as DER:
+ * "fw" alone (test_alias_v3_forms_fw), and twice against
+ * testdata/alias-v3-id-xl, whose 120-character version takes the claims set
+ * itself past 255 bytes under both sets (test_alias_v3_forms_xl{,_fw}),
+ * which the template copies in two steps. The test walks the certificate as DER:
  * every length minimal and each element ending where its parent does.
  */
 #include <string.h>
@@ -169,6 +172,7 @@ static uint16_t walk(const uint8_t *d, uint16_t n, uint16_t tbs_len)
     at     = tlv(d, at, oct_end, 0x30u, &len);           /* UccsEvidence */
     ue_end = (uint16_t)(at + len);
     TEST_ASSERT_EQUAL_UINT16(oct_end, ue_end);
+    TEST_ASSERT_EQUAL_HEX8(0x80u + TFW_ALIAS_V3_F_CLAIMS, d[at + 1u]);
     at = tlv(d, at, ue_end, 0x04u, &len);                /* the claims set */
     TEST_ASSERT_EQUAL_UINT16(TFW_ALIAS_CLAIMS_LEN, len);
     TEST_ASSERT_EQUAL_UINT16(ue_end, at + len);
@@ -191,17 +195,63 @@ static int find(const uint8_t *doc, uint16_t n, const uint8_t *x, uint16_t xn)
     return -1;
 }
 
-/* The build chose the 82 form where this layer set's lengths pass 255: every
- * head around the claims set under "fw" and "app", the two outer ones under
- * "fw" alone. */
+/* The form a head takes for its content length: 81 to 255, 82 past it. */
+static unsigned form_for(uint16_t n)
+{
+    return n > 0xFFu ? 2u : 1u;
+}
+
+/* The build chose the 82 form exactly where this layer set's lengths pass
+ * 255, each length counting the heads inside it. The fixture's version is
+ * TFWT_V3_VERSION_LEN (mk/host.mk): 38 puts every head around the claims set
+ * in the 82 form under "fw" and "app" and the two outer ones under "fw"
+ * alone, the claims set's own in the 81; 120 takes the claims set past 255
+ * (TFWT_V3_PAST_255), so every head, its own too, is 82. */
 static void test_the_fixture_takes_heads_past_the_81_form(void)
 {
-    TEST_ASSERT_EQUAL_UINT(38u, TFW_ALIAS_V3_SW_VERSION_LEN);
+    uint16_t claims = (uint16_t)TFW_ALIAS_CLAIMS_LEN;
+    uint16_t uccs   = (uint16_t)(2u + TFW_ALIAS_V3_F_CLAIMS + claims);
+    uint16_t oct    = (uint16_t)(2u + TFW_ALIAS_V3_F_UCCS + uccs);
+    uint16_t ext    = (uint16_t)(8u + 3u + 2u + TFW_ALIAS_V3_F_EVID_OCT + oct);
+    uint16_t seq    = (uint16_t)(32u + 2u + TFW_ALIAS_V3_F_EVID_EXT + ext);
+    uint16_t tag    = (uint16_t)(2u + TFW_ALIAS_V3_F_EXTS_SEQ + seq);
+
+    TEST_ASSERT_EQUAL_UINT(TFWT_V3_VERSION_LEN, TFW_ALIAS_V3_SW_VERSION_LEN);
+    TEST_ASSERT_EQUAL_UINT(TFWT_V3_PAST_255, claims > 0xFFu);
+    TEST_ASSERT_EQUAL_UINT(form_for(claims), TFW_ALIAS_V3_F_CLAIMS);
+    TEST_ASSERT_EQUAL_UINT(form_for(uccs), TFW_ALIAS_V3_F_UCCS);
+    TEST_ASSERT_EQUAL_UINT(form_for(oct), TFW_ALIAS_V3_F_EVID_OCT);
+    TEST_ASSERT_EQUAL_UINT(form_for(ext), TFW_ALIAS_V3_F_EVID_EXT);
+    TEST_ASSERT_EQUAL_UINT(form_for(seq), TFW_ALIAS_V3_F_EXTS_SEQ);
+    TEST_ASSERT_EQUAL_UINT(form_for(tag), TFW_ALIAS_V3_F_EXTS_TAG);
     TEST_ASSERT_EQUAL_UINT(2u, TFW_ALIAS_V3_F_EXTS_TAG);
     TEST_ASSERT_EQUAL_UINT(2u, TFW_ALIAS_V3_F_EXTS_SEQ);
-    TEST_ASSERT_EQUAL_UINT(TFW_ALIAS_V3_LAYER_APP ? 2u : 1u, TFW_ALIAS_V3_F_EVID_EXT);
-    TEST_ASSERT_EQUAL_UINT(TFW_ALIAS_V3_LAYER_APP ? 2u : 1u, TFW_ALIAS_V3_F_EVID_OCT);
-    TEST_ASSERT_EQUAL_UINT(TFW_ALIAS_V3_LAYER_APP ? 2u : 1u, TFW_ALIAS_V3_F_UCCS);
+}
+
+/* The claims set the certificate carries is the encoder's, byte for byte,
+ * past byte 255 too, and ends with the version's text string: the version's
+ * CBOR head, then its bytes, then the evidence CoSWID's layers. */
+static void test_the_claims_set_is_the_encoders_whole(void)
+{
+    tfw_alias_parts_t p = pinned(TFW_CRYPTO_SECURE_ELEMENT);
+    static uint8_t    cert[DOC_MAX];
+    static uint8_t    claims[TFW_ALIAS_CLAIMS_LEN + 1u];
+    static const uint8_t vhead[] = { 0x78u, (uint8_t)TFW_ALIAS_V3_SW_VERSION_LEN };
+    uint16_t          n = collect_cert(&p, cert);
+    uint16_t          at = walk(cert, n, TFW_ALIAS_TBS_LEN);
+    uint16_t          len = 0u;
+    int               v;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_claims(claims, sizeof claims, &len, &p));
+    TEST_ASSERT_EQUAL_UINT16(TFW_ALIAS_CLAIMS_LEN, len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(claims, &cert[at], TFW_ALIAS_CLAIMS_LEN);
+    v = find(claims, len, vhead, sizeof vhead);
+    TEST_ASSERT_TRUE(v >= 0);
+    TEST_ASSERT_EQUAL_MEMORY(TFW_ALIAS_V3_SW_VERSION, &claims[v + 2],
+                             TFW_ALIAS_V3_SW_VERSION_LEN);
+    /* One byte short of the set refuses rather than truncates. */
+    TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG,
+                      tfw_alias_tmpl_claims(claims, TFW_ALIAS_CLAIMS_LEN - 1u, &len, &p));
 }
 
 /* The element root's certificate is DER to the claims set, which carries the
@@ -264,6 +314,7 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_the_fixture_takes_heads_past_the_81_form);
     RUN_TEST(test_the_certificate_is_der_with_the_longer_version);
+    RUN_TEST(test_the_claims_set_is_the_encoders_whole);
     RUN_TEST(test_the_software_root_certificate_is_der_too);
     RUN_TEST(test_the_csr_carries_the_longer_evidence);
     return UNITY_END();
