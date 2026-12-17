@@ -602,7 +602,9 @@ $(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
 $(ALIAS_V3_LAYOUT_H): FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 else
-firmware: $(TARGET).coswid
+# The image's readers under the lock publish the pair too, as firmware does:
+# a HEX they rebuild never sits beside another build's reference.
+firmware flash provenance-one size-check: $(TARGET).coswid
 $(ALIAS_V3_LAYOUT_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_LAYOUT_H): FORCE
 	@mkdir -p $(dir $@)
