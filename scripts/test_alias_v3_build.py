@@ -286,6 +286,25 @@ class AliasV3BuildTest(unittest.TestCase):
                                     build=os.path.join(self.build, "lib%d" % n)))
         self.assertNotEqual(ids[0], ids[1], "a linked archive's bytes did not reach the tag-id")
 
+    def test_a_specs_file_moves_the_tag_id_by_its_bytes(self):
+        # Review #1645 round 7: the driver reads a specs file before it runs
+        # the linker, so the probe's trace never names it; the identity
+        # digests it by its bytes, so a link-only spec edited in place (an
+        # AVR relaxation) moves the tag-id. A bare -specs is refused.
+        spec = os.path.join(self.build, "link.specs")
+        ids = []
+        for body in ("*link:\n+ --relax\n\n", "*link:\n+ --no-relax\n\n"):
+            with open(spec, "w") as f:
+                f.write(body)
+            h, _ = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "TFM_NS_LIBS=-specs=" + spec)
+            ids.append(ref_coswid.read_id_header(h)[0])
+        self.assertNotEqual(ids[0], ids[1], "an edited specs file kept the tag-id")
+        os.remove(spec)
+        _, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "TFM_NS_LIBS=--specs=" + spec, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        _, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "TFM_NS_LIBS=-specs " + spec, ok=False)
+        self.assertIn("ALIAS_UCCS_V3=1: -specs with its file as the next word", p.stderr)
+
     def test_the_locale_does_not_move_the_tag_id(self):
         # Review #1645 round 4 item 5: the probe link and the tool version
         # queries run under LC_ALL=C. Tools that translate their banner and
