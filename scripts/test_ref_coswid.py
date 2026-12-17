@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """scripts/ref_coswid.py: an image's reference CoSWID (#1555)."""
+import contextlib
+import io
 import os
 import re
 import sys
@@ -359,6 +361,49 @@ class Reference(unittest.TestCase):
             with open(out, "rb") as f:
                 self.assertEqual(ref_coswid.reference(ref_coswid.tag_id_for("n"), VERSION,
                                                       [("fw", DIGEST)]), f.read())
+
+    def test_a_thin_archive_among_the_link_inputs_is_refused(self):
+        # Review #1645 round 4 item 3: a thin archive's bytes are not its
+        # members', so identity generation refuses it and names it; a normal
+        # archive is digested by its bytes as before.
+        with tempfile.TemporaryDirectory() as d:
+            thin, normal = os.path.join(d, "libthin.a"), os.path.join(d, "libnormal.a")
+            with open(thin, "wb") as f:
+                f.write(b"!<thin>\n" + b"/               0           0     0     644     4         `\n")
+            with open(normal, "wb") as f:
+                f.write(b"!<arch>\n")
+            for kw in ({"linked": [("lib/libthin.a", thin)]}, {"ordered": [thin]}):
+                with self.assertRaisesRegex(ValueError, re.escape(thin) + ".*thin archive"):
+                    ref_coswid.build_tag_name("n", "i", **kw)
+            self.assertRegex(ref_coswid.build_tag_name("n", "i", linked=[("lib/libnormal.a", normal)]),
+                             r"^n:[0-9a-f]{64}$")
+
+    def test_main_refuses_a_destination_that_is_not_a_regular_file(self):
+        # Review #1645 round 4 item 6: the atomic writer refuses a path that
+        # exists and is not a regular file (a device, a FIFO), leaves it as it
+        # is and creates no temporary file; a regular file is still replaced
+        # whole.
+        args = ["--tag-name", "n", "--version", VERSION, "--layer", "fw=" + DIGEST.hex()]
+        with tempfile.TemporaryDirectory() as d:
+            fifo = os.path.join(d, "out.fifo")
+            os.mkfifo(fifo)
+            for out in (os.devnull, fifo):
+                before = os.stat(out)
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(2, ref_coswid.main(args + ["--out", out]))
+                self.assertIn("not a regular file", err.getvalue())
+                after = os.stat(out)
+                self.assertEqual((before.st_mode, before.st_ino, before.st_rdev),
+                                 (after.st_mode, after.st_ino, after.st_rdev), out)
+            self.assertEqual(["out.fifo"], os.listdir(d), "a refused write left a file")
+            reg = os.path.join(d, "image.coswid")
+            with open(reg, "wb") as f:
+                f.write(b"old")
+            self.assertEqual(0, ref_coswid.main(args + ["--out", reg]))
+            with open(reg, "rb") as f:
+                self.assertEqual(ref_coswid.reference(ref_coswid.tag_id_for("n"), VERSION,
+                                                      [("fw", DIGEST)]), f.read())
+            self.assertEqual(["image.coswid", "out.fifo"], sorted(os.listdir(d)))
 
 
 if __name__ == "__main__":
