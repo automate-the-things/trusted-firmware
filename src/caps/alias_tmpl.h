@@ -72,6 +72,24 @@ struct tfw_alias_parts;
  */
 tfw_status_t tfw_alias_tmpl_take(void);
 
+/*
+ * The mint's one read of the measurement: writes the 32 bytes the measurements
+ * claim carries (tfw_attest_measurement's: the application's evidence, else
+ * the firmware's hash) to out, and keeps from the same read whatever layers
+ * this version binds. Version 3 keeps the "fw" layer, the "app" layer (32
+ * zero bytes when the application supplies no evidence) and hwmodel; versions
+ * 1 and 2 keep nothing, so their images spend no RAM on them.
+ */
+void tfw_alias_tmpl_measure(uint8_t out[32]);
+
+/* Points p's layer_fw, layer_app and hwmodel at what the last
+ * tfw_alias_tmpl_measure kept; NULL on versions 1 and 2, which never read
+ * them. The caller checks first that a mint stands behind the request. */
+void tfw_alias_tmpl_layers(struct tfw_alias_parts *p);
+
+/* Clears what tfw_alias_tmpl_measure kept (tfw_alias_reset_state). */
+void tfw_alias_tmpl_reset(void);
+
 /* Encodes the claims set from p into w: exactly TFW_ALIAS_CLAIMS_LEN bytes, or
  * a status. */
 tfw_status_t tfw_alias_tmpl_claims(tfw_writer_t *w,
