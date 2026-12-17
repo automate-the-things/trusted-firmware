@@ -14,7 +14,22 @@ SHELL := /bin/bash
 # literal text here, before any $(shell), it is never expanded.
 override APP_REFERENCE := $(value APP_REFERENCE)
 
+# VERSION and APP_EVIDENCE_REF (ALIAS_UCCS_V3=1's claims set and reference, #1555) are data the
+# same way: one from the command line or the environment is pinned to its literal text here,
+# before any $(shell) or export could expand it, and mk/firmware.mk then checks it (letters,
+# digits and . + _ - for VERSION, 64 hex digits for APP_EVIDENCE_REF) and refuses the build.
+# VERSION from the environment is replaced by the file's, as before.
+ifeq ($(origin APP_EVIDENCE_REF),command line)
+override APP_EVIDENCE_REF := $(value APP_EVIDENCE_REF)
+else ifeq ($(origin APP_EVIDENCE_REF),environment)
+APP_EVIDENCE_REF := $(value APP_EVIDENCE_REF)
+endif
+ifeq ($(origin VERSION),command line)
+override VERSION := $(value VERSION)
+else
+VERSION := $(value VERSION)
 VERSION := $(shell cat VERSION)
+endif
 
 # The Go packages the unit, coverage and lint targets run, as repo-root-relative package paths
 # (./sdk/go/cmd/tfwctl ./xkms/avr ...), space separated: the CI template passes the packages a

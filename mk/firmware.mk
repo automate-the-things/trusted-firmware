@@ -492,6 +492,20 @@ endif
 ifneq ($(call ALIAS_V3_DROP,$(value VERSION),$(ALIAS_V3_VCHARS)),)
 $(error ALIAS_UCCS_V3=1: VERSION may hold only letters, digits and . + _ - (it reaches a shell and a C comment); it holds others)
 endif
+# The application's reference, whatever set it (app.mk, or the command line,
+# where the Makefile pinned it to its text): 64 hex digits, or none (make
+# coswid-ref refuses an application without one). The identity below takes it
+# as checked here.
+ALIAS_V3_HEX := 0 1 2 3 4 5 6 7 8 9 a b c d e f A B C D E F
+ALIAS_V3_SPACED = $(if $(2),$(call ALIAS_V3_SPACED,$(subst $(firstword $(2)),$(firstword $(2)) ,$(1)),$(wordlist 2,99,$(2))),$(1))
+ifneq ($(and $(APP_NAME),$(APP_EVIDENCE_REF)),)
+ifneq ($(call ALIAS_V3_DROP,$(APP_EVIDENCE_REF),$(ALIAS_V3_HEX)),)
+$(error ALIAS_UCCS_V3=1: APP_EVIDENCE_REF must be 64 hex digits (the application's evidence digest); it holds others)
+endif
+ifneq ($(words $(call ALIAS_V3_SPACED,$(APP_EVIDENCE_REF),$(ALIAS_V3_HEX))),64)
+$(error ALIAS_UCCS_V3=1: APP_EVIDENCE_REF must be 64 hex digits (the application's evidence digest); it holds $(words $(call ALIAS_V3_SPACED,$(APP_EVIDENCE_REF),$(ALIAS_V3_HEX))))
+endif
+endif
 ifeq ($(TZ),1)
 $(error ALIAS_UCCS_V3=1: the TZ=1 split build (tz-firmware) does not measure its own secure and non-secure images yet, so its claims set would name a measurement and tag-id of no image it ships; build without TZ=1)
 endif

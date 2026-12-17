@@ -262,6 +262,24 @@ class AliasV3BuildTest(unittest.TestCase):
                 self.assertIn("ALIAS_UCCS_V3=1: VERSION ", p.stderr)
                 self.assertEqual([], self._v3_dirs(), "a recipe ran on a refused version")
 
+    def test_a_make_function_in_version_or_app_reference_is_not_run(self):
+        # Review #1645 item 4 and #1650: VERSION and APP_EVIDENCE_REF from the
+        # command line are taken as literal text before the first $(shell)
+        # or export, then refused; the function in them never runs.
+        app = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        for name, extra in (("VERSION", ()), ("APP_EVIDENCE_REF", (app,))):
+            ran = os.path.join(self.build, "ran-" + name)
+            with self.subTest(variable=name):
+                p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", *extra,
+                               name + "=1$(shell touch " + ran + ")2", ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("ALIAS_UCCS_V3=1: " + name + " ", p.stderr)
+                self.assertFalse(os.path.exists(ran), name + "'s make function ran")
+                self.assertEqual([], self._v3_dirs(), "a recipe ran on a refused " + name)
+        p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", app, "APP_EVIDENCE_REF=" + "ab" * 31,
+                       ok=False)
+        self.assertIn("APP_EVIDENCE_REF must be 64 hex digits", p.stderr)
+
     def test_a_longer_version_widens_the_heads_and_builds(self):
         # 60 characters: the claims set stays under 256 bytes, the extensions
         # [3] and SEQUENCE OF pass 255 and take the 82 form. 120: the claims
