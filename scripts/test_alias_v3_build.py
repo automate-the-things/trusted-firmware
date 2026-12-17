@@ -380,6 +380,41 @@ class AliasV3BuildTest(unittest.TestCase):
             self.assertTrue(os.path.exists(target), target)
             self.assertTrue(os.path.exists(self._layout(d)))
 
+    def test_objects_asked_for_by_name_wait_for_the_image_lock(self):
+        # Review #1645 round 5: outside the lock, a firmware object, an
+        # application object, an object's flag stamp and the compiler stamp
+        # asked for by file name are built by a make under the image
+        # directory's lock: while a build holds it, none of them compiles or
+        # is written, so none can replace an object the identity has read.
+        app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),)
+        d = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1", *app).stdout.strip()
+        src = next(n for n in sorted(os.listdir(os.path.join(_REPO, "test", "app", "example")))
+                   if n.endswith(".c"))
+        for target in (os.path.join(d, "src", "main.o"),
+                       os.path.join(d, "app", src[:-2] + ".o"),
+                       os.path.join(d, "src", "core", "reader.cflags"),
+                       os.path.join(d, "compiler.id")):
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(d)
+            with open(os.path.join(d, "build.lock"), "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                p = subprocess.Popen(
+                    [_MAKE, "-s", "--no-print-directory", "-C", _REPO,
+                     "BUILD_DIR=" + self.build, _BOARD, "ALIAS_UCCS_V3=1", *app, target],
+                    env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                self.addCleanup(lambda p=p: p.poll() is None and p.kill())
+                try:
+                    with self.assertRaises(subprocess.TimeoutExpired,
+                                           msg=target + " did not wait for the lock"):
+                        p.wait(timeout=5)
+                    self.assertEqual(["build.lock"], os.listdir(d),
+                                     target + " wrote beside the lock's holder")
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                    out = p.communicate(timeout=900)[0]
+            self.assertEqual(0, p.returncode, out)
+            self.assertTrue(os.path.exists(target), target)
+
     def test_bench_objects_wait_for_the_header(self):
         d = self._make("bench-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
         obj = os.path.join(d, "src", "caps", "alias_tmpl_v3.o")
