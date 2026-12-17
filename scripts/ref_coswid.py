@@ -24,6 +24,7 @@ import argparse
 import hashlib
 import os
 import re
+import stat
 import sys
 import tempfile
 import uuid
@@ -140,6 +141,22 @@ def read_link_trace(path, roots=(), skip_dirs=(), skip=()):
     return "\n".join(text), files
 
 
+THIN_ARCHIVE_MAGIC = b"!<thin>\n"
+
+
+def read_link_input(path):
+    """The bytes of a file the link reads, refusing a thin archive (review
+    #1645 round 4): its members are other files it names by path, so its own
+    bytes are not what the link takes from it, and a changed member would
+    not move the tag-id."""
+    with open(path, "rb") as f:
+        data = f.read()
+    if data[:len(THIN_ARCHIVE_MAGIC)] == THIN_ARCHIVE_MAGIC:
+        raise ValueError(f"{path} is a thin archive, whose members the tag-id cannot "
+                         "digest; link a normal archive (ar without T)")
+    return data
+
+
 def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), linked=()):
     """The build's tag name: name, then a SHA-256 over the build's identity
     text, then each file in ordered (the image's compiled objects, in link
@@ -156,14 +173,12 @@ def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), link
     h.update(len(ordered).to_bytes(4, "big"))
     for path in ordered:
         key = input_key(path, roots)
-        with open(path, "rb") as f:
-            data = f.read()
+        data = read_link_input(path)
         h.update(len(key.encode()).to_bytes(4, "big") + key.encode()
                  + len(data).to_bytes(4, "big") + data)
     h.update(len(linked).to_bytes(4, "big"))
     for key, path in linked:
-        with open(path, "rb") as f:
-            data = f.read()
+        data = read_link_input(path)
         h.update(len(key.encode()).to_bytes(4, "big") + key.encode()
                  + len(data).to_bytes(4, "big") + data)
     skip_names = {os.path.basename(p) for p in skip}
@@ -308,7 +323,16 @@ def read_id_header(path):
 
 def write_if_changed(path, data):
     """Write data to path only when the bytes differ, so make rebuilds only
-    what a real change reaches."""
+    what a real change reaches. A path that exists and is not a regular file
+    (a device such as /dev/null, a FIFO, a directory) is refused before any
+    read or temporary file (review #1645 round 4): the atomic rename would
+    replace it with a file, and reading a FIFO would block."""
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        st = None
+    if st is not None and not stat.S_ISREG(st.st_mode):
+        raise ValueError(f"{path} exists and is not a regular file; refusing to replace it")
     try:
         with open(path, "rb") as f:
             if f.read() == data:
@@ -324,6 +348,17 @@ def write_if_changed(path, data):
     except BaseException:
         os.unlink(tmp)
         raise
+
+
+def write_or_refuse(path, data):
+    """write_if_changed for main: 0 when written or unchanged, 2 with the
+    reason on stderr when the destination is refused."""
+    try:
+        write_if_changed(path, data)
+    except ValueError as e:
+        print(f"ref_coswid: {e}", file=sys.stderr)
+        return 2
+    return 0
 
 
 def head(major, n):
@@ -456,8 +491,7 @@ def main(argv=None):
         except ValueError as e:
             print(f"ref_coswid: {e}", file=sys.stderr)
             return 2
-        write_if_changed(a.layout_header, text.encode("ascii"))
-        return 0
+        return write_or_refuse(a.layout_header, text.encode("ascii"))
     if a.id_header is not None:
         if not (a.tag_name and a.version):
             print("ref_coswid: --id-header needs --tag-name and --version", file=sys.stderr)
@@ -506,8 +540,7 @@ def main(argv=None):
         except ValueError as e:
             print(f"ref_coswid: {e}", file=sys.stderr)
             return 2
-        write_if_changed(a.id_header, text.encode("ascii"))
-        return 0
+        return write_or_refuse(a.id_header, text.encode("ascii"))
     if a.from_header is not None:
         try:
             tag_id, version = read_id_header(a.from_header)
@@ -535,8 +568,7 @@ def main(argv=None):
     except ValueError as e:
         print(f"ref_coswid: {e}", file=sys.stderr)
         return 2
-    write_if_changed(a.out, tag)
-    return 0
+    return write_or_refuse(a.out, tag)
 
 
 if __name__ == "__main__":
