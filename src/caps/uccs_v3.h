@@ -26,16 +26,31 @@
  * Its own translation unit, like version 2 (no preprocessor conditional in
  * src/): versions 1 and 2 are not touched and keep their bytes.
  *
- * The length is a uint16_t for this layout only (ADR decision 4). Each layer
- * set has one constant length, so a template can bake its DER heads. Both
+ * The length is a uint16_t for this layout only (ADR decision 4). Each image
+ * (its layer set and its version) has one constant length, so a template can
+ * bake its DER heads. Both
  * sets here fit the writer's 8-bit cap; a set that does not (a third layer,
  * or eat_profile) widens the writer first, and the static assertions in
  * uccs_v3.c stop the build until it does.
  */
 #define TFW_UCCS_V3_OEMID_PEN   29377u
 #define TFW_UCCS_V3_HWMODEL_LEN 8u
-#define TFW_UCCS_V3_LEN_FW      ((uint16_t)169u)
-#define TFW_UCCS_V3_LEN_FW_APP  ((uint16_t)213u)
+/* The size of a CBOR head whose argument is n (RFC 8949 section 3). */
+#define TFW_UCCS_V3_HEAD_LEN(n) ((n) < 24u ? 1u : ((n) < 256u ? 2u : 3u))
+/* The evidence CoSWID, for a software-version of ver_len bytes: map head,
+ * tag-id and software-name (24); entity (11); evidence, its map and the file
+ * key (3); the file array's head (1); the "fw" file-entry (43) and, with an
+ * application, the "app" one (44); tag-version (2); software-version (key 1,
+ * the text's head and ver_len). */
+#define TFW_UCCS_V3_COSWID_LEN(has_app, ver_len)                          \
+    (24u + 11u + 3u + 1u + 43u + ((has_app) ? 44u : 0u) + 2u +            \
+     1u + TFW_UCCS_V3_HEAD_LEN(ver_len) + (ver_len))
+/* The set: map head, eat_nonce, ueid, oemid, hwmodel (75); measurements' key,
+ * both array heads and content-format 258 (8); the CoSWID's bstr head and the
+ * CoSWID. One constant per image: its layers and its version are its own. */
+#define TFW_UCCS_V3_LEN(has_app, ver_len)                                 \
+    (75u + 8u + TFW_UCCS_V3_HEAD_LEN(TFW_UCCS_V3_COSWID_LEN(has_app, ver_len)) + \
+     TFW_UCCS_V3_COSWID_LEN(has_app, ver_len))
 /* The UEID bstr's bytes: the map head is one byte, as in versions 1 and 2. */
 #define TFW_UCCS_V3_OFF_UEID    40u
 
@@ -47,7 +62,10 @@
  * TFW_UCCS_V3_HWMODEL_LEN bytes; tag_id is the tag-id of the image's
  * reference CoSWID (the one its build publishes, ADR decision 2), in flash
  * (TFW_PROGMEM): the Verifier finds the reference tag by it, so every image
- * with its own reference measurements has its own tag_id. fw_hash is the
+ * with its own reference measurements has its own tag_id. sw_version is the
+ * image's software version as text, sw_version_len bytes (1 to 255) in flash:
+ * the CoSWID's software-version (13), which RFC 9393 section 2.3 requires of
+ * a tag that is not a corpus, patch or supplemental one. fw_hash is the
  * firmware's SHA-256; app_hash the application's, or NULL for an image
  * without one (the layer set is the image's, never chosen per call). A
  * missing measurement in a layer the image has is passed as 32 zero bytes.
@@ -58,18 +76,21 @@ typedef struct {
     const uint8_t *ueid;
     const uint8_t *hwmodel;
     const uint8_t *tag_id;
+    const uint8_t *sw_version;
+    uint8_t        sw_version_len;
     const uint8_t *fw_hash;
     const uint8_t *app_hash;
 } tfw_uccs_v3_t;
 
-/* The length of the set for an image with (has_app != 0) or without an
- * application layer. */
-uint16_t tfw_uccs_v3_len(uint8_t has_app);
+/* The length of the set p encodes: TFW_UCCS_V3_LEN for its layers and its
+ * version. */
+uint16_t tfw_uccs_v3_len(const tfw_uccs_v3_t *p);
 
 /*
  * Encodes the version-3 claims set of p into w.
  *
- * Returns TFW_ERR_RANGE for a nonce of any other width or a NULL tag_id, and
+ * Returns TFW_ERR_RANGE for a nonce of any other width, a NULL tag_id, or
+ * a NULL or empty sw_version, and
  * TFW_ERR_TOO_LONG if the writer could not take all tfw_uccs_v3_len() bytes.
  */
 tfw_status_t tfw_uccs_encode_v3(tfw_writer_t *w, const tfw_uccs_v3_t *p);

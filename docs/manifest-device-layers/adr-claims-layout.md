@@ -69,7 +69,10 @@ Decided (owner ruling 2040): **measurements** (key 273, RFC 9711 section 4.2.16)
 is `application/swid+cbor` in the CoAP Content-Formats registry: the shape
 shipped today. The CoSWID (RFC 9393 `concise-swid-tag`) keeps its required
 items, `tag-id` (0), `tag-version` (12), `software-name` (1) and `entity`
-(2) with `role` (33) `tag-creator`, and its `evidence` (3) item's `file`
+(2) with `role` (33) `tag-creator`, adds `software-version` (13), the
+image's version as text, which RFC 9393 section 2.3 requires of a tag that
+is neither `corpus`, `patch` nor `supplemental` (the evidence tag is none of
+them), and its `evidence` (3) item's `file`
 (17) becomes an array of `file-entry`, one per layer, each
 `{hash (7): [1, h32], fs-name (24): name}`; hash algorithm 1 is `sha-256`
 in the Named Information registry. RFC 9393 allows a `file` item to be one
@@ -92,7 +95,7 @@ Compared:
 | | measurements (273), one CoSWID, file per layer | submods (266), one submodule per layer |
 |---|---|---|
 | Cost per added layer (arithmetic) | 43 to 45 bytes (one `file-entry`) | about 97 bytes: a name, a claims-set map and a measurements claim with its own CoSWID (the four required CoSWID items are 36 bytes, plus an evidence file) |
-| Cost of 3 layers (arithmetic) | 183 bytes for the whole measurements claim (decision 4) | about 290 bytes for three submodules, before the rest of the claims set |
+| Cost of 3 layers (arithmetic) | 190 bytes for the whole measurements claim (decision 4) | about 290 bytes for three submodules, before the rest of the claims set |
 | Appraisal | one evidence tag against one reference tag (TCG RIM / CoSWID), file by fs-name; or CoMID reference-triples per layer | each submodule is its own claims set to appraise; RFC 9711 section 4.2.18 meant for a separate attesting environment, which the layers are not (one firmware measures them all) |
 | Fits the 255-byte cap | no, at 3 layers (decision 4) | no, at 2 layers |
 
@@ -177,15 +180,16 @@ layers, `"boot"`, `"fw"`, `"app"`:
 | file `"fw"` | 43 | as above with 2 characters |
 | file `"app"` | 44 | as above with 3 characters |
 | tag-version 0 | 2 | |
-| **Total** | **316** | measurements claim 183 of it (CoSWID 173) |
+| software-version, e.g. `"0.5.1"` | 7 | key 1 + tstr head 1 + 5 (the image's version) |
+| **Total** | **323** | measurements claim 190 of it (CoSWID 180) |
 
 On `TFW_FEATURE_HSM` images submods (266) adds 43 bytes (key 3 + map 1 +
-`"a6"` 3 + Detached Submodule Digest 36): 359. With an OID profile (about 14
-bytes) the 3-layer set is 272: still over. The PEN oemid (6 bytes) saves 14
+`"a6"` 3 + Detached Submodule Digest 36): 366. With an OID profile (about 14
+bytes) the 3-layer set is 279: still over. The PEN oemid (6 bytes) saves 14
 bytes against the 16 random bytes (20) an earlier draft of this ruling
 named. Even the
-measurements claim and the freshness claims alone (1 + 35 + 21 + 183 = 240)
-leave 15 bytes for the profile.
+measurements claim and the freshness claims alone (1 + 35 + 21 + 190 = 247)
+leave 8 bytes for the profile.
 
 So the 255-byte cap cannot hold a standard 3-layer layout. The cap is this
 repository's, not a standard's: the writer's length is a `uint8_t`

@@ -23,6 +23,7 @@ static const uint8_t FWHASH[]  = TFWV_UCCS_FWHASH;
 static const uint8_t APPHASH[] = TFWV_UCCS_APPHASH;
 static const uint8_t HWMODEL[] = TFWV_UCCS_HWMODEL;
 static const uint8_t TAG_ID[]  = TFWV_UCCS_V3_TAG_ID;
+static const uint8_t SWVER[]   = TFWV_UCCS_V3_SWVER;
 static const uint8_t V1[]      = TFWV_UCCS;
 static const uint8_t V2[]      = TFWV_UCCS_V2;
 static const uint8_t V3_FW[]   = TFWV_UCCS_V3_FW;
@@ -33,14 +34,17 @@ static const uint8_t V3_APP[]  = TFWV_UCCS_V3_FW_APP;
 #define OFF_HWMODEL  63u
 #define OFF_MEAS     75u
 #define OFF_TAG_ID   88u   /* measurements 10, CoSWID map head, key, bstr head */
+/* The image's lengths, its layer set and its version. */
+#define LEN_FW       ((uint16_t)TFW_UCCS_V3_LEN(0u, TFWV_UCCS_V3_SWVER_LEN))
+#define LEN_FW_APP   ((uint16_t)TFW_UCCS_V3_LEN(1u, TFWV_UCCS_V3_SWVER_LEN))
 
-static uint8_t      buf[TFW_UCCS_V3_LEN_FW_APP + 8u];
+static uint8_t      buf[LEN_FW_APP + 8u];
 static tfw_writer_t w;
 
 void setUp(void)
 {
     memset(buf, 0xCC, sizeof buf);
-    tfw_writer_init(&w, buf, (uint8_t)TFW_UCCS_V3_LEN_FW_APP);
+    tfw_writer_init(&w, buf, (uint8_t)LEN_FW_APP);
 }
 
 void tearDown(void) {}
@@ -48,7 +52,8 @@ void tearDown(void) {}
 static tfw_uccs_v3_t parts(const uint8_t *app)
 {
     tfw_uccs_v3_t p = {
-        NONCE, TFW_ALIAS_NONCE_LEN, UEID, HWMODEL, TAG_ID, FWHASH, app
+        NONCE, TFW_ALIAS_NONCE_LEN, UEID, HWMODEL, TAG_ID,
+        SWVER, TFWV_UCCS_V3_SWVER_LEN, FWHASH, app
     };
     return p;
 }
@@ -61,19 +66,23 @@ static tfw_status_t encode_v3(tfw_writer_t *wr, const uint8_t *app)
 
 static void test_v3_fw_is_the_bytes_the_vector_pins(void)
 {
-    TEST_ASSERT_EQUAL_UINT(TFWV_UCCS_V3_FW_LEN, TFW_UCCS_V3_LEN_FW);
-    TEST_ASSERT_EQUAL_UINT(TFW_UCCS_V3_LEN_FW, tfw_uccs_v3_len(0u));
+    TEST_ASSERT_EQUAL_UINT(TFWV_UCCS_V3_FW_LEN, LEN_FW);
+    tfw_uccs_v3_t p = parts(NULL);
+
+    TEST_ASSERT_EQUAL_UINT(LEN_FW, tfw_uccs_v3_len(&p));
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, NULL));
-    TEST_ASSERT_EQUAL_UINT(TFW_UCCS_V3_LEN_FW, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL_UINT(LEN_FW, tfw_writer_len(&w));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(V3_FW, buf, TFWV_UCCS_V3_FW_LEN);
 }
 
 static void test_v3_fw_app_is_the_bytes_the_vector_pins(void)
 {
-    TEST_ASSERT_EQUAL_UINT(TFWV_UCCS_V3_FW_APP_LEN, TFW_UCCS_V3_LEN_FW_APP);
-    TEST_ASSERT_EQUAL_UINT(TFW_UCCS_V3_LEN_FW_APP, tfw_uccs_v3_len(1u));
+    TEST_ASSERT_EQUAL_UINT(TFWV_UCCS_V3_FW_APP_LEN, LEN_FW_APP);
+    tfw_uccs_v3_t p = parts(APPHASH);
+
+    TEST_ASSERT_EQUAL_UINT(LEN_FW_APP, tfw_uccs_v3_len(&p));
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, APPHASH));
-    TEST_ASSERT_EQUAL_UINT(TFW_UCCS_V3_LEN_FW_APP, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL_UINT(LEN_FW_APP, tfw_writer_len(&w));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(V3_APP, buf, TFWV_UCCS_V3_FW_APP_LEN);
 }
 
@@ -99,16 +108,16 @@ static void test_v3_length_heads_follow_the_layer_set(void)
 
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, NULL));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(wrap, &buf[OFF_MEAS], sizeof wrap);
-    TEST_ASSERT_EQUAL_HEX8(TFW_UCCS_V3_LEN_FW - OFF_MEAS - 10u, buf[OFF_MEAS + 9u]);
-    TEST_ASSERT_EQUAL_HEX8(0x54u, buf[OFF_MEAS + 9u]);
+    TEST_ASSERT_EQUAL_HEX8(LEN_FW - OFF_MEAS - 10u, buf[OFF_MEAS + 9u]);
+    TEST_ASSERT_EQUAL_HEX8(0x5Bu, buf[OFF_MEAS + 9u]);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(file_head, &buf[OFF_MEAS + 10u + 35u], sizeof file_head);
     TEST_ASSERT_EQUAL_HEX8(0x81u, buf[OFF_MEAS + 10u + 38u]);
 
-    tfw_writer_init(&w, buf, (uint8_t)TFW_UCCS_V3_LEN_FW_APP);
+    tfw_writer_init(&w, buf, (uint8_t)LEN_FW_APP);
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, APPHASH));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(wrap, &buf[OFF_MEAS], sizeof wrap);
-    TEST_ASSERT_EQUAL_HEX8(TFW_UCCS_V3_LEN_FW_APP - OFF_MEAS - 10u, buf[OFF_MEAS + 9u]);
-    TEST_ASSERT_EQUAL_HEX8(0x80u, buf[OFF_MEAS + 9u]);
+    TEST_ASSERT_EQUAL_HEX8(LEN_FW_APP - OFF_MEAS - 10u, buf[OFF_MEAS + 9u]);
+    TEST_ASSERT_EQUAL_HEX8(0x87u, buf[OFF_MEAS + 9u]);
     TEST_ASSERT_EQUAL_HEX8(0x82u, buf[OFF_MEAS + 10u + 38u]);
 }
 
@@ -131,7 +140,7 @@ static void test_v3_tag_id_is_the_callers(void)
         0xBC, 0xC7, 0x10, 0x07, 0x1A, 0x66, 0x53, 0xC1,
         0x96, 0x7E, 0xF0, 0xD3, 0xD5, 0xED, 0xE4, 0x21
     };
-    uint8_t       first[TFW_UCCS_V3_LEN_FW];
+    uint8_t       first[LEN_FW];
     tfw_uccs_v3_t p = parts(NULL);
     uint16_t      i;
 
@@ -141,11 +150,11 @@ static void test_v3_tag_id_is_the_callers(void)
     memcpy(first, buf, sizeof first);
 
     p.tag_id = other;
-    tfw_writer_init(&w, buf, (uint8_t)TFW_UCCS_V3_LEN_FW_APP);
+    tfw_writer_init(&w, buf, (uint8_t)LEN_FW_APP);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w, &p));
-    TEST_ASSERT_EQUAL_UINT(TFW_UCCS_V3_LEN_FW, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL_UINT(LEN_FW, tfw_writer_len(&w));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(other, &buf[OFF_TAG_ID], TFW_UCCS_V3_TAG_ID_LEN);
-    for (i = 0u; i < TFW_UCCS_V3_LEN_FW; i++) {
+    for (i = 0u; i < LEN_FW; i++) {
         if (i < OFF_TAG_ID || i >= OFF_TAG_ID + TFW_UCCS_V3_TAG_ID_LEN) {
             TEST_ASSERT_EQUAL_HEX8(first[i], buf[i]);
         }
@@ -159,13 +168,43 @@ static void test_a_short_writer_is_refused(void)
 {
     tfw_writer_t small;
 
-    tfw_writer_init(&small, buf, (uint8_t)(TFW_UCCS_V3_LEN_FW - 1u));
+    tfw_writer_init(&small, buf, (uint8_t)(LEN_FW - 1u));
     TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, encode_v3(&small, NULL));
     TEST_ASSERT_FALSE(tfw_writer_ok(&small));
-    TEST_ASSERT_EQUAL_HEX8(0xCCu, buf[TFW_UCCS_V3_LEN_FW - 1u]);
+    TEST_ASSERT_EQUAL_HEX8(0xCCu, buf[LEN_FW - 1u]);
 
-    tfw_writer_init(&small, buf, (uint8_t)TFW_UCCS_V3_LEN_FW);
+    tfw_writer_init(&small, buf, (uint8_t)LEN_FW);
     TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, encode_v3(&small, APPHASH));
+}
+
+/* RFC 9393 section 2.3: a tag that is neither corpus, patch nor supplemental
+ * MUST carry software-version (13). None of 8, 9 and 11 is written, and the
+ * set ends with 13: the image's version as text. */
+static void test_v3_carries_the_software_version(void)
+{
+    static const uint8_t tail[] = { 0x0C, 0x00, 0x0D, 0x65, '0', '.', '5', '.', '1' };
+    static const uint8_t longer[] = "1.22.333-alpha";
+    tfw_uccs_v3_t p = parts(NULL);
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w, &p));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(tail, &buf[LEN_FW - sizeof tail], sizeof tail);
+    TEST_ASSERT_EQUAL_HEX8(0xA6u, buf[OFF_TAG_ID - 3u]);   /* six CoSWID items */
+
+    /* Another version is another constant length, and its text lands. */
+    p.sw_version     = longer;
+    p.sw_version_len = (uint8_t)(sizeof longer - 1u);
+    tfw_writer_init(&w, buf, (uint8_t)LEN_FW_APP);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w, &p));
+    TEST_ASSERT_EQUAL_UINT(LEN_FW + 9u, tfw_uccs_v3_len(&p));
+    TEST_ASSERT_EQUAL_UINT(tfw_uccs_v3_len(&p), tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL_HEX8(0x6Eu, buf[LEN_FW + 9u - 15u]);
+    TEST_ASSERT_EQUAL_MEMORY(longer, &buf[LEN_FW + 9u - 14u], 14u);
+
+    p.sw_version_len = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_uccs_encode_v3(&w, &p));
+    p.sw_version     = NULL;
+    p.sw_version_len = 5u;
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_uccs_encode_v3(&w, &p));
 }
 
 static void test_a_wrong_nonce_width_is_refused(void)
@@ -210,6 +249,7 @@ int main(void)
     RUN_TEST(test_v3_length_heads_follow_the_layer_set);
     RUN_TEST(test_v3_keeps_the_ueid);
     RUN_TEST(test_v3_tag_id_is_the_callers);
+    RUN_TEST(test_v3_carries_the_software_version);
     RUN_TEST(test_a_short_writer_is_refused);
     RUN_TEST(test_a_wrong_nonce_width_is_refused);
     RUN_TEST(test_v1_is_unchanged);

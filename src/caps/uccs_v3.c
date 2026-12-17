@@ -38,6 +38,7 @@
 #define CO_EVIDENCE      3u
 #define CO_HASH          7u
 #define CO_TAG_VERSION  12u
+#define CO_SOFTWARE_VERSION 13u
 #define CO_FILE         17u
 #define CO_FS_NAME      24u
 #define CO_ENTITY_NAME  31u
@@ -55,36 +56,30 @@ static const uint8_t SW_NAME[3] TFW_PROGMEM = { 't', 'f', 'w' };
 static const uint8_t FS_FW[2]  TFW_PROGMEM = { 'f', 'w' };
 static const uint8_t FS_APP[3] TFW_PROGMEM = { 'a', 'p', 'p' };
 
-/* The ADR's decision 4 table, row by row. */
+/* The ADR's decision 4 table, row by row: the pieces TFW_UCCS_V3_LEN adds. */
 #define V3_HEAD_LEN    (1u + (1u + 2u + TFW_ALIAS_NONCE_LEN) + (3u + 1u + TFW_UCCS_UEID_LEN))
 #define V3_OEMID_LEN   (3u + 3u)
 #define V3_HWMODEL_LEN (3u + 1u + TFW_UCCS_V3_HWMODEL_LEN)
-#define V3_MEAS_WRAP   (3u + 1u + 1u + 3u + 2u)
-/* CoSWID: map head, tag-id, software-name (24); entity (11); evidence and
- * the file array head (4); tag-version (2). */
-#define V3_COSWID_BASE (24u + 11u + 4u + 2u)
+/* CoSWID: map head, tag-id, software-name (24); entity (11). */
+#define V3_COSWID_ID   ((1u + 1u + 1u + TFW_UCCS_V3_TAG_ID_LEN) + (1u + 1u + sizeof SW_NAME) + \
+                        (1u + 1u + 2u + 1u + sizeof SW_NAME + 2u + 1u))
 /* One file-entry: map, hash key, [1, bstr 32], fs-name key and its text. */
 #define V3_FILE_LEN(n) (1u + 1u + 1u + 1u + 2u + TFW_SHA256_LEN + 2u + 1u + (n))
-#define V3_COSWID_FW     (V3_COSWID_BASE + V3_FILE_LEN(sizeof FS_FW))
-#define V3_COSWID_FW_APP (V3_COSWID_FW + V3_FILE_LEN(sizeof FS_APP))
-#define V3_ENVELOPE    (V3_HEAD_LEN + V3_OEMID_LEN + V3_HWMODEL_LEN + V3_MEAS_WRAP)
 
 _Static_assert(TFW_UCCS_V3_OEMID_PEN >= 256u && TFW_UCCS_V3_OEMID_PEN < 65536u,
                "oemid is a 3-byte CBOR uint in the decision 4 table");
 _Static_assert(V3_HEAD_LEN == TFW_UCCS_V3_OFF_UEID + TFW_UCCS_UEID_LEN,
                "version 3 moved the UEID the possession CSR reads");
-_Static_assert(V3_COSWID_FW >= 24u && V3_COSWID_FW_APP < 256u,
-               "the CoSWID bstr head is the two-byte form the wrapper counts");
-_Static_assert(TFW_UCCS_V3_LEN_FW == V3_ENVELOPE + V3_COSWID_FW,
-               "the fw set's length and its parts disagree");
-_Static_assert(TFW_UCCS_V3_LEN_FW_APP == V3_ENVELOPE + V3_COSWID_FW_APP,
-               "the fw+app set's length and its parts disagree");
-_Static_assert(TFW_UCCS_V3_LEN_FW_APP <= 255u,
-               "the writer's cap is a uint8_t: widen it before a longer set");
+_Static_assert(V3_HEAD_LEN + V3_OEMID_LEN + V3_HWMODEL_LEN == 75u,
+               "TFW_UCCS_V3_LEN's claims before measurements disagree with the encoder");
+_Static_assert(V3_COSWID_ID == 24u + 11u,
+               "TFW_UCCS_V3_COSWID_LEN's identity items disagree with the encoder");
+_Static_assert(V3_FILE_LEN(sizeof FS_FW) == 43u && V3_FILE_LEN(sizeof FS_APP) == 44u,
+               "TFW_UCCS_V3_COSWID_LEN's file-entries disagree with the encoder");
 
-uint16_t tfw_uccs_v3_len(uint8_t has_app)
+uint16_t tfw_uccs_v3_len(const tfw_uccs_v3_t *p)
 {
-    return has_app ? TFW_UCCS_V3_LEN_FW_APP : TFW_UCCS_V3_LEN_FW;
+    return (uint16_t)TFW_UCCS_V3_LEN(p->app_hash != NULL, (uint16_t)p->sw_version_len);
 }
 
 /* One evidence file-entry: {7: [1, h'hash'], 24: name}. */
@@ -101,14 +96,15 @@ static void file_entry(tfw_writer_t *w, const uint8_t *hash,
     tfw_uccs_str_pgm(w, MT_TSTR, name, name_len);
 }
 
-/* The evidence CoSWID: version 1's four required items, and evidence whose
+/* The evidence CoSWID: version 1's four required items, software-version,
+ * and evidence whose
  * file item is an array of one file-entry per layer (RFC 9393 allows one
  * entry or an array; the array keeps one shape for every layer set). */
 static void coswid(tfw_writer_t *w, const tfw_uccs_v3_t *p)
 {
     const uint8_t *app_hash = p->app_hash;
 
-    tfw_uccs_head(w, MT_MAP, 5u);
+    tfw_uccs_head(w, MT_MAP, 6u);
 
     tfw_uccs_head(w, MT_UINT, CO_TAG_ID);
     tfw_uccs_str_pgm(w, MT_BSTR, p->tag_id, (uint8_t)TFW_UCCS_V3_TAG_ID_LEN);
@@ -134,13 +130,19 @@ static void coswid(tfw_writer_t *w, const tfw_uccs_v3_t *p)
 
     tfw_uccs_head(w, MT_UINT, CO_TAG_VERSION);
     tfw_uccs_head(w, MT_UINT, 0u);
+
+    /* RFC 9393 section 2.3: neither corpus, patch nor supplemental, so the
+     * tag MUST carry software-version. */
+    tfw_uccs_head(w, MT_UINT, CO_SOFTWARE_VERSION);
+    tfw_uccs_str_pgm(w, MT_TSTR, p->sw_version, p->sw_version_len);
 }
 
 tfw_status_t tfw_uccs_encode_v3(tfw_writer_t *w, const tfw_uccs_v3_t *p)
 {
     const uint8_t *app_hash = p->app_hash;
 
-    if (p->nonce_len != TFW_ALIAS_NONCE_LEN || p->tag_id == NULL) {
+    if (p->nonce_len != TFW_ALIAS_NONCE_LEN || p->tag_id == NULL ||
+        p->sw_version == NULL || p->sw_version_len == 0u) {
         return TFW_ERR_RANGE;
     }
 
@@ -158,7 +160,7 @@ tfw_status_t tfw_uccs_encode_v3(tfw_writer_t *w, const tfw_uccs_v3_t *p)
     tfw_uccs_head(w, MT_ARRAY, 1u);          /* measurements-type = [+ format] */
     tfw_uccs_head(w, MT_ARRAY, 2u);          /* [content-type, content] */
     tfw_uccs_head(w, MT_UINT, CF_SWID_CBOR);
-    tfw_uccs_head(w, MT_BSTR, (uint16_t)((app_hash != NULL) ? V3_COSWID_FW_APP : V3_COSWID_FW));
+    tfw_uccs_head(w, MT_BSTR, (uint16_t)TFW_UCCS_V3_COSWID_LEN(app_hash != NULL, (uint16_t)p->sw_version_len));
     coswid(w, p);
 
     if (!tfw_writer_ok(w)) {

@@ -509,6 +509,9 @@
 #define TFWV_UCCS_V3_TAG_ID_LEN 16u
 #define TFWV_UCCS_V3_TAG_ID \
     "\x6F\x9C\x2B\x1E\x3D\x4A\x4C\x5B\x8E\x7F\x0A\x1B\x2C\x3D\x4E\x5F"
+/* The image's software version, the CoSWID's software-version (13). */
+#define TFWV_UCCS_V3_SWVER_LEN 5u
+#define TFWV_UCCS_V3_SWVER "0.5.1"
 
 /*
  * Version 3 of the claims set, src/caps/uccs_v3.c over the vector identity
@@ -522,13 +525,15 @@
  *   19 01 00 51 01 <DeviceID>           256: ueid, type 0x01 RAND    21
  *   19 01 02 19 72 C1                   258: oemid, PEN 29377 (uint)  6
  *   19 01 03 48 "tfw-test"              259: hwmodel, 8 bytes        12
- *   19 01 11 81 82 19 01 02 58 54       273: [[258, bstr 84]]        10
- * and the CoSWID inside it (84 bytes):
+ *   19 01 11 81 82 19 01 02 58 5B       273: [[258, bstr 91]]        10
+ * and the CoSWID inside it (91 bytes):
  *   {0: h'6f9c...5f', 1: "tfw", 2: {31: "tfw", 33: 1},
- *    3: {17: [{7: [1, h'<fwhash>'], 24: "fw"}]}, 12: 0}
- * 1 + 35 + 21 + 6 + 12 + 10 + 84 = 169.
+ *    3: {17: [{7: [1, h'<fwhash>'], 24: "fw"}]}, 12: 0, 13: "0.5.1"}
+ * software-version (13) is there because the tag is neither corpus, patch nor
+ * supplemental (RFC 9393 section 2.3).
+ * 1 + 35 + 21 + 6 + 12 + 10 + 91 = 176.
  */
-#define TFWV_UCCS_V3_FW_LEN 169u
+#define TFWV_UCCS_V3_FW_LEN 176u
 #define TFWV_UCCS_V3_FW \
     "\xA5\x0A\x58\x20\x00\x01\x02\x03\x04\x05\x06\x07" \
     "\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13" \
@@ -537,22 +542,22 @@
     "\x18\x29\x3A\x4B\x5C\x6D\x7E\x8F\x90\x19\x01\x02" \
     "\x19\x72\xC1\x19\x01\x03\x48\x74\x66\x77\x2D\x74" \
     "\x65\x73\x74\x19\x01\x11\x81\x82\x19\x01\x02\x58" \
-    "\x54\xA5\x00\x50\x6F\x9C\x2B\x1E\x3D\x4A\x4C\x5B" \
+    "\x5B\xA6\x00\x50\x6F\x9C\x2B\x1E\x3D\x4A\x4C\x5B" \
     "\x8E\x7F\x0A\x1B\x2C\x3D\x4E\x5F\x01\x63\x74\x66" \
     "\x77\x02\xA2\x18\x1F\x63\x74\x66\x77\x18\x21\x01" \
     "\x03\xA1\x11\x81\xA2\x07\x82\x01\x58\x20\xBA\x78" \
     "\x16\xBF\x8F\x01\xCF\xEA\x41\x41\x40\xDE\x5D\xAE" \
     "\x22\x23\xB0\x03\x61\xA3\x96\x17\x7A\x9C\xB4\x10" \
     "\xFF\x61\xF2\x00\x15\xAD\x18\x18\x62\x66\x77\x0C" \
-    "\x00"
+    "\x00\x0D\x65\x30\x2E\x35\x2E\x31"
 
 /*
- * The fw+app set: as the fw-only set but the CoSWID is 128 bytes (58 80) and
+ * The fw+app set: as the fw-only set but the CoSWID is 135 bytes (58 87) and
  * its file array has two entries (11 82): "fw" as above, then
  *   {7: [1, h'<apphash>'], 24: "app"}   44 bytes.
- * 1 + 35 + 21 + 6 + 12 + 10 + 128 = 213.
+ * 1 + 35 + 21 + 6 + 12 + 10 + 135 = 220.
  */
-#define TFWV_UCCS_V3_FW_APP_LEN 213u
+#define TFWV_UCCS_V3_FW_APP_LEN 220u
 #define TFWV_UCCS_V3_FW_APP \
     "\xA5\x0A\x58\x20\x00\x01\x02\x03\x04\x05\x06\x07" \
     "\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13" \
@@ -561,7 +566,7 @@
     "\x18\x29\x3A\x4B\x5C\x6D\x7E\x8F\x90\x19\x01\x02" \
     "\x19\x72\xC1\x19\x01\x03\x48\x74\x66\x77\x2D\x74" \
     "\x65\x73\x74\x19\x01\x11\x81\x82\x19\x01\x02\x58" \
-    "\x80\xA5\x00\x50\x6F\x9C\x2B\x1E\x3D\x4A\x4C\x5B" \
+    "\x87\xA6\x00\x50\x6F\x9C\x2B\x1E\x3D\x4A\x4C\x5B" \
     "\x8E\x7F\x0A\x1B\x2C\x3D\x4E\x5F\x01\x63\x74\x66" \
     "\x77\x02\xA2\x18\x1F\x63\x74\x66\x77\x18\x21\x01" \
     "\x03\xA1\x11\x82\xA2\x07\x82\x01\x58\x20\xBA\x78" \
@@ -571,6 +576,7 @@
     "\x07\x82\x01\x58\x20\xE3\xB0\xC4\x42\x98\xFC\x1C" \
     "\x14\x9A\xFB\xF4\xC8\x99\x6F\xB9\x24\x27\xAE\x41" \
     "\xE4\x64\x9B\x93\x4C\xA4\x95\x99\x1B\x78\x52\xB8" \
-    "\x55\x18\x18\x63\x61\x70\x70\x0C\x00"
+    "\x55\x18\x18\x63\x61\x70\x70\x0C\x00\x0D\x65\x30" \
+    "\x2E\x35\x2E\x31"
 
 #endif /* TFW_TESTDATA_UCCS_VECTORS_H */
