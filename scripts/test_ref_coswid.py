@@ -405,6 +405,29 @@ class Reference(unittest.TestCase):
                                                       [("fw", DIGEST)]), f.read())
             self.assertEqual(["image.coswid", "out.fifo"], sorted(os.listdir(d)))
 
+    def test_main_refuses_a_symbolic_link_at_the_destination(self):
+        # Review #1645 round 5 item 2: the destination's own entry is checked
+        # (lstat): a link to a regular file holding the very bytes, and a
+        # dangling link, are both refused, and the link stays as it was.
+        args = ["--tag-name", "n", "--version", VERSION, "--layer", "fw=" + DIGEST.hex()]
+        data = ref_coswid.reference(ref_coswid.tag_id_for("n"), VERSION, [("fw", DIGEST)])
+        with tempfile.TemporaryDirectory() as d:
+            target = os.path.join(d, "target.coswid")
+            with open(target, "wb") as f:
+                f.write(data)
+            for name, dest in (("live.coswid", target), ("dangling.coswid", os.path.join(d, "none"))):
+                link = os.path.join(d, name)
+                os.symlink(dest, link)
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(2, ref_coswid.main(args + ["--out", link]))
+                self.assertIn("symbolic link", err.getvalue())
+                self.assertTrue(os.path.islink(link), link)
+                self.assertEqual(dest, os.readlink(link))
+            self.assertEqual(["dangling.coswid", "live.coswid", "target.coswid"],
+                             sorted(os.listdir(d)), "a refused write left a file")
+            with open(target, "rb") as f:
+                self.assertEqual(data, f.read())
+
 
 if __name__ == "__main__":
     unittest.main()
