@@ -267,6 +267,23 @@ class AliasV3BuildTest(unittest.TestCase):
             self.assertFalse(os.path.exists(p), p)
         self.assertFalse(os.path.exists(os.path.join(d, "alias-v3")))
 
+    def test_a_v1_build_keeps_a_file_the_generator_did_not_make(self):
+        # Review #1645 round 4 item 7: the cleanup removes only the files
+        # version 3's rules write, and their directory only when it is empty.
+        d = self._make("firmware-dir", _BOARD).stdout.strip()
+        os.makedirs(os.path.join(d, "alias-v3"))
+        made = [os.path.join(d, "alias-v3", "alias_v3_id.h"),
+                os.path.join(d, "alias-v3", "alias_v3_layout.h")]
+        kept = os.path.join(d, "alias-v3", "notes.txt")
+        for p in made + [kept]:
+            with open(p, "w") as f:
+                f.write("planted\n")
+        self._make("firmware", _BOARD)
+        for p in made:
+            self.assertFalse(os.path.exists(p), p)
+        with open(kept) as f:
+            self.assertEqual("planted\n", f.read(), "a v1 build removed a file it did not make")
+
     def test_bench_objects_wait_for_the_header(self):
         d = self._make("bench-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
         obj = os.path.join(d, "src", "caps", "alias_tmpl_v3.o")
