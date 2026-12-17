@@ -5,7 +5,9 @@
 
 SUIT_EMIT_BIN  := $(BUILD_DIR)/tools/suit-emit-$(BOARD)
 SUIT_EMIT_SRCS := tools/suit-emit/main.c tools/suit-emit/emit.c src/crypto/sha256.c
-SUIT_OUT       := $(REL_DIR)/$(BOARD)-$(CRYPTO)
+# The release files of this image (mk/release.mk's REL_NAME): a version 3 image's are its variant's
+# own, so two variants never sign one another's .bin (review #1645 round 7).
+SUIT_OUT       := $(REL_DIR)/$(REL_NAME)
 
 $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_profile.h include/tfw/config.h
 	@mkdir -p $(dir $@)
@@ -13,6 +15,9 @@ $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_pr
 	   -Iinclude -Isrc/crypto -Itools/suit-emit -I$(BOARD_DIR) \
 	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ $(SUIT_EMIT_SRCS)
 
+# Under ALIAS_UCCS_V3=1, outside the image's lock, suit-tbs and image-tbs run again under it
+# (mk/firmware.mk): the release .bin provenance-one writes and the bytes they sign are one build's.
+ifeq ($(ALIAS_V3_OUTER),)
 suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	@if [ -z "$(IMAGE_VERSION)" ]; then \
 	  echo "suit-tbs: name the image version: IMAGE_VERSION=<n>, the trailer's image_version."; \
@@ -22,6 +27,7 @@ suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	@$(SUIT_EMIT_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(SUIT_OUT).suit-manifest $(SUIT_OUT).suit-tbs
 	@echo "  $(SUIT_OUT).suit-manifest"
 	@echo "  $(SUIT_OUT).suit-tbs"
+endif
 
 suit-envelope: $(SUIT_EMIT_BIN)
 	@if [ -z "$(SUIT_SIG)" ]; then \
@@ -54,6 +60,7 @@ image-seal-row:
 	  exit 1; \
 	fi
 
+ifeq ($(ALIAS_V3_OUTER),)
 image-tbs: image-seal-row provenance-one $(IMAGE_SEAL_BIN)
 	@if [ -z "$(IMAGE_VERSION)" ]; then \
 	  echo "image-tbs: name the image version: IMAGE_VERSION=<n>, at or above the device's floor."; \
@@ -61,6 +68,7 @@ image-tbs: image-seal-row provenance-one $(IMAGE_SEAL_BIN)
 	fi
 	@$(IMAGE_SEAL_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(IMAGE_FLAGS) $(SUIT_OUT).tbs
 	@echo "  $(SUIT_OUT).tbs"
+endif
 
 image-seal: image-seal-row $(IMAGE_SEAL_BIN)
 	@if [ -z "$(IMAGE_SIG)" ]; then \

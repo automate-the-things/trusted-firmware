@@ -4,6 +4,11 @@
 # Release artifacts, and the one that matters is the provenance manifest.
 
 REL_DIR := $(BUILD_DIR)/release
+# The release files' name: a version 1 image's is its board and tier, as before; a version 3
+# image's names its claims version and its variant (mk/firmware.mk's FW_VARIANT), so two v3
+# variants of one board and tier, or a v3 and a v1 image, never publish to one path
+# (review #1645 round 7). mk/suit.mk's SUIT_OUT is the same name.
+REL_NAME := $(BOARD)-$(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3-$(FW_VARIANT),$(CRYPTO))
 
 ## provenance: record what each image is, so a verifier has a golden measurement
 provenance:
@@ -108,7 +113,7 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# refuses a record outside [FWHASH_BASE, FWHASH_BASE + FWHASH_SIZE), and
 	@# the check below holds image_len to that region, because a device's
 	@# measurement covers application flash only.
-	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image $(REL_DIR)/$(BOARD)-$(CRYPTO).bin $(TARGET).hex) || exit 1; \
+	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image $(REL_DIR)/$(REL_NAME).bin $(TARGET).hex) || exit 1; \
 	 set -- $$meas; fwhash=$$1; img_len=$$2; \
 	 if [ "$$img_len" -gt "$(FWHASH_SIZE)" ]; then \
 	   echo "provenance: $(TARGET).hex measures $$img_len bytes,"; \
@@ -125,26 +130,26 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 ram=$$($(call ARCH_RAM_USED,$(TARGET).elf)) || ram=; \
 	 case "$$flash:$$ram" in [0-9]*:[0-9]*) ;; *) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \
 	 case "$$flash$$ram" in *[!0-9]*) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \
-	 printf '{\n' > $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "board": "%s",\n'            "$(BOARD)"   >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "arch": "%s",\n'             "$(ARCH)"    >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "crypto_tier": "%s",\n'      "$(CRYPTO)"  >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "mcu": "%s",\n'              "$(MCU)"     >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "f_cpu_hz": %s,\n'           "$(F_CPU)"   >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "version": "%s",\n'          "$$TFW_REL_VERSION" >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "source_commit": "%s",\n'    "$(SOURCE_COMMIT)" >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "compiler": "%s",\n'         "$(ARCH_CC)" >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "toolchain": "%s",\n'        "$$($(ARCH_CC) -dumpversion)" >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "flash_bytes": %s,\n'        "$$flash"    >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "ram_bytes": %s,\n'          "$$ram"      >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "elf_sha256": "%s",\n'       "$$sha_elf"  >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "hex_sha256": "%s",\n'       "$$sha_hex"  >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "reproducible": true,\n'                  >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "image_len": %s,\n'         "$$img_len"  >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "fwhash_sha256": "%s",\n'   "$$fwhash"   >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "note": "fwhash_sha256 is the measurement tfw-boot takes: SHA-256 over [base, base + image_len) of the application flash image, base the first address of the application region ($(FWHASH_BASE) on this board), a gap in the hex read as 0xFF as the erased flash reads -- the value a device attests and a verifier compares, and the value a signing tool writes into the image trailer. elf_sha256 and hex_sha256 identify the ARTEFACT and are different numbers; comparing one of those against device evidence would report a good device as tampered with."\n' >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '}\n'                                        >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json
-	@echo "  $(REL_DIR)/$(BOARD)-$(CRYPTO).json"
+	 printf '{\n' > $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "board": "%s",\n'            "$(BOARD)"   >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "arch": "%s",\n'             "$(ARCH)"    >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "crypto_tier": "%s",\n'      "$(CRYPTO)"  >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "mcu": "%s",\n'              "$(MCU)"     >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "f_cpu_hz": %s,\n'           "$(F_CPU)"   >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "version": "%s",\n'          "$$TFW_REL_VERSION" >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "source_commit": "%s",\n'    "$(SOURCE_COMMIT)" >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "compiler": "%s",\n'         "$(ARCH_CC)" >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "toolchain": "%s",\n'        "$$($(ARCH_CC) -dumpversion)" >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "flash_bytes": %s,\n'        "$$flash"    >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "ram_bytes": %s,\n'          "$$ram"      >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "elf_sha256": "%s",\n'       "$$sha_elf"  >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "hex_sha256": "%s",\n'       "$$sha_hex"  >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "reproducible": true,\n'                  >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "image_len": %s,\n'         "$$img_len"  >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "fwhash_sha256": "%s",\n'   "$$fwhash"   >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '  "note": "fwhash_sha256 is the measurement tfw-boot takes: SHA-256 over [base, base + image_len) of the application flash image, base the first address of the application region ($(FWHASH_BASE) on this board), a gap in the hex read as 0xFF as the erased flash reads -- the value a device attests and a verifier compares, and the value a signing tool writes into the image trailer. elf_sha256 and hex_sha256 identify the ARTEFACT and are different numbers; comparing one of those against device evidence would report a good device as tampered with."\n' >> $(REL_DIR)/$(REL_NAME).json; \
+	 printf '}\n'                                        >> $(REL_DIR)/$(REL_NAME).json
+	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
 
 ## sbom: what this image is built from, by content hash
