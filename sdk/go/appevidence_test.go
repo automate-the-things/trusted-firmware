@@ -476,7 +476,6 @@ func TestSecurityEventDigestRefusesAMalformedSubmods(t *testing.T) {
 	}
 }
 
-
 // legacyV2 turns build's version-1 claims set into version 2, as
 // tfw_uccs_encode_v2 (src/caps/uccs_v2.c) writes it: eat_profile (265) and
 // submods (266) {"a6": DSD} between ueid (256) and measurements (273).
