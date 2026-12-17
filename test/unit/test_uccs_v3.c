@@ -5,7 +5,7 @@
  * measurements (273) with one CoSWID and one file-entry per layer. Pins the
  * fw and fw+app vectors byte for byte, and checks that versions 1 and 2, built
  * beside it with -DTFW_FEATURE_HSM=1, keep the bytes TFWV_UCCS and TFWV_UCCS_V2
- * pin.
+ * pin. The tag-id is the caller's, the image's reference CoSWID's.
  */
 #include <string.h>
 #include "unity.h"
@@ -22,6 +22,7 @@ static const uint8_t UEID[]    = TFWV_UCCS_UEID;
 static const uint8_t FWHASH[]  = TFWV_UCCS_FWHASH;
 static const uint8_t APPHASH[] = TFWV_UCCS_APPHASH;
 static const uint8_t HWMODEL[] = TFWV_UCCS_HWMODEL;
+static const uint8_t TAG_ID[]  = TFWV_UCCS_V3_TAG_ID;
 static const uint8_t V1[]      = TFWV_UCCS;
 static const uint8_t V2[]      = TFWV_UCCS_V2;
 static const uint8_t V3_FW[]   = TFWV_UCCS_V3_FW;
@@ -32,7 +33,6 @@ static const uint8_t V3_APP[]  = TFWV_UCCS_V3_FW_APP;
 #define OFF_HWMODEL  63u
 #define OFF_MEAS     75u
 #define OFF_TAG_ID   88u   /* measurements 10, CoSWID map head, key, bstr head */
-#define OFF_V1_TAG   70u   /* version 1: map 1, nonce 35, ueid 21, wrapper 10, 3 */
 
 static uint8_t      buf[TFW_UCCS_V3_LEN_FW_APP + 8u];
 static tfw_writer_t w;
@@ -45,9 +45,18 @@ void setUp(void)
 
 void tearDown(void) {}
 
+static tfw_uccs_v3_t parts(const uint8_t *app)
+{
+    tfw_uccs_v3_t p = {
+        NONCE, TFW_ALIAS_NONCE_LEN, UEID, HWMODEL, TAG_ID, FWHASH, app
+    };
+    return p;
+}
+
 static tfw_status_t encode_v3(tfw_writer_t *wr, const uint8_t *app)
 {
-    return tfw_uccs_encode_v3(wr, NONCE, TFW_ALIAS_NONCE_LEN, UEID, HWMODEL, FWHASH, app);
+    tfw_uccs_v3_t p = parts(app);
+    return tfw_uccs_encode_v3(wr, &p);
 }
 
 static void test_v3_fw_is_the_bytes_the_vector_pins(void)
@@ -103,12 +112,47 @@ static void test_v3_length_heads_follow_the_layer_set(void)
     TEST_ASSERT_EQUAL_HEX8(0x82u, buf[OFF_MEAS + 10u + 38u]);
 }
 
-static void test_v3_keeps_the_ueid_and_v1s_tag_id(void)
+static void test_v3_keeps_the_ueid(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, NULL));
     TEST_ASSERT_EQUAL_HEX8(0x01u, buf[TFW_UCCS_V3_OFF_UEID]);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(UEID, &buf[TFW_UCCS_V3_OFF_UEID + 1u], TFW_UCCS_UEID_LEN - 1u);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(&V1[OFF_V1_TAG], &buf[OFF_TAG_ID], 16u);
+}
+
+/* The tag-id is the image's reference tag's, the caller's: another value in
+ * gives another tag-id out, and only those 16 bytes move. */
+static void test_v3_tag_id_is_the_callers(void)
+{
+    static const uint8_t other[TFW_UCCS_V3_TAG_ID_LEN] = {
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x47, 0x77,
+        0x88, 0x99, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF
+    };
+    static const uint8_t legacy[TFW_UCCS_V3_TAG_ID_LEN] = {
+        0xBC, 0xC7, 0x10, 0x07, 0x1A, 0x66, 0x53, 0xC1,
+        0x96, 0x7E, 0xF0, 0xD3, 0xD5, 0xED, 0xE4, 0x21
+    };
+    uint8_t       first[TFW_UCCS_V3_LEN_FW];
+    tfw_uccs_v3_t p = parts(NULL);
+    uint16_t      i;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w, &p));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(TAG_ID, &buf[OFF_TAG_ID], TFW_UCCS_V3_TAG_ID_LEN);
+    TEST_ASSERT_TRUE(memcmp(legacy, &buf[OFF_TAG_ID], TFW_UCCS_V3_TAG_ID_LEN) != 0);
+    memcpy(first, buf, sizeof first);
+
+    p.tag_id = other;
+    tfw_writer_init(&w, buf, (uint8_t)TFW_UCCS_V3_LEN_FW_APP);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w, &p));
+    TEST_ASSERT_EQUAL_UINT(TFW_UCCS_V3_LEN_FW, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(other, &buf[OFF_TAG_ID], TFW_UCCS_V3_TAG_ID_LEN);
+    for (i = 0u; i < TFW_UCCS_V3_LEN_FW; i++) {
+        if (i < OFF_TAG_ID || i >= OFF_TAG_ID + TFW_UCCS_V3_TAG_ID_LEN) {
+            TEST_ASSERT_EQUAL_HEX8(first[i], buf[i]);
+        }
+    }
+
+    p.tag_id = NULL;
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_uccs_encode_v3(&w, &p));
 }
 
 static void test_a_short_writer_is_refused(void)
@@ -126,8 +170,10 @@ static void test_a_short_writer_is_refused(void)
 
 static void test_a_wrong_nonce_width_is_refused(void)
 {
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE,
-                      tfw_uccs_encode_v3(&w, NONCE, 31u, UEID, HWMODEL, FWHASH, NULL));
+    tfw_uccs_v3_t p = parts(NULL);
+
+    p.nonce_len = 31u;
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_uccs_encode_v3(&w, &p));
 }
 
 static void test_v1_is_unchanged(void)
@@ -162,7 +208,8 @@ int main(void)
     RUN_TEST(test_v3_fw_app_is_the_bytes_the_vector_pins);
     RUN_TEST(test_v3_oemid_is_pen_29377_and_hwmodel_the_callers);
     RUN_TEST(test_v3_length_heads_follow_the_layer_set);
-    RUN_TEST(test_v3_keeps_the_ueid_and_v1s_tag_id);
+    RUN_TEST(test_v3_keeps_the_ueid);
+    RUN_TEST(test_v3_tag_id_is_the_callers);
     RUN_TEST(test_a_short_writer_is_refused);
     RUN_TEST(test_a_wrong_nonce_width_is_refused);
     RUN_TEST(test_v1_is_unchanged);

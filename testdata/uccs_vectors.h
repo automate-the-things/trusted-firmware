@@ -504,12 +504,19 @@
     "\x27\xAE\x41\xE4\x64\x9B\x93\x4C\xA4\x95\x99\x1B\x78\x52\xB8\x55"
 #define TFWV_UCCS_HWMODEL_LEN 8u
 #define TFWV_UCCS_HWMODEL "tfw-test"
+/* The tag-id of the image's reference CoSWID, a UUID made for the vectors
+ * (6f9c2b1e-3d4a-4c5b-8e7f-0a1b2c3d4e5f): never version 1's fixed value. */
+#define TFWV_UCCS_V3_TAG_ID_LEN 16u
+#define TFWV_UCCS_V3_TAG_ID \
+    "\x6F\x9C\x2B\x1E\x3D\x4A\x4C\x5B\x8E\x7F\x0A\x1B\x2C\x3D\x4E\x5F"
 
 /*
  * Version 3 of the claims set, src/caps/uccs_v3.c over the vector identity
- * above, the layout of docs/manifest-device-layers/adr-claims-layout.md
- * decision 4 without eat_profile (pending go-xkms#2933). Made by the encoder
- * and checked by hand against the ADR table. Decoded, the fw-only set:
+ * above and TFWV_UCCS_V3_TAG_ID, the layout of
+ * docs/manifest-device-layers/adr-claims-layout.md decision 4 without
+ * eat_profile (pending go-xkms#2933). Made by an encoder independent of
+ * uccs_v3.c, decoded under core-deterministic rules with no trailing bytes,
+ * and checked against the ADR table. Decoded, the fw-only set:
  *   A5                                  map, 5 entries
  *   0A 58 20 <nonce>                    10: eat_nonce, 32 bytes      35
  *   19 01 00 51 01 <DeviceID>           256: ueid, type 0x01 RAND    21
@@ -517,7 +524,7 @@
  *   19 01 03 48 "tfw-test"              259: hwmodel, 8 bytes        12
  *   19 01 11 81 82 19 01 02 58 54       273: [[258, bstr 84]]        10
  * and the CoSWID inside it (84 bytes):
- *   {0: h'bcc7...21', 1: "tfw", 2: {31: "tfw", 33: 1},
+ *   {0: h'6f9c...5f', 1: "tfw", 2: {31: "tfw", 33: 1},
  *    3: {17: [{7: [1, h'<fwhash>'], 24: "fw"}]}, 12: 0}
  * 1 + 35 + 21 + 6 + 12 + 10 + 84 = 169.
  */
@@ -530,8 +537,8 @@
     "\x18\x29\x3A\x4B\x5C\x6D\x7E\x8F\x90\x19\x01\x02" \
     "\x19\x72\xC1\x19\x01\x03\x48\x74\x66\x77\x2D\x74" \
     "\x65\x73\x74\x19\x01\x11\x81\x82\x19\x01\x02\x58" \
-    "\x54\xA5\x00\x50\xBC\xC7\x10\x07\x1A\x66\x53\xC1" \
-    "\x96\x7E\xF0\xD3\xD5\xED\xE4\x21\x01\x63\x74\x66" \
+    "\x54\xA5\x00\x50\x6F\x9C\x2B\x1E\x3D\x4A\x4C\x5B" \
+    "\x8E\x7F\x0A\x1B\x2C\x3D\x4E\x5F\x01\x63\x74\x66" \
     "\x77\x02\xA2\x18\x1F\x63\x74\x66\x77\x18\x21\x01" \
     "\x03\xA1\x11\x81\xA2\x07\x82\x01\x58\x20\xBA\x78" \
     "\x16\xBF\x8F\x01\xCF\xEA\x41\x41\x40\xDE\x5D\xAE" \
@@ -554,8 +561,8 @@
     "\x18\x29\x3A\x4B\x5C\x6D\x7E\x8F\x90\x19\x01\x02" \
     "\x19\x72\xC1\x19\x01\x03\x48\x74\x66\x77\x2D\x74" \
     "\x65\x73\x74\x19\x01\x11\x81\x82\x19\x01\x02\x58" \
-    "\x80\xA5\x00\x50\xBC\xC7\x10\x07\x1A\x66\x53\xC1" \
-    "\x96\x7E\xF0\xD3\xD5\xED\xE4\x21\x01\x63\x74\x66" \
+    "\x80\xA5\x00\x50\x6F\x9C\x2B\x1E\x3D\x4A\x4C\x5B" \
+    "\x8E\x7F\x0A\x1B\x2C\x3D\x4E\x5F\x01\x63\x74\x66" \
     "\x77\x02\xA2\x18\x1F\x63\x74\x66\x77\x18\x21\x01" \
     "\x03\xA1\x11\x82\xA2\x07\x82\x01\x58\x20\xBA\x78" \
     "\x16\xBF\x8F\x01\xCF\xEA\x41\x41\x40\xDE\x5D\xAE" \
