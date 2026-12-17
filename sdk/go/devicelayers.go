@@ -302,8 +302,14 @@ func (c uccsClaims) measurementTag() (map[uint64]any, error) {
 	return coswid, nil
 }
 
-// fileLayer reads file-entry i: exactly a non-empty fs-name (24) and a
-// sha-256 hash (7), [1, 32 bytes].
+// layerNames is every layer fs-name the ADR fixes (decision 2,
+// docs/manifest-device-layers/adr-claims-layout.md): the boot stage, the
+// firmware, the application, the TrustZone secure side, the i.MX 95
+// co-processor and the OP-TEE TA. Any other fs-name is refused.
+var layerNames = []string{"boot", layerFW, layerApp, "s", "m7", "ta"}
+
+// fileLayer reads file-entry i: exactly a non-empty fs-name (24), one of
+// layerNames, and a sha-256 hash (7), [1, 32 bytes].
 func fileLayer(i int, e any) (Layer, error) {
 	var l Layer
 	bad := func(why string) (Layer, error) {
@@ -316,6 +322,9 @@ func fileLayer(i int, e any) (Layer, error) {
 	name, ok := file[24].(string)
 	if !ok || name == "" || len(file) != 2 {
 		return bad("not exactly a non-empty fs-name (24) and a hash (7)")
+	}
+	if !slices.Contains(layerNames, name) {
+		return bad(fmt.Sprintf("fs-name (24) %q is not a layer the ADR names", name))
 	}
 	hash, ok := file[7].([]any)
 	if !ok || len(hash) != 2 {

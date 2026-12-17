@@ -877,6 +877,7 @@ func TestDeviceLayersRefusals(t *testing.T) {
 		{"file not an entry", buildV3(t, pen, hw, uint64(1)), "neither a file-entry"},
 		{"duplicate layer", buildV3(t, pen, hw, []any{fw, fw}), `layer "fw" appears twice`},
 		{"empty name", buildV3(t, pen, hw, v3File("", fwHash)), "file 0: not exactly"},
+		{"name the ADR does not fix", buildV3(t, pen, hw, []any{fw, v3File("bl2", fwHash)}), `file 1: fs-name (24) "bl2" is not a layer the ADR names`},
 		{"extra item", buildV3(t, pen, hw, cmap{{7, []any{uint64(1), fwHash}}, {24, "fw"}, {25, uint64(0)}}), "file 0: not exactly"},
 		{"sha-384 id", buildV3(t, pen, hw, cmap{{7, []any{uint64(7), fwHash}}, {24, "fw"}}), "file 0: hash-alg-id"},
 		{"short hash", buildV3(t, pen, hw, []any{fw, v3File("app", fwHash[:31])}), "file 1: hash-value is not 32 bytes"},
