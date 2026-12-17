@@ -198,6 +198,9 @@ repository's, not a standard's: the writer's length is a `uint8_t`
 (`src/caps/uccs_v2.h`) and the certificate template's DER length heads are
 one byte. Decided (owner ruling 2040): the cap widens to a `uint16_t`
 length and the DER heads take the `0x82` long form, for the new layout only.
+The version-3 encoder writes through `tfw_writer16_t` (`src/core/writer16.h`),
+bounded like the 8-bit writer: a write that does not fit stores nothing and
+the overflow is sticky.
 Versions 1 and 2 stay byte for byte as shipped; their migration is
 go-xkms#2933's (open question 5).
 

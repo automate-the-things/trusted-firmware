@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The version-3 UCCS claims set (#1555), over uccs.c's encoder pieces: the
+ * The version-3 UCCS claims set (#1555), through a 16-bit bounded cursor
+ * (writer16.h, ADR decision 4: the set outgrows tfw_writer_t's 255 bytes): the
  * layout of the claims-layout ADR (owner ruling 2040). Every key is a
  * registered one: oemid 258 and hwmodel 259 (RFC 9711 sections 4.2.3 and
  * 4.2.4), measurements 273 (section 4.2.16), and in the CoSWID the RFC 9393
@@ -15,6 +16,7 @@
 #include "tfw/crypto.h"
 #include "tfw/progmem.h"
 #include "tfw/protocol.h"
+#include "../core/writer16.h"
 
 /* CBOR major types, RFC 8949 section 3.1. */
 #define MT_UINT  0u
@@ -24,6 +26,8 @@
 #define MT_MAP   5u
 
 /* CWT claim keys, RFC 9711 section 10.2. */
+#define CLAIM_NONCE         10u
+#define CLAIM_UEID         256u
 #define CLAIM_OEMID        258u
 #define CLAIM_HWMODEL      259u
 #define CLAIM_MEASUREMENTS 273u
@@ -47,6 +51,9 @@
 
 /* IANA Named Information Hash Algorithm registry: 1 is sha-256. */
 #define NI_SHA256 1u
+
+/* RFC 9711 section 4.2.1: UEID type 0x01, RAND. */
+#define UEID_TYPE_RAND 0x01u
 
 /* The software's name. The tag-id is the image's, the caller's (ADR
  * decision 2): no fixed product-wide value. */
@@ -83,17 +90,59 @@ uint16_t tfw_uccs_v3_len(const tfw_uccs_v3_t *p)
 }
 
 /* One evidence file-entry: {7: [1, h'hash'], 24: name}. */
-static void file_entry(tfw_writer_t *w, const uint8_t *hash,
+/* uccs.c's encoder pieces over the 16-bit cursor, the same bytes: one CBOR
+ * head (RFC 8949 section 3) in the shortest form its argument needs. */
+static void head(tfw_writer16_t *w, uint8_t major, uint16_t arg)
+{
+    uint8_t mt = (uint8_t)(major << 5);
+
+    if (arg < 24u) {
+        tfw_write16_u8(w, (uint8_t)(mt | (uint8_t)arg));
+    } else if (arg < 256u) {
+        tfw_write16_u8(w, (uint8_t)(mt | 24u));
+        tfw_write16_u8(w, (uint8_t)arg);
+    } else {
+        tfw_write16_u8(w, (uint8_t)(mt | 25u));
+        tfw_write16_u8(w, (uint8_t)(arg >> 8));
+        tfw_write16_u8(w, (uint8_t)arg);
+    }
+}
+
+/* A byte or text string whose content is in flash. */
+static void str_pgm(tfw_writer16_t *w, uint8_t major, const uint8_t *p, uint8_t n)
+{
+    uint8_t i;
+
+    head(w, major, n);
+    for (i = 0u; i < n; i++) {
+        tfw_write16_u8(w, tfw_pgm_u8(&p[i]));
+    }
+}
+
+/* eat_nonce and ueid, the first two claims, as tfw_uccs_nonce_ueid. */
+static void nonce_ueid(tfw_writer16_t *w, const uint8_t *nonce, const uint8_t *ueid)
+{
+    head(w, MT_UINT, CLAIM_NONCE);
+    head(w, MT_BSTR, TFW_ALIAS_NONCE_LEN);
+    tfw_write16_blob(w, nonce, TFW_ALIAS_NONCE_LEN);
+
+    head(w, MT_UINT, CLAIM_UEID);
+    head(w, MT_BSTR, TFW_UCCS_UEID_LEN);
+    tfw_write16_u8(w, UEID_TYPE_RAND);
+    tfw_write16_blob(w, ueid, TFW_ATTEST_ID_LEN);
+}
+
+static void file_entry(tfw_writer16_t *w, const uint8_t *hash,
                        const uint8_t *name, uint8_t name_len)
 {
-    tfw_uccs_head(w, MT_MAP, 2u);
-    tfw_uccs_head(w, MT_UINT, CO_HASH);
-    tfw_uccs_head(w, MT_ARRAY, 2u);          /* hash-entry = [hash-alg-id, hash-value] */
-    tfw_uccs_head(w, MT_UINT, NI_SHA256);
-    tfw_uccs_head(w, MT_BSTR, TFW_SHA256_LEN);
-    tfw_write_blob(w, hash, TFW_SHA256_LEN);
-    tfw_uccs_head(w, MT_UINT, CO_FS_NAME);
-    tfw_uccs_str_pgm(w, MT_TSTR, name, name_len);
+    head(w, MT_MAP, 2u);
+    head(w, MT_UINT, CO_HASH);
+    head(w, MT_ARRAY, 2u);          /* hash-entry = [hash-alg-id, hash-value] */
+    head(w, MT_UINT, NI_SHA256);
+    head(w, MT_BSTR, TFW_SHA256_LEN);
+    tfw_write16_blob(w, hash, TFW_SHA256_LEN);
+    head(w, MT_UINT, CO_FS_NAME);
+    str_pgm(w, MT_TSTR, name, name_len);
 }
 
 /* The evidence CoSWID: version 1's four required items, software-version,
@@ -102,46 +151,46 @@ static void file_entry(tfw_writer_t *w, const uint8_t *hash,
  * one-or-more<file-entry>, a bare entry or an array of AT LEAST two (section
  * 2), so one layer is the bare map and two are an array: never an array of
  * one. */
-static void coswid(tfw_writer_t *w, const tfw_uccs_v3_t *p)
+static void coswid(tfw_writer16_t *w, const tfw_uccs_v3_t *p)
 {
     const uint8_t *app_hash = p->app_hash;
 
-    tfw_uccs_head(w, MT_MAP, 6u);
+    head(w, MT_MAP, 6u);
 
-    tfw_uccs_head(w, MT_UINT, CO_TAG_ID);
-    tfw_uccs_str_pgm(w, MT_BSTR, p->tag_id, (uint8_t)TFW_UCCS_V3_TAG_ID_LEN);
+    head(w, MT_UINT, CO_TAG_ID);
+    str_pgm(w, MT_BSTR, p->tag_id, (uint8_t)TFW_UCCS_V3_TAG_ID_LEN);
 
-    tfw_uccs_head(w, MT_UINT, CO_SOFTWARE_NAME);
-    tfw_uccs_str_pgm(w, MT_TSTR, SW_NAME, (uint8_t)sizeof SW_NAME);
+    head(w, MT_UINT, CO_SOFTWARE_NAME);
+    str_pgm(w, MT_TSTR, SW_NAME, (uint8_t)sizeof SW_NAME);
 
-    tfw_uccs_head(w, MT_UINT, CO_ENTITY);
-    tfw_uccs_head(w, MT_MAP, 2u);
-    tfw_uccs_head(w, MT_UINT, CO_ENTITY_NAME);
-    tfw_uccs_str_pgm(w, MT_TSTR, SW_NAME, (uint8_t)sizeof SW_NAME);
-    tfw_uccs_head(w, MT_UINT, CO_ROLE);
-    tfw_uccs_head(w, MT_UINT, ROLE_TAG_CREATOR);
+    head(w, MT_UINT, CO_ENTITY);
+    head(w, MT_MAP, 2u);
+    head(w, MT_UINT, CO_ENTITY_NAME);
+    str_pgm(w, MT_TSTR, SW_NAME, (uint8_t)sizeof SW_NAME);
+    head(w, MT_UINT, CO_ROLE);
+    head(w, MT_UINT, ROLE_TAG_CREATOR);
 
-    tfw_uccs_head(w, MT_UINT, CO_EVIDENCE);
-    tfw_uccs_head(w, MT_MAP, 1u);
-    tfw_uccs_head(w, MT_UINT, CO_FILE);
+    head(w, MT_UINT, CO_EVIDENCE);
+    head(w, MT_MAP, 1u);
+    head(w, MT_UINT, CO_FILE);
     if (app_hash != NULL) {
-        tfw_uccs_head(w, MT_ARRAY, 2u);      /* one-or-more: two entries */
+        head(w, MT_ARRAY, 2u);      /* one-or-more: two entries */
     }
     file_entry(w, p->fw_hash, FS_FW, (uint8_t)sizeof FS_FW);
     if (app_hash != NULL) {
         file_entry(w, app_hash, FS_APP, (uint8_t)sizeof FS_APP);
     }
 
-    tfw_uccs_head(w, MT_UINT, CO_TAG_VERSION);
-    tfw_uccs_head(w, MT_UINT, 0u);
+    head(w, MT_UINT, CO_TAG_VERSION);
+    head(w, MT_UINT, 0u);
 
     /* RFC 9393 section 2.3: neither corpus, patch nor supplemental, so the
      * tag MUST carry software-version. */
-    tfw_uccs_head(w, MT_UINT, CO_SOFTWARE_VERSION);
-    tfw_uccs_str_pgm(w, MT_TSTR, p->sw_version, p->sw_version_len);
+    head(w, MT_UINT, CO_SOFTWARE_VERSION);
+    str_pgm(w, MT_TSTR, p->sw_version, p->sw_version_len);
 }
 
-tfw_status_t tfw_uccs_encode_v3(tfw_writer_t *w, const tfw_uccs_v3_t *p)
+tfw_status_t tfw_uccs_encode_v3(tfw_writer16_t *w, const tfw_uccs_v3_t *p)
 {
     const uint8_t *app_hash = p->app_hash;
 
@@ -150,24 +199,24 @@ tfw_status_t tfw_uccs_encode_v3(tfw_writer_t *w, const tfw_uccs_v3_t *p)
         return TFW_ERR_RANGE;
     }
 
-    tfw_uccs_head(w, MT_MAP, 5u);
-    tfw_uccs_nonce_ueid(w, p->nonce, p->ueid);
+    head(w, MT_MAP, 5u);
+    nonce_ueid(w, p->nonce, p->ueid);
 
-    tfw_uccs_head(w, MT_UINT, CLAIM_OEMID);
-    tfw_uccs_head(w, MT_UINT, (uint16_t)TFW_UCCS_V3_OEMID_PEN);
+    head(w, MT_UINT, CLAIM_OEMID);
+    head(w, MT_UINT, (uint16_t)TFW_UCCS_V3_OEMID_PEN);
 
-    tfw_uccs_head(w, MT_UINT, CLAIM_HWMODEL);
-    tfw_uccs_head(w, MT_BSTR, TFW_UCCS_V3_HWMODEL_LEN);
-    tfw_write_blob(w, p->hwmodel, TFW_UCCS_V3_HWMODEL_LEN);
+    head(w, MT_UINT, CLAIM_HWMODEL);
+    head(w, MT_BSTR, TFW_UCCS_V3_HWMODEL_LEN);
+    tfw_write16_blob(w, p->hwmodel, TFW_UCCS_V3_HWMODEL_LEN);
 
-    tfw_uccs_head(w, MT_UINT, CLAIM_MEASUREMENTS);
-    tfw_uccs_head(w, MT_ARRAY, 1u);          /* measurements-type = [+ format] */
-    tfw_uccs_head(w, MT_ARRAY, 2u);          /* [content-type, content] */
-    tfw_uccs_head(w, MT_UINT, CF_SWID_CBOR);
-    tfw_uccs_head(w, MT_BSTR, (uint16_t)TFW_UCCS_V3_COSWID_LEN(app_hash != NULL, (uint16_t)p->sw_version_len));
+    head(w, MT_UINT, CLAIM_MEASUREMENTS);
+    head(w, MT_ARRAY, 1u);          /* measurements-type = [+ format] */
+    head(w, MT_ARRAY, 2u);          /* [content-type, content] */
+    head(w, MT_UINT, CF_SWID_CBOR);
+    head(w, MT_BSTR, (uint16_t)TFW_UCCS_V3_COSWID_LEN(app_hash != NULL, (uint16_t)p->sw_version_len));
     coswid(w, p);
 
-    if (!tfw_writer_ok(w)) {
+    if (!tfw_writer16_ok(w)) {
         return TFW_ERR_TOO_LONG;
     }
     return TFW_OK;

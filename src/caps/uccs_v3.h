@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 #include "tfw/status.h"
-#include "../core/writer.h"
+#include "../core/writer16.h"
 
 /*
  * The version-3 claims set (#1555), the layout of the claims-layout ADR
@@ -30,10 +30,9 @@
  *
  * The length is a uint16_t for this layout only (ADR decision 4). Each image
  * (its layer set and its version) has one constant length, so a template can
- * bake its DER heads. Both
- * sets here fit the writer's 8-bit cap; a set that does not (a third layer,
- * or eat_profile) widens the writer first, and the static assertions in
- * uccs_v3.c stop the build until it does.
+ * bake its DER heads. The encoder writes through tfw_writer16_t, a 16-bit
+ * bounded cursor, since a set outgrows 255 bytes (fw+app on an HSM image,
+ * eat_profile, a third layer); tfw_writer_t's 8-bit cap is not this path's.
  */
 #define TFW_UCCS_V3_OEMID_PEN   29377u
 #define TFW_UCCS_V3_HWMODEL_LEN 8u
@@ -95,6 +94,6 @@ uint16_t tfw_uccs_v3_len(const tfw_uccs_v3_t *p);
  * a NULL or empty sw_version, and
  * TFW_ERR_TOO_LONG if the writer could not take all tfw_uccs_v3_len() bytes.
  */
-tfw_status_t tfw_uccs_encode_v3(tfw_writer_t *w, const tfw_uccs_v3_t *p);
+tfw_status_t tfw_uccs_encode_v3(tfw_writer16_t *w, const tfw_uccs_v3_t *p);
 
 #endif /* TFW_CAPS_UCCS_V3_H */

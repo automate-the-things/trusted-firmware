@@ -38,13 +38,13 @@ static const uint8_t V3_APP[]  = TFWV_UCCS_V3_FW_APP;
 #define LEN_FW       ((uint16_t)TFW_UCCS_V3_LEN(0u, TFWV_UCCS_V3_SWVER_LEN))
 #define LEN_FW_APP   ((uint16_t)TFW_UCCS_V3_LEN(1u, TFWV_UCCS_V3_SWVER_LEN))
 
-static uint8_t      buf[LEN_FW_APP + 8u];
-static tfw_writer_t w;
+static uint8_t        buf[320];
+static tfw_writer16_t w;
 
 void setUp(void)
 {
     memset(buf, 0xCC, sizeof buf);
-    tfw_writer_init(&w, buf, (uint8_t)LEN_FW_APP);
+    tfw_writer16_init(&w, buf, LEN_FW_APP);
 }
 
 void tearDown(void) {}
@@ -58,7 +58,7 @@ static tfw_uccs_v3_t parts(const uint8_t *app)
     return p;
 }
 
-static tfw_status_t encode_v3(tfw_writer_t *wr, const uint8_t *app)
+static tfw_status_t encode_v3(tfw_writer16_t *wr, const uint8_t *app)
 {
     tfw_uccs_v3_t p = parts(app);
     return tfw_uccs_encode_v3(wr, &p);
@@ -71,7 +71,7 @@ static void test_v3_fw_is_the_bytes_the_vector_pins(void)
 
     TEST_ASSERT_EQUAL_UINT(LEN_FW, tfw_uccs_v3_len(&p));
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, NULL));
-    TEST_ASSERT_EQUAL_UINT(LEN_FW, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL_UINT(LEN_FW, tfw_writer16_len(&w));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(V3_FW, buf, TFWV_UCCS_V3_FW_LEN);
 }
 
@@ -82,7 +82,7 @@ static void test_v3_fw_app_is_the_bytes_the_vector_pins(void)
 
     TEST_ASSERT_EQUAL_UINT(LEN_FW_APP, tfw_uccs_v3_len(&p));
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, APPHASH));
-    TEST_ASSERT_EQUAL_UINT(LEN_FW_APP, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL_UINT(LEN_FW_APP, tfw_writer16_len(&w));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(V3_APP, buf, TFWV_UCCS_V3_FW_APP_LEN);
 }
 
@@ -116,7 +116,7 @@ static void test_v3_length_heads_follow_the_layer_set(void)
     TEST_ASSERT_EQUAL_HEX8(0xA2u, buf[OFF_MEAS + 10u + 38u]);
     TEST_ASSERT_EQUAL_HEX8(0x07u, buf[OFF_MEAS + 10u + 39u]);
 
-    tfw_writer_init(&w, buf, (uint8_t)LEN_FW_APP);
+    tfw_writer16_init(&w, buf, LEN_FW_APP);
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, APPHASH));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(wrap, &buf[OFF_MEAS], sizeof wrap);
     TEST_ASSERT_EQUAL_HEX8(LEN_FW_APP - OFF_MEAS - 10u, buf[OFF_MEAS + 9u]);
@@ -155,9 +155,9 @@ static void test_v3_tag_id_is_the_callers(void)
     memcpy(first, buf, sizeof first);
 
     p.tag_id = other;
-    tfw_writer_init(&w, buf, (uint8_t)LEN_FW_APP);
+    tfw_writer16_init(&w, buf, LEN_FW_APP);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w, &p));
-    TEST_ASSERT_EQUAL_UINT(LEN_FW, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL_UINT(LEN_FW, tfw_writer16_len(&w));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(other, &buf[OFF_TAG_ID], TFW_UCCS_V3_TAG_ID_LEN);
     for (i = 0u; i < LEN_FW; i++) {
         if (i < OFF_TAG_ID || i >= OFF_TAG_ID + TFW_UCCS_V3_TAG_ID_LEN) {
@@ -171,15 +171,81 @@ static void test_v3_tag_id_is_the_callers(void)
 
 static void test_a_short_writer_is_refused(void)
 {
-    tfw_writer_t small;
+    tfw_writer16_t small;
 
-    tfw_writer_init(&small, buf, (uint8_t)(LEN_FW - 1u));
+    tfw_writer16_init(&small, buf, (uint16_t)(LEN_FW - 1u));
     TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, encode_v3(&small, NULL));
-    TEST_ASSERT_FALSE(tfw_writer_ok(&small));
+    TEST_ASSERT_FALSE(tfw_writer16_ok(&small));
     TEST_ASSERT_EQUAL_HEX8(0xCCu, buf[LEN_FW - 1u]);
 
-    tfw_writer_init(&small, buf, (uint8_t)LEN_FW);
+    tfw_writer16_init(&small, buf, LEN_FW);
     TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, encode_v3(&small, APPHASH));
+}
+
+/* The 16-bit cursor (ADR decision 4): a write that runs across byte 255 lands
+ * whole, and one byte short stores nothing of the refused write and stays
+ * refused. */
+static void test_writer16_crosses_byte_255(void)
+{
+    uint8_t        src[200];
+    tfw_writer16_t w16;
+    uint16_t       i;
+
+    for (i = 0u; i < sizeof src; i++) {
+        src[i] = (uint8_t)(i ^ 0x5Au);
+    }
+    tfw_writer16_init(&w16, buf, 300u);
+    tfw_write16_blob(&w16, src, 200u);
+    tfw_write16_blob(&w16, src, 99u);
+    tfw_write16_u8(&w16, 0xEEu);
+    TEST_ASSERT_TRUE(tfw_writer16_ok(&w16));
+    TEST_ASSERT_EQUAL_UINT(300u, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(src, &buf[200], 99u);
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, buf[299]);
+
+    memset(buf, 0xCC, sizeof buf);
+    tfw_writer16_init(&w16, buf, 299u);
+    tfw_write16_blob(&w16, src, 200u);
+    tfw_write16_blob(&w16, src, 100u);
+    TEST_ASSERT_FALSE(tfw_writer16_ok(&w16));
+    TEST_ASSERT_EQUAL_UINT(200u, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_HEX8(0xCCu, buf[200]);
+    TEST_ASSERT_EQUAL_HEX8(0xCCu, buf[298]);
+    tfw_write16_u8(&w16, 0x01u);   /* sticky: even a byte that fits is refused */
+    TEST_ASSERT_EQUAL_UINT(200u, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_HEX8(0xCCu, buf[200]);
+}
+
+/* A set longer than 255 bytes encodes whole through the v3 path: fw+app with
+ * a 50-byte version is 266 bytes. Its exact length takes it; one byte short
+ * is TFW_ERR_TOO_LONG. */
+static void test_v3_encodes_a_set_past_byte_255(void)
+{
+    static const uint8_t ver[50] = "0.5.1+build.0123456789abcdef0123456789abcdef01234";
+    tfw_uccs_v3_t  p = parts(APPHASH);
+    tfw_writer16_t w16;
+
+    p.sw_version     = ver;
+    p.sw_version_len = (uint8_t)sizeof ver;
+    TEST_ASSERT_EQUAL_UINT(266u, TFW_UCCS_V3_LEN(1u, 50u));
+    TEST_ASSERT_EQUAL_UINT(266u, tfw_uccs_v3_len(&p));
+
+    tfw_writer16_init(&w16, buf, 266u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w16, &p));
+    TEST_ASSERT_EQUAL_UINT(266u, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_APP[0], &buf[0], OFF_MEAS + 8u);
+    TEST_ASSERT_EQUAL_HEX8(0x58u, buf[OFF_MEAS + 8u]);
+    TEST_ASSERT_EQUAL_HEX8(266u - OFF_MEAS - 10u, buf[OFF_MEAS + 9u]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_APP[OFF_MEAS + 10u], &buf[OFF_MEAS + 10u],
+                                 TFWV_UCCS_V3_FW_APP_LEN - OFF_MEAS - 10u - 5u - 2u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x0D\x78\x32", &buf[266u - 53u], 3u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ver, &buf[266u - 50u], sizeof ver);
+
+    memset(buf, 0xCC, sizeof buf);
+    tfw_writer16_init(&w16, buf, 265u);
+    TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, tfw_uccs_encode_v3(&w16, &p));
+    TEST_ASSERT_FALSE(tfw_writer16_ok(&w16));
+    TEST_ASSERT_EQUAL_HEX8(0xCCu, buf[265]);   /* nothing past the cap */
 }
 
 /* RFC 9393 section 2.3: a tag that is neither corpus, patch nor supplemental
@@ -198,10 +264,10 @@ static void test_v3_carries_the_software_version(void)
     /* Another version is another constant length, and its text lands. */
     p.sw_version     = longer;
     p.sw_version_len = (uint8_t)(sizeof longer - 1u);
-    tfw_writer_init(&w, buf, (uint8_t)LEN_FW_APP);
+    tfw_writer16_init(&w, buf, LEN_FW_APP);
     TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w, &p));
     TEST_ASSERT_EQUAL_UINT(LEN_FW + 9u, tfw_uccs_v3_len(&p));
-    TEST_ASSERT_EQUAL_UINT(tfw_uccs_v3_len(&p), tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL_UINT(tfw_uccs_v3_len(&p), tfw_writer16_len(&w));
     TEST_ASSERT_EQUAL_HEX8(0x6Eu, buf[LEN_FW + 9u - 15u]);
     TEST_ASSERT_EQUAL_MEMORY(longer, &buf[LEN_FW + 9u - 14u], 14u);
 
@@ -256,6 +322,8 @@ int main(void)
     RUN_TEST(test_v3_tag_id_is_the_callers);
     RUN_TEST(test_v3_carries_the_software_version);
     RUN_TEST(test_a_short_writer_is_refused);
+    RUN_TEST(test_writer16_crosses_byte_255);
+    RUN_TEST(test_v3_encodes_a_set_past_byte_255);
     RUN_TEST(test_a_wrong_nonce_width_is_refused);
     RUN_TEST(test_v1_is_unchanged);
     RUN_TEST(test_v2_is_unchanged);
