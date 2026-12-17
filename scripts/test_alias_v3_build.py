@@ -807,6 +807,19 @@ class AliasV3BuildTest(unittest.TestCase):
                 self.assertNotEqual(0, p.returncode)
                 self.assertIn(goal + ": ALIAS_UCCS_V3=1: the TF-M secure partition", p.stderr)
                 self._make("-n", goal, *tfm)
+        # Review #1645 round 7: the split images' entry points refuse it too,
+        # without TZ=1, on a board and tier whose firmware carries version 3.
+        tz = ("BOARD=mps2-an505", "CRYPTO=atecc608a", "I2C=1")
+        self._make("-n", "firmware", "ALIAS_UCCS_V3=1", *tz)
+        for goal in ("tz-firmware", "tz-size-check"):
+            with self.subTest(goal=goal):
+                p = self._make("-n", goal, "ALIAS_UCCS_V3=1", *tz, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("tz-firmware: ALIAS_UCCS_V3=1: the TZ split build", p.stderr)
+                # Without it the guard passes (the ELFs then need the
+                # Cortex-M toolchain, which this host may not have).
+                p = self._make("-n", goal, *tz, ok=False)
+                self.assertNotIn("ALIAS_UCCS_V3", p.stdout + p.stderr)
 
 
 if __name__ == "__main__":
