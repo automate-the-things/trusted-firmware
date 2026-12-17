@@ -174,6 +174,40 @@ class Reference(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ref_coswid.id_header("n", bad, False)
 
+    def test_version_text_comes_from_the_environment_and_is_checked_first(self):
+        # Review #1644 item 6: the build passes the version and the tag name
+        # through the environment, and any text a shell or the header's C
+        # comment would misread is refused before a header is written.
+        self.addCleanup(os.environ.pop, "TFW_TEST_VERSION", None)
+        self.addCleanup(os.environ.pop, "TFW_TEST_TAG_NAME", None)
+        with tempfile.TemporaryDirectory() as d:
+            hdr = os.path.join(d, "alias_v3_id.h")
+            env_args = ["--id-header", hdr, "--tag-name-env", "TFW_TEST_TAG_NAME",
+                        "--version-env", "TFW_TEST_VERSION"]
+            os.environ["TFW_TEST_TAG_NAME"] = "tfw:b:t:none:" + VERSION
+            os.environ["TFW_TEST_VERSION"] = VERSION
+            self.assertEqual(0, ref_coswid.main(env_args))
+            self.assertEqual(VERSION, ref_coswid.read_id_header(hdr)[1])
+            os.remove(hdr)
+            for bad in ('1"2', "1'2", "1*/2", "1$(id)2", "1\n2", "1`id`2", "1;2", "1/*2"):
+                with self.subTest(version=bad):
+                    os.environ["TFW_TEST_VERSION"] = bad
+                    self.assertEqual(2, ref_coswid.main(env_args))
+                    self.assertFalse(os.path.exists(hdr))
+                    with self.assertRaises(ValueError):
+                        ref_coswid.check_version(bad)
+            os.environ["TFW_TEST_VERSION"] = VERSION
+            for bad in ("tfw:*/:x", "tfw:a\nb", "tfw:$(id)", ""):
+                with self.subTest(tag_name=bad):
+                    os.environ["TFW_TEST_TAG_NAME"] = bad
+                    self.assertEqual(2, ref_coswid.main(env_args))
+                    self.assertFalse(os.path.exists(hdr))
+            del os.environ["TFW_TEST_VERSION"]
+            os.environ["TFW_TEST_TAG_NAME"] = "n"
+            self.assertEqual(2, ref_coswid.main(env_args), "an unset variable was taken as empty")
+            self.assertEqual(2, ref_coswid.main(env_args + ["--version", VERSION]),
+                             "--version and --version-env together were accepted")
+
     def test_der_forms_follow_the_lengths(self):
         # The shipped five-character version: every head 81 under "fw"; [3]
         # and the SEQUENCE OF 82 under "fw" and "app" (the pinned vectors).
