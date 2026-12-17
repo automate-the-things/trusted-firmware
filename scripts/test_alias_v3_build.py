@@ -1,0 +1,752 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: commercial
+#
+# The version-3 claims set's build (#1555, review #1644): ALIAS_UCCS_V3=1 gets
+# its own output directory; the tag-id and version header is rewritten only on
+# a change and recompiles what includes it; images that differ in their build
+# identity get different tag-ids; a failing generator or measurement fails the
+# build; make firmware writes the reference with the image, and images that
+# cannot carry version 3 (v1, TF-M, ESP-IDF) are refused. Builds the
+# ATmega2560 in a temporary build directory, so it needs make and avr-gcc.
+
+import fcntl
+import glob
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ref_coswid  # noqa: E402
+
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_MAKE = shutil.which("make")
+_AVR = shutil.which("avr-gcc")
+_BOARD = "BOARD=atmega2560"
+
+
+def _env():
+    env = dict(os.environ)
+    for name in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "APP_DIR", "ALIAS_UCCS_V3",
+                 "VERSION", "FWHASH", "ETH"):
+        env.pop(name, None)
+    return env
+
+
+@unittest.skipUnless(_MAKE and _AVR, "make and avr-gcc are needed")
+class AliasV3BuildTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.build = tmp.name
+
+    def _make(self, *args, ok=True, repo=_REPO, build=None, env=None):
+        p = subprocess.run(
+            [_MAKE, "-s", "--no-print-directory", "-C", repo,
+             "BUILD_DIR=" + (build or self.build)] + list(args),
+            env=dict(_env(), **(env or {})), capture_output=True, text=True, timeout=900)
+        if ok:
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p
+
+    def _v3_dirs(self):
+        return sorted(glob.glob(os.path.join(self.build, "atmega2560", "uccs-v3", "*")))
+
+    def _header(self, d):
+        return os.path.join(d, "alias-v3", "alias_v3_id.h")
+
+    def _layout(self, d):
+        return os.path.join(d, "alias-v3", "alias_v3_layout.h")
+
+    def _id_header(self, *args, ok=True, repo=_REPO, build=None, env=None):
+        # The generated header asked for by its file target (review #1644
+        # item 8): make names the image's directory, the test makes the file.
+        d = self._make("firmware-dir", *args, repo=repo, build=build).stdout.strip()
+        h = self._header(d)
+        p = self._make(*args, h, ok=ok, repo=repo, build=build, env=env)
+        if ok:
+            self.assertEqual(["alias_v3_id.h", "alias_v3_layout.h"],
+                             sorted(os.listdir(os.path.dirname(h))),
+                             "the header's generator left a file beside it")
+        return h, p
+
+    def test_v3_builds_its_own_dir_and_pair_and_rebuilds_on_version(self):
+        self._make("firmware", _BOARD)
+        v1 = glob.glob(os.path.join(self.build, "atmega2560", "*", "trusted-firmware.hex"))
+        self.assertEqual(1, len(v1))
+        self.assertFalse(os.path.exists(v1[0][:-4] + ".coswid"),
+                         "a version-1 image got a reference CoSWID")
+
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        self.assertNotEqual(os.path.dirname(v1[0]), d, "v1 and v3 share an output directory")
+        hexfile = os.path.join(d, "trusted-firmware.hex")
+        with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
+            ref = f.read()
+        tag_id, version = ref_coswid.read_id_header(self._header(d))
+        self.assertNotEqual(bytes(16), tag_id)
+        with open(os.path.join(_REPO, "VERSION"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), version, "the default is not the VERSION file's")
+        meas = subprocess.run(
+            [sys.executable, "-B", os.path.join(_REPO, "scripts", "fwhash.py"),
+             "--base", "0", "--size", "262144", hexfile],
+            capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(ref_coswid.reference(tag_id, version, [("fw", bytes.fromhex(meas[0]))]),
+                         ref, "the reference is not the image's tag-id, version and measurement")
+
+        obj = os.path.join(d, "src", "caps", "alias_tmpl_v3.o")
+        hdr_m, obj_m = os.stat(self._header(d)).st_mtime_ns, os.stat(obj).st_mtime_ns
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        self.assertEqual(hdr_m, os.stat(self._header(d)).st_mtime_ns,
+                         "an unchanged build rewrote the header")
+        self.assertEqual(obj_m, os.stat(obj).st_mtime_ns, "an unchanged build recompiled")
+
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=0.4.1-test")
+        self.assertEqual("0.4.1-test", ref_coswid.read_id_header(self._header(d))[1])
+        self.assertNotEqual(obj_m, os.stat(obj).st_mtime_ns,
+                            "a VERSION change kept the old version's object")
+        with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
+            self.assertIn(b"0.4.1-test", f.read())
+
+    def _embedded_tag_id(self, d):
+        # The tag-id the shipped image carries: the template's v3_tag_id, at
+        # the address and size the ELF's symbol table gives, read out of the
+        # HEX a programmer flashes.
+        elf = os.path.join(d, "trusted-firmware.elf")
+        syms = subprocess.run([_AVR[:-3] + "nm", "-S", "--defined-only", elf],
+                              capture_output=True, text=True, check=True).stdout.split("\n")
+        (addr, size), = [(int(f[0], 16), int(f[1], 16)) for f in map(str.split, syms)
+                         if len(f) == 4 and f[3].split(".")[0] == "v3_tag_id"]
+        self.assertEqual(16, size)
+        image = {}
+        base = 0
+        with open(os.path.join(d, "trusted-firmware.hex"), encoding="ascii") as f:
+            for line in f:
+                rec = bytes.fromhex(line.strip()[1:])
+                n, off, kind, data = rec[0], int.from_bytes(rec[1:3], "big"), rec[3], rec[4:4 + rec[0]]
+                if kind == 0:
+                    for i in range(n):
+                        image[base + off + i] = data[i]
+                elif kind == 2:
+                    base = int.from_bytes(data, "big") << 4
+                elif kind == 4:
+                    base = int.from_bytes(data, "big") << 16
+        return bytes(image[addr + i] for i in range(size))
+
+    def test_the_shipped_image_embeds_the_header_and_reference_tag_id(self):
+        # Review #1645 round 3 item 5: the tag-id in the linked image is the
+        # header's and the reference's, and two images built from different
+        # inputs embed different ones.
+        got = []
+        for n, version in enumerate(("0.4.0-alpha", "0.4.1-test")):
+            b = os.path.join(self.build, "img%d" % n)
+            self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version, build=b)
+            (d,) = glob.glob(os.path.join(b, "atmega2560", "uccs-v3", "*"))
+            embedded = self._embedded_tag_id(d)
+            tag_id, _ = ref_coswid.read_id_header(self._header(d))
+            self.assertEqual(tag_id, embedded, "the image does not embed the header's tag-id")
+            with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
+                self.assertIn(b"\x50" + embedded, f.read(),
+                              "the reference does not carry the image's tag-id")
+            got.append(embedded)
+        self.assertNotEqual(got[0], got[1], "two images with different inputs embed one tag-id")
+
+    def test_a_failing_measurement_publishes_nothing(self):
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        ref = os.path.join(d, "trusted-firmware.coswid")
+        os.remove(ref)
+        p = self._make(ref, _BOARD, "ALIAS_UCCS_V3=1",
+                       "FWHASH=sh -c 'echo " + "ab" * 32 + " 100; exit 1' fwhash", ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertFalse(os.path.exists(ref), "a failed measurement's digest was published")
+
+    def test_a_response_file_in_the_link_is_refused(self):
+        # Review #1645 rounds 5 and 6: the linker expands a response file, but
+        # the identity would see only its name; generating the id header
+        # refuses any "@" in a flag variable, in every spelling, naming the
+        # variable, so no header, image or reference is written.
+        for var, value in (("TFM_NS_LIBS", "@link.rsp"), ("TFM_NS_LIBS", "-Wl,@link.rsp"),
+                           ("TFM_NS_LIBS", "-Xlinker @link.rsp"),
+                           ("TFM_NS_LIBS", '"@link.rsp"'),
+                           ("FW_LDFLAGS", "-mmcu=atmega2560 -Wl,@link.rsp")):
+            with self.subTest(var=var, value=value):
+                p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", var + "=" + value, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("ALIAS_UCCS_V3=1: " + var + ': an "@"', p.stderr)
+                (d,) = self._v3_dirs()
+                for name in (self._header(d), os.path.join(d, "trusted-firmware.hex"),
+                             os.path.join(d, "trusted-firmware.coswid")):
+                    self.assertFalse(os.path.exists(name), name)
+
+    def test_coswid_ref_leaves_a_destination_that_is_not_a_regular_file(self):
+        # Review #1645 round 5: the writer refuses a FIFO or a symbolic link
+        # at the reference's path, and make coswid-ref then fails without
+        # removing it: its stale-reference cleanup reaches regular files only.
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        ref = os.path.join(d, "trusted-firmware.coswid")
+        for kind in ("fifo", "symlink"):
+            with self.subTest(kind=kind):
+                os.remove(ref)
+                if kind == "fifo":
+                    os.mkfifo(ref)
+                else:
+                    os.symlink(os.path.join(self.build, "elsewhere"), ref)
+                p = self._make("coswid-ref", _BOARD, "ALIAS_UCCS_V3=1", ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertTrue(os.path.lexists(ref), kind + " removed by make coswid-ref")
+                mode = os.lstat(ref).st_mode
+                self.assertTrue(stat.S_ISFIFO(mode) if kind == "fifo" else stat.S_ISLNK(mode), kind)
+
+    def _checkout(self, name):
+        # The tracked tree as it is on disk, in a directory of its own.
+        dst = os.path.join(self.build, name)
+        files = subprocess.run(["git", "-C", _REPO, "ls-files", "-z"], capture_output=True,
+                               check=True).stdout.decode().split("\0")
+        for rel in files:
+            src = os.path.join(_REPO, rel)
+            if rel and os.path.isfile(src):
+                os.makedirs(os.path.dirname(os.path.join(dst, rel)), exist_ok=True)
+                shutil.copy2(src, os.path.join(dst, rel))
+        return dst
+
+    def _tag_id(self, *args, repo=_REPO, build=None, env=None):
+        build = build or self.build
+        h, _ = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", *args, repo=repo, build=build, env=env)
+        return ref_coswid.read_id_header(h)[0]
+
+    def test_identity_is_what_is_built_not_where(self):
+        # Review #1645 item 1: the tag-id is a digest of what is built. Two
+        # checkouts of one tree in two directories, each with its own build
+        # directory, build the same objects (they hold no path) and agree; a
+        # source revision that changes no byte built does not move it; the
+        # link flags and a byte of a header alias_tmpl_v3.c reads each do.
+        rev = "SOURCE_COMMIT=" + "1" * 40
+        a, b = self._checkout("one"), self._checkout("two")
+        ba, bb = os.path.join(self.build, "ba"), os.path.join(self.build, "bb")
+        ida = self._tag_id(rev, repo=a, build=ba)
+        self.assertEqual(ida, self._tag_id(rev, repo=b, build=bb),
+                         "two checkouts of one tree got different tag-ids")
+        objs = [os.path.relpath(o, ba) for o in
+                glob.glob(os.path.join(ba, "**", "*.o"), recursive=True)]
+        self.assertGreater(len(objs), 10)
+        for rel in objs:
+            with open(os.path.join(ba, rel), "rb") as fa, open(os.path.join(bb, rel), "rb") as fb:
+                self.assertEqual(fa.read(), fb.read(), rel + " differs between two checkouts")
+            with open(os.path.join(ba, rel), "rb") as fa:
+                self.assertNotIn(a.encode(), fa.read(), rel + " holds the checkout's path")
+        self.assertEqual(ida, self._tag_id("SOURCE_COMMIT=" + "2" * 40, repo=b,
+                                           build=os.path.join(self.build, "bc")),
+                         "a revision that changes no byte built moved the tag-id")
+        self.assertNotEqual(ida, self._tag_id(rev, "ARCH_LDFLAGS=-mmcu=atmega2560 -Os", repo=b,
+                                              build=os.path.join(self.build, "bd")))
+        with open(os.path.join(b, "src", "caps", "alias_tmpl_v3_der.h"), "a") as f:
+            f.write("/* a byte */\n")
+        self.assertNotEqual(ida, self._tag_id(rev, repo=b, build=os.path.join(self.build, "be")),
+                            "a transitively included header did not reach the tag-id")
+
+    def test_a_linked_library_moves_the_tag_id_by_its_bytes(self):
+        # Review #1645 round 3 item 2: the libraries the link opens (the
+        # toolchain's, -l's, TFM_NS_LIBS' archives) are digested by their
+        # bytes: one archive path, two contents, two tag-ids.
+        lib = os.path.join(self.build, "lib", "libextra.a")
+        os.makedirs(os.path.dirname(lib))
+        ids = []
+        for n, body in enumerate(("int tfw_extra(void) { return 1; }",
+                                  "int tfw_extra(void) { return 2; }")):
+            src = os.path.join(self.build, "extra.c")
+            with open(src, "w") as f:
+                f.write(body + "\n")
+            obj = src[:-2] + ".o"
+            subprocess.run([_AVR, "-mmcu=atmega2560", "-Os", "-c", "-o", obj, src], check=True)
+            if os.path.exists(lib):
+                os.remove(lib)
+            subprocess.run([_AVR[:-3] + "ar", "rcD", lib, obj], check=True)
+            ids.append(self._tag_id("TFM_NS_LIBS=" + lib,
+                                    build=os.path.join(self.build, "lib%d" % n)))
+        self.assertNotEqual(ids[0], ids[1], "a linked archive's bytes did not reach the tag-id")
+
+    def test_the_locale_does_not_move_the_tag_id(self):
+        # Review #1645 round 4 item 5: the probe link and the tool version
+        # queries run under LC_ALL=C. Tools that translate their banner and
+        # trace when the locale is not C (stand-ins that wrap the real ones)
+        # give the C locale's tag-id under another locale.
+        tools = os.path.join(self.build, "tools")
+        os.makedirs(tools)
+        wrapped = []
+        for name, real in (("cc", _AVR), ("objcopy", _AVR[:-3] + "objcopy")):
+            path = os.path.join(tools, name)
+            with open(path, "w") as f:
+                f.write('#!/bin/sh\n'
+                        'case "$1:${LC_ALL:-${LANG:-C}}" in --version:C|--version:POSIX) ;;\n'
+                        '  --version:*) echo "Version (uebersetzt)";;\n'
+                        'esac\n'
+                        'exec "%s" "$@"\n' % real)
+            os.chmod(path, 0o755)
+            wrapped.append(path)
+        args = ("ARCH_CC=" + wrapped[0], "ARCH_OBJCOPY=" + wrapped[1])
+        c = self._tag_id(*args, build=os.path.join(self.build, "c"),
+                         env={"LC_ALL": "C", "LANG": "C"})
+        other = self._tag_id(*args, build=os.path.join(self.build, "de"),
+                             env={"LC_ALL": "de_DE.UTF-8", "LANG": "de_DE.UTF-8"})
+        self.assertEqual(c, other, "the locale moved the tag-id")
+
+    def test_the_id_header_follows_every_other_object(self):
+        # Review #1645 item 1: step one compiles every object but
+        # alias_tmpl_v3.o, step two writes the header from them, so the
+        # header is never older than an object it digests and the template
+        # object is never older than the header.
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        h = os.stat(self._header(d)).st_mtime_ns
+        tmpl = os.path.join(d, "src", "caps", "alias_tmpl_v3.o")
+        for o in glob.glob(os.path.join(d, "**", "*.o"), recursive=True):
+            if o != tmpl:
+                self.assertLessEqual(os.stat(o).st_mtime_ns, h, o)
+        self.assertGreaterEqual(os.stat(tmpl).st_mtime_ns, h)
+
+    def test_the_claims_version_is_a_path_component(self):
+        v1 = self._make("firmware-dir", _BOARD).stdout.strip()
+        v3 = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        self.assertEqual(os.path.join(self.build, "atmega2560", "uccs-v3", os.path.basename(v1)), v3)
+        b1 = self._make("bench-dir", _BOARD).stdout.strip()
+        b3 = self._make("bench-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        self.assertNotEqual(b1, b3)
+        self.assertIn(os.sep + "uccs-v3" + os.sep, b3)
+
+    def test_a_v1_build_removes_v3_files_from_its_image_directory(self):
+        d = self._make("firmware-dir", _BOARD).stdout.strip()
+        os.makedirs(os.path.join(d, "alias-v3"))
+        planted = [os.path.join(d, "trusted-firmware.coswid"),
+                   os.path.join(d, "alias-v3", "alias_v3_id.h"),
+                   os.path.join(d, "alias-v3", "alias_v3_layout.h")]
+        for p in planted:
+            with open(p, "w") as f:
+                f.write("stale\n")
+        self._make("firmware", _BOARD)
+        self.assertTrue(os.path.exists(os.path.join(d, "trusted-firmware.hex")))
+        for p in planted:
+            self.assertFalse(os.path.exists(p), p)
+        self.assertFalse(os.path.exists(os.path.join(d, "alias-v3")))
+
+    def test_a_v1_build_keeps_a_file_the_generator_did_not_make(self):
+        # Review #1645 round 4 item 7: the cleanup removes only the files
+        # version 3's rules write, and their directory only when it is empty.
+        d = self._make("firmware-dir", _BOARD).stdout.strip()
+        os.makedirs(os.path.join(d, "alias-v3"))
+        made = [os.path.join(d, "alias-v3", "alias_v3_id.h"),
+                os.path.join(d, "alias-v3", "alias_v3_layout.h")]
+        kept = os.path.join(d, "alias-v3", "notes.txt")
+        for p in made + [kept]:
+            with open(p, "w") as f:
+                f.write("planted\n")
+        self._make("firmware", _BOARD)
+        for p in made:
+            self.assertFalse(os.path.exists(p), p)
+        with open(kept) as f:
+            self.assertEqual("planted\n", f.read(), "a v1 build removed a file it did not make")
+
+    def test_auxiliary_images_wait_for_the_image_lock(self):
+        # Review #1645 round 4 item 1: the bench images that compile with
+        # FW_CFLAGS read the layout header, so outside the lock they are built
+        # under the firmware image directory's lock: while a firmware build
+        # holds it, they neither write the header nor compile.
+        d = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        bench = self._make("bench-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        probe = self._make("wiznet-probe-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        os.makedirs(d)
+        for target in (os.path.join(bench, "agbench.elf"),
+                       os.path.join(probe, "wiznet-probe.hex")):
+            if os.path.exists(self._layout(d)):
+                os.unlink(self._layout(d))
+            with open(os.path.join(d, "build.lock"), "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                p = subprocess.Popen(
+                    [_MAKE, "-s", "--no-print-directory", "-C", _REPO,
+                     "BUILD_DIR=" + self.build, _BOARD, "ALIAS_UCCS_V3=1", target],
+                    env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                self.addCleanup(lambda p=p: p.poll() is None and p.kill())
+                try:
+                    with self.assertRaises(subprocess.TimeoutExpired,
+                                           msg=target + " did not wait for the lock"):
+                        p.wait(timeout=5)
+                    self.assertFalse(os.path.exists(self._layout(d)),
+                                     target + " wrote the layout header outside the lock")
+                    self.assertFalse(os.path.exists(target), target)
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                    out = p.communicate(timeout=900)[0]
+            self.assertEqual(0, p.returncode, out)
+            self.assertTrue(os.path.exists(target), target)
+            self.assertTrue(os.path.exists(self._layout(d)))
+
+    def test_objects_asked_for_by_name_wait_for_the_image_lock(self):
+        # Review #1645 round 5: outside the lock, a firmware object, an
+        # application object, an object's flag stamp and the compiler stamp
+        # asked for by file name are built by a make under the image
+        # directory's lock: while a build holds it, none of them compiles or
+        # is written, so none can replace an object the identity has read.
+        app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),)
+        d = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1", *app).stdout.strip()
+        src = next(n for n in sorted(os.listdir(os.path.join(_REPO, "test", "app", "example")))
+                   if n.endswith(".c"))
+        for target in (os.path.join(d, "src", "main.o"),
+                       os.path.join(d, "app", src[:-2] + ".o"),
+                       os.path.join(d, "src", "core", "reader.cflags"),
+                       os.path.join(d, "compiler.id")):
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(d)
+            with open(os.path.join(d, "build.lock"), "w") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                p = subprocess.Popen(
+                    [_MAKE, "-s", "--no-print-directory", "-C", _REPO,
+                     "BUILD_DIR=" + self.build, _BOARD, "ALIAS_UCCS_V3=1", *app, target],
+                    env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                self.addCleanup(lambda p=p: p.poll() is None and p.kill())
+                try:
+                    with self.assertRaises(subprocess.TimeoutExpired,
+                                           msg=target + " did not wait for the lock"):
+                        p.wait(timeout=5)
+                    self.assertEqual(["build.lock"], os.listdir(d),
+                                     target + " wrote beside the lock's holder")
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
+                    out = p.communicate(timeout=900)[0]
+            self.assertEqual(0, p.returncode, out)
+            self.assertTrue(os.path.exists(target), target)
+
+    def test_bench_objects_wait_for_the_header(self):
+        d = self._make("bench-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        obj = os.path.join(d, "src", "caps", "alias_tmpl_v3.o")
+        self._make(obj, _BOARD, "ALIAS_UCCS_V3=1")
+        self.assertTrue(os.path.exists(obj))
+
+    def test_app_objects_follow_their_compile_flags(self):
+        app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),)
+        self._make("firmware", _BOARD, *app, "APP_CFLAGS=-DTFW_TEST_FLAG=1")
+        (obj,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "app", "*.o"))
+        m = os.stat(obj).st_mtime_ns
+        self._make("firmware", _BOARD, *app, "APP_CFLAGS=-DTFW_TEST_FLAG=1")
+        self.assertEqual(m, os.stat(obj).st_mtime_ns, "unchanged flags recompiled the application")
+        self._make("firmware", _BOARD, *app, "APP_CFLAGS=-DTFW_TEST_FLAG=2")
+        self.assertNotEqual(m, os.stat(obj).st_mtime_ns, "a changed APP_CFLAGS kept the old object")
+
+    def test_app_objects_follow_the_compiler(self):
+        # Review #1645 round 4 item 4: the application's stamp names ARCH_CC,
+        # as the firmware objects' do: another compiler rebuilds them.
+        app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),)
+        self._make("firmware", _BOARD, *app)
+        (obj,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "app", "*.o"))
+        m = os.stat(obj).st_mtime_ns
+        self._make("firmware", _BOARD, *app, "ARCH_CC=" + _AVR)
+        self.assertNotEqual(m, os.stat(obj).st_mtime_ns, "a changed ARCH_CC kept the old object")
+
+    def test_objects_follow_a_compiler_upgraded_in_place(self):
+        # Review #1645 round 5: ARCH_CC names the same path before and after
+        # an upgrade, so the flag stamps alone would keep the old objects.
+        # The shared compiler-identity stamp holds the driver's digest: a new
+        # driver at the same path rebuilds the firmware's and the
+        # application's objects, and the same driver rebuilds neither.
+        app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),)
+        cc = os.path.join(self.build, "toolchain", "avr-gcc")
+        os.makedirs(os.path.dirname(cc))
+
+        def install(note):
+            with open(cc, "w") as f:
+                f.write("#!/bin/sh\n# " + note + "\nexec " + _AVR + ' "$@"\n')
+            os.chmod(cc, 0o755)
+
+        install("release 1")
+        args = ("firmware", _BOARD, "ARCH_CC=" + cc) + app
+        self._make(*args)
+        (fw,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "src", "main.o"))
+        (ap,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "app", "*.o"))
+        m = [os.stat(o).st_mtime_ns for o in (fw, ap)]
+        self._make(*args)
+        self.assertEqual(m, [os.stat(o).st_mtime_ns for o in (fw, ap)],
+                         "the same compiler rebuilt the objects")
+        install("release 2")
+        self._make(*args)
+        for o, before in zip((fw, ap), m):
+            self.assertNotEqual(before, os.stat(o).st_mtime_ns,
+                                o + ": a compiler upgraded in place kept the old object")
+
+    def test_a_new_tag_id_recompiles_only_the_template(self):
+        # Review #1645 decision (a): only alias_tmpl_v3.c includes the id
+        # header; alias.c, csr.c and dispatch.c take the layout numbers from
+        # alias_v3_layout.h, which holds no tag-id. Changing only the id
+        # header's bytes recompiles exactly alias_tmpl_v3.o.
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        with open(self._layout(d), encoding="ascii") as f:
+            self.assertNotIn("TAG_ID", f.read())
+        objs = glob.glob(os.path.join(d, "**", "*.o"), recursive=True)
+        # make compares nanosecond times: the header's rewrite, after the
+        # build returned, is newer than every object without a wait.
+        before = {o: os.stat(o).st_mtime_ns for o in objs}
+        with open(self._header(d), "a", encoding="ascii") as f:
+            f.write("/* changed */\n")
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        rebuilt = sorted(os.path.relpath(o, d) for o in objs
+                         if os.stat(o).st_mtime_ns != before[o])
+        self.assertEqual([os.path.join("src", "caps", "alias_tmpl_v3.o")], rebuilt)
+
+    def _built_tag_id(self, build):
+        (path,) = glob.glob(os.path.join(build, "atmega2560", "uccs-v3", "*",
+                                         "alias-v3", "alias_v3_id.h"))
+        return ref_coswid.read_id_header(path)[0]
+
+    def test_the_app_digest_moves_the_tag_id(self):
+        # Review #1645 item 1: the validated effective application digest is
+        # part of the identity: two references for one application's code
+        # give two tag-ids.
+        app = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        ids = []
+        for n, ref in enumerate(("ab" * 32, "cd" * 32)):
+            b = os.path.join(self.build, "app%d" % n)
+            self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", app, "APP_EVIDENCE_REF=" + ref,
+                       build=b)
+            ids.append(self._built_tag_id(b))
+        self.assertNotEqual(ids[0], ids[1])
+
+    def _hex(self, build):
+        (path,) = glob.glob(os.path.join(build, "atmega2560", "uccs-v3", "*",
+                                         "trusted-firmware.hex"))
+        with open(path, "rb") as f:
+            return f.read()
+
+    def test_an_incremental_build_equals_a_clean_one(self):
+        # Review #1645 item 2: each object depends on a stamp of the flags it
+        # is really compiled with, so a changed F_CPU (every object) or a
+        # changed micro-ecc option (uECC.o's own flags only) recompiles what
+        # it reaches, and the incremental image is the clean one's.
+        base = (_BOARD, "ALIAS_UCCS_V3=1", "SOURCE_COMMIT=" + "1" * 40)
+        inc = os.path.join(self.build, "inc")
+        self._make("firmware", *base, build=inc)
+        old = self._hex(inc)
+        old_id = self._built_tag_id(inc)
+        for n, change in enumerate((
+                "F_CPU=8000000",
+                "ARCH_UECC_CFLAGS=-DuECC_WORD_SIZE=1 -DuECC_SQUARE_FUNC=1")):
+            with self.subTest(change=change):
+                self._make("firmware", *base, change, build=inc)
+                clean = os.path.join(self.build, "clean%d" % n)
+                self._make("firmware", *base, change, build=clean)
+                self.assertNotEqual(old, self._hex(inc), change + " left the image as it was")
+                self.assertEqual(self._hex(clean), self._hex(inc),
+                                 "the incremental build is not the clean one after " + change)
+                # Item 1: the objects changed, so the tag-id did, and the
+                # incremental and the clean build agree on it.
+                self.assertNotEqual(old_id, self._built_tag_id(inc),
+                                    change + " left the tag-id as it was")
+                self.assertEqual(self._built_tag_id(clean), self._built_tag_id(inc))
+
+    def test_one_build_at_a_time_in_an_image_directory(self):
+        # Review #1645 item 3: make firmware waits for the image directory's
+        # lock and holds it through the HEX and its reference, so a build
+        # with another VERSION cannot pair its header with this one's image.
+        # Round 3 item 3: so does every other target that reaches the image
+        # (size-check, provenance-one, flash, the simavr runs) and the
+        # image's files asked for by name; each leaves the pair behind.
+        import fcntl
+        d = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        hexfile = os.path.join(d, "trusted-firmware.hex")
+        for goal in ("firmware", "size-check", "provenance-one", hexfile):
+            with self.subTest(goal=goal):
+                shutil.rmtree(d, ignore_errors=True)
+                os.makedirs(d)
+                with open(os.path.join(d, "build.lock"), "w") as lock:
+                    fcntl.flock(lock, fcntl.LOCK_EX)
+                    p = subprocess.Popen(
+                        [_MAKE, "-s", "--no-print-directory", "-C", _REPO,
+                         "BUILD_DIR=" + self.build, goal, _BOARD, "ALIAS_UCCS_V3=1",
+                         "SOURCE_COMMIT=" + "1" * 40],
+                        env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                    self.addCleanup(lambda p=p: p.poll() is None and p.kill())
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        p.wait(timeout=5)
+                    self.assertFalse(os.path.exists(self._header(d)),
+                                     goal + " ran beside the lock's holder")
+                    self.assertFalse(glob.glob(os.path.join(d, "**", "*.o"), recursive=True),
+                                     goal + " compiled beside the lock's holder")
+                out, _ = p.communicate(timeout=900)
+                self.assertEqual(0, p.returncode, out)
+                for name in ("trusted-firmware.hex", "trusted-firmware.coswid"):
+                    self.assertTrue(os.path.exists(os.path.join(d, name)), goal + ": " + name)
+
+    def test_the_image_lock_is_held_while_the_image_is_read(self):
+        # Review #1645 round 5: flash, provenance-one and size-check read the
+        # image's files after they are built; outside the lock each runs
+        # under it, so another build cannot replace a file between the reads.
+        # The tool each one runs (the programmer, the measurement, the size
+        # reader) is wrapped in a check that the image directory's lock is
+        # held by another process while it runs, and refuses otherwise.
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        lockfile = os.path.join(d, "build.lock")
+        check = os.path.join(self.build, "lockcheck.py")
+        with open(check, "w") as f:
+            f.write("import fcntl, os, sys\n"
+                    "with open(sys.argv[1]) as f:\n"
+                    "    try:\n"
+                    "        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                    "    except BlockingIOError:\n"
+                    "        os.execvp(sys.argv[2], sys.argv[2:])\n"
+                    "sys.exit('lockcheck: run outside the image lock')\n")
+        held = sys.executable + " -B " + check + " " + lockfile + " "
+        p = subprocess.run(held.split() + ["true"], capture_output=True, text=True)
+        self.assertNotEqual(0, p.returncode, "the check passed with no lock held")
+        flashed = os.path.join(self.build, "flashed")
+        for goal, var, want in (
+                ("flash", "ARCH_FLASH=" + held + "touch " + flashed, flashed),
+                ("provenance-one", "FWHASH=" + held + "python3 -B scripts/fwhash.py",
+                 os.path.join(self.build, "release", "atmega2560-auto.json")),
+                ("size-check", "ARCH_SIZE=" + held + "avr-size", None)):
+            with self.subTest(goal=goal):
+                p = self._make(goal, _BOARD, "ALIAS_UCCS_V3=1", var, "SOURCE_COMMIT=" + "1" * 40)
+                self.assertNotIn("lockcheck", p.stdout + p.stderr)
+                if want:
+                    self.assertTrue(os.path.exists(want), want)
+
+    def test_flash_and_provenance_refuse_an_image_over_budget(self):
+        # Review #1645 round 6: flash and provenance-one run size-check
+        # first, on version 1 and under version 3's lock, so an image over
+        # its board's RAM budget is neither programmed nor published. The
+        # programmer is a stub that leaves a file when it runs.
+        flashed = os.path.join(self.build, "flashed")
+        manifest = os.path.join(self.build, "release", "atmega2560-auto.json")
+        for v3 in ("0", "1"):
+            for goal, out in (("flash", flashed), ("provenance-one", manifest)):
+                with self.subTest(v3=v3, goal=goal):
+                    p = self._make(goal, _BOARD, "ALIAS_UCCS_V3=" + v3, "RAM_BUDGET=1",
+                                   "ARCH_FLASH=touch " + flashed,
+                                   "SOURCE_COMMIT=" + "1" * 40, ok=False)
+                    self.assertNotEqual(0, p.returncode)
+                    self.assertIn("RAM BUDGET EXCEEDED", p.stdout + p.stderr)
+                    self.assertFalse(os.path.exists(out), out)
+        # Within the budget the same stub programs and the manifest is written.
+        for goal, out in (("flash", flashed), ("provenance-one", manifest)):
+            self._make(goal, _BOARD, "ARCH_FLASH=touch " + flashed, "SOURCE_COMMIT=" + "1" * 40)
+            self.assertTrue(os.path.exists(out), out)
+
+    def test_coswid_ref_checks_its_inputs_on_every_run(self):
+        # The reference is up to date; a measurement the generator refuses
+        # (the all-zero digest) still fails the run and removes it.
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        ref = os.path.join(d, "trusted-firmware.coswid")
+        self.assertTrue(os.path.exists(ref))
+        p = self._make("coswid-ref", _BOARD, "ALIAS_UCCS_V3=1",
+                       "FWHASH=sh -c 'echo " + "00" * 32 + " 100' fwhash", ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertFalse(os.path.exists(ref), "a refused reference was left in place")
+
+    def test_build_identity_separates_tag_ids(self):
+        # The Ethernet and serial-only ATmega2560 images share board, tier,
+        # application and version, and must not share a tag-id.
+        ids = []
+        for eth in ("ETH=1", "ETH=0"):
+            h, _ = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", eth)
+            ids.append(ref_coswid.read_id_header(h)[0])
+        self.assertNotEqual(ids[0], ids[1])
+
+    def test_version_text_a_shell_or_comment_misreads_is_refused_first(self):
+        # Review #1644 item 6: make refuses it while it parses, before any
+        # recipe's shell or the generator runs, so nothing is built.
+        for bad in ('1"2', "1*/2", "1$(id)2", "1\n2", "1 2", ""):
+            with self.subTest(version=bad):
+                p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + bad,
+                               ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("VERSION ", p.stderr)
+                self.assertEqual([], self._v3_dirs(), "a recipe ran on a refused version")
+
+    def test_a_make_function_in_version_or_app_reference_is_not_run(self):
+        # Review #1645 item 4 and #1650: VERSION and APP_EVIDENCE_REF from the
+        # command line are taken as literal text before the first $(shell)
+        # or export, then refused; the function in them never runs.
+        app = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        for name, extra in (("VERSION", ()), ("APP_EVIDENCE_REF", (app,))):
+            ran = os.path.join(self.build, "ran-" + name)
+            with self.subTest(variable=name):
+                p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", *extra,
+                               name + "=1$(shell touch " + ran + ")2", ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn(name + " ", p.stderr)
+                self.assertFalse(os.path.exists(ran), name + "'s make function ran")
+                self.assertEqual([], self._v3_dirs(), "a recipe ran on a refused " + name)
+        p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", app, "APP_EVIDENCE_REF=" + "ab" * 31,
+                       ok=False)
+        self.assertIn("APP_EVIDENCE_REF must be 64 hex digits", p.stderr)
+
+    def test_a_longer_version_widens_the_heads_and_builds(self):
+        # 60 characters: the claims set stays under 256 bytes, the extensions
+        # [3] and SEQUENCE OF pass 255 and take the 82 form. 120: the claims
+        # set itself passes 255 (ADR decision 4's uint16 length) and every
+        # head takes the 82 form. The template compiles each (its asserts
+        # hold each head to its length) and the reference carries the version.
+        for extra, claims, ext in ((34, 1, 1), (94, 2, 2)):
+            version = "0.5.1-rc.1+build.20261217." + "x" * extra
+            with self.subTest(version=len(version)):
+                before = set(self._v3_dirs())
+                self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version)
+                (d,) = (set(self._v3_dirs()) - before) or self._v3_dirs()
+                with open(self._layout(d), encoding="ascii") as f:
+                    text = f.read()
+                self.assertIn(f"#define TFW_ALIAS_V3_SW_VERSION_LEN {len(version)}u", text)
+                self.assertIn("#define TFW_ALIAS_V3_FW_F_EXTS_TAG 2", text)
+                self.assertIn(f"#define TFW_ALIAS_V3_FW_F_EVID_EXT {ext}", text)
+                self.assertIn(f"#define TFW_ALIAS_V3_FW_F_CLAIMS {claims}", text)
+                with open(os.path.join(d, "trusted-firmware.coswid"), "rb") as f:
+                    self.assertIn(version.encode(), f.read())
+
+    def test_a_version_the_template_cannot_carry_is_refused(self):
+        # 256 characters pass the claims set's text string's 255; 26 put the
+        # software root's [3] in another form than the element's.
+        for version in ("v" * 256, "v" * 26):
+            h, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version, ok=False)
+            self.assertNotEqual(0, p.returncode, version)
+            self.assertFalse(os.path.exists(h))
+            self.assertEqual([], os.listdir(os.path.dirname(h)),
+                             "a refused generator left a temporary file")
+            for d in self._v3_dirs():
+                self.assertFalse(os.path.exists(self._header(d)))
+
+    def test_images_that_cannot_carry_v3_are_refused(self):
+        p = self._make("coswid-ref", _BOARD, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("ALIAS_UCCS_V3=1", p.stdout + p.stderr)
+        psa = os.path.join(self.build, "tfm-include")
+        os.makedirs(os.path.join(psa, "psa"))
+        open(os.path.join(psa, "psa", "client.h"), "w").close()
+        for args, why in ((("BOARD=mps2-an505", "TFM_NS=1", "TFM_NS_INCLUDE=" + psa, "TFM_NS_CODE_START=0x00100000",
+                            "TFM_NS_CODE_SIZE=0x00080000", "TFM_NS_DATA_START=0x28100000",
+                            "TFM_NS_DATA_SIZE=0x00040000"), "secure DICE partition"),
+                          (("BOARD=esp32-qemu",), "ESP-IDF"),
+                          # Review #1644 item 7: refused while make parses, so
+                          # no Cortex-M toolchain is needed to see it.
+                          (("BOARD=nucleo-h563zi", "TZ=1"), "the TZ=1 split build"),
+                          (("BOARD=atmega2560", "CRYPTO=soft"), "no alias certificate builder")):
+            with self.subTest(args=args):
+                p = self._make("-n", "firmware", "ALIAS_UCCS_V3=1", *args, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn(why, p.stderr)
+        # Review #1645 round 5: the TF-M secure image's entry points, whose
+        # partition links alias_tmpl_v1.c from its own CMake list, refuse
+        # version 3 on a board whose firmware passes every check above; the
+        # same targets without it still expand.
+        tfm = ("BOARD=stm32h573i-dk", "CRYPTO=stm32h5")
+        for goal in ("tfm-secure", "tfm-secure-dev"):
+            with self.subTest(goal=goal):
+                p = self._make("-n", goal, "ALIAS_UCCS_V3=1", *tfm, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn(goal + ": ALIAS_UCCS_V3=1: the TF-M secure partition", p.stderr)
+                self._make("-n", goal, *tfm)
+
+
+if __name__ == "__main__":
+    unittest.main()

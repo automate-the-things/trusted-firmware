@@ -363,12 +363,26 @@ ROW_FEATURE_SUFFIX := $(if $(strip $(BOARD_FEATURES_ON)),-$(subst $() ,-,$(shell
                       '$(strip $(BOARD_FEATURES_ON))' | tr A-Z a-z)))
 
 # Every make variable that changes the image's objects names the directory, and only where it differs from its default, so every default image keeps its path.
-FW_DIR     := $(BUILD_DIR)/$(BOARD)/$(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(APP_SUFFIX)$(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)
+# The alias claims set's version 3 (#1555), below, is a path component of its
+# own (uccs-v3/ between the board and the variant), never a suffix a variant
+# name could also end in: a v3 image and a v1 image never share a directory.
+ALIAS_UCCS_V3 ?= 0
+FW_CLAIMS  := $(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3/)
+FW_VARIANT := $(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(APP_SUFFIX)$(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)
+FW_DIR     := $(BUILD_DIR)/$(BOARD)/$(FW_CLAIMS)$(FW_VARIANT)
 TARGET     := $(FW_DIR)/trusted-firmware
+# Version 3's build-written headers (below) and the name its tag-id is drawn
+# from: the layout header every v3 object may include, and the id header only
+# alias_tmpl_v3.c includes.
+ALIAS_V3_ID_DIR   := $(FW_DIR)/alias-v3
+ALIAS_V3_ID_H     := $(ALIAS_V3_ID_DIR)/alias_v3_id.h
+ALIAS_V3_LAYOUT_H := $(ALIAS_V3_ID_DIR)/alias_v3_layout.h
+ALIAS_V3_ID_OBJ   := $(FW_DIR)/src/caps/alias_tmpl_v3.o
+ALIAS_V3_TAG_NAME  = tfw:$(BOARD):$(CRYPTO):$(or $(APP_NAME),none):$(VERSION)
 
 # The row, for the bench images that compile with FW_CFLAGS in a directory of their own (mk/bench.mk, mk/platform-bake.mk, mk/wiznet-probe.mk): FW_CFLAGS carries every row flag's defines, so a row flag reaches their objects too.
-FW_ROW        := $(notdir $(FW_DIR))
-FW_ROW_FLAGS  := CRYPTO PROVISION ETH ETH_CHIP DHCP ETH_MAC OTA_STAGE MEASURE_SOFT_CSR SOFT_ID UECC_OPT FW_UECC_OPT APP_DIR SPI
+FW_ROW        := $(FW_CLAIMS)$(FW_VARIANT)
+FW_ROW_FLAGS  := CRYPTO PROVISION ETH ETH_CHIP DHCP ETH_MAC OTA_STAGE MEASURE_SOFT_CSR SOFT_ID UECC_OPT FW_UECC_OPT APP_DIR SPI ALIAS_UCCS_V3
 FW_ROW_SUFFIX := $(if $(filter command environment override,$(foreach v,$(FW_ROW_FLAGS),$(firstword $(origin $(v))))),-$(FW_ROW))
 
 # The toolchain binaries and the flags that name a machine, an optimisation policy and a link placement are the architecture's (mk/arch/$(ARCH).mk).
@@ -453,30 +467,152 @@ ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
 FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v2.h"'
 endif
 endif
-# Version 3 (#1555, the claims-layout ADR), chosen with ALIAS_UCCS_V3=1: the
-# claims set names each layer and the board, and the alias builder is
-# alias_tmpl_v3.c. The layer set is the image's (ADR decision 2): an image with
-# an application (APP_NAME, mk/app.mk) carries "fw" and "app" and names
-# alias_tmpl_v3_app.h, every other image "fw" alone and alias_tmpl_v3.h.
+# Version 3 (#1555, the claims-layout ADR), chosen with ALIAS_UCCS_V3=1 (set
+# above FW_DIR, which takes -v3 from it: v1 and v3 objects never share a
+# directory, so a v3 build never links an object compiled for v1's claims
+# buffer): the claims set names each layer and the board, and the alias
+# builder is alias_tmpl_v3.c. The layer set is the image's (ADR decision 2): an
+# image with an application (APP_NAME, mk/app.mk) carries "fw" and "app" and
+# names alias_tmpl_v3_app.h, every other image "fw" alone and alias_tmpl_v3.h.
 # Version 3 does not carry the record's digest, so an image that keeps the
-# record stays on version 2.
-ALIAS_UCCS_V3 ?= 0
-# The name the image's tag-id is drawn from (below, and make coswid-ref's).
-ALIAS_V3_TAG_NAME = tfw:$(BOARD):$(CRYPTO):$(or $(APP_NAME),none):$(VERSION)
+# record stays on version 2. Selection applies where the certificate is minted:
+# an image whose alias builder is not this makefile's version-1 one (TF-M's
+# secure partition, src/tz/tfm/CMakeLists.txt; ESP-IDF's component build,
+# whose sealer measures a sealed binary and not a HEX) or that links none is
+# refused, never quietly left on version 1.
 ifeq ($(ALIAS_UCCS_V3),1)
+# The version's characters are the Makefile's check, on every build (review
+# #1645 round 3); it reaches the generator through the environment
+# (TFW_ALIAS_V3_VERSION, below), never a shell's quotes, and
+# scripts/ref_coswid.py checks the length version 3 can carry.
+# The application's reference, whatever set it (app.mk, or the command line,
+# where the Makefile pinned it to its text): 64 hex digits, or none (make
+# coswid-ref refuses an application without one). The identity below takes it
+# as checked here.
+ALIAS_V3_HEX := 0 1 2 3 4 5 6 7 8 9 a b c d e f A B C D E F
+ALIAS_V3_SPACED = $(if $(2),$(call ALIAS_V3_SPACED,$(subst $(firstword $(2)),$(firstword $(2)) ,$(1)),$(wordlist 2,99,$(2))),$(1))
+ifneq ($(and $(APP_NAME),$(APP_EVIDENCE_REF)),)
+ifneq ($(call VERSION_DROP,$(APP_EVIDENCE_REF),$(ALIAS_V3_HEX)),)
+$(error ALIAS_UCCS_V3=1: APP_EVIDENCE_REF must be 64 hex digits (the application's evidence digest); it holds others)
+endif
+ifneq ($(words $(call ALIAS_V3_SPACED,$(APP_EVIDENCE_REF),$(ALIAS_V3_HEX))),64)
+$(error ALIAS_UCCS_V3=1: APP_EVIDENCE_REF must be 64 hex digits (the application's evidence digest); it holds $(words $(call ALIAS_V3_SPACED,$(APP_EVIDENCE_REF),$(ALIAS_V3_HEX))))
+endif
+endif
+ifeq ($(TZ),1)
+$(error ALIAS_UCCS_V3=1: the TZ=1 split build (tz-firmware) does not measure its own secure and non-secure images yet, so its claims set would name a measurement and tag-id of no image it ships; build without TZ=1)
+endif
+ifeq ($(TFM_NS),1)
+$(error ALIAS_UCCS_V3=1: under TFM_NS=1 the secure DICE partition mints ATTEST_CERT and links alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet)
+endif
+ifeq ($(ARCH),esp32)
+$(error ALIAS_UCCS_V3=1: the ESP-IDF build takes its definitions through TFW_DEFS and its measurement from the layer-0 sealer, neither of which carries version 3 yet)
+endif
 ifneq ($(HSM_DEFS),)
 $(error ALIAS_UCCS_V3=1: an image that keeps the security-event record (HSM=1) carries version 2's claims set)
 endif
-ifneq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
+ifeq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
+$(error ALIAS_UCCS_V3=1: $(BOARD) CRYPTO=$(CRYPTO) links no alias certificate builder, so it has no version-3 claims set to mint)
+endif
 ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
               src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c
-FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alias_tmpl_v3.h)"'
-# The evidence CoSWID's tag-id is the image's reference tag's (ADR decision 2,
-# make coswid-ref): a name-based UUID (RFC 9562 version 5) over the board, the
-# tier, the application and the version, so every image with its own reference
-# measurements has its own; its software-version is VERSION.
-FW_CFLAGS += -DTFW_ALIAS_V3_TAG_ID=$(shell python3 -B scripts/ref_coswid.py --tag-id-for '$(ALIAS_V3_TAG_NAME)' --c) \
-             -DTFW_ALIAS_V3_SW_VERSION='"$(VERSION)"'
+FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alias_tmpl_v3.h)"' \
+             -I$(ALIAS_V3_ID_DIR)
+# The software version's length and the DER length forms it decides are in a
+# header the build writes from VERSION and the layer set alone
+# (scripts/ref_coswid.py --layout-header, alias_v3_layout.h), which
+# alias_tmpl_v3.h and alias_tmpl_v3_app.h include, so alias.c, csr.c and
+# dispatch.c see them. No layout number depends on the tag-id, a fixed 16
+# bytes. The tag-id and the version's bytes are in a second header
+# (--id-header, alias_v3_id.h) that alias_tmpl_v3.c alone includes (review
+# #1645 decision (a)): a new tag-id recompiles that one object.
+#
+# The tag-id is the image's reference tag's (ADR decision 2, make coswid-ref,
+# which reads it back from this header): a name-based UUID (RFC 9562 version
+# 5) over the board, the tier, the application, the version and a digest of
+# what is built, so every image with its own reference measurements has its
+# own. The build has two steps (review #1645 item 1). First every object that
+# does not include the id header compiles, each with its own flags (its
+# stamp, below). Then the digest is taken over what is really built: those
+# objects' bytes in link order (the firmware's, then the application's), the
+# link scripts and link flags, every file a probe link of those objects opens
+# by its bytes (the linker's --verbose list: the crt object, the toolchain's
+# libraries and default script, -l and TFM_NS_LIBS archives, INCLUDE'd
+# scripts; review #1645 round 3), the compiler's, linker's and objcopy's
+# versions (the probe and the version queries run under LC_ALL=C, so a
+# translated trace or banner neither breaks nor moves the tag-id; review #1645
+# round 4) and the HEX's objcopy flags, alias_tmpl_v3.c's own inputs (the compiler's
+# -MM list for it: the source and every header it reads but the id header)
+# and its compile flags, the validated application digest (APP_EVIDENCE_REF,
+# checked above) and VERSION. Then the header is written, alias_tmpl_v3.o
+# compiles against it, and the image links. Each path is named relative to
+# the checkout, the image directory (obj/) or the application (app/), and the
+# flags lose those absolute paths, so two checkouts of one tree in two
+# directories agree; the objects hold no path (-ffile-prefix-map). The header
+# is rewritten only when its bytes change; a generator that fails fails the
+# build (a recipe, never $(shell), whose status make discards). A response
+# file (@file, -Wl,@file, -Xlinker @file, quoted or not) in a flag variable
+# the compile, the link, the application or the identity reads is refused
+# when the header is generated (review #1645 rounds 5 and 6): the compiler
+# and the linker expand it, but the identity would see only its name, so a
+# changed option in it (an AVR relaxation) would move the image and not its
+# tag-id. Any "@" in such a variable is refused, with no parsing of quotes or
+# words; ALIAS_V3_AT_VARS names the variables that carry one.
+ALIAS_V3_COMMA    := ,
+ALIAS_V3_FLAG_VARS := FW_CFLAGS FW_LDFLAGS TFM_NS_LIBS APP_FW_CFLAGS FW_HEX_FLAGS
+ALIAS_V3_AT_VARS   = $(strip $(foreach v,$(ALIAS_V3_FLAG_VARS),$(if $(findstring @,$($(v))),$(v))))
+ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_LDFLAGS))))
+ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1))))
+ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
+  appref=$(if $(APP_NAME),$(APP_EVIDENCE_REF)) \
+  cflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
+  ldflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)) \
+  hex=$(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
+# The normal build produces the pair: the image and its reference (mk/release.mk).
+# One image directory has one build at a time (review #1645 item 3): a build
+# with another VERSION or APP_EVIDENCE_REF writes the same header, objects, HEX
+# and reference, so `make firmware` and `make coswid-ref` run themselves again
+# under the directory's lock (scripts/build_lock.py), held from the header
+# through the publication of the HEX and its reference. The make that holds it
+# says so with the lock's path (TFW_ALIAS_V3_LOCKED), so a make it starts for
+# another image's directory takes that one's. flash, size-check and
+# provenance-one, which read the image's files after they are built, run
+# under the lock too (review #1645 round 5): another build cannot replace a
+# file between their reads, so they flash and record one build's image. Every
+# other target that reaches the image (bench-run, integration-test-simavr,
+# the boot harness runs; review #1645 round 3) reaches it through its
+# files: outside the lock, the ELF, the HEX, the reference and the id header
+# have one rule, which runs `make firmware` under the lock, so they are built
+# and published as a pair there and never beside it. Their own rules (below
+# and mk/release.mk) are the locked make's alone. The bench images that
+# compile with FW_CFLAGS (bench-run's, platform-bake's and wiznet-probe's:
+# mk/bench.mk, mk/platform-bake.mk, mk/wiznet-probe.mk) include the layout
+# header, so outside the lock their ELF and HEX are built by a make under this
+# directory's lock too (review #1645 round 4): the header is written and read
+# under it, never while the firmware's objects compile. Outside the lock the
+# layout header itself is written by a make under the lock, so an object asked
+# for by its file name, which compiles without the lock, never writes it.
+ALIAS_V3_LOCK := $(FW_DIR)/build.lock
+ALIAS_V3_LOCKED_MAKE = TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts/build_lock.py \
+  '$(ALIAS_V3_LOCK)' $(MAKE) --no-print-directory
+ifneq ($(TFW_ALIAS_V3_LOCKED),$(ALIAS_V3_LOCK))
+ALIAS_V3_OUTER := 1
+.PHONY: firmware coswid-ref flash provenance-one size-check
+firmware coswid-ref flash provenance-one size-check:
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+$(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) firmware
+$(ALIAS_V3_LAYOUT_H): FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+else
+# The image's readers under the lock publish the pair too, as firmware does:
+# a HEX they rebuild never sits beside another build's reference.
+firmware flash provenance-one size-check: $(TARGET).coswid
+$(ALIAS_V3_LAYOUT_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
+$(ALIAS_V3_LAYOUT_H): FORCE
+	@mkdir -p $(dir $@)
+	@python3 -B scripts/ref_coswid.py --layout-header $@ --version-env TFW_ALIAS_V3_VERSION \
+	   $(if $(APP_NAME),--app)
 endif
 else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")
@@ -497,6 +633,13 @@ FW_SRCS := $(sort \
   $(filter-out $(HAL_OPTIONAL),$(wildcard $(HAL_DIR)/*.c $(if $(HAL_SOC_DIR),$(HAL_SOC_DIR)/*.c))))
 
 FW_OBJS := $(patsubst %.c,$(FW_DIR)/%.o,$(FW_SRCS))
+# Version 3's headers before any object that may include them compiles (the
+# layout header before every object, the id header before alias_tmpl_v3.o
+# alone); after that, each object's .d names what it includes.
+ifeq ($(ALIAS_UCCS_V3)$(ALIAS_V3_OUTER),1)
+$(FW_OBJS): | $(ALIAS_V3_LAYOUT_H)
+$(ALIAS_V3_ID_OBJ): | $(ALIAS_V3_ID_H)
+endif
 
 # LwIP is third-party code under its own warnings; the glue is ours and keeps the project's.
 ifeq ($(ETH_MAC),1)
@@ -557,9 +700,62 @@ $(FW_DIR)/src/hal/cortex-m/rp2350/hal_eeprom.o: FW_CFLAGS += -Iboot/hal/cortex-m
 # The MCXN947's ELS provider reads tfw-boot's boot_els.h, which includes the SoC's ELS driver header, els.h, by its own name, as tfw-boot's build reaches it.
 $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 
-$(FW_DIR)/%.o: %.c
+# Each object depends on a stamp of the flags it is really compiled with
+# (#1555 review 3, item 2): the compiler and its FW_CFLAGS, the target-specific
+# ones above included (a stamp is a prerequisite of its one object, so it sees
+# that object's FW_CFLAGS: uECC.o's FW_UECC_CFLAGS, a rename's -D). The stamp is
+# rewritten only when its text changes, and it is a normal prerequisite, so a
+# changed flag (F_CPU, a micro-ecc option) recompiles the objects it reaches
+# and an incremental build equals a clean one. The flags reach the stamp through
+# the environment, never a shell's quotes.
+define FLAGS_STAMP
+@mkdir -p $(dir $@)
+@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_STAMP_FLAGS" > "$$t" && \
+ if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+endef
+# Under ALIAS_UCCS_V3=1 outside the image directory's lock, the objects and
+# every stamp are built by the rules below FW_LDFLAGS_STAMP's, under it.
+ifeq ($(ALIAS_V3_OUTER),)
+.PRECIOUS: $(FW_DIR)/%.cflags
+$(FW_DIR)/%.cflags: export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_CFLAGS)
+$(FW_DIR)/%.cflags: FORCE
+	$(FLAGS_STAMP)
+endif
+
+# An object holds no path (review #1645 item 1): -ffile-prefix-map maps the
+# checkout in file names, but GCC's LTO streams its working directory raw into
+# every object as it finds it (libiberty's getpwd), and that takes $PWD when
+# $PWD names the working directory. /proc/self/cwd does, under one name in any
+# checkout, so two checkouts compile the same objects; where it does not exist
+# getpwd falls back to the real directory, which reaches no linked image.
+FW_CC_PWD := PWD=/proc/self/cwd
+
+# The compiler's identity (review #1645 round 5): the flag stamps name ARCH_CC
+# by its command, so a toolchain upgraded in place, at the same path, would
+# leave them as they are and keep objects of the old compiler beside new ones
+# (a mixed image, or an LTO link that fails where a clean build passes). This
+# stamp holds what the driver says of itself (-v, under LC_ALL=C) and the
+# digests of the driver and of the programs it runs (cc1, lto1, lto-wrapper,
+# collect2, where it names a file), and it is rewritten only when that text
+# changes: every firmware and application object depends on it, so another
+# compiler rebuilds them all and the same one rebuilds none.
+FW_CC_ID := $(FW_DIR)/compiler.id
+ifeq ($(ALIAS_V3_OUTER),)
+$(FW_CC_ID): FORCE
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
+	@t=$$(mktemp $@.XXXXXX) && \
+	 { LC_ALL=C $(ARCH_CC) -v 2>&1; \
+	   for p in "$$(command -v $(firstword $(ARCH_CC)))" \
+	            $$(for n in cc1 cc1plus lto1 lto-wrapper collect2; do \
+	                 LC_ALL=C $(ARCH_CC) -print-prog-name=$$n 2>/dev/null; done); do \
+	     if [ -f "$$p" ]; then sha256sum "$$p"; fi; \
+	   done; } > "$$t" && \
+	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+
+$(FW_DIR)/%.o: %.c $(FW_DIR)/%.cflags $(FW_CC_ID)
+	@mkdir -p $(dir $@)
+	@$(FW_CC_PWD) $(ARCH_CC) $(FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
+endif
 
 # The headers each object read, written by -MMD beside it.
 -include $(FW_OBJS:.o=.d)
@@ -578,22 +774,91 @@ APP_FW_CONFIG :=
 
 ifneq ($(APP_SRCS),)
 APP_FW_CONFIG := $(FW_DIR)/app/app-config.txt
+APP_FW_CFLAGS_STAMP := $(FW_DIR)/app/cflags.txt
+ifeq ($(ALIAS_V3_OUTER),)
 $(APP_FW_CONFIG): FORCE
 	$(APP_CONFIG_STAMP)
 
-$(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c
+# The application's effective compile flags, in a stamp rewritten only when
+# they change: the objects' path does not name APP_CFLAGS (app.mk's or the
+# command line's), so without it a changed flag would keep the old objects.
+# The compiler (ARCH_CC) is in it too, as in the firmware objects' stamps
+# (review #1645 round 4). The flags reach the stamp through the environment,
+# never a shell's quotes.
+$(APP_FW_CFLAGS_STAMP): export TFW_APP_FW_CFLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
+$(APP_FW_CFLAGS_STAMP): FORCE
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(APP_FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
+	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_APP_FW_CFLAGS" > "$$t" && \
+	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+
+$(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP) $(FW_CC_ID)
+	@mkdir -p $(dir $@)
+	@$(FW_CC_PWD) $(ARCH_CC) $(APP_FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
+endif
 
 -include $(APP_FW_OBJS:.o=.d)
 endif
 
-$(TARGET).elf: $(FW_OBJS) $(APP_FW_OBJS) $(APP_FW_CONFIG)
+# The link's own flags the same way: a changed link flag relinks.
+FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
+ifeq ($(ALIAS_V3_OUTER),)
+$(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
+$(FW_LDFLAGS_STAMP): FORCE
+	$(FLAGS_STAMP)
+else
+# Outside the image directory's lock (review #1645 round 5), an object or a
+# stamp asked for by its file name is built by a make under the lock, as the
+# image is: a compile outside it could replace an object the identity has
+# read before the link reads it, so the image would hold bytes its tag-id
+# never covered. Their own rules (above) are the locked make's alone.
+$(FW_DIR)/%.o: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+$(FW_DIR)/%.cflags: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+$(FW_CC_ID) $(FW_LDFLAGS_STAMP) $(APP_FW_CONFIG) $(APP_FW_CFLAGS_STAMP): FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+endif
+
+# Under ALIAS_UCCS_V3=1 outside the image directory's lock, the ELF, the HEX
+# and the id header are built by the rule above, under it.
+ifeq ($(ALIAS_V3_OUTER),)
+$(TARGET).elf: $(FW_OBJS) $(APP_FW_OBJS) $(APP_FW_CONFIG) $(FW_LDFLAGS_STAMP)
 	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(FW_OBJS) $(APP_FW_OBJS) $(TFM_NS_LIBS)
+endif
+
+# Version 3's second step (above, ALIAS_V3_IDENTITY): the id header after
+# every object it does not reach, from their bytes in link order.
+ifeq ($(ALIAS_UCCS_V3)$(ALIAS_V3_OUTER),1)
+ALIAS_V3_ID_OBJS := $(filter-out $(ALIAS_V3_ID_OBJ),$(FW_OBJS)) $(APP_FW_OBJS)
+$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_IDENTITY = $(ALIAS_V3_IDENTITY)
+$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
+$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
+$(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.cflags) FORCE \
+                  | $(ALIAS_V3_LAYOUT_H)
+	$(if $(ALIAS_V3_AT_VARS),$(error ALIAS_UCCS_V3=1: $(ALIAS_V3_AT_VARS): an "@" (a response file) in these flags: a response file's options reach the compiler or the linker, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
+	@mkdir -p $(dir $@)
+	@set -e; work=$$(mktemp -d $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -rf "$$work"' EXIT; \
+	 $(ARCH_CC) $(FW_CFLAGS) -MM -MG $(ALIAS_V3_ID_OBJ:$(FW_DIR)/%.o=%.c) > "$$work/inputs"; \
+	 mkdir "$$work/tmp"; \
+	 LC_ALL=C TMPDIR="$$work/tmp" $(FW_CC_PWD) $(ARCH_CC) $(FW_LDFLAGS) -Wl,--verbose \
+	   -Wl,--unresolved-symbols=ignore-all -Wl,--noinhibit-exec -o "$$work/probe.elf" \
+	   $(ALIAS_V3_ID_OBJS) $(TFM_NS_LIBS) > "$$work/link" 2>&1 || \
+	   { echo "the probe link of $(ALIAS_V3_ID_H) failed:" >&2; cat "$$work/link" >&2; exit 1; }; \
+	 { LC_ALL=C $(ARCH_CC) --version; LC_ALL=C $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
+	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
+	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
+	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
+	   --link-trace "$$work/link" --link-tmp "$$work" --tools "$$work/tools" \
+	   $(addprefix --object ,$(ALIAS_V3_ID_OBJS)) \
+	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES))
+endif
 
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.
+FW_HEX_FLAGS := -O ihex -R .eeprom
+ifeq ($(ALIAS_V3_OUTER),)
 $(TARGET).hex: $(TARGET).elf
-	@$(ARCH_OBJCOPY) -O ihex -R .eeprom $< $@
+	@$(ARCH_OBJCOPY) $(FW_HEX_FLAGS) $< $@
+endif
 
 ## firmware-matrix: build EVERY board and crypto tier, as CI does
 BOARD_TIERS     ?= soft atecc608a
@@ -673,10 +938,21 @@ ifeq ($(TZ),1)
 firmware: tz-firmware
 size-check: tz-size-check
 else
+ifeq ($(ALIAS_V3_OUTER),)
+# A v1/v2 image has no reference and no v3 headers: a v1/v2 build removes
+# any its image directory holds, so none sits beside its HEX as if it were
+# this image's. It removes only what version 3's rules write (the reference,
+# the id header and the layout header, review #1645 round 4), then their
+# directory if nothing else is in it: a file the build did not make stays.
+# The locked v3 make shares this rule and keeps its own.
 firmware: $(TARGET).hex size-check
+	$(if $(filter 1,$(ALIAS_UCCS_V3)),,@rm -f $(TARGET).coswid $(ALIAS_V3_ID_H) $(ALIAS_V3_LAYOUT_H) && \
+	 { rmdir $(ALIAS_V3_ID_DIR) 2>/dev/null || true; })
 	@echo "built $(TARGET).hex"
+endif
 
 ## size-check: fail the build when an image exceeds its board's budget
+ifeq ($(ALIAS_V3_OUTER),)
 size-check: $(TARGET).elf
 	@flash=$$($(ARCH_SIZE) --format=berkeley $< | awk 'NR==2{print $$1+$$2}'); \
 	 ram=$$($(call ARCH_RAM_USED,$<)); \
@@ -689,6 +965,7 @@ size-check: $(TARGET).elf
 	 if [ "$$ram"   -gt "$(RAM_BUDGET)"   ]; then echo "RAM BUDGET EXCEEDED for $(BOARD)";   fail=1; fi; \
 	 exit $$fail
 endif
+endif
 
 ## reproducible-check: build twice from clean copies of HEAD and diff the image
 reproducible-check:
@@ -698,7 +975,14 @@ reproducible-check:
 	   BOARD=$(BOARD) CRYPTO=$(CRYPTO) $(TARGET).hex
 
 ## flash: write the firmware to a connected board
-flash: $(TARGET).hex
+# Under ALIAS_UCCS_V3=1 outside the image directory's lock, mk/firmware.mk's
+# rule runs this one again under it. flash and provenance-one (mk/release.mk)
+# run size-check first (review #1645 round 6): an image over its board's
+# budget is neither programmed nor published.
+ifeq ($(ALIAS_V3_OUTER),)
+flash: $(TARGET).hex size-check
 	$(ARCH_FLASH)
+provenance-one: size-check
+endif
 
 .PHONY: firmware size-check reproducible-check flash

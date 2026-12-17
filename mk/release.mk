@@ -33,22 +33,53 @@ FWHASH ?= python3 -B scripts/fwhash.py
 FWHASH_BASE ?= 0
 FWHASH_SIZE ?= $(FLASH_TOTAL)
 
-## coswid-ref: the image's reference CoSWID next to it (#1555): $(TARGET).coswid, one payload file-entry per layer ("fw", and "app" for an application that names APP_EVIDENCE_REF)
-# One tag per image, with the tag-id and software-version the firmware's evidence CoSWID carries
-# (ALIAS_V3_TAG_NAME and VERSION, mk/firmware.mk), so the Verifier finds it by tag-id. "fw" is the
-# measurement tfw-boot takes (the provenance manifest's fwhash_sha256); "app" is the application's
-# own evidence, opaque to the build, so its reference is the 64 hex digits the application's app.mk
-# names as APP_EVIDENCE_REF. An image with an application that names none is refused: its evidence
-# carries two layers, and a reference with one would match against nothing.
+## coswid-ref: the image's reference CoSWID next to it (#1555): $(TARGET).coswid, one payload file-entry per layer ("fw", and "app" for an application that names APP_EVIDENCE_REF); ALIAS_UCCS_V3=1 images only, and make firmware writes it with the image
+# One tag per image, with the tag-id and software-version the firmware's evidence CoSWID carries:
+# read back from the header the firmware was compiled with (ALIAS_V3_ID_H, mk/firmware.mk), so the
+# Verifier finds it by tag-id and the pair cannot drift. "fw" is the measurement tfw-boot takes (the
+# provenance manifest's fwhash_sha256); "app" is the application's own evidence, opaque to the
+# build, so its reference is the 64 hex digits the application's app.mk names as APP_EVIDENCE_REF.
+# An image with an application that names none is refused: its evidence carries two layers, and a
+# reference with one would match against nothing. An image that mints version 1 or 2 (the
+# default, ALIAS_UCCS_V3=0) has no reference CoSWID: its evidence carries a fixed tag-id and an
+# "app" entry no reference matches, so the target refuses rather than publish one beside it.
 REF_COSWID ?= python3 -B scripts/ref_coswid.py
 .PHONY: coswid-ref
-coswid-ref: $(TARGET).hex
-	@$(if $(and $(APP_NAME),$(if $(APP_EVIDENCE_REF),,1)),echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; exit 1)
-	@set -- $$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || exit 1; \
-	 $(REF_COSWID) --tag-name '$(ALIAS_V3_TAG_NAME)' --version '$(VERSION)' --layer fw=$$1 \
-	   $(if $(APP_NAME),--layer app=$(APP_EVIDENCE_REF)) --out $(TARGET).coswid || exit 1; \
-	 echo "coswid-ref: $(TARGET).coswid"
+ifeq ($(ALIAS_UCCS_V3),1)
+# Outside the image directory's lock, mk/firmware.mk's rule runs this one again under it.
+ifeq ($(ALIAS_V3_OUTER),)
+coswid-ref: $(TARGET).coswid
+	@echo "coswid-ref: $(TARGET).coswid"
+endif
+# The measurement's status is checked on its own assignment before its fields are split, as
+# provenance-one does: `set -- $$(cmd) || exit 1` tests set's status, which is always 0.
+# The reference's inputs (the measurement, APP_EVIDENCE_REF, the header) are checked again on
+# every run, also when the file is newer than all of them: APP_EVIDENCE_REF is a variable no
+# timestamp covers. ref_coswid.py rewrites the file only when its bytes change, and any refusal
+# removes it, so a stale reference is never left beside an image it no longer describes.
+# APP_EVIDENCE_REF reaches the generator through the environment, never a shell's quotes.
+# Outside the lock, mk/firmware.mk's rule builds the file under it.
+# A stale reference is removed only when it is a regular file (review #1645 round 5): a FIFO, a
+# device, a directory or a symbolic link at its path is what the writer refuses, and stays as it is.
+REF_COSWID_DROP = if [ -f $@ ] && [ ! -L $@ ]; then rm -f $@; fi
+ifeq ($(ALIAS_V3_OUTER),)
+$(TARGET).coswid: export TFW_APP_EVIDENCE_REF = $(APP_EVIDENCE_REF)
+$(TARGET).coswid: $(TARGET).hex $(ALIAS_V3_ID_H) FORCE
+	@$(if $(APP_NAME),if [ -z "$$TFW_APP_EVIDENCE_REF" ]; then echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; $(REF_COSWID_DROP); exit 1; fi)
+	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || { $(REF_COSWID_DROP); exit 1; }; \
+	 set -- $$meas; \
+	 $(REF_COSWID) --from-header $(ALIAS_V3_ID_H) --layer "fw=$$1" \
+	   $(if $(APP_NAME),--layer "app=$$TFW_APP_EVIDENCE_REF") --out $@ || { $(REF_COSWID_DROP); exit 1; }
+endif
+else
+coswid-ref:
+	@echo "coswid-ref: this image mints the version-$(if $(HSM_DEFS),2,1) claims set (ALIAS_UCCS_V3=0), whose evidence no reference CoSWID matches: build with ALIAS_UCCS_V3=1"; exit 1
+endif
 
+# Under ALIAS_UCCS_V3=1 outside the image directory's lock, mk/firmware.mk's rule runs this one
+# again under it, so the HEX it measures, the ELF and HEX it hashes and the manifest it writes are
+# one build's (review #1645 round 5).
+ifeq ($(ALIAS_V3_OUTER),)
 provenance-one: $(TARGET).elf $(TARGET).hex
 	@mkdir -p $(REL_DIR)
 	@if [ -z "$(SOURCE_COMMIT)" ]; then 	  echo "provenance: SOURCE_COMMIT is empty and no .git is reachable."; 	  echo "  A manifest that cannot name its source cannot be rebuilt from, which is"; 	  echo "  the only thing it is for. Pass it: make provenance SOURCE_COMMIT=\$$(git rev-parse HEAD)"; 	  exit 1; 	fi
@@ -102,6 +133,7 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 printf '  "note": "fwhash_sha256 is the measurement tfw-boot takes: SHA-256 over [base, base + image_len) of the application flash image, base the first address of the application region ($(FWHASH_BASE) on this board), a gap in the hex read as 0xFF as the erased flash reads -- the value a device attests and a verifier compares, and the value a signing tool writes into the image trailer. elf_sha256 and hex_sha256 identify the ARTEFACT and are different numbers; comparing one of those against device evidence would report a good device as tampered with."\n' >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
 	 printf '}\n'                                        >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json
 	@echo "  $(REL_DIR)/$(BOARD)-$(CRYPTO).json"
+endif
 
 ## sbom: what this image is built from, by content hash
 sbom:

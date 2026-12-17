@@ -367,15 +367,22 @@ cortex-m-qemu-tz-run: tz-firmware
 
 # TF-M boards, whose profile.mk names TFM_PLATFORM (row #608): scripts/tfm-build.sh fetches TF-M at scripts/tfm-pins.sh's pins into TFM_WORK, which must be outside the tree, and builds BL2 and the secure image with the DICE partition (src/tz/tfm), then checks the secure image's symbols.
 TFM_WORK ?= /tmp/tfm-build/$(BOARD)
+# The secure partition mints ATTEST_CERT with alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt): its CMake
+# source list is not the firmware's, so the firmware's ALIAS_UCCS_V3=1 checks (mk/firmware.mk) pass on
+# a board whose own image could carry version 3 while the secure image would quietly mint version 1.
+# Refused where make expands the recipe, before any step runs (also under make -n; review #1645 round 5).
+TFM_SECURE_V3_REFUSAL = $(if $(filter 1,$(ALIAS_UCCS_V3)),$(error $@: ALIAS_UCCS_V3=1: the TF-M secure partition mints ATTEST_CERT with alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet, so its secure image would mint version 1: build it without ALIAS_UCCS_V3=1))
 
 ## tfm-secure: never run, generated names and the dead-code link assumption unverified; TF-M boards (stm32h573i-dk): TF-M v2.3.1's BL2 and secure image with the DICE partition and without Initial Attestation, built in TFM_WORK (default /tmp/tfm-build/BOARD); needs the network
 tfm-secure:
+	$(TFM_SECURE_V3_REFUSAL)
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "tfm-secure: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
 	@scripts/tfm-build.sh "$(TFM_PLATFORM)" "$(TFM_WORK)"
 
 ## tfm-secure-dev: never run, generated names and the dead-code link assumption unverified; as tfm-secure, but a development image, never for a shipped board, where the DICE partition runs on fixed test inputs (scripts/tfm-build.sh --dev-inputs)
 tfm-secure-dev:
+	$(TFM_SECURE_V3_REFUSAL)
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "tfm-secure-dev: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
 	@scripts/tfm-build.sh --dev-inputs "$(TFM_PLATFORM)" "$(TFM_WORK)"

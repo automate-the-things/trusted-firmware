@@ -151,6 +151,9 @@ is a directory, not an edit to those files. `BOARD=` is unchanged.
 `make sbom` the same for the toolchain, using whatever the architecture file
 names — nothing in `mk/release.mk` says `avr`.
 
+Release images are built in a clean tree, so neither an object a failed second
+`make` deleted nor a compiler replaced behind `-B` can reach a release image.
+
 ## The simulator
 
 ```sh

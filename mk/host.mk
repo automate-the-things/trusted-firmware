@@ -567,10 +567,11 @@ $(HOST_DIR)/test_csr_v2: test/unit/test_csr_v2.c src/caps/csr.c $(TFW_V2_TEST_SR
 #                 mk/firmware.mk selects it for an image with an application
 #                 (alias_tmpl_v3_app.h, the 82-form extensions)
 # test_csr_v3_fw  the same test for an image with "fw" alone (alias_tmpl_v3.h)
-# Both name the tag-id and software version of testdata/uccs_vectors.h's
-# TFWV_UCCS_V3_TAG_ID and TFWV_UCCS_V3_SWVER, as mk/firmware.mk names the image's.
-TFW_V3_TEST_DEFS := -DTFW_ALIAS_V3_TAG_ID=0x6F,0x9C,0x2B,0x1E,0x3D,0x4A,0x4C,0x5B,0x8E,0x7F,0x0A,0x1B,0x2C,0x3D,0x4E,0x5F \
-                    -DTFW_ALIAS_V3_SW_VERSION='"0.5.1"'
+# Both read the tag-id and software version of testdata/uccs_vectors.h's
+# TFWV_UCCS_V3_TAG_ID and TFWV_UCCS_V3_SWVER from testdata/alias-v3-id, the
+# stand-in for the alias_v3_id.h and alias_v3_layout.h mk/firmware.mk writes
+# for an image.
+TFW_V3_TEST_DEFS := -Itestdata/alias-v3-id
 TFW_V3_TEST_SRCS := $(ELEMENT_MODEL) \
                     src/caps/alias.c src/caps/alias_tmpl_v3.c src/caps/csr.c src/caps/tmpl.c src/caps/tmpl_digest.c \
                     src/caps/uccs.c src/caps/uccs_v3.c \
@@ -580,12 +581,37 @@ TFW_V3_TEST_SRCS := $(ELEMENT_MODEL) \
                     src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/platform_id.c src/core/secure_zero.c \
                     boot/boot_handoff.c boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                     $(HOST_DIR)/unity.o
-$(HOST_DIR)/test_csr_v3: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) | $(HOST_DIR)
+$(HOST_DIR)/test_csr_v3: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
-	   -o $@ $^ $(EXTRA_LDFLAGS)
-$(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) | $(HOST_DIR)
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata/alias-v3-id/alias_v3_id.h testdata/alias-v3-id/alias_v3_layout.h | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
-	   -o $@ $^ $(EXTRA_LDFLAGS)
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+
+# test_alias_v3_forms     the version-3 certificate as DER with a 38-character
+#                         version (#1644): each head around the claims set in
+#                         the form its length needs, read from
+#                         testdata/alias-v3-id-long ("fw" and "app": all 82)
+# test_alias_v3_forms_fw  the same for "fw" alone ([3] and SEQUENCE OF in 82)
+# test_alias_v3_forms_xl{,_fw}  the same with a 120-character version, from
+#                         testdata/alias-v3-id-xl: the claims set past 255
+#                         bytes (ADR decision 4's uint16 length), every head 82
+TFW_V3_LONG_ID := testdata/alias-v3-id-long/alias_v3_id.h testdata/alias-v3-id-long/alias_v3_layout.h src/caps/alias_tmpl_v3_der.h
+TFW_V3_XL_ID   := testdata/alias-v3-id-xl/alias_v3_id.h testdata/alias-v3-id-xl/alias_v3_layout.h src/caps/alias_tmpl_v3_der.h
+TFW_V3_LONG_DEFS := -Itestdata/alias-v3-id-long -DTFWT_V3_VERSION_LEN=38u -DTFWT_V3_PAST_255=0u
+TFW_V3_XL_DEFS   := -Itestdata/alias-v3-id-xl -DTFWT_V3_VERSION_LEN=120u -DTFWT_V3_PAST_255=1u
+$(HOST_DIR)/test_alias_v3_forms: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_LONG_ID) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_LONG_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_alias_v3_forms_fw: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_LONG_ID) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_LONG_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_alias_v3_forms_xl: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_XL_ID) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_XL_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_alias_v3_forms_xl_fw: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_XL_ID) | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_XL_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 
 # ATTEST_CSR's refusal of a signature that is not ES256. No shipped provider
 # gives a public key and signs under anything else, so the provider and the
@@ -1647,7 +1673,7 @@ $(HOST_DIR)/tfm_smoke_expected: test/tfm/ns_dice_smoke/expected_key.c src/tz/tfm
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Wl,--gc-sections -ffunction-sections -Dtfw_dice_crypto_psa=tfw_dice_crypto_soft -o $@ $^ $(EXTRA_LDFLAGS)
 $(TFM_SMOKE_EXPECTED): $(HOST_DIR)/tfm_smoke_expected
 	@mkdir -p $(@D)
-	@$< > $@.tmp && mv $@.tmp $@
+	@t=$$(mktemp $@.XXXXXX) && { $< > "$$t" && mv -f "$$t" $@ || { rm -f "$$t"; exit 1; }; }
 ## tfm-smoke-expected: the TF-M DICE smoke's expected DeviceID key, ATTEST frame head and ATTEST_CSR CertificationRequestInfo digest header, from the partition's development inputs on the host
 tfm-smoke-expected: $(TFM_SMOKE_EXPECTED)
 	@echo "tfm-smoke-expected: $(abspath $(TFM_SMOKE_EXPECTED))"
@@ -1945,7 +1971,7 @@ $(HOST_DIR)/test_rp2350_eeprom: test/unit/test_rp2350_eeprom.c src/hal/cortex-m/
 	@$(HOST_CC) -Iboards/rp2350-pico2w -DTFW_CM_PERIPH=1 -Itest/model/cortex-m/rp2350/eeprom -Isrc/hal/cortex-m/rp2350 \
 	  -Iboot/hal/cortex-m/rp2350 $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eeprom $(HOST_DIR)/test_stm32h5_ee_flash_port $(HOST_DIR)/test_stm32h5_uart_usart3 $(HOST_DIR)/test_cm_pulse $(HOST_DIR)/test_rp2350_eeprom $(HOST_DIR)/test_rp2350_uart $(HOST_DIR)/test_esp_pulse_rmt $(HOST_DIR)/test_esp_crypto_hmac_p256 $(HOST_DIR)/test_esp_board $(HOST_DIR)/test_esp_hal_eeprom $(HOST_DIR)/test_cm_hal_eeprom $(HOST_DIR)/test_atecc_cdi_clear $(HOST_DIR)/test_ota_stage $(HOST_DIR)/test_ota_stage_mutate $(HOST_DIR)/test_ota_ctl_mutate $(HOST_DIR)/test_ota_mutate $(HOST_DIR)/test_appstate_mutate $(HOST_DIR)/test_ota_activate_mutate $(HOST_DIR)/test_ota_prev_mutate $(HOST_DIR)/test_ota_floor_eeprom_mutate $(HOST_DIR)/test_stage_marked $(HOST_DIR)/test_spi_nor $(HOST_DIR)/test_spi_nor_mutate $(HOST_DIR)/test_otactl_floor_mutate $(HOST_DIR)/test_ota_info_atecc $(HOST_DIR)/test_ota_single $(HOST_DIR)/test_ota_single_mutate $(HOST_DIR)/test_ota_manifest $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate $(HOST_DIR)/test_link_eth $(HOST_DIR)/test_link_eth_mutate $(HOST_DIR)/test_netcfg_mutate $(HOST_DIR)/test_ota_hold_link $(HOST_DIR)/test_model_p256 $(HOST_DIR)/test_sys_noboot $(HOST_DIR)/test_sys_store $(HOST_DIR)/test_none_variants $(HOST_DIR)/test_none_standins $(HOST_DIR)/test_noboot_wire $(HOST_DIR)/test_noboot_ota $(HOST_DIR)/test_atecc $(HOST_DIR)/test_crypto_auto $(HOST_DIR)/test_provision $(HOST_DIR)/test_provision_mutate $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate $(HOST_DIR)/test_csr_alg $(HOST_DIR)/test_alias_v2 $(HOST_DIR)/test_csr_v2 $(HOST_DIR)/test_csr_v3 $(HOST_DIR)/test_csr_v3_fw $(HOST_DIR)/test_attest_root \
+HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eeprom $(HOST_DIR)/test_stm32h5_ee_flash_port $(HOST_DIR)/test_stm32h5_uart_usart3 $(HOST_DIR)/test_cm_pulse $(HOST_DIR)/test_rp2350_eeprom $(HOST_DIR)/test_rp2350_uart $(HOST_DIR)/test_esp_pulse_rmt $(HOST_DIR)/test_esp_crypto_hmac_p256 $(HOST_DIR)/test_esp_board $(HOST_DIR)/test_esp_hal_eeprom $(HOST_DIR)/test_cm_hal_eeprom $(HOST_DIR)/test_atecc_cdi_clear $(HOST_DIR)/test_ota_stage $(HOST_DIR)/test_ota_stage_mutate $(HOST_DIR)/test_ota_ctl_mutate $(HOST_DIR)/test_ota_mutate $(HOST_DIR)/test_appstate_mutate $(HOST_DIR)/test_ota_activate_mutate $(HOST_DIR)/test_ota_prev_mutate $(HOST_DIR)/test_ota_floor_eeprom_mutate $(HOST_DIR)/test_stage_marked $(HOST_DIR)/test_spi_nor $(HOST_DIR)/test_spi_nor_mutate $(HOST_DIR)/test_otactl_floor_mutate $(HOST_DIR)/test_ota_info_atecc $(HOST_DIR)/test_ota_single $(HOST_DIR)/test_ota_single_mutate $(HOST_DIR)/test_ota_manifest $(HOST_DIR)/test_ota_trial $(HOST_DIR)/test_ota_trial_mutate $(HOST_DIR)/test_link_eth $(HOST_DIR)/test_link_eth_mutate $(HOST_DIR)/test_netcfg_mutate $(HOST_DIR)/test_ota_hold_link $(HOST_DIR)/test_model_p256 $(HOST_DIR)/test_sys_noboot $(HOST_DIR)/test_sys_store $(HOST_DIR)/test_none_variants $(HOST_DIR)/test_none_standins $(HOST_DIR)/test_noboot_wire $(HOST_DIR)/test_noboot_ota $(HOST_DIR)/test_atecc $(HOST_DIR)/test_crypto_auto $(HOST_DIR)/test_provision $(HOST_DIR)/test_provision_mutate $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate $(HOST_DIR)/test_alias $(HOST_DIR)/test_alias_mutate $(HOST_DIR)/test_csr $(HOST_DIR)/test_csr_mutate $(HOST_DIR)/test_csr_alg $(HOST_DIR)/test_alias_v2 $(HOST_DIR)/test_csr_v2 $(HOST_DIR)/test_csr_v3 $(HOST_DIR)/test_csr_v3_fw $(HOST_DIR)/test_alias_v3_forms $(HOST_DIR)/test_alias_v3_forms_fw $(HOST_DIR)/test_alias_v3_forms_xl $(HOST_DIR)/test_alias_v3_forms_xl_fw $(HOST_DIR)/test_attest_root \
                     $(HOST_DIR)/test_bus_element $(HOST_DIR)/test_mps2_bus $(HOST_DIR)/test_mps2_spi_row $(HOST_DIR)/test_mps2_pwm $(HOST_DIR)/test_mps2_tone $(HOST_DIR)/test_mps2_onewire $(HOST_DIR)/test_mps2_gpio_line $(HOST_DIR)/test_crypto_none $(HOST_DIR)/test_uds_flash \
                     $(HOST_DIR)/test_mps2_uart \
                     $(HOST_DIR)/test_board_nrf54l15_i2c0 $(HOST_DIR)/test_board_nrf54l15_i2c1 \
@@ -2406,8 +2432,8 @@ HOST_EXTRA_BINS += $(HOST_DIR)/test_stubs_none
 # in the recipe and never at parse time.
 BOOT_ROWS_STAMP := $(HOST_DIR)/boot/boot-supported.txt
 $(BOOT_ROWS_STAMP): FORCE | $(HOST_DIR)/boot
-	@printf '%s\n' '$(strip $(BOOT_SUPPORTED))' > $@.tmp
-	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' '$(strip $(BOOT_SUPPORTED))' > "$$t" && \
+	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 
 $(HOST_DIR)/boot/test_boot_rows_2560: test/unit/boot/test_boot_rows_2560.c \
                                       $(HOST_DIR)/unity.o $(BOOT_ROWS_STAMP) | $(HOST_DIR)/boot
@@ -3167,8 +3193,8 @@ endif
 # changes, as mk/app.mk's selection stamp.
 TFWSIM_TMPL_STAMP := $(HOST_DIR)/tfwsim-alias-tmpl.config
 $(TFWSIM_TMPL_STAMP): FORCE | $(HOST_DIR)
-	@printf '%s\n' 'TFWSIM_ALIAS_TMPL=$(TFWSIM_ALIAS_TMPL)' > $@.tmp
-	@if cmp -s $@.tmp $@; then rm -f $@.tmp; else mv $@.tmp $@; fi
+	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' 'TFWSIM_ALIAS_TMPL=$(TFWSIM_ALIAS_TMPL)' > "$$t" && \
+	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 # The element tier's image-slot key where there is none (tools/tfwsim/image_key.h):
 # on every element variant's list but tfwsim-manifest's, which links image_key.c.
 TFWSIM_IMAGE_KEY_NONE := tools/tfwsim/image_key_none.c

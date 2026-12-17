@@ -1418,7 +1418,7 @@ ifeq ($(BOARD),atmega2560)
 $(P256_STAGES_DIR)/p256_stages.elf: $(P256_STAGES_SRCS) $(UECC_INCLUDED)
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) $(P256_STAGES_INC) -o $@ $(P256_STAGES_SRCS)
-	@$(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) $(P256_STAGES_INC) -MM -MP -MT $@ $(P256_STAGES_SRCS) > $@.d.tmp && mv $@.d.tmp $@.d
+	@t=$$(mktemp $@.d.XXXXXX) && $(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) $(P256_STAGES_INC) -MM -MP -MT $@ $(P256_STAGES_SRCS) > "$$t" && mv -f "$$t" $@.d
 -include $(P256_STAGES_DIR)/p256_stages.elf.d
 endif
 $(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c test/integration/simavr/p256_stages_budget.h

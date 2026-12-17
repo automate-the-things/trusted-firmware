@@ -13,45 +13,42 @@
  * its bytes; what each one is, is in alias_tmpl.h.
  *
  * The claims set (175 bytes with a five-character version) keeps every
- * length above it in the 81 form, as version 1's 151 does: the prefix is version 1's 264 bytes. The CSR's
+ * length above it in the 81 form, as version 1's 151 does: the prefix is
+ * version 1's 264 bytes. A longer version can take any of them, the claims
+ * set's own OCTET STRING too, to the 82 form (alias_tmpl_v3_der.h). The CSR's
  * Extensions pass 255 and take the 82 form, as version 2's do.
  */
 
 #include <stdint.h>
 #include "uccs_v3.h"
 
-/* The image's reference CoSWID tag-id and software version, which the build
- * names (mk/firmware.mk; mk/host.mk for the tests): TFW_ALIAS_V3_TAG_ID, the
- * TFW_UCCS_V3_TAG_ID_LEN bytes as a comma-separated list, and
- * TFW_ALIAS_V3_SW_VERSION, the version as a string literal. The claims set's
- * length follows from the version's. A build that names neither does not
- * compile: alias_tmpl_v3.c's v3_tag_id and v3_sw_version then use an
- * undeclared identifier (no #ifndef here: lint-conditionals). */
-#define TFW_ALIAS_V3_SW_VERSION_LEN (sizeof TFW_ALIAS_V3_SW_VERSION - 1u)
+/* The image's layout numbers, which the build writes (scripts/ref_coswid.py
+ * --layout-header, from mk/firmware.mk and, for the tests, mk/host.mk) into
+ * alias_v3_layout.h on the include path: TFW_ALIAS_V3_SW_VERSION_LEN, the
+ * software version's length, and each layer set's DER forms. It never holds
+ * the tag-id: that and the version's bytes are in alias_v3_id.h, which only
+ * alias_tmpl_v3.c includes, so a new tag-id recompiles that object alone. The
+ * claims set's length follows from the version's. */
+#include "alias_v3_layout.h"
 
 #define TFW_ALIAS_CLAIMS_LEN       TFW_UCCS_V3_LEN(0u, 0u, TFW_ALIAS_V3_SW_VERSION_LEN)
-#define TFW_ALIAS_TBS_PREFIX_LEN   264u
-#define TFW_ALIAS_SOFT_PREFIX_LEN  43u
-#define TFW_ALIAS_TBS_OFF_UCCS_EXT 241u
-#define TFW_ALIAS_TBS_UCCS_EXT_LEN 23u
 #define TFW_ALIAS_CLAIMS_OFF_UEID  40u
 #define TFW_ALIAS_CLAIMS_UEID_LEN  17u
-#define TFW_ALIAS_CERT_STEPS       8u
-#define TFW_ALIAS_SOFT_CERT_STEPS  10u
+#define TFW_ALIAS_CERT_STEPS       9u
+#define TFW_ALIAS_SOFT_CERT_STEPS  11u
 
 /* The layer set: 0, "fw" only. alias_tmpl_v3.c passes the application's
  * layer to the encoder only where this is 1. */
 #define TFW_ALIAS_V3_LAYER_APP     0u
 
-/* The extensions [3] and the SEQUENCE OF Extension around the evidence stay
- * under 256 bytes: each head is the tag, 0x81 and one length byte. */
-#define TFW_ALIAS_V3_EXTS_HEAD_LEN 3u
-#define TFW_ALIAS_V3_EXTS_HEAD(tag, n) (tag), 0x81, (uint8_t)((n) & 0xFFu)
-
-/* The possession CSR's Extensions SEQUENCE and the SET OF around it pass 255
- * bytes of content: each header is a tag, 0x82 and two length bytes. */
-#define TFW_ALIAS_CSR_EXTS_HDR_LEN 4u
-#define TFW_ALIAS_CSR_DER_LEN(n)   0x82, (uint8_t)((n) >> 8), (uint8_t)((n) & 0xFFu)
-#define TFW_ALIAS_CSR_CRI_LEN      (216u + TFW_ALIAS_CLAIMS_LEN)
+/* The DER heads' forms, this layer set's from alias_v3_layout.h, and the
+ * lengths they move. */
+#define TFW_ALIAS_V3_F_CLAIMS    TFW_ALIAS_V3_FW_F_CLAIMS
+#define TFW_ALIAS_V3_F_UCCS      TFW_ALIAS_V3_FW_F_UCCS
+#define TFW_ALIAS_V3_F_EVID_OCT  TFW_ALIAS_V3_FW_F_EVID_OCT
+#define TFW_ALIAS_V3_F_EVID_EXT  TFW_ALIAS_V3_FW_F_EVID_EXT
+#define TFW_ALIAS_V3_F_EXTS_SEQ  TFW_ALIAS_V3_FW_F_EXTS_SEQ
+#define TFW_ALIAS_V3_F_EXTS_TAG  TFW_ALIAS_V3_FW_F_EXTS_TAG
+#include "alias_tmpl_v3_der.h"
 
 #endif
