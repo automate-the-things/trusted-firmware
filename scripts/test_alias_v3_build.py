@@ -43,11 +43,11 @@ class AliasV3BuildTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.build = tmp.name
 
-    def _make(self, *args, ok=True, repo=_REPO, build=None):
+    def _make(self, *args, ok=True, repo=_REPO, build=None, env=None):
         p = subprocess.run(
             [_MAKE, "-s", "--no-print-directory", "-C", repo,
              "BUILD_DIR=" + (build or self.build)] + list(args),
-            env=_env(), capture_output=True, text=True, timeout=900)
+            env=dict(_env(), **(env or {})), capture_output=True, text=True, timeout=900)
         if ok:
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         return p
@@ -61,12 +61,12 @@ class AliasV3BuildTest(unittest.TestCase):
     def _layout(self, d):
         return os.path.join(d, "alias-v3", "alias_v3_layout.h")
 
-    def _id_header(self, *args, ok=True, repo=_REPO, build=None):
+    def _id_header(self, *args, ok=True, repo=_REPO, build=None, env=None):
         # The generated header asked for by its file target (review #1644
         # item 8): make names the image's directory, the test makes the file.
         d = self._make("firmware-dir", *args, repo=repo, build=build).stdout.strip()
         h = self._header(d)
-        p = self._make(*args, h, ok=ok, repo=repo, build=build)
+        p = self._make(*args, h, ok=ok, repo=repo, build=build, env=env)
         if ok:
             self.assertEqual(["alias_v3_id.h", "alias_v3_layout.h"],
                              sorted(os.listdir(os.path.dirname(h))),
@@ -175,9 +175,9 @@ class AliasV3BuildTest(unittest.TestCase):
                 shutil.copy2(src, os.path.join(dst, rel))
         return dst
 
-    def _tag_id(self, *args, repo=_REPO, build=None):
+    def _tag_id(self, *args, repo=_REPO, build=None, env=None):
         build = build or self.build
-        h, _ = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", *args, repo=repo, build=build)
+        h, _ = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", *args, repo=repo, build=build, env=env)
         return ref_coswid.read_id_header(h)[0]
 
     def test_identity_is_what_is_built_not_where(self):
@@ -230,6 +230,31 @@ class AliasV3BuildTest(unittest.TestCase):
             ids.append(self._tag_id("TFM_NS_LIBS=" + lib,
                                     build=os.path.join(self.build, "lib%d" % n)))
         self.assertNotEqual(ids[0], ids[1], "a linked archive's bytes did not reach the tag-id")
+
+    def test_the_locale_does_not_move_the_tag_id(self):
+        # Review #1645 round 4 item 5: the probe link and the tool version
+        # queries run under LC_ALL=C. Tools that translate their banner and
+        # trace when the locale is not C (stand-ins that wrap the real ones)
+        # give the C locale's tag-id under another locale.
+        tools = os.path.join(self.build, "tools")
+        os.makedirs(tools)
+        wrapped = []
+        for name, real in (("cc", _AVR), ("objcopy", _AVR[:-3] + "objcopy")):
+            path = os.path.join(tools, name)
+            with open(path, "w") as f:
+                f.write('#!/bin/sh\n'
+                        'case "$1:${LC_ALL:-${LANG:-C}}" in --version:C|--version:POSIX) ;;\n'
+                        '  --version:*) echo "Version (uebersetzt)";;\n'
+                        'esac\n'
+                        'exec "%s" "$@"\n' % real)
+            os.chmod(path, 0o755)
+            wrapped.append(path)
+        args = ("ARCH_CC=" + wrapped[0], "ARCH_OBJCOPY=" + wrapped[1])
+        c = self._tag_id(*args, build=os.path.join(self.build, "c"),
+                         env={"LC_ALL": "C", "LANG": "C"})
+        other = self._tag_id(*args, build=os.path.join(self.build, "de"),
+                             env={"LC_ALL": "de_DE.UTF-8", "LANG": "de_DE.UTF-8"})
+        self.assertEqual(c, other, "the locale moved the tag-id")
 
     def test_the_id_header_follows_every_other_object(self):
         # Review #1645 item 1: step one compiles every object but
