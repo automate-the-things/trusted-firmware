@@ -32,6 +32,9 @@ type kv struct {
 }
 type cmap []kv
 
+// rawCBOR is an item enc writes as is: the text-keyed submods map.
+type rawCBOR []byte
+
 func encHead(major byte, n uint64) []byte {
 	switch {
 	case n < 24:
@@ -66,6 +69,8 @@ func enc(v any) []byte {
 			out = append(out, enc(e.v)...)
 		}
 		return out
+	case rawCBOR:
+		return x
 	}
 	panic("enc: unsupported type")
 }
@@ -487,6 +492,13 @@ func buildV3(t *testing.T, oemid, hwmodel, file any) []byte {
 // before encoding (nil leaves them as the device writes them).
 func buildV3With(t *testing.T, oemid, hwmodel, file any, edit func(cmap) cmap) []byte {
 	t.Helper()
+	return buildV3Full(t, oemid, hwmodel, file, edit, nil)
+}
+
+// buildV3Full is buildV3With with claimsEdit applied to the top-level claims
+// before encoding (nil leaves them as the device writes them).
+func buildV3Full(t *testing.T, oemid, hwmodel, file any, edit, claimsEdit func(cmap) cmap) []byte {
+	t.Helper()
 	base := uccsVector(t, "TFWV_UCCS_V3_FW")
 	coswid := cmap{
 		{0, uccsVector(t, "TFWV_UCCS_V3_TAG_ID")},
@@ -499,13 +511,26 @@ func buildV3With(t *testing.T, oemid, hwmodel, file any, edit func(cmap) cmap) [
 	if edit != nil {
 		coswid = edit(coswid)
 	}
-	return enc(cmap{
+	claims := cmap{
 		{10, base[4:36]},
 		{256, base[40:57]},
 		{258, oemid},
 		{259, hwmodel},
 		{273, []any{[]any{uint64(258), enc(coswid)}}},
-	})
+	}
+	if claimsEdit != nil {
+		claims = claimsEdit(claims)
+	}
+	return enc(claims)
+}
+
+// v3ClaimsWith is TFWV_UCCS_V3_FW_APP rebuilt with claimsEdit applied to its
+// top-level claims.
+func v3ClaimsWith(t *testing.T, claimsEdit func(cmap) cmap) []byte {
+	t.Helper()
+	fw := v3File("fw", uccsVector(t, "TFWV_UCCS_FWHASH"))
+	app := v3File("app", uccsVector(t, "TFWV_UCCS_APPHASH"))
+	return buildV3Full(t, uint64(29377), uccsVector(t, "TFWV_UCCS_HWMODEL"), []any{fw, app}, nil, claimsEdit)
 }
 
 func TestBuildV3MatchesTheVersion3Vectors(t *testing.T) {
@@ -559,6 +584,94 @@ func TestDeviceLayersRefusesVersions1And2(t *testing.T) {
 	}
 }
 
+// A set with hwmodel (259) but no oemid (258) is an incomplete version-3 set:
+// both decoders refuse it, and ApplicationEvidence never reads it as legacy.
+func TestHWModelWithoutOEMIDIsVersion3(t *testing.T) {
+	uccs := v3ClaimsWith(t, without(258))
+	set, err := DeviceLayers(uccs)
+	require.ErrorIs(t, err, ErrBadFormat)
+	require.ErrorContains(t, err, "no oemid (258) beside hwmodel (259)")
+	require.Equal(t, DeviceLayerSet{}, set)
+	// Even a bare "app" file, which the legacy decoder would answer.
+	bare := buildV3Full(t, uint64(29377), uccsVector(t, "TFWV_UCCS_HWMODEL"),
+		v3File("app", uccsVector(t, "TFWV_UCCS_APPHASH")), nil, without(258))
+	for _, v := range [][]byte{uccs, bare} {
+		ev, err := ApplicationEvidence(v)
+		require.ErrorIs(t, err, ErrBadFormat)
+		require.ErrorContains(t, err, "no oemid (258) beside hwmodel (259)")
+		require.Equal(t, [ApplicationEvidenceLen]byte{}, ev)
+	}
+}
+
+// A version-3 set declaring the version-2 eat_profile (265) is refused: v3
+// carries no profile claim, and v2's names another layout.
+func TestVersion3RefusesTheV2Profile(t *testing.T) {
+	uccs := v3ClaimsWith(t, func(c cmap) cmap {
+		return append(c[:4:4], kv{265, uccsProfileV2}, c[4])
+	})
+	set, err := DeviceLayers(uccs)
+	require.ErrorIs(t, err, ErrBadFormat)
+	require.ErrorContains(t, err, "eat_profile (265) on a version-3 set")
+	require.Equal(t, DeviceLayerSet{}, set)
+	_, err = ApplicationEvidence(uccs)
+	require.ErrorContains(t, err, "eat_profile (265) on a version-3 set")
+}
+
+// A version-3 set without its challenge or its device identifier, or with
+// either in another shape, is refused by both decoders.
+func TestVersion3NeedsNonceAndUEID(t *testing.T) {
+	base := uccsVector(t, "TFWV_UCCS_V3_FW")
+	nonce, ueid := base[4:36], base[40:57]
+	require.Equal(t, byte(0x01), ueid[0])
+	ueidEUI := append([]byte{0x02}, ueid[1:]...)
+	for _, tc := range []struct {
+		name string
+		edit func(cmap) cmap
+		why  string
+	}{
+		{"no nonce", without(10), "eat_nonce (10)"},
+		{"nonce 31 bytes", with(10, nonce[:31]), "eat_nonce (10)"},
+		{"nonce 33 bytes", with(10, append(bytes.Clone(nonce), 0)), "eat_nonce (10)"},
+		{"nonce text", with(10, string(nonce)), "eat_nonce (10)"},
+		{"no ueid", without(256), "ueid (256)"},
+		{"ueid 16 bytes", with(256, ueid[:16]), "ueid (256)"},
+		{"ueid 18 bytes", with(256, append(bytes.Clone(ueid), 0)), "ueid (256)"},
+		{"ueid empty", with(256, []byte{}), "ueid (256)"},
+		{"ueid EUI type", with(256, ueidEUI), "ueid (256)"},
+		{"ueid unsigned", with(256, uint64(1)), "ueid (256)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			uccs := v3ClaimsWith(t, tc.edit)
+			set, err := DeviceLayers(uccs)
+			require.ErrorIs(t, err, ErrBadFormat)
+			require.ErrorContains(t, err, tc.why)
+			require.Equal(t, DeviceLayerSet{}, set)
+			ev, err := ApplicationEvidence(uccs)
+			require.ErrorContains(t, err, tc.why)
+			require.Equal(t, [ApplicationEvidenceLen]byte{}, ev)
+		})
+	}
+}
+
+// The claims set's own keys out of order are refused on the version-3 path
+// by every reader, as the CoSWID's are (TestDeviceLayersRefusals).
+func TestVersion3RefusesUnorderedClaims(t *testing.T) {
+	for name, edit := range map[string]func(cmap) cmap{
+		"ueid before nonce":    func(c cmap) cmap { return append(cmap{c[1], c[0]}, c[2:]...) },
+		"hwmodel before oemid": func(c cmap) cmap { return cmap{c[0], c[1], c[3], c[2], c[4]} },
+		"measurements first":   func(c cmap) cmap { return append(cmap{c[4]}, c[:4]...) },
+	} {
+		uccs := v3ClaimsWith(t, edit)
+		set, err := DeviceLayers(uccs)
+		require.ErrorContains(t, err, "not in ascending order", name)
+		require.Equal(t, DeviceLayerSet{}, set, name)
+		_, err = ApplicationEvidence(uccs)
+		require.ErrorContains(t, err, "not in ascending order", name)
+		_, _, err = SecurityEventDigest(uccs)
+		require.ErrorContains(t, err, "not in ascending order", name)
+	}
+}
+
 func TestDeviceLayersRefusals(t *testing.T) {
 	fwHash := uccsVector(t, "TFWV_UCCS_FWHASH")
 	hw := uccsVector(t, "TFWV_UCCS_HWMODEL")
@@ -603,9 +716,21 @@ func TestDeviceLayersRefusals(t *testing.T) {
 		{"no software-version", buildV3With(t, pen, hw, fw, without(13)), "software-version (13)"},
 		{"empty software-version", buildV3With(t, pen, hw, fw, with(13, "")), "software-version (13)"},
 		{"evidence only", buildV3With(t, pen, hw, fw, func(c cmap) cmap { return cmap{c[3]} }), "tag-id (0)"},
+		{"no file item", buildV3With(t, pen, hw, fw, with(3, cmap{{18, fw}})), "not exactly a file item (17)"},
+		{"file beside another item", buildV3With(t, pen, hw, fw, with(3, cmap{{17, fw}, {18, uint64(0)}})), "not exactly a file item (17)"},
+		{"file text", buildV3(t, pen, hw, "fw"), "neither a file-entry"},
+		{"evidence not a map", buildV3With(t, pen, hw, fw, with(3, uint64(0))), "no evidence map (3)"},
+		{"file keys reordered", buildV3(t, pen, hw, cmap{{24, "fw"}, {7, []any{uint64(1), fwHash}}}), "not in ascending order"},
+		{"second file's keys reordered", buildV3(t, pen, hw, []any{fw, cmap{{24, "app"}, {7, []any{uint64(1), fwHash}}}}), "not in ascending order"},
+		{"CoSWID keys reordered", buildV3With(t, pen, hw, fw, func(c cmap) cmap {
+			return append(cmap{c[1], c[0]}, c[2:]...)
+		}), "not in ascending order"},
+		{"entity keys reordered", buildV3With(t, pen, hw, fw, with(2, cmap{{33, uint64(1)}, {31, "tfw"}})), "not in ascending order"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := DeviceLayers(tc.uccs)
+			set, err := DeviceLayers(tc.uccs)
+			// All or nothing: a refusal carries no root and no layer.
+			require.Equal(t, DeviceLayerSet{}, set)
 			require.ErrorIs(t, err, ErrBadFormat)
 			var e *EvidenceError
 			require.ErrorAs(t, err, &e)
@@ -676,5 +801,39 @@ func TestSecurityEventDigestOnVersion3(t *testing.T) {
 		require.NoError(t, err, name)
 		require.False(t, ok, name)
 		require.Nil(t, dsd, name)
+	}
+}
+
+// SecurityEventDigest reads a version-3 set whole: a malformed layer set is
+// refused with or without submods, never answered with a digest or its
+// absence, while a valid firmware-only set answers without "app".
+func TestSecurityEventDigestRefusesMalformedVersion3(t *testing.T) {
+	hw := uccsVector(t, "TFWV_UCCS_HWMODEL")
+	fw := v3File("fw", uccsVector(t, "TFWV_UCCS_FWHASH"))
+	hsm := func(c cmap) cmap {
+		submods := rawCBOR(append([]byte{0xA1, 0x62, 'a', '6'}, uccsV2A6...))
+		return append(c[:4:4], kv{266, submods}, c[4])
+	}
+	dsd, ok, err := SecurityEventDigest(buildV3Full(t, uint64(29377), hw, fw, nil, hsm))
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, uccsV2A6, dsd)
+	for _, tc := range []struct {
+		name, why string
+		file      any
+		claims    func(cmap) cmap
+	}{
+		{"hsm, empty file array", "fewer than two entries", []any{}, hsm},
+		{"empty file array", "fewer than two entries", []any{}, nil},
+		{"hsm, app only", `no "fw" layer`, v3File("app", uccsVector(t, "TFWV_UCCS_APPHASH")), hsm},
+		{"hsm, no nonce", "eat_nonce (10)", fw, func(c cmap) cmap { return without(10)(hsm(c)) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dsd, ok, err := SecurityEventDigest(buildV3Full(t, uint64(29377), hw, tc.file, nil, tc.claims))
+			require.ErrorIs(t, err, ErrBadFormat)
+			require.ErrorContains(t, err, tc.why)
+			require.False(t, ok)
+			require.Nil(t, dsd)
+		})
 	}
 }

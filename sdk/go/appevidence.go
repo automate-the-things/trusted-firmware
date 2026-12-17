@@ -65,7 +65,7 @@ func AliasUCCS(der []byte) ([]byte, error) {
 // "app", in the evidence CoSWID of the one [258, CoSWID] entry. The claims set
 // is version 1 or version 2 (eat_profile 265 and submods 266 beside 273, see
 // SecurityEventDigest); either answers the same 32 bytes. A version-3 claims
-// set (oemid 258 present) answers its "app" layer, as DeviceLayers reads it,
+// set (oemid 258 or hwmodel 259 present) answers its "app" layer, as DeviceLayers reads it,
 // and one without an "app" layer is an *EvidenceError: version 3 never puts
 // the firmware's hash in the application's place.
 //
@@ -82,7 +82,7 @@ func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error) {
 	if err != nil {
 		return out, err
 	}
-	if _, v3 := c.claims[claimOEMID]; v3 {
+	if c.v3() {
 		return c.appLayer()
 	}
 	meas, ok := c.claims[claimMeasurements]
@@ -146,12 +146,23 @@ func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error) {
 // A version-1 claims set has no submods: the answer is nil, false and no
 // error. A claims set whose submods or eat_profile (265) is present but not
 // what the device writes (src/caps/uccs_v2.c) is an *EvidenceError, as is one
-// ApplicationEvidence refuses: the claims set is read whole. Whether the
+// ApplicationEvidence refuses: the claims set is read whole. A version-3
+// claims set is read as DeviceLayers reads it, and refused as it refuses, so
+// a malformed layer set never reports a digest or its absence; a valid one
+// without an "app" layer answers as any other. Whether the
 // digest matches a record is go-xkms's to decide.
 func SecurityEventDigest(uccs []byte) ([]byte, bool, error) {
 	c, err := readClaims(uccs)
 	if err != nil {
 		return nil, false, err
+	}
+	if c.v3() {
+		// The digest belongs to the set it came with: a malformed
+		// version-3 layer set is refused, HSM or not, and a valid one need
+		// not carry "app".
+		if _, err := c.deviceLayers(); err != nil {
+			return nil, false, err
+		}
 	}
 	if c.a6 == nil {
 		return nil, false, nil
@@ -176,6 +187,9 @@ const (
 type uccsClaims struct {
 	claims map[uint64]any
 	a6     []byte
+	// unordered reports a map, the claims set's or one inside it, whose
+	// keys are out of ascending order; the version-3 path refuses it.
+	unordered bool
 }
 
 // readClaims decodes a version-1, version-2 or version-3 claims set. The generic decoder
@@ -201,7 +215,8 @@ func readClaims(uccs []byte) (uccsClaims, error) {
 	}
 	c.claims = make(map[uint64]any, n)
 	submods := false
-	for range n {
+	var prev uint64
+	for i := range n {
 		k, err := r.item(1)
 		if err != nil {
 			return c, evidenceErr("claims set: " + err.Error())
@@ -213,6 +228,7 @@ func readClaims(uccs []byte) (uccsClaims, error) {
 		if _, dup := c.claims[key]; dup || (key == claimSubmods && submods) {
 			return c, evidenceErr(fmt.Sprintf("claims set: map key %d appears twice", key))
 		}
+		r.keyOrder(i, key, &prev)
 		if key == claimSubmods {
 			submods = true
 			if c.a6, err = r.submods(); err != nil {
@@ -229,6 +245,7 @@ func readClaims(uccs []byte) (uccsClaims, error) {
 	if len(r.b) != 0 {
 		return c, evidenceErr(fmt.Sprintf("claims set: %d trailing bytes after the item", len(r.b)))
 	}
+	c.unordered = r.unordered
 	if p, ok := c.claims[claimEATProfile]; ok {
 		if s, ok := p.(string); !ok || s != uccsProfileV2 {
 			return c, evidenceErr("eat_profile (265) is not " + uccsProfileV2)
