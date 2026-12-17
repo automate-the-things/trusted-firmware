@@ -21,6 +21,8 @@ The bytes are deterministic CBOR (RFC 8949 section 4.2.1): the items in
 src/caps/uccs_v3.c's order, every head in its shortest form.
 """
 import argparse
+import hashlib
+import os
 import re
 import sys
 import uuid
@@ -47,6 +49,72 @@ MISSING = bytes(32)
 def tag_id_for(name):
     """The image's 16-byte tag-id for the build's name."""
     return uuid.uuid5(uuid.NAMESPACE_URL, name).bytes
+
+
+def build_tag_name(name, identity, files=()):
+    """The build's tag name: name, then a SHA-256 over the build's identity
+    text and the bytes of each file in files (the application's inputs, which
+    no source revision covers), so two images that differ in any of them get
+    different tag-ids even where board, tier, application and version agree."""
+    h = hashlib.sha256()
+    h.update(len(identity.encode()).to_bytes(4, "big") + identity.encode())
+    for path in files:
+        with open(path, "rb") as f:
+            data = f.read()
+        h.update(len(data).to_bytes(4, "big") + data)
+    return f"{name}:{h.hexdigest()}"
+
+
+def check_version(version):
+    """A software version the firmware can carry as a C string literal and the
+    claims set as a 1- to 255-byte text string."""
+    if not re.fullmatch(r"[\x21-\x7e]{1,255}", version) or '"' in version or "\\" in version:
+        raise ValueError(f"the software version must be 1 to 255 printable ASCII bytes "
+                         f"without quotes or backslashes, not {version!r}")
+
+
+def id_header(tag_name, version, has_app):
+    """The header the firmware build writes for alias_tmpl_v3.h: the image's
+    tag-id and software version."""
+    check_version(version)
+    tag_id = tag_id_for(tag_name)
+    if len(tag_id) != 16:
+        raise ValueError(f"a tag-id is a 16-byte UUID, not {len(tag_id)} bytes")
+    lines = [
+        "/* Written by scripts/ref_coswid.py --id-header for one image: do not edit.",
+        f" * tag name {tag_name}",
+        f" * layers {'fw, app' if has_app else 'fw'} */",
+        "#define TFW_ALIAS_V3_TAG_ID " + ",".join(f"0x{b:02X}" for b in tag_id),
+        f'#define TFW_ALIAS_V3_SW_VERSION "{version}"',
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def read_id_header(path):
+    """The tag-id and software version an --id-header file carries: what the
+    firmware was compiled with, so its reference cannot drift from it."""
+    with open(path, encoding="ascii") as f:
+        text = f.read()
+    t = re.search(r"^#define TFW_ALIAS_V3_TAG_ID ((?:0x[0-9A-F]{2},){15}0x[0-9A-F]{2})$", text, re.M)
+    v = re.search(r'^#define TFW_ALIAS_V3_SW_VERSION "([^"\\]+)"$', text, re.M)
+    if not (t and v):
+        raise ValueError(f"{path} is not a ref_coswid.py --id-header file")
+    return bytes(int(b, 16) for b in t.group(1).split(",")), v.group(1)
+
+
+def write_if_changed(path, data):
+    """Write data to path only when the bytes differ, so make rebuilds only
+    what a real change reaches."""
+    try:
+        with open(path, "rb") as f:
+            if f.read() == data:
+                return
+    except FileNotFoundError:
+        pass
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
 
 
 def head(major, n):
@@ -77,8 +145,7 @@ def reference(tag_id, version, layers):
     (fs-name, sha-256) in the evidence's order."""
     if len(tag_id) != 16:
         raise ValueError(f"a tag-id is a 16-byte UUID, not {len(tag_id)} bytes")
-    if not 1 <= len(version.encode("ascii")) <= 255:
-        raise ValueError("the software version is 1 to 255 bytes")
+    check_version(version)
     if not layers:
         raise ValueError("an image has at least one layer")
     entries = b""
@@ -117,14 +184,60 @@ def main(argv=None):
     ap.add_argument("--layer", action="append", default=[], metavar="FS=HEX",
                     help="a layer's fs-name and sha-256 (64 hex digits), in order")
     ap.add_argument("--out", help="the file to write")
+    ap.add_argument("--id-header", metavar="FILE",
+                    help="write the firmware's tag-id and version header to FILE "
+                         "(with --tag-name and --version) and exit")
+    ap.add_argument("--app", action="store_true",
+                    help="with --id-header: the image carries the \"app\" layer")
+    ap.add_argument("--identity-env", metavar="VAR",
+                    help="with --id-header: the environment variable holding the "
+                         "build's identity text, digested into the tag name")
+    ap.add_argument("--identity-file", action="append", default=[], metavar="FILE",
+                    help="with --id-header: a file whose bytes are part of the build's identity")
+    ap.add_argument("--from-header", metavar="FILE",
+                    help="take the tag-id and version from an --id-header FILE")
     a = ap.parse_args(argv)
     if a.tag_id_for is not None:
         t = tag_id_for(a.tag_id_for)
         print(",".join(f"0x{b:02X}" for b in t) if a.c else t.hex())
         return 0
-    if not (a.tag_name and a.version and a.out):
+    if a.id_header is not None:
+        if not (a.tag_name and a.version):
+            print("ref_coswid: --id-header needs --tag-name and --version", file=sys.stderr)
+            return 2
+        name = a.tag_name
+        if a.identity_env is not None:
+            identity = os.environ.get(a.identity_env, "")
+            if not identity.strip():
+                print(f"ref_coswid: --identity-env {a.identity_env} is unset or empty",
+                      file=sys.stderr)
+                return 2
+            try:
+                name = build_tag_name(name, identity, a.identity_file)
+            except OSError as e:
+                print(f"ref_coswid: {e}", file=sys.stderr)
+                return 2
+        try:
+            text = id_header(name, a.version, a.app)
+        except ValueError as e:
+            print(f"ref_coswid: {e}", file=sys.stderr)
+            return 2
+        write_if_changed(a.id_header, text.encode("ascii"))
+        return 0
+    if a.from_header is not None:
+        try:
+            tag_id, version = read_id_header(a.from_header)
+        except (OSError, ValueError) as e:
+            print(f"ref_coswid: {e}", file=sys.stderr)
+            return 2
+        if not a.out:
+            print("ref_coswid: --out is required", file=sys.stderr)
+            return 2
+    elif not (a.tag_name and a.version and a.out):
         print("ref_coswid: --tag-name, --version and --out are required", file=sys.stderr)
         return 2
+    else:
+        tag_id, version = tag_id_for(a.tag_name), a.version
     layers = []
     for spec in a.layer:
         fs_name, _, digest = spec.partition("=")
@@ -134,12 +247,14 @@ def main(argv=None):
             return 2
         layers.append((fs_name, bytes.fromhex(digest)))
     try:
-        tag = reference(tag_id_for(a.tag_name), a.version, layers)
+        tag = reference(tag_id, version, layers)
     except ValueError as e:
         print(f"ref_coswid: {e}", file=sys.stderr)
         return 2
-    with open(a.out, "wb") as f:
+    tmp = a.out + ".tmp"
+    with open(tmp, "wb") as f:
         f.write(tag)
+    os.replace(tmp, a.out)
     return 0
 
 

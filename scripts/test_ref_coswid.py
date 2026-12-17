@@ -82,6 +82,46 @@ class Reference(unittest.TestCase):
                                              "--layer", "fw=" + DIGEST.hex(),
                                              "--layer", "app=" + "0" * 64, "--out", os.devnull]))
 
+    def test_id_header_round_trips_and_names_the_build(self):
+        a = ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DX")
+        self.assertNotEqual(a, ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DY"))
+        self.assertEqual(a, ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DX"))
+        with tempfile.TemporaryDirectory() as d:
+            src = os.path.join(d, "app.c")
+            with open(src, "w") as f:
+                f.write("int x;")
+            b = ref_coswid.build_tag_name("n", "i", [src])
+            with open(src, "w") as f:
+                f.write("int y;")
+            self.assertNotEqual(b, ref_coswid.build_tag_name("n", "i", [src]))
+            hdr = os.path.join(d, "alias_v3_id.h")
+            os.environ["TFW_TEST_IDENTITY"] = "commit=1"
+            self.addCleanup(os.environ.pop, "TFW_TEST_IDENTITY", None)
+            self.assertEqual(0, ref_coswid.main(["--id-header", hdr, "--tag-name", "n",
+                                                 "--version", VERSION,
+                                                 "--identity-env", "TFW_TEST_IDENTITY"]))
+            tag_id, version = ref_coswid.read_id_header(hdr)
+            self.assertEqual(ref_coswid.tag_id_for(ref_coswid.build_tag_name("n", "commit=1")),
+                             tag_id)
+            self.assertEqual(VERSION, version)
+            mtime = os.stat(hdr).st_mtime_ns
+            self.assertEqual(0, ref_coswid.main(["--id-header", hdr, "--tag-name", "n",
+                                                 "--version", VERSION,
+                                                 "--identity-env", "TFW_TEST_IDENTITY"]))
+            self.assertEqual(mtime, os.stat(hdr).st_mtime_ns, "an unchanged header was rewritten")
+            out = os.path.join(d, "ref.coswid")
+            self.assertEqual(0, ref_coswid.main(["--from-header", hdr, "--layer",
+                                                 "fw=" + DIGEST.hex(), "--out", out]))
+            with open(out, "rb") as f:
+                self.assertEqual(ref_coswid.reference(tag_id, VERSION, [("fw", DIGEST)]), f.read())
+            os.environ["TFW_TEST_IDENTITY"] = ""
+            self.assertEqual(2, ref_coswid.main(["--id-header", hdr, "--tag-name", "n",
+                                                 "--version", VERSION,
+                                                 "--identity-env", "TFW_TEST_IDENTITY"]))
+        for bad in ('1"2', "a\\b", "", "x" * 256, "1 2"):
+            with self.assertRaises(ValueError):
+                ref_coswid.id_header("n", bad, False)
+
     def test_main_writes_the_file(self):
         with tempfile.TemporaryDirectory() as d:
             out = os.path.join(d, "image.coswid")

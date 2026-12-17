@@ -33,21 +33,33 @@ FWHASH ?= python3 -B scripts/fwhash.py
 FWHASH_BASE ?= 0
 FWHASH_SIZE ?= $(FLASH_TOTAL)
 
-## coswid-ref: the image's reference CoSWID next to it (#1555): $(TARGET).coswid, one payload file-entry per layer ("fw", and "app" for an application that names APP_EVIDENCE_REF)
-# One tag per image, with the tag-id and software-version the firmware's evidence CoSWID carries
-# (ALIAS_V3_TAG_NAME and VERSION, mk/firmware.mk), so the Verifier finds it by tag-id. "fw" is the
-# measurement tfw-boot takes (the provenance manifest's fwhash_sha256); "app" is the application's
-# own evidence, opaque to the build, so its reference is the 64 hex digits the application's app.mk
-# names as APP_EVIDENCE_REF. An image with an application that names none is refused: its evidence
-# carries two layers, and a reference with one would match against nothing.
+## coswid-ref: the image's reference CoSWID next to it (#1555): $(TARGET).coswid, one payload file-entry per layer ("fw", and "app" for an application that names APP_EVIDENCE_REF); ALIAS_UCCS_V3=1 images only, and make firmware writes it with the image
+# One tag per image, with the tag-id and software-version the firmware's evidence CoSWID carries:
+# read back from the header the firmware was compiled with (ALIAS_V3_ID_H, mk/firmware.mk), so the
+# Verifier finds it by tag-id and the pair cannot drift. "fw" is the measurement tfw-boot takes (the
+# provenance manifest's fwhash_sha256); "app" is the application's own evidence, opaque to the
+# build, so its reference is the 64 hex digits the application's app.mk names as APP_EVIDENCE_REF.
+# An image with an application that names none is refused: its evidence carries two layers, and a
+# reference with one would match against nothing. An image that mints version 1 or 2 (the
+# default, ALIAS_UCCS_V3=0) has no reference CoSWID: its evidence carries a fixed tag-id and an
+# "app" entry no reference matches, so the target refuses rather than publish one beside it.
 REF_COSWID ?= python3 -B scripts/ref_coswid.py
 .PHONY: coswid-ref
-coswid-ref: $(TARGET).hex
+ifeq ($(ALIAS_UCCS_V3),1)
+coswid-ref: $(TARGET).coswid
+	@echo "coswid-ref: $(TARGET).coswid"
+# The measurement's status is checked on its own assignment before its fields are split, as
+# provenance-one does: `set -- $$(cmd) || exit 1` tests set's status, which is always 0.
+$(TARGET).coswid: $(TARGET).hex $(ALIAS_V3_ID_H)
 	@$(if $(and $(APP_NAME),$(if $(APP_EVIDENCE_REF),,1)),echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; exit 1)
-	@set -- $$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || exit 1; \
-	 $(REF_COSWID) --tag-name '$(ALIAS_V3_TAG_NAME)' --version '$(VERSION)' --layer fw=$$1 \
-	   $(if $(APP_NAME),--layer app=$(APP_EVIDENCE_REF)) --out $(TARGET).coswid || exit 1; \
-	 echo "coswid-ref: $(TARGET).coswid"
+	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || exit 1; \
+	 set -- $$meas; \
+	 $(REF_COSWID) --from-header $(ALIAS_V3_ID_H) --layer fw=$$1 \
+	   $(if $(APP_NAME),--layer app=$(APP_EVIDENCE_REF)) --out $@
+else
+coswid-ref:
+	@echo "coswid-ref: this image mints the version-$(if $(HSM_DEFS),2,1) claims set (ALIAS_UCCS_V3=0), whose evidence no reference CoSWID matches: build with ALIAS_UCCS_V3=1"; exit 1
+endif
 
 provenance-one: $(TARGET).elf $(TARGET).hex
 	@mkdir -p $(REL_DIR)

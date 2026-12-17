@@ -17,12 +17,12 @@
 #include "uccs_v3.h"
 
 /* The image's reference CoSWID tag-id and software version, which the build
- * names (mk/firmware.mk; mk/host.mk for the tests): TFW_ALIAS_V3_TAG_ID, the
- * TFW_UCCS_V3_TAG_ID_LEN bytes as a comma-separated list, and
- * TFW_ALIAS_V3_SW_VERSION, the version as a string literal. The claims set's
- * length follows from the version's. A build that names neither does not
- * compile: alias_tmpl_v3.c's v3_tag_id and v3_sw_version then use an
- * undeclared identifier (no #ifndef here: lint-conditionals). */
+ * writes (scripts/ref_coswid.py --id-header, from mk/firmware.mk and, for the
+ * tests, mk/host.mk) into alias_v3_id.h on the include path:
+ * TFW_ALIAS_V3_TAG_ID, the TFW_UCCS_V3_TAG_ID_LEN bytes as a comma-separated
+ * list, and TFW_ALIAS_V3_SW_VERSION, the version as a string literal. The
+ * claims set's length follows from the version's. */
+#include "alias_v3_id.h"
 #define TFW_ALIAS_V3_SW_VERSION_LEN (sizeof TFW_ALIAS_V3_SW_VERSION - 1u)
 
 #define TFW_ALIAS_CLAIMS_LEN       TFW_UCCS_V3_LEN(1u, 0u, TFW_ALIAS_V3_SW_VERSION_LEN)

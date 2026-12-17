@@ -273,8 +273,12 @@ void tfw_alias_tmpl_reset(void)
 }
 
 /* The image's reference tag-id and software version (alias_tmpl_v3.h), in
- * flash as the encoder reads them. */
-static const uint8_t v3_tag_id[TFW_UCCS_V3_TAG_ID_LEN] TFW_PROGMEM = { TFW_ALIAS_V3_TAG_ID };
+ * flash as the encoder reads them. Declared []: an empty or short tag-id list
+ * (a generator that printed nothing) would otherwise be zero-filled to sixteen
+ * bytes and ship an all-zero tag-id. */
+static const uint8_t v3_tag_id[] TFW_PROGMEM = { TFW_ALIAS_V3_TAG_ID };
+_Static_assert(sizeof v3_tag_id == TFW_UCCS_V3_TAG_ID_LEN,
+               "the build's tag-id initializer is not sixteen bytes");
 static const uint8_t v3_sw_version[] TFW_PROGMEM = TFW_ALIAS_V3_SW_VERSION;
 
 /* The application's layer goes to the encoder only in an image whose layer

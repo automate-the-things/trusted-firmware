@@ -363,8 +363,14 @@ ROW_FEATURE_SUFFIX := $(if $(strip $(BOARD_FEATURES_ON)),-$(subst $() ,-,$(shell
                       '$(strip $(BOARD_FEATURES_ON))' | tr A-Z a-z)))
 
 # Every make variable that changes the image's objects names the directory, and only where it differs from its default, so every default image keeps its path.
-FW_DIR     := $(BUILD_DIR)/$(BOARD)/$(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(APP_SUFFIX)$(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)
+# The alias claims set's version 3 (#1555), below: its own output directory.
+ALIAS_UCCS_V3 ?= 0
+FW_DIR     := $(BUILD_DIR)/$(BOARD)/$(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(APP_SUFFIX)$(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)$(if $(filter 1,$(ALIAS_UCCS_V3)),-v3,)
 TARGET     := $(FW_DIR)/trusted-firmware
+# Version 3's build-written header (below) and the name its tag-id is drawn from.
+ALIAS_V3_ID_DIR   := $(FW_DIR)/alias-v3
+ALIAS_V3_ID_H     := $(ALIAS_V3_ID_DIR)/alias_v3_id.h
+ALIAS_V3_TAG_NAME  = tfw:$(BOARD):$(CRYPTO):$(or $(APP_NAME),none):$(VERSION)
 
 # The row, for the bench images that compile with FW_CFLAGS in a directory of their own (mk/bench.mk, mk/platform-bake.mk, mk/wiznet-probe.mk): FW_CFLAGS carries every row flag's defines, so a row flag reaches their objects too.
 FW_ROW        := $(notdir $(FW_DIR))
@@ -453,31 +459,66 @@ ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
 FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v2.h"'
 endif
 endif
-# Version 3 (#1555, the claims-layout ADR), chosen with ALIAS_UCCS_V3=1: the
-# claims set names each layer and the board, and the alias builder is
-# alias_tmpl_v3.c. The layer set is the image's (ADR decision 2): an image with
-# an application (APP_NAME, mk/app.mk) carries "fw" and "app" and names
-# alias_tmpl_v3_app.h, every other image "fw" alone and alias_tmpl_v3.h.
+# Version 3 (#1555, the claims-layout ADR), chosen with ALIAS_UCCS_V3=1 (set
+# above FW_DIR, which takes -v3 from it: v1 and v3 objects never share a
+# directory, so a v3 build never links an object compiled for v1's claims
+# buffer): the claims set names each layer and the board, and the alias
+# builder is alias_tmpl_v3.c. The layer set is the image's (ADR decision 2): an
+# image with an application (APP_NAME, mk/app.mk) carries "fw" and "app" and
+# names alias_tmpl_v3_app.h, every other image "fw" alone and alias_tmpl_v3.h.
 # Version 3 does not carry the record's digest, so an image that keeps the
-# record stays on version 2.
-ALIAS_UCCS_V3 ?= 0
-# The name the image's tag-id is drawn from (below, and make coswid-ref's).
-ALIAS_V3_TAG_NAME = tfw:$(BOARD):$(CRYPTO):$(or $(APP_NAME),none):$(VERSION)
+# record stays on version 2. Selection applies where the certificate is minted:
+# an image whose alias builder is not this makefile's version-1 one (TF-M's
+# secure partition, src/tz/tfm/CMakeLists.txt; ESP-IDF's component build,
+# whose sealer measures a sealed binary and not a HEX) or that links none is
+# refused, never quietly left on version 1.
 ifeq ($(ALIAS_UCCS_V3),1)
+ifeq ($(TFM_NS),1)
+$(error ALIAS_UCCS_V3=1: under TFM_NS=1 the secure DICE partition mints ATTEST_CERT and links alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet)
+endif
+ifeq ($(ARCH),esp32)
+$(error ALIAS_UCCS_V3=1: the ESP-IDF build takes its definitions through TFW_DEFS and its measurement from the layer-0 sealer, neither of which carries version 3 yet)
+endif
 ifneq ($(HSM_DEFS),)
 $(error ALIAS_UCCS_V3=1: an image that keeps the security-event record (HSM=1) carries version 2's claims set)
 endif
-ifneq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
+ifeq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
+$(error ALIAS_UCCS_V3=1: $(BOARD) CRYPTO=$(CRYPTO) links no alias certificate builder, so it has no version-3 claims set to mint)
+endif
 ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
               src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c
-FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alias_tmpl_v3.h)"'
-# The evidence CoSWID's tag-id is the image's reference tag's (ADR decision 2,
-# make coswid-ref): a name-based UUID (RFC 9562 version 5) over the board, the
-# tier, the application and the version, so every image with its own reference
-# measurements has its own; its software-version is VERSION.
-FW_CFLAGS += -DTFW_ALIAS_V3_TAG_ID=$(shell python3 -B scripts/ref_coswid.py --tag-id-for '$(ALIAS_V3_TAG_NAME)' --c) \
-             -DTFW_ALIAS_V3_SW_VERSION='"$(VERSION)"'
-endif
+FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alias_tmpl_v3.h)"' \
+             -I$(ALIAS_V3_ID_DIR)
+# The evidence CoSWID's tag-id and software-version, and the DER length forms
+# they decide, are in a header the build writes (scripts/ref_coswid.py
+# --id-header), which alias_tmpl_v3.h includes. The tag-id is the image's
+# reference tag's (ADR decision 2, make coswid-ref, which reads it back from
+# this header): a name-based UUID (RFC 9562 version 5) over the board, the
+# tier, the application, the version and a digest of the build's identity, so
+# every image with its own reference measurements has its own: the source
+# revision, the effective configuration (the output directory's variant name,
+# the source list and the compiler flags, with the build and checkout paths
+# taken out so two builders of one revision agree) and the application's
+# inputs (its sources' and app.mk's bytes, which live outside this tree).
+# The header is rewritten only when its bytes change, and every object that
+# includes it lists it in its .d, so a change of VERSION, revision or
+# configuration recompiles exactly those objects; a generator that fails
+# fails the build (a recipe, never $(shell), whose status make discards).
+ALIAS_V3_IDENTITY = commit=$(SOURCE_COMMIT) dir=$(patsubst $(BUILD_DIR)/%,%,$(FW_DIR)) \
+  srcs=$(FW_SRCS) cflags=$(subst $(CURDIR)/,,$(subst $(BUILD_DIR)/,,$(FW_CFLAGS))) \
+  app=$(APP_NAME) appsrcs=$(APP_SRCS) appcflags=$(APP_CFLAGS) $(if $(APP_NAME),$(APP_CONFIG_TEXT))
+ALIAS_V3_APP_INPUTS = $(if $(APP_NAME),$(addprefix $(APP_ABS)/,$(APP_SRCS)) $(wildcard $(APP_ABS)/app.mk))
+$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_IDENTITY = $(ALIAS_V3_IDENTITY)
+$(ALIAS_V3_ID_H): FORCE
+	@mkdir -p $(dir $@)
+	@python3 -B scripts/ref_coswid.py --id-header $@ --tag-name '$(ALIAS_V3_TAG_NAME)' \
+	   --version '$(VERSION)' $(if $(APP_NAME),--app) --identity-env TFW_ALIAS_V3_IDENTITY \
+	   $(addprefix --identity-file ,$(ALIAS_V3_APP_INPUTS))
+# The normal build produces the pair: the image and its reference (mk/release.mk).
+firmware: $(TARGET).coswid
+# The header alone (scripts/test_alias_v3_build.py).
+.PHONY: alias-v3-id
+alias-v3-id: $(ALIAS_V3_ID_H)
 else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")
 endif
@@ -497,6 +538,10 @@ FW_SRCS := $(sort \
   $(filter-out $(HAL_OPTIONAL),$(wildcard $(HAL_DIR)/*.c $(if $(HAL_SOC_DIR),$(HAL_SOC_DIR)/*.c))))
 
 FW_OBJS := $(patsubst %.c,$(FW_DIR)/%.o,$(FW_SRCS))
+# Version 3's header before any object compiles; after that, each object's .d names it.
+ifeq ($(ALIAS_UCCS_V3),1)
+$(FW_OBJS): | $(ALIAS_V3_ID_H)
+endif
 
 # LwIP is third-party code under its own warnings; the glue is ours and keeps the project's.
 ifeq ($(ETH_MAC),1)
