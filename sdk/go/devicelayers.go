@@ -13,11 +13,35 @@ import (
 const (
 	claimOEMID   = 258 // oemid, RFC 9711 section 4.2.3: a PEN, unsigned
 	claimHWModel = 259 // hwmodel, RFC 9711 section 4.2.4: a byte string
-	// hwmodelMaxLen is RFC 9711's bound on hwmodel: 1 to 32 bytes.
-	hwmodelMaxLen = 32
+	// oemidPEN is the only oemid a version-3 claims set carries: the
+	// project's Private Enterprise Number, a CBOR unsigned integer (ADR
+	// decision 3).
+	oemidPEN = 29377
+	// hwmodelLen is the length of every hwmodel the device writes (ADR
+	// decision 3's size table): exactly 8 bytes.
+	hwmodelLen = 8
+	// layerFW is the firmware's layer, present in every version-3 set.
+	layerFW = "fw"
 	// layerApp is the application's layer: the application's hash only,
 	// never the firmware's (ADR decision 2).
 	layerApp = "app"
+)
+
+// CoSWID item keys of the evidence tag (RFC 9393 section 6.1, src/caps/uccs_v3.c).
+const (
+	coTagID           = 0
+	coSoftwareName    = 1
+	coEntity          = 2
+	coEvidence        = 3
+	coTagVersion      = 12
+	coSoftwareVersion = 13
+	coEntityName      = 31
+	coRole            = 33
+	coFile            = 17
+	// roleTagCreator is RFC 9393's tag-creator role (section 4.2).
+	roleTagCreator = 1
+	// tagIDLen is the tag-id's length: a 16-byte UUID (ADR decision 2).
+	tagIDLen = 16
 )
 
 // Layer is one measured layer of the device: its fs-name in the evidence
@@ -46,6 +70,11 @@ type DeviceLayerSet struct {
 // file (17) holds one file-entry per layer, bare for one layer and an array of
 // two or more otherwise, each exactly {hash (7): [1, h32], fs-name (24)}.
 //
+// The set must be complete: oemid is PEN 29377, hwmodel is exactly 8 bytes,
+// the CoSWID carries tag-id, tag-version, software-name, entity and
+// software-version, and the layers include "fw". An incomplete set is an
+// *EvidenceError, never a partial result.
+//
 // A version-1 or version-2 claims set (no oemid) is refused: its one file,
 // "app", is the application's hash or, without one, the firmware's, so it
 // names no layer (the ADR withdraws that convention); read it with
@@ -70,20 +99,26 @@ func (c uccsClaims) deviceLayers() (DeviceLayerSet, error) {
 	if out.OEMID, ok = o.(uint64); !ok {
 		return out, evidenceErr("oemid (258) is not an unsigned integer")
 	}
+	if out.OEMID != oemidPEN {
+		return DeviceLayerSet{}, evidenceErr(fmt.Sprintf("oemid (258) is %d, not PEN %d", out.OEMID, oemidPEN))
+	}
 	hw, ok := c.claims[claimHWModel].([]byte)
-	if !ok || len(hw) == 0 || len(hw) > hwmodelMaxLen {
-		return out, evidenceErr("hwmodel (259) is not a byte string of 1 to 32 bytes")
+	if !ok || len(hw) != hwmodelLen {
+		return DeviceLayerSet{}, evidenceErr("hwmodel (259) is not a byte string of exactly 8 bytes")
 	}
 	out.HWModel = bytes.Clone(hw)
 	coswid, err := c.measurementTag()
 	if err != nil {
-		return out, err
+		return DeviceLayerSet{}, err
 	}
-	evidence, ok := coswid[3].(map[uint64]any)
+	if err := coswidIdentity(coswid); err != nil {
+		return DeviceLayerSet{}, err
+	}
+	evidence, ok := coswid[coEvidence].(map[uint64]any)
 	if !ok {
-		return out, evidenceErr("CoSWID has no evidence map (3)")
+		return DeviceLayerSet{}, evidenceErr("CoSWID has no evidence map (3)")
 	}
-	files, ok := evidence[17]
+	files, ok := evidence[coFile]
 	if !ok || len(evidence) != 1 {
 		return out, evidenceErr("evidence is not exactly a file item (17)")
 	}
@@ -100,19 +135,53 @@ func (c uccsClaims) deviceLayers() (DeviceLayerSet, error) {
 		return out, evidenceErr("file (17) is neither a file-entry nor an array of them")
 	}
 	out.Layers = make([]Layer, 0, len(entries))
+	seen := make(map[string]struct{}, len(entries))
 	for i, e := range entries {
 		l, err := fileLayer(i, e)
 		if err != nil {
 			return DeviceLayerSet{}, err
 		}
-		for _, prev := range out.Layers {
-			if prev.Name == l.Name {
-				return DeviceLayerSet{}, evidenceErr(fmt.Sprintf("layer %q appears twice", l.Name))
-			}
+		if _, dup := seen[l.Name]; dup {
+			return DeviceLayerSet{}, evidenceErr(fmt.Sprintf("layer %q appears twice", l.Name))
 		}
+		seen[l.Name] = struct{}{}
 		out.Layers = append(out.Layers, l)
 	}
+	if _, ok := seen[layerFW]; !ok {
+		return DeviceLayerSet{}, evidenceErr(`no "fw" layer: every version-3 set measures the firmware`)
+	}
 	return out, nil
+}
+
+// coswidIdentity checks the evidence CoSWID's identity items, each required
+// and shaped as the device writes it (ADR decision 2, RFC 9393): tag-id (0) a
+// 16-byte UUID, software-name (1) and software-version (13) non-empty text,
+// entity (2) {entity-name (31) non-empty text, role (33) tag-creator}, and
+// tag-version (12) an unsigned integer.
+func coswidIdentity(coswid map[uint64]any) error {
+	if id, ok := coswid[coTagID].([]byte); !ok || len(id) != tagIDLen {
+		return evidenceErr("CoSWID tag-id (0) is not a 16-byte UUID")
+	}
+	if _, ok := coswid[coTagVersion].(uint64); !ok {
+		return evidenceErr("CoSWID tag-version (12) is not an unsigned integer")
+	}
+	if name, ok := coswid[coSoftwareName].(string); !ok || name == "" {
+		return evidenceErr("CoSWID software-name (1) is not non-empty text")
+	}
+	entity, ok := coswid[coEntity].(map[uint64]any)
+	if !ok {
+		return evidenceErr("CoSWID entity (2) is not an entity map")
+	}
+	if name, ok := entity[coEntityName].(string); !ok || name == "" {
+		return evidenceErr("CoSWID entity (2) has no non-empty entity-name (31)")
+	}
+	if role, ok := entity[coRole].(uint64); !ok || role != roleTagCreator {
+		return evidenceErr("CoSWID entity (2) role (33) is not tag-creator (1)")
+	}
+	if v, ok := coswid[coSoftwareVersion].(string); !ok || v == "" {
+		return evidenceErr("CoSWID software-version (13) is not non-empty text")
+	}
+	return nil
 }
 
 // measurementTag returns the evidence CoSWID of the measurements claim (273):
