@@ -57,6 +57,7 @@
 #include "alias.h"
 #include "alias_tmpl.h"
 #include "attest.h"
+#include "../core/app_runner.h"
 #include "tmpl.h"
 #include "tfw/config.h"
 #include "tfw/crypto.h"
@@ -268,6 +269,14 @@ tfw_status_t tfw_alias_cert(const tfw_alias_parts_t *p, uint16_t off,
 static uint8_t nonce[TFW_ALIAS_NONCE_LEN];
 static uint8_t pubkey[TFW_ALIAS_POINT_LEN];
 static uint8_t measurement[TFW_SHA256_LEN];
+/* Version 3's layers and root, kept for the same reason as the measurement:
+ * the firmware's hash, the application's evidence (zeros when it supplies
+ * none) and hwmodel, as the mint took them. Versions 1 and 2 never read them. */
+_Static_assert(TFW_APP_EVIDENCE_LEN == TFW_SHA256_LEN,
+               "the application's evidence is not one 32-byte layer hash");
+static uint8_t layer_fw[TFW_SHA256_LEN];
+static uint8_t layer_app[TFW_SHA256_LEN];
+static uint8_t hwmodel[TFW_ALIAS_HWMODEL_LEN];
 static uint8_t sig[TFW_SIG_LEN];
 static uint8_t have_cert;
 
@@ -276,6 +285,9 @@ void tfw_alias_reset_state(void)
     memset(nonce, 0, sizeof nonce);
     memset(pubkey, 0, sizeof pubkey);
     memset(measurement, 0, sizeof measurement);
+    memset(layer_fw, 0, sizeof layer_fw);
+    memset(layer_app, 0, sizeof layer_app);
+    memset(hwmodel, 0, sizeof hwmodel);
     memset(sig, 0, sizeof sig);
     have_cert = 0u;
 }
@@ -292,14 +304,40 @@ tfw_status_t tfw_alias_measurement_for(const uint8_t *b,
     return TFW_OK;
 }
 
+tfw_status_t tfw_alias_layers_for(const uint8_t *b, tfw_alias_parts_t *p)
+{
+    if (!have_cert || memcmp(nonce, b, sizeof nonce) != 0) {
+        return TFW_ERR_BAD_ARGC;
+    }
+    p->layer_fw  = layer_fw;
+    p->layer_app = layer_app;
+    p->hwmodel   = hwmodel;
+    return TFW_OK;
+}
+
+void tfw_alias_hwmodel(tfw_crypto_tier_t tier, uint8_t out[TFW_ALIAS_HWMODEL_LEN])
+{
+    out[0] = 0x74u;   /* "tfw" */
+    out[1] = 0x66u;
+    out[2] = 0x77u;
+    out[3] = 0x00u;
+    out[4] = 0x00u;
+    out[5] = 0x00u;
+    out[6] = (uint8_t)TFW_BOARD_ID;
+    out[7] = (uint8_t)tier;
+}
+
 static void gather(tfw_alias_parts_t *p)
 {
-    p->nonce   = nonce;
-    p->ueid    = tfw_attest_device_id();
-    p->fw_hash = measurement;
-    p->pubkey  = pubkey;
-    p->sig     = sig;
-    p->tier    = tfw_crypto_tier();
+    p->nonce     = nonce;
+    p->ueid      = tfw_attest_device_id();
+    p->fw_hash   = measurement;
+    p->layer_fw  = layer_fw;
+    p->layer_app = layer_app;
+    p->hwmodel   = hwmodel;
+    p->pubkey    = pubkey;
+    p->sig       = sig;
+    p->tier      = tfw_crypto_tier();
 }
 
 static tfw_status_t mint(const uint8_t *challenge)
@@ -326,7 +364,20 @@ static tfw_status_t mint(const uint8_t *challenge)
         return st;
     }
 
-    tfw_attest_measurement(measurement);
+    /* The application's evidence, read once per mint: the measurement is
+     * tfw_attest_measurement's (the evidence, else the firmware's hash), and
+     * version 3's layers are each their own: "fw" the firmware's hash, "app"
+     * the evidence, or 32 zero bytes when it supplies none -- a value that
+     * never matches a reference digest (ADR decision 2), where the firmware's
+     * hash in its place would pass for the application's. */
+    memcpy(layer_fw, tfw_attest_fw_hash(), sizeof layer_fw);
+    if (tfw_app_runner_evidence(layer_app) == TFW_OK) {
+        memcpy(measurement, layer_app, sizeof layer_app);
+    } else {
+        memset(layer_app, 0, sizeof layer_app);
+        memcpy(measurement, layer_fw, sizeof layer_fw);
+    }
+    tfw_alias_hwmodel(tfw_crypto_tier(), hwmodel);
     /* Whatever the claims-set version binds beyond the parts, taken once here
      * and kept: a page request and ATTEST_CSR re-encode from it and never take
      * it again. A refusal leaves have_cert 0. */
