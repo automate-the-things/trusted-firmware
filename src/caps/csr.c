@@ -247,6 +247,12 @@ tfw_status_t tfw_csr_cmd(tfw_reader_t *r, tfw_writer_t *w)
     p.fw_hash = measurement;
     p.pubkey  = key;
     p.sig     = NULL;
+    /* Version 3's layers and hwmodel, from the same mint and for the same
+     * reason. Never refused here: the nonce was checked just above. */
+    st = tfw_alias_layers_for(b, &p);
+    if (st != TFW_OK) {
+        return st;
+    }
     st = tfw_csr_cri_digest(&p, digest);
     if (st != TFW_OK) {
         return st;

@@ -56,6 +56,14 @@ tfw_status_t tfw_crypto_sign(const uint8_t digest[32], uint8_t sig[64], uint8_t 
 tfw_crypto_tier_t tfw_crypto_tier(void) { return TFW_CRYPTO_SOFTWARE; }
 void tfw_attest_measurement(uint8_t out[TFW_SHA256_LEN]) { memcpy(out, FW_HASH, 32u); }
 const uint8_t *tfw_attest_device_id(void) { return UEID; }
+const uint8_t *tfw_attest_fw_hash(void) { return FW_HASH; }
+
+/* No application: the mint reads its evidence once (#1555 slice 3). */
+tfw_status_t tfw_app_runner_evidence(uint8_t out[32])
+{
+    (void)out;
+    return TFW_ERR_UNSUPPORTED;
+}
 
 /* ---- helpers ------------------------------------------------------------- */
 
@@ -78,7 +86,7 @@ static uint16_t reference_cert(uint8_t *buf, uint16_t cap, uint8_t digest[32],
 {
     uint8_t pub[64], seed[32], dev[32], got = 0u;
     uint16_t total = 0u, off = 0u;
-    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, pub, sig, TFW_CRYPTO_SOFTWARE };
+    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, FW_HASH, NULL, NULL, pub, sig, TFW_CRYPTO_SOFTWARE };
 
     /* The anchored chain: the alias key is the subject, the DeviceID key
      * signs the TBS. */

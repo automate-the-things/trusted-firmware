@@ -235,7 +235,7 @@ static uint16_t reference_cert(const uint8_t pub[64], uint8_t *buf, uint16_t cap
 {
     uint8_t  sig[64], dev[32], got = 0u;
     uint16_t total = 0u, off = 0u;
-    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, pub, sig, TFW_CRYPTO_SOFTWARE };
+    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, FW_HASH, NULL, NULL, pub, sig, TFW_CRYPTO_SOFTWARE };
 
     seed_ref(UDS, TFW_DEVICEID_LABEL, TFW_DEVICEID_LABEL_LEN, dev);
     memset(sig, 0, sizeof sig);
@@ -626,7 +626,7 @@ static uint16_t reference_cri(const uint8_t *nonce, const uint8_t pub[64], uint8
 {
     uint16_t off = 0u, total = 0u;
     uint8_t  got = 0u;
-    tfw_alias_parts_t p = { nonce, UEID, FW_HASH, pub, NULL, TFW_CRYPTO_SOFTWARE };
+    tfw_alias_parts_t p = { nonce, UEID, FW_HASH, FW_HASH, NULL, NULL, pub, NULL, TFW_CRYPTO_SOFTWARE };
 
     do {
         TEST_ASSERT_EQUAL(TFW_OK, tfw_csr_cri(&p, off, buf + off, 200u, &total, &got));
@@ -715,7 +715,7 @@ static uint16_t want_tbs(uint8_t *buf)
 {
     uint8_t  pub[64], sig[64], cert[1024], digest[32], h[32], got = 0u;
     uint16_t total = 0u, off = 0u, n;
-    tfw_alias_parts_t p = { DIGEST, UEID, FW_HASH, pub, sig, TFW_CRYPTO_SOFTWARE };
+    tfw_alias_parts_t p = { DIGEST, UEID, FW_HASH, FW_HASH, NULL, NULL, pub, sig, TFW_CRYPTO_SOFTWARE };
 
     TEST_ASSERT_EQUAL(TFW_OK, COUNTING.p256_public(TFW_DICE_KEY_ALIAS, pub));
     memset(sig, 0, sizeof sig);
