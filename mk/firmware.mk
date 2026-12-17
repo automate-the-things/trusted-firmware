@@ -869,7 +869,11 @@ firmware: tz-firmware
 size-check: tz-size-check
 else
 ifeq ($(ALIAS_V3_OUTER),)
+# A v1/v2 image has no reference and no v3 headers: a v1/v2 build removes
+# any its image directory holds, so none sits beside its HEX as if it were
+# this image's. The locked v3 make shares this rule and keeps its own.
 firmware: $(TARGET).hex size-check
+	$(if $(filter 1,$(ALIAS_UCCS_V3)),,@rm -rf $(TARGET).coswid $(ALIAS_V3_ID_DIR))
 	@echo "built $(TARGET).hex"
 endif
 
