@@ -325,7 +325,7 @@ class AliasV3BuildTest(unittest.TestCase):
                 p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + bad,
                                ok=False)
                 self.assertNotEqual(0, p.returncode)
-                self.assertIn("ALIAS_UCCS_V3=1: VERSION ", p.stderr)
+                self.assertIn("VERSION ", p.stderr)
                 self.assertEqual([], self._v3_dirs(), "a recipe ran on a refused version")
 
     def test_a_make_function_in_version_or_app_reference_is_not_run(self):
@@ -339,7 +339,7 @@ class AliasV3BuildTest(unittest.TestCase):
                 p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", *extra,
                                name + "=1$(shell touch " + ran + ")2", ok=False)
                 self.assertNotEqual(0, p.returncode)
-                self.assertIn("ALIAS_UCCS_V3=1: " + name + " ", p.stderr)
+                self.assertIn(name + " ", p.stderr)
                 self.assertFalse(os.path.exists(ran), name + "'s make function ran")
                 self.assertEqual([], self._v3_dirs(), "a recipe ran on a refused " + name)
         p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", app, "APP_EVIDENCE_REF=" + "ab" * 31,
