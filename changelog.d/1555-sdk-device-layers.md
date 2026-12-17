@@ -5,3 +5,4 @@
 ### Changed
 
 - **`ApplicationEvidence` on a version-3 claims set** answers the `"app"` layer, and refuses an image without one rather than answer the firmware's hash. Versions 1 and 2 answer as before; `SecurityEventDigest` reads the version-3 HSM set's `"a6"` entry as it does version 2's.
+- **A claims set without oemid and hwmodel is accepted only as the device writes it**: `ApplicationEvidence` and `SecurityEventDigest` take a version-1 or version-2 set only with exactly the claims (`eat_nonce`, `ueid`, `measurements`, and for version 2 `eat_profile` and `submods`) and evidence CoSWID items `src/caps/uccs.c` and `uccs_v2.c` write; an `"a6"` without the version-2 `eat_profile`, a payload, or a `software-version` is an `*EvidenceError`.

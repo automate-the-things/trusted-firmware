@@ -87,49 +87,38 @@ func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error) {
 }
 
 // legacyApp reads the measurement a version-1 or version-2 claims set
-// carries, the one the device writes (tfw_uccs_measurements in
-// src/caps/uccs.c, called by both versions): exactly one CoSWID whose
-// evidence is one file "app" and its SHA-256 hash. Anything else, a tag that
-// does not decode, a map without evidence or version 3's layers, is an
-// *EvidenceError; ApplicationEvidence and SecurityEventDigest both read it.
+// carries. Without oemid (258) and hwmodel (259) the set is accepted only if
+// it is exactly what src/caps/uccs.c (version 1) or src/caps/uccs_v2.c
+// (version 2) writes: keys in ascending order; eat_nonce (10) and ueid (256)
+// (tfw_uccs_nonce_ueid); eat_profile (265) and submods (266) both, version 2,
+// or neither, version 1; and measurements (273) (tfw_uccs_measurements), one
+// CoSWID that is exactly coswid() in uccs.c: tag-id (0) its TAG_ID,
+// software-name (1) "tfw", entity (2) {entity-name (31) "tfw", role (33)
+// tag-creator}, evidence (3) one file "app" and its SHA-256 hash, and
+// tag-version (12) 0. Anything else, a tag that does not decode, payload (6),
+// version 3's software-version (13) or its layers, is an *EvidenceError;
+// ApplicationEvidence and SecurityEventDigest both read it.
 func (c uccsClaims) legacyApp() ([ApplicationEvidenceLen]byte, error) {
 	var out [ApplicationEvidenceLen]byte
-	meas, ok := c.claims[claimMeasurements]
-	if !ok {
-		return out, evidenceErr("no measurements claim (273)")
+	if err := c.legacyClaims(); err != nil {
+		return out, err
 	}
-	entries, ok := meas.([]any)
-	if !ok || len(entries) != 1 {
-		return out, evidenceErr("measurements claim is not exactly one entry")
-	}
-	pair, ok := entries[0].([]any)
-	if !ok || len(pair) != 2 {
-		return out, evidenceErr("measurement is not a [content-type, content] pair")
-	}
-	if ct, ok := pair[0].(uint64); !ok || ct != 258 {
-		return out, evidenceErr("measurement content type is not 258, application/swid+cbor")
-	}
-	tag, ok := pair[1].([]byte)
-	if !ok {
-		return out, evidenceErr("measurement content is not a byte string")
-	}
-	v, err := cborDecode(tag)
+	coswid, err := c.measurementTag()
 	if err != nil {
-		return out, evidenceErr("CoSWID: " + err.Error())
+		return out, err
 	}
-	coswid, ok := v.(map[uint64]any)
-	if !ok {
-		return out, evidenceErr("CoSWID is not a map")
-	}
-	evidence, ok := coswid[3].(map[uint64]any)
+	evidence, ok := coswid[coEvidence].(map[uint64]any)
 	if !ok {
 		return out, evidenceErr("CoSWID has no evidence map (3)")
 	}
-	file, ok := evidence[17].(map[uint64]any)
+	if err := legacyIdentity(coswid); err != nil {
+		return out, err
+	}
+	file, ok := evidence[coFile].(map[uint64]any)
 	if !ok || len(evidence) != 1 {
 		return out, evidenceErr("evidence is not exactly one file (17)")
 	}
-	if name, ok := file[24].(string); !ok || name != "app" || len(file) != 2 {
+	if name, ok := file[24].(string); !ok || name != layerApp || len(file) != 2 {
 		return out, evidenceErr(`file is not exactly fs-name (24) "app" and a hash (7)`)
 	}
 	hash, ok := file[7].([]any)
@@ -147,6 +136,70 @@ func (c uccsClaims) legacyApp() ([ApplicationEvidenceLen]byte, error) {
 	return out, nil
 }
 
+// legacyClaims checks the claims of a set without oemid (258) and hwmodel
+// (259) against the two maps the device writes: {10, 256, 273} (uccs.c
+// tfw_uccs_encode) and {10, 256, 265, 266, 273} (uccs_v2.c
+// tfw_uccs_encode_v2). readClaims has checked the eat_profile value and the
+// submods shape; here the "a6" digest is taken only beside the version-2
+// eat_profile.
+func (c uccsClaims) legacyClaims() error {
+	if c.unordered {
+		return evidenceErr("claims set: map keys are not in ascending order (RFC 8949 §4.2.1)")
+	}
+	if err := onlyKeys("claims set", c.claims, claimNonce, claimUEID, claimEATProfile, claimMeasurements); err != nil {
+		return err
+	}
+	if n, ok := c.claims[claimNonce].([]byte); !ok || len(n) != nonceLen {
+		return evidenceErr("eat_nonce (10) is not a byte string of exactly 32 bytes")
+	}
+	if u, ok := c.claims[claimUEID].([]byte); !ok || len(u) != ueidLen || u[0] != ueidTypeRAND {
+		return evidenceErr("ueid (256) is not 17 bytes beginning with the RAND type byte 0x01")
+	}
+	_, profile := c.claims[claimEATProfile]
+	if c.a6 != nil && !profile {
+		return evidenceErr(`submods (266) "a6" without eat_profile (265): only version 2 writes a6, beside its profile`)
+	}
+	if profile && c.a6 == nil {
+		return evidenceErr("eat_profile (265) without submods (266): version 2 writes both")
+	}
+	return nil
+}
+
+// legacyIdentity checks the CoSWID's items other than evidence against
+// coswid() in src/caps/uccs.c, key by key and value by value: the tag is the
+// same in every version-1 and version-2 image.
+func legacyIdentity(coswid map[uint64]any) error {
+	if _, ok := coswid[coPayload]; ok {
+		return evidenceErr("CoSWID payload (6) on the evidence tag: the device reports evidence (3) only")
+	}
+	if _, ok := coswid[coSoftwareVersion]; ok {
+		return evidenceErr("CoSWID software-version (13) in a set without oemid (258) and hwmodel (259): only version 3 writes it")
+	}
+	if id, ok := coswid[coTagID].([]byte); !ok || !bytes.Equal(id, legacyTagID[:]) {
+		return evidenceErr("CoSWID tag-id (0) is not the version-1/2 tag id bcc71007-1a66-53c1-967e-f0d3d5ede421")
+	}
+	if name, ok := coswid[coSoftwareName].(string); !ok || name != legacyName {
+		return evidenceErr(`CoSWID software-name (1) is not "tfw"`)
+	}
+	entity, ok := coswid[coEntity].(map[uint64]any)
+	if !ok {
+		return evidenceErr("CoSWID entity (2) is not an entity map")
+	}
+	if name, ok := entity[coEntityName].(string); !ok || name != legacyName {
+		return evidenceErr(`CoSWID entity (2) entity-name (31) is not "tfw"`)
+	}
+	if role, ok := entity[coRole].(uint64); !ok || role != roleTagCreator {
+		return evidenceErr("CoSWID entity (2) role (33) is not tag-creator (1)")
+	}
+	if err := onlyKeys("CoSWID entity (2)", entity, coEntityName, coRole); err != nil {
+		return err
+	}
+	if v, ok := coswid[coTagVersion].(uint64); !ok || v != 0 {
+		return evidenceErr("CoSWID tag-version (12) is not 0")
+	}
+	return onlyKeys("CoSWID", coswid, coTagID, coSoftwareName, coEntity, coEvidence, coTagVersion)
+}
+
 // SecurityEventDigest returns the "a6" entry of the submods claim (266) of
 // the claims set uccs exactly as the device wrote it: the Detached Submodule
 // Digest [-16, SHA-256 digest] of the security-event record, 36 bytes
@@ -159,8 +212,10 @@ func (c uccsClaims) legacyApp() ([ApplicationEvidenceLen]byte, error) {
 // claims set is read as DeviceLayers reads it, and refused as it refuses, so
 // a malformed layer set never reports a digest or its absence; a valid one
 // without an "app" layer answers as any other. A set without oemid (258)
-// and hwmodel (259) is read as version 1 or 2: its one measurement must be
-// the "app" file ApplicationEvidence reads. A version-3 set that lost its
+// and hwmodel (259) is read as version 1 or 2 and accepted only if it is
+// exactly what src/caps/uccs.c or src/caps/uccs_v2.c writes (see
+// legacyApp): eat_nonce (10) and ueid (256) always, and "a6" only beside the
+// version-2 eat_profile (265), never alone. A version-3 set that lost its
 // root (a file array, or one file not named "app"), or a measurement whose
 // tag does not decode or holds no evidence, is refused, a6 or not, never
 // answered as version 1 or 2. Whether the digest matches a record is go-xkms's to decide.
@@ -178,13 +233,14 @@ func SecurityEventDigest(uccs []byte) ([]byte, bool, error) {
 		}
 	} else if _, err := c.legacyApp(); err != nil {
 		// Without oemid (258) and hwmodel (259) the set is version 1 or 2,
-		// whose one measurement is the "app" file: a version-3 set that lost
-		// its root, or a tag that does not decode, is refused.
+		// accepted only as uccs.c or uccs_v2.c writes it: a version-3 set
+		// that lost its root, a tag that does not decode, or an "a6"
+		// without the version-2 eat_profile is refused.
 		reason := err.Error()
 		if ee := (*EvidenceError)(nil); errors.As(err, &ee) {
 			reason = ee.Reason
 		}
-		return nil, false, evidenceErr("without oemid (258) and hwmodel (259) the set is version 1 or 2, and its measurement is not: " + reason)
+		return nil, false, evidenceErr("without oemid (258) and hwmodel (259) the set is version 1 or 2, and is not what the device writes: " + reason)
 	}
 	if c.a6 == nil {
 		return nil, false, nil
@@ -201,7 +257,18 @@ const (
 	submodSecurity    = "a6"
 	// dsdLen is the "a6" entry's width: 82 2F 58 20 and 32 digest bytes.
 	dsdLen = 36
+	// legacyName is the software-name (1) and entity-name (31) of the
+	// version-1/2 CoSWID (SW_NAME and ENT_NAME in src/caps/uccs.c).
+	legacyName = "tfw"
 )
+
+// legacyTagID is the version-1/2 CoSWID's tag-id (0), TAG_ID in
+// src/caps/uccs.c: uuid5(NAMESPACE_URL,
+// "https://github.com/jeremyhahn/trusted-firmware/coswid/firmware").
+var legacyTagID = [16]byte{
+	0xBC, 0xC7, 0x10, 0x07, 0x1A, 0x66, 0x53, 0xC1,
+	0x96, 0x7E, 0xF0, 0xD3, 0xD5, 0xED, 0xE4, 0x21,
+}
 
 // uccsClaims is a decoded claims set: every claim but submods as cborDecode
 // reads it, and the submods "a6" entry as raw bytes, nil when there is no

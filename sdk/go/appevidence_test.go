@@ -369,7 +369,8 @@ func TestSecurityEventDigestIsAbsentOnVersion1(t *testing.T) {
 // answered as a set with no layers.
 func TestSecurityEventDigestRefusesAnUndecodableLegacyTag(t *testing.T) {
 	ev := []byte(vectors.AppEvWithUccs)[111:143]
-	a6 := insert(266, rawCBOR(append([]byte{0xA1, 0x62, 'a', '6'}, uccsV2A6...)))
+	// The HSM case is version 2: a6 only beside its eat_profile.
+	a6 := then(insert(265, uccsProfileV2), insert(266, rawCBOR(append([]byte{0xA1, 0x62, 'a', '6'}, uccsV2A6...))))
 	content := func(b func(valid []byte) []byte) func(string, *parts) {
 		return func(layer string, p *parts) {
 			if layer == "content" {
@@ -472,6 +473,125 @@ func TestSecurityEventDigestRefusesAMalformedSubmods(t *testing.T) {
 			_, err = ApplicationEvidence(uccs)
 			require.ErrorAs(t, err, &ee)
 		})
+	}
+}
+
+
+// legacyV2 turns build's version-1 claims set into version 2, as
+// tfw_uccs_encode_v2 (src/caps/uccs_v2.c) writes it: eat_profile (265) and
+// submods (266) {"a6": DSD} between ueid (256) and measurements (273).
+func legacyV2(c cmap) cmap {
+	return then(insert(265, uccsProfileV2), insert(266, rawCBOR(append([]byte{0xA1, 0x62, 'a', '6'}, uccsV2A6...))))(c)
+}
+
+// The version-1 and version-2 sets are closed: each claim and CoSWID item
+// tfw_uccs_encode (src/caps/uccs.c), tfw_uccs_encode_v2 (src/caps/uccs_v2.c)
+// and coswid() (uccs.c) write is required with its value, and any other is
+// refused, by ApplicationEvidence and SecurityEventDigest both. The accepted
+// bases are the C vectors: build rebuilds vectors.AppEvWithUccs (version 1)
+// and legacyV2 rebuilds uccsV2, WANT_V2 of test/unit/test_uccs_v2.c.
+func TestLegacyItems(t *testing.T) {
+	ev := uccsV2FWHash
+	file := cmap{{7, []any{uint64(1), ev}}, {24, "app"}}
+	at := func(layer string, f func(cmap) cmap) func(string, *parts) {
+		return func(l string, p *parts) {
+			switch {
+			case l != layer:
+			case layer == "claims":
+				p.claims = f(p.claims)
+			case layer == "coswid":
+				p.coswid = f(p.coswid)
+			}
+		}
+	}
+	v2 := func(mut func(string, *parts)) func(string, *parts) {
+		return func(l string, p *parts) {
+			if l == "claims" {
+				p.claims = legacyV2(p.claims)
+			}
+			if mut != nil {
+				mut(l, p)
+			}
+		}
+	}
+	require.Equal(t, uccsV2, build(t, ev, v2(nil)))
+	for _, uccs := range [][]byte{[]byte(vectors.AppEvWithUccs), uccsV2} {
+		_, err := ApplicationEvidence(uccs)
+		require.NoError(t, err)
+		_, _, err = SecurityEventDigest(uccs)
+		require.NoError(t, err)
+	}
+	swap01 := func(c cmap) cmap { return append(cmap{c[1], c[0]}, c[2:]...) }
+	claims := func(f func(cmap) cmap) func(string, *parts) { return at("claims", f) }
+	coswid := func(f func(cmap) cmap) func(string, *parts) { return at("coswid", f) }
+	type tc struct {
+		name, why string
+		mut       func(string, *parts)
+	}
+	common := []tc{
+		{"claims keys reordered", "not in ascending order", claims(swap01)},
+		{"eat_nonce (10) missing", "eat_nonce (10)", claims(without(10))},
+		{"eat_nonce (10) 31 bytes", "eat_nonce (10)", claims(with(10, make([]byte, 31)))},
+		{"eat_nonce (10) text", "eat_nonce (10)", claims(with(10, string(make([]byte, 32))))},
+		{"ueid (256) missing", "ueid (256)", claims(without(256))},
+		{"ueid (256) EUI type", "ueid (256)", claims(with(256, append([]byte{0x02}, make([]byte, 16)...)))},
+		{"ueid (256) 16 bytes", "ueid (256)", claims(with(256, append([]byte{0x01}, make([]byte, 15)...)))},
+		{"measurements (273) missing", "no measurements claim (273)", claims(without(273))},
+		{"iat (6) added", "claims set: item 6", claims(insert(6, uint64(0)))},
+		{"key 999 added", "claims set: item 999", claims(insert(999, uint64(0)))},
+		{"CoSWID keys reordered", "not in ascending order", coswid(swap01)},
+		{"tag-id (0) missing", "tag-id (0)", coswid(without(0))},
+		{"tag-id (0) another UUID", "tag-id (0)", coswid(with(0, make([]byte, 16)))},
+		{"software-name (1) missing", "software-name (1)", coswid(without(1))},
+		{"software-name (1) another", "software-name (1)", coswid(with(1, "tfx"))},
+		{"entity (2) missing", "entity (2) is not", coswid(without(2))},
+		{"entity-name (2/31) missing", "entity-name (31)", coswid(with(2, cmap{{33, uint64(1)}}))},
+		{"entity-name (2/31) another", "entity-name (31)", coswid(with(2, cmap{{31, "tfx"}, {33, uint64(1)}}))},
+		{"role (2/33) missing", "role (33)", coswid(with(2, cmap{{31, "tfw"}}))},
+		{"role (2/33) not tag-creator", "role (33)", coswid(with(2, cmap{{31, "tfw"}, {33, uint64(2)}}))},
+		{"reg-id (2/32) added", "CoSWID entity (2): item 32", coswid(with(2, cmap{{31, "tfw"}, {32, "example.com"}, {33, uint64(1)}}))},
+		{"evidence (3) missing", "no evidence map (3)", coswid(without(3))},
+		{"payload (6) beside evidence", "payload (6)", coswid(insert(6, cmap{{17, file}}))},
+		{"tag-version (12) missing", "tag-version (12)", coswid(without(12))},
+		{"tag-version (12) 1", "tag-version (12)", coswid(with(12, uint64(1)))},
+		{"software-version (13) added", "software-version (13)", coswid(insert(13, "0.0.1"))},
+		{"lang (15) added", "CoSWID: item 15", coswid(insert(15, "en"))},
+	}
+	a6 := rawCBOR(append([]byte{0xA1, 0x62, 'a', '6'}, uccsV2A6...))
+	for _, version := range []struct {
+		name  string
+		v2    bool
+		cases []tc
+	}{
+		{"v1", false, append(append([]tc{}, common...),
+			tc{"submods (266) a6 added", `"a6" without eat_profile (265)`, claims(insert(266, a6))},
+			tc{"eat_profile (265) added", "eat_profile (265) without submods (266)", claims(insert(265, uccsProfileV2))},
+		)},
+		{"v2", true, append(append([]tc{}, common...),
+			tc{"eat_profile (265) missing", `"a6" without eat_profile (265)`, claims(without(265))},
+			tc{"submods (266) missing", "eat_profile (265) without submods (266)", claims(without(266))},
+		)},
+	} {
+		for _, c := range version.cases {
+			t.Run(version.name+"/"+c.name, func(t *testing.T) {
+				mut := c.mut
+				if version.v2 {
+					mut = v2(c.mut)
+				}
+				uccs := build(t, ev, mut)
+				out, err := ApplicationEvidence(uccs)
+				var ee *EvidenceError
+				require.ErrorAs(t, err, &ee)
+				require.ErrorContains(t, err, c.why)
+				require.Equal(t, [ApplicationEvidenceLen]byte{}, out)
+				dsd, ok, err := SecurityEventDigest(uccs)
+				require.ErrorAs(t, err, &ee)
+				require.ErrorContains(t, err, "without oemid (258) and hwmodel (259)")
+				require.ErrorContains(t, err, c.why)
+				require.False(t, ok)
+				require.Nil(t, dsd)
+			})
+		}
 	}
 }
 
@@ -983,8 +1103,10 @@ func TestVersion3Items(t *testing.T) {
 			dl: "no oemid (258)", sed: "without oemid (258) and hwmodel (259)"},
 		{item: "oemid and hwmodel", name: "both missing, one fw file", file: fw, claims: noRoot,
 			dl: "no oemid (258)", sed: "without oemid (258) and hwmodel (259)"},
+		// Without the root the set is version 1 or 2, and neither writes
+		// software-version (13): coswid() in src/caps/uccs.c.
 		{item: "oemid and hwmodel", name: "both missing, one app file", file: app, claims: noRoot,
-			dl: "no oemid (258)", sed: ""},
+			dl: "no oemid (258)", sed: "without oemid (258) and hwmodel (259)"},
 		both("eat_profile (265)", "present", fw, nil, insert(265, uccsProfileV2), "eat_profile (265)"),
 		{item: "submods (266)", name: "a6 short", file: fw, noA6: true,
 			claims: insert(266, rawCBOR([]byte{0xA1, 0x62, 'a', '6', 0x82, 0x2F, 0x41, 0x00})),
