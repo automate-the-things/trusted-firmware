@@ -366,6 +366,35 @@ static void test_v3_hsm_is_the_bytes_the_vector_pins(void)
     TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, tfw_uccs_encode_v3(&w16, &p));
 }
 
+/* The submods carry the record's digest as it stands, not the erased
+ * record's (#1641): after a security event the DSD moves, the "a6" value is
+ * the new one and the measurements past it are the same bytes. */
+static void test_v3_hsm_binds_the_record_after_an_event(void)
+{
+    uint8_t        erased[TFW_HSM_DSD_LEN];
+    uint8_t        dsd[TFW_HSM_DSD_LEN];
+    tfw_uccs_v3_t  p = parts(APPHASH);
+    tfw_writer16_t w16;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_erase());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_claims_dsd(erased));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_append(TFW_HSM_REC_ACTION, 2u, TFW_OK, 7u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_claims_dsd(dsd));
+    TEST_ASSERT_TRUE(memcmp(erased, dsd, TFW_HSM_DSD_LEN) != 0);
+    p.dsd = dsd;
+
+    tfw_writer16_init(&w16, buf, LEN_HSM);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w16, &p));
+    TEST_ASSERT_EQUAL_UINT(LEN_HSM, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(V3_HSM, buf, OFF_MEAS + 7u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(dsd, &buf[OFF_MEAS + 7u], TFW_HSM_DSD_LEN);
+    TEST_ASSERT_TRUE(memcmp(&V3_HSM[OFF_MEAS + 7u], &buf[OFF_MEAS + 7u], TFW_HSM_DSD_LEN) != 0);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_HSM[OFF_MEAS + TFW_UCCS_V3_SUBMODS_LEN],
+                                 &buf[OFF_MEAS + TFW_UCCS_V3_SUBMODS_LEN],
+                                 TFWV_UCCS_V3_FW_APP_HSM_LEN - OFF_MEAS - TFW_UCCS_V3_SUBMODS_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_erase());
+}
+
 static void test_v1_is_unchanged(void)
 {
     uint8_t      one[TFW_UCCS_LEN];
@@ -407,6 +436,7 @@ int main(void)
     RUN_TEST(test_v3_coswid_head_crosses_byte_255);
     RUN_TEST(test_a_wrong_nonce_width_is_refused);
     RUN_TEST(test_v3_hsm_is_the_bytes_the_vector_pins);
+    RUN_TEST(test_v3_hsm_binds_the_record_after_an_event);
     RUN_TEST(test_v1_is_unchanged);
     RUN_TEST(test_v2_is_unchanged);
     return UNITY_END();
