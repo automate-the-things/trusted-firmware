@@ -246,6 +246,20 @@ class AliasV3BuildTest(unittest.TestCase):
                                     build=os.path.join(self.build, "lib%d" % n)))
         self.assertNotEqual(ids[0], ids[1], "a linked archive's bytes did not reach the tag-id")
 
+    def test_a_link_response_file_is_refused(self):
+        # Review #1645 round 5 item 5: an @file link argument (bare, through
+        # -Wl, or in TFM_NS_LIBS) names arguments the tag-id cannot see.
+        rsp = os.path.join(self.build, "link.rsp")
+        with open(rsp, "w") as f:
+            f.write("-Wl,--gc-sections\n")
+        for arg in ("TFM_NS_LIBS=@" + rsp, "TFM_NS_LIBS=-Wl,@" + rsp,
+                    "TFM_NS_LIBS=-Wl,--gc-sections,@" + rsp):
+            with self.subTest(arg=arg):
+                _, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", arg, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("response file @" + rsp, p.stderr)
+        self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "TFM_NS_LIBS=-Wl,--gc-sections")
+
     def test_the_locale_does_not_move_the_tag_id(self):
         # Review #1645 round 4 item 5: the probe link and the tool version
         # queries run under LC_ALL=C. Tools that translate their banner and
@@ -369,6 +383,21 @@ class AliasV3BuildTest(unittest.TestCase):
             self.assertTrue(os.path.exists(target), target)
             self.assertTrue(os.path.exists(self._layout(d)))
 
+    def test_an_image_object_by_its_file_name_is_refused(self):
+        # Review #1645 round 5 item 4: an object of the v3 image named on the
+        # command line would compile outside the image lock: refused, and
+        # make firmware still builds it.
+        d = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        obj = os.path.join(d, "src", "core", "dispatch.o")
+        for goal in (obj, os.path.relpath(obj, _REPO)):
+            with self.subTest(goal=goal):
+                p = self._make(goal, _BOARD, "ALIAS_UCCS_V3=1", ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("build `make firmware`", p.stderr)
+                self.assertFalse(os.path.exists(obj), "a refused object was compiled")
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        self.assertTrue(os.path.exists(obj))
+
     def test_bench_objects_wait_for_the_header(self):
         d = self._make("bench-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
         obj = os.path.join(d, "src", "caps", "alias_tmpl_v3.o")
@@ -394,6 +423,36 @@ class AliasV3BuildTest(unittest.TestCase):
         m = os.stat(obj).st_mtime_ns
         self._make("firmware", _BOARD, *app, "ARCH_CC=" + _AVR)
         self.assertNotEqual(m, os.stat(obj).st_mtime_ns, "a changed ARCH_CC kept the old object")
+
+    def test_objects_follow_the_compiler_upgraded_in_place(self):
+        # Review #1645 round 5 item 6: one ARCH_CC path, a new compiler behind
+        # it (its --version text changes): the firmware's and the
+        # application's objects recompile; the same compiler keeps them.
+        cc = os.path.join(self.build, "bin", "cc")
+        ver = os.path.join(self.build, "bin", "ver")
+        os.makedirs(os.path.dirname(cc))
+        with open(cc, "w") as f:
+            f.write('#!/bin/sh\n[ "$1" = --version ] && cat "%s"\nexec "%s" "$@"\n' % (ver, _AVR))
+        os.chmod(cc, 0o755)
+        app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"), "ARCH_CC=" + cc)
+
+        def mtimes():
+            (a,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "app", "*.o"))
+            (f,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "src", "core", "dispatch.o"))
+            return os.stat(a).st_mtime_ns, os.stat(f).st_mtime_ns
+
+        with open(ver, "w") as f:
+            f.write("stand-in 1\n")
+        self._make("firmware", _BOARD, *app)
+        first = mtimes()
+        self._make("firmware", _BOARD, *app)
+        self.assertEqual(first, mtimes(), "the same compiler recompiled")
+        with open(ver, "w") as f:
+            f.write("stand-in 2\n")
+        self._make("firmware", _BOARD, *app)
+        second = mtimes()
+        self.assertNotEqual(first[0], second[0], "a new compiler kept the application's object")
+        self.assertNotEqual(first[1], second[1], "a new compiler kept the firmware's object")
 
     def test_a_new_tag_id_recompiles_only_the_template(self):
         # Review #1645 decision (a): only alias_tmpl_v3.c includes the id
@@ -600,6 +659,16 @@ class AliasV3BuildTest(unittest.TestCase):
                 p = self._make("-n", "firmware", "ALIAS_UCCS_V3=1", *args, ok=False)
                 self.assertNotEqual(0, p.returncode)
                 self.assertIn(why, p.stderr)
+        # Review #1645 round 5 item 3: the TF-M secure image links the secure
+        # partition's own v1 template, so its targets refuse version 3 while
+        # make parses (no TF-M is built).
+        for goal in ("tfm-secure", "tfm-secure-dev"):
+            with self.subTest(goal=goal):
+                p = self._make("-n", goal, "ALIAS_UCCS_V3=1", "BOARD=stm32h573i-dk",
+                               "CRYPTO=stm32h5", ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("secure DICE partition", p.stderr)
+                self.assertIn("alias_tmpl_v1.c", p.stderr)
 
 
 if __name__ == "__main__":

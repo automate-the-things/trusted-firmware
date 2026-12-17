@@ -505,6 +505,12 @@ endif
 ifeq ($(TFM_NS),1)
 $(error ALIAS_UCCS_V3=1: under TFM_NS=1 the secure DICE partition mints ATTEST_CERT and links alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet)
 endif
+# make tfm-secure and tfm-secure-dev build the secure DICE partition from its own
+# CMake list (src/tz/tfm/CMakeLists.txt), which links alias_tmpl_v1.c whatever
+# ALIAS_UCCS_V3 says: refused, as TFM_NS=1 is (review #1645 round 5).
+ifneq ($(filter tfm-secure tfm-secure-dev,$(MAKECMDGOALS)),)
+$(error ALIAS_UCCS_V3=1: make $(filter tfm-secure tfm-secure-dev,$(MAKECMDGOALS)) builds the secure DICE partition, which mints ATTEST_CERT with alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet: build it without ALIAS_UCCS_V3=1)
+endif
 ifeq ($(ARCH),esp32)
 $(error ALIAS_UCCS_V3=1: the ESP-IDF build takes its definitions through TFW_DEFS and its measurement from the layer-0 sealer, neither of which carries version 3 yet)
 endif
@@ -553,6 +559,10 @@ FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alia
 # build (a recipe, never $(shell), whose status make discards).
 ALIAS_V3_COMMA    := ,
 ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_LDFLAGS))))
+# A response file (@file, bare or through -Wl, or -Xlinker) would reach the
+# tag-id by its path alone, not by the arguments it holds: identity generation
+# refuses one (review #1645 round 5).
+ALIAS_V3_RSP_FILES = $(filter @%,$(subst $(ALIAS_V3_COMMA), ,$(FW_LDFLAGS) $(TFM_NS_LIBS)))
 ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1))))
 ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
   appref=$(if $(APP_NAME),$(APP_EVIDENCE_REF)) \
@@ -585,6 +595,11 @@ ALIAS_V3_LOCKED_MAKE = TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts
   '$(ALIAS_V3_LOCK)' $(MAKE) --no-print-directory
 ifneq ($(TFW_ALIAS_V3_LOCKED),$(ALIAS_V3_LOCK))
 ALIAS_V3_OUTER := 1
+# An object of the image asked for by its file name would compile outside the
+# lock, over one a locked build is linking (review #1645 round 5): refused.
+ifneq ($(filter $(abspath $(FW_DIR))/%.o,$(abspath $(MAKECMDGOALS))),)
+$(error ALIAS_UCCS_V3=1: $(filter $(abspath $(FW_DIR))/%.o,$(abspath $(MAKECMDGOALS))) is an object of the image in $(FW_DIR), which compiles only under its build lock: build `make firmware`)
+endif
 .PHONY: firmware coswid-ref
 firmware coswid-ref:
 	@$(ALIAS_V3_LOCKED_MAKE) $@
@@ -694,14 +709,29 @@ $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 # changed flag (F_CPU, a micro-ecc option) recompiles the objects it reaches
 # and an incremental build equals a clean one. The flags reach the stamp through
 # the environment, never a shell's quotes.
+#
+# ARCH_CC is a command, not the compiler: a toolchain upgraded in place answers
+# to the same path. So every stamp depends on one compiler-identity stamp, the
+# command and what it says it is (--version and -dumpmachine, under LC_ALL=C so
+# a translated banner moves nothing), rewritten only when that text changes
+# (review #1645 round 5). A stamp older than it is rewritten, so a new compiler
+# recompiles every object and relinks.
+FW_CC_ID := $(FW_DIR)/cc.id
+$(FW_CC_ID): export TFW_STAMP_CC = $(ARCH_CC)
+$(FW_CC_ID): FORCE
+	@mkdir -p $(dir $@)
+	@t=$$(mktemp $@.XXXXXX) && \
+	 { printf '%s\n' "$$TFW_STAMP_CC" && LC_ALL=C $(ARCH_CC) --version && LC_ALL=C $(ARCH_CC) -dumpmachine; } > "$$t" || \
+	   { rm -f "$$t"; echo "$@: $(ARCH_CC) --version or -dumpmachine failed" >&2; exit 1; }; \
+	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 define FLAGS_STAMP
 @mkdir -p $(dir $@)
 @t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_STAMP_FLAGS" > "$$t" && \
- if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+ if cmp -s "$$t" $@ && [ ! $(FW_CC_ID) -nt $@ ]; then rm -f "$$t"; else mv -f "$$t" $@; fi
 endef
 .PRECIOUS: $(FW_DIR)/%.cflags
 $(FW_DIR)/%.cflags: export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_CFLAGS)
-$(FW_DIR)/%.cflags: FORCE
+$(FW_DIR)/%.cflags: $(FW_CC_ID) FORCE
 	$(FLAGS_STAMP)
 
 # An object holds no path (review #1645 item 1): -ffile-prefix-map maps the
@@ -744,10 +774,10 @@ $(APP_FW_CONFIG): FORCE
 # never a shell's quotes.
 APP_FW_CFLAGS_STAMP := $(FW_DIR)/app/cflags.txt
 $(APP_FW_CFLAGS_STAMP): export TFW_APP_FW_CFLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
-$(APP_FW_CFLAGS_STAMP): FORCE
+$(APP_FW_CFLAGS_STAMP): $(FW_CC_ID) FORCE
 	@mkdir -p $(dir $@)
 	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_APP_FW_CFLAGS" > "$$t" && \
-	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+	 if cmp -s "$$t" $@ && [ ! $(FW_CC_ID) -nt $@ ]; then rm -f "$$t"; else mv -f "$$t" $@; fi
 
 $(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP)
 	@mkdir -p $(dir $@)
@@ -759,7 +789,7 @@ endif
 # The link's own flags the same way: a changed link flag relinks.
 FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
 $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
-$(FW_LDFLAGS_STAMP): FORCE
+$(FW_LDFLAGS_STAMP): $(FW_CC_ID) FORCE
 	$(FLAGS_STAMP)
 
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, the ELF, the HEX
@@ -778,6 +808,7 @@ $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
 $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.cflags) FORCE \
                   | $(ALIAS_V3_LAYOUT_H)
+	$(if $(ALIAS_V3_RSP_FILES),$(error ALIAS_UCCS_V3=1: the link names the response file $(ALIAS_V3_RSP_FILES), whose arguments the tag-id cannot see; pass them as FW_LDFLAGS or TFM_NS_LIBS themselves))
 	@mkdir -p $(dir $@)
 	@set -e; work=$$(mktemp -d $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -rf "$$work"' EXIT; \
 	 $(ARCH_CC) $(FW_CFLAGS) -MM -MG $(ALIAS_V3_ID_OBJ:$(FW_DIR)/%.o=%.c) > "$$work/inputs"; \
