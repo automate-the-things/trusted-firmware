@@ -62,12 +62,14 @@ GOSEC_VERSION=v2.30.0
 # gosec is built against this x/tools: an x/tools older than v0.52.0 cannot read
 # the export data (version 5) Go 1.27 writes, so every import fails to type-check.
 # gosec v2.30.0's go.mod names v0.52.0 itself; the pin keeps the floor explicit.
-XTOOLS_VERSION=v0.53.0
+XTOOLS_VERSION=v0.54.0
 # gosec v2.30.0's go.mod names x/net v0.61.0 (indirect); the image's trivy gate
 # flags it (DS-11202), so the gosec build raises it. The order named v0.62.0,
 # but XTOOLS_VERSION v0.53.0 requires x/net v0.63.0 and go get refuses a lower
-# x/net beside it, so the pin is v0.63.0.
-XNET_VERSION=v0.63.0
+# x/net beside it, so the pin was v0.63.0. x/net v0.63.0 then carried
+# CVE-2026-97044 and -97047 (fixed in v0.64.0; #1634), so the pin is the
+# newest release, v0.65.0, with x/tools at its newest, v0.54.0.
+XNET_VERSION=v0.65.0
 GOVULNCHECK_VERSION=v1.8.0
 HELD_GOVULNCHECK="the fleet template's pin (ci-template v1.18); the next one comes from the Company Agent's versions.conf (devops.md §9)"
 
