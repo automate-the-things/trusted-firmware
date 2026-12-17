@@ -251,6 +251,52 @@ static void test_v3_encodes_a_set_past_byte_255(void)
     TEST_ASSERT_EQUAL_HEX8(0xCCu, buf[265]);   /* nothing past the cap */
 }
 
+/* The CoSWID's own length crosses byte 255 (#1641): fw+app with a 124-byte
+ * version is a 255-byte CoSWID, head 58 FF, and a 125-byte version a 256-byte
+ * one, head 59 01 00, one byte more of head. An encoder that kept the length
+ * in eight bits would write 58 00 for the second and fail both totals. */
+static void test_v3_coswid_head_crosses_byte_255(void)
+{
+    static uint8_t big[400];
+    uint8_t        ver[125];
+    tfw_uccs_v3_t  p = parts(APPHASH);
+    tfw_writer16_t w16;
+
+    memset(ver, '7', sizeof ver);
+    p.sw_version = ver;
+
+    p.sw_version_len = 124u;
+    TEST_ASSERT_EQUAL_UINT(255u, TFW_UCCS_V3_COSWID_LEN(1u, 124u));
+    TEST_ASSERT_EQUAL_UINT(OFF_MEAS + 8u + 2u + 255u, tfw_uccs_v3_len(&p));
+    memset(big, 0xCC, sizeof big);
+    tfw_writer16_init(&w16, big, (uint16_t)sizeof big);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w16, &p));
+    TEST_ASSERT_EQUAL_UINT(340u, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_APP[0], &big[0], OFF_MEAS + 8u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x58\xFF", &big[OFF_MEAS + 8u], 2u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x0D\x78\x7C", &big[340u - 127u], 3u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ver, &big[340u - 124u], 124u);
+    TEST_ASSERT_EQUAL_HEX8(0xCCu, big[340]);
+
+    p.sw_version_len = 125u;
+    TEST_ASSERT_EQUAL_UINT(256u, TFW_UCCS_V3_COSWID_LEN(1u, 125u));
+    TEST_ASSERT_EQUAL_UINT(OFF_MEAS + 8u + 3u + 256u, tfw_uccs_v3_len(&p));
+    memset(big, 0xCC, sizeof big);
+    tfw_writer16_init(&w16, big, (uint16_t)sizeof big);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w16, &p));
+    TEST_ASSERT_EQUAL_UINT(342u, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_APP[0], &big[0], OFF_MEAS + 8u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x59\x01\x00", &big[OFF_MEAS + 8u], 3u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_APP[OFF_MEAS + 10u], &big[OFF_MEAS + 11u],
+                                 TFWV_UCCS_V3_FW_APP_LEN - OFF_MEAS - 10u - 5u - 2u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY("\x0D\x78\x7D", &big[342u - 128u], 3u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ver, &big[342u - 125u], 125u);
+    TEST_ASSERT_EQUAL_HEX8(0xCCu, big[342]);
+
+    tfw_writer16_init(&w16, big, 341u);
+    TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, tfw_uccs_encode_v3(&w16, &p));
+}
+
 /* RFC 9393 section 2.3: a tag that is neither corpus, patch nor supplemental
  * MUST carry software-version (13). None of 8, 9 and 11 is written, and the
  * set ends with 13: the image's version as text. */
@@ -320,6 +366,35 @@ static void test_v3_hsm_is_the_bytes_the_vector_pins(void)
     TEST_ASSERT_EQUAL(TFW_ERR_TOO_LONG, tfw_uccs_encode_v3(&w16, &p));
 }
 
+/* The submods carry the record's digest as it stands, not the erased
+ * record's (#1641): after a security event the DSD moves, the "a6" value is
+ * the new one and the measurements past it are the same bytes. */
+static void test_v3_hsm_binds_the_record_after_an_event(void)
+{
+    uint8_t        erased[TFW_HSM_DSD_LEN];
+    uint8_t        dsd[TFW_HSM_DSD_LEN];
+    tfw_uccs_v3_t  p = parts(APPHASH);
+    tfw_writer16_t w16;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_erase());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_claims_dsd(erased));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_append(TFW_HSM_REC_ACTION, 2u, TFW_OK, 7u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_claims_dsd(dsd));
+    TEST_ASSERT_TRUE(memcmp(erased, dsd, TFW_HSM_DSD_LEN) != 0);
+    p.dsd = dsd;
+
+    tfw_writer16_init(&w16, buf, LEN_HSM);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w16, &p));
+    TEST_ASSERT_EQUAL_UINT(LEN_HSM, tfw_writer16_len(&w16));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(V3_HSM, buf, OFF_MEAS + 7u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(dsd, &buf[OFF_MEAS + 7u], TFW_HSM_DSD_LEN);
+    TEST_ASSERT_TRUE(memcmp(&V3_HSM[OFF_MEAS + 7u], &buf[OFF_MEAS + 7u], TFW_HSM_DSD_LEN) != 0);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&V3_HSM[OFF_MEAS + TFW_UCCS_V3_SUBMODS_LEN],
+                                 &buf[OFF_MEAS + TFW_UCCS_V3_SUBMODS_LEN],
+                                 TFWV_UCCS_V3_FW_APP_HSM_LEN - OFF_MEAS - TFW_UCCS_V3_SUBMODS_LEN);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_erase());
+}
+
 static void test_v1_is_unchanged(void)
 {
     uint8_t      one[TFW_UCCS_LEN];
@@ -358,8 +433,10 @@ int main(void)
     RUN_TEST(test_a_short_writer_is_refused);
     RUN_TEST(test_writer16_crosses_byte_255);
     RUN_TEST(test_v3_encodes_a_set_past_byte_255);
+    RUN_TEST(test_v3_coswid_head_crosses_byte_255);
     RUN_TEST(test_a_wrong_nonce_width_is_refused);
     RUN_TEST(test_v3_hsm_is_the_bytes_the_vector_pins);
+    RUN_TEST(test_v3_hsm_binds_the_record_after_an_event);
     RUN_TEST(test_v1_is_unchanged);
     RUN_TEST(test_v2_is_unchanged);
     return UNITY_END();
