@@ -7,7 +7,7 @@
  * The DER heads around version 3's claims set, for both layer sets. Their
  * forms follow from the claims set's length, which follows from the software
  * version, so the build computes them (scripts/ref_coswid.py der_forms) into
- * alias_v3_id.h and the layer set's header names its own as TFW_ALIAS_V3_F_*:
+ * alias_v3_layout.h and the layer set's header names its own as TFW_ALIAS_V3_F_*:
  * 1 is the 81 form (tag, 81, one length byte), 2 the 82 form (tag, 82, two).
  * The claims set's own OCTET STRING head is one of them, F_CLAIMS: the
  * claims-layout ADR (decision 4, owner ruling 2040) widens the set's length

@@ -56,6 +56,9 @@ class AliasV3BuildTest(unittest.TestCase):
     def _header(self, d):
         return os.path.join(d, "alias-v3", "alias_v3_id.h")
 
+    def _layout(self, d):
+        return os.path.join(d, "alias-v3", "alias_v3_layout.h")
+
     def _id_header(self, *args, ok=True, repo=_REPO, build=None):
         # The generated header asked for by its file target (review #1644
         # item 8): make names the image's directory, the test makes the file.
@@ -63,7 +66,8 @@ class AliasV3BuildTest(unittest.TestCase):
         h = self._header(d)
         p = self._make(*args, h, ok=ok, repo=repo, build=build)
         if ok:
-            self.assertEqual(["alias_v3_id.h"], os.listdir(os.path.dirname(h)),
+            self.assertEqual(["alias_v3_id.h", "alias_v3_layout.h"],
+                             sorted(os.listdir(os.path.dirname(h))),
                              "the header's generator left a file beside it")
         return h, p
 
@@ -182,6 +186,26 @@ class AliasV3BuildTest(unittest.TestCase):
         self._make("firmware", _BOARD, *app, "APP_CFLAGS=-DTFW_TEST_FLAG=2")
         self.assertNotEqual(m, os.stat(obj).st_mtime_ns, "a changed APP_CFLAGS kept the old object")
 
+    def test_a_new_tag_id_recompiles_only_the_template(self):
+        # Review #1645 decision (a): only alias_tmpl_v3.c includes the id
+        # header; alias.c, csr.c and dispatch.c take the layout numbers from
+        # alias_v3_layout.h, which holds no tag-id. Changing only the id
+        # header's bytes recompiles exactly alias_tmpl_v3.o.
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        (d,) = self._v3_dirs()
+        with open(self._layout(d), encoding="ascii") as f:
+            self.assertNotIn("TAG_ID", f.read())
+        objs = glob.glob(os.path.join(d, "**", "*.o"), recursive=True)
+        # make compares nanosecond times: the header's rewrite, after the
+        # build returned, is newer than every object without a wait.
+        before = {o: os.stat(o).st_mtime_ns for o in objs}
+        with open(self._header(d), "a", encoding="ascii") as f:
+            f.write("/* changed */\n")
+        self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1")
+        rebuilt = sorted(os.path.relpath(o, d) for o in objs
+                         if os.stat(o).st_mtime_ns != before[o])
+        self.assertEqual([os.path.join("src", "caps", "alias_tmpl_v3.o")], rebuilt)
+
     def _hex(self, build):
         (path,) = glob.glob(os.path.join(build, "atmega2560", "uccs-v3", "*",
                                          "trusted-firmware.hex"))
@@ -292,8 +316,9 @@ class AliasV3BuildTest(unittest.TestCase):
                 before = set(self._v3_dirs())
                 self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version)
                 (d,) = (set(self._v3_dirs()) - before) or self._v3_dirs()
-                with open(self._header(d), encoding="ascii") as f:
+                with open(self._layout(d), encoding="ascii") as f:
                     text = f.read()
+                self.assertIn(f"#define TFW_ALIAS_V3_SW_VERSION_LEN {len(version)}u", text)
                 self.assertIn("#define TFW_ALIAS_V3_FW_F_EXTS_TAG 2", text)
                 self.assertIn(f"#define TFW_ALIAS_V3_FW_F_EVID_EXT {ext}", text)
                 self.assertIn(f"#define TFW_ALIAS_V3_FW_F_CLAIMS {claims}", text)

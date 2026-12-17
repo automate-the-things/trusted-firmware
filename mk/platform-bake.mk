@@ -46,9 +46,10 @@ $(PLATBAKE_GEN)/block.c: $(TFWPROV_BIN) FORCE
 	 } > "$$t" && \
 	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 
-# Version 3's build-written header (mk/firmware.mk), which FW_CFLAGS reaches.
+# Version 3's build-written layout header (mk/firmware.mk), which FW_CFLAGS
+# reaches; these objects link no alias_tmpl_v3.c, so never the id header.
 ifeq ($(ALIAS_UCCS_V3),1)
-$(PLATBAKE_OBJS): $(ALIAS_V3_ID_H)
+$(PLATBAKE_OBJS): $(ALIAS_V3_LAYOUT_H)
 endif
 $(PLATBAKE_DIR)/%.o: %.c $(PLATBAKE_SRC_DIR)/bake.h
 	@mkdir -p $(dir $@)
