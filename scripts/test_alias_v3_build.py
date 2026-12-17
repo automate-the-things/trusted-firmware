@@ -208,6 +208,28 @@ class AliasV3BuildTest(unittest.TestCase):
                 self.assertEqual(self._hex(clean), self._hex(inc),
                                  "the incremental build is not the clean one after " + change)
 
+    def test_one_build_at_a_time_in_an_image_directory(self):
+        # Review #1645 item 3: make firmware waits for the image directory's
+        # lock and holds it through the HEX and its reference, so a build
+        # with another VERSION cannot pair its header with this one's image.
+        import fcntl
+        d = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        os.makedirs(d)
+        with open(os.path.join(d, "build.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = subprocess.Popen(
+                [_MAKE, "-s", "--no-print-directory", "-C", _REPO, "BUILD_DIR=" + self.build,
+                 "firmware", _BOARD, "ALIAS_UCCS_V3=1"],
+                env=_env(), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            self.addCleanup(lambda: p.poll() is None and p.kill())
+            with self.assertRaises(subprocess.TimeoutExpired):
+                p.wait(timeout=5)
+            self.assertFalse(os.path.exists(self._header(d)), "a build ran beside the lock's holder")
+        out, _ = p.communicate(timeout=900)
+        self.assertEqual(0, p.returncode, out)
+        for name in ("trusted-firmware.hex", "trusted-firmware.coswid"):
+            self.assertTrue(os.path.exists(os.path.join(d, name)), name)
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.
