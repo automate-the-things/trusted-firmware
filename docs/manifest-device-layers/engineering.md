@@ -106,9 +106,10 @@ test file.
 
 ## Open questions for the owner
 
-None of these is decided here. The ADR [per-layer evidence on EAT, CoRIM
-and CoSWID](adr-claims-layout.md) (PROPOSED, redone per owner ruling 1978)
-recommends an answer to each on standard formats, with its alternatives: the
+The owner answered these in owner ruling 2040 (2026-12-17) through the ADR
+[per-layer evidence on EAT, CoRIM and CoSWID](adr-claims-layout.md)
+(ACCEPTED, owner ruling 2040); only the profile identifier is left, to
+go-xkms#2933. The ADR gives an answer to each on standard formats, with its alternatives: the
 EAT profile go-xkms#2933 is asked to publish, one evidence file per layer in
 the one CoSWID of measurements (273), short fs-names, oemid and hwmodel with
 the tier in a CoRIM endorsement, a fixed layer set per image and a wider
@@ -139,7 +140,8 @@ what in the shipped versions 1 and 2 is this project's own format.
 
 ## Remaining slices
 
-Each slice is one lane. Slices 2 and 3 wait on open questions 1-4.
+Each slice is one lane. Slices 2 and 3 need only the profile identifier
+from go-xkms#2933, for eat_profile, and start without it.
 
 2. **Claims-set layout and vectors.** Files: `src/caps/uccs.h`,
    `src/caps/uccs.c` (or a new `src/caps/uccs_v3.c`), `testdata/uccs_vectors.h`.

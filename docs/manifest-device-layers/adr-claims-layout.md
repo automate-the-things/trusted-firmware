@@ -1,6 +1,6 @@
 # ADR: per-layer evidence on EAT, CoRIM and CoSWID
 
-> **Status: PROPOSED** · Row: `manifest-device-layers` (#1555) · Scope:
+> **Status: ACCEPTED** (owner ruling 2040, 2026-12-17) · Row: `manifest-device-layers` (#1555) · Scope:
 > trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) ·
 > Last verified: 2026-12-12, against `src/caps/uccs.h`, `src/caps/uccs.c`,
 > `src/caps/uccs_v2.h`, `src/caps/uccs_v2.c`, `src/core/hsm_digest.c`,
@@ -10,9 +10,11 @@
 > "claims-set version 3" is withdrawn. Evidence is EAT (RFC 9711, a CBOR
 > claims set on the device); reference values and endorsements are CoRIM
 > (IETF RATS); firmware baseline manifests are TCG RIM / CoSWID (RFC 9393);
-> verification results are EAR; build provenance is in-toto / SLSA. Nothing
-> in the code changes until the owner rules, and the format is agreed with
-> go-xkms in go-xkms#2933, which has no answer yet.
+> verification results are EAR; build provenance is in-toto / SLSA.
+>
+> The owner accepted decisions 2, 3 and 4 and closed open points 6 and 7 in
+> owner ruling 2040 (2026-12-17). Decision 1 (the profile identifier) and the
+> go-xkms questions 1-5 stay open in go-xkms#2933.
 
 ## The question
 
@@ -29,10 +31,10 @@ Every claim key below is a registered one, from the IANA "CBOR Web Token
 (CWT) Claims" registry (RFC 9711 section 10 registers the EAT claims there);
 CoSWID keys are from RFC 9393's CoSWID Items registry; hash algorithms from
 the IANA "Named Information Hash Algorithm" registry; content formats from
-the IANA "CoAP Content-Formats" registry. The recommended layout has no
+the IANA "CoAP Content-Formats" registry. The decided layout has no
 private-use claim.
 
-## Decisions (recommended)
+## Decisions
 
 ### 1. EAT profile: the one go-xkms#2933 is asked to publish (OPEN)
 
@@ -56,7 +58,7 @@ costs about 14 bytes against the 58 of version 2's URI (decision 4).
 
 ### 2. Per-layer measurements: measurements (273), one CoSWID, one evidence file per layer
 
-Recommended: **measurements** (key 273, RFC 9711 section 4.2.16) carries one
+Decided (owner ruling 2040): **measurements** (key 273, RFC 9711 section 4.2.16) carries one
 `measurements-format` entry, `[258, bstr .cbor concise-swid-tag]`, where 258
 is `application/swid+cbor` in the CoAP Content-Formats registry: the shape
 shipped today. The CoSWID (RFC 9393 `concise-swid-tag`) keeps its required
@@ -88,7 +90,7 @@ Compared:
 | Appraisal | one evidence tag against one reference tag (TCG RIM / CoSWID), file by fs-name; or CoMID reference-triples per layer | each submodule is its own claims set to appraise; RFC 9711 section 4.2.18 meant for a separate attesting environment, which the layers are not (one firmware measures them all) |
 | Fits the 255-byte cap | no, at 3 layers (decision 4) | no, at 2 layers |
 
-Recommended: **measurements (273)**. Submods stay for what they hold in
+Decided (owner ruling 2040): **measurements (273)**. Submods stay for what they hold in
 version 2: the security-event record's Detached Submodule Digest
 (section 4.2.18.2).
 
@@ -108,11 +110,14 @@ bytes, which never matches a reference digest.
 
 ### 3. Hardware root type and crypto tier: oemid + hwmodel, tier in a CoRIM endorsement
 
-Recommended, registered claims first:
+Decided (owner ruling 2040), registered claims first:
 
 - **oemid** (key 258, RFC 9711 section 4.2.3) names the OEM: an IANA Private
-  Enterprise Number if the project gets one (an int), else 16 random bytes.
-  Which one is an owner question (open).
+  Enterprise Number once the project has one, and until then 16 random
+  bytes (owner ruling 2040). The project's value, generated once for this
+  ruling, is `07ba35463d252ad91d5bbb19d8e60411` (hex). A PEN replaces it
+  later as an int of 8 bytes or fewer, which the arithmetic in decision 4
+  already covers.
 - **hwmodel** (key 259, RFC 9711 section 4.2.4) names the hardware model
   relative to oemid. A board built with a secure element and the same board
   without one are different hardware models, so the root type is part of
@@ -146,7 +151,7 @@ Alternatives:
 - A private-use claim with the `TFW_CRYPTO_*` number: refused by ruling 1978,
   since oemid + hwmodel + an endorsement leave the standards a place for it.
 
-### 4. The 255-byte cap: the recommended layout does not fit; the cap widens
+### 4. The 255-byte cap: the layout does not fit; the cap widens
 
 Arithmetic, not a measurement: CBOR head sizes per RFC 8949 (a key or length
 under 24 is 1 byte, under 256 is 2, under 65536 is 3). A device with three
@@ -179,9 +184,10 @@ leave 15 bytes for the profile.
 So the 255-byte cap cannot hold a standard 3-layer layout. The cap is this
 repository's, not a standard's: the writer's length is a `uint8_t`
 (`src/caps/uccs_v2.h`) and the certificate template's DER length heads are
-one byte. Recommended: the cap widens to a `uint16_t` length and the DER
-heads take the `0x82` long form, for the new layout only. Versions 1 and 2
-stay byte for byte as shipped until go-xkms#2933 fixes their migration.
+one byte. Decided (owner ruling 2040): the cap widens to a `uint16_t`
+length and the DER heads take the `0x82` long form, for the new layout only.
+Versions 1 and 2 stay byte for byte as shipped; their migration is
+go-xkms#2933's (open question 5).
 
 ## What goes where (the five formats)
 
@@ -237,7 +243,10 @@ writer and template lengths, and pins one vector per layer set (`fw`, and
 emits the reference CoSWID at build; slice 4 adds `DeviceLayers` to
 `sdk/go`; slice 5 adds `"boot"` per platform.
 
-## Open questions (go-xkms#2933 and the owner)
+Slices 2 and 3 wait only on the profile identifier (open question 1), where
+they write eat_profile; everything else in them can start now.
+
+## Open questions (go-xkms#2933)
 
 1. go-xkms: the profile's identifier (URI or OID) and its text per RFC 9711
    section 6.2.
@@ -248,5 +257,8 @@ emits the reference CoSWID at build; slice 4 adds `DeviceLayers` to
 4. go-xkms: the EAR it returns (per-layer submods, `hardware` claim).
 5. go-xkms: the migration of versions 1 and 2 (table above), and whether the
    security-event record stays a private-use claim.
-6. Owner: an IANA Private Enterprise Number for oemid, or 16 random bytes.
-7. Owner: widening the 255-byte cap for the new layout (decision 4).
+6. Closed (owner ruling 2040): oemid is 16 random bytes,
+   `07ba35463d252ad91d5bbb19d8e60411`, until an IANA Private Enterprise
+   Number exists.
+7. Closed (owner ruling 2040): the cap widens to a `uint16_t` length, for
+   the new layout only (decision 4).
