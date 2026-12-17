@@ -258,37 +258,6 @@ func onlyKeys(what string, m map[uint64]any, allowed ...uint64) error {
 	return evidenceErr(fmt.Sprintf("%s: item %d is not one the device writes", what, slices.Min(extra)))
 }
 
-// namesLayers reports whether a set without the root claims carries version
-// 3's layers: a measurement whose CoSWID's evidence file (17) is an array, or
-// one file named other than "app". Versions 1 and 2 write one "app" file, so
-// such a set is a version-3 set that lost oemid (258) and hwmodel (259). A
-// measurement that does not decode that far shows no layers, as before.
-func (c uccsClaims) namesLayers() bool {
-	meas, _ := c.claims[claimMeasurements].([]any)
-	for _, m := range meas {
-		pair, _ := m.([]any)
-		if len(pair) != 2 {
-			continue
-		}
-		tag, _ := pair[1].([]byte)
-		v, err := cborDecode(tag)
-		if err != nil {
-			continue
-		}
-		coswid, _ := v.(map[uint64]any)
-		evidence, _ := coswid[coEvidence].(map[uint64]any)
-		switch f := evidence[coFile].(type) {
-		case []any:
-			return true
-		case map[uint64]any:
-			if name, ok := f[24].(string); ok && name != layerApp {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // measurementTag returns the evidence CoSWID of the measurements claim (273):
 // exactly one [258, bstr .cbor concise-swid-tag] entry.
 func (c uccsClaims) measurementTag() (map[uint64]any, error) {

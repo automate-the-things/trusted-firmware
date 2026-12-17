@@ -363,6 +363,74 @@ func TestSecurityEventDigestIsAbsentOnVersion1(t *testing.T) {
 	}
 }
 
+// A set without oemid (258) and hwmodel (259) is read as version 1 or 2: a
+// measurement tag that does not decode to the one "app" file is refused by
+// SecurityEventDigest as ApplicationEvidence refuses it, a6 or not, never
+// answered as a set with no layers.
+func TestSecurityEventDigestRefusesAnUndecodableLegacyTag(t *testing.T) {
+	ev := []byte(vectors.AppEvWithUccs)[111:143]
+	a6 := insert(266, rawCBOR(append([]byte{0xA1, 0x62, 'a', '6'}, uccsV2A6...)))
+	content := func(b func(valid []byte) []byte) func(string, *parts) {
+		return func(layer string, p *parts) {
+			if layer == "content" {
+				p.coswidBytes = b(p.coswidBytes.([]byte))
+			}
+		}
+	}
+	for _, hsm := range []bool{false, true} {
+		withA6 := func(mut func(string, *parts)) func(string, *parts) {
+			return func(layer string, p *parts) {
+				if mut != nil {
+					mut(layer, p)
+				}
+				if hsm && layer == "claims" {
+					p.claims = a6(p.claims)
+				}
+			}
+		}
+		dsd, ok, err := SecurityEventDigest(build(t, ev, withA6(nil)))
+		require.NoError(t, err)
+		require.Equal(t, hsm, ok)
+		if hsm {
+			require.Equal(t, uccsV2A6, dsd)
+		} else {
+			require.Nil(t, dsd)
+		}
+		for _, tc := range []struct {
+			name, why string
+			mut       func(string, *parts)
+		}{
+			{"a not CBOR", "CoSWID: ", content(func([]byte) []byte { return []byte{0x1C} })},
+			{"b truncated CBOR", "CoSWID: ", content(func(v []byte) []byte { return v[:len(v)-1] })},
+			{"c CBOR not a map", "CoSWID is not a map", content(func([]byte) []byte { return []byte{0x81, 0x00} })},
+			{"d map without evidence", "no evidence map (3)", func(layer string, p *parts) {
+				if layer == "coswid" {
+					p.coswid = without(3)(p.coswid)
+				}
+			}},
+		} {
+			name := tc.name
+			if hsm {
+				name += "/a6"
+			}
+			t.Run(name, func(t *testing.T) {
+				uccs := build(t, ev, withA6(tc.mut))
+				dsd, ok, err := SecurityEventDigest(uccs)
+				var ee *EvidenceError
+				require.ErrorAs(t, err, &ee)
+				require.ErrorContains(t, err, "without oemid (258) and hwmodel (259)")
+				require.ErrorContains(t, err, tc.why)
+				require.False(t, ok)
+				require.Nil(t, dsd)
+				out, err := ApplicationEvidence(uccs)
+				require.ErrorAs(t, err, &ee)
+				require.ErrorContains(t, err, tc.why)
+				require.Equal(t, [ApplicationEvidenceLen]byte{}, out)
+			})
+		}
+	}
+}
+
 // One case per refusal, each uccsV2 with its submods or eat_profile changed.
 // ApplicationEvidence refuses the same bytes: a claims set is read whole.
 func TestSecurityEventDigestRefusesAMalformedSubmods(t *testing.T) {
