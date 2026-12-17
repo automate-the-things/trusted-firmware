@@ -536,55 +536,38 @@ FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alia
 # dispatch.c see them. No layout number depends on the tag-id, a fixed 16
 # bytes. The tag-id and the version's bytes are in a second header
 # (--id-header, alias_v3_id.h) that alias_tmpl_v3.c alone includes (review
-# #1645 decision (a)): a new tag-id recompiles that one object. The tag-id is the image's
-# reference tag's (ADR decision 2, make coswid-ref, which reads it back from
-# this header): a name-based UUID (RFC 9562 version 5) over the board, the
-# tier, the application, the version and a digest of what is built, so every
-# image with its own reference measurements has its own. What is built is the
-# source revision (never empty), the variant's name, the compile flags of the
-# firmware and the application, the link flags, the bytes of every file the
-# preprocessor reads for each source (the compiler's own -MM list over the
-# image's sources, headers included transitively, in a temporary file each run
-# names for itself and removes), the linker
-# scripts and app.mk. Each path is named relative to the checkout (or as app/
-# under the application's directory), and the flags lose the checkout's and
-# the application's absolute paths and the build directory, so two checkouts
-# of one tree in two directories agree. The header is rewritten only when its
-# bytes change, and every object that includes it lists it in its .d, so a
-# change of any of these recompiles exactly those objects; a generator that
-# fails fails the build (a recipe, never $(shell), whose status make discards).
+# #1645 decision (a)): a new tag-id recompiles that one object.
+#
+# The tag-id is the image's reference tag's (ADR decision 2, make coswid-ref,
+# which reads it back from this header): a name-based UUID (RFC 9562 version
+# 5) over the board, the tier, the application, the version and a digest of
+# what is built, so every image with its own reference measurements has its
+# own. The build has two steps (review #1645 item 1). First every object that
+# does not include the id header compiles, each with its own flags (its
+# stamp, below). Then the digest is taken over what is really built: those
+# objects' bytes in link order (the firmware's, then the application's), the
+# link scripts and link flags, alias_tmpl_v3.c's own inputs (the compiler's
+# -MM list for it: the source and every header it reads but the id header)
+# and its compile flags, the validated application digest (APP_EVIDENCE_REF,
+# checked above) and VERSION. Then the header is written, alias_tmpl_v3.o
+# compiles against it, and the image links. Each path is named relative to
+# the checkout, the image directory (obj/) or the application (app/), and the
+# flags lose those absolute paths, so two checkouts of one tree in two
+# directories agree; the objects hold no path (-ffile-prefix-map). The header
+# is rewritten only when its bytes change; a generator that fails fails the
+# build (a recipe, never $(shell), whose status make discards).
 ALIAS_V3_COMMA    := ,
-# The include directories a few objects add for themselves (target-specific
-# FW_CFLAGS above and below), so the scan finds their headers too; a header it
-# still cannot find (-MG) is named in the digest without its bytes.
-ALIAS_V3_SCAN_INC  = -Isrc/third_party/micro-ecc $(if $(filter 1,$(ETH_MAC)),$(ETH_MAC_INC))
 ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_LDFLAGS))))
-ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1)))
-ALIAS_V3_IDENTITY  = commit=$(SOURCE_COMMIT) dir=$(patsubst $(BUILD_DIR)/%,%,$(FW_DIR)) \
-  cflags=$(call ALIAS_V3_PATHLESS,$(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
-  ldflags=$(call ALIAS_V3_PATHLESS,$(FW_LDFLAGS)) \
-  app=$(APP_NAME) appcflags=$(call ALIAS_V3_PATHLESS,$(if $(APP_NAME),$(APP_FW_CFLAGS))) \
-  $(if $(APP_NAME),$(APP_CONFIG_TEXT))
+ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1))))
+ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
+  appref=$(if $(APP_NAME),$(APP_EVIDENCE_REF)) \
+  cflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
+  ldflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS))
 $(ALIAS_V3_LAYOUT_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_LAYOUT_H): FORCE
 	@mkdir -p $(dir $@)
 	@python3 -B scripts/ref_coswid.py --layout-header $@ --version-env TFW_ALIAS_V3_VERSION \
 	   $(if $(APP_NAME),--app)
-$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_IDENTITY = $(ALIAS_V3_IDENTITY)
-$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
-$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
-$(ALIAS_V3_ID_H): export TFW_SOURCE_COMMIT = $(strip $(SOURCE_COMMIT))
-$(ALIAS_V3_ID_H): FORCE | $(ALIAS_V3_LAYOUT_H)
-	@if [ -z "$$TFW_SOURCE_COMMIT" ]; then \
-	  echo "$@: SOURCE_COMMIT is empty and no .git is reachable: the tag-id names the source revision, pass SOURCE_COMMIT=<revision>" >&2; exit 1; fi
-	@mkdir -p $(dir $@)
-	@set -e; inputs=$$(mktemp $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -f "$$inputs"' EXIT; \
-	 $(ARCH_CC) $(FW_CFLAGS) $(ALIAS_V3_SCAN_INC) -MM -MG $(FW_SRCS) > "$$inputs"; \
-	 $(if $(APP_NAME),$(ARCH_CC) $(APP_FW_CFLAGS) -MM -MG $(addprefix $(APP_ABS)/,$(APP_SRCS)) >> "$$inputs";) \
-	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
-	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
-	   --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$inputs" \
-	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES) $(if $(APP_NAME),$(wildcard $(APP_ABS)/app.mk)))
 # The normal build produces the pair: the image and its reference (mk/release.mk).
 # One image directory has one build at a time (review #1645 item 3): a build
 # with another VERSION or APP_EVIDENCE_REF writes the same header, objects, HEX
@@ -708,9 +691,17 @@ $(FW_DIR)/%.cflags: export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_CFLAGS)
 $(FW_DIR)/%.cflags: FORCE
 	$(FLAGS_STAMP)
 
+# An object holds no path (review #1645 item 1): -ffile-prefix-map maps the
+# checkout in file names, but GCC's LTO streams its working directory raw into
+# every object as it finds it (libiberty's getpwd), and that takes $PWD when
+# $PWD names the working directory. /proc/self/cwd does, under one name in any
+# checkout, so two checkouts compile the same objects; where it does not exist
+# getpwd falls back to the real directory, which reaches no linked image.
+FW_CC_PWD := PWD=/proc/self/cwd
+
 $(FW_DIR)/%.o: %.c $(FW_DIR)/%.cflags
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
+	@$(FW_CC_PWD) $(ARCH_CC) $(FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
 
 # The headers each object read, written by -MMD beside it.
 -include $(FW_OBJS:.o=.d)
@@ -745,7 +736,7 @@ $(APP_FW_CFLAGS_STAMP): FORCE
 
 $(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP)
 	@mkdir -p $(dir $@)
-	@$(ARCH_CC) $(APP_FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
+	@$(FW_CC_PWD) $(ARCH_CC) $(APP_FW_CFLAGS) -MMD -MP -frandom-seed=$(notdir $<) -c -o $@ $<
 
 -include $(APP_FW_OBJS:.o=.d)
 endif
@@ -758,6 +749,25 @@ $(FW_LDFLAGS_STAMP): FORCE
 
 $(TARGET).elf: $(FW_OBJS) $(APP_FW_OBJS) $(APP_FW_CONFIG) $(FW_LDFLAGS_STAMP)
 	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(FW_OBJS) $(APP_FW_OBJS) $(TFM_NS_LIBS)
+
+# Version 3's second step (above, ALIAS_V3_IDENTITY): the id header after
+# every object it does not reach, from their bytes in link order.
+ifeq ($(ALIAS_UCCS_V3),1)
+ALIAS_V3_ID_OBJS := $(filter-out $(ALIAS_V3_ID_OBJ),$(FW_OBJS)) $(APP_FW_OBJS)
+$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_IDENTITY = $(ALIAS_V3_IDENTITY)
+$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
+$(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
+$(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.cflags) FORCE \
+                  | $(ALIAS_V3_LAYOUT_H)
+	@mkdir -p $(dir $@)
+	@set -e; inputs=$$(mktemp $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -f "$$inputs"' EXIT; \
+	 $(ARCH_CC) $(FW_CFLAGS) -MM -MG $(ALIAS_V3_ID_OBJ:$(FW_DIR)/%.o=%.c) > "$$inputs"; \
+	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
+	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
+	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$inputs" \
+	   $(addprefix --object ,$(ALIAS_V3_ID_OBJS)) \
+	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES))
+endif
 
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.
 $(TARGET).hex: $(TARGET).elf
