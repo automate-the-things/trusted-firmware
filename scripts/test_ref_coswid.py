@@ -134,6 +134,62 @@ class Reference(unittest.TestCase):
                 f.write(" ")
             self.assertNotEqual(base, ref_coswid.build_tag_name("n", "i", got, [("app", d)]))
 
+    def test_link_trace_digests_what_the_link_opens_by_bytes(self):
+        # Review #1645 round 3 item 2: every file the link opened (the
+        # toolchain's crt object, libraries and default script, -l and
+        # TFM_NS_LIBS archives, INCLUDE'd scripts) is digested by its bytes;
+        # a toolchain file by its name alone, not its install path; the
+        # probe's own temporaries and the objects digested in link order are
+        # left out; an internal default script's text and ld's version count.
+        with tempfile.TemporaryDirectory() as d:
+            def tree(root):
+                os.makedirs(os.path.join(d, root, "tmp"))
+                paths = {}
+                for n in ("libc.a", "crt.o", "inc.ld", "own.o", "ltrans0.o"):
+                    p = os.path.join(d, root, "tmp" if n == "ltrans0.o" else "", n)
+                    with open(p, "wb") as f:
+                        f.write(n.encode())
+                    paths[n] = p
+                trace = os.path.join(d, root, "trace")
+                with open(trace, "w") as f:
+                    f.write("GNU ld (GNU Binutils) 2.43\n"
+                            "using internal linker script:\n" + "=" * 50 + "\n"
+                            "SECTIONS { .text : { *(.text) } }\n" + "=" * 50 + "\n"
+                            f"opened script file {paths['inc.ld']}\n"
+                            f"attempt to open {paths['crt.o']} succeeded\n"
+                            f"attempt to open {os.path.join(d, root, 'nope.a')} failed\n"
+                            f"attempt to open {paths['own.o']} succeeded\n"
+                            f"attempt to open {paths['libc.a']} succeeded\n"
+                            f"attempt to open {paths['libc.a']} succeeded\n"
+                            f"attempt to open {paths['ltrans0.o']} succeeded\n")
+                return trace, paths
+
+            def name(trace, paths):
+                text, linked = ref_coswid.read_link_trace(
+                    trace, skip_dirs=[os.path.dirname(paths["ltrans0.o"])], skip=[paths["own.o"]])
+                return text, linked, ref_coswid.build_tag_name("n", "i" + text, linked=linked)
+
+            ta, pa = tree("a")
+            text, linked, a = name(ta, pa)
+            self.assertIn("GNU ld", text)
+            self.assertIn("SECTIONS { .text", text)
+            self.assertEqual(["toolchain/inc.ld", "toolchain/crt.o", "toolchain/libc.a"],
+                             [k for k, _ in linked])
+            tb, pb = tree("b")
+            self.assertEqual(a, name(tb, pb)[2], "the toolchain's install path moved the name")
+            with open(pb["libc.a"], "ab") as f:
+                f.write(b"x")
+            self.assertNotEqual(a, name(tb, pb)[2], "a library's bytes did not reach the name")
+            with open(pb["libc.a"], "wb") as f:
+                f.write(b"libc.a")
+            with open(pb["inc.ld"], "ab") as f:
+                f.write(b"x")
+            self.assertNotEqual(a, name(tb, pb)[2], "a linker script's bytes did not reach the name")
+            empty = os.path.join(d, "empty")
+            open(empty, "w").close()
+            with self.assertRaises(ValueError):
+                ref_coswid.read_link_trace(empty)
+
     def test_id_header_round_trips_and_names_the_build(self):
         a = ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DX")
         self.assertNotEqual(a, ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DY"))

@@ -535,7 +535,11 @@ FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alia
 # does not include the id header compiles, each with its own flags (its
 # stamp, below). Then the digest is taken over what is really built: those
 # objects' bytes in link order (the firmware's, then the application's), the
-# link scripts and link flags, alias_tmpl_v3.c's own inputs (the compiler's
+# link scripts and link flags, every file a probe link of those objects opens
+# by its bytes (the linker's --verbose list: the crt object, the toolchain's
+# libraries and default script, -l and TFM_NS_LIBS archives, INCLUDE'd
+# scripts; review #1645 round 3), the compiler's, linker's and objcopy's
+# versions and the HEX's objcopy flags, alias_tmpl_v3.c's own inputs (the compiler's
 # -MM list for it: the source and every header it reads but the id header)
 # and its compile flags, the validated application digest (APP_EVIDENCE_REF,
 # checked above) and VERSION. Then the header is written, alias_tmpl_v3.o
@@ -551,7 +555,8 @@ ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$
 ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
   appref=$(if $(APP_NAME),$(APP_EVIDENCE_REF)) \
   cflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
-  ldflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS))
+  ldflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)) \
+  hex=$(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
 $(ALIAS_V3_LAYOUT_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_LAYOUT_H): FORCE
 	@mkdir -p $(dir $@)
@@ -749,18 +754,26 @@ $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
 $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.cflags) FORCE \
                   | $(ALIAS_V3_LAYOUT_H)
 	@mkdir -p $(dir $@)
-	@set -e; inputs=$$(mktemp $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -f "$$inputs"' EXIT; \
-	 $(ARCH_CC) $(FW_CFLAGS) -MM -MG $(ALIAS_V3_ID_OBJ:$(FW_DIR)/%.o=%.c) > "$$inputs"; \
+	@set -e; work=$$(mktemp -d $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -rf "$$work"' EXIT; \
+	 $(ARCH_CC) $(FW_CFLAGS) -MM -MG $(ALIAS_V3_ID_OBJ:$(FW_DIR)/%.o=%.c) > "$$work/inputs"; \
+	 mkdir "$$work/tmp"; \
+	 TMPDIR="$$work/tmp" $(FW_CC_PWD) $(ARCH_CC) $(FW_LDFLAGS) -Wl,--verbose \
+	   -Wl,--unresolved-symbols=ignore-all -Wl,--noinhibit-exec -o "$$work/probe.elf" \
+	   $(ALIAS_V3_ID_OBJS) $(TFM_NS_LIBS) > "$$work/link" 2>&1 || \
+	   { echo "the probe link of $(ALIAS_V3_ID_H) failed:" >&2; cat "$$work/link" >&2; exit 1; }; \
+	 { $(ARCH_CC) --version; $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
 	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
-	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$inputs" \
+	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
+	   --link-trace "$$work/link" --link-tmp "$$work" --tools "$$work/tools" \
 	   $(addprefix --object ,$(ALIAS_V3_ID_OBJS)) \
 	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES))
 endif
 
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.
+FW_HEX_FLAGS := -O ihex -R .eeprom
 $(TARGET).hex: $(TARGET).elf
-	@$(ARCH_OBJCOPY) -O ihex -R .eeprom $< $@
+	@$(ARCH_OBJCOPY) $(FW_HEX_FLAGS) $< $@
 
 ## firmware-matrix: build EVERY board and crypto tier, as CI does
 BOARD_TIERS     ?= soft atecc608a
