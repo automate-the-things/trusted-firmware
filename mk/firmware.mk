@@ -737,9 +737,11 @@ $(APP_FW_CONFIG): FORCE
 # The application's effective compile flags, in a stamp rewritten only when
 # they change: the objects' path does not name APP_CFLAGS (app.mk's or the
 # command line's), so without it a changed flag would keep the old objects.
-# The flags reach the stamp through the environment, never a shell's quotes.
+# The compiler (ARCH_CC) is in it too, as in the firmware objects' stamps
+# (review #1645 round 4). The flags reach the stamp through the environment,
+# never a shell's quotes.
 APP_FW_CFLAGS_STAMP := $(FW_DIR)/app/cflags.txt
-$(APP_FW_CFLAGS_STAMP): export TFW_APP_FW_CFLAGS = $(APP_FW_CFLAGS)
+$(APP_FW_CFLAGS_STAMP): export TFW_APP_FW_CFLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
 $(APP_FW_CFLAGS_STAMP): FORCE
 	@mkdir -p $(dir $@)
 	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_APP_FW_CFLAGS" > "$$t" && \

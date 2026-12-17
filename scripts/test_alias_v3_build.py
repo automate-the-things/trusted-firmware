@@ -334,6 +334,16 @@ class AliasV3BuildTest(unittest.TestCase):
         self._make("firmware", _BOARD, *app, "APP_CFLAGS=-DTFW_TEST_FLAG=2")
         self.assertNotEqual(m, os.stat(obj).st_mtime_ns, "a changed APP_CFLAGS kept the old object")
 
+    def test_app_objects_follow_the_compiler(self):
+        # Review #1645 round 4 item 4: the application's stamp names ARCH_CC,
+        # as the firmware objects' do: another compiler rebuilds them.
+        app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),)
+        self._make("firmware", _BOARD, *app)
+        (obj,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "app", "*.o"))
+        m = os.stat(obj).st_mtime_ns
+        self._make("firmware", _BOARD, *app, "ARCH_CC=" + _AVR)
+        self.assertNotEqual(m, os.stat(obj).st_mtime_ns, "a changed ARCH_CC kept the old object")
+
     def test_a_new_tag_id_recompiles_only_the_template(self):
         # Review #1645 decision (a): only alias_tmpl_v3.c includes the id
         # header; alias.c, csr.c and dispatch.c take the layout numbers from
