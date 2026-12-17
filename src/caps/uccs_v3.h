@@ -16,12 +16,14 @@
  *
  * oemid is the IANA Private Enterprise Number 29377 as a CBOR unsigned
  * integer; hwmodel is the caller's 8 bytes (one value per board and root);
- * measurements holds ONE evidence CoSWID whose file item is an array with
- * one file-entry per layer: "fw" always, "app" when the image has one.
+ * measurements holds ONE evidence CoSWID whose file item holds one file-entry
+ * per layer: "fw" always, "app" when the image has one. One layer is the bare
+ * file-entry and two an array of them, RFC 9393's one-or-more (an array of
+ * one is not valid).
  *
  * eat_profile (265) is not written: its identifier is pending go-xkms#2933.
  * A verifier tells this set from versions 1 and 2 by oemid and hwmodel
- * beside measurements (273) and by the file array.
+ * beside measurements (273) and by its "fw" file.
  *
  * Its own translation unit, like version 2 (no preprocessor conditional in
  * src/): versions 1 and 2 are not touched and keep their bytes.
@@ -39,11 +41,11 @@
 #define TFW_UCCS_V3_HEAD_LEN(n) ((n) < 24u ? 1u : ((n) < 256u ? 2u : 3u))
 /* The evidence CoSWID, for a software-version of ver_len bytes: map head,
  * tag-id and software-name (24); entity (11); evidence, its map and the file
- * key (3); the file array's head (1); the "fw" file-entry (43) and, with an
- * application, the "app" one (44); tag-version (2); software-version (key 1,
+ * key (3); the "fw" file-entry (43) and, with an application, the array
+ * head (1) and the "app" file-entry (44); tag-version (2); software-version (key 1,
  * the text's head and ver_len). */
 #define TFW_UCCS_V3_COSWID_LEN(has_app, ver_len)                          \
-    (24u + 11u + 3u + 1u + 43u + ((has_app) ? 44u : 0u) + 2u +            \
+    (24u + 11u + 3u + 43u + ((has_app) ? (1u + 44u) : 0u) + 2u +            \
      1u + TFW_UCCS_V3_HEAD_LEN(ver_len) + (ver_len))
 /* The set: map head, eat_nonce, ueid, oemid, hwmodel (75); measurements' key,
  * both array heads and content-format 258 (8); the CoSWID's bstr head and the

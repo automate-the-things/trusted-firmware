@@ -98,8 +98,10 @@ static void file_entry(tfw_writer_t *w, const uint8_t *hash,
 
 /* The evidence CoSWID: version 1's four required items, software-version,
  * and evidence whose
- * file item is an array of one file-entry per layer (RFC 9393 allows one
- * entry or an array; the array keeps one shape for every layer set). */
+ * file item is one file-entry per layer. RFC 9393 section 2.9.2 types file as
+ * one-or-more<file-entry>, a bare entry or an array of AT LEAST two (section
+ * 2), so one layer is the bare map and two are an array: never an array of
+ * one. */
 static void coswid(tfw_writer_t *w, const tfw_uccs_v3_t *p)
 {
     const uint8_t *app_hash = p->app_hash;
@@ -122,7 +124,9 @@ static void coswid(tfw_writer_t *w, const tfw_uccs_v3_t *p)
     tfw_uccs_head(w, MT_UINT, CO_EVIDENCE);
     tfw_uccs_head(w, MT_MAP, 1u);
     tfw_uccs_head(w, MT_UINT, CO_FILE);
-    tfw_uccs_head(w, MT_ARRAY, (app_hash != NULL) ? 2u : 1u);
+    if (app_hash != NULL) {
+        tfw_uccs_head(w, MT_ARRAY, 2u);      /* one-or-more: two entries */
+    }
     file_entry(w, p->fw_hash, FS_FW, (uint8_t)sizeof FS_FW);
     if (app_hash != NULL) {
         file_entry(w, app_hash, FS_APP, (uint8_t)sizeof FS_APP);

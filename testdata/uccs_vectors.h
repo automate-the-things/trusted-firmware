@@ -525,15 +525,17 @@
  *   19 01 00 51 01 <DeviceID>           256: ueid, type 0x01 RAND    21
  *   19 01 02 19 72 C1                   258: oemid, PEN 29377 (uint)  6
  *   19 01 03 48 "tfw-test"              259: hwmodel, 8 bytes        12
- *   19 01 11 81 82 19 01 02 58 5B       273: [[258, bstr 91]]        10
- * and the CoSWID inside it (91 bytes):
+ *   19 01 11 81 82 19 01 02 58 5A       273: [[258, bstr 90]]        10
+ * and the CoSWID inside it (90 bytes):
  *   {0: h'6f9c...5f', 1: "tfw", 2: {31: "tfw", 33: 1},
- *    3: {17: [{7: [1, h'<fwhash>'], 24: "fw"}]}, 12: 0, 13: "0.5.1"}
+ *    3: {17: {7: [1, h'<fwhash>'], 24: "fw"}}, 12: 0, 13: "0.5.1"}
+ * One layer, so file is the bare file-entry: RFC 9393's one-or-more<file-entry>
+ * is one entry or an array of at least two, never an array of one.
  * software-version (13) is there because the tag is neither corpus, patch nor
  * supplemental (RFC 9393 section 2.3).
- * 1 + 35 + 21 + 6 + 12 + 10 + 91 = 176.
+ * 1 + 35 + 21 + 6 + 12 + 10 + 90 = 175.
  */
-#define TFWV_UCCS_V3_FW_LEN 176u
+#define TFWV_UCCS_V3_FW_LEN 175u
 #define TFWV_UCCS_V3_FW \
     "\xA5\x0A\x58\x20\x00\x01\x02\x03\x04\x05\x06\x07" \
     "\x08\x09\x0A\x0B\x0C\x0D\x0E\x0F\x10\x11\x12\x13" \
@@ -542,18 +544,18 @@
     "\x18\x29\x3A\x4B\x5C\x6D\x7E\x8F\x90\x19\x01\x02" \
     "\x19\x72\xC1\x19\x01\x03\x48\x74\x66\x77\x2D\x74" \
     "\x65\x73\x74\x19\x01\x11\x81\x82\x19\x01\x02\x58" \
-    "\x5B\xA6\x00\x50\x6F\x9C\x2B\x1E\x3D\x4A\x4C\x5B" \
+    "\x5A\xA6\x00\x50\x6F\x9C\x2B\x1E\x3D\x4A\x4C\x5B" \
     "\x8E\x7F\x0A\x1B\x2C\x3D\x4E\x5F\x01\x63\x74\x66" \
     "\x77\x02\xA2\x18\x1F\x63\x74\x66\x77\x18\x21\x01" \
-    "\x03\xA1\x11\x81\xA2\x07\x82\x01\x58\x20\xBA\x78" \
-    "\x16\xBF\x8F\x01\xCF\xEA\x41\x41\x40\xDE\x5D\xAE" \
-    "\x22\x23\xB0\x03\x61\xA3\x96\x17\x7A\x9C\xB4\x10" \
-    "\xFF\x61\xF2\x00\x15\xAD\x18\x18\x62\x66\x77\x0C" \
-    "\x00\x0D\x65\x30\x2E\x35\x2E\x31"
+    "\x03\xA1\x11\xA2\x07\x82\x01\x58\x20\xBA\x78\x16" \
+    "\xBF\x8F\x01\xCF\xEA\x41\x41\x40\xDE\x5D\xAE\x22" \
+    "\x23\xB0\x03\x61\xA3\x96\x17\x7A\x9C\xB4\x10\xFF" \
+    "\x61\xF2\x00\x15\xAD\x18\x18\x62\x66\x77\x0C\x00" \
+    "\x0D\x65\x30\x2E\x35\x2E\x31"
 
 /*
  * The fw+app set: as the fw-only set but the CoSWID is 135 bytes (58 87) and
- * its file array has two entries (11 82): "fw" as above, then
+ * its file is an array of two entries (11 82): "fw" as above, then
  *   {7: [1, h'<apphash>'], 24: "app"}   44 bytes.
  * 1 + 35 + 21 + 6 + 12 + 10 + 135 = 220.
  */

@@ -73,10 +73,12 @@ items, `tag-id` (0), `tag-version` (12), `software-name` (1) and `entity`
 image's version as text, which RFC 9393 section 2.3 requires of a tag that
 is neither `corpus`, `patch` nor `supplemental` (the evidence tag is none of
 them), and its `evidence` (3) item's `file`
-(17) becomes an array of `file-entry`, one per layer, each
+(17) holds one `file-entry` per layer, each
 `{hash (7): [1, h32], fs-name (24): name}`; hash algorithm 1 is `sha-256`
-in the Named Information registry. RFC 9393 allows a `file` item to be one
-entry or an array.
+in the Named Information registry. RFC 9393 section 2.9.2 types `file` as
+`one-or-more<file-entry>`, which section 2 defines as one bare entry or an
+array of at least two: an image with one layer sends its `file-entry` bare,
+an image with two or more sends the array, never an array of one.
 
 Appraisal against CoRIM: the image's firmware baseline manifest is a CoSWID
 with a `payload` (6) item listing the same files by the same fs-names and
@@ -175,7 +177,7 @@ layers, `"boot"`, `"fw"`, `"app"`:
 | measurements (273) wrapper | 10 | key 3 + array 1 + array 1 + content-format 258 3 + bstr head 2 |
 | CoSWID map head, tag-id (16-byte UUID), software-name `"tfw"` | 24 | 1 + (1 + 1 + 16) + (1 + 1 + 3) |
 | entity `{entity-name "tfw", role tag-creator}` | 11 | key 1 + map 1 + key 31 2 + 4 + key 33 2 + 1 |
-| evidence, file array head | 4 | key 3 1 + map 1 + key 17 1 + array 1 |
+| evidence, file array head | 4 | key 3 1 + map 1 + key 17 1 + array 1 (no array head for one layer: the entry is bare) |
 | file `"boot"` | 45 | map 1 + key 7 1 + array 1 + alg 1 + bstr head 2 + 32 + key 24 2 + tstr 1 + 4 |
 | file `"fw"` | 43 | as above with 2 characters |
 | file `"app"` | 44 | as above with 3 characters |

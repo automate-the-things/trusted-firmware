@@ -102,16 +102,19 @@ static void test_v3_oemid_is_pen_29377_and_hwmodel_the_callers(void)
 static void test_v3_length_heads_follow_the_layer_set(void)
 {
     /* 273: [[258, bstr]] with the CoSWID's length in its head, then the
-     * evidence file array's head: one entry, or two. */
+     * evidence file: RFC 9393's one-or-more<file-entry> is one bare entry or
+     * an array of at least two, so one layer is the file-entry's own map
+     * head (A2) and two are an array head (82) then A2. Never 81. */
     static const uint8_t wrap[] = { 0x19, 0x01, 0x11, 0x81, 0x82, 0x19, 0x01, 0x02, 0x58 };
     static const uint8_t file_head[] = { 0x03, 0xA1, 0x11 };
 
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, NULL));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(wrap, &buf[OFF_MEAS], sizeof wrap);
     TEST_ASSERT_EQUAL_HEX8(LEN_FW - OFF_MEAS - 10u, buf[OFF_MEAS + 9u]);
-    TEST_ASSERT_EQUAL_HEX8(0x5Bu, buf[OFF_MEAS + 9u]);
+    TEST_ASSERT_EQUAL_HEX8(0x5Au, buf[OFF_MEAS + 9u]);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(file_head, &buf[OFF_MEAS + 10u + 35u], sizeof file_head);
-    TEST_ASSERT_EQUAL_HEX8(0x81u, buf[OFF_MEAS + 10u + 38u]);
+    TEST_ASSERT_EQUAL_HEX8(0xA2u, buf[OFF_MEAS + 10u + 38u]);
+    TEST_ASSERT_EQUAL_HEX8(0x07u, buf[OFF_MEAS + 10u + 39u]);
 
     tfw_writer_init(&w, buf, (uint8_t)LEN_FW_APP);
     TEST_ASSERT_EQUAL(TFW_OK, encode_v3(&w, APPHASH));
@@ -119,6 +122,8 @@ static void test_v3_length_heads_follow_the_layer_set(void)
     TEST_ASSERT_EQUAL_HEX8(LEN_FW_APP - OFF_MEAS - 10u, buf[OFF_MEAS + 9u]);
     TEST_ASSERT_EQUAL_HEX8(0x87u, buf[OFF_MEAS + 9u]);
     TEST_ASSERT_EQUAL_HEX8(0x82u, buf[OFF_MEAS + 10u + 38u]);
+    TEST_ASSERT_EQUAL_HEX8(0xA2u, buf[OFF_MEAS + 10u + 39u]);
+    TEST_ASSERT_EQUAL_UINT(LEN_FW + 1u + 44u, LEN_FW_APP);
 }
 
 static void test_v3_keeps_the_ueid(void)
