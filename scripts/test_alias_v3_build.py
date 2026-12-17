@@ -88,7 +88,8 @@ class AliasV3BuildTest(unittest.TestCase):
             ref = f.read()
         tag_id, version = ref_coswid.read_id_header(self._header(d))
         self.assertNotEqual(bytes(16), tag_id)
-        self.assertEqual("0.4.0-alpha", version)
+        with open(os.path.join(_REPO, "VERSION"), encoding="utf-8") as f:
+            self.assertEqual(f.read().strip(), version, "the default is not the VERSION file's")
         meas = subprocess.run(
             [sys.executable, "-B", os.path.join(_REPO, "scripts", "fwhash.py"),
              "--base", "0", "--size", "262144", hexfile],
