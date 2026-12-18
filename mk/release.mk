@@ -139,13 +139,19 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# absent, checked under the lock before the old manifest is removed, and
 	@# each rename names its destination as an exact file (mv -T, review
 	@# #1659): a directory or a symbolic link at a release path fails the run,
-	@# never takes the file inside it.
+	@# never takes the file inside it. An image of no bytes is refused before
+	@# anything is written beside the release (review #1659): tfw-boot refuses
+	@# one, so a manifest naming it would describe nothing a device can boot.
+	@# Each source and destination is its own quoted argument to the checks
+	@# and the permission step, never a pair split at a character a release
+	@# path can hold (review #1659: REL_DIR=/srv/releases:nightly).
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
 	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); \
 	 trap 'rm -f "$$tb" "$$tj"' EXIT; \
 	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image "$$tb" $(TARGET).hex) || exit 1; \
 	 set -- $$meas; fwhash=$$1; img_len=$$2; \
 	 [[ "$$img_len" =~ ^[0-9]+$$ ]] || { echo "provenance: fwhash.py gave no image length: '$$meas'"; exit 1; }; \
+	 [ "$$img_len" -gt 0 ] || { echo "provenance: fwhash.py measured an empty image: tfw-boot refuses one (boot/boot_image.c), so no manifest names it"; exit 1; }; \
 	 if [ "$$img_len" -gt "$(FWHASH_SIZE)" ]; then \
 	   echo "provenance: $(TARGET).hex measures $$img_len bytes,"; \
 	   echo "  past this board's $(FWHASH_SIZE)-byte application region -- a non-application"; \
@@ -192,13 +198,11 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 exec 9>>"$(REL_DIR)/.$(REL_NAME).lock"; \
 	 python3 -B -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; \
 	 m=$$(printf '%o' $$(( 0666 & ~0$$(umask) ))); \
-	 for p in "$$tb:$$rel.bin" "$$tj:$$rel.json"; do \
-	   if [ -L "$${p#*:}" ] || { [ -e "$${p#*:}" ] && [ ! -f "$${p#*:}" ]; }; then \
-	     echo "provenance: $${p#*:} is not a regular file: nothing published"; exit 1; fi; \
-	 done; \
-	 for p in "$$tb:$$rel.bin" "$$tj:$$rel.json"; do \
-	   if [ -e "$${p#*:}" ]; then chmod --reference="$${p#*:}" "$${p%%:*}"; else chmod "$$m" "$${p%%:*}"; fi; \
-	 done; \
+	 regular() { if [ -L "$$1" ] || { [ -e "$$1" ] && [ ! -f "$$1" ]; }; then \
+	   echo "provenance: $$1 is not a regular file: nothing published"; exit 1; fi; }; \
+	 keepmode() { if [ -e "$$2" ]; then chmod --reference="$$2" "$$1"; else chmod "$$m" "$$1"; fi; }; \
+	 regular "$$rel.bin"; regular "$$rel.json"; \
+	 keepmode "$$tb" "$$rel.bin"; keepmode "$$tj" "$$rel.json"; \
 	 rm -f "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
