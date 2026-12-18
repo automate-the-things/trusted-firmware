@@ -606,8 +606,8 @@ ALIAS_V3_LOCKED_MAKE = TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts
   '$(ALIAS_V3_LOCK)' $(MAKE) --no-print-directory
 ifneq ($(TFW_ALIAS_V3_LOCKED),$(ALIAS_V3_LOCK))
 ALIAS_V3_OUTER := 1
-.PHONY: firmware coswid-ref flash provenance-one size-check
-firmware coswid-ref flash provenance-one size-check:
+.PHONY: firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs
+firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs:
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 $(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) firmware

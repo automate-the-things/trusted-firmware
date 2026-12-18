@@ -11,6 +11,7 @@
 
 import fcntl
 import glob
+import hashlib
 import json
 import os
 import shutil
@@ -688,7 +689,7 @@ class AliasV3BuildTest(unittest.TestCase):
         for goal, var, want in (
                 ("flash", "ARCH_FLASH=" + held + "touch " + flashed, flashed),
                 ("provenance-one", "FWHASH=" + held + "python3 -B scripts/fwhash.py",
-                 os.path.join(self.build, "release", "atmega2560-auto.json")),
+                 self._release("ALIAS_UCCS_V3=1") + ".json"),
                 ("size-check", "ARCH_SIZE=" + held + "avr-size", None)):
             with self.subTest(goal=goal):
                 p = self._make(goal, _BOARD, "ALIAS_UCCS_V3=1", var, "SOURCE_COMMIT=" + "1" * 40)
@@ -704,7 +705,8 @@ class AliasV3BuildTest(unittest.TestCase):
         flashed = os.path.join(self.build, "flashed")
         manifest = os.path.join(self.build, "release", "atmega2560-auto.json")
         for v3 in ("0", "1"):
-            for goal, out in (("flash", flashed), ("provenance-one", manifest)):
+            published = self._release("ALIAS_UCCS_V3=" + v3) + ".json"
+            for goal, out in (("flash", flashed), ("provenance-one", published)):
                 with self.subTest(v3=v3, goal=goal):
                     p = self._make(goal, _BOARD, "ALIAS_UCCS_V3=" + v3, "RAM_BUDGET=1",
                                    "ARCH_FLASH=touch " + flashed,
@@ -716,6 +718,32 @@ class AliasV3BuildTest(unittest.TestCase):
         for goal, out in (("flash", flashed), ("provenance-one", manifest)):
             self._make(goal, _BOARD, "ARCH_FLASH=touch " + flashed, "SOURCE_COMMIT=" + "1" * 40)
             self.assertTrue(os.path.exists(out), out)
+
+    def test_each_variant_publishes_and_signs_its_own_release_files(self):
+        # Review #1645 round 7: a version 3 image's release files name its
+        # claims version and its variant, so a v1 build, a v3 build and a
+        # second v3 variant of one board and tier never overwrite one
+        # another's manifest or .bin, and suit-tbs signs the .bin of the
+        # variant it was asked for. A version 1 image keeps its path.
+        builds = (("ALIAS_UCCS_V3=0",), ("ALIAS_UCCS_V3=1",),
+                  ("ALIAS_UCCS_V3=1", "FW_UECC_OPT=0"))
+        names = [self._release(*args) for args in builds]
+        self.assertEqual(os.path.join(self.build, "release", "atmega2560-auto"), names[0])
+        self.assertIn("-uccs-v3-", names[1])
+        self.assertEqual(3, len(set(names)), names)
+        for args, name in zip(builds, names):
+            with self.subTest(args=args):
+                self._make("suit-tbs", _BOARD, *args, "IMAGE_VERSION=1",
+                           "SOURCE_COMMIT=" + "1" * 40)
+                for ext in (".json", ".bin", ".suit-tbs"):
+                    self.assertTrue(os.path.exists(name + ext), name + ext)
+        digests = set()
+        for name in names:
+            with open(name + ".json") as f:
+                digests.add(json.load(f)["fwhash_sha256"])
+            with open(name + ".bin", "rb") as f:
+                self.assertIn(hashlib.sha256(f.read()).hexdigest(), digests, name)
+        self.assertEqual(3, len(digests), "two variants published one image")
 
     def test_the_manifest_carries_the_builds_version(self):
         # Review #1645 round 7: the manifest's version is the VERSION the
