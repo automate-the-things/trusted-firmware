@@ -330,7 +330,10 @@ def write_if_changed(path, data):
     entry itself is checked (lstat), so a symbolic link is refused too, a
     dangling one included (review #1645 round 5): a link to matching bytes
     would publish whatever its referent later holds, and a dangling one is
-    not an absent destination. The read does not follow a link either."""
+    not an absent destination. The read does not follow a link either.
+    The temporary mkstemp makes is mode 0600, so it is given the replaced
+    file's permission bits, or 0o666 less the umask for a new file (review
+    #1655): a replaced reference keeps the read access others had."""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -345,9 +348,16 @@ def write_if_changed(path, data):
                 return
     except FileNotFoundError:
         pass
+    if st is not None:
+        mode = stat.S_IMODE(st.st_mode)
+    else:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
     fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp",
                                dir=os.path.dirname(path) or ".")
     try:
+        os.fchmod(fd, mode)
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.replace(tmp, path)
