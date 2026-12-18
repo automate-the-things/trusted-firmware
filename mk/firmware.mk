@@ -595,10 +595,12 @@ ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_L
 # the driver, objcopy and the programs the driver runs (lto1, lto-wrapper,
 # collect2, ld) by content, so one replaced in place with the same --version
 # text moves the tag-id as it moves the image it measures (review #1661 round
-# 9). Each program is the one the link runs (review #1659): asked of the
-# driver with every option the link passes it, FW_LDFLAGS and TFM_NS_LIBS (a
-# -B prefix in either), a bare name it
-# answers resolved through PATH; one the build runs that cannot be found
+# 9). The driver and objcopy are each every program their command names
+# (TOOL_DIGESTS, review #1659): a launcher (ccache, env) and the tool it runs.
+# Each program the driver runs is the one the link runs (review #1659): asked
+# of the driver with every option the link passes it, FW_LDFLAGS and
+# TFM_NS_LIBS (a -B prefix in either), a bare name it answers resolved through
+# PATH; one the build runs that cannot be found
 # (collect2 and ld always, lto1 and lto-wrapper under -flto) fails the build.
 # A bare -specs or --specs, whose file is the next word, is refused.
 ALIAS_V3_SPEC_FLAGS = $(FW_CFLAGS) $(FW_LDFLAGS) $(TFM_NS_LIBS) $(APP_FW_CFLAGS)
@@ -761,12 +763,13 @@ $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 # text, yet it changes what the objects compile to. One whose target sets
 # STAMP_TOOL (a command) also holds the digest of the file that command
 # resolves to (review #1661), so a tool replaced in place at the same path
-# (objcopy) rewrites the stamp.
+# (objcopy) rewrites the stamp; of a multiword command (a launcher such as
+# ccache or env before the tool), every program it names (TOOL_DIGESTS).
 define FLAGS_STAMP
 @mkdir -p $(dir $@)
 @t=$$(mktemp $@.XXXXXX) && \
  { { printf '%s\n' "$$TFW_STAMP_FLAGS" && $(if $(STAMP_SPECS),$(call SPECS_DIGESTS,$(STAMP_SPECS)),:) && \
-     $(if $(STAMP_TOOL),( p=$$(command -v $(STAMP_TOOL)) && [ -f "$$p" ] && sha256sum "$$p" ),:); } > "$$t" || \
+     $(if $(STAMP_TOOL),$(call TOOL_DIGESTS,tool,$(STAMP_TOOL)),:); } > "$$t" || \
    { rm -f "$$t"; echo "$@: could not identify $(or $(STAMP_TOOL),the GCC driver's specs files)" >&2; exit 1; }; } && \
  if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 endef
@@ -779,6 +782,15 @@ endef
 # file it cannot read).
 define SPECS_READ
 ( o=$$(LC_ALL=C $(ARCH_CC) $(foreach v,$(1),$($(v))) -### -x c /dev/null -o /dev/null 2>&1) || { printf '%s\n' "$$o" >&2; exit 1; }; while IFS= read -r l; do case "$$l" in "Reading specs from "*) printf '%s\n' "$${l#Reading specs from }";; esac; done <<< "$$o" )
+endef
+# $(call TOOL_DIGESTS,LABEL,COMMAND): a shell command printing "LABEL DIGEST"
+# for the file each word of COMMAND that names a program resolves to (review
+# #1659): a multiword command's launcher (ccache, env) and the program it runs
+# are both digested, never the launcher alone. A word that is an option or an
+# assignment (VAR=value), or that names no file, is skipped; a command that
+# names no program at all fails. Only the digest is printed, never the path.
+define TOOL_DIGESTS
+( set -f; n=0; for w in $(2); do case "$$w" in -*|*=*) continue;; esac; p=$$(command -v "$$w") || continue; case "$$p" in */*) [ -f "$$p" ] || continue;; *) continue;; esac; d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' '$(1)' "$${d%% *}"; n=$$((n+1)); done; [ "$$n" -gt 0 ] || { echo "cannot find the program of $(1): $(2)" >&2; exit 1; } )
 endef
 # $(call SPECS_DIGESTS,VARS): the sha256sum of each file SPECS_READ names.
 define SPECS_DIGESTS
@@ -896,7 +908,7 @@ $(FW_LDFLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 $(FW_HEX_FLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
 $(FW_HEX_FLAGS_STAMP): STAMP_SPECS =
-$(FW_HEX_FLAGS_STAMP): STAMP_TOOL = $(firstword $(ARCH_OBJCOPY))
+$(FW_HEX_FLAGS_STAMP): STAMP_TOOL = $(ARCH_OBJCOPY)
 $(FW_HEX_FLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 else
@@ -940,13 +952,11 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	   $(ALIAS_V3_ID_OBJS) $(TFM_NS_LIBS) > "$$work/link" 2>&1 || \
 	   { echo "the probe link of $(ALIAS_V3_ID_H) failed:" >&2; cat "$$work/link" >&2; exit 1; }; \
 	 { LC_ALL=C $(ARCH_CC) --version; LC_ALL=C $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
-	 for n in cc objcopy lto1 lto-wrapper collect2 ld; do \
-	   case $$n in \
-	     cc) p=$$(command -v $(firstword $(ARCH_CC))) || p=;; \
-	     objcopy) p=$$(command -v $(firstword $(ARCH_OBJCOPY))) || p=;; \
-	     *) p=$$(LC_ALL=C $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS) -print-prog-name=$$n 2>/dev/null) || p=; \
-	        case "$$p" in */*) ;; ?*) p=$$(command -v "$$p") || p=;; esac;; \
-	   esac; \
+	 { $(call TOOL_DIGESTS,cc,$(ARCH_CC)) && $(call TOOL_DIGESTS,objcopy,$(ARCH_OBJCOPY)); } >> "$$work/tools" || \
+	   { echo "$@: cannot find the driver or the objcopy the build runs" >&2; exit 1; }; \
+	 for n in lto1 lto-wrapper collect2 ld; do \
+	   p=$$(LC_ALL=C $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS) -print-prog-name=$$n 2>/dev/null) || p=; \
+	   case "$$p" in */*) ;; ?*) p=$$(command -v "$$p") || p=;; esac; \
 	   if [ ! -f "$$p" ]; then \
 	     case $$n in lto1|lto-wrapper) $(if $(findstring -flto,$(FW_LDFLAGS) $(TFM_NS_LIBS)),,continue);; esac; \
 	     echo "$@: cannot find the $$n the build runs" >&2; exit 1; \

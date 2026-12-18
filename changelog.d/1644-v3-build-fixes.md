@@ -39,4 +39,10 @@
   - The version-3 tag-id holds the digests of the compiler driver, objcopy, lto1, lto-wrapper, collect2 and ld, so a tool replaced in place with the same `--version` text moves it. A toolchain file outside the checkout (a GCC specs file) is named by its path under the toolchain's root, so one toolchain at two install paths gives one tag-id.
   - `ref_coswid.py` no longer has a `--header-version` mode. `provenance-one` reads the id header's version through the generator's own `read_id_header` parser.
   - A removal that fails in the version-1 and version-2 cleanup fails the build, so it never reports success beside a stale reference or header; only a headers directory that still holds another file is let be.
+
+  Review round 11 (#1665):
+  - A version-3 variant names its application last, so an application named `demo-uecc0` and one named `demo` built with `FW_UECC_OPT=0` no longer share a directory or release name.
+  - `provenance-one` refuses an empty image, and a colon in `REL_DIR` no longer makes its permission step address another path.
+  - The programs the tag-id digests are asked of the driver with `TFM_NS_LIBS` too, so a `-B` there selects the `ld` digested.
+  - The HEX stamp and the tag-id digest every program a multiword `ARCH_OBJCOPY` or `ARCH_CC` names (`env TOOL`, `ccache CC`), not the launcher alone.
 - **Version-3 certificate heads follow the version's length (#1644).** Each DER head around the version-3 claims set now takes the form its length needs: the 81 form up to 255 bytes, the 82 form from 256. The build computes the forms into `alias_v3_layout.h`, and the template asserts each one against its length. Before this fix, a longer `VERSION` produced the wrong DER heads. `VERSION` is 1 to 255 letters, digits and `. + _ -`. The claims set's length is 16 bits, and the template copies it in two 8-bit steps, at most 510 bytes. The longest version, 255 characters with `app`, makes 472. Under `fw` alone the build refuses the 26- and 29-character versions, where the software root's extra byte would change a head's form.
