@@ -800,7 +800,14 @@ class AliasV3BuildTest(unittest.TestCase):
                 seen.append(f.read())
         self.assertNotEqual(seen[0], seen[1], "the objcopy env's PATH finds left the old conversion")
         self.assertEqual(seen[0], seen[2], "the old objcopy left the new conversion")
-        for form in ("env -i tfw-objcopy", "env -u PATH tfw-objcopy", "env -S tfw-objcopy"):
+        # Review #1659 round 13: env's long options with "=" are options,
+        # not assignments, short ones are read letter by letter, and the
+        # program env runs must resolve: "env --chdir=DIR ./tool" runs
+        # DIR's tool, which the stamp would otherwise never digest.
+        for form in ("env -i tfw-objcopy", "env -u PATH tfw-objcopy", "env -S tfw-objcopy",
+                     "env --chdir=%s ./tfw-objcopy" % bindir, "env -vC%s ./tfw-objcopy" % bindir,
+                     "env --split-string=tfw-objcopy", "env --unset=PATH tfw-objcopy",
+                     "env -vuPATH tfw-objcopy", "env ./tfw-objcopy"):
             with self.subTest(form=form):
                 p = self._make("firmware", _BOARD, "ARCH_OBJCOPY=" + form, ok=False)
                 self.assertNotEqual(0, p.returncode)
