@@ -936,6 +936,28 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertNotEqual(seen[0], seen[1], "an edited --add-section file left the old conversion")
         self.assertNotEqual(seen[1], seen[2], "an edited response file left the old conversion")
 
+    def test_the_hex_follows_a_quoted_file_in_a_response_file(self):
+        # Review #1659 round 13: objcopy splits an @FILE's text as binutils
+        # does, quotes and backslashes included, so a payload whose name
+        # holds a space is one file; an edit to it alone, the response file
+        # the same, converts the ELF again.
+        data = os.path.join(self.build, "extra payload.bin")
+        resp = os.path.join(self.build, "hex.rsp")
+        with open(resp, "w") as f:
+            f.write("--add-section '.tfwx=%s' --set-section-flags .tfwx=alloc,load,contents "
+                    "--change-section-address .tfwx=0xff00\n" % data)
+        flags = "FW_HEX_FLAGS=-O ihex -R .eeprom @%s" % resp
+        hex_path = os.path.join(self._make("firmware-dir", _BOARD).stdout.strip(),
+                                "trusted-firmware.hex")
+        seen = []
+        for body in ("one", "two"):
+            with open(data, "w") as f:
+                f.write(body)
+            self._make("firmware", _BOARD, flags)
+            with open(hex_path) as f:
+                seen.append(f.read())
+        self.assertNotEqual(seen[0], seen[1], "an edited quoted payload left the old conversion")
+
     def test_an_edited_conversion_input_moves_the_tag_id(self):
         # Review #1659 round 13: a payload objcopy adds inside the slot is
         # in the image, so an edit to it, the flags' text the same, gives

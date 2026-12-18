@@ -811,9 +811,12 @@ endef
 # $(call FILE_DIGESTS,WORDS): the sha256sum of each file a word of WORDS
 # names: the word itself, the word after a leading @, or what follows its
 # first or its last "=" (--add-section NAME=FILE, --strip-symbols=FILE); an
-# @FILE's own words likewise, as the tool reads them, eight files deep at most.
+# @FILE's own words likewise, eight files deep at most, split as the tool
+# splits them (scripts/file_digests.py, libiberty's buildargv; review #1659
+# round 13): quotes group and a backslash escapes, so a quoted name with a
+# space is the one file objcopy reads, not two words that name none.
 define FILE_DIGESTS
-( set -f; f() { local l=$$1 w c; [ "$$l" -lt 8 ] || { echo "response files nested deeper than 8" >&2; return 1; }; shift; for w in "$$@"; do for c in "$$w" "$${w#@}" "$${w#*=}" "$${w##*=}"; do [ -f "$$c" ] || continue; sha256sum -- "$$c" || return 1; case "$$w" in @*) if [ "$$c" = "$${w#@}" ]; then f $$((l+1)) $$(cat -- "$$c") || return 1; fi;; esac; done; done; }; f 0 $(1) )
+( set -f; python3 -B scripts/file_digests.py $(1) )
 endef
 # $(call SPECS_DIGESTS,VARS): the sha256sum of each file SPECS_READ names.
 define SPECS_DIGESTS
