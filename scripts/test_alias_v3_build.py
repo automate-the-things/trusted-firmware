@@ -1470,8 +1470,6 @@ class AliasV3BuildTest(unittest.TestCase):
                 "    if mode == 'empty':\n        data = b''\n"
                 "    elif mode == 'short':\n        data = data[:-1]\n"
                 "    elif mode == 'flip':\n        data = bytes([data[0] ^ 1]) + data[1:]\n"
-                "    elif mode == 'swap' and '.rel-bin.' in p:\n"
-                "        open(os.environ['TFW_TEST_REL'] + '.bin', 'wb').write(b'other build\\n')\n"
                 "    open(p, 'wb').write(data)\n"
                 "sys.stdout.write(r.stdout)\n" % os.path.join(_REPO, "scripts", "fwhash.py"))
         return "FWHASH=python3 -B " + path
@@ -1578,26 +1576,52 @@ class AliasV3BuildTest(unittest.TestCase):
         # Review #1659: a build with another BUILD_DIR that publishes the
         # same release name between this build's provenance-one and its
         # signing step fails the step, which writes no signing bytes for the
-        # other build's image; with no such publication it signs.
-        fw = self._fwhash_shim()
+        # other build's image; with no such publication it signs. Round 13:
+        # so does a version 1 or 2 build with other flags that replaces the
+        # HEX itself and publishes its image: the step compares the .bin with
+        # the bytes this run's provenance-one published, never with an image
+        # read again from the HEX. The swap runs where the signing tool is
+        # compiled, after provenance-one and before the step's comparison.
+        other = b"other build\n"
+        rec = bytes([len(other), 0, 0, 0]) + other
+        other_hex = ":%s%02X\n:00000001FF\n" % (rec.hex().upper(), (-sum(rec)) & 0xFF)
+        cc = os.path.join(self.build, "swap-cc")
+        with open(cc, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "case \"$TFW_TEST_SWAP\" in *hex*) printf '%s' \"$TFW_TEST_HEXTEXT\" > \"$TFW_TEST_HEX\";; esac\n"
+                    "case \"$TFW_TEST_SWAP\" in ?*) printf 'other build\\n' > \"$TFW_TEST_REL.bin\";; esac\n"
+                    "exec cc \"$@\"\n")
+        os.chmod(cc, 0o755)
+        tools = os.path.join(self.build, "tools")
         for v3 in ("0", "1"):
-            rel = self._release("ALIAS_UCCS_V3=" + v3)
+            v = "ALIAS_UCCS_V3=" + v3
+            rel = self._release(v)
+            hex_path = os.path.join(self._make("firmware-dir", _BOARD, v).stdout.strip(),
+                                    "trusted-firmware.hex")
             for goal, ext in (("suit-tbs", ".suit-tbs"), ("image-tbs", ".tbs")):
-                with self.subTest(v3=v3, goal=goal):
-                    args = (goal, _BOARD, "ALIAS_UCCS_V3=" + v3, "IMAGE_VERSION=1",
-                            "SOURCE_COMMIT=" + "1" * 40, fw)
-                    if os.path.exists(rel + ext):
-                        os.remove(rel + ext)
-                    p = self._make(*args, env={"TFW_TEST_IMG": "swap", "TFW_TEST_REL": rel},
-                                   ok=False)
-                    self.assertNotEqual(0, p.returncode)
-                    self.assertIn("is not this build's image", p.stdout + p.stderr)
-                    self.assertFalse(os.path.exists(rel + ext), "signing bytes were written")
-                    self._make(*args)
-                    with open(rel + ".bin", "rb") as f:
-                        digest = hashlib.sha256(f.read()).digest()
-                    with open(rel + (ext if ext == ".tbs" else ".suit-manifest"), "rb") as f:
-                        self.assertIn(digest, f.read())
+                for swap in ("bin", "bin+hex"):
+                    with self.subTest(v3=v3, goal=goal, swap=swap):
+                        args = (goal, _BOARD, v, "IMAGE_VERSION=1", "SOURCE_COMMIT=" + "1" * 40,
+                                "HOST_CC=" + cc)
+                        for p in (rel + ext, hex_path):
+                            if os.path.exists(p):
+                                os.remove(p)
+                        shutil.rmtree(tools, ignore_errors=True)
+                        p = self._make(*args, ok=False, env={
+                            "TFW_TEST_SWAP": swap, "TFW_TEST_REL": rel, "TFW_TEST_HEX": hex_path,
+                            "TFW_TEST_HEXTEXT": other_hex})
+                        self.assertNotEqual(0, p.returncode)
+                        self.assertIn("is not this build's image", p.stdout + p.stderr)
+                        self.assertFalse(os.path.exists(rel + ext), "signing bytes were written")
+                        self.assertEqual([], glob.glob(os.path.join(os.path.dirname(hex_path),
+                                                                    "*.sign-*")),
+                                         "the step left its kept image")
+                        os.remove(hex_path)
+                        self._make(*args)
+                        with open(rel + ".bin", "rb") as f:
+                            digest = hashlib.sha256(f.read()).digest()
+                        with open(rel + (ext if ext == ".tbs" else ".suit-manifest"), "rb") as f:
+                            self.assertIn(digest, f.read())
 
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses

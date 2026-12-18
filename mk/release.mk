@@ -145,6 +145,10 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# Each source and destination is its own quoted argument to the checks
 	@# and the permission step, never a pair split at a character a release
 	@# path can hold (review #1659: REL_DIR=/srv/releases:nightly).
+	@# Run for a signing step (mk/suit.mk's REL_SIGN_KEEP, review #1659 round
+	@# 13), it copies the .bin it published to the step's own name while it
+	@# still holds the release name's lock: the step signs those bytes, never
+	@# an image read again from a HEX another build may have replaced since.
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
 	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); \
 	 trap 'rm -f "$$tb" "$$tj"' EXIT; \
@@ -203,7 +207,8 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 keepmode() { if [ -e "$$2" ]; then chmod --reference="$$2" "$$1"; else chmod "$$m" "$$1"; fi; }; \
 	 regular "$$rel.bin"; regular "$$rel.json"; \
 	 keepmode "$$tb" "$$rel.bin"; keepmode "$$tj" "$$rel.json"; \
-	 rm -f "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"
+	 rm -f "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"$(if $(REL_SIGN_KEEP),; \
+	 cp -f "$$rel.bin" '$(REL_SIGN_KEEP)')
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
 
