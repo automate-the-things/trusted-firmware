@@ -401,15 +401,20 @@ class AliasV3BuildTest(unittest.TestCase):
                            "tfw-ld: ; @echo '$(FW_LDFLAGS)'", "tfw-ld").stdout.strip()
         d = os.path.join(self.build, "prefix")
         os.makedirs(d)
-        ids = []
-        for note in ("one", "two", "one"):
-            with open(os.path.join(d, "ld.new"), "w") as f:
-                f.write("#!/bin/sh\n# %s\nexec %s \"$@\"\n" % (note, real))
-            os.chmod(os.path.join(d, "ld.new"), 0o755)
-            os.replace(os.path.join(d, "ld.new"), os.path.join(d, "ld"))
-            ids.append(self._tag_id("FW_LDFLAGS=" + flags + " -B" + d + "/"))
-        self.assertNotEqual(ids[0], ids[1], "an ld under a -B prefix replaced in place kept the tag-id")
-        self.assertEqual(ids[0], ids[2])
+        # The prefix through the link's flags, or through TFM_NS_LIBS, which
+        # the link passes to the driver too.
+        for var in (("FW_LDFLAGS=" + flags + " -B" + d + "/",), ("TFM_NS_LIBS=-B" + d + "/",)):
+            ids = []
+            for note in ("one", "two", "one"):
+                with open(os.path.join(d, "ld.new"), "w") as f:
+                    f.write("#!/bin/sh\n# %s\nexec %s \"$@\"\n" % (note, real))
+                os.chmod(os.path.join(d, "ld.new"), 0o755)
+                os.replace(os.path.join(d, "ld.new"), os.path.join(d, "ld"))
+                ids.append(self._tag_id(*var))
+            with self.subTest(var=var[0].split("=")[0]):
+                self.assertNotEqual(ids[0], ids[1],
+                                    "an ld under a -B prefix replaced in place kept the tag-id")
+                self.assertEqual(ids[0], ids[2])
 
     def test_objcopy_replaced_in_place_moves_the_tag_id(self):
         # Review #1661 round 9: the identity holds the digest of the objcopy
