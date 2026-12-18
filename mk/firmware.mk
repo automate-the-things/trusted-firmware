@@ -825,7 +825,11 @@ $(APP_FW_CONFIG): FORCE
 # digests of the GCC specs files the driver reads with them (review #1661).
 $(APP_FW_CFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
 $(APP_FW_CFLAGS_STAMP): STAMP_SPECS = APP_FW_CFLAGS
+# Under ALIAS_UCCS_V3=1 the application's flags are held to the identity's
+# refusal of a response file here, before any application object compiles
+# (review #1661), as each firmware object's are in its own stamp.
 $(APP_FW_CFLAGS_STAMP): FORCE
+	$(if $(and $(filter 1,$(ALIAS_UCCS_V3)),$(findstring @,$(APP_FW_CFLAGS))),$(error ALIAS_UCCS_V3=1: APP_FW_CFLAGS: an "@" (a response file) in the flags the application's objects compile with: a response file's options reach the compiler, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
 	$(FLAGS_STAMP)
 
 $(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP) $(FW_CC_ID)
