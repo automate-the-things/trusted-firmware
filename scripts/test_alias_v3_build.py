@@ -206,6 +206,21 @@ class AliasV3BuildTest(unittest.TestCase):
         p = self._make(obj.replace("uccs-v3/", ""), _BOARD, "ARCH_UECC_CFLAGS=@uecc.rsp", ok=False)
         self.assertNotIn('an "@"', p.stdout + p.stderr)
 
+    def test_a_response_file_in_the_apps_flags_is_refused_before_it_compiles(self):
+        # Review #1661: the application's flags stamp refuses an "@" in
+        # APP_FW_CFLAGS, so an application object asked for by name, or a
+        # whole build, never compiles with a response file.
+        app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"), "APP_CFLAGS=@app.rsp")
+        d = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1", *app).stdout.strip()
+        obj = os.path.join(d, "app", "example.o")
+        for target in (obj, "firmware"):
+            with self.subTest(target=target):
+                p = self._make(target, _BOARD, "ALIAS_UCCS_V3=1", *app, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn('ALIAS_UCCS_V3=1: APP_FW_CFLAGS: an "@"', p.stdout + p.stderr)
+                self.assertFalse(os.path.exists(obj))
+                self.assertFalse(os.path.exists(os.path.join(d, "app", "cflags.txt")))
+
     def test_coswid_ref_leaves_a_destination_that_is_not_a_regular_file(self):
         # Review #1645 round 5: the writer refuses a FIFO or a symbolic link
         # at the reference's path, and make coswid-ref then fails without
