@@ -26,4 +26,13 @@
   - `tfwprov` is written to its absolute path, so an absolute `BUILD_DIR` no longer puts it inside the tree.
   - A replaced reference keeps its permission bits, and a new one is `0666` less the umask, not `0600` (#1655).
   - Under `make -e`, `VERSION` and `APP_EVIDENCE_REF` from the environment are pinned to their literal text too, so a Make function in them never runs (#1655).
+
+  Review of #1659:
+  - On an ordinary build the application's own `APP_EVIDENCE_REF` (its `app.mk`) wins over one in the environment again; only under `make -e` does the environment's, pinned to its literal text, outrank it.
+  - `provenance-one` writes the release `.bin` and its manifest beside their names and publishes both only once every reading succeeded, so a failed reading never leaves a new `.bin` beside an old manifest.
+  - The flash reading takes only digits in both columns of `size`'s table; a malformed, short or empty table is refused, never read as zero.
+  - The version-1 and version-2 cleanup fails, naming the file, when it cannot remove a stale reference or header.
+  - Under `ALIAS_UCCS_V3=1` an `@` in the application's compile flags is refused before any application object compiles.
+  - A GCC specs file a compile or link names is in that step's flags stamp by its bytes, so editing it recompiles or relinks what reads it; it is found by GCC itself (`-print-file-name`) with the flags that name it, for the stamp and the tag-id alike.
+  - The HEX's stamp holds objcopy's `--version` text and its digest, so an objcopy upgraded in place at the same path converts the ELF again.
 - **Version-3 certificate heads follow the version's length (#1644).** Each DER head around the version-3 claims set now takes the form its length needs: the 81 form up to 255 bytes, the 82 form from 256. The build computes the forms into `alias_v3_layout.h`, and the template asserts each one against its length. Before this fix, a longer `VERSION` produced the wrong DER heads. `VERSION` is 1 to 255 letters, digits and `. + _ -`. The claims set's length is 16 bits, and the template copies it in two 8-bit steps, at most 510 bytes. The longest version, 255 characters with `app`, makes 472. Under `fw` alone the build refuses the 26- and 29-character versions, where the software root's extra byte would change a head's form.
