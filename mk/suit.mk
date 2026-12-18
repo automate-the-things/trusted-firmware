@@ -17,6 +17,17 @@ $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_pr
 
 # Under ALIAS_UCCS_V3=1, outside the image's lock, suit-tbs and image-tbs run again under it
 # (mk/firmware.mk): the release .bin provenance-one writes and the bytes they sign are one build's.
+# The release name's lock (mk/release.mk's provenance-one) is another lock: two builds with two
+# BUILD_DIRs but one REL_DIR hold two image locks, and one can publish its .bin between the
+# other's provenance-one and its signing step (review #1659). So each signing step writes this
+# build's image again from its own HEX (fwhash.py --write-image, the bytes provenance-one
+# published), takes the release name's lock, and signs only while the published .bin is those
+# bytes; one another build published since fails the step, which writes nothing. The lock is
+# held until the step's outputs are written, so no publication lands between the check and them.
+SUIT_REL_BIN_LOCKED = set -e; tb=$$(mktemp "$(TARGET).rel-bin.XXXXXX"); trap 'rm -f "$$tb"' EXIT; \
+  $(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image "$$tb" $(TARGET).hex > /dev/null; \
+  exec 9>>"$(REL_DIR)/.$(REL_NAME).lock"; python3 -B -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; \
+  cmp -s "$$tb" "$(SUIT_OUT).bin" || { echo "$@: $(SUIT_OUT).bin is not this build's image: another build published it after this one; run make $@ again"; exit 1; }
 ifeq ($(ALIAS_V3_OUTER),)
 suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	@if [ -z "$(IMAGE_VERSION)" ]; then \
@@ -24,7 +35,8 @@ suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	  echo "  The manifest's sequence number must equal it, or the device refuses the image."; \
 	  exit 1; \
 	fi
-	@$(SUIT_EMIT_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(SUIT_OUT).suit-manifest $(SUIT_OUT).suit-tbs
+	@$(SUIT_REL_BIN_LOCKED); \
+	 $(SUIT_EMIT_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(SUIT_OUT).suit-manifest $(SUIT_OUT).suit-tbs
 	@echo "  $(SUIT_OUT).suit-manifest"
 	@echo "  $(SUIT_OUT).suit-tbs"
 endif
@@ -66,7 +78,8 @@ image-tbs: image-seal-row provenance-one $(IMAGE_SEAL_BIN)
 	  echo "image-tbs: name the image version: IMAGE_VERSION=<n>, at or above the device's floor."; \
 	  exit 1; \
 	fi
-	@$(IMAGE_SEAL_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(IMAGE_FLAGS) $(SUIT_OUT).tbs
+	@$(SUIT_REL_BIN_LOCKED); \
+	 $(IMAGE_SEAL_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(IMAGE_FLAGS) $(SUIT_OUT).tbs
 	@echo "  $(SUIT_OUT).tbs"
 endif
 

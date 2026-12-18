@@ -133,6 +133,13 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# and opens the two files across a publication can still read one from
 	@# each side of it. A replaced file keeps its permission bits, a new one
 	@# gets 0666 less the umask, as a replaced reference does.
+	@# The image fwhash.py wrote is held to the length and digest it reported
+	@# (review #1659), so a tool that prints good fields over an empty or a
+	@# partial file publishes nothing. Each destination is a regular file or
+	@# absent, checked under the lock before the old manifest is removed, and
+	@# each rename names its destination as an exact file (mv -T, review
+	@# #1659): a directory or a symbolic link at a release path fails the run,
+	@# never takes the file inside it.
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
 	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); \
 	 trap 'rm -f "$$tb" "$$tj"' EXIT; \
@@ -153,6 +160,10 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 for d in "elf_sha256 $$sha_elf" "hex_sha256 $$sha_hex" "fwhash_sha256 $$fwhash"; do \
 	   [[ "$${d#* }" =~ ^[0-9a-f]{64}$$ ]] || { echo "provenance: $${d%% *} is not a SHA-256 digest: '$${d#* }'"; exit 1; }; \
 	 done; \
+	 got=$$(stat -c %s "$$tb") || exit 1; \
+	 [ "$$got" = "$$img_len" ] || { echo "provenance: the image fwhash.py wrote is $$got bytes, not the $$img_len it reported"; exit 1; }; \
+	 sha_bin=$$(sha256sum "$$tb") || { echo "provenance: cannot hash the image fwhash.py wrote"; exit 1; }; \
+	 [ "$${sha_bin%% *}" = "$$fwhash" ] || { echo "provenance: the image fwhash.py wrote hashes to $${sha_bin%% *}, not the $$fwhash it reported"; exit 1; }; \
 	 set -o pipefail; \
 	 flash=$$($(call SIZE_FLASH_USED,$(TARGET).elf)) || flash=; \
 	 ram=$$($(call ARCH_RAM_USED,$(TARGET).elf)) || ram=; \
@@ -182,9 +193,13 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 python3 -B -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; \
 	 m=$$(printf '%o' $$(( 0666 & ~0$$(umask) ))); \
 	 for p in "$$tb:$$rel.bin" "$$tj:$$rel.json"; do \
+	   if [ -L "$${p#*:}" ] || { [ -e "$${p#*:}" ] && [ ! -f "$${p#*:}" ]; }; then \
+	     echo "provenance: $${p#*:} is not a regular file: nothing published"; exit 1; fi; \
+	 done; \
+	 for p in "$$tb:$$rel.bin" "$$tj:$$rel.json"; do \
 	   if [ -e "$${p#*:}" ]; then chmod --reference="$${p#*:}" "$${p%%:*}"; else chmod "$$m" "$${p%%:*}"; fi; \
 	 done; \
-	 rm -f "$$rel.json"; mv -f "$$tb" "$$rel.bin"; mv -f "$$tj" "$$rel.json"
+	 rm -f "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
 
