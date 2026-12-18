@@ -113,7 +113,14 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# refuses a record outside [FWHASH_BASE, FWHASH_BASE + FWHASH_SIZE), and
 	@# the check below holds image_len to that region, because a device's
 	@# measurement covers application flash only.
-	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image $(REL_DIR)/$(REL_NAME).bin $(TARGET).hex) || exit 1; \
+	@# The .bin and the manifest are written to temporary files beside their
+	@# names, and both are renamed only after every reading succeeded (review
+	@# #1661): a failed run leaves the pair it found, never a new .bin beside
+	@# an old manifest, nor half a manifest.
+	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
+	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); \
+	 trap 'rm -f "$$tb" "$$tj"' EXIT; \
+	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image "$$tb" $(TARGET).hex) || exit 1; \
 	 set -- $$meas; fwhash=$$1; img_len=$$2; \
 	 if [ "$$img_len" -gt "$(FWHASH_SIZE)" ]; then \
 	   echo "provenance: $(TARGET).hex measures $$img_len bytes,"; \
@@ -130,25 +137,28 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 ram=$$($(call ARCH_RAM_USED,$(TARGET).elf)) || ram=; \
 	 case "$$flash:$$ram" in [0-9]*:[0-9]*) ;; *) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \
 	 case "$$flash$$ram" in *[!0-9]*) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \
-	 printf '{\n' > $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "board": "%s",\n'            "$(BOARD)"   >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "arch": "%s",\n'             "$(ARCH)"    >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "crypto_tier": "%s",\n'      "$(CRYPTO)"  >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "mcu": "%s",\n'              "$(MCU)"     >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "f_cpu_hz": %s,\n'           "$(F_CPU)"   >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "version": "%s",\n'          "$$TFW_REL_VERSION" >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "source_commit": "%s",\n'    "$(SOURCE_COMMIT)" >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "compiler": "%s",\n'         "$(ARCH_CC)" >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "toolchain": "%s",\n'        "$$($(ARCH_CC) -dumpversion)" >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "flash_bytes": %s,\n'        "$$flash"    >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "ram_bytes": %s,\n'          "$$ram"      >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "elf_sha256": "%s",\n'       "$$sha_elf"  >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "hex_sha256": "%s",\n'       "$$sha_hex"  >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "reproducible": true,\n'                  >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "image_len": %s,\n'         "$$img_len"  >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "fwhash_sha256": "%s",\n'   "$$fwhash"   >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '  "note": "fwhash_sha256 is the measurement tfw-boot takes: SHA-256 over [base, base + image_len) of the application flash image, base the first address of the application region ($(FWHASH_BASE) on this board), a gap in the hex read as 0xFF as the erased flash reads -- the value a device attests and a verifier compares, and the value a signing tool writes into the image trailer. elf_sha256 and hex_sha256 identify the ARTEFACT and are different numbers; comparing one of those against device evidence would report a good device as tampered with."\n' >> $(REL_DIR)/$(REL_NAME).json; \
-	 printf '}\n'                                        >> $(REL_DIR)/$(REL_NAME).json
+	 tc=$$($(ARCH_CC) -dumpversion) && [ -n "$$tc" ] || { echo "provenance: $(ARCH_CC) -dumpversion failed"; exit 1; }; \
+	 printf '{\n' > "$$tj"; \
+	 printf '  "board": "%s",\n'            "$(BOARD)"   >> "$$tj"; \
+	 printf '  "arch": "%s",\n'             "$(ARCH)"    >> "$$tj"; \
+	 printf '  "crypto_tier": "%s",\n'      "$(CRYPTO)"  >> "$$tj"; \
+	 printf '  "mcu": "%s",\n'              "$(MCU)"     >> "$$tj"; \
+	 printf '  "f_cpu_hz": %s,\n'           "$(F_CPU)"   >> "$$tj"; \
+	 printf '  "version": "%s",\n'          "$$TFW_REL_VERSION" >> "$$tj"; \
+	 printf '  "source_commit": "%s",\n'    "$(SOURCE_COMMIT)" >> "$$tj"; \
+	 printf '  "compiler": "%s",\n'         "$(ARCH_CC)" >> "$$tj"; \
+	 printf '  "toolchain": "%s",\n'        "$$tc" >> "$$tj"; \
+	 printf '  "flash_bytes": %s,\n'        "$$flash"    >> "$$tj"; \
+	 printf '  "ram_bytes": %s,\n'          "$$ram"      >> "$$tj"; \
+	 printf '  "elf_sha256": "%s",\n'       "$$sha_elf"  >> "$$tj"; \
+	 printf '  "hex_sha256": "%s",\n'       "$$sha_hex"  >> "$$tj"; \
+	 printf '  "reproducible": true,\n'                  >> "$$tj"; \
+	 printf '  "image_len": %s,\n'         "$$img_len"  >> "$$tj"; \
+	 printf '  "fwhash_sha256": "%s",\n'   "$$fwhash"   >> "$$tj"; \
+	 printf '  "note": "fwhash_sha256 is the measurement tfw-boot takes: SHA-256 over [base, base + image_len) of the application flash image, base the first address of the application region ($(FWHASH_BASE) on this board), a gap in the hex read as 0xFF as the erased flash reads -- the value a device attests and a verifier compares, and the value a signing tool writes into the image trailer. elf_sha256 and hex_sha256 identify the ARTEFACT and are different numbers; comparing one of those against device evidence would report a good device as tampered with."\n' >> "$$tj"; \
+	 printf '}\n'                                        >> "$$tj"; \
+	 m=$$(printf '%o' $$(( 0666 & ~0$$(umask) ))); chmod "$$m" "$$tb" "$$tj"; \
+	 mv -f "$$tb" "$$rel.bin"; mv -f "$$tj" "$$rel.json"
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
 
