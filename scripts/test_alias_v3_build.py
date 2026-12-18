@@ -813,6 +813,37 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertIn("size-check: cannot measure the flash", p.stdout + p.stderr)
         self._make("size-check", _BOARD)
 
+    def test_a_failed_reading_publishes_neither_release_file(self):
+        # Review #1659: provenance-one writes the .bin and the manifest beside
+        # their names and publishes both only once every reading succeeded,
+        # so a reading that fails after size-check's leaves the published
+        # pair as it was, never a new .bin beside an old manifest. The RAM
+        # reading is a stub that answers size-check and fails the second time.
+        for v3 in ("0", "1"):
+            name = self._release("ALIAS_UCCS_V3=" + v3)
+            with self.subTest(v3=v3):
+                os.makedirs(os.path.dirname(name), exist_ok=True)
+                for ext in (".bin", ".json"):
+                    with open(name + ext, "w") as f:
+                        f.write("old" + ext)
+                count = os.path.join(self.build, "count-" + v3)
+                stub = os.path.join(self.build, "ram-" + v3 + ".py")
+                with open(stub, "w") as f:
+                    f.write("import os, sys\n"
+                            "if os.path.exists(%r):\n"
+                            "    sys.exit(1)\n"
+                            "open(%r, 'w').close()\n"
+                            "print(100)\n" % (count, count))
+                p = self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=" + v3,
+                               "ARCH_RAM_USED=" + sys.executable + " -B " + stub,
+                               "SOURCE_COMMIT=" + "1" * 40, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("provenance: cannot measure", p.stdout + p.stderr)
+                for ext in (".bin", ".json"):
+                    with open(name + ext, "rb") as f:
+                        self.assertEqual(b"old" + ext.encode(), f.read(), name + ext)
+                    self.assertFalse(os.path.exists(name + ext + ".tmp"), name + ext + ".tmp")
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.
