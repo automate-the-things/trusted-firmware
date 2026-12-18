@@ -221,17 +221,22 @@ def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), link
     external = 0
     for path in files:
         gone = not os.path.exists(path) and os.path.basename(path) in skip_names
+        # The file is opened by the path as given, as the compiler opened it
+        # (review #1659 round 12): abspath folds "dir/link/../x" to "dir/x"
+        # without following the link, which can name another file. abspath
+        # only names it; one file is digested once, by the file it resolves to.
         p = os.path.abspath(path)
-        if p not in skip and not gone and p not in entries:
+        real = os.path.realpath(path)
+        if p not in skip and not gone and real not in entries:
             try:
-                with open(p, "rb") as f:
+                with open(path, "rb") as f:
                     data = f.read()
                 rec = b"\x00" + len(data).to_bytes(4, "big") + data
             except FileNotFoundError:
                 rec = b"\xff"
             key = file_key(p, roots, external)
             external += key.startswith("external/")
-            entries[p] = (key, rec)
+            entries[real] = (key, rec)
     # In name order: a file outside every root is named by its position, so
     # no host path decides the order and the order given still counts.
     for key, rec in sorted(entries.values()):
