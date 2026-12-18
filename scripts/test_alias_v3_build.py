@@ -863,6 +863,27 @@ class AliasV3BuildTest(unittest.TestCase):
                        ok=False)
         self.assertIn("APP_EVIDENCE_REF must be 64 hex digits", p.stderr)
 
+    def test_a_make_function_from_the_environment_under_make_e_is_not_run(self):
+        # Review #1655: under make -e the environment outranks a plain
+        # assignment, so VERSION and APP_EVIDENCE_REF are pinned with
+        # override; the function in the environment's value never runs.
+        # VERSION from the environment is replaced by the file's, as without -e.
+        with open(os.path.join(_REPO, "VERSION")) as f:
+            version = f.read().strip()
+        ran = os.path.join(self.build, "ran-VERSION")
+        p = self._make("-e", "version", env={"VERSION": "1$(shell touch " + ran + ")2"})
+        self.assertEqual(version, p.stdout.strip())
+        self.assertFalse(os.path.exists(ran), "VERSION's make function ran under make -e")
+        ran = os.path.join(self.build, "ran-APP_EVIDENCE_REF")
+        p = self._make("-e", "firmware", _BOARD, "ALIAS_UCCS_V3=1",
+                       "APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),
+                       env={"APP_EVIDENCE_REF": "1$(shell touch " + ran + ")2"}, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("APP_EVIDENCE_REF must be 64 hex digits", p.stderr)
+        self.assertIn("it holds others", p.stderr)
+        self.assertFalse(os.path.exists(ran), "APP_EVIDENCE_REF's make function ran under make -e")
+        self.assertEqual([], self._v3_dirs(), "a recipe ran on a refused APP_EVIDENCE_REF")
+
     def test_a_longer_version_widens_the_heads_and_builds(self):
         # 60 characters: the claims set stays under 256 bytes, the extensions
         # [3] and SEQUENCE OF pass 255 and take the 82 form. 120: the claims
