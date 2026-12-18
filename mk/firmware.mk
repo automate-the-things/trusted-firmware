@@ -599,6 +599,10 @@ ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_L
 # text moves the tag-id as it moves the image it measures (review #1661 round
 # 9). The driver and objcopy are each every program their command names
 # (TOOL_DIGESTS, review #1659): a launcher (ccache, env) and the tool it runs.
+# The files objcopy reads through its command and FW_HEX_FLAGS (an
+# --add-section or --update-section FILE; FILE_DIGESTS, review #1659 round
+# 13) are in the tools text by their digests too, never their paths: an edit
+# to one changes the image, so it moves the tag-id.
 # Each program the driver runs is the one the link runs (review #1659): asked
 # of the driver with every option the link passes it, FW_LDFLAGS and
 # TFM_NS_LIBS (a -B prefix in either), a bare name it answers resolved through
@@ -976,6 +980,9 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	 { LC_ALL=C $(ARCH_CC) --version; LC_ALL=C $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
 	 { $(call TOOL_DIGESTS,cc,$(ARCH_CC)) && $(call TOOL_DIGESTS,objcopy,$(ARCH_OBJCOPY)); } >> "$$work/tools" || \
 	   { echo "$@: cannot find the driver or the objcopy the build runs" >&2; exit 1; }; \
+	 hexin=$$( $(call FILE_DIGESTS,$(ARCH_OBJCOPY) $(FW_HEX_FLAGS)) ) || \
+	   { echo "$@: cannot digest the files objcopy reads through FW_HEX_FLAGS" >&2; exit 1; }; \
+	 [ -z "$$hexin" ] || while read -r d _; do printf 'hexinput %s\n' "$${d#\\}"; done <<< "$$hexin" >> "$$work/tools"; \
 	 for n in lto1 lto-wrapper collect2 ld; do \
 	   p=$$(LC_ALL=C $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS) -print-prog-name=$$n 2>/dev/null) || p=; \
 	   case "$$p" in */*) ;; ?*) p=$$(command -v "$$p") || p=;; esac; \
