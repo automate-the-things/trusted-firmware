@@ -182,6 +182,22 @@ class AliasV3BuildTest(unittest.TestCase):
                              os.path.join(d, "trusted-firmware.coswid")):
                     self.assertFalse(os.path.exists(name), name)
 
+    def test_a_response_file_in_an_objects_own_flags_is_refused(self):
+        # Review #1645 round 7: uECC.o compiles with FW_UECC_CFLAGS (and
+        # ARCH_UECC_CFLAGS in it), not FW_CFLAGS; each object's own flags are
+        # refused before it compiles, so neither the object nor its stamp is
+        # written.
+        d = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1").stdout.strip()
+        obj = os.path.join(d, "src", "third_party", "micro-ecc", "uECC.o")
+        p = self._make(obj, _BOARD, "ALIAS_UCCS_V3=1", "ARCH_UECC_CFLAGS=@uecc.rsp", ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("ALIAS_UCCS_V3=1: " + obj + ': an "@"', p.stdout + p.stderr)
+        self.assertFalse(os.path.exists(obj))
+        self.assertFalse(os.path.exists(obj[:-2] + ".cflags"))
+        # Version 1 takes no identity from the flags and is left as it was.
+        p = self._make(obj.replace("uccs-v3/", ""), _BOARD, "ARCH_UECC_CFLAGS=@uecc.rsp", ok=False)
+        self.assertNotIn('an "@"', p.stdout + p.stderr)
+
     def test_coswid_ref_leaves_a_destination_that_is_not_a_regular_file(self):
         # Review #1645 round 5: the writer refuses a FIFO or a symbolic link
         # at the reference's path, and make coswid-ref then fails without

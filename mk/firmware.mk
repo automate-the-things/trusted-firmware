@@ -717,8 +717,14 @@ endef
 # every stamp are built by the rules below FW_LDFLAGS_STAMP's, under it.
 ifeq ($(ALIAS_V3_OUTER),)
 .PRECIOUS: $(FW_DIR)/%.cflags
+# Under ALIAS_UCCS_V3=1 each object's own flags are held to the identity's
+# refusal of a response file before it compiles (review #1645 round 7): the
+# stamp sees the flags the object really compiles with (uECC.o's
+# FW_UECC_CFLAGS, ARCH_UECC_CFLAGS among them), which the id header's check,
+# in its own target's context, does not.
 $(FW_DIR)/%.cflags: export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_CFLAGS)
 $(FW_DIR)/%.cflags: FORCE
+	$(if $(and $(filter 1,$(ALIAS_UCCS_V3)),$(findstring @,$(FW_CFLAGS))),$(error ALIAS_UCCS_V3=1: $(@:.cflags=.o): an "@" (a response file) in the flags it compiles with: a response file's options reach the compiler, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
 	$(FLAGS_STAMP)
 endif
 
