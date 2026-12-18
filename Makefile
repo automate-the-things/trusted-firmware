@@ -18,14 +18,20 @@ override APP_REFERENCE := $(value APP_REFERENCE)
 # same way: one from the command line or the environment is pinned to its literal text here,
 # before any $(shell) or export could expand it. VERSION from the environment is replaced by the
 # file's, as before. VERSION is checked below, on every build; mk/firmware.mk checks
-# APP_EVIDENCE_REF (64 hex digits) under ALIAS_UCCS_V3=1. Every branch pins with override (review
-# #1655): under make -e an environment variable outranks a plain assignment, so without it the
-# environment's recursive value would stay and a $(shell ...) in it would expand. The origin is
-# then "environment override", which the filter on "environment" matches too.
+# APP_EVIDENCE_REF (64 hex digits) under ALIAS_UCCS_V3=1. A value from the command line outranks
+# a plain assignment, so it is pinned with override (review #1655): without it the recursive value
+# would stay and a $(shell ...) in it would expand. An environment value is pinned with a plain
+# assignment (review #1661): it keeps make's normal precedence, so the application's app.mk, read
+# later, still sets the digest its firmware reports. Only under make -e, where the environment
+# outranks that assignment (it leaves the value recursive; GNU make 4.4 still names the origin
+# "environment"), is it pinned with override.
 ifeq ($(origin APP_EVIDENCE_REF),command line)
 override APP_EVIDENCE_REF := $(value APP_EVIDENCE_REF)
 else ifneq ($(filter environment,$(origin APP_EVIDENCE_REF)),)
+APP_EVIDENCE_REF := $(value APP_EVIDENCE_REF)
+ifeq ($(flavor APP_EVIDENCE_REF),recursive)
 override APP_EVIDENCE_REF := $(value APP_EVIDENCE_REF)
+endif
 endif
 ifeq ($(origin VERSION),command line)
 override VERSION := $(value VERSION)
