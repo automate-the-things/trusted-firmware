@@ -936,6 +936,27 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertNotEqual(seen[0], seen[1], "an edited --add-section file left the old conversion")
         self.assertNotEqual(seen[1], seen[2], "an edited response file left the old conversion")
 
+    def test_an_edited_conversion_input_moves_the_tag_id(self):
+        # Review #1659 round 13: a payload objcopy adds inside the slot is
+        # in the image, so an edit to it, the flags' text the same, gives
+        # the image another tag-id, embedded and in its header; the first
+        # payload again gives the first tag-id again.
+        flags = ("FW_HEX_FLAGS=-O ihex -R .eeprom --add-section .tfwx=%s "
+                 "--set-section-flags .tfwx=alloc,load,contents "
+                 "--change-section-address .tfwx=0xff00")
+        data = os.path.join(self.build, "extra.bin")
+        d = self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1", flags % data).stdout.strip()
+        ids = []
+        for path, body in ((data, "one"), (data, "two"), (data, "one")):
+            with open(path, "w") as f:
+                f.write(body)
+            self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", flags % path)
+            tag_id = self._embedded_tag_id(d)
+            self.assertEqual(ref_coswid.read_id_header(self._header(d))[0], tag_id)
+            ids.append(tag_id)
+        self.assertNotEqual(ids[0], ids[1], "an edited in-slot payload kept the tag-id")
+        self.assertEqual(ids[0], ids[2], "the first payload again moved the tag-id")
+
     def test_size_check_refuses_a_hex_past_the_application_slot(self):
         # Review #1659 round 12: the conversion can extend the HEX past the
         # slot while the ELF's reading is within budget; size-check reads
