@@ -804,9 +804,14 @@ endef
 # round 12): a PATH=DIRS word before the first program, or among env's own
 # words, sets it, as the shell and env do; env -i, env - and env -u PATH clear
 # it, so a later program named without a slash is refused, and env -S and
-# env -C, whose lookup the make cannot follow, are refused.
+# env -C, whose lookup the make cannot follow, are refused. An env option is
+# read as one before a word is taken for an assignment (review #1659 round
+# 13), so --chdir=DIR, --split-string=... and --unset=PATH are seen, short
+# options are read letter by letter (-iC, -vuPATH), and the program env runs
+# must resolve to a file: one it cannot find fails, never leaving env alone
+# digested.
 define TOOL_DIGESTS
-( set -f; n=0; P=$$PATH; u=; e=; s=; q=; for w in $(2); do if [ -n "$$q" ]; then q=; [ "$$w" != PATH ] || u=1; continue; fi; case "$$w" in PATH=*) if [ -z "$$s" ] || [ -n "$$e" ]; then P=$${w#PATH=}; u=; fi; continue;; *=*) continue;; -*) [ -n "$$e" ] || continue; case "$$w" in -u|--unset) q=1;; -uPATH|--unset=PATH|-i|-|--ignore-environment) u=1;; -S*|--split-string*|-C*|--chdir*) echo "cannot find the program of $(1): $(2): env's $$w is not followed" >&2; exit 1;; esac; continue;; esac; case "$$w" in */*) ;; *) [ -z "$$u" ] || { echo "cannot find the program of $(1): $(2) runs $$w with no PATH" >&2; exit 1; };; esac; p=$$(PATH=$$P; command -v "$$w") || continue; case "$$p" in */*) [ -f "$$p" ] || continue;; *) continue;; esac; s=1; case "$$w" in env|*/env) e=1;; *) e=;; esac; d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' '$(1)' "$${d%% *}"; n=$$((n+1)); done; [ "$$n" -gt 0 ] || { echo "cannot find the program of $(1): $(2)" >&2; exit 1; } )
+( set -f; n=0; P=$$PATH; u=; e=; s=; q=; for w in $(2); do if [ -n "$$q" ]; then [ "$$q" != u ] || [ "$$w" != PATH ] || u=1; q=; continue; fi; case "$$w" in PATH=*) if [ -z "$$s" ] || [ -n "$$e" ]; then P=$${w#PATH=}; u=; fi; continue;; -*) [ -n "$$e" ] || continue; case "$$w" in -|-i|--ignore-environment|--unset=PATH) u=1;; --unset) q=u;; --argv0) q=a;; --chdir|--chdir=*|--split-string|--split-string=*) echo "cannot find the program of $(1): $(2): env's $$w is not followed" >&2; exit 1;; --*) ;; *) o=$${w#-}; while [ -n "$$o" ]; do c=$${o:0:1}; o=$${o:1}; case "$$c" in i) u=1;; u) if [ -n "$$o" ]; then [ "$$o" != PATH ] || u=1; else q=u; fi; o=;; a) [ -n "$$o" ] || q=a; o=;; C|S) echo "cannot find the program of $(1): $(2): env's $$w is not followed" >&2; exit 1;; esac; done;; esac; continue;; *=*) continue;; esac; case "$$w" in */*) ;; *) [ -z "$$u" ] || { echo "cannot find the program of $(1): $(2) runs $$w with no PATH" >&2; exit 1; };; esac; p=$$(PATH=$$P; command -v "$$w") || p=; case "$$p" in */*) [ -f "$$p" ] || p=;; *) p=;; esac; if [ -z "$$p" ]; then [ -z "$$e" ] || { echo "cannot find the program of $(1): $(2): env runs $$w, which names no program file" >&2; exit 1; }; continue; fi; s=1; case "$$w" in env|*/env) e=1;; *) e=;; esac; d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' '$(1)' "$${d%% *}"; n=$$((n+1)); done; [ "$$n" -gt 0 ] || { echo "cannot find the program of $(1): $(2)" >&2; exit 1; } )
 endef
 # $(call FILE_DIGESTS,WORDS): the sha256sum of each file a word of WORDS
 # names: the word itself, the word after a leading @, or what follows its
