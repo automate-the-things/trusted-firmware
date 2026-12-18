@@ -843,13 +843,24 @@ class AliasV3BuildTest(unittest.TestCase):
                            "SOURCE_COMMIT=" + "1" * 40)
                 for ext in (".json", ".bin", ".suit-tbs"):
                     self.assertTrue(os.path.exists(name + ext), name + ext)
-        digests = set()
+        # Each variant's signing input describes its own image (review
+        # #1659): its manifest names the digest of its own .bin, its SUIT
+        # manifest carries that digest, and its to-be-signed bytes carry the
+        # digest of its own SUIT manifest, so two variants never share one.
+        digests = []
         for name in names:
-            with open(name + ".json") as f:
-                digests.add(json.load(f)["fwhash_sha256"])
-            with open(name + ".bin", "rb") as f:
-                self.assertIn(hashlib.sha256(f.read()).hexdigest(), digests, name)
-        self.assertEqual(3, len(digests), "two variants published one image")
+            with self.subTest(name=name):
+                with open(name + ".bin", "rb") as f:
+                    image = hashlib.sha256(f.read())
+                with open(name + ".json") as f:
+                    self.assertEqual(image.hexdigest(), json.load(f)["fwhash_sha256"], name)
+                with open(name + ".suit-manifest", "rb") as f:
+                    manifest = f.read()
+                self.assertIn(image.digest(), manifest, name + ".suit-manifest")
+                with open(name + ".suit-tbs", "rb") as f:
+                    self.assertIn(hashlib.sha256(manifest).digest(), f.read(), name + ".suit-tbs")
+                digests.append(image.hexdigest())
+        self.assertEqual(3, len(set(digests)), "two variants published one image")
 
     @unittest.skipUnless(shutil.which("go"), "no Go toolchain: platform-bake's block is tfwprov's")
     def test_the_bake_image_is_flashed_under_the_lock(self):
