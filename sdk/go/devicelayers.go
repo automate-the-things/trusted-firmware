@@ -6,6 +6,7 @@ package tfw
 import (
 	"bytes"
 	"fmt"
+	"slices"
 )
 
 // Claim keys of the version-3 claims set (src/caps/uccs_v3.c,
@@ -13,6 +14,15 @@ import (
 const (
 	claimOEMID   = 258 // oemid, RFC 9711 section 4.2.3: a PEN, unsigned
 	claimHWModel = 259 // hwmodel, RFC 9711 section 4.2.4: a byte string
+	claimNonce   = 10  // eat_nonce, RFC 9711 section 4.1: 32 bytes
+	claimUEID    = 256 // ueid, RFC 9711 section 4.2.1: type byte and 16
+	// nonceLen is the eat_nonce the device writes: the 32-byte challenge.
+	nonceLen = 32
+	// ueidLen is the ueid the device writes: the type byte and 16 random
+	// bytes.
+	ueidLen = 17
+	// ueidTypeRAND is RFC 9711's type byte of a random UEID (section 4.2.1).
+	ueidTypeRAND = 0x01
 	// oemidPEN is the only oemid a version-3 claims set carries: the
 	// project's Private Enterprise Number, a CBOR unsigned integer (ADR
 	// decision 3).
@@ -33,6 +43,7 @@ const (
 	coSoftwareName    = 1
 	coEntity          = 2
 	coEvidence        = 3
+	coPayload         = 6
 	coTagVersion      = 12
 	coSoftwareVersion = 13
 	coEntityName      = 31
@@ -42,6 +53,16 @@ const (
 	roleTagCreator = 1
 	// tagIDLen is the tag-id's length: a 16-byte UUID (ADR decision 2).
 	tagIDLen = 16
+	// coswidName is the software-name (1) and entity-name (31) of every
+	// CoSWID the device writes: SW_NAME and ENT_NAME in src/caps/uccs.c,
+	// SW_NAME in src/caps/uccs_v3.c.
+	coswidName = "tfw"
+	// coswidTagVersion is the tag-version (12) of every CoSWID the device
+	// writes, versions 1 to 3.
+	coswidTagVersion = 0
+	// softwareVersionMax is the longest software-version (13) uccs_v3.c
+	// writes: its length is one byte.
+	softwareVersionMax = 255
 )
 
 // Layer is one measured layer of the device: its fs-name in the evidence
@@ -70,12 +91,20 @@ type DeviceLayerSet struct {
 // file (17) holds one file-entry per layer, bare for one layer and an array of
 // two or more otherwise, each exactly {hash (7): [1, h32], fs-name (24)}.
 //
-// The set must be complete: oemid is PEN 29377, hwmodel is exactly 8 bytes,
+// The set must be complete and as the device writes it: every map's keys in
+// ascending order (core-deterministic CBOR), the CoSWID's included; no
+// eat_profile (265), which only version 2 writes; eat_nonce (10) 32 bytes
+// (whether it is the caller's challenge is the verifier's to check); ueid
+// (256) 17 bytes, the first the RAND type 0x01; oemid is PEN 29377, hwmodel
+// is exactly 8 bytes,
 // the CoSWID carries tag-id, tag-version, software-name, entity and
-// software-version, and the layers include "fw". An incomplete set is an
-// *EvidenceError, never a partial result.
+// software-version, and the layers include "fw". The set is closed: a claim,
+// CoSWID, entity, evidence or file-entry item the device does not write is
+// refused, payload (6) on the evidence tag among them (the table is
+// docs/plans/1555.md, slice 4). An incomplete set is an *EvidenceError, never
+// a partial result.
 //
-// A version-1 or version-2 claims set (no oemid) is refused: its one file,
+// A version-1 or version-2 claims set (neither oemid nor hwmodel) is refused: its one file,
 // "app", is the application's hash or, without one, the firmware's, so it
 // names no layer (the ADR withdraws that convention); read it with
 // ApplicationEvidence. Any other shape is an *EvidenceError.
@@ -88,25 +117,57 @@ func DeviceLayers(uccs []byte) (DeviceLayerSet, error) {
 	return c.deviceLayers()
 }
 
+// v3 reports whether the claims set is version 3: either root claim, oemid
+// (258) or hwmodel (259), present. Versions 1 and 2 carry neither, so a set
+// with only one of them is an incomplete version-3 set, never a legacy one.
+func (c uccsClaims) v3() bool {
+	_, oemid := c.claims[claimOEMID]
+	_, hwmodel := c.claims[claimHWModel]
+	return oemid || hwmodel
+}
+
 // deviceLayers reads the root and the layers of a decoded version-3 claims
 // set.
 func (c uccsClaims) deviceLayers() (DeviceLayerSet, error) {
-	var out DeviceLayerSet
+	if !c.v3() {
+		return DeviceLayerSet{}, evidenceErr("no oemid (258): a version-1 or version-2 claims set names no layers")
+	}
+	if c.unordered {
+		return DeviceLayerSet{}, evidenceErr("claims set: map keys are not in ascending order (RFC 8949 §4.2.1)")
+	}
+	if _, ok := c.claims[claimEATProfile]; ok {
+		// Version 3 omits eat_profile until it has its own profile
+		// identifier (ADR decision 1); the one readClaims accepts is v2's.
+		return DeviceLayerSet{}, evidenceErr("eat_profile (265) on a version-3 set: the profile it names is version 2's")
+	}
+	// The set carries what the device writes and nothing else; submods
+	// (266), the one optional claim, readClaims has read already.
+	if err := onlyKeys("claims set", c.claims, claimNonce, claimUEID, claimOEMID, claimHWModel, claimMeasurements); err != nil {
+		return DeviceLayerSet{}, err
+	}
+	// Whether the nonce is the caller's challenge is the verifier's to check;
+	// here only that the set carries one, and the device's identifier.
+	if n, ok := c.claims[claimNonce].([]byte); !ok || len(n) != nonceLen {
+		return DeviceLayerSet{}, evidenceErr("eat_nonce (10) is not a byte string of exactly 32 bytes")
+	}
+	if u, ok := c.claims[claimUEID].([]byte); !ok || len(u) != ueidLen || u[0] != ueidTypeRAND {
+		return DeviceLayerSet{}, evidenceErr("ueid (256) is not 17 bytes beginning with the RAND type byte 0x01")
+	}
 	o, ok := c.claims[claimOEMID]
 	if !ok {
-		return out, evidenceErr("no oemid (258): a version-1 or version-2 claims set names no layers")
+		return DeviceLayerSet{}, evidenceErr("no oemid (258) beside hwmodel (259): a version-3 set names its OEM")
 	}
-	if out.OEMID, ok = o.(uint64); !ok {
-		return out, evidenceErr("oemid (258) is not an unsigned integer")
+	oemid, ok := o.(uint64)
+	if !ok {
+		return DeviceLayerSet{}, evidenceErr("oemid (258) is not an unsigned integer")
 	}
-	if out.OEMID != oemidPEN {
-		return DeviceLayerSet{}, evidenceErr(fmt.Sprintf("oemid (258) is %d, not PEN %d", out.OEMID, oemidPEN))
+	if oemid != oemidPEN {
+		return DeviceLayerSet{}, evidenceErr(fmt.Sprintf("oemid (258) is %d, not PEN %d", oemid, oemidPEN))
 	}
 	hw, ok := c.claims[claimHWModel].([]byte)
 	if !ok || len(hw) != hwmodelLen {
 		return DeviceLayerSet{}, evidenceErr("hwmodel (259) is not a byte string of exactly 8 bytes")
 	}
-	out.HWModel = bytes.Clone(hw)
 	coswid, err := c.measurementTag()
 	if err != nil {
 		return DeviceLayerSet{}, err
@@ -120,7 +181,7 @@ func (c uccsClaims) deviceLayers() (DeviceLayerSet, error) {
 	}
 	files, ok := evidence[coFile]
 	if !ok || len(evidence) != 1 {
-		return out, evidenceErr("evidence is not exactly a file item (17)")
+		return DeviceLayerSet{}, evidenceErr("evidence is not exactly a file item (17)")
 	}
 	var entries []any
 	switch f := files.(type) {
@@ -128,13 +189,13 @@ func (c uccsClaims) deviceLayers() (DeviceLayerSet, error) {
 		entries = []any{f}
 	case []any:
 		if len(f) < 2 {
-			return out, evidenceErr("file (17) is an array of fewer than two entries (RFC 9393 one-or-more)")
+			return DeviceLayerSet{}, evidenceErr("file (17) is an array of fewer than two entries (RFC 9393 one-or-more)")
 		}
 		entries = f
 	default:
-		return out, evidenceErr("file (17) is neither a file-entry nor an array of them")
+		return DeviceLayerSet{}, evidenceErr("file (17) is neither a file-entry nor an array of them")
 	}
-	out.Layers = make([]Layer, 0, len(entries))
+	layers := make([]Layer, 0, len(entries))
 	seen := make(map[string]struct{}, len(entries))
 	for i, e := range entries {
 		l, err := fileLayer(i, e)
@@ -145,43 +206,67 @@ func (c uccsClaims) deviceLayers() (DeviceLayerSet, error) {
 			return DeviceLayerSet{}, evidenceErr(fmt.Sprintf("layer %q appears twice", l.Name))
 		}
 		seen[l.Name] = struct{}{}
-		out.Layers = append(out.Layers, l)
+		layers = append(layers, l)
 	}
 	if _, ok := seen[layerFW]; !ok {
 		return DeviceLayerSet{}, evidenceErr(`no "fw" layer: every version-3 set measures the firmware`)
 	}
-	return out, nil
+	return DeviceLayerSet{Layers: layers, OEMID: oemid, HWModel: bytes.Clone(hw)}, nil
 }
 
-// coswidIdentity checks the evidence CoSWID's identity items, each required
-// and shaped as the device writes it (ADR decision 2, RFC 9393): tag-id (0) a
-// 16-byte UUID, software-name (1) and software-version (13) non-empty text,
-// entity (2) {entity-name (31) non-empty text, role (33) tag-creator}, and
-// tag-version (12) an unsigned integer.
+// coswidIdentity checks the evidence CoSWID's identity items, each exactly
+// what src/caps/uccs_v3.c writes (ADR decision 2, RFC 9393): tag-id (0) a
+// 16-byte UUID, the image's own; software-name (1) "tfw"; entity (2)
+// {entity-name (31) "tfw", role (33) tag-creator}; tag-version (12) 0; and
+// software-version (13) text of 1 to 255 bytes. The name and tag-version are
+// the constants legacyIdentity holds versions 1 and 2 to.
 func coswidIdentity(coswid map[uint64]any) error {
 	if id, ok := coswid[coTagID].([]byte); !ok || len(id) != tagIDLen {
 		return evidenceErr("CoSWID tag-id (0) is not a 16-byte UUID")
 	}
-	if _, ok := coswid[coTagVersion].(uint64); !ok {
-		return evidenceErr("CoSWID tag-version (12) is not an unsigned integer")
+	if v, ok := coswid[coTagVersion].(uint64); !ok || v != coswidTagVersion {
+		return evidenceErr("CoSWID tag-version (12) is not 0")
 	}
-	if name, ok := coswid[coSoftwareName].(string); !ok || name == "" {
-		return evidenceErr("CoSWID software-name (1) is not non-empty text")
+	if name, ok := coswid[coSoftwareName].(string); !ok || name != coswidName {
+		return evidenceErr(`CoSWID software-name (1) is not "tfw"`)
 	}
 	entity, ok := coswid[coEntity].(map[uint64]any)
 	if !ok {
 		return evidenceErr("CoSWID entity (2) is not an entity map")
 	}
-	if name, ok := entity[coEntityName].(string); !ok || name == "" {
-		return evidenceErr("CoSWID entity (2) has no non-empty entity-name (31)")
+	if name, ok := entity[coEntityName].(string); !ok || name != coswidName {
+		return evidenceErr(`CoSWID entity (2) entity-name (31) is not "tfw"`)
 	}
 	if role, ok := entity[coRole].(uint64); !ok || role != roleTagCreator {
 		return evidenceErr("CoSWID entity (2) role (33) is not tag-creator (1)")
 	}
-	if v, ok := coswid[coSoftwareVersion].(string); !ok || v == "" {
-		return evidenceErr("CoSWID software-version (13) is not non-empty text")
+	if v, ok := coswid[coSoftwareVersion].(string); !ok || v == "" || len(v) > softwareVersionMax {
+		return evidenceErr("CoSWID software-version (13) is not text of 1 to 255 bytes")
 	}
-	return nil
+	if err := onlyKeys("CoSWID entity (2)", entity, coEntityName, coRole); err != nil {
+		return err
+	}
+	if _, ok := coswid[coPayload]; ok {
+		// An evidence tag reports what the device measured; a payload is
+		// what a reference tag says it should be (RFC 9393 section 2.9.2).
+		return evidenceErr("CoSWID payload (6) on the evidence tag: the device reports evidence (3) only")
+	}
+	return onlyKeys("CoSWID", coswid, coTagID, coSoftwareName, coEntity, coEvidence, coTagVersion, coSoftwareVersion)
+}
+
+// onlyKeys refuses a map with a key outside allowed, naming the smallest such
+// key so the error does not depend on map order.
+func onlyKeys(what string, m map[uint64]any, allowed ...uint64) error {
+	var extra []uint64
+	for k := range m {
+		if !slices.Contains(allowed, k) {
+			extra = append(extra, k)
+		}
+	}
+	if len(extra) == 0 {
+		return nil
+	}
+	return evidenceErr(fmt.Sprintf("%s: item %d is not one the device writes", what, slices.Min(extra)))
 }
 
 // measurementTag returns the evidence CoSWID of the measurements claim (273):
@@ -206,7 +291,7 @@ func (c uccsClaims) measurementTag() (map[uint64]any, error) {
 	if !ok {
 		return nil, evidenceErr("measurement content is not a byte string")
 	}
-	v, err := cborDecode(tag)
+	v, err := cborDecodeOrdered(tag)
 	if err != nil {
 		return nil, evidenceErr("CoSWID: " + err.Error())
 	}
@@ -217,8 +302,14 @@ func (c uccsClaims) measurementTag() (map[uint64]any, error) {
 	return coswid, nil
 }
 
-// fileLayer reads file-entry i: exactly a non-empty fs-name (24) and a
-// sha-256 hash (7), [1, 32 bytes].
+// layerNames is every layer fs-name the ADR fixes (decision 2,
+// docs/manifest-device-layers/adr-claims-layout.md): the boot stage, the
+// firmware, the application, the TrustZone secure side, the i.MX 95
+// co-processor and the OP-TEE TA. Any other fs-name is refused.
+var layerNames = []string{"boot", layerFW, layerApp, "s", "m7", "ta"}
+
+// fileLayer reads file-entry i: exactly a non-empty fs-name (24), one of
+// layerNames, and a sha-256 hash (7), [1, 32 bytes].
 func fileLayer(i int, e any) (Layer, error) {
 	var l Layer
 	bad := func(why string) (Layer, error) {
@@ -231,6 +322,9 @@ func fileLayer(i int, e any) (Layer, error) {
 	name, ok := file[24].(string)
 	if !ok || name == "" || len(file) != 2 {
 		return bad("not exactly a non-empty fs-name (24) and a hash (7)")
+	}
+	if !slices.Contains(layerNames, name) {
+		return bad(fmt.Sprintf("fs-name (24) %q is not a layer the ADR names", name))
 	}
 	hash, ok := file[7].([]any)
 	if !ok || len(hash) != 2 {
