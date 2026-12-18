@@ -1010,13 +1010,18 @@ ifeq ($(ALIAS_V3_OUTER),)
 # The locked v3 make shares this rule and keeps its own. The headers'
 # directory is entered only when it is a directory and not a symbolic link,
 # and only a regular file is removed in it (review #1645 round 7): a link
-# there would take the removal to files outside the image directory.
+# there would take the removal to files outside the image directory. Each
+# removal that fails fails the build (review #1661), so it never says "built"
+# beside a stale reference; only a headers directory left holding another
+# file is let be.
 firmware: $(TARGET).hex size-check
-	$(if $(filter 1,$(ALIAS_UCCS_V3)),,@rm -f $(TARGET).coswid && \
+	$(if $(filter 1,$(ALIAS_UCCS_V3)),,@set -e; rm -f $(TARGET).coswid; \
 	 d='$(ALIAS_V3_ID_DIR)'; if [ -d "$$d" ] && [ ! -L "$$d" ]; then \
 	   for h in "$$d/alias_v3_id.h" "$$d/alias_v3_layout.h"; do \
 	     if [ -f "$$h" ] && [ ! -L "$$h" ]; then rm -f "$$h"; fi; \
-	   done; rmdir "$$d" 2>/dev/null || true; \
+	   done; \
+	   rmdir "$$d" 2>/dev/null || [ -n "$$(ls -A "$$d")" ] || \
+	     { echo "firmware: cannot remove the empty $$d" >&2; exit 1; }; \
 	 fi)
 	@echo "built $(TARGET).hex"
 endif
