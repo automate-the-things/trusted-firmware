@@ -1171,6 +1171,7 @@ func TestVersion3Items(t *testing.T) {
 		both("tag-version (12)", "1", fw, with(12, uint64(1)), nil, "CoSWID tag-version (12) is not 0"),
 		both("software-version (13)", "missing", fw, without(13), nil, "software-version (13)"),
 		both("software-version (13)", "empty", fw, with(13, ""), nil, "software-version (13)"),
+		{item: "software-version (13)", name: "255 bytes", file: fw, coswid: with(13, strings.Repeat("1", 255))},
 		both("software-version (13)", "256 bytes", fw, with(13, strings.Repeat("1", 256)), nil, "CoSWID software-version (13) is not text of 1 to 255 bytes"),
 		both("CoSWID: any other item", "media (10)", fw, insert(10, "text/html"), nil, "CoSWID: item 10"),
 		both("CoSWID: any other item", "lang (15)", fw, insert(15, "en"), nil, "CoSWID: item 15"),
