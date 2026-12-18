@@ -988,6 +988,31 @@ class AliasV3BuildTest(unittest.TestCase):
                 digests.add(digest)
         self.assertEqual(3, len(digests), "two variants published one image")
 
+    def _app(self, name):
+        # The example application under another APP_NAME, in a directory of its own.
+        src = os.path.join(_REPO, "test", "app", "example")
+        dst = os.path.join(self.build, "apps", name)
+        shutil.copytree(src, dst)
+        with open(os.path.join(dst, "app.mk")) as f:
+            text = f.read().replace("APP_NAME := heartbeat", "APP_NAME := " + name)
+        with open(os.path.join(dst, "app.mk"), "w") as f:
+            f.write(text)
+        return "APP_DIR=" + dst
+
+    def test_an_app_name_spelling_an_option_is_its_own_variant(self):
+        # Review #1659: an application named demo-uecc0 at the board's level
+        # and one named demo at FW_UECC_OPT=0 are two images, so they have
+        # two directories and two release names; the application's name is
+        # the variant's last component.
+        builds = ((self._app("demo-uecc0"),), (self._app("demo"), "FW_UECC_OPT=0"))
+        dirs = [self._make("firmware-dir", _BOARD, "ALIAS_UCCS_V3=1", *b).stdout.strip()
+                for b in builds]
+        names = [self._release("ALIAS_UCCS_V3=1", *b) for b in builds]
+        self.assertNotEqual(dirs[0], dirs[1])
+        self.assertNotEqual(names[0], names[1])
+        self.assertTrue(names[0].endswith("-app-demo-uecc0"), names[0])
+        self.assertTrue(names[1].endswith("-uecc0-app-demo"), names[1])
+
     @unittest.skipUnless(shutil.which("go"), "no Go toolchain: platform-bake's block is tfwprov's")
     def test_the_bake_image_is_flashed_under_the_lock(self):
         # Review #1645 round 7: outside the lock platform-bake-flash runs
