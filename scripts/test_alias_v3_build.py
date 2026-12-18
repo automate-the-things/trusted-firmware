@@ -686,6 +686,30 @@ class AliasV3BuildTest(unittest.TestCase):
                 self.assertNotEqual(seen[0], seen[1], "the new flags left the old conversion")
                 self.assertEqual(seen[0], seen[2], "the old flags left the new conversion")
 
+    def test_the_hex_follows_objcopy_replaced_in_place(self):
+        # Review #1661: the HEX's stamp holds the digest of the objcopy the
+        # command resolves to, so one replaced at the same path, with the
+        # compiler and the ELF unchanged, converts the ELF again.
+        tool = os.path.join(self.build, "bin", "objcopy")
+        os.makedirs(os.path.dirname(tool))
+        real = shutil.which("avr-objcopy")
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                v = ("ALIAS_UCCS_V3=" + v3, "ARCH_OBJCOPY=" + tool)
+                hex_path = os.path.join(self._make("firmware-dir", _BOARD, *v).stdout.strip(),
+                                        "trusted-firmware.hex")
+                seen = []
+                for extra in ("", "--pad-to 0x30000 ", ""):
+                    with open(tool + ".new", "w") as f:
+                        f.write('#!/bin/sh\nexec %s %s"$@"\n' % (real, extra))
+                    os.chmod(tool + ".new", 0o755)
+                    os.replace(tool + ".new", tool)
+                    self._make("firmware", _BOARD, *v)
+                    with open(hex_path) as f:
+                        seen.append(f.read())
+                self.assertNotEqual(seen[0], seen[1], "the new objcopy left the old conversion")
+                self.assertEqual(seen[0], seen[2], "the old objcopy left the new conversion")
+
     def test_an_incremental_build_equals_a_clean_one(self):
         # Review #1645 item 2: each object depends on a stamp of the flags it
         # is really compiled with, so a changed F_CPU (every object) or a
