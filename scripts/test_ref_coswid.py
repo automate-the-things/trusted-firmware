@@ -4,6 +4,7 @@ import contextlib
 import io
 import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -193,11 +194,13 @@ class Reference(unittest.TestCase):
                 ref_coswid.read_link_trace(empty)
 
     def test_a_toolchain_file_is_named_under_its_root_not_its_install_path(self):
-        # Review #1661 round 9: a file outside the checkout and every named
-        # root (a toolchain's specs file) enters the tag-id by its path under
-        # the toolchain's root and its bytes: one toolchain at two paths gives
-        # one tag-id, a changed byte another, and two files of one name
-        # outside the root are both digested, in an order no path decides.
+        # Review #1661 round 9: a toolchain file (a specs file) enters the
+        # tag-id by its path under the toolchain's root, a named root
+        # (--input-root toolchain=ROOT, review #1659), and its bytes: one
+        # toolchain at two paths gives one tag-id, a changed byte another.
+        # Review #1659: a file outside every root is named by its position
+        # among such files and its name, so two of one name that swap their
+        # contents, or their order, move the tag-id.
         self.assertEqual("/opt/x", ref_coswid.toolchain_root("/opt/x/lib/gcc/avr/14.2.0/"))
         self.assertEqual("/opt/y", ref_coswid.toolchain_root("/opt/y"))
         with tempfile.TemporaryDirectory() as d:
@@ -208,27 +211,54 @@ class Reference(unittest.TestCase):
                 spec = os.path.join(inst, "device-specs", "specs-m")
                 with open(spec, "w") as f:
                     f.write("*cpp:\n+ -DX\n")
+                roots = (("toolchain", ref_coswid.toolchain_root(inst)),)
                 self.assertEqual("toolchain/lib/gcc/avr/14/device-specs/specs-m",
-                                 ref_coswid.file_key(spec, (), ref_coswid.toolchain_root(inst)))
-                names.append(ref_coswid.build_tag_name(
-                    "n", "i", [spec], toolchain=ref_coswid.toolchain_root(inst)))
+                                 ref_coswid.file_key(spec, roots))
+                names.append(ref_coswid.build_tag_name("n", "i", [spec], roots))
             self.assertEqual(names[0], names[1])
             with open(spec, "a") as f:
                 f.write("\n")
-            self.assertNotEqual(names[0], ref_coswid.build_tag_name(
-                "n", "i", [spec], toolchain=ref_coswid.toolchain_root(inst)))
+            self.assertNotEqual(names[0], ref_coswid.build_tag_name("n", "i", [spec], roots))
             other = []
             for top in ("p", "q"):
                 os.makedirs(os.path.join(d, top))
-                path = os.path.join(d, top, "x.specs")
+                path = os.path.join(d, top, "common.specs")
                 with open(path, "w") as f:
                     f.write(top)
                 other.append(path)
-            self.assertEqual("toolchain/x.specs", ref_coswid.file_key(other[0], (), "/nowhere"))
+            self.assertEqual("external/1/common.specs", ref_coswid.file_key(other[0], (), 1))
             both = ref_coswid.build_tag_name("n", "i", other)
-            self.assertEqual(both, ref_coswid.build_tag_name("n", "i", list(reversed(other))))
             self.assertNotEqual(both, ref_coswid.build_tag_name("n", "i", other[:1]))
             self.assertNotEqual(both, ref_coswid.build_tag_name("n", "i", other[1:]))
+            self.assertNotEqual(both, ref_coswid.build_tag_name("n", "i", list(reversed(other))),
+                                "the order the driver reads two specs files in kept the tag-id")
+            for path, body in zip(other, ("q", "p")):
+                with open(path, "w") as f:
+                    f.write(body)
+            self.assertNotEqual(both, ref_coswid.build_tag_name("n", "i", other),
+                                "two same-named specs files that swapped contents kept the tag-id")
+            # The same files at other paths, read in the same order, keep it.
+            moved = []
+            for path, body in zip(other, ("p", "q")):
+                with open(path, "w") as f:
+                    f.write(body)
+                dst = os.path.join(d, "moved", os.path.basename(os.path.dirname(path)))
+                os.makedirs(dst)
+                moved.append(shutil.copy(path, dst))
+            self.assertEqual(both, ref_coswid.build_tag_name("n", "i", moved))
+
+    def test_the_innermost_root_names_a_file(self):
+        # Review #1659: a toolchain root that holds the checkout does not
+        # rename the checkout's files; a root inside the checkout does.
+        cwd = os.getcwd()
+        inner = os.path.join(cwd, "build", "x")
+        up = (("toolchain", os.path.dirname(cwd)),)
+        self.assertEqual("obj/a.o", ref_coswid.input_key(os.path.join(inner, "a.o"),
+                                                         up + (("obj", inner),)))
+        self.assertEqual("src/main.c", ref_coswid.input_key(os.path.join(cwd, "src", "main.c"), up))
+        # The file system's root names nothing.
+        self.assertEqual("external/0/x.specs",
+                         ref_coswid.file_key("/nonexistent-dir/x.specs", (("toolchain", "/"),)))
 
     def test_id_header_round_trips_and_names_the_build(self):
         a = ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DX")

@@ -76,16 +76,22 @@ def input_key(path, roots=()):
     """The name a build input is digested under: relative to a named root
     (NAME/rel, the application's directory as app/), else to the checkout
     (the working directory), else its absolute path, so two checkouts of one
-    tree in two directories name each file alike."""
+    tree in two directories name each file alike. Where roots nest (the
+    image directory inside the checkout, a checkout inside the toolchain's
+    root) the innermost names the file (review #1659), so no root's own
+    install path decides which name a file gets."""
     p = os.path.abspath(path)
-    for name, root in roots:
+    best = None
+    for name, root in list(roots) + [(None, os.getcwd())]:
         root = os.path.abspath(root)
-        if p.startswith(root + os.sep):
-            return name + "/" + os.path.relpath(p, root)
-    cwd = os.getcwd()
-    if p.startswith(cwd + os.sep):
-        return os.path.relpath(p, cwd)
-    return p
+        if os.path.dirname(root) == root:
+            continue  # the file system's root names nothing: every path is under it
+        if p.startswith(root + os.sep) and (best is None or len(root) > len(best[1])):
+            best = (name, root)
+    if best is None:
+        return p
+    rel = os.path.relpath(p, best[1])
+    return rel if best[0] is None else best[0] + "/" + rel
 
 
 _LD_OPENED = re.compile(r"^(?:attempt to open (.+) succeeded|opened script file (.+))$")
@@ -161,32 +167,31 @@ def toolchain_root(install):
     """The toolchain's root from the driver's install directory (gcc
     -print-search-dirs' "install:", ROOT/LIB/gcc/TARGET/VERSION): ROOT, the
     directory the whole toolchain moves with; the install directory itself
-    where it is not of that form."""
+    where it is not of that form. mk/firmware.mk passes it to --id-header as
+    --input-root toolchain=ROOT."""
     parts = os.path.normpath(os.path.abspath(install)).split(os.sep)
     if len(parts) >= 5 and parts[-3] == "gcc":
         return os.sep.join(parts[:-4]) or os.sep
     return os.sep.join(parts) or os.sep
 
 
-def file_key(path, roots=(), toolchain=None):
-    """The name an identity file is digested under (review #1661 round 9):
-    input_key's within the checkout or a named root; any other file (the
-    toolchain's specs files, a header outside the checkout) by its path
-    relative to the toolchain's root (toolchain_root) where it lies under
-    it, else by its file name, each as toolchain/..., so the toolchain's
-    install path never reaches the tag-id: the file's bytes do."""
+def file_key(path, roots=(), position=0):
+    """The name an identity file is digested under: input_key's within the
+    checkout or a named root (the toolchain's root as toolchain=ROOT,
+    toolchain_root, so its install path never reaches the tag-id: the file's
+    bytes do, review #1661 round 9); any other file (a specs file in a
+    directory of its own, a header outside the checkout) by its position
+    among such files, in the order given, and its file name, as
+    external/N/NAME (review #1659): two such files of one name that swap
+    their contents, or their order (the order the driver applies them),
+    move the tag-id."""
     key = input_key(path, roots)
     if not os.path.isabs(key):
         return key
-    if toolchain:
-        root = os.path.abspath(toolchain)
-        if key.startswith(root.rstrip(os.sep) + os.sep):
-            return "toolchain/" + os.path.relpath(key, root)
-    return "toolchain/" + os.path.basename(key)
+    return f"external/{position}/{os.path.basename(key)}"
 
 
-def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), linked=(),
-                   toolchain=None):
+def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), linked=()):
     """The build's tag name: name, then a SHA-256 over the build's identity
     text, then each file in ordered (the image's compiled objects, in link
     order: each must exist) by its name (input_key) and bytes in the order
@@ -213,6 +218,7 @@ def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), link
     skip_names = {os.path.basename(p) for p in skip}
     skip = {os.path.abspath(p) for p in skip}
     entries = {}
+    external = 0
     for path in files:
         gone = not os.path.exists(path) and os.path.basename(path) in skip_names
         p = os.path.abspath(path)
@@ -223,9 +229,11 @@ def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), link
                 rec = b"\x00" + len(data).to_bytes(4, "big") + data
             except FileNotFoundError:
                 rec = b"\xff"
-            entries[p] = (file_key(p, roots, toolchain), rec)
-    # In name order, two files of one name (two toolchain files outside its
-    # root) by their bytes, so no path decides the order.
+            key = file_key(p, roots, external)
+            external += key.startswith("external/")
+            entries[p] = (key, rec)
+    # In name order: a file outside every root is named by its position, so
+    # no host path decides the order and the order given still counts.
     for key, rec in sorted(entries.values()):
         h.update(len(key.encode()).to_bytes(4, "big") + key.encode() + rec)
     return f"{name}:{h.hexdigest()}"
@@ -511,11 +519,6 @@ def main(argv=None):
                     help="with --id-header: the toolchain's version text (compiler, "
                          "objcopy) and the digests of the programs it runs, part of the "
                          "build's identity")
-    ap.add_argument("--toolchain-install", metavar="DIR",
-                    help="with --id-header: the driver's install directory (gcc "
-                         "-print-search-dirs); an identity file outside the checkout and "
-                         "every --input-root is named by its path under the toolchain's "
-                         "root, never by its host path")
     ap.add_argument("--input-root", action="append", default=[], metavar="NAME=DIR",
                     help="with --id-header: name the inputs under DIR as NAME/...")
     ap.add_argument("--from-header", metavar="FILE",
@@ -584,9 +587,7 @@ def main(argv=None):
                     with open(a.tools, encoding="utf-8", errors="replace") as f:
                         identity += "\ntools=" + f.read()
                 name = build_tag_name(name, identity, files, roots, skip=[a.id_header, layout],
-                                      ordered=a.object, linked=linked,
-                                      toolchain=(toolchain_root(a.toolchain_install)
-                                                 if a.toolchain_install else None))
+                                      ordered=a.object, linked=linked)
             except (OSError, ValueError) as e:
                 print(f"ref_coswid: {e}", file=sys.stderr)
                 return 2

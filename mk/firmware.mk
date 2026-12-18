@@ -580,22 +580,35 @@ ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_L
 # invocation: the link's, the template's compile and the application's (review
 # #1661), so a -B search directory, a %include inside a specs file and the
 # driver's own device-specs are all covered, and each is digested by its bytes,
-# named by its path under the toolchain's root (the driver's install directory,
-# ref_coswid.file_key), never by its install path: the same toolchain at two
-# paths gives one tag-id (review #1661 round 9). The identity's tools text
-# holds, beside the --version texts, the digests of the driver, objcopy and the
-# programs the driver runs (lto1, lto-wrapper, collect2, ld) by content, so one
-# replaced in place with the same --version text moves the tag-id as it moves
-# the image it measures (review #1661 round 9).
+# named by its path under the toolchain's root (ref_coswid.toolchain_root of the
+# driver's install directory, passed as --input-root toolchain=ROOT, review
+# #1659), never by its install path: the same toolchain at two paths gives one
+# tag-id (review #1661 round 9). A specs file outside every root is named by
+# its position in the order the driver reads them (ref_coswid.file_key), so
+# two of one name that swap their contents move the tag-id (review #1659).
+# The identity's tools text holds, beside the --version texts, the digests of
+# the driver, objcopy and the programs the driver runs (lto1, lto-wrapper,
+# collect2, ld) by content, so one replaced in place with the same --version
+# text moves the tag-id as it moves the image it measures (review #1661 round
+# 9). Each program is the one the link runs (review #1659): asked of the
+# driver with the link's flags (a -B prefix among them), a bare name it
+# answers resolved through PATH; one the build runs that cannot be found
+# (collect2 and ld always, lto1 and lto-wrapper under -flto) fails the build.
 # A bare -specs or --specs, whose file is the next word, is refused.
 ALIAS_V3_SPEC_FLAGS = $(FW_CFLAGS) $(FW_LDFLAGS) $(TFM_NS_LIBS) $(APP_FW_CFLAGS)
 ALIAS_V3_SPECS_BARE = $(filter -specs --specs,$(ALIAS_V3_SPEC_FLAGS))
 ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1))))
+# A tool's command is named by its program's file name (review #1659): the
+# program itself is in the identity by its digest (the tools text), so the
+# same toolchain named by two absolute paths, or by one and through PATH,
+# gives one tag-id. The recipe names the rest of the text's paths under the
+# toolchain's root as toolchain/... .
+ALIAS_V3_TOOL      = $(notdir $(firstword $(1))) $(wordlist 2,$(words $(1)),$(1))
 ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
   appref=$(if $(APP_NAME),$(APP_EVIDENCE_REF)) \
-  cflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
-  ldflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)) \
-  hex=$(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
+  cflags=$(call ALIAS_V3_PATHLESS,$(call ALIAS_V3_TOOL,$(ARCH_CC)) $(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
+  ldflags=$(call ALIAS_V3_PATHLESS,$(call ALIAS_V3_TOOL,$(ARCH_CC)) $(FW_LDFLAGS) $(TFM_NS_LIBS)) \
+  hex=$(call ALIAS_V3_TOOL,$(ARCH_OBJCOPY)) $(FW_HEX_FLAGS)
 # The normal build produces the pair: the image and its reference (mk/release.mk).
 # One image directory has one build at a time (review #1645 item 3): a build
 # with another VERSION or APP_EVIDENCE_REF writes the same header, objects, HEX
@@ -923,25 +936,31 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	 { LC_ALL=C $(ARCH_CC) --version; LC_ALL=C $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
 	 for n in cc objcopy lto1 lto-wrapper collect2 ld; do \
 	   case $$n in \
-	     cc) p=$$(command -v $(firstword $(ARCH_CC))) && [ -f "$$p" ];; \
-	     objcopy) p=$$(command -v $(firstword $(ARCH_OBJCOPY))) && [ -f "$$p" ];; \
-	     *) p=$$(LC_ALL=C $(ARCH_CC) -print-prog-name=$$n 2>/dev/null) || p=; [ -f "$$p" ] || continue;; \
-	   esac || { echo "$@: cannot find the $$n the build runs" >&2; exit 1; }; \
+	     cc) p=$$(command -v $(firstword $(ARCH_CC))) || p=;; \
+	     objcopy) p=$$(command -v $(firstword $(ARCH_OBJCOPY))) || p=;; \
+	     *) p=$$(LC_ALL=C $(ARCH_CC) $(FW_LDFLAGS) -print-prog-name=$$n 2>/dev/null) || p=; \
+	        case "$$p" in */*) ;; ?*) p=$$(command -v "$$p") || p=;; esac;; \
+	   esac; \
+	   if [ ! -f "$$p" ]; then \
+	     case $$n in lto1|lto-wrapper) $(if $(findstring -flto,$(FW_LDFLAGS)),,continue);; esac; \
+	     echo "$@: cannot find the $$n the build runs" >&2; exit 1; \
+	   fi; \
 	   d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' "$$n" "$${d%% *}" >> "$$work/tools"; \
 	 done; \
 	 tcinst=$$(LC_ALL=C $(ARCH_CC) -print-search-dirs) || exit 1; \
 	 tcinst=$$(while IFS= read -r l; do case "$$l" in "install: "*) printf '%s' "$${l#install: }";; esac; done <<< "$$tcinst"); \
 	 [ -n "$$tcinst" ] || { echo "$@: $(firstword $(ARCH_CC)) names no install directory" >&2; exit 1; }; \
+	 tcroot=$$(python3 -B -c 'import sys; sys.path.insert(0, "scripts"); import ref_coswid; print(ref_coswid.toolchain_root(sys.argv[1]))' "$$tcinst") || exit 1; \
+	 if [ "$$tcroot" != / ]; then export TFW_ALIAS_V3_IDENTITY="$${TFW_ALIAS_V3_IDENTITY//"$$tcroot"\//toolchain/}"; fi; \
 	 list=$$( { $(call SPECS_READ,FW_LDFLAGS TFM_NS_LIBS) && $(call SPECS_READ,FW_CFLAGS) \
 	   $(if $(APP_FW_OBJS),&& $(call SPECS_READ,APP_FW_CFLAGS)); } ) || \
 	   { echo "$@: $(firstword $(ARCH_CC)) could not read its specs files" >&2; exit 1; }; \
-	 list=$$(LC_ALL=C sort -u <<< "$$list"); \
 	 specs=(); while IFS= read -r f; do [ -z "$$f" ] || specs+=(--identity-file "$$f"); done <<< "$$list"; \
 	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
-	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
+	   --input-root obj=$(FW_DIR) --input-root toolchain="$$tcroot" \
+	   --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
 	   --link-trace "$$work/link" --link-tmp "$$work" --tools "$$work/tools" \
-	   --toolchain-install "$$tcinst" \
 	   $(addprefix --object ,$(ALIAS_V3_ID_OBJS)) \
 	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES)) "$${specs[@]}"
 endif
