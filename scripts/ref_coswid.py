@@ -473,7 +473,16 @@ def main(argv=None):
                     help="with --id-header: name the inputs under DIR as NAME/...")
     ap.add_argument("--from-header", metavar="FILE",
                     help="take the tag-id and version from an --id-header FILE")
+    ap.add_argument("--header-version", metavar="FILE",
+                    help="print the software version an --id-header FILE carries and exit")
     a = ap.parse_args(argv)
+    if a.header_version is not None:
+        try:
+            print(read_id_header(a.header_version)[1])
+        except (OSError, ValueError) as e:
+            print(f"ref_coswid: {e}", file=sys.stderr)
+            return 2
+        return 0
     for opt, var in (("tag_name", a.tag_name_env), ("version", a.version_env)):
         if var is not None:
             if getattr(a, opt) is not None:

@@ -79,9 +79,18 @@ endif
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, mk/firmware.mk's rule runs this one
 # again under it, so the HEX it measures, the ELF and HEX it hashes and the manifest it writes are
 # one build's (review #1645 round 5).
+# The manifest's version is the build's validated VERSION, the command line's when it names one
+# (review #1645 round 7), never the VERSION file read again; under ALIAS_UCCS_V3=1 it is checked
+# against the version the id header carries, which the image and its reference embed.
 ifeq ($(ALIAS_V3_OUTER),)
+provenance-one: export TFW_REL_VERSION = $(value VERSION)
 provenance-one: $(TARGET).elf $(TARGET).hex
 	@mkdir -p $(REL_DIR)
+	@if [ "$(filter 1,$(ALIAS_UCCS_V3))" = 1 ]; then \
+	   hv=$$($(REF_COSWID) --header-version $(ALIAS_V3_ID_H)) || exit 1; \
+	   if [ "$$hv" != "$$TFW_REL_VERSION" ]; then \
+	     echo "provenance: $(TARGET).hex carries version $$hv, not VERSION $$TFW_REL_VERSION"; exit 1; fi; \
+	 fi
 	@if [ -z "$(SOURCE_COMMIT)" ]; then 	  echo "provenance: SOURCE_COMMIT is empty and no .git is reachable."; 	  echo "  A manifest that cannot name its source cannot be rebuilt from, which is"; 	  echo "  the only thing it is for. Pass it: make provenance SOURCE_COMMIT=\$$(git rev-parse HEAD)"; 	  exit 1; 	fi
 	@# THE MEASUREMENT, which is the field a verifier actually needs.
 	@# Taken by scripts/fwhash.py over the HEX a programmer flashes: SHA-256
@@ -122,7 +131,7 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 printf '  "crypto_tier": "%s",\n'      "$(CRYPTO)"  >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
 	 printf '  "mcu": "%s",\n'              "$(MCU)"     >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
 	 printf '  "f_cpu_hz": %s,\n'           "$(F_CPU)"   >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
-	 printf '  "version": "%s",\n'          "$$(cat VERSION)" >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
+	 printf '  "version": "%s",\n'          "$$TFW_REL_VERSION" >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
 	 printf '  "source_commit": "%s",\n'    "$(SOURCE_COMMIT)" >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
 	 printf '  "compiler": "%s",\n'         "$(ARCH_CC)" >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
 	 printf '  "toolchain": "%s",\n'        "$$($(ARCH_CC) -dumpversion)" >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
