@@ -918,7 +918,7 @@ class AliasV3BuildTest(unittest.TestCase):
         with open(other, "w") as f:
             f.write("print('0.0.1')\n")
         p = self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=1", "VERSION=9.9.9-test",
-                       "REF_COSWID=" + sys.executable + " -B " + other,
+                       "ID_HEADER_VERSION=" + sys.executable + " -B " + other,
                        "SOURCE_COMMIT=" + "1" * 40, ok=False)
         self.assertNotEqual(0, p.returncode)
         self.assertIn("carries version 0.0.1, not VERSION 9.9.9-test", p.stdout + p.stderr)

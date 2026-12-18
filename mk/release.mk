@@ -87,12 +87,16 @@ endif
 # The manifest's version is the build's validated VERSION, the command line's when it names one
 # (review #1645 round 7), never the VERSION file read again; under ALIAS_UCCS_V3=1 it is checked
 # against the version the id header carries, which the image and its reference embed.
+# The header's version is read by ref_coswid.read_id_header, the parser the reference generator
+# itself uses, called from here rather than through a mode of the generator's command line
+# (review #1661).
+ID_HEADER_VERSION = python3 -B -c 'import sys; sys.path.insert(0, "scripts"); import ref_coswid; print(ref_coswid.read_id_header(sys.argv[1])[1])'
 ifeq ($(ALIAS_V3_OUTER),)
 provenance-one: export TFW_REL_VERSION = $(value VERSION)
 provenance-one: $(TARGET).elf $(TARGET).hex
 	@mkdir -p $(REL_DIR)
 	@if [ "$(filter 1,$(ALIAS_UCCS_V3))" = 1 ]; then \
-	   hv=$$($(REF_COSWID) --header-version $(ALIAS_V3_ID_H)) || exit 1; \
+	   hv=$$($(ID_HEADER_VERSION) $(ALIAS_V3_ID_H)) || exit 1; \
 	   if [ "$$hv" != "$$TFW_REL_VERSION" ]; then \
 	     echo "provenance: $(TARGET).hex carries version $$hv, not VERSION $$TFW_REL_VERSION"; exit 1; fi; \
 	 fi
