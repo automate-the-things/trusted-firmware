@@ -1354,6 +1354,51 @@ class AliasV3BuildTest(unittest.TestCase):
                 else:
                     os.remove(rel + ext)
 
+    def test_an_empty_image_publishes_nothing(self):
+        # Review #1659: a measurement tool that reports a self-consistent
+        # empty image (length 0, the SHA-256 of no bytes) and writes nothing
+        # fails the run: tfw-boot refuses an empty image, so no manifest
+        # names one, and the old pair stays.
+        empty = hashlib.sha256(b"").hexdigest()
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                rel = self._release("ALIAS_UCCS_V3=" + v3)
+                args = ("provenance-one", _BOARD, "ALIAS_UCCS_V3=" + v3,
+                        "SOURCE_COMMIT=" + "1" * 40)
+                self._make(*args)
+                self._old_pair(rel)
+                p = self._make(*args, "FWHASH=echo %s 0" % empty, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("provenance: fwhash.py measured an empty image", p.stdout + p.stderr)
+                for ext, old in ((".bin", b"old image\n"), (".json", b'{"old": 1}\n')):
+                    with open(rel + ext, "rb") as f:
+                        self.assertEqual(old, f.read(), ext)
+                self.assertEqual([], self._staged(rel))
+
+    def test_a_colon_in_the_release_directory_publishes_there(self):
+        # Review #1659: with REL_DIR=<dir>:nightly the permission step sets
+        # the staged files' modes, never the mode of <dir>, and the pair is
+        # published in the directory named, with the umask's mode.
+        base = os.path.join(self.build, "srv")
+        os.makedirs(base)
+        os.chmod(base, 0o700)
+        rel_dir = base + ":nightly"
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                rel = os.path.join(rel_dir, os.path.basename(self._release("ALIAS_UCCS_V3=" + v3)))
+                self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=" + v3,
+                           "SOURCE_COMMIT=" + "1" * 40, "REL_DIR=" + rel_dir)
+                self.assertEqual(0o700, stat.S_IMODE(os.stat(base).st_mode))
+                umask = os.umask(0)
+                os.umask(umask)
+                for ext in (".bin", ".json"):
+                    self.assertEqual(0o666 & ~umask, stat.S_IMODE(os.stat(rel + ext).st_mode), ext)
+                with open(rel + ".json") as f:
+                    manifest = json.load(f)
+                with open(rel + ".bin", "rb") as f:
+                    self.assertEqual(manifest["fwhash_sha256"], hashlib.sha256(f.read()).hexdigest())
+                self.assertEqual([], self._staged(rel))
+
     def test_signing_refuses_a_bin_another_build_published(self):
         # Review #1659: a build with another BUILD_DIR that publishes the
         # same release name between this build's provenance-one and its
