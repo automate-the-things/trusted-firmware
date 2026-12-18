@@ -505,6 +505,49 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertIn('ALIAS_UCCS_V3=1: APP_FW_CFLAGS: an "@"', p.stdout + p.stderr)
         self.assertEqual([], glob.glob(os.path.join(self.build, "**", "app", "*.o"), recursive=True))
 
+    def test_an_edited_specs_file_recompiles_what_reads_it(self):
+        # Review #1659: a specs file a compile names is in that object's flag
+        # stamp by its bytes, so editing it recompiles the objects that read
+        # it (the application's, uECC.o's own flags) and no other.
+        spec = os.path.join(self.build, "cc.specs")
+        app = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                build = os.path.join(self.build, "v" + v3)
+                args = (_BOARD, "ALIAS_UCCS_V3=" + v3, app, "APP_CFLAGS=-specs=" + spec,
+                        "ARCH_UECC_CFLAGS=-specs=" + spec)
+                with open(spec, "w") as f:
+                    f.write("*cpp:\n+ -DTFW_SPEC_A\n\n")
+                self._make("firmware", *args, build=build)
+                objs = [o for o in glob.glob(os.path.join(build, "**", "*.o"), recursive=True)]
+                reads = [o for o in objs if os.sep + "app" + os.sep in o or o.endswith("uECC.o")]
+                self.assertEqual(2, len(reads), reads)
+                before = {o: os.stat(o).st_mtime_ns for o in objs}
+                with open(spec, "w") as f:
+                    f.write("*cpp:\n+ -DTFW_SPEC_B\n\n")
+                self._make("firmware", *args, build=build)
+                for o in objs:
+                    if o.endswith("alias_tmpl_v3.o"):
+                        continue  # the new tag-id recompiles it, by design
+                    moved = before[o] != os.stat(o).st_mtime_ns
+                    self.assertEqual(o in reads, moved, o)
+
+    def test_the_specs_file_digested_is_the_one_gcc_reads(self):
+        # Review #1659: the identity finds a specs file as GCC does, with the
+        # flags that name it: a relative name under the application's -B
+        # directory is that directory's file, and its bytes move the tag-id.
+        d = os.path.join(self.build, "specs-dir")
+        os.makedirs(d)
+        app = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        ids = []
+        for body in ("*cpp:\n+ -DTFW_SPEC_A\n\n", "*cpp:\n+ -DTFW_SPEC_B\n\n"):
+            with open(os.path.join(d, "tfw-test.specs"), "w") as f:
+                f.write(body)
+            h, _ = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", app,
+                                   "APP_CFLAGS=-B" + d + "/ -specs=tfw-test.specs")
+            ids.append(ref_coswid.read_id_header(h)[0])
+        self.assertNotEqual(ids[0], ids[1], "the specs file GCC reads did not move the tag-id")
+
     def test_app_objects_follow_their_compile_flags(self):
         app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),)
         self._make("firmware", _BOARD, *app, "APP_CFLAGS=-DTFW_TEST_FLAG=1")

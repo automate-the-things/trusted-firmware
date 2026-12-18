@@ -565,11 +565,10 @@ ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_L
 # The GCC specs files the compile and the link read (-specs=, --specs=; review
 # #1645 round 7): the driver reads them before it runs the linker, so the probe
 # link's trace never names them, yet a link-only spec (an AVR relaxation)
-# changes the image. Each is found as the driver finds it (-print-file-name,
-# through the same prefixes) and digested by its bytes; a bare -specs or
-# --specs, whose file is the next word, is refused.
+# changes the image. Each is found as the driver finds it (FW_SPECS_EACH: GCC's
+# -print-file-name with the flags that name it, review #1659) and digested by
+# its bytes; a bare -specs or --specs, whose file is the next word, is refused.
 ALIAS_V3_SPEC_FLAGS = $(FW_CFLAGS) $(FW_LDFLAGS) $(TFM_NS_LIBS) $(APP_FW_CFLAGS)
-ALIAS_V3_SPECS     = $(patsubst --specs=%,%,$(patsubst -specs=%,%,$(filter -specs=% --specs=%,$(ALIAS_V3_SPEC_FLAGS))))
 ALIAS_V3_SPECS_BARE = $(filter -specs --specs,$(ALIAS_V3_SPEC_FLAGS))
 ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1))))
 ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
@@ -717,9 +716,20 @@ $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 # changed flag (F_CPU, a micro-ecc option) recompiles the objects it reaches
 # and an incremental build equals a clean one. The flags reach the stamp through
 # the environment, never a shell's quotes.
+# A GCC specs file the flags name (-specs=, --specs=) is in their stamp by its bytes (review
+# #1659), so an edited specs file recompiles (or relinks) what reads it. FW_SPECS_EACH(flags,cmd)
+# runs cmd with $$n the specs name and $$p its file, found as the driver finds it: GCC itself is
+# asked (-print-file-name) with the same flags, so the same -B, --sysroot, multilib and specs.
+FW_SPECS_OF   = $(patsubst --specs=%,%,$(patsubst -specs=%,%,$(filter -specs=% --specs=%,$(1))))
+FW_SPECS_EACH = for n in $(call FW_SPECS_OF,$(1)); do \
+  p=$$(LC_ALL=C $(ARCH_CC) $(1) -print-file-name="$$n") && [ -f "$$p" ] || \
+  { echo "$@: the specs file $$n is not where $(firstword $(ARCH_CC)) reads it" >&2; exit 1; }; $(2); done
+# A stamp's text: TFW_STAMP_FLAGS, then each specs file TFW_STAMP_SPECS_FLAGS names, by its digest.
+FW_STAMP_TEXT = printf '%s\n' "$$TFW_STAMP_FLAGS" && \
+  ( $(call FW_SPECS_EACH,$(TFW_STAMP_SPECS_FLAGS),printf 'specs %s ' "$$n" && sha256sum < "$$p" || exit 1) )
 define FLAGS_STAMP
 @mkdir -p $(dir $@)
-@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_STAMP_FLAGS" > "$$t" && \
+@t=$$(mktemp $@.XXXXXX) && { { $(FW_STAMP_TEXT); } > "$$t" || { rm -f "$$t"; exit 1; }; } && \
  if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 endef
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, the objects and
@@ -732,6 +742,7 @@ ifeq ($(ALIAS_V3_OUTER),)
 # FW_UECC_CFLAGS, ARCH_UECC_CFLAGS among them), which the id header's check,
 # in its own target's context, does not.
 $(FW_DIR)/%.cflags: export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_CFLAGS)
+$(FW_DIR)/%.cflags: TFW_STAMP_SPECS_FLAGS = $(FW_CFLAGS)
 $(FW_DIR)/%.cflags: FORCE
 	$(if $(and $(filter 1,$(ALIAS_UCCS_V3)),$(findstring @,$(FW_CFLAGS))),$(error ALIAS_UCCS_V3=1: $(@:.cflags=.o): an "@" (a response file) in the flags it compiles with: a response file's options reach the compiler, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
 	$(FLAGS_STAMP)
@@ -800,14 +811,14 @@ $(APP_FW_CONFIG): FORCE
 # The compiler (ARCH_CC) is in it too, as in the firmware objects' stamps
 # (review #1645 round 4). The flags reach the stamp through the environment,
 # never a shell's quotes.
-$(APP_FW_CFLAGS_STAMP): export TFW_APP_FW_CFLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
 # Under ALIAS_UCCS_V3=1 the stamp refuses a response file in them, as each firmware object's
 # does, so no application object compiles with one before the id header's check (review #1659).
+# A specs file they name is in the stamp by its bytes, as in FLAGS_STAMP.
+$(APP_FW_CFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
+$(APP_FW_CFLAGS_STAMP): TFW_STAMP_SPECS_FLAGS = $(APP_FW_CFLAGS)
 $(APP_FW_CFLAGS_STAMP): FORCE
 	$(if $(and $(filter 1,$(ALIAS_UCCS_V3)),$(findstring @,$(APP_FW_CFLAGS))),$(error ALIAS_UCCS_V3=1: APP_FW_CFLAGS: an "@" (a response file) in the flags the application compiles with: a response file's options reach the compiler, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
-	@mkdir -p $(dir $@)
-	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_APP_FW_CFLAGS" > "$$t" && \
-	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+	$(FLAGS_STAMP)
 
 $(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP) $(FW_CC_ID)
 	@mkdir -p $(dir $@)
@@ -825,6 +836,7 @@ FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
 FW_HEX_FLAGS_STAMP := $(FW_DIR)/hex.flags
 ifeq ($(ALIAS_V3_OUTER),)
 $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
+$(FW_LDFLAGS_STAMP): TFW_STAMP_SPECS_FLAGS = $(FW_LDFLAGS) $(TFM_NS_LIBS)
 $(FW_LDFLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 $(FW_HEX_FLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
@@ -871,11 +883,10 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	   $(ALIAS_V3_ID_OBJS) $(TFM_NS_LIBS) > "$$work/link" 2>&1 || \
 	   { echo "the probe link of $(ALIAS_V3_ID_H) failed:" >&2; cat "$$work/link" >&2; exit 1; }; \
 	 { LC_ALL=C $(ARCH_CC) --version; LC_ALL=C $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
-	 specs=(); for n in $(ALIAS_V3_SPECS); do \
-	   p=$$(LC_ALL=C $(ARCH_CC) $(filter -B% --sysroot=% -m%,$(FW_LDFLAGS)) -print-file-name="$$n") && \
-	   [ -f "$$p" ] || { echo "$@: the specs file $$n is not where $(firstword $(ARCH_CC)) reads it" >&2; exit 1; }; \
-	   specs+=(--identity-file "$$p"); \
-	 done; \
+	 specs=(); \
+	 $(call FW_SPECS_EACH,$(FW_CFLAGS),specs+=(--identity-file "$$p")); \
+	 $(call FW_SPECS_EACH,$(FW_LDFLAGS) $(TFM_NS_LIBS),specs+=(--identity-file "$$p")); \
+	 $(call FW_SPECS_EACH,$(APP_FW_CFLAGS),specs+=(--identity-file "$$p")); \
 	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
 	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
