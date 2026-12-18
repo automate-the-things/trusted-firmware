@@ -310,8 +310,56 @@ class AliasV3BuildTest(unittest.TestCase):
         os.remove(spec)
         _, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "TFM_NS_LIBS=--specs=" + spec, ok=False)
         self.assertNotEqual(0, p.returncode)
+        with open(spec, "w") as f:
+            f.write(body)
         _, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "TFM_NS_LIBS=-specs " + spec, ok=False)
         self.assertIn("ALIAS_UCCS_V3=1: -specs with its file as the next word", p.stderr)
+
+    def test_specs_found_by_a_search_directory_or_included_move_the_tag_id(self):
+        # Review #1661: the identity digests each specs file the driver itself
+        # reads: one found through -B in the application's compile flags, and
+        # one a named specs file pulls in with %include, whose link-only edit
+        # moves the tag-id.
+        d = os.path.join(self.build, "specs")
+        os.makedirs(d)
+        with open(os.path.join(d, "outer.specs"), "w") as f:
+            f.write("%include <inner.specs>\n")
+        with open(os.path.join(d, "app.specs"), "w") as f:
+            f.write("*cc1:\n+ -DTFW_TEST_APP_SPEC=1\n\n")
+        app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),
+               "APP_CFLAGS=-B" + d + " -specs=app.specs")
+        ids = []
+        for body in ("*link:\n+ --relax\n\n", "*link:\n+ --no-relax\n\n"):
+            with open(os.path.join(d, "inner.specs"), "w") as f:
+                f.write(body)
+            h, _ = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", *app,
+                                   "TFM_NS_LIBS=-B" + d + " -specs=outer.specs")
+            ids.append(ref_coswid.read_id_header(h)[0])
+        self.assertNotEqual(ids[0], ids[1], "an edited %include'd specs file kept the tag-id")
+
+    def test_an_edited_compile_specs_file_recompiles_what_it_reaches(self):
+        # Review #1661: each object's flags stamp holds the digests of the
+        # specs files its compile reads, so a -D a specs file adds, edited in
+        # place, recompiles the object, and the incremental image is the
+        # clean one's.
+        spec = os.path.join(self.build, "uecc.specs")
+        base = (_BOARD, "ALIAS_UCCS_V3=1", "SOURCE_COMMIT=" + "1" * 40,
+                "ARCH_UECC_CFLAGS=-specs=" + spec)
+        inc = os.path.join(self.build, "inc")
+        seen = []
+        # *cc1, not *cpp: AVR's device-specs, read after, replace *cpp.
+        for n, body in enumerate(("*cc1:\n+ -DuECC_SQUARE_FUNC=0\n\n",
+                                  "*cc1:\n+ -DuECC_WORD_SIZE=1 -DuECC_SQUARE_FUNC=1\n\n")):
+            with open(spec, "w") as f:
+                f.write(body)
+            self._make("firmware", *base, build=inc)
+            seen.append((self._hex(inc), self._built_tag_id(inc)))
+        clean = os.path.join(self.build, "clean")
+        self._make("firmware", *base, build=clean)
+        self.assertNotEqual(seen[0][0], seen[1][0], "the edited specs file left the image")
+        self.assertEqual(self._hex(clean), seen[1][0],
+                         "the incremental build is not the clean one after a specs edit")
+        self.assertEqual(self._built_tag_id(clean), seen[1][1])
 
     def test_the_locale_does_not_move_the_tag_id(self):
         # Review #1645 round 4 item 5: the probe link and the tool version
