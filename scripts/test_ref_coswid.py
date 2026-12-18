@@ -192,6 +192,44 @@ class Reference(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ref_coswid.read_link_trace(empty)
 
+    def test_a_toolchain_file_is_named_under_its_root_not_its_install_path(self):
+        # Review #1661 round 9: a file outside the checkout and every named
+        # root (a toolchain's specs file) enters the tag-id by its path under
+        # the toolchain's root and its bytes: one toolchain at two paths gives
+        # one tag-id, a changed byte another, and two files of one name
+        # outside the root are both digested, in an order no path decides.
+        self.assertEqual("/opt/x", ref_coswid.toolchain_root("/opt/x/lib/gcc/avr/14.2.0/"))
+        self.assertEqual("/opt/y", ref_coswid.toolchain_root("/opt/y"))
+        with tempfile.TemporaryDirectory() as d:
+            names = []
+            for top in ("one", "two"):
+                inst = os.path.join(d, top, "lib", "gcc", "avr", "14")
+                os.makedirs(os.path.join(inst, "device-specs"))
+                spec = os.path.join(inst, "device-specs", "specs-m")
+                with open(spec, "w") as f:
+                    f.write("*cpp:\n+ -DX\n")
+                self.assertEqual("toolchain/lib/gcc/avr/14/device-specs/specs-m",
+                                 ref_coswid.file_key(spec, (), ref_coswid.toolchain_root(inst)))
+                names.append(ref_coswid.build_tag_name(
+                    "n", "i", [spec], toolchain=ref_coswid.toolchain_root(inst)))
+            self.assertEqual(names[0], names[1])
+            with open(spec, "a") as f:
+                f.write("\n")
+            self.assertNotEqual(names[0], ref_coswid.build_tag_name(
+                "n", "i", [spec], toolchain=ref_coswid.toolchain_root(inst)))
+            other = []
+            for top in ("p", "q"):
+                os.makedirs(os.path.join(d, top))
+                path = os.path.join(d, top, "x.specs")
+                with open(path, "w") as f:
+                    f.write(top)
+                other.append(path)
+            self.assertEqual("toolchain/x.specs", ref_coswid.file_key(other[0], (), "/nowhere"))
+            both = ref_coswid.build_tag_name("n", "i", other)
+            self.assertEqual(both, ref_coswid.build_tag_name("n", "i", list(reversed(other))))
+            self.assertNotEqual(both, ref_coswid.build_tag_name("n", "i", other[:1]))
+            self.assertNotEqual(both, ref_coswid.build_tag_name("n", "i", other[1:]))
+
     def test_id_header_round_trips_and_names_the_build(self):
         a = ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DX")
         self.assertNotEqual(a, ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DY"))
