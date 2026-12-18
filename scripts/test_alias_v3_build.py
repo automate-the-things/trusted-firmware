@@ -580,6 +580,25 @@ class AliasV3BuildTest(unittest.TestCase):
             ids.append(self._built_tag_id(b))
         self.assertNotEqual(ids[0], ids[1])
 
+    def test_the_apps_declared_digest_outranks_an_ordinary_environment(self):
+        # Review #1661: an ordinary environment value keeps make's normal
+        # precedence, so app.mk's later assignment sets the digest the
+        # firmware reports, and the reference carries that one, not the
+        # inherited one. The tag-id is the one built with no environment.
+        app = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        declared = bytes(range(0xE0, 0x100))
+        ids = []
+        for n, env in enumerate(({}, {"APP_EVIDENCE_REF": "ab" * 32})):
+            b = os.path.join(self.build, "env%d" % n)
+            self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", app, build=b, env=env)
+            ids.append(self._built_tag_id(b))
+            (ref,) = glob.glob(os.path.join(b, "atmega2560", "uccs-v3", "*", "*.coswid"))
+            with open(ref, "rb") as f:
+                body = f.read()
+            self.assertIn(declared, body, "the reference lost app.mk's digest")
+            self.assertNotIn(b"\xab" * 32, body, "the reference took the environment's digest")
+        self.assertEqual(ids[0], ids[1], "the environment's digest moved the tag-id")
+
     def _hex(self, build):
         (path,) = glob.glob(os.path.join(build, "atmega2560", "uccs-v3", "*",
                                          "trusted-firmware.hex"))
