@@ -651,6 +651,25 @@ class AliasV3BuildTest(unittest.TestCase):
             self._make(goal, _BOARD, "ARCH_FLASH=touch " + flashed, "SOURCE_COMMIT=" + "1" * 40)
             self.assertTrue(os.path.exists(out), out)
 
+    def test_size_check_refuses_a_failed_reading(self):
+        # Review #1645 round 7: each reading is checked on its own and a
+        # size tool that fails fails it, so a missing RAM reading beside the
+        # flash's digits is refused, and flash programs nothing.
+        flashed = os.path.join(self.build, "flashed")
+        for v3 in ("0", "1"):
+            for ram in ("false", "sh -c 'echo 5; exit 1'"):
+                for goal in ("size-check", "flash"):
+                    with self.subTest(v3=v3, ram=ram, goal=goal):
+                        p = self._make(goal, _BOARD, "ALIAS_UCCS_V3=" + v3,
+                                       "ARCH_RAM_USED=" + ram, "ARCH_FLASH=touch " + flashed,
+                                       ok=False)
+                        self.assertNotEqual(0, p.returncode)
+                        self.assertIn("size-check: cannot measure the RAM", p.stdout + p.stderr)
+                        self.assertFalse(os.path.exists(flashed))
+        p = self._make("size-check", _BOARD, "ARCH_SIZE=false", ok=False)
+        self.assertIn("size-check: cannot measure the flash", p.stdout + p.stderr)
+        self._make("size-check", _BOARD)
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.

@@ -111,8 +111,11 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 fi; \
 	 sha_elf=$$(sha256sum $(TARGET).elf | cut -d' ' -f1); \
 	 sha_hex=$$(sha256sum $(TARGET).hex | cut -d' ' -f1); \
-	 flash=$$($(ARCH_SIZE) --format=berkeley $(TARGET).elf | awk 'NR==2{print $$1+$$2}'); \
-	 ram=$$($(call ARCH_RAM_USED,$(TARGET).elf)); \
+	 set -o pipefail; \
+	 flash=$$($(ARCH_SIZE) --format=berkeley $(TARGET).elf | awk 'NR==2{print $$1+$$2}') || flash=; \
+	 ram=$$($(call ARCH_RAM_USED,$(TARGET).elf)) || ram=; \
+	 case "$$flash:$$ram" in [0-9]*:[0-9]*) ;; *) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \
+	 case "$$flash$$ram" in *[!0-9]*) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \
 	 printf '{\n' > $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
 	 printf '  "board": "%s",\n'            "$(BOARD)"   >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
 	 printf '  "arch": "%s",\n'             "$(ARCH)"    >> $(REL_DIR)/$(BOARD)-$(CRYPTO).json; \
