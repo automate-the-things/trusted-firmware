@@ -913,6 +913,43 @@ class AliasV3BuildTest(unittest.TestCase):
                 self.assertNotEqual(seen[0], seen[1], "the new objcopy left the old conversion")
                 self.assertEqual(seen[0], seen[2], "the old objcopy left the new conversion")
 
+    def test_the_hex_follows_the_files_its_flags_name(self):
+        # Review #1659 round 12: objcopy reads --add-section's FILE and an
+        # @FILE's options, so an edit to either, with the flags' text the
+        # same, converts the ELF again.
+        data = os.path.join(self.build, "extra.bin")
+        resp = os.path.join(self.build, "hex.rsp")
+        flags = ("FW_HEX_FLAGS=-O ihex -R .eeprom --add-section .tfwx=%s "
+                 "--set-section-flags .tfwx=alloc,load,contents "
+                 "--change-section-address .tfwx=0x30000 @%s" % (data, resp))
+        hex_path = os.path.join(self._make("firmware-dir", _BOARD).stdout.strip(),
+                                "trusted-firmware.hex")
+        seen = []
+        for body, opts in (("one", ""), ("two", ""), ("two", "--gap-fill 0x11")):
+            with open(data, "w") as f:
+                f.write(body)
+            with open(resp, "w") as f:
+                f.write(opts + "\n")
+            self._make("firmware", _BOARD, flags)
+            with open(hex_path) as f:
+                seen.append(f.read())
+        self.assertNotEqual(seen[0], seen[1], "an edited --add-section file left the old conversion")
+        self.assertNotEqual(seen[1], seen[2], "an edited response file left the old conversion")
+
+    def test_size_check_refuses_a_hex_past_the_application_slot(self):
+        # Review #1659 round 12: the conversion can extend the HEX past the
+        # slot while the ELF's reading is within budget; size-check reads
+        # the HEX too, so neither flash nor provenance-one takes it.
+        flashed = os.path.join(self.build, "flashed")
+        past = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0x40010"
+        for goal in ("size-check", "flash"):
+            with self.subTest(goal=goal):
+                p = self._make(goal, _BOARD, past, "ARCH_FLASH=touch " + flashed, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("does not fit the application slot", p.stdout + p.stderr)
+                self.assertFalse(os.path.exists(flashed))
+        self._make("size-check", _BOARD)
+
     def test_an_incremental_build_equals_a_clean_one(self):
         # Review #1645 item 2: each object depends on a stamp of the flags it
         # is really compiled with, so a changed F_CPU (every object) or a
@@ -1190,6 +1227,10 @@ class AliasV3BuildTest(unittest.TestCase):
                           {"blank": "", "header alone": sysv_hdr + "\nTotal      0\n",
                            "words for numbers": sysv_hdr
                            + "\n.data       ab   8388864\nTotal      123\n"}[what]))
+        # Review #1659 round 12: a table missing a row its Total counts.
+        cases.append(("RAM", "a row short of its Total", good_flash,
+                      sysv_hdr + "\n.data       20   8388864\n.bss         3   8388884"
+                      "\nTotal      123\n"))
         for kind, what, flash, ram in cases:
             tool(flash, ram)
             with self.subTest(kind=kind, output=what):

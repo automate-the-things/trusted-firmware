@@ -22,11 +22,13 @@ endif
 # SIZE_FLASH_USED wants berkeley's text/data header and one row of numbers;
 # SIZE_RAM_IN (an ELF, the SRAM's first address, one past its last) wants
 # the section/size/addr header, at least one section row of a name and two
-# numbers, and the Total line. Anything else, a blank output included, exits
+# numbers, and the Total line, which must be the sum of every row (review
+# #1659 round 12: a table missing a row is refused, not summed short).
+# Anything else, a blank output included, exits
 # non-zero and prints nothing, so a caller under pipefail refuses it instead
 # of recording 0 or a sum of empty fields.
 SIZE_FLASH_USED = $(ARCH_SIZE) --format=berkeley $(1) | awk 'NR == 1 { h = ($$1 == "text" && $$2 == "data") } NR == 2 { ok = h && $$1 ~ /^[0-9]+$$/ && $$2 ~ /^[0-9]+$$/; v = $$1 + $$2 } END { if (NR != 2 || !ok) exit 1; print v }'
-SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "section" && $$2 == "size" && $$3 == "addr" && !h { h = 1; next } h && !t && $$1 == "Total" { t = 1; if (NF != 2 || $$2 !~ /^[0-9]+$$/) bad = 1; next } h && !t && NF { if (NF != 3 || $$2 !~ /^[0-9]+$$/ || $$3 !~ /^[0-9]+$$/) bad = 1; else { n++; if ($$3 + 0 >= lo + 0 && $$3 + 0 < hi + 0) s += $$2 } } END { if (bad || !h || !t || !n) exit 1; print s + 0 }'
+SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "section" && $$2 == "size" && $$3 == "addr" && !h { h = 1; next } h && !t && $$1 == "Total" { t = 1; if (NF != 2 || $$2 !~ /^[0-9]+$$/) bad = 1; tv = $$2; next } h && !t && NF { if (NF != 3 || $$2 !~ /^[0-9]+$$/ || $$3 !~ /^[0-9]+$$/) bad = 1; else { n++; a += $$2; if ($$3 + 0 >= lo + 0 && $$3 + 0 < hi + 0) s += $$2 } } END { if (bad || !h || !t || !n || a != tv + 0) exit 1; print s + 0 }'
 
 include mk/arch/$(ARCH).mk
 
@@ -764,12 +766,17 @@ $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 # STAMP_TOOL (a command) also holds the digest of the file that command
 # resolves to (review #1661), so a tool replaced in place at the same path
 # (objcopy) rewrites the stamp; of a multiword command (a launcher such as
-# ccache or env before the tool), every program it names (TOOL_DIGESTS).
+# ccache or env before the tool), every program it names (TOOL_DIGESTS). One
+# that sets STAMP_FILES (the names of variables holding a tool's command and
+# flags) holds the digest of every file those words name (FILE_DIGESTS,
+# review #1659 round 12): objcopy reads --add-section NAME=FILE's FILE and an
+# @FILE's options, which its flags' text does not change when they do.
 define FLAGS_STAMP
 @mkdir -p $(dir $@)
 @t=$$(mktemp $@.XXXXXX) && \
  { { printf '%s\n' "$$TFW_STAMP_FLAGS" && $(if $(STAMP_SPECS),$(call SPECS_DIGESTS,$(STAMP_SPECS)),:) && \
-     $(if $(STAMP_TOOL),$(call TOOL_DIGESTS,tool,$(STAMP_TOOL)),:); } > "$$t" || \
+     $(if $(STAMP_TOOL),$(call TOOL_DIGESTS,tool,$(STAMP_TOOL)),:) && \
+     $(if $(STAMP_FILES),$(call FILE_DIGESTS,$(foreach v,$(STAMP_FILES),$($(v)))),:); } > "$$t" || \
    { rm -f "$$t"; echo "$@: could not identify $(or $(STAMP_TOOL),the GCC driver's specs files)" >&2; exit 1; }; } && \
  if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 endef
@@ -789,6 +796,11 @@ endef
 # are both digested, never the launcher alone. A word that is an option or an
 # assignment (VAR=value), or that names no file, is skipped; a command that
 # names no program at all fails. Only the digest is printed, never the path.
+# Each program is found by the PATH the command runs it with (review #1659
+# round 12): a PATH=DIRS word before the first program, or among env's own
+# words, sets it, as the shell and env do; env -i, env - and env -u PATH clear
+# it, so a later program named without a slash is refused, and env -S and
+# env -C, whose lookup the make cannot follow, are refused.
 define TOOL_DIGESTS
 ( set -f; n=0; P=$$PATH; u=; e=; s=; q=; for w in $(2); do if [ -n "$$q" ]; then q=; [ "$$w" != PATH ] || u=1; continue; fi; case "$$w" in PATH=*) if [ -z "$$s" ] || [ -n "$$e" ]; then P=$${w#PATH=}; u=; fi; continue;; *=*) continue;; -*) [ -n "$$e" ] || continue; case "$$w" in -u|--unset) q=1;; -uPATH|--unset=PATH|-i|-|--ignore-environment) u=1;; -S*|--split-string*|-C*|--chdir*) echo "cannot find the program of $(1): $(2): env's $$w is not followed" >&2; exit 1;; esac; continue;; esac; case "$$w" in */*) ;; *) [ -z "$$u" ] || { echo "cannot find the program of $(1): $(2) runs $$w with no PATH" >&2; exit 1; };; esac; p=$$(PATH=$$P; command -v "$$w") || continue; case "$$p" in */*) [ -f "$$p" ] || continue;; *) continue;; esac; s=1; case "$$w" in env|*/env) e=1;; *) e=;; esac; d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' '$(1)' "$${d%% *}"; n=$$((n+1)); done; [ "$$n" -gt 0 ] || { echo "cannot find the program of $(1): $(2)" >&2; exit 1; } )
 endef
@@ -918,6 +930,7 @@ $(FW_LDFLAGS_STAMP): FORCE
 $(FW_HEX_FLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
 $(FW_HEX_FLAGS_STAMP): STAMP_SPECS =
 $(FW_HEX_FLAGS_STAMP): STAMP_TOOL = $(ARCH_OBJCOPY)
+$(FW_HEX_FLAGS_STAMP): STAMP_FILES = ARCH_OBJCOPY FW_HEX_FLAGS
 $(FW_HEX_FLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 else
@@ -1105,8 +1118,15 @@ ifeq ($(ALIAS_V3_OUTER),)
 # Each reading is checked on its own, and a size tool that fails fails it
 # (pipefail, review #1645 round 7): a failed reading with no output beside
 # digits from the other is refused, never compared as an empty operand.
-size-check: $(TARGET).elf
+# The HEX, the image flash programs and provenance-one measures, is held to
+# the application slot (review #1659 round 12): its conversion can add or
+# pad bytes the ELF's reading never counts, so scripts/fwhash.py (itself,
+# never a FWHASH a release run substitutes) reads it over [FWHASH_BASE,
+# FWHASH_BASE + FWHASH_SIZE) and refuses a byte outside it.
+size-check: $(TARGET).elf $(TARGET).hex
 	@set -o pipefail; \
+	 python3 -B scripts/fwhash.py --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex > /dev/null || \
+	   { echo "size-check: $(TARGET).hex does not fit the application slot of $(BOARD)"; exit 1; }; \
 	 flash=$$($(call SIZE_FLASH_USED,$<)) || flash=; \
 	 ram=$$($(call ARCH_RAM_USED,$<)) || ram=; \
 	 case "$$flash" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $<"; exit 1;; esac; \
