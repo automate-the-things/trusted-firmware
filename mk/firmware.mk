@@ -960,10 +960,15 @@ endif
 
 ## size-check: fail the build when an image exceeds its board's budget
 ifeq ($(ALIAS_V3_OUTER),)
+# Each reading is checked on its own, and a size tool that fails fails it
+# (pipefail, review #1645 round 7): a failed reading with no output beside
+# digits from the other is refused, never compared as an empty operand.
 size-check: $(TARGET).elf
-	@flash=$$($(ARCH_SIZE) --format=berkeley $< | awk 'NR==2{print $$1+$$2}'); \
-	 ram=$$($(call ARCH_RAM_USED,$<)); \
-	 case "$$flash$$ram" in ''|*[!0-9]*) echo "size-check: cannot measure $<"; exit 1;; esac; \
+	@set -o pipefail; \
+	 flash=$$($(ARCH_SIZE) --format=berkeley $< | awk 'NR==2{print $$1+$$2}') || flash=; \
+	 ram=$$($(call ARCH_RAM_USED,$<)) || ram=; \
+	 case "$$flash" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $<"; exit 1;; esac; \
+	 case "$$ram" in ''|*[!0-9]*) echo "size-check: cannot measure the RAM of $<"; exit 1;; esac; \
 	 printf '%-12s flash %6s / %-6s (%2d%% of part)   ram %5s / %-5s (%2d%% of part)\n' \
 	   "$(BOARD)" "$$flash" "$(FLASH_BUDGET)" "$$((100*flash/$(FLASH_TOTAL)))" \
 	   "$$ram" "$(RAM_BUDGET)" "$$((100*ram/$(RAM_TOTAL)))"; \
