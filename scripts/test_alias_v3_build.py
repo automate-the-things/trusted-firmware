@@ -752,6 +752,60 @@ class AliasV3BuildTest(unittest.TestCase):
             self.assertNotEqual(before, os.stat(o).st_mtime_ns,
                                 o + ": a compiler upgraded in place kept the old object")
 
+    def test_objects_follow_a_compiler_replaced_behind_a_launcher(self):
+        # Review #1659 round 12: the compiler-identity stamp digests every
+        # program a multiword ARCH_CC names, so a driver replaced behind env
+        # (whose own digest is unchanged) rebuilds the objects, as the v3
+        # tag-id, which digests it too, moves.
+        cc = os.path.join(self.build, "toolchain", "avr-gcc")
+        os.makedirs(os.path.dirname(cc))
+
+        def install(note):
+            with open(cc + ".new", "w") as f:
+                f.write("#!/bin/sh\n# " + note + "\nexec " + _AVR + ' "$@"\n')
+            os.chmod(cc + ".new", 0o755)
+            os.replace(cc + ".new", cc)
+
+        install("release 1")
+        args = ("firmware", _BOARD, "ARCH_CC=env " + cc)
+        self._make(*args)
+        (fw,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "src", "main.o"))
+        m = os.stat(fw).st_mtime_ns
+        self._make(*args)
+        self.assertEqual(m, os.stat(fw).st_mtime_ns, "the same compiler rebuilt the object")
+        install("release 2")
+        self._make(*args)
+        self.assertNotEqual(m, os.stat(fw).st_mtime_ns,
+                            "a compiler replaced behind env kept the old object")
+
+    def test_a_tool_is_found_by_the_path_its_launcher_sets(self):
+        # Review #1659 round 12: "env PATH=DIR tool" runs DIR's tool, so the
+        # stamp digests that one, not what the make's own PATH finds; an env
+        # form that clears PATH before a bare program name is refused.
+        bindir = os.path.join(self.build, "bin")
+        os.makedirs(bindir)
+        tool = os.path.join(bindir, "tfw-objcopy")
+        real = shutil.which("avr-objcopy")
+        cmd = "ARCH_OBJCOPY=env PATH=%s:%s tfw-objcopy" % (bindir, os.environ["PATH"])
+        hex_path = os.path.join(self._make("firmware-dir", _BOARD).stdout.strip(),
+                                "trusted-firmware.hex")
+        seen = []
+        for extra in ("", "--pad-to 0x30000 ", ""):
+            with open(tool + ".new", "w") as f:
+                f.write('#!/bin/sh\nexec %s %s"$@"\n' % (real, extra))
+            os.chmod(tool + ".new", 0o755)
+            os.replace(tool + ".new", tool)
+            self._make("firmware", _BOARD, cmd)
+            with open(hex_path) as f:
+                seen.append(f.read())
+        self.assertNotEqual(seen[0], seen[1], "the objcopy env's PATH finds left the old conversion")
+        self.assertEqual(seen[0], seen[2], "the old objcopy left the new conversion")
+        for form in ("env -i tfw-objcopy", "env -u PATH tfw-objcopy", "env -S tfw-objcopy"):
+            with self.subTest(form=form):
+                p = self._make("firmware", _BOARD, "ARCH_OBJCOPY=" + form, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("cannot find the program of tool", p.stderr)
+
     def test_a_new_tag_id_recompiles_only_the_template(self):
         # Review #1645 decision (a): only alias_tmpl_v3.c includes the id
         # header; alias.c, csr.c and dispatch.c take the layout numbers from
