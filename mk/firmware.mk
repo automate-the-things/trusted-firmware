@@ -562,6 +562,15 @@ ALIAS_V3_COMMA    := ,
 ALIAS_V3_FLAG_VARS := FW_CFLAGS FW_LDFLAGS TFM_NS_LIBS APP_FW_CFLAGS FW_HEX_FLAGS
 ALIAS_V3_AT_VARS   = $(strip $(foreach v,$(ALIAS_V3_FLAG_VARS),$(if $(findstring @,$($(v))),$(v))))
 ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_LDFLAGS))))
+# The GCC specs files the compile and the link read (-specs=, --specs=; review
+# #1645 round 7): the driver reads them before it runs the linker, so the probe
+# link's trace never names them, yet a link-only spec (an AVR relaxation)
+# changes the image. Each is found as the driver finds it (-print-file-name,
+# through the same prefixes) and digested by its bytes; a bare -specs or
+# --specs, whose file is the next word, is refused.
+ALIAS_V3_SPEC_FLAGS = $(FW_CFLAGS) $(FW_LDFLAGS) $(TFM_NS_LIBS) $(APP_FW_CFLAGS)
+ALIAS_V3_SPECS     = $(patsubst --specs=%,%,$(patsubst -specs=%,%,$(filter -specs=% --specs=%,$(ALIAS_V3_SPEC_FLAGS))))
+ALIAS_V3_SPECS_BARE = $(filter -specs --specs,$(ALIAS_V3_SPEC_FLAGS))
 ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1))))
 ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
   appref=$(if $(APP_NAME),$(APP_EVIDENCE_REF)) \
@@ -848,6 +857,7 @@ $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
 $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.cflags) FORCE \
                   | $(ALIAS_V3_LAYOUT_H)
+	$(if $(ALIAS_V3_SPECS_BARE),$(error ALIAS_UCCS_V3=1: $(ALIAS_V3_SPECS_BARE) with its file as the next word: name the specs file in the same word (-specs=FILE), so the identity can digest it))
 	$(if $(ALIAS_V3_AT_VARS),$(error ALIAS_UCCS_V3=1: $(ALIAS_V3_AT_VARS): an "@" (a response file) in these flags: a response file's options reach the compiler or the linker, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
 	@mkdir -p $(dir $@)
 	@set -e; work=$$(mktemp -d $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -rf "$$work"' EXIT; \
@@ -858,12 +868,17 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	   $(ALIAS_V3_ID_OBJS) $(TFM_NS_LIBS) > "$$work/link" 2>&1 || \
 	   { echo "the probe link of $(ALIAS_V3_ID_H) failed:" >&2; cat "$$work/link" >&2; exit 1; }; \
 	 { LC_ALL=C $(ARCH_CC) --version; LC_ALL=C $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
+	 specs=(); for n in $(ALIAS_V3_SPECS); do \
+	   p=$$(LC_ALL=C $(ARCH_CC) $(filter -B% --sysroot=% -m%,$(FW_LDFLAGS)) -print-file-name="$$n") && \
+	   [ -f "$$p" ] || { echo "$@: the specs file $$n is not where $(firstword $(ARCH_CC)) reads it" >&2; exit 1; }; \
+	   specs+=(--identity-file "$$p"); \
+	 done; \
 	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
 	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
 	   --link-trace "$$work/link" --link-tmp "$$work" --tools "$$work/tools" \
 	   $(addprefix --object ,$(ALIAS_V3_ID_OBJS)) \
-	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES))
+	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES)) "$${specs[@]}"
 endif
 
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.
