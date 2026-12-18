@@ -53,4 +53,7 @@
   - The RAM reading refuses a section table whose rows do not sum to its `Total`.
   - `size-check` refuses a HEX with a byte outside the application slot, so `flash` and `provenance-one` never take a conversion that extends past it (#1663).
   - A program behind `env PATH=DIR` is found in `DIR`, as env finds it; `env -i`, `env -u PATH`, `env -S` and `env -C` forms the build cannot follow are refused.
+
+  Review round 13 (#1668):
+  - `size-check` holds an AVR HEX to the board's application slot, not the whole part: the ATmega2560's A/B primary (64 KiB, below the secondary at `0x10100`), the 328P's and 32U4's region below tfw-boot.
 - **Version-3 certificate heads follow the version's length (#1644).** Each DER head around the version-3 claims set now takes the form its length needs: the 81 form up to 255 bytes, the 82 form from 256. The build computes the forms into `alias_v3_layout.h`, and the template asserts each one against its length. Before this fix, a longer `VERSION` produced the wrong DER heads. `VERSION` is 1 to 255 letters, digits and `. + _ -`. The claims set's length is 16 bits, and the template copies it in two 8-bit steps, at most 510 bytes. The longest version, 255 characters with `app`, makes 472. Under `fw` alone the build refuses the 26- and 29-character versions, where the software root's extra byte would change a head's form.
