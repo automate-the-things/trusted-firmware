@@ -562,14 +562,15 @@ ALIAS_V3_COMMA    := ,
 ALIAS_V3_FLAG_VARS := FW_CFLAGS FW_LDFLAGS TFM_NS_LIBS APP_FW_CFLAGS FW_HEX_FLAGS
 ALIAS_V3_AT_VARS   = $(strip $(foreach v,$(ALIAS_V3_FLAG_VARS),$(if $(findstring @,$($(v))),$(v))))
 ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_LDFLAGS))))
-# The GCC specs files the compile and the link read (-specs=, --specs=; review
-# #1645 round 7): the driver reads them before it runs the linker, so the probe
-# link's trace never names them, yet a link-only spec (an AVR relaxation)
-# changes the image. Each is found as the driver finds it (-print-file-name,
-# through the same prefixes) and digested by its bytes; a bare -specs or
-# --specs, whose file is the next word, is refused.
+# The GCC specs files the compile and the link read (review #1645 round 7):
+# the driver reads them before it runs the linker, so the probe link's trace
+# never names them, yet a link-only spec (an AVR relaxation) changes the image.
+# Each is the file the driver itself names as read (SPECS_READ, -###) in each
+# invocation: the link's, the template's compile and the application's (review
+# #1661), so a -B search directory, a %include inside a specs file and the
+# driver's own device-specs are all covered, and each is digested by its bytes.
+# A bare -specs or --specs, whose file is the next word, is refused.
 ALIAS_V3_SPEC_FLAGS = $(FW_CFLAGS) $(FW_LDFLAGS) $(TFM_NS_LIBS) $(APP_FW_CFLAGS)
-ALIAS_V3_SPECS     = $(patsubst --specs=%,%,$(patsubst -specs=%,%,$(filter -specs=% --specs=%,$(ALIAS_V3_SPEC_FLAGS))))
 ALIAS_V3_SPECS_BARE = $(filter -specs --specs,$(ALIAS_V3_SPEC_FLAGS))
 ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1))))
 ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
@@ -716,11 +717,31 @@ $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 # rewritten only when its text changes, and it is a normal prerequisite, so a
 # changed flag (F_CPU, a micro-ecc option) recompiles the objects it reaches
 # and an incremental build equals a clean one. The flags reach the stamp through
-# the environment, never a shell's quotes.
+# the environment, never a shell's quotes. A stamp whose target sets
+# STAMP_SPECS (the names of the flag variables its tool runs with) also holds
+# the digest of every GCC specs file the driver reads with those flags (review
+# #1661): a specs file edited in place (a -D in a *cpp spec) changes no flag's
+# text, yet it changes what the objects compile to.
 define FLAGS_STAMP
 @mkdir -p $(dir $@)
-@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_STAMP_FLAGS" > "$$t" && \
+@t=$$(mktemp $@.XXXXXX) && \
+ { { printf '%s\n' "$$TFW_STAMP_FLAGS" && $(if $(STAMP_SPECS),$(call SPECS_DIGESTS,$(STAMP_SPECS)),:); } > "$$t" || \
+   { rm -f "$$t"; echo "$@: the GCC driver could not read its specs files" >&2; exit 1; }; } && \
  if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+endef
+# $(call SPECS_READ,VARS): a shell command printing, one per line, each GCC
+# specs file the driver reads when it runs with the flags of the variables
+# VARS: the -specs= and --specs files, those their %include lines name, and the
+# driver's own (AVR's device-specs), each as the driver resolved it (-B, its
+# prefixes, the working directory). The driver names them under -### (review
+# #1661), which runs nothing; the command fails when the driver does (a specs
+# file it cannot read).
+define SPECS_READ
+( o=$$(LC_ALL=C $(ARCH_CC) $(foreach v,$(1),$($(v))) -### -x c /dev/null -o /dev/null 2>&1) || { printf '%s\n' "$$o" >&2; exit 1; }; while IFS= read -r l; do case "$$l" in "Reading specs from "*) printf '%s\n' "$${l#Reading specs from }";; esac; done <<< "$$o" )
+endef
+# $(call SPECS_DIGESTS,VARS): the sha256sum of each file SPECS_READ names.
+define SPECS_DIGESTS
+( l=$$( $(call SPECS_READ,$(1)) ) || exit 1; [ -z "$$l" ] || while IFS= read -r f; do sha256sum "$$f" || exit 1; done <<< "$$l" )
 endef
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, the objects and
 # every stamp are built by the rules below FW_LDFLAGS_STAMP's, under it.
@@ -732,6 +753,7 @@ ifeq ($(ALIAS_V3_OUTER),)
 # FW_UECC_CFLAGS, ARCH_UECC_CFLAGS among them), which the id header's check,
 # in its own target's context, does not.
 $(FW_DIR)/%.cflags: export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_CFLAGS)
+$(FW_DIR)/%.cflags: STAMP_SPECS = FW_CFLAGS
 $(FW_DIR)/%.cflags: FORCE
 	$(if $(and $(filter 1,$(ALIAS_UCCS_V3)),$(findstring @,$(FW_CFLAGS))),$(error ALIAS_UCCS_V3=1: $(@:.cflags=.o): an "@" (a response file) in the flags it compiles with: a response file's options reach the compiler, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
 	$(FLAGS_STAMP)
@@ -799,12 +821,12 @@ $(APP_FW_CONFIG): FORCE
 # command line's), so without it a changed flag would keep the old objects.
 # The compiler (ARCH_CC) is in it too, as in the firmware objects' stamps
 # (review #1645 round 4). The flags reach the stamp through the environment,
-# never a shell's quotes.
-$(APP_FW_CFLAGS_STAMP): export TFW_APP_FW_CFLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
+# never a shell's quotes. Like the firmware objects' stamps, it holds the
+# digests of the GCC specs files the driver reads with them (review #1661).
+$(APP_FW_CFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
+$(APP_FW_CFLAGS_STAMP): STAMP_SPECS = APP_FW_CFLAGS
 $(APP_FW_CFLAGS_STAMP): FORCE
-	@mkdir -p $(dir $@)
-	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_APP_FW_CFLAGS" > "$$t" && \
-	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+	$(FLAGS_STAMP)
 
 $(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP) $(FW_CC_ID)
 	@mkdir -p $(dir $@)
@@ -822,9 +844,11 @@ FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
 FW_HEX_FLAGS_STAMP := $(FW_DIR)/hex.flags
 ifeq ($(ALIAS_V3_OUTER),)
 $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
+$(FW_LDFLAGS_STAMP): STAMP_SPECS = FW_LDFLAGS TFM_NS_LIBS
 $(FW_LDFLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 $(FW_HEX_FLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
+$(FW_HEX_FLAGS_STAMP): STAMP_SPECS =
 $(FW_HEX_FLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 else
@@ -868,11 +892,11 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	   $(ALIAS_V3_ID_OBJS) $(TFM_NS_LIBS) > "$$work/link" 2>&1 || \
 	   { echo "the probe link of $(ALIAS_V3_ID_H) failed:" >&2; cat "$$work/link" >&2; exit 1; }; \
 	 { LC_ALL=C $(ARCH_CC) --version; LC_ALL=C $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
-	 specs=(); for n in $(ALIAS_V3_SPECS); do \
-	   p=$$(LC_ALL=C $(ARCH_CC) $(filter -B% --sysroot=% -m%,$(FW_LDFLAGS)) -print-file-name="$$n") && \
-	   [ -f "$$p" ] || { echo "$@: the specs file $$n is not where $(firstword $(ARCH_CC)) reads it" >&2; exit 1; }; \
-	   specs+=(--identity-file "$$p"); \
-	 done; \
+	 list=$$( { $(call SPECS_READ,FW_LDFLAGS TFM_NS_LIBS) && $(call SPECS_READ,FW_CFLAGS) \
+	   $(if $(APP_FW_OBJS),&& $(call SPECS_READ,APP_FW_CFLAGS)); } ) || \
+	   { echo "$@: $(firstword $(ARCH_CC)) could not read its specs files" >&2; exit 1; }; \
+	 list=$$(LC_ALL=C sort -u <<< "$$list"); \
+	 specs=(); while IFS= read -r f; do [ -z "$$f" ] || specs+=(--identity-file "$$f"); done <<< "$$list"; \
 	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
 	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
