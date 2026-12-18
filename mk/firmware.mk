@@ -790,7 +790,14 @@ endef
 # assignment (VAR=value), or that names no file, is skipped; a command that
 # names no program at all fails. Only the digest is printed, never the path.
 define TOOL_DIGESTS
-( set -f; n=0; for w in $(2); do case "$$w" in -*|*=*) continue;; esac; p=$$(command -v "$$w") || continue; case "$$p" in */*) [ -f "$$p" ] || continue;; *) continue;; esac; d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' '$(1)' "$${d%% *}"; n=$$((n+1)); done; [ "$$n" -gt 0 ] || { echo "cannot find the program of $(1): $(2)" >&2; exit 1; } )
+( set -f; n=0; P=$$PATH; u=; e=; s=; q=; for w in $(2); do if [ -n "$$q" ]; then q=; [ "$$w" != PATH ] || u=1; continue; fi; case "$$w" in PATH=*) if [ -z "$$s" ] || [ -n "$$e" ]; then P=$${w#PATH=}; u=; fi; continue;; *=*) continue;; -*) [ -n "$$e" ] || continue; case "$$w" in -u|--unset) q=1;; -uPATH|--unset=PATH|-i|-|--ignore-environment) u=1;; -S*|--split-string*|-C*|--chdir*) echo "cannot find the program of $(1): $(2): env's $$w is not followed" >&2; exit 1;; esac; continue;; esac; case "$$w" in */*) ;; *) [ -z "$$u" ] || { echo "cannot find the program of $(1): $(2) runs $$w with no PATH" >&2; exit 1; };; esac; p=$$(PATH=$$P; command -v "$$w") || continue; case "$$p" in */*) [ -f "$$p" ] || continue;; *) continue;; esac; s=1; case "$$w" in env|*/env) e=1;; *) e=;; esac; d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' '$(1)' "$${d%% *}"; n=$$((n+1)); done; [ "$$n" -gt 0 ] || { echo "cannot find the program of $(1): $(2)" >&2; exit 1; } )
+endef
+# $(call FILE_DIGESTS,WORDS): the sha256sum of each file a word of WORDS
+# names: the word itself, the word after a leading @, or what follows its
+# first or its last "=" (--add-section NAME=FILE, --strip-symbols=FILE); an
+# @FILE's own words likewise, as the tool reads them, eight files deep at most.
+define FILE_DIGESTS
+( set -f; f() { local l=$$1 w c; [ "$$l" -lt 8 ] || { echo "response files nested deeper than 8" >&2; return 1; }; shift; for w in "$$@"; do for c in "$$w" "$${w#@}" "$${w#*=}" "$${w##*=}"; do [ -f "$$c" ] || continue; sha256sum -- "$$c" || return 1; case "$$w" in @*) if [ "$$c" = "$${w#@}" ]; then f $$((l+1)) $$(cat -- "$$c") || return 1; fi;; esac; done; done; }; f 0 $(1) )
 endef
 # $(call SPECS_DIGESTS,VARS): the sha256sum of each file SPECS_READ names.
 define SPECS_DIGESTS
@@ -826,7 +833,9 @@ FW_CC_PWD := PWD=/proc/self/cwd
 # (a mixed image, or an LTO link that fails where a clean build passes). This
 # stamp holds what the driver says of itself (-v, under LC_ALL=C) and the
 # digests of the driver and of the programs it runs (cc1, lto1, lto-wrapper,
-# collect2, where it names a file), and it is rewritten only when that text
+# collect2, where it names a file), of every program a multiword ARCH_CC
+# names (TOOL_DIGESTS, review #1659 round 12: the driver behind env or
+# ccache, not the launcher alone), and it is rewritten only when that text
 # changes: every firmware and application object depends on it, so another
 # compiler rebuilds them all and the same one rebuilds none.
 FW_CC_ID := $(FW_DIR)/compiler.id
@@ -834,12 +843,12 @@ ifeq ($(ALIAS_V3_OUTER),)
 $(FW_CC_ID): FORCE
 	@mkdir -p $(dir $@)
 	@t=$$(mktemp $@.XXXXXX) && \
-	 { LC_ALL=C $(ARCH_CC) -v 2>&1; \
-	   for p in "$$(command -v $(firstword $(ARCH_CC)))" \
-	            $$(for n in cc1 cc1plus lto1 lto-wrapper collect2; do \
+	 { { LC_ALL=C $(ARCH_CC) -v 2>&1; \
+	     $(call TOOL_DIGESTS,cc,$(ARCH_CC)) && \
+	     for p in $$(for n in cc1 cc1plus lto1 lto-wrapper collect2; do \
 	                 LC_ALL=C $(ARCH_CC) -print-prog-name=$$n 2>/dev/null; done); do \
-	     if [ -f "$$p" ]; then sha256sum "$$p"; fi; \
-	   done; } > "$$t" && \
+	       if [ -f "$$p" ]; then sha256sum "$$p"; fi; \
+	     done; } > "$$t" || { rm -f "$$t"; echo "$@: cannot find the compiler $(ARCH_CC) runs" >&2; exit 1; }; } && \
 	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 
 $(FW_DIR)/%.o: %.c $(FW_DIR)/%.cflags $(FW_CC_ID)
