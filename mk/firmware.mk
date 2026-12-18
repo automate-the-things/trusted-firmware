@@ -596,7 +596,8 @@ ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_L
 # collect2, ld) by content, so one replaced in place with the same --version
 # text moves the tag-id as it moves the image it measures (review #1661 round
 # 9). Each program is the one the link runs (review #1659): asked of the
-# driver with the link's flags (a -B prefix among them), a bare name it
+# driver with every option the link passes it, FW_LDFLAGS and TFM_NS_LIBS (a
+# -B prefix in either), a bare name it
 # answers resolved through PATH; one the build runs that cannot be found
 # (collect2 and ld always, lto1 and lto-wrapper under -flto) fails the build.
 # A bare -specs or --specs, whose file is the next word, is refused.
@@ -943,11 +944,11 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	   case $$n in \
 	     cc) p=$$(command -v $(firstword $(ARCH_CC))) || p=;; \
 	     objcopy) p=$$(command -v $(firstword $(ARCH_OBJCOPY))) || p=;; \
-	     *) p=$$(LC_ALL=C $(ARCH_CC) $(FW_LDFLAGS) -print-prog-name=$$n 2>/dev/null) || p=; \
+	     *) p=$$(LC_ALL=C $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS) -print-prog-name=$$n 2>/dev/null) || p=; \
 	        case "$$p" in */*) ;; ?*) p=$$(command -v "$$p") || p=;; esac;; \
 	   esac; \
 	   if [ ! -f "$$p" ]; then \
-	     case $$n in lto1|lto-wrapper) $(if $(findstring -flto,$(FW_LDFLAGS)),,continue);; esac; \
+	     case $$n in lto1|lto-wrapper) $(if $(findstring -flto,$(FW_LDFLAGS) $(TFM_NS_LIBS)),,continue);; esac; \
 	     echo "$@: cannot find the $$n the build runs" >&2; exit 1; \
 	   fi; \
 	   d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' "$$n" "$${d%% *}" >> "$$work/tools"; \
