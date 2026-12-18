@@ -421,17 +421,32 @@ class AliasV3BuildTest(unittest.TestCase):
         # the build runs, not only its --version text, so one replaced in
         # place by another program of the same --version moves the tag-id,
         # as it moves the HEX the measurement is taken over.
+        # Review #1659: one a launcher runs (env TOOL) too, and the same for
+        # the driver (env CC): the identity digests the program the command
+        # runs, not only its first word.
         tool = os.path.join(self.build, "bin", "objcopy")
         os.makedirs(os.path.dirname(tool))
         real = shutil.which("avr-objcopy")
+        for cmd in (tool, "env " + tool):
+            ids = []
+            for extra in ("", "--pad-to 0x30000 ", ""):
+                with open(tool + ".new", "w") as f:
+                    f.write('#!/bin/sh\nexec %s %s"$@"\n' % (real, extra))
+                os.chmod(tool + ".new", 0o755)
+                os.replace(tool + ".new", tool)
+                ids.append(self._tag_id("ARCH_OBJCOPY=" + cmd))
+            with self.subTest(cmd=cmd.split()[0]):
+                self.assertNotEqual(ids[0], ids[1], "an objcopy replaced in place kept the tag-id")
+                self.assertEqual(ids[0], ids[2])
+        cc = os.path.join(self.build, "bin", "cc")
         ids = []
-        for extra in ("", "--pad-to 0x30000 ", ""):
-            with open(tool + ".new", "w") as f:
-                f.write('#!/bin/sh\nexec %s %s"$@"\n' % (real, extra))
-            os.chmod(tool + ".new", 0o755)
-            os.replace(tool + ".new", tool)
-            ids.append(self._tag_id("ARCH_OBJCOPY=" + tool))
-        self.assertNotEqual(ids[0], ids[1], "an objcopy replaced in place kept the tag-id")
+        for note in ("one", "two", "one"):
+            with open(cc + ".new", "w") as f:
+                f.write('#!/bin/sh\n# %s\nexec %s "$@"\n' % (note, _AVR))
+            os.chmod(cc + ".new", 0o755)
+            os.replace(cc + ".new", cc)
+            ids.append(self._tag_id("ARCH_CC=env " + cc))
+        self.assertNotEqual(ids[0], ids[1], "a driver a launcher runs, replaced in place, kept the tag-id")
         self.assertEqual(ids[0], ids[2])
 
     def test_specs_found_by_a_search_directory_or_included_move_the_tag_id(self):
@@ -479,6 +494,10 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertEqual(self._hex(clean), seen[1][0],
                          "the incremental build is not the clean one after a specs edit")
         self.assertEqual(self._built_tag_id(clean), seen[1][1])
+        # Review #1659 (finding not held): a specs file only uECC.o's own
+        # flags read moves the tag-id through uECC.o's bytes, which the
+        # identity digests (--object), so it moves with the image.
+        self.assertNotEqual(seen[0][1], seen[1][1], "an object-specific specs edit kept the tag-id")
 
     def test_the_locale_does_not_move_the_tag_id(self):
         # Review #1645 round 4 item 5: the probe link and the tool version
@@ -817,13 +836,15 @@ class AliasV3BuildTest(unittest.TestCase):
     def test_the_hex_follows_objcopy_replaced_in_place(self):
         # Review #1661: the HEX's stamp holds the digest of the objcopy the
         # command resolves to, so one replaced at the same path, with the
-        # compiler and the ELF unchanged, converts the ELF again.
+        # compiler and the ELF unchanged, converts the ELF again. Review
+        # #1659: so does one a launcher runs (a multiword command, env TOOL):
+        # the stamp digests the program the command runs, not the launcher.
         tool = os.path.join(self.build, "bin", "objcopy")
         os.makedirs(os.path.dirname(tool))
         real = shutil.which("avr-objcopy")
-        for v3 in ("0", "1"):
-            with self.subTest(v3=v3):
-                v = ("ALIAS_UCCS_V3=" + v3, "ARCH_OBJCOPY=" + tool)
+        for v3, cmd in (("0", tool), ("1", tool), ("0", "env " + tool), ("1", "env " + tool)):
+            with self.subTest(v3=v3, cmd=cmd.split()[0]):
+                v = ("ALIAS_UCCS_V3=" + v3, "ARCH_OBJCOPY=" + cmd)
                 hex_path = os.path.join(self._make("firmware-dir", _BOARD, *v).stdout.strip(),
                                         "trusted-firmware.hex")
                 seen = []
