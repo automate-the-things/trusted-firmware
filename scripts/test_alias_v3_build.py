@@ -492,6 +492,19 @@ class AliasV3BuildTest(unittest.TestCase):
         self._make(obj, _BOARD, "ALIAS_UCCS_V3=1")
         self.assertTrue(os.path.exists(obj))
 
+    def test_a_response_file_in_the_applications_flags_compiles_nothing(self):
+        # Review #1659: the application's flag stamp refuses an "@" under
+        # ALIAS_UCCS_V3=1 before any application object compiles, as each
+        # firmware object's stamp does; the response file itself is valid.
+        rsp = os.path.join(self.build, "app.rsp")
+        with open(rsp, "w") as f:
+            f.write("-DTFW_TEST_FLAG=1\n")
+        app = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        p = self._make("firmware", _BOARD, "ALIAS_UCCS_V3=1", app, "APP_CFLAGS=@" + rsp, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn('ALIAS_UCCS_V3=1: APP_FW_CFLAGS: an "@"', p.stdout + p.stderr)
+        self.assertEqual([], glob.glob(os.path.join(self.build, "**", "app", "*.o"), recursive=True))
+
     def test_app_objects_follow_their_compile_flags(self):
         app = ("APP_DIR=" + os.path.join(_REPO, "test", "app", "example"),)
         self._make("firmware", _BOARD, *app, "APP_CFLAGS=-DTFW_TEST_FLAG=1")

@@ -801,7 +801,10 @@ $(APP_FW_CONFIG): FORCE
 # (review #1645 round 4). The flags reach the stamp through the environment,
 # never a shell's quotes.
 $(APP_FW_CFLAGS_STAMP): export TFW_APP_FW_CFLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
+# Under ALIAS_UCCS_V3=1 the stamp refuses a response file in them, as each firmware object's
+# does, so no application object compiles with one before the id header's check (review #1659).
 $(APP_FW_CFLAGS_STAMP): FORCE
+	$(if $(and $(filter 1,$(ALIAS_UCCS_V3)),$(findstring @,$(APP_FW_CFLAGS))),$(error ALIAS_UCCS_V3=1: APP_FW_CFLAGS: an "@" (a response file) in the flags the application compiles with: a response file's options reach the compiler, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
 	@mkdir -p $(dir $@)
 	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_APP_FW_CFLAGS" > "$$t" && \
 	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
