@@ -133,10 +133,20 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# and opens the two files across a publication can still read one from
 	@# each side of it. A replaced file keeps its permission bits, a new one
 	@# gets 0666 less the umask, as a replaced reference does.
+	@# Every field describes one set of bytes (review #1661 round 10): the ELF and
+	@# the HEX are copied once (the ELF compared again after the HEX's copy, as a
+	@# build writes the ELF first), every reading is taken of the copies, and the
+	@# .bin fwhash.py wrote must hash to the fwhash_sha256 and have the image_len
+	@# it reported. A directory, a symbolic link or any other non-regular file at
+	@# the .bin's or the manifest's path is refused under the lock before anything
+	@# moves: mv into a directory succeeds and publishes nothing.
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
-	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); \
-	 trap 'rm -f "$$tb" "$$tj"' EXIT; \
-	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image "$$tb" $(TARGET).hex) || exit 1; \
+	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); ti=$$(mktemp -d "$$rel.in.XXXXXX"); \
+	 trap 'rm -rf "$$tb" "$$tj" "$$ti"' EXIT; \
+	 se="$$ti/$(notdir $(TARGET)).elf"; sh="$$ti/$(notdir $(TARGET)).hex"; \
+	 cp $(TARGET).elf "$$se" && cp $(TARGET).hex "$$sh" && cmp -s $(TARGET).elf "$$se" || { \
+	   echo "provenance: cannot copy $(TARGET).elf and $(TARGET).hex, or the ELF changed while they were copied (another build wrote them)"; exit 1; }; \
+	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image "$$tb" "$$sh") || exit 1; \
 	 set -- $$meas; fwhash=$$1; img_len=$$2; \
 	 [[ "$$img_len" =~ ^[0-9]+$$ ]] || { echo "provenance: fwhash.py gave no image length: '$$meas'"; exit 1; }; \
 	 if [ "$$img_len" -gt "$(FWHASH_SIZE)" ]; then \
@@ -147,15 +157,19 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	   echo "  FWHash from."; \
 	   exit 1; \
 	 fi; \
-	 sha_elf=$$(sha256sum $(TARGET).elf) || { echo "provenance: cannot hash $(TARGET).elf"; exit 1; }; \
-	 sha_hex=$$(sha256sum $(TARGET).hex) || { echo "provenance: cannot hash $(TARGET).hex"; exit 1; }; \
-	 sha_elf=$${sha_elf%% *}; sha_hex=$${sha_hex%% *}; \
+	 sha_elf=$$(sha256sum "$$se") || { echo "provenance: cannot hash $(TARGET).elf"; exit 1; }; \
+	 sha_hex=$$(sha256sum "$$sh") || { echo "provenance: cannot hash $(TARGET).hex"; exit 1; }; \
+	 sha_bin=$$(sha256sum "$$tb") || { echo "provenance: cannot hash the measured image"; exit 1; }; \
+	 sha_elf=$${sha_elf%% *}; sha_hex=$${sha_hex%% *}; sha_bin=$${sha_bin%% *}; \
 	 for d in "elf_sha256 $$sha_elf" "hex_sha256 $$sha_hex" "fwhash_sha256 $$fwhash"; do \
 	   [[ "$${d#* }" =~ ^[0-9a-f]{64}$$ ]] || { echo "provenance: $${d%% *} is not a SHA-256 digest: '$${d#* }'"; exit 1; }; \
 	 done; \
+	 bin_len=$$(wc -c < "$$tb"); bin_len=$${bin_len//[!0-9]/}; \
+	 if [ "$$sha_bin" != "$$fwhash" ] || [ "$$bin_len" != "$$img_len" ]; then \
+	   echo "provenance: the image fwhash.py wrote ($$bin_len bytes, $$sha_bin) is not the one it measured ($$img_len bytes, $$fwhash)"; exit 1; fi; \
 	 set -o pipefail; \
-	 flash=$$($(call SIZE_FLASH_USED,$(TARGET).elf)) || flash=; \
-	 ram=$$($(call ARCH_RAM_USED,$(TARGET).elf)) || ram=; \
+	 flash=$$($(call SIZE_FLASH_USED,"$$se")) || flash=; \
+	 ram=$$($(call ARCH_RAM_USED,"$$se")) || ram=; \
 	 case "$$flash:$$ram" in [0-9]*:[0-9]*) ;; *) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \
 	 case "$$flash$$ram" in *[!0-9]*) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \
 	 tc=$$($(ARCH_CC) -dumpversion) && [ -n "$$tc" ] || { echo "provenance: $(ARCH_CC) -dumpversion failed"; exit 1; }; \
@@ -180,6 +194,10 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 printf '}\n'                                        >> "$$tj"; \
 	 exec 9>>"$(REL_DIR)/.$(REL_NAME).lock"; \
 	 python3 -B -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; \
+	 for f in "$$rel.bin" "$$rel.json"; do \
+	   if [ -L "$$f" ] || { [ -e "$$f" ] && [ ! -f "$$f" ]; }; then \
+	     echo "provenance: $$f is not a regular file: nothing is published over it"; exit 1; fi; \
+	 done; \
 	 m=$$(printf '%o' $$(( 0666 & ~0$$(umask) ))); \
 	 for p in "$$tb:$$rel.bin" "$$tj:$$rel.json"; do \
 	   if [ -e "$${p#*:}" ]; then chmod --reference="$${p#*:}" "$${p%%:*}"; else chmod "$$m" "$${p%%:*}"; fi; \

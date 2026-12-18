@@ -1213,6 +1213,108 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertEqual(0o600, stat.S_IMODE(os.stat(rel + ".bin").st_mode))
         self.assertEqual(0o604, stat.S_IMODE(os.stat(rel + ".json").st_mode))
 
+    def test_a_directory_or_link_at_a_release_path_is_refused(self):
+        # Review #1661 round 10: mv into a directory succeeds and publishes
+        # nothing, and a symbolic link would be replaced or followed; either
+        # at the .bin's or the manifest's path is refused before anything
+        # moves, and left as it was.
+        rel = self._release("ALIAS_UCCS_V3=0")
+        args = (_BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40)
+        self._make("provenance-one", *args)
+        with open(rel + ".json", "rb") as f:
+            manifest = f.read()
+        os.remove(rel + ".bin")
+        os.mkdir(rel + ".bin")
+        p = self._make("provenance-one", *args, ok=False)
+        self.assertIn("is not a regular file", p.stdout + p.stderr)
+        self.assertEqual([], os.listdir(rel + ".bin"), "a .bin was moved into the directory")
+        with open(rel + ".json", "rb") as f:
+            self.assertEqual(manifest, f.read(), "the manifest moved beside no .bin")
+        self.assertEqual([], self._staged(rel))
+        os.rmdir(rel + ".bin")
+        self._make("provenance-one", *args)
+        elsewhere = os.path.join(self.build, "elsewhere.json")
+        with open(elsewhere, "w") as f:
+            f.write("keep\n")
+        os.remove(rel + ".json")
+        os.symlink(elsewhere, rel + ".json")
+        p = self._make("provenance-one", *args, ok=False)
+        self.assertIn("is not a regular file", p.stdout + p.stderr)
+        self.assertTrue(os.path.islink(rel + ".json"))
+        with open(elsewhere) as f:
+            self.assertEqual("keep\n", f.read())
+        self.assertEqual([], self._staged(rel))
+
+    def _target(self, *args):
+        p = self._make(_BOARD, *args, "--eval", "tfw-t: ; @echo '$(TARGET)'", "tfw-t")
+        return os.path.join(_REPO, p.stdout.strip().splitlines()[-1])
+
+    def test_every_manifest_field_describes_the_measured_bytes(self):
+        # Review #1661 round 10: the ELF and the HEX are read once, so a HEX
+        # rewritten after the measurement does not reach hex_sha256; and a
+        # .bin that is not the bytes fwhash.py measured is not published.
+        rel = self._release("ALIAS_UCCS_V3=0")
+        args = (_BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40)
+        self._make("provenance-one", *args)
+        hexfile = self._target("ALIAS_UCCS_V3=0") + ".hex"
+        shim = os.path.join(self.build, "fwhash_shim.py")
+        seen = os.path.join(self.build, "seen")
+        with open(shim, "w") as f:
+            f.write("import hashlib, os, subprocess, sys\n"
+                    "args = sys.argv[1:]\n"
+                    "with open(args[-1], 'rb') as f:\n"
+                    "    digest = hashlib.sha256(f.read()).hexdigest()\n"
+                    "with open(os.environ['TFW_TEST_SEEN'], 'w') as f:\n"
+                    "    f.write(digest)\n"
+                    "r = subprocess.run([sys.executable, '-B', 'scripts/fwhash.py'] + args)\n"
+                    "if os.environ['TFW_TEST_MODE'] == 'hex':\n"
+                    "    with open(os.environ['TFW_TEST_HEX'], 'a') as f:\n"
+                    "        f.write(':00000001FF\\n')\n"
+                    "else:\n"
+                    "    with open(args[args.index('--write-image') + 1], 'ab') as f:\n"
+                    "        f.write(b'\\0')\n"
+                    "sys.exit(r.returncode)\n")
+        fwhash = "FWHASH=python3 -B " + shim
+        self._old_pair(rel)
+        p = self._make("provenance-one", *args, fwhash, ok=False,
+                       env={"TFW_TEST_SEEN": seen, "TFW_TEST_MODE": "bin", "TFW_TEST_HEX": hexfile})
+        self.assertIn("is not the one it measured", p.stdout + p.stderr)
+        with open(rel + ".bin", "rb") as f:
+            self.assertEqual(b"old image\n", f.read())
+        self.assertEqual([], self._staged(rel))
+        self._make("provenance-one", *args, fwhash,
+                   env={"TFW_TEST_SEEN": seen, "TFW_TEST_MODE": "hex", "TFW_TEST_HEX": hexfile})
+        with open(seen) as f:
+            measured = f.read()
+        with open(rel + ".json") as f:
+            self.assertEqual(measured, json.load(f)["hex_sha256"])
+        self.assertEqual([], self._staged(rel))
+
+    def test_a_republish_before_signing_is_refused(self):
+        # Review #1661 round 10: provenance-one's lock ends when it has
+        # published; another build of the release name that publishes before
+        # suit-tbs or image-tbs reads the .bin (here, at once after the
+        # manifest's rename) leaves a pair that is not this build's image,
+        # and nothing is signed.
+        rel = self._release("ALIAS_UCCS_V3=0")
+        args = (_BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40, "IMAGE_VERSION=1")
+        env = dict(self._shim("mv", 'for a; do last=$a; done\n"$REAL" "$@" || exit 1\n'
+                              'if [ "$last" = "$TFW_TEST_REL.json" ]; then\n'
+                              '  printf "another image\\n" > "$TFW_TEST_REL.bin"\n'
+                              '  printf \'{"fwhash_sha256": "%s"}\\n\' "$TFW_TEST_FOREIGN" '
+                              '> "$TFW_TEST_REL.json"\nfi'),
+                   TFW_TEST_REL=rel,
+                   TFW_TEST_FOREIGN=hashlib.sha256(b"another image\n").hexdigest())
+        for goal, out in (("suit-tbs", ".suit-tbs"), ("image-tbs", ".tbs")):
+            with self.subTest(goal=goal):
+                if os.path.exists(rel + out):
+                    os.remove(rel + out)
+                p = self._make(goal, *args, env=env, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("nothing signed", p.stdout + p.stderr)
+                self.assertFalse(os.path.exists(rel + out), goal + " signed another build's .bin")
+                self.assertEqual([], [n for n in self._staged(rel) if ".sign." in n])
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.

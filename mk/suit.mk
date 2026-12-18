@@ -15,6 +15,29 @@ $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_pr
 	   -Iinclude -Isrc/crypto -Itools/suit-emit -I$(BOARD_DIR) \
 	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ $(SUIT_EMIT_SRCS)
 
+# The release .bin a signing target reads (review #1661 round 10): provenance-one's lock ends
+# when it has published, so another build of the release name may publish again before the
+# signing target runs. Each one takes the release name's lock, copies the .bin under it, and
+# signs the copy only when it hashes to this build's measurement of $(TARGET).hex and to the
+# fwhash_sha256 of the manifest beside it; otherwise it signs nothing. A .bin or manifest that
+# is not a regular file is refused. The lock is held until the signed bytes are written.
+SUIT_BIN_LOCKED = set -e; exec 9>>"$(REL_DIR)/.$(REL_NAME).lock"; \
+  python3 -B -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; \
+  for f in "$(SUIT_OUT).bin" "$(SUIT_OUT).json"; do \
+    if [ -L "$$f" ] || [ ! -f "$$f" ]; then echo "$@: $$f is not a regular file: nothing signed"; exit 1; fi; \
+  done; \
+  sb=$$(mktemp "$(SUIT_OUT).sign.XXXXXX"); trap 'rm -f "$$sb"' EXIT; \
+  cp "$(SUIT_OUT).bin" "$$sb"; \
+  meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || exit 1; \
+  set -- $$meas; \
+  have=$$(sha256sum "$$sb") || { echo "$@: cannot hash $(SUIT_OUT).bin"; exit 1; }; have=$${have%% *}; \
+  man=$$(python3 -B -c 'import json, sys; print(json.load(open(sys.argv[1]))["fwhash_sha256"])' \
+    "$(SUIT_OUT).json") || { echo "$@: $(SUIT_OUT).json names no fwhash_sha256"; exit 1; }; \
+  if [ "$$have" != "$$1" ] || [ "$$man" != "$$1" ]; then \
+    echo "$@: $(SUIT_OUT).bin or its manifest is not this build's image (another build published"; \
+    echo "  over it after provenance-one): nothing signed"; exit 1; \
+  fi;
+
 # Under ALIAS_UCCS_V3=1, outside the image's lock, suit-tbs and image-tbs run again under it
 # (mk/firmware.mk): the release .bin provenance-one writes and the bytes they sign are one build's.
 ifeq ($(ALIAS_V3_OUTER),)
@@ -24,7 +47,7 @@ suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	  echo "  The manifest's sequence number must equal it, or the device refuses the image."; \
 	  exit 1; \
 	fi
-	@$(SUIT_EMIT_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(SUIT_OUT).suit-manifest $(SUIT_OUT).suit-tbs
+	@$(SUIT_BIN_LOCKED) $(SUIT_EMIT_BIN) tbs "$$sb" $(IMAGE_VERSION) $(SUIT_OUT).suit-manifest $(SUIT_OUT).suit-tbs
 	@echo "  $(SUIT_OUT).suit-manifest"
 	@echo "  $(SUIT_OUT).suit-tbs"
 endif
@@ -66,7 +89,7 @@ image-tbs: image-seal-row provenance-one $(IMAGE_SEAL_BIN)
 	  echo "image-tbs: name the image version: IMAGE_VERSION=<n>, at or above the device's floor."; \
 	  exit 1; \
 	fi
-	@$(IMAGE_SEAL_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(IMAGE_FLAGS) $(SUIT_OUT).tbs
+	@$(SUIT_BIN_LOCKED) $(IMAGE_SEAL_BIN) tbs "$$sb" $(IMAGE_VERSION) $(IMAGE_FLAGS) $(SUIT_OUT).tbs
 	@echo "  $(SUIT_OUT).tbs"
 endif
 
