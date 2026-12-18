@@ -18,20 +18,30 @@ override APP_REFERENCE := $(value APP_REFERENCE)
 # same way: one from the command line or the environment is pinned to its literal text here,
 # before any $(shell) or export could expand it. VERSION from the environment is replaced by the
 # file's, as before. VERSION is checked below, on every build; mk/firmware.mk checks
-# APP_EVIDENCE_REF (64 hex digits) under ALIAS_UCCS_V3=1. Every branch pins with override (review
-# #1655): under make -e an environment variable outranks a plain assignment, so without it the
-# environment's recursive value would stay and a $(shell ...) in it would expand. The origin is
-# then "environment override", which the filter on "environment" matches too.
+# APP_EVIDENCE_REF (64 hex digits) under ALIAS_UCCS_V3=1. On an ordinary build the environment's
+# value is pinned with a plain assignment, so an application's own declaration in its app.mk still
+# wins over it, as before (review #1659). Under make -e (review #1655) the environment outranks a
+# plain assignment, so that case alone pins with override: without it the environment's recursive
+# value would stay and a $(shell ...) in it would expand. GNU make 4.4 reports the origin
+# "environment" under -e too, so make -e is read from MAKEFLAGS' first word, its single-letter
+# flags ("es", not "--..." or "--" before assignments). TFW_ENV_PINNED is the origin plus "-e".
+TFW_MAKE_E := $(if $(filter-out -% %=%,$(firstword $(MAKEFLAGS))),$(findstring e,$(firstword $(MAKEFLAGS))))
+TFW_ENV_PINNED = $(if $(filter environment,$(origin $(1))),$(if $(or $(TFW_MAKE_E),$(filter override,$(origin $(1)))),override,plain))
 ifeq ($(origin APP_EVIDENCE_REF),command line)
 override APP_EVIDENCE_REF := $(value APP_EVIDENCE_REF)
-else ifneq ($(filter environment,$(origin APP_EVIDENCE_REF)),)
+else ifeq ($(call TFW_ENV_PINNED,APP_EVIDENCE_REF),override)
 override APP_EVIDENCE_REF := $(value APP_EVIDENCE_REF)
+else ifeq ($(call TFW_ENV_PINNED,APP_EVIDENCE_REF),plain)
+APP_EVIDENCE_REF := $(value APP_EVIDENCE_REF)
 endif
 ifeq ($(origin VERSION),command line)
 override VERSION := $(value VERSION)
-else
+else ifeq ($(call TFW_ENV_PINNED,VERSION),override)
 override VERSION := $(value VERSION)
 override VERSION := $(shell cat VERSION)
+else
+VERSION := $(value VERSION)
+VERSION := $(shell cat VERSION)
 endif
 # Every build's VERSION, from the command line or the VERSION file, is checked here, while make
 # parses and before any recipe sees it (review #1645 round 3: `make version` echoes it and

@@ -884,6 +884,22 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertFalse(os.path.exists(ran), "APP_EVIDENCE_REF's make function ran under make -e")
         self.assertEqual([], self._v3_dirs(), "a recipe ran on a refused APP_EVIDENCE_REF")
 
+    def test_the_applications_digest_wins_over_the_environment_without_make_e(self):
+        # Review #1659: on an ordinary build the environment's APP_EVIDENCE_REF
+        # is a plain assignment, so the application's own declaration in its
+        # app.mk wins, as before #1655; only make -e lets the environment
+        # outrank it. VERSION from the environment is the file's, as before.
+        app = "APP_DIR=" + os.path.join(_REPO, "test", "app", "example")
+        show = ("--eval", "tfw-ref: ; @echo '$(APP_EVIDENCE_REF) $(VERSION)'", "tfw-ref")
+        with open(os.path.join(_REPO, "VERSION")) as f:
+            version = f.read().strip()
+        declared = bytes(range(0xe0, 0x100)).hex()
+        env = {"APP_EVIDENCE_REF": "ab" * 32, "VERSION": "7.7.7"}
+        p = self._make(_BOARD, "ALIAS_UCCS_V3=1", app, *show, env=env)
+        self.assertEqual(declared + " " + version, p.stdout.strip().splitlines()[-1])
+        p = self._make("-e", _BOARD, "ALIAS_UCCS_V3=1", app, *show, env=env)
+        self.assertEqual("ab" * 32 + " " + version, p.stdout.strip().splitlines()[-1])
+
     def test_a_longer_version_widens_the_heads_and_builds(self):
         # 60 characters: the claims set stays under 256 bytes, the extensions
         # [3] and SEQUENCE OF pass 255 and take the 82 form. 120: the claims
