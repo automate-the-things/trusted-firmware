@@ -45,4 +45,12 @@
   - `provenance-one` refuses an empty image, and a colon in `REL_DIR` no longer makes its permission step address another path.
   - The programs the tag-id digests are asked of the driver with `TFM_NS_LIBS` too, so a `-B` there selects the `ld` digested.
   - The HEX stamp and the tag-id digest every program a multiword `ARCH_OBJCOPY` or `ARCH_CC` names (`env TOOL`, `ccache CC`), not the launcher alone.
+
+  Review round 12 (#1667):
+  - `ref_coswid.py` reads each identity file by the path the compiler was given, so a path through a symbolic link and `..` digests the file the compiler read, not the one its folded spelling names.
+  - The compiler-identity stamp digests every program a multiword `ARCH_CC` names, so a compiler replaced behind `env` or `ccache` rebuilds the objects (#1666).
+  - The HEX stamp digests the files objcopy reads through its flags (`--add-section NAME=FILE`, an `@FILE` and the files it names), so an edit to one converts the ELF again.
+  - The RAM reading refuses a section table whose rows do not sum to its `Total`.
+  - `size-check` refuses a HEX with a byte outside the application slot, so `flash` and `provenance-one` never take a conversion that extends past it (#1663).
+  - A program behind `env PATH=DIR` is found in `DIR`, as env finds it; `env -i`, `env -u PATH`, `env -S` and `env -C` forms the build cannot follow are refused.
 - **Version-3 certificate heads follow the version's length (#1644).** Each DER head around the version-3 claims set now takes the form its length needs: the 81 form up to 255 bytes, the 82 form from 256. The build computes the forms into `alias_v3_layout.h`, and the template asserts each one against its length. Before this fix, a longer `VERSION` produced the wrong DER heads. `VERSION` is 1 to 255 letters, digits and `. + _ -`. The claims set's length is 16 bits, and the template copies it in two 8-bit steps, at most 510 bytes. The longest version, 255 characters with `app`, makes 472. Under `fw` alone the build refuses the 26- and 29-character versions, where the software root's extra byte would change a head's form.
