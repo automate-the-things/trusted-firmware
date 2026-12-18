@@ -1062,16 +1062,31 @@ func then(fs ...func(cmap) cmap) func(cmap) cmap {
 
 // A claims set longer than the firmware's 16-bit length (uccsClaimsMax) is
 // refused before it is decoded: here its measurement tag is a byte string
-// that pushes it one past, then exactly to, the limit.
+// that brings it exactly to the limit, then one byte past it.
 func TestClaimsSetSizeBound(t *testing.T) {
 	sized := func(n int) []byte {
 		return v3ClaimsWith(t, with(273, []any{[]any{uint64(258), make([]byte, n)}}))
 	}
 	why := "longer than the 65535 the device writes"
-	over := sized(uccsClaimsMax)
-	require.Greater(t, len(over), uccsClaimsMax)
-	_, err := readClaims(over)
+	// The envelope around the payload: both payloads below stay under
+	// 65,536 bytes, so their byte-string heads, and the envelope, are the
+	// same length.
+	envelope := len(sized(uccsClaimsMax)) - uccsClaimsMax
+	at := sized(uccsClaimsMax - envelope)
+	require.Len(t, at, uccsClaimsMax)
+	_, err := readClaims(at)
+	require.NoError(t, err)
+	_, _, err = SecurityEventDigest(at)
+	require.Error(t, err) // the tag is not a CoSWID, but the size passes
+	require.NotContains(t, err.Error(), why)
+
+	over := sized(uccsClaimsMax - envelope + 1)
+	require.Len(t, over, uccsClaimsMax+1)
+	_, err = readClaims(over)
 	requireV3Refusal(t, err, why)
+	ev, err := ApplicationEvidence(over)
+	requireV3Refusal(t, err, why)
+	require.Equal(t, [ApplicationEvidenceLen]byte{}, ev)
 	dsd, present, err := SecurityEventDigest(over)
 	requireV3Refusal(t, err, why)
 	require.False(t, present)
@@ -1079,14 +1094,6 @@ func TestClaimsSetSizeBound(t *testing.T) {
 	set, err := DeviceLayers(over)
 	requireV3Refusal(t, err, why)
 	require.Equal(t, DeviceLayerSet{}, set)
-
-	at := sized(2*uccsClaimsMax - len(over))
-	require.Len(t, at, uccsClaimsMax)
-	_, err = readClaims(at)
-	require.NoError(t, err)
-	_, _, err = SecurityEventDigest(at)
-	require.Error(t, err) // the tag is not a CoSWID, but the size passes
-	require.NotContains(t, err.Error(), why)
 }
 
 // TestVersion3Items is the table of docs/plans/1555.md, slice 4, row for
