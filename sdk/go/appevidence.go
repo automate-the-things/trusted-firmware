@@ -278,11 +278,21 @@ type uccsClaims struct {
 	unordered bool
 }
 
+// uccsClaimsMax is the longest claims set the firmware writes: the length is
+// a uint16_t on the wire (tfw_uccs_v3_len and the 16-bit writer
+// tfw_writer16_t, src/caps/uccs_v3.h; versions 1 and 2 go through the 8-bit
+// tfw_writer_t and are shorter still).
+const uccsClaimsMax = 0xFFFF
+
 // readClaims decodes a version-1, version-2 or version-3 claims set. The generic decoder
 // takes no text-keyed map and no negative integer, which only submods holds,
 // so the top-level map is walked here and submods read by its one shape.
+// A set longer than uccsClaimsMax is refused before any of it is read.
 func readClaims(uccs []byte) (uccsClaims, error) {
 	var c uccsClaims
+	if len(uccs) > uccsClaimsMax {
+		return c, evidenceErr(fmt.Sprintf("claims set: %d bytes, longer than the %d the device writes", len(uccs), uccsClaimsMax))
+	}
 	r := cborReader{b: uccs}
 	major, arg, err := r.head()
 	if err == nil && major != 5 {
