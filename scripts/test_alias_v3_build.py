@@ -376,6 +376,31 @@ class AliasV3BuildTest(unittest.TestCase):
             self.assertFalse(os.path.exists(p), p)
         self.assertFalse(os.path.exists(os.path.join(d, "alias-v3")))
 
+    def test_a_v1_build_fails_when_a_stale_v3_file_stays(self):
+        # Review #1659: a v3 file the v1 build cannot remove (a header in a
+        # read-only directory; a reference rm cannot take, here a directory)
+        # fails the build, naming it, never a success with a stale file
+        # beside the HEX.
+        self._make("firmware", _BOARD)
+        d = self._make("firmware-dir", _BOARD).stdout.strip()
+        hdrs = os.path.join(d, "alias-v3")
+        os.makedirs(hdrs)
+        with open(os.path.join(hdrs, "alias_v3_id.h"), "w") as f:
+            f.write("stale\n")
+        os.chmod(hdrs, 0o555)
+        self.addCleanup(os.chmod, hdrs, 0o755)
+        p = self._make("firmware", _BOARD, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("cannot remove the stale v3 header " + os.path.join(hdrs, "alias_v3_id.h"),
+                      p.stderr)
+        os.chmod(hdrs, 0o755)
+        os.unlink(os.path.join(hdrs, "alias_v3_id.h"))
+        os.makedirs(os.path.join(d, "trusted-firmware.coswid"))
+        p = self._make("firmware", _BOARD, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("cannot remove the stale v3 reference", p.stderr)
+        self.assertIn("trusted-firmware.coswid", p.stderr)
+
     def test_a_v1_build_keeps_a_file_the_generator_did_not_make(self):
         # Review #1645 round 4 item 7: the cleanup removes only the files
         # version 3's rules write, and their directory only when it is empty.
