@@ -30,6 +30,12 @@ $(TFWPROV_BIN): FORCE
 	@mkdir -p $(dir $@)
 	@cd $(SDK_DIR) && $(GO) build$(call go-tags,-tags) -o $(abspath $@) ./cmd/tfwprov
 
+# Outside the image directory's lock, under ALIAS_UCCS_V3=1, the generated block and every bake
+# object asked for by its file name are built by a make under the lock (review #1659 round 13),
+# as the bake image is: a make of block.c for another SERIAL outside it could replace the source
+# between a locked bake's generation and its compile, and the image it flashes would carry the
+# other serial. Their own rules (below) are the locked make's, and a build without version 3's.
+ifeq ($(ALIAS_V3_OUTER),)
 # Regenerated on every invocation, because SERIAL and the keys are not in the path, and replaced only when tfwprov's bytes differ, so the same arguments relink nothing, and different ones can never reuse a stale block.
 $(PLATBAKE_GEN)/block.c: $(TFWPROV_BIN) FORCE
 	@if [ -z "$(SERIAL)" ]; then \
@@ -62,13 +68,16 @@ $(PLATBAKE_DIR)/%.o: %.c $(PLATBAKE_SRC_DIR)/bake.h
 $(PLATBAKE_GEN)/block.o: $(PLATBAKE_GEN)/block.c $(PLATBAKE_SRC_DIR)/bake.h
 	@$(ARCH_CC) $(FW_CFLAGS) -I$(PLATBAKE_SRC_DIR) -frandom-seed=$(notdir $<) -c -o $@ $<
 
-ifeq ($(ALIAS_V3_OUTER),)
 $(PLATBAKE_TARGET).elf: $(PLATBAKE_OBJS)
 	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(PLATBAKE_OBJS)
 
 $(PLATBAKE_TARGET).hex: $(PLATBAKE_TARGET).elf
 	@$(ARCH_OBJCOPY) -O ihex -R .eeprom $< $@
 else
+$(PLATBAKE_GEN)/block.c $(PLATBAKE_GEN)/block.o: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+$(PLATBAKE_DIR)/%.o: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
 $(PLATBAKE_TARGET).elf $(PLATBAKE_TARGET).hex &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $(PLATBAKE_TARGET).hex
 endif
