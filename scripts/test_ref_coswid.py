@@ -362,6 +362,32 @@ class Reference(unittest.TestCase):
                 self.assertEqual(ref_coswid.reference(ref_coswid.tag_id_for("n"), VERSION,
                                                       [("fw", DIGEST)]), f.read())
 
+    def test_a_replaced_or_new_file_keeps_readable_mode(self):
+        # Review #1655: the atomic writer's temporary is mode 0600; a
+        # replaced 0644 reference stays 0644 and a new one is 0o666 less the
+        # umask, not 0600.
+        umask = os.umask(0o022)
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                old = os.path.join(d, "old.coswid")
+                with open(old, "wb") as f:
+                    f.write(b"old")
+                os.chmod(old, 0o644)
+                ref_coswid.write_if_changed(old, b"new")
+                self.assertEqual(0o644, os.stat(old).st_mode & 0o7777)
+                os.chmod(old, 0o640)
+                ref_coswid.write_if_changed(old, b"newer")
+                self.assertEqual(0o640, os.stat(old).st_mode & 0o7777)
+                new = os.path.join(d, "new.coswid")
+                ref_coswid.write_if_changed(new, b"new")
+                self.assertEqual(0o644, os.stat(new).st_mode & 0o7777)
+                os.umask(0o027)
+                other = os.path.join(d, "other.coswid")
+                ref_coswid.write_if_changed(other, b"new")
+                self.assertEqual(0o640, os.stat(other).st_mode & 0o7777)
+        finally:
+            os.umask(umask)
+
     def test_a_thin_archive_among_the_link_inputs_is_refused(self):
         # Review #1645 round 4 item 3: a thin archive's bytes are not its
         # members', so identity generation refuses it and names it; a normal
