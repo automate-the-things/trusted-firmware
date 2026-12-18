@@ -392,6 +392,40 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertNotEqual(ids[0], ids[1], "an objcopy replaced in place kept the tag-id")
         self.assertEqual(ids[0], ids[2])
 
+    def test_tools_named_by_an_absolute_path_at_two_install_paths_give_one_tag_id(self):
+        # Review #1661 round 10: the compiler and objcopy invoked by an
+        # absolute path enter the identity by their command names (their
+        # bytes by the tools digests), so one toolchain at two install paths
+        # gives one tag-id.
+        rev = "SOURCE_COMMIT=" + "1" * 40
+        ids = []
+        for n in ("a", "b"):
+            env = self._toolchain("tc" + n)
+            root = os.path.join(self.build, "tc" + n, "bin")
+            os.symlink(shutil.which("avr-objcopy"), os.path.join(root, "avr-objcopy"))
+            ids.append(self._tag_id(rev, "ARCH_CC=" + os.path.join(root, "avr-gcc"),
+                                    "ARCH_OBJCOPY=" + os.path.join(root, "avr-objcopy"),
+                                    build=os.path.join(self.build, "b" + n), env=env))
+        self.assertEqual(ids[0], ids[1], "an absolute tool path reached the tag-id")
+
+    def test_the_linker_collect2_runs_moves_the_tag_id(self):
+        # Review #1661 round 10: the ld digested is the one collect2 runs (a
+        # -B directory's here), not the driver's -print-prog-name=ld, so one
+        # replaced in place moves the tag-id.
+        real = subprocess.run([_AVR, "-print-prog-name=ld"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        d = os.path.join(self.build, "ldbin")
+        os.makedirs(d)
+        ids = []
+        for extra in ("", "# another linker\n", ""):
+            with open(os.path.join(d, "ld.new"), "w") as f:
+                f.write('#!/bin/sh\n%sexec %s "$@"\n' % (extra, real))
+            os.chmod(os.path.join(d, "ld.new"), 0o755)
+            os.replace(os.path.join(d, "ld.new"), os.path.join(d, "ld"))
+            ids.append(self._tag_id("TFM_NS_LIBS=-B" + d + "/"))
+        self.assertNotEqual(ids[0], ids[1], "the -B directory's ld did not reach the tag-id")
+        self.assertEqual(ids[0], ids[2])
+
     def test_specs_found_by_a_search_directory_or_included_move_the_tag_id(self):
         # Review #1661: the identity digests each specs file the driver itself
         # reads: one found through -B in the application's compile flags, and

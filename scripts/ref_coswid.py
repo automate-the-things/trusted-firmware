@@ -168,6 +168,26 @@ def toolchain_root(install):
     return os.sep.join(parts) or os.sep
 
 
+def read_tools(text):
+    """The --tools file's identity text and the toolchain's root: its one
+    line "install: DIR" (gcc -print-search-dirs') names the driver's install
+    directory, whose root (toolchain_root) names the toolchain's files, and
+    is left out of the text, so the install path never reaches the tag-id
+    (review #1661 round 10). None for the root where no line names one; more
+    than one is refused."""
+    keep, installs = [], []
+    for line in text.splitlines(keepends=True):
+        if line.startswith("install: "):
+            installs.append(line[len("install: "):].rstrip("\n"))
+        else:
+            keep.append(line)
+    if len(installs) > 1:
+        raise ValueError("the tools file names more than one install directory")
+    if installs and not installs[0]:
+        raise ValueError("the tools file names an empty install directory")
+    return "".join(keep), (toolchain_root(installs[0]) if installs else None)
+
+
 def file_key(path, roots=(), toolchain=None):
     """The name an identity file is digested under (review #1661 round 9):
     input_key's within the checkout or a named root; any other file (the
@@ -224,8 +244,19 @@ def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), link
             except FileNotFoundError:
                 rec = b"\xff"
             entries[p] = (file_key(p, roots, toolchain), rec)
-    # In name order, two files of one name (two toolchain files outside its
-    # root) by their bytes, so no path decides the order.
+    # Two files of one name (two files of one file name outside the checkout
+    # and the toolchain's root) with different bytes are refused (review
+    # #1661 round 10): ordered by their bytes, their contents could swap and
+    # keep the tag-id though the build reads each where the other was.
+    recs = {}
+    for p, (key, rec) in entries.items():
+        recs.setdefault(key, {}).setdefault(rec, p)
+    for key, by_rec in recs.items():
+        if len(by_rec) > 1:
+            raise ValueError(f"{', '.join(sorted(by_rec.values()))}: files of one name, {key}, "
+                             "with different bytes, outside the checkout and the toolchain's "
+                             "root: the tag-id could not tell which is read where; rename one")
+    # In name order; files of one name have one content, so no path decides it.
     for key, rec in sorted(entries.values()):
         h.update(len(key.encode()).to_bytes(4, "big") + key.encode() + rec)
     return f"{name}:{h.hexdigest()}"
@@ -510,12 +541,10 @@ def main(argv=None):
     ap.add_argument("--tools", metavar="FILE",
                     help="with --id-header: the toolchain's version text (compiler, "
                          "objcopy) and the digests of the programs it runs, part of the "
-                         "build's identity")
-    ap.add_argument("--toolchain-install", metavar="DIR",
-                    help="with --id-header: the driver's install directory (gcc "
-                         "-print-search-dirs); an identity file outside the checkout and "
-                         "every --input-root is named by its path under the toolchain's "
-                         "root, never by its host path")
+                         "build's identity; its line \"install: DIR\" (gcc "
+                         "-print-search-dirs') is not: an identity file outside the "
+                         "checkout and every --input-root is named by its path under the "
+                         "toolchain's root, DIR's, never by its host path")
     ap.add_argument("--input-root", action="append", default=[], metavar="NAME=DIR",
                     help="with --id-header: name the inputs under DIR as NAME/...")
     ap.add_argument("--from-header", metavar="FILE",
@@ -580,13 +609,13 @@ def main(argv=None):
                 if a.link_trace:
                     trace, linked = read_link_trace(a.link_trace, roots, a.link_tmp, a.object)
                     identity += "\nlink=" + trace
+                toolchain = None
                 if a.tools:
                     with open(a.tools, encoding="utf-8", errors="replace") as f:
-                        identity += "\ntools=" + f.read()
+                        tools, toolchain = read_tools(f.read())
+                    identity += "\ntools=" + tools
                 name = build_tag_name(name, identity, files, roots, skip=[a.id_header, layout],
-                                      ordered=a.object, linked=linked,
-                                      toolchain=(toolchain_root(a.toolchain_install)
-                                                 if a.toolchain_install else None))
+                                      ordered=a.object, linked=linked, toolchain=toolchain)
             except (OSError, ValueError) as e:
                 print(f"ref_coswid: {e}", file=sys.stderr)
                 return 2

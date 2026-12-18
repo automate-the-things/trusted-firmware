@@ -196,8 +196,10 @@ class Reference(unittest.TestCase):
         # Review #1661 round 9: a file outside the checkout and every named
         # root (a toolchain's specs file) enters the tag-id by its path under
         # the toolchain's root and its bytes: one toolchain at two paths gives
-        # one tag-id, a changed byte another, and two files of one name
-        # outside the root are both digested, in an order no path decides.
+        # one tag-id, a changed byte another. Two files of one name outside
+        # the root with different bytes are refused (review #1661 round 10):
+        # their contents could swap and keep the tag-id; with one content,
+        # no path decides the order.
         self.assertEqual("/opt/x", ref_coswid.toolchain_root("/opt/x/lib/gcc/avr/14.2.0/"))
         self.assertEqual("/opt/y", ref_coswid.toolchain_root("/opt/y"))
         with tempfile.TemporaryDirectory() as d:
@@ -225,10 +227,48 @@ class Reference(unittest.TestCase):
                     f.write(top)
                 other.append(path)
             self.assertEqual("toolchain/x.specs", ref_coswid.file_key(other[0], (), "/nowhere"))
+            for order in (other, list(reversed(other))):
+                with self.assertRaisesRegex(ValueError, "files of one name, toolchain/x.specs"):
+                    ref_coswid.build_tag_name("n", "i", order)
+            one = ref_coswid.build_tag_name("n", "i", other[:1])
+            self.assertNotEqual(one, ref_coswid.build_tag_name("n", "i", other[1:]))
+            with open(other[1], "w") as f:
+                f.write("p")
             both = ref_coswid.build_tag_name("n", "i", other)
             self.assertEqual(both, ref_coswid.build_tag_name("n", "i", list(reversed(other))))
-            self.assertNotEqual(both, ref_coswid.build_tag_name("n", "i", other[:1]))
-            self.assertNotEqual(both, ref_coswid.build_tag_name("n", "i", other[1:]))
+
+    def test_the_toolchain_root_comes_through_the_tools_file(self):
+        # Review #1661 round 10: no --toolchain-install flag; the tools
+        # file's "install:" line names the driver's install directory, is
+        # left out of the identity, and names a toolchain file under its
+        # root: one toolchain at two paths, one tag-id.
+        self.assertEqual(("gcc 14\nld abc\n", "/opt/x"),
+                         ref_coswid.read_tools("gcc 14\ninstall: /opt/x/lib/gcc/avr/14/\nld abc\n"))
+        self.assertEqual(("gcc 14\n", None), ref_coswid.read_tools("gcc 14\n"))
+        with self.assertRaises(ValueError):
+            ref_coswid.read_tools("install: /a\ninstall: /b\n")
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            ref_coswid.main(["--id-header", "x.h", "--toolchain-install", "/opt/x"])
+        os.environ["TFW_TEST_IDENTITY"] = "commit=1"
+        self.addCleanup(os.environ.pop, "TFW_TEST_IDENTITY", None)
+        with tempfile.TemporaryDirectory() as d:
+            ids = []
+            for top in ("one", "two"):
+                inst = os.path.join(d, top, "lib", "gcc", "avr", "14")
+                os.makedirs(os.path.join(inst, "device-specs"))
+                spec = os.path.join(inst, "device-specs", "specs-m")
+                with open(spec, "w") as f:
+                    f.write("*cpp:\n+ -DX\n")
+                tools = os.path.join(d, top, "tools")
+                with open(tools, "w") as f:
+                    f.write("gcc 14\ninstall: " + inst + "/\n")
+                hdr = os.path.join(d, top, "alias_v3_id.h")
+                self.assertEqual(0, ref_coswid.main(["--id-header", hdr, "--tag-name", "n",
+                                                     "--version", VERSION,
+                                                     "--identity-env", "TFW_TEST_IDENTITY",
+                                                     "--tools", tools, "--identity-file", spec]))
+                ids.append(ref_coswid.read_id_header(hdr)[0])
+            self.assertEqual(ids[0], ids[1], "the install path reached the tag-id")
 
     def test_id_header_round_trips_and_names_the_build(self):
         a = ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DX")

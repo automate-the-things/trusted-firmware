@@ -586,16 +586,25 @@ ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_L
 # holds, beside the --version texts, the digests of the driver, objcopy and the
 # programs the driver runs (lto1, lto-wrapper, collect2, ld) by content, so one
 # replaced in place with the same --version text moves the tag-id as it moves
-# the image it measures (review #1661 round 9).
+# the image it measures (review #1661 round 9). The ld digested is the one
+# collect2 runs, as the probe link's collect2 names it (-Wl,-debug's
+# ld_file_name), so -fuse-ld, a -B directory or COMPILER_PATH reach it; the
+# others are found with the link flags, -B's included (review #1661 round 10).
+# The tools text's "install:" line names the toolchain's root to the
+# generator and is not part of the identity.
 # A bare -specs or --specs, whose file is the next word, is refused.
 ALIAS_V3_SPEC_FLAGS = $(FW_CFLAGS) $(FW_LDFLAGS) $(TFM_NS_LIBS) $(APP_FW_CFLAGS)
 ALIAS_V3_SPECS_BARE = $(filter -specs --specs,$(ALIAS_V3_SPEC_FLAGS))
 ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1))))
+# A tool is named by its command name alone (review #1661 round 10): the
+# compiler and objcopy invoked by an absolute path put no install path in the
+# tag-id; their bytes reach it through the tools text's digests.
+ALIAS_V3_TOOL      = $(notdir $(firstword $(1))) $(wordlist 2,$(words $(1)),$(1))
 ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
   appref=$(if $(APP_NAME),$(APP_EVIDENCE_REF)) \
-  cflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
-  ldflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)) \
-  hex=$(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
+  cflags=$(call ALIAS_V3_PATHLESS,$(call ALIAS_V3_TOOL,$(ARCH_CC)) $(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
+  ldflags=$(call ALIAS_V3_PATHLESS,$(call ALIAS_V3_TOOL,$(ARCH_CC)) $(FW_LDFLAGS) $(TFM_NS_LIBS)) \
+  hex=$(call ALIAS_V3_TOOL,$(ARCH_OBJCOPY)) $(FW_HEX_FLAGS)
 # The normal build produces the pair: the image and its reference (mk/release.mk).
 # One image directory has one build at a time (review #1645 item 3): a build
 # with another VERSION or APP_EVIDENCE_REF writes the same header, objects, HEX
@@ -916,22 +925,25 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	@set -e; work=$$(mktemp -d $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -rf "$$work"' EXIT; \
 	 $(ARCH_CC) $(FW_CFLAGS) -MM -MG $(ALIAS_V3_ID_OBJ:$(FW_DIR)/%.o=%.c) > "$$work/inputs"; \
 	 mkdir "$$work/tmp"; \
-	 LC_ALL=C TMPDIR="$$work/tmp" $(FW_CC_PWD) $(ARCH_CC) $(FW_LDFLAGS) -Wl,--verbose \
+	 LC_ALL=C TMPDIR="$$work/tmp" $(FW_CC_PWD) $(ARCH_CC) $(FW_LDFLAGS) -Wl,--verbose -Wl,-debug \
 	   -Wl,--unresolved-symbols=ignore-all -Wl,--noinhibit-exec -o "$$work/probe.elf" \
 	   $(ALIAS_V3_ID_OBJS) $(TFM_NS_LIBS) > "$$work/link" 2>&1 || \
 	   { echo "the probe link of $(ALIAS_V3_ID_H) failed:" >&2; cat "$$work/link" >&2; exit 1; }; \
 	 { LC_ALL=C $(ARCH_CC) --version; LC_ALL=C $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
+	 ldp=; while IFS= read -r l; do case "$$l" in "ld_file_name "*) ldp=$${l#*= };; esac; done < "$$work/link"; \
 	 for n in cc objcopy lto1 lto-wrapper collect2 ld; do \
 	   case $$n in \
 	     cc) p=$$(command -v $(firstword $(ARCH_CC))) && [ -f "$$p" ];; \
 	     objcopy) p=$$(command -v $(firstword $(ARCH_OBJCOPY))) && [ -f "$$p" ];; \
-	     *) p=$$(LC_ALL=C $(ARCH_CC) -print-prog-name=$$n 2>/dev/null) || p=; [ -f "$$p" ] || continue;; \
+	     ld) p=$$ldp; [ -f "$$p" ];; \
+	     *) p=$$(LC_ALL=C $(ARCH_CC) $(FW_LDFLAGS) -print-prog-name=$$n 2>/dev/null) || p=; [ -f "$$p" ] || continue;; \
 	   esac || { echo "$@: cannot find the $$n the build runs" >&2; exit 1; }; \
 	   d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' "$$n" "$${d%% *}" >> "$$work/tools"; \
 	 done; \
 	 tcinst=$$(LC_ALL=C $(ARCH_CC) -print-search-dirs) || exit 1; \
 	 tcinst=$$(while IFS= read -r l; do case "$$l" in "install: "*) printf '%s' "$${l#install: }";; esac; done <<< "$$tcinst"); \
 	 [ -n "$$tcinst" ] || { echo "$@: $(firstword $(ARCH_CC)) names no install directory" >&2; exit 1; }; \
+	 printf 'install: %s\n' "$$tcinst" >> "$$work/tools"; \
 	 list=$$( { $(call SPECS_READ,FW_LDFLAGS TFM_NS_LIBS) && $(call SPECS_READ,FW_CFLAGS) \
 	   $(if $(APP_FW_OBJS),&& $(call SPECS_READ,APP_FW_CFLAGS)); } ) || \
 	   { echo "$@: $(firstword $(ARCH_CC)) could not read its specs files" >&2; exit 1; }; \
@@ -941,7 +953,6 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
 	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
 	   --link-trace "$$work/link" --link-tmp "$$work" --tools "$$work/tools" \
-	   --toolchain-install "$$tcinst" \
 	   $(addprefix --object ,$(ALIAS_V3_ID_OBJS)) \
 	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES)) "$${specs[@]}"
 endif
