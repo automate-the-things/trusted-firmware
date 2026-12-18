@@ -429,7 +429,7 @@ class AliasV3BuildTest(unittest.TestCase):
         real = shutil.which("avr-objcopy")
         for cmd in (tool, "env " + tool):
             ids = []
-            for extra in ("", "--pad-to 0x30000 ", ""):
+            for extra in ("", "--pad-to 0x10000 ", ""):
                 with open(tool + ".new", "w") as f:
                     f.write('#!/bin/sh\nexec %s %s"$@"\n' % (real, extra))
                 os.chmod(tool + ".new", 0o755)
@@ -790,7 +790,7 @@ class AliasV3BuildTest(unittest.TestCase):
         hex_path = os.path.join(self._make("firmware-dir", _BOARD).stdout.strip(),
                                 "trusted-firmware.hex")
         seen = []
-        for extra in ("", "--pad-to 0x30000 ", ""):
+        for extra in ("", "--pad-to 0x10000 ", ""):
             with open(tool + ".new", "w") as f:
                 f.write('#!/bin/sh\nexec %s %s"$@"\n' % (real, extra))
             os.chmod(tool + ".new", 0o755)
@@ -873,7 +873,7 @@ class AliasV3BuildTest(unittest.TestCase):
         # Review #1645 round 7: the HEX depends on a stamp of objcopy and
         # FW_HEX_FLAGS on every claims version, so changing only the
         # conversion's flags converts the ELF again.
-        padded = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0x30000"
+        padded = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0x10000"
         for v3 in ("0", "1"):
             with self.subTest(v3=v3):
                 v = "ALIAS_UCCS_V3=" + v3
@@ -902,7 +902,7 @@ class AliasV3BuildTest(unittest.TestCase):
                 hex_path = os.path.join(self._make("firmware-dir", _BOARD, *v).stdout.strip(),
                                         "trusted-firmware.hex")
                 seen = []
-                for extra in ("", "--pad-to 0x30000 ", ""):
+                for extra in ("", "--pad-to 0x10000 ", ""):
                     with open(tool + ".new", "w") as f:
                         f.write('#!/bin/sh\nexec %s %s"$@"\n' % (real, extra))
                     os.chmod(tool + ".new", 0o755)
@@ -921,7 +921,7 @@ class AliasV3BuildTest(unittest.TestCase):
         resp = os.path.join(self.build, "hex.rsp")
         flags = ("FW_HEX_FLAGS=-O ihex -R .eeprom --add-section .tfwx=%s "
                  "--set-section-flags .tfwx=alloc,load,contents "
-                 "--change-section-address .tfwx=0x30000 @%s" % (data, resp))
+                 "--change-section-address .tfwx=0xff00 @%s" % (data, resp))
         hex_path = os.path.join(self._make("firmware-dir", _BOARD).stdout.strip(),
                                 "trusted-firmware.hex")
         seen = []
@@ -939,9 +939,13 @@ class AliasV3BuildTest(unittest.TestCase):
     def test_size_check_refuses_a_hex_past_the_application_slot(self):
         # Review #1659 round 12: the conversion can extend the HEX past the
         # slot while the ELF's reading is within budget; size-check reads
-        # the HEX too, so neither flash nor provenance-one takes it.
+        # the HEX too, so neither flash nor provenance-one takes it. Round
+        # 13: the slot is the board's application region, the Mega's A/B
+        # primary [0, 0x10000), not the part: its last byte passes and the
+        # first byte past it, where the secondary slot begins, is refused.
         flashed = os.path.join(self.build, "flashed")
-        past = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0x40010"
+        self._make("size-check", _BOARD, "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0x10000")
+        past = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0x10001"
         for goal in ("size-check", "flash"):
             with self.subTest(goal=goal):
                 p = self._make(goal, _BOARD, past, "ARCH_FLASH=touch " + flashed, ok=False)
