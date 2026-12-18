@@ -24,10 +24,11 @@ PLATBAKE_PROV_ARGS := --serial $(SERIAL) \
                       $(if $(PUBKEY_HASH),--pubkey-hash $(PUBKEY_HASH)) \
                       $(if $(OPERATOR_PUBKEY),--operator-pubkey $(OPERATOR_PUBKEY))
 
-# Rebuilt every time and cheap when nothing changed: go build caches.
+# Rebuilt every time and cheap when nothing changed: go build caches. The output is $@'s absolute
+# path, so an absolute BUILD_DIR is not joined under the tree.
 $(TFWPROV_BIN): FORCE
 	@mkdir -p $(dir $@)
-	@cd $(SDK_DIR) && $(GO) build$(call go-tags,-tags) -o $(CURDIR)/$@ ./cmd/tfwprov
+	@cd $(SDK_DIR) && $(GO) build$(call go-tags,-tags) -o $(abspath $@) ./cmd/tfwprov
 
 # Regenerated on every invocation, because SERIAL and the keys are not in the path, and replaced only when tfwprov's bytes differ, so the same arguments relink nothing, and different ones can never reuse a stale block.
 $(PLATBAKE_GEN)/block.c: $(TFWPROV_BIN) FORCE
@@ -72,6 +73,10 @@ $(PLATBAKE_TARGET).elf $(PLATBAKE_TARGET).hex &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $(PLATBAKE_TARGET).hex
 endif
 
+# Outside the image directory's lock, under ALIAS_UCCS_V3=1, both goals run whole under it (review
+# #1645 round 7): the bake image is built and then read (sized, or programmed) by one make holding
+# the lock, so another build for other provisioning inputs cannot replace it between the two.
+ifeq ($(ALIAS_V3_OUTER),)
 ## platform-bake: build the bench image that bakes a platform identity block (BOARD=, SERIAL=)
 platform-bake: $(PLATBAKE_TARGET).hex
 	@$(ARCH_SIZE) $(PLATBAKE_TARGET).elf
@@ -80,6 +85,10 @@ platform-bake: $(PLATBAKE_TARGET).hex
 ## platform-bake-flash: write the bake image through the board's stock bootloader
 platform-bake-flash: $(PLATBAKE_TARGET).hex
 	$(ARCH_FLASH)
+else
+platform-bake platform-bake-flash: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+endif
 
 ## platform-bake-dir: print the directory `platform-bake` builds in, for the flags given (used by scripts/test_build_dirs.py)
 platform-bake-dir:

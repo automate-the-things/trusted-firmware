@@ -745,6 +745,32 @@ class AliasV3BuildTest(unittest.TestCase):
                 self.assertIn(hashlib.sha256(f.read()).hexdigest(), digests, name)
         self.assertEqual(3, len(digests), "two variants published one image")
 
+    @unittest.skipUnless(shutil.which("go"), "no Go toolchain: platform-bake's block is tfwprov's")
+    def test_the_bake_image_is_flashed_under_the_lock(self):
+        # Review #1645 round 7: outside the lock platform-bake-flash runs
+        # whole under it, so the image it programs is the one its own make
+        # built for its SERIAL, never one another build for other inputs
+        # wrote between the two. The programmer is wrapped in a check that
+        # the image directory's lock is held by another process.
+        args = (_BOARD, "ALIAS_UCCS_V3=1", "SERIAL=000102030405060708090a0b0c0d0e0f")
+        p = self._make(*args, "--eval", "tfw-lock: ; @echo '$(ALIAS_V3_LOCK)'", "tfw-lock")
+        lockfile = p.stdout.strip().splitlines()[-1]
+        check = os.path.join(self.build, "lockcheck.py")
+        with open(check, "w") as f:
+            f.write("import fcntl, os, sys\n"
+                    "os.makedirs(os.path.dirname(sys.argv[1]), exist_ok=True)\n"
+                    "with open(sys.argv[1], 'a') as f:\n"
+                    "    try:\n"
+                    "        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                    "    except BlockingIOError:\n"
+                    "        os.execvp(sys.argv[2], sys.argv[2:])\n"
+                    "sys.exit('lockcheck: run outside the image lock')\n")
+        held = sys.executable + " -B " + check + " " + lockfile + " "
+        flashed = os.path.join(self.build, "flashed")
+        p = self._make("platform-bake-flash", *args, "ARCH_FLASH=" + held + "touch " + flashed)
+        self.assertNotIn("lockcheck", p.stdout + p.stderr)
+        self.assertTrue(os.path.exists(flashed), flashed)
+
     def test_the_manifest_carries_the_builds_version(self):
         # Review #1645 round 7: the manifest's version is the VERSION the
         # build used, the command line's when it names one, not the VERSION
