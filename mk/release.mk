@@ -131,7 +131,7 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 sha_elf=$$(sha256sum $(TARGET).elf | cut -d' ' -f1); \
 	 sha_hex=$$(sha256sum $(TARGET).hex | cut -d' ' -f1); \
 	 set -o pipefail; \
-	 flash=$$($(ARCH_SIZE) --format=berkeley $(TARGET).elf | awk 'NR==2{print $$1+$$2}') || flash=; \
+	 flash=$$($(call ARCH_FLASH_USED,$(TARGET).elf)) || flash=; \
 	 ram=$$($(call ARCH_RAM_USED,$(TARGET).elf)) || ram=; \
 	 case "$$flash:$$ram" in [0-9]*:[0-9]*) ;; *) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \
 	 case "$$flash$$ram" in *[!0-9]*) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \

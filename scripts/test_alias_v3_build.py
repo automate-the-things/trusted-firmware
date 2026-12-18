@@ -900,6 +900,25 @@ class AliasV3BuildTest(unittest.TestCase):
                         self.assertEqual(b"old" + ext.encode(), f.read(), name + ext)
                     self.assertFalse(os.path.exists(name + ext + ".tmp"), name + ext + ".tmp")
 
+    def test_size_check_refuses_a_malformed_table(self):
+        # Review #1659: awk reads a word that is not a number, or a missing
+        # column, as 0; the flash reading takes only digits in both columns of
+        # the table's second line, so a malformed or empty table is refused,
+        # never read as an empty image, by size-check and by provenance-one.
+        for name, out in (("words", "   text    data\\n   abc     def  0 0 0 x\\n"),
+                          ("column", "   text\\n   100\\n"),
+                          ("empty", "")):
+            stub = os.path.join(self.build, "size-" + name + ".sh")
+            with open(stub, "w") as f:
+                f.write("#!/bin/sh\nprintf '" + out + "'\n")
+            os.chmod(stub, 0o755)
+            for goal in ("size-check", "provenance-one"):
+                with self.subTest(table=name, goal=goal):
+                    p = self._make(goal, _BOARD, "ARCH_SIZE=" + stub,
+                                   "SOURCE_COMMIT=" + "1" * 40, ok=False)
+                    self.assertNotEqual(0, p.returncode)
+                    self.assertIn("size-check: cannot measure the flash", p.stdout + p.stderr)
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.

@@ -975,6 +975,12 @@ firmware-matrix:
 
 .PHONY: firmware-matrix
 
+# The flash an ELF takes (text + data), from size's Berkeley table: its second line's first two
+# columns, each digits, else no output and a failed status (review #1659). awk reads a word that
+# is not a number, or a missing column, as 0, so a malformed table would pass as an empty image.
+ARCH_FLASH_USED = $(ARCH_SIZE) --format=berkeley $(1) | \
+  awk 'NR==2{ok=($$1 ~ /^[0-9]+$$/ && $$2 ~ /^[0-9]+$$/); if (ok) print $$1+$$2} END{exit !ok}'
+
 ## firmware: build the firmware for BOARD (default atmega328p)
 ifeq ($(TZ),1)
 firmware: tz-firmware
@@ -1007,7 +1013,7 @@ ifeq ($(ALIAS_V3_OUTER),)
 # digits from the other is refused, never compared as an empty operand.
 size-check: $(TARGET).elf
 	@set -o pipefail; \
-	 flash=$$($(ARCH_SIZE) --format=berkeley $< | awk 'NR==2{print $$1+$$2}') || flash=; \
+	 flash=$$($(call ARCH_FLASH_USED,$<)) || flash=; \
 	 ram=$$($(call ARCH_RAM_USED,$<)) || ram=; \
 	 case "$$flash" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $<"; exit 1;; esac; \
 	 case "$$ram" in ''|*[!0-9]*) echo "size-check: cannot measure the RAM of $<"; exit 1;; esac; \
