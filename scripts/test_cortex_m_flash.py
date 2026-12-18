@@ -67,6 +67,44 @@ BOARDS = {
 DEFAULT_ROW = {"rp2350-pico2w": "soft-i2c-analog-pwm-tone-eeprom"}
 
 
+PRINT = "tfw-print-%: ; @echo $($*)"
+
+
+def slot(board):
+    """The board's application slot as (base, size): [FWHASH_BASE, FWHASH_BASE
+    + FWHASH_SIZE), the region size-check holds the HEX to (mk/firmware.mk)."""
+    p = subprocess.run(["make", "-s", "--no-print-directory", "--eval", PRINT, "tfw-print-FWHASH_BASE",
+                        "tfw-print-FWHASH_SIZE", f"BOARD={board}"],
+                       cwd=REPO, capture_output=True, text=True, check=False)
+    if p.returncode != 0:
+        raise AssertionError(f"make print FWHASH_BASE FWHASH_SIZE: {p.stderr}")
+    base, size = p.stdout.split()
+    return int(base, 0), int(size, 0)
+
+
+def intel_hex(base, data):
+    """data at address base as Intel HEX, as objcopy writes it: an extended
+    linear address record wherever the upper 16 bits change, data records of
+    at most 16 bytes that never cross a 64 KiB boundary, the end-of-file
+    record."""
+    lines, upper, off = [], None, 0
+
+    def record(addr, rtype, payload):
+        r = bytes([len(payload), addr >> 8 & 0xFF, addr & 0xFF, rtype]) + payload
+        lines.append(":" + (r + bytes([-sum(r) & 0xFF])).hex().upper())
+
+    while off < len(data):
+        addr = base + off
+        if addr >> 16 != upper:
+            upper = addr >> 16
+            record(0, 0x04, upper.to_bytes(2, "big"))
+        n = min(16, len(data) - off, 0x10000 - (addr & 0xFFFF))
+        record(addr & 0xFFFF, 0x00, data[off:off + n])
+        off += n
+    record(0, 0x01, b"")
+    return "\n".join(lines) + "\n"
+
+
 def hex_of(board, boot=False):
     if boot:
         return f"build/{board}/boot/{BOOT_ROW}/tfw-boot.hex"
@@ -103,17 +141,24 @@ class Bench(unittest.TestCase):
         with open(self.log, encoding="utf-8") as f:
             return f.read().splitlines()
 
-    def image(self, board):
-        """A stand-in .hex under the temporary directory; FW_DIR points there."""
+    def image(self, board, content=None):
+        """A stand-in .hex under the temporary directory; FW_DIR points there.
+        By default 1 KiB of Intel HEX at the start of the board's application
+        slot: flash depends on size-check, which reads the HEX over the slot
+        and refuses anything else (review #1659 round 12), so only a stand-in
+        it accepts reaches the flash recipe's own refusals. content (bytes)
+        replaces it, for the tests of that check."""
         fw = os.path.join(self.tmp, "fw-" + board)
         os.makedirs(fw, exist_ok=True)
         hexfile = os.path.join(fw, "trusted-firmware.hex")
+        if content is None:
+            content = intel_hex(slot(board)[0], bytes(range(256)) * 4).encode("ascii")
         with open(hexfile, "wb") as f:
-            f.write(bytes(range(256)) * 4)
+            f.write(content)
         return fw, hexfile
 
-    def flash(self, board, *extra):
-        fw, hexfile = self.image(board)
+    def flash(self, board, *extra, content=None):
+        fw, hexfile = self.image(board, content)
         return self.make("flash", f"BOARD={board}", f"FW_DIR={fw}", "-o", hexfile,
                          f"CM_RECORD_DIR={self.records}", *extra)
 
@@ -189,7 +234,7 @@ class TestDryRun(Bench):
 
 class TestQemuBoard(Bench):
     def test_flash_and_record_keep_their_refusal(self):
-        r = self.make("flash", "BOARD=mps2-an505", "-o", hex_of("mps2-an505"))
+        r = self.flash("mps2-an505")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("flash: mps2-an505 is an emulated board: QEMU loads the image (make integration-test-cortex-m)", r.stderr)
         r = self.make("board-record", "BOARD=mps2-an505")
@@ -245,6 +290,39 @@ class TestRefusals(Bench):
         del self.env["FAKE_SHORT"]
         r = self.flash("stm32h573i-dk", "CM_PROBE_SERIAL=SN1")
         self.assertIn("REFUSED. No whole factory record", r.stderr)
+
+
+class TestSlotCheck(Bench):
+    """flash depends on size-check, which holds the HEX to the board's
+    application slot (mk/firmware.mk, review #1659 round 12). A stand-in the
+    check refuses stops flash before any tool runs, so the refusal tests above
+    pass only with a stand-in that is Intel HEX inside the slot, and a stand-in
+    that is not can never hide a slot failure behind a refusal it expects."""
+
+    def test_the_stand_in_is_intel_hex_inside_each_slot(self):
+        for board in [*BOARDS, "mps2-an505"]:
+            with self.subTest(board=board):
+                _, hexfile = self.image(board)
+                base, size = slot(board)
+                r = subprocess.run(["python3", "-B", os.path.join(HERE, "fwhash.py"), "--base", str(base),
+                                    "--size", str(size), hexfile], capture_output=True, text=True, check=False)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout.split()[1], "1024")
+
+    def test_a_hex_outside_the_slot_or_not_hex_stops_flash(self):
+        board = "stm32h573i-dk"
+        base, size = slot(board)
+        for name, content in (
+                ("raw bytes", bytes(range(256)) * 4),
+                ("past the slot", intel_hex(base + size - 4, bytes(8)).encode("ascii")),
+                ("below the slot", intel_hex(base - 4, bytes(8)).encode("ascii")),
+                ("no end-of-file record", intel_hex(base, bytes(16)).encode("ascii")[:-12])):
+            with self.subTest(stand_in=name):
+                r = self.flash(board, "CM_PROBE_SERIAL=SN1", content=content)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(f"does not fit the application slot of {board}", r.stdout)
+                self.assertNotIn("REFUSED", r.stderr)
+                self.assertEqual(self.calls(), [])
 
 
 class TestRecordWriteRestore(Bench):

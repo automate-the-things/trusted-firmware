@@ -19,7 +19,7 @@ ARCH_LIBC    := newlib-nano
 # Static RAM an image occupies: every section the ELF places in the SRAM bank, read from the section table by address, as mk/arch/avr.mk does and for its reason.
 CM_RAM_LO := $(shell printf '%d' $$(( $(RAM_BASE) )))
 CM_RAM_HI := $(shell printf '%d' $$(( $(RAM_END) + 1 )))
-ARCH_RAM_USED = $(ARCH_SIZE) -A -d $(1) | awk '$$3 >= $(CM_RAM_LO) && $$3 < $(CM_RAM_HI) { s += $$2 } END { if (NR) print s + 0 }'
+ARCH_RAM_USED = $(call SIZE_RAM_IN,$(1),$(CM_RAM_LO),$(CM_RAM_HI))
 
 # Soft float on every core: no image here uses floating point, and the FPU's lazy-stacking state would be one more thing tfw-boot hands across.
 ARCH_MACH_CFLAGS := -mcpu=$(CPU) -mthumb -mfloat-abi=soft
