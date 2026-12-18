@@ -721,12 +721,16 @@ $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 # STAMP_SPECS (the names of the flag variables its tool runs with) also holds
 # the digest of every GCC specs file the driver reads with those flags (review
 # #1661): a specs file edited in place (a -D in a *cpp spec) changes no flag's
-# text, yet it changes what the objects compile to.
+# text, yet it changes what the objects compile to. One whose target sets
+# STAMP_TOOL (a command) also holds the digest of the file that command
+# resolves to (review #1661), so a tool replaced in place at the same path
+# (objcopy) rewrites the stamp.
 define FLAGS_STAMP
 @mkdir -p $(dir $@)
 @t=$$(mktemp $@.XXXXXX) && \
- { { printf '%s\n' "$$TFW_STAMP_FLAGS" && $(if $(STAMP_SPECS),$(call SPECS_DIGESTS,$(STAMP_SPECS)),:); } > "$$t" || \
-   { rm -f "$$t"; echo "$@: the GCC driver could not read its specs files" >&2; exit 1; }; } && \
+ { { printf '%s\n' "$$TFW_STAMP_FLAGS" && $(if $(STAMP_SPECS),$(call SPECS_DIGESTS,$(STAMP_SPECS)),:) && \
+     $(if $(STAMP_TOOL),( p=$$(command -v $(STAMP_TOOL)) && [ -f "$$p" ] && sha256sum "$$p" ),:); } > "$$t" || \
+   { rm -f "$$t"; echo "$@: could not identify $(or $(STAMP_TOOL),the GCC driver's specs files)" >&2; exit 1; }; } && \
  if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 endef
 # $(call SPECS_READ,VARS): a shell command printing, one per line, each GCC
@@ -844,7 +848,9 @@ endif
 FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
 # And the HEX's conversion (review #1645 round 7): objcopy and its flags, on
 # every claims version, so a changed FW_HEX_FLAGS converts the ELF again and
-# `make flash` never programs the previous conversion.
+# `make flash` never programs the previous conversion. The stamp holds the
+# digest of the objcopy executable too (review #1661), so one replaced in
+# place at the same path converts it again.
 FW_HEX_FLAGS_STAMP := $(FW_DIR)/hex.flags
 ifeq ($(ALIAS_V3_OUTER),)
 $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
@@ -853,6 +859,7 @@ $(FW_LDFLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 $(FW_HEX_FLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
 $(FW_HEX_FLAGS_STAMP): STAMP_SPECS =
+$(FW_HEX_FLAGS_STAMP): STAMP_TOOL = $(firstword $(ARCH_OBJCOPY))
 $(FW_HEX_FLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 else
