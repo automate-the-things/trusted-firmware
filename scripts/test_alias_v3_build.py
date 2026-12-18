@@ -480,6 +480,30 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertTrue(os.path.lexists(link), "a link the build did not make was removed")
         self.assertTrue(os.path.exists(kept[0]))
 
+    def test_a_v1_cleanup_that_cannot_remove_a_v3_file_fails(self):
+        # Review #1661: each removal's failure fails the build, so it never
+        # says "built" beside a stale reference or header.
+        d = self._make("firmware-dir", _BOARD).stdout.strip()
+        ref = os.path.join(d, "trusted-firmware.coswid")
+        os.makedirs(os.path.join(ref, "inside"))
+        p = self._make("firmware", _BOARD, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertNotIn("built", p.stdout)
+        shutil.rmtree(ref)
+        hdrs = os.path.join(d, "alias-v3")
+        os.makedirs(hdrs)
+        stale = os.path.join(hdrs, "alias_v3_id.h")
+        with open(stale, "w") as f:
+            f.write("stale\n")
+        os.chmod(hdrs, 0o555)
+        self.addCleanup(os.chmod, hdrs, 0o755)
+        if os.access(hdrs, os.W_OK):
+            self.skipTest("a read-only directory stays writable here (root)")
+        p = self._make("firmware", _BOARD, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertNotIn("built", p.stdout)
+        self.assertTrue(os.path.exists(stale))
+
     def test_auxiliary_images_wait_for_the_image_lock(self):
         # Review #1645 round 4 item 1: the bench images that compile with
         # FW_CFLAGS read the layout header, so outside the lock they are built
