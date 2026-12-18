@@ -308,7 +308,12 @@ TZ_S_SRCS   = $(TZ_SRC)/tz_s_main.c $(TZ_SRC)/tz_veneer.c $(TZ_SRC)/tz_regions.c
 TZ_NS_SRCS  = $(TZ_SRC)/tz_ns_main.c
 TZ_HDRS    := $(wildcard $(TZ_SRC)/*.h) include/tfw/tz_s_api.h
 
+# The split images do not measure themselves, so they cannot carry version 3's
+# claims set: tz-firmware and tz-size-check are callable without TZ=1, which
+# mk/firmware.mk refuses with it, so their guard refuses ALIAS_UCCS_V3=1 too,
+# where make expands its recipe (also under make -n; review #1645 round 7).
 tz-guard:
+	$(if $(filter 1,$(ALIAS_UCCS_V3)),$(error tz-firmware: ALIAS_UCCS_V3=1: the TZ split build does not measure its own secure and non-secure images yet, so its claims set would name a measurement and tag-id of no image it ships; build it without ALIAS_UCCS_V3=1))
 	@if [ -z "$(TZ_MAP)" ]; then \
 	   echo "TZ=1: $(BOARD) has no TZ_MAP in its profile.mk (mps2-an505 and nucleo-h563zi have)"; exit 1; fi
 
