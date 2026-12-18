@@ -1209,6 +1209,22 @@ class AliasV3BuildTest(unittest.TestCase):
         p = self._make("platform-bake-flash", *args, "ARCH_FLASH=" + held + "touch " + flashed)
         self.assertNotIn("lockcheck", p.stdout + p.stderr)
         self.assertTrue(os.path.exists(flashed), flashed)
+        # Review #1659 round 13: the generated block and the bake objects
+        # asked for by name are built under the same lock, so a competing
+        # make of block.c for another SERIAL cannot replace the source
+        # between a locked bake's generation and its compile. The block's
+        # HEX-to-bytes step is wrapped in the same check.
+        other = (_BOARD, "ALIAS_UCCS_V3=1", "SERIAL=f0e0d0c0b0a090807060504030201000")
+        gen = self._make(*other, "--eval", "tfw-gen: ; @echo '$(PLATBAKE_GEN)'",
+                         "tfw-gen").stdout.strip().splitlines()[-1]
+        for goal in ("block.c", "block.o"):
+            with self.subTest(goal=goal):
+                os.remove(os.path.join(gen, "block.c"))
+                p = self._make(os.path.join(gen, goal), *other,
+                               "PLATBAKE_HEX2BIN=" + held + "objcopy")
+                self.assertNotIn("lockcheck", p.stdout + p.stderr)
+                with open(os.path.join(gen, "block.c")) as f:
+                    self.assertIn("0xf0,", f.read())
 
     def test_the_manifest_carries_the_builds_version(self):
         # Review #1645 round 7: the manifest's version is the VERSION the
