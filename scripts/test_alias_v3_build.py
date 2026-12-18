@@ -374,6 +374,43 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertEqual(ids[0], ids[1], "two install paths of one toolchain got two tag-ids")
         self.assertNotEqual(ids[0], ids[2], "an edited device-specs file kept the tag-id")
 
+    def test_absolute_tool_paths_do_not_move_the_tag_id(self):
+        # Review #1659: one toolchain at two install paths, its compiler and
+        # objcopy named by absolute paths, gives one tag-id: the commands
+        # are named by their programs' file names and the rest of the
+        # identity's paths under the toolchain's root.
+        rev = "SOURCE_COMMIT=" + "1" * 40
+        ids = []
+        for n in ("a", "b"):
+            self._toolchain("abs" + n)
+            bindir = os.path.join(self.build, "abs" + n, "bin")
+            shutil.copy2(os.path.realpath(shutil.which("avr-objcopy")),
+                         os.path.join(bindir, "avr-objcopy"))
+            ids.append(self._tag_id(rev, "ARCH_CC=" + os.path.join(bindir, "avr-gcc"),
+                                    "ARCH_OBJCOPY=" + os.path.join(bindir, "avr-objcopy"),
+                                    build=os.path.join(self.build, "b" + n)))
+        self.assertEqual(ids[0], ids[1], "two absolute paths of one toolchain got two tag-ids")
+
+    def test_the_linker_a_search_prefix_selects_moves_the_tag_id(self):
+        # Review #1659: the programs digested are the ones the link runs,
+        # asked of the driver with the link's flags: an ld a -B prefix
+        # selects is digested, so one replaced in place moves the tag-id.
+        real = subprocess.run([_AVR, "-print-prog-name=ld"], capture_output=True, text=True,
+                              check=True).stdout.strip()
+        flags = self._make(_BOARD, "ALIAS_UCCS_V3=1", "--eval",
+                           "tfw-ld: ; @echo '$(FW_LDFLAGS)'", "tfw-ld").stdout.strip()
+        d = os.path.join(self.build, "prefix")
+        os.makedirs(d)
+        ids = []
+        for note in ("one", "two", "one"):
+            with open(os.path.join(d, "ld.new"), "w") as f:
+                f.write("#!/bin/sh\n# %s\nexec %s \"$@\"\n" % (note, real))
+            os.chmod(os.path.join(d, "ld.new"), 0o755)
+            os.replace(os.path.join(d, "ld.new"), os.path.join(d, "ld"))
+            ids.append(self._tag_id("FW_LDFLAGS=" + flags + " -B" + d + "/"))
+        self.assertNotEqual(ids[0], ids[1], "an ld under a -B prefix replaced in place kept the tag-id")
+        self.assertEqual(ids[0], ids[2])
+
     def test_objcopy_replaced_in_place_moves_the_tag_id(self):
         # Review #1661 round 9: the identity holds the digest of the objcopy
         # the build runs, not only its --version text, so one replaced in
