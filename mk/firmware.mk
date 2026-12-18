@@ -724,8 +724,13 @@ FW_SPECS_OF   = $(patsubst --specs=%,%,$(patsubst -specs=%,%,$(filter -specs=% -
 FW_SPECS_EACH = for n in $(call FW_SPECS_OF,$(1)); do \
   p=$$(LC_ALL=C $(ARCH_CC) $(1) -print-file-name="$$n") && [ -f "$$p" ] || \
   { echo "$@: the specs file $$n is not where $(firstword $(ARCH_CC)) reads it" >&2; exit 1; }; $(2); done
-# A stamp's text: TFW_STAMP_FLAGS, then each specs file TFW_STAMP_SPECS_FLAGS names, by its digest.
+# A stamp's text: TFW_STAMP_FLAGS; then TFW_STAMP_TOOL's identity, when a stamp names one, by what
+# it says of itself (--version, under LC_ALL=C) and its program's digest, so a tool upgraded in
+# place at the same path changes the stamp (review #1659), as FW_CC_ID does for the compiler;
+# then each specs file TFW_STAMP_SPECS_FLAGS names, by its digest.
 FW_STAMP_TEXT = printf '%s\n' "$$TFW_STAMP_FLAGS" && \
+  $(if $(TFW_STAMP_TOOL),{ LC_ALL=C $(TFW_STAMP_TOOL) --version 2>&1; \
+    tool=$$(command -v $(firstword $(TFW_STAMP_TOOL))) && [ -f "$$tool" ] && sha256sum < "$$tool" || :; } &&) \
   ( $(call FW_SPECS_EACH,$(TFW_STAMP_SPECS_FLAGS),printf 'specs %s ' "$$n" && sha256sum < "$$p" || exit 1) )
 define FLAGS_STAMP
 @mkdir -p $(dir $@)
@@ -832,7 +837,8 @@ endif
 FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
 # And the HEX's conversion (review #1645 round 7): objcopy and its flags, on
 # every claims version, so a changed FW_HEX_FLAGS converts the ELF again and
-# `make flash` never programs the previous conversion.
+# `make flash` never programs the previous conversion; objcopy by its identity
+# too (FW_STAMP_TEXT's TFW_STAMP_TOOL, review #1659), not its path alone.
 FW_HEX_FLAGS_STAMP := $(FW_DIR)/hex.flags
 ifeq ($(ALIAS_V3_OUTER),)
 $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
@@ -840,6 +846,7 @@ $(FW_LDFLAGS_STAMP): TFW_STAMP_SPECS_FLAGS = $(FW_LDFLAGS) $(TFM_NS_LIBS)
 $(FW_LDFLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 $(FW_HEX_FLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
+$(FW_HEX_FLAGS_STAMP): TFW_STAMP_TOOL = $(ARCH_OBJCOPY)
 $(FW_HEX_FLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 else

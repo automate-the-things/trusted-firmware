@@ -623,6 +623,31 @@ class AliasV3BuildTest(unittest.TestCase):
             self.assertNotEqual(before, os.stat(o).st_mtime_ns,
                                 o + ": a compiler upgraded in place kept the old object")
 
+    def test_the_hex_follows_an_objcopy_upgraded_in_place(self):
+        # Review #1659: ARCH_OBJCOPY names the same path before and after an
+        # upgrade; the HEX's stamp holds objcopy's version text and digest, so
+        # a new objcopy at the same path converts the ELF again and the same
+        # one does not.
+        oc = os.path.join(self.build, "toolchain", "avr-objcopy")
+        os.makedirs(os.path.dirname(oc))
+        real = shutil.which("avr-objcopy")
+
+        def install(note):
+            with open(oc, "w") as f:
+                f.write("#!/bin/sh\n# " + note + "\nexec " + real + ' "$@"\n')
+            os.chmod(oc, 0o755)
+
+        install("release 1")
+        args = ("firmware", _BOARD, "ARCH_OBJCOPY=" + oc)
+        self._make(*args)
+        (hexf,) = glob.glob(os.path.join(self.build, "atmega2560", "*", "trusted-firmware.hex"))
+        m = os.stat(hexf).st_mtime_ns
+        self._make(*args)
+        self.assertEqual(m, os.stat(hexf).st_mtime_ns, "the same objcopy converted again")
+        install("release 2")
+        self._make(*args)
+        self.assertNotEqual(m, os.stat(hexf).st_mtime_ns, "an upgraded objcopy kept the old HEX")
+
     def test_a_new_tag_id_recompiles_only_the_template(self):
         # Review #1645 decision (a): only alias_tmpl_v3.c includes the id
         # header; alias.c, csr.c and dispatch.c take the layout numbers from
