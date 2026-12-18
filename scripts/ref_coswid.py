@@ -157,7 +157,36 @@ def read_link_input(path):
     return data
 
 
-def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), linked=()):
+def toolchain_root(install):
+    """The toolchain's root from the driver's install directory (gcc
+    -print-search-dirs' "install:", ROOT/LIB/gcc/TARGET/VERSION): ROOT, the
+    directory the whole toolchain moves with; the install directory itself
+    where it is not of that form."""
+    parts = os.path.normpath(os.path.abspath(install)).split(os.sep)
+    if len(parts) >= 5 and parts[-3] == "gcc":
+        return os.sep.join(parts[:-4]) or os.sep
+    return os.sep.join(parts) or os.sep
+
+
+def file_key(path, roots=(), toolchain=None):
+    """The name an identity file is digested under (review #1661 round 9):
+    input_key's within the checkout or a named root; any other file (the
+    toolchain's specs files, a header outside the checkout) by its path
+    relative to the toolchain's root (toolchain_root) where it lies under
+    it, else by its file name, each as toolchain/..., so the toolchain's
+    install path never reaches the tag-id: the file's bytes do."""
+    key = input_key(path, roots)
+    if not os.path.isabs(key):
+        return key
+    if toolchain:
+        root = os.path.abspath(toolchain)
+        if key.startswith(root.rstrip(os.sep) + os.sep):
+            return "toolchain/" + os.path.relpath(key, root)
+    return "toolchain/" + os.path.basename(key)
+
+
+def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), linked=(),
+                   toolchain=None):
     """The build's tag name: name, then a SHA-256 over the build's identity
     text, then each file in ordered (the image's compiled objects, in link
     order: each must exist) by its name (input_key) and bytes in the order
@@ -183,20 +212,22 @@ def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), link
                  + len(data).to_bytes(4, "big") + data)
     skip_names = {os.path.basename(p) for p in skip}
     skip = {os.path.abspath(p) for p in skip}
-    keyed = {}
+    entries = {}
     for path in files:
         gone = not os.path.exists(path) and os.path.basename(path) in skip_names
-        if os.path.abspath(path) not in skip and not gone:
-            keyed.setdefault(input_key(path, roots), path)
-    for key in sorted(keyed):
-        h.update(len(key.encode()).to_bytes(4, "big") + key.encode())
-        try:
-            with open(keyed[key], "rb") as f:
-                data = f.read()
-        except FileNotFoundError:
-            h.update(b"\xff")
-            continue
-        h.update(b"\x00" + len(data).to_bytes(4, "big") + data)
+        p = os.path.abspath(path)
+        if p not in skip and not gone and p not in entries:
+            try:
+                with open(p, "rb") as f:
+                    data = f.read()
+                rec = b"\x00" + len(data).to_bytes(4, "big") + data
+            except FileNotFoundError:
+                rec = b"\xff"
+            entries[p] = (file_key(p, roots, toolchain), rec)
+    # In name order, two files of one name (two toolchain files outside its
+    # root) by their bytes, so no path decides the order.
+    for key, rec in sorted(entries.values()):
+        h.update(len(key.encode()).to_bytes(4, "big") + key.encode() + rec)
     return f"{name}:{h.hexdigest()}"
 
 
@@ -478,7 +509,13 @@ def main(argv=None):
                          "(LTO's partitions) are left out")
     ap.add_argument("--tools", metavar="FILE",
                     help="with --id-header: the toolchain's version text (compiler, "
-                         "objcopy), part of the build's identity")
+                         "objcopy) and the digests of the programs it runs, part of the "
+                         "build's identity")
+    ap.add_argument("--toolchain-install", metavar="DIR",
+                    help="with --id-header: the driver's install directory (gcc "
+                         "-print-search-dirs); an identity file outside the checkout and "
+                         "every --input-root is named by its path under the toolchain's "
+                         "root, never by its host path")
     ap.add_argument("--input-root", action="append", default=[], metavar="NAME=DIR",
                     help="with --id-header: name the inputs under DIR as NAME/...")
     ap.add_argument("--from-header", metavar="FILE",
@@ -547,7 +584,9 @@ def main(argv=None):
                     with open(a.tools, encoding="utf-8", errors="replace") as f:
                         identity += "\ntools=" + f.read()
                 name = build_tag_name(name, identity, files, roots, skip=[a.id_header, layout],
-                                      ordered=a.object, linked=linked)
+                                      ordered=a.object, linked=linked,
+                                      toolchain=(toolchain_root(a.toolchain_install)
+                                                 if a.toolchain_install else None))
             except (OSError, ValueError) as e:
                 print(f"ref_coswid: {e}", file=sys.stderr)
                 return 2

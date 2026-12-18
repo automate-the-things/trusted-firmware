@@ -579,7 +579,14 @@ ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_L
 # Each is the file the driver itself names as read (SPECS_READ, -###) in each
 # invocation: the link's, the template's compile and the application's (review
 # #1661), so a -B search directory, a %include inside a specs file and the
-# driver's own device-specs are all covered, and each is digested by its bytes.
+# driver's own device-specs are all covered, and each is digested by its bytes,
+# named by its path under the toolchain's root (the driver's install directory,
+# ref_coswid.file_key), never by its install path: the same toolchain at two
+# paths gives one tag-id (review #1661 round 9). The identity's tools text
+# holds, beside the --version texts, the digests of the driver, objcopy and the
+# programs the driver runs (lto1, lto-wrapper, collect2, ld) by content, so one
+# replaced in place with the same --version text moves the tag-id as it moves
+# the image it measures (review #1661 round 9).
 # A bare -specs or --specs, whose file is the next word, is refused.
 ALIAS_V3_SPEC_FLAGS = $(FW_CFLAGS) $(FW_LDFLAGS) $(TFM_NS_LIBS) $(APP_FW_CFLAGS)
 ALIAS_V3_SPECS_BARE = $(filter -specs --specs,$(ALIAS_V3_SPEC_FLAGS))
@@ -914,6 +921,17 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	   $(ALIAS_V3_ID_OBJS) $(TFM_NS_LIBS) > "$$work/link" 2>&1 || \
 	   { echo "the probe link of $(ALIAS_V3_ID_H) failed:" >&2; cat "$$work/link" >&2; exit 1; }; \
 	 { LC_ALL=C $(ARCH_CC) --version; LC_ALL=C $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
+	 for n in cc objcopy lto1 lto-wrapper collect2 ld; do \
+	   case $$n in \
+	     cc) p=$$(command -v $(firstword $(ARCH_CC))) && [ -f "$$p" ];; \
+	     objcopy) p=$$(command -v $(firstword $(ARCH_OBJCOPY))) && [ -f "$$p" ];; \
+	     *) p=$$(LC_ALL=C $(ARCH_CC) -print-prog-name=$$n 2>/dev/null) || p=; [ -f "$$p" ] || continue;; \
+	   esac || { echo "$@: cannot find the $$n the build runs" >&2; exit 1; }; \
+	   d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' "$$n" "$${d%% *}" >> "$$work/tools"; \
+	 done; \
+	 tcinst=$$(LC_ALL=C $(ARCH_CC) -print-search-dirs) || exit 1; \
+	 tcinst=$$(while IFS= read -r l; do case "$$l" in "install: "*) printf '%s' "$${l#install: }";; esac; done <<< "$$tcinst"); \
+	 [ -n "$$tcinst" ] || { echo "$@: $(firstword $(ARCH_CC)) names no install directory" >&2; exit 1; }; \
 	 list=$$( { $(call SPECS_READ,FW_LDFLAGS TFM_NS_LIBS) && $(call SPECS_READ,FW_CFLAGS) \
 	   $(if $(APP_FW_OBJS),&& $(call SPECS_READ,APP_FW_CFLAGS)); } ) || \
 	   { echo "$@: $(firstword $(ARCH_CC)) could not read its specs files" >&2; exit 1; }; \
@@ -923,6 +941,7 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
 	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
 	   --link-trace "$$work/link" --link-tmp "$$work" --tools "$$work/tools" \
+	   --toolchain-install "$$tcinst" \
 	   $(addprefix --object ,$(ALIAS_V3_ID_OBJS)) \
 	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES)) "$${specs[@]}"
 endif
