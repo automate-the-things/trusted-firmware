@@ -19,7 +19,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1169,34 +1168,32 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertFalse(os.path.exists(rel + ".json"), "the old manifest beside a new .bin")
         self.assertEqual([], self._staged(rel))
 
-    def test_a_publication_waits_for_the_release_names_lock(self):
+    def test_the_publication_renames_under_the_release_names_lock(self):
         # Review #1661 round 9: two builds of one release name publish one
-        # after the other: while the lock is held the staged pair waits and
-        # the old pair stays.
+        # after the other: each rename of the pair runs while the run holds
+        # the release name's lock (a second taker cannot get it), the .bin
+        # first and the manifest last.
         rel = self._release("ALIAS_UCCS_V3=0")
         self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40)
-        self._old_pair(rel)
         d, base = os.path.split(rel)
-        with open(os.path.join(d, "." + base + ".lock"), "a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            p = subprocess.Popen(
-                [_MAKE, "-s", "--no-print-directory", "-C", _REPO, "BUILD_DIR=" + self.build,
-                 "provenance-one", _BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40],
-                env=_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            try:
-                deadline = time.monotonic() + 300
-                while len(self._staged(rel)) < 2 and p.poll() is None:
-                    self.assertLess(time.monotonic(), deadline, "never staged")
-                    time.sleep(0.1)
-                time.sleep(1)
-                self.assertIsNone(p.poll(), "published without the lock")
-                with open(rel + ".json", "rb") as f:
-                    self.assertEqual(b'{"old": 1}\n', f.read())
-            finally:
-                fcntl.flock(lock, fcntl.LOCK_UN)
-                self.assertEqual(0, p.wait(timeout=300))
-        with open(rel + ".json") as f:
-            self.assertIn("fwhash_sha256", json.load(f))
+        log = os.path.join(self.build, "renames")
+        probe = ("import fcntl, sys\nf = open(sys.argv[1], 'a')\ntry:\n"
+                 "    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                 "except BlockingIOError:\n    sys.exit(0)\nsys.exit(1)\n")
+        with open(os.path.join(self.build, "probe.py"), "w") as f:
+            f.write(probe)
+        env = dict(self._shim("mv", 'for a; do last=$a; done\n'
+                              'case "$last" in "$TFW_TEST_REL".bin|"$TFW_TEST_REL".json)\n'
+                              '  python3 -B "$TFW_TEST_PROBE" "$TFW_TEST_LOCK" || '
+                              'echo unlocked >> "$TFW_TEST_LOG"\n'
+                              '  echo "$last" >> "$TFW_TEST_LOG";;\nesac\nexec "$REAL" "$@"'),
+                   TFW_TEST_REL=rel, TFW_TEST_LOG=log,
+                   TFW_TEST_PROBE=os.path.join(self.build, "probe.py"),
+                   TFW_TEST_LOCK=os.path.join(d, "." + base + ".lock"))
+        self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40,
+                   env=env)
+        with open(log) as f:
+            self.assertEqual([rel + ".bin", rel + ".json"], f.read().splitlines())
         self.assertEqual([], self._staged(rel))
 
     def test_a_republished_file_keeps_its_mode(self):
