@@ -943,6 +943,55 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertIn("size-check: cannot measure the flash", p.stdout + p.stderr)
         self._make("size-check", _BOARD)
 
+    def test_size_readings_refuse_a_malformed_output(self):
+        # Review #1661: a size tool that exits 0 but prints a blank output,
+        # a header alone or a row that is not numbers is refused by
+        # size-check and by provenance-one, never recorded as 0 or as an
+        # empty sum; a well-formed output is summed as before.
+        berkeley_hdr = "   text\t   data\t    bss\t    dec\t    hex\tfilename"
+        good_flash = berkeley_hdr + "\n    100\t     20\t      3\t    123\t     7b\tx.elf"
+        sysv_hdr = "x.elf  :\nsection   size      addr"
+        good_ram = (sysv_hdr + "\n.data       20   8388864\n.text      100         0"
+                    "\n.bss         3   8388884\nTotal      123\n\n")
+        fake = os.path.join(self.build, "fake-size")
+        manifest = self._release("ALIAS_UCCS_V3=0") + ".json"
+
+        def tool(flash, ram):
+            with open(fake, "w") as f:
+                f.write("#!/bin/sh\ncase \"$1\" in -A) cat <<'EOF'\n%s\nEOF\n;; "
+                        "*) cat <<'EOF'\n%s\nEOF\n;; esac\n" % (ram, flash))
+            os.chmod(fake, 0o755)
+
+        cases = []
+        for what in ("blank", "header alone", "words for numbers"):
+            cases.append(("flash", what, {"blank": "", "header alone": berkeley_hdr,
+                                          "words for numbers": berkeley_hdr
+                                          + "\n    abc\t     20\t      3\t    123\t     7b\tx.elf"}[what],
+                          good_ram))
+            cases.append(("RAM", what, good_flash,
+                          {"blank": "", "header alone": sysv_hdr + "\nTotal      0\n",
+                           "words for numbers": sysv_hdr
+                           + "\n.data       ab   8388864\nTotal      123\n"}[what]))
+        for kind, what, flash, ram in cases:
+            tool(flash, ram)
+            with self.subTest(kind=kind, output=what):
+                p = self._make("size-check", _BOARD, "ARCH_SIZE=" + fake, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("size-check: cannot measure the " + kind, p.stdout + p.stderr)
+                if os.path.exists(manifest):
+                    os.unlink(manifest)
+                # provenance-one runs size-check first and reads with the
+                # same parsers, so it records no manifest.
+                p = self._make("provenance-one", _BOARD, "ARCH_SIZE=" + fake,
+                               "SOURCE_COMMIT=" + "1" * 40, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertFalse(os.path.exists(manifest), manifest)
+        tool(good_flash, good_ram)
+        self._make("provenance-one", _BOARD, "ARCH_SIZE=" + fake, "SOURCE_COMMIT=" + "1" * 40)
+        with open(manifest) as f:
+            got = json.load(f)
+        self.assertEqual((120, 23), (got["flash_bytes"], got["ram_bytes"]))
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.

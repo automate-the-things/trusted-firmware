@@ -17,6 +17,17 @@ endif
 ifeq ($(wildcard mk/arch/$(ARCH).mk),)
 $(error $(BOARD) says ARCH := $(ARCH) but mk/arch/$(ARCH).mk does not exist; known: $(basename $(notdir $(wildcard mk/arch/*.mk))))
 endif
+# The size readings size-check and provenance-one take (review #1661).
+# Each parser checks what the size tool printed before it sums anything:
+# SIZE_FLASH_USED wants berkeley's text/data header and one row of numbers;
+# SIZE_RAM_IN (an ELF, the SRAM's first address, one past its last) wants
+# the section/size/addr header, at least one section row of a name and two
+# numbers, and the Total line. Anything else, a blank output included, exits
+# non-zero and prints nothing, so a caller under pipefail refuses it instead
+# of recording 0 or a sum of empty fields.
+SIZE_FLASH_USED = $(ARCH_SIZE) --format=berkeley $(1) | awk 'NR == 1 { h = ($$1 == "text" && $$2 == "data") } NR == 2 { ok = h && $$1 ~ /^[0-9]+$$/ && $$2 ~ /^[0-9]+$$/; v = $$1 + $$2 } END { if (NR != 2 || !ok) exit 1; print v }'
+SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "section" && $$2 == "size" && $$3 == "addr" && !h { h = 1; next } h && !t && $$1 == "Total" { t = 1; if (NF != 2 || $$2 !~ /^[0-9]+$$/) bad = 1; next } h && !t && NF { if (NF != 3 || $$2 !~ /^[0-9]+$$/ || $$3 !~ /^[0-9]+$$/) bad = 1; else { n++; if ($$3 + 0 >= lo + 0 && $$3 + 0 < hi + 0) s += $$2 } } END { if (bad || !h || !t || !n) exit 1; print s + 0 }'
+
 include mk/arch/$(ARCH).mk
 
 # Where this architecture's register-level code lives.
@@ -1033,7 +1044,7 @@ ifeq ($(ALIAS_V3_OUTER),)
 # digits from the other is refused, never compared as an empty operand.
 size-check: $(TARGET).elf
 	@set -o pipefail; \
-	 flash=$$($(ARCH_SIZE) --format=berkeley $< | awk 'NR==2{print $$1+$$2}') || flash=; \
+	 flash=$$($(call SIZE_FLASH_USED,$<)) || flash=; \
 	 ram=$$($(call ARCH_RAM_USED,$<)) || ram=; \
 	 case "$$flash" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $<"; exit 1;; esac; \
 	 case "$$ram" in ''|*[!0-9]*) echo "size-check: cannot measure the RAM of $<"; exit 1;; esac; \
