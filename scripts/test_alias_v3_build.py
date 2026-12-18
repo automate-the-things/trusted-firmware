@@ -992,6 +992,35 @@ class AliasV3BuildTest(unittest.TestCase):
             got = json.load(f)
         self.assertEqual((120, 23), (got["flash_bytes"], got["ram_bytes"]))
 
+    def test_a_failed_provenance_run_keeps_the_pair_it_found(self):
+        # Review #1661: provenance-one stages the .bin and the manifest and
+        # renames both only when every reading succeeded, so a RAM reading
+        # that fails after size-check's (the second one) leaves the old
+        # pair as it was, and no staged file behind.
+        counter = os.path.join(self.build, "ram-readings")
+        ram = ("sh -c 'if [ -e %s ]; then exit 1; fi; : > %s; echo 5'" % (counter, counter))
+        for v3 in ("0", "1"):
+            rel = self._release("ALIAS_UCCS_V3=" + v3)
+            with self.subTest(v3=v3):
+                self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=" + v3,
+                           "SOURCE_COMMIT=" + "1" * 40)
+                for ext, old in ((".bin", b"old image\n"), (".json", b'{"old": 1}\n')):
+                    with open(rel + ext, "wb") as f:
+                        f.write(old)
+                if os.path.exists(counter):
+                    os.unlink(counter)
+                p = self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=" + v3,
+                               "SOURCE_COMMIT=" + "1" * 40, "ARCH_RAM_USED=" + ram, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertTrue(os.path.exists(counter), "size-check never read the RAM")
+                self.assertIn("provenance: cannot measure", p.stdout + p.stderr)
+                for ext, old in ((".bin", b"old image\n"), (".json", b'{"old": 1}\n')):
+                    with open(rel + ext, "rb") as f:
+                        self.assertEqual(old, f.read(), ext)
+                d, base = os.path.split(rel)
+                self.assertEqual(sorted([base + ".bin", base + ".json"]),
+                                 sorted(n for n in os.listdir(d) if n.startswith(base + ".")))
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.
