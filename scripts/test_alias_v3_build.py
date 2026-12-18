@@ -855,6 +855,9 @@ class AliasV3BuildTest(unittest.TestCase):
         # second v3 variant of one board and tier never overwrite one
         # another's manifest or .bin, and suit-tbs signs the .bin of the
         # variant it was asked for. A version 1 image keeps its path.
+        # Review #1661: each .bin is checked against its own manifest, not a
+        # pool of all of them. Its SUIT manifest names its digest, and its
+        # .suit-tbs the manifest's. image-tbs's trailer bytes measure it too.
         builds = (("ALIAS_UCCS_V3=0",), ("ALIAS_UCCS_V3=1",),
                   ("ALIAS_UCCS_V3=1", "FW_UECC_OPT=0"))
         names = [self._release(*args) for args in builds]
@@ -863,16 +866,27 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertEqual(3, len(set(names)), names)
         for args, name in zip(builds, names):
             with self.subTest(args=args):
-                self._make("suit-tbs", _BOARD, *args, "IMAGE_VERSION=1",
-                           "SOURCE_COMMIT=" + "1" * 40)
-                for ext in (".json", ".bin", ".suit-tbs"):
+                for goal in ("suit-tbs", "image-tbs"):
+                    self._make(goal, _BOARD, *args, "IMAGE_VERSION=1",
+                               "SOURCE_COMMIT=" + "1" * 40)
+                for ext in (".json", ".bin", ".suit-manifest", ".suit-tbs", ".tbs"):
                     self.assertTrue(os.path.exists(name + ext), name + ext)
         digests = set()
         for name in names:
-            with open(name + ".json") as f:
-                digests.add(json.load(f)["fwhash_sha256"])
-            with open(name + ".bin", "rb") as f:
-                self.assertIn(hashlib.sha256(f.read()).hexdigest(), digests, name)
+            with self.subTest(name=name):
+                def read(ext):
+                    with open(name + ext, "rb") as f:
+                        return f.read()
+                image = read(".bin")
+                digest = hashlib.sha256(image).digest()
+                manifest = json.loads(read(".json"))
+                self.assertEqual(digest.hex(), manifest["fwhash_sha256"])
+                self.assertEqual(len(image), manifest["image_len"])
+                suit = read(".suit-manifest")
+                self.assertIn(digest, suit)
+                self.assertIn(hashlib.sha256(suit).digest(), read(".suit-tbs"))
+                self.assertIn(digest, read(".tbs"))
+                digests.add(digest)
         self.assertEqual(3, len(digests), "two variants published one image")
 
     @unittest.skipUnless(shutil.which("go"), "no Go toolchain: platform-bake's block is tfwprov's")
