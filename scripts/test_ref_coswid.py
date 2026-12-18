@@ -260,6 +260,31 @@ class Reference(unittest.TestCase):
         self.assertEqual("external/0/x.specs",
                          ref_coswid.file_key("/nonexistent-dir/x.specs", (("toolchain", "/"),)))
 
+    def test_a_file_is_read_by_the_path_the_compiler_was_given(self):
+        # Review #1659 round 12: "a/link/../x" names, through the link, the
+        # file the compiler opened; folded lexically it names a/x, another
+        # file. The tag-id moves with the file the path opens and not with
+        # the one its folded spelling names.
+        with tempfile.TemporaryDirectory() as d:
+            for rel, body in (("a/x.specs", "lexical"), ("b/x.specs", "real")):
+                os.makedirs(os.path.join(d, os.path.dirname(rel)), exist_ok=True)
+                with open(os.path.join(d, rel), "w") as f:
+                    f.write(body)
+            os.makedirs(os.path.join(d, "b", "sub"))
+            os.symlink(os.path.join(d, "b", "sub"), os.path.join(d, "a", "link"))
+            given = os.path.join(d, "a", "link", "..", "x.specs")
+            with open(given) as f:
+                self.assertEqual("real", f.read())
+            before = ref_coswid.build_tag_name("n", "i", [given])
+            with open(os.path.join(d, "a", "x.specs"), "w") as f:
+                f.write("lexical, edited")
+            self.assertEqual(before, ref_coswid.build_tag_name("n", "i", [given]),
+                             "a file the compiler never read moved the tag-id")
+            with open(os.path.join(d, "b", "x.specs"), "w") as f:
+                f.write("real, edited")
+            self.assertNotEqual(before, ref_coswid.build_tag_name("n", "i", [given]),
+                                "the file the compiler read kept the tag-id")
+
     def test_id_header_round_trips_and_names_the_build(self):
         a = ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DX")
         self.assertNotEqual(a, ref_coswid.build_tag_name("tfw:b:t:none:1", "commit=1 cflags=-DY"))
