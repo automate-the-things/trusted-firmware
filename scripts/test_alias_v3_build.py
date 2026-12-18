@@ -1213,6 +1213,110 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertEqual(0o600, stat.S_IMODE(os.stat(rel + ".bin").st_mode))
         self.assertEqual(0o604, stat.S_IMODE(os.stat(rel + ".json").st_mode))
 
+    def _fwhash_shim(self):
+        # The real fwhash.py, run through a wrapper that, as TFW_TEST_IMG
+        # says, empties or alters the image it wrote after reporting it, or,
+        # for a signing step's own copy, publishes another build's .bin at
+        # TFW_TEST_REL first: the make argument that selects it.
+        path = os.path.join(self.build, "fwhash_shim.py")
+        with open(path, "w") as f:
+            f.write(
+                "import os, subprocess, sys\n"
+                "r = subprocess.run([sys.executable, '-B', %r] + sys.argv[1:],\n"
+                "                   capture_output=True, text=True)\n"
+                "sys.stderr.write(r.stderr)\n"
+                "if r.returncode:\n    sys.exit(r.returncode)\n"
+                "mode = os.environ.get('TFW_TEST_IMG', '')\n"
+                "if '--write-image' in sys.argv:\n"
+                "    p = sys.argv[sys.argv.index('--write-image') + 1]\n"
+                "    data = open(p, 'rb').read()\n"
+                "    if mode == 'empty':\n        data = b''\n"
+                "    elif mode == 'short':\n        data = data[:-1]\n"
+                "    elif mode == 'flip':\n        data = bytes([data[0] ^ 1]) + data[1:]\n"
+                "    elif mode == 'swap' and '.rel-bin.' in p:\n"
+                "        open(os.environ['TFW_TEST_REL'] + '.bin', 'wb').write(b'other build\\n')\n"
+                "    open(p, 'wb').write(data)\n"
+                "sys.stdout.write(r.stdout)\n" % os.path.join(_REPO, "scripts", "fwhash.py"))
+        return "FWHASH=python3 -B " + path
+
+    def test_an_image_that_disagrees_with_its_reported_fields_publishes_nothing(self):
+        # Review #1659: the image the measurement tool wrote is held to the
+        # length and the digest it printed, so a tool that reports good
+        # fields over an empty, a partial or an altered file fails the run
+        # and the old pair stays.
+        fw = self._fwhash_shim()
+        cases = (("empty", "bytes, not the"), ("short", "bytes, not the"),
+                 ("flip", "hashes to"))
+        for v3 in ("0", "1"):
+            rel = self._release("ALIAS_UCCS_V3=" + v3)
+            args = ("provenance-one", _BOARD, "ALIAS_UCCS_V3=" + v3, "SOURCE_COMMIT=" + "1" * 40, fw)
+            self._make(*args)
+            for mode, want in cases:
+                with self.subTest(v3=v3, mode=mode):
+                    self._old_pair(rel)
+                    p = self._make(*args, env={"TFW_TEST_IMG": mode}, ok=False)
+                    self.assertNotEqual(0, p.returncode)
+                    self.assertIn("provenance: the image fwhash.py wrote", p.stdout + p.stderr)
+                    self.assertIn(want, p.stdout + p.stderr)
+                    for ext, old in ((".bin", b"old image\n"), (".json", b'{"old": 1}\n')):
+                        with open(rel + ext, "rb") as f:
+                            self.assertEqual(old, f.read(), ext)
+                    self.assertEqual([], self._staged(rel))
+
+    def test_a_release_path_that_is_not_a_regular_file_publishes_nothing(self):
+        # Review #1659: a directory, or a symbolic link, at the .bin's or the
+        # manifest's path fails the run before the old manifest is removed;
+        # nothing is moved into the directory.
+        rel = self._release("ALIAS_UCCS_V3=0")
+        args = ("provenance-one", _BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40)
+        self._make(*args)
+        target = os.path.join(self.build, "elsewhere")
+        os.makedirs(target)
+        for ext, kind in ((".bin", "dir"), (".bin", "link"), (".json", "dir")):
+            with self.subTest(ext=ext, kind=kind):
+                self._old_pair(rel)
+                os.remove(rel + ext)
+                if kind == "dir":
+                    os.makedirs(rel + ext)
+                else:
+                    os.symlink(target, rel + ext)
+                p = self._make(*args, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("is not a regular file", p.stdout + p.stderr)
+                self.assertEqual([], os.listdir(rel + ext))
+                other = ".json" if ext == ".bin" else ".bin"
+                self.assertTrue(os.path.isfile(rel + other), "the old " + other + " was removed")
+                self.assertEqual([], self._staged(rel))
+                if kind == "dir":
+                    os.rmdir(rel + ext)
+                else:
+                    os.remove(rel + ext)
+
+    def test_signing_refuses_a_bin_another_build_published(self):
+        # Review #1659: a build with another BUILD_DIR that publishes the
+        # same release name between this build's provenance-one and its
+        # signing step fails the step, which writes no signing bytes for the
+        # other build's image; with no such publication it signs.
+        fw = self._fwhash_shim()
+        for v3 in ("0", "1"):
+            rel = self._release("ALIAS_UCCS_V3=" + v3)
+            for goal, ext in (("suit-tbs", ".suit-tbs"), ("image-tbs", ".tbs")):
+                with self.subTest(v3=v3, goal=goal):
+                    args = (goal, _BOARD, "ALIAS_UCCS_V3=" + v3, "IMAGE_VERSION=1",
+                            "SOURCE_COMMIT=" + "1" * 40, fw)
+                    if os.path.exists(rel + ext):
+                        os.remove(rel + ext)
+                    p = self._make(*args, env={"TFW_TEST_IMG": "swap", "TFW_TEST_REL": rel},
+                                   ok=False)
+                    self.assertNotEqual(0, p.returncode)
+                    self.assertIn("is not this build's image", p.stdout + p.stderr)
+                    self.assertFalse(os.path.exists(rel + ext), "signing bytes were written")
+                    self._make(*args)
+                    with open(rel + ".bin", "rb") as f:
+                        digest = hashlib.sha256(f.read()).digest()
+                    with open(rel + (ext if ext == ".tbs" else ".suit-manifest"), "rb") as f:
+                        self.assertIn(digest, f.read())
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.
