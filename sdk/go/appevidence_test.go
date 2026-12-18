@@ -1237,6 +1237,32 @@ func TestVersion3Items(t *testing.T) {
 	}
 }
 
+// One set carries every layer name the ADR fixes (layerNames), each with its
+// own measurement: DeviceLayers answers all of them, names and measurements in
+// the order the device wrote them, and SecurityEventDigest accepts the set.
+func TestVersion3EveryLayerName(t *testing.T) {
+	hw := uccsVector(t, "TFWV_UCCS_HWMODEL")
+	var files []any
+	var want []Layer
+	for i, name := range []string{"boot", "fw", "app", "s", "m7", "ta"} {
+		var m [ApplicationEvidenceLen]byte
+		for j := range m {
+			m[j] = byte(i + 1)
+		}
+		files = append(files, v3File(name, m[:]))
+		want = append(want, Layer{Name: name, Measurement: m})
+	}
+	require.ElementsMatch(t, layerNames, []string{"boot", "fw", "app", "s", "m7", "ta"})
+	uccs := buildV3(t, uint64(29377), hw, files)
+	set, err := DeviceLayers(uccs)
+	require.NoError(t, err)
+	require.Equal(t, DeviceLayerSet{Layers: want, OEMID: 29377, HWModel: hw}, set)
+	dsd, present, err := SecurityEventDigest(uccs)
+	require.NoError(t, err)
+	require.False(t, present)
+	require.Nil(t, dsd)
+}
+
 // A set without oemid (258) and hwmodel (259) is version 1 or 2, and its
 // evidence is exactly one "app" file: each case starts from the valid
 // version-1 and version-2 vector, changes only the file item (17), and is
