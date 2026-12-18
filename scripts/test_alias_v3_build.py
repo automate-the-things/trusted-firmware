@@ -19,6 +19,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -329,6 +330,68 @@ class AliasV3BuildTest(unittest.TestCase):
             f.write(body)
         _, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "TFM_NS_LIBS=-specs " + spec, ok=False)
         self.assertIn("ALIAS_UCCS_V3=1: -specs with its file as the next word", p.stderr)
+
+    def _toolchain(self, name, edit_specs=False):
+        # The installed avr-gcc at another path: its driver copied (GCC finds
+        # its programs and libraries relative to the driver), the rest
+        # reached through symbolic links; edit_specs gives it its own copy of
+        # the device-specs with one byte added.
+        out = subprocess.run([_AVR, "-print-search-dirs"], capture_output=True, text=True,
+                             check=True).stdout
+        install = next(l[len("install: "):] for l in out.splitlines()
+                       if l.startswith("install: "))
+        install = os.path.normpath(install)
+        prefix = os.path.dirname(os.path.dirname(os.path.realpath(_AVR)))
+        if os.path.relpath(install, prefix).split(os.sep)[1:2] != ["gcc"]:
+            self.skipTest("avr-gcc is not installed as PREFIX/LIB/gcc/TARGET/VERSION")
+        root = os.path.join(self.build, name)
+        os.makedirs(os.path.join(root, "bin"))
+        shutil.copy2(os.path.realpath(_AVR), os.path.join(root, "bin", "avr-gcc"))
+        inst = os.path.join(root, os.path.relpath(install, prefix))
+        os.makedirs(inst)
+        for n in os.listdir(install):
+            if n == "device-specs" and edit_specs:
+                shutil.copytree(os.path.join(install, n), os.path.join(inst, n))
+                with open(os.path.join(inst, n, "specs-atmega2560"), "a") as f:
+                    f.write("\n")
+            else:
+                os.symlink(os.path.join(install, n), os.path.join(inst, n))
+        lib = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(install))), "avr")
+        if os.path.isdir(lib):
+            dst = os.path.join(root, os.path.relpath(lib, prefix))
+            if not os.path.exists(dst):
+                os.symlink(lib, dst)
+        return {"PATH": os.path.join(root, "bin") + os.pathsep + os.environ["PATH"]}
+
+    def test_the_toolchains_install_path_does_not_move_the_tag_id(self):
+        # Review #1661 round 9: a specs file of the toolchain's (AVR's
+        # device-specs) is named by its path under the toolchain's root, so
+        # one toolchain at two install paths gives one tag-id; a byte of the
+        # specs file moves it.
+        rev = "SOURCE_COMMIT=" + "1" * 40
+        ids = [self._tag_id(rev, build=os.path.join(self.build, "b" + n),
+                            env=self._toolchain("tc" + n, edit_specs=(n == "c")))
+               for n in ("a", "b", "c")]
+        self.assertEqual(ids[0], ids[1], "two install paths of one toolchain got two tag-ids")
+        self.assertNotEqual(ids[0], ids[2], "an edited device-specs file kept the tag-id")
+
+    def test_objcopy_replaced_in_place_moves_the_tag_id(self):
+        # Review #1661 round 9: the identity holds the digest of the objcopy
+        # the build runs, not only its --version text, so one replaced in
+        # place by another program of the same --version moves the tag-id,
+        # as it moves the HEX the measurement is taken over.
+        tool = os.path.join(self.build, "bin", "objcopy")
+        os.makedirs(os.path.dirname(tool))
+        real = shutil.which("avr-objcopy")
+        ids = []
+        for extra in ("", "--pad-to 0x30000 ", ""):
+            with open(tool + ".new", "w") as f:
+                f.write('#!/bin/sh\nexec %s %s"$@"\n' % (real, extra))
+            os.chmod(tool + ".new", 0o755)
+            os.replace(tool + ".new", tool)
+            ids.append(self._tag_id("ARCH_OBJCOPY=" + tool))
+        self.assertNotEqual(ids[0], ids[1], "an objcopy replaced in place kept the tag-id")
+        self.assertEqual(ids[0], ids[2])
 
     def test_specs_found_by_a_search_directory_or_included_move_the_tag_id(self):
         # Review #1661: the identity digests each specs file the driver itself
@@ -1034,6 +1097,124 @@ class AliasV3BuildTest(unittest.TestCase):
                 d, base = os.path.split(rel)
                 self.assertEqual(sorted([base + ".bin", base + ".json"]),
                                  sorted(n for n in os.listdir(d) if n.startswith(base + ".")))
+
+    def _shim(self, name, body):
+        # A command of that name first on PATH, the real one reachable as
+        # $REAL: the test's way to make one reading fail.
+        d = os.path.join(self.build, "shim")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, name)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\nREAL=%s\n%s\n" % (shutil.which(name), body))
+        os.chmod(path, 0o755)
+        return {"PATH": d + os.pathsep + os.environ["PATH"]}
+
+    def _old_pair(self, rel):
+        for ext, old in ((".bin", b"old image\n"), (".json", b'{"old": 1}\n')):
+            with open(rel + ext, "wb") as f:
+                f.write(old)
+
+    def _staged(self, rel):
+        d, base = os.path.split(rel)
+        return sorted(n for n in os.listdir(d)
+                      if n.startswith(base + ".") and n not in (base + ".bin", base + ".json"))
+
+    def test_a_failed_or_malformed_digest_publishes_nothing(self):
+        # Review #1661 round 9: a digest reading that fails, or gives
+        # anything but 64 hex digits, fails the run before anything is
+        # renamed, so no manifest is published with an empty or a wrong
+        # digest field and the old pair stays as it was.
+        sha = self._shim("sha256sum", 'case "$*" in *trusted-firmware.elf*)\n'
+                         '  [ "$TFW_TEST_SHA" = fail ] && exit 1\n'
+                         '  echo "abc  $1"; exit 0;;\nesac\nexec "$REAL" "$@"')
+        cases = (("fail", [], "provenance: cannot hash"),
+                 ("short", [], "provenance: elf_sha256 is not a SHA-256 digest"),
+                 ("", ["FWHASH=echo nothex 10"],
+                  "provenance: fwhash_sha256 is not a SHA-256 digest"))
+        for v3 in ("0", "1"):
+            rel = self._release("ALIAS_UCCS_V3=" + v3)
+            self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=" + v3,
+                       "SOURCE_COMMIT=" + "1" * 40)
+            for mode, args, want in cases:
+                if args and v3 == "1":
+                    continue  # version 3's reference refuses the digest first
+                with self.subTest(v3=v3, mode=mode or args[0]):
+                    self._old_pair(rel)
+                    env = dict(sha, TFW_TEST_SHA=mode) if mode else None
+                    p = self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=" + v3,
+                                   "SOURCE_COMMIT=" + "1" * 40, *args, env=env, ok=False)
+                    self.assertNotEqual(0, p.returncode)
+                    self.assertIn(want, p.stdout + p.stderr)
+                    for ext, old in ((".bin", b"old image\n"), (".json", b'{"old": 1}\n')):
+                        with open(rel + ext, "rb") as f:
+                            self.assertEqual(old, f.read(), ext)
+                    self.assertEqual([], self._staged(rel))
+
+    def test_a_failure_between_the_renames_leaves_no_manifest(self):
+        # Review #1661 round 9: the old manifest is removed before the .bin
+        # is replaced and the new one renamed last, so a run that fails
+        # between the renames leaves the new .bin with no manifest, never
+        # beside the old build's.
+        rel = self._release("ALIAS_UCCS_V3=1")
+        self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=1", "SOURCE_COMMIT=" + "1" * 40)
+        self._old_pair(rel)
+        env = dict(self._shim("mv", 'for a; do last=$a; done\n'
+                              '[ "$last" = "$TFW_TEST_FAIL_MV" ] && exit 1\nexec "$REAL" "$@"'),
+                   TFW_TEST_FAIL_MV=rel + ".json")
+        p = self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=1",
+                       "SOURCE_COMMIT=" + "1" * 40, env=env, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        with open(rel + ".bin", "rb") as f:
+            self.assertNotEqual(b"old image\n", f.read(), "the new .bin was not renamed")
+        self.assertFalse(os.path.exists(rel + ".json"), "the old manifest beside a new .bin")
+        self.assertEqual([], self._staged(rel))
+
+    def test_a_publication_waits_for_the_release_names_lock(self):
+        # Review #1661 round 9: two builds of one release name publish one
+        # after the other: while the lock is held the staged pair waits and
+        # the old pair stays.
+        rel = self._release("ALIAS_UCCS_V3=0")
+        self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40)
+        self._old_pair(rel)
+        d, base = os.path.split(rel)
+        with open(os.path.join(d, "." + base + ".lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            p = subprocess.Popen(
+                [_MAKE, "-s", "--no-print-directory", "-C", _REPO, "BUILD_DIR=" + self.build,
+                 "provenance-one", _BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40],
+                env=_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                deadline = time.monotonic() + 300
+                while len(self._staged(rel)) < 2 and p.poll() is None:
+                    self.assertLess(time.monotonic(), deadline, "never staged")
+                    time.sleep(0.1)
+                time.sleep(1)
+                self.assertIsNone(p.poll(), "published without the lock")
+                with open(rel + ".json", "rb") as f:
+                    self.assertEqual(b'{"old": 1}\n', f.read())
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+                self.assertEqual(0, p.wait(timeout=300))
+        with open(rel + ".json") as f:
+            self.assertIn("fwhash_sha256", json.load(f))
+        self.assertEqual([], self._staged(rel))
+
+    def test_a_republished_file_keeps_its_mode(self):
+        # Review #1661 round 9: a new .bin or manifest gets 0666 less the
+        # umask; a replaced one keeps its permission bits.
+        rel = self._release("ALIAS_UCCS_V3=0")
+        old = os.umask(0o027)
+        try:
+            self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40)
+            for ext in (".bin", ".json"):
+                self.assertEqual(0o640, stat.S_IMODE(os.stat(rel + ext).st_mode), ext)
+            os.chmod(rel + ".bin", 0o600)
+            os.chmod(rel + ".json", 0o604)
+            self._make("provenance-one", _BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40)
+        finally:
+            os.umask(old)
+        self.assertEqual(0o600, stat.S_IMODE(os.stat(rel + ".bin").st_mode))
+        self.assertEqual(0o604, stat.S_IMODE(os.stat(rel + ".json").st_mode))
 
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses

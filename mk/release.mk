@@ -118,14 +118,27 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# the check below holds image_len to that region, because a device's
 	@# measurement covers application flash only.
 	@# The .bin and the manifest are written to temporary files beside their
-	@# names, and both are renamed only after every reading succeeded (review
-	@# #1661): a failed run leaves the pair it found, never a new .bin beside
-	@# an old manifest, nor half a manifest.
+	@# names, and published only after every reading succeeded (review #1661),
+	@# each digest held to 64 hex digits first: a failed reading leaves the
+	@# pair it found, never a new .bin beside an old manifest, nor half a
+	@# manifest, nor an empty digest field.
+	@# The publication takes the release name's lock (.$(REL_NAME).lock beside
+	@# it, flock), so two builds of one release name publish one after the
+	@# other, never interleaved. Under it the old manifest is removed first,
+	@# then the .bin renamed, then the manifest: each rename is atomic, so at
+	@# any instant the directory holds the old pair, a .bin with no manifest
+	@# (a run that fails or is killed between the renames leaves that: no
+	@# manifest names it, so nothing pairs it with another build's), or the new pair; never a .bin beside another
+	@# build's manifest. Not guaranteed: a reader that does not take the lock
+	@# and opens the two files across a publication can still read one from
+	@# each side of it. A replaced file keeps its permission bits, a new one
+	@# gets 0666 less the umask, as a replaced reference does.
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
 	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); \
 	 trap 'rm -f "$$tb" "$$tj"' EXIT; \
 	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image "$$tb" $(TARGET).hex) || exit 1; \
 	 set -- $$meas; fwhash=$$1; img_len=$$2; \
+	 [[ "$$img_len" =~ ^[0-9]+$$ ]] || { echo "provenance: fwhash.py gave no image length: '$$meas'"; exit 1; }; \
 	 if [ "$$img_len" -gt "$(FWHASH_SIZE)" ]; then \
 	   echo "provenance: $(TARGET).hex measures $$img_len bytes,"; \
 	   echo "  past this board's $(FWHASH_SIZE)-byte application region -- a non-application"; \
@@ -134,8 +147,12 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	   echo "  FWHash from."; \
 	   exit 1; \
 	 fi; \
-	 sha_elf=$$(sha256sum $(TARGET).elf | cut -d' ' -f1); \
-	 sha_hex=$$(sha256sum $(TARGET).hex | cut -d' ' -f1); \
+	 sha_elf=$$(sha256sum $(TARGET).elf) || { echo "provenance: cannot hash $(TARGET).elf"; exit 1; }; \
+	 sha_hex=$$(sha256sum $(TARGET).hex) || { echo "provenance: cannot hash $(TARGET).hex"; exit 1; }; \
+	 sha_elf=$${sha_elf%% *}; sha_hex=$${sha_hex%% *}; \
+	 for d in "elf_sha256 $$sha_elf" "hex_sha256 $$sha_hex" "fwhash_sha256 $$fwhash"; do \
+	   [[ "$${d#* }" =~ ^[0-9a-f]{64}$$ ]] || { echo "provenance: $${d%% *} is not a SHA-256 digest: '$${d#* }'"; exit 1; }; \
+	 done; \
 	 set -o pipefail; \
 	 flash=$$($(call SIZE_FLASH_USED,$(TARGET).elf)) || flash=; \
 	 ram=$$($(call ARCH_RAM_USED,$(TARGET).elf)) || ram=; \
@@ -161,8 +178,13 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 printf '  "fwhash_sha256": "%s",\n'   "$$fwhash"   >> "$$tj"; \
 	 printf '  "note": "fwhash_sha256 is the measurement tfw-boot takes: SHA-256 over [base, base + image_len) of the application flash image, base the first address of the application region ($(FWHASH_BASE) on this board), a gap in the hex read as 0xFF as the erased flash reads -- the value a device attests and a verifier compares, and the value a signing tool writes into the image trailer. elf_sha256 and hex_sha256 identify the ARTEFACT and are different numbers; comparing one of those against device evidence would report a good device as tampered with."\n' >> "$$tj"; \
 	 printf '}\n'                                        >> "$$tj"; \
-	 m=$$(printf '%o' $$(( 0666 & ~0$$(umask) ))); chmod "$$m" "$$tb" "$$tj"; \
-	 mv -f "$$tb" "$$rel.bin"; mv -f "$$tj" "$$rel.json"
+	 exec 9>>"$(REL_DIR)/.$(REL_NAME).lock"; \
+	 python3 -B -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; \
+	 m=$$(printf '%o' $$(( 0666 & ~0$$(umask) ))); \
+	 for p in "$$tb:$$rel.bin" "$$tj:$$rel.json"; do \
+	   if [ -e "$${p#*:}" ]; then chmod --reference="$${p#*:}" "$${p%%:*}"; else chmod "$$m" "$${p%%:*}"; fi; \
+	 done; \
+	 rm -f "$$rel.json"; mv -f "$$tb" "$$rel.bin"; mv -f "$$tj" "$$rel.json"
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
 
