@@ -136,9 +136,9 @@ require (
 	github.com/jeremyhahn/go-enclave v0.13.0-alpha // indirect
 	github.com/jeremyhahn/go-frost v0.3.1-alpha // indirect
 	github.com/jeremyhahn/go-objstore v0.9.2-alpha // indirect
-	github.com/jeremyhahn/go-qrdb v0.58.7-alpha // indirect
-	github.com/jeremyhahn/go-qrdb/sdk/go v0.58.7-alpha // indirect
-	github.com/jeremyhahn/go-quicraft v0.24.3-alpha // indirect; held: v1.0.0-rc.1 and v1.0.0-rc.2 add a ...quicraft.ConfigChangeOption parameter to raft.HostAdapter.RequestAddNodeWithIdentity, so it no longer implements service.AdminHost in go-qrdb v0.58.7-alpha (pkg/server, tenant_host.go), which go-xkms v0.67.0-alpha (pkg/xkms, via go-qrdb/sdk/go/server) imports; go-xkms v0.67.0-alpha requires v0.24.3-alpha
+	github.com/jeremyhahn/go-qrdb v0.59.1-alpha // indirect
+	github.com/jeremyhahn/go-qrdb/sdk/go v0.59.1-alpha // indirect
+	github.com/jeremyhahn/go-quicraft v0.24.3-alpha // indirect; held: v1.0.0-rc.1 and v1.0.0-rc.2 add a ...quicraft.ConfigChangeOption parameter to raft.HostAdapter.RequestAddNodeWithIdentity, so it no longer implements service.AdminHost in go-qrdb v0.59.1-alpha (pkg/server, tenant_host.go), which go-xkms v0.67.0-alpha (pkg/xkms, via go-qrdb/sdk/go/server) imports; go-xkms v0.67.0-alpha requires v0.24.3-alpha
 	github.com/jeremyhahn/go-truststrap v0.7.1-alpha // indirect
 	github.com/jeremyhahn/go-xkms/sdk/go v0.67.0-alpha // indirect
 	github.com/jeroenrinzema/psql-wire v0.20.0 // indirect
@@ -177,7 +177,7 @@ require (
 	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
-	github.com/quic-go/quic-go v0.65.0 // indirect; held: v0.66.0 makes streamer.HTTPStream return one value, and go-qrdb v0.58.7-alpha (internal/webtransport, server.go) still takes two; go-xkms v0.67.0-alpha (pkg/xkms, via go-qrdb/sdk/go/server and pkg/api/rest) imports it; go-xkms v0.67.0-alpha requires v0.65.0
+	github.com/quic-go/quic-go v0.66.0 // indirect; go-qrdb v0.59.1-alpha requires v0.66.0 (streamer.HTTPStream's one-value return)
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	github.com/ryanuber/go-glob v1.0.0 // indirect
 	github.com/sagikazarmark/locafero v0.12.0 // indirect
