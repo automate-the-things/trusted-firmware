@@ -85,9 +85,9 @@ func TestDICEPSAGoldenTokenIsAccepted(t *testing.T) {
 		verifier := tzVerifier(t, provisionTZDevice(t, ev, tzUeidHex), tzUeidHex)
 		verified, err := deviceattest01.VerifyAttestation(context.Background(), verifier, tzRequest(t, ev.cert), recKeyAuth)
 		require.NoError(t, err, release)
-		spki, err := x509.MarshalPKIXPublicKey(ev.key)
-		require.NoError(t, err)
-		assert.Equal(t, spki, verified.AttestedSPKI, "%s: the attested key is the DeviceID key", release)
+		// go-xkms v0.68.0-alpha (go-xkms#2933): the attested key is the
+		// alias key the registered DeviceID certificate issued.
+		assert.Equal(t, ev.alias.RawSubjectPublicKeyInfo, verified.AttestedSPKI, "%s: the attested key is the alias key", release)
 	}
 }
 
