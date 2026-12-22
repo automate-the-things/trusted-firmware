@@ -164,10 +164,12 @@ cm_write_verify = \
   rm -f $(1).readback
 
 # `make flash` and `make boot-flash`: the image's .hex as raw bytes from its link address, which is the slot's (APP_BASE) or the boot region's (BOOT_BASE).
+# $(call cm_write_image,BASE,SIZE): the raw bytes are scripts/fwhash.py's image, the one size-check and provenance-one take (review #1659 round 14): [BASE, BASE + image_len), a gap read as erased flash (0xFF), and a record outside [BASE, BASE + SIZE) refused in the same read that writes them, so the bytes programmed are the bytes this check held to the slot, never objcopy's (which starts at the lowest record and fills a gap with 0x00) nor a HEX read again after the check.
 cm_write_image = \
   $(CM_PROBE_CHECK); \
   $(CM_RECORD_GUARD); \
-  $(ARCH_OBJCOPY) -I ihex -O binary $< $(basename $<).bin || exit 1; \
+  python3 -B scripts/fwhash.py --base $(1) --size $(2) --write-image $(basename $<).bin $< > /dev/null || \
+    { echo "$@: $< does not fit [$(1), $(1) + $(2)) of $(BOARD): nothing written" >&2; exit 1; }; \
   $(call cm_write_verify,$(basename $<).bin,$(1)); \
   echo "$@: $(BOARD) has $(basename $<).bin at $(1), read back equal"
 
@@ -201,8 +203,8 @@ ARCH_CM_NORESTORE = echo "$@: $(BOARD) $(CM_NORESTORE_WHY)" >&2; exit 1
 # CM_FLASH_GATED_WHY, a board's, names why the row being built is held back from a board (a row the SPEC has not lifted the gate for): `make flash` still builds the image, then refuses before any probe command.
 CM_FLASH_GATED_WHY ?=
 ARCH_CM_GATED      = echo "$@: REFUSED. $(BOARD) $(CM_FLASH_GATED_WHY)" >&2; exit 1
-ARCH_FLASH         = $(if $(strip $(CM_FLASH_GATED_WHY)),$(ARCH_CM_GATED),$(if $(CM_FLASH_TOOL),$(call cm_write_image,$(APP_BASE)),$(ARCH_CM_NOFLASH)))
-ARCH_BOOT_FLASH    = $(if $(CM_FLASH_TOOL),$(call cm_write_image,$(BOOT_BASE)),$(ARCH_CM_NOFLASH))
+ARCH_FLASH         = $(if $(strip $(CM_FLASH_GATED_WHY)),$(ARCH_CM_GATED),$(if $(CM_FLASH_TOOL),$(call cm_write_image,$(APP_BASE),$(FW_SLOT_SIZE)),$(ARCH_CM_NOFLASH)))
+ARCH_BOOT_FLASH    = $(if $(CM_FLASH_TOOL),$(call cm_write_image,$(BOOT_BASE),$(BOOT_SECTION)),$(ARCH_CM_NOFLASH))
 ARCH_BOARD_RECORD  = $(if $(CM_FLASH_TOOL),$(CM_BOARD_RECORD),$(ARCH_CM_NORESTORE))
 ARCH_BOARD_RESTORE = $(if $(CM_FLASH_TOOL),$(CM_BOARD_RESTORE),$(ARCH_CM_NORESTORE))
 ARCH_LOCK_CHECK    = echo "$@: $(BOARD) $(if $(QEMU_MACHINE),is an emulated board: it has no lock bits,has no lock-bit check yet)" >&2; exit 1
