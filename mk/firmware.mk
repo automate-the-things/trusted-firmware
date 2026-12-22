@@ -23,12 +23,13 @@ endif
 # SIZE_RAM_IN (an ELF, the SRAM's first address, one past its last) wants
 # the section/size/addr header, at least one section row of a name and two
 # numbers, and the Total line, which must be the sum of every row (review
-# #1659 round 12: a table missing a row is refused, not summed short).
+# #1659 round 12: a table missing a row is refused, not summed short), and
+# the last nonblank line (a row after the Total is refused, review #1667).
 # Anything else, a blank output included, exits
 # non-zero and prints nothing, so a caller under pipefail refuses it instead
 # of recording 0 or a sum of empty fields.
 SIZE_FLASH_USED = $(ARCH_SIZE) --format=berkeley $(1) | awk 'NR == 1 { h = ($$1 == "text" && $$2 == "data") } NR == 2 { ok = h && $$1 ~ /^[0-9]+$$/ && $$2 ~ /^[0-9]+$$/; v = $$1 + $$2 } END { if (NR != 2 || !ok) exit 1; print v }'
-SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "section" && $$2 == "size" && $$3 == "addr" && !h { h = 1; next } h && !t && $$1 == "Total" { t = 1; if (NF != 2 || $$2 !~ /^[0-9]+$$/) bad = 1; tv = $$2; next } h && !t && NF { if (NF != 3 || $$2 !~ /^[0-9]+$$/ || $$3 !~ /^[0-9]+$$/) bad = 1; else { n++; a += $$2; if ($$3 + 0 >= lo + 0 && $$3 + 0 < hi + 0) s += $$2 } } END { if (bad || !h || !t || !n || a != tv + 0) exit 1; print s + 0 }'
+SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "section" && $$2 == "size" && $$3 == "addr" && !h { h = 1; next } h && !t && $$1 == "Total" { t = 1; if (NF != 2 || $$2 !~ /^[0-9]+$$/) bad = 1; tv = $$2; next } h && !t && NF { if (NF != 3 || $$2 !~ /^[0-9]+$$/ || $$3 !~ /^[0-9]+$$/) bad = 1; else { n++; a += $$2; if ($$3 + 0 >= lo + 0 && $$3 + 0 < hi + 0) s += $$2 } } t && NF { bad = 1 } END { if (bad || !h || !t || !n || a != tv + 0) exit 1; print s + 0 }'
 
 include mk/arch/$(ARCH).mk
 

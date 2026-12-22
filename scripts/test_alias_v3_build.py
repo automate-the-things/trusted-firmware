@@ -1305,6 +1305,9 @@ class AliasV3BuildTest(unittest.TestCase):
         cases.append(("RAM", "a row short of its Total", good_flash,
                       sysv_hdr + "\n.data       20   8388864\n.bss         3   8388884"
                       "\nTotal      123\n"))
+        # Review #1667: a row after the Total, which the Total does not count.
+        cases.append(("RAM", "a row after its Total", good_flash,
+                      good_ram.rstrip("\n") + "\n.noinit      5   8388900\n\n"))
         for kind, what, flash, ram in cases:
             tool(flash, ram)
             with self.subTest(kind=kind, output=what):
