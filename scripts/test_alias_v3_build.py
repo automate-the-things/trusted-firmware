@@ -1643,6 +1643,52 @@ class AliasV3BuildTest(unittest.TestCase):
                         with open(rel + (ext if ext == ".tbs" else ".suit-manifest"), "rb") as f:
                             self.assertIn(digest, f.read())
 
+    def test_both_signing_steps_sign_in_one_make(self):
+        # Review #1659 round 14: provenance-one runs once in a make, so each
+        # step asked for keeps an image of its own, and the first step to end
+        # leaves the other's. A step that fails leaves no kept image.
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                for ext in (".suit-tbs", ".tbs"):
+                    if os.path.exists(rel + ext):
+                        os.remove(rel + ext)
+                self._make("suit-tbs", "image-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                           "SOURCE_COMMIT=" + "1" * 40)
+                with open(rel + ".bin", "rb") as f:
+                    digest = hashlib.sha256(f.read()).digest()
+                for out in (".suit-manifest", ".tbs"):
+                    with open(rel + out, "rb") as f:
+                        self.assertIn(digest, f.read(), out)
+                self.assertEqual([], glob.glob(os.path.join(fw, "*.sign-*")))
+                p = self._make("suit-tbs", "image-tbs", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40,
+                               ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertEqual([], glob.glob(os.path.join(fw, "*.sign-*")))
+
+    def test_the_kept_image_is_never_written_through_a_link(self):
+        # Review #1659 round 14: a symbolic link at the step's kept name is
+        # replaced by the copy, never followed to the file it names.
+        victim = os.path.join(self.build, "victim")
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                with open(victim, "wb") as f:
+                    f.write(b"not the image")
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                os.makedirs(fw, exist_ok=True)
+                link = os.path.join(fw, "trusted-firmware.sign-4242-suit-tbs.bin")
+                if os.path.lexists(link):
+                    os.remove(link)
+                os.symlink(victim, link)
+                self._make("suit-tbs", _BOARD, v, "IMAGE_VERSION=1", "SUIT_MAKE_PID=4242",
+                           "SOURCE_COMMIT=" + "1" * 40)
+                with open(victim, "rb") as f:
+                    self.assertEqual(b"not the image", f.read())
+                self.assertFalse(os.path.lexists(link))
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.

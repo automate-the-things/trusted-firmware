@@ -28,10 +28,18 @@ $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_pr
 # while the published .bin is those bytes; one another build published since fails the step,
 # which writes nothing. The lock is held until the step's outputs are written, so no
 # publication lands between the check and them; the copy is removed when the step ends.
+# Each step has a copy of its own (SUIT_SIGN_IMAGE of the step's name, review #1659 round 14):
+# provenance-one runs once in a make, so `make suit-tbs image-tbs` keeps one copy for each
+# step it was asked for, and the first step to end removes only its own. A step that fails
+# removes every copy this make kept, since make runs no further step.
 SUIT_MAKE_PID      := $(shell echo $$PPID)
-SUIT_SIGN_IMAGE     = $(TARGET).sign-$(SUIT_MAKE_PID).bin
-suit-tbs image-tbs: REL_SIGN_KEEP = $(SUIT_SIGN_IMAGE)
-SUIT_REL_BIN_LOCKED = set -e; tb='$(SUIT_SIGN_IMAGE)'; trap 'rm -f "$$tb"' EXIT; \
+SUIT_SIGN_IMAGE     = $(TARGET).sign-$(SUIT_MAKE_PID)-$(1).bin
+SUIT_SIGN_KEEP      = $(foreach g,$(sort $(1) $(filter suit-tbs image-tbs,$(MAKECMDGOALS))),$(call SUIT_SIGN_IMAGE,$(g)))
+suit-tbs: REL_SIGN_KEEP = $(call SUIT_SIGN_KEEP,suit-tbs)
+image-tbs: REL_SIGN_KEEP = $(call SUIT_SIGN_KEEP,image-tbs)
+SUIT_SIGN_DROP      = rm -f $(foreach f,$(REL_SIGN_KEEP),'$(f)')
+SUIT_REL_BIN_LOCKED = set -e; tb='$(call SUIT_SIGN_IMAGE,$@)'; \
+  trap 'rc=$$?; rm -f "$$tb"; [ "$$rc" = 0 ] || $(SUIT_SIGN_DROP)' EXIT; \
   [ -f "$$tb" ] || { echo "$@: provenance-one kept no image for this step (was it a goal of its own?): run make $@ alone"; exit 1; }; \
   exec 9>>"$(REL_DIR)/.$(REL_NAME).lock"; python3 -B -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'; \
   cmp -s "$$tb" "$(SUIT_OUT).bin" || { echo "$@: $(SUIT_OUT).bin is not this build's image: another build published it after this one; run make $@ again"; exit 1; }
@@ -40,7 +48,7 @@ suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	@if [ -z "$(IMAGE_VERSION)" ]; then \
 	  echo "suit-tbs: name the image version: IMAGE_VERSION=<n>, the trailer's image_version."; \
 	  echo "  The manifest's sequence number must equal it, or the device refuses the image."; \
-	  rm -f '$(SUIT_SIGN_IMAGE)'; exit 1; \
+	  $(SUIT_SIGN_DROP); exit 1; \
 	fi
 	@$(SUIT_REL_BIN_LOCKED); \
 	 $(SUIT_EMIT_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(SUIT_OUT).suit-manifest $(SUIT_OUT).suit-tbs
@@ -83,7 +91,7 @@ ifeq ($(ALIAS_V3_OUTER),)
 image-tbs: image-seal-row provenance-one $(IMAGE_SEAL_BIN)
 	@if [ -z "$(IMAGE_VERSION)" ]; then \
 	  echo "image-tbs: name the image version: IMAGE_VERSION=<n>, at or above the device's floor."; \
-	  rm -f '$(SUIT_SIGN_IMAGE)'; exit 1; \
+	  $(SUIT_SIGN_DROP); exit 1; \
 	fi
 	@$(SUIT_REL_BIN_LOCKED); \
 	 $(IMAGE_SEAL_BIN) tbs $(SUIT_OUT).bin $(IMAGE_VERSION) $(IMAGE_FLAGS) $(SUIT_OUT).tbs

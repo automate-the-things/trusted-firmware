@@ -149,10 +149,24 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# 13), it copies the .bin it published to the step's own name while it
 	@# still holds the release name's lock: the step signs those bytes, never
 	@# an image read again from a HEX another build may have replaced since.
+	@# Each copy is a new file renamed over the step's name (review #1659
+	@# round 14), so a symbolic link there is replaced, never written through.
+	@# Every reading is taken from one snapshot of the ELF and the HEX (review
+	@# #1659 round 14): a version 1 or 2 build holds no image lock, so another
+	@# build of this image directory can replace either file between two
+	@# readings. Both are copied, and the copies are read only when neither
+	@# file changed while they were made and the HEX is not older than the
+	@# ELF (one build's make writes the HEX after the ELF it converts).
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
-	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); \
-	 trap 'rm -f "$$tb" "$$tj"' EXIT; \
-	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image "$$tb" $(TARGET).hex) || exit 1; \
+	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); src=$$(mktemp -d "$$rel.src.XXXXXX"); \
+	 trap 'rm -f "$$tb" "$$tj"; rm -rf "$$src"' EXIT; \
+	 st() { stat -L -c '%d:%i:%s:%y:%z' -- "$$1"; }; \
+	 e0=$$(st $(TARGET).elf) && h0=$$(st $(TARGET).hex) || { echo "provenance: cannot read $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
+	 cp -- $(TARGET).elf "$$src/$(notdir $(TARGET)).elf" && cp -- $(TARGET).hex "$$src/$(notdir $(TARGET)).hex" || { echo "provenance: cannot copy $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
+	 e1=$$(st $(TARGET).elf) && h1=$$(st $(TARGET).hex) || { echo "provenance: cannot read $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
+	 if [ "$$e0 $$h0" != "$$e1 $$h1" ] || [ $(TARGET).elf -nt $(TARGET).hex ]; then \
+	   echo "provenance: $(TARGET).elf and $(TARGET).hex are not one build's image: another build of $(FW_DIR) wrote one of them; nothing published"; exit 1; fi; \
+	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image "$$tb" "$$src/$(notdir $(TARGET)).hex") || exit 1; \
 	 set -- $$meas; fwhash=$$1; img_len=$$2; \
 	 [[ "$$img_len" =~ ^[0-9]+$$ ]] || { echo "provenance: fwhash.py gave no image length: '$$meas'"; exit 1; }; \
 	 [ "$$img_len" -gt 0 ] || { echo "provenance: fwhash.py measured an empty image: tfw-boot refuses one (boot/boot_image.c), so no manifest names it"; exit 1; }; \
@@ -164,8 +178,8 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	   echo "  FWHash from."; \
 	   exit 1; \
 	 fi; \
-	 sha_elf=$$(sha256sum $(TARGET).elf) || { echo "provenance: cannot hash $(TARGET).elf"; exit 1; }; \
-	 sha_hex=$$(sha256sum $(TARGET).hex) || { echo "provenance: cannot hash $(TARGET).hex"; exit 1; }; \
+	 sha_elf=$$(sha256sum "$$src/$(notdir $(TARGET)).elf") || { echo "provenance: cannot hash $(TARGET).elf"; exit 1; }; \
+	 sha_hex=$$(sha256sum "$$src/$(notdir $(TARGET)).hex") || { echo "provenance: cannot hash $(TARGET).hex"; exit 1; }; \
 	 sha_elf=$${sha_elf%% *}; sha_hex=$${sha_hex%% *}; \
 	 for d in "elf_sha256 $$sha_elf" "hex_sha256 $$sha_hex" "fwhash_sha256 $$fwhash"; do \
 	   [[ "$${d#* }" =~ ^[0-9a-f]{64}$$ ]] || { echo "provenance: $${d%% *} is not a SHA-256 digest: '$${d#* }'"; exit 1; }; \
@@ -175,8 +189,8 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 sha_bin=$$(sha256sum "$$tb") || { echo "provenance: cannot hash the image fwhash.py wrote"; exit 1; }; \
 	 [ "$${sha_bin%% *}" = "$$fwhash" ] || { echo "provenance: the image fwhash.py wrote hashes to $${sha_bin%% *}, not the $$fwhash it reported"; exit 1; }; \
 	 set -o pipefail; \
-	 flash=$$($(call SIZE_FLASH_USED,$(TARGET).elf)) || flash=; \
-	 ram=$$($(call ARCH_RAM_USED,$(TARGET).elf)) || ram=; \
+	 flash=$$($(call SIZE_FLASH_USED,"$$src/$(notdir $(TARGET)).elf")) || flash=; \
+	 ram=$$($(call ARCH_RAM_USED,"$$src/$(notdir $(TARGET)).elf")) || ram=; \
 	 case "$$flash:$$ram" in [0-9]*:[0-9]*) ;; *) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \
 	 case "$$flash$$ram" in *[!0-9]*) echo "provenance: cannot measure $(TARGET).elf"; exit 1;; esac; \
 	 tc=$$($(ARCH_CC) -dumpversion) && [ -n "$$tc" ] || { echo "provenance: $(ARCH_CC) -dumpversion failed"; exit 1; }; \
@@ -207,8 +221,9 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 keepmode() { if [ -e "$$2" ]; then chmod --reference="$$2" "$$1"; else chmod "$$m" "$$1"; fi; }; \
 	 regular "$$rel.bin"; regular "$$rel.json"; \
 	 keepmode "$$tb" "$$rel.bin"; keepmode "$$tj" "$$rel.json"; \
-	 rm -f "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"$(if $(REL_SIGN_KEEP),; \
-	 cp -f "$$rel.bin" '$(REL_SIGN_KEEP)')
+	 rm -f "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"$(foreach k,$(REL_SIGN_KEEP),; \
+	 tk=$$(mktemp '$(k).XXXXXX') && cp -f "$$rel.bin" "$$tk" && mv -fT "$$tk" '$(k)' || \
+	   { rm -f "$$tk"; echo "provenance: cannot keep the image for signing at $(k)"; exit 1; })
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
 
