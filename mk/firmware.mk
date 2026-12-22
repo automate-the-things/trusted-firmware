@@ -1156,14 +1156,22 @@ ifeq ($(ALIAS_V3_OUTER),)
 # review #1659 round 14): image-seal writes the trailer over the slot's last
 # TFW_BOOT_TRAILER_LEN bytes and tfw-boot reads it there, so an application
 # byte in them is refused.
+# The flash budget holds the bytes the programmer writes (#1663): fwhash.py's
+# image_len, [FWHASH_BASE, last byte the HEX names], the span flash programs
+# and tfw-boot measures, gap and padding included. The ELF's text + data is
+# held to it too, so a section the conversion drops still counts; the figure
+# printed is the larger of the two.
 size-check: $(TARGET).elf $(TARGET).hex
 	@set -o pipefail; \
-	 python3 -B scripts/fwhash.py --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) $(TARGET).hex > /dev/null || \
+	 img=$$(python3 -B scripts/fwhash.py --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) $(TARGET).hex) || \
 	   { echo "size-check: $(TARGET).hex does not fit the application slot of $(BOARD)"; exit 1; }; \
+	 set -- $$img; hexlen=$${2-}; \
+	 case "$$hexlen" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $(TARGET).hex"; exit 1;; esac; \
 	 flash=$$($(call SIZE_FLASH_USED,$<)) || flash=; \
 	 ram=$$($(call ARCH_RAM_USED,$<)) || ram=; \
 	 case "$$flash" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $<"; exit 1;; esac; \
 	 case "$$ram" in ''|*[!0-9]*) echo "size-check: cannot measure the RAM of $<"; exit 1;; esac; \
+	 if [ "$$hexlen" -gt "$$flash" ]; then flash=$$hexlen; fi; \
 	 printf '%-12s flash %6s / %-6s (%2d%% of part)   ram %5s / %-5s (%2d%% of part)\n' \
 	   "$(BOARD)" "$$flash" "$(FLASH_BUDGET)" "$$((100*flash/$(FLASH_TOTAL)))" \
 	   "$$ram" "$(RAM_BUDGET)" "$$((100*ram/$(RAM_TOTAL)))"; \

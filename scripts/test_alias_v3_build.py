@@ -1008,6 +1008,27 @@ class AliasV3BuildTest(unittest.TestCase):
                     self.assertFalse(os.path.exists(flashed))
         self._make("size-check", _BOARD)
 
+    def test_size_check_holds_the_flashed_hex_to_the_flash_budget(self):
+        # #1663: the budget holds the bytes the programmer writes, the HEX's
+        # [base, last byte] as fwhash.py measures it, not the ELF's text +
+        # data alone. Padding the HEX to 0xFF00 inside the slot leaves the
+        # ELF's reading as it was; a budget one byte short of the HEX is
+        # refused, flash programs nothing, and the HEX's length passes.
+        flashed = os.path.join(self.build, "flashed")
+        padded = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0xFF00"
+        for goal in ("size-check", "flash"):
+            with self.subTest(goal=goal):
+                p = self._make(goal, _BOARD, padded, "FLASH_BUDGET=65279",
+                               "ARCH_FLASH=touch " + flashed, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("FLASH BUDGET EXCEEDED for atmega2560", p.stdout + p.stderr)
+                self.assertIn(" 65280 / 65279", p.stdout)
+                self.assertFalse(os.path.exists(flashed))
+        p = self._make("size-check", _BOARD, padded, "FLASH_BUDGET=65280")
+        self.assertIn(" 65280 / 65280", p.stdout)
+        p = self._make("size-check", _BOARD, "FLASH_BUDGET=65279")
+        self.assertNotIn("FLASH BUDGET EXCEEDED", p.stdout)
+
     def test_an_incremental_build_equals_a_clean_one(self):
         # Review #1645 item 2: each object depends on a stamp of the flags it
         # is really compiled with, so a changed F_CPU (every object) or a
