@@ -165,13 +165,16 @@ cm_write_verify = \
 
 # `make flash` and `make boot-flash`: the image's .hex as raw bytes from its link address, which is the slot's (APP_BASE) or the boot region's (BOOT_BASE).
 # $(call cm_write_image,BASE,SIZE): the raw bytes are scripts/fwhash.py's image, the one size-check and provenance-one take (review #1659 round 14): [BASE, BASE + image_len), a gap read as erased flash (0xFF), and a record outside [BASE, BASE + SIZE) refused in the same read that writes them, so the bytes programmed are the bytes this check held to the slot, never objcopy's (which starts at the lowest record and fills a gap with 0x00) nor a HEX read again after the check.
+# The raw image, its read-back and a probe's command files are this run's own (mktemp, review #1682): two flashes of one image directory to two probes each program and compare their own, never the other's; they are removed when the run ends, whatever its result.
 cm_write_image = \
   $(CM_PROBE_CHECK); \
   $(CM_RECORD_GUARD); \
-  python3 -B scripts/fwhash.py --base $(1) --size $(2) --write-image $(basename $<).bin $< > /dev/null || \
+  img=$$(mktemp --suffix=.bin "$(basename $<).flash.XXXXXX") || { echo "$@: cannot create the image file beside $<" >&2; exit 1; }; \
+  trap 'rm -f "$$img" "$$img.jlink" "$$img.readback" "$$img.readback.jlink"' EXIT; \
+  python3 -B scripts/fwhash.py --base $(1) --size $(2) --write-image "$$img" $< > /dev/null || \
     { echo "$@: $< does not fit [$(1), $(1) + $(2)) of $(BOARD): nothing written" >&2; exit 1; }; \
-  $(call cm_write_verify,$(basename $<).bin,$(1)); \
-  echo "$@: $(BOARD) has $(basename $<).bin at $(1), read back equal"
+  $(call cm_write_verify,"$$img",$(1)); \
+  echo "$@: $(BOARD) has the image of $< at $(1), read back equal"
 
 CM_BOARD_RECORD = \
   $(CM_PROBE_CHECK); \
