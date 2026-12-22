@@ -35,7 +35,6 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 
 ## Next
 
-- **sbom** — signed CycloneDX SBOM per released artifact; licence check on every PR against `docs/licence-allowlist` (owner rulings 2121, 2122) — [#1675](../../issues/1675) — planned
 - **cortex-m** — the Cortex-M architecture ports, Cortex-M7 and Cortex-M33 first: the generic HAL and boot-HAL port on QEMU mps2-an505 ([#161](../../issues/161)), first slice landed (P-256 soft boot, `make integration-test-cortex-m` in CI), then hardware in the order SE052F, i.MX 95 M7, STM32H5 (ruling 269); ADRs: the Cortex-M reference part and CI emulation target, and the Cortex-M trust model and its relation to TF-M, ungated, decided against the STM32H573I-DK and nRF54L15-DK (ruling 269); the M33 secure world on TF-M with our DICE partition is [#608](../../issues/608) — [#22](../../issues/22) closed, [#14](../../issues/14), [#15](../../issues/15) — open
 - **stm32h5** — STM32H5, the second Cortex-M target, with the SE052F as the reference trusted device; onboarding ADR [#126](../../issues/126) and the P4's composed vendor-boot proof [#79](../../issues/79) (ruling 269) done; the board as data (id 0x43) and the boot-only flash driver landed — [#570](../../issues/570), [docs/multi-arch/](docs/multi-arch/architecture.md) — open
 - **rp2350** — RP2350 on the Pico 2 W; onboarding ADR [#128](../../issues/128) done; the AVR gate (#7) is lifted for it — [docs/multi-arch/](docs/multi-arch/architecture.md) — open
@@ -44,6 +43,7 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 
 ## Later
 
+- **sbom** — signed CycloneDX SBOM per released artifact; licence check on every PR against `docs/licence-allowlist` (owner rulings 2121, 2122) — [#1675](../../issues/1675) — planned
 - **device-security-event-evidence** — the device's security-event record bound as a Detached Submodule Digest in the device-signed EAT evidence, carried by the xkms adapter; the format is go-xkms's row of the same name — [#283](../../issues/283), [go-xkms #1765](../../../go-xkms/issues/1765) — open
 - **manifest-device-layers** — the device's UCCS evidence names each measured layer (boot stage, firmware, application and any further layer) with its measurement, and the type of its hardware root, for go-xkms's `hardware-root-endorsement` row to appraise; claim keys, version and layout wait on the owner — [#1555](../../issues/1555), [docs/manifest-device-layers/](docs/manifest-device-layers/engineering.md) — open
 
