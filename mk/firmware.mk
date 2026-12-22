@@ -23,12 +23,13 @@ endif
 # SIZE_RAM_IN (an ELF, the SRAM's first address, one past its last) wants
 # the section/size/addr header, at least one section row of a name and two
 # numbers, and the Total line, which must be the sum of every row (review
-# #1659 round 12: a table missing a row is refused, not summed short).
+# #1659 round 12: a table missing a row is refused, not summed short), and
+# the last nonblank line (a row after the Total is refused, review #1667).
 # Anything else, a blank output included, exits
 # non-zero and prints nothing, so a caller under pipefail refuses it instead
 # of recording 0 or a sum of empty fields.
 SIZE_FLASH_USED = $(ARCH_SIZE) --format=berkeley $(1) | awk 'NR == 1 { h = ($$1 == "text" && $$2 == "data") } NR == 2 { ok = h && $$1 ~ /^[0-9]+$$/ && $$2 ~ /^[0-9]+$$/; v = $$1 + $$2 } END { if (NR != 2 || !ok) exit 1; print v }'
-SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "section" && $$2 == "size" && $$3 == "addr" && !h { h = 1; next } h && !t && $$1 == "Total" { t = 1; if (NF != 2 || $$2 !~ /^[0-9]+$$/) bad = 1; tv = $$2; next } h && !t && NF { if (NF != 3 || $$2 !~ /^[0-9]+$$/ || $$3 !~ /^[0-9]+$$/) bad = 1; else { n++; a += $$2; if ($$3 + 0 >= lo + 0 && $$3 + 0 < hi + 0) s += $$2 } } END { if (bad || !h || !t || !n || a != tv + 0) exit 1; print s + 0 }'
+SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "section" && $$2 == "size" && $$3 == "addr" && !h { h = 1; next } h && !t && $$1 == "Total" { t = 1; if (NF != 2 || $$2 !~ /^[0-9]+$$/) bad = 1; tv = $$2; next } h && !t && NF { if (NF != 3 || $$2 !~ /^[0-9]+$$/ || $$3 !~ /^[0-9]+$$/) bad = 1; else { n++; a += $$2; if ($$3 + 0 >= lo + 0 && $$3 + 0 < hi + 0) s += $$2 } } t && NF { bad = 1 } END { if (bad || !h || !t || !n || a != tv + 0) exit 1; print s + 0 }'
 
 include mk/arch/$(ARCH).mk
 
@@ -584,8 +585,9 @@ ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_L
 # the driver reads them before it runs the linker, so the probe link's trace
 # never names them, yet a link-only spec (an AVR relaxation) changes the image.
 # Each is the file the driver itself names as read (SPECS_READ, -###) in each
-# invocation: the link's, the template's compile and the application's (review
-# #1661), so a -B search directory, a %include inside a specs file and the
+# invocation: the link's and every object's compile, as each object's flags
+# stamp listed them (review #1661; review #1665: uECC.o's own flags, not only
+# the template's FW_CFLAGS, and the application's), so a -B search directory, a %include inside a specs file and the
 # driver's own device-specs are all covered, and each is digested by its bytes,
 # named by its path under the toolchain's root (ref_coswid.toolchain_root of the
 # driver's install directory, passed as --input-root toolchain=ROOT, review
@@ -766,8 +768,12 @@ $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 # STAMP_SPECS (the names of the flag variables its tool runs with) also holds
 # the digest of every GCC specs file the driver reads with those flags (review
 # #1661): a specs file edited in place (a -D in a *cpp spec) changes no flag's
-# text, yet it changes what the objects compile to. One whose target sets
-# STAMP_TOOL (a command) also holds the digest of the file that command
+# text, yet it changes what the objects compile to. Their paths, one per
+# line in the order the driver reads them, are written beside the stamp as
+# STAMP.specs (review #1665): the v3 identity reads each object's list, so a
+# specs file only one object's own flags read (uECC.o's ARCH_UECC_CFLAGS)
+# reaches the tag-id by its bytes, as the template's and the link's do.
+# One whose target sets STAMP_TOOL (a command) also holds the digest of the file that command
 # resolves to (review #1661), so a tool replaced in place at the same path
 # (objcopy) rewrites the stamp; of a multiword command (a launcher such as
 # ccache or env before the tool), every program it names (TOOL_DIGESTS). One
@@ -778,11 +784,13 @@ $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 define FLAGS_STAMP
 @mkdir -p $(dir $@)
 @t=$$(mktemp $@.XXXXXX) && \
- { { printf '%s\n' "$$TFW_STAMP_FLAGS" && $(if $(STAMP_SPECS),$(call SPECS_DIGESTS,$(STAMP_SPECS)),:) && \
+ { { printf '%s\n' "$$TFW_STAMP_FLAGS" && \
+     $(if $(STAMP_SPECS),sl=$$( $(call SPECS_READ,$(STAMP_SPECS)) ) && printf '%s\n' "$$sl" > "$$t.specs" && \
+       ( [ -z "$$sl" ] || while IFS= read -r f; do sha256sum "$$f" || exit 1; done <<< "$$sl" ),:) && \
      $(if $(STAMP_TOOL),$(call TOOL_DIGESTS,tool,$(STAMP_TOOL)),:) && \
      $(if $(STAMP_FILES),$(call FILE_DIGESTS,$(foreach v,$(STAMP_FILES),$($(v)))),:); } > "$$t" || \
-   { rm -f "$$t"; echo "$@: could not identify $(or $(STAMP_TOOL),the GCC driver's specs files)" >&2; exit 1; }; } && \
- if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+   { rm -f "$$t" "$$t.specs"; echo "$@: could not identify $(or $(STAMP_TOOL),the GCC driver's specs files)" >&2; exit 1; }; } && \
+ $(if $(STAMP_SPECS),mv -f "$$t.specs" $@.specs && )if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 endef
 # $(call SPECS_READ,VARS): a shell command printing, one per line, each GCC
 # specs file the driver reads when it runs with the flags of the variables
@@ -827,10 +835,6 @@ endef
 # objcopy reads. A file an option names that cannot be read fails the run.
 define FILE_DIGESTS
 ( set -f; python3 -B scripts/file_digests.py $(1) )
-endef
-# $(call SPECS_DIGESTS,VARS): the sha256sum of each file SPECS_READ names.
-define SPECS_DIGESTS
-( l=$$( $(call SPECS_READ,$(1)) ) || exit 1; [ -z "$$l" ] || while IFS= read -r f; do sha256sum "$$f" || exit 1; done <<< "$$l" )
 endef
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, the objects and
 # every stamp are built by the rules below FW_LDFLAGS_STAMP's, under it.
@@ -975,6 +979,11 @@ endif
 # every object it does not reach, from their bytes in link order.
 ifeq ($(ALIAS_UCCS_V3)$(ALIAS_V3_OUTER),1)
 ALIAS_V3_ID_OBJS := $(filter-out $(ALIAS_V3_ID_OBJ),$(FW_OBJS)) $(APP_FW_OBJS)
+# The specs files each object's compile reads, as its flags stamp listed them
+# (FLAGS_STAMP's STAMP.specs, review #1665): the template's, every firmware
+# object's own (uECC.o's flags are not FW_CFLAGS) and the application's.
+ALIAS_V3_SPECS_LISTS := $(patsubst %.o,%.cflags.specs,$(ALIAS_V3_ID_OBJ) $(filter-out $(ALIAS_V3_ID_OBJ),$(FW_OBJS))) \
+                        $(if $(APP_FW_OBJS),$(APP_FW_CFLAGS_STAMP).specs)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_IDENTITY = $(ALIAS_V3_IDENTITY)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
@@ -1010,8 +1019,7 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	 [ -n "$$tcinst" ] || { echo "$@: $(firstword $(ARCH_CC)) names no install directory" >&2; exit 1; }; \
 	 tcroot=$$(python3 -B -c 'import sys; sys.path.insert(0, "scripts"); import ref_coswid; print(ref_coswid.toolchain_root(sys.argv[1]))' "$$tcinst") || exit 1; \
 	 if [ "$$tcroot" != / ]; then export TFW_ALIAS_V3_IDENTITY="$${TFW_ALIAS_V3_IDENTITY//"$$tcroot"\//toolchain/}"; fi; \
-	 list=$$( { $(call SPECS_READ,FW_LDFLAGS TFM_NS_LIBS) && $(call SPECS_READ,FW_CFLAGS) \
-	   $(if $(APP_FW_OBJS),&& $(call SPECS_READ,APP_FW_CFLAGS)); } ) || \
+	 list=$$( { $(call SPECS_READ,FW_LDFLAGS TFM_NS_LIBS) && cat -- $(ALIAS_V3_SPECS_LISTS); } ) || \
 	   { echo "$@: $(firstword $(ARCH_CC)) could not read its specs files" >&2; exit 1; }; \
 	 specs=(); while IFS= read -r f; do [ -z "$$f" ] || specs+=(--identity-file "$$f"); done <<< "$$list"; \
 	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \

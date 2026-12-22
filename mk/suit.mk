@@ -37,6 +37,12 @@ SUIT_SIGN_IMAGE     = $(TARGET).sign-$(SUIT_MAKE_PID)-$(1).bin
 SUIT_SIGN_KEEP      = $(foreach g,$(sort $(1) $(filter suit-tbs image-tbs,$(MAKECMDGOALS))),$(call SUIT_SIGN_IMAGE,$(g)))
 suit-tbs: REL_SIGN_KEEP = $(call SUIT_SIGN_KEEP,suit-tbs)
 image-tbs: REL_SIGN_KEEP = $(call SUIT_SIGN_KEEP,image-tbs)
+# A make asked for a signing step keeps its images wherever provenance-one runs first (review
+# #1669): `make provenance-one suit-tbs` runs provenance-one as a goal of its own, before the
+# step whose variables it would inherit, so the goals themselves name the images to keep.
+ifneq ($(filter suit-tbs image-tbs,$(MAKECMDGOALS)),)
+provenance-one: REL_SIGN_KEEP = $(call SUIT_SIGN_KEEP,)
+endif
 SUIT_SIGN_DROP      = rm -f $(foreach f,$(REL_SIGN_KEEP),'$(f)')
 SUIT_REL_BIN_LOCKED = set -e; tb='$(call SUIT_SIGN_IMAGE,$@)'; \
   trap 'rc=$$?; rm -f "$$tb"; [ "$$rc" = 0 ] || $(SUIT_SIGN_DROP)' EXIT; \

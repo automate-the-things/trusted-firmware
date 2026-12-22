@@ -9,6 +9,7 @@ scripts/fake_probe_tool.py on PATH, which talks to no device. No board, no
 probe, no network.
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -172,7 +173,8 @@ class TestDryRun(Bench):
                 r = self.make("flash", f"BOARD={board}", "CM_PROBE_SERIAL=SN1", "-o", hex_of(board), dry=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 out = r.stdout
-                binfile = hex_of(board)[:-4] + ".bin"
+                binfile = '"$img"'
+                self.assertIn(f'img=$(mktemp --suffix=.bin "{hex_of(board)[:-4]}.flash.XXXXXX")', out)
                 self.assertIn(f"command -v {b['tool']} >/dev/null", out)
                 self.assertIn(f"for f in build/records/{board}-SN1-*.flash.bin; do", out)
                 self.assertIn(f"[ \"$(stat -c %s \"$f\")\" -eq {b['total']} ] && sha256sum -c --status \"$f.sha256\"", out)
@@ -191,7 +193,8 @@ class TestDryRun(Bench):
             with self.subTest(board=board):
                 r = self.make("boot-flash", f"BOARD={board}", "CM_PROBE_SERIAL=SN1", "-o", hex_of(board, True), dry=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
-                binfile = hex_of(board, True)[:-4] + ".bin"
+                binfile = '"$img"'
+                self.assertIn(f'img=$(mktemp --suffix=.bin "{hex_of(board, True)[:-4]}.flash.XXXXXX")', r.stdout)
                 write = b["write"].format(bin=binfile).replace(b["app"], b["base"])
                 self.assertIn(write, r.stdout)
                 self.assertIn(f"for f in build/records/{board}-SN1-*.flash.bin; do", r.stdout)
@@ -344,8 +347,32 @@ class TestSlotCheck(Bench):
         content = content.replace(b":00000001FF\n", b"", 1)
         r = self.flash(board, "CM_PROBE_SERIAL=SN1", content=content)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        with open(os.path.join(self.tmp, "fw-" + board, "trusted-firmware.bin"), "rb") as f:
-            self.assertEqual(f.read(), b"\xff" * 16 + data[:16] + b"\xff" * 16 + data[16:])
+        with open(self.env["FAKE_MEM"], encoding="utf-8") as f:
+            written = bytes.fromhex(json.load(f)[str(base)])
+        self.assertEqual(written, b"\xff" * 16 + data[:16] + b"\xff" * 16 + data[16:])
+
+    def test_flash_writes_an_image_file_of_its_own(self):
+        # Review #1682: the raw image is a file of this run's own, so a file
+        # another flash of the image directory left at the fixed name (here
+        # other bytes) is neither programmed nor replaced, and the run's own
+        # image, read-back and command files are gone when it ends.
+        board = "stm32h573i-dk"
+        base, _ = slot(board)
+        rec = self.make("board-record", f"BOARD={board}", "CM_PROBE_SERIAL=SN1",
+                        f"CM_RECORD_DIR={self.records}")
+        self.assertEqual(rec.returncode, 0, rec.stderr)
+        fw, _ = self.image(board)
+        other = os.path.join(fw, "trusted-firmware.bin")
+        with open(other, "wb") as f:
+            f.write(b"another flash's image")
+        r = self.flash(board, "CM_PROBE_SERIAL=SN1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(self.env["FAKE_MEM"], encoding="utf-8") as f:
+            written = bytes.fromhex(json.load(f)[str(base)])
+        self.assertEqual(written, bytes(range(256)) * 4)
+        with open(other, "rb") as f:
+            self.assertEqual(f.read(), b"another flash's image")
+        self.assertEqual([], [n for n in os.listdir(fw) if ".flash." in n])
 
     def test_a_hex_in_the_boot_trailer_stops_flash(self):
         # Review #1659 round 14: the slot's last TFW_BOOT_TRAILER_LEN (128)
