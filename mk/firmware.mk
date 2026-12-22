@@ -813,13 +813,18 @@ endef
 define TOOL_DIGESTS
 ( set -f; n=0; P=$$PATH; u=; e=; s=; q=; for w in $(2); do if [ -n "$$q" ]; then [ "$$q" != u ] || [ "$$w" != PATH ] || u=1; q=; continue; fi; case "$$w" in PATH=*) if [ -z "$$s" ] || [ -n "$$e" ]; then P=$${w#PATH=}; u=; fi; continue;; -*) [ -n "$$e" ] || continue; case "$$w" in -|-i|--ignore-environment|--unset=PATH) u=1;; --unset) q=u;; --argv0) q=a;; --chdir|--chdir=*|--split-string|--split-string=*) echo "cannot find the program of $(1): $(2): env's $$w is not followed" >&2; exit 1;; --*) ;; *) o=$${w#-}; while [ -n "$$o" ]; do c=$${o:0:1}; o=$${o:1}; case "$$c" in i) u=1;; u) if [ -n "$$o" ]; then [ "$$o" != PATH ] || u=1; else q=u; fi; o=;; a) [ -n "$$o" ] || q=a; o=;; C|S) echo "cannot find the program of $(1): $(2): env's $$w is not followed" >&2; exit 1;; esac; done;; esac; continue;; *=*) continue;; esac; case "$$w" in */*) ;; *) [ -z "$$u" ] || { echo "cannot find the program of $(1): $(2) runs $$w with no PATH" >&2; exit 1; };; esac; p=$$(PATH=$$P; command -v "$$w") || p=; case "$$p" in */*) [ -f "$$p" ] || p=;; *) p=;; esac; if [ -z "$$p" ]; then [ -z "$$e" ] || { echo "cannot find the program of $(1): $(2): env runs $$w, which names no program file" >&2; exit 1; }; continue; fi; s=1; case "$$w" in env|*/env) e=1;; *) e=;; esac; d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' '$(1)' "$${d%% *}"; n=$$((n+1)); done; [ "$$n" -gt 0 ] || { echo "cannot find the program of $(1): $(2)" >&2; exit 1; } )
 endef
-# $(call FILE_DIGESTS,WORDS): the sha256sum of each file a word of WORDS
-# names: the word itself, the word after a leading @, or what follows its
-# first or its last "=" (--add-section NAME=FILE, --strip-symbols=FILE); an
-# @FILE's own words likewise, eight files deep at most, split as the tool
-# splits them (scripts/file_digests.py, libiberty's buildargv; review #1659
-# round 13): quotes group and a backslash escapes, so a quoted name with a
-# space is the one file objcopy reads, not two words that name none.
+# $(call FILE_DIGESTS,WORDS): the sha256sum of each file objcopy reads
+# through WORDS, read as objcopy reads its command line (scripts/file_digests.py,
+# review #1659 round 14): an @FILE and the file of each option that reads one
+# (--add-section and --update-section NAME=FILE, FILE after the first "=";
+# --strip-symbols=FILE and its kin; either as --opt=VALUE or --opt VALUE).
+# A word that is no option (the program, a launcher, an operand), the file an
+# option writes (--dump-section) and a value that is no file are never
+# digested, so neither an executable path nor an earlier output is an input.
+# An @FILE's own words are read likewise, eight files deep at most, split as
+# the tool splits them (libiberty's buildargv; review #1659 round 13): quotes
+# group and a backslash escapes, so a quoted name with a space is the one file
+# objcopy reads. A file an option names that cannot be read fails the run.
 define FILE_DIGESTS
 ( set -f; python3 -B scripts/file_digests.py $(1) )
 endef
@@ -1129,6 +1134,15 @@ firmware: $(TARGET).hex size-check
 endif
 
 ## size-check: fail the build when an image exceeds its board's budget
+# The bytes of the application slot an image may fill, [FWHASH_BASE,
+# FWHASH_BASE + FW_SLOT_SIZE), for size-check and the Cortex-M flash path
+# (review #1659 round 14): on a board with a tfw-boot row (mk/boot.mk's
+# BOOT_SUPPORTED) the slot less its last TFW_BOOT_TRAILER_LEN bytes, the
+# trailer (include/tfw/boot.h: TFW_BOOT_TRAILER_ADDR, TFW_BOOT_MAX_IMAGE_LEN),
+# read from the header that defines it; elsewhere FWHASH_SIZE.
+BOOT_TRAILER_LEN = $(shell sed -n 's/^\#define TFW_BOOT_TRAILER_LEN[[:space:]]*\([0-9][0-9]*\)u$$/\1/p' include/tfw/boot.h)
+FW_SLOT_TRAILER  = $(if $(filter $(BOARD):%,$(BOOT_SUPPORTED)),$(or $(BOOT_TRAILER_LEN),$(error include/tfw/boot.h names no TFW_BOOT_TRAILER_LEN)),0)
+FW_SLOT_SIZE     = $(shell echo $$(( $(FWHASH_SIZE) - $(FW_SLOT_TRAILER) )))
 ifeq ($(ALIAS_V3_OUTER),)
 # Each reading is checked on its own, and a size tool that fails fails it
 # (pipefail, review #1645 round 7): a failed reading with no output beside
@@ -1137,10 +1151,14 @@ ifeq ($(ALIAS_V3_OUTER),)
 # the application slot (review #1659 round 12): its conversion can add or
 # pad bytes the ELF's reading never counts, so scripts/fwhash.py (itself,
 # never a FWHASH a release run substitutes) reads it over [FWHASH_BASE,
-# FWHASH_BASE + FWHASH_SIZE) and refuses a byte outside it.
+# FWHASH_BASE + FWHASH_SIZE) and refuses a byte outside it. On a board with
+# a tfw-boot row the slot ends where the boot trailer begins (FW_SLOT_SIZE,
+# review #1659 round 14): image-seal writes the trailer over the slot's last
+# TFW_BOOT_TRAILER_LEN bytes and tfw-boot reads it there, so an application
+# byte in them is refused.
 size-check: $(TARGET).elf $(TARGET).hex
 	@set -o pipefail; \
-	 python3 -B scripts/fwhash.py --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex > /dev/null || \
+	 python3 -B scripts/fwhash.py --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) $(TARGET).hex > /dev/null || \
 	   { echo "size-check: $(TARGET).hex does not fit the application slot of $(BOARD)"; exit 1; }; \
 	 flash=$$($(call SIZE_FLASH_USED,$<)) || flash=; \
 	 ram=$$($(call ARCH_RAM_USED,$<)) || ram=; \

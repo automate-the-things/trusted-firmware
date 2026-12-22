@@ -429,7 +429,7 @@ class AliasV3BuildTest(unittest.TestCase):
         real = shutil.which("avr-objcopy")
         for cmd in (tool, "env " + tool):
             ids = []
-            for extra in ("", "--pad-to 0x10000 ", ""):
+            for extra in ("", "--pad-to 0xFF80 ", ""):
                 with open(tool + ".new", "w") as f:
                     f.write('#!/bin/sh\nexec %s %s"$@"\n' % (real, extra))
                 os.chmod(tool + ".new", 0o755)
@@ -790,7 +790,7 @@ class AliasV3BuildTest(unittest.TestCase):
         hex_path = os.path.join(self._make("firmware-dir", _BOARD).stdout.strip(),
                                 "trusted-firmware.hex")
         seen = []
-        for extra in ("", "--pad-to 0x10000 ", ""):
+        for extra in ("", "--pad-to 0xFF80 ", ""):
             with open(tool + ".new", "w") as f:
                 f.write('#!/bin/sh\nexec %s %s"$@"\n' % (real, extra))
             os.chmod(tool + ".new", 0o755)
@@ -880,7 +880,7 @@ class AliasV3BuildTest(unittest.TestCase):
         # Review #1645 round 7: the HEX depends on a stamp of objcopy and
         # FW_HEX_FLAGS on every claims version, so changing only the
         # conversion's flags converts the ELF again.
-        padded = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0x10000"
+        padded = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0xFF80"
         for v3 in ("0", "1"):
             with self.subTest(v3=v3):
                 v = "ALIAS_UCCS_V3=" + v3
@@ -909,7 +909,7 @@ class AliasV3BuildTest(unittest.TestCase):
                 hex_path = os.path.join(self._make("firmware-dir", _BOARD, *v).stdout.strip(),
                                         "trusted-firmware.hex")
                 seen = []
-                for extra in ("", "--pad-to 0x10000 ", ""):
+                for extra in ("", "--pad-to 0xFF80 ", ""):
                     with open(tool + ".new", "w") as f:
                         f.write('#!/bin/sh\nexec %s %s"$@"\n' % (real, extra))
                     os.chmod(tool + ".new", 0o755)
@@ -991,17 +991,21 @@ class AliasV3BuildTest(unittest.TestCase):
         # slot while the ELF's reading is within budget; size-check reads
         # the HEX too, so neither flash nor provenance-one takes it. Round
         # 13: the slot is the board's application region, the Mega's A/B
-        # primary [0, 0x10000), not the part: its last byte passes and the
-        # first byte past it, where the secondary slot begins, is refused.
+        # primary [0, 0x10000), not the part. Round 14: the Mega has a
+        # tfw-boot row, whose trailer is the slot's last TFW_BOOT_TRAILER_LEN
+        # (128) bytes, so the application ends at 0xFF80: its last byte
+        # passes, and the first trailer byte and the first byte past the
+        # slot, where the secondary slot begins, are refused.
         flashed = os.path.join(self.build, "flashed")
-        self._make("size-check", _BOARD, "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0x10000")
-        past = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0x10001"
-        for goal in ("size-check", "flash"):
-            with self.subTest(goal=goal):
-                p = self._make(goal, _BOARD, past, "ARCH_FLASH=touch " + flashed, ok=False)
-                self.assertNotEqual(0, p.returncode)
-                self.assertIn("does not fit the application slot", p.stdout + p.stderr)
-                self.assertFalse(os.path.exists(flashed))
+        self._make("size-check", _BOARD, "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0xFF80")
+        for end in ("0xFF81", "0x10000", "0x10001"):
+            past = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to " + end
+            for goal in ("size-check", "flash"):
+                with self.subTest(end=end, goal=goal):
+                    p = self._make(goal, _BOARD, past, "ARCH_FLASH=touch " + flashed, ok=False)
+                    self.assertNotEqual(0, p.returncode)
+                    self.assertIn("does not fit the application slot", p.stdout + p.stderr)
+                    self.assertFalse(os.path.exists(flashed))
         self._make("size-check", _BOARD)
 
     def test_an_incremental_build_equals_a_clean_one(self):
@@ -1638,6 +1642,52 @@ class AliasV3BuildTest(unittest.TestCase):
                             digest = hashlib.sha256(f.read()).digest()
                         with open(rel + (ext if ext == ".tbs" else ".suit-manifest"), "rb") as f:
                             self.assertIn(digest, f.read())
+
+    def test_both_signing_steps_sign_in_one_make(self):
+        # Review #1659 round 14: provenance-one runs once in a make, so each
+        # step asked for keeps an image of its own, and the first step to end
+        # leaves the other's. A step that fails leaves no kept image.
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                for ext in (".suit-tbs", ".tbs"):
+                    if os.path.exists(rel + ext):
+                        os.remove(rel + ext)
+                self._make("suit-tbs", "image-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                           "SOURCE_COMMIT=" + "1" * 40)
+                with open(rel + ".bin", "rb") as f:
+                    digest = hashlib.sha256(f.read()).digest()
+                for out in (".suit-manifest", ".tbs"):
+                    with open(rel + out, "rb") as f:
+                        self.assertIn(digest, f.read(), out)
+                self.assertEqual([], glob.glob(os.path.join(fw, "*.sign-*")))
+                p = self._make("suit-tbs", "image-tbs", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40,
+                               ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertEqual([], glob.glob(os.path.join(fw, "*.sign-*")))
+
+    def test_the_kept_image_is_never_written_through_a_link(self):
+        # Review #1659 round 14: a symbolic link at the step's kept name is
+        # replaced by the copy, never followed to the file it names.
+        victim = os.path.join(self.build, "victim")
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                with open(victim, "wb") as f:
+                    f.write(b"not the image")
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                os.makedirs(fw, exist_ok=True)
+                link = os.path.join(fw, "trusted-firmware.sign-4242-suit-tbs.bin")
+                if os.path.lexists(link):
+                    os.remove(link)
+                os.symlink(victim, link)
+                self._make("suit-tbs", _BOARD, v, "IMAGE_VERSION=1", "SUIT_MAKE_PID=4242",
+                           "SOURCE_COMMIT=" + "1" * 40)
+                with open(victim, "rb") as f:
+                    self.assertEqual(b"not the image", f.read())
+                self.assertFalse(os.path.lexists(link))
 
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses

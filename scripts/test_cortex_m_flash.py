@@ -72,12 +72,14 @@ PRINT = "tfw-print-%: ; @echo $($*)"
 
 def slot(board):
     """The board's application slot as (base, size): [FWHASH_BASE, FWHASH_BASE
-    + FWHASH_SIZE), the region size-check holds the HEX to (mk/firmware.mk)."""
+    + FW_SLOT_SIZE), the region size-check and flash hold the HEX to
+    (mk/firmware.mk): FWHASH_SIZE less the boot trailer on a board with a
+    tfw-boot row (review #1659 round 14)."""
     p = subprocess.run(["make", "-s", "--no-print-directory", "--eval", PRINT, "tfw-print-FWHASH_BASE",
-                        "tfw-print-FWHASH_SIZE", f"BOARD={board}"],
+                        "tfw-print-FW_SLOT_SIZE", f"BOARD={board}"],
                        cwd=REPO, capture_output=True, text=True, check=False)
     if p.returncode != 0:
-        raise AssertionError(f"make print FWHASH_BASE FWHASH_SIZE: {p.stderr}")
+        raise AssertionError(f"make print FWHASH_BASE FW_SLOT_SIZE: {p.stderr}")
     base, size = p.stdout.split()
     return int(base, 0), int(size, 0)
 
@@ -175,7 +177,9 @@ class TestDryRun(Bench):
                 self.assertIn(f"for f in build/records/{board}-SN1-*.flash.bin; do", out)
                 self.assertIn(f"[ \"$(stat -c %s \"$f\")\" -eq {b['total']} ] && sha256sum -c --status \"$f.sha256\"", out)
                 self.assertIn("make board-record BOARD=" + board + " CM_PROBE_SERIAL=SN1", out)
-                self.assertIn(f"arm-none-eabi-objcopy -I ihex -O binary {hex_of(board)} {binfile}", out)
+                self.assertIn(f"python3 -B scripts/fwhash.py --base {b['app']} --size {slot(board)[1]} "
+                              f"--write-image {binfile} {hex_of(board)}", out)
+                self.assertNotIn("objcopy", out)
                 self.assertIn(b["write"].format(bin=binfile), out)
                 self.assertIn(b["readback"].format(bin=binfile), out)
                 self.assertIn(f"cmp {binfile} {binfile}.readback", out)
@@ -323,6 +327,36 @@ class TestSlotCheck(Bench):
                 self.assertIn(f"does not fit the application slot of {board}", r.stdout)
                 self.assertNotIn("REFUSED", r.stderr)
                 self.assertEqual(self.calls(), [])
+
+    def test_flash_writes_the_bytes_the_slot_check_held(self):
+        # Review #1659 round 14: the bytes programmed are fwhash.py's image
+        # of the HEX, as size-check and provenance-one take it: from the
+        # slot's base, a gap read as erased flash (0xFF). objcopy -O binary
+        # started at the first record and filled a gap with 0x00, so this
+        # image would have gone to the slot's base shifted by 16 bytes.
+        board = "stm32h573i-dk"
+        base, _ = slot(board)
+        data = bytes(range(1, 33))
+        rec = self.make("board-record", f"BOARD={board}", "CM_PROBE_SERIAL=SN1",
+                        f"CM_RECORD_DIR={self.records}")
+        self.assertEqual(rec.returncode, 0, rec.stderr)
+        content = (intel_hex(base + 16, data[:16]) + intel_hex(base + 48, data[16:])).encode("ascii")
+        content = content.replace(b":00000001FF\n", b"", 1)
+        r = self.flash(board, "CM_PROBE_SERIAL=SN1", content=content)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(os.path.join(self.tmp, "fw-" + board, "trusted-firmware.bin"), "rb") as f:
+            self.assertEqual(f.read(), b"\xff" * 16 + data[:16] + b"\xff" * 16 + data[16:])
+
+    def test_a_hex_in_the_boot_trailer_stops_flash(self):
+        # Review #1659 round 14: the slot's last TFW_BOOT_TRAILER_LEN (128)
+        # bytes are the boot trailer, not the application's.
+        board = "stm32h573i-dk"
+        base, size = slot(board)
+        r = self.flash(board, "CM_PROBE_SERIAL=SN1",
+                       content=intel_hex(base + size, bytes(1)).encode("ascii"))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(f"does not fit the application slot of {board}", r.stdout)
+        self.assertEqual(self.calls(), [])
 
 
 class TestRecordWriteRestore(Bench):

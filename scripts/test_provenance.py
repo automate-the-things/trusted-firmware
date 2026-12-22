@@ -73,32 +73,41 @@ def build_manifest(hex_text, board="atmega328p", *make_vars):
     tier = TIERS[board]
     with tempfile.TemporaryDirectory() as tmp:
         target = os.path.join(tmp, "fw")
-        with open(target + ".hex", "w", encoding="ascii") as f:
-            f.write(hex_text)
+        # The ELF first: a build converts the ELF it linked, so its HEX is
+        # never the older file (provenance-one refuses that pair).
         with open(target + ".elf", "wb") as f:
             f.write(b"\x7fELF not an image")
-        tools = {}
-        for name, body in (("size", FAKE_SIZE), ("cc", FAKE_CC)):
-            tools[name] = os.path.join(tmp, name)
-            with open(tools[name], "w", encoding="ascii") as f:
-                f.write(body)
-            os.chmod(tools[name], 0o755)
-        rel = os.path.join(tmp, "release")
-        run = subprocess.run(
-            ["make", "-s", "--no-print-directory", "-C", _ROOT,
-             "-o", target + ".elf", "-o", target + ".hex",
-             "provenance-one", f"BOARD={board}", f"CRYPTO={tier}",
-             f"TARGET={target}", f"REL_DIR={rel}", "SOURCE_COMMIT=0000000",
-             f"ARCH_SIZE={tools['size']}", f"ARCH_CC={tools['cc']}",
-             "ARCH_RAM_USED=echo 7", *make_vars],
-            capture_output=True, text=True, check=False)
+        with open(target + ".hex", "w", encoding="ascii") as f:
+            f.write(hex_text)
+        run = provenance(tmp, target, board, *make_vars)
         if run.returncode != 0:
             raise AssertionError(f"make provenance-one: rc={run.returncode}\n"
                                  f"{run.stdout}{run.stderr}")
+        rel = os.path.join(tmp, "release")
         with open(os.path.join(rel, f"{board}-{tier}.json"), encoding="utf-8") as f:
             manifest = json.load(f)
         with open(os.path.join(rel, f"{board}-{tier}.bin"), "rb") as f:
             return manifest, f.read()
+
+
+def provenance(tmp, target, board="atmega328p", *make_vars):
+    """make provenance-one over target's .elf and .hex, with the fake size
+    and compiler in tmp, publishing into tmp/release."""
+    tools = {}
+    for name, body in (("size", FAKE_SIZE), ("cc", FAKE_CC)):
+        tools[name] = os.path.join(tmp, name)
+        with open(tools[name], "w", encoding="ascii") as f:
+            f.write(body)
+        os.chmod(tools[name], 0o755)
+    return subprocess.run(
+        ["make", "-s", "--no-print-directory", "-C", _ROOT,
+         "-o", target + ".elf", "-o", target + ".hex",
+         "provenance-one", f"BOARD={board}", f"CRYPTO={TIERS[board]}",
+         f"TARGET={target}", f"REL_DIR={os.path.join(tmp, 'release')}",
+         "SOURCE_COMMIT=0000000",
+         f"ARCH_SIZE={tools['size']}", f"ARCH_CC={tools['cc']}",
+         "ARCH_RAM_USED=echo 7", *make_vars],
+        capture_output=True, text=True, check=False)
 
 
 def make_value(board, var, *make_vars):
@@ -154,6 +163,53 @@ class ProvenanceMeasurement(unittest.TestCase):
     def test_a_malformed_hex_writes_no_manifest(self):
         with self.assertRaises(AssertionError):
             build_manifest(GAP_HEX.replace(":00000001FF\n", ""))
+
+
+class ProvenanceSnapshot(unittest.TestCase):
+    """Review #1659 round 14: a version 1 or 2 build holds no image lock, so
+    another build of the image directory can replace the ELF or the HEX
+    while provenance-one reads them; the manifest's fields are one build's."""
+
+    ELF = b"\x7fELF this build's"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = self._tmp.name
+        self.addCleanup(self._tmp.cleanup)
+        self.target = os.path.join(self.tmp, "fw")
+        self.rel = os.path.join(self.tmp, "release")
+        with open(self.target + ".elf", "wb") as f:
+            f.write(self.ELF)
+        with open(self.target + ".hex", "w", encoding="ascii") as f:
+            f.write(NO_GAP_HEX)
+
+    def test_every_field_is_read_from_one_snapshot(self):
+        # The measurement step is where the other build lands: it replaces
+        # both files as provenance-one reads the HEX.
+        hook = os.path.join(self.tmp, "fwhash")
+        with open(hook, "w", encoding="ascii") as f:
+            f.write(f"""#!/bin/sh
+printf 'another build' > '{self.target}.elf'
+printf ':00000001FF\\n' > '{self.target}.hex'
+exec python3 -B '{os.path.join(_HERE, "fwhash.py")}' "$@"
+""")
+        os.chmod(hook, 0o755)
+        run = provenance(self.tmp, self.target, "atmega328p", "FWHASH=" + hook)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        with open(os.path.join(self.rel, "atmega328p-atecc608a.json"), encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual(m["elf_sha256"], hashlib.sha256(self.ELF).hexdigest())
+        self.assertEqual(m["hex_sha256"], hashlib.sha256(NO_GAP_HEX.encode()).hexdigest())
+        self.assertEqual(m["fwhash_sha256"], NO_GAP_MEASUREMENT)
+
+    def test_an_elf_newer_than_its_hex_publishes_nothing(self):
+        # Another build linked a new ELF after this one's HEX was written.
+        st = os.stat(self.target + ".hex")
+        os.utime(self.target + ".elf", ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+        run = provenance(self.tmp, self.target)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("are not one build's image", run.stdout + run.stderr)
+        self.assertEqual([n for n in os.listdir(self.rel) if not n.startswith(".")], [])
 
 
 class SlotBoard(unittest.TestCase):
