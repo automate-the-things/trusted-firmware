@@ -223,7 +223,7 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 keepmode "$$tb" "$$rel.bin"; keepmode "$$tj" "$$rel.json"; \
 	 rm -f "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"$(foreach k,$(REL_SIGN_KEEP),; \
 	 tk=$$(mktemp '$(k).XXXXXX') && cp -f "$$rel.bin" "$$tk" && mv -fT "$$tk" '$(k)' || \
-	   { rm -f "$$tk"; echo "provenance: cannot keep the image for signing at $(k)"; exit 1; })
+	   { rm -f "$$tk"; $(SUIT_SIGN_DROP); echo "provenance: cannot keep the image for signing at $(k)"; exit 1; })
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
 

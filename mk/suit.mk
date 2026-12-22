@@ -10,10 +10,10 @@ SUIT_EMIT_SRCS := tools/suit-emit/main.c tools/suit-emit/emit.c src/crypto/sha25
 SUIT_OUT       := $(REL_DIR)/$(REL_NAME)
 
 $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_profile.h include/tfw/config.h
-	@mkdir -p $(dir $@)
+	@mkdir -p $(dir $@) || { $(SUIT_SIGN_DROP); exit 1; }
 	@$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wconversion \
 	   -Iinclude -Isrc/crypto -Itools/suit-emit -I$(BOARD_DIR) \
-	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ $(SUIT_EMIT_SRCS)
+	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ $(SUIT_EMIT_SRCS) || { $(SUIT_SIGN_DROP); exit 1; }
 
 # Under ALIAS_UCCS_V3=1, outside the image's lock, suit-tbs and image-tbs run again under it
 # (mk/firmware.mk): the release .bin provenance-one writes and the bytes they sign are one build's.
@@ -31,7 +31,11 @@ $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_pr
 # Each step has a copy of its own (SUIT_SIGN_IMAGE of the step's name, review #1659 round 14):
 # provenance-one runs once in a make, so `make suit-tbs image-tbs` keeps one copy for each
 # step it was asked for, and the first step to end removes only its own. A step that fails
-# removes every copy this make kept, since make runs no further step.
+# removes every copy this make kept, since make runs no further step; so does a
+# prerequisite of a step that fails after provenance-one kept them (review
+# #1685): the signing tools' compiles and image-seal-row inherit the step's
+# REL_SIGN_KEEP and drop every copy when they fail, and provenance-one drops
+# those it kept when a later copy fails.
 SUIT_MAKE_PID      := $(shell echo $$PPID)
 SUIT_SIGN_IMAGE     = $(TARGET).sign-$(SUIT_MAKE_PID)-$(1).bin
 SUIT_SIGN_KEEP      = $(foreach g,$(sort $(1) $(filter suit-tbs image-tbs,$(MAKECMDGOALS))),$(call SUIT_SIGN_IMAGE,$(g)))
@@ -81,16 +85,16 @@ IMAGE_SEAL_ROW  := $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 
 $(IMAGE_SEAL_BIN): $(IMAGE_SEAL_SRCS) tools/image-seal/seal.h boot/boot_image.h include/tfw/boot.h \
                    src/core/suit.h $(BOARD_DIR)/board_profile.h include/tfw/config.h
-	@mkdir -p $(dir $@)
+	@mkdir -p $(dir $@) || { $(SUIT_SIGN_DROP); exit 1; }
 	@$(HOST_CC) -std=c11 -O1 -Wall -Wextra -Werror -Wconversion \
 	   -Iinclude -Iboot -Isrc/core -Isrc/crypto -Isrc/proto -Itools/image-seal -I$(BOARD_DIR) \
-	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ $(IMAGE_SEAL_SRCS)
+	   -DTFW_BOARD_HEADER='"board_profile.h"' -o $@ $(IMAGE_SEAL_SRCS) || { $(SUIT_SIGN_DROP); exit 1; }
 
 image-seal-row:
 	@if [ -z "$(IMAGE_SEAL_ROW)" ]; then \
 	  echo "image-seal: $(BOARD) has no tfw-boot row in mk/boot.mk's BOOT_SUPPORTED;"; \
 	  echo "  nothing on it reads a trailer, so no image is sealed for it."; \
-	  exit 1; \
+	  $(SUIT_SIGN_DROP); exit 1; \
 	fi
 
 ifeq ($(ALIAS_V3_OUTER),)

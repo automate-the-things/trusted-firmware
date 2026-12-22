@@ -11,6 +11,7 @@ probe, no network.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -168,20 +169,28 @@ class Bench(unittest.TestCase):
 
 class TestDryRun(Bench):
     def test_flash_lines(self):
+        # Review #1685: flash programs the image size-check held, named for
+        # the make's process id, never the HEX read again.
         for board, b in BOARDS.items():
             with self.subTest(board=board):
                 r = self.make("flash", f"BOARD={board}", "CM_PROBE_SERIAL=SN1", "-o", hex_of(board), dry=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
                 out = r.stdout
+                m = re.search(re.escape(hex_of(board)[:-4]) + r"\.flash\.held-[0-9]+\.bin", out)
+                self.assertIsNotNone(m, out)
+                held = m.group(0)
                 binfile = '"$img"'
-                self.assertIn(f'img=$(mktemp --suffix=.bin "{hex_of(board)[:-4]}.flash.XXXXXX")', out)
+                self.assertIn(f"img='{held}'", out)
+                self.assertIn(f"th=$(mktemp '{held}.XXXXXX')", out)
+                self.assertIn(f"python3 -B scripts/fwhash.py --base {b['app']} --size {slot(board)[1]} "
+                              f'--write-image "$th" {hex_of(board)}', out)
+                self.assertIn(f"mv -fT \"$th\" '{held}'", out)
                 self.assertIn(f"command -v {b['tool']} >/dev/null", out)
                 self.assertIn(f"for f in build/records/{board}-SN1-*.flash.bin; do", out)
                 self.assertIn(f"[ \"$(stat -c %s \"$f\")\" -eq {b['total']} ] && sha256sum -c --status \"$f.sha256\"", out)
                 self.assertIn("make board-record BOARD=" + board + " CM_PROBE_SERIAL=SN1", out)
-                self.assertIn(f"python3 -B scripts/fwhash.py --base {b['app']} --size {slot(board)[1]} "
-                              f"--write-image {binfile} {hex_of(board)}", out)
                 self.assertNotIn("objcopy", out)
+                self.assertNotIn("mktemp --suffix=.bin", out)
                 self.assertIn(b["write"].format(bin=binfile), out)
                 self.assertIn(b["readback"].format(bin=binfile), out)
                 self.assertIn(f"cmp {binfile} {binfile}.readback", out)
@@ -373,6 +382,49 @@ class TestSlotCheck(Bench):
         with open(other, "rb") as f:
             self.assertEqual(f.read(), b"another flash's image")
         self.assertEqual([], [n for n in os.listdir(fw) if ".flash." in n])
+
+    def test_flash_programs_the_image_size_check_held(self):
+        # Review #1685: another build of the image directory replaces the HEX
+        # after this make's size-check held it (here a sha256sum on PATH that
+        # swaps it when the flash recipe's record guard checks a record, after
+        # size-check); flash
+        # programs the bytes size-check held, never the other build's, and
+        # the held image is gone when the run ends.
+        board = "stm32h573i-dk"
+        base, _ = slot(board)
+        rec = self.make("board-record", f"BOARD={board}", "CM_PROBE_SERIAL=SN1",
+                        f"CM_RECORD_DIR={self.records}")
+        self.assertEqual(rec.returncode, 0, rec.stderr)
+        fw, hexfile = self.image(board)
+        other = os.path.join(self.tmp, "other.hex")
+        with open(other, "w", encoding="ascii") as f:
+            f.write(intel_hex(base, b"another build's image"))
+        shim = os.path.join(self.bin, "sha256sum")
+        with open(shim, "w", encoding="utf-8") as f:
+            f.write(f"#!/bin/sh\n[ \"$1\" != -c ] || cp '{other}' '{hexfile}'\nexec {shutil.which('sha256sum')} \"$@\"\n")
+        os.chmod(shim, 0o755)
+        r = self.make("flash", f"BOARD={board}", f"FW_DIR={fw}", "-o", hexfile,
+                      f"CM_RECORD_DIR={self.records}", "CM_PROBE_SERIAL=SN1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(hexfile, encoding="ascii") as f:
+            self.assertIn(intel_hex(base, b"another build's image"), f.read(), "the HEX was not replaced")
+        with open(self.env["FAKE_MEM"], encoding="utf-8") as f:
+            written = bytes.fromhex(json.load(f)[str(base)])
+        self.assertEqual(written, bytes(range(256)) * 4)
+        self.assertEqual([], [n for n in os.listdir(fw) if ".flash." in n])
+
+    def test_flash_without_a_held_image_writes_nothing(self):
+        # Review #1685: a flash whose size-check held no image (here skipped
+        # with -o) is refused before any write, never falls back to the HEX.
+        board = "stm32h573i-dk"
+        rec = self.make("board-record", f"BOARD={board}", "CM_PROBE_SERIAL=SN1",
+                        f"CM_RECORD_DIR={self.records}")
+        self.assertEqual(rec.returncode, 0, rec.stderr)
+        before = self.calls()
+        r = self.flash(board, "CM_PROBE_SERIAL=SN1", "-o", "size-check")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("size-check held no image", r.stderr)
+        self.assertEqual(self.calls(), before)
 
     def test_a_hex_in_the_boot_trailer_stops_flash(self):
         # Review #1659 round 14: the slot's last TFW_BOOT_TRAILER_LEN (128)

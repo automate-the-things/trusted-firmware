@@ -515,6 +515,22 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertNotEqual(got[0][0], got[1][0], "an object-specific specs edit kept the tag-id")
         self.assertEqual(got[0][0], got[2][0])
 
+    def test_a_legacy_build_writes_no_specs_list(self):
+        # Review #1685: only the v3 identity reads a flags stamp's specs list
+        # (STAMP.specs), so a version 1 or 2 build, which holds no image
+        # lock, writes none and leaves one it finds as it is.
+        v = "ALIAS_UCCS_V3=0"
+        fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+        self._make("firmware", _BOARD, v)
+        found = [os.path.join(r, n) for r, _, names in os.walk(fw) for n in names if n.endswith(".specs")]
+        self.assertEqual([], found)
+        planted = os.path.join(fw, "src", "main.cflags.specs")
+        with open(planted, "w") as f:
+            f.write("a v3 build's list\n")
+        self._make("firmware", _BOARD, v)
+        with open(planted) as f:
+            self.assertEqual("a v3 build's list\n", f.read())
+
     def test_the_locale_does_not_move_the_tag_id(self):
         # Review #1645 round 4 item 5: the probe link and the tool version
         # queries run under LC_ALL=C. Tools that translate their banner and
@@ -1726,6 +1742,65 @@ class AliasV3BuildTest(unittest.TestCase):
                 with open(rel + ".suit-manifest", "rb") as f:
                     self.assertIn(digest, f.read())
                 self.assertEqual([], glob.glob(os.path.join(fw, "*.sign-*")))
+
+    def test_provenance_one_and_a_signing_step_publish_once(self):
+        # Review #1685: under ALIAS_UCCS_V3=1 the release goals asked for run
+        # in one make under the lock, so `make provenance-one suit-tbs`
+        # publishes once and the step signs that publication; one make each
+        # ran provenance-one a second time for the step.
+        log = os.path.join(self.build, "fwhash.log")
+        shim = os.path.join(self.build, "fwhash_count.py")
+        with open(shim, "w") as f:
+            f.write("import os, subprocess, sys\n"
+                    "if '--write-image' in sys.argv:\n"
+                    "    open(%r, 'a').write('measured\\n')\n"
+                    "sys.exit(subprocess.run([sys.executable, '-B', %r] + sys.argv[1:]).returncode)\n"
+                    % (log, os.path.join(_REPO, "scripts", "fwhash.py")))
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                self._make("firmware", _BOARD, v)
+                if os.path.exists(log):
+                    os.remove(log)
+                self._make("provenance-one", "suit-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                           "SOURCE_COMMIT=" + "1" * 40, "FWHASH=python3 -B " + shim)
+                with open(log) as f:
+                    self.assertEqual(1, len(f.read().splitlines()), "the image was published twice")
+                with open(rel + ".bin", "rb") as f:
+                    digest = hashlib.sha256(f.read()).digest()
+                with open(rel + ".suit-manifest", "rb") as f:
+                    self.assertIn(digest, f.read())
+                self.assertEqual([], glob.glob(os.path.join(fw, "*.sign-*")))
+
+    def test_a_failed_signing_prerequisite_leaves_no_kept_image(self):
+        # Review #1685: provenance-one asked for first keeps each step's
+        # image; a step prerequisite that fails after it (here the signing
+        # tool's compile) removes them, so no kept image outlives the make.
+        cc = os.path.join(self.build, "fail-cc")
+        with open(cc, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "case \"$*\" in *suit-emit*|*image-seal*) echo 'no tool' >&2; exit 1;; esac\n"
+                    "exec cc \"$@\"\n")
+        os.chmod(cc, 0o755)
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            rel = self._release(v)
+            fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+            self._make("firmware", _BOARD, v)
+            for goal in ("suit-tbs", "image-tbs"):
+                with self.subTest(v3=v3, goal=goal):
+                    shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
+                    if os.path.exists(rel + ".bin"):
+                        os.remove(rel + ".bin")
+                    p = self._make("provenance-one", goal, _BOARD, v, "IMAGE_VERSION=1",
+                                   "SOURCE_COMMIT=" + "1" * 40, "HOST_CC=" + cc, ok=False)
+                    self.assertNotEqual(0, p.returncode)
+                    self.assertIn("no tool", p.stderr)
+                    self.assertTrue(os.path.exists(rel + ".bin"), "provenance-one did not publish")
+                    self.assertEqual([], glob.glob(os.path.join(fw, "*.sign-*")),
+                                     "the failed prerequisite left the kept image")
 
     def test_the_kept_image_is_never_written_through_a_link(self):
         # Review #1659 round 14: a symbolic link at the step's kept name is
