@@ -59,6 +59,38 @@ class DigestsTest(unittest.TestCase):
             file_digests.digests(["@" + loop])
         self.assertEqual(1, file_digests.main(["@" + loop]))
 
+    def test_a_payload_name_holding_an_equals_sign(self):
+        # Review #1659 round 14: objcopy splits NAME=FILE at the first "=",
+        # so FILE may hold one; the file it reads is digested in each form.
+        data = self._file("a=b.bin", "three")
+        want = (hashlib.sha256(b"three").hexdigest(), data)
+        for words in (["--add-section=.x=" + data], ["--add-section", ".x=" + data],
+                      ["--update-section=.x=" + data], ["--add-sec", ".x=" + data]):
+            with self.subTest(words=words):
+                self.assertEqual([want], file_digests.digests(words))
+
+    def test_only_a_file_an_option_reads_is_an_input(self):
+        # Review #1659 round 14: the program, a launcher, an operand, an
+        # option's non-file value and a file objcopy writes (--dump-section)
+        # are no input, even where the word names an existing file.
+        prog = self._file("objcopy", "#!/bin/sh\n")
+        out = self._file("out.bin", "old output")
+        ihex = self._file("ihex", "a file named like a value")
+        sym = self._file("sym", "a file named like a symbol")
+        words = ["env", prog, "-O", ihex, "--dump-section", ".x=" + out,
+                 "--dump-section=.y=" + out, "--strip-symbol", sym, "--weaken", sym,
+                 "--pad-to", "0x10", "--", "--strip-symbols=" + sym]
+        self.assertEqual([], file_digests.digests(words))
+        self.assertEqual([(hashlib.sha256(b"a file named like a symbol").hexdigest(), sym)],
+                         file_digests.digests(["--strip-symbols", sym]))
+
+    def test_a_file_an_option_names_that_cannot_be_read_fails(self):
+        missing = os.path.join(self.d, "missing.bin")
+        for words in (["--add-section", ".x=" + missing], ["--keep-symbols=" + missing],
+                      ["--add-section", ".x"], ["--strip-symbols"]):
+            with self.subTest(words=words):
+                self.assertEqual(1, file_digests.main(words))
+
 
 if __name__ == "__main__":
     unittest.main()
