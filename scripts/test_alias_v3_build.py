@@ -494,10 +494,26 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertEqual(self._hex(clean), seen[1][0],
                          "the incremental build is not the clean one after a specs edit")
         self.assertEqual(self._built_tag_id(clean), seen[1][1])
-        # Review #1659 (finding not held): a specs file only uECC.o's own
-        # flags read moves the tag-id through uECC.o's bytes, which the
-        # identity digests (--object), so it moves with the image.
         self.assertNotEqual(seen[0][1], seen[1][1], "an object-specific specs edit kept the tag-id")
+
+    def test_an_object_specific_specs_file_moves_the_tag_id_by_its_bytes(self):
+        # Review #1665: a specs file only uECC.o's own flags read is digested
+        # by its bytes, as the template's and the link's are, so an edit that
+        # leaves uECC.o's bytes as they were still moves the tag-id.
+        spec = os.path.join(self.build, "uecc.specs")
+        base = (_BOARD, "ALIAS_UCCS_V3=1", "ARCH_UECC_CFLAGS=-specs=" + spec)
+        d = self._make("firmware-dir", *base).stdout.strip()
+        obj = os.path.join(d, "src", "third_party", "micro-ecc", "uECC.o")
+        got = []
+        for value in ("1", "2", "1"):
+            with open(spec, "w") as f:
+                f.write("*cc1:\n+ -DTFW_TEST_UNUSED_SPEC=%s\n\n" % value)
+            tag_id = self._tag_id(*base[2:])
+            with open(obj, "rb") as f:
+                got.append((tag_id, f.read()))
+        self.assertEqual(got[0][1], got[1][1], "the unused -D changed uECC.o")
+        self.assertNotEqual(got[0][0], got[1][0], "an object-specific specs edit kept the tag-id")
+        self.assertEqual(got[0][0], got[2][0])
 
     def test_the_locale_does_not_move_the_tag_id(self):
         # Review #1645 round 4 item 5: the probe link and the tool version
@@ -1669,6 +1685,25 @@ class AliasV3BuildTest(unittest.TestCase):
                 p = self._make("suit-tbs", "image-tbs", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40,
                                ok=False)
                 self.assertNotEqual(0, p.returncode)
+                self.assertEqual([], glob.glob(os.path.join(fw, "*.sign-*")))
+
+    def test_provenance_one_asked_for_first_keeps_the_signing_image(self):
+        # Review #1669: provenance-one named as a goal before a signing step
+        # runs first, as a goal of its own; it still keeps the step's image,
+        # so `make provenance-one suit-tbs` signs the bytes it published.
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                if os.path.exists(rel + ".suit-manifest"):
+                    os.remove(rel + ".suit-manifest")
+                self._make("provenance-one", "suit-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                           "SOURCE_COMMIT=" + "1" * 40)
+                with open(rel + ".bin", "rb") as f:
+                    digest = hashlib.sha256(f.read()).digest()
+                with open(rel + ".suit-manifest", "rb") as f:
+                    self.assertIn(digest, f.read())
                 self.assertEqual([], glob.glob(os.path.join(fw, "*.sign-*")))
 
     def test_the_kept_image_is_never_written_through_a_link(self):
