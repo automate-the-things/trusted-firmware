@@ -17,6 +17,19 @@ endif
 ifeq ($(wildcard mk/arch/$(ARCH).mk),)
 $(error $(BOARD) says ARCH := $(ARCH) but mk/arch/$(ARCH).mk does not exist; known: $(basename $(notdir $(wildcard mk/arch/*.mk))))
 endif
+# The size readings size-check and provenance-one take (review #1661).
+# Each parser checks what the size tool printed before it sums anything:
+# SIZE_FLASH_USED wants berkeley's text/data header and one row of numbers;
+# SIZE_RAM_IN (an ELF, the SRAM's first address, one past its last) wants
+# the section/size/addr header, at least one section row of a name and two
+# numbers, and the Total line, which must be the sum of every row (review
+# #1659 round 12: a table missing a row is refused, not summed short).
+# Anything else, a blank output included, exits
+# non-zero and prints nothing, so a caller under pipefail refuses it instead
+# of recording 0 or a sum of empty fields.
+SIZE_FLASH_USED = $(ARCH_SIZE) --format=berkeley $(1) | awk 'NR == 1 { h = ($$1 == "text" && $$2 == "data") } NR == 2 { ok = h && $$1 ~ /^[0-9]+$$/ && $$2 ~ /^[0-9]+$$/; v = $$1 + $$2 } END { if (NR != 2 || !ok) exit 1; print v }'
+SIZE_RAM_IN = $(ARCH_SIZE) -A -d $(1) | awk -v lo=$(2) -v hi=$(3) '$$1 == "section" && $$2 == "size" && $$3 == "addr" && !h { h = 1; next } h && !t && $$1 == "Total" { t = 1; if (NF != 2 || $$2 !~ /^[0-9]+$$/) bad = 1; tv = $$2; next } h && !t && NF { if (NF != 3 || $$2 !~ /^[0-9]+$$/ || $$3 !~ /^[0-9]+$$/) bad = 1; else { n++; a += $$2; if ($$3 + 0 >= lo + 0 && $$3 + 0 < hi + 0) s += $$2 } } END { if (bad || !h || !t || !n || a != tv + 0) exit 1; print s + 0 }'
+
 include mk/arch/$(ARCH).mk
 
 # Where this architecture's register-level code lives.
@@ -368,7 +381,12 @@ ROW_FEATURE_SUFFIX := $(if $(strip $(BOARD_FEATURES_ON)),-$(subst $() ,-,$(shell
 # name could also end in: a v3 image and a v1 image never share a directory.
 ALIAS_UCCS_V3 ?= 0
 FW_CLAIMS  := $(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3/)
-FW_VARIANT := $(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(APP_SUFFIX)$(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)
+# An application's name may itself hold a hyphen and a word a later suffix
+# spells (demo-uecc0), so in a version 3 variant the application is the last
+# component: everything after its -app- is its name, and every build option
+# is named before it (review #1659). A version 1 variant keeps its path.
+FW_VARIANT_POST := $(if $(filter 1,$(MEASURE_SOFT_CSR)),-csr,)$(ID_SUFFIX)
+FW_VARIANT := $(CRYPTO)$(if $(filter 1,$(PROVISION)),-prov,)$(if $(filter 1,$(ETH)),-eth-$(ETH_CHIP),)$(if $(filter 1,$(DHCP)),-dhcp,)$(if $(filter 1,$(ETH_MAC)),-ethmac,)$(STAGE_SUFFIX)$(AB_SUFFIX)$(ROW_FEATURE_SUFFIX)$(if $(filter 1,$(ALIAS_UCCS_V3)),$(FW_VARIANT_POST)$(APP_SUFFIX),$(APP_SUFFIX)$(FW_VARIANT_POST))
 FW_DIR     := $(BUILD_DIR)/$(BOARD)/$(FW_CLAIMS)$(FW_VARIANT)
 TARGET     := $(FW_DIR)/trusted-firmware
 # Version 3's build-written headers (below) and the name its tag-id is drawn
@@ -562,12 +580,49 @@ ALIAS_V3_COMMA    := ,
 ALIAS_V3_FLAG_VARS := FW_CFLAGS FW_LDFLAGS TFM_NS_LIBS APP_FW_CFLAGS FW_HEX_FLAGS
 ALIAS_V3_AT_VARS   = $(strip $(foreach v,$(ALIAS_V3_FLAG_VARS),$(if $(findstring @,$($(v))),$(v))))
 ALIAS_V3_LD_FILES  = $(wildcard $(filter %.ld,$(subst $(ALIAS_V3_COMMA), ,$(FW_LDFLAGS))))
+# The GCC specs files the compile and the link read (review #1645 round 7):
+# the driver reads them before it runs the linker, so the probe link's trace
+# never names them, yet a link-only spec (an AVR relaxation) changes the image.
+# Each is the file the driver itself names as read (SPECS_READ, -###) in each
+# invocation: the link's, the template's compile and the application's (review
+# #1661), so a -B search directory, a %include inside a specs file and the
+# driver's own device-specs are all covered, and each is digested by its bytes,
+# named by its path under the toolchain's root (ref_coswid.toolchain_root of the
+# driver's install directory, passed as --input-root toolchain=ROOT, review
+# #1659), never by its install path: the same toolchain at two paths gives one
+# tag-id (review #1661 round 9). A specs file outside every root is named by
+# its position in the order the driver reads them (ref_coswid.file_key), so
+# two of one name that swap their contents move the tag-id (review #1659).
+# The identity's tools text holds, beside the --version texts, the digests of
+# the driver, objcopy and the programs the driver runs (lto1, lto-wrapper,
+# collect2, ld) by content, so one replaced in place with the same --version
+# text moves the tag-id as it moves the image it measures (review #1661 round
+# 9). The driver and objcopy are each every program their command names
+# (TOOL_DIGESTS, review #1659): a launcher (ccache, env) and the tool it runs.
+# The files objcopy reads through its command and FW_HEX_FLAGS (an
+# --add-section or --update-section FILE; FILE_DIGESTS, review #1659 round
+# 13) are in the tools text by their digests too, never their paths: an edit
+# to one changes the image, so it moves the tag-id.
+# Each program the driver runs is the one the link runs (review #1659): asked
+# of the driver with every option the link passes it, FW_LDFLAGS and
+# TFM_NS_LIBS (a -B prefix in either), a bare name it answers resolved through
+# PATH; one the build runs that cannot be found
+# (collect2 and ld always, lto1 and lto-wrapper under -flto) fails the build.
+# A bare -specs or --specs, whose file is the next word, is refused.
+ALIAS_V3_SPEC_FLAGS = $(FW_CFLAGS) $(FW_LDFLAGS) $(TFM_NS_LIBS) $(APP_FW_CFLAGS)
+ALIAS_V3_SPECS_BARE = $(filter -specs --specs,$(ALIAS_V3_SPEC_FLAGS))
 ALIAS_V3_PATHLESS  = $(subst $(CURDIR),.,$(subst $(abspath $(BUILD_DIR)),build,$(if $(APP_ABS),$(subst $(APP_ABS),app,$(1)),$(1))))
+# A tool's command is named by its program's file name (review #1659): the
+# program itself is in the identity by its digest (the tools text), so the
+# same toolchain named by two absolute paths, or by one and through PATH,
+# gives one tag-id. The recipe names the rest of the text's paths under the
+# toolchain's root as toolchain/... .
+ALIAS_V3_TOOL      = $(notdir $(firstword $(1))) $(wordlist 2,$(words $(1)),$(1))
 ALIAS_V3_IDENTITY  = version=$(value VERSION) app=$(APP_NAME) \
   appref=$(if $(APP_NAME),$(APP_EVIDENCE_REF)) \
-  cflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
-  ldflags=$(call ALIAS_V3_PATHLESS,$(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)) \
-  hex=$(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
+  cflags=$(call ALIAS_V3_PATHLESS,$(call ALIAS_V3_TOOL,$(ARCH_CC)) $(filter-out -I$(ALIAS_V3_ID_DIR),$(FW_CFLAGS))) \
+  ldflags=$(call ALIAS_V3_PATHLESS,$(call ALIAS_V3_TOOL,$(ARCH_CC)) $(FW_LDFLAGS) $(TFM_NS_LIBS)) \
+  hex=$(call ALIAS_V3_TOOL,$(ARCH_OBJCOPY)) $(FW_HEX_FLAGS)
 # The normal build produces the pair: the image and its reference (mk/release.mk).
 # One image directory has one build at a time (review #1645 item 3): a build
 # with another VERSION or APP_EVIDENCE_REF writes the same header, objects, HEX
@@ -597,8 +652,8 @@ ALIAS_V3_LOCKED_MAKE = TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts
   '$(ALIAS_V3_LOCK)' $(MAKE) --no-print-directory
 ifneq ($(TFW_ALIAS_V3_LOCKED),$(ALIAS_V3_LOCK))
 ALIAS_V3_OUTER := 1
-.PHONY: firmware coswid-ref flash provenance-one size-check
-firmware coswid-ref flash provenance-one size-check:
+.PHONY: firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs
+firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs:
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 $(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) firmware
@@ -707,18 +762,84 @@ $(FW_DIR)/src/crypto/mcxn94x/provider_els.o: FW_CFLAGS += -I$(HAL_DIR)/mcxn94x
 # rewritten only when its text changes, and it is a normal prerequisite, so a
 # changed flag (F_CPU, a micro-ecc option) recompiles the objects it reaches
 # and an incremental build equals a clean one. The flags reach the stamp through
-# the environment, never a shell's quotes.
+# the environment, never a shell's quotes. A stamp whose target sets
+# STAMP_SPECS (the names of the flag variables its tool runs with) also holds
+# the digest of every GCC specs file the driver reads with those flags (review
+# #1661): a specs file edited in place (a -D in a *cpp spec) changes no flag's
+# text, yet it changes what the objects compile to. One whose target sets
+# STAMP_TOOL (a command) also holds the digest of the file that command
+# resolves to (review #1661), so a tool replaced in place at the same path
+# (objcopy) rewrites the stamp; of a multiword command (a launcher such as
+# ccache or env before the tool), every program it names (TOOL_DIGESTS). One
+# that sets STAMP_FILES (the names of variables holding a tool's command and
+# flags) holds the digest of every file those words name (FILE_DIGESTS,
+# review #1659 round 12): objcopy reads --add-section NAME=FILE's FILE and an
+# @FILE's options, which its flags' text does not change when they do.
 define FLAGS_STAMP
 @mkdir -p $(dir $@)
-@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_STAMP_FLAGS" > "$$t" && \
+@t=$$(mktemp $@.XXXXXX) && \
+ { { printf '%s\n' "$$TFW_STAMP_FLAGS" && $(if $(STAMP_SPECS),$(call SPECS_DIGESTS,$(STAMP_SPECS)),:) && \
+     $(if $(STAMP_TOOL),$(call TOOL_DIGESTS,tool,$(STAMP_TOOL)),:) && \
+     $(if $(STAMP_FILES),$(call FILE_DIGESTS,$(foreach v,$(STAMP_FILES),$($(v)))),:); } > "$$t" || \
+   { rm -f "$$t"; echo "$@: could not identify $(or $(STAMP_TOOL),the GCC driver's specs files)" >&2; exit 1; }; } && \
  if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+endef
+# $(call SPECS_READ,VARS): a shell command printing, one per line, each GCC
+# specs file the driver reads when it runs with the flags of the variables
+# VARS: the -specs= and --specs files, those their %include lines name, and the
+# driver's own (AVR's device-specs), each as the driver resolved it (-B, its
+# prefixes, the working directory). The driver names them under -### (review
+# #1661), which runs nothing; the command fails when the driver does (a specs
+# file it cannot read).
+define SPECS_READ
+( o=$$(LC_ALL=C $(ARCH_CC) $(foreach v,$(1),$($(v))) -### -x c /dev/null -o /dev/null 2>&1) || { printf '%s\n' "$$o" >&2; exit 1; }; while IFS= read -r l; do case "$$l" in "Reading specs from "*) printf '%s\n' "$${l#Reading specs from }";; esac; done <<< "$$o" )
+endef
+# $(call TOOL_DIGESTS,LABEL,COMMAND): a shell command printing "LABEL DIGEST"
+# for the file each word of COMMAND that names a program resolves to (review
+# #1659): a multiword command's launcher (ccache, env) and the program it runs
+# are both digested, never the launcher alone. A word that is an option or an
+# assignment (VAR=value), or that names no file, is skipped; a command that
+# names no program at all fails. Only the digest is printed, never the path.
+# Each program is found by the PATH the command runs it with (review #1659
+# round 12): a PATH=DIRS word before the first program, or among env's own
+# words, sets it, as the shell and env do; env -i, env - and env -u PATH clear
+# it, so a later program named without a slash is refused, and env -S and
+# env -C, whose lookup the make cannot follow, are refused. An env option is
+# read as one before a word is taken for an assignment (review #1659 round
+# 13), so --chdir=DIR, --split-string=... and --unset=PATH are seen, short
+# options are read letter by letter (-iC, -vuPATH), and the program env runs
+# must resolve to a file: one it cannot find fails, never leaving env alone
+# digested.
+define TOOL_DIGESTS
+( set -f; n=0; P=$$PATH; u=; e=; s=; q=; for w in $(2); do if [ -n "$$q" ]; then [ "$$q" != u ] || [ "$$w" != PATH ] || u=1; q=; continue; fi; case "$$w" in PATH=*) if [ -z "$$s" ] || [ -n "$$e" ]; then P=$${w#PATH=}; u=; fi; continue;; -*) [ -n "$$e" ] || continue; case "$$w" in -|-i|--ignore-environment|--unset=PATH) u=1;; --unset) q=u;; --argv0) q=a;; --chdir|--chdir=*|--split-string|--split-string=*) echo "cannot find the program of $(1): $(2): env's $$w is not followed" >&2; exit 1;; --*) ;; *) o=$${w#-}; while [ -n "$$o" ]; do c=$${o:0:1}; o=$${o:1}; case "$$c" in i) u=1;; u) if [ -n "$$o" ]; then [ "$$o" != PATH ] || u=1; else q=u; fi; o=;; a) [ -n "$$o" ] || q=a; o=;; C|S) echo "cannot find the program of $(1): $(2): env's $$w is not followed" >&2; exit 1;; esac; done;; esac; continue;; *=*) continue;; esac; case "$$w" in */*) ;; *) [ -z "$$u" ] || { echo "cannot find the program of $(1): $(2) runs $$w with no PATH" >&2; exit 1; };; esac; p=$$(PATH=$$P; command -v "$$w") || p=; case "$$p" in */*) [ -f "$$p" ] || p=;; *) p=;; esac; if [ -z "$$p" ]; then [ -z "$$e" ] || { echo "cannot find the program of $(1): $(2): env runs $$w, which names no program file" >&2; exit 1; }; continue; fi; s=1; case "$$w" in env|*/env) e=1;; *) e=;; esac; d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' '$(1)' "$${d%% *}"; n=$$((n+1)); done; [ "$$n" -gt 0 ] || { echo "cannot find the program of $(1): $(2)" >&2; exit 1; } )
+endef
+# $(call FILE_DIGESTS,WORDS): the sha256sum of each file a word of WORDS
+# names: the word itself, the word after a leading @, or what follows its
+# first or its last "=" (--add-section NAME=FILE, --strip-symbols=FILE); an
+# @FILE's own words likewise, eight files deep at most, split as the tool
+# splits them (scripts/file_digests.py, libiberty's buildargv; review #1659
+# round 13): quotes group and a backslash escapes, so a quoted name with a
+# space is the one file objcopy reads, not two words that name none.
+define FILE_DIGESTS
+( set -f; python3 -B scripts/file_digests.py $(1) )
+endef
+# $(call SPECS_DIGESTS,VARS): the sha256sum of each file SPECS_READ names.
+define SPECS_DIGESTS
+( l=$$( $(call SPECS_READ,$(1)) ) || exit 1; [ -z "$$l" ] || while IFS= read -r f; do sha256sum "$$f" || exit 1; done <<< "$$l" )
 endef
 # Under ALIAS_UCCS_V3=1 outside the image directory's lock, the objects and
 # every stamp are built by the rules below FW_LDFLAGS_STAMP's, under it.
 ifeq ($(ALIAS_V3_OUTER),)
 .PRECIOUS: $(FW_DIR)/%.cflags
+# Under ALIAS_UCCS_V3=1 each object's own flags are held to the identity's
+# refusal of a response file before it compiles (review #1645 round 7): the
+# stamp sees the flags the object really compiles with (uECC.o's
+# FW_UECC_CFLAGS, ARCH_UECC_CFLAGS among them), which the id header's check,
+# in its own target's context, does not.
 $(FW_DIR)/%.cflags: export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_CFLAGS)
+$(FW_DIR)/%.cflags: STAMP_SPECS = FW_CFLAGS
 $(FW_DIR)/%.cflags: FORCE
+	$(if $(and $(filter 1,$(ALIAS_UCCS_V3)),$(findstring @,$(FW_CFLAGS))),$(error ALIAS_UCCS_V3=1: $(@:.cflags=.o): an "@" (a response file) in the flags it compiles with: a response file's options reach the compiler, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
 	$(FLAGS_STAMP)
 endif
 
@@ -736,7 +857,9 @@ FW_CC_PWD := PWD=/proc/self/cwd
 # (a mixed image, or an LTO link that fails where a clean build passes). This
 # stamp holds what the driver says of itself (-v, under LC_ALL=C) and the
 # digests of the driver and of the programs it runs (cc1, lto1, lto-wrapper,
-# collect2, where it names a file), and it is rewritten only when that text
+# collect2, where it names a file), of every program a multiword ARCH_CC
+# names (TOOL_DIGESTS, review #1659 round 12: the driver behind env or
+# ccache, not the launcher alone), and it is rewritten only when that text
 # changes: every firmware and application object depends on it, so another
 # compiler rebuilds them all and the same one rebuilds none.
 FW_CC_ID := $(FW_DIR)/compiler.id
@@ -744,12 +867,12 @@ ifeq ($(ALIAS_V3_OUTER),)
 $(FW_CC_ID): FORCE
 	@mkdir -p $(dir $@)
 	@t=$$(mktemp $@.XXXXXX) && \
-	 { LC_ALL=C $(ARCH_CC) -v 2>&1; \
-	   for p in "$$(command -v $(firstword $(ARCH_CC)))" \
-	            $$(for n in cc1 cc1plus lto1 lto-wrapper collect2; do \
+	 { { LC_ALL=C $(ARCH_CC) -v 2>&1; \
+	     $(call TOOL_DIGESTS,cc,$(ARCH_CC)) && \
+	     for p in $$(for n in cc1 cc1plus lto1 lto-wrapper collect2; do \
 	                 LC_ALL=C $(ARCH_CC) -print-prog-name=$$n 2>/dev/null; done); do \
-	     if [ -f "$$p" ]; then sha256sum "$$p"; fi; \
-	   done; } > "$$t" && \
+	       if [ -f "$$p" ]; then sha256sum "$$p"; fi; \
+	     done; } > "$$t" || { rm -f "$$t"; echo "$@: cannot find the compiler $(ARCH_CC) runs" >&2; exit 1; }; } && \
 	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
 
 $(FW_DIR)/%.o: %.c $(FW_DIR)/%.cflags $(FW_CC_ID)
@@ -784,12 +907,16 @@ $(APP_FW_CONFIG): FORCE
 # command line's), so without it a changed flag would keep the old objects.
 # The compiler (ARCH_CC) is in it too, as in the firmware objects' stamps
 # (review #1645 round 4). The flags reach the stamp through the environment,
-# never a shell's quotes.
-$(APP_FW_CFLAGS_STAMP): export TFW_APP_FW_CFLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
+# never a shell's quotes. Like the firmware objects' stamps, it holds the
+# digests of the GCC specs files the driver reads with them (review #1661).
+$(APP_FW_CFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(APP_FW_CFLAGS)
+$(APP_FW_CFLAGS_STAMP): STAMP_SPECS = APP_FW_CFLAGS
+# Under ALIAS_UCCS_V3=1 the application's flags are held to the identity's
+# refusal of a response file here, before any application object compiles
+# (review #1661), as each firmware object's are in its own stamp.
 $(APP_FW_CFLAGS_STAMP): FORCE
-	@mkdir -p $(dir $@)
-	@t=$$(mktemp $@.XXXXXX) && printf '%s\n' "$$TFW_APP_FW_CFLAGS" > "$$t" && \
-	 if cmp -s "$$t" $@; then rm -f "$$t"; else mv -f "$$t" $@; fi
+	$(if $(and $(filter 1,$(ALIAS_UCCS_V3)),$(findstring @,$(APP_FW_CFLAGS))),$(error ALIAS_UCCS_V3=1: APP_FW_CFLAGS: an "@" (a response file) in the flags the application's objects compile with: a response file's options reach the compiler, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
+	$(FLAGS_STAMP)
 
 $(APP_FW_OBJS): $(FW_DIR)/app/%.o: $(APP_ABS)/%.c $(APP_FW_CFLAGS_STAMP) $(FW_CC_ID)
 	@mkdir -p $(dir $@)
@@ -801,9 +928,22 @@ endif
 
 # The link's own flags the same way: a changed link flag relinks.
 FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
+# And the HEX's conversion (review #1645 round 7): objcopy and its flags, on
+# every claims version, so a changed FW_HEX_FLAGS converts the ELF again and
+# `make flash` never programs the previous conversion. The stamp holds the
+# digest of the objcopy executable too (review #1661), so one replaced in
+# place at the same path converts it again.
+FW_HEX_FLAGS_STAMP := $(FW_DIR)/hex.flags
 ifeq ($(ALIAS_V3_OUTER),)
 $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
+$(FW_LDFLAGS_STAMP): STAMP_SPECS = FW_LDFLAGS TFM_NS_LIBS
 $(FW_LDFLAGS_STAMP): FORCE
+	$(FLAGS_STAMP)
+$(FW_HEX_FLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_OBJCOPY) $(FW_HEX_FLAGS)
+$(FW_HEX_FLAGS_STAMP): STAMP_SPECS =
+$(FW_HEX_FLAGS_STAMP): STAMP_TOOL = $(ARCH_OBJCOPY)
+$(FW_HEX_FLAGS_STAMP): STAMP_FILES = ARCH_OBJCOPY FW_HEX_FLAGS
+$(FW_HEX_FLAGS_STAMP): FORCE
 	$(FLAGS_STAMP)
 else
 # Outside the image directory's lock (review #1645 round 5), an object or a
@@ -815,7 +955,7 @@ $(FW_DIR)/%.o: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 $(FW_DIR)/%.cflags: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $@
-$(FW_CC_ID) $(FW_LDFLAGS_STAMP) $(APP_FW_CONFIG) $(APP_FW_CFLAGS_STAMP): FORCE
+$(FW_CC_ID) $(FW_LDFLAGS_STAMP) $(FW_HEX_FLAGS_STAMP) $(APP_FW_CONFIG) $(APP_FW_CFLAGS_STAMP): FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 endif
 
@@ -835,6 +975,7 @@ $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_ID_H): export TFW_ALIAS_V3_TAG_NAME = $(ALIAS_V3_TAG_NAME)
 $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.cflags) FORCE \
                   | $(ALIAS_V3_LAYOUT_H)
+	$(if $(ALIAS_V3_SPECS_BARE),$(error ALIAS_UCCS_V3=1: $(ALIAS_V3_SPECS_BARE) with its file as the next word: name the specs file in the same word (-specs=FILE), so the identity can digest it))
 	$(if $(ALIAS_V3_AT_VARS),$(error ALIAS_UCCS_V3=1: $(ALIAS_V3_AT_VARS): an "@" (a response file) in these flags: a response file's options reach the compiler or the linker, but only its name reaches the tag-id, so two builds that differ in it would share one; pass the options themselves))
 	@mkdir -p $(dir $@)
 	@set -e; work=$$(mktemp -d $(ALIAS_V3_ID_DIR)/inputs.XXXXXX); trap 'rm -rf "$$work"' EXIT; \
@@ -845,18 +986,42 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	   $(ALIAS_V3_ID_OBJS) $(TFM_NS_LIBS) > "$$work/link" 2>&1 || \
 	   { echo "the probe link of $(ALIAS_V3_ID_H) failed:" >&2; cat "$$work/link" >&2; exit 1; }; \
 	 { LC_ALL=C $(ARCH_CC) --version; LC_ALL=C $(ARCH_OBJCOPY) --version; } > "$$work/tools"; \
+	 { $(call TOOL_DIGESTS,cc,$(ARCH_CC)) && $(call TOOL_DIGESTS,objcopy,$(ARCH_OBJCOPY)); } >> "$$work/tools" || \
+	   { echo "$@: cannot find the driver or the objcopy the build runs" >&2; exit 1; }; \
+	 hexin=$$( $(call FILE_DIGESTS,$(ARCH_OBJCOPY) $(FW_HEX_FLAGS)) ) || \
+	   { echo "$@: cannot digest the files objcopy reads through FW_HEX_FLAGS" >&2; exit 1; }; \
+	 [ -z "$$hexin" ] || while read -r d _; do printf 'hexinput %s\n' "$${d#\\}"; done <<< "$$hexin" >> "$$work/tools"; \
+	 for n in lto1 lto-wrapper collect2 ld; do \
+	   p=$$(LC_ALL=C $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS) -print-prog-name=$$n 2>/dev/null) || p=; \
+	   case "$$p" in */*) ;; ?*) p=$$(command -v "$$p") || p=;; esac; \
+	   if [ ! -f "$$p" ]; then \
+	     case $$n in lto1|lto-wrapper) $(if $(findstring -flto,$(FW_LDFLAGS) $(TFM_NS_LIBS)),,continue);; esac; \
+	     echo "$@: cannot find the $$n the build runs" >&2; exit 1; \
+	   fi; \
+	   d=$$(sha256sum "$$p") || exit 1; printf '%s %s\n' "$$n" "$${d%% *}" >> "$$work/tools"; \
+	 done; \
+	 tcinst=$$(LC_ALL=C $(ARCH_CC) -print-search-dirs) || exit 1; \
+	 tcinst=$$(while IFS= read -r l; do case "$$l" in "install: "*) printf '%s' "$${l#install: }";; esac; done <<< "$$tcinst"); \
+	 [ -n "$$tcinst" ] || { echo "$@: $(firstword $(ARCH_CC)) names no install directory" >&2; exit 1; }; \
+	 tcroot=$$(python3 -B -c 'import sys; sys.path.insert(0, "scripts"); import ref_coswid; print(ref_coswid.toolchain_root(sys.argv[1]))' "$$tcinst") || exit 1; \
+	 if [ "$$tcroot" != / ]; then export TFW_ALIAS_V3_IDENTITY="$${TFW_ALIAS_V3_IDENTITY//"$$tcroot"\//toolchain/}"; fi; \
+	 list=$$( { $(call SPECS_READ,FW_LDFLAGS TFM_NS_LIBS) && $(call SPECS_READ,FW_CFLAGS) \
+	   $(if $(APP_FW_OBJS),&& $(call SPECS_READ,APP_FW_CFLAGS)); } ) || \
+	   { echo "$@: $(firstword $(ARCH_CC)) could not read its specs files" >&2; exit 1; }; \
+	 specs=(); while IFS= read -r f; do [ -z "$$f" ] || specs+=(--identity-file "$$f"); done <<< "$$list"; \
 	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
-	   --input-root obj=$(FW_DIR) --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
+	   --input-root obj=$(FW_DIR) --input-root toolchain="$$tcroot" \
+	   --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
 	   --link-trace "$$work/link" --link-tmp "$$work" --tools "$$work/tools" \
 	   $(addprefix --object ,$(ALIAS_V3_ID_OBJS)) \
-	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES))
+	   $(addprefix --identity-file ,$(ALIAS_V3_LD_FILES)) "$${specs[@]}"
 endif
 
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.
 FW_HEX_FLAGS := -O ihex -R .eeprom
 ifeq ($(ALIAS_V3_OUTER),)
-$(TARGET).hex: $(TARGET).elf
+$(TARGET).hex: $(TARGET).elf $(FW_HEX_FLAGS_STAMP)
 	@$(ARCH_OBJCOPY) $(FW_HEX_FLAGS) $< $@
 endif
 
@@ -944,19 +1109,43 @@ ifeq ($(ALIAS_V3_OUTER),)
 # this image's. It removes only what version 3's rules write (the reference,
 # the id header and the layout header, review #1645 round 4), then their
 # directory if nothing else is in it: a file the build did not make stays.
-# The locked v3 make shares this rule and keeps its own.
+# The locked v3 make shares this rule and keeps its own. The headers'
+# directory is entered only when it is a directory and not a symbolic link,
+# and only a regular file is removed in it (review #1645 round 7): a link
+# there would take the removal to files outside the image directory. Each
+# removal that fails fails the build (review #1661), so it never says "built"
+# beside a stale reference; only a headers directory left holding another
+# file is let be.
 firmware: $(TARGET).hex size-check
-	$(if $(filter 1,$(ALIAS_UCCS_V3)),,@rm -f $(TARGET).coswid $(ALIAS_V3_ID_H) $(ALIAS_V3_LAYOUT_H) && \
-	 { rmdir $(ALIAS_V3_ID_DIR) 2>/dev/null || true; })
+	$(if $(filter 1,$(ALIAS_UCCS_V3)),,@set -e; rm -f $(TARGET).coswid; \
+	 d='$(ALIAS_V3_ID_DIR)'; if [ -d "$$d" ] && [ ! -L "$$d" ]; then \
+	   for h in "$$d/alias_v3_id.h" "$$d/alias_v3_layout.h"; do \
+	     if [ -f "$$h" ] && [ ! -L "$$h" ]; then rm -f "$$h"; fi; \
+	   done; \
+	   rmdir "$$d" 2>/dev/null || [ -n "$$(ls -A "$$d")" ] || \
+	     { echo "firmware: cannot remove the empty $$d" >&2; exit 1; }; \
+	 fi)
 	@echo "built $(TARGET).hex"
 endif
 
 ## size-check: fail the build when an image exceeds its board's budget
 ifeq ($(ALIAS_V3_OUTER),)
-size-check: $(TARGET).elf
-	@flash=$$($(ARCH_SIZE) --format=berkeley $< | awk 'NR==2{print $$1+$$2}'); \
-	 ram=$$($(call ARCH_RAM_USED,$<)); \
-	 case "$$flash$$ram" in ''|*[!0-9]*) echo "size-check: cannot measure $<"; exit 1;; esac; \
+# Each reading is checked on its own, and a size tool that fails fails it
+# (pipefail, review #1645 round 7): a failed reading with no output beside
+# digits from the other is refused, never compared as an empty operand.
+# The HEX, the image flash programs and provenance-one measures, is held to
+# the application slot (review #1659 round 12): its conversion can add or
+# pad bytes the ELF's reading never counts, so scripts/fwhash.py (itself,
+# never a FWHASH a release run substitutes) reads it over [FWHASH_BASE,
+# FWHASH_BASE + FWHASH_SIZE) and refuses a byte outside it.
+size-check: $(TARGET).elf $(TARGET).hex
+	@set -o pipefail; \
+	 python3 -B scripts/fwhash.py --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex > /dev/null || \
+	   { echo "size-check: $(TARGET).hex does not fit the application slot of $(BOARD)"; exit 1; }; \
+	 flash=$$($(call SIZE_FLASH_USED,$<)) || flash=; \
+	 ram=$$($(call ARCH_RAM_USED,$<)) || ram=; \
+	 case "$$flash" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $<"; exit 1;; esac; \
+	 case "$$ram" in ''|*[!0-9]*) echo "size-check: cannot measure the RAM of $<"; exit 1;; esac; \
 	 printf '%-12s flash %6s / %-6s (%2d%% of part)   ram %5s / %-5s (%2d%% of part)\n' \
 	   "$(BOARD)" "$$flash" "$(FLASH_BUDGET)" "$$((100*flash/$(FLASH_TOTAL)))" \
 	   "$$ram" "$(RAM_BUDGET)" "$$((100*ram/$(RAM_TOTAL)))"; \

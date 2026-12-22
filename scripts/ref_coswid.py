@@ -76,16 +76,22 @@ def input_key(path, roots=()):
     """The name a build input is digested under: relative to a named root
     (NAME/rel, the application's directory as app/), else to the checkout
     (the working directory), else its absolute path, so two checkouts of one
-    tree in two directories name each file alike."""
+    tree in two directories name each file alike. Where roots nest (the
+    image directory inside the checkout, a checkout inside the toolchain's
+    root) the innermost names the file (review #1659), so no root's own
+    install path decides which name a file gets."""
     p = os.path.abspath(path)
-    for name, root in roots:
+    best = None
+    for name, root in list(roots) + [(None, os.getcwd())]:
         root = os.path.abspath(root)
-        if p.startswith(root + os.sep):
-            return name + "/" + os.path.relpath(p, root)
-    cwd = os.getcwd()
-    if p.startswith(cwd + os.sep):
-        return os.path.relpath(p, cwd)
-    return p
+        if os.path.dirname(root) == root:
+            continue  # the file system's root names nothing: every path is under it
+        if p.startswith(root + os.sep) and (best is None or len(root) > len(best[1])):
+            best = (name, root)
+    if best is None:
+        return p
+    rel = os.path.relpath(p, best[1])
+    return rel if best[0] is None else best[0] + "/" + rel
 
 
 _LD_OPENED = re.compile(r"^(?:attempt to open (.+) succeeded|opened script file (.+))$")
@@ -157,6 +163,34 @@ def read_link_input(path):
     return data
 
 
+def toolchain_root(install):
+    """The toolchain's root from the driver's install directory (gcc
+    -print-search-dirs' "install:", ROOT/LIB/gcc/TARGET/VERSION): ROOT, the
+    directory the whole toolchain moves with; the install directory itself
+    where it is not of that form. mk/firmware.mk passes it to --id-header as
+    --input-root toolchain=ROOT."""
+    parts = os.path.normpath(os.path.abspath(install)).split(os.sep)
+    if len(parts) >= 5 and parts[-3] == "gcc":
+        return os.sep.join(parts[:-4]) or os.sep
+    return os.sep.join(parts) or os.sep
+
+
+def file_key(path, roots=(), position=0):
+    """The name an identity file is digested under: input_key's within the
+    checkout or a named root (the toolchain's root as toolchain=ROOT,
+    toolchain_root, so its install path never reaches the tag-id: the file's
+    bytes do, review #1661 round 9); any other file (a specs file in a
+    directory of its own, a header outside the checkout) by its position
+    among such files, in the order given, and its file name, as
+    external/N/NAME (review #1659): two such files of one name that swap
+    their contents, or their order (the order the driver applies them),
+    move the tag-id."""
+    key = input_key(path, roots)
+    if not os.path.isabs(key):
+        return key
+    return f"external/{position}/{os.path.basename(key)}"
+
+
 def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), linked=()):
     """The build's tag name: name, then a SHA-256 over the build's identity
     text, then each file in ordered (the image's compiled objects, in link
@@ -183,20 +217,30 @@ def build_tag_name(name, identity, files=(), roots=(), skip=(), ordered=(), link
                  + len(data).to_bytes(4, "big") + data)
     skip_names = {os.path.basename(p) for p in skip}
     skip = {os.path.abspath(p) for p in skip}
-    keyed = {}
+    entries = {}
+    external = 0
     for path in files:
         gone = not os.path.exists(path) and os.path.basename(path) in skip_names
-        if os.path.abspath(path) not in skip and not gone:
-            keyed.setdefault(input_key(path, roots), path)
-    for key in sorted(keyed):
-        h.update(len(key.encode()).to_bytes(4, "big") + key.encode())
-        try:
-            with open(keyed[key], "rb") as f:
-                data = f.read()
-        except FileNotFoundError:
-            h.update(b"\xff")
-            continue
-        h.update(b"\x00" + len(data).to_bytes(4, "big") + data)
+        # The file is opened by the path as given, as the compiler opened it
+        # (review #1659 round 12): abspath folds "dir/link/../x" to "dir/x"
+        # without following the link, which can name another file. abspath
+        # only names it; one file is digested once, by the file it resolves to.
+        p = os.path.abspath(path)
+        real = os.path.realpath(path)
+        if p not in skip and not gone and real not in entries:
+            try:
+                with open(path, "rb") as f:
+                    data = f.read()
+                rec = b"\x00" + len(data).to_bytes(4, "big") + data
+            except FileNotFoundError:
+                rec = b"\xff"
+            key = file_key(p, roots, external)
+            external += key.startswith("external/")
+            entries[real] = (key, rec)
+    # In name order: a file outside every root is named by its position, so
+    # no host path decides the order and the order given still counts.
+    for key, rec in sorted(entries.values()):
+        h.update(len(key.encode()).to_bytes(4, "big") + key.encode() + rec)
     return f"{name}:{h.hexdigest()}"
 
 
@@ -330,7 +374,10 @@ def write_if_changed(path, data):
     entry itself is checked (lstat), so a symbolic link is refused too, a
     dangling one included (review #1645 round 5): a link to matching bytes
     would publish whatever its referent later holds, and a dangling one is
-    not an absent destination. The read does not follow a link either."""
+    not an absent destination. The read does not follow a link either.
+    The temporary mkstemp makes is mode 0600, so it is given the replaced
+    file's permission bits, or 0o666 less the umask for a new file (review
+    #1655): a replaced reference keeps the read access others had."""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
@@ -345,9 +392,16 @@ def write_if_changed(path, data):
                 return
     except FileNotFoundError:
         pass
+    if st is not None:
+        mode = stat.S_IMODE(st.st_mode)
+    else:
+        umask = os.umask(0)
+        os.umask(umask)
+        mode = 0o666 & ~umask
     fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp",
                                dir=os.path.dirname(path) or ".")
     try:
+        os.fchmod(fd, mode)
         with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.replace(tmp, path)
@@ -468,7 +522,8 @@ def main(argv=None):
                          "(LTO's partitions) are left out")
     ap.add_argument("--tools", metavar="FILE",
                     help="with --id-header: the toolchain's version text (compiler, "
-                         "objcopy), part of the build's identity")
+                         "objcopy) and the digests of the programs it runs, part of the "
+                         "build's identity")
     ap.add_argument("--input-root", action="append", default=[], metavar="NAME=DIR",
                     help="with --id-header: name the inputs under DIR as NAME/...")
     ap.add_argument("--from-header", metavar="FILE",

@@ -24,11 +24,18 @@ PLATBAKE_PROV_ARGS := --serial $(SERIAL) \
                       $(if $(PUBKEY_HASH),--pubkey-hash $(PUBKEY_HASH)) \
                       $(if $(OPERATOR_PUBKEY),--operator-pubkey $(OPERATOR_PUBKEY))
 
-# Rebuilt every time and cheap when nothing changed: go build caches.
+# Rebuilt every time and cheap when nothing changed: go build caches. The output is $@'s absolute
+# path, so an absolute BUILD_DIR is not joined under the tree.
 $(TFWPROV_BIN): FORCE
 	@mkdir -p $(dir $@)
-	@cd $(SDK_DIR) && $(GO) build$(call go-tags,-tags) -o $(CURDIR)/$@ ./cmd/tfwprov
+	@cd $(SDK_DIR) && $(GO) build$(call go-tags,-tags) -o $(abspath $@) ./cmd/tfwprov
 
+# Outside the image directory's lock, under ALIAS_UCCS_V3=1, the generated block and every bake
+# object asked for by its file name are built by a make under the lock (review #1659 round 13),
+# as the bake image is: a make of block.c for another SERIAL outside it could replace the source
+# between a locked bake's generation and its compile, and the image it flashes would carry the
+# other serial. Their own rules (below) are the locked make's, and a build without version 3's.
+ifeq ($(ALIAS_V3_OUTER),)
 # Regenerated on every invocation, because SERIAL and the keys are not in the path, and replaced only when tfwprov's bytes differ, so the same arguments relink nothing, and different ones can never reuse a stale block.
 $(PLATBAKE_GEN)/block.c: $(TFWPROV_BIN) FORCE
 	@if [ -z "$(SERIAL)" ]; then \
@@ -61,17 +68,24 @@ $(PLATBAKE_DIR)/%.o: %.c $(PLATBAKE_SRC_DIR)/bake.h
 $(PLATBAKE_GEN)/block.o: $(PLATBAKE_GEN)/block.c $(PLATBAKE_SRC_DIR)/bake.h
 	@$(ARCH_CC) $(FW_CFLAGS) -I$(PLATBAKE_SRC_DIR) -frandom-seed=$(notdir $<) -c -o $@ $<
 
-ifeq ($(ALIAS_V3_OUTER),)
 $(PLATBAKE_TARGET).elf: $(PLATBAKE_OBJS)
 	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(PLATBAKE_OBJS)
 
 $(PLATBAKE_TARGET).hex: $(PLATBAKE_TARGET).elf
 	@$(ARCH_OBJCOPY) -O ihex -R .eeprom $< $@
 else
+$(PLATBAKE_GEN)/block.c $(PLATBAKE_GEN)/block.o: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+$(PLATBAKE_DIR)/%.o: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
 $(PLATBAKE_TARGET).elf $(PLATBAKE_TARGET).hex &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) $(PLATBAKE_TARGET).hex
 endif
 
+# Outside the image directory's lock, under ALIAS_UCCS_V3=1, both goals run whole under it (review
+# #1645 round 7): the bake image is built and then read (sized, or programmed) by one make holding
+# the lock, so another build for other provisioning inputs cannot replace it between the two.
+ifeq ($(ALIAS_V3_OUTER),)
 ## platform-bake: build the bench image that bakes a platform identity block (BOARD=, SERIAL=)
 platform-bake: $(PLATBAKE_TARGET).hex
 	@$(ARCH_SIZE) $(PLATBAKE_TARGET).elf
@@ -80,6 +94,10 @@ platform-bake: $(PLATBAKE_TARGET).hex
 ## platform-bake-flash: write the bake image through the board's stock bootloader
 platform-bake-flash: $(PLATBAKE_TARGET).hex
 	$(ARCH_FLASH)
+else
+platform-bake platform-bake-flash: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $@
+endif
 
 ## platform-bake-dir: print the directory `platform-bake` builds in, for the flags given (used by scripts/test_build_dirs.py)
 platform-bake-dir:
