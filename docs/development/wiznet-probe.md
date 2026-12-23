@@ -125,7 +125,7 @@ could not be flashed, and the chip is still unknown.
   ```
       71ms "Initializing dosing controller..."
       75ms "\r\nmacByte1: 4\r\n"
-     372ms "MAC: 420003\r\nREST service listening on: 0.0.0.0\r\n"
+     372ms "MAC: <mac>\r\nREST service listening on: 0.0.0.0\r\n"
   ```
 
   Both Optiboot and the old ATmegaBOOT wait for a sync byte for about half a

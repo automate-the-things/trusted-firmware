@@ -120,8 +120,8 @@ keeps the UDS in tfw-boot's region and hands the CDI over in SRAM. `BOOT_SUPPORT
 `mps2-an500:soft:soft:p256-soft:0:1` and the A/B row `:0:1:ab`, which
 `make bootloader-check` builds too.
 
-The sizes of both MPS2 boards' rows, measured by `make bootloader-check` at
-48d85486 with arm-none-eabi-gcc 14.2.1, in `mk/boot.mk` row order
+The sizes of both MPS2 boards' rows, measured by `make bootloader-check` with
+arm-none-eabi-gcc 14.2.1, in `mk/boot.mk` row order
 (`mps2-an505` `:0:0`, `:1:0`, `:0:1`, `:0:1:ab`, then `mps2-an500` `:0:0`,
 `:0:1`, `:0:1:ab`):
 
