@@ -247,6 +247,13 @@
 #ifndef TFW_BOARD_ID
 #define TFW_BOARD_ID   0x00u
 #endif
+/* The board number of the hwmodel claim (259) in the go-xkms EAT profile
+ * (docs/dice-device-identity/eat-profile.md section 3), 1 to 65535; not
+ * TFW_BOARD_ID. 0 is reserved and means "none": a version 3 image of a board
+ * without one does not build (src/caps/alias_tmpl_v3.c). */
+#ifndef TFW_HWMODEL_BOARD
+#define TFW_HWMODEL_BOARD 0x0000u
+#endif
 
 /* The install-time gate OTA_ACTIVATE's manifest check calls
  * (src/core/ota_manifest.c): the SUIT gate, tfw-boot checking the trailer's

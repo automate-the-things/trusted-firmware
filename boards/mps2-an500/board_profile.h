@@ -17,6 +17,7 @@
 
 #define TFW_BOARD_NAME "mps2-an500"
 #define TFW_BOARD_ID   0x42u   /* docs/boards/board-id-registry.md */
+#define TFW_HWMODEL_BOARD 0x0009u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* The ONEWIRE=1 row adds GPIO block 0 as port 2 and its bit 0 as pin 3, the
  * 1-Wire line (board.c, src/hal/cortex-m/mps2/gpio_line.h). */

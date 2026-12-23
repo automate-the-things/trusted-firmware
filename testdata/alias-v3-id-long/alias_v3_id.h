@@ -2,4 +2,4 @@
  * tag name tfw:test:long-version
  * layers fw, app */
 #define TFW_ALIAS_V3_TAG_ID 0x9E,0x82,0xFA,0x70,0x3F,0x7C,0x55,0xBE,0xB4,0x3F,0x1D,0x15,0xF5,0x9C,0xB4,0x00
-#define TFW_ALIAS_V3_SW_VERSION "0.5.1-rc.1+build.20261217.long-vers.39"
+#define TFW_ALIAS_V3_SW_VERSION "0.5.1-rc.1+build.20261217.long-version.0043"

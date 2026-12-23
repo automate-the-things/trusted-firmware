@@ -21,6 +21,7 @@
 
 #define TFW_BOARD_NAME "esp32p4-poe"
 #define TFW_BOARD_ID   0x80u       /* the first id in the ESP32 range */
+#define TFW_HWMODEL_BOARD 0x0006u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* UUIDv5(TFW_SUIT_VENDOR_ID, "esp32p4-poe"): the SUIT class id a manifest for
  * this board names (issue #78). b7535d26-c463-598f-a55f-ecc936e674e1. */

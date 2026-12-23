@@ -27,9 +27,10 @@ const (
 	// project's Private Enterprise Number, a CBOR unsigned integer (ADR
 	// decision 3).
 	oemidPEN = 29377
-	// hwmodelLen is the length of every hwmodel the device writes (ADR
-	// decision 3's size table): exactly 8 bytes.
-	hwmodelLen = 8
+	// hwmodelLen is the length of every hwmodel the device writes: go-xkms's
+	// EAT profile (section 3) names it as 3 bytes, the board number
+	// (big-endian, 0 reserved) then the crypto tier.
+	hwmodelLen = 3
 	// layerFW is the firmware's layer, present in every version-3 set.
 	layerFW = "fw"
 	// layerApp is the application's layer: the application's hash only,
@@ -96,7 +97,7 @@ type DeviceLayerSet struct {
 // eat_profile (265), which only version 2 writes; eat_nonce (10) 32 bytes
 // (whether it is the caller's challenge is the verifier's to check); ueid
 // (256) 17 bytes, the first the RAND type 0x01; oemid is PEN 29377, hwmodel
-// is exactly 8 bytes,
+// is exactly 3 bytes whose board number (the first two) is not 0,
 // the CoSWID carries tag-id, tag-version, software-name, entity and
 // software-version, and the layers include "fw". The set is closed: a claim,
 // CoSWID, entity, evidence or file-entry item the device does not write is
@@ -166,7 +167,10 @@ func (c uccsClaims) deviceLayers() (DeviceLayerSet, error) {
 	}
 	hw, ok := c.claims[claimHWModel].([]byte)
 	if !ok || len(hw) != hwmodelLen {
-		return DeviceLayerSet{}, evidenceErr("hwmodel (259) is not a byte string of exactly 8 bytes")
+		return DeviceLayerSet{}, evidenceErr("hwmodel (259) is not a byte string of exactly 3 bytes")
+	}
+	if hw[0] == 0 && hw[1] == 0 {
+		return DeviceLayerSet{}, evidenceErr("hwmodel (259) names board number 0, which go-xkms reserves")
 	}
 	coswid, err := c.measurementTag()
 	if err != nil {

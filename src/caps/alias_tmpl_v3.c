@@ -155,6 +155,10 @@ _Static_assert(TFW_ALIAS_CLAIMS_OFF_UEID == TFW_UCCS_V3_OFF_UEID
                "the CSR reads version 3's UEID where uccs_v3.c does not put it");
 _Static_assert(TFW_ALIAS_HWMODEL_LEN == TFW_UCCS_V3_HWMODEL_LEN,
                "alias.c's hwmodel is not the claims set's width");
+/* hwmodel's board number is the board profile's TFW_HWMODEL_BOARD, the go-xkms
+ * EAT profile's (section 3). A board without one never sends the reserved 0. */
+_Static_assert(TFW_HWMODEL_BOARD >= 1u && TFW_HWMODEL_BOARD <= 0xFFFFu,
+               "this board has no TFW_HWMODEL_BOARD: a version 3 image needs its go-xkms board number");
 /* Declared []: a short initializer would otherwise be zero-filled to the
  * header's length and pass every size check. */
 _Static_assert(sizeof tfw_alias_tmpl_prefix == TFW_ALIAS_TBS_PREFIX_LEN,

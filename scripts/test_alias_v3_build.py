@@ -2227,9 +2227,9 @@ class AliasV3BuildTest(unittest.TestCase):
                     self.assertIn(version.encode(), f.read())
 
     def test_a_version_the_template_cannot_carry_is_refused(self):
-        # 256 characters pass the claims set's text string's 255; 26 put the
+        # 256 characters pass the claims set's text string's 255; 31 put the
         # software root's [3] in another form than the element's.
-        for version in ("v" * 256, "v" * 26):
+        for version in ("v" * 256, "v" * 31):
             h, p = self._id_header(_BOARD, "ALIAS_UCCS_V3=1", "VERSION=" + version, ok=False)
             self.assertNotEqual(0, p.returncode, version)
             self.assertFalse(os.path.exists(h))
