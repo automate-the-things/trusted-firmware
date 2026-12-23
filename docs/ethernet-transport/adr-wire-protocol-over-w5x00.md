@@ -1,23 +1,14 @@
 # ADR: the wire protocol over a WIZnet W5100 or W5500
 
-> **Status: ACCEPTED** (2026-12-09, owner ruling 1881 TF-1: every plan
-> recommendation that writes nothing permanent is accepted) · Issue: #55 · Scope: trusted-firmware (device
-> and `sdk/go`), go-trusted-platform (device-facing endpoint, seam only)
-> · Last verified: 2026-10-16 for the build selection (Drivers, Transport per
-> image), the Ethernet link and its allow-list, and the `sdk/go` listener,
-> checked against `mk/firmware.mk`, `src/proto/link_eth.c`, `src/net/`,
-> `sdk/go/tcp.go` and `sdk/go/tfwsim/ethernet.go` (its tests are in
-> `sdk/go/tfwsim/fake_test.go`); 2026-10-15 for the rest
+> **Status: ACCEPTED** (owner ruling 1881 TF-1: every plan recommendation
+> that writes nothing permanent is accepted) · Issue: #55 · Scope:
+> trusted-firmware (device and `sdk/go`), go-trusted-platform (device-facing
+> endpoint, seam only) · Last verified: 2026-12-23
 >
-> 2026-10-16: decision 2's table brought in line with the code
-> (`tfw_link_admits`, `src/proto/link_eth.c`): the four `OTA_*` ids, which the
-> OTA ADR's decision 8 admits (#75, #55).
->
-> 2026-12-09: accepted. The 328P budget is answered, option (a) (#55 Q1):
-> its budget is the 28 672-byte application region and its element-tier
-> `ETH=1` image fits. Q-DHCP-1 is answered: the lease is renewed on socket 1,
-> beside the connection, as built. The three defaults the follow-ups left to
-> the owner stay as they are (`docs/plans/55.md`, questions 2 to 5).
+> The 328P budget is answered, option (a) (#55 Q1). Q-DHCP-1 is answered: the
+> lease is renewed on socket 1, beside the connection. The three defaults the
+> follow-ups left to the owner stay as they are (`docs/plans/55.md`, questions
+> 2 to 5).
 
 ## The question
 
@@ -56,8 +47,9 @@ offers a host, and what go-trusted-platform's SPEC needs to say.
 ## Constraints
 
 - No `delay()`; nothing in the transport blocks.
-- No new `#if` outside the whitelisted files; features are chosen by linking whole
-  files.
+- No new `#if` outside the four places
+  ([device-capabilities architecture](../device-capabilities/architecture.md#preprocessor-conditionals-are-confined-to-four-places));
+  features are chosen by linking whole files.
 - The HAL is substituted at link time; no vtable.
 - Command ids, status codes and wire vectors do not change. No provisioning
   vector moves.
@@ -95,7 +87,10 @@ offers a host, and what go-trusted-platform's SPEC needs to say.
   host that owns the device's pins. The Ethernet peer does not receive them and
   does not wait for a BOOT greeting.
 - **A reply owed to a connection that has gone is dropped**, so a dead peer can
-  never hold the transport and starve serial.
+  never hold the transport and starve serial. A reply a connected peer takes
+  none of for `TFW_LINK_ETH_TX_STALL_MS` (2 s, `src/proto/link_eth.h`) closes
+  the connection and is dropped the same way, so a live peer cannot hold it
+  either.
 
 ### 2. Allow-list
 
@@ -112,6 +107,9 @@ The Ethernet link accepts exactly these commands:
 | `0x69` | `OTA_DATA` | Update, added with #75: carries the image bytes into the external store, one chunk at the offset the device expects, under the OTA ADR's decision 8. |
 | `0x6A` | `OTA_END` | Update, added with #75: closes the transfer once every byte arrived; the device checks the staged image against its trailer; under the OTA ADR's decision 8. |
 | `0x6B` | `OTA_STATUS` | Update, added with #75: the staging state and the bytes received, so the control plane can resume; read-only; under the OTA ADR's decision 8. |
+| `0x6D` | `OTA_ACTIVATE` | Update, by ruling 1881 TF-1: takes the staged image, under a held `OTA_AUTH` sent on the same connection. |
+| `0x6E` | `OTA_CONFIRM` | Update, by ruling 1881 TF-1: confirms the image on trial. |
+| `0x6F` | `OTA_AUTH` | Update, by ruling 1881 TF-1: the row key's signature, held only by the connection that sent it. |
 
 - Every other command received on Ethernet is answered with the existing status
   `TFW_ERR_UNKNOWN_CMD` (4) and is never dispatched. That is the answer the device
@@ -151,17 +149,20 @@ The Ethernet link accepts exactly these commands:
 ### 3. Addressing
 
 - **Static, provisioned, in EEPROM.** The MAC, IP, mask, gateway, endpoint IP and
-  endpoint port are a 32-byte network block at EEPROM `0x140`, moved with #231 from
-  `0x0C0`, the first byte after the 192-byte platform block. It carries a magic, a version and a CRC-16
+  endpoint port are a 32-byte network block at EEPROM `0x140` (`TFW_NETCFG_ADDR`,
+  `include/tfw/eth.h`), the first byte after the bootloader's reserved EEPROM
+  (`TFW_BOOT_EE_LEN`, `include/tfw/boot.h`). It carries a magic, a version and a CRC-16
   (the frame CRC). A blank or corrupt block keeps the Ethernet link down; serial
   is unaffected. The block is read at each connection attempt and never held in
   RAM.
 - **Board-independent address.** `0x140` is the same on every board, so a host
-  needs no per-board table. The platform block is not touched, so no
+  needs no per-board table. The reserved region is not touched, so no
   provisioning vector moves.
-- **Written over serial with `EEPROM_WRITE`**, which already permits that range
-  and which the Ethernet link refuses. The network cannot reconfigure the
-  device's addressing; anyone holding the serial port already owns the device.
+- **Written over serial with `EEPROM_WRITE`**, which the Ethernet link refuses.
+  The network cannot reconfigure the device's addressing. On the soft tier
+  anyone holding the serial port already owns the device. On the element tier
+  a write that overlaps the block takes an operator session
+  ([the peer-binding ADR, decision 2](adr-network-peer-binding.md#2-233-gate-the-network-block-on-the-session--b-accepted)).
   `sdk/go` encodes the block. The next connection attempt picks up a new block
   without a reset.
 - **No address in the image.** Nothing under `src/` carries an address, a MAC or
@@ -300,8 +301,9 @@ The Ethernet link accepts exactly these commands:
   socket logic common to both is `src/net/w5x00.c`, written once against those
   primitives. The board's `profile.mk` names its shield's controller
   (`ETH_CHIP`); `make ETH=1` links the link, the socket logic, the network
-  block's reader (`src/net/netcfg.c`) and that one driver file. No vtable, no
-  runtime dispatch.
+  block's reader (`src/net/netcfg.c`), that one driver file and the address
+  source (`src/net/dhcp_none.c`, or `src/net/dhcp.c` with `DHCP=1`). No
+  vtable, no runtime dispatch.
 - **Identity is checked before the chip is trusted, and the wrong chip fails
   closed.** Each driver resets the chip through `MR` and then reads:
   - **W5500:** `VERSIONR` at `0x0039` must read `0x04`.
@@ -343,16 +345,18 @@ The Ethernet link accepts exactly these commands:
 - **Tone.** Each board's tone pin is one the shield uses: D10 (OC2A) on the Mega
   is the chip select, and D11 (OC2A) on the 328P is MOSI. In an Ethernet image
   tone is refused with `TFW_ERR_RESERVED_PIN`, because driving the pin would
-  select the controller or corrupt the bus. This is why Ethernet is not on by
-  default in either image: turning it on removes tone, and that is the owner's
-  call. With the shield fitted, tone is physically unusable in any image.
+  select the controller or corrupt the bus. Turning Ethernet on by default
+  removes tone, so it is the owner's call: the Mega's default image is
+  `ETH=1` (item 48), and the 328P's default image is serial only. With the
+  shield fitted, tone is physically unusable in any image.
 
 ### 5. sdk/go TCP transport
 
 - `tfw.Listen(addr string, opts ...Option) (*Listener, error)` opens a TCP
   listener. `(*Listener).Accept() (*TCPDevice, error)` waits for the next device
-  to connect and returns it as a `*Device` on that connection, with its remote
-  address and a `Close`. `tfw.NewListener(net.Listener, ...)` wraps a listener the
+  to connect and returns the `*Device` on that connection, with its
+  `RemoteAddr` and a `Close`. `(*Listener).Addr` is the address to write into
+  the device's network block as its endpoint. `tfw.NewListener(net.Listener, ...)` wraps a listener the
   caller already owns, such as a TLS-terminating proxy's.
 - The host accepts. It does not dial: the device opens the connection. A
   `TCPDevice` is an ordinary `Device`; the same `Caps`, `Attest`, `AttestCert` and
@@ -361,8 +365,8 @@ The Ethernet link accepts exactly these commands:
 - Who the device is comes from its evidence, never from its address. A host
   identifies the connection by `ATTEST_CERT` or `ATTEST`, verified by go-xkms.
 - `tfw.NetConfig` and its `MarshalBinary` encode the network block, and
-  `(*Device).WriteNetConfig` writes it over serial. Standard library only; the
-  module keeps zero in-house dependencies.
+  `(*Device).WriteNetConfig` writes it over serial. The encoder uses the
+  standard library only; the module keeps zero in-house dependencies.
 
 ### 6. Seam to go-trusted-platform
 
@@ -373,8 +377,9 @@ platform's SPEC needs, in its own words:
 > **device-endpoint-tcp** — The control plane's device-facing TCP endpoint for
 > trusted-firmware devices on Ethernet. It accepts connections the device opens
 > (the device never listens), through `sdk/go`'s `tfw.Listener`, and speaks the
-> trusted-firmware wire frames as the host. It issues only `CAPS`, `ATTEST`,
-> `ATTEST_CERT` and `ATTEST_CSR`, the device's Ethernet allow-list. It identifies
+> trusted-firmware wire frames as the host. It issues only commands on the
+> device's Ethernet allow-list: `CAPS`, `APP_INFO`, `ATTEST`, `ATTEST_CERT`
+> and `ATTEST_CSR` to enrol and attest, and the `OTA_*` commands to update. It identifies
 > the device from its signed, nonce-bound evidence verified through go-quicbaas
 > and go-xkms, never from its source address. It enrols through device-attest-01
 > as for a serial-attached device. The endpoint address and port are what an
@@ -393,7 +398,8 @@ The owner ruled on 2026-10-15 at 16:15Z, verbatim:
 > carry which."
 
 - **Selection is by object list.** `make ETH=1` adds the Ethernet link, the
-  socket logic, the block reader and the board's driver file to the image
+  socket logic, the block reader, the board's driver file and the address
+  source to the image
   (`mk/firmware.mk`); without it the image links no network code. No `#if` in
   logic chooses a transport.
 - **Both links where they fit.** An image that carries Ethernet keeps serial,
@@ -410,7 +416,7 @@ The owner ruled on 2026-10-15 at 16:15Z, verbatim:
 ## The 328P budget
 
 Measured with avr-gcc 14.2.0, element tier (`CRYPTO=atecc608a`), against each
-board's `TFW_FLASH_BUDGET`:
+board's `FLASH_BUDGET` (its `profile.mk`):
 
 | Image | Flash / budget | Free | RAM (budget 1 024) |
 |---|---|---|---|
@@ -426,7 +432,7 @@ is 21 612 / 16 384 bytes of flash and 1 121 / 1 024 of RAM; every row is in
 element-tier Ethernet image is 5 228 bytes over its flash budget and 97 over
 its RAM budget, and does not build.** The options for the owner are:
 
-- **(a) Raise the 328P's flash budget.** `TFW_FLASH_BUDGET` is 16 384, half the
+- **(a) Raise the 328P's flash budget.** `FLASH_BUDGET` was 16 384, half the
   part, a policy gate and not a physical limit: the application region is
   28 672 bytes (32 KB less the 4 KB boot section), and OTA writes in place with
   no staging slot. Cost: none in flash. It spends headroom the gate was set to
