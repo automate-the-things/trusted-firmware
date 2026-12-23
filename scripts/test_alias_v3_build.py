@@ -1978,6 +1978,33 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertIn("image-tbs: not made", p.stderr)
         self.assertFalse(os.path.exists(rel + ".tbs"))
 
+    def test_a_publisher_that_cannot_be_removed_keeps_the_old_manifest(self):
+        # Review #1688: `rm -f publisher manifest` with a directory at the
+        # publisher path failed on it, removed the manifest anyway, and the
+        # run stopped before the renames: the old .bin was left without its
+        # manifest. The publisher is removed in a command of its own first.
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                self._make("firmware", _BOARD, v)
+                name = "." + os.path.basename(rel) + ".publisher"
+                pubs = [os.path.join(fw, name), os.path.join(os.path.dirname(rel), name)]
+                for pub in pubs:
+                    if os.path.lexists(pub):
+                        os.remove(pub)
+                    os.makedirs(os.path.join(pub, "inside"))
+                self._old_pair(rel)
+                p = self._make("provenance-one", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40, ok=False)
+                for pub in pubs:
+                    shutil.rmtree(pub)
+                self.assertNotEqual(0, p.returncode)
+                with open(rel + ".json", "rb") as f:
+                    self.assertEqual(b'{"old": 1}\n', f.read())
+                with open(rel + ".bin", "rb") as f:
+                    self.assertEqual(b"old image\n", f.read())
+
     def test_v3_release_goals_are_asked_for_together(self):
         # Review #1686: under ALIAS_UCCS_V3=1 the release goals run in one
         # locked make, so a goal asked for between two of them would run

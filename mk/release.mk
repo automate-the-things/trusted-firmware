@@ -163,8 +163,9 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# review #1686): mk/suit.mk's signing steps sign the published .bin only
 	@# while it names their make and the .bin's digest, never an
 	@# image read again from a HEX another build may have replaced since, and
-	@# nothing is copied for them. The publisher file is removed before the
-	@# old manifest and written last, as a new file renamed over its name, so
+	@# nothing is copied for them. The publisher file is removed, in a command
+	@# of its own that fails the run (review #1688), before the old manifest is
+	@# touched, and written last, as a new file renamed over its name, so
 	@# a run that fails or is killed between the renames names no publisher,
 	@# and a symbolic link there is replaced, never written through.
 	@# Every reading is taken from one snapshot of the ELF and the HEX (review
@@ -238,7 +239,8 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 regular "$$rel.bin"; regular "$$rel.json"; \
 	 keepmode "$$tb" "$$rel.bin"; keepmode "$$tj" "$$rel.json"; \
 	 [ -n '$(REL_MAKE_ID)' ] || { echo "provenance: this make drew no REL_MAKE_ID: nothing published"; exit 1; }; \
-	 rm -f "$(REL_PUBLISHER)" "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"; \
+	 rm -f -- "$(REL_PUBLISHER)" || { echo "provenance: cannot remove $(REL_PUBLISHER): nothing published"; exit 1; }; \
+	 rm -f -- "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"; \
 	 printf '%s %s\n' '$(REL_MAKE_ID)' "$$fwhash" > "$$tp"; mv -fT "$$tp" "$(REL_PUBLISHER)"
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
