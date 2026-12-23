@@ -1798,7 +1798,7 @@ class AliasV3BuildTest(unittest.TestCase):
         directory, or a temporary file of provenance-one's beside the
         release files: none outlives a make, whatever its result."""
         names = glob.glob(os.path.join(fw, "*.sign-*"))
-        for kind in ("bin", "json", "pub", "src"):
+        for kind in ("bin", "json", "pub", "src", "stage"):
             names += glob.glob(rel + "." + kind + ".*")
         return names
 
@@ -1867,7 +1867,8 @@ class AliasV3BuildTest(unittest.TestCase):
 
     def test_a_step_signs_only_its_own_makes_publication(self):
         # Review #1686: the step signs the published .bin only while the
-        # release name's publisher file names this make and the .bin's
+        # release name's publisher file, kept in the image's build directory
+        # (review #1688), names this make and the .bin's
         # digest. Another make's publication of the same bytes (here the
         # signing tool's compile, after provenance-one, writes another make's
         # id with the .bin's digest) is refused, and a symbolic link at the
@@ -1884,7 +1885,8 @@ class AliasV3BuildTest(unittest.TestCase):
             v = "ALIAS_UCCS_V3=" + v3
             with self.subTest(v3=v3):
                 rel = self._release(v)
-                pub = os.path.join(os.path.dirname(rel), "." + os.path.basename(rel) + ".publisher")
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                pub = os.path.join(fw, "." + os.path.basename(rel) + ".publisher")
                 shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
                 if os.path.exists(rel + ".suit-tbs"):
                     os.remove(rel + ".suit-tbs")
@@ -1902,6 +1904,123 @@ class AliasV3BuildTest(unittest.TestCase):
                 with open(victim, "rb") as f:
                     self.assertEqual(b"not the publisher", f.read())
                 self.assertFalse(os.path.islink(pub))
+
+    def test_a_release_directory_writer_cannot_reset_the_expected_digest(self):
+        # Review #1688: the digest a signing step expects sat in REL_DIR
+        # beside the .bin, so a writer of REL_DIR alone (here the signing
+        # tool's compile, after provenance-one) could replace the .bin and
+        # rewrite every publisher file there with its make id and the new
+        # digest. The expected digest is kept in the image's build
+        # directory: the step refuses the replaced .bin.
+        cc = os.path.join(self.build, "reldir-cc")
+        with open(cc, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "printf 'other build\\n' > \"$TFW_TEST_REL.bin\"\n"
+                    "sum=$(sha256sum < \"$TFW_TEST_REL.bin\"); sum=${sum%% *}\n"
+                    "for p in \"$(dirname \"$TFW_TEST_REL\")\"/.*.publisher; do\n"
+                    "  [ -f \"$p\" ] || continue; id=$(cut -d ' ' -f 1 \"$p\")\n"
+                    "  printf '%s %s\\n' \"$id\" \"$sum\" > \"$p\"\n"
+                    "done\n"
+                    "exec cc \"$@\"\n")
+        os.chmod(cc, 0o755)
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
+                if os.path.exists(rel + ".suit-tbs"):
+                    os.remove(rel + ".suit-tbs")
+                p = self._make("suit-tbs", _BOARD, v, "IMAGE_VERSION=1", "HOST_CC=" + cc,
+                               "SOURCE_COMMIT=" + "1" * 40, ok=False, env={"TFW_TEST_REL": rel})
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("is not this build's image", p.stdout + p.stderr)
+                self.assertFalse(os.path.exists(rel + ".suit-tbs"), "the replaced .bin was signed")
+
+    def test_release_goals_keep_their_order_under_j(self):
+        # Review #1688: under -j the two signing steps, which depend only on
+        # provenance-one and their tools, signed in the order their tools
+        # finished building (here suit-emit's compile is the slower), and a
+        # goal asked for before the release goals could still be running
+        # when provenance-one published. Each runs in the order asked for.
+        cc = os.path.join(self.build, "slow-cc")
+        with open(cc, "w") as f:
+            f.write("#!/bin/sh\ncase \"$*\" in *suit-emit*) sleep 3;; esac\nexec cc \"$@\"\n")
+        os.chmod(cc, 0o755)
+        mark = os.path.join(self.build, "before")
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                self._make("firmware", _BOARD, v)
+                shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
+                for path in (rel + ".suit-tbs", rel + ".tbs", mark):
+                    if os.path.exists(path):
+                        os.remove(path)
+                self._make("-j4", "--eval", "tfw-before: ; @sleep 2; touch '%s'" % mark, "tfw-before",
+                           "provenance-one", "suit-tbs", "image-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                           "SOURCE_COMMIT=" + "1" * 40, "HOST_CC=" + cc)
+                t = {p: os.stat(p).st_mtime_ns for p in (mark, rel + ".json", rel + ".suit-tbs", rel + ".tbs")}
+                self.assertLess(t[mark], t[rel + ".json"], "provenance-one published before the goal before it")
+                self.assertLess(t[rel + ".suit-tbs"], t[rel + ".tbs"], "image-tbs signed before suit-tbs")
+
+    def test_a_skipped_first_release_goal_fails_the_others(self):
+        # Review #1688: only the first v3 release goal asked for has a
+        # recipe; with `-o suit-tbs suit-tbs image-tbs` make took suit-tbs
+        # as made, and image-tbs reported success without a .tbs. A goal
+        # whose make did not run fails.
+        v = "ALIAS_UCCS_V3=1"
+        rel = self._release(v)
+        if os.path.exists(rel + ".tbs"):
+            os.remove(rel + ".tbs")
+        p = self._make("-o", "suit-tbs", "suit-tbs", "image-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                       "SOURCE_COMMIT=" + "1" * 40, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("image-tbs: not made", p.stderr)
+        self.assertFalse(os.path.exists(rel + ".tbs"))
+
+    def test_a_publisher_that_cannot_be_removed_keeps_the_old_manifest(self):
+        # Review #1688: `rm -f publisher manifest` with a directory at the
+        # publisher path failed on it, removed the manifest anyway, and the
+        # run stopped before the renames: the old .bin was left without its
+        # manifest. The publisher is removed in a command of its own first.
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                self._make("firmware", _BOARD, v)
+                name = "." + os.path.basename(rel) + ".publisher"
+                pubs = [os.path.join(fw, name), os.path.join(os.path.dirname(rel), name)]
+                for pub in pubs:
+                    if os.path.lexists(pub):
+                        os.remove(pub)
+                    os.makedirs(os.path.join(pub, "inside"))
+                self._old_pair(rel)
+                p = self._make("provenance-one", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40, ok=False)
+                for pub in pubs:
+                    shutil.rmtree(pub)
+                self.assertNotEqual(0, p.returncode)
+                with open(rel + ".json", "rb") as f:
+                    self.assertEqual(b'{"old": 1}\n', f.read())
+                with open(rel + ".bin", "rb") as f:
+                    self.assertEqual(b"old image\n", f.read())
+
+    def test_a_staging_allocation_that_fails_leaves_nothing(self):
+        # Review #1688: provenance-one set its cleanup after four mktemp
+        # calls, so one that failed left the earlier temporaries beside the
+        # release. Its files are staged in one directory, whose removal is
+        # set the moment it is made.
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                self._make("firmware", _BOARD, v)
+                for kinds in ("pub|src", "stage"):
+                    env = self._shim("mktemp", "for a; do case \"$a\" in %s) exit 1;; esac; done\n"
+                                     "exec \"$REAL\" \"$@\"" % "|".join("*.%s.*" % k for k in kinds.split("|")))
+                    self._make("provenance-one", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40, ok=False, env=env)
+                    self.assertEqual([], self._leftovers(fw, rel), kinds)
 
     def test_v3_release_goals_are_asked_for_together(self):
         # Review #1686: under ALIAS_UCCS_V3=1 the release goals run in one
