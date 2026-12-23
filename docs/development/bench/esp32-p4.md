@@ -592,7 +592,7 @@ with each fact it states.
 
 ### Row 48: flash, layer-0 boot check, wire over Ethernet
 
-Ruling 625 (1): flash our build, run the layer-0 boot check and the wire
+The scope: flash our build, run the layer-0 boot check and the wire
 protocol over Ethernet, and burn no eFuse.
 `ESP_PORT` is the board's `/dev/serial/by-id` path (the lane's only device),
 esptool / espefuse v5.6.0 (pip, in a venv outside the repository). No
@@ -647,8 +647,8 @@ in run 3.
 
 ### Row 48: the wire over Ethernet on VLAN 101
 
-Ruling 644 (3): the board is on the development VLAN, so it takes a static
-address from an untracked overlay (HIL-0 step 2), Infra's assignment. In this
+The board is on the development VLAN, so it takes a static address from an
+untracked overlay (HIL-0 step 2). In this
 record the address is `192.0.2.80/24`, gateway and DNS `192.0.2.1` (RFC 5737
 placeholders for the real values, which stay off the tree). The plan:
 
@@ -708,8 +708,7 @@ the development VLAN.**
 
 ### Row 48: the HAL peripherals with no external wiring
 
-Ruling 625 (1) and CA 581/582: burn no eFuse, record the factory state before
-any write. The peripheral commands are not on the Ethernet allow-list
+The limits: burn no eFuse, and record the factory state before any write. The peripheral commands are not on the Ethernet allow-list
 (`src/proto/link_eth.h`), and the P4's wire is TCP only, so the checks run in
 the image itself: a self-check that runs once in `app_main()` before the wire
 starts, only in a build that sets `CONFIG_TFW_PERIPH_SELFCHECK=y` (default
