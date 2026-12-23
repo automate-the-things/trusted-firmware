@@ -106,10 +106,10 @@ test file.
 |---|---|---|---|---|
 | 1 | S: the claims set carries the firmware's measurement | done | `src/caps/uccs.c`, `src/caps/uccs_v3.c` | `test/unit/test_uccs.c`, `test/unit/test_uccs_v3.c`; `sdk/go/appevidence_test.go: TestApplicationEvidenceWithoutTheClaim` |
 | 2 | S: the claims set carries the application's measurement | done | `src/core/app_runner.c`, `src/caps/uccs.c`, `src/caps/uccs_v3.c` | `sdk/go/appevidence_test.go: TestApplicationEvidenceWithTheClaim`, `TestApplicationEvidenceOnVersion3` |
-| 3 | S: the firmware and the application are separate layers, each with its own measurement, both present when an application runs | done under `ALIAS_UCCS_V3=1` | `src/caps/uccs_v3.c`, `src/caps/alias_tmpl_v3.c` | `test/unit/test_uccs_v3.c`; `sdk/go/appevidence_test.go: TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersReadsTheVersion3Certificates` |
+| 3 | S: the firmware and the application are separate layers, each with its own measurement, both present when an application runs | done under `ALIAS_UCCS_V3=1` | `src/caps/uccs_v3.c`, `src/caps/alias_tmpl_v3.c` | `test/unit/test_uccs_v3.c`, `test/unit/test_csr_v3.c`; `sdk/go/appevidence_test.go: TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersReadsTheVersion3Certificates` |
 | 4 | S: the boot stage is a measured layer in the claims set | blocked: no boot hand-off carries a measurement of the stage; waits for a decision | — | — |
 | 5 | S: any further layer the board has (secure side, co-processor, TA) is a measured layer | names fixed and decoded (`"boot"`, `"s"`, `"m7"`, `"ta"`); no image emits one | `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestVersion3EveryLayerName` |
-| 6 | S: the claims set names the type of the device's hardware root | version 3: oemid and hwmodel; the tier is in the CoRIM endorsement | `src/caps/uccs_v3.c`, `src/caps/alias.c` (`tfw_alias_hwmodel`) | `test/unit/test_uccs_v3.c` |
+| 6 | S: the claims set names the type of the device's hardware root | version 3: oemid and hwmodel; the tier is in the CoRIM endorsement | `src/caps/uccs_v3.c`, `src/caps/alias.c` (`tfw_alias_hwmodel`) | `test/unit/test_uccs_v3.c`, `test/unit/test_csr_v3.c` |
 | 7 | E: every claims-set length stays a constant pinned by a vector, versions 1 and 2 at or under 255 | done | `src/caps/uccs.h`, `src/caps/uccs_v2.h`, `src/caps/uccs_v3.h` | `test/unit/test_uccs.c`, `test/unit/test_uccs_v2.c`, `test/unit/test_uccs_v3.c` |
 | 8 | E: `sdk/go` decodes each layer and the root, and `ApplicationEvidence` still answers on every version | done | `sdk/go/appevidence.go`, `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` |
 | 9 | E: the SDK's decoders survive every mutation of the new vector | done | — | `sdk/go/cbor_mutate_test.go: TestDeviceLayersMutations` |
@@ -125,7 +125,10 @@ test file.
   (`include/tfw/boot.h`, version 4, written by tfw-boot and by the ESP32's
   layer 0) has one measurement, the application image's, which is already the
   `"fw"` layer: a `"boot"` layer needs a new field and a decision on who may
-  measure the stage. This is slice 5.
+  measure the stage. This is slice 5: its files are the boot hand-off per
+  platform (tfw-boot on AVR, layer 0 on the ESP32), its first edit the
+  hand-off record the application reads, and its tests the board's boot unit
+  test and the simulator round that reads the claim.
 - **Further layers** (requirement 5): which tiers and boards carry which
   layers, each set still a fixed length per image.
 - **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1`, ESP-IDF and `HSM=1`.
