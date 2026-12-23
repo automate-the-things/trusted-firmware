@@ -1,11 +1,9 @@
 # Reproducible builds
 
-> **Status: NORMATIVE** · Scope: `mk/firmware.mk`, `mk/boot.mk`, `mk/arch/`, `scripts/repro_build.py`,
-> `make reproducible-check`, `make bootloader-reproducible-check`
-> · Last verified: 2026-12-23
->
-> This is a requirement, not a property we happen to have. It is checked on
-> every commit and a regression fails the build.
+> **Status: NORMATIVE** · Scope: `mk/firmware.mk`, `mk/boot.mk`, `mk/arch/`, `scripts/repro_build.py`, `make reproducible-check`, `make bootloader-reproducible-check` · Last verified: 2026-12-23
+
+This is a requirement, not a property we happen to have. It is checked on
+every commit and a regression fails the build.
 
 ## Why
 

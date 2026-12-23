@@ -146,8 +146,7 @@ Flashing over an ISP programmer, with the boot-flash EESAVE guard, is in
 Boards: every directory under `boards/`; each one's id is in
 [`board-id-registry.md`](../boards/board-id-registry.md#allocated-ids)
 "Allocated ids". Of the four AVR boards, the ATmega328P builds only at
-`CRYPTO=atecc608a` and refuses `CRYPTO=soft` (`BOARD_REFUSED_TIERS`, owner
-ruling m522); the ATmega2560 builds at `soft`, `atecc608a` and `auto`, its
+`CRYPTO=atecc608a` and refuses `CRYPTO=soft` (`BOARD_REFUSED_TIERS`); the ATmega2560 builds at `soft`, `atecc608a` and `auto`, its
 default; the ATmega32u4 at `soft` and `atecc608a`, the default in
 `mk/firmware.mk`; and the ATtiny85 only at `CRYPTO=none`, because neither of
 the others is possible on a part with no I2C and no boot section. `BOARD_TIERS`

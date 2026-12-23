@@ -1,8 +1,8 @@
 # HSM self-defence
 
-> **Status: in part on main; the row is future** · SPEC row:
-> `hsm-self-defence` (future) · Issue: [#50](../../../../issues/50) ·
-> Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, the M7 enforcement and the signature check of SPEC row `hsm-self-defence` ([#50](../../../../issues/50)) · Last verified: 2026-12-23
+
+Row status: in progress, in part on main.
 
 The tamper response of the i.MX 95 HSM appliance, enforced by our firmware on
 the SoC's Cortex-M7 so that a compromised Linux on the A55 cannot suppress it.
@@ -18,9 +18,9 @@ cases. The frdm-imx95-m7 image links the engine only in its `soft:HSM=1` CI
 build row (`HSM ?= 0`); it is never loaded on the board, and with every id and
 the tenant key zero in `board_profile.h` every action answers unsupported and
 every policy load is refused. What remains is in [m7-design.md](m7-design.md).
-By the owner's answers (ruling 1873, item 459), A4 on the board answers
-unsupported until go-xkms defines the seam, and the row closes at simulator
-and CI level: the bench on the FRDM-IMX95 leaves this row and becomes its own.
+A4 on the board answers unsupported until go-xkms defines the seam, and the
+row closes at simulator and CI level: the bench on the FRDM-IMX95 is its own
+row.
 
 | Document | What it holds |
 |---|---|

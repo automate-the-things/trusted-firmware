@@ -1,8 +1,9 @@
 # Performance
 
-> **Status: INFORMATIVE** · Scope: `make bench-check`, `test/bench/` · Last verified: 2026-12-23
-> What the firmware costs in cycles, how it is measured, and which of the
-> project plan's targets it meets.
+> **Status: NORMATIVE** · Scope: `make bench-check`, `test/bench/` · Last verified: 2026-12-23
+
+What the firmware costs in cycles, how it is measured, and which of the
+project plan's targets it meets.
 
 Run it with `make bench-check`. It is **not** part of `make ci` and not run by
 any CI job: six of eight rows
@@ -50,7 +51,7 @@ beside each row.
 
 ATmega328P and ATmega2560, 16 MHz, `CRYPTO=soft`, avr-gcc as pinned in
 the devcontainer (`build/docker/devcontainer/Dockerfile`, `scripts/tool-pins.sh`).
-The 328P column was measured on a `CRYPTO=soft` image, which the 328P now
+The 328P column was measured on a `CRYPTO=soft` image, which the 328P
 refuses (`BOARD_REFUSED_TIERS`). `make bench-check` builds each board's default
 tier and the serial image (`ETH=0`), since the 2560's default is its Ethernet
 image, so it times the 328P's `CRYPTO=atecc608a` image.

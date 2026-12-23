@@ -1,7 +1,6 @@
 # Releasing
 
-> **Status: NORMATIVE** · Scope: `make release-alpha`, `scripts/release_alpha.py`
-> · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `make release-alpha`, `scripts/release_alpha.py` · Last verified: 2026-12-23
 
 ```sh
 make release-alpha DRY_RUN=1   # print the tags it would cut; cuts and pushes nothing
