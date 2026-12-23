@@ -1,7 +1,6 @@
 # Adding a board
 
-> **Status: NORMATIVE** · Scope: `boards/`, `include/tfw/board.h`,
-> `src/core/board_lookup.c` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `boards/`, `include/tfw/board.h`, `src/core/board_lookup.c` · Last verified: 2026-12-23
 >
 > The claim this document makes is falsifiable: adding a board touches nothing
 > under `src/`. Where that is not true, the fix belongs in `src/`.
