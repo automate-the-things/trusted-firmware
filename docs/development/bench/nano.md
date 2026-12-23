@@ -92,8 +92,6 @@ The 328P's 32 KB is within the USBasp's reach, unlike the Mega's upper half
 flash read is the resident image, the owner's dosing-controller sketch, which
 the owner has freed. It is recorded only so a restore can tell what was there.
 
-<a id="the-bench-change-2026-10-18"></a>
-
 ## The bench change
 
 In this bench layout a USBasp is wired to a standard Arduino with no Ethernet
@@ -150,7 +148,7 @@ clock, such as a blank chip.
 
 **No factory record.** Without an ISP signature the fuses, the lock byte and
 the flash cannot be read, so the factory values above stay as they were. The
-questions for the owner are in [the ISP route](../isp-route.md#the-bench-change-2026-10-18-the-cabling-question).
+questions for the owner are in [the ISP route](../isp-route.md#the-bench-change-the-cabling-question).
 
 **tfw-boot on this board, once the ISP read works.** `BOOT_SUPPORTED` in
 `mk/boot.mk` has one 328P row, `atmega328p:atecc608a:atecc608a:atecc608a:0:0`,

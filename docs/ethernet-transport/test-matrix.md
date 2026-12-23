@@ -14,7 +14,7 @@ and test that proves it, or why it is open.
 
 | Clause | Proof, or open |
 |---|---|
-| A device reaches the network, enrols (device-attest-01, through go-trusted-platform) and attests without a serial host | open: needs the Mega's enrolment run over Ethernet against go-trusted-platform's device-facing endpoint on the bench; [the run over TCP on main 5122402](#the-mega-over-tcp-on-the-bench-network-block-2026-10-21-171) stopped at the board not answering on the bench block (#171) |
+| A device reaches the network, enrols (device-attest-01, through go-trusted-platform) and attests without a serial host | open: needs the Mega's enrolment run over Ethernet against go-trusted-platform's device-facing endpoint on the bench; [the run over TCP on main 5122402](#the-mega-over-tcp-on-the-bench-network-block-171) stopped at the board not answering on the bench block (#171) |
 | The hardware TCP/IP stack carries the existing frames unchanged over a TCP connection the device opens | `test/unit/test_link_eth.c` `test_a_frame_over_ethernet_is_answered_over_ethernet`; `sdk/go/cmd/tfwctl/e2e_ethernet_test.go` `TestEthernetDeviceAnswersCapsOverTCP` (the device dials the listener) |
 | Frames, command ids and wire vectors do not change | one framer for both links (`src/proto/link_eth.c`, `link_serial.c`); `e2e_ethernet_test.go` `TestEthernetAndSerialAreAnsweredSideBySide`; the wire vectors' tests (`sdk/go/cmd/tfwctl/e2e_wire_test.go`) are unchanged by this row |
 | The Ethernet link accepts only attestation and enrolment, the allow-list widened by the OTA ADR's decision 8 (owner answer 8) to the staging ids 0x68–0x6B and by ruling 1881 TF-1 to `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_AUTH` (0x6D–0x6F), an authorization held only by its connection | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `test_ota_hold_link.c` `test_an_ota_auth_holds_nothing_past_255_reconnects`; `test_h5_eth_wire.c` `test_new_conn_answers_serial_then_open_then_drop_and_reopen`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceAdmitsTheOTAIdsOverTCP`, `TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP`; `e2e_ota_test.go` `TestE2EOTAControlOverTCPNeedsASessionOfItsOwn` |
@@ -38,7 +38,7 @@ and test that proves it, or why it is open.
 | `sdk/go` gains a TCP transport beside serial | `sdk/go/tcp.go`; `sdk/go/tcp_test.go` `TestAcceptReturnsAWorkingDeviceWithoutWaitingForBoot` and the rest of the file |
 | Serial or network chosen at build time by object list, never `#if` in logic | `mk/firmware.mk` links `link_eth.c` or `link_serial.c` (both define `tfw/link.h`); `TFW_FEATURE_ETHERNET` is used only as a value (`include/tfw/board.h`), never in an `#if` |
 | Seam: go-trusted-platform's device-facing endpoint accepts these connections | open: go-trusted-platform's side, that repository's |
-| #171 static addresses for the bench boards on the development network, VLAN 101 (owner ruling 627) | bench configuration, kept out of this repository (RFC 5737 here). The harness half is done: `HW_ETH` names the address the board dials and `HW_ETH_LISTEN` the wildcard the suite listens on (`sdk/go/internal/peer/peer_test.go` `TestEndpointRefusesAWildcardAndNamesTheListenVariable`, `TestListenIsTheListenAddressWhenOneIsNamed`), defect C of [the run over TCP](#the-mega-over-tcp-on-the-bench-network-block-2026-10-21-171). Open: the board answering on the bench block, Infrastructure and the bench |
+| #171 static addresses for the bench boards on the development network, VLAN 101 (owner ruling 627) | bench configuration, kept out of this repository (RFC 5737 here). The harness half is done: `HW_ETH` names the address the board dials and `HW_ETH_LISTEN` the wildcard the suite listens on (`sdk/go/internal/peer/peer_test.go` `TestEndpointRefusesAWildcardAndNamesTheListenVariable`, `TestListenIsTheListenAddressWhenOneIsNamed`), defect C of [the run over TCP](#the-mega-over-tcp-on-the-bench-network-block-171). Open: the board answering on the bench block, Infrastructure and the bench |
 
 ## Values the run writes
 
@@ -62,7 +62,7 @@ reads the same with either.
 |---|---|---|---|---|---|
 | Mega (ATmega2560) | USB serial; Ethernet on the bench network | W5100 (probed, [docs/development/wiznet-probe.md](../development/wiznet-probe.md)) | Not fitted (ordered) | Software (`CRYPTO=soft`; `ETH=1` is the 2560's default, item 48) | Now: everything below except the element tier and enrolment. |
 | Mega (ATmega2560) | USB serial; Ethernet on the bench network | W5100 (probed) | Fitted: Click SDA to D20, SCL to D21 | Element (`CRYPTO=atecc608a`, `ETH=1` by default) | The day the ATECC608C (MIKROE-6774 Click board) arrives: the element tier and device-attest-01 enrolment. Optional: the soft DICE root is the default and the element is never required. |
-| Mega (ATmega2560) | USB serial only | None used: W5100 fitted in [the first pass](#the-mega-run-2026-10-15), no shield in [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) and [train/ota75e](#the-bench-mega-on-trainota75e-2026-10-16) | Not used by this tier; did not answer in [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) | Software, serial only: the shieldless bench Mega, its own row (`CRYPTO=soft ETH=0`, item 48) | Run in [the first pass](#the-mega-run-2026-10-15), [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) and [train/ota75e](#the-bench-mega-on-trainota75e-2026-10-16): built, size-checked, flashed with `make flash`, and `make hw-test`'s whole cross-implementation suite over serial, each a pass. In fd7a696 and train/ota75e: `0x000`–`0x0FF` read back unchanged across the flash, and the `OTA_*` commands and `tfwctl ota-stage`/`ota-status` answer "unknown command", as an image linking `ota_stage_none.c` does. No TCP item applies. |
+| Mega (ATmega2560) | USB serial only | None used: W5100 fitted in [the first pass](#the-mega-with-its-w5100-shield-two-passes), no shield in [fd7a696](#the-bench-mega-on-main-fd7a696) and [train/ota75e](#the-bench-mega-on-trainota75e) | Not used by this tier; did not answer in [fd7a696](#the-bench-mega-on-main-fd7a696) | Software, serial only: the shieldless bench Mega, its own row (`CRYPTO=soft ETH=0`, item 48) | Run in [the first pass](#the-mega-with-its-w5100-shield-two-passes), [fd7a696](#the-bench-mega-on-main-fd7a696) and [train/ota75e](#the-bench-mega-on-trainota75e): built, size-checked, flashed with `make flash`, and `make hw-test`'s whole cross-implementation suite over serial, each a pass. In fd7a696 and train/ota75e: `0x000`–`0x0FF` read back unchanged across the flash, and the `OTA_*` commands and `tfwctl ota-stage`/`ota-status` answer "unknown command", as an image linking `ota_stage_none.c` does. No TCP item applies. |
 | Nano (ATmega328P) | USB serial; Ethernet on the bench network | W5100 expected; not probed (no serial bootloader answers; Optiboot goes in by ISP first) | Fitted: Click SDA to A4, SCL to A5 | Element (`CRYPTO=atecc608a ETH=1`) | Built, not run. `BOARD_ROWS` in `boards/atmega328p/profile.mk` builds the element tier with `ETH=1` on the W5100 and on the W5500 (`ETH_CHIP=w5500`), each size-checked against `FLASH_BUDGET` (28 672) and `RAM_BUDGET` (1 024). The soft-crypto Ethernet node is refused (`BOARD_REFUSED_TIERS := soft auto`). The board run waits for Optiboot to go in by ISP first ([the Nano's page](../development/bench/nano.md)). |
 | Nano (ATmega328P) | USB serial only | None | Fitted: Click SDA to A4, SCL to A5 | Element, serial only (`CRYPTO=atecc608a`, `ETH ?= 0` in `mk/firmware.mk`), the 328P's default image | No TCP item applies. Not run. It waits, as the Nano's other work does, for Optiboot to go in by ISP first ([the Nano's page](../development/bench/nano.md)). |
 | ATmega32U4, ATtiny85 | — | None | — | — | Covered by the simulator. |
@@ -209,7 +209,7 @@ sizes, hashes and answers are what the board did then. Where a run names a
 journal from `0x0E0`, that is the EEPROM layout of the commit it ran. On main the network block is at `TFW_NETCFG_ADDR` (`TFW_BOOT_EE_LEN`, `0x140`),
 32 bytes (`include/tfw/eth.h`, `include/tfw/boot.h`).
 
-## The Mega run, 2026-10-15
+## The Mega with its W5100 shield, two passes
 
 The Mega 2560 with its W5100 shield, on `<port>`, through its stock
 STK500v2 bootloader. The images were built with the toolchain
@@ -240,15 +240,15 @@ which the software tier never reads. The SHA-256 of its `.eep` is
 | 5–6 | Attestation over TCP, the off-allow-list refusal | **Not run.** They need item 4 |
 | 7 | The same identity after a reset, over serial, second pass | **Partly run.** After a soft `RESET`, and the reset each port open causes, the serial at `0x034` and the MAC in the network block read back unchanged. The evidence half cannot run on this image. Behind a stock bootloader the software tier has no UDS (`src/crypto/soft/uds_flash.c`), so `ATTEST` answers "no provisioned identity" whatever the platform block holds. Evidence needs `tfw-boot` handing off a CDI, which needs ISP to install, or the element tier |
 
-## The Mega over ISP, 2026-10-16
+## The stock Mega over ISP
 
 A USBasp on the Mega's ICSP header ran the first steps toward `tfw-boot`,
 which item 7's evidence needs
-([the ISP route](../development/isp-route.md#the-mega-2026-10-16)). Nothing
+([the ISP route](../development/isp-route.md#the-stock-mega-read-out-and-make-boot-flash)). Nothing
 was written to the Mega.
 
 This Mega is a different board
-from the one in [the Mega run](#the-mega-run-2026-10-15). It is a stock
+from the one in [the Mega run](#the-mega-with-its-w5100-shield-two-passes). It is a stock
 factory Arduino Mega 2560. The owner replaced the board that carries the W5100
 shield, because the shield blocks the ICSP header the USBasp needs. The
 2026-10-15 serial runs and the W5100 probe were on the shield board. The
@@ -264,13 +264,13 @@ results stand as measured.
 | `make boot-flash BOARD=atmega2560 ISP_PROG=usbasp ISP_PORT=usb` | **Did not build.** The default row (soft, ed25519-donna) does not fit the 8 KB boot section, and avrdude never ran. Since item 79 the default is the 2560 soft row, `p256-soft` with no OTA: the verifier is P-256 on every row. The supported element row builds, but needs the ATECC608C and a provisioned EEPROM |
 | `make hw-test`, the identity and the `tfw-boot` evidence | **Not run.** There is no application on the part and no `tfw-boot` |
 | Re-provisioning over ISP, later that day | **Pass**, on the stock board. The platform block came from `tfwprov --bake-eeprom --serial <serial>` (the same `.eep` as the second pass). The network block came from `NetConfig.MarshalBinary` with the second pass's values. Both were written with `avrdude -c usbasp -p m2560 -D -U eeprom:w:…:i`: no erase, no fuse, no lock. Read back over ISP, `0x000`–`0x0FF` equals the second pass's dump byte for byte |
-| The second pass's application, through the stock bootloader | **Pass**, on the stock board, which has no W5100. `make flash BOARD=atmega2560 CRYPTO=soft ETH=1` wrote the same `.hex` (`92364618…`). `CAPS` answers atmega2560 on the software tier, and `tfwctl eeprom-read` reads `0x000`–`0x0DF` equal to the image, the serial and the MAC included. `make hw-test` and `ATTEST` were not run ([the record](../development/isp-route.md#the-mega-re-provisioned-over-isp-2026-10-16)) |
+| The second pass's application, through the stock bootloader | **Pass**, on the stock board, which has no W5100. `make flash BOARD=atmega2560 CRYPTO=soft ETH=1` wrote the same `.hex` (`92364618…`). `CAPS` answers atmega2560 on the software tier, and `tfwctl eeprom-read` reads `0x000`–`0x0DF` equal to the image, the serial and the MAC included. `make hw-test` and `ATTEST` were not run ([the record](../development/isp-route.md#the-stock-mega-re-provisioned-over-isp)) |
 
-## The boot-flash EESAVE guard on the Mega, 2026-10-16
+## The boot-flash EESAVE guard on the stock Mega
 
 The same Mega, after the re-provisioning above, through a USBasp on ISP
 (`-c usbasp -P usb`), with avrdude 7.1. That is the stock board
-([above](#the-mega-over-isp-2026-10-16)).
+([above](#the-stock-mega-over-isp)).
 The run was read-only. A wrapper named `avrdude`, first on `PATH`, passed a
 command to the real avrdude only when every `-U` was a read (`:r:`) and there
 was no `-e`, `-t`, `-T` or `-x`. It logged and refused anything else. Before
@@ -286,7 +286,7 @@ the run it refused a fake `-n -U hfuse:w:0xD0:m`, an `-e`, a bare
 `BOOT_EEPROM_RESTORE=1` was not run, because it writes by design. EESAVE stays
 unprogrammed on this part until the owner decides otherwise.
 
-## The Mega on main 9ee1db3, 2026-10-16
+## The Mega on main 9ee1db3
 
 The same Mega and W5100 shield, on `<port>`, through its stock
 STK500v2 bootloader only: no ISP, no erase, no fuse or lock access. Main had
@@ -309,7 +309,7 @@ is [the probe's](../development/wiznet-probe.md#toolchain), unpacked under
 | 4 | TCP between the lane's container and the board | **Not run as specified.** The container has `eth0` on the Docker bridge network, a default route via the bridge, and loopback; it has no address or route on the board's network. A connect to `198.51.100.22:7020` with a 5 s timeout timed out unanswered. The device also holds the documentation values above, not the bench network's. Reaching the board's network is Infrastructure's |
 | 5–7 | Attestation over TCP, the off-allow-list refusal, the identity after a reset | **Not run.** Items 5 and 6 need item 4. Item 7's evidence still needs `tfw-boot` or the element tier |
 
-## The Mega's network block, from the operator's configuration, 2026-10-16
+## The Mega's network block, from the operator's configuration
 
 The same Mega, over serial on `<port>` only, with the application it
 held and the bench network's addresses from the operator's configuration.
@@ -317,10 +317,10 @@ Nothing was flashed.
 
 | # | What ran | Result |
 |---|---|---|
-| 3 | The network block read over serial, then written with `WriteNetConfig`: the bench network's addresses from the operator's configuration (static, /24, no gateway; the endpoint is the control plane on that network, port 7020), `tfw.DerivedMAC` of the serial | **Pass.** Before the write it held the documentation values of item 3 of [the 10-15 second pass](#the-mega-run-2026-10-15), with that pass's MAC. Read back after the write, the 32 bytes equal `MarshalBinary`'s, the MAC unchanged. After the reset a port open causes, they read back the same. [The run on `5f62610`](#the-mega-on-perf55-2560-ram-5f62610-2026-10-16) later found the block still holding these values |
-| 4 | From the lane's container, a TCP connect to the device's bench address, port 7020, with a 5 s timeout, retried | **Fail.** It timed out unanswered, as the connect to the documentation address did [on `9ee1db3`](#the-mega-on-main-9ee1db3-2026-10-16). Whether the container has a route to the bench network was not established |
+| 3 | The network block read over serial, then written with `WriteNetConfig`: the bench network's addresses from the operator's configuration (static, /24, no gateway; the endpoint is the control plane on that network, port 7020), `tfw.DerivedMAC` of the serial | **Pass.** Before the write it held the documentation values of item 3 of [the 10-15 second pass](#the-mega-with-its-w5100-shield-two-passes), with that pass's MAC. Read back after the write, the 32 bytes equal `MarshalBinary`'s, the MAC unchanged. After the reset a port open causes, they read back the same. [The run on `5f62610`](#the-mega-on-perf55-2560-ram-5f62610) later found the block still holding these values |
+| 4 | From the lane's container, a TCP connect to the device's bench address, port 7020, with a 5 s timeout, retried | **Fail.** It timed out unanswered, as the connect to the documentation address did [on `9ee1db3`](#the-mega-on-main-9ee1db3). Whether the container has a route to the bench network was not established |
 
-## The day the ATECC608C (MIKROE-6774 Click board) arrives
+## When the ATECC608C (MIKROE-6774 Click board) is fitted
 
 The Click carries three ATECC608 parts on one I2C bus: an ATECC608C-TNGTLS at
 `0x35`, an ATECC608C-TFLXTLS at `0x36` and an ECC608-TMNGTLS at `0x38`, with
@@ -361,14 +361,14 @@ on each board whose element image builds:
   DeviceID public key and rewritten. The element tier's DeviceID differs from
   the software tier's serial-based one.
 
-## What the simulator covers today
+## What the simulator covers
 
 `make sdk-test` runs the element-tier firmware, compiled for the host, as an
 Ethernet device on a loopback socket (`tfwsim --eth`). It covers `CAPS`,
 `ATTEST`, `ATTEST_CERT` and `ATTEST_CSR` over TCP, the off-allow-list refusal,
 and serial and Ethernet answering side by side.
 
-## The Mega on perf/55-2560-ram 5f62610, 2026-10-16
+## The Mega on perf/55-2560-ram 5f62610
 
 The same Mega and W5100 shield, on `<port>`, through its stock
 STK500v2 bootloader only: no ISP, no erase, no fuse or lock access. The branch
@@ -394,12 +394,12 @@ The RAM figure now includes `.data`, which the gate at `9ee1db3` left out.
 | 5 | Host writes to the swap journal with `tfwctl eeprom-write`, each writing the bytes already there | `0x0E0` alone, `0x0E9` alone, and `0x0DE`–`0x0E1` across the network block's end: each refused with `TFW_ERR_PROTECTED_REGION` ("target is platform-reserved"), and `0x0DE`–`0x0E1` read back unchanged. `0x0EA` alone: written (`0xFF` to `0x5A`), read back `0x5A`, and restored to `0xFF` |
 | — | `0x000`–`0x0FF` read again after the suite and the writes | Equal to the first read, byte for byte |
 
-## The bench Mega on main fd7a696, 2026-10-16
+## The bench Mega on main fd7a696
 
-The bench Mega 2560 without the W5100 shield, with EESAVE recorded then as programmed (it was not: the high fuse reads `0xD8`, [corrected 2026-10-18](../development/bench/mega2560.md#first-write-2026-10-16-eesave-item-25)), on
+The bench Mega 2560 without the W5100 shield, with EESAVE recorded then as programmed (it was not: the high fuse reads `0xD8`, [corrected 2026-10-18](../development/bench/mega2560.md#first-write-eesave-item-25)), on
 `<port>`, through its stock STK500v2 bootloader only: no ISP, no erase,
 no fuse, lock or boot-section access. Main had moved on since
-[`5f62610`](#the-mega-on-perf55-2560-ram-5f62610-2026-10-16): the OTA boot
+[`5f62610`](#the-mega-on-perf55-2560-ram-5f62610): the OTA boot
 margin and the Mega's network block record (#102), and the simavr store row,
 with trial, confirm and rollback (#109). The ATECC608C does not answer, so no
 boot row ran. The toolchain is [the probe's](../development/wiznet-probe.md#toolchain),
@@ -420,10 +420,10 @@ unpacked under `<toolchain-dir>`, behind an `avrdude` wrapper that refused `-e`,
 | 4 | `OTA_BEGIN` (`0x68`) with a total of 256 bytes, on a board with no store | Status 4, "unknown command". As [the stager](../ota/architecture.md#the-application-stager-75) says, only an image with an external store links `src/core/ota_stage.c`; this image links `src/core/ota_stage_none.c`, so `OTA_BEGIN`, `OTA_DATA`, `OTA_END` and `OTA_STATUS` are not in its dispatch table. `OTA_STATUS` and `OTA_INFO` read after it answer status 4 again. Nothing was written |
 | — | `0x000`–`0x0FF` read again after the suite and the OTA commands | Equal to the first read, byte for byte. No byte was changed, so none was restored |
 
-## The bench Mega on train/ota75e, 2026-10-16
+## The bench Mega on train/ota75e
 
-The same board and the same rules as [the fd7a696 pass](#the-bench-mega-on-main-fd7a696-2026-10-16):
-the Mega 2560 without the shield, with EESAVE recorded then as programmed (it was not: the high fuse reads `0xD8`, [corrected 2026-10-18](../development/bench/mega2560.md#first-write-2026-10-16-eesave-item-25)), on `<port>`,
+The same board and the same rules as [the fd7a696 pass](#the-bench-mega-on-main-fd7a696):
+the Mega 2560 without the shield, with EESAVE recorded then as programmed (it was not: the high fuse reads `0xD8`, [corrected 2026-10-18](../development/bench/mega2560.md#first-write-eesave-item-25)), on `<port>`,
 through its stock STK500v2 bootloader only, with no ISP, erase, fuse, lock or
 boot-section access. The toolchain is [the probe's](../development/wiznet-probe.md#toolchain)
 again, behind the same refusing `avrdude` wrapper. The train adds the host's
@@ -459,9 +459,9 @@ Against the docs:
   does not depend on it. Main now has `make image-seal` (`mk/suit.mk`), which
   lays out the signed trailer.
 
-## The bench Mega on main ec135de, 2026-10-16
+## The bench Mega on main ec135de
 
-The same board and the same rules as [the train/ota75e pass](#the-bench-mega-on-trainota75e-2026-10-16),
+The same board and the same rules as [the train/ota75e pass](#the-bench-mega-on-trainota75e),
 with the same toolchain behind the same refusing `avrdude` wrapper. The firmware
 is main's at ec135de, which adds #110: `src/core/ota_trial.c`,
 `src/hal/avr/hal_sys.c` and `src/main.c` re-arm and pet the watchdog and count
@@ -498,9 +498,9 @@ Against the docs:
   status 4, as before. Not a contradiction; the state cannot be checked on
   silicon until `OTA_INFO` lands.
 
-## The bench Mega on main 36f6aab, 2026-10-17
+## The bench Mega on main 36f6aab
 
-The same board and the same rules as [the ec135de pass](#the-bench-mega-on-main-ec135de-2026-10-16),
+The same board and the same rules as [the ec135de pass](#the-bench-mega-on-main-ec135de),
 with the toolchain of [the WIZnet probe](../development/wiznet-probe.md#toolchain)
 unpacked again under the lane's home directory, behind an `avrdude` wrapper that
 refuses `-e`, any fuse, lock or EEPROM write, and any write without `-D`. The
@@ -532,9 +532,9 @@ changed sources themselves have still not run on this board.
 | 3 | `make hw-test BOARD=atmega2560 PORT=<port>`, after `make tfwsim tfwsim-app-example`, with `GOFLAGS=-json` | Pass: 28 top-level tests passed, none failed, none skipped |
 | 4 | `0x000`–`0x0FF` read again after the suite | Equal to the first read, byte for byte. No byte was changed, so none was restored. The board stays on this image |
 
-## The bench Mega on main 99fee93, 2026-10-17
+## The bench Mega on main 99fee93
 
-The same board and the same rules as [the 36f6aab pass](#the-bench-mega-on-main-36f6aab-2026-10-17),
+The same board and the same rules as [the 36f6aab pass](#the-bench-mega-on-main-36f6aab),
 with the toolchain of [the WIZnet probe](../development/wiznet-probe.md#toolchain)
 unpacked again under the lane's home directory, behind the same `avrdude`
 wrapper. The firmware is main's at 99fee93. Since 36f6aab main has changed 31
@@ -562,9 +562,9 @@ names no Ethernet shield, so this pass has no `ETH=1` row.
 | 3 | `make hw-test BOARD=atmega2560 PORT=<port>`, after `make tfwsim tfwsim-app-example`, with `GOFLAGS=-json` | Pass: 28 top-level tests passed, none failed, none skipped |
 | 4 | `0x000`–`0x0FF` read again after the suite | Equal to the first read, byte for byte. No byte was changed, so none was restored. The board stays on this image |
 
-## The bench Mega's OTA control plane on main 99fee93, 2026-10-17
+## The bench Mega's OTA control plane on main 99fee93
 
-The same board, rules and toolchain as [the 99fee93 pass](#the-bench-mega-on-main-99fee93-2026-10-17),
+The same board, rules and toolchain as [the 99fee93 pass](#the-bench-mega-on-main-99fee93),
 which found that its image links none of the OTA control plane. This pass
 flashes the 2560 serial image that does, sends it `OTA_INFO`, `OTA_CONFIRM` and
 `OTA_ACTIVATE`, runs the suite on it, and puts the soft image back.
@@ -630,9 +630,9 @@ Not checked here: an `OTA_ACTIVATE` that succeeds, an `OTA_CONFIRM` in
 `TRIAL`, and `OTA_INFO`'s fallback flags all need a staged image in a store
 and a tfw-boot that runs the trial, and the bench has neither.
 
-## The bench Mega's default CRYPTO=auto image on main a3d525d, 2026-10-17
+## The bench Mega's default CRYPTO=auto image on main a3d525d
 
-The same board, rules and toolchain as [the 99fee93 passes](#the-bench-mega-on-main-99fee93-2026-10-17).
+The same board, rules and toolchain as [the 99fee93 passes](#the-bench-mega-on-main-99fee93).
 Since #135, `CRYPTO=auto` is the 2560's default: the image links both the
 element and the soft provider and picks one at startup from what it finds. No
 probe of the ATECC608C was sent by hand; what is recorded is what the image's
@@ -690,9 +690,9 @@ that fell back to soft is open.
 The note above that `docs/ota/api.md` is out of date was true at 99fee93;
 a3d525d's page (#136) documents the three commands.
 
-## The bench Mega's CRYPTO=auto image with the OTA stager on main a3d525d, 2026-10-17
+## The bench Mega's CRYPTO=auto image with the OTA stager on main a3d525d
 
-The same board, rules and toolchain as [the default auto pass](#the-bench-megas-default-cryptoauto-image-on-main-a3d525d-2026-10-17).
+The same board, rules and toolchain as [the default auto pass](#the-bench-megas-default-cryptoauto-image-on-main-a3d525d).
 That pass found the default image links no `ota_ctl.o`. `OTA_STAGE=1` is the
 variable that links it on a serial image: a serial image stages only when asked
 (the `OTA_STAGE ?=` default in `mk/firmware.mk`), and the control plane links where `BOOT_AB` and
@@ -733,11 +733,11 @@ The one answer the API page does not document is `OTA_INFO`'s
 `TFW_ERR_CRYPTO` on an auto image with no handoff. The code says it on purpose;
 the page's status table is short of that row.
 
-## The bench Mega over Ethernet on main a3d525d, 2026-10-17
+## The bench Mega over Ethernet on main a3d525d
 
-The same board, rules and toolchain as [the auto passes](#the-bench-megas-default-cryptoauto-image-on-main-a3d525d-2026-10-17).
+The same board, rules and toolchain as [the auto passes](#the-bench-megas-default-cryptoauto-image-on-main-a3d525d).
 Since #135 the 2560's default `CRYPTO` is `auto`, and `ETH=1` is its default
-since item 48, so the line [the 36f6aab pass](#the-bench-mega-on-main-36f6aab-2026-10-17)
+since item 48, so the line [the 36f6aab pass](#the-bench-mega-on-main-36f6aab)
 gave for the W5100 image, minus its `CRYPTO=`, is:
 
 ```
@@ -773,9 +773,9 @@ shieldless board and ran items 1 and 2 only.
 | — | 99fee93's soft `.hex` (`bb0da896…b451a11`) written back through the stock bootloader with `-D` | Pass. avrdude wrote and verified 13672 bytes. `caps` answers exactly as before the pass |
 | — | `0x000`–`0x0FF` read after the restore | Equal to the first read, byte for byte. No byte was changed, so none was restored |
 
-## The bench Mega refuses an unauthorized OTA_ACTIVATE (#137), 2026-10-17
+## The bench Mega refuses an unauthorized OTA_ACTIVATE (#137)
 
-The same board and rules as [the stager pass](#the-bench-megas-cryptoauto-image-with-the-ota-stager-on-main-a3d525d-2026-10-17),
+The same board and rules as [the stager pass](#the-bench-megas-cryptoauto-image-with-the-ota-stager-on-main-a3d525d),
 on the #137 train (`fix/137-activate-auth`): `OTA_ACTIVATE` and `OTA_CONFIRM`
 answer `TFW_ERR_AUTH_REQUIRED` (17) unless the command just before was
 `OTA_AUTH` (`src/core/ota_auth.c`). No probe of the ATECC608C was sent, and no
@@ -839,7 +839,7 @@ owner. Until then the host suite (`test/unit/test_ota_stage.c`) and tfwsim
 (`TestFirmwareOTAActivate` in `sdk/go/cmd/tfwctl/e2e_ota_test.go`, an image staged and activated
 under a held signature the simulator does not verify) are where that case runs.
 
-## The bench Mega with its Ethernet shield on main efa1bac, 2026-10-18
+## The bench Mega with its Ethernet shield on main efa1bac
 
 The bench Mega, now with its Ethernet shield, over serial on `<port>`
 only (#7, #75). The toolchain is [the probe's](../development/wiznet-probe.md#toolchain),
@@ -860,14 +860,14 @@ It links `w5100.o`, `w5x00.o`, `netcfg.o`, `link_eth.o`, the stager
 
 | # | What ran | Result |
 |---|---|---|
-| 1 | The factory-state record, read only, through the stock bootloader: `avrdude -c wiring -p atmega2560 -P <port> -b 115200 -n`, signature, fuses, lock, flash and EEPROM | **Pass**, kept outside the repository; those raw files were lost with the lane's container, and [the bench record of 2026-10-18](../development/bench/mega2560.md#bench-record-2026-10-18) re-takes them, with the full hashes. Signature `0x1E9801`, low fuse `0xFF`, extended `0xFD`, lock `0xCF`, as in [the factory record](../development/bench/mega2560.md#factory-values). The high fuse reads **`0xD8`**: the factory value, as the ISP read of [the boot-flash guard](#the-boot-flash-eesave-guard-on-the-mega-2026-10-16) found, not the `0xD0` that [the first write](../development/bench/mega2560.md#first-write-2026-10-16-eesave-item-25) recorded, which is corrected there. `EESAVE` is unprogrammed. No ISP read was made on 2026-10-18 to confirm it. The boot section hashes to `fdef04c5…742db711`, the stock bootloader's, unchanged. The application region held 15262 bytes (`576b4591…4bbda15f`), not the image the record names, and it answered no command: `ping` and `caps` timed out and it sent nothing in 6 s. So `0x000`–`0x0FF` could not be read through the application before the flash. The bootloader's EEPROM read (`aee3b31a…c5734d83`) cannot be compared with the record's ISP read: it misreads, see item 3 |
+| 1 | The factory-state record, read only, through the stock bootloader: `avrdude -c wiring -p atmega2560 -P <port> -b 115200 -n`, signature, fuses, lock, flash and EEPROM | **Pass**, kept outside the repository; those raw files were lost with the lane's container, and [the bench record of 2026-10-18](../development/bench/mega2560.md#the-bench-record) re-takes them, with the full hashes. Signature `0x1E9801`, low fuse `0xFF`, extended `0xFD`, lock `0xCF`, as in [the factory record](../development/bench/mega2560.md#factory-values). The high fuse reads **`0xD8`**: the factory value, as the ISP read of [the boot-flash guard](#the-boot-flash-eesave-guard-on-the-stock-mega) found, not the `0xD0` that [the first write](../development/bench/mega2560.md#first-write-eesave-item-25) recorded, which is corrected there. `EESAVE` is unprogrammed. No ISP read was made on 2026-10-18 to confirm it. The boot section hashes to `fdef04c5…742db711`, the stock bootloader's, unchanged. The application region held 15262 bytes (`576b4591…4bbda15f`), not the image the record names, and it answered no command: `ping` and `caps` timed out and it sent nothing in 6 s. So `0x000`–`0x0FF` could not be read through the application before the flash. The bootloader's EEPROM read (`aee3b31a…c5734d83`) cannot be compared with the record's ISP read: it misreads, see item 3 |
 | 2 | The image above built and size-checked | **Pass**. 19208 bytes of flash, 901 of RAM |
-| 3 | `make flash BOARD=atmega2560 CRYPTO=soft ETH=1` | **Pass**. avrdude wrote and verified 19208 bytes. The bootloader's 4096-byte EEPROM read gave the same file before the flash, after it and at the end of the pass. The application's `0x000`–`0x0FF` read after the flash (`ada8b459…580897e4`) differs from the bootloader's in 129 of the 256 bytes: the bootloader's EEPROM read is at fault, as [the 10-15 pass](#the-mega-run-2026-10-15) found. The application's read was the same after the suite, after the probe below and after the second flash |
+| 3 | `make flash BOARD=atmega2560 CRYPTO=soft ETH=1` | **Pass**. avrdude wrote and verified 19208 bytes. The bootloader's 4096-byte EEPROM read gave the same file before the flash, after it and at the end of the pass. The application's `0x000`–`0x0FF` read after the flash (`ada8b459…580897e4`) differs from the bootloader's in 129 of the 256 bytes: the bootloader's EEPROM read is at fault, as [the 10-15 pass](#the-mega-with-its-w5100-shield-two-passes) found. The application's read was the same after the suite, after the probe below and after the second flash |
 | — | The shield probed with `make wiznet-probe-flash BOARD=atmega2560`, then the image above flashed back the same way | **W5100**: every byte the probe clocked back equals [the 10-15 probe's](../development/wiznet-probe.md#arduino-mega-2560-with-an-arduino-ethernet-shield). After the second flash `ping` answers |
 | 4 | `make hw-test BOARD=atmega2560 PORT=<port>` | **Pass**. `ok` for `sdk/go`, the `TestAgainstFirmware*` suite against the board |
 | 5 | Serial: `ping`, `caps`, `attest`, `eeprom-read` and a GPIO round trip | `ping`: pass. `caps`: board `0x02`, protocol 2.0, root of trust `software`, features `gpio sched analog pwm tone pulse eeprom i2c spi onewire attest`. CAPS has no transport field, so the transport is not reported. `attest`: `TFW_ERR_NOT_PROVISIONED`. The soft tier's UDS comes only from tfw-boot's handoff (`tfw_crypto_soft_uds` in `src/crypto/soft/uds_flash.c` returns none), and no tfw-boot is installed. `eeprom-read`: pass, `0x000`–`0x0FF`. GPIO: pass on one connection through `sdk/go`, D13 an output, written 1, 0, 1, 0, each level read back. Across separate `tfwctl` runs it fails, because every port open resets the Mega and the pin's mode with it |
-| 5 | TCP: the same verbs | **Not run.** The network block at `0x0C0` holds the documentation values of [the table above](#values-the-run-writes), not the bench network's that [the 10-16 write](#the-megas-network-block-from-the-operators-configuration-2026-10-16) put there. So the device dials the documentation endpoint, which no host holds. The lane's container sits on a container bridge with no route to the bench network. A TCP connect to the board's configured address on the endpoint port timed out, and the container cannot take the endpoint's address, which a `tfw.Listener` would need (`sdk/go/tcp.go`; the device is the TCP client; `tfwctl` at efa1bac had no TCP mode, and main's takes `tcp://host:port`). It has no tool to read ARP, and neither CAPS nor `sys` reports link state. No byte of the block was rewritten |
-| 6 | The OTA receive to completion with a real image (#75), over serial, one connection | **Stops at `OTA_END`, code 7 (`TFW_ERR_UNSUPPORTED`)**; see [the OTA run](#the-ota-receive-over-serial-2026-10-18) below. Over TCP: not run (item 5). Item 79's "shed OTA" is about tfw-boot's soft store and OTA rows ([the boot rows](../secure-boot/cli.md)), not this application row, which links the stager |
+| 5 | TCP: the same verbs | **Not run.** The network block at `0x0C0` holds the documentation values of [the table above](#values-the-run-writes), not the bench network's that [the 10-16 write](#the-megas-network-block-from-the-operators-configuration) put there. So the device dials the documentation endpoint, which no host holds. The lane's container sits on a container bridge with no route to the bench network. A TCP connect to the board's configured address on the endpoint port timed out, and the container cannot take the endpoint's address, which a `tfw.Listener` would need (`sdk/go/tcp.go`; the device is the TCP client; `tfwctl` at efa1bac had no TCP mode, and main's takes `tcp://host:port`). It has no tool to read ARP, and neither CAPS nor `sys` reports link state. No byte of the block was rewritten |
+| 6 | The OTA receive to completion with a real image (#75), over serial, one connection | **Stops at `OTA_END`, code 7 (`TFW_ERR_UNSUPPORTED`)**; see [the OTA run](#the-ota-receive-over-serial-on-efa1bac) below. Over TCP: not run (item 5). Item 79's "shed OTA" is about tfw-boot's soft store and OTA rows ([the boot rows](../secure-boot/cli.md)), not this application row, which links the stager |
 | 7 | Enrolment (#7) | **Not run**: three of its four prerequisites are missing (below). Nothing that enrols was sent |
 
 | Enrolment prerequisite | State | Evidence |
@@ -877,9 +877,9 @@ It links `w5100.o`, `w5x00.o`, `netcfg.o`, `link_eth.o`, the stager
 | tfw-boot installed | Missing | The boot section holds the stock bootloader (item 1). Installing tfw-boot needs ISP, and [the USBasp reaches only the upper 128 KB](../development/bench/mega2560.md#the-usbasp-cannot-see-the-low-128-kb) |
 | A reachable go-trusted-platform test control plane at the configured endpoint | Missing | Three TCP connects to the endpoint in the network block, 5 s each, all timed out. The endpoint is the documentation address (item 5) |
 
-### The OTA receive over serial, 2026-10-18
+### The OTA receive over serial on efa1bac
 
-Run after [the bench record](../development/bench/mega2560.md#bench-record-2026-10-18),
+Run after [the bench record](../development/bench/mega2560.md#the-bench-record),
 against the same `CRYPTO=soft ETH=1` image, on `<port>`, on one connection.
 `OTA_ACTIVATE` was not sent.
 
@@ -917,7 +917,7 @@ cannot tell a missing part: its busy poll sees the `WIP` bit clear
 (`wait_ready` in `src/store/spi_nor.c`) and it writes without reading back. So the receive
 went to the end of the stream, but **nothing of it is stored**: the 19456
 bytes reached the stager and were lost on the bus. This is the same code 7 at
-`OTA_END` as [the #137 pass](#the-bench-mega-refuses-an-unauthorized-ota_activate-137-2026-10-17).
+`OTA_END` as [the #137 pass](#the-bench-mega-refuses-an-unauthorized-ota_activate-137).
 
 The application's `0x000`–`0x0FF` EEPROM read after the run is unchanged:
 `ada8b459…580897e4`, the same as before it.
@@ -934,9 +934,9 @@ store driver accepts writes with no part present; a JEDEC id read at
 board, still with no part on D8, answers `OTA_BEGIN` with `TFW_ERR_NO_STORE`
 (20) in about 4 ms and erases nothing. The session stays idle, so `OTA_DATA` and
 `OTA_END` answer `TFW_ERR_BUSY` (8). The run, its hashes and the restore are on
-[the bench page](../development/bench/mega2560.md#the-no-store-refusal-2026-10-18-167).
+[the bench page](../development/bench/mega2560.md#the-no-store-refusal-167).
 
-## The Mega on main b0eab87, 2026-10-18
+## The Mega on main b0eab87
 
 The bench Mega with its Ethernet shield (W5100), over serial on `<port>`
 only (#7, #75), after the error-path coverage train (#166), the OTA receive run
@@ -955,12 +955,12 @@ make firmware BOARD=atmega2560 CRYPTO=soft ETH=1
 | The line above on main b0eab87 (`build/atmega2560/soft-eth-w5100`, W5100), the `.hex` | 19280 / 901 bytes, against the 65536 / 2048-byte gates | `5d0b27be491663a043eb9bd3cf890fb12afc04154e7a6a8d03ed3499a96ab7e7` |
 | Its binary, 19280 bytes | | `ae59be49624e0ea571979de83e3a18265a53cbb89c8046f175831cb123c0e584` |
 
-It is 72 bytes larger than [efa1bac's](#the-bench-mega-with-its-ethernet-shield-on-main-efa1bac-2026-10-18)
+It is 72 bytes larger than [efa1bac's](#the-bench-mega-with-its-ethernet-shield-on-main-efa1bac)
 19208, with the same RAM.
 
 | # | What ran | Result |
 |---|---|---|
-| 1 | The factory-state record: the flash read through the stock bootloader (`avrdude -c wiring -p atmega2560 -P <port> -b 115200 -D -n -U flash:r:flash.bin:r`), and `0x000`–`0x0FF` through the application, 32 `tfwctl eeprom-read <addr> 8` runs | **Pass**: every hash is [the bench record's](../development/bench/mega2560.md#bench-record-2026-10-18). Flash, all 262144 bytes, `de2df314b01137a1c8d973104374f42f8f198f26422e5326eaccfefff0f234ca`. Boot section `fdef04c5b772b0b4cc6e8919f90036ae88217cf3f0c17c399ef09fa8742db711`. Application region, all 253952 bytes, `8bf39f46b552b9cb212f53792e6497c63f0e407e5c5a30c94d58edc9f674f9d7`. Its used 19208 bytes `2783b1c6abbc26d1fe05635415df423a5c3278b00fcaf5932ae665065a3ec94e`. EEPROM `0x000`–`0x0FF` `ada8b459a9b2e815ee599450ae4e31c54d08c8c99133196c5bcc8a1d580897e4`. The application answered `ping` |
+| 1 | The factory-state record: the flash read through the stock bootloader (`avrdude -c wiring -p atmega2560 -P <port> -b 115200 -D -n -U flash:r:flash.bin:r`), and `0x000`–`0x0FF` through the application, 32 `tfwctl eeprom-read <addr> 8` runs | **Pass**: every hash is [the bench record's](../development/bench/mega2560.md#the-bench-record). Flash, all 262144 bytes, `de2df314b01137a1c8d973104374f42f8f198f26422e5326eaccfefff0f234ca`. Boot section `fdef04c5b772b0b4cc6e8919f90036ae88217cf3f0c17c399ef09fa8742db711`. Application region, all 253952 bytes, `8bf39f46b552b9cb212f53792e6497c63f0e407e5c5a30c94d58edc9f674f9d7`. Its used 19208 bytes `2783b1c6abbc26d1fe05635415df423a5c3278b00fcaf5932ae665065a3ec94e`. EEPROM `0x000`–`0x0FF` `ada8b459a9b2e815ee599450ae4e31c54d08c8c99133196c5bcc8a1d580897e4`. The application answered `ping` |
 | 2 | `make flash BOARD=atmega2560 CRYPTO=soft ETH=1` | **Pass**. avrdude wrote and verified 19280 bytes. `caps`: board `0x02`, protocol 2.0, root of trust `software`, features `gpio sched analog pwm tone pulse eeprom i2c spi onewire attest`, algorithms `hmac-sha256`. `0x000`–`0x0FF` read back over serial hashes to `ada8b459…580897e4`, unchanged: the platform block and the network block at `0x0C0` are in place, and nothing was re-provisioned |
 | 3 | `make hw-test BOARD=atmega2560 PORT=<port>` | **Pass**, 28 of 28, listed below |
 | 4 | Host writes into the protected region: `tfwctl eeprom-write` of one byte at `0x0E0`, one at `0x0E9`, four at `0x0DE`–`0x0E1`, one at `0x0EA`, one at `0x0F4` and one at `0x0F5`. Each refused write carried the byte already there, so a wrong acceptance would have changed nothing | At b0eab87 the protected span past the platform block was `0x0E0`–`0x0F4`, 21 bytes: the swap journal at `0x0E0`–`0x0E9`, then OTA_CONFIRM's request record from `0x0EA` (#77; checked by `boot_owned` in `src/caps/storage.c`). `0x0F5` is the first writable byte. `0x0E0`, `0x0E9`, `0x0DE`–`0x0E1`: **`TFW_ERR_PROTECTED_REGION` (16)**, as expected. `0x0EA`: **`TFW_ERR_PROTECTED_REGION` (16)**, as the span says; the brief expected a write, from before #77. The byte reads `0xFF` before and after. `0x0F4`, the span's last byte: refused (16). `0x0F5`: **`TFW_OK`**, `0xFF` written as `0x00`, read back `0x00`, then written back and read back `0xFF`. `0x000`–`0x0FF` afterwards: `ada8b459…580897e4`, unchanged |
@@ -1005,7 +1005,7 @@ The record's files, as kept beside the bench run: 23 files, each with its size i
 | `restore/read.log` | 304 | `a16f40a0fde1ee9b3b3e58e7fe54245c57b41c25223ae069591a482dcb164920` |
 | `restore/write.log` | 3287 | `9dd42e87e48b73b44e1eaca3dc96f806b354a9cefa4019355a69008c76cbc531` |
 
-## The Mega on main 0cae6a2, 2026-10-20
+## The Mega on main 0cae6a2
 
 The bench Mega with its Ethernet shield (W5100), over serial on `<port>`
 only (#7, #75), after the reply-parse train (#177), the coverage train (#178),
@@ -1025,7 +1025,7 @@ make firmware BOARD=atmega2560 CRYPTO=soft ETH=1
 | The line above on main 0cae6a2 (`build/atmega2560/soft-eth-w5100`, W5100), the `.hex` | 19374 / 901 bytes, against the 65536 / 2048-byte gates | `d2f07a0c5981606c334e7d7457cb65e709fd0cc83a3bd2bc23a0522009afd1de` |
 | Its binary, 19374 bytes | | `58bea52e7a46f7e0bab3bbcb8df0d28165b539c2bb6900173f67b7a446766079` |
 
-It is 94 bytes larger than [b0eab87's](#the-mega-on-main-b0eab87-2026-10-18)
+It is 94 bytes larger than [b0eab87's](#the-mega-on-main-b0eab87)
 19280, with the same RAM. It links the stager, `OTA_INFO`, `OTA_ACTIVATE`,
 `OTA_AUTH`, `OTA_CONFIRM` and the trial (`ota_stage.c`, `ota_ctl.c`,
 `ota_activate.c`, `ota_auth.c`, `ota_trial.c`, `ota_trial_block.c`, `spi_nor.c`):
@@ -1036,7 +1036,7 @@ this board.
 
 | # | What ran | Result |
 |---|---|---|
-| 1 | The record, read only: `ping` and `caps` through the application; the flash and EEPROM through the stock bootloader (`avrdude -c wiring -p atmega2560 -P <port> -b 115200 -D -n -U flash:r:flash.bin:r -U eeprom:r:eeprom-bl.bin:r`), no fuse or lock byte; `0x000`–`0x0FF` through the application, 32 `tfwctl eeprom-read <addr> 8` runs | **Pass**: every hash is [the bench record's](../development/bench/mega2560.md#bench-record-2026-10-18), in full there. The board still ran that record's 19208-byte `CRYPTO=soft ETH=1` image, which answered `ping` and `caps` (board `0x02`, protocol 2.0, root of trust `software`) |
+| 1 | The record, read only: `ping` and `caps` through the application; the flash and EEPROM through the stock bootloader (`avrdude -c wiring -p atmega2560 -P <port> -b 115200 -D -n -U flash:r:flash.bin:r -U eeprom:r:eeprom-bl.bin:r`), no fuse or lock byte; `0x000`–`0x0FF` through the application, 32 `tfwctl eeprom-read <addr> 8` runs | **Pass**: every hash is [the bench record's](../development/bench/mega2560.md#the-bench-record), in full there. The board still ran that record's 19208-byte `CRYPTO=soft ETH=1` image, which answered `ping` and `caps` (board `0x02`, protocol 2.0, root of trust `software`) |
 | 2 | `make firmware BOARD=atmega2560 CRYPTO=soft ETH=1` | **Pass**. The size check: flash 19374 of 65536, RAM 901 of 2048. Hashes above |
 | 3 | `make flash BOARD=atmega2560 CRYPTO=soft ETH=1 AVRDUDE_PORT=<port>` (`-D`), with `0x000`–`0x0FF` read before and after | **Pass**. avrdude wrote and verified 19374 bytes. `ping` and `caps` answered as before. `0x000`–`0x0FF` before and after both hash to `ada8b459a9b2e815ee599450ae4e31c54d08c8c99133196c5bcc8a1d580897e4` |
 | 4 | `make hw-test BOARD=atmega2560 PORT=<port>` | **Fail**, two defects, listed below. The 45 `TestFirmware*` rows ran: 18 pass and 27 fail. Of the 27, 26 need what this board lacks, as [testing.md](../development/testing.md#which-rows-run-on-a-board) tables: 16 an element-tier image, 5 an operator key, 3 an element-tier stager, 1 the heartbeat application image, and `OTAAuthLetsTheCommandPastTheGate` a NOR part (`TFW_ERR_NO_STORE`). The 27th is a soft-tier row that fails here, defect A. The 11 `TestEthernet*` rows ran too, with no `ETH=` given, and all failed on `TFW_HW_ETH=1: not an ip:port`: defect B. With `ETH=` empty on the command line they do not run, and the 45 rows give the same 18 and 27 |
@@ -1046,7 +1046,7 @@ this board.
 | 8 | `0x000`–`0x0FF` after items 5 and 6 | `ada8b459…580897e4`, unchanged |
 
 The board was left running the image of item 2. The record's 19208 bytes,
-padded with `0xFF` to `0x4C00` as [6b of b0eab87](#the-mega-on-main-b0eab87-2026-10-18)
+padded with `0xFF` to `0x4C00` as [6b of b0eab87](#the-mega-on-main-b0eab87)
 did (SHA-256 `05106be13c268d0a4700be341784c3d5656c6d0c5cc84d339592614c618f33ed`),
 put it back.
 
@@ -1090,7 +1090,7 @@ compiles `ATTEST_CERT` out as the soft image does and the row expects
 `TFW_ERR_UNKNOWN_CMD`. B in 1b17bbd: `hw-test` takes the endpoint as `HW_ETH`,
 which no board profile sets.
 
-## The Mega over TCP on the bench network block, 2026-10-21 (#171)
+## The Mega over TCP on the bench network block (#171)
 
 The bench Mega with its Ethernet shield (W5100), over serial on `<port>`
 only, after Infra turned on forwarding for the bench network block (#171). The
@@ -1115,20 +1115,20 @@ make firmware BOARD=atmega2560 CRYPTO=soft ETH=1
 | Its binary, 25742 bytes | | `708fef5d25045b03817c20ab3dcfc67542d533ba94228786629c9fd96c94e287` |
 | The restore: the record's flash from `0x0000` to `0x6500`, 25856 bytes, its 19374-byte image and `0xFF` past it to cover the larger image | | `67c23d5104f16845e168bc97a586d41f9e3aefee63806920f7a4395714a5a560` |
 
-It is 6368 bytes larger than [0cae6a2's](#the-mega-on-main-0cae6a2-2026-10-20)
+It is 6368 bytes larger than [0cae6a2's](#the-mega-on-main-0cae6a2)
 19374, and 264 bytes more RAM. `caps` now names `ecdsa-p256-sha256`, where
 0cae6a2's named `hmac-sha256`.
 
 | # | What ran | Result |
 |---|---|---|
-| 1 | The record, read only: `tfwctl` `ping`, `caps` and `netcfg get`; the flash and EEPROM through the stock bootloader (`avrdude -c wiring -p atmega2560 -P <port> -b 115200 -D -n -U flash:r:flash.bin:r -U eeprom:r:eeprom-bl.bin:r`); `0x000`–`0x0FF` through the application, 32 `tfwctl eeprom-read <addr> 8` runs | **Pass**: the board held what [the 0cae6a2 pass](#the-mega-on-main-0cae6a2-2026-10-20) left on it. Its used 19374 bytes are that pass's binary, byte for byte. The boot section, the bootloader's EEPROM read and the application's `0x000`–`0x0FF` read are [the bench record's](../development/bench/mega2560.md#bench-record-2026-10-18). `ping`: pong. `caps`: board `0x02`, protocol 2.0, root of trust `software`. `netcfg get`: a static block, every field set. Hashes below |
+| 1 | The record, read only: `tfwctl` `ping`, `caps` and `netcfg get`; the flash and EEPROM through the stock bootloader (`avrdude -c wiring -p atmega2560 -P <port> -b 115200 -D -n -U flash:r:flash.bin:r -U eeprom:r:eeprom-bl.bin:r`); `0x000`–`0x0FF` through the application, 32 `tfwctl eeprom-read <addr> 8` runs | **Pass**: the board held what [the 0cae6a2 pass](#the-mega-on-main-0cae6a2) left on it. Its used 19374 bytes are that pass's binary, byte for byte. The boot section, the bootloader's EEPROM read and the application's `0x000`–`0x0FF` read are [the bench record's](../development/bench/mega2560.md#the-bench-record). `ping`: pong. `caps`: board `0x02`, protocol 2.0, root of trust `software`. `netcfg get`: a static block, every field set. Hashes below |
 | 2 | `make firmware BOARD=atmega2560 CRYPTO=soft ETH=1`, then `make flash BOARD=atmega2560 CRYPTO=soft ETH=1 AVRDUDE_PORT=<port>` (`-D`) | **Pass**. avrdude wrote and verified 25742 bytes. `ping`: pong. `caps`: board `0x02`, protocol 2.0, root of trust `software`, algorithms `ecdsa-p256-sha256` |
 | 3 | `tfwctl netcfg set` over serial: the recorded MAC, `--ip 192.0.2.22`, `--mask 255.255.255.0`, `--gateway 0.0.0.0`, `--endpoint 192.0.2.25:7020`; `tfwctl reset soft`; `netcfg get` | **Pass**. The block read back as written, before and after the reset |
 | 4 | From the container: `ip route get 192.0.2.22`; `ping -c 3 192.0.2.22`, then `ping -c 5` | **Fail**. The route goes out through the Docker bridge's gateway. Every echo came back as `Destination Host Unreachable` from `192.0.2.25`, the bench host's address on the block: the host found no answer to its ARP for the board on that block. `ping 192.0.2.25` answered (0.09 ms average), so the masqueraded path to the host works. The W5100 had the address from boot (item 3), and it answers ARP whether or not its socket is connected |
 | 5a | `make hw-test BOARD=atmega2560 PORT=<port> HW_ETH=0.0.0.0:7020`, 16:26Z to 16:27Z | **Fail**. The 45 `TestFirmware*` rows: 19 pass and 26 fail, each for what this board lacks. 17 need a secure-element-tier peer and 7 the operator key. `AppReportsItsApplication` gets `unknown command`: no application image is flashed. `OTAAuthLetsTheCommandPastTheGate` gets `external store did not answer`: there is no NOR part. The 11 `TestEthernet*` rows all failed in 0 s on `tfw: network block: Endpoint must be an IPv4 address`, before listening: defect C |
 | 5b | The same with `HW_ETH=<the container's own address>:7020 HW_TEST_RUN='^TestEthernet'`, 16:28Z to 16:34Z | **Fail**. All 11 rows listened and each timed out: `no device connected to <it>:7020 within 30s`. No connection arrived |
 | 6 | `make hw-enroll DEVICE=0.0.0.0:7020 CONNECT_WAIT=60s` | **Not reached**. The board has no DeviceID to name: `tfwctl attest` answers `device has no provisioned identity`, because no `tfw-boot` hands off a soft UDS. The target did not build either: `xkms` needs go-xkms v0.57.0-alpha, and the lane's module cache is read-only, holds v0.56.0-alpha alone and has `GOPROXY=off`. No run record was written. Item 5b had already shown that no connection arrives |
-| 7 | The restore: `netcfg set` back to the recorded block; the restore image above written through the bootloader (`avrdude -v -pm2560 -cwiring -P<port> -b115200 -D -Uflash:w:restore.bin:r`); then every read of item 1 again | **Pass**: every hash is item 1's, byte for byte, and `caps` and `netcfg get` read back as in item 1. The EEPROM was not written through the bootloader. Its read [is not the EEPROM](../development/bench/mega2560.md#bench-record-2026-10-18), so writing it back would have changed bytes. After the block went back, the application's `0x000`–`0x0FF` read was already item 1's |
+| 7 | The restore: `netcfg set` back to the recorded block; the restore image above written through the bootloader (`avrdude -v -pm2560 -cwiring -P<port> -b115200 -D -Uflash:w:restore.bin:r`); then every read of item 1 again | **Pass**: every hash is item 1's, byte for byte, and `caps` and `netcfg get` read back as in item 1. The EEPROM was not written through the bootloader. Its read [is not the EEPROM](../development/bench/mega2560.md#the-bench-record), so writing it back would have changed bytes. After the block went back, the application's `0x000`–`0x0FF` read was already item 1's |
 
 | Read | Item 1 | Item 7 |
 |---|---|---|

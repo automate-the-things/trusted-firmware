@@ -10,7 +10,7 @@ Two parts on the bench need an ISP programmer:
   Optiboot goes in by ISP before anything can be flashed over USB.
 - `tfw-boot` can only be installed by ISP
   ([secure boot](../secure-boot/user.md#prerequisites)), and the Mega needs it
-  for `ATTEST` evidence ([the Mega run](../ethernet-transport/test-matrix.md#the-mega-run-2026-10-15),
+  for `ATTEST` evidence ([the Mega run](../ethernet-transport/test-matrix.md#the-mega-with-its-w5100-shield-two-passes),
   item 7).
 
 The programmer is a USBasp ([the USBasp path](#the-usbasp-path)). The fallback,
@@ -81,8 +81,6 @@ The route writes no lock bits. The Makefile's and `boards.txt`'s `lock_bits`
 (`0x0F`, which stops SPM from writing the boot section) are left out on
 purpose: the next image for the Nano's boot section may be `tfw-boot`.
 
-<a id="the-usbasp-path-taken-owner-2026-10-15"></a>
-
 ## The USBasp path
 
 The programmer is a USBasp clone: vendor `16c0`, product `05dc`, strings
@@ -103,9 +101,7 @@ inventory](bench/inventory.md).
 The Mega's page also records that this USBasp cannot address the
 ATmega2560's low 128 KB. The bench change that moved the USBasp, with each
 board named, is in the table on [the Nano's
-page](bench/nano.md#the-bench-change-2026-10-18).
-
-<a id="the-mega-2026-10-16"></a>
+page](bench/nano.md#the-bench-change).
 
 ### The stock Mega: read-out and `make boot-flash`
 
@@ -270,8 +266,6 @@ application, and the Mega had none.
    gives the application's routes once `tfw-boot` is in: ISP after
    `boot-flash`, or over the wire on the `atmega2560`.
 
-<a id="the-mega-re-provisioned-over-isp-2026-10-16"></a>
-
 ### The stock Mega re-provisioned over ISP
 
 The stock board, blank as it ships, was given the shield board's two EEPROM
@@ -293,7 +287,7 @@ set by hand.
 
   The pubkey hash and the operator key are not given, so `tfwprov` bakes its
   documented all-zero default for both. That is what the shield board's block held
-  ([the Mega run](../ethernet-transport/test-matrix.md#the-mega-run-2026-10-15)).
+  ([the Mega run](../ethernet-transport/test-matrix.md#the-mega-with-its-w5100-shield-two-passes)).
   The `.eep`'s SHA-256 is
   `1f1d2e349937a2f436f240d2069356e3beb08e10ce7116d0d4e50dd5aeed8c29`, the same
   file as that run's.
@@ -351,7 +345,7 @@ make flash BOARD=atmega2560 CRYPTO=soft ETH=1 AVRDUDE_PORT=<mega port>
 The command ran `avrdude -v -pm2560 -cwiring -P<mega port> -b115200 -D
 -Uflash:w:build/atmega2560/soft-eth-w5100/trusted-firmware.hex:i`. It wrote and
 verified 15262 bytes. The `.hex` is `923646184b…b0b26bb`, the second-pass image
-of [the Mega run](../ethernet-transport/test-matrix.md#the-mega-run-2026-10-15).
+of [the Mega run](../ethernet-transport/test-matrix.md#the-mega-with-its-w5100-shield-two-passes).
 
 - `tfwctl <mega port> caps` answers board `0x02` (atmega2560), protocol 2.0,
   root of trust `software`.
@@ -363,7 +357,7 @@ of [the Mega run](../ethernet-transport/test-matrix.md#the-mega-run-2026-10-15).
 
 `make hw-test` and `ATTEST` evidence were not run. Behind a stock bootloader
 the software tier has no UDS, so `ATTEST` answers "no provisioned identity"
-([item 7](../ethernet-transport/test-matrix.md#the-mega-run-2026-10-15)).
+([item 7](../ethernet-transport/test-matrix.md#the-mega-with-its-w5100-shield-two-passes)).
 
 **The network block offline.** `tfwprov --bake-netblock --mac --ip --gateway
 --endpoint --out` writes the network block as an `.eep` image, and with
@@ -396,8 +390,6 @@ Before the Nano slice:
      BOARD=atmega328p`. That uses the `arduino` programmer at 115200, from
      `boards/atmega328p/profile.mk`.
 
-<a id="the-bench-change-2026-10-18-the-cabling-question"></a>
-
 ### The bench change: the cabling question
 
 The USBasp was moved to a standard Arduino with no Ethernet shield, and
@@ -406,7 +398,7 @@ left the shield board on USB alone. The USBasp's target still does not answer:
 `0x000000` under `-F`. While a USBasp session held the target's RESET low,
 both boards on USB kept running, the Nano's sketch on `<nano port>` and the
 Mega's bootloader on `<mega port>`. So the USBasp's RESET line is on neither
-of them. [The Nano's page](bench/nano.md#the-bench-change-2026-10-18) has the
+of them. [The Nano's page](bench/nano.md#the-bench-change) has the
 bench table and the reads. Nothing was written, and no factory record could be
 taken.
 
