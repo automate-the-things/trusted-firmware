@@ -62,7 +62,8 @@ tfwctl <port> timer-cancel 13   # stop it early
 
 ## Stage an image, then activate it
 
-`OTA_END` finishes the stream and verifies the image in the external store;
+`OTA_END` finishes the stream and checks the image's trailer and SHA-256 in
+the external store; the signature and the floor are checked by tfw-boot;
 the session keeps its measurement in RAM, and it takes nothing. `OTA_ACTIVATE` is the separate step that does: the device re-verifies
 the staged image, writes the store's `MARK`, and takes the image at the next
 reset, or resets now. Activating is the control plane's call, so the two are
@@ -97,6 +98,9 @@ accumulate on the `Device` and are read with `Events()`:
 
 ```go
 for _, ev := range dev.Events() {
+    if len(ev.Payload) == 0 {
+        continue // tfw-boot's events carry no payload
+    }
     switch ev.Payload[0] {
     case tfw.EventBoot:
         caps, _ = dev.Caps(ctx) // re-establish everything
