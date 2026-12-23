@@ -1,24 +1,21 @@
 # ADR: proving possession of the DeviceID key at ACME finalize
 
-> **Status: ACCEPTED** · Issue: [#6](../../../../issues/6)
-> · Scope: trusted-firmware (device side), go-xkms (challenge and finalize side),
-> go-trusted-platform (enrolment) · Last verified: 2026-12-23
->
-> Option (c) is accepted. The device side is implemented: `ATTEST_CSR` (0x64,
-> `src/caps/csr.c`) and `sdk/go`'s `AttestCSR` (`sdk/go/attestcsr.go`). Among
-> the AVR boards only the ATmega2560's element tier builds `ATTEST_CSR`; the
-> ATmega328P and the ATmega32U4 set `TFW_FEATURE_ATTEST_CSR` to 0 in their
-> `board_profile.h`.
->
-> **Amendment 1:** `K` is checked
-> against the provisioning record before the challenge is valid, and carried to
-> finalize as a persisted attested key. The 32U4 figures were re-measured. Option
-> (c) and every sub-decision are unchanged; see "Amendment 1" at the end.
->
-> **Amendment 2:** on the raw-key path
-> go-xkms verifies the alias leaf's signature under the provisioned key; the
-> identifier is the hex of the full UEID; and the CSR is assembled by go-xkms,
-> with `sdk/go` as transport only. See "Amendment 2" at the end.
+> **Status: NORMATIVE** · Scope: trusted-firmware, the device side (#6); go-xkms, the challenge and finalize side; go-trusted-platform, enrolment · Last verified: 2026-12-23
+
+Decision status: ACCEPTED, option (c), with Amendments 1 and 2.
+
+The device side is implemented: `ATTEST_CSR` (0x64, `src/caps/csr.c`) and
+`sdk/go`'s `AttestCSR` (`sdk/go/attestcsr.go`). Among the AVR boards only the
+ATmega2560's element tier builds `ATTEST_CSR`; the ATmega328P and the
+ATmega32U4 set `TFW_FEATURE_ATTEST_CSR` to 0 in their `board_profile.h`.
+
+- **Amendment 1:** `K` is checked against the provisioning record before the
+  challenge is valid, and carried to finalize as a persisted attested key. See
+  "Amendment 1" at the end.
+- **Amendment 2:** on the raw-key path go-xkms verifies the alias leaf's
+  signature under the provisioned key; the identifier is the hex of the full
+  UEID; and the CSR is assembled by go-xkms, with `sdk/go` as transport only.
+  See "Amendment 2" at the end.
 
 ## The question
 
@@ -87,8 +84,8 @@ challenge time is already proven.** Two things are missing:
    | ATmega2560 | 65 536 | far more headroom (`boards/atmega2560/board_profile.h`) | on |
 
    "Today" is the element-tier image (`make firmware BOARD=<board>
-   CRYPTO=atecc608a`, which runs `size-check`), measured on 2026-10-09 at the
-   commit this amendment starts from. The compiler was gcc-avr 14.2.0 from
+   CRYPTO=atecc608a`, which runs `size-check`), measured at the commit
+   Amendment 1 (#36) starts from. The compiler was gcc-avr 14.2.0 from
    Debian trixie, the CI image's toolchain (the `toolchain` stage of
    `build/docker/devcontainer/Dockerfile`).
 
@@ -522,9 +519,9 @@ each as only what it is.
 | go-xkms | key-equality check | new challenge type and finalize exception | CSR profile and builder, three finalize checks |
 | Registry binding of `K` (go-xkms and go-trusted-platform) | needed | needed | needed |
 
-### The coordinator's earlier proposal, and what this changes
+### The device-built PKCS#10 proposal, and its refinements
 
-The coordinator proposed:
+The proposal was:
 
 - a device-built, element-signed PKCS#10;
 - the ACME nonce in `challengePassword`;
@@ -550,7 +547,7 @@ each an open question below:
    ACME client, reconstructs the CRI. This saves the paging and DER-wrapping
    code a full on-device CSR would need.
 
-### Options already rejected by the owner
+### Options rejected by the owner
 
 These are recorded briefly so they are not proposed again. The owner's own
 reasons govern; these are the reasons as they bear on this design.
@@ -598,8 +595,8 @@ cannot express it.
 
 The 32U4 cannot afford this, and option (c)'s CSR is not the reason. The 32U4
 already cannot answer `device-attest-01`, because `ATTEST_CERT` is compiled out
-of it. Both images below were built from the same commit, the one this
-amendment starts from. Only the board profile's `TFW_FEATURE_ALIAS_CERT` was
+of it. Both images below were built from the same commit, the one
+Amendment 1 (#36) starts from. Only the board profile's `TFW_FEATURE_ALIAS_CERT` was
 flipped, in a scratch copy. Each was built with `make firmware
 BOARD=atmega32u4 CRYPTO=atecc608a` on the CI toolchain:
 
@@ -614,13 +611,11 @@ add about 200–350 B, more without the alias emitter to share, and the board ha
 Enrolling a 32U4 through this flow needs about **2.8–2.96 KB** of code, about
 **2.8–2.95 KB over budget**.
 
-The figures the accepted ADR quoted (14 306 today, 2 540 for the certificate,
-"370 over") came from different builds and should not be combined. The comment
-in `boards/atmega32u4/board_profile.h` still carries the old 14 706 / 370-over
-figures. Its claim that dropping the measurement claim (388 B) would fit no
-longer holds: that would still be about 2.2 KB over. trusted-firmware#30
-replaces those figures. The conclusion is the same, and the gap is larger. The
-ways to close it:
+The comment in `boards/atmega32u4/board_profile.h` carries figures from other
+builds (14 706, 2 540 for the certificate, 370 over); they are not to be
+combined with these. Its claim that dropping the measurement claim (388 B)
+would fit does not hold on this baseline: that would still be about 2.2 KB
+over. trusted-firmware#30 replaces those figures. The ways to close the gap:
 
 1. **Exclude the 32U4 from ACME enrolment (recommended for now).** CAPS already
    reports the alias-certificate bit clear, so go-trusted-platform can refuse
@@ -798,13 +793,13 @@ Option (c) and every sub-decision above stand unchanged:
 - the device returns only the signature;
 - the identifier is `permanent-identifier`.
 
-The amendment closes two gaps in how the accepted flow authenticates the key,
-and corrects one set of figures.
+It closes two gaps in how the flow authenticates the key, and fixes the 32U4
+figures on one baseline.
 
 1. **[P1] `K` is bound to the provisioning record before the challenge is
    valid.** A self-signed alias certificate does not authenticate its own key.
    A host could mint one for a key it generated, with a victim's UEID. go-xkms
-   now checks `K` against go-trusted-platform's registry entry for the claimed
+   checks `K` against go-trusted-platform's registry entry for the claimed
    UEID at challenge validation, and fails closed. go-trusted-platform's
    check after issuance stays, as a consistency check rather than the gate.
    See "Who vouches for `K`".
@@ -818,19 +813,18 @@ and corrects one set of figures.
 
    That record has no attested key, though. Its `dice` binding reads the key
    from the self-signed leaf, so the requirement stands.
-3. **[P2] 32U4 re-measured from one baseline.** The figures are 14 322 without
+3. **[P2] The 32U4 figures come from one baseline.** They are 14 322 without
    the alias certificate and 16 930 with it, so the certificate costs 2 608 B
-   and the image would be 2 594 over budget. The exclusion stands, with a
-   larger gap than the accepted text stated. The 328P was measured at 16 054,
+   and the image would be 2 594 over budget. The exclusion stands. The 328P was measured at 16 054,
    which leaves 330 bytes free.
 
 ## Amendment 2: the raw-key path, the identifier and the CSR's owner
 
-Option (c), every sub-decision, and Amendment 1's shape stand unchanged.
-go-xkms has agreed that shape: `AttestedSPKI` on `entities.DeviceAttestation`
+Option (c), every sub-decision, and Amendment 1's shape stand. On the go-xkms
+side that shape is: `AttestedSPKI` on `entities.DeviceAttestation`
 set through `AttestingVerifier`, a resolver that returns a provisioned key or a
 DeviceID endorsement, and a registry re-query at finalize. This amendment
-tightens the first, corrects the identifier, and moves the host side of the CSR
+tightens the first, fixes the identifier, and gives the host side of the CSR
 to its owner.
 
 1. **[P1] The raw-key path verifies the leaf's signature.** Matching the alias
@@ -838,7 +832,7 @@ to its owner.
    v0.51.0-alpha, `dice.Verify` skips `x509.Verify` when `TrustedRoots` is nil,
    and `RequireDeviceSignedLeaf` checks only the algorithm. So a leaf that
    carries the registered key and forged measurements, with an invalid
-   signature, would pass. The go-xkms verifier now verifies the leaf's
+   signature, would pass. The go-xkms verifier verifies the leaf's
    `Signature` over `RawTBSCertificate` with the provisioned key and fails
    closed. On the endorsement path the chain must anchor in
    `TrustAnchors.DICERoots`, with no fallback. Both are explicit go-xkms#1441
@@ -856,5 +850,5 @@ to its owner.
    calls. Rebuilding the CRI, verifying the signature and assembling the DER
    CSR are go-xkms's, which already reproduces the 365-byte CRI byte for byte
    (go-xkms#1441 att1). The C vector stays here as a wire vector, because the
-   device emits it. trusted-firmware#31 becomes transport only, and
-   go-xkms#1441 gains the CSR assembly.
+   device emits it. trusted-firmware#31 is transport only, and
+   go-xkms#1441 carries the CSR assembly.
