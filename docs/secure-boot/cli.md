@@ -46,8 +46,8 @@ No flags. Runs `cm-frame-bound-check`, then builds every row of
 `mk/boot.mk`'s `BOOT_SUPPORTED`: the element rows of `atmega328p`,
 `atmega32u4` and `atmega2560` (the 2560 also with OTA, and with the external
 store, `BOOT_STORE=1`), the `atmega2560` soft row, the soft rows of the
-Cortex-M boards (`mps2-an505` and `mps2-an500` also with OTA, store and A/B
-variants), and the `frdm-mcxn947` `enclave` row. It fails if any row stops
+Cortex-M boards (`mps2-an505` also with OTA, store and A/B variants,
+`mps2-an500` with store and A/B only), and the `frdm-mcxn947` `enclave` row. It fails if any row stops
 fitting its boot section or its load end (`__data_load_end`) runs past
 `BOOT_LOAD_LIMIT`. Part of `make ci`.
 
@@ -179,7 +179,7 @@ Measured with `make bootloader-check` (avr-gcc 14.2.0, tfw-boot built with
 | `atmega2560` | 8 192 B | `atecc608a` `atecc608a` `atecc608a` | `0` | 3 918 | 351 / 8 192 | yes |
 | `atmega2560` | 8 192 B | `atecc608a` `atecc608a` `atecc608a` | `0`, `BOOT_STORE=1` | 6 302 | 869 / 8 192 | yes: the external store's copy, swap-move, trial |
 | `atmega2560` | 8 192 B | `atecc608a` `soft` `atecc608a` | `0` | 7 070 | 351 / 8 192 | no: it fits, but it is not a supported row |
-| `atmega2560` | 8 192 B | `soft` `soft` `p256-soft` | `0` | 8 190 | — | yes: 2 bytes spare (lane-verify, 935494f) |
+| `atmega2560` | 8 192 B | `soft` `soft` `p256-soft` | `0` | 8 190 | — | yes: 2 bytes spare |
 | `atmega2560` | 8 192 B | `soft` `soft` `p256-soft` | `0`, `BOOT_STORE=1` | 2 680 over | — | no: not a row; it sheds OTA, never verification |
 | `atmega2560` | 8 192 B | `soft` `soft` `p256-soft` | `1` | 3 836 over | — | no: not a row; it sheds OTA, never verification |
 | `atmega328p` | 4 096 B | `soft` `soft` `p256-soft` | `0` | 4 030 over | — | no: not a row; the 328P is element-only |
