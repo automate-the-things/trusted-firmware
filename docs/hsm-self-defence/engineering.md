@@ -8,7 +8,8 @@ as done are on main and their tables met (marked **Met**); the board level is
 not. Design status: PROPOSED; in part on main, as each slice's row says. Nothing here names
 an identifier that does not exist, except where it is marked proposed.
 
-Design: [architecture.md](architecture.md). Policy format and check:
+Design: [architecture.md](architecture.md); O1 to O11 are its §8, "Questions
+of the i.MX 95 port". Policy format and check:
 [adr-response-policy-format.md](adr-response-policy-format.md) ("ADR").
 
 ## Surface reused
@@ -21,6 +22,37 @@ Design: [architecture.md](architecture.md). Policy format and check:
 | `tools/suit-emit/` | Emits image envelopes for the vectors | Emits policy sets and scripts, signed with a throwaway test key |
 | `testdata/suit_vectors.h` | Literal SUIT vectors | New literal vectors beside the old ones; no old vector changes |
 | micro-ecc (`src/third_party/micro-ecc/`) | ES256 verify in software (`boot/verify/verify_p256_soft.c`) | The policy signature on the M7 |
+
+**On main for the row** (host, `make host-test`, and tfwsim under
+`make sdk-test`), beside the SUIT reader above (slice 1): the payload reader
+and the decision engine, R1–R7 (`src/core/hsm_payload.c`, `hsm_engine.c`,
+slice 2); the channel commands `0x76`–`0x7A` (`src/core/hsm_cmd.c`, slice 4)
+and `0x7C` (slice 11b-1); their tests are under Requirements. Slice 3 links
+the engine and its loop (`src/core/hsm_loop.c`) into the mps2-an505 QEMU image
+(`boards/mps2-an505/profile.mk`, `HSM := 1`). The port the engine acts
+through is `src/core/hsm_port.h`, four functions: `tfw_hsm_port_act` (A1–A6,
+`TFW_HSM_ACT_*` in `src/core/hsm.h`), `tfw_hsm_port_key` (ADR D3),
+`tfw_hsm_port_sense` and `tfw_hsm_port_measure`. Its implementations are
+tfwsim's (`tools/tfwsim/hsm_port.c`: act, measure, key), QEMU's
+(`src/hal/cortex-m/mps2/hsm_port.c`: all four), the i.MX 95's
+(`src/hal/cortex-m/imx95/hsm_port.c`: all four; the key is
+`TFW_IMX95_HSM_TENANT_PUB`, all zero) and
+the unit tests' (`test/unit/test_hsm_cmd.c`, `test/unit/test_hsm_loop.c`).
+
+### On main from row imx95
+
+From #49 (`docs/multi-arch/imx95-design.md` §9, §10), each "met
+(host, register model)" against `test/model/imx95_model.c` and built in CI, not
+run on the board:
+
+| On main | Where | What it gives this row |
+|---|---|---|
+| The board as data, id `0x41` (provisional) | `boards/frdm-imx95-m7/` | The profile the port's ids and class ids go in |
+| The SCMI client: Base PROTOCOL_VERSION, PROTOCOL_ATTRIBUTES; Clock CLOCK_CONFIG_SET, CLOCK_RATE_GET; Power domain POWER_STATE_SET; Reset domain RESET; imx-sm's Logical Machine Management LMM_SHUTDOWN | `src/hal/cortex-m/imx95/scmi.c`, `scmi.h` | A2 (power domains off) and, if a PHY sits behind a reset or power domain, A1. Not called until imx95 question 21 names the channel and ids |
+| The SCMI shared-memory transport over an MU | `src/hal/cortex-m/imx95/scmi_mu.c`, `scmi_mu.h` | The path to the System Manager for A1, A2, A5 |
+| The enclave's message layer: GET_INFO, session, key store, key management, KEY_GENERATE, signature generation, PUB_KEY_RECOVERY, signature verification | `src/hal/cortex-m/imx95/ele_mu.c`, `ele_mu.h` | The session and key-store handles A3 and A4 need; GET_INFO's lifecycle field for S3. Not called until imx95 questions 3 and 4 are answered |
+| LPUART7, RGPIO, WDOG5 behind `hal.h`; the tick | `src/hal/cortex-m/imx95/hal_*.c`, `src/hal/cortex-m/hal_tick.c` | The channel's UART until the MU channel exists; the time base S6 and *W* count from |
+| The remoteproc resource table | `src/hal/cortex-m/imx95/rsc_table.c` | Nothing; it lets Linux load and start the M7 (architecture.md §8, O1). Only the default, development image links it; the `IMX_BOOT=1` image does not |
 
 ## Invariants
 
@@ -251,6 +283,24 @@ Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
 | 20 | Seam to go-xkms: the keys locked or wiped are go-xkms's, and its SPEC names the seam | **Open** on the M7's reach to go-xkms's store (architecture Q4, Q5, Q19): still open until go-xkms defines the seam (store id, nonce, key ids or groups), as #50 plan question 5 settles; a seam issue in go-xkms is the coordinator's to file. The seam's text on this side is architecture.md §6 | — (docs: `docs/hsm-self-defence/architecture.md`) | — |
 | 21 | Seam to go-trusted-platform: policies and scripts arrive through its control plane (`hsm-device-lifecycle`); A6 is read back after recovery | **Partial.** The record and its read are met over a RAM store; the durable store is open (ADR `adr-a6-durable-store.md`, PROPOSED, option (c)) | `src/core/hsm_record.c`, `src/core/hsm_store.h`, `src/core/hsm_store_ram.c` | `test/unit/test_hsm_record.c`, `test/unit/test_hsm_record_fail.c`; `TestSimHSMRecordKeepsAReportedSignalAndItsActionsAndNoWipe` (`sdk/go/hsm_record_tfwsim_test.go`) |
 | 22 | The A55 detector, the NPU model, the IMA log and the System Manager are outside; the model work starts only after the HSM node runs | **Met** by omission: no code of ours for them | — | — |
+
+### What the row lacks
+
+By part, with the slice ("Slices" below) that carries it:
+
+| Part | Lacks | Slice |
+|---|---|---|
+| H1, the M7 application | The tenant key, all zero in `board_profile.h` until go-trusted-platform names it, so every policy load is refused; the engine in the default image. `boards/frdm-imx95-m7/profile.mk` has `HSM ?= 0`, and CI builds `HSM=1` (the `soft:HSM=1` row), which links the engine, `hsm_cmd.c` and the loop with micro-ecc as the verifier (O2) | 5 |
+| A2 | The power-domain ids the M7's agent may switch (imx95 Q21; architecture Q7) | 5 |
+| A1 | Which reset or power domain holds the Ethernet PHYs (architecture Q10) | 5 |
+| A5 | SCMI System power management's SYSTEM_POWER_STATE_SET, in `scmi.c` (slice 6, done) | 6 |
+| A2 by logical machine | The System Manager's logical-machine stop, imx-sm's LMM_SHUTDOWN, in `scmi.c` (slice 7, done) | 7 |
+| A3 | A lock call: the client has KEY_STORE_CLOSE, which ends our own handle, not go-xkms's session (architecture Q4). Until it is answered, A3 is A2 (O5), and slice 8 adds no call | 8 |
+| A4 | The key-group delete and the whole-store wipe (architecture Q5). Key deletion and the strict operation that commits it are in `ele_mu.c` (slice 8, done) | 8 |
+| S3 | The attestation message's id and layout and the expected values, zero in `board_profile.h` (ADR Q9) | 9 |
+| S1, S2, S5 | Their ids, pad and interrupt vectors; the intake code is on main, `hsm_intake.c` (architecture Q1, Q2, Q6, Q11) | 10 |
+| A6, the report | A store that survives reset (architecture Q12) and a read path (architecture.md §3, "The report") | 11a, 11b-1 (the read, done), 11b-2 (the engine's call sites, done), 11b-3 (the durable store) |
+| H2 | The M7 started only by the ROM and the System Manager, closed to the A55 (architecture.md §8, O1) | trusted-imx95 |
 
 ### Remaining slices
 
