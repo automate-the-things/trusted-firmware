@@ -297,7 +297,7 @@ static void test_the_software_root_certificate_carries_the_same_claims(void)
 static void test_the_mint_fills_the_layers_and_the_root(void)
 {
     static uint8_t   cert[DOC_MAX];
-    uint8_t          want_hw[TFW_ALIAS_HWMODEL_LEN];
+    uint8_t          want_hw[TFW_ALIAS_HWMODEL_LEN], sw_hw[TFW_ALIAS_HWMODEL_LEN];
     uint8_t          d_paged[TFW_SHA256_LEN], d_built[TFW_SHA256_LEN];
     uint8_t          other[TFW_ALIAS_NONCE_LEN];
     uint16_t         n;
@@ -324,6 +324,13 @@ static void test_the_mint_fills_the_layers_and_the_root(void)
     TEST_ASSERT_EQUAL_HEX8((uint8_t)(TFW_HWMODEL_BOARD >> 8), want_hw[0]);
     TEST_ASSERT_EQUAL_HEX8((uint8_t)(TFW_HWMODEL_BOARD & 0xFFu), want_hw[1]);
     TEST_ASSERT_EQUAL_HEX8(TFW_CRYPTO_SECURE_ELEMENT, want_hw[2]);
+    /* The host board's number is 0x0002, the secure element's tier 2, so
+     * the bytes above pass a swap of the low board byte and the tier; the
+     * software tier tells them apart. */
+    tfw_alias_hwmodel(TFW_CRYPTO_SOFTWARE, sw_hw);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(TFW_HWMODEL_BOARD >> 8), sw_hw[0]);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(TFW_HWMODEL_BOARD & 0xFFu), sw_hw[1]);
+    TEST_ASSERT_EQUAL_HEX8(TFW_CRYPTO_SOFTWARE, sw_hw[2]);
     /* The claim with its key: 19 01 03 43 <b0> <b1> <tier>. */
     TEST_ASSERT_TRUE(find(cert, n, (const uint8_t[]){ 0x19, 0x01, 0x03, 0x43, want_hw[0], want_hw[1],
                                                       TFW_CRYPTO_SECURE_ELEMENT }, 7u) >= 0);
