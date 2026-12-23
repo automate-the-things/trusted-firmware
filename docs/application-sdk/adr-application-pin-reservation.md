@@ -1,10 +1,7 @@
 # ADR: application pin reservation
 
 > **Status: PROPOSED** · Row: `application-sdk` · Scope: trusted-firmware
-> (device and `sdk/go`) · Last verified: 2026-10-23, against
-> `include/tfw/board.h`, `include/tfw/status.h`, `src/core/board_lookup.c`,
-> `src/caps/gpio.c`, `src/caps/bus.c`, `src/core/app_runner.c` and
-> `test/app/example/example.c`
+> (device and `sdk/go`) · Last verified: 2026-12-23
 >
 > Nothing in the code changes until the owner rules. Every decision below is a
 > recommendation with its alternatives. The open questions are listed at the
@@ -32,52 +29,53 @@ vtable, and preprocessor conditionals stay in the four places.
 ## Context
 
 - **The firmware already reserves pins, as data.** Each row of a board's pin
-  table carries flags (`include/tfw/board.h:33-39`). `TFW_PIN_RESERVED` (0x20)
+  table carries flags (`include/tfw/board.h`). `TFW_PIN_RESERVED` (0x20)
   marks `/RESET` or a pin a software peripheral claims, and `TFW_PIN_IN_USE`
   (0x40) a pin "claimed by this build: the UART pins, say". The claims are
   `const` rows in flash, chosen per build by expressions, not `#if`:
   `TFW_PIN_ETH` takes the Ethernet shield's pins only in an Ethernet image and
   `TFW_PIN_OTA_STORE` the store's chip select only in an image with the stager
-  (`include/tfw/board.h:41-51`). The ATtiny85 marks `/RESET` reserved
-  (`boards/attiny85/board.c:45`); every AVR board marks its UART pins in use
-  (`boards/atmega2560/board.c:52-53`).
+  (`include/tfw/board.h`). The ATtiny85 marks `/RESET` reserved
+  (`boards/attiny85/board.c`); every AVR board marks its UART pins in use
+  (`boards/atmega2560/board.c`, pins 0 and 1).
 - **There is no runtime claim.** Nothing in `src/` takes or releases a pin
   while the firmware runs. `test/unit/test_pin_coord.c` tests a pin's
   coordinate, how a port and a bit reach the wire and the HAL, not a claim.
 - **Eight checks refuse a claimed pin, all the same way.** Each reads
-  `tfw_board_pin_flags()` (`src/core/board_lookup.c:123-129`) and answers
+  `tfw_board_pin_flags()` (`src/core/board_lookup.c`) and answers
   `TFW_ERR_RESERVED_PIN` (13) for `RESERVED | IN_USE`: `PIN_MODE` and
-  `DIGITAL_WRITE` (`src/caps/gpio.c:16-28`), `TIMER_SET`
-  (`src/caps/sched.c:85`), `PWM_WRITE` (`src/caps/pwm.c:17`), `TONE`
-  (`src/caps/tone.c:33`), `SPI_XFER`'s chip select (`src/caps/bus.c:145`) and
-  the three 1-Wire commands (`src/caps/bus.c:192`, `:219`, `:244`). The status
-  is documented as "pin is `/RESET`, or claimed by the soft UART"
-  (`include/tfw/status.h:44`, `docs/wire-protocol/api.md:297`), and the Go SDK
-  decodes it as `StatusErrReservedPin` (`sdk/go/status.go:32`).
-- **Reads are not refused.** `DIGITAL_READ` (`src/caps/gpio.c:51-68`) and
-  `PULSE_IN` (`src/caps/pulse.c:14-39`) resolve the pin without its flags.
-  `PULSE_CAPTURE` does not check them either. On AVR both only sample the pin
-  and never change its mode (`src/hal/avr/hal_pulse.c:25-45`, `:47-78`).
+  `DIGITAL_WRITE` (`resolve_writable()` in `src/caps/gpio.c`), `TIMER_SET`
+  (`src/caps/sched.c`), `PWM_WRITE` (`src/caps/pwm.c`), `TONE`
+  (`src/caps/tone.c`), `SPI_XFER`'s chip select and the three 1-Wire commands
+  (`src/caps/bus.c`). The status is documented as a pin that is reserved
+  (`/RESET`, a software peripheral's) or claimed by this build
+  (`include/tfw/status.h`, the status table in `docs/wire-protocol/api.md`),
+  and the Go SDK decodes it as `StatusErrReservedPin` (`sdk/go/status.go`).
+- **Reads are not refused.** `DIGITAL_READ` (`tfw_gpio_cmd_read()` in
+  `src/caps/gpio.c`), `PULSE_IN` and `PULSE_CAPTURE` (`src/caps/pulse.c`)
+  resolve the pin without its flags. On AVR the two pulse commands only sample
+  the pin and never change its mode (`tfw_hal_pulse_in()` and
+  `tfw_hal_pulse_capture()` in `src/hal/avr/hal_pulse.c`).
 - **A host already sees the flags.** The CAPS pin page is six bytes, and byte
   1 is the row's flags: `DIGITAL 0x01, PWM 0x02, ADC 0x04, RESERVED 0x20,
-  IN_USE 0x40, LED 0x80` (`docs/wire-protocol/api.md:84`), written at
-  `src/core/board_lookup.c:114`. `sdk/go` names them `PinReserved` and
-  `PinInUse` (`sdk/go/device.go:205`, `:208`), and prints a bit it does not
-  know as hex rather than dropping it (`sdk/go/device.go:242`). Bits 0x08 and
-  0x10 are unassigned.
+  IN_USE 0x40, LED 0x80` (the CAPS pin page in `docs/wire-protocol/api.md`),
+  written by `src/core/board_lookup.c`. `sdk/go` names them `PinReserved` and
+  `PinInUse` (`sdk/go/device.go`), and prints a bit it does not know as hex
+  rather than dropping it. Bits 0x08 and 0x10 are unassigned.
 - **`tfw_board_pin_flags()` links where no application can.**
-  `src/core/board_lookup.c` is linked into the bootloader (`mk/boot.mk:55`),
-  into `test_pin_coord` with no runner (`mk/host.mk:749`) and into the WIZnet
-  probe (`mk/wiznet-probe.mk:26`). A call from it into the application runner
+  `src/core/board_lookup.c` is linked into the bootloader (`mk/boot.mk`),
+  into `test_pin_coord` with no runner (`mk/host.mk`) and into the WIZnet
+  probe (`mk/wiznet-probe.mk`). A call from it into the application runner
   would make each of those link a runner.
-- **The example application already conflicts.** It drives pin 13, the LED
-  (`test/app/example/example.c:41`, `:58`), which a host may also write. On the
+- **The example application already conflicts.** It drives pin 13, the LED,
+  on a board that has one, and pin 0 on any other (`HEARTBEAT_PIN` in
+  `test/app/example/example.c`). A host may write the same pin. On the
   ATmega328P, pin 13 is the Ethernet shield's SCK in an Ethernet image
-  (`boards/atmega328p/board.c:43`): there the application drives a pin the
+  (`boards/atmega328p/board.c`): there the application drives a pin the
   firmware itself has taken.
-- **The application runs before any host command.** `startup()` calls
-  `tfw_app_runner_start()`, which checks the descriptor and calls `init`
-  (`src/core/app_runner.c:65-73`), before interrupts are enabled and before
+- **The application runs before any host command.** Start-up in `src/main.c`
+  calls `tfw_app_runner_start()`, which checks the descriptor and calls `init`
+  (`src/core/app_runner.c`), before interrupts are enabled and before
   the superloop polls the transport ([architecture.md](architecture.md#data-flow)).
 - **The configuration region is host-writable.** Any host with `EEPROM_WRITE`
   writes it, and the application validates what it reads
@@ -85,7 +83,7 @@ vtable, and preprocessor conditionals stay in the four places.
   refuses bad configuration is therefore a state a host can cause.
 - **APP_INFO has one byte to spare.** Its reply is 63 bytes
   ([api.md](api.md#app_info)) against `TFW_MAX_PAYLOAD` 64
-  (`include/tfw/config.h:431`).
+  (`include/tfw/config.h`).
 
 So an application's claim can reuse the refusal and the report as they stand:
 the status, the flag and the pin page all exist. It cannot reuse the claim
@@ -155,9 +153,9 @@ changes only what a host is told (open question 2).
 A host command that would drive or reconfigure an application's pin answers
 `TFW_ERR_RESERVED_PIN`, from the check that already answers it for the UART
 pins. No status code is added and none is renumbered. The status's comment
-in `include/tfw/status.h:44` and its row in `docs/wire-protocol/api.md:297`
-widen from "claimed by the soft UART" to "claimed by this build or its
-application". Its number and its existing meaning stay.
+in `include/tfw/status.h` and its row in `docs/wire-protocol/api.md` widen
+from "claimed by this build" to "claimed by this build or its application".
+Its number and its existing meaning stay.
 
 A new status, "claimed by the application", was considered and is not
 proposed: a host's response to either refusal is the same, to leave the pin
@@ -221,9 +219,11 @@ The tiers the row covers do not change this:
 - **Crypto tier.** Soft and ATECC608A images take the same claim. No pin
   command is behind `tfw_auth_gate()` on any tier, so the element tier
   refuses a claimed pin to every host, authenticated or not.
-- **Link.** The checks sit in the command handlers, after the link, so a
-  claimed pin is refused alike over serial and Ethernet. Ethernet's
-  allow-list (`src/proto/link_eth.h:15-31`) is unchanged.
+- **Link.** No pin command is on Ethernet's allow-list
+  (`tfw_link_eth_allows()` in `src/proto/link_eth.h`): a network peer is
+  refused every one, claimed or not. The claim therefore acts on serial, where
+  the checks sit in the command handlers after the link. The allow-list is
+  unchanged.
 - **Board.** Every board's pin table sits behind `src/core/board_lookup.c`,
   including the ESP32-P4, i.MX 95 and Arm boards, so the claim is
   architecture-neutral. The ATmega328P and ATmega32U4 get it as every board
@@ -235,18 +235,18 @@ The tiers the row covers do not change this:
 
 A claim is refused when a listed pin is at or past `TFW_PIN_COUNT`, or has
 `RESERVED` or `IN_USE` among the board's own flags (`tfw_board_pin_flags()`,
-without the application's). `descriptor_ok()` (`src/core/app_runner.c:31-63`)
+without the application's). `descriptor_ok()` (`src/core/app_runner.c`)
 gains the loop. A clash sets `UNSUPPORTED`, and `init` is never called, as
 for any other incompatibility. The claim itself still holds (decision 4):
 the application's other pins stay refused to the host.
 
 Build time cannot see the clash. The board's flags are rows of a `const`
-table defined in the board's `board.c` (`include/tfw/board.h:82-84`), not
+table defined in the board's `board.c` (`include/tfw/board.h`), not
 constant expressions, so a `_Static_assert` in the application cannot read
 them, and which rows carry `IN_USE` depends on the image's features
 (`TFW_PIN_ETH`, `TFW_PIN_OTA_STORE`). The bound alone is a constant: an
 application may check `pin < TFW_PIN_COUNT` at compile time as
-`TFW_APP_STATIC_CHECK` checks its capabilities (`include/tfw/app.h:161-165`),
+`TFW_APP_STATIC_CHECK` checks its capabilities (`include/tfw/app.h`),
 and the runner checks it again at boot for one that does not.
 
 Refusing the application, not the one pin, keeps the runner's rule that an
@@ -254,14 +254,15 @@ application runs only in an image that can run it. Running it without one of
 its pins would leave it driving a pin the firmware owns, which is the
 conflict this ADR exists to end.
 
-The example application shows the case. It drives pin 13. If it claims pin 13,
+The example application shows the case. It drives pin 13 where the board has
+one. If it claims pin 13,
 an ATmega328P Ethernet image refuses it, because pin 13 is the shield's SCK
 there. A code lane either leaves the example claiming nothing, or has it claim
 pin 13 and checks that no image `make app-firmware-check` builds takes it.
 
 The pins the hardware buses use without a pin argument are not flagged: the
-ATmega2560's SDA and SCL rows carry no claim
-(`boards/atmega2560/board.c:72-73`), and the hardware SPI lines carry one only
+ATmega2560's SDA and SCL rows, pins 20 and 21, carry no claim
+(`boards/atmega2560/board.c`), and the hardware SPI lines carry one only
 in an Ethernet image. An application that claims SDA in an image with I2C
 passes the check, and a host's `I2C_XFER` still drives the line. Whether the
 board tables mark those pins, or the check refuses them by feature, is open
@@ -281,10 +282,10 @@ question 7.
 layout is added or moved. What changes is a value a given image reports: the
 flags byte of a claimed pin, in an image whose application claims it. An
 Ethernet image's pin pages already differ from a serial image's the same way
-(`include/tfw/board.h:41-46`).
+(`TFW_PIN_ETH` in `include/tfw/board.h`).
 
 **No existing vector changes.** `TFWV_CAPS_PIN13_REPLY` is checked in the unit
-link (`test/unit/test_dispatch.c:204`), whose mock application,
+link (`test/unit/test_dispatch.c`), whose mock application,
 `test/mock/app_mock.c`, claims nothing. A code lane adds literal vectors for
 the claimed case (below).
 
@@ -292,7 +293,7 @@ the claimed case (below).
 
 Nothing the wire needs. `StatusErrReservedPin` and `PinInUse` already decode
 the answer and the flag. The doc comment of `PinInUse`
-(`sdk/go/device.go:206-208`) widens to name the application, as the status's
+(`sdk/go/device.go`) widens to name the application, as the status's
 comment does. Option b of decision 3 would add one `PinFlags` constant and its
 name.
 
@@ -313,12 +314,13 @@ name.
 - **Vectors.** `TFWV_APPPIN_*` in `testdata/vectors.h`, mirrored in
   `sdk/go/internal/vectors`: the pin page of the example's claimed pin, and
   the `TFW_ERR_RESERVED_PIN` reply frame to `DIGITAL_WRITE` on it.
-- **Cross-implementation.** A `caps_tfwsim_test.go` row against
+- **Cross-implementation.** A tfwsim-tagged test in `sdk/go` against
   `simproc.App`: `DIGITAL_WRITE` on the application's pin is
   `StatusErrReservedPin`.
-- **CLI end to end.** `tfwctl` against the application image, on the serial
-  and the Ethernet link: `digital-write` on the claimed pin is refused, and
-  the pin's `caps` line reads `in-use`.
+- **CLI end to end.** `tfwctl` against the application image on the serial
+  link: `digital-write` on the claimed pin is refused, and the pin's `caps`
+  line reads `in-use`. Over Ethernet the allow-list refuses `digital-write` on
+  any pin, and the `caps` line reads `in-use` alike.
 - **Build.** `make app-sdk-check` builds the example with `APP_PINS := yes`
   from outside the tree; the size table in [engineering.md](engineering.md)
   is re-measured and shows the no-application images unchanged.
