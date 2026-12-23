@@ -1,6 +1,6 @@
 # DICE attestation — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 Task-oriented. For the design and the wire detail behind each task, see
@@ -11,23 +11,22 @@ Task-oriented. For the design and the wire detail behind each task, see
 Before trusting anything a device signs, ask it what it is:
 
 ```
-tfwctl /dev/ttyACM0 caps
+tfwctl <port> caps
 ```
 
-Read `root of trust` (`TFW_CRYPTO_NONE`/`SOFTWARE`/`SECURE_ELEMENT`) and
-`algorithms`. A `SOFTWARE`-tier ATmega2560 (soft or auto image, no element
+Read `root of trust` (`none`, `software`, `secure-element`, ...) and
+`algorithms`. A `software`-tier ATmega2560 (soft or auto image, no element
 answering) signs ES256 only, under a P-256 DeviceID it derives from its UDS:
 its evidence verifies under its public key for anyone who holds it. Only the
 auto image builds the alias certificate, so only it, falling back to the soft
 root, certifies that key; a soft image answers `ATTEST_CERT` with
 `TFW_ERR_UNKNOWN_CMD`. Either way the key lives in the application's memory,
 not in an element. A
-`SOFTWARE`-tier ATmega32U4 signs with HMAC-SHA256 only, and the
+`software`-tier ATmega32U4 signs with HMAC-SHA256 only, and the
 verifier holds that key — it proves identity to a gateway it already trusts,
 never to a stranger, and produces no certificate. The ATmega328P has no
-`SOFTWARE` tier: it is supported only with a secure element (owner ruling
-2026-10-17), and with none answering its `root of trust` reads
-`TFW_CRYPTO_NONE` and `ATTEST` answers "not provisioned".
+software tier: it is supported only with a secure element, and with none answering its `root of trust` reads
+`none` and `ATTEST` answers "not provisioned".
 
 ## Build a firmware image with attestation enabled
 
@@ -42,7 +41,8 @@ make firmware-attested          # = make firmware CRYPTO=atecc608a; the alias ce
 ```
 
 With no `CRYPTO=`, each board builds its own default tier: `auto` on the
-ATmega2560, `atecc608a` on the ATmega328P, where `CRYPTO=soft` is refused, and
+ATmega2560, `atecc608a` on the ATmega328P, where `CRYPTO=soft` and `CRYPTO=auto` are
+refused (`BOARD_REFUSED_TIERS`), and
 `soft` on the ATmega32U4, the fallback `mk/firmware.mk` uses for a board that
 names none. `CRYPTO=soft` builds the software tier wherever the board allows
 it; `TFW_FEATURE_ALIAS_CERT` has nothing to certify on that tier and stays off.
@@ -54,9 +54,9 @@ element holds a DeviceID key and a UDS. That is a separate, one-time,
 irreversible procedure — run it on a spare part first:
 
 ```
-tfwprov --dry-run  --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0   # see the plan, write nothing
-tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0
-tfwprov --verify   --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0   # confirm afterward
+tfwprov --dry-run  --config sdk/go/templates/atecc608a-dice.conf <port>   # see the plan, write nothing
+tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <port>
+tfwprov --verify   --config sdk/go/templates/atecc608a-dice.conf <port>   # confirm afterward
 ```
 
 `--config` takes a `key = value` template (`sdk/go/templates/`), not YAML.
