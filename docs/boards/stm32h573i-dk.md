@@ -260,7 +260,7 @@ this order. `<serial>` is the kit's ST-LINK serial, `<port>` its console.
 1. **The board record.** `make board-record BOARD=stm32h573i-dk
    CM_PROBE_SERIAL=<serial>` reads the whole flash and the option bytes into
    `build/records/`; it writes nothing.
-2. **TZEN and the secure watermark: the owner's action only (CA 583).** The
+2. **TZEN and the secure watermark: the owner's action only.** The
    owner sets TrustZone on and the secure-area watermarks in the option bytes.
    No lane does this and no file here carries a command for it. Then step 1
    again: `make tfm-flash` reads TZEN from the newest record (`0xB4` on, the
@@ -299,7 +299,7 @@ What the run shows and what it does not:
 
 One line per `docs/SPEC.md` row that names this board; each claim is
 verified (evidence), fails (what, and whether it is open) or owner (a write
-CA 583 forbids: option bytes or provisioning).
+only the owner makes: option bytes or provisioning).
 
 **`stm32h5`**
 
@@ -321,17 +321,17 @@ CA 583 forbids: option bytes or provisioning).
   not run, none wired.
 - tfw-boot's flash writes: not runnable, no OTA row for this board; the shared
   sequence ran from the application's EEPROM.
-- Cortex-M33 with TrustZone: owner (TZEN is an option byte; CA 583).
+- Cortex-M33 with TrustZone: owner (TZEN is an option byte).
 - Hardware crypto: the default image is the soft tier (CAPS offers it only);
   the `CRYPTO=stm32h5` tier drives the HASH and the PKA (#544) and is built in
   CI (#596).
-- ST Secure Manager: not taken (ruling 935,
-  [`../multi-arch/adr-mcu-dice-attestation.md`](../multi-arch/adr-mcu-dice-attestation.md));
+- ST Secure Manager: not taken
+  ([`../multi-arch/adr-mcu-dice-attestation.md`](../multi-arch/adr-mcu-dice-attestation.md));
   the secure world is upstream TF-M Profile Medium with our DICE layer as an
-  Application RoT partition (ruling 1024, ADR #15 (b1)), not our own
+  Application RoT partition (ADR #15 (b1)), not our own
   TrustZone-M firmware.
-- Factory device certificate: not the identity root under ruling 935; whether
-  the part carries one is a hardware fact, owner (provisioning writes; CA 583).
+- Factory device certificate: not the identity root (the same ADR); whether
+  the part carries one is a hardware fact, owner (provisioning writes).
 - Ethernet PHY and link: verified, commit 889bddc7, the
   `ETH_PROBE=1` image's boot line `eth: phy addr=0 id=0007:C131 link=up`
   (a LAN8742A at MDIO address 0, link up; #579).
@@ -439,7 +439,7 @@ CA 583 forbids: option bytes or provisioning).
     dev-VLAN address, so the network block names no endpoint the board
     can reach. Not a firmware result. To re-run from a listener on the dev network.
 - Enrolling over Ethernet: CAPS and the attestation refusals verified over
-  TCP (above); attestation itself is owner (provisioning; CA 583).
+  TCP (above); attestation itself is owner (provisioning).
 
 **`cortex-m`**
 
@@ -450,7 +450,7 @@ CA 583 forbids: option bytes or provisioning).
   verified, the bench image (above).
 - A boot of the plain image without a provisioning step: fails, tfw-boot
   halts silently. `make cortex-m-dk-image` builds the signed set with the
-  bench key (run on the board, lane hw-584g); open, host side: the plain `make boot-flash` and `make flash` path writes no key
+  bench key (run on the board); open, host side: the plain `make boot-flash` and `make flash` path writes no key
   and no platform block.
 - `make hw-test` on the board: runs; `boardImages` and
   `peerBoards` carry `stm32h573i-dk` (`sdk/go/cmd/tfwctl/e2e_rows_test.go`,
@@ -462,12 +462,12 @@ CA 583 forbids: option bytes or provisioning).
 
 - Signed OTA on the Cortex-M33 (MCUboot, TF-M, PSA Firmware Update): not
   runnable, the board's tfw-boot row has no OTA; owner for the TF-M path
-  (TrustZone; CA 583).
+  (TrustZone).
 
 ## What this page bears on
 
-- **ADR #15 open question 2** (vendor secure worlds): closed by ruling 935;
-  the Secure Manager (UM3254, export-controlled access kit) is not taken
+- **ADR #15 open question 2** (vendor secure worlds): closed; the Secure
+  Manager (UM3254, export-controlled access kit) is not taken
   ([`../multi-arch/adr-mcu-dice-attestation.md`](../multi-arch/adr-mcu-dice-attestation.md)).
 - **ADR #15 open question 1**: the upstream TF-M platform is this board, not
   the NUCLEO-H563ZI.
