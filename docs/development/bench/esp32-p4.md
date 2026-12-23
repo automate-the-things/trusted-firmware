@@ -7,7 +7,7 @@ SPEC row: `esp32-p4`. The board is `boards/esp32p4-poe/`.
 The factory record of the bench ESP32-P4 board (`boards/esp32p4-poe`), read
 before the project's first write to it. Nothing was written to the board for
 this record. The project may flash, provision and reconfigure the board.
-Before any write, a lane reads the board again and compares it with this
+Before any write, the board is read again and compares it with this
 page. The steps that burn an eFuse or enable secure boot or flash encryption
 are owner decisions
 ([`../../multi-arch/esp32-p4-design.md`](../../multi-arch/esp32-p4-design.md) §4).
@@ -357,9 +357,8 @@ erase region and the four images of step 3, then the restore; no `espefuse`
 command other than `summary` was run, and no eFuse was written. The static-address
 overlay held the board's address on the bench's own network block (a /24 with
 no gateway); this page writes the documentation address `192.0.2.24` in its
-place. The lane ran
-in a container on the bench host's default bridge, whose outbound TCP and ICMP
-to that block is forwarded (Infrastructure, #171). The outputs are kept in the
+place. The run went from a container on the bench host's default bridge, whose
+outbound TCP and ICMP to that block is forwarded. The outputs are kept in the
 bench host's record directory for the run, not in this tree.
 
 | Step | Command | Result |
@@ -405,11 +404,11 @@ The restore:
 Nothing blocked a step. Not checked by these five steps: the C6 held in
 reset, which step 4 does not observe.
 
-### Reflashed with 2cfeb877's image (#52 item 9)
+### Reflashed with 2cfeb877's image
 
-The #52 requirement "Every bench board reflashed with an image whose trailer
+The requirement "Every bench board reflashed with an image whose trailer
 carries its board id" (`docs/ota/README.md`), as the
-[Mega's](mega2560.md#the-mega-reflashed-with-main-a0f9902as-image-52-item-9)
+[Mega's](mega2560.md#the-mega-reflashed-with-main-a0f9902as-image)
 was. `ESP_PORT=<by-id path>` only, esptool / espefuse v5.6.0 (pip, in a venv
 outside the repository), ESP-IDF `v5.5.5` from Espressif's tag
 (`install.sh esp32p4`, then `idf_tools.py install cmake ninja`), on branch
@@ -534,7 +533,7 @@ difference from the factory record, and the whole flash differs, so steps 2
 and 3 (build, write, erase) and the boot log were not run, and no write, erase
 or eFuse command reached the board.
 
-Decision: this re-read, the 2cfeb877 image
+This re-read, the 2cfeb877 image
 (`e0331d2a…1936`), is the before record for HIL-0; the factory image
 (`c2d4ac0f…fde0`) stays the restore image.
 
@@ -582,12 +581,12 @@ every row of [Security eFuses](#security-efuses) is as before HIL-0.
 `sha256sum -c SHA256SUMS` passes over every file in the record directory,
 the boot log and both checks' files included.
 
-**The CA's read-only factory-state capture** is the
+**A read-only factory-state capture** is the
 independent record of this board: revision v3.2, all eFuses blank, the board
 running trusted-firmware `xkms/v0.2.0-alpha-214` with the `tfw_*`
 partitions, read with esptool 5.6 (esptool 4.7 hangs on this chip). Its
-record files and their SHA-256 values are kept with the CA's bench record,
-not in this tree, and were not handed to this lane; the check above agrees
+record files and their SHA-256 values are kept with the bench record,
+not in this tree, and were not available to this run; the check above agrees
 with each fact it states.
 
 ### Row 48: flash, layer-0 boot check, wire over Ethernet
@@ -618,8 +617,7 @@ rows below compare their content.
 
 Before the write the board ran an earlier lane's image (`App version`
 `…-gadd2b3b5`, layer 0 `verified`, no link-up line). HIL-0 step 5, the
-restore, was not run: **the board is left on this row's image**, as the plan
-says.
+restore, was not run: **the board is left on this row's image**.
 
 The build's artefacts, as written in step 3. The keys are generated per build
 directory and never committed, so another build has other hashes for all but
@@ -799,7 +797,7 @@ address on the development VLAN.
 
 ### Row 48: the development key provisioned, then the self-check with the bus lines
 
-Plan 48 slice 0 step 6 and slice 1 (`docs/plans/48.md`). The board's
+The board's
 `tfw_plat` pinned an image key from an earlier clone that no host keeps, so an
 app any host seals was refused by the trailer gate (status 14). The board is
 re-provisioned with the development-only image key,
