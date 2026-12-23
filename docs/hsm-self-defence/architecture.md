@@ -1,18 +1,18 @@
 # HSM self-defence: architecture
 
-> **Status: PROPOSED** · Issue: [#50](../../../../issues/50) · SPEC row:
+> **Status: in part on main; the row is future** · Issue: [#50](../../../../issues/50) · SPEC row:
 > `hsm-self-defence` (future) · Scope: trusted-firmware (the M7 enforcement
 > and the signature check); go-xkms, go-trusted-platform, trusted-imx95 and
-> NXP (seams only) · Last verified: 2026-11-21
+> NXP (seams only) · Last verified: 2026-12-23
 >
-> No M7 image links this row yet; slices 1 and 2 (the SUIT reader's
-> tenant key, the payload reader and the decision engine) run on the host,
-> under `make host-test`, and slice 3 links the engine and its loop into the
-> mps2-an505 QEMU image, under the hsm-* cases of
-> `make integration-test-cortex-m`. Slice 4 (the channel commands
-> `0x76`–`0x7A` and `0x7C`) runs on the host and in tfwsim-atecc608a, under
-> `make sdk-test`. Every requirement and its
-> state is in section 1a. The policy format is decided in
+> On main: the SUIT reader for the tenant key, the payload reader and the
+> decision engine on the host (`make host-test`); the engine and its loop in
+> the mps2-an505 QEMU image (`make integration-test-cortex-m`); the channel
+> commands `0x76`–`0x7A` and `0x7C` on the host and in tfwsim
+> (`make sdk-test`); the i.MX 95 port on the host and in the frdm-imx95-m7
+> `soft:HSM=1` CI build, never loaded on the board. Every requirement is in
+> section 1a; its state on main is in
+> [engineering.md, Requirements](engineering.md#requirements). The policy format is decided in
 > [`adr-response-policy-format.md`](adr-response-policy-format.md), the tests
 > are in [`engineering.md`](engineering.md).
 
@@ -50,7 +50,9 @@ document and section.
 
 ## 1. Scope and non-goals
 
-The row, word for word (`docs/SPEC.md` row `hsm-self-defence`):
+The row's requirement text, word for word (`docs/SPEC.md` row
+`hsm-self-defence`, without its issue number and its closing note on what runs
+today):
 
 > HSM self-defence on the i.MX 95: the M7 application of row `imx95`, on the
 > `cortex-m` port, enforces the tamper response, so a compromised Linux side on
@@ -90,8 +92,8 @@ the policy and the script.
 | The M7 boot container, the platform image | trusted-imx95 (row `imx95`) |
 | The A55 tamper detector, the NPU model, the IMA log | outside the project |
 
-**Preconditions owned elsewhere.** The `cortex-m` port (#161) and the `imx95`
-board (#49). The M7 is started by the ROM and the System Manager, never by
+**Preconditions owned elsewhere.** The `cortex-m` port and the `imx95`
+board (#49), both rows in progress. The M7 is started by the ROM and the System Manager, never by
 Linux `remoteproc` (ref ADR, Constraints). Whether the System Manager's
 configuration stops the A55 halting, resetting or writing the M7 is the trust
 ADR's open question 7; without it nothing on this page holds (question 8).
@@ -100,14 +102,16 @@ ADR's open question 7; without it nothing on this page holds (question 8).
 
 The row split into its requirements, in its own order. **Met** means code on
 `main` does it, **unmet** that this project owes it, **outside** that another
-owner does. No requirement is met yet, as none runs on the M7. "Host" marks a
+owner does. None is met on the board: the frdm-imx95-m7 image links the engine
+only in its `soft:HSM=1` CI build, which is never loaded. "Host" marks a
 requirement whose logic is portable C in `src/core/` (question 16), tested by
-`make host-test` (engineering.md, level 1), linked into the mps2-an505 QEMU
-image by slice 3 and not yet into any M7 image.
+`make host-test` (engineering.md, level 1) and linked into the mps2-an505 QEMU
+image. The state of each requirement on main, with its code and tests, is in
+[engineering.md, Requirements](engineering.md#requirements).
 
 | # | Requirement (row) | Component | Signal source | Action path | State |
 |---|---|---|---|---|---|
-| H1 | The M7 application of row `imx95`, on the `cortex-m` port | The enforcement engine and loop, on the M7 HAL (§3, "Where the code sits") | — | — | Unmet: needs `cortex-m` (#161) and `imx95` (#49) |
+| H1 | The M7 application of row `imx95`, on the `cortex-m` port | The enforcement engine and loop, on the M7 HAL (§3, "Where the code sits") | — | — | Unmet on the board; rows `cortex-m` and `imx95` are in progress |
 | H2 | A compromised Linux on the A55 cannot suppress the response | The M7 started by the ROM and the System Manager; its TCM and resources closed to the A55 | — | — | Unmet here; the isolation is trusted-imx95's System Manager and TRDC configuration (questions 8, 9) |
 | H3 | Input: the EdgeLock tamper pins | Signal intake, S1 | The SoC's tamper logic | — | Unmet (questions 1, 2) |
 | H4 | Input: AHAB failures | Signal intake, S2 | The ROM and the enclave | — | Unmet (question 6) |
@@ -182,7 +186,8 @@ added `HSM_RECORD_READ` `0x7C` (`include/tfw/protocol.h`,
 
 **Lockdown** is A1, A2, A3, then A6 (`src/core/hsm_engine.c`); a port that
 cannot perform one answers `TFW_ERR_UNSUPPORTED` and the engine carries on
-(`src/core/hsm_port.h`), as the i.MX 95 port does for A3. It is latched: nothing
+(`src/core/hsm_port.h`), as the i.MX 95 port does for every action whose id
+is zero in `board_profile.h`. It is latched: nothing
 but a reset ends it, and no later policy, selection or message lowers it
 (section 5, rule R6).
 
@@ -201,8 +206,10 @@ the shape, in brief:
 
 - **Envelope** (ADR D1): a SUIT envelope (draft-ietf-suit-manifest-37) with the
   payload integrated, authenticated by a `COSE_Sign1_Tagged` (RFC 9052), ES256
-  and SHA-256 (draft-ietf-suit-mti-23). One reader, `src/core/suit.c`, for
-  images, policy sets and scripts (L1).
+  and SHA-256 (draft-ietf-suit-mti-23). One SUIT reader for images, policy
+  sets and scripts (L1): `tfw_suit_read_integrated`
+  (`src/core/suit_integrated.c`) sits beside `tfw_suit_read`
+  (`src/core/suit.c`), so no image link grows.
 - **Separation** (D2): a policy class id and a script class id per board, beside
   the image class id, so an image manifest never passes as a policy.
 - **Key** (D3): the tenant's ECDSA P-256 public key, read-only in the M7 image
@@ -278,7 +285,7 @@ an A55-reported signal corroborate a wipe is question 15.
 | EdgeLock enclave | NXP | — | `imx95`, `hsm-self-defence` | S3, A3, A4 (RM00284) |
 | Detector, model, IMA log | outside the project | — | `hsm-self-defence` | Channel messages S4, S5, S6, *V*, selection |
 | The SUIT reader | this repository | `ota` | `hsm-self-defence` | One reader for images and envelopes (L1) |
-| The port | this repository | `cortex-m` (#161), `imx95` (#49) | `hsm-self-defence` | The HAL and boot HAL the M7 runs on |
+| The port | this repository | `cortex-m`, `imx95` (#49) | `hsm-self-defence` | The HAL and boot HAL the M7 runs on |
 
 ## 7. Slices and tests
 
@@ -393,8 +400,8 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
     with the actions behind one port header, `src/core/hsm_port.h`, that the
     M7 implements later. The engine is portable C with no HAL call, so
     nothing in it is the application's, and the row owns the enforcement and
-    the signature check (H20). Slice 3 links it into the mps2-an505 QEMU
-    image; no M7 image links it yet.
+    the signature check (H20). The mps2-an505 QEMU image links it, and the
+    frdm-imx95-m7 image links it in its `soft:HSM=1` CI build only.
 17. **The expected values S3 compares, and whether device attestation is
     callable from the M7.** **Partly answered** (RM00284 Rev. 4.5): the
     signed attestation, over a caller nonce of 4 or 16 bytes, reports the

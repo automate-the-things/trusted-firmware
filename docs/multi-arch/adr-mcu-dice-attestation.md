@@ -11,12 +11,12 @@
 > [`../boards/nucleo-h563zi.md`](../boards/nucleo-h563zi.md),
 > [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md),
 > [`../boards/esp32p4-poe.md`](../boards/esp32p4-poe.md) ·
-> Last verified: 2026-12-10
+> Last verified: 2026-12-23
 >
-> This ADR records a decision and changes no code, no wire vector and no SPEC
-> row itself. The `stm32h5` row in `docs/SPEC.md` now cites it (rulings 935
-> and 1024). On main, slices (a) to (c) below are built in simulation and host
-> tests, and nothing of it has run on a board ("Implementation slices").
+> This ADR records a decision. The `stm32h5`, `nrf54l15` and `esp32-p4` rows in
+> [`../SPEC.md`](../SPEC.md) cite it. On main, slices (a) to (c) below are built
+> and tested in simulation and on the host; none of them has run on a board
+> ("Implementation slices").
 
 ## Amended by ruling 1024 (owner, 2026-11-20)
 
@@ -108,19 +108,6 @@ Stays:
 
 ## Implementation slices
 
-On main: row #590's own split (`src/hal/cortex-m/tz/`) is built on QEMU
-mps2-an505 and the NUCLEO-H563ZI map, while (a) itself is TF-M's split, not
-that one (ruling 1024, below); (b) and (c) are built under row
-#608 on TF-M, host side, the device-attest-01 test being
-`xkms/avr/tz_partition_attest_test.go`; (d) and (e) have not run on a board;
-for (f) the ESP32-P4's HMAC-peripheral DeviceID is built
-(`src/hal/esp32/crypto_hmac_p256.c`) and ESP-TEE still waits on ESP-IDF.
-
-Under ruling 1024, slices (a) and (b) are built on TF-M: (a) is TF-M's own
-secure/non-secure split for the board, not one written here (what row #590's own
-split is kept for is settled in row #608's slices), and (b) is the DICE layer as a
-TF-M Application RoT partition. Row #608 carries the TF-M slices.
-
 - (a) The STM32H5 TrustZone-M secure/non-secure split and NSC veneers on the
   NUCLEO-H563ZI, in simulation and host tests.
 - (b) The secure-world DICE layer (CDI, DeviceID key, alias key) behind the NSC
@@ -132,3 +119,22 @@ TF-M Application RoT partition. Row #608 carries the TF-M slices.
 - (e) The nRF54L15 with the KMU; probe-dependent.
 - (f) ESP32-P4 HMAC-peripheral evidence in the dice format, with ESP-TEE gated
   on ESP-IDF support for the P4.
+
+On main:
+
+- Row #590's own TrustZone-M split (`src/hal/cortex-m/tz/`) is built for QEMU
+  mps2-an505 and the NUCLEO-H563ZI map. Under ruling 1024, (a) is TF-M's own
+  secure/non-secure split, not that one; what row #590's split is kept for is
+  settled in row #608's slices.
+- Row #608 carries the TF-M slices. Its DICE partition (`src/tz/tfm/`) is (b).
+  `make tfm-secure BOARD=stm32h573i-dk` builds TF-M's BL2 and secure image with
+  the partition, in CI's `tfm-secure` job; the STM32H573I-DK is the only board
+  with a `TFM_PLATFORM`. The image has not been flashed
+  ([`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md#upstream-tf-m)).
+- (c) is the host test `xkms/avr/tz_partition_attest_test.go`: go-xkms
+  device-attest-01 accepts the partition's evidence and refuses it for another
+  challenge, another UEID and a changed alias certificate.
+- (d) and (e) have not run on a board; the nRF54L15 has no KMU code.
+- (f): the ESP32-P4's HMAC-peripheral DeviceID is built
+  (`src/hal/esp32/crypto_hmac_p256.c`); no UDS is written to the board's eFuse,
+  so it has not run there. ESP-TEE still waits on ESP-IDF.

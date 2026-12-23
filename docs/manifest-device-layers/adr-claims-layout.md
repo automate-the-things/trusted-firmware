@@ -2,9 +2,7 @@
 
 > **Status: ACCEPTED** (owner ruling 2040, 2026-12-17) · Row: `manifest-device-layers` (#1555) · Scope:
 > trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) ·
-> Last verified: 2026-12-12, against `src/caps/uccs.h`, `src/caps/uccs.c`,
-> `src/caps/uccs_v2.h`, `src/caps/uccs_v2.c`, `src/core/hsm_digest.c`,
-> `src/caps/alias_tmpl_v1.c` and `include/tfw/types.h`
+> Last verified: 2026-12-23
 >
 > Redone per owner ruling 1978 (2026-12-12): the earlier draft's home-made
 > "claims-set version 3" is withdrawn. Evidence is EAT (RFC 9711, a CBOR
@@ -18,7 +16,7 @@
 
 ## The question
 
-The claims set names one measurement today: claim 273 holds one
+Versions 1 and 2 of the claims set name one measurement: claim 273 holds one
 `[258, CoSWID]` entry whose CoSWID has one evidence file, fs-name `"app"`,
 holding the application's 32 bytes or, without an application, the
 firmware's (`coswid` in `src/caps/uccs.c`). The row needs each layer
@@ -251,17 +249,14 @@ the two-meaning `"app"` fs-name; versions 1 and 2). Version 1 has no
 own-format field, only the two conventions. Everything else is a registered
 claim or item used as its standard says.
 
-## Effect on the slices
+## Effect on the code
 
-With these answers the slices in [engineering.md](engineering.md#remaining-slices)
-read: slice 2 encodes the layout above under the go-xkms profile, widens the
-writer and template lengths, and pins one vector per layer set (`fw`, and
-`fw`+`app`); slice 3 fills `"fw"`, `"app"`, oemid and hwmodel in the mint and
-emits the reference CoSWID at build; slice 4 adds `DeviceLayers` to
-`sdk/go`; slice 5 adds `"boot"` per platform.
-
-Slices 2 and 3 wait only on the profile identifier (open question 1), where
-they write eat_profile; everything else in them can start now.
+The version-3 encoder (`src/caps/uccs_v3.c`, under `ALIAS_UCCS_V3=1`) writes
+the layout above without eat_profile, with the widened writer and template
+lengths, and one vector per layer set (`fw`, and `fw`+`app`). The mint fills
+`"fw"`, `"app"`, oemid and hwmodel. `sdk/go` decodes it with `DeviceLayers`.
+The `"boot"` layer and eat_profile are still to do; see
+[engineering.md](engineering.md#what-is-left).
 
 ## Open questions (go-xkms#2933)
 
