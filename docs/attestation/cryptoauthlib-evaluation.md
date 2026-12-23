@@ -1,10 +1,10 @@
 # CryptoAuthLib evaluation — decision record
 
-> **Status: INFORMATIVE** · Scope: `src/crypto/atecc608a/` · Last verified: 2026-11-21
+> **Status: INFORMATIVE** · Scope: `src/crypto/atecc608a/` · Last verified: 2026-12-23
 > Whether `trusted-firmware` links Microchip's CryptoAuthLib to drive the
 > ATECC608A, or writes a minimal purpose-built driver.
 
-The boards now take the ATECC608C (MIKROE-6774 Click board). The decision
+The boards take the ATECC608C (MIKROE-6774 Click board). The decision
 stands: the 608C runs the same command set as the 608A (AN5078, DS00005078),
 and the driver's execution times are taken from CryptoAuthLib's ATECC608 table
 (`lib/calib/calib_execution.c`) as data, with none of its code linked.
@@ -48,7 +48,7 @@ Sixteen of the seventeen core files compile for AVR. Measured `.text`:
 | | bytes |
 |---|---|
 | **CryptoAuthLib core, 16 files, `-Os`** | **12 475** |
-| our entire ATmega328P image today, all capabilities | 11 700 |
+| our entire ATmega328P image at the evaluation, all capabilities | 11 700 |
 | flash budget, ATmega328P | 16 384 |
 | **budget remaining for a driver** | **4 684** |
 

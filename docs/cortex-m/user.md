@@ -1,8 +1,9 @@
 # Cortex-M — user guide
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #161 · Last verified: 2026-10-22
-> The Cortex-M boards are emulators: Arm's AN505 (a Cortex-M33) and AN500 (a
-> Cortex-M7) in QEMU. No physical Cortex-M board runs this firmware yet.
+> **Status: DRAFT** · Scope: trusted-firmware · Issue: #161 · Last verified: 2026-12-23
+> This guide covers the two emulated Cortex-M boards: Arm's AN505 (a
+> Cortex-M33) and AN500 (a Cortex-M7) in QEMU. The silicon boards have their
+> own pages under [`../boards/`](../boards/).
 
 ## What you need
 
@@ -31,7 +32,7 @@ any other configuration is refused before anything is built.
 | base | as above | as above |
 | store | `OTA_STAGE=1` | `BOOT_STORE=1` |
 | two slots | `OTA_STAGE=1 BOOT_AB=1` | `BOOT_STORE=1 BOOT_AB=1` |
-| SPI, I2C | `SPI=1` or `I2C=1` | the base row's |
+| a bus or pin feature | one of `SPI=1`, `I2C=1`, `PWM=1`, `TONE=1`, `PULSE=1`, `ONEWIRE=1` | the base row's |
 
 Each row's application builds in a directory of its own, for example
 `build/mps2-an505/soft-stage-ab` or `build/mps2-an500/soft-spi`; `make firmware-dir`
@@ -66,15 +67,16 @@ four QEMU machines, each with the console on a local socket
 
 On an image that links the tamper-response engine (`HSM=1` on the soft tier,
 `mk/arch/cortex-m-targets.mk`), the run also boots one machine per case
-`noset`, `forged`, `replay`, `silence`, `wipe` and `noverdict`, each on a fresh
+`noset`, `forged`, `replay`, `silence`, `reported` and `noverdict`, each on a fresh
 image and each driven by `wirecheck -hsm`
 (`test/integration/cortex-m/qemu_test.sh`).
 
 `integration-test-cortex-m-wire` boots the same signed image with its UART on
 a pty and runs the tfwctl wire suite (`make hw-test`) against it, resetting
 the guest through QMP where a board's DTR line would
-(`test/integration/cortex-m/qemu_wire_test.sh`). It then runs the store, two
-slot, SPI and I2C rows. The [README](README.md) lists every row's tests per
+(`test/integration/cortex-m/qemu_wire_test.sh`). It also boots the image for
+the reset-cause and fault rows (and, on mps2-an500, the MPU rows), then runs
+the store, two-slot, SPI, I2C, tone, pulse, 1-Wire and PWM rows. The [README](README.md) lists every row's tests per
 board.
 
 What they prove: the core, tfw-boot's verification, OTA through the store and

@@ -1,6 +1,6 @@
 # ADR: onboarding the OPTIGA Trust M V3 shield
 
-> **Status: PROPOSED** · Issue: [#127](../../../../issues/127) · SPEC row:
+> **Status: PROPOSED** · Issue: #127 · SPEC row:
 > `optiga-trust-m` (future) · Scope: trusted-firmware (the on-device driver
 > only); go-enclave (the host-side backend, named, not designed) · Related:
 > [`architecture.md`](architecture.md) §6,
