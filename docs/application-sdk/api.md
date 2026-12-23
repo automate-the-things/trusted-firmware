@@ -1,6 +1,6 @@
 # Application SDK — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-10-20
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 The C interface between the firmware and an application, and the build
@@ -44,10 +44,12 @@ void         tfw_app_before_update(void);
 tfw_status_t tfw_app_after_update(void);
 #define TFW_APP_EVIDENCE_LEN 32u
 tfw_status_t tfw_app_evidence(uint8_t out[TFW_APP_EVIDENCE_LEN]);
+tfw_status_t tfw_app_command(uint8_t op, tfw_reader_t *r, tfw_writer_t *w);  /* APP_COMMANDS := yes only */
 
 /* Defined by the firmware. */
 tfw_status_t tfw_app_config_read(uint16_t off, uint8_t *buf, uint8_t len);
 tfw_status_t tfw_app_config_write(uint16_t off, const uint8_t *buf, uint8_t len);
+uint8_t      tfw_app_session_ok(void);
 
 /* At file scope: compile errors for an image that cannot run the application. */
 #define TFW_APP_STATIC_CHECK(caps, ota) ...
@@ -184,7 +186,7 @@ the trusted-firmware checkout, with `-C` from anywhere else.
 
 ## APP_INFO
 
-Command `0x06`, issue #51. It is present only in an image built with an
+Command `0x06`. It is present only in an image built with an
 `APP_DIR`. Every other image answers `TFW_ERR_UNKNOWN_CMD`, so a build with no
 application is unchanged on the wire. It takes no payload. It is not a CAPS
 bit: the command answering is the capability.
@@ -221,7 +223,7 @@ The vectors are `TFWV_APPINFO_*` in `testdata/vectors.h`, mirrored in
 
 ## APP_CMD
 
-Command `0x07`, issue #635, per
+Command `0x07`, per
 [adr-application-wire-commands.md](adr-application-wire-commands.md)
 (accepted, owner ruling 1243). It is present exactly when APP_INFO is. The
 request is `[app_op:1][args:0..63]` (`TFW_APP_CMD_MAX_ARGS` is 63); the reply
