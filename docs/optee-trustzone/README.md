@@ -1,7 +1,7 @@
 # OP-TEE on QEMU `virt`: the design of row `optee-trustzone`
 
 > **Status: BUILT** · Issue: [#253](../../../../issues/253) · SPEC row:
-> `optee-trustzone` (shipped, #430) · Scope: trusted-firmware; go-enclave (seam only,
+> `optee-trustzone` (in progress, #430) · Scope: trusted-firmware; go-enclave (seam only,
 > [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-11-12
 >
 > Slice 2 is proven: the pin (OP-TEE 4.11.0) and `make optee-tools`,
@@ -172,7 +172,7 @@ listed are `TEEC_NONE`.
 | `0x00000001` | `GET_INFO` | `VALUE_OUTPUT`: `a` = interface version (1), `b` = 0 (flags, reserved) | | | `TEE_SUCCESS` | implemented (#253) |
 | `0x00000002` | `GET_RANDOM` | `MEMREF_TEMP_OUTPUT`: 1 to 4096 bytes, filled by `TEE_GenerateRandom` | | | `TEE_SUCCESS`; `TEE_ERROR_BAD_PARAMETERS` for size 0 or above 4096, or no buffer | implemented (#253) |
 | `0x00000003` | `SEAL` | `MEMREF_TEMP_INPUT`: plaintext, 0 to 8192 bytes | `MEMREF_TEMP_INPUT`: associated data, must be empty | `MEMREF_TEMP_OUTPUT`: sealed blob, at most 8238 bytes | `TEE_SUCCESS`; `TEE_ERROR_SHORT_BUFFER` (`0xFFFF0010`) with the needed size; `TEE_ERROR_BAD_PARAMETERS`, also for a plaintext above 8192 bytes | implemented (#288) |
-| `0x00000004` | `UNSEAL` | `MEMREF_TEMP_INPUT`: sealed blob, at most 8238 bytes | `MEMREF_TEMP_INPUT`: associated data, must be empty | `MEMREF_TEMP_OUTPUT`: plaintext | `TEE_SUCCESS`; `TEE_ERROR_MAC_INVALID` (`0xFFFF3071`) for a tampered blob; `TEE_ERROR_BAD_FORMAT` (`0xFFFF0005`) for a blob that does not parse; `TEE_ERROR_SHORT_BUFFER` with the needed size; `TEE_ERROR_BAD_PARAMETERS`, also for a blob above 8238 bytes | implemented (#288) |
+| `0x00000004` | `UNSEAL` | `MEMREF_TEMP_INPUT`: sealed blob, at most 8238 bytes | `MEMREF_TEMP_INPUT`: associated data, must be empty | `MEMREF_TEMP_OUTPUT`: plaintext | `TEE_SUCCESS`; `TEE_ERROR_MAC_INVALID` (`0xFFFF3071`) for a tampered blob; `TEE_ERROR_BAD_FORMAT` (`0xFFFF0005`) for a blob that does not parse; `TEE_ERROR_OUT_OF_MEMORY` (`0xFFFF000C`) when the heap cannot hold the working copies; `TEE_ERROR_SHORT_BUFFER` with the needed size; `TEE_ERROR_BAD_PARAMETERS`, also for a blob above 8238 bytes | implemented (#288) |
 
 The parameter type names are the TEE Client API's; the TA sees the matching
 `TEE_PARAM_TYPE_*` values of the Internal Core API. `GET_INFO` and `GET_RANDOM`
@@ -218,8 +218,7 @@ version 1 at the trusted-firmware tag named in the seam table below. The row
 runs its `backendtest` against the vault; then it flips to shipped.
 
 **Kernel:** the client binding needs Linux 5.8 or later in the normal world:
-the TEE driver's REE-side group and application login support, which fills in
-the identity the TA binds each item to.
+the TEE driver's group login support, which fills in the identity the TA binds each item to. The driver has no application logins, so `TEEC_LOGIN_GROUP` is the only accepted login a Linux client can use.
 
 **Handles are never reused** while the TA instance lives, by construction: each
 handle carries a 64-bit serial that the instance counts up and never resets, so
@@ -251,8 +250,7 @@ identity has its own command set. The rules live in
   not.
 - **Handles.** A handle is 16 bytes: 8 from the TA's random source, so it
   cannot be guessed, then the instance's 64-bit serial (big-endian), so it is
-  unique. If the source fails, `STORE` answers `TEE_ERROR_GENERIC` and keeps
-  nothing. The serial is visible, so a client can tell how many `STORE`s all
+  unique. When the serial is spent, `STORE` answers `TEE_ERROR_GENERIC` and keeps nothing. `TEE_GenerateRandom` returns no status, so the TA has no answer for a failed source. The serial is visible, so a client can tell how many `STORE`s all
   clients together have made since boot; the handle stays unguessable.
 - **Own items only.** `FETCH`, `WIPE` and `LIST` act on the caller's own items.
   Another client's handle answers `TEE_ERROR_ITEM_NOT_FOUND`, exactly as one
@@ -276,7 +274,7 @@ answers `TEE_ERROR_BAD_PARAMETERS`.
 |---|---|---|---|---|---|
 | `0x00000000` | — | | | | reserved, never assigned |
 | `0x00000001` | `GET_INFO` | `0x00000002` | `VALUE_OUTPUT`: `a` = version (1), `b` = 0 | | `TEE_SUCCESS` |
-| `0x00000002` | `STORE` | `0x00000065` | `MEMREF_TEMP_INPUT`: the bytes, 1 to 4096 | `MEMREF_TEMP_OUTPUT`: the 16-byte handle | `TEE_SUCCESS`; `TEE_ERROR_OUT_OF_MEMORY` (`0xFFFF000C`) when the item does not fit the heap; `TEE_ERROR_GENERIC` (`0xFFFF0000`) when the random source fails or the 64-bit handle serial is spent (2^64 - 1 handles, never in practice), keeping nothing; `TEE_ERROR_BAD_PARAMETERS` for size 0 or above 4096 |
+| `0x00000002` | `STORE` | `0x00000065` | `MEMREF_TEMP_INPUT`: the bytes, 1 to 4096 | `MEMREF_TEMP_OUTPUT`: the 16-byte handle | `TEE_SUCCESS`; `TEE_ERROR_OUT_OF_MEMORY` (`0xFFFF000C`) when the item does not fit the heap; `TEE_ERROR_GENERIC` (`0xFFFF0000`) when the 64-bit handle serial is spent (2^64 - 1 handles, never in practice), keeping nothing; `TEE_ERROR_BAD_PARAMETERS` for size 0 or above 4096 |
 | `0x00000003` | `FETCH` | `0x00000065` | `MEMREF_TEMP_INPUT`: the handle | `MEMREF_TEMP_OUTPUT`: the bytes; its size becomes the item's length | `TEE_SUCCESS`; `TEE_ERROR_SHORT_BUFFER` (`0xFFFF0010`) with the needed size and nothing copied; `TEE_ERROR_ITEM_NOT_FOUND` (`0xFFFF0008`) for a handle not the caller's |
 | `0x00000004` | `WIPE` | `0x00000005` | `MEMREF_TEMP_INPUT`: the handle | | `TEE_SUCCESS`; `TEE_ERROR_ITEM_NOT_FOUND` for a handle not the caller's |
 | `0x00000005` | `LIST` | `0x00000006` | `MEMREF_TEMP_OUTPUT`: the caller's handles, 16 bytes each, in no set order; its size becomes 16 times the count | | `TEE_SUCCESS`; `TEE_ERROR_SHORT_BUFFER` with the needed size |
