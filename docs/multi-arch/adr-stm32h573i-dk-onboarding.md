@@ -90,6 +90,30 @@ what has run on the STM32H573I-DK is in
 | 19 | DICE layer 0 and UDS on the part (open questions 2, 3) | not started | none | none |
 | 20 | Every "to confirm" replaced by a cited ST document section (open question 9) | not started (needs network access to st.com) | none | none |
 
+### Test strategy
+
+The table above names the tests of each requirement, and
+[`../plans/599.md`](../plans/599.md) has the tests of its slices. This table
+lists only the missing cases. No QEMU machine models the STM32H5, so a case is
+either host or bench.
+
+| # | Tier | Existing test | Missing case | Pass condition |
+|---|---|---|---|---|
+| 3 | bench | `test/unit/test_stm32h5_soc.c`: `test_arm_timeout_is_4_seconds` | stop feeding the watchdog and time the reset | the reset falls within the LSI's stated tolerance of 4 s; the reset cause is the watchdog |
+| 9 | bench | `test/unit/test_stm32h5_adc.c`: `test_each_channel_is_one_conversion_of_its_12_bits`; `test/unit/test_stm32h5_i2c.c`: `test_write_then_read_is_a_repeated_start` | a known voltage on A0; a known device on I2C4 | the reading is within the ADC's stated error; the device acknowledges and its data is correct |
+| 10 | bench | `test/unit/test_board_nucleo-h563zi.c`: `test_the_console_is_usart3_on_pd8_pd9` | the first run on the NUCLEO-H563ZI, after its factory record | `CAPS` answers on USART3 with board id 0x47 and a software root of trust |
+| 12 | bench | none for this board | the signed image set with one application byte changed | tfw-boot refuses the image and the application does not start; the unchanged set then boots |
+| 13 | bench | `test/unit/test_h5_wire_connect.c`: `test_the_device_dials_the_block_endpoint_and_binds_nothing` | `make hw-test PORT=tcp-listen:<host-port>` | the board dials the host and every selected row passes |
+| 14 | bench | `test/unit/test_dice_partition.c`: `test_attest_is_the_cores_with_the_partitions_counter_and_clock`; `scripts/test_tfm_flash_mk.py`: `test_refuses_a_bl2_that_sets_option_bytes`, `test_refuses_tzen_off` | `xkms/e2e/tfm_wire_test.go`: `TestTFMWire` under `make hw-test HW_TFM=1`; blocked by #608. The run sets TZEN and the secure watermark under the owner's standing permission for this dev board (row 14) and sets them back after; any other option byte needs the owner's written decision | the test passes; the option bytes afterwards equal the record taken before |
+| 15 | bench | `test/unit/test_h5_pka.c`: `test_h5_pka_verifies_a_soft_signature`, `test_h5_pka_rejects_a_flipped_s`; `test/unit/test_h5_hash.c`: `test_h5_hash_of_abc` | an image that reaches the PKA verify and the HASH on the board | the PKA accepts the good signature and rejects the changed one; the digest equals the software one; neither falls back to software |
+| 18 | host | `test/unit/test_tz_regions.c`: `test_board_table_passes` | a CI step for `make tz-firmware BOARD=nucleo-h563zi` | the step builds the image; removing the step fails a script test |
+| 19 | host, then bench | `test/unit/test_dice_core.c`: `test_soft_deviceid_pub_is_the_pinned_point` | blocked by open questions 2 and 3: layer 0 over a model of the chosen UDS store | the DeviceID equals the pinned point and does not change with the application |
+
+Apart from the TZEN and secure watermark settings of row 14, any bench case
+that writes an option byte, OTP, a lock or the product state needs the owner's
+written decision, and none is a routine test. Enrolment over Ethernet (13) also
+waits for rows 14 and 19.
+
 ### Remaining slices
 
 1. **Done.** Build the NUCLEO-H563ZI in CI: `make firmware

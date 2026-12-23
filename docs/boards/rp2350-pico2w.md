@@ -72,6 +72,29 @@ The list keeps its slice numbers, which the rest of this page cites.
    `boards/rp2350-pico2w/board_profile.h`, proven by a case in
    `test/unit/test_board_rp2350-pico2w.c`; waits on slice 5.
 
+## Test strategy
+
+"Requirements" names the host tests. This table lists only the missing cases;
+the slice numbers are those of "Remaining slices". Nothing here has run on
+silicon, so every bench row belongs to the first run (slice 3) or later.
+
+| Requirement | Tier | Existing test | Missing case | Pass condition |
+|---|---|---|---|---|
+| R1, before any write | bench | `scripts/test_cortex_m_flash.py`: `test_rp2350_pico2w`, `test_write_without_record_is_refused` | `make board-record`, then the flash part's JEDEC id | the record is complete and the id names a 4 MiB part; otherwise the run stops |
+| R2, a good image | bench | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_uart.c`: `test_init_releases_uart0_and_sets_115200_8n1` | a make goal that builds a signed image set for this board, then its first boot | tfw-boot verifies and starts the application; `CAPS` answers on GPIO0/1 with board id 0x44 |
+| R2, a changed image | bench | none for this board | the same set with one application byte changed | tfw-boot refuses the image and the application does not start |
+| R2, flash through the ROM | bench | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_rom.c`: `test_a_sector_is_erased_and_programmed_in_the_roms_order` | erase and program one sector on the board, then read it back | the sector equals the data and the sectors beside it are unchanged |
+| R1, watchdog | bench | `test/unit/test_rp2350_reset.c`: `test_the_watchdog_timer_is_a_watchdog_whatever_else` | stop feeding the watchdog | the board resets after its 8 s period and reports the watchdog as the cause |
+| R1, EEPROM and confirm | bench | `test/unit/test_rp2350_eeprom.c`: `test_the_confirm_request_is_programmed_into_the_platform_sector`, `test_a_45_ms_write_advances_the_clock_45_ms` | write a user byte, send a confirm request, then reset | the byte survives, the clock loses no time, and tfw-boot reads the request |
+| R7 | bench | `test/unit/test_rp2350_i2c.c`: `test_write_then_read_with_restart`; `test/unit/test_rp2350_pwm.c`: `test_pwm_duty_compare_values`; `test/unit/test_rp2350_adc.c`: `test_one_read_per_channel_converts_its_gpio`; `test/unit/test_rp2350_tone.c`: `test_irq_toggles_and_rearms_from_target` | each peripheral against a known device or instrument | the I2C device answers; duty, voltage and frequency are within the stated tolerance |
+| R3 | host, then bench | `test/unit/boot/test_boot_cdi_soft_uds.c`: `test_a_provisioned_uds_derives_the_device_seed` (generic) | blocked, slice 5: the OTP read and page lock over a model; writing or locking OTP on a board needs the owner's written decision | the seed equals the pinned one; after the lock the application cannot read the page |
+| R4 | host, then bench | `test/unit/test_rp2350_soc.c`: `test_image_def_is_the_minimal_secure_arm_exe_block` (unsigned) | blocked, slice 6: a signed IMAGE_DEF case; burning the key fingerprint needs the owner's written decision | the signed block equals its vector; on the board an unsigned image does not boot |
+| R5 | host, then bench | `xkms/e2e/soft_enroll_test.go`: `TestSoftRootEnrollsThroughDeviceAttest01` (another root) | blocked, slice 4: the chosen transport over a model, then an enrolment | the board receives a certificate for its own key |
+
+This project runs no emulated tier for the RP2350. The crypto tier (slice 7)
+adds one host case to `test/unit/test_board_rp2350-pico2w.c` once slice 5 is
+decided.
+
 ## The board
 
 | | | Source |

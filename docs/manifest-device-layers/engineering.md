@@ -115,6 +115,31 @@ test file.
 | 8 | E: `sdk/go` decodes each layer and the root, and `ApplicationEvidence` still answers on every version | done | `sdk/go/appevidence.go`, `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` |
 | 9 | E: the SDK's decoders survive every mutation of the new vector | done | — | `sdk/go/cbor_mutate_test.go: TestDeviceLayersMutations` |
 
+## Test strategy
+
+Host tests pin the bytes, the SDK tests pin the decoding, and a simulator round
+must join the two. Requirement numbers are those of "Requirements".
+"Blocked" means the case waits for the decision named under "What is left".
+
+| Req. | Tier | Existing test | Missing case | Pass condition |
+|---|---|---|---|---|
+| 1, 2, 3 | host | `test/unit/test_uccs_v3.c`: `test_v3_fw_is_the_bytes_the_vector_pins`, `test_v3_fw_app_is_the_bytes_the_vector_pins`; `test/unit/test_csr_v3.c`: `test_the_mint_fills_the_layers_and_the_root` | none | the claims set equals the vector byte for byte |
+| 1, 2, 3, 8 | simavr/QEMU | none on version 3; the decoder is held by `sdk/go/appevidence_test.go`: `TestDeviceLayersReadsTheVersion3Certificates` | an image built with `ALIAS_UCCS_V3=1` and an application answers `ATTEST_CERT`, and `tfw.DeviceLayers` reads the certificate | exactly `fw` then `app`; `fw` equals the image's measurement and `app` the application's reported evidence |
+| 3 | simavr/QEMU | host only: `test/unit/test_csr_v3.c`: `test_an_application_with_no_evidence_is_a_zero_layer` | the same round with an application that reports no evidence | `app` is present and all zero; `fw` is unchanged |
+| 4 | host, then simavr/QEMU | `sdk/go/appevidence_test.go`: `TestVersion3EveryLayerName` (the name only) | blocked: the board's boot unit test writes the stage's measurement to the hand-off, and the simulator round reads it | `boot` equals the digest the host computes over the boot stage; a hand-off without the field is refused, never reported as zero |
+| 5 | host | `sdk/go/appevidence_test.go`: `TestVersion3EveryLayerName` | blocked: one vector per new layer set (`s`, `m7`, `ta`) in `test/unit/test_uccs_v3.c` | the bytes equal the vector and the length is that set's constant |
+| 5 | QEMU or bench, per board | none | blocked: the board's test that the measurement is the layer's | changing one byte of the layer changes its measurement and no other layer's |
+| 6 | host | `test/unit/test_uccs_v3.c`: `test_v3_oemid_is_pen_29377_and_hwmodel_the_callers` | none | oemid is 29377 and hwmodel is the caller's |
+| 7 | host | `test/unit/test_uccs_v3.c`: `test_v3_length_heads_follow_the_layer_set`, `test_v1_is_unchanged`, `test_v2_is_unchanged` | none until a layer set is added | each length equals its constant; versions 1 and 2 do not change |
+| 8 | host | `sdk/go/appevidence_test.go`: `TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` | none | each layer decodes; versions 1 and 2 are refused by `DeviceLayers` |
+| 9 | host | `sdk/go/cbor_mutate_test.go`: `TestDeviceLayersMutations` | add each new layer set's vector as a seed | no panic on any mutation |
+| Refused builds | host | `scripts/test_alias_v3_build.py`: `test_images_that_cannot_carry_v3_are_refused` | when a refusal is lifted, that image joins the simulator round | a refused build fails before it compiles |
+
+The host tier runs in `make host-test`, `make sdk-test` and
+`make scripts-test`. No bench run is needed for requirements 1 to 3: the
+simulator round runs the same mint. A bench run is needed for a layer only the
+silicon can measure.
+
 ## What is left
 
 - **eat_profile.** Version 3 writes none until go-xkms#2933 names the profile

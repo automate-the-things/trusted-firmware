@@ -179,12 +179,31 @@ test has none on main.
 | R10 | Written to the Solution Reference Manual, pinned at Revision 3.70 | done | `docs/reference/README.md` | none (documentation) |
 | R11 | No write command is reachable | done, in the command layer and through the bus capability | `src/crypto/optiga/optiga_cmd.c`, `src/caps/bus.c` | `test/unit/test_optiga_cmd.c`: `test_only_the_read_only_commands_were_ever_sent`; `test/unit/test_bus_optiga.c`: `test_the_optiga_address_is_refused_and_never_reaches_the_bus` |
 | R12 | The provider maps random, sign, counter and verify_operator onto those commands | done; the counter's byte order to confirm on the bench | `src/crypto/optiga/optiga_crypto.c` | `test/unit/test_optiga_crypto.c`: `test_random_is_get_random`, `test_sign_is_calc_sign_with_the_factory_key`, `test_counter_reads_the_value_of_each_of_the_four`, `test_verify_operator_is_verify_sign_with_the_key_sent`, `test_verify_operator_wrong_key_is_crypto` |
-| R13 | SHA-256 stays in software | done | `src/crypto/sha256.c`, linked by `mk/firmware.mk` (`CRYPTO=optiga`) | `test/unit/test_sha256.c` (the shared SHA-256; none specific to the tier) |
+| R13 | SHA-256 stays in software | done | `src/crypto/sha256.c`, linked by `mk/firmware.mk` (`CRYPTO=optiga`) | `test/unit/test_sha256.c` (the shared SHA-256); `test/unit/test_optiga_crypto.c`: `test_sha256_is_software` (the digest of "abc" with no command sent to the element) |
 | R14 | HMAC, pubkey and verify_image return `TFW_ERR_UNSUPPORTED` | done | `src/crypto/optiga/optiga_crypto.c`, `include/tfw/crypto.h` | `test/unit/test_optiga_crypto.c`: `test_the_unsupported_calls_send_nothing` |
 | R15 | `CRYPTO=optiga` links the provider | done; `PROVISION=1` and a build with the bus off are refused | `mk/firmware.mk` | `scripts/test_prov_absent_check.py`: `test_a_tier_make_refuses_to_provision_is_planned_production_only`; `scripts/test_optiga_bus_refused.py`: `test_optiga_with_the_bus_off_is_refused`, `test_optiga_with_i2c_on_links_the_transport` (slice 2) |
 | R16 | No board's tiers name it | holds | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` | none on main |
 | R17 | The ATmega2560 builds it only as two measurement rows, so its flash cost is measured | done: the rows build (`optiga:ETH=1`, `optiga:ETH=0`; mps2-an505 adds `optiga:I2C=1`); the fit table's cells are filled from those rows | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` (`BOARD_ROWS`) | `make firmware-matrix` (`mk/firmware.mk`) |
 | R18 | Which boards it fits stays the owner's question | open: question 5, with the coordinator's proposal under "Follow-ups", the sixth part | this ADR, "Follow-ups" | none |
+
+## Test strategy
+
+The table above names the host tests of each requirement. This one lists only
+the missing cases. The bench rows wait for the factory record of slice 2 below.
+
+| Requirement | Tier | Existing test | Missing case | Pass condition |
+|---|---|---|---|---|
+| R5, R16 | host | none | a script test that reads `BOARD_TIERS` of every board; it changes with slice 4 | no board's `BOARD_TIERS` names `optiga`; a planted `optiga` fails the test |
+| R6 | bench, then host | `test/unit/test_optiga_i2c.c`: `test_fcs_is_the_reference_crc`, `test_a_bad_fcs_is_naked_and_the_repeat_taken` | record frames from the element and replay them in this suite | the element answers at 0x30; the driver accepts every recorded frame unchanged |
+| R7 | bench, then host | `test/unit/test_optiga_cmd_i2c.c`: `test_the_device_certificate_is_read_across_frames` | read `0xE0E0` on the bench and replay its frames | the certificate parses and equals the factory record; no command exceeds the 200 ms wait |
+| R8 | bench | `test/unit/test_optiga_cmd.c`: `test_calc_sign_sends_table_51_with_the_device_key` | read the metadata of `0xE0F0`, then sign one digest | the curve is P-256; the signature verifies in software under the key of the `0xE0E0` certificate |
+| R9 | bench | `test/unit/test_optiga_crypto.c`: `test_verify_operator_wrong_key_is_crypto` | verify a good signature, then the same one under another key | the first is accepted and the second is refused |
+| R12 | bench | `test/unit/test_optiga_crypto.c`: `test_counter_reads_the_value_of_each_of_the_four` | read each counter with the driver and with the tool of slice 2 | the two values are equal, which settles the byte order |
+| R11 | bench | `test/unit/test_optiga_cmd.c`: `test_only_the_read_only_commands_were_ever_sent` | compare every object's metadata before and after the session | the two records are equal |
+
+Signing can raise the element's own security event counter, so that value is
+recorded but not compared. The CDI source and the shielded connection (slice 5)
+write the element, so their bench cases need the owner's written decision.
 
 ## Remaining slices
 

@@ -390,8 +390,9 @@ One PR each.
    `make integration-test-optee`.
 4. **CI and the hand-off:** the CI job with the toolchain and the cached stack,
    running `make integration-test-optee`; the tag go-enclave pins; this page's
-   status to the built state. The CI jobs and this page are done; the tag
-   is not yet cut.
+   status to the built state. The CI jobs and this page are done; `v0.5.2-alpha` carries
+   the target and the vault TA. The never-reused handle guarantee (the 64-bit
+   handle serial) is newer than that tag.
 5. **`SEAL` and `UNSEAL`** (#288, done): go-xkms's blob format and key
    derivation, their vectors, and HKDF-SHA-256 over the GP HMAC.
 

@@ -323,3 +323,22 @@ this repository.
 8. **Host-side backend** (another project: go-enclave #191, row
    `se052f-secure-element`) and go-xkms's acceptance of the NXP chain (R5).
    Files: none here. Test: go-enclave's.
+
+## Test strategy
+
+No driver exists, so no test of this tier exists. "Remaining slices" names the
+test of each slice; the table lists only what those slices do not name.
+"Blocked" means the case waits for the owner's answers in slice 1.
+
+| Requirement | Tier | Existing test | Missing case | Pass condition |
+|---|---|---|---|---|
+| R1, selecting the tier | host | none; the model is `scripts/test_optiga_bus_refused.py`: `test_optiga_with_the_bus_off_is_refused` | blocked: `CRYPTO=se05x` with the bus off, and with `PROVISION=1` | both builds are refused before they compile |
+| R3, the read-only rule at the bus | host | none; the model is `test/unit/test_bus_optiga.c`: `test_the_optiga_address_is_refused_and_never_reaches_the_bus` | blocked: a bus command from the wire to the element's address | the command is refused and the bus model records no transfer |
+| R3, SCP03 (question 5) | host | none | blocked: a command that needs a session, sent with no session, and a reply with a wrong MAC | each returns an error, and no part of the reply reaches the caller |
+| R5, the NXP certificate (question 2) | host | none; the model is `test/unit/test_optiga_cmd_i2c.c`: `test_the_device_certificate_is_read_across_frames` | blocked: read the chosen certificate object across several frames, and once cut short | the bytes equal the recorded certificate; a short read is an error |
+| R6, not on the ATmega328P | host | none | blocked: `make firmware BOARD=atmega328p CRYPTO=se05x` | the build is refused by `BOARD_REFUSED_TIERS` |
+| R1 and R5 on the element | bench | none | blocked: compare the element's object list and attributes before and after slice 7's run | the two records are equal |
+
+Bench runs only read the element. Creating, deleting or locking an object, or
+changing an SCP03 key, needs the owner's written decision. The host-side backend
+(R4) is tested in go-enclave.

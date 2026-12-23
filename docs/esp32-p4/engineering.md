@@ -50,6 +50,31 @@ line: the P4 is "the first MCU onboarded beside the Raspberry Pi nodes", and
 "the AVR gate (#7) is lifted for this row" (a decision about the order of work; the gate still holds the
 other ESP32 parts, `../esp32/engineering.md`).
 
+## Test strategy
+
+The host tests pin the logic and `make esp32-qemu-test` runs the composed boot
+chain on the emulated `esp32c3` and `esp32`. Neither proves anything on the P4.
+Each bench step below needs the owner's written decision, because an eFuse
+cannot be put back.
+
+Every bench step first compares the chip, the flash and `espefuse summary`
+with [the bench page](../development/bench/esp32-p4.md). Any difference stops
+the run. The summary is recorded before and after.
+
+| Requirement | Tier | Existing test | Missing case (bench) | Pass condition |
+|---|---|---|---|---|
+| UDS burn, no key in the clear (HIL-1) | host, QEMU | `test/unit/test_provision_uds.c`: `test_genkey_returns_the_pinned_point_of_the_uds_it_burned`, `test_no_reply_carries_the_uds`, `test_no_free_key_block_is_its_own_status` | the `PROVISION=1` image burns the UDS on the P4; a second burn is then asked for | one key block has purpose `HMAC_UP` and is read- and write-protected; the second burn is refused; no other eFuse changes |
+| DeviceID from the UDS (HIL-1) | host, QEMU | `test/unit/test_esp_crypto_hmac_p256.c`: `test_the_deviceid_is_the_pinned_point_of_the_uds`, `test_the_deviceid_does_not_move_with_the_measurement` | `wirecheck -deviceid` after a soft reset, a cold start and a reflash with another image | the point equals the one the burn returned, every time |
+| CDI and evidence (HIL-1) | host, QEMU | `test/unit/test_esp_alias_hmac_p256.c`: `test_the_certificate_verifies_under_the_deviceid`, `test_no_uds_is_not_provisioned_and_no_certificate` | `ATTEST` and `ATTEST_CERT` over the wire on the P4 | `ATTEST` verifies as ES256 and the certificate verifies under the DeviceID; the measurement is the flashed image's |
+| Secure boot v2 (HIL-2) | host, QEMU | `test/unit/boot/test_boot_l0_esp32.c`: `test_a_bit_flipped_image_is_refused` (layer 0); `make esp32-qemu-test` (the ROM and bootloader checks) | after the digest burn, start the signed image, then one with a flipped byte, then a bootloader signed by another key | only the signed image starts; the others give no measurement and no wire answer |
+| Flash encryption (HIL-3) | CI build only | none; `esp32-build` compiles it | after enabling, reflash by the chosen mode's path and read the flash back | `SPI_BOOT_CRYPT_CNT` is set; the application slot does not read back as plaintext; layer 0 is still `verified` |
+| Anti-rollback floor (HIL-4) | host, QEMU | `test/unit/test_esp_ota.c`: `test_activate_refuses_an_image_below_the_floor`, `test_no_confirm_at_the_deadline_resets_into_the_rollback`; `test/unit/boot/test_boot_l0_esp32.c`: `test_an_image_below_the_floor_is_refused` | confirm a release that advances `SECURE_VERSION`, then offer an older image; let one trial expire unconfirmed | the older image is refused; the floor advances only on the confirmed release |
+| Download mode and JTAG (HIL-5) | bench only | none; no code of this repository | after the chosen burns, try a serial download and a JTAG attach | each disabled interface refuses; the summary shows only the chosen fuses changed |
+
+Order: HIL-1, HIL-2, HIL-3, HIL-4, HIL-5. HIL-5 is last because it may end all
+reflashing. Any change after HIL-2 or HIL-3 must first pass
+`make esp32-qemu-test`, because the factory image no longer restores the board.
+
 ## Remaining slices
 
 Every slice below but 7 needs the bench P4; slices 2 to 6 also need the
