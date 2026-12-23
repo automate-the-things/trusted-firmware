@@ -151,6 +151,11 @@ CoSWID (RFC 9393), the smallest tag the spec permits carrying one measurement:
   12: 0 }                         -- tag-version
 ```
 
+The tag-id is uuid5(NAMESPACE_URL,
+`https://github.com/jeremyhahn/trusted-firmware/coswid/firmware`) =
+`bcc71007-1a66-53c1-967e-f0d3d5ede421`, frozen (`TAG_ID`, `src/caps/uccs.c`);
+go-xkms's acme-issuance row consumes this shape.
+
 The hash-entry's 32 bytes are the running application's evidence, what its
 `tfw_app_evidence` hook wrote ([application-sdk/api.md](../application-sdk/api.md)).
 Where the image has no application, the application is not running, or its hook
