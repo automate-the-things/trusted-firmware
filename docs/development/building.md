@@ -46,7 +46,7 @@ wired as the fleet template wires them:
 | `make build` | `firmware-matrix` (size budgets), `bootloader-check`, `sdk-build`, `tfwsim`, `tfwsim-atecc608a`, `tfwsim-app-example`, `reproducible-check` (and again for the example application on the ATmega2560), `bootloader-reproducible-check`, `provenance`, `app-firmware-check` (ATmega2560 and `mps2-an505`), `platform-bake-no-link-check`, `platform-bake-build-check`, `header-deps-check` |
 | `make test` | `TEST_GATES`: `host-test`, `boot-test`, `board-sweep`, `coverage`, `test-asan-host-1`, `test-asan-host-2`, `test-asan-boot`, `verify-vectors`, `xkms-coverage`, `sdk-coverage`, `scripts-test` |
 | `make integration-test` | `integration-test-host` in the integration image: `integration-test-simavr`, `integration-test-boot`, `sdk-test` (with the cross-implementation suite), `app-sdk-check`, `xkms-test`, `xkms-test-v1`, `xkms-e2e-soft` |
-| `make security` | `security-novuln`: `lint` (cppcheck, the `#if`, `__DATE__` and test-sleep greps, arch-leak), `lint-arch-leak-selftest`, `lint-grep-selftest`, `go-tags-selftest`, `esp32-overlay-selftest`, `verify-vendor`, `releasability`, `releasability-test`, `sdk-lint`, `sdk-verify`, `go-vet`, `go-mod-verify`, `go-gosec`, `go-golangci` (`.golangci.yml`), `xkms-security`, `secrets-scan`; then `vuln`: `go-govulncheck`, `xkms-vuln` |
+| `make security` | `security-novuln`: `lint` (cppcheck, the `#if`, `__DATE__`, test-sleep and delay-call greps, arch-leak, actionlint), `lint-arch-leak-selftest`, `lint-grep-selftest`, `go-tags-selftest`, `esp32-overlay-selftest`, `verify-vendor`, `releasability`, `releasability-test`, `sdk-lint`, `sdk-verify`, `go-vet`, `go-mod-verify`, `go-gosec`, `go-golangci` (`.golangci.yml`), `xkms-security`, `secrets-scan`; then `vuln`: `go-govulncheck`, `xkms-vuln` |
 | `make deps-check` | `scripts/deps-check.py`: every pin in `scripts/tool-pins.sh` and every Go require, `xkms/` included, against its latest release |
 
 `make security` is `security-novuln`, the gates that read only the tree and
@@ -107,9 +107,9 @@ in the module cache, elsewhere it needs the forge credentials.
 
 CI (`.github/workflows/ci.yml`, the fleet template) runs `image` (build in
 the devcontainer), `unit` (the test shards above and the race suite), `lint`
-(`make security-novuln`), `lint-gates`, `cortex-m`, `tfm-secure`, `esp32-build`
-and `esp32-qemu-test`, the OP-TEE, signature and soak jobs, and `integration`
-(full tier: push, dispatch or the `ci:full` label) under compose.
+(`make security-novuln`, less the gates its step skips with `-o`, among them `lint`, `go-gosec` and `secrets-scan`), `lint-gates`, `cortex-m`, `tfm-secure`, `esp32-build`
+and `esp32-qemu-test`, the OP-TEE, signature and soak jobs, and `integration` under compose, which a pull request runs only with the
+`ci:full` label, and only when the change touches an integration path.
 `make deps-check`, `make go-mod-verify`, `make vuln` and `trivy image` read
 upstream, so they run in `.github/workflows/scans.yml`, never in the CI Gate.
 `CI Gate` is the one required check.
@@ -119,7 +119,7 @@ upstream, so they run in `.github/workflows/scans.yml`, never in the CI Gate.
 ## Host tests
 
 ```sh
-make host-test   # the unit suite; under a second
+make host-test   # the unit suite
 make test-asan   # the same suite under AddressSanitizer and UBSan
 make coverage    # with a 90% floor on the host-testable layers
 ```
@@ -128,8 +128,7 @@ The coverage filter deliberately excludes `src/hal/avr/`. Register pokes cannot
 execute on x86, and counting code that cannot run would make the number mean
 nothing.
 
-`make test-asan` is a separate gate rather than a flag on the first because it
-has already found a defect the ordinary build constant-folded away.
+`make test-asan` is a separate gate rather than a flag on the first.
 
 ## Firmware
 
@@ -150,7 +149,8 @@ Boards: every directory under `boards/`; each one's id is in
 default; the ATmega32u4 at `soft` and `atecc608a`, the default in
 `mk/firmware.mk`; and the ATtiny85 only at `CRYPTO=none`, because neither of
 the others is possible on a part with no I2C and no boot section. `BOARD_TIERS`
-in each `profile.mk` is where that is recorded, and `firmware-matrix` reads it
+in a board's `profile.mk`, or the `soft atecc608a` default in `mk/firmware.mk`,
+is where that is recorded, and `firmware-matrix` reads it
 rather than assuming a cross product.
 
 The build takes the architecture from the board: every `boards/<board>/profile.mk`
@@ -250,8 +250,9 @@ stops the build at configure time. With a static address no DHCP client runs.
 
 Neither target is in `make ci`, and the toolchain image carries no ESP-IDF; CI's
 `esp32-build` and `esp32-qemu-test` jobs run them in the devcontainer's `esp32`
-stage, which has it. `esp32-qemu-test` runs nightly, on workflow_dispatch and in
-the merge queue when the change touches an ESP32 path, never on a pull request. Both refuse any toolchain but the pins in
+stage, which has it. `esp32-qemu-test` runs nightly, on workflow_dispatch, on a push
+to `main` and in the merge queue when the change touches an ESP32 path, never
+on a pull request. Both refuse any toolchain but the pins in
 [`adr-esp-idf-integration.md`](../multi-arch/adr-esp-idf-integration.md#toolchain-pins)
 (`mk/arch/esp32.mk`). The install goes outside the clone, under `$HOME`. These
 are the steps that worked on Debian 13 without root:
