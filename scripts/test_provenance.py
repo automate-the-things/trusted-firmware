@@ -57,12 +57,28 @@ printf '    100\\t      2\\t      0\\t    102\\t     66\\t%s\\n' "$3"
 FAKE_CC = """#!/bin/sh
 echo 0.0.0-fake
 """
-# The conversion of the fixture ELF, `objcopy FLAGS IN.elf OUT`: the fixture
-# HEX, which provenance-one copies beside the ELF it converts.
+# provenance-one converts nothing (review #1705): one run of objcopy fails and
+# leaves a file that provenance() looks for.
 FAKE_OBJCOPY = """#!/bin/sh
-for a; do in=$out; out=$a; done
-exec cp -- "${in%.elf}.hex" "$out"
+: > "$0.ran"
+exit 1
 """
+# FW_HEX_FLAGS (mk/firmware.mk), as the HEX's rule records its command.
+HEX_FLAGS = "-O ihex -R .eeprom"
+
+
+def write_pair(target, objcopy, elf=None, hex_=None, flags=HEX_FLAGS):
+    """The record the HEX's rule leaves for the pair (FW_HEX_PAIR,
+    mk/firmware.mk): target's own files, or the elf and hex_ bytes."""
+    if elf is None:
+        with open(target + ".elf", "rb") as f:
+            elf = f.read()
+    if hex_ is None:
+        with open(target + ".hex", "rb") as f:
+            hex_ = f.read()
+    with open(target + ".pair", "w", encoding="ascii") as f:
+        f.write(" ".join(hashlib.sha256(b).hexdigest() for b in
+                         (elf, hex_, f"{objcopy} {flags}\n".encode())) + "\n")
 
 
 # The tier each measured board ships, which names the manifest. The 328P is
@@ -85,6 +101,7 @@ def build_manifest(hex_text, board="atmega328p", *make_vars):
             f.write(b"\x7fELF not an image")
         with open(target + ".hex", "w", encoding="ascii") as f:
             f.write(hex_text)
+        write_pair(target, os.path.join(tmp, "objcopy"))
         run = provenance(tmp, target, board, *make_vars)
         if run.returncode != 0:
             raise AssertionError(f"make provenance-one: rc={run.returncode}\n"
@@ -105,7 +122,7 @@ def provenance(tmp, target, board="atmega328p", *make_vars):
         with open(tools[name], "w", encoding="ascii") as f:
             f.write(body)
         os.chmod(tools[name], 0o755)
-    return subprocess.run(
+    run = subprocess.run(
         ["make", "-s", "--no-print-directory", "-C", _ROOT,
          "-o", target + ".elf", "-o", target + ".hex",
          "provenance-one", f"BOARD={board}", f"CRYPTO={TIERS[board]}",
@@ -115,6 +132,9 @@ def provenance(tmp, target, board="atmega328p", *make_vars):
          f"ARCH_OBJCOPY={tools['objcopy']}",
          "ARCH_RAM_USED=echo 7", *make_vars],
         capture_output=True, text=True, check=False)
+    if os.path.exists(tools["objcopy"] + ".ran"):
+        raise AssertionError(f"provenance-one ran objcopy\n{run.stdout}{run.stderr}")
+    return run
 
 
 def make_value(board, var, *make_vars):
@@ -189,6 +209,14 @@ class ProvenanceSnapshot(unittest.TestCase):
             f.write(self.ELF)
         with open(self.target + ".hex", "w", encoding="ascii") as f:
             f.write(NO_GAP_HEX)
+        self.objcopy = os.path.join(self.tmp, "objcopy")
+        write_pair(self.target, self.objcopy)
+
+    def _refused(self, *make_vars):
+        run = provenance(self.tmp, self.target, "atmega328p", *make_vars)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("are not one build's image", run.stdout + run.stderr)
+        self.assertEqual([n for n in os.listdir(self.rel) if not n.startswith(".")], [])
 
     def test_every_field_is_read_from_one_snapshot(self):
         # The measurement step is where the other build lands: it replaces
@@ -213,28 +241,42 @@ exec python3 -B '{os.path.join(_HERE, "fwhash.py")}' "$@"
         # Another build linked a new ELF after this one's HEX was written.
         st = os.stat(self.target + ".hex")
         os.utime(self.target + ".elf", ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
-        run = provenance(self.tmp, self.target)
-        self.assertNotEqual(run.returncode, 0)
-        self.assertIn("are not one build's image", run.stdout + run.stderr)
-        self.assertEqual([n for n in os.listdir(self.rel) if not n.startswith(".")], [])
+        self._refused()
 
-    def test_a_hex_that_is_not_the_elfs_conversion_publishes_nothing(self):
-        # Review #1682: another build wrote the HEX after this one's ELF and
+    def test_a_pair_the_conversion_did_not_record_publishes_nothing(self):
+        # Reviews #1682 and #1705: another build wrote the ELF or the HEX and
         # both files are stable, so neither their times nor a change while
-        # they are copied tells; the ELF's own conversion does.
-        conv = os.path.join(self.tmp, "conv")
-        for body, said in ((f"""#!/bin/sh
-for a; do out=$a; done
-printf '%s' '{GAP_HEX}' > "$out"
-""", "are not one build's image"), ("#!/bin/sh\nexit 1\n", "cannot convert")):
-            with self.subTest(said=said):
-                with open(conv, "w", encoding="ascii") as f:
-                    f.write(body)
-                os.chmod(conv, 0o755)
-                run = provenance(self.tmp, self.target, "atmega328p", "ARCH_OBJCOPY=" + conv)
-                self.assertNotEqual(run.returncode, 0)
-                self.assertIn(said, run.stdout + run.stderr)
-                self.assertEqual([n for n in os.listdir(self.rel) if not n.startswith(".")], [])
+        # they are copied tells; the record of the conversion does, and an ELF
+        # that converts to the same HEX is still another ELF.
+        gap = GAP_HEX.encode()
+        for name, pair in (("another ELF", {"elf": b"\x7fELF another build's"}),
+                           ("another HEX", {"hex_": gap}),
+                           ("other flags", {"flags": HEX_FLAGS + " --gap-fill 0"})):
+            with self.subTest(name):
+                write_pair(self.target, self.objcopy, **pair)
+                self._refused()
+                # The next make finds no record and converts the ELF again.
+                self.assertFalse(os.path.exists(self.target + ".pair"))
+
+    def test_no_record_or_a_malformed_one_publishes_nothing(self):
+        with open(self.target + ".pair", encoding="ascii") as f:
+            good = f.read()
+        for name, text in (("missing", None), ("empty", ""), ("cut", good[:-9]),
+                           ("a second line", good + good)):
+            with self.subTest(name):
+                if text is None:
+                    os.unlink(self.target + ".pair")
+                else:
+                    with open(self.target + ".pair", "w", encoding="ascii") as f:
+                        f.write(text)
+                self._refused()
+
+    def test_the_recorded_pair_publishes(self):
+        # The control of the refusals above: the same files, their own record.
+        run = provenance(self.tmp, self.target)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        with open(os.path.join(self.rel, "atmega328p-atecc608a.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["elf_sha256"], hashlib.sha256(self.ELF).hexdigest())
 
 
 class SlotBoard(unittest.TestCase):
