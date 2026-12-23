@@ -1,6 +1,7 @@
 # ADR: one MCU attestation path, TCG DICE through device-attest-01 in the secure world
 
 > **Status: NORMATIVE** · Scope: trusted-firmware (the MCU secure worlds and their evidence); go-xkms (what it verifies, seam only) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED. Issue: #586. SPEC rows: `stm32h5`, `cortex-m`,
 `esp32-p4`. Related: ADR #15

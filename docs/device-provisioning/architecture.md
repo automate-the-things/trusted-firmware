@@ -42,7 +42,7 @@ tfwprov --bake-eeprom [--bake-netblock]
    |
 avrdude: fuses (BOOTRST, BOOTSZ, BODLEVEL on, DWEN off)
    |
-make flash: bootloader + application, built with a PROVISIONING image
+make PROVISION=1 flash: the provisioning application only
    |
 tfwprov --dry-run   -- prints the plan, writes nothing
 tfwprov --commit    -- writes config blocks, locks config zone,

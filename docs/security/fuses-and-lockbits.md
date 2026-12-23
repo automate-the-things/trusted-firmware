@@ -1,6 +1,7 @@
 # Fuses and lock bits
 
 > **Status: NORMATIVE** · Scope: provisioning, `docs/device-provisioning/user.md` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 >
 > Several settings on this page are **irreversible**. Read the whole page before
 > running anything on a part you care about.
@@ -102,29 +103,46 @@ With BOD enabled the part halts below the threshold instead of writing.
 
 ## Order matters, and one of these is a trap
 
-1. Record the part before writing anything to it. On a board as it left the
-   factory (`EESAVE` not programmed), the first write is
-   `make boot-flash BOOT_FIRST_FLASH=1`: it reads `lfuse hfuse efuse lock`, the
-   EEPROM and the flash into the factory record under `build/`, then programs
-   `EESAVE` alone, reads it back, and flashes only if it held
-   (`ARCH_BOOT_FIRST_FLASH` in `mk/arch/avr.mk`). Do not program `EESAVE` or any
-   other fuse by hand first: when `EESAVE` already reads programmed,
-   `BOOT_FIRST_FLASH=1` flashes at once and writes no record (`ARCH_BOOT_FLASH`,
-   pinned by
-   `test_first_flash_on_a_programmed_part_writes_no_fuse_and_no_record` in
-   `scripts/test_boot_flash_eesave.py`), and a record taken after a fuse write
-   holds the changed value, not the factory one.
-2. Fuses next — `BOOTRST`, `BOOTSZ`, `BODLEVEL`, `DWEN` off.
-3. Every later `make boot-flash` reads the fuse byte and bit the board's
-   profile names (`BOOT_EESAVE_FUSE`, `BOOT_EESAVE_BIT`) before its chip erase,
-   and refuses unless that bit reads 0 (`EESAVE` programmed).
-   `BOOT_EEPROM_RESTORE=1` is the only other opt-in: it saves the EEPROM,
-   flashes, writes it back and compares (`ARCH_BOOT_FLASH` in `mk/arch/avr.mk`).
-4. Flash the bootloader, then the application.
-5. Write the platform-reserved EEPROM region.
-6. Provision the element (see [`../device-provisioning/user.md`](../device-provisioning/user.md))
-   and **verify by reading back**.
-7. Lock bits last.
+The order is the one in
+[`../device-provisioning/user.md`](../device-provisioning/user.md#task-provision-a-new-part),
+and each step needs the state the one before leaves:
+
+- **Before step 1.** Record the part as it arrived, over ISP, before any write: every fuse byte,
+   the lock byte, the EEPROM and the flash (the `avrdude` read in the
+   provisioning guide). A record taken after a fuse write holds the changed
+   value, not the factory one.
+- **Step 1.** Write the platform-reserved EEPROM region (`tfwprov --bake-eeprom`, then
+   `avrdude -D`), before anything is flashed.
+- **Step 2.** Fuses: `EESAVE` programmed, then `BOOTRST`, `BOOTSZ`, `BODLEVEL` enabled,
+   `DWEN` off, with an `hfuse` value that keeps `EESAVE` programmed. The stock
+   bootloader stays in place: steps 3 to 7 run through it.
+- **Step 3.** Flash the provisioning application (`make PROVISION=1 flash`).
+- **Steps 4 to 6.** Provision the element (`tfwprov --dry-run`, `--commit`) and
+   **verify by reading back** (`tfwprov --verify`).
+- **Step 7.** Write the image public key into element slot 2
+   (`tfwprov --write-pubkey`). The element tier of `tfw-boot` verifies every
+   image against it; without it `tfw-boot` starts no application.
+- **Step 8.** Flash the bootloader (`make boot-flash`), then the signed production
+   application over ISP. `boot-flash` reads the fuse byte and bit the board's
+   profile names (`BOOT_EESAVE_FUSE`, `BOOT_EESAVE_BIT`) before its chip
+   erase and refuses unless that bit reads 0 (`EESAVE` programmed); the erase
+   keeps the EEPROM and removes the stock bootloader and the provisioning
+   image (`ARCH_BOOT_FLASH` in `mk/arch/avr.mk`). `BOOT_EEPROM_RESTORE=1` is
+   the only other opt-in: it saves the EEPROM, flashes, writes it back and
+   compares.
+- **Step 9.** Lock bits last, then `make lock-check`.
+
+`make boot-flash BOOT_FIRST_FLASH=1` is not part of this order. On a part
+whose `EESAVE` is not programmed it reads `lfuse hfuse efuse lock`, the EEPROM
+and the flash into a factory record under `build/`, programs `EESAVE` alone,
+reads it back, and flashes `tfw-boot` only if it held
+(`ARCH_BOOT_FIRST_FLASH` in `mk/arch/avr.mk`). Its chip erase removes the
+stock bootloader, so it suits only a part that needs nothing from that
+bootloader, such as a bench board with no element to provision. When `EESAVE`
+already reads programmed, `BOOT_FIRST_FLASH=1` flashes at once and writes no
+record (`ARCH_BOOT_FLASH`, pinned by
+`test_first_flash_on_a_programmed_part_writes_no_fuse_and_no_record` in
+`scripts/test_boot_flash_eesave.py`).
 
 **The trap:** lock bits can only be cleared by a chip erase, and a chip erase
 also erases the flash. So setting them before the image is final costs a full
@@ -174,15 +192,14 @@ plans around an unlock that does not exist.
 
 A bench AVR board is put back as it left the factory by `make board-restore`,
 from the factory record: the `ARCH_FACTORY_BYTES` (`lfuse hfuse efuse lock`)
-read before the project's first write to the board (`BOOT_FIRST_FLASH=1`
-writes them to its record under `build/`), carried as `FACTORY_LFUSE`, `FACTORY_HFUSE`,
+read before the project's first write to the board (the read before step 1
+above, or the record `BOOT_FIRST_FLASH=1` writes under `build/`), carried as `FACTORY_LFUSE`, `FACTORY_HFUSE`,
 `FACTORY_EFUSE`, `FACTORY_LOCK` and `FACTORY_BOOT_HEX_SHA256` in the board's
 profile (only `boards/atmega2560/profile.mk` carries them); it flashes the
 stock bootloader behind the same `EESAVE` guard, then writes the fuses and the
 factory lock byte last, and reads each back (`mk/board-restore.mk`,
-`ARCH_BOARD_RESTORE` in `mk/arch/avr.mk`). The record exists only if the board's first
-boot flash ran with `BOOT_FIRST_FLASH=1` on a part whose `EESAVE` was not yet
-programmed; a board with no record has no `FACTORY_*` lines, and
+`ARCH_BOARD_RESTORE` in `mk/arch/avr.mk`). The record exists only if someone took it
+before the first write; a board with no record has no `FACTORY_*` lines, and
 `make board-restore` cannot put it back.
 
 ## Verification

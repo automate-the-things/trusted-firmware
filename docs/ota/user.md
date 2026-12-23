@@ -1,8 +1,9 @@
 # OTA — user guide
 
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
-Staging an image into the external store of an ATmega2560 (issues #75, #52).
+Staging an image into the external store of an ATmega2560.
 `tfwctl ota-stage <image>` and `tfwctl ota-status` stage an image and read the
 session, and `tfwctl ota-activate --sig=... [now]` takes it
 ([cli.md](../wire-protocol/cli.md)); the steps below also use `sdk/go`.
@@ -191,14 +192,12 @@ On the ESP32 boards layer 0 keeps the anti-rollback floor in flash, in the
 `tfw_floor` partition (`partitions.csv` of `boards/esp32-qemu` and
 `boards/esp32p4-poe`, offset `0x17000`, two 4 KB sectors), not in an eFuse.
 Each sector holds one copy of a 7-byte record, and the floor is the higher
-valid copy (`tfw_l0_floor_load`, `boot/hal/esp32/l0_floor.c`). Layer 0 refuses
+valid copy. Layer 0 refuses
 to boot an image whose version is below it, and the application refuses it at
-`OTA_ACTIVATE` and reports it in `OTA_INFO`'s `floor` field
-(`floor_now`, `src/hal/esp32/hal_ota.c`). Only layer 0 raises it: at the reset
+`OTA_ACTIVATE` and reports it in `OTA_INFO`'s `floor` field. Only layer 0 raises it: at the reset
 after `ota-confirm`, when it verifies the confirm, it writes the new floor to
 the stale copy and reads it back before it marks the image valid
-(`tfw_l0_floor_commit`, `boot/hal/esp32/l0_floor_store.c`; `settle_trial`,
-`boot/hal/esp32/boot_l0.c`). A trial reset without a confirm leaves it where
+([api.md](api.md), "ESP32: the session on `esp_ota`"). A trial reset without a confirm leaves it where
 it was. A fully erased partition is floor 0. The first raise writes both copies,
 the second after the first reads back, so from then on one copy that goes bad
 leaves the floor in the other. If the floor was written but reading it back
@@ -228,8 +227,8 @@ someone who can write the board's flash can do the same. The record is
 unauthenticated plain flash: that includes code running in a compromised
 application, since the ESP32 application has raw flash access, so a
 compromised application can erase the record and get floor 0. The fuse floor
-(`TFW_L0_FUSE_FLOOR`) is the real defence on production boards, and is the
-owner's decision per board ([README](README.md), open question 4).
+(`TFW_L0_FUSE_FLOOR`) is the real defence on production boards, and is decided per
+board ([README](README.md), open question 4).
 
 ## Not covered here
 

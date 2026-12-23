@@ -1,6 +1,7 @@
 # Device onboarding — architecture
 
 > **Status: NORMATIVE** · Scope: trusted-firmware (device side, `sdk/go`, the `xkms` adapter), seam only for go-xkms, go-quicbaas and go-trusted-platform · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 >
 > Decision status: DRAFT; this repository's side is on main. Issue: #53, #517 ·
 > SPEC row: `device-onboarding` (in progress).

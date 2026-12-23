@@ -131,7 +131,7 @@ request has two forms (mint vs. page) both are listed.
 |---|---|---|---|---|
 | 0x00 | `CAPS` | always | `[]` or `[pin:1]` | board header or pin descriptor, above |
 | 0x01 | `PING` | always | `bytes[0..MaxPayload]` | the same bytes, echoed |
-| 0x02 | `RESET` | always | `[mode:1]` (0 soft, 1 bootloader) | none; device acks, drains, then restarts. Mode 0 restarts the application. Mode 1 restarts into tfw-boot's OTA session (see below). Mode 1 requires the operator auth session (`TFW_ERR_AUTH_REQUIRED` without one) on an image that links it (`TFW_FEATURE_AUTH_SESSION`); an image without it links the permissive gate and needs none. On a board with no boot section (ATtiny85) mode 1 is refused with `TFW_ERR_UNSUPPORTED` and nothing resets, so the host is told rather than silently handed the application. Any other mode is `TFW_ERR_RANGE` |
+| 0x02 | `RESET` | always | `[mode:1]` (0 soft, 1 bootloader) | none; device acks, drains, then restarts. Mode 0 restarts the application. Mode 1 restarts into tfw-boot's OTA session (see below), which only a tfw-boot built with `BOOT_OTA=1` has. Mode 1 requires the operator auth session (`TFW_ERR_AUTH_REQUIRED` without one) on an image that links it (`TFW_FEATURE_AUTH_SESSION`); an image without it links the permissive gate and needs none. On a board with no boot section (ATtiny85) mode 1 is refused with `TFW_ERR_UNSUPPORTED` and nothing resets, so the host is told rather than silently handed the application. Any other mode is `TFW_ERR_RANGE` |
 | 0x03 | `SYS_INFO` | always | `[]` | `[uptime_ms:4][free_ram:2][reset_cause:1][err_crc:2][err_format:2][free_ram32:4]` -- the counters and `free_ram32` follow the first seven bytes, so a host that knows only the first seven still parses correctly. `free_ram` saturates at 0xFFFF; `free_ram32` is exact and wins when present |
 | 0x04 | `WDT_SET` | **reserved, no handler in any build** | — | `TFW_ERR_UNKNOWN_CMD` |
 | 0x05 | `SLEEP` | **reserved, no handler in any build** | — | `TFW_ERR_UNKNOWN_CMD` |
@@ -198,7 +198,8 @@ the bus usable in the first place; see `src/main.c` and `src/caps/bus.c`.
 
 `OTA_*` and `PROV_*` are entries of `commands.def` like any other, each
 under its own gate. `OTA_BEGIN` to `OTA_STATUS` (0x68-0x6B) are answered by
-`tfw-boot` always, and by the application only when it is built with the
+a `tfw-boot` built with `BOOT_OTA=1` (`mk/boot.mk` links its session only
+then), and by the application only when it is built with the
 stager (`TFW_FEATURE_OTA_STAGE`, `OTA_STAGE=1`), which streams the image into
 the external store instead of flash. An application built without it answers
 `TFW_ERR_UNKNOWN_CMD`, which tells a host to reset into the bootloader and ask

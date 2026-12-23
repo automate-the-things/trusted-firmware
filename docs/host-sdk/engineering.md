@@ -11,7 +11,7 @@ holds that page to the exported names of `sdk/go`.
 
 The `host-sdk` row of [`../SPEC.md`](../SPEC.md), clause by clause, with the
 clauses SPEC's "What it owns" and the `ethernet-transport` row give `sdk/go`,
-and the test standard (CA m655, the handbook's `integration-testing.md`), as
+and the test standard (the handbook's `integration-testing.md`), as
 met or unmet on `main`, with the file that meets each. A clause another
 repository owns is named as theirs, not marked unmet here.
 
@@ -30,8 +30,8 @@ repository owns is named as theirs, not marked unmet here.
 | 11 | … and the SDK is tested against it | row | met | `sdk/go/internal/simproc/simproc.go` (the one launcher, `NotBuiltError` when a binary is missing); `sdk/go/tfwsim/tfwsim.go` (the public harness); `sdk/go/cmd/tfwctl/e2e_*_test.go` (each `tfwctl` verb against the C firmware); `make sdk-test` fails, never skips |
 | 12 | Consumed by go-trusted-platform at `v0.3.0-alpha` | What it owns | met, this repository's half: the tag `sdk/go/v0.3.0-alpha` is cut; the import is go-trusted-platform's | `ROADMAP.md` (`host-sdk`) |
 | 13 | A TCP transport beside serial: the device dials, the host listens | `ethernet-transport` | met | `sdk/go/tcp.go` (`Listen`, `NewListener`, `Listener.Accept`, `TCPDevice`) |
-| 14 | 90 % unit statement coverage in every package | CA m655 | met | `make sdk-coverage` (`mk/go.mk`, `go-cover-floor`) fails a package under 90 %, unit tests only, no simulator |
-| 15 | Integration through the CLI: every verb on every link the device serves | CA m655; `integration-testing.md` §1, §9 | met: one case table per command family, each case run on serial and on TCP; on TCP a verb outside the Ethernet allow-list must be refused | `sdk/go/cmd/tfwctl/e2e_links_test.go` (`TestE2ELinksAuth`, `TestE2ELinksAttestation`, `TestE2ELinksCore`, `TestE2ELinksApp`, `TestE2ELinksGPIO`, `TestE2ELinksEEPROM`, `TestE2ELinksI2C`, `TestE2ELinksSPI`, `TestE2ELinksOneWire`, `TestE2ELinksAnalogPWMTonePulse`, `TestE2ELinksScheduler`, `TestE2ELinksNetcfg`, `TestE2ELinksHSM` (the seven `hsm-*` verbs on the element image); `ethAdmits` mirrors `tfw_link_admits` in `src/proto/link_eth.c`); `make sdk-test` runs them against `tfwsim` |
+| 14 | 90 % unit statement coverage in every package | test standard | met | `make sdk-coverage` (`mk/go.mk`, `go-cover-floor`) fails a package under 90 %, unit tests only, no simulator |
+| 15 | Integration through the CLI: every verb on every link the device serves | `integration-testing.md` §1, §9 | met: one case table per command family, each case run on serial and on TCP; on TCP a verb outside the Ethernet allow-list must be refused | `sdk/go/cmd/tfwctl/e2e_links_test.go` (`TestE2ELinksAuth`, `TestE2ELinksAttestation`, `TestE2ELinksCore`, `TestE2ELinksApp`, `TestE2ELinksGPIO`, `TestE2ELinksEEPROM`, `TestE2ELinksI2C`, `TestE2ELinksSPI`, `TestE2ELinksOneWire`, `TestE2ELinksAnalogPWMTonePulse`, `TestE2ELinksScheduler`, `TestE2ELinksNetcfg`, `TestE2ELinksHSM` (the seven `hsm-*` verbs on the element image); `ethAdmits` mirrors `tfw_link_admits` in `src/proto/link_eth.c`); `make sdk-test` runs them against `tfwsim` |
 
 ## Exported surface
 
@@ -247,7 +247,7 @@ constructor option or a CLI flag (see `cli.md`):
 |---|---|
 | `sdk-build` | `go build ./...` in `sdk/go` |
 | `sdk-test` | `go test -count=1 ./...` with the `tfwsim` build tag, the cross-implementation suite; depends on `tfwsim`, `tfwsim-atecc608a`, `tfwsim-auto`, `tfwsim-app-example`, `tfwsim-prov`, `tfwsim-otaboot` and `tfwsim-manifest` |
-| `sdk-coverage` | the unit tests alone (no `tfwsim` tag, no simulator), failing if any package is under 90 % (CA m655) |
+| `sdk-coverage` | the unit tests alone (no `tfwsim` tag, no simulator), failing if any package is under 90 % |
 | `sdk-lint` | `api-doc-check`, `go fmt` (fails if it rewrites anything), `go vet` without and with the `tfwsim` tag |
 | `sdk-verify` | the Layer 0 dependency grep (sdk/go's `go mod verify` is `go-mod-verify`'s, nightly) |
 | `verify-vectors` | asserts `internal/vectors` and `testdata/vectors.h` agree |

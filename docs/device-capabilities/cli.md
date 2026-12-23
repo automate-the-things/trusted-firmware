@@ -70,13 +70,13 @@ tfwctl ports
 
 Duration parsing for `timer` accepts Go's `time.ParseDuration` syntax
 (`5s`, `500ms`, `1m30s`). Pin arguments are the number silkscreened on the
-board, decimal only. `--json` applies to every verb; text output is the
-default.
+board, decimal only. `--json` applies to every verb except `ports`; text
+output is the default.
 
 ## The rule this CLI is measured against
 
-`../host-sdk/architecture.md`: "if a command exists on the wire and is not
-reachable from `tfwctl`, that is a gap in `tfwctl`."
+Every command on the wire is reachable from `tfwctl`; a command that is not
+is a gap in `tfwctl` (`../host-sdk/architecture.md`).
 
 The peripheral verbs below are dispatched in `runPeripheral` in
 `sdk/go/cmd/tfwctl/peripherals.go`, which `run()` falls through to; `netcfg`
@@ -104,7 +104,7 @@ is dispatched in `run()` to `runNetcfg` in `sdk/go/cmd/tfwctl/netcfg.go`.
 | `1wire-read` | `<pin> <count>` | |
 
 Addresses and counts accept `0x` prefixes. Payloads are hex without
-separators. `--json` applies to every verb.
+separators. `--json` applies to every verb except `ports`.
 
 The other verbs `tfwctl` has (`app-cmd`, `ota-*`, `hsm-*`, `attest`,
 `attest-cert`, `attest-csr`, `auth`) belong to other features and are documented there.

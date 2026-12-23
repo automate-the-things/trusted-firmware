@@ -1,6 +1,7 @@
 # ADR: the Cortex-M reference part and its CI emulation target
 
 > **Status: NORMATIVE** · Scope: trusted-firmware; issue #14, SPEC rows `cortex-m`, `imx95`, `stm32h5`, `nrf54l15` · Last verified: 2026-11-14
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: **ACCEPTED**.
 
@@ -567,7 +568,7 @@ Questions 3 to 10 stay open.
    the M7 flags proven only by the board-sweep build and the bench.
 9. **M7 OTA.** Does the M7 stay without an OTA command, its image updated only
    inside trusted-imx95's container, until #15 settles the anti-rollback floor
-   and who stages the image? The owner's partial answer (Q11) is that AHAB
+   and who stages the image? The partial answer (Q11) is that AHAB
    and the enclave verify the M7 container.
 10. **The nRF54L15-DK's place in the order.** The hardware order is the SE052F,
     then the i.MX 95 M7, then the STM32H5. Does the nRF54L15-DK port
