@@ -119,7 +119,8 @@
 /*
  * The status codes the TA answers, GP TEE_Result values:
  *   SUCCESS         the command did what it says.
- *   GENERIC         STORE whose random source failed; nothing is kept.
+ *   GENERIC         STORE when the 64-bit handle serial is spent; nothing is
+ *                   kept.
  *   ACCESS_DENIED   a session opened with a login not listed above, or a
  *                   MAINT_* command from other than the maintenance identity.
  *   BAD_PARAMETERS  wrong parameter types, a missing buffer, an item size

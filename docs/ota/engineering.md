@@ -362,7 +362,7 @@ measured.
 
 | File | Role |
 |---|---|
-| `src/core/ota_stage.c`, `src/core/ota_stage.h` | Application stager: `OTA_BEGIN`, `OTA_DATA`, `OTA_END`, `OTA_STATUS` into the external store's `STAGE` area; checks the trailer, board id and SHA-256 at `OTA_END`, then writes `MARK` |
+| `src/core/ota_stage.c`, `src/core/ota_stage.h` | Application stager: `OTA_BEGIN`, `OTA_DATA`, `OTA_END`, `OTA_STATUS` into the external store's `STAGE` area; checks the trailer, board id and SHA-256 at `OTA_END`; `OTA_ACTIVATE` writes `MARK` (`tfw_stage_activate`) |
 | `src/core/ota_manifest.c`, `src/core/ota_manifest_none.c` | `OTA_ACTIVATE`'s manifest check: reads the envelope after the staged image and holds it to the staged trailer through `tfw_suit_gate`. The stub, which answers `TFW_OK`, on every stager that does not link the reader |
 | `src/core/ota_stage_none.c` | Linked instead where no stager is built: a no-op `tfw_stage_init`, which `main.c` calls on every image |
 | `src/hal/esp32/hal_ota.c` | The ESP32's stager and `OTA_INFO` on ESP-IDF's `esp_ota` (#48): the inactive app slot, ESP-IDF's image check at `OTA_END`, `OTA_ACTIVATE` writing the activate authorization to `tfw_auth` and setting the boot partition, `OTA_CONFIRM` writing the confirm request to `tfw_auth`; it marks no image valid and raises no floor: layer 0 verifies both at the next reset ([api.md](api.md), "ESP32") |

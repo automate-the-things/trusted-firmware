@@ -21,7 +21,7 @@
  * M7, so the HAL muxes nothing: a pin the configuration did not give the M7
  * does not move.
  *
- * The board id is PROVISIONAL (boards/frdm-imx95-m7/profile.mk).
+ * The board id is 0x41 (docs/boards/board-id-registry.md).
  */
 #ifndef TFW_BOARD_FRDM_IMX95_M7_H
 #define TFW_BOARD_FRDM_IMX95_M7_H
@@ -114,8 +114,8 @@
 #define TFW_FEATURE_SPI     0
 #define TFW_FEATURE_ONEWIRE 0
 
-/* The soft root, as on mps2-an505, until the EdgeLock enclave tier: the UDS
- * in tfw-boot's region, the CDI handed over in the DTCM. */
+/* The soft root, as on mps2-an505, until the EdgeLock enclave tier. This board
+ * has no tfw-boot, so no UDS or CDI is supplied. */
 #define TFW_FEATURE_ATTEST 1
 
 /* The M7's core clock, which SysTick counts. The System Manager configuration
@@ -153,10 +153,11 @@
 /* Handing a PWM pad between the TPM and RGPIO. src/caps/pwm.c's duty 0 stops
  * the channel so that a later DIGITAL_WRITE drives the pin, which needs the
  * pad muxed back from its TPM channel to RGPIO; the System Manager owns the
- * pads' mux, and the M7's way to ask it (SCMI pin control) is not built. Until
- * it is, this is 0: no pin offers a PWM channel even with the TPM known, and
- * hal_pwm.c refuses every PWM call, so the pad never leaves RGPIO. Only the
- * board's descriptor test sets it, to check the pin mapping it will have. */
+ * pads' mux, and the M7's way to ask it (SCMI pin control) is used for the
+ * console pads only. Until it covers the PWM pads, this is 0: no pin offers a
+ * PWM channel even with the TPM known, and hal_pwm.c refuses every PWM call,
+ * so the pad never leaves RGPIO. Only the board's descriptor test sets it, to
+ * check the pin mapping it will have. */
 #ifndef TFW_IMX95_PWM_PAD_HANDOFF
 #define TFW_IMX95_PWM_PAD_HANDOFF 0
 #endif

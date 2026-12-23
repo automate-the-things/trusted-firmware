@@ -529,7 +529,9 @@ names an `OTA_STORE`. The 328P, 32U4 and 2560 name `spi_nor`. An image built wit
 - `OTA_END` needs every byte. It reads the trailer and checks the magic,
   version, board id and image length, then hashes the body and compares the
   hash with the trailer's measurement. A mismatch is `ERR_CRYPTO` and the
-  session is `FAILED`. A match writes the `MARK` record,
+  session is `FAILED`. A match writes nothing: `OTA_END` checks the image,
+  and `OTA_ACTIVATE` reads it back, checks it again and writes the `MARK`
+  record (`tfw_stage_activate` in `src/core/ota_stage.c`),
   `[magic 'TFSG'][total_len:4][measurement:32]`, with the magic programmed
   last, so a record cut short by a reset reads as no record.
 - These are the stager's checks only. Signature and version floor are
