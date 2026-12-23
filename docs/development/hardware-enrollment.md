@@ -1,7 +1,8 @@
 # Hardware enrollment
 
-> **Status: INFORMATIVE** · Scope: `make hw-enroll`, `xkms/e2e/hw_enroll_test.go`
-> · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
+>
+> Scope: `make hw-enroll`, `xkms/e2e/hw_enroll_test.go`.
 >
 > Not a gate. CI has no board and never runs `TestHardwareEnrollment` on one.
 > `make xkms-e2e-soft`, in `integration-test-host`, runs the harness's no-board
@@ -34,7 +35,7 @@ provisioned DeviceID key that the device cannot export.
 | Board | Element | Can enrol |
 |---|---|---|
 | Arduino Mega 2560 | ATECC608C on the MIKROE-6774 Click board (build name `CRYPTO=atecc608a`) | yes, once the preconditions below are met |
-| Arduino Nano (ATmega328P) | the same | not yet. Its element-tier image fits (`docs/dice-attestation/adr-possession-at-acme-finalize.md`), but it needs the ISP route below |
+| Arduino Nano (ATmega328P) | the same | no. Its profile sets `TFW_FEATURE_ATTEST_CSR 0` (`boards/atmega328p/board_profile.h`), so its image answers no `ATTEST_CSR`; it also needs the ISP programmer below |
 
 The dev-complete criterion is both boards enrolling and
 attesting **over Ethernet** against the go-trusted-platform test control

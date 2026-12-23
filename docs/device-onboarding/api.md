@@ -1,7 +1,9 @@
 # Device onboarding — API
 
-> **Status: DRAFT; this repository's side is on main** · Scope: trusted-firmware ·
-> Issue: #53 · SPEC row: `device-onboarding` (future) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+>
+> Decision status: DRAFT; this repository's side is on main. Issue: #53 · SPEC
+> row: `device-onboarding` (in progress).
 >
 > What a device presents to go-trusted-platform, through go-xkms, when it
 > onboards. Every shape here is defined by a standard or by a page it links;
@@ -54,7 +56,7 @@ The claims that tie it to the record are:
 | `ueid` | 256 | `0x01` ‖ the 16-byte serial | the record's `ueid` |
 | `measurements` | 273 | one CoSWID evidence tag: the 32 bytes a running application's `tfw_app_evidence` hook supplies, or the firmware hash `tfw-boot` verified where none does (T5 in [architecture.md](architecture.md#this-repositorys-own-open-items)) | the device profile (go-trusted-platform) |
 
-The chain today is the self-signed alias certificate alone: issuer
+The chain is the self-signed alias certificate alone: issuer
 `CN=tfw DeviceID`, signed by the DeviceID key. What anchors it is the record,
 not an issuer ([trust boundaries](architecture.md#trust-boundaries)).
 
