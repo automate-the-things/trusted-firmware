@@ -35,7 +35,7 @@ CI runs. "none" means no test that proves it.
 | 17 | Composed platforms: the trailer beside the vendor's signature | not started | none | none (remaining 5, 6) |
 | 18 | SUIT-subset manifest (ES256, SHA-256) checked before activation: ATmega2560 element tier, in the application at `OTA_ACTIVATE` | done | `src/core/ota_manifest.c`, `src/core/suit.c` (`tfw_suit_gate`) | `test/unit/test_ota_manifest.c: test_a_good_manifest_activates`; `test/unit/test_ota_manifest.c: test_another_boards_class_id_is_refused`; `sdk/go/cmd/tfwctl/e2e_ota_manifest_test.go: TestE2EOTAManifestAcceptsAnImageItNames` |
 | 19 | The same, ESP32 layer 0 | done | `boot/hal/esp32/boot_l0.c` | `test/unit/boot/test_boot_l0_esp32.c: test_a_manifest_sequence_below_the_floor_is_refused` |
-| 20 | The same, soft tier | not started | none: no stored key ([README.md](README.md), open question 2) | none (remaining 4) |
+| 20 | The same, soft tier | not started | none: no stored key ([architecture.md](architecture.md#open-questions-for-the-owner), open question 2) | none (remaining 4) |
 | 21 | The 4 KB parts (328P, 32U4) trailer-only; `make` refuses `OTA_MANIFEST=1` there | done | `mk/firmware.mk`, `src/core/ota_manifest_none.c` | `scripts/test_manifest_refused.py` |
 | 22 | The envelope travels after the image, a u16 length first, counted in `OTA_BEGIN`'s total | done | `tools/image-seal/` | `test/unit/test_image_seal.c: test_the_envelope_follows_the_image_with_its_length`; `test/unit/test_image_seal.c: test_an_envelope_counts_in_the_stream_length` |
 | 23 | A sequence below the rollback floor refused at `OTA_ACTIVATE` | done | `src/core/ota_manifest.c` | `test/unit/test_ota_manifest.c: test_a_sequence_below_the_floor_is_refused` |
@@ -63,18 +63,91 @@ CI runs. "none" means no test that proves it.
 | 45 | ESP32: an unconfirmed trial rolls back at 60 s | done | `src/hal/esp32/hal_ota.c` | `test/unit/test_esp_ota.c: test_a_confirm_does_not_stop_the_deadline_reset`; `test/unit/test_esp_ota.c: test_no_confirm_at_the_deadline_resets_into_the_rollback` |
 | 46 | ESP32: ESP-IDF's anti-rollback; which releases advance the eFuse floor | partial | the software floor runs on every ESP32 target: a two-copy record in `tfw_floor`, checked by layer 0 at boot and by the application at `OTA_ACTIVATE` (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after a verified confirm (`boot/hal/esp32/l0_floor_store.c`, `settle_trial` in `boot/hal/esp32/boot_l0.c`); ESP-IDF's eFuse anti-rollback on the esp32c3 QEMU machine only, where `TFW_L0_FUSE_FLOOR` is on (`mk/arch/esp32-targets.mk`), off by default; the eFuse release policy is decided: no board's eFuse floor advances before the first v1 release candidate (remaining 7) | `make esp32-qemu-test`; `test/integration/esp32/qemu_test.py: floor_rounds` (#52: on the esp32, outside `ESP_ANTI_ROLLBACK_TARGETS`, layer 0's `tfw_floor` record holds floor 2 with no eFuse: release 1 refused at `OTA_ACTIVATE`, release 1 written to ota_0 by hand not booted, release 3's unconfirmed trial leaves floor 2) |
 | 47 | Every board reflashed with an image that carries its board id | partial | the 2560 and the ESP32-P4 done; the Nano not | none: bench records (remaining 8) |
-| 48 | Seams: go-trusted-platform `device-ota`, go-xkms reference values, go-quicbaas image store, qrdb `ota.activate`/`ota.confirm`, go-xkms signer and provisioning row | not started | other projects ([README.md](README.md), "Seams") | none in this repository (remaining 9) |
+| 48 | Seams: go-trusted-platform `device-ota`, go-xkms reference values, go-quicbaas image store, qrdb `ota.activate`/`ota.confirm`, go-xkms signer and provisioning row | not started | other projects ([architecture.md](architecture.md#seams), "Seams") | none in this repository (remaining 9) |
 | 49 | ESP32-P4 soft tier: the trial, confirm and roll back rows are not applicable (#563, #618): no secure element, and the operator session links only on element tiers | done | `src/hal/esp32/hal_ota.c` | none on the soft tier: `TestFirmwareOTAActivate` and `TestFirmwareOTAConfirm` do not run there; the run on the board is recorded in `docs/boards/esp32p4-poe.md` |
+
+### Open and met items 1 to 14
+
+The table above numbers its rows 1 to 49. This is a second list, of the row's
+open and met items, cited as "item n". Items 3, 4, 6, 7, 8 and 11 are met on
+main, each with where; every other item is unmet (the table above).
+
+1. The ATmega328P store row fits its boot section. Decided (option (a)): the 328P's tfw-boot keeps signature verification and
+   activation and drops the `PREV` restore and the confirm, so a failed
+   activation is recovered by reflash; rollback stays on the 2560 and 32U4
+   rows where it fits. The row links `boot_swap_none.c` in place of
+   `boot_prev.c` (`BOOT_PREV ?= 0` in the 328P's `profile.mk`). That row overflows its
+   4096-byte boot section (the part's largest `BOOTSZ`) while the base row
+   fits (`make bootloader-candidate`). It is not in `BOOT_SUPPORTED`; the
+   open work is in #618
+   ([architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)).
+2. The ATmega32U4: the same, with its stager fitting the budget. The
+   controller is named in the build (`ETH_CHIP ?= w5100` in
+   `boards/atmega32u4/profile.mk`), and `board.c` flags D4, D10, the ICSP
+   pins 14 to 16 and D17 `TFW_PIN_ETH`. `ETH` stays 0 by default
+   (`mk/firmware.mk`). `make firmware BOARD=atmega32u4 ETH=1` does not fit
+   its 14 336-byte budget, with or without the stager (`OTA_STAGE=0`). The
+   restore from `PREV` is not on a `BOOT_SUPPORTED` row: its candidate,
+   `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, overflows the 4 096-byte
+   section ([below](#the-32u4-measured),
+   [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)),
+   `BOOTSZ` is at its maximum, and the same decision keeps the 32U4's
+   rollback only where it fits. While the row does not fit, the 32U4 boot is
+   the `:0:0` row.
+3. The ATmega2560 application's size with the manifest check, measured on the
+   CI image. Met: ["The manifest check on the ATmega2560"](#the-manifest-check-on-the-atmega2560)
+   below.
+4. No manifest check on the 328P and 32U4 (option (a), as item 1). Met:
+   both applications link `ota_manifest_none.c`, and `make` refuses
+   `OTA_MANIFEST=1` on `BOARD=atmega328p` and `BOARD=atmega32u4`
+   (`mk/firmware.mk`; `scripts/test_manifest_refused.py`).
+5. The manifest check on the soft tier, with a home for its verification key
+   ([architecture.md](architecture.md#open-questions-for-the-owner), "Open
+   questions for the owner", question 2).
+6. `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP, the authorization
+   ending with its connection (ADR open question 8). Met: the three are admitted
+   over TCP (`src/proto/link_eth.c`), and the transport
+   drops the authorization when a frame comes on another connection
+   (`tfw_link_new_conn`; `test/unit/test_ota_hold_link.c`,
+   `TestE2EOTAAuthSessionEndsWithItsConnection`,
+   `TestE2EOTAControlOverTCPNeedsASessionOfItsOwn`).
+7. One update path per image on the ATmega2560. Met:
+   `make bootloader` refuses a 2560 build with both `BOOT_OTA=1` and
+   `BOOT_STORE=1` (`mk/boot.mk`; [architecture.md](architecture.md), "The
+   2560 with OTA and the store").
+8. No stale `MARK` after a UART update. Met by one update path
+   per image: no row links both a boot session and the store. A future row
+   that does takes option 3, the boot taking a staged image only when the
+   platform block says the application staged one.
+9. Every bench board reflashed with an image whose trailer carries its board id.
+10. The provisioning seam: `tfwprov` writes go-xkms's exported key into the
+    element's slot, and the SPEC mirrors go-xkms's row.
+11. The tfw-boot A/B on the generic Cortex-M port (mps2-an505), its slot
+    geometry as boot-HAL data. Met: `boot/boot_swap.c` under QEMU, the
+    geometry in `boot/hal/cortex-m/boot_slots.h` (the table above).
+12. The Cortex-M33 under TF-M: `0x68`–`0x6E` mapped onto PSA Firmware Update
+    in the non-secure application
+    ([architecture.md](architecture.md#open-questions-for-the-owner), "Open
+    questions for the owner", question 3).
+13. The i.MX 95 M7 under AHAB (with #15).
+14. The ESP32-P4 eFuse anti-rollback on the board
+    ([architecture.md](architecture.md#open-questions-for-the-owner), "Open
+    questions for the owner", question 4). The software
+    floor in `tfw_floor` runs on both ESP32 boards without it
+    ([architecture.md](architecture.md#where-the-anti-rollback-floor-lives),
+    "Where the anti-rollback floor lives"); the fuse-backed floor stays behind
+    `TFW_L0_FUSE_FLOOR`, off by default, and no fuse is burnt on any board before the first v1
+    release candidate.
 
 ### Remaining work
 
 1. ATmega328P store row: make it fit its 4 KB boot section or decide its activation (#618); touches `boot/`, `boards/atmega328p/profile.mk`; proved by `make bootloader-check`.
 2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 730 B ([below](#the-32u4-measured)) or a decision (#618).
 3. ATmega32U4 `ETH=1` stager: 18 490 / 14 336, 4 154 B over ([below](#the-32u4-measured)); a core shrink or a decision (#618) before it is a supported image.
-4. Manifest check on the soft tier with a key home; touches `src/core/ota_manifest.c`, `mk/firmware.mk`; proved by a soft-row case in `test/unit/test_ota_manifest.c`; [README.md](README.md) open question 2 first.
-5. Cortex-M33 under TF-M (#1692): `0x68`–`0x6E` mapped onto PSA Firmware Update, the trailer beside MCUboot's signature; [README.md](README.md) open question 3 first.
+4. Manifest check on the soft tier with a key home; touches `src/core/ota_manifest.c`, `mk/firmware.mk`; proved by a soft-row case in `test/unit/test_ota_manifest.c`; [architecture.md](architecture.md#open-questions-for-the-owner) open question 2 first.
+5. Cortex-M33 under TF-M (#1692): `0x68`–`0x6E` mapped onto PSA Firmware Update, the trailer beside MCUboot's signature; [architecture.md](architecture.md#open-questions-for-the-owner) open question 3 first.
 6. i.MX 95 M7 under AHAB, the trailer beside the container signature; with #15 and trusted-imx95.
-7. ESP32-P4 eFuse anti-rollback on the board; hardware, and [README.md](README.md) open question 4, decided in part: no fuse burn on any board until the first v1 release candidate, after a fuse simulation tier. The board's floor is the software record in `tfw_floor` before it (row 46); the fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off by default. The fuse simulation tier: `test/mock/esp32/efuse_sim.c` holds the fuse rules on the host behind ESP-IDF's eFuse calls (write-once bits that only OR in, a unary secure version, a burn past a field's width or behind its write-disable bit refused, a refused burn changes nothing: `test/unit/test_efuse_sim.c`); `src/hal/esp32/prov_uds.c` burns the UDS once over it and refuses the second burn (`test/unit/test_efuse_sim_uds.c: test_a_second_burn_is_refused_and_the_first_uds_stays`); `tfw_l0_fuse_floor_read` with `TFW_L0_FUSE_FLOOR=1` follows the simulated secure version and never goes back (`test/unit/boot/test_boot_hal_esp32_mutate.c: test_the_fuse_floor_advances_and_never_goes_back`, built as `test_boot_hal_esp32_fuse`). No fuse is burnt on a board before the v1 release candidate.
+7. ESP32-P4 eFuse anti-rollback on the board; hardware, and [architecture.md](architecture.md#open-questions-for-the-owner) open question 4, decided in part: no fuse burn on any board until the first v1 release candidate, after a fuse simulation tier. The board's floor is the software record in `tfw_floor` before it (row 46); the fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off by default. The fuse simulation tier: `test/mock/esp32/efuse_sim.c` holds the fuse rules on the host behind ESP-IDF's eFuse calls (write-once bits that only OR in, a unary secure version, a burn past a field's width or behind its write-disable bit refused, a refused burn changes nothing: `test/unit/test_efuse_sim.c`); `src/hal/esp32/prov_uds.c` burns the UDS once over it and refuses the second burn (`test/unit/test_efuse_sim_uds.c: test_a_second_burn_is_refused_and_the_first_uds_stays`); `tfw_l0_fuse_floor_read` with `TFW_L0_FUSE_FLOOR=1` follows the simulated secure version and never goes back (`test/unit/boot/test_boot_hal_esp32_mutate.c: test_the_fuse_floor_advances_and_never_goes_back`, built as `test_boot_hal_esp32_fuse`). No fuse is burnt on a board before the v1 release candidate.
 8. Bench reflash of every board with a board-id image (the Nano waits on the ISP cabling question); hardware.
 9. The seams in go-trusted-platform, go-quicbaas, qrdb and go-xkms, and `tfwprov` placing go-xkms's key once its row lands; other projects.
 10. The W5500 on a real network; hardware.
@@ -355,6 +428,24 @@ set.
 The boot sizes come from `make bootloader-check`, which builds every
 `BOOT_SUPPORTED` row and checks it against the boot section. The application
 sizes come from `make firmware`'s size check. `make bootloader-budget` breaks
-tfw-boot down by part. The current numbers are in
+tfw-boot down by part. The current boot sizes are in
 [architecture.md](architecture.md) and
 [secure-boot/cli.md](../secure-boot/cli.md); this page does not copy them.
+
+### The manifest check on the ATmega2560
+
+The ATmega2560 application with and without the manifest check (item
+3). The build is CI's row, `make firmware BOARD=atmega2560
+CRYPTO=atecc608a` (the Ethernet image, W5100, stager on), read by `make
+firmware`'s own size check. The toolchain is avr-gcc 14.2.0 (Debian gcc-avr
+1:14.2.0-2, binutils-avr 2.43.50.20250108-1, avr-libc 1:2.2.1-1), unpacked as
+in [wiznet-probe.md](../development/wiznet-probe.md), "Toolchain".
+
+| Image | Flash | RAM |
+|---|---|---|
+| With the manifest check (`OTA_MANIFEST := 1`, the profile's: `src/core/ota_manifest.c`, `src/core/suit.c`) | 28 802 / 65 536 | 1 210 / 2 048 |
+| Without (`OTA_MANIFEST=0`: `src/core/ota_manifest_none.c`) | 25 030 / 65 536 | 1 192 / 2 048 |
+| The check's cost | 3 772 | 18 |
+
+The ADR's estimate is about 3 086 bytes: 2 886 for the reader, linked against
+stubs, plus up to 200 for the check.
