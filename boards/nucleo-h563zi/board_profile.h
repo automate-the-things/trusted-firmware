@@ -18,6 +18,7 @@
 
 #define TFW_BOARD_NAME "nucleo-h563zi"
 #define TFW_BOARD_ID   0x47u   /* docs/boards/board-id-registry.md */
+#define TFW_HWMODEL_BOARD 0x000Cu  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 #define TFW_H5_CONSOLE_USART3 1
 

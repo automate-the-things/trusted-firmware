@@ -3,7 +3,7 @@
  * The unit tests' stand-in for the layout header the firmware build writes
  * (scripts/ref_coswid.py --layout-header, mk/firmware.mk) for the version in
  * this directory's alias_v3_id.h, with both layer sets' forms. */
-#define TFW_ALIAS_V3_SW_VERSION_LEN 38u
+#define TFW_ALIAS_V3_SW_VERSION_LEN 43u
 /* The DER length form, 1 (81 n) or 2 (82 n n), of each head around the
  * claims set, per layer set (alias_tmpl_v3.h FW, alias_tmpl_v3_app.h APP). */
 #define TFW_ALIAS_V3_FW_F_CLAIMS 1

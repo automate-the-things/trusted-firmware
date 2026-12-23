@@ -13,6 +13,7 @@
 
 #define TFW_BOARD_NAME "atmega328p"
 #define TFW_BOARD_ID   0x01u
+#define TFW_HWMODEL_BOARD 0x0002u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* UUIDv5(TFW_SUIT_VENDOR_ID, "atmega328p"): the SUIT class id a manifest for
  * this board names (issue #78). 7a83e13f-8c4f-51bb-80ab-e1b82735410e. */

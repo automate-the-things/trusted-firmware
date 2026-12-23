@@ -246,15 +246,15 @@ static void test_the_extension_heads_are_in_the_layer_sets_form(void)
         TEST_ASSERT_EQUAL_HEX8(0x82u, got[CERT_OFF_EXTS + 1u]);
         TEST_ASSERT_EQUAL_HEX8(0x30u, got[CERT_OFF_EXTS + 4u]);
         TEST_ASSERT_EQUAL_HEX8(0x82u, got[CERT_OFF_EXTS + 5u]);
-        TEST_ASSERT_EQUAL_UINT16(0x0117u, tag);
-        TEST_ASSERT_EQUAL_UINT16(0x0113u, seq);
+        TEST_ASSERT_EQUAL_UINT16(0x0112u, tag);
+        TEST_ASSERT_EQUAL_UINT16(0x010Eu, seq);
         TEST_ASSERT_EQUAL_UINT16(4u + seq, tag);
     } else {
         TEST_ASSERT_EQUAL_HEX8(0x81u, got[CERT_OFF_EXTS + 1u]);
-        TEST_ASSERT_EQUAL_HEX8(0xE9u, got[CERT_OFF_EXTS + 2u]);
+        TEST_ASSERT_EQUAL_HEX8(0xE4u, got[CERT_OFF_EXTS + 2u]);
         TEST_ASSERT_EQUAL_HEX8(0x30u, got[CERT_OFF_EXTS + 3u]);
         TEST_ASSERT_EQUAL_HEX8(0x81u, got[CERT_OFF_EXTS + 4u]);
-        TEST_ASSERT_EQUAL_HEX8(0xE6u, got[CERT_OFF_EXTS + 5u]);
+        TEST_ASSERT_EQUAL_HEX8(0xE1u, got[CERT_OFF_EXTS + 5u]);
     }
 }
 
@@ -317,8 +317,16 @@ static void test_the_mint_fills_the_layers_and_the_root(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(APPHASH, p.layer_app, TFW_SHA256_LEN);
     tfw_alias_hwmodel(TFW_CRYPTO_SECURE_ELEMENT, want_hw);
     TEST_ASSERT_EQUAL_HEX8_ARRAY(want_hw, p.hwmodel, TFW_ALIAS_HWMODEL_LEN);
-    TEST_ASSERT_EQUAL_HEX8(TFW_CRYPTO_SECURE_ELEMENT, want_hw[7]);
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)TFW_BOARD_ID, want_hw[6]);
+    /* The go-xkms EAT profile's 3 bytes: the host board profile's
+     * TFW_HWMODEL_BOARD big-endian, then the tier; never TFW_BOARD_ID. */
+    TEST_ASSERT_EQUAL_UINT(3u, TFW_ALIAS_HWMODEL_LEN);
+    TEST_ASSERT_TRUE(TFW_HWMODEL_BOARD >= 1u);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(TFW_HWMODEL_BOARD >> 8), want_hw[0]);
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(TFW_HWMODEL_BOARD & 0xFFu), want_hw[1]);
+    TEST_ASSERT_EQUAL_HEX8(TFW_CRYPTO_SECURE_ELEMENT, want_hw[2]);
+    /* The claim with its key: 19 01 03 43 <b0> <b1> <tier>. */
+    TEST_ASSERT_TRUE(find(cert, n, (const uint8_t[]){ 0x19, 0x01, 0x03, 0x43, want_hw[0], want_hw[1],
+                                                      TFW_CRYPTO_SECURE_ELEMENT }, 7u) >= 0);
     /* oemid, PEN 29377: 19 01 02 19 72 C1. */
     TEST_ASSERT_TRUE(find(cert, n, (const uint8_t[]){ 0x19, 0x01, 0x02, 0x19, 0x72, 0xC1 }, 6u) >= 0);
     TEST_ASSERT_EQUAL(HAS_APP, find(cert, n, APPHASH, TFW_SHA256_LEN) >= 0);
