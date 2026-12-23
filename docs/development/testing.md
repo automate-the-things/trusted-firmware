@@ -69,7 +69,7 @@ own gate rather than riding along.
 
 ## Tier 2 — the real image under simavr
 
-`test/integration/simavr/harness.c` loads `build/atmega328p/soft/trusted-firmware.elf`
+`test/integration/simavr/harness.c` loads `build/atmega328p/atecc608a/trusted-firmware.elf`
 — the same file `make flash` sends to the part — into an emulated ATmega328P
 through the `libsimavr` C API, and drives it over the emulated USART by
 attaching to `AVR_IOCTL_UART_GETIRQ('0')`.
