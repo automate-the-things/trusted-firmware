@@ -1,9 +1,10 @@
 # Documentation
 
-> **Status: INFORMATIVE** · Scope: `docs/` · Last verified: 2026-10-20
+> **Status: INFORMATIVE** · Scope: `docs/` · Last verified: 2026-12-23
 > The map of this repository's documentation: which folder holds what.
 
-trusted-firmware is AVR firmware plus a Layer 0 Go SDK. It is a drop-in
+trusted-firmware is device firmware, AVR first, with Cortex-M and ESP32 ports and
+OP-TEE trusted applications, plus a Layer 0 Go SDK. It is a drop-in
 replacement for basic Arduino firmware: every Arduino capability is on the wire
 and in the SDK, with secure boot, a DICE device identity and go-trusted-platform
 integration added. It is the framework and SDK for device applications, which live in their own `trusted-firmware-<application>` repositories; the firmware itself carries no application logic.
@@ -11,7 +12,7 @@ integration added. It is the framework and SDK for device applications, which li
 Where the project is going: [`../ROADMAP.md`](../ROADMAP.md) and
 [`multi-arch/architecture.md`](multi-arch/architecture.md).
 
-Each capability is a feature folder — `architecture.md`,
+Each capability is a feature folder holding, where they apply, `architecture.md`,
 `engineering.md`, `api.md`, `user.md`, and `cli.md` where there is a command
 line. **NORMATIVE** means a conflict
 with the code is a defect to fix in the document first.
@@ -31,7 +32,11 @@ Where trusted-firmware sits in the stack and how the projects above reach a devi
 | [`ethernet-transport/`](ethernet-transport/architecture.md) | the wire protocol over TCP through a WIZnet W5100 or W5500 (draft, #55); [`cli.md`](ethernet-transport/cli.md): `tfwctl netcfg` and the `tcp://` device address |
 | [`ota/`](ota/architecture.md) | signed over-the-air updates: the image format, trial boot, confirm and rollback (#52) |
 | [`cortex-m/`](cortex-m/architecture.md) | the Cortex-M port: the generic core HAL, tfw-boot's hardware layer, and its boards, QEMU `mps2-an505` and `mps2-an500` (draft, #161) |
-| [`hsm-self-defence/`](hsm-self-defence/README.md) | the i.MX 95 M7's tamper response under a tenant-signed policy: requirements, policy format, test plan (design only, #50) |
+| [`hsm-self-defence/`](hsm-self-defence/README.md) | the i.MX 95 M7's tamper response under a tenant-signed policy: requirements, policy format, test plan, and the reader and decision engine that run on the host (#50) |
+| [`esp32/`](esp32/engineering.md) | the ESP-IDF port for the ESP32 parts, the ESP32-P4 first: its requirements and their status |
+| [`multi-arch/`](multi-arch/architecture.md) | the architecture ports beyond AVR, the onboarding ADRs of each part, and the ESP32-P4 and i.MX 95 designs |
+| [`manifest-device-layers/`](manifest-device-layers/engineering.md) | the evidence that names each measured layer of the device and its root type (#1555) |
+| [`optee-trustzone/`](optee-trustzone/README.md) | the OP-TEE trusted applications on TrustZone-A: `SEAL`/`UNSEAL` and the vault TA (#1389) |
 
 Cross-cutting material that belongs to no single feature:
 
@@ -42,7 +47,9 @@ Cross-cutting material that belongs to no single feature:
 | [`security/threat-model.md`](security/threat-model.md) | attacker classes, what each profile defends against, the named residual gaps |
 | [`security/fuses-and-lockbits.md`](security/fuses-and-lockbits.md) | the fuse and lock-bit reference the provisioning procedure applies |
 | [`attestation/cryptoauthlib-evaluation.md`](attestation/cryptoauthlib-evaluation.md) | why not Microchip's own library, with the licence clause and the measured size |
-| [`boards/`](boards/adding-a-board.md) | what a board is, the [board-id registry](boards/board-id-registry.md), the dev-complete [`atmega2560.md`](boards/atmega2560.md) and [`atmega328p.md`](boards/atmega328p.md), and [`attiny85.md`](boards/attiny85.md), the part that broke five assumptions; profiles of the Cortex-M boards on the bench: [`stm32h573i-dk.md`](boards/stm32h573i-dk.md), built on the Cortex-M port, and [`rp2350-pico2w.md`](boards/rp2350-pico2w.md) and [`nrf54l15-dk.md`](boards/nrf54l15-dk.md), with no port yet; the ESP32 row, built on ESP-IDF and not in `make ci`: [`esp32-qemu.md`](boards/esp32-qemu.md), the emulated test target, and [`esp32p4-poe.md`](boards/esp32p4-poe.md), the PoE board on the bench, and its [provisioning procedure](boards/esp32p4-provisioning.md) |
+| [`boards/`](boards/adding-a-board.md) | what a board is, the [board-id registry](boards/board-id-registry.md), the dev-complete [`atmega2560.md`](boards/atmega2560.md) and [`atmega328p.md`](boards/atmega328p.md), and [`attiny85.md`](boards/attiny85.md), the part that broke five assumptions; the Cortex-M boards, built on the Cortex-M port: [`stm32h573i-dk.md`](boards/stm32h573i-dk.md), [`nucleo-h563zi.md`](boards/nucleo-h563zi.md), [`rp2350-pico2w.md`](boards/rp2350-pico2w.md), [`nrf54l15-dk.md`](boards/nrf54l15-dk.md), [`frdm-mcxn947.md`](boards/frdm-mcxn947.md) and [`frdm-imx95-m7.md`](boards/frdm-imx95-m7.md), and the QEMU board [`mps2-an500.md`](boards/mps2-an500.md); the ESP32 row, built on ESP-IDF and not in `make ci`: [`esp32-qemu.md`](boards/esp32-qemu.md), the emulated test target, and [`esp32p4-poe.md`](boards/esp32p4-poe.md), the PoE board on the bench, and its [provisioning procedure](boards/esp32p4-provisioning.md) |
+| [`reference/`](reference/README.md) | the pinned standards and vendor documents the code cites |
+| [`third_party/`](third_party/lwip-import.md) | the audit of the vendored lwIP in `third_party/lwip` |
 | [`development/`](development/building.md) | building, testing, coverage, flashing, reproducible builds, [releasing](development/releasing.md) (`make release-alpha`), [public releasability](development/releasability.md) |
 
 ## Where the hard decisions are written down
@@ -53,8 +60,7 @@ it will read them.
 - **Why not Microchip's own ATECC608A library** — `attestation/cryptoauthlib-evaluation.md`,
   with the licence clause and the measured 12 475 bytes.
 - **Why this is not "TCG DICE compliant"** — `dice-attestation/architecture.md`.
-  Two hardware requirements are met only procedurally on a classic AVR, and two
-  more that earlier documents claimed as met are open gaps.
+  Several DICE hardware requirements are met only procedurally on a classic AVR.
 - **Why the build must be reproducible** — `development/reproducible-builds.md`.
   `FWHash` is signed evidence, so a verifier must be able to compute the expected
   hash from source.
