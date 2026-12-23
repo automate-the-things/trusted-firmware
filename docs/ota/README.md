@@ -53,7 +53,7 @@ rows in `mk/boot.mk` (`BOOT_SUPPORTED`) and ADR decision 7.
 | ATtiny85 | 8 KB, no boot section | none: no secure boot, so no verified update | the one board without OTA (ADR open question 3) |
 | ATmega328P | 32 KB, 4 KB boot, 16 384 B application budget | one internal slot; no boot-time rollback (owner queue 176, option (a)): tfw-boot verifies and copies the staged image, and a failed activation is recovered by reflash | the store row, without the `PREV` restore, is not in `BOOT_SUPPORTED`: measured 1498 bytes over its 4096-byte boot section ([architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)) |
 | ATmega2560 | 256 KB, 8 KB boot | A/B by swap-move: 64 KB slots (`TFW_SWAP_SLOT_LEN`), primary at `0x00000`, secondary at `0x10100` (`TFW_SWAP_SECONDARY_BASE`), progress journalled at EEPROM `0x0E0`–`0x0E9` (`TFW_SWAP_RECORD_ADDR`) | runs on the `BOOT_OTA=1` and `BOOT_STORE=1` rows ([architecture.md](architecture.md#atmega2560-ab-by-swap-move)) |
-| ATmega32U4 | 32 KB, 4 KB boot, 14 336 B budget | as the 328P | written, not run: the `PREV` restore is not on a `BOOT_SUPPORTED` row (1 730 B over its 4 096-byte boot section at `383ec3b5`); the W5100 is named in the build (`ETH_CHIP ?= w5100`); the `ETH=1` stager measured 18 490 / 14 336 at `383ec3b5`, 4 154 B over ([engineering.md](engineering.md#the-32u4-measured-2026-12-09)) |
+| ATmega32U4 | 32 KB, 4 KB boot, 14 336 B budget | as the 328P | written, not run: the `PREV` restore is not on a `BOOT_SUPPORTED` row (1 730 B over its 4 096-byte boot section at `383ec3b5`); the W5100 is named in the build (`ETH_CHIP ?= w5100`); the `ETH=1` stager measured 18 490 / 14 336 at `383ec3b5`, 4 154 B over ([engineering.md](engineering.md#the-32u4-measured)) |
 | ESP32-P4, esp32-qemu | 16 MB | ESP-IDF's `ota_0`/`ota_1`, `otadata` and app rollback, composed | runs (#48) |
 | Cortex-M33 under TF-M | per part | MCUboot's primary and secondary, written through PSA Firmware Update, composed | not started (ADR open question 9) |
 | Cortex-M on tfw-boot (mps2-an505) | per part | A/B: the part's bank swap, swap-move otherwise; geometry is boot-HAL data | runs under QEMU (`sdk/go/cmd/tfwctl/ota_ab_qemu_test.go`, CI) |
@@ -167,7 +167,7 @@ is unmet ([engineering.md](engineering.md)).
    `BOOT_SUPPORTED` row: its candidate,
    `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, is 1 730 B over the 4 096
    section at `383ec3b5` (1 724 at `9a338a82`;
-   [engineering.md](engineering.md#the-32u4-measured-2026-12-09),
+   [engineering.md](engineering.md#the-32u4-measured),
    [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)),
    `BOOTSZ` is at its maximum, and the owner's ruling OD-4 keeps the 32U4's
    rollback only where it fits. Until the core shrinks or the row fits, the
