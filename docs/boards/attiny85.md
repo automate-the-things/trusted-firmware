@@ -1,10 +1,10 @@
 # ATtiny85
 
-> **Status: INFORMATIVE** · Scope: `boards/attiny85/`, `src/hal/avr/hal_uart_soft.c`,
-> `src/crypto/none/` · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
 > The normative contract is [`adding-a-board.md`](adding-a-board.md). This page
-> records what the ATtiny85 build carries, what it leaves out, and why.
+> records what the ATtiny85 build (`boards/attiny85/`, `src/hal/avr/hal_uart_soft.c`,
+> `src/crypto/none/`) carries, what it leaves out, and why.
 
 **It fits.** `make firmware BOARD=attiny85` builds 5 492 bytes of flash against
 the 6 144 `FLASH_BUDGET` and 176 bytes of statics against the 256 `RAM_BUDGET`
@@ -187,7 +187,7 @@ Splitting `hal_bus.c` into its three drivers is the change that would give it
 back. Measure 1-Wire's size on this part against the flash headroom before doing
 that work: it may not fit even after the split.
 
-Until then `CAPS` reports 1-Wire absent, which is the truth about this build even
+`CAPS` reports 1-Wire absent, which is the truth about this build even
 though it is not the truth about the part.
 
 ## What this board is for

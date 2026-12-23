@@ -1,8 +1,8 @@
 # ATmega32U4
 
-> **Status: INFORMATIVE** · Scope: `boards/atmega32u4/` · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
-> The record of what this board does not carry and why. The normative contract
+> What the board in `boards/atmega32u4/` does not carry, and why. The normative contract
 > is [`adding-a-board.md`](adding-a-board.md); the decisions themselves live in
 > `boards/atmega32u4/board_profile.h`, where the build reads them.
 
