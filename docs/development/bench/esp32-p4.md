@@ -10,7 +10,7 @@ this record. The project may flash, provision and reconfigure the board.
 Before any write, the board is read again and compares it with this
 page. The steps that burn an eFuse or enable secure boot or flash encryption
 are owner decisions
-([`../../multi-arch/esp32-p4-design.md`](../../multi-arch/esp32-p4-design.md) §4).
+([`../../esp32-p4/engineering.md`](../../esp32-p4/engineering.md) §3).
 The part has 32 MB of flash and the board profile builds for 32 MB
 (`boards/esp32p4-poe/sdkconfig.defaults`); its partitions stay in the first
 16 MB ("Pins" below says why).

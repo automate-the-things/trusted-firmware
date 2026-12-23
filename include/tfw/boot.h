@@ -207,7 +207,7 @@ typedef struct {
  *                              of "tfw-opsess-v1" || operator_pubkey under
  *                              the eFuse UDS, from the HMAC peripheral, so a
  *                              key rewritten in flash is not the operator's
- *                              (docs/multi-arch/esp32-p4-design.md 2.5).
+ *                              (docs/esp32-p4/architecture.md 2.5).
  *                              Zero, and never read, on every other tier.
  *   164    26  reserved
  *   190     2  crc16           over bytes [0, 190)

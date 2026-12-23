@@ -1851,7 +1851,7 @@ $(HOST_DIR)/test_esp_alias_hmac_p256: test/unit/test_esp_alias_hmac_p256.c \
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
 	    -Itest/mock/esp32 -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 # The P4's operator session (row #606): auth_session.c over that provider, the
-# operator key bound to the faked UDS (docs/multi-arch/esp32-p4-design.md 2.5).
+# operator key bound to the faked UDS (docs/esp32-p4/architecture.md 2.5).
 $(HOST_DIR)/test_esp_opsess: test/unit/test_esp_opsess.c src/core/auth_session.c \
                              src/core/platform_id.c src/core/reader.c src/core/writer.c \
                              src/hal/esp32/crypto_hmac_p256.c src/crypto/deviceid_p256.c \
