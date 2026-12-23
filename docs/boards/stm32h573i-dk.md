@@ -281,11 +281,16 @@ this order. `<serial>` is the kit's ST-LINK serial, `<port>` its console.
    image and it with their addresses from the build's `flash_layout.h`
    (`scripts/tfm-flash-layout.sh`) and their SHA-256 list. CI's tfm-secure
    job runs the same layout (`make tfm-layout`) on the v2.3.1 checkout and
-   shows the three addresses in its summary.
+   shows the three addresses in its summary; it fails when the build's
+   `BL2_SETS_OB` (from the build's compile commands) is not the
+   `TFM_BL2_SETS_OB` this board's `profile.mk` expects at the pin.
 5. **The write.** `make tfm-flash BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>`
-   writes the three and reads each back. It refuses without a whole record,
-   when the record does not show TZEN on, or when the set does not match its
-   list (not one build). It writes no option byte, RDP, watermark, OTP or key.
+   copies the set into a directory of its own, checks the copy, writes the
+   three from it and reads each back. It refuses without a whole record,
+   when the record does not show TZEN on, when the copy does not match its
+   list (not one build) or its `layout.env` fails the layout check, or when
+   the set's BL2 programs option bytes (`BL2_SETS_OB` not 0). It writes no
+   option byte, RDP, watermark, OTP or key.
 6. **The wire.** `make hw-test BOARD=stm32h573i-dk PORT=<port>
    CM_PROBE_SERIAL=<serial> HW_TFM=1 APP_REFERENCE=<hex 32 bytes>` runs the
    tfwctl suite, then

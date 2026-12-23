@@ -78,12 +78,15 @@ export PATH="$WORK/venv/bin:$PATH"
 # v2.3.1 reads the variable in secure_fw/partitions/crypto/CMakeLists.txt:129.
 EXTRA_CRYPTO=(-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH="$PARTITION/crypto_extra_config.h")
 
+# CMAKE_EXPORT_COMPILE_COMMANDS leaves build/compile_commands.json: how BL2 was
+# compiled, which scripts/tfm-build-sets-ob.py reads (make tfm-layout's BL2_SETS_OB).
 step "building BL2 and the secure image for $PLATFORM with the DICE partition"
 cmake -S "$WORK/tf-m" -B "$BUILD" -G Ninja \
 	-DTFM_PLATFORM="$PLATFORM" \
 	-DTFM_PROFILE="$PROFILE" \
 	-DTFM_TOOLCHAIN_FILE="$WORK/tf-m/toolchain_GNUARM.cmake" \
 	-DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
+	-DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
 	-DTFM_PARTITION_INITIAL_ATTESTATION=OFF \
 	-DTFW_PARTITION_DICE=ON \
 	-DTFW_DICE_DEV_INPUTS="$DEV_INPUTS" \
