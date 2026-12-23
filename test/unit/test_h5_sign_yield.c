@@ -173,17 +173,17 @@ static void test_a_scheduled_output_is_released_on_time_during_a_sign(void)
     TEST_ASSERT_EQUAL_MEMORY(quiet, sig, sizeof sig);
 }
 
-/* Codex round 2 P1: a sign first derives d from the seed, and that runs a full
- * multiplication (the public key) before the signing one. With nothing cached,
- * a deadline late in that derivation is released on time, in the first half of
- * the sign's ladder steps, not only once signing starts. */
-#define DERIVE_ARM_MS (200u * STEP_MS)
+/* Codex round 2 P1: a deadline late in the sign is released on time. Since
+ * #55 the sign derives d by compares and hashes, no multiplication, so the
+ * signing ladder is the only one: the release falls inside it and the sign
+ * ends one ladder later, not two. */
+#define LATE_ARM_MS (200u * STEP_MS)
 
-static void test_a_scheduled_output_is_released_on_time_during_derivation(void)
+static void test_a_scheduled_output_is_released_on_time_late_in_a_sign(void)
 {
     uint8_t sig[64];
 
-    arm_high_for(DERIVE_ARM_MS);
+    arm_high_for(LATE_ARM_MS);
     TEST_ASSERT_TRUE(tfw_sched_active());
 
     signing = 1;
@@ -193,11 +193,12 @@ static void test_a_scheduled_output_is_released_on_time_during_derivation(void)
     TEST_ASSERT_TRUE(released);
     TEST_ASSERT_TRUE(released_in_sign);
     TEST_ASSERT_EQUAL_UINT8(0u, released_level);
-    TEST_ASSERT_TRUE(released_ms >= DERIVE_ARM_MS);
-    TEST_ASSERT_TRUE(released_ms - DERIVE_ARM_MS <= STEP_MS);
-    /* Both multiplications yield, and the release fell in the first. */
-    TEST_ASSERT_TRUE(now_ms >= 500u * STEP_MS);
-    TEST_ASSERT_TRUE(2u * released_ms < now_ms);
+    TEST_ASSERT_TRUE(released_ms >= LATE_ARM_MS);
+    TEST_ASSERT_TRUE(released_ms - LATE_ARM_MS <= STEP_MS);
+    /* One multiplication, which yields, and the release fell inside it. */
+    TEST_ASSERT_TRUE(now_ms >= 250u * STEP_MS);
+    TEST_ASSERT_TRUE(now_ms < 500u * STEP_MS);
+    TEST_ASSERT_TRUE(released_ms < now_ms);
     TEST_ASSERT_FALSE(tfw_sched_active());
 }
 
@@ -298,7 +299,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_a_scheduled_output_is_released_on_time_during_a_sign);
-    RUN_TEST(test_a_scheduled_output_is_released_on_time_during_derivation);
+    RUN_TEST(test_a_scheduled_output_is_released_on_time_late_in_a_sign);
     RUN_TEST(test_a_sign_with_nothing_armed_writes_no_pin);
     RUN_TEST(test_every_yield_drains_received_frames_before_the_deadline_sweep);
     RUN_TEST(test_one_yield_drains_once_and_sweeps_once);

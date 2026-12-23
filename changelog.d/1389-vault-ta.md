@@ -12,5 +12,4 @@
   identity (`TFW_VAULT_MAINT_LOGIN`, `TFW_VAULT_MAINT_UUID`; none by default)
   are set at build. `test_optee_vault_ta` drives the TA through the TEE
   Client API and `test/mock/gp_bridge.c`, which now selects the TA's UUID and
-  instance model and reports a client identity per session. Building and
-  installing the TA in the OP-TEE image is a later slice.
+  instance model and reports a client identity per session.

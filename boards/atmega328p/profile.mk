@@ -7,7 +7,8 @@ AVRDUDE_PART   := m328p
 AVRDUDE_PROG   := arduino
 AVRDUDE_PORT   ?= /dev/ttyUSB0
 AVRDUDE_BAUD   := 115200
-FLASH_BUDGET   := 16384
+# The flash budget is the whole application region below tfw-boot (0x0000-0x6FFF, 28 672 bytes), option (a) of #55 Q1, settled by the owner rulings of 2026-10-17: the #51 328P proposal was accepted with an element-tier budget of 28 672 bytes, and network OTA over the W5x00 is required on every board, the 328P included. That element-tier ETH=1 image measures 21 852 bytes (W5100), 6 820 under the region; the margin also leaves room for ATTEST_CSR.
+FLASH_BUDGET   := 28672
 RAM_BUDGET     := 1024
 FLASH_TOTAL    := 32768
 RAM_TOTAL      := 2048
@@ -17,6 +18,10 @@ BOOT_SECTION   := 4096
 BOOT_BASE      := 0x7000
 BOOT_BUDGET    := 4096
 RAM_END        := 0x08FF
+
+# The application slot size-check holds the HEX to and provenance measures from (mk/firmware.mk, mk/release.mk): [0, BOOT_BASE), TFW_APP_REGION_SIZE in board_profile.h, never the part's tfw-boot section (review #1659 round 13).
+FWHASH_BASE    := 0
+FWHASH_SIZE    := 28672
 
 # EESAVE, the fuse bit that keeps the EEPROM through a chip erase: high fuse bit 3 (ATmega328P data sheet, Memory Programming, the Fuse High Byte table).
 BOOT_EESAVE_FUSE := hfuse
@@ -32,6 +37,9 @@ ETH_CHIP       ?= w5100
 CRYPTO         ?= atecc608a
 BOARD_TIERS    := atecc608a
 BOARD_REFUSED_TIERS := soft auto
+
+# firmware-matrix also builds the element tier with Ethernet, on either shield's controller (#55 Q1): it must stay inside the budgets above.
+BOARD_ROWS     := atecc608a:ETH=1 atecc608a:ETH=1,ETH_CHIP=w5500
 
 # The external store the OTA stager writes into: its driver is src/store/$(OTA_STORE).c, linked by mk/firmware.mk when OTA_STAGE=1.
 OTA_STORE      := spi_nor

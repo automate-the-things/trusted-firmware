@@ -82,7 +82,7 @@ nothing else. This is imported by `go-xkms` (Layer 3) and
 Layer 0 module that reached upward for an in-house package would invert that
 graph and make itself unimportable by the very projects it exists for.
 
-`make sdk-verify` enforces this: it runs `go mod verify` and greps
+`make sdk-verify` enforces this: it greps
 `go list -m all` for any `jeremyhahn/go-*` or `jeremyhahn/xkey` module. The
 gate runs now, in this repository's CI, rather than at the point a Layer 3 or
 Layer 5 consumer discovers the violation.

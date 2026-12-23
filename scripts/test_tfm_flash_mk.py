@@ -102,6 +102,22 @@ class TfmFlashTest(unittest.TestCase):
         env = (self.work / "flash" / "layout.env").read_text()
         self.assertEqual(env.split(), ["BL2_AT=0x0C000000", "S_AT=0x0C010000", "NS_AT=0x08100000"])
 
+    def test_layout_target_runs_the_checked_layout(self):
+        rc, out = self.make("tfm-layout", dry=True)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f'scripts/tfm-flash-layout.sh "stm/stm32h573i_dk" "{self.work}" 0x0C000000 0x08000000', out)
+        self.assertIn(f"scripts/tfm-layout-check.sh 0x0C000000 0x08000000 {FLASH_TOTAL}", out)
+        rc, out = self.make("tfm-layout")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.split(), ["BL2_AT=0x0C000000", "S_AT=0x0C010000", "NS_AT=0x08100000"])
+
+    def test_layout_missing_macro_fails(self):
+        inc = self.work / "tf-m" / "platform" / "ext" / "target" / "stm" / "stm32h573i_dk" / "include"
+        (inc / "flash_layout.h").write_text(LAYOUT.replace("FLASH_AREA_1_OFFSET", "FLASH_AREA_NS_OFFSET"))
+        rc, out = self.make("tfm-layout")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("does not define FLASH_AREA_1_OFFSET", out)
+
     def test_refuses_without_record(self):
         self.image_set()
         rc, out = self.flash()
@@ -171,6 +187,44 @@ class TfmFlashTest(unittest.TestCase):
 
 
 
+class TfmLayoutCheck(unittest.TestCase):
+    GOOD = "BL2_AT=0x0C000000\nS_AT=0x0C010000\nNS_AT=0x08100000\n"
+
+    def check(self, text):
+        r = subprocess.run(["scripts/tfm-layout-check.sh", "0x0C000000", "0x08000000", str(FLASH_TOTAL)], cwd=REPO,
+                           input=text, capture_output=True, text=True, timeout=60)
+        return r.returncode, r.stdout, r.stderr
+
+    def test_passes_a_good_layout_through(self):
+        rc, out, err = self.check(self.GOOD)
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(out, self.GOOD)
+
+    def test_refuses_a_missing_address(self):
+        rc, _, err = self.check("BL2_AT=0x0C000000\nNS_AT=0x08100000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("no S_AT", err)
+
+    def test_refuses_a_duplicate_address(self):
+        rc, _, err = self.check("BL2_AT=0x0C010000\nS_AT=0x0C010000\nNS_AT=0x08100000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("the same address", err)
+        rc, _, err = self.check("BL2_AT=0x0C000000\nS_AT=0x0C010000\nNS_AT=0x08010000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("the same flash offset", err)
+        rc, _, err = self.check(self.GOOD + "NS_AT=0x08100000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("NS_AT given twice", err)
+
+    def test_refuses_an_address_outside_the_flash(self):
+        rc, _, err = self.check("BL2_AT=0x0C000000\nS_AT=0x0C010000\nNS_AT=0x08200000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("NS_AT 0x08200000 is outside the flash", err)
+        rc, _, err = self.check("BL2_AT=0x08000000\nS_AT=0x0C010000\nNS_AT=0x08100000\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("BL2_AT 0x08000000 is outside the flash", err)
+
+
 class HwTestTfmWiring(unittest.TestCase):
     def run_n(self, *args):
         r = subprocess.run(["make", "-s", "--no-print-directory", "-n", "hw-test", "GO=true", "PORT=tcp-listen:127.0.0.1:7020",
@@ -186,6 +240,81 @@ class HwTestTfmWiring(unittest.TestCase):
     def test_wire_test_off_by_default(self):
         out = self.run_n(f"BOARD={BOARD}")
         self.assertIn('[ "0" = 1 ]', out)
+
+    def test_hw_tfm_forwards_the_application_reference(self):
+        ref = "5a" * 32
+        rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1",
+                                         f"APP_REFERENCE={ref}")
+        self.assertEqual(rc, 0, err)
+        # Both go test runs, the SDK's and the TF-M wire test, see it in the
+        # environment, as the value and nothing else.
+        self.assertEqual(seen, [ref, ref])
+
+    def test_hw_tfm_refuses_a_malformed_application_reference(self):
+        for ref, why in (("5a" * 31, "62 hex digits, not 64"), ("5a" * 33, "66 hex digits, not 64"),
+                         ("zz" * 32, "is not hex")):
+            with self.subTest(ref=ref):
+                rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}",
+                                                 "HW_TFM=1", f"APP_REFERENCE={ref}")
+                self.assertNotEqual(rc, 0)
+                self.assertIn(why, err)
+                self.assertEqual(seen, [], "the board run started on a malformed reference")
+
+
+def run_with_fake_go(target, *args):
+    """Run make target with GO as a script recording TFW_HW_APP_REFERENCE per call: (rc, values seen, stderr)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        seen = Path(tmp, "seen")
+        seen.touch()
+        fake = Path(tmp, "go")
+        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$TFW_HW_APP_REFERENCE\" >> '{seen}'\n")
+        fake.chmod(0o755)
+        r = subprocess.run(["make", "-s", "--no-print-directory", target, f"GO={fake}",
+                            f"HW_ENROLL_RECORDS={tmp}/records", *args],
+                           cwd=REPO, capture_output=True, text=True, timeout=120)
+        return r.returncode, seen.read_text().splitlines(), r.stderr
+
+
+class AppReferenceIsData(unittest.TestCase):
+    """APP_REFERENCE comes from a provisioning record: it reaches no shell as syntax (#1605)."""
+
+    PAYLOADS = ("$(touch {mark})", "`touch {mark}`", "'; touch {mark}; '", '"; touch {mark}; "',
+                "$(shell touch {mark})", "5a' ] || touch {mark} || [ '")
+
+    def check(self, target, *args):
+        for payload in self.PAYLOADS:
+            with self.subTest(target=target, payload=payload), tempfile.TemporaryDirectory() as tmp:
+                mark = Path(tmp, "ran")
+                rc, seen, err = run_with_fake_go(target, *args, "APP_REFERENCE=" + payload.format(mark=mark))
+                self.assertFalse(mark.exists(), f"{target} executed text from APP_REFERENCE")
+                self.assertNotEqual(rc, 0)
+                self.assertIn("REFUSED. APP_REFERENCE", err)
+                self.assertEqual(seen, [], "the board run started on a malformed reference")
+
+    def test_hw_test(self):
+        self.check("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1")
+
+    def test_hw_enroll(self):
+        self.check("hw-enroll", "DEVICE=127.0.0.1:7020")
+
+    def test_hw_enroll_forwards_a_valid_reference(self):
+        ref = "A5" * 32
+        rc, seen, err = run_with_fake_go("hw-enroll", "DEVICE=127.0.0.1:7020", f"APP_REFERENCE={ref}")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen, [ref])
+
+    def test_hw_enroll_runs_without_a_reference(self):
+        # An external control plane (ACME_DIRECTORY) needs no local reference.
+        rc, seen, err = run_with_fake_go("hw-enroll", "DEVICE=127.0.0.1:7020", "ACME_DIRECTORY=https://example.com/acme")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen, [""])
+
+    def test_hw_tfm_refuses_without_an_application_reference(self):
+        r = subprocess.run(["make", "-s", "--no-print-directory", "hw-test", "GO=true", "PORT=tcp-listen:127.0.0.1:7020",
+                            f"BOARD={BOARD}", "HW_TFM=1", "APP_REFERENCE="],
+                           cwd=REPO, capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("APP_REFERENCE=<hex 32 bytes>", r.stderr)
 
 
 if __name__ == "__main__":

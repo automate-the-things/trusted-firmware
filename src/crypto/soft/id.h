@@ -15,4 +15,10 @@ tfw_status_t tfw_soft_id_sign(const uint8_t cdi[32], const uint8_t digest[32],
                               uint8_t sig[64], uint8_t *alg_id);
 tfw_status_t tfw_soft_id_pubkey(uint8_t out[64]);
 
+/* Drop what the identity keeps between calls (id_p256.c: the public point of
+ * the first tfw_soft_id_pubkey; id_hmac.c keeps nothing), so the next call
+ * derives it again. tfw_crypto_init calls it: a host process that boots twice
+ * on two handoffs must not answer the second seed with the first one's point. */
+void tfw_soft_id_forget(void);
+
 #endif /* TFW_SOFT_ID_H */

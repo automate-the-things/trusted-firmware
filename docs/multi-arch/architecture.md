@@ -86,7 +86,12 @@ Each choice is an ADR before any code.
   the nRF54L15-DK. The ruling answers the ADR's question 1: the M7 stays the
   reference part. CI emulates the generic port on QEMU
   `mps2-an505`. The hardware order is the SE052F, then the i.MX 95 M7, then the
-  STM32H5, whose port waits for [#79](../../../../issues/79).
+  STM32H5. On main the STM32H5 port (`boards/stm32h573i-dk/`,
+  `boards/nucleo-h563zi/`, `src/hal/cortex-m/stm32h5/`,
+  `boot/hal/cortex-m/stm32h5/`) is built and host-tested, not yet run on a
+  board, and its TF-M secure world is built by `make tfm-secure
+  BOARD=stm32h573i-dk` ([`../cortex-m/engineering.md`](../cortex-m/engineering.md)
+  R9 and remaining slice 2).
   The SE052F's element tier is proposed in
   [`adr-se052f-onboarding.md`](adr-se052f-onboarding.md).
   On the i.MX 95 the key tier is the EdgeLock secure enclave and AHAB secure
@@ -109,7 +114,10 @@ Each choice is an ADR before any code.
 | AVR | ATmega32U4 | none, soft, ATECC608A | supported |
 | AVR | ATtiny85 | none only (`boards/attiny85/profile.mk`) | supported |
 | Cortex-M33 | Arm AN505 on QEMU `mps2-an505` (`boards/mps2-an505`, id `0x40`) | soft | in progress ([#161](../../../../issues/161)): tfw-boot verifies a P-256 signature in software and boots the firmware; CI runs `make integration-test-cortex-m` |
+| Cortex-M7 | Arm AN500 on QEMU `mps2-an500` (`boards/mps2-an500`, id `0x42`) | soft (`boards/mps2-an500/profile.mk` `BOARD_TIERS`) | in progress: tfw-boot and the application run in QEMU, with MPU-only isolation; CI runs `make integration-test-cortex-m` and `make integration-test-cortex-m-wire` ([`../cortex-m/engineering.md`](../cortex-m/engineering.md) R3, R13 and remaining slice 1) |
 | Cortex-M7 | NXP i.MX 95 M7 on the FRDM-IMX95-PRO (`boards/frdm-imx95-m7`, provisional id `0x41`) | soft root; the EdgeLock enclave tier is not started | in progress ([#49](../../../../issues/49)): built in CI, not run; [`imx95-design.md`](imx95-design.md) (Row status) |
+| Cortex-M33 | NXP FRDM-MCXN947 (`boards/frdm-mcxn947`, id `0x46`) | soft, enclave (EdgeLock ELS; `boards/frdm-mcxn947/profile.mk` `BOARD_TIERS`) | in progress (SPEC row `mcxn947`): built and host-tested, not run on a board ([`../boards/frdm-mcxn947.md`](../boards/frdm-mcxn947.md)) |
+| Cortex-M33 | ST NUCLEO-H563ZI (`boards/nucleo-h563zi`, id `0x47`) | soft (`boards/nucleo-h563zi/profile.mk` `BOARD_TIERS`) | in progress (SPEC row `stm32h5`): built and host-tested, not run on the board ([`../boards/nucleo-h563zi.md`](../boards/nucleo-h563zi.md)) |
 | Cortex-M33 | STM32H573I-DK; nRF54L15-DK | ADR [#14](../../../../issues/14), accepted | in progress ([#22](../../../../issues/22); onboarding ADRs [#126](../../../../issues/126), [#129](../../../../issues/129)): `boards/stm32h573i-dk/profile.mk`, `boards/nrf54l15-dk/profile.mk`, `boot/hal/cortex-m/stm32h5/boot_flash.c`, `boot/hal/cortex-m/nrf54l/boot_rram.c`, `src/crypto/stm32h5/` |
 | ESP32 | ESP32-P4 PoE board; Espressif QEMU (`esp32c3`, `esp32`) | secure boot v2, HMAC CDI, P-256 DeviceID from the UDS (`hmac-p256`, `boards/esp32p4-poe/profile.mk:9`); `none` | in progress ([#48](../../../../issues/48), ADR [#16](../../../../issues/16)) |
 | Other | | | planned ([#17](../../../../issues/17)) |

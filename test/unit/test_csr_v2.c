@@ -269,13 +269,11 @@ static void test_the_ueid_hex_is_the_claims_bytes_at_the_header_offset(void)
     uint8_t          claims[TFW_ALIAS_CLAIMS_LEN];
     uint8_t          want[2u * TFW_ALIAS_CLAIMS_UEID_LEN];
     uint8_t          got[DOC_MAX];
-    uint16_t         n, i, at = 0u, seen = 0u;
-    tfw_writer_t     w;
+    uint16_t         n, i, at = 0u, seen = 0u, clen = 0u;
 
     TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_take());
-    tfw_writer_init(&w, claims, (uint8_t)TFW_ALIAS_CLAIMS_LEN);
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_claims(&w, &p));
-    TEST_ASSERT_EQUAL_UINT16(TFW_ALIAS_CLAIMS_LEN, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_claims(claims, TFW_ALIAS_CLAIMS_LEN, &clen, &p));
+    TEST_ASSERT_EQUAL_UINT16(TFW_ALIAS_CLAIMS_LEN, clen);
     /* The bytes there are the UEID: type 01, then the device id. */
     TEST_ASSERT_EQUAL_UINT16(1u + TFW_ATTEST_ID_LEN, TFW_ALIAS_CLAIMS_UEID_LEN);
     TEST_ASSERT_EQUAL_HEX8(0x01u, claims[TFW_ALIAS_CLAIMS_OFF_UEID]);

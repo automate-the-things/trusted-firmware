@@ -10,6 +10,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/x509"
 	"encoding/asn1"
 	"io"
 	"math/big"
@@ -51,9 +52,9 @@ func (b *Backend) PossessionSigner(att *Attestation) (crypto.Signer, error) {
 	if att == nil || att.Certificate == nil {
 		return nil, &errs.Detail{Err: ErrInvalidAttestation, Detail: "no alias certificate"}
 	}
-	pub, ok := att.Certificate.PublicKey.(*ecdsa.PublicKey)
-	if !ok || pub.Curve != elliptic.P256() {
-		return nil, &errs.Detail{Err: ErrInvalidAttestation, Detail: "the attested key is not P-256"}
+	pub, err := possessionKey(att)
+	if err != nil {
+		return nil, err
 	}
 	if len(att.Nonce) != tfw.AliasNonceLen {
 		return nil, &errs.Detail{
@@ -72,6 +73,42 @@ func (b *Backend) PossessionSigner(att *Attestation) (crypto.Signer, error) {
 	s := &possessionSigner{backend: b, pub: pub}
 	copy(s.nonce[:], att.Nonce)
 	return s, nil
+}
+
+// possessionKey is the key ATTEST_CSR signs with: the DeviceID key. On the
+// one-key tiers (soft, element) the alias certificate's subject IS that key,
+// and the certificate is self-signed. On the TrustZone tier the DICE partition
+// keeps a per-boot alias key (#608): the certificate's subject is the alias
+// key and its issuer the DeviceID key, which signs the CSR. For that two-key
+// chain the key is the verified issuer: the chain entry dice.Verify checked
+// whose key verifies the leaf's signature. A leaf alone, or one that verifies
+// under its own key, keeps the subject key.
+func possessionKey(att *Attestation) (*ecdsa.PublicKey, error) {
+	leaf := att.Certificate
+	pub, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+	if !ok || pub.Curve != elliptic.P256() {
+		return nil, &errs.Detail{Err: ErrInvalidAttestation, Detail: "the attested key is not P-256"}
+	}
+	if len(att.Chain) < 2 || leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) == nil {
+		return pub, nil
+	}
+	for _, der := range att.Chain[1:] {
+		issuer, err := x509.ParseCertificate(der)
+		if err != nil {
+			continue
+		}
+		key, ok := issuer.PublicKey.(*ecdsa.PublicKey)
+		if !ok || key.Curve != elliptic.P256() {
+			continue
+		}
+		if issuer.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) == nil {
+			return key, nil
+		}
+	}
+	return nil, &errs.Detail{
+		Err:    ErrInvalidAttestation,
+		Detail: "the alias certificate's issuer, the DeviceID key that signs the possession request, is not in the chain",
+	}
 }
 
 // possessionSigner is the crypto.Signer PossessionSigner returns.

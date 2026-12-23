@@ -40,7 +40,7 @@ main on 2026-11-16 (#459). Every test is a `RUN_TEST` in the file named;
 | tfw-boot row `frdm-mcxn947:soft:soft:p256-soft:0:0` | done | `mk/boot.mk` `BOOT_SUPPORTED` | `bootloader-check` builds it; no test runs the image |
 | tfw-boot polled LPUART4 | done | `boot/hal/cortex-m/mcxn94x/boot_uart.c`, `mcxn_uart.c` | `boot/hal/cortex-m/mcxn94x/test/test_mcxn_uart.c`: `test_start_sets_the_unit_up_as_a_polled_lpuart` |
 | tfw-boot flash writer through the boot ROM driver | done | `boot/hal/cortex-m/mcxn94x/boot_flash.c`, `mcxn_flash.c` | `boot/hal/cortex-m/mcxn94x/test/test_mcxn_flash.c`: `test_a_platform_write_erases_and_programs_one_sector`, `test_the_rom_interface_is_pinned` |
-| tfw-boot fit in the 32 KB region | done (measured, "tfw-boot" below); the SPEC row still says "not yet measured" | `mk/boot.mk` `boot-size-check` | `make bootloader` size line, no unit test |
+| tfw-boot fit in the 32 KB region | done for both rows (measured, "tfw-boot" below) | `mk/boot.mk` `boot-size-check` | `make bootloader` size line, no unit test |
 | DICE evidence, soft root | done (generic) | `boards/frdm-mcxn947/profile.mk` `BOARD_TIERS := soft` | `test/unit/test_dice_evidence.c`: `test_the_soft_root_evidence_frame_matches_the_literal` |
 | DICE evidence on the EdgeLock secure subsystem (`CRYPTO=enclave`, CAPS tier 5, #426) | done, host-tested only: the DeviceID is made and signs inside ELS from the CDI slot tfw-boot leaves; whether that slot's properties allow HKDF is **not confirmed** until a board run (#426 slice 7) | `boards/frdm-mcxn947/profile.mk:36` `BOARD_TIERS := soft enclave`; `src/crypto/mcxn94x/provider_els.c:62` `tfw_crypto_init`, `:127` `tfw_crypto_sign`; `boot/hal/cortex-m/mcxn94x/boot_els.c:37` `tfw_boot_cdi_tier` | `test/unit/test_mcxn94x_provider_els.c`: `test_the_deviceid_derives_from_the_cdi_slot_not_the_device_key`, `test_sign_is_es256_and_verifies_under_the_exported_key`, `test_another_tier_handoff_derives_nothing`, `test_a_sign_error_deletes_the_slot_and_refuses_after`; `test/unit/test_dice_evidence.c:272` (built as `test_dice_evidence_enclave`): `test_the_enclave_evidence_frame_is_es256_under_the_deviceid`; `boot/hal/cortex-m/mcxn94x/test/test_mcxn_els_boot.c`: `test_the_handoff_names_the_enclave_tier`; `firmware-matrix` and the CI step `make firmware BOARD=frdm-mcxn947 CRYPTO=enclave` build the row |
 | Enrollment through go-xkms into go-trusted-platform | not started on this board | the generic enrollment path only | none on this board: needs an image run on a board |
@@ -50,11 +50,12 @@ main on 2026-11-16 (#459). Every test is a `RUN_TEST` in the file named;
 
 ### Remaining slices
 
-1. **OTA_CONFIRM through the ROM flash driver**: route the confirm request in
-   `src/hal/cortex-m/mcxn94x/hal_eeprom.c` through
-   `boot/hal/cortex-m/mcxn94x/mcxn_flash.c` into the platform sector, proved
-   by a new case in `test/unit/test_mcxn94x_eeprom.c`; host-only, but it
-   touches tfw-boot's platform block, so the design is the owner's call.
+1. **OTA_CONFIRM through the ROM flash driver**: **done** (#626): the confirm
+   request in `src/hal/cortex-m/mcxn94x/hal_eeprom.c` goes through
+   `boot/hal/cortex-m/mcxn94x/mcxn_flash.c` (`tfw_mcxn_flash_update`) into the
+   platform sector, proven by `test_the_confirm_request_is_programmed_into_the_platform_sector`
+   in `test/unit/test_mcxn94x_eeprom.c`; a power loss mid-rewrite can still
+   lose the platform block, as the requirement table says.
 2. **EdgeLock DICE tier**: **done** (#1445) on the host: the ELS driver
    `src/hal/cortex-m/mcxn94x/els.c` and its boot side under
    `boot/hal/cortex-m/mcxn94x/`, proven by `test/unit/test_mcxn94x_els.c`
@@ -203,14 +204,16 @@ is Q2, the owner's open question. The slot numbers are named constants in
 register model.
 
 ```
-tfw-boot frdm-mcxn947 flash   not yet measured (enclave tier, p256-soft)
+tfw-boot frdm-mcxn947 flash   8308 / 32768    ram  8596 / 319488 (enclave tier, p256-soft)
 ```
 
-That size line is not measured yet. The lane that added the row had no Arm
-toolchain, so the first `make bootloader BOARD=frdm-mcxn947 BOOT_TIER=enclave`
-(or `bootloader-check`) is its first run. The enclave row drops
-`cdi_soft.c`'s UDS read and SHA-256 KDF and adds the ELS driver, so its size
-is close to the soft row's 8492.
+Flash is 8308 of the 32768-byte region, 24460 bytes (75%) of headroom; RAM is
+8596 of 319488 bytes, 310892 bytes of headroom, and `boot-size-check` passes.
+Measured at commit `77c811ef` with arm-none-eabi-gcc 14.2.1 20241119 (Arm GNU
+Toolchain 14.2.Rel1), cross-build only. At the same commit the soft row
+measures `flash 8316 / 32768, ram 8596 / 319488`: the enclave row drops
+`cdi_soft.c`'s UDS read and SHA-256 KDF and adds the ELS driver, and the two
+come out 8 bytes apart.
 
 **UART.** `boot/hal/cortex-m/mcxn94x/boot_uart.c` drives LPUART4 on the
 application's pins at the same 12 MHz FRO, polled, no interrupt enabled. The

@@ -19,7 +19,7 @@ ARCH_LIBC    := newlib-nano
 # Static RAM an image occupies: every section the ELF places in the SRAM bank, read from the section table by address, as mk/arch/avr.mk does and for its reason.
 CM_RAM_LO := $(shell printf '%d' $$(( $(RAM_BASE) )))
 CM_RAM_HI := $(shell printf '%d' $$(( $(RAM_END) + 1 )))
-ARCH_RAM_USED = $(ARCH_SIZE) -A -d $(1) | awk '$$3 >= $(CM_RAM_LO) && $$3 < $(CM_RAM_HI) { s += $$2 } END { if (NR) print s + 0 }'
+ARCH_RAM_USED = $(call SIZE_RAM_IN,$(1),$(CM_RAM_LO),$(CM_RAM_HI))
 
 # Soft float on every core: no image here uses floating point, and the FPU's lazy-stacking state would be one more thing tfw-boot hands across.
 ARCH_MACH_CFLAGS := -mcpu=$(CPU) -mthumb -mfloat-abi=soft
@@ -175,12 +175,29 @@ cm_write_verify = \
   rm -f $(1).readback
 
 # `make flash` and `make boot-flash`: the image's .hex as raw bytes from its link address, which is the slot's (APP_BASE) or the boot region's (BOOT_BASE).
-cm_write_image = \
+# $(call cm_write_image,BASE,SIZE): the raw bytes are scripts/fwhash.py's image, the one size-check and provenance-one take (review #1659 round 14): [BASE, BASE + image_len), a gap read as erased flash (0xFF), and a record outside [BASE, BASE + SIZE) refused in the same read that writes them, so the bytes programmed are the bytes this check held to the slot, never objcopy's (which starts at the lowest record and fills a gap with 0x00) nor a HEX read again after the check.
+# The raw image, its read-back and a probe's command files are this run's own (mktemp, review #1682): two flashes of one image directory to two probes each program and compare their own, never the other's; they are removed when the run ends, whatever its result.
+# `make flash` programs the image its own slot check held (reviews #1685, #1686): a version 1 or 2 build holds no lock on its image directory, so another build of it can replace the HEX at any time; a HEX read twice, once to check and once to program, can be two builds'. So the flash recipe makes one directory of its own (mktemp -d beside the HEX: two flashes, in one PID namespace or two, never share one), runs the slot check of size-check (SIZE_CHECK_RUN, mk/firmware.mk) on the HEX, which writes the image it read into that directory, and programs, reads back and compares those bytes there, with the probe's command files beside them; the directory is removed when the recipe ends, whatever its result, so no image outlives the flash that checked it. The slot check reads the HEX from FWHASH_BASE and flash writes at APP_BASE: the two are compared as numbers, and a board where they differ is refused before any probe command. Not covered: a HEX another build wrote between this make's HEX rule and the check; under ALIAS_UCCS_V3=1 both run under the image directory's lock.
+cm_write_held = \
+  d=$$(mktemp -d "$(TARGET).flash.XXXXXX") || { echo "$@: cannot create a directory beside $(TARGET).hex" >&2; exit 1; }; \
+  trap 'rm -rf "$$d"' EXIT; \
+  [ -n '$(strip $(FWHASH_BASE))' ] && [ "$$(( $(1) ))" = "$$(( $(FWHASH_BASE) ))" ] || \
+    { echo "$@: REFUSED. $(BOARD) is written at $(1), but its slot check reads the image from FWHASH_BASE $(FWHASH_BASE): nothing written" >&2; exit 1; }; \
+  ( $(call SIZE_CHECK_RUN,$$d/image.bin) ) || { echo "$@: $(TARGET).hex failed its size check: nothing written" >&2; exit 1; }; \
   $(CM_PROBE_CHECK); \
   $(CM_RECORD_GUARD); \
-  $(ARCH_OBJCOPY) -I ihex -O binary $< $(basename $<).bin || exit 1; \
-  $(call cm_write_verify,$(basename $<).bin,$(1)); \
-  echo "$@: $(BOARD) has $(basename $<).bin at $(1), read back equal"
+  $(call cm_write_verify,"$$d/image.bin",$(1)); \
+  echo "$@: $(BOARD) has the image of $(TARGET).hex its size check held at $(1), read back equal"
+cm_write_image = $(if $(CM_FLASH_HELD),$(call cm_write_held,$(1)),$(cm_write_image_hex))
+cm_write_image_hex = \
+  $(CM_PROBE_CHECK); \
+  $(CM_RECORD_GUARD); \
+  img=$$(mktemp --suffix=.bin "$(basename $<).flash.XXXXXX") || { echo "$@: cannot create the image file beside $<" >&2; exit 1; }; \
+  trap 'rm -f "$$img" "$$img.jlink" "$$img.readback" "$$img.readback.jlink"' EXIT; \
+  python3 -B scripts/fwhash.py --base $(1) --size $(2) --write-image "$$img" $< > /dev/null || \
+    { echo "$@: $< does not fit [$(1), $(1) + $(2)) of $(BOARD): nothing written" >&2; exit 1; }; \
+  $(call cm_write_verify,"$$img",$(1)); \
+  echo "$@: $(BOARD) has the image of $< at $(1), read back equal"
 
 CM_BOARD_RECORD = \
   $(CM_PROBE_CHECK); \
@@ -212,8 +229,8 @@ ARCH_CM_NORESTORE = echo "$@: $(BOARD) $(CM_NORESTORE_WHY)" >&2; exit 1
 # CM_FLASH_GATED_WHY, a board's, names why the row being built is held back from a board (a row the SPEC has not lifted the gate for): `make flash` still builds the image, then refuses before any probe command.
 CM_FLASH_GATED_WHY ?=
 ARCH_CM_GATED      = echo "$@: REFUSED. $(BOARD) $(CM_FLASH_GATED_WHY)" >&2; exit 1
-ARCH_FLASH         = $(if $(strip $(CM_FLASH_GATED_WHY)),$(ARCH_CM_GATED),$(if $(CM_FLASH_TOOL),$(call cm_write_image,$(APP_BASE)),$(ARCH_CM_NOFLASH)))
-ARCH_BOOT_FLASH    = $(if $(CM_FLASH_TOOL),$(call cm_write_image,$(BOOT_BASE)),$(ARCH_CM_NOFLASH))
+ARCH_FLASH         = $(if $(strip $(CM_FLASH_GATED_WHY)),$(ARCH_CM_GATED),$(if $(CM_FLASH_TOOL),$(call cm_write_image,$(APP_BASE),$(FW_SLOT_SIZE)),$(ARCH_CM_NOFLASH)))
+ARCH_BOOT_FLASH    = $(if $(CM_FLASH_TOOL),$(call cm_write_image,$(BOOT_BASE),$(BOOT_SECTION)),$(ARCH_CM_NOFLASH))
 ARCH_BOARD_RECORD  = $(if $(CM_FLASH_TOOL),$(CM_BOARD_RECORD),$(ARCH_CM_NORESTORE))
 ARCH_BOARD_RESTORE = $(if $(CM_FLASH_TOOL),$(CM_BOARD_RESTORE),$(ARCH_CM_NORESTORE))
 ARCH_LOCK_CHECK    = echo "$@: $(BOARD) $(if $(QEMU_MACHINE),is an emulated board: it has no lock bits,has no lock-bit check yet)" >&2; exit 1

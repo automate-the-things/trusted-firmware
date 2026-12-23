@@ -143,7 +143,7 @@ static const tfw_tmpl_step_t STEPS[] TFW_PROGMEM = {
      * device-attest-01 recorded from the alias certificate. */
     { TFW_TMPL_HEX | TFW_ALIAS_SRC_UCCS, TFW_ALIAS_CLAIMS_OFF_UEID, TFW_ALIAS_CLAIMS_UEID_LEN },
     { S_TBS(TFW_TMPL_PGM), TFW_ALIAS_TBS_OFF_UCCS_EXT, TFW_ALIAS_TBS_UCCS_EXT_LEN },
-    { TFW_TMPL_RAM | TFW_ALIAS_SRC_UCCS, 0u, TFW_ALIAS_CLAIMS_LEN }
+    TFW_ALIAS_CLAIMS_STEPS
 };
 
 #define CRI_STEPS ((uint8_t)(sizeof STEPS / sizeof STEPS[0]))
@@ -247,6 +247,12 @@ tfw_status_t tfw_csr_cmd(tfw_reader_t *r, tfw_writer_t *w)
     p.fw_hash = measurement;
     p.pubkey  = key;
     p.sig     = NULL;
+    /* Version 3's layers and hwmodel, from the same mint and for the same
+     * reason. Never refused here: the nonce was checked just above. */
+    st = tfw_alias_layers_for(b, &p);
+    if (st != TFW_OK) {
+        return st;
+    }
     st = tfw_csr_cri_digest(&p, digest);
     if (st != TFW_OK) {
         return st;

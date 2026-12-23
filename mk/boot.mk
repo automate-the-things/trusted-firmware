@@ -413,6 +413,10 @@ $(BOOT_TEST_DIR)/test_boot_ed25519_slot: test/unit/boot/test_boot_ed25519_slot.c
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
+# The golden signed images (docs/public-surfaces.md) the policy suite verifies.
+$(BOOT_TEST_DIR)/test_boot_policy: \
+    BOOT_TEST_CFLAGS += -DBOOT_IMAGES_GOLDEN_DIR='"$(CURDIR)/test/data/boot-images"'
+
 $(BOOT_TEST_DIR)/test_boot_policy: test/unit/boot/test_boot_policy.c \
         boot/boot_policy.c $(BOOT_LOGIC_SRCS) $(BOOT_TEST_DIR)/donna.o $(BOOT_TEST_DIR)/donna_shim.o \
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
@@ -658,6 +662,8 @@ BOOT_SOC_HOST_TEST_BINS := $(BOOT_TEST_DIR)/test_boot_rp2350_uart $(BOOT_TEST_DI
 boot-soc-host-test: $(BOOT_SOC_HOST_TEST_BINS) $(addsuffix .run,$(BOOT_SOC_HOST_TEST_BINS))
 	@$(call test-verdict,$(BOOT_SOC_HOST_TEST_BINS))
 host-test: boot-soc-host-test
+# doc-cite-check --ran reads these suites' results too (mk/host.mk, #1567).
+DOC_CITE_RAN_BINS += $(BOOT_SOC_HOST_TEST_BINS)
 
 # The ESP32 boot HAL itself, boot/hal/esp32/boot_hal_esp32.c, over stand-ins for the ESP-IDF bootloader calls it makes, which live beside its test (test/unit/boot/boot_hal_esp32/).
 BOOT_HAL_ESP32_HOST := boot/hal/esp32/boot_hal_esp32.c boot/hal/esp32/flash_span.c \
@@ -670,6 +676,17 @@ $(BOOT_TEST_DIR)/test_boot_hal_esp32_mutate: test/unit/boot/test_boot_hal_esp32_
 	@$(HOST_CC) $(L0_TEST_CFLAGS) $(UECC_HOST_DEFS) -Itest/unit/boot/boot_hal_esp32 -Iboot/hal/esp32 \
 	   -Itools/suit-emit -Isrc/third_party/micro-ecc -DCONFIG_IDF_TARGET_ESP32P4=0 \
 	   $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The same over the host eFuse simulation tier (#618 slice 11, owner ruling
+# 1881) with TFW_L0_FUSE_FLOOR=1: tfw_l0_fuse_floor_read and layer 0's floor
+# store read the simulated secure version; no fuse on a board is burned.
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse
+$(BOOT_TEST_DIR)/test_boot_hal_esp32_fuse: test/unit/boot/test_boot_hal_esp32_mutate.c \
+        $(BOOT_HAL_ESP32_HOST) boot/hal/esp32/l0_floor.c boot/hal/esp32/l0_floor_store.c \
+        test/mock/esp32/efuse_sim.c | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(L0_TEST_CFLAGS) $(UECC_HOST_DEFS) -Itest/unit/boot/boot_hal_esp32 -Iboot/hal/esp32 \
+	   -Itools/suit-emit -Isrc/third_party/micro-ecc -Itest/mock/esp32 -DCONFIG_IDF_TARGET_ESP32P4=1 \
+	   -DTFW_L0_FUSE_FLOOR=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_hal_esp32_mutate_p4
 $(BOOT_TEST_DIR)/test_boot_hal_esp32_mutate_p4: test/unit/boot/test_boot_hal_esp32_mutate.c \
@@ -878,6 +895,14 @@ $(BOOT_TEST_DIR)/test_boot_store_mutate: test/unit/boot/test_boot_store_mutate.c
 BOOT_STAGE_TEST_SRCS := test/unit/boot/test_boot_stage.c boot/boot_stage.c boot/boot_cose.c \
                         test/model/spi_nor_model.c test/mock/boot_verify_mock.c $(BOOT_LOGIC_SRCS)
 
+# The golden boot-record dumps (docs/public-surfaces.md) the store and request
+# suites read.
+$(BOOT_TEST_DIR)/test_boot_stage $(BOOT_TEST_DIR)/test_boot_stage_2560 $(BOOT_TEST_DIR)/test_boot_request \
+$(BOOT_TEST_DIR)/test_boot_swap: \
+    BOOT_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
+$(BOOT_TEST_DIR)/test_boot_l0_esp32 $(BOOT_TEST_DIR)/test_boot_l0_esp32_rom $(BOOT_TEST_DIR)/test_boot_l0_esp32_sha: \
+    L0_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
+
 $(BOOT_TEST_DIR)/test_boot_stage: $(BOOT_STAGE_TEST_SRCS) $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
@@ -1020,6 +1045,12 @@ BOOT_TEST_32U4_CFLAGS = $(subst -Iboards/$(HOST_BOARD),-Iboards/atmega32u4,\
 $(BOOT_TEST_DIR)/test_boot_harness_io: $(BOOT_HARNESS_IO_SRCS) | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_HARNESS_IO_CFLAGS) -DEXPECT_STORE_CS_PORT="'B'" -DEXPECT_STORE_CS_BIT=0u \
 	   -DEXPECT_UART="'0'" -DEXPECT_UCSRA=0xC0u $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The p256 stage probe's per-level cycle budget covers a healthy run (host-only; the harness needs simavr).
+BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_p256_stages_budget
+$(BOOT_TEST_DIR)/test_p256_stages_budget: test/integration/simavr/test_p256_stages_budget.c \
+        test/integration/simavr/p256_stages_budget.h $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Itest/integration/simavr $(EXTRA_CFLAGS) -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_harness_io_2560
 $(BOOT_TEST_DIR)/test_boot_harness_io_2560: $(BOOT_HARNESS_IO_SRCS) | $(BOOT_TEST_DIR)
@@ -1270,9 +1301,10 @@ ifeq ($(BOOT_AB),1)
 BOOT_HARNESS_AB_SRC := test/integration/simavr/boot_harness_ab.c
 endif
 
-$(BOOT_INT_DIR)/boot_harness: test/integration/simavr/boot_harness.c $(BOOT_HARNESS_AB_SRC) $(BOOT_INT_PREV_SRC) \
+$(BOOT_INT_DIR)/boot_harness: test/integration/simavr/boot_harness.c test/integration/simavr/boot_harness_bridge.c $(BOOT_HARNESS_AB_SRC) $(BOOT_INT_PREV_SRC) \
         src/proto/crc16.c src/proto/crc16_update.c \
         src/crypto/sha256.c src/crypto/atecc608a/atecc.c src/core/secure_zero.c \
+        src/crypto/deviceid_p256.c \
         boot/boot_image.c boot/boot_platform.c boot/boot_request.c \
         test/model/spi_nor_model.c test/model/w5x00_model.c $(BOOT_INT_DIR)/uECC.o
 	@mkdir -p $(BOOT_INT_DIR)
@@ -1297,13 +1329,22 @@ BOOT_INT_STORE_ROW := BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a BOOT_SIG=atecc6
 
 # The first row's application is CRYPTO=soft by name: test_signed_image_boots (test/integration/simavr/boot_harness.c) proves a soft application refuses the element-derived CDI tfw-boot hands off.
 # The net-attest row links the example application (APP_DIR): "APP_INFO over TCP answers" asks for the device profile an enrolment reads, and an image with no application has no APP_INFO handler and answers TFW_ERR_UNKNOWN_CMD, the same status as the link's refusal, so only an image with an application tells the link's admission apart.
+# #1622: CI's Integration shards run it in three parts (mk/stages.mk IT_SHARD_N); run in
+# order, the parts are the whole of it. The soft-root rows (soft, net-identity) take about
+# 200 s each under simavr, so each is a part of its own; part 1 is the rest, about 2 min.
+BOOT_INT_PARTS := 1 2 3
 integration-test-boot:
+	@for p in $(BOOT_INT_PARTS); do $(MAKE) --no-print-directory integration-test-boot-$$p || exit 1; done
+
+integration-test-boot-1:
+	@$(MAKE) --no-print-directory uecc-avr-vectors-run
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_ROW) ETH=0 CRYPTO=soft
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 BOOT_HARNESS_MODE=store
 	@$(MAKE) --no-print-directory boot-bridge-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft
+	@$(MAKE) --no-print-directory integration-test-boot-upgrade
 	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net CRYPTO=soft
 	@$(MAKE) --no-print-directory boot-harness-run \
@@ -1312,7 +1353,119 @@ integration-test-boot:
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 BOOT_HARNESS_MODE=net-attest CRYPTO=auto \
 	   APP_DIR=test/app/example
 	@$(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 ETH_CHIP=w5500 BOOT_HARNESS_MODE=net-attest CRYPTO=auto \
+	   APP_DIR=test/app/example
+	@$(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=1 DHCP=1 BOOT_HARNESS_MODE=net-dhcp CRYPTO=soft
+
+integration-test-boot-2:
+	@$(MAKE) --no-print-directory boot-harness-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=0 BOOT_HARNESS_MODE=soft
+
+integration-test-boot-3:
+	@$(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-identity CRYPTO=soft
+
+## integration-test-boot-enrol: the soft-root Mega under simavr enrols through `make hw-enroll` over a loopback TCP bridge (#55; a rehearsal, not the board proof)
+# hw-enroll listens on loopback as the bench host does and runs as this recipe's own child, its output in the invocation's own log (below); the harness's net-bridge mode boots the soft row with an auto image and no element (so the soft root answers) and carries its TCP connection to that port. The target fails unless both pass.
+# BOOT_ENROL_HW_VARS are command-line variables of the hw-enroll make, so they beat a bench environment's ACME_DIRECTORY/ACME_ROOTS/DEVICEID: the rehearsal enrols against the e2e test's in-process ACME server only, never an external one (docs/SPEC.md row #55 keeps it apart from control-plane enrolment).
+# hw-enroll runs in its own session (setsid), so a harness failure or an interrupt kills it and its go test at once instead of leaving the listener in CONNECT_WAIT (scripts/test_boot_enrol_target.py).
+# The port is the listener's own, never a setting: hw-enroll binds 127.0.0.1:0 and its go test logs "hw-enroll listening on port <n>" once it listens (xkms/e2e listeningLine); the recipe waits for that line in its own log and hands the port to the harness, so no other process can take the port in between (Codex round 3) and hw-enroll writes no file of a caller's choosing (#1607). If hw-enroll exits before it logs the port, the recipe fails at once with its log.
+# Each invocation has its own directory under BOOT_ENROL_DIR (mktemp): its log and run records, so two rehearsals in one BUILD_DIR never read each other's port or write one log (#1607).
+BOOT_ENROL_DIR  := $(BUILD_DIR)/integration/boot-enrol
+BOOT_ENROL_PORT_SED := 's/^.*hw-enroll listening on port \([0-9][0-9]*\)$$/\1/p'
+BOOT_ENROL_HW_VARS = SOFT_ROOT=1 CONNECT_WAIT=30m \
+                     ACME_DIRECTORY= ACME_ROOTS= DEVICEID=
+integration-test-boot-enrol:
+	@mkdir -p $(BOOT_ENROL_DIR)
+	@run=$$(mktemp -d $(abspath $(BOOT_ENROL_DIR))/run.XXXXXX) || exit 1; log=$$run/hw-enroll.log; \
+	 GOFLAGS='$(GOFLAGS) -timeout=60m' setsid $(MAKE) --no-print-directory hw-enroll DEVICE=127.0.0.1:0 \
+	   $(BOOT_ENROL_HW_VARS) HW_ENROLL_RECORDS=$$run/records > $$log 2>&1 & enrol=$$!; \
+	 trap 'kill -TERM -- -$$enrol 2>/dev/null || kill -TERM $$enrol 2>/dev/null; wait $$enrol; exit 130' INT TERM; \
+	 port=; \
+	 until port=$$(sed -n $(BOOT_ENROL_PORT_SED) $$log | head -n 1) && [ -n "$$port" ]; do \
+	   if ! kill -0 $$enrol 2>/dev/null; then \
+	     port=$$(sed -n $(BOOT_ENROL_PORT_SED) $$log | head -n 1); [ -n "$$port" ] && break; \
+	     wait $$enrol; enrolled=$$?; trap - INT TERM; tail -n 40 $$log; \
+	     echo "integration-test-boot-enrol: hw-enroll exited (rc=$$enrolled) before it published its port (log: $$log)"; exit 1; \
+	   fi; \
+	   sleep 0.2; \
+	 done; \
+	 TFW_SIMAVR_NET_PEER=$$port $(MAKE) --no-print-directory boot-harness-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_SOFT_ROW) ETH=1 BOOT_HARNESS_MODE=net-bridge CRYPTO=auto; \
+	 harness=$$?; \
+	 if [ $$harness -ne 0 ]; then kill -TERM -- -$$enrol 2>/dev/null || kill -TERM $$enrol 2>/dev/null; fi; \
+	 wait $$enrol; enrolled=$$?; trap - INT TERM; \
+	 tail -n 40 $$log; \
+	 echo "integration-test-boot-enrol: harness rc=$$harness, hw-enroll rc=$$enrolled (log: $$log)"; \
+	 test $$harness -eq 0 && test $$enrolled -eq 0
+
+## p256-stages-run: the soft root's ATTEST_CERT mint on the 2560 under simavr, cycles per stage (#55 slice 3)
+# test/bench/p256_stages.c runs the mint's production calls (src/crypto/soft/id_p256.c's kept public point, src/caps/alias.c's TBS digest over the soft root's template, the sign's halves from src/crypto/deviceid_p256.c) with the application's micro-ecc flags (mk/firmware.mk FW_UECC_CFLAGS) and the Mega's alias sources (mk/firmware.mk ALIAS_SRCS); the harness stamps the cycle counter at each stage marker and stops the run at its own simulated-cycle budget. Test-only: the image is linked nowhere else.
+P256_STAGES_DIR      := $(BUILD_DIR)/bench/p256-stages$(if $(filter-out 0,$(FW_UECC_OPT)),-uecc$(FW_UECC_OPT))
+P256_STAGES_SRCS     := test/bench/p256_stages.c src/crypto/deviceid_p256.c src/crypto/sha256.c \
+                        src/core/secure_zero.c src/third_party/micro-ecc/uECC.c src/crypto/soft/id_p256.c \
+                        src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c \
+                        src/core/writer.c
+P256_STAGES_INC      := -Isrc/crypto -Isrc/crypto/soft -Isrc/core -Isrc/caps -Iinclude -DTFW_FEATURE_ALIAS_CERT=1 \
+                        -ffunction-sections -fdata-sections -Wl,--gc-sections
+# uECC.c includes the rest of the vendored tree (asm_avr.inc on AVR): a change there rebuilds the image.
+UECC_INCLUDED        := $(wildcard src/third_party/micro-ecc/*.h src/third_party/micro-ecc/*.inc)
+# The bench images' marker: GPIOR0 on the 2560 (I/O 0x1E, data address 0x3E), named here so test/bench spells no AVR header (lint-arch-leak).
+BENCH_MARK_DEFS      := -DTFW_BENCH_MARK_ADDR=0x3E
+# The compiler lists the headers the probe's sources include (-MM) in p256_stages.elf.d, read back below: a change to a production header the mint uses (src/caps/alias_tmpl_v1.h's template lengths, say) rebuilds the image, so a repeated run never reports a stale image's timings (#1607). -MP keeps a header that was removed from failing the make.
+ifeq ($(BOARD),atmega2560)
+$(P256_STAGES_DIR)/p256_stages.elf: $(P256_STAGES_SRCS) $(UECC_INCLUDED)
+	@mkdir -p $(dir $@)
+	@$(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) $(P256_STAGES_INC) -o $@ $(P256_STAGES_SRCS)
+	@t=$$(mktemp $@.d.XXXXXX) && $(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) $(P256_STAGES_INC) -MM -MP -MT $@ $(P256_STAGES_SRCS) > "$$t" && mv -f "$$t" $@.d
+-include $(P256_STAGES_DIR)/p256_stages.elf.d
+endif
+$(P256_STAGES_DIR)/p256_stages_harness: test/integration/simavr/p256_stages_harness.c test/integration/simavr/p256_stages_budget.h
+	@mkdir -p $(dir $@)
+	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -DP256_STAGES_UECC_OPT=$(FW_UECC_OPT)u -o $@ $< -lsimavr -lelf
+# The directory names the 2560's application level (mk/firmware.mk FW_UECC_OPT), so the run itself is made with BOARD=atmega2560.
+p256-stages-run:
+	@$(MAKE) --no-print-directory BOARD=atmega2560 p256-stages-hang-exec p256-stages-exec
+p256-stages-exec: $(P256_STAGES_DIR)/p256_stages.elf $(P256_STAGES_DIR)/p256_stages_harness
+	@$(P256_STAGES_DIR)/p256_stages_harness $(P256_STAGES_DIR)/p256_stages.elf
+# The probe's own test: test/bench/p256_stages_hang.c loops after stage 2 without its end marker; the harness must stop it at a cycle cap (lowered to one simulated second here) and name stage 2. The timeout only turns a harness that runs forever into a failure.
+ifeq ($(BOARD),atmega2560)
+$(P256_STAGES_DIR)/p256_stages_hang.elf: test/bench/p256_stages_hang.c
+	@mkdir -p $(dir $@)
+	@$(ARCH_CC) $(FW_UECC_CFLAGS) $(BENCH_MARK_DEFS) -o $@ $<
+endif
+p256-stages-hang-exec: $(P256_STAGES_DIR)/p256_stages_hang.elf $(P256_STAGES_DIR)/p256_stages_harness
+	@out=$$(timeout 120 $(P256_STAGES_DIR)/p256_stages_harness $(P256_STAGES_DIR)/p256_stages_hang.elf 16000000 2>&1); rc=$$?; \
+	 echo "$$out" | tail -n 1; \
+	 test $$rc -eq 1 && echo "$$out" | grep -q 'no end marker within 16000000 cycles.*last stage 2' \
+	   || { echo "p256-stages-hang-exec: the probe did not stop a mint that never ends (rc=$$rc)"; exit 1; }
+
+## uecc-avr-vectors-run: micro-ecc's AVR assembly against known answers on the 2560 under simavr, at levels 1 and 2 (#55 slice 3)
+# test/bench/uecc_avr_vectors.c: add and subtract on their carry, borrow and modulus edges, then RFC 6979 A.2.5's P-256 key and signature, built with the application's flags (FW_UECC_CFLAGS) at each level; level 0 runs the same assembly and takes minutes. Test-only: the image is linked nowhere else.
+UECC_VECTORS_DIR  := $(BUILD_DIR)/bench/uecc-avr-vectors
+UECC_VECTORS_SRCS := test/bench/uecc_avr_vectors.c src/crypto/deviceid_p256.c src/crypto/sha256.c \
+                     src/core/secure_zero.c
+UECC_VECTOR_LEVELS := 1 2
+ifeq ($(BOARD),atmega2560)
+$(UECC_VECTORS_DIR)/uecc_avr_vectors-%.elf: $(UECC_VECTORS_SRCS) src/third_party/micro-ecc/uECC.c $(UECC_INCLUDED)
+	@mkdir -p $(dir $@)
+	@$(ARCH_CC) $(filter-out -DuECC_OPTIMIZATION_LEVEL=%,$(FW_UECC_CFLAGS)) -DuECC_OPTIMIZATION_LEVEL=$* $(BENCH_MARK_DEFS) \
+	   -Isrc/crypto -Isrc/core -Iinclude -o $@ $(UECC_VECTORS_SRCS)
+endif
+$(UECC_VECTORS_DIR)/uecc_vectors_harness: test/integration/simavr/uecc_vectors_harness.c
+	@mkdir -p $(dir $@)
+	@$(HOST_CC) -std=c11 -g -O1 -Wall -Wextra -Werror -Wconversion -Wshadow -o $@ $< -lsimavr -lelf
+uecc-avr-vectors-run:
+	@$(MAKE) --no-print-directory BOARD=atmega2560 uecc-avr-vectors-exec
+uecc-avr-vectors-exec: $(foreach l,$(UECC_VECTOR_LEVELS),$(UECC_VECTORS_DIR)/uecc_avr_vectors-$(l).elf) \
+                       $(UECC_VECTORS_DIR)/uecc_vectors_harness
+	@for l in $(UECC_VECTOR_LEVELS); do \
+	   printf 'level %s: ' $$l; \
+	   $(UECC_VECTORS_DIR)/uecc_vectors_harness $(UECC_VECTORS_DIR)/uecc_avr_vectors-$$l.elf || exit 1; \
+	 done
+
+.PHONY: p256-stages-run p256-stages-exec uecc-avr-vectors-run uecc-avr-vectors-exec
 
 ## integration-test-boot-prev: BOARD's BOOT_STORE=1 restore from PREV under simavr
 ifneq ($(filter integration-test-boot-prev,$(MAKECMDGOALS)),)
@@ -1328,13 +1481,38 @@ integration-test-boot-prev:
 boot-bridge-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	@cd $(SDK_DIR) && TFW_BOOT_HARNESS=$(abspath $(BOOT_INT_DIR)/boot_harness) \
 	   TFW_BOOT_ELF=$(abspath $(BOOT_TARGET).elf) TFW_APP_ELF=$(abspath $(TARGET).elf) \
+	   TFW_PREV_IMAGE=$(if $(BOOT_PREV_IMAGE),$(abspath $(BOOT_PREV_IMAGE))) \
 	   $(GO) test -count=1$(call go-tags,-tags,simavr) -run '^TestOTAStageThroughTfwBoot$$' ./cmd/tfwctl/
 
 # The application .elf is a prerequisite and not an assumption: "a correctly signed image boots" is observed by the application answering CAPS after the jump, so the image in the emulated flash has to be code that runs.
 boot-harness-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
-	@./$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf $(BOOT_HARNESS_MODE)
+	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf $(BOOT_HARNESS_MODE)$(if $(filter 1,$(ETH)), $(ETH_CHIP))
 
-.PHONY: integration-test-boot integration-test-boot-prev boot-harness-run boot-bridge-run
+## integration-test-boot-upgrade: the update from each recorded earlier release's image to this one under simavr
+# The store row's running image as each release recorded it (make boot-release-image), in
+# test/data/release-images/ named with that release: tfw-boot boots it, it stages this build's
+# image from the host and activates it, and this image comes up on trial from the store and the
+# EEPROM the earlier one left, is confirmed and settles (docs/public-surfaces.md).
+BOOT_RELEASE_IMAGES_DIR := test/data/release-images
+BOOT_RELEASE_IMAGES      = $(sort $(wildcard $(BOOT_RELEASE_IMAGES_DIR)/v*-$(BOOT_INT_BOARD)-store.bin))
+integration-test-boot-upgrade:
+	@[ -n "$(BOOT_RELEASE_IMAGES)" ] || { echo "no recorded release image in $(BOOT_RELEASE_IMAGES_DIR)"; exit 1; }
+	@set -e; for img in $(BOOT_RELEASE_IMAGES); do \
+	   echo "update from $$img"; \
+	   $(MAKE) --no-print-directory boot-bridge-run \
+	     BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft BOOT_PREV_IMAGE=$$img; \
+	 done
+
+## boot-release-image: record this release's store-row running image for integration-test-boot-upgrade
+boot-release-image:
+	@$(MAKE) --no-print-directory boot-release-image-run \
+	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft
+boot-release-image-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
+	@mkdir -p $(BOOT_RELEASE_IMAGES_DIR)
+	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image \
+	   $(BOOT_RELEASE_IMAGES_DIR)/v$(VERSION)-$(BOARD)-store.bin
+
+.PHONY: integration-test-boot integration-test-boot-1 integration-test-boot-2 integration-test-boot-3 integration-test-boot-prev integration-test-boot-upgrade integration-test-boot-enrol boot-harness-run boot-bridge-run boot-release-image boot-release-image-run
 
 # tfw_boot_measure through the boot HAL flash on the ESP32 measure.
 $(BOOT_TEST_DIR)/test_boot_measure_esp32_flash: test/unit/boot/test_boot_measure_esp32_flash.c $(ESP_SHA_HOST) \

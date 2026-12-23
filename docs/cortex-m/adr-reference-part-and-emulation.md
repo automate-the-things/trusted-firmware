@@ -175,7 +175,7 @@ ruled: the SE052F, then the i.MX 95 M7, then the STM32H5, which waits for #79.
 | Root of trust | ROM + ELE: AHAB verifies the container against the fused SRK hash | ST's boot ROM (STiRoT or OEMiRoT); #126 | an immutable boot region in RRAM; #129 |
 | Where keys live | ELE, outside the core | the secure world (#15) | the secure world, or a KMU slot (#15) |
 | Isolation from other masters | SoC: TRDC configured by the SM; a separate core from the A55 | TrustZone-M (SAU/IDAU), with the flash and SRAM attribution set by the secure world | TrustZone-M, with peripherals assigned to either world |
-| tfw-boot | none; L0 is NXP's ROM, ELE and SM | depends on #15's model | depends on #15's model |
+| tfw-boot | none; L0 is NXP's ROM, ELE and SM | none; BL2 is MCUboot (#15 option (b1), accepted by ruling 632; [`engineering.md`](engineering.md) remaining slice 2) | depends on #15's model |
 | Link to the host | an LPUART the SM assigns | Ethernet, and the STLINK virtual COM port | the J-Link virtual COM port |
 
 Where the DICE root lives on each of them is #15's ("Where the DICE root lives,

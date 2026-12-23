@@ -106,7 +106,17 @@ att.SecurityEvents        // the security-event record, checked against the clai
 `Attestation.SecurityEvents` (`*avr.SecurityEventRecord`: `Entries`, `Count`,
 `Dropped`, `ClaimsSet`, `Digest`) is read only when the verified claims set
 carries `submods` with the record's Detached Submodule Digest (`"a6"`, #283);
-a version-1 claims set sends no `HSM_RECORD_READ` and leaves it nil. The record
+a version-1 claims set sends no `HSM_RECORD_READ` and leaves it nil. A backend
+whose device is reached over the Ethernet link sets
+`AttestationConfig.NetworkLink` (`network_link`): that link's allow-list
+(`src/proto/link_eth.h`, SPEC ethernet-transport) keeps `HSM_RECORD_READ`
+serial-only, so `AttestKey` cannot deliver the record a version-2 claims set
+describes there and refuses it with `ErrSecurityEventsUnavailable`. A caller
+that wants the certificate alone, an enrolment, sets
+`AttestationConfig.CertificateOnly` (`certificate_only`): `AttestKey` then
+reads no record on any link, verifies the version-2 claims set whole, digest
+claim included, and leaves `SecurityEvents` nil; the record is read over
+serial (`tfwctl hsm-records`). The record
 is read under the same hold of the wire as the certificate, and its Claims-Set
 (go-xkms `securityevent.Encode`) must digest to the claim, compared in constant
 time. On a mismatch, or replies that disagree on `Count` or `Dropped`,
@@ -176,7 +186,10 @@ than the SDK's own 10-second default.
 ## Backend type
 
 The backend's type, and its keys' store type, is `"tfw"` (`avr.BackendType`,
-re-exported as `xkms.AVRBackendType`). go-xkms's own `types.BackendTypeAVR`
-(`"avr"`) names its built-in backend, not this one, until go-xkms#1439 step 3; a
-Key ID beginning `avr:` does not resolve to this backend, and a Key ID reads
-`tfw:...`.
+re-exported as `xkms.AVRBackendType`), the name this adapter registers with
+go-xkms. go-xkms no longer has a type of its own for this device: consumers name
+the registered `tfw`, and a Key ID reads `tfw:...`. The adapter also registers
+`"avr"` (`avr.LegacyBackendType`, `xkms.AVRLegacyBackendType`, built by
+`avr.NewLegacyKeyProvider`), so a configuration naming `BackendConfigs["avr"]`
+and a stored Key ID beginning `avr:` still resolve: that backend reports `avr` as
+its type and its key's store type.

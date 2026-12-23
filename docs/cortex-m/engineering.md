@@ -44,7 +44,7 @@ text, R17–R24 this page's.
 | R6 | ADR for the reference part and CI emulation target (#14) | done: accepted, ruling 632 item 208 a | `docs/cortex-m/adr-reference-part-and-emulation.md` | none: a decision record |
 | R7 | ADR for the trust model and TF-M (#15) | done: accepted, ruling 632 item 208 a; its open questions 2–13 stay open | `docs/cortex-m/adr-trust-model-vs-tf-m.md` | none: a decision record |
 | R8 | The reference part is the i.MX 95 M7 (row `imx95`) | partial: board and SoC built and host-tested, not run on silicon (slice 5) | `boards/frdm-imx95-m7/`, `src/hal/cortex-m/imx95/` | `test/unit/test_board_frdm-imx95-m7.c` `test_the_board_is_the_next_provisional_cortex_m_id` |
-| R9 | The second target is the STM32H5 (row `stm32h5`) | partial: board, SoC and boot flash driver built and host-tested, not run on the board (slice 5) | `boards/stm32h573i-dk/`, `src/hal/cortex-m/stm32h5/`, `boot/hal/cortex-m/stm32h5/` | `test/unit/test_board_stm32h573i-dk.c` `test_the_board_is_its_registered_id`; `test/unit/boot/test_boot_stm32h5_flash.c` |
+| R9 | The second target is the STM32H5 (row `stm32h5`) | partial: board, SoC and boot flash driver built and host-tested; the STM32H573I-DK ran console, `CAPS` and tfw-boot's verify and boot on 2026-11-17 (#535, `docs/boards/stm32h573i-dk.md` "Bench run"); the TF-M secure world is built in CI and not run (slice 2); the NUCLEO-H563ZI has not run (slice 5) | `boards/stm32h573i-dk/`, `src/hal/cortex-m/stm32h5/`, `boot/hal/cortex-m/stm32h5/` | `test/unit/test_board_stm32h573i-dk.c` `test_the_board_is_its_registered_id`; `test/unit/boot/test_boot_stm32h5_flash.c` |
 | R10 | Until hardware arrives, the targets are emulated in QEMU for CI; CI's image job runs `make integration-test-cortex-m` | done | `mk/arch/cortex-m-targets.mk`; `.github/workflows/ci.yml` step "make integration-test-cortex-m (toolchain image)" | `test/integration/cortex-m/qemu_test.sh` |
 | R11 | tfw-boot verifies a P-256 signature in software and boots the firmware, which answers `CAPS` across a reset; a tampered image and one signed with another key are refused | done | `boot/hal/cortex-m/boot_hal_cortex-m.c`, `boot/verify/p256_key_slot.c`; signer `test/integration/cortex-m/cm_image.c` | `test/integration/cortex-m/qemu_test.sh` |
 | R12 | Both MPS2 boards build with two slots (`BOOT_AB=1`), swap-move, slots and platform block in memory QEMU's reset does not reload, a tfw-boot A/B row per board | done | `boot/hal/cortex-m/boot_slots.h`, `boot/hal/cortex-m/mps2/boot_flash.c`, `boards/mps2-an50*/profile.mk` | `test/unit/boot/test_boot_slots_mps2.c` `test_no_two_regions_overlap` |
@@ -116,11 +116,93 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    template walker, the UCCS encoder and the PSA Crypto provider, and at
    3.5 KiB of flash by either figure it comes in under the plan's estimate
    (4 to 6 KB).
+   The STM32H573I-DK secure image those figures measure keeps TF-M's own
+   crypto configuration: #608 slice 9a changes the QEMU smoke's build only
+   (below).
    The row #590 `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
    world: it is kept, frozen, as the SAU and NSC fixture QEMU mps2-an505 runs
    (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
    machine (ADR #15 open question 11). On the TF-M boards tfw-boot has no row:
    "none; BL2 is MCUboot" (ADR #15 F4).
+   Built in CI and never run on the board: the bench run is
+   `docs/boards/stm32h573i-dk.md`, "TF-M bench run (slice 9)", the onboarding
+   ADR's remaining slice 6 (`docs/multi-arch/adr-stm32h573i-dk-onboarding.md`).
+   Owner ruling 1881 (2026-12-09) allows TZEN and the secure watermark to be
+   set and regressed on the dev board; nothing permanent.
+
+   Q4 (ADR #15 open question 11; #608 slice 9a): TF-M's own `arm/mps2/an521`
+   platform is the upstream one QEMU models (`mps2-an521`, the
+   `qemu-system-arm` of the toolchain image), so the partition runs under
+   emulation with no platform code of ours. The tfm-secure job's
+   "DICE smoke on QEMU mps2-an521" step runs `scripts/tfm-qemu-smoke.sh`,
+   which builds that platform with the
+   development inputs (`scripts/tfm-build.sh --dev-inputs arm/mps2/an521`,
+   reusing the job's fetch), builds the non-secure smoke image
+   `test/tfm/ns_dice_smoke` against its `api_ns` export, signs it with TF-M's
+   wrapper and boots BL2, the secure image and the smoke image with
+   `scripts/tfm-qemu-run.sh`. The smoke calls `DEVICEID_PUB` and `ATTEST`
+   through `psa_call` and passes only on `tfw-dice-smoke: PASS`, the key
+   matching the one `make tfm-smoke-expected` derives on the host from the
+   same development inputs. CI's tfm-secure job runs the smoke; its result
+   is Q4's answer, and this page gives none before that job has passed.
+   profile_medium has no deterministic ECDSA (its P-256 signing is p256-m's
+   randomized one), which the partition signs with, so without it `ATTEST`
+   answers `TFW_ERR_CRYPTO`. For every platform, `scripts/tfm-build.sh`
+   passes `-DTFM_TF_PSA_CRYPTO_PLATFORM_EXTRA_CONFIG_PATH` with
+   `src/tz/tfm/crypto_extra_config.h` (`PSA_WANT_ALG_DETERMINISTIC_ECDSA`). TF-M v2.3.1 declares the variable empty
+   in `config/config_base.cmake:198` and reads it in
+   `secure_fw/partitions/crypto/CMakeLists.txt:129`, which turns it into
+   `TF_PSA_CRYPTO_USER_CONFIG_FILE` for TF-PSA-Crypto; the platform's
+   `platform/ext/target/arm/mps2/an521/config.cmake` does not set it. Until #1586 the
+   STM32H573I-DK build got no extra configuration, so its `ATTEST` under
+   TF-M answered `TFW_ERR_CRYPTO`; #1586 passes the same file to its secure
+   image, which fixes that in the build. The fixed image has not yet run on
+   the board, and its size with the extra configuration is CI's tfm-secure
+   job's measure, not this page's.
+   `scripts/test_tfm_qemu_run.py` tests the run script with a stub QEMU.
+
+   Our firmware is TF-M's non-secure image on QEMU mps2-an521 (#608 slice 9):
+   `make tfm-ns-image BOARD=mps2-an505 TFM_WORK=...` reads the non-secure
+   code and data region from the TF-M build in `TFM_WORK`
+   (`scripts/tfm-ns-layout.sh`, through the preprocessor with the build's
+   `CMakeCache.txt`), links the firmware there with `TFM_NS=1` (the DICE
+   partition's client answers the attestation commands), and signs its
+   `.bin` with `scripts/tfm-ns-sign.sh`: the build's `api_ns` export's
+   `wrapper.py`, layout, non-secure key and `spe_config.cmake` MCUboot
+   settings, as slice 9a's smoke image is signed, writing
+   `TFM_WORK/tfw-ns/tfw_ns_signed.bin` and printing its SHA-256. The key is
+   the build's non-secure development key: never a provisioned one, and none of ours is made. Slice 9a's script boots it as
+   `scripts/tfm-qemu-run.sh bl2.axf tfm_s_signed.bin tfw_ns_signed.bin@<NS slot>`.
+   With `TFM_NS=1` the image runs Non-secure: its startup stops the
+   Non-secure watchdog (0x4008_1000), not the Secure one, and writes no SAU,
+   NSACR or Secure-alias SCB register. Decided: NS aliases under
+   `TFM_NS=1` (ruling 109). `boards/mps2-an505/board_profile.h` then puts
+   TIMER0 at its Non-secure alias 0x4000_0000, the application region at
+   TF-M's `NS_CODE_START` (passed in as `TFW_MPS2_TFM_NS_CODE_START`), and
+   the platform block (0x281F_F000) and the image store (0x281B_D000,
+   264 KiB) at the top of TF-M's Non-secure data, 0x2810_0000 to
+   0x281F_FFFF (TF-M an521 `region_defs.h`, `target_cfg.c`); `RAM_END`
+   stops below them. The Secure aliases' plain NS twins would still fault:
+   0x2800_0000 is TF-M's Secure data and the SRAM3 MPC above 0x2820_0000 is
+   left Secure. `test_mps2_map_ns` and `test_mps2_map_s` (`make host-test`)
+   pin both maps. `TFM_NS=0` builds as before.
+
+   The wire run (#608 slice 9e): the tfm-secure job's "Wire suite on our
+   non-secure image" step builds that image against the an521 tree and runs
+   `make integration-test-tfm-wire BOARD=mps2-an505 TFM_WORK=...`, which
+   boots BL2, the secure image and ours on one QEMU `mps2-an521`
+   (`test/integration/cortex-m/qemu_tfm_wire_test.sh`, the UART on a pty and
+   QMP on a socket, as `qemu_wire_test.sh`) and runs `make hw-test` with the
+   identity rows only: CAPS, the `ATTEST` evidence frame, `ATTEST_CERT` and
+   `ATTEST_CSR`, every signature verified against the development DeviceID
+   key `make tfm-smoke-expected` derives on the host (`DEVICEID`). The rows
+   it leaves out are named in the script's header with their reasons: the
+   soft and element tiers' refusals, the firmware-measurement row (BL2
+   measures the image here, not tfw-boot), the CSR digest row (go-xkms's
+   certificate profile) and every non-identity row, which the soft image
+   runs. `scripts/test_qemu_tfm_wire_args.py` tests the script with a stub
+   QEMU. The image store, platform block and application region are in
+   TF-M's non-secure memory under `TFM_NS=1`, as above.
 3. **cppcheck on the Cortex-M HAL** (#14 follow-up "the lint gates"): done.
    `make lint` already ran it, one run per `LINT_ARCH_RUNS` board with
    `-Isrc/hal/cortex-m` and that board's header; each run now prints its
@@ -131,9 +213,11 @@ halves are by `test/unit/hal/test_avr_sys_mutate.c` and
    `make host-test`, and it fails with the subtraction reversed.
 5. **Silicon**: the SE052F (row `secure-element-se05x`),
    the i.MX 95 M7 (row `imx95`; trusted-imx95 must first give the M7 its
-   logical machine, console and boot-container slot) and the STM32H573I-DK
+   logical machine, console and boot-container slot) and the NUCLEO-H563ZI
    (row `stm32h5`), each `make board-record` before any write and its run
-   recorded on the board's bench page. Needs hardware and other rows.
+   recorded on the board's bench page. Needs hardware and other rows. The
+   STM32H573I-DK's first run is done (2026-11-17, #535,
+   `docs/boards/stm32h573i-dk.md` "Bench run"); its TF-M run is slice 2's.
 6. **Owner decisions**: open questions 1 and 3 below (the first physical
    board's id, soft-float on FPU parts), and #15's F3, the
    `docs/multi-arch/architecture.md` §6 change with the `cortex-m` and

@@ -4,8 +4,11 @@
  * NXP FRDM-IMX95-PRO, the i.MX 95's Cortex-M7 (SPEC row `imx95`): a board of
  * the generic Cortex-M port. The board is NXP UM12527 ("FRDM-IMX95-PRO Board
  * User Manual", Rev. 1.0), the SoC NXP IMX95RM ("i.MX 95 Applications
- * Processor Reference Manual"), which this project does not hold: every SoC
- * fact here and in src/hal/cortex-m/imx95/ is TO CONFIRM against it.
+ * Processor Reference Manual"), which this project does not hold: a SoC fact
+ * here or in src/hal/cortex-m/imx95/ with no citation where it is stated is
+ * TO CONFIRM against it (docs/plans/1440.md slice 9 lists them). The board
+ * read (docs/multi-arch/imx95-design.md section 9.4.1) confirmed the GPIO1 to
+ * GPIO5 and TPM bases; the SCMI channel below cites its sources.
  *
  * The byte link is LPUART7, the M7 console on port 2 of the board, on
  * GPIO_IO36/37 at ALT2 (owner ruling 1243, #474; PR #449 bench record
@@ -24,7 +27,20 @@
 #define TFW_BOARD_FRDM_IMX95_M7_H
 
 #define TFW_BOARD_NAME "frdm-imx95-m7"
-#define TFW_BOARD_ID   0x41u   /* provisional */
+#define TFW_BOARD_ID   0x41u   /* confirmed, owner ruling 1881 TF-1 */
+
+/* No tfw-boot (AHAB alone, docs/plans/1440.md slice 8): OTA_ACTIVATE's manifest
+ * check runs the M7's own install-time gate on the kept staged trailer
+ * (src/core/ota_gate_imx95.c, slice 11; include/tfw/config.h). */
+#define TFW_OTA_INSTALL_GATE(p, raw, tr, digest, len, env, env_len) \
+    tfw_imx95_ota_gate((p), (raw), (digest), (len), (env), (env_len))
+#define TFW_OTA_GATE_TRAILER_LEN 128u
+
+/* UUIDv5(TFW_SUIT_VENDOR_ID, "frdm-imx95-m7"): the SUIT class id a manifest
+ * for this board names, so the M7's install-time gate (#1440 slice 11) binds.
+ * 1f552c3e-d5c1-5c82-a908-e8c3912522d9. */
+#define TFW_SUIT_CLASS_ID { 0x1fu, 0x55u, 0x2cu, 0x3eu, 0xd5u, 0xc1u, 0x5cu, 0x82u, \
+                            0xa9u, 0x08u, 0xe8u, 0xc3u, 0x91u, 0x25u, 0x22u, 0xd9u }
 
 /* The policy-set and script class ids, UUIDv5(TFW_SUIT_VENDOR_ID,
  * "frdm-imx95-m7/policy") and (..., "frdm-imx95-m7/script")
@@ -122,7 +138,8 @@
 
 /* The M7's TPM for PWM (src/hal/cortex-m/imx95/hal_pwm.c, tpm.h). The low-
  * power domain has two, tpm1 and tpm2 (Linux imx95.dtsi; tpm.h lists every
- * base), and which one the System Manager gives the M7 is open
+ * base, each confirmed by the board read, docs/multi-arch/imx95-design.md
+ * section 9.4.1), and which one the System Manager gives the M7 is open
  * (docs/multi-arch/imx95-design.md question 17): zero, unsupported, until it
  * is known; every PWM call answers TFW_ERR_UNSUPPORTED and touches no
  * register. Its clock root, the 24 MHz oscillator as LPUART7's, is TO
@@ -148,15 +165,15 @@
 #define TFW_IMX95_PWM_LIVE (TFW_IMX95_TPM_BASE != 0u && TFW_IMX95_PWM_PAD_HANDOFF)
 #define TFW_IMX95_TPM_CLK_HZ  24000000uL
 
-/* Flash geometry for tfw-boot, as addresses in the M7's ITCM. TFW_FLASH_TOTAL
- * is the ITCM's end (include/tfw/boot.h asserts both regions fit below it and
- * do not overlap). The application region is the code budget, FLASH_BUDGET.
- * An IMX_BOOT=1 image (profile.mk, #473) is linked and measured from ITCM 0;
- * these stay the slot's, since only tfw-boot and OTA staging read them and
- * this board builds neither. */
-#define TFW_BOOT_REGION_BASE  0x00000000uL
-#define TFW_BOOT_REGION_SIZE  0x00008000uL   /* 32 KiB, BOOT_SECTION */
-#define TFW_APP_REGION_BASE   0x00008000uL
+/* Flash geometry, as addresses in the M7's ITCM. TFW_FLASH_TOTAL is the
+ * ITCM's end (include/tfw/boot.h asserts the application region fits below
+ * it). AHAB alone (#1440 slice 8): the System Manager starts the boot
+ * container's M7 image from ITCM 0, so the application region is at the
+ * ITCM's base, the code budget FLASH_BUDGET long, and no tfw-boot region is
+ * reserved (size 0, as on the ESP32 boards, whose loader is outside the
+ * slots). */
+#define TFW_BOOT_REGION_SIZE  0uL   /* AHAB in the boot container, no tfw-boot */
+#define TFW_APP_REGION_BASE   0x00000000uL
 #define TFW_APP_REGION_SIZE   0x00030000uL   /* 192 KiB, FLASH_BUDGET */
 #define TFW_FLASH_TOTAL       0x00040000uL   /* 256 KiB of ITCM */
 
