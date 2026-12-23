@@ -270,4 +270,4 @@ is on.
 The silicon runs that burn eFuses (the UDS, the secure-boot key digest, flash
 encryption, the eFuse floor, download mode and JTAG) each need the owner's
 written decision first; they are the remaining slices of
-[`esp32-p4-engineering.md`](esp32-p4-engineering.md).
+[`esp32-p4/engineering.md`](../esp32-p4/engineering.md).

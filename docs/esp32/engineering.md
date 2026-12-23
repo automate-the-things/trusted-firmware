@@ -52,7 +52,7 @@ boot HAL, the leak gate and both QEMU machines are shipped. What remains needs
 another row, hardware or the AVR gate (#7), in this order:
 
 1. **The ESP32-P4 board** (row `esp32-p4`, #48; hardware): its own row, with
-   its own slices in `docs/multi-arch/esp32-p4-engineering.md` (Row status);
+   its own slices in `docs/esp32-p4/engineering.md` (Row status);
    it touches `boards/esp32p4-poe/`, `src/hal/esp32/` and `boot/hal/esp32/`,
    and is proven on the bench, not here. This row's "The ESP32-P4 first" line
    turns shipped when that row does.
