@@ -12,7 +12,7 @@ module github.com/jeremyhahn/trusted-firmware/xkms
 go 1.27.5
 
 // The versions below are the module graph go-xkms v0.70.12-alpha resolved, with
-// go-qrdb and go-qrdb/sdk/go v0.59.14-alpha and go-quicraft v1.0.18-alpha named. They
+// go-qrdb and go-qrdb/sdk/go v0.59.20-alpha and go-quicraft v1.0.18-alpha named. They
 // are listed here so the graph is pruned (every module's go.mod is not needed
 // to build), which is what lets this module build from a populated module cache
 // with GOPROXY=off.
@@ -137,8 +137,8 @@ require (
 	github.com/jeremyhahn/go-enclave v0.13.1-alpha // indirect
 	github.com/jeremyhahn/go-frost v0.3.1-alpha // indirect
 	github.com/jeremyhahn/go-objstore v0.9.2-alpha // indirect
-	github.com/jeremyhahn/go-qrdb v0.59.14-alpha // indirect
-	github.com/jeremyhahn/go-qrdb/sdk/go v0.59.14-alpha // indirect
+	github.com/jeremyhahn/go-qrdb v0.59.20-alpha // indirect
+	github.com/jeremyhahn/go-qrdb/sdk/go v0.59.20-alpha // indirect
 	github.com/jeremyhahn/go-quicraft v1.0.18-alpha // indirect
 	github.com/jeremyhahn/go-truststrap v0.7.1-alpha // indirect
 	github.com/jeremyhahn/go-xkms/sdk/go v0.70.12-alpha // indirect
@@ -178,7 +178,7 @@ require (
 	github.com/prometheus/common v0.74.0 // indirect
 	github.com/prometheus/procfs v0.23.0 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
-	github.com/quic-go/quic-go v0.66.0 // indirect; go-qrdb v0.59.14-alpha requires v0.66.0 (streamer.HTTPStream's one-value return)
+	github.com/quic-go/quic-go v0.67.0 // indirect; go-qrdb v0.59.20-alpha requires v0.66.0, and v0.67.0 keeps http3.HTTPStreamer's one-value HTTPStream() *Stream
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	github.com/ryanuber/go-glob v1.0.0 // indirect
 	github.com/sagikazarmark/locafero v0.12.0 // indirect
