@@ -1,10 +1,11 @@
 # Host SDK — command-line reference
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-12
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-Every verb and flag below is grepped from the corresponding `main.go`/`main.c`,
-not inferred. Build with `make sdk-build` (see `engineering.md`) or
+Every verb and flag below is taken from the corresponding `main.go`/`main.c`.
+`python3 scripts/cli-doc-check.py` fails when the `tfwctl` table and the code
+disagree. Build with `make sdk-build` (see `engineering.md`) or
 `go run ./cmd/<name>` from `sdk/go`.
 
 ## `tfwctl` — the reference client
@@ -18,8 +19,8 @@ tfwctl ports
 
 | `<port>` | Transport |
 |---|---|
-| a serial port path (`/dev/ttyACM0`, `COM3`) | opened at `-baud`; tfwctl waits `-boot-wait` for the BOOT event, then sends the command |
-| `tcp://<host>:<port>` | an Ethernet device: tfwctl **listens** on that address, the device's network-block endpoint (`netcfg set --endpoint`), and runs the command on the first device to connect within `-timeout`. Over Ethernet the device answers only `caps`, `app`, the attestation verbs and OTA staging. An address that is not `host:port` exits 1 |
+| a serial port path, as `tfwctl ports` lists it | opened at `-baud`; tfwctl waits `-boot-wait` for the BOOT event, then sends the command |
+| `tcp://<host>:<port>` | an Ethernet device: tfwctl **listens** on that address, the device's network-block endpoint (`netcfg set --endpoint`), and runs the command on the first device to connect within `-timeout`. Over Ethernet the device answers only `caps`, `app`, the attestation verbs and `ota-stage`, `ota-status`, `ota-activate` and `ota-confirm`. An address that is not `host:port` exits 1 |
 | `unix:<path>` | an emulator's UART on a Unix socket (QEMU `-serial unix:<path>,server=on`): tfwctl dials it within `-timeout` and talks to it as to a serial port, with `-boot-wait`. An empty path exits 1 |
 
 ### Flags
@@ -48,7 +49,7 @@ tfwctl ports
 | `timer` | `<pin> <0\|1> <duration>` | drives a pin to the given level; the **device** reverts it after `duration` (Go duration syntax, e.g. `5s`) |
 | `timer-cancel` | `<pin> [apply]` | cancels a pin's timer; `apply` drives the pin to the level it would have reverted to |
 | `timer-query` | `<pin>` | whether a timer is active, held level, remaining duration |
-| `ota-stage` | `<image>`, or `--activate[=now] --sig=<128 hex digits>\|--sig-file=<path> <image>` | stages the image file through `OTA_BEGIN`, `OTA_DATA` in `OTAChunk` pieces and `OTA_END`, then prints `OTA_STATUS`'s state and received count; tfwctl does not parse the image, the device gates it, and a refusal prints its status and exits non-zero. `--activate` then sends `OTA_ACTIVATE` mode 0 on the same connection before `OTA_STATUS`; `--activate=now` sends mode 1, prints `activated; the device resets now` and sends no frame after its reply: the one way on a board that resets on open (the Mega 2560); a progress line `ota-stage: <sent>/<total> bytes` goes to stderr. `--activate` needs the row key's authorization (as `ota-activate`), sent as `OTA_AUTH` before `OTA_ACTIVATE`; without one, or a signature without `--activate`, tfwctl sends nothing and exits 1 |
+| `ota-stage` | `<image>`, or `--activate[=now] --sig=<128 hex digits>\|--sig-file=<path> <image>` | stages the image file through `Device.Upload`: `OTA_BEGIN`, `OTA_DATA` in `OTAChunk` pieces (after a failed `OTA_DATA` it resumes from the count `OTA_STATUS` reports) and `OTA_END`, then prints `OTA_STATUS`'s state and received count; tfwctl does not parse the image, the device gates it, and a refusal prints its status and exits non-zero. `--activate` then sends `OTA_ACTIVATE` mode 0 on the same connection before `OTA_STATUS`; `--activate=now` sends mode 1, prints `activated; the device resets now` and sends no frame after its reply: the one way on a board that resets on open (the Mega 2560). A progress line `ota-stage: <sent>/<total> bytes` goes to stderr while the image is sent. `--activate` needs the row key's authorization (as `ota-activate`), sent as `OTA_AUTH` before `OTA_ACTIVATE`; without one, or a signature without `--activate`, tfwctl sends nothing and exits 1 |
 | `ota-status` | | `OTA_STATUS`: the staging session's state and received count, printed as `ota-stage` prints them. A board built without a stager answers device status 4, `TFW_ERR_UNKNOWN_CMD`: tfwctl prints `tfwctl: unknown command` on stderr and exits 1 |
 | `ota-activate` | `--sig=<128 hex digits>\|--sig-file=<path> [now]` | sends the row key's ES256 authorization (64 bytes r\|\|s; a file holds them raw or as hex; tfwctl signs nothing) as `OTA_AUTH`, then `OTA_ACTIVATE`: the staged, verified image is taken at the next reset (`activated; taken at the next reset`), or with `now` the device resets after its reply (`activated; the device resets now`); `--json` prints `activated` and `reset_now`. Without a signature tfwctl sends nothing and exits 1. A refusal prints `tfwctl: <error>` and exits 1; on a board that resets on open the session is gone and the device answers `TFW_ERR_BAD_STATE` |
 | `ota-confirm` | `--sig=<128 hex digits>\|--sig-file=<path>` | `OTA_AUTH` with the row key's authorization (as `ota-activate`), then `OTA_CONFIRM`: confirms the running trial image, which tfw-boot settles at the next reset; prints `confirmed; settled at the next reset` (`--json`: `confirmed`). Without a signature, or with any other argument, tfwctl sends nothing and exits 1; a device refusal prints `tfwctl: <error>` and exits 1 |
@@ -62,7 +63,7 @@ tfwctl ports
 | `notone` | `<pin>` | stops the pin's tone; prints `pin <n> tone off` (`--json`: `pin`) |
 | `pulse-in` | `<pin> <0\|1> <timeout>` | the width of one pulse at that level, waiting up to `timeout` (Go duration, e.g. `50ms`); prints `<width> us` (`--json`: `pin`, `us`) |
 | `pulse-capture` | `<pin> <0\|1> <max-edges> <timeout>` | up to `max-edges` (0-255) edge intervals from the first at that level; prints them in microseconds on one line, space separated (`--json`: `pin`, `edges_us`) |
-| `eeprom-read` | `<addr> <count>` | `count` (0-255) bytes from `addr`; prints them as hex (`--json`: `addr`, `hex`). On the Mega 2560 and 32U4 element tier a read below the reserved boundary, `0x140`, needs an `auth` session |
+| `eeprom-read` | `<addr> <count>` | `count` (0-255) bytes from `addr`; prints them as hex (`--json`: `addr`, `hex`). On the Mega 2560 and 32U4 element tier, and on the ESP32-P4 `hmac-p256` build, a read below the reserved boundary, `0x140`, needs an `auth` session |
 | `eeprom-write` | `<addr> <hex bytes>` | writes the bytes at `addr`; prints `wrote <n> bytes at 0x<addr>` (`--json`: `addr`, `bytes`) |
 | `i2c` | `<addr7> <hex\|-> <read-count>` | one transfer on the generic bus: writes the hex (`-` for none), then reads `read-count` bytes; prints them as hex (`--json`: `addr`, `hex`) |
 | `i2c-config` | `<clock hz>` | the generic bus's clock (it boots at 100 kHz); prints `i2c clock -> <hz> Hz` (`--json`: `hz`) |
@@ -104,11 +105,11 @@ expected, consumed before the first command is sent, and never printed.
 ### Examples
 
 ```sh
-tfwctl /dev/ttyUSB0 ping hello
-tfwctl -json /dev/ttyUSB0 caps
-tfwctl /dev/ttyUSB0 pin 13
-tfwctl /dev/ttyUSB0 timer 13 1 5s
-tfwctl -timeout 30s /dev/ttyUSB0 reset boot
+tfwctl <serial-port> ping hello
+tfwctl -json <serial-port> caps
+tfwctl <serial-port> pin 13
+tfwctl <serial-port> timer 13 1 5s
+tfwctl -timeout 30s <serial-port> reset boot
 tfwctl ports
 ```
 
@@ -116,32 +117,34 @@ tfwctl ports
 
 ```
 tfwprov [flags] <port>
+tfwprov --bake-eeprom|--bake-netblock [flags] --out FILE
+tfwprov --write-pubkey FILE --slot N <port>
 ```
 
-Exactly one of `-dry-run`, `-verify`, `-commit` is required, and `-config` is
-always required.
+| Mode | Takes |
+|---|---|
+| `--dry-run` | a port and `--config`: prints the plan, writes nothing |
+| `--verify` | a port and `--config`: reads the part back and compares it with the template |
+| `--commit` | a port, `--config` and `--yes-i-mean-it`: writes. **Irreversible** |
+| `--bake-eeprom`, `--bake-netblock` | no port, `--out FILE`: writes a `.eep` image (the platform block, the network block at `0x140`, or both) and touches no device; `--bake-eeprom` needs `--serial` |
+| `--write-pubkey FILE --slot N` | a port: writes a P-256 public key (raw 64-byte X\|\|Y or PEM) into an element slot |
 
-### Flags
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `-dry-run` | `false` | print the plan; write nothing |
-| `-verify` | `false` | read the part back and compare against the template |
-| `-commit` | `false` | write. **Irreversible.** Requires `-yes-i-mean-it` |
-| `-yes-i-mean-it` | `false` | required by `-commit` |
-| `-force` | `false` | **refused, not accepted** — deprecated alias for `-yes-i-mean-it`; passing it exits with an error |
-| `-config` | `""` | provisioning template path (see `engineering.md` for the format — it is not YAML despite the flag's own `-h` text) |
-| `-baud` | `115200` | serial baud rate |
-| `-timeout` | `30s` | how long to wait for a reply |
-| `-record` | `""` | the provisioning record, JSON: `-bake-eeprom` starts it with the serial as an RFC 9711 §4.2.1 `ueid`; `-commit`/`-verify` join the DeviceID point as an RFC 7800 §3.2 `cnf` JWK (RFC 7517, RFC 7518 §6.2.1). One device per file; another's is refused, never overwritten ([the provisioning record](../device-provisioning/cli.md#the-provisioning-record)) |
+Exactly one of `--dry-run`, `--verify` and `--commit` runs against a port, and
+each needs `--config`, a `key = value` template (see `sdk/go/templates`).
+`--force` is refused, not accepted: passing it exits with an error.
+`--record` keeps the provisioning record, one device per file
+([the provisioning record](../device-provisioning/cli.md#the-provisioning-record)).
+Every flag and its default: [the provisioning CLI](../device-provisioning/cli.md).
 
 ### Examples
 
+From `sdk/go`:
+
 ```sh
-tfwprov -dry-run  -config templates/atecc608a-dice.conf /dev/ttyUSB0
-tfwprov -commit   -config templates/atecc608a-dice.conf /dev/ttyUSB0 -yes-i-mean-it
-tfwprov -commit   -config templates/atecc608a-dice.conf -record device.json /dev/ttyUSB0 -yes-i-mean-it
-tfwprov -verify   -config templates/atecc608a-dice.conf /dev/ttyUSB0
+tfwprov -dry-run  -config templates/atecc608a-dice.conf <serial-port>
+tfwprov -commit   -config templates/atecc608a-dice.conf <serial-port> -yes-i-mean-it
+tfwprov -commit   -config templates/atecc608a-dice.conf -record device.json <serial-port> -yes-i-mean-it
+tfwprov -verify   -config templates/atecc608a-dice.conf <serial-port>
 ```
 
 Full procedure, ordering, and what each zone lock means: `docs/device-provisioning/user.md`.
@@ -156,13 +159,15 @@ Argument parsing is literal comparisons, not a flag library.
 | `tfwsim` | speaks the protocol on stdin/stdout |
 | `tfwsim --pty` | the same, on a pty whose path is printed to stderr — lets a serial client open it like a real device |
 | `tfwsim --eth` | also an Ethernet device: it dials the endpoint in its EEPROM network block over a host TCP socket and serves the Ethernet allow-list there, as an `ETH=1` image does (`tools/tfwsim/eth_socket.c`); the protocol stays on stdin/stdout or the pty for everything else. From a Go test, `tfwsim.StartElementEthernet` listens on a loopback port, writes that port into the block, starts the element-tier simulator with `--eth` and returns both links |
+| `tfwsim --uds HEX64` | the software tier only: plays a soft tfw-boot holding that UDS and hands off the CDI and DeviceID seed it derives. Without it the device is unprovisioned |
+| `tfwsim --boot-key FILE [--app-image FILE] [--boot-floor N]` | the software tier only: runs the real tfw-boot in front of the firmware (`tools/tfwsim/boot_host.c`). `FILE` is the 64-byte raw P-256 public key, X then Y; `--app-image` is the factory image, body then trailer; `--boot-floor` is the anti-rollback floor (default 0). A boot pass that ends in recovery ends tfwsim with exit status 3 |
 | `tfwsim --netcfg-addr` | prints the EEPROM address this build reads the network block at (`TFW_NETCFG_ADDR`, e.g. `0x0140`) and exits 0; `tfwsim.StartElementEthernet` asks it before writing the block |
 
 ```sh
 make tfwsim
 build/host/tfwsim --pty
 # in another shell, against the printed pty path:
-tfwctl /dev/pts/N ping hi
+tfwctl <pty-path> ping hi
 ```
 
 ### `tfwsim-atecc608a` — the element tier
@@ -172,7 +177,9 @@ tfwctl /dev/pts/N ping hi
 and provider, and `test/model/atecc608a.c` as the I2C bus. It takes `--pty` and
 the identity options below. A start with no options is a blank, unprovisioned
 part. An unknown option, a malformed value or an unreadable file exits with
-status 2 and a message; the software `tfwsim` accepts none of these options.
+status 2 and a message. The software `tfwsim` rejects `--eeprom`, `--eeprom-bin`,
+`--provision-element`, `--image-hash`, `--boot-tier` and `--no-element`; the
+element tier rejects the `--boot-key` options.
 
 | Option | Provides |
 |---|---|
@@ -180,6 +187,9 @@ status 2 and a message; the software `tfwsim` accepts none of these options.
 | `--eeprom-bin FILE` | the same, as a raw image from address 0 (at most the mock's 1024 bytes) |
 | `--provision-element` | the TEST DeviceID key in slot 0 (real P-256; private key = SHA-256 of `tfwsim-atecc608a TEST DeviceID key v1`) and a TEST UDS, seeded directly into the model |
 | `--image-hash HEX64` | an tfw-boot handoff block (FWHash and a non-zero CDI) for that SHA-256, built by `tfw_boot_handoff_build` |
+| `--boot-tier soft\|element` | the tier the handoff names; default `element` |
+| `--uds HEX64` | a soft tfw-boot's handoff, with the CDI and DeviceID seed derived from that UDS |
+| `--no-element` | no element fitted: the model NACKs every transfer, as an empty bus does |
 
 **Test identity only, never to be trusted**: the model does real P-256, so the
 evidence verifies, but its private key is derived from a published string and
@@ -191,7 +201,7 @@ Go tests should use `sdk/go/tfwsim` rather than launching it by hand.
 ### `tfwsim-prov` — the element tier as a provisioning jig image
 
 `make tfwsim-prov` builds `build/host/tfwsim-prov`: `tfwsim-atecc608a`'s object
-list plus `src/caps/provision.c` with `TFW_FEATURE_PROVISION=1`, as
+list plus `src/caps/provision.c` and `src/caps/provision_atecc.c` with `TFW_FEATURE_PROVISION=1`, as
 `PROVISION=1` selects them for a board, and `tools/tfwsim/reboot.c`. It takes
 the same options. Started without `--provision-element` its element is blank,
 so `tfwprov --commit` runs the real `PROV_*` sequence against the model. A

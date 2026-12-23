@@ -2,10 +2,13 @@
 
 > **Status: ACCEPTED** · Issue: [#6](../../../../issues/6)
 > · Scope: trusted-firmware (device side), go-xkms (challenge and finalize side),
-> go-trusted-platform (enrolment) · Last verified: 2026-10-16
+> go-trusted-platform (enrolment) · Last verified: 2026-12-23
 >
 > Option (c) is accepted. The device side is implemented: `ATTEST_CSR` (0x64,
-> `src/caps/csr.c`) and `sdk/go`'s `AttestCSR` (`sdk/go/attestcsr.go`).
+> `src/caps/csr.c`) and `sdk/go`'s `AttestCSR` (`sdk/go/attestcsr.go`). Among
+> the AVR boards only the ATmega2560's element tier builds `ATTEST_CSR`; the
+> ATmega328P and the ATmega32U4 set `TFW_FEATURE_ATTEST_CSR` to 0 in their
+> `board_profile.h`.
 >
 > **Amendment 1:** `K` is checked
 > against the provisioning record before the challenge is valid, and carried to
@@ -182,9 +185,11 @@ option below, not only (c).
 Something the host cannot write must say which key belongs to which device. That
 is the provisioning record.
 
-**What the provisioning record holds today.** `tfwprov` writes no structured
-record. The operator captures its stdout, and that capture is the record
-(`docs/device-provisioning/engineering.md`, "Observability"):
+**What the provisioning record holds.** `tfwprov --record <file>` writes a
+structured record (follow-up 6 below,
+[device-provisioning CLI](../device-provisioning/cli.md#the-provisioning-record)).
+Without it, the operator's capture of `tfwprov`'s stdout is the record
+([`../device-provisioning/engineering.md`](../device-provisioning/engineering.md#observability)):
 
 - `tfwprov --commit` prints the element's revision and 9-byte element serial,
   the zone lock states, and the DeviceID public key as `deviceid <hex X‖Y>`.
@@ -196,8 +201,7 @@ record. The operator captures its stdout, and that capture is the record
   `0x01` followed by the DeviceID, 17 bytes.
 
 So the two halves the verifier needs, the UEID and the DeviceID key, are both
-in the record. But no tool joins them, nothing signs them, and go-trusted-platform
-holds no copy yet. What makes the record trustworthy against a field host is
+in the record, and `--record` joins them. Nothing signs them. What makes the record trustworthy against a field host is
 where it is written: at the provisioning bench, under the physical-access
 assumption in `docs/device-provisioning/architecture.md`, "Trust boundaries".
 
@@ -400,7 +404,8 @@ plus one 32-byte value from the host, hashes the result itself, and signs.
    and returns the 64-byte signature, and the inputs to the CRI come from the
    calls that already exist (the alias certificate from `ATTEST_CERT(b)` carries
    the point, the UEID and the claims set). go-xkms's CSR builder, which owns
-   the profile, rebuilds the same 365 CRI bytes from those inputs, checks the
+   the profile, rebuilds the same CRI bytes from those inputs (365 under the
+   version 1 alias template, `TFW_ALIAS_CSR_CRI_LEN`), checks the
    signature against `K`, and DER-wraps `CertificationRequest { CRI,
    ecdsa-with-SHA256, signature }`. The ACME client runs that builder. If the
    builder produces a different CRI, the signature does not verify. The host
@@ -437,7 +442,8 @@ CertificationRequestInfo ::= SEQUENCE {
 Every byte is device-determined except the 32 bytes of `b`, which sit inside
 the `nonce` claim at a fixed offset. The preimage cannot be confused with the
 other two signed structures. The evidence frame starts `01`. The TBS starts
-`30 82 01 7B A0 03` and the CRI starts `30 82 01 69 02 01 00`. A DER parser reads
+`30 82 01 9B A0 03` and the CRI starts `30 82 01 69 02 01 00` (version 1
+templates, element root). A DER parser reads
 each as only what it is.
 
 **Cost (estimates; `size-check` must measure them)**
@@ -620,7 +626,7 @@ ways to close it:
    reports the alias-certificate bit clear, so go-trusted-platform can refuse
    cleanly. The 32U4 keeps `ATTEST` for runtime freshness.
 2. **Drop capabilities from the 32U4 element build.**
-   - Measured on the 328P (`docs/boards/attiny85.md`): 1-Wire ~942 B, I2C and
+   - Measured on the 328P: 1-Wire ~942 B, I2C and
      SPI commands ~770 B, PWM ~298 B. Tone is already off.
    - All of them together are about 2 010 B, still short of the 2.8–2.95 KB
      needed.
@@ -647,8 +653,10 @@ ways to close it:
   reproduces the 365-byte CRI). A mismatch between the two is a wire break,
   resolved by the two owners, never by regenerating either vector. The Go
   mirror in `sdk/go` pins only the `ATTEST_CSR` frame.
-- Enrolment through ACME needs an element tier with `ATTEST_CERT`: the 328P and
-  the 2560. The 32U4 is excluded unless the owner picks another path above.
+- Enrolment through ACME needs an element tier with `ATTEST_CERT` and
+  `ATTEST_CSR`: among the AVR boards, the 2560. The 328P builds without
+  `ATTEST_CSR` (resolved question 5). The 32U4 is excluded unless the owner
+  picks another path above.
 - go-xkms owns one more profile (the possession CSR), the builder that
   assembles it, and three finalize checks. It also owns a registry-anchored
   DICE verifier that checks the leaf's signature itself and an attested-SPKI field on
@@ -723,8 +731,8 @@ ways to close it:
    figures, docs and the threat-model update. It also records the 32U4 ruling
    in `boards/atmega32u4/board_profile.h` and the board docs. That includes
    replacing that file's stale 14 706 / 370-over figures with the measurements
-   in "The 32U4, honestly". On the 328P, with 330 bytes free, its `size-check`
-   decides resolved question 5.
+   in "The 32U4, honestly". On the 328P its `size-check` decided resolved
+   question 5.
 3. **trusted-firmware#31:** `sdk/go` `Device.AttestCSR`, **transport only**
    (Amendment 2): it sends `b` and returns the 64-byte signature. The point, the
    UEID and the claims set come from the existing calls. It has no CRI
@@ -774,7 +782,9 @@ ways to close it:
 4. **CSR output.** The device returns only the signature; the CRI is
    reconstructed on the host by go-xkms's CSR builder, not by `sdk/go`
    (Amendment 2).
-5. **The 328P.** Excluded if `size-check` shows it over budget.
+5. **The 328P.** Excluded: its element image with `ATTEST_CSR` on is over the
+   budget, so it builds with `TFW_FEATURE_ATTEST_CSR` 0
+   (`boards/atmega328p/board_profile.h`).
 6. **The identifier.** `permanent-identifier` whose value is the lowercase hex
    of the full UEID, `0x01 ‖ DeviceID`, 34 digits, as go-xkms#1441 profiles it
    and the firmware emits (Amendment 2).
