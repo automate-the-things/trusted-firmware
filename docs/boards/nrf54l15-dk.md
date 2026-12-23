@@ -93,10 +93,12 @@ The list keeps its slice numbers, which the rest of this page cites.
 3. **The first bench run** (needs hardware and the bench; ADR open question 7
    for the restore): `make board-record BOARD=nrf54l15-dk
    CM_PROBE_SERIAL=<serial>`, then `make boot-flash` and `make flash`, the
-   console on UARTE20, the wire protocol answered and the peripheral checks
-   above, following [`../cortex-m/README.md`](../cortex-m/README.md). No
+   console on UARTE20 and the peripheral checks above, following [`../cortex-m/README.md`](../cortex-m/README.md). No
    UICR, APPROTECT or KMU write, no erase, no recover. It updates "What is not
-   verified", proven by the factory record and the recorded session.
+   verified", proven by the factory record and the recorded session. The wire
+   protocol answering needs a tfw-boot with a pinned key, a signed
+   application and a platform block; no make goal builds these for this
+   board.
 4. **The enrolment transport** (owner decision, ADR open question 6, then
    go-trusted-platform's side): serial over the J-Link OB, a radio or an
    Ethernet add-on, as a driver under `src/hal/cortex-m/nrf54l/` with a host
