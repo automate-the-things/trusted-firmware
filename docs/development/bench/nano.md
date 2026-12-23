@@ -2,7 +2,7 @@
 
 > **Status: REFERENCE** · Last verified: 2026-12-23
 
-SPEC row: `ethernet-transport` (#7, item 79). The board is `boards/atmega328p/`.
+SPEC row: `ethernet-transport`. The board is `boards/atmega328p/`.
 
 The factory record for the bench Nano. It holds what the board gives without an ISP programmer, which is
 not enough. The record is finished, and the first write made, only once the
@@ -19,7 +19,7 @@ Nothing has been written to the Nano.
 | | Value | Where it came from |
 |---|---|---|
 | Signature | not read | needs ISP or a bootloader that answers |
-| Low, high, extended fuse | **not readable without ISP** | the ICSP header is not wired; the USBasp is on the Mega |
+| Low, high, extended fuse | **not readable without ISP** | no ISP read has answered; see [the bench change](#the-bench-change) |
 | Lock | **not readable without ISP** | the same |
 | Bootloader | **none answers** | below |
 
@@ -89,8 +89,8 @@ avrdude -c usbasp -P usb -p m328p -U flash:r:nano-flash-factory.bin:r \
 
 The 328P's 32 KB is within the USBasp's reach, unlike the Mega's upper half
 ([the Mega's page](mega2560.md#the-usbasp-cannot-see-the-low-128-kb)). The
-flash read is the resident image, the owner's dosing-controller sketch, which
-the owner has freed. It is recorded only so a restore can tell what was there.
+flash read is the resident image, a dosing-controller sketch that is free to
+erase. It is recorded only so a restore can tell what was there.
 
 ## The bench change
 
@@ -136,7 +136,7 @@ apart:
    if the USBasp's target-power jumper is on. An unpowered target also reads
    `0x000000`.
 
-The owner described two Arduinos, and two are on USB. By elimination the shield
+The bench has two Arduinos, and two are on USB. By elimination the shield
 board is the Mega and the ISP board is this Nano, which puts the bench in case 1.
 That is inferred, not measured.
 
@@ -148,7 +148,7 @@ clock, such as a blank chip.
 
 **No factory record.** Without an ISP signature the fuses, the lock byte and
 the flash cannot be read, so the factory values above stay as they were. The
-questions for the owner are in [the ISP route](../isp-route.md#the-bench-change-the-cabling-question).
+open questions are in [the ISP route](../isp-route.md#the-bench-change-the-cabling-question).
 
 **tfw-boot on this board, once the ISP read works.** `BOOT_SUPPORTED` in
 `mk/boot.mk` has one 328P row, `atmega328p:atecc608a:atecc608a:atecc608a:0:0`,

@@ -4,23 +4,24 @@
 
 SPEC row: `imx95`. The board is `boards/frdm-imx95-m7/`.
 
-The read-only factory record of one bench FRDM-IMX95-PRO. These boards become the HA HSM cluster, so nothing on them is programmed,
-fused, closed or written without the owner. A separate factory capture holds
+The read-only factory record of one bench FRDM-IMX95-PRO. These boards become the HA HSM cluster, so nothing on them is fused or
+closed. A separate factory capture holds
 the lifecycle, the SRK fuses, OP-TEE and the console baud; this record adds
 the reads that capture does not hold and checks the lifecycle against it. The record files stay on the bench host; their SHA-256
 sums are listed at the end. No serial number, UID, ECID, MAC or eMMC CID is
 written here.
 
-Nothing was written to the board: no `fuse prog`/`override`/`sense`, no
+Taking this record wrote nothing to the board: no `fuse prog`/`override`/`sense`, no
 `ahab_*` or `ele_message`, no `setenv`/`saveenv`, no `mmc` write, erase or
-partconf, no `ums`/`uuu`/`fastboot`, SW4 unchanged (eMMC).
+partconf, no `ums`/`uuu`/`fastboot`, SW4 unchanged (eMMC). The M7 image
+written later is under [Write and read-back](#3-write-and-read-back).
 
 | | |
 |---|---|
 | Board | NXP FRDM-IMX95-PRO, `fsl,frdm-imx95-pro`, board rev V3.3 (U-Boot `BOARD:`) |
 | SoC | i.MX9596 Rev 2.0 (B0), part MIMX9596XVZXNAC, A55 at 1800 MHz, extended industrial (-40 to 125 C) |
 | DRAM | 15.8 GiB LPDDR5 |
-| ELE lifecycle | `0x0010`, OEM Open (U-Boot `ele_info` LC `0x40010`, SM `ele info`); equals the CA capture |
+| ELE lifecycle | `0x0010`, OEM Open (U-Boot `ele_info` LC `0x40010`, SM `ele info`); equals the factory capture |
 | SRK hashes | OEM SRKH and PQC SRKH all zero: not fused, secure boot not enabled |
 | ELE firmware | 2.0.6, commit 09a9290a; SSSM state 4, TRNG state 0x3, CSAL state 0x2 |
 | System Manager | Build 896, commit 44f76dcb (16 Jun 2026), config `mx95frdm-pro`, mSel 0, 3 logical machines |
@@ -34,7 +35,7 @@ partconf, no `ums`/`uuu`/`fastboot`, SW4 unchanged (eMMC).
 ## Console note
 
 Before the record's first reboot the A55 console read cleanly only at 57600
-on the host (the CA's CH9114 note). After a Linux `reboot` it read cleanly
+on the host. After a Linux `reboot` it read cleanly
 at 115200, and every record after that is at 115200. Never send a serial
 break: it fires the Linux SysRq.
 
@@ -77,7 +78,7 @@ the record file.
 | RPMB | 4 MiB |
 
 The full eMMC backup is open: Ethernet is down and the USB transfer waits
-for the owner's cable (CA).
+for a USB cable.
 
 ## Record files (SHA-256)
 
@@ -155,7 +156,7 @@ cpu.r:    001: m7p => run-mode = RUN, slp-mode = RUN, vector = 0x00000000_000000
 Reading: the SM boots the M7 in its own logical machine (LM1) from the
 boot container at reset, with its vector at 0 (ITCM). Linux only attaches
 to it (`not under Linux Control`): the LM is not Linux's to stop, load or
-start, so the remoteproc path in the brief is closed on this SM
+start, so the remoteproc path is closed on this SM
 configuration (no remoteproc state change was tried). The M7 is controlled from the SM monitor (`lm`).
 
 ### 2. Build
@@ -182,7 +183,7 @@ built build/frdm-imx95-m7/soft/trusted-firmware.hex
 
 The M7 LM is booted only by the SM, from the M7 image in the eMMC boot
 container. Loading our image therefore needs one of: a boot container with
-our M7 image (an eMMC write, forbidden in this lane), the SM configuration
+our M7 image (an eMMC write), the SM configuration
 with the M7 under AP control (`mSel` 1, also set in the boot container), or a
 serial-download boot of a new container (boot-mode switches and a USB
 cable: a person at the bench). Each is an owner decision.
@@ -211,7 +212,7 @@ this board as configured.
 
 ## imx-boot with our M7 image
 
-The owner gives this board full write access as a dev board. Load the M7 image the non-volatile way, in the boot container
+This board is a dev board with full write access. Load the M7 image the non-volatile way, in the boot container
 (imx-boot) that the System Manager boots LM1 from.
 
 Plan, in order:
@@ -351,7 +352,7 @@ Manager (`HAL_PinctrlSetPinMux`), which owns the IOMUXC. The vendor image did
 that before the reset; a system reset returns the pads to their default, and
 the image of this run had no SCMI channel, so its LPUART3 drove no pad.
 
-### 5. Board state after this lane
+### 5. Board state after this run
 
 The eMMC boot container is imx-boot-m7.bin (our M7 image, silent); the
 board boots to Linux as before, the M7 runs our image. To return to the
