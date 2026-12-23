@@ -1,7 +1,6 @@
 # Application SDK — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
 
 ## Exported surface
 
@@ -75,8 +74,8 @@ Measured with avr-gcc 14.2.0 (Debian 13, binutils-avr 2.43.50, avr-libc 2.2.1),
 | atmega2560 | soft | 13290 flash / 765 RAM | 13290 flash / 765 RAM | 14016 flash / 776 RAM |
 | atmega2560 | atecc608a | 18366 flash / 989 RAM | 18366 flash / 989 RAM | 19088 flash / 1000 RAM |
 
-The `atmega328p` `soft` row is a record: the 328P is element-only now, and
-`CRYPTO=soft` is refused on it (`boards/atmega328p/profile.mk`).
+The `atmega328p` `soft` row is a recorded measurement: the 328P is
+element-only, and `CRYPTO=soft` is refused on it (`boards/atmega328p/profile.mk`).
 On the 328P's element-tier default the example application measures 16872 flash
 against the 16384 limit, so it does not fit; the `build` stage runs
 `app-firmware-check` with `BOARD=atmega2560` and `BOARD=mps2-an505`
@@ -288,8 +287,7 @@ override them.
 `TFW_APP_CONFIG_BASE` is `TFW_NETCFG_ADDR + TFW_NETCFG_LEN` (`0x160`, 352), the
 first byte above the network block. `[0x000, 0x140)` is the bootloader's, which
 `EEPROM_WRITE` refuses to touch, and `[0x140, 0x160)` is the network block,
-reserved on every image, Ethernet or not, so there is one map (#640, owner
-ruling 1234). A host writes the
+reserved on every image, Ethernet or not, so there is one map (#640). A host writes the
 region with `EEPROM_WRITE`, at the absolute addresses, so no command is new.
 The region is the application's by declaration only. A host that keeps other
 data in EEPROM keeps it outside the region.
