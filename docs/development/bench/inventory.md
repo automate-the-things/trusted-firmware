@@ -28,7 +28,7 @@ MCU-Link and no Atmel-ICE.
 
 | Board | Connected now | Probed | Flashed with our firmware | HIL passing |
 |---|---|---|---|---|
-| Arduino Mega 2560, the bench Mega (#7) | **At the bench, not attached** (no `2341:0042`) | Yes: signature `0x1E9801` through the stock bootloader, read only ([mega2560.md](mega2560.md#the-mega-on-main-e3a07e05), item 1); the Atmel-ICE ISP runs did not get past the signature read, and nothing was written ([mega2560.md](mega2560.md#the-atmel-ice-isp-run-347)) | Yes: `make flash BOARD=atmega2560 CRYPTO=soft`, main e3a07e05, the last write ([mega2560.md](mega2560.md#the-mega-on-main-e3a07e05), item 4) | **Passed, since regressed.** `make hw-test` 28 of 28 on main b0eab87 ([test-matrix.md](../../ethernet-transport/test-matrix.md#the-mega-on-main-b0eab87-2026-10-18)). Later: 41 of 45 `TestFirmware*` rows on main a0f9902a ([mega2560.md](mega2560.md#the-mega-reflashed-with-main-a0f9902as-image-52-item-9), item 3); 33 of 55 on main e3a07e05 ([mega2560.md](mega2560.md#the-mega-on-main-e3a07e05), item 5) |
+| Arduino Mega 2560, the bench Mega (#7) | **At the bench, not attached** (no `2341:0042`) | Yes: signature `0x1E9801` through the stock bootloader, read only ([mega2560.md](mega2560.md#the-mega-on-main-e3a07e05), item 1); the Atmel-ICE ISP runs did not get past the signature read, and nothing was written ([mega2560.md](mega2560.md#the-atmel-ice-isp-run-347)) | Yes: `make flash BOARD=atmega2560 CRYPTO=soft`, main e3a07e05, the last write ([mega2560.md](mega2560.md#the-mega-on-main-e3a07e05), item 4) | **Passed, since regressed.** `make hw-test` 28 of 28 on main b0eab87 ([test-matrix.md](../../ethernet-transport/test-matrix.md#the-mega-on-main-b0eab87)). Later: 41 of 45 `TestFirmware*` rows on main a0f9902a ([mega2560.md](mega2560.md#the-mega-reflashed-with-main-a0f9902as-image-52-item-9), item 3); 33 of 55 on main e3a07e05 ([mega2560.md](mega2560.md#the-mega-on-main-e3a07e05), item 5) |
 | Arduino Nano (ATmega328P, CH340) (#7, item 79) | **At the bench, not attached** (no CH340 `1a86:7523`, the Nano's adapter) ([nano.md](nano.md#the-bench-change)) | Partly: no bootloader answers, signature and fuses not read, they need ISP ([nano.md](nano.md#factory-values)) | No: nothing written ([nano.md](nano.md)) | Never run |
 | ESP32-P4 PoE board, row `esp32-p4` (#48) | WCH Single Serial `1a86:55d3` (CH343), the P4's adapter ([nano.md](nano.md#the-bench-change)) | Yes: `chip-id` ESP32-P4 revision v3.2 ([esp32-p4.md](esp32-p4.md#the-reads)), again in row 48's flash run ([esp32-p4.md](esp32-p4.md#row-48-flash-layer-0-boot-check-wire-over-ethernet), step 1) | Yes, several times; last row 48's image, `App version` `…-ge41807f7`, `CRYPTO=none`, layer 0 verified, no eFuse moved; the board is left on it ([esp32-p4.md](esp32-p4.md#row-48-the-wire-over-ethernet-on-vlan-101)) | `make hw-test`: never run. HIL-0's `wirecheck` (PING, CAPS, SYS_INFO, ATTEST refused on the none tier) passed in run 3 ([esp32-p4.md](esp32-p4.md#runs)) and in row 48's VLAN 101 run ([esp32-p4.md](esp32-p4.md#row-48-the-wire-over-ethernet-on-vlan-101), step 4) |
 | ESP32-C6, standalone | No record of its adapter; none of the IDs on the host is attributed to it | No record. The P4 board's on-board C6 is held in reset ([esp32-p4.md](esp32-p4.md#pins)) | No | Never run |
@@ -45,7 +45,7 @@ MCU-Link and no Atmel-ICE.
 
 **Confirmed working:** the Arduino Mega 2560 only, the one board with a
 passing `make hw-test`: 28 of 28 on main b0eab87
-([test-matrix.md](../../ethernet-transport/test-matrix.md#the-mega-on-main-b0eab87-2026-10-18)),
+([test-matrix.md](../../ethernet-transport/test-matrix.md#the-mega-on-main-b0eab87)),
 since regressed (33 of 55 on main e3a07e05,
 [mega2560.md](mega2560.md#the-mega-on-main-e3a07e05)). The ESP32-P4
 passes HIL-0's wire check but has never run `make hw-test`.
@@ -62,7 +62,7 @@ Raspberry Pi Pico 2 W only if it is not cabled: its connection is unconfirmed
 
 | Part | What it is for | Status source |
 |---|---|---|
-| USBasp clone | The ISP programmer for the AVR boards (#7) | At the bench, not attached. [isp-route.md](../isp-route.md#the-usbasp-path-taken-owner-2026-10-15); it cannot address the Mega's low 128 KB ([mega2560.md](mega2560.md#the-usbasp-cannot-see-the-low-128-kb)) |
+| USBasp clone | The ISP programmer for the AVR boards (#7) | At the bench, not attached. [isp-route.md](../isp-route.md#the-usbasp-path); it cannot address the Mega's low 128 KB ([mega2560.md](mega2560.md#the-usbasp-cannot-see-the-low-128-kb)) |
 | Atmel-ICE | The AVR debugger and ISP programmer for the Mega 2560 (ICSP); it reaches the whole ATmega2560 flash | Broken; its replacement is in To buy. Used on the Mega under #347; no run got past the signature read ([mega2560.md](mega2560.md#the-atmel-ice-isp-run-347)) |
 | SEGGER J-Link Ultra+ (commercial licence) | The ARM and RISC-V debug probe for the bench, SWD/JTAG: the FRDM-IMX95 Cortex-M cores, the nRF54L15, the ESP32-P4 (RISC-V) and the Pico 2 W | Attached to the bench host (`1366:0101`); probe-rs lists it as accessible. probe-rs and OpenOCD are installed, SEGGER software is not |
 
