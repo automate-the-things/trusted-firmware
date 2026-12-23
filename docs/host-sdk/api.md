@@ -1,6 +1,6 @@
 # Host SDK — Go API surface
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 What a consumer imports. Every exported symbol, with its signature and the
@@ -67,7 +67,7 @@ pty, or a `tfwsim` subprocess pipe, which is how the SDK's own tests run
 without hardware:
 
 ```go
-conn, err := serialport.Open("/dev/ttyUSB0", serialport.DefaultBaud)
+conn, err := serialport.Open(portPath, serialport.DefaultBaud) // a path serialport.List returned
 if err != nil {
     return err
 }
@@ -118,7 +118,7 @@ reaches for by task.
 ## Error handling
 
 Every method returns a typed error from `sdk/go/errors.go`. Match with
-`errors.As` for the fields, `errors.Is` against the five published sentinels
+`errors.As` for the fields, `errors.Is` against the five category sentinels
 (`tfw.ErrShortFrame`, `tfw.ErrBadCRC`, `tfw.ErrBadFormat`, `tfw.ErrPayloadTooLarge`,
 `tfw.ErrTimeout`) for the category. Full table: `engineering.md#error-semantics`.
 
@@ -142,7 +142,7 @@ deliberately different and must not be conflated (see `attest.go` and
 
 ## The auth session
 
-`AuthChallenge`/`AuthResponse` (issue #4) authenticate the HOST to an
+`AuthChallenge`/`AuthResponse` authenticate the HOST to an
 element-tier device — the opposite direction from attestation, which
 authenticates the device to a verifier. Custody of the operator private key
 belongs to whoever calls this SDK — typically `go-trusted-platform`, per L2
@@ -172,7 +172,7 @@ template format is internal to `cmd/tfwprov`, not part of this API.
 ## Exported symbols
 
 Every exported function, type, method, constant and variable of the three
-public packages, build-tag-gated files included, in `go doc` order. A row is
+public packages, in `go doc` order. A row is
 `pkg.Name`, or `pkg.Type.Method` for a method; a group of constants that share
 a type and a doc comment is one row. The contract is the first sentence of the
 doc comment, which is where to change it. `make sdk-lint` (through
@@ -438,7 +438,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `serialport.List` | `func List() ([]string, error)` | Returns the serial ports the system can see. |
 | `serialport.Open` | `func Open(path string, baud int) (io.ReadWriteCloser, error)` | Opens a serial port in 8N1 at the given baud. |
 
-### `tfwsim` (`sdk/go/tfwsim`, build tag `tfwsim`)
+### `tfwsim` (`sdk/go/tfwsim`)
 
 | Symbol | Signature | Contract |
 |---|---|---|

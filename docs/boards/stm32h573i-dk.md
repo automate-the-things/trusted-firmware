@@ -2,21 +2,19 @@
 
 > **Status: INFORMATIVE** · SPEC rows: `stm32h5`, `cortex-m` · Scope:
 > `boards/stm32h573i-dk/`, `src/hal/cortex-m/stm32h5/` and
-> `boot/hal/cortex-m/stm32h5/`, run on the board
-> 2026-11-17 (#535; see "Bench run") · Last verified: 2026-11-17
+> `boot/hal/cortex-m/stm32h5/` · Last verified: 2026-12-23
 >
-> A profile of a board on the bench and of the port's first slice (#14). The
-> board is built in CI, as `mps2-an505` is; the rows run on the bench on
-> 2026-11-17 are in "Bench run" and the "Feature matrix" below. Each value is cited to the vendor's source. A value that
+> A profile of the board and of its port. The board is built in CI, as
+> `mps2-an505` is; what ran on the board is in "Bench run" and the
+> "Feature matrix" below. Each value is cited to the vendor's source. A value that
 > could not be read from one is written **not confirmed**. The normative
 > contract the port follows is [`adding-a-board.md`](adding-a-board.md); the
 > decisions it follows are ADR #14
 > ([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md))
 > and ADR #15 ([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)).
 
-**ST's PDFs could still not be retrieved on 2026-10-20**: st.com refused every
-download. The port's values come instead from ST's own source code on GitHub,
-read at one commit each:
+ST's PDFs have not been read. The port's values come from ST's own source
+code on GitHub, read at one commit each:
 
 | Short name | Repository and commit | File |
 |---|---|---|
@@ -47,7 +45,7 @@ state is **not confirmed** and is named below where the port leans on it.
 | Ethernet PHY | **verified on the board 2026-11-17**: a Microchip LAN8742A at MDIO address 0, PHYID1 `0x0007`, PHYID2 `0xC131` (OUI bits `0x1F0`, model `0x13`, revision 1), read by the `ETH_PROBE=1` image's boot line `eth: phy addr=0 id=0007:C131 link=up`; commit 889bddc7, the ETH_PROBE application's sha256 `62c2b4efe540ad0fc412c4eed4e69371af91d78ec849366f3fcfb5f1063582fa` (`trusted-firmware.hex`), written signed in the bench image (see "Bench run"), whose packed sha256 is `38aadc621a5250e13e26b37392da77325b0280d068c9582122e2d9a1b5bc1dac`. RMII (SBS PMCR ETH_SEL_PHY = RMII), the MAC's clocks on, MDC at HCLK/42, 1.52 MHz; the pins PA1 REF_CLK, PA2 MDIO, PA7 CRS_DV, PC1 MDC, PC4 RXD0, PC5 RXD1, PG11 TX_EN, PG12 TXD1, PG13 TXD0, alternate function 11. `src/hal/cortex-m/stm32h5/hal_eth_mdio.c`; the decode host-tested by `test/unit/test_h5_eth_mdio.c`. The connector is an RJ45 on the board, cabled to the dev network | Pin data, the kit's board file (`PA1.Signal=ETH_REF_CLK` and the eight others, `ETH.MediaInterface=HAL_ETH_RMII_MODE`); CMSIS header: `ETH_BASE_NS`, `ETH_TypeDef` (`MACMDIOAR`, `MACMDIODR`), `ETH_MACMDIOAR_*`, `RCC_AHB1ENR_ETHEN`/`ETHTXEN`/`ETHRXEN`, `SBS_PMCR_ETH_SEL_PHY`; offsets **not confirmed** against RM0481 |
 | Ethernet link | **up, verified on the board 2026-11-17**: BMSR bit 2 set on the second read (the bit latches low), the same boot line | as above |
 | Ethernet frames | **verified on the board 2026-11-17**: the MAC and DMA in poll mode (`src/hal/cortex-m/stm32h5/hal_eth_mac.c`, four TX and four RX descriptors, 1536-byte buffers, the speed and duplex from the LAN8742A's PSCSR), host-tested by `test/unit/test_h5_eth_mac.c`; on the board the frames of a whole DHCP exchange went out and came in. Commit b0226d8f, the `ETH_MAC=1` application's sha256 `c3de81f3a65ba7260803ec2f3509b0dfcb7ec217440f3b24c8b4589c010d2f31` (`trusted-firmware.bin`), written signed in the bench image (see "Bench run"), whose packed sha256 is `26ba05ce4d03b41bb550cd5fa8b97b6ddcce0d9789b3f2c8386a97f600e1fa5d` (`.bin`) | RM0481 (the ETH MAC, MTL and DMA registers, the descriptor formats); LAN8742A data sheet (PSCSR) |
-| DHCP lease | **verified on the board 2026-11-17**: the same image printed `eth: dhcp bound` and the leased address on the console about 15.6 s after a debugger reset, 10 s of it tfw-boot's P-256 check; the address was on the dev network (VLAN 101) | as above |
+| DHCP lease | **verified on the board 2026-11-17**: the same image printed `eth: dhcp bound` and the leased address on the console about 15.6 s after a debugger reset, 10 s of it tfw-boot's P-256 check; the address was on the dev network | as above |
 | IP stack | **lwIP 2.2.1** (`STABLE-2_2_1_RELEASE`), NO_SYS raw API polled from the main loop, IPv4 with ARP, ICMP, UDP, TCP and DHCP, vendored unmodified under `third_party/lwip` (`VERSION` pins the commit and the tree hash); the options are `src/hal/cortex-m/stm32h5/lwipopts.h`; built only with `ETH_MAC=1` | [`../multi-arch/adr-stm32h5-ethernet.md`](../multi-arch/adr-stm32h5-ethernet.md) |
 | tfw-wire over TCP | **to re-run after fix-584k (outbound transport)**. Since #584's fix-584k the `ETH_MAC=1` image opens one outbound TCP connection to the endpoint (peer and port) in its network block and listens on nothing (lwIP raw API, `hal_eth_wire_tcp.c`); a refused or dropped connection is redialled after 1 s, the wait doubling per refusal up to 16 s, the block read again each time, and the netif reconciled with it before the dial; `make hw-test PORT=tcp-listen:<host-port>` accepts that connection (below). Its address, mask, gateway and MAC come from the network block (`src/net/netcfg.c`); DHCP runs only when the block's DHCP flag is set; the UID-derived, locally administered MAC is used only while the block's MAC is all zero; with no valid block the device stays off the network and serves the UART. Host-tested by `test/unit/test_h5_wire_connect.c` and `test/unit/test_h5_netif.c`. The 2026-11-17 verification (#582) was of the earlier inbound listener on port 21574, one connection at a time, a new one replacing the held one; `hal_eth_wire.c` serves it and the UART to the one transport, replies on the wire the request came on, events on the UART. Commit 1cf43fdf; the P4's row set passes over `PORT=tcp:<board>:21574` but for the boot-event row (see the feature matrix) | `src/hal/cortex-m/stm32h5/hal_eth_wire.h` |
 | Other radios | a Wi-Fi module | UM3143, introduction |
@@ -62,7 +60,7 @@ What `boards/stm32h573i-dk/` and `src/hal/cortex-m/stm32h5/` set, and why.
 | Memory map | tfw-boot 32 KiB at `0x08000000`; the application slot 128 KiB at `0x08008000`; the platform block in bank 1's last sector, 8 KiB at `0x080FE000`; the application's EEPROM in bank 2's last sector, 8 KiB at `0x081FE000`; `.data`, `.bss`, the stack, the reset marker and the handoff block in SRAM1, the handoff block at its top | `boards/stm32h573i-dk/profile.mk`, `board_profile.h`; sector size from the CMSIS header |
 | Clock | the HSI, 64 MHz, with its divider HSIDIV forced to 1 and every bus prescaler at 1, so `TFW_CM_CPU_HZ` is 64 MHz. Three flash wait states, the VOS3 table's for 64 MHz, written before the divider | HAL: `stm32h5xx_hal_rcc.c` (the reset clock), `stm32h5xx_ll_utils.c` (the VOS3 latency table); CMSIS `system_stm32h5xx.c` (`SystemInit` clears HSIDIV) |
 | Console divisor | USART1's kernel clock at reset is PCLK2, so BRR is 64 MHz over the rate: 556 at 115200 baud | HAL: `stm32h5xx_hal_rcc.c`; `tfw_h5_usart_brr` in `src/hal/cortex-m/stm32h5/h5_calc.h` |
-| Console interrupt | USART1 is interrupt 58, so the port's vector table holds 64 external interrupts | CMSIS header: `USART1_IRQn` |
+| Console interrupt | USART1 is interrupt 58 (`TFW_H5_USART1_IRQ`, `src/hal/cortex-m/stm32h5/soc_regs.h`); the shared Cortex-M vector table holds 80 external interrupts (`TFW_CM_IRQ_COUNT`, `src/hal/cortex-m/hal_early.c`) | CMSIS header: `USART1_IRQn` |
 | Watchdog | the IWDG on the LSI, 32 kHz typical, a 4 s period (prescaler /32, reload 3999). It cannot be stopped once started, so an image's reset handler pets it rather than disarming it | HAL: `stm32h5xx_hal_conf_template.h` (`LSI_VALUE`); the LSI's spread and the IWDG's state across a system reset are **not confirmed** against RM0481 |
 | I2C | **verified on the board 2026-11-17**: `make firmware BOARD=stm32h573i-dk I2C=1`, commit c97a2728, image sha256 `1d89e98b03f1996af0d82cd7ed719226f49c5927e7adee1f42f7c567dc68d228`; CAPS lists `i2c`, a read at 0x50, 0x3C and 0x68 and a write at 0x50 answer NACK on the bare bus, `i2c-config 400000` is taken and the link answers after. No element was on the bus, so no ACK path ran: I2C4, SCL PB8 and SDA PB9, alternate function 6, open drain with the pull-up on, the bus ST's BSP drives. That these pins reach the Arduino header's SCL/SDA is **not confirmed** against UM3143. A polled master (`src/hal/cortex-m/stm32h5/hal_bus.c`): START, address, data, a repeated START into a read, and a software STOP on every return that reached the bus; a NACK on the address or a byte is `TFW_ERR_NACK`, a bus that stays busy or a flag that never comes is `TFW_ERR_TIMEOUT`. The kernel clock is PCLK3, 64 MHz; TIMINGR is `0x60702729` at 100 kHz and `0x10A11626` at 400 kHz, the analog filter on. Off by default (`I2C ?= 0`); the `soft:I2C=1` row builds it. SPI and 1-Wire refuse with `TFW_ERR_UNSUPPORTED`. Tested against a register model, `test/unit/test_stm32h5_i2c.c`; no element has been on the bus | BSP: `stm32h573i_discovery_bus.h` (`BUS_I2C4`, `BUS_I2C4_SCL_PIN`, `BUS_I2C4_SDA_PIN`, `BUS_I2C4_SCL_AF`, `BUS_I2C4_SDA_AF`), `stm32h573i_discovery_bus.c` (`I2C4_MspInit`, `I2C_GetTiming` and its `I2C_Charac` table, which gives both TIMINGR values for 64 MHz); CMSIS header: `I2C4_BASE_NS`, `I2C_TypeDef`, `I2C_CR1_*`, `I2C_CR2_*`, `I2C_ISR_*`, `I2C_ICR_*`, `RCC_APB3ENR_I2C4EN`, `GPIO_TypeDef`; HAL: `stm32h5xx_hal_gpio_ex.h` (`GPIO_AF6_I2C4`), `stm32h5xx_ll_rcc.h` (`LL_RCC_I2C4_CLKSOURCE_PCLK3`), `stm32h5xx_hal_i2c.c` (`I2C_IsErrorOccurred`, the STOP after a NACK), `stm32h5xx_ll_i2c.h` |
 | Writing the board | **verified on the board 2026-11-17** with pyOCD (`CM_FLASH_TOOL=pyocd CM_PROBE_TARGET=stm32h573iikxq`, pack Keil.STM32H5xx_DFP 2.3.1): `make board-record` read the whole 2 MB and its sha256 file checks; `make boot-flash` and `make flash` read back equal after commit c97a2728, which halts the core before pyOCD's read-back (a running core read back zeros). pyOCD's record holds no option bytes (its extra file is empty). STM32CubeProgrammer was not used. The STM32CubeProgrammer path: CLI (`STM32_Programmer_CLI`, ST UM2237) over the STLINK-V3EC. `make board-record BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>` reads the whole 2 MB flash at `0x08000000` and the option bytes (`-ob displ`); `make flash` and `make boot-flash` refuse until that record exists; `make board-restore` with `BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` writes it back and compares. No option-byte write, RDP or TrustZone change, ever. Steps: [`../cortex-m/README.md`](../cortex-m/README.md) | `mk/arch/cortex-m.mk`, `boards/stm32h573i-dk/profile.mk` |
@@ -123,8 +121,7 @@ reads at or near zero. The "after high" count is a held charge, not a known
 voltage, so it shows only that a high level reads high.
 
 **Not run: a known voltage on each of A0 to A5** reading as the expected
-count (no source wired on the bench; issue to file: wire a divider or the
-3V3/GND header pins to A0 to A5 and record the counts). `adc-ref internal`
+count (no source wired on the bench). `adc-ref internal`
 is refused on this build, so VREFINT cannot stand in for it. Also not
 confirmed against RM0481 and DS14121: the ADC's highest clock and so the
 divider; the calibration's length; that 640.5 cycles is the sample time a
@@ -167,9 +164,9 @@ mass-erased.
 
 | Row | 2026-11-17 | Evidence |
 |---|---|---|
-| CAPS | **pass** | `tfwctl caps`: board id `0x43`, root of trust software (`TFW_CRYPTO_SOFTWARE`, as the tier states), algorithms `ecdsa-p256-sha256`; ping answers. `make hw-test` could not run its CAPS row: the harness has no pin facts for `stm32h573i-dk` (`peerBoards`) |
+| CAPS | **pass** | `tfwctl caps`: board id `0x43`, root of trust software (`TFW_CRYPTO_SOFTWARE`, as the tier states), algorithms `ecdsa-p256-sha256`; ping answers. `make hw-test` was not run on this image |
 | PKA start (INITOK) | **fail, fixed in #544** | RCC_AHB2ENR's HASHEN, RNGEN and PKAEN set and PKA CR EN 1, but SR stayed 0: with the RNG's bus clock alone the PKA never reached INITOK, so every sign and verify answered from the soft code. With RCC_CR HSI48ON set and HSI48RDY up, INITOK rose at EN. The provider now starts the HSI48 first (`tfw_h5_hsi48_start`); with it, after boot RCC_CR shows HSI48RDY and PKA SR INITOK 1 |
-| verify (PKA ECDSA P-256) | **not run** | no command of the unprovisioned image reaches `verify_operator` or `verify_image` (the attestation commands refuse unprovisioned, OTA is off in this build), and `make hw-test` has no row for this board |
+| verify (PKA ECDSA P-256) | **not run** | no command of the unprovisioned image reaches `verify_operator` or `verify_image` (the attestation commands refuse unprovisioned, OTA is off in this build), and no `make hw-test` row reaches them |
 | hash (HASH SHA-256) | **not run** | the same: no command of this image reaches `tfw_crypto_sha256` unprovisioned. HASH SR read `0x00110001` and CR 0 after boot: the peripheral is clocked and idle |
 | PKA error flags, poll bound | **not observed** | no PKA operation ran on the kit |
 
@@ -205,17 +202,15 @@ read-back fix), TrustZone off (OPTSR2 TZEN `0xC3`, the factory state), no
 option byte written. The board's factory record was taken first, kept on the
 bench node, not in the repository.
 
-- **Main as it is leaves the board silent.** `make boot-flash` then `make
+- **The plain build leaves the board silent.** `make boot-flash` then `make
   flash` write and read back equal, but tfw-boot has no platform block and no
-  pinned key, so it halts before the application. Main had no provisioning
-  step for a Cortex-M silicon board then. **Answered on main** for the
-  bench: `make cortex-m-dk-image BOARD=stm32h573i-dk`
-  (`mk/arch/cortex-m-targets.mk`, with `cortex-m-dk-sign`) builds the signed
-  set, tfw-boot with the bench key pinned, the signed application and the
-  platform block, packed for `make boot-flash BOOT_FLASH_HEX=`; it ran on the
-  board 2026-11-20 (the attestation row below). **Still open, host side:**
-  `make boot-flash` then `make flash` of the plain build still write no
-  pinned key and no platform block, so that path still halts.
+  pinned key, so it halts before the application. `make cortex-m-dk-image
+  BOARD=stm32h573i-dk` (`mk/arch/cortex-m-targets.mk`, with
+  `cortex-m-dk-sign`) builds the signed set: tfw-boot with the bench key
+  pinned, the signed application and the platform block, packed for `make
+  boot-flash BOOT_FLASH_HEX=`; it ran on the board (the attestation row
+  below). The plain `make boot-flash` then `make flash` path still writes no
+  pinned key and no platform block, so it still halts.
 - **The bench image.** The QEMU integration's signer
   (`test/integration/cortex-m/cm_image.c`), built for this board with its load
   addresses on the compiler line, pins a P-256 key in tfw-boot, signs the
@@ -235,19 +230,17 @@ bench node, not in the repository.
   BOOT_FLASH_HEX=`. After a debugger reset the console printed the `eth:` line,
   then the boot frame.
 - **The rows were driven with `tfwctl`.** `make hw-test BOARD=stm32h573i-dk`
-  cannot run here: the board has no row list (`boardImages`) and no pin facts
-  (`peerBoards`), and its DTR reset does not reset the board through the
-  ST-LINK VCOM, so its ping gets no reply. **Answered on main:** the DK
-  has its row list (`boardImages["stm32h573i-dk"]` in
+  did not run in this run: the board then had no row list and no pin facts,
+  and the DTR reset does not reset the board through the ST-LINK VCOM. The DK
+  now has its row list (`boardImages["stm32h573i-dk"]` in
   `sdk/go/cmd/tfwctl/e2e_rows_test.go`) and its pin facts
   (`peerBoards["stm32h573i-dk"]` in `e2e_pins_test.go`), and the reset goes
   through the probe with `HW_RESET='cmd:pyocd reset ...'`, not the VCOM's
-  DTR; the rows in\n  "Feature matrix: the hw-test rows" ran that way on the board.
+  DTR; the rows in "Feature matrix: the hw-test rows" ran that way.
 - CAPS: protocol 2.0, board id 0x43, 13 pins, 8 schedule slots, max payload 64,
   root of trust software, features gpio sched analog pwm tone pulse eeprom
   attest (and i2c on the `I2C=1` image), ecdsa-p256-sha256. `SYS` gives the
-  last reset as unknown, after a debugger reset too. **The observation
-  still holds on main, by design:** `tfw_cm_soc_reset_cause`
+  last reset as unknown, after a debugger reset too. This is by design: `tfw_cm_soc_reset_cause`
   (`src/hal/cortex-m/stm32h5/hal_soc.c`) decodes RCC_RSR through
   `tfw_h5_reset_decode` (`soc_reset.c`), which reports SFTRSTF as software
   only behind the firmware's reset-request mark; a debugger's SYSRESETREQ
@@ -257,7 +250,6 @@ bench node, not in the repository.
   `test/unit/test_stm32h5_soc.c`). A pin reset alone (PINRSTF) decodes as
   external, BORRSTF as power-on and the watchdog flags as the watchdog;
   `peerBoards["stm32h573i-dk"]` expects unknown after the probe's reset.
-  Not run on the board since: nothing is open.
 
 ## TF-M bench run (slice 9)
 
@@ -306,8 +298,7 @@ What the run shows and what it does not:
 ## Feature matrix
 
 One line per `docs/SPEC.md` row that names this board; each claim is
-verified (date, evidence), fails (what, and whether main has answered it
-or it is still open) or owner (a write
+verified (date, evidence), fails (what, and whether it is still open) or owner (a write
 CA 583 forbids: option bytes or provisioning).
 
 **`stm32h5`**
@@ -327,7 +318,7 @@ CA 583 forbids: option bytes or provisioning).
 - GPIO: verified 2026-11-17, pin levels read through `PULSE_IN` and `read`.
 - ADC, A0 to A5: verified 2026-11-17 at levels the board sets itself (a pin
   driven low reads 0 to 19 counts, driven high reads high); a known voltage is
-  not run, none wired (issue to file).
+  not run, none wired.
 - tfw-boot's flash writes: not runnable, no OTA row for this board; the shared
   sequence ran from the application's EEPROM.
 - Cortex-M33 with TrustZone: owner (TZEN is an option byte; CA 583).
@@ -448,9 +439,7 @@ CA 583 forbids: option bytes or provisioning).
     (`eth: dhcp bound` after each row's reset). Cause: the lane container's
     only interface is on the Docker bridge, with no published port and no
     dev-VLAN address, so the network block names no endpoint the board
-    can reach. Not a firmware result; host networking was not changed. The
-    issue naming the gap is for the coordinator to file (the lane's `gh`
-    has no login). To re-run from a listener on the dev VLAN.
+    can reach. Not a firmware result. To re-run from a listener on the dev network.
 - Enrolling over Ethernet: CAPS and the attestation refusals verified over
   TCP 2026-11-17 (above); attestation itself is owner (provisioning; CA 583).
 
@@ -461,15 +450,15 @@ CA 583 forbids: option bytes or provisioning).
   was not used.
 - tfw-boot verifies a P-256 signature in software and boots the firmware:
   verified 2026-11-17, the bench image (above).
-- A boot of the main image without a provisioning step: fails, tfw-boot halts
-  silently. Answered on main for the bench by `make cortex-m-dk-image`
-  (signed set with the bench key, run on the board 2026-11-20); still open,
-  host side: the plain `make boot-flash` and `make flash` path writes no key
+- A boot of the plain image without a provisioning step: fails, tfw-boot
+  halts silently. `make cortex-m-dk-image` builds the signed set with the
+  bench key (run on the board 2026-11-20); still open, host side: the plain `make boot-flash` and `make flash` path writes no key
   and no platform block.
 - `make hw-test` on the board: failed 2026-11-17, no row list, no pin facts,
-  no reset through the VCOM. Answered on main: `boardImages` and
+  no reset through the VCOM. Now `boardImages` and
   `peerBoards` carry `stm32h573i-dk` (`sdk/go/cmd/tfwctl/e2e_rows_test.go`,
-  `e2e_pins_test.go`) and the reset is the probe's (`HW_RESET`); the rows in\n  "Feature matrix: the hw-test rows" ran that way.
+  `e2e_pins_test.go`) and the reset is the probe's (`HW_RESET`); the rows in
+  "Feature matrix: the hw-test rows" ran that way.
 - No option-byte, protection, lock, OTP or fuse operation: verified, none run.
 
 **`ota`**
@@ -603,7 +592,7 @@ HW_TEST_RUN='^TestFirmware<Row>$'`. The board is left on this image, so the
 Apart from the hw-test rows above, the bench run (2026-11-17) checked the console, the timers' clock ratio to
 SysTick (the absolute 64 MHz is pending a scope or counter), the PWM, the tone, the pulse timing, the EEPROM, the I2C NACK path and the ADC on A0 to A5 at
 levels the board sets itself (see the ADC section); not a known voltage on the
-ADC (none wired; issue to file), the watchdog's period or tfw-boot's own flash writes. Of the
+ADC (none wired), the watchdog's period or tfw-boot's own flash writes. Of the
 `CRYPTO=stm32h5` image only CAPS and the PKA start have run on the board
 ("Hardware crypto on the kit"). The port's register
 values are ST's source code, not RM0481. The rest of the
