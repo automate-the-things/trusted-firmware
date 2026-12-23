@@ -1,8 +1,9 @@
 # Testing
 
-> **Status: INFORMATIVE** · Scope: `make ci`, `make bench-check` · Last verified: 2026-12-23
-> How this firmware is tested, what each tier can and cannot catch, and why the
-> tiers are separate.
+> **Status: NORMATIVE** · Scope: `make ci`, `make bench-check` · Last verified: 2026-12-23
+
+How this firmware is tested, what each tier can and cannot catch, and why the
+tiers are separate.
 
 Everything the gate runs needs **no hardware attached**. A bench Arduino is for
 bring-up and for `make hw-test` (below), never for a gate.
@@ -112,8 +113,7 @@ not the wait.
 
 In the simavr harnesses the form is `run_until(done, budget)`, and
 `wait_for(done, budget, what)` where an expired bound fails the row. Each
-budget is the step count of the fixed wait it replaced, so no row got slower
-(#163). `send()` puts each byte in once the device has read the one before it.
+budget is the step count of the fixed wait it replaced (#163). `send()` puts each byte in once the device has read the one before it.
 Two fixed paces stay in `boot_harness.c` because they are not waits:
 
 - the junk stream's one byte per character time, because that rate is the
@@ -133,11 +133,10 @@ A call split across lines (`delay`, then any blank or comment-only lines, then
 `(10)`) is still a call, reported at the line of the name. Comment lines are skipped, and `_delay_us`, the bus-timing primitive behind
 `tfw_hal_delay_us`, stays allowed.
 
-### Exemptions proposed to the owner
+### Exemptions proposed, not granted
 
 In these places the elapsed time is what is under test, so the fixed interval
-is the stimulus, not a wait. They are proposed, not granted: #163 decision 4
-has no answer yet.
+is the stimulus, not a wait. They wait on #163 decision 4.
 
 | Site | Interval | Why it is fixed |
 |---|---|---|
