@@ -1,6 +1,6 @@
 # Cortex-M
 
-> **Status: DRAFT** · Issue: #161 · SPEC row: `cortex-m` (in progress) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
 
 The Cortex-M architecture ports: Cortex-M7 and Cortex-M33 first. Each is a HAL
 and boot-HAL port under `src/hal/cortex-m/` and `boot/hal/cortex-m/`, and boards
@@ -10,7 +10,7 @@ are data. The generic port runs on QEMU's `mps2-an505` and `mps2-an500`
 | Document | What it covers |
 |---|---|
 | [`architecture.md`](architecture.md) | the generic port and the board as data: the three layers, the memory map, placement, the boot flow, what tfw-boot verifies, the trust boundaries |
-| [`api.md`](api.md) | the HAL functions the port implements, those it leaves to a later slice, and tfw-boot's hardware layer |
+| [`api.md`](api.md) | the HAL functions the port implements, those it does not implement yet, and tfw-boot's hardware layer |
 | [`user.md`](user.md) | building for QEMU `mps2-an505` and `mps2-an500`, and running `make integration-test-cortex-m` and `make integration-test-cortex-m-wire` |
 | [`engineering.md`](engineering.md) | files, invariants, the toolchain, `lint-arch-leak`, the `progmem.h` far reads, the tests, and the open owner questions |
 | [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md) | **ACCEPTED**: the i.MX 95 Cortex-M7 as the reference part, checked against the STM32H573I-DK and the nRF54L15-DK; QEMU `mps2-an505` as the CI target; the HAL mapping, toolchain, budgets and boot chain |
@@ -76,7 +76,7 @@ row is `soft:I2C=1` alone. The SBCon has
 no select, so neither pin table changes. 1-Wire is the same `hal_bus.c`,
 bit-banged on GPIO block 0 bit 0 as pin 3 in the `ONEWIRE=1` row (below); any
 other pin is `TFW_ERR_RANGE`. `test/unit/test_mps2_bus.c` runs the master against a
-simulated bus and device in `make host-test`. The QEMU I2C wire row (s14)
+simulated bus and device in `make host-test`. The QEMU I2C wire row
 boots each board's soft image with `I2C=1` and runs `TestQEMUI2CXfer`
 (`sdk/go/cmd/tfwctl/i2c_qemu_test.go`): `mps2.c` and `mps2-tz.c` attach no
 device to the SBCon's bus, so `hw/i2c/bitbang_i2c.c`'s address byte finds
@@ -112,7 +112,7 @@ default and 1 with `SPI=1` (`TFW_CM_SPI` in the board profile, `SPI` in
 `SPI_XFER` on pin 2 from `src/caps/bus.c` to a modelled device. QEMU's
 `mps2-tz.c` puts a PL022 at `0x4020a000` ([ADR #14](adr-reference-part-and-emulation.md),
 "Peripherals") and `mps2.c` the AN500's at `0x40026000`, with MISC at
-`+0x4c` in `mps2-fpgaio.c` (s13). The QEMU SPI wire row (s13) runs
+`+0x4c` in `mps2-fpgaio.c`. The QEMU SPI wire row runs
 `TestQEMUSPIXfer` on both boards: every byte reads back `0x00`, and pin 0 is
 refused as `TFW_ERR_BAD_PIN`.
 
@@ -432,7 +432,7 @@ only the blobs it loaded from the ELF or raw images. The code bank is 4 MiB
 on both boards (SSRAM-1 and -2 at `0x38000000` on AN505, `hw/arm/mps2-tz.c`;
 SSRAM1 at `0` on AN500, `hw/arm/mps2.c`), and the images use 160 KiB of it.
 The rest keeps what was written into it across a reset. It is lost only when
-QEMU itself is restarted. The platform block already lives in that remainder
+QEMU itself is restarted. The platform block lives in that remainder
 (`TFW_CM_PLATFORM_BASE`), and the store does too:
 
 | Board | Base | Size | Layout (offsets) |
