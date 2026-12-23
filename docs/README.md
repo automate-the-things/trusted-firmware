@@ -40,7 +40,7 @@ Where trusted-firmware sits in the stack and how the projects above reach a devi
 | [`esp32-p4/`](esp32-p4/engineering.md) | the `esp32-p4` row, requirement by requirement, against the code (#48); its design is in `multi-arch/` |
 | [`multi-arch/`](multi-arch/architecture.md) | the architecture ports beyond AVR, the onboarding ADRs of each part, and the ESP32-P4 and i.MX 95 designs |
 | [`manifest-device-layers/`](manifest-device-layers/engineering.md) | the evidence that names each measured layer of the device and its root type (#1555) |
-| [`optee-trustzone/`](optee-trustzone/README.md) | the OP-TEE trusted applications on TrustZone-A: `SEAL`/`UNSEAL` and the vault TA (#1389) |
+| [`optee-trustzone/`](optee-trustzone/architecture.md) | the OP-TEE trusted applications on TrustZone-A: `SEAL`/`UNSEAL` and the vault TA (#1389) |
 | [`public-surface-stability/`](public-surface-stability/engineering.md) | every public surface (wire protocol, SDK and `tfwctl`, image trailer and manifest, provisioning record, persistent layouts, attestation evidence), its version source and its compatibility guard (#1547) |
 
 Cross-cutting material that belongs to no single feature:
