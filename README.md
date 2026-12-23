@@ -14,11 +14,7 @@ hardware, and integration with go-trusted-platform so a platform can attest a
 device, enforce policy on it and enroll it into a fleet. One ANSI C codebase,
 small enough for the AVR-8 family and testable without hardware.
 
-- What the project builds, row by row: [docs/SPEC.md](docs/SPEC.md)
-- The order the rows are built in: [ROADMAP.md](ROADMAP.md)
-- Every feature's documents: [docs/README.md](docs/README.md)
-
-## What it is
+## Features
 
 The firmware exposes primitives — GPIO, the pin scheduler, ADC, PWM, EEPROM,
 I²C, SPI, 1-Wire — and decodes no sensors. A sensor protocol such as DHT22 is
@@ -58,17 +54,30 @@ Each board is a directory under `boards/` (`profile.mk`, `board_profile.h`,
 `tfwctl` takes a serial port, `tcp://host:port` for an Ethernet device, or
 `unix:<path>` for an emulator's UART on a Unix socket.
 
+## Install
+
+The host SDK and its commands are Go modules:
+
+```sh
+go get github.com/jeremyhahn/trusted-firmware/sdk/go
+go install github.com/jeremyhahn/trusted-firmware/sdk/go/cmd/tfwctl@latest
+go install github.com/jeremyhahn/trusted-firmware/sdk/go/cmd/tfwprov@latest
+```
+
+The firmware is built from this repository; Docker supplies every toolchain.
+
 ## Quick start
 
 ```sh
 make docker-build      # the toolchain images: avr-gcc, arm-none-eabi-gcc, simavr, QEMU, Go, the linters; ESP-IDF
 make docker-ci         # everything the gate requires
-make firmware          # build for BOARD (default atmega328p)
+make docker-firmware   # build for BOARD (default atmega328p) in the toolchain image
 make flash             # write it to a board on AVRDUDE_PORT
 ```
 
-Nothing above needs a toolchain on your machine, and nothing but `flash`
-needs a board.
+Only `flash` needs a board, and it runs on your machine: it calls the
+board's flasher (`avrdude` on AVR) there, and builds the image there with
+the host's toolchain when it is missing (`make firmware` is that host build).
 
 ```sh
 make tfwsim             # the firmware, compiled for the host
@@ -76,7 +85,17 @@ make tfwsim-atecc608a   # the same with the ATECC608A driver: DICE evidence, no 
 cd sdk/go && go run ./cmd/tfwctl <port> caps   # a serial port, tcp://host:port, or unix:<path>
 ```
 
-## How it is tested without hardware
+## Documentation
+
+- What the project builds, row by row: [docs/SPEC.md](docs/SPEC.md)
+- The order the rows are built in: [ROADMAP.md](ROADMAP.md)
+- Every feature's documents: [docs/README.md](docs/README.md)
+
+## Development
+
+The build, test and flash targets: [docs/development/building.md](docs/development/building.md).
+
+### How it is tested without hardware
 
 `tfwsim` is the firmware compiled for the host: the same `src/proto`, `src/core`
 and `src/caps` the device runs, linked against a mock HAL, speaking the real
@@ -91,7 +110,7 @@ ATmega328P pin table is asserted against the datasheet on x86, because a wrong
 port bit for pin 13 is otherwise findable only by wiring up a board and noticing
 the wrong LED.
 
-## Gates that are unusual, and why
+### Gates that are unusual, and why
 
 - **`size-check`** fails the build when an image exceeds its board's budget. It
   is a prerequisite of `firmware`, not a report, so flash creep is caught on the
@@ -107,7 +126,7 @@ the wrong LED.
   are two files because neither language can include the other's, and two files
   that must agree eventually will not.
 
-## Layout
+### Layout
 
 ```
 Makefile, mk/    the build: CI runs the same targets a developer runs; mk/arch/ per architecture
@@ -134,6 +153,6 @@ scripts/         the checks CI runs
 docker/, build/  the toolchain images
 ```
 
-## Licence
+## License
 
-AGPL-3.0-or-later, or a commercial licence. See `LICENSE`.
+AGPL-3.0-or-later, or a commercial licence. See [LICENSE](LICENSE).
