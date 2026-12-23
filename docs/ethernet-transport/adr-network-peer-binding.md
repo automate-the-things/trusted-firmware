@@ -1,19 +1,19 @@
 # ADR: network peer binding
 
-> **Status: ACCEPTED** owner ruling 130 (owner-queue items 149 (a) and 150 (B))
-> · Issues: #232, #233 · Scope: trusted-firmware (device and `sdk/go`) ·
-> Last verified: 2026-12-23
->
-> The owner chose B for both decisions; each keeps the alternatives that were
-> weighed. Both are built: decision 1 in `src/core/ota_stage.c`, decision 2 in
-> `src/caps/storage.c`. The sizes in the option tables are the estimates the
-> choice was made on; the measured images are in
-> [engineering.md](engineering.md#flash-and-ram).
+> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`) · Last verified: 2026-12-23
+
+Decision: **ACCEPTED** (owner ruling 130: owner-queue items 149 (a) and 150
+(B)). Issues: #232, #233.
+
+Both decisions are B; each keeps the alternatives that were weighed. Both
+are built: decision 1 in `src/core/ota_stage.c`, decision 2 in
+`src/caps/storage.c`. The sizes in the option tables are the estimates the
+choice was made on; the measured images are in
+[engineering.md](engineering.md#flash-and-ram).
 
 ## The question
 
-Two gaps were allowed by the specification before this ADR, so the
-specification had to change before the code.
+The specification left two gaps open.
 
 - **#232.** The connected network peer can send `OTA_BEGIN`, `OTA_DATA`,
   `OTA_END` and `OTA_STATUS` (`0x68`–`0x6B`) and nothing checks who it is. The
@@ -157,7 +157,7 @@ after the serial cable is gone.
 | A. Accept and document | nothing | none | 0 | 0 |
 | **B. Bound the stager (chosen)** | the denied update after `OTA_ACTIVATE`; wear, bounded per boot | none new: `TFW_ERR_BAD_STATE` (19), which already exists, from `OTA_BEGIN` in two more cases | RAM 1 B; flash ≈ 30–50 B | the same ≈ 30–50 B |
 | C. An authorised stage: `OTA_BEGIN` needs a held `OTA_AUTH` signature over a stage message | every effect, for a peer without the row key | `0x6F` added to the allow-list (reopens item 48); a new COSE context for the stage message; a device nonce against replay, as a new reply field or command id. All extensions | element: the verify is the element's, ≈ 150–250 B; soft: a P-256 verify in the application beside uECC's sign, ≈ 0.5–1 KB | the soft tier has an HMAC identity and no asymmetric verify in the application, so several KB, which does not fit |
-| D. The session over Ethernet: `0x61`/`0x62` admitted, `OTA_BEGIN` gated on `tfw_auth_gate()`, the session ending with its connection (OTA ADR open question 8) | every effect, on the element tier only | two ids added to the allow-list (reopens item 48) | ≈ 20–40 B; RAM 0 | closed nothing: item 48's 328P Ethernet node was the soft tier, whose gate is the permissive stub (item 79 has since withdrawn that node) |
+| D. The session over Ethernet: `0x61`/`0x62` admitted, `OTA_BEGIN` gated on `tfw_auth_gate()`, the session ending with its connection (OTA ADR open question 8) | every effect, on the element tier only | two ids added to the allow-list (reopens item 48) | ≈ 20–40 B; RAM 0 | closed nothing: item 48's 328P Ethernet node was the soft tier, whose gate is the permissive stub (item 79 withdrew that node) |
 | E. Rate-limit `OTA_BEGIN` by time | the wear rate, not its total | none new | RAM 4 B (a deadline); flash ≈ 30 B | as B |
 
 The owner chose **B**. It makes `OTA_BEGIN` answer `TFW_ERR_BAD_STATE`, before it erases
@@ -178,7 +178,7 @@ needs one per image. A peer that spends the budget denies updates until the
 next reset. That is no more than an on-path attacker can do already, and it
 trades unbounded wear for that bounded denial. Serial is not exempt. The
 serial holder can `RESET`, which refills the budget, and an exemption would
-need the stager to know the link, which it does not today.
+need the stager to know the link, which it does not.
 
 The count is one byte of RAM in the stager. The pending case needs no state
 of its own: `tfw_stage_install_pending()`, which `src/core/ota_activate.c`
@@ -201,11 +201,11 @@ not the total: a year at one `OTA_BEGIN` a minute is over 5 × 10⁵ erases.
 
 | Option | What it closes | Wire | Size, ATmega2560 | Size, ATmega328P |
 |---|---|---|---|---|
-| A. Accept and document (the W5x00 ADR's text before this ADR: "anyone holding the serial port already owns the device") | nothing | none | 0 | 0 |
+| A. Accept and document: "anyone holding the serial port already owns the device" | nothing | none | 0 | 0 |
 | **B. A write overlapping `TFW_NETCFG_ADDR` for `TFW_NETCFG_LEN` bytes calls `tfw_auth_gate()` (chosen)** | on the element tier, a redirect by a serial holder without the operator key | none new: `TFW_ERR_AUTH_REQUIRED` (17), which already exists, from `EEPROM_WRITE` in one more case | RAM 0; flash ≈ 16–24 B on the element tier | element tier ≈ 16–24 B of its ≈ 320 free; soft tier ≈ 0, where the stub gate inlines to `TFW_OK` under `-flto` |
 | C. Apply at reset only: the link latches the block's CRC at its first load, and a changed block keeps the link down until reset | an unnoticed live redirect | none | RAM 2 B; flash ≈ 30 B | ≈ 30 B |
 | D. The block becomes tfw-boot's: `EEPROM_WRITE` refuses it, and a request record is applied at reset | as B, and on the soft tier | `EEPROM_WRITE` to `TFW_NETCFG_ADDR` starts answering `TFW_ERR_PROTECTED_REGION` (16), which breaks `sdk/go`'s existing writer; a new command id for the request | tfw-boot gains the apply path, ≈ 100 B or more in the bootloader | the same, in the 328P's bootloader |
-| E. A lock bit: flags bit 1, reserved and ignored today (`include/tfw/eth.h:33-34`), marks the block locked; a write overlapping a locked block answers `TFW_ERR_PROTECTED_REGION` (16) without a session | as B, and on the soft tier once locked; a locked soft-tier block then changes only by ISP | a flag bit assigned, an extension. Older firmware ignores it, so a host learns from the image version whether the lock holds | RAM 0; flash ≈ 30–40 B (one EEPROM byte read) | ≈ 30–40 B |
+| E. A lock bit: flags bit 1, reserved and ignored (`include/tfw/eth.h:33-34`), marks the block locked; a write overlapping a locked block answers `TFW_ERR_PROTECTED_REGION` (16) without a session | as B, and on the soft tier once locked; a locked soft-tier block then changes only by ISP | a flag bit assigned, an extension. Older firmware ignores it, so a host learns from the image version whether the lock holds | RAM 0; flash ≈ 30–40 B (one EEPROM byte read) | ≈ 30–40 B |
 
 The owner chose **B**. It mirrors the read gate the same file already has for the reserved region
 (`src/caps/storage.c:84-89`), and it is the same accepted gap on the soft
@@ -263,7 +263,7 @@ cases, and an older host already decodes both. No existing vector moves.
   with `ota_activate.c`; storage holds a range test and a call. No new file,
   no `#if`.
 - An on-path network peer can still deny updates until a reset, and can still
-  wear the store by the budget per boot. It can no longer cancel an
+  wear the store by the budget per boot. It cannot cancel an
   authorised activation.
 - On the soft tier, the serial holder still owns the network block, as the
   W5x00 ADR states, unless the owner takes E.
