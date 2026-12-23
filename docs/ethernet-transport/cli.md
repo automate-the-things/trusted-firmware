@@ -1,11 +1,11 @@
 # Ethernet transport — CLI
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issues: #55, #75 · Last verified: 2026-12-23
->
-> The two `tfwctl` surfaces this feature adds: the `netcfg` verbs, and the TCP
-> device address. Read from `sdk/go/cmd/tfwctl` (`netcfg.go`, `tcp.go`,
-> `main.go`). The whole `tfwctl` reference, its global flags and every other
-> verb, is [`../host-sdk/cli.md`](../host-sdk/cli.md).
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+
+Issues: #55, #75. The two `tfwctl` surfaces this feature adds: the `netcfg`
+verbs, and the TCP device address. Read from `sdk/go/cmd/tfwctl` (`netcfg.go`,
+`tcp.go`, `main.go`). The whole `tfwctl` reference, its global flags and every
+other verb, is [`../host-sdk/cli.md`](../host-sdk/cli.md).
 
 See [`user.md`](user.md) for the task walkthrough, [`api.md`](api.md) for the
 block's layout.
