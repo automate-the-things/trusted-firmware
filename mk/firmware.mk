@@ -1244,8 +1244,12 @@ ifeq ($(ALIAS_V3_OUTER),)
 # On Cortex-M, flash programs the image its own slot check held
 # (mk/arch/cortex-m.mk's cm_write_held, reviews #1685, #1686), never the HEX
 # read again; a TZ=1 build's images are tz-size-check's, not this check's.
-flash: CM_FLASH_HELD = $(if $(filter 1,$(TZ)),,1)
-flash: $(TARGET).hex size-check
+# That check is the whole of size-check, made in flash's recipe on the one
+# read of the HEX it programs, so flash does not run size-check first (review
+# #1688): a check an earlier read passed is never what admits the image.
+FLASH_HELD = $(if $(filter 1,$(TZ)),,$(filter cortex-m,$(ARCH)))
+flash: CM_FLASH_HELD = $(FLASH_HELD)
+flash: $(TARGET).hex $(if $(FLASH_HELD),$(TARGET).elf,size-check)
 	$(ARCH_FLASH)
 provenance-one: size-check
 endif

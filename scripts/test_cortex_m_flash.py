@@ -550,6 +550,17 @@ class TestSlotCheck(Bench):
             self.assertEqual(0, p.returncode, p.stderr)
             self.assertEqual(str(size), p.stdout.strip(), "TFM_NS=" + ns)
 
+    def test_flash_reads_the_hex_once(self):
+        # Review #1688: flash ran size-check first and then its own check on
+        # a second read of the HEX, which another build could have replaced
+        # between the two. Its one check, on the one read it programs, is
+        # the whole size-check: the size line is printed once.
+        board = "stm32h573i-dk"
+        self._record(board)
+        r = self.flash(board, "CM_PROBE_SERIAL=SN1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(1, len(re.findall(rf"^{board} +flash ", r.stdout, re.M)), r.stdout)
+
 
 class TestRecordWriteRestore(Bench):
     def cycle(self, board):
