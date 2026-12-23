@@ -1,11 +1,11 @@
 # HSM self-defence: engineering
 
-> **Status: PROPOSED** · SPEC row: `hsm-self-defence` (future) · Scope:
-> trusted-firmware · Last verified: 2026-11-21
+> **Status: in part on main; the row is future** · SPEC row:
+> `hsm-self-defence` (future) · Scope: trusted-firmware · Last verified: 2026-12-23
 >
-> The implementation contract and the test plan. Slices 1, 2 and 4 are built
-> and their tables met (marked **Met**); nothing here names an identifier that
-> does not exist, except where it is marked proposed.
+> The implementation contract and the test plan. Slices 1 to 4 are on main and
+> their tables met (marked **Met**); the board level is not. Nothing here names
+> an identifier that does not exist, except where it is marked proposed.
 
 Design: [architecture.md](architecture.md). Policy format and check:
 [adr-response-policy-format.md](adr-response-policy-format.md) ("ADR").
@@ -16,7 +16,7 @@ Design: [architecture.md](architecture.md). Policy format and check:
 |---|---|---|
 | `tfw_suit_read` (`src/core/suit.h:75`) | Reads and authenticates an envelope against the board's image key; detached payload only | A key argument and the integrated payload (ADR D1, D3), slice 1. **Met:** `tfw_suit_read_integrated` (`src/core/suit_integrated.c`), beside `tfw_suit_read` so no image link grows; vectors `SUIT_POLICY_*` and `SUIT_TENANT_PUB`; `test/unit/test_suit_integrated.c` |
 | `tfw_suit_gate` (`src/core/suit.h:139`) | The image gate before activation | Unchanged, with its vectors |
-| `TFW_SUIT_VENDOR_ID` (`include/tfw/config.h`), `TFW_SUIT_CLASS_ID` (`boards/*/board_profile.h`) | Vendor id; one class id per board | Two more class ids per board that runs the row (ADR D2), in its board profile. **Met:** `TFW_SUIT_POLICY_CLASS_ID` and `TFW_SUIT_SCRIPT_CLASS_ID` in every profile with an image class id (328P, 2560, 32U4, ESP32 QEMU, ESP32-P4), all zero by default in `include/tfw/config.h` (no class); `tfw_suit_read_integrated` holds them and returns the kind |
+| `TFW_SUIT_VENDOR_ID` (`include/tfw/config.h`), `TFW_SUIT_CLASS_ID` (`boards/*/board_profile.h`) | Vendor id; one class id per board | Two more class ids per board that runs the row (ADR D2), in its board profile. **Met:** `TFW_SUIT_POLICY_CLASS_ID` and `TFW_SUIT_SCRIPT_CLASS_ID` in every profile with an image class id (atmega328p, atmega2560, atmega32u4, esp32-qemu, esp32p4-poe, frdm-imx95-m7) and in mps2-an505's, all zero by default in `include/tfw/config.h` (no class); `tfw_suit_read_integrated` holds them and returns the kind |
 | `tools/suit-emit/` | Emits image envelopes for the vectors | Emits policy sets and scripts, signed with a throwaway test key |
 | `testdata/suit_vectors.h` | Literal SUIT vectors | New literal vectors beside the old ones; no old vector changes |
 | micro-ecc (`src/third_party/micro-ecc/`) | ES256 verify in software (`boot/verify/verify_p256_soft.c`) | The policy signature on the M7 |
@@ -91,12 +91,7 @@ removing any single comparison in the check fails a case. **Met:**
 `test/unit/test_suit_integrated_mutate.c` reaches every refusal path of
 `src/core/suit_integrated.c` with one case each, pinning the exact status;
 a manifest is behind the signature, so its cases are signed at run time by
-`tools/suit-emit/` with the throwaway tenant key. Of 83 source mutants of
-the reader (each check deleted, each status swapped, each bound moved, the
-class and kind checks weakened or reordered), the three tests kill 82; the one
-left drops `members != 3u` from the payload check, where a detached envelope
-is still refused with the same status by its empty name. Then the seeded mutation of
-`test_suit_mutate.c` over the integrated vectors. The kind is read from the
+`tools/suit-emit/` with the throwaway tenant key. The kind is read from the
 class id and checked against the payload's top-level type (a map is a policy
 set, ADR D5; an array a script, D6); the rest of the payload is the engine's.
 The sequence floor (the two rows above) is the engine's, in slice 2.
@@ -121,13 +116,7 @@ sequence, not just the last action.
 `src/core/hsm_engine.c`, both portable C behind `src/core/hsm.h` and the port
 header `src/core/hsm_port.h` (architecture.md question 16), with no dynamic
 allocation. Every input is literal CBOR, wrapped by `tools/suit-emit/` and
-signed at run time with the throwaway tenant key. Of 81 source mutants of the
-two files (each comparison flipped or moved by one, each conjunct dropped, each
-assignment deleted), the suites kill 78. The three left are equivalent:
-dropping `h->set.n == 0u` from R1 (an empty set names no signal, so R2 locks
-down the same), dropping `r->n == 0u` where a script is matched by digest (an
-action list never equals a SHA-256), and dropping `c->n != 0u` before the
-response's type byte (an empty input is refused as a bstr with the same status).
+signed at run time with the throwaway tenant key.
 
 How the engine reads the rows where architecture.md leaves a choice:
 
@@ -173,23 +162,24 @@ envelope buffer and verifies the whole envelope at the last.
 | HEARTBEAT in time; late; any message late | No action; S6 lockdown at that message. **Met** |
 | The wire vectors of the five commands | The literal frames in `testdata/vectors.h` and `sdk/go/internal/vectors`. **Met:** `test/unit/test_frame.c`, `sdk/go/codec_test.go` |
 
-Against `tfwsim-atecc608a`, the one simulator built with `TFW_FEATURE_HSM`
-(`sdk/go/hsm_tfwsim_test.go`, `make sdk-test`), on the literal
-`SUIT_POLICY_ENVELOPE_CLASS_328P` (tfwsim is built for the 328P's profile):
-the load holds the set; byte 57 flipped is `TFW_ERR_CRYPTO`; a total past the
-buffer is `TFW_ERR_RANGE`; select 0 succeeds and 1 is `TFW_ERR_RANGE`; a
-verdict, a heartbeat and a report of S4 lock down. The heartbeat period is one
-second of the host's clock and nothing waits it out: a case asserts the
-set-held flag, which S6 never clears, and the lockdown flag only after S4.
+`tfwsim-atecc608a` and `tfwsim-manifest` are the simulators built with
+`TFW_FEATURE_HSM` (`TFWSIM_HSM_SRCS`, `mk/host.mk`); the others answer
+`HSM_*` with `TFW_ERR_UNKNOWN_CMD`. Against `tfwsim-atecc608a`
+(`make sdk-test`), on the literal policy envelope tfwsim's key signs:
+`sdk/go/hsm_record_tfwsim_test.go` reads the record and checks that a reported
+signal and its actions are kept with no wipe; `sdk/go/cmd/tfwctl/e2e_hsm_test.go`
+and `e2e_hsm_lockdown_test.go` drive each `hsm-*` verb (heartbeat, report,
+verdict, select with no set, load of an unsigned envelope, the record).
 **Met.**
 
 ### 2. QEMU: the loop (slice 3)
 
-The engine and its loop on the generic Cortex-M port, on the QEMU machine #161
-lands (`mps2-an505` per the `cortex-m` row; ref ADR decision 3 names
-`mps2-an500` for the M7; the engine runs on either). The board's port maps the
-FPGAIO switches to S1 and S5, the LEDs to the actions, and a UART to the
-channel. Its make target is the one #161 adds for the port.
+The engine and its loop on the generic Cortex-M port, on QEMU `mps2-an505`
+(`src/hal/cortex-m/mps2/hsm_port.c`, `HSM := 1` in its profile). The board's
+port maps the FPGAIO switches to S1 and S5, the LEDs to the actions, and a
+UART to the channel. `make integration-test-cortex-m` signs the sets of
+`test/integration/cortex-m/hsm_sets.c` and runs the cases through
+`test/integration/cortex-m/qemu_test.sh` and wirecheck. **Met.**
 
 | Case | Expect |
 |---|---|
@@ -231,7 +221,7 @@ record. The image idles, the A55 untouched.
 ## Requirements
 
 The SPEC row's text (`docs/SPEC.md`, row `hsm-self-defence`), one requirement
-per line, against main (audit #520, 2026-11-16). "Host" means the unit build
+per line, against main (audit #520). "Host" means the unit build
 under the mock HAL (`make host-test`) and, for the i.MX 95 port, the register
 model `test/model/imx95_model.c`; nothing in this table has run on the board.
 Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
@@ -323,14 +313,14 @@ wait on row `imx95` (#49) and trusted-imx95's M7 logical machine.
 | 0 | **This folder.** | `docs/hsm-self-defence/`, `docs/reference/rfc8610.txt` | `make releasability` | — |
 | 1 | **The SUIT reader takes a key and an integrated payload.** Done: `tfw_suit_read_integrated` and `tfw_suit_integrated_digest` (`src/core/suit.h`), the level 1 verifier table met | `src/core/suit.c`, `suit.h`; `tools/suit-emit/`; `test/unit/` SUIT tests; literal vectors in `testdata/`; the OTA ADR subset table | Host, level 1 verifier table | #7; `make ci` |
 | 2 | **The payload reader and the decision engine.** Done: the level 1 engine table met | `src/core/hsm_payload.c`, `hsm_engine.c`, `hsm.h`, `hsm_port.h` (architecture.md question 16); `test/unit/test_hsm_payload.c`, `test_hsm_engine.c` | Host, level 1 engine table | #7; `make ci` |
-| 3 | **The loop on QEMU.** Done: the engine, `hsm_cmd.c` and the loop in the `mps2-an505` image, level 2 met | `src/core/hsm_loop.c`, `hsm_loop_none.c`, `src/hal/cortex-m/mps2/hsm_port.c`, `src/crypto/soft/verify_p256.c`; `test/integration/cortex-m/hsm_sets.c`, `qemu_test.sh`, wirecheck's `hsm.go` | Host unit (`test_hsm_loop`, `test_verify_p256`) and level 2 (`make integration-test-cortex-m`, the `hsm-*` cases) | #7, #161 |
-| 4 | **Channel commands.** Done: `0x76`–`0x7A`, the level 1 channel table met | `include/tfw/protocol.h` (ids extend), `src/core/hsm_cmd.c`, `tools/tfwsim/hsm_port.c`, `sdk/go/hsm.go`, literal vectors in `testdata/` and the Go mirror; `docs/wire-protocol/` | Host unit (`test_hsm_cmd`) and `tfwsim` (`hsm_tfwsim_test.go`): heartbeat, report, verdict, select, load | #7 |
+| 3 | **The loop on QEMU.** Done: the engine, `hsm_cmd.c` and the loop in the `mps2-an505` image, level 2 met | `src/core/hsm_loop.c`, `hsm_loop_none.c`, `src/hal/cortex-m/mps2/hsm_port.c`, `src/crypto/soft/verify_p256.c`; `test/integration/cortex-m/hsm_sets.c`, `qemu_test.sh`, wirecheck's `hsm.go` | Host unit (`test_hsm_loop`, `test_verify_p256`) and level 2 (`make integration-test-cortex-m`, the `hsm-*` cases) | #7 |
+| 4 | **Channel commands.** Done: `0x76`–`0x7A`, the level 1 channel table met | `include/tfw/protocol.h` (ids extend), `src/core/hsm_cmd.c`, `tools/tfwsim/hsm_port.c`, `sdk/go/hsm.go`, literal vectors in `testdata/` and the Go mirror; `docs/wire-protocol/` | Host unit (`test_hsm_cmd`) and `tfwsim` (`sdk/go/cmd/tfwctl/e2e_hsm_test.go`): heartbeat, report, verdict, select, load | #7 |
 | 5 | **SCMI actions A1, A2, A5.** Done at host level: A1, RESET held asserted on the PHYs' reset domain and then POWER_STATE_SET off on their power domain, each where its id is set; A5, SYSTEM_POWER_STATE_SET as a forceful shutdown (DEN0056E §4.4.2.5, the encoder already in `scmi.c` and checked, so no placeholder stands for its encoding). Each is done only on the System Manager's SUCCESS; a refusal, no answer or a channel error is not done, and an unset placeholder or channel sends nothing and answers unsupported. Open: which domain holds the PHYs off (question 10) and whether the M7's agent may drive it or shut the system down (question 7), zero placeholders `TFW_IMX95_HSM_PHY_RESET`, `TFW_IMX95_HSM_PHY_POWER`, `TFW_IMX95_HSM_SHUTDOWN` in `board_profile.h`; A2, untouched by this slice, on question 7 and `docs/multi-arch/imx95-design.md` question 21; the board | `src/hal/cortex-m/imx95/` (`hsm_port.c`, `hsm_act.h`), `boards/frdm-imx95-m7/board_profile.h`; `docs/reference/README.md` (Arm SCMI, DEN0056, not redistributable) | Host against a model of the SCMI transport (`test_imx95_hsm_port`): each frame, success, each refusal status, no answer, a channel error, each placeholder unset. Then the board | #49; architecture.md questions 7, 10; imx95-design.md question 21 |
 | 6 | **Enclave: S3, A3, A4.** Done at host level: S3, GET_INFO's question 17 fields (LMDA, ROM patch hash, `sha_fw`'s first 256 bits, OEM SRK hash, SRK revocation bits) compared with the set's expected values, any mismatch raising S3 through `tfw_hsm_port_measure`; A4 for keys, each deleted with the strict flag and done only on the enclave's acknowledgement, else R3's lockdown. Open: the MU (question 3); the key-group delete (question 5), not implemented; A3, which question 4 says the M7 likely cannot do; the delete's id and layout, the S3 keys, and the places in GET_INFO's response of the ROM patch hash, the OEM SRK hash and the revocation bits (RM00284 §3.13 names the fields, no source gives their offsets; S3 counts an expected value for one as a mismatch), zero placeholders in `board_profile.h`; the board | `src/hal/cortex-m/imx95/` (`ele_mu.c`, `hsm_port.c`), `src/core/hsm_engine.c`, `boards/frdm-imx95-m7/board_profile.h` | Host against a model of the messaging unit (`test_imx95_hsm_port`, `test_imx95_ele_mu`, `test_hsm_engine`): acknowledged, refused, no answer; every field, match and mismatch. The board, throwaway keys, remains | #49; questions 3–5, 17 |
 | 7 | **Silicon signals S1, S2, S5.** | `src/hal/cortex-m/imx95/`, `boards/frdm-imx95-m7/` | The board | #49; questions 1, 2, 6, 11 |
 | 8 | **Bench.** | The board page | Level 3, end to end | #49, trusted-imx95 |
 
-Slices 1, 2 and 4 need no board and no Cortex-M port; 3 needs #161. Rows 5–8
+Slices 1, 2 and 4 need no board and no Cortex-M port. Rows 5–8
 are superseded by [m7-design.md](m7-design.md) §7, which lays them on what
 #49 landed and splits them into slices 5–12. The model
 work is not a slice here: the row starts it only after the HSM node runs.

@@ -2,10 +2,10 @@
 
 > **Status: ACCEPTED** · Issue: [#16](../../../../issues/16)
 > · Implementation: [#48](../../../../issues/48)
-> · Scope: trusted-firmware (HAL, boot HAL, board profiles, build) · Last verified: 2026-10-16
+> · Scope: trusted-firmware (HAL, boot HAL, board profiles, build) · Last verified: 2026-12-23
 >
 > The AVR gate is lifted for `esp32-p4`, and the port runs on Espressif's QEMU
-> until the board arrives. This ADR records the boundary that port is built on.
+> and on the P4 board. This ADR records the boundary that port is built on.
 
 ## The question
 
@@ -150,12 +150,12 @@ is on; two builds of one commit gave the same image digest.
 | # | Decision |
 |---|---|
 | 1 | **Glue (option 1c).** `mk/arch/esp32/` holds the ESP-IDF project (`CMakeLists.txt`, `main/CMakeLists.txt`, `sdkconfig.defaults`); `mk/arch/esp32-targets.mk` holds `esp32-build` and `esp32-qemu-test`. `FW_SRCS` is the only source list. `make firmware BOARD=<esp32 board>` refuses and names `esp32-build`. `make ci` is unchanged and runs none of this; the separate `esp32` CI job runs both targets (see Consequences). **Amended:** two jobs, `esp32-build` and `esp32-qemu-test`, run them. |
-| 2 | **Composed from ESP-IDF:** ROM and second-stage bootloader; secure boot v2 (RSA-3072, signing by `espsecure.py`, verification by `esp_image_verify`); flash encryption (release mode on the P4 board; off in QEMU); the partition table and OTA slot selection; the eFuse API; ROM HMAC (`ets_hmac_calculate_message`); DS (`esp_ds_sign`); `esp_partition`; `esp_eth` and lwIP; the GPIO, LEDC, ADC one-shot, I2C master and SPI master drivers; `esp_timer`; FreeRTOS as the host of one task. **Ours:** layer 0 (`boot/hal/esp32/boot_l0.c`), the boot HAL (`boot/hal/esp32/boot_hal_esp32.c`), the HAL (`src/hal/esp32/`), the `hmac-ds` crypto provider (`src/hal/esp32/crypto_hmac_ds.c`), the TCP byte link, the DeviceID record format, and the QEMU harness. **Superseded in part (Amendment 2026-10-18):** DS and the DeviceID record are out; the provider is `hmac-p256` (`src/hal/esp32/crypto_hmac_p256.c`), which derives a P-256 DeviceID from the UDS with `esp_hmac_calculate` (`:76-80`). |
+| 2 | **Composed from ESP-IDF:** ROM and second-stage bootloader; secure boot v2 (RSA-3072, signing by `espsecure.py`, verification by `esp_image_verify`); flash encryption (release mode on the P4 board; off in QEMU); the partition table and OTA slot selection; the eFuse API; ROM HMAC (`ets_hmac_calculate_message`); DS (`esp_ds_sign`); `esp_partition`; `esp_eth` and lwIP; the GPIO, LEDC, ADC one-shot, I2C master and SPI master drivers; `esp_timer`; FreeRTOS as the host of one task. **Ours:** layer 0 (`boot/hal/esp32/boot_l0.c`), the boot HAL (`boot/hal/esp32/boot_hal_esp32.c`), the HAL (`src/hal/esp32/`), the `hmac-ds` crypto provider (`src/hal/esp32/crypto_hmac_ds.c`), the TCP byte link, the DeviceID record format, and the QEMU harness. **Superseded in part (Amendment 2026-10-18):** DS and the DeviceID record are out; the provider is `hmac-p256` (`src/hal/esp32/crypto_hmac_p256.c`), which derives a P-256 DeviceID from the UDS with `esp_hmac_calculate` (`:83-88`). |
 | 3 | **Layer 0 replaces the second-stage bootloader's entry (option 2c).** The ROM verifies the bootloader (secure boot v2) and is the root. Layer 0 verifies the slot it is about to boot with `esp_image_verify`; the image's appended SHA-256, covered by the signature, is the **measurement**. The CDI is `HMAC-SHA256(UDS, measurement)`, computed by the HMAC peripheral from the eFuse key whose purpose is `HMAC_UP`, which is the UDS. The handoff goes into ESP-IDF's RTC-retained memory: its custom area (`CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC_SIZE=0x70`, the 112-byte version-4 handoff of #173), kept out of the record's CRC. A slot that fails verification hands off **no tier**, so a fallback slot boots without a CDI rather than with one derived for another image. ESP-IDF's loader then verifies again and loads: a second verification, about 40 ms in QEMU, kept rather than re-implementing the loader. |
 | 4 | **DeviceID (option 3b).** An RSA key, 3072-bit on the C3 and up to 4096 on the P4, held by DS: its `esp_ds_data_t` ciphertext sits in the `tfw_id` partition, under the eFuse key whose purpose is `HMAC_DOWN_DIGITAL_SIGNATURE`. It is independent of the CDI, as on the element tier, and survives firmware updates; the measurement reaches a verifier through evidence the DeviceID signs. Each boot the provider signs a fixed self-test digest through DS and verifies it against the record's modulus. **The wire cannot carry it yet**: its signatures are 64 bytes and its templates P-256. So the tier reports `TFW_CRYPTO_SECURE_ELEMENT` (an on-die key store) with no algorithms, `ATTEST` is off, and sign and pubkey refuse. The ECDSA peripheral (3c) is the alternative to weigh at P4 bring-up (follow-up 4). **Superseded:** there is no RSA DeviceID; the DICE DeviceID is ECDSA P-256 on every board. RSA stays only where a vendor's secure boot needs it, for the ESP-IDF image signature, outside our DICE chain. |
 | 5 | **Transport (option 4b).** TCP, port **21574** (`0x5446`, "TF"; IANA lists 21555–21589 as unassigned), the existing framing unchanged on the stream, behind `tfw_hal_uart_*`. One host at a time, and a host in a session keeps it: a new connection is refused while the current host has moved a byte in the last `TFW_ESP_WIRE_IDLE_MS` (2000 ms), and replaces it only once it has gone quiet that long. Every close is logged at WARN with its reason, and a refusal of a request is a status reply, never a closed socket. (#48: a connection the host had given up on, completed late by QEMU's port forward, took the wire from a live OTA session 3 s in.) Bytes sent with no host connected are dropped, as on an unplugged UART. The address comes from DHCP; a static address, when one is wanted, comes from the board configuration, never a literal in code. A host uses `sdk/go` on a `net.Conn` with `WithBootWait(0)`, since a connection does not reset the device. **The AVR Ethernet transport (#55, W5100/W5500) should take the same port and framing**, so that one host path serves both families. On AVR the port is configuration: the AVR Ethernet transport ([`docs/ethernet-transport/`](../ethernet-transport/)) leaves it to "the port the endpoint listens on", and 21574 is this ADR's proposal for that configured value. |
 | 6 | **Geometry and NVM on partitions.** The boot HAL's flash page is the 4096-byte sector. The partition table sits at `0x10000`, because the RSA secure-boot bootloader with layer 0 (44–52 KiB) outgrows the default `0x8000`. Custom data subtypes: `tfw_plat` (`0x40`), the platform block, read-only to the application; `tfw_id` (`0x41`), the DS record; `tfw_eeprom` (`0x42`), the EEPROM capability, written by sector read-modify-write. Then ESP-IDF's `otadata`, `ota_0` and `ota_1`. `tfw_plat` and `tfw_eeprom` are marked `encrypted`; `tfw_id` is not, because it holds only ciphertext and a public modulus. **Superseded in part (Amendment 2026-10-18):** with no DS record, `tfw_id` (`0x41`) is reserved and not read (`src/hal/esp32/crypto_hmac_p256.c:28-29`). |
-| 7 | **Emulation target (option 5b).** `esp32c3` carries secure boot v2, the HMAC CDI, the DS DeviceID and the wire. **Superseded in part (Amendment 2026-10-18):** it carries the P-256 DeviceID on `hmac-p256` (`mk/arch/esp32-targets.mk:110`). `esp32` carries secure boot v2 and the wire on the `none` tier. Evidence: the QOM table above, and `make esp32-qemu-test` (see Consequences). |
+| 7 | **Emulation target (option 5b).** `esp32c3` carries secure boot v2, the HMAC CDI, the DS DeviceID and the wire. **Superseded in part (Amendment 2026-10-18):** it carries the P-256 DeviceID on `hmac-p256` (`boards/esp32-qemu/profile.mk:13`). `esp32` carries secure boot v2 and the wire on the `none` tier. Evidence: the QOM table above, and `make esp32-qemu-test` (see Consequences). |
 | 8 | **Board ids, the fewest:** `0x80` `esp32p4-poe`, and `0x81` `esp32-qemu` for both machines. CAPS already tells a host the one fact that differs between the machines, the crypto tier. A board is a build target, not a part, so the QEMU board is a board. |
 
 ## Consequences
@@ -164,13 +164,14 @@ is on; two builds of one commit gave the same image digest.
   into the build directory at test time and never committed:
   - eFuses burned through QEMU's download mode with `espefuse.py`: the
     secure-boot key digest and enable bit; on the C3 also the UDS (`HMAC_UP`,
-    KEY1, `test/integration/esp32/qemu_test.py:368`), and no DS key;
+    KEY1, `test/integration/esp32/qemu_test.py:447`), and no DS key;
   - the ROM verifies the bootloader; the bootloader verifies the app with
     RSA-PSS; layer 0's measurement equals the image's own SHA-256;
   - the C3's CDI fingerprint equals `HMAC-SHA256(UDS, measurement)` computed
     on the host, and the DeviceID fingerprint equals `SHA-256(x ‖ y)` of the
-    P-256 point the host derives from the UDS (`qemu_test.py:282-290`, pinned at
-    `:144-147`), under which `ATTEST` verifies as ES256 (`qemu_test.py:638-640`);
+    P-256 point the host derives from the UDS (`qemu_test.py:360-369`, pinned in
+    `test/unit/test_deviceid_p256.c`), under which `ATTEST` verifies as ES256
+    (`qemu_test.py:820`);
   - all three are identical across a soft reset and a cold start of a new QEMU
     on the same flash and eFuses; an EEPROM mark written over the wire
     survives both;
@@ -196,7 +197,7 @@ is on; two builds of one commit gave the same image digest.
   session, `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_INFO` run in the application
   ([`docs/ota/api.md`](../ota/api.md), "ESP32"). `RESET(1)` is still refused
   with `UNSUPPORTED`, as on a board with no boot section
-  (`ARCH_UPDATE_REQUEST := none`), not silently turned into a soft reset: it
+  (`ARCH_UPDATE_REQUEST := arch`, `mk/arch/esp32.mk`), not silently turned into a soft reset: it
   asks for a bootloader session this bootloader never opens.
 - **Anti-rollback is on in QEMU only.** The esp32c3 QEMU machine runs ESP-IDF's
   anti-rollback on its file-backed eFuses; no board does. No release
@@ -224,12 +225,15 @@ is on; two builds of one commit gave the same image digest.
   missing ESP-IDF or QEMU fails it. The `CI Gate` job requires `esp32` to
   succeed, as it does every other job.
   **Amended:** the job is two. `esp32-build` runs
-  `make esp32-build BOARD=esp32p4-poe` on a push, nightly, and a PR that
-  changes an ESP32 path. `esp32-qemu-test` runs
-  `make esp32-qemu-test` on a push to main and nightly only, never on a PR.
-  The `CI Gate` accepts a skipped `esp32-build` only on a PR with no ESP32
-  path change and a skipped `esp32-qemu-test` only on a PR. On any other event
-  either one skipped or failed fails the gate.
+  `make esp32-build BOARD=esp32p4-poe` on a push, nightly, and on a PR or a
+  merge-queue run that changes an ESP32 path. `esp32-qemu-test` runs
+  `make esp32-qemu-test` in the merge queue when the change touches an ESP32
+  path, nightly, and on a push to main that has no merge-queue run; never on
+  a PR. The `CI Gate` accepts a skipped `esp32-build` only on a PR or
+  merge-queue run with no ESP32 path change, and a skipped `esp32-qemu-test`
+  only on a PR, on a merge-queue run with no ESP32 path change, or on a push
+  that has a merge-queue proof. Otherwise either one skipped or failed fails
+  the gate.
 
 ## Follow-up issues (proposed, not filed)
 
@@ -264,14 +268,14 @@ is on; two builds of one commit gave the same image digest.
    turns it off before the app: ESP-IDF v5.5.5
    `bootloader_utility.c:792`), burns it as a read- and write-protected
    `HMAC_UP` key, and returns the DeviceID point; a second call is
-   `PROTECTED_REGION`. Unit test `test_provision_uds`; QEMU step 5 of
+   `PROTECTED_REGION`. Unit test `test_provision_uds`; QEMU step 12 of
    `test/integration/esp32/qemu_test.py`.
 5. **OTA through ESP-IDF's `esp_ota` and `secure_version`.** An update
    session on the wire, anti-rollback from the eFuse counter, and
    `ARCH_UPDATE_REQUEST` dropped once it exists. The mapping onto `esp_ota_*`,
    the trial boot and the floor: [`esp32-p4-design.md`](esp32-p4-design.md)
    §2.3, slices 4 and 5. **Done (#48)**, but for the last clause:
-   `ARCH_UPDATE_REQUEST` stays `none`, since the update path is
+   `ARCH_UPDATE_REQUEST` stays a refusal (`arch`), since the update path is
    `OTA_ACTIVATE`'s and `RESET(1)` has no session to ask for.
 6. **Reset causes the HAL cannot name yet** (#10 follow-on). `tfw_reset_cause_t`
    has no value for a software reset or a panic; ESP-IDF reports both, and the
@@ -319,7 +323,7 @@ Accepted as proposed: options 1c (glue), 2c (layer 0), 3b (DS DeviceID), 4b
   peripheral from the `HMAC_UP` UDS, with the DS peripheral out of the
   identity path ([`esp32-p4-design.md`](esp32-p4-design.md) §2.1). Landed in
   slice 1 as the `hmac-p256` provider (`src/hal/esp32/crypto_hmac_p256.c:83-132`,
-  `src/crypto/deviceid_p256.c:111-197`). Option 3c,
+  `src/crypto/deviceid_p256.c:134-171`). Option 3c,
   the ECDSA peripheral, stays the silicon-only hardening path.
 - **Every tfw-boot row verifies a signature** (owner ruling 2026-10-17, CA
   m453). On this port layer 0 adds an ES256 check of trailer v1 and the
