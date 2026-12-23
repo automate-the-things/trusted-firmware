@@ -254,6 +254,10 @@ it adds no command and no trailer version. It settles open question 5.
 - **The device does not verify the CoRIM.** The
   control plane checks the image against it before sending, and the verifier
   appraises the device's reported `FWHash` against it afterwards.
+- **No fold of the boot hash into the copy.** A staged boot reads the store
+  once more and costs about one more image hash on the element. Folding the
+  hash into the copy (options (a) and (b)) was rejected, because it changes
+  how a `STAGED` image resumes after a cut.
 
 ### 5. Anti-rollback — ACCEPTED
 
