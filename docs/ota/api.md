@@ -1,6 +1,6 @@
 # OTA — API
 
-> **Status: DRAFT** · Issue: #75, #52, #48 · Scope: trusted-firmware · Last verified: 2026-10-18
+> **Status: DRAFT** · Issue: #75, #52, #48 · Scope: trusted-firmware · Last verified: 2026-12-23
 > What is on the wire and in `sdk/go` on main. The frames, the other commands
 > and the vectors are those of [the wire protocol](../wire-protocol/).
 
@@ -64,7 +64,7 @@ next reset ([architecture.md](architecture.md)).
 
 ADR decision 8's three control commands (`src/core/commands.def`). `OTA_INFO` is
 serial only; `OTA_ACTIVATE` and `OTA_CONFIRM`, with the `OTA_AUTH` before them,
-are on the Ethernet allow-list too (ruling 1881 TF-1), and an authorization
+are on the Ethernet allow-list too, and an authorization
 holds only on the connection that sent it. `OTA_ACTIVATE` is linked on
 every stager, single-slot or A/B (`TFW_FEATURE_OTA_ACTIVATE`); `OTA_INFO` and
 `OTA_CONFIRM` on an image that boots a trial (`TFW_FEATURE_OTA_CTL`). An image
@@ -99,8 +99,8 @@ the same way (`tfw_stage_install_pending`). While that activation is pending,
 an `OTA_ACTIVATE` with the same `[mode:1]` and no `OTA_AUTH` since the
 pending activation is a retry: it re-verifies nothing, writes nothing and
 answers success (`src/core/ota_activate.c`). One after a new `OTA_AUTH`, with the same signature or another, is a
-new activation attempt, and it and any other mode answer `TFW_ERR_BAD_STATE`
-(m1100 (3), m1117 (1)). `OTA_CONFIRM` (`src/core/ota_ctl.c`) writes the confirm request for the
+new activation attempt, and it and any other mode answer `TFW_ERR_BAD_STATE`.
+`OTA_CONFIRM` (`src/core/ota_ctl.c`) writes the confirm request for the
 running image, bound to its measurement, and leaves the trial deadline
 running (#137), so the trial ends in a reset either way and tfw-boot settles it
 at that reset. `OTA_CONFIRM` stores the held confirm signature in the
@@ -108,10 +108,10 @@ at that reset. `OTA_CONFIRM` stores the held confirm signature in the
 with the image path's key before it settles the trial; a wrong or missing
 signature rolls the trial back (#231,
 [architecture.md](architecture.md), "The confirm keeps the trial deadline").
-That record moved the end of tfw-boot's EEPROM to `0x140` on every board
-(#125), and the network block with it: a device upgraded from the old layout
-no longer reads its network block at `0x0C0`. It reads `0x140`, finds no valid
-block, and is re-provisioned (`tfwctl netcfg set`).
+That record ends tfw-boot's EEPROM at `0x140` (`TFW_BOOT_EE_LEN`) on every
+board, and the network block (`TFW_NETCFG_ADDR`, `include/tfw/eth.h`) starts
+there. A device with no valid block there is provisioned with
+`tfwctl netcfg set`.
 
 | Command | Status | When |
 |---|---|---|
@@ -121,8 +121,8 @@ block, and is re-provisioned (`tfwctl netcfg set`).
 | `OTA_ACTIVATE` | `TFW_ERR_RANGE` (11) | `mode` is above 1 |
 | `OTA_ACTIVATE`, `OTA_CONFIRM` | `TFW_ERR_AUTH_REQUIRED` (17) | on the element tier, outside an operator auth session; on every tier (#137), when no `OTA_AUTH` immediately precedes it and, for `OTA_ACTIVATE`, no activation is pending (the two rows below) |
 | `OTA_ACTIVATE` | `TFW_ERR_BAD_STATE` (19) | a trial is running or confirmed and not yet settled; no image is complete; or the staged image no longer hashes to the one `OTA_END` verified |
-| `OTA_ACTIVATE` | `TFW_OK` (0) | an activation is pending, no `OTA_AUTH` has arrived since it, and this request's `[mode:1]` is its mode: the same authenticated exchange again, whose reply was lost (m1117 (1)). The mode is held in RAM (`src/core/ota_activate.c`, set there); that an `OTA_AUTH` arrived is held in RAM too (`src/core/ota_auth.c`, set by every `OTA_AUTH`, cleared by the activation at `src/core/ota_activate.c`); both are checked at `src/core/ota_activate.c`, after the gate and trial checks above. On the element tier the operator auth session is still required. It is an idempotent retry: nothing is re-verified or written, and mode 1 schedules no second reset |
-| `OTA_ACTIVATE` | `TFW_ERR_BAD_STATE` (19) | an activation is pending and an `OTA_AUTH` has arrived since it, whether its signature is the pending one's or another: a new activation attempt (m1117 (1)); or `mode` is not its mode (`src/core/ota_activate.c`). Nothing is written, and the pending `MARK` keeps the first signature |
+| `OTA_ACTIVATE` | `TFW_OK` (0) | an activation is pending, no `OTA_AUTH` has arrived since it, and this request's `[mode:1]` is its mode: the same authenticated exchange again, whose reply was lost. The mode is held in RAM (`src/core/ota_activate.c`, set there); that an `OTA_AUTH` arrived is held in RAM too (`src/core/ota_auth.c`, set by every `OTA_AUTH`, cleared by the activation at `src/core/ota_activate.c`); both are checked at `src/core/ota_activate.c`, after the gate and trial checks above. On the element tier the operator auth session is still required. It is an idempotent retry: nothing is re-verified or written, and mode 1 schedules no second reset |
+| `OTA_ACTIVATE` | `TFW_ERR_BAD_STATE` (19) | an activation is pending and an `OTA_AUTH` has arrived since it, whether its signature is the pending one's or another: a new activation attempt; or `mode` is not its mode (`src/core/ota_activate.c`). Nothing is written, and the pending `MARK` keeps the first signature |
 | `OTA_ACTIVATE` | `TFW_ERR_RANGE`, `TFW_ERR_UNSUPPORTED`, `TFW_ERR_CRYPTO`, `TFW_ERR_PROTECTED_REGION` | on a board that links the manifest reader (the ATmega2560's element tier), the SUIT-subset manifest does not hold, nothing written: [architecture.md](architecture.md)'s refusal table; `TFW_ERR_PROTECTED_REGION` when its sequence is not the trailer's version or is below the platform block's rollback floor |
 | `OTA_CONFIRM` | `TFW_ERR_BAD_STATE` (19) | no trial is running, or no running image was handed off by tfw-boot |
 | any | `TFW_ERR_BAD_ARGC` (5) | the payload length is wrong for the command |
@@ -187,7 +187,7 @@ confirm payload:  ["tfw-ota-confirm",  measurement: bstr32, version: uint]
 project nor `sdk/go` holds a private key. go-trusted-platform's `device-ota`
 seam builds the Sig_structure, has go-xkms sign it, and sends the signature.
 
-**Where the signed fields come from** (PR #139 review, P2). The signer signs
+**Where the signed fields come from.** The signer signs
 the identity of the image it built and staged, not what the device reports:
 
 | Field | Source |
@@ -217,7 +217,7 @@ no payload keep their ids and formats and take the held signature; without one
 they answer `TFW_ERR_AUTH_REQUIRED` (17). An older host's 1-byte `[mode]`
 therefore gets a defined refusal with an existing status code, and an older
 image answers `OTA_AUTH` with `TFW_ERR_UNKNOWN_CMD` (4). The element tier keeps
-its operator session and adds this check: a session alone no longer activates.
+its operator session and adds this check: a session alone does not activate.
 The application does not verify (the soft provider has no image verifier,
 `src/crypto/soft/provider.c`); it stores the signature with what it writes,
 and tfw-boot decides ([architecture.md](architecture.md), "Authorization").
@@ -225,8 +225,8 @@ and tfw-boot decides ([architecture.md](architecture.md), "Authorization").
 ### ESP32: the session on `esp_ota` (#48)
 
 An ESP32 image stages through ESP-IDF's `esp_ota`
-(`src/hal/esp32/hal_ota.c`, design slices 4 and 5 of
-[the ESP32-P4 design](../multi-arch/esp32-p4-design.md) §2.3), not through an
+(`src/hal/esp32/hal_ota.c`; [the ESP32-P4 design](../multi-arch/esp32-p4-design.md)
+§2.3), not through an
 external store. The commands, ids and formats are those above. The ESP32 image
 links `src/proto/link_serial.c`, so its TCP wire admits every command it links:
 all eight, `OTA_AUTH`, `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_INFO` with the
@@ -270,7 +270,7 @@ A refused trial is not run: layer 0 boots the slot that ran before, and the next
 reset finds the entry still pending and ESP-IDF marks it `ESP_OTA_IMG_ABORTED`.
 
 **Confirm.** `OTA_CONFIRM` on a trial (`tfw_otactl_cmd_confirm`) takes the held
-`OTA_AUTH` signature and writes the confirm request (owner q316 b): magic, the
+`OTA_AUTH` signature and writes the confirm request: magic, the
 running image's SHA-256, the signature and a CRC, to the `tfw_auth` partition
 at `TFW_BOOT_AUTH_CONFIRM_AT`. The application does not verify the signature
 and never calls `esp_ota_mark_app_valid_cancel_rollback`: the trial stays on,
@@ -328,7 +328,7 @@ bootloader's floor.
 | `OTA_ACTIVATE` | `TFW_ERR_RANGE` (11) | `mode` is above 1; or the slot's image is not one ESP-IDF can describe, has no appended SHA-256, or leaves no room for the trailer |
 | `OTA_ACTIVATE`, `OTA_CONFIRM` | `TFW_ERR_AUTH_REQUIRED` (17) | no `OTA_AUTH` immediately precedes it and, for `OTA_ACTIVATE`, no activation is pending |
 | `OTA_ACTIVATE` | `TFW_ERR_BAD_STATE` (19) | the session is not complete, the running image is a trial, or ESP-IDF refuses the boot partition |
-| `OTA_ACTIVATE` | `TFW_OK` (0) | an activation is pending (the boot partition is the completed slot), no `OTA_AUTH` has arrived since it, and `mode` is the pending one's: a retry, as above (m1117 (1)). The mode is held in RAM (`src/hal/esp32/hal_ota.c`, the static `activated`, set by `tfw_otactl_cmd_activate` after `tfw_stage_activate` succeeds, the `OTA_AUTH` then cleared by `tfw_ota_auth_settle`) and both are checked in `tfw_otactl_cmd_activate` while `tfw_stage_install_pending` holds, before the slot is re-checked. Nothing is written to `tfw_auth` and the boot partition is not set again |
+| `OTA_ACTIVATE` | `TFW_OK` (0) | an activation is pending (the boot partition is the completed slot), no `OTA_AUTH` has arrived since it, and `mode` is the pending one's: a retry, as above. The mode is held in RAM (`src/hal/esp32/hal_ota.c`, the static `activated`, set by `tfw_otactl_cmd_activate` after `tfw_stage_activate` succeeds, the `OTA_AUTH` then cleared by `tfw_ota_auth_settle`) and both are checked in `tfw_otactl_cmd_activate` while `tfw_stage_install_pending` holds, before the slot is re-checked. Nothing is written to `tfw_auth` and the boot partition is not set again |
 | `OTA_ACTIVATE` | `TFW_ERR_BAD_STATE` (19) | an activation is pending and an `OTA_AUTH`, with any signature, has arrived since it, or `mode` is not its mode (`src/hal/esp32/hal_ota.c`, `tfw_otactl_cmd_activate`) |
 | `OTA_ACTIVATE` | `TFW_ERR_UNSUPPORTED` (7) | the trailer's magic or version is wrong, or its board id is not this board's |
 | `OTA_ACTIVATE` | `TFW_ERR_PROTECTED_REGION` (16) | the trailer's version is below the floor (layer 0's, above); under anti-rollback, also when it is not the app's `secure_version` |
@@ -365,14 +365,21 @@ A failed write to `tfw_auth` returns its status, and a failed read
 | Name | Does |
 |---|---|
 | `OTABegin(ctx, total uint32) error` | `OTA_BEGIN` |
-| `OTAData(ctx, offset uint32, chunk []byte) error` | one `OTA_DATA` |
+| `OTAData(ctx, offset uint32, data []byte) error` | one `OTA_DATA` |
 | `OTAEnd(ctx) error` | `OTA_END` |
 | `OTAStatus(ctx) (OTAState, uint32, error)` | `OTA_STATUS`: the state and the received count |
 | `StageImage(ctx, image []byte) error` | `OTA_BEGIN`, then `OTA_DATA` in chunks of `OTAChunk` (60) bytes, then `OTA_END` |
+| `OTAInfo(ctx, slot byte) (*SlotInfo, error)` | `OTA_INFO`; `SlotFellBack`, `SlotRefused` and `SlotTrial` are its flags |
+| `OTAAuth(ctx, sig [OTAAuthSigLen]byte) error` | `OTA_AUTH` |
+| `OTAActivate(ctx, mode byte) error` | `OTA_ACTIVATE`; a `mode` above `OTAActivateResetNow` is refused before any frame goes out |
+| `OTAConfirm(ctx) error` | `OTA_CONFIRM` |
+| `Activate(ctx, now bool) error`, `Confirm(ctx) error` | `OTAActivate` and `OTAConfirm` under the ADR's names |
 
 `OTAState` has `OTAIdle`, `OTAReceiving`, `OTAComplete` and `OTAFailed`, the
 values above. `StageImage` sends the image as given: it neither pads it nor
-checks its trailer. A device status comes back as the SDK's status error.
+checks its trailer. It refuses an empty image with `StatusErrRange` before any
+frame goes out. `Upload` (`sdk/go/upload.go`) runs the same session and resumes
+it. A device status comes back as the SDK's status error.
 
 The same calls drive tfw-boot's own serial session, which takes the same four
 commands.

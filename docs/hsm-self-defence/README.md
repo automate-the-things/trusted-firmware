@@ -1,31 +1,33 @@
 # HSM self-defence
 
-> **Status: PROPOSED** · SPEC row: `hsm-self-defence` (future) · Issue:
-> [#50](../../../../issues/50) · Last verified: 2026-11-21
+> **Status: in part on main; the row is future** · SPEC row:
+> `hsm-self-defence` (future) · Issue: [#50](../../../../issues/50) ·
+> Last verified: 2026-12-23
 
 The tamper response of the i.MX 95 HSM appliance, enforced by our firmware on
 the SoC's Cortex-M7 so that a compromised Linux on the A55 cannot suppress it.
 Deterministic tamper signals come in; the M7 acts through NXP's System Manager
 and the EdgeLock enclave; a tenant-signed policy decides which action follows
-which signal. On the host: slice 1, the SUIT reader for an integrated payload
-under the caller's key; slice 2, the payload reader and the decision engine
-(`make host-test`); slice 4, the channel commands `0x76`–`0x7A` and `0x7C`
-(tfwsim, `make sdk-test`) ([engineering.md](engineering.md), slices). Slice 3
-links the engine and its loop into the mps2-an505 QEMU image
-(`boards/mps2-an505/profile.mk`, `HSM := 1`), run by the hsm-* cases of
-`make integration-test-cortex-m`. The i.MX 95 port's code (slices 5–10) and
-the A6 record and its read (slices 11a, 11b-1, 11b-2) are on main and
-host-tested. No M7 image links the engine yet (O2); what remains is in
-[m7-design.md](m7-design.md). By the owner's answers (ruling 1873, item 459),
-A4 on the board answers unsupported until go-xkms defines the seam, and the
-row closes at simulator and CI level: the bench on the FRDM-IMX95
-(production) leaves this row and becomes its own.
+which signal. On main, host-tested (`make host-test`): the SUIT reader for an integrated
+payload under the caller's key, the payload reader and the decision engine,
+the i.MX 95 port's code and the A6 record and its read. The channel commands
+`0x76`–`0x7A` and `0x7C` run on tfwsim (`make sdk-test`). The mps2-an505 QEMU
+image links the engine and its loop (`boards/mps2-an505/profile.mk`,
+`HSM := 1`), and `make integration-test-cortex-m` runs its tamper-response
+cases. The frdm-imx95-m7 image links the engine only in its `soft:HSM=1` CI
+build row (`HSM ?= 0`); it is never loaded on the board, and with every id and
+the tenant key zero in `board_profile.h` every action answers unsupported and
+every policy load is refused. What remains is in [m7-design.md](m7-design.md).
+By the owner's answers (ruling 1873, item 459), A4 on the board answers
+unsupported until go-xkms defines the seam, and the row closes at simulator
+and CI level: the bench on the FRDM-IMX95 leaves this row and becomes its own.
 
 | Document | What it holds |
 |---|---|
 | [`architecture.md`](architecture.md) | Every requirement of the row with its component, signal source, action path and state; the signals, the actions, the decision table, the seams and the open questions |
 | [`adr-response-policy-format.md`](adr-response-policy-format.md) | **PROPOSED**: the signed policy set and script as SUIT envelopes with an integrated payload, ES256 under the tenant's key, the floor, the payload CDDL, the check in order, and the owner's questions |
 | [`m7-design.md`](m7-design.md) | **PROPOSED**: the design laid on what row `imx95` (#49) put on main: what the row lacks, the standard for each part, who executes each response, the report, the seams, slices 3 and 5–12, and the owner's questions |
+| [`adr-a6-durable-store.md`](adr-a6-durable-store.md) | **PROPOSED**: the A6 record's durable store, option (c), the ATECC608C counter, and its open questions |
 | [`engineering.md`](engineering.md) | The invariants, the error mapping, and the test plan: host tests of the verifier and the engine, the QEMU loop, then the board; the slices |
 
 This repository owns the M7 enforcement and the signature check. The keys are
