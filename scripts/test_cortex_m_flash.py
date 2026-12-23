@@ -561,6 +561,20 @@ class TestSlotCheck(Bench):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(1, len(re.findall(rf"^{board} +flash ", r.stdout, re.M)), r.stdout)
 
+    def test_a_decimal_app_base_is_written_where_it_was_checked(self):
+        # Review #1688: APP_BASE=32768 equals nrf54l15-dk's 0x00008000 as a
+        # number, but J-Link Commander reads the bare digits as 0x32768. The
+        # probe is given the one canonical 0x address the check compared.
+        board = "nrf54l15-dk"
+        base, _ = slot(board)
+        self._record(board)
+        r = self.flash(board, "CM_PROBE_SERIAL=SN1", f"APP_BASE={base}")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(self.env["FAKE_MEM"], encoding="utf-8") as f:
+            mem = json.load(f)
+        self.assertEqual(bytes.fromhex(mem[str(base)]), bytes(range(256)) * 4)
+        self.assertNotIn(str(0x32768), mem)
+
 
 class TestRecordWriteRestore(Bench):
     def cycle(self, board):
