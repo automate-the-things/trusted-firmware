@@ -1,11 +1,11 @@
 # Cortex-M — architecture
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #161 · Last verified: 2026-11-21
+> **Status: DRAFT** · Scope: trusted-firmware · Issue: #161 · Last verified: 2026-12-23
 > The decisions and their reasons are in the two ADRs,
 > [adr-reference-part-and-emulation.md](adr-reference-part-and-emulation.md) and
 > [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), both ACCEPTED. This
-> page describes what the row has built from them; what each slice added, and
-> the QEMU rows that test it, are in the [README](README.md).
+> page describes what is built from them; the QEMU rows that test it are in
+> the [README](README.md).
 
 ## The problem
 
@@ -175,7 +175,7 @@ either board.
   M7 (#482, #497). The `TZ=1` row's secure image
   (`src/hal/cortex-m/tz/tz_s_main.c`, built by `tz-firmware` in
   `mk/arch/cortex-m-targets.mk`) programs the SAU and enters a Non-secure image
-  with BLXNS on mps2-an505 (#590). It is kept, frozen, as the SAU and NSC
+  with BLXNS on mps2-an505 (#590). It is the SAU and NSC
   fixture under QEMU; the M33 secure world is TF-M's (#608). The open MPU
   question is in
   [engineering.md](engineering.md), and the isolation design is
@@ -184,7 +184,7 @@ either board.
   tfw-boot's region is writable RAM on these boards, so that range check is
   the only thing that protects it.
 
-## What the row does not do yet
+## What the port does not do
 
 - The vendor SoC ports (`SOC` imx95, mcxn94x, stm32h5, rp2350 and nrf54l, on
   frdm-imx95-m7, frdm-mcxn947, nucleo-h563zi, stm32h573i-dk, rp2350-pico2w and
