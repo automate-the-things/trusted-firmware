@@ -1,8 +1,8 @@
 # ADR: the A6 durable store is option (c), the ATECC608C counter
 
-> **Status: PROPOSED** · SPEC row: `hsm-self-defence` (future) · Scope:
-> trusted-firmware (`src/core/hsm_store.h` and the file behind it) · Last
-> verified: 2026-11-21
+> **Status: PROPOSED; the store file is future** · SPEC row:
+> `hsm-self-defence` (future) · Scope: trusted-firmware (`src/core/hsm_store.h`
+> and the file behind it) · Last verified: 2026-12-23
 >
 > Docs only. It adds no code, no command id and no status code. What it does
 > not settle is under [Open questions](#open-questions), worded as questions;
@@ -31,11 +31,11 @@ This ADR takes the ATECC608C. The EdgeLock side is not written here.
 ## Context: what the repository holds
 
 - **The interface.** `src/core/hsm_store.h` has a head
-  (`tfw_hsm_store_head_t`: `n`, `spare`, `dropped`; four bytes), 32 slots
-  (`TFW_HSM_RECORD_MAX`) of `tfw_hsm_entry_t` (`at`, `kind`, `what`, `result`,
-  `spare`; eight bytes), and `tfw_hsm_store_head_get` and `tfw_hsm_store_erase`,
-  both returning `tfw_status_t` since #295 (`src/core/hsm_store.h:30`, `:39`),
-  which the record checks (`src/core/hsm_record.c:27`, `:56`, `:66`). The record puts an entry before the head that counts it
+  (`tfw_hsm_store_head_t`: `n`, `spare`, `dropped`; four bytes) and 32 slots
+  (`TFW_HSM_RECORD_MAX`, `src/core/hsm_record.h`) of `tfw_hsm_entry_t` (`at`,
+  `kind`, `what`, `result`, `spare`; eight bytes). Each of its functions returns
+  `tfw_status_t`, `tfw_hsm_store_head_get` and `tfw_hsm_store_erase` among them
+  (`src/core/hsm_store.h:30`, `:39`), and the record checks the head read (`src/core/hsm_record.c:27`, `:56`, `:66`). The record puts an entry before the head that counts it
   (`hsm_store.h`, header comment), so a store that loses power between the two
   loses that entry and keeps a whole record. The whole store is 4 + 32 × 8 =
   260 bytes.
@@ -63,10 +63,10 @@ This ADR takes the ATECC608C. The EdgeLock side is not written here.
   slot 8 to no role, and its status is PROPOSED, not accepted.
 - **The driver.** `src/crypto/atecc608a/atecc.h` has `tfw_atecc_exec` with
   `TFW_ATECC_OP_READ`, `TFW_ATECC_OP_WRITE`, `TFW_ATECC_ZONE_DATA` and
-  `TFW_ATECC_ZONE_32`. Since #293 it also has `tfw_atecc_data_read` and
+  `TFW_ATECC_ZONE_32`. It also has `tfw_atecc_data_read` and
   `tfw_atecc_data_write` (`src/crypto/atecc608a/atecc.h:214-215`), slot bytes
   for runtime callers in 4- and 32-byte forms; the provisioning reads and
-  writes (`src/caps/provision_atecc.c`) predate them.
+  writes (`src/caps/provision_atecc.c`) call `tfw_atecc_exec` directly.
 - **The host model.** `test/model/atecc608a.c` models two counters
   (`counters[TFW_MODEL_COUNTERS]`, line 82): its `TFW_ATECC_OP_COUNTER` case
   reads or increments the one `param2` names and refuses a higher index, and
@@ -143,11 +143,8 @@ first four.
    append and for every refused entry. Is it one increment per head write, per
    boot, or per erase? An attacker who can raise signals can raise the append
    count.
-7. **What does `tfw_hsm_store_head_get` return on an element error?** It
-   returns `void`, so a counter or storage failure cannot reach the caller.
-   Does the header change to return a status, or does a failed read present as
-   an erased store? Answered on main (#295): it and `tfw_hsm_store_erase`
-   return `tfw_status_t` (`src/core/hsm_store.h:30`, `:39`), and on a failed head
+7. **What does `tfw_hsm_store_head_get` return on an element error?**
+   Answered on main: it and `tfw_hsm_store_erase` return `tfw_status_t` (`src/core/hsm_store.h:30`, `:39`), and on a failed head
    read the record's append and read return its status while its count and
    dropped count read zero (`src/core/hsm_record.c:27`, `:56`, `:66`).
 8. **Is a stale store erased or refused?** When D4 finds a stale copy, does the
