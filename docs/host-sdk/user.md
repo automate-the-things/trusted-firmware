@@ -132,10 +132,15 @@ tfwctl <serial-port> timer-cancel 13 apply
 inside the element, and locks the data zone — irreversibly, once you pass
 `--commit --yes-i-mean-it`. Always in this order, every flag before the port:
 
+**Do not commit `sdk/go/templates/atecc608a-dice.conf` to a part.** Its
+`block2`, `block3` and both lock CRCs are placeholders that encode no slot
+policy, and `--commit` writes the blocks of an unlocked part before it locks
+them. Commit only your own reviewed template. The locks cannot be undone.
+
 ```sh
-tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <serial-port>
-tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <serial-port>   # IRREVERSIBLE; spare part first
-tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf <serial-port>
+tfwprov --dry-run --config <your-template>.conf <serial-port>
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <serial-port>   # IRREVERSIBLE; spare part first
+tfwprov --verify --config <your-template>.conf <serial-port>
 ```
 
 A flag after the port is not read: `tfwprov` prints its usage, exits 2 and
