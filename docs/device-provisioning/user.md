@@ -1,6 +1,6 @@
 # Device provisioning — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-09-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 This is a bench procedure: physical access to the part, on a jig, never over
@@ -15,7 +15,7 @@ care about — several steps below cannot be undone.
 - Have a reviewed provisioning template ready (`sdk/go/templates/*.conf` — see
   [`api.md`](api.md) for the format). The template is what the part is checked
   against; a wrong template on `--commit` bricks the part.
-- Know your serial port (e.g. `/dev/ttyUSB0`) and have an ISP programmer for
+- Know your serial port (`<port>` below) and have an ISP programmer for
   the fuse and lock-bit steps.
 
 ## Task: provision a new part
@@ -47,11 +47,9 @@ care about — several steps below cannot be undone.
    ```
 
    `--pubkey-hash` is also this step's job on `BOOT_SIG=ed25519-donna`
-   (no row under item 79, owner ruling 2026-10-17: the verifier is P-256 on
-   every row)
    (software-verify) builds; it is ignored on the element tier and may be
    omitted there. `--operator-pubkey` is this step's job for the
-   `AUTH_CHALLENGE`/`AUTH_RESPONSE` session (issue #4, element tier only) —
+   `AUTH_CHALLENGE`/`AUTH_RESPONSE` session (element tier only) —
    omit it on a soft-tier or `CRYPTO=none` build, where nothing ever reads
    the field. See [`cli.md`](cli.md).
 
@@ -62,7 +60,7 @@ care about — several steps below cannot be undone.
 
    ```sh
    tfwprov --bake-eeprom --serial <16-byte hex> \
-           --bake-netblock --mac 5a:ed:09:10:bf:59 --ip 198.51.100.22/24 \
+           --bake-netblock --mac <mac> --ip 198.51.100.22/24 \
            --gateway 0.0.0.0 --endpoint 198.51.100.1:7020 --out platform.eep
    avrdude -c <isp-prog> -p <part> -D -U eeprom:w:platform.eep:i
    ```
@@ -96,7 +94,7 @@ care about — several steps below cannot be undone.
 4. **Plan, and read nothing wrong yet.**
 
    ```sh
-   tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
+   tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <port>
    ```
 
    Read the printed plan. If the element reports a zone already locked, stop —
@@ -105,7 +103,7 @@ care about — several steps below cannot be undone.
 5. **Commit, on the spare part first.**
 
    ```sh
-   tfwprov --commit --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0 --yes-i-mean-it
+   tfwprov --commit --config sdk/go/templates/atecc608a-dice.conf <port> --yes-i-mean-it
    ```
 
    This writes the config blocks, locks the config zone, generates the
@@ -119,7 +117,7 @@ care about — several steps below cannot be undone.
    a part that cannot be unlocked those can disagree.
 
    ```sh
-   tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
+   tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf <port>
    ```
 
 7. **Install `tfw-boot`, now that the element is provisioned.** Follow the
@@ -159,7 +157,7 @@ care about — several steps below cannot be undone.
    make lock-check BOARD=<board>
    ```
 
-8. **Reflash the production image** before the part leaves the bench. The
+9. **Reflash the production image** before the part leaves the bench. The
    provisioning image must never ship — it is what makes re-provisioning
    possible, and a fielded device must not have that capability.
 
