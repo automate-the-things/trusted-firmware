@@ -129,7 +129,12 @@ Decided, registered claims first:
   without one are different hardware models, so the root type is part of
   the model: one hwmodel value per board and root (for example the AVR board
   with the ATECC608, the same board with the software root, the STM32H5
-  with TrustZone). The value is a byte string the profile lists.
+  with TrustZone). The value is a byte string the profile lists: go-xkms's
+  EAT profile (`docs/dice-device-identity/eat-profile.md` section 3, in the
+  go-xkms version `xkms/go.mod` pins) makes it 3 bytes, the board number
+  (unsigned 16-bit, big-endian; 0 reserved) then the crypto tier, so the
+  claim is `19 01 03 43 <b0> <b1> <tier>`. The board number is each board
+  profile's `TFW_HWMODEL_BOARD`, not `TFW_BOARD_ID`.
 - **The crypto tier is not a device claim.** It is a property of the model,
   so it is endorsed: a CoRIM `endorsed-triples` entry whose `environment-map`
   `class-map` carries the vendor and model (matching oemid and hwmodel) and
@@ -169,7 +174,7 @@ layers, `"boot"`, `"fw"`, `"app"`:
 | ueid (256) | 21 | key 3 + bstr head 1 + 17 (type byte and 16) |
 | eat_profile (265), URI of 53 characters as version 2's | 58 | key 3 + tstr head 2 + 53 |
 | oemid (258), PEN 29377 | 6 | key 3 (`19 01 02`) + uint 3 (`19 72 C1`) |
-| hwmodel (259), 8 bytes | 12 | key 3 + bstr head 1 + 8 |
+| hwmodel (259), 3 bytes | 7 | key 3 + bstr head 1 + 3 (`19 01 03 43 <b0> <b1> <tier>`) |
 | measurements (273) wrapper | 10 | key 3 + array 1 + array 1 + content-format 258 3 + bstr head 2 |
 | CoSWID map head, tag-id (16-byte UUID), software-name `"tfw"` | 24 | 1 + (1 + 1 + 16) + (1 + 1 + 3) |
 | entity `{entity-name "tfw", role tag-creator}` | 11 | key 1 + map 1 + key 31 2 + 4 + key 33 2 + 1 |
@@ -179,13 +184,13 @@ layers, `"boot"`, `"fw"`, `"app"`:
 | file `"app"` | 44 | as above with 3 characters |
 | tag-version 0 | 2 | |
 | software-version, e.g. `"0.5.1"` | 7 | key 1 + tstr head 1 + 5 (the image's version) |
-| **Total** | **323** | measurements claim 190 of it (CoSWID 180) |
+| **Total** | **318** | measurements claim 190 of it (CoSWID 180) |
 
 On `TFW_FEATURE_HSM` images submods (266) adds 43 bytes (key 3 + map 1 +
-`"a6"` 3 + Detached Submodule Digest 36): 366. The version-3 encoder writes
+`"a6"` 3 + Detached Submodule Digest 36): 361. The version-3 encoder writes
 it between hwmodel (259) and measurements (273), in key order; its `fw`+`app`
-HSM set is 263 bytes (`TFWV_UCCS_V3_FW_APP_HSM`). With an OID profile (about 14
-bytes) the 3-layer set is 279: still over. The PEN oemid (6 bytes) is 14
+HSM set is 258 bytes (`TFWV_UCCS_V3_FW_APP_HSM`). With an OID profile (about 14
+bytes) the 3-layer set is 274: still over. The PEN oemid (6 bytes) is 14
 bytes shorter than the rejected 16-byte random oemid (20). Even the
 measurements claim and the freshness claims alone (1 + 35 + 21 + 190 = 247)
 leave 8 bytes for the profile.

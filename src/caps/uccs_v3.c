@@ -82,7 +82,7 @@ _Static_assert(TFW_UCCS_V3_OEMID_PEN >= 256u && TFW_UCCS_V3_OEMID_PEN < 65536u,
                "oemid is a 3-byte CBOR uint in the decision 4 table");
 _Static_assert(V3_HEAD_LEN == TFW_UCCS_V3_OFF_UEID + TFW_UCCS_UEID_LEN,
                "version 3 moved the UEID the possession CSR reads");
-_Static_assert(V3_HEAD_LEN + V3_OEMID_LEN + V3_HWMODEL_LEN == 75u,
+_Static_assert(V3_HEAD_LEN + V3_OEMID_LEN + V3_HWMODEL_LEN == 70u,
                "TFW_UCCS_V3_LEN's claims before measurements disagree with the encoder");
 _Static_assert(3u + 1u + 1u + sizeof SUBMOD_A6 + TFW_HSM_DSD_LEN == TFW_UCCS_V3_SUBMODS_LEN,
                "TFW_UCCS_V3_SUBMODS_LEN disagrees with the encoder");

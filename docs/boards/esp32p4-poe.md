@@ -143,7 +143,7 @@ difference. Each "#564" line is the soft-tier run below.
 | esp32-p4 | GPIO | verified (row 536) | rows `Write`, `Timer` pass (GPIO32/33) |
 | esp32-p4 | ADC (ADC1) | fails: not measured | row `Analog` passes on GPIO20, ADC1 channel 4, but it only decodes Raw and never asserts it against a known input, so a constant result or a wrong channel passes it too; needs known input voltages on the ADC1 pins with the results recorded within tolerance; channels 0–3 (GPIO16–19) are the C6's SDIO and not in the table; issue to file |
 | esp32-p4 | I2C (header 7/8) | verified (row 536) | rows `I2C`, `I2CConfig` pass; bus transfer: a scan of 0x08–0x77 with `tfwctl i2c <addr> - 1` gets NACK on 110 addresses, the refusal on 0x60 (reserved), and an ACK at 0x18, whose registers 0xFD/0xFE read back `83`/`11`, the ES8311 codec's chip ID |
-| esp32-p4 | SPI (46/47/48) | fails: no target on the bus | row `SPIConfig` passes, but it only records the configuration: `hal_bus.c` creates the SPI driver on the first transfer, and none was recorded; needs an SPI target or a MOSI-MISO loopback on GPIO 46/47/48, issue #569 |
+| esp32-p4 | SPI (46/47/48) | fails: no target on the bus | row `SPIConfig` passes, but it only records the configuration: `hal_bus.c` creates the SPI driver on the first transfer, and none was recorded; the bench self-check reads its own bytes back through the GPIO matrix (below), but no board run of it is recorded; needs an SPI target or a MOSI-MISO loopback on GPIO 46/47/48, issue #569 |
 | esp32-p4 | 1-Wire, pulse-in | fails: not measured | rows `OneWire` and `PulseIn` (one row, `OneWireAndPulseIn`, in the runs below) pass, but they do not check the presence value and only see pulse-in time out on a silent pin, so a detector that always answers "absent" and a receiver that never captures an edge pass too; needs a 1-Wire device on the pin answering presence, and a known pulse on the pulse-in pin measured within tolerance; issue to file |
 | esp32-p4 | refusals of families CAPS lacks | verified (row 536) | rows `RefusesTheAuthSessionItsCapsLacks`, `RefusesAttestCSRItsCapsLacks` pass |
 | esp32-p4 | PWM (LEDC 0–3) | fails: not measured on the board | rows `Pin`, `PWM` pass (#547 over `PORT=tcp:<board>:21574`, #564) with the board facts `pwmPin` (GPIO2, LEDC0), `noLED` and no tick pin; the board has no LED on the header, so pin 11, GPIO32, is digital with no led flag (#574). Row `PWM` times GPIO2 as row `Tone` times its pin: duty 128 at `PWM_HZ` (1 kHz) captured by `PULSE_CAPTURE` on the same pin, the period within 5% and the high time within 5% of the period of 128/255 (`pwmCaptureFits`); that timing has not run on the board, and LEDC channels 1, 2 and 3 are never driven; needs duty and frequency measured on each LEDC channel's pin within tolerance; issue to file |
@@ -172,6 +172,15 @@ LSB first, and asserts each transfer reads back the bytes sent. It skips
 unless the bench declares the jumper with `HW_SPI_LOOPBACK=1`:
 
 `make hw-test BOARD=esp32p4-poe PORT=<dev> HW_SPI_LOOPBACK=1 HW_TEST_RUN='^TestFirmwareSPILoopback$'`
+
+The bench self-check (`CONFIG_TFW_PERIPH_SELFCHECK`) needs no jumper: for
+its checked transfer the GPIO matrix routes SPI2's MISO input signal to the
+MOSI pad (GPIO46), sends `a5 5a` and passes only when the transfer succeeds
+and the bytes received equal those sent; then the MISO signal goes back to
+GPIO47. A pass shows the controller, its clock and shifting, and the MOSI
+pad's output and input; it does not show the MISO pad (GPIO47), the header
+or a peripheral, which the jumper scenario above covers. No board run of
+this read-back is recorded.
 
 ### HIL-0 run (#561)
 
@@ -291,7 +300,7 @@ is the provisioning procedure, not part of this evidence.
 The board runs this firmware and answers the wire over its own EMAC; GPIO
 and tone pass on it (Feature matrix). Not met:
 PWM has no measured duty or frequency on any LEDC channel and ADC no result
-checked against a known input; SPI has no recorded bus transfer (#569); 1-Wire has no device answering
+checked against a known input; SPI has no recorded bus transfer, by the jumper scenario or the self-check's read-back (#569); 1-Wire has no device answering
 presence and pulse-in no measured pulse; the BOOT event does not reach the
 wire within the row's wait after a `RESET_PORT` reset (it does with
 `HW_RESET`, #583); the board-dials Ethernet rows have not run; OTA write,

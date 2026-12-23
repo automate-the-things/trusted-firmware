@@ -61,7 +61,7 @@ here.
 | 10 | This project owns no enrollment, registry, profile or verification | this | met | none ships; the registry in `xkms/e2e/device_attest_dice_e2e_test.go` (`deviceRegistry`) is a test stand-in | none needed |
 | 11 | T1: `tfwprov --record` writes the provisioning record, `ueid` joined to the DeviceID point as a `cnf` `jwk`, and refuses a record of another serial or point | this | met | `sdk/go/cmd/tfwprov/record.go` | `sdk/go/cmd/tfwprov/record_test.go`; `sdk/go/cmd/tfwprov/e2e_record_test.go` |
 | 12 | go-trusted-platform's, go-quicbaas's and go-xkms's SPECs name the same seam | the three other projects | theirs; not checkable from this repository | none | none |
-| 13 | T3 (the ATmega328P enrols) waits on the owner | the owner | open: the 328P's profile leaves `ATTEST_CSR` out | `boards/atmega328p/profile.mk` (the flash budget), `boards/atmega328p/board_profile.h` (`TFW_FEATURE_ATTEST_CSR 0`) | none until the owner chooses |
+| 13 | T3: the ATmega328P's element image carries `ATTEST_CSR`, so the Nano can enrol | this | met in the image, within the 28 672-byte budget; no Nano has run `ATTEST_CSR` or enrolled on hardware | `boards/atmega328p/profile.mk` (the flash budget), `boards/atmega328p/board_profile.h` (`TFW_FEATURE_ATTEST_CSR` follows `TFW_FEATURE_ALIAS_CERT`) | `test_the_element_image_carries_the_alias_certificate_and_attest_csr` in `test/unit/test_board_328p.c`; `test_attest_csr_is_present_in_a_328p_build_and_caps_says_so` in `test/unit/test_dispatch.c` |
 | 14 | T4 (the ATECC608C slot map) waits on the owner | the owner | open: `tfwprov --commit` refuses the pre-locked part | `sdk/go/cmd/tfwprov/template.go`; [slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md) | `sdk/go/cmd/tfwprov/template_test.go` (the current map only) |
 | 15 | T2: `tfwctl netcfg set` and `get` write and read the network configuration | this | met | `sdk/go/cmd/tfwctl/netcfg.go` | `TestE2ENetcfgSetPointsTheDeviceAtTheWrittenEndpoint` in `sdk/go/cmd/tfwctl/e2e_netcfg_test.go` |
 
@@ -76,37 +76,29 @@ here.
    `test/unit/test_alias.c`, `sdk/go/appevidence_test.go` and
    `xkms/e2e/soft_enroll_test.go` at the go-xkms version that accepts the
    shape. Needs another project and an owner decision.
-2. **T3: the ATmega328P enrols.** The owner's choice of the 328P budget
-   ([ADR](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)).
-   Files: `boards/atmega328p/profile.mk` (the flash budget),
-   `boards/atmega328p/board_profile.h` (`TFW_FEATURE_ATTEST_CSR 0` leaves
-   `ATTEST_CSR` out) and whatever the choice drops. Proof:
-   the 328P element-tier `ETH=1` image builds within its flash and answers
-   `ATTEST_CSR` under `sdk/go/cmd/tfwctl/e2e_attestcsr_test.go`. Needs an
-   owner decision.
-3. **T4: the ATECC608C slot map.** The owner's ruling on the
+2. **T4: the ATECC608C slot map.** The owner's ruling on the
    [slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md).
    Files: `sdk/go/cmd/tfwprov/template.go`, `sdk/go/cmd/tfwprov/steps.go`.
    Proof: `sdk/go/cmd/tfwprov/template_test.go`, then `make hw-enroll` on a
    MIKROE-6774 board. Needs an owner decision and hardware.
-4. **T1's open item: the serial bound to the element.** An authenticated read
+3. **T1's open item: the serial bound to the element.** An authenticated read
    of the platform block, so the record's `ueid` is not the operator's word.
    Files: `sdk/go/cmd/tfwprov/record.go`, `sdk/go/cmd/tfwprov/steps.go`.
    Proof: `sdk/go/cmd/tfwprov/e2e_record_test.go`. Needs an owner decision on
    the mechanism.
-5. **R4: retire the `diceElement` test glue.** When go-xkms ships a generic
+4. **R4: retire the `diceElement` test glue.** When go-xkms ships a generic
    DICE attested-key source (owner question 2), the adapter implements its
    possession-signer interface and `xkms/e2e/device_attest_dice_e2e_test.go`
    drops `diceElement`. Files: `xkms/avr/possession.go` or its successor,
    `xkms/e2e/device_attest_dice_e2e_test.go`. Proof:
    `xkms/e2e/soft_enroll_test.go` under `make xkms-e2e-soft`. Needs another
    project.
-6. **Enrolment on the bench over Ethernet.** `make hw-enroll`
+5. **Enrolment on the bench over Ethernet.** `make hw-enroll`
    (`TestHardwareEnrollment`, `xkms/e2e/hw_enroll_test.go`) over TCP through a
    W5100 or W5500 board, recorded in
    [hardware enrollment](../development/hardware-enrollment.md). Needs
    hardware.
-7. **Owner question 1: the composition root.** Which repository's binary
+6. **Owner question 1: the composition root.** Which repository's binary
    imports `github.com/jeremyhahn/trusted-firmware/xkms`. No file here until
    the owner rules. Needs an owner decision and another project
    (go-quicbaas, go-trusted-platform: R1 to R3).
@@ -263,8 +255,8 @@ Ethernet answers `TFW_ERR_UNKNOWN_CMD` and is never dispatched
 
 `ATTEST_CSR` is built on the element tier and on the architecture tiers
 (`hmac-p256`, `enclave`, `stm32h5`) unless the board profile sets
-`TFW_FEATURE_ATTEST_CSR 0`, as the ATmega328P and ATmega32U4 do
-(`mk/firmware.mk`); among the AVR boards, only the ATmega2560 carries it
+`TFW_FEATURE_ATTEST_CSR 0`, as the ATmega32U4 does (`mk/firmware.mk`); among
+the AVR boards, the ATmega2560 and the ATmega328P carry it
 ([which parts can enrol](../dice-attestation/architecture.md)).
 
 ### `sdk/go`
@@ -364,8 +356,10 @@ around one.
   `tfwctl netcfg set` writes it and `tfwctl netcfg get` reads it back
   ([ethernet user guide](../ethernet-transport/user.md),
   [tfwctl reference](../host-sdk/cli.md)).
-- **T3 — the ATmega328P cannot enrol.** Its profile leaves `ATTEST_CSR` out. The owner's choice
-  is pending ([the 328P budget](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)).
+- **T3 — the ATmega328P enrols.** Its element image carries `ATTEST_CSR`
+  within the flash budget
+  ([the 328P budget](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)).
+  Open: no Nano has run `ATTEST_CSR` or enrolled on hardware.
 - **T4 — the ATECC608C slot map.** Step 3 waits on the owner's slot map for the
   pre-provisioned part.
 - **T5 — application measurements.** The SPEC row has the evidence carry the

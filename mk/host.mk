@@ -40,12 +40,12 @@ HOST_BOARD ?= $(HOST_BOARD_DEFAULT)
 # compiles the command out, so it takes the alias certificate back out
 # (TFWSIM_SOFT_OFF below).
 #
-# ATTEST_CSR is NOT turned on here. The host build takes the 328P's profile,
-# which says 0 for want of flash, so this build's dispatcher has no ATTEST_CSR
-# entry and answers it TFW_ERR_UNKNOWN_CMD exactly as the 328P image does --
-# test_dispatch pins that. A -D here would also be a macro redefinition of the
-# profile's 0. tfw_csr_cmd itself is tested by test_csr, and served by
-# tfwsim-atecc608a through its overlay profile.
+# ATTEST_CSR has no -D here. The host build takes the 328P's profile, which
+# ties it to TFW_FEATURE_ALIAS_CERT, so this build's dispatcher serves it as the
+# 328P's element image does -- test_dispatch pins that -- and the soft tfwsim,
+# which takes the alias certificate back out, leaves it out with it. A -D here
+# would also reach the suites built on other boards' profiles. tfw_csr_cmd
+# itself is tested by test_csr, and served by tfwsim-atecc608a.
 HOST_EXTRA_DEFS_DEFAULT := -DTFW_FEATURE_ATTEST=1 -DTFW_FEATURE_ALIAS_CERT=1
 HOST_EXTRA_DEFS ?= $(HOST_EXTRA_DEFS_DEFAULT)
 
@@ -588,7 +588,7 @@ $(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata
 	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3.h"' $(TFW_V3_TEST_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $(filter-out %.h,$^) $(EXTRA_LDFLAGS)
 
-# test_alias_v3_forms     the version-3 certificate as DER with a 38-character
+# test_alias_v3_forms     the version-3 certificate as DER with a 43-character
 #                         version (#1644): each head around the claims set in
 #                         the form its length needs, read from
 #                         testdata/alias-v3-id-long ("fw" and "app": all 82)
@@ -598,7 +598,7 @@ $(HOST_DIR)/test_csr_v3_fw: test/unit/test_csr_v3.c $(TFW_V3_TEST_SRCS) testdata
 #                         bytes (ADR decision 4's uint16 length), every head 82
 TFW_V3_LONG_ID := testdata/alias-v3-id-long/alias_v3_id.h testdata/alias-v3-id-long/alias_v3_layout.h src/caps/alias_tmpl_v3_der.h
 TFW_V3_XL_ID   := testdata/alias-v3-id-xl/alias_v3_id.h testdata/alias-v3-id-xl/alias_v3_layout.h src/caps/alias_tmpl_v3_der.h
-TFW_V3_LONG_DEFS := -Itestdata/alias-v3-id-long -DTFWT_V3_VERSION_LEN=38u -DTFWT_V3_PAST_255=0u
+TFW_V3_LONG_DEFS := -Itestdata/alias-v3-id-long -DTFWT_V3_VERSION_LEN=43u -DTFWT_V3_PAST_255=0u
 TFW_V3_XL_DEFS   := -Itestdata/alias-v3-id-xl -DTFWT_V3_VERSION_LEN=120u -DTFWT_V3_PAST_255=1u
 $(HOST_DIR)/test_alias_v3_forms: test/unit/test_alias_v3_forms.c $(TFW_V3_TEST_SRCS) $(TFW_V3_LONG_ID) | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3_app.h"' $(TFW_V3_LONG_DEFS) $(EXTRA_CFLAGS) $(MODEL_INC) \
@@ -3051,9 +3051,9 @@ TFWSIM_LIB_SRCS  := $(filter-out src/proto/link_serial.c src/core/update_request
 # atmega328p profile it otherwise takes (which says 0 for want of flash, a
 # constraint that does not exist on a host). The element tier is the only tier
 # that can verify an operator signature, and the simulator exists to let a host
-# exercise exactly what that tier does. ATTEST_CSR is on in it for the same
-# reason: the profile's 0 is the 328P's flash, and the element tier is the tier
-# that serves it. The override is an overlay
+# exercise exactly what that tier does. ATTEST_CSR needs no override: the
+# profile ties it to the alias certificate, which this binary carries. The
+# override is an overlay
 # profile, tools/tfwsim/element/board_profile.h, found first on the include path;
 # no firmware source or board profile is touched, and no AVR image sees it.
 TFWSIM_ELEMENT_INC := -Itools/tfwsim/element

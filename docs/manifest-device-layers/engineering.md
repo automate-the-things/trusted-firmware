@@ -41,12 +41,13 @@ Three versions, each built by the alias mint at `ATTEST_CERT`:
   default, and no board profile sets it). Built by `tfw_uccs_encode_v3`
   (`src/caps/uccs_v3.c`) for `src/caps/alias_tmpl_v3.c`. Claims: eat_nonce
   (10), ueid (256), oemid (258, the Private Enterprise Number 29377 as a CBOR
-  unsigned integer, `TFW_UCCS_V3_OEMID_PEN`), hwmodel (259, 8 bytes from
-  `tfw_alias_hwmodel`, one value per board and root) and measurements (273):
+  unsigned integer, `TFW_UCCS_V3_OEMID_PEN`), hwmodel (259, 3 bytes from
+  `tfw_alias_hwmodel`: go-xkms's board number `TFW_HWMODEL_BOARD`, big-endian,
+  then the crypto tier, per the go-xkms EAT profile section 3) and measurements (273):
   one CoSWID whose evidence file item holds one file-entry per layer, `"fw"`
   always and `"app"` when the image links an application. eat_profile is not
   written: its identifier waits on go-xkms#2933. Pinned by `TFWV_UCCS_V3_FW`
-  (175 bytes) and `TFWV_UCCS_V3_FW_APP` (220 bytes) in
+  (170 bytes) and `TFWV_UCCS_V3_FW_APP` (215 bytes) in
   `test/unit/test_uccs_v3.c`; the certificate and CSR forms in
   `test/unit/test_alias_v3_forms.c` and `test/unit/test_csr_v3.c`.
   `mk/firmware.mk` refuses `ALIAS_UCCS_V3=1` with `TZ=1`, `TFM_NS=1`, the

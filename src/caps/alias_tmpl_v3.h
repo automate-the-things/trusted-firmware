@@ -12,7 +12,7 @@
  * template bakes its DER heads. alias_tmpl_v3.c asserts each number against
  * its bytes; what each one is, is in alias_tmpl.h.
  *
- * The claims set (175 bytes with a five-character version) keeps every
+ * The claims set (170 bytes with a five-character version) keeps every
  * length above it in the 81 form, as version 1's 151 does: the prefix is
  * version 1's 264 bytes. A longer version can take any of them, the claims
  * set's own OCTET STRING too, to the 82 form (alias_tmpl_v3_der.h). The CSR's

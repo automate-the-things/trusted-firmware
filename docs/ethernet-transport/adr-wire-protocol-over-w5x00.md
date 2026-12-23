@@ -116,8 +116,8 @@ The Ethernet link accepts exactly these commands:
   command is not in the image. A new status would tell a probing peer which
   commands exist; it would also be a new code an older host has to read as
   unrecognised. Nothing is renumbered.
-- A command on the list that the image does not carry (`ATTEST_CSR` on a 328P
-  image, `APP_INFO` in an image with no application, the `OTA_*` commands in an image
+- A command on the list that the image does not carry (`ATTEST_CSR` on an
+  ATmega32U4 image, `APP_INFO` in an image with no application, the `OTA_*` commands in an image
   without the stager) answers `TFW_ERR_UNKNOWN_CMD` from the dispatcher, as it does on
   serial.
 - `PING`, `SYS_INFO` and `RESET` are left off. Liveness is TCP's; `SYS_INFO` is
@@ -433,14 +433,14 @@ taken on, against the 328P's flash budget of 16 384 bytes. The Mega fits; the
   element and `CRYPTO=soft` is refused on it at build time, so this image
   does not build.
 
-Whichever is chosen, the 328P cannot enrol through device-attest-01 until it
+Whichever is chosen, the 328P cannot enrol through device-attest-01 unless it
 also carries `ATTEST_CSR`, which does not fit the 16 384-byte budget. Option (a)
 is the only one that also fits that.
 
 **Decided: option (a)**: an element-tier budget of 28 672 bytes, with network
 OTA over the W5x00 required on every board, the 328P included. The 328P's flash budget is its
-28 672-byte application region, and 112 bytes of RAM are trimmed. The element tier with `ETH=1` (W5100) measures 21 852 / 28 672 bytes
-of flash and 1 014 / 1 024 of RAM
+28 672-byte application region, and 112 bytes of RAM are trimmed. The element tier with `ETH=1` (W5100), `ATTEST_CSR` included,
+measures 22 820 / 28 672 bytes of flash and 1 016 / 1 024 of RAM
 ([engineering.md](engineering.md#flash-and-ram)).
 
 ## Rejected alternatives

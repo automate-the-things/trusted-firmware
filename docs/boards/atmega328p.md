@@ -56,15 +56,15 @@ crypto tier and `ATTEST` answers `TFW_ERR_NOT_PROVISIONED`
 `TestE2EElementImageWithNoElementRunsAndIsNotProvisioned`, and the simavr
 harness, which runs this image with nothing on the TWI).
 
-Two things are off on this board. Each answers `TFW_ERR_UNKNOWN_CMD` with its
-`CAPS` bit clear:
+One thing is off on this board: the operator-signature auth session
+(`AUTH_CHALLENGE`/`AUTH_RESPONSE`), `TFW_FEATURE_AUTH_SESSION 0` in
+`board_profile.h`. It answers `TFW_ERR_UNKNOWN_CMD` with its `CAPS` bit clear.
 
-- the operator-signature auth session (`AUTH_CHALLENGE`/`AUTH_RESPONSE`),
-  `TFW_FEATURE_AUTH_SESSION 0` in `board_profile.h`;
-- `ATTEST_CSR`, so the Nano cannot prove possession at ACME finalize,
-  `TFW_FEATURE_ATTEST_CSR 0`. The alias certificate stays on
-  (`test_the_element_image_carries_the_alias_certificate_but_not_attest_csr`
-  in `test/unit/test_board_328p.c`).
+The element image carries `ATTEST_CSR`, the possession signature ACME finalize
+needs, beside the alias certificate whose template it reads, and sets `CAPS`
+bit 15 (`test_the_element_image_carries_the_alias_certificate_and_attest_csr`
+in `test/unit/test_board_328p.c`). No Nano has yet run `ATTEST_CSR` or enrolled
+on hardware.
 
 ## Board id
 
