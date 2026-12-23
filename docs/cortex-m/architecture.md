@@ -197,8 +197,8 @@ either board. mps2-an505 also builds and size-checks the `atecc608a:I2C=1` and
 - No TF-M source in this repo: the TrustZone-M secure world is upstream TF-M
   v2.3.1, fetched by tag and commit, with our DICE layer as an Application RoT
   partition (`src/tz/tfm`, `make tfm-secure`;
-  [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), #608). On the TF-M
-  boards BL2 is MCUboot and tfw-boot has no row. The partition's footprint is
+  [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), #608). Under TF-M,
+  BL2 is MCUboot and tfw-boot does not run. The partition's footprint is
   `scripts/tfm-measure.sh`'s ([engineering.md](engineering.md)).
 - No secure element on QEMU: mps2-an505's `atecc608a:I2C=1` row is built and
   size-checked, never booted.

@@ -198,8 +198,9 @@ RAM; BL2 and the secure image with the partition together are 135232 B
 
 ## Bench run
 
-The board runs with TrustZone off (OPTSR2 TZEN `0xC3`, the factory state), no
-option byte written (#535). Its factory record is taken first and kept on the
+At the #535 bench run the board ran with TrustZone off (OPTSR2 TZEN `0xC3`, the
+factory state), no option byte written; TZEN has been `0xB4` since (the
+"Security state" row above). Its factory record is taken first and kept on the
 bench, not in the repository.
 
 - **The plain build leaves the board silent.** `make boot-flash` then `make
