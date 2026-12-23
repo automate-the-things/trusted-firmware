@@ -1,11 +1,11 @@
 # tfw-boot — usage
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-10-16
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 `tfw-boot` is the bootloader that runs before your application on every reset.
-This page covers what you do with it as an operator. For every flag see
-[cli.md](cli.md); for the wire protocol see [api.md](api.md).
+This page covers what you do with it as an operator on the AVR boards. For
+every flag see [cli.md](cli.md); for the wire protocol see [api.md](api.md).
 
 ## Prerequisites
 
@@ -26,15 +26,23 @@ make boot-flash BOARD=atmega328p BOOT_TIER=atecc608a \
 ```
 
 `boot-flash` builds what its own variables name, so it takes the same
-`BOOT_*` variables as `bootloader`. Without them it would build the defaults,
-which fit no board; it refuses them and names the rows that fit. Pick the row
-for your board from [cli.md](cli.md)'s table. Every row needs the ATECC608 on
-the board. The 328P and the 32U4 have one row, with `BOOT_OTA=0`, so recovery from a bad
-image needs a programmer. The `atmega2560` takes `BOOT_OTA=1`
-(`BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a BOOT_SIG=atecc608a BOOT_OTA=1`),
-which keeps the device reachable over UART instead. The ATtiny85 has no boot
-section and no `tfw-boot`. A board's first boot flash adds `BOOT_FIRST_FLASH=1`,
-which takes the factory record; step 7 of
+`BOOT_*` variables as `bootloader`. A combination that is not a row of
+`BOOT_SUPPORTED` (`mk/boot.mk`) is refused, and the refusal names the rows that
+fit the board. Pick the row for your board from [cli.md](cli.md)'s table.
+
+- The 328P and the 32U4 have one row each, `BOOT_OTA=0 BOOT_STORE=0`, so
+  recovery from a bad image needs a programmer.
+- The `atmega2560` has three element rows: the base row, `BOOT_OTA=1`
+  (tfw-boot's own serial session, which keeps the device reachable over UART)
+  and `BOOT_STORE=1` (an image the application staged in the external store).
+  `BOOT_OTA=1 BOOT_STORE=1` is refused: each image takes one update path.
+- Every AVR row needs the ATECC608, except the `atmega2560`'s
+  development-only soft row
+  (`BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0`).
+- The ATtiny85 has no boot section and no `tfw-boot`.
+
+A board's first boot flash adds `BOOT_FIRST_FLASH=1`, which takes the factory
+record; step 7 of
 [../device-provisioning/user.md](../device-provisioning/user.md) says what the
 record holds.
 
@@ -59,8 +67,9 @@ Order matters, because `boot-flash` chip-erases the part (see [cli.md](cli.md)):
 The board's stock bootloader is gone once `boot-flash` has run, so `make flash`
 with the board's default programmer (`arduino`, `wiring`) has nothing to talk
 to. `tfw-boot` speaks no programmer protocol: in recovery a `BOOT_OTA=1` build
-answers only `PING`, `RESET` and the `OTA_*` commands ([api.md](api.md)), and
-a `BOOT_OTA=0` build answers nothing.
+answers only `PING`, `RESET`, `OTA_BEGIN`, `OTA_DATA`, `OTA_END` and
+`OTA_STATUS` (`tfw_boot_session_handle`, `boot/boot_session.c`), and a
+`BOOT_OTA=0` AVR build answers nothing.
 
 `tfw-boot` boots only an image that carries trailer v1 in the last 128 bytes of
 the application region (`TFW_BOOT_TRAILER_ADDR`, `include/tfw/boot.h`), for this
@@ -69,11 +78,14 @@ signature verifies against the image key in the element
 (`tfw_boot_evaluate`, `boot/boot_policy.c`). Anything else stays in recovery:
 no trailer is `TFW_ERR_UNSUPPORTED`, a wrong measurement or signature
 `TFW_ERR_CRYPTO`. `make firmware` writes no trailer, and this tree holds no
-signing key and no tool that stamps one: the image key is go-xkms's
-([../ota/architecture.md](../ota/architecture.md)). A signed image comes from
-there. The one exception is the bench Mega's soft tier, which is
-development only: there `make bench-sign` signs with a bench key kept outside
-the tree ([its bench page](../development/bench/mega2560.md#the-soft-roots-key-and-uds-development-only)).
+signing key: the image key is go-xkms's
+([../ota/architecture.md](../ota/architecture.md)). `make image-tbs
+IMAGE_VERSION=<n>` writes the trailer's to-be-signed bytes; go-xkms signs them;
+`make image-seal IMAGE_SIG=<file>` writes the signed image twice, as the OTA
+stream (`.stream`) and as the application region (`.region`) (`mk/suit.mk`).
+The one exception is the bench Mega's soft tier, which is development only:
+there `make bench-sign` signs with a bench key kept outside the tree
+([its bench page](../development/bench/mega2560.md#the-soft-roots-key-and-uds-development-only)).
 
 There are two routes for a signed image:
 
@@ -86,17 +98,16 @@ There are two routes for a signed image:
 
   It writes the build's `trusted-firmware.hex`; a signed image is the same
   application with its trailer, written the same way
-  (`avrdude -c <isp> -p <part> -D -U flash:w:<signed.hex>:i`). ISP cannot
-  program a page that is not erased, so this works only into the blank region
-  `boot-flash` leaves. To replace an application over ISP, run `boot-flash`
-  again with the same variables and then write the application. Do it before
-  the lock bits are set.
-- **The OTA session**, on a `BOOT_OTA=1` board (the `atmega2560`), as in
-  "Update the application" below. `tfwctl ota-stage <image>` and `tfwctl
-  ota-status` stage an image and read the session
-  ([cli.md](../host-sdk/cli.md)); `tfwctl ota-activate [now]` or `ota-stage
-  --activate` activates it ([Activate the image](../ota/user.md#activate-the-image)),
-  and the control plane confirms the trial with `OTA_CONFIRM` through `sdk/go`'s `(*Device).OTAConfirm(ctx context.Context) error`.
+  (`avrdude -c <isp> -p <part> -D -U flash:w:<signed image>:<format>`). ISP
+  cannot program a page that is not erased, so this works only into the blank
+  region `boot-flash` leaves. To replace an application over ISP, run
+  `boot-flash` again with the same variables and then write the application.
+  Do it before the lock bits are set.
+- **Over the wire**, on the `atmega2560`: tfw-boot's serial session on the
+  `BOOT_OTA=1` row, as in "Update the application" below, or, on the
+  `BOOT_STORE=1` row, the application's stager: `tfwctl ota-stage <image>`,
+  `tfwctl ota-status` and `tfwctl ota-activate` ([../host-sdk/cli.md](../host-sdk/cli.md),
+  [Activate the image](../ota/user.md#activate-the-image)).
 
 Provisioning writes the pinned public-key hash and the initial rollback floor
 that `tfw-boot` checks on every boot, and on the element tier places the image
@@ -106,62 +117,60 @@ against and stays in recovery.
 ## Tell whether a device is running your application or the bootloader
 
 ```sh
-tfwctl /dev/ttyUSB0 caps
+tfwctl <port> caps
 ```
 
-A bootloader answers `TFW_ERR_UNKNOWN_CMD` to every application command
-including `caps`. `ping` is answered identically by both images, so it
-distinguishes "no device" from "device present, in the bootloader."
+A bootloader with a session (`BOOT_OTA=1`) answers `TFW_ERR_UNKNOWN_CMD` to
+every application command, `caps` included. `ping` is answered identically by
+both images, so it distinguishes "no device" from "device present, in the
+bootloader."
 
 ## Send a device to the bootloader deliberately
 
 ```sh
-tfwctl /dev/ttyUSB0 reset boot
+tfwctl <port> reset boot
 ```
 
 The application resets; with `BOOTRST` programmed, `tfw-boot` always runs
 first afterward and decides whether to jump back into the application.
 
-## Update the application (OTA-capable boards only)
+## Update the application (BOOT_OTA=1 only)
 
-`tfwctl ota-stage <image>` stages an image and `tfwctl ota-status` reads the
-session — see [cli.md](../host-sdk/cli.md). `tfwctl ota-activate [now]`, or
-`ota-stage --activate[=now]` on a board that resets when its port opens, sends
-`OTA_ACTIVATE` ([Activate the image](../ota/user.md#activate-the-image),
-[Stage an image, then activate it](../wire-protocol/user.md#stage-an-image-then-activate-it));
-`tfwctl ota-confirm --sig=<128 hex digits>|--sig-file=<path>` sends `OTA_AUTH`
-with the row key's signature, then `OTA_CONFIRM` (`sdk/go`'s
-`(*Device).OTAConfirm(ctx context.Context) error`). On a board built with
-`BOOT_OTA=1`, updating means a host program that frames
-`TFW_CMD_OTA_BEGIN`/`OTA_DATA`/`OTA_END` against `sdk/go`'s codec directly (see
-[api.md](api.md) for the exact payloads). What to expect once that exists:
+On the `atmega2560`'s `BOOT_OTA=1` row, tfw-boot itself takes the image over
+UART. The application is built `OTA_STAGE=0`. `sdk/go`'s `StageImage` and
+`Upload` send `OTA_BEGIN`, `OTA_DATA` and `OTA_END`, the same calls that drive
+the application's stager ([../ota/api.md](../ota/api.md)); [api.md](api.md) has
+the payloads.
 
-To reach the bootloader on a device that is working, send `RESET` with mode 1
-(`Device.Reset(ctx, ResetBootloader)`; on the element tier authenticate first,
-else `TFW_ERR_AUTH_REQUIRED`). The device restarts into `tfw-boot`, which sends an
-`EVENT` with status `TFW_OK` and no payload and answers `PING`. Begin the
-sequence within 10 seconds: each accepted `OTA_BEGIN`/`OTA_DATA`/`OTA_END`
-restarts that wait, but the whole session is capped at 60 seconds and gets one
-attempt -- the first `OTA_END` that does not verify ends it. If a limit runs out
-before any page was written the device simply boots the application it already
-had; after that the old application is gone, the device lands in recovery, and
-you send a good image there. Use near-full 60-byte chunks and answer promptly. A `BOOT_OTA=0` board has no session and just restarts; an
-ATtiny85 refuses mode 1 with `TFW_ERR_UNSUPPORTED`.
+To reach the session on a device that is working, send `RESET` with mode 1
+(`tfwctl <port> reset boot`, or `Device.Reset(ctx, ResetBootloader)`; on the
+element tier authenticate first, else `TFW_ERR_AUTH_REQUIRED`). The device
+restarts into `tfw-boot`, which sends an `EVENT` with status `TFW_OK` and no
+payload and answers `PING`. Begin within 10 seconds: each accepted
+`OTA_BEGIN`/`OTA_DATA`/`OTA_END` restarts that wait, but the whole session is
+capped at 60 seconds and gets one attempt -- the first `OTA_END` that fails or
+does not verify ends it, and the device boots the image it had. Send full
+60-byte chunks (`TFW_MAX_PAYLOAD` less the 4-byte offset) and answer promptly.
+A board with no boot section (the ATtiny85), and a 2560 image built for the
+store, refuse mode 1 with `TFW_ERR_UNSUPPORTED`; a `BOOT_OTA=0` tfw-boot opens
+no session and boots the application again.
 
 1. `OTA_BEGIN` declares the whole image length, trailer included.
-2. `OTA_DATA` chunks are written as they arrive; nothing is bootable while
-   this is in progress.
+2. `OTA_DATA` chunks are written to the secondary slot as they arrive; the
+   primary slot keeps the running image whole until the swap.
 3. `OTA_END` succeeding means every byte arrived — **not** that the image
-   verified. The device measures and checks the signature immediately after
-   and reports the result as an unsolicited event.
-4. Only a verified image is committed and jumped into. A failed image leaves
-   the device in the bootloader, reachable, waiting for another attempt.
+   verified. The device then checks the image in the secondary, swaps it into
+   the primary, checks it again, and reports the result as an unsolicited
+   `EVENT`.
+4. Only a verified image runs, and it runs once on trial
+   ([../ota/user.md](../ota/user.md)). A refused image swaps back, and the
+   previous image is as it was. A trial that ends without a confirm rolls
+   back to the previous image.
 
-There is no rollback to a previous application: the update is written in
-place, over the running image, because a 32 KB part has no room for a second
-slot. Budget for the device being unreachable-as-an-application between the
-first byte written and a successful `OTA_END` — a power loss in that window
-leaves the bootloader in charge, not a crash.
+On a single-slot session row (`mps2-an505`'s `BOOT_OTA=1`), tfw-boot writes
+the image in place: the device has no bootable application between the
+first page written and a verified `OTA_END`, and a reset in that window
+leaves the bootloader in charge, not a crash (`boot/boot_ota.h`).
 
 ## Recover a device that won't leave the bootloader
 
@@ -172,10 +181,10 @@ leaves the bootloader in charge, not a crash.
   (`TFW_ERR_CRYPTO`), or a device that was never provisioned
   (`TFW_ERR_NOT_PROVISIONED`). Send a new, correctly signed image at or above
   the reported floor.
-- **`BOOT_OTA=0` boards** give no signal at all — the device sleeps with
-  interrupts off. This is deliberate: the boot section has no room for both a
-  framed recovery path and a signature check. Recovery requires an ISP
-  programmer and a known-good application image.
+- **`BOOT_OTA=0` AVR boards** give no signal at all — the device sleeps with
+  interrupts off (`boot/hal/avr/recovery_halt.c`). The 328P's 4 KB boot section
+  has no room for the framer. Recovery requires an ISP programmer and a
+  known-good application image.
 - **A device stuck in the bootloader immediately after a fresh flash** almost
   always means provisioning didn't run, or ran against a different key than
   the one this bootloader build was flashed with — re-check the pinned
@@ -186,5 +195,6 @@ leaves the bootloader in charge, not a crash.
 - It cannot downgrade a device below its recorded security version — that is
   the anti-rollback floor working as intended, not a bug to work around.
 - It cannot recover a `BOOT_OTA=0` board without physical ISP access.
-- It cannot skip more than 16 security versions in one update; an image
-  stamped further ahead must be applied through intermediate versions first.
+- It cannot skip more than 16 security versions in one update
+  (`TFW_BOOT_FLOOR_MAX_STEP`); an image stamped further ahead must be applied
+  through intermediate versions first.

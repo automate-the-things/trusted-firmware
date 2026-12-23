@@ -1,11 +1,10 @@
 # Adding a board
 
 > **Status: NORMATIVE** · Scope: `boards/`, `include/tfw/board.h`,
-> `src/core/board_lookup.c` · Last verified: 2026-11-21
+> `src/core/board_lookup.c` · Last verified: 2026-12-23
 >
 > The claim this document makes is falsifiable: adding a board touches nothing
-> under `src/`. Where that stopped being true, the fix belonged in `src/`, and
-> this document records what those fixes were.
+> under `src/`. Where that is not true, the fix belongs in `src/`.
 
 A board is **four files and no code** — as long as the part has the peripherals
 every other part in the tree has. Where it does not, the missing peripheral costs
@@ -76,7 +75,8 @@ functions.
 
 The asserts are not decoration. A table one row short of its `TFW_PIN_COUNT`
 zero-fills in silence, and the missing pin then resolves to port 0 bit 0 — a
-real pin, on a real port, that the host was never told about.
+real pin, on a real port, that the host was never told about. `scripts/board-check.py`
+also counts each table's rows against its count.
 
 Two flags deserve care because the difference is reported to hosts:
 
@@ -85,8 +85,7 @@ Two flags deserve care because the difference is reported to hosts:
   says it has none. A host that cannot tell them apart will move a load to a
   different pin when the right fix is a different build.
 - **`TFW_PORT_NONE`** is for a pin with no digital port at all — an ADC-only
-  input, which can be read and never written. The 328P's A6 and A7 are the only
-  instance in the tree.
+  input, which can be read and never written. The 328P's A6 and A7 are two.
 
 A pin's coordinate is written `TFW_PB(port, bit)` and never packed by hand: the
 macro, `TFW_PORT_NONE` and the coordinate type behind them are the
@@ -98,7 +97,7 @@ same row compiles against either.
 third `_Static_assert` pins the count rather than the row count. Every pin that
 has a compare unit is then `TFW_PWM_RSVD`: on a board with no PWM at all, telling
 a host that a pin has none would send it looking for another pin, and the truth
-is that the fix is a different build. The ATtiny85 is the instance — its two
+is that the fix is a different build. On the ATtiny85 its two
 timers are the millisecond tick and the software UART's bit clock.
 
 ## `profile.mk`
@@ -109,24 +108,23 @@ profile; the parts after `ARCH` and the four numbers are what board-check reads
 on every architecture.
 
 An emulated board states `QEMU_MACHINE`, the machine its emulator models, in
-place of `MCU`: board-check takes the part from `MCU`, else `QEMU_MACHINE`
-(board-check line 426), and a budget with neither fails "a budget names no
-part" (line 428).
+place of `MCU`: board-check takes the part from `MCU`, else `QEMU_MACHINE`,
+and a budget with neither fails "a budget names no part".
 
 A budget's part must have a row in `PARTS` in `scripts/board-check.py`, or the
-check fails "part X is not one board-check knows" (line 431). `FLASH_TOTAL`,
+check fails "part X is not one board-check knows". `FLASH_TOTAL`,
 `RAM_TOTAL`, `TFW_FLASH_TOTAL` and `TFW_EEPROM_SIZE` are then the part's
-numbers from that row, not free choices (lines 434-442); `TFW_FLASH_TOTAL` is
+numbers from that row, not free choices; `TFW_FLASH_TOTAL` is
 the end of the flash span, so on a part whose flash starts above 0 it is an
-address (line 438). Each budget is at most its total, and a budget with no
-total fails (lines 417-422).
+address. Each budget is at most its total, and a budget with no
+total fails.
 
-A non-AVR `ARCH` must also have an entry in `PORT_BITS`, the bit width of one
-port (`avr` 8, `cortex-m` 32, `esp32` 32; line 132), or the check fails
-"board-check knows no port width" (line 495), and its board id must lie in that
-family's range in the registry (line 395).
+The `ARCH` must also have an entry in `PORT_BITS`, the bit width of one
+port (`avr` 8, `cortex-m` 32, `esp32` 32), or the check fails
+"board-check knows no port width", and its board id must lie in that
+family's range in the registry.
 
-`ARCH := avr` is **required**, and it is how the build finds everything that is
+`ARCH` is **required**, and it is how the build finds everything that is
 not the board's: the toolchain, flags, programmer and linker placement come from
 `mk/arch/$(ARCH).mk`, and the register-level HAL is `src/hal/$(ARCH)/` (with
 `boot/hal/$(ARCH)/boot_hal_$(ARCH).c` for tfw-boot). A profile that omits it, or
@@ -135,8 +133,8 @@ that says which. Boards stay flat — `boards/<board>/`, never
 `boards/<arch>/<board>/` — and `BOARD=` is unchanged.
 
 A board on an architecture the tree already has adds nothing else. **A new
-architecture** is `mk/arch/<arch>.mk` (the contract is listed at the top of
-`mk/arch/avr.mk`), `src/hal/<arch>/`, and `boot/hal/<arch>/` if it has a bootloader; its toolchain
+architecture** is `mk/arch/<arch>.mk` (the contract is listed under "The mk/firmware.mk contract" in
+`mk/arch/esp32.mk`), `src/hal/<arch>/`, and `boot/hal/<arch>/` if it has a bootloader; its toolchain
 goes in the devcontainer. No edit to `mk/firmware.mk`, `.github/workflows/ci.yml`,
 `mk/boot.mk` or `mk/release.mk`.
 
@@ -146,8 +144,7 @@ the build happens to produce, and if the build does not fit, report the number
 rather than raising the budget to meet it.
 
 Optionally `BOARD_TIERS`, the crypto tiers this part can carry. A board that says
-nothing gets `soft atecc608a`, which every board had while every part had a TWI
-peripheral and a boot section. State it when one of them is impossible: the
+nothing gets `soft atecc608a` (`mk/firmware.mk`). State it when one of them is impossible: the
 element tier needs I2C, and the software tier's whole definition is a key in
 boot-section flash behind lock bits. `make firmware-matrix` reads this, and CI runs
 `make build`, which runs firmware-matrix, so CI cannot queue a build that could
@@ -159,12 +156,12 @@ alongside `BOOT_SECTION`. It must equal `TFW_BOOT_REGION_BASE` in
 `BOOT_SECTION` is `FLASH_TOTAL`, because BOOTRST puts the boot section at the
 top of flash. board-check checks the same sum on every part with a boot section, against the end of
 the part's boot region where `PARTS` gives one (`boot_end`, a region apart
-from the top of flash), else against the top of flash (lines 461-466), and
-checks that `RAM_END` is the part's last SRAM address (lines 453-457).
+from the top of flash), else against the top of flash, and
+checks that `RAM_END` is the part's last SRAM address.
 
 A board with no boot section also states no `BOOT_BASE`, `BOOT_SECTION`,
 `BOOT_BUDGET` or `RAM_END`, and does not appear in `BOOT_SUPPORTED` in
-`mk/boot.mk`. Its `BOARD_TIERS` is exactly `none` (board-check lines 446-449).
+`mk/boot.mk`. Its `BOARD_TIERS` is exactly `none`, or board-check fails.
 
 ## The test
 
@@ -187,28 +184,25 @@ number — which on most parts is all of them. A table that ran a block upward
 where the datasheet runs it downward works perfectly and drives the wrong eight
 pins.
 
-## Where "data only" stopped being true
+## Part facts the HAL owns
 
-Four times. The first three were a 328P fact written into code that claimed to
-be generic; the fourth was an ATtiny85 one. They are listed because the pattern
-repeats and because each one compiles, links and fails silently on hardware.
+The HAL takes every pin fact from the board: the UART's register set and its
+two vectors (`TFW_UART_N`, `TFW_UART_RX_VECT`, `TFW_UART_UDRE_VECT`, read by
+`src/hal/avr/hal_uart.c`), the tone pin (`TFW_TONE_PIN`, read by
+`src/caps/tone.c`) and the SPI lines (`TFW_SPI_BIT_*`, read by
+`src/hal/avr/hal_bus.c`). A misspelled ISR is **not a link error**: it
+compiles to an ordinary function nothing calls, the vector keeps its default,
+and the device never answers.
 
-| What | The 328P fact | What it did elsewhere |
-|---|---|---|
-| `hal_uart.c` | `UDR0`, `USART_RX_vect` | The 32U4's TTL pins are USART1; the Mega spells the same vector `USART0_RX_vect`. A misspelled ISR is **not a link error** — it compiles to an ordinary function nothing calls, the vector keeps its default, and the device never answers. |
-| `hal_pwm.c` tone | `DDRB \|= _BV(3)` | OC2A is PB4 on a Mega and PB3 is MISO. It set the direction of an SPI line while the timer drove a pin that was still an input. |
-| `hal_bus.c` SPI | `DDRB \|= _BV(3)\|_BV(5)\|_BV(2)` | The 32U4's SPI is PB2/PB1/PB0. Three unrelated pins driven, the real lines left as inputs, and SPI simply does not work. |
-| `hal_adc.c` reference | `REFS1:REFS0 = 01` is AVcc | The ATtiny85's reference field is three bits, and `_BV(REFS0)` alone selects the **external AREF pin**. The device reports Vcc and measures against whatever is on PB0 — stable, plausible and wrong. Now selected on `REFS2`, beside the `MUX5` conditional. |
+A **register-encoding** fact is not a pin fact, so it stays in the one
+directory that is allowed to know about registers, as a conditional there. The
+ATtiny85's ADC reference field is three bits, and `_BV(REFS0)` alone selects
+the external AREF pin, so `src/hal/avr/hal_adc.c` selects AVcc on `REFS2`,
+beside the `MUX5` conditional.
 
-The first three take their values from the board now. The fourth could not: it
-is not a pin fact but a **register-encoding** fact, so it belongs in the one
-file that is allowed to know about registers, and it is a conditional there for
-the same reason `MUX5` is.
-
-The lesson generalises past pins. **Every part-specific fact that the HAL owns
-is a fact the HAL will eventually be wrong about**, and the ones that are not
-pins are worse, because no board directory shows them and no host test can
-execute them — the host has no ADC.
+**Every part-specific fact that the HAL owns is a fact the HAL can be wrong
+about**, and the ones that are not pins are worse, because no board directory
+shows them and no host test can execute them: the host has no ADC.
 
 ## A capability the part does not have
 
@@ -219,9 +213,11 @@ truth before it tries.
 
 The rule — a feature is gated by including or excluding a whole file, never by
 `#if` inside one — is what makes the build that ships the build that was tested.
-A CI grep enforces it over `src/core`, `src/proto` and `src/caps`, and the four
-places a preprocessor conditional is permitted are `include/tfw/config.h`, a
-board profile, `src/core/commands.def` and `src/hal/avr`.
+`make lint-conditionals` enforces it over every `.c` and `.h` under `src/`,
+`boot/`, `tools/` and `optee/`. It exempts the architecture HAL directories
+(`src/hal/<arch>/`, `boot/hal/<arch>/`), `src/core/commands.def`, vendored
+`src/third_party` and include guards. `include/tfw/config.h` and the board
+profiles are outside the sweep.
 
 ## A part that is missing a peripheral
 
@@ -249,13 +245,13 @@ baud is then a property of the board's clock rather than of the protocol. See
 [`attiny85.md`](attiny85.md) for the error budget and why the oscillator, not
 the divisor, is what sets the ceiling.
 
-**`TFW_CRYPTO_NONE` is a tier, not an absence.** The protocol has named it since
-it was written: "no provider: unattested". A part with no boot section has
+**`TFW_CRYPTO_NONE` is a tier, not an absence.** `include/tfw/types.h` names it
+"no provider: unattested". A part with no boot section has
 nowhere to keep a key, so linking the software tier there would make `CAPS`
 report `TFW_CRYPTO_SOFTWARE` to a host deciding what the device's evidence is
 worth — and the sentence that byte stands for would be false. The tier that says
-so instead reports 0 and an empty algorithm bitmap, and `ATTEST` is not in the
-command table at all.
+so instead reports 0 and an empty algorithm bitmap, and the board's profile sets
+`TFW_FEATURE_ATTEST 0`, so `ATTEST` is not in the command table at all.
 
 Neither of these belongs to the board directory, and that is the point: the
 board says *which*, and the implementation is shared with the next part that
@@ -268,8 +264,8 @@ its row to [`board-id-registry.md`](board-id-registry.md) and its constant and
 name to `sdk/go/boardid.go`; add the part's row to `PARTS` in
 `scripts/board-check.py`, citing the data sheet. Without all three,
 `make scripts-test` fails: `TFW_BOARD_ID ... is not its row in` the registry or
-`boardid.go` (board-check line 591), and `part ... is not one board-check
-knows: add its data sheet's numbers to PARTS` (line 431). The registry's
+`boardid.go`, and `part ... is not one board-check
+knows: add its data sheet's numbers to PARTS`. The registry's
 [Rules](board-id-registry.md#rules) say the same.
 
 ```sh
