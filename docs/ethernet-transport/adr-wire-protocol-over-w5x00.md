@@ -2,8 +2,8 @@
 
 > **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), go-trusted-platform (device-facing endpoint, seam only) · Last verified: 2026-12-23
 
-Decision: **ACCEPTED** (owner ruling 1881 TF-1: every plan recommendation
-that writes nothing permanent is accepted). Issue: #55.
+Decision: **ACCEPTED**: every plan recommendation that writes nothing
+permanent is accepted. Issue: #55.
 
 The 328P budget is option (a) (#55 Q1). The DHCP lease is renewed on socket 1,
 beside the connection (Q-DHCP-1). The three defaults in `docs/plans/55.md`,
@@ -35,7 +35,7 @@ offers a host, and what go-trusted-platform's SPEC needs to say.
   Ethernet, the ATmega2560 element image used 988 of a 1 024-byte RAM budget,
   and the ATmega328P element image 922. A second transport instance (a framer
   plus a frame buffer) would not fit on either. With `ETH=1`, the 2560's
-  default (item 48), its element image measured 1 027 bytes (`.bss` 946,
+  default, its element image measured 1 027 bytes (`.bss` 946,
   `.noinit` 1, the handoff block 80). No static could be freed without a change
   of behaviour, so the 2560's RAM budget is 2 048 bytes, a quarter of SRAM like
   its flash budget.
@@ -107,9 +107,9 @@ The Ethernet link accepts exactly these commands:
 | `0x69` | `OTA_DATA` | Update (#75): carries the image bytes into the external store, one chunk at the offset the device expects, under the OTA ADR's decision 8. |
 | `0x6A` | `OTA_END` | Update (#75): closes the transfer once every byte arrived; the device checks the staged image against its trailer; under the OTA ADR's decision 8. |
 | `0x6B` | `OTA_STATUS` | Update (#75): the staging state and the bytes received, so the control plane can resume; read-only; under the OTA ADR's decision 8. |
-| `0x6D` | `OTA_ACTIVATE` | Update (ruling 1881 TF-1): takes the staged image, under a held `OTA_AUTH` sent on the same connection. |
-| `0x6E` | `OTA_CONFIRM` | Update (ruling 1881 TF-1): confirms the image on trial. |
-| `0x6F` | `OTA_AUTH` | Update (ruling 1881 TF-1): the row key's signature, held only by the connection that sent it. |
+| `0x6D` | `OTA_ACTIVATE` | Update: takes the staged image, under a held `OTA_AUTH` sent on the same connection. |
+| `0x6E` | `OTA_CONFIRM` | Update: confirms the image on trial. |
+| `0x6F` | `OTA_AUTH` | Update: the row key's signature, held only by the connection that sent it. |
 
 - Every other command received on Ethernet is answered with the existing status
   `TFW_ERR_UNKNOWN_CMD` (4) and is never dispatched. That is the answer the device
@@ -131,12 +131,12 @@ The Ethernet link accepts exactly these commands:
 - **The OTA ids.** The list, `tfw_link_eth_allows` (`src/proto/link_eth.h`),
   admits `OTA_BEGIN`, `OTA_DATA`, `OTA_END` and `OTA_STATUS` for staging into
   the external store ([OTA ADR](../ota/adr-ota-image-format-and-trust.md),
-  decision 8, owner answer 8), and `OTA_ACTIVATE` `0x6D`, `OTA_CONFIRM` `0x6E`
-  and `OTA_AUTH` `0x6F` (ruling 1881 TF-1). An `OTA_AUTH` authorization is held
+  decision 8), and `OTA_ACTIVATE` `0x6D`, `OTA_CONFIRM` `0x6E`
+  and `OTA_AUTH` `0x6F`. An `OTA_AUTH` authorization is held
   only by the connection that sent it (`tfw_link_new_conn`,
   `include/tfw/link.h`). The OTA ADR also proposed `AUTH_CHALLENGE` `0x61`,
   `AUTH_RESPONSE` `0x62` and `OTA_INFO` `0x6C`; the owner kept those off the
-  list (item 48). They answer `TFW_ERR_UNKNOWN_CMD` over Ethernet like any
+  list. They answer `TFW_ERR_UNKNOWN_CMD` over Ethernet like any
   other id off the list (`test/unit/test_link_eth.c`,
   `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`,
   `test_every_id_off_the_list_is_answered_unknown_over_ethernet`). An image
@@ -180,7 +180,7 @@ The Ethernet link accepts exactly these commands:
     its `ATTEST` evidence. The serial was chosen because a soft-tier identity
     with `SOFT_ID=hmac` (the ATmega328P and ATmega32U4 profiles) is a
     symmetric secret with no public key. The ATmega2560's soft root has a
-    P-256 DeviceID (#48, #130); its `id` stays the serial (ruling 1881 TF-1).
+    P-256 DeviceID (#48, #130); its `id` stays the serial.
 
   The derivation is the host's, not the device's: the device holds the one MAC
   the block gives it and costs no flash for this. A sticker value replaces a
@@ -206,7 +206,7 @@ The Ethernet link accepts exactly these commands:
   asks for DHCP, so the link stays down rather than connecting from addresses
   nobody gave it. Flags bit 0 (`TFW_NETCFG_DHCP`) selects it; the block's
   layout does not change and the other bits stay reserved. `DHCP=1` stays off
-  by default until the bench measures a lease on the board (ruling 1881 TF-1).
+  by default until the bench measures a lease on the board.
   - **Flash cost:** about 3 KB was the estimate, from the size of the Arduino
     Ethernet library's DHCP client. Measured on the Mega on main 48d85486, the
     client in this tree costs 4030 bytes of flash and 44 of RAM (below).
@@ -261,7 +261,7 @@ The Ethernet link accepts exactly these commands:
         socket 0 is untouched, so the connection carries frames while the
         lease is renewed. WIZnet's own ioLibrary DHCP client takes the same
         shape: its own socket, beside the application's.
-    - **Q-DHCP-1 (ruling 1881 TF-1): socket 1.** The lease is renewed on
+    - **Q-DHCP-1: socket 1.** The lease is renewed on
         socket 1, beside the connection; a lease never ends the connection
         at T1. Sockets 2 and 3 stay free.
   - Deviation from §4.4.5: T1 and T2 are always the defaults, half and
@@ -335,7 +335,7 @@ The Ethernet link accepts exactly these commands:
   tone is refused with `TFW_ERR_RESERVED_PIN`, because driving the pin would
   select the controller or corrupt the bus. Turning Ethernet on by default
   removes tone, so it is the owner's call: the Mega's default image is
-  `ETH=1` (item 48), and the 328P's default image is serial only. With the
+  `ETH=1`, and the 328P's default image is serial only. With the
   shield fitted, tone is physically unusable in any image.
 
 ### 5. sdk/go TCP transport
@@ -378,7 +378,7 @@ Filing that row is go-trusted-platform's work; this ADR only reports it.
 
 ### 7. Transport per image
 
-The owner's ruling, verbatim:
+The rule:
 
 > "a constrained board's image selects serial or network at build time where
 > both do not fit (object list, never #if in logic); both where they fit. The
@@ -395,7 +395,7 @@ The owner's ruling, verbatim:
   carries both, and fits (The 328P budget, below).
 - **The 328P's split is the OTA ADR's.** Which 328P images carry serial,
   Ethernet or both is stated in the OTA ADR rewrite (#52), not here.
-- **`ETH=1` is the ATmega2560's default image** (item 48). That changes the
+- **`ETH=1` is the ATmega2560's default image**. That changes the
   default `CAPS` reply (tone refused, the shield's pins reserved) and the CI
   matrix. The 328P budget is option (a) (The 328P budget, below).
 
@@ -474,23 +474,23 @@ of flash and 1 014 / 1 024 of RAM
 
 ## Follow-ups
 
-- **Ruled:** an image selects its transport by object list at build time
+- **Decided:** an image selects its transport by object list at build time
   (decision 7).
-- **Ruled (the #51 328P proposal, network OTA on every board):** the 328P
+- **Decided (#51, network OTA on every board):** the 328P
   takes option (a) (The 328P budget, above).
-- **Ruled (item 48):** `ETH=1` is the Mega's default image.
-- **Ruled (ruling 1881 TF-1):** the shield is a W5100, as the probe read on
+- **Decided:** `ETH=1` is the Mega's default image.
+- **Decided:** the shield is a W5100, as the probe read on
   the reference Mega (`docs/development/wiznet-probe.md`); the Nano's profile
   names the same chip.
-- **Ruled (ruling 1881 TF-1):** the DHCP lease renews on socket 1 (Q-DHCP-1);
+- **Decided:** the DHCP lease renews on socket 1 (Q-DHCP-1);
   `DHCP=1` stays off by default until the bench measures a lease on the board.
-- **Ruled (ruling 1881 TF-1):** `SYS_INFO` stays off the Ethernet allow-list
-  (item 48 narrowed it), and `tfw.DerivedMAC`'s `id` on the Mega's soft root
+- **Decided:** `SYS_INFO` stays off the Ethernet allow-list
+  (the allow-list decision narrowed it), and `tfw.DerivedMAC`'s `id` on the Mega's soft root
   stays the serial.
 - Open: the sticker MAC of each shield, which replaces the derived one when
   supplied.
 - Open: go-trusted-platform's `device-endpoint-tcp` row (above).
 - Open, and they need the bench: a hardware run on both boards, as the
   [test matrix](test-matrix.md) lays out; the Mega's run over TCP, its
-  enrolment on the soft root (a development identity, ruling 1881 TF-1), and
+  enrolment on the soft root (a development identity), and
   the seam end to end (`docs/plans/55.md`, slices 2 to 4).

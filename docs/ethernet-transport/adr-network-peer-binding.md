@@ -2,8 +2,7 @@
 
 > **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`) · Last verified: 2026-12-23
 
-Decision: **ACCEPTED** (owner ruling 130: owner-queue items 149 (a) and 150
-(B)). Issues: #232, #233.
+Decision: **ACCEPTED**: options 149 (a) and 150 (B). Issues: #232, #233.
 
 Both decisions are B; each keeps the alternatives that were weighed. Both
 are built: decision 1 in `src/core/ota_stage.c`, decision 2 in
@@ -49,7 +48,7 @@ the HAL links at link time, and preprocessor conditionals stay in
   on serial, and on Ethernet for what `tfw_link_eth_allows`
   (`src/proto/link_eth.h`) lists: the five enrolment and attestation ids, the
   four staging ids `0x68`–`0x6B`, `OTA_INFO` (`0x6C`), and `OTA_ACTIVATE`,
-  `OTA_CONFIRM` and `OTA_AUTH` (`0x6D`–`0x6F`, owner ruling 1881 TF-1). The
+  `OTA_CONFIRM` and `OTA_AUTH` (`0x6D`–`0x6F`). The
   transport calls it before dispatch and answers `TFW_ERR_UNKNOWN_CMD` (4) for
   anything else (`src/proto/transport.c:73-80`). An `OTA_AUTH` is held only by
   the connection that sent it (`tfw_link_new_conn`, `src/proto/transport.c:68`);
@@ -190,11 +189,11 @@ ones erase nothing. It does not remove the starvation inside the one that is
 admitted.
 
 **Rejected.** A closes nothing. C closes everything, but it reopens the
-owner's ruling that the OTA ADR adds `0x68`–`0x6B` to the list and no more
+decision that the OTA ADR adds `0x68`–`0x6B` to the list and no more
 (item 48). It needs a new
 signed message and a nonce exchange, and it does not fit the 328P's soft tier.
-It is additive on top of B if the owner wants it later ([open question 3](#owner-rulings-and-open-questions)). D
-reopens the same ruling and is a no-op on the soft tier. E bounds the rate but
+It is additive on top of B if wanted later ([open question 3](#decisions-and-open-questions)). D
+reopens the same decision and is a no-op on the soft tier. E bounds the rate but
 not the total: a year at one `OTA_BEGIN` a minute is over 5 × 10⁵ erases.
 
 ### 2. #233: gate the network block on the session — B, ACCEPTED
@@ -271,17 +270,17 @@ cases, and an older host already decodes both. No existing vector moves.
   network block needs the operator session. The OTA ADR's "begin while an
   image is pending" is implemented.
 
-## Owner rulings and open questions
+## Decisions and open questions
 
-Ruling 130 took 1, 2, 4 and 5 on their recommendations.
+Items 1, 2, 4 and 5 were decided on their recommendations.
 
-1. #232: B, C, D or E? Ruled: B.
-2. #232, B: the budget of `OTA_BEGIN`s per boot. Ruled: 4, as a board-profile
+1. #232: B, C, D or E? Decided: B.
+2. #232, B: the budget of `OTA_BEGIN`s per boot. Decided: 4, as a board-profile
    constant.
-3. #232: C (an authorised stage) as a later extension, reopening item 48 for
+3. #232: C (an authorised stage) as a later extension, reopening the allow-list decision for
    `0x6F`? Open.
-4. #233: B, C, D or E? Ruled: B.
-5. #233: E (the lock bit) on top of B, for the soft tier? Ruled: not now; the
+4. #233: B, C, D or E? Decided: B.
+5. #233: E (the lock bit) on top of B, for the soft tier? Decided: not now; the
    soft tier's serial holder can do worse.
 6. Both: the session's scope on TCP (OTA ADR open question 8) is not needed by
    either decision and stays open there.

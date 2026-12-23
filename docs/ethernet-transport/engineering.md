@@ -60,12 +60,12 @@ left needs a board, another project or an owner decision.
 2. **Another project.** go-trusted-platform's device-facing endpoint accepts
    these connections and its SPEC names the seam. That is its repository's
    work, and it is proved there; slice 1 then proves it end to end.
-3. **Owner decisions, ruled.** The Nano stays an Ethernet reference board:
+3. **Decisions.** The Nano stays an Ethernet reference board:
    option (a) of the ADR's 328P budget (#55 Q1). The 328P's element-tier
    budget is the 28 672-byte application region, network OTA over the W5x00 is
    required on every board, the 328P included, and its element tier with
    `ETH=1` fits ([Flash and RAM](#flash-and-ram)). The
-   [ADR](adr-wire-protocol-over-w5x00.md) is ACCEPTED on ruling 1881 TF-1:
+   [ADR](adr-wire-protocol-over-w5x00.md) is ACCEPTED:
    the shield is a W5100, the Mega's soft-root enrolment is a
    development identity, the DHCP lease renews on socket 1, and `DHCP=1`,
    `SYS_INFO` and `tfw.DerivedMAC`'s `id` keep their defaults. Nothing is
@@ -141,8 +141,7 @@ When slices 1 and 2 close and slices 4 and 5 are supplied or run, the row's stat
 
 Measured with avr-gcc 14.2.0 by `make firmware`'s size check, against each
 board's flash and RAM budgets: 28 672 and 1 024 bytes on the ATmega328P
-(#55 Q1: the flash budget is the application region below tfw-boot), 65 536 and 2 048 on the ATmega2560. The 328P rows were measured on
-the #55 Q1 branch, the Mega's on main 48d85486. The Mega builds `ETH=1` by
+(the flash budget is the application region below tfw-boot), 65 536 and 2 048 on the ATmega2560. The Mega builds `ETH=1` by
 default, so its serial-only rows pass `ETH=0`; `auto` is the default crypto.
 
 | Image | Flash / budget | RAM / budget | Result |
