@@ -216,7 +216,7 @@ ST's RM0481, the STM32H563/H573 reference manual, could not be retrieved on
 
 The FRDM-MCXN947 port's values were taken from NXP's MCUXpresso SDK. The SDK
 is BSD-3-Clause, but its files are not copied here: this port does not
-vendor the SDK ([`../cortex-m/README.md`](../cortex-m/README.md)). They
+vendor the SDK ([`../cortex-m/engineering.md`](../cortex-m/engineering.md#the-frdm-mcxn947-spec-row-mcxn947)). They
 are pinned by commit and hash, retrieved 2026-10-20; the features header,
 the two flash-driver files and `pin_mux.c` on 2026-10-21, for tfw-boot; the two `fsl_lpadc` files on
 2026-11-13, for the ADC.

@@ -7,7 +7,7 @@ package main
 
 // The A/B row on a QEMU Cortex-M board: OTA_INFO, OTA_ACTIVATE, OTA_CONFIRM,
 // the rollback of an unconfirmed trial and the floor, on the two-slot build
-// tfw-boot swaps (docs/cortex-m/README.md, two slots). qemu_wire_test.sh's ab
+// tfw-boot swaps (docs/cortex-m/engineering.md, two slots). qemu_wire_test.sh's ab
 // mode starts each test against a QEMU of its own, booted from the factory
 // copies, and every reset here is QMP's system_reset, which reloads those
 // copies and leaves the slots and the platform block as the last boot left
