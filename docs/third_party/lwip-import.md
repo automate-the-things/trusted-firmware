@@ -1,7 +1,6 @@
 # lwIP import audit
 
 > **Status: REFERENCE** · Last verified: 2026-12-23
-> The audit of the vendored lwIP in `third_party/lwip`, upstream lwIP's code.
 
 The record of the check that `third_party/lwip` is upstream lwIP, unmodified,
 at the release it claims (#584). `third_party/lwip/README.tfw.md`
@@ -19,7 +18,7 @@ tracking and the upgrade rule; this page is the audit.
 
 ## How it was checked
 
-2026-11-19, from a fresh download into an empty directory:
+For #584, from a fresh download into an empty directory:
 
 1. The tag's identity: `git ls-remote https://github.com/lwip-tcpip/lwip
    'refs/tags/STABLE-2_2_1_RELEASE*'` gives the annotated tag object
