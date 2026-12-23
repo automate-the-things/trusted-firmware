@@ -239,7 +239,7 @@ because "our trailer rides beside it" (OTA ADR, rejected alternatives); the
 2. **Our ES256 gate (the row key).** Trailer v1 with board id `0x41` and the
    SUIT-subset manifest (ES256, SHA-256), appended to the M7 image before the
    container is signed, so both lie inside the AHAB-signed span, as on the
-   ESP32-P4 (`esp32-p4-design.md` §2.2).
+   ESP32-P4 (`../esp32-p4/architecture.md` §2.2).
 
 **Where our gate runs.** There is no tfw-boot here. The running, AHAB-verified
 M7 firmware checks an incoming image before `OTA_ACTIVATE`, in

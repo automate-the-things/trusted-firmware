@@ -3,10 +3,10 @@
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-The design is in [multi-arch/](../multi-arch/): the integration ADR
-([adr-esp-idf-integration.md](../multi-arch/adr-esp-idf-integration.md), #16)
-and the first part's design
-([esp32-p4-design.md](../multi-arch/esp32-p4-design.md), #48). This page is the
+The integration ADR is in [multi-arch/](../multi-arch/)
+([adr-esp-idf-integration.md](../multi-arch/adr-esp-idf-integration.md), #16);
+the first part's design is in its own folder
+([esp32-p4/architecture.md](../esp32-p4/architecture.md), #48). This page is the
 row's requirements and status.
 
 ## Requirements

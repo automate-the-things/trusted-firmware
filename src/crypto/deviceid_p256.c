@@ -7,7 +7,7 @@
  * HMAC-peripheral eFuse key (src/hal/esp32/crypto_hmac_p256.c) and, once that
  * row signs with P-256, the AVR soft root (docs/SPEC.md row dice-attestation).
  * L1: a second root links this file; it does not grow its own. The design is
- * docs/multi-arch/esp32-p4-design.md section 2.1, option (a).
+ * docs/esp32-p4/architecture.md section 2.1, option (a).
  *
  *   seed    HMAC-SHA256(UDS, "tfw-deviceid-v1"), computed by the root.
  *   scalar  the seed itself if uECC_compute_public_key accepts it; else

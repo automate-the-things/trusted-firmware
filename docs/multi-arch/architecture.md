@@ -88,7 +88,8 @@ Each choice is an ADR before any code.
   ([`../boards/frdm-mcxn947.md`](../boards/frdm-mcxn947.md)).
 - **ESP32**: secure boot v2, flash encryption and the HMAC peripheral:
   [#16](../../../../issues/16). The P-256 DeviceID, layer 0's ES256 gate, OTA
-  on `esp_ota` and the port's slices: [`esp32-p4-design.md`](esp32-p4-design.md).
+  on `esp_ota`: [`../esp32-p4/architecture.md`](../esp32-p4/architecture.md); the port's
+  slices: [`../esp32-p4/engineering.md`](../esp32-p4/engineering.md).
 
 ## 7. Support matrix
 
