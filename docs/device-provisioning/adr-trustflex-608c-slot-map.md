@@ -1,6 +1,6 @@
 # ADR: the element tier on the shipped ATECC608C-TFLXTLS
 
-> **Status: PROPOSED** · Scope: trusted-firmware, #7 · Last verified: 2026-10-15
+> **Status: PROPOSED** · Scope: trusted-firmware, #7 · Last verified: 2026-12-23
 > An owner decision. Nothing here changes code, vectors, SPEC or row status.
 
 ## Context
@@ -22,7 +22,7 @@ slot map Microchip ships, and the ways to reconcile the two.
 | UDS | slot 1 (`TFW_ATECC_SLOT_UDS`) | `SHA` in HMAC mode, keyed by the slot | tfw-boot derives CDI = HMAC(UDS, H(fw)) (`boot/tier/cdi_atecc.c`). The application recomputes an HMAC on slot 1 and then zeroizes it. A success sets `have_cdi`, and `tfw_crypto_sign` refuses to sign without it (`src/crypto/atecc608a/provider.c`). On this tier the application uses the UDS only as the gate that says "this part went through our ceremony" |
 | Boot image-signing public key | slot 2 (`SLOT_IMAGE_SIGNING`, `boot/verify/verify_atecc608a.c`) | `Verify`, stored mode, P-256 | The build system's signing key. It never enters the boot section as a value ([secure boot](../secure-boot/architecture.md#trust-boundaries)). `PROV_WRITE_PUBKEY` (`0x7B`, `tfwprov --write-pubkey <file> --slot 2`) writes it once the config zone is locked and while the slot's SlotLocked bit is set, and answers the slot read back ([api](api.md#prov_write_pubkey)) |
 | Boot counter | counter 0 (`TFW_ATECC_COUNTER_BOOT`) | `Counter` read and increment | The monotonic anti-rollback floor. `tfw_crypto_counter` also reads counters 0 and 1 |
-| Operator key | none | `Nonce` pass-through, then `Verify` external | The public key arrives in the packet (`AUTH_RESPONSE`, #4) |
+| Operator key | none | `Nonce` pass-through, then `Verify` external | The public key arrives in the packet (`AUTH_RESPONSE`) |
 | Image measurement | none | `SHA` | `boot/measure/measure_atecc608a.c` |
 
 These dependencies are pinned in three places:
@@ -34,12 +34,13 @@ These dependencies are pinned in three places:
   under its CRC, runs `GenKey` on slot 0, seeds the UDS into slot 1, and then
   locks the data zone. It refuses a part whose data zone is already locked.
   `PROV_SEED_UDS` runs `Random`, then a pass-through `Nonce`, then a clear
-  32-byte `Write`. The UDS therefore crosses the I2C bus once, and the code
-  comment says so.
-- **In verification.** `tfwprov --verify` checks that slot 0 holds a key and
-  that slot 1 is not readable ([fuses and lock bits](../security/fuses-and-lockbits.md#verification)).
+  32-byte `Write`. The UDS therefore crosses the I2C bus three times, and the
+  code comment says so. It never crosses the serial link.
+- **In verification.** `tfwprov --verify` checks that both zones are locked and
+  that slot 0 holds a key. It does not read slot 1
+  (`runVerify`, `sdk/go/cmd/tfwprov/steps.go`).
 
-The template `sdk/go/templates/atecc608a-dice.conf` still holds placeholder
+The template `sdk/go/templates/atecc608a-dice.conf` holds placeholder
 blocks and CRCs. So the blank-part flow cannot run on any part until real values
 are generated. This is true whichever option is chosen.
 
@@ -165,8 +166,9 @@ Rejected UDS homes:
   I2C address did, so no `#if` enters the logic. Nothing is added to the 328P's
   application budget, which is already full.
 - **Provisioning image (`TFW_FEATURE_PROVISION`):**
-  - **(a1)** adds a SlotLock mode to the existing `Lock` path, a slot-15 public
-    key write, and a full config read.
+  - **(a1)** adds a SlotLock mode to the existing `Lock` path and a full config
+    read. The slot-15 public-key write exists: `PROV_WRITE_PUBKEY` accepts
+    slots 2 and 15.
   - **(a2)** adds `GenDig` and the encrypted write as well. That code computes
     the write's mask and MAC with SHA-256, and it must hold and protect the I/O
     key.
@@ -176,9 +178,9 @@ Rejected UDS homes:
 
 **Wire, extend only.**
 
-- **New commands** at unused ids (`0x76` onward is free in
-  `include/tfw/protocol.h`): a SlotLock, a public-key write for slot 15, and a
-  full config read. `PROV_INFO` forwards only block 0 and the lock bytes.
+- **New commands** at unused ids (`0x7D` and `0x7E` are free in
+  `include/tfw/protocol.h`; `0x7F` is never assigned): a SlotLock and a full
+  config read. The slot-15 public-key write is `PROV_WRITE_PUBKEY` (`0x7B`). `PROV_INFO` forwards only block 0 and the lock bytes.
 - **Wider argument ranges.** `PROV_SEED_UDS` also accepts slot 6 under (a1) or
   slot 5 under (a2); `PROV_PUBKEY` keeps slot 0. An older firmware refuses the
   new slot with the status it uses today, so nothing changes meaning.
@@ -194,7 +196,7 @@ Rejected UDS homes:
   not by our ceremony. The public data sheet does not say whether any record of
   it exists outside the part.
 - **UDS.**
-  - **(a1)** crosses the bus once, in the clear, as on a blank part today.
+  - **(a1)** crosses the bus in the clear, as on a blank part today.
   - **(a2)** sends the I/O key across the bus in the clear and leaves it in AVR
     memory. A bus observer during provisioning therefore recovers the UDS under
     (a2) as well. Against that attacker (a2) adds nothing. After SlotLock both
@@ -239,9 +241,9 @@ encrypted write to slot 5.
   - **Flash.** Choosing the part is a board-profile address change. If no UDS
     slot is writable, the tier can only run as in (d2).
   - **Boot.** Without a writable slot 15, `BOOT_SIG=atecc608a` has no key to
-    verify against. There is no `BOOT_SIG=ed25519-donna` row to fall back to:
-    item 79 makes the verifier P-256 on every row, so
-    boot falls back to `BOOT_SIG=p256-soft`, at that row's boot-section cost.
+    verify against. Off the `atecc608a` tier the default is
+    `BOOT_SIG=p256-soft` (`mk/boot.mk`), so boot falls back to it, at that
+    row's boot-section cost.
   - **Wire.** Nothing new beyond (d2).
 - **(b2) TMNGTLS at `0x38`.** Its slot map is not recorded: its data sheet was
   not retrieved. Its key lifecycle is meant to run through Microchip's keySTREAM
