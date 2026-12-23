@@ -113,11 +113,9 @@ bytes, which never matches a reference digest.
 Decided (owner ruling 2040), registered claims first:
 
 - **oemid** (key 258, RFC 9711 section 4.2.3) names the OEM: an IANA Private
-  Enterprise Number once the project has one, and until then 16 random
-  bytes (owner ruling 2040). The project's value, generated once for this
-  ruling, is `07ba35463d252ad91d5bbb19d8e60411` (hex). A PEN replaces it
-  later as an int of 8 bytes or fewer, which the arithmetic in decision 4
-  already covers.
+  Enterprise Number: the project's PEN, 29377, encoded as a CBOR uint
+  (owner ruling 2040, which replaced the 16 random bytes first proposed).
+  It is 2 bytes of the CBOR, which the arithmetic in decision 4 covers.
 - **hwmodel** (key 259, RFC 9711 section 4.2.4) names the hardware model
   relative to oemid. A board built with a secure element and the same board
   without one are different hardware models, so the root type is part of
@@ -163,7 +161,7 @@ layers, `"boot"`, `"fw"`, `"app"`:
 | eat_nonce (10) | 35 | key 1 + bstr head 2 + 32 |
 | ueid (256) | 21 | key 3 + bstr head 1 + 17 (type byte and 16) |
 | eat_profile (265), URI of 53 characters as version 2's | 58 | key 3 + tstr head 2 + 53 |
-| oemid (258), 16 random bytes | 20 | key 3 + bstr head 1 + 16 (a PEN up to 2^32: 8) |
+| oemid (258), PEN 29377 as a uint | 6 | key 3 + uint head 1 + 2 |
 | hwmodel (259), 8 bytes | 12 | key 3 + bstr head 1 + 8 |
 | measurements (273) wrapper | 10 | key 3 + array 1 + array 1 + content-format 258 3 + bstr head 2 |
 | CoSWID map head, tag-id (16-byte UUID), software-name `"tfw"` | 24 | 1 + (1 + 1 + 16) + (1 + 1 + 3) |
@@ -173,11 +171,11 @@ layers, `"boot"`, `"fw"`, `"app"`:
 | file `"fw"` | 43 | as above with 2 characters |
 | file `"app"` | 44 | as above with 3 characters |
 | tag-version 0 | 2 | |
-| **Total** | **330** | measurements claim 183 of it (CoSWID 173) |
+| **Total** | **316** | measurements claim 183 of it (CoSWID 173) |
 
 On `TFW_FEATURE_HSM` images submods (266) adds 43 bytes (key 3 + map 1 +
-`"a6"` 3 + Detached Submodule Digest 36): 373. With an OID profile (about 14
-bytes) and a PEN oemid (8), the 3-layer set is 274: still over. Even the
+`"a6"` 3 + Detached Submodule Digest 36): 359. With an OID profile (about 14
+bytes) the 3-layer set is 272: still over. Even the
 measurements claim and the freshness claims alone (1 + 35 + 21 + 183 = 240)
 leave 15 bytes for the profile.
 
@@ -257,8 +255,7 @@ they write eat_profile; everything else in them can start now.
 4. go-xkms: the EAR it returns (per-layer submods, `hardware` claim).
 5. go-xkms: the migration of versions 1 and 2 (table above), and whether the
    security-event record stays a private-use claim.
-6. Closed (owner ruling 2040): oemid is 16 random bytes,
-   `07ba35463d252ad91d5bbb19d8e60411`, until an IANA Private Enterprise
-   Number exists.
+6. Closed (owner ruling 2040): oemid is the IANA Private Enterprise
+   Number 29377, a CBOR uint.
 7. Closed (owner ruling 2040): the cap widens to a `uint16_t` length, for
    the new layout only (decision 4).
