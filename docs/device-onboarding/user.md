@@ -42,25 +42,36 @@ Set the fuses with `avrdude`, then flash an image built with `PROVISION=1`
 ## 3. Provision the element and join the key to the record
 
 ```sh
-tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <port>
-tfwprov --commit  --config sdk/go/templates/atecc608a-dice.conf --record device.json --yes-i-mean-it <port>
-tfwprov --verify  --config sdk/go/templates/atecc608a-dice.conf --record device.json <port>
+tfwprov --dry-run --config <your-template>.conf <port>
+tfwprov --commit  --config <your-template>.conf --record device.json --yes-i-mean-it <port>
+tfwprov --verify  --config <your-template>.conf --record device.json <port>
 ```
 
 `--commit` is irreversible ([the guard](../device-provisioning/cli.md#the-irreversibility-guard)).
+Commit only your own reviewed template, never
+`sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are
+placeholders ([provisioning, step 5](../device-provisioning/user.md#task-provision-a-new-part)).
 It generates the DeviceID key and adds it to the record as `cnf.jwk`; `--verify`
 reads the key back and checks it against the record. The ATECC608C on the
 MIKROE-6774 board ships locked, and `--commit` refuses it until the owner
 rules on its slot map (T4 below).
 
-## 4. Lock bits and the production image
+## 4. The image key, the production image and the lock bits
 
-Only after `--verify` passes: the production image, then the lock bits
-([../device-provisioning/user.md](../device-provisioning/user.md), steps 8 and
-9). The Ethernet image is `make firmware BOARD=atmega2560 CRYPTO=atecc608a
-ETH=1`. Through the stock bootloader, `make flash` with the same three
-variables writes it; under `tfw-boot` it goes in sealed, over ISP, as step 7
-there says ([build](../ethernet-transport/user.md#build)).
+Only after `--verify` passes, and while the provisioning image still runs,
+write the image public key into element slot 2:
+
+```sh
+tfwprov --write-pubkey <image-key-file> --slot 2 <port>
+```
+
+`--commit` does not write it, the production image refuses the command, and
+without the key `tfw-boot` starts no application
+([provisioning, step 7](../device-provisioning/user.md#task-provision-a-new-part)).
+Then `tfw-boot`, the signed production image and the lock bits, steps 8 and 9
+there. The Ethernet image is `make firmware BOARD=atmega2560 CRYPTO=atecc608a
+ETH=1`; it goes in sealed, over ISP, as step 8 there says
+([build](../ethernet-transport/user.md#build)).
 
 ## 5. Write the network block
 
