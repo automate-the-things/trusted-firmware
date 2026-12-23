@@ -3,7 +3,7 @@
 > **Status: ACCEPTED for the decisions marked ACCEPTED; the parts marked
 > PROPOSED still need a choice** · Issue: #52 · Scope: trusted-firmware (image
 > format, device side, `sdk/go` upload helper); go-trusted-platform,
-> go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-10-22
+> go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-23
 >
 > Design and measurement. The code is the follow-ups at the end; the trailer
 > board id, trial boot, confirm, rollback and the floor at settle are
@@ -40,7 +40,8 @@ Shape and data flow: [architecture.md](architecture.md).
 - The boot build links one backend per concern: `BOOT_TIER`, `BOOT_MEASURE`,
   `BOOT_SIG` and `BOOT_OTA`. With `BOOT_OTA=1` it serves
   `OTA_BEGIN`/`OTA_DATA`/`OTA_END`/`OTA_STATUS` (`0x68`–`0x6B`) over serial,
-  writing in place, entered by `RESET` mode 1 or by a refused boot. With
+  writing in place, or into the secondary slot on a board with two (the
+  ATmega2560, `TFW_OTA_STAGE_DEST`), entered by `RESET` mode 1 or by a refused boot. With
   `BOOT_OTA=0` a refused boot halts.
 - **What ships.** Every AVR board ships the element tier in boot (ATECC608C
   measure and verify). The ATmega328P and ATmega32U4 ship `BOOT_OTA=0`: they
@@ -52,8 +53,9 @@ Shape and data flow: [architecture.md](architecture.md).
   cannot write flash. A boot-section entry point for it is forbidden: it voids
   the BLB1 read barrier that keeps the UDS out of the application's reach.
 - The Ethernet link (W5100 or W5500 on SPI, `ETH=1`) accepts `CAPS` (`0x00`),
-  `APP_INFO` (`0x06`), `ATTEST` (`0x60`), `ATTEST_CERT` (`0x63`) and
-  `ATTEST_CSR` (`0x64`). `ETH=1` links the TCP link *in place of* the
+  `APP_INFO` (`0x06`), `ATTEST` (`0x60`), `ATTEST_CERT` (`0x63`),
+  `ATTEST_CSR` (`0x64`), and the OTA commands of decision 8 (`0x68`–`0x6B`,
+  `0x6D`–`0x6F`; `tfw_link_eth_allows`). `ETH=1` links the TCP link *in place of* the
   serial-only one; the TCP link keeps the UART, so an `ETH=1` image speaks both.
   `tfw-boot` has no Ethernet driver.
 - The application SDK declares `ota_slots` (none, single, A/B), `TFW_OTA_SLOTS`
@@ -74,7 +76,7 @@ Shape and data flow: [architecture.md](architecture.md).
 ## Constraints
 
 - Command ids and status codes extend; they never renumber. No wire vector moves.
-- No `#if` outside the four places CLAUDE.md names. Transports, slot handling
+- No `#if` outside the places `make lint-conditionals` exempts. Transports, slot handling
   and the external store are whole files linked or not.
 - The HAL is substituted at link time; slot and store geometry are boot-HAL and
   board data.
@@ -216,7 +218,7 @@ version, and it is the open question 5 proposal below, now settled.
 | ATtiny85 | no | no | no secure boot (decision 6) |
 | ESP32-P4 | yes | yes, beside the vendor's signature | decision 11 |
 | Cortex-M33 under TF-M | proposed: in the non-secure application before PSA FWU install | MCUboot's TLVs | open question 9 |
-| i.MX 95 M7 | none until #15 | AHAB | decision 12 |
+| i.MX 95 M7 | yes | yes, and AHAB at boot | the install-time gate in the running image at `OTA_ACTIVATE` (`src/core/ota_gate_imx95.c`); the board has no `tfw-boot`, so nothing checks the trailer at boot (decision 12) |
 
 - **The bootloader is the authority, and it verifies the manifest before
   activation**. `tfw-boot`
@@ -287,7 +289,7 @@ version, and it is the open question 5 proposal below, now settled.
 | ESP32-P4 (and the ESP32 QEMU board) | layer 0's software floor: a two-copy, CRC-checked record in the `tfw_floor` partition, read by layer 0 and the application (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after it verifies a confirm (`boot/hal/esp32/l0_floor_store.c`, `boot/hal/esp32/boot_l0.c`; owner ruling 316 b). The eFuse secure version, through ESP-IDF's anti-rollback, joins it only behind `TFW_L0_FUSE_FLOOR` (the higher of the two), 1 for a target in `ESP_ANTI_ROLLBACK_TARGETS` (today the esp32c3 QEMU machine) and off on the P4 board; no eFuse is burned, and none advances it before the first v1 production release candidate (owner ruling 1881) | the record: an old signed image replayed over the wire; **not** code on the device or someone who can write the flash, as the AVR soft tier. The eFuse, where on: one-way bits; a small fixed number of steps for the part's life |
 | Cortex-M33 under TF-M (STM32H5, nRF54L15, MCXN947, RP2350) | MCUboot's per-image security counter, in TF-M's non-volatile counters | code in the non-secure world |
 | Cortex-M33 under option (a), Cortex-M7 without an SoC root of trust | a counter in OTP or secure flash, chosen in each port's ADR | code in the non-secure world, or outside the MPU region on the M7 |
-| i.MX 95 M7 | pending #15; the facts found are in decision 12 | decision 12 |
+| i.MX 95 M7 | the install-time gate holds the manifest's sequence against `rollback_floor`, a software floor with no fuse (`src/core/ota_gate_imx95.c`); the boot's floor is pending #15, with the facts found in decision 12 | decision 12 |
 
 ### 6. Transports and the AVR network path — ACCEPTED (requirement), PROPOSED (budget and store)
 
@@ -376,7 +378,7 @@ address change, not measured separately.
 | `0x3E000`–`0x3FFFF` | 8 192 | `tfw-boot`, 7 924 projected, 268 free; measured 9 110 with `-mcall-prologues`, 918 over ([architecture.md](architecture.md#limits-and-open-items)) |
 | external SPI store | at least 65 536 + the manifest | the staged network image; no backup area, since the other slot holds the fallback |
 | EEPROM, platform block | `boot_state` @48, `ota_state` @49 | slot and trial states (decision 9) |
-| EEPROM, after the network block | proposed `0x0E0`: the swap record | swap phase and step, so a power cut resumes the swap (decision 7) |
+| EEPROM, after the network block | `0x0E0` (`TFW_SWAP_RECORD_ADDR`): the swap record | swap phase and step, so a power cut resumes the swap (decision 7) |
 
 The slot size is open question 7.
 
@@ -618,8 +620,7 @@ where only one fits, its image links one link file, chosen by its profile, as
     way. With a valid request bound to the primary's trailer measurement and
     a signature that verifies it confirms and settles: `CONFIRMED`, then `GOOD`, and the floor advances. A
     stale, corrupt or absent request fails the trial. The magic is written
-    `0xFF` only when it is set, so an ordinary boot wears nothing. The handler
-    also stops the trial deadline (`tfw_ota_trial_stop`). The settling reset is
+    `0xFF` only when it is set, so an ordinary boot wears nothing. The settling reset is
     the control plane's next `RESET` or any power cycle.
 
     > **Amended 2026-10-17** (#137, PR #139 review P1): `OTA_CONFIRM` records
@@ -650,7 +651,10 @@ The machine is drawn in
   `tfw_app_after_update`. If both return `TFW_OK`, it opens its connection and
   reports. go-trusted-platform attests the device, appraises the new `FWHash`
   against the CoRIM, and only then sends `OTA_CONFIRM`. A device-local confirm
-  is gone. `tfw_app_after_update` refusing ends the trial at once, as failed.
+  is gone. `tfw_app_after_update` refusing ends the trial at once, as failed,
+  and so does a failed `init` (open question 1 of
+  [the application SDK's engineering.md](../application-sdk/engineering.md#open-questions),
+  decided A).
 - **Where the timeout is configured.** A per-board constant in
   `boards/*/board_profile.h`, `TFW_OTA_TRIAL_TIMEOUT_S`: **60 s on each AVR
   board with a boot section** (2560, 328P, 32U4; the ATtiny85 has no trial,
@@ -673,8 +677,9 @@ The machine is drawn in
   whose measured sum leaves less than 2x margin raises its own value; the name
   does not change. It is enforced in two layers:
   - the application's tick counts the deadline and, at expiry, resets into
-    `tfw-boot`;
-  - `tfw-boot` arms the hardware watchdog before the trial jump, and the
+    `tfw-boot` (`src/core/ota_trial.c`);
+  - `tfw-boot` arms the hardware watchdog before the trial jump
+    (`tfw_boot_watchdog_arm`), and the
     application SDK pets it during the trial, so a hung image is reset too.
   - On AVR the watchdog's longest period is 8 s, which is why the deadline
     itself is the application's.
@@ -752,7 +757,7 @@ The machine is drawn in
 |---|---|---|
 | Cortex-M33 (STM32H5, nRF54L15, MCXN947, RP2350) | TF-M with MCUboot as BL2 and PSA Firmware Update: slots, swap, test and confirm, security counters | the wire mapping of `0x68`–`0x6E` onto PSA FWU in the non-secure application, and the manifest gate; pending the trust-model ADR (open question 9) |
 | ESP32-P4 | ESP-IDF `esp_ota_*`, `otadata`, app rollback, secure boot v2's signature, eFuse secure version | our trailer v1 (`board_id` `0x80`) beside the vendor's signature, checked by our code before `esp_ota_set_boot_partition`; the manifest gate; the wire mapping. The esp32 port's ADR (#16) states where the trailer sits in ESP-IDF's image |
-| i.MX 95 M7 | NXP AHAB and the EdgeLock Enclave, in trusted-imx95's container | none until #15 (decision 12) |
+| i.MX 95 M7 | NXP AHAB and the EdgeLock Enclave, in trusted-imx95's container | the install-time gate at `OTA_ACTIVATE` (`src/core/ota_gate_imx95.c`): trailer v1 with board id `0x41`, the manifest gate, the trailer's signature (decision 12) |
 | AVR | none exists for a 4 KB boot section with an element | `tfw-boot` (decisions 2–9) |
 | All | — | the common abstraction: the trailer, the manifest profile, the `OTA_*` wire, `sdk/go`'s upload helper |
 
@@ -1068,50 +1073,23 @@ reference value. A gap there is filed against go-xkms.
 
 ## Follow-ups (listed, not filed)
 
-- AVR network OTA per part:
-  - the 2560: the application stager and the boot's store read;
-  - the 328P: the verify-and-copy boot and the application stager with backup;
-  - the 32U4: measure, and wire an Ethernet controller.
-- The ATmega2560 A/B by swap-move, with its EEPROM swap record.
-- Manifest verification: the SUIT subset reader in the application, and the
-  build's manifest emitter. Done in #78 for the 2560 on the element tier
-  (`src/core/suit.c`, `tools/suit-emit/`, [architecture.md](architecture.md)).
-  The envelope after the image in the stream (open question 5, settled by
-  ruling 109) and the check at `OTA_ACTIVATE` are done for the 2560
-  on the element tier (`tools/image-seal/`, `src/core/ota_manifest.c`).
-  The 2560 application's size with the check is measured: 28 802 B, 3 772 B
-  more than without it ([README.md](README.md), "Measurements").
-  What remains:
+- AVR network OTA on the 328P: the verify-and-copy boot and the application
+  stager with backup (6.3).
+- The 32U4: measure the 328P design on it (6.4).
+- The manifest check runs at `OTA_ACTIVATE` on the 2560's element tier
+  (`src/core/suit.c`, `src/core/ota_manifest.c`, `tools/suit-emit/`,
+  `tools/image-seal/`). The 2560 application's size with it is 28 802 B,
+  3 772 B more than without ([README.md](README.md), "Measurements"). What
+  remains:
   - the 328P and 32U4 gate, if their region budget ever holds it;
   - the soft tier's manifest check, which needs a stored key to verify ES256;
   - go-xkms signing the emitted Sig_structure with the board id's key, and
     returning raw `r||s`.
-- The board id in the trailer on AVR: `tfw-boot`'s check is done in #76
-  (`tfw_boot_binding_permit`, `boot/boot_image.c`). The build writes byte 6:
-  `make image-tbs` emits the signed span with the board's id and
-  `make image-seal` wraps go-xkms's signature into the stream and region
-  images (`tools/image-seal/`). What remains is the bench reflash of every
-  board.
+- The board id in the trailer: `tfw-boot` checks it (`tfw_boot_binding_permit`,
+  `boot/boot_image.c`), `make image-tbs` emits the signed span with the
+  board's id, and `make image-seal` wraps go-xkms's signature into the stream
+  and region images (`tools/image-seal/`). What remains is the bench reflash of
+  every board.
 - Transport selection per image: link files per board where only one transport
   fits (none today).
-- The new status code `TFW_ERR_BAD_STATE`, with its wire vector and the Go
-  mirror. Done: `include/tfw/status.h`, `testdata/vectors.h`,
-  `sdk/go/status.go`.
-- OTA commands over Ethernet: the allow-list widened by the four staging ids
-  `0x68`–`0x6B` (decision 8, owner answer 8; the owner's ruling on issue #55,
-  item 48, kept `0x61`, `0x62` and `0x6C`–`0x6E` off it) and by `0x6D`–`0x6F`
-  (ruling 1881 TF-1), the authorization bound to its connection. Done:
-  `tfw_link_eth_allows` (`src/proto/link_eth.h`), `src/proto/link_eth.c`,
-  `src/proto/transport.c`, `test/unit/test_link_eth.c`,
-  `test/unit/test_ota_hold_link.c`.
-- The provisioning seam: `tfwprov` writes go-xkms's exported key into the
-  element's slot; mirror go-xkms's row in the SPEC once it lands.
-- The one trial: the watchdog arm in `tfw-boot`, and the deadline and the
-  `tfw_app_after_update` call in the application SDK. Done: the arm is
-  `tfw_boot_watchdog_arm` (`boot/boot_main.c`); the deadline and the call are
-  in `src/core/ota_trial.c`, from `startup()` in `src/main.c` (#51). A failed `init` in `TRIAL`, which
-  decision 9 does not name, ends the trial at once by the same reset (open
-  question 1 of
-  [the application SDK's engineering.md](../application-sdk/engineering.md#open-questions),
-  decided A).
-- `engineering.md`, `api.md` and `user.md` in this folder, with the code.
+- The provisioning seam: mirror go-xkms's row in the SPEC once it lands.
