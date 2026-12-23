@@ -1,19 +1,19 @@
 # Device capabilities: CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 >
 > Conflicts with this document are defects. Fix them here first.
 
 `tfwctl` (`sdk/go/cmd/tfwctl/main.go`) is the reference client:
 `tfwctl [flags] <port> <command> [args]`. It talks to one board at a time;
 `ports` lists the serial ports the host can see and takes no port argument.
-`<port>` is one of three transports (`main.go` lines 157-185):
+`<port>` is one of three transports (`main()` in `main.go`):
 
 | `<port>` | transport |
 |---|---|
-| a device path, e.g. `/dev/ttyACM0` | serial, at `--baud` |
-| `tcp://host:port` | Ethernet: `tfwctl` listens at that address, the device's network-block endpoint, and runs the command on the first device to connect within `--timeout` (`main.go` line 165). Over Ethernet the device answers only CAPS, APP_INFO, the attestation commands and OTA staging |
-| `unix:<path>` | an emulator's UART on a Unix socket (QEMU `-serial unix:<path>,server=on`): `tfwctl` dials it within `--timeout` (`main.go` line 172) |
+| a serial device path | serial, at `--baud` |
+| `tcp://host:port` | Ethernet: `tfwctl` listens at that address, the device's network-block endpoint, and runs the command on the first device to connect within `--timeout` (`listenForDevice`). Over Ethernet the device answers only CAPS, APP_INFO, the attestation commands, OTA staging, OTA_AUTH, OTA_ACTIVATE and OTA_CONFIRM (`tfw_link_eth_allows`) |
+| `unix:<path>` | an emulator's UART on a Unix socket (QEMU `-serial unix:<path>,server=on`): `tfwctl` dials it within `--timeout` (`dialUnix`) |
 
 ```sh
 tfwctl --baud 115200 --timeout 10s --boot-wait 2s --json <port> <command> [args]
@@ -24,7 +24,7 @@ tfwctl --baud 115200 --timeout 10s --boot-wait 2s --json <port> <command> [args]
 | `--baud` | 115200 (`serialport.DefaultBaud`) | serial baud rate |
 | `--json` | off | emit JSON instead of text |
 | `--timeout` | 10s | how long to wait for a reply |
-| `--boot-wait` | 2s (`tfw.DefaultBootWait`) | how long to wait for the firmware's BOOT event after opening a serial or Unix port, before the first command; `0` turns the wait off. Raise it for a tfw-boot `BOOT_MEASURE=atecc608a` image, which can take several seconds to measure a large application (`main.go` line 131) |
+| `--boot-wait` | 2s (`tfw.DefaultBootWait`) | how long to wait for the firmware's BOOT event after opening a serial or Unix port, before the first command; `0` turns the wait off. Raise it for a tfw-boot `BOOT_MEASURE=atecc608a` image, which can take several seconds to measure a large application |
 
 ## Verbs this feature exposes today
 
@@ -52,19 +52,19 @@ GPIO and scheduler verbs are dispatched in `run()` in
 ## Examples
 
 ```sh
-tfwctl /dev/ttyACM0 caps
-tfwctl /dev/ttyACM0 pin 13
-tfwctl /dev/ttyACM0 mode 7 out
-tfwctl /dev/ttyACM0 write 7 1
-tfwctl /dev/ttyACM0 read 2
-tfwctl /dev/ttyACM0 timer 7 0 5s          # drive pin 7 low for 5s, device reverts it high
-tfwctl /dev/ttyACM0 timer-query 7
-tfwctl /dev/ttyACM0 timer-cancel 7 apply
-tfwctl --json /dev/ttyACM0 sys
-tfwctl /dev/ttyACM0 ping hello
-tfwctl /dev/ttyACM0 reset soft
-tfwctl unix:/tmp/uart.sock caps
-tfwctl --boot-wait 0 /dev/ttyACM0 caps     # no BOOT wait: the adapter does not reset the board
+tfwctl <port> caps
+tfwctl <port> pin 13
+tfwctl <port> mode 7 out
+tfwctl <port> write 7 1
+tfwctl <port> read 2
+tfwctl <port> timer 7 0 5s          # drive pin 7 low for 5s, device reverts it high
+tfwctl <port> timer-query 7
+tfwctl <port> timer-cancel 7 apply
+tfwctl --json <port> sys
+tfwctl <port> ping hello
+tfwctl <port> reset soft
+tfwctl unix:<path> caps
+tfwctl --boot-wait 0 <port> caps     # no BOOT wait: the adapter does not reset the board
 tfwctl ports
 ```
 
@@ -93,7 +93,7 @@ is dispatched in `run()` to `runNetcfg` in `sdk/go/cmd/tfwctl/netcfg.go`.
 | `pulse-capture` | `<pin> <0\|1> <max-edges> <timeout>` | intervals the host decodes into bits |
 | `eeprom-read` | `<addr> <count>` | hex out |
 | `eeprom-write` | `<addr> <hex>` | refused below the reserved boundary |
-| `netcfg set` | `--mac <mac> --ip <addr> --mask <addr> --gateway <addr> --endpoint <addr:port>`, or `--mac <mac> --dhcp --endpoint <addr:port>` | the network block at `0x140`, encoded and checked by the SDK (`tfw.NetConfig`) |
+| `netcfg set` | `--mac <mac> --ip <addr> --mask <addr> --gateway <addr> --endpoint <addr:port>`, or `--mac <mac> --dhcp --endpoint <addr:port>`; optional `--serial <hex> --operator-key <PEM file>` | the network block at `0x140`, encoded and checked by the SDK (`tfw.NetConfig`); with `--serial` and `--operator-key`, written inside an operator auth session |
 | `netcfg get` | | the network block read back and decoded |
 | `i2c` | `<addr7> <hex\|-> <read-count>` | `-` writes nothing |
 | `i2c-config` | `<clock hz>` | reconfigure the bus clock; boots at 100 kHz |
@@ -106,11 +106,11 @@ is dispatched in `run()` to `runNetcfg` in `sdk/go/cmd/tfwctl/netcfg.go`.
 Addresses and counts accept `0x` prefixes. Payloads are hex without
 separators. `--json` applies to every verb.
 
-The other verbs `tfwctl` has (`ota-*`, `hsm-*`, `attest`, `attest-cert`,
-`attest-csr`, `auth`) belong to other features and are documented there.
+The other verbs `tfwctl` has (`app-cmd`, `ota-*`, `hsm-*`, `attest`,
+`attest-cert`, `attest-csr`, `auth`) belong to other features and are documented there.
 
 `TestEveryPeripheralVerbIsDispatched` in `sdk/go/cmd/tfwctl/sim_test.go`
-(line 92, built with `-tags tfwsim`) holds the regression: it drives every
+(built with `-tags tfwsim`) holds the regression: it drives every
 verb against `tfwsim` and fails on `unknown command "<verb>"`, which is what a
 verb silently losing its dispatch would otherwise look like — the SDK method
 keeps working and only the CLI loses it.
