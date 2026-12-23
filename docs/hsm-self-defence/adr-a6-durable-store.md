@@ -130,7 +130,7 @@ first four.
 4. **Can the M7 reach the element?** The driver talks I2C
    (`TFW_ELEMENT_I2C_ADDR`, `tfw_hal_i2c_xfer`), and nothing in the repository
    gives the i.MX 95's M7 a bus to it. Which part is the A6 store on that
-   board: this element on a bus the M7 owns, or the EdgeLock side of item 172?
+   board: this element on a bus the M7 owns, or the EdgeLock secure enclave?
 5. **How does the counter increment sit against the head write?** Incrementing
    before the head write makes a reset between them look like a rolled-back
    store; writing the head first, carrying the value the counter will reach,
