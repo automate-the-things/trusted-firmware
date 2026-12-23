@@ -7,6 +7,7 @@ ARCH_CC      := avr-gcc
 ARCH_OBJCOPY := avr-objcopy
 ARCH_SIZE    := avr-size
 ARCH_NM      := avr-nm
+ARCH_OBJDUMP := avr-objdump
 ARCH_LIBC    := avr-libc
 
 # Static RAM an image occupies: every section the ELF places in SRAM, read from the section table by address.
