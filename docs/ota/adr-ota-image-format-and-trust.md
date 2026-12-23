@@ -282,7 +282,7 @@ version, and it is the open question 5 proposal below, now settled.
 |---|---|---|
 | none (ATtiny85) | none: no secure boot | nothing |
 | AVR element (ATECC608C), every shipped AVR board | the element's monotonic counter 0, `TFW_ATECC_COUNTER_BOOT` (shipped; the slot-map ADR keeps it) | code execution in the application; about 2 000 000 increments for the part's life |
-| AVR soft | `rollback_floor` in reserved EEPROM | an old signed image replayed over the wire; **not** code on the device or ISP. No AVR board ships a soft-tier boot, and none can verify a signature in its boot section (decision 6) |
+| AVR soft | `rollback_floor` in reserved EEPROM | an old signed image replayed over the wire; **not** code on the device or ISP. Of the AVR boards only the ATmega2560 has a soft-tier boot row (`BOOT_SUPPORTED` in `mk/boot.mk`, P-256 in software, no receive session); the ATmega328P and ATmega32U4 have none (decision 6) |
 | SE052F, OPTIGA Trust M (future rows) | the element's monotonic counter object | as the ATECC608C |
 | ESP32-P4 (and the ESP32 QEMU board) | layer 0's software floor: a two-copy, CRC-checked record in the `tfw_floor` partition, read by layer 0 and the application (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after it verifies a confirm (`boot/hal/esp32/l0_floor_store.c`, `boot/hal/esp32/boot_l0.c`; owner ruling 316 b). The eFuse secure version, through ESP-IDF's anti-rollback, joins it only behind `TFW_L0_FUSE_FLOOR` (the higher of the two), 1 for a target in `ESP_ANTI_ROLLBACK_TARGETS` (today the esp32c3 QEMU machine) and off on the P4 board; no eFuse is burned, and none advances it before the first v1 production release candidate (owner ruling 1881) | the record: an old signed image replayed over the wire; **not** code on the device or someone who can write the flash, as the AVR soft tier. The eFuse, where on: one-way bits; a small fixed number of steps for the part's life |
 | Cortex-M33 under TF-M (STM32H5, nRF54L15, MCXN947, RP2350) | MCUboot's per-image security counter, in TF-M's non-volatile counters | code in the non-secure world |
@@ -875,7 +875,7 @@ key; no signature verification, since that is the device's.
 | `(*Device).Activate(ctx, now bool) error` | `OTA_ACTIVATE` |
 | `(*Device).Confirm(ctx) error` | `OTA_CONFIRM` |
 
-`tfwctl` gains an `ota-stage` verb over `(*Device).StageImage`
+`tfwctl` has an `ota-stage` verb over `(*Device).StageImage`
 (`sdk/go/ota.go`), the staging call that exists; the name is recorded
 in the SPEC `ota` row ([SPEC](../SPEC.md)). go-trusted-platform calls the
 helper on the device's connection, serial or TCP; it never encodes an `OTA_*`
