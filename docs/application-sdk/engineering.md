@@ -18,11 +18,11 @@ firmware defines the rest.
 | `tfw_app_after_update` | application | `tfw_status_t (void)`, once on the trial boot of a new image |
 | `tfw_app_evidence` | application | `tfw_status_t (uint8_t out[TFW_APP_EVIDENCE_LEN])`, 32 bytes for the measurements claim (273) |
 | `tfw_app_command` | application, optional (`APP_COMMANDS := yes`) | `tfw_status_t (uint8_t op, tfw_reader_t *r, tfw_writer_t *w)`, one `APP_CMD` sub-op, only while running |
-| `tfw_app_session_ok` | firmware | `(void)`, answers whether an authenticated session is open, for a sub-op that gates itself |
+| `tfw_app_session_ok` | firmware | `uint8_t (void)`, answers whether an authenticated session is open, for a sub-op that gates itself |
 | `tfw_app_config_read` | firmware | read the application's EEPROM region |
 | `tfw_app_config_write` | firmware | write the application's EEPROM region |
 | `TFW_APP_STATIC_CHECK(caps, ota)` | firmware | compile-time compatibility check, used at file scope |
-| `TFW_APP_MAGIC`, `TFW_APP_ABI`, `TFW_APP_NAME_LEN`, `TFW_APP_EVIDENCE_LEN`, `TFW_APP_OTA_*`, `TFW_APP_CAP(bit)`, `TFW_APP_CONFIG_BASE` | firmware | descriptor constants |
+| `TFW_APP_MAGIC`, `TFW_APP_ABI`, `TFW_APP_NAME_LEN`, `TFW_APP_PROFILE_LEN`, `TFW_APP_EVIDENCE_LEN`, `TFW_APP_OTA_*`, `TFW_APP_CAP(bit)`, `TFW_APP_CONFIG_BASE` | firmware | descriptor constants |
 
 Capability bit numbers are named in `include/tfw/config.h` as
 `TFW_CAPBIT_GPIO` (0) to `TFW_CAPBIT_ATTEST_CSR` (15). They are the bit numbers
@@ -52,13 +52,13 @@ Link-time selection, in `mk/app.mk`, `mk/firmware.mk` and `mk/host.mk`:
 | unit tests (`HOST_LIB_SRCS`) | `src/core/app_runner.c` | `test/mock/app_mock.c`, a call-recording application |
 
 A build that links `app_runner.c` also defines `TFW_FEATURE_APP=1`, which
-puts APP_INFO in the command table: `APP_DEFS` in `mk/app.mk`, and
+puts APP_INFO and APP_CMD in the command table: `APP_DEFS` in `mk/app.mk`, and
 `HOST_APP_DEFS` for the unit tests. The no-application rows define nothing.
 
 The no-application rows link no runner, no descriptor and no configuration
 code. `app_runner_none.c` defines the runner's entry points empty, so under
 `-flto` the calls in `startup()`, the superloop and `tfw_sys_poll()` inline to
-nothing and every board's image is the size it was before this interface. An
+nothing. An
 application build costs the runner and the application. Applications target
 boards with room: one that does not fit the ATmega328P or ATmega32U4 ATECC608A
 tier is expected, and no budget is raised for it.
