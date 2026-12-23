@@ -12,8 +12,10 @@ REL_NAME := $(BOARD)-$(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3-$(FW_VARIANT),$(C
 # Each publication names the make that made it (review #1686): REL_MAKE_ID, drawn once per
 # make, is what provenance-one writes to REL_PUBLISHER under the release name's lock, and
 # mk/suit.mk's signing steps sign the published .bin only while that file names their make.
+# The file is kept in the image's build directory, not beside the release (review #1688): a
+# writer of REL_DIR alone cannot change the digest a step expects along with the .bin.
 REL_MAKE_ID   := $(shell od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-REL_PUBLISHER := $(REL_DIR)/.$(REL_NAME).publisher
+REL_PUBLISHER  = $(FW_DIR)/.$(REL_NAME).publisher
 
 ## provenance: record what each image is, so a verifier has a golden measurement
 provenance:

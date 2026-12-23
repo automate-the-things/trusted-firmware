@@ -23,8 +23,9 @@ $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_pr
 # image lock at all, so another build with other flags can replace the HEX itself in that
 # interval (review #1659 round 13): an image read again from the HEX would be the other
 # build's. So each publication names the make that made it: provenance-one writes REL_MAKE_ID
-# (mk/release.mk, a random id this make drew) to the release name's publisher file under the
-# release name's lock with the digest of the .bin it published, and a step takes that lock and
+# (mk/release.mk, a random id this make drew) to its publisher file, kept in the image's build
+# directory and never in REL_DIR (review #1688), under the release name's lock with the digest
+# of the .bin it published, and a step takes that lock and
 # signs the published .bin only while the file names this make and that digest; one another build published since fails the step, which writes
 # nothing. The lock is held until the step's outputs are written, so no publication lands
 # between the check and them. Nothing is copied for a step (review #1686): no copy outlives

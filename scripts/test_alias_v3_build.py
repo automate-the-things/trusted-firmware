@@ -1867,7 +1867,8 @@ class AliasV3BuildTest(unittest.TestCase):
 
     def test_a_step_signs_only_its_own_makes_publication(self):
         # Review #1686: the step signs the published .bin only while the
-        # release name's publisher file names this make and the .bin's
+        # release name's publisher file, kept in the image's build directory
+        # (review #1688), names this make and the .bin's
         # digest. Another make's publication of the same bytes (here the
         # signing tool's compile, after provenance-one, writes another make's
         # id with the .bin's digest) is refused, and a symbolic link at the
@@ -1884,7 +1885,8 @@ class AliasV3BuildTest(unittest.TestCase):
             v = "ALIAS_UCCS_V3=" + v3
             with self.subTest(v3=v3):
                 rel = self._release(v)
-                pub = os.path.join(os.path.dirname(rel), "." + os.path.basename(rel) + ".publisher")
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                pub = os.path.join(fw, "." + os.path.basename(rel) + ".publisher")
                 shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
                 if os.path.exists(rel + ".suit-tbs"):
                     os.remove(rel + ".suit-tbs")
@@ -1902,6 +1904,37 @@ class AliasV3BuildTest(unittest.TestCase):
                 with open(victim, "rb") as f:
                     self.assertEqual(b"not the publisher", f.read())
                 self.assertFalse(os.path.islink(pub))
+
+    def test_a_release_directory_writer_cannot_reset_the_expected_digest(self):
+        # Review #1688: the digest a signing step expects sat in REL_DIR
+        # beside the .bin, so a writer of REL_DIR alone (here the signing
+        # tool's compile, after provenance-one) could replace the .bin and
+        # rewrite every publisher file there with its make id and the new
+        # digest. The expected digest is kept in the image's build
+        # directory: the step refuses the replaced .bin.
+        cc = os.path.join(self.build, "reldir-cc")
+        with open(cc, "w") as f:
+            f.write("#!/bin/sh\n"
+                    "printf 'other build\\n' > \"$TFW_TEST_REL.bin\"\n"
+                    "sum=$(sha256sum < \"$TFW_TEST_REL.bin\"); sum=${sum%% *}\n"
+                    "for p in \"$(dirname \"$TFW_TEST_REL\")\"/.*.publisher; do\n"
+                    "  [ -f \"$p\" ] || continue; id=$(cut -d ' ' -f 1 \"$p\")\n"
+                    "  printf '%s %s\\n' \"$id\" \"$sum\" > \"$p\"\n"
+                    "done\n"
+                    "exec cc \"$@\"\n")
+        os.chmod(cc, 0o755)
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
+                if os.path.exists(rel + ".suit-tbs"):
+                    os.remove(rel + ".suit-tbs")
+                p = self._make("suit-tbs", _BOARD, v, "IMAGE_VERSION=1", "HOST_CC=" + cc,
+                               "SOURCE_COMMIT=" + "1" * 40, ok=False, env={"TFW_TEST_REL": rel})
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("is not this build's image", p.stdout + p.stderr)
+                self.assertFalse(os.path.exists(rel + ".suit-tbs"), "the replaced .bin was signed")
 
     def test_v3_release_goals_are_asked_for_together(self):
         # Review #1686: under ALIAS_UCCS_V3=1 the release goals run in one
