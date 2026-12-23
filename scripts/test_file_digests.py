@@ -5,6 +5,10 @@ split as binutils splits them (review #1659 round 13)."""
 
 import hashlib
 import os
+import re
+import shutil
+import string
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -83,6 +87,70 @@ class DigestsTest(unittest.TestCase):
         self.assertEqual([], file_digests.digests(words))
         self.assertEqual([(hashlib.sha256(b"a file named like a symbol").hexdigest(), sym)],
                          file_digests.digests(["--strip-symbols", sym]))
+
+    def test_a_launchers_option_terminator_ends_no_objcopy_option(self):
+        # Review #1682: "env -- objcopy --add-section ..." runs objcopy with
+        # every word after its name, so the launcher's "--" and the
+        # launcher's own options are none of objcopy's.
+        prog = self._file("avr-objcopy", "#!/bin/sh\n")
+        data = self._file("p.bin", "four")
+        want = [(hashlib.sha256(b"four").hexdigest(), data)]
+        flags = ["-O", "ihex", "--add-section", ".x=" + data]
+        for launcher in (["env", "--"], ["env", "--", "A=b"], ["env", "-u", "HOME", "--"],
+                         ["env", "-uFOO"], ["env", "--unset", "HOME", "--", "A=/x/objcopy"],
+                         ["env", "--", "env", "--"], ["nice", "-n", "5", "--"], ["ccache"]):
+            with self.subTest(launcher=launcher):
+                self.assertEqual(want, file_digests.digests(launcher + [prog] + flags))
+        # A wrapper of another name behind env, then objcopy's own "--".
+        tool = self._file("tool", "#!/bin/sh\n")
+        self.assertEqual(want, file_digests.digests(["env", "--", tool] + flags))
+        self.assertEqual([], file_digests.digests(["env", "--", prog, "--"] + flags))
+
+    def test_an_options_argument_is_never_an_option(self):
+        # Review #1682: objcopy takes the word after an option that wants an
+        # argument as that argument, whatever it looks like; the option after
+        # it is still read.
+        data = self._file("p.bin", "five")
+        missing = "--strip-symbols=" + os.path.join(self.d, "missing")
+        want = [(hashlib.sha256(b"five").hexdigest(), data)]
+        for words in (["--prefix-symbols", missing], ["--redefine-sym", missing],
+                      ["--prefix-sy", missing], ["--dump-section", missing],
+                      ["--strip-symbol", missing], ["-N", missing], ["-pN", missing],
+                      ["-R", "--"], ["--only-section", "--"], ["-j", "--add-section"],
+                      ["-Oihex"], ["-i", "--"], ["--interleave"], ["-pS"], ["--weaken"]):
+            with self.subTest(words=words):
+                self.assertEqual(want, file_digests.digests(
+                    ["objcopy"] + words + ["--add-section", ".x=" + data]))
+        # An attached argument takes no further word.
+        for words in (["--prefix-symbols=x"], ["-Nx"]):
+            with self.subTest(words=words):
+                self.assertEqual(want, file_digests.digests(
+                    ["objcopy"] + words + ["--add-section=.x=" + data]))
+
+    def test_the_option_tables_are_objcopys(self):
+        # Which options want an argument is asked of the installed objcopy,
+        # each option given alone; one this objcopy does not know is passed.
+        tool = shutil.which("avr-objcopy") or shutil.which("objcopy")
+        if tool is None:
+            self.skipTest("no objcopy")
+
+        def wants(word):
+            err = subprocess.run([tool, word], capture_output=True, text=True, check=False,
+                                 env=dict(os.environ, LC_ALL="C")).stderr
+            if "unrecognized option" in err or "invalid option" in err:
+                return None
+            return "requires an argument" in err
+
+        takes = file_digests.SECTION_FILE_OPTS + file_digests.FILE_OPTS + file_digests.ARG_OPTS
+        for opts, want in ((takes, True), (file_digests.NO_ARG_OPTS, False)):
+            for opt in opts:
+                with self.subTest(opt=opt):
+                    self.assertIn(wants("--" + opt), (want, None))
+        self.assertEqual(sorted(file_digests.SHORT_ARG_OPTS),
+                         sorted(c for c in string.ascii_letters if wants("-" + c)))
+        listed = subprocess.run([tool, "--help"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(set(), set(re.findall(r" --([a-z][\w-]+)", listed))
+                         - set(takes) - set(file_digests.NO_ARG_OPTS))
 
     def test_a_file_an_option_names_that_cannot_be_read_fails(self):
         missing = os.path.join(self.d, "missing.bin")
