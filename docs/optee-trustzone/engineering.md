@@ -2,7 +2,7 @@
 
 > **Status: BUILT** · Issue: [#253](../../../../issues/253) · SPEC row:
 > `optee-trustzone` (in progress, #430) · Scope: trusted-firmware; go-enclave (seam only,
-> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-12-23
+> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-11-12
 > Conflicts with this document are defects. Fix them here first.
 
 What this project builds and how it is proven. The composition, the pin, the
