@@ -1,6 +1,6 @@
 # Per-layer device evidence — Engineering
 
-> **Status: DRAFT** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 (architect E12-1) · Last verified: 2026-12-10
+> **Status: DRAFT** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 (architect E12-1) · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 SPEC row `manifest-device-layers` (status `planned`): the device's evidence,
@@ -11,14 +11,17 @@ hardware root, so a Verifier appraises each layer on its own. go-xkms's
 `hardware-root-endorsement` row waits on it; go-xkms owns the appraisal, this
 project owns the claims.
 
-This page maps the row to the code as it is and names the slices that finish
-it. It decides no wire layout: every choice of claim key, claims-set version
-or CoSWID shape is an open question for the owner, listed below.
+This page maps the row to the code and names what finishes it. The wire layout
+is decided in the [ADR](adr-claims-layout.md) (owner ruling 2040). Slices 1 to
+4 are on main: an image built with `ALIAS_UCCS_V3=1` mints the version-3
+claims set, with `"fw"` and `"app"` as layers of their own and the root as
+oemid and hwmodel. Slice 5, the boot stage, waits on the owner (question 5).
 
-## What the evidence carries today
+## What versions 1 and 2 carry
 
-Paths are from the repository root; line numbers are at the commit that adds
-this page.
+This section describes the default image (`ALIAS_UCCS_V3=0`), the state the
+row started from. Paths are from the repository root; line numbers are at the
+commit that added this page (#1559).
 
 ### The claims set
 
@@ -84,8 +87,8 @@ type.
 - `tfw.SecurityEventDigest` (`sdk/go/appevidence.go:145`) returns the
   version-2 `"a6"` submodule digest.
 
-A per-layer claims set is therefore a change the current decoders refuse;
-slice 4 below keeps `ApplicationEvidence` answering for old and new sets.
+A version-3 set is read by `tfw.DeviceLayers` (`sdk/go/devicelayers.go`,
+slice 4), and `ApplicationEvidence` answers its `"app"` layer.
 
 ## Requirements
 
@@ -96,20 +99,21 @@ test file.
 |---|---|---|---|---|
 | 1 | S: the claims set carries the firmware's measurement | done | `src/caps/uccs.c` (`tfw_uccs_measurements`) | `test/unit/test_uccs.c`; `sdk/go/appevidence_test.go: TestApplicationEvidenceWithoutTheClaim` |
 | 2 | S: the claims set carries the application's measurement | done (shares the firmware's slot) | `src/core/app_runner.c`, `src/caps/uccs.c` | `sdk/go/appevidence_test.go: TestApplicationEvidenceWithTheClaim` |
-| 3 | S: the firmware and the application are separate layers, each with its own measurement, both present when an application runs | not started | — | — |
-| 4 | S: the boot stage is a measured layer in the claims set | not started | — | — |
-| 5 | S: any further layer the board has (secure side, co-processor, TA) is a measured layer | not started | — | — |
-| 6 | S: the claims set names the type of the device's hardware root | not started (only notSecure in DiceTcbInfo) | `src/caps/alias.c` (`soft_root`) | — |
+| 3 | S: the firmware and the application are separate layers, each with its own measurement, both present when an application runs | done with `ALIAS_UCCS_V3=1` | `src/caps/uccs_v3.c`, `src/caps/alias_tmpl_v3.c` | `test/unit/test_uccs_v3.c`, `test/unit/test_csr_v3.c` |
+| 4 | S: the boot stage is a measured layer in the claims set | blocked on the owner (question 5): no boot hand-off carries a measurement of the stage | — | — |
+| 5 | S: any further layer the board has (secure side, co-processor, TA) is a measured layer | names fixed and decoded (`"s"`, `"m7"`, `"ta"`); no image emits one (question 6) | `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestVersion3EveryLayerName` |
+| 6 | S: the claims set names the type of the device's hardware root | done with `ALIAS_UCCS_V3=1` (oemid and hwmodel; the tier is a CoRIM endorsement) | `src/caps/alias.c` (`tfw_alias_hwmodel`), `src/caps/uccs_v3.c` | `test/unit/test_uccs_v3.c`, `test/unit/test_csr_v3.c` |
 | 7 | E: every claims-set length stays a constant pinned by a vector, version 2's at or under 255 | done for v1/v2 | `src/caps/uccs.h`, `src/caps/uccs_v2.h` | `test/unit/test_uccs.c`, `test/unit/test_uccs_v2.c` |
-| 8 | E: `sdk/go` decodes each layer and the root type, and `ApplicationEvidence` still answers on every version | not started | `sdk/go/appevidence.go` | — |
-| 9 | E: the SDK's decoders survive every mutation of the new vector | not started | — | `sdk/go/cbor_mutate_test.go` (extend) |
+| 8 | E: `sdk/go` decodes each layer and the root type, and `ApplicationEvidence` still answers on every version | done | `sdk/go/devicelayers.go`, `sdk/go/appevidence.go` | `sdk/go/appevidence_test.go: TestDeviceLayersReadsTheVersion3Vectors`, `TestApplicationEvidenceOnVersion3` |
+| 9 | E: the SDK's decoders survive every mutation of the new vector | done | `sdk/go/devicelayers.go` | `sdk/go/cbor_mutate_test.go: TestDeviceLayersMutations` |
 
 ## Open questions for the owner
 
 The owner answered these in owner ruling 2040 (2026-12-17) through the ADR
 [per-layer evidence on EAT, CoRIM and CoSWID](adr-claims-layout.md)
-(ACCEPTED, owner ruling 2040); only the profile identifier is left, to
-go-xkms#2933. The ADR gives an answer to each on standard formats, with its alternatives: the
+(ACCEPTED, owner ruling 2040). What is left: the profile identifier, to
+go-xkms#2933, and questions 5 and 6 below for the boot stage and the further
+layers. The ADR gives an answer to each on standard formats, with its alternatives: the
 EAT profile go-xkms#2933 is asked to publish, one evidence file per layer in
 the one CoSWID of measurements (273), short fs-names, oemid (the IANA Private
 Enterprise Number 29377, a CBOR unsigned integer) and hwmodel with
@@ -135,37 +139,20 @@ what in the shipped versions 1 and 2 is this project's own format.
 5. **Boot-stage measurement source.** What the firmware may claim about the
    stage that booted it: on AVR tfw-boot verifies the image but hands no
    measurement of itself to the application; on composed platforms the
-   vendor's boot chain (MCUboot/TF-M, ESP-IDF, AHAB) owns it.
+   vendor's boot chain (MCUboot/TF-M, ESP-IDF, AHAB) owns it. The hand-off
+   block (`include/tfw/boot.h`, version 4, written by tfw-boot and by the
+   ESP32's layer 0) has one measurement, the application image's, which is
+   already the `"fw"` layer: a `"boot"` layer needs a new field and an owner
+   decision on who may measure the stage.
 6. **Fixed width.** Which tiers and boards carry which layers; every set
    stays a fixed length per image so the template still holds.
 
 ## Remaining slices
 
-Each slice is one lane. Slices 2 and 3 need only the profile identifier
-from go-xkms#2933, for eat_profile, and start without it.
+Slices 2, 3 and 4 are done, without eat_profile, which lands when go-xkms#2933
+names the profile identifier; what each built is in
+[the plan](../plans/1555.md). Slice 5 is the one left.
 
-2. **Claims-set layout and vectors.** Files: a new `src/caps/uccs_v3.h` and
-   `src/caps/uccs_v3.c` (the version-3 encoder, its own translation unit like
-   version 2), `testdata/uccs_vectors.h`. The set holds eat_nonce, ueid,
-   oemid (PEN 29377, unsigned integer), hwmodel (8 bytes, the caller's) and
-   measurements (273) with one CoSWID and one file per layer (`"fw"`, and
-   `"app"` when the image has one); its length is a `uint16_t`. eat_profile
-   is not written until go-xkms#2933 names the profile identifier. Test: a new
-   `test/unit/test_uccs_v3.c` pinning the `fw` and `fw`+`app` vectors byte for
-   byte; `test/unit/test_uccs.c` and `test/unit/test_uccs_v2.c` unchanged.
-3. **The mint fills the layers and the root type.** Files: `src/caps/alias.c`
-   (`tfw_alias_parts_t` gains the per-layer measurements and the tier),
-   the certificate template that carries the new set, `src/core/app_runner.c`
-   (the application's evidence into its own layer). First edit: the parts
-   struct in `src/caps/alias.h`. Test: the template's unit test
-   (`test/unit/test_csr_v2.c` style) against the new certificate vector, and
-   `make integration-test-<feature>` for the attestation feature on tfwsim.
-4. **`sdk/go` decoders.** Files: `sdk/go/appevidence.go`, a new
-   `sdk/go/devicelayers.go`. First edit: a `DeviceLayers(uccs)` decoder
-   returning each layer's name and measurement and the root type;
-   `ApplicationEvidence` keeps answering on versions 1 and 2. Test:
-   `sdk/go/appevidence_test.go` cases on the new vector, and the mutation
-   test in `sdk/go/cbor_mutate_test.go` extended to it.
 5. **Boot-stage measurement.** Files: the boot hand-off per platform
    (tfw-boot on AVR, layer 0 on the ESP32), only where question 5 is
    answered. First edit: the hand-off record the application reads. Test: the
