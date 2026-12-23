@@ -154,7 +154,7 @@ in `config/config_base.cmake:198` and reads it in
 `platform/ext/target/arm/mps2/an521/config.cmake` does not set it.
 `scripts/test_tfm_qemu_run.py` tests the run script with a stub QEMU.
 
-Our firmware is TF-M's non-secure image on QEMU mps2-an521:
+Our firmware is TF-M's non-secure image on QEMU mps2-an521 (the STM32H573I-DK builds the same way with `BOARD=stm32h573i-dk`, its own map in `boards/stm32h573i-dk/board_profile.h`):
 `make tfm-ns-image BOARD=mps2-an505 TFM_WORK=...` reads the non-secure
 code and data region from the TF-M build in `TFM_WORK`
 (`scripts/tfm-ns-layout.sh`, through the preprocessor with the build's
