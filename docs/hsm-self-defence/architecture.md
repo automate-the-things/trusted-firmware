@@ -135,7 +135,7 @@ image. The state of each requirement on main, with its code and tests, is in
 | H5 | Input: measurement failures | Signal intake, S3 | The enclave's device attestation, compared with the policy's expected values | The enclave, over the M7's messaging unit | Unmet (questions 3, 17) |
 | H6 | Input: IMA violations | Signal intake, S4 | The A55 detector over the channel; the detector and the IMA log are outside | — | Intake met on the channel (`HSM_REPORT`, `src/core/hsm_cmd.c`); the source outside |
 | H7 | Input: hotplug events | Signal intake, S5 | Linux over the channel, or a pin the M7 owns | — | Partial: the A55-reported event is met on the channel (`HSM_REPORT`); the M7 pin is host only (question 11) |
-| H8 | Input: loss of the detector's heartbeat | Signal intake, S6 | The M7's own timer against the policy's period | — | Unmet |
+| H8 | Input: loss of the detector's heartbeat | Signal intake, S6 | The M7's own timer against the policy's period | — | Met on host and QEMU; unmet on the M7 |
 | H9 | Acts on power domains | Action dispatch, A2 | — | SCMI to the System Manager | Unmet (question 7) |
 | H10 | Acts on PHYs | Action dispatch, A1 | — | A PHY reset line or power domain, through the System Manager | Unmet (questions 7, 10) |
 | H11 | Acts on keys: lock and zeroise | Action dispatch, A3, A4 | — | The EdgeLock enclave | Unmet (questions 3–5); the keys are go-xkms's (H18) |
@@ -257,8 +257,7 @@ verified policy *P*, or none.
 - **R2.** With *P*: the actions *P* names for *s*, except a wipe unless R3
   holds. A signal *P* does not name locks down.
 - **R3. Wipe** only if *P* names (*s*, wipe), *V* is "compromised" in *W*,
-  *s* is one of the row's deterministic signals (S1–S6), and the M7 observed
-  *s* itself. A signal the A55 reports (`HSM_REPORT`) runs its rule's other
+  *s* is S1, S2, S3, or S5 on the M7's own pin, observed by the M7 itself. A signal the A55 reports (`HSM_REPORT`) runs its rule's other
   actions and never the wipe: the A55 sends both *s* and *V*, so the two are
   one witness (`src/core/hsm_engine.c`, `decide`). Then lockdown follows.
 - **R4.** *V* with no signal acts on nothing: it selects, it is recorded.
@@ -280,7 +279,7 @@ verified policy *P*, or none.
 |---|---|---|---|---|
 | any | none | any | — | lockdown (R1) |
 | S1–S6 | yes | none, or not compromised | any | *P*'s actions, wipe excluded; lockdown if *P* names nothing (R2) |
-| S1–S6, M7-observed | yes | compromised | wipe | wipe, committed by a strict operation, then lockdown (R3, A4) |
+| S1–S3, or S5 on the M7's own pin | yes | compromised | wipe | wipe, committed by a strict operation, then lockdown (R3, A4) |
 | S1–S6, A55-reported | yes | compromised | wipe | *P*'s actions, wipe excluded (R3) |
 | S1–S6 | yes | compromised | no wipe | *P*'s actions (R2) |
 | none | any | any | — | none; selection only (R4) |
