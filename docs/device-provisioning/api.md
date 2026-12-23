@@ -70,9 +70,11 @@ run against an already-provisioned part.
 ### `PROV_SEED_UDS`
 
 Fills `slot` (must be `1`, the UDS slot) from the element's TRNG. Takes no key
-material — the request payload is the slot id only. Internally: `Random` into
-`TempKey`, then `Write` from `TempKey` into the slot, entirely inside the
-element; the host never observes the value on the wire.
+material — the request payload is the slot id only. Internally: `Random`
+returns the value to the MCU, `Nonce` sends it back to set `TempKey`, and
+`Write` carries it into the slot in the clear, so it crosses the element's I2C
+bus three times and sits in MCU SRAM until it is scrubbed. It never crosses the
+serial link: the host never observes it.
 
 ### `PROV_WRITE_PUBKEY`
 

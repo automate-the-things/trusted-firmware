@@ -71,8 +71,9 @@ in [`engineering.md`](engineering.md).
   remote path to a fuse, a lock bit, or a secure-element write. A provisioning
   jig is on a bench with a wired connection, not a fielded device with a radio.
 - **The host never holds the UDS.** `ProvSeedUDS` takes a slot and no key
-  material — the ATECC608A's own TRNG fills the slot over its internal bus, so
-  a compromised provisioning station learns nothing it could use.
+  material — the ATECC608A's own TRNG makes the value, and it travels only
+  between the element and the MCU over I2C, never the serial link, so a
+  compromised provisioning station learns nothing it could use.
 - **The device cannot prove its own provisioning state.** Anything a device
   reports about its own fuses or lock bits is something an attacker with code
   execution could also report. The provisioning record — held by the operator,
