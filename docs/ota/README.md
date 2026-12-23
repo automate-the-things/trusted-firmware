@@ -46,18 +46,20 @@ re-exports. The device never parses one.
 
 ## Slot layout per board class
 
-From each `board_profile.h` (`TFW_FLASH_TOTAL`, `TFW_FLASH_BUDGET`), the boot
+From each board's `profile.mk` (`FLASH_TOTAL`, `FLASH_BUDGET`), the boot
 rows in `mk/boot.mk` (`BOOT_SUPPORTED`) and ADR decision 7.
 
 | Board | Flash | Layout | State on main |
 |---|---|---|---|
 | ATtiny85 | 8 KB, no boot section | none: no secure boot, so no verified update | the one board without OTA (ADR open question 3) |
-| ATmega328P | 32 KB, 4 KB boot, 28 672 B application budget (the region below tfw-boot; the element tier builds `ETH=1` within it) | one internal slot; no boot-time rollback (option (a), [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)): tfw-boot verifies and copies the staged image, and a failed activation is recovered by reflash | the store row, without the `PREV` restore, is not in `BOOT_SUPPORTED`: measured 1498 bytes over its 4096-byte boot section ([architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)) |
+| ATmega328P | 32 KB, 4 KB boot, 28 672 B application budget (the region below tfw-boot; the element tier builds `ETH=1` within it) | one internal slot; no boot-time rollback (option (a), [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)): a failed trial ends in recovery and needs a reflash | the store row, without the `PREV` restore, is not in `BOOT_SUPPORTED`: it overflows its 4096-byte boot section (`make bootloader-candidate`, [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)) |
 | ATmega2560 | 256 KB, 8 KB boot | A/B by swap-move: 64 KB slots (`TFW_SWAP_SLOT_LEN`), primary at `0x00000`, secondary at `0x10100` (`TFW_SWAP_SECONDARY_BASE`), progress journalled at EEPROM `0x0E0`–`0x0E9` (`TFW_SWAP_RECORD_ADDR`) | runs on the `BOOT_OTA=1` and `BOOT_STORE=1` rows ([architecture.md](architecture.md#atmega2560-ab-by-swap-move)) |
-| ATmega32U4 | 32 KB, 4 KB boot, 14 336 B budget | as the 328P | written, not run: the `PREV` restore is not on a `BOOT_SUPPORTED` row (1 730 B over its 4 096-byte boot section at `383ec3b5`); the W5100 is named in the build (`ETH_CHIP ?= w5100`); the `ETH=1` stager measured 18 490 / 14 336 at `383ec3b5`, 4 154 B over ([engineering.md](engineering.md#the-32u4-measured)) |
+| ATmega32U4 | 32 KB, 4 KB boot, 14 336 B budget | as the 328P | written, not run: the `PREV` restore is not on a `BOOT_SUPPORTED` row (it overflows its 4 096-byte boot section); the W5100 is named in the build (`ETH_CHIP ?= w5100`); the `ETH=1` stager does not fit the 14 336-byte budget ([engineering.md](engineering.md#the-32u4-measured)) |
 | ESP32-P4, esp32-qemu | 16 MB | ESP-IDF's `ota_0`/`ota_1`, `otadata` and app rollback, composed | runs (#48) |
 | Cortex-M33 under TF-M | per part | MCUboot's primary and secondary, written through PSA Firmware Update, composed | not started (ADR open question 9) |
 | Cortex-M on tfw-boot (mps2-an505) | per part | A/B: the part's bank swap, swap-move otherwise; geometry is boot-HAL data | runs under QEMU (`sdk/go/cmd/tfwctl/ota_ab_qemu_test.go`, CI) |
+| Cortex-M on tfw-boot (mps2-an500) | per part | the store row and the A/B row (`BOOT_SUPPORTED`); no `BOOT_OTA=1` row | rows in `BOOT_SUPPORTED` |
+| STM32H573I-DK on tfw-boot | 2 MB | the base row only (`BOOT_SUPPORTED`): no store, no A/B, no OTA in boot | no OTA row |
 | i.MX 95 M7 (frdm-imx95-m7) | 256 KiB ITCM | AHAB, pending #15 (ADR decision 12) | not started |
 
 ## The update sequence
@@ -150,23 +152,20 @@ is unmet ([engineering.md](engineering.md)).
    activation and drops the `PREV` restore and the confirm, so a failed
    activation is recovered by reflash; rollback stays on the 2560 and 32U4
    rows where it fits. The row links `boot_swap_none.c` in place of
-   `boot_prev.c` (`BOOT_PREV ?= 0` in the 328P's `profile.mk`). Measured at
-   `cb104cf4` (`make bootloader-check`, avr-gcc 14.2.0), that row overflows
-   its 4096-byte boot section (the part's largest `BOOTSZ`) by 1498 bytes,
-   while the base row fits at 3712 / 4096. It is not in `BOOT_SUPPORTED`, and
-   activation on the 328P goes back to the owner (#52)
+   `boot_prev.c` (`BOOT_PREV ?= 0` in the 328P's `profile.mk`). That row overflows its
+   4096-byte boot section (the part's largest `BOOTSZ`) while the base row
+   fits (`make bootloader-candidate`). It is not in `BOOT_SUPPORTED`; the
+   open work is in #52
    ([architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)).
 2. The ATmega32U4: the same, with its stager fitting the budget. The
    controller is named in the build (`ETH_CHIP ?= w5100` in
    `boards/atmega32u4/profile.mk`), and `board.c` flags D4, D10, the ICSP
    pins 14 to 16 and D17 `TFW_PIN_ETH`. `ETH` stays 0 by default
-   (`mk/firmware.mk`). Measured at `383ec3b5` (avr-gcc 14.2.0),
-   `make firmware BOARD=atmega32u4 ETH=1` is 18 490 / 14 336, 4 154 B over
-   its budget (RAM 912 / 1 280), and the network image without the stager
-   (`OTA_STAGE=0`) 14 982, 646 over. The restore from `PREV` is not on a
-   `BOOT_SUPPORTED` row: its candidate,
-   `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, is 1 730 B over the 4 096
-   section at `383ec3b5` (1 724 at `9a338a82`;
+   (`mk/firmware.mk`). `make firmware BOARD=atmega32u4 ETH=1` does not fit
+   its 14 336-byte budget, with or without the stager (`OTA_STAGE=0`). The
+   restore from `PREV` is not on a `BOOT_SUPPORTED` row: its candidate,
+   `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, overflows the 4 096-byte
+   section (
    [engineering.md](engineering.md#the-32u4-measured),
    [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)),
    `BOOTSZ` is at its maximum, and the same decision keeps the 32U4's
@@ -214,7 +213,7 @@ is unmet ([engineering.md](engineering.md)).
 ## Measurements
 
 The ATmega2560 application with and without the manifest check (requirement
-3), measured at f2e8d4e3. The build is CI's row, `make firmware BOARD=atmega2560
+3). The build is CI's row, `make firmware BOARD=atmega2560
 CRYPTO=atecc608a` (the Ethernet image, W5100, stager on), read by `make
 firmware`'s own size check. The toolchain is avr-gcc 14.2.0 (Debian gcc-avr
 1:14.2.0-2, binutils-avr 2.43.50.20250108-1, avr-libc 1:2.2.1-1), unpacked as
@@ -231,8 +230,8 @@ stubs, plus up to 200 for the check.
 
 ## Open questions for the owner
 
-Each is open in the docs named. This page only gathers them. The questions the
-owner has ruled are recorded in the ADR, "Still PROPOSED: open questions".
+Each is open in the docs named. This page only gathers them. The questions
+already decided are recorded in the ADR, "Still PROPOSED: open questions".
 
 1. How the 32U4's restore fits a 4 KB boot section (decided
    for the 328P: option (a), no restore; [architecture.md](architecture.md),
