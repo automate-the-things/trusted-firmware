@@ -1,6 +1,7 @@
 # ADR: network peer binding
 
 > **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision: **ACCEPTED**: options 149 (a) and 150 (B). Issues: #232, #233.
 

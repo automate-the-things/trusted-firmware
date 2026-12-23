@@ -1,6 +1,7 @@
 # Cortex-M
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 The Cortex-M architecture ports: Cortex-M7 and Cortex-M33 first. Each is a HAL
 and boot-HAL port under `src/hal/cortex-m/` and `boot/hal/cortex-m/`, and boards

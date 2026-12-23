@@ -1,6 +1,7 @@
 # ADR: the A6 durable store is option (c), the ATECC608C counter
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, `src/core/hsm_store.h` and the file behind it (SPEC row `hsm-self-defence`) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: PROPOSED. D1 and D3 are decided; D2 and D4 are proposed. The
 store file does not exist yet.

@@ -1,6 +1,7 @@
 # OTA — user guide
 
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Staging an image into the external store of an ATmega2560.
 `tfwctl ota-stage <image>` and `tfwctl ota-status` stage an image and read the

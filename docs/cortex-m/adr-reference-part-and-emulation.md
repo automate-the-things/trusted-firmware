@@ -1,6 +1,7 @@
 # ADR: the Cortex-M reference part and its CI emulation target
 
 > **Status: NORMATIVE** · Scope: trusted-firmware; issue #14, SPEC rows `cortex-m`, `imx95`, `stm32h5`, `nrf54l15` · Last verified: 2026-11-14
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: **ACCEPTED**.
 

@@ -1,6 +1,7 @@
 # OP-TEE on QEMU `virt`: the design of row `optee-trustzone`
 
 > **Status: NORMATIVE** · Scope: trusted-firmware; go-enclave (seam only, go-enclave#206) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Issue: #253 · SPEC rows: `optee-trustzone`, `optee-vault-ta` (in progress)
 

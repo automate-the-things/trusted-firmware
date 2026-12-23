@@ -1,6 +1,7 @@
 # ADR: OTA image format, trust and device state
 
 > **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED for the decisions marked ACCEPTED; the parts marked
 PROPOSED still need a choice. Issue: #52.

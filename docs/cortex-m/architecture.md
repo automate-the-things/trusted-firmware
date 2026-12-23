@@ -1,6 +1,7 @@
 # Cortex-M — architecture
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 The decisions and their reasons are in the two ADRs,
 [adr-reference-part-and-emulation.md](adr-reference-part-and-emulation.md) and

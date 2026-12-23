@@ -1,6 +1,7 @@
 # i.MX 95 Cortex-M7 board: the design of row `imx95`
 
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Design status: PROPOSED. Issue: #49. SPEC row: `imx95` (in progress).
 

@@ -1,6 +1,7 @@
 # Cortex-M — engineering
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 ## Files
 

@@ -1,6 +1,7 @@
 # Ethernet transport — CLI
 
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Issues: #55, #75. The two `tfwctl` surfaces this feature adds: the `netcfg`
 verbs, and the TCP device address. Read from `sdk/go/cmd/tfwctl` (`netcfg.go`,

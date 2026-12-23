@@ -1,6 +1,7 @@
 # ADR: the wire protocol over a WIZnet W5100 or W5500
 
 > **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), go-trusted-platform (device-facing endpoint, seam only) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision: **ACCEPTED**: every plan recommendation that writes nothing
 permanent is accepted. Issue: #55.

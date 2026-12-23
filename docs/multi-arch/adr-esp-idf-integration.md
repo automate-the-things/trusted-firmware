@@ -1,6 +1,7 @@
 # ADR: the ESP-IDF integration boundary and transport
 
 > **Status: NORMATIVE** · Scope: trusted-firmware (HAL, boot HAL, board profiles, build) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED (decisions 1, 3, 5 and 8, and the composition in 2).
 The P-256 DeviceID that replaces the DS DeviceID (decisions 2, 4, 6 and 7) and
