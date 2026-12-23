@@ -1,11 +1,10 @@
 # The Ethernet controller probe
 
 > **Status: INFORMATIVE** · Scope: `test/hw/wiznet-probe/`, `mk/wiznet-probe.mk`
-> · Last verified: 2026-10-16
+> · Last verified: 2026-12-23
 
-Issue #55. Before writing the drivers for the W5100 and W5500, we read which
-controller each bench shield actually carries. The probe answers that question
-and nothing more. It is a probe, not the driver, and it is not part of
+The probe reads which Ethernet controller a bench shield carries, and nothing
+more. It is a probe, not the driver, and it is not part of
 `make ci` or the firmware matrix, because it needs a board and a shield on a
 desk.
 
@@ -52,7 +51,7 @@ register values, at the board's `TFW_UART_BAUD` (115200 8N1).
 The lane container has no AVR toolchain and no root access. The toolchain came
 from Debian 13 (trixie) signed packages: `apt-get update` and `apt-get download`
 ran with user-owned `Dir::State` and `Dir::Cache`, and each package was unpacked
-with `dpkg -x` into `$HOME/avr`, outside the clone.
+with `dpkg -x` into `<prefix>`, outside the clone.
 
 | Package | Version |
 |---|---|
@@ -62,13 +61,14 @@ with `dpkg -x` into `$HOME/avr`, outside the clone.
 | avrdude | 7.1+dfsg-3+b2 (avrdude 7.1) |
 | libftdi1, libusb-0.1-4, libhidapi-libusb0, libusb-1.0-0 | 0.20-4+b2, 0.1.12-35+b1, 0.14.0-1+b2, 1.0.28-1 (avrdude's shared libraries) |
 
-The unpacked avrdude needs `-C $HOME/avr/etc/avrdude.conf` and an
+The unpacked avrdude needs `-C <prefix>/etc/avrdude.conf` and an
 `LD_LIBRARY_PATH` pointing at the unpacked libraries. A two-line wrapper script
 on `PATH` supplies both, so `$(ARCH_FLASH)` runs unchanged.
 
 This `binutils-avr` cannot read Intel HEX: `avr-objcopy -I ihex` fails with
 "invalid operation", even on a file it wrote itself. `make platform-bake`
-converts `tfwprov`'s HEX with the host's GNU `objcopy` for that reason.
+converts `tfwprov`'s HEX with the host's GNU `objcopy` (`PLATBAKE_HEX2BIN`)
+for that reason.
 
 ## Flashing and reading
 
@@ -76,18 +76,18 @@ Every board is flashed through its own bootloader. The probe never writes
 fuses, lock bits, EEPROM or the bootloader.
 
 ```
-make wiznet-probe-flash BOARD=atmega2560 AVRDUDE_PORT=/dev/ttyACM0
-#  = avrdude -v -pm2560 -cwiring -P/dev/ttyACM0 -b115200 -D -Uflash:w:build/wiznet-probe/atmega2560/wiznet-probe.hex:i
-make wiznet-probe-flash BOARD=atmega328p AVRDUDE_PORT=/dev/ttyUSB0
-#  = avrdude -v -pm328p -carduino -P/dev/ttyUSB0 -b115200 -D -Uflash:w:...   (-b57600 on the old bootloader)
+make wiznet-probe-flash BOARD=atmega2560 AVRDUDE_PORT=<port>
+#  = avrdude -v -pm2560 -cwiring -P<port> -b115200 -D -Uflash:w:build/wiznet-probe/atmega2560/wiznet-probe.hex:i
+make wiznet-probe-flash BOARD=atmega328p AVRDUDE_PORT=<port>
+#  = avrdude -v -pm328p -carduino -P<port> -b115200 -D -Uflash:w:...   (-b57600 on the old bootloader)
 
-stty -F /dev/ttyACM0 115200 raw -echo -hupcl
-timeout 6 cat /dev/ttyACM0
+stty -F <port> 115200 raw -echo -hupcl
+timeout 6 cat <port>
 ```
 
 ## Observed
 
-### Arduino Mega 2560 with an Arduino Ethernet shield, `/dev/ttyACM0`, 2026-10-15
+### Arduino Mega 2560 with an Arduino Ethernet shield
 
 avrdude read the signature `0x1e9801`. The probe printed:
 
@@ -114,7 +114,7 @@ before it resets anything.
 
 <a id="nano-probe"></a>
 
-### Arduino Nano (ATmega328P, CH340), `/dev/ttyUSB0`
+### Arduino Nano (ATmega328P, CH340)
 
 **Not probed: the board has no serial bootloader that answers**, so the probe
 could not be flashed, and the chip is still unknown.

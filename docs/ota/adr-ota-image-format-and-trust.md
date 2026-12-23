@@ -282,7 +282,7 @@ version, and it is the open question 5 proposal below, now settled.
 |---|---|---|
 | none (ATtiny85) | none: no secure boot | nothing |
 | AVR element (ATECC608C), every shipped AVR board | the element's monotonic counter 0, `TFW_ATECC_COUNTER_BOOT` (shipped; the slot-map ADR keeps it) | code execution in the application; about 2 000 000 increments for the part's life |
-| AVR soft | `rollback_floor` in reserved EEPROM | an old signed image replayed over the wire; **not** code on the device or ISP. No AVR board ships a soft-tier boot, and none can verify a signature in its boot section (decision 6) |
+| AVR soft | `rollback_floor` in reserved EEPROM | an old signed image replayed over the wire; **not** code on the device or ISP. Of the AVR boards only the ATmega2560 has a soft-tier boot row (`BOOT_SUPPORTED` in `mk/boot.mk`, P-256 in software, no receive session); the ATmega328P and ATmega32U4 have none (decision 6) |
 | SE052F, OPTIGA Trust M (future rows) | the element's monotonic counter object | as the ATECC608C |
 | ESP32-P4 (and the ESP32 QEMU board) | layer 0's software floor: a two-copy, CRC-checked record in the `tfw_floor` partition, read by layer 0 and the application (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after it verifies a confirm (`boot/hal/esp32/l0_floor_store.c`, `boot/hal/esp32/boot_l0.c`; owner ruling 316 b). The eFuse secure version, through ESP-IDF's anti-rollback, joins it only behind `TFW_L0_FUSE_FLOOR` (the higher of the two), 1 for a target in `ESP_ANTI_ROLLBACK_TARGETS` (today the esp32c3 QEMU machine) and off on the P4 board; no eFuse is burned, and none advances it before the first v1 production release candidate (owner ruling 1881) | the record: an old signed image replayed over the wire; **not** code on the device or someone who can write the flash, as the AVR soft tier. The eFuse, where on: one-way bits; a small fixed number of steps for the part's life |
 | Cortex-M33 under TF-M (STM32H5, nRF54L15, MCXN947, RP2350) | MCUboot's per-image security counter, in TF-M's non-volatile counters | code in the non-secure world |
@@ -354,7 +354,7 @@ application cannot write flash, so it stages into storage outside the MCU.
 ¹ Measured with `-mcall-prologues`, element tier: `BOOT_OTA=1` (serial session,
 swap-move, trial) 7 832; `BOOT_STORE=1` 6 302; both together 9 110 of 8 192,
 918 over. Before `-mcall-prologues`, at c319f07: 8 190, 6 618 and 9 616.
-See [architecture.md, "The 2560 with OTA and the store"](architecture.md#open-for-the-ca-and-owner-not-decided-here).
+See [architecture.md, "The 2560 with OTA and the store"](architecture.md#limits-and-open-items).
 
 The serial session's retargeting from in place to the secondary slot is an
 address change, not measured separately.
@@ -373,7 +373,7 @@ address change, not measured separately.
 | `0x00000`–`0x100FF` | 257 pages, 65 792 | primary slot: the 65 536-byte image budget plus the one move page; the trailer ends at `0x0FFFF` |
 | `0x10100`–`0x200FF` | 256 pages, 65 536 | secondary slot |
 | `0x20100`–`0x3DFFF` | 122 624 | erased and unused by OTA; a later budget raise grows both slots into it, by a bench reflash |
-| `0x3E000`–`0x3FFFF` | 8 192 | `tfw-boot`, 7 924 projected, 268 free; measured 9 110 with `-mcall-prologues`, 918 over ([architecture.md](architecture.md#open-for-the-ca-and-owner-not-decided-here)) |
+| `0x3E000`–`0x3FFFF` | 8 192 | `tfw-boot`, 7 924 projected, 268 free; measured 9 110 with `-mcall-prologues`, 918 over ([architecture.md](architecture.md#limits-and-open-items)) |
 | external SPI store | at least 65 536 + the manifest | the staged network image; no backup area, since the other slot holds the fallback |
 | EEPROM, platform block | `boot_state` @48, `ota_state` @49 | slot and trial states (decision 9) |
 | EEPROM, after the network block | proposed `0x0E0`: the swap record | swap phase and step, so a power cut resumes the swap (decision 7) |
@@ -486,7 +486,7 @@ Open question 2.
 
 | Board | Image | Boot carries | Application carries | Ships |
 |---|---|---|---|---|
-| ATmega2560 | `ETH=1`, element tier | serial (7 924 with swap, store and trial, projected; measured 9 110 with `-mcall-prologues`, which does not fit: [architecture.md](architecture.md#open-for-the-ca-and-owner-not-decided-here)) | serial **and** network (about 24 445 with stager and manifest) | **both**: network through the application, serial through the application or the boot session |
+| ATmega2560 | `ETH=1`, element tier | serial (7 924 with swap, store and trial, projected; measured 9 110 with `-mcall-prologues`, which does not fit: [architecture.md](architecture.md#limits-and-open-items)) | serial **and** network (about 24 445 with stager and manifest) | **both**: network through the application, serial through the application or the boot session |
 | ATmega2560 | `ETH=0` (no shield) | serial | serial | serial in the boot session; the application's serial path needs the store, which sits on the shield bus |
 | ATmega328P | `ETH=1`, region budget | none: verify and copy (3 924) | serial **and** network (about 22 153) | **both**, through the application |
 | ATmega328P | 16 384 policy line | none | serial, no OTA | **no OTA**: no transport fits (6.3) |
@@ -542,14 +542,13 @@ where only one fits, its image links one link file, chosen by its profile, as
   [architecture.md](architecture.md#device-state-machine). Its `flags`:
   - bit 0: the last trial ended (`src/core/ota_ctl.c`'s `OTA_STATE` is `FAILED`),
     whether by a refusal at evaluation or an unconfirmed trial
-    (`src/core/ota_ctl.c:85-86`);
+    (`src/core/ota_ctl.c`);
   - bit 1: the fall-back followed a refusal at evaluation, not an unconfirmed
-    trial (`INFO_FLAG_REFUSED` 0x02, `src/core/ota_ctl.c:54`; `SlotRefused`,
-    `sdk/go/ota.go:69`). It is set only beside bit 0, when the platform
-    block's `TFW_BOOT_EE_FLAG_REFUSED` (`include/tfw/boot.h:257`) is set
-    (`src/core/ota_ctl.c:87-88`); tfw-boot writes that flag in the block write
-    of a fall-back after a refusal (`boot/boot_prev.c:58`, stored at
-    `boot/boot_prev.c:49`) and clears it at a fall-back from an unconfirmed
+    trial (`INFO_FLAG_REFUSED` 0x02, `src/core/ota_ctl.c`; `SlotRefused`,
+    `sdk/go/ota.go`). It is set only beside bit 0, when the platform
+    block's `TFW_BOOT_EE_FLAG_REFUSED` (`include/tfw/boot.h`) is set
+    (`src/core/ota_ctl.c`); tfw-boot writes that flag in the block write
+    of a fall-back after a refusal (`boot/boot_prev.c`) and clears it at a fall-back from an unconfirmed
     trial, so a refusal reads `0x03` and an unconfirmed trial `0x01`. Only the
     328P's and 32U4's fall-back (`boot/boot_prev.c`) writes it; the 2560's
     swap-back leaves it clear ([architecture.md](architecture.md));
@@ -629,7 +628,7 @@ where only one fits, its image links one link file, chosen by its profile, as
     > ends in a reset either way, and tfw-boot verifies the recorded
     > confirmation at that reset. See
     > [architecture.md](architecture.md#device-state-machine), "The confirm
-    > keeps the trial deadline" (`architecture.md:186-201`).
+    > keeps the trial deadline".
 - A host tells an OTA-capable image by `OTA_INFO` answering. An image without it
   answers `TFW_ERR_UNKNOWN_CMD`. There is no `CAPS` bit, following `APP_INFO`.
 - On an M33 under TF-M the application maps these commands onto PSA Firmware
@@ -681,10 +680,10 @@ The machine is drawn in
     itself is the application's.
 - **What a failed trial reports.** The rolled-back image sets `OTA_INFO`'s
   `flags`: bit 0, set because the `OTA_STATE` it clears to is `FAILED`
-  (`src/core/ota_ctl.c:85-86`); and bit 1, "refused at evaluation", beside it
+  (`src/core/ota_ctl.c`); and bit 1, "refused at evaluation", beside it
   when the fall-back followed a refusal rather than an unconfirmed trial: the
-  platform block's `TFW_BOOT_EE_FLAG_REFUSED` (`include/tfw/boot.h:257`),
-  written by `boot/boot_prev.c:58`, read at `src/core/ota_ctl.c:87-88`. A
+  platform block's `TFW_BOOT_EE_FLAG_REFUSED` (`include/tfw/boot.h`),
+  written by `boot/boot_prev.c`, read at `src/core/ota_ctl.c`. A
   refusal reads `0x03`, an unconfirmed trial `0x01`.
   `state` is `FAILED`, and slot 1's `image_version` and `measurement` are zero, the
   failed image's having been neither kept nor reported (`MARK` cleared at the
@@ -718,7 +717,7 @@ The machine is drawn in
   > the confirmation at the reset that ends the trial, and only a valid one
   > sets `CONFIRMED` and advances the floor. See
   > [architecture.md](architecture.md#device-state-machine), "The confirm
-  > keeps the trial deadline" (`architecture.md:186-201`).
+  > keeps the trial deadline".
 
 ### 10. Keys, custody and the provisioning seam — ACCEPTED (custody, per-board keys), PROPOSED (one key for both formats)
 
@@ -876,7 +875,7 @@ key; no signature verification, since that is the device's.
 | `(*Device).Activate(ctx, now bool) error` | `OTA_ACTIVATE` |
 | `(*Device).Confirm(ctx) error` | `OTA_CONFIRM` |
 
-`tfwctl` gains an `ota-stage` verb over `(*Device).StageImage`
+`tfwctl` has an `ota-stage` verb over `(*Device).StageImage`
 (`sdk/go/ota.go`), the staging call that exists; the name is recorded
 in the SPEC `ota` row ([SPEC](../SPEC.md)). go-trusted-platform calls the
 helper on the device's connection, serial or TCP; it never encodes an `OTA_*`
