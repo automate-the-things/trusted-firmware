@@ -78,7 +78,7 @@ the HAL links at link time, and preprocessor conditionals stay in
   which lives in the reserved region (`src/core/auth_session.c:61-116`).
   The 328P builds the element tier only (`boards/atmega328p/profile.mk`
   refuses `CRYPTO=soft`), so its Ethernet rows are element-tier images
-  ([test-matrix.md](test-matrix.md)).
+  ([engineering.md](engineering.md#matrix)).
 - **`OTA_BEGIN` erases.** `tfw_stage_cmd_begin`
   (`src/core/ota_stage.c:143-190`) bounds the length, probes the store, erases
   the MARK sector (`:181`) and calls `tfw_ota_prev_backup` (`:183`). In an

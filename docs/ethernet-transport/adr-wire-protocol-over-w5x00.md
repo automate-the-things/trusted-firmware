@@ -190,7 +190,7 @@ The Ethernet link accepts exactly these commands:
 - **The reference values for the hardware run.** The run uses static
   addresses, with the control plane's endpoint on the same segment. These are the
   values the hardware run writes into each board's block over serial. They
-  live here and in the [test matrix](test-matrix.md), not in code:
+  live here and in the [engineering page](engineering.md#values-the-run-writes), not in code:
 
   | Board | IP / mask | Gateway | Endpoint |
   |---|---|---|---|
@@ -485,6 +485,6 @@ of flash and 1 014 / 1 024 of RAM
   supplied.
 - Open: go-trusted-platform's `device-endpoint-tcp` row (above).
 - Open, and they need the bench: a hardware run on both boards, as the
-  [test matrix](test-matrix.md) lays out; the Mega's run over TCP, its
+  [engineering page's matrix](engineering.md#matrix) lays out; the Mega's run over TCP, its
   enrolment on the soft root (a development identity), and
   the seam end to end (`docs/plans/55.md`, slices 2 to 4).
