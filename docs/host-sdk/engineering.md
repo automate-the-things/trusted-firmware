@@ -1,10 +1,11 @@
 # Host SDK — engineering reference
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · SPEC row: `host-sdk` · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · SPEC row: `host-sdk` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-Design rationale lives in `architecture.md`. This is the surface: names, as
-grepped from `sdk/go`, and what a caller must know to use them correctly.
+Design rationale lives in `architecture.md`. This is the surface, grouped, and what a caller must know to use it correctly.
+The full list with signatures is [`api.md`](api.md); `make api-doc-check`
+holds that page to the exported names of `sdk/go`.
 
 ## The row's requirements on `main`
 
@@ -40,9 +41,9 @@ Package `tfw`, module `github.com/jeremyhahn/trusted-firmware/sdk/go`.
 `Device`, `New(conn io.ReadWriter, opts ...Option) *Device`, `Option`,
 `WithTimeout(d time.Duration) Option`, `WithBootWait(d time.Duration) Option`,
 `DefaultBootWait` (2s), `(*Device) Do(ctx, cmd, payload) (Frame, error)`,
-`(*Device) Events() []Frame`.
+`(*Device) Events() []Frame`, `WithClock(clock func() time.Time) Option`.
 
-**TCP** (issue #55; the device dials, the host listens) —
+**TCP** (the device dials, the host listens) —
 `Listen(addr string, opts ...Option) (*Listener, error)`,
 `NewListener(l net.Listener, opts ...Option) *Listener`, `(*Listener) Accept()
 (*TCPDevice, error)`, `(*Listener) Addr()`, `(*Listener) Close()`; `TCPDevice`
@@ -50,7 +51,7 @@ embeds `*Device` and adds `Close()` and `RemoteAddr()`. Over Ethernet the device
 answers only its allow-list (`docs/ethernet-transport/api.md`).
 
 **Discovery and system** — `Ping`, `Caps`, `PinInfo`, `SysInfo`, `AppInfo`,
-`Reset`.
+`AppCommand`, `Reset`.
 
 **GPIO and timers** — `SetPinMode`, `DigitalWrite`, `DigitalRead`, `TimerSet`,
 `TimerCancel`, `TimerQuery`.
@@ -67,17 +68,19 @@ answers only its allow-list (`docs/ethernet-transport/api.md`).
 readers `AliasUCCS(der []byte) ([]byte, error)` and
 `ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error)`.
 
-**Auth session** (issue #4, element tier only) —
+**Auth session** (element tier) —
 `AuthChallenge(ctx) ([]byte, error)`, `AuthResponse(ctx, signer crypto.Signer,
 nonce, serial []byte) error`. `signer` is the standard library's own
 `crypto.Signer`: this package never holds or generates the operator private
-key — Layer 0 holds no key material, per the repo's `CLAUDE.md` — only accepts
+key — Layer 0 holds no key material (see `architecture.md`, trust
+boundaries) — only accepts
 something that can sign. `AuthResponse` produces the wire's raw R‖S from
 whatever ASN.1 DER `crypto.Signer` returns, the universal convention for an
 `*ecdsa.PrivateKey`.
 
 **Provisioning** (only against a jig image; see `provision.go`) — `ProvInfo`,
-`ProvWriteConfig`, `ProvLock`, `ProvGenKey`, `ProvPubKey`, `ProvSeedUDS`; the
+`ProvWriteConfig`, `ProvLock`, `ProvGenKey`, `ProvPubKey`, `ProvSeedUDS`,
+`ProvWritePubKey`; the
 pure `BuildPlatformBlock(serial, pubkeyHash, operatorPubkey)
 [PlatformBlockLen]byte`.
 
@@ -86,8 +89,16 @@ pure `BuildPlatformBlock(serial, pubkeyHash, operatorPubkey)
 `DerivedMAC(id []byte) net.HardwareAddr`.
 
 **OTA** (`docs/ota/api.md`) — `OTABegin`, `OTAData`, `OTAEnd`, `OTAStatus`,
-`StageImage` (the whole session), `OTAAuth`, `OTAInfo`, `OTAActivate`,
-`OTAConfirm`.
+`StageImage` (the whole session), `Upload` (a session that resumes after a
+failed `OTA_DATA`; `UploadOption`, `UploadProgress`), `OTAAuth`, `OTAInfo`,
+`OTAActivate`, `OTAConfirm`, `Activate`, `Confirm`; the pure `ParseImage` and
+`Image`.
+
+**HSM engine** — `HSMHeartbeat`, `HSMReport`, `HSMVerdict`, `HSMSelect`,
+`HSMLoad`, `HSMRecordRead`, `HSMRecordReadAll`; `HSMState`, `HSMRecordEntry`;
+the pure `SecurityEventDigest`.
+
+**Device layers** — the pure `DeviceLayers`, `DeviceLayerSet`, `Layer`.
 
 **Codec, pure functions** — `EncodeRequest`, `EncodeResponse`, `Decode`,
 `CRC16`, `CRC16Update`.
@@ -96,7 +107,7 @@ pure `BuildPlatformBlock(serial, pubkeyHash, operatorPubkey)
 `AppInfo`, `AppState`, `ElementInfo`, `TimerState`, `CryptoTier`,
 `AlgorithmSet`, `PinFlags`, `PWMSupport`, `ResetCause`, `ResetMode`, `PinMode`,
 `ADCReference`, `SPIMode`, `SPIClockDiv`, `BoardID` (`String`, `Family`),
-`NetConfig`, `OTAState`, `SlotInfo`.
+`NetConfig`, `OTAState`, `SlotInfo`, `Listener`, `TCPDevice`.
 
 **Constants** — `Cmd*` (protocol command ids), `Event*` (unsolicited event
 ids), `Feature*` (capability bitmap bits), `Alg*` (algorithm-set bits),
@@ -104,7 +115,7 @@ ids), `Feature*` (capability bitmap bits), `Alg*` (algorithm-set bits),
 (`OTAIdle` … `OTAFailed`, `OTAActivateAtReset`, `OTAActivateResetNow`),
 `Slot*` (`SlotDeviceID`, `SlotUDS`; the slot flags `SlotFellBack`,
 `SlotRefused`, `SlotTrial`), `SOF`, `SeqNone`, `MaxPayload` (64),
-`EEPROMChunk` (8), `EEPROMReservedEnd` (0xC0), `I2CReservedAddr` (0x60),
+`EEPROMChunk` (8), `EEPROMReservedEnd` (0x140), `I2CReservedAddr` (0x60),
 `I2CClockMin`, `I2CClockMax`, `AttestNonceLen` (16), `AliasNonceLen` (32),
 `AuthNonceLen` (16), `EvidenceLen` (164), `CSRSigLen`,
 `ApplicationEvidenceLen` (32), `OTAChunk` (60), `OTAInfoLen` (44),
@@ -118,7 +129,7 @@ Package `serialport` — `Open(path string, baud int) (io.ReadWriteCloser, error
 Package `tfwsim` — the test harness that starts the simulators for a Go test
 (`api.md`): `Start`, `StartElement`, `StartBlankElement`, `StartElementWith`,
 `StartElementWithOperator`, `StartElementApp`, `StartElementVia`,
-`StartElementEthernet`, `TestDeviceIDPublicKey`, `TestSerial`, `TestImage`,
+`StartElementEthernet`, `StartProvisioningWith`, `TestDeviceIDPublicKey`, `TestSerial`, `TestImage`,
 `TestFWHash`, `DirEnv`.
 
 ## Invariants
@@ -140,8 +151,9 @@ Package `tfwsim` — the test harness that starts the simulators for a Go test
   deadline in firmware; a crashed host does not leave a pin held. Re-arming a
   pin that already has a timer extends it rather than consuming a second slot.
 - **`ArgRangeError` is a client-side refusal, not a wire error.** `TimerSet`,
-  `EEPROMRead`/`Write`, `ProvWriteConfig`, `ProvLock`, `Attest`, `AttestCert`
-  reject an out-of-range argument before it is ever sent — a round trip to
+  `EEPROMRead`/`Write`, `ProvWriteConfig`, `ProvLock`, `Attest`, `AttestCert`,
+  and the other calls in `attest.go`, `auth.go`, `commands.go`, `hsm.go`,
+  `ota.go` and `provision.go` that take a bounded argument, reject an out-of-range argument before it is ever sent — a round trip to
   learn the same thing, or a truncating conversion that sends a *different*
   value the device then accepts, are both worse than a local refusal.
 - **`Caps.Algorithms` may be the empty set on older firmware,** and that is
@@ -178,6 +190,7 @@ what to do next (`sdk/go/errors.go`):
 | `*EvidenceError` | `ErrBadFormat` | a certificate or claims set not in the shape the device writes; `AliasUCCS`, `ApplicationEvidence` |
 | `*AuthSignError` | wraps the signer's error | the caller's `crypto.Signer` failed, or its output is not an ECDSA signature `AuthResponse` can make R‖S of |
 | `*NetConfigError` | *(none)* | a `NetConfig` field `MarshalBinary` cannot encode; refused locally |
+| `*ReadBackError` | *(none)* | a slot read back after a write the element accepted does not hold what was written; carries the slot and both values |
 | `Status` (not `StatusOK`) | itself: `errors.Is(err, tfw.StatusErrBusy)` | the device answered and refused; `Status.AsError` is how a reply becomes one |
 
 `ErrShortFrame` is a bare sentinel, not a type: on a stream it means "need more
@@ -233,9 +246,9 @@ constructor option or a CLI flag (see `cli.md`):
 | Make target | What it runs |
 |---|---|
 | `sdk-build` | `go build ./...` in `sdk/go` |
-| `sdk-test` | `go test -count=1 ./...` with the `tfwsim` build tag, the cross-implementation suite; depends on `tfwsim`, `tfwsim-atecc608a`, `tfwsim-auto` and `tfwsim-app-example` |
+| `sdk-test` | `go test -count=1 ./...` with the `tfwsim` build tag, the cross-implementation suite; depends on `tfwsim`, `tfwsim-atecc608a`, `tfwsim-auto`, `tfwsim-app-example`, `tfwsim-prov`, `tfwsim-otaboot` and `tfwsim-manifest` |
 | `sdk-coverage` | the unit tests alone (no `tfwsim` tag, no simulator), failing if any package is under 90 % (CA m655) |
-| `sdk-lint` | `go fmt` (fails if it rewrites anything) + `go vet` |
+| `sdk-lint` | `api-doc-check`, `go fmt` (fails if it rewrites anything), `go vet` without and with the `tfwsim` tag |
 | `sdk-verify` | the Layer 0 dependency grep (sdk/go's `go mod verify` is `go-mod-verify`'s, nightly) |
 | `verify-vectors` | asserts `internal/vectors` and `testdata/vectors.h` agree |
 | `tfwsim` | builds `build/host/tfwsim` from the real firmware + mock HAL |
@@ -262,8 +275,7 @@ to run `make tfwsim` — the one check that the C and Go codecs have not drifted
 the public `sdk/go/tfwsim` package both use it. `sdk/go/tfwsim/*_test.go` is the
 element-tier suite: DICE evidence over the wire, the identity options (including
 an `tfwprov --bake-eeprom` image), and refusal to start on a bad option. It
-asserts structure and claims, never a signature — the element model has no curve
-arithmetic.
+asserts structure and claims, not signatures.
 
 ## Observability
 
