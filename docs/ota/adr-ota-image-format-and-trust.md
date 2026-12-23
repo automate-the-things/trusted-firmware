@@ -559,7 +559,10 @@ where only one fits, its image links one link file, chosen by its profile, as
   command is not valid in the current OTA state", value 19
   (`include/tfw/status.h`). An older host reads it as unrecognised. It answers:
   - activate with no verified image;
-  - activate of the image that last failed its trial (decision 9);
+  - activate of the image that last failed its trial (decision 9). Only
+    `tfw_boot_trial_activate` refuses it, and only the host tests reach that
+    function; the wire's `OTA_ACTIVATE` (`src/core/ota_activate.c`) does not
+    check it;
   - confirm outside `TRIAL`;
   - begin while an image is pending.
 - **RBAC:** `OTA_ACTIVATE` and `OTA_CONFIRM` are
