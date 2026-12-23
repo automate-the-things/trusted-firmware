@@ -1,6 +1,6 @@
 # Wire protocol — API reference
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 Every frame and every command, on every transport. Source of truth:
@@ -66,7 +66,8 @@ off  size  field
  6    1    pin count
  7    1    sched slots
  8    1    max payload
- 9    1    crypto tier      0 none, 1 software, 2 secure-element, 3 tpm2-discrete
+ 9    1    crypto tier      0 none, 1 software, 2 secure-element, 3 tpm2-discrete,
+                     4 trustzone, 5 soc-enclave (`TFW_CRYPTO_*`, include/tfw/types.h)
 10    4    feature bitmap, little-endian uint32 (below)
 14    2    algorithm bitmap, little-endian uint16 (below) -- APPENDED; absent from older firmware
 ```
@@ -81,8 +82,7 @@ attestation frame (`0x01`, `0x02`, `0x10`, `0x11` — sparse, to leave room belo
 `0x10` for future asymmetric algorithms; the `0x1_` values are the software
 DICE root's, `0x11` its ES256, #130).
 
-**Pin descriptor** response (request carries a one-byte pin index), 6 bytes
-(#12; was 5, with port and bit packed into one byte as two nibbles):
+**Pin descriptor** response (request carries a one-byte pin index), 6 bytes:
 
 ```
 off  size  field
@@ -96,9 +96,10 @@ off  size  field
 
 Port and bit are a whole byte each so a part with 32-bit ports (Cortex-M) fits.
 How the board table stores a pin's coordinate is the architecture's
-(`tfw_pin_coord_t` in `src/hal/<arch>/hal_types.h`): the AVR keeps one byte of
-two nibbles, since its ports and bits fit, and the host build (`tfwsim`) stores
-a whole byte of each. Core reads the coordinate only through the architecture's
+(`tfw_pin_coord_t` in `src/hal/<arch>/hal_types.h`, and in
+`test/mock/hal_types.h` for the host build): the AVR keeps one byte of two
+nibbles, since its ports and bits fit; Cortex-M, ESP32 and the host build
+(`tfwsim`) store a whole byte of each. Core reads the coordinate only through the architecture's
 accessors, so the page carries whatever the architecture stores, untruncated.
 
 The board id (header offset 5) is allocated per architecture family:
@@ -123,16 +124,16 @@ Pinned as `TFWV_CAPS_PROTO_REPLY` and `TFWV_CAPS_PIN13_REPLY` in
 
 ## Command table
 
-`id` — `name` — request payload — response payload. `min`/`max` are the
-byte bounds `tfw_dispatch` enforces from `commands.def` before a handler
-runs; where request shape has two forms (mint vs. page) both are listed.
+`tfw_dispatch` checks each request's length against the bounds in
+`commands.def` before a handler runs (`TFW_ERR_BAD_ARGC` otherwise). Where a
+request has two forms (mint vs. page) both are listed.
 
 | id | name | build gate | request | response |
 |---|---|---|---|---|
 | 0x00 | `CAPS` | always | `[]` or `[pin:1]` | board header or pin descriptor, above |
 | 0x01 | `PING` | always | `bytes[0..MaxPayload]` | the same bytes, echoed |
 | 0x02 | `RESET` | always | `[mode:1]` (0 soft, 1 bootloader) | none; device acks, drains, then restarts. Mode 0 restarts the application. Mode 1 restarts into tfw-boot's OTA session (see below). Mode 1 requires the operator auth session (`TFW_ERR_AUTH_REQUIRED` without one) on the element tier; soft and `CRYPTO=none` builds link the permissive gate and need none. On a board with no boot section (ATtiny85) mode 1 is refused with `TFW_ERR_UNSUPPORTED` and nothing resets, so the host is told rather than silently handed the application. Any other mode is `TFW_ERR_RANGE` |
-| 0x03 | `SYS_INFO` | always | `[]` | `[uptime_ms:4][free_ram:2][reset_cause:1][err_crc:2][err_format:2][free_ram32:4]` -- the last four bytes of the counters are appended (#5) and `free_ram32` after them (#12); a host that knows only the first seven still parses correctly. `free_ram` saturates at 0xFFFF; `free_ram32` is exact and wins when present |
+| 0x03 | `SYS_INFO` | always | `[]` | `[uptime_ms:4][free_ram:2][reset_cause:1][err_crc:2][err_format:2][free_ram32:4]` -- the counters and `free_ram32` follow the first seven bytes, so a host that knows only the first seven still parses correctly. `free_ram` saturates at 0xFFFF; `free_ram32` is exact and wins when present |
 | 0x04 | `WDT_SET` | **reserved, no handler in any build** | — | `TFW_ERR_UNKNOWN_CMD` |
 | 0x05 | `SLEEP` | **reserved, no handler in any build** | — | `TFW_ERR_UNKNOWN_CMD` |
 | 0x06 | `APP_INFO` | `TFW_FEATURE_APP` (images built with an `APP_DIR` only) | `[]` | `[state:1][overruns:2][abi:1][ota_slots:1][major:1][minor:1][patch:2][config_len:2][required_caps:4][name:16][profile:32]`, 63 bytes — the runner and the application descriptor as written, in every state; see [application-sdk/api.md](../application-sdk/api.md#app_info) |
@@ -153,7 +154,7 @@ runs; where request shape has two forms (mint vs. page) both are listed.
 | 0x32 | `PULSE_COUNT_READ` | `TFW_FEATURE_PULSE` (defined, no table entry) | — | `TFW_ERR_UNKNOWN_CMD` |
 | 0x33 | `PULSE_COUNT_STOP` | `TFW_FEATURE_PULSE` (defined, no table entry) | — | `TFW_ERR_UNKNOWN_CMD` |
 | 0x34 | `PULSE_CAPTURE` | `TFW_FEATURE_PULSE` | `[pin:1][start_high:1][max_edges:1][timeout_us:4]` | `[count:1][interval_us:2]*count` |
-| 0x40 | `EEPROM_READ` | `TFW_FEATURE_EEPROM` | `[addr:2][len:1]` | `bytes[len]`; any byte below `EEPROMReservedEnd` (0x140, `TFW_BOOT_EE_LEN`) additionally requires an authenticated session on a tier that enforces one (`TFW_FEATURE_AUTH_SESSION`) — `TFW_ERR_AUTH_REQUIRED` otherwise, unconditional on other tiers |
+| 0x40 | `EEPROM_READ` | `TFW_FEATURE_EEPROM` | `[addr:2][len:1]`, `len` at most 8 | `bytes[len]`; any byte below `EEPROMReservedEnd` (0x140, `TFW_BOOT_EE_LEN`) additionally requires an authenticated session on a tier that enforces one (`TFW_FEATURE_AUTH_SESSION`) — `TFW_ERR_AUTH_REQUIRED` otherwise, unconditional on other tiers |
 | 0x41 | `EEPROM_WRITE` | `TFW_FEATURE_EEPROM` | `[addr:2]bytes[1..8]` (chunk-limited) | none; any byte below `EEPROMReservedEnd` (0x140, `TFW_BOOT_EE_LEN`) is `TFW_ERR_PROTECTED_REGION`, unconditionally on every tier; a range overlapping the network block takes the auth gate first, `TFW_ERR_AUTH_REQUIRED` outside an operator session on the element tier ([ota/api.md](../ota/api.md#eeprom_write-on-the-network-block-233)) |
 | 0x50 | `I2C_XFER` | `TFW_FEATURE_I2C` | `[addr7:1][read_len:1]bytes[write...]` | `bytes[read_len]`; `addr7 == 0x60` (`TFW_I2C_RESERVED_ADDR`) or the board profile's element address (`0x36` on the Nano and Mega), or `0x30` on a build that links the OPTIGA Trust M transport, is `TFW_ERR_PROTECTED_REGION` |
 | 0x51 | `SPI_XFER` | `TFW_FEATURE_SPI` | `[cs:1]bytes[write...]` | `bytes[len(write)]`, full duplex, CS held throughout |
@@ -204,7 +205,7 @@ the external store instead of flash. An application built without it answers
 `TFW_ERR_UNKNOWN_CMD`, which tells a host to reset into the bootloader and ask
 there. `OTA_INFO` to `OTA_AUTH` (0x6C-0x6F) are the application's only. `OTA_INFO`
 is on serial only; `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_AUTH` (0x6D-0x6F)
-are on serial and, by owner ruling 1881 TF-1, on Ethernet: the Ethernet
+are on serial and on Ethernet: the Ethernet
 allow-list is 0x68-0x6B and 0x6D-0x6F (`src/proto/link_eth.h`), and a held
 `OTA_AUTH` is dropped when a frame comes on another connection. `PROV_*` is present only
 in a provisioning-jig build (`TFW_FEATURE_PROVISION`, default 0, so 0 in every
@@ -222,7 +223,7 @@ at all is open question 4 of
 
 `APP_INFO` (issue #51) is in the table only of an image built with an
 application (`TFW_FEATURE_APP`, set by `APP_DIR`). Every other image answers
-`TFW_ERR_UNKNOWN_CMD`, as it did before the id existed. It has no CAPS bit:
+`TFW_ERR_UNKNOWN_CMD`. It has no CAPS bit:
 the command answering is the capability. `APP_CMD` (issue #635) is in the
 table on the same terms: an image with an application has both, and every
 other image answers `TFW_ERR_UNKNOWN_CMD` to both. `APP_CMD` is not on the
@@ -293,9 +294,9 @@ id.
 
 | id | name | meaning |
 |---|---|---|
-| 0x01 | `EVENT_BOOT` | sent once at startup; an unexpected one means the device reset |
-| 0x02 | `EVENT_DEADMAN` | the link went quiet and scheduled pins were driven to safety |
-| 0x03 | `EVENT_COUNTER_WRAP` | a pulse counter wrapped |
+| 0x01 | `EVENT_BOOT` | sent once at startup (`src/main.c`); an unexpected one means the device reset |
+| 0x02 | `EVENT_DEADMAN` | reserved, not emitted by any build: the link went quiet and scheduled pins were driven to safety |
+| 0x03 | `EVENT_COUNTER_WRAP` | reserved, not emitted by any build: a pulse counter wrapped |
 
 Emitted only when no response is in flight; see `engineering.md` invariants.
 
@@ -314,17 +315,17 @@ One byte, carried in every response and event.
 | 6 | `TFW_ERR_BAD_PIN` | pin index out of range for this board |
 | 7 | `TFW_ERR_UNSUPPORTED` | compiled out, or this pin lacks the capability |
 | 8 | `TFW_ERR_BUSY` | peripheral already in use |
-| 9 | `TFW_ERR_TIMEOUT` | `PULSE_IN`, I2C, SPI or 1-Wire timed out |
+| 9 | `TFW_ERR_TIMEOUT` | a bus, a pulse, an ADC conversion, a secure element or the external store did not answer in time |
 | 10 | `TFW_ERR_NACK` | I2C address or data NACK |
 | 11 | `TFW_ERR_RANGE` | value outside the permitted interval |
 | 12 | `TFW_ERR_NO_SLOT` | scheduler or counter table full |
-| 13 | `TFW_ERR_RESERVED_PIN` | pin is `/RESET`, or claimed by the soft UART |
+| 13 | `TFW_ERR_RESERVED_PIN` | pin is reserved (`/RESET`, a software peripheral's) or claimed by this build |
 | 14 | `TFW_ERR_CRYPTO` | the crypto provider failed the operation |
 | 15 | `TFW_ERR_NOT_PROVISIONED` | no device identity has been provisioned |
 | 16 | `TFW_ERR_PROTECTED_REGION` | the target is platform-reserved |
 | 17 | `TFW_ERR_AUTH_REQUIRED` | command needs an authenticated session |
 | 18 | `TFW_ERR_INTERNAL` | a condition the firmware believes impossible |
-| 19 | `TFW_ERR_BAD_STATE` | the command is not valid in the current OTA state |
+| 19 | `TFW_ERR_BAD_STATE` | the command is not valid in the current OTA or application state |
 | 20 | `TFW_ERR_NO_STORE` | the external store did not answer its JEDEC ID, or did not latch WEL after WREN before a write |
 
 `TFW_STATUS_MAX` = 0xFE; values extend upward and never renumber.
