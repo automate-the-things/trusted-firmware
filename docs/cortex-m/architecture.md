@@ -159,9 +159,10 @@ mps2-an500:soft:soft:p256-soft:0:1:ab
 Every row is the soft tier and soft measurement with ECDSA P-256 verified in
 software; they differ in OTA in boot, the store and two slots. Every tfw-boot
 row verifies a signature, the soft one included; there is no `BOOT_SIG=none`
-row. The boards' only crypto tier is `soft` (`BOARD_TIERS := soft`): the UDS is
+row. `soft` is the only crypto tier run in QEMU (`BOARD_TIERS := soft`): the UDS is
 in tfw-boot's soft slot (`boot/tier/cdi_soft.c`), and no secure element is on
-either board.
+either board. mps2-an505 also builds and size-checks the `atecc608a:I2C=1` and
+`optiga:I2C=1` rows (`BOARD_ROWS` in `boards/mps2-an505/profile.mk`).
 
 ## Trust boundaries
 

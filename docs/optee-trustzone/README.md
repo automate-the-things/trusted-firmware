@@ -149,7 +149,7 @@ listed are `TEEC_NONE`.
 The parameter type names are the TEE Client API's; the TA sees the matching
 `TEE_PARAM_TYPE_*` values of the Internal Core API. `GET_INFO` and `GET_RANDOM`
 need no key. `SEAL` and `UNSEAL` implement go-xkms's sealed blob
-(`docs/optee-sealed-blob/README.md` at `06ca5ec59`) and design nothing of their
+(`docs/optee-sealed-blob/README.md`) and design nothing of their
 own: the blob is a COSE_Encrypt0 under AES-256-GCM, and its key is HKDF-SHA-256
 (RFC 5869, no salt, `info` = the label `go-xkms optee-sealed-blob v1`, a zero
 byte and the TA's UUID) over the TA unique key, the
@@ -206,7 +206,7 @@ As `TEEC_UUID`: `timeLow` `0x5d6a0cd6`, `timeMid` `0x896f`,
 `{0x85, 0x3c, 0x32, 0x0d, 0xfd, 0x1f, 0xd7, 0x41}`. It never changes; an
 incompatible TA would take a new one.
 
-**Access model** (owner decision, ruling 1876, item 491). Items belong to the
+**Access model.** Items belong to the
 client that stored them, handles are unguessable, and a privileged maintenance
 identity has its own command set. The rules live in
 `optee/vault/tfw_vault_core.c`, which the TA wraps and the focused test drives.
