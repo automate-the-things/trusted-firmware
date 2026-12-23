@@ -119,8 +119,7 @@ network input.
 
 Every class reports the same states through `OTA_INFO`. On AVR they are encoded
 in the platform block's `boot_state` and `ota_state`, extended and never
-renumbered (ADR; open question 10 is closed by item 56, owner ruling
-2026-10-17, CA m499). The bootloader owns the transitions marked
+renumbered (ADR; open question 10 is closed by item 56, owner ruling, CA m499). The bootloader owns the transitions marked
 `boot`; the application owns the rest.
 
 | State | Meaning | Left by |
@@ -176,14 +175,12 @@ boot:        TRIAL at reset ─► copy PREV back, FAILED, flags: fell back,
   same order: trailer, board id, floor, measurement, signature. That includes
   the restored or swapped-back fallback. The application's gate saves a reboot
   into a refusal; it is not a security boundary.
-- **Authorization** (CA m502 item 2, 2026-10-17, #137; design, code in
-  slice 2). `OTA_ACTIVATE` and `OTA_CONFIRM` carry a COSE_Sign1 ES256 signature
+- **Authorization** (#137). `OTA_ACTIVATE` and `OTA_CONFIRM` carry a COSE_Sign1 ES256 signature
   by the row key ([api.md](api.md), "Authorization by the row key"), and
   tfw-boot checks it at the next reset, option (ii), with the verifier and key
   that check the image. The application writes the activate signature into the
   store beside the `MARK`, and the confirm signature into the confirm request
-  in EEPROM, which grows by 64 bytes (the address is slice 2's, with the EEPROM
-  map follow-up #125). tfw-boot rebuilds the payload from the trailer and the
+  in EEPROM (`TFW_BOOT_CONFIRM_ADDR`, `TFW_BOOT_CONFIRM_LEN` bytes). tfw-boot rebuilds the payload from the trailer and the
   floor; a `MARK` whose signature fails is cleared and reported `FAILED`, as a
   refused image is, and a confirm request whose signature fails is no confirm,
   so the trial rolls back. `OTA_CONFIRM` stores the signature `OTA_AUTH` held in
@@ -198,33 +195,33 @@ the image path's key and verifier (`boot/boot_swap.c`, `confirm_requested`).
   for ever. Under option (ii) no row's application verifies (the element tier's
   verify is tfw-boot's call into the element too), so on every row `OTA_CONFIRM`
   writes the confirm request and does **not** stop the deadline; the confirm
-  handler calls no trial function, and `tfw_ota_trial_stop` is gone
-  (`src/core/ota_trial.c`). `tfw_ota_trial_poll` goes on as in any trial: it pets the watchdog
+  handler calls no trial function (`src/core/ota_ctl.c`), and
+  `src/core/ota_trial.c` has none that stops the deadline. `tfw_ota_trial_poll` goes on as in any trial: it pets the watchdog
   until the deadline and then stops, and the watchdog resets into tfw-boot
   within one 8 s period. The trial therefore ends in a reset either way, the
   deadline's or an earlier `RESET` from the control plane, and that boot
   verifies the recorded confirmation: valid, the image is `CONFIRMED` and
   settles to `GOOD`; invalid or absent, it falls back as an unconfirmed trial.
   A row whose application verified the signature before recording it could stop
-  the deadline at the confirm, as the pre-#137 handler does; no row does today.
+  the deadline at the confirm; no row does.
 - Option (i), the application verifying at the
   command, was refused: the soft provider has no application verifier
-  (`src/crypto/soft/provider.c:242`, `tfw_crypto_verify_image` returns
+  (`src/crypto/soft/provider.c`, `tfw_crypto_verify_image` returns
   `TFW_ERR_UNSUPPORTED`), linking micro-ecc into the application
   costs kilobytes on the 4 KB parts, and a confirm verify at UECC_OPT 0 cannot
   finish inside the 60 s trial deadline (`TFW_OTA_TRIAL_TIMEOUT_S`). The cost of
-  (ii), all estimates (the lane image has no AVR toolchain; slice 2 measures):
+  (ii), all estimates, not measured:
 
   | Row | Boot flash | Fits | Time at the settling boot |
   |---|---|---|---|
-  | 2560 soft base (UECC_OPT 0) | about 250 B: the Sig_structure prefix, the payload encoding, one SHA-256 and verify call, the signature read | only once item 79's soft base is engineered to fit 8192 B; it does not link today (`docs/development/isp-route.md:195`) | one more P-256 verify, about 303 s more, so about 606 s at the activation boot and 303 s more at the confirm-settling boot; every other boot unchanged |
-  | 2560 element tier | about 200 B; the verify is the element's | 8192 B: yes on the supported row (`docs/development/isp-route.md:216`, 7832 B) | tens of ms |
+  | 2560 soft base (UECC_OPT 0) | about 250 B: the Sig_structure prefix, the payload encoding, one SHA-256 and verify call, the signature read | no: the supported soft row, which links no OTA (item 79), is 8 064 / 8 192 (`mk/boot.mk`), 128 B short of it | one more P-256 verify, about 303 s more, so about 606 s at the activation boot and 303 s more at the confirm-settling boot; every other boot unchanged |
+  | 2560 element tier | about 200 B; the verify is the element's | 8192 B: yes on the supported row ([isp-route.md](../development/isp-route.md), 7832 B) | tens of ms |
   | 328P and 32U4, 4 KB boot (trailer-only) | about 250 B | not established; the 328P has no soft row | as the 2560 at the same UECC_OPT |
 - **One trial.** The trial state is written before the jump, so any reset in
   it, whether the deadline, the watchdog, a crash or a power cut, rolls back.
   There is no attempt counter. The same image is not activated again: at a
   fallback, before the fallback itself, `tfw-boot` clears the store's `MARK`
-  (owner ruling 2026-10-17, item 56; `tfw_boot_stage_forget`,
+  (item 56; `tfw_boot_stage_forget`,
   `boot/boot_stage.c`), so no later reset copies the failed image back in. The
   clear programs the `MARK`'s magic to zero, so a clear a reset cuts short
   leaves no `MARK` either.
@@ -308,7 +305,7 @@ What a reset in the middle of each write leaves:
 A torn block fails its CRC, and the next reset finds no usable platform block:
 recovery, with no pinned key, so nothing verifies until a programmer rewrites
 the region. Recovery never writes the zeroed block it was given over the torn
-one. Open question 10 is answered by item 56 (ruling 72: owner ruling 2026-10-17,
+one. Open question 10 is answered by item 56 (ruling 72: owner ruling,
 CA m499): the store MARK is cleared at fallback, so the failed
 image is never copied back in, and the failed measurement is not kept in the
 platform block.
@@ -366,7 +363,7 @@ On AVR the application calls the gate at `OTA_ACTIVATE`
 (`src/core/ota_activate.c`, through `tfw_ota_manifest` in
 `src/core/ota_manifest.c`), after the state checks and before the
 authorization or the `MARK` is written, so a refused manifest leaves the store
-as `OTA_END` left it (owner ruling 121, the split gate, CA m957, 2026-10-21; it
+as `OTA_END` left it (owner ruling 121, the split gate, CA m957; it
 amends ruling 3, CA m499, which put the check in `tfw-boot`, where the 4 KB
 parts cannot fit it). `tfw-boot` keeps the P-256 verify over the image and the
 trailer on every row. A board that does not link the reader links
@@ -582,7 +579,7 @@ once in the secondary and once in the primary.
   - rule D8 as proposed;
   - move it per board, which is a one-line change each.
 
-  Decided under ruling 109 (#52 comment 152690, 2026-10-26): D8 on every AVR
+  Decided under ruling 109 (#52 comment 152690): D8 on every AVR
   board, as proposed.
 - **A stale mark after a UART update.** The boot never writes the store, so a
   mark stays until the application's next `OTA_BEGIN` erases it. Suppose an
@@ -603,7 +600,7 @@ once in the secondary and once in the primary.
     and the store row has no session in the boot. It comes back with any row
     that has both, and OTA plus the store does not fit (below).
 
-  Decided under ruling 109 (#52 comment 152690, 2026-10-26): no current row has
+  Decided under ruling 109 (#52 comment 152690): no current row has
   both a boot session and a store, and each image takes one update path
   (question 6), so nothing changes now. A future row with both takes the third
   option: the boot takes a staged image only when the platform block says the
@@ -628,8 +625,8 @@ once in the secondary and once in the primary.
   before it builds:
   - element tier (`atecc608a` for tier, measure and signature): 8 916 / 8 192,
     724 bytes over;
-  - soft tier (`soft`, `soft`, `ed25519-donna`; item 79, owner ruling
-    2026-10-17, makes the verifier P-256 on every row), at 03089f4: 96 492 / 8 192,
+  - soft tier (`soft`, `soft`, `ed25519-donna`; item 79, owner ruling,
+    makes the verifier P-256 on every row), at 03089f4: 96 492 / 8 192,
     88 300 bytes over.
 
   Size-only work with no change of behaviour (issue #75) took the element tier
@@ -639,7 +636,7 @@ once in the secondary and once in the primary.
   it, at c319f07: element tier 9 616, 1 424 bytes over; soft tier 98 204,
   90 012 bytes over. Neither fits within 8 192 either way.
 
-  Each image takes one update path (question 6, decided 2026-10-26), as the
+  Each image takes one update path (question 6, decided), as the
   application takes one transport, and the build says so by file selection:
   - `make bootloader` and `make boot-flash` refuse `BOOT_OTA=1 BOOT_STORE=1`
     at parse time (`mk/boot.mk`) with a message that names the two choices:
@@ -662,36 +659,32 @@ once in the secondary and once in the primary.
   2560's default tfw-boot is the `BOOT_OTA=1` row and its default application
   is the stage image, so build the two for the same path.
 
-  **The store-copy boot and the trial, 2026-10-16.** What a `BOOT_STORE=1`
-  boot does with a staged image, on main at b1c71f4. The tests are in
-  `make boot-test`; the simavr suite runs this row too since #75's
-  round slice (below).
+  **The store-copy boot and the trial.** What a `BOOT_STORE=1`
+  boot does with a staged image. The tests are in
+  `make boot-test`; the simavr suite runs this row too (below).
   - (a) Trial: yes. The copy leaves the image `PENDING` in the secondary
-    (`boot/boot_stage.c:224`), the swap takes it in (`boot/boot_main.c:263`)
-    and it is armed `TRIAL` before the jump (`boot/boot_main.c:282`,
-    `boot/boot_trial.c:34`). Pinned by `test_boot_swap`:
+    (`boot/boot_stage.c`), the swap takes it in (`boot/boot_main.c`)
+    and it is armed `TRIAL` before the jump (`boot/boot_main.c`,
+    `boot/boot_trial.c`). Pinned by `test_boot_swap`:
     `test_a_store_image_unconfirmed_swaps_back_and_is_not_retried`, from the
     real copy out of the NOR model.
-  - (b) Confirm: the boot needs one, but nothing gives it yet. Only
-    `CONFIRMED` settles (`boot/boot_trial.c:18`). Pinned by
-    `test_a_confirmed_store_image_settles_and_is_not_copied_again`. Missing on
-    every row, not this row alone: nothing in `boot/` or `src/` calls
-    `tfw_boot_trial_confirm`, and `OTA_CONFIRM` is not on the wire (see "Not
-    yet" below). So every trial on main ends unconfirmed. Estimate, not
-    measured: 0 B of the boot section, which already links the transition. The
-    cost is in the application, about 150 to 250 B for the command and the
-    platform block's write.
-  - (c) Rollback: yes. A reset that finds `TRIAL` (`boot/boot_trial.c:15`)
-    swaps back to the image before it (`boot/boot_swap.c:229`, from
-    `boot/boot_main.c:157`). The store's mark, still present, does not
-    re-copy the failed image (`boot/boot_stage.c:186`). An image refused after
-    the swap swaps back the same way (`boot/boot_main.c:265`). Pinned by
+  - (b) Confirm: yes. Only `CONFIRMED` settles (`boot/boot_trial.c`).
+    `OTA_CONFIRM` (`src/core/ota_ctl.c`) writes the signed confirm request,
+    and tfw-boot calls `tfw_boot_trial_confirm` only when that request
+    verifies (`confirm_requested`, `boot/boot_swap.c`). Pinned by
+    `test_a_confirmed_store_image_settles_and_is_not_copied_again` and
+    `test_a_signed_confirm_request_settles_the_trial`.
+  - (c) Rollback: yes. A reset that finds `TRIAL` (`boot/boot_trial.c`)
+    swaps back to the image before it (`boot/boot_swap.c`, from
+    `boot/boot_main.c`). The store's mark, still present, does not
+    re-copy the failed image (`boot/boot_stage.c`). An image refused after
+    the swap swaps back the same way (`boot/boot_main.c`). Pinned by
     `test_a_store_image_unconfirmed_swaps_back_and_is_not_retried` and
     `test_an_image_refused_after_the_swap_swaps_back`.
   - (d) Anti-rollback floor: yes. The image is checked before any page is
-    copied (`boot/boot_stage.c:200`), in the secondary before the swap
-    (`boot/boot_swap.c:251`) and by the gate in the primary. The floor moves
-    only at settle (`boot/boot_main.c:205`). Pinned by
+    copied (`boot/boot_stage.c`), in the secondary before the swap
+    (`boot/boot_swap.c`) and by the gate in the primary. The floor moves
+    only at settle (`boot/boot_main.c`). Pinned by
     `test_an_image_below_the_floor_copies_nothing` (`test_boot_stage_2560`),
     `test_a_store_image_below_the_floor_never_reaches_a_slot`, and by
     `test_settle_advances_the_floor_to_the_confirmed_version`
@@ -730,7 +723,7 @@ yet.
   does not fit. Measured with `make bootloader-candidate` on CI's image
   (avr-gcc 14.2.0) at `9a338a82`, `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`
   is 1 724 bytes over the 4 096-byte section ([engineering.md](engineering.md));
-  the first measurement, on 2026-10-23, linked the core at 5 966 bytes of
+  the first measurement linked the core at 5 966 bytes of
   flash with 1 921 bytes of SRAM left (639 / 2 560 used). That day's
   same measurement of the 328P with the restore was 5 982 bytes, 1 886 bytes
   over (ld: 1 706 over `text`), with 1 409 bytes of SRAM left (639 / 2 048
@@ -749,7 +742,7 @@ yet.
   halts; each `GOOD`, `FAILED`) is not yet run, and the 328P no longer has it
   (`make integration-test-boot-prev` refuses the board): `BOARD=atmega32u4`
   runs it, outside `integration-test-boot` and CI.
-- **Q1 is ruled: option (a) (owner queue 176, 2026-10-30).** The Company
+- **Q1 is ruled: option (a) (owner queue 176).** The Company
   Agent's ruling (OD-4), verbatim: "The 328P tfw-boot keeps signature
   verification and activation and drops the PREV restore and confirm; no
   boot-time rollback on the 328P row, a failed activation is recovered by
@@ -828,7 +821,7 @@ slot 2, driven by `tfwctl` in `e2e_ota_manifest_test.go`; every other simulator 
 `TFW_ERR_AUTH_REQUIRED` for each with no session, and
 `TestE2EOTAControlOverTCPNeedsASessionOfItsOwn` pins that a session opened on
 serial does not carry to TCP. The failed measurement
-is not kept: open question 10 is closed by item 56 (owner ruling 2026-10-17,
+is not kept: open question 10 is closed by item 56 (owner ruling,
 CA m499). `OTA_INFO`, `OTA_ACTIVATE` and `OTA_CONFIRM`
 are on the wire at decision 8's ids, and `OTA_CONFIRM` leaves the trial
 deadline running (#137). `tfwsim` drives the three end to end from `sdk/go`
