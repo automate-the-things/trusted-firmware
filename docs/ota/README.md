@@ -3,7 +3,7 @@
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-SPEC row `ota` (in progress), issue [#52](../../../../issues/52).
+SPEC row `ota` (in progress), issue [#618](../../../../issues/618).
 
 Signed over-the-air updates of the whole image, firmware and application
 together: A/B where the flash holds two slots, one internal slot with its backup
@@ -156,7 +156,7 @@ is unmet ([engineering.md](engineering.md)).
    `boot_prev.c` (`BOOT_PREV ?= 0` in the 328P's `profile.mk`). That row overflows its
    4096-byte boot section (the part's largest `BOOTSZ`) while the base row
    fits (`make bootloader-candidate`). It is not in `BOOT_SUPPORTED`; the
-   open work is in #52
+   open work is in #618
    ([architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)).
 2. The ATmega32U4: the same, with its stager fitting the budget. The
    controller is named in the build (`ETH_CHIP ?= w5100` in

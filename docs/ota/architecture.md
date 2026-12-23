@@ -4,7 +4,7 @@
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED where the ADR's decisions are ACCEPTED; PROPOSED
-where they are. Issue: #52. The SPEC row `ota` is `in progress`.
+where they are. Issue: #618. The SPEC row `ota` is `in progress`.
 
 Decisions, their reasons and the measured flash are in
 [adr-ota-image-format-and-trust.md](adr-ota-image-format-and-trust.md).
@@ -108,7 +108,7 @@ network input.
 | Board | Boot | Application | Transports in the shipped image |
 |---|---|---|---|
 | ATmega2560 | serial session, swap-move, trial; or store read, swap-move, trial, with the confirm request. Each fits the 8 192-byte boot section; both together do not ("The 2560 with OTA and the store", below). `make bootloader-check` prints each row's size | `ETH=1`, stager, manifest reader: about 24 445 of 65 536 | both |
-| ATmega328P | verify only, the base row. The store row `atmega328p:atecc608a:atecc608a:atecc608a:0:1`, without the `PREV` restore (option (a), below), overflows the 4 096-byte boot section (the part's largest `BOOTSZ`) and is not in `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #52. `make bootloader-check` prints the sizes | `ETH=1`, stager: about 19 267, and about 22 153 with the manifest reader | both, under the 28 672 region budget (`FLASH_BUDGET` in `boards/atmega328p/profile.mk`) |
+| ATmega328P | verify only, the base row. The store row `atmega328p:atecc608a:atecc608a:atecc608a:0:1`, without the `PREV` restore (option (a), below), overflows the 4 096-byte boot section (the part's largest `BOOTSZ`) and is not in `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #618. `make bootloader-check` prints the sizes | `ETH=1`, stager: about 19 267, and about 22 153 with the manifest reader | both, under the 28 672 region budget (`FLASH_BUDGET` in `boards/atmega328p/profile.mk`) |
 | ATmega32U4 | verify only, the base row: 3 828 of 4 096; the store row with the restore, `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, is a candidate, 1 724 bytes over the section (`make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, below) | the controller is wired in the build (`ETH_CHIP ?= w5100` in the 32U4 profile); stager unmeasured | follow-up |
 
 ## Device state machine
@@ -630,8 +630,11 @@ once in the secondary and once in the primary.
   `tfwsim` (the stage image) and `tfwsim-otaboot` (the image without the
   stager) answer each other's commands through `tfwctl`
   (`sdk/go/cmd/tfwctl/e2e_onepath_test.go`). The defaults do not pair: the
-  2560's default tfw-boot is the `BOOT_OTA=1` row and its default application
-  is the stage image, so build the two for the same path.
+  2560's default tfw-boot is the development-only soft row, which takes no
+  update (`BOOT_OTA=0 BOOT_STORE=0`), and its default application is the
+  stage image (`ETH ?= 1` makes `OTA_STAGE` 1). With `BOOT_TIER=atecc608a`,
+  `BOOT_OTA` defaults to 1, which does not pair with that application
+  either. Name the update path in both builds.
 
   **The store-copy boot and the trial.** What a `BOOT_STORE=1`
   boot does with a staged image. The tests are in
@@ -701,7 +704,7 @@ under simavr only on demand, outside CI (below).
   CI's image by `make bootloader-candidate BOOT_CANDIDATE=<row>`
   (`mk/boot.mk`), which builds the row without adding it and prints its size
   against the section, or ld's overflow. The 328P store row is therefore not in
-  `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #52. The 328P and 32U4 link `ota_trial_none.c` (below).
+  `BOOT_SUPPORTED`; OTA activation on the 328P is open work in #618. The 328P and 32U4 link `ota_trial_none.c` (below).
   `test/integration/simavr/boot_harness.c`'s `prev` row (an unconfirmed trial
   restores `PREV`; a refused pending image restores it; a corrupt `PREV`
   halts; each `GOOD`, `FAILED`) runs only by hand, as
@@ -771,9 +774,10 @@ deadline on the emulated part, with no reset from the harness.
 The bench repeats the round with the W5x00, the NOR part and the element on a
 2560; it is the only place the network leg meets a real controller, a real
 network and the W5500.
-The application's refusal of the failed image at `OTA_ACTIVATE`
-(`tfw_boot_trial_activate`, `TFW_ERR_BAD_STATE`) is pinned by `test_boot_trial`;
-the command itself is on the wire at `0x6D`, on serial and over TCP.
+`tfw_boot_trial_activate` refuses the measurement that last failed its trial
+(`TFW_ERR_BAD_STATE`, pinned by `test_boot_trial`), but only the host tests
+reach it: the wire's `OTA_ACTIVATE` (`src/core/ota_activate.c`), at `0x6D` on
+serial and over TCP, does not check the failed measurement.
 
 Not covered: the 32U4 `PREV` restore on a board or under simavr in CI (above;
 the 328P has none, by option (a));
