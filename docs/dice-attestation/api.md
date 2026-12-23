@@ -1,7 +1,6 @@
 # DICE attestation — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
 
 ## One wire transport
 
@@ -42,8 +41,8 @@ nonces — a new nonce invalidates in-flight paging of the previous one.
 off  size  field
   0    1   Version     TFW_ATTEST_VERSION = 1
   1   16   Nonce       the verifier's 16-byte challenge, echoed
- 17   16   DeviceID    TFW_ATTEST_ID_LEN; zero until the bootloader handoff lands (architecture.md)
- 33   32   FWHash      SHA-256 of the measured firmware; zero, same reason
+ 17   16   DeviceID    TFW_ATTEST_ID_LEN; the serial tfwprov wrote to the platform block
+ 33   32   FWHash      SHA-256 tfw-boot measured and handed off; zero with no handoff
  65    4   BootCount   little-endian; 0 if the provider has no counter
  69    4   UptimeMs    little-endian; elapsed time since boot, NOT a timestamp
  73    1   AlgID       0x00 none, 0x01 ECDSA-P256-SHA256, 0x02 Ed25519, 0x10 HMAC-SHA256,

@@ -1,7 +1,6 @@
 # Code review
 
-> **Status: NORMATIVE** · Scope: `.github/workflows/code-review.yml`
-> (code-review-template v5.21.0) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `.github/workflows/code-review.yml` (code-review-template v5.21.0) · Last verified: 2026-12-23
 
 The workflow is the fleet template, carried verbatim except for the values its
 header marks CUSTOMIZE. Its header is the full contract. Earlier versions are in
