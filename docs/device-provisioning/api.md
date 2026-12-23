@@ -131,9 +131,10 @@ config_lock_crc = 0x0001
 data_lock_crc   = 0x0001
 ```
 
-`block2` and `block3` encode the two slot configurations: slot 0 as a
-non-exportable P-256 private key (the DeviceID), slot 1 as a never-readable key
-usable only by the SHA/HMAC command (the UDS).
+`block2` and `block3` are placeholders that encode no slot policy. Generate
+both for the intended slot policy: slot 0 as a non-exportable P-256 private key
+(the DeviceID), slot 1 as a never-readable key usable only by the SHA/HMAC
+command (the UDS). Compute both CRCs from the resulting zone.
 
 ## What is out of scope for this surface
 
