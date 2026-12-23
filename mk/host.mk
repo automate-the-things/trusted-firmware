@@ -156,7 +156,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_bus_element.c test/unit/test_mps2_bus.c test/unit/test_mps2_spi_row.c test/unit/test_mps2_pwm.c test/unit/test_mps2_tone.c test/unit/test_mps2_onewire.c test/unit/test_mps2_gpio_line.c test/unit/test_cm_hal_eeprom.c test/unit/test_cm_pulse.c test/unit/test_stm32h5_eeprom.c test/unit/test_mcxn94x_eeprom.c test/unit/test_rp2350_eeprom.c test/unit/test_rp2350_uart.c \
                             test/unit/test_mps2_uart.c \
                             test/unit/test_mps2_gpio.c \
-                            test/unit/test_mps2_soc.c test/unit/test_tz_regions.c test/unit/test_mps2_tfm_ns_map.c \
+                            test/unit/test_mps2_soc.c test/unit/test_tz_regions.c test/unit/test_mps2_tfm_ns_map.c test/unit/test_stm32h5_tfm_ns_map.c \
                             test/unit/test_mps2_bus_regs.c test/unit/test_mps2_adc.c \
                             test/unit/test_crypto_none.c test/unit/test_uds_flash.c \
                             test/unit/test_sys_noboot.c test/unit/test_sys_store.c test/unit/test_ota_trial.c test/unit/test_ota_trial_mutate.c \
@@ -1960,6 +1960,22 @@ $(HOST_DIR)/test_mps2_map_s: test/unit/test_mps2_tfm_ns_map.c boards/mps2-an505/
 	@$(HOST_CC) -Iboards/mps2-an505 $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
 	  -o $@ test/unit/test_mps2_tfm_ns_map.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
+# test_stm32h5_map_ns and test_stm32h5_map_s check the STM32H573I-DK's flash
+# map under TF-M (#608 slice 9) the same way: profile.mk's TFM_NS=1 defines,
+# with TF-M v2.3.1's non-secure primary slot less BL2's header as the code
+# region (STM32H5_TFM_NS_CODE_*, overridable to try another), and without them.
+STM32H5_TFM_NS_CODE_START ?= 0x08088400uL
+STM32H5_TFM_NS_CODE_SIZE  ?= 0x0008FC00uL
+$(HOST_DIR)/test_stm32h5_map_ns: test/unit/test_stm32h5_tfm_ns_map.c boards/stm32h573i-dk/board_profile.h \
+                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Iboards/stm32h573i-dk -DTFW_H5_TFM_NS=1 -DTFW_H5_TFM_NS_CODE_START=$(STM32H5_TFM_NS_CODE_START) \
+	  -DTFW_H5_TFM_NS_CODE_SIZE=$(STM32H5_TFM_NS_CODE_SIZE) \
+	  $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ test/unit/test_stm32h5_tfm_ns_map.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+$(HOST_DIR)/test_stm32h5_map_s: test/unit/test_stm32h5_tfm_ns_map.c boards/stm32h573i-dk/board_profile.h \
+                                $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) -Iboards/stm32h573i-dk $(HOST_CFLAGS) $(EXTRA_CFLAGS) \
+	  -o $@ test/unit/test_stm32h5_tfm_ns_map.c $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+
 # test_rp2350_eeprom links the RP2350's flash EEPROM and tfw-boot's
 # read-modify-write and the Cortex-M millisecond clock over a NOR, TIMER0 and
 # SysTick model; the model's cm_regs.h comes ahead of src/hal/cortex-m/.
@@ -1980,6 +1996,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_mps2_bus_regs $(HOST_DIR)/test_mps2_adc \
                     $(HOST_DIR)/test_tz_regions_mps2_an505 $(HOST_DIR)/test_tz_regions_nucleo_h563zi \
                     $(HOST_DIR)/test_mps2_map_ns $(HOST_DIR)/test_mps2_map_s \
+                    $(HOST_DIR)/test_stm32h5_map_ns $(HOST_DIR)/test_stm32h5_map_s \
                     $(HOST_DIR)/test_auth_session $(HOST_DIR)/test_auth_mutate $(HOST_DIR)/test_auth_session_mutate $(HOST_DIR)/test_auth_robust $(HOST_DIR)/test_pin_coord \
                     $(HOST_DIR)/test_mcxn_lpuart $(HOST_DIR)/test_mcxn_lpi2c \
                     $(HOST_DIR)/test_mcxn_ctimer_pwm \
