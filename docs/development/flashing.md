@@ -121,7 +121,7 @@ vendor-signed. See [device provisioning](../device-provisioning/user.md#task-bak
 ## Re-provisioning a board over ISP
 
 The bench commands for re-provisioning the Mega are in [the
-ISP route record](isp-route.md#the-mega-re-provisioned-over-isp-2026-10-16):
+ISP route record](isp-route.md#the-stock-mega-re-provisioned-over-isp):
 the EEPROM read before anything writes, and the image written with `-D`. What
 this project's tools add to that route is below. `ISP_PROG`/`ISP_PORT`
 default to `usbasp`/`usb`. The Mega with the element and the Ethernet shield:

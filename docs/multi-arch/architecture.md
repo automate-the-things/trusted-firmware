@@ -1,6 +1,6 @@
 # Multi-architecture strategy
 
-> **Status: REFERENCE** · Owner: Software Department · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
 
 AVR is implemented. The Cortex-M and ESP32 ports are in progress (§7). Order of
 work: [ROADMAP.md](../../ROADMAP.md); each row's status: [SPEC](../SPEC.md).
@@ -108,7 +108,7 @@ The crypto tiers are each board's `BOARD_TIERS` in its `profile.mk` (default
 | Cortex-M33 | ST STM32H573I-DK (`boards/stm32h573i-dk`) | `soft`, `stm32h5` | in progress (SPEC row `stm32h5`): run on the board ([`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md)) |
 | Cortex-M33 | ST NUCLEO-H563ZI (`boards/nucleo-h563zi`) | `soft` | in progress (SPEC row `stm32h5`): built and host-tested, not run on the board ([`../boards/nucleo-h563zi.md`](../boards/nucleo-h563zi.md)) |
 | Cortex-M33 | Raspberry Pi Pico 2 W (`boards/rp2350-pico2w`) | `soft` | in progress (SPEC row `rp2350`): [`../boards/rp2350-pico2w.md`](../boards/rp2350-pico2w.md) |
-| Cortex-M33 | Nordic nRF54L15-DK (`boards/nrf54l15-dk`) | `soft` | future (SPEC row `nrf54l15`): [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md) |
+| Cortex-M33 | Nordic nRF54L15-DK (`boards/nrf54l15-dk`) | `soft` | in progress (SPEC row `nrf54l15`): [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md) |
 | ESP32 | ESP32-P4 PoE board (`boards/esp32p4-poe`) | `hmac-p256`: secure boot v2, HMAC CDI, P-256 DeviceID from the UDS | in progress ([#48](../../../../issues/48), ADR [#16](../../../../issues/16)) |
 | ESP32 | Espressif QEMU, `esp32c3` and `esp32` (`boards/esp32-qemu`) | `hmac-p256`, `none` | in progress (SPEC row `esp32`) |
 | Other | | | planned ([#17](../../../../issues/17)) |
