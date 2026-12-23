@@ -153,8 +153,9 @@ all three are properties of the whole running system: an ISR is entered by
 hardware, and a round trip goes through the USART, the ring, the framer, the
 dispatcher and back out.
 
-`build/bench/<board>/<row>/agbench.elf` (`<row>` the firmware directory's last
-component, `make bench-dir` prints the directory) — the same objects with `src/main.c`
+`build/bench/<board>/<row>/agbench.elf` (`<row>` is `FW_ROW` in
+`mk/firmware.mk`, the firmware directory's path below `<board>`; `make
+bench-dir` prints the directory) — the same objects with `src/main.c`
 exchanged for `test/bench/bench_main.c`, same `FW_CFLAGS`, same `-Os -flto`,
 same board profile. The per-byte and per-sweep costs are measured on it because
 `-flto` inlines `tfw_framer_push` and `tfw_sched_poll` bodily into `main()` in the
