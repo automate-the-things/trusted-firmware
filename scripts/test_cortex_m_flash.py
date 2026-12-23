@@ -532,6 +532,24 @@ class TestSlotCheck(Bench):
         self.assertIn(f"does not fit the application slot of {board}", r.stdout)
         self.assertFalse(os.path.exists(self.env["FAKE_MEM"]), "a HEX in the trailer was programmed")
 
+    def test_a_tfm_non_secure_image_fills_its_whole_slot(self):
+        # Review #1682: under TFM_NS=1 TF-M's BL2 boots the image, which
+        # carries no tfw-boot trailer, so the slot an mps2-an505 non-secure
+        # image may fill is all of FWHASH_SIZE (128 KiB); the trailer stays
+        # out of it only where tfw-boot boots the image.
+        inc = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, inc, True)
+        os.mkdir(os.path.join(inc, "psa"))
+        open(os.path.join(inc, "psa", "client.h"), "w", encoding="utf-8").close()
+        tfm = ["TFM_NS_CODE_START=0x28000000", "TFM_NS_CODE_SIZE=0x100000",
+               "TFM_NS_DATA_START=0x28100000", "TFM_NS_DATA_SIZE=0x100000", "TFM_NS_INCLUDE=" + inc]
+        for ns, size in (("1", 128 * 1024), ("0", 128 * 1024 - 128)):
+            p = subprocess.run(["make", "-s", "--no-print-directory", "--eval", PRINT, "tfw-print-FW_SLOT_SIZE",
+                                "BOARD=mps2-an505", "TFM_NS=" + ns] + tfm,
+                               cwd=REPO, capture_output=True, text=True, check=False)
+            self.assertEqual(0, p.returncode, p.stderr)
+            self.assertEqual(str(size), p.stdout.strip(), "TFM_NS=" + ns)
+
 
 class TestRecordWriteRestore(Bench):
     def cycle(self, board):

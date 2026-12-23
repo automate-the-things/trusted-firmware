@@ -1176,9 +1176,11 @@ endif
 # (review #1659 round 14): on a board with a tfw-boot row (mk/boot.mk's
 # BOOT_SUPPORTED) the slot less its last TFW_BOOT_TRAILER_LEN bytes, the
 # trailer (include/tfw/boot.h: TFW_BOOT_TRAILER_ADDR, TFW_BOOT_MAX_IMAGE_LEN),
-# read from the header that defines it; elsewhere FWHASH_SIZE.
+# read from the header that defines it; elsewhere FWHASH_SIZE. Under TFM_NS=1
+# TF-M's BL2 boots the image, not tfw-boot, so it has no trailer and fills
+# all of FWHASH_SIZE (review #1682).
 BOOT_TRAILER_LEN = $(shell sed -n 's/^\#define TFW_BOOT_TRAILER_LEN[[:space:]]*\([0-9][0-9]*\)u$$/\1/p' include/tfw/boot.h)
-FW_SLOT_TRAILER  = $(if $(filter $(BOARD):%,$(BOOT_SUPPORTED)),$(or $(BOOT_TRAILER_LEN),$(error include/tfw/boot.h names no TFW_BOOT_TRAILER_LEN)),0)
+FW_SLOT_TRAILER  = $(if $(and $(filter-out 1,$(TFM_NS)),$(filter $(BOARD):%,$(BOOT_SUPPORTED))),$(or $(BOOT_TRAILER_LEN),$(error include/tfw/boot.h names no TFW_BOOT_TRAILER_LEN)),0)
 FW_SLOT_SIZE     = $(shell echo $$(( $(FWHASH_SIZE) - $(FW_SLOT_TRAILER) )))
 ifeq ($(ALIAS_V3_OUTER),)
 # Each reading is checked on its own, and a size tool that fails fails it
