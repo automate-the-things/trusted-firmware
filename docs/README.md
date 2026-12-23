@@ -35,7 +35,7 @@ Where trusted-firmware sits in the stack and how the projects above reach a devi
 | [`ethernet-transport/`](ethernet-transport/architecture.md) | the wire protocol over TCP through a WIZnet W5100 or W5500 (#55); [`cli.md`](ethernet-transport/cli.md): `tfwctl netcfg` and the `tcp://` device address |
 | [`ota/`](ota/architecture.md) | signed over-the-air updates: the image format, trial boot, confirm and rollback (#52) |
 | [`cortex-m/`](cortex-m/architecture.md) | the Cortex-M port: the generic core HAL, tfw-boot's hardware layer, and its boards, QEMU `mps2-an505` and `mps2-an500` (#161) |
-| [`hsm-self-defence/`](hsm-self-defence/README.md) | the i.MX 95 M7's tamper response under a tenant-signed policy: requirements, policy format, test plan, and the reader and decision engine that run on the host and, with the engine's loop, on QEMU mps2-an505 (#50) |
+| [`hsm-self-defence/`](hsm-self-defence/architecture.md) | the i.MX 95 M7's tamper response under a tenant-signed policy: requirements, policy format, test plan, and the reader and decision engine that run on the host and, with the engine's loop, on QEMU mps2-an505 (#50) |
 | [`esp32/`](esp32/engineering.md) | the ESP-IDF port for the ESP32 parts, the ESP32-P4 first: its requirements and their status |
 | [`multi-arch/`](multi-arch/architecture.md) | the architecture ports beyond AVR, the onboarding ADRs of each part, and the ESP32-P4 and i.MX 95 designs |
 | [`manifest-device-layers/`](manifest-device-layers/engineering.md) | the evidence that names each measured layer of the device and its root type (#1555) |

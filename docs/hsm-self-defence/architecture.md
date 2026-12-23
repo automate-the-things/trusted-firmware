@@ -3,16 +3,36 @@
 > **Status: NORMATIVE** · Scope: trusted-firmware, the M7 enforcement and the signature check of SPEC row `hsm-self-defence` ([#50](../../../../issues/50)); go-xkms, go-trusted-platform, trusted-imx95 and NXP at the seams only · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-Row status: in progress. On main: the SUIT reader for the tenant key, the payload reader and the
-decision engine on the host (`make host-test`); the engine and its loop in
-the mps2-an505 QEMU image (`make integration-test-cortex-m`); the channel
+The tamper response of the i.MX 95 HSM appliance, enforced by our firmware on
+the SoC's Cortex-M7 so that a compromised Linux on the A55 cannot suppress it.
+Deterministic tamper signals come in; the M7 acts through NXP's System Manager
+and the EdgeLock enclave; a tenant-signed policy decides which action follows
+which signal.
+
+Row status: in progress, in part on main. On main: the SUIT reader for the
+tenant key, the payload reader, the decision engine and the A6 record and its
+read on the host (`make host-test`); the engine and its loop in the
+mps2-an505 QEMU image (`boards/mps2-an505/profile.mk`, `HSM := 1`), whose
+tamper-response cases `make integration-test-cortex-m` runs; the channel
 commands `0x76`–`0x7A` and `0x7C` on the host and in tfwsim
 (`make sdk-test`); the i.MX 95 port on the host and in the frdm-imx95-m7
-`soft:HSM=1` CI build, never loaded on the board. Every requirement is in
-section 1a; its state on main is in
-[engineering.md, Requirements](engineering.md#requirements). The policy format is decided in
+`soft:HSM=1` CI build row (`HSM ?= 0` otherwise), never loaded on the board.
+With every id and the tenant key zero in that board's `board_profile.h`,
+every action answers unsupported and every policy load is refused. A4 on the
+board answers unsupported until go-xkms defines the seam. The row closes at
+simulator and CI level: the bench on the FRDM-IMX95 is its own row. Every
+requirement is in section 1a; its state on main is in
+[engineering.md, Requirements](engineering.md#requirements), and what remains
+in [m7-design.md](m7-design.md). The policy format is decided in
 [`adr-response-policy-format.md`](adr-response-policy-format.md), the tests
 are in [`engineering.md`](engineering.md).
+
+This repository owns the M7 enforcement and the signature check. The keys are
+go-xkms's, the policies arrive through go-trusted-platform's control plane, the
+platform image and System Manager configuration are trusted-imx95's, and the
+A55 detector, the NPU model and the IMA log are outside the project. Related
+rows: `imx95` ([`../multi-arch/imx95-design.md`](../multi-arch/imx95-design.md))
+and `cortex-m` ([`../cortex-m/`](../cortex-m/README.md)).
 
 ## Sources and how they are cited
 
