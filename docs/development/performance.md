@@ -1,6 +1,7 @@
 # Performance
 
 > **Status: NORMATIVE** · Scope: `make bench-check`, `test/bench/` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 What the firmware costs in cycles, how it is measured, and which of the
 project plan's targets it meets.

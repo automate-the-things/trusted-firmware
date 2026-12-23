@@ -1,6 +1,7 @@
 # ADR: application-defined wire commands
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED. Decisions 1-6 are accepted as recommended, with the
 answers recorded under the open questions at the end. The code implements them

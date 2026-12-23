@@ -1,6 +1,7 @@
 # ADR: per-layer evidence on EAT, CoRIM and CoSWID
 
 > **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision: **ACCEPTED** (owner ruling 2040) for decisions 2, 3 and 4 and open
 points 6 and 7. Decision 1 (the profile identifier) and the go-xkms questions

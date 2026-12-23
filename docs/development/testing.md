@@ -1,6 +1,7 @@
 # Testing
 
 > **Status: NORMATIVE** · Scope: `make ci`, `make bench-check` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 How this firmware is tested, what each tier can and cannot catch, and why the
 tiers are separate.
