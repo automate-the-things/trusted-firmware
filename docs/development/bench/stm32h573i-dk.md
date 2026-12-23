@@ -1,10 +1,12 @@
 # Bench board: ST STM32H573I-DK (STM32H573IIK3Q, row #608 slice 9)
 
+> **Status: REFERENCE** · Last verified: 2026-12-23
+
 The read-only factory record of the bench STM32H573I-DK, taken before the
-board's first write under owner ruling 1881 (TF-1, TF-2: a development board
+board's first write. A development board
 may be erased and programmed, and the STM32H5's TZEN and secure-watermark
 option bytes may be set and regressed; no RDP level 2, WRP, HDP, OTP, product
-state change or boot lock). The record files stay on the bench host; their
+state change or boot lock. The record files stay on the bench host; their
 SHA-256 sum is at the end. No probe serial, device UID, host, port or MAC is
 written here.
 
@@ -28,7 +30,7 @@ non-secure FLASH base 0x40022000; the offsets come from the DFP's
 `NAME : 0xVALUE` line each, plus `TZEN` and `PRODUCT_STATE`, which is the form
 `make tfm-flash`'s TZEN guard reads.
 
-## Factory state (2026-12-09)
+## Factory state
 
 | | |
 |---|---|
