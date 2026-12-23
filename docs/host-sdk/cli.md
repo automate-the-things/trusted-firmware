@@ -4,8 +4,8 @@
 > Conflicts with this document are defects. Fix them here first.
 
 Every verb and flag below is taken from the corresponding `main.go`/`main.c`.
-`make sdk-lint` runs `scripts/cli-doc-check.py`, which fails when the `tfwctl`
-table and the code disagree. Build with `make sdk-build` (see `engineering.md`) or
+`python3 scripts/cli-doc-check.py` fails when the `tfwctl` table and the code
+disagree. Build with `make sdk-build` (see `engineering.md`) or
 `go run ./cmd/<name>` from `sdk/go`.
 
 ## `tfwctl` — the reference client
