@@ -103,8 +103,11 @@ care about — several steps below cannot be undone.
 5. **Commit, on the spare part first.**
 
    ```sh
-   tfwprov --commit --config sdk/go/templates/atecc608a-dice.conf <port> --yes-i-mean-it
+   tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <port>
    ```
+
+   Every flag goes before the port. A flag after it is not read: `tfwprov`
+   prints its usage, exits 2 and writes nothing.
 
    This writes the config blocks, locks the config zone, generates the
    DeviceID key, seeds the UDS from the element's own randomness, and locks

@@ -1,15 +1,16 @@
 # Cortex-M — architecture
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #161 · Last verified: 2026-12-23
-> The decisions and their reasons are in the two ADRs,
-> [adr-reference-part-and-emulation.md](adr-reference-part-and-emulation.md) and
-> [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), both ACCEPTED. This
-> page describes what is built from them; the QEMU rows that test it are in
-> the [README](README.md).
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+
+The decisions and their reasons are in the two ADRs,
+[adr-reference-part-and-emulation.md](adr-reference-part-and-emulation.md) and
+[adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), both ACCEPTED. This
+page describes what is built from them; the QEMU rows that test it are in
+the [README](README.md).
 
 ## The problem
 
-The core, the wire protocol and tfw-boot were written for an 8-bit AVR. A
+The core, the wire protocol and tfw-boot run on an 8-bit AVR. A
 32-bit core must run the same code with no `#if` in it, and a board must be
 data, not a fork. The row proves this on two cores as QEMU models them, with
 no vendor SoC: the Cortex-M33 in Arm's AN505 (`qemu-system-arm -M mps2-an505`)
