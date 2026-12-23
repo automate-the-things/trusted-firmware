@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: commercial
 #
 # make tfm-image-set and make tfm-flash (row #608 slice 9) against a stub STM32_Programmer_CLI that logs
-# every call and keeps what it is given in a directory: the three refusals (no record, TZEN off in the
-# record, a set that is not one build), the addresses from TF-M's flash_layout.h, and no option-byte,
-# RDP, erase or OTP command on any path. No board, no probe.
+# every call and keeps what it is given in a directory: the refusals (no record, TZEN off in the
+# record, a set that is not one build, a BL2 that programs option bytes on its first boot), the
+# addresses from TF-M's flash_layout.h, and no option-byte, RDP, erase or OTP command on any path. No
+# board, no probe.
 import os
 import re
 import shutil
@@ -29,13 +30,32 @@ while [ $# -gt 0 ]; do
 done
 """
 
-LAYOUT = """#define BL2_SIZE (0x10000)
-#define FLASH_AREA_BL2_OFFSET (0x0)
-#define FLASH_AREA_0_OFFSET (FLASH_AREA_BL2_OFFSET + BL2_SIZE)
+# TF-M v2.3.1's stm/stm32h573i_dk offsets, as flash_layout.h computes them: MCUboot's scratch area at
+# offset 0 (0xC000), BL2's NV counters, BL2 at 0x10000 (0x18000), then the counters, PS and ITS, the
+# secure primary slot at 0x38000 (0x50000) and the non-secure one after it. BL2 is not at offset 0: the
+# board's secure boot address (SECBOOTADD) must be BL2's, 0x0C010000 (docs/plans/608.md, slice 9).
+LAYOUT = """#define FLASH_AREA_SCRATCH_OFFSET (0x0)
+#define FLASH_AREA_SCRATCH_SIZE (0xC000)
+#define FLASH_AREA_BL2_OFFSET (FLASH_AREA_SCRATCH_SIZE + 0x4000)
+#define FLASH_AREA_BL2_SIZE (0x18000)
+#define FLASH_AREA_0_OFFSET (FLASH_AREA_BL2_OFFSET + FLASH_AREA_BL2_SIZE + 0x10000)
 #ifdef BL2
-#define FLASH_AREA_1_OFFSET (0x100000U)
+#define FLASH_AREA_1_OFFSET (FLASH_AREA_0_OFFSET + 0x50000U)
 #endif
 """
+PIN_LAYOUT = ["BL2_AT=0x0C010000", "S_AT=0x0C038000", "NS_AT=0x08088000"]
+
+# The platform's boot_hal_cfg.h, its HAL include and all: TF-M v2.3.1's defines TFM_DEV_MODE, and with it
+# TFM_ENABLE_SET_OB, so its BL2 programs the secure watermarks, WRP and HDP itself on its first boot
+# (low_level_security.c, LL_SECU_CheckStaticProtections). CFG_NO_SET_OB is the same file without it.
+CFG_SET_OB = """#include "stm32h5xx_hal.h"
+#define TFM_DEV_MODE
+#define TFM_WRP_PROTECT_ENABLE
+#ifdef TFM_DEV_MODE
+#define TFM_ENABLE_SET_OB
+#endif
+"""
+CFG_NO_SET_OB = CFG_SET_OB.replace("#define TFM_DEV_MODE\n", "")
 
 # Words that would make a programmer call an option-byte, protection, erase, OTP or key operation.
 FORBIDDEN = re.compile(r"(^|\s)(-ob|-e|-rdp|-otp|-lockRDP\w*|-wdbg|-sl)(\s|=|$)|\bob\b|\brdp\b|\btzen\b|\bwatermark|\botp\b|\bfuse",
@@ -60,6 +80,8 @@ class TfmFlashTest(unittest.TestCase):
         inc = self.work / "tf-m" / "platform" / "ext" / "target" / "stm" / "stm32h573i_dk" / "include"
         inc.mkdir(parents=True)
         (inc / "flash_layout.h").write_text(LAYOUT)
+        (inc / "boot_hal_cfg.h").write_text(CFG_NO_SET_OB)
+        self.inc = inc
         (self.work / "build" / "bin" / "bl2.bin").write_bytes(b"BL2" * 100)
         (self.work / "build" / "bin" / "tfm_s_signed.bin").write_bytes(b"SEC" * 100)
         self.ns = self.tmp / "ns_signed.bin"
@@ -100,7 +122,15 @@ class TfmFlashTest(unittest.TestCase):
     def test_layout_addresses(self):
         self.image_set()
         env = (self.work / "flash" / "layout.env").read_text()
-        self.assertEqual(env.split(), ["BL2_AT=0x0C000000", "S_AT=0x0C010000", "NS_AT=0x08100000"])
+        self.assertEqual(env.split(), PIN_LAYOUT + ["BL2_SETS_OB=0"])
+
+    def test_bl2_is_not_at_the_start_of_flash(self):
+        # The board starts at SECBOOTADD; at the pin BL2 is linked for 0x0C010000, behind the scratch area, and
+        # checks that SECBOOTADD is its own address. Nothing here moves it or writes SECBOOTADD.
+        rc, out = self.make("tfm-layout")
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn("BL2_AT=0x0C000000", out.split())
+        self.assertIn("BL2_AT=0x0C010000", out.split())
 
     def test_layout_target_runs_the_checked_layout(self):
         rc, out = self.make("tfm-layout", dry=True)
@@ -109,7 +139,19 @@ class TfmFlashTest(unittest.TestCase):
         self.assertIn(f"scripts/tfm-layout-check.sh 0x0C000000 0x08000000 {FLASH_TOTAL}", out)
         rc, out = self.make("tfm-layout")
         self.assertEqual(rc, 0, out)
-        self.assertEqual(out.split(), ["BL2_AT=0x0C000000", "S_AT=0x0C010000", "NS_AT=0x08100000"])
+        self.assertEqual(out.split(), PIN_LAYOUT + ["BL2_SETS_OB=0"])
+
+    def test_layout_reads_whether_bl2_sets_option_bytes(self):
+        (self.inc / "boot_hal_cfg.h").write_text(CFG_SET_OB)
+        rc, out = self.make("tfm-layout")
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.split(), PIN_LAYOUT + ["BL2_SETS_OB=1"])
+
+    def test_layout_without_boot_hal_cfg_fails(self):
+        (self.inc / "boot_hal_cfg.h").unlink()
+        rc, out = self.make("tfm-layout")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("0 boot_hal_cfg.h under", out)
 
     def test_layout_missing_macro_fails(self):
         inc = self.work / "tf-m" / "platform" / "ext" / "target" / "stm" / "stm32h573i_dk" / "include"
@@ -157,9 +199,9 @@ class TfmFlashTest(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         writes = [c.split()[-3:-1] for c in self.calls() if " -d " in c]
         flash = self.work / "flash"
-        self.assertEqual(writes, [[str(flash / "bl2.bin"), "0x0C000000"],
-                                  [str(flash / "s.bin"), "0x0C010000"],
-                                  [str(flash / "ns.bin"), "0x08100000"]])
+        self.assertEqual(writes, [[str(flash / "bl2.bin"), "0x0C010000"],
+                                  [str(flash / "s.bin"), "0x0C038000"],
+                                  [str(flash / "ns.bin"), "0x08088000"]])
         self.assertEqual(sum(" -u " in c for c in self.calls()), 3)
         for c in self.calls():
             self.assertNotRegex(c, FORBIDDEN)
@@ -177,6 +219,27 @@ class TfmFlashTest(unittest.TestCase):
         for c in calls:
             self.assertNotRegex(c, FORBIDDEN)
 
+    def test_refuses_a_bl2_that_sets_option_bytes(self):
+        (self.inc / "boot_hal_cfg.h").write_text(CFG_SET_OB)
+        self.image_set()
+        self.record("0xB4")
+        rc, out = self.flash()
+        self.assertNotEqual(rc, 0)
+        self.assertIn("REFUSED. This set's BL2 programs option bytes on its first boot", out)
+        self.assertEqual(self.calls(), [])
+
+    def test_refuses_a_set_without_the_option_byte_line(self):
+        self.image_set()
+        self.record("0xB4")
+        env = self.work / "flash" / "layout.env"
+        env.write_text("\n".join(PIN_LAYOUT) + "\n")
+        subprocess.run("sha256sum bl2.bin s.bin ns.bin layout.env > images.sha256", shell=True, check=True,
+                       cwd=self.work / "flash")
+        rc, out = self.flash()
+        self.assertNotEqual(rc, 0)
+        self.assertIn("programs option bytes on its first boot", out)
+        self.assertEqual(self.calls(), [])
+
     def test_probe_args_naming_option_bytes_refused(self):
         self.image_set()
         self.record("0xB4")
@@ -188,7 +251,7 @@ class TfmFlashTest(unittest.TestCase):
 
 
 class TfmLayoutCheck(unittest.TestCase):
-    GOOD = "BL2_AT=0x0C000000\nS_AT=0x0C010000\nNS_AT=0x08100000\n"
+    GOOD = "BL2_AT=0x0C010000\nS_AT=0x0C038000\nNS_AT=0x08088000\nBL2_SETS_OB=0\n"
 
     def check(self, text):
         r = subprocess.run(["scripts/tfm-layout-check.sh", "0x0C000000", "0x08000000", str(FLASH_TOTAL)], cwd=REPO,
@@ -201,26 +264,41 @@ class TfmLayoutCheck(unittest.TestCase):
         self.assertEqual(out, self.GOOD)
 
     def test_refuses_a_missing_address(self):
-        rc, _, err = self.check("BL2_AT=0x0C000000\nNS_AT=0x08100000\n")
+        rc, _, err = self.check("BL2_AT=0x0C010000\nNS_AT=0x08088000\nBL2_SETS_OB=0\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("no S_AT", err)
 
+    def test_refuses_a_missing_or_bad_option_byte_line(self):
+        rc, _, err = self.check(self.GOOD.replace("BL2_SETS_OB=0\n", ""))
+        self.assertNotEqual(rc, 0)
+        self.assertIn("no BL2_SETS_OB", err)
+        for bad in ("yes", "", "01", "0x0"):
+            with self.subTest(value=bad):
+                rc, _, err = self.check(self.GOOD.replace("BL2_SETS_OB=0", "BL2_SETS_OB=" + bad))
+                self.assertNotEqual(rc, 0)
+                self.assertIn("BL2_SETS_OB is not 0 or 1", err)
+        rc, _, err = self.check(self.GOOD + "BL2_SETS_OB=1\n")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("BL2_SETS_OB given twice", err)
+        rc, out, err = self.check(self.GOOD.replace("BL2_SETS_OB=0", "BL2_SETS_OB=1"))
+        self.assertEqual(rc, 0, err)
+
     def test_refuses_a_duplicate_address(self):
-        rc, _, err = self.check("BL2_AT=0x0C010000\nS_AT=0x0C010000\nNS_AT=0x08100000\n")
+        rc, _, err = self.check("BL2_AT=0x0C038000\nS_AT=0x0C038000\nNS_AT=0x08088000\nBL2_SETS_OB=0\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("the same address", err)
-        rc, _, err = self.check("BL2_AT=0x0C000000\nS_AT=0x0C010000\nNS_AT=0x08010000\n")
+        rc, _, err = self.check("BL2_AT=0x0C010000\nS_AT=0x0C038000\nNS_AT=0x08038000\nBL2_SETS_OB=0\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("the same flash offset", err)
-        rc, _, err = self.check(self.GOOD + "NS_AT=0x08100000\n")
+        rc, _, err = self.check(self.GOOD + "NS_AT=0x08088000\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("NS_AT given twice", err)
 
     def test_refuses_an_address_outside_the_flash(self):
-        rc, _, err = self.check("BL2_AT=0x0C000000\nS_AT=0x0C010000\nNS_AT=0x08200000\n")
+        rc, _, err = self.check("BL2_AT=0x0C010000\nS_AT=0x0C038000\nNS_AT=0x08200000\nBL2_SETS_OB=0\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("NS_AT 0x08200000 is outside the flash", err)
-        rc, _, err = self.check("BL2_AT=0x08000000\nS_AT=0x0C010000\nNS_AT=0x08100000\n")
+        rc, _, err = self.check("BL2_AT=0x08000000\nS_AT=0x0C038000\nNS_AT=0x08088000\nBL2_SETS_OB=0\n")
         self.assertNotEqual(rc, 0)
         self.assertIn("BL2_AT 0x08000000 is outside the flash", err)
 

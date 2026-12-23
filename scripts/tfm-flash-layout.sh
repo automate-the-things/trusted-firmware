@@ -13,7 +13,13 @@
 # here. S_BASE and NS_BASE are the part's flash aliases (the board's
 # profile.mk): BL2 and the secure image are written through the secure alias,
 # the non-secure image through the non-secure one. Output, one per line:
-#   BL2_AT=0x...  S_AT=0x...  NS_AT=0x...
+#   BL2_AT=0x...  S_AT=0x...  NS_AT=0x...  BL2_SETS_OB=0|1
+# BL2_SETS_OB is 1 when the platform's boot_hal_cfg.h defines
+# TFM_ENABLE_SET_OB: ST's BL2 then programs option bytes itself on its first
+# boot (the secure watermarks, WRP and HDP; TF-M v2.3.1's
+# stm32h5xx/bl2/low_level_security.c, LL_SECU_CheckStaticProtections), and
+# make tfm-flash refuses the set. The headers boot_hal_cfg.h includes (the HAL)
+# are read as empty: only its own defines decide.
 # The macro names are TF-M v2.3.1's for stm/stm32h573i_dk (FLASH_AREA_BL2_OFFSET,
 # FLASH_AREA_0_OFFSET for the secure image, FLASH_AREA_1_OFFSET for the
 # non-secure one); CI's tfm-secure job runs this on that checkout (make
@@ -63,7 +69,30 @@ value() {
 	echo $((expr))
 }
 
+cfgs=()
+while IFS= read -r -d '' f; do cfgs+=("$f"); done < <(find "$PLATDIR" -name boot_hal_cfg.h -print0)
+[ ${#cfgs[@]} -eq 1 ] || die "${#cfgs[@]} boot_hal_cfg.h under $PLATDIR, want 1"
+mkdir "$tmp/stub"
+while IFS= read -r line; do
+	case "$line" in
+	*'#'*include*'"'*'"'*) h=${line#*\"} h=${h%%\"*} ;;
+	*'#'*include*'<'*'>'*) h=${line#*<} h=${h%%>*} ;;
+	*) continue ;;
+	esac
+	case "$h" in */* | .*) continue ;; esac
+	: >"$tmp/stub/$h"
+done <"${cfgs[0]}"
+printf '#include "boot_hal_cfg.h"\n#ifdef TFM_ENABLE_SET_OB\nSETS_OB= 1\n#else\nSETS_OB= 0\n#endif\n' >"$tmp/ob.c"
+# shellcheck disable=SC2086 # TFM_LAYOUT_CFLAGS is a list of flags
+${TFM_LAYOUT_CPP:-cc -E -P} -DBL2 -I"$tmp/stub" -I"$(dirname "${cfgs[0]}")" ${TFM_LAYOUT_CFLAGS:-} "$tmp/ob.c" >"$tmp/ob" ||
+	die "the preprocessor failed on ${cfgs[0]}"
+sets_ob=
+while IFS= read -r line; do
+	case "$line" in "SETS_OB= "[01]) sets_ob=${line#"SETS_OB= "} ;; esac
+done <"$tmp/ob"
+[ -n "$sets_ob" ] || die "no SETS_OB line from ${cfgs[0]}"
+
 bl2=$(value BL2_OFF)
 s=$(value S_OFF)
 ns=$(value NS_OFF)
-printf 'BL2_AT=0x%08X\nS_AT=0x%08X\nNS_AT=0x%08X\n' $((S_BASE + bl2)) $((S_BASE + s)) $((NS_BASE + ns))
+printf 'BL2_AT=0x%08X\nS_AT=0x%08X\nNS_AT=0x%08X\nBL2_SETS_OB=%s\n' $((S_BASE + bl2)) $((S_BASE + s)) $((NS_BASE + ns)) "$sets_ob"
