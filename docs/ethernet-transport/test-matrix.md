@@ -635,10 +635,6 @@ Not checked here: an `OTA_ACTIVATE` that succeeds, an `OTA_CONFIRM` in
 `TRIAL`, and `OTA_INFO`'s fallback flags all need a staged image in a store
 and a tfw-boot that runs the trial, and the bench has neither.
 
-[docs/ota/api.md](../ota/api.md#not-on-the-wire) still says the three
-commands are not on the wire and answer `TFW_ERR_UNKNOWN_CMD`. On this image
-they are, and they answer as decision 8 says. That page is out of date.
-
 ## The bench Mega's default CRYPTO=auto image on main a3d525d, 2026-10-17
 
 The same board, rules and toolchain as [the 99fee93 passes](#the-bench-mega-on-main-99fee93-2026-10-17).
