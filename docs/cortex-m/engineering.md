@@ -1,6 +1,6 @@
 # Cortex-M — engineering
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #161 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
 
 ## Files
 
@@ -100,7 +100,7 @@ runs `scripts/test_tfm_measure.py` over a fixture map.
 
 | Partition | flash | RAM | Source |
 |---|---|---|---|
-| tf-m-extras' example partition (the stub, one IPC service) | 580 B | 576 B | the script before #608 slice 8, ADR #15's F1 table (#483) |
+| tf-m-extras' example partition (the stub, one IPC service) | 580 B | 576 B | `scripts/tfm-measure.sh` on the stub partition, ADR #15's F1 table (#483) |
 | our DICE partition | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) | the link map (`libtfm_app_rot_partition_tfw_dice.a` in `tfm_s.map`), from `scripts/tfm-measure.sh` in CI run 47879440671 (tfm-secure job): TF-M TF-Mv2.3.1 (0b40d7806136), `stm/stm32h573i_dk`, `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119, CMake 3.31.6 |
 
 The two figures for the partition differ in what they count. The link map
@@ -112,7 +112,7 @@ and 4192 B (4.0 KiB) of RAM. In the same run BL2 (MCUboot) is 49220 B
 (48.0 KiB) of flash and 26168 B (25.5 KiB) of RAM, and BL2 with the secure
 image with the partition 135232 B (132.0 KiB) and 74992 B (73.2 KiB).
 
-The stub had no crypto and no builders; ours links the DICE core, the
+The stub has no crypto and no builders; ours links the DICE core, the
 template walker, the UCCS encoder and the PSA Crypto provider, and at
 3.5 KiB of flash by either figure it comes in under the plan's estimate
 (4 to 6 KB).
@@ -126,8 +126,8 @@ machine (ADR #15 open question 11). On the TF-M boards tfw-boot has no row:
 The secure world is built in CI and has not run on the board; its bench run
 is `docs/boards/stm32h573i-dk.md`, "TF-M bench run", in the onboarding ADR
 (`docs/multi-arch/adr-stm32h573i-dk-onboarding.md`).
-Owner ruling 1881 allows TZEN and the secure watermark to be
-set and regressed on the dev board; nothing permanent.
+TZEN and the secure watermark may be set and regressed on the dev
+board; nothing permanent (no OTP, fuse or lock).
 
 Q4 (ADR #15 open question 11): TF-M's own `arm/mps2/an521`
 platform is the upstream one QEMU models (`mps2-an521`, the
@@ -298,7 +298,7 @@ the UDS (`boot/tier/cdi_soft.c`), are built all `0xFF` and written into the
 image after the link. Under `-Os -flto` a plain read of a `const` table with a
 visible initialiser folds to the initialiser, so the "erased" check would
 become a constant and the provisioned bytes would never be read. AVR's ELPM
-never had the problem.
+does not have the problem.
 
 ## Tests
 

@@ -72,10 +72,12 @@ make flash      BOARD=atmega2560 CRYPTO=atecc608a PROVISION=1 AVRDUDE_PORT=<port
 
 Provision the element and **record the `deviceid` line** that `--commit`
 prints. The whole procedure, fuses and lock bits included, is in
-`docs/device-provisioning/user.md`.
+`docs/device-provisioning/user.md`. `--commit` locks the element for good: run
+it on a spare part first. Every flag goes before the port; a flag after it is
+not read, and `tfwprov` prints its usage, exits 2 and writes nothing.
 
 ```sh
-tfwprov --commit --config sdk/go/templates/atecc608a-dice.conf <port> --yes-i-mean-it
+tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <port>   # IRREVERSIBLE
 tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf <port>
 ```
 

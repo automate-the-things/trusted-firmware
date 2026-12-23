@@ -1,17 +1,16 @@
 # OP-TEE on QEMU `virt`: the design of row `optee-trustzone`
 
-> **Status: built on main** · Issue: [#253](../../../../issues/253) · SPEC
-> rows: `optee-trustzone`, `optee-vault-ta` (in progress) · Scope:
-> trusted-firmware; go-enclave (seam only,
-> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-12-23
->
-> On main: the pin and its targets (`mk/optee.mk`), the TA (`optee/ta/`), the
-> vault TA (`optee/vault/`), `tfw-ta-check` (`optee/check/`), the vectors
-> (`optee/testdata/`), the host tests `test_optee_ta` and
-> `test_optee_vault_ta` (`make host-test`), and the CI jobs that build the
-> stack and run `make integration-test-optee` in the guest. Not yet done: the
-> trusted-firmware release tag go-enclave pins (seam, below), and go-enclave's
-> `backendtest` against the vault.
+> **Status: NORMATIVE** · Scope: trusted-firmware; go-enclave (seam only, go-enclave#206) · Last verified: 2026-12-23
+
+Issue: #253 · SPEC rows: `optee-trustzone`, `optee-vault-ta` (in progress)
+
+Built: the pin and its targets (`mk/optee.mk`), the TA (`optee/ta/`), the
+vault TA (`optee/vault/`), `tfw-ta-check` (`optee/check/`), the vectors
+(`optee/testdata/`), the host tests `test_optee_ta` and
+`test_optee_vault_ta` (`make host-test`), and the CI jobs that build the
+stack and run `make integration-test-optee` in the guest. Not built: the
+trusted-firmware release tag go-enclave pins (seam, below), and go-enclave's
+`backendtest` against the vault.
 
 ## The row in one paragraph
 
@@ -71,8 +70,7 @@ release), so a clean of this repository never refetches the multi-gigabyte
 stack and CI can cache it; a cache inside the checkout is refused. Nothing is
 vendored and no upstream file is patched.
 
-**The pin:** release `4.11.0` (the newest tag
-on the manifest), manifest commit `b95d496b47c6548e3e196adad75e78bde115a18c`,
+**The pin:** release `4.11.0`, manifest commit `b95d496b47c6548e3e196adad75e78bde115a18c`,
 every repository at the revision `qemu_v8.xml` names; GP Internal Core API
 v1.3.1; Google's `repo` tool at `v2.70`
 (`46e9866ca0f161604bd45a0c3b7c7887c9415dcb`). Each commit is checked after the
@@ -322,7 +320,7 @@ test of the TA's internals.
 
 ## CI
 
-The lane image has none of these; the CI job needs them all.
+The toolchain image has none of these; the CI job needs them all.
 
 | Need | Why |
 |---|---|
@@ -366,9 +364,8 @@ either side.
    secure storage, or one derived from OP-TEE's hardware unique key; signing
    keys)? On QEMU the hardware unique key is a fixed test value, so nothing
    sealed there is secret. If keys may live there, who owns them alongside
-   go-xkms, and does go-enclave or this project define the blob? Answered for
-   the sealed blob by owner item 177, option (a), and
-   shipped in #288: go-xkms defines the blob, and the TA holds no stored key,
+   go-xkms, and does go-enclave or this project define the blob? Decided for
+   the sealed blob (owner item 177, option (a); #288): go-xkms defines the blob, and the TA holds no stored key,
    only one derived on each call from the TA unique key. Still open for signing
    keys and anything stored in secure storage.
 2. **TA signing key.** OP-TEE verifies a TA's signature at load. On QEMU,
