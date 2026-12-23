@@ -1,11 +1,10 @@
 # Bench board: Arduino Nano (ATmega328P, CH340)
 
-> **Status: RECORD** · SPEC row: `ethernet-transport` (#7, item 79) · Scope:
-> the bench Nano's serial and ISP reads; the board is `boards/atmega328p/` ·
-> Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
 
-The factory record for the bench Nano under the owner's ruling of 2026-10-16
-(CA m346). It holds what the board gives without an ISP programmer, which is
+SPEC row: `ethernet-transport` (#7, item 79). The board is `boards/atmega328p/`.
+
+The factory record for the bench Nano (CA m346). It holds what the board gives without an ISP programmer, which is
 not enough. The record is finished, and the first write made, only once the
 USBasp is on the Nano's ICSP header ([the Nano, next](../isp-route.md#the-nano-next)).
 Nothing has been written to the Nano.
@@ -24,7 +23,7 @@ Nothing has been written to the Nano.
 | Lock | **not readable without ISP** | the same |
 | Bootloader | **none answers** | below |
 
-## What the Nano's port answers, 2026-10-16
+## What the Nano's port answers
 
 ```sh
 avrdude -c arduino  -P <nano-port> -b 115200 -p m328p
@@ -39,15 +38,15 @@ avrdude -c stk500v2 -P <nano-port> -b 115200 -p m328p
 | `stk500v2`, 115200 | timeouts; stopped after 60 s |
 
 These are the answers [the probe](../wiznet-probe.md#nano-probe)
-recorded on 2026-10-15. `0x4d` is the `M` of the resident sketch's `macByte1`
+recorded. `0x4d` is the `M` of the resident sketch's `macByte1`
 line, and `0x80` is that 115200 output read at 57600. The sketch starts 71 ms
 after a reset, too early for any Arduino bootloader to have waited for a sync.
 So either no bootloader is in the boot section or `BOOTRST` is unprogrammed.
 Which one it is, and the fuses, wait for the ISP read.
 
-## The Nano on its Ethernet base, 2026-10-18
+## The Nano on its Ethernet base
 
-The probe ran again with the Nano seated on its Ethernet base, over
+The same probe, with the Nano seated on its Ethernet base, over
 `<nano-port>` only, with avrdude 7.1 unpacked in a user directory as in
 [the probe's toolchain](../wiznet-probe.md#toolchain). Every run passed `-n`
 and no `-U`, so nothing was written. avrdude pulses DTR before each attempt.
@@ -72,7 +71,7 @@ each baud. At 115200 the sketch sent 97 bytes, the first 73 ms after the reset,
 beginning `Initializing dosing controller...\r\n`, then its `macByte1:` and
 `MAC:` lines (the MAC is not recorded here). At 9600 the same output arrived as
 6 bytes of noise, first at 78 ms. A sketch talking 73 ms after
-reset confirms the 2026-10-16 reading: nothing in the boot section waits for a
+reset confirms the reading above: nothing in the boot section waits for a
 sync. Base or no base, the serial route gives nothing more; the record needs
 the USBasp on the Nano's ICSP header.
 
@@ -93,20 +92,21 @@ The 328P's 32 KB is within the USBasp's reach, unlike the Mega's upper half
 flash read is the resident image, the owner's dosing-controller sketch, which
 the owner has freed. It is recorded only so a restore can tell what was there.
 
-## The bench change, 2026-10-18
+<a id="the-bench-change-2026-10-18"></a>
 
-The owner changed the bench at 16:42Z. A USBasp is wired to a standard Arduino
-with no Ethernet shield, and a second Arduino, with the shield, is on USB alone.
-This section records what the bench host saw between 16:46Z and 16:51Z. Every
-probe was read only. Nothing was written to any board: no chip erase, no fuse,
+## The bench change
+
+In this bench layout a USBasp is wired to a standard Arduino with no Ethernet
+shield, and a second Arduino, with the shield, is on USB alone. This section
+records what the bench host saw. Every probe was read only. Nothing was written to any board: no chip erase, no fuse,
 no lock bit, no flash or EEPROM byte. avrdude is the Debian 7.1 in [the ISP
 route](../isp-route.md#toolchain-and-sources), fetched and unpacked again for
 this run with the same package hashes.
 
 | USB | Port | What answered | Board |
 |---|---|---|---|
-| `2341:0042`, Arduino | `<mega-port>` | The stk500v2 bootloader (`avrdude -c wiring -b 115200 -p m2560 -n`): signature `0x1E9801`. The application (`tfwctl ping`, `caps`): board `0x02` (atmega2560), protocol 2.0, firmware 0.1.0, root of trust `software`. `tfwctl spi 10 …` is refused with `target is platform-reserved`, because D10 is the W5100's chip select in the `ETH=1` build | [The Mega](mega2560.md#the-bench-change-2026-10-18), the shield board |
-| `1a86:7523`, CH340 | `<nano-port>` | No bootloader. After a DTR reset the dosing-controller sketch sends its first byte 72 ms later at 115200, the same 97 bytes as on 2026-10-15, beginning `Initializing dosing controller...` | This Nano |
+| `2341:0042`, Arduino | `<mega-port>` | The stk500v2 bootloader (`avrdude -c wiring -b 115200 -p m2560 -n`): signature `0x1E9801`. The application (`tfwctl ping`, `caps`): board `0x02` (atmega2560), protocol 2.0, firmware 0.1.0, root of trust `software`. `tfwctl spi 10 …` is refused with `target is platform-reserved`, because D10 is the W5100's chip select in the `ETH=1` build | [The Mega](mega2560.md#the-bench-change), the shield board |
+| `1a86:7523`, CH340 | `<nano-port>` | No bootloader. After a DTR reset the dosing-controller sketch sends its first byte 72 ms later at 115200, the same 97 bytes as in the probe, beginning `Initializing dosing controller...` | This Nano |
 | `16c0:05dc`, USBasp, `bcdDevice` `0x0102` | `usb` | `-p m328p -n` and `-p m2560 -n`: `cannot set sck period`, then `program enable: target does not answer (0x01)`. With `-F` the signature reads `0x000000` | The ISP target: not identified, below |
 | `1a86:55d3`, CH343 | `<p4-port>` | Not opened, and not passed into this run | The ESP32-P4, [its page](esp32-p4.md) |
 
@@ -156,5 +156,5 @@ questions for the owner are in [the ISP route](../isp-route.md#the-bench-change-
 `mk/boot.mk` has one 328P row, `atmega328p:atecc608a:atecc608a:atecc608a:0:0`,
 which needs the ATECC608C. The soft row is 4030 bytes over the 4 KB section and
 is not a row. Under CA m435 (the element is never required) and the owner's
-ruling of 2026-10-17 (the 328P is element-only), no tfw-boot build for this board
+ruling that the 328P is element-only, no tfw-boot build for this board
 can be flashed here.
