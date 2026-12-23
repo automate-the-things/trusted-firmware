@@ -1,6 +1,6 @@
 # Host SDK — using it
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 Task-oriented. Full flag reference: `cli.md`. Design rationale: `architecture.md`.
@@ -14,9 +14,9 @@ make sdk-build     # go build ./... in sdk/go: tfwctl, tfwprov
 ## Talk to a board over serial
 
 ```sh
-tfwctl /dev/ttyUSB0 ping hello
-tfwctl /dev/ttyUSB0 caps        # what the board is and what it can do
-tfwctl /dev/ttyUSB0 pin 13
+tfwctl <serial-port> ping hello
+tfwctl <serial-port> caps        # what the board is and what it can do
+tfwctl <serial-port> pin 13
 ```
 
 No board handy? List what the host can see:
@@ -29,12 +29,12 @@ tfwctl ports
 
 Every classic Arduino resets when a serial port raises DTR, which is the
 default `stty` behaviour every OS uses when a program opens the port. Opening
-`/dev/ttyUSB0` therefore restarts the board and drops it into its bootloader
+the port therefore restarts the board and drops it into its bootloader
 for roughly a second before the firmware you flashed even starts running.
 
 Nothing to do about this: the SDK's `Device` waits up to ~2 seconds after
 connecting for the firmware's own BOOT event before sending the first
-command, so `tfwctl /dev/ttyUSB0 ping hello` succeeds on the very first
+command, so `tfwctl <serial-port> ping hello` succeeds on the very first
 invocation rather than only the second. If the adapter you use does *not* reset the
 board — DTR wired off, or a board that was already running — no BOOT event
 ever comes and the wait simply falls through once the bound elapses; nothing
@@ -73,8 +73,9 @@ Over `tcp://` tfwctl does not dial: it **listens** on that address, which is
 the endpoint you wrote into the device's network block (`netcfg set
 --endpoint`), and runs the command on the first device to connect within
 `-timeout`, because the device opens the connection. Over Ethernet the device
-answers only its allow-list — `caps`, `app`, the attestation verbs and OTA
-staging — so pins, timers and provisioning stay on serial. Port forms:
+answers only its allow-list — `caps`, `app`, the attestation verbs and
+`ota-stage`, `ota-status`, `ota-activate` and `ota-confirm` — so pins, timers
+and provisioning stay on serial. Port forms:
 [cli.md](cli.md#ports); setting the device up:
 [the Ethernet transport guide](../ethernet-transport/user.md).
 
@@ -89,18 +90,19 @@ then point `tfwctl` at its pty:
 
 ```sh
 make tfwsim
-build/host/tfwsim --pty &   # prints the pty path to stderr, e.g. /dev/pts/4
-tfwctl /dev/pts/4 caps
+build/host/tfwsim --pty &   # prints the pty path to stderr
+tfwctl <pty-path> caps
 ```
 
 This is also how the SDK's own cross-implementation tests run — see
-`engineering.md#test-strategy`.
+[engineering.md](engineering.md#test-strategy).
 
 For DICE evidence — `ATTEST` and `ATTEST_CERT` — build the element-tier
 simulator instead, `make tfwsim-atecc608a`, and start it with an identity. From a
 Go test, `tfwsim.StartElement(t)` does both; see `api.md` and
-`docs/dice-attestation/user.md`. Its evidence is a TEST identity and no
-signature in it verifies.
+`docs/dice-attestation/user.md`. Its evidence is a TEST identity: the
+signatures verify, but the key is derived from a published string, so the
+evidence proves nothing about a device.
 
 For the Ethernet link, `tfwsim --eth` is the peer: it dials the endpoint in its
 network block and serves the allow-list there, as an Ethernet build does; from
@@ -110,8 +112,8 @@ links ([cli.md](cli.md#tfwsim--the-firmware-built-for-the-host)).
 ## Drive an output for a fixed time, safely
 
 ```sh
-tfwctl /dev/ttyUSB0 mode 13 out
-tfwctl /dev/ttyUSB0 timer 13 1 5s
+tfwctl <serial-port> mode 13 out
+tfwctl <serial-port> timer 13 1 5s
 ```
 
 The device — not this command, not your shell — reverts pin 13 after 5
@@ -120,8 +122,8 @@ pin still reverts on time; that's the property `TimerSet` exists to provide.
 Check on it, cancel it early, or apply the final level:
 
 ```sh
-tfwctl /dev/ttyUSB0 timer-query 13
-tfwctl /dev/ttyUSB0 timer-cancel 13 apply
+tfwctl <serial-port> timer-query 13
+tfwctl <serial-port> timer-cancel 13 apply
 ```
 
 ## Provision a secure element
@@ -131,9 +133,9 @@ inside the element, and locks the data zone — irreversibly, once you pass
 `-commit -yes-i-mean-it`. Always in this order:
 
 ```sh
-tfwprov -dry-run -config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
-tfwprov -commit  -config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0 -yes-i-mean-it   # spare part first
-tfwprov -verify  -config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
+tfwprov -dry-run -config sdk/go/templates/atecc608a-dice.conf <serial-port>
+tfwprov -commit  -config sdk/go/templates/atecc608a-dice.conf <serial-port> -yes-i-mean-it   # spare part first
+tfwprov -verify  -config sdk/go/templates/atecc608a-dice.conf <serial-port>
 ```
 
 The device must be running a provisioning-jig image; a production build

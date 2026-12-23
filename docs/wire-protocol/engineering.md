@@ -1,6 +1,6 @@
 # Wire protocol — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## Exported surface
@@ -44,7 +44,7 @@ void    tfw_transport_poll(tfw_transport_t *t);
 uint8_t tfw_transport_send_event(tfw_transport_t *t, uint8_t event_id);
 ```
 
-### C — `src/core/reader.h`, `src/core/writer.h`, `src/core/dispatch.h`
+### C — `include/tfw/reader.h`, `include/tfw/writer.h`, `src/core/dispatch.h`
 
 ```c
 void            tfw_reader_init(tfw_reader_t *r, const uint8_t *buf, uint8_t len);
@@ -74,7 +74,7 @@ uint8_t     tfw_dispatch_knows(uint8_t cmd);
 finished, known or not, and whether it finished `TFW_OK`; a request the
 transport refuses without dispatching it is recorded through
 `tfw_dispatch_refused`, so OTA_AUTH's signature counts only for the command
-right after it (#137).
+right after it.
 
 ### C — `include/tfw/link.h`
 
@@ -85,17 +85,21 @@ uint8_t tfw_link_tx_try(uint8_t byte, uint8_t serial);
 void    tfw_link_tx_done(uint8_t serial);
 uint8_t tfw_link_admits(uint8_t cmd);
 uint8_t tfw_link_take_reset(void);
+uint8_t tfw_link_new_conn(void);
 ```
 
 The transport's byte link, the seam `transport.c` calls, substituted at link
 time like the HAL: a UART-only image links `src/proto/link_serial.c`, an
 Ethernet image links `src/proto/link_eth.c`, which serves the UART and a W5x00
-socket to the one framer. `hold` keeps a partly received frame on the wire it
+socket to the one framer, and an `ETH_MAC=1` image links the SoC's
+`hal_eth_wire.c`, the UART and one TCP connection. `hold` keeps a partly received frame on the wire it
 arrived on; a reply goes back on the wire its request came from, and `serial`
 sends on the UART regardless, which is where events go; `tfw_link_admits`
 says whether that wire may run `cmd`; `tfw_link_take_reset` reports, once, a
 peer change, after which the transport drops any partial frame and owed
-reply. Nothing here blocks.
+reply; `tfw_link_new_conn` says, once per frame, that the frame came from a
+connection other than the last one, and the transport then drops that
+connection's `OTA_AUTH` authorization and session. Nothing here blocks.
 
 ### Go — `sdk/go` (package `tfw`)
 
@@ -171,15 +175,13 @@ value one for one; the full inventory is `api.md`.
   return `TFW_ERR_TIMEOUT` rather than loop forever; `PULSE_IN` bounds the same
   way at the capability layer. A bus held by a stuck peripheral -- a shorted
   clock, a slave holding the line -- costs one refused command, not the
-  device's ability to answer any other (issue #16).
+  device's ability to answer any other.
 - **Every peripheral the HAL exports an init for is called exactly once at
   boot**, from `main.c`: `tfw_hal_adc_init()` unconditionally, `tfw_bus_init()`
   (`src/caps/bus.c`) for I2C and SPI. Neither is gated by an `#if` in
   `main.c` -- `tfw_bus_init()` or `bus_none.c`'s no-op stub is always the one
   linked, chosen by `mk/firmware.mk`'s `BUS_SRCS` the same way `CRYPTO_SRCS`
-  chooses a crypto tier's `tfw_crypto_init()`. Before this, `ADEN` and `SPE`
-  were never set: an ADC read returned a plausible-looking zero and the
-  first `SPI_XFER` hung the device forever (issue #19).
+  chooses a crypto tier's `tfw_crypto_init()`.
 
 ## Error semantics
 
@@ -193,6 +195,7 @@ Categories, by what raises them:
 | dispatch (request never reached a capability) | `TFW_ERR_UNKNOWN_CMD`, `TFW_ERR_BAD_ARGC` |
 | capability argument validation | `TFW_ERR_BAD_PIN`, `TFW_ERR_UNSUPPORTED`, `TFW_ERR_BUSY`, `TFW_ERR_TIMEOUT`, `TFW_ERR_NACK`, `TFW_ERR_RANGE`, `TFW_ERR_NO_SLOT`, `TFW_ERR_RESERVED_PIN` |
 | trust | `TFW_ERR_CRYPTO`, `TFW_ERR_NOT_PROVISIONED`, `TFW_ERR_PROTECTED_REGION`, `TFW_ERR_AUTH_REQUIRED` |
+| state and storage | `TFW_ERR_BAD_STATE`, `TFW_ERR_NO_STORE` |
 | firmware bug | `TFW_ERR_INTERNAL` |
 
 On the Go side, errors are types grouped by what a caller does next
@@ -211,7 +214,7 @@ All in `include/tfw/config.h`, resolved `-D` > board profile > default:
 | `TFW_MAX_FRAME` (derived) | `TFW_MAX_LEN + 4` | largest frame on the wire |
 | `TFW_FRAME_IDLE_MS` | 250 | how long a partial frame may sit before the framer abandons it |
 | `TFW_UART_BAUD` | 115200 | matched by `serialport.DefaultBaud` in the Go SDK |
-| `TFW_PROTO_VERSION_MAJOR` / `_MINOR` | 2 / 0 (2.0 since #12's six-byte pin page) | rejected on major mismatch, tolerated in both directions on minor |
+| `TFW_PROTO_VERSION_MAJOR` / `_MINOR` | 2 / 0 | rejected on major mismatch, tolerated in both directions on minor |
 | `TFW_I2C_DEFAULT_HZ` | 100000 | `tfw_bus_init()`'s boot-time I2C clock |
 | `TFW_I2C_HZ_MIN` / `_MAX` | 1000 / 400000 | `I2C_CONFIG`'s accepted interval, capped at Fast-mode |
 | `TFW_SPI_DEFAULT_MODE` / `_CLKDIV` / `_LSB_FIRST` | 0 / 3 / 0 | `tfw_bus_init()`'s boot-time SPI mode 0, slowest divider, MSB-first |
@@ -224,7 +227,7 @@ All in `include/tfw/config.h`, resolved `-D` > board profile > default:
 | framer robustness | ten million random bytes under AddressSanitizer, asserting no overrun/allocation/hang | `make test-asan` |
 | Go codec robustness | `FuzzDecode`, `FuzzReplyParsers` in `sdk/go/fuzz_test.go` | `go test -fuzz=FuzzDecode -fuzztime=5m` |
 | cross-implementation agreement | Go SDK talks to `tfwsim` (real firmware, compiled for the host) over a pipe | `sdk-test`, driven by `make tfwsim` |
-| wire pinning | `testdata/vectors.h` vs `sdk/go/internal/vectors/vectors.go` -- CRC results and, since #21, full encoded request frames for `I2C_CONFIG`/`SPI_CONFIG` | `make verify-vectors` |
+| wire pinning | `testdata/vectors.h` vs `sdk/go/internal/vectors/vectors.go` -- CRC results and full encoded request frames for `I2C_CONFIG`/`SPI_CONFIG` | `make verify-vectors` |
 | ADC and SPI against the emulated peripherals | `test/integration/simavr/harness.c` feeds `ADC_IRQ_OUT_TRIGGER`/`SPI_IRQ_OUTPUT` and bounds every exchange by cycle count, so a hang fails rather than blocks | `make integration-test` |
 | CRC correctness | published CRC-16/CCITT-FALSE check value plus order-sensitivity vectors | `sdk/go/crc_test.go`, `test/unit/test_frame.c` |
 | codec unit tests | request/response/event round trip, short-frame, bad-CRC, bad-format, resync | `sdk/go/codec_test.go` |
@@ -234,9 +237,9 @@ All in `include/tfw/config.h`, resolved `-D` > board profile > default:
 `tfw_framer_t` carries `err_crc` and `err_format`, saturating counters bumped
 on every `TFW_FRAME_BAD_CRC` / `TFW_FRAME_BAD_FORMAT`. `TFW_CMD_SYS_INFO`'s
 handler (`tfw_sys_cmd_sys_info` in `src/caps/sys.c`) reports both, appended
-after `reset_cause` (#5) rather than inserted, so a host built before they
-existed reads the same seven bytes it always has and a newer host reads four
-more. `main.c` and `tools/tfwsim/main.c` are what makes this possible without
+after `reset_cause` rather than inserted, so a host built before they
+existed reads the same seven bytes it always has; a newer host reads the two
+counters (four bytes) and then the exact free RAM as a `u32`. `main.c` and `tools/tfwsim/main.c` are what makes this possible without
 `tfw_sys_cmd_sys_info` reaching the framer directly: `src/core/dispatch.h`
 forbids a command handler from touching the framer or the transport, so the
 superloop -- the one place that owns both -- mirrors the counters into
