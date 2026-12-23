@@ -105,16 +105,16 @@ there `make bench-sign` signs with a bench key kept outside the tree
 
 There are two routes for a signed image:
 
-- **ISP, after `boot-flash`.** `make flash`'s avrdude line carries `-D`, so it
-  writes the application without erasing the boot section. Point it at the ISP:
+- **ISP, after `boot-flash`.** Write the `.region` file `image-seal` printed
+  with avrdude and `-D`, so the boot section is not erased:
 
   ```sh
-  make flash BOARD=atmega328p CRYPTO=atecc608a AVRDUDE_PROG=usbasp AVRDUDE_PORT=usb
+  avrdude -c <isp-prog> -P <isp-port> -p <part> -D -U flash:w:<image>.region:r
   ```
 
-  It writes the build's `trusted-firmware.hex`; a signed image is the same
-  application with its trailer, written the same way
-  (`avrdude -c <isp> -p <part> -D -U flash:w:<signed image>:<format>`). ISP
+  No make target writes it. `make flash` is not this route: it always writes
+  the build's unsigned `trusted-firmware.hex` (`flash` in `mk/firmware.mk`),
+  which `tfw-boot` refuses, whatever programmer it is given. ISP
   cannot program a page that is not erased, so this works only into the blank
   region `boot-flash` leaves. To replace an application over ISP, run
   `boot-flash` again with the same variables and then write the application.
