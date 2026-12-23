@@ -123,7 +123,7 @@ PARTS = {
     # NXP i.MX 95's Cortex-M7 (MIMX9596, UM12527 §1.2 Table 1): its 512 KiB of
     # TCM (IMX95CEC Table 1) as 256 KiB ITCM at M7 0x00000000, the code span,
     # and 256 KiB DTCM at 0x20000000 (TO CONFIRM against IMX95RM; design
-    # docs/multi-arch/imx95-design.md question 1); no EEPROM. AHAB alone
+    # docs/imx95/architecture.md question 1); no EEPROM. AHAB alone
     # (#1440 slice 8): the boot container's AHAB verifies the image and the
     # System Manager starts it from ITCM 0, so no tfw-boot region and no
     # boot_end; boot stays True for the soft key tier the container keeps.

@@ -3,7 +3,7 @@
 /*
  * The i.MX 95 port's actions on a given channel and ids (hsm_port.c), so a
  * host test can drive them with ids the board does not have yet: the board's
- * are zero until docs/multi-arch/imx95-design.md question 21 names them, and
+ * are zero until docs/imx95/architecture.md question 21 names them, and
  * the enclave's (A4, S3) until a source does (board_profile.h).
  */
 #ifndef TFW_CM_IMX95_HSM_ACT_H

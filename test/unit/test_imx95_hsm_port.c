@@ -5,7 +5,7 @@
  * docs/hsm-self-defence/engineering.md, slice 5) against the register
  * model's MU and shared memory: the SCMI bytes each action leaves there, the
  * statuses it reports, and the board's own port, whose ids are all zero until
- * docs/multi-arch/imx95-design.md question 21, answering unsupported with
+ * docs/imx95/architecture.md question 21, answering unsupported with
  * nothing sent. The ids below are test ids, not the board's.
  *
  * Slice 6 adds A4 and S3 against the model's enclave MU: each key deleted

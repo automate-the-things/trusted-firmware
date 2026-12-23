@@ -83,7 +83,7 @@ Each choice is an ADR before any code.
   [`adr-se052f-onboarding.md`](adr-se052f-onboarding.md).
   On the i.MX 95 the key tier is the EdgeLock Enclave and AHAB secure boot
   verifies the M7 image; no tfw-boot is built for the M7
-  ([`imx95-design.md`](imx95-design.md)). On the MCXN947 the key tier is the
+  ([`../imx95/architecture.md`](../imx95/architecture.md)). On the MCXN947 the key tier is the
   EdgeLock secure subsystem (ELS)
   ([`../boards/frdm-mcxn947.md`](../boards/frdm-mcxn947.md)).
 - **ESP32**: secure boot v2, flash encryption and the HMAC peripheral:

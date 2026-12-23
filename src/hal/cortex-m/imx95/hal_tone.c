@@ -9,8 +9,8 @@
  *
  * As src/hal/avr/hal_tone.c: one tone at a time, a new start retunes, zero
  * hertz or a stop drives the pin low. The timer's base is zero until
- * imx95-design.md question 17 is answered, and then every call answers
- * TFW_ERR_UNSUPPORTED without touching a register.
+ * docs/imx95/architecture.md question 17 is answered, and then every call
+ * answers TFW_ERR_UNSUPPORTED without touching a register.
  */
 #include <stdint.h>
 

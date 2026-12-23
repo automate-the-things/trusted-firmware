@@ -177,7 +177,7 @@ does, as it measured the OPTIGA's.
   SE052F half. On TrustZone-M (#15 options (a) and (b)) the driver sits in the
   secure world, so any SCP03 secret stays out of the non-secure image.
 - **The i.MX 95:** its key tier is the EdgeLock secure enclave
-  ([`imx95-design.md`](imx95-design.md)), not this element; the SE052F is for
+  ([`../imx95/architecture.md`](../imx95/architecture.md)), not this element; the SE052F is for
   the parts without one.
 
 ## 5. Onboarding on the bench host
