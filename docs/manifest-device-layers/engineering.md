@@ -14,8 +14,9 @@ project owns the claims.
 The layout is decided in [the claims-layout ADR](adr-claims-layout.md):
 version 3 of the claims set, below. Slices 1 to 4 are on main: an image built
 with `ALIAS_UCCS_V3=1` mints version 3, with `"fw"` and `"app"` as layers of
-their own and the root as oemid and hwmodel. Slice 5, the boot stage, waits
-for a decision. This page maps the row to the code and names what is left.
+their own and the root as oemid and hwmodel. Slice 5, the boot stage, and
+slice 6, the further layers, are left; each waits for its own decision. This
+page maps the row to the code and names what is left.
 
 ## What the evidence carries
 
@@ -130,5 +131,17 @@ test file.
   hand-off record the application reads, and its tests the board's boot unit
   test and the simulator round that reads the claim.
 - **Further layers** (requirement 5): which tiers and boards carry which
-  layers, each set still a fixed length per image.
+  layers, each set still a fixed length per image. This is slice 6: the
+  TrustZone secure side (`"s"`), the i.MX 95's M7 (`"m7"`) and the OP-TEE TA
+  (`"ta"`) as measured layers on the boards that have them, once it is decided
+  which board and tier carries which layer and what measures it. One pull
+  request per layer. Its first edit is the version-3 layer set in
+  `src/caps/uccs_v3.c`; its tests are a vector per new layer set in
+  `test/unit/test_uccs_v3.c` and the board's own test that the measurement is
+  the layer's.
 - **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1`, ESP-IDF and `HSM=1`.
+
+Slices 5 and 6 each wait for their own decision; neither waits on the other.
+The SPEC row becomes `shipped` only when requirements 1 to 6 all read done, in
+the pull request of whichever slice lands last. A decision that a layer is not
+in the row changes the SPEC row and the requirement first.
