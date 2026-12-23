@@ -15,7 +15,8 @@ This page maps the row to the code and names what finishes it. The wire layout
 is decided in the [ADR](adr-claims-layout.md) (owner ruling 2040). Slices 1 to
 4 are on main: an image built with `ALIAS_UCCS_V3=1` mints the version-3
 claims set, with `"fw"` and `"app"` as layers of their own and the root as
-oemid and hwmodel. Slice 5, the boot stage, waits on the owner (question 5).
+oemid and hwmodel. Slice 5, the boot stage, waits on the owner (question 5),
+and so does slice 6, the further layers (question 6).
 
 ## What versions 1 and 2 carry
 
@@ -151,11 +152,23 @@ what in the shipped versions 1 and 2 is this project's own format.
 
 Slices 2, 3 and 4 are done, without eat_profile, which lands when go-xkms#2933
 names the profile identifier; what each built is in
-[the plan](../plans/1555.md). Slice 5 is the one left.
+[the plan](../plans/1555.md). Slices 5 and 6 are left, and both wait on the
+owner; neither waits on the other.
 
 5. **Boot-stage measurement.** Files: the boot hand-off per platform
    (tfw-boot on AVR, layer 0 on the ESP32), only where question 5 is
    answered. First edit: the hand-off record the application reads. Test: the
    board's boot unit test and the simulator round that reads the claim.
 
-Last-slice is the one that flips the SPEC row to `shipped`.
+6. **Further layers.** The TrustZone secure side (`"s"`), the i.MX 95's M7
+   (`"m7"`) and the OP-TEE TA (`"ta"`) as measured layers on the boards that
+   have them, only where question 6 is answered: which board and tier carries
+   which layer, and what measures it. One PR per layer. First edit: the
+   version-3 layer set in `src/caps/uccs_v3.c`. Test: a vector per new layer
+   set in `test/unit/test_uccs_v3.c`, and the board's own test that the
+   measurement is the layer's.
+
+The SPEC row flips to `shipped` only when requirements 1 to 6 all read done:
+in the PR of whichever slice lands last, never with slice 5 while requirement
+5 is open. An owner decision that a layer is not in the row changes the SPEC
+row and the requirement here first.

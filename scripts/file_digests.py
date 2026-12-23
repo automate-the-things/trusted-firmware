@@ -10,10 +10,13 @@ command line, and a file is digested only where an option reads one
 after the first "=", as objcopy splits it, so a FILE holding "=" is that
 file), --add-gnu-debuglink and the symbol-list options (--strip-symbols=FILE
 and its kin), each as --opt=VALUE or --opt VALUE, a long option abbreviated
-as getopt_long takes it. A word that is no option (the program, a launcher,
-an operand), an option that writes a file (--dump-section) or one that takes
-no file is never digested, so an executable, an output or a word that only
-happens to name a file is no input. An @FILE's contents are further words,
+as getopt_long takes it. The words up to objcopy's own name (a launcher, its
+options and its "--") are the launcher's, and the argument of an option that
+reads no file is that option's, whatever it looks like (review #1682). A word
+that is no option (the program, a launcher, an operand), an option that
+writes a file (--dump-section) or one that takes no file is never digested,
+so an executable, an output or a word that only happens to name a file is no
+input. An @FILE's contents are further words,
 split as binutils splits them (libiberty's buildargv, review #1659 round
 13): white space separates words outside quotes, a single or double quote
 groups up to its partner, and a backslash takes the next character
@@ -24,6 +27,7 @@ A file an option names that cannot be read fails the run, as objcopy would.
 
 import hashlib
 import os
+import re
 import sys
 
 MAX_DEPTH = 8
@@ -34,12 +38,48 @@ SECTION_FILE_OPTS = ("add-section", "update-section")
 FILE_OPTS = ("add-gnu-debuglink", "strip-symbols", "strip-unneeded-symbols",
              "keep-symbols", "localize-symbols", "globalize-symbols",
              "keep-global-symbols", "weaken-symbols", "redefine-syms")
-# objcopy's own options that are a prefix of one above and read no file:
-# getopt_long takes an exact name before an abbreviation.
-EXACT_OTHER_OPTS = ("strip-symbol", "strip-unneeded-symbol", "strip-unneeded",
-                    "keep-symbol", "localize-symbol", "globalize-symbol",
-                    "keep-global-symbol", "weaken-symbol", "weaken",
-                    "redefine-sym")
+# objcopy's other long options (objcopy.c's copy_options): those that want an
+# argument, the next word when none is attached with "=", and those that take
+# none or only an attached one.
+ARG_OPTS = ("add-symbol", "adjust-section-vma", "adjust-start", "adjust-vma",
+            "alt-machine-code", "binary-architecture", "byte",
+            "change-addresses", "change-section-address", "change-section-lma",
+            "change-section-vma", "change-start", "dump-section",
+            "elf-stt-common", "file-alignment", "format", "gap-fill",
+            "globalize-symbol", "heap", "image-base", "input-format",
+            "input-target", "interleave-width", "keep-global-symbol",
+            "keep-section", "keep-section-symbols", "keep-symbol",
+            "localize-symbol",
+            "long-section-names", "only-section", "output-format",
+            "output-target", "pad-to", "plugin", "prefix-alloc-sections",
+            "prefix-sections", "prefix-symbols", "redefine-sym",
+            "remove-relocations", "remove-section", "rename-section",
+            "reverse-bytes", "section-alignment", "set-section-alignment",
+            "set-section-flags", "set-start", "srec-len", "stack",
+            "strip-symbol", "strip-unneeded-symbol", "subsystem", "target",
+            "verilog-data-width", "weaken-symbol")
+NO_ARG_OPTS = ("adjust-warnings", "change-leading-char", "change-warnings",
+               "compress-debug-sections", "debugging",
+               "decompress-debug-sections", "disable-deterministic-archives",
+               "discard-all", "discard-locals",
+               "enable-deterministic-archives", "extract-dwo",
+               "extract-symbol", "help", "impure", "info", "interleave",
+               "keep-file-symbols", "localize-hidden",
+               "merge-notes", "no-adjust-warnings", "no-change-warnings",
+               "no-merge-notes", "only-keep-debug", "preserve-dates", "pure",
+               "readonly-text", "remove-leading-char", "srec-forceS3",
+               "strip-all", "strip-debug", "strip-dwo",
+               "strip-section-headers", "strip-unneeded", "verbose", "version",
+               "weaken", "wildcard", "writable-text")
+# objcopy's short options that want an argument, the rest of the word or the
+# next one.
+SHORT_ARG_OPTS = "bdijsBFGIKLNORW"
+# env's options that want an argument, as mk/firmware.mk's TOOL_DIGESTS
+# follows them (it refuses -C and -S).
+ENV_ARG_OPTS = ("--unset", "--argv0")
+ENV_SHORT_ARG_OPTS = "ua"
+# objcopy by name, bare, prefixed with its target or suffixed with its version.
+OBJCOPY_NAME = re.compile(r"(.*-)?objcopy(-?[0-9.]+)?(\.exe)?")
 
 
 def buildargv(text):
@@ -110,10 +150,52 @@ def expand(words, out, depth=0):
 
 
 def _option(name):
-    """The option a long option name selects: SECTION_FILE_OPTS' or
-    FILE_OPTS' entry, or None for one that reads no file."""
-    if name in EXACT_OTHER_OPTS:
-        return None
+    """The long option a name selects, exact or abbreviated as getopt_long
+    takes it, or None. Of the options an abbreviation could be, one that
+    reads a file comes first, so a file is never passed over in silence."""
+    opts = SECTION_FILE_OPTS + FILE_OPTS + ARG_OPTS + NO_ARG_OPTS
+    if name in opts:
+        return name
+    for opt in opts:
+        if name and opt.startswith(name):
+            return opt
+    return None
+
+
+def _wants_next(word, letters):
+    """Whether a word of short options takes the next word as an argument:
+    its first letter that wants one is its last."""
+    for i, c in enumerate(word[1:], 2):
+        if c in letters:
+            return i == len(word)
+    return False
+
+
+def after_program(words):
+    """The words objcopy itself is given: those after its name. env's
+    options, "--" and assignments are followed to the command it runs; behind
+    any other launcher the program is the first word named objcopy, and where
+    none is, the command is a wrapper that passes its words on. A list that
+    starts with an option or an @FILE names no program."""
+    i, n = 0, len(words)
+    while i < n and os.path.basename(words[i]) == "env":
+        i += 1
+        while i < n and words[i].startswith("-") and words[i] != "--":
+            w = words[i]
+            i += 1
+            if w in ENV_ARG_OPTS or (not w.startswith("--")
+                                     and _wants_next(w, ENV_SHORT_ARG_OPTS)):
+                i += 1
+        if i < n and words[i] == "--":
+            i += 1
+        while i < n and "=" in words[i]:
+            i += 1
+    if i >= n or words[i][:1] in ("-", "@"):
+        return words[i:]
+    for j in range(i, n):
+        if OBJCOPY_NAME.fullmatch(os.path.basename(words[j])) and "=" not in words[j]:
+            return words[j + 1:]
+    return words[i + 1:]
     opts = SECTION_FILE_OPTS + FILE_OPTS
     if name in opts:
         return name
@@ -127,7 +209,7 @@ def digests(words, out=None):
     """The (digest, path) of each response file and each file an objcopy
     option among the words reads, in the order objcopy meets them."""
     out = [] if out is None else out
-    flat = expand(words, out)
+    flat = expand(after_program(words), out)
     i = 0
     while i < len(flat):
         w = flat[i]
@@ -135,10 +217,15 @@ def digests(words, out=None):
         if w == "--":
             break
         if not w.startswith("--"):
+            if w.startswith("-") and _wants_next(w, SHORT_ARG_OPTS):
+                i += 1
             continue
         name, eq, value = w[2:].partition("=")
         opt = _option(name)
-        if opt is None:
+        if opt is None or opt in NO_ARG_OPTS:
+            continue
+        if opt in ARG_OPTS:
+            i += 0 if eq else 1
             continue
         if not eq:
             if i >= len(flat):

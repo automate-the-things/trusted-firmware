@@ -867,6 +867,8 @@ endef
 # review #1659 round 14): an @FILE and the file of each option that reads one
 # (--add-section and --update-section NAME=FILE, FILE after the first "=";
 # --strip-symbols=FILE and its kin; either as --opt=VALUE or --opt VALUE).
+# The words are WORDS' after objcopy's own name, past a launcher and its "--",
+# and the argument of an option that reads no file is no option (review #1682).
 # A word that is no option (the program, a launcher, an operand), the file an
 # option writes (--dump-section) and a value that is no file are never
 # digested, so neither an executable path nor an earlier output is an input.

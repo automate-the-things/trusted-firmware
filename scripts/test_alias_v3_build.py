@@ -975,6 +975,25 @@ class AliasV3BuildTest(unittest.TestCase):
         self.assertNotEqual(seen[0], seen[1], "an edited --add-section file left the old conversion")
         self.assertNotEqual(seen[1], seen[2], "an edited response file left the old conversion")
 
+    def test_the_hex_follows_a_file_behind_a_launchers_terminator(self):
+        # Review #1682: "env -- objcopy" ended the option scan at env's "--",
+        # so an edited payload left the old conversion.
+        data = os.path.join(self.build, "extra.bin")
+        args = ("ARCH_OBJCOPY=env -- " + shutil.which("avr-objcopy"),
+                "FW_HEX_FLAGS=-O ihex -R .eeprom --add-section .tfwx=%s "
+                "--set-section-flags .tfwx=alloc,load,contents "
+                "--change-section-address .tfwx=0xff00" % data)
+        hex_path = os.path.join(self._make("firmware-dir", _BOARD).stdout.strip(),
+                                "trusted-firmware.hex")
+        seen = []
+        for body in ("one", "two"):
+            with open(data, "w") as f:
+                f.write(body)
+            self._make("firmware", _BOARD, *args)
+            with open(hex_path) as f:
+                seen.append(f.read())
+        self.assertNotEqual(seen[0], seen[1], "an edited payload left the old conversion")
+
     def test_the_hex_follows_a_quoted_file_in_a_response_file(self):
         # Review #1659 round 13: objcopy splits an @FILE's text as binutils
         # does, quotes and backslashes included, so a payload whose name
