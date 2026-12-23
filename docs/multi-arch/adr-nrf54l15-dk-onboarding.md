@@ -1,20 +1,21 @@
 # ADR: onboarding the Nordic nRF54L15-DK
 
-> **Status: PROPOSED** · Issue: #129 · SPEC row: `nrf54l15` (in progress)
-> · Related: ADR #14 ([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md)),
-> ADR #15 ([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)),
-> the board profile [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md)
-> · Scope: trusted-firmware only · Last verified: 2026-12-23
->
-> Documentation only (owner, queue item 26: each arrived board gets one
-> docs-only onboarding ADR; AVR-first is lifted for no board). This ADR changes
-> no code, build file, board id or board profile, and the board's firmware
-> features stay behind the AVR dev-complete gate (#7). It decides nothing the
-> owner has not ruled: every choice is an open question below.
+> **Status: NORMATIVE** · Scope: trusted-firmware only · Last verified: 2026-12-23
+
+Decision status: PROPOSED. Issue: #129. SPEC row: `nrf54l15` (in progress).
+Related: ADR #14 ([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md)),
+ADR #15 ([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)),
+the board profile [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md).
+
+Documentation only: each board on the bench gets one docs-only onboarding
+ADR, and AVR-first is lifted for no board. This ADR changes no code, build
+file, board id or board profile, and the board's firmware features stay behind
+the AVR dev-complete gate (#7). It decides nothing the owner has not decided:
+every choice is an open question below.
 
 ## The question
 
-The nRF54L15-DK has arrived on the bench host. Before any port, the project needs a
+The nRF54L15-DK is on the bench host. Before any port, the project needs a
 record of:
 
 1. what the board is for here, and which SPEC row it serves;
@@ -113,9 +114,9 @@ Both are ACCEPTED; this ADR does not amend them.
   nRF54L15 machine; the M33 CI target in #14 is `mps2-an505` (decision 3).
   Whether this board waits behind the STM32H5 is #14 open question 10 and
   open question 1 below.
-- **ADR #15** decides (b1) for the M33, the nRF54L15 included (ruling 1024):
+- **ADR #15** decides (b1) for the M33, the nRF54L15 included:
   TF-M Profile Medium with our DICE layer as an Application RoT partition.
-  Ruling 935 closed #15 open question 2: no vendor secure world, so upstream
+  #15 open question 2 is closed: no vendor secure world, so upstream
   TF-M and not Nordic's build of it. With no upstream port for this part, (b1)
   needs one; which boards TF-M v2.3.1 has a port for is tracked in row #608.
   The KMU plus CRACEN claim (a key hidden from secure code) bears on #15 open
@@ -123,7 +124,7 @@ Both are ACCEPTED; this ADR does not amend them.
 
 ## 4. Onboarding on the bench host
 
-Owner ruling m346/m347: every dev board on the bench host is ours to read
+Every dev board on the bench host is ours to read
 and write, on one condition, a factory record that can restore the board. This
 ADR's onboarding is the record only.
 
@@ -158,7 +159,7 @@ None is decided here.
    requires to be unconditional.
 4. **DeviceID key.** KMU-held and not CDI-derived (the element-tier precedent),
    or CDI-derived? And a crypto tier value for it (ADR #15 open question 5).
-5. **Secure world.** Closed by ADR #15 (rulings 935 and 1024): upstream TF-M
+5. **Secure world.** Closed by ADR #15 and [`adr-mcu-dice-attestation.md`](adr-mcu-dice-attestation.md): upstream TF-M
    with our DICE partition, no vendor build.
 6. **Transport.** The board has no Ethernet. Serial over the J-Link OB, a radio,
    or an Ethernet add-on, for enrollment through go-xkms?

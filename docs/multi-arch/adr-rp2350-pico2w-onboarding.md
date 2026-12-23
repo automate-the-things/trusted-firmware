@@ -1,16 +1,17 @@
 # ADR: onboarding the Raspberry Pi Pico 2 W (RP2350)
 
-> **Status: PROPOSED** · Issue: #128 (owner queue item 26) · SPEC rows: `rp2350`
-> (in progress), `cortex-m` (in progress) · Related: ADR #14
-> ([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md)),
-> ADR #15 ([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)),
-> the board page [`../boards/rp2350-pico2w.md`](../boards/rp2350-pico2w.md) ·
-> Scope: trusted-firmware only · Last verified: 2026-12-23
->
-> Documentation only. This ADR changes no code, build file, board profile,
-> board id or SPEC status. The owner ruled (queue item 26) that each arrived
-> board gets one docs-only onboarding ADR. Nothing here is decided until the
-> owner accepts it; every choice is an open question below.
+> **Status: NORMATIVE** · Scope: trusted-firmware only · Last verified: 2026-12-23
+
+Decision status: PROPOSED. Issue: #128. SPEC rows: `rp2350` (in progress),
+`cortex-m` (in progress). Related: ADR #14
+([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md)),
+ADR #15 ([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)),
+the board page [`../boards/rp2350-pico2w.md`](../boards/rp2350-pico2w.md).
+
+Documentation only. This ADR changes no code, build file, board profile,
+board id or SPEC status. Each board on the bench gets one docs-only
+onboarding ADR. Nothing here is decided until the owner accepts it; every
+choice is an open question below.
 
 Documents cited:
 
@@ -50,7 +51,7 @@ up on the bench host without changing the device irreversibly.
   on-board probe, a Micro-USB port to the RP2350's USB controller, and **no
   Ethernet**: Wi-Fi and Bluetooth through a CYW43439 on SPI.
 - **The gate.** The AVR dev-complete gate (#7) is lifted for the RP2350 (Pico
-  2 W) by a separate owner ruling, as the SPEC row `rp2350` records; this ADR
+  2 W) by the owner, as the SPEC row `rp2350` records; this ADR
   does not lift it.
 - **Ownership** (CLAUDE.md, L1/L2). This project owns the firmware and on-device
   key handling. DICE ASN.1, certificate profiles and attestation verification are
