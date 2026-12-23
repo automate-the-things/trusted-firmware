@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The tamper-response engine's port on mps2 (docs/hsm-self-defence/
- * m7-design.md slice 3): the loop on QEMU's mps2-an505, where the board's own
+ * engineering.md slice 3): the loop on QEMU's mps2-an505, where the board's own
  * I/O stands in for the M7's lines and outputs.
  *
  *   sense   push button 0 is S1 (tamper pin), button 1 is S5 (hot-plug).

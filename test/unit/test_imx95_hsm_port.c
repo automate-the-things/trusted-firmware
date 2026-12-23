@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The i.MX 95 port's A1 and A2 (src/hal/cortex-m/imx95/hsm_port.c;
- * docs/hsm-self-defence/m7-design.md section 7, slice 5) against the register
+ * docs/hsm-self-defence/engineering.md, slice 5) against the register
  * model's MU and shared memory: the SCMI bytes each action leaves there, the
  * statuses it reports, and the board's own port, whose ids are all zero until
  * docs/multi-arch/imx95-design.md question 21, answering unsupported with
