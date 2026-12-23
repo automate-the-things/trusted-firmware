@@ -127,7 +127,7 @@ renumbered (ADR). The bootloader owns the transitions marked
 | `STAGED` | every byte arrived; nothing verified | the application's gate → `VERIFIED` or `FAILED` |
 | `VERIFIED` | trailer, board id, floor, measurement, signature and, where verified, the manifest passed the gate | `OTA_ACTIVATE` → `PENDING` |
 | `PENDING` | to be tried at the next reset | boot: copy or swap, evaluate → `TRIAL`, or roll back → `FAILED` |
-| `TRIAL` | running once, not confirmed; the trial deadline and the watchdog are armed | `OTA_CONFIRM` → `CONFIRMED`; **any** reset → boot rolls back → `FAILED` |
+| `TRIAL` | running once, not confirmed; the trial deadline and the watchdog are armed | `OTA_CONFIRM` writes a signed confirm request; at the next reset the boot verifies it → `CONFIRMED`; a reset without a valid request → boot rolls back → `FAILED` |
 | `CONFIRMED` | confirmed by the control plane; the floor not yet advanced | boot, next reset: floor := version → `GOOD`; `OTA_BEGIN` is refused until then |
 | `GOOD` | the image the device boots | replaced when another image confirms |
 | `FAILED` | refused, or the trial ended unconfirmed; the failed measurement is not kept in the platform block | overwritten by the next `OTA_BEGIN` |
@@ -147,9 +147,10 @@ application: init OK, tfw_app_after_update OK ─► connect, attest, wait
              tfw_app_after_update refused ─► reset at once (a failed trial)
              init refused, or the descriptor failed its checks ─► reset at
              once (a failed trial; tfw_app_after_update is not asked)
-             ─OTA_CONFIRM─► CONFIRMED, signature recorded; the deadline
+             ─OTA_CONFIRM─► confirm request with its signature; the deadline
              still runs (deadline expired ─► reset, confirmed or not)
-boot:        TRIAL at reset ─► swap back, FAILED, flags: fell back
+boot:        TRIAL at reset, valid request ─► CONFIRMED
+             TRIAL at reset, no valid request ─► swap back, FAILED, flags: fell back
              CONFIRMED at reset ─► floor := version, GOOD, then anything PENDING
 ```
 
