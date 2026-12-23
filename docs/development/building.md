@@ -1,6 +1,7 @@
 # Building and testing
 
 > **Status: NORMATIVE** · Scope: the build system · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Nothing here requires an AVR toolchain on your machine. `make docker-build`
 produces the devcontainer with all of it, and every other target runs inside it.

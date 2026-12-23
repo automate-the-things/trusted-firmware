@@ -1,6 +1,7 @@
 # ADR: application pin reservation
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: PROPOSED. Nothing in the code changes until the owner rules.
 Every decision below is a recommendation with its alternatives. The open

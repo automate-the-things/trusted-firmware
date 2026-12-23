@@ -1,6 +1,7 @@
 # Coverage
 
 > **Status: NORMATIVE** · Scope: `make coverage`, `mk/host.mk`, `mk/go.mk` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 ```sh
 make coverage          # runs the host and boot suites instrumented, enforces the floor
