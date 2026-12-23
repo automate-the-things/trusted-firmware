@@ -4,9 +4,8 @@
 
 SPEC row: `imx95`. The board is `boards/frdm-imx95-m7/`.
 
-The read-only factory record of one bench FRDM-IMX95-PRO under CA ruling 583:
-these boards become the HA HSM cluster, so nothing on them is programmed,
-fused, closed or written without the owner. The Company Agent's capture holds
+The read-only factory record of one bench FRDM-IMX95-PRO. These boards become the HA HSM cluster, so nothing on them is programmed,
+fused, closed or written without the owner. A separate factory capture holds
 the lifecycle, the SRK fuses, OP-TEE and the console baud; this record adds
 the reads that capture does not hold and checks the lifecycle against it. The record files stay on the bench host; their SHA-256
 sums are listed at the end. No serial number, UID, ECID, MAC or eMMC CID is
@@ -105,7 +104,7 @@ lifecycle read, and the first and last reads are identical.
 
 ## Cortex-M7 image in RAM, console capture
 
-Row 428 follow-on (ruling 625 (3)). The board has no Ethernet cable; every
+The board has no Ethernet cable; every
 step runs over the four-port USB-UART bridge on the board's debug USB (J22).
 Ports are named here by role, never by device path. Bridge ports 0 to 3 are
 the USB interfaces 0, 2, 4 and 6 of the Consoles row above.
@@ -210,10 +209,9 @@ Before the next `lm` command, confirm which LM its argument names
 Our image's console output is not captured: no RAM-only loader exists on
 this board as configured.
 
-## imx-boot with our M7 image (ruling 644)
+## imx-boot with our M7 image
 
-Tenant Agent ruling 644 (1): the board is a dev board with full write access
-(owner 10-16); load the M7 image the non-volatile way, in the boot container
+The owner gives this board full write access as a dev board. Load the M7 image the non-volatile way, in the boot container
 (imx-boot) that the System Manager boots LM1 from.
 
 Plan, in order:
@@ -232,7 +230,7 @@ Plan, in order:
 4. `reboot` from the A55 console; capture port 2 (the M7 console) for our
    banner and port 0 for U-Boot.
 
-Recovery path, stated before any write (ruling 644 (1)): restore the backup
+Recovery path, stated before any write: restore the backup
 from the A55 Linux; if the board does not boot, uuu over USB serial
 download, which needs the owner to set SW4.
 

@@ -131,9 +131,9 @@ them only by hash or by "no line differs".
 ## Out of scope
 
 - **eFuse burns** of any kind, and no `espefuse` command but `summary`.
-- **Enabling secure boot v2 or flash encryption**: each burns eFuses
-  (CA 583), and so does the UDS the `hmac-p256` tier needs.
-- **`erase-flash`** (CA 583): only the region in step 2 is erased.
+- **Enabling secure boot v2 or flash encryption**: each burns eFuses,
+  and so does the UDS the `hmac-p256` tier needs.
+- **`erase-flash`**: only the region in step 2 is erased.
 - **Owner-only steps**: the eFuse work above and any step the bench record
   leaves to the owner. Putting a board back on its factory image is the
   bench record's "Restore", not this procedure.

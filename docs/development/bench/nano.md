@@ -4,7 +4,7 @@
 
 SPEC row: `ethernet-transport` (#7, item 79). The board is `boards/atmega328p/`.
 
-The factory record for the bench Nano (CA m346). It holds what the board gives without an ISP programmer, which is
+The factory record for the bench Nano. It holds what the board gives without an ISP programmer, which is
 not enough. The record is finished, and the first write made, only once the
 USBasp is on the Nano's ICSP header ([the Nano, next](../isp-route.md#the-nano-next)).
 Nothing has been written to the Nano.
@@ -153,6 +153,5 @@ questions for the owner are in [the ISP route](../isp-route.md#the-bench-change-
 **tfw-boot on this board, once the ISP read works.** `BOOT_SUPPORTED` in
 `mk/boot.mk` has one 328P row, `atmega328p:atecc608a:atecc608a:atecc608a:0:0`,
 which needs the ATECC608C. The soft row is 4030 bytes over the 4 KB section and
-is not a row. Under CA m435 (the element is never required) and the owner's
-ruling that the 328P is element-only, no tfw-boot build for this board
-can be flashed here.
+is not a row. The element is never required, and the 328P's tfw-boot is
+element-only, so no tfw-boot build for this board can be flashed here.
