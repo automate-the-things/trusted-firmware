@@ -1,6 +1,6 @@
 # Boards — engineering
 
-> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-10-20
+> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-12-23
 
 How the `boards` row of [SPEC.md](../SPEC.md) is held true on `main`. The rules
 for writing a board are in [adding-a-board.md](adding-a-board.md); the ids are in
@@ -33,11 +33,13 @@ compiler, and fails when any of these is false:
   `boardid.go`'s `Family()` ranges agree range for range, checked the same way.
 - A board with a budget names its part, and the part is one the check knows.
   `PARTS` in the script holds each part's flash, SRAM, SRAM start, EEPROM and
-  boot section, each row citing its data sheet.
+  boot section, and where they apply its flash start and the end of its boot
+  region, each row citing its data sheet.
 - Every budget is at most its total. `FLASH_TOTAL`, `RAM_TOTAL`,
   `TFW_FLASH_TOTAL` and `TFW_EEPROM_SIZE` are the part's.
 - On a part with a boot section, `RAM_END` is the last SRAM address,
-  `BOOT_BASE + BOOT_SECTION` is the top of flash, and `BOOT_BASE` is
+  `BOOT_BASE + BOOT_SECTION` is the end of the part's boot region where
+  `PARTS` gives one, else the top of flash, and `BOOT_BASE` is
   `TFW_BOOT_REGION_BASE`.
 - On a part with no boot section, `BOARD_TIERS` is exactly `none`, and
   `profile.mk` states no boot geometry. No `BOOT_SUPPORTED` row in
