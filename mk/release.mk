@@ -9,6 +9,11 @@ REL_DIR := $(BUILD_DIR)/release
 # variants of one board and tier, or a v3 and a v1 image, never publish to one path
 # (review #1645 round 7). mk/suit.mk's SUIT_OUT is the same name.
 REL_NAME := $(BOARD)-$(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3-$(FW_VARIANT),$(CRYPTO))
+# Each publication names the make that made it (review #1686): REL_MAKE_ID, drawn once per
+# make, is what provenance-one writes to REL_PUBLISHER under the release name's lock, and
+# mk/suit.mk's signing steps sign the published .bin only while that file names their make.
+REL_MAKE_ID   := $(shell od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+REL_PUBLISHER := $(REL_DIR)/.$(REL_NAME).publisher
 
 ## provenance: record what each image is, so a verifier has a golden measurement
 provenance:
@@ -145,12 +150,15 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# Each source and destination is its own quoted argument to the checks
 	@# and the permission step, never a pair split at a character a release
 	@# path can hold (review #1659: REL_DIR=/srv/releases:nightly).
-	@# Run for a signing step (mk/suit.mk's REL_SIGN_KEEP, review #1659 round
-	@# 13), it copies the .bin it published to the step's own name while it
-	@# still holds the release name's lock: the step signs those bytes, never
-	@# an image read again from a HEX another build may have replaced since.
-	@# Each copy is a new file renamed over the step's name (review #1659
-	@# round 14), so a symbolic link there is replaced, never written through.
+	@# Under the lock, after the pair, it names this make as the publisher
+	@# (REL_PUBLISHER: REL_MAKE_ID and the .bin's SHA-256, its fwhash_sha256;
+	@# review #1686): mk/suit.mk's signing steps sign the published .bin only
+	@# while it names their make and the .bin's digest, never an
+	@# image read again from a HEX another build may have replaced since, and
+	@# nothing is copied for them. The publisher file is removed before the
+	@# old manifest and written last, as a new file renamed over its name, so
+	@# a run that fails or is killed between the renames names no publisher,
+	@# and a symbolic link there is replaced, never written through.
 	@# Every reading is taken from one snapshot of the ELF and the HEX (review
 	@# #1659 round 14): a version 1 or 2 build holds no image lock, so another
 	@# build of this image directory can replace either file between two
@@ -158,8 +166,8 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# file changed while they were made and the HEX is not older than the
 	@# ELF (one build's make writes the HEX after the ELF it converts).
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
-	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); src=$$(mktemp -d "$$rel.src.XXXXXX"); \
-	 trap 'rm -f "$$tb" "$$tj"; rm -rf "$$src"' EXIT; \
+	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); tp=$$(mktemp "$$rel.pub.XXXXXX"); src=$$(mktemp -d "$$rel.src.XXXXXX"); \
+	 trap 'rm -f "$$tb" "$$tj" "$$tp"; rm -rf "$$src"' EXIT; \
 	 st() { stat -L -c '%d:%i:%s:%y:%z' -- "$$1"; }; \
 	 e0=$$(st $(TARGET).elf) && h0=$$(st $(TARGET).hex) || { echo "provenance: cannot read $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
 	 cp -- $(TARGET).elf "$$src/$(notdir $(TARGET)).elf" && cp -- $(TARGET).hex "$$src/$(notdir $(TARGET)).hex" || { echo "provenance: cannot copy $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
@@ -221,9 +229,9 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 keepmode() { if [ -e "$$2" ]; then chmod --reference="$$2" "$$1"; else chmod "$$m" "$$1"; fi; }; \
 	 regular "$$rel.bin"; regular "$$rel.json"; \
 	 keepmode "$$tb" "$$rel.bin"; keepmode "$$tj" "$$rel.json"; \
-	 rm -f "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"$(foreach k,$(REL_SIGN_KEEP),; \
-	 tk=$$(mktemp '$(k).XXXXXX') && cp -f "$$rel.bin" "$$tk" && mv -fT "$$tk" '$(k)' || \
-	   { rm -f "$$tk"; $(SUIT_SIGN_DROP); echo "provenance: cannot keep the image for signing at $(k)"; exit 1; })
+	 [ -n '$(REL_MAKE_ID)' ] || { echo "provenance: this make drew no REL_MAKE_ID: nothing published"; exit 1; }; \
+	 rm -f "$(REL_PUBLISHER)" "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"; \
+	 printf '%s %s\n' '$(REL_MAKE_ID)' "$$fwhash" > "$$tp"; mv -fT "$$tp" "$(REL_PUBLISHER)"
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
 
