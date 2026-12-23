@@ -654,19 +654,33 @@ ALIAS_V3_LOCKED_MAKE = TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts
   '$(ALIAS_V3_LOCK)' $(MAKE) --no-print-directory
 ifneq ($(TFW_ALIAS_V3_LOCKED),$(ALIAS_V3_LOCK))
 ALIAS_V3_OUTER := 1
-.PHONY: firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs alias-v3-release-goals
+.PHONY: firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs
 # The release goals asked for on the command line (provenance-one and the
 # signing steps of mk/suit.mk) run in one make under the lock (review #1685),
-# never one make each: provenance-one runs once there and keeps the image
-# each step signs, so `make provenance-one suit-tbs` publishes once and the
-# step signs that publication, never a second one a make of its own ran.
-ALIAS_V3_REL_GOALS := $(filter provenance-one suit-tbs image-tbs,$(MAKECMDGOALS))
+# never one make each: provenance-one runs once there, so `make
+# provenance-one suit-tbs` publishes once and the step signs that
+# publication, never a second one a make of its own ran. The first of them
+# asked for runs that make with all of them, in the order asked for; the
+# others wait for it and run nothing of their own, so no goal is added that
+# was not asked for (review #1686). Since they run together, they must be
+# asked for together: a goal between two of them (`make provenance-one
+# verify-vendor suit-tbs`) would run after both, so such a make is refused
+# before anything runs (review #1686).
+ALIAS_V3_REL := provenance-one suit-tbs image-tbs
+alias_v3_from_rel = $(if $(1),$(if $(filter $(ALIAS_V3_REL),$(firstword $(1))),$(1),$(call alias_v3_from_rel,$(wordlist 2,$(words $(1)),$(1)))))
+alias_v3_rev      = $(if $(1),$(call alias_v3_rev,$(wordlist 2,$(words $(1)),$(1))) $(firstword $(1)))
+alias_v3_uniq     = $(if $(1),$(firstword $(1)) $(call alias_v3_uniq,$(filter-out $(firstword $(1)),$(1))))
+ALIAS_V3_REL_SPAN  := $(call alias_v3_rev,$(call alias_v3_from_rel,$(call alias_v3_rev,$(call alias_v3_from_rel,$(MAKECMDGOALS)))))
+ifneq ($(filter-out $(ALIAS_V3_REL),$(ALIAS_V3_REL_SPAN)),)
+$(error ALIAS_UCCS_V3=1: the release goals $(ALIAS_V3_REL) run together in one make under the image directory's lock, so they are asked for next to one another; "$(strip $(ALIAS_V3_REL_SPAN))" has $(filter-out $(ALIAS_V3_REL),$(ALIAS_V3_REL_SPAN)) between them: run that as two makes)
+endif
+ALIAS_V3_REL_GOALS := $(strip $(call alias_v3_uniq,$(filter $(ALIAS_V3_REL),$(MAKECMDGOALS))))
 $(filter-out $(ALIAS_V3_REL_GOALS),firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs):
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 ifneq ($(ALIAS_V3_REL_GOALS),)
-$(ALIAS_V3_REL_GOALS): alias-v3-release-goals ;
-alias-v3-release-goals:
+$(firstword $(ALIAS_V3_REL_GOALS)):
 	@$(ALIAS_V3_LOCKED_MAKE) $(ALIAS_V3_REL_GOALS)
+$(wordlist 2,$(words $(ALIAS_V3_REL_GOALS)),$(ALIAS_V3_REL_GOALS)): $(firstword $(ALIAS_V3_REL_GOALS)) ;
 endif
 $(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) firmware
@@ -1162,9 +1176,11 @@ endif
 # (review #1659 round 14): on a board with a tfw-boot row (mk/boot.mk's
 # BOOT_SUPPORTED) the slot less its last TFW_BOOT_TRAILER_LEN bytes, the
 # trailer (include/tfw/boot.h: TFW_BOOT_TRAILER_ADDR, TFW_BOOT_MAX_IMAGE_LEN),
-# read from the header that defines it; elsewhere FWHASH_SIZE.
+# read from the header that defines it; elsewhere FWHASH_SIZE. Under TFM_NS=1
+# TF-M's BL2 boots the image, not tfw-boot, so it has no trailer and fills
+# all of FWHASH_SIZE (review #1682).
 BOOT_TRAILER_LEN = $(shell sed -n 's/^\#define TFW_BOOT_TRAILER_LEN[[:space:]]*\([0-9][0-9]*\)u$$/\1/p' include/tfw/boot.h)
-FW_SLOT_TRAILER  = $(if $(filter $(BOARD):%,$(BOOT_SUPPORTED)),$(or $(BOOT_TRAILER_LEN),$(error include/tfw/boot.h names no TFW_BOOT_TRAILER_LEN)),0)
+FW_SLOT_TRAILER  = $(if $(and $(filter-out 1,$(TFM_NS)),$(filter $(BOARD):%,$(BOOT_SUPPORTED))),$(or $(BOOT_TRAILER_LEN),$(error include/tfw/boot.h names no TFW_BOOT_TRAILER_LEN)),0)
 FW_SLOT_SIZE     = $(shell echo $$(( $(FWHASH_SIZE) - $(FW_SLOT_TRAILER) )))
 ifeq ($(ALIAS_V3_OUTER),)
 # Each reading is checked on its own, and a size tool that fails fails it
@@ -1184,31 +1200,31 @@ ifeq ($(ALIAS_V3_OUTER),)
 # and tfw-boot measures, gap and padding included. The ELF's text + data is
 # held to it too, so a section the conversion drops still counts; the figure
 # printed is the larger of the two.
-# In a make asked for flash on Cortex-M, the image fwhash.py read is kept
-# for flash to program (CM_HELD_IMAGE, review #1685), written to a file of
-# its own, held to the length it reported, and renamed to its name only when
-# every check passed: a size-check that fails keeps nothing.
+# SIZE_CHECK_RUN is the check as one shell command: size-check runs it, and
+# the Cortex-M flash recipe runs it too (mk/arch/cortex-m.mk's cm_write_held,
+# review #1686), with $(1) a file in that recipe's own directory: fwhash.py
+# writes the image it read there, held to the length it reported, and the
+# recipe programs those bytes, never the HEX read again.
+SIZE_CHECK_RUN = set -o pipefail; \
+ img=$$(python3 -B scripts/fwhash.py --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) $(if $(1),--write-image "$(1)") $(TARGET).hex) || \
+   { echo "size-check: $(TARGET).hex does not fit the application slot of $(BOARD)"; exit 1; }; \
+ set -- $$img; hexlen=$${2-}; \
+ case "$$hexlen" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $(TARGET).hex"; exit 1;; esac; \
+ $(if $(1),[ "$$(stat -c %s "$(1)")" = "$$hexlen" ] || { echo "size-check: the image fwhash.py wrote is not the $$hexlen bytes it reported"; exit 1; };) \
+ flash=$$($(call SIZE_FLASH_USED,$(TARGET).elf)) || flash=; \
+ ram=$$($(call ARCH_RAM_USED,$(TARGET).elf)) || ram=; \
+ case "$$flash" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $(TARGET).elf"; exit 1;; esac; \
+ case "$$ram" in ''|*[!0-9]*) echo "size-check: cannot measure the RAM of $(TARGET).elf"; exit 1;; esac; \
+ if [ "$$hexlen" -gt "$$flash" ]; then flash=$$hexlen; fi; \
+ printf '%-12s flash %6s / %-6s (%2d%% of part)   ram %5s / %-5s (%2d%% of part)\n' \
+   "$(BOARD)" "$$flash" "$(FLASH_BUDGET)" "$$((100*flash/$(FLASH_TOTAL)))" \
+   "$$ram" "$(RAM_BUDGET)" "$$((100*ram/$(RAM_TOTAL)))"; \
+ fail=0; \
+ if [ "$$flash" -gt "$(FLASH_BUDGET)" ]; then echo "FLASH BUDGET EXCEEDED for $(BOARD)"; fail=1; fi; \
+ if [ "$$ram"   -gt "$(RAM_BUDGET)"   ]; then echo "RAM BUDGET EXCEEDED for $(BOARD)";   fail=1; fi; \
+ exit $$fail
 size-check: $(TARGET).elf $(TARGET).hex
-	@set -o pipefail; \
-	 $(if $(CM_HELD_IMAGE),th=$$(mktemp '$(CM_HELD_IMAGE).XXXXXX') || exit 1; trap 'rm -f "$$th"' EXIT;) \
-	 img=$$(python3 -B scripts/fwhash.py --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) $(if $(CM_HELD_IMAGE),--write-image "$$th") $(TARGET).hex) || \
-	   { echo "size-check: $(TARGET).hex does not fit the application slot of $(BOARD)"; exit 1; }; \
-	 set -- $$img; hexlen=$${2-}; \
-	 case "$$hexlen" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $(TARGET).hex"; exit 1;; esac; \
-	 $(if $(CM_HELD_IMAGE),[ "$$(stat -c %s "$$th")" = "$$hexlen" ] || { echo "size-check: the image fwhash.py wrote is not the $$hexlen bytes it reported"; exit 1; };) \
-	 flash=$$($(call SIZE_FLASH_USED,$<)) || flash=; \
-	 ram=$$($(call ARCH_RAM_USED,$<)) || ram=; \
-	 case "$$flash" in ''|*[!0-9]*) echo "size-check: cannot measure the flash of $<"; exit 1;; esac; \
-	 case "$$ram" in ''|*[!0-9]*) echo "size-check: cannot measure the RAM of $<"; exit 1;; esac; \
-	 if [ "$$hexlen" -gt "$$flash" ]; then flash=$$hexlen; fi; \
-	 printf '%-12s flash %6s / %-6s (%2d%% of part)   ram %5s / %-5s (%2d%% of part)\n' \
-	   "$(BOARD)" "$$flash" "$(FLASH_BUDGET)" "$$((100*flash/$(FLASH_TOTAL)))" \
-	   "$$ram" "$(RAM_BUDGET)" "$$((100*ram/$(RAM_TOTAL)))"; \
-	 fail=0; \
-	 if [ "$$flash" -gt "$(FLASH_BUDGET)" ]; then echo "FLASH BUDGET EXCEEDED for $(BOARD)"; fail=1; fi; \
-	 if [ "$$ram"   -gt "$(RAM_BUDGET)"   ]; then echo "RAM BUDGET EXCEEDED for $(BOARD)";   fail=1; fi; \
-	 $(if $(CM_HELD_IMAGE),[ "$$fail" != 0 ] || mv -fT "$$th" '$(CM_HELD_IMAGE)' || exit 1;) \
-	 exit $$fail
+	@$(call SIZE_CHECK_RUN,)
 endif
 endif
 
@@ -1225,9 +1241,10 @@ reproducible-check:
 # run size-check first (review #1645 round 6): an image over its board's
 # budget is neither programmed nor published.
 ifeq ($(ALIAS_V3_OUTER),)
-# On Cortex-M, flash programs the image its size-check held (CM_HELD_IMAGE,
-# mk/arch/cortex-m.mk, review #1685), never the HEX read again.
-flash: CM_FLASH_HELD = $(CM_HELD_IMAGE)
+# On Cortex-M, flash programs the image its own slot check held
+# (mk/arch/cortex-m.mk's cm_write_held, reviews #1685, #1686), never the HEX
+# read again; a TZ=1 build's images are tz-size-check's, not this check's.
+flash: CM_FLASH_HELD = $(if $(filter 1,$(TZ)),,1)
 flash: $(TARGET).hex size-check
 	$(ARCH_FLASH)
 provenance-one: size-check
