@@ -17,9 +17,10 @@ Makefile sets no default of its own. The ATtiny85 default is `usb`. It is the
 one setting you will usually override.
 
 `AVRDUDE_PART`, `AVRDUDE_PROG` and `AVRDUDE_BAUD` come from
-the profile — an Uno is `arduino` at 115200, a Nano with the old bootloader is
-the same programmer at 57600, and getting that wrong looks like a dead board
-rather than a wrong baud rate.
+the profile. The `atmega328p` profile is `arduino` at 115200, for the Optiboot
+of an Uno or a new Nano. A Nano with the old bootloader needs
+`AVRDUDE_BAUD=57600` on the command line. A wrong baud rate looks like a dead
+board.
 
 ## Which image
 
@@ -31,9 +32,11 @@ build/<board>/soft/trusted-firmware.hex        no element; software tier
 build/<board>/atecc608a/trusted-firmware.hex   DICE-HW
 ```
 
-The element image drives the ATECC608C (MIKROE-6774 Click board). It talks to
-the TFLXTLS part at the address and on the TWI pins in the board profile:
-`0x36`, Nano A4/A5 and Mega D20/D21, at 100 kHz. Set the Click's JP1 to 5V
+`make BOARD=<board> CRYPTO=atecc608a firmware` builds the element image. It
+drives the ATECC608C (MIKROE-6774 Click board). It talks to the TFLXTLS part at
+the address and bus speed in `boards/<board>/board_profile.h`
+(`TFW_ELEMENT_I2C_ADDR`, `TFW_ELEMENT_I2C_HZ`): `0x36` at 100 kHz, on the TWI
+pins, Nano A4/A5 and Mega D20/D21. Set the Click's JP1 to 5V
 before powering it. The wiring and sources are in
 [device provisioning](../device-provisioning/engineering.md#the-atecc608c-mikroe-6774-click-board).
 
@@ -138,10 +141,11 @@ build/tools/tfwprov --bake-eeprom --serial <16-byte hex> \
         --gateway 0.0.0.0 --endpoint 198.51.100.1:7020 \
         --out build/eeprom.eep
 
-# tfw-boot. boot-flash reads EESAVE first and will not erase the EEPROM:
-# with EESAVE unprogrammed it refuses and prints the hfuse write that
-# programs it, or it saves, flashes, restores and compares the EEPROM
-# when asked to with BOOT_EEPROM_RESTORE=1.
+# tfw-boot. boot-flash reads EESAVE first and will not erase the EEPROM.
+# With EESAVE unprogrammed it refuses and prints the hfuse write that
+# programs it. BOOT_FIRST_FLASH=1 writes the board's factory record first
+# and then programs EESAVE. BOOT_EEPROM_RESTORE=1 saves, flashes, restores
+# and compares the EEPROM.
 make boot-flash BOARD=atmega2560 $ROW
 
 # The signed application: see ../secure-boot/user.md.

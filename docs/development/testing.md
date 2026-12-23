@@ -56,20 +56,20 @@ a segfault in one suite cannot take the others' results with it.
 
 The mock is what makes timing testable: `tfw_mock_set_millis()` and
 `tfw_mock_advance()` turn the scheduler's 49.7-day rollover into a two-line
-test, and `tfw_mock_fail_next()` reaches error branches a real peripheral would
-only produce intermittently.
+test, and the `tfw_mock_*_fails()` setters (`tfw_mock_bus_fails()`, for
+example) reach error branches a real peripheral would only produce
+intermittently.
 
-Coverage floor is 90 % over those paths. `src/hal/avr/` is **excluded on
-purpose** — a number counting code x86 cannot execute would not mean anything.
+`make coverage` holds the C sources it measures to 90 % (`coverage.md`).
+`src/hal/avr/` is **excluded on purpose** — a number counting code x86 cannot execute would not mean anything.
 
 `make test-asan` reruns the same suites under AddressSanitizer and UBSan. The
 codec is pointer-heavy parser code reached from untrusted bytes, so it gets its
-own gate rather than riding along; it has already caught a defect the ordinary
-build constant-folded away.
+own gate rather than riding along.
 
 ## Tier 2 — the real image under simavr
 
-`test/integration/simavr/harness.c` loads `build/atmega328p/atecc608a/trusted-firmware.elf`
+`test/integration/simavr/harness.c` loads `build/atmega328p/soft/trusted-firmware.elf`
 — the same file `make flash` sends to the part — into an emulated ATmega328P
 through the `libsimavr` C API, and drives it over the emulated USART by
 attaching to `AVR_IOCTL_UART_GETIRQ('0')`.
@@ -82,18 +82,22 @@ device links the fast `src/hal/avr/hal_crc16.c` — the golden check value
 holding on both is what makes that safe. Everything else it asserts about comes
 back from emulated silicon.
 
-What it checks today:
+What it checks:
 
-- the firmware transmits at all on boot, at the configured baud
+- the firmware transmits at all on boot
 - `PING` round-trips, returns `TFW_OK` and echoes its payload
 - `CAPS` answers, reports protocol major 2 and the 328P's 22 pins
-- `SYS_INFO` answers and the millisecond tick ISR is **running at ~1 kHz** —
-  the CTC divisor is wrong on x86 by construction, so only this tier sees it
+- `SYS_INFO` answers with its 15-byte reply, no framing errors and a non-zero
+  free RAM
+- the millisecond tick ISR is **running at ~1 kHz** — the CTC divisor is wrong
+  on x86 by construction, so only this tier sees it
 - `PIN_MODE` + `DIGITAL_WRITE` on pin 13, read back **from the real PORT
   register** rather than from the reply
-- the UART pin is refused
-- an unprovisioned device refuses to attest
-- a corrupted frame is answered with `TFW_ERR_CRC`
+- an unprovisioned device answers `ATTEST` with `TFW_ERR_NOT_PROVISIONED`
+- `ANALOG_READ` returns a converted ADC value
+- `SPI_XFER` returns its readback, and the device still answers after it
+- `I2C_CONFIG` refuses a clock no TWBR value can give, and accepts the default
+  and 350 kHz
 
 Emulation, not simulation: simavr models the ADC, EEPROM, USART, SPI, TWI,
 timers, GPIO with pin-change interrupts and the watchdog. `qemu-system-avr` was
@@ -113,7 +117,7 @@ not the wait.
 
 In the simavr harnesses the form is `run_until(done, budget)`, and
 `wait_for(done, budget, what)` where an expired bound fails the row. Each
-budget is the step count of the fixed wait it replaced (#163). `send()` puts each byte in once the device has read the one before it.
+budget is a step count. `send()` puts each byte in once the device has read the one before it.
 Two fixed paces stay in `boot_harness.c` because they are not waits:
 
 - the junk stream's one byte per character time, because that rate is the
@@ -128,7 +132,7 @@ Two fixed paces stay in `boot_harness.c` because they are not waits:
 
 `make lint-no-delay`, also part of `make lint`, holds the firmware to the same
 rule: a `delay(`, `_delay_ms(`, `delayMicroseconds(` or `vTaskDelay(` call in
-any `.c` or `.h` under `src/` or `boot/` fails with `path:line: delay-call`.
+any `.c` or `.h` under `src/`, `boot/`, `boards/` or `include/` fails with `path:line: delay-call`.
 A call split across lines (`delay`, then any blank or comment-only lines, then
 `(10)`) is still a call, reported at the line of the name. Comment lines are skipped, and `_delay_us`, the bus-timing primitive behind
 `tfw_hal_delay_us`, stays allowed.
@@ -342,9 +346,7 @@ back) and the two staging rows of `e2e_ota_test.go`. `HW_ETH` is the `ip:port` o
 the bench host that the board's network block names as its endpoint
 (`tfwctl netcfg`); `hw-test` passes it as `TFW_HW_ETH`, and it has no default.
 It is not `ETH`, the firmware build's Ethernet switch, which a board's
-`profile.mk` may set: the 2560's says `ETH ?= 1`, and while the two shared a
-name a plain `make hw-test BOARD=atmega2560 PORT=…` ran the Ethernet rows
-against an endpoint of `1`.
+`profile.mk` may set: the 2560's says `ETH ?= 1`.
 
 The rows take the same seam as the serial ones. Each listens where
 `peer.Target.Listen` says: a loopback port the kernel picks for `tfwsim`,

@@ -72,7 +72,7 @@ what CI runs.
    named a DICE test that does not exist; it now names
    `TestSoftRootEnrollsThroughDeviceAttest01`, proved by `make xkms-e2e-soft`
    staying green.
-3. **Hardware (#7).** Run `make hw-enroll DEVICE=<port> DEVICEID=<hex>` on a
+3. **Hardware (#7).** Run `make hw-enroll DEVICE=<port> DEVICEID=<hex X||Y> APP_REFERENCE=<hex 32 bytes>` on a
    provisioned board and record the run in `docs/xkms-adapter/user.md`, proved
    by `xkms/e2e/hw_enroll_test.go: TestHardwareEnrollment` passing on the board.
 4. Pin "reaches the wire only through `sdk/go`" with a unit test in a new

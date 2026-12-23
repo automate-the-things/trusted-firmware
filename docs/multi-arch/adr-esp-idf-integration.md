@@ -71,16 +71,18 @@ is not RISC-V-only and that the `none` tier boots under secure boot.
 
 ### Toolchain pins
 
-Installed outside the clone by ESP-IDF's own `idf_tools.py`, never committed,
-and checked by `make esp32-build` / `make esp32-qemu-test`, which refuse any
-other version (`mk/arch/esp32.mk`):
+Installed outside the clone by ESP-IDF's own `idf_tools.py`, never committed.
+`mk/arch/esp32.mk` holds the ESP-IDF and QEMU pins. `make esp32-build` refuses
+any other ESP-IDF, and `make esp32-qemu-test` any other QEMU
+(`mk/arch/esp32-targets.mk`). GCC, CMake and Ninja are the versions ESP-IDF
+`v5.5.5` pins; no target checks them:
 
 | Tool | Pin |
 |---|---|
 | ESP-IDF | `v5.5.5` (`git clone -b v5.5.5 --recursive`, then `install.sh esp32,esp32c3,esp32p4`) |
 | Espressif QEMU | `esp_develop_9.2.2_20260417` (`idf_tools.py install qemu-riscv32 qemu-xtensa`) |
-| GCC | `riscv32-esp-elf` and `xtensa-esp-elf` esp-14.2.0_20260121 (ESP-IDF's pin) |
-| CMake / Ninja | 3.30.2 / 1.12.1 (`idf_tools.py install cmake ninja`) |
+| GCC | `riscv32-esp-elf` and `xtensa-esp-elf`, ESP-IDF `v5.5.5`'s pin |
+| CMake / Ninja | ESP-IDF `v5.5.5`'s pins (`idf_tools.py install cmake ninja`) |
 
 A measurement is only reproducible from source with the same toolchain, so the
 pin is part of the trust story, not a convenience. `CONFIG_APP_REPRODUCIBLE_BUILD`
@@ -241,14 +243,19 @@ is on.
 - **CI covers the port in its own jobs, not in `make ci`.** The `make ci` image
   (the `toolchain` stage of `build/docker/devcontainer/Dockerfile`) has no
   ESP-IDF, and a gate that cannot run would be a failure, not a skip. The
-  Dockerfile's `esp32` stage holds Espressif's `espressif/idf:v5.5.5`
-  image pinned by digest, Espressif QEMU `esp_develop_9.2.2_20260417`
-  (`qemu-riscv32`, `qemu-xtensa`), CMake, Ninja and Go. In that image
-  `esp32-build` runs `make esp32-build BOARD=esp32p4-poe`, the only place the
-  P4 image is built, since no emulator exists for it, on a push, nightly, and
-  on a PR or a merge-queue run that changes an ESP32 path. `esp32-qemu-test`
-  runs `make esp32-qemu-test`, which builds `esp32-qemu` for both machines and
-  runs the checks above on `esp32c3` and on `esp32`, in the merge queue when
+  Dockerfile's `esp32-build` stage starts from Espressif's
+  `espressif/idf:v5.5.5` image pinned by digest and installs Espressif QEMU
+  `esp_develop_9.2.2_20260417` (`qemu-riscv32`, `qemu-xtensa`), CMake and
+  Ninja. Its `esp32` stage is Ubuntu 24.04 pinned by digest, with ESP-IDF and
+  those tools copied from `esp32-build`, and Go. In that image the
+  `esp32-build` job runs `make esp32-build BOARD=esp32p4-poe`, the only place
+  the P4 image is built, since no emulator exists for it, and links the
+  `esp32-qemu` images without running them. It runs on a push, nightly, and
+  on a PR or a merge-queue run that changes an ESP32 path. The
+  `esp32-qemu-test` job is a matrix of legs, one machine and one part of
+  `qemu_test.py` each (`make esp32-qemu-test-<machine> ESP_QEMU_PART=<part>`);
+  together they run all of `make esp32-qemu-test` on `esp32c3` and on
+  `esp32`. It runs in the merge queue when
   the change touches an ESP32 path, nightly, and on a push to main that has no
   merge-queue run; never on a PR. Neither job has a skip guard: a missing
   ESP-IDF or QEMU fails it. The `CI Gate` accepts a skipped `esp32-build` only

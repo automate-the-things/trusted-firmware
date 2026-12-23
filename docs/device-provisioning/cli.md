@@ -211,6 +211,10 @@ ever touches the secure element. Fuses and lock bits are set with `avrdude`,
 outside this tool, and always in this order relative to it:
 
 ```sh
+# 0. Before any write, record the part as it arrived (user.md, "Before step 1").
+avrdude -c <prog> -p <part> -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h \
+        -U lock:r:-:h -U eeprom:r:factory.eeprom.bin:r -U flash:r:factory.flash.bin:r
+
 # 1. Bake the platform-reserved EEPROM block and flash it, before anything else.
 #    An Ethernet (ETH=1) board takes its network block in the same image:
 #    add --bake-netblock and its flags for one file of two runs, [0x000, 0x0C0)
@@ -227,22 +231,29 @@ avrdude -c <prog> -p <part> -D -U eeprom:w:platform.eep:i
 #      make platform-bake       BOARD=<board> SERIAL=<16-byte hex>
 #      make platform-bake-flash BOARD=<board> SERIAL=<16-byte hex> AVRDUDE_PORT=<dev>
 
-# 2. Fuses.
+# 2. Fuses, EESAVE programmed.
 avrdude -c <prog> -p <part> -U lfuse:w:...:m -U hfuse:w:...:m -U efuse:w:...:m
 
 # 3. Flash a PROVISIONING image (TFW_FEATURE_PROVISION=1).
 make BOARD=atmega328p CRYPTO=atecc608a PROVISION=1 firmware
-make BOARD=atmega328p flash
+make BOARD=atmega328p CRYPTO=atecc608a PROVISION=1 flash
 
 # 4-6. tfwprov, as above: --dry-run, then --commit, then --verify; pass
 #      --record device.json to --commit to join the DeviceID point.
 
-# 7. Lock bits last, only after --verify passes.
-avrdude -c <prog> -p <part> -U lock:w:0x0C:m
+# 7. tfw-boot over ISP (its chip erase takes the provisioning image), then the
+#    signed production application over ISP into the blank region. The
+#    provisioning image never ships.
+make boot-flash BOARD=atmega328p BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a \
+     BOOT_SIG=atecc608a BOOT_OTA=0 ISP_PROG=usbasp ISP_PORT=usb
+make image-tbs  BOARD=atmega328p CRYPTO=atecc608a IMAGE_VERSION=<n>
+make image-seal BOARD=atmega328p CRYPTO=atecc608a IMAGE_SIG=<file>
+avrdude -c <prog> -p m328p -D -U flash:w:<image>.region:r
 
-# 8. Reflash the production image before the part leaves the bench.
-make BOARD=atmega328p CRYPTO=atecc608a firmware
-make BOARD=atmega328p flash
+# 8. Lock bits last, only after --verify passes and the production
+#    application is written; then make lock-check BOARD=<board>.
+avrdude -c <prog> -p <part> -U lock:w:0x0C:m
+make lock-check BOARD=atmega328p
 ```
 
 See [`user.md`](user.md) for the task-oriented walkthrough of this sequence.
