@@ -103,6 +103,9 @@ ID_HEADER_VERSION = python3 -B -c 'import sys; sys.path.insert(0, "scripts"); im
 ifeq ($(ALIAS_V3_OUTER),)
 provenance-one: export TFW_REL_VERSION = $(value VERSION)
 provenance-one: $(TARGET).elf $(TARGET).hex
+	@# A TZ=1 build is a split image (tz-size-check's), which has no one application slot to
+	@# measure: refused before anything is staged (review #1688).
+	@$(if $(filter 1,$(TZ)),echo "provenance: TZ=1 builds a split secure and non-secure image that provenance-one does not measure: nothing published" >&2; exit 1,:)
 	@mkdir -p $(REL_DIR)
 	@if [ "$(filter 1,$(ALIAS_UCCS_V3))" = 1 ]; then \
 	   hv=$$($(ID_HEADER_VERSION) $(ALIAS_V3_ID_H)) || exit 1; \
