@@ -56,12 +56,14 @@ element holds a DeviceID key and a UDS. That is a separate, one-time,
 irreversible procedure — run it on a spare part first:
 
 ```
-tfwprov --dry-run  --config sdk/go/templates/atecc608a-dice.conf <port>   # see the plan, write nothing
-tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <port>
-tfwprov --verify   --config sdk/go/templates/atecc608a-dice.conf <port>   # confirm afterward
+tfwprov --dry-run  --config <your-template>.conf <port>   # see the plan, write nothing
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>
+tfwprov --verify   --config <your-template>.conf <port>   # confirm afterward
 ```
 
 `--config` takes a `key = value` template (`sdk/go/templates/`), not YAML.
+Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders
+([provisioning, step 5](../device-provisioning/user.md#task-provision-a-new-part)).
 Full procedure and failure modes: `docs/device-provisioning/user.md`.
 Provisioning is `tfwprov`'s (`sdk/go/cmd/tfwprov/`), not a `tfwctl` verb; the
 evidence verbs are `tfwctl attest`, `attest-cert` and `attest-csr` — see `cli.md`.

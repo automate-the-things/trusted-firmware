@@ -101,7 +101,7 @@ procedure, not a precaution.
 ### 1. `--dry-run` — plan, write nothing
 
 ```sh
-tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <port>
+tfwprov --dry-run --config <your-template>.conf <port>
 ```
 
 Prints every config block the template would write, the two lock steps marked
@@ -112,7 +112,7 @@ the part's config or data zone is already locked, since that changes what
 ### 2. `--commit` — write, irreversible
 
 ```sh
-tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <port>   # IRREVERSIBLE; spare part first
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>   # IRREVERSIBLE; spare part first
 ```
 
 Performs the sequence in [`engineering.md`](engineering.md): write config
@@ -120,12 +120,13 @@ blocks, lock config zone, generate the DeviceID key, seed the UDS, lock data
 zone. Prints the DeviceID public key at the end. With `--record`, it also joins
 that key to the record; without it, record the printed key yourself. The
 provisioning record is the authority on this device's identity, not the
-device itself.
+device itself. Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders
+([user guide, step 5](user.md#task-provision-a-new-part)).
 
 ### 3. `--verify` — read back and compare
 
 ```sh
-tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf <port>
+tfwprov --verify --config <your-template>.conf <port>
 ```
 
 Confirms both zones are locked, confirms the DeviceID slot holds a non-zero
@@ -241,7 +242,11 @@ make BOARD=atmega328p CRYPTO=atecc608a PROVISION=1 flash
 # 4-6. tfwprov, as above: --dry-run, then --commit, then --verify; pass
 #      --record device.json to --commit to join the DeviceID point.
 
-# 7. tfw-boot over ISP (its chip erase takes the provisioning image), then the
+# 7. The image public key into element slot 2, while the provisioning image
+#    still runs (--commit does not write it; the production image refuses it).
+tfwprov --write-pubkey <image-key-file> --slot 2 <port>
+
+# 8. tfw-boot over ISP (its chip erase takes the provisioning image), then the
 #    signed production application over ISP into the blank region. The
 #    provisioning image never ships.
 make boot-flash BOARD=atmega328p BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a \
@@ -250,7 +255,7 @@ make image-tbs  BOARD=atmega328p CRYPTO=atecc608a IMAGE_VERSION=<n>
 make image-seal BOARD=atmega328p CRYPTO=atecc608a IMAGE_SIG=<file>
 avrdude -c <prog> -p m328p -D -U flash:w:<image>.region:r
 
-# 8. Lock bits last, only after --verify passes and the production
+# 9. Lock bits last, only after --verify passes and the production
 #    application is written; then make lock-check BOARD=<board>.
 avrdude -c <prog> -p <part> -U lock:w:0x0C:m
 make lock-check BOARD=atmega328p

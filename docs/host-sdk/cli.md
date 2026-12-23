@@ -198,12 +198,13 @@ A `ProvInfo` failure adds `(is this device running a PROVISION=1 image?)`.
 From `sdk/go`:
 
 ```sh
-tfwprov --dry-run --config templates/atecc608a-dice.conf <serial-port>
-tfwprov --commit --yes-i-mean-it --config templates/atecc608a-dice.conf <serial-port>   # IRREVERSIBLE; spare part first
-tfwprov --commit --yes-i-mean-it --config templates/atecc608a-dice.conf --record device.json <serial-port>   # IRREVERSIBLE
-tfwprov --verify --config templates/atecc608a-dice.conf <serial-port>
+tfwprov --dry-run --config <your-template>.conf <serial-port>
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <serial-port>   # IRREVERSIBLE; spare part first
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf --record device.json <serial-port>   # IRREVERSIBLE
+tfwprov --verify --config <your-template>.conf <serial-port>
 ```
 
+Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders.
 Full procedure, ordering, and what each zone lock means: `docs/device-provisioning/user.md`.
 
 ## `tfwsim` — the firmware, built for the host
