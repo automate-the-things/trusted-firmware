@@ -108,7 +108,7 @@ reaches for by task.
 | EEPROM | `EEPROMRead`, `EEPROMWrite` |
 | buses | `I2CTransfer`, `SetI2CClock`, `SPITransfer`, `ConfigureSPI`, `OneWireReset/Write/Read` |
 | attestation | `Attest(ctx, nonce []byte) ([]byte, error)`, `AttestCert(ctx, nonce []byte) ([]byte, error)`, `AttestCSR(ctx, b [32]byte) ([64]byte, error)` |
-| auth session (element tier only) | `AuthChallenge(ctx) ([]byte, error)`, `AuthResponse(ctx, signer crypto.Signer, nonce, serial []byte) error` |
+| auth session (images that link `TFW_FEATURE_AUTH_SESSION`) | `AuthChallenge(ctx) ([]byte, error)`, `AuthResponse(ctx, signer crypto.Signer, nonce, serial []byte) error` |
 | provisioning (jig image only) | `ProvInfo`, `ProvWriteConfig`, `ProvLock`, `ProvGenKey`, `ProvPubKey`, `ProvSeedUDS`, `ProvWritePubKey` |
 | network block | `ReadNetConfig`, `WriteNetConfig`, `tfw.DerivedMAC` ([ethernet-transport](../ethernet-transport/api.md)) |
 | OTA | `tfw.ParseImage` to check a stream's structure; `Upload` (resumes from `OTA_STATUS`), `StageImage`, or `OTABegin`/`OTAData`/`OTAEnd`/`OTAStatus`; `OTAAuth`, `OTAInfo`, `OTAActivate` (or `Activate`), `OTAConfirm` (or `Confirm`) ([ota](../ota/api.md)) |
@@ -142,8 +142,10 @@ deliberately different and must not be conflated (see `attest.go` and
 
 ## The auth session
 
-`AuthChallenge`/`AuthResponse` authenticate the HOST to an
-element-tier device — the opposite direction from attestation, which
+`AuthChallenge`/`AuthResponse` authenticate the HOST to a device
+whose image links the auth session (`atecc608a`, `auto` and `optiga` images
+unless the board says no, as the ATmega328P's does; an architecture tier whose
+board turns it on, as the ESP32-P4's does) — the opposite direction from attestation, which
 authenticates the device to a verifier. Custody of the operator private key
 belongs to whoever calls this SDK — typically `go-trusted-platform`, per L2
 ownership — never to `sdk/go` itself, which is why `AuthResponse` takes a
@@ -192,7 +194,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.I2CClockMin`, `tfw.I2CClockMax` | `const I2CClockMin = 1_000`, `const I2CClockMax = 400_000` | Bound what SetI2CClock will send. |
 | `tfw.EventBoot`, `tfw.EventDeadman`, `tfw.EventCounterWrap` | `const` 0x01, 0x02, 0x03 | Events the device may send unsolicited. |
 | `tfw.FeatureGPIO`, `tfw.FeatureSched`, `tfw.FeatureAnalog`, `tfw.FeaturePWM`, `tfw.FeatureTone`, `tfw.FeaturePulse`, `tfw.FeatureEEPROM`, `tfw.FeatureI2C`, `tfw.FeatureSPI`, `tfw.FeatureOneWire`, `tfw.FeatureAttest`, `tfw.FeatureDeadman`, `tfw.FeatureProvision`, `tfw.FeatureAliasCert` | `const FeatureGPIO uint32 = 1 << iota`, … | Feature bits, mirroring TFW_FEATURE_BITMAP. |
-| `tfw.FeatureAuthSession` | `const FeatureAuthSession` (bit 14) | Issue #4's AUTH_CHALLENGE/AUTH_RESPONSE session -- element tier only. |
+| `tfw.FeatureAuthSession` | `const FeatureAuthSession` (bit 14) | Issue #4's AUTH_CHALLENGE/AUTH_RESPONSE session, set on an image that links it (`atecc608a`, `auto`, `optiga`, or an architecture tier whose board turns it on). |
 | `tfw.FeatureAttestCSR` | `const FeatureAttestCSR` (bit 15) | Issue #30's ATTEST_CSR -- the possession signature over a device-templated CertificationRequestInfo. |
 | `tfw.NetConfigAddr`, `tfw.NetConfigLen` | `const NetConfigAddr = EEPROMReservedEnd` (0x140), `const NetConfigLen = 32` | The network block, [0x140, 0x160) on the device, where the bootloader's reserved span ends (#231), mirroring include/tfw/eth.h's TFW_NETCFG_*. The tfwsim harness asks the binary (`tfwsim --netcfg-addr`) instead of using `NetConfigAddr`. |
 | `tfw.AppConfigBase` | `const AppConfigBase = NetConfigAddr + NetConfigLen` (0x160) | The EEPROM address of an application's config offset 0: the first byte above the network block, on every image, Ethernet or not, mirroring include/tfw/app.h's TFW_APP_CONFIG_BASE (#640). Config an out-of-tree application stored at 0x140 must be re-provisioned here. A host writes config offset `n` at `AppConfigBase + n`. |

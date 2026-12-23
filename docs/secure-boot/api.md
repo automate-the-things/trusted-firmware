@@ -22,7 +22,7 @@ device."
 |---|---|---|---|---|
 | `TFW_CMD_PING` | `0x01` | 0–`TFW_MAX_PAYLOAD` bytes, echoed | same bytes | the only command answered identically by both images; used to tell "in the bootloader, waiting" from "dead" |
 | `TFW_CMD_RESET` | `0x02` | `[mode:1]` | none | `TFW_BOOT_SESSION_RESET`; the loop calls `tfw_boot_reset()` after the response frame is sent |
-| `TFW_CMD_OTA_BEGIN` | `0x68` | `[total_len:4]` | none | declares the whole image length, trailer included; refuses a length that is not a whole page count or does not reach `TFW_BOOT_TRAILER_LEN`. No version argument — the version lives inside the trailer, under the signature |
+| `TFW_CMD_OTA_BEGIN` | `0x68` | `[total_len:4]` | none | declares the whole image length, trailer included; refuses a length of `TFW_BOOT_TRAILER_LEN` or less, or above `TFW_BOOT_APP_SIZE`, or that is not a whole page count. No version argument — the version lives inside the trailer, under the signature |
 | `TFW_CMD_OTA_DATA` | `0x69` | `[offset:4][bytes:1..]` | none | `offset` must match the bytes the session has received so far exactly; a chunk stream with no offset would let one dropped frame silently shift everything after it |
 | `TFW_CMD_OTA_END` | `0x6A` | none | none | refuses unless exactly `declared_len` bytes arrived; flushes a partial final page padded with `0xFF`. Success here means every byte arrived — **nothing has been verified**. The session action is `TFW_BOOT_SESSION_COMMIT`, which makes the recovery loop run `tfw_boot_evaluate` next |
 | `TFW_CMD_OTA_STATUS` | `0x6B` | none | `[state:1][received:4]` | `state` is `tfw_ota_state_t`: `TFW_OTA_IDLE`(0) / `RECEIVING`(1) / `COMPLETE`(2) / `FAILED`(3) |
@@ -39,8 +39,12 @@ the boot state is `CONFIRMED`). `OTA_END`'s
 `TFW_BOOT_SESSION_COMMIT` triggers a **second**, unsolicited `EVENT` frame
 after the response — the result of `tfw_boot_evaluate` on the just-received
 image — carrying `TFW_ERR_PROTECTED_REGION` (downgrade), `TFW_ERR_CRYPTO`
-(measurement or signature failed), `TFW_ERR_NOT_PROVISIONED` (no usable key),
-or `TFW_OK` before the device jumps.
+(measurement or signature failed, or an image version of 0),
+`TFW_ERR_NOT_PROVISIONED` (no usable key), `TFW_ERR_UNSUPPORTED` (no trailer,
+another trailer version, set reserved bytes, a wrong `board_id` or unknown
+image flags; `tfw_boot_trailer_parse`, `tfw_boot_binding_permit` in
+`boot/boot_image.c`), `TFW_ERR_RANGE` (an `image_len` of 0 or past
+`TFW_BOOT_MAX_IMAGE_LEN`), or `TFW_OK` before the device jumps.
 
 ### Entering the session from a healthy device
 

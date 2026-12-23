@@ -1,9 +1,9 @@
 # Device onboarding — architecture
 
-> **Status: DRAFT; this repository's side is on main, the row is future** ·
-> Scope: trusted-firmware (device side, `sdk/go`, the `xkms` adapter), seam only
-> for go-xkms, go-quicbaas and go-trusted-platform · Issue: #53, #517 · SPEC row:
-> `device-onboarding` (future) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware (device side, `sdk/go`, the `xkms` adapter), seam only for go-xkms, go-quicbaas and go-trusted-platform · Last verified: 2026-12-23
+>
+> Decision status: DRAFT; this repository's side is on main. Issue: #53, #517 ·
+> SPEC row: `device-onboarding` (in progress).
 >
 > This page traces a device from first power-on to enrolled and marks, for every
 > step, which repository owns it. It adds no command, call or vector. What it
@@ -166,7 +166,7 @@ the commands that do it are absent from a production image
    ([device-provisioning CLI](../device-provisioning/cli.md#the-provisioning-record)).
 5. **Lock bits and the production image.** Lock bits go on only after `--verify`
    passes. The production image carries no `PROV_*` handler. An Ethernet image is
-   `make ETH=1` ([build selection](../ethernet-transport/architecture.md#build-selection)).
+   `make firmware BOARD=atmega2560 CRYPTO=atecc608a ETH=1` ([build selection](../ethernet-transport/architecture.md#build-selection)).
 6. **The network block.** `Device.WriteNetConfig` encodes `tfw.NetConfig` and
    writes the 32-byte block at EEPROM `0x140` (`TFW_NETCFG_ADDR`) with `EEPROM_WRITE` (`0x41`) over
    serial; `tfwctl netcfg set` does it from the command line, and
@@ -352,7 +352,7 @@ around one.
   `--bake-eeprom` starts the record with the serial as an RFC 9711 §4.2.1 `ueid`;
   `--commit` or `--verify` joins the DeviceID point as an RFC 7800 §3.2 `cnf`
   `jwk` (RFC 7517; EC P-256, RFC 7518 §6.2.1). A record of another serial or
-  another point is refused, never overwritten. It closes follow-up 6 of the
+  another point is refused, never overwritten. It is follow-up 6 of the
   [possession ADR](../dice-attestation/adr-possession-at-acme-finalize.md);
   go-trusted-platform ingests it for R2
   ([device-provisioning CLI](../device-provisioning/cli.md#the-provisioning-record)).
@@ -369,7 +369,7 @@ around one.
 - **T5 — application measurements.** The SPEC row has the evidence carry the
   application's measurement beside the firmware's, and the device profile is
   matched from it. The alias certificate still carries one measurement, claim
-  273, and it is now the application's: the 32 bytes a running application's
+  273, and it is the application's: the 32 bytes a running application's
   `tfw_app_evidence` hook supplies, or the firmware hash `tfw-boot` verified
   where none runs or supplies any
   ([dice-attestation/api.md](../dice-attestation/api.md)).
@@ -390,7 +390,7 @@ around one.
    wires go-quicbaas for go-trusted-platform, must import it. Whose repository
    holds that binary?
 2. **R4's home.** Confirm that the DICE device seam for the ACME client is
-   go-xkms's. It is generic, but the only implementation today is this repo's
+   go-xkms's. It is generic, but the only implementation is this repo's
    test glue.
 3. **go-xkms: the firmware measurement beside the application's.** The SPEC
    row has the DICE evidence carry both. go-xkms's possession profile refuses
@@ -401,10 +401,6 @@ around one.
    the firmware hash as an FWID, a second CoSWID file in 273, or a submodule
    (266)? The firmware follows with new templates and new vectors; nothing here
    changes until go-xkms rules.
-4. **An `sdk/go` tag.** Closed: `xkms` pins `sdk/go` v0.5.2-alpha,
-   which exports `AliasUCCS` and `ApplicationEvidence`, and the adapter reads
-   claim 273 through them (`Attestation.ApplicationEvidence`) rather than
-   from go-xkms alone.
 
 ## Trust boundaries
 

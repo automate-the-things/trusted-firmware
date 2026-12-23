@@ -11,9 +11,8 @@ Module: `github.com/jeremyhahn/trusted-firmware/xkms`, in `xkms/`, tagged
 registers the backend with go-xkms and re-exports the `avr` surface (see below).
 
 The module sits above both of its dependencies. It imports go-xkms (Layer 3),
-pinned in `xkms/go.mod` to `github.com/jeremyhahn/go-xkms v0.70.1-alpha`, and
-`github.com/jeremyhahn/trusted-firmware/sdk/go` (Layer 0), required at
-`v0.5.2-alpha`. Neither is replaced; the file's one `replace` pins the
+and `github.com/jeremyhahn/trusted-firmware/sdk/go` (Layer 0), each at the
+version `xkms/go.mod` requires. Neither is replaced; the file's one `replace` pins the
 third-party `github.com/armon/go-metrics`. `sdk/go` is a separate module on purpose:
 go-xkms and go-trusted-platform import it, so it cannot depend on this one.
 `make sdk-verify` keeps it free of in-house dependencies.
@@ -66,19 +65,14 @@ what CI runs.
 
 ### Remaining slices
 
-1. **Owner decision (SPEC text).** Row `xkms-adapter` in `docs/SPEC.md` names
-   `TestDeviceAttestDICE*`, which matches no test (the tests are
-   `TestDeviceAttest*` in `xkms/avr/device_attest_test.go`), and pins go-xkms
-   `v0.55.0-alpha`; correcting both touches `docs/SPEC.md` only and is proved
-   by `git grep` finding the names it states. **Done:** the row names
-   `TestDeviceAttest*` and go-xkms `v0.65.0-alpha`; the owner approves the row
-   text in review. `xkms/go.mod` now requires go-xkms `v0.70.1-alpha`, so the
-   row's version is behind it again.
+1. **Done.** The row names `TestDeviceAttest*`, the tests in
+   `xkms/avr/device_attest_test.go`, and takes the go-xkms version from
+   `xkms/go.mod`.
 2. **Done:** the comment on `enrollOnce` in `xkms/e2e/hw_enroll_test.go`
    named a DICE test that does not exist; it now names
    `TestSoftRootEnrollsThroughDeviceAttest01`, proved by `make xkms-e2e-soft`
    staying green.
-3. **Hardware (#7).** Run `make hw-enroll DEVICE=<port> DEVICEID=<hex>` on a
+3. **Hardware (#7).** Run `make hw-enroll DEVICE=<port> DEVICEID=<hex X||Y> APP_REFERENCE=<hex 32 bytes>` on a
    provisioned board and record the run in `docs/xkms-adapter/user.md`, proved
    by `xkms/e2e/hw_enroll_test.go: TestHardwareEnrollment` passing on the board.
 4. Pin "reaches the wire only through `sdk/go`" with a unit test in a new
