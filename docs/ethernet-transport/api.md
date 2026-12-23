@@ -1,6 +1,7 @@
 # Ethernet transport — API
 
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 ## Wire
 

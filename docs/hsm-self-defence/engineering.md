@@ -1,6 +1,7 @@
 # HSM self-defence: engineering
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `hsm-self-defence` (#50) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 The implementation contract and the test plan. Slices 1 to 4 are on main and
 their tables met (marked **Met**); the board level is not. Nothing here names
@@ -219,7 +220,7 @@ record. The image idles, the A55 untouched.
 ## Requirements
 
 The SPEC row's text (`docs/SPEC.md`, row `hsm-self-defence`), one requirement
-per line, against main (audit #520). "Host" means the unit build
+per line, against main. "Host" means the unit build
 under the mock HAL (`make host-test`) and, for the i.MX 95 port, the register
 model `test/model/imx95_model.c`; nothing in this table has run on the board.
 Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.

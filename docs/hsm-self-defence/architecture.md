@@ -1,6 +1,7 @@
 # HSM self-defence: architecture
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, the M7 enforcement and the signature check of SPEC row `hsm-self-defence` ([#50](../../../../issues/50)); go-xkms, go-trusted-platform, trusted-imx95 and NXP at the seams only · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Row status: in progress. On main: the SUIT reader for the tenant key, the payload reader and the
 decision engine on the host (`make host-test`); the engine and its loop in

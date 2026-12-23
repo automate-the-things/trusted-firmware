@@ -1,6 +1,7 @@
 # Device onboarding — API
 
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 >
 > Decision status: DRAFT; this repository's side is on main. Issue: #53 · SPEC
 > row: `device-onboarding` (in progress).

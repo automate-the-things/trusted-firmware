@@ -109,26 +109,14 @@ supported route. `tfw-boot` exposes only PING, OTA and RESET
 region unconditionally, so neither offers another one.
 
 A stock serial bootloader is a bench route, and on the Mega 2560 its
-verification is wrong, not its write. On the bench Mega with
-its factory STK500v2 bootloader, `avrdude -c wiring -p m2560 -D -U
-eeprom:w:platform.eep:i` wrote a fresh 192-byte block and reported:
-
-```
-avrdude: 192 bytes of eeprom written
-avrdude: verifying eeprom memory against platform.eep
-avrdude warning: verification mismatch
-        device 0x54 != input 0x00 at addr 0x001c (error)
-avrdude error: verification mismatch
-```
-
-The application's own `EEPROM_READ`, eight bytes at a time over `[0x000,
-0x0C0)`, then read back every byte of the file, the CRC at `0x0BE` included.
-The write had landed. The bootloader writes EEPROM at the address it is
-given and reads it from twice that address: avrdude's eight-byte read page
-*j* returns the part's page *2j*. The word `de ad be ef` that the application
-reads at `0x100`, outside the block, reads through avrdude at `0x080`. Every avrdude EEPROM
-read through this bootloader shows that pattern: the block's even pages packed into the
-first half, then `0xFF`, then whatever sits at twice the address.
+verification is wrong, not its write. The factory STK500v2 bootloader writes
+EEPROM at the address it is given and reads it from twice that address:
+avrdude's eight-byte read page *j* returns the part's page *2j*. So
+`avrdude -c wiring -p m2560 -D -U eeprom:w:platform.eep:i` writes the block
+correctly and then reports a verification mismatch, and every avrdude EEPROM
+read through this bootloader shows the block's even pages packed into the
+first half, then `0xFF`, then whatever sits at twice the address. The
+application's own `EEPROM_READ` reads the block back as written.
 
 Do not trust avrdude's EEPROM verification through this bootloader, and do not
 take a failed one as proof of a bad write. Check the block on the part: with
@@ -324,8 +312,9 @@ frame is sent where the check does not require the device.
   flag only for a provisioning-jig image; a fielded image must never carry it.
 - **Template:** a `key = value` file (not YAML — see
   [`architecture.md`](architecture.md) for why), parsed by
-  `sdk/go/cmd/tfwprov/template.go`. Required keys: `name`, `block<N>` (32 bytes
-  hex, N is 2 or 3), `config_lock_crc`, `data_lock_crc` (both non-zero). See
+  `sdk/go/cmd/tfwprov/template.go`. Required: at least one `block<N>` (32 bytes
+  hex, N is 2 or 3), and `config_lock_crc` and `data_lock_crc` (both non-zero).
+  `name` is optional. See
   [`api.md`](api.md) for the format and `sdk/go/templates/atecc608a-dice.conf`
   for the shipped example.
 
@@ -402,9 +391,10 @@ cross-implementation coverage runs through the simulator suite above.
 ## Observability
 
 `tfwprov` is the only operator-facing signal: it prints the element's revision,
-serial, and lock state (`report`) before any mode runs, and prints each
+serial, and lock state (`report`) before `--dry-run`, `--verify` or `--commit` runs, and prints each
 `--commit` step and the resulting DeviceID public key as it executes
-(`runCommit`). There is no separate provisioning log; the operator is expected
-to capture stdout as the provisioning record, per
+(`runCommit`). `--record <file>` writes the provisioning record as JSON (the
+EAT `ueid` from `--bake-eeprom`, the DeviceID point joined by `--commit` or
+`--verify`); stdout is the rest of the record, per
 [`architecture.md`](architecture.md)'s trust-boundary note that the record,
 not the device, is the authority.

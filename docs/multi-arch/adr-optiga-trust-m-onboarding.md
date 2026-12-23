@@ -9,7 +9,7 @@
 > [`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md) (#14),
 > [`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md) (#15)
 >
-> Documentation only. Owner ruling, queue item 26: each board on the bench
+> Documentation only. Each board on the bench
 > gets one docs-only onboarding ADR; the port itself stays behind the AVR dev-complete gate (#7). This ADR changes no code, no
 > `mk/` file, no board profile and no wire vector, and decides nothing the owner
 > has not ruled: every choice is an open question below. On main, the driver's
@@ -42,7 +42,7 @@ without changing it?
   host-side backend is go-enclave's, the same split as the SE052F. go-xkms sees
   only evidence and the Infineon-issued device certificate. This ADR designs
   nothing on the host side.
-- **No element becomes mandatory.** CA m435: the ATECC608C is never required,
+- **No element becomes mandatory.** The ATECC608C is never required,
   and the software DICE root stays the default. This ADR
   adds an element; it requires none.
 - **Order of work.** SPEC Rules: the OPTIGA Trust M comes after the SE052F and
@@ -130,7 +130,7 @@ licence forbids a copy); see open question 7.
 
 ## 4. Onboarding on the bench host
 
-The board goes onto the bench under the existing bench rulings: full
+The board goes onto the bench under the existing bench rules: full
 read and write on every dev board on the bench host, one device per lane, the factory
 record and restore the one condition. For an element that is "write nothing":
 
@@ -188,8 +188,8 @@ test has none on main.
 
 ## Remaining slices
 
-In order. "Hardware" means the shield on the bench under §4; "owner" means a
-ruling first; "other project" means the work is not this repository's.
+In order. "Hardware" means the shield on the bench under §4; "owner" means an
+owner decision first; "other project" means the work is not this repository's.
 
 1. **Bring the SPEC row up to date** (coordinator, no hardware): the
    `optiga-trust-m` row of `docs/SPEC.md` names only the ATmega2560's rows,
@@ -231,7 +231,7 @@ ruling first; "other project" means the work is not this repository's.
 
 ## Open questions for the owner
 
-Question 9 is decided, by ruling 109; none of the others is decided here.
+Question 9 is decided; none of the others is decided here.
 
 1. **Cabling and host.** Which board on the bench host does the shield go on (the Mega, the
    Nano or another), and does it need a level shifter at 5 V? (The element
@@ -250,8 +250,7 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
 5. **Which boards the tier fits.** The ATmega2560, ATmega32U4 and Cortex-M as
    the SE052F, or also the ATmega328P? The ATmega2560's measurement rows
    (follow-ups, the fifth part) and mps2-an505's (the sixth part) measure the
-   tier's cost; the sixth part's fit table lays it out and proposes an answer,
-   which the coordinator takes under ruling 109.
+   tier's cost; the sixth part's fit table lays it out and proposes an answer.
 6. **#15's element tier.** Is the OPTIGA Trust M an element-tier option for an
    M7 or M33 without an enclave, beside the ATECC608C and SE052F?
 7. **The DICE texts.** The TCG DICE specifications are not in
@@ -329,7 +328,7 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
   flash and RAM. A row reuses the existing mechanism; a measurement-only
   target would be new code for the same build. The Cortex-M row is the sixth
   part's. The ATmega328P is not
-  measured, because question 5 asks about it. Decided under ruling 109 for
+  measured, because question 5 asks about it. Decided for
   this tier:
   - No alias certificate. Its builder names the element's public key, which
     the provider cannot read.
@@ -395,8 +394,8 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
   11800 less RAM. The table answers whether the tier fits; it is not the
   transport's own cost.
 
-  The proposal for question 5. This is not an architecture decision, so the
-  coordinator takes it under ruling 109:
+  The proposal for question 5. It is not an architecture decision, and it is
+  taken as follows:
   - The ATmega2560 carries the tier as an option. Its two rows pass the
     matrix's budget gate, at 16930 and 23260 bytes of a 65536 flash gate.
   - mps2-an505 carries it as an option. Its gates are twice the 2560's flash

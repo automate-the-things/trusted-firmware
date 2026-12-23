@@ -1,6 +1,7 @@
 # DICE attestation — architecture
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 ## Ownership boundary
 
@@ -283,8 +284,8 @@ against a reference, every split, and every one-bit flip. The cost is time, beca
 
 **Rows.** Every soft row is `BOOT_TIER=soft BOOT_MEASURE=soft
 BOOT_SIG=p256-soft`, measured by verify's `make bootloader-budget`. A row is in
-`BOOT_SUPPORTED` when it fits; the 2560 base row is. Measured by lane-verify at 935494f with ld's
-own "region `text' overflowed", `UECC_OPT=0`. A row that does not fit sheds
+`BOOT_SUPPORTED` when it fits; the 2560 base row is. A row that does not fit fails with ld's
+own "region `text' overflowed" (`UECC_OPT=0`). A row that does not fit sheds
 OTA, never verification.
 
 | Board | `BOOT_OTA` | `BOOT_STORE` | Flash / boot section | Verify peak stack / SRAM | Row |
@@ -435,7 +436,7 @@ No status code changes.
 
 **Cost.** `make size-check BOARD=atmega2560` (the default is `CRYPTO=auto`)
 against `make size-check BOARD=atmega2560 CRYPTO=soft` and `CRYPTO=atecc608a`
-gives the 2560's flash and RAM for each, measured in lane-verify.
+gives the 2560's flash and RAM for each.
 
 **The boot harness.** `integration-test-boot`'s first row (`mk/boot.mk`) builds
 its application `CRYPTO=soft` by name: `test_signed_image_boots` proves a soft

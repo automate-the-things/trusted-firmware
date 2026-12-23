@@ -1,6 +1,7 @@
 # Cortex-M
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 The Cortex-M architecture ports: Cortex-M7 and Cortex-M33 first. Each is a HAL
 and boot-HAL port under `src/hal/cortex-m/` and `boot/hal/cortex-m/`, and boards
@@ -26,7 +27,8 @@ The generic port and its two QEMU boards:
   QEMU models it, board id `0x42` ([`mps2-an500.md`](../boards/mps2-an500.md)).
 
 Both ids are allocated in [`board-id-registry.md`](../boards/board-id-registry.md),
-and both boards are soft tier only. The architecture's make file is
+and soft is the only tier either board runs in QEMU; mps2-an505 also
+size-checks an `atecc608a:I2C=1` and an `optiga:I2C=1` row. The architecture's make file is
 `mk/arch/cortex-m.mk`; the CPU flags come from each profile's `CPU`
 (`cortex-m33` or `cortex-m7`, FPU off). The two MPS2 images share one
 SoC directory, because their peripherals are the same CMSDK blocks at

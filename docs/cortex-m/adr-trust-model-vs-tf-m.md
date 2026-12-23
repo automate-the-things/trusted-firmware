@@ -1,6 +1,7 @@
 # ADR: the Cortex-M trust model, and its relation to TF-M
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, the Cortex-M secure world and boot chain (#15); go-xkms and go-quicbaas at the seam only · Last verified: 2026-12-10
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: **ACCEPTED**.
 

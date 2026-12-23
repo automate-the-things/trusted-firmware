@@ -13,7 +13,7 @@ and edge capture (`pulse.c`), EEPROM storage (`storage.c`), and the I2C/SPI/
 (`include/tfw/board.h`, `boards/*`) and the link-time HAL
 (`include/tfw/hal.h`, `src/hal/$(ARCH)/*`) that let one source tree serve
 every board under `boards/`. `attest.c`, `alias.c`, `uccs.c` and `provision.c` live in the same
-directory but are a different owner; see `../attestation/` and
+directory but are a different owner; see `../dice-attestation/` and
 `../device-provisioning/user.md`.
 
 ## Layering

@@ -1,6 +1,7 @@
 # Cortex-M — user guide
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 This guide covers the two emulated Cortex-M boards: Arm's AN505 (a
 Cortex-M33) and AN500 (a Cortex-M7) in QEMU. The silicon boards have their
@@ -23,7 +24,8 @@ make bootloader BOARD=mps2-an505 BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-
 ```
 
 The first builds the application, the second tfw-boot; `BOARD=mps2-an500`
-builds the Cortex-M7's. `soft` is the boards' only crypto tier, and every
+builds the Cortex-M7's. `soft` is the only crypto tier run in QEMU (mps2-an505 also
+size-checks an `atecc608a:I2C=1` and an `optiga:I2C=1` row), and every
 tfw-boot row verifies a P-256 signature in software. The rows differ in OTA in
 boot, the image store and two slots ([architecture.md](architecture.md#what-tfw-boot-verifies));
 any other configuration is refused before anything is built.

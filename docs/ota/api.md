@@ -1,6 +1,7 @@
 # OTA — API
 
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 What is on the wire and in `sdk/go` on main (issues #75, #52, #48). The frames,
 the other commands and the vectors are those of
@@ -66,7 +67,7 @@ next reset ([architecture.md](architecture.md)).
 ### Activate, confirm and info
 
 ADR decision 8's three control commands (`src/core/commands.def`). `OTA_INFO` is
-serial only; `OTA_ACTIVATE` and `OTA_CONFIRM`, with the `OTA_AUTH` before them,
+serial only, except on the ESP32, whose TCP wire admits every command (below); `OTA_ACTIVATE` and `OTA_CONFIRM`, with the `OTA_AUTH` before them,
 are on the Ethernet allow-list too, and an authorization
 holds only on the connection that sent it. `OTA_ACTIVATE` is linked on
 every stager, single-slot or A/B (`TFW_FEATURE_OTA_ACTIVATE`); `OTA_INFO` and
