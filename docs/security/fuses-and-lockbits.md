@@ -147,15 +147,17 @@ This is the entire reason `tfwprov` has three separate modes rather than one:
 
 ```sh
 tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <port>
-tfwprov --verify  --config sdk/go/templates/atecc608a-dice.conf <port>
-tfwprov --commit  --config sdk/go/templates/atecc608a-dice.conf <port> --yes-i-mean-it
+tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf <port>
+tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <port>   # IRREVERSIBLE
 ```
+
+Every flag goes before the port. A flag after it is not read: `tfwprov`
+prints its usage, exits 2 and writes nothing.
 
 `--dry-run` prints the plan and touches nothing. `--verify` reads the part back:
 both zone locks and the DeviceID key. It reports the template's config blocks as
 unchecked, because a locked config zone is not read back. `--commit` is the only
-one that writes, and
-it requires the flag that cannot be typed by accident.
+one that writes, and it requires the flag that cannot be typed by accident.
 
 **Do the first commit on a spare part.** Not as a precaution — as the
 procedure.
