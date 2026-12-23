@@ -50,7 +50,7 @@ The list keeps its slice numbers, which the rest of this page cites.
    the flash part's JEDEC id, the console on GPIO0/1, then tfw-boot and the
    application flashed and the wire protocol answered, then the peripheral
    check of #429 slice 3; it updates this page's "What is not
-   verified", proven by `make board-record BOARD=rp2350-pico2w` and the
+   verified", proven by `make board-record BOARD=rp2350-pico2w CM_PROBE_SERIAL=<serial>` and the
    recorded session.
 4. **The enrolment transport** (owner decision, ADR open question 5, then
    another project's registry): Wi-Fi on the CYW43439, USB, a UART bridge or a
