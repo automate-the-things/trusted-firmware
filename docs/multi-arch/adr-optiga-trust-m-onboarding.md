@@ -6,7 +6,7 @@
 > [`architecture.md`](architecture.md) §6,
 > [`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md) (#14),
 > [`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md) (#15) ·
-> Last verified: 2026-12-10
+> Last verified: 2026-12-23
 >
 > Documentation only. Owner ruling, queue item 26: each
 > arrived board gets one docs-only onboarding ADR, written now; the port itself
@@ -163,7 +163,7 @@ record and restore the one condition. For an element that is "write nothing":
 ## Requirements (audit, #502)
 
 One line per requirement in the text of SPEC row `optiga-trust-m`
-(`docs/SPEC.md`), audited against main on 2026-11-16. "Done" means built and
+(`docs/SPEC.md`), audited against main. "Done" means built and
 host-tested: nothing on this tier has run against the element. A test is a
 file under `test/unit/` and the test in it (`make host-test`), a Python test
 under `scripts/` (`make scripts-test`), or a `make` target. A line with no
@@ -188,37 +188,27 @@ test has none on main.
 | R15 | `CRYPTO=optiga` links the provider | done; `PROVISION=1` and a build with the bus off are refused | `mk/firmware.mk` | `scripts/test_prov_absent_check.py`: `test_a_tier_make_refuses_to_provision_is_planned_production_only`; `scripts/test_optiga_bus_refused.py`: `test_optiga_with_the_bus_off_is_refused`, `test_optiga_with_i2c_on_links_the_transport` (slice 2) |
 | R16 | No board's tiers name it | holds | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` | none on main |
 | R17 | The ATmega2560 builds it only as two measurement rows, so its flash cost is measured | partial: the rows build (`optiga:ETH=1`, `optiga:ETH=0`; mps2-an505 adds `optiga:I2C=1`, which the SPEC row does not yet say); the fit table's cells are filled from those rows (#509) | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` (`BOARD_ROWS`) | `make firmware-matrix` (`mk/firmware.mk`) |
-| R18 | Which boards it fits stays the owner's question | open: question 5, with the coordinator's proposal in the sixth part above | this ADR, "Follow-ups" | none |
+| R18 | Which boards it fits stays the owner's question | open: question 5, with the coordinator's proposal under "Follow-ups", the sixth part | this ADR, "Follow-ups" | none |
 
 ## Remaining slices
 
 In order. "Hardware" means the shield on the bench under §4; "owner" means a
 ruling first; "other project" means the work is not this repository's.
 
-1. **Fill the fit table**: done (#509). The `optiga` rows of
-   `boards/atmega2560/profile.mk` and `boards/mps2-an505/profile.mk` and
-   their soft rows pass the budget gate, and the measured text+data and
-   data+bss are in the fit table above. The coordinator then answers
-   question 5 under ruling 109.
-2. **Test the bus-off refusal** (done, #510, #533; no hardware, no owner): a
-   `scripts/test_optiga_bus_refused.py` in the pattern of
-   `scripts/test_manifest_refused.py`, asking `make` for `CRYPTO=optiga` on a
-   board with its I2C off (`mps2-an505` without `I2C=1`) and checking the
-   `$(error)` in `mk/firmware.mk`. Run by `make scripts-test`. Touches no
-   firmware code. With the `$(error)` commented out, the refusal test fails.
-3. **Bring the SPEC row and ROADMAP up to date** (coordinator, no hardware):
-   `docs/SPEC.md` line 46 names only the ATmega2560's rows, not
-   mps2-an505's `optiga:I2C=1` or the MPS2 I2C master; `ROADMAP.md`'s
-   `optiga-trust-m` line still says "next: the provider", which is on main.
-   Touches those two files; no test (docs gates only). This lane changes
-   neither.
-4. **The datasheet and the supply range** (no hardware, no owner): read the
-   *OPTIGA Trust M (SLS32AIA) Datasheet*, newest revision (question 9's
-   rule), pin it by SHA-256 in `docs/reference/README.md`, and settle §2's
-   Supply item. Touches `docs/reference/README.md` and this ADR. No test.
-   Feeds question 1's level-shifter answer. Done (#511): Revision 3.70 is
-   pinned and §2's Supply item cites its pages; the shield's own supply path
-   stays to confirm.
+1. **Fill the fit table**: done (#509). The measured cells are in the fit
+   table under "Follow-ups". The coordinator answers question 5 under
+   ruling 109.
+2. **Test the bus-off refusal**: done (#510, #533).
+   `scripts/test_optiga_bus_refused.py` asks `make` for `CRYPTO=optiga` on
+   `mps2-an505` without `I2C=1` and checks the `$(error)` in
+   `mk/firmware.mk`. `make scripts-test` runs it.
+3. **Bring the SPEC row up to date** (coordinator, no hardware): the
+   `optiga-trust-m` row of `docs/SPEC.md` names only the ATmega2560's rows,
+   not mps2-an505's `optiga:I2C=1` or the MPS2 I2C master. Touches that
+   file; no test (docs gates only).
+4. **The datasheet and the supply range**: done (#511). Revision 3.70 is
+   pinned in `docs/reference/README.md`, and §2's Supply item cites its
+   pages. The shield's own supply path stays to confirm.
 5. **Bench factory record** (hardware, owner): needs question 1 (cabling and
    host) and question 2 (the reading tool). Reads `0xE0E0` and every object's
    metadata once, read-only (§4 step 3), kept off the repository; a bench page
@@ -297,8 +287,7 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
    number cited from 3.60 is the same in 3.70, so the citations stand under
    the new revision. The datasheet's revision is decided the same way: 3.70
    (2024-10-09), the newest in `optiga-trust-m-overview` (the
-   `optiga-trust-m` repository's `develop` branch holds 3.61), read
-   2026-11-16.
+   `optiga-trust-m` repository's `develop` branch holds 3.61).
 
 ## Follow-ups (not in this ADR)
 
@@ -359,16 +348,15 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
   changes. The ATmega2560's `BOARD_ROWS` build it twice, `optiga:ETH=1` and
   `optiga:ETH=0`, so `make firmware-matrix` size-checks it and prints its
   flash and RAM. A row reuses the existing mechanism; a measurement-only
-  target would be new code for the same build. No Cortex-M row: the one
-  Cortex-M board, `mps2-an505`, has its I2C off and the Cortex-M HAL has no
-  bus driver, so the transport cannot link there. The ATmega328P is not
+  target would be new code for the same build. The Cortex-M row is the sixth
+  part's. The ATmega328P is not
   measured, because question 5 asks about it. Decided under ruling 109 for
   this tier:
   - No alias certificate. Its builder names the element's public key, which
     the provider cannot read.
-  - The auth session is linked, under the element tier's profile knob. It
-    needs random, SHA-256 and verify_operator, and takes the operator key
-    from the platform block.
+  - The auth session is linked unless the board's profile turns
+    `AUTH_SESSION` off, as on the element tier. It needs random, SHA-256 and
+    verify_operator, and takes the operator key from the platform block.
   - OTA_INFO's rollback floor is the platform block's (`ota_floor_eeprom.c`,
     as on the soft tier). The element's monotonic counters are read, never
     incremented, under onboarding rule 6.
@@ -376,15 +364,15 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
     element, which rule 6 and question 4 forbid until the owner rules.
   - VerifySign's request, up to 187 bytes, stays on the caller's stack. The
     element tier stages its 136-byte External Verify there for the same
-    reason (`atecc.h`, `TFW_ATECC_MAX_DATA`): a static buffer is a permanent
+    reason (`tfw_atecc_verify_external`; `atecc.h`, `TFW_ATECC_MAX_DATA`): a static buffer is a permanent
     cost to the RAM the size gate counts, and on the element tier it blew the
     ATmega2560's budget by itself. On the stack it is paid only while the
     auth session's gate runs, 51 bytes deeper than the element tier's own
     Verify on the same path, and the transport below it frames from its own
     static buffer.
 - Its sixth part is written: the tier on a Cortex-M. The MPS2 I2C master
-  (`src/hal/cortex-m/mps2/hal_bus.c`, over the shield 0 SBCon) now gives the
-  Cortex-M HAL the bus the fifth part lacked. The transport needs only
+  (`src/hal/cortex-m/mps2/hal_bus.c`, over the shield 0 SBCon) gives the
+  Cortex-M HAL the bus the transport needs. The transport needs only
   `tfw_hal_i2c_init`, `tfw_hal_i2c_xfer` and `tfw_hal_delay_us`, which it
   already has, so `include/tfw/hal.h` gains nothing. mps2-an505's `BOARD_ROWS`
   gain `optiga:I2C=1`, a measurement row like the ATmega2560's, and
@@ -416,7 +404,7 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
   | atmega2560, `ETH=0` | 65536 / 262144 | 2048 / 8192 | `soft:ETH=0`: 20736 / 1036 | `optiga:ETH=0`: 16930 / 1010 |
   | atmega2560, `ETH=1` (W5100) | 65536 / 262144 | 2048 / 8192 | `soft` (ETH=1): 26816 / 1170 | `optiga:ETH=1`: 23260 / 1144 |
   | mps2-an505, `I2C=1` | 131072 / 4194304 | 16384 / 32768 | `soft:I2C=1`: 17940 / 12784 | `optiga:I2C=1`: 9656 / 984 |
-  | mps2-an500 | 131072 | 16384 | `soft`: 10924 / 888 | not built: no row turns its bus on |
+  | mps2-an500 | 131072 | 16384 | `soft`: 10924 / 888 | not built: no optiga row |
   | atmega32u4 | — | — | not measured | not built: no row |
   | atmega328p | — | — | not measured | not built: question 5 asks about it |
 
