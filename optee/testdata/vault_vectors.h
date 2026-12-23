@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The vault trusted application's literal vectors (#1389;
- * docs/optee-trustzone/README.md, "The vault trusted application"). Every
+ * docs/optee-trustzone/api.md, "The vault trusted application"). Every
  * value is written out by hand from the design and the GlobalPlatform
  * specifications, never computed from optee/ta/include/tfw_vault_ta.h: a
  * vector computed from the code it pins moves whenever the code moves. A

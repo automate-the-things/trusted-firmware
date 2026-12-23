@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The vault trusted application's interface (#1389, SPEC row optee-vault-ta;
- * docs/optee-trustzone/README.md, "The vault trusted application"): its UUID,
+ * docs/optee-trustzone/api.md, "The vault trusted application"): its UUID,
  * logins, command ids, parameter layouts, status codes, limits and version, as
  * literals, so a client without the GP headers (go-enclave #549) reads them as
  * they are. Ids extend and never renumber; an id the TA does not know answers
