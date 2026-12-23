@@ -1,7 +1,6 @@
 # Fuses and lock bits
 
-> **Status: NORMATIVE** · Scope: provisioning, `docs/device-provisioning/user.md`
-> · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: provisioning, `docs/device-provisioning/user.md` · Last verified: 2026-12-23
 >
 > Several settings on this page are **irreversible**. Read the whole page before
 > running anything on a part you care about.
@@ -65,9 +64,9 @@ section numbers are theirs.
 
 `make lock-check BOARD=<board>` reads the byte back and refuses the part unless
 every bit the profile names reads programmed (`docs/device-provisioning/user.md`).
-On the 328P and the 32U4 no soft-root `tfw-boot` fits the 4 KB boot section today
+On the 328P and the 32U4 no soft-root `tfw-boot` fits the 4 KB boot section
 (`mk/boot.mk` `BOOT_SUPPORTED` has the element row only), so no UDS sits behind
-`BLB1` there yet; the expected value follows the data sheet all the same.
+`BLB1` there; the expected value follows the data sheet all the same.
 The fourth AVR board, `attiny85`, has no boot section and its profile names no
 `BOOT_LOCK_PROGRAMMED`, so `make lock-check BOARD=attiny85` is refused before
 anything is read (the `lock-check` guard in `mk/boot.mk`).
@@ -176,7 +175,7 @@ from the factory record: the `ARCH_FACTORY_BYTES` (`lfuse hfuse efuse lock`)
 read before the project's first write to the board (`BOOT_FIRST_FLASH=1`
 writes them to its record under `build/`), carried as `FACTORY_LFUSE`, `FACTORY_HFUSE`,
 `FACTORY_EFUSE`, `FACTORY_LOCK` and `FACTORY_BOOT_HEX_SHA256` in the board's
-profile (today only `boards/atmega2560/profile.mk`); it flashes the
+profile (only `boards/atmega2560/profile.mk` carries them); it flashes the
 stock bootloader behind the same `EESAVE` guard, then writes the fuses and the
 factory lock byte last, and reads each back (`mk/board-restore.mk`,
 `ARCH_BOARD_RESTORE` in `mk/arch/avr.mk`). The record exists only if the board's first
@@ -186,16 +185,23 @@ programmed; a board with no record has no `FACTORY_*` lines, and
 
 ## Verification
 
-`tfwprov --verify` reads back and compares:
+A provisioned device meets every item below. The second column says what in
+this repository checks it.
 
-- every fuse byte against the template
-- the lock byte
-- the element's config zone, its lock state, and its serial number
-- the device serial in EEPROM
-- that slot 0 holds a key and slot 1 is not readable
+| What must be true | What checks it |
+|---|---|
+| Every fuse byte matches the template | No command here compares them. `make boot-flash` reads the `EESAVE` fuse and refuses without it, and with `BOOT_FIRST_FLASH=1` reads every fuse byte into the factory record |
+| The lock byte is set | `make lock-check` reads it over ISP and refuses unless every bit the board's `BOOT_LOCK_PROGRAMMED` names is programmed. No command compares the whole byte with the template |
+| The element's config zone is locked | `tfwprov --verify` |
+| The element's data zone is locked | `tfwprov --verify` |
+| The element's config zone holds what the template wrote | No command here checks this. `tfwprov --verify` says that it does not read config blocks 2 and 3 back |
+| The element's serial number is the one recorded | No command here compares it. Every `tfwprov` mode reads and prints it |
+| The device serial in EEPROM is the one recorded | No command here compares it. `tfwctl eeprom-read` reads it, 16 bytes at `TFW_BOOT_EE_O_SERIAL` (`0x034`) |
+| Slot 0 holds a DeviceID key | `tfwprov --verify` |
+| Slot 1 is not readable | No command here checks this |
 
 A device that fails any of these is not provisioned, whatever earlier steps
-appeared to succeed.
+appeared to succeed. A pass of `tfwprov --verify` covers only its three rows.
 
 ## What this deliberately does not do
 
