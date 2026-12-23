@@ -1,6 +1,6 @@
 # DICE attestation — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-10-18
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## One wire transport
@@ -96,6 +96,12 @@ end is `TFW_ERR_RANGE`.
 
 ### The certificate, `src/caps/alias.c`
 
+This section describes claims-set version 1 (`src/caps/alias_tmpl_v1.c`),
+the default. `HSM=1` images carry version 2 (`alias_tmpl_v2.c`) and
+`ALIAS_UCCS_V3=1` selects version 3 (`alias_tmpl_v3.c`,
+[the claims-layout ADR](../manifest-device-layers/adr-claims-layout.md)); their
+lengths differ.
+
 | Field | Value |
 |---|---|
 | version | v3 |
@@ -107,7 +113,7 @@ end is `TFW_ERR_RANGE`.
 | subjectPublicKeyInfo | `id-ecPublicKey` / `prime256v1`; **the DeviceID point: the element's, or the soft root's P-256 one** — there is no separate Alias key (`architecture.md`) |
 | extensions | two: `DiceTcbInfo` (`2.23.133.5.4.1`), non-critical, `flags` (#130) and `vendorInfo` naming the root type (go-xkms `RootTypeVendorInfo`: hardware for the element tiers, software for the soft root; #48); then `tcg-dice-UCCS-evidence`, **critical** |
 
-`TBSCertificate` is a 264-byte PROGMEM template (`TBS_PREFIX`) with two holes
+`TBSCertificate` is a 264-byte PROGMEM template (`TBS_PREFIX`, `src/caps/alias_tmpl_v1.c`) with two holes
 patched in place (serial number, SPKI) plus the 151-byte claims set appended
 as the tail — `_Static_assert(TBS_PREFIX_LEN == 264)`,
 `_Static_assert(TBS_LEN == 415)`. The software root's TBS swaps the header and
@@ -162,7 +168,8 @@ requires an evidence CoSWID, and a payload tag would claim this is what was
 
 Proof of possession of the DeviceID key at ACME finalize
 ([adr-possession-at-acme-finalize.md](adr-possession-at-acme-finalize.md)).
-Built only on the ATmega2560's element tier. It needs `ATTEST_CERT`, so
+Built beside the alias certificate (`mk/firmware.mk`): on the AVR boards only
+the ATmega2560's `atecc608a` and `auto` tiers carry it. It needs `ATTEST_CERT`, so
 `boards/attiny85` has no handler; the `boards/atmega32u4` and
 `boards/atmega328p` profiles turn it off by name (#6) — the 328P because it puts the element image over its flash budget;
 see `engineering.md`. Each answers `TFW_ERR_UNKNOWN_CMD` and reports `CAPS`
@@ -275,7 +282,7 @@ private key and the SDK holds none.
 
 ```
 off  size  field
-  9    1   CryptoTier     tfw_crypto_tier_t: 0 none, 1 software, 2 secure element, 3 tpm2 (reserved, unimplemented)
+  9    1   CryptoTier     tfw_crypto_tier_t (`include/tfw/types.h`): 0 none, 1 software, 2 secure element, 3 tpm2 (no provider reports it), 4 TrustZone, 5 SoC enclave
  10    4   Features       little-endian bitmap; bit 10 = TFW_FEATURE_ATTEST, bit 13 = TFW_FEATURE_ALIAS_CERT, bit 15 = TFW_FEATURE_ATTEST_CSR
  14    2   Algorithms     little-endian bitmap; bit 0 ECDSA-P256-SHA256, bit 1 Ed25519, bit 2 HMAC-SHA256; absent on firmware built before it existed
 ```
