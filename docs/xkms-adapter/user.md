@@ -138,6 +138,9 @@ The backend's own refusals here are these:
   not 32 bytes. Most likely a raw key authorization instead of
   `DICENonce` of one, or the device's *other* nonce: the 16-byte one belongs in
   the evidence frame and means runtime freshness, not enrolment.
+- `avr backend: the alias certificate does not carry the provisioned DeviceID key`
+  — the certificate's subject key is not the DeviceID key
+  `AttestationConfig.DeviceIDKey` pins.
 - `avr backend: unsupported on this build or part` — the device's
   `CAPS` lists no alias certificate on an ECDSA P-256 signer, such as the
   ATmega328P software-tier image, whose HMAC identity has no public half to
