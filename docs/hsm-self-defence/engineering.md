@@ -3,9 +3,9 @@
 > **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `hsm-self-defence` (#50) · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-The implementation contract and the test plan. The slices m7-design.md §7
-lists as done are on main and their tables met (marked **Met**); the board
-level is not. Nothing here names
+The implementation contract and the test plan. The slices "Slices" lists
+as done are on main and their tables met (marked **Met**); the board level is
+not. Design status: PROPOSED; in part on main, as each slice's row says. Nothing here names
 an identifier that does not exist, except where it is marked proposed.
 
 Design: [architecture.md](architecture.md). Policy format and check:
@@ -192,7 +192,7 @@ UART to the channel. `make integration-test-cortex-m` signs the sets of
 
 The wipe on QEMU is the mock's record; no enclave is emulated.
 
-### 3. The board (slices 5–8)
+### 3. The board
 
 On an FRDM-IMX95-PRO, once rows `imx95` (#49) and trusted-imx95's M7 logical
 machine exist. This level leaves this row (#50 plan questions 8 and 9): the row closes at simulator and CI level, and the plan here is the
@@ -230,7 +230,7 @@ Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
 | 1 | The M7 application of row `imx95`, on the `cortex-m` port, enforces the tamper response | **Partial.** The engine, `hsm_cmd.c` and the loop link into an HSM image on the soft tier (`HSM_SRCS`, `mk/firmware.mk`) and run on QEMU `mps2-an505`; the i.MX 95 image links them in the `soft:HSM=1` row (built in CI, not run on the board), verifying under micro-ecc (O2) and the board's tenant key, zero until go-trusted-platform names it (#50 plan questions 1, 2) | `src/core/hsm_loop.c`, `src/hal/cortex-m/mps2/hsm_port.c`, `src/hal/cortex-m/imx95/hsm_port.c`, `mk/firmware.mk`, `boards/frdm-imx95-m7/profile.mk` | `test/unit/test_hsm_loop.c`; `test_the_boards_key_is_the_profiles`, `test_a_zero_tenant_key_verifies_nothing`, `test_the_boards_key_is_not_the_test_vectors_key` (`test_imx95_hsm_port.c`); the firmware matrix row `frdm-imx95-m7 soft:HSM=1`; `make integration-test-cortex-m` (`test/integration/cortex-m/qemu_test.sh`, `hsm_sets.c`); the board's image on the register model, the engine, loop, SUIT reader and soft verifier linked with the i.MX 95 port: `test_imx95_hsm_image`, `test_imx95_hsm_image_ids` (`test/unit/test_imx95_hsm_image.c`, #50 slice 9) |
-| 2 | A compromised A55 cannot suppress the response | **Partial.** Lockdown is latched (R6) and silence locks down (R5); H2, the M7 closed to the A55, is trusted-imx95's (m7-design.md §1, O1). Remoteproc is development-only (O1 answered), so the boot container's `IMX_BOOT=1` image links no resource table and only the default development image keeps one | `src/core/hsm_engine.c`, `boards/frdm-imx95-m7/profile.mk` | `test_r6_lockdown_then_any_input_is_still_locked_down`, `test_r5_silence_past_the_heartbeat_period_locks_down` (`test/unit/test_hsm_engine.c`); `test_imx_boot_links_no_resource_table`, `test_the_slot_image_keeps_its_resource_table` (`scripts/test_provenance.py`) |
+| 2 | A compromised A55 cannot suppress the response | **Partial.** Lockdown is latched (R6) and silence locks down (R5); H2, the M7 closed to the A55, is trusted-imx95's ("What the row lacks" below; architecture.md §8, O1). Remoteproc is development-only (O1 answered), so the boot container's `IMX_BOOT=1` image links no resource table and only the default development image keeps one | `src/core/hsm_engine.c`, `boards/frdm-imx95-m7/profile.mk` | `test_r6_lockdown_then_any_input_is_still_locked_down`, `test_r5_silence_past_the_heartbeat_period_locks_down` (`test/unit/test_hsm_engine.c`); `test_imx_boot_links_no_resource_table`, `test_the_slot_image_keeps_its_resource_table` (`scripts/test_provenance.py`) |
 | 3 | Input S1, the EdgeLock tamper pins | **Partial: host.** Taken as the System Manager's SCMI notification (Q2 (b)); the receiver, the NOTIFY subscription and S1's ids are open (IMX95SRM) | `src/hal/cortex-m/imx95/hsm_intake.c` | `test_s1_notification_raises_the_tamper_signal_once` (`test/unit/test_imx95_hsm_intake.c`) |
 | 4 | Input S2, AHAB failures | **Partial: host.** Polled through hsm_get_event (Q6 (a)); its message and event code are open, unconfirmed until the bench | `src/hal/cortex-m/imx95/hsm_intake.c` | `test_s2_event_raises_the_ahab_signal_on_one_session`, `test_s2_back_to_back_events_raise_two_signals` (`test/unit/test_imx95_hsm_intake.c`) |
 | 5 | Input S3, measurement failures | **Partial: host.** Device attestation and GET_INFO compared with the set's expected values; the message id, layouts and S3 keys are zero placeholders (ADR Q9 (a)); the report's signature is not verified (architecture Q17) | `src/hal/cortex-m/imx95/ele_mu.c`, `hsm_port.c`, `src/core/hsm_engine.c` | `test_s3_attest_opens_attests_closes_and_compares` (`test/unit/test_imx95_hsm_port.c`), `test_s3_a_mismatch_or_failed_measurement_raises_s3` (`test_hsm_engine.c`) |
@@ -254,9 +254,9 @@ Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
 
 ### Remaining slices
 
-Numbered here; the m7-design.md §7 slice each continues is named.
+Numbered here; the slice each continues ("Slices" below) is named.
 
-1. **The engine in the i.MX 95 object list** (m7-design slice 5, O2). Done
+1. **The engine in the i.MX 95 object list** (slice 5, O2). Done
    in #50 slice 2 on the recommended answers to plan questions 1 and 2
    (micro-ecc on the M7; the tenant key zero): `tfw_hsm_port_key`, the class
    ids, `HSM ?= 0` and the `soft:HSM=1` build row. Both answers are confirmed.
@@ -291,7 +291,7 @@ Numbered here; the m7-design.md §7 slice each continues is named.
    no hardware for the host level.
 7. **Bench, level 3** (slice 12). Files: the board page under
    `docs/development/bench/`. Test: end to end with a stand-in A55 detector
-   and throwaway keys. Needs the **board**, slices 1–5 above,
+   and throwaway keys. Needs the **board**, items 1 to 5 above,
    **trusted-imx95**'s M7 logical machine and question O1 (H2). Leaves this
    row (#50 plan questions 8 and 9): no bench runs on
    the FRDM-IMX95 (production); the row closes at simulator and CI level and
@@ -302,10 +302,25 @@ beyond 3 and 6: their SPECs own the other side.
 
 ## Slices
 
-Each is one lane and one PR. **Gates:** every slice waits on #7, the AVR
+Each is one lane and one PR, and adds its host tests to `make ci`, with no
+skip guard; "host" means the unit build under the mock HAL and the register
+model `test/model/imx95_model.c`. **Gates:** every slice waits on #7, the AVR
 end-to-end gate (`docs/multi-arch/architecture.md`, header), unless the owner
-lifts it for this row as for `esp32-p4` and the Cortex-M ADRs. Slices 5–8 also
-wait on row `imx95` (#49) and trusted-imx95's M7 logical machine.
+lifts it for this row as for `esp32-p4` and the Cortex-M ADRs. Slices 5 to 10
+and 12 also wait on row `imx95` (#49) and trusted-imx95's M7 logical machine.
+
+Slices 1 to 4, 6, 7, 11a, 11b-1 and 11b-2 are done, and the code and tests of
+slices 5, 9 and 10, and slice 8 for A4's keys. Slice 3, the loop on QEMU's
+`mps2-an505`, is proved on the host by `test_hsm_loop` (the loop's pass: a
+rising line raised once, signal order, every pass keeping the heartbeat
+deadline) and `test_verify_p256` (the tenant-key verify the image links), and
+at level 2 by the `hsm-*` cases of `make integration-test-cortex-m`: no set, a
+forged set, a replayed set, a lapsed heartbeat with no message sent, a
+corroborated wipe and a signal with no verdict, each read back from the
+engine's state and the board's LEDs. QEMU does not model the board's push
+buttons, so there the signals arrive by HSM_REPORT and the switch path is the
+host test's. Slices 5 to 12 lay the row on row `imx95`'s (#49) code; "Test"
+says what each proves without hardware.
 
 | # | Slice | Files | Test | Gate |
 |---|---|---|---|---|
@@ -314,12 +329,43 @@ wait on row `imx95` (#49) and trusted-imx95's M7 logical machine.
 | 2 | **The payload reader and the decision engine.** Done: the level 1 engine table met | `src/core/hsm_payload.c`, `hsm_engine.c`, `hsm.h`, `hsm_port.h` (architecture.md question 16); `test/unit/test_hsm_payload.c`, `test_hsm_engine.c` | Host, level 1 engine table | #7; `make ci` |
 | 3 | **The loop on QEMU.** Done: the engine, `hsm_cmd.c` and the loop in the `mps2-an505` image, level 2 met | `src/core/hsm_loop.c`, `hsm_loop_none.c`, `src/hal/cortex-m/mps2/hsm_port.c`, `src/crypto/soft/verify_p256.c`; `test/integration/cortex-m/hsm_sets.c`, `qemu_test.sh`, wirecheck's `hsm.go` | Host unit (`test_hsm_loop`, `test_verify_p256`) and level 2 (`make integration-test-cortex-m`, the `hsm-*` cases) | #7 |
 | 4 | **Channel commands.** Done: `0x76`–`0x7A`, the level 1 channel table met | `include/tfw/protocol.h` (ids extend), `src/core/hsm_cmd.c`, `tools/tfwsim/hsm_port.c`, `sdk/go/hsm.go`, literal vectors in `testdata/` and the Go mirror; `docs/wire-protocol/` | Host unit (`test_hsm_cmd`) and `tfwsim` (`sdk/go/cmd/tfwctl/e2e_hsm_test.go`): heartbeat, report, verdict, select, load | #7 |
-| 5 | **SCMI actions A1, A2, A5.** Done at host level: A1, RESET held asserted on the PHYs' reset domain and then POWER_STATE_SET off on their power domain, each where its id is set; A5, SYSTEM_POWER_STATE_SET as a forceful shutdown (DEN0056E §4.4.2.5, the encoder already in `scmi.c` and checked, so no placeholder stands for its encoding). Each is done only on the System Manager's SUCCESS; a refusal, no answer or a channel error is not done, and an unset placeholder or channel sends nothing and answers unsupported. Open: which domain holds the PHYs off (question 10) and whether the M7's agent may drive it or shut the system down (question 7), zero placeholders `TFW_IMX95_HSM_PHY_RESET`, `TFW_IMX95_HSM_PHY_POWER`, `TFW_IMX95_HSM_SHUTDOWN` in `board_profile.h`; A2, untouched by this slice, on question 7 and `docs/multi-arch/imx95-design.md` question 21; the board | `src/hal/cortex-m/imx95/` (`hsm_port.c`, `hsm_act.h`), `boards/frdm-imx95-m7/board_profile.h`; `docs/reference/README.md` (Arm SCMI, DEN0056, not redistributable) | Host against a model of the SCMI transport (`test_imx95_hsm_port`): each frame, success, each refusal status, no answer, a channel error, each placeholder unset. Then the board | #49; architecture.md questions 7, 10; imx95-design.md question 21 |
-| 6 | **Enclave: S3, A3, A4.** Done at host level: S3, GET_INFO's question 17 fields (LMDA, ROM patch hash, `sha_fw`'s first 256 bits, OEM SRK hash, SRK revocation bits) compared with the set's expected values, any mismatch raising S3 through `tfw_hsm_port_measure`; A4 for keys, each deleted with the strict flag and done only on the enclave's acknowledgement, else R3's lockdown. Open: the MU (question 3); the key-group delete (question 5), not implemented; A3, which question 4 says the M7 likely cannot do; the delete's id and layout, the S3 keys, and the places in GET_INFO's response of the ROM patch hash, the OEM SRK hash and the revocation bits (RM00284 §3.13 names the fields, no source gives their offsets; S3 counts an expected value for one as a mismatch), zero placeholders in `board_profile.h`; the board | `src/hal/cortex-m/imx95/` (`ele_mu.c`, `hsm_port.c`), `src/core/hsm_engine.c`, `boards/frdm-imx95-m7/board_profile.h` | Host against a model of the messaging unit (`test_imx95_hsm_port`, `test_imx95_ele_mu`, `test_hsm_engine`): acknowledged, refused, no answer; every field, match and mismatch. The board, throwaway keys, remains | #49; questions 3–5, 17 |
-| 7 | **Silicon signals S1, S2, S5.** | `src/hal/cortex-m/imx95/`, `boards/frdm-imx95-m7/` | The board | #49; questions 1, 2, 6, 11 |
-| 8 | **Bench.** | The board page | Level 3, end to end | #49, trusted-imx95 |
+| 5 | **The i.MX 95 port, A1 and A2.** `src/hal/cortex-m/imx95/hsm_port.c` on `tfw_scmi_power_state_set` and `tfw_scmi_reset`; the ids in `boards/frdm-imx95-m7/board_profile.h`, zero meaning unsupported; the engine in the board's object list. A1 is RESET held asserted on the PHYs' reset domain and then POWER_STATE_SET off on their power domain, each where its id is set. Each action is done only on the System Manager's SUCCESS; a refusal, no answer or a channel error is not done, and an unset placeholder or channel sends nothing and answers unsupported | `src/hal/cortex-m/imx95/` (`hsm_port.c`, `hsm_act.h`), `boards/frdm-imx95-m7/board_profile.h`; `docs/reference/README.md` (Arm SCMI, DEN0056, not redistributable) | Host, against a model of the SCMI transport (`test_imx95_hsm_port`): the SCMI bytes each action puts in the model's shared memory, success, each refusal status, no answer, a channel error; an id left zero returns `TFW_ERR_UNSUPPORTED`. Then the board | Code and tests done: `tfw_imx95_hsm_act`, `test_imx95_hsm_port`. The ids and the channel, zero in `board_profile.h` (the placeholders `TFW_IMX95_HSM_PHY_RESET`, `TFW_IMX95_HSM_PHY_POWER`, `TFW_IMX95_HSM_SHUTDOWN` among them), still wait on imx95 Q21 (`docs/multi-arch/imx95-design.md` question 21) and on architecture.md question 7, whether the M7's agent may drive them or shut the system down; the PHYs' domain also on architecture Q10. The engine is in the board's object list only with `HSM=1`, built in CI, with micro-ecc as the verifier (O2). #49; the board |
+| 6 | **A5.** SYSTEM_POWER_STATE_SET in `scmi.c`, from DEN0056E's System power management protocol; the port asks it as a forceful shutdown (DEN0056E §4.4.2.5), on the encoder in `scmi.c`, checked, so no placeholder stands for its encoding | `src/hal/cortex-m/imx95/scmi.c`, `hsm_port.c` | Host: its bytes against DEN0056E's table; every status (see "Slice 6's values against DEN0056E" below) | Done: `tfw_scmi_system_power_state_set`, `tfw_scmi_system_power_status` |
+| 7 | **A2 by logical machine.** The System Manager's logical-machine stop in `scmi.c` | `src/hal/cortex-m/imx95/scmi.c` | Host: its bytes against the imx-sm documentation | Done: `tfw_scmi_lmm_shutdown`, `tfw_scmi_lmm_status`, from imx-sm `rel_imx_sm_2026q3`; `test_imx95_scmi.c`: `test_the_lmm_identifiers_are_imx_sms`, `test_lmm_shutdown_is_lm_id_flags`, `test_lmm_shutdown_clears_reserved_flags`, `test_lmm_shutdown_of_lm_zero_is_unsupported`, `test_every_lmm_status_maps` |
+| 8 | **A3, A4.** Key deletion and the strict operation in `ele_mu.c`, from imx-secure-enclave as #49's pieces were; A4 for keys, each deleted with the strict flag and done only on the enclave's acknowledgement, else R3's lockdown | `src/hal/cortex-m/imx95/` (`ele_mu.c`, `hsm_port.c`), `src/core/hsm_engine.c`, `boards/frdm-imx95-m7/board_profile.h` | Host, against a model of the messaging unit (`test_imx95_ele_mu`, `test_imx95_hsm_port`, `test_hsm_engine`): the model answers (acknowledged), refuses, times out; a wipe the commit refuses is not done. The board, throwaway keys, remains | Done for A4's keys: `tfw_ele_key_delete` with `TFW_ELE_DEL_KEY_STRICT`, `tfw_imx95_hsm_wipe`; `test_imx95_ele_mu.c`: `test_a_good_delete_is_strict_and_acknowledged`, `test_a_refused_delete_is_a_status_error`, `test_a_delete_never_answered_times_out`; `test_imx95_hsm_port.c`: `test_a4_acknowledged_deletes_every_key_strictly_and_closes`, `test_a4_a_refused_delete_is_not_done_and_the_rest_are_tried`, `test_a4_no_answer_to_a_delete_is_a_timeout_not_done`; `test_hsm_engine.c`: `test_r3_an_unacknowledged_wipe_is_not_counted_done`, `test_r3_a_refused_or_silent_wipe_is_not_done_and_locks_down`. A3 is A2, the documented default (O5); question 4 says the M7 likely cannot lock go-xkms's store. On the board A4 answers unsupported until go-xkms defines the seam (architecture Q4, Q5, Q19): `test_the_boards_a4_is_unsupported_until_go_xkms_names_its_store`. Open: the MU (question 3); the key-group delete (question 5), not implemented; the delete's id and layout, zero placeholders in `board_profile.h`. #49 |
+| 9 | **S3.** The enclave's device attestation in `ele_mu.c`; the comparison against the policy's expected values in the engine | `src/hal/cortex-m/imx95/` (`ele_mu.c`, `hsm_port.c`), `src/core/hsm_engine.c`, `boards/frdm-imx95-m7/board_profile.h` | Host, against a model of the messaging unit (`test_imx95_ele_mu`, `test_imx95_hsm_port`, `test_hsm_engine`): every field, match and mismatch; a mismatch raises S3. The board remains | Code and tests done: `tfw_ele_dev_attest` on a caller-given `struct tfw_ele_attest_layout`, `tfw_imx95_hsm_attest` (session open, attest under a nonce, close, compare), `test_imx95_ele_mu`, `test_imx95_hsm_port`; the measure falls back to GET_INFO while the id is zero, comparing question 17's fields (LMDA, ROM patch hash, `sha_fw`'s first 256 bits, OEM SRK hash, SRK revocation bits) with the set's expected values, any mismatch raising S3 through `tfw_hsm_port_measure`. The message's id and layout, the report's layout and the S3 keys stay zero placeholders in `board_profile.h` (ADR Q9 (a)), and so do the places in GET_INFO's response of the ROM patch hash, the OEM SRK hash and the revocation bits: RM00284 §3.13 names the fields, no source gives their offsets, and S3 counts an expected value for one as a mismatch. The report's signature is not verified (architecture Q17). The M7's messaging unit and domain wait on imx95 Q3 (a) (architecture question 3). #49 |
+| 10 | **S1, S2, S5 on silicon.** Their intake on the i.MX 95 port | `src/hal/cortex-m/imx95/`, `boards/frdm-imx95-m7/` | Host: an injected interrupt or notification raises the engine's signal. Then the board | Code and tests done: `hsm_intake.c`, `tfw_hsm_port_sense`, `test_imx95_hsm_intake`. S1 is the System Manager's SCMI notification (Q2 (b)), taken through `tfw_imx95_hsm_notify_isr`; the channel's notification receiver and the protocol's NOTIFY subscription, and S1's ids, stay open (IMX95SRM). S5 is an M7 GPIO pin interrupt, no fuse (Q1 (a)), the pin the System Manager assigns with the A55's report a hint (Q11 (c)); its pad and interrupt stay open (board schematic), no vector installed. S2 polls hsm_get_event (Q6 (a)), unconfirmed until the bench test; its message and event code stay open (IMX95RM, imx-secure-enclave). #49; architecture questions 1, 2, 6, 11 |
+| 11a | **The record behind a store.** A6 as a fixed-size append-only log of signal, decision and action entries, each action with its result, in `src/core/hsm_record.c`; full, it keeps its first entries, refuses the rest and counts them. The store is `src/core/hsm_store.h`, substituted at link time; its one implementation, `hsm_store_ram.c`, survives nothing | `src/core/hsm_record.c`, `hsm_store.h`, `hsm_store_ram.c` | Host: `test_hsm_record`: an empty record, append and read-back, overflow, the dropped count's top | Done. No command id, wire vector or status code (O9); the engine's call sites append since 11b-2, after slices 8 to 10 changed the engine |
+| 11b-1 | **The read.** `HSM_RECORD_READ` (`0x7C`), one new command id that extends: `[index:1]` returns `[count:1][dropped:2][at:4][kind:1][what:1][result:1]`, an index at or past the count is `TFW_ERR_RANGE`, any other payload length `TFW_ERR_BAD_ARGC`. `tfw_hsm_cmd_record_read` in `hsm_cmd.c`; `tfw_hsm_record_erase` is reachable from no command | `src/core/hsm_cmd.c` | Host: `test_hsm_cmd`, `test_frame`, tfwsim, literal vectors and the Go mirror | Done. `test_hsm_cmd.c`: `test_an_empty_record_reads_range`, `test_one_entry_reads_back_with_every_field`, `test_the_last_index_reads_and_the_one_past_it_is_range`, `test_a_full_record_reads_with_its_dropped_count`, `test_the_read_leaves_the_engine_and_the_record_alone`, `test_the_record_read_is_one_byte_long_in_the_table`; `test_frame.c`: `test_hsm_channel_frames_match_the_vectors`; the Go SDK's `HSMRecordRead` and `HSMRecordReadAll`, `TestHSMRecordRead*` and, against tfwsim, `TestSimHSMRecordRead*`. O9 answered. 11b-2 wires the engine's call sites into the record |
+| 11b-2 | **The engine's call sites.** The engine's calls to `tfw_hsm_record_append` in `hsm_engine.c`: `tfw_hsm_signal` appends a `TFW_HSM_REC_SIGNAL` on entry; `tfw_hsm_verdict` appends a `TFW_HSM_REC_DECISION` with V on receipt, signal or no signal (R4); R3 appends a `TFW_HSM_REC_DECISION` with the V it consults (`corroborated`, nowhere else) on every wipe-enabled rule, before any wipe, so a withheld wipe is explained by a clear or expired V; every `tfw_hsm_port_act` call, in `lockdown`, `run` and R3's wipe, appends a `TFW_HSM_REC_ACTION` with its status. The engine ignores the append's status: a full record changes nothing it does | `src/core/hsm_engine.c` | Host: the engine appends what it saw, decided and did, over the recording mock port | Done. `test_hsm_engine.c`: `test_a6_nothing_is_recorded_without_a_signal`, `test_a6_a_verdict_with_no_signal_is_recorded_and_acts_on_nothing`, `test_a6_r3_a_clear_verdict_records_the_decision_and_wipes_nothing`, `test_a6_r3_an_expired_verdict_records_the_decision_and_wipes_nothing`, `test_a6_r1_lockdown_records_the_signal_then_the_four_actions`, `test_a6_r5_heartbeat_loss_records_s6_then_lockdown`, `test_a6_r2_p_actions_are_recorded_and_the_wipe_is_not`, `test_a6_r3_an_acknowledged_wipe_records_signal_decision_wipe_lockdown`, `test_a6_r3_a_refused_wipe_records_the_ports_status`, `test_a6_a_full_record_does_not_stop_the_engine` |
+| 11b-3 | **The durable store.** A store that survives reset, as another file behind `hsm_store.h` | A new store behind `src/core/hsm_store.h` | Host: the store against its model | Open. The durable store is option (c), the monotonic counter in the EdgeLock or ATECC608C, named in the ADR before this slice ships (O4) |
+| 12 | **Bench.** End to end on the FRDM-IMX95-PRO, a stand-in detector on the A55, throwaway keys | The board page | None without hardware: this is the board level, level 3, end to end | Leaves this row (#50 plan questions 8 and 9): no bench runs on the FRDM-IMX95 (production); the row closes at simulator and CI level, and the bench becomes its own future row. #49, trusted-imx95 |
 
-Slices 1, 2 and 4 need no board and no Cortex-M port. For rows 5–8,
-[m7-design.md](m7-design.md) §7 governs: it lays them on row `imx95`'s (#49)
-code as slices 5–12. The model
-work is not a slice here: the row starts it only after the HSM node runs.
+Slices 1, 2 and 4 need no board and no Cortex-M port. Nothing in a slice
+fuses the board or arms a tamper pin (level 3). The model work, the NPU
+model, is not a slice here: the row starts it only after the HSM node runs.
+
+### Slice 6's values against DEN0056E
+
+Each value slice 6 uses, against DEN0056E (version 3.2, issue E). Every value
+matches.
+
+| Name | Ours | DEN0056E | Section, page |
+| --- | --- | --- | --- |
+| Header: message_id, message_type, protocol_id, token; reserved | bits 7:0, 9:8, 17:10, 27:18; 31:28 zero | the same | §4.1.2, Table 3, p. 21 |
+| message_type of a command | 0 | 0 | §4.1.2, p. 21 |
+| `TFW_SCMI_PROTO_SYSTEM` | 0x12 | 0x12, System power management | §4.1.2, Table 2, p. 20; §4.4.2.5, p. 61 |
+| `TFW_SCMI_SYSTEM_POWER_STATE_SET` | 0x3 | message_id 0x3 | §4.4.2.5, p. 61 |
+| Parameters | flags, then system_state | flags, then system_state | §4.4.2.5, pp. 61–62 |
+| `TFW_SCMI_SYSTEM_GRACEFUL` / `_FORCEFUL` | bit 0 = 1 / 0; bits 31:1 cleared | bit 0: 1 graceful, 0 forceful; 31:1 reserved, zero | §4.4.2.5, p. 61 |
+| `TFW_SCMI_SYSTEM_SHUTDOWN` | 0x0 | 0x0 System shutdown | §4.4.2.5, p. 62 |
+| `TFW_SCMI_SYSTEM_COLD_RESET` | 0x1 | 0x1 System cold reset | §4.4.2.5, p. 62 |
+| `TFW_SCMI_SYSTEM_WARM_RESET` | 0x2 | 0x2 System warm reset | §4.4.2.5, p. 62 |
+| `TFW_SCMI_SYSTEM_POWER_UP` | 0x3 | 0x3 System power-up | §4.4.2.5, p. 62 |
+| `TFW_SCMI_SYSTEM_SUSPEND` | 0x4 | 0x4 System suspend | §4.4.2.5, p. 62 |
+| Reserved and vendor system_state | 5 to 0x7FFFFFFF reserved, 0x80000000 up vendor | the same | §4.4.2.5, p. 62 |
+| The command's statuses | INVALID_PARAMETERS, NOT_SUPPORTED, DENIED | the same ("one of, but not limited to") | §4.4.2.5, p. 62 |
+| SUCCESS, NOT_SUPPORTED, INVALID_PARAMETERS, DENIED | 0, -1, -2, -3 | 0, -1, -2, -3 | §4.1.4, Table 5, p. 23 |
+| NOT_FOUND to IN_USE; -12 to -127 | -4 to -11; unrecognised | -4 to -11; reserved | §4.1.4, Table 5, p. 23 |
+
+The test (`test/unit/test_imx95_scmi.c`) pins each value as a literal.

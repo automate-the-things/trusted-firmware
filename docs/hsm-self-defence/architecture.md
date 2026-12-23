@@ -63,7 +63,8 @@ document and section.
   from one of them is an open question.
 - **Listed in `docs/reference/` (not copied; checked against DEN0056E):** Arm SCMI (DEN0056), the protocol
   the M7 speaks to the System Manager (ref ADR decision 4, `tfw_hal_init` row).
-  Slice 5 lists it under "Not redistributable".
+  [`docs/reference/README.md`](../reference/README.md#not-redistributable)
+  lists it under "Not redistributable".
 
 ## 1. Scope and non-goals
 
