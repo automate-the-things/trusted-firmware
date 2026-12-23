@@ -203,6 +203,22 @@ var boardImages = map[string]boardImage{
 		// peer gets the Ethernet allow-list only.
 		tcpParts: partTCP | partEthAllowList,
 	},
+	// The default image this checkout builds for the FRDM-MCXN947
+	// (boards/frdm-mcxn947/board_profile.h and profile.mk, mk/firmware.mk's
+	// CRYPTO ?= soft): CAPS gpio sched analog pwm tone pulse eeprom attest,
+	// the soft tier, no stager, no provisioned identity. I2C (off unless
+	// I2C=1), SPI and 1-Wire are off, so their refusal rows run. Its wire is
+	// LPUART4 on the MCU-Link's virtual COM port; there is no TCP wire.
+	"frdm-mcxn947": {
+		caps: tfw.FeatureGPIO | tfw.FeatureSched | tfw.FeatureAnalog | tfw.FeaturePWM |
+			tfw.FeatureTone | tfw.FeaturePulse | tfw.FeatureEEPROM | tfw.FeatureAttest,
+		tier: softTier,
+		// Whether the boot `make boot-flash` writes carries a UDS, so that
+		// attest signs (software P-256 at 12 MHz) rather than refuses, is the
+		// first board run's to settle (docs/plans/426.md slice 7), as #570
+		// settled it on the DK.
+		drop: map[string]string{"TestFirmwareAttestRefusedUnprovisioned": "#426"},
+	},
 }
 
 // ethAllowListRows are the rows whose every command is on the Ethernet
@@ -479,6 +495,22 @@ func TestEachAVRBoardRunsTheRowsItsImageServes(t *testing.T) {
 			"TestFirmwareOTAInfo", "TestFirmwareElementReportsItsRootOfTrust",
 			"TestFirmwareAttestRefusedUnprovisioned",
 		}},
+		{"frdm-mcxn947", []string{
+			"TestFirmwarePing", "TestFirmwareSys", "TestFirmwarePingDeliversTheBootEventWithNoBootWait",
+			"TestFirmwarePin", "TestFirmwareWrite", "TestFirmwareTimer",
+			"TestFirmwareEEPROM", "TestFirmwareAnalog", "TestFirmwarePWM",
+			"TestFirmwarePulseIn", "TestFirmwareTone",
+			"TestFirmwareSoftwareTierStillCannotIssueACertificate",
+			"TestFirmwareRefusesI2CItsCapsLacks", "TestFirmwareRefusesSPIItsCapsLacks",
+			"TestFirmwareRefusesOneWireItsCapsLacks",
+		}, []string{
+			"TestFirmwareRefusesAnalogItsCapsLacks", "TestFirmwareRefusesPWMItsCapsLacks",
+			"TestFirmwareRefusesPulseItsCapsLacks", "TestFirmwareRefusesEEPROMItsCapsLacks",
+			"TestFirmwareI2C", "TestFirmwareSPIConfig", "TestFirmwareSPILoopback", "TestFirmwareOneWire",
+			"TestFirmwareOTAInfo", "TestFirmwareElementReportsItsRootOfTrust",
+			"TestFirmwareToneRefusesTheShieldsPin", "TestFirmwareAttestRefusedUnprovisioned",
+			"TestEthernetStagesAnImage",
+		}},
 		// The HIL-0 image has no crypto tier, and its wire is TCP: connecting
 		// resets nothing, so the reset rows reset it through its hook or
 		// reset port, or check counter deltas (#550, #583).
@@ -629,7 +661,7 @@ func TestBoardRunRunsTheMeddlerRowOnATCPBoard(t *testing.T) {
 // lists both.
 func TestEveryBoardRunsTheBootEventRow(t *testing.T) {
 	for _, row := range []string{"TestFirmwarePingDeliversTheBootEventWithNoBootWait", "TestFirmwarePingAfterAMalformedBurst", "TestFirmwareSys"} {
-		for _, board := range []string{"atmega328p", "atmega2560", "esp32p4-poe"} {
+		for _, board := range []string{"atmega328p", "atmega2560", "esp32p4-poe", "frdm-mcxn947"} {
 			if !boardRun(t, board, false).MatchString(row) {
 				t.Errorf("%s: %s is not run", board, row)
 			}

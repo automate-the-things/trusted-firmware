@@ -166,6 +166,30 @@ var peerBoards = map[string]peerBoard{
 		spiSelect: 12,
 		pwmHz:     1000, // PWM_HZ
 	},
+	// boards/frdm-mcxn947/board.c's 9-pin table: the RGB LED (pins 0-2, lit
+	// low), SW2 and SW3 (3, 4), A2-A4 (5-7) on LPADC0, the tone's P3_19 (8).
+	// Pin 0, LED_RED P0_10, is also the one PWM pin, CTIMER0 match 0, which
+	// nothing else holds: the tick is SysTick, so no compare pin is spent on
+	// it. LPUART4 (P1_8, P1_9) is outside the pin table, and SPI is off
+	// (board_profile.h). The reset cause is CMC0's SRS (src/hal/cortex-m/
+	// mcxn94x/soc_reset.c): a debugger's reset, which `make flash` ends with,
+	// and a reset request the firmware did not make decode to unknown.
+	"frdm-mcxn947": {
+		resetCause: tfw.ResetUnknown,
+		ledPort:    0, ledBit: 10, ledPWM: tfw.PWMAvailable, // LED_RED, P0_10, CT0_MAT0
+		analog: 6,                                // A3, P0_22
+		adcPin: 6, adcChannel: 14, adcPort: true, // LPADC0 channel 14, side A
+		adcOnly: 0,                           // every ADC pin is also digital
+		pwmPin:  0, tickPin: -1, noPWMPin: 1, // CT0_MAT0; LED_GREEN, no CTIMER match
+		ledPin: 0, txPin: -1, timerPin: 2, // LED_BLUE, P1_2
+		pulsePin: 4, tonePin: 8, // SW3, P0_6, released; TFW_TONE_PIN, P3_19
+		// board_profile.h builds TFW_FEATURE_SPI 0: no SPI bus, so no select.
+		spiSelect: -1,
+		// TFW_MCXN_CTIMER_PWM_HZ is 1000 (src/hal/cortex-m/mcxn94x/
+		// ctimer_pwm.h), but a capture on P0_10 is not proven to read the
+		// match output: the row does not time the pin until a board run does.
+		pwmHz: 0,
+	},
 }
 
 // The Pin and PWM rows take their PWM pin from the board's facts (#547):
@@ -174,7 +198,7 @@ var peerBoards = map[string]peerBoard{
 // The AVR boards keep pin 9; the ESP32-P4's pin 9 is an ADC input, so its
 // row drives LEDC0; the STM32H573I-DK's pin 9 is analog only, so D6 on TIM5.
 func TestPinAndPWMRowsUseTheBoardsPWMPin(t *testing.T) {
-	want := map[string]uint8{"atmega328p": 9, "atmega2560": 9, "esp32p4-poe": 0, "stm32h573i-dk": 4}
+	want := map[string]uint8{"atmega328p": 9, "atmega2560": 9, "esp32p4-poe": 0, "stm32h573i-dk": 4, "frdm-mcxn947": 0}
 	for board := range boardImages {
 		run := boardRun(t, board, false)
 		if !run.MatchString("TestFirmwarePWM") && !run.MatchString("TestFirmwarePin") {
@@ -276,7 +300,7 @@ func TestSysRowCausesFollowTheTargetsReset(t *testing.T) {
 // TFW_TONE_PIN in its pin facts (boards/<board>/board_profile.h), and that pin
 // is not the PWM pin the row expects TONE to refuse.
 func TestToneRowUsesTheBoardsTonePin(t *testing.T) {
-	want := map[string]uint8{"atmega328p": 11, "atmega2560": 10, "esp32p4-poe": 4, "stm32h573i-dk": 12}
+	want := map[string]uint8{"atmega328p": 11, "atmega2560": 10, "esp32p4-poe": 4, "stm32h573i-dk": 12, "frdm-mcxn947": 8}
 	for board := range boardImages {
 		if !boardRun(t, board, false).MatchString("TestFirmwareTone") {
 			continue
