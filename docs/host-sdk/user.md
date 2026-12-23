@@ -8,7 +8,8 @@ Task-oriented. Full flag reference: `cli.md`. Design rationale: `architecture.md
 ## Build the tools
 
 ```sh
-make sdk-build     # go build ./... in sdk/go: tfwctl, tfwprov
+make sdk-build     # go build ./... in sdk/go: checks that everything builds
+cd sdk/go && go build ./cmd/tfwctl ./cmd/tfwprov   # writes the binaries
 ```
 
 ## Talk to a board over serial

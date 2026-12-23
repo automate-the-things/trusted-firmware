@@ -6,7 +6,7 @@
 Every verb and flag below is taken from the corresponding `main.go`/`main.c`.
 `python3 scripts/cli-doc-check.py` fails when the `tfwctl` table and the code
 disagree. Build with `make sdk-build` (see `engineering.md`) or
-`go run ./cmd/<name>` from `sdk/go`.
+`go build ./cmd/<name>` from `sdk/go`.
 
 ## `tfwctl` — the reference client
 
@@ -85,9 +85,10 @@ tfwctl ports
 | `hsm-records` | — | the A6 record, first entry to last (below) |
 | `ports` | — | lists serial ports this host can see; no device connection made |
 
-A number argument (pin, address, count, index, signal, verdict) is decimal or
-`0x` hex. A bad argument, a missing one or a device refusal prints
-`tfwctl: <error>` on stderr and exits 1.
+A pin is decimal. Another number argument (address, count, index, signal,
+verdict) is decimal or `0x` hex. A bad argument, a missing one or a device
+refusal prints `tfwctl: <error>` on stderr and exits 1. A missing port or verb
+prints the usage and exits 2. Success exits 0.
 
 The `hsm-*` verbs that change the engine print its state as
 `flags 0x<ff> (<set held, locked, wiped or none>)`, `selected <n>`,
@@ -146,9 +147,9 @@ or `--bake-netblock` the bake mode, and otherwise exactly one of `--dry-run`,
 | `--bake-eeprom`, `--bake-netblock` | no port and no template, `--out FILE`: writes a `.eep` image of the platform block, of the network block at `0x140`, or of both. Touches no device. Does not combine with `--dry-run`, `--verify` or `--commit` |
 | `--write-pubkey FILE --slot N` | a port and no template: writes a P-256 public key into one element slot and checks its read-back |
 
-The three wire modes and `--write-pubkey` first print what the element is:
-`--dry-run`, `--verify` and `--commit` call `ProvInfo` and print its revision,
-serial and zone locks; `--write-pubkey` sends no `ProvInfo`.
+Only the three wire modes first print what the element is: `--dry-run`,
+`--verify` and `--commit` call `ProvInfo` and print its revision, serial and
+zone locks. `--write-pubkey` sends no `ProvInfo`.
 
 ### Flags
 
