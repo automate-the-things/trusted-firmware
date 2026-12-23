@@ -1,5 +1,9 @@
 # Bench board: NXP FRDM-IMX95-PRO (i.MX 95, row #428)
 
+> **Status: RECORD** · SPEC row: `imx95` · Scope: the bench FRDM-IMX95-PRO's
+> factory reads and the M7 boot-container run; the board is
+> `boards/frdm-imx95-m7/` · Last verified: 2026-12-23
+
 The read-only factory record of one bench FRDM-IMX95-PRO under CA ruling 583:
 these boards become the HA HSM cluster, so nothing on them is programmed,
 fused, closed or written without the owner. The Company Agent's own capture
@@ -31,7 +35,7 @@ partconf, no `ums`/`uuu`/`fastboot`, SW4 unchanged (eMMC).
 
 ## Console note
 
-Before this lane's first reboot the A55 console read cleanly only at 57600
+Before the record's first reboot the A55 console read cleanly only at 57600
 on the host (the CA's CH9114 note). After a Linux `reboot` it read cleanly
 at 115200, and every record after that is at 115200. Never send a serial
 break: it fires the Linux SysRq.
@@ -255,8 +259,8 @@ dd if=/dev/mmcblk0 of=imx-boot-orig.bin bs=512 skip=64 count=16320   # offset 0x
 | emmc-head-8M.bin | eMMC user area, 0x0 | 8388608 | `f2168cefa7eed2dd098bdf20f35d86a624bf4cf7e9e274aa4c48c529c920daa5` |
 
 Copied off the board with `scp` and hashed again on the bench host. Both
-files stay on the board (`/root/imxboot-backup/`) and in the lane clone's
-`build/imx95-imxboot/`; neither is in git (NXP firmware).
+files stay in a backup directory on the board and on the bench host; neither
+is in git (NXP firmware).
 
 The image set it holds (offsets from 0x8000):
 
@@ -268,9 +272,11 @@ The image set it holds (offsets from 0x8000):
 
 ### 2. Build
 
-The SM starts the M7 at vector 0 (the ITCM base), where the board's map
-reserves tfw-boot, which is not built for this board. The bench image is
-therefore our application linked at ITCM 0:
+The SM starts the M7 at vector 0 (the ITCM base). The board's map then
+reserved tfw-boot there, so the bench image was our application linked at
+ITCM 0. On main the application region itself starts at ITCM 0 and no
+tfw-boot region is reserved (`TFW_BOOT_REGION_SIZE` 0 in
+`boards/frdm-imx95-m7/board_profile.h`). The run's commands:
 
 ```
 make BOARD=frdm-imx95-m7 APP_BASE=0x00000000 BOOT_SECTION=0 BUILD_DIR=build/imx95-imxboot/m7-at-0 firmware
@@ -346,9 +352,7 @@ console pads, GPIO_IO14 (LPUART3 TX) and GPIO_IO15 (LPUART3 RX), are muxed
 by the M7 image itself at startup, through SCMI pin control to the System
 Manager (`HAL_PinctrlSetPinMux`), which owns the IOMUXC. The vendor image did
 that before the reset; a system reset returns the pads to their default, and
-our image has no SCMI channel (`TFW_IMX95_SCMI_MU_BASE` is 0 in
-`board_profile.h`), so its LPUART3 drives no pad. Also open: the M7 NVIC line
-of LPUART3 (64, TO CONFIRM in `soc_regs.h`), which our transmit path needs.
+the image of this run had no SCMI channel, so its LPUART3 drove no pad.
 
 ### 5. Board state after this lane
 
@@ -359,8 +363,11 @@ conv=fsync,notrunc` from the A55 Linux (the backup is on the board and the
 bench host), then SM `reset`. Not done: the next step only replaces the M7
 image again.
 
-Next (a firmware slice, not a bench one): an SCMI pin-control request at
-startup that muxes GPIO_IO14/15 to LPUART3, which needs the M7 agent's SCMI
-MU and shared memory (board_profile.h, zero today) and the SM's pin ids;
-then the LPUART3 NVIC line confirmed. Then rebuild, rerun
-`imx-boot-m7.py`, write, SM `reset`, read port 2.
+Main's image has the SCMI channel this run lacked: `TFW_IMX95_SCMI_MU_BASE`
+and `TFW_IMX95_SCMI_SHM_BASE` in `boards/frdm-imx95-m7/board_profile.h`, and
+`src/hal/cortex-m/imx95/console_pins.c` asks the System Manager to route the
+console's pads before the console starts. The console is LPUART7
+(`TFW_IMX95_LPUART7_IRQ` in `src/hal/cortex-m/imx95/soc_regs.h`), not
+LPUART3. That image has not run on this board: the next bench step builds it
+with `IMX_BOOT=1`, writes its boot container, resets through the SM and reads
+the M7 console.
