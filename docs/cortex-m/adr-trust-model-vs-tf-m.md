@@ -13,8 +13,8 @@
 > questions it does not answer stay open. On main, the M33's TrustZone-M split
 > and NSC veneer (`src/hal/cortex-m/tz/`, row #590) and the DICE layer as a
 > TF-M Application RoT partition (row #608) are built and tested on QEMU and
-> the host; nothing of it has run on a board, and the M7 parts of the model
-> are not built.
+> the host, and the M7's MPU-only isolation (`src/hal/cortex-m/hal_mpu.c`) is
+> built and tested on QEMU `mps2-an500`; nothing of it has run on a board.
 > This ADR changes no code, no wire vector and no SPEC row.
 
 ## Amended by ruling 1024 (owner, 2026-11-20)
