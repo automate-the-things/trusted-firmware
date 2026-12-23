@@ -1,7 +1,6 @@
 # Application SDK — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
 
 For someone writing a `trusted-firmware-<application>` repository. The
 contract behind each step is in [engineering.md](engineering.md); the

@@ -1,16 +1,15 @@
 # ADR: application pin reservation
 
-> **Status: PROPOSED** · Row: `application-sdk` · Scope: trusted-firmware
-> (device and `sdk/go`) · Last verified: 2026-12-23
->
-> Nothing in the code changes until the owner rules. Every decision below is a
-> recommendation with its alternatives. The open questions are listed at the
-> end.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-23
+
+Decision status: PROPOSED. Nothing in the code changes until the owner rules.
+Every decision below is a recommendation with its alternatives. The open
+questions are listed at the end.
 
 ## The question
 
 The `application-sdk` row names a pin reservation as a proposed follow-up
-([architecture.md](architecture.md#what-it-does-not-do)). Today an
+([architecture.md](architecture.md#what-it-does-not-do)). An
 application drives its pins through the HAL, and a host can drive the same
 pins with `DIGITAL_WRITE`, `PIN_MODE`, `TIMER_SET` and the rest. The two
 conflict, and neither knows. The first application, the secure BMC, drives
