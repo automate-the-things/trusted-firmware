@@ -1,8 +1,8 @@
 # ATmega2560 (Arduino Mega 2560)
 
-> **Status: INFORMATIVE** · Scope: `boards/atmega2560/` · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
-> A summary of what the board files say, with each value cited to where the
+> A summary of what the board files in `boards/atmega2560/` say, with each value cited to where the
 > build reads it. The normative contract is [`adding-a-board.md`](adding-a-board.md);
 > where this page and a board file disagree, the board file is right and this
 > page is the defect.
