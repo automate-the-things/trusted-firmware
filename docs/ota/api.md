@@ -142,8 +142,6 @@ either side does not.
 |---|---|---|
 | `EEPROM_WRITE` | `TFW_ERR_AUTH_REQUIRED` (17) | the range overlaps the network block and the gate refuses (`src/caps/storage.c`): on the element tier, outside an operator auth session. Nothing is written. The soft tier's and `CRYPTO=none`'s gate admits every write |
 
-<a id="authorization-by-the-row-key-137-design-code-in-slice-2"></a>
-
 ### Authorization by the row key (#137)
 
 Option (a) of #137. On the soft tier the auth gate passes with no session (`src/core/auth_session_none.c`,
