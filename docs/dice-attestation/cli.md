@@ -1,6 +1,6 @@
 # DICE attestation — CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## `tfwctl attest` and `tfwctl attest-cert`
@@ -55,7 +55,7 @@ The signature is all the device returns. The `CertificationRequest` around it
 key) is certificate-profile work and go-xkms's, so this verb does not build one.
 
 ```
-tfwctl /dev/ttyACM0 attest-csr --nonce "$(printf %s "$KEY_AUTH" | sha256sum | cut -d' ' -f1)"
+tfwctl <port> attest-csr --nonce "$(printf %s "$KEY_AUTH" | sha256sum | cut -d' ' -f1)"
 ```
 
 The nonce is the caller's, as for `attest-cert`, and is a flag here, as the verb
@@ -75,16 +75,16 @@ The text output (`sdk/go/cmd/tfwctl/main.go`) is protocol, firmware, board
 id, pins, sched slots and max payload, then these three lines in this order:
 
 ```
-root of trust SOFTWARE         # or NONE / SECURE_ELEMENT / TPM2 — Caps.CryptoTier
+root of trust software        # or none / secure-element / tpm2-discrete / trustzone / soc-enclave — Caps.CryptoTier
 features    ... attest ...     # present only when TFW_FEATURE_ATTEST=1
-algorithms  ECDSA_P256_SHA256|HMAC_SHA256   # Caps.Algorithms, what the provider can actually sign with
+algorithms  ecdsa-p256-sha256 hmac-sha256   # Caps.Algorithms, what the provider can actually sign with
 ```
 
 Example:
 
 ```
-tfwctl /dev/ttyACM0 caps
-tfwctl -json /dev/ttyACM0 caps | jq .CryptoTier
+tfwctl <port> caps
+tfwctl -json <port> caps | jq .CryptoTier
 ```
 
 ## `tfwprov` — provisions the element that DICE identity depends on
@@ -118,9 +118,9 @@ take none of them and no `--config` ([the provisioning CLI](../device-provisioni
 Examples:
 
 ```
-tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0
-tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0
-tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0
+tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <port>
+tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <port>
+tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf <port>
 ```
 
 `--commit` runs, in the one order the element allows: write config blocks,
