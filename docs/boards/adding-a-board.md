@@ -32,9 +32,9 @@ Constants only, and **numeric literals for every register address**, used by the
 host build and the device build alike.
 
 This is the part that most wants to be `#ifdef __AVR__ ... &PINB ... #else ...
-0x23 ... #endif`, and that arrangement was here and was wrong: the table the
-host tests verified was then not provably the table that shipped. The two arms
-could disagree and nothing would say so.
+0x23 ... #endif`. That arrangement is rejected: the table the host tests verify
+would not provably be the table that ships. The two arms could disagree and
+nothing would say so.
 
 Instead the number is the only definition and **avr-libc checks it**:
 
