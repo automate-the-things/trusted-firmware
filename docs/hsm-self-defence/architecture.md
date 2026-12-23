@@ -113,8 +113,8 @@ image. The state of each requirement on main, with its code and tests, is in
 | H3 | Input: the EdgeLock tamper pins | Signal intake, S1 | The SoC's tamper logic | — | Unmet (questions 1, 2) |
 | H4 | Input: AHAB failures | Signal intake, S2 | The ROM and the enclave | — | Unmet (question 6) |
 | H5 | Input: measurement failures | Signal intake, S3 | The enclave's device attestation, compared with the policy's expected values | The enclave, over the M7's messaging unit | Unmet (questions 3, 17) |
-| H6 | Input: IMA violations | Signal intake, S4 | The A55 detector over the channel; the detector and the IMA log are outside | — | Intake unmet; the source outside |
-| H7 | Input: hotplug events | Signal intake, S5 | Linux over the channel, or a pin the M7 owns | — | Unmet (question 11) |
+| H6 | Input: IMA violations | Signal intake, S4 | The A55 detector over the channel; the detector and the IMA log are outside | — | Intake met on the channel (`HSM_REPORT`, `src/core/hsm_cmd.c`); the source outside |
+| H7 | Input: hotplug events | Signal intake, S5 | Linux over the channel, or a pin the M7 owns | — | Partial: the A55-reported event is met on the channel (`HSM_REPORT`); the M7 pin is host only (question 11) |
 | H8 | Input: loss of the detector's heartbeat | Signal intake, S6 | The M7's own timer against the policy's period | — | Unmet |
 | H9 | Acts on power domains | Action dispatch, A2 | — | SCMI to the System Manager | Unmet (question 7) |
 | H10 | Acts on PHYs | Action dispatch, A1 | — | A PHY reset line or power domain, through the System Manager | Unmet (questions 7, 10) |
@@ -179,7 +179,7 @@ added `HSM_RECORD_READ` `0x7C` (`include/tfw/protocol.h`,
 | A3 | Keys locked | The enclave | **Open; partly settled (question 4).** A key store is bound to the domain ID and messaging unit that created it (RM00284 Rev. 4.5 §3.22.1, p98), and go-xkms opens its key store from the A55. Deleting or managing keys needs a handle that only the key store's opener obtains (§3.2, p12; §3.2.6.7, p22); RM00284's only "lock" is key-group cache lockdown (§3.2.3.12, p17); and no call closes another caller's key store (§3.22.5.2, p100). So no documented call lets the M7's domain lock or close it. **Open:** whether a cross-domain open is refused outright, and what the shared key-store flag permits (§3.22.3.2, p99). Until it is answered, A3 is A2: with the A55 off, no session uses the keys |
 | A4 | Key zeroisation | The enclave's key or key-group deletion | **Settled for keys** (question 5): `hsm_delete_key` with its strict-operation flag, bit 7 (RM00284 Rev. 4.5 §3.2.6.1, p20; §3.2.3.1, p15). An update is durable only once the enclave acknowledges a strict operation, and anything else is lost at reset (§2.4.2, p4), so a wipe that is not committed by a strict operation could come back from NVM at the next boot. The wipe is defined as complete only once the strict operation is acknowledged. **Open:** how to request a key-group delete (§3.2.6.7, p22), and the format of the signed reprovisioning message that wipes a whole store (§3.22.5.3, p100) (question 5); and whether the M7 can reach the A55's key store at all (A3, question 4) |
 | A5 | Shutdown | SCMI system power, through the System Manager | **Open:** permission for the M7's agent (question 7) |
-| A6 | Record | The M7 keeps what it saw and did, for go-trusted-platform to read after recovery | **Read: done** (m7-design.md slice 11b-1): `HSM_RECORD_READ` (`0x7C`), one entry per call, over a RAM store, the TCM behind `hsm_store.h`. **Durable store: open** (slice 11b-3): the M7 has no non-volatile store of its own (ref ADR open question 4; question 12). Ruled: "172: #50 slice 11 proceeds with the TCM behind an interface and the durable store as option (c), the monotonic counter in the EdgeLock or ATECC608C, named in the ADR before slice 11 ships." The reader, O9: "173 trusted-firmware #50 O9, option (b) xkms evidence through the tf xkms adapter, the new command id is allowed" |
+| A6 | Record | The M7 keeps what it saw and did, for go-trusted-platform to read after recovery | **Read: done** (m7-design.md slice 11b-1): `HSM_RECORD_READ` (`0x7C`), one entry per call, over a RAM store, the TCM behind `hsm_store.h`. **Durable store: open** (slice 11b-3): the M7 has no non-volatile store of its own (ref ADR open question 4; question 12). The durable store is to be option (c), the monotonic counter in the EdgeLock or ATECC608C, named in the ADR. The reader is option (b), xkms evidence through the trusted-firmware `xkms` adapter, on its own command id |
 
 **Lockdown** is A1, A2, A3, then A6 (`src/core/hsm_engine.c`); a port that
 cannot perform one answers `TFW_ERR_UNSUPPORTED` and the engine carries on
@@ -236,8 +236,11 @@ verified policy *P*, or none.
 - **R1.** No *P*: the built-in default. Any signal locks down. It never wipes.
 - **R2.** With *P*: the actions *P* names for *s*, except a wipe unless R3
   holds. A signal *P* does not name locks down.
-- **R3. Wipe** only if *P* names (*s*, wipe), *V* is "compromised" in *W*, and
-  *s* is one of the row's deterministic signals (S1–S6). Then lockdown follows.
+- **R3. Wipe** only if *P* names (*s*, wipe), *V* is "compromised" in *W*,
+  *s* is one of the row's deterministic signals (S1–S6), and the M7 observed
+  *s* itself. A signal the A55 reports (`HSM_REPORT`) runs its rule's other
+  actions and never the wipe: the A55 sends both *s* and *V*, so the two are
+  one witness (`src/core/hsm_engine.c`, `decide`). Then lockdown follows.
 - **R4.** *V* with no signal acts on nothing: it selects, it is recorded.
 - **R5.** Heartbeat loss (S6) locks down. No verdict arrives after it, so it
   never wipes on its own.
@@ -257,18 +260,21 @@ verified policy *P*, or none.
 |---|---|---|---|---|
 | any | none | any | — | lockdown (R1) |
 | S1–S6 | yes | none, or not compromised | any | *P*'s actions, wipe excluded; lockdown if *P* names nothing (R2) |
-| S1–S6 | yes | compromised | wipe | wipe, committed by a strict operation, then lockdown (R3, A4) |
+| S1–S6, M7-observed | yes | compromised | wipe | wipe, committed by a strict operation, then lockdown (R3, A4) |
+| S1–S6, A55-reported | yes | compromised | wipe | *P*'s actions, wipe excluded (R3) |
 | S1–S6 | yes | compromised | no wipe | *P*'s actions (R2) |
 | none | any | any | — | none; selection only (R4) |
 | S6 | any | — | — | lockdown, never wipe (R5) |
 | bad envelope | any | any | — | refused, counted (R7) |
 
-**The risk the row leaves.** S4 and S5 through Linux are A55-reported, and so
-is *V*. A compromised A55 that forges S4 and a "compromised" verdict can
-trigger a wipe wherever the tenant's policy pairs S4 with wipe: a denial of
-service by key destruction. The design implements the row as written and the
-built-in default never wipes; whether the M7 should refuse a policy that lets
-an A55-reported signal corroborate a wipe is question 15.
+**The risk the row leaves, and how the code closes it.** S4 and S5 through
+Linux are A55-reported, and so is *V*. A compromised A55 that forges S4 and a
+"compromised" verdict cannot trigger a wipe: the engine never wipes on a
+reported signal (R3), and `tfw_hsm_load` refuses, as `TFW_ERR_UNSUPPORTED`, a
+set whose rule pairs S4 with a wipe, because that wipe could never run
+(`src/core/hsm_payload.c`, ADR D7 step 7). A forged report can still run the
+rule's other actions: lockdown, power and network actions, never key
+destruction. Question 15 is answered.
 
 ## 6. Seams
 
@@ -387,8 +393,11 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
     go-trusted-platform's `hsm-device-lifecycle` row; the owner.
 14. **In-band rotation of the tenant key.** go-trusted-platform's
     `hsm-device-lifecycle` row.
-15. **May an A55-reported signal corroborate a wipe?** The owner; the SPEC row
-    lists IMA violations among the deterministic signals.
+15. **May an A55-reported signal corroborate a wipe?** **Answered:** no. The
+    engine runs a wipe only for a signal the M7 observes itself
+    (`src/core/hsm_engine.c`, `decide`), and the reader refuses a set that
+    pairs S4 with a wipe (`src/core/hsm_payload.c`). The SPEC row lists IMA
+    violations among the deterministic signals; the code keeps S4 out of R3.
 16. **Where the enforcement lives:** here, as the row says, or in a
     `trusted-firmware-<application>` repository on the application hooks, as
     `docs/application-sdk/architecture.md` ("Problem") says of application
