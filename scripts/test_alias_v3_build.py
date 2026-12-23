@@ -1881,6 +1881,31 @@ class AliasV3BuildTest(unittest.TestCase):
                     self.assertEqual(b"not the publisher", f.read())
                 self.assertFalse(os.path.islink(pub))
 
+    def test_v3_release_goals_are_asked_for_together(self):
+        # Review #1686: under ALIAS_UCCS_V3=1 the release goals run in one
+        # locked make, so a goal asked for between two of them would run
+        # after both: such a make is refused before anything runs, and the
+        # goals keep the order they were asked for.
+        rel = self._release("ALIAS_UCCS_V3=1")
+        for ext in (".bin", ".suit-manifest"):
+            if os.path.exists(rel + ext):
+                os.remove(rel + ext)
+        p = self._make("provenance-one", "firmware-dir", "suit-tbs", _BOARD, "ALIAS_UCCS_V3=1",
+                       "IMAGE_VERSION=1", "SOURCE_COMMIT=" + "1" * 40, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn('"provenance-one firmware-dir suit-tbs" has firmware-dir between them', p.stderr)
+        self.assertFalse(os.path.exists(rel + ".bin"), "a release file was written")
+        p = self._make("firmware-dir", "provenance-one", "suit-tbs", _BOARD, "ALIAS_UCCS_V3=1",
+                       "IMAGE_VERSION=1", "SOURCE_COMMIT=" + "1" * 40)
+        self.assertTrue(os.path.exists(rel + ".suit-manifest"))
+
+    def test_v3_adds_no_release_goal(self):
+        # Review #1686: the v3 release goals share one locked make without a
+        # make target of their own that a command line could ask for.
+        p = self._make("alias-v3-release-goals", _BOARD, "ALIAS_UCCS_V3=1", ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("No rule to make target 'alias-v3-release-goals'", p.stderr)
+
     def test_coswid_ref_checks_its_inputs_on_every_run(self):
         # The reference is up to date; a measurement the generator refuses
         # (the all-zero digest) still fails the run and removes it.

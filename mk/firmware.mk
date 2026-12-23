@@ -654,19 +654,33 @@ ALIAS_V3_LOCKED_MAKE = TFW_ALIAS_V3_LOCKED='$(ALIAS_V3_LOCK)' python3 -B scripts
   '$(ALIAS_V3_LOCK)' $(MAKE) --no-print-directory
 ifneq ($(TFW_ALIAS_V3_LOCKED),$(ALIAS_V3_LOCK))
 ALIAS_V3_OUTER := 1
-.PHONY: firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs alias-v3-release-goals
+.PHONY: firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs
 # The release goals asked for on the command line (provenance-one and the
 # signing steps of mk/suit.mk) run in one make under the lock (review #1685),
-# never one make each: provenance-one runs once there and keeps the image
-# each step signs, so `make provenance-one suit-tbs` publishes once and the
-# step signs that publication, never a second one a make of its own ran.
-ALIAS_V3_REL_GOALS := $(filter provenance-one suit-tbs image-tbs,$(MAKECMDGOALS))
+# never one make each: provenance-one runs once there, so `make
+# provenance-one suit-tbs` publishes once and the step signs that
+# publication, never a second one a make of its own ran. The first of them
+# asked for runs that make with all of them, in the order asked for; the
+# others wait for it and run nothing of their own, so no goal is added that
+# was not asked for (review #1686). Since they run together, they must be
+# asked for together: a goal between two of them (`make provenance-one
+# verify-vendor suit-tbs`) would run after both, so such a make is refused
+# before anything runs (review #1686).
+ALIAS_V3_REL := provenance-one suit-tbs image-tbs
+alias_v3_from_rel = $(if $(1),$(if $(filter $(ALIAS_V3_REL),$(firstword $(1))),$(1),$(call alias_v3_from_rel,$(wordlist 2,$(words $(1)),$(1)))))
+alias_v3_rev      = $(if $(1),$(call alias_v3_rev,$(wordlist 2,$(words $(1)),$(1))) $(firstword $(1)))
+alias_v3_uniq     = $(if $(1),$(firstword $(1)) $(call alias_v3_uniq,$(filter-out $(firstword $(1)),$(1))))
+ALIAS_V3_REL_SPAN  := $(call alias_v3_rev,$(call alias_v3_from_rel,$(call alias_v3_rev,$(call alias_v3_from_rel,$(MAKECMDGOALS)))))
+ifneq ($(filter-out $(ALIAS_V3_REL),$(ALIAS_V3_REL_SPAN)),)
+$(error ALIAS_UCCS_V3=1: the release goals $(ALIAS_V3_REL) run together in one make under the image directory's lock, so they are asked for next to one another; "$(strip $(ALIAS_V3_REL_SPAN))" has $(filter-out $(ALIAS_V3_REL),$(ALIAS_V3_REL_SPAN)) between them: run that as two makes)
+endif
+ALIAS_V3_REL_GOALS := $(strip $(call alias_v3_uniq,$(filter $(ALIAS_V3_REL),$(MAKECMDGOALS))))
 $(filter-out $(ALIAS_V3_REL_GOALS),firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs):
 	@$(ALIAS_V3_LOCKED_MAKE) $@
 ifneq ($(ALIAS_V3_REL_GOALS),)
-$(ALIAS_V3_REL_GOALS): alias-v3-release-goals ;
-alias-v3-release-goals:
+$(firstword $(ALIAS_V3_REL_GOALS)):
 	@$(ALIAS_V3_LOCKED_MAKE) $(ALIAS_V3_REL_GOALS)
+$(wordlist 2,$(words $(ALIAS_V3_REL_GOALS)),$(ALIAS_V3_REL_GOALS)): $(firstword $(ALIAS_V3_REL_GOALS)) ;
 endif
 $(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) firmware
