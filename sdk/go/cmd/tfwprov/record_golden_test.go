@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// The provisioning record is a public surface (docs/public-surfaces.md): the
+// The provisioning record is a public surface (docs/public-surface-stability/): the
 // device registry ingests it and a later tfwprov resumes it (--commit and
 // --verify after --bake-eeprom). testdata/records/ keeps the records tfwprov
 // wrote, named with the release that wrote them; the current tfwprov must
