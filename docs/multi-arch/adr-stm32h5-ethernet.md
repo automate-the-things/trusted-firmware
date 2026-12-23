@@ -1,41 +1,42 @@
 # ADR: Ethernet transport on the STM32H573I-DK
 
-> **Status: PROPOSED** · Issue: [#540](../../../../issues/540)
+> **Status: PROPOSED** · Issue: #540
 > · SPEC rows: `stm32h5`, `ethernet-transport` · Related: the onboarding ADR
 > ([`adr-stm32h573i-dk-onboarding.md`](adr-stm32h573i-dk-onboarding.md), #126),
 > ADR #14 ([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md)),
 > the Ethernet transport ADR
 > ([`../ethernet-transport/adr-wire-protocol-over-w5x00.md`](../ethernet-transport/adr-wire-protocol-over-w5x00.md)),
 > board page [`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md)
-> · Scope: trusted-firmware, documentation only · Last verified: 2026-12-10
+> · Scope: trusted-firmware, documentation only · Last verified: 2026-12-23
 >
-> Ruling 768's completion plan includes the STM32H573I-DK's Ethernet rows:
-> link up, a DHCP lease, and tfw-wire over TCP from the bench host, verified
-> on the board. Which IP stack runs on the part is an architecture decision,
+> The STM32H573I-DK's Ethernet rows are link up, a DHCP lease, and tfw-wire
+> over TCP from the bench host, verified on the board. Which IP stack runs on the part is an architecture decision,
 > so this ADR proposes one and decides nothing: the choice is the owner's
 > (open question 1). It changes no code, no `mk/` file, no board profile and
 > no `docs/SPEC.md` row. On main, option (a) is built: lwIP vendored under
 > `third_party/lwip` with the driver and netif in `src/hal/cortex-m/stm32h5/`
-> (`hal_eth_mac.c`, `hal_eth_netif.c`, `hal_eth_wire_tcp.c`), and it ran on the
-> board on 2026-11-17 (#581, "The hardware" below); the Status line stays the
-> owner's.
+> (`hal_eth_mac.c`, `hal_eth_netif.c`, `hal_eth_wire_tcp.c`), and it runs on
+> the board (#581, "The hardware" below). The Status line stays the owner's.
 
 ## Context
 
 - **The `stm32h5` row** (`docs/SPEC.md`) names the STM32H573I-DK as the
   reference board of a Cortex-M33 target "enrolling over Ethernet". The port's
   first slice is the board as data on the generic Cortex-M port: clock,
-  watchdog, GPIO and the ST-LINK console, built in CI and not yet run on the
-  board ([`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md)).
+  watchdog, GPIO and the ST-LINK console, built in CI and run on the board
+  ([`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md)).
 - **The onboarding ADR defers the Ethernet port.** Its section 4 cables the
   Ethernet port "when a later slice needs it", and its board facts say only
   that the board has 10/100 Ethernet from the MCU's MAC. The board page marks
   the PHY part and the connector **not confirmed**. This is that later slice.
 - **The `ethernet-transport` row** carries the existing frames unchanged over
   one TCP connection that the device opens to the control plane's
-  device-facing endpoint; the Ethernet link admits only the attestation and
-  enrolment commands (the allow-list, 0x68–0x6B); provisioning stays on
-  serial. On AVR the TCP/IP stack is the WIZnet controller's, in hardware, and
+  device-facing endpoint. The Ethernet link admits only the commands in
+  `tfw_link_eth_allows` (`src/proto/link_eth.h`): the enrolment commands
+  `CAPS` and `APP_INFO`, the attestation commands `ATTEST`, `ATTEST_CERT` and
+  `ATTEST_CSR`, and the update commands `OTA_BEGIN`, `OTA_DATA`, `OTA_END`,
+  `OTA_STATUS`, `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM`. Provisioning
+  stays on serial. On AVR the TCP/IP stack is the WIZnet controller's, in hardware, and
   the row states "No IP stack, TLS or ACME client of ours runs on the device".
   The H573 has a MAC and no hardware stack, so on this part a software IP
   stack must run on the MCU, and the row's sentence has to be read as "of
@@ -64,7 +65,7 @@
   estimates from the projects' published figures, **not measured here**;
   slice 2 measures the chosen row.
 - **No ST PDF is in the tree.** UM3143 (the board's user manual), RM0481 and
-  DS14121 could not be retrieved (board page). Every board-level value below is
+  DS14121 have not been read (board page). Every board-level value below is
   marked **to confirm on the board**.
 
 ## The hardware, as far as it can be stated
@@ -188,11 +189,10 @@ Exactly as on the `ethernet-transport` row; nothing on the wire changes.
   block; it listens on nothing. The frames, command ids and wire vectors are
   unchanged.
 - The `ETH_MAC=1` image built today (`hal_eth_wire.c` in place of
-  `link_serial.c`) does the same since #584's fix-584k: `hal_eth_wire_tcp.c`
-  dials the block's peer and port once the netif has an address, redials a
-  refused or dropped connection after 1 s (doubling per refusal up to 16 s,
-  the block read again each time), and binds no port; the inbound listener on
-  21574 is gone. `hal_eth_netif.c` takes the address, mask, gateway and MAC
+  `link_serial.c`) does the same: `hal_eth_wire_tcp.c` dials the block's peer
+  and port once the netif has an address, redials a refused or dropped
+  connection after 1 s (doubling per refusal up to 16 s, the block read again
+  each time), and binds no port. `hal_eth_netif.c` takes the address, mask, gateway and MAC
   from the block (`src/net/netcfg.c`), starts lwIP's DHCP client only when the
   block's DHCP flag is set, and with no valid block keeps the device off the
   network while the UART is served, reading the block again later. Before
@@ -202,8 +202,9 @@ Exactly as on the `ethernet-transport` row; nothing on the wire changes.
   the link brought up again; no dial runs until the netif is up on that block.
   The sign yield runs lwIP's timers and the lease-expiry check while ATTEST
   computes a signature (`tfw_h5_eth_service_deadlines`, #584).
-- The Ethernet link admits the attestation and enrolment commands only; serial
-  (the ST-LINK Virtual COM port) keeps provisioning and every other command.
+- The Ethernet link admits only the commands of `tfw_link_eth_allows` (see
+  Context); serial (the ST-LINK Virtual COM port) keeps provisioning and every
+  other command.
 - The MAC address follows the row: the network block's, or a locally
   administered address derived from the DeviceID until a value is supplied.
   No address, host name or MAC is written in `src/` or in this repository.
@@ -213,8 +214,8 @@ Exactly as on the `ethernet-transport` row; nothing on the wire changes.
   BOARD=stm32h573i-dk PORT=tcp-listen:<host-port>` listens on the host
   (`sdk/go/internal/peer`, `TCPListenPrefix`) and accepts the board's dial,
   one listener per row, opened before any `HW_RESET` so the rebooted board's
-  first dial is accepted. `PORT=tcp:<board>:<port>` still dials a board that
-  listens (the P4, the earlier DK image).
+  first dial is accepted. `PORT=tcp:<board>:<port>` dials a board that
+  listens, such as the ESP32-P4.
 
 ## Slices
 

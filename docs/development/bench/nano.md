@@ -1,5 +1,9 @@
 # Bench board: Arduino Nano (ATmega328P, CH340)
 
+> **Status: RECORD** · SPEC row: `ethernet-transport` (#7, item 79) · Scope:
+> the bench Nano's serial and ISP reads; the board is `boards/atmega328p/` ·
+> Last verified: 2026-12-23
+
 The factory record for the bench Nano under the owner's ruling of 2026-10-16
 (CA m346). It holds what the board gives without an ISP programmer, which is
 not enough. The record is finished, and the first write made, only once the
@@ -8,7 +12,7 @@ Nothing has been written to the Nano.
 
 | | |
 |---|---|
-| Board | Arduino Nano clone, USB through a CH340 (`1a86:7523`), `/dev/ttyUSB0` on the bench host |
+| Board | Arduino Nano clone, USB through a CH340 (`1a86:7523`), `<nano-port>` on the bench host |
 | MCU | ATmega328P, expected from the board ([the probe](../wiznet-probe.md#nano-probe)). Not confirmed: the signature has not been read |
 
 ## Factory values
@@ -20,12 +24,12 @@ Nothing has been written to the Nano.
 | Lock | **not readable without ISP** | the same |
 | Bootloader | **none answers** | below |
 
-## What `/dev/ttyUSB0` answers, 2026-10-16
+## What the Nano's port answers, 2026-10-16
 
 ```sh
-avrdude -c arduino  -P /dev/ttyUSB0 -b 115200 -p m328p
-avrdude -c arduino  -P /dev/ttyUSB0 -b 57600  -p m328p
-avrdude -c stk500v2 -P /dev/ttyUSB0 -b 115200 -p m328p
+avrdude -c arduino  -P <nano-port> -b 115200 -p m328p
+avrdude -c arduino  -P <nano-port> -b 57600  -p m328p
+avrdude -c stk500v2 -P <nano-port> -b 115200 -p m328p
 ```
 
 | Programmer, baud | Answer |
@@ -44,15 +48,15 @@ Which one it is, and the fuses, wait for the ISP read.
 ## The Nano on its Ethernet base, 2026-10-18
 
 The probe ran again with the Nano seated on its Ethernet base, over
-`/dev/ttyUSB0` only, with avrdude 7.1 unpacked under `$HOME/avr` as in
+`<nano-port>` only, with avrdude 7.1 unpacked in a user directory as in
 [the probe's toolchain](../wiznet-probe.md#toolchain). Every run passed `-n`
 and no `-U`, so nothing was written. avrdude pulses DTR before each attempt.
 
 ```sh
-avrdude -n -c arduino  -P /dev/ttyUSB0 -b 115200 -p m328p
-avrdude -n -c arduino  -P /dev/ttyUSB0 -b 57600  -p m328p
-avrdude -n -c stk500v1 -P /dev/ttyUSB0 -b 19200  -p m328p
-stty -F /dev/ttyUSB0 hupcl    # then the 115200 run again
+avrdude -n -c arduino  -P <nano-port> -b 115200 -p m328p
+avrdude -n -c arduino  -P <nano-port> -b 57600  -p m328p
+avrdude -n -c stk500v1 -P <nano-port> -b 19200  -p m328p
+stty -F <nano-port> hupcl    # then the 115200 run again
 ```
 
 | Programmer, baud | Answer |
@@ -67,7 +71,7 @@ taken over serial. After a DTR reset the port was then held open for 5 s at
 each baud. At 115200 the sketch sent 97 bytes, the first 73 ms after the reset,
 beginning `Initializing dosing controller...\r\n`, then its `macByte1:` and
 `MAC:` lines (the MAC is not recorded here). At 9600 the same output arrived as
-6 bytes of noise (`dcf258146b92`), first at 78 ms. A sketch talking 73 ms after
+6 bytes of noise, first at 78 ms. A sketch talking 73 ms after
 reset confirms the 2026-10-16 reading: nothing in the boot section waits for a
 sync. Base or no base, the serial route gives nothing more; the record needs
 the USBasp on the Nano's ICSP header.
@@ -101,10 +105,10 @@ this run with the same package hashes.
 
 | USB | Port | What answered | Board |
 |---|---|---|---|
-| `2341:0042`, Arduino | `/dev/ttyACM0` | The stk500v2 bootloader (`avrdude -c wiring -b 115200 -p m2560 -n`): signature `0x1E9801`. The application (`tfwctl ping`, `caps`): board `0x02` (atmega2560), protocol 2.0, firmware 0.1.0, root of trust `software`. `tfwctl spi 10 …` is refused with `target is platform-reserved`, because D10 is the W5100's chip select in the `ETH=1` build | [The Mega](mega2560.md#the-bench-change-2026-10-18), the shield board |
-| `1a86:7523`, CH340 | `/dev/ttyUSB0` | No bootloader. After a DTR reset the dosing-controller sketch sends its first byte 72 ms later at 115200, the same 97 bytes as on 2026-10-15, beginning `Initializing dosing controller...` | This Nano |
+| `2341:0042`, Arduino | `<mega-port>` | The stk500v2 bootloader (`avrdude -c wiring -b 115200 -p m2560 -n`): signature `0x1E9801`. The application (`tfwctl ping`, `caps`): board `0x02` (atmega2560), protocol 2.0, firmware 0.1.0, root of trust `software`. `tfwctl spi 10 …` is refused with `target is platform-reserved`, because D10 is the W5100's chip select in the `ETH=1` build | [The Mega](mega2560.md#the-bench-change-2026-10-18), the shield board |
+| `1a86:7523`, CH340 | `<nano-port>` | No bootloader. After a DTR reset the dosing-controller sketch sends its first byte 72 ms later at 115200, the same 97 bytes as on 2026-10-15, beginning `Initializing dosing controller...` | This Nano |
 | `16c0:05dc`, USBasp, `bcdDevice` `0x0102` | `usb` | `-p m328p -n` and `-p m2560 -n`: `cannot set sck period`, then `program enable: target does not answer (0x01)`. With `-F` the signature reads `0x000000` | The ISP target: not identified, below |
-| `1a86:55d3`, CH343 | `/dev/ttyACM1` | Not opened, and not passed into this run | The ESP32-P4, [its page](esp32-p4.md) |
+| `1a86:55d3`, CH343 | `<p4-port>` | Not opened, and not passed into this run | The ESP32-P4, [its page](esp32-p4.md) |
 
 ### Whose RESET the USBasp holds
 
@@ -119,8 +123,8 @@ program enable, and terminal mode holds it open until `quit`:
 
 | During the session | Answer |
 |---|---|
-| `/dev/ttyUSB0`, a DTR reset and 1.5 s of listening at 115200, three times, 2, 6 and 9 s in | The sketch, 72 ms after each reset, all 97 bytes each time |
-| `/dev/ttyACM0`, `avrdude -c wiring -p m2560 -n`, 2.5 s in | The bootloader answered, signature `0x1E9801` |
+| `<nano-port>`, a DTR reset and 1.5 s of listening at 115200, three times, 2, 6 and 9 s in | The sketch, 72 ms after each reset, all 97 bytes each time |
+| `<mega-port>`, `avrdude -c wiring -p m2560 -n`, 2.5 s in | The bootloader answered, signature `0x1E9801` |
 
 A part held in reset runs nothing. So the USBasp's RESET line is on neither
 board that is on USB. That leaves two cases, and software cannot tell them
