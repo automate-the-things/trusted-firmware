@@ -166,18 +166,18 @@ cm_write_verify = \
 # `make flash` and `make boot-flash`: the image's .hex as raw bytes from its link address, which is the slot's (APP_BASE) or the boot region's (BOOT_BASE).
 # $(call cm_write_image,BASE,SIZE): the raw bytes are scripts/fwhash.py's image, the one size-check and provenance-one take (review #1659 round 14): [BASE, BASE + image_len), a gap read as erased flash (0xFF), and a record outside [BASE, BASE + SIZE) refused in the same read that writes them, so the bytes programmed are the bytes this check held to the slot, never objcopy's (which starts at the lowest record and fills a gap with 0x00) nor a HEX read again after the check.
 # The raw image, its read-back and a probe's command files are this run's own (mktemp, review #1682): two flashes of one image directory to two probes each program and compare their own, never the other's; they are removed when the run ends, whatever its result.
-# `make flash` programs the image size-check held (review #1685): a version 1 or 2 build holds no lock on its image directory, so another build of it can replace the HEX after size-check read it; read again here, the HEX would be that build's. size-check, in a make asked for flash, writes the image it held to the slot under a name of that make's own (CM_HELD_IMAGE: the make's process id, so two concurrent flashes never share one), and flash (CM_FLASH_HELD, set on flash alone) programs and compares those bytes, never the HEX; a missing held image is refused, and the held image is removed when the run ends, whatever its result. Not covered: a HEX another build wrote between this make's HEX rule and its size-check; under ALIAS_UCCS_V3=1 both run under the image directory's lock.
-CM_MAKE_PID  := $(shell echo $$PPID)
-CM_HELD_IMAGE = $(if $(and $(filter flash,$(MAKECMDGOALS)),$(CM_FLASH_TOOL),$(if $(strip $(CM_FLASH_GATED_WHY)),,1),$(if $(filter 1,$(TZ)),,1),$(filter $(APP_BASE),$(FWHASH_BASE))),$(TARGET).flash.held-$(CM_MAKE_PID).bin)
+# `make flash` programs the image its own slot check held (reviews #1685, #1686): a version 1 or 2 build holds no lock on its image directory, so another build of it can replace the HEX at any time; a HEX read twice, once to check and once to program, can be two builds'. So the flash recipe makes one directory of its own (mktemp -d beside the HEX: two flashes, in one PID namespace or two, never share one), runs the slot check of size-check (SIZE_CHECK_RUN, mk/firmware.mk) on the HEX, which writes the image it read into that directory, and programs, reads back and compares those bytes there, with the probe's command files beside them; the directory is removed when the recipe ends, whatever its result, so no image outlives the flash that checked it. The slot check reads the HEX from FWHASH_BASE and flash writes at APP_BASE: the two are compared as numbers, and a board where they differ is refused before any probe command. Not covered: a HEX another build wrote between this make's HEX rule and the check; under ALIAS_UCCS_V3=1 both run under the image directory's lock.
 cm_write_held = \
-  trap 'rm -f "$(1)" "$(1).jlink" "$(1).readback" "$(1).readback.jlink"' EXIT; \
+  d=$$(mktemp -d "$(TARGET).flash.XXXXXX") || { echo "$@: cannot create a directory beside $(TARGET).hex" >&2; exit 1; }; \
+  trap 'rm -rf "$$d"' EXIT; \
+  [ -n '$(strip $(FWHASH_BASE))' ] && [ "$$(( $(1) ))" = "$$(( $(FWHASH_BASE) ))" ] || \
+    { echo "$@: REFUSED. $(BOARD) is written at $(1), but its slot check reads the image from FWHASH_BASE $(FWHASH_BASE): nothing written" >&2; exit 1; }; \
+  ( $(call SIZE_CHECK_RUN,$$d/image.bin) ) || { echo "$@: $(TARGET).hex failed its size check: nothing written" >&2; exit 1; }; \
   $(CM_PROBE_CHECK); \
   $(CM_RECORD_GUARD); \
-  img='$(1)'; \
-  [ -f "$$img" ] && [ ! -L "$$img" ] || { echo "$@: size-check held no image of $< at $$img: nothing written" >&2; exit 1; }; \
-  $(call cm_write_verify,"$$img",$(2)); \
-  echo "$@: $(BOARD) has the image of $< size-check held at $(2), read back equal"
-cm_write_image = $(if $(CM_FLASH_HELD),$(call cm_write_held,$(CM_FLASH_HELD),$(1)),$(cm_write_image_hex))
+  $(call cm_write_verify,"$$d/image.bin",$(1)); \
+  echo "$@: $(BOARD) has the image of $(TARGET).hex its size check held at $(1), read back equal"
+cm_write_image = $(if $(CM_FLASH_HELD),$(call cm_write_held,$(1)),$(cm_write_image_hex))
 cm_write_image_hex = \
   $(CM_PROBE_CHECK); \
   $(CM_RECORD_GUARD); \
