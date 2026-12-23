@@ -86,7 +86,7 @@ it will read them.
   [`cortex-m/adr-trust-model-vs-tf-m.md`](cortex-m/adr-trust-model-vs-tf-m.md).
   **ACCEPTED**: TF-M
   Profile Medium with our attestation partition on the M33, MPU-only isolation
-  on the M7. Open questions 2 to 13 of that ADR are still open with the owner.
+  on the M7. Questions 3 and 5 to 13 of that ADR are open with the owner.
 - **How an OTA image is signed, verified and rolled back** —
   [`ota/adr-ota-image-format-and-trust.md`](ota/adr-ota-image-format-and-trust.md).
   **ACCEPTED** for the decisions it marks so, **PROPOSED** for the rest

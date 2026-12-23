@@ -44,7 +44,7 @@ text, R17–R24 this page's.
 | R4 | Boards are data, held in board profiles | done | `boards/<board>/profile.mk`, `board_profile.h`, `board.c` | `test/unit/test_board_mps2-an505.c` `test_a_pin_beyond_the_board_is_refused` (`make board-sweep`) |
 | R5 | Per-architecture code only behind the HAL, the boot HAL and the board profiles | done: the leak gate holds, and cppcheck analyses the Cortex-M HAL and boot HAL once per Cortex-M board with that board's header | `mk/host.mk` `lint-arch-leak` (`ARCH_LEAK_CM_PAT`), `lint` (`LINT_ARCH_RUNS`) | `make lint-arch-leak-selftest`; `make lint` (prints `cppcheck cortex-m:<board>:<soc> clean` per run) |
 | R6 | ADR for the reference part and CI emulation target (#14) | done: accepted | `docs/cortex-m/adr-reference-part-and-emulation.md` | none: a decision record |
-| R7 | ADR for the trust model and TF-M (#15) | done: accepted; its open questions 2–13 stay open | `docs/cortex-m/adr-trust-model-vs-tf-m.md` | none: a decision record |
+| R7 | ADR for the trust model and TF-M (#15) | done: accepted; its questions 3 and 5 to 13 are open | `docs/cortex-m/adr-trust-model-vs-tf-m.md` | none: a decision record |
 | R8 | The reference part is the i.MX 95 M7 (row `imx95`) | partial: board and SoC built and host-tested, not run on silicon | `boards/frdm-imx95-m7/`, `src/hal/cortex-m/imx95/` | `test/unit/test_board_frdm-imx95-m7.c` `test_the_board_is_the_next_provisional_cortex_m_id` |
 | R9 | The second target is the STM32H5 (row `stm32h5`) | partial: board, SoC and boot flash driver built and host-tested; the STM32H573I-DK has run console, `CAPS` and tfw-boot's verify and boot (`docs/boards/stm32h573i-dk.md` "Bench run"); the TF-M secure world is built in CI and not run on the board; the NUCLEO-H563ZI has no bench run | `boards/stm32h573i-dk/`, `src/hal/cortex-m/stm32h5/`, `boot/hal/cortex-m/stm32h5/` | `test/unit/test_board_stm32h573i-dk.c` `test_the_board_is_its_registered_id`; `test/unit/boot/test_boot_stm32h5_flash.c` |
 | R10 | Until hardware arrives, the targets are emulated in QEMU for CI; CI's Cortex-M job runs `make integration-test-cortex-m` | done | `mk/arch/cortex-m-targets.mk`; `.github/workflows/ci.yml` step "make integration-test-cortex-m (toolchain image)" | `test/integration/cortex-m/qemu_test.sh` |
@@ -102,7 +102,7 @@ runs `scripts/test_tfm_measure.py` over a fixture map.
 | Partition | flash | RAM | Source |
 |---|---|---|---|
 | tf-m-extras' example partition (the stub, one IPC service) | 580 B | 576 B | `scripts/tfm-measure.sh` on the stub partition, ADR #15's F1 table (#483) |
-| our DICE partition | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) | the link map (`libtfm_app_rot_partition_tfw_dice.a` in `tfm_s.map`), from `scripts/tfm-measure.sh` in CI run 47879440671 (tfm-secure job): TF-M TF-Mv2.3.1 (0b40d7806136), `stm/stm32h573i_dk`, `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119, CMake 3.31.6 |
+| our DICE partition | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) | the link map (`libtfm_app_rot_partition_tfw_dice.a` in `tfm_s.map`), from `scripts/tfm-measure.sh` in the `tfm-secure` CI job: TF-M TF-Mv2.3.1 (0b40d7806136), `stm/stm32h573i_dk`, `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel, arm-none-eabi-gcc 14.2.1 20241119, CMake 3.31.6 |
 
 The two figures for the partition differ in what they count. The link map
 counts our archive only: 3536 B of flash and 4151 B of RAM. The difference
@@ -122,8 +122,8 @@ configuration described below.
 The `TZ=1` image (`src/hal/cortex-m/tz/`) is not this secure
 world: it is the SAU and NSC fixture QEMU mps2-an505 runs
 (`make integration-test-cortex-m-tz`), since TF-M has no platform for that
-machine (ADR #15 open question 11). On the TF-M boards tfw-boot has no row:
-"none; BL2 is MCUboot" (ADR #15 F4).
+machine (ADR #15 open question 11). In the TF-M build, BL2 is MCUboot; the
+default build uses tfw-boot (`BOOT_SUPPORTED` in `mk/boot.mk`).
 The secure world is built in CI and has not run on the board; its bench run
 is `docs/boards/stm32h573i-dk.md`, "TF-M bench run", in the onboarding ADR
 (`docs/multi-arch/adr-stm32h573i-dk-onboarding.md`).
@@ -206,8 +206,8 @@ TF-M's non-secure memory under `TFM_NS=1`, as above.
    (row `stm32h5`), each `make board-record` before any write and its run
    recorded on the board's bench page. Needs hardware and other rows. The
    STM32H573I-DK's TF-M run is in the TF-M section above.
-2. **Owner decisions**: open questions 1 and 2 below (the first physical
-   board's id, soft-float on FPU parts), and #15's F3, the
+2. **Owner decisions**: the open question below (soft-float on FPU parts),
+   and #15's F3, the
    `docs/multi-arch/architecture.md` §6 change with the `cortex-m` and
    `stm32h5` SPEC rows; the SPEC status change is the owner's.
 
@@ -355,10 +355,6 @@ The peripherals are as QEMU models them (`hw/arm/mps2-tz.c`, `hw/arm/mps2.c`,
 From #161 and the reference-part ADR's open questions. Each is open; the code
 takes the reversible option.
 
-1. **Board ids.** `0x40` and `0x42` are recorded in
-   [`../boards/board-id-registry.md`](../boards/board-id-registry.md), in the
-   `0x40`–`0x7F` Cortex-M range. Which id does the first physical Cortex-M
-   board take?
-2. **Soft-float ABI.** Every image builds `-mfloat-abi=soft`
+1. **Soft-float ABI.** Every image builds `-mfloat-abi=soft`
    (`mk/arch/cortex-m.mk`). It costs one flag to change. Does it stand for the
    Cortex-M7 and Cortex-M33 parts with an FPU?
