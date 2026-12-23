@@ -1,33 +1,29 @@
 # ADR: onboarding the OPTIGA Trust M V3 shield
 
-> **Status: PROPOSED** · Issue: [#127](../../../../issues/127) · SPEC row:
-> `optiga-trust-m` (future) · Scope: trusted-firmware (the on-device driver
-> only); go-enclave (the host-side backend, named, not designed) · Related:
+> **Status: REFERENCE** · Last verified: 2026-12-23
+>
+> Decision status: PROPOSED. Issue: #127 · SPEC row: `optiga-trust-m` (in
+> progress) · Scope: trusted-firmware (the on-device driver only); go-enclave
+> (the host-side backend, named, not designed) · Related:
 > [`architecture.md`](architecture.md) §6,
 > [`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md) (#14),
-> [`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md) (#15) ·
-> Last verified: 2026-12-10
+> [`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md) (#15)
 >
-> Documentation only. Owner ruling 2026-10-17 05:51Z, queue item 26: each
-> arrived board gets one docs-only onboarding ADR, written now; the port itself
-> stays behind the AVR dev-complete gate (#7). This ADR changes no code, no
+> Documentation only. Each board on the bench
+> gets one docs-only onboarding ADR; the port itself stays behind the AVR dev-complete gate (#7). This ADR changes no code, no
 > `mk/` file, no board profile and no wire vector, and decides nothing the owner
 > has not ruled: every choice is an open question below. On main, the driver's
 > I2C transport, its read-only command layer and the crypto provider are
 > written and host-tested (`src/crypto/optiga/`, SPEC row `optiga-trust-m`);
 > no board's tiers name it, and nothing of it has run on the shield.
 >
-> Written when no vendor document was readable. Since then the *Solution
-> Reference Manual* is pinned in
-> [`../reference/README.md`](../reference/README.md), at Revision 3.70 since
-> question 9 was decided, and the §2 items it settles carry its section
-> (2026-10-22). The *Datasheet*, Revision 3.70, is pinned there too, and the
-> supply item cites its pages (2026-11-16).
+> The *Solution Reference Manual* and the *Datasheet*, both Revision 3.70, are
+> pinned in [`../reference/README.md`](../reference/README.md) (question 9).
+> The §2 items cite their sections and pages.
 
 ## The question
 
-The OPTIGA Trust M V3 shield has arrived. It is a secure element, not
-a host MCU: it adds an element tier beside the ATECC608C (MIKROE-6774) and the
+The OPTIGA Trust M V3 shield is a secure element, not a host MCU: it adds an element tier beside the ATECC608C (MIKROE-6774) and the
 SE052F (`secure-element-se05x`), on a host that already runs the firmware core.
 What is it for, what is its root of trust, how does that map onto TCG DICE,
 where does it sit against #14 and #15, and how is it brought onto the bench
@@ -35,18 +31,18 @@ without changing it?
 
 ## 1. What the board is for, and its SPEC row
 
-- **SPEC row `optiga-trust-m` (future):** "an element tier on the Infineon
+- **SPEC row `optiga-trust-m` (in progress):** "an element tier on the Infineon
   OPTIGA Trust M, the plain OPTIGA Trust M V3 shield". It serves that row and
   no other.
 - **Purpose here:** a third element vendor for the element tier, so the tier is
   not tied to one part. It holds the DeviceID key in hardware and signs the
   alias certificate and UCCS evidence the firmware already emits
-  (`docs/dice-attestation/`), as the ATECC608C does today.
+  (`docs/dice-attestation/`), as the ATECC608C does.
 - **Ownership (L1, L2), as the row states:** the on-device driver is ours; the
   host-side backend is go-enclave's, the same split as the SE052F. go-xkms sees
   only evidence and the Infineon-issued device certificate. This ADR designs
   nothing on the host side.
-- **No element becomes mandatory.** CA m435: the ATECC608C is never required,
+- **No element becomes mandatory.** The ATECC608C is never required,
   and the software DICE root stays the default. This ADR
   adds an element; it requires none.
 - **Order of work.** SPEC Rules: the OPTIGA Trust M comes after the SE052F and
@@ -80,12 +76,13 @@ Item by item:
 | Supply | The voltage range the element and the shield accept, which decides whether a 5 V AVR host needs a level shifter | Confirmed for the element, Datasheet Rev 3.70: VCC 1.62 V to 5.5 V, the overall functional range, and VCC_I2C the same (§5.1.3.1 Table 11, p. 20; §5.1 Table 7, p. 18); SDA and SCL accept −0.3 V to VCC_I2C + 0.5 V or 5.5 V, whichever is lower (Table 7, p. 18); RST high is 0.7 × VCC to VCC + 0.3 V (Table 11, p. 20); the VCC ramp from 400 mV to 90 % takes 1 µs to 1000 µs (§5.1.3.2 Table 12, p. 21). So an element supplied at 5 V takes a 5 V bus with no shifter; supplied at 3.3 V, its bus must not be pulled above 3.8 V. The shield's own supply path (regulator, pull-ups) is not in the datasheet: *to confirm* from the shield's documentation or on the bench |
 
 The read-only command layer (`src/crypto/optiga/optiga_cmd.c`) names only the
-objects it reads: `0xE0C2`, `0xE0C6`, `0xE0E0` and the last error code
-`0xF1C2`.
+objects it reads, `0xE0C2`, `0xE0C6`, `0xE0E0` and the last error code
+`0xF1C2`, and the key it signs with, `0xE0F0` (`src/crypto/optiga/optiga_cmd.h`,
+`TFW_OPTIGA_OID_*`).
 
 ### How it compares with the ATECC608C element tier
 
-| | ATECC608C (AVR rows today) | OPTIGA Trust M V3 (this row) |
+| | ATECC608C (AVR rows) | OPTIGA Trust M V3 (this row) |
 |---|---|---|
 | Bus | I2C | I2C, with an optional shielded connection (Rev 3.70 §6.6) |
 | DeviceID key | hardware-resident P-256, not derived from the CDI | hardware-resident ECC factory key, `0xE0F0` (Rev 3.70 Table 69; P-256 *to confirm*) |
@@ -133,7 +130,7 @@ licence forbids a copy); see open question 7.
 
 ## 4. Onboarding on the bench host
 
-The board goes onto the bench under the existing bench rulings: full
+The board goes onto the bench under the existing bench rules: full
 read and write on every dev board on the bench host, one device per lane, the factory
 record and restore the one condition. For an element that is "write nothing":
 
@@ -162,7 +159,7 @@ record and restore the one condition. For an element that is "write nothing":
 ## Requirements (audit, #502)
 
 One line per requirement in the text of SPEC row `optiga-trust-m`
-(`docs/SPEC.md`), audited against main on 2026-11-16. "Done" means built and
+(`docs/SPEC.md`), audited against main. "Done" means built and
 host-tested: nothing on this tier has run against the element. A test is a
 file under `test/unit/` and the test in it (`make host-test`), a Python test
 under `scripts/` (`make scripts-test`), or a `make` target. A line with no
@@ -186,80 +183,61 @@ test has none on main.
 | R14 | HMAC, pubkey and verify_image return `TFW_ERR_UNSUPPORTED` | done | `src/crypto/optiga/optiga_crypto.c`, `include/tfw/crypto.h` | `test/unit/test_optiga_crypto.c`: `test_the_unsupported_calls_send_nothing` |
 | R15 | `CRYPTO=optiga` links the provider | done; `PROVISION=1` and a build with the bus off are refused | `mk/firmware.mk` | `scripts/test_prov_absent_check.py`: `test_a_tier_make_refuses_to_provision_is_planned_production_only`; `scripts/test_optiga_bus_refused.py`: `test_optiga_with_the_bus_off_is_refused`, `test_optiga_with_i2c_on_links_the_transport` (slice 2) |
 | R16 | No board's tiers name it | holds | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` | none on main |
-| R17 | The ATmega2560 builds it only as two measurement rows, so its flash cost is measured | partial: the rows build (`optiga:ETH=1`, `optiga:ETH=0`; mps2-an505 adds `optiga:I2C=1`, which the SPEC row does not yet say); the fit table's cells are filled from those rows (#509) | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` (`BOARD_ROWS`) | `make firmware-matrix` (`mk/firmware.mk`) |
-| R18 | Which boards it fits stays the owner's question | open: question 5, with the coordinator's proposal in the sixth part above | this ADR, "Follow-ups" | none |
+| R17 | The ATmega2560 builds it only as two measurement rows, so its flash cost is measured | partial: the rows build (`optiga:ETH=1`, `optiga:ETH=0`; mps2-an505 adds `optiga:I2C=1`, which the SPEC row does not say); the fit table's cells are filled from those rows | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` (`BOARD_ROWS`) | `make firmware-matrix` (`mk/firmware.mk`) |
+| R18 | Which boards it fits stays the owner's question | open: question 5, with the coordinator's proposal under "Follow-ups", the sixth part | this ADR, "Follow-ups" | none |
 
 ## Remaining slices
 
-In order. "Hardware" means the shield on the bench under §4; "owner" means a
-ruling first; "other project" means the work is not this repository's.
+In order. "Hardware" means the shield on the bench under §4; "owner" means an
+owner decision first; "other project" means the work is not this repository's.
 
-1. **Fill the fit table**: done (#509). The `optiga` rows of
-   `boards/atmega2560/profile.mk` and `boards/mps2-an505/profile.mk` and
-   their soft rows pass the budget gate, and the measured text+data and
-   data+bss are in the fit table above. The coordinator then answers
-   question 5 under ruling 109.
-2. **Test the bus-off refusal** (done, #510, #533; no hardware, no owner): a
-   `scripts/test_optiga_bus_refused.py` in the pattern of
-   `scripts/test_manifest_refused.py`, asking `make` for `CRYPTO=optiga` on a
-   board with its I2C off (`mps2-an505` without `I2C=1`) and checking the
-   `$(error)` in `mk/firmware.mk`. Run by `make scripts-test`. Touches no
-   firmware code. With the `$(error)` commented out, the refusal test fails.
-3. **Bring the SPEC row and ROADMAP up to date** (coordinator, no hardware):
-   `docs/SPEC.md` line 46 names only the ATmega2560's rows, not
-   mps2-an505's `optiga:I2C=1` or the MPS2 I2C master; `ROADMAP.md`'s
-   `optiga-trust-m` line still says "next: the provider", which is on main.
-   Touches those two files; no test (docs gates only). This lane changes
-   neither.
-4. **The datasheet and the supply range** (no hardware, no owner): read the
-   *OPTIGA Trust M (SLS32AIA) Datasheet*, newest revision (question 9's
-   rule), pin it by SHA-256 in `docs/reference/README.md`, and settle §2's
-   Supply item. Touches `docs/reference/README.md` and this ADR. No test.
-   Feeds question 1's level-shifter answer. Done (#511): Revision 3.70 is
-   pinned and §2's Supply item cites its pages; the shield's own supply path
-   stays to confirm.
-5. **Bench factory record** (hardware, owner): needs question 1 (cabling and
+1. **Bring the SPEC row up to date** (coordinator, no hardware): the
+   `optiga-trust-m` row of `docs/SPEC.md` names only the ATmega2560's rows,
+   not mps2-an505's `optiga:I2C=1` or the MPS2 I2C master. Touches that
+   file; no test (docs gates only).
+2. **Bench factory record** (hardware, owner): needs question 1 (cabling and
    host) and question 2 (the reading tool). Reads `0xE0E0` and every object's
    metadata once, read-only (§4 step 3), kept off the repository; a bench page
    `docs/development/bench/optiga-trust-m.md` like `se052f.md`, with no bench
    identity (§4 step 7). If the tool is ours, it is a read-only image on the
    tier (R7, R11 hold it read-only). Proven by the end-of-run metadata compare
    of §4 step 4.
-6. **Confirm the to-confirm facts on the bench** (hardware, after slice 5):
+3. **Confirm the to-confirm facts on the bench** (hardware, after slice 2):
    the address 0x30, the FCS byte order and the timings in
    `src/crypto/optiga/optiga_i2c.c`, the 200 ms command wait in
    `optiga_cmd.c`, the counter's byte order in `optiga_crypto.c`, and the
    factory key's curve. Proven by frames recorded from the element replayed
    in `test/unit/test_optiga_i2c.c` and `test/unit/test_optiga_cmd_i2c.c`,
    and a sign then verify round trip on the bench.
-7. **The tier joins `BOARD_TIERS`** (owner, after slices 1 and 6): after soft,
+4. **The tier joins `BOARD_TIERS`** (owner, after slice 3 and the answer to
+   question 5): after soft,
    not in its place, on `boards/atmega2560/profile.mk` and
    `boards/mps2-an505/profile.mk`, per question 5's answer, and on the AVR
    rows only once #7 is lifted. Proven by `make firmware-matrix` and
    `test/unit/test_board_mps2-an505.c`.
-8. **The CDI source and the shielded connection** (owner, then hardware):
+5. **The CDI source and the shielded connection** (owner, then hardware):
    questions 3 and 4. Either writes the element (an HMAC secret or the
    platform binding secret `0xE140`), which §4 steps 5 and 6 forbid until the
    owner rules. Touches `src/crypto/optiga/optiga_i2c.c` (the presentation
-   layer, today refused by `test_the_presentation_layer_is_unsupported`) and a
+   layer, refused by `test_the_presentation_layer_is_unsupported`) and a
    provisioning backend behind `PROVISION=1` in `mk/firmware.mk`.
-9. **Questions 6, 7 and 8** (owner, docs): #15's element tier, the DICE texts'
+6. **Questions 6, 7 and 8** (owner, docs): #15's element tier, the DICE texts'
    listing, and whether "ours" admits Infineon's host library. Each answer is
    an edit to this ADR (and to `../cortex-m/adr-trust-model-vs-tf-m.md` for
    question 6); no code until question 8 is answered otherwise.
-10. **The host-side backend** (other project): go-enclave's, as R3; and the
-    public key from the `0xE0E0` certificate, which is go-xkms's (X.509).
-    Nothing here; pubkey stays `TFW_ERR_UNSUPPORTED`.
+7. **The host-side backend** (other project): go-enclave's, as R3; and the
+   public key from the `0xE0E0` certificate, which is go-xkms's (X.509).
+   Nothing here; pubkey stays `TFW_ERR_UNSUPPORTED`.
 
 ## Open questions for the owner
 
-Question 9 is decided, by ruling 109; none of the others is decided here.
+Question 9 is decided; none of the others is decided here.
 
 1. **Cabling and host.** Which board on the bench host does the shield go on (the Mega, the
    Nano or another), and does it need a level shifter at 5 V? (The element
    accepts 1.62 V to 5.5 V on VCC and its bus up to VCC + 0.5 V, at most 5.5 V, Datasheet
    Rev 3.70 Tables 7 and 11, pp. 18 and 20, §2 Supply; the shield's own
-   supply path is still *to confirm*.)
+   supply path is *to confirm*.)
 2. **The factory-record tool.** Which tool reads the certificate and metadata
    read-only before our driver exists: Infineon's host tooling on a Linux I2C
    bus, or a read-only firmware build on the AVR host?
@@ -272,8 +250,7 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
 5. **Which boards the tier fits.** The ATmega2560, ATmega32U4 and Cortex-M as
    the SE052F, or also the ATmega328P? The ATmega2560's measurement rows
    (follow-ups, the fifth part) and mps2-an505's (the sixth part) measure the
-   tier's cost; the sixth part's fit table lays it out and proposes an answer,
-   which the coordinator takes under ruling 109.
+   tier's cost; the sixth part's fit table lays it out and proposes an answer.
 6. **#15's element tier.** Is the OPTIGA Trust M an element-tier option for an
    M7 or M33 without an enclave, beside the ATECC608C and SE052F?
 7. **The DICE texts.** The TCG DICE specifications are not in
@@ -283,21 +260,12 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
 8. **The Infineon host library.** The SPEC row makes the on-device driver ours.
    Does "ours" mean written here, or composed from Infineon's own host library
    (L2), subject to its licence?
-9. **The vendor documents. Decided:** the governing
-   revision of each is the newest Infineon publishes for the part. For the
-   solution reference manual that is Revision 3.70 (2024-10-09), from
-   Infineon's `optiga-trust-m-overview` repository, now pinned in place of
-   3.60. Its revision history lists "Editorial changes" only, and a
-   word-by-word comparison of §4.4 (Tables 36 to 64) and §5.4 to §5.7
-   (Tables 65 to 79) against 3.60 finds the same command codes, fields,
-   lengths, error codes, object identifiers and access conditions: the
-   differences are page layout, footnote placement and wording ("OPTIGA™"
-   becomes "OPTIGA™ Trust M", "KHz" becomes "kHz"). Every section and table
-   number cited from 3.60 is the same in 3.70, so the citations stand under
-   the new revision. The datasheet's revision is decided the same way: 3.70
-   (2024-10-09), the newest in `optiga-trust-m-overview` (the
-   `optiga-trust-m` repository's `develop` branch holds 3.61), read
-   2026-11-16.
+9. **The vendor documents. Decided:** the governing revision of each is the
+   newest Infineon publishes for the part: Revision 3.70 (2024-10-09) of the
+   solution reference manual and of the datasheet, both from Infineon's
+   `optiga-trust-m-overview` repository. Not the `optiga-trust-m`
+   repository's `develop` branch, which holds 3.61. Every section and table
+   number cited here is 3.70's.
 
 ## Follow-ups (not in this ADR)
 
@@ -306,7 +274,7 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
   range is confirmed against the Datasheet Rev 3.70; the other §2 items
   against the Solution Reference Manual Rev 3.70.
 - The driver and its mock, after #7 and the SE052F and STM32H5, per SPEC order.
-  Its first part is written: the I2C transport, `src/crypto/optiga/optiga_i2c.c`,
+  The first part, the I2C transport: `src/crypto/optiga/optiga_i2c.c`,
   to Infineon's *IFX I2C Protocol, Protocol Specification* v2.03
   ([`../reference/README.md`](../reference/README.md)), tested against recorded
   frames in `test/unit/test_optiga_i2c.c`. It is written here, not taken from
@@ -314,7 +282,7 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
   choose the library. It refuses the shielded connection (question 4). Bench
   facts it takes from the host library and marks to confirm: the address 0x30,
   the FCS byte order, and the timing values.
-- Its second part is written: the read-only command layer,
+- The second part, the read-only command layer:
   `src/crypto/optiga/optiga_cmd.c`, to the Solution Reference Manual Rev 3.70:
   OpenApplication, CloseApplication, GetDataObject (data and metadata) and
   GetRandom (§4.4.1, Tables 40-42 and 45), with Table 39's error codes mapped
@@ -324,13 +292,13 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
   side §4 step 3's factory record needs (question 2). Its command wait, 200 ms,
   is ours, and covers Table 64 (§4.4.3): about 30 ms for a 256-byte
   GetDataObject and about 65 ms for CalcSign. Both are to confirm on the bench.
-- Its third part is written: CalcSign (§4.4.1.12, Table 51), ECDSA over a
+- The third part, CalcSign (§4.4.1.12, Table 51), ECDSA over a
   SHA-256 digest with the factory key `0xE0F0` (Table 69). The response is two
   DER INTEGERs, r then s, with no SEQUENCE around them. The layer decodes them
   to a raw 64-byte r‖s and refuses any other shape.
   Signing writes no data object. It does raise the element's security event
   counter (Table 65), and nothing on the host side is written.
-- Its fourth part is written: the provider, `src/crypto/optiga/optiga_crypto.c`,
+- The fourth part, the provider: `src/crypto/optiga/optiga_crypto.c`,
   with `tfw_crypto_*` mapped onto the read-only commands:
   - random is GetRandom.
   - sign is CalcSign with `0xE0F0`.
@@ -349,25 +317,24 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
     `TFW_ERR_UNSUPPORTED`. HMAC needs a written secret. The public key is
     not readable, and reading it from the certificate is X.509, which go-xkms
     owns. verify_image needs a stored anchor.
-  - No status code was added.
+  - It adds no status code.
   - `test/unit/test_optiga_crypto.c` tests it on the host.
-- Its fifth part is written: the gate. `CRYPTO=optiga` in `mk/firmware.mk`
+- The fifth part, the gate. `CRYPTO=optiga` in `mk/firmware.mk`
   links the transport, the command layer, the provider and the shared
   SHA-256, chosen by the object list alone. It is off by default: no board's
   `BOARD_TIERS` names it, so question 5 stays open and no default image
   changes. The ATmega2560's `BOARD_ROWS` build it twice, `optiga:ETH=1` and
   `optiga:ETH=0`, so `make firmware-matrix` size-checks it and prints its
   flash and RAM. A row reuses the existing mechanism; a measurement-only
-  target would be new code for the same build. No Cortex-M row: the one
-  Cortex-M board, `mps2-an505`, has its I2C off and the Cortex-M HAL has no
-  bus driver, so the transport cannot link there. The ATmega328P is not
-  measured, because question 5 asks about it. Decided under ruling 109 for
+  target would be new code for the same build. The Cortex-M row is the sixth
+  part's. The ATmega328P is not
+  measured, because question 5 asks about it. Decided for
   this tier:
   - No alias certificate. Its builder names the element's public key, which
     the provider cannot read.
-  - The auth session is linked, under the element tier's profile knob. It
-    needs random, SHA-256 and verify_operator, and takes the operator key
-    from the platform block.
+  - The auth session is linked unless the board's profile turns
+    `AUTH_SESSION` off, as on the element tier. It needs random, SHA-256 and
+    verify_operator, and takes the operator key from the platform block.
   - OTA_INFO's rollback floor is the platform block's (`ota_floor_eeprom.c`,
     as on the soft tier). The element's monotonic counters are read, never
     incremented, under onboarding rule 6.
@@ -375,15 +342,15 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
     element, which rule 6 and question 4 forbid until the owner rules.
   - VerifySign's request, up to 187 bytes, stays on the caller's stack. The
     element tier stages its 136-byte External Verify there for the same
-    reason (`atecc.h`, `TFW_ATECC_MAX_DATA`): a static buffer is a permanent
+    reason (`tfw_atecc_verify_external`; `atecc.h`, `TFW_ATECC_MAX_DATA`): a static buffer is a permanent
     cost to the RAM the size gate counts, and on the element tier it blew the
     ATmega2560's budget by itself. On the stack it is paid only while the
     auth session's gate runs, 51 bytes deeper than the element tier's own
     Verify on the same path, and the transport below it frames from its own
     static buffer.
-- Its sixth part is written: the tier on a Cortex-M. The MPS2 I2C master
-  (`src/hal/cortex-m/mps2/hal_bus.c`, over the shield 0 SBCon) now gives the
-  Cortex-M HAL the bus the fifth part lacked. The transport needs only
+- The sixth part, the tier on a Cortex-M. The MPS2 I2C master
+  (`src/hal/cortex-m/mps2/hal_bus.c`, over the shield 0 SBCon) gives the
+  Cortex-M HAL the bus the transport needs. The transport needs only
   `tfw_hal_i2c_init`, `tfw_hal_i2c_xfer` and `tfw_hal_delay_us`, which it
   already has, so `include/tfw/hal.h` gains nothing. mps2-an505's `BOARD_ROWS`
   gain `optiga:I2C=1`, a measurement row like the ATmega2560's, and
@@ -415,7 +382,7 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
   | atmega2560, `ETH=0` | 65536 / 262144 | 2048 / 8192 | `soft:ETH=0`: 20736 / 1036 | `optiga:ETH=0`: 16930 / 1010 |
   | atmega2560, `ETH=1` (W5100) | 65536 / 262144 | 2048 / 8192 | `soft` (ETH=1): 26816 / 1170 | `optiga:ETH=1`: 23260 / 1144 |
   | mps2-an505, `I2C=1` | 131072 / 4194304 | 16384 / 32768 | `soft:I2C=1`: 17940 / 12784 | `optiga:I2C=1`: 9656 / 984 |
-  | mps2-an500 | 131072 | 16384 | `soft`: 10924 / 888 | not built: no row turns its bus on |
+  | mps2-an500 | 131072 | 16384 | `soft`: 10924 / 888 | not built: no optiga row |
   | atmega32u4 | — | — | not measured | not built: no row |
   | atmega328p | — | — | not measured | not built: question 5 asks about it |
 
@@ -427,8 +394,8 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
   11800 less RAM. The table answers whether the tier fits; it is not the
   transport's own cost.
 
-  The proposal for question 5. This is not an architecture decision, so the
-  coordinator takes it under ruling 109:
+  The proposal for question 5. It is not an architecture decision, and it is
+  taken as follows:
   - The ATmega2560 carries the tier as an option. Its two rows pass the
     matrix's budget gate, at 16930 and 23260 bytes of a 65536 flash gate.
   - mps2-an505 carries it as an option. Its gates are twice the 2560's flash
@@ -449,5 +416,5 @@ Question 9 is decided, by ruling 109; none of the others is decided here.
   - On the bench: the counter value's byte order and the factory key's curve.
 - Not in the row: pubkey from the factory certificate `0xE0E0`. Taking the
   key out of it is certificate parsing, which go-xkms owns, not this
-  repository; pubkey stays `TFW_ERR_UNSUPPORTED` on this tier, and a gap
-  there is filed against go-xkms.
+  repository. pubkey stays `TFW_ERR_UNSUPPORTED` on this tier: nothing on the
+  device or in this repository reads the key out of `0xE0E0`.

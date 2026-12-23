@@ -1,6 +1,7 @@
 # Boards — engineering
 
-> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-10-20
+> **Status: NORMATIVE** · Scope: the `boards` row · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 How the `boards` row of [SPEC.md](../SPEC.md) is held true on `main`. The rules
 for writing a board are in [adding-a-board.md](adding-a-board.md); the ids are in
@@ -33,11 +34,13 @@ compiler, and fails when any of these is false:
   `boardid.go`'s `Family()` ranges agree range for range, checked the same way.
 - A board with a budget names its part, and the part is one the check knows.
   `PARTS` in the script holds each part's flash, SRAM, SRAM start, EEPROM and
-  boot section, each row citing its data sheet.
+  boot section, and where they apply its flash start and the end of its boot
+  region, each row citing its data sheet.
 - Every budget is at most its total. `FLASH_TOTAL`, `RAM_TOTAL`,
   `TFW_FLASH_TOTAL` and `TFW_EEPROM_SIZE` are the part's.
 - On a part with a boot section, `RAM_END` is the last SRAM address,
-  `BOOT_BASE + BOOT_SECTION` is the top of flash, and `BOOT_BASE` is
+  `BOOT_BASE + BOOT_SECTION` is the end of the part's boot region where
+  `PARTS` gives one, else the top of flash, and `BOOT_BASE` is
   `TFW_BOOT_REGION_BASE`.
 - On a part with no boot section, `BOARD_TIERS` is exactly `none`, and
   `profile.mk` states no boot geometry. No `BOOT_SUPPORTED` row in
@@ -62,14 +65,14 @@ board or missing from the registry; it is never fixed by editing the check.
 
 The `boards` row of [SPEC.md](../SPEC.md), requirement by requirement, on
 `main`. **Shipped** means the requirement is in the tree and a test pins it.
-**Unpinned** means it holds today but no test would catch a break.
+**Unpinned** means it holds but no test would catch a break.
 
 | Requirement | Status | Implemented at | Pinned by |
 |---|---|---|---|
 | A board is data: a profile, pin tables and build budgets | shipped | `boards/<board>/{board_profile.h,board.c,profile.mk}`; rules in `adding-a-board.md` | `make scripts-test` (`test_board_check.py`, `TestRepository`); `make board-sweep`, each board's descriptor test against its own profile |
 | Adding a board touches nothing under `src/` unless the part lacks a peripheral | unpinned | `src/core/board_lookup.c` reads the tables and names no board | nothing: this is a fact about a change, not about the tree, so no check over the tree can see it |
 | ATmega328P, ATmega2560, ATmega32U4 and ATtiny85 are registered | shipped | `board-id-registry.md` ids 0x01–0x04; `sdk/go/boardid.go` | `test_board_check.py` `TestRepository`; `sdk/go/boardid_test.go` `TestBoardIDsAreThePublishedValues` |
-| Each board names the crypto tiers it can carry | shipped | `BOARD_TIERS` in `profile.mk`; atmega328p states `atecc608a` (`CRYPTO ?= atecc608a`) and refuses `soft`; atmega32u4 states none and takes `mk/firmware.mk`'s default, `soft atecc608a` | `make firmware-matrix`, every board at every tier (CI only: it needs avr-gcc) |
+| Each board names the crypto tiers it can carry | shipped | `BOARD_TIERS` in `profile.mk`; atmega328p states `atecc608a` (`CRYPTO ?= atecc608a`) and refuses `soft` and `auto` (`BOARD_REFUSED_TIERS`); atmega32u4 states none and takes `mk/firmware.mk`'s default, `soft atecc608a` | `make firmware-matrix`, every board at every tier (CI only: it needs avr-gcc) |
 | A part with no boot section reports the none tier | shipped | `boards/attiny85/profile.mk` (`BOARD_TIERS := none`, `CRYPTO ?= none`); `src/crypto/none/provider.c` answers `TFW_CRYPTO_NONE` | `test_crypto_none.c` `test_reports_the_unattested_tier`; `test_board_check.py` `test_no_boot_part_with_a_soft_tier_fails`, `test_no_boot_part_takes_no_default_tiers` |
 | Board ids come from the board-id registry | shipped | `TFW_BOARD_ID` in each `board_profile.h`, checked by `scripts/board-check.py` | `test_board_check.py` `TestIds` and `TestRepository`; `test_duplicate_id_fails` |
 

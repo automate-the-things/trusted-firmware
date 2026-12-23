@@ -1,6 +1,6 @@
 # Device provisioning — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-09-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 This is a bench procedure: physical access to the part, on a jig, never over
@@ -12,13 +12,36 @@ care about — several steps below cannot be undone.
 - **Practice on a spare part first.** This is the documented procedure, not a
   precaution: `tfwprov --commit` locks the secure element, and a locked element
   has no erase, no reset, and no factory unlock.
-- Have a reviewed provisioning template ready (`sdk/go/templates/*.conf` — see
+- Have your own reviewed provisioning template ready (see
   [`api.md`](api.md) for the format). The template is what the part is checked
-  against; a wrong template on `--commit` bricks the part.
-- Know your serial port (e.g. `/dev/ttyUSB0`) and have an ISP programmer for
-  the fuse and lock-bit steps.
+  against; a wrong template on `--commit` bricks the part. The committed
+  `sdk/go/templates/atecc608a-dice.conf` holds placeholder blocks and CRCs: it
+  shows the format and must never be committed to a part.
+- Know your serial port (`<port>` below) and have an ISP programmer: the
+  record, the EEPROM, the fuses, `tfw-boot`, the production application and
+  the lock bits all go over ISP.
 
 ## Task: provision a new part
+
+The steps run in this order, and each needs the state the one before leaves.
+Steps 1 and 2 write over ISP. Steps 3 to 7 run through the board's stock
+serial bootloader. Step 8 erases it and installs `tfw-boot` and the signed
+production application over ISP. Step 9 locks the part.
+
+**Before step 1, record the part as it arrived.** Nothing in the procedure
+takes this record for you: `make board-record` has no AVR recipe, and by step
+8 the part has already been written. Read every fuse byte, the lock byte, the
+EEPROM and the flash over ISP, before any write:
+
+```sh
+avrdude -c <isp-prog> -p <part> -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h \
+        -U lock:r:-:h -U eeprom:r:factory.eeprom.bin:r -U flash:r:factory.flash.bin:r
+```
+
+Keep the four bytes it prints and the two files with the part's paperwork.
+The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
+`FACTORY_LOCK` lines `make board-restore` reads from the board's `profile.mk`
+(`mk/board-restore.mk`). A part with no record cannot be put back as it was.
 
 1. **Bake the platform-reserved EEPROM block, before anything is flashed.**
    The device serial has no wire command that writes it — `src/caps/
@@ -43,15 +66,16 @@ care about — several steps below cannot be undone.
 
    ```sh
    tfwprov --bake-eeprom --serial <16-byte hex> --out platform.eep
-   avrdude -c <isp-prog> -p <part> -U eeprom:w:platform.eep:i
+   avrdude -c <isp-prog> -p <part> -D -U eeprom:w:platform.eep:i
    ```
 
+   Keep `-D`: without it avrdude may chip-erase the part first, and the stock
+   bootloader step 3 flashes through goes with the flash.
+
    `--pubkey-hash` is also this step's job on `BOOT_SIG=ed25519-donna`
-   (no row under item 79, owner ruling 2026-10-17: the verifier is P-256 on
-   every row)
    (software-verify) builds; it is ignored on the element tier and may be
    omitted there. `--operator-pubkey` is this step's job for the
-   `AUTH_CHALLENGE`/`AUTH_RESPONSE` session (issue #4, element tier only) —
+   `AUTH_CHALLENGE`/`AUTH_RESPONSE` session (element tier only) —
    omit it on a soft-tier or `CRYPTO=none` build, where nothing ever reads
    the field. See [`cli.md`](cli.md).
 
@@ -62,7 +86,7 @@ care about — several steps below cannot be undone.
 
    ```sh
    tfwprov --bake-eeprom --serial <16-byte hex> \
-           --bake-netblock --mac 5a:ed:09:10:bf:59 --ip 198.51.100.22/24 \
+           --bake-netblock --mac <mac> --ip 198.51.100.22/24 \
            --gateway 0.0.0.0 --endpoint 198.51.100.1:7020 --out platform.eep
    avrdude -c <isp-prog> -p <part> -D -U eeprom:w:platform.eep:i
    ```
@@ -73,8 +97,9 @@ care about — several steps below cannot be undone.
    [../ethernet-transport/user.md](../ethernet-transport/user.md).
 
 2. **Set fuses.** `EESAVE` programmed, so the chip erase `make boot-flash`
-   does in step 7 keeps this EEPROM ([../secure-boot/cli.md](../secure-boot/cli.md)).
-   The stock bootloader stays in place until then: step 3 flashes through it.
+   does in step 8 keeps this EEPROM ([../secure-boot/cli.md](../secure-boot/cli.md)).
+   Without it `boot-flash` refuses to erase. The stock bootloader stays in
+   place until step 8: step 3 flashes through it.
 
    Then `BOOTRST` and `BOOTSZ` programmed, `BODLEVEL` enabled, `DWEN`
    unprogrammed, with an `hfuse` value that keeps `EESAVE` programmed. Do this
@@ -90,13 +115,18 @@ care about — several steps below cannot be undone.
 
    ```sh
    make BOARD=atmega328p CRYPTO=atecc608a PROVISION=1 firmware
-   make BOARD=atmega328p flash
+   make BOARD=atmega328p CRYPTO=atecc608a PROVISION=1 flash
    ```
+
+   `flash` writes the build its own variables name, through the board's
+   `arduino` programmer. Give it `PROVISION=1` too: without it, it builds and
+   writes the production image, which has no provisioning handler, and the
+   `tfwprov` steps that follow cannot work.
 
 4. **Plan, and read nothing wrong yet.**
 
    ```sh
-   tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
+   tfwprov --dry-run --config <your-template>.conf <port>
    ```
 
    Read the printed plan. If the element reports a zone already locked, stop —
@@ -104,9 +134,18 @@ care about — several steps below cannot be undone.
 
 5. **Commit, on the spare part first.**
 
+   **Do not commit `sdk/go/templates/atecc608a-dice.conf` to a part.** Its
+   `block2`, `block3` and both lock CRCs are placeholders that encode no slot
+   policy, and `--commit` writes the blocks of an unlocked part before it
+   locks them (`sdk/go/templates/atecc608a-dice.conf`). Commit only your own
+   reviewed template. The locks cannot be undone.
+
    ```sh
-   tfwprov --commit --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0 --yes-i-mean-it
+   tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>
    ```
+
+   Every flag goes before the port. A flag after it is not read: `tfwprov`
+   prints its usage, exits 2 and writes nothing.
 
    This writes the config blocks, locks the config zone, generates the
    DeviceID key, seeds the UDS from the element's own randomness, and locks
@@ -119,31 +158,71 @@ care about — several steps below cannot be undone.
    a part that cannot be unlocked those can disagree.
 
    ```sh
-   tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
+   tfwprov --verify --config <your-template>.conf <port>
    ```
 
-7. **Install `tfw-boot`, now that the element is provisioned.** Follow the
-   order in [../secure-boot/user.md](../secure-boot/user.md) ("Build and flash
-   a bootloader", then "Install the application under tfw-boot"). The part's
-   first boot flash also takes the factory record: it reads the fuse and lock
-   bytes, the EEPROM and the flash into `build/factory-<board>-<UTC>.mk` and
-   its two `.bin` files first, then clears the `EESAVE` bit alone, reads the
-   fuse back, and only then erases and flashes. Keep the record with the
-   part's paperwork; its `FACTORY_*` lines are what `make board-restore` puts
-   back.
+7. **Write the image public key into element slot 2, while the provisioning
+   image still runs.** The element tier of `tfw-boot` verifies every image
+   against the key in slot 2 (`boot/verify/verify_atecc608a.c`), and
+   `--commit` does not write it. Without it `tfw-boot` starts no application.
+   `PROV_WRITE_PUBKEY` is a provisioning command: the production image refuses
+   it, and step 8 erases the provisioning image.
+
+   ```sh
+   tfwprov --write-pubkey <image-key-file> --slot 2 <port>
+   ```
+
+   The file holds the image-signing public key go-xkms signs with: the raw
+   64-byte X||Y, or a PEM `PUBLIC KEY`. A private key is refused. `tfwprov`
+   fails unless the slot reads back as the key. The firmware refuses the write
+   with `TFW_ERR_BAD_STATE` while the config zone is unlocked, and with
+   `TFW_ERR_PROTECTED_REGION` when slot 2's SlotLocked bit is clear
+   (`src/caps/provision_atecc.c`). Step 5 has already locked the data zone;
+   whether the element still takes a write into slot 2 then is set by slot 2's
+   write configuration in your template. Check it before step 5.
+
+8. **Install `tfw-boot` and the signed production application, now that the
+   element holds its keys.** Follow the order in
+   [../secure-boot/user.md](../secure-boot/user.md) ("Build and flash a
+   bootloader", then "Install the application under tfw-boot").
 
    ```sh
    make boot-flash BOARD=atmega328p BOOT_TIER=atecc608a \
         BOOT_MEASURE=atecc608a BOOT_SIG=atecc608a BOOT_OTA=0 \
-        ISP_PROG=usbasp ISP_PORT=usb BOOT_FIRST_FLASH=1
+        ISP_PROG=usbasp ISP_PORT=usb
    ```
 
-   The `BOOT_*` row for another board is in
-   [../secure-boot/cli.md](../secure-boot/cli.md)'s table.
+   `boot-flash` reads the `EESAVE` fuse step 2 programmed, chip-erases the
+   part and writes `tfw-boot` (`mk/arch/avr.mk`). The erase keeps the EEPROM
+   and takes the stock bootloader and the provisioning image with it. It takes
+   no factory record: that is the record you made before step 1. The `BOOT_*`
+   row for another board is in [../secure-boot/cli.md](../secure-boot/cli.md)'s
+   table.
 
-8. **Lock bits, only now.** Locking before step 6 passes means a bad
+   Then write the production application, over ISP, into the blank region the
+   erase left. `make flash` cannot do this: its `arduino` programmer needs the
+   stock bootloader, which is gone, and the 328P's `BOOT_OTA=0` tfw-boot takes
+   no image over serial. `tfw-boot` boots only a signed image, and `make
+   firmware` writes no trailer, so seal the image first (`mk/suit.mk`; go-xkms
+   signs the to-be-signed bytes):
+
+   ```sh
+   make image-tbs BOARD=atmega328p CRYPTO=atecc608a IMAGE_VERSION=<n>
+   make image-seal BOARD=atmega328p CRYPTO=atecc608a IMAGE_SIG=<file>
+   avrdude -c <isp-prog> -p m328p -D -U flash:w:<image>.region:r
+   ```
+
+   `<image>.region` is the application-region file `image-seal` prints.
+
+   The provisioning image must never ship. It is what makes re-provisioning
+   possible, and a fielded device must not have that capability. After this
+   step the part holds `tfw-boot` and the production application only.
+
+9. **Lock bits, only now.** Locking before step 6 passes means a bad
    provisioning attempt is now also undiagnosable — lock bits block the ISP
-   reads `--verify`'s equivalent debugging would need.
+   reads `--verify`'s equivalent debugging would need. Locking before the
+   production application is written leaves no way to write it: the lock bits
+   stop ISP writes, and only a chip erase clears them.
 
    ```sh
    avrdude -c <prog> -p <part> -U lock:w:0x0C:m
@@ -157,15 +236,6 @@ care about — several steps below cannot be undone.
 
    ```sh
    make lock-check BOARD=<board>
-   ```
-
-8. **Reflash the production image** before the part leaves the bench. The
-   provisioning image must never ship — it is what makes re-provisioning
-   possible, and a fielded device must not have that capability.
-
-   ```sh
-   make BOARD=atmega328p CRYPTO=atecc608a firmware
-   make BOARD=atmega328p flash
    ```
 
 Full flag reference: [`cli.md`](cli.md). Wire-level detail: [`api.md`](api.md).
@@ -236,10 +306,17 @@ Full detail and the complete fuse table: `docs/security/fuses-and-lockbits.md`.
 
 ## If the part is already provisioned
 
-`tfwprov --dry-run` and `tfwprov --commit` both check the element's lock state
-before doing anything. If the config or data zone is already locked, the part
-cannot be reconfigured — there is no erase, no reset. Treat it as either
-already correctly provisioned (run `--verify` to confirm) or as scrap.
+`tfwprov --dry-run` reads the element's lock state and says what `--commit`
+will do (`sdk/go/cmd/tfwprov/steps.go`). A locked zone has no erase and no
+reset.
+
+- `--commit` refuses a part whose data zone is locked. Treat it as either
+  already correctly provisioned (run `--verify` to confirm) or as scrap.
+- With only the config zone locked, `--commit` skips the config steps and
+  continues at the DeviceID key under the configuration already there: it
+  generates the key, seeds the UDS and locks the data zone. Check that
+  configuration first: `--verify` does not read config blocks 2 and 3
+  (`runVerify`, `sdk/go/cmd/tfwprov/steps.go`).
 
 ## Decommissioning a device
 

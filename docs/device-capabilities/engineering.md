@@ -1,6 +1,6 @@
 # Device capabilities: engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-10-20
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 >
 > Conflicts with this document are defects. Fix them here first.
 
@@ -8,7 +8,7 @@
 
 Every function below is declared in the header named and takes/returns
 `tfw_status_t` (`include/tfw/status.h`) unless noted. `r`/`w` are the reader and
-writer over the frame payload (`src/core/reader.h`, `src/core/writer.h`).
+writer over the frame payload (`include/tfw/reader.h`, `include/tfw/writer.h`).
 
 | header | handler | does |
 |---|---|---|
@@ -60,10 +60,11 @@ Go SDK (`sdk/go/commands.go`) mirrors this 1:1 as `(*Device)` methods —
 - **An EEPROM write must clear the reserved region for its *entire* span,
   not just its start address.** The region is `0x000`-`0x13F`, which on the
   ATmega2560 takes in the swap journal at `0x0E0`-`0x0E9`. A write beginning at
-  `0x13C` for 8 bytes is refused whole, not written in part.
-  *Corrected 2026-10-16: the example used `0x7F`, from a bound of `0x080` the
-  firmware does not have. Corrected 2026-10-26: the region ended at `0x0BF`;
-  the bound is `TFW_BOOT_EE_LEN` (`0x140`, 320 bytes, #231).*
+  `0x13C` for 8 bytes is refused whole, not written in part. The bound is
+  `TFW_BOOT_EE_LEN` (`0x140`, 320 bytes).
+- **A write that touches the network block (`0x140`-`0x15F`,
+  `TFW_NETCFG_ADDR`, `TFW_NETCFG_LEN`) passes `tfw_auth_gate`**, checked over
+  the whole span as above; it is a no-op on a build without an auth session.
 - **EEPROM writes are chunked to `TFW_EEPROM_CHUNK` (8) bytes**; a byte commit
   is ~3.4 ms, so a 64-byte write would hold the main loop 220 ms — long
   enough to miss a scheduled deadline.
@@ -82,9 +83,7 @@ Go SDK (`sdk/go/commands.go`) mirrors this 1:1 as `(*Device)` methods —
   (`analog.c`/`hal_adc.c` compile on every board this family builds), and
   `tfw_bus_init()` for I2C/SPI, which `mk/firmware.mk` links as either `bus.c`
   (an init) or `bus_none.c` (a no-op stub) — always exactly one, so the call
-  is never a dangling reference. Before this landed, `ADEN` and `SPE` were
-  never set: `ANALOG_READ` returned a plausible-looking zero and the first
-  `SPI_XFER` hung the device permanently (issues #16, #19).
+  is never a dangling reference.
 - **Neither bus's wait for its peripheral to finish is unbounded.** `hal_bus.c`
   polls I2C's `TWINT` and SPI's `SPIF` against a spin limit each and returns
   `TFW_ERR_TIMEOUT` rather than looping forever — a stuck bus costs one
@@ -108,25 +107,25 @@ Go SDK (`sdk/go/commands.go`) mirrors this 1:1 as `(*Device)` methods —
   before every wake rather than trusting the rate `tfw_bus_init()` left at
   boot. On a software-tier build `I2C_CONFIG` applies the clock as above.
 - **Boot-time SPI init deasserts the hardware `SS` pin before making it an
-  output.** `tfw_hal_spi_init()` now sets `PORTB`'s `SS` bit high before
+  output.** `tfw_hal_spi_init()` sets `PORTB`'s `SS` bit high before
   `DDRB`'s, so a real device wired to that pin as its chip-select is never
   observed selected before a host has issued a transfer naming it.
 
 ## Error semantics
 
-Codes this layer returns, from `include/tfw/status.h`; a handler never
-constructs its own arity or CRC error — those come from the dispatcher and
-framer respectively.
+Codes this layer returns, from `include/tfw/status.h`. Arity errors come from
+the dispatcher and CRC errors from the framer.
 
 | status | when |
 |---|---|
 | `TFW_ERR_BAD_PIN` | pin index does not exist on this board |
 | `TFW_ERR_UNSUPPORTED` | pin exists but lacks the capability (no ADC channel, no compare unit, tone on the wrong pin), or the feature was compiled out |
-| `TFW_ERR_RESERVED_PIN` | pin is `/RESET` or claimed by this build (UART, soft-UART bit clock) |
-| `TFW_ERR_PROTECTED_REGION` | target is platform-reserved: EEPROM `0x000`-`0x13F` (`TFW_BOOT_EE_LEN`; corrected 2026-10-16 from `<0x080`, and 2026-10-26 from `0x0BF`), the I2C element address, a reserved SPI chip-select |
+| `TFW_ERR_RESERVED_PIN` | pin is `/RESET` or claimed by this build (UART, soft-UART bit clock); also a reserved 1-Wire pin |
+| `TFW_ERR_PROTECTED_REGION` | target is platform-reserved: an EEPROM write into `0x000`-`0x13F` (`TFW_BOOT_EE_LEN`), the I2C reserved or element address, the OPTIGA Trust M address on a build that links it, a reserved SPI chip-select, or any `I2C_CONFIG` on an element build |
+| `TFW_ERR_AUTH_REQUIRED` | an EEPROM read of `0x000`-`0x13F`, or a write into the network block, with no authenticated session, on a build that has one |
 | `TFW_ERR_RANGE` | value outside the permitted interval — mode/level out of range, duration outside `[1, TFW_SCHED_MAX_MS]`, EEPROM span outside the part or over `TFW_EEPROM_CHUNK` |
 | `TFW_ERR_NO_SLOT` | scheduler table full, or `TIMER_CANCEL` on a pin with no timer |
-| `TFW_ERR_BAD_ARGC` | a variable-length payload's declared length does not match what arrived |
+| `TFW_ERR_BAD_ARGC` | payload length outside the command's `commands.def` bounds (`tfw_dispatch`) |
 | `TFW_ERR_TIMEOUT` | `PULSE_IN`/`PULSE_CAPTURE` saw no qualifying edge, or an I2C/SPI/1-Wire transaction timed out |
 | `TFW_ERR_NACK` | I2C address or data NACK |
 | `TFW_ERR_BUSY` | peripheral already in use |
@@ -180,15 +179,6 @@ the file that meets it and the host test that holds it.
 | a held pin reverts on time whether or not the host is present | met | `src/caps/sched.c` `tfw_sched_poll` | `test_sched.c` `test_a_timed_pin_reverts_without_the_host`, `test_a_revert_the_hal_refuses_keeps_the_timer_and_the_next_sweep_retries`; `test_caps_faults.c` `test_a_cancel_that_cannot_apply_the_final_level_keeps_the_timer`, `test_a_failed_rearm_keeps_the_first_deadline` |
 | there is no `delay()` | met, enforced | `src/` has only `tfw_hal_delay_us`, for bus bit-banging; `make lint-no-delay` (in `make lint`) refuses `delay()`, `_delay_ms()`, `delayMicroseconds()` and `vTaskDelay()` in `src/`, `boot/`, `boards/` and `include/` | `make lint-grep-selftest` plants each refused call and must see the gate fail; a `_delay_us` call and a comment naming `delay()` must pass |
 
-Unit coverage of the handlers above and the scheduler was measured as
-`make coverage` builds it (`--coverage`, the `src/(proto|core|caps)/`
-filter) with `gcov` on the host build, because the image has no `gcovr`.
-Every line is reached. The branches no test takes are defensive checks that
-`tfw_dispatch`'s arity check or an earlier pin lookup already settles: the
-bus `!wr` and length re-checks, the EEPROM `!data` check, the scheduler's and
-PWM's second `tfw_board_pin`, and the dispatcher's `tfw_reader_ok` after a
-handler.
-
 ## Test strategy
 
 Unit tests (`test/unit/test_gpio.c`, `test_sched.c`, `test_analog.c`,
@@ -204,10 +194,9 @@ state is inspected through `tfw_mock_pin_level`, `tfw_mock_pin_is_output`,
 EEPROM array — each a seam that exists so a test can assert the *effect* on
 hardware, not just the return status. `tfw_mock_bus_fails`,
 `tfw_mock_gpio_io_fails` and `tfw_mock_eeprom_read_fails` make the HAL answer
-an error, so the fault paths are driven through `tfw_dispatch()` too. The mock cannot model `ADEN`/`SPE` --
-it answers a fixed value regardless of whether a peripheral was ever
-initialised -- which is exactly why issues #16 and #19 shipped past it; the
-simavr suite below is what actually exercises those bits.
+an error, so the fault paths are driven through `tfw_dispatch()` too. The mock cannot model `ADEN`/`SPE`:
+it answers a fixed value whether or not a peripheral was ever initialised,
+so the simavr suite below is what exercises those bits.
 
 The board descriptor is tested separately: `make board-sweep` compiles each
 board's own `test_board_<short>.c` against **that board's own profile**,
@@ -223,25 +212,24 @@ ATmega328P emulator, which models `ADEN` and `SPE` where the mock cannot: it
 feeds `ADC_IRQ_OUT_TRIGGER` a voltage so `ANALOG_READ` converts something
 real, and answers `SPI_IRQ_OUTPUT` with a fixed byte so `SPI_XFER` has
 something to read back. Every exchange is bounded by a fixed cycle count, so
-a regression that reintroduces #16's hang FAILS the suite rather than
-blocking it.
+a regression that hangs the bus FAILS the suite rather than blocking it.
 
 ## Observability
 
 `CAPS` (no argument) reports the compiled feature bitmap and, with a one-byte
 pin index, that pin's flags/port/ADC channel/PWM state — the discovery path
 every host uses before calling anything in this folder; full wire layout:
-`../wire-protocol/architecture.md`. `SYS_INFO` reports uptime, free RAM
+`../wire-protocol/api.md`. `SYS_INFO` reports uptime, free RAM
 (`tfw_hal_free_ram`), reset cause, and the framer's sticky `err_crc`/
 `err_format` counters, appended after reset cause so a host built before they
-existed keeps working unmodified (#5). `tfw_sched_active()` exposes the current
+existed keeps working unmodified. `tfw_sched_active()` exposes the current
 slot count for tests and diagnostics; there is no wire command for it beyond
 `TIMER_QUERY` on a specific pin.
 
-**Reset cause and the stock bootloader (issue #18).** `MCUSR` is cleared by
+**Reset cause and the stock bootloader.** `MCUSR` is cleared by
 whatever runs first after reset, and it is not cleared by reset itself — the
 flags accumulate otherwise. `src/hal/avr/hal_early.c`'s `.init3` reads and
-clears it in BOTH images this project builds, so `tfw-boot` now carries its
+clears it in BOTH images this project builds, so `tfw-boot` carries its
 own observation forward in the CDI handoff (`include/tfw/boot.h`,
 `src/core/handoff.c`), and `tfw_hal_reset_cause()` reports that value when a
 valid handoff exists. A device flashed with the **stock Arduino

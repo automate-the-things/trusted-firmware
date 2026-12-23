@@ -1,7 +1,8 @@
 # Threat model
 
-> **Status: DESIGN** · Scope: the firmware, its protocol and its device identity
+> **Status: NORMATIVE** · Scope: the firmware, its protocol and its device identity
 > · Last verified: 2026-09-22
+> Conflicts with this document are defects. Fix them here first.
 
 This document says what the device defends against, what it does not, and which
 gaps are structural rather than unfinished. A trusted-computing claim that does

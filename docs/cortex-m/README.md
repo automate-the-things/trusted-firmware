@@ -1,23 +1,23 @@
 # Cortex-M
 
-> **Status: DRAFT** · Issue: #161 · SPEC row: `cortex-m` (in progress) · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 The Cortex-M architecture ports: Cortex-M7 and Cortex-M33 first. Each is a HAL
 and boot-HAL port under `src/hal/cortex-m/` and `boot/hal/cortex-m/`, and boards
-are data. The owner ungated the two ADRs on 2026-10-18; the first
-slice is the generic HAL and boot-HAL port on QEMU `mps2-an505` (#161, below),
-then hardware in the SPEC row's order.
+are data. The generic port runs on QEMU's `mps2-an505` and `mps2-an500`
+(below); the hardware boards follow in the SPEC row's order.
 
 | Document | What it covers |
 |---|---|
 | [`architecture.md`](architecture.md) | the generic port and the board as data: the three layers, the memory map, placement, the boot flow, what tfw-boot verifies, the trust boundaries |
-| [`api.md`](api.md) | the HAL functions the port implements, those it leaves to a later slice, and tfw-boot's hardware layer |
+| [`api.md`](api.md) | the HAL functions the port implements, those it does not implement yet, and tfw-boot's hardware layer |
 | [`user.md`](user.md) | building for QEMU `mps2-an505` and `mps2-an500`, and running `make integration-test-cortex-m` and `make integration-test-cortex-m-wire` |
 | [`engineering.md`](engineering.md) | files, invariants, the toolchain, `lint-arch-leak`, the `progmem.h` far reads, the tests, and the open owner questions |
 | [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md) | **ACCEPTED**: the i.MX 95 Cortex-M7 as the reference part, checked against the STM32H573I-DK and the nRF54L15-DK; QEMU `mps2-an505` as the CI target; the HAL mapping, toolchain, budgets and boot chain |
 | [`adr-trust-model-vs-tf-m.md`](adr-trust-model-vs-tf-m.md) | **ACCEPTED**: the trust model and its relation to TF-M — TF-M Profile Medium with our attestation partition on the M33, MPU-only isolation on the M7, where the DICE root lives on each part, and the owner's remaining open questions |
 
-## What is built (#161, then the M7 on QEMU)
+## What is built
 
 The generic port and its two QEMU boards:
 
@@ -27,20 +27,24 @@ The generic port and its two QEMU boards:
   QEMU models it, board id `0x42` ([`mps2-an500.md`](../boards/mps2-an500.md)).
 
 Both ids are allocated in [`board-id-registry.md`](../boards/board-id-registry.md),
-and both boards are soft tier only. The architecture's make file is
+and soft is the only tier either board runs in QEMU; mps2-an505 also
+size-checks an `atecc608a:I2C=1` and an `optiga:I2C=1` row. The architecture's make file is
 `mk/arch/cortex-m.mk`; the CPU flags come from each profile's `CPU`
 (`cortex-m33` or `cortex-m7`, FPU off). The two MPS2 images share one
 SoC directory, because their peripherals are the same CMSDK blocks at
 different addresses:
 
-- the linker script `mk/arch/cortex-m/image.ld`, which every SoC uses;
+- the linker script `mk/arch/cortex-m/image.ld`, which every SoC uses unless
+  its `profile.mk` names its own;
 - the drivers in `src/hal/cortex-m/mps2/` and `boot/hal/cortex-m/mps2/`.
 
 Each `board_profile.h` states its block's base addresses and UART interrupt
 numbers. The core HAL is in `src/hal/cortex-m/`, and tfw-boot's hardware layer
 is in `boot/hal/cortex-m/`. Each board builds the application
-(`make firmware BOARD=<board> CRYPTO=soft`) and one tfw-boot row: soft tier
-and measurement, P-256 verified in software, no OTA, no store.
+(`make firmware BOARD=<board> CRYPTO=soft`) and the tfw-boot rows of
+`mk/boot.mk` (below): soft tier and
+measurement, P-256 verified in software. mps2-an505 also links the
+tamper-response engine (`HSM := 1`, `src/hal/cortex-m/mps2/hsm_port.c`).
 
 **The M33 secure world (#608).** On the STM32H573I-DK the secure world is
 upstream TF-M v2.3.1, Profile Medium, with BL2 (MCUboot) and our DICE layer as
@@ -48,8 +52,12 @@ an Application RoT partition (`src/tz/tfm`); `make tfm-secure
 BOARD=stm32h573i-dk` builds it (`scripts/tfm-build.sh`) and
 `scripts/tfm-measure.sh` measures the partition's flash and RAM
 ([engineering.md](engineering.md)). On a TF-M board tfw-boot has no row:
-"none; BL2 is MCUboot". The `TZ=1` image on mps2-an505 (#590) stays as the
-frozen SAU and NSC fixture under QEMU, not a secure world.
+"none; BL2 is MCUboot". The `TZ=1` image on mps2-an505 (#590) is the SAU and
+NSC fixture under QEMU, not a secure world. `TFM_NS=1` links the application
+into TF-M's non-secure region (`make tfm-ns-image`): on mps2-an505 that of the
+an521 platform, on the STM32H573I-DK that of TF-M's `stm/stm32h573i_dk`
+platform (built on the host, not run on the board), and `make integration-test-tfm-wire` runs wire rows
+against it on QEMU `mps2-an521`.
 
 **I2C.** `src/hal/cortex-m/mps2/hal_bus.c` is an I2C master bit-banged over
 the shield 0 SBCon, a block of two open-collector lines (Arm DUI 0224I, 4.19).
@@ -71,7 +79,7 @@ row is `soft:I2C=1` alone. The SBCon has
 no select, so neither pin table changes. 1-Wire is the same `hal_bus.c`,
 bit-banged on GPIO block 0 bit 0 as pin 3 in the `ONEWIRE=1` row (below); any
 other pin is `TFW_ERR_RANGE`. `test/unit/test_mps2_bus.c` runs the master against a
-simulated bus and device in `make host-test`. The QEMU I2C wire row (s14)
+simulated bus and device in `make host-test`. The QEMU I2C wire row
 boots each board's soft image with `I2C=1` and runs `TestQEMUI2CXfer`
 (`sdk/go/cmd/tfwctl/i2c_qemu_test.go`): `mps2.c` and `mps2-tz.c` attach no
 device to the SBCon's bus, so `hw/i2c/bitbang_i2c.c`'s address byte finds
@@ -94,7 +102,7 @@ byte in software. The select is released before init touches the port, as on
 AVR. A transfer accepts one select, pin reference port 1 bit 8 (MISC bit 8);
 any other is `TFW_ERR_BAD_PIN`. A frame not done in 2000 µs releases the
 select and returns `TFW_ERR_TIMEOUT`. `pl022.c` joins `ARCH_BUS_SRCS`, so the
-`atecc608a:I2C=1` row's boot-time `tfw_bus_init` now also sets the port up.
+`atecc608a:I2C=1` row's boot-time `tfw_bus_init` also sets the port up.
 Both board tables name the select as pin 2, port 1 bit 8, flagged digital
 (it is driven as a digital output); `hal_gpio.c` still refuses port 1, so `PIN_MODE` and `DIGITAL_WRITE` cannot reach
 it, and `SPI_XFER` takes an unclaimed select. `TFW_FEATURE_SPI` is 0 by
@@ -107,7 +115,7 @@ default and 1 with `SPI=1` (`TFW_CM_SPI` in the board profile, `SPI` in
 `SPI_XFER` on pin 2 from `src/caps/bus.c` to a modelled device. QEMU's
 `mps2-tz.c` puts a PL022 at `0x4020a000` ([ADR #14](adr-reference-part-and-emulation.md),
 "Peripherals") and `mps2.c` the AN500's at `0x40026000`, with MISC at
-`+0x4c` in `mps2-fpgaio.c` (s13). The QEMU SPI wire row (s13) runs
+`+0x4c` in `mps2-fpgaio.c`. The QEMU SPI wire row runs
 `TestQEMUSPIXfer` on both boards: every byte reads back `0x00`, and pin 0 is
 refused as `TFW_ERR_BAD_PIN`.
 
@@ -151,17 +159,19 @@ the OPTIGA transport on this I2C master over a simulated SBCon. The tier stays o
 (`integration-test-cortex-m-<board>` runs one). The signer
 `test/integration/cortex-m/cm_image.c` provisions a fresh key and UDS into
 tfw-boot and signs the application. `test/integration/cortex-m/qemu_test.sh`
-runs three QEMUs per board:
+runs a QEMU per case on each board:
 
 - the signed image answers CAPS (the board's id, tier 1), takes a soft reset
   and answers again;
 - a tampered image stays silent for a bounded window with QEMU still up;
-- an image signed with another key does the same.
+- an image signed with another key does the same;
+- with no platform block, tfw-boot refuses and sends an EVENT carrying
+  `TFW_ERR_NOT_PROVISIONED`;
+- where the image links the tamper-response engine (mps2-an505), the `hsm-*`
+  cases run on the sets `hsm_sets.c` writes.
 
-CI runs it in the image job, in the toolchain image, as the step
-`make integration-test-cortex-m (toolchain image)`. The steps before it build
-both images for both boards. `firmware-matrix` builds both boards with the
-rest. The Arm toolchain and QEMU are in `docker/packages.txt`.
+CI runs it in the Cortex-M job (`cortex-m`), in the toolchain image, as the step
+`make integration-test-cortex-m (toolchain image)`. `firmware-matrix` builds both boards with the rest. The Arm toolchain and QEMU are in `docker/packages.txt`.
 
 **The wire suite on QEMU.** `make integration-test-cortex-m-wire` (one board:
 `integration-test-cortex-m-wire-<board>`) runs the `tfwctl` end-to-end rows
@@ -210,9 +220,9 @@ the gdbstub for the special registers, with one 5 s bound across them all:
 A guest that stopped answering then shows where it stopped. A PC in
 `tfw_cm_unhandled` in handler mode is the NMI (the watchdog's first expiry),
 or SecureFault or an unused vector; the IPSR names which. A HardFault, MemManage,
-BusFault or UsageFault no longer parks there: since s16 it resets with the
+BusFault or UsageFault does not park there: it resets with the
 panic marker (below), so the dump shows a fresh boot and the next SYS_INFO
-reads `PANIC`. Since s17 the faulting frame's PC, LR and xPSR survive that
+reads `PANIC`. The faulting frame's PC, LR and xPSR survive that
 reset in `tfw_cm_fault_frame`, which the dump reads by symbol. A PC
 in thread mode in the main loop means the guest was still running and the frame
 was lost. An exception VECTPENDING names, not taken in thread mode with no
@@ -239,18 +249,14 @@ banked SysTick; the CMSDK UART is DDI 0479, 4.3):
 | A byte the UART lost | STATE RXOVR (bit 3) set, or RXFULL (bit 1) set with RX enabled in CTRL and INTSTATUS RX set |
 | A host-side framing or timeout fault | the ring and framer empty and idle, `rx_dropped` 0: the bytes never arrived |
 
-The A/B row's intermittent timeouts on OTA_DATA (0x69) and OTA_AUTH (0x6f)
-were the first row. Both requests are 70 bytes, a 60-byte chunk and a 64-byte
-signature; QEMU's CMSDK UART offers the next byte as soon as the guest reads
-DATA, with no baud rate between them, and the 64-byte receive ring held 63. A
-main loop slow to reach the transport let the ISR drop the frame's tail; the
-framer then gave up after `TFW_FRAME_IDLE_MS` and the host timed out. The
-MPS2 boards' profiles now size the ring at 128, `hal_uart.c` asserts that it
-holds `TFW_MAX_FRAME`, and `rx_dropped` counts any byte a full ring still
-refuses.
+QEMU's CMSDK UART offers the next byte as soon as the guest reads DATA, with
+no baud rate between them. The MPS2 profiles therefore size the receive ring at
+128 (`TFW_UART_RX_RING`), `hal_uart.c` asserts that it holds `TFW_MAX_FRAME`,
+and `rx_dropped` counts any byte a full ring still refuses.
 
 The script boots each board for the suite twice, and twice more for the reset
-cause and the fault below. Every boot uses the soft-tier image
+cause and the fault below; mps2-an500 boots three more times for its MPU rows.
+Every boot uses the soft-tier image
 (`CRYPTO=soft SOFT_ID=p256`, CAPS tier 1), which is the one tier both boards
 build:
 
@@ -274,7 +280,7 @@ QEMU loaded). tfw-boot's reset handler reads the marker, clears it, decodes it
 through `src/hal/cortex-m/hal_reset_decode.h` and hands the cause to the
 application. SYS_INFO reports `POWER_ON` (1) after QMP's `system_reset`,
 which writes no marker; `SOFTWARE` (5) after RESET; and `POWER_ON` again after
-the next QMP reset. Before s15 the request marker decoded to `UNKNOWN` (0).
+the next QMP reset.
 `test/unit/test_cm_reset_cause.c` pins the table on the host.
 
 A fourth boot of `boot.bin`, `fault`, runs `TestQEMUFaultPanic`
@@ -293,7 +299,7 @@ then reads `PANIC`, and `POWER_ON` after the next QMP reset. A trial image that
 faults is rolled back at that reset, not at the watchdog's bite.
 
 Before it resets, `tfw_cm_fault` keeps the faulting frame
-(`src/hal/cortex-m/hal_fault_frame.h`, since s17). Its entry is a naked stub
+(`src/hal/cortex-m/hal_fault_frame.h`). Its entry is a naked stub
 that picks MSP or PSP by EXC_RETURN bit 2. The record copies the stacked
 return address, LR and xPSR from the basic frame (ARMv7-M ARM DDI 0403E,
 B1.5.6; the same frame in ARMv8-M, DDI 0553) into three words at
@@ -303,6 +309,13 @@ whose frame would leave the image's SRAM is not read, and all three words
 then say `0xFFFFFFFF`. The fault row reads the record through the gdbstub
 after the reset and requires the PC to be `0xE0000000`.
 `test/unit/test_cm_fault_frame.c` pins the save on the host.
+
+On mps2-an500 three more boots of `boot.bin` test the M7's MPU
+(`src/hal/cortex-m/hal_mpu.c`, `sdk/go/cmd/tfwctl/mpu_qemu_test.go`):
+`TestQEMUMPUNullRead` loads from address 0, `TestQEMUMPUBootRead` from
+tfw-boot's region, and `TestQEMUMPUStackGuard` overflows into the stack guard.
+Each reads `PANIC` after the reset and checks CFSR and MMFAR at the HardFault.
+
 
 Every suite row on each board. **Runs** means the row exercises the command.
 **Left out** means the board's image cannot serve the row: CAPS lacks bit N,
@@ -319,8 +332,8 @@ because they boot the same tier.
 | `PWM` | left out: CAPS lacks bit 3 (PWM) | left out: CAPS lacks bit 3 (PWM) |
 | `EEPROM` | runs (bit 6, EEPROM): the platform window, a write and read-back past tfw-boot's span | runs (bit 6, EEPROM) |
 | `I2C`, `I2CConfig` | left out: CAPS lacks bit 7 (I2C) | left out: CAPS lacks bit 7 (I2C) |
-| `SPIConfig` | left out: CAPS lacks bit 8 (SPI) | left out: CAPS lacks bit 8 (SPI) |
-| `OneWireAndPulseIn` | left out: CAPS lacks bits 9 (OneWire) and 5 (Pulse) | left out: CAPS lacks bits 9 (OneWire) and 5 (Pulse) |
+| `SPIConfig`, `SPILoopback` | left out: CAPS lacks bit 8 (SPI) | left out: CAPS lacks bit 8 (SPI) |
+| `OneWire`, `PulseIn` | left out: CAPS lacks bits 9 (OneWire) and 5 (Pulse) | left out: CAPS lacks bits 9 (OneWire) and 5 (Pulse) |
 | `AttestRefusedUnprovisioned` | runs, on `boot-unprovisioned.bin` | runs, on `boot-unprovisioned.bin` |
 | `AttestEvidenceFrame`, `EvidenceFrameRejectsTamperingAndOtherKeys` | runs (bit 10, Attest) | runs (bit 10, Attest) |
 | `SoftwareTierStillCannotIssueACertificate` | runs | runs |
@@ -393,9 +406,8 @@ application, so on tfwsim the rows run in full. The reasons are:
   (`…:1:0`, single slot) and a store row on each board (`…:0:1`, whose
   `boot_prev.c` copies the staged image in and PREV back), and an A/B row
   on each (`…:0:1:ab`, [below](#two-slots)). The soft tier
-  verifies P-256 on every row. None of them is measured yet: the lanes that
-  added them had no Arm toolchain, so `make bootloader-check` on the CI image
-  gives the first bytes-used figure.
+  verifies P-256 on every row. `mk/boot.mk` records no measured size for the
+  OTA, store or A/B rows.
 - **The reset.** QEMU writes the loaded images back into the code regions on
   every `system_reset`, before the core runs. After a reset the slot holds
   the factory image again. tfw-boot finds the mark, which is still in the
@@ -423,7 +435,7 @@ only the blobs it loaded from the ELF or raw images. The code bank is 4 MiB
 on both boards (SSRAM-1 and -2 at `0x38000000` on AN505, `hw/arm/mps2-tz.c`;
 SSRAM1 at `0` on AN500, `hw/arm/mps2.c`), and the images use 160 KiB of it.
 The rest keeps what was written into it across a reset. It is lost only when
-QEMU itself is restarted. The platform block already lives in that remainder
+QEMU itself is restarted. The platform block lives in that remainder
 (`TFW_CM_PLATFORM_BASE`), and the store does too:
 
 | Board | Base | Size | Layout (offsets) |
@@ -520,8 +532,8 @@ state on the generic port, application only, soft tier. The SoC is
 `mk/arch/cortex-m/nrf54l.ld`: the vendor's reset-time setup, the 128 MHz
 clock, WDT30 and the console on UARTE20 (P1.4/P1.5, the console of Zephyr's
 board files for the DK). `firmware-matrix` builds it, and CI's image job builds it
-again in the toolchain image. It has not run: no board is attached, and the
-image is linked at `0x8000` behind a tfw-boot that has no nRF54L row yet.
+again in the toolchain image. The application is linked at `0x8000` behind
+tfw-boot's row `nrf54l15-dk:soft:soft:p256-soft:0:0`.
 [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md) lists what is left.
 
 ## The FRDM-MCXN947 (SPEC row `mcxn947`)
@@ -533,51 +545,27 @@ board id `0x46` (allocated in
 [`board-id-registry.md`](../boards/board-id-registry.md)). The application builds
 (`make firmware BOARD=frdm-mcxn947 CRYPTO=soft`), in `firmware-matrix` and in
 its own CI step. tfw-boot builds for it too, as the row
-`frdm-mcxn947:soft:soft:p256-soft:0:0` in `bootloader-check`: P-256 verify, a
+`frdm-mcxn947:soft:soft:p256-soft:0:0` in `bootloader-check` (and
+`frdm-mcxn947:enclave:soft:p256-soft:0:0`, the CDI in the ELS): P-256 verify, a
 polled LPUART4 and a flash writer through the boot ROM's flash driver in
-`boot/hal/cortex-m/mcxn94x/`. Its fit in the 32 KB region is measured: flash
-8492 of 32768 bytes (24276 bytes of headroom) and RAM 8516 of 319488 bytes, at
-commit `48d85486` with arm-none-eabi-gcc 14.2.1 20241119.
+`boot/hal/cortex-m/mcxn94x/`. Both rows fit the 32 KB region: flash 8316
+(soft) and 8308 (enclave) of 32768 bytes, RAM 8596 of 319488 bytes
+([board page](../boards/frdm-mcxn947.md)).
 pyOCD writes either image (below). QEMU models no MCX part, so no test runs
-either image, and no board has run one. The host tests cover the board table
+either image. The host tests cover the board table
 (`board-sweep`), the LPUART's baud arithmetic (`test_mcxn_lpuart`), and the
 boot's LPUART and flash writer against a register model and a ROM model
 (`test_mcxn_uart`, `test_mcxn_flash`, in `boot-test`). The board page, with its sources and every value still to
 confirm against the reference manual, is
 [`../boards/frdm-mcxn947.md`](../boards/frdm-mcxn947.md).
 
-## Slices
-
-The row's slices, from `git log` on its branches (`row/cortex-m-s<n>`, tip
-commit in brackets):
-
-- s1 (`91b6ccdc`): ADRs #14 and #15, the i.MX 95 M7 as reference part and the DICE root per part.
-- s2 (`3772267f`): `mps2-an500`, a Cortex-M7 on QEMU, as board `0x42`, with its tfw-boot row.
-- s3 (`1d653a1b`): why the tfwctl wire suite could not yet reach the QEMU boards.
-- s4 (`e9a0feaf`): the tfwctl wire suite runs on both QEMU boards.
-- s5 (`76c030cb`): the dice, auth and attestcsr rows join the QEMU wire run.
-- s6 (`30fcc691`): the OTA and app rows join the QEMU wire run.
-- s7 (`65e1b909`): a memory image store on both boards, and tfw-boot rows that read it.
-- s8 (`b7ac733a`): the staged image in the wire run, and the OTA cycle row.
-- s9 (`c2a48884`): two slots on the MPS2 boards, and a tfw-boot A/B row per board.
-- s10 (`3278072a`): the A/B row's QEMU wire run, the failed-row register dump, and the 70-byte UART receive ring.
-- s11 (`6dfa1782`): SPI on the MPS2 boards, a PL022 master on shield 0 with its select in MISC.
-- s12 (`24abf89d`): the SPI=1 row on both boards, its select at pin 2 and the row test.
-- s13 (`b421ed4c`): a QEMU wire row drives SPI_XFER through tfwctl, and the PL022 and MPS2 sources.
-- s14 (`ac10ef66`): the I2C=1 row on mps2-an500, and a QEMU wire row drives I2C_XFER through tfwctl on both boards.
-- s15 (`0f53db0a`): `soft:I2C=1` in mps2-an505's `BOARD_ROWS`; a commanded reset reads as `SOFTWARE`, with a QEMU reset-cause wire row on both boards.
-- s16 (`c3af4631`): a HardFault resets with the panic marker and reads as `PANIC`, with a QEMU fault wire row on both boards.
-- s17: the fault record keeps the faulting PC, LR and xPSR across the panic reset, and an A/B wire row where the trial's watchdog bites and the trial is rolled back.
-
-The I2C master over the shield 0 SBCon (`b7bfec3f`) came between s10 and s11 on
-unnumbered branches.
-
 ## Bench boards
 
 The Cortex-M boards on the bench have profile pages, with vendor citations.
 The STM32H573I-DK ([`stm32h573i-dk.md`](../boards/stm32h573i-dk.md)) is a
 board of this port: `boards/stm32h573i-dk/` on the `stm32h5` SoC, board
-id `0x43`, built in CI and not yet run on the board (#14). So are the
+id `0x43`, built in CI (#14). So are the NUCLEO-H563ZI
+(`boards/nucleo-h563zi/`, `stm32h5`, `0x47`), the
 Pico 2 W ([`rp2350-pico2w.md`](../boards/rp2350-pico2w.md), `rp2350`, `0x44`)
 and the nRF54L15 DK ([`nrf54l15-dk.md`](../boards/nrf54l15-dk.md), `nrf54l`,
 `0x45`, #17). The
@@ -588,12 +576,12 @@ vendor documents the ADRs cite are listed in
 
 Each silicon board names one debug-probe tool in its `profile.mk`
 (`CM_FLASH_TOOL`, with `CM_PROBE_TARGET` and the flash base), and
-`mk/arch/cortex-m.mk` holds the recipes. No board has been written with them
-yet.
+`mk/arch/cortex-m.mk` holds the recipes.
 
 | Board | Tool | Reads besides the flash |
 |---|---|---|
-| `stm32h573i-dk` | STM32CubeProgrammer CLI, `STM32_Programmer_CLI` (ST UM2237) over the on-board STLINK-V3EC | option bytes, displayed (`-ob displ`) |
+| `stm32h573i-dk` | STM32CubeProgrammer CLI, `STM32_Programmer_CLI` (ST UM2237) over the on-board STLINK-V3EC | option bytes, displayed (`-ob displ`); with `CM_FLASH_TOOL=pyocd` and target `stm32h573iitx`, the option-byte registers read-only into the record's `.extra.txt` as `NAME : 0xVALUE` lines, `TZEN` and `PRODUCT_STATE` among them, the form `make tfm-flash` reads |
+| `nucleo-h563zi` | `STM32_Programmer_CLI`, as on the STM32H573I-DK; no pyOCD option-byte path in its profile | option bytes, displayed (`-ob displ`) |
 | `rp2350-pico2w` | `picotool` 2.0.0 or later, the board in BOOTSEL | OTP, dumped (`otp dump`) |
 | `nrf54l15-dk` | SEGGER J-Link Commander, `JLinkExe`, over the DK's on-board J-Link, device `NRF54L15_M33` | UICR, 4 KB at `0x00FFD000` (the address is still to confirm) |
 | `frdm-mcxn947` | `pyocd` with the `mcxn947vdf` pack, over the on-board MCU-Link | none yet: the protected-flash region is not cited |

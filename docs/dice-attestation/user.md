@@ -1,6 +1,6 @@
 # DICE attestation — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 Task-oriented. For the design and the wire detail behind each task, see
@@ -11,41 +11,44 @@ Task-oriented. For the design and the wire detail behind each task, see
 Before trusting anything a device signs, ask it what it is:
 
 ```
-tfwctl /dev/ttyACM0 caps
+tfwctl <port> caps
 ```
 
-Read `root of trust` (`TFW_CRYPTO_NONE`/`SOFTWARE`/`SECURE_ELEMENT`) and
-`algorithms`. A `SOFTWARE`-tier ATmega2560 (soft or auto image, no element
+Read `root of trust` (`none`, `software`, `secure-element`, ...) and
+`algorithms`. A `software`-tier ATmega2560 (soft or auto image, no element
 answering) signs ES256 only, under a P-256 DeviceID it derives from its UDS:
 its evidence verifies under its public key for anyone who holds it. Only the
 auto image builds the alias certificate, so only it, falling back to the soft
 root, certifies that key; a soft image answers `ATTEST_CERT` with
 `TFW_ERR_UNKNOWN_CMD`. Either way the key lives in the application's memory,
 not in an element. A
-`SOFTWARE`-tier ATmega32U4 signs with HMAC-SHA256 only, and the
+`software`-tier ATmega32U4 signs with HMAC-SHA256 only, and the
 verifier holds that key — it proves identity to a gateway it already trusts,
 never to a stranger, and produces no certificate. The ATmega328P has no
-`SOFTWARE` tier: it is supported only with a secure element (owner ruling
-2026-10-17), and with none answering its `root of trust` reads
-`TFW_CRYPTO_NONE` and `ATTEST` answers "not provisioned".
+software tier: it is supported only with a secure element, and with none answering its `root of trust` reads
+`none` and `ATTEST` answers "not provisioned".
 
 ## Build a firmware image with attestation enabled
 
 `TFW_FEATURE_ATTEST` and `TFW_FEATURE_ALIAS_CERT` default to **off** in
 `include/tfw/config.h`; a board profile turns `ATTEST` on (the ATmega2560,
 328P and 32U4 all do, the ATtiny85 does not), and `mk/firmware.mk` adds the
-alias certificate on the `atecc608a` and `auto` tiers unless the board profile
-excludes it. For the element-backed image:
+alias certificate on the `atecc608a` and `auto` tiers, on an architecture's
+own tier (`ARCH_CRYPTO_TIERS`: `stm32h5`, `enclave`, `hmac-p256`), and on any
+`TFM_NS=1` image, unless the board profile excludes it. `CRYPTO=optiga` links
+none. For the element-backed image:
 
 ```
 make firmware-attested          # = make firmware CRYPTO=atecc608a; the alias certificate follows the board profile (none on the 32U4)
 ```
 
 With no `CRYPTO=`, each board builds its own default tier: `auto` on the
-ATmega2560, `atecc608a` on the ATmega328P, where `CRYPTO=soft` is refused, and
+ATmega2560, `atecc608a` on the ATmega328P, where `CRYPTO=soft` and `CRYPTO=auto` are
+refused (`BOARD_REFUSED_TIERS`), and
 `soft` on the ATmega32U4, the fallback `mk/firmware.mk` uses for a board that
 names none. `CRYPTO=soft` builds the software tier wherever the board allows
-it; `TFW_FEATURE_ALIAS_CERT` has nothing to certify on that tier and stays off.
+it; `TFW_FEATURE_ALIAS_CERT` has nothing to certify on that tier and stays off,
+unless the image is built with `TFM_NS=1`.
 
 ## Provision a device before its evidence means anything
 
@@ -54,12 +57,14 @@ element holds a DeviceID key and a UDS. That is a separate, one-time,
 irreversible procedure — run it on a spare part first:
 
 ```
-tfwprov --dry-run  --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0   # see the plan, write nothing
-tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0
-tfwprov --verify   --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0   # confirm afterward
+tfwprov --dry-run  --config <your-template>.conf <port>   # see the plan, write nothing
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>
+tfwprov --verify   --config <your-template>.conf <port>   # confirm afterward
 ```
 
 `--config` takes a `key = value` template (`sdk/go/templates/`), not YAML.
+Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders
+([provisioning, step 5](../device-provisioning/user.md#task-provision-a-new-part)).
 Full procedure and failure modes: `docs/device-provisioning/user.md`.
 Provisioning is `tfwprov`'s (`sdk/go/cmd/tfwprov/`), not a `tfwctl` verb; the
 evidence verbs are `tfwctl attest`, `attest-cert` and `attest-csr` — see `cli.md`.
@@ -221,8 +226,8 @@ across that boundary unmodified. The CLI equivalent is
 |---|---|
 | `TFW_ERR_UNKNOWN_CMD` | this build has `TFW_FEATURE_ATTEST`/`TFW_FEATURE_ALIAS_CERT` off, or you are talking to a provisioning image |
 | `TFW_ERR_NOT_PROVISIONED` | the element is present but has no UDS/DeviceID yet — run `tfwprov --commit`. On a `CRYPTO=auto` image with no element it means tfw-boot handed off no DeviceID seed |
-| `TFW_ERR_UNSUPPORTED` from `ATTEST_CERT` | the build carries the command but its tier has no public key to certify. A `CRYPTO=soft` or `CRYPTO=none` image, or a board with no room for the certificate builder, compiles the command out and answers `TFW_ERR_UNKNOWN_CMD` instead; a `CRYPTO=auto` image with no element certifies its soft P-256 DeviceID |
-| `TFW_ERR_RANGE` while paging | you asked for a page past the document's end, or reused a page index after sending a new nonce |
+| `TFW_ERR_UNSUPPORTED` from `ATTEST_CERT` | the build carries the command but its tier has no public key to certify. A `CRYPTO=soft` or `CRYPTO=none` image built without `TFM_NS=1`, a `CRYPTO=optiga` image, or a board with no room for the certificate builder, compiles the command out and answers `TFW_ERR_UNKNOWN_CMD` instead; a `CRYPTO=auto` image with no element certifies its soft P-256 DeviceID |
+| `TFW_ERR_RANGE` while paging | you asked for a page past the document's end. After a new nonce, pages come from the new document |
 | `TFW_ERR_UNSUPPORTED` from `AttestCSR`, before anything is sent | CAPS bit 15 is clear: the ATmega32U4 and the ATmega328P compile `ATTEST_CSR` out, as does a build without the alias certificate. The SDK checks only that bit before it sends; asked anyway, such a device answers `TFW_ERR_UNKNOWN_CMD` |
 | `TFW_ERR_UNSUPPORTED` from `AttestCSR`, from the device | `ATTEST_CSR` was sent and the device refused it: its tier has no asymmetric key, or its signature would not be ES256. An element with no DeviceID key provisioned answers `TFW_ERR_NOT_PROVISIONED` instead |
 | `*tfw.ShortReplyError` from `AttestCSR` | the device answered with something other than 64 bytes |
