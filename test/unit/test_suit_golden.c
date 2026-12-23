@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The SUIT manifest subset as a public surface (docs/public-surfaces.md, row
+ * The SUIT manifest subset as a public surface (docs/public-surface-stability/, row
  * #1547): golden envelopes kept as files in test/data/suit/, each named with
  * the release it was recorded at, read by the current
  * src/core/suit_integrated.c. A reader change that stops reading a recorded

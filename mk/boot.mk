@@ -413,7 +413,7 @@ $(BOOT_TEST_DIR)/test_boot_ed25519_slot: test/unit/boot/test_boot_ed25519_slot.c
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The golden signed images (docs/public-surfaces.md) the policy suite verifies.
+# The golden signed images (docs/public-surface-stability/) the policy suite verifies.
 $(BOOT_TEST_DIR)/test_boot_policy: \
     BOOT_TEST_CFLAGS += -DBOOT_IMAGES_GOLDEN_DIR='"$(CURDIR)/test/data/boot-images"'
 
@@ -895,7 +895,7 @@ $(BOOT_TEST_DIR)/test_boot_store_mutate: test/unit/boot/test_boot_store_mutate.c
 BOOT_STAGE_TEST_SRCS := test/unit/boot/test_boot_stage.c boot/boot_stage.c boot/boot_cose.c \
                         test/model/spi_nor_model.c test/mock/boot_verify_mock.c $(BOOT_LOGIC_SRCS)
 
-# The golden boot-record dumps (docs/public-surfaces.md) the store and request
+# The golden boot-record dumps (docs/public-surface-stability/) the store and request
 # suites read.
 $(BOOT_TEST_DIR)/test_boot_stage $(BOOT_TEST_DIR)/test_boot_stage_2560 $(BOOT_TEST_DIR)/test_boot_request \
 $(BOOT_TEST_DIR)/test_boot_swap: \
@@ -1492,7 +1492,7 @@ boot-harness-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 # The store row's running image as each release recorded it (make boot-release-image), in
 # test/data/release-images/ named with that release: tfw-boot boots it, it stages this build's
 # image from the host and activates it, and this image comes up on trial from the store and the
-# EEPROM the earlier one left, is confirmed and settles (docs/public-surfaces.md).
+# EEPROM the earlier one left, is confirmed and settles (docs/public-surface-stability/).
 BOOT_RELEASE_IMAGES_DIR := test/data/release-images
 BOOT_RELEASE_IMAGES      = $(sort $(wildcard $(BOOT_RELEASE_IMAGES_DIR)/v*-$(BOOT_INT_BOARD)-store.bin))
 integration-test-boot-upgrade:

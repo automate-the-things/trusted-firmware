@@ -441,7 +441,7 @@ static void test_a_failed_pin_read_is_passed_on_and_nothing_is_verified(void)
     TEST_ASSERT_EQUAL_UINT(0u, g_verify_calls);
 }
 
-/* Golden signed images (docs/public-surfaces.md): each is the application
+/* Golden signed images (docs/public-surface-stability/): each is the application
  * region, IMAGE_LEN bytes, then its trailer, TFW_BOOT_TRAILER_LEN bytes, signed
  * with this suite's key and named with the release that wrote it. The current
  * boot code must parse each trailer, check its measurement and verify its

@@ -118,7 +118,7 @@
  * definition here because two programs must agree on it.
  */
 /* The layout version of the external store's records: the MARK, the
- * authorization and the mode byte after it (docs/public-surfaces.md). The
+ * authorization and the mode byte after it (docs/public-surface-stability/). The
  * records carry no version byte, and adding one would move bytes tfw-boot
  * already in the field reads; the magic is the version slot instead. Every
  * MARK with TFW_STAGE_MARK_MAGIC is this version, 1, the layout here; a later
@@ -320,7 +320,7 @@ typedef struct {
  * it clears the record (the magic to 0xFF) whenever it ends a trial, either way. */
 /* The layout version of the boot records the application leaves for tfw-boot:
  * this confirm request, the update-session request and the ESP32 activate
- * authorization below (docs/public-surfaces.md). Like the store's MARK
+ * authorization below (docs/public-surface-stability/). Like the store's MARK
  * (TFW_STAGE_MARK_VERSION), they carry no version byte and their magic is the
  * version slot: a record with today's magic is version 1, the layouts here,
  * and a later layout takes a new magic and a new number. No byte moves.

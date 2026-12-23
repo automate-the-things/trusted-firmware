@@ -2793,7 +2793,7 @@ static void test_a_host_staged_image_runs_its_trial(elf_firmware_t *boot,
 
     /* The running image is this build's, or, given one, an image recorded at
      * an earlier release: the update from the previous release
-     * (docs/public-surfaces.md). */
+     * (docs/public-surface-stability/). */
     if (running != NULL) {
         printf("  the running image: %s\n", running);
         load_image(running);
