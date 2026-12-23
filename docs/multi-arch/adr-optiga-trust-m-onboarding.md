@@ -31,8 +31,8 @@ without changing it?
 
 ## 1. What the board is for, and its SPEC row
 
-- **SPEC row `optiga-trust-m` (in progress):** "an element tier on the Infineon
-  OPTIGA Trust M, the plain OPTIGA Trust M V3 shield". It serves that row and
+- **SPEC row `optiga-trust-m` (in progress):** "An element tier on the Infineon
+  OPTIGA Trust M V3 shield". It serves that row and
   no other.
 - **Purpose here:** a third element vendor for the element tier, so the tier is
   not tied to one part. It holds the DeviceID key in hardware and signs the
@@ -77,8 +77,8 @@ Item by item:
 
 The read-only command layer (`src/crypto/optiga/optiga_cmd.c`) names only the
 objects it reads, `0xE0C2`, `0xE0C6`, `0xE0E0` and the last error code
-`0xF1C2`, and the key it signs with, `0xE0F0` (`src/crypto/optiga/optiga_cmd.h`,
-`TFW_OPTIGA_OID_*`).
+`0xF1C2`, the monotonic counters `0xE120`–`0xE123`, and the key it signs
+with, `0xE0F0` (`src/crypto/optiga/optiga_cmd.h`, `TFW_OPTIGA_OID_*`).
 
 ### How it compares with the ATECC608C element tier
 
@@ -156,7 +156,7 @@ record and restore the one condition. For an element that is "write nothing":
    subjects or serials, UIDs, MACs, IPs or host names in any file, commit
    message or PR.
 
-## Requirements (audit, #502)
+## Requirements
 
 One line per requirement in the text of SPEC row `optiga-trust-m`
 (`docs/SPEC.md`), audited against main. "Done" means built and
@@ -170,7 +170,7 @@ test has none on main.
 | R1 | An element tier on the plain OPTIGA Trust M V3 shield | partial: the tier builds (`CRYPTO=optiga`); no board's tiers name it (R16) | `src/crypto/optiga/`, `mk/firmware.mk` (`CRYPTO=optiga`) | `make firmware-matrix` (the measurement rows, R17) |
 | R2 | The on-device driver is ours | done: written here, not taken from Infineon's host library; question 8 stays open | `src/crypto/optiga/optiga_i2c.c`, `optiga_cmd.c`, `optiga_crypto.c` | the suites of R6 to R14 |
 | R3 | The host-side backend is go-enclave's, the same split as the SE052F | not in this repository (go-enclave) | none here; §1 of this ADR | none on main |
-| R4 | The board has arrived; its onboarding ADR is docs-only (#127) | done | `docs/multi-arch/adr-optiga-trust-m-onboarding.md` | none (documentation) |
+| R4 | Its onboarding ADR is docs-only (#127) | done | `docs/multi-arch/adr-optiga-trust-m-onboarding.md` | none (documentation) |
 | R5 | The AVR gate (#7) is not lifted for it | holds: no default image links the tier | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` (`BOARD_TIERS` without `optiga`) | none on main |
 | R6 | I2C transport: IFX I2C Protocol v2.03 layers 1 to 4, host-tested against recorded frames | done; address 0x30, FCS byte order and timings to confirm on the bench | `src/crypto/optiga/optiga_i2c.c`, `optiga_i2c.h`; Cortex-M bus `src/hal/cortex-m/mps2/hal_bus.c` | `test/unit/test_optiga_i2c.c`: `test_a_broken_chain_is_refused_to_the_element`, `test_the_presentation_layer_is_unsupported`; `test/unit/test_mps2_optiga.c`: `test_a_late_acknowledge_is_repeated_on_the_wire`, `test_a_stuck_bus_is_a_timeout_not_repeated` |
 | R7 | OpenApplication, CloseApplication, GetDataObject, GetRandom (Rev 3.70 §4.4.1) | done | `src/crypto/optiga/optiga_cmd.c` | `test/unit/test_optiga_cmd.c`: `test_open_application_sends_table_40_with_the_table_78_identifier`, `test_close_application_sends_table_41_without_saving`, `test_get_data_sends_table_42_with_offset_and_length`, `test_get_random_sends_table_45_from_the_trng`; `test/unit/test_optiga_cmd_i2c.c`: `test_the_device_certificate_is_read_across_frames` |
@@ -183,7 +183,7 @@ test has none on main.
 | R14 | HMAC, pubkey and verify_image return `TFW_ERR_UNSUPPORTED` | done | `src/crypto/optiga/optiga_crypto.c`, `include/tfw/crypto.h` | `test/unit/test_optiga_crypto.c`: `test_the_unsupported_calls_send_nothing` |
 | R15 | `CRYPTO=optiga` links the provider | done; `PROVISION=1` and a build with the bus off are refused | `mk/firmware.mk` | `scripts/test_prov_absent_check.py`: `test_a_tier_make_refuses_to_provision_is_planned_production_only`; `scripts/test_optiga_bus_refused.py`: `test_optiga_with_the_bus_off_is_refused`, `test_optiga_with_i2c_on_links_the_transport` (slice 2) |
 | R16 | No board's tiers name it | holds | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` | none on main |
-| R17 | The ATmega2560 builds it only as two measurement rows, so its flash cost is measured | partial: the rows build (`optiga:ETH=1`, `optiga:ETH=0`; mps2-an505 adds `optiga:I2C=1`, which the SPEC row does not say); the fit table's cells are filled from those rows | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` (`BOARD_ROWS`) | `make firmware-matrix` (`mk/firmware.mk`) |
+| R17 | The ATmega2560 builds it only as two measurement rows, so its flash cost is measured | partial: the rows build (`optiga:ETH=1`, `optiga:ETH=0`; mps2-an505 adds `optiga:I2C=1`; the SPEC row names both boards' measurement rows, not `I2C=1` or the MPS2 I2C master); the fit table's cells are filled from those rows | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` (`BOARD_ROWS`) | `make firmware-matrix` (`mk/firmware.mk`) |
 | R18 | Which boards it fits stays the owner's question | open: question 5, with the coordinator's proposal under "Follow-ups", the sixth part | this ADR, "Follow-ups" | none |
 
 ## Remaining slices
@@ -192,8 +192,8 @@ In order. "Hardware" means the shield on the bench under §4; "owner" means an
 owner decision first; "other project" means the work is not this repository's.
 
 1. **Bring the SPEC row up to date** (coordinator, no hardware): the
-   `optiga-trust-m` row of `docs/SPEC.md` names only the ATmega2560's rows,
-   not mps2-an505's `optiga:I2C=1` or the MPS2 I2C master. Touches that
+   `optiga-trust-m` row of `docs/SPEC.md` names the ATmega2560's and
+   mps2-an505's measurement rows, not `I2C=1` or the MPS2 I2C master. Touches that
    file; no test (docs gates only).
 2. **Bench factory record** (hardware, owner): needs question 1 (cabling and
    host) and question 2 (the reading tool). Reads `0xE0E0` and every object's
@@ -273,7 +273,8 @@ Question 9 is decided; none of the others is decided here.
   factory key's curve from its metadata on the bench. The element's supply
   range is confirmed against the Datasheet Rev 3.70; the other §2 items
   against the Solution Reference Manual Rev 3.70.
-- The driver and its mock, after #7 and the SE052F and STM32H5, per SPEC order.
+- The driver and its mock are written and host-tested; board work waits on #7
+  and the SE052F and STM32H5, per SPEC order.
   The first part, the I2C transport: `src/crypto/optiga/optiga_i2c.c`,
   to Infineon's *IFX I2C Protocol, Protocol Specification* v2.03
   ([`../reference/README.md`](../reference/README.md)), tested against recorded
@@ -367,11 +368,11 @@ Question 9 is decided; none of the others is decided here.
     smallest, 16;
   - a register read back outside 16..64 is refused.
 
-  The fit table, for question 5. "Without" is the board's default image, the
-  first tier `BOARD_TIERS` names, on the same row settings; "with" is the
+  The fit table, for question 5. "Without" is the soft tier's image on the same
+  row settings; "with" is the
   optiga row. Each size is text+data and data+bss, as `make firmware-matrix`
   prints and checks against the budget ("flash" and "ram" in its line).
-  Measured on main 9fb5bed51e94 (#596) with
+  Measured with
   avr-gcc 14.2.0 and arm-none-eabi-gcc 14.2.1 (14.2.rel1), one
   `make firmware BOARD=<board> CRYPTO=<tier> <settings>` per matrix row, as
   `make firmware-matrix` runs it; every row passed the budget gate. Each cell
