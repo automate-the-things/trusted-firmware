@@ -1472,6 +1472,74 @@ class AliasV3BuildTest(unittest.TestCase):
         return sorted(n for n in os.listdir(d)
                       if n.startswith(base + ".") and n not in (base + ".bin", base + ".json"))
 
+    # FW_HEX_FLAGS that add a payload inside the slot.
+    _PAYLOAD = ("-O ihex -R .eeprom --add-section .tfwx=%s "
+                "--set-section-flags .tfwx=alloc,load,contents "
+                "--change-section-address .tfwx=0xff00")
+
+    def test_the_hex_rules_own_flags_publish(self):
+        # Review #1705: FW_HEX_FLAGS set for the HEX alone is what converted
+        # it; provenance-one takes the pair, though the variable reads
+        # otherwise in its own recipe, and the image is the one built.
+        data = os.path.join(self.build, "extra.bin")
+        with open(data, "w") as f:
+            f.write("target-specific payload")
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                v = "ALIAS_UCCS_V3=" + v3
+                rel = self._release(v)
+                self._make("provenance-one", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40, "--eval",
+                           "%.hex: FW_HEX_FLAGS = " + self._PAYLOAD % data)
+                with open(rel + ".bin", "rb") as f:
+                    self.assertIn(b"target-specific payload", f.read())
+
+    def test_provenance_never_writes_a_dumped_section_again(self):
+        # Review #1705: --dump-section's file is the conversion's output; one
+        # changed since the build is left as it is, and still publishes.
+        dump = os.path.join(self.build, "text.bin")
+        for v3 in ("0", "1"):
+            with self.subTest(v3=v3):
+                args = (_BOARD, "ALIAS_UCCS_V3=" + v3, "SOURCE_COMMIT=" + "1" * 40,
+                        "FW_HEX_FLAGS=-O ihex -R .eeprom --dump-section .text=" + dump)
+                rel = self._release("ALIAS_UCCS_V3=" + v3)
+                self._make("firmware", *args)
+                self.assertTrue(os.path.getsize(dump), "the conversion dumped nothing")
+                with open(dump, "w") as f:
+                    f.write("signed since")
+                self._make("provenance-one", *args)
+                with open(dump) as f:
+                    self.assertEqual("signed since", f.read())
+                self.assertTrue(os.path.exists(rel + ".json"))
+
+    def test_another_builds_elf_or_hex_publishes_nothing_until_rebuilt(self):
+        # Review #1705: another build's ELF that converts to the same HEX, or
+        # its HEX, is not the recorded pair, whatever the files' times say.
+        # The refusal removes the record, so the next make converts the ELF
+        # that is there and publishes that pair.
+        args = (_BOARD, "ALIAS_UCCS_V3=0", "SOURCE_COMMIT=" + "1" * 40)
+        rel = self._release("ALIAS_UCCS_V3=0")
+        d = self._make("firmware-dir", *args).stdout.strip()
+        elf, hex_ = (os.path.join(d, "trusted-firmware" + e) for e in (".elf", ".hex"))
+        for path, extra in ((elf, b"\0"), (hex_, b"\n")):
+            with self.subTest(path=os.path.basename(path)):
+                self._make("firmware", *args)
+                st = os.stat(path)
+                with open(path, "ab") as f:
+                    f.write(extra)
+                os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
+                p = self._make("provenance-one", *args, ok=False)
+                self.assertNotEqual(0, p.returncode)
+                self.assertIn("are not one build's image", p.stdout + p.stderr)
+                self.assertFalse(os.path.exists(rel + ".json"))
+                self._make("provenance-one", *args)
+                with open(rel + ".json") as f:
+                    got = json.load(f)
+                for name, field in ((elf, "elf_sha256"), (hex_, "hex_sha256")):
+                    with open(name, "rb") as f:
+                        self.assertEqual(hashlib.sha256(f.read()).hexdigest(), got[field])
+                os.remove(rel + ".json")
+        self.assertEqual([], [n for n in os.listdir(d) if n.startswith("trusted-firmware.hex.")])
+
     def test_a_failed_or_malformed_digest_publishes_nothing(self):
         # Review #1661 round 9: a digest reading that fails, or gives
         # anything but 64 hex digits, fails the run before anything is

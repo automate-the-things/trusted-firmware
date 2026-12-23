@@ -12,7 +12,11 @@ file), --add-gnu-debuglink and the symbol-list options (--strip-symbols=FILE
 and its kin), each as --opt=VALUE or --opt VALUE, a long option abbreviated
 as getopt_long takes it. The words up to objcopy's own name (a launcher, its
 options and its "--") are the launcher's, and the argument of an option that
-reads no file is that option's, whatever it looks like (review #1682). A word
+reads no file is that option's, whatever it looks like (review #1682). Where
+the program is not objcopy by name (ccache, a wrapper script), its own words
+cannot be told from objcopy's, so a file any of them could have objcopy read is
+digested as well when it exists: one too many builds the HEX again, one passed
+over would leave it stale (review #1705). A word
 that is no option (the program, a launcher, an operand), an option that
 writes a file (--dump-section) or one that takes no file is never digested,
 so an executable, an output or a word that only happens to name a file is no
@@ -171,12 +175,13 @@ def _wants_next(word, letters):
     return False
 
 
-def after_program(words):
-    """The words objcopy itself is given: those after its name. env's
-    options, "--" and assignments are followed to the command it runs; behind
-    any other launcher the program is the first word named objcopy, and where
-    none is, the command is a wrapper that passes its words on. A list that
-    starts with an option or an @FILE names no program."""
+def _is_objcopy(word):
+    return "=" not in word and OBJCOPY_NAME.fullmatch(os.path.basename(word)) is not None
+
+
+def env_command(words):
+    """The command the words run: env's options, "--" and assignments are
+    followed to the one it runs."""
     i, n = 0, len(words)
     while i < n and os.path.basename(words[i]) == "env":
         i += 1
@@ -190,26 +195,60 @@ def after_program(words):
             i += 1
         while i < n and "=" in words[i]:
             i += 1
-    if i >= n or words[i][:1] in ("-", "@"):
-        return words[i:]
-    for j in range(i, n):
-        if OBJCOPY_NAME.fullmatch(os.path.basename(words[j])) and "=" not in words[j]:
+    return words[i:]
+
+
+def after_program(words):
+    """The words of a command that objcopy itself is given: those after its
+    name. Behind a launcher the program is the first word named objcopy, and
+    where none is, the command is a wrapper that passes its words on. A list
+    that starts with an option or an @FILE names no program."""
+    if not words or words[0][:1] in ("-", "@"):
+        return words
+    for j, w in enumerate(words):
+        if _is_objcopy(w):
             return words[j + 1:]
-    return words[i + 1:]
-    opts = SECTION_FILE_OPTS + FILE_OPTS
-    if name in opts:
-        return name
-    for opt in opts:
-        if name and opt.startswith(name):
-            return opt
-    return None
+    return words[1:]
 
 
-def digests(words, out=None):
+def possible_inputs(words):
+    """The (digest, path) of every response file and every existing file a
+    word could have objcopy read, whatever comes before the word. This is for
+    a command whose first word is not objcopy: a launcher's or a wrapper's own
+    words cannot be told from the ones it hands to objcopy, and a later word
+    named objcopy may be an option's argument."""
+    out = []
+    flat = expand(words, out)
+    for i, w in enumerate(flat):
+        name, eq, value = w[2:].partition("=")
+        opt = _option(name) if w.startswith("--") else None
+        if opt not in SECTION_FILE_OPTS + FILE_OPTS:
+            continue
+        if not eq:
+            value = flat[i + 1] if i + 1 < len(flat) else ""
+        if opt in SECTION_FILE_OPTS:
+            value = value.partition("=")[2]
+        if os.path.isfile(value):
+            _digest(value, out)
+    return out
+
+
+def digests(words):
     """The (digest, path) of each response file and each file an objcopy
-    option among the words reads, in the order objcopy meets them."""
-    out = [] if out is None else out
-    flat = expand(after_program(words), out)
+    option among the words reads, in the order objcopy meets them; then, where
+    the command's program is not objcopy by name, the possible_inputs not
+    among them."""
+    command = env_command(words)
+    out = _read_by_objcopy(after_program(command))
+    if command and not _is_objcopy(command[0]) and command[0][:1] not in ("-", "@"):
+        out += [d for d in dict.fromkeys(possible_inputs(command[1:])) if d not in out]
+    return out
+
+
+def _read_by_objcopy(words):
+    """digests, of the words objcopy itself is given."""
+    out = []
+    flat = expand(words, out)
     i = 0
     while i < len(flat):
         w = flat[i]

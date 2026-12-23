@@ -103,6 +103,7 @@ endif
 ID_HEADER_VERSION = python3 -B -c 'import sys; sys.path.insert(0, "scripts"); import ref_coswid; print(ref_coswid.read_id_header(sys.argv[1])[1])'
 ifeq ($(ALIAS_V3_OUTER),)
 provenance-one: export TFW_REL_VERSION = $(value VERSION)
+provenance-one: export TFW_HEX_TEXT = $(FW_HEX_TEXT)
 provenance-one: $(TARGET).elf $(TARGET).hex
 	@# A TZ=1 build is a split image (tz-size-check's), which has no one application slot to
 	@# measure: refused before anything is staged (review #1688).
@@ -176,9 +177,13 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# readings. Both are copied, and the copies are read only when neither
 	@# file changed while they were made and the HEX is not older than the
 	@# ELF (one build's make writes the HEX after the ELF it converts). Two
-	@# stable files of two builds pass both, so the copied ELF is converted
-	@# again with this make's objcopy and flags, and the copied HEX must be
-	@# that conversion, byte for byte (review #1682).
+	@# stable files of two builds pass both, so the copies must be the pair the
+	@# HEX's own rule recorded (FW_HEX_PAIR, mk/firmware.mk): the ELF it
+	@# converted, the HEX that gave and the command it ran, which is this
+	@# make's (review #1682). Nothing is converted here (review #1705): the
+	@# flags expand in the HEX's rule alone, and no file they write is written
+	@# again. A record that does not match is removed, so the next make
+	@# converts the ELF again.
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
 	 t=$$(mktemp -d "$$rel.stage.XXXXXX"); trap 'rm -rf "$$t"' EXIT; \
 	 tb=$$t/bin; tj=$$t/json; tp=$$t/pub; src=$$t/src; mkdir "$$src"; \
@@ -188,8 +193,15 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 e1=$$(st $(TARGET).elf) && h1=$$(st $(TARGET).hex) || { echo "provenance: cannot read $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
 	 if [ "$$e0 $$h0" != "$$e1 $$h1" ] || [ $(TARGET).elf -nt $(TARGET).hex ]; then \
 	   echo "provenance: $(TARGET).elf and $(TARGET).hex are not one build's image: another build of $(FW_DIR) wrote one of them; nothing published"; exit 1; fi; \
-	 $(ARCH_OBJCOPY) $(FW_HEX_FLAGS) "$$src/$(notdir $(TARGET)).elf" "$$t/conv" || { echo "provenance: cannot convert $(TARGET).elf; nothing published"; exit 1; }; \
-	 cmp -s "$$t/conv" "$$src/$(notdir $(TARGET)).hex" || { echo "provenance: $(TARGET).elf and $(TARGET).hex are not one build's image: the HEX is not the ELF's conversion; nothing published"; exit 1; }; \
+	 digest() { [[ "$$2" =~ ^[0-9a-f]{64}$$ ]] || { echo "provenance: $$1 is not a SHA-256 digest: '$$2'"; exit 1; }; }; \
+	 sha_elf=$$(sha256sum "$$src/$(notdir $(TARGET)).elf") || { echo "provenance: cannot hash $(TARGET).elf"; exit 1; }; \
+	 sha_hex=$$(sha256sum "$$src/$(notdir $(TARGET)).hex") || { echo "provenance: cannot hash $(TARGET).hex"; exit 1; }; \
+	 sha_elf=$${sha_elf%% *}; sha_hex=$${sha_hex%% *}; \
+	 digest elf_sha256 "$$sha_elf"; digest hex_sha256 "$$sha_hex"; \
+	 cmd=$$(printf '%s\n' "$$TFW_HEX_TEXT" | sha256sum); \
+	 pair=$$(cat -- $(FW_HEX_PAIR)) || pair=; \
+	 [ "$$pair" = "$$sha_elf $$sha_hex $${cmd%% *}" ] || { rm -f -- $(FW_HEX_PAIR); \
+	   echo "provenance: $(TARGET).elf and $(TARGET).hex are not one build's image: the HEX is not recorded as this make's conversion of the ELF ($(FW_HEX_PAIR)); nothing published, run make again"; exit 1; }; \
 	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) --write-image "$$tb" "$$src/$(notdir $(TARGET)).hex") || exit 1; \
 	 set -- $$meas; fwhash=$$1; img_len=$$2; \
 	 [[ "$$img_len" =~ ^[0-9]+$$ ]] || { echo "provenance: fwhash.py gave no image length: '$$meas'"; exit 1; }; \
@@ -202,12 +214,7 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	   echo "  FWHash from."; \
 	   exit 1; \
 	 fi; \
-	 sha_elf=$$(sha256sum "$$src/$(notdir $(TARGET)).elf") || { echo "provenance: cannot hash $(TARGET).elf"; exit 1; }; \
-	 sha_hex=$$(sha256sum "$$src/$(notdir $(TARGET)).hex") || { echo "provenance: cannot hash $(TARGET).hex"; exit 1; }; \
-	 sha_elf=$${sha_elf%% *}; sha_hex=$${sha_hex%% *}; \
-	 for d in "elf_sha256 $$sha_elf" "hex_sha256 $$sha_hex" "fwhash_sha256 $$fwhash"; do \
-	   [[ "$${d#* }" =~ ^[0-9a-f]{64}$$ ]] || { echo "provenance: $${d%% *} is not a SHA-256 digest: '$${d#* }'"; exit 1; }; \
-	 done; \
+	 digest fwhash_sha256 "$$fwhash"; \
 	 got=$$(stat -c %s "$$tb") || exit 1; \
 	 [ "$$got" = "$$img_len" ] || { echo "provenance: the image fwhash.py wrote is $$got bytes, not the $$img_len it reported"; exit 1; }; \
 	 sha_bin=$$(sha256sum "$$tb") || { echo "provenance: cannot hash the image fwhash.py wrote"; exit 1; }; \
