@@ -1,7 +1,6 @@
 # The Ethernet controller probe
 
-> **Status: INFORMATIVE** · Scope: `test/hw/wiznet-probe/`, `mk/wiznet-probe.mk`
-> · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
 
 The probe reads which Ethernet controller a bench shield carries, and nothing
 more. It is a probe, not the driver, and it is not part of
@@ -48,10 +47,10 @@ register values, at the board's `TFW_UART_BAUD` (115200 8N1).
 
 ## Toolchain
 
-The lane container has no AVR toolchain and no root access. The toolchain came
-from Debian 13 (trixie) signed packages: `apt-get update` and `apt-get download`
-ran with user-owned `Dir::State` and `Dir::Cache`, and each package was unpacked
-with `dpkg -x` into `<prefix>`, outside the clone.
+The probe was built in a container with no AVR toolchain and no root access.
+The toolchain is Debian 13 (trixie) signed packages: `apt-get update` and
+`apt-get download` run with user-owned `Dir::State` and `Dir::Cache`, and each
+package unpacked with `dpkg -x` into `<prefix>`, outside the clone.
 
 | Package | Version |
 |---|---|
@@ -136,7 +135,7 @@ could not be flashed, and the chip is still unknown.
   bootloader runs first: either the sketch was written by ISP over a missing
   bootloader, or BOOTRST is unprogrammed.
 
-The board runs the owner's dosing-controller application, which already drives
+The board runs a dosing-controller application, which already drives
 the Ethernet chip. It reports `0.0.0.0`, which suggests DHCP did not complete.
 Both boards are free to reflash, so the dosing-controller sketch may be erased. Since no
 serial bootloader answers, the probe still cannot go in over USB. The next step
