@@ -1,6 +1,6 @@
 # Device provisioning — CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 `tfwprov` (`sdk/go/cmd/tfwprov`) is the only tool in this repo that drives the
@@ -40,8 +40,8 @@ none.
 | `--timeout` | `30s` | how long to wait for a reply. Refused with `--bake-eeprom`/`--bake-netblock` |
 | `--force` | `false` | **refused**, not an alias. `tfwprov` exits with an error naming `--yes-i-mean-it` instead of accepting it |
 | `--serial` | `""` | `--bake-eeprom`: the 16-byte device serial, hex |
-| `--pubkey-hash` | `""` | `--bake-eeprom`: SHA-256 of the bootloader's Ed25519 pubkey, hex. Ignored on the element tier; load-bearing on `BOOT_SIG=ed25519-donna`, which item 79 takes off every row: the verifier is P-256 on every row — omitting it there bakes an all-zero hash and prints a warning, and `tfw-boot` will refuse every image until the real one is set. An explicit all-zero value is refused |
-| `--operator-pubkey` | `""` | `--bake-eeprom`: 64-byte P-256 operator public key (X‖Y), hex — the `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor (issue #4), element tier only. Omitting it bakes an all-zero key and prints a warning: `AUTH_RESPONSE` will refuse every attempt until the real key is set |
+| `--pubkey-hash` | `""` | `--bake-eeprom`: SHA-256 of the bootloader's Ed25519 pubkey, hex. Ignored on the element tier; load-bearing on `BOOT_SIG=ed25519-donna` builds — omitting it there bakes an all-zero hash and prints a warning, and `tfw-boot` will refuse every image until the real one is set. An explicit all-zero value is refused |
+| `--operator-pubkey` | `""` | `--bake-eeprom`: 64-byte P-256 operator public key (X‖Y), hex — the `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor, element tier only. Omitting it bakes an all-zero key and prints a warning: `AUTH_RESPONSE` will refuse every attempt until the real key is set |
 | `--out` | `""` | `--bake-eeprom`/`--bake-netblock`: the `.eep` file to write |
 | `--record` | `""` | the [provisioning record](#the-provisioning-record), a JSON file. `--bake-eeprom` starts it with the serial; `--commit` and `--verify` join the DeviceID point to it. Refused with `--dry-run`, and with `--bake-netblock` alone (the network block is not part of the record) |
 | `--bake-netblock` | `false` | write the Ethernet network block (`sdk/go/netcfg.go`, layout in [../ethernet-transport/api.md](../ethernet-transport/api.md)) as an `.eep` image at `[0x140, 0x160)` (`NetConfigAddr`, which is `EEPROMReservedEnd`), encoded by `NetConfig.MarshalBinary`. Opens no port. With `--bake-eeprom` too, one file of both blocks in two runs, `[0x000, 0x0C0)` and `[0x140, 0x160)`; the gap between them is left as the part holds it (`writeBakedImage`, `sdk/go/cmd/tfwprov/eeprom.go`) |
@@ -94,7 +94,7 @@ procedure, not a precaution.
 ### 1. `--dry-run` — plan, write nothing
 
 ```sh
-tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
+tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <port>
 ```
 
 Prints every config block the template would write, the two lock steps marked
@@ -105,7 +105,7 @@ the part's config or data zone is already locked, since that changes what
 ### 2. `--commit` — write, irreversible
 
 ```sh
-tfwprov --commit --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0 --yes-i-mean-it
+tfwprov --commit --config sdk/go/templates/atecc608a-dice.conf <port> --yes-i-mean-it
 ```
 
 Performs the sequence in [`engineering.md`](engineering.md): write config
@@ -118,7 +118,7 @@ device itself.
 ### 3. `--verify` — read back and compare
 
 ```sh
-tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
+tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf <port>
 ```
 
 Confirms both zones are locked, confirms the DeviceID slot holds a non-zero
