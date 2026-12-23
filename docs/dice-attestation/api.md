@@ -59,8 +59,9 @@ without knowing the device's tier out of band; it is not itself signed.
 `AlgID` also names the root that signed (#130). The
 `0x1_` values are the software DICE root's: `0x10` its HMAC identity, `0x11`
 its P-256 DeviceID, whose `Signature` is the same raw r‖s as `0x01`'s. `0x01`
-comes only from a tier that is not software: the element, or the ESP32-P4's
-eFuse HMAC key. On a `CRYPTO=auto` Mega 2560 an element that answers at init
+comes from every hardware tier (the element, the ESP32-P4's eFuse HMAC key,
+the MCXN947's ELS); `0x11` marks a software-tier signer
+(`src/caps/attest.c`). On a `CRYPTO=auto` Mega 2560 an element that answers at init
 gives `0x01`, and with no element the soft root gives `0x11`. A verifier that
 does not know `0x11` reads it as unrecognised, never as `0x01`. Because `AlgID`
 is outside the signed span, it names the root a verifier then appraises the
@@ -72,9 +73,11 @@ computed outside this code.
 ## `ATTEST_CERT` — 0x63
 
 An alias certificate carrying the same challenge, in the shape TCG DICE
-Attestation Architecture r23 defines. Absent (`TFW_ERR_UNKNOWN_CMD`) on every
-`CRYPTO=soft` and `CRYPTO=none` image, and on `boards/attiny85` and
-`boards/atmega32u4` regardless of tier — see `engineering.md`. A
+Attestation Architecture r23 defines. Absent (`TFW_ERR_UNKNOWN_CMD`) on
+`CRYPTO=soft` and `CRYPTO=none` images built without `TFM_NS=1`, on
+`CRYPTO=optiga` images, and on `boards/attiny85` and `boards/atmega32u4`
+regardless of tier — see `engineering.md`. A `TFM_NS=1` image carries it
+whatever `CRYPTO` is (`mk/firmware.mk`). A
 `CRYPTO=auto` image carries it: with an element present the element's key is
 the subject; with no element the soft fallback certifies its P-256 DeviceID,
 and answers `TFW_ERR_NOT_PROVISIONED` when tfw-boot handed off no DeviceID
@@ -96,10 +99,15 @@ end is `TFW_ERR_RANGE`.
 ### The certificate, `src/caps/alias.c`
 
 This section describes claims-set version 1 (`src/caps/alias_tmpl_v1.c`),
-the default. `HSM=1` images carry version 2 (`alias_tmpl_v2.c`) and
-`ALIAS_UCCS_V3=1` selects version 3 (`alias_tmpl_v3.c`,
+the default. Version 2 (`alias_tmpl_v2.c`) is linked only when `HSM=1` and an
+alias builder meet, which no shipped image does: `HSM=1` links only with
+`CRYPTO=soft`, which links no alias builder, so a shipped `HSM=1` image has no
+`ATTEST_CERT`. The one build with version 2 is the ATmega2560 measurement
+`MEASURE_SOFT_CSR=1 HSM=1` (`mk/firmware.mk`). `ALIAS_UCCS_V3=1`
+selects version 3 (`alias_tmpl_v3.c`,
 [the claims-layout ADR](../manifest-device-layers/adr-claims-layout.md)); their
-lengths differ.
+lengths differ: the CSR request information is 365 bytes in version 1, 470 in
+version 2, and computed in version 3 (`TFW_ALIAS_CSR_CRI_LEN`).
 
 | Field | Value |
 |---|---|
@@ -212,7 +220,7 @@ written.
 
 ### What the device signs, `src/caps/csr.c`
 
-A PKCS#10 `CertificationRequestInfo` (RFC 2986 §4.1), 365 bytes, every one of
+A PKCS#10 `CertificationRequestInfo` (RFC 2986 §4.1), 365 bytes in version 1 (the layout below) and 470 in version 2, every one of
 them fixed except four holes the device fills from its own state:
 
 ```
@@ -244,13 +252,13 @@ PermanentIdentifier.
 
 This repo does not own certificate profiles. The host knows every hole — `b`
 because it chose it, and the point, the DeviceID and the firmware hash from the
-alias certificate it already verified — so go-xkms reproduces the 365 bytes
+alias certificate it already verified — so go-xkms reproduces the same bytes
 itself (go-xkms#1441), checks the device's signature over SHA-256 of them under
 the DeviceID point, and wraps the `CertificationRequest`:
 
 ```
 CertificationRequest ::= SEQUENCE {
-  certificationRequestInfo  <the 365 bytes>,
+  certificationRequestInfo  <the request information>,
   signatureAlgorithm        ecdsa-with-SHA256 (1.2.840.10045.4.3.2), no parameters,
   signature                 BIT STRING, DER ECDSA-Sig-Value { r, s } from the 64 bytes }
 }
