@@ -53,8 +53,12 @@ rules on its slot map (T4 below).
 
 ## 4. Lock bits and the production image
 
-Only after `--verify` passes: lock bits, then the production image, `make ETH=1`
-for Ethernet ([build](../ethernet-transport/user.md#build)).
+Only after `--verify` passes: the production image, then the lock bits
+([../device-provisioning/user.md](../device-provisioning/user.md), steps 7 and
+8). The Ethernet image is `make firmware BOARD=atmega2560 CRYPTO=atecc608a
+ETH=1`. Through the stock bootloader, `make flash` with the same three
+variables writes it; under `tfw-boot` it goes in sealed, over ISP, as step 7
+there says ([build](../ethernet-transport/user.md#build)).
 
 ## 5. Write the network block
 
