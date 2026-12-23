@@ -49,8 +49,8 @@ up on the bench host without changing the device irreversibly.
   on-board probe, a Micro-USB port to the RP2350's USB controller, and **no
   Ethernet**: Wi-Fi and Bluetooth through a CYW43439 on SPI.
 - **The gate.** The `cortex-m` row, and with it any RP2350 port, waits on the
-  AVR physical end-to-end run (#7). This ADR does not lift it. The owner lifted
-  it for the RP2350 (Pico 2 W) by ruling 697.
+  AVR physical end-to-end run (#7). This ADR does not lift it; the owner lifted
+  it for the RP2350 (Pico 2 W) by a separate ruling.
 - **Ownership** (CLAUDE.md, L1/L2). This project owns the firmware and on-device
   key handling. DICE ASN.1, certificate profiles and attestation verification are
   go-xkms's; enrolment and the device registry are go-trusted-platform's. The
@@ -110,13 +110,13 @@ secure boot stays off (see "Onboarding on the bench host").
 
 ## Against ADR #14 and ADR #15
 
-- **ADR #14**. The RP2350 is an M33 board that, per decision 2, would
-  reuse `src/hal/cortex-m/` and add `src/hal/cortex-m/rp2350/` with
-  `CPU := cortex-m33`. Its CI stand-in would be the M33 target QEMU `mps2-an505`,
-  which lands with the STM32H5 or with #15; no RP2350-specific QEMU machine is
-  known to this ADR (to confirm). The Hazard3 RISC-V cores are outside ADR #14,
-  which covers Arm only. Board id: none allocated in the Cortex-M range
-  `0x40`-`0x7F`.
+- **ADR #14**. The RP2350 is an M33 board that, per decision 2, reuses
+  `src/hal/cortex-m/` and adds `src/hal/cortex-m/rp2350/` with
+  `CPU := cortex-m33` (`boards/rp2350-pico2w`). Its CI stand-in is the M33
+  target QEMU `mps2-an505` (`boards/mps2-an505`); no RP2350-specific QEMU machine
+  is known to this ADR (to confirm). The Hazard3 RISC-V cores are outside ADR #14,
+  which covers Arm only. Board id: `0x44` in the Cortex-M range `0x40`-`0x7F`
+  (open question 8).
 - **ADR #15**. The RP2350 is named among the M33 targets with an
   upstream TF-M port. Under its recommendation (b1) our attestation code would be
   an Application RoT partition on TF-M Profile Medium, with MCUboot as BL2. The
