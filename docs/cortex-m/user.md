@@ -1,9 +1,10 @@
 # Cortex-M — user guide
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #161 · Last verified: 2026-12-23
-> This guide covers the two emulated Cortex-M boards: Arm's AN505 (a
-> Cortex-M33) and AN500 (a Cortex-M7) in QEMU. The silicon boards have their
-> own pages under [`../boards/`](../boards/).
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+
+This guide covers the two emulated Cortex-M boards: Arm's AN505 (a
+Cortex-M33) and AN500 (a Cortex-M7) in QEMU. The silicon boards have their
+own pages under [`../boards/`](../boards/).
 
 ## What you need
 
