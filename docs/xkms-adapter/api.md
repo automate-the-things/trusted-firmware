@@ -156,9 +156,12 @@ other than SHA-256 or a digest that is not 32 bytes returns
 `ErrPossessionMismatch`. `PossessionSigner` returns `ErrInvalidAttestation` for
 a nil `att` or one without a certificate, a key that is not P-256, or a nonce
 that is not `tfw.AliasNonceLen` bytes, and `ErrUnsupportedByDevice` for a device
-whose CAPS lists no `ATTEST_CSR`; a well-formed attestation this backend
-did not produce is accepted there and fails at `Sign` with
-`ErrPossessionMismatch`.
+whose CAPS lists no `ATTEST_CSR`. An attestation this backend did not produce
+fails in one of three ways: `PossessionSigner` returns `ErrInvalidAttestation`
+when the alias certificate's issuer is not in its chain; `Sign` returns
+`ErrInvalidArgument` when its nonce is not the device's latest, because the
+device refuses `ATTEST_CSR` with `TFW_ERR_BAD_ARGC` (`src/caps/alias.c`,
+`tfw_alias_measurement_for`); otherwise `Sign` returns `ErrPossessionMismatch`.
 
 ### Through package `xkms`
 
@@ -177,6 +180,10 @@ if errors.Is(err, xkms.ErrAVRNoDeviceKey) {
 }
 ```
 
+Each `avr.<Name>` is `xkms.AVR<Name>` and each `avr.Err<Name>` is
+`xkms.ErrAVR<Name>`; `NewAVRBackend` and `DefaultAVRConfig` are `avr.NewBackend`
+and `avr.DefaultConfig`. Two errors are not re-exported and need an import of
+`xkms/avr`: `avr.ErrDeviceIDKeyMismatch` and `avr.ErrSecurityEventsUnavailable`.
 The device comes from `trusted-firmware/sdk/go` directly, which this module does
 not re-export.
 
@@ -194,3 +201,64 @@ the registered `tfw`, and a Key ID reads `tfw:...`. The adapter also registers
 `avr.NewLegacyKeyProvider`), so a configuration naming `BackendConfigs["avr"]`
 and a stored Key ID beginning `avr:` still resolve: that backend reports `avr` as
 its type and its key's store type.
+
+## Other exported names of `xkms/avr`
+
+| Name | What it is |
+|---|---|
+| `Algorithm` | a signature algorithm name (string) |
+| `AlgorithmECDSAP256SHA256`, `AlgorithmEd25519`, `AlgorithmHMACSHA256` | `"ecdsa-p256-sha256"`, `"ed25519"`, `"hmac-sha256"` |
+| `Algorithms` | the device's CAPS algorithm bitmap |
+| `Algorithms.Can(alg)` | whether the device can perform `alg` |
+| `Algorithms.Named()`, `Algorithms.Unnamed()` | the algorithms this host names, in a stable order; the bits it does not |
+| `Algorithms.Empty()`, `Algorithms.Set()`, `Algorithms.String()` | no algorithm claimed (firmware before the bitmap); the raw bitmap; the SDK's rendering |
+| `FormatDICE` | the attestation format `AttestKey` produces |
+| `DefaultRequestTimeout` | 30 s, the bound on one command |
+| `Config.Validate()` | checks a configuration and fills in its defaults |
+| `Backend.Type()` | the name the backend was constructed under, `tfw` or `avr` |
+| `Backend.Capabilities()` | go-xkms capabilities, from what the device reported |
+| `Backend.Caps()` | the device's CAPS reply, read at construction |
+| `Backend.Identity(ctx)` | the element's serial, revision and zone locks, as an `*Identity` |
+| `Backend.Health(ctx)` | the device's uptime, free RAM and reset cause, as a `*Health` |
+| `Backend.ListKeys(ctx)` | the one key the device holds, or none without a crypto provider |
+| `Backend.GenerateKey`, `DeleteKey`, `RotateKey`, `Decrypter` | refused: `ErrGenerationUnsupported`, `ErrDeletionUnsupported`, `ErrRotationUnsupported`, `ErrDecryptionUnsupported` |
+| `Identity` | `Serial`, `SerialBytes`, `Revision`, `ConfigLocked`, `DataLocked` |
+| `Identity.Provisioned()`, `Identity.String()` | both zones locked; a log line |
+| `Health` | `Uptime`, `FreeRAM`, `ResetCause` |
+| `DeviceKey.Public()`, `Slot()`, `CN()`, `Equal(other)` | the identity public key, its element slot, its common name; same slot and point |
+
+| Error | Text |
+|---|---|
+| `ErrNilConfig` | `avr backend: nil configuration` |
+| `ErrMissingKeyCN` | `avr backend: key common name is required` |
+| `ErrInvalidSlot` | `avr backend: invalid element slot` |
+| `ErrBackendClosed` | `avr backend: closed` |
+| `ErrInvalidKeyAttributes` | `avr backend: invalid key attributes` |
+| `ErrUnknownKey` | `avr backend: unknown key` |
+| `ErrInvalidNonce` | `avr backend: attestation nonce is not the enrolment width` |
+| `ErrTrustStoreInit` | `avr backend: trust store initialization failed` |
+| `ErrDeviceIDKeyMismatch` | `avr backend: the alias certificate does not carry the provisioned DeviceID key` |
+| `ErrDecryptionUnsupported` | `avr backend: decryption not supported` |
+| `ErrGenerationUnsupported` | `avr backend: key generation is a provisioning operation` |
+| `ErrDeletionUnsupported` | `avr backend: the element's key cannot be deleted` |
+| `ErrRotationUnsupported` | `avr backend: key rotation not supported` |
+| `ErrMalformedCertificate` | `avr backend: device returned an unparseable certificate` |
+| `ErrProtocolVersion` | `avr backend: device speaks an unsupported protocol version` |
+| `ErrUnknownCryptoTier` | `avr backend: unrecognised crypto tier` |
+| `ErrNoDeviceKey` | `avr backend: device has no crypto provider` |
+| `ErrInvalidDevicePoint` | `avr backend: device returned an invalid public point` |
+| `ErrDeviceUnreachable` | `avr backend: device did not answer` |
+| `ErrDeviceProtocol` | `avr backend: unreadable reply from device` |
+| `ErrDeviceRefused` | `avr backend: device refused the command` |
+| `ErrCommandUnavailable` | `avr backend: this firmware carries no handler for the command` |
+| `ErrNotProvisioned` | `avr backend: device has no provisioned identity` |
+| `ErrDeviceCrypto` | `avr backend: device crypto provider failed` |
+| `ErrAuthRequired` | `avr backend: command requires an authenticated session` |
+| `ErrDeviceBusy` | `avr backend: device peripheral busy` |
+| `ErrProtectedRegion` | `avr backend: target is platform-reserved on the device` |
+| `ErrDeviceInternal` | `avr backend: device reported an internal error` |
+| `ErrElementUnreachable` | `avr backend: secure element did not answer its bus` |
+| `ErrInvalidArgument` | `avr backend: argument outside the range the wire carries` |
+
+The device's wire status maps onto the device errors in `xkms/avr/device.go`;
+a status with no mapping is `ErrDeviceRefused`.
