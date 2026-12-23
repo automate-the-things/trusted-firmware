@@ -1,10 +1,11 @@
 # nRF54L15-DK
 
-> **Status: INFORMATIVE** · SPEC rows: `nrf54l15`, `cortex-m` (future) · Scope:
-> `boards/nrf54l15-dk`, `src/hal/cortex-m/nrf54l/`, `boot/hal/cortex-m/nrf54l/` · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
-> A profile of the board and of the port (#17). The port builds; nothing here
-> has been measured on the board. Each value is cited to the vendor's document or source. A
+> SPEC rows `nrf54l15` and `cortex-m`; `boards/nrf54l15-dk`,
+> `src/hal/cortex-m/nrf54l/` and `boot/hal/cortex-m/nrf54l/`. A profile of the
+> board and of the port (#17). The port builds; nothing here has been measured
+> on the board. Each value is cited to the vendor's document or source. A
 > value that could not be read from one is written **not confirmed**. The
 > normative contract the port follows is [`adding-a-board.md`](adding-a-board.md);
 > the decisions it follows are ADR #14
@@ -76,10 +77,8 @@ and host-tested and none run on the board: PWM (`hal_pwm.c`,
 
 ### Remaining slices
 
-1. **Host tests for tfw-boot's nRF54L halves**: **done**.
-   `boot/hal/cortex-m/nrf54l/test/test_boot_nrf54l_uart.c` and
-   `test_boot_nrf54l_rram.c`, over `test/model/nrf54l_model.h`, run in
-   `make boot-test` (`mk/boot.mk`).
+The list keeps its slice numbers, which the rest of this page cites.
+
 2. **The datasheet reads left open** (no hardware; ADR open question 9 pins
    [PS]'s revision): "Datasheet reads (#513)" below. The UICR's
    address (`0x00FFD000`, `CM_EXTRA_BASE` in `profile.mk`, which
@@ -136,7 +135,7 @@ on P1.6, P1.7, P1.11 and P1.12 as pins 8-11 (ADC channels 0-3). `make firmware
 BOARD=nrf54l15-dk CRYPTO=soft` builds it in `firmware-matrix`, and CI builds
 it again in the toolchain image.
 
-| | What the slice does | Source |
+| | What the port does | Source |
 |---|---|---|
 | Memory map | tfw-boot's 32 KB at `0x0`, the application from `0x8000`, the platform block in the last 4 KB below `0x17D000`; RAM from `0x20000000` | `profile.mk`, `board_profile.h` |
 | Reset | the vendor's `SystemInit` for a Secure image, less the SAU, approtect and tamper set-up: `PLL.FREQ`, the FICR trim copy, the device configuration word, errata 31, 32 and 40 on the first revision (part `0x1C`, revision `0x01`), the `RESETREAS` pin-reset fold | [MDK] `system_nrf54l.c`, `nrf54l_erratas.h` |
@@ -147,7 +146,7 @@ it again in the toolchain image.
 | I2C (`I2C=1` row only) | **built, not run on the board.** TWIM21 (`0x500C7000`; TWIM20 shares UARTE20's base, the console's), master, polled with `INTEN` 0, at 100, 250 or 400 kHz (`FREQUENCY` `K100`/`K250`/`K400`; under 100 kHz is refused). One EasyDMA transfer per part: the write from a RAM copy, the read into the caller's buffer, the repeated START by `SHORTS` `LASTTX_DMA_RX_START`, the STOP by `LASTTX_STOP`/`LASTRX_STOP`, or after an `ERROR` by `TASKS_RESUME` then `TASKS_STOP` as nrfx's driver does. `ERRORSRC` `ANACK`/`DNACK` is `NACK`; no `STOPPED` within 100 ms is `TIMEOUT` after `TASKS_STOP`. SDA P1.8 and SCL P1.10 with the pull-up on, open-drain (`DRIVE1` `D1`): the controller pins of Zephyr's TWIM test for this DK, since the board's own devicetree routes no I2C. They are also BUTTON2 and LED1, which the bus takes while it runs. SPI and 1-Wire refuse with `UNSUPPORTED`. `soft:I2C=1` is a `BOARD_ROWS` entry; host-tested against a TWIM register model (`test/unit/test_nrf54l_twim.c`) | [MDK] `nrf54l15_types.h`, `nrf54l15_global.h`, `nrf54l15_application_peripherals.h`; [Z] `tests/drivers/i2c/i2c_nrfx_twim/boards/nrf54l15dk_nrf54l15_cpuapp.overlay` |
 | Vectors | the core's 96 entries, then IRQs 80-198 in `.vectors.soc`; the linker script asserts the two meet and the table sits on a 1 KB boundary | `mk/arch/cortex-m/nrf54l.ld` |
 | EEPROM | the command family over the platform window, 4096 bytes of RRAM addressed from its own zero (`TFW_EEPROM_SIZE`), with the generic Cortex-M rules: tfw-boot's span refused but for the whole confirm request, a span past the window `TFW_ERR_RANGE`, both checked before `CONFIG.WEN` opens. A read is a load; a write is tfw-boot's RRAMC sequence (`src/hal/cortex-m/nrf54l/hal_eeprom.c`, `rram_write.h`). Host-tested over an RRAM model in which `WEN` gates every store (`test/unit/test_nrf54l_eeprom.c`); built, not run on the board | [MDK] `haly/nrfy_rramc.h`, `nrf54l15_types.h` |
-| Pulse | the wire's `PULSE_IN` and `PULSE_CAPTURE` (`TFW_FEATURE_PULSE 1`) through the generic Cortex-M `src/hal/cortex-m/hal_pulse.c`: any table pin, its level as `tfw_hal_gpio_read` reads it (the port's `IN` register, `src/hal/cortex-m/nrf54l/hal_gpio.c`), timed on SysTick at the processor clock, 128 MHz (`TFW_CM_CPU_HZ`). No nRF timer or GPIOTE is used. Built, not yet run on the board | `board_profile.h` |
+| Pulse | the wire's `PULSE_IN` and `PULSE_CAPTURE` (`TFW_FEATURE_PULSE 1`) through the generic Cortex-M `src/hal/cortex-m/hal_pulse.c`: any table pin, its level as `tfw_hal_gpio_read` reads it (the port's `IN` register, `src/hal/cortex-m/nrf54l/hal_gpio.c`), timed on SysTick at the processor clock, 128 MHz (`TFW_CM_CPU_HZ`). No nRF timer or GPIOTE is used. Built, not run on the board | `board_profile.h` |
 
 ## Tone (the `nrf54l15` row)
 
@@ -163,7 +162,7 @@ board**.
 | Arithmetic | the smallest `PRESCALER` (0-9) whose rounded half-period fits 16 bits (`tone_calc.h`, host-tested): 1 kHz is prescaler 0, `CC` 8000; 1 Hz is prescaler 7, `CC` 62500. Every 16-bit frequency from 1 Hz is reachable; `RANGE` is for a half-period under two ticks, above the wire's `uint16_t` | |
 | One tone | a second start stops the first and retargets; stop stops the TIMER, unpublishes, clears the DPPI channel and the subscription, drives the pin low as a GPIO output and then disables the GPIOTE channel; 0 Hz stops | |
 
-## tfw-boot (#17, slice 2)
+## tfw-boot
 
 The core boots from `0x0`, tfw-boot's region. tfw-boot has one row on this
 board (`BOOT_SUPPORTED` in `mk/boot.mk`), `nrf54l15-dk:soft:soft:p256-soft:0:0`,
@@ -186,7 +185,7 @@ tfw-boot nrf54l15-dk flash   8208 / 32768    ram   328 / 262144 (soft tier, p256
 | RRAM writes | `boot/hal/cortex-m/nrf54l/boot_rram.c` follows the vendor's sequence, in `src/hal/cortex-m/nrf54l/rram_write.h`, which the application's EEPROM shares. It sets `CONFIG.WEN` with the write buffer off and waits for `READY`. Before each store it waits for `READYNEXT`, storing a word where the address is aligned and a byte otherwise. Then it puts `CONFIG` back and waits for `READY`. The vendor's waits are unbounded; these are bounded, and a write that times out fails. While `WEN` is set every RRAM byte is writable, so the file refuses any span below tfw-boot's region end or past the RRAM (`tfw_nrf54l_rram_span`, host-tested) | [MDK] `haly/nrfy_rramc.h`, `nrf54l15_types.h` |
 | What it writes | the platform block, rewritten whole when the rollback floor advances. The OTA swap's journal and confirm byte (`boot/boot_swap.c`) and page writes are not on this row, which has no OTA | `boot/boot_store.c` |
 
-## The reset cause (#17, slice 3)
+## The reset cause
 
 The reset handler, in tfw-boot and in the application alike, hands its reset
 marker to the SoC (`tfw_cm_soc_reset_cause`, `src/hal/cortex-m/hal_early.h`).
@@ -211,7 +210,7 @@ it. Bits, offsets and lines are cited in `soc_reset.c` ([MDK]
 ## Security facilities
 
 As Nordic names them, from [PS] section titles and their summaries. Register
-detail is **not confirmed**; none is used by the first slice.
+detail is **not confirmed**; the port uses none of it.
 
 | | |
 |---|---|
@@ -228,7 +227,7 @@ copy of [PS] is held, so its revision is not pinned
 ([`../reference/README.md`](../reference/README.md), "Cortex-M sources") and
 no item below is settled by a [PS] section. What the pinned [MDK] files and
 sdk-nrf documents ([NCS], below) settle is recorded; what they leave is
-**open**, waiting on a copy of [PS]. Nothing here is used by the code yet.
+**open**, waiting on a copy of [PS]. The code uses nothing here.
 
 | Item | What the pinned sources settle | Open, and why |
 |---|---|---|
@@ -327,5 +326,5 @@ For the tone, none of these is verified ([PS] is not held):
 - whether a pin GPIOTE releases keeps the GPIO's `OUT` and `PIN_CNF` (the
   port sets both before the release);
 - whether anything else in the image uses DPPIC20 channel 0 or GPIOTE20
-  channel 0 (nothing does today);
+  channel 0 (nothing does);
 - the frequency on the board, measured.
