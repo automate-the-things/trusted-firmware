@@ -50,8 +50,8 @@ Sixteen of the seventeen core files compile for AVR. Measured `.text`:
 |---|---|
 | **CryptoAuthLib core, 16 files, `-Os`** | **12 475** |
 | our entire ATmega328P image at the evaluation, all capabilities | 11 700 |
-| flash budget, ATmega328P | 16 384 |
-| **budget remaining for a driver** | **4 684** |
+| flash budget, ATmega328P, at the evaluation (`boards/atmega328p/profile.mk`'s `FLASH_BUDGET` is now 28 672) | 16 384 |
+| **budget remaining for a driver, at the evaluation** | **4 684** |
 
 The library's command layer alone is **2.7× the space left for it**, before any
 HAL, before `atcacert`, before the software SHA fallback it wants, and before
@@ -72,7 +72,7 @@ through.
 | `calib_basic.c` | 936 | init, wake, idle, sleep |
 
 `atca_iface.c` + `calib_command.c` + `calib_execution.c` + `calib_basic.c` is
-4 229 bytes of unavoidable core — 90 % of the entire remaining budget with not
+4 229 bytes of unavoidable core — 90 % of the remaining budget at the evaluation, with not
 one command issued.
 
 ## Finding 3 — there is no AVR HAL in the tree anyway
