@@ -613,10 +613,13 @@ commands. Until then the M7 image runs the `none` and `soft` crypto tiers.
 
 ## Recommendation
 
-**Decided: (b1) on the Cortex-M33 and (c) on the Cortex-M7.**\1
-One model per core:
-\2because
-both bench boards are M33s.
+**Decided: (b1) on the Cortex-M33 and (c) on the Cortex-M7.** The i.MX 95 M7
+is the reference part.
+
+One model per core: the Cortex-M33 with TrustZone-M on the two bench boards,
+and the i.MX 95's M7, the reference part in the SPEC row `cortex-m`. The M33
+comes first below because both bench boards are M33s and its questions are the
+ones the next slice meets.
 
 - **Cortex-M33: (b1), TF-M Profile Medium with our attestation code as an
   Application RoT secure partition**, on the STM32H573I-DK and the nRF54L15-DK.

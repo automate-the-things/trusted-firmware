@@ -1,17 +1,47 @@
 # OP-TEE on QEMU `virt`: the design of row `optee-trustzone`
 
-> **Status: NORMATIVE** · Scope: trusted-firmware; go-enclave (seam only, go-enclave#206) · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
-
-Issue: #253 · SPEC rows: `optee-trustzone`, `optee-vault-ta` (in progress)
-
-Built: the pin and its targets (`mk/optee.mk`), the TA (`optee/ta/`), the
-vault TA (`optee/vault/`), `tfw-ta-check` (`optee/check/`), the vectors
-(`optee/testdata/`), the host tests `test_optee_ta` and
-`test_optee_vault_ta` (`make host-test`), and the CI jobs that build the
-stack and run `make integration-test-optee` in the guest. Not built: the
-trusted-firmware release tag go-enclave pins (seam, below), and go-enclave's
-`backendtest` against the vault.
+> **Status: BUILT** · Issue: [#253](../../../../issues/253) · SPEC row:
+> `optee-trustzone` (shipped, #430) · Scope: trusted-firmware; go-enclave (seam only,
+> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-11-12
+>
+> Slice 2 is proven: the pin (OP-TEE 4.11.0) and `make optee-tools`,
+> `optee-qemu` and `optee-run` are in `mk/optee.mk`. On 2026-10-26, from an
+> empty `OPTEE_CACHE` on a 24-thread host, `make optee-qemu` fetched the release
+> and its toolchains and built the stack in 1154 s (19 min 14 s). `make optee-run
+> OPTEE_GUEST_CMD='xtest -l 0'` booted TF-A v2.14.0, U-Boot 2025.07, Linux and
+> OP-TEE OS on QEMU `virt` and ran `xtest -l 0` in 320 s: 149 test cases and
+> 43508 subtests, 0 failed, 0 skipped, guest status 0. `make optee-tools` names
+> every missing host package before it fetches anything.
+>
+> Slices 3 to 5 are built and proven in the guest: the TA (`optee/ta/`, with
+> `GET_INFO`, `GET_RANDOM`, `SEAL` and `UNSEAL`), `tfw-ta-check`
+> (`optee/check/`), `optee/testdata/vectors.h` and `make integration-test-optee`.
+> On the host, the TA's dispatch and the check pass `test_optee_ta`
+> (`make host-test`). In the guest, `make integration-test-optee` boots the
+> pinned stack, runs `xtest -l 0` and then `tfw-ta-check`, and fails unless the
+> guest exits 0 and the log carries `tfw-ta-check: ok` for `get-info`,
+> `get-random`, `seal-unseal`, `unseal-mac-invalid`, `seal-max`, `seal-over` and
+> `unseal-over`, and `tfw-ta-check: PASS, 21 of 21 passed`. Main's CI run 138, at
+> commit `ec7d341d`, passed it in the `OP-TEE [optee-qemu, integration-test-optee]`
+> job.
+>
+> The CI jobs (slice 4) are in `.github/workflows/ci.yml`, in the `optee`
+> image, with `OPTEE_CACHE` cached by the pin (key `optee-<release>`, open
+> question 6 as proposed): `OP-TEE stack [optee-tools, optee-qemu]` builds and
+> saves the stack when the cache misses, and `OP-TEE [optee-qemu,
+> integration-test-optee]`, after it, only restores the stack and runs the
+> tests. In run 138 the stack job hit the cache and finished in seconds; the
+> test job ran in 30 minutes.
+>
+> Since #1594 the stack job also runs `make optee-qemu` once per run for the
+> commit's TAs. It hands the rebuilt root filesystem to the five `OP-TEE [<leg>,
+> ...]` legs as the artifact `optee-qemu`, packed by `make optee-qemu-pack`.
+> Each leg restores the stack, runs `make optee-qemu-unpack` and then its xtest
+> group; it no longer runs `optee-qemu` itself.
+>
+> This page is the row's first deliverable: what is
+> composed, what this project adds, the trusted application's interface, the
+> test split and the slices. SPEC rows change at merge.
 
 ## The row in one paragraph
 
@@ -39,9 +69,9 @@ composes. It is not this repository.
 ## Standards first
 
 Each standard is implemented as written; nothing is designed in its place.
-RFC 9562 is copied in [`../reference/`](../reference/README.md), and the TEE
-Client API and Internal Core API specifications are listed there by title,
-revision and URL. The pinned release declares Internal Core API v1.3.1.
+Each is on file in [`../reference/`](../reference/README.md): RFC 9562 is copied
+there, and the GlobalPlatform specifications are listed by title, revision and
+URL. The pinned release declares Internal Core API v1.3.1.
 
 | Standard | Used for | Licence and file |
 |---|---|---|
@@ -65,19 +95,21 @@ Return codes are GP's. The TA defines no status code of its own.
 
 The pin is one OP-TEE release tag, recorded in `mk/optee.mk` with the
 manifest's commit, and the GP Internal Core API version that release declares.
-A newer release is a PR of its own that re-runs every test below. Sources are fetched by the target into `OPTEE_CACHE`, outside the
+Slice 2 sets it to the newest release on the day it lands; this page is updated
+in the same PR. A newer release is a PR of its own that re-runs every test
+below. Sources are fetched by the target into `OPTEE_CACHE`, outside the
 checkout (default `$(HOME)/.cache/trusted-firmware/optee`, one directory per
 release), so a clean of this repository never refetches the multi-gigabyte
 stack and CI can cache it; a cache inside the checkout is refused. Nothing is
 vendored and no upstream file is patched.
 
-**The pin:** release `4.11.0`, manifest commit `b95d496b47c6548e3e196adad75e78bde115a18c`,
+**The pin, as slice 2 set it on 2026-10-26:** release `4.11.0` (the newest tag
+on the manifest), manifest commit `b95d496b47c6548e3e196adad75e78bde115a18c`,
 every repository at the revision `qemu_v8.xml` names; GP Internal Core API
 v1.3.1; Google's `repo` tool at `v2.70`
 (`46e9866ca0f161604bd45a0c3b7c7887c9415dcb`). Each commit is checked after the
-fetch, and a mismatch fails it. `make -s optee-pin` prints the release tag.
-`make -s optee-stack-key` prints CI's cache key for the built stack: the
-release and a hash of every pin and flag the stack build reads.
+fetch, and a mismatch fails it. `make -s optee-pin` prints the release tag,
+which is also CI's cache key for `OPTEE_CACHE`.
 
 Upstream sources are listed in `docs/reference/README.md`, "Not
 redistributable" style (title, revision, URL). optee_os
@@ -97,19 +129,14 @@ and optee_client are BSD-2-Clause; they are fetched, not copied.
 
 | Target | Does |
 |---|---|
-| `make optee-pin` | Prints the pinned release tag (`make -s optee-pin`) |
-| `make optee-stack-key` | Prints the built stack's cache key (`make -s optee-stack-key`) |
+| `make optee-pin` | Prints the pinned release tag (`make -s optee-pin`), CI's cache key |
 | `make optee-tools` | Checks every tool the build needs (list under "CI"), then fetches the pinned release and its toolchains into `OPTEE_CACHE`. A missing tool fails with its name and what to install, then exits non-zero. No skip |
 | `make optee-qemu` | `optee-tools` (which fetches the pinned manifest), then builds the stack, builds the TA, the vault TA and `tfw-ta-check` and installs them into the guest image (TAs into tee-supplicant's TA directory, `/lib/optee_armtz/`). `OPTEE_VAULT_DATA_SIZE` (default 65536) is the vault TA's heap in bytes; the check is built with the same value |
 | `make optee-run` | Boots QEMU `virt` with the stack, headless. `OPTEE_SHARE=<dir>` mounts a host directory in the guest over virtio-9p (with no `OPTEE_SHARE`, an empty share is mounted); `OPTEE_GUEST_CMD=<cmd>`, required (an empty one is refused), runs a command there after `tee-supplicant` starts, and the target exits with that command's status |
-| `make optee-qemu-pack` | After `optee-qemu`, writes to stdout a tar of what it rebuilt over the stack (the root filesystem and the overlay), with its stamp |
-| `make optee-qemu-unpack` | Puts `OPTEE_PREBUILT`, the tar `optee-qemu-pack` wrote, over a restored stack, so the tests boot it without `optee-qemu`. Refuses a stack of other pins, a tar of other TA sources or a short tar |
-| `make integration-test-optee` | `optee-run` with `xtest -l 0` and then `tfw-ta-check`, the first TA's cases and the vault TA's. Fails on any failure of either |
-| `make integration-test-optee-xtest` | One leg of that `xtest` on its own guest. `OPTEE_XTEST_LEG` is one of `regression_1`, `regression_4`, `regression_6`, `pkcs11` or `rest`; the legs together run every case of `xtest -l 0` once |
-| `make integration-test-optee-tachk` | `tfw-ta-check` alone on its own guest, with every line `integration-test-optee` requires |
+| `make integration-test-optee` | `optee-run` with `xtest` (upstream's smoke subset) and then `tfw-ta-check`, the first TA's cases and the vault TA's. Fails on any failure of either |
 
-The TA reaches the guest through a second Buildroot rootfs overlay, because
-the pinned `build` supports it without a patch: `qemu_v8.mk`
+The TA reaches the guest through a second Buildroot rootfs overlay, chosen in
+slice 3 because the pinned `build` supports it without a patch: `qemu_v8.mk`
 sets `BR2_ROOTFS_OVERLAY` with a plain `=` and `common.mk` hands every `BR2_*`
 variable to Buildroot, so `mk/optee.mk` passes upstream's overlay and then
 `$(OPTEE_CACHE)/<release>/tfw/overlay`. `make optee-qemu` runs upstream's `all`
@@ -118,8 +145,8 @@ twice: the first pass exports the TA dev kit and stages `libteec`; the TA and
 `/usr/bin/tfw-ta-check`); the second pass puts the overlay in the root
 filesystem. An early TA would need `optee_os` rebuilt for every TA change. The
 vault TA (`optee/vault/`) builds in the same place, into
-`/lib/optee_armtz/5d6a0cd6-896f-4bf2-853c-320dfd1fd741.ta`. The cache's build
-marker is `.tfw-built-vault`, which holds the stack key.
+`/lib/optee_armtz/5d6a0cd6-896f-4bf2-853c-320dfd1fd741.ta`; the cache's build
+marker is `.tfw-built-vault`, so a cache built before it rebuilds.
 
 ## The trusted application
 
@@ -150,7 +177,7 @@ listed are `TEEC_NONE`.
 The parameter type names are the TEE Client API's; the TA sees the matching
 `TEE_PARAM_TYPE_*` values of the Internal Core API. `GET_INFO` and `GET_RANDOM`
 need no key. `SEAL` and `UNSEAL` implement go-xkms's sealed blob
-(`docs/optee-sealed-blob/README.md`) and design nothing of their
+(`docs/optee-sealed-blob/README.md` at `06ca5ec59`) and design nothing of their
 own: the blob is a COSE_Encrypt0 under AES-256-GCM, and its key is HKDF-SHA-256
 (RFC 5869, no salt, `info` = the label `go-xkms optee-sealed-blob v1`, a zero
 byte and the TA's UUID) over the TA unique key, the
@@ -175,18 +202,20 @@ failure there is an interface break, not a test to update.
 
 Row `optee-vault-ta` (#1389) is a second TA, for go-enclave #549. This is its
 interface and its TA, `optee/vault/`, built and installed in the guest by
-`make optee-qemu` and checked there by `tfw-ta-check`. The header is
+`make optee-qemu` and checked there by `tfw-ta-check` (slice 4). The header is
 `optee/ta/include/tfw_vault_ta.h`, and `test/unit/test_optee_vault_ta.c` holds
 every literal in it to `optee/testdata/vault_vectors.h`.
 
-`make integration-test-optee` (in CI, `make integration-test-optee-tachk`)
+**Status: built** (#1389, PR #1424). The CI job
+`OP-TEE stack [optee-tools, optee-qemu]` builds the vault TA into the guest,
+and `OP-TEE [optee-qemu, integration-test-optee]` proves it there: the job
 fails unless every `tfw-ta-check: ok vault-<case>` line below and
 `tfw-ta-check: vault PASS, 11 of 11 passed` are in the guest's log. On the
 host, `test_optee_vault_ta` (`make host-test`) runs the access rules, the
 TA's entry points and the check's cases. go-enclave #549 pins interface
 version 1 at the trusted-firmware tag named in the seam table below. The row
-stays in progress until go-enclave #549 runs its `backendtest` against the
-vault.
+`optee-vault-ta` stays in progress, backendtest pending, until go-enclave #549
+runs its `backendtest` against the vault; then it flips to shipped.
 
 **Kernel:** the client binding needs Linux 5.8 or later in the normal world:
 the TEE driver's REE-side group and application login support, which fills in
@@ -207,7 +236,7 @@ As `TEEC_UUID`: `timeLow` `0x5d6a0cd6`, `timeMid` `0x896f`,
 `{0x85, 0x3c, 0x32, 0x0d, 0xfd, 0x1f, 0xd7, 0x41}`. It never changes; an
 incompatible TA would take a new one.
 
-**Access model.** Items belong to the
+**Access model** (owner decision, ruling 1876, item 491). Items belong to the
 client that stored them, handles are unguessable, and a privileged maintenance
 identity has its own command set. The rules live in
 `optee/vault/tfw_vault_core.c`, which the TA wraps and the focused test drives.
@@ -309,10 +338,10 @@ go-enclave's choice; the TA only sees GP calls.
 
 | Test | Owner | Runs where |
 |---|---|---|
-| `xtest -l 0`: the composed stack works | upstream OP-TEE; we only run it | here, `make integration-test-optee` (in CI, the five `integration-test-optee-xtest` legs) |
-| `tfw-ta-check`: each command against the literal vectors, including unknown id and bad parameters; SEAL and UNSEAL on the device's own TA unique key: a round trip, a fresh nonce per SEAL, `TEE_ERROR_MAC_INVALID` for a flipped ciphertext byte, `TEE_ERROR_SHORT_BUFFER` with the size needed, and `TEE_ERROR_BAD_PARAMETERS` for wrong types | this project | here, `make integration-test-optee` (in CI, `integration-test-optee-tachk`) |
+| `xtest` smoke subset: the composed stack works | upstream OP-TEE; we only run it | here, `make integration-test-optee` |
+| `tfw-ta-check`: each command against the literal vectors, including unknown id and bad parameters; SEAL and UNSEAL on the device's own TA unique key: a round trip, a fresh nonce per SEAL, `TEE_ERROR_MAC_INVALID` for a flipped ciphertext byte, `TEE_ERROR_SHORT_BUFFER` with the size needed, and `TEE_ERROR_BAD_PARAMETERS` for wrong types | this project | here, `make integration-test-optee` |
 | `test_optee_ta`: the TA's entry points and dispatch against the vectors, and `tfw-ta-check` against the TA and every broken answer, over host doubles of the GP headers (`test/mock/gp/`, `test/mock/gp_bridge.c`) | this project | here, `make host-test` and `make coverage` |
-| `tfw-ta-check`'s vault cases (table above) | this project | here, `make integration-test-optee` (in CI, `integration-test-optee-tachk`) |
+| `tfw-ta-check`'s vault cases (table above) | this project | here, `make integration-test-optee` |
 | `test_optee_vault_ta`: the access rules, the vault TA's entry points, out of memory under a bounded host heap, and `tfw-ta-check`'s vault cases against the TA and broken answers | this project | here, `make host-test` and `make coverage` |
 | `backendtest` on `arm-trustzone`: the enclave contract | go-enclave | go-enclave's CI, calling `make optee-run` at a trusted-firmware tag (open question 4) |
 
@@ -321,43 +350,52 @@ test of the TA's internals.
 
 ## CI
 
-The toolchain image has none of these; the CI job needs them all.
+The lane image has none of these; the CI job needs them all.
 
 | Need | Why |
 |---|---|
 | `repo` (Google's tool) and `git` | fetch the pinned manifest |
 | aarch64 and arm (32-bit) GNU cross toolchains, as the pinned `build` asks (`make toolchains` there fetches them) | optee_os, TF-A, Linux, the TA and `tfw-ta-check` |
 | The host packages `mk/optee.mk` checks, by Debian package: `git`, `curl`, `python3`, `build-essential`, `patch`, `perl`, `file`, `bzip2`, `xz-utils`, `unzip`, `rsync`, `wget`, `cpio`, `bc`, `bison`, `flex`, `device-tree-compiler`, `ninja-build`, `pkg-config`; the libraries `libglib2.0-dev`, `libpixman-1-dev`, `libslirp-dev`, `libgnutls28-dev` for QEMU and `libssl-dev` for U-Boot's host tools; `python3-cryptography` and `python3-pyelftools` for TA signing; `python3-venv` (ensurepip) for QEMU's configure | build the stack and QEMU |
-| Several GB of disk and a build of tens of minutes, once per stack key | the full stack, Linux and Buildroot included; cached by `make -s optee-stack-key` (open question 6) |
+| Several GB of disk and a build of tens of minutes, once per pin | the full stack, Linux and Buildroot included; cached by pin (open question 6) |
 
 The QEMU binary is the one the manifest builds, not a distribution package, so
 the pin covers it. When a tool is missing, `make optee-tools` names it and the
 install step, and the job fails. A test that cannot run is a failure.
 
-The jobs are in `.github/workflows/ci.yml`, in the `optee` image.
-`OP-TEE stack [optee-tools, optee-qemu]` restores the stack from the cache
-keyed `optee-<stack key>`, or builds and saves it on a miss. It then runs
-`make optee-qemu` once for the commit's TAs and `make optee-qemu-pack`, and
-uploads the result as the artifact `optee-qemu`. The five legs
-`OP-TEE [<leg>, optee-qemu, <targets>]` each restore the stack, download the
-artifact, run `make optee-qemu-unpack` and then their targets: `regression_1`,
-`regression_4`, `regression_6` and `pkcs11` run
-`integration-test-optee-xtest`; `rest` runs `integration-test-optee-xtest` and
-`integration-test-optee-tachk`.
-
 ## Seam to go-enclave#206
 
 | go-enclave needs | This project provides | Where |
 |---|---|---|
-| A TA to call | the TA, UUID and command table above | `optee/ta/`; tests `test_optee_ta` (host) and `tfw-ta-check` in `make integration-test-optee` (guest) |
-| A secure world on QEMU `virt` | `make optee-run`, with `OPTEE_SHARE` and `OPTEE_GUEST_CMD` | `mk/optee.mk` |
-| A stable contract | the UUID and literal vectors; ids extend, never renumber | `optee/testdata/vectors.h`, pinned by `test_optee_ta` and `scripts/test_optee_mk.py` (`OpteeTa`) |
-| A version to pin | a trusted-firmware tag that carries the target; for the vault TA (go-enclave #549), interface version 1 (`TFW_VAULT_TA_INTERFACE_VERSION` in `optee/ta/include/tfw_vault_ta.h`), at the first trusted-firmware release tag after #1424 merges, which carries the header, the vault TA and `make optee-run` | not yet cut; the release process cuts it |
+| A TA to call | the TA, UUID and command table above | slice 3, written: `optee/ta/`; tests `test_optee_ta` (host) and `tfw-ta-check` in `make integration-test-optee` (guest, green in main's CI run 138) |
+| A secure world on QEMU `virt` | `make optee-run`, with `OPTEE_SHARE` and `OPTEE_GUEST_CMD` | slices 2 and 3 |
+| A stable contract | the UUID and literal vectors; ids extend, never renumber | slice 3, written: `optee/testdata/vectors.h`, pinned by `test_optee_ta` and `scripts/test_optee_mk.py` (`OpteeTa`) |
+| A version to pin | a trusted-firmware tag that carries the target; for the vault TA (go-enclave #549), interface version 1 (`TFW_VAULT_TA_INTERFACE_VERSION` in `optee/ta/include/tfw_vault_ta.h`), at the first trusted-firmware release tag after #1424 merges, which carries the header, the vault TA and `make optee-run` | slice 4; the vault: #1389. The tag is cut by the release process |
 
-go-enclave#206 confirms the command set, or names what its software-only
-slice calls instead. A command go-enclave needs that is not in
+Before slice 3 starts, go-enclave#206 confirms the command set, or names what
+its software-only slice calls instead. A command go-enclave needs that is not in
 the table is added here, with the next free id, before it is implemented on
 either side.
+
+## Slices
+
+One PR each.
+
+1. **Design** (this page, #253): the row's design, its SPEC link and the
+   standards to file.
+2. **Pin and boot:** `mk/optee.mk` with the release pin, `make optee-tools`,
+   `make optee-qemu`, `make optee-run`; `xtest`'s smoke subset passes on QEMU
+   `virt`. The GP specifications and the upstream sources are entered in
+   `docs/reference/README.md`, RFC 9562 is copied there.
+3. **The TA, v1** (done): `optee/ta/` with `GET_INFO` and `GET_RANDOM`,
+   `optee/testdata/vectors.h`, `tfw-ta-check`, and
+   `make integration-test-optee`.
+4. **CI and the hand-off:** the CI job with the toolchain and the cached stack,
+   running `make integration-test-optee`; the tag go-enclave pins; this page's
+   status to the built state. The CI jobs and this page are done; the tag
+   is not yet cut.
+5. **`SEAL` and `UNSEAL`** (#288, done): go-xkms's blob format and key
+   derivation, their vectors, and HKDF-SHA-256 over the GP HMAC.
 
 ## Open questions for the owner
 
@@ -365,8 +403,9 @@ either side.
    secure storage, or one derived from OP-TEE's hardware unique key; signing
    keys)? On QEMU the hardware unique key is a fixed test value, so nothing
    sealed there is secret. If keys may live there, who owns them alongside
-   go-xkms, and does go-enclave or this project define the blob? Decided for
-   the sealed blob (owner item 177, option (a); #288): go-xkms defines the blob, and the TA holds no stored key,
+   go-xkms, and does go-enclave or this project define the blob? Answered for
+   the sealed blob by owner item 177, option (a), and
+   shipped in #288: go-xkms defines the blob, and the TA holds no stored key,
    only one derived on each call from the TA unique key. Still open for signing
    keys and anything stored in secure storage.
 2. **TA signing key.** OP-TEE verifies a TA's signature at load. On QEMU,

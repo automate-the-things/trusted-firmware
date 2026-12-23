@@ -344,9 +344,11 @@ is `TFW_CM_PLATFORM_SIZE`). They do not pretend.
 
 **`mps2-an500`, kept for the M7 only.** QEMU `mps2-an500` (`hw/arm/mps2.c` at
 v10.0.0; Arm AN500, DAI 0500) is the only Cortex-M7 machine in QEMU 10.0. As built, it runs in CI:
-\1so the build question 8 asks about exists. Whether a
-second CI board builds and runs the image with `CPU := cortex-m7`, so that the
-M7's flags are proven before the i.MX 95 port, is question 8. `mps2-an521` is
+`integration-test-cortex-m` runs both boards (`CM_QEMU_BOARDS` in
+`mk/arch/cortex-m-targets.mk`), `mps2-an500` with `CPU := cortex-m7`
+(`boards/mps2-an500/profile.mk`), so the build question 8 asks about exists: a
+second CI board builds and runs the image with `CPU := cortex-m7`, and the M7's
+flags are proven before the i.MX 95 port. `mps2-an521` is
 the dual-core AN505 (AN521, DAI 0521) and adds nothing a single-core port needs.
 
 ### 4. The HAL, function by function
