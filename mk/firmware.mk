@@ -683,12 +683,16 @@ $(filter-out $(ALIAS_V3_REL_GOALS),firmware coswid-ref flash provenance-one size
 # The outer make runs its goals one after the other when a release goal is
 # asked for (review #1688), so a goal asked for before them has finished when
 # they start and one after them starts when they are done, also under -j;
-# the locked make keeps its own parallel jobs.
+# the locked make keeps its own parallel jobs. The others run nothing of their
+# own, but each fails unless the first one's make ran in this make (review
+# #1688): with -o naming the first, the others would otherwise report success
+# without their outputs.
 ifneq ($(ALIAS_V3_REL_GOALS),)
 .NOTPARALLEL:
 $(firstword $(ALIAS_V3_REL_GOALS)):
-	@$(ALIAS_V3_LOCKED_MAKE) $(ALIAS_V3_REL_GOALS)
-$(wordlist 2,$(words $(ALIAS_V3_REL_GOALS)),$(ALIAS_V3_REL_GOALS)): $(firstword $(ALIAS_V3_REL_GOALS)) ;
+	@$(eval ALIAS_V3_REL_RAN := 1)$(ALIAS_V3_LOCKED_MAKE) $(ALIAS_V3_REL_GOALS)
+$(wordlist 2,$(words $(ALIAS_V3_REL_GOALS)),$(ALIAS_V3_REL_GOALS)): $(firstword $(ALIAS_V3_REL_GOALS))
+	@$(if $(ALIAS_V3_REL_RAN),:,echo "$@: not made: it runs in the make of $(firstword $(ALIAS_V3_REL_GOALS)), which this make did not run (make -o?)" >&2; exit 1)
 endif
 $(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) firmware

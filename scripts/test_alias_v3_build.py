@@ -1963,6 +1963,21 @@ class AliasV3BuildTest(unittest.TestCase):
                 self.assertLess(t[mark], t[rel + ".json"], "provenance-one published before the goal before it")
                 self.assertLess(t[rel + ".suit-tbs"], t[rel + ".tbs"], "image-tbs signed before suit-tbs")
 
+    def test_a_skipped_first_release_goal_fails_the_others(self):
+        # Review #1688: only the first v3 release goal asked for has a
+        # recipe; with `-o suit-tbs suit-tbs image-tbs` make took suit-tbs
+        # as made, and image-tbs reported success without a .tbs. A goal
+        # whose make did not run fails.
+        v = "ALIAS_UCCS_V3=1"
+        rel = self._release(v)
+        if os.path.exists(rel + ".tbs"):
+            os.remove(rel + ".tbs")
+        p = self._make("-o", "suit-tbs", "suit-tbs", "image-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                       "SOURCE_COMMIT=" + "1" * 40, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("image-tbs: not made", p.stderr)
+        self.assertFalse(os.path.exists(rel + ".tbs"))
+
     def test_v3_release_goals_are_asked_for_together(self):
         # Review #1686: under ALIAS_UCCS_V3=1 the release goals run in one
         # locked make, so a goal asked for between two of them would run
