@@ -32,11 +32,11 @@ and test that proves it, or why it is open. Audited 2026-11-13.
 | `tfwprov --bake-netblock --dhcp` does the same | `sdk/go/cmd/tfwprov/netblock_test.go` `TestNetblockDHCPIsTheFlagAndNoAddress`, `TestNetblockDHCPRefusesAStaticAddressBesideIt` |
 | Until the shields' MACs are supplied, a locally administered MAC derived from the DeviceID | `sdk/go/netcfg.go` `DerivedMAC`; `sdk/go/netcfg_test.go` `TestDerivedMACIsPinned`, `TestDerivedAndStickerMACsAreAccepted`. The shields' own MAC values: open, the owner's to supply |
 | Reference boards: the Nano with a W5100 shield, the Mega 2560 with the Ethernet shield | `ETH_CHIP ?= w5100` in both boards' `profile.mk`; the board runs: open, bench |
-| The Mega enrols on the soft DICE root; the Nano only with an element | `BOARD_TIERS` in `boards/atmega2560/profile.mk` (`CRYPTO ?= auto`) and `boards/atmega328p/profile.mk` (`atecc608a`, `BOARD_REFUSED_TIERS := soft`); the enrolment run: open, bench |
+| The Mega enrols on the soft DICE root; the Nano only with an element | `BOARD_TIERS` in `boards/atmega2560/profile.mk` (`CRYPTO ?= auto`) and `boards/atmega328p/profile.mk` (`atecc608a`, `BOARD_REFUSED_TIERS := soft auto`); the enrolment run: open, bench |
 | The ATECC608C element tier runs once the owner wires it | open: the owner's wiring; nothing waits on it |
-| `ETH=1` is the ATmega2560 default; the shieldless Mega is an explicit `ETH=0` row | `ETH ?= 1` and `BOARD_ROWS` (`soft:ETH=0 atecc608a:ETH=0 auto:ETH=0 optiga:ETH=1 optiga:ETH=0 auto:ETH=1,DHCP=1`) in `boards/atmega2560/profile.mk` (the three `ETH=0` rows are the shieldless Mega; the optiga rows and `auto:ETH=1,DHCP=1` are measurements, `profile.mk` lines 74-80), built by `make firmware-matrix` and `make board-sweep` |
-| The soft-crypto 328P Ethernet node is withdrawn; no 328P row builds Ethernet | `boards/atmega328p/profile.mk`: no `BOARD_ROWS`, `BOARD_TIERS := atecc608a`, `BOARD_REFUSED_TIERS := soft` |
-| The 328P element image is over its flash and RAM budgets with `ETH=1` (W5100) | [engineering.md, Flash and RAM](engineering.md#flash-and-ram): 21 612 / 16 384 bytes of flash and 1 121 / 1 024 of RAM, measured with avr-gcc 14.2.0 on main 48d85486 (folded from `row/eth-dhcp-size`); the figure the row once quoted, 18 036, predates that measurement |
+| `ETH=1` is the ATmega2560 default; the shieldless Mega is an explicit `ETH=0` row | `ETH ?= 1` and `BOARD_ROWS` (`soft:ETH=0 atecc608a:ETH=0 auto:ETH=0 optiga:ETH=1 optiga:ETH=0 auto:ETH=1,DHCP=1`) in `boards/atmega2560/profile.mk` (the three `ETH=0` rows are the shieldless Mega; the optiga rows and `auto:ETH=1,DHCP=1` are measurements, `profile.mk` lines 51-52), built by `make firmware-matrix` and `make board-sweep` |
+| The soft-crypto 328P Ethernet node is withdrawn; no 328P row builds Ethernet | Withdrawn: `boards/atmega328p/profile.mk` has `BOARD_TIERS := atecc608a` and `BOARD_REFUSED_TIERS := soft auto`, so no soft-crypto 328P image builds. Not what main does: the same file has `BOARD_ROWS := atecc608a:ETH=1 atecc608a:ETH=1,ETH_CHIP=w5500`, so `make firmware-matrix` builds the 328P element tier with Ethernet on either chip |
+| The 328P element image is over its flash and RAM budgets with `ETH=1` (W5100) | [engineering.md, Flash and RAM](engineering.md#flash-and-ram): 21 612 / 16 384 bytes of flash and 1 121 / 1 024 of RAM, measured with avr-gcc 14.2.0 on main 48d85486. Main's budget is no longer 16 384: `boards/atmega328p/profile.mk` sets `FLASH_BUDGET := 28672` (the application region below tfw-boot) and `RAM_BUDGET := 1024`, and its `BOARD_ROWS` size-check the `ETH=1` element images against them |
 | `sdk/go` gains a TCP transport beside serial | `sdk/go/tcp.go`; `sdk/go/tcp_test.go` `TestAcceptReturnsAWorkingDeviceWithoutWaitingForBoot` and the rest of the file |
 | Serial or network chosen at build time by object list, never `#if` in logic | `mk/firmware.mk` links `link_eth.c` or `link_serial.c` (both define `tfw/link.h`); `TFW_FEATURE_ETHERNET` is used only as a value (`include/tfw/board.h`), never in an `#if` |
 | Seam: go-trusted-platform's device-facing endpoint accepts these connections | open: go-trusted-platform's side, that repository's |
@@ -65,8 +65,8 @@ reads the same with either.
 | Mega (ATmega2560) | USB serial; Ethernet on the bench network | W5100 (probed, [docs/development/wiznet-probe.md](../development/wiznet-probe.md)) | Not fitted (ordered) | Software (`CRYPTO=soft`; `ETH=1` is the 2560's default since item 48) | Now: everything below except the element tier and enrolment. |
 | Mega (ATmega2560) | USB serial; Ethernet on the bench network | W5100 (probed) | Fitted: Click SDA to D20, SCL to D21 | Element (`CRYPTO=atecc608a`, `ETH=1` by default) | The day the ATECC608C (MIKROE-6774 Click board) arrives: the element tier and device-attest-01 enrolment. Optional: the soft DICE root is the default and the element is never required. |
 | Mega (ATmega2560) | USB serial only | None used: W5100 fitted in [the 10-15 first pass](#the-mega-run-2026-10-15), no shield in [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) and [train/ota75e](#the-bench-mega-on-trainota75e-2026-10-16) | Not used by this tier; did not answer in [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) | Software, serial only: the shieldless bench Mega, its own row (`CRYPTO=soft ETH=0`, item 48; before it, `ETH=0` was the default) | Run in [the 10-15 first pass](#the-mega-run-2026-10-15), [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) and [train/ota75e](#the-bench-mega-on-trainota75e-2026-10-16): built, size-checked, flashed with `make flash`, and `make hw-test`'s whole cross-implementation suite over serial, each a pass. In fd7a696 and train/ota75e: `0x000`–`0x0FF` read back unchanged across the flash, and the `OTA_*` commands and `tfwctl ota-stage`/`ota-status` answer "unknown command", as an image linking `ota_stage_none.c` does. No TCP item applies. |
-| Nano (ATmega328P) | USB serial; Ethernet on the bench network | W5100 expected; not probed (no serial bootloader answers; Optiboot goes in by ISP first) | Fitted: Click SDA to A4, SCL to A5 | Element (`CRYPTO=atecc608a ETH=1`) | Not a row: no 328P row builds Ethernet now. Owner ruling 2026-10-17 made the 328P element-only and withdrew the soft-crypto Ethernet node (`CRYPTO=soft ETH=1 OTA_STAGE=0`, item 48), and the element tier with `ETH=1` measures 21 612 / 16 384 bytes of flash (5 228 over) and 1 121 / 1 024 of RAM (97 over) ([engineering.md, Flash and RAM](engineering.md#flash-and-ram); [the options](adr-wire-protocol-over-w5x00.md#the-328p-budget)). |
-| Nano (ATmega328P) | USB serial only | None | Fitted: Click SDA to A4, SCL to A5 | Element, serial only (`CRYPTO=atecc608a`, no `ETH`), the 328P's one row | No TCP item applies. Not run. It waits, as the Nano's other work does, for Optiboot to go in by ISP first ([the Nano's page](../development/bench/nano.md)). |
+| Nano (ATmega328P) | USB serial; Ethernet on the bench network | W5100 expected; not probed (no serial bootloader answers; Optiboot goes in by ISP first) | Fitted: Click SDA to A4, SCL to A5 | Element (`CRYPTO=atecc608a ETH=1`) | Built, not run. `BOARD_ROWS` in `boards/atmega328p/profile.mk` builds the element tier with `ETH=1` on the W5100 and on the W5500 (`ETH_CHIP=w5500`), each size-checked against `FLASH_BUDGET` (28 672) and `RAM_BUDGET` (1 024). The soft-crypto Ethernet node is refused (`BOARD_REFUSED_TIERS := soft auto`). The board run waits for Optiboot to go in by ISP first ([the Nano's page](../development/bench/nano.md)). |
+| Nano (ATmega328P) | USB serial only | None | Fitted: Click SDA to A4, SCL to A5 | Element, serial only (`CRYPTO=atecc608a`, `ETH ?= 0` in `mk/firmware.mk`), the 328P's default image | No TCP item applies. Not run. It waits, as the Nano's other work does, for Optiboot to go in by ISP first ([the Nano's page](../development/bench/nano.md)). |
 | ATmega32U4, ATtiny85 | — | None | — | — | Covered by the simulator. |
 
 ## What is tested now, on each board
@@ -403,7 +403,7 @@ no fuse, lock or boot-section access. Main had moved on since
 margin and the Mega's network block record (#102), and the simavr store row,
 with trial, confirm and rollback (#109). The ATECC608C does not answer, so no
 boot row ran. The toolchain is [the probe's](../development/wiznet-probe.md#toolchain),
-unpacked under `$HOME/avr`, behind an `avrdude` wrapper that refused `-e`,
+unpacked under `<toolchain-dir>`, behind an `avrdude` wrapper that refused `-e`,
 `usbasp`, any fuse or lock argument and terminal mode.
 
 | Image | Flash / RAM | SHA-256 of the `.hex` |
@@ -453,16 +453,11 @@ Against the docs:
   received count. It does not say what an image without the stager answers.
   That answer is status 4 and exit 1, which [the stager](../ota/architecture.md#the-application-stager-75)
   predicts. This is a gap in cli.md, not a contradiction.
-- **Finding:** [the OTA user guide](../ota/user.md) still says "`tfwctl` has no
-  OTA verb; the steps use `sdk/go`". [The secure-boot user guide](../secure-boot/user.md)
-  says the same twice, under "Install the application under tfw-boot" and
-  "Update the application". All three predate the train's verbs.
-- **Finding:** no trailer v1 tool exists. [The secure-boot user guide](../secure-boot/user.md#install-the-application-under-tfw-boot)
-  says `make firmware` writes no trailer and the tree holds no tool that stamps
-  one. So both images were made by a throwaway script outside the repository,
-  laid out as `simImage` in `sdk/go/cmd/tfwctl/ota_stage_test.go` lays them out.
-  On this board the device never reads the trailer, so the test does not depend
-  on it.
+- The trailer v1 images were made by a throwaway script outside the
+  repository, laid out as `simImage` in `sdk/go/cmd/tfwctl/ota_stage_test.go`
+  lays them out. On this board the device never reads the trailer, so the test
+  does not depend on it. Main now has `make image-seal` (`mk/suit.mk`), which
+  lays out the signed trailer.
 
 ## The bench Mega on main ec135de, 2026-10-16
 
@@ -575,8 +570,8 @@ flashes the 2560 serial image that does, sends it `OTA_INFO`, `OTA_CONFIRM` and
 `OTA_ACTIVATE`, runs the suite on it, and puts the soft image back.
 
 **The image.** `ota_ctl.c` links only where the board has `BOOT_AB` and the
-image stages (`mk/firmware.mk:320`), and a serial image stages only when asked
-(`mk/firmware.mk:230`). On the 2560 (`BOOT_AB := 1`, `boards/atmega2560/profile.mk:58`)
+image stages (`OTACTL_SRCS` in `mk/firmware.mk`), and a serial image stages only when asked
+(the `OTA_STAGE ?=` default in `mk/firmware.mk` follows `ETH` on a board with a store). On the 2560 (`BOOT_AB := 1` in `boards/atmega2560/profile.mk`)
 that is:
 
 ```
@@ -589,19 +584,19 @@ make firmware BOARD=atmega2560 CRYPTO=soft ETH=0 OTA_STAGE=1
 
 It links `ota_ctl.o`, `ota_activate.o`, `ota_stage.o`, `ota_trial.o`,
 `ota_floor_eeprom.o`, `ota_prev_none.o` and the `spi_nor.o` store driver
-(`OTA_STORE := spi_nor`, `boards/atmega2560/profile.mk:55`). The bench has no
+(`OTA_STORE := spi_nor` in `boards/atmega2560/profile.mk`). The bench has no
 SPI NOR store and no tfw-boot. Neither stops the image: `tfw_stage_init`
-discards the store's init status (`src/core/ota_stage.c:129`), and the
+discards the store's init status (`src/core/ota_stage.c`, `tfw_stage_init`), and the
 application is flashed at `0x00000` through the stock bootloader as the soft
 image is. What the bench lacks decides only which answers can be checked: no
 store means no staged image, and no tfw-boot means no `TRIAL` and no handoff.
 
 **#133's PREV restore cannot run on any 2560 image.** The 2560 falls back to
 its other slot, so every 2560 stager links `ota_prev_none.c`, not `ota_prev.c`
-(`mk/firmware.mk:241`). PREV is the 328P's and the 32U4's, and is not
+(`STAGE_SRCS` in `mk/firmware.mk`). PREV is the 328P's and the 32U4's, and is not
 testable on this bench board.
 
-`tfwctl` has no `ota-info` or `ota-confirm`, so the commands went through
+`tfwctl` at 99fee93 had no `ota-info` or `ota-confirm` (main has both), so the commands went through
 `sdk/go`'s `OTAInfo`, `OTAConfirm`, `OTAActivate` and `OTAStatus`, from a
 program kept outside the repository. `OTA_INFO`'s reply against
 [decision 8](../ota/adr-ota-image-format-and-trust.md#8-wire-commands--accepted-status-code-rbac-ethernet-proposed-ids-and-layouts):
