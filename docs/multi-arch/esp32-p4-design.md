@@ -1,6 +1,7 @@
 # ESP32-P4 port: design
 
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Design status: PROPOSED. Issue: [#48](../../../../issues/48). ADR:
 [`adr-esp-idf-integration.md`](adr-esp-idf-integration.md) ([#16](../../../../issues/16)).

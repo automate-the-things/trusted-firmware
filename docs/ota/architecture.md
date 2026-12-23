@@ -1,6 +1,7 @@
 # OTA — architecture
 
 > **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED where the ADR's decisions are ACCEPTED; PROPOSED
 where they are. Issue: #52. The SPEC row `ota` is `in progress`.

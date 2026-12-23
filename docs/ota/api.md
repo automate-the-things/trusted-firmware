@@ -1,6 +1,7 @@
 # OTA — API
 
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 What is on the wire and in `sdk/go` on main (issues #75, #52, #48). The frames,
 the other commands and the vectors are those of

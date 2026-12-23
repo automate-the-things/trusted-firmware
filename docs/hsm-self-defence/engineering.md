@@ -1,6 +1,7 @@
 # HSM self-defence: engineering
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `hsm-self-defence` (#50) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 The implementation contract and the test plan. Slices 1 to 4 are on main and
 their tables met (marked **Met**); the board level is not. Nothing here names

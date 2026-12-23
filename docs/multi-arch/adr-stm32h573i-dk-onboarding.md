@@ -1,6 +1,7 @@
 # ADR: onboarding the STM32H573I-DK
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, documentation only · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: PROPOSED. Issue: #126. SPEC row: `stm32h5` (in progress).
 Related: #14

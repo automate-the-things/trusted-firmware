@@ -1,6 +1,7 @@
 # ADR: onboarding the Raspberry Pi Pico 2 W (RP2350)
 
 > **Status: NORMATIVE** · Scope: trusted-firmware only · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: PROPOSED. Issue: #128. SPEC rows: `rp2350` (in progress),
 `cortex-m` (in progress). Related: ADR #14

@@ -1,6 +1,7 @@
 # HSM self-defence
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, the M7 enforcement and the signature check of SPEC row `hsm-self-defence` ([#50](../../../../issues/50)) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Row status: in progress, in part on main.
 

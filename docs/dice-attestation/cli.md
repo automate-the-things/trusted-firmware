@@ -1,6 +1,7 @@
 # DICE attestation — CLI
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 ## `tfwctl attest` and `tfwctl attest-cert`
 

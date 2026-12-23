@@ -1,6 +1,7 @@
 # ADR: onboarding the NXP EdgeLock SE052F
 
 > **Status: NORMATIVE** · Scope: trusted-firmware (the on-device driver only); go-enclave (the host-side backend, its row `se052f-secure-element`, named, not designed) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 Decision status: PROPOSED. Issue: none yet. SPEC row: `secure-element-se05x`
 (future). Related: [`architecture.md`](architecture.md) §6,
