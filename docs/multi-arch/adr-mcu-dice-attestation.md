@@ -13,7 +13,7 @@ pages [`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md),
 [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md),
 [`../boards/esp32p4-poe.md`](../boards/esp32p4-poe.md).
 
-The `stm32h5`, `nrf54l15` and `esp32-p4` rows in [`../SPEC.md`](../SPEC.md)
+The `stm32h5` and `esp32-p4` rows in [`../SPEC.md`](../SPEC.md)
 cite this ADR. Slices (a) to (c) below are built and tested in simulation and
 on the host; none of them has run on a board ("Implementation slices").
 
