@@ -544,7 +544,7 @@ $(BOOT_TEST_DIR)/test_boot_rp2350_flash: boot/hal/cortex-m/rp2350/test/test_boot
         boot/hal/cortex-m/rp2350/rp_flash.c boot/hal/cortex-m/rp2350/boot_flash.c \
         src/core/secure_zero.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_RP2350_CFLAGS) -Iboot/hal/cortex-m/rp2350 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-# The MCXN947's flash writes (row mcxn947), boot/hal/cortex-m/mcxn94x/mcxn_flash.c, over a model of the boot ROM's flash driver in place of the ROM's: the test is the driver, so boot_flash.c, which finds the ROM's, is not here.
+# The MCXN947's flash writes (row mcxn947), boot/hal/cortex-m/mcxn94x/mcxn_flash.c, over a model of the boot ROM's flash driver in place of the ROM's: the test is the driver, so boot_flash.c, which finds the ROM's, is not here: mk/host.mk's test_mcxn_boot_flash has it.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_mcxn_flash $(BOOT_TEST_DIR)/test_mcxn_uart
 $(BOOT_TEST_DIR)/test_mcxn_flash: boot/hal/cortex-m/mcxn94x/test/test_mcxn_flash.c \
         boot/hal/cortex-m/mcxn94x/mcxn_flash.c src/core/secure_zero.c \

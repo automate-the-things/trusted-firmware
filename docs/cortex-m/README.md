@@ -597,7 +597,12 @@ given on the command line and never written into the repository:
 2. `make flash` and `make boot-flash`, with the same `BOARD` and
    `CM_PROBE_SERIAL`, refuse to write while no whole record of that board and
    probe exists. Each converts the image to binary, writes it and reads it back
-   to compare.
+   to compare. `make boot-flash` refuses an image that leaves the boot region.
+   On `stm32h573i-dk` and `frdm-mcxn947`, `make bench-flash` writes the whole
+   signed set `make cortex-m-dk-image` packed, under the same checks:
+   `bench.hex`, or the HEX `BENCH_FLASH_HEX` names. It is one image from the
+   flash base to the set's last byte, so what the set does not name below
+   that byte is left erased.
 3. `make board-restore BOARD=<board> CM_PROBE_SERIAL=<serial>
    BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` checks the record's
    length and hash, writes it at the flash base and reads it back to compare.
