@@ -6,7 +6,8 @@
 > · Last verified: 2026-10-16 for the build selection (Drivers, Transport per
 > image), the Ethernet link and its allow-list, and the `sdk/go` listener,
 > checked against `mk/firmware.mk`, `src/proto/link_eth.c`, `src/net/`,
-> `sdk/go/tcp.go` and `sdk/go/tfwsim/ethernet_test.go`; 2026-10-15 for the rest
+> `sdk/go/tcp.go` and `sdk/go/tfwsim/ethernet.go` (its tests are in
+> `sdk/go/tfwsim/fake_test.go`); 2026-10-15 for the rest
 >
 > 2026-10-16: decision 2's table brought in line with the code
 > (`tfw_link_admits`, `src/proto/link_eth.c`): the four `OTA_*` ids, which the

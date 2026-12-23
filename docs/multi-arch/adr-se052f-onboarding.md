@@ -8,16 +8,16 @@
 > [`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md) (#14),
 > [`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md) (#15),
 > [`../development/bench/se052f.md`](../development/bench/se052f.md) ·
-> Last verified: 2026-12-10
+> Last verified: 2026-12-23
 >
-> Documentation only. Owner ruling 2026-10-17 05:51Z, queue item 26: each
+> Documentation only. Owner ruling, queue item 26: each
 > arrived board gets one docs-only onboarding ADR. This ADR changes no code, no
 > `mk/` file, no board profile and no wire vector, names no command id and no
 > status code, and decides nothing the owner has not ruled: every choice is an
 > open question below.
 >
 > Written against the documents pinned in
-> [`../reference/README.md`](../reference/README.md), read 2026-11-12: the
+> [`../reference/README.md`](../reference/README.md): the
 > SE052 data sheet, Rev. 1.5 (the SE052F is its FIPS variant), and AN14277,
 > *SE052 Configuration Details*, Rev. 1.0. Not read: AN12543, the IoT applet
 > APDU specification AN14277 names for the SE052F, and UM11225, both behind
@@ -258,8 +258,8 @@ None is decided here.
 ## Requirements
 
 Audit of the SPEC row `secure-element-se05x` (`../SPEC.md`, the row's
-description cell), requirement by requirement, against main on 2026-11-16
-(#504). The row is `future`: nothing of the tier is written, and this section
+description cell), requirement by requirement, against main. The row is
+`future`: nothing of the tier is written, and this section
 changes no status. "Not started" means no file on main; a code or test cell
 names only a path that exists on main, or "none".
 
