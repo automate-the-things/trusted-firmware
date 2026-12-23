@@ -1798,7 +1798,7 @@ class AliasV3BuildTest(unittest.TestCase):
         directory, or a temporary file of provenance-one's beside the
         release files: none outlives a make, whatever its result."""
         names = glob.glob(os.path.join(fw, "*.sign-*"))
-        for kind in ("bin", "json", "pub", "src"):
+        for kind in ("bin", "json", "pub", "src", "stage"):
             names += glob.glob(rel + "." + kind + ".*")
         return names
 
@@ -2004,6 +2004,23 @@ class AliasV3BuildTest(unittest.TestCase):
                     self.assertEqual(b'{"old": 1}\n', f.read())
                 with open(rel + ".bin", "rb") as f:
                     self.assertEqual(b"old image\n", f.read())
+
+    def test_a_staging_allocation_that_fails_leaves_nothing(self):
+        # Review #1688: provenance-one set its cleanup after four mktemp
+        # calls, so one that failed left the earlier temporaries beside the
+        # release. Its files are staged in one directory, whose removal is
+        # set the moment it is made.
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                fw = self._make("firmware-dir", _BOARD, v).stdout.strip()
+                self._make("firmware", _BOARD, v)
+                for kinds in ("pub|src", "stage"):
+                    env = self._shim("mktemp", "for a; do case \"$a\" in %s) exit 1;; esac; done\n"
+                                     "exec \"$REAL\" \"$@\"" % "|".join("*.%s.*" % k for k in kinds.split("|")))
+                    self._make("provenance-one", _BOARD, v, "SOURCE_COMMIT=" + "1" * 40, ok=False, env=env)
+                    self.assertEqual([], self._leftovers(fw, rel), kinds)
 
     def test_v3_release_goals_are_asked_for_together(self):
         # Review #1686: under ALIAS_UCCS_V3=1 the release goals run in one

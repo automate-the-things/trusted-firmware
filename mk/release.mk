@@ -130,8 +130,9 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# slot size-check holds the HEX to (less the boot trailer where tfw-boot
 	@# boots the image, review #1682), and the check below holds image_len to
 	@# it, because a device's measurement covers application flash only.
-	@# The .bin and the manifest are written to temporary files beside their
-	@# names, and published only after every reading succeeded (review #1661),
+	@# The .bin and the manifest are written to temporary files in one directory
+	@# beside their names, whose removal is set the moment it is made (review
+	@# #1688), and published only after every reading succeeded (review #1661),
 	@# each digest held to 64 hex digits first: a failed reading leaves the
 	@# pair it found, never a new .bin beside an old manifest, nor half a
 	@# manifest, nor an empty digest field.
@@ -175,8 +176,8 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# file changed while they were made and the HEX is not older than the
 	@# ELF (one build's make writes the HEX after the ELF it converts).
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
-	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); tp=$$(mktemp "$$rel.pub.XXXXXX"); src=$$(mktemp -d "$$rel.src.XXXXXX"); \
-	 trap 'rm -f "$$tb" "$$tj" "$$tp"; rm -rf "$$src"' EXIT; \
+	 t=$$(mktemp -d "$$rel.stage.XXXXXX"); trap 'rm -rf "$$t"' EXIT; \
+	 tb=$$t/bin; tj=$$t/json; tp=$$t/pub; src=$$t/src; mkdir "$$src"; \
 	 st() { stat -L -c '%d:%i:%s:%y:%z' -- "$$1"; }; \
 	 e0=$$(st $(TARGET).elf) && h0=$$(st $(TARGET).hex) || { echo "provenance: cannot read $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
 	 cp -- $(TARGET).elf "$$src/$(notdir $(TARGET)).elf" && cp -- $(TARGET).hex "$$src/$(notdir $(TARGET)).hex" || { echo "provenance: cannot copy $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
