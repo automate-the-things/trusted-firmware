@@ -11,14 +11,14 @@ module github.com/jeremyhahn/trusted-firmware/xkms
 
 go 1.27.5
 
-// The versions below are the module graph go-xkms v0.70.16-alpha resolved, with
-// go-qrdb and go-qrdb/sdk/go v0.59.24-alpha and go-quicraft v1.0.34-alpha named. They
+// The versions below are the module graph go-xkms v0.70.17-alpha resolved, with
+// go-qrdb and go-qrdb/sdk/go v0.59.24-alpha and go-quicraft v1.0.38-alpha named. They
 // are listed here so the graph is pruned (every module's go.mod is not needed
 // to build), which is what lets this module build from a populated module cache
 // with GOPROXY=off.
 require (
 	github.com/gorilla/mux v1.8.1
-	github.com/jeremyhahn/go-xkms v0.70.16-alpha
+	github.com/jeremyhahn/go-xkms v0.70.17-alpha
 	github.com/jeremyhahn/trusted-firmware/sdk/go v0.5.2-alpha
 	github.com/stretchr/testify v1.12.1
 )
@@ -139,9 +139,9 @@ require (
 	github.com/jeremyhahn/go-objstore v0.9.2-alpha // indirect
 	github.com/jeremyhahn/go-qrdb v0.59.24-alpha // indirect
 	github.com/jeremyhahn/go-qrdb/sdk/go v0.59.24-alpha // indirect
-	github.com/jeremyhahn/go-quicraft v1.0.34-alpha // indirect
+	github.com/jeremyhahn/go-quicraft v1.0.38-alpha // indirect
 	github.com/jeremyhahn/go-truststrap v0.7.1-alpha // indirect
-	github.com/jeremyhahn/go-xkms/sdk/go v0.70.16-alpha // indirect
+	github.com/jeremyhahn/go-xkms/sdk/go v0.70.17-alpha // indirect
 	github.com/jeroenrinzema/psql-wire v0.20.0 // indirect
 	github.com/jmespath/go-jmespath v0.4.0 // indirect
 	github.com/kevinburke/ssh_config v1.6.0 // indirect
@@ -196,7 +196,7 @@ require (
 	github.com/tinylib/msgp v1.6.5 // indirect
 	github.com/transparency-dev/merkle v0.0.2 // indirect
 	github.com/veraison/corim v1.1.2 // indirect
-	github.com/veraison/eat v0.0.0-20210331113810-3da8a4dd42ff // indirect; held: v0.0.0-20261203174121-e84378138613 makes eat.UEID a struct, and veraison/corim v1.1.2 (its latest, which go-xkms v0.70.16-alpha requires) still converts it to and from []byte in comid/ueid.go; it moves when corim does
+	github.com/veraison/eat v0.0.0-20210331113810-3da8a4dd42ff // indirect; held: v0.0.0-20261203174121-e84378138613 makes eat.UEID a struct, and veraison/corim v1.1.2 (its latest, which go-xkms v0.70.17-alpha requires) still converts it to and from []byte in comid/ueid.go; it moves when corim does
 	github.com/veraison/go-cose v1.3.0 // indirect
 	github.com/veraison/swid v1.1.1-0.20230911094910-8ffdd07a22ca // indirect
 	github.com/viterin/partial v1.1.0 // indirect
