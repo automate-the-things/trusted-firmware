@@ -297,11 +297,22 @@ static void test_the_click_element_does_not_collide_with_the_ethernet_shield(voi
     }
 }
 
+/*
+ * The element tier with ETH=1 fits the 1 024-byte RAM budget only with these
+ * rings (#55 Q1): board_profile.h says why neither loses a byte.
+ */
+static void test_the_uart_rings_are_the_ones_the_ram_budget_assumes(void)
+{
+    TEST_ASSERT_EQUAL_UINT8(32u, TFW_UART_RX_RING);
+    TEST_ASSERT_EQUAL_UINT8(16u, TFW_UART_TX_RING);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_the_click_element_is_on_the_twi_pins_at_0x36);
     RUN_TEST(test_the_click_element_does_not_collide_with_the_ethernet_shield);
+    RUN_TEST(test_the_uart_rings_are_the_ones_the_ram_budget_assumes);
     RUN_TEST(test_digital_0_through_7_map_to_port_d);
     RUN_TEST(test_digital_8_through_13_map_to_port_b);
     RUN_TEST(test_analog_0_through_5_map_to_port_c);

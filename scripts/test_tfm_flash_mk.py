@@ -241,6 +241,81 @@ class HwTestTfmWiring(unittest.TestCase):
         out = self.run_n(f"BOARD={BOARD}")
         self.assertIn('[ "0" = 1 ]', out)
 
+    def test_hw_tfm_forwards_the_application_reference(self):
+        ref = "5a" * 32
+        rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1",
+                                         f"APP_REFERENCE={ref}")
+        self.assertEqual(rc, 0, err)
+        # Both go test runs, the SDK's and the TF-M wire test, see it in the
+        # environment, as the value and nothing else.
+        self.assertEqual(seen, [ref, ref])
+
+    def test_hw_tfm_refuses_a_malformed_application_reference(self):
+        for ref, why in (("5a" * 31, "62 hex digits, not 64"), ("5a" * 33, "66 hex digits, not 64"),
+                         ("zz" * 32, "is not hex")):
+            with self.subTest(ref=ref):
+                rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}",
+                                                 "HW_TFM=1", f"APP_REFERENCE={ref}")
+                self.assertNotEqual(rc, 0)
+                self.assertIn(why, err)
+                self.assertEqual(seen, [], "the board run started on a malformed reference")
+
+
+def run_with_fake_go(target, *args):
+    """Run make target with GO as a script recording TFW_HW_APP_REFERENCE per call: (rc, values seen, stderr)."""
+    with tempfile.TemporaryDirectory() as tmp:
+        seen = Path(tmp, "seen")
+        seen.touch()
+        fake = Path(tmp, "go")
+        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$TFW_HW_APP_REFERENCE\" >> '{seen}'\n")
+        fake.chmod(0o755)
+        r = subprocess.run(["make", "-s", "--no-print-directory", target, f"GO={fake}",
+                            f"HW_ENROLL_RECORDS={tmp}/records", *args],
+                           cwd=REPO, capture_output=True, text=True, timeout=120)
+        return r.returncode, seen.read_text().splitlines(), r.stderr
+
+
+class AppReferenceIsData(unittest.TestCase):
+    """APP_REFERENCE comes from a provisioning record: it reaches no shell as syntax (#1605)."""
+
+    PAYLOADS = ("$(touch {mark})", "`touch {mark}`", "'; touch {mark}; '", '"; touch {mark}; "',
+                "$(shell touch {mark})", "5a' ] || touch {mark} || [ '")
+
+    def check(self, target, *args):
+        for payload in self.PAYLOADS:
+            with self.subTest(target=target, payload=payload), tempfile.TemporaryDirectory() as tmp:
+                mark = Path(tmp, "ran")
+                rc, seen, err = run_with_fake_go(target, *args, "APP_REFERENCE=" + payload.format(mark=mark))
+                self.assertFalse(mark.exists(), f"{target} executed text from APP_REFERENCE")
+                self.assertNotEqual(rc, 0)
+                self.assertIn("REFUSED. APP_REFERENCE", err)
+                self.assertEqual(seen, [], "the board run started on a malformed reference")
+
+    def test_hw_test(self):
+        self.check("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1")
+
+    def test_hw_enroll(self):
+        self.check("hw-enroll", "DEVICE=127.0.0.1:7020")
+
+    def test_hw_enroll_forwards_a_valid_reference(self):
+        ref = "A5" * 32
+        rc, seen, err = run_with_fake_go("hw-enroll", "DEVICE=127.0.0.1:7020", f"APP_REFERENCE={ref}")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen, [ref])
+
+    def test_hw_enroll_runs_without_a_reference(self):
+        # An external control plane (ACME_DIRECTORY) needs no local reference.
+        rc, seen, err = run_with_fake_go("hw-enroll", "DEVICE=127.0.0.1:7020", "ACME_DIRECTORY=https://example.com/acme")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen, [""])
+
+    def test_hw_tfm_refuses_without_an_application_reference(self):
+        r = subprocess.run(["make", "-s", "--no-print-directory", "hw-test", "GO=true", "PORT=tcp-listen:127.0.0.1:7020",
+                            f"BOARD={BOARD}", "HW_TFM=1", "APP_REFERENCE="],
+                           cwd=REPO, capture_output=True, text=True, timeout=120)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("APP_REFERENCE=<hex 32 bytes>", r.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -84,13 +84,36 @@ define optee-cache-check
 	   exit 1;; esac
 endef
 
-## optee-pin: print the pinned OP-TEE release tag (`make -s optee-pin`), CI's cache key for OPTEE_CACHE
+## optee-pin: print the pinned OP-TEE release tag (`make -s optee-pin`)
 optee-pin:
 	@echo $(OPTEE_RELEASE)
 
+## optee-stack-key: print the built stack's cache key (`make -s optee-stack-key`): the release and a hash of every pin and flag the stack build reads
+# CI caches OPTEE_CACHE after optee-tools and optee-qemu under this key, so a
+# change to any pin or flag misses and builds the stack again. The TAs and
+# tfw-ta-check are not in it: optee-qemu rebuilds them from the tree on every
+# run over a restored stack. The flags are hashed as written, not expanded, so
+# the key does not depend on where OPTEE_CACHE is.
+OPTEE_STACK_INPUTS = $(OPTEE_RELEASE) $(OPTEE_MANIFEST_URL) $(OPTEE_MANIFEST_COMMIT) $(OPTEE_MANIFEST_FILE) \
+                     $(OPTEE_GP_CORE_API) $(OPTEE_REPO_URL) $(OPTEE_REPO_TAG) $(OPTEE_REPO_COMMIT) \
+                     $(subst ',,$(value OPTEE_BUILD_FLAGS)) OPTEE_MOUNT=$(OPTEE_MOUNT) $(OPTEE_STACK_FORMAT)
+# Bumped when what a built stack records changes, so a cache of the older form misses: 2, OPTEE_BUILT holds the stack key (#1594);
+# 3, OPTEE_SYNCED holds it too, and the key holds the guest's mount point.
+OPTEE_STACK_FORMAT := stack-format-3
+OPTEE_STACK_KEY = $(OPTEE_RELEASE)-$(shell printf '%s' '$(OPTEE_STACK_INPUTS)' | sha256sum | cut -c1-12)
+optee-stack-key:
+	@echo '$(OPTEE_STACK_KEY)'
+
 ## optee-tools: check the host packages OP-TEE's build needs, fetch the pinned release and its toolchains into OPTEE_CACHE
+# A cached stack synced under another stack key (other pins or flags, the same release) is removed first: it syncs and builds afresh.
+# No marker is a fresh sync; a marker it cannot read is refused, never taken for the current key (#1603).
 optee-tools:
 	$(optee-cache-check)
+	@[ -e $(OPTEE_SYNCED) ] || [ -L $(OPTEE_SYNCED) ] || exit 0; k=$$(cat $(OPTEE_SYNCED)) || { \
+	   echo "$@: cannot read the sync marker $(OPTEE_SYNCED): remove it to sync afresh"; exit 1; }; \
+	[ "$$k" = '$(OPTEE_STACK_KEY)' ] || { \
+	   echo "$@: the stack in $(OPTEE_ROOT) is stack key '$$k', not this tree's $(OPTEE_STACK_KEY): removing it"; \
+	   rm -rf $(OPTEE_ROOT) $(OPTEE_REPO_DIR)/.tfw-fetched; }
 	@miss=0; \
 	for t in $(OPTEE_HOST_CMDS); do command -v $${t%%:*} >/dev/null || { \
 	   echo "$@: missing $${t%%:*}: install the Debian package $${t#*:}"; miss=1; }; done; \
@@ -117,7 +140,8 @@ define optee-tfw-build
 	   -C $(CURDIR)/optee/ta CROSS_COMPILE="$$cc" TA_DEV_KIT_DIR="$$kit" O=$(OPTEE_TFW)/ta; \
 	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES make --no-print-directory \
 	   -C $(CURDIR)/optee/vault CROSS_COMPILE="$$cc" TA_DEV_KIT_DIR="$$kit" \
-	   TFW_VAULT_DATA_SIZE=$(OPTEE_VAULT_DATA_SIZE) O=$(OPTEE_TFW)/vault; \
+	   TFW_VAULT_DATA_SIZE=$(OPTEE_VAULT_DATA_SIZE) TFW_VAULT_MAINT_LOGIN='$(TFW_VAULT_MAINT_LOGIN)' \
+	   TFW_VAULT_MAINT_UUID='$(TFW_VAULT_MAINT_UUID)' O=$(OPTEE_TFW)/vault; \
 	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL -u MAKEOVERRIDES make --no-print-directory \
 	   -C $(CURDIR)/optee/check CROSS_COMPILE="$$cc" TFW_VAULT_DATA_SIZE=$(OPTEE_VAULT_DATA_SIZE) \
 	   SYSROOT=$(OPTEE_STAGING) TEEC_EXPORT=$(OPTEE_STAGING)/usr O=$(OPTEE_TFW)/check; \
@@ -128,15 +152,68 @@ define optee-tfw-build
 	install -D -m 0755 $(OPTEE_TFW)/check/tfw-ta-check $(OPTEE_OVERLAY)/usr/bin/tfw-ta-check
 endef
 
+# A stamp of another key, or none, removes the TA and checker build outputs: make's timestamps alone may keep another tree's build.
+define optee-tfw-fresh
+	@[ "$$(cat $(OPTEE_PREBUILT_STAMP) 2>/dev/null)" = '$(OPTEE_TFW_KEY)' ] || rm -rf $(OPTEE_TFW)/ta $(OPTEE_TFW)/vault $(OPTEE_TFW)/check
+endef
+
 ## optee-qemu: build the pinned OP-TEE stack for QEMU virt (v8): TF-A, OP-TEE OS, Linux, Buildroot with xtest, and QEMU, the TA and tfw-ta-check in its root filesystem
 optee-qemu: optee-tools
+	$(optee-tfw-fresh)
+	@rm -f $(OPTEE_PREBUILT_STAMP)
 	@mkdir -p $(OPTEE_OVERLAY)
 	@$(OPTEE_MAKE) BR2_JLEVEL=$(OPTEE_JOBS) -j$(OPTEE_JOBS) all
 	$(optee-tfw-build)
 	@$(OPTEE_MAKE) BR2_JLEVEL=$(OPTEE_JOBS) -j$(OPTEE_JOBS) all
 	@ln -sf ../../out-br/images/rootfs.cpio.gz $(OPTEE_ROOT)/out/bin/rootfs.cpio.gz
-	@touch $(OPTEE_BUILT)
+	@echo '$(OPTEE_STACK_KEY)' > $(OPTEE_BUILT)
+	@echo '$(OPTEE_TFW_KEY)' > $(OPTEE_PREBUILT_STAMP)
 	@echo "optee-qemu: OP-TEE $(OPTEE_RELEASE) is built in $(OPTEE_ROOT)"
+
+# Build once per CI run (#1594): over a restored stack optee-qemu rebuilds only the root filesystem (the TAs and tfw-ta-check, OPTEE_OVERLAY).
+# The vault TA's maintenance identity (optee/vault/Makefile); optee-qemu builds the vault with these values, so the key holds them.
+TFW_VAULT_MAINT_LOGIN ?= 0
+TFW_VAULT_MAINT_UUID ?= 0
+# The key of what it built from: the stack's inputs, the vault heap, the maintenance identity and every file under optee/.
+# optee-qemu writes it to OPTEE_PREBUILT_STAMP when it finishes; pack refuses a stack whose stamp is not the current key.
+OPTEE_TFW_KEY = $(shell { printf '%s %s %s %s\n' '$(OPTEE_STACK_INPUTS)' '$(OPTEE_VAULT_DATA_SIZE)' \
+                    '$(TFW_VAULT_MAINT_LOGIN)' '$(TFW_VAULT_MAINT_UUID)'; \
+                  cd $(CURDIR) && find optee -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum; } | sha256sum | cut -c1-12)
+OPTEE_PREBUILT_STAMP = $(OPTEE_ROOT)/.tfw-prebuilt
+OPTEE_PREBUILT ?=
+# The payload of the tar, the one set of members unpack extracts: the stamp, the root filesystem and what optee-tfw-build installs.
+OPTEE_PREBUILT_FILES = .tfw-prebuilt out-br/images/rootfs.cpio.gz tfw/overlay/lib/optee_armtz/$(OPTEE_TA_UUID).ta \
+                       tfw/overlay/lib/optee_armtz/$(OPTEE_VAULT_UUID).ta tfw/overlay/usr/bin/tfw-ta-check
+
+## optee-qemu-pack: after optee-qemu, write to stdout a tar of what it rebuilt over the stack (the root filesystem, OPTEE_OVERLAY), with its stamp; refuses a stack optee-qemu did not build from this tree
+optee-qemu-pack:
+	@[ -f $(OPTEE_BUILT) ] || { echo "$@: no optee-qemu build in $(OPTEE_ROOT)" >&2; exit 1; }
+	@got=$$(cat $(OPTEE_PREBUILT_STAMP) 2>/dev/null); [ "$$got" = '$(OPTEE_TFW_KEY)' ] || { \
+	   echo "$@: the stack in $(OPTEE_ROOT) was built from key '$$got', not this tree's $(OPTEE_TFW_KEY): run optee-qemu" >&2; exit 1; }
+	@tar -C $(OPTEE_ROOT) -cf - $(OPTEE_PREBUILT_FILES)
+
+## optee-qemu-unpack: put OPTEE_PREBUILT, optee-qemu-pack's tar, over the restored stack, so the integration tests boot it with no optee-qemu; refuses a stack of other pins, a tar of other TA sources or one short of the payload
+# It stages the payload, refuses a member that is not a regular file (a symlink above all), drops the ready markers, moves each file in, and only then writes the markers back: a failure leaves no marker.
+# It removes the restored stack's TA and checker build outputs too: the stamp it installs vouches only for the payload, so a later optee-qemu rebuilds them from the tree (#1603).
+optee-qemu-unpack:
+	$(optee-cache-check)
+	@[ -f $(OPTEE_BUILT) ] || { echo "$@: no restored stack in $(OPTEE_ROOT)"; exit 1; }
+	@got=$$(cat $(OPTEE_BUILT)); [ "$$got" = '$(OPTEE_STACK_KEY)' ] || { \
+	   echo "$@: the stack in $(OPTEE_ROOT) is stack key '$$got', not this tree's $(OPTEE_STACK_KEY)"; exit 1; }
+	@[ -f '$(OPTEE_PREBUILT)' ] || { echo "$@: OPTEE_PREBUILT='$(OPTEE_PREBUILT)' is no file"; exit 1; }
+	@got=$$(tar -xOf '$(OPTEE_PREBUILT)' .tfw-prebuilt) && [ "$$got" = '$(OPTEE_TFW_KEY)' ] || { \
+	   echo "$@: $(OPTEE_PREBUILT) was built from key '$$got', not this tree's $(OPTEE_TFW_KEY)"; exit 1; }
+	@list=$$(tar -tf '$(OPTEE_PREBUILT)') || exit 1; for m in $(OPTEE_PREBUILT_FILES); do \
+	   printf '%s\n' "$$list" | grep -qxF "$$m" || { echo "$@: $(OPTEE_PREBUILT) holds no $$m"; exit 1; }; done
+	@set -e; t=$$(mktemp -d $(OPTEE_ROOT)/.tfw-unpack.XXXXXX); trap 'rm -rf "$$t"' EXIT; \
+	tar -C "$$t" -xf '$(abspath $(OPTEE_PREBUILT))' $(OPTEE_PREBUILT_FILES); \
+	for m in $(OPTEE_PREBUILT_FILES); do [ -f "$$t/$$m" ] && [ ! -L "$$t/$$m" ] || { \
+	   echo "$@: $(OPTEE_PREBUILT)'s $$m is not a regular file"; exit 1; }; done; \
+	rm -f $(OPTEE_PREBUILT_STAMP) $(OPTEE_BUILT); \
+	rm -rf $(OPTEE_TFW)/ta $(OPTEE_TFW)/vault $(OPTEE_TFW)/check; \
+	for m in $(filter-out .tfw-prebuilt,$(OPTEE_PREBUILT_FILES)); do mv -fT "$$t/$$m" "$(OPTEE_ROOT)/$$m"; done; \
+	echo '$(OPTEE_STACK_KEY)' > $(OPTEE_BUILT); mv -fT "$$t/.tfw-prebuilt" $(OPTEE_PREBUILT_STAMP)
+	@echo "$@: the optee-qemu build $(OPTEE_TFW_KEY) is in $(OPTEE_ROOT)"
 
 ## optee-run: boot the OP-TEE stack on QEMU virt headless, OPTEE_SHARE mounted, and exit with OPTEE_GUEST_CMD's status
 optee-run:
@@ -245,12 +322,12 @@ $(OPTEE_SYNCED): $(OPTEE_REPO_DIR)/.tfw-fetched
 	   gcc -fsyntax-only -x c -I$(OPTEE_ROOT)/optee_os/lib/libutee/include \
 	       -I$(OPTEE_ROOT)/optee_os/lib/libutils/ext/include - || { \
 	   echo "optee_os $(OPTEE_RELEASE) does not declare the GP Internal Core API $(OPTEE_GP_CORE_API)"; exit 1; }
-	@touch $@
+	@echo '$(OPTEE_STACK_KEY)' > $@
 
 # The toolchains the pinned build repository names, fetched by its own target.
 $(OPTEE_TOOLS): $(OPTEE_SYNCED)
 	@$(OPTEE_MAKE) toolchains
 	@touch $@
 
-.PHONY: optee-pin optee-tools optee-qemu optee-run integration-test-optee \
+.PHONY: optee-pin optee-stack-key optee-tools optee-qemu optee-qemu-pack optee-qemu-unpack optee-run integration-test-optee \
         integration-test-optee-xtest integration-test-optee-tachk

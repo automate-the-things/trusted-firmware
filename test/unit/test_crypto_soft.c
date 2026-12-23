@@ -207,6 +207,29 @@ static void test_sign_is_es256_and_verifies_under_the_public_key(void)
     TEST_ASSERT_TRUE(uECC_verify(pub, digest, 32u, sig, uECC_secp256r1()));
 }
 
+/* #55: id_p256.c keeps the public point; a second boot in the same process,
+ * on another UDS's handoff, answers its own point, which verifies its own
+ * signature, not the first boot's. */
+static void test_a_second_handoff_with_another_uds_has_its_own_public_key(void)
+{
+    uint8_t other_uds[32], first[64], pub[64], digest[32], sig[64];
+    uint8_t alg = TFW_ALG_NONE;
+
+    tfw_mock_boot_soft(TEST_UDS, TEST_CDI);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_pubkey(first));
+
+    for (uint8_t i = 0u; i < sizeof other_uds; i++) { other_uds[i] = (uint8_t)(0x80u + i); }
+    tfw_mock_boot_soft(other_uds, TEST_CDI);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_pubkey(pub));
+    TEST_ASSERT_FALSE(memcmp(first, pub, sizeof pub) == 0);
+    memset(digest, 0x42, sizeof digest);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_sign(digest, sig, &alg));
+    TEST_ASSERT_TRUE(uECC_verify(pub, digest, 32u, sig, uECC_secp256r1()));
+    TEST_ASSERT_FALSE(uECC_verify(first, digest, 32u, sig, uECC_secp256r1()));
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -221,5 +244,6 @@ int main(void)
     RUN_TEST(test_a_mismatched_tier_cdi_is_drained);
     RUN_TEST(test_a_software_handoff_with_the_zero_sentinel_refuses_even_with_a_local_uds);
     RUN_TEST(test_sign_is_es256_and_verifies_under_the_public_key);
+    RUN_TEST(test_a_second_handoff_with_another_uds_has_its_own_public_key);
     return UNITY_END();
 }

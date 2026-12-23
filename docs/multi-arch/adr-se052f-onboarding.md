@@ -8,7 +8,7 @@
 > [`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md) (#14),
 > [`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md) (#15),
 > [`../development/bench/se052f.md`](../development/bench/se052f.md) ·
-> Last verified: 2026-11-12
+> Last verified: 2026-12-10
 >
 > Documentation only. Owner ruling 2026-10-17 05:51Z, queue item 26: each
 > arrived board gets one docs-only onboarding ADR. This ADR changes no code, no

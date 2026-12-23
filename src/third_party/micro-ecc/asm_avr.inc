@@ -42,9 +42,9 @@ uECC_VLI_API void uECC_vli_clear(uECC_word_t *vli, wordcount_t num_words) {
         "1: \n\t"
         : "+x" (v)
         : [num] "r" (num_words)
-        :
+        : "memory" /* tfw: the stores through x */
     #if (uECC_MAX_WORDS != uECC_MIN_WORDS)
-          "r30", "r31", "cc"
+          , "r30", "r31", "cc"
     #endif
     );
 }
@@ -67,7 +67,7 @@ uECC_VLI_API void uECC_vli_set(uECC_word_t *dest, const uECC_word_t *src, wordco
         "1: \n\t"
         : "+x" (d), "+y" (src)
         : [num] "r" ((uint8_t)(num_words * 2))
-        : "r0"
+        : "r0", "memory" /* tfw: the loads through y, the stores through x */
     #if (uECC_MAX_WORDS != uECC_MIN_WORDS)
           , "r30", "r31", "cc"
     #endif
@@ -102,10 +102,10 @@ uECC_VLI_API void uECC_vli_rshift1(uECC_word_t *vli, wordcount_t num_words) {
         : "+x" (v)
     #if (uECC_MAX_WORDS != uECC_MIN_WORDS)
         : [num] "r" (num_words), [jump] "r" ((uint8_t)(3 * (num_words - 1)))
-        : "r0", "r30", "r31", "cc"
+        : "r0", "r30", "r31", "cc", "memory" /* tfw: the loads and stores through x */
     #else
         : [num] "r" (num_words)
-        : "r0", "cc"
+        : "r0", "cc", "memory"
     #endif
     );
 }
@@ -142,6 +142,8 @@ uECC_VLI_API uECC_word_t uECC_vli_add(uECC_word_t *result,
     #if (uECC_MAX_WORDS != uECC_MIN_WORDS)
         IJMP
         REPEATM(uECC_MAX_WORDS, ADD_RJPM_TABLE)
+    #else
+        "movw r30, %A[result] \n\t" /* tfw: one curve, no table: z = result here */
     #endif
 
         REPEATM(uECC_MAX_WORDS, ADD_RJPM_DEST)
@@ -152,7 +154,7 @@ uECC_VLI_API uECC_word_t uECC_vli_add(uECC_word_t *result,
         : "+x" (left), "+y" (right),
           [clb] "=&r" (carry), [rb] "=&r" (right_byte)
         : [result] "r" (r), [num] "r" ((uint8_t)(num_words * 2))
-        : "r30", "r31", "cc"
+        : "r30", "r31", "cc", "memory" /* tfw: the loads through x and y, the stores through z */
     );
     return carry;
 }
@@ -189,6 +191,8 @@ uECC_VLI_API uECC_word_t uECC_vli_sub(uECC_word_t *result,
     #if (uECC_MAX_WORDS != uECC_MIN_WORDS)
         IJMP
         REPEATM(uECC_MAX_WORDS, SUB_RJPM_TABLE)
+    #else
+        "movw r30, %A[result] \n\t" /* tfw: one curve, no table: z = result here */
     #endif
 
         REPEATM(uECC_MAX_WORDS, SUB_RJPM_DEST)
@@ -199,7 +203,7 @@ uECC_VLI_API uECC_word_t uECC_vli_sub(uECC_word_t *result,
         : "+x" (left), "+y" (right),
           [clb] "=&r" (carry), [rb] "=&r" (right_byte)
         : [result] "r" (r), [num] "r" ((uint8_t)(num_words * 2))
-        : "r30", "r31", "cc"
+        : "r30", "r31", "cc", "memory" /* tfw: the loads through x and y, the stores through z */
     );
     return carry;
 }
@@ -859,7 +863,7 @@ uECC_VLI_API uECC_word_t uECC_vli_add(uECC_word_t *result,
         : "+z" (r), "+x" (left), "+y" (right), [i] "+r" (num_words),
             [carry] "+r" (carry), [left] "=&r" (left_byte), [right] "=&r" (right_byte)
         :
-        : "cc"
+        : "cc", "memory" /* tfw: the loads through x and y, the stores through z */
     );
     return carry;
 }
@@ -892,7 +896,7 @@ uECC_VLI_API uECC_word_t uECC_vli_sub(uECC_word_t *result,
         : "+z" (r), "+x" (left), "+y" (right), [i] "+r" (num_words),
             [borrow] "+r" (borrow), [left] "=&r" (left_byte), [right] "=&r" (right_byte)
         :
-        : "cc"
+        : "cc", "memory" /* tfw: the loads through x and y, the stores through z */
     );
     return borrow;
 }
@@ -991,7 +995,7 @@ uECC_VLI_API void uECC_vli_mult(uECC_word_t *result,
           [zero] "+r" (zero), [num] "+r" (num_words),
           [k] "=&r" (k), [i] "=&r" (i)
         :
-        : "r0", "cc"
+        : "r0", "cc", "memory" /* tfw: the operands' loads, the product's stores */
     );
 }
 #define asm_mult 1
@@ -1080,7 +1084,7 @@ uECC_VLI_API void uECC_vli_square(uECC_word_t *result,
           [k] "=&a" (k)
         : [orig] "r" (left), [max] "r" ((uint8_t)(2 * num_words)),
           [num] "r" (num_words)
-        : "r0", "r26", "r27", "r30", "r31", "cc"
+        : "r0", "r26", "r27", "r30", "r31", "cc", "memory" /* tfw: the operand's loads, the square's stores */
     );
 }
 #define asm_square 1

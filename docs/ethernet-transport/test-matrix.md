@@ -19,7 +19,7 @@ and test that proves it, or why it is open. Audited 2026-11-13.
 | A device reaches the network, enrols (device-attest-01, through go-trusted-platform) and attests without a serial host | open: needs the Mega's enrolment run over Ethernet against go-trusted-platform's device-facing endpoint on the bench; the [2026-10-21 run](#the-mega-over-tcp-on-the-bench-network-block-2026-10-21-171) stopped at the board not answering on the bench block (#171) |
 | The hardware TCP/IP stack carries the existing frames unchanged over a TCP connection the device opens | `test/unit/test_link_eth.c` `test_a_frame_over_ethernet_is_answered_over_ethernet`; `sdk/go/cmd/tfwctl/e2e_ethernet_test.go` `TestEthernetDeviceAnswersCapsOverTCP` (the device dials the listener) |
 | Frames, command ids and wire vectors do not change | one framer for both links (`src/proto/link_eth.c`, `link_serial.c`); `e2e_ethernet_test.go` `TestEthernetAndSerialAreAnsweredSideBySide`; the wire vectors' tests (`sdk/go/cmd/tfwctl/e2e_wire_test.go`) are unchanged by this row |
-| The Ethernet link accepts only attestation and enrolment, and the staging ids 0x68–0x6B the OTA ADR's decision 8 added (owner answer 8) | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_staging_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceAdmitsTheOTAIdsOverTCP`, `TestEthernetDeviceRefusesAuthAndOTAActivateOverTCP` |
+| The Ethernet link accepts only attestation and enrolment, the allow-list widened by the OTA ADR's decision 8 (owner answer 8) to the staging ids 0x68–0x6B and by ruling 1881 TF-1 to `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_AUTH` (0x6D–0x6F), an authorization held only by its connection | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `test_ota_hold_link.c` `test_an_ota_auth_holds_nothing_past_255_reconnects`; `test_h5_eth_wire.c` `test_new_conn_answers_serial_then_open_then_drop_and_reopen`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceAdmitsTheOTAIdsOverTCP`, `TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP`; `e2e_ota_test.go` `TestE2EOTAControlOverTCPNeedsASessionOfItsOwn` |
 | Provisioning and the capabilities stay on serial | `test_link_eth.c` `test_serial_admits_every_command`, `test_events_go_to_serial_only`; `e2e_ethernet_test.go` `TestEthernetNetworkBlockReadsBackOverSerial` |
 | One driver file per controller, chosen by the board profile, over the HAL's SPI | `src/net/w5100.c`, `src/net/w5500.c`; `ETH_CHIP` in `boards/*/profile.mk`, checked against `src/net/*.c` by `mk/firmware.mk`; `test_w5100`, `test_w5500` (each chip's driver and the wrong-chip refusal against `test/model/w5x00_model.c` behind the mock SPI) |
 | No IP stack, TLS or ACME client of ours on the device | the controller's sockets only (`include/tfw/eth.h`, `src/net/w5x00.c`); the ACME client is go-trusted-platform's |
@@ -90,7 +90,101 @@ evidence read over TCP verifies, before and after a reset, under the DeviceID
 P-256 key the harness derives from the UDS, with AlgID 0x11, the nonce asked
 and the provisioned serial; evidence from the same image under another UDS
 fails under that key. None of these is the board proof: the items below,
-item 7 among them, still need the board.
+item 7 among them, still need the board. `make integration-test-boot-enrol` rehearses the soft-root
+enrolment (docs/plans/55.md, slice 3): the harness's `net-bridge` mode carries
+the soft-root Mega's TCP connection (`ETH=1`, `CRYPTO=auto` with no element on
+the bus, so the soft root answers) to a loopback listener, and
+`make hw-enroll DEVICE=localhost:<port> SOFT_ROOT=1` enrols it through the
+in-process go-xkms server. It proves, on the simulator only, over loopback and
+with a development UDS, that the enrolment flow the bench runs completes
+against the image's own wire answers; it proves nothing of the W5100 hardware,
+the bench network or a provisioned identity. It is its own target, outside
+`integration-test-host`, until a run's time on the integration image is
+measured; the bench run of slice 3 on the board is still open.
+
+**The rehearsal was red, and the cause was the soft root's speed (2026-12-13; green since, below).**
+The bridge's frame trace (`TFW_SIMAVR_BRIDGE_TRACE=<file>`, one line per
+chunk with its simulated and wall time) shows CAPS answered at once and the
+ATTEST_CERT request (32-byte nonce) delivered whole. The device's answer, page
+0 of a 505-byte alias certificate with `TFW_OK`, leaves it 796 simulated seconds
+later: about 13 minutes on a 16 MHz Mega, so the board would miss the deadline too.
+`xkms/e2e` `diceElement.attest` gives each attestation 10 s, so hw-enroll fails
+with "context deadline exceeded" before any ACME order. Nothing is lost on the
+wire. The application compiles micro-ecc with the boot's `UECC_DEFS`, at the
+boot's `UECC_OPT` 0 (portable C, no fast reduction); the mint is
+`tfw_crypto_pubkey` plus an RFC 6979 sign in `src/crypto/deviceid_p256.c`.
+Compiling only the application's micro-ecc at level 2 (the AVR assembly
+multiply) was tried and is not a fix: the device closed the connection about
+480 s after the request without answering. Open: find out why the level-2
+image fails (under simavr or in the firmware), or pick another way to make
+the mint fast; the 10 s bound stays as it is.
+
+The breakdown (#55 slice 3, `make p256-stages-run`: the mint's calls on the
+2560 under simavr, cycles per stage, 16 MHz): the mint is three P-256
+multiplications, `tfw_crypto_pubkey`'s derive, `tfw_crypto_sign`'s derive of
+the same scalar, and the sign, plus a 0.1 s TBS digest. The bench calls the
+production paths for both mints (`tfw_soft_id_pubkey`, `tfw_alias_tbs_digest`
+over the 416-byte template); a run with no end marker within 120 simulated
+seconds fails and names its last stage.
+
+| micro-ecc level | pubkey | sign's derive | sign | whole mint |
+|---|---|---|---|---|
+| 0 (now) | 264.4 s | 264.4 s | 265.0 s | 793.8 s |
+| 1 | 4.5 s | 4.5 s | 5.1 s | 14.1 s |
+| 2 (with patches/0003) | 4.1 s | 4.1 s | 4.6 s | 13.0 s |
+
+Level 2's failure was micro-ecc's: its AVR add and subtract never load the
+result pointer when one curve is built, and the first multiplication
+overwrote its own return address (fixed by
+`src/third_party/micro-ecc/patches/0003-avr-asm-add-sub-one-curve.patch`).
+With that fixed, the level-2 mint ran to the end but its signature did not
+verify (the bench's own `uECC_verify`, and three "evidence verifies under the
+DeviceID key" checks of `integration-test-boot`'s net-identity run). The cause
+was micro-ecc's too: none of `asm_avr.inc`'s blocks names `"memory"` in its
+clobbers, though each loads and stores through pointers it receives in
+registers, so under `-Os -flto` the compiler kept values across a block that had
+rewritten them. Level 1 had the same fault in the "small" add, subtract,
+multiply and square (its public point was wrong too); level 0 happened to
+compile into code that did not show it.
+`src/third_party/micro-ecc/patches/0004-avr-asm-memory-clobber.patch` adds the
+clobber to every block the build compiles, and `make uecc-avr-vectors-run`
+(the first step of `integration-test-boot`) checks levels 1 and 2 on the 2560
+under simavr: add and subtract on their carry, borrow and modulus edges, then
+RFC 6979 A.2.5's key and signature byte for byte. Before the patch it failed
+at its first check. The level 1 and 2 timings in the table above were taken
+before it, with wrong results; the table below is after it.
+
+**One derive per boot, level 2 in the application (#55 slice 3d).** The sign
+now derives only its scalar, by compares and hashes (micro-ecc refuses exactly
+1, n-2 and n-1, which `tfw_deviceid_p256_reduce` skips without a
+multiplication); `src/crypto/soft/id_p256.c` keeps the public point from the
+boot's first `PUBKEY`, and the seed and scalar are still zeroed after every
+call. `FW_UECC_OPT` (mk/firmware.mk) builds the application's micro-ecc alone
+at level 2 on the 2560; tfw-boot keeps `UECC_OPT` 0 (8 164 / 8 192 bytes,
+unchanged). Level 3 and up need `asm_avr_mult_square.inc`, which the vendored
+tree does not carry. `make p256-stages-run` now times the boot's first mint
+and a later one:
+
+| application micro-ecc | first mint: pubkey | sign's scalar | sign | first mint | later mint |
+|---|---|---|---|---|---|
+| 0 (`FW_UECC_OPT=0`) | 264.4 s | 0.0 s | 265.0 s | 529.5 s | 265.1 s |
+| 2 (the 2560's default; patches/0004, the signature verifies) | 4.3 s | 0.0 s | 4.8 s | 9.1 s | 4.9 s |
+
+The application at level 2, with patches/0004: flash 39 540 / 65 536 bytes,
+RAM 1 552 bytes (38 934 before the patch, whose clobbers make the compiler
+reload what it had kept in registers; 37 574 and 1 550 at level 0 before it;
+`make size-check BOARD=atmega2560 ETH=1 CRYPTO=auto` with the soft boot row).
+
+**The rehearsal is green (2026-12-13, #55 slice 3).** With patches/0004 and
+level 2 in the application, `make integration-test-boot-enrol` passes:
+`make hw-enroll` registers its ACME account, starts device-attest-01, and
+go-xkms accepts the soft root's evidence and issues the leaf 4 s after the
+attestation began (wall time, simulator on the lane's host), inside
+`diceElement.attest`'s unchanged 10 s bound; the whole target, boot and module
+downloads included, took 160 s. `make integration-test-boot`, with
+`uecc-avr-vectors-run` first, passes on the same tip, its net-identity run's
+three "verifies under the key" checks among them. What the rehearsal proves
+and does not prove is as above; the bench run on the board stays open.
 
 1. **Flash.** The Ethernet image is built for the board's shield and flashed;
    its size-check passes.
@@ -209,7 +303,7 @@ is [the probe's](../development/wiznet-probe.md#toolchain), unpacked under
 |---|---|---|
 | 1 | The image built, size-checked, and flashed with `make flash` (`avrdude -c wiring … -D`) | Pass. avrdude wrote and verified 17494 bytes |
 | — | The platform block and network block, read back over serial with `tfwctl eeprom-read`, `0x000`–`0x0FF` | **Present; not re-provisioned.** The 192-byte platform block equals, byte for byte, `tfwprov --bake-eeprom --serial 54465700000000000000000000002560`, whose `.eep` has the 10-15 SHA-256 above. The network block at `0x0C0` holds the second pass's values: `198.51.100.22/24`, gateway `0.0.0.0`, endpoint `198.51.100.1:7020`, MAC `5a:ed:09:10:bf:59`. `0x0E0`–`0x0FF` read `0xFF` |
-| 2 | `make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0`: the whole cross-implementation suite, over serial | Pass. The suite needs `make tfwsim tfwsim-app-example` first: without `build/host/tfwsim-app-heartbeat`, `TestAgainstFirmwareAppInfo` fails and says so |
+| 2 | `make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0`: the whole cross-implementation suite, over serial | Pass. The suite needs `make tfwsim tfwsim-app-example` first: without `build/host/tfwsim-app-heartbeat`, the suite's app-info test fails and says so (the suite was then `TestAgainstFirmware*` in `sdk/go/tfwsim_test.go`; #178 moved it to `TestFirmware*` in `sdk/go/cmd/tfwctl`) |
 | — | Host writes to the swap journal with `tfwctl eeprom-write`, each writing the bytes already there | `0x0E0` alone, `0x0E9` alone, and `0x0DE`–`0x0E1` across the network block's end: each refused with `TFW_ERR_PROTECTED_REGION` ("target is platform-reserved"). `0x0EA` alone: written (`0xFF` to `0x5A`), read back `0x5A`, and restored to `0xFF` |
 | — | `0x000`–`0x0FF` read again after the suite and the writes | Equal to the first read, byte for byte |
 | 4 | TCP between the lane's container and the board | **Not run as specified.** The container has `eth0` at `172.17.0.2/16`, a default route via the Docker bridge at `172.17.0.1`, and loopback; it has no address or route on the board's network. A connect to `198.51.100.22:7020` with a 5 s timeout timed out unanswered. The device also holds the documentation values above, not the bench network's. Reaching the board's network is Infrastructure's |
@@ -295,7 +389,7 @@ The RAM figure now includes `.data`, which the gate at `9ee1db3` left out.
 |---|---|---|
 | 1 | The image built, size-checked, and flashed with `make flash` (`avrdude -c wiring … -D`) | Pass. avrdude wrote and verified 17532 bytes |
 | 2 | The platform block and network block, read back over serial with `tfwctl eeprom-read`, `0x000`–`0x0FF`, eight bytes a command | **Present; not re-provisioned.** The 192-byte platform block equals, byte for byte, `tfwprov --bake-eeprom --serial 54465700000000000000000000002560`, whose `.eep` has the 10-15 SHA-256 above. The network block at `0x0C0` is valid and holds the operator's configuration, no longer the documentation values, with MAC `5a:ed:09:10:bf:59`. `0x0E0`–`0x0FF` read `0xFF` |
-| 3 | `make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0`: the whole cross-implementation suite, over serial, after `make tfwsim tfwsim-app-example` | Pass. Every command went through the PROGMEM dispatch table. `TestAgainstFirmwareUnknownCommandIsAnswered`, also run alone with `HW_TEST_RUN`, passed: command `0x7E` answers status 4, "unknown command" |
+| 3 | `make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0`: the whole cross-implementation suite, over serial, after `make tfwsim tfwsim-app-example` | Pass. Every command went through the PROGMEM dispatch table. The suite's unknown-command test (then in `TestAgainstFirmware*`), also run alone with `HW_TEST_RUN`, passed: command `0x7E` answers status 4, "unknown command" |
 | 4 | One `ATTEST` round, `tfwctl attest` with a 16-byte nonce | **The FWHash claim was not observable.** `ATTEST` answers "no provisioned identity", as in item 7 of the 10-15 second pass: behind a stock bootloader the software tier has no UDS, so the signature fails and no evidence leaves the device. The FWHash fallback runs before the signature, but its 32 bytes are never sent. Seeing the claim needs `tfw-boot` or the element tier |
 | 5 | Host writes to the swap journal with `tfwctl eeprom-write`, each writing the bytes already there | `0x0E0` alone, `0x0E9` alone, and `0x0DE`–`0x0E1` across the network block's end: each refused with `TFW_ERR_PROTECTED_REGION` ("target is platform-reserved"), and `0x0DE`–`0x0E1` read back unchanged. `0x0EA` alone: written (`0xFF` to `0x5A`), read back `0x5A`, and restored to `0xFF` |
 | — | `0x000`–`0x0FF` read again after the suite and the writes | Equal to the first read, byte for byte |
@@ -591,7 +685,7 @@ tier's `attest-cert`, `auth` and `attest-csr`.
 | 2 | `tfwctl caps` | The table above: root of trust `software` |
 | 3 | `OTA_INFO` slots 0, 1 and 2, `OTA_CONFIRM`, `OTA_ACTIVATE` mode 0, `OTA_STATUS`, through `sdk/go` | All `TFW_ERR_UNKNOWN_CMD` (4). The image links none of the stager or the control plane, and [docs/ota/api.md](../ota/api.md#activate-confirm-and-info) gives 4 for an image without them. Not `TFW_ERR_CRYPTO` (14): with no `ota_ctl.o` no handoff rule is reached |
 | 4 | `0x000`–`0x0FF` read after the commands | Equal to the first read, byte for byte |
-| 5 | `make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0`, with `GOFLAGS=-json` | **Fail: 27 top-level tests passed, 1 failed, none skipped.** `TestAgainstFirmwareAuthCommandsAreAbsentOnTheSoftTier`: `tfwsim_test.go:241: AuthChallenge err = crypto provider failed, want unknown command` |
+| 5 | `make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0`, with `GOFLAGS=-json` | **Fail: 27 top-level tests passed, 1 failed, none skipped.** The suite's (then `TestAgainstFirmware*`) test that the auth commands are absent on the soft tier: `tfwsim_test.go:241: AuthChallenge err = crypto provider failed, want unknown command` |
 | 6 | `0x000`–`0x0FF` read after the suite | Equal to the first read, byte for byte |
 | 7 | 99fee93's soft `.hex` (`bb0da896…b451a11`) written back through the stock bootloader with `-D` | Pass. avrdude wrote and verified 13672 bytes. `caps` answers as it did before the pass |
 | 8 | `0x000`–`0x0FF` read after the restore | Equal to the first read, byte for byte. No byte was changed, so none was restored |
@@ -678,7 +772,7 @@ shieldless board and ran items 1 and 2 only.
 |---|---|---|
 | — | `tfwctl caps` and `0x000`–`0x0FF` read on 99fee93's soft image | Read in full, no error. Kept outside the repository |
 | 1 | The image above built, size-checked and flashed with `make flash BOARD=atmega2560 PORT=/dev/ttyACM0` | Pass. avrdude wrote and verified 25224 bytes |
-| 2 | `tfwctl caps`, then `make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0`, with `GOFLAGS=-json` | CAPS: root of trust `software`; features `gpio sched analog pwm tone pulse eeprom i2c spi onewire attest attest-cert auth attest-csr`. **Suite: 27 top-level tests passed, 1 failed, none skipped.** `TestAgainstFirmwareAuthCommandsAreAbsentOnTheSoftTier`: `tfwsim_test.go:241: AuthChallenge err = crypto provider failed, want unknown command`, the same failure as on the serial auto image |
+| 2 | `tfwctl caps`, then `make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0`, with `GOFLAGS=-json` | CAPS: root of trust `software`; features `gpio sched analog pwm tone pulse eeprom i2c spi onewire attest attest-cert auth attest-csr`. **Suite: 27 top-level tests passed, 1 failed, none skipped.** The suite's (then `TestAgainstFirmware*`) test that the auth commands are absent on the soft tier: `tfwsim_test.go:241: AuthChallenge err = crypto provider failed, want unknown command`, the same failure as on the serial auto image |
 | 3 | The Ethernet link with a static address | Not run: no shield, no route |
 | 4 | TCP to `198.51.100.1` | Not run: no shield, no route |
 | 5 | Attestation commands over TCP | Not run over TCP. Item 5 expects `ATTEST_CERT` and `ATTEST_CSR` to answer "unknown command" on the software tier. On this auto image CAPS lists `attest-cert`, `auth` and `attest-csr` on the software tier, and over serial `AUTH_CHALLENGE` answers `TFW_ERR_CRYPTO`, so item 5's text does not hold for an auto image as it stands. The expected text is left unchanged |
@@ -779,7 +873,7 @@ It links `w5100.o`, `w5x00.o`, `netcfg.o`, `link_eth.o`, the stager
 | 2 | The image above built and size-checked | **Pass**. 19208 bytes of flash, 901 of RAM |
 | 3 | `make flash BOARD=atmega2560 CRYPTO=soft ETH=1` | **Pass**. avrdude wrote and verified 19208 bytes. The bootloader's 4096-byte EEPROM read gave the same file before the flash, after it and at the end of the pass. The application's `0x000`–`0x0FF` read after the flash (`ada8b459…580897e4`) differs from the bootloader's in 129 of the 256 bytes: the bootloader's EEPROM read is at fault, as [the 10-15 pass](#the-mega-run-2026-10-15) found. The application's read was the same after the suite, after the probe below and after the second flash |
 | — | The shield probed with `make wiznet-probe-flash BOARD=atmega2560`, then the image above flashed back the same way | **W5100**: every byte the probe clocked back equals [the 10-15 probe's](../development/wiznet-probe.md#arduino-mega-2560-with-an-arduino-ethernet-shield-devttyacm0-2026-10-15). After the second flash `ping` answers |
-| 4 | `make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0` | **Pass**. `ok` for `sdk/go`, the `TestAgainstFirmware` suite against the board |
+| 4 | `make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0` | **Pass**. `ok` for `sdk/go`, the `TestAgainstFirmware*` suite against the board |
 | 5 | Serial: `ping`, `caps`, `attest`, `eeprom-read` and a GPIO round trip | `ping`: pass. `caps`: board `0x02`, protocol 2.0, root of trust `software`, features `gpio sched analog pwm tone pulse eeprom i2c spi onewire attest`. CAPS has no transport field, so the transport is not reported. `attest`: `TFW_ERR_NOT_PROVISIONED`. The soft tier's UDS comes only from tfw-boot's handoff (`src/crypto/soft/uds_flash.c:17` returns none), and no tfw-boot is installed. `eeprom-read`: pass, `0x000`–`0x0FF`. GPIO: pass on one connection through `sdk/go`, D13 an output, written 1, 0, 1, 0, each level read back. Across separate `tfwctl` runs it fails, because every port open resets the Mega and the pin's mode with it |
 | 5 | TCP: the same verbs | **Not run.** The network block at `0x0C0` holds the documentation values of [the table above](#values-the-run-writes), not the bench network's that [the 10-16 write](#the-megas-network-block-from-the-operators-configuration-2026-10-16) put there. So the device dials the documentation endpoint, which no host holds. The lane's container sits on a container bridge with no route to the bench network. A TCP connect to the board's configured address on the endpoint port timed out, and the container cannot take the endpoint's address, which a `tfw.Listener` would need (`sdk/go/tcp.go`; the device is the TCP client, and `tfwctl` has no TCP mode). It has no tool to read ARP, and neither CAPS nor `sys` reports link state. No byte of the block was rewritten |
 | 6 | The OTA receive to completion with a real image (#75), over serial, one connection | **Stops at `OTA_END`, code 7 (`TFW_ERR_UNSUPPORTED`)**; see [the OTA run](#the-ota-receive-over-serial-2026-10-18) below. Over TCP: not run (item 5). Item 79's "shed OTA" is about tfw-boot's soft store and OTA rows ([the boot rows](../secure-boot/cli.md)), not this application row, which links the stager |

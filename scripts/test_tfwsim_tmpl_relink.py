@@ -54,16 +54,17 @@ class TfwsimTmplRelinkTest(unittest.TestCase):
                 for t, path in self.binaries.items()}
 
     def test_template_change_relinks_and_same_value_does_not(self):
-        self._make("TFWSIM_ALIAS_TMPL=v2")
-        v2 = self._digests()
+        # The default is v2 (mk/host.mk): a v1 build, then a default one.
+        self._make("TFWSIM_ALIAS_TMPL=v1")
+        v1 = self._digests()
 
         self._make()
         now = self._digests()
         for t in _TARGETS:
             with self.subTest(target=t):
                 self.assertNotEqual(
-                    now[t], v2[t],
-                    "a default build after a v2 build kept the v2 " + t)
+                    now[t], v1[t],
+                    "a default build after a v1 build kept the v1 " + t)
         mtimes = self._mtimes()
 
         self._make()

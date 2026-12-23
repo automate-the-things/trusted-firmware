@@ -36,7 +36,7 @@ private-use claim.
 
 ## Decisions
 
-### 1. EAT profile: the one go-xkms#2933 is asked to publish (OPEN)
+### 1. EAT profile: the one go-xkms#2933 is asked to publish (OPEN, profile identifier pending go-xkms#2933)
 
 The device declares its profile in **eat_profile** (CWT Claims registry key
 265, RFC 9711 section 4.3.2).
@@ -56,6 +56,12 @@ eat_nonce, the claims required, and the measurement format of decision 2).
 Its identifier, URI or OID, is go-xkms's to choose and is **open**. An OID
 costs about 14 bytes against the 58 of version 2's URI (decision 4).
 
+Until the identifier exists the claims set does not write eat_profile: the
+version-3 encoder (`src/caps/uccs_v3.c`) leaves key 265 out, and a Verifier
+tells version 3 apart from versions 1 and 2 by its oemid (258) and hwmodel
+(259) beside measurements (273), and by its file per layer. Profile
+identifier pending go-xkms#2933.
+
 ### 2. Per-layer measurements: measurements (273), one CoSWID, one evidence file per layer
 
 Decided (owner ruling 2040): **measurements** (key 273, RFC 9711 section 4.2.16) carries one
@@ -63,11 +69,16 @@ Decided (owner ruling 2040): **measurements** (key 273, RFC 9711 section 4.2.16)
 is `application/swid+cbor` in the CoAP Content-Formats registry: the shape
 shipped today. The CoSWID (RFC 9393 `concise-swid-tag`) keeps its required
 items, `tag-id` (0), `tag-version` (12), `software-name` (1) and `entity`
-(2) with `role` (33) `tag-creator`, and its `evidence` (3) item's `file`
-(17) becomes an array of `file-entry`, one per layer, each
+(2) with `role` (33) `tag-creator`, adds `software-version` (13), the
+image's version as text, which RFC 9393 section 2.3 requires of a tag that
+is neither `corpus`, `patch` nor `supplemental` (the evidence tag is none of
+them), and its `evidence` (3) item's `file`
+(17) holds one `file-entry` per layer, each
 `{hash (7): [1, h32], fs-name (24): name}`; hash algorithm 1 is `sha-256`
-in the Named Information registry. RFC 9393 allows a `file` item to be one
-entry or an array.
+in the Named Information registry. RFC 9393 section 2.9.2 types `file` as
+`one-or-more<file-entry>`, which section 2 defines as one bare entry or an
+array of at least two: an image with one layer sends its `file-entry` bare,
+an image with two or more sends the array, never an array of one.
 
 Appraisal against CoRIM: the image's firmware baseline manifest is a CoSWID
 with a `payload` (6) item listing the same files by the same fs-names and
@@ -86,7 +97,7 @@ Compared:
 | | measurements (273), one CoSWID, file per layer | submods (266), one submodule per layer |
 |---|---|---|
 | Cost per added layer (arithmetic) | 43 to 45 bytes (one `file-entry`) | about 97 bytes: a name, a claims-set map and a measurements claim with its own CoSWID (the four required CoSWID items are 36 bytes, plus an evidence file) |
-| Cost of 3 layers (arithmetic) | 183 bytes for the whole measurements claim (decision 4) | about 290 bytes for three submodules, before the rest of the claims set |
+| Cost of 3 layers (arithmetic) | 190 bytes for the whole measurements claim (decision 4) | about 290 bytes for three submodules, before the rest of the claims set |
 | Appraisal | one evidence tag against one reference tag (TCG RIM / CoSWID), file by fs-name; or CoMID reference-triples per layer | each submodule is its own claims set to appraise; RFC 9711 section 4.2.18 meant for a separate attesting environment, which the layers are not (one firmware measures them all) |
 | Fits the 255-byte cap | no, at 3 layers (decision 4) | no, at 2 layers |
 
@@ -112,10 +123,10 @@ bytes, which never matches a reference digest.
 
 Decided (owner ruling 2040), registered claims first:
 
-- **oemid** (key 258, RFC 9711 section 4.2.3) names the OEM: an IANA Private
-  Enterprise Number: the project's PEN, 29377, encoded as a CBOR uint
-  (owner ruling 2040, which replaced the 16 random bytes first proposed).
-  It is 2 bytes of the CBOR, which the arithmetic in decision 4 covers.
+- **oemid** (key 258, RFC 9711 section 4.2.3) names the OEM: the IANA
+  Private Enterprise Number 29377, the project's company's, as a CBOR
+  unsigned integer (RFC 9711 allows oemid as an int PEN). It encodes as
+  `19 72 C1`, 3 bytes, after its key `19 01 02`.
 - **hwmodel** (key 259, RFC 9711 section 4.2.4) names the hardware model
   relative to oemid. A board built with a secure element and the same board
   without one are different hardware models, so the root type is part of
@@ -161,29 +172,37 @@ layers, `"boot"`, `"fw"`, `"app"`:
 | eat_nonce (10) | 35 | key 1 + bstr head 2 + 32 |
 | ueid (256) | 21 | key 3 + bstr head 1 + 17 (type byte and 16) |
 | eat_profile (265), URI of 53 characters as version 2's | 58 | key 3 + tstr head 2 + 53 |
-| oemid (258), PEN 29377 as a uint | 6 | key 3 + uint head 1 + 2 |
+| oemid (258), PEN 29377 | 6 | key 3 (`19 01 02`) + uint 3 (`19 72 C1`) |
 | hwmodel (259), 8 bytes | 12 | key 3 + bstr head 1 + 8 |
 | measurements (273) wrapper | 10 | key 3 + array 1 + array 1 + content-format 258 3 + bstr head 2 |
 | CoSWID map head, tag-id (16-byte UUID), software-name `"tfw"` | 24 | 1 + (1 + 1 + 16) + (1 + 1 + 3) |
 | entity `{entity-name "tfw", role tag-creator}` | 11 | key 1 + map 1 + key 31 2 + 4 + key 33 2 + 1 |
-| evidence, file array head | 4 | key 3 1 + map 1 + key 17 1 + array 1 |
+| evidence, file array head | 4 | key 3 1 + map 1 + key 17 1 + array 1 (no array head for one layer: the entry is bare) |
 | file `"boot"` | 45 | map 1 + key 7 1 + array 1 + alg 1 + bstr head 2 + 32 + key 24 2 + tstr 1 + 4 |
 | file `"fw"` | 43 | as above with 2 characters |
 | file `"app"` | 44 | as above with 3 characters |
 | tag-version 0 | 2 | |
-| **Total** | **316** | measurements claim 183 of it (CoSWID 173) |
+| software-version, e.g. `"0.5.1"` | 7 | key 1 + tstr head 1 + 5 (the image's version) |
+| **Total** | **323** | measurements claim 190 of it (CoSWID 180) |
 
 On `TFW_FEATURE_HSM` images submods (266) adds 43 bytes (key 3 + map 1 +
-`"a6"` 3 + Detached Submodule Digest 36): 359. With an OID profile (about 14
-bytes) the 3-layer set is 272: still over. Even the
-measurements claim and the freshness claims alone (1 + 35 + 21 + 183 = 240)
-leave 15 bytes for the profile.
+`"a6"` 3 + Detached Submodule Digest 36): 366. The version-3 encoder writes
+it between hwmodel (259) and measurements (273), in key order; its `fw`+`app`
+HSM set is 263 bytes (`TFWV_UCCS_V3_FW_APP_HSM`). With an OID profile (about 14
+bytes) the 3-layer set is 279: still over. The PEN oemid (6 bytes) saves 14
+bytes against the 16 random bytes (20) an earlier draft of this ruling
+named. Even the
+measurements claim and the freshness claims alone (1 + 35 + 21 + 190 = 247)
+leave 8 bytes for the profile.
 
 So the 255-byte cap cannot hold a standard 3-layer layout. The cap is this
 repository's, not a standard's: the writer's length is a `uint8_t`
 (`src/caps/uccs_v2.h`) and the certificate template's DER length heads are
 one byte. Decided (owner ruling 2040): the cap widens to a `uint16_t`
 length and the DER heads take the `0x82` long form, for the new layout only.
+The version-3 encoder writes through `tfw_writer16_t` (`src/core/writer16.h`),
+bounded like the 8-bit writer: a write that does not fit stores nothing and
+the overflow is sticky.
 Versions 1 and 2 stay byte for byte as shipped; their migration is
 go-xkms#2933's (open question 5).
 
@@ -256,6 +275,6 @@ they write eat_profile; everything else in them can start now.
 5. go-xkms: the migration of versions 1 and 2 (table above), and whether the
    security-event record stays a private-use claim.
 6. Closed (owner ruling 2040): oemid is the IANA Private Enterprise
-   Number 29377, a CBOR uint.
+   Number 29377, a CBOR unsigned integer.
 7. Closed (owner ruling 2040): the cap widens to a `uint16_t` length, for
    the new layout only (decision 4).

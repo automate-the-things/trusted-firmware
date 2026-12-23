@@ -308,7 +308,12 @@ TZ_S_SRCS   = $(TZ_SRC)/tz_s_main.c $(TZ_SRC)/tz_veneer.c $(TZ_SRC)/tz_regions.c
 TZ_NS_SRCS  = $(TZ_SRC)/tz_ns_main.c
 TZ_HDRS    := $(wildcard $(TZ_SRC)/*.h) include/tfw/tz_s_api.h
 
+# The split images do not measure themselves, so they cannot carry version 3's
+# claims set: tz-firmware and tz-size-check are callable without TZ=1, which
+# mk/firmware.mk refuses with it, so their guard refuses ALIAS_UCCS_V3=1 too,
+# where make expands its recipe (also under make -n; review #1645 round 7).
 tz-guard:
+	$(if $(filter 1,$(ALIAS_UCCS_V3)),$(error tz-firmware: ALIAS_UCCS_V3=1: the TZ split build does not measure its own secure and non-secure images yet, so its claims set would name a measurement and tag-id of no image it ships; build it without ALIAS_UCCS_V3=1))
 	@if [ -z "$(TZ_MAP)" ]; then \
 	   echo "TZ=1: $(BOARD) has no TZ_MAP in its profile.mk (mps2-an505 and nucleo-h563zi have)"; exit 1; fi
 
@@ -367,18 +372,59 @@ cortex-m-qemu-tz-run: tz-firmware
 
 # TF-M boards, whose profile.mk names TFM_PLATFORM (row #608): scripts/tfm-build.sh fetches TF-M at scripts/tfm-pins.sh's pins into TFM_WORK, which must be outside the tree, and builds BL2 and the secure image with the DICE partition (src/tz/tfm), then checks the secure image's symbols.
 TFM_WORK ?= /tmp/tfm-build/$(BOARD)
+# The secure partition mints ATTEST_CERT with alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt): its CMake
+# source list is not the firmware's, so the firmware's ALIAS_UCCS_V3=1 checks (mk/firmware.mk) pass on
+# a board whose own image could carry version 3 while the secure image would quietly mint version 1.
+# Refused where make expands the recipe, before any step runs (also under make -n; review #1645 round 5).
+TFM_SECURE_V3_REFUSAL = $(if $(filter 1,$(ALIAS_UCCS_V3)),$(error $@: ALIAS_UCCS_V3=1: the TF-M secure partition mints ATTEST_CERT with alias_tmpl_v1.c (src/tz/tfm/CMakeLists.txt); version 3 is not on the secure path yet, so its secure image would mint version 1: build it without ALIAS_UCCS_V3=1))
 
 ## tfm-secure: never run, generated names and the dead-code link assumption unverified; TF-M boards (stm32h573i-dk): TF-M v2.3.1's BL2 and secure image with the DICE partition and without Initial Attestation, built in TFM_WORK (default /tmp/tfm-build/BOARD); needs the network
 tfm-secure:
+	$(TFM_SECURE_V3_REFUSAL)
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "tfm-secure: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
 	@scripts/tfm-build.sh "$(TFM_PLATFORM)" "$(TFM_WORK)"
 
 ## tfm-secure-dev: never run, generated names and the dead-code link assumption unverified; as tfm-secure, but a development image, never for a shipped board, where the DICE partition runs on fixed test inputs (scripts/tfm-build.sh --dev-inputs)
 tfm-secure-dev:
+	$(TFM_SECURE_V3_REFUSAL)
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "tfm-secure-dev: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)"; exit 1; fi
 	@scripts/tfm-build.sh --dev-inputs "$(TFM_PLATFORM)" "$(TFM_WORK)"
+
+# Our firmware as TF-M's non-secure image (#608 slice 9), from the TF-M build make tfm-secure left in TFM_WORK: the application links with TFM_NS=1 at the build's non-secure region (scripts/tfm-ns-layout.sh), against its installed interface (TFM_API_NS) and psa_call, and is signed for BL2's non-secure slot by TF-M's own wrapper with the checkout's non-secure key, the arguments test/tfm/ns_dice_smoke signs with. That key is TF-M's public development key (plan Q8): never a provisioned one.
+TFM_API_NS          ?= $(TFM_WORK)/build/api_ns
+TFM_NS_OUT          ?= $(TFM_WORK)/tfw-ns
+TFM_NS_API_SRCS     ?= $(TFM_API_NS)/interface/src/tfm_tz_psa_ns_api.c \
+                       $(TFM_API_NS)/interface/src/os_wrapper/tfm_ns_interface_bare_metal.c
+TFM_NS_VENEERS      ?= $(TFM_API_NS)/interface/lib/s_veneers.o
+TFM_PYTHON          ?= $(TFM_WORK)/venv/bin/python
+
+## tfm-ns-image: never run; mps2-an505: our firmware linked (TFM_NS=1) at TFM_WORK's TF-M build's non-secure region and signed for BL2's non-secure slot with TF-M's development key, written to TFM_WORK/tfw-ns/tfw_ns_signed.bin
+tfm-ns-image:
+	@[ -n "$(TFM_IDENTITY_SRCS)" ] || { echo "tfm-ns-image: $(BOARD) has no TFM_IDENTITY_SRCS in its profile.mk (mps2-an505 has)"; exit 1; }
+	@set -e; layout=$$(scripts/tfm-ns-layout.sh "$(TFM_WORK)"); \
+	 for kv in $$layout; do case "$$kv" in NS_*=0x*) eval "$$kv" ;; *) echo "tfm-ns-image: $$kv"; exit 1 ;; esac; done; \
+	 if [ $$(( NS_CODE_SIZE )) -lt $(FLASH_BUDGET) ]; then \
+	   echo "tfm-ns-image: TF-M's non-secure code region ($$NS_CODE_SIZE) is smaller than FLASH_BUDGET ($(FLASH_BUDGET))"; exit 1; fi; \
+	 echo "tfm-ns-image: non-secure code at $$NS_CODE_START ($$NS_CODE_SIZE), data at $$NS_DATA_START ($$NS_DATA_SIZE)"; \
+	 mkdir -p "$(TFM_NS_OUT)"; libs="$(TFM_NS_VENEERS)"; \
+	 for s in $(TFM_NS_API_SRCS); do o="$(TFM_NS_OUT)/$$(basename "$$s" .c).o"; \
+	   $(ARCH_CC) $(ARCH_MACH_CFLAGS) -Os -I"$(TFM_API_NS)/interface/include" -c "$$s" -o "$$o"; libs="$$libs $$o"; done; \
+	 set -- BOARD=$(BOARD) TFM_NS=1 TFM_NS_INCLUDE="$(TFM_API_NS)/interface/include" TFM_NS_LIBS="$$libs" \
+	   TFM_NS_CODE_START=$$NS_CODE_START TFM_NS_CODE_SIZE=$$NS_CODE_SIZE \
+	   TFM_NS_DATA_START=$$NS_DATA_START TFM_NS_DATA_SIZE=$$NS_DATA_SIZE; \
+	 $(MAKE) --no-print-directory firmware "$$@"; \
+	 target=$$($(MAKE) -s --no-print-directory tfm-ns-target "$$@"); \
+	 $(ARCH_OBJCOPY) -O binary "$$target.elf" "$(TFM_NS_OUT)/tfw_ns.bin"; \
+	 TFM_PYTHON="$(TFM_PYTHON)" scripts/tfm-ns-sign.sh "$(TFM_WORK)" "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_NS_OUT)/tfw_ns_signed.bin"; \
+	 echo "tfm-ns-image: $(TFM_NS_OUT)/tfw_ns_signed.bin (signed with the build's development non-secure key, scripts/tfm-ns-sign.sh)"; \
+	 sha256sum "$(TFM_NS_OUT)/tfw_ns_signed.bin"
+
+# The image's path without its suffix, for tfm-ns-image: mk/firmware.mk's TARGET under the same variables.
+tfm-ns-target:
+	@echo "$(TARGET)"
+
 
 # The bench set (slice 9): BL2 and the secure image from TFM_WORK's build, and the non-secure firmware, MCUboot-signed for that build's non-secure slot with TF-M's
 # default test key (plan Q8), named by TFM_NS_IMAGE. tfm-image-set gathers them in TFM_SET_DIR with the addresses scripts/tfm-flash-layout.sh reads from the
@@ -443,7 +489,19 @@ tfm-flash:
 	   f=$(TFM_SET_DIR)/$$1; $(call cm_write_verify,$$f,$$2); echo "$@: $$1 at $$2, read back equal"; done; \
 	 echo "$@: $(BOARD) has BL2, the secure image and the non-secure firmware of one build"
 
-.PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash
+.PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash tfm-ns-image tfm-ns-target
+
+# Our firmware answering the tfwctl wire suite as TF-M's non-secure image (#608 slice 9e): BL2, the secure image and make tfm-ns-image's signed image, from the TF-M build in TFM_WORK, on one QEMU mps2-an521 (test/integration/cortex-m/qemu_tfm_wire_test.sh), with the DeviceID key make tfm-smoke-expected derives on the host from the partition's development inputs. The load addresses are the an521's primary slots as BL2 reads them, slice 9a's.
+TFM_WIRE_S_AT  ?= 0x10080000
+TFM_WIRE_NS_AT ?= 0x10100000
+
+## integration-test-tfm-wire: never run; mps2-an505 under TF-M: CAPS, ATTEST, ATTEST_CERT and ATTEST_CSR over the wire from our non-secure image on QEMU mps2-an521, after make tfm-secure-dev and make tfm-ns-image in TFM_WORK
+integration-test-tfm-wire: tfm-smoke-expected
+	@TFM_WIRE_EXPECTED="$(TFM_SMOKE_EXPECTED)" test/integration/cortex-m/qemu_tfm_wire_test.sh \
+	   "$(TFM_WORK)/build/bin/bl2.axf" "$(TFM_WORK)/build/bin/tfm_s_signed.bin@$(TFM_WIRE_S_AT)" \
+	   "$(TFM_NS_OUT)/tfw_ns_signed.bin@$(TFM_WIRE_NS_AT)"
+
+.PHONY: integration-test-tfm-wire
 
 .PHONY: integration-test-cortex-m cortex-m-qemu-run cortex-m-qemu-image \
         integration-test-cortex-m-wire cortex-m-qemu-wire-run cortex-m-qemu-pulse-wire cortex-m-qemu-store-wire cortex-m-qemu-ab-wire \

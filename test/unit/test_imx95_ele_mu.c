@@ -2930,6 +2930,29 @@ void test_get_random_refuses_a_short_or_failed_reply(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
 }
 
+/* Slice 1's random message against the model enclave: the bytes land at the
+ * output address; an unmapped address is refused with the failure status. */
+void test_model_answers_get_random(void)
+{
+    static uint8_t rnd[32];
+    struct model_run r;
+    uint32_t status = 0u, i, nonzero = 0u;
+
+    model_open(&r);
+    memset(rnd, 0, sizeof rnd);
+    TEST_ASSERT_EQUAL_INT(0, tfw_imx95_ele_model_map(0x20484000u, rnd, sizeof rnd));
+    TEST_ASSERT_EQUAL_INT32(0, tfw_ele_get_random(&chan, r.session, 0x20484000u, 32u, &status));
+    TEST_ASSERT_EQUAL_HEX32(0xD6u, status);
+    for (i = 0u; i < sizeof rnd; i++) {
+        nonzero |= rnd[i];
+    }
+    TEST_ASSERT_NOT_EQUAL(0u, nonzero);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_STATUS,
+                            tfw_ele_get_random(&chan, r.session, 0x20490000u, 32u, &status));
+    TEST_ASSERT_EQUAL_HEX32(0x29u, status & 0xFFu);
+    TEST_ASSERT_EQUAL_UINT32(1u, tfw_imx95_ele_model_get()->refused);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -3107,5 +3130,6 @@ int main(void)
     RUN_TEST(test_get_random_cmd_layout);
     RUN_TEST(test_get_random_copies_the_reply);
     RUN_TEST(test_get_random_refuses_a_short_or_failed_reply);
+    RUN_TEST(test_model_answers_get_random);
     return UNITY_END();
 }

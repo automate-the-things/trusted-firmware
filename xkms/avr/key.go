@@ -113,10 +113,16 @@ func (b *Backend) keyAttributes() *types.KeyAttributes {
 		)
 	}
 	return &types.KeyAttributes{
-		CN:            b.config.KeyCN,
+		CN: b.config.KeyCN,
+		// The registry name a factory built this provider under ("tfw" or
+		// "avr"), so attributes listed here route Key and BackendFor back to
+		// this backend rather than to the default. A Backend from NewBackend
+		// was registered under a name only its caller knows, and leaves it
+		// empty for that caller to stamp.
+		Backend:       string(b.backendType),
 		KeyAlgorithm:  x509.ECDSA,
 		KeyType:       types.KeyTypeIDevID,
-		StoreType:     types.StoreType(BackendType),
+		StoreType:     types.StoreType(b.Type()),
 		ECCAttributes: &types.ECCAttributes{Curve: elliptic.P256()},
 		Hash:          crypto.SHA256,
 		AttestLevel:   level,

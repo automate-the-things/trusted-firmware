@@ -1,6 +1,6 @@
 # ESP32-P4 row: engineering status
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-08
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-10
 > Conflicts with this document are defects. Fix them here first.
 
 The `esp32-p4` row of [SPEC.md](../SPEC.md) (#48), requirement by requirement,
@@ -91,7 +91,10 @@ records `espefuse summary` before and after on
    76, a root-type value in the DICE chain, done in go-xkms first; this
    repository then carries it in the alias certificate's evidence
    (`src/caps/alias.c`), proven by `test_alias` and go-xkms's verdict no
-   longer `RootTypeUnreported` (row `dice-attestation`).
+   longer `RootTypeUnreported` (row `dice-attestation`). Since #48 the alias
+   certificate's DiceTcbInfo `vendorInfo` carries the hardware root type on
+   this tier (TBS 415 bytes, 520 for v2); go-xkms reports it only on the
+   endorsed DeviceID path, where the hardware root type is asserted.
 
 When slices 1 to 6 are run, the owner can mark the SPEC row shipped; slice 7
 is shared with row `dice-attestation`.

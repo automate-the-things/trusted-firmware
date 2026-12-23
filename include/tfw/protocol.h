@@ -173,7 +173,8 @@
 #define TFW_CMD_OTA_END           0x6Au  /* no payload; verification follows */
 #define TFW_CMD_OTA_STATUS        0x6Bu  /* -> [state:1][received:4] */
 /* ADR decision 8 (owner ruling 2026-10-17, items 21 and 55), served by the
- * application on serial only: the Ethernet allow-list stays 0x68-0x6B. */
+ * application. OTA_INFO is serial only; OTA_ACTIVATE, OTA_CONFIRM and OTA_AUTH
+ * are on the Ethernet allow-list too (owner ruling 1881 TF-1, link_eth.h). */
 #define TFW_CMD_OTA_INFO          0x6Cu  /* [slot:1] -> 44 bytes, see ota_ctl.c */
 #define TFW_CMD_OTA_ACTIVATE      0x6Du  /* [mode:1]: 0 next reset, 1 reset now */
 #define TFW_CMD_OTA_CONFIRM       0x6Eu  /* no payload; TRIAL -> CONFIRMED */

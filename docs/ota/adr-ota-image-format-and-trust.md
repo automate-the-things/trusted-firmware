@@ -284,7 +284,7 @@ version, and it is the open question 5 proposal below, now settled.
 | AVR element (ATECC608C), every shipped AVR board | the element's monotonic counter 0, `TFW_ATECC_COUNTER_BOOT` (shipped; the slot-map ADR keeps it) | code execution in the application; about 2 000 000 increments for the part's life |
 | AVR soft | `rollback_floor` in reserved EEPROM | an old signed image replayed over the wire; **not** code on the device or ISP. No AVR board ships a soft-tier boot, and none can verify a signature in its boot section (decision 6) |
 | SE052F, OPTIGA Trust M (future rows) | the element's monotonic counter object | as the ATECC608C |
-| ESP32-P4 (and the ESP32 QEMU board) | layer 0's software floor: a two-copy, CRC-checked record in the `tfw_floor` partition, read by layer 0 and the application (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after it verifies a confirm (`boot/hal/esp32/l0_floor_store.c`, `boot/hal/esp32/boot_l0.c`; owner ruling 316 b). The eFuse secure version, through ESP-IDF's anti-rollback, joins it only behind `TFW_L0_FUSE_FLOOR` (the higher of the two), 1 for a target in `ESP_ANTI_ROLLBACK_TARGETS` (today the esp32c3 QEMU machine) and off on the P4 board; no eFuse is burned, and which releases advance it is the owner's decision | the record: an old signed image replayed over the wire; **not** code on the device or someone who can write the flash, as the AVR soft tier. The eFuse, where on: one-way bits; a small fixed number of steps for the part's life |
+| ESP32-P4 (and the ESP32 QEMU board) | layer 0's software floor: a two-copy, CRC-checked record in the `tfw_floor` partition, read by layer 0 and the application (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after it verifies a confirm (`boot/hal/esp32/l0_floor_store.c`, `boot/hal/esp32/boot_l0.c`; owner ruling 316 b). The eFuse secure version, through ESP-IDF's anti-rollback, joins it only behind `TFW_L0_FUSE_FLOOR` (the higher of the two), 1 for a target in `ESP_ANTI_ROLLBACK_TARGETS` (today the esp32c3 QEMU machine) and off on the P4 board; no eFuse is burned, and none advances it before the first v1 production release candidate (owner ruling 1881) | the record: an old signed image replayed over the wire; **not** code on the device or someone who can write the flash, as the AVR soft tier. The eFuse, where on: one-way bits; a small fixed number of steps for the part's life |
 | Cortex-M33 under TF-M (STM32H5, nRF54L15, MCXN947, RP2350) | MCUboot's per-image security counter, in TF-M's non-volatile counters | code in the non-secure world |
 | Cortex-M33 under option (a), Cortex-M7 without an SoC root of trust | a counter in OTP or secure flash, chosen in each port's ADR | code in the non-secure world, or outside the MPU region on the M7 |
 | i.MX 95 M7 | pending #15; the facts found are in decision 12 | decision 12 |
@@ -569,18 +569,21 @@ where only one fits, its image links one link file, chosen by its profile, as
   the element tier, as for `RESET` mode 1, and answers `TFW_ERR_AUTH_REQUIRED`
   (17) without one.
 - **The Ethernet allow-list.** The session is frame-level and
-  link-independent, but the Ethernet allow-list keeps it on serial. This
-  decision widened the list from `0x00`, `0x06`, `0x60`, `0x63`, `0x64`
-  (`CAPS`, `APP_INFO`, `ATTEST`, `ATTEST_CERT`, `ATTEST_CSR`) by the four
-  staging commands `0x68`–`0x6B` (`OTA_BEGIN`, `OTA_DATA`, `OTA_END`,
-  `OTA_STATUS`) and no more, on owner answer 8 (`tfw_link_eth_allows`,
+  link-independent, and is bound to the connection it was opened on. This
+  decision widened the Ethernet allow-list from `0x00`, `0x06`, `0x60`,
+  `0x63`, `0x64` (`CAPS`, `APP_INFO`, `ATTEST`, `ATTEST_CERT`, `ATTEST_CSR`)
+  by the four staging commands `0x68`–`0x6B` (`OTA_BEGIN`, `OTA_DATA`,
+  `OTA_END`, `OTA_STATUS`), on owner answer 8 (`tfw_link_eth_allows`,
   `src/proto/link_eth.h`). The proposal also listed `0x61`, `0x62` and
   `0x6C`–`0x6E`; the owner's ruling on issue #55 (item 48, 2026-10-17) kept
-  them off the list, so the session, `OTA_INFO`, `OTA_ACTIVATE` and
-  `OTA_CONFIRM` stay on serial and answer `TFW_ERR_UNKNOWN_CMD` over
-  Ethernet. **Settled**: a
-  session opened on a connection ends when that connection closes, as well as
-  at reset, so a reconnecting peer starts unauthenticated (open question 8).
+  them off the list. Owner ruling 1881 TF-1 (2026-12-09) then admitted
+  `OTA_ACTIVATE` `0x6D`, `OTA_CONFIRM` `0x6E` and `OTA_AUTH` `0x6F`.
+  `AUTH_CHALLENGE`, `AUTH_RESPONSE` and `OTA_INFO` stay on serial and answer
+  `TFW_ERR_UNKNOWN_CMD` over Ethernet. **Settled**: a session or an
+  `OTA_AUTH` hold opened on a connection ends when the next frame comes on
+  another connection (a TCP redial, or serial after TCP and the reverse), as
+  well as at reset, so a reconnecting peer starts unauthenticated (open
+  question 8; `tfw_link_new_conn`, `include/tfw/link.h`).
 - **`OTA_END`, then `OTA_ACTIVATE`.** `OTA_END` verifies the stream and leaves
   the image `VERIFIED` in RAM; it writes no MARK, so a reset after it takes
   nothing. `OTA_ACTIVATE` alone makes an image `PENDING`: it requires
@@ -589,8 +592,7 @@ where only one fits, its image links one link file, chosen by its profile, as
   `TFW_ERR_BAD_STATE`. The split keeps one owner per transition: the stream's
   end is the stager's, the decision to boot it is the control plane's, and an
   image changed in the store between the two is refused rather than tried.
-  `OTA_ACTIVATE` is served on serial only for now and answers
-  `TFW_ERR_UNKNOWN_CMD` over TCP.
+  `OTA_ACTIVATE` is served on serial and, by ruling 1881 TF-1, over TCP.
 - **The confirm request record.** `OTA_CONFIRM` does not write the platform
   block, whose only writer is tfw-boot (`include/tfw/hal.h`). It leaves a
   request that tfw-boot applies at the next reset:
@@ -1042,10 +1044,10 @@ reference value. A gap there is filed against go-xkms.
    the region holds (495 and 496 pages).
 8. **The auth session's scope on TCP.** Settled (ruling 109, Software
    2026-10-26, #257): the session ends when its connection closes, as well as
-   at reset (decision 8). It changes no wire, and it does nothing until a
-   ruling admits `OTA_AUTH` over TCP, which is still serial only (owner item
-   48): no auth state opens on a TCP connection today, so a close has nothing
-   to clear. `test/unit/test_ota_hold_link.c` and
+   at reset (decision 8). It changes no wire. Ruling 1881 TF-1 admits
+   `OTA_AUTH` over TCP, so the transport drops the hold and the session when
+   a frame comes on another connection than the last (`tfw_link_new_conn`,
+   `include/tfw/link.h`). `test/unit/test_ota_hold_link.c` and
    `TestE2EOTAAuthSessionEndsWithItsConnection` pin it.
 9. **The Cortex-M33 path**, with the trust-model ADR's open questions 1 and 6:
    - the RP2350 under TF-M and MCUboot, or its boot ROM's own A/B;
@@ -1097,9 +1099,12 @@ reference value. A gap there is filed against go-xkms.
   mirror. Done: `include/tfw/status.h`, `testdata/vectors.h`,
   `sdk/go/status.go`.
 - OTA commands over Ethernet: the allow-list widened by the four staging ids
-  `0x68`–`0x6B` (decision 8, owner answer 8); the owner's ruling on issue #55
-  (item 48) keeps `0x61`, `0x62` and `0x6C`–`0x6E` off it. Done:
-  `tfw_link_eth_allows` (`src/proto/link_eth.h`), `test/unit/test_link_eth.c`.
+  `0x68`–`0x6B` (decision 8, owner answer 8; the owner's ruling on issue #55,
+  item 48, kept `0x61`, `0x62` and `0x6C`–`0x6E` off it) and by `0x6D`–`0x6F`
+  (ruling 1881 TF-1), the authorization bound to its connection. Done:
+  `tfw_link_eth_allows` (`src/proto/link_eth.h`), `src/proto/link_eth.c`,
+  `src/proto/transport.c`, `test/unit/test_link_eth.c`,
+  `test/unit/test_ota_hold_link.c`.
 - The provisioning seam: `tfwprov` writes go-xkms's exported key into the
   element's slot; mirror go-xkms's row in the SPEC once it lands.
 - The one trial: the watchdog arm in `tfw-boot`, and the deadline and the
