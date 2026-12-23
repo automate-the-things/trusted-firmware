@@ -1,6 +1,7 @@
 # Device onboarding — engineering
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #53 · Last verified: 2026-11-16
+> **Status: DRAFT; this repository's side is on main** · Scope: trusted-firmware ·
+> Issue: #53 · SPEC row: `device-onboarding` (future) · Last verified: 2026-12-23
 >
 > The tests that pin this repository's side of the onboarding seam, and the gaps
 > that remain with their owners.
@@ -10,7 +11,7 @@ for what each test pins.
 
 ## The tests that pin the seam
 
-Every row is in `make ci`. The end-to-end rows run the real firmware compiled
+Every row is in `make ci` (`integration-test-host`). The end-to-end rows run the real firmware compiled
 for the host (`tfwsim`); the adapter's unit tests answer from a scripted device
 and pin the adapter alone.
 
@@ -61,7 +62,7 @@ board on the bench, over serial or TCP
 
 | Gap | Owner | State |
 |---|---|---|
-| T3 — the ATmega328P cannot enrol: element-tier Ethernet image over budget, `ATTEST_CSR` off | the owner | choice pending ([the 328P budget](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)) |
+| T3 — the ATmega328P cannot enrol: its profile turns `ATTEST_CSR` off (`boards/atmega328p/board_profile.h`) | the owner | choice pending ([the 328P budget](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)) |
 | T4 — the ATECC608C slot map for the pre-provisioned part | the owner | ruling pending ([slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md)) |
 | T5 — application measurements beside the firmware's in the evidence | go-xkms (question 3); this repo's part, the `application-sdk` row, is done; matching the profile from claim 273 is go-trusted-platform's | blocked on go-xkms question 3: claim 273 in the alias certificate and in `ATTEST_CSR` carries the application's 32-byte measurement where one runs, and the firmware's then stays in `ATTEST`'s `FWHash` (`src/caps/attest.c`), outside the DICE evidence, so SPEC requirement 5 (both measurements) is unmet; pinned by `TFWV_APPEV_WITH_UCCS` (`testdata/vectors.h`, `test/unit/test_uccs.c`; [application-sdk](../application-sdk/architecture.md), [architecture.md](architecture.md#this-repositorys-own-open-items)) |
 | R4 — a DICE device seam for go-xkms's ACME client; today `diceElement` test glue in `xkms/e2e` | go-xkms | requirement ([architecture.md](architecture.md#requirements-on-other-repositories)) |
