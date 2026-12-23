@@ -1,13 +1,14 @@
 # ESP32-P4 port: design
 
-> **Status: PROPOSED** · Issue: [#48](../../../../issues/48)
-> · ADR: [`adr-esp-idf-integration.md`](adr-esp-idf-integration.md) ([#16](../../../../issues/16))
-> · Scope: trusted-firmware (docs only) · Last verified: 2026-12-23
->
-> The design of the ESP32-P4 HAL and boot-HAL port: the DeviceID, layer 0's
-> gate, OTA, provisioning, the operator session and the bench steps. The
-> requirements and their state are in
-> [`esp32-p4-engineering.md`](esp32-p4-engineering.md).
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+
+Design status: PROPOSED. Issue: [#48](../../../../issues/48). ADR:
+[`adr-esp-idf-integration.md`](adr-esp-idf-integration.md) ([#16](../../../../issues/16)).
+
+The design of the ESP32-P4 HAL and boot-HAL port: the DeviceID, layer 0's
+gate, OTA, provisioning, the operator session and the bench steps. The
+requirements and their state are in
+[`esp32-p4-engineering.md`](esp32-p4-engineering.md).
 
 ## Sources and how they are cited
 
@@ -126,8 +127,8 @@ on the bench (section 4).
 
 ### 2.1 The P-256 DeviceID on the P4
 
-The algorithm is fixed: ECDSA P-256, ES256, on every board. This supersedes
-the ADR's decision 4 (DS-held RSA). The table compares where the private key
+The algorithm is fixed: ECDSA P-256, ES256, on every board, as the ADR's decision 4
+states; a DS-held RSA DeviceID (its option 3b) is rejected. The table compares where the private key
 lives.
 
 | | (a) Derived in software from the HMAC-peripheral UDS | (b) The P4's ECDSA peripheral, eFuse key | (c) Random P-256 key generated on the part, stored in the encrypted `tfw_id` partition |
@@ -327,7 +328,7 @@ eFuse when a confirmed image carries a higher secure version. **Each advance
 burns eFuse bits and the supply is finite.** The P4 board does not turn it on:
 its rollback and software floor run, its eFuse floor does not. Nothing is
 burned on any chip before the first v1 production release candidate, and a
-fuse simulation tier comes first (owner ruling 1881; section 4).
+fuse simulation tier comes first (section 4).
 
 **Geometry.** `esp_ota` owns the slot writes, so the AVR page and counter
 widths never reach flash. `OTA_BEGIN`'s size and `OTA_DATA`'s offset are
@@ -341,7 +342,7 @@ never reads a boot request; on AVR, `RESET(1)` arms the one tfw-boot reads
 `OTA_ACTIVATE` and ESP-IDF's otadata. `tfw_update_slots()` comes from
 `hal_ota.c`.
 
-### 2.4 Entropy and provisioning (ADR follow-up 4)
+### 2.4 Entropy and provisioning
 
 1. **Entropy source.** The second-stage bootloader turns the noise source off
    before it jumps to the app **(ESP-IDF, not in the repo:
