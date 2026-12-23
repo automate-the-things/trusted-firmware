@@ -103,6 +103,12 @@
 #ifndef TFW_FEATURE_ATTEST_CSR
 #define TFW_FEATURE_ATTEST_CSR  0
 #endif
+/* Refused at compile time rather than left to the Makefile: a build that
+ * sets the request on without the certificate would link a CSR with no
+ * template to read its headers from. */
+#if TFW_FEATURE_ATTEST_CSR && !TFW_FEATURE_ALIAS_CERT
+#error "TFW_FEATURE_ATTEST_CSR needs TFW_FEATURE_ALIAS_CERT: the request reads its headers out of the alias certificate's template"
+#endif
 #ifndef TFW_FEATURE_DEADMAN
 #define TFW_FEATURE_DEADMAN     0   /* opt-in: safe for a motor, wrong for a lamp */
 #endif
