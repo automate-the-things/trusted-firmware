@@ -1,6 +1,7 @@
 # Application SDK — engineering
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 ## Exported surface
 
@@ -65,14 +66,14 @@ tier is expected, and no budget is raised for it.
 Measured with avr-gcc 14.2.0 (Debian 13, binutils-avr 2.43.50, avr-libc 2.2.1),
 `make firmware BOARD=<b> CRYPTO=<t>`, sizes from `avr-size`: flash is `.text` +
 `.data`, RAM is `.data` + `.bss`, in bytes. The example application is
-`APP_DIR=test/app/example`, built at `main` (after #64).
+`APP_DIR=test/app/example`.
 
-| Board | Tier | No application, `9ed0af2` (before APP_INFO) | No application, `main` | Example application, `main` |
-|---|---|---|---|---|
-| atmega328p | soft | 12898 flash / 717 RAM | 12898 flash / 717 RAM | 13620 flash / 728 RAM |
-| atmega328p | atecc608a | 16076 flash / 923 RAM | 16076 flash / 923 RAM | does not fit: 16804 flash against the 16384 limit (RAM 934) |
-| atmega2560 | soft | 13290 flash / 765 RAM | 13290 flash / 765 RAM | 14016 flash / 776 RAM |
-| atmega2560 | atecc608a | 18366 flash / 989 RAM | 18366 flash / 989 RAM | 19088 flash / 1000 RAM |
+| Board | Tier | No application | Example application |
+|---|---|---|---|
+| atmega328p | soft | 12898 flash / 717 RAM | 13620 flash / 728 RAM |
+| atmega328p | atecc608a | 16076 flash / 923 RAM | does not fit: 16804 flash against the 16384 limit (RAM 934) |
+| atmega2560 | soft | 13290 flash / 765 RAM | 14016 flash / 776 RAM |
+| atmega2560 | atecc608a | 18366 flash / 989 RAM | 19088 flash / 1000 RAM |
 
 The `atmega328p` `soft` row is a recorded measurement: the 328P is
 element-only, and `CRYPTO=soft` is refused on it (`boards/atmega328p/profile.mk`).
@@ -81,9 +82,7 @@ against the 16384 limit, so it does not fit; the `build` stage runs
 `app-firmware-check` with `BOARD=atmega2560` and `BOARD=mps2-an505`
 (`mk/stages.mk`).
 
-The no-application images at `9ed0af2` and at `main` are byte-for-byte the same
-size in flash and RAM on every board and tier: the "same size" claim holds. The
-example application costs 722 to 726 bytes of flash and 11 of RAM.
+The example application costs 722 to 726 bytes of flash and 11 of RAM.
 
 ## The descriptor
 
@@ -165,9 +164,11 @@ bytes it already holds, a hash it keeps current in `run`, rather than compute
 one here. Its output goes through a copy, so a refusal that wrote half of
 `out` leaves the claim the firmware measurement.
 
-**Why 2 ms.** At 115 200 baud a byte arrives every 87 µs, and the receive ring
-holds 63 bytes, so the ring overflows about 5.5 ms after the superloop stops
-draining it. A request frame is up to 70 bytes. The millisecond tick makes a measured
+**Why 2 ms.** At 115 200 baud a byte arrives every 87 µs, and the default receive
+ring (`TFW_UART_RX_RING`, 64 in `src/hal/avr/hal_uart.c`) holds 63 bytes, so it
+overflows about 5.5 ms after the superloop stops draining it. A board may set a
+smaller or larger ring in its `board_profile.h`: the ATmega328P's holds 31
+bytes (about 2.7 ms), the ATtiny85's 15, the mps2 models' 127. A request frame is up to 70 bytes. The millisecond tick makes a measured
 2 ms anything below 3 ms real time, which leaves the transport half the ring.
 The scheduler's resolution is also 1 ms, so a 2 ms `run` can delay a scheduled
 pin edge by up to 2 ms. A board with a slower link or no scheduler can raise

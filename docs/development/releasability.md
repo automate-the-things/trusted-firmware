@@ -1,6 +1,7 @@
 # Public releasability
 
 > **Status: NORMATIVE** · Scope: `make releasability`, `make releasability-test`, `.gitattributes` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 ```sh
 make releasability        # the public patterns, on this tree; no network

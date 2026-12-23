@@ -1,6 +1,7 @@
 # Application SDK — user guide
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 For someone writing a `trusted-firmware-<application>` repository. The
 contract behind each step is in [engineering.md](engineering.md); the
@@ -161,12 +162,11 @@ Both calls take an offset into your region, `[0, config_len)`, and return
 `TFW_ERR_RANGE` outside it. The application writes the region with
 `tfw_app_config_write(off, buf, len)`: in `run`, one byte per call, as above.
 
-A host writes the same bytes with the Go SDK's `Device.EEPROMWrite`
-(`sdk/go/commands.go`) at address `0x160 + offset` (`tfw.AppConfigBase +
+A host writes the same bytes with the Go SDK's `Device.EEPROMWrite` at address `0x160 + offset` (`tfw.AppConfigBase +
 offset`); the device refuses a write below 0x140. Your region never overlaps
 the network block `[0x140, 0x160)`, which is reserved on every image, Ethernet
 or not; a host write into that block needs an authenticated operator session
-where the image has one (`src/caps/storage.c`). Put a layout version in the
+where the image has one. Put a layout version in the
 first byte, and validate everything you read: any host with wire access can
 write the region. Do not store secrets there.
 
