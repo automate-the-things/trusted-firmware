@@ -4,7 +4,7 @@
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED for the decisions marked ACCEPTED; the parts marked
-PROPOSED still need a choice. Issue: #52.
+PROPOSED still need a choice. Issue: #618.
 
 Design and measurement. The code is the follow-ups at the end; the trailer
 board id, trial boot, confirm, rollback and the floor at settle are

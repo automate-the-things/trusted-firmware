@@ -3,7 +3,7 @@
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-Covers the code on main (issues #75, #77, #52, #48). The design, the state
+Covers the code on main; the open work is in #618. The design, the state
 table and the measured sizes are in [architecture.md](architecture.md); the
 decisions in the [ADR](adr-ota-image-format-and-trust.md).
 
@@ -68,11 +68,11 @@ CI runs. "none" means no test that proves it.
 
 ### Remaining work
 
-1. ATmega328P store row: make it fit its 4 KB boot section or decide its activation (#52); touches `boot/`, `boards/atmega328p/profile.mk`; proved by `make bootloader-check`.
-2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 730 B ([below](#the-32u4-measured)) or a decision (#52).
-3. ATmega32U4 `ETH=1` stager: 18 490 / 14 336, 4 154 B over ([below](#the-32u4-measured)); a core shrink or a decision (#52) before it is a supported image.
+1. ATmega328P store row: make it fit its 4 KB boot section or decide its activation (#618); touches `boot/`, `boards/atmega328p/profile.mk`; proved by `make bootloader-check`.
+2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 730 B ([below](#the-32u4-measured)) or a decision (#618).
+3. ATmega32U4 `ETH=1` stager: 18 490 / 14 336, 4 154 B over ([below](#the-32u4-measured)); a core shrink or a decision (#618) before it is a supported image.
 4. Manifest check on the soft tier with a key home; touches `src/core/ota_manifest.c`, `mk/firmware.mk`; proved by a soft-row case in `test/unit/test_ota_manifest.c`; [README.md](README.md) open question 2 first.
-5. Cortex-M33 under TF-M: `0x68`–`0x6E` mapped onto PSA Firmware Update, the trailer beside MCUboot's signature; [README.md](README.md) open question 3 first.
+5. Cortex-M33 under TF-M (#1692): `0x68`–`0x6E` mapped onto PSA Firmware Update, the trailer beside MCUboot's signature; [README.md](README.md) open question 3 first.
 6. i.MX 95 M7 under AHAB, the trailer beside the container signature; with #15 and trusted-imx95.
 7. ESP32-P4 eFuse anti-rollback on the board; hardware, and [README.md](README.md) open question 4, decided in part: no fuse burn on any board until the first v1 release candidate, after a fuse simulation tier. The board's floor is the software record in `tfw_floor` before it (row 46); the fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off by default. The fuse simulation tier: `test/mock/esp32/efuse_sim.c` holds the fuse rules on the host behind ESP-IDF's eFuse calls (write-once bits that only OR in, a unary secure version, a burn past a field's width or behind its write-disable bit refused, a refused burn changes nothing: `test/unit/test_efuse_sim.c`); `src/hal/esp32/prov_uds.c` burns the UDS once over it and refuses the second burn (`test/unit/test_efuse_sim_uds.c: test_a_second_burn_is_refused_and_the_first_uds_stays`); `tfw_l0_fuse_floor_read` with `TFW_L0_FUSE_FLOOR=1` follows the simulated secure version and never goes back (`test/unit/boot/test_boot_hal_esp32_mutate.c: test_the_fuse_floor_advances_and_never_goes_back`, built as `test_boot_hal_esp32_fuse`). No fuse is burnt on a board before the v1 release candidate.
 8. Bench reflash of every board with a board-id image (the Nano waits on the ISP cabling question); hardware.
@@ -128,7 +128,7 @@ One thing is left, on the 32U4 (the 328P keeps no restore, so its row has no
 `prev` run; its store row, without the restore, is not in `BOOT_SUPPORTED`:
 `make bootloader-check` (avr-gcc 14.2.0) finds it overflows its
 4096-byte boot section (the part's largest `BOOTSZ`) by 1498 bytes, while the
-base row fits at 3712 / 4096; the open work is in #52):
+base row fits at 3712 / 4096; the open work is in #618):
 
 1. **No tfw-boot to load.** The 32U4's `BOOT_STORE=1` row is not in
    `BOOT_SUPPORTED`, because its boot image does not fit: it is 1 730 bytes
@@ -192,7 +192,7 @@ The tree already builds tfw-boot with every size flag above, so no flag
 change recovers 1 730 bytes, 42 % of the section; BOOTSZ is at its 4 096
 maximum. Every listed symbol is a check or the copy the restore needs. The
 row stays out of `BOOT_SUPPORTED`, requirement 9 stays not started, and the
-32U4's rollback is open work in #52: a core shrink of 1 730 bytes, or
+32U4's rollback is open work in #618: a core shrink of 1 730 bytes, or
 a decision as the 328P's (option (a)).
 
 ### The split gate, measured per row
@@ -256,7 +256,7 @@ measure the application.
 
 So no row splits, and no code implements the split. The split gate
 gives the 4 KB parts about a third of what they lack, at most. Restoring from
-`PREV` on those parts needs a different answer (#52).
+`PREV` on those parts needs a different answer (#618).
 
 A split would also leave boot unable to refuse a downgrade on its own. Without
 the floor check in boot, an image that reached `MARK` without going through
