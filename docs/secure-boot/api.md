@@ -4,9 +4,7 @@
 > Conflicts with this document are defects. Fix them here first.
 
 One transport: the framed UART protocol (`src/proto/frame.c`), polled, no
-interrupts. `tfw-boot` has no REST, gRPC, QUIC, MCP or Unix-socket surface —
-this repo owns the AVR wire protocol and nothing above it (see the top-level
-`CLAUDE.md`). Requests and responses use the same frame codec the application
+interrupts. `tfw-boot` has no REST, gRPC, QUIC, MCP or Unix-socket surface. Requests and responses use the same frame codec the application
 uses, which is the whole reason OTA frames and application frames cannot
 drift apart. Definitions are `include/tfw/boot.h`, `include/tfw/protocol.h` and
 `include/tfw/status.h`.
@@ -22,7 +20,7 @@ device."
 
 | Command | ID | Request payload | Response payload | Notes |
 |---|---|---|---|---|
-| `TFW_CMD_PING` | `0x01` | 0–N bytes, echoed | same bytes | the only command answered identically by both images; used to tell "in the bootloader, waiting" from "dead" |
+| `TFW_CMD_PING` | `0x01` | 0–`TFW_MAX_PAYLOAD` bytes, echoed | same bytes | the only command answered identically by both images; used to tell "in the bootloader, waiting" from "dead" |
 | `TFW_CMD_RESET` | `0x02` | `[mode:1]` | none | `TFW_BOOT_SESSION_RESET`; the loop calls `tfw_boot_reset()` after the response frame is sent |
 | `TFW_CMD_OTA_BEGIN` | `0x68` | `[total_len:4]` | none | declares the whole image length, trailer included; refuses a length that is not a whole page count or does not reach `TFW_BOOT_TRAILER_LEN`. No version argument — the version lives inside the trailer, under the signature |
 | `TFW_CMD_OTA_DATA` | `0x69` | `[offset:4][bytes:1..]` | none | `offset` must match the bytes the session has received so far exactly; a chunk stream with no offset would let one dropped frame silently shift everything after it |
@@ -30,10 +28,14 @@ device."
 | `TFW_CMD_OTA_STATUS` | `0x6B` | none | `[state:1][received:4]` | `state` is `tfw_ota_state_t`: `TFW_OTA_IDLE`(0) / `RECEIVING`(1) / `COMPLETE`(2) / `FAILED`(3) |
 
 Status byte in every response frame is `tfw_status_t`. The ones this surface
-can return: `TFW_OK`(0), `TFW_ERR_BAD_ARGC`(5, wrong payload length for the
-command), `TFW_ERR_RANGE`(11, a length or offset outside what's possible),
-`TFW_ERR_PROTECTED_REGION`(16, an OTA write reaching the boot section),
-`TFW_ERR_UNKNOWN_CMD`(4, any application command). `OTA_END`'s
+can return: `TFW_OK`(0), `TFW_ERR_FRAMING`(2, `OTA_END` before every declared
+byte arrived), `TFW_ERR_TOO_LONG`(3, a `PING` longer than `TFW_MAX_PAYLOAD`),
+`TFW_ERR_UNKNOWN_CMD`(4, any application command), `TFW_ERR_BAD_ARGC`(5, wrong
+payload length for the command), `TFW_ERR_BUSY`(8, `OTA_DATA` or `OTA_END`
+with no transfer open), `TFW_ERR_RANGE`(11, a length or offset outside what's
+possible), `TFW_ERR_PROTECTED_REGION`(16, a page write outside the application
+region), `TFW_ERR_BAD_STATE`(19, `OTA_BEGIN` while an image is `PENDING` or
+the boot state is `CONFIRMED`). `OTA_END`'s
 `TFW_BOOT_SESSION_COMMIT` triggers a **second**, unsolicited `EVENT` frame
 after the response — the result of `tfw_boot_evaluate` on the just-received
 image — carrying `TFW_ERR_PROTECTED_REGION` (downgrade), `TFW_ERR_CRYPTO`
@@ -83,8 +85,11 @@ Differences from recovery:
 - **One attempt.** The first `OTA_END` that does not end in a verified image --
   refused as short or out of order, or failed by `tfw_boot_evaluate` -- ends the
   requested session, so a bogus transfer cannot be followed by another.
-- **What falling through costs.** `OTA_BEGIN` writes nothing; `OTA_DATA` erases
-  and rewrites application pages as each page fills, in place (single slot). A
+- **What falling through costs.** On a board with two slots (the ATmega2560,
+  the mps2 A/B builds) `OTA_DATA` writes the secondary slot, and the running
+  application stays whole until the swap. On a single-slot row: `OTA_BEGIN`
+  writes nothing; `OTA_DATA` erases and rewrites application pages as each
+  page fills, in place. A
   session that ends before the first page was written leaves the old
   application intact and it boots. One that ends after has already destroyed the
   application it was replacing, so the ordinary measure/verify fails and the
@@ -105,7 +110,8 @@ AVR the HAL reports that only for a watchdog reset with no power-on, external
 or brown-out flag beside it. `tfw_boot_request_take` clears it unconditionally before
 anything else in `main()`, so an abandoned or timed-out session never repeats.
 Shared encoder/validator: `boot/boot_request.{c,h}`; the application's side is
-`src/core/update_request.c` (`_none.c` on boards with no boot section).
+`src/core/update_request.c` (`update_request_none.c` on boards with no boot
+section, `update_request_store.c` on a 2560 store image).
 
 `tfw-boot` also emits one unsolicited `EVENT` frame on entry to recovery,
 carrying the `tfw_status_t` reason it refused to boot — the same set
@@ -131,10 +137,10 @@ The last `TFW_BOOT_TRAILER_LEN` (128) bytes of the application region, at
 | 6 | 1 | `board_id` | `TFW_BOOT_TR_BOARD_ID`; the board-id registry's `TFW_BOARD_ID`. `tfw-boot` refuses an image whose `board_id` is 0 or not its own, before the anti-rollback floor |
 | 7 | 1 | `image_flags` | `TFW_BOOT_TR_IMAGE_FLAGS`; bit 0 `TFW_BOOT_IMAGE_FLAG_DEV` marks a development image; bits 1-7 are reserved, and an image with any of them set is refused |
 | 8 | 4 | `image_version` | the anti-rollback security version number; 0 is refused |
-| 12 | 4 | `image_len` | bytes measured, from address 0; bounded by `TFW_BOOT_MAX_IMAGE_LEN` |
-| 16 | 32 | `measurement` | SHA-256 over `[0, image_len)` — this is `FWHash` |
+| 12 | 4 | `image_len` | bytes measured, from `TFW_BOOT_APP_BASE`; bounded by `TFW_BOOT_MAX_IMAGE_LEN` |
+| 16 | 32 | `measurement` | SHA-256 over `[TFW_BOOT_APP_BASE, TFW_BOOT_APP_BASE + image_len)` — this is `FWHash` |
 | — | — | *signed span ends here* | bytes `[0, 48)`, `TFW_BOOT_TR_SIGNED_LEN` |
-| 48 | 64 | `signature` | ECDSA over P-256 and SHA-256 (ES256), `r`‖`s`, over the signed span — every row verifies it, the soft tier with the vendored micro-ecc (`verify_p256_soft.c`), the element tier in the ATECC608A |
+| 48 | 64 | `signature` | ECDSA over P-256 and SHA-256 (ES256), `r`‖`s`, over the signed span — every row verifies it, the soft tier with the vendored micro-ecc (`boot/verify/verify_p256_soft.c`), the element tier in the ATECC608A |
 | 112 | 16 | reserved | `TFW_BOOT_TR_RESERVED`; zero, and a trailer with any of them set is refused `TFW_ERR_UNSUPPORTED` before the signature is checked: they are outside the signed span |
 
 Parsed by `tfw_boot_trailer_parse`, serialised by `tfw_boot_trailer_serialise`
