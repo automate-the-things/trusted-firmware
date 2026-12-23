@@ -23,7 +23,7 @@ board answers unsupported until go-xkms defines the seam. The row closes at
 simulator and CI level: the bench on the FRDM-IMX95 is its own row. Every
 requirement is in section 1a; its state on main is in
 [engineering.md, Requirements](engineering.md#requirements), and what remains
-in [m7-design.md](m7-design.md). The policy format is decided in
+in [engineering.md, Remaining slices](engineering.md#remaining-slices). The policy format is decided in
 [`adr-response-policy-format.md`](adr-response-policy-format.md), the tests
 are in [`engineering.md`](engineering.md).
 
@@ -65,6 +65,25 @@ document and section.
   the M7 speaks to the System Manager (ref ADR decision 4, `tfw_hal_init` row).
   [`docs/reference/README.md`](../reference/README.md#not-redistributable)
   lists it under "Not redistributable".
+
+### Standards and vendor interfaces
+
+Each part is implemented against the document named; nothing is designed in
+its place (`documentation.md` §9).
+
+| Part | Standard or interface | On file |
+|---|---|---|
+| The M7 to the System Manager: A1, A2, A5 | Arm *System Control and Management Interface*, DEN0056E (v3.2): Power domain management (A2), Reset domain management (A1), System power management (A5), the shared-memory transport | Listed, `docs/reference/README.md` (not redistributable) |
+| The System Manager's own protocols: logical machines, the M7 agent's resources | NXP i.MX System Manager documentation, <https://github.com/nxp-imx/imx-sm>: the Logical Machine Management protocol | Copied at `rel_imx_sm_2026q3`, `docs/reference/imx-sm/` |
+| The M7 to the enclave: A3, A4, S3 | NXP RM00284 Rev. 4.5, *EdgeLock Enclave Hardware Security Module API*; the wire values from NXP imx-secure-enclave and U-Boot | Listed, `docs/reference/README.md` (not redistributable; the source trees listed) |
+| The MU registers | IMX95RM, MU chapter (NDA); Linux `drivers/mailbox/imx-mailbox.c` v6.12 as the secondary source | Linux listed; IMX95RM **no** |
+| AHAB, S2, and the container that carries the tenant key | IMX95RM, AHAB chapter; IMX95SRM (both NDA) | **No**, to file (title only) |
+| The tamper pins, S1, and their event | IMX95SRM, tamper chapter, and the fuse map (NDA). No open standard defines a tamper event model; the SoC's is the one this row implements | **No**, to file (title only) |
+| The board: PHYs, hotplug pins, J22 | NXP UM12527 Rev. 1.0, *FRDM-IMX95-PRO Board User Manual* (cited by `imx95-design.md`) | **No**, to file |
+| The policy and script envelope | draft-ietf-suit-manifest-37; draft-ietf-suit-mti-23 (ES256, SHA-256); RFC 9052 (COSE_Sign1) | Yes: `docs/reference/draft-ietf-suit-manifest-37.txt`, `draft-ietf-suit-mti-23.txt`, `rfc9052.txt`, `rfc9053.txt` |
+| The policy payload | RFC 8949 (deterministic CBOR), RFC 8610 (CDDL) | Yes: `rfc8949.txt`, `rfc8610.txt` |
+| The signature check | FIPS 180-4 (SHA-256); ECDSA P-256 under RFC 9053 | Yes: `NIST.FIPS.180-4.pdf`, `rfc9053.txt` |
+| The channel | This project's wire protocol (`docs/wire-protocol/`) | Ours |
 
 ## 1. Scope and non-goals
 
@@ -191,6 +210,28 @@ state ([`../wire-protocol/api.md`](../wire-protocol/api.md)); slice 11b-1
 added `HSM_RECORD_READ` `0x7C` (`include/tfw/protocol.h`,
 `src/core/commands.def`).
 
+### On the i.MX 95
+
+What the i.MX 95 port adds to the table:
+
+- **S1, tamper pins.** M7-observed only if the event is routed to the M7, to
+  the System Manager (an SCMI notification) or to the enclave. The entry
+  `tfw_imx95_hsm_notify_isr` is on main, but no vector reaches it: the
+  channel's notification receiver does not exist. Open until IMX95SRM is on
+  file.
+- **S2, AHAB failure.** The M7's own container failing means the M7 never runs.
+  For an A55 container the M7 hears nothing unless the enclave or the System
+  Manager tells it. Open (question 6).
+- **S3, measurement.** The M7 asks the enclave over the MU `ele_mu.c` drives:
+  device attestation (`tfw_ele_dev_attest`), or GET_INFO's lifecycle field and the
+  other fields of question 17 while the attestation id is zero (engineering.md,
+  slice 9). M7-observed once the M7 has the MU (imx95 Q3).
+- **S4, IMA; S5, hotplug through Linux; the verdict; the selection.**
+  A55-reported, as `0x76`–`0x7A`; on the M7 their transport is LPUART7,
+  the M7 console (#474), until an MU channel exists (question 9). A compromised A55 can forge or drop them.
+- **S6, heartbeat loss.** The M7's own tick. A compromised A55 can force it
+  (lockdown) but not prevent the M7 counting it.
+
 ## 3. Actions out
 
 | # | Action (row) | What performs it | Cited, or open |
@@ -200,14 +241,32 @@ added `HSM_RECORD_READ` `0x7C` (`include/tfw/protocol.h`,
 | A3 | Keys locked | The enclave | **Open; partly settled (question 4).** A key store is bound to the domain ID and messaging unit that created it (RM00284 Rev. 4.5 §3.22.1, p98), and go-xkms opens its key store from the A55. Deleting or managing keys needs a handle that only the key store's opener obtains (§3.2, p12; §3.2.6.7, p22); RM00284's only "lock" is key-group cache lockdown (§3.2.3.12, p17); and no call closes another caller's key store (§3.22.5.2, p100). So no documented call lets the M7's domain lock or close it. **Open:** whether a cross-domain open is refused outright, and what the shared key-store flag permits (§3.22.3.2, p99). Until it is answered, A3 is A2: with the A55 off, no session uses the keys |
 | A4 | Key zeroisation | The enclave's key or key-group deletion | **Settled for keys** (question 5): `hsm_delete_key` with its strict-operation flag, bit 7 (RM00284 Rev. 4.5 §3.2.6.1, p20; §3.2.3.1, p15). An update is durable only once the enclave acknowledges a strict operation, and anything else is lost at reset (§2.4.2, p4), so a wipe that is not committed by a strict operation could come back from NVM at the next boot. The wipe is defined as complete only once the strict operation is acknowledged. **Open:** how to request a key-group delete (§3.2.6.7, p22), and the format of the signed reprovisioning message that wipes a whole store (§3.22.5.3, p100) (question 5); and whether the M7 can reach the A55's key store at all (A3, question 4) |
 | A5 | Shutdown | SCMI system power, through the System Manager | **Open:** permission for the M7's agent (question 7) |
-| A6 | Record | The M7 keeps what it saw and did, for go-trusted-platform to read after recovery | **Read: done** (m7-design.md slice 11b-1): `HSM_RECORD_READ` (`0x7C`), one entry per call, over a RAM store, the TCM behind `hsm_store.h`. **Durable store: open** (slice 11b-3): the M7 has no non-volatile store of its own (ref ADR open question 4; question 12). The durable store is to be option (c), the monotonic counter in the EdgeLock or ATECC608C, named in the ADR. The reader is option (b), xkms evidence through the trusted-firmware `xkms` adapter, on its own command id |
+| A6 | Record | The M7 keeps what it saw and did, for go-trusted-platform to read after recovery | **Read: done** (engineering.md, slice 11b-1): `HSM_RECORD_READ` (`0x7C`), one entry per call, over a RAM store, the TCM behind `hsm_store.h`. **Durable store: open** (slice 11b-3): the M7 has no non-volatile store of its own (ref ADR open question 4; question 12). The durable store is to be option (c), the monotonic counter in the EdgeLock or ATECC608C, named in the ADR. The reader is option (b), xkms evidence through the trusted-firmware `xkms` adapter, on its own command id |
 
-**Lockdown** is A1, A2, A3, then A6 (`src/core/hsm_engine.c`); a port that
+### Who executes each action
+
+The engine (ours, in `src/core/`) decides; `tfw_hsm_port_act` dispatches; the
+board's port, `src/hal/cortex-m/imx95/hsm_port.c` (engineering.md, slice 5), calls the client
+below. An action whose id the profile leaves zero returns
+`TFW_ERR_UNSUPPORTED` and the engine carries on (`hsm_port.h`).
+
+| Action | Decides | Executes | Through |
+|---|---|---|---|
+| A1 PHYs off | The engine | The System Manager | `tfw_scmi_reset` or `tfw_scmi_power_state_set` on the PHY's domain (DEN0056E) |
+| A2 A55 off | The engine | The System Manager | `tfw_scmi_power_state_set` on the A55's domains; or the logical-machine stop (slice 7) |
+| A3 keys locked | The engine | The enclave, on go-xkms's key store | Open (question 4). Until a call exists, A3 is A2: with the A55 off no session uses the keys |
+| A4 keys wiped | The engine, under R3 only | The enclave, on go-xkms's key store | Deletion, then the strict operation; done only when it is acknowledged (RM00284 §2.4) |
+| A5 shutdown | The engine | The System Manager | SYSTEM_POWER_STATE_SET (DEN0056E, slice 6) |
+| A6 record | The engine | The M7 | TCM today, behind `hsm_store.h`; read back over the channel (11b-1, done); the durable store is open, option (c) (11b-3, O4) |
+
+**Lockdown** is A1, A2, A3, then A6, in that order (`src/core/hsm_engine.c`); a port that
 cannot perform one answers `TFW_ERR_UNSUPPORTED` and the engine carries on
 (`src/core/hsm_port.h`), as the i.MX 95 port does for every action whose id
 is zero in `board_profile.h`. It is latched: nothing
 but a reset ends it, and no later policy, selection or message lowers it
-(section 5, rule R6).
+(section 5, rule R6). A wipe is A4 then lockdown. The M7 never holds a
+go-xkms key and never computes with one: it asks the enclave to delete or lock
+what go-xkms created (L2).
 
 **Where the code sits.** Privileged M7 code holds the policy-signature check
 and the only mapping of the enclave's interface (trust ADR option (c)); the
@@ -216,6 +275,21 @@ SCMI and enclave clients are the board's HAL under `src/hal/cortex-m/imx95/`
 implemented once per SoC and by the mock at link time, never through a vtable
 (CLAUDE.md). The payload reader and the decision engine are portable C in
 `src/core/` (question 16); `src/core/hsm_port.h` is that port header.
+
+### The report
+
+What the device says and to whom.
+
+| Report | To | Path | State |
+|---|---|---|---|
+| The engine's state (latched, set held, selection, refusals) in every reply to `0x76`–`0x7A` | The caller on the A55: go-trusted-platform's agent and the detector | The channel | On main (slice 4) |
+| The record: each signal, decision and action, with its result | go-trusted-platform, after recovery | Read from the M7 after reset, through the channel | The record over a RAM store, slice 11a; the read through the channel, `HSM_RECORD_READ`, slice 11b-1 (done, O9); the engine's call sites, slice 11b-2 (done); the durable store (question 12, O4), slice 11b-3 |
+| The policy-set digest and floor as attestation evidence | The verifier go-xkms names | go-xkms's evidence, not ours | Seam to file (section 6) |
+
+A compromised A55 can drop the first two in transit; only a record that
+survives reset lets go-trusted-platform see what happened. The record's form is
+this row's; the evidence format (EAT, RFC 9711) is go-xkms's and is not
+designed here.
 
 ## 4. The signed policy and the signed script
 
@@ -247,6 +321,10 @@ the shape, in brief:
   bounded list of actions, never code.
 - **Check** (D7): signature before the payload is parsed, fail closed, existing
   status codes only.
+- **Check on the M7:** `tfw_suit_read_integrated` with micro-ecc in software,
+  against `tfw_hsm_port_key`; the key is never taken from the channel. Whether
+  the enclave's SIGNATURE_VERIFY (`tfw_ele_sign_verify`, on main) replaces the
+  software check is question O2.
 
 ## 5. The default, and the decision table
 
@@ -299,17 +377,18 @@ destruction. Question 15 is answered.
 
 ## 6. Seams
 
-| Seam | Other side | Its SPEC row | Ours | What crosses |
-|---|---|---|---|---|
-| Keys locked or wiped | go-xkms | the seam row its SPEC names for this one (name not read here; question 19) | `hsm-self-defence` | Which key store and key groups the M7 acts on, and the domain that opens them |
-| Policy and script delivery, device provisioning and attestation | go-trusted-platform | `hsm-device-lifecycle` | `hsm-self-defence` | The SUIT envelopes, the payload CDDL, the tenant key value, its rotation, the record A6 |
-| Policy signing | go-xkms's signing service, reached by go-trusted-platform's control plane, off the device | its signing-service row (as `ota`'s seam) | `hsm-self-defence` | Signatures over the envelopes; no private key here |
-| M7 logical machine, TCM, MU, TRDC, SCMI permissions, the container with the M7 image and the tenant key | trusted-imx95 | its platform-image row (not read here) | `imx95` | The configuration questions 7–9 depend on |
-| System Manager | NXP `imx-sm` | — | `imx95`, `hsm-self-defence` | SCMI calls A1, A2, A5 |
-| EdgeLock enclave | NXP | — | `imx95`, `hsm-self-defence` | S3, A3, A4 (RM00284) |
-| Detector, model, IMA log | outside the project | — | `hsm-self-defence` | Channel messages S4, S5, S6, *V*, selection |
-| The SUIT reader | this repository | `ota` | `hsm-self-defence` | One reader for images and envelopes (L1) |
-| The port | this repository | `cortex-m`, `imx95` (#49) | `hsm-self-defence` | The HAL and boot HAL the M7 runs on |
+| Seam | Other side | Its SPEC row | Ours | What crosses | Issue |
+|---|---|---|---|---|---|
+| Keys locked or wiped | go-xkms | the seam row its SPEC names for this one (name not read here; question 19) | `hsm-self-defence` | Which key store and key groups the M7 acts on, and the domain that opens them | to file |
+| The policy-set digest and floor in attestation evidence | go-xkms | — | `hsm-self-defence` | The policy-set digest and floor, as evidence for the verifier go-xkms names ("The report", section 3) | to file |
+| Policy and script delivery, device provisioning and attestation | go-trusted-platform | `hsm-device-lifecycle` | `hsm-self-defence` | The SUIT envelopes, the payload CDDL, the tenant key value, its rotation, reading the record A6 | to file |
+| Policy signing | go-xkms's signing service, reached by go-trusted-platform's control plane, off the device | its signing-service row (as `ota`'s seam) | `hsm-self-defence` | Signatures over the envelopes; no private key here | — |
+| M7 logical machine, its SCMI agent, channel and ids, TCM, MU, TRDC isolation of the M7's TCM, SCMI permissions, the loader, the container with the M7 image and the tenant key | trusted-imx95 | its platform-image row (not read here) | `imx95` | The configuration questions 7–9 depend on | to file (imx95 Q19, Q21) |
+| System Manager | NXP `imx-sm` | — | `imx95`, `hsm-self-defence` | SCMI calls A1, A2, A5 | none: we consume their published interfaces |
+| EdgeLock enclave | NXP | — | `imx95`, `hsm-self-defence` | S3, A3, A4 (RM00284) | none: we consume their published interfaces |
+| Detector, model, IMA log | outside the project | — | `hsm-self-defence` | Channel messages S4, S5, S6, *V*, selection | — |
+| The SUIT reader | this repository | `ota` | `hsm-self-defence` | One reader for images and envelopes (L1) | — |
+| The port | this repository | `cortex-m`, `imx95` (#49) | `hsm-self-defence` | The HAL and boot HAL the M7 runs on | — |
 
 ## 7. Slices and tests
 
@@ -450,3 +529,60 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
     **Answered (#50 plan question 5):** not yet. A4
     answers "unsupported" until go-xkms defines the seam; filing the seam
     issue in go-xkms is the coordinator's.
+
+### Questions of the i.MX 95 port
+
+Marked **[#14]** or **[#15]** where the answer waits on that ADR, both
+PROPOSED on `main`.
+
+- **O1. The loader.** Row `imx95` (#49) has a remoteproc resource table so Linux can load
+  and start the M7, while the ref ADR says the M7 is started by the ROM and
+  the System Manager, never by remoteproc. If the A55 can load, stop or
+  rewrite the M7, H2 fails and nothing here holds. Is remoteproc
+  development-only? (imx95 Q19.) **[#14] [#15]** **Answered** (#50 plan question 7): yes. Outside development the M7 is closed to the
+  A55. The boot container's `IMX_BOOT=1` image links no resource table
+  (`boards/frdm-imx95-m7/profile.mk`; `scripts/test_provenance.py`
+  `ItcmSlotBoard`), and the default image, the development one remoteproc
+  loads, keeps it. H2 itself is the System Manager's configuration in
+  trusted-imx95.
+- **O2. Where the policy signature is checked:** micro-ecc in privileged M7
+  code (trust ADR option (c)) or the enclave's SIGNATURE_VERIFY. **[#15]**
+- **O3. The board id.** `0x41` is provisional and claimed by four rows (imx95
+  Q20). **[#14]**
+- **O4. Durable state** for the latch, the floor and the record, on an M7 with
+  no NVM (question 12; ADR Q8). **[#14]** Answered: the TCM behind an interface, and the durable store as
+  option (c), the monotonic counter in the EdgeLock or the ATECC608C
+  ([`adr-a6-durable-store.md`](adr-a6-durable-store.md)). Slice 11b-3 carries it.
+- **O5. A3 as A2.** Until the enclave offers a lock on go-xkms's store, is
+  powering off the A55 an acceptable "keys locked"?
+- **O6. May an A55-reported signal corroborate a wipe?** (question 15,
+  ADR Q10.) Answered: no. The engine never wipes on a reported signal
+  (`src/core/hsm_engine.c`, `decide`), and the reader refuses a set that
+  pairs S4 with a wipe (`src/core/hsm_payload.c`).
+- **O7. Tamper pins and fuses.** Arming either is the owner's decision; which,
+  and when? Answered (#50 plan question 8): no. No
+  bench runs on the FRDM-IMX95 (production), so nothing in this row arms a
+  tamper pin or burns a fuse; the tamper-pin rework is not done.
+- **O8. Gate #7.** engineering.md gates every slice on the AVR end-to-end gate
+  unless lifted for this row; is it lifted for slices 3 to 11?
+  Answered (#50 plan question 9): the row closes at
+  simulator and CI level; the bench becomes its own row (slice 12 leaves
+  this row, engineering.md, Slices).
+- **O9. The record's reader.** Does go-trusted-platform read A6 over the
+  channel, or does it reach the verifier only as go-xkms's evidence? Answered: option (b), go-xkms's
+  evidence through the trusted-firmware `xkms` adapter, on a new command id. The
+  command id is `HSM_RECORD_READ` (`0x7C`), slice 11b-1. The evidence through
+  the adapter is row `device-security-event-evidence` (#283): the
+  version-2 alias certificate carries the record's digest, taken at each
+  `ATTEST_CERT`, and the xkms adapter reads the record and checks it against
+  that digest (`xkms/avr/record.go`, #1446); see
+  `docs/xkms-adapter/engineering.md`, "Requirements:
+  device-security-event-evidence".
+- **O10.** The policy-format questions, ADR Q1–Q11, stand as written there.
+- **O11. The A4 store and the NDA documents.** Questions 4, 5 and 19:
+  answered (#50 plan question 5): not yet. A4 (key
+  deletion) answers "unsupported" until go-xkms defines the seam, so on
+  the board A4 answers `TFW_ERR_UNSUPPORTED` and sends nothing. The A6
+  durable store's questions, `adr-a6-durable-store.md` Q1 to Q4, and the
+  ids from IMX95RM and IMX95SRM (#257): answered (#50 plan questions 6 and 10): they wait on the NXP manuals (IMX95RM,
+  IMX95SRM).
