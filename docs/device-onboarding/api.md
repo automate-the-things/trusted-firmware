@@ -1,6 +1,7 @@
 # Device onboarding — API
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #53 · Last verified: 2026-11-16
+> **Status: DRAFT; this repository's side is on main** · Scope: trusted-firmware ·
+> Issue: #53 · SPEC row: `device-onboarding` (future) · Last verified: 2026-12-23
 >
 > What a device presents to go-trusted-platform, through go-xkms, when it
 > onboards. Every shape here is defined by a standard or by a page it links;
@@ -10,7 +11,7 @@ See [`architecture.md`](architecture.md) for the sequence and who owns each
 step, [`user.md`](user.md) for the operator's path, and
 [`engineering.md`](engineering.md) for the tests that pin it.
 
-## Two artefacts, two moments
+## What leaves the device, and when
 
 | Artefact | Leaves the device | Written by | Read by |
 |---|---|---|---|
@@ -18,7 +19,7 @@ step, [`user.md`](user.md) for the operator's path, and
 | the alias certificate and its UCCS claims | at every enrolment and re-attestation (steps 11, 15) | the firmware, `ATTEST_CERT` (`0x63`) | go-xkms's DICE verifier, which resolves the UEID through go-trusted-platform |
 | the possession signature | at ACME finalize (step 13) | the firmware, `ATTEST_CSR` (`0x64`) | go-xkms's CSR builder and CA |
 
-Enrolment is the two meeting: the verifier accepts the alias certificate only
+Enrolment is the first two meeting: the verifier accepts the alias certificate only
 when its UEID and its key are the pair the record registered.
 
 ## The provisioning record
@@ -42,9 +43,10 @@ Architecture r23 defines (title and URL in
 [`../reference/README.md`](../reference/README.md)), with one critical
 `tcg-dice-UCCS-evidence` extension (`2.23.133.5.4.6`). Its subject key is the
 DeviceID point, the same point as the record's `cnf.jwk`. The exact certificate,
-the 151-byte claims set and the CoSWID are in
-[dice-attestation API](../dice-attestation/api.md) (`ATTEST_CERT` — 0x63);
-the claims that tie it to the record are:
+the claims set (151 bytes in the default claims-set version 1; `HSM=1` and
+`ALIAS_UCCS_V3=1` images carry longer versions) and the CoSWID are in
+[dice-attestation API](../dice-attestation/api.md#attest_cert--0x63).
+The claims that tie it to the record are:
 
 | Claim | Key | Value | Ties to |
 |---|---|---|---|
@@ -58,12 +60,16 @@ not an issuer ([trust boundaries](architecture.md#trust-boundaries)).
 
 ## The possession signature
 
-`ATTEST_CSR` returns 64 bytes, `r‖s`, P-256 over the SHA-256 of a 365-byte
-PKCS#10 `CertificationRequestInfo` the device builds from its own template,
+`ATTEST_CSR` returns 64 bytes, `r‖s`, P-256 over the SHA-256 of a PKCS#10
+`CertificationRequestInfo` the device builds from its own template (365 bytes
+with claims-set version 1, `TFWV_CSR_CRI_LEN`),
 with the UEID as an RFC 4043 ([`rfc4043.txt`](../reference/rfc4043.txt)) `permanentIdentifier` in the subjectAltName and the
 same UCCS claims set
-([dice-attestation API](../dice-attestation/api.md), `ATTEST_CSR` — 0x64). It exists
-only on the ATmega2560's element tier (`CAPS` bit 15). It is checked from Go by
+([dice-attestation API](../dice-attestation/api.md#attest_csr--0x64)). `CAPS` bit 15
+(`FeatureAttestCSR`) reports it. `mk/firmware.mk` builds it on the element tier
+and on the architecture tiers unless the board profile sets
+`TFW_FEATURE_ATTEST_CSR 0`, as the ATmega328P and ATmega32U4 profiles do; among
+the AVR boards only the ATmega2560 carries it. It is checked from Go by
 `TestFirmwareAttestCSR*` in `sdk/go/cmd/tfwctl/e2e_attestcsr_test.go`.
 
 ## How go-xkms reaches them
