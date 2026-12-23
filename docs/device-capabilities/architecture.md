@@ -1,6 +1,6 @@
 # Device capabilities: architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-09-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 >
 > Conflicts with this document are defects. Fix them here first.
 
@@ -35,8 +35,7 @@ L3 never touches the HAL and does not know a pin exists — that is what makes
 the protocol layer testable on x86 with no mock of the dispatcher. L1b sits
 **above** the HAL: it holds addresses as numbers, no register access, so the
 real pin table of a real part is unit-tested on the host rather than found
-wrong by watching the wrong LED on a bench. Full layer contract:
-`../device-capabilities/architecture.md`.
+wrong by watching the wrong LED on a bench.
 
 ## Data flow, one example
 
@@ -56,11 +55,11 @@ when it is reserved, because observing a line does not drive it.
 `include/tfw/hal.h` declares plain `extern` functions; the Makefile links
 exactly one implementation (`src/hal/$(ARCH)`, such as `src/hal/avr`, or
 `test/mock`). A function-pointer
-vtable would cost 68 bytes of RAM on an ATtiny85 — a fifth of its SRAM — and
-every slot would be a live reference, so `--gc-sections` could no longer drop
+vtable would cost RAM on the smallest parts, and every slot would be a live
+reference, so `--gc-sections` could no longer drop
 an unused peripheral's code from an image that never calls it. Link-time
-substitution costs nothing, lets `-flto` inline `tfw_hal_gpio_write` to a
-two-instruction `sbi`, and the contract is enforced by the linker: add a
+substitution costs nothing, lets `-flto` inline `tfw_hal_gpio_write`, and the
+contract is enforced by the linker: add a
 function to `hal.h`, forget the mock, and `make test` fails to link — that is
 the contract working, not a build break to route around.
 
@@ -102,7 +101,8 @@ two places here, and both refuse rather than weaken the primitive:
 
 | protected resource | enforced in | refusal |
 |---|---|---|
-| EEPROM `[0x000, 0x140)` on every board (`TFW_BOOT_EE_LEN`, #125; the network block, `TFW_NETCFG_ADDR`, follows at `0x140`) — bootloader pubkey hash, serial, boot counter, operator key, OTA state, and on the ATmega2560 the swap journal and confirm request (corrected 2026-10-16 from `[0x000, 0x080)`, and 2026-10-24 from `[0x000, 0x0C0)`) | `src/caps/storage.c` | `TFW_ERR_PROTECTED_REGION` |
+| EEPROM `[0x000, 0x140)` on every board (`TFW_BOOT_EE_LEN`) — bootloader pubkey hash, serial, boot counter, operator key, OTA state, and on the ATmega2560 the swap journal and confirm request | `src/caps/storage.c` | `TFW_ERR_PROTECTED_REGION` on write |
+| EEPROM network block `[0x140, 0x160)` (`TFW_NETCFG_ADDR`, `TFW_NETCFG_LEN`) | `src/caps/storage.c`, `tfw_auth_gate` | `TFW_ERR_AUTH_REQUIRED` on write without a session, on a build that has one |
 | I2C address `0x60` (`TFW_I2C_RESERVED_ADDR`) and the board profile's element address (`TFW_ELEMENT_I2C_ADDR`, `0x36` for the ATECC608C (MIKROE-6774 Click board) on the Nano and Mega), refused whether fitted or not; `0x30` on a build that links the OPTIGA Trust M transport (`src/caps/bus_held_none.c` everywhere else) | `src/caps/bus.c` | `TFW_ERR_PROTECTED_REGION` |
 | SPI chip-select flagged `TFW_PIN_RESERVED`/`TFW_PIN_IN_USE` — a TPM's CS, or the UART's pins | `src/caps/bus.c` | `TFW_ERR_PROTECTED_REGION` |
 | the boot section | not reachable by any primitive here | n/a — no callable exists |
@@ -128,7 +128,7 @@ they are resolved by file selection rather than `#if`, is
 
 | alternative | why not |
 |---|---|
-| the Arduino core | `String` and friends cost ~900 bytes of a Nano's 2 KB before Ethernet is counted — the whole reason this project exists |
+| the Arduino core | `String` and friends take a large share of a Nano's 2 KB of SRAM before Ethernet is counted |
 | a function-pointer HAL vtable | costs RAM and pins every entry as a live reference, defeating `--gc-sections`; see above |
 | `#if` feature gating inside logic files | every combination becomes a different program and the test suite only ever exercised one of them |
 
