@@ -1040,6 +1040,28 @@ class AliasV3BuildTest(unittest.TestCase):
                     self.assertFalse(os.path.exists(flashed))
         self._make("size-check", _BOARD)
 
+    def test_provenance_and_the_reference_hold_the_image_to_the_slot(self):
+        # Review #1682: provenance-one bounded its snapshot, and coswid-ref
+        # its measurement, by FWHASH_SIZE, the whole slot with the boot
+        # trailer, so a HEX with a byte in the trailer that size-check refuses
+        # was published (here size-check not run, -o) and described. Both now
+        # read the HEX within the Mega's slot less its 128-byte trailer: the
+        # 65408 bytes [0, 0xFF80).
+        trailer = "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0xFF81"
+        rel = self._release("ALIAS_UCCS_V3=0", trailer)
+        for ext in (".bin", ".json"):
+            if os.path.exists(rel + ext):
+                os.remove(rel + ext)
+        p = self._make("provenance-one", "-o", "size-check", _BOARD, trailer,
+                       "SOURCE_COMMIT=" + "1" * 40, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("past the 65408-byte application", p.stdout + p.stderr)
+        self.assertFalse(os.path.exists(rel + ".json"), "an image past the slot was published")
+        p = self._make("coswid-ref", _BOARD, "ALIAS_UCCS_V3=1", trailer, ok=False)
+        self.assertNotEqual(0, p.returncode)
+        self.assertIn("past the 65408-byte application", p.stdout + p.stderr)
+        self._make("coswid-ref", _BOARD, "ALIAS_UCCS_V3=1", "FW_HEX_FLAGS=-O ihex -R .eeprom --pad-to 0xFF80")
+
     def test_size_check_holds_the_flashed_hex_to_the_flash_budget(self):
         # #1663: the budget holds the bytes the programmer writes, the HEX's
         # [base, last byte] as fwhash.py measures it, not the ELF's text +

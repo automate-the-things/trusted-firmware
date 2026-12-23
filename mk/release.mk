@@ -61,6 +61,8 @@ ifeq ($(ALIAS_V3_OUTER),)
 coswid-ref: $(TARGET).coswid
 	@echo "coswid-ref: $(TARGET).coswid"
 endif
+# The measurement reads the HEX within FW_SLOT_SIZE, the slot size-check holds it to (review
+# #1682), so a reference never describes an image the slot check refuses.
 # The measurement's status is checked on its own assignment before its fields are split, as
 # provenance-one does: `set -- $$(cmd) || exit 1` tests set's status, which is always 0.
 # The reference's inputs (the measurement, APP_EVIDENCE_REF, the header) are checked again on
@@ -76,7 +78,7 @@ ifeq ($(ALIAS_V3_OUTER),)
 $(TARGET).coswid: export TFW_APP_EVIDENCE_REF = $(APP_EVIDENCE_REF)
 $(TARGET).coswid: $(TARGET).hex $(ALIAS_V3_ID_H) FORCE
 	@$(if $(APP_NAME),if [ -z "$$TFW_APP_EVIDENCE_REF" ]; then echo "coswid-ref: $(APP_NAME) names no APP_EVIDENCE_REF in its app.mk: no reference for its app layer"; $(REF_COSWID_DROP); exit 1; fi)
-	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) $(TARGET).hex) || { $(REF_COSWID_DROP); exit 1; }; \
+	@meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) $(TARGET).hex) || { $(REF_COSWID_DROP); exit 1; }; \
 	 set -- $$meas; \
 	 $(REF_COSWID) --from-header $(ALIAS_V3_ID_H) --layer "fw=$$1" \
 	   $(if $(APP_NAME),--layer "app=$$TFW_APP_EVIDENCE_REF") --out $@ || { $(REF_COSWID_DROP); exit 1; }
@@ -119,9 +121,10 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# The HEX is written with -R .eeprom, and the CDI handoff's SRAM section
 	@# is NOLOAD (mk/handoff.ld on AVR, the .handoff section of
 	@# mk/arch/cortex-m/*.ld on Cortex-M), so neither carries bytes here; fwhash.py
-	@# refuses a record outside [FWHASH_BASE, FWHASH_BASE + FWHASH_SIZE), and
-	@# the check below holds image_len to that region, because a device's
-	@# measurement covers application flash only.
+	@# refuses a record outside [FWHASH_BASE, FWHASH_BASE + FW_SLOT_SIZE), the
+	@# slot size-check holds the HEX to (less the boot trailer where tfw-boot
+	@# boots the image, review #1682), and the check below holds image_len to
+	@# it, because a device's measurement covers application flash only.
 	@# The .bin and the manifest are written to temporary files beside their
 	@# names, and published only after every reading succeeded (review #1661),
 	@# each digest held to 64 hex digits first: a failed reading leaves the
@@ -174,13 +177,13 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 e1=$$(st $(TARGET).elf) && h1=$$(st $(TARGET).hex) || { echo "provenance: cannot read $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
 	 if [ "$$e0 $$h0" != "$$e1 $$h1" ] || [ $(TARGET).elf -nt $(TARGET).hex ]; then \
 	   echo "provenance: $(TARGET).elf and $(TARGET).hex are not one build's image: another build of $(FW_DIR) wrote one of them; nothing published"; exit 1; fi; \
-	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FWHASH_SIZE) --write-image "$$tb" "$$src/$(notdir $(TARGET)).hex") || exit 1; \
+	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) --write-image "$$tb" "$$src/$(notdir $(TARGET)).hex") || exit 1; \
 	 set -- $$meas; fwhash=$$1; img_len=$$2; \
 	 [[ "$$img_len" =~ ^[0-9]+$$ ]] || { echo "provenance: fwhash.py gave no image length: '$$meas'"; exit 1; }; \
 	 [ "$$img_len" -gt 0 ] || { echo "provenance: fwhash.py measured an empty image: tfw-boot refuses one (boot/boot_image.c), so no manifest names it"; exit 1; }; \
-	 if [ "$$img_len" -gt "$(FWHASH_SIZE)" ]; then \
+	 if [ "$$img_len" -gt "$(FW_SLOT_SIZE)" ]; then \
 	   echo "provenance: $(TARGET).hex measures $$img_len bytes,"; \
-	   echo "  past this board's $(FWHASH_SIZE)-byte application region -- a non-application"; \
+	   echo "  past this board's $(FW_SLOT_SIZE)-byte application slot -- a non-application"; \
 	   echo "  section (SRAM, EEPROM) rode into the measured image. This must"; \
 	   echo "  cover application flash only; it is what a verifier recomputes"; \
 	   echo "  FWHash from."; \
