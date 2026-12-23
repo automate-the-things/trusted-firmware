@@ -382,7 +382,7 @@ func TestOTAStageActivateIsOneConnectionOnABoardThatResetsOnOpen(t *testing.T) {
 		}
 	}
 	err = run(context.Background(), nil, "ota-stage", []string{"--activate=later", image}, false, io.Discard)
-	if err == nil || err.Error() != "usage: ota-stage [--activate[=now]] <image>" {
+	if err == nil || err.Error() != "usage: ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>" {
 		t.Fatalf("err = %v, want a usage error", err)
 	}
 }
