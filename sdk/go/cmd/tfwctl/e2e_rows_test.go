@@ -146,11 +146,11 @@ const avrPeripherals = tfw.FeatureGPIO | tfw.FeatureSched | tfw.FeatureAnalog | 
 // boardImages is each AVR hw-test board's default image, provisioned (the
 // rows verify under DEVICEID).
 var boardImages = map[string]boardImage{
-	// CRYPTO=atecc608a, the part's one tier. board_profile.h turns
-	// AUTH_SESSION and ATTEST_CSR off; ETH=0, so no stager (OTA_STAGE follows
-	// ETH).
+	// CRYPTO=atecc608a, the part's one tier, with the alias certificate and
+	// ATTEST_CSR beside it. board_profile.h turns AUTH_SESSION off; ETH=0, so
+	// no stager (OTA_STAGE follows ETH).
 	"atmega328p": {
-		caps:  avrPeripherals | tfw.FeatureAliasCert,
+		caps:  avrPeripherals | tfw.FeatureAliasCert | tfw.FeatureAttestCSR,
 		tier:  elementTier,
 		parts: partIdentity,
 	},
@@ -459,11 +459,11 @@ func TestEachAVRBoardRunsTheRowsItsImageServes(t *testing.T) {
 			"TestFirmwarePulseIn", "TestFirmwareTone",
 			"TestFirmwareAttestCertIsDICEEvidenceBoundToTheCallersNonce",
 			"TestFirmwareElementReportsItsRootOfTrust",
-			"TestFirmwareRefusesTheAuthSessionItsCapsLacks", "TestFirmwareRefusesAttestCSRItsCapsLacks",
+			"TestFirmwareRefusesTheAuthSessionItsCapsLacks", "TestFirmwareAttestCSRPrintsTheSignatureAsHex",
 			"TestFirmwareTone",
 		}, []string{
 			"TestFirmwareToneRefusesTheShieldsPin",
-			"TestFirmwareAnOperatorSignatureOpensTheSession", "TestFirmwareAttestCSRPrintsTheSignatureAsHex",
+			"TestFirmwareAnOperatorSignatureOpensTheSession", "TestFirmwareRefusesAttestCSRItsCapsLacks",
 			"TestFirmwareOTAInfo", "TestFirmwareOTAActivate", "TestFirmwareOTAAuthLetsTheCommandPastTheGate",
 			"TestFirmwareAttestRefusedUnprovisioned", "TestFirmwareBlankElementRefusesToAttest",
 			"TestFirmwareSoftwareTierStillCannotIssueACertificate",

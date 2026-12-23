@@ -35,7 +35,7 @@ says the same with the bench runs beside it.
 | The ATECC608C element tier runs once the owner wires it | not started: the owner's wiring; nothing waits on it (slice 5) | `src/crypto/atecc608a/provider.c` | `test_crypto_auto.c` `test_an_element_that_answers_is_chosen` (host only) |
 | `ETH=1` is the ATmega2560 default; the shieldless bench Mega is an explicit `ETH=0` row | done | `ETH ?= 1` and `BOARD_ROWS` in `boards/atmega2560/profile.mk` | `scripts/test_board_rows.py` `test_the_mega_keeps_its_soft_and_auto_tiers`; every row built by `make firmware-matrix` |
 | The soft-crypto 328P Ethernet node is withdrawn; the 328P builds Ethernet on its element tier only | done | `boards/atmega328p/profile.mk` (`BOARD_ROWS := atecc608a:ETH=1 atecc608a:ETH=1,ETH_CHIP=w5500`, `BOARD_REFUSED_TIERS := soft auto`); the refusal in `mk/firmware.mk` | `scripts/test_board_rows.py` `test_the_matrix_builds_no_soft_nano`, `test_crypto_soft_on_the_nano_is_refused` |
-| The 328P element image fits its 28 672-byte budget with `ETH=1`, on the W5100 and the W5500 | done | `FLASH_BUDGET` and `BOARD_ROWS` in `boards/atmega328p/profile.mk`; `size-check` in `mk/firmware.mk` | [Flash and RAM](#flash-and-ram) below: 21 852 / 28 672 bytes and 1 014 / 1 024 of RAM; every row built by `make firmware-matrix` |
+| The 328P element image fits its 28 672-byte budget with `ETH=1`, on the W5100 and the W5500 | done | `FLASH_BUDGET` and `BOARD_ROWS` in `boards/atmega328p/profile.mk`; `size-check` in `mk/firmware.mk` | [Flash and RAM](#flash-and-ram) below: 22 820 / 28 672 bytes and 1 016 / 1 024 of RAM, `ATTEST_CSR` included; every row built by `make firmware-matrix` |
 | `sdk/go` gains a TCP transport beside serial | done | `sdk/go/tcp.go` | `sdk/go/tcp_test.go` `TestAcceptReturnsAWorkingDeviceWithoutWaitingForBoot`; `sdk/go/tfwsim/fake_test.go` `TestStartElementEthernetAcceptsTheConnectionTheDeviceOpens` |
 | Serial or network chosen at build time by object list, never `#if` in logic | done | `LINK_SRCS` in `mk/firmware.mk` (`link_eth.c` or `link_serial.c`); `TFW_PIN_ETH` in `include/tfw/board.h` uses the flag as a value | `lint-conditionals` in `mk/host.mk` |
 | Seam: go-trusted-platform's device-facing endpoint accepts these connections | not started here: that repository's side (slice 2) | none in this repository | none in this repository |
@@ -147,9 +147,9 @@ default, so its serial-only rows pass `ETH=0`; `auto` is the default crypto.
 
 | Image | Flash / budget | RAM / budget | Result |
 |---|---|---|---|
-| ATmega328P, `CRYPTO=atecc608a` | 16 286 / 28 672 | 875 / 1 024 | passes |
-| ATmega328P, `CRYPTO=atecc608a ETH=1` (W5100) | 21 852 / 28 672 | 1 014 / 1 024 | passes |
-| ATmega328P, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 21 906 / 28 672 | 1 014 / 1 024 | passes |
+| ATmega328P, `CRYPTO=atecc608a` | 17 280 / 28 672 | 875 / 1 024 | passes |
+| ATmega328P, `CRYPTO=atecc608a ETH=1` (W5100) | 22 820 / 28 672 | 1 016 / 1 024 | passes |
+| ATmega328P, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 22 874 / 28 672 | 1 016 / 1 024 | passes |
 | ATmega2560, `CRYPTO=atecc608a ETH=0` | 18 626 / 65 536 | 1 058 / 2 048 | passes |
 | ATmega2560, `CRYPTO=atecc608a ETH=1` (W5100) | 28 802 / 65 536 | 1 210 / 2 048 | passes |
 | ATmega2560, `CRYPTO=atecc608a ETH=1 ETH_CHIP=w5500` | 28 858 / 65 536 | 1 210 / 2 048 | passes |
@@ -167,6 +167,15 @@ keeps no CDI copy on a tier whose provider never reads one
 (RX) and 16 (TX) bytes, not 64 and 64 (`boards/atmega328p/board_profile.h`
 says why neither loses a byte, 80 bytes). `make firmware-matrix` builds both
 `ETH=1` rows.
+
+The size check counts static RAM only. The stack starts 112 bytes below the
+top of RAM (`mk/arch/avr.mk`), so the W5100 image leaves 2 048 − 112 − 1 016 =
+920 bytes for it. Its deepest path is `ATTEST_CSR`'s: `main`, which the
+dispatcher is inlined into, `tfw_csr_cmd`, the template digest and SHA-256's
+block transform, 852 bytes with return addresses, plus 8 for the deepest
+interrupt, 860, leaving 60. `ATTEST_CERT`'s deepest path is 560. The figures
+are worst-case frame sizes read from the linked image's disassembly (pushes and
+frame allocations per function, along the call graph); no gate checks them.
 
 On the Mega's `CRYPTO=atecc608a` image, Ethernet costs 10 176 bytes of flash and
 152 of RAM. The DHCP client costs 4 030 bytes of flash and 44 of RAM on both Mega

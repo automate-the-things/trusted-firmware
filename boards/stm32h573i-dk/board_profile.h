@@ -18,6 +18,7 @@
 
 #define TFW_BOARD_NAME "stm32h573i-dk"
 #define TFW_BOARD_ID   0x43u   /* docs/boards/board-id-registry.md */
+#define TFW_HWMODEL_BOARD 0x000Eu  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 #define TFW_PIN_COUNT  13u
 #define TFW_PORT_COUNT 5u      /* GPIOF, GPIOI (LEDs), GPIOH (D5/D6), GPIOA, GPIOB */

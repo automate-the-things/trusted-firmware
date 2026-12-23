@@ -50,8 +50,13 @@ The SPEC row (`docs/SPEC.md`, row `mcxn947`) and this page. Every test is a `RUN
 1. **First run on the board**: `make board-record`, `make boot-flash` and
    `make flash` on a FRDM-MCXN947 over the MCU-Link; the enclave rows' ELS
    slot properties confirmed there. An answering link on LPUART4 needs a
-   tfw-boot with a pinned key, a signed application and a platform block; no
-   make goal builds these for this board. Needs
+   tfw-boot with a pinned key, a signed application and a platform block:
+   `make cortex-m-dk-image BOARD=frdm-mcxn947` builds them for the soft tier
+   only, signed by the host tool `cm_image`, and packs them into `bench.hex`
+   (with a UDS) and `bench-unprovisioned.hex` (UDS slot erased) in
+   `build/integration/frdm-mcxn947/bench/`. No board has run this set, and
+   `make boot-flash` refuses the packed HEX, as it holds the image to the
+   32 KiB boot region. Needs
    hardware: the [inventory](../development/bench/inventory.md) lists the
    board as not connected, with no MCU-Link.
 2. **Enrollment end to end**: the board's evidence enrolled through go-xkms

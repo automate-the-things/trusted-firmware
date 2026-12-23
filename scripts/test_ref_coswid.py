@@ -364,7 +364,7 @@ class Reference(unittest.TestCase):
         # and the SEQUENCE OF 82 under "fw" and "app" (the pinned vectors).
         forms, lens = ref_coswid.der_forms(5, False)
         self.assertEqual({k: 1 for k in ref_coswid.DER_HEADS}, forms)
-        self.assertEqual((175, 230, 233), (lens["CLAIMS"], lens["EXTS_SEQ"], lens["EXTS_TAG"]))
+        self.assertEqual((170, 225, 228), (lens["CLAIMS"], lens["EXTS_SEQ"], lens["EXTS_TAG"]))
         forms, _ = ref_coswid.der_forms(5, True)
         self.assertEqual((1, 1, 1, 1, 2, 2), tuple(forms[k] for k in ref_coswid.DER_HEADS))
         # Each head is 82 exactly when its length passes 255, and each length
@@ -384,10 +384,10 @@ class Reference(unittest.TestCase):
                 self.assertEqual(lens["EXTS_SEQ"] + 2 + forms["EXTS_SEQ"], lens["EXTS_TAG"])
         # Only where the software root's one extra byte would change the
         # form of [3] or the SEQUENCE OF.
-        self.assertEqual([(False, 26), (False, 29)], refused)
+        self.assertEqual([(False, 31), (False, 34)], refused)
         # The longest version makes the longest set, which two template steps
         # still copy.
-        self.assertEqual(472, ref_coswid.der_forms(255, True)[1]["CLAIMS"])
+        self.assertEqual(467, ref_coswid.der_forms(255, True)[1]["CLAIMS"])
         header = ref_coswid.layout_header("v" * 60, False)
         self.assertIn("#define TFW_ALIAS_V3_FW_F_EXTS_TAG 2", header)
         self.assertIn("#define TFW_ALIAS_V3_SW_VERSION_LEN 60u", header)
@@ -415,7 +415,7 @@ class Reference(unittest.TestCase):
             self.assertIn("#define TFW_ALIAS_V3_APP_F_EXTS_TAG", text)
             os.remove(lay)
             # A version whose forms the template cannot carry writes nothing.
-            self.assertEqual(2, ref_coswid.main(["--layout-header", lay, "--version", "v" * 26]))
+            self.assertEqual(2, ref_coswid.main(["--layout-header", lay, "--version", "v" * 31]))
             self.assertFalse(os.path.exists(lay))
             self.assertEqual(2, ref_coswid.main(["--layout-header", lay]))
 

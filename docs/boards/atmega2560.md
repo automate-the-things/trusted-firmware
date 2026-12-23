@@ -9,8 +9,8 @@
 
 One of the two AVR boards that make AVR dev complete, with the Nano
 ([`atmega328p.md`](atmega328p.md)): the Mega over Ethernet, with the ATECC608C
-element. It is the only AVR board with A/B slots, and the only one whose element
-image carries `ATTEST_CSR`.
+element. It is the only AVR board with A/B slots. Its element image carries
+`ATTEST_CSR`, as the Nano's does.
 
 ## The part
 
