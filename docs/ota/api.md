@@ -1,8 +1,10 @@
 # OTA — API
 
-> **Status: DRAFT** · Issue: #75, #52, #48 · Scope: trusted-firmware · Last verified: 2026-12-23
-> What is on the wire and in `sdk/go` on main. The frames, the other commands
-> and the vectors are those of [the wire protocol](../wire-protocol/).
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+
+What is on the wire and in `sdk/go` on main (issues #75, #52, #48). The frames,
+the other commands and the vectors are those of
+[the wire protocol](../wire-protocol/).
 
 ## Wire
 
@@ -297,8 +299,7 @@ ESP-IDF's bootloader raises the eFuse floor to the image's `secure_version` as i
 loads the entry layer 0 wrote `ESP_OTA_IMG_VALID` (`test/integration/esp32/qemu_test.py`,
 step 11). No application code raises it. On a real board no release advances the eFuse
 floor before the first v1 production release candidate, and a fuse simulation
-tier comes first (owner ruling 1881); no board's eFuses are burned
-until then, and the floor is the software record in `tfw_floor`.
+tier comes first; no board's eFuses are burned before it, and the floor is the software record in `tfw_floor`.
 
 **Layer 0's floor.** Layer 0 keeps its own rollback floor in the `tfw_floor`
 partition (data subtype `0x44`, 8 KB, not encrypted; both `partitions.csv`).
