@@ -48,7 +48,7 @@ provider is linked per image; a vtable would cost RAM and defeat
 `--gc-sections`, and an image built for one tier cannot be talked into using
 a root of trust it does not have. See `include/tfw/crypto.h`.
 
-## The three profiles
+## The two profiles
 
 | | DICE-HW | DICE-SW |
 |---|---|---|
@@ -166,8 +166,9 @@ differently.
 **Which parts can enrol.** Of the AVR boards, only the ATmega2560's
 `atecc608a` and `auto` tiers build it. A part
 is excluded from ACME enrolment (#6) where the
-command puts it over budget: the ATmega328P's element image measured 16 884 /
-16 384 bytes with it, so its profile turns it off (the alias certificate stays);
+command put it over budget: the ATmega328P's element image exceeded the former
+16 384-byte budget with it, and its profile still turns it off (the alias
+certificate stays) though the budget is now 28 672 bytes;
 the ATmega32U4's profile turns it off too; and it is never built anywhere
 `ATTEST_CERT` is not.
 
@@ -236,8 +237,8 @@ verify below.
 
 **How it checks an image: every row verifies the signature.** tfw-boot
 verifies the image signature on every row, the soft rows included. An OTA image that is not
-signature-verified is remote code execution on the device, and the owner's
-rule is default deny for every image. A row that does not fit with
+signature-verified is remote code execution on the device, and the rule is
+default deny for every image. A row that does not fit with
 verification keeps verification and either sheds OTA or has its fit
 engineered, never the reverse. There is no `BOOT_SIG=none`.
 
@@ -265,7 +266,7 @@ vendored copy carries one recorded local patch for it
 `test/unit/boot/test_boot_p256_soft.c` runs all 241 64-byte vectors: 173
 accepted, 68 refused.
 
-**The hash is the fit.** With no signature primitive, SHA-256 and the HMAC
+**The hash is the fit.** Besides the signature verify, SHA-256 and the HMAC
 built on it are the soft engine's only cryptography. `src/crypto/sha256.c`
 spends 4 052 bytes on them, most of it in avr-gcc's inline expansion of each
 32-bit `ROR`/`SHR` pair (twelve rotates and two shifts per round and schedule
