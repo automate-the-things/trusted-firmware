@@ -1,11 +1,12 @@
 # CryptoAuthLib evaluation — decision record
 
-> **Status: INFORMATIVE** · Scope: `src/crypto/atecc608a/` · Last verified: 2026-12-23
-> Whether `trusted-firmware` links Microchip's CryptoAuthLib to drive the
-> ATECC608A, or writes a minimal purpose-built driver.
+> **Status: REFERENCE** · Last verified: 2026-12-23
 
-The boards take the ATECC608C (MIKROE-6774 Click board). The decision
-stands: the 608C runs the same command set as the 608A (AN5078, DS00005078),
+Whether `trusted-firmware` links Microchip's CryptoAuthLib to drive the
+ATECC608A, or writes a minimal purpose-built driver (`src/crypto/atecc608a/`).
+
+The boards take the ATECC608C (MIKROE-6774 Click board). The decision covers
+it: the 608C runs the same command set as the 608A (AN5078, DS00005078),
 and the driver's execution times are taken from CryptoAuthLib's ATECC608 table
 (`lib/calib/calib_execution.c`) as data, with none of its code linked.
 
@@ -14,8 +15,8 @@ regardless. Both are recorded below with the evidence, because the reason to
 write something Microchip already wrote had better be a number and not a
 preference.
 
-- Evaluated: CryptoAuthLib v3.8.0, commit `d49c7d578efb09d4a498d5ab86839d4c17812f15` (2026-05-14)
-- Evaluated on: 2026-09-22, avr-gcc 14.2.0, `-mmcu=atmega328p -Os`
+- Evaluated: CryptoAuthLib v3.8.0, commit `d49c7d578efb09d4a498d5ab86839d4c17812f15`
+- Compiler: avr-gcc 14.2.0, `-mmcu=atmega328p -Os`
 - Reproduce: `git clone --depth 1 https://github.com/MicrochipTech/cryptoauthlib`,
   generate `atca_config.h` from `lib/atca_config.h.in`, compile the `calib_*`
   command layer and `atca_iface.c`, `avr-size -t`

@@ -130,15 +130,18 @@ tfwctl <serial-port> timer-cancel 13 apply
 
 `tfwprov` writes the config zone, locks it, generates the DeviceID key and UDS
 inside the element, and locks the data zone — irreversibly, once you pass
-`-commit -yes-i-mean-it`. Always in this order:
+`--commit --yes-i-mean-it`. Always in this order, every flag before the port:
 
 ```sh
-tfwprov -dry-run -config sdk/go/templates/atecc608a-dice.conf <serial-port>
-tfwprov -commit  -config sdk/go/templates/atecc608a-dice.conf <serial-port> -yes-i-mean-it   # spare part first
-tfwprov -verify  -config sdk/go/templates/atecc608a-dice.conf <serial-port>
+tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <serial-port>
+tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <serial-port>   # IRREVERSIBLE; spare part first
+tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf <serial-port>
 ```
 
-The device must be running a provisioning-jig image; a production build
+A flag after the port is not read: `tfwprov` prints its usage, exits 2 and
+writes nothing.
+
+The device must be running a provisioning image (`PROVISION=1`); a production build
 answers "unknown command" for every provisioning verb by design. Full
 procedure, what's reversible and what isn't, and how to read the template:
 `docs/device-provisioning/user.md`.
