@@ -1,10 +1,10 @@
 # lwIP import audit
 
-> **Status: REFERENCE** · Last verified: 2026-12-10
+> **Status: REFERENCE** · Last verified: 2026-12-23
 > The audit of the vendored lwIP in `third_party/lwip`, upstream lwIP's code.
 
 The record of the check that `third_party/lwip` is upstream lwIP, unmodified,
-at the release it claims (#584, Codex round 2). `third_party/lwip/README.tfw.md`
+at the release it claims (#584). `third_party/lwip/README.tfw.md`
 keeps the pin, the port files, the release archive, the upstream check, CVE
 tracking and the upgrade rule; this page is the audit.
 
@@ -19,7 +19,7 @@ tracking and the upgrade rule; this page is the audit.
 
 ## How it was checked
 
-2026-11-19, in lane fix-584g, from a fresh download into an empty directory:
+2026-11-19, from a fresh download into an empty directory:
 
 1. The tag's identity: `git ls-remote https://github.com/lwip-tcpip/lwip
    'refs/tags/STABLE-2_2_1_RELEASE*'` gives the annotated tag object
@@ -49,8 +49,9 @@ PASS.
   `README.tfw.md` (pin, CVE tracking, upgrade rule).
 - No port file lives under `third_party/lwip`. The port is outside it and is
   reviewed as our code: `src/hal/cortex-m/stm32h5/lwipopts.h`,
-  `src/hal/cortex-m/stm32h5/lwip-port/arch/cc.h`, `hal_eth_netif.c` and
-  `hal_eth_wire_tcp.c`.
+  `src/hal/cortex-m/stm32h5/lwip-port/arch/cc.h`,
+  `src/hal/cortex-m/stm32h5/hal_eth_netif.c` and
+  `src/hal/cortex-m/stm32h5/hal_eth_wire_tcp.c`.
 
 `make lwip-check` runs `make lwip-upstream-check` first and then re-checks
 `SHA256SUMS` (`scripts/vendor_sums.py`), so it is not an offline check; no

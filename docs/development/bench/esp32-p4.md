@@ -1,13 +1,15 @@
 # Bench board: ESP32-P4 PoE
 
-The factory record for the ESP32-P4 board (`boards/esp32p4-poe`), written
-before the project's first write to it under the owner's ruling of 2026-10-16
- and the record-only order of 2026-10-17: every bench board
-is the project's to flash, provision and reconfigure once its factory state is
-on its page. Nothing was written to the board for this record. The gate is
-lifted in full. Before any write, a lane
-reads the board again and compares it with this page; the steps that burn an
-eFuse or enable secure boot or flash encryption are owner decisions
+> **Status: RECORD** · SPEC row: `esp32-p4` · Scope: the bench ESP32-P4
+> PoE board's factory reads and its HIL-0 runs; the board is
+> `boards/esp32p4-poe/` · Last verified: 2026-12-23
+
+The factory record of the bench ESP32-P4 board (`boards/esp32p4-poe`), read
+before the project's first write to it. Nothing was written to the board for
+this record. The project may flash, provision and reconfigure the board.
+Before any write, a lane reads the board again and compares it with this
+page. The steps that burn an eFuse or enable secure boot or flash encryption
+are owner decisions
 ([`../../multi-arch/esp32-p4-design.md`](../../multi-arch/esp32-p4-design.md) §4).
 The part has 32 MB of flash and the board profile builds for 32 MB
 (`boards/esp32p4-poe/sdkconfig.defaults`); its partitions stay in the first
@@ -101,7 +103,7 @@ flash is a GD25Q256 (32 MB, JEDEC `0xC8` `0x4019`, as read above), its USB
 bridge a CH343P (WCH `1a86`), its PHY an IP101GRI, its co-processor an
 ESP32-C6-MINI-1U, and the vendor's ESP-Brookesia demo is the factory app.
 The ESP32-P4-NANO, its smaller sibling, has a GD25Q128 (16 MB): that does not
-match this part, and is the likely origin of the profile's old 16 MB. The
+match this part. The
 vendor's wiki lists "16MB Nor Flash" in its feature list and 32 MB in its
 hardware description; the schematic and the read agree on 32 MB.
 
@@ -136,10 +138,9 @@ The vendor's own Ethernet example (`waveshareteam/ESP32-P4-Platform`,
 `examples/esp-idf/11_ethernetbasic`, its `ethernet_init` Kconfig) defaults to
 the same MDC 31, MDIO 52, reset 51 and PHY address 1.
 
-Not confirmed here: the model, until the silkscreen is read; PHY address 1,
-which follows from the straps but needs the IP101GRI's strap table, not in
-this repository, so the first link-up at HIL-0 confirms it; the ADC1 channel
-of each GPIO, which is the chip's map, not the board's.
+Not confirmed here: the model, until the silkscreen is read; the ADC1 channel
+of each GPIO, which is the chip's map, not the board's. PHY address 1 follows
+from the straps; the 2026-10-21 link-up ("Runs" below) confirms it.
 
 **Flash size.** The profile builds for 32 MB (`CONFIG_ESPTOOLPY_FLASHSIZE_32MB`).
 In ESP-IDF v5.5.5 that turns on the bootloader's 32-bit flash addressing
@@ -158,13 +159,11 @@ one, layer 0 burns none (with no `HMAC_UP` key it hands off tier `none`),
 `esptool write-flash` never touches an eFuse, and `espefuse` is run for
 `summary` only. The lane names its serial port as `ESP_PORT`.
 
-**Gate.** Design slice 2 (trailer v1, layer 0's ES256 check and the key pin
-baked into `tfw_plat`) is on this branch, so the image step 3 writes has its
-signature checked at every boot, as every tfw-boot row must. Step 3
-now waits for two things only: the coordinator's board time, and the network.
-The network half is met once the bench host reaches the board's network
-directly, which is where step 2's static address puts the board (step 4).
-Steps 1 and 2 need neither the network nor a write.
+**Gate.** Layer 0 checks the ES256 signature of the image step 3 writes at
+every boot, against the key pin baked into `tfw_plat`. Step 3 waits for the
+coordinator's board time and for the network: the bench host must reach the
+board's network directly, where step 2's static address puts the board (step
+4). Steps 1 and 2 need neither the network nor a write.
 
 The overlay is [`boards/esp32p4-poe/sdkconfig.hil0`](../../../boards/esp32p4-poe/sdkconfig.hil0):
 `CONFIG_SECURE_BOOT=n`, `CONFIG_SECURE_FLASH_ENC_ENABLED=n`, and
@@ -213,13 +212,14 @@ app's RSA signature (`CONFIG_SECURE_SIGNED_ON_BOOT_NO_SECURE_BOOT=n`). Layer
    `CONFIG_TFW_ETH_GATEWAY` is left unset. The board then keeps the Kconfig
    default, a documentation address that nothing is routed through, because
    the bench host is on the board's network. An empty string would not do:
-   `hal_eth.c` refuses an address it cannot parse, and the link never comes up.
+   the build (`mk/arch/esp32/main/CMakeLists.txt`) refuses a value that is not
+   a dotted quad.
 
    Output in `build/esp32/esp32p4-poe-esp32p4-none/`. Its `sdkconfig` must say
    secure boot and flash encryption are not set, `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y`,
    and `CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y`.
 
-3. **Flash these four, erase the four data sectors, nothing else.** From
+3. **Flash these four, erase four data partitions, nothing else.** From
    that build directory:
 
    ```sh
@@ -456,7 +456,7 @@ the partition table.
 | `idf/trusted-firmware.bin` (no trailer, not written) | 528 384 | `004f483cbdb0fe8db8c08962db6604185ee396135dd2df35c470427f4c9ac7cc` |
 
 The trailer's first 16 bytes, read back from the board at app offset
-`0x80010` (flash `0xA0010`), the `<IHBBII` head `l0_seal.py trailer` packs:
+`0x80010` (flash `0xA0010`), the `<IHBBII` head `l0_seal.py seal` packs:
 
 ```
 54 46 49 4d 01 00 80 00 01 00 00 00 f0 ff 07 00
@@ -525,19 +525,16 @@ The whole-flash difference is the 2026-10-26 run's: it left the board on
 artefacts: `0x20000`–`0xA1FFF` is the sealed `trusted-firmware.bin`
 (`6e99896a…dd07`), the first 33 264 bytes at `0x2000` are its
 `bootloader.bin` (`837b066c…6b16`), and the table at `0x10000` is its
-`partition-table.bin` (`73543a38…8689`), the seven partitions of
-`boards/esp32p4-poe/partitions.csv`. The factory table at `0x8000` is gone
+`partition-table.bin` (`73543a38…8689`), the seven partitions that build's
+`boards/esp32p4-poe/partitions.csv` listed. The factory table at `0x8000` is gone
 under the longer bootloader.
 
 **HIL-0 not run.** The lane's order was to stop before any write on any
 difference from the factory record, and the whole flash differs, so steps 2
 and 3 (build, write, erase) and the boot log were not run, and no write, erase
-or eFuse command reached the board. Next: either the owner accepts the
-2026-10-26 state above as the before record, or `make board-restore` first
-puts the factory image back so the whole-flash check can be equal; then HIL-0
-from step 2.
+or eFuse command reached the board.
 
-Coordinator decision under ruling 109 (row-48 resume brief): this re-read, the 2026-10-26 image
+Decision: this re-read, the 2026-10-26 image
 (`e0331d2a…1936`), is the before record for HIL-0; the factory image
 (`c2d4ac0f…fde0`) stays the restore image.
 
@@ -592,10 +589,6 @@ partitions, read with esptool 5.6 (esptool 4.7 hangs on this chip). Its
 record files and their SHA-256 values are kept with the CA's bench record,
 not in this tree, and were not handed to this lane; the check above agrees
 with each fact it states.
-
-**Still open: the network.** CAPS over Ethernet needs the board's address in a
-static-address overlay (step 2), a rebuild, step 3's writes and step 4's
-`wirecheck`.
 
 ### Row 48: flash, layer-0 boot check, wire over Ethernet, 2026-11-14
 
@@ -717,7 +710,7 @@ the development VLAN.**
 
 Ruling 625 (1) and CA 581/582: burn no eFuse, record the factory state before
 any write. The peripheral commands are not on the Ethernet allow-list
-(`src/proto/link_eth.c`), and the P4's wire is TCP only, so the checks run in
+(`src/proto/link_eth.h`), and the P4's wire is TCP only, so the checks run in
 the image itself: a self-check that runs once in `app_main()` before the wire
 starts, only in a build that sets `CONFIG_TFW_PERIPH_SELFCHECK=y` (default
 off, so main's image is unchanged), and prints one `tfw-selfcheck:` line per
@@ -733,7 +726,7 @@ is wired to the board.
 | `hal_pulse_rmt.c` | a pulse measurement on a free pin, nothing driving it | returns the no-pulse (timeout) result, not an error |
 | `hal_eeprom.c` | the whole 4 KB sector of `tfw_eeprom` saved; a pattern written at a test offset in it, read back; the whole sector written back whatever that test's status | the read equals the pattern, the whole sector reads back equal to the saved one |
 | C6 enable | GPIO 54's level after `hal_board.c` | low |
-| `hal_bus.c` | added after these runs, no bench run yet: an I2C probe of address 0x08, which no device on the board's bus uses; a two-byte SPI transfer with the chip select on a free pin; a 1-Wire reset and one byte read on a free pulled-up pin | NACK; the transfer returns OK; no presence pulse and the byte reads 0xff |
+| `hal_bus.c` | added after these runs, first run on the board 2026-12-03 (below): an I2C probe of address 0x08, which no device on the board's bus uses; a two-byte SPI transfer with the chip select on a free pin; a 1-Wire reset and one byte read on a free pulled-up pin | NACK; the transfer returns OK; no presence pulse and the byte reads 0xff |
 
 Steps, each over the by-id port, no break:
 
@@ -798,8 +791,8 @@ tfw-selfcheck: done
 | `hal_pwm.c` | **PASS**: LEDC channel 0 (GPIO2) duty 128 then 0 read back, `tfw_hal_pwm_stop` OK |
 | `hal_tone.c` | **PASS**: 1 kHz on GPIO6 started and stopped, both OK (nothing measured the frequency) |
 | `hal_pulse_rmt.c` | **PASS**: GPIO33 pulled up, no pulse in 50 ms is `TFW_ERR_TIMEOUT` (9) |
-| `hal_eeprom.c` | **PASS**: 16 bytes at the end of `tfw_eeprom` written and read back equal; the old bytes, written back whatever that test's status, read back equal (`hal_eeprom_restore`, its own line). Review then widened the save and restore to the whole 4 KB sector the test writes in (the table above); that change is pinned on the host by `test_esp_selfcheck` and has not run on the board |
-| `hal_bus.c` | **NOT RUN** in these images. Review asked for it: the bus lines in the table above, which need no wiring, are in the self-check since, pinned on the host by `test_esp_selfcheck`, and wait for the next bench run of the self-check image |
+| `hal_eeprom.c` | **PASS**: 16 bytes at the end of `tfw_eeprom` written and read back equal; the old bytes, written back whatever that test's status, read back equal (`hal_eeprom_restore`, its own line). Review then widened the save and restore to the whole 4 KB sector the test writes in (the table above); that change is pinned on the host by `test_esp_selfcheck` and ran on the board on 2026-12-03 (below) |
+| `hal_bus.c` | **NOT RUN** in these images. Review asked for it: the bus lines in the table above, which need no wiring, are in the self-check since, pinned on the host by `test_esp_selfcheck`, and ran on the board on 2026-12-03 (below) |
 
 **The board is left on this branch's tip built with the static overlay and no
 self-check** (main's configuration plus the address), up at its static

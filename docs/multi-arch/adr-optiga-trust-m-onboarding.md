@@ -1,14 +1,14 @@
 # ADR: onboarding the OPTIGA Trust M V3 shield
 
-> **Status: PROPOSED** · Issue: [#127](../../../../issues/127) · SPEC row:
-> `optiga-trust-m` (future) · Scope: trusted-firmware (the on-device driver
+> **Status: PROPOSED** · Issue: #127 · SPEC row:
+> `optiga-trust-m` (in progress) · Scope: trusted-firmware (the on-device driver
 > only); go-enclave (the host-side backend, named, not designed) · Related:
 > [`architecture.md`](architecture.md) §6,
 > [`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md) (#14),
 > [`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md) (#15) ·
 > Last verified: 2026-12-10
 >
-> Documentation only. Owner ruling 2026-10-17 05:51Z, queue item 26: each
+> Documentation only. Owner ruling, queue item 26: each
 > arrived board gets one docs-only onboarding ADR, written now; the port itself
 > stays behind the AVR dev-complete gate (#7). This ADR changes no code, no
 > `mk/` file, no board profile and no wire vector, and decides nothing the owner
@@ -20,9 +20,9 @@
 > Written when no vendor document was readable. Since then the *Solution
 > Reference Manual* is pinned in
 > [`../reference/README.md`](../reference/README.md), at Revision 3.70 since
-> question 9 was decided, and the §2 items it settles carry its section
-> (2026-10-22). The *Datasheet*, Revision 3.70, is pinned there too, and the
-> supply item cites its pages (2026-11-16).
+> question 9 was decided, and the §2 items it settles carry its section.
+> The *Datasheet*, Revision 3.70, is pinned there too, and the supply item
+> cites its pages.
 
 ## The question
 
@@ -35,7 +35,7 @@ without changing it?
 
 ## 1. What the board is for, and its SPEC row
 
-- **SPEC row `optiga-trust-m` (future):** "an element tier on the Infineon
+- **SPEC row `optiga-trust-m` (in progress):** "an element tier on the Infineon
   OPTIGA Trust M, the plain OPTIGA Trust M V3 shield". It serves that row and
   no other.
 - **Purpose here:** a third element vendor for the element tier, so the tier is
@@ -80,8 +80,9 @@ Item by item:
 | Supply | The voltage range the element and the shield accept, which decides whether a 5 V AVR host needs a level shifter | Confirmed for the element, Datasheet Rev 3.70: VCC 1.62 V to 5.5 V, the overall functional range, and VCC_I2C the same (§5.1.3.1 Table 11, p. 20; §5.1 Table 7, p. 18); SDA and SCL accept −0.3 V to VCC_I2C + 0.5 V or 5.5 V, whichever is lower (Table 7, p. 18); RST high is 0.7 × VCC to VCC + 0.3 V (Table 11, p. 20); the VCC ramp from 400 mV to 90 % takes 1 µs to 1000 µs (§5.1.3.2 Table 12, p. 21). So an element supplied at 5 V takes a 5 V bus with no shifter; supplied at 3.3 V, its bus must not be pulled above 3.8 V. The shield's own supply path (regulator, pull-ups) is not in the datasheet: *to confirm* from the shield's documentation or on the bench |
 
 The read-only command layer (`src/crypto/optiga/optiga_cmd.c`) names only the
-objects it reads: `0xE0C2`, `0xE0C6`, `0xE0E0` and the last error code
-`0xF1C2`.
+objects it reads, `0xE0C2`, `0xE0C6`, `0xE0E0` and the last error code
+`0xF1C2`, and the key it signs with, `0xE0F0` (`src/crypto/optiga/optiga_cmd.h`,
+`TFW_OPTIGA_OID_*`).
 
 ### How it compares with the ATECC608C element tier
 
