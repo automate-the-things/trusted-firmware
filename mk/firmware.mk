@@ -1271,7 +1271,7 @@ SIZE_CHECK_RUN = set -o pipefail; \
  fail=0; \
  if [ "$$flash" -gt "$(FLASH_BUDGET)" ]; then echo "FLASH BUDGET EXCEEDED for $(BOARD)"; fail=1; fi; \
  if [ "$$ram"   -gt "$(RAM_BUDGET)"   ]; then echo "RAM BUDGET EXCEEDED for $(BOARD)";   fail=1; fi; \
- $(if $(filter 1,$(STACK_CHECK)),python3 -B scripts/avr-stack-depth.py --objdump $(ARCH_OBJDUMP) --min-left $(STACK_MIN_LEFT) $(TARGET).elf || fail=1;) \
+ $(if $(filter 1,$(STACK_CHECK)),python3 -B scripts/avr-stack-depth.py --min-left $(STACK_MIN_LEFT) $(TARGET).elf || fail=1;) \
  exit $$fail
 size-check: $(TARGET).elf $(TARGET).hex
 	@$(call SIZE_CHECK_RUN,)
