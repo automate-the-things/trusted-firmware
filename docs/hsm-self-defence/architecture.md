@@ -31,7 +31,7 @@ This repository owns the M7 enforcement and the signature check. The keys are
 go-xkms's, the policies arrive through go-trusted-platform's control plane, the
 platform image and System Manager configuration are trusted-imx95's, and the
 A55 detector, the NPU model and the IMA log are outside the project. Related
-rows: `imx95` ([`../multi-arch/imx95-design.md`](../multi-arch/imx95-design.md))
+rows: `imx95` ([`../imx95/architecture.md`](../imx95/architecture.md))
 and `cortex-m` ([`../cortex-m/`](../cortex-m/README.md)).
 
 ## Sources and how they are cited
@@ -79,7 +79,7 @@ its place (`documentation.md` §9).
 | The MU registers | IMX95RM, MU chapter (NDA); Linux `drivers/mailbox/imx-mailbox.c` v6.12 as the secondary source | Linux listed; IMX95RM **no** |
 | AHAB, S2, and the container that carries the tenant key | IMX95RM, AHAB chapter; IMX95SRM (both NDA) | **No**, to file (title only) |
 | The tamper pins, S1, and their event | IMX95SRM, tamper chapter, and the fuse map (NDA). No open standard defines a tamper event model; the SoC's is the one this row implements | **No**, to file (title only) |
-| The board: PHYs, hotplug pins, J22 | NXP UM12527 Rev. 1.0, *FRDM-IMX95-PRO Board User Manual* (cited by `imx95-design.md`) | **No**, to file |
+| The board: PHYs, hotplug pins, J22 | NXP UM12527 Rev. 1.0, *FRDM-IMX95-PRO Board User Manual* (cited by `../imx95/architecture.md`) | **No**, to file |
 | The policy and script envelope | draft-ietf-suit-manifest-37; draft-ietf-suit-mti-23 (ES256, SHA-256); RFC 9052 (COSE_Sign1) | Yes: `docs/reference/draft-ietf-suit-manifest-37.txt`, `draft-ietf-suit-mti-23.txt`, `rfc9052.txt`, `rfc9053.txt` |
 | The policy payload | RFC 8949 (deterministic CBOR), RFC 8610 (CDDL) | Yes: `rfc8949.txt`, `rfc8610.txt` |
 | The signature check | FIPS 180-4 (SHA-256); ECDSA P-256 under RFC 9053 | Yes: `NIST.FIPS.180-4.pdf`, `rfc9053.txt` |

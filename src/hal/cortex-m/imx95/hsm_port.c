@@ -28,7 +28,7 @@
  *
  * The other actions answer TFW_ERR_UNSUPPORTED until their slices, and the
  * engine carries on with the next. The channel and the ids are the board's
- * (board_profile.h), all zero until docs/multi-arch/imx95-design.md question
+ * (board_profile.h), all zero until docs/imx95/architecture.md question
  * 21 names them, so on the board today every action is unsupported and nothing
  * is sent. A reply's status maps as scmi.c's tfw_scmi_system_power_status maps
  * it: NOT_FOUND, which these commands list and that one does not, reads as

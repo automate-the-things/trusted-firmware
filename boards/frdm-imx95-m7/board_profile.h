@@ -7,7 +7,7 @@
  * Processor Reference Manual"), which this project does not hold: a SoC fact
  * here or in src/hal/cortex-m/imx95/ with no citation where it is stated is
  * TO CONFIRM against it (docs/plans/1440.md slice 9 lists them). The board
- * read (docs/multi-arch/imx95-design.md section 9.4.1) confirmed the GPIO1 to
+ * read (docs/imx95/engineering.md section 9.4.1) confirmed the GPIO1 to
  * GPIO5 and TPM bases; the SCMI channel below cites its sources.
  *
  * The byte link is LPUART7, the M7 console on port 2 of the board, on
@@ -91,8 +91,8 @@
 #define TFW_FEATURE_PWM     0
 #endif
 /* Tone on a GPT compare interrupt toggling pin 1 (src/hal/cortex-m/imx95/
- * hal_tone.c), off by default: the timer's base is TO CONFIRM (imx95-design.md
- * question 17) and the soft:TONE=1 row builds it. */
+ * hal_tone.c), off by default: the timer's base is TO CONFIRM (docs/imx95/
+ * architecture.md question 17) and the soft:TONE=1 row builds it. */
 #if defined(TFW_CM_TONE)
 #define TFW_FEATURE_TONE    1
 #define TFW_TONE_PIN        1u   /* GPIO2_IO01 */
@@ -129,7 +129,7 @@
 
 /* The LPI2C instance the M7's I2C uses (src/hal/cortex-m/imx95/hal_bus.c).
  * Which one the System Manager gives the M7, and on which pins, is open
- * (docs/multi-arch/imx95-design.md questions 13 and 17), so the base is zero:
+ * (docs/imx95/architecture.md questions 13 and 17), so the base is zero:
  * unsupported, every I2C call answers TFW_ERR_UNSUPPORTED and touches no
  * register. Its functional clock root, which the divisor counts, is the 24 MHz
  * oscillator as the LPUART's (TO CONFIRM: the configuration sets the root). */
@@ -138,9 +138,9 @@
 
 /* The M7's TPM for PWM (src/hal/cortex-m/imx95/hal_pwm.c, tpm.h). The low-
  * power domain has two, tpm1 and tpm2 (Linux imx95.dtsi; tpm.h lists every
- * base, each confirmed by the board read, docs/multi-arch/imx95-design.md
+ * base, each confirmed by the board read, docs/imx95/engineering.md
  * section 9.4.1), and which one the System Manager gives the M7 is open
- * (docs/multi-arch/imx95-design.md question 17): zero, unsupported, until it
+ * (docs/imx95/architecture.md question 17): zero, unsupported, until it
  * is known; every PWM call answers TFW_ERR_UNSUPPORTED and touches no
  * register. Its clock root, the 24 MHz oscillator as LPUART7's, is TO
  * CONFIRM: the System Manager configuration sets it. No image overrides the
@@ -204,7 +204,7 @@
  *   0x44610000 and is the M7's side, with the M33 (the SM) on side B; each
  *   MU's SRAM is 1 KB at base + 0x1000.
  * Every SMT message carries a CRC32 (check=crc32).
- * The domain ids below stay OPEN, docs/multi-arch/imx95-design.md question
+ * The domain ids below stay OPEN, docs/imx95/architecture.md question
  * 21 (and, for the PHYs' domain, hsm-self-defence architecture Q10).
  * Zero means unsupported: an action whose id is zero, or any action while the
  * channel is zero, answers TFW_ERR_UNSUPPORTED and sends nothing. */
@@ -268,7 +268,7 @@
  * nothing; while the delete's id or every key id is zero, A4 does the same.
  *
  * The M7's MU to the enclave, and its interrupt index in SESSION_OPEN: OPEN,
- * docs/multi-arch/imx95-design.md question 3. */
+ * docs/imx95/architecture.md question 3. */
 #ifndef TFW_IMX95_ELE_MU_BASE
 #define TFW_IMX95_ELE_MU_BASE    0x00000000uL
 #endif

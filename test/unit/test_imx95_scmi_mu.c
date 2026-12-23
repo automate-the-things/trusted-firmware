@@ -11,7 +11,7 @@
  * bound is pinned as 100000 reads. No value is taken from the code under test.
  *
  * The bases are the test's: no document gives the M7 agent's MU or area
- * (docs/multi-arch/imx95-design.md question 21).
+ * (docs/imx95/architecture.md question 21).
  */
 #include <string.h>
 

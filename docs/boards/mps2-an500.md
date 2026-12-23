@@ -196,5 +196,5 @@ stack into its guard. Each access must fault in the MPU (`src/hal/cortex-m/hal_m
 
 This is an emulated test target: nothing in the tree runs on an M7 in
 silicon. The reference M7 is the i.MX 95's
-([`../multi-arch/imx95-design.md`](../multi-arch/imx95-design.md)). The test here
+([`../imx95/architecture.md`](../imx95/architecture.md)). The test here
 does not exercise the M7's caches, which QEMU does not model.

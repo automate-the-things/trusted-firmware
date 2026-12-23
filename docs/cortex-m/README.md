@@ -522,7 +522,7 @@ QEMU has no i.MX 95, so this proves the core, tfw-boot and the wire on a
 32-bit core, never a vendor SoC. The i.MX 95's Cortex-M7 is the board
 `frdm-imx95-m7` (SPEC row `imx95`). `firmware-matrix` builds it, but nothing
 runs it. Its map and SoC directory are in
-[`../multi-arch/imx95-design.md`](../multi-arch/imx95-design.md#9-the-board-as-built-frdm-imx95-m7).
+[`../imx95/engineering.md`](../imx95/engineering.md#9-the-board-as-built-frdm-imx95-m7).
 
 ## The second board (#17)
 
