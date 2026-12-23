@@ -74,12 +74,23 @@ def main():
             for line in f:
                 cmd, _, rest = line.strip().partition(" ")
                 args = rest.split(",")
+                # J-Link Commander reads an address without 0x as hex digits.
+                addr = args[1] if len(args) > 1 else ""
+                addr = addr if addr[:2].lower() == "0x" else "0x" + addr
                 if cmd == "savebin":
-                    read(args[1], args[2], args[0])
+                    read(addr, args[2], args[0])
                 elif cmd == "loadbin":
-                    write(args[0], args[1])
+                    write(args[0], addr)
     elif tool == "pyocd":
-        if argv[0] == "cmd":
+        reads32 = [argv[i + 1].split()[1] for i, a in enumerate(argv[:-1])
+                   if a == "-c" and argv[i + 1].startswith("read32 ")]
+        if argv[0] == "cmd" and reads32:
+            # Option-byte registers: one word each, little-endian in the memory model, as pyOCD prints them.
+            mem = load_mem()
+            for addr in reads32:
+                word = bytes.fromhex(mem.get(str(int(addr, 0)), "ffffffff"))
+                print(f"{int(addr, 0):08x}:  {int.from_bytes(word, 'little'):08x}  |....|")
+        elif argv[0] == "cmd":
             # The recipe halts the core before it reads: the last -c reads.
             last = len(argv) - 1 - argv[::-1].index("-c")
             _, addr, size, path = argv[last + 1].split()

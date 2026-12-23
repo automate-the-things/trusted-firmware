@@ -37,15 +37,6 @@ type tierTrust struct {
 // verify. A backend that inferred hardware backing from anything other than
 // what the device said about its own root of trust would be guessing at the
 // one fact a verifier is relying on it for.
-// The TrustZone and SoC enclave tiers, as include/tfw/types.h and sdk/go
-// (CryptoTrustZone, CryptoSoCEnclave) number them. The sdk/go version this
-// module pins (v0.5.0-alpha) predates both names; when go.mod moves to an
-// sdk/go release that has them, these two give way to tfw.CryptoTrustZone and
-// tfw.CryptoSoCEnclave.
-const (
-	cryptoTrustZone  tfw.CryptoTier = 4
-	cryptoSoCEnclave tfw.CryptoTier = 5
-)
 
 var tierTrusts = map[tfw.CryptoTier]tierTrust{
 	// No crypto provider at all. Nothing established anything, which is what
@@ -85,7 +76,7 @@ var tierTrusts = map[tfw.CryptoTier]tierTrust{
 	// memory the non-secure application cannot read. Hardware-isolated, but
 	// the isolation is the MCU's own, so it ranks with the secure element and
 	// never above it (#426 plan slice 9, coordinator decision under ruling 109).
-	cryptoTrustZone: {
+	tfw.CryptoTrustZone: {
 		level:    types.AttestLevelHardware,
 		security: types.SecurityLevelHigh,
 		hardware: true,
@@ -94,7 +85,7 @@ var tierTrusts = map[tfw.CryptoTier]tierTrust{
 	// A SoC enclave (EdgeLock, ELE) holding the identity: the key is derived
 	// or generated inside the enclave and the application cannot read it.
 	// Same classification as the secure element, for the same reason.
-	cryptoSoCEnclave: {
+	tfw.CryptoSoCEnclave: {
 		level:    types.AttestLevelHardware,
 		security: types.SecurityLevelHigh,
 		hardware: true,

@@ -23,8 +23,9 @@ $(SUIT_EMIT_BIN): $(SUIT_EMIT_SRCS) tools/suit-emit/emit.h $(BOARD_DIR)/board_pr
 # image lock at all, so another build with other flags can replace the HEX itself in that
 # interval (review #1659 round 13): an image read again from the HEX would be the other
 # build's. So each publication names the make that made it: provenance-one writes REL_MAKE_ID
-# (mk/release.mk, a random id this make drew) to the release name's publisher file under the
-# release name's lock with the digest of the .bin it published, and a step takes that lock and
+# (mk/release.mk, a random id this make drew) to its publisher file, kept in the image's build
+# directory and never in REL_DIR (review #1688), under the release name's lock with the digest
+# of the .bin it published, and a step takes that lock and
 # signs the published .bin only while the file names this make and that digest; one another build published since fails the step, which writes
 # nothing. The lock is held until the step's outputs are written, so no publication lands
 # between the check and them. Nothing is copied for a step (review #1686): no copy outlives
@@ -35,7 +36,14 @@ SUIT_REL_BIN_LOCKED = set -e; \
   pub=$$(cat -- "$(REL_PUBLISHER)" 2>/dev/null) || pub=; sum=$$(sha256sum < "$(SUIT_OUT).bin") || sum=; \
   [ -n '$(REL_MAKE_ID)' ] && [ "$$pub" = "$(REL_MAKE_ID) $${sum%% *}" ] || \
     { echo "$@: $(SUIT_OUT).bin is not this build's image: another build published or wrote it after this make's provenance-one, or provenance-one did not run in this make; run make $@ again"; exit 1; }
+# Both signing steps asked for in one make run one after the other, in the order asked for, also
+# under -j (review #1688): each depends only on provenance-one and its tool, so in parallel the
+# step whose tool built first would sign first. Serial, make takes its goals in order and -k
+# still runs the second after the first failed.
 ifeq ($(ALIAS_V3_OUTER),)
+ifeq ($(words $(sort $(filter suit-tbs image-tbs,$(MAKECMDGOALS)))),2)
+.NOTPARALLEL:
+endif
 suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	@if [ -z "$(IMAGE_VERSION)" ]; then \
 	  echo "suit-tbs: name the image version: IMAGE_VERSION=<n>, the trailer's image_version."; \
