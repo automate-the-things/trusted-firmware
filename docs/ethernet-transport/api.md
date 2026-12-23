@@ -1,6 +1,6 @@
 # Ethernet transport — API
 
-> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-10-15
+> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-12-23
 
 ## Wire
 
@@ -23,12 +23,16 @@ are those of [the wire protocol](../wire-protocol/). On Ethernet:
 | `0x69` | `OTA_DATA` |
 | `0x6A` | `OTA_END` |
 | `0x6B` | `OTA_STATUS` |
+| `0x6D` | `OTA_ACTIVATE` |
+| `0x6E` | `OTA_CONFIRM` |
+| `0x6F` | `OTA_AUTH` |
 
 The list is `tfw_link_eth_allows` in `src/proto/link_eth.h`; `tfw_link_admits`
 (`src/proto/link_eth.c`) applies it on every link but serial. An id on it that
 the image does not carry still answers `TFW_ERR_UNKNOWN_CMD` (4), as it does on
-serial: `APP_INFO` needs an application, and the four `OTA_*` commands need the
-stager ([OTA API](../ota/api.md)).
+serial: `APP_INFO` needs an application, the `OTA_*` commands need the stager,
+and `OTA_CONFIRM` an image that boots a trial ([OTA API](../ota/api.md)). An
+`OTA_AUTH` authorization holds only on the connection that sent it.
 
 ## Network block
 
@@ -93,8 +97,9 @@ func (c NetConfig) MarshalBinary() ([]byte, error)
 func (c *NetConfig) UnmarshalBinary(b []byte) error
 
 // NetConfigError names the field MarshalBinary or UnmarshalBinary refused: a
-// MAC that is not six bytes, an address that is not IPv4, an endpoint the
-// device would treat as absent, or ("block") a block that does not decode.
+// MAC that is not six bytes or is multicast, an address that is not IPv4, a
+// static mask that is not contiguous, an endpoint the device would treat as
+// absent, or ("block") a block that does not decode.
 type NetConfigError struct {
     Field, Reason string
 }
