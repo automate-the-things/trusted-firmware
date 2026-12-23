@@ -254,7 +254,8 @@ Each names the document that answers it; none is guessed here.
 3. **A route from the M7 to the enclave.** Does the M7 have a messaging unit to
    the ELE, under which domain ID, and may it open a session and call
    `hsm_dev_attest`? IMX95RM (MU chapter), IMX95SRM. The message layer is
-   built against the ELE MU's registers as Linux gives them (section 9.7);
+   built against the ELE MU's registers as Linux gives them
+   ([`engineering.md`](engineering.md), section 9.7);
    that the M7 can reach such an MU at all is what stays open.
 4. **Where the M7's key store lives.** RM00284 §2.4.2 exports it to "external
    NVM"; on Linux that is a file system. For an M7 running without Linux, what
@@ -321,7 +322,8 @@ Each names the document that answers it; none is guessed here.
       or nobody's when Linux loads it. A UDS carried in a loaded image is as
       secret as that image's storage.
     - *The loader*. The board carries the remoteproc resource table
-      (section 9.2, met in section 10) so that Linux can load and start
+      ([`engineering.md`](engineering.md), section 9.2, met in its section
+      10) so that Linux can load and start
       the M7. The ref ADR
       says the M7 is started "by the ROM and the SM, never by Linux
       `remoteproc`". The kernel's ELF loader checks the table's form, not a
