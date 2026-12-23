@@ -1,6 +1,6 @@
 # The ISP route on the bench
 
-> **Status: REFERENCE** · Last verified: 2026-12-10
+> **Status: REFERENCE** · Last verified: 2026-12-23
 > The bench's ISP route and the runs made on it, as measured.
 
 Issues #7 and #55. The bench host has no ISP programmer, and two parts need one:
@@ -38,9 +38,9 @@ written.
 The toolchain is the one [the probe records](wiznet-probe.md#toolchain): the
 same Debian 13 package versions, fetched with `apt-get download` into
 user-owned `Dir::State` and `Dir::Cache` and unpacked with `dpkg -x` into
-`$HOME/avr`. The ArduinoISP sketch, the Arduino AVR core it builds against
+`<toolchain dir>`. The ArduinoISP sketch, the Arduino AVR core it builds against
 and the Optiboot image come from two more Debian 13 packages, unpacked into
-`$HOME/arduino`.
+`<arduino dir>`.
 
 | Package | Version | SHA-256 of the `.deb` |
 |---|---|---|
@@ -120,7 +120,7 @@ W5100. The readings below stand as measured; what they show is a factory
 board, not an erase (see step 1).
 
 The USBasp is on the Mega's ICSP header, and the Mega is on USB as
-`/dev/ttyACM0`. Nothing was written to the Mega. The run stopped at
+`<mega port>`. Nothing was written to the Mega. The run stopped at
 `make boot-flash`, which does not build (step 3).
 
 **0. Signature and fuses.**
@@ -155,15 +155,15 @@ All 4096 bytes read `0xFF`.
 | `m2560-eeprom-pre.hex` (Intel hex) | `e68043379dd6686b8a327c9fe63829307ae42a5663794a693a629d26bd1a1e2f` |
 | The same 4096 bytes, binary | `f47a8ec3e9aff2318d896942282ad4fe37d6391c82914f54a5da8a37de1300c6` |
 
-The file is kept in `$HOME/isp/`, outside the repository.
+The file is kept in a work directory outside the repository.
 
 It does not match the last run. On 2026-10-15, before ArduinoISP went in,
 `tfwctl eeprom-read` dumped `0x000`–`0x0FF` (see
 [Flash and check](#flash-and-check-2026-10-15)):
 
 - the platform block at `0x000`, with serial
-  `54465700000000000000000000002560` at `0x034` and its CRC at `0x0BE`;
-- the network block at `0x0C0`, with MAC `5a:ed:09:10:bf:59`;
+  `<serial>` at `0x034` and its CRC at `0x0BE`;
+- the network block at `0x0C0`, with MAC `<mac>`;
 - `0xFF` from `0x0E0`.
 
 Every byte of those two blocks that was not `0xFF` is `0xFF` now.
@@ -180,7 +180,7 @@ So between the ArduinoISP check on 2026-10-15 and this run, the flash and the
 EEPROM were erased, and the bootloader and the fuses were left as they were. A
 chip erase followed by a bootloader write would leave exactly that. This run
 did not see what did it. The platform and network blocks now exist only in the
-2026-10-15 dump, also in `$HOME/isp/`.
+2026-10-15 dump, kept in the same work directory.
 
 **Correction, 2026-10-16:** nothing was erased. The 2026-10-15 dump came from
 the shield board, and this read-out from a stock factory board: an empty
@@ -192,8 +192,9 @@ read-out is kept regardless.
 
 **2. What `make boot-flash` writes.**
 
-- `mk/boot.mk`'s `boot-flash` rule, `boot-flash: $(BOOT_TARGET).hex`, runs
-  `$(ARCH_BOOT_FLASH)`.
+- `mk/boot.mk`'s `boot-flash` rule, `boot-flash: $(BOOT_FLASH_HEX)`, runs
+  `$(ARCH_BOOT_FLASH)`. `BOOT_FLASH_HEX` is `$(BOOT_TARGET).hex` unless
+  `boot-flash-uds` names its own copy.
 - `mk/arch/avr.mk` sets `ISP_PROG ?= usbasp` and `ISP_PORT ?= usb`.
   `ARCH_BOOT_FLASH` there is
   `avrdude -v -p$(AVRDUDE_PART) -c$(ISP_PROG) -P$(ISP_PORT) -Uflash:w:$<:i`.
@@ -266,27 +267,20 @@ The supported row was not flashed, for three reasons:
 erased nothing, and no `tfw-boot` went in. `make hw-test` needs an
 application, and the Mega has none now.
 
-**Gaps found.** These are recorded, not fixed:
+**What the run's gaps became.**
 
-1. **`make boot-flash` rebuilds instead of flashing what was built.**
-   [cli.md](../secure-boot/cli.md#make-boot-flash--write-tfw-boot-over-isp)
-   line 91 and [user.md](../secure-boot/user.md#build-and-flash-a-bootloader)
-   line 24 run it without the `BOOT_*` variables. Its prerequisite is
-   `$(BOOT_TARGET).hex`, and the path of that file names the row
-   (`BOOT_DIR_OUT` in `mk/boot.mk`). So it rebuilds the default row
-   instead of using the one `make bootloader` built a line earlier, and on the
-   ATmega2560 the default row does not fit. The command needs the same four
-   variables as `make bootloader`.
-2. **[Hardware enrolment](hardware-enrollment.md) cannot run as written.**
-   Line 50 passes `BOOT_TIER` alone, which builds a row that does not fit.
-   Line 52 then flashes the application with `make flash` over
-   `/dev/ttyACM0`, which talks to the STK500v2 bootloader that `boot-flash`
-   has just replaced.
-3. **The application has no documented route once `tfw-boot` is in.**
-   [user.md](../secure-boot/user.md#build-and-flash-a-bootloader) lines 34–36
-   say to flash the application "the normal way" by
-   [flashing.md](flashing.md). That is the same serial route, and it has the
-   same problem.
+1. `make boot-flash` builds the row its own `BOOT_*` variables name: its
+   prerequisite is `$(BOOT_FLASH_HEX)`, which is `$(BOOT_TARGET).hex` under
+   `BOOT_DIR_OUT` in `mk/boot.mk`, and that path names the row. So it takes
+   the same `BOOT_*` variables as `make bootloader`, as
+   [cli.md](../secure-boot/cli.md#make-boot-flash--write-tfw-boot-to-the-board)
+   and [user.md](../secure-boot/user.md#build-and-flash-a-bootloader) run it.
+2. [Hardware enrolment](hardware-enrollment.md#the-commands) provisions
+   through the stock bootloader first, then runs `tfw-boot`, then writes the
+   signed image over ISP.
+3. [user.md](../secure-boot/user.md#install-the-application-under-tfw-boot)
+   gives the application's routes once `tfw-boot` is in: ISP after
+   `boot-flash`, or over the wire on the `atmega2560`.
 
 ### The Mega re-provisioned over ISP, 2026-10-16
 
@@ -311,7 +305,7 @@ set by hand.
   `mk/platform-bake.mk`'s `build/tools/tfwprov` rule:
 
   ```sh
-  tfwprov --bake-eeprom --serial 54465700000000000000000000002560 --out m2560-platform.eep
+  tfwprov --bake-eeprom --serial <serial> --out m2560-platform.eep
   ```
 
   The pubkey hash and the operator key are not given, so `tfwprov` bakes its
@@ -322,16 +316,16 @@ set by hand.
   file as that run's.
 - **The network block, `0x0C0`–`0x0DF`**, from `sdk/go`'s
   `NetConfig.MarshalBinary`:
-  - MAC `5a:ed:09:10:bf:59`;
-  - IP `198.51.100.22`, mask `255.255.255.0`;
+  - MAC `<mac>`;
+  - IP `<ip>`, mask `255.255.255.0`;
   - gateway `0.0.0.0`;
-  - endpoint `198.51.100.1:7020`.
+  - endpoint `<endpoint ip>:7020`.
 
-  These are the dump's values. No command emits this block as a file, so a
-  helper outside the repository calls `MarshalBinary` and prints its 32 bytes
-  as Intel HEX records at `tfw.NetConfigAddr`. The helper is
-  `$HOME/isp/scripts/netblock`, a module whose `replace` points at this clone's
-  `sdk/go`.
+  These are the dump's values. The run wrote this block with a helper
+  outside the repository that calls `MarshalBinary` and prints its 32 bytes as
+  Intel HEX records at `0x0C0`, the network block's address in that run's
+  layout. On main the network block is at `tfw.NetConfigAddr`, `0x140`
+  (`sdk/go/netcfg.go`), and `tfwprov --bake-netblock` writes it as a file.
 
 The two files are joined into one, `m2560-provision.hex`, which covers 224
 bytes from `0x000` to `0x0DF`. Its SHA-256 is
@@ -368,19 +362,19 @@ application to [flashing](flashing.md). On a board with its stock bootloader,
 that is `make flash`, which passes `-D` and writes flash only.
 
 ```sh
-make flash BOARD=atmega2560 CRYPTO=soft ETH=1 AVRDUDE_PORT=/dev/ttyACM0
+make flash BOARD=atmega2560 CRYPTO=soft ETH=1 AVRDUDE_PORT=<mega port>
 ```
 
-The command ran `avrdude -v -pm2560 -cwiring -P/dev/ttyACM0 -b115200 -D
+The command ran `avrdude -v -pm2560 -cwiring -P<mega port> -b115200 -D
 -Uflash:w:build/atmega2560/soft-eth-w5100/trusted-firmware.hex:i`. It wrote and
 verified 15262 bytes. The `.hex` is `923646184b…b0b26bb`, the second-pass image
 of 2026-10-15.
 
-- `tfwctl /dev/ttyACM0 caps` answers board `0x02` (atmega2560), protocol 2.0,
+- `tfwctl <mega port> caps` answers board `0x02` (atmega2560), protocol 2.0,
   root of trust `software`.
 - `tfwctl eeprom-read`, in 28 reads of 8 bytes, reads `0x000`–`0x0DF` back
-  equal to the image. That includes serial `54465700000000000000000000002560`
-  at `0x034` and MAC `5a:ed:09:10:bf:59` at `0x0C6`.
+  equal to the image. That includes serial `<serial>`
+  at `0x034` and MAC `<mac>` at `0x0C6`.
 - An ISP read after the application ran gives the same SHA-256 as the
   read-back above.
 
@@ -388,11 +382,10 @@ of 2026-10-15.
 the software tier has no UDS, so `ATTEST` answers "no provisioned identity"
 ([item 7](../ethernet-transport/test-matrix.md#the-mega-run-2026-10-15)).
 
-**A gap, recorded, not fixed.** The network block has no offline encoder. It
-can be written over serial with `WriteNetConfig`, or by a program that calls
-`MarshalBinary`. `tfwprov --bake-eeprom` writes only the platform block, so a
-part provisioned by ISP alone needs code outside the repository for its
-network block.
+**The network block offline.** `tfwprov --bake-netblock --mac --ip --gateway
+--endpoint --out` writes the network block as an `.eep` image, and with
+`--bake-eeprom` it writes one image of both blocks, EEPROM `[0x000, 0x0C0)`
+and `[0x140, 0x160)`. Over serial, `WriteNetConfig` writes it.
 
 ### The Nano, next
 
@@ -407,7 +400,7 @@ This is for the owner, before the Nano slice:
 3. **Take the USBasp's target-power jumper off** while the Nano is on USB.
    With it on, the USBasp's 5 V would join the Nano's USB supply. The jumper's
    label differs between clones.
-4. **Keep the Nano on USB as `/dev/ttyUSB0`.** It powers the Nano, and it is
+4. **Keep the Nano on USB as `<nano port>`.** It powers the Nano, and it is
    the port the check in step 5 flashes over.
 5. **The slice itself:**
    - Read the signature and fuses.
@@ -416,7 +409,7 @@ This is for the owner, before the Nano slice:
      fuse `0xFD`. On the 328P, `0xFD` is the Makefile's `0x05` in the
      implemented bits 2:0.
    - Write no lock bit.
-   - Check the result by flashing over `/dev/ttyUSB0` with `make flash
+   - Check the result by flashing over `<nano port>` with `make flash
      BOARD=atmega328p`. That uses the `arduino` programmer at 115200, from
      `boards/atmega328p/profile.mk`.
 
@@ -426,8 +419,8 @@ The owner moved the USBasp to a standard Arduino with no Ethernet shield, and
 left the shield board on USB alone. The USBasp's target still does not answer:
 `program enable: target does not answer (0x01)`, and the signature reads
 `0x000000` under `-F`. While a USBasp session held the target's RESET low,
-both boards on USB kept running, the Nano's sketch on `/dev/ttyUSB0` and the
-Mega's bootloader on `/dev/ttyACM0`. So the USBasp's RESET line is on neither
+both boards on USB kept running, the Nano's sketch on `<nano port>` and the
+Mega's bootloader on `<mega port>`. So the USBasp's RESET line is on neither
 of them. [The Nano's page](bench/nano.md#the-bench-change-2026-10-18) has the
 bench table and the reads. Nothing was written, and no factory record could be
 taken.
@@ -531,7 +524,7 @@ avr-gcc -mmcu=atmega2560 -Os -Wl,--gc-sections *.o -o ArduinoISP.elf -lm
 avr-objcopy -O ihex -R .eeprom ArduinoISP.elf ArduinoISP.hex
 ```
 
-`$AVR` is `$HOME/arduino/usr/share/arduino/hardware/arduino/avr`. The sketch's
+`$AVR` is `<arduino dir>/usr/share/arduino/hardware/arduino/avr`. The sketch's
 `SPI_CLOCK` (166 kHz) is above `F_CPU / 128`, so it uses the hardware SPI on
 D50 (MISO), D51 (MOSI) and D52 (SCK), at 125 kHz.
 
@@ -545,26 +538,26 @@ D50 (MISO), D51 (MOSI) and D52 (SCK), at 125 kHz.
 Flashed through the Mega's stock bootloader, which avrdude verified:
 
 ```sh
-avrdude -v -c wiring -p m2560 -b 115200 -P /dev/ttyACM0 -D -U flash:w:ArduinoISP.hex:i
+avrdude -v -c wiring -p m2560 -b 115200 -P <mega port> -D -U flash:w:ArduinoISP.hex:i
 ```
 
 Before the flash, the Mega ran the `CRYPTO=soft ETH=1` image. Its EEPROM
 `0x000`–`0x0FF`, read with `tfwctl eeprom-read`, held the platform block
-(serial `54465700000000000000000000002560`) and the network block at `0x0C0`
-(MAC `5a:ed:09:10:bf:59`). A bootloader flash with `-D` does not touch the
+(serial `<serial>`) and the network block at `0x0C0`
+(MAC `<mac>`). A bootloader flash with `-D` does not touch the
 EEPROM; the restore at the end of the run checks that.
 
 Then the programmer check, with no target wired:
 
 ```sh
-avrdude -c stk500v1 -b 19200 -P /dev/ttyACM0 -p m328p
+avrdude -c stk500v1 -b 19200 -P <mega port> -p m328p
 ```
 
 1. **On a freshly opened port: a sync error,** `not in sync: resp=0x00` ten
    times. Opening the port makes the 16U2 pulse the Mega's reset, and the
    Mega's bootloader, not ArduinoISP, is running when avrdude sends its sync
    bytes.
-2. **After `stty -F /dev/ttyACM0 -hupcl` and a 3-second wait: the programmer
+2. **After `stty -F <mega port> -hupcl` and a 3-second wait: the programmer
    answers.** avrdude reported `AVR device initialized and ready to accept
    instructions`, then `device signature = 0x000000` and `Invalid device
    signature`, which is what no target looks like. `-hupcl` leaves DTR
@@ -603,7 +596,7 @@ to the Nano before it is done.
 9. **The Nano comes off its Ethernet base.** While the Nano is held in reset
    its D10 floats, so the base's Ethernet chip can be selected and drive MISO
    against the 328P during programming, and the chip loads the SPI lines. The
-   Nano stays plugged into USB as `/dev/ttyUSB0`.
+   Nano stays plugged into USB as `<nano port>`.
 
 The Nano's ICSP header is the 2×3 header at the end opposite the USB socket.
 Pin 1 (MISO) is marked with a dot or a square pad; the labelled pins in each
@@ -614,12 +607,12 @@ item carry the same nets and are the safer choice if the marking is unclear.
 Part of the ArduinoISP route: a fallback path, not taken (owner, 2026-10-15).
 
 Pending the wiring. The planned commands, each preceded by
-`stty -F /dev/ttyACM0 -hupcl` and a 3-second wait:
+`stty -F <mega port> -hupcl` and a 3-second wait:
 
 ```sh
-avrdude -c stk500v1 -b 19200 -P /dev/ttyACM0 -p m328p \
+avrdude -c stk500v1 -b 19200 -P <mega port> -p m328p \
         -U signature:r:-:h -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h -U lock:r:-:h
-avrdude -c stk500v1 -b 19200 -P /dev/ttyACM0 -p m328p -e \
+avrdude -c stk500v1 -b 19200 -P <mega port> -p m328p -e \
         -U lfuse:w:0xFF:m -U hfuse:w:0xDE:m -U efuse:w:0x05:m \
         -U flash:w:optiboot_atmega328.hex:i
 ```
