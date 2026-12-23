@@ -228,7 +228,7 @@ across that boundary unmodified. The CLI equivalent is
 | `TFW_ERR_NOT_PROVISIONED` | the element is present but has no UDS/DeviceID yet — run `tfwprov --commit`. On a `CRYPTO=auto` image with no element it means tfw-boot handed off no DeviceID seed |
 | `TFW_ERR_UNSUPPORTED` from `ATTEST_CERT` | the build carries the command but its tier has no public key to certify. A `CRYPTO=soft` or `CRYPTO=none` image built without `TFM_NS=1`, a `CRYPTO=optiga` image, or a board with no room for the certificate builder, compiles the command out and answers `TFW_ERR_UNKNOWN_CMD` instead; a `CRYPTO=auto` image with no element certifies its soft P-256 DeviceID |
 | `TFW_ERR_RANGE` while paging | you asked for a page past the document's end. After a new nonce, pages come from the new document |
-| `TFW_ERR_UNSUPPORTED` from `AttestCSR`, before anything is sent | CAPS bit 15 is clear: the ATmega32U4 and the ATmega328P compile `ATTEST_CSR` out, as does a build without the alias certificate. The SDK checks only that bit before it sends; asked anyway, such a device answers `TFW_ERR_UNKNOWN_CMD` |
+| `TFW_ERR_UNSUPPORTED` from `AttestCSR`, before anything is sent | CAPS bit 15 is clear: the ATmega32U4 and the ATtiny85 compile `ATTEST_CSR` out, as does a build without the alias certificate. The SDK checks only that bit before it sends; asked anyway, such a device answers `TFW_ERR_UNKNOWN_CMD` |
 | `TFW_ERR_UNSUPPORTED` from `AttestCSR`, from the device | `ATTEST_CSR` was sent and the device refused it: its tier has no asymmetric key, or its signature would not be ES256. An element with no DeviceID key provisioned answers `TFW_ERR_NOT_PROVISIONED` instead |
 | `*tfw.ShortReplyError` from `AttestCSR` | the device answered with something other than 64 bytes |
 

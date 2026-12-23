@@ -210,21 +210,23 @@ asymmetric tier at all, and the ATmega32U4's DFU-bootloader flash budget does
 not fit the certificate builder alongside everything else. `ATTEST` still
 works on both; only `ATTEST_CERT` is absent.
 
-`TFW_FEATURE_ATTEST_CSR` follows `ALIAS_CERT` and so is absent on both too. Two
-profiles also turn it off by name; a part without it is excluded from ACME enrolment:
+`TFW_FEATURE_ATTEST_CSR` follows `ALIAS_CERT` and so is absent on both too.
+The ATmega32U4's profile also turns it off by name, so it stays off even if
+the certificate builder ever fits; a part without it is excluded from ACME
+enrolment.
 
-- **ATmega32U4** — so it stays off even if the certificate builder ever fits.
-- **ATmega328P** — its element image with the command exceeded the former
-  16 384-byte budget; the budget is now 28 672 bytes (`boards/atmega328p/profile.mk`,
-  `FLASH_BUDGET`), and the command stays off. The alias certificate stays on
-  there; only the possession signature is out.
-
-So **of the AVR boards, only the ATmega2560's `atecc608a` and `auto` images
-carry `ATTEST_CSR`**, and only they can prove possession of the DeviceID key
-at ACME finalize. On the other AVR boards 0x64 answers `TFW_ERR_UNKNOWN_CMD` and CAPS bit 15 is
-clear. `make board-sweep` compiles each board's descriptor test with its
-element tier's own feature flags (`make feature-defs`) and pins this per board;
-`test_dispatch` pins the unknown-command answer on the 328P build.
+So **of the AVR boards, the ATmega2560's `atecc608a` and `auto` images and the
+ATmega328P's `atecc608a` image carry `ATTEST_CSR`**, and only they can prove
+possession of the DeviceID key at ACME finalize. The 328P's profile ties the
+command to `TFW_FEATURE_ALIAS_CERT`, so the soft tfwsim, which takes the
+certificate out, leaves it out too. On the other AVR boards 0x64 answers
+`TFW_ERR_UNKNOWN_CMD` and CAPS bit 15 is clear. `make board-sweep` compiles
+each board's descriptor test with its element tier's own feature flags
+(`make feature-defs`) and pins this per board; `test_dispatch` pins, on the
+328P host build, that the command is known, that CAPS bit 15 is set, and that
+the host's unprovisioned soft DeviceID refuses it with
+`TFW_ERR_NOT_PROVISIONED`. No Nano has yet
+run it on hardware.
 
 ## Test strategy
 

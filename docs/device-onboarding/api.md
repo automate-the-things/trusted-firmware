@@ -71,8 +71,8 @@ same UCCS claims set
 ([dice-attestation API](../dice-attestation/api.md#attest_csr--0x64)). `CAPS` bit 15
 (`FeatureAttestCSR`) reports it. `mk/firmware.mk` builds it on the element tier
 and on the architecture tiers unless the board profile sets
-`TFW_FEATURE_ATTEST_CSR 0`, as the ATmega328P and ATmega32U4 profiles do; among
-the AVR boards only the ATmega2560 carries it. It is checked from Go by
+`TFW_FEATURE_ATTEST_CSR 0`, as the ATmega32U4 profile does; among the AVR
+boards the ATmega2560 and the ATmega328P carry it. It is checked from Go by
 `TestFirmwareAttestCSR*` in `sdk/go/cmd/tfwctl/e2e_attestcsr_test.go`.
 
 ## How go-xkms reaches them

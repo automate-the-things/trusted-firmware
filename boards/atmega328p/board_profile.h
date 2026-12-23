@@ -67,13 +67,7 @@
  * device that genuinely has no identity yet. */
 #define TFW_FEATURE_ATTEST 1
 
-/* The operator-signature auth session (issue #4) does not fit this board's
- * half of the part alongside everything else here. Measured: the atecc608a
- * tier with TFW_FEATURE_AUTH_SESSION on is 16 676 / 16 384 bytes, 292 over.
- * The element-side cost itself is small (a Verify command and a handful of
- * state), but there is no headroom left on this board to spend it in --
- * TFW_FLASH_BUDGET below is already the tightest of the three boards that
- * carry an element.
+/* The operator-signature auth session (issue #4) is off on this part.
  *
  * WHAT IS LOST: a host asking for AUTH_CHALLENGE/AUTH_RESPONSE on this board
  * gets TFW_ERR_UNKNOWN_CMD and CAPS reports the feature bit clear, so it learns
@@ -83,24 +77,28 @@
  * board either; see docs/security/threat-model.md. */
 #define TFW_FEATURE_AUTH_SESSION 0
 
-/* ATTEST_CSR (issue #30) does not fit either. Measured by CI on ac493c8: the
- * atecc608a tier with it on is 16 884 / 16 384 bytes, 500 over -- the request
- * builder is small, but it lands on an image that had no room left to give.
- * The owner's ruling on #6 was that the 328P is excluded from ACME enrolment if
- * the command puts it over budget, the same way the ATmega32U4 is; it does.
+/* ATTEST_CSR (issues #30, #55), the possession signature ACME finalize needs,
+ * is in this part's element image. The application region below tfw-boot has
+ * the flash for it (TFW_FLASH_BUDGET below), and src/caps/csr.c keeps its
+ * tables in program memory and its buffers on the stack, so it costs no static
+ * RAM.
  *
- * The alias certificate stays on: this excludes the possession signature only.
- *
- * WHAT IS LOST: a 328P cannot prove possession of its DeviceID key at ACME
- * finalize. A host asking for ATTEST_CSR gets TFW_ERR_UNKNOWN_CMD and CAPS
- * reports bit 15 clear. Only the ATmega2560's element tier carries it.
+ * It follows TFW_FEATURE_ALIAS_CERT, not a plain 1: the request reads its key
+ * and evidence headers out of the alias certificate's template, so it exists
+ * only where that does. mk/firmware.mk turns both on in the element image; the
+ * soft tfwsim, which answers as a CRYPTO=soft image, takes the certificate back
+ * out and so leaves this out with it. The macro expands where it is used, after
+ * include/tfw/config.h has given TFW_FEATURE_ALIAS_CERT its default.
  *
  * mk/firmware.mk's MEASURE_SOFT_CSR=1 measurement (#53 T3) once built a soft
  * image of this part with it on; it measures the ATmega2560's soft row now and
  * is refused here, as CRYPTO=soft is (owner ruling 2026-10-17, m522). */
-#define TFW_FEATURE_ATTEST_CSR 0
+#ifndef TFW_FEATURE_ATTEST_CSR
+#define TFW_FEATURE_ATTEST_CSR TFW_FEATURE_ALIAS_CERT
+#endif
 
-/* Half the part, each. The budget is a gate, not an estimate: `make size-check`
+/* The budgets, in profile.mk: flash is the application region below tfw-boot,
+ * RAM is half the part. Each is a gate, not an estimate: `make size-check`
  * fails the build when an image exceeds it, so flash creep is caught on the
  * commit that causes it rather than the day someone tries to add a feature and
  * finds there is no room. */
