@@ -31,7 +31,7 @@ confirm**.
 | `mk/arch/esp32-targets.mk` | `esp32-build` (see below) and `esp32-qemu-test`. |
 | `mk/arch/esp32/CMakeLists.txt`, `main/CMakeLists.txt`, `main/Kconfig.projbuild`, `sdkconfig.defaults` | The ESP-IDF project (ADR decision 1, option 1c). One component registers exactly `TFW_SRCS`. `Kconfig.projbuild` carries `CONFIG_TFW_ETH_STATIC_IP`. `sdkconfig.defaults` turns on app rollback and puts the partition table at `0x10000`. |
 | `boot/hal/esp32/bootloader_components/main/CMakeLists.txt`, `layer0.ld`, `layer0_p4.ld` | Layer 0's bootloader component and its linker placement. Sources: `boot_l0.c`, `l0_gate.c`, `l0_floor.c`, `l0_floor_store.c`, `boot_hal_esp32.c`, `flash_span.c`, `measure_esp32.c`, `l0_crypto.c`, the trailer, COSE, handoff, platform and policy files of `boot/`, the generated key slot, `src/core/suit.c`, the CRC, and the board's verify (`ESP_L0_VERIFY`). |
-| `boot/hal/esp32/boot_l0.c` | Replaces `call_start_cpu0` (ADR decision 3, option 2c). Order: `bootloader_init`, the partition table, `settle_trial`, `bootloader_utility_get_selected_boot_partition`, `first_passing`, `bootloader_utility_load_boot_image`. `check_slot` runs `esp_image_verify`, reads the floor (`tfw_l0_floor_now`), runs `tfw_l0_gate`, holds the trailer's `image_version` to `data.secure_version`, and on a trial boot checks the activate authorization from `tfw_auth` (`tfw_l0_auth_read`, `tfw_l0_authorized`). Only a slot that passes is measured. `derive_cdi` computes `HMAC-SHA256(UDS, measurement)` through `ets_hmac_calculate_message` on the `HMAC_UP` key block. `first_passing` walks ESP-IDF's fallback order under the same gate; a refused slot is never loaded, and with none passing nothing runs. The handoff carries `data.secure_version` as the image version. |
+| `boot/hal/esp32/boot_l0.c` | Replaces `call_start_cpu0` (ADR decision 3, option 2c). Order: `bootloader_init`, the partition table, `settle_trial`, `bootloader_utility_get_selected_boot_partition`, `first_passing`, `bootloader_utility_load_boot_image`. `check_slot` runs `esp_image_verify`, reads the floor (`tfw_l0_floor_now`), runs `tfw_l0_gate`, holds the trailer's `image_version` to `data.secure_version` only under `CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK`, and on a trial boot checks the activate authorization from `tfw_auth` (`tfw_l0_auth_read`, `tfw_l0_authorized`). Only a slot that passes is measured. `derive_cdi` computes `HMAC-SHA256(UDS, measurement)` through `ets_hmac_calculate_message` on the `HMAC_UP` key block. `first_passing` walks ESP-IDF's fallback order under the same gate; a refused slot is never loaded, and with none passing nothing runs. The handoff carries the trailer's `image_version` as the image version. |
 | `boot/hal/esp32/l0_gate.c`, `l0_gate.h` | Layer 0's gate (section 2.2): `tfw_l0_gate`, `tfw_l0_authorized` (activate), `tfw_l0_confirmed` (confirm). |
 | `boot/hal/esp32/l0_floor.c`, `l0_floor.h`, `l0_floor_store.c` | Layer 0's software floor: the two-copy record in `tfw_floor` (`tfw_l0_floor_parse`, `tfw_l0_floor_in_force`), read by `tfw_l0_floor_now` and raised by `tfw_l0_floor_commit` (section 2.3). |
 | `boot/hal/esp32/verify_p256_rom.c`, `verify_digest_soft.c`, `l0_crypto.c`, `measure_esp32.c`, `flash_span.c` | The verify (`p256-rom`: the ROM's ECDSA; `p256-soft`: the digest entry beside `boot/verify/verify_p256_soft.c`), the bootloader SHA-256 under `suit.c`, the measurement hash, and the flash span read. |
@@ -88,7 +88,9 @@ slots are `0x20000` and `0x200000`, `0x1E0000` each.
 
 `esp32-qemu-test` runs `esp32-qemu-test-esp32c3` (`hmac-p256`, its
 `PROVISION=1` image and the example application) and then
-`esp32-qemu-test-esp32` (`none`), with keys generated at test time. The steps
+`esp32-qemu-test-esp32` (`none`). The secure boot key and the eFuse image are
+generated at test time; the ES256 image key defaults to the committed
+development key (`ESP_DEV_IMAGE_KEY`). The steps
 are in `qemu_test.py`'s docstring:
 
 - the ROM verifies the bootloader and the bootloader the app (secure boot v2);
@@ -303,7 +305,7 @@ with the image key (`tfw_l0_confirmed`). If both pass it raises the software
 floor (`tfw_l0_floor_commit`), writes the otadata entry `VALID`, then erases
 `tfw_auth`. A cut after the floor write finishes at the next reset, so no
 image is marked valid above a floor that did not rise. Otherwise layer 0
-writes nothing, and ESP-IDF marks the entry aborted and boots the previous
+erases `tfw_auth` and writes neither the floor nor otadata, and ESP-IDF marks the entry aborted and boots the previous
 slot. Layer 0 keeps `bootloader_utility_get_selected_boot_partition` as the
 slot chooser, so the rollback state machine stays ESP-IDF's. No application
 code raises a floor, and `esp_ota_mark_app_valid_cancel_rollback` is not
@@ -375,11 +377,10 @@ never reads a boot request; on AVR, `RESET(1)` arms the one tfw-boot reads
    for its wire and refusals, and for one fact that needs no knowledge of the
    UDS: the next normal boot's DeviceID is the point `PROV_GENKEY` returned.
 
-### 2.5 The operator session, bound to the eFuse UDS (row #606)
+### 2.5 The operator session, bound to the eFuse UDS
 
-Owner decision: "the ESP32-P4 operator session binds to a key in the P4 eFuse
-key storage used through the ECDSA or HMAC peripheral, never readable by
-software."
+The ESP32-P4 operator session binds to a key in the P4 eFuse key storage, used
+through the ECDSA or HMAC peripheral and never readable by software.
 
 The session is `src/core/auth_session.c`. AUTH_RESPONSE carries an ES256
 signature over `"tfw-auth-v1" || serial || nonce`, checked by
