@@ -3,7 +3,7 @@
 > **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`) · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-Decision: **ACCEPTED**: options 149 (a) and 150 (B). Issues: #232, #233.
+Decision: **ACCEPTED**. Issues: #232, #233.
 
 Both decisions are B; each keeps the alternatives that were weighed. Both
 are built: decision 1 in `src/core/ota_stage.c`, decision 2 in
@@ -48,8 +48,8 @@ the HAL links at link time, and preprocessor conditionals stay in
   is.** `tfw_link_admits` (`src/proto/link_eth.c`) returns 1 for every command
   on serial, and on Ethernet for what `tfw_link_eth_allows`
   (`src/proto/link_eth.h`) lists: the five enrolment and attestation ids, the
-  four staging ids `0x68`–`0x6B`, `OTA_INFO` (`0x6C`), and `OTA_ACTIVATE`,
-  `OTA_CONFIRM` and `OTA_AUTH` (`0x6D`–`0x6F`). The
+  four staging ids `0x68`–`0x6B`, and `OTA_ACTIVATE`, `OTA_CONFIRM` and
+  `OTA_AUTH` (`0x6D`–`0x6F`); `OTA_INFO` (`0x6C`) is serial only. The
   transport calls it before dispatch and answers `TFW_ERR_UNKNOWN_CMD` (4) for
   anything else (`src/proto/transport.c:73-80`). An `OTA_AUTH` is held only by
   the connection that sent it (`tfw_link_new_conn`, `src/proto/transport.c:68`);
@@ -63,12 +63,14 @@ the HAL links at link time, and preprocessor conditionals stay in
   board declares beside it. Reads of the boot-owned region are gated
   (`:84-89`). The network block is `TFW_NETCFG_ADDR` for `TFW_NETCFG_LEN`
   bytes (`include/tfw/eth.h:36-37`), at 0x140, the first bytes past the
-  reserved region (`TFW_BOOT_EE_LEN`, owner item 149 (a)). Without decision 2,
+  reserved region (`TFW_BOOT_EE_LEN`). Without decision 2,
   a write to it passes every check; decision 2 adds the gate (`:119-132`).
 - **The link reloads the block at every connection attempt**
   (`src/proto/link_eth.c:76`). That is why a new block takes effect with no
   reset.
-- **The auth session exists on the element tier only.** The soft tier and
+- **The auth session exists on the element tier, and on a board that turns it
+  on in its profile** (`BOARD_FEATURES_ON += AUTH_SESSION`: the ESP32-P4 PoE
+  board on `hmac-p256`). Elsewhere the soft tier and
   `CRYPTO=none` link `src/core/auth_session_none.c`, whose gate always answers
   `TFW_OK` (`mk/firmware.mk:208`, `:215`). `auth_session_auto.c` gates only
   when the element is the tier in use (`src/core/auth_session_auto.c:22-28`).
@@ -86,10 +88,10 @@ the HAL links at link time, and preprocessor conditionals stay in
   `src/core/ota_prev_none.c` instead. All of it runs inside one dispatch. The
   OTA ADR lists "begin while an image is pending" among the cases
   `TFW_ERR_BAD_STATE` (19) answers
-  ([OTA ADR](../ota/adr-ota-image-format-and-trust.md), line 564). Without
+  ([OTA ADR](../ota/adr-ota-image-format-and-trust.md), decision 8). Without
   decision 1, `tfw_stage_cmd_begin` checks no state before it erases;
   decision 1 adds the checks ahead of the erase (`:157-165`).
-- **An Ethernet image with a store stages by default** (`mk/firmware.mk:327`).
+- **An Ethernet image with a store stages by default** (`mk/firmware.mk:330`).
   The 2560, the 328P and the 32U4 each name `OTA_STORE := spi_nor`.
 
 ### What tfw-boot still checks on a staged image
@@ -99,7 +101,9 @@ Nothing the network peer sends can run unless all of the following pass.
 writes. On every tier and link `OTA_ACTIVATE` needs a held `OTA_AUTH`
 signature, and on the element tier a session as well
 (`src/core/ota_activate.c:49-57`); over Ethernet the `OTA_AUTH` must come from
-the same connection. Before a byte of the running image is replaced, `take`
+the same connection. A session opens on serial only (`0x61` and `0x62` are not
+on the Ethernet list), so on the element tier `OTA_ACTIVATE` over TCP answers
+`TFW_ERR_AUTH_REQUIRED`. Before a byte of the running image is replaced, `take`
 checks (`:239-262`):
 
 - the trailer parses;
@@ -156,11 +160,11 @@ after the serial cable is gone.
 |---|---|---|---|---|
 | A. Accept and document | nothing | none | 0 | 0 |
 | **B. Bound the stager (chosen)** | the denied update after `OTA_ACTIVATE`; wear, bounded per boot | none new: `TFW_ERR_BAD_STATE` (19), which already exists, from `OTA_BEGIN` in two more cases | RAM 1 B; flash ≈ 30–50 B | the same ≈ 30–50 B |
-| C. An authorised stage: `OTA_BEGIN` needs a held `OTA_AUTH` signature over a stage message | every effect, for a peer without the row key | `0x6F` added to the allow-list (reopens item 48); a new COSE context for the stage message; a device nonce against replay, as a new reply field or command id. All extensions | element: the verify is the element's, ≈ 150–250 B; soft: a P-256 verify in the application beside uECC's sign, ≈ 0.5–1 KB | the soft tier has an HMAC identity and no asymmetric verify in the application, so several KB, which does not fit |
-| D. The session over Ethernet: `0x61`/`0x62` admitted, `OTA_BEGIN` gated on `tfw_auth_gate()`, the session ending with its connection (OTA ADR open question 8) | every effect, on the element tier only | two ids added to the allow-list (reopens item 48) | ≈ 20–40 B; RAM 0 | closed nothing: item 48's 328P Ethernet node was the soft tier, whose gate is the permissive stub (item 79 withdrew that node) |
+| C. An authorised stage: `OTA_BEGIN` needs a held `OTA_AUTH` signature over a stage message | every effect, for a peer without the row key | `0x6F` added to the allow-list (reopens the allow-list decision); a new COSE context for the stage message; a device nonce against replay, as a new reply field or command id. All extensions | element: the verify is the element's, ≈ 150–250 B; soft: a P-256 verify in the application beside uECC's sign, ≈ 0.5–1 KB | the soft tier has an HMAC identity and no asymmetric verify in the application, so several KB, which does not fit |
+| D. The session over Ethernet: `0x61`/`0x62` admitted, `OTA_BEGIN` gated on `tfw_auth_gate()`, the session ending with its connection (OTA ADR open question 8) | every effect, on the element tier only | two ids added to the allow-list (reopens the allow-list decision) | ≈ 20–40 B; RAM 0 | closes nothing: the 328P links no auth session (`TFW_FEATURE_AUTH_SESSION` 0), so its gate is the permissive stub |
 | E. Rate-limit `OTA_BEGIN` by time | the wear rate, not its total | none new | RAM 4 B (a deadline); flash ≈ 30 B | as B |
 
-The owner chose **B**. It makes `OTA_BEGIN` answer `TFW_ERR_BAD_STATE`, before it erases
+**B** is chosen. It makes `OTA_BEGIN` answer `TFW_ERR_BAD_STATE`, before it erases
 anything:
 
 1. **while an activation is pending**: from a successful `OTA_ACTIVATE` mode 0
@@ -190,8 +194,8 @@ ones erase nothing. It does not remove the starvation inside the one that is
 admitted.
 
 **Rejected.** A closes nothing. C closes everything, but it reopens the
-decision that the OTA ADR adds `0x68`–`0x6B` to the list and no more
-(item 48). It needs a new
+decision that the OTA ADR adds `0x68`–`0x6B` to the list and no more.
+It needs a new
 signed message and a nonce exchange, and it does not fit the 328P's soft tier.
 It is additive on top of B if wanted later ([open question 3](#decisions-and-open-questions)). D
 reopens the same decision and is a no-op on the soft tier. E bounds the rate but
@@ -207,7 +211,7 @@ not the total: a year at one `OTA_BEGIN` a minute is over 5 × 10⁵ erases.
 | D. The block becomes tfw-boot's: `EEPROM_WRITE` refuses it, and a request record is applied at reset | as B, and on the soft tier | `EEPROM_WRITE` to `TFW_NETCFG_ADDR` starts answering `TFW_ERR_PROTECTED_REGION` (16), which breaks `sdk/go`'s existing writer; a new command id for the request | tfw-boot gains the apply path, ≈ 100 B or more in the bootloader | the same, in the 328P's bootloader |
 | E. A lock bit: flags bit 1, reserved and ignored (`include/tfw/eth.h:33-34`), marks the block locked; a write overlapping a locked block answers `TFW_ERR_PROTECTED_REGION` (16) without a session | as B, and on the soft tier once locked; a locked soft-tier block then changes only by ISP | a flag bit assigned, an extension. Older firmware ignores it, so a host learns from the image version whether the lock holds | RAM 0; flash ≈ 30–40 B (one EEPROM byte read) | ≈ 30–40 B |
 
-The owner chose **B**. It mirrors the read gate the same file already has for the reserved region
+**B** is chosen. It mirrors the read gate the same file already has for the reserved region
 (`src/caps/storage.c:84-89`), and it is the same accepted gap on the soft
 tier (`:39-45`): a soft-tier image has no session to gate with. On the
 element tier, a redirect then takes the operator's signature, the same as the
@@ -266,14 +270,12 @@ cases, and an older host already decodes both. No existing vector moves.
   wear the store by the budget per boot. It cannot cancel an
   authorised activation.
 - On the soft tier, the serial holder still owns the network block, as the
-  W5x00 ADR states, unless the owner takes E.
+  W5x00 ADR states, unless E is taken.
 - The W5x00 ADR's decision 3 states that an element-tier write to the
   network block needs the operator session. The OTA ADR's "begin while an
   image is pending" is implemented.
 
 ## Decisions and open questions
-
-Items 1, 2, 4 and 5 were decided on their recommendations.
 
 1. #232: B, C, D or E? Decided: B.
 2. #232, B: the budget of `OTA_BEGIN`s per boot. Decided: 4, as a board-profile
@@ -284,4 +286,5 @@ Items 1, 2, 4 and 5 were decided on their recommendations.
 5. #233: E (the lock bit) on top of B, for the soft tier? Decided: not now; the
    soft tier's serial holder can do worse.
 6. Both: the session's scope on TCP (OTA ADR open question 8) is not needed by
-   either decision and stays open there.
+   either decision; it is settled there: a session ends at a frame on another
+   connection.

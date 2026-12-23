@@ -3,12 +3,10 @@
 > **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), go-trusted-platform (device-facing endpoint, seam only) · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-Decision: **ACCEPTED**: every plan recommendation that writes nothing
-permanent is accepted. Issue: #55.
+Decision: **ACCEPTED**. Issue: #55.
 
-The 328P budget is option (a) (#55 Q1). The DHCP lease is renewed on socket 1,
-beside the connection (Q-DHCP-1). The three defaults in `docs/plans/55.md`,
-questions 2 to 5, stay as they are.
+The 328P budget is option (a). The DHCP lease is renewed on socket 1,
+beside the connection.
 
 ## The question
 
@@ -100,16 +98,16 @@ The Ethernet link accepts exactly these commands:
 | Id | Command | Why it is needed over Ethernet |
 |---|---|---|
 | `0x00` | `CAPS` | Enrolment: the xkms adapter decides what the device can do (tier, algorithms, board) from `CAPS`, and refuses a key the part cannot hold. Read-only. |
-| `0x06` | `APP_INFO` | Enrolment (#51): the application descriptor's `profile` is the device profile go-trusted-platform onboards the device under. Read-only, holds no secret, and unauthenticated like `CAPS`; `FWHash` binds it to the code. |
+| `0x06` | `APP_INFO` | Enrolment: the application descriptor's `profile` is the device profile go-trusted-platform onboards the device under. Read-only, holds no secret, and unauthenticated like `CAPS`; `FWHash` binds it to the code. |
 | `0x60` | `ATTEST` | Attestation: UCCS evidence over the verifier's nonce. |
 | `0x63` | `ATTEST_CERT` | Attestation and enrolment: the alias certificate over the nonce. |
 | `0x64` | `ATTEST_CSR` | Enrolment: the device-templated PKCS#10 for ACME finalize. |
-| `0x68` | `OTA_BEGIN` | Update (#75): opens staging of an image into the external store; the SPEC `ota` row has every board take its image over the network (TCP through the W5100 or W5500). The [OTA ADR's decision 8](../ota/adr-ota-image-format-and-trust.md#8-wire-commands--accepted-status-code-rbac-ethernet-proposed-ids-and-layouts) widens the list for the update path. |
-| `0x69` | `OTA_DATA` | Update (#75): carries the image bytes into the external store, one chunk at the offset the device expects, under the OTA ADR's decision 8. |
-| `0x6A` | `OTA_END` | Update (#75): closes the transfer once every byte arrived; the device checks the staged image against its trailer; under the OTA ADR's decision 8. |
-| `0x6B` | `OTA_STATUS` | Update (#75): the staging state and the bytes received, so the control plane can resume; read-only; under the OTA ADR's decision 8. |
-| `0x6D` | `OTA_ACTIVATE` | Update: takes the staged image, under a held `OTA_AUTH` sent on the same connection. |
-| `0x6E` | `OTA_CONFIRM` | Update: confirms the image on trial. |
+| `0x68` | `OTA_BEGIN` | Update: opens staging of an image into the external store; the SPEC `ota` row has every board take its image over the network (TCP through the W5100 or W5500). The [OTA ADR's decision 8](../ota/adr-ota-image-format-and-trust.md#8-wire-commands--accepted-status-code-rbac-ethernet-proposed-ids-and-layouts) widens the list for the update path. |
+| `0x69` | `OTA_DATA` | Update: carries the image bytes into the external store, one chunk at the offset the device expects, under the OTA ADR's decision 8. |
+| `0x6A` | `OTA_END` | Update: closes the transfer once every byte arrived; the device checks the staged image against its trailer; under the OTA ADR's decision 8. |
+| `0x6B` | `OTA_STATUS` | Update: the staging state and the bytes received, so the control plane can resume; read-only; under the OTA ADR's decision 8. |
+| `0x6D` | `OTA_ACTIVATE` | Update: takes the staged image, under a held `OTA_AUTH` sent on the same connection. On the element tier it also needs a session, which TCP cannot open, so it answers `TFW_ERR_AUTH_REQUIRED` there. |
+| `0x6E` | `OTA_CONFIRM` | Update: confirms the image on trial; on the element tier over TCP it answers `TFW_ERR_AUTH_REQUIRED`, as `OTA_ACTIVATE` does. |
 | `0x6F` | `OTA_AUTH` | Update: the row key's signature, held only by the connection that sent it. |
 
 - Every other command received on Ethernet is answered with the existing status
@@ -126,8 +124,8 @@ The Ethernet link accepts exactly these commands:
   diagnostics for the bench host; `RESET` from the network is a denial of service.
   The provisioning commands, the auth-session pair and every capability stay on
   serial.
-- The check runs in the transport before dispatch, from a table in the Ethernet
-  link's file. A serial-only image has no table and no check. A unit test pins all
+- The check runs in the transport before dispatch, from a `switch` in
+  `tfw_link_eth_allows` (`src/proto/link_eth.h`). A serial-only image has no table and no check. A unit test pins all
   128 command ids against the literal list above.
 - **The OTA ids.** The list, `tfw_link_eth_allows` (`src/proto/link_eth.h`),
   admits `OTA_BEGIN`, `OTA_DATA`, `OTA_END` and `OTA_STATUS` for staging into
@@ -136,7 +134,7 @@ The Ethernet link accepts exactly these commands:
   and `OTA_AUTH` `0x6F`. An `OTA_AUTH` authorization is held
   only by the connection that sent it (`tfw_link_new_conn`,
   `include/tfw/link.h`). The OTA ADR also proposed `AUTH_CHALLENGE` `0x61`,
-  `AUTH_RESPONSE` `0x62` and `OTA_INFO` `0x6C`; the owner kept those off the
+  `AUTH_RESPONSE` `0x62` and `OTA_INFO` `0x6C`; those are off the
   list. They answer `TFW_ERR_UNKNOWN_CMD` over Ethernet like any
   other id off the list (`test/unit/test_link_eth.c`,
   `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`,
@@ -181,7 +179,7 @@ The Ethernet link accepts exactly these commands:
     its `ATTEST` evidence. The serial was chosen because a soft-tier identity
     with `SOFT_ID=hmac` (the ATmega328P and ATmega32U4 profiles) is a
     symmetric secret with no public key. The ATmega2560's soft root has a
-    P-256 DeviceID (#48, #130); its `id` stays the serial.
+    P-256 DeviceID; its `id` stays the serial.
 
   The derivation is the host's, not the device's: the device holds the one MAC
   the block gives it and costs no flash for this. A sticker value replaces a
@@ -209,10 +207,10 @@ The Ethernet link accepts exactly these commands:
   layout does not change and the other bits stay reserved. `DHCP=1` stays off
   by default until the bench measures a lease on the board.
   - **Flash cost:** about 3 KB was the estimate, from the size of the Arduino
-    Ethernet library's DHCP client. Measured on the Mega on main 48d85486, the
+    Ethernet library's DHCP client. Measured on the Mega, the
     client in this tree costs 4030 bytes of flash and 44 of RAM (below).
-  - **Fit:** on the Mega it fits, with about 45 KB of flash free in the Ethernet
-    image. On the 328P it does not fit under any of the budget options below
+  - **Fit:** on the Mega it fits, with about 28 KB of flash free in the Ethernet
+    image (37 292 of 65 536, below). On the 328P it does not fit under any of the budget options below
     except (a).
   - **A static address stays valid** beside DHCP. It also lets an operator pin
     the device's address in the control plane's allow-list.
@@ -262,19 +260,18 @@ The Ethernet link accepts exactly these commands:
         socket 0 is untouched, so the connection carries frames while the
         lease is renewed. WIZnet's own ioLibrary DHCP client takes the same
         shape: its own socket, beside the application's.
-    - **Q-DHCP-1: socket 1.** The lease is renewed on
+    - **Socket 1.** The lease is renewed on
         socket 1, beside the connection; a lease never ends the connection
         at T1. Sockets 2 and 3 stay free.
   - Deviation from §4.4.5: T1 and T2 are always the defaults, half and
       seven eighths of the lease. The server's options 58 and 59 are not
-      read, because holding them would cost 8 more bytes of RAM. That reason
-      was taken against the Mega's 1 024-byte RAM budget, with about 15 bytes
-      free; against its 2 048-byte budget the `DHCP=1` image leaves 528
+      read, because holding them would cost 8 more bytes of RAM. The `DHCP=1`
+      image leaves 528 of the Mega's 2 048-byte RAM budget
       ([Flash and RAM](engineering.md#flash-and-ram)). A server that sets T1 or T2 sees the client
       renew at the RFC's default times instead.
   - Not here: DHCPRELEASE, and option overload, whose messages are
       discarded.
-  - Its flash and RAM on the Mega are measured: on main 48d85486, avr-gcc
+  - Its flash and RAM on the Mega are measured: avr-gcc
       14.2.0, `make firmware BOARD=atmega2560 ETH=1 DHCP=1` size-checks at
       41322 of 65536 bytes of flash and 1520 of 2048 of RAM, and the same
       build without `DHCP=1` at 37292 and 1476. The DHCP client costs 4030
@@ -335,7 +332,7 @@ The Ethernet link accepts exactly these commands:
   is the chip select, and D11 (OC2A) on the 328P is MOSI. In an Ethernet image
   tone is refused with `TFW_ERR_RESERVED_PIN`, because driving the pin would
   select the controller or corrupt the bus. Turning Ethernet on by default
-  removes tone, so it is the owner's call: the Mega's default image is
+  removes tone, so it is decided per board: the Mega's default image is
   `ETH=1`, and the 328P's default image is serial only. With the
   shield fitted, tone is physically unusable in any image.
 
@@ -383,7 +380,7 @@ The rule:
 
 > "a constrained board's image selects serial or network at build time where
 > both do not fit (object list, never #if in logic); both where they fit. The
-> 2560 carries both. For the 328P, the OTA ADR rewrite (#52) states which images
+> 2560 carries both. For the 328P, the OTA ADR states which images
 > carry which."
 
 - **Selection is by object list.** `make ETH=1` adds the Ethernet link, the
@@ -395,7 +392,7 @@ The rule:
   and the two share one transport (decision 1). The ATmega2560's `ETH=1` image
   carries both, and fits (The 328P budget, below).
 - **The 328P's split is the OTA ADR's.** Which 328P images carry serial,
-  Ethernet or both is stated in the OTA ADR rewrite (#52), not here.
+  Ethernet or both is stated in the OTA ADR, not here.
 - **`ETH=1` is the ATmega2560's default image**. That changes the
   default `CAPS` reply (tone refused, the shield's pins reserved) and the CI
   matrix. The 328P budget is option (a) (The 328P budget, below).
@@ -414,10 +411,7 @@ board's `FLASH_BUDGET` (its `profile.mk`):
 
 The W5500 images are 44 bytes larger. These are the figures the decision was
 taken on, against the 328P's flash budget of 16 384 bytes. The Mega fits; the
-328P's element-tier Ethernet image does not. On main 48d85486, against the
-same budget, that image measured 21 612 / 16 384 bytes of flash and
-1 121 / 1 024 of RAM: 5 228 bytes over its flash budget and 97 over its RAM
-budget. The options were:
+328P's element-tier Ethernet image does not. The options were:
 
 - **(a) Raise the 328P's flash budget.** `FLASH_BUDGET` was 16 384, half the
   part, a policy gate and not a physical limit: the application region is
@@ -435,17 +429,16 @@ budget. The options were:
   at 14 850 bytes and fits. Cost: no element, so no `ATTEST_CERT` or `ATTEST_CSR`;
   its `ATTEST` evidence is an HMAC under a shared secret, which a verifier can
   only check by holding that secret. It cannot enrol through device-attest-01.
-  **Withdrawn** by the owner: the 328P is supported only with a secure
+  **Not available:** the 328P is supported only with a secure
   element and `CRYPTO=soft` is refused on it at build time, so this image
   does not build.
 
 Whichever is chosen, the 328P cannot enrol through device-attest-01 until it
-also carries `ATTEST_CSR`, which the owner excluded on flash grounds. Option (a)
+also carries `ATTEST_CSR`, which does not fit the 16 384-byte budget. Option (a)
 is the only one that also fits that.
 
-**Decided: option (a)** (#55 Q1: the #51 328P proposal is accepted with an
-element-tier budget of 28 672 bytes, and network OTA over the W5x00 is
-required on every board, the 328P included). The 328P's flash budget is its
+**Decided: option (a)**: an element-tier budget of 28 672 bytes, with network
+OTA over the W5x00 required on every board, the 328P included. The 328P's flash budget is its
 28 672-byte application region, and 112 bytes of RAM are trimmed. The element tier with `ETH=1` (W5100) measures 21 852 / 28 672 bytes
 of flash and 1 014 / 1 024 of RAM
 ([engineering.md](engineering.md#flash-and-ram)).
@@ -477,13 +470,13 @@ of flash and 1 014 / 1 024 of RAM
 
 - **Decided:** an image selects its transport by object list at build time
   (decision 7).
-- **Decided (#51, network OTA on every board):** the 328P
+- **Decided (network OTA on every board):** the 328P
   takes option (a) (The 328P budget, above).
 - **Decided:** `ETH=1` is the Mega's default image.
 - **Decided:** the shield is a W5100, as the probe read on
   the reference Mega (`docs/development/wiznet-probe.md`); the Nano's profile
   names the same chip.
-- **Decided:** the DHCP lease renews on socket 1 (Q-DHCP-1);
+- **Decided:** the DHCP lease renews on socket 1;
   `DHCP=1` stays off by default until the bench measures a lease on the board.
 - **Decided:** `SYS_INFO` stays off the Ethernet allow-list
   (the allow-list decision narrowed it), and `tfw.DerivedMAC`'s `id` on the Mega's soft root

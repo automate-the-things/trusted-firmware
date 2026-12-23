@@ -60,9 +60,9 @@ reads the same with either.
 
 | Board | Port | Shield / controller | ATECC608C (MIKROE-6774 Click board) | Tier | What is tested |
 |---|---|---|---|---|---|
-| Mega (ATmega2560) | USB serial; Ethernet on the bench network | W5100 (probed, [docs/development/wiznet-probe.md](../development/wiznet-probe.md)) | Not fitted (ordered) | Software (`CRYPTO=soft`; `ETH=1` is the 2560's default, item 48) | Now: everything below except the element tier and enrolment. |
+| Mega (ATmega2560) | USB serial; Ethernet on the bench network | W5100 (probed, [docs/development/wiznet-probe.md](../development/wiznet-probe.md)) | Not fitted (ordered) | Software (`CRYPTO=soft`; `ETH=1` is the 2560's default) | Now: everything below except the element tier and enrolment. |
 | Mega (ATmega2560) | USB serial; Ethernet on the bench network | W5100 (probed) | Fitted: Click SDA to D20, SCL to D21 | Element (`CRYPTO=atecc608a`, `ETH=1` by default) | The day the ATECC608C (MIKROE-6774 Click board) arrives: the element tier and device-attest-01 enrolment. Optional: the soft DICE root is the default and the element is never required. |
-| Mega (ATmega2560) | USB serial only | None used: W5100 fitted in [the first pass](#the-mega-with-its-w5100-shield-two-passes), no shield in [the first serial soft pass](#the-serial-soft-image-without-the-shield) and [the ota-stage pass](#the-hosts-ota-stage-and-ota-status-verbs) | Not used by this tier; did not answer in [the first serial soft pass](#the-serial-soft-image-without-the-shield) | Software, serial only: the shieldless bench Mega, its own row (`CRYPTO=soft ETH=0`, item 48) | Run in [the first pass](#the-mega-with-its-w5100-shield-two-passes), [the first serial soft pass](#the-serial-soft-image-without-the-shield) and [the ota-stage pass](#the-hosts-ota-stage-and-ota-status-verbs): built, size-checked, flashed with `make flash`, and `make hw-test`'s whole cross-implementation suite over serial, each a pass. In fd7a696 and train/ota75e: `0x000`–`0x0FF` read back unchanged across the flash, and the `OTA_*` commands and `tfwctl ota-stage`/`ota-status` answer "unknown command", as an image linking `ota_stage_none.c` does. No TCP item applies. |
+| Mega (ATmega2560) | USB serial only | None used: W5100 fitted in [the first pass](#the-mega-with-its-w5100-shield-two-passes), no shield in [the first serial soft pass](#the-serial-soft-image-without-the-shield) and [the ota-stage pass](#the-hosts-ota-stage-and-ota-status-verbs) | Not used by this tier; did not answer in [the first serial soft pass](#the-serial-soft-image-without-the-shield) | Software, serial only: the shieldless bench Mega, its own row (`CRYPTO=soft ETH=0`) | Run in [the first pass](#the-mega-with-its-w5100-shield-two-passes), [the first serial soft pass](#the-serial-soft-image-without-the-shield) and [the ota-stage pass](#the-hosts-ota-stage-and-ota-status-verbs): built, size-checked, flashed with `make flash`, and `make hw-test`'s whole cross-implementation suite over serial, each a pass. In fd7a696 and train/ota75e: `0x000`–`0x0FF` read back unchanged across the flash, and the `OTA_*` commands and `tfwctl ota-stage`/`ota-status` answer "unknown command", as an image linking `ota_stage_none.c` does. No TCP item applies. |
 | Nano (ATmega328P) | USB serial; Ethernet on the bench network | W5100 expected; not probed (no serial bootloader answers; Optiboot goes in by ISP first) | Fitted: Click SDA to A4, SCL to A5 | Element (`CRYPTO=atecc608a ETH=1`) | Built, not run. `BOARD_ROWS` in `boards/atmega328p/profile.mk` builds the element tier with `ETH=1` on the W5100 and on the W5500 (`ETH_CHIP=w5500`), each size-checked against `FLASH_BUDGET` (28 672) and `RAM_BUDGET` (1 024). The soft-crypto Ethernet node is refused (`BOARD_REFUSED_TIERS := soft auto`). The board run waits for Optiboot to go in by ISP first ([the Nano's page](../development/bench/nano.md)). |
 | Nano (ATmega328P) | USB serial only | None | Fitted: Click SDA to A4, SCL to A5 | Element, serial only (`CRYPTO=atecc608a`, `ETH ?= 0` in `mk/firmware.mk`), the 328P's default image | No TCP item applies. Not run. It waits, as the Nano's other work does, for Optiboot to go in by ISP first ([the Nano's page](../development/bench/nano.md)). |
 | ATmega32U4, ATtiny85 | — | None | — | — | Covered by the simulator. |
@@ -74,8 +74,9 @@ the simulator: its `net-attest` mode runs the Mega's default image (`ETH=1`,
 W5100, `CRYPTO=auto`), with the example application linked so APP_INFO has a
 profile to answer, under simavr against the W5100 model, with the harness
 as the TCP peer the device dials, and checks CAPS, APP_INFO and the
-attestation ids are answered, SYS_INFO, OTA_AUTH and OTA_ACTIVATE are refused
-with the connection kept, and serial answers beside it (#55). The same checks
+attestation ids are answered, SYS_INFO is refused with the connection kept,
+OTA_AUTH and OTA_ACTIVATE are admitted and no MARK is written, and serial
+answers beside it. The same checks
 run on the Mega's `ETH_CHIP=w5500` image (Shield 2's part) against the model's
 W5500 framing, so both chips' drivers answer under simavr. Its `net-dhcp`
 mode runs the Mega's `ETH=1 DHCP=1` image with the harness as DHCP server:
@@ -89,7 +90,7 @@ P-256 key the harness derives from the UDS, with AlgID 0x11, the nonce asked
 and the provisioned serial; evidence from the same image under another UDS
 fails under that key. None of these is the board proof: the items below,
 item 7 among them, still need the board. `make integration-test-boot-enrol` rehearses the soft-root
-enrolment (docs/plans/55.md, slice 3): the harness's `net-bridge` mode carries
+enrolment: the harness's `net-bridge` mode carries
 the soft-root Mega's TCP connection (`ETH=1`, `CRYPTO=auto` with no element on
 the bus, so the soft root answers) to a loopback listener, and
 `make hw-enroll DEVICE=localhost:<port> SOFT_ROOT=1` enrols it through the
@@ -98,7 +99,7 @@ with a development UDS, that the enrolment flow the bench runs completes
 against the image's own wire answers; it proves nothing of the W5100 hardware,
 the bench network or a provisioned identity. It is its own target, outside
 `integration-test-host`, until a run's time on the integration image is
-measured; the bench run of slice 3 on the board is still open.
+measured; the bench run on the board is still open.
 
 **The soft root's mint and the 10 s bound.** `xkms/e2e` `diceElement.attest`
 gives each attestation 10 s. The mint is `tfw_crypto_pubkey` plus an RFC 6979
@@ -112,7 +113,7 @@ trace (`TFW_SIMAVR_BRIDGE_TRACE=<file>`, one line per chunk with its simulated
 and wall time) showed nothing lost on the wire. The 10 s bound stays as it is;
 the mint is made fast instead.
 
-The breakdown (#55 slice 3, `make p256-stages-run`: the mint's calls on the
+The breakdown (`make p256-stages-run`: the mint's calls on the
 2560 under simavr, cycles per stage, 16 MHz): the mint is three P-256
 multiplications, `tfw_crypto_pubkey`'s derive, `tfw_crypto_sign`'s derive of
 the same scalar, and the sign, plus a 0.1 s TBS digest. The bench calls the
@@ -144,10 +145,10 @@ clobber to every block the build compiles, and `make uecc-avr-vectors-run`
 (the first step of `integration-test-boot`) checks levels 1 and 2 on the 2560
 under simavr: add and subtract on their carry, borrow and modulus edges, then
 RFC 6979 A.2.5's key and signature byte for byte. Without the patch it fails
-at its first check. The level 1 and 2 timings in the table above were taken
-before it, with wrong results; the table below is after it.
+at its first check. The level 1 and 2 timings in the table above are without
+it, and their results are wrong; the table below is with it.
 
-**One derive per boot, level 2 in the application (#55 slice 3d).** The sign
+**One derive per boot, level 2 in the application.** The sign
 derives only its scalar, by compares and hashes (micro-ecc refuses exactly
 1, n-2 and n-1, which `tfw_deviceid_p256_reduce` skips without a
 multiplication); `src/crypto/soft/id_p256.c` keeps the public point from the
@@ -164,18 +165,17 @@ and a later one:
 | 2 (the 2560's default; patches/0004, the signature verifies) | 4.3 s | 0.0 s | 4.8 s | 9.1 s | 4.9 s |
 
 The application at level 2, with patches/0004: flash 39 540 / 65 536 bytes,
-RAM 1 552 bytes (38 934 before the patch, whose clobbers make the compiler
-reload what it had kept in registers; 37 574 and 1 550 at level 0 before it;
-`make size-check BOARD=atmega2560 ETH=1 CRYPTO=auto` with the soft boot row).
+RAM 1 552 bytes (the patch's clobbers make the compiler reload what it had
+kept in registers; `make size-check BOARD=atmega2560 ETH=1 CRYPTO=auto` with the soft boot row).
 
-**The rehearsal is green (#55 slice 3).** With patches/0004 and
+**The rehearsal.** With patches/0004 and
 level 2 in the application, `make integration-test-boot-enrol` passes:
 `make hw-enroll` registers its ACME account, starts device-attest-01, and
 go-xkms accepts the soft root's evidence and issues the leaf 4 s after the
 attestation began (wall time, simulator on the lane's host), inside
 `diceElement.attest`'s unchanged 10 s bound; the whole target, boot and module
 downloads included, took 160 s. `make integration-test-boot`, with
-`uecc-avr-vectors-run` first, passes on the same tip, its net-identity run's
+`uecc-avr-vectors-run` first, passes, its net-identity run's
 three "verifies under the key" checks among them. What the rehearsal proves
 and does not prove is as above; the bench run on the board stays open.
 
