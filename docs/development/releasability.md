@@ -1,11 +1,11 @@
 # Public releasability
 
 > **Status: NORMATIVE** · Scope: `make releasability`, `make releasability-test`,
-> `.gitattributes` · Last verified: 2026-11-07
+> `.gitattributes` · Last verified: 2026-12-23
 
 ```sh
 make releasability        # the public patterns, on this tree; no network
-make releasability-test   # the gate's own tests; both are part of `make ci`
+make releasability-test   # the gate's own tests; both are part of `make security`
 ```
 
 CI adds a second gate, `Releasability (private patterns)`, which checks the
@@ -63,7 +63,7 @@ Internal values stay private (the handbook's
   POSIX extended regex, for example `lab-host<TAB>farm-host-[0-9]+` or
   `lab-address<TAB>192\.0\.2\.[0-9]+`. A bare string with no tab, an unknown
   class, an empty regex or a regex `grep -E` refuses fails the step, which
-  prints the line number only. The step runs `git grep -I -i -E` over the
+  prints the line number only. The step runs `git grep -n -I -i -E` over the
   tracked tree and prints `path:line` of a match, never the value. A run
   without the secret (a fork PR) skips with a notice; a push to `main` without
   it fails.

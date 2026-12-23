@@ -13,13 +13,13 @@ bring-up and for `make hw-test` (below), never for a gate.
 |---|---|---|---|
 | 1 — unit | `make host-test` | x86-64, mock HAL | logic: framing, dispatch, bounds, the scheduler's rollover |
 | 2 — emulated | `make integration-test-simavr` | the real `.elf` under simavr | register-level behaviour: baud divisor, interrupt vectors, peripheral bring-up order, tick rate |
-| 2 — emulated, Cortex-M | `make integration-test-cortex-m`, `make integration-test-cortex-m-wire` | the real tfw-boot and application images under QEMU `mps2-an505` and `mps2-an500` | the Cortex-M port's vector table, reset and handoff; tfw-boot's P-256 verify refusing a tampered image and a foreign key on a 32-bit core (#161) |
+| 2 — emulated, Cortex-M | `make integration-test-cortex-m`, `make integration-test-cortex-m-wire` | the real tfw-boot and application images under QEMU `mps2-an505` and `mps2-an500` | the Cortex-M port's vector table, reset and handoff; tfw-boot's P-256 verify refusing a tampered image and a foreign key on a 32-bit core |
 | 3 — integrity | `make lint size-check reproducible-check` | the build itself | drift: flash/SRAM budgets, byte-for-byte reproducibility, out-of-whitelist `#if` |
 | 4 — cost (not a gate) | `make bench-check` | the real `.elf` under simavr | drift in TIME: cycles per decoded byte, per scheduler sweep, per tick interrupt, and the round-trip latency |
 
 `make ci` runs tiers 1 to 3 plus the sanitizers and the Go SDK suite. **Tier 4
 is run deliberately and gates nothing** — see `performance.md` for why, and for
-the numbers. The Cortex-M rows of tier 2 are not in `make ci`. CI's image job runs
+the numbers. The Cortex-M rows of tier 2 are not in `make ci`. CI's `cortex-m` job runs
 them as their own steps, `make integration-test-cortex-m (toolchain image)` and
 `make integration-test-cortex-m-wire (toolchain image)`, after building each
 board's two images (`building.md`, Cortex-M).
@@ -33,15 +33,15 @@ stage is in `building.md`):
 | Stage | Holds |
 |---|---|
 | `make build` | tier 3's budgets and reproducibility: every image at every tier, the bootloader, tfwsim, the SDK |
-| `make test` | tier 1: `host-test`, `boot-test`, `board-sweep`, `coverage`, `test-asan`, `verify-vectors` |
-| `make integration-test` | tier 2 and the cross-implementation suite: `integration-test-simavr`, `integration-test-boot`, `sdk-test`, `app-sdk-check` |
+| `make test` | tier 1: `host-test`, `boot-test`, `board-sweep`, `coverage`, `test-asan-host-1`, `test-asan-host-2`, `test-asan-boot`, `verify-vectors`, `xkms-coverage`, `sdk-coverage`, `scripts-test` |
+| `make integration-test` | tier 2 and the cross-implementation suite: `integration-test-simavr`, `integration-test-boot`, `sdk-test`, `app-sdk-check`, `xkms-test`, `xkms-test-v1`, `xkms-e2e-soft` |
 | `make security` | tier 3's `lint`, plus gosec, govulncheck, golangci-lint, go mod verify, the secrets scan, vendored hashes and releasability |
 | `make deps-check` | no toolchain pin or Go require behind its latest release without a written reason |
 
 All five run in the devcontainer, `build/docker/devcontainer/Dockerfile`:
 integration-test in its `integration` stage, the other four in `toolchain`.
 A stage whose tool is missing fails and names it. It never skips. CI splits
-`make test` into three duration-balanced steps of its one Unit job, `make
+`make test` into six duration-balanced legs of its Unit job, `make
 test-shard-N`, beside the sdk/go race suite, which
 together run each of its gates once (`building.md`, The gate).
 
@@ -66,7 +66,7 @@ build constant-folded away.
 
 ## Tier 2 — the real image under simavr
 
-`test/integration/simavr/harness.c` loads `build/<board>/trusted-firmware.elf`
+`test/integration/simavr/harness.c` loads `build/atmega328p/atecc608a/trusted-firmware.elf`
 — the same file `make flash` sends to the part — into an emulated ATmega328P
 through the `libsimavr` C API, and drives it over the emulated USART by
 attaching to `AVR_IOCTL_UART_GETIRQ('0')`.
@@ -75,7 +75,7 @@ It is the firmware, not a model of it. The harness shares `src/proto/crc16.c`
 with the device so it can build the frames it sends. The per-byte fold itself
 is the one thing it does **not** share: the harness links the portable
 `src/proto/crc16_update.c` to compute the CRCs it sends and checks, while the
-device links the fast `src/hal/avr/hal_crc16.c` (#12) — the golden check value
+device links the fast `src/hal/avr/hal_crc16.c` — the golden check value
 holding on both is what makes that safe. Everything else it asserts about comes
 back from emulated silicon.
 
@@ -156,14 +156,14 @@ The first signs the application three ways with
 `test/integration/cortex-m/cm_image.c` and runs
 `test/integration/cortex-m/qemu_test.sh`, which boots each image in its own
 `qemu-system-arm`, with the UART on a Unix socket, and checks it with
-`wirecheck` (`test/integration/esp32/wirecheck`) (#161):
+`wirecheck` (`test/integration/esp32/wirecheck`):
 
 | Row | Image | What must hold |
 |---|---|---|
 | genuine | signed with the provisioned key | CAPS reports the board's id and tier 1, across a soft reset; QEMU is still up |
 | tampered | one bit flipped after signing | tfw-boot refuses it: no PING is answered for the whole window, and QEMU is still up |
 | otherkey | signed with another key | the same as tampered |
-| unprovisioned | the genuine image, no platform block | tfw-boot refuses and says why: no PING is answered, an EVENT carries `TFW_ERR_NOT_PROVISIONED` (`wirecheck -refusal`), and QEMU is still up (#542) |
+| unprovisioned | the genuine image, no platform block | tfw-boot refuses and says why: no PING is answered, an EVENT carries `TFW_ERR_NOT_PROVISIONED` (`wirecheck -refusal`), and QEMU is still up |
 
 The second boots the signed image with its UART on a pty and runs the tfwctl
 wire suite (`make hw-test`) against it, resetting the guest with QMP
@@ -207,8 +207,8 @@ for it — which matters to tier 2 as well.
 ## The suite on a real board — `make hw-test` (not a gate)
 
 ```sh
-make flash   BOARD=atmega2560 AVRDUDE_PORT=/dev/ttyACM0
-make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0
+make flash   BOARD=atmega2560 AVRDUDE_PORT=<port>
+make hw-test BOARD=atmega2560 PORT=<port>
 ```
 
 `make hw-test` runs the cross-implementation scenarios, the `tfwctl`
@@ -354,7 +354,7 @@ the staging rows need the OTA stager linked.
 ## Enrolling a real board — `make hw-enroll` (not a gate)
 
 ```sh
-make hw-enroll DEVICE=/dev/ttyACM0 DEVICEID=<hex X||Y from tfwprov>
+make hw-enroll DEVICE=<port> DEVICEID=<hex X||Y from tfwprov>
 ```
 
 This is issue #7's recorded run. It enrolls a flashed, provisioned
@@ -392,9 +392,9 @@ make ci                         # everything the gate requires, bar the xkms job
 make platform-bake-build-check  # in `make ci`: the bench bake image links for both boards, under its flash ceiling
 make xkms-test xkms-coverage    # every xkms suite but TestHardwareEnrollment; the unit tests' 90 % floor, no simulator
 make xkms-security xkms-deps-check  # its security and latest-version checks; the same job
-make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0  # the cross-implementation suite on a flashed board
-make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0 HW_ETH=<ip:port> DEVICEID=<hex> CRI_DIGEST=<hex> OPERATOR_KEY=<pem>  # every row a board runs, the Ethernet rows too
-make hw-enroll DEVICE=/dev/ttyACM0 DEVICEID=<hex>  # issue #7's enrollment run on a provisioned board
+make hw-test BOARD=atmega2560 PORT=<port>  # the cross-implementation suite on a flashed board
+make hw-test BOARD=atmega2560 PORT=<port> HW_ETH=<ip:port> DEVICEID=<hex> CRI_DIGEST=<hex> OPERATOR_KEY=<pem>  # every row a board runs, the Ethernet rows too
+make hw-enroll DEVICE=<port> DEVICEID=<hex>  # issue #7's enrollment run on a provisioned board
 ```
 
 The xkms adapter module needs the private go-xkms module, so its four targets are

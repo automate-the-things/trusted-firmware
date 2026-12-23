@@ -96,8 +96,8 @@ candidate mapping below shows which facility could carry each; none is chosen.
 | Evidence | `ATTEST` frame, alias `TBSCertificate` with `tcg-dice-UCCS-evidence` ([DICE-AA] §6.1.4), PKCS#10 | unchanged: the three fixed templates (ADR #15, "What we sign today") |
 
 The wire protocol, its vectors and the evidence formats do not change for this
-board; any new crypto tier value extends past `TFW_CRYPTO_TPM2` without
-renumbering (ADR #15 open question 4).
+board; any new crypto tier value extends past the last value of
+`tfw_crypto_tier_t` (`include/tfw/types.h`) without renumbering (ADR #15 open question 4).
 
 ## 3. Against ADR #14 and ADR #15
 

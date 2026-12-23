@@ -1,13 +1,13 @@
 # Fuses and lock bits
 
 > **Status: NORMATIVE** · Scope: provisioning, `docs/device-provisioning/user.md`
-> · Last verified: 2026-11-21
+> · Last verified: 2026-12-23
 >
 > Several settings on this page are **irreversible**. Read the whole page before
 > running anything on a part you care about.
 
 Lock bits are what makes the software tier's UDS worth anything, and what makes
-the "the DICE is immutable" claim in `docs/dice-attestation/architecture.md`
+the immutability claim in `docs/dice-attestation/architecture.md`
 *partial* rather than absent. They are also the easiest thing in this project to
 get permanently wrong.
 
@@ -27,7 +27,7 @@ voids the BLB read barrier from the inside.
 | Setting | Value | Why |
 |---|---|---|
 | `BOOTRST` | programmed | the part enters the bootloader on reset, which is what lets `tfw-boot` measure before the application runs |
-| `BOOTSZ` | the part's largest: 2048 words (4 KB) on the 328P and 32U4, 4096 words (8 KB) on the 2560 | enough for Ed25519 verify plus the anti-rollback check |
+| `BOOTSZ` | the part's largest: 2048 words (4 KB) on the 328P and 32U4, 4096 words (8 KB) on the 2560 | room for `tfw-boot`: its signature verify and the anti-rollback check |
 | `BLB1` mode | **3** | guards the boot section: SPM may not write it, and (E)LPM executing from the application may not read it. This is the barrier the software-tier UDS sits behind |
 | `BLB0` mode | **1** (unprogrammed) | guards the application section. Any other mode breaks the update path; see below |
 | `LB` mode | 3 | no external read or write of flash or EEPROM; the boot lock bits and fuses are locked too |
@@ -70,7 +70,7 @@ On the 328P and the 32U4 no soft-root `tfw-boot` fits the 4 KB boot section toda
 `BLB1` there yet; the expected value follows the data sheet all the same.
 The fourth AVR board, `attiny85`, has no boot section and its profile names no
 `BOOT_LOCK_PROGRAMMED`, so `make lock-check BOARD=attiny85` is refused before
-anything is read (`mk/boot.mk` lines 1484-1488).
+anything is read (the `lock-check` guard in `mk/boot.mk`).
 
 ### Why `BLB0` stays unprogrammed
 
@@ -93,8 +93,7 @@ section holds nothing the application itself may not read.
 `BODLEVEL` must be enabled and verified at provisioning.
 
 An EEPROM write on a sagging supply does not fail cleanly — it corrupts. This
-EEPROM holds platform-reserved material in `0x000`–`0x13F` (corrected
-2026-10-16 from `0x07F`, and 2026-10-26 from `0x0BF`: the bound is
+EEPROM holds platform-reserved material in `0x000`–`0x13F` (the bound is
 `TFW_BOOT_EE_LEN`, 320 bytes), including the
 bootloader's public key hash and the anti-rollback floor. A corrupted floor is a
 downgrade attack that arrives by accident, and a corrupted key hash is a device
@@ -108,10 +107,11 @@ With BOD enabled the part halts below the threshold instead of writing.
    factory (`EESAVE` not programmed), the first write is
    `make boot-flash BOOT_FIRST_FLASH=1`: it reads `lfuse hfuse efuse lock`, the
    EEPROM and the flash into the factory record under `build/`, then programs
-   `EESAVE` alone, reads it back, and flashes only if it held (`mk/arch/avr.mk`
-   lines 201-247, 260-261). Do not program `EESAVE` or any other fuse by hand
-   first: when `EESAVE` already reads programmed, `BOOT_FIRST_FLASH=1` flashes
-   at once and writes no record (lines 257-259, pinned by
+   `EESAVE` alone, reads it back, and flashes only if it held
+   (`ARCH_BOOT_FIRST_FLASH` in `mk/arch/avr.mk`). Do not program `EESAVE` or any
+   other fuse by hand first: when `EESAVE` already reads programmed,
+   `BOOT_FIRST_FLASH=1` flashes at once and writes no record (`ARCH_BOOT_FLASH`,
+   pinned by
    `test_first_flash_on_a_programmed_part_writes_no_fuse_and_no_record` in
    `scripts/test_boot_flash_eesave.py`), and a record taken after a fuse write
    holds the changed value, not the factory one.
@@ -120,10 +120,11 @@ With BOD enabled the part halts below the threshold instead of writing.
    profile names (`BOOT_EESAVE_FUSE`, `BOOT_EESAVE_BIT`) before its chip erase,
    and refuses unless that bit reads 0 (`EESAVE` programmed).
    `BOOT_EEPROM_RESTORE=1` is the only other opt-in: it saves the EEPROM,
-   flashes, writes it back and compares (`mk/arch/avr.mk` lines 249-291).
+   flashes, writes it back and compares (`ARCH_BOOT_FLASH` in `mk/arch/avr.mk`).
 4. Flash the bootloader, then the application.
 5. Write the platform-reserved EEPROM region.
-6. Provision the element (see `provisioning.md`) and **verify by reading back**.
+6. Provision the element (see [`../device-provisioning/user.md`](../device-provisioning/user.md))
+   and **verify by reading back**.
 7. Lock bits last.
 
 **The trap:** lock bits can only be cleared by a chip erase, and a chip erase
@@ -145,13 +146,15 @@ part.
 This is the entire reason `tfwprov` has three separate modes rather than one:
 
 ```sh
-tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
-tfwprov --verify  --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0
-tfwprov --commit  --config sdk/go/templates/atecc608a-dice.conf /dev/ttyUSB0 --yes-i-mean-it
+tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <port>
+tfwprov --verify  --config sdk/go/templates/atecc608a-dice.conf <port>
+tfwprov --commit  --config sdk/go/templates/atecc608a-dice.conf <port> --yes-i-mean-it
 ```
 
-`--dry-run` prints the plan and touches nothing. `--verify` reads the part back
-and compares against the template. `--commit` is the only one that writes, and
+`--dry-run` prints the plan and touches nothing. `--verify` reads the part back:
+both zone locks and the DeviceID key. It reports the template's config blocks as
+unchecked, because a locked config zone is not read back. `--commit` is the only
+one that writes, and
 it requires the flag that cannot be typed by accident.
 
 **Do the first commit on a spare part.** Not as a precaution — as the
@@ -171,10 +174,10 @@ from the factory record: the `ARCH_FACTORY_BYTES` (`lfuse hfuse efuse lock`)
 read before the project's first write to the board (`BOOT_FIRST_FLASH=1`
 writes them to its record under `build/`), carried as `FACTORY_LFUSE`, `FACTORY_HFUSE`,
 `FACTORY_EFUSE`, `FACTORY_LOCK` and `FACTORY_BOOT_HEX_SHA256` in the board's
-profile (today `boards/atmega2560/profile.mk` lines 45-53 only); it flashes the
+profile (today only `boards/atmega2560/profile.mk`); it flashes the
 stock bootloader behind the same `EESAVE` guard, then writes the fuses and the
 factory lock byte last, and reads each back (`mk/board-restore.mk`,
-`mk/arch/avr.mk` lines 320-345). The record exists only if the board's first
+`ARCH_BOARD_RESTORE` in `mk/arch/avr.mk`). The record exists only if the board's first
 boot flash ran with `BOOT_FIRST_FLASH=1` on a part whose `EESAVE` was not yet
 programmed; a board with no record has no `FACTORY_*` lines, and
 `make board-restore` cannot put it back.
