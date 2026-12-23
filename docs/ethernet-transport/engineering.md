@@ -17,7 +17,7 @@ says the same with the bench runs beside it.
 | A device reaches the network, enrols (device-attest-01, through go-trusted-platform) and attests without a serial host | partial: done on `tfwsim` over TCP; no board has enrolled over Ethernet | `src/proto/link_eth.c`, `src/net/w5x00.c` | `sdk/go/cmd/tfwctl/e2e_ethernet_test.go` `TestEthernetDeviceAttestsOverTCP`, `TestEthernetDeviceSignsTheCSRDigestOverTCP`; the board run: slices 1 and 2 |
 | The controller's TCP/IP stack carries the existing frames unchanged over a TCP connection the device opens | done | `src/proto/link_eth.c`, `src/net/w5x00.c` | `test/unit/test_link_eth.c` `test_a_frame_over_ethernet_is_answered_over_ethernet`; `e2e_ethernet_test.go` `TestEthernetDeviceAnswersCapsOverTCP` |
 | Frames, command ids and wire vectors do not change | done | `src/proto/frame.c`, `src/proto/transport.c` (one framer for both links) | `e2e_ethernet_test.go` `TestEthernetAndSerialAreAnsweredSideBySide` |
-| The Ethernet link accepts only attestation and enrolment, 0x68–0x6B (OTA ADR decision 8, owner answer 8) and 0x6D–0x6F (ruling 1881 TF-1), an authorization held only by its connection | done | the allow-list table `tfw_link_eth_allows` in `src/proto/link_eth.h`, checked by `src/proto/link_eth.c` (and by `src/hal/cortex-m/stm32h5/hal_eth_wire.c`); `tfw_link_new_conn` (`include/tfw/link.h`) in `src/proto/transport.c` | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `test_ota_hold_link.c` `test_an_ota_auth_holds_nothing_past_255_reconnects`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP` |
+| The Ethernet link accepts only `CAPS`, `APP_INFO`, the three attestation reads, the OTA staging ids 0x68–0x6B (OTA ADR decision 8) and 0x6D–0x6F; an authorization is held only by its connection | done | the allow-list table `tfw_link_eth_allows` in `src/proto/link_eth.h`, checked by `src/proto/link_eth.c` (and by `src/hal/cortex-m/stm32h5/hal_eth_wire.c`); `tfw_link_new_conn` (`include/tfw/link.h`) in `src/proto/transport.c` | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `test_ota_hold_link.c` `test_an_ota_auth_holds_nothing_past_255_reconnects`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP` |
 | Provisioning and the capabilities stay on serial, which the host SDK keeps | done | `src/proto/link_eth.c` (only Ethernet frames go through `tfw_link_eth_allows`, `src/proto/link_eth.h`) | `test_link_eth.c` `test_serial_admits_every_command`, `test_events_go_to_serial_only`; `e2e_ethernet_test.go` `TestEthernetNetworkBlockReadsBackOverSerial` |
 | One driver file per controller, chosen by the board profile, over the HAL's SPI | done | `src/net/w5100.c`, `src/net/w5500.c`; `ETH_CHIP` in `boards/atmega2560/profile.mk` and `boards/atmega328p/profile.mk`, checked by `mk/firmware.mk` | `test/unit/test_w5x00.c` `test_start_refuses_the_other_chip_and_never_writes_to_it` (built as `test_w5100` and `test_w5500`) |
 | No IP stack, TLS or ACME client of ours on the device | done (an absence: the Ethernet objects are `LINK_SRCS` in `mk/firmware.mk`, the controller's sockets only) | `include/tfw/eth.h`, `src/net/w5x00.c` | `test_w5x00.c` `test_send_puts_each_reply_on_the_wire` |
@@ -34,7 +34,7 @@ says the same with the bench runs beside it.
 | The ATECC608C element tier runs once the owner wires it | not started: the owner's wiring; nothing waits on it (slice 5) | `src/crypto/atecc608a/provider.c` | `test_crypto_auto.c` `test_an_element_that_answers_is_chosen` (host only) |
 | `ETH=1` is the ATmega2560 default; the shieldless bench Mega is an explicit `ETH=0` row | done | `ETH ?= 1` and `BOARD_ROWS` in `boards/atmega2560/profile.mk` | `scripts/test_board_rows.py` `test_the_mega_keeps_its_soft_and_auto_tiers`; every row built by `make firmware-matrix` |
 | The soft-crypto 328P Ethernet node is withdrawn; the 328P builds Ethernet on its element tier only | done | `boards/atmega328p/profile.mk` (`BOARD_ROWS := atecc608a:ETH=1 atecc608a:ETH=1,ETH_CHIP=w5500`, `BOARD_REFUSED_TIERS := soft auto`); the refusal in `mk/firmware.mk` | `scripts/test_board_rows.py` `test_the_matrix_builds_no_soft_nano`, `test_crypto_soft_on_the_nano_is_refused` |
-| The 328P element image is over its flash budget with `ETH=1` (W5100) | superseded by #55 Q1, option (a): the image fits; the row's sentence is stale (slice 6) | `size-check` in `mk/firmware.mk` | [Flash and RAM](#flash-and-ram) below: 21 852 / 28 672 bytes and 1 014 / 1 024 of RAM; the row still says 18 036 / 16 384 and 1 652 over |
+| The 328P element image fits its 28 672-byte budget with `ETH=1`, on the W5100 and the W5500 | done | `FLASH_BUDGET` and `BOARD_ROWS` in `boards/atmega328p/profile.mk`; `size-check` in `mk/firmware.mk` | [Flash and RAM](#flash-and-ram) below: 21 852 / 28 672 bytes and 1 014 / 1 024 of RAM; every row built by `make firmware-matrix` |
 | `sdk/go` gains a TCP transport beside serial | done | `sdk/go/tcp.go` | `sdk/go/tcp_test.go` `TestAcceptReturnsAWorkingDeviceWithoutWaitingForBoot`; `sdk/go/tfwsim/fake_test.go` `TestStartElementEthernetAcceptsTheConnectionTheDeviceOpens` |
 | Serial or network chosen at build time by object list, never `#if` in logic | done | `LINK_SRCS` in `mk/firmware.mk` (`link_eth.c` or `link_serial.c`); `TFW_PIN_ETH` in `include/tfw/board.h` uses the flag as a value | `lint-conditionals` in `mk/host.mk` |
 | Seam: go-trusted-platform's device-facing endpoint accepts these connections | not started here: that repository's side (slice 2) | none in this repository | none in this repository |
@@ -77,15 +77,7 @@ left needs a board, another project or an owner decision.
 5. **Owner's wiring.** The ATECC608C (MIKROE-6774) element tier on the Mega
    over Ethernet, run as `test-matrix.md`'s "The day the ATECC608C arrives"
    says and recorded there. Nothing waits on it.
-6. **Coordinator or owner, docs only.** The row's 328P figure in
-   `docs/SPEC.md` (18 036 / 16 384 bytes, 1 652 over, and "No ATmega328P row
-   builds Ethernet") disagrees with [Flash and RAM](#flash-and-ram) and with
-   `BOARD_ROWS` in `boards/atmega328p/profile.mk`: the element tier with
-   `ETH=1` fits, at 21 852 / 28 672 bytes and RAM 1 014 / 1 024. One sentence
-   of `docs/SPEC.md`, docs only, with no test to add.
-
-When slices 1 and 2 close, slices 4 and 5 are supplied or run, and slice 6
-is made, the row's status change to `shipped` is the owner's.
+When slices 1 and 2 close and slices 4 and 5 are supplied or run, the row's status change to `shipped` is the owner's.
 
 ## Files
 
