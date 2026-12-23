@@ -1,8 +1,8 @@
 # ATmega328P (Arduino Nano)
 
-> **Status: INFORMATIVE** · Scope: `boards/atmega328p/` · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
-> A summary of what the board files say, with each value cited to where the
+> A summary of what the board files in `boards/atmega328p/` say, with each value cited to where the
 > build reads it. The normative contract is [`adding-a-board.md`](adding-a-board.md);
 > where this page and a board file disagree, the board file is right and this
 > page is the defect.
@@ -32,8 +32,7 @@ confirmed); the EESAVE fuse is high-fuse bit 3 (`BOOT_EESAVE_FUSE`,
 `BOOT_EESAVE_BIT` in `profile.mk`, citing the data sheet's *Memory
 Programming*, Fuse High Byte table; section number not confirmed). The Arduino
 *Nano* documentation is <https://docs.arduino.cc/hardware/nano/> (SKU
-A000005); its tech specs were not read for this page, so no value here is
-confirmed against it.
+A000005); no value on this page is cited to it.
 
 ### Build rows
 
