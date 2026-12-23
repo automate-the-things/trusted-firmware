@@ -1,11 +1,9 @@
 # ADR: the signed response policy, the signed script and their check
 
-> **Status: PROPOSED; its reader and payload are on main, the row is future**
-> · SPEC row: `hsm-self-defence` (future) · Scope: trusted-firmware (the M7's
-> verifier and the payload vocabulary); go-trusted-platform and go-xkms (seams
-> only) · Last verified: 2026-12-23
->
-> The owner decides the questions at the end.
+> **Status: NORMATIVE** · Scope: trusted-firmware, the M7's verifier and the payload vocabulary of SPEC row `hsm-self-defence`; go-trusted-platform and go-xkms at the seams only · Last verified: 2026-12-23
+
+Decision status: PROPOSED; its reader and payload are on main. The owner
+decides the questions at the end.
 
 ## The question
 

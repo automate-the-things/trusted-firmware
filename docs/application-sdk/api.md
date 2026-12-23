@@ -1,7 +1,6 @@
 # Application SDK — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
 
 The C interface between the firmware and an application, and the build
 contract. Nothing here is a wire change: the application interface adds no
@@ -225,7 +224,7 @@ The vectors are `TFWV_APPINFO_*` in `testdata/vectors.h`, mirrored in
 
 Command `0x07`, per
 [adr-application-wire-commands.md](adr-application-wire-commands.md)
-(accepted, owner ruling 1243). It is present exactly when APP_INFO is. The
+(accepted). It is present exactly when APP_INFO is. The
 request is `[app_op:1][args:0..63]` (`TFW_APP_CMD_MAX_ARGS` is 63); the reply
 is what `tfw_app_command` writes. The firmware's handler,
 `tfw_app_cmd_command`, checks that `app_op` is there and that the runner is

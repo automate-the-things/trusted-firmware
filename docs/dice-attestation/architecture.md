@@ -1,7 +1,6 @@
 # DICE attestation — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
 
 ## Ownership boundary
 
@@ -299,7 +298,7 @@ OTA, never verification.
 **Not wired up: an Alias keypair on the software tier.** Issue #7 asked for
 one, Ed25519, derived from the CDI, held in SRAM, certified by
 `ATTEST_CERT`. It is not implemented: the alias certificate's fixed 264-byte
-TBS template (`src/caps/alias_tmpl_v1.c`) hard-codes an ECDSA P-256
+TBS template prefix (`src/caps/alias_tmpl_v1.c`, a 415-byte TBS in all) hard-codes an ECDSA P-256
 `subjectPublicKeyInfo` (a 65-byte uncompressed point at a fixed offset) and
 an `ecdsa-with-SHA256` `signatureAlgorithm` — an Ed25519 key (32-byte raw
 point, OID `1.3.101.112`) and an Ed25519 signature (64 bytes raw, not an

@@ -1,9 +1,8 @@
 # Flashing
 
-> **Status: INFORMATIVE** · Scope: `mk/arch/avr.mk`, `boards/*/profile.mk`
-> · Last verified: 2026-12-23
->
-> Nothing here runs in CI. CI touches no hardware and no USB device at all.
+> **Status: NORMATIVE** · Scope: `mk/arch/avr.mk`, `boards/*/profile.mk` · Last verified: 2026-12-23
+
+Nothing here runs in CI. CI touches no hardware and no USB device at all.
 
 We write no flasher. `avrdude` is the tool; the Makefile calls it with the
 board's own settings from `boards/<board>/profile.mk`.

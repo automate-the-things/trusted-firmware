@@ -1,6 +1,6 @@
 # Ethernet transport — engineering
 
-> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 
 ## Requirements
 
@@ -60,7 +60,7 @@ left needs a board, another project or an owner decision.
 2. **Another project.** go-trusted-platform's device-facing endpoint accepts
    these connections and its SPEC names the seam. That is its repository's
    work, and it is proved there; slice 1 then proves it end to end.
-3. **Owner decision, answered.** The Nano stays an Ethernet reference board:
+3. **Owner decisions, ruled.** The Nano stays an Ethernet reference board:
    option (a) of the ADR's 328P budget (#55 Q1). The 328P's element-tier
    budget is the 28 672-byte application region, network OTA over the W5x00 is
    required on every board, the 328P included, and its element tier with
@@ -68,13 +68,12 @@ left needs a board, another project or an owner decision.
    [ADR](adr-wire-protocol-over-w5x00.md) is ACCEPTED on ruling 1881 TF-1:
    the shield is a W5100, the Mega's soft-root enrolment is a
    development identity, the DHCP lease renews on socket 1, and `DHCP=1`,
-   `SYS_INFO` and `tfw.DerivedMAC`'s `id` keep their defaults. Slices 1, 2,
-   4 and 5 above still need the bench, another project or the owner's
-   hardware.
+   `SYS_INFO` and `tfw.DerivedMAC`'s `id` keep their defaults. Nothing is
+   left in this slice.
 4. **Owner input.** The shields' MAC values. They go in through
    `tfwctl netcfg set` or `tfwprov --bake-netblock` and never in `src/`, so no
    code changes; `sdk/go/netcfg_test.go` `TestDerivedAndStickerMACsAreAccepted`
-   already covers a sticker MAC.
+   covers a sticker MAC.
 5. **Owner's wiring.** The ATECC608C (MIKROE-6774) element tier on the Mega
    over Ethernet, run as `test-matrix.md`'s "The day the ATECC608C arrives"
    says and recorded there. Nothing waits on it.
@@ -85,8 +84,8 @@ left needs a board, another project or an owner decision.
    `ETH=1` fits, at 21 852 / 28 672 bytes and RAM 1 014 / 1 024. One sentence
    of `docs/SPEC.md`, docs only, with no test to add.
 
-When slices 1 and 2 close, and 3 to 5 are ruled on or run, the row's status
-change to `shipped` is the owner's.
+When slices 1 and 2 close, slices 4 and 5 are supplied or run, and slice 6
+is made, the row's status change to `shipped` is the owner's.
 
 ## Files
 

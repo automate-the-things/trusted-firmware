@@ -1,7 +1,6 @@
 # Public releasability
 
-> **Status: NORMATIVE** · Scope: `make releasability`, `make releasability-test`,
-> `.gitattributes` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `make releasability`, `make releasability-test`, `.gitattributes` · Last verified: 2026-12-23
 
 ```sh
 make releasability        # the public patterns, on this tree; no network
@@ -115,9 +114,10 @@ the tracked tree:
   development workflow.
 - The forge-only workflow `.github/workflows/code-review.yml` and the lint
   configuration, `.github/actionlint.yaml`. Their content names the private
-  forge's runners and principals and is not scrubbed. `.gitattributes` also
-  names `automerge.yml` and `qwen-review.yml`, which are no longer tracked.
-  `.github/workflows/ci.yml` and `.github/workflows/scans.yml` are published.
+  forge's runners and principals and is not scrubbed. The forge-only
+  `.github/workflows/automerge.yml` is stripped as well. `.gitattributes` also names
+  `qwen-review.yml`, which is not tracked. Every other workflow under
+  `.github/workflows/`, `ci.yml` and `scans.yml` among them, is published.
 
 A new agent file or forge-only workflow is added to `.gitattributes` and to
 `is_stripped` in `scripts/releasability-test.sh` together.
