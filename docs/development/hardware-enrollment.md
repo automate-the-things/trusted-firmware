@@ -35,7 +35,7 @@ provisioned DeviceID key that the device cannot export.
 | Board | Element | Can enrol |
 |---|---|---|
 | Arduino Mega 2560 | ATECC608C on the MIKROE-6774 Click board (build name `CRYPTO=atecc608a`) | yes, once the preconditions below are met |
-| Arduino Nano (ATmega328P) | the same | no. Its profile sets `TFW_FEATURE_ATTEST_CSR 0` (`boards/atmega328p/board_profile.h`), so its image answers no `ATTEST_CSR`; it also needs the ISP programmer below |
+| Arduino Nano (ATmega328P) | the same | yes, once the preconditions below are met: its image answers `ATTEST_CSR` (`boards/atmega328p/board_profile.h`). It also needs the ISP programmer below. No Nano has enrolled on hardware yet |
 
 The dev-complete criterion is both boards enrolling and
 attesting **over Ethernet** against the go-trusted-platform test control

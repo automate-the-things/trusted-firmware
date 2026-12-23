@@ -163,14 +163,13 @@ other name cannot be assembled from it. The CRI reads its key and evidence
 headers out of the alias template, so the two documents cannot describe either
 differently.
 
-**Which parts can enrol.** Of the AVR boards, only the ATmega2560's
-`atecc608a` and `auto` tiers build it. A part
-is excluded from ACME enrolment (#6) where the
-command put it over budget: the ATmega328P's element image exceeded the former
-16 384-byte budget with it, and its profile still turns it off (the alias
-certificate stays) though the budget is now 28 672 bytes;
-the ATmega32U4's profile turns it off too; and it is never built anywhere
-`ATTEST_CERT` is not.
+**Which parts can enrol.** Of the AVR boards, the ATmega2560's `atecc608a`
+and `auto` tiers and the ATmega328P's `atecc608a` tier, its only one, build it,
+within each part's flash budget. A part is excluded from ACME enrolment (#6)
+where the command would put it over budget: the ATmega32U4's profile turns it
+off. It is never built anywhere `ATTEST_CERT` is not, so the ATtiny85 lacks it
+too. The 328P's image carries the command; no Nano has yet run it or enrolled
+on hardware.
 
 ## The evidence frame
 

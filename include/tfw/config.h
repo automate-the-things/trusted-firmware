@@ -98,8 +98,8 @@
  * DEFAULT 0, and the Makefile turns it on only beside TFW_FEATURE_ALIAS_CERT:
  * the request reads its key and evidence headers out of the alias certificate's
  * template, so it cannot exist without it. A board can still say 0 to this
- * alone, which is how the ATmega32U4's and ATmega328P's profiles record the
- * owner's exclusion. */
+ * alone, which is how the ATmega32U4's profile records the owner's exclusion;
+ * the ATmega328P's profile ties it to TFW_FEATURE_ALIAS_CERT. */
 #ifndef TFW_FEATURE_ATTEST_CSR
 #define TFW_FEATURE_ATTEST_CSR  0
 #endif
