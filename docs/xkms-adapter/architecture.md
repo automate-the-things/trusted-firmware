@@ -215,7 +215,7 @@ which refusal applies. With no `FeatureAttest` the firmware was built without
 the command: `ErrCommandUnavailable`, a build to change. With `FeatureAttest`
 but no `FeatureAliasCert`, P-256 bit or tier with a key: `ErrUnsupportedByDevice`,
 a part or tier to change. With a full `CAPS` the request goes to the wire and the
-device's own refusal maps as before, because `CAPS` is stale only across a
+device's own refusal maps as it does without the gate, because `CAPS` is stale only across a
 reflash and a new backend reads it again. The tier with no key is still refused
 first (`ErrNoDeviceKey`). In `xkms/avr/attestation_test.go`,
 `TestAttestKeyRefusesWhereCAPSSaysTheDeviceCannotAttest` pins both pre-frame

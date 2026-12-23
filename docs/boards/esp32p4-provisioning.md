@@ -1,14 +1,15 @@
 # esp32p4-poe: provisioning (bootloader, partition table, `tfw_plat`)
 
-> **Status: INFORMATIVE** · SPEC row: `esp32-p4` · Scope: `boards/esp32p4-poe/`
-> · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
+
+SPEC row: `esp32-p4`. Scope: `boards/esp32p4-poe/`.
 
 Provisioning writes everything below the app: the second-stage bootloader
 with layer 0 in it, the partition table, and the `tfw_plat` platform block,
 then a sealed app on top. It is its own procedure and never
 part of a feature PR's hardware evidence: an Ethernet or feature run flashes
 the app alone onto a board already provisioned. The board page is
-[`esp32p4-poe.md`](esp32p4-poe.md); the bench record with each dated run is
+[`esp32p4-poe.md`](esp32p4-poe.md); the bench record with each run is
 [`../development/bench/esp32-p4.md`](../development/bench/esp32-p4.md)
 ("HIL-0", step 3).
 
