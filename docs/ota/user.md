@@ -38,13 +38,24 @@ make image-tbs BOARD=atmega2560 CRYPTO=<tier> IMAGE_VERSION=<n>
 # build/release/atmega2560-<tier>.tbs: the 48-byte signed span, this
 # board's id in byte 6. go-xkms signs it with ES256 and returns the raw
 # 64-byte r||s signature.
+# The atecc608a and auto tiers only: the SUIT manifest, which the device
+# checks at OTA_ACTIVATE. image-seal refuses without it.
+make suit-tbs BOARD=atmega2560 CRYPTO=<tier> IMAGE_VERSION=<n>
+# build/release/atmega2560-<tier>.suit-tbs: go-xkms signs it, r||s.
+make suit-envelope BOARD=atmega2560 CRYPTO=<tier> SUIT_SIG=<r||s file>
+# build/release/atmega2560-<tier>.suit
 make image-seal BOARD=atmega2560 CRYPTO=<tier> IMAGE_SIG=<sig.bin>
 # build/release/atmega2560-<tier>.stream  what ota-stage sends
 # build/release/atmega2560-<tier>.region  the application region, for
 #                                         tfw-boot's serial session
 ```
 
-Both refuse what tfw-boot would refuse: an empty image or one that reaches the
+On the `atecc608a` and `auto` tiers the board sets `OTA_MANIFEST := 1`
+(`boards/atmega2560/profile.mk`), so the stream carries the SUIT envelope,
+and `suit-tbs` takes the same `IMAGE_VERSION`: the manifest's sequence number
+must equal it, or the device refuses the image.
+
+`image-tbs` and `image-seal` refuse what tfw-boot would refuse: an empty image or one that reaches the
 trailer, version 0, a flag trailer v1 does not define, a board with no
 tfw-boot row, and a span for another image. The signature is not checked
 until the device checks it. `IMAGE_VERSION` must not be below the board's

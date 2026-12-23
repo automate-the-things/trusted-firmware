@@ -113,7 +113,7 @@ With esptool v5.6.0 and ESP-IDF v5.5.5, from the build directory,
 
    ```sh
    espefuse --chip esp32p4 --port $ESP_PORT summary > efuse-after.txt
-   python3 scripts/efuse_summary.py diff efuse-before.txt efuse-after.txt
+   python3 <repo>/scripts/efuse_summary.py diff efuse-before.txt efuse-after.txt
    ```
 
    The diff reads the two files only: exit 0 and no output when no eFuse

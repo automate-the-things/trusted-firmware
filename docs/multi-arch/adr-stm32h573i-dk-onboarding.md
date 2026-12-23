@@ -160,7 +160,7 @@ certificate is the secure world or the identity root
 module. Its sibling target in the same row, the NUCLEO-H563ZI, proves the same
 secure world with software crypto on a part without ST's secure services; that board is not
 onboarded by this ADR. Through ADR #14 the board also serves the `cortex-m`
-row, as its second target and first M33.
+row, as its second target.
 
 ## 2. Root of trust, and the map onto TCG DICE
 
@@ -235,18 +235,22 @@ the part.
    to the bench network.
 2. **One device per lane.** One lane holds this board at a time, and the lane
    launch names its device. No other lane opens its STLINK while it does.
-3. **The factory record, read-out only.** With ST's own tool,
-   `STM32_Programmer_CLI` (UM2237), the lane connects and reads:
-   - the option bytes and the product state;
-   - the device and revision identifiers;
-   - a read-back of every flash region the product state lets the debugger
-     read, for the restore below.
+3. **The factory record, read-out only.** The lane runs
+   `make board-record BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>`. With ST's
+   own tool, `STM32_Programmer_CLI` (UM2237), connected by
+   `-c port=SWD sn=<serial>`, it saves:
+   - the option bytes and the product state, as `-ob displ` prints them, to
+     `<record>.optionbytes.txt`;
+   - the whole flash, `FLASH_TOTAL` bytes from `CM_FLASH_BASE` (`-u`), to
+     `<record>.flash.bin` with its SHA-256, for the restore below.
 
-   Nothing is written, erased, or unlocked. Regions the product state hides
-   (secure flash, HDP areas) are recorded as hidden, not forced. The exact
-   commands are taken from UM2237 at its current revision, which a port's first
-   slice reads.
-4. **Where the record lives.** On the bench, outside this repository. The repo
+   Nothing is written, erased, or unlocked. A read-out shorter than the whole
+   flash is kept as `<record>.flash.bin.short` and is not a record. Probe
+   arguments that name an erase, option-byte, protection, lock, OTP or fuse
+   operation are refused. The commands are `cm_extra_stm32cubeprog` and
+   `cm_read_stm32cubeprog` in `mk/arch/cortex-m.mk`.
+4. **Where the record lives.** In `CM_RECORD_DIR` (default `build/records`),
+   which git ignores; never committed. The repo
    carries no bench serial number, no MAC address, no IP address and no host
    name; the board page carries only vendor facts.
 5. **Restore.** The record exists so that the board can be returned to its
