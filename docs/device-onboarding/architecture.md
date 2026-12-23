@@ -1,8 +1,9 @@
 # Device onboarding — architecture
 
-> **Status: DRAFT** · Scope: trusted-firmware (device side, `sdk/go`, the `xkms`
-> adapter), seam only for go-xkms, go-quicbaas and go-trusted-platform ·
-> Issue: #53, #517 · SPEC row: `device-onboarding` (future) · Last verified: 2026-11-16
+> **Status: DRAFT; this repository's side is on main, the row is future** ·
+> Scope: trusted-firmware (device side, `sdk/go`, the `xkms` adapter), seam only
+> for go-xkms, go-quicbaas and go-trusted-platform · Issue: #53, #517 · SPEC row:
+> `device-onboarding` (future) · Last verified: 2026-12-23
 >
 > This page traces a device from first power-on to enrolled and marks, for every
 > step, which repository owns it. It adds no command, call or vector. What it
@@ -40,15 +41,14 @@ verification.
 
 ## Requirements
 
-The `device-onboarding` row of [`../SPEC.md`](../SPEC.md) (line 58), clause by
-clause, as met or unmet on `main` (audited 2026-11-16, #517), with the code that
-meets it and the test that proves it. A clause another repository owns is named
-as theirs, not marked unmet here. Numbers 1 to 11 keep the meaning they had in
-the earlier table, which `engineering.md` cites.
+The `device-onboarding` row of [`../SPEC.md`](../SPEC.md) (line 60), clause by
+clause, as met or unmet on `main`, with the code that meets it and the test that
+proves it. A clause another repository owns is named as theirs, not marked unmet
+here.
 
 | # | Requirement (SPEC row) | Owner | Status | Code | Test |
 |---|---|---|---|---|---|
-| 1 | A DICE-only device (no TPM) presents its DICE evidence | this | met, element tier and soft root (the soft root's P-256 DeviceID landed with #173) | `src/caps/alias.c`, `ATTEST_CERT` (`0x63`); `sdk/go/attest.go` (`Device.AttestCert`) | `test/unit/test_alias.c`; `TestEthernetDeviceIssuesItsAliasCertificateOverTCP` in `sdk/go/cmd/tfwctl/e2e_ethernet_test.go`; `TestSoftRootEnrollsThroughDeviceAttest01` in `xkms/e2e/soft_enroll_test.go` |
+| 1 | A DICE-only device (no TPM) presents its DICE evidence | this | met, element tier and soft root | `src/caps/alias.c`, `ATTEST_CERT` (`0x63`); `sdk/go/attest.go` (`Device.AttestCert`) | `test/unit/test_alias.c`; `TestEthernetDeviceIssuesItsAliasCertificateOverTCP` in `sdk/go/cmd/tfwctl/e2e_ethernet_test.go`; `TestSoftRootEnrollsThroughDeviceAttest01` in `xkms/e2e/soft_enroll_test.go` |
 | 2 | … the alias chain | this | met | `xkms/avr/attestation.go` (`Attestation.Chain`, the chain `dice.Verify` checked, leaf first) | `xkms/avr/attestation_test.go`; `TestHardwareEnrollment` in `xkms/e2e/hw_enroll_test.go` (bench only) |
 | 3 | … and UCCS claims: nonce (10), ueid (256), measurements (273) | this | met | `src/caps/uccs.c`; `sdk/go/appevidence.go` (`AliasUCCS`); `xkms/avr/attestation.go` (`Attestation.Claims`) | `test/unit/test_uccs.c`; `TestAliasUCCSReturnsTheClaimsSet` in `sdk/go/appevidence_test.go` |
 | 4 | … including the application measurement | this | met | `tfw_app_evidence` (`include/tfw/app.h`) through `src/core/app_runner.c` into claim 273; `sdk/go/appevidence.go` (`ApplicationEvidence`) | `test_application_evidence_is_the_bytes_the_with_vector_pins` in `test/unit/test_uccs.c`; `TestApplicationEvidenceWithTheClaim` in `sdk/go/appevidence_test.go` |
@@ -58,21 +58,14 @@ the earlier table, which `engineering.md` cites.
 | 8 | go-trusted-platform reaches the device through go-quicbaas and never imports the adapter | go-trusted-platform | theirs; this project keeps `sdk/go` importable with no in-house dependency and supplies the listener | `sdk/go/tcp.go` (`Listen`, `NewListener`) | `sdk/go/tcp_test.go`; `make sdk-verify` |
 | 9 | go-trusted-platform matches the device to its profile and records it | go-trusted-platform | theirs (R1, R2); this project supplies the record and the profile name (`APP_INFO`) | `sdk/go/cmd/tfwprov/record.go` | `TestE2ERecordJoinsTheBakedSerialToTheElementsPoint` in `sdk/go/cmd/tfwprov/e2e_record_test.go` |
 | 10 | This project owns no enrollment, registry, profile or verification | this | met | none ships; the registry in `xkms/e2e/device_attest_dice_e2e_test.go` (`deviceRegistry`) is a test stand-in | none needed |
-| 11 | T1: `tfwprov --record` writes the provisioning record, `ueid` joined to the DeviceID point as a `cnf` `jwk`, and refuses a record of another serial or point | this | met (#173) | `sdk/go/cmd/tfwprov/record.go` | `sdk/go/cmd/tfwprov/record_test.go`; `sdk/go/cmd/tfwprov/e2e_record_test.go` |
+| 11 | T1: `tfwprov --record` writes the provisioning record, `ueid` joined to the DeviceID point as a `cnf` `jwk`, and refuses a record of another serial or point | this | met | `sdk/go/cmd/tfwprov/record.go` | `sdk/go/cmd/tfwprov/record_test.go`; `sdk/go/cmd/tfwprov/e2e_record_test.go` |
 | 12 | go-trusted-platform's, go-quicbaas's and go-xkms's SPECs name the same seam | the three other projects | theirs; not checkable from this repository | none | none |
-| 13 | T3 (the ATmega328P enrols) waits on the owner | the owner | open: the 328P's element-tier `ETH=1` image is over its flash budget and its profile leaves `ATTEST_CSR` out | `boards/atmega328p/profile.mk` (the flash budget), `boards/atmega328p/board_profile.h` (`TFW_FEATURE_ATTEST_CSR 0`) | none until the owner chooses |
+| 13 | T3 (the ATmega328P enrols) waits on the owner | the owner | open: the 328P's profile leaves `ATTEST_CSR` out | `boards/atmega328p/profile.mk` (the flash budget), `boards/atmega328p/board_profile.h` (`TFW_FEATURE_ATTEST_CSR 0`) | none until the owner chooses |
 | 14 | T4 (the ATECC608C slot map) waits on the owner | the owner | open: `tfwprov --commit` refuses the pre-locked part | `sdk/go/cmd/tfwprov/template.go`; [slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md) | `sdk/go/cmd/tfwprov/template_test.go` (the current map only) |
 
 ### Remaining slices
 
-1. **Adapter reads the claims through `sdk/go`** (open question 4). Once the
-   `sdk/go` tag `xkms/go.mod` pins carries `AliasUCCS` and
-   `ApplicationEvidence` (v0.4.2-alpha may already; to be checked against the
-   tag), the adapter calls them instead of decoding the claims through
-   go-xkms alone. Files: `xkms/avr/attestation.go`, `xkms/go.mod`. Proof:
-   `xkms/avr/attestation_test.go` under `make xkms-test`. Needs an `sdk/go`
-   tag if v0.4.2-alpha lacks them (a release, the owner's).
-2. **Requirement 5: the firmware measurement beside the application's.**
+1. **Requirement 5: the firmware measurement beside the application's.**
    Blocked on go-xkms (owner question 3: a `DiceTcbInfo` FWID, a second CoSWID
    in 273, or a submodule 266). Then: new templates and vectors in
    `src/caps/uccs.c`, `src/caps/alias.c`, `testdata/uccs_vectors.h`,
@@ -81,7 +74,7 @@ the earlier table, which `engineering.md` cites.
    `test/unit/test_alias.c`, `sdk/go/appevidence_test.go` and
    `xkms/e2e/soft_enroll_test.go` at the go-xkms version that accepts the
    shape. Needs another project and an owner decision.
-3. **T3: the ATmega328P enrols.** The owner's choice of the 328P budget
+2. **T3: the ATmega328P enrols.** The owner's choice of the 328P budget
    ([ADR](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)).
    Files: `boards/atmega328p/profile.mk` (the flash budget),
    `boards/atmega328p/board_profile.h` (`TFW_FEATURE_ATTEST_CSR 0` leaves
@@ -89,29 +82,29 @@ the earlier table, which `engineering.md` cites.
    the 328P element-tier `ETH=1` image builds within its flash and answers
    `ATTEST_CSR` under `sdk/go/cmd/tfwctl/e2e_attestcsr_test.go`. Needs an
    owner decision.
-4. **T4: the ATECC608C slot map.** The owner's ruling on the
+3. **T4: the ATECC608C slot map.** The owner's ruling on the
    [slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md).
    Files: `sdk/go/cmd/tfwprov/template.go`, `sdk/go/cmd/tfwprov/steps.go`.
    Proof: `sdk/go/cmd/tfwprov/template_test.go`, then `make hw-enroll` on a
    MIKROE-6774 board. Needs an owner decision and hardware.
-5. **T1's open item: the serial bound to the element.** An authenticated read
+4. **T1's open item: the serial bound to the element.** An authenticated read
    of the platform block, so the record's `ueid` is not the operator's word.
    Files: `sdk/go/cmd/tfwprov/record.go`, `sdk/go/cmd/tfwprov/steps.go`.
    Proof: `sdk/go/cmd/tfwprov/e2e_record_test.go`. Needs an owner decision on
    the mechanism.
-6. **R4: retire the `diceElement` test glue.** When go-xkms ships a generic
+5. **R4: retire the `diceElement` test glue.** When go-xkms ships a generic
    DICE attested-key source (owner question 2), the adapter implements its
    possession-signer interface and `xkms/e2e/device_attest_dice_e2e_test.go`
    drops `diceElement`. Files: `xkms/avr/possession.go` or its successor,
    `xkms/e2e/device_attest_dice_e2e_test.go`. Proof:
    `xkms/e2e/soft_enroll_test.go` under `make xkms-e2e-soft`. Needs another
    project.
-7. **Enrolment on the bench over Ethernet.** `make hw-enroll`
+6. **Enrolment on the bench over Ethernet.** `make hw-enroll`
    (`TestHardwareEnrollment`, `xkms/e2e/hw_enroll_test.go`) over TCP through a
    W5500 board, recorded in
    [hardware enrollment](../development/hardware-enrollment.md). Needs
    hardware.
-8. **Owner question 1: the composition root.** Which repository's binary
+7. **Owner question 1: the composition root.** Which repository's binary
    imports `github.com/jeremyhahn/trusted-firmware/xkms`. No file here until
    the owner rules. Needs an owner decision and another project
    (go-quicbaas, go-trusted-platform: R1 to R3).
@@ -249,8 +242,8 @@ verifier's nonce alone; no board in this family has a clock.
 
 ### Wire commands
 
-The Ethernet link admits exactly `0x00`, `0x06`, `0x60`, `0x63`, `0x64` and the
-OTA staging ids `0x68`–`0x6B` (`tfw_link_eth_allows` in `src/proto/link_eth.h`), pinned id by id against literals in `test/unit/test_link_eth.c`. Every other id received on
+The Ethernet link admits exactly `0x00`, `0x06`, `0x60`, `0x63`, `0x64`, the
+OTA staging ids `0x68`–`0x6B` and `OTA_ACTIVATE` (`0x6D`), `OTA_CONFIRM` (`0x6E`) and `OTA_AUTH` (`0x6F`) (`tfw_link_eth_allows` in `src/proto/link_eth.h`), pinned id by id against literals in `test/unit/test_link_eth.c`. Every other id received on
 Ethernet answers `TFW_ERR_UNKNOWN_CMD` and is never dispatched
 ([allow-list](../ethernet-transport/adr-wire-protocol-over-w5x00.md#2-allow-list)).
 
@@ -266,8 +259,10 @@ Ethernet answers `TFW_ERR_UNKNOWN_CMD` and is never dispatched
 | `0x40` | `EEPROM_READ` | serial only | `Device.ReadNetConfig` | the same literal, decoded by `(*NetConfig).UnmarshalBinary` in `sdk/go/netcfg_test.go` |
 | `0x70`–`0x75` and `0x7B` | `PROV_*` | serial, provisioning image only | `Device.Prov*` | [device-provisioning api](../device-provisioning/api.md) |
 
-`ATTEST_CSR` is built only where the board's profile carries it: today the
-ATmega2560's element tier
+`ATTEST_CSR` is built on the element tier and on the architecture tiers
+(`hmac-p256`, `enclave`, `stm32h5`) unless the board profile sets
+`TFW_FEATURE_ATTEST_CSR 0`, as the ATmega328P and ATmega32U4 do
+(`mk/firmware.mk`); among the AVR boards, only the ATmega2560 carries it
 ([which parts can enrol](../dice-attestation/architecture.md)).
 
 ### `sdk/go`
@@ -349,11 +344,11 @@ around one.
   device seam.
 - **R5 — go-xkms#1441: the verifier and the CSR builder.** The registry-anchored
   DICE verifier, the possession-CSR profile and its builder, pinned to
-  `TFWV_CSR_CRI`. The e2e above runs them at go-xkms v0.65.0-alpha, the version `xkms/go.mod` pins.
+  `TFWV_CSR_CRI`. The e2e above runs them at go-xkms v0.70.1-alpha, the version `xkms/go.mod` pins.
 
 ## This repository's own open items
 
-- **T1 — a structured provisioning record. Done:** `tfwprov --record <file>`.
+- **T1 — the provisioning record:** `tfwprov --record <file>`.
   `--bake-eeprom` starts the record with the serial as an RFC 9711 §4.2.1 `ueid`;
   `--commit` or `--verify` joins the DeviceID point as an RFC 7800 §3.2 `cnf`
   `jwk` (RFC 7517; EC P-256, RFC 7518 §6.2.1). A record of another serial or
@@ -363,12 +358,11 @@ around one.
   ([device-provisioning CLI](../device-provisioning/cli.md#the-provisioning-record)).
   Open: the link between the serial and the element is the operator's until an
   authenticated read of the platform block is used.
-- **T2 — no command line writes the network block. Done:**
+- **T2 — the network block from the command line:**
   `tfwctl netcfg set` writes it and `tfwctl netcfg get` reads it back
   ([ethernet user guide](../ethernet-transport/user.md),
   [tfwctl reference](../host-sdk/cli.md)).
-- **T3 — the ATmega328P cannot enrol.** Its element-tier Ethernet image is over
-  its flash budget, and its profile leaves `ATTEST_CSR` out. The owner's choice
+- **T3 — the ATmega328P cannot enrol.** Its profile leaves `ATTEST_CSR` out. The owner's choice
   is pending ([the 328P budget](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)).
 - **T4 — the ATECC608C slot map.** Step 3 waits on the owner's slot map for the
   pre-provisioned part.
@@ -407,7 +401,7 @@ around one.
    the firmware hash as an FWID, a second CoSWID file in 273, or a submodule
    (266)? The firmware follows with new templates and new vectors; nothing here
    changes until go-xkms rules.
-4. **An `sdk/go` tag.** Closed (#524): `xkms` pins `sdk/go` v0.4.2-alpha,
+4. **An `sdk/go` tag.** Closed: `xkms` pins `sdk/go` v0.5.2-alpha,
    which exports `AliasUCCS` and `ApplicationEvidence`, and the adapter reads
    claim 273 through them (`Attestation.ApplicationEvidence`) rather than
    from go-xkms alone.
