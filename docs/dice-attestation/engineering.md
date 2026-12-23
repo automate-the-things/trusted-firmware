@@ -1,7 +1,6 @@
 # DICE attestation — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
 
 See `architecture.md` for design and boundaries; not restated here.
 
@@ -58,7 +57,7 @@ Symmetric Identity Based Device Attestation*.
 | Symbol | Note |
 |---|---|
 | `tfw_attest_cmd(tfw_reader_t *, tfw_writer_t *)` | dispatch handler for `ATTEST` |
-| `tfw_attest_device_id()` / `tfw_attest_fw_hash()` | pointers into the evidence buffer, `TFW_ATTEST_ID_LEN`/`TFW_SHA256_LEN` bytes; zero until the bootloader handoff lands (`architecture.md`) |
+| `tfw_attest_device_id()` / `tfw_attest_fw_hash()` | `TFW_ATTEST_ID_LEN`/`TFW_SHA256_LEN` bytes: the platform block's serial (`src/core/platform_id.c`) and the hash tfw-boot handed off (`src/core/handoff.c`) |
 | `tfw_attest_measurement(uint8_t out[32])` | claim 273's value: the application's evidence, else the firmware hash |
 | `tfw_attest_reset_state(void)` | test seam |
 | `tfw_alias_parts_t` | `{nonce, ueid, fw_hash, layer_fw, layer_app, hwmodel, pubkey, sig, tier}`; `fw_hash` is claim 273's value (`tfw_attest_measurement`), `layer_fw`, `layer_app` and `hwmodel` are read by the version 3 template only, `tier` picks the software root's template — lets the DER vectors be pinned with no crypto provider linked at all |

@@ -1,11 +1,10 @@
 # HSM self-defence: engineering
 
-> **Status: in part on main; the row is future** · SPEC row:
-> `hsm-self-defence` (future) · Scope: trusted-firmware · Last verified: 2026-12-23
->
-> The implementation contract and the test plan. Slices 1 to 4 are on main and
-> their tables met (marked **Met**); the board level is not. Nothing here names
-> an identifier that does not exist, except where it is marked proposed.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `hsm-self-defence` (#50) · Last verified: 2026-12-23
+
+The implementation contract and the test plan. Slices 1 to 4 are on main and
+their tables met (marked **Met**); the board level is not. Nothing here names
+an identifier that does not exist, except where it is marked proposed.
 
 Design: [architecture.md](architecture.md). Policy format and check:
 [adr-response-policy-format.md](adr-response-policy-format.md) ("ADR").
@@ -131,8 +130,7 @@ How the engine reads the rows where architecture.md leaves a choice:
   measurement). HSM_REPORT's S4 and S5 enter as reported: the rule's other
   actions run, never the wipe, and no verdict is consulted. A set pairing S4,
   which arrives only reported, with a wipe is refused at load
-  (`TFW_ERR_UNSUPPORTED`). Plan 50's recommended answer to owner question 3;
-  the owner may overrule.
+  (`TFW_ERR_UNSUPPORTED`), as #50 plan question 3 confirms.
 - S6 locks down whatever *P* says, and never wipes (R5). After lockdown a
   signal still runs *P*'s actions, but the latch never clears and the
   heartbeat timer stops.
@@ -258,8 +256,7 @@ Numbered for this audit; the m7-design.md §7 slice each continues is named.
 1. **The engine in the i.MX 95 object list** (m7-design slice 5, O2). Done
    in #50 slice 2 on the recommended answers to plan questions 1 and 2
    (micro-ecc on the M7; the tenant key zero): `tfw_hsm_port_key`, the class
-   ids, `HSM ?= 0` and the `soft:HSM=1` build row. The owner may overrule
-   either answer.
+   ids, `HSM ?= 0` and the `soft:HSM=1` build row. Both answers are confirmed.
 2. **The SCMI ids and channel for A1, A2, A5** (slice 5). Files:
    `boards/frdm-imx95-m7/board_profile.h` (`TFW_IMX95_HSM_PHY_RESET`,
    `TFW_IMX95_HSM_PHY_POWER`, `TFW_IMX95_HSM_SHUTDOWN`, the A55 domain).
@@ -267,8 +264,7 @@ Numbered for this audit; the m7-design.md §7 slice each continues is named.
    project** (trusted-imx95's System Manager configuration; imx95 Q21,
    architecture Q7, Q10) and then the **board**.
 3. **A4's key-group delete and whole-store wipe** (slice 8). A3 is done in
-   #50 slice 3: the A55 powered off, on plan question 4's recommended
-   answer, which the owner may overrule. Files:
+   #50 slice 3: the A55 powered off, as plan question 4 confirms. Files:
    `src/hal/cortex-m/imx95/ele_mu.c`, `hsm_port.c`. Test:
    `test/unit/test_imx95_ele_mu.c`, `test_imx95_hsm_port.c`. Needs an
    **owner decision** with **go-xkms** (architecture Q4, Q5: whether the M7's
@@ -294,7 +290,7 @@ Numbered for this audit; the m7-design.md §7 slice each continues is named.
    `docs/development/bench/`. Test: end to end with a stand-in A55 detector
    and throwaway keys. Needs the **board**, slices 1–5 above,
    **trusted-imx95**'s M7 logical machine and question O1 (H2). Leaves this
-   row (ruling 1873, item 459; #50 plan questions 8 and 9): no bench runs on
+   row (#50 plan questions 8 and 9): no bench runs on
    the FRDM-IMX95 (production); the row closes at simulator and CI level and
    the bench becomes its own future row.
 
@@ -320,7 +316,7 @@ wait on row `imx95` (#49) and trusted-imx95's M7 logical machine.
 | 7 | **Silicon signals S1, S2, S5.** | `src/hal/cortex-m/imx95/`, `boards/frdm-imx95-m7/` | The board | #49; questions 1, 2, 6, 11 |
 | 8 | **Bench.** | The board page | Level 3, end to end | #49, trusted-imx95 |
 
-Slices 1, 2 and 4 need no board and no Cortex-M port. Rows 5–8
-are superseded by [m7-design.md](m7-design.md) §7, which lays them on what
-#49 landed and splits them into slices 5–12. The model
+Slices 1, 2 and 4 need no board and no Cortex-M port. For rows 5–8,
+[m7-design.md](m7-design.md) §7 governs: it lays them on row `imx95`'s (#49)
+code as slices 5–12. The model
 work is not a slice here: the row starts it only after the HSM node runs.

@@ -1,8 +1,9 @@
 # Ethernet transport — user guide
 
-> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-12-23
-> The ATmega2560's default image is the Ethernet node (`ETH=1`, `CRYPTO=auto`,
-> W5100). The ATmega328P builds Ethernet on the element tier with `ETH=1`.
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+
+The ATmega2560's default image is the Ethernet node (`ETH=1`, `CRYPTO=auto`,
+W5100). The ATmega328P builds Ethernet on the element tier with `ETH=1`.
 
 ## What you need
 
