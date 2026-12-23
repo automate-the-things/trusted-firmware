@@ -187,7 +187,7 @@ Footprint, `scripts/tfm-measure.sh`:
 | the stub (tf-m-extras' example partition), ADR #15's F1 table | 580 B | 576 B |
 | our DICE partition (link map, `libtfm_app_rot_partition_tfw_dice.a`) | 3536 B (3.4 KiB) | 4151 B (4.0 KiB) |
 
-Measured in CI run 47879440671 (tfm-secure job): TF-M TF-Mv2.3.1
+Measured by CI's tfm-secure job: TF-M TF-Mv2.3.1
 (0b40d7806136), `profile_medium`, BL2 on, Initial Attestation off, MinSizeRel,
 arm-none-eabi-gcc 14.2.1 20241119. The link map counts our archive only; the
 secure image's growth with the partition, which also counts the manifest, the
@@ -252,8 +252,10 @@ bench, not in the repository.
 
 ## TF-M bench run (slice 9)
 
-Not run: no TF-M image has been written to the board. Everything a host can
-check is in place, so the run is the commands below, in this order. `<serial>` is the kit's ST-LINK serial, `<port>` its console.
+Not run: no TF-M image has been written to the board, and none can be yet:
+`make tfm-flash` refuses the pinned TF-M's set (step 5). The decision that
+unblocks it is open in [#608](https://github.com/automate-the-things/trusted-firmware/issues/608).
+The run is the commands below, in this order. `<serial>` is the kit's ST-LINK serial, `<port>` its console.
 
 1. **The board record.** `make board-record BOARD=stm32h573i-dk
    CM_FLASH_TOOL=pyocd CM_PROBE_SERIAL=<serial>` reads the whole flash into
@@ -266,7 +268,7 @@ check is in place, so the run is the commands below, in this order. `<serial>` i
    command for the write. Then step 1 again: `make tfm-flash` reads TZEN from
    the newest record (`0xB4` on, the factory `0xC3` off) and refuses while it
    shows off. TF-M's `regression.sh` also sets SECBOOTADD, which is not one of
-   the two; [plan 608](../plans/608.md) leaves it open.
+   the two; no recipe here writes it (step 5).
 3. **The secure image.** `make tfm-secure BOARD=stm32h573i-dk` builds BL2
    (MCUboot) and TF-M v2.3.1 with our DICE partition.
 4. **The firmware.** `make tfm-ns-image BOARD=stm32h573i-dk TFM_WORK=<dir>`
@@ -276,13 +278,23 @@ check is in place, so the run is the commands below, in this order. `<serial>` i
    (`scripts/tfm-ns-sign.sh`) to `TFM_WORK/tfw-ns/tfw_ns_signed.bin`;
    `make tfm-image-set BOARD=stm32h573i-dk TFM_NS_IMAGE=<signed image>` gathers BL2, the secure
    image and it with their addresses from the build's `flash_layout.h`
-   (`scripts/tfm-flash-layout.sh`) and their SHA-256 list. CI's tfm-secure
-   job runs the same layout (`make tfm-layout`) on the v2.3.1 checkout and
-   shows the three addresses in its summary.
+   (`scripts/tfm-flash-layout.sh`) and their SHA-256 list. The layout also
+   carries `BL2_SETS_OB`, 1 when the build's `boot_hal_cfg.h` defines
+   `TFM_ENABLE_SET_OB`, that is when BL2 programs option bytes on its first
+   boot, and 0 otherwise. CI's tfm-secure job runs the same layout (`make
+   tfm-layout`) on the v2.3.1 checkout and shows it in its summary.
 5. **The write.** `make tfm-flash BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>`
    writes the three and reads each back. It refuses without a whole record,
    when the record does not show TZEN on, or when the set does not match its
-   list (not one build). It writes no option byte, RDP, watermark, OTP or key.
+   list (not one build). It writes no option byte, RDP, watermark, OTP or key,
+   and it refuses a set whose BL2 programs option bytes on its first boot
+   (`BL2_SETS_OB` not 0). The pinned TF-M's BL2 does (its `boot_hal_cfg.h`
+   defines `TFM_DEV_MODE`, and with it `TFM_ENABLE_SET_OB`: the secure
+   watermarks, WRP and HDP), so this step refuses today. That BL2 also stops
+   unless the secure boot address (SECBOOTADD) is 0xC0100, its own start at
+   0x0C010000, and no recipe writes SECBOOTADD. Which of the two is allowed
+   is open: [#608](https://github.com/automate-the-things/trusted-firmware/issues/608),
+   [plan 608](../plans/608.md) slice 9.
 6. **The wire.** `make hw-test BOARD=stm32h573i-dk PORT=<port>
    CM_PROBE_SERIAL=<serial> HW_TFM=1 APP_REFERENCE=<hex 32 bytes>` runs the
    tfwctl suite, then
