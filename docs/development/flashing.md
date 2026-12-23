@@ -32,6 +32,10 @@ build/<board>/soft/trusted-firmware.hex        no element; software tier
 build/<board>/atecc608a/trusted-firmware.hex   DICE-HW
 ```
 
+A board builds the tiers in `BOARD_TIERS` in its `profile.mk`. The
+`atmega328p` builds only `atecc608a`, its default, and refuses `CRYPTO=soft`
+and `CRYPTO=auto` (`BOARD_REFUSED_TIERS`).
+
 `make BOARD=<board> CRYPTO=atecc608a firmware` builds the element image. It
 drives the ATECC608C (MIKROE-6774 Click board). It talks to the TFLXTLS part at
 the address and bus speed in `boards/<board>/board_profile.h`
