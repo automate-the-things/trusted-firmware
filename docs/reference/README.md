@@ -51,8 +51,8 @@ vendored micro-ecc (the P-256 curve arithmetic of the software verify,
 **How the drafts were pinned.** The ADR that first used them,
 `docs/ota/adr-ota-image-format-and-trust.md`, named no revision; the pins are
 now named in [`../../ROADMAP.md`](../../ROADMAP.md) and
-`docs/hsm-self-defence/adr-response-policy-format.md`. The reader and that ADR were written on 2026-10-15, when -37 (2026-06-18) and -23
-(2025-07-22) were the current revisions on datatracker. The reader's keys (envelope
+`docs/hsm-self-defence/adr-response-policy-format.md`. The pinned revisions are -37 and -23, the current ones on datatracker when
+the reader and that ADR were written. The reader's keys (envelope
 tag 107, authentication wrapper 2, sequence number 2, shared sequence 4,
 override-parameters 20, vendor id 1, image size 14) were checked against -37's CDDL.
 
@@ -220,7 +220,7 @@ vendor the SDK ([`../cortex-m/README.md`](../cortex-m/README.md)). They
 are pinned by commit and hash, retrieved 2026-10-20; the features header,
 the two flash-driver files and `pin_mux.c` on 2026-10-21, for tfw-boot; the two `fsl_lpadc` files on
 2026-11-13, for the ADC.
-Under ruling 109 the pinned SDK stands in for the unread manuals: a value is
+The pinned SDK stands in for the unread manuals: a value is
 cited to a file and line at its commit, and the manual section it would be
 read in is named on the board page:
 
