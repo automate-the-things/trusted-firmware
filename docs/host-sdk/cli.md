@@ -116,35 +116,92 @@ tfwctl ports
 ## `tfwprov` — provisioning, with a guard
 
 ```
-tfwprov [flags] <port>
-tfwprov --bake-eeprom|--bake-netblock [flags] --out FILE
-tfwprov --write-pubkey FILE --slot N <port>
+tfwprov [flags] <port>                                        # --dry-run, --verify or --commit
+tfwprov --bake-eeprom --serial HEX [flags] --out FILE          # no port
+tfwprov --bake-netblock --mac MAC --endpoint A.B.C.D:PORT [flags] --out FILE   # no port
+tfwprov --write-pubkey FILE --slot N [--baud N] [--timeout D] <port>
 ```
+
+**`--commit` is irreversible on the part.** The element's locks cannot be
+undone. Run it on a spare part first.
+
+Every flag goes before the port. `tfwprov` parses with Go's `flag` package,
+which stops at the first argument that is not a flag, so a flag after the port
+is a second positional argument and nothing is written: `--dry-run`,
+`--verify` and `--commit` print the usage and exit 2, `--write-pubkey` exits 1.
+`-flag` and `--flag` are the same flag; this page writes `--flag`.
+
+### Modes
+
+`tfwprov` picks its mode in this order. `--force` is refused first. Then
+`--write-pubkey` or `--slot` selects the key-write mode, then `--bake-eeprom`
+or `--bake-netblock` the bake mode, and otherwise exactly one of `--dry-run`,
+`--verify` and `--commit` runs against a port.
 
 | Mode | Takes |
 |---|---|
-| `--dry-run` | a port and `--config`: prints the plan, writes nothing |
-| `--verify` | a port and `--config`: reads the part back and compares it with the template |
-| `--commit` | a port, `--config` and `--yes-i-mean-it`: writes. **Irreversible** |
-| `--bake-eeprom`, `--bake-netblock` | no port, `--out FILE`: writes a `.eep` image (the platform block, the network block at `0x140`, or both) and touches no device; `--bake-eeprom` needs `--serial` |
-| `--write-pubkey FILE --slot N` | a port: writes a P-256 public key (raw 64-byte X\|\|Y or PEM) into an element slot |
+| `--dry-run` | a port and `--config`: prints the element's state and the plan, with both lock steps marked `IRREVERSIBLE`; writes nothing |
+| `--verify` | a port and `--config`: checks that both zones are locked and the DeviceID slot holds a key, prints that key, and says the config blocks are not read back; writes nothing |
+| `--commit` | a port, `--config` and `--yes-i-mean-it`: writes the config blocks and locks the config zone (skipped when it is already locked), generates the DeviceID key, seeds the UDS, locks the data zone and prints the DeviceID point. **Irreversible.** Refuses a part whose data zone is locked |
+| `--bake-eeprom`, `--bake-netblock` | no port and no template, `--out FILE`: writes a `.eep` image of the platform block, of the network block at `0x140`, or of both. Touches no device. Does not combine with `--dry-run`, `--verify` or `--commit` |
+| `--write-pubkey FILE --slot N` | a port and no template: writes a P-256 public key into one element slot and checks its read-back |
 
-Exactly one of `--dry-run`, `--verify` and `--commit` runs against a port, and
-each needs `--config`, a `key = value` template (see `sdk/go/templates`).
-`--force` is refused, not accepted: passing it exits with an error.
-`--record` keeps the provisioning record, one device per file
-([the provisioning record](../device-provisioning/cli.md#the-provisioning-record)).
-Every flag and its default: [the provisioning CLI](../device-provisioning/cli.md).
+The three wire modes and `--write-pubkey` first print what the element is:
+`--dry-run`, `--verify` and `--commit` call `ProvInfo` and print its revision,
+serial and zone locks; `--write-pubkey` sends no `ProvInfo`.
+
+### Flags
+
+| Flag | Default | Used by | Requires, refuses |
+|---|---|---|---|
+| `--dry-run` | `false` | its mode | `--config`. Refuses `--record` |
+| `--verify` | `false` | its mode | `--config` |
+| `--commit` | `false` | its mode | `--config` and `--yes-i-mean-it`; refused before the template is read or the port opened without it |
+| `--yes-i-mean-it` | `false` | `--commit` | refused with a bake mode and with `--write-pubkey` |
+| `--config FILE` | `""` | the wire modes | the provisioning template, `key = value` (see `sdk/go/templates`); required by all three. Refused with a bake mode and with `--write-pubkey` |
+| `--baud N` | `115200` (`serialport.DefaultBaud`) | the wire modes, `--write-pubkey` | serial baud rate. Refused with a bake mode |
+| `--timeout D` | `30s` | the wire modes, `--write-pubkey` | how long to wait for a reply, a Go duration. Refused with a bake mode |
+| `--force` | `false` | none | always refused, naming `--yes-i-mean-it` |
+| `--record FILE` | `""` | `--bake-eeprom`, `--commit`, `--verify` | the [provisioning record](../device-provisioning/cli.md#the-provisioning-record). Refused with `--dry-run`, with `--bake-netblock` alone and with `--write-pubkey` |
+| `--bake-eeprom` | `false` | its mode | `--serial` and `--out` |
+| `--serial HEX` | `""` | `--bake-eeprom` | the 16-byte device serial; required. All zero is refused |
+| `--pubkey-hash HEX` | `""` | `--bake-eeprom` | the 32-byte SHA-256 of the bootloader's Ed25519 public key. Omitted, the hash is baked as zero with a warning: harmless on `BOOT_SIG=atecc608a`, and on `BOOT_SIG=ed25519-donna` `tfw-boot` refuses every image. An explicit all-zero value is refused |
+| `--operator-pubkey HEX` | `""` | `--bake-eeprom` | the 64-byte P-256 operator public key, X‖Y, the trust anchor of `AUTH_CHALLENGE`/`AUTH_RESPONSE` on the element tier. A point off the curve is refused. Omitted, the key is baked as zero with a warning, and the device refuses every `AUTH_RESPONSE` |
+| `--bake-netblock` | `false` | its mode | `--mac`, `--endpoint` and `--out`, and either `--ip` with a netmask and `--gateway`, or `--dhcp`. With `--bake-eeprom`, one image of both blocks, `[0x000, 0x0C0)` and `[0x140, 0x160)` |
+| `--mac MAC` | `""` | `--bake-netblock` | `aa:bb:cc:dd:ee:ff`, six bytes, unicast; required |
+| `--ip ADDR` | `""` | `--bake-netblock` | IPv4, `a.b.c.d/prefix`, or `a.b.c.d` with `--mask`; required without `--dhcp`, refused with it |
+| `--mask ADDR` | `""` | `--bake-netblock` | a contiguous IPv4 netmask. Refused beside a `/prefix` on `--ip`, and with `--dhcp` |
+| `--gateway ADDR` | `""` | `--bake-netblock` | IPv4, `0.0.0.0` for none; required without `--dhcp`, refused with it |
+| `--endpoint ADDR:PORT` | `""` | `--bake-netblock` | the host the device connects to; required. Address `0.0.0.0` and port 0 are refused |
+| `--dhcp` | `false` | `--bake-netblock` | sets flags bit 0; the address, mask and gateway are written as `0.0.0.0` for a `DHCP=1` build to lease |
+| `--out FILE` | `""` | the bake modes | the `.eep` file to write; required |
+| `--write-pubkey FILE` | `""` | its mode | `--slot` and one port. The file is the raw 64-byte X‖Y or one PEM `PUBLIC KEY` block holding a P-256 point; anything else is refused before the port opens. Refuses every flag but `--slot`, `--baud` and `--timeout` |
+| `--slot N` | `-1` (none) | `--write-pubkey` | the slot, 0–15; the public-key slots are `2` (image signing) and `15` (secure boot). Without `--write-pubkey`, refused |
+
+A bake flag given without its mode is refused, never ignored: `--serial`,
+`--pubkey-hash`, `--operator-pubkey` or `--out` beside `--dry-run`, `--verify`
+or `--commit`, and the `--bake-netblock` flags without `--bake-netblock`.
+A bake mode takes no positional argument.
+
+### Exit codes
+
+| Code | When |
+|---|---|
+| `0` | the mode finished; also `-h` or `--help`, which prints the usage |
+| `1` | `tfwprov: <error>` on stderr: every refusal above, a template that does not load, a port that does not open, an element refusal, a `--verify` that finds a problem, and a `--write-pubkey` or bake mode given the wrong number of positional arguments |
+| `2` | the usage on stderr: a flag `tfwprov` does not define or a flag value that does not parse; or, with no `--write-pubkey`, `--slot` or bake mode, not exactly one of `--dry-run`, `--verify` and `--commit`, or not exactly one positional argument |
+
+A `ProvInfo` failure adds `(is this device running a PROVISION=1 image?)`.
 
 ### Examples
 
 From `sdk/go`:
 
 ```sh
-tfwprov -dry-run  -config templates/atecc608a-dice.conf <serial-port>
-tfwprov -commit   -config templates/atecc608a-dice.conf <serial-port> -yes-i-mean-it
-tfwprov -commit   -config templates/atecc608a-dice.conf -record device.json <serial-port> -yes-i-mean-it
-tfwprov -verify   -config templates/atecc608a-dice.conf <serial-port>
+tfwprov --dry-run --config templates/atecc608a-dice.conf <serial-port>
+tfwprov --commit --yes-i-mean-it --config templates/atecc608a-dice.conf <serial-port>   # IRREVERSIBLE; spare part first
+tfwprov --commit --yes-i-mean-it --config templates/atecc608a-dice.conf --record device.json <serial-port>   # IRREVERSIBLE
+tfwprov --verify --config templates/atecc608a-dice.conf <serial-port>
 ```
 
 Full procedure, ordering, and what each zone lock means: `docs/device-provisioning/user.md`.

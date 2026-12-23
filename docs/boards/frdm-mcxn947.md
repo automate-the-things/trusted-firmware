@@ -1,17 +1,15 @@
 # FRDM-MCXN947
 
-> **Status: INFORMATIVE** · SPEC row: `mcxn947` (in progress) · Scope:
-> `boards/frdm-mcxn947/`, `src/hal/cortex-m/mcxn94x/`, `boot/hal/cortex-m/mcxn94x/`
-> · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
-> The board as data and the SoC half of the generic Cortex-M port
+> SPEC row `mcxn947`; `boards/frdm-mcxn947/`, `src/hal/cortex-m/mcxn94x/` and
+> `boot/hal/cortex-m/mcxn94x/`. The board as data and the SoC half of the generic Cortex-M port
 > ([`../cortex-m/README.md`](../cortex-m/README.md)). The application and
 > tfw-boot build; no board has run either, and nothing writes the part over a
 > debug probe. The normative contract is [`adding-a-board.md`](adding-a-board.md).
 
-**NXP's manuals were not read**: nxp.com answered 404 to every request from
-the lane, its home page included. Every value below comes from NXP's
-MCUXpresso SDK, pinned by commit and SHA-256 in
+**NXP's manuals are not a source of this page.** Every value below comes from
+NXP's MCUXpresso SDK, pinned by commit and SHA-256 in
 [`../reference/README.md`](../reference/README.md), "Board sources". A value
 that no pinned file states is written **not confirmed**.
 
@@ -131,7 +129,7 @@ pin, carries the tone.
   whole flash at `0x10000000`; `make flash` and `make boot-flash` refuse until
   that record exists, and
   `make board-restore ... BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin`
-  writes it back and compares. No CMPA/CFPA read yet, and never a write there:
+  writes it back and compares. No CMPA/CFPA read, and never a write there:
   their place in the map is not cited. Steps:
   [`../cortex-m/README.md`](../cortex-m/README.md).
 
@@ -250,8 +248,8 @@ power loss mid-write does on the AVR's EEPROM; the platform block is not
 touched. The test runs against a flash model
 (`test/unit/test_mcxn94x_eeprom.c`).
 
-OTA_CONFIRM's request is the one write below `TFW_BOOT_EE_LEN`, and since
-#626 it goes through the same helper, handed the platform sector's end: a
+OTA_CONFIRM's request is the one write below `TFW_BOOT_EE_LEN`, and it goes
+through the same helper (#626), handed the platform sector's end: a
 store into flash programs nothing, so the platform sector is read, merged,
 erased and programmed whole, and read back. Its other bytes, tfw-boot's
 provisioned block among them, are kept only in the helper's RAM buffer

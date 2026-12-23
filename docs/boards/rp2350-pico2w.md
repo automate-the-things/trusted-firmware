@@ -1,8 +1,8 @@
 # Raspberry Pi Pico 2 W (RP2350)
 
-> **Status: INFORMATIVE** · SPEC rows: `rp2350`, `cortex-m` (in progress) · Scope:
-> the board's port, `boards/rp2350-pico2w/` · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
+> SPEC rows `rp2350` and `cortex-m`; the board's port, `boards/rp2350-pico2w/`.
 > A profile of a board on the bench. The port's application is built in CI and
 > has never run on the board: nothing here has been measured. Each
 > value is cited to the vendor's document. A value that could not be read from
@@ -14,13 +14,12 @@
 
 Documents cited:
 
-- **[PB]** *RP2350* product brief, Raspberry Pi Ltd, RP-008374-DS-1, published
-  August 2024.
+- **[PB]** *RP2350* product brief, Raspberry Pi Ltd, RP-008374-DS-1.
 - **[DOC]** Raspberry Pi documentation, *Pico-series microcontrollers*, section
-  "Raspberry Pi Pico 2 W" (web page, retrieved 2026-10-16). It links the board
+  "Raspberry Pi Pico 2 W" (web page). It links the board
   datasheet below.
 - **[DS]** *Raspberry Pi Pico 2 W Datasheet: An RP2350-based microcontroller
-  board*, RP-008304-DS, release 2 (03 July 2026, build d4e0f1799616), copied as
+  board*, RP-008304-DS, release 2 (build d4e0f1799616), copied as
   [`../reference/pico-2-w-datasheet.pdf`](../reference/pico-2-w-datasheet.pdf).
 - **[RP-DS]** *RP2350 Datasheet*, RP-008373-DS, release 8 (build
   80d627281ed5), copied as
@@ -45,14 +44,8 @@ functions, Go `Test` functions or Python methods in the files named.
 
 ### Remaining slices
 
-1. **OTA_CONFIRM to tfw-boot** (no hardware): **done**.
-   `src/hal/cortex-m/rp2350/hal_eeprom.c` writes the confirm request at
-   `TFW_BOOT_CONFIRM_ADDR` into the platform block, proven by
-   `test/unit/test_rp2350_eeprom.c`
-   `test_the_confirm_request_is_programmed_into_the_platform_sector`.
-2. **The datasheet checks** (no hardware): **done**. The ADC, clk_adc,
-   PLL_USB and PWM values of `src/hal/cortex-m/rp2350/soc_regs.h` match the
-   copied [RP-DS] tables ("Values against the datasheets", below).
+The list keeps its slice numbers, which the rest of this page cites.
+
 3. **The first bench run** (needs hardware and the bench): factory record,
    the flash part's JEDEC id, the console on GPIO0/1, then tfw-boot and the
    application flashed and the wire protocol answered, then the peripheral
@@ -94,9 +87,9 @@ functions, Go `Test` functions or Python methods in the files named.
 
 ## Security facilities
 
-All from [PB], "Overview" and "Key features". The RP2350 datasheet
-(RP-008373-DS), whose security chapter is the register-level source, was not
-read; its section numbers are **not confirmed**.
+All from [PB], "Overview" and "Key features". The security chapter of
+[RP-DS] is the register-level source; it is not checked here, and its
+section numbers are **not confirmed**.
 
 | | |
 |---|---|
@@ -142,7 +135,7 @@ datasheets", below).
 | Pins | GPIO2-22 and GPIO26-28 through SIO; GPIO23-25 and 29 are the radio's; no LED (the board's is the CYW43439's) | `boards/rp2350-pico2w/board.c` |
 | I2C | I2C0 on GPIO4 (SDA) and GPIO5 (SCL), pico-sdk 2.1.1's `PICO_DEFAULT_I2C`, with the pad pull-ups on; in the default image (`I2C ?= 1`), off in the `soft:I2C=0` row | `profile.mk`, `board_profile.h` |
 | PWM | eight header GPIOs, one per slice, each channel A: GP2, 4, 6, 8, 10, 12, 14 (slices 1-7) and GP16 (slice 0); 8-bit duty at 1 kHz; in the default image, off in the `soft:PERIPH=0` row | `board.c`, `board_profile.h` |
-| SPEC gate | the owner lifted the AVR gate (#7) for the RP2350, so the default image carries I2C, PWM, the converter (GPIO26-28), the tone (GP7) and the flash EEPROM (`I2C ?= 1`, `PERIPH ?= 1`; `TFW_CM_I2C`, `TFW_CM_PERIPH`) and `make flash` refuses no row. `soft:I2C=0` and `soft:PERIPH=0` are the rows without them, which size-check also measures; host-tested, not yet run on a board | `profile.mk`, `board_profile.h` |
+| SPEC gate | the AVR gate (#7) is lifted for the RP2350, so the default image carries I2C, PWM, the converter (GPIO26-28), the tone (GP7) and the flash EEPROM (`I2C ?= 1`, `PERIPH ?= 1`; `TFW_CM_I2C`, `TFW_CM_PERIPH`) and `make flash` refuses no row. `soft:I2C=0` and `soft:PERIPH=0` are the rows without them, which size-check also measures; host-tested, not run on a board | `profile.mk`, `board_profile.h` |
 | Not driven | SPI, 1-Wire, USB, the radio | |
 
 The HAL: `C` is the core directory `src/hal/cortex-m/`, `S` is
@@ -216,12 +209,12 @@ CM_PROBE_SERIAL=<serial>` reads the whole 4 MiB from `0x10000000`
 `make boot-flash` refuse until that record exists, then write with
 `picotool load -v` and read back to compare; `make board-restore` with
 `BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` writes the record back.
-No OTP write, ever; it has not run on the board yet. Steps:
+No OTP write, ever. None of these recipes has run on the board. Steps:
 [`../cortex-m/README.md`](../cortex-m/README.md).
 
-Not in either slice: any transport
-for enrolment, and any OTP or secure-boot use. OTP and secure boot stay out of
-every lane until the owner rules (the ADR's open question 1).
+Not built: any transport for enrolment, and any OTP or secure-boot use. OTP
+and secure boot stay out of every lane until the owner rules (the ADR's open
+question 1).
 
 ### The application's EEPROM
 
@@ -323,7 +316,7 @@ is read on the bench before the first flash write.
 Nothing here has run on the board, the I2C bus included. The part's JEDEC id (the flash size above)
 and the console wiring stay open until a bench run settles them.
 
-**The converter (`hal_adc.c`).** Its registers were written from pico-sdk
+**The converter (`hal_adc.c`).** Its register names are pico-sdk
 2.1.1's `hardware_regs` names (`adc.h`, `resets.h`, `clocks.h`,
 `addressmap.h`) and match the copied [RP-DS] release 8 tables:
 
