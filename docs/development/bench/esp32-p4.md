@@ -407,7 +407,7 @@ reset, which step 4 does not observe.
 ### Reflashed with 2cfeb877's image
 
 The requirement "Every bench board reflashed with an image whose trailer
-carries its board id" (`docs/ota/README.md`), as the
+carries its board id" (`docs/ota/engineering.md`), as the
 [Mega's](mega2560.md#the-mega-reflashed-with-main-a0f9902as-image)
 was. `ESP_PORT=<by-id path>` only, esptool / espefuse v5.6.0 (pip, in a venv
 outside the repository), ESP-IDF `v5.5.5` from Espressif's tag

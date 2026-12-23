@@ -318,7 +318,7 @@ CRC-checked record in `tfw_floor` (`l0_floor.c`). Layer 0 reads it in
 application on a partition table with no `tfw_floor` takes the eFuse secure
 version instead. Both copies erased is a fresh device at floor 0; a record
 that is otherwise lost boots nothing. It holds against a remote downgrade,
-not against someone who can write the flash (`docs/ota/README.md`, "Where the
+not against someone who can write the flash (`docs/ota/architecture.md`, "Where the
 anti-rollback floor lives").
 
 With `TFW_L0_FUSE_FLOOR` the floor in force is the higher of that record and
