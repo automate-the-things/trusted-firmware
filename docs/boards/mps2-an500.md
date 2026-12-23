@@ -1,9 +1,8 @@
 # mps2-an500 (Arm AN500 under QEMU)
 
-> **Status: INFORMATIVE** · SPEC row: `cortex-m` · Scope:
-> `boards/mps2-an500/` · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
-> A summary of what the board files say, with each value cited to where the
+> SPEC row `cortex-m`. A summary of what the board files in `boards/mps2-an500/` say, with each value cited to where the
 > build reads it. The normative contract is [`adding-a-board.md`](adding-a-board.md);
 > where this page and a board file disagree, the board file is right and this
 > page is the defect.
