@@ -324,7 +324,7 @@ Checked against SPEC row `device-security-event-evidence`
 row is owner item 181 (#283), option (b), which carries
 forward item 173: "option (b) xkms evidence
 through the tf xkms adapter, the new command id is allowed"
-(`docs/hsm-self-defence/m7-design.md`, O9). Paths are from the repository
+(`docs/hsm-self-defence/architecture.md` §8, O9). Paths are from the repository
 root; a test is `file: name`.
 
 | # | Requirement | Status | Code | Test |
