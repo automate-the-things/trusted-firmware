@@ -46,7 +46,7 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **optiga-trust-m** — the OPTIGA Trust M element tier: the I2C transport, the read-only command layer and the crypto provider (`CRYPTO=optiga`) in `src/crypto/optiga/`, host-tested; no board's tiers name it; the AVR gate (#7) is not lifted for it — [docs/multi-arch/](docs/multi-arch/architecture.md) — open
 - **nrf54l15** — nRF54L15 on the nRF54L15-DK; docs-only onboarding ADR [#129](../../issues/129); port: the board builds on the generic cortex-m HAL and tfw-boot's soft row builds, neither run on the board yet; outside the fixed hardware order; on hold by the owner — [#17](../../issues/17), [docs/multi-arch/](docs/multi-arch/architecture.md) — open
 - **optee-trustzone** — OP-TEE / Arm TrustZone-A: the trusted-firmware side of a TrustZone-A secure world; the TA's `SEAL` and `UNSEAL` (#288) and `make optee-qemu` on QEMU `virt`; go-enclave owns its arm-trustzone row (go-enclave #206) — open
-- **device-onboarding** — DICE-only devices enroll by device profile through the adapter seam; T1 (`tfwprov --record`) and T2 (`tfwctl netcfg`) done, T3 and T4 wait on the owner — [#53](../../issues/53) — open
+- **device-onboarding** — DICE-only devices enroll by device profile through the adapter seam; T1 (`tfwprov --record`) and T2 (`tfwctl netcfg`) done, T3 is in the ATmega328P's element image and waits on a hardware run, T4 waits on the owner — [#53](../../issues/53) — open
 
 ## Later
 

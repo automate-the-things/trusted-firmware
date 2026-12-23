@@ -723,7 +723,7 @@ is wired to the board.
 | `hal_pulse_rmt.c` | a pulse measurement on a free pin, nothing driving it | returns the no-pulse (timeout) result, not an error |
 | `hal_eeprom.c` | the whole 4 KB sector of `tfw_eeprom` saved; a pattern written at a test offset in it, read back; the whole sector written back whatever that test's status | the read equals the pattern, the whole sector reads back equal to the saved one |
 | C6 enable | GPIO 54's level after `hal_board.c` | low |
-| `hal_bus.c` | not in these runs; first run on the board in the development-key run (below): an I2C probe of address 0x08, which no device on the board's bus uses; a two-byte SPI transfer with the chip select on a free pin; a 1-Wire reset and one byte read on a free pulled-up pin | NACK; the transfer returns OK; no presence pulse and the byte reads 0xff |
+| `hal_bus.c` | not in these runs; first run on the board in the development-key run (below): an I2C probe of address 0x08, which no device on the board's bus uses; the two bytes `a5 5a` sent over SPI with the chip select on a free pin and, for that transfer, SPI2's MISO input routed to the MOSI pad, so the controller reads its own output; a 1-Wire reset and one byte read on a free pulled-up pin | NACK; the transfer returns OK and the bytes read back equal `a5 5a`; no presence pulse and the byte reads 0xff |
 
 Steps, each over the by-id port, no break:
 
