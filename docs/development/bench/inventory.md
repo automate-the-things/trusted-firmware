@@ -19,14 +19,16 @@ boards become the HA HSM cluster
 
 ## Boards
 
-"Connected now" is the bench host's USB: an STLINK-V3 `0483:374e`, a WCH
+"Link when recorded" is each board and its link to the bench host as the
+last record of it found them; it says nothing about the board's link today.
+In that record the bench host's USB held an STLINK-V3 `0483:374e`, a WCH
 Quad_Serial `1a86:55e8`, a WCH Single Serial `1a86:55d3` and the SEGGER J-Link
 Ultra+ `1366:0101`. The Arduino Mega 2560 (`2341:0042`), the Arduino Nano
-(CH340 `1a86:7523`) and the USBasp (`16c0:05dc`) are at the bench, not
+(CH340 `1a86:7523`) and the USBasp (`16c0:05dc`) were at the bench, not
 attached: the host's USB ports are finite. No Pico 2 W (`2e8a:000f`), no
-MCU-Link and no Atmel-ICE.
+MCU-Link and no Atmel-ICE was on it.
 
-| Board | Connected now | Probed | Flashed with our firmware | HIL passing |
+| Board | Link when recorded | Probed | Flashed with our firmware | HIL passing |
 |---|---|---|---|---|
 | Arduino Mega 2560, the bench Mega (#7) | **At the bench, not attached** (no `2341:0042`) | Yes: signature `0x1E9801` through the stock bootloader, read only ([mega2560.md](mega2560.md#the-mega-on-main-e3a07e05), item 1); the Atmel-ICE ISP runs did not get past the signature read, and nothing was written ([mega2560.md](mega2560.md#the-atmel-ice-isp-run-347)) | Yes: `make flash BOARD=atmega2560 CRYPTO=soft`, main e3a07e05, the last write ([mega2560.md](mega2560.md#the-mega-on-main-e3a07e05), item 4) | **Passed, since regressed.** `make hw-test` 28 of 28 on main b0eab87 ([test-matrix.md](../../ethernet-transport/test-matrix.md#the-mega-on-main-b0eab87)). Later: 41 of 45 `TestFirmware*` rows on main a0f9902a ([mega2560.md](mega2560.md#the-mega-reflashed-with-main-a0f9902as-image-52-item-9), item 3); 33 of 55 on main e3a07e05 ([mega2560.md](mega2560.md#the-mega-on-main-e3a07e05), item 5) |
 | Arduino Nano (ATmega328P, CH340) (#7, item 79) | **At the bench, not attached** (no CH340 `1a86:7523`, the Nano's adapter) ([nano.md](nano.md#the-bench-change)) | Partly: no bootloader answers, signature and fuses not read, they need ISP ([nano.md](nano.md#factory-values)) | No: nothing written ([nano.md](nano.md)) | Never run |
@@ -50,7 +52,7 @@ since regressed (33 of 55 on main e3a07e05,
 [mega2560.md](mega2560.md#the-mega-on-main-e3a07e05)). The ESP32-P4
 passes HIL-0's wire check but has never run `make hw-test`.
 
-**Needs connecting** (no adapter on the bench host's USB): the Arduino Mega
+**Not on the bench host's USB in the record** (no adapter): the Arduino Mega
 2560, the Arduino Nano (CH340), the NXP FRDM-MCXN947 (MCU-Link), the Nordic
 nRF54L15-DK (its J-Link), the two MIKROE-6774 ATECC608C boards, the OPTIGA
 Trust M shield and the SE052F board (each on a host board) and the USBasp. One of the two
