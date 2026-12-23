@@ -1,8 +1,7 @@
 # Per-layer device evidence — Engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
-
-Issue: #1555. Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 SPEC row `manifest-device-layers` (status `in progress`): the device's evidence,
 the UCCS claims set the alias mint emits, names each measured layer of the
@@ -13,8 +12,10 @@ root, so a Verifier appraises each layer on its own. go-xkms's
 project owns the claims.
 
 The layout is decided in [the claims-layout ADR](adr-claims-layout.md):
-version 3 of the claims set, below. This page maps the row to the code and
-names what is left.
+version 3 of the claims set, below. Slices 1 to 4 are on main: an image built
+with `ALIAS_UCCS_V3=1` mints version 3, with `"fw"` and `"app"` as layers of
+their own and the root as oemid and hwmodel. Slice 5, the boot stage, waits
+for a decision. This page maps the row to the code and names what is left.
 
 ## What the evidence carries
 
@@ -106,8 +107,8 @@ test file.
 | 1 | S: the claims set carries the firmware's measurement | done | `src/caps/uccs.c`, `src/caps/uccs_v3.c` | `test/unit/test_uccs.c`, `test/unit/test_uccs_v3.c`; `sdk/go/appevidence_test.go: TestApplicationEvidenceWithoutTheClaim` |
 | 2 | S: the claims set carries the application's measurement | done | `src/core/app_runner.c`, `src/caps/uccs.c`, `src/caps/uccs_v3.c` | `sdk/go/appevidence_test.go: TestApplicationEvidenceWithTheClaim`, `TestApplicationEvidenceOnVersion3` |
 | 3 | S: the firmware and the application are separate layers, each with its own measurement, both present when an application runs | done under `ALIAS_UCCS_V3=1` | `src/caps/uccs_v3.c`, `src/caps/alias_tmpl_v3.c` | `test/unit/test_uccs_v3.c`; `sdk/go/appevidence_test.go: TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersReadsTheVersion3Certificates` |
-| 4 | S: the boot stage is a measured layer in the claims set | not started | — | — |
-| 5 | S: any further layer the board has (secure side, co-processor, TA) is a measured layer | not started | — | — |
+| 4 | S: the boot stage is a measured layer in the claims set | blocked: no boot hand-off carries a measurement of the stage; waits for a decision | — | — |
+| 5 | S: any further layer the board has (secure side, co-processor, TA) is a measured layer | names fixed and decoded (`"boot"`, `"s"`, `"m7"`, `"ta"`); no image emits one | `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestVersion3EveryLayerName` |
 | 6 | S: the claims set names the type of the device's hardware root | version 3: oemid and hwmodel; the tier is in the CoRIM endorsement | `src/caps/uccs_v3.c`, `src/caps/alias.c` (`tfw_alias_hwmodel`) | `test/unit/test_uccs_v3.c` |
 | 7 | E: every claims-set length stays a constant pinned by a vector, versions 1 and 2 at or under 255 | done | `src/caps/uccs.h`, `src/caps/uccs_v2.h`, `src/caps/uccs_v3.h` | `test/unit/test_uccs.c`, `test/unit/test_uccs_v2.c`, `test/unit/test_uccs_v3.c` |
 | 8 | E: `sdk/go` decodes each layer and the root, and `ApplicationEvidence` still answers on every version | done | `sdk/go/appevidence.go`, `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` |
@@ -120,6 +121,11 @@ test file.
 - **Boot-stage measurement** (requirement 4). The boot hand-off per platform
   (tfw-boot on AVR, layer 0 on the ESP32) carries no measurement of the boot
   stage to the application. On composed platforms the vendor's boot chain
-  (MCUboot/TF-M, ESP-IDF, AHAB) owns it.
-- **Further layers** (requirement 5).
+  (MCUboot/TF-M, ESP-IDF, AHAB) owns it. The hand-off block
+  (`include/tfw/boot.h`, version 4, written by tfw-boot and by the ESP32's
+  layer 0) has one measurement, the application image's, which is already the
+  `"fw"` layer: a `"boot"` layer needs a new field and a decision on who may
+  measure the stage. This is slice 5.
+- **Further layers** (requirement 5): which tiers and boards carry which
+  layers, each set still a fixed length per image.
 - **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1`, ESP-IDF and `HSM=1`.
