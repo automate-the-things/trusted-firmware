@@ -98,7 +98,7 @@ Install the production image over the same ISP, without an erase, so the boot
 section stays. It must carry a trailer signed with the image key, or `tfw-boot`
 stays in recovery. The build writes no trailer and nothing here signs one; the
 signed image comes from go-xkms (preconditions above). Then set the lock
-bits (`docs/device-provisioning/user.md`, step 7).
+bits (`docs/device-provisioning/user.md`, step 9).
 
 ```sh
 make firmware BOARD=atmega2560 CRYPTO=atecc608a
