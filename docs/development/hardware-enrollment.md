@@ -75,11 +75,23 @@ Provision the element and **record the `deviceid` line** that `--commit`
 prints. The whole procedure, fuses and lock bits included, is in
 `docs/device-provisioning/user.md`. `--commit` locks the element for good: run
 it on a spare part first. Every flag goes before the port; a flag after it is
-not read, and `tfwprov` prints its usage, exits 2 and writes nothing.
+not read, and `tfwprov` prints its usage, exits 2 and writes nothing. Commit
+only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`:
+its blocks and lock CRCs are placeholders (`docs/device-provisioning/user.md`,
+step 5).
 
 ```sh
-tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <port>   # IRREVERSIBLE
-tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf <port>
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>   # IRREVERSIBLE
+tfwprov --verify --config <your-template>.conf <port>
+```
+
+Write the image public key into element slot 2 while the provisioning image
+still runs: `--commit` does not write it, the production image refuses the
+command, and `tfw-boot` verifies every image against it
+(`docs/device-provisioning/user.md`, step 7).
+
+```sh
+tfwprov --write-pubkey <image-key-file> --slot 2 <port>
 ```
 
 Flash `tfw-boot` over ISP. The variables are the Mega's row with the serial OTA
@@ -96,14 +108,21 @@ make boot-flash BOARD=atmega2560 BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a \
 
 Install the production image over the same ISP, without an erase, so the boot
 section stays. It must carry a trailer signed with the image key, or `tfw-boot`
-stays in recovery. The build writes no trailer and nothing here signs one; the
-signed image comes from go-xkms (preconditions above). Then set the lock
-bits (`docs/device-provisioning/user.md`, step 9).
+stays in recovery. The build writes no trailer and nothing here signs one:
+go-xkms signs the bytes `make image-tbs` writes, and `make image-seal` writes
+the signed application region. On this tier the image also carries a SUIT
+manifest: `make suit-tbs` and `make suit-envelope` first
+(`docs/secure-boot/user.md`, "Install the application under tfw-boot"). Then
+set the lock bits (`docs/device-provisioning/user.md`, step 9).
 
 ```sh
-make firmware BOARD=atmega2560 CRYPTO=atecc608a
-avrdude -c <prog> -P <port> -p m2560 -D -U flash:w:<signed trusted-firmware.hex>:i
+make image-tbs  BOARD=atmega2560 CRYPTO=atecc608a IMAGE_VERSION=<n>
+make image-seal BOARD=atmega2560 CRYPTO=atecc608a IMAGE_SIG=<file>
+avrdude -c <prog> -P <port> -p m2560 -D -U flash:w:<image>.region:r
 ```
+
+`<image>.region` is the file `image-seal` prints. `make flash` is not this
+step: it writes the build's unsigned `trusted-firmware.hex`.
 
 Enrol, against the in-process go-xkms server. Its registry holds the DeviceID
 you recorded:
