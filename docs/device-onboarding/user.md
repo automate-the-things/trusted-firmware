@@ -23,6 +23,20 @@ who owns each, [`api.md`](api.md) for what the device presents.
 - `tfwprov` and `tfwctl`: `go build ./cmd/<name>` or `go run ./cmd/<name>` from
   `sdk/go` (`make sdk-build` only checks it compiles).
 
+**Before step 1, record the part as it arrived.** Steps 1 and 2 write the
+EEPROM and the fuses, and nothing in them keeps the factory state. Read every
+fuse byte, the lock byte, the EEPROM and the flash over ISP before any write
+([provisioning, before step 1](../device-provisioning/user.md#task-provision-a-new-part)):
+
+```sh
+avrdude -c <isp-prog> -p <part> -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h \
+        -U lock:r:-:h -U eeprom:r:factory.eeprom.bin:r -U flash:r:factory.flash.bin:r
+```
+
+That factory record is what `make board-restore` puts back
+([fuses and lock bits](../security/fuses-and-lockbits.md)); it is not the
+provisioning record `device.json` below.
+
 ## 1. Bake the platform block and start the record
 
 ```sh
