@@ -57,6 +57,12 @@ printf '    100\\t      2\\t      0\\t    102\\t     66\\t%s\\n' "$3"
 FAKE_CC = """#!/bin/sh
 echo 0.0.0-fake
 """
+# The conversion of the fixture ELF, `objcopy FLAGS IN.elf OUT`: the fixture
+# HEX, which provenance-one copies beside the ELF it converts.
+FAKE_OBJCOPY = """#!/bin/sh
+for a; do in=$out; out=$a; done
+exec cp -- "${in%.elf}.hex" "$out"
+"""
 
 
 # The tier each measured board ships, which names the manifest. The 328P is
@@ -91,10 +97,10 @@ def build_manifest(hex_text, board="atmega328p", *make_vars):
 
 
 def provenance(tmp, target, board="atmega328p", *make_vars):
-    """make provenance-one over target's .elf and .hex, with the fake size
-    and compiler in tmp, publishing into tmp/release."""
+    """make provenance-one over target's .elf and .hex, with the fake size,
+    compiler and objcopy in tmp, publishing into tmp/release."""
     tools = {}
-    for name, body in (("size", FAKE_SIZE), ("cc", FAKE_CC)):
+    for name, body in (("size", FAKE_SIZE), ("cc", FAKE_CC), ("objcopy", FAKE_OBJCOPY)):
         tools[name] = os.path.join(tmp, name)
         with open(tools[name], "w", encoding="ascii") as f:
             f.write(body)
@@ -106,6 +112,7 @@ def provenance(tmp, target, board="atmega328p", *make_vars):
          f"TARGET={target}", f"REL_DIR={os.path.join(tmp, 'release')}",
          "SOURCE_COMMIT=0000000",
          f"ARCH_SIZE={tools['size']}", f"ARCH_CC={tools['cc']}",
+         f"ARCH_OBJCOPY={tools['objcopy']}",
          "ARCH_RAM_USED=echo 7", *make_vars],
         capture_output=True, text=True, check=False)
 
@@ -210,6 +217,24 @@ exec python3 -B '{os.path.join(_HERE, "fwhash.py")}' "$@"
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("are not one build's image", run.stdout + run.stderr)
         self.assertEqual([n for n in os.listdir(self.rel) if not n.startswith(".")], [])
+
+    def test_a_hex_that_is_not_the_elfs_conversion_publishes_nothing(self):
+        # Review #1682: another build wrote the HEX after this one's ELF and
+        # both files are stable, so neither their times nor a change while
+        # they are copied tells; the ELF's own conversion does.
+        conv = os.path.join(self.tmp, "conv")
+        for body, said in ((f"""#!/bin/sh
+for a; do out=$a; done
+printf '%s' '{GAP_HEX}' > "$out"
+""", "are not one build's image"), ("#!/bin/sh\nexit 1\n", "cannot convert")):
+            with self.subTest(said=said):
+                with open(conv, "w", encoding="ascii") as f:
+                    f.write(body)
+                os.chmod(conv, 0o755)
+                run = provenance(self.tmp, self.target, "atmega328p", "ARCH_OBJCOPY=" + conv)
+                self.assertNotEqual(run.returncode, 0)
+                self.assertIn(said, run.stdout + run.stderr)
+                self.assertEqual([n for n in os.listdir(self.rel) if not n.startswith(".")], [])
 
 
 class SlotBoard(unittest.TestCase):

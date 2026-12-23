@@ -175,7 +175,10 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# build of this image directory can replace either file between two
 	@# readings. Both are copied, and the copies are read only when neither
 	@# file changed while they were made and the HEX is not older than the
-	@# ELF (one build's make writes the HEX after the ELF it converts).
+	@# ELF (one build's make writes the HEX after the ELF it converts). Two
+	@# stable files of two builds pass both, so the copied ELF is converted
+	@# again with this make's objcopy and flags, and the copied HEX must be
+	@# that conversion, byte for byte (review #1682).
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
 	 t=$$(mktemp -d "$$rel.stage.XXXXXX"); trap 'rm -rf "$$t"' EXIT; \
 	 tb=$$t/bin; tj=$$t/json; tp=$$t/pub; src=$$t/src; mkdir "$$src"; \
@@ -185,6 +188,8 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 e1=$$(st $(TARGET).elf) && h1=$$(st $(TARGET).hex) || { echo "provenance: cannot read $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
 	 if [ "$$e0 $$h0" != "$$e1 $$h1" ] || [ $(TARGET).elf -nt $(TARGET).hex ]; then \
 	   echo "provenance: $(TARGET).elf and $(TARGET).hex are not one build's image: another build of $(FW_DIR) wrote one of them; nothing published"; exit 1; fi; \
+	 $(ARCH_OBJCOPY) $(FW_HEX_FLAGS) "$$src/$(notdir $(TARGET)).elf" "$$t/conv" || { echo "provenance: cannot convert $(TARGET).elf; nothing published"; exit 1; }; \
+	 cmp -s "$$t/conv" "$$src/$(notdir $(TARGET)).hex" || { echo "provenance: $(TARGET).elf and $(TARGET).hex are not one build's image: the HEX is not the ELF's conversion; nothing published"; exit 1; }; \
 	 meas=$$($(FWHASH) --base $(FWHASH_BASE) --size $(FW_SLOT_SIZE) --write-image "$$tb" "$$src/$(notdir $(TARGET)).hex") || exit 1; \
 	 set -- $$meas; fwhash=$$1; img_len=$$2; \
 	 [[ "$$img_len" =~ ^[0-9]+$$ ]] || { echo "provenance: fwhash.py gave no image length: '$$meas'"; exit 1; }; \
