@@ -12,8 +12,9 @@ root, so a Verifier appraises each layer on its own. go-xkms's
 `hardware-root-endorsement` row waits on it; go-xkms owns the appraisal, this
 project owns the claims.
 
-The layout is decided in [the claims-layout ADR](adr-claims-layout.md). This
-page maps the row to the code and names what is left.
+The layout is decided in [the claims-layout ADR](adr-claims-layout.md):
+version 3 of the claims set, below. This page maps the row to the code and
+names what is left.
 
 ## What the evidence carries
 
