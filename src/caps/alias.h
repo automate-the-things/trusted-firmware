@@ -122,11 +122,14 @@ tfw_status_t tfw_alias_layers_for(const uint8_t *b, tfw_alias_parts_t *p);
 
 /*
  * The hwmodel claim (259) of a root of this tier on this board: one value
- * per board and root (ADR decision 3). Bytes 0 to 2 are "tfw", 3 to 5 zero,
- * 6 the board's TFW_BOARD_ID and 7 the tier. A WORKING value: the go-xkms
- * profile (go-xkms#2933) lists the values, and this changes to its list.
+ * per board and root (ADR decision 3), the go-xkms EAT profile's 3 bytes
+ * (docs/dice-device-identity/eat-profile.md section 3): bytes 0 and 1 the
+ * board's TFW_HWMODEL_BOARD, unsigned 16-bit big-endian, and byte 2 the tier.
+ * The board number is the profile's, not TFW_BOARD_ID; a version 3 image
+ * whose board has none does not build (alias_tmpl_v3.c). The tier is the
+ * root's whether or not the profile lists it for the board.
  */
-#define TFW_ALIAS_HWMODEL_LEN 8u
+#define TFW_ALIAS_HWMODEL_LEN 3u
 void tfw_alias_hwmodel(tfw_crypto_tier_t tier, uint8_t out[TFW_ALIAS_HWMODEL_LEN]);
 
 #endif /* TFW_CAPS_ALIAS_H */

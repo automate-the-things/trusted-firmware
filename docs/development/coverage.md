@@ -1,23 +1,20 @@
 # Coverage
 
-> **Status: NORMATIVE** · Scope: `make coverage`, `mk/host.mk`, `mk/go.mk`
-> · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: `make coverage`, `mk/host.mk`, `mk/go.mk` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 ```sh
 make coverage          # runs the host and boot suites instrumented, enforces the floor
 ```
 
-As of 2026-09-22: **96.3% of lines, 95.7% of functions**, measured then over
-the narrower set of `src/proto`, `src/core`, `src/caps` and `boards/` only; this
-page has not re-taken it over the set below. The floor is 90% of lines
+The floor is 90% of lines
 (`--fail-under-line`) and it fails the build; functions and branches have no
 floor.
 
 ## What is measured, and what is deliberately not
 
-Measured, as the `--filter`s of the gcovr call in `mk/host.mk` (lines
-2099-2113) give it, with the reason for each in the comment above it (lines
-2056-2098):
+Measured, as the `--filter`s of the gcovr call in the `coverage` target of
+`mk/host.mk` give it, with the reason for each in the comment above it:
 
 - **`src/` layers:** `src/proto/`, `src/core/`, `src/caps/`; and `boards/`.
 - **`boot/`:** `boot_image`, `boot_measure`, `boot_ota`, `boot_platform`,
@@ -28,29 +25,35 @@ Measured, as the `--filter`s of the gcovr call in `mk/host.mk` (lines
   and `cdi_atecc.c`; `boot/verify/verify_ed25519_donna.c`, `verify_atecc608a.c`,
   `donna_shim.c`, `verify_p256_soft.c` and `p256_key_slot.c`.
 - **`src/crypto/`:** `sha256.c`, `sha256_small.c`, `deviceid_p256.c`; the soft
-  provider with `soft/uds_flash.c`, `soft/id_p256.c` and `soft/id_hmac.c`; the
+  provider with `soft/uds_flash.c`, `soft/id_p256.c`, `soft/id_hmac.c` and
+  `soft/verify_p256.c`; the
   none, ATECC608A (`atecc608a/atecc.c`, `atecc608a/provider.c`) and auto
   providers; the OPTIGA Trust M driver, `optiga/optiga_i2c.c`, `optiga_cmd.c`
   and `optiga_crypto.c`.
 - **`src/net/`:** `netcfg.c`, `w5100.c`, `w5500.c`, `w5x00.c`, `dhcp.c`,
   `dhcp_none.c`.
-- **`src/store/`:** `spi_nor.c`.
-- **`tools/`:** `tools/suit-emit/emit.c` and `tools/platform-bake/bake.c`.
-- **`optee/`:** `optee/ta/tfw_ta.c` and `optee/check/check.c`.
+- **`src/store/`:** `spi_nor.c` and `mem.c`.
+- **`tools/`:** `tools/suit-emit/emit.c`, `tools/platform-bake/bake.c`,
+  `tools/image-seal/seal.c`; and tfwsim's `tools/tfwsim/eth_socket.c`,
+  `tier_soft.c`, `tier_atecc608a.c` and `image_key.c`.
+- **`optee/`:** `optee/ta/tfw_ta.c`, `optee/check/check.c`,
+  `optee/vault/tfw_vault_ta.c` and `optee/vault/tfw_vault_core.c`.
 
 These are the layers that run on x86 against the mock HAL, the software
 element and the software W5100, W5500, NOR and OPTIGA parts, which means every
 branch in them is reachable from a test. The `main()`s are out: `src/main.c`
 and `boot/boot_main.c` are superloops with no return, linked only into the AVR
-images, and no host test links the tools' or the OP-TEE check's `main.c`.
+images, and no host test links the tools', tfwsim's or the OP-TEE check's
+`main.c`.
 
-**`src/hal/avr/` and `boot/hal/avr` are excluded on purpose.** They poke registers that do not exist
+**`src/hal/avr/` and `boot/hal/avr` are left out on purpose** (the first by
+`--exclude`, the second by no filter naming it). They poke registers that do not exist
 on the host, so a number counting code x86 cannot execute would not mean
 anything — it would go up when someone added an `#ifdef`, which is the opposite
-of what a coverage figure is for. What covers that layer is `make
-integration-test`: the real image on an emulated ATmega328P.
+of what a coverage figure is for. What covers that layer is
+`make integration-test-simavr`: the real image under simavr.
 
-`src/third_party/` is excluded for the same reason it is excluded from cppcheck:
+`src/third_party/` is out for the same reason it is excluded from cppcheck:
 it is not ours, and its coverage is not a fact about this project.
 
 ## The floor is a floor, not a target
@@ -74,15 +77,14 @@ floors, both in `mk/go.mk`:
   package but `xkms/e2e`.
 
 Each fails if the module's total or any one package is under its floor
-(`go-cover-floor`: the owner's 90% per package, m655), so a well-covered package
+(`go-cover-floor`), so a well-covered package
 cannot carry a thin one. Both measure the unit tests alone: without the
 `tfwsim` build tag no simulator-driven test is compiled, and `sdk-test` and
 `xkms-test` run those. See [`building.md`](building.md), "The gate".
 
 ## Two things this figure does not tell you
 
-**Branch coverage was 80.4% (2026-09-22, over the narrower set), and that is
-the more honest number.** Line coverage
+**Branch coverage is the more honest number, and it has no floor.** Line coverage
 counts a line with a condition on it as covered when either arm runs. The gap
 between the two is mostly error paths in the bus drivers, where a peripheral
 would have to fail at a particular moment — and `tfw_mock_bus_fails()` reaches
@@ -98,5 +100,4 @@ and a failure in it is a wire break rather than a test to update.
 The failure mode that is not about your code: `gcov` names its data file after
 the source's **basename**, so two files with the same basename in one link write
 to the same `.gcda`. The error is "could not infer a working directory that
-resolved it", which names neither file. Two `board.c` files did this once; the
-lookups are `board_lookup.c` now.
+resolved it", which names neither file. Give the second file another basename.

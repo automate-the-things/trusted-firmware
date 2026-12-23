@@ -276,7 +276,7 @@ def der_forms(version_len, has_app):
 
     The claims set's own OCTET STRING head is one of them: its length is
     16 bits (claims-layout ADR decision 4, owner ruling 2040), and a version
-    up to 255 bytes long takes it to 472, which the alias template copies in
+    up to 255 bytes long takes it to 467, which the alias template copies in
     two 8-bit steps (alias_tmpl_v3_der.h); a longer set is refused.
 
     The claims set's length is uccs_v3.h's TFW_UCCS_V3_LEN without the HSM
@@ -287,7 +287,7 @@ def der_forms(version_len, has_app):
     change their form is refused, since one template serves both."""
     coswid = 24 + 11 + 3 + 43 + (45 if has_app else 0) + 2 + 1 \
         + cbor_head_len(version_len) + version_len
-    claims = 75 + 8 + cbor_head_len(coswid) + coswid
+    claims = 70 + 8 + cbor_head_len(coswid) + coswid
 
     def form(n):
         if not 0x80 <= n <= 0xFFFF:

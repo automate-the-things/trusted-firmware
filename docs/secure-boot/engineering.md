@@ -1,6 +1,6 @@
 # tfw-boot — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-10-20
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 See [architecture.md](architecture.md) for component boundaries and data
@@ -13,6 +13,7 @@ Decision (`boot/boot_policy.h`, `boot/boot_image.h`):
 
 ```c
 tfw_status_t tfw_boot_evaluate(uint32_t floor, tfw_boot_verdict_t *out);
+tfw_status_t tfw_boot_evaluate_at(uint32_t base, uint32_t floor, tfw_boot_verdict_t *out);
 tfw_status_t tfw_boot_check_pubkey_pin(const uint8_t pinned[TFW_BOOT_MEASURE_LEN],
                                       uint8_t pubkey_out[TFW_BOOT_PUBKEY_LEN]);
 uint8_t     tfw_boot_equal(const uint8_t *a, const uint8_t *b, uint8_t n);
@@ -29,6 +30,9 @@ Backend seams, one implementation of each linked per image (`mk/boot.mk`):
 // boot/boot_measure.h
 tfw_status_t tfw_boot_measure(uint32_t len, uint8_t out[TFW_BOOT_MEASURE_LEN]);
 void        tfw_boot_hash(const uint8_t *data, uint16_t len, uint8_t out[TFW_BOOT_MEASURE_LEN]);
+typedef tfw_status_t (*tfw_boot_reader_t)(uint32_t addr, uint8_t *buf, uint8_t len);
+tfw_status_t tfw_boot_measure_from(tfw_boot_reader_t rd, uint32_t base, uint32_t len,
+                                  uint8_t out[TFW_BOOT_MEASURE_LEN]);
 
 // boot/boot_verify.h — VERIFY ONLY, no sign entry point exists on this contract
 tfw_status_t tfw_boot_verify(const uint8_t *msg, uint16_t msglen,
@@ -41,11 +45,12 @@ tfw_status_t tfw_boot_cdi_init(void);
 uint8_t     tfw_boot_cdi_tier(void);
 tfw_status_t tfw_boot_cdi_derive(const uint8_t measurement[TFW_BOOT_MEASURE_LEN],
                                 uint8_t cdi[TFW_BOOT_MEASURE_LEN]);
+tfw_status_t tfw_boot_cdi_device_seed(uint8_t seed[TFW_BOOT_SEED_LEN]);
 tfw_status_t tfw_boot_floor_read(uint32_t *out);
 tfw_status_t tfw_boot_floor_write(uint32_t value);
 
-// boot/boot_recovery.h — never returns
-void tfw_boot_recovery(tfw_boot_platform_t *plat, tfw_status_t reason);
+// boot/boot_recovery.h
+_Noreturn void tfw_boot_recovery(tfw_boot_platform_t *plat, tfw_status_t reason);
 void tfw_boot_hand_over(const tfw_boot_verdict_t *v);
 
 // Same loop, entered by the application's request, bounded: returns when any of
@@ -61,6 +66,14 @@ void tfw_boot_session_open(tfw_boot_platform_t *plat,
 void    tfw_boot_request_encode(uint8_t *region);
 uint8_t tfw_boot_request_valid(const uint8_t *region, tfw_reset_cause_t cause);
 uint8_t tfw_boot_request_take(tfw_reset_cause_t cause);   // clears, then reports
+
+// boot/boot_store.h — the platform block and the floor, over the HAL
+void     tfw_boot_platform_load(tfw_boot_platform_t *p, tfw_status_t *st);
+void     tfw_boot_platform_store(const tfw_boot_platform_t *p);
+void     tfw_boot_platform_store_flags(const tfw_boot_platform_t *p, uint8_t flags);
+tfw_status_t tfw_boot_floor_load(const tfw_boot_platform_t *p, uint32_t *out);
+tfw_status_t tfw_boot_floor_store(tfw_boot_platform_t *p, uint32_t value);
+tfw_status_t tfw_boot_settle(tfw_boot_platform_t *p, uint32_t version, uint32_t *floor);
 ```
 
 OTA state machine and session (`boot/boot_ota.h`, `boot/boot_session.h`, linked
@@ -84,7 +97,7 @@ tfw_status_t tfw_boot_session_handle(tfw_ota_t *ota, uint8_t cmd,
 The one trial (`boot/boot_trial.h`, linked in every image; pure over the
 platform block, so the caller stores the result; a transition in the wrong
 state answers `TFW_ERR_BAD_STATE` and changes nothing — see
-[../ota/architecture.md](../ota/architecture.md#what-runs-today-77)):
+[../ota/architecture.md](../ota/architecture.md#the-trial-state-machine-77)):
 
 ```c
 tfw_boot_reset_action_t tfw_boot_trial_at_reset(const tfw_boot_platform_t *p);
@@ -101,8 +114,10 @@ tfw_status_t tfw_boot_trial_activate(tfw_boot_platform_t *p,
 tfw_status_t tfw_boot_trial_begin_permit(const tfw_boot_platform_t *p);
 ```
 
-HAL contract (`boot/boot_hal.h`; `boot/hal/avr/boot_hal_avr.c` for the device,
-`test/mock/boot_hal_mock.c` for the host — a function added here without a
+HAL contract (`boot/boot_hal.h`; one implementation per architecture —
+`boot/hal/avr/boot_hal_avr.c`, `boot/hal/cortex-m/boot_hal_cortex-m.c`,
+`boot/hal/esp32/boot_hal_esp32.c`, `boot/hal/host/boot_hal_host.c` —
+`test/mock/boot_hal_mock.c` for the unit tests — a function added here without a
 mock update fails to link, not silently):
 
 ```c
@@ -115,6 +130,12 @@ void        tfw_boot_uart_init(uint32_t baud);
 uint8_t     tfw_boot_uart_rx(uint8_t *out);      // never blocks
 void        tfw_boot_uart_tx(uint8_t byte);       // blocks
 void        tfw_boot_handoff_write(const uint8_t *block, uint8_t len);
+void        tfw_boot_handoff_read(uint8_t *buf, uint8_t len);
+tfw_status_t tfw_boot_store_open(void);
+tfw_status_t tfw_boot_store_cmd(const uint8_t *cmd, uint8_t clen, uint8_t *in, uint16_t ilen);
+void        tfw_boot_store_close(void);
+void        tfw_boot_watchdog_arm(void);
+tfw_reset_cause_t tfw_boot_reset_cause(void);
 void        tfw_boot_jump_application(void);       // does not return
 void        tfw_boot_reset(void);                  // does not return
 // and TFW_BOOT_TICK_HZ, a constant from $(BOOT_HAL_DIR)/boot_tick.h
@@ -125,9 +146,11 @@ Types (`boot/boot_policy.h`, `include/tfw/boot.h`, `boot/boot_ota.h`,
 
 ```c
 typedef struct { tfw_boot_trailer_t trailer; uint8_t measurement[TFW_BOOT_MEASURE_LEN]; } tfw_boot_verdict_t;
-typedef struct { uint32_t image_version, image_len; uint8_t measurement[32], signature[64]; } tfw_boot_trailer_t;
+typedef struct { uint32_t image_version, image_len; uint8_t board_id, image_flags;
+                 uint8_t measurement[32], signature[64]; } tfw_boot_trailer_t;
 typedef struct { uint8_t pubkey_hash[32]; uint32_t rollback_floor, boot_count;
-                 uint8_t boot_state, ota_state; uint16_t fail_count; uint8_t serial[16]; } tfw_boot_platform_t;
+                 uint8_t boot_state, ota_state; uint16_t fail_count; uint8_t serial[16];
+                 uint8_t operator_pubkey[TFW_BOOT_OPERATOR_PUBKEY_LEN]; } tfw_boot_platform_t;
 typedef enum { TFW_OTA_IDLE, TFW_OTA_RECEIVING, TFW_OTA_COMPLETE, TFW_OTA_FAILED } tfw_ota_state_t;
 typedef enum { TFW_BOOT_SESSION_CONTINUE, TFW_BOOT_SESSION_COMMIT, TFW_BOOT_SESSION_RESET } tfw_boot_session_action_t;
 ```
@@ -139,11 +162,13 @@ typedef enum { TFW_BOOT_SESSION_CONTINUE, TFW_BOOT_SESSION_COMMIT, TFW_BOOT_SESS
   exactly one translation unit at link time. A function-pointer table would
   keep every backend's code live for `--gc-sections`, and none of the
   configurations fits with more than one signature backend linked.
-- **Evaluation order in `tfw_boot_evaluate` is fixed and load-bearing**: trailer
-  parse, then rollback check, then measurement, then signature. The rollback
-  check runs first because it is cheap and reads a version that sits inside
-  the span the signature covers — a forged version can only make the function
-  refuse, never accept, so checking it before the signature is safe. The
+- **Evaluation order in `tfw_boot_evaluate_at` (which `tfw_boot_evaluate`
+  calls at `TFW_BOOT_APP_BASE`) is fixed and load-bearing**: trailer parse,
+  then board binding, then rollback check, then measurement compare, then the
+  key pin, then signature. The binding and rollback checks run before the
+  measurement because they are cheap and read fields inside the span the
+  signature covers — a forged board id or version can only make the function
+  refuse, never accept, so checking them before the signature is safe. The
   measurement runs before the signature so a tampered image is refused
   without ever invoking the most expensive operation the bootloader performs.
 - **The signed span is bytes `[0, TFW_BOOT_TR_SIGNED_LEN)` of the trailer — the
@@ -151,62 +176,62 @@ typedef enum { TFW_BOOT_SESSION_CONTINUE, TFW_BOOT_SESSION_COMMIT, TFW_BOOT_SESS
   would leave `image_version` unauthenticated, letting an attacker relabel a
   genuine old image with a high version and defeat anti-rollback with a
   four-byte edit and no key.
-- **The floor only advances after a confirm, never at staging or on trial**
-  (ADR decision 5). `tfw_boot_floor_advance` is called only from
+- **The floor only advances after a confirm, never at staging or on trial.**
+  In tfw-boot, `tfw_boot_floor_advance` is called only from
   `tfw_boot_trial_settle`, which `boot_main.c` runs through `tfw_boot_settle`
   at the reset that finds `CONFIRMED`, after `tfw_boot_evaluate` returned
   `TFW_OK` for the image that confirmed. A verified `OTA_END` arms the trial and
-  leaves the floor where it was.
+  leaves the floor where it was. The ESP32 first stage's floor
+  (`boot/hal/esp32/l0_floor.c`) also calls it.
 - **`GOOD` is written only once the floor's authority holds the new value.**
   `tfw_boot_floor_store` returns `TFW_OK` only then: from the element, or from
   EEPROM when the element answers `TFW_ERR_UNSUPPORTED` (there is none) and the
   EEPROM copy was written. A block this boot did not load is refused with
   `TFW_ERR_BAD_STATE`, a failed EEPROM write is returned, and the block's
-  in-RAM floor stays the old one (#75). Any
+  in-RAM floor stays the old one. Any
   other element error is returned and EEPROM is not written, so
   `tfw_boot_settle` leaves the block `CONFIRMED`, opens no update session, and
-  the next reset retries the advance (#82).
+  the next reset retries the advance.
 - **Nothing is verified against a floor that is not the authority's.**
   `tfw_boot_floor_load` has the store's contract: the EEPROM copy only when the
   element answers `TFW_ERR_UNSUPPORTED`, the element's error otherwise, and the
   element tier reports any failed read -- the part's `0x0F` included, which the
   driver maps to `TFW_ERR_UNSUPPORTED` -- as `TFW_ERR_CRYPTO`. On that error
   `main()` goes to recovery with it, unverified and without writing the block,
-  and the recovery `OTA_END` refuses the image with it rather than evaluating
-  (#82).
+  and the recovery `OTA_END` refuses the image with it rather than evaluating.
 - **No transfer starts over an unsettled confirm.** `tfw_boot_trial_begin_permit`
   refuses `OTA_BEGIN` with `TFW_ERR_BAD_STATE` while the block is `CONFIRMED`,
   as it does while an image is pending. Recovery holds `CONFIRMED` when the
   floor read failed before the settle; the first page write would replace it
   with `STAGED` and lose the advance, so an older signed image could pass
   `OTA_END` once the read recovered. A reset retries the settle, and a transfer
-  is accepted after it has written `GOOD` (#82).
+  is accepted after it has written `GOOD`.
 - **A platform block that did not load is never written.** `main()` hands a
   zeroed block to recovery when the stored one is torn or unprovisioned;
   `tfw_boot_platform_store` refuses to write it back, so recovery cannot turn a
   CRC failure into a block of zeros.
 - **No boot-section callable is exposed to the application.** The CDI crosses
-  in `.noinit` SRAM, written once by `tfw_boot_handoff_write` and read once by
+  in RAM, in its own `.handoff` section (`NOLOAD`, `mk/handoff.ld`), written once by `tfw_boot_handoff_write` and read once by
   the application (`src/core/handoff.c`); there is no trampoline, because one
   BLS-callable entry point would void the BLB mode 3 read barrier that keeps
   the UDS out of the application's reach from the inside. The same block
   also carries the reset cause tfw-boot's `.init3` observed before clearing
-  `MCUSR`, already decoded to `tfw_reset_cause_t` by the HAL (handoff version 4,
-  issues #18, #10 and #173) — the one record of the reset cause that
+  `MCUSR`, already decoded to `tfw_reset_cause_t` by the HAL (handoff version
+  4) — the one record of the reset cause that
   survives a bootloader running at all.
-- **`.init3` runs before any C runtime work, in both images, from one shared
-  file** (`src/hal/avr/hal_early.c`). It reads and clears `MCUSR` and disarms
+- **On AVR, `.init3` runs before any C runtime work, in both images, from one
+  shared file** (`src/hal/avr/hal_early.c`). It reads and clears `MCUSR` and disarms
   the watchdog before `.bss` is zeroed and long before `main()`. A watchdog
   reset leaves `WDE` set and the shortest prescaler on every classic AVR; a
   build that disarms it later never reaches the code that would, and the
   device bootloops until someone reaches it with ISP.
-- **`TFW_BOOT_FLOOR_MAX_STEP` (16) bounds one update's rollback advance.** On
+- **`TFW_BOOT_FLOOR_MAX_STEP` (16, `boot/boot_image.h`) bounds one update's rollback advance.** On
   the element tier the floor is a monotonic counter with roughly 2,000,000
   increments for the device's life; an unbounded jump from one signed image
   could exhaust the whole budget in one update and leave the floor stuck with
   no way back.
-- **`tfw_boot_flash_write_page` refuses any page whose end reaches
-  `TFW_BOOT_APP_END`.** BLB1 mode 2 or 3 forbids SPM writing the boot
+- **`tfw_boot_flash_write_page` refuses any page that ends past
+  `TFW_APP_WRITE_END`.** BLB1 mode 2 or 3 forbids SPM writing the boot
   section (BLB0 guards the application section;
   [`../security/fuses-and-lockbits.md`](../security/fuses-and-lockbits.md)),
   but the lock bits are the operator's last provisioning step, so a part before
@@ -229,17 +254,17 @@ path:
 | `TFW_ERR_UNSUPPORTED` | `tfw_boot_trailer_parse` | no trailer magic, a trailer version this build does not know, or a non-zero byte in the reserved range (offsets 112-127, outside the signed span) |
 | `TFW_ERR_UNSUPPORTED` | `tfw_boot_platform_parse` | the EEPROM platform block's layout version is not this build's `TFW_BOOT_EE_VERSION` |
 | `TFW_ERR_UNSUPPORTED` | `tfw_boot_binding_permit` | the trailer's `board_id` is 0 or not this build's `TFW_BOARD_ID`, or `image_flags` sets a reserved bit — checked before the floor, so nothing is written |
-| `TFW_ERR_RANGE` | `tfw_boot_trailer_parse` | `image_len` is zero or reaches into the trailer |
+| `TFW_ERR_RANGE` | `tfw_boot_trailer_parse` | `image_len` is zero or greater than `TFW_BOOT_MAX_IMAGE_LEN` |
 | `TFW_ERR_PROTECTED_REGION` | `tfw_boot_rollback_permit` | `image_version` is below the floor — a downgrade |
 | `TFW_ERR_CRYPTO` | `tfw_boot_evaluate` (measurement compare), `tfw_boot_trailer_parse` (`image_version == 0`), `tfw_boot_verify` | the flash does not hash to the recorded measurement, or the signature does not verify |
 | `TFW_ERR_NOT_PROVISIONED` | `tfw_boot_check_pubkey_pin` | the bootloader's key is not the one reserved EEPROM pins, or (`tfw_boot_platform_load`) the region was never provisioned |
-| `TFW_ERR_BAD_STATE` | `boot_main.c` (`tfw_boot_trial_at_reset`) | a reset found the trial still running: the image never confirmed and does not run again; recovery is another OTA round |
+| `TFW_ERR_BAD_STATE` | `boot_main.c` (`tfw_boot_trial_at_reset`) | a reset found the trial still running, with no `OTA_CONFIRM` request to settle it and no previous image to fall back to (`tfw_boot_swap_at_reset`, A/B or PREV): the image never confirmed and does not run again; recovery is another OTA round |
 | `TFW_ERR_BAD_STATE` | `recovery_ota.c` (`tfw_boot_trial_begin_permit`), as an `OTA_BEGIN` response | an image is pending its trial |
 
 `tfw_boot_check_pubkey_pin` returning `TFW_ERR_UNSUPPORTED` is **not** a
 refusal reaching `tfw_boot_evaluate`'s caller as an error — it means the
-backend (the element, in stored mode) keeps its key and hands nothing over to
-pin; `tfw_boot_evaluate` reads that as a tier capability answer, passes `key =
+backend (the element in stored mode, and `p256-soft`, whose `tfw_boot_pubkey`
+answers `TFW_ERR_UNSUPPORTED`) hands no key over to pin; `tfw_boot_evaluate` reads that as a tier capability answer, passes `key =
 NULL` to `tfw_boot_verify`, and the element backend refuses a caller-supplied
 key so a future caller cannot reintroduce one silently. The same shape
 applies to `tfw_boot_floor_read` on the software tier, which has no counter of
@@ -253,8 +278,8 @@ a half-erased application region (`0xFF`, which decodes as a long run of
 `SBRS` on AVR) is not a decision `tfw_boot_evaluate` needs to make twice.
 
 There is no status meaning "boot anyway." Every reachable failure ends in
-`tfw_boot_recovery`, and both its backends (`recovery_halt.c`,
-`recovery_ota.c`) never return.
+`tfw_boot_recovery`, and none of its backends (`boot/recovery/recovery_ota.c`,
+`boot/hal/avr/recovery_halt.c`, `boot/hal/cortex-m/recovery_halt.c`) returns.
 
 ## Configuration
 
@@ -262,11 +287,14 @@ Selected in `mk/boot.mk`, each resolving to exactly one linked file set:
 
 | Variable | Values | Default | Selects |
 |---|---|---|---|
-| `BOOT_TIER` | `soft`, `atecc608a` | `atecc608a` on a 4 KB section, else `soft` | `boot/tier/cdi_{soft,atecc}.c` |
-| `BOOT_MEASURE` | `soft`, `atecc608a` | `BOOT_TIER` | `boot/measure/measure_{soft,atecc608a}.c` |
-| `BOOT_SIG` | `ed25519-donna`, `atecc608a`, `p256-soft` | the row's P-256 verifier, `atecc608a` or `p256-soft`; `ed25519-donna` for the measuring targets | `boot/verify/verify_{ed25519_donna,atecc608a,p256_soft}.c` |
-| `BOOT_OTA` | `0`, `1` | `1` with `BOOT_SIG=atecc608a` on an 8 KB section, else `0` | `recovery_ota.c` + the OTA/session sources, or `recovery_halt.c` alone |
-| `BOARD` | a `boards/*/profile.mk` name | — | `BOOT_BASE`, `BOOT_SECTION`, `BOOT_BUDGET`, `FLASH_TOTAL`, `RAM_TOTAL`, MCU |
+| `BOOT_TIER` | `soft`, `atecc608a`, `enclave` | `atecc608a` on a 4096-byte section, else `soft` | `boot/tier/cdi_{soft,atecc}.c`; `enclave` links `boot/hal/cortex-m/mcxn94x/boot_els.c` |
+| `BOOT_MEASURE` | `soft`, `atecc608a` | `BOOT_TIER` (`soft` for `enclave`) | `boot/measure/measure_{soft,atecc608a}.c` |
+| `BOOT_SIG` | `ed25519-donna`, `atecc608a`, `p256-soft` | `ed25519-donna` for the `bootloader-budget` and `boot-core-size` goals, else `atecc608a` when `BOOT_TIER=atecc608a`, else `p256-soft` | `boot/verify/verify_{ed25519_donna,atecc608a,p256_soft}.c` |
+| `BOOT_OTA` | `0`, `1` | `1` with `BOOT_SIG=atecc608a` on a section other than 4096 bytes, else `0` | `boot/recovery/recovery_ota.c` + `boot_ota.c` + `boot_session.c` + `frame.c`, or `$(BOOT_HAL_DIR)/recovery_halt.c` (+ `frame.c` on Cortex-M) |
+| `BOOT_STORE` | `0`, `1` | `0` | `boot_stage.c`, `boot_cose.c`, `boot_ota_store_$(ARCH).c`, or `boot_stage_none.c` |
+| `BOOT_AB` | `0`, `1` | the board profile: `1` on the 2560, `0` on the MPS2 boards (`BOOT_AB_OPTIONAL=1`) | with `BOOT_OTA=1` or `BOOT_STORE=1`, `boot_swap.c` + `boot_cose.c` |
+| `BOOT_PREV` | `0`, `1` | `1` (`0` in the 328P profile) | `boot_prev.c` when `BOOT_STORE=1` and `BOOT_AB` is not `1` |
+| `BOARD` | a `boards/*/profile.mk` name | — | `BOOT_BASE`, `BOOT_SECTION`, `BOOT_BUDGET`, `FLASH_TOTAL`, `RAM_TOTAL`, `MCU`, `BOOT_AB`, `BOOT_PREV` |
 
 `BOOT_BUDGET` equals `BOOT_SECTION` on every board profile
 (`boards/*/profile.mk`) — the bootloader's flash budget is the whole boot
@@ -275,7 +303,9 @@ the ATmega328P and ATmega32U4, `BOOTSZ` at 4096 bytes is the part's largest
 setting, so there is nothing to raise it to.
 
 `mk/boot.mk`'s `BOOT_SUPPORTED` is the only combination set that fits and is
-built by `make bootloader-check` (`BOARD:BOOT_TIER:BOOT_MEASURE:BOOT_SIG:BOOT_OTA:BOOT_STORE`):
+built by `make bootloader-check` (`BOARD:BOOT_TIER:BOOT_MEASURE:BOOT_SIG:BOOT_OTA:BOOT_STORE`,
+and an optional seventh field `ab`, which is `BOOT_AB=1`; a row without it
+leaves `BOOT_AB` to the board's profile):
 
 ```
 atmega328p:atecc608a:atecc608a:atecc608a:0:0
@@ -284,13 +314,25 @@ atmega2560:atecc608a:atecc608a:atecc608a:0:0
 atmega2560:atecc608a:atecc608a:atecc608a:1:0
 atmega2560:atecc608a:atecc608a:atecc608a:0:1
 atmega2560:soft:soft:p256-soft:0:0
+mps2-an505:soft:soft:p256-soft:0:0
+mps2-an505:soft:soft:p256-soft:1:0
+mps2-an505:soft:soft:p256-soft:0:1
+mps2-an505:soft:soft:p256-soft:0:1:ab
+mps2-an500:soft:soft:p256-soft:0:0
+mps2-an500:soft:soft:p256-soft:0:1
+mps2-an500:soft:soft:p256-soft:0:1:ab
+stm32h573i-dk:soft:soft:p256-soft:0:0
+rp2350-pico2w:soft:soft:p256-soft:0:0
+nrf54l15-dk:soft:soft:p256-soft:0:0
+frdm-mcxn947:soft:soft:p256-soft:0:0
+frdm-mcxn947:enclave:soft:p256-soft:0:0
 ```
 
-`BOOT_STORE=1` links the external store's read, check and copy (issue #75);
-it is off by default and in no 4 KB row.
+`BOOT_STORE=1` links the external store's read, check and copy; it is off by
+default and in no 4 KB row.
 
-Item 79: the verifier is P-256 on every row, the
-element's `Verify` on the element rows and `p256-soft` on the soft row.
+The verifier is P-256 on every supported row: the element's `Verify` on the
+element rows and `p256-soft` on the others.
 `ed25519-donna` never appears in a supported row: its verify path alone is
 72,930 bytes against every boot section this family has. It stays buildable
 and tested so that claim is a measurement, not an assertion — see
@@ -298,15 +340,16 @@ and tested so that claim is a measurement, not an assertion — see
 
 ## Test strategy
 
-Unit (`test/unit/boot/test_boot_{image,platform,measure,ota,ed25519,session,
-policy,element}.c`, run by `make boot-test`) against
-`test/mock/boot_hal_mock.c` on the host — no MCU, no flash, no EEPROM:
+Unit (`test/unit/boot/test_*.c`, `BOOT_TEST_SRCS`, run by `make boot-test`)
+against `test/mock/boot_hal_mock.c` on the host — no MCU, no flash, no EEPROM.
+Each test links its own source set, so donna is linked only into the suites
+that use it:
 
-- `test_boot_policy.c` links the real Ed25519 primitive and a real RFC 8032
-  key/signature over a real flash array: accept-signed, refuse-tampered,
-  refuse-downgrade, against the actual decision function, not a description
-  of it. It is deliberately excluded from the shared `BOOT_LOGIC_SRCS` link
-  set because it is the one unit that calls the verify seam.
+- `test_boot_policy.c` links `boot/boot_policy.c`, the shared
+  `BOOT_LOGIC_SRCS` and the real Ed25519 primitive (donna), with a real
+  RFC 8032 key/signature over a real flash array: accept-signed,
+  refuse-tampered, refuse-downgrade, against the actual decision function, not
+  a description of it.
 - `test_boot_element.c` links the software element model
   (`test/model/atecc608a.c`) and asserts the element-backed hash and verify
   paths, including that a caller-supplied key is refused.
@@ -346,8 +389,9 @@ on the `atmega2560` soft base row.
 
 The expected measurement from source (`scripts/fwhash.py`, [cli.md](cli.md)):
 SHA-256 over `[base, base + image_len)` of the built HEX, `base` the board's
-application region (`FWHASH_BASE`: `0` on AVR, the slot at `0x38000000` on
-`mps2-an505`, which `boot/hal/cortex-m` reads by address), a gap read as erased
+application region (`FWHASH_BASE`: `0` on AVR, `APP_BASE` on the Cortex-M boards — on
+`mps2-an505` the slot at `0x38000000`, `0x38040000` with `BOOT_AB=1`, which
+`boot/hal/cortex-m` reads by address), a gap read as erased
 flash (`0xFF`), a record outside the region refused. One fixed image with a gap is pinned to the same literal in
 `scripts/test_fwhash.py` and, through `tfw_boot_measure` itself, in
 `test_boot_measure.c`'s `test_the_fixed_image_measures_to_the_literal_fwhash_pins`,
@@ -366,11 +410,11 @@ unmet on `main`, with the file that meets it and the test that proves it.
 
 | Requirement | State | File | Test |
 |---|---|---|---|
-| Measure the application, SHA-256 over `[0, image_len)`, before it runs | met | `boot/measure/measure_soft.c`, `measure_atecc608a.c`; `boot/boot_policy.c` `tfw_boot_evaluate` | `test_boot_measure.c`; `test_boot_policy.c` `test_the_verdict_carries_the_fwhash_a_verifier_would_compute`; `boot_harness.c` `test_signed_image_boots` |
+| Measure the application, SHA-256 over `image_len` bytes from `TFW_BOOT_APP_BASE`, before it runs | met | `boot/measure/measure_soft.c`, `measure_atecc608a.c`; `boot/boot_policy.c` `tfw_boot_evaluate` | `test_boot_measure.c`; `test_boot_policy.c` `test_the_verdict_carries_the_fwhash_a_verifier_would_compute`; `boot_harness.c` `test_signed_image_boots` |
 | Verify the signature, P-256, on every row (soft included; never `BOOT_SIG=none`) | met | `boot/verify/verify_p256_soft.c`, `verify_atecc608a.c`; `mk/boot.mk` `BOOT_SUPPORTED` | `test_boot_p256_soft.c` (Wycheproof); `test_boot_policy.c` `test_a_tampered_signature_is_refused`, `test_a_tampered_image_is_refused`; `test_boot_element.c`; `boot_harness.c` `test_tampered_image_refuses`; `make bootloader-check` |
 | Refuse a downgrade (anti-rollback floor) | met | `boot/boot_image.c` `tfw_boot_rollback_permit` | `test_boot_policy.c` `test_a_downgrade_is_refused`, `test_a_relabelled_version_is_refused`; `boot_harness.c` `test_downgrade_refuses` |
 | Derive the CDI from the measurement; the seed stays in tfw-boot | met | `boot/tier/cdi_soft.c`, `cdi_atecc.c` | `test_boot_cdi_soft_uds.c` `test_a_provisioned_uds_derives_the_hmac`, `test_another_measurement_derives_another_cdi`; `test_boot_cdi_atecc.c`; `boot_harness.c` "the CDI was derived inside the element" |
-| A refused image never runs; refusal goes to recovery | met | `boot/boot_main.c`, `boot/recovery_halt.c`, `boot/recovery_ota.c` | `test_boot_recovery_session.c` `test_an_unverified_update_is_never_handed_over`; `boot_harness.c` `test_a_refused_pending_image_never_boots`, `test_another_boards_image_refuses` |
+| A refused image never runs; refusal goes to recovery | met | `boot/boot_main.c`, `boot/hal/{avr,cortex-m}/recovery_halt.c`, `boot/recovery/recovery_ota.c` | `test_boot_recovery_session.c` `test_an_unverified_update_is_never_handed_over`; `boot_harness.c` `test_a_refused_pending_image_never_boots`, `test_another_boards_image_refuses` |
 | ATmega2560 soft base row fits and boots | met | `mk/boot.mk` `BOOT_SUPPORTED` (`atmega2560:soft:soft:p256-soft:0:0`) | `boot_harness.c` `test_the_soft_base_row`; `make bootloader-check` |
 | ATmega2560 store/OTA soft rows shed OTA, never verification | met | absent from `BOOT_SUPPORTED`; [cli.md](cli.md) row table | `make bootloader-check` |
 | Reproducible build: two clean builds byte-identical | met (needs avr-gcc) | `scripts/test_reproducible.py` | `make scripts-test` in the toolchain image |
@@ -380,14 +424,16 @@ unmet on `main`, with the file that meets it and the test that proves it.
 
 ## Observability
 
-`tfw-boot` has no logging and no metrics — a 4 KB image has no budget for
-either. Its only outward signal is the wire protocol: `recovery_ota.c` emits
+`tfw-boot` has no logging and no metrics — the boot section has no budget
+for either. Its only outward signal is the wire protocol: `recovery_ota.c` emits
 an `EVENT` frame carrying the entry reason (the `tfw_status_t` that sent it to
 recovery) once on entry, and another `EVENT` after every `OTA_END` commit
-attempt carrying the result of `tfw_boot_evaluate`. `recovery_halt.c` emits
-nothing and is deliberately silent — on a 4 KB part with no OTA path, a
-tampered image and a downgrade are indistinguishable from outside, which is
-recorded as a cost in [architecture.md](architecture.md), not hidden.
+attempt carrying the result of `tfw_boot_evaluate`. The Cortex-M
+`recovery_halt.c` sends an `EVENT` with the reason on entry and on each frame
+it receives. The AVR `recovery_halt.c` emits nothing and is deliberately
+silent — on a 4 KB part with no OTA path, a tampered image and a downgrade are
+indistinguishable from outside, which is recorded as a cost in
+[architecture.md](architecture.md), not hidden.
 
 `tfw_boot_platform_t.boot_count`, `.boot_state` and `.fail_count` in reserved
 EEPROM are the durable record a host can read back after the fact (through

@@ -1,7 +1,7 @@
 # Releasing
 
-> **Status: NORMATIVE** · Scope: `make release-alpha`, `scripts/release_alpha.py`
-> · Last verified: 2026-10-25
+> **Status: NORMATIVE** · Scope: `make release-alpha`, `scripts/release_alpha.py` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 ```sh
 make release-alpha DRY_RUN=1   # print the tags it would cut; cuts and pushes nothing
@@ -30,12 +30,13 @@ An internal alpha is cut by the project agent whenever CI is green on `main`.
    signed with git's configured key (`git tag --sign`; no key path is named);
 5. pushes both to `dev` in one atomic push, never forced and never to `github`;
    if the cut or the push fails, the tags this run cut are deleted, so the next
-   run cuts the same version;
+   run cuts the same version; a tag that no longer points at this run's tag
+   object, such as a competing run's, is kept;
 6. prints the post-tag step, which the coordinator runs (runbook step 12):
    `consumer-check github.com/jeremyhahn/trusted-firmware/sdk/go sdk/go/vX.Y.Z-alpha`.
 
-The parent and `sdk/go` move in lockstep, as `v0.4.1-alpha` and
-`sdk/go/v0.4.1-alpha` did. The `xkms/` module keeps its own `xkms/v…` series
+The parent and `sdk/go` move in lockstep: `vX.Y.Z-alpha` and
+`sdk/go/vX.Y.Z-alpha` carry the same version. The `xkms/` module keeps its own `xkms/v…` series
 and is tagged by hand. `VERSION` is not read or written: the handbook keeps it
 and the tag as two sources of truth (§2).
 
@@ -46,8 +47,9 @@ post-tag step without cutting or pushing anything.
 the script against a scratch repository whose `dev` is a bare repository beside
 it, so no network is touched: a tag series, a dirty tree, a branch that is not
 `main`, a non-monotonic series, a HEAD behind `dev/main`, no alpha to
-increment, a refused push, and a real cut, signed by a stand-in signer configured in the
-scratch repository alone.
+increment, a refused push, a failed second signature, a competing run, and a
+real cut, signed by a stand-in signer configured in the scratch repository
+alone.
 
 ## Publication
 
