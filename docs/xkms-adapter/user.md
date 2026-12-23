@@ -56,8 +56,7 @@ device says about its own root of trust.
   nothing else. Over it `Identity`, `Health` and `GetKey` answer
   `ErrCommandUnavailable`, and the connection stays usable: the next
   `AttestKey` succeeds. Building the backend (`CAPS`), `AttestKey` and
-  `PossessionSigner` work on it as on serial
-  (`xkms/avr/fieldlink_test.go`, against the real firmware's Ethernet link).
+  `PossessionSigner` work on it as on serial.
   The security-event record is serial-only: over Ethernet set
   `AttestationConfig.NetworkLink`, and `CertificateOnly` for an enrolment (see
   [`api.md`](api.md#attestation)).
@@ -113,8 +112,7 @@ device says about its own root of trust.
 ## When an attestation is refused
 
 The backend checks the alias certificate with go-xkms's `dice.Verify` and hands
-its error back unwrapped (`checkAliasCertificate`,
-[`xkms/avr/attestation.go`](../../xkms/avr/attestation.go)). The message is
+its error back unwrapped. The message is
 go-xkms's, not this backend's; what each check means to you:
 
 - **The nonce.** The certificate answers some other challenge, compared in
@@ -147,8 +145,7 @@ The backend's own refusals here are these:
   certify. This is a part or tier to change, not a build.
 
 Once the chain verifies, the device's evidence is read by the SDK
-(`tfw.AliasUCCS` and `tfw.ApplicationEvidence`,
-[`sdk/go/appevidence.go`](../../sdk/go/appevidence.go)), whose errors begin
+(`tfw.AliasUCCS` and `tfw.ApplicationEvidence`), whose errors begin
 `tfw: malformed evidence:`:
 
 - `no tcg-dice-UCCS-evidence extension` — the device put its challenge

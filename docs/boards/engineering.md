@@ -1,6 +1,7 @@
 # Boards — engineering
 
 > **Status: NORMATIVE** · Scope: the `boards` row · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 How the `boards` row of [SPEC.md](../SPEC.md) is held true on `main`. The rules
 for writing a board are in [adding-a-board.md](adding-a-board.md); the ids are in

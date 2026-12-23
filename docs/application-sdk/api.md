@@ -1,6 +1,7 @@
 # Application SDK — API
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 The C interface between the firmware and an application, and the build
 contract. Nothing here is a wire change: the application interface adds no

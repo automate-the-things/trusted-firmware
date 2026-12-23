@@ -79,7 +79,7 @@ what CI runs.
    be seated on it.
 
 Slice 1 waits on a provisioned board, slice 2 on the other projects and
-slice 3 on the owner. The SPEC status change is the owner's.
+slice 3 on the owner.
 
 ## Exported surface
 
@@ -347,5 +347,3 @@ root; a test is `file: name`.
    QEMU first) and the A6 durable store (slice 11b-3); recorded in
    `docs/development/bench/frdm-imx95.md`, proved by the adapter's route
    against the board. It stays with rows `imx95` and `hsm-self-defence`.
-
-The SPEC status change is the owner's.

@@ -1,6 +1,7 @@
 # Application SDK — architecture
 
 > **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 ## Problem
 
@@ -82,7 +83,7 @@ application is replaced over the air, not with a programmer.
 | A separately built and loaded application image | No MMU, no MPU and no position-independent code on classic AVR. Two images would need two measurements, two update paths and a loader inside the trusted computing base. One image keeps one `FWHash` and the update path that exists. |
 | `#if TFW_APP` in `main.c` | Forbidden outside the four places ([device-capabilities/architecture.md](../device-capabilities/architecture.md#preprocessor-conditionals-are-confined-to-four-places)). It would also mean the image with an application and the image without one are different code paths that are never both tested. |
 | Threads or an RTOS task per application | Classic AVR has neither the RAM for a second stack nor an RTOS. The firmware is a cooperative superloop, and the application is one more cooperative step in it. A later architecture with an RTOS keeps this interface: `run` becomes the body of a task loop. |
-| Application-defined wire commands | Command ids are one global namespace that extends and never renumbers. Giving applications a range is a wire-protocol design of its own, with vectors, and was decided in its own ADR rather than guessed at here: [adr-application-wire-commands.md](adr-application-wire-commands.md), accepted by owner ruling 1243. One firmware id, `APP_CMD` `0x07`, carries the application's own `app_op` byte, serial only. |
+| Application-defined wire commands | Command ids are one global namespace that extends and never renumbers. Giving applications a range is a wire-protocol design of its own, with vectors, decided in its own ADR: [adr-application-wire-commands.md](adr-application-wire-commands.md), accepted. One firmware id, `APP_CMD` `0x07`, carries the application's own `app_op` byte, serial only. |
 | Enforcing the run budget by preemption | Needs a timer interrupt that can abandon a call. C cannot unwind it safely, and the only blunt tool, a watchdog reset, turns a slow application into a reset loop. The runner measures and counts overruns instead. |
 
 ## Boundaries

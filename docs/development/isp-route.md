@@ -6,7 +6,7 @@ The bench's ISP route and the runs made on it, as measured. Issues #7 and #55.
 Two parts on the bench need an ISP programmer:
 
 - The Nano has no serial bootloader that answers
-  ([the probe](wiznet-probe.md#arduino-nano-atmega328p-ch340)), so
+  ([the probe](wiznet-probe.md#arduino-nano-atmega328p)), so
   Optiboot goes in by ISP before anything can be flashed over USB.
 - `tfw-boot` can only be installed by ISP
   ([secure boot](../secure-boot/user.md#prerequisites)), and the Mega needs it
