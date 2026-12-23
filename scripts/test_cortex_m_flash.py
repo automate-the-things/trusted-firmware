@@ -514,14 +514,23 @@ class TestSlotCheck(Bench):
 
     def test_a_hex_in_the_boot_trailer_stops_flash(self):
         # Review #1659 round 14: the slot's last TFW_BOOT_TRAILER_LEN (128)
-        # bytes are the boot trailer, not the application's.
+        # bytes are the boot trailer, not the application's. Review #1682:
+        # the boundary is the board's slot as the test knows it (stm32h573i-dk:
+        # 128 KiB at 0x08008000, a tfw-boot row), not make's FW_SLOT_SIZE,
+        # the value under test: the last byte before the trailer flashes and
+        # the trailer's first byte is refused.
         board = "stm32h573i-dk"
-        base, size = slot(board)
-        r = self.flash(board, "CM_PROBE_SERIAL=SN1",
-                       content=intel_hex(base + size, bytes(1)).encode("ascii"))
+        base, end = 0x08008000, 0x08008000 + 128 * 1024 - 128
+        self._record(board)
+        r = self.flash(board, "CM_PROBE_SERIAL=SN1", content=intel_hex(end - 1, b"\x5a").encode("ascii"))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        written = self._written(base)
+        self.assertEqual((end - base, b"\x5a"), (len(written), written[-1:]))
+        os.remove(self.env["FAKE_MEM"])
+        r = self.flash(board, "CM_PROBE_SERIAL=SN1", content=intel_hex(end, bytes(1)).encode("ascii"))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn(f"does not fit the application slot of {board}", r.stdout)
-        self.assertEqual(self.calls(), [])
+        self.assertFalse(os.path.exists(self.env["FAKE_MEM"]), "a HEX in the trailer was programmed")
 
 
 class TestRecordWriteRestore(Bench):
