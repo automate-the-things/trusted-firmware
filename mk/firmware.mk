@@ -362,7 +362,7 @@ STAGE_DEFS :=
 endif
 # The output path says so only where the choice is not ETH's default, so every image that existed before keeps its path; an ARCH_OTA_SRCS image always stages.
 STAGE_SUFFIX := $(if $(ARCH_OTA_SRCS),,$(if $(filter 1,$(OTA_STAGE)),$(if $(filter 1,$(ETH)),,-stage),$(if $(and $(filter 1,$(ETH)),$(OTA_STORE)),-nostage,)))
-# The application's micro-ecc optimisation level (#55), apart from the boot's (mk/boot.mk UECC_OPT, which stays 0 to fit the 2560's 8 KB boot section): the application's flash has room for level 2, which takes the soft root's ATTEST_CERT mint on the 2560 from 794 s to seconds (docs/ethernet-transport/test-matrix.md).
+# The application's micro-ecc optimisation level (#55), apart from the boot's (mk/boot.mk UECC_OPT, which stays 0 to fit the 2560's 8 KB boot section): the application's flash has room for level 2, which takes the soft root's ATTEST_CERT mint on the 2560 from 794 s to seconds (docs/ethernet-transport/engineering.md).
 # mk/boot.mk sets UECC_OPT ?= 0 after this file is included: until then an unset UECC_OPT is that 0.
 FW_UECC_OPT_BOARD   := $(if $(filter atmega2560,$(BOARD)),2,0)
 FW_UECC_OPT_DEFAULT := $(if $(filter atmega2560,$(BOARD)),2,$(or $(UECC_OPT),0))
