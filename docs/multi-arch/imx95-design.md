@@ -61,7 +61,7 @@ the M7 firmware and its board profile, with a board id in the Cortex-M range
 | Ours (this row) | trusted-imx95's | NXP's |
 |---|---|---|
 | The M7 firmware: the core, the protocol, the application hooks | The platform image and its AHAB boot container | The Boot ROM and the ELE firmware |
-| `boards/frdm-imx95-m7/board_profile.h` and its board id (proposed `0x41`, ref ADR Q1) | The System Manager configuration: the M7 logical machine, its TCM, pins, LPUART, Ethernet, messaging unit, TRDC | The System Manager (`imx-sm`) on the M33 |
+| `boards/frdm-imx95-m7/board_profile.h` and its board id (`0x41`, confirmed by owner ruling 1881 TF-1) | The System Manager configuration: the M7 logical machine, its TCM, pins, LPUART, Ethernet, messaging unit, TRDC | The System Manager (`imx-sm`) on the M33 |
 | The SoC files `src/hal/cortex-m/imx95/` on the shared core `src/hal/cortex-m/` (#161) | Signing the container (SRK keys, through go-xkms's custody) | The AHAB format |
 | The enclave crypto provider (section 4) and our trailer and SUIT check (section 5) | Staging the container on the boot device | |
 
@@ -171,10 +171,10 @@ object list. The QEMU board `mps2-an505` (#161) keeps tfw-boot for the core.
 
 ## 4. The key tier: the EdgeLock enclave
 
-The tier is `TFW_CRYPTO_SOC_ENCLAVE` (5), proposed by trust ADR D3, added past
-`TFW_CRYPTO_SECURE_ELEMENT` (2, `include/tfw/types.h`) in its own extend-only
-PR with its vector and Go mirror. The provider is a new `src/crypto/ele/`,
-selected by the object list. It speaks RM00284's services through a session:
+The tier is `TFW_CRYPTO_SOC_ENCLAVE` (5, `include/tfw/types.h`; trust ADR D3).
+The provider is `src/crypto/ele/provider.c`, host-tested
+(`test/unit/test_ele_crypto_provider.c`); `profile.mk`'s `BOARD_TIERS` does
+not list it yet. It speaks RM00284's services through a session:
 "The session establishes a route (MU, DomainID...) between the requester and
 the HSM" (RM00284 §2.1). Whether the M7 has such a route is question 3; every
 row below waits on it.
@@ -384,11 +384,7 @@ Each names the document that answers it; none is guessed here.
       `remoteproc`". The kernel's ELF loader checks the table's form, not a
       signature. Is remoteproc a supported loader, a development-only one, or
       none? Under AHAB alone, an image Linux loads is verified by nothing.
-20. **The board id.** `boards/frdm-imx95-m7/board_profile.h` keeps `0x41`,
-    provisional. Four row branches now claim `0x41`: stm32h5, nrf54l15, rp2350
-    and imx95. The owner allocates board ids (ref ADR Q3); each branch takes
-    its id from that allocation before it merges. Answered: owner ruling 1881
-    TF-1 confirms `0x41` for this board, and the registry
+20. **The board id.** Answered: owner ruling 1881 TF-1 confirms `0x41` for this board, and the registry
     (`../boards/board-id-registry.md`) records it as confirmed.
 21. **The M7 agent's SCMI channel.** Partly answered for the console's pad
     request (#474, owner ruling 1243): `board_profile.h` names MU5_MUA at
@@ -452,7 +448,6 @@ and copies the table back to the section's address after loading.
 - `imx95.ld` asserts the table's length and alignment.
 - `test/unit/test_imx95_rsc_table.c` checks the bytes against literals written
   out from the format.
-- tfw-boot does not link the file, so its image has no table.
 
 The table does not settle who starts the M7; the ref ADR says Linux never does
 (section 8, question 19).
@@ -463,7 +458,7 @@ The table does not settle who starts the M7; the ref ADR says Linux never does
 
 - LPUART7, on interrupt 68, as the byte link;
 - the RGPIO banks GPIO1 to GPIO5;
-- WDOG5, as the watchdog both images share.
+- WDOG5, as the watchdog.
 
 It writes no pin mux, clock or power register: NXP's System Manager on the M33
 owns those. The console's pads, GPIO_IO36/37 at ALT2, are asked of it over
