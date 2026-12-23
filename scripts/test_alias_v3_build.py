@@ -1936,6 +1936,33 @@ class AliasV3BuildTest(unittest.TestCase):
                 self.assertIn("is not this build's image", p.stdout + p.stderr)
                 self.assertFalse(os.path.exists(rel + ".suit-tbs"), "the replaced .bin was signed")
 
+    def test_release_goals_keep_their_order_under_j(self):
+        # Review #1688: under -j the two signing steps, which depend only on
+        # provenance-one and their tools, signed in the order their tools
+        # finished building (here suit-emit's compile is the slower), and a
+        # goal asked for before the release goals could still be running
+        # when provenance-one published. Each runs in the order asked for.
+        cc = os.path.join(self.build, "slow-cc")
+        with open(cc, "w") as f:
+            f.write("#!/bin/sh\ncase \"$*\" in *suit-emit*) sleep 3;; esac\nexec cc \"$@\"\n")
+        os.chmod(cc, 0o755)
+        mark = os.path.join(self.build, "before")
+        for v3 in ("0", "1"):
+            v = "ALIAS_UCCS_V3=" + v3
+            with self.subTest(v3=v3):
+                rel = self._release(v)
+                self._make("firmware", _BOARD, v)
+                shutil.rmtree(os.path.join(self.build, "tools"), ignore_errors=True)
+                for path in (rel + ".suit-tbs", rel + ".tbs", mark):
+                    if os.path.exists(path):
+                        os.remove(path)
+                self._make("-j4", "--eval", "tfw-before: ; @sleep 2; touch '%s'" % mark, "tfw-before",
+                           "provenance-one", "suit-tbs", "image-tbs", _BOARD, v, "IMAGE_VERSION=1",
+                           "SOURCE_COMMIT=" + "1" * 40, "HOST_CC=" + cc)
+                t = {p: os.stat(p).st_mtime_ns for p in (mark, rel + ".json", rel + ".suit-tbs", rel + ".tbs")}
+                self.assertLess(t[mark], t[rel + ".json"], "provenance-one published before the goal before it")
+                self.assertLess(t[rel + ".suit-tbs"], t[rel + ".tbs"], "image-tbs signed before suit-tbs")
+
     def test_v3_release_goals_are_asked_for_together(self):
         # Review #1686: under ALIAS_UCCS_V3=1 the release goals run in one
         # locked make, so a goal asked for between two of them would run

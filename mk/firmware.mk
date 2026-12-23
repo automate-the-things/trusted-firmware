@@ -680,7 +680,12 @@ endif
 ALIAS_V3_REL_GOALS := $(strip $(call alias_v3_uniq,$(filter $(ALIAS_V3_REL),$(MAKECMDGOALS))))
 $(filter-out $(ALIAS_V3_REL_GOALS),firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs):
 	@$(ALIAS_V3_LOCKED_MAKE) $@
+# The outer make runs its goals one after the other when a release goal is
+# asked for (review #1688), so a goal asked for before them has finished when
+# they start and one after them starts when they are done, also under -j;
+# the locked make keeps its own parallel jobs.
 ifneq ($(ALIAS_V3_REL_GOALS),)
+.NOTPARALLEL:
 $(firstword $(ALIAS_V3_REL_GOALS)):
 	@$(ALIAS_V3_LOCKED_MAKE) $(ALIAS_V3_REL_GOALS)
 $(wordlist 2,$(words $(ALIAS_V3_REL_GOALS)),$(ALIAS_V3_REL_GOALS)): $(firstword $(ALIAS_V3_REL_GOALS)) ;

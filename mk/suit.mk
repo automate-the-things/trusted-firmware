@@ -36,7 +36,14 @@ SUIT_REL_BIN_LOCKED = set -e; \
   pub=$$(cat -- "$(REL_PUBLISHER)" 2>/dev/null) || pub=; sum=$$(sha256sum < "$(SUIT_OUT).bin") || sum=; \
   [ -n '$(REL_MAKE_ID)' ] && [ "$$pub" = "$(REL_MAKE_ID) $${sum%% *}" ] || \
     { echo "$@: $(SUIT_OUT).bin is not this build's image: another build published or wrote it after this make's provenance-one, or provenance-one did not run in this make; run make $@ again"; exit 1; }
+# Both signing steps asked for in one make run one after the other, in the order asked for, also
+# under -j (review #1688): each depends only on provenance-one and its tool, so in parallel the
+# step whose tool built first would sign first. Serial, make takes its goals in order and -k
+# still runs the second after the first failed.
 ifeq ($(ALIAS_V3_OUTER),)
+ifeq ($(words $(sort $(filter suit-tbs image-tbs,$(MAKECMDGOALS)))),2)
+.NOTPARALLEL:
+endif
 suit-tbs: provenance-one $(SUIT_EMIT_BIN)
 	@if [ -z "$(IMAGE_VERSION)" ]; then \
 	  echo "suit-tbs: name the image version: IMAGE_VERSION=<n>, the trailer's image_version."; \
