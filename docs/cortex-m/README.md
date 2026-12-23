@@ -51,9 +51,10 @@ BOARD=stm32h573i-dk` builds it (`scripts/tfm-build.sh`) and
 `scripts/tfm-measure.sh` measures the partition's flash and RAM
 ([engineering.md](engineering.md)). On a TF-M board tfw-boot has no row:
 "none; BL2 is MCUboot". The `TZ=1` image on mps2-an505 (#590) is the SAU and
-NSC fixture under QEMU, not a secure world. `TFM_NS=1` on mps2-an505 links the
-application into TF-M's non-secure region of the an521 platform
-(`make tfm-ns-image`), and `make integration-test-tfm-wire` runs wire rows
+NSC fixture under QEMU, not a secure world. `TFM_NS=1` links the application
+into TF-M's non-secure region (`make tfm-ns-image`): on mps2-an505 that of the
+an521 platform, on the STM32H573I-DK that of TF-M's `stm/stm32h573i_dk`
+platform (built on the host, not run on the board), and `make integration-test-tfm-wire` runs wire rows
 against it on QEMU `mps2-an521`.
 
 **I2C.** `src/hal/cortex-m/mps2/hal_bus.c` is an I2C master bit-banged over
@@ -577,8 +578,8 @@ Each silicon board names one debug-probe tool in its `profile.mk`
 
 | Board | Tool | Reads besides the flash |
 |---|---|---|
-| `stm32h573i-dk` | STM32CubeProgrammer CLI, `STM32_Programmer_CLI` (ST UM2237) over the on-board STLINK-V3EC | option bytes, displayed (`-ob displ`) |
-| `nucleo-h563zi` | `STM32_Programmer_CLI`, as on the STM32H573I-DK | option bytes, displayed (`-ob displ`) |
+| `stm32h573i-dk` | STM32CubeProgrammer CLI, `STM32_Programmer_CLI` (ST UM2237) over the on-board STLINK-V3EC | option bytes, displayed (`-ob displ`); with `CM_FLASH_TOOL=pyocd` and target `stm32h573iitx`, the option-byte registers read-only into the record's `.extra.txt` as `NAME : 0xVALUE` lines, `TZEN` and `PRODUCT_STATE` among them, the form `make tfm-flash` reads |
+| `nucleo-h563zi` | `STM32_Programmer_CLI`, as on the STM32H573I-DK; no pyOCD option-byte path in its profile | option bytes, displayed (`-ob displ`) |
 | `rp2350-pico2w` | `picotool` 2.0.0 or later, the board in BOOTSEL | OTP, dumped (`otp dump`) |
 | `nrf54l15-dk` | SEGGER J-Link Commander, `JLinkExe`, over the DK's on-board J-Link, device `NRF54L15_M33` | UICR, 4 KB at `0x00FFD000` (the address is still to confirm) |
 | `frdm-mcxn947` | `pyocd` with the `mcxn947vdf` pack, over the on-board MCU-Link | none yet: the protected-flash region is not cited |
