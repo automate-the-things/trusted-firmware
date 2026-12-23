@@ -1,6 +1,6 @@
 # Cortex-M — API
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #161 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
 
 The port adds no command, no status code and no frame. A Cortex-M image speaks
 the [wire protocol](../wire-protocol/) unchanged, and the host SDK talks to it
