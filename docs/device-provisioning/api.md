@@ -1,6 +1,6 @@
 # Device provisioning — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 Seven command ids, `0x70`–`0x75` and `0x7B`, reserved permanently on the wire (see
@@ -135,7 +135,7 @@ usable only by the SHA/HMAC command (the UDS).
 
 ## What is out of scope for this surface
 
-The device serial, the operator public key (issue #4, element tier) and the
+The device serial, the operator public key (element tier) and the
 rest of the platform-reserved EEPROM region (`include/tfw/boot.h`,
 `[0x000, 0x140)`, `TFW_BOOT_EE_LEN`) are **not** written by any command on this
 page. `EEPROMWrite` (`0x41`, the general storage capability, `src/caps/storage.c`)
@@ -146,7 +146,7 @@ and `boot_owned`), and any write overlapping a board's own reserved range
 network block, `[TFW_NETCFG_ADDR, TFW_NETCFG_ADDR + TFW_NETCFG_LEN)` (0x140, 32
 bytes, `include/tfw/eth.h`), needs the operator auth session on the element
 tier (`tfw_auth_gate`, a no-op on the soft tier); see
-[`../ethernet-transport/`](../ethernet-transport/) for why. There is currently no
+[`../ethernet-transport/`](../ethernet-transport/) for why. No
 wire command that writes the device serial or the operator public key; both
 are baked into the `.eep` image before flashing, by `tfwprov --bake-eeprom`
 (`--serial`, `--operator-pubkey`).
