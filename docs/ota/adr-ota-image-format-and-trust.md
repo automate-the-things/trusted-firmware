@@ -356,7 +356,8 @@ application cannot write flash, so it stages into storage outside the MCU.
 
 ¹ Measured with `-mcall-prologues`, element tier: `BOOT_OTA=1` (serial session,
 swap-move, trial) 7 832; `BOOT_STORE=1` 6 302; both together 9 110 of 8 192,
-918 over. Before `-mcall-prologues`, at c319f07: 8 190, 6 618 and 9 616.
+918 over. Without `-mcall-prologues`, which `ARCH_BOOT_OPT_CFLAGS` in
+`mk/arch/avr.mk` sets for tfw-boot alone: 8 190, 6 618 and 9 616.
 See [architecture.md, "The 2560 with OTA and the store"](architecture.md#limits-and-open-items).
 
 The serial session's retargeting from in place to the secondary slot is an
