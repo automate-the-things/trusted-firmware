@@ -1,9 +1,10 @@
 # Ethernet transport — architecture
 
-> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-12-23
-> The decisions and their reasons are in
-> [adr-wire-protocol-over-w5x00.md](adr-wire-protocol-over-w5x00.md). This page
-> describes the shape they produce.
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+
+The decisions and their reasons are in
+[adr-wire-protocol-over-w5x00.md](adr-wire-protocol-over-w5x00.md). This page
+describes the shape they produce.
 
 In this folder: [`api.md`](api.md), [`user.md`](user.md),
 [`cli.md`](cli.md) (`tfwctl netcfg set|get` and the `tcp://` device address),
@@ -42,7 +43,7 @@ the Ethernet link sits in the whole onboarding sequence is
 
 - The transport reads and writes bytes through the link layer, never the UART
   directly. A serial-only image links `link_serial.c`, whose functions are the
-  UART calls the transport used to make, and admits every command.
+  UART calls, and admits every command.
 - An Ethernet image links `link_eth.c` instead. It serves the UART and the
   controller's socket 0 to the same transport. It binds each frame to the link
   that delivered its first byte, refuses non-allow-listed commands arriving on
