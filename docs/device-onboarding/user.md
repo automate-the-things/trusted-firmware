@@ -1,9 +1,11 @@
 # Device onboarding — user guide
 
-> **Status: DRAFT; this repository's side is on main** · Scope: trusted-firmware ·
-> Issue: #53 · SPEC row: `device-onboarding` (future) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 >
-> The operator's path today, from a blank board to a device go-trusted-platform
+> Decision status: DRAFT; this repository's side is on main. Issue: #53 · SPEC
+> row: `device-onboarding` (in progress).
+>
+> The operator's path from a blank board to a device go-trusted-platform
 > can enrol. Each step links the page that is normative for it.
 
 See [`architecture.md`](architecture.md) for why the steps are in this order and
@@ -28,7 +30,7 @@ tfwprov --bake-eeprom --serial <16-byte hex> --operator-pubkey <64-byte hex> \
 avrdude -c <prog> -p <part> -D -U eeprom:w:platform.eep:i
 ```
 
-`device.json` now holds `{"ueid": …}`: the serial as the device's UEID. Keep
+`device.json` holds `{"ueid": …}`: the serial as the device's UEID. Keep
 the file: the same one goes to step 3. A record of another serial is refused,
 never overwritten ([the provisioning record](../device-provisioning/cli.md#the-provisioning-record)).
 

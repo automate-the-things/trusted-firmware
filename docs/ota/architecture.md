@@ -234,8 +234,6 @@ the image path's key and verifier (`boot/boot_swap.c`, `confirm_requested`).
   It reports `FAILED`, the fallback flags and the failed measurement in
   `OTA_INFO`, and its old `FWHash` at attestation.
 
-<a id="what-runs-today-77"></a>
-
 ### The trial state machine (#77)
 
 The transitions are pure functions in `boot/boot_trial.{c,h}`, over the two

@@ -168,7 +168,7 @@ build name `atecc608a`. The soft row needs no element; it verifies the same
 P-256 signature in software (`BOOT_SIG=p256-soft`).
 
 Measured with `make bootloader-check` (avr-gcc 14.2.0, tfw-boot built with
-`-mcall-prologues`, 2026-10-16); the unsupported row is the `.elf` alone, since
+`-mcall-prologues`); the unsupported row is the `.elf` alone, since
 `make bootloader` refuses it:
 
 | Board | Boot section | `BOOT_TIER` `BOOT_MEASURE` `BOOT_SIG` | `BOOT_OTA` | Flash | SRAM | `boot-flash` |
