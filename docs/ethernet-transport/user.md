@@ -103,8 +103,11 @@ caps, err := dev.Caps(ctx)
 
 Only `CAPS`, `APP_INFO`, `ATTEST`, `ATTEST_CERT`, `ATTEST_CSR`, the OTA
 staging commands (`OTA_BEGIN`, `OTA_DATA`, `OTA_END`, `OTA_STATUS`) and the
-signed OTA controls (`OTA_AUTH`, `OTA_ACTIVATE`, `OTA_CONFIRM`) work over
-Ethernet ([api.md](api.md)). Every other command answers "unknown command";
+signed OTA controls (`OTA_AUTH`, `OTA_ACTIVATE`, `OTA_CONFIRM`) are admitted
+over Ethernet ([api.md](api.md)). On an image with the auth session (the
+element tier), activate and confirm still need the operator session, which
+opens only over serial, so they run over serial; over W5x00 Ethernet they
+answer `TFW_ERR_AUTH_REQUIRED`. Every other command answers "unknown command";
 use serial for those.
 
 ## If the device does not connect
