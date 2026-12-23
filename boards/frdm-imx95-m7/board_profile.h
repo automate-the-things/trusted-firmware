@@ -185,7 +185,7 @@
 
 /* The M7 agent's SCMI channel to the System Manager and the domains the
  * tamper-response engine's A1 and A2 switch through it (src/hal/cortex-m/imx95/
- * hsm_port.c; docs/hsm-self-defence/m7-design.md section 7, slice 5). Every
+ * hsm_port.c; docs/hsm-self-defence/engineering.md, slice 5). Every
  * value is the System Manager configuration's.
  *
  * Sources (all public NXP):
@@ -390,7 +390,7 @@
 #endif
 
 /* The device attestation message (ele_mu.h struct tfw_ele_attest_layout;
- * m7-design.md slice 9): RM00284 section 3.12 gives the call, its nonce and
+ * engineering.md slice 9): RM00284 section 3.12 gives the call, its nonce and
  * the fields it reports, not the message's id or words, nor the report's
  * size and layout (architecture question 17). While the id is zero S3 asks
  * GET_INFO instead, as above. */

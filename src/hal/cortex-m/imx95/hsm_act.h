@@ -108,7 +108,7 @@ tfw_status_t tfw_imx95_hsm_measure(const struct tfw_ele_chan *c, uint8_t info[TF
 tfw_status_t tfw_imx95_hsm_compare_buf(const uint8_t *buf, uint32_t len,
                                        const tfw_hsm_set_t *set, const struct tfw_imx95_s3 *s3);
 
-/* S3 by the enclave's device attestation (m7-design.md slice 9): the
+/* S3 by the enclave's device attestation (engineering.md slice 9): the
  * message's layout, SESSION_OPEN's interrupt index for the session it is
  * asked on (RM00284 section 3.12.4.1: any open session may call it), and
  * where each field sits in the report and its key. All board_profile.h
