@@ -13,7 +13,7 @@ Every number marked *confirm* comes from a document that could not be read
 | Decision | State |
 |---|---|
 | 1. Reference part | **decided**: the i.MX 95 Cortex-M7 is the reference part, checked against the two Cortex-M33 bench boards, the STM32H573I-DK and the nRF54L15-DK, and against `mps2-an505`. Question 1 is answered (a): the M7, not an M33 |
-| 3. CI emulation | **decided**: the CI emulation target is QEMU `mps2-an505`. Question 2 is answered for the target; whether `mps2-an500` joins it is question 8, still open. As built, `mps2-an500` runs in CI beside `mps2-an505` (`mk/arch/cortex-m-targets.mk` `CM_QEMU_BOARDS`) |
+| 3. CI emulation | **decided**: the CI emulation target is QEMU `mps2-an505`. Question 2 is answered for the target. Question 8 is answered by the build: `mps2-an500` runs in CI beside `mps2-an505` (`mk/arch/cortex-m-targets.mk` `CM_QEMU_BOARDS`), with `CPU := cortex-m7` (`boards/mps2-an500/profile.mk`) |
 | 2, 4 to 8 | accepted as written; the open questions on them stay open |
 
 The QEMU board is `mps2-an505` (`CPU := cortex-m33`), and its map is on its
@@ -154,8 +154,8 @@ Why the M7 is the reference part:
 Why the core HAL is still checked on the M33:
 
 - **Both bench parts are M33s**, and the M7 image ships inside trusted-imx95's
-  container. Until trusted-imx95 places it there, the M7 is checked by the
-  board-sweep build alone (question 8).
+  container. Until trusted-imx95 places it there, the M7's flags are checked on
+  QEMU `mps2-an500` (question 8), not on an M7 part.
 - **`mps2-an505` models the M33 and its security controllers**, so CI proves the
   same core the bench boards carry (decision 3).
 - **The core HAL carries over between the two.** SysTick, NVIC, SCB, the MPU and
@@ -540,7 +540,7 @@ Questions 3 to 10 stay open.
    STM32H573I-DK as the reference board and the i.MX 95 M7 a board of the port
    (#49)? A (b) changes the SPEC rows `cortex-m` and `stm32h5` in the same
    change. The ADR proposes (a), because the SPEC names it.
-2. **Closed for the target: QEMU `mps2-an505`.** Whether it stays the only Cortex-M machine is question 8, open.
+2. **Closed for the target: QEMU `mps2-an505`.** It is not the only Cortex-M machine: question 8 is answered by the build, `mps2-an500` runs in CI beside it with `CPU := cortex-m7` (`CM_QEMU_BOARDS`).
    **The CI target** (decision 3). Is QEMU `mps2-an505` the only Cortex-M machine
    in `make ci`, with the image running in the Secure state alone until #15 is
    accepted?
@@ -568,6 +568,9 @@ Questions 3 to 10 stay open.
 8. **`mps2-an500` for the M7.** Is `mps2-an500` added as a second CI board,
    built with `CPU := cortex-m7`, before the i.MX 95 port lands? A "no" leaves
    the M7 flags proven only by the board-sweep build and the bench.
+   Answered by the build: `mps2-an500` is in `CM_QEMU_BOARDS`, built with
+   `CPU := cortex-m7`, so `integration-test-cortex-m` builds and runs the M7
+   image in CI.
 9. **M7 OTA.** Does the M7 stay without an OTA command, its image updated only
    inside trusted-imx95's container, until #15 settles the anti-rollback floor
    and who stages the image? The partial answer (Q11) is that AHAB
@@ -581,7 +584,7 @@ Questions 3 to 10 stay open.
 | Alternative | Why not |
 |---|---|
 | The Cortex-M33 as the reference part | Option (b) of question 1, which is answered (a). Both bench parts are M33s, but the SPEC row names the M7. |
-| QEMU `mps2-an500` as the CI target | The CI target is `mps2-an505`. `mps2-an500` stays an option for the M7 only (question 8); as built, it runs in CI beside `mps2-an505`. |
+| QEMU `mps2-an500` as the CI target | The CI target is `mps2-an505`. `mps2-an500` is kept for the M7 only, and runs in CI beside `mps2-an505` with `CPU := cortex-m7` (question 8, answered by the build). |
 | QEMU `mps3-an547` | A Cortex-M55: Armv8.1-M with Helium. That is the wrong ISA for both the M7 and the M33. |
 | QEMU `netduinoplus2`, `olimex-stm32-h405` | STM32F405, a Cortex-M4: neither an M7 nor TrustZone-M. |
 | QEMU `lm3s6965evb`, `lm3s811evb`, `mps2-an385`, `mps2-an511` | Cortex-M3: no Armv7E-M, no FPU, and no part we target. |
