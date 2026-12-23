@@ -6,7 +6,9 @@
 > The claim this document makes is falsifiable: adding a board touches nothing
 > under `src/`. Where that is not true, the fix belongs in `src/`.
 
-A board is **four files and no code** — as long as the part has the peripherals
+A board is **four files and no code**, plus its id's rows in the registry
+and `sdk/go/boardid.go` and its part's row in board-check's `PARTS`
+([the checklist](#checklist)) — as long as the part has the peripherals
 every other part in the tree has. Where it does not, the missing peripheral costs
 a file under `src/hal/avr` and nothing else; see
 [a part that is missing a peripheral](#a-part-that-is-missing-a-peripheral).
@@ -159,9 +161,13 @@ the part's boot region where `PARTS` gives one (`boot_end`, a region apart
 from the top of flash), else against the top of flash, and
 checks that `RAM_END` is the part's last SRAM address.
 
-A board with no boot section also states no `BOOT_BASE`, `BOOT_SECTION`,
-`BOOT_BUDGET` or `RAM_END`, and does not appear in `BOOT_SUPPORTED` in
-`mk/boot.mk`. Its `BOARD_TIERS` is exactly `none`, or board-check fails.
+A board on a part that `PARTS` marks `boot=False`, a part with no boot
+section, also states no `BOOT_BASE`, `BOOT_SECTION`, `BOOT_BUDGET` or
+`RAM_END`, and does not appear in `BOOT_SUPPORTED` in `mk/boot.mk`. Its
+`BOARD_TIERS` is exactly `none`, or board-check fails. The rule is for those
+parts only: a board on a part with a boot section is checked against the sums
+above, whatever tiers it lists (`frdm-imx95-m7`'s profile states `RAM_END`
+and `BOARD_TIERS := soft`).
 
 ## The test
 

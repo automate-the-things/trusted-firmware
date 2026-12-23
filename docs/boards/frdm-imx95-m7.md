@@ -3,15 +3,14 @@
 > **Status: REFERENCE** · Last verified: 2026-12-23
 >
 > SPEC rows `imx95`, `cortex-m`, `ota` and `hsm-self-defence`;
-> `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/`, built, not run on the
-> board. A profile of the board and of what this project builds for it. Its design,
+> `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/`, built. An earlier M7
+> image was started on the board and its console stayed silent
+> ([the bench record](../development/bench/frdm-imx95.md)); the present image has not run there. A profile of the board and of what this project builds for it. Its design,
 > with every source and every open question, is
 > [`../multi-arch/imx95-design.md`](../multi-arch/imx95-design.md) ("the
 > design" below); this page cites it or `boards/frdm-imx95-m7/` for each fact
 > and adds none of its own. A fact neither gives is marked **to confirm against
 > IMX95RM**, the i.MX 95 Reference Manual, which this project does not hold.
-> Hardware work on the board is queued after the STM32H573I-DK (#535) and the
-> ESP32-P4 (#536).
 
 ## Who owns what
 
@@ -36,10 +35,10 @@ and on the i.MX 95 that world is the BSP's.
 |---|---|---|
 | Board id | `0x41`, recorded in [`board-id-registry.md`](board-id-registry.md) | `boards/frdm-imx95-m7/board_profile.h` (`TFW_BOARD_ID`); the design, question 20 |
 | Board | NXP FRDM-IMX95-PRO | UM12527 Rev. 1.0, as the design's sources cite it |
-| SoC | i.MX 95, MIMX9596AVZXNAC; its silicon revision is open | UM12527 §1.2 Table 1; the design, question 16 |
+| SoC | i.MX 95: the bench board reads part MIMX9596XVZXNAC, Rev 2.0 (B0); UM12527 names MIMX9596AVZXNAC | [the bench record](../development/bench/frdm-imx95.md) (U-Boot); UM12527 §1.2 Table 1; the design, question 16 |
 | Cores | up to six Cortex-A55, one Cortex-M33, one Cortex-M7; the M7 and M33 are two independent real-time domains | the design, section 2.1 (UM12527 §1.2 Table 1, §2.1) |
 | The M7 | up to 800 MHz; 512 kB of TCM with ECC; 32 kB + 32 kB I/D cache, FPU, MPU and NVIC | the design, section 2.1 (IMX95CEC Table 1, Figure 3) |
-| Console | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2, routed by an SCMI pin-control request to the System Manager | #474; the PR #449 bench record, sections 14 and 15 |
+| Console | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2, routed by an SCMI pin-control request to the System Manager | #474; [the bench record](../development/bench/frdm-imx95.md) |
 | Watchdog | WDOG5, WDOG32 on the 32 kHz LPO | the design, section 9.4, question 17; **to confirm against IMX95RM** |
 | Ethernet | two RGMII Gigabit ports and a 10 GbE SlimSAS, every PHY on ENET2's MDIO; which the M7 may own is open | the design, section 3 (UM12527 §2.18), question 14 |
 
@@ -102,37 +101,39 @@ exists off the board. A row that is not this board's says why.
 | `cortex-m` | in progress | not run | built in CI's `make firmware BOARD=frdm-imx95-m7 (toolchain image)` step; QEMU has no i.MX 95 (the design, section 9.5) | #161 |
 | `stm32h5` | in progress | not this board's | another Cortex-M board | — |
 | `secure-element-se05x` | future | not this board's | an element tier; this board's key tier is the enclave | — |
-| `optiga-trust-m` | future | not this board's | an element tier; this board's key tier is the enclave | — |
+| `optiga-trust-m` | in progress | not this board's | an element tier; this board's key tier is the enclave | — |
 | `rp2350` | in progress | not this board's | another Cortex-M board | — |
-| `nrf54l15` | future | not this board's | another Cortex-M board | — |
+| `nrf54l15` | in progress | not this board's | another Cortex-M board | — |
 | `mcxn947` | in progress | not this board's | another Cortex-M board | — |
-| `optee-trustzone` | future | not this board's | a TrustZone-A secure world on QEMU `virt`; on the i.MX 95 that world is the BSP's | — |
+| `optee-trustzone` | in progress | not this board's | a TrustZone-A secure world on QEMU `virt`; on the i.MX 95 that world is the BSP's | — |
 | `optee-vault-ta` | in progress | not this board's | runs on `optee-trustzone`'s QEMU `virt` stack | — |
 | `esp32` | in progress | not this board's | another architecture port | — |
 | `esp32-p4` | in progress | not this board's | another board | — |
 | `imx95` | in progress | not run | board as data, SoC HAL, SCMI and the enclave provider built and host-tested (the design, section 10) | #49 |
-| `hsm-self-defence` | future | not run | the SUIT reader, payload reader and decision engine on the host (`make host-test`), and the wire commands `0x76` to `0x7A` and `0x7C` (`HSM_RECORD_READ`) in tfwsim-atecc608a (`make sdk-test`); the M7's port, `src/hal/cortex-m/imx95/hsm_port.c`, host-tested (`test/unit/test_imx95_hsm_port.c`) and linked only in the `soft:HSM=1` row (`profile.mk`, `HSM`) | #50 |
-| `device-security-event-evidence` | planned | not this board's | carried by `xkms-adapter`, the AVR backend | — |
-| `manifest-device-layers` | planned | not run | nothing board-specific built | — |
+| `hsm-self-defence` | in progress | not run | the SUIT reader, payload reader and decision engine on the host (`make host-test`), and the wire commands `0x76` to `0x7A` and `0x7C` (`HSM_RECORD_READ`) in tfwsim-atecc608a (`make sdk-test`); the M7's port, `src/hal/cortex-m/imx95/hsm_port.c`, host-tested (`test/unit/test_imx95_hsm_port.c`) and linked only in the `soft:HSM=1` row (`profile.mk`, `HSM`) | #50 |
+| `device-security-event-evidence` | in progress | not this board's | carried by `xkms-adapter`, the AVR backend | — |
+| `manifest-device-layers` | in progress | not run | nothing board-specific built | — |
 | `application-sdk` | shipped | not run | applications are board-independent; nothing board-specific built | #49 |
 | `ota` | in progress | not run | AHAB plus our trailer v1 and SUIT gate checked by the running M7 at `OTA_ACTIVATE` (`BOARD_OTA_GATE_SRCS`, `src/core/ota_gate_imx95.c`), host-tested (`test/unit/test_imx95_ota_gate.c`) | #52 |
-| `device-onboarding` | future | not run | nothing board-specific; the board supplies DICE evidence through `dice-attestation` | — |
+| `device-onboarding` | in progress | not run | nothing board-specific; the board supplies DICE evidence through `dice-attestation` | — |
 | `public-surface-stability` | shipped | not this board's | repository-wide | — |
 | `docs-match-main` | planned | not this board's | repository-wide | — |
 | `maintenance` | in progress | not this board's | repository-wide | — |
+| `sbom` | planned | not this board's | repository-wide | #1675 |
 
 ## What this page bears on
 
 - **The `imx95` row's wording.** It does not say who owns the A55's secure
-  world. The proposed sentence is in row #537; `docs/SPEC.md` is not edited
-  here.
+  world. The proposed sentence is tracked in #537; `docs/SPEC.md` is not
+  edited here.
 - **The design's question 2.** The M7 is taken as ARMv7E-M with no
   TrustZone-M, which agrees with the ref ADR and the build and not with
   IMX95CEC Table 1.
 
 ## What is not verified
 
-Nothing here has run on the board. Every SoC value (addresses, interrupt
+An earlier M7 image was started on the board, with its console silent; the
+present image has not run there. Every SoC value (addresses, interrupt
 numbers, clocks, pins, the watchdog) is from the files and secondary sources
 the design names, not from IMX95RM, and is **to confirm against IMX95RM**. The
 first bench slice (the design's slice 8) records the board's factory state
