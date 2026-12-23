@@ -1,12 +1,12 @@
 # esp32-qemu (Espressif's QEMU)
 
-> **Status: INFORMATIVE** · SPEC rows: `esp32`, `esp32-p4` (stand-in) · Scope:
-> `boards/esp32-qemu/` · Last verified: 2026-12-23
->
-> A summary of what the board files say, with each value cited to where the
-> build reads it. The normative contract is [`adding-a-board.md`](adding-a-board.md);
-> where this page and a board file disagree, the board file is right and this
-> page is the defect.
+> **Status: REFERENCE** · Last verified: 2026-12-23
+
+SPEC rows: `esp32`, `esp32-p4` (stand-in). Scope: `boards/esp32-qemu/`. A
+summary of what the board files say, with each value cited to where the build
+reads it. The normative contract is [`adding-a-board.md`](adding-a-board.md);
+where this page and a board file disagree, the board file is right and this
+page is the defect.
 
 The emulated machine Espressif ships, with the OpenCores Ethernet MAC it models.
 It is a test target, not a part: the ESP32-P4 port is exercised here on both of

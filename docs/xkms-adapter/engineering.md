@@ -1,7 +1,9 @@
 # AVR Device Backend — Engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Moved from go-xkms `v0.51.0-alpha` (trusted-firmware#28) · Last verified: 2026-12-09
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-09
+
+Feature: `xkms-adapter`, moved from go-xkms `v0.51.0-alpha` (trusted-firmware#28).
+Conflicts with this document are defects. Fix them here first.
 
 Module: `github.com/jeremyhahn/trusted-firmware/xkms`, in `xkms/`, tagged
 `xkms/v0.2.0-alpha`. Package: `xkms/avr` · Import path
@@ -9,9 +11,9 @@ Module: `github.com/jeremyhahn/trusted-firmware/xkms`, in `xkms/`, tagged
 registers the backend with go-xkms and re-exports the `avr` surface (see below).
 
 The module sits above both of its dependencies. It imports go-xkms (Layer 3),
-pinned in `xkms/go.mod` to `github.com/jeremyhahn/go-xkms v0.65.0-alpha`, and
+pinned in `xkms/go.mod` to `github.com/jeremyhahn/go-xkms v0.70.1-alpha`, and
 `github.com/jeremyhahn/trusted-firmware/sdk/go` (Layer 0), required at
-`v0.4.2-alpha`. Neither is replaced; the file's one `replace` pins the
+`v0.5.2-alpha`. Neither is replaced; the file's one `replace` pins the
 third-party `github.com/armon/go-metrics`. `sdk/go` is a separate module on purpose:
 go-xkms and go-trusted-platform import it, so it cannot depend on this one.
 `make sdk-verify` keeps it free of in-house dependencies.
@@ -23,7 +25,7 @@ Raising the go-xkms requirement is likewise an edit to `xkms/go.mod`.
 
 ## Requirements
 
-Audited 2026-11-16 (#456) against SPEC row `xkms-adapter` (S) and this
+Audited for #456 against SPEC row `xkms-adapter` (S) and this
 document (E). Code paths are under `xkms/`; a test is `file: TestName`, paths
 relative to `xkms/`. A make target stands in where the requirement is about
 what CI runs.
@@ -67,10 +69,11 @@ what CI runs.
 1. **Owner decision (SPEC text).** Row `xkms-adapter` in `docs/SPEC.md` names
    `TestDeviceAttestDICE*`, which matches no test (the tests are
    `TestDeviceAttest*` in `xkms/avr/device_attest_test.go`), and pins go-xkms
-   `v0.55.0-alpha` where `xkms/go.mod` requires `v0.65.0-alpha`; correcting
-   both touches `docs/SPEC.md` only and is proved by `git grep` finding the
-   names it states. **Done:** the row names `TestDeviceAttest*` and go-xkms
-   `v0.65.0-alpha`; the owner approves the row text in review.
+   `v0.55.0-alpha`; correcting both touches `docs/SPEC.md` only and is proved
+   by `git grep` finding the names it states. **Done:** the row names
+   `TestDeviceAttest*` and go-xkms `v0.65.0-alpha`; the owner approves the row
+   text in review. `xkms/go.mod` now requires go-xkms `v0.70.1-alpha`, so the
+   row's version is behind it again.
 2. **Done:** the comment on `enrollOnce` in `xkms/e2e/hw_enroll_test.go`
    named a DICE test that does not exist; it now names
    `TestSoftRootEnrollsThroughDeviceAttest01`, proved by `make xkms-e2e-soft`
@@ -235,7 +238,8 @@ All sentinels, all prefixed `avr backend:`. Grouped by what a caller should do:
 
 `ErrUnsupportedByDevice` and `ErrCommandUnavailable` are deliberately separate.
 A software-tier device built with the HMAC signer (the ATmega32U4; the
-ATmega328P has no software tier since owner ruling 2026-10-17) asked to mint an alias certificate answers the first: it knows what
+ATmega328P has no software tier: `boards/atmega328p/profile.mk` refuses
+`CRYPTO=soft`) asked to mint an alias certificate answers the first: it knows what
 a certificate is and has no public half to certify. The ATmega2560's soft root
 has one, a P-256 DeviceID (#48, #130), and mints the certificate. The second says
 the feature was compiled out. One is a part to change and the other is a build
@@ -338,15 +342,15 @@ The disagreement over `dice.Verify` requiring a `DiceTcbInfo` the alias profile
 then did not emit was resolved in go-xkms's `dice` rather than worked around
 here: §6.1.4 permits UCCS "in place of" `DiceTcbInfo`. Since #213 the alias
 certificate carries a non-critical `DiceTcbInfo` (`flags` only) before the
-critical `tcg-dice-UCCS-evidence`. `checkAliasCertificate` now
+critical `tcg-dice-UCCS-evidence`. `checkAliasCertificate`
 makes the one `dice.Verify` call, with `RequireDeviceSignedLeaf`. See
 `architecture.md`.
 
 ## Requirements: device-security-event-evidence
 
-Audited 2026-11-16 (#505) against SPEC row `device-security-event-evidence`
-(`docs/SPEC.md` line 55, status planned; ROADMAP: #283, go-xkms #1765). The
-row is owner ruling 2026-10-31, item 181 (#283), option (b), which carries
+Audited for #505 against SPEC row `device-security-event-evidence`
+(`docs/SPEC.md`, status in progress; ROADMAP: #283, go-xkms #1765). The
+row is owner item 181 (#283), option (b), which carries
 forward item 173: "option (b) xkms evidence
 through the tf xkms adapter, the new command id is allowed"
 (`docs/hsm-self-defence/m7-design.md`, O9). Paths are from the repository
@@ -367,7 +371,7 @@ root; a test is `file: name`.
 1. **Ruled.** go-xkms #1765 has fixed the format (go-xkms #2204,
    v0.65.0-alpha, `pkg/attestation/securityevent`): the record's Claims-Set
    under claim key -71765 and its SHA-256 Detached Submodule Digest. The owner
-   answered the two choices (Tenant Agent 20:40Z, item 388 c): "issue 283:
+   answered the two choices (item 388 c): "issue 283:
    take the digest at each attestation certificate request, and the template
    may grow as long as it carries a version." The attestation certificate
    request is `ATTEST_CERT`: each one mints and signs its UCCS claims set
@@ -395,7 +399,8 @@ root; a test is `file: name`.
    are this table.
 4. **Done: go-xkms and the simulator default.** Plan slice 5: go-xkms
    v0.67.0-alpha accepts the version-2 claims set in the device-attest-01
-   possession request (go-xkms#2569), `xkms/go.mod` pins it, and `v2` is the
+   possession request (go-xkms#2569), `xkms/go.mod` requires a later go-xkms
+   (`v0.70.1-alpha`), and `v2` is the
    default of `TFWSIM_ALIAS_TMPL` in `mk/host.mk`, so the field-link tests of
    `make xkms-test` and the enrolment tests run version 2;
    `xkms/avr/record_test.go` carries the network link through the version-2
