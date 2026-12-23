@@ -78,6 +78,8 @@ TFM_IDENTITY_SRCS := src/tz/dice_client_psa.c
 TFM_FLASH_S_BASE  := 0x0C000000
 TFM_FLASH_NS_BASE := 0x08000000
 TFM_TZEN_ON       := 0xB4
+# What TF-M's build answers for BL2_SETS_OB at the pinned TF-M (scripts/tfm-pins.sh): its boot_hal_cfg.h defines TFM_DEV_MODE and with it TFM_ENABLE_SET_OB, so BL2 programs option bytes on its first boot. make tfm-layout fails when the build answers otherwise (CI's tfm-secure job runs it); make tfm-flash refuses a 1 whatever this says.
+TFM_BL2_SETS_OB   := 1
 
 # Written through the kit's ST-LINK/V3E with ST's STM32CubeProgrammer CLI (UM2237), which reads and writes the STM32H5's flash and prints its option bytes; mk/arch/cortex-m.mk holds the recipes.
 CM_FLASH_TOOL  := stm32cubeprog

@@ -280,18 +280,23 @@ The run is the commands below, in this order. `<serial>` is the kit's ST-LINK se
    image and it with their addresses from the build's `flash_layout.h`
    (`scripts/tfm-flash-layout.sh`) and their SHA-256 list. The layout also
    carries `BL2_SETS_OB`, 1 when the build's `boot_hal_cfg.h` defines
-   `TFM_ENABLE_SET_OB`, that is when BL2 programs option bytes on its first
+   `TFM_ENABLE_SET_OB` under the build's own flags (read from the build's
+   compile commands), that is when BL2 programs option bytes on its first
    boot, and 0 otherwise. CI's tfm-secure job runs the same layout (`make
-   tfm-layout`) on the v2.3.1 checkout and shows it in its summary.
+   tfm-layout`) on the v2.3.1 checkout and shows it in its summary; it fails
+   when the build's `BL2_SETS_OB` is not the `TFM_BL2_SETS_OB` this board's
+   `profile.mk` expects at the pin.
 5. **The write.** `make tfm-flash BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>`
-   writes the three and reads each back. It refuses without a whole record,
-   when the record does not show TZEN on, or when the set does not match its
-   list (not one build). It writes no option byte, RDP, watermark, OTP or key,
-   and it refuses a set whose BL2 programs option bytes on its first boot
-   (`BL2_SETS_OB` not 0). The pinned TF-M's BL2 does (its `boot_hal_cfg.h`
-   defines `TFM_DEV_MODE`, and with it `TFM_ENABLE_SET_OB`: the secure
-   watermarks, WRP and HDP), so this step refuses today. That BL2 also stops
-   unless the secure boot address (SECBOOTADD) is 0xC0100, its own start at
+   copies the set into a directory of its own, checks the copy, writes the
+   three from it and reads each back. It refuses without a whole record,
+   when the record does not show TZEN on, when the copy does not match its
+   list (not one build) or its `layout.env` fails the layout check, or when
+   the set's BL2 programs option bytes on its first boot (`BL2_SETS_OB` not
+   0). It writes no option byte, RDP, watermark, OTP or key. The pinned
+   TF-M's BL2 does program them (its `boot_hal_cfg.h` defines
+   `TFM_DEV_MODE`, and with it `TFM_ENABLE_SET_OB`: the secure watermarks,
+   WRP and HDP), so this step refuses today. That BL2 also stops unless the
+   secure boot address (SECBOOTADD) is 0xC0100, its own start at
    0x0C010000, and no recipe writes SECBOOTADD. Which of the two is allowed
    is open: [#608](https://github.com/automate-the-things/trusted-firmware/issues/608),
    [plan 608](../plans/608.md) slice 9.

@@ -1,0 +1,3 @@
+### Fixed
+
+- **`make tfm-flash`'s option-byte guard closes five gaps** (#608 slice 9, Refs #608): `BL2_SETS_OB` now comes from the TF-M build's own compile commands (`scripts/tfm-build.sh` records them, `scripts/tfm-build-sets-ob.py` reads them), and a build that left no record answers 1; `make tfm-layout` fails when the answer differs from the board's `TFM_BL2_SETS_OB` (1 for the STM32H573I-DK at the pin). `tfm-flash` copies the set into a directory of its own, checks it and writes only the copy, reads `layout.env` through `scripts/tfm-layout-check.sh` instead of sourcing it, so no environment or make variable fills a missing field, and refuses a list that names anything but the set's four files. The layout check no longer reads a caller's `sets_ob`.
