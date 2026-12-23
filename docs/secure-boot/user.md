@@ -29,7 +29,8 @@ make boot-flash BOARD=atmega328p BOOT_TIER=atecc608a \
 `BOOT_*` variables as `bootloader`. Without them it would build the defaults,
 which fit no board; it refuses them and names the rows that fit. Pick the row
 for your board from [cli.md](cli.md)'s table. Every row needs the ATECC608 on
-the board. The 328P and the 32U4 have one row, with `BOOT_OTA=0`, so recovery from a bad
+the board, except the `atmega2560`'s development-only soft row
+(`BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0`). The 328P and the 32U4 have one row, with `BOOT_OTA=0`, so recovery from a bad
 image needs a programmer. The `atmega2560` takes `BOOT_OTA=1`
 (`BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a BOOT_SIG=atecc608a BOOT_OTA=1`),
 which keeps the device reachable over UART instead. The ATtiny85 has no boot
@@ -94,8 +95,8 @@ There are two routes for a signed image:
 - **The OTA session**, on a `BOOT_OTA=1` board (the `atmega2560`), as in
   "Update the application" below. `tfwctl ota-stage <image>` and `tfwctl
   ota-status` stage an image and read the session
-  ([cli.md](../host-sdk/cli.md)); `tfwctl ota-activate [now]` or `ota-stage
-  --activate` activates it ([Activate the image](../ota/user.md#activate-the-image)),
+  ([cli.md](../host-sdk/cli.md)); `tfwctl ota-activate --sig=<128 hex digits>|--sig-file=<path> [now]`, or
+  `ota-stage --activate` with the same signature, activates it ([Activate the image](../ota/user.md#activate-the-image)),
   and the control plane confirms the trial with `OTA_CONFIRM` through `sdk/go`'s `(*Device).OTAConfirm(ctx context.Context) error`.
 
 Provisioning writes the pinned public-key hash and the initial rollback floor
@@ -106,7 +107,7 @@ against and stays in recovery.
 ## Tell whether a device is running your application or the bootloader
 
 ```sh
-tfwctl /dev/ttyUSB0 caps
+tfwctl <port> caps
 ```
 
 A bootloader answers `TFW_ERR_UNKNOWN_CMD` to every application command
@@ -116,7 +117,7 @@ distinguishes "no device" from "device present, in the bootloader."
 ## Send a device to the bootloader deliberately
 
 ```sh
-tfwctl /dev/ttyUSB0 reset boot
+tfwctl <port> reset boot
 ```
 
 The application resets; with `BOOTRST` programmed, `tfw-boot` always runs
@@ -125,8 +126,8 @@ first afterward and decides whether to jump back into the application.
 ## Update the application (OTA-capable boards only)
 
 `tfwctl ota-stage <image>` stages an image and `tfwctl ota-status` reads the
-session — see [cli.md](../host-sdk/cli.md). `tfwctl ota-activate [now]`, or
-`ota-stage --activate[=now]` on a board that resets when its port opens, sends
+session — see [cli.md](../host-sdk/cli.md). `tfwctl ota-activate --sig=<128 hex digits>|--sig-file=<path> [now]`, or
+`ota-stage --activate[=now]` with the same signature on a board that resets when its port opens, sends
 `OTA_ACTIVATE` ([Activate the image](../ota/user.md#activate-the-image),
 [Stage an image, then activate it](../wire-protocol/user.md#stage-an-image-then-activate-it));
 `tfwctl ota-confirm --sig=<128 hex digits>|--sig-file=<path>` sends `OTA_AUTH`
