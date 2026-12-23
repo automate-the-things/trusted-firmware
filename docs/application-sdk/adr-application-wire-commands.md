@@ -1,20 +1,18 @@
 # ADR: application-defined wire commands
 
-> **Status: ACCEPTED (owner ruling 1243, 2026-11-24)** · Row: `application-sdk` · Scope: trusted-firmware
-> (device and `sdk/go`) · Last verified: 2026-12-23
->
-> Owner ruling 1243 accepted decisions 1-6 as recommended, with the answers
-> recorded under the open questions at the end. The code implements them in
-> `src/core/commands.def`, `src/core/dispatch.c`, `src/core/app_runner.c` and
-> `src/core/app_cmd_none.c`.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-23
+
+Decision status: ACCEPTED. Decisions 1-6 are accepted as recommended, with the
+answers recorded under the open questions at the end. The code implements them
+in `src/core/commands.def`, `src/core/dispatch.c`, `src/core/app_runner.c` and
+`src/core/app_cmd_none.c`.
 
 ## The question
 
 The `application-sdk` row named application-defined wire commands as a
-follow-up ([architecture.md](architecture.md#what-it-does-not-do)), now
-decided here.
-Before this decision an application could read its configuration region and report its 32
-bytes of evidence, but a host could not ask it anything. The first application,
+follow-up ([architecture.md](architecture.md#what-it-does-not-do)), decided
+here. Without them an application can read its configuration region and report
+its 32 bytes of evidence, but a host cannot ask it anything. The first application,
 the secure BMC, needs that: power control and sensor reads are its own
 operations, not the firmware's.
 
@@ -126,8 +124,8 @@ The alternative, `TFW_ERR_UNKNOWN_CMD` for an unknown `app_op` too, loses the
 first distinction. A host would need `APP_INFO` to learn whether the image or
 the application lacks the command.
 
-`TFW_ERR_BAD_STATE` (19) was the refusal of a command in the wrong OTA state.
-This widens it to the wrong state of the OTA session or of the application
+`TFW_ERR_BAD_STATE` (19) is the refusal of a command in the wrong OTA state.
+This decision widens it to the wrong state of the OTA session or of the application
 (`include/tfw/status.h`). Its number and its existing meaning stay. The alternative is a new code, 20, for the application's
 state alone (open question 5).
 
@@ -167,17 +165,18 @@ read-only sub-ops, such as a sensor read, cost a challenge round.
 a decision about what the network may ask for (`tfw_link_eth_allows()` in
 `src/proto/link_eth.h`).
 The OTA ADR took the same decision for `OTA_INFO`, which stays off the list;
-`OTA_ACTIVATE` and `OTA_CONFIRM` are on it now, by a later owner ruling. The BMC on the ESP32-P4 speaks only Ethernet, so for it this
-leaves the commands unreachable until the owner rules (open question 2).
+`OTA_ACTIVATE` and `OTA_CONFIRM` are on it. The BMC on the ESP32-P4 speaks
+only Ethernet, so for it this leaves the commands unreachable; open question 2
+keeps `APP_CMD` serial only.
 
 ### 7. Host side and vectors
 
-`sdk/go` gains `CmdAppCmd = 0x07` and
+`sdk/go` has `CmdAppCmd = 0x07` and
 `(*Device).AppCommand(ctx, op uint8, args []byte) ([]byte, error)`. It returns
 the reply bytes undecoded, because their shape is the application's. It
 refuses more than 63 bytes of `args` with an `*ArgRangeError` before
-anything is sent. `tfwctl` gains `app-cmd <op> [hex-args]`. The example
-application in `test/app/example/` gains one sub-op, and the literal vectors
+anything is sent. `tfwctl` has `app-cmd <op> [hex-args]`. The example
+application in `test/app/example/` has one sub-op, and the literal vectors
 `TFWV_APPCMD_*` in `testdata/vectors.h`, mirrored in `sdk/go/internal/vectors`,
 pin its request and reply, the `BAD_STATE` and `UNSUPPORTED` refusals and the
 `UNKNOWN_CMD` of an image with no application. No existing vector changes.
@@ -199,24 +198,23 @@ pin its request and reply, the `BAD_STATE` and `UNSUPPORTED` refusals and the
 ## Open questions for the owner
 
 1. Decision 1: one id with a sub-op byte (A), a block of ids (B), or a wider
-   OP (C)? Recommended: A, at `0x07`. **Answered (owner ruling 1243):**
+   OP (C)? Recommended: A, at `0x07`. **Answered:**
    A, at `0x07`.
 2. Decision 6: is `APP_CMD` admitted over Ethernet? If it is, it is admitted
    for every application, or per application by a second `app.mk` knob that
    links one of two `.c` files. The BMC needs it on the network.
-   **Answered (owner ruling 1243):** serial only; `APP_CMD` is not on the
+   **Answered:** serial only; `APP_CMD` is not on the
    Ethernet allow-list.
 3. Decision 5: does the application decide per sub-op (b), or is every
-   `APP_CMD` gated on the element tier (c)? Recommended: b. **Answered
-   (owner ruling 1243):** b, through `tfw_app_session_ok()`.
+   `APP_CMD` gated on the element tier (c)? Recommended: b. **Answered:** b, through `tfw_app_session_ok()`.
 4. Should the device answer a `0x7F` request at all? It answers with OP
    `0xFF`, which reads as an event. Ignoring it, as it ignores a request with
    the response bit set, would be a wire change with a vector. **Open:**
-   ruling 1243 does not decide it; the device's answer to `0x7F` is
+   not decided; the device's answer to `0x7F` is
    unchanged.
 5. Decision 3: does a stopped or failed application answer
    `TFW_ERR_BAD_STATE` (19, widened), or a new status code (20)? Recommended:
-   19. **Answered (owner ruling 1243):** `TFW_ERR_BAD_STATE` (19), its
+   19. **Answered:** `TFW_ERR_BAD_STATE` (19), its
    comment widened; no new code.
 
 The pin reservation, the row's other proposed follow-up, is a separate

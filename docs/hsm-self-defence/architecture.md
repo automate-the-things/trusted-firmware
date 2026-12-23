@@ -1,20 +1,17 @@
 # HSM self-defence: architecture
 
-> **Status: in part on main; the row is future** · Issue: [#50](../../../../issues/50) · SPEC row:
-> `hsm-self-defence` (future) · Scope: trusted-firmware (the M7 enforcement
-> and the signature check); go-xkms, go-trusted-platform, trusted-imx95 and
-> NXP (seams only) · Last verified: 2026-12-23
->
-> On main: the SUIT reader for the tenant key, the payload reader and the
-> decision engine on the host (`make host-test`); the engine and its loop in
-> the mps2-an505 QEMU image (`make integration-test-cortex-m`); the channel
-> commands `0x76`–`0x7A` and `0x7C` on the host and in tfwsim
-> (`make sdk-test`); the i.MX 95 port on the host and in the frdm-imx95-m7
-> `soft:HSM=1` CI build, never loaded on the board. Every requirement is in
-> section 1a; its state on main is in
-> [engineering.md, Requirements](engineering.md#requirements). The policy format is decided in
-> [`adr-response-policy-format.md`](adr-response-policy-format.md), the tests
-> are in [`engineering.md`](engineering.md).
+> **Status: NORMATIVE** · Scope: trusted-firmware, the M7 enforcement and the signature check of SPEC row `hsm-self-defence` ([#50](../../../../issues/50)); go-xkms, go-trusted-platform, trusted-imx95 and NXP at the seams only · Last verified: 2026-12-23
+
+Row status: in progress. On main: the SUIT reader for the tenant key, the payload reader and the
+decision engine on the host (`make host-test`); the engine and its loop in
+the mps2-an505 QEMU image (`make integration-test-cortex-m`); the channel
+commands `0x76`–`0x7A` and `0x7C` on the host and in tfwsim
+(`make sdk-test`); the i.MX 95 port on the host and in the frdm-imx95-m7
+`soft:HSM=1` CI build, never loaded on the board. Every requirement is in
+section 1a; its state on main is in
+[engineering.md, Requirements](engineering.md#requirements). The policy format is decided in
+[`adr-response-policy-format.md`](adr-response-policy-format.md), the tests
+are in [`engineering.md`](engineering.md).
 
 ## Sources and how they are cited
 
@@ -26,16 +23,15 @@ document and section.
   (#14, "ref ADR" below); [`adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)
   (#15, "trust ADR"); [`../ota/adr-ota-image-format-and-trust.md`](../ota/adr-ota-image-format-and-trust.md)
   decision 12 ("OTA ADR d12"); `docs/reference/`.
-- **NXP, what section 8 was answered from:** RM00284 Rev. 4.5 (questions 4,
-  5, 6, 12 and 17) and UM12527 Rev. 1.0 (questions 1, 10 and 11), both read
-  under #50 and listed in the next bullet; a row in sections 1a, 2 and 3 that
-  is still open names the section 8 question that holds it. Facts checked
-  under #52 are cited **via OTA ADR d12**, and question 18 records their
-  re-check against RM00284. AN14471 was not read: OTA ADR d12 records that it
-  covers the i.MX RT1170, not the i.MX 95, so nothing is cited from it. The
-  CST was not read either (question 18); it signs AHAB containers, which are
-  trusted-imx95's.
-- **NXP, read for section 8 under #50 (not copied):** *EdgeLock Enclave
+- **NXP, what section 8 is answered from:** RM00284 Rev. 4.5 (questions 4,
+  5, 6, 12 and 17) and UM12527 Rev. 1.0 (questions 1, 10 and 11), listed in
+  the next bullet; a row in sections 1a, 2 and 3 that is still open names the
+  section 8 question that holds it. Facts from the OTA ADR are cited **via OTA
+  ADR d12**, and question 18 records their check against RM00284. AN14471
+  covers the i.MX RT1170, not the i.MX 95 (OTA ADR d12), so nothing is cited
+  from it. The CST is not cited (question 18); it signs AHAB containers, which
+  are trusted-imx95's.
+- **NXP, read for section 8 (not copied):** *EdgeLock Enclave
   Hardware Security Module API*, RM00284 Rev. 4.5,
   <https://www.nxp.com/docs/en/reference-manual/RM00284.pdf>;
   *FRDM-IMX95-PRO Board User Manual*, UM12527 Rev. 1.0,
@@ -246,7 +242,7 @@ verified policy *P*, or none.
   never wipes on its own.
 - **R6.** Lockdown is latched until reset; nothing lowers it.
 - **R7.** Every refusal from `tfw_hsm_load` is refused and counted, and the
-  previous policy stays (owner ruling 1234): an envelope that fails
+  previous policy stays: an envelope that fails
   verification, a set below the floor or one the reader refuses, a script the
   current set does not name, a named script that does not read, and a script
   past the last slot (`TFW_ERR_NO_SLOT`). Before `tfw_hsm_load` runs, the
@@ -327,7 +323,7 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
    (§3.22.3.2, p99); how the per-store session count (§3.22.2.3, p98) fits
    one service per store; whether a second opener is refused while the A55
    holds the service. IMX95SRM.
-   **Owner (ruling 1873, item 459; #50 plan question 5):** not yet. A4 (key
+   **Answered (#50 plan question 5):** not yet. A4 (key
    deletion) answers "unsupported" until go-xkms defines the seam; on the
    board A4 answers `TFW_ERR_UNSUPPORTED` and sends nothing.
 5. **The deletion call, and the strict operation that makes a wipe durable.**
@@ -341,7 +337,7 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
    flags selects it, and its strict flag has no description (§3.2 macro
    list, p8–9). Wiping a whole store needs a signed reprovisioning message
    (§3.22.1, p98; §3.22.5.3, p100) whose format RM00284 does not give.
-   **Owner (ruling 1873, item 459; #50 plan question 5):** not yet. A4
+   **Answered (#50 plan question 5):** not yet. A4
    answers "unsupported" until go-xkms defines the seam (store id, nonce, key
    ids or groups); the key-group delete still waits on an NXP source for its
    request.
@@ -358,7 +354,7 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
 8. **Whether the configuration stops the A55 halting, resetting or writing the
    M7 or its TCM.** IMX95RM (TRDC chapter), the System Manager interface
    document, trusted-imx95 (trust ADR open question 7).
-   **Owner (ruling 1873, item 459; #50 plan question 7):** yes. The M7 is
+   **Answered (#50 plan question 7):** yes. The M7 is
    closed to the A55 outside development; remoteproc is development-only.
    How the configuration does it stays with IMX95RM and trusted-imx95.
 9. **The A55–M7 channel:** which messaging unit and shared memory, and who
@@ -414,12 +410,12 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
     messaging unit (question 3). **Open:** the signing key, its certificate
     chain and the `info_buf` layout; nothing in it hashes the OEM or A55
     image, and "installed FW" is not defined further. IMX95RM.
-18. **The trusted-imx95 references themselves:** the CST was not read for
-    this page. The "via OTA ADR d12" citations were re-checked under #50
-    against RM00284 Rev. 4.5: §2.4 (fuller in §2.4.2), §3.12, §3.13 and
-    §3.22.1 (p98) are confirmed; §3.8 did not support the claim cited for it
-    and question 12 is corrected.
+18. **The trusted-imx95 references themselves:** the CST is not cited by
+    this page. The "via OTA ADR d12" citations hold against RM00284 Rev. 4.5
+    for §2.4 (fuller in §2.4.2), §3.12, §3.13 and §3.22.1 (p98); §3.8 does
+    not support the claim once cited for it, and question 12 does not rest
+    on it.
 19. **The name of go-xkms's seam row for this one.** go-xkms's SPEC.
-    **Owner (ruling 1873, item 459; #50 plan question 5):** not yet. A4
+    **Answered (#50 plan question 5):** not yet. A4
     answers "unsupported" until go-xkms defines the seam; filing the seam
     issue in go-xkms is the coordinator's.
