@@ -1,6 +1,6 @@
 # AVR Device Backend — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-10-20
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## Transports
@@ -46,9 +46,9 @@ err := goxkms.AutoInitialize(&goxkms.AutoConfig{
 })
 ```
 
-The `init` panics if the name `tfw` is already registered. `RegisterAVRBackend`
-is exported, but `init` has already called it; a second call returns an error
-satisfying `errors.Is(err, types.ErrBackendTypeRegistered)`. A value of the wrong
+The `init` registers both `tfw` and `avr` and panics if either name is already
+registered. `RegisterAVRBackend` and `RegisterAVRLegacyBackend` are exported, but
+`init` has already called them; a second call returns an error satisfying `errors.Is(err, types.ErrBackendTypeRegistered)`. A value of the wrong
 type under either key fails with `ErrInvalidFactoryConfig`, and a missing device
 with `ErrNilDevice`.
 
@@ -62,7 +62,7 @@ import (
     "github.com/jeremyhahn/go-xkms/pkg/types"
 )
 
-port, err := serialport.Open("/dev/ttyUSB0", 115200)   // the caller's link
+port, err := serialport.Open("<port>", 115200)   // the caller's link
 if err != nil {
     return err
 }
@@ -155,7 +155,8 @@ other than SHA-256 or a digest that is not 32 bytes returns
 `ErrSigningUnsupported` before the device is asked; any other digest returns
 `ErrPossessionMismatch`. `PossessionSigner` returns `ErrInvalidAttestation` for
 a nil `att` or one without a certificate, a key that is not P-256, or a nonce
-that is not `tfw.AliasNonceLen` bytes; a well-formed attestation this backend
+that is not `tfw.AliasNonceLen` bytes, and `ErrUnsupportedByDevice` for a device
+whose CAPS lists no `ATTEST_CSR`; a well-formed attestation this backend
 did not produce is accepted there and fails at `Sign` with
 `ErrPossessionMismatch`.
 
