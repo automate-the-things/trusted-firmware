@@ -1,9 +1,10 @@
 # Per-layer device evidence — Engineering
 
-> **Status: DRAFT** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 
-SPEC row `manifest-device-layers` (status `planned`): the device's evidence,
+Issue: #1555. Conflicts with this document are defects. Fix them here first.
+
+SPEC row `manifest-device-layers` (status `in progress`): the device's evidence,
 the UCCS claims set the alias mint emits, names each measured layer of the
 device (the boot stage, the firmware, the application, and any further layer
 the board has) with its measurement, and the type of the device's hardware
@@ -121,5 +122,3 @@ test file.
   (MCUboot/TF-M, ESP-IDF, AHAB) owns it.
 - **Further layers** (requirement 5).
 - **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1`, ESP-IDF and `HSM=1`.
-
-The last slice is the one that flips the SPEC row to `shipped`.

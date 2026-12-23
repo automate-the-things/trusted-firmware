@@ -188,7 +188,7 @@ than the SDK's own 10-second default.
 
 The backend's type, and its keys' store type, is `"tfw"` (`avr.BackendType`,
 re-exported as `xkms.AVRBackendType`), the name this adapter registers with
-go-xkms. go-xkms no longer has a type of its own for this device: consumers name
+go-xkms. go-xkms has no type of its own for this device: consumers name
 the registered `tfw`, and a Key ID reads `tfw:...`. The adapter also registers
 `"avr"` (`avr.LegacyBackendType`, `xkms.AVRLegacyBackendType`, built by
 `avr.NewLegacyKeyProvider`), so a configuration naming `BackendConfigs["avr"]`

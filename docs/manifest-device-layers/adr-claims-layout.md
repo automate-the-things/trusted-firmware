@@ -1,18 +1,16 @@
 # ADR: per-layer evidence on EAT, CoRIM and CoSWID
 
-> **Status: ACCEPTED** (owner ruling 2040, 2026-12-17) · Row: `manifest-device-layers` (#1555) · Scope:
-> trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) ·
-> Last verified: 2026-12-23
->
-> Redone per owner ruling 1978 (2026-12-12): the earlier draft's home-made
-> "claims-set version 3" is withdrawn. Evidence is EAT (RFC 9711, a CBOR
-> claims set on the device); reference values and endorsements are CoRIM
-> (IETF RATS); firmware baseline manifests are TCG RIM / CoSWID (RFC 9393);
-> verification results are EAR; build provenance is in-toto / SLSA.
->
-> The owner accepted decisions 2, 3 and 4 and closed open points 6 and 7 in
-> owner ruling 2040 (2026-12-17). Decision 1 (the profile identifier) and the
-> go-xkms questions 1-5 stay open in go-xkms#2933.
+> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) · Last verified: 2026-12-23
+
+Decision: **ACCEPTED** (owner ruling 2040) for decisions 2, 3 and 4 and open
+points 6 and 7. Decision 1 (the profile identifier) and the go-xkms questions
+1-5 are open in go-xkms#2933. Row: `manifest-device-layers` (#1555).
+
+The formats are fixed by owner ruling 1978, and a home-made claims-set format
+is rejected: evidence is EAT (RFC 9711, a CBOR claims set on the device);
+reference values and endorsements are CoRIM (IETF RATS); firmware baseline
+manifests are TCG RIM / CoSWID (RFC 9393); verification results are EAR;
+build provenance is in-toto / SLSA.
 
 ## The question
 
@@ -45,7 +43,7 @@ COSE_Sign1 CWT; this device's claims set is an unsigned claims set carried
 inside its DICE alias certificate (extension `tcg-dice-UCCS-evidence`,
 2.23.133.5.4.6) and signed by that certificate, and the profile does not fix
 the measurement format or the layer names the Verifier must appraise. The
-URI version 2 sends today (below) names a profile nobody published.
+URI version 2 sends (below) names a profile nobody published.
 
 Recommended: the device declares the profile go-xkms publishes for this
 device family in answer to go-xkms#2933, written to the checklist of RFC
@@ -65,7 +63,7 @@ identifier pending go-xkms#2933.
 Decided (owner ruling 2040): **measurements** (key 273, RFC 9711 section 4.2.16) carries one
 `measurements-format` entry, `[258, bstr .cbor concise-swid-tag]`, where 258
 is `application/swid+cbor` in the CoAP Content-Formats registry: the shape
-shipped today. The CoSWID (RFC 9393 `concise-swid-tag`) keeps its required
+versions 1 and 2 already send. The CoSWID (RFC 9393 `concise-swid-tag`) keeps its required
 items, `tag-id` (0), `tag-version` (12), `software-name` (1) and `entity`
 (2) with `role` (33) `tag-creator`, adds `software-version` (13), the
 image's version as text, which RFC 9393 section 2.3 requires of a tag that
@@ -109,7 +107,7 @@ boot stage, only where it hands a measurement over, slice 5), `"fw"`,
 `"ta"` (OP-TEE TA). No registry names firmware layers, so the names are
 fixed in the go-xkms profile (decision 1), and the reference CoSWID uses the
 same names. `"app"` means the application only: never the firmware's hash
-(the fallback version 1 and 2 ship is withdrawn, see the inventory).
+(the fallback of versions 1 and 2 does not carry over; see the inventory below).
 
 The layer set is a per-image constant (firmware always; application when
 the image links one; the others where the board has them), so each image's
@@ -147,8 +145,7 @@ states debug status, which the firmware cannot read truthfully on every
 platform (AVR fuses, for one). Either can be added later at 4 to 6 bytes.
 
 No private-use claim is needed: oemid and hwmodel place the root, and the
-tier lives at the Verifier side in a CoRIM endorsement. The earlier draft's
-private-use tier claim is withdrawn.
+tier lives at the Verifier side in a CoRIM endorsement.
 
 Alternatives:
 
@@ -187,9 +184,8 @@ On `TFW_FEATURE_HSM` images submods (266) adds 43 bytes (key 3 + map 1 +
 `"a6"` 3 + Detached Submodule Digest 36): 366. The version-3 encoder writes
 it between hwmodel (259) and measurements (273), in key order; its `fw`+`app`
 HSM set is 263 bytes (`TFWV_UCCS_V3_FW_APP_HSM`). With an OID profile (about 14
-bytes) the 3-layer set is 279: still over. The PEN oemid (6 bytes) saves 14
-bytes against the 16 random bytes (20) an earlier draft of this ruling
-named. Even the
+bytes) the 3-layer set is 279: still over. The PEN oemid (6 bytes) is 14
+bytes shorter than the rejected 16-byte random oemid (20). Even the
 measurements claim and the freshness claims alone (1 + 35 + 21 + 190 = 247)
 leave 8 bytes for the profile.
 
