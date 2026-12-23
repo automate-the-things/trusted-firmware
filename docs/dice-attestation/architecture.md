@@ -215,8 +215,7 @@ unprovisioned platform block, a stock bootloader, or no bootloader at all.
 
 The crypto providers' own CDI derivation is a SEPARATE concern from
 `FWHash`. `src/crypto/soft/provider.c` takes `tfw_boot_handoff_take_cdi()` — the real
-`HMAC(UDS, the measurement tfw-boot verified)` — falling back to its own
-UDS-plus-placeholder derivation only when no valid handoff exists. The
+`HMAC(UDS, the measurement tfw-boot verified)` — and with no valid handoff it has no UDS on a device (`src/crypto/soft/uds_flash.c`), stays unprovisioned, and `ATTEST` answers `TFW_ERR_NOT_PROVISIONED`. The
 element tier never signs with the CDI (see "The DeviceID/Alias split" above),
 so it only zeroizes it; see `engineering.md`'s invariants.
 
@@ -394,8 +393,7 @@ sign under a wrong key: the drain clears only the CDI, the handoff's tier
 stays readable (`tfw_boot_handoff_take_cdi` and `tfw_boot_handoff_tier` in
 `src/core/handoff.c`), so the soft provider either
 finds a handoff naming its own tier with no CDI left and stays unprovisioned,
-finds one naming the element and refuses it, or finds none and derives from
-its own UDS (the soft provider's `tfw_crypto_init`).
+finds one naming the element and refuses it, or finds none and, having no UDS of its own, stays unprovisioned (the soft provider's `tfw_crypto_init`).
 
 **The evidence states the tier.** `SYS_INFO` writes `tfw_crypto_tier()`
 (`src/caps/sys.c`), which the dispatch answers from the chosen provider:

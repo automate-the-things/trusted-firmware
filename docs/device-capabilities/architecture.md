@@ -109,8 +109,7 @@ two places here, and both refuse rather than weaken the primitive:
 
 Lock bits do not help: they stop an external programmer, not application
 code, and this firmware **is** the application, so the check has to live
-here or it does not exist. Full attestation-boundary detail, including why
-reads of the EEPROM region are allowed: `../dice-attestation/architecture.md`.
+here or it does not exist. On a build that has an operator session, a read of the bootloader's EEPROM region needs that session, otherwise it answers `TFW_ERR_AUTH_REQUIRED`. Full attestation-boundary detail: `../dice-attestation/architecture.md`.
 
 ## The board descriptor and the boards
 

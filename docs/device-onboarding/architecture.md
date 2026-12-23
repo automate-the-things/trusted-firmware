@@ -63,6 +63,7 @@ here.
 | 12 | go-trusted-platform's, go-quicbaas's and go-xkms's SPECs name the same seam | the three other projects | theirs; not checkable from this repository | none | none |
 | 13 | T3 (the ATmega328P enrols) waits on the owner | the owner | open: the 328P's profile leaves `ATTEST_CSR` out | `boards/atmega328p/profile.mk` (the flash budget), `boards/atmega328p/board_profile.h` (`TFW_FEATURE_ATTEST_CSR 0`) | none until the owner chooses |
 | 14 | T4 (the ATECC608C slot map) waits on the owner | the owner | open: `tfwprov --commit` refuses the pre-locked part | `sdk/go/cmd/tfwprov/template.go`; [slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md) | `sdk/go/cmd/tfwprov/template_test.go` (the current map only) |
+| 15 | T2: `tfwctl netcfg set` and `get` write and read the network configuration | this | met | `sdk/go/cmd/tfwctl/netcfg.go` | `TestE2ENetcfgSetPointsTheDeviceAtTheWrittenEndpoint` in `sdk/go/cmd/tfwctl/e2e_netcfg_test.go` |
 
 ### Remaining slices
 
@@ -102,7 +103,7 @@ here.
    project.
 6. **Enrolment on the bench over Ethernet.** `make hw-enroll`
    (`TestHardwareEnrollment`, `xkms/e2e/hw_enroll_test.go`) over TCP through a
-   W5500 board, recorded in
+   W5100 or W5500 board, recorded in
    [hardware enrollment](../development/hardware-enrollment.md). Needs
    hardware.
 7. **Owner question 1: the composition root.** Which repository's binary
