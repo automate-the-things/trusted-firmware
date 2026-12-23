@@ -116,7 +116,7 @@ for a new board or a new image key is its own procedure,
 
 Each "row 536" line is the run of row 536 on the bench HIL-0 image: `make esp32-build
 BOARD=esp32p4-poe CRYPTO=none` with `sdkconfig.hil0` and a static-address
-overlay, built from commit `50d9ddb7`, sealed `trusted-firmware.bin` SHA-256
+overlay, sealed `trusted-firmware.bin` SHA-256
 `ba46a004da85c8d0be6065b29a7adf5cbb07ed74512dcd59f1dbbab1f2edab6a`, measured
 by layer 0 as `649e1db9…8f6c10c`. The build's `sdkconfig` has
 `CONFIG_SECURE_BOOT` and `CONFIG_SECURE_FLASH_ENC_ENABLED` not set. Each row is
@@ -132,13 +132,13 @@ only, before and after the I2C, SPI, pin and PWM rows: both files have SHA-256
 for byte the same, so the list of differing lines is empty. Comparing the 237
 lines left after removing the MAC, chip-ID/unique-ID and key-block lines
 (left out here because they identify the device or its keys) also gives no
-difference. Each "hw-564a" line is the run of lane hw-564a below.
+difference. Each "#564" line is the soft-tier run below.
 
 | SPEC row | Feature | Result | Evidence |
 |---|---|---|---|
 | esp32-p4 | boot, layer 0, Ethernet link | verified (row 536) | console: `tfw-l0: app at 0x20000 verified`, `tfw-eth: link up … wire on tcp/21574` |
 | esp32-p4 | wire over the P4's EMAC (board as server) | verified (row 536) | rows `Ping`, `PingAfterAMalformedBurst`, `Sys` (after a fresh boot) pass over TCP |
-| esp32-p4 | Ethernet DHCP lease | verified (#539, hw-568h) on the DHCP image, written to the app partition only ("The DHCP image" below): `tfw-eth: link up, address <a dev-VLAN lease>, wire on tcp/21574`, after the got-IP event 4.5 s after `ethernet attached to netif`, the gateway in the lease's own subnet; the image has `CONFIG_TFW_ETH_STATIC_IP` not set, so DHCP is its only address path | an app sealed with a layer-0 image key other than the one the board's bootloader holds is refused: `Signature Check Failed` and `tfw-l0: app at 0x20000 refused by the trailer gate (status 14): no CDI`, then `no app passed the gate` and a reset loop (#539, `make esp32-build` with the HIL-0 overlay only, the sealed app written to `ota_0` alone). Such an app boots only with the bootloader and table from its own build: [`esp32p4-provisioning.md`](esp32p4-provisioning.md). MAC recorded in the bench record |
+| esp32-p4 | Ethernet DHCP lease | verified (#539) on the DHCP image, written to the app partition only ("The DHCP image" below): `tfw-eth: link up, address <a dev-VLAN lease>, wire on tcp/21574`, after the got-IP event 4.5 s after `ethernet attached to netif`, the gateway in the lease's own subnet; the image has `CONFIG_TFW_ETH_STATIC_IP` not set, so DHCP is its only address path | an app sealed with a layer-0 image key other than the one the board's bootloader holds is refused: `Signature Check Failed` and `tfw-l0: app at 0x20000 refused by the trailer gate (status 14): no CDI`, then `no app passed the gate` and a reset loop (#539, `make esp32-build` with the HIL-0 overlay only, the sealed app written to `ota_0` alone). Such an app boots only with the bootloader and table from its own build: [`esp32p4-provisioning.md`](esp32p4-provisioning.md). MAC recorded in the bench record |
 | esp32-p4 | tfw-wire over TCP | verified (#539) | `make hw-test BOARD=esp32p4-poe PORT=tcp:<board>:21574 HW_TEST_RUN='^TestFirmwareCaps$'` passes (`--- PASS: TestFirmwareCaps`): CAPS read over TCP from the bench host. `HW_TEST_RUN='CAPS'` matches no test (`no tests to run`), so the row names the test |
 | esp32-p4 | GPIO | verified (row 536) | rows `Write`, `Timer` pass (GPIO32/33) |
 | esp32-p4 | ADC (ADC1) | fails: not measured | row `Analog` passes on GPIO20, ADC1 channel 4, but it only decodes Raw and never asserts it against a known input, so a constant result or a wrong channel passes it too; needs known input voltages on the ADC1 pins with the results recorded within tolerance; channels 0–3 (GPIO16–19) are the C6's SDIO and not in the table; issue to file |
@@ -146,18 +146,18 @@ difference. Each "hw-564a" line is the run of lane hw-564a below.
 | esp32-p4 | SPI (46/47/48) | fails: no target on the bus | row `SPIConfig` passes, but it only records the configuration: `hal_bus.c` creates the SPI driver on the first transfer, and none was recorded; needs an SPI target or a MOSI-MISO loopback on GPIO 46/47/48, issue #569 |
 | esp32-p4 | 1-Wire, pulse-in | fails: not measured | rows `OneWire` and `PulseIn` (one row, `OneWireAndPulseIn`, in the runs below) pass, but they do not check the presence value and only see pulse-in time out on a silent pin, so a detector that always answers "absent" and a receiver that never captures an edge pass too; needs a 1-Wire device on the pin answering presence, and a known pulse on the pulse-in pin measured within tolerance; issue to file |
 | esp32-p4 | refusals of families CAPS lacks | verified (row 536) | rows `RefusesTheAuthSessionItsCapsLacks`, `RefusesAttestCSRItsCapsLacks` pass |
-| esp32-p4 | PWM (LEDC 0–3) | fails: not measured on the board | rows `Pin`, `PWM` pass (#547 over `PORT=tcp:<board>:21574`, hw-564a) with the board facts `pwmPin` (GPIO2, LEDC0), `noLED` and no tick pin; the board has no LED on the header, so pin 11, GPIO32, is digital with no led flag (#574). Row `PWM` times GPIO2 as row `Tone` times its pin: duty 128 at `PWM_HZ` (1 kHz) captured by `PULSE_CAPTURE` on the same pin, the period within 5% and the high time within 5% of the period of 128/255 (`pwmCaptureFits`); that timing has not run on the board, and LEDC channels 1, 2 and 3 are never driven; needs duty and frequency measured on each LEDC channel's pin within tolerance; issue to file |
-| esp32-p4 | tone (GPIO6) | verified (#548, hw-561b) | row `Tone` on the image built from commit `2195e2cf`, sealed `trusted-firmware.bin` SHA-256 `20a73898aad8f209cbbad23ef60ea6c4f41eb8e483a5081a51d8240897b923fe` ("Run hw-561b" below), whose capture loops back the pin LEDC owns after NOTONE too, so the silence capture keeps the pad's output and reads what LEDC drives: 1 kHz on pin 4 read back with `pulse-capture` on the same pin as `1000.0 Hz measured over 28 half periods, 1000 Hz asked` (within 5%); after `notone`, 0 edges: the 4-edge, 20 ms capture answers TIMEOUT. The run on `6c6a3dfb` captured after NOTONE with the pad's output off, so its silence proves nothing |
-| esp32-p4 | EEPROM (`tfw_eeprom`) | verified (hw-564a; #539) | row `EEPROM` passes on the soft-tier image (hw-564a) and on the `CRYPTO=none` image ("The DHCP image" below); on the none tier the row expects the reserved read answered, as `tfw_auth_gate` gives it (#575) |
-| esp32-p4 | CAPS, I2C_CONFIG | verified (hw-564a; #539) | rows `Caps`, `I2CConfig` pass on the soft-tier image (hw-564a); on the `CRYPTO=none` image row `Caps` passes ("tfw-wire over TCP" above); the rows hold none-tier facts (CAPS reports no algorithm, I2C_CONFIG applies the clock) and are in this board's row list (#576) |
-| esp32-p4 | ATTEST unprovisioned | verified (hw-564a) | row `AttestRefusedUnprovisioned` passes on the soft-tier image; a none-tier board answers UNSUPPORTED (`0x7`), as "Building and HIL-0" says a tier with no UDS does, and on a none-tier image the row wants UNSUPPORTED (`attestRefusal`, `sdk/go/cmd/tfwctl/e2e_rows_test.go`) |
+| esp32-p4 | PWM (LEDC 0–3) | fails: not measured on the board | rows `Pin`, `PWM` pass (#547 over `PORT=tcp:<board>:21574`, #564) with the board facts `pwmPin` (GPIO2, LEDC0), `noLED` and no tick pin; the board has no LED on the header, so pin 11, GPIO32, is digital with no led flag (#574). Row `PWM` times GPIO2 as row `Tone` times its pin: duty 128 at `PWM_HZ` (1 kHz) captured by `PULSE_CAPTURE` on the same pin, the period within 5% and the high time within 5% of the period of 128/255 (`pwmCaptureFits`); that timing has not run on the board, and LEDC channels 1, 2 and 3 are never driven; needs duty and frequency measured on each LEDC channel's pin within tolerance; issue to file |
+| esp32-p4 | tone (GPIO6) | verified (#548) | row `Tone` on the image, sealed `trusted-firmware.bin` SHA-256 `20a73898aad8f209cbbad23ef60ea6c4f41eb8e483a5081a51d8240897b923fe` ("Run hw-561b" below), whose capture loops back the pin LEDC owns after NOTONE too, so the silence capture keeps the pad's output and reads what LEDC drives: 1 kHz on pin 4 read back with `pulse-capture` on the same pin as `1000.0 Hz measured over 28 half periods, 1000 Hz asked` (within 5%); after `notone`, 0 edges: the 4-edge, 20 ms capture answers TIMEOUT. The run on `6c6a3dfb` captured after NOTONE with the pad's output off, so its silence proves nothing |
+| esp32-p4 | EEPROM (`tfw_eeprom`) | verified (#564, #539) | row `EEPROM` passes on the soft-tier image (#564) and on the `CRYPTO=none` image ("The DHCP image" below); on the none tier the row expects the reserved read answered, as `tfw_auth_gate` gives it (#575) |
+| esp32-p4 | CAPS, I2C_CONFIG | verified (#564, #539) | rows `Caps`, `I2CConfig` pass on the soft-tier image (#564); on the `CRYPTO=none` image row `Caps` passes ("tfw-wire over TCP" above); the rows hold none-tier facts (CAPS reports no algorithm, I2C_CONFIG applies the clock) and are in this board's row list (#576) |
+| esp32-p4 | ATTEST unprovisioned | verified (#564) | row `AttestRefusedUnprovisioned` passes on the soft-tier image; a none-tier board answers UNSUPPORTED (`0x7`), as "Building and HIL-0" says a tier with no UDS does, and on a none-tier image the row wants UNSUPPORTED (`attestRefusal`, `sdk/go/cmd/tfwctl/e2e_rows_test.go`) |
 | esp32-p4 | boot event after a reset | verified with `HW_RESET` (#583); fails with `RESET_PORT` | with `HW_RESET`, row `PingDeliversTheBootEventWithNoBootWait` passes three of three ("The DHCP image" below). In hw-564a, the reset by `RESET_PORT` (EN by RTS) between rows: rows `PingAfterAMalformedBurst` and `Sys` (power-on reset cause, zero sticky framing counters) pass; row `PingDeliversTheBootEventWithNoBootWait` fails, `Condition never satisfied` after 5 s: no BOOT event reached the wire within the row's wait after the reset, while the console shows the link coming up about 4.2 s after reset and the DHCP lease after it |
 | esp32-p4 | CLI CAPS through the port | not re-run | row `ElementWithoutTheCapsBitIsRefusedAsUnsupported` hung in the row 536 run; the test's wrapper keeps the TCP read deadline and waits for no BOOT; needs a hardware re-run |
 | esp32-p4 | wire over Ethernet, board dials (`HW_ETH`) | not run | the `TestEthernet*` rows listen for the board's dial; the run's host was not on the development VLAN; issue to file |
-| esp32-p4, ota | OTA write (OTA_STAGE over the wire) | verified (hw-564a) with the sealed image; row fails | by hand, `tfwctl ota-stage --activate` over the board's wire port (a Unix socket piped to its TCP port; the CLI's `tcp://` form listens for a dialling board): the sealed image, 532480 bytes, `complete, 532480 bytes received`, three times, the last two into each slot; `esp_ota_end` takes it. Row `OTAAuthLetsTheCommandPastTheGate`, `HW_TEST_RUN='OTA'`: fails at `ota-stage` with `crypto provider failed`, as in the row 536 run: the row stages its own ESP-IDF app image, which no image key seals, and `esp_ota_end` refuses it at the app signature check; the row needs the build's sealed image or its image key; a soft-tier row that stages the build's sealed image is tracked in #640 |
-| esp32-p4, ota | OTA activate gate on the soft tier | verified (hw-564a) | row `SoftTierOTAActivateWithoutOTAAuthIsAuthRequired` passes |
-| esp32-p4, ota | OTA_INFO | verified (hw-564a) by hand; row fails | `tfwctl ota-info 0` on the soft image: `slots 2, active 0`, flags `0x00` settled, `0x04` on trial, `0x01` after the fall-back, and the running image's measurement, the one layer 0 prints; row `OTAInfo` fails with `this row needs a secure-element-tier peer`: the row wants tier 2, the soft image reports tier 1, and the P4 has no element fitted; the row's tier requirement on a soft-tier board is tracked in #640 |
-| esp32-p4, ota | OTA trial, confirm, roll back | verified (hw-564a) by hand | soft tier, no operator session (`auth_session_none.c`). Authorizations: the image key's ES256 signature over OTA_ACTIVATE's and OTA_CONFIRM's Sig_structure for the trailer's measurement and version 1, made on the host. Roll back: stage and activate into `ota_1`; at the reset `tfw-l0: app at 0x620000 on trial, activate authorized`, then `verified`, and OTA_INFO flags `0x04`; a reset with no confirm boots `ota_0`: `tfw-l0: app at 0x20000 verified`, `Loaded app from partition at offset 0x20000`, flags `0x01`. Trial and confirm: stage and activate into `ota_1` again, the trial boot as before, `ota-confirm` answers `confirmed; settled at the next reset` and flags go `0x04` to `0x00`; the next reset boots `0x620000` with no trial line. The same into `ota_0`: trial at `0x20000`, confirmed, settled. Rows `OTAActivate`, `OTAConfirm` are skipped (`this row needs CAPS feature auth (0x4000)`, the element tier's session); no host row drives this lifecycle on the soft tier. The simulator rows `TestE2EOTA*` start simulators, not the board: they are no evidence for this line. The hw-test rows `TestFirmwareOTAActivate`/`TestFirmwareOTAConfirm` are not applicable on this soft-tier board (#563, option (c): "Record the OTA trial, confirm and roll back rows as not applicable on the ESP32-P4 soft tier in SPEC ota.") |
+| esp32-p4, ota | OTA write (OTA_STAGE over the wire) | verified (#564) with the sealed image; row fails | by hand, `tfwctl ota-stage --activate` over the board's wire port (a Unix socket piped to its TCP port; the CLI's `tcp://` form listens for a dialling board): the sealed image, 532480 bytes, `complete, 532480 bytes received`, three times, the last two into each slot; `esp_ota_end` takes it. Row `OTAAuthLetsTheCommandPastTheGate`, `HW_TEST_RUN='OTA'`: fails at `ota-stage` with `crypto provider failed`, as in the row 536 run: the row stages its own ESP-IDF app image, which no image key seals, and `esp_ota_end` refuses it at the app signature check; the row needs the build's sealed image or its image key; a soft-tier row that stages the build's sealed image is tracked in #640 |
+| esp32-p4, ota | OTA activate gate on the soft tier | verified (#564) | row `SoftTierOTAActivateWithoutOTAAuthIsAuthRequired` passes |
+| esp32-p4, ota | OTA_INFO | verified (#564) by hand; row fails | `tfwctl ota-info 0` on the soft image: `slots 2, active 0`, flags `0x00` settled, `0x04` on trial, `0x01` after the fall-back, and the running image's measurement, the one layer 0 prints; row `OTAInfo` fails with `this row needs a secure-element-tier peer`: the row wants tier 2, the soft image reports tier 1, and the P4 has no element fitted; the row's tier requirement on a soft-tier board is tracked in #640 |
+| esp32-p4, ota | OTA trial, confirm, roll back | verified (#564) by hand | soft tier, no operator session (`auth_session_none.c`). Authorizations: the image key's ES256 signature over OTA_ACTIVATE's and OTA_CONFIRM's Sig_structure for the trailer's measurement and version 1, made on the host. Roll back: stage and activate into `ota_1`; at the reset `tfw-l0: app at 0x620000 on trial, activate authorized`, then `verified`, and OTA_INFO flags `0x04`; a reset with no confirm boots `ota_0`: `tfw-l0: app at 0x20000 verified`, `Loaded app from partition at offset 0x20000`, flags `0x01`. Trial and confirm: stage and activate into `ota_1` again, the trial boot as before, `ota-confirm` answers `confirmed; settled at the next reset` and flags go `0x04` to `0x00`; the next reset boots `0x620000` with no trial line. The same into `ota_0`: trial at `0x20000`, confirmed, settled. Rows `OTAActivate`, `OTAConfirm` are skipped (`this row needs CAPS feature auth (0x4000)`, the element tier's session); no host row drives this lifecycle on the soft tier. The simulator rows `TestE2EOTA*` start simulators, not the board: they are no evidence for this line. The hw-test rows `TestFirmwareOTAActivate`/`TestFirmwareOTAConfirm` are not applicable on this soft-tier board (#563, option (c): "Record the OTA trial, confirm and roll back rows as not applicable on the ESP32-P4 soft tier in SPEC ota.") |
 | esp32-p4, ota | OTA on the `CRYPTO=none` image | not run | the `CRYPTO=none` image has no operator session, so every OTA row is out of its row list; needs an element- or soft-tier image signed with the board's key, the open owner question in #562 and #568 |
 | esp32-p4 | secure boot v2, flash encryption | owner | each burns eFuses |
 | esp32-p4 | UDS / HMAC DICE identity (`hmac-p256`) | owner | needs the UDS written to an eFuse key block |
@@ -173,12 +173,11 @@ unless the bench declares the jumper with `HW_SPI_LOOPBACK=1`:
 
 `make hw-test BOARD=esp32p4-poe PORT=<dev> HW_SPI_LOOPBACK=1 HW_TEST_RUN='^TestFirmwareSPILoopback$'`
 
-### Run of #561, commit `6c6a3dfb`
+### HIL-0 run (#561)
 
 The HIL-0 image of "Building and HIL-0": `make
 esp32-build BOARD=esp32p4-poe CRYPTO=none
-ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, built from the merge
-commit `6c6a3dfb`, sealed `trusted-firmware.bin` SHA-256
+ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, sealed `trusted-firmware.bin` SHA-256
 `3acc3f4a9520d3eddae87372b42c4db7e092409a560edd058f77fa885f8be341`, measured by
 layer 0 as `6be4c98a…0df590e6b2a73`. Only the app partition was written
 (`write-flash 0x20000`, `Hash of data verified.`); `espefuse summary` is
@@ -202,11 +201,11 @@ reset through `RESET_PORT`, which drives EN by RTS with IO0 high):
   not measured, as their lines say
 - `Tone`: verified, 1000.0 Hz over 28 half periods for 1000 Hz
 
-### Run hw-561b
+### Tone run (#548)
 
 The same build command (no static-address overlay; `CONFIG_SECURE_BOOT`,
 `CONFIG_SECURE_FLASH_ENC_ENABLED` and `CONFIG_TFW_ETH_STATIC_IP` not set),
-ESP-IDF v5.5.5, from commit `2195e2cf`, sealed with the image key of the
+ESP-IDF v5.5.5, sealed with the image key of the
 bootloader the board runs, sealed `trusted-firmware.bin` SHA-256
 `20a73898aad8f209cbbad23ef60ea6c4f41eb8e483a5081a51d8240897b923fe`. esptool
 v5.6.0 `write-flash 0x20000` alone over the CH343P console (USB id
@@ -233,13 +232,12 @@ UART>`, first with `HW_TEST_RUN='Tone'`, then the full list:
   verified (`--- PASS`; the rows that only decode or configure stay
   "not measured" in the matrix)
 
-### Run hw-564a
+### Soft-tier run (#564)
 
-The run of lane hw-564a (row 552, PR #564), on a soft-tier image: `make
+The soft-tier run (#564): `make
 esp32-build BOARD=esp32p4-poe CRYPTO=soft
 ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, no static-address
-overlay, built from commit `016b002e` (the merge of main `7553dea36`; the
-commit after it changes the plan only), sealed with the image key of the
+overlay, sealed with the image key of the
 board's layer-0 build. Sealed `trusted-firmware.bin` SHA-256
 `c206ed4ca28e12527e63aa87bc64c605880c68ac6d9afaa2d96764419282f7e3`, trailer
 version 1, measurement
@@ -259,15 +257,15 @@ lines above stand. In that run's `HW_TEST_RUN='OTA'` set, the simulator rows
 fail with their simulators not built and the `TestEthernet*` rows for want of
 `HW_ETH`: neither touches the board. `espefuse summary` before and after are
 identical. The board is left on this image in `ota_0`, confirmed. The
-full-image flash of commit `aa0d0bab` was provisioning, not evidence.
+full-image flash was provisioning, not evidence.
 
-### The DHCP image (hw-568h)
+### The DHCP image
 
 `make esp32-build BOARD=esp32p4-poe CRYPTO=none
 ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0` (no static-address
 overlay; the build's `sdkconfig` has `CONFIG_TFW_ETH_STATIC_IP`,
 `CONFIG_SECURE_BOOT` and `CONFIG_SECURE_FLASH_ENC_ENABLED` not set), ESP-IDF
-v5.5.5, built from commit `74be91a5` and sealed with the image key of the
+v5.5.5 and sealed with the image key of the
 bootloader the board already runs, sealed `trusted-firmware.bin` SHA-256
 `8ee12ea1b7d8290fe87e2d906a3fc8f5d9692ff1f22052da96f463d3ce42cc08`. Only the
 app partition was written: `ota_0` at 0x20000 (the build's partition table
@@ -298,7 +296,7 @@ presence and pulse-in no measured pulse; the BOOT event does not reach the
 wire within the row's wait after a `RESET_PORT` reset (it does with
 `HW_RESET`, #583); the board-dials Ethernet rows have not run; OTA write,
 trial, confirm and roll back pass on the board by hand with the sealed image
-(hw-564a), but the rows `OTAAuth` and `OTAInfo` fail on their own image and
+(#564), but the rows `OTAAuth` and `OTAInfo` fail on their own image and
 tier (#640), and the trial, confirm and roll back hw-test rows are not
 applicable on the soft tier (#563), so no host row for that
 lifecycle is owed; secure boot v2,
