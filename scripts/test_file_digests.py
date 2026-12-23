@@ -106,6 +106,28 @@ class DigestsTest(unittest.TestCase):
         self.assertEqual(want, file_digests.digests(["env", "--", tool] + flags))
         self.assertEqual([], file_digests.digests(["env", "--", prog, "--"] + flags))
 
+    def test_no_word_behind_a_wrapper_is_passed_over(self):
+        # Review #1705: a wrapper of another name passes its words on, so a
+        # word named objcopy there may be an option's argument and the option
+        # before it a real one; a "--" there may be the wrapper's own.
+        prog = self._file("objcopy", "names\n")
+        tool = self._file("wrap", "#!/bin/sh\n")
+        data = self._file("p.bin", "six")
+        want = (hashlib.sha256(b"six").hexdigest(), data)
+        names = (hashlib.sha256(b"names\n").hexdigest(), prog)
+        resp = self._file("r.rsp", "--add-section .x=%s" % data)
+        for words in ([tool, "--add-section", ".x=" + data, "-j", "objcopy"],
+                      [tool, "--add-section=.x=" + data, "--rename-section", prog],
+                      [tool, "@" + resp, "-j", "objcopy"],
+                      ["nice", "--", tool, "--add-section", ".x=" + data],
+                      ["env", "--", tool, "--add-section", ".x=" + data, "-j", prog]):
+            with self.subTest(words=words):
+                self.assertEqual(1, file_digests.digests(words).count(want))
+        self.assertEqual([names], file_digests.digests([tool, "--strip-symbols", prog]))
+        # Behind objcopy by name nothing is guessed: "-j" takes the word.
+        self.assertEqual([], file_digests.digests(
+            ["env", prog, "-j", "--add-section=.x=" + data]))
+
     def test_an_options_argument_is_never_an_option(self):
         # Review #1682: objcopy takes the word after an option that wants an
         # argument as that argument, whatever it looks like; the option after

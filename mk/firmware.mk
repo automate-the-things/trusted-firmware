@@ -868,7 +868,9 @@ endef
 # (--add-section and --update-section NAME=FILE, FILE after the first "=";
 # --strip-symbols=FILE and its kin; either as --opt=VALUE or --opt VALUE).
 # The words are WORDS' after objcopy's own name, past a launcher and its "--",
-# and the argument of an option that reads no file is no option (review #1682).
+# and the argument of an option that reads no file is no option (review #1682);
+# behind a wrapper of another name, whose words cannot be told from objcopy's,
+# each word's file that exists is digested too (review #1705).
 # A word that is no option (the program, a launcher, an operand), the file an
 # option writes (--dump-section) and a value that is no file are never
 # digested, so neither an executable path nor an earlier output is an input.
@@ -986,6 +988,13 @@ FW_LDFLAGS_STAMP := $(FW_DIR)/link.flags
 # digest of the objcopy executable too (review #1661), so one replaced in
 # place at the same path converts it again.
 FW_HEX_FLAGS_STAMP := $(FW_DIR)/hex.flags
+# The conversion's command as this make's stamp expanded it, in the HEX's own
+# context (a target-specific FW_HEX_FLAGS of the HEX reaches its prerequisite):
+# the stamp's recipe, which every make that reads the HEX runs, records it, so
+# provenance-one (mk/release.mk) names it without expanding the flags in its
+# own context (review #1705).
+FW_HEX_SEEN :=
+FW_HEX_TEXT  = $(or $(FW_HEX_SEEN),$(ARCH_OBJCOPY) $(FW_HEX_FLAGS))
 ifeq ($(ALIAS_V3_OUTER),)
 $(FW_LDFLAGS_STAMP): export TFW_STAMP_FLAGS = $(ARCH_CC) $(FW_LDFLAGS) $(TFM_NS_LIBS)
 $(FW_LDFLAGS_STAMP): STAMP_SPECS = FW_LDFLAGS TFM_NS_LIBS
@@ -996,6 +1005,7 @@ $(FW_HEX_FLAGS_STAMP): STAMP_SPECS =
 $(FW_HEX_FLAGS_STAMP): STAMP_TOOL = $(ARCH_OBJCOPY)
 $(FW_HEX_FLAGS_STAMP): STAMP_FILES = ARCH_OBJCOPY FW_HEX_FLAGS
 $(FW_HEX_FLAGS_STAMP): FORCE
+	@$(eval FW_HEX_SEEN := $$(ARCH_OBJCOPY) $$(FW_HEX_FLAGS)):
 	$(FLAGS_STAMP)
 else
 # Outside the image directory's lock (review #1645 round 5), an object or a
@@ -1076,9 +1086,26 @@ endif
 
 # objcopy -R .eeprom only: mk/handoff.ld makes `.handoff` NOLOAD, so it carries no bytes and no derived image includes it.
 FW_HEX_FLAGS := -O ihex -R .eeprom
+# The conversion binds its pair (review #1705): the ELF is copied, the copy is
+# hashed and converted, and $(FW_HEX_PAIR) holds one line, the SHA-256 of that
+# ELF, of the HEX it gave and of the conversion's command (FW_HEX_TEXT).
+# provenance-one holds its snapshot to it and never converts again, so the
+# flags are expanded and run once, here: a second run would write a
+# --dump-section file again. The old record is removed before the HEX is
+# replaced and the new one renamed last, so a run cut between them leaves a HEX
+# with no record, which the next make converts again.
+FW_HEX_PAIR := $(TARGET).pair
 ifeq ($(ALIAS_V3_OUTER),)
-$(TARGET).hex: $(TARGET).elf $(FW_HEX_FLAGS_STAMP)
-	@$(ARCH_OBJCOPY) $(FW_HEX_FLAGS) $< $@
+$(TARGET).hex: export TFW_HEX_TEXT = $(FW_HEX_TEXT)
+$(TARGET).hex: $(TARGET).elf $(FW_HEX_FLAGS_STAMP) $(if $(wildcard $(FW_HEX_PAIR)),,FORCE)
+	@set -e -o pipefail; t=$$(mktemp -d "$@.XXXXXX"); trap 'rm -rf "$$t"' EXIT; \
+	 cp -- $< "$$t/$(<F)"; \
+	 e=$$(sha256sum < "$$t/$(<F)"); \
+	 $(ARCH_OBJCOPY) $(FW_HEX_FLAGS) "$$t/$(<F)" "$$t/$(@F)"; \
+	 h=$$(sha256sum < "$$t/$(@F)"); \
+	 c=$$(printf '%s\n' "$$TFW_HEX_TEXT" | sha256sum); \
+	 printf '%s %s %s\n' "$${e%% *}" "$${h%% *}" "$${c%% *}" > "$$t/pair"; \
+	 rm -f -- $(FW_HEX_PAIR); mv -fT -- "$$t/$(@F)" $@; mv -fT -- "$$t/pair" $(FW_HEX_PAIR)
 endif
 
 ## firmware-matrix: build EVERY board and crypto tier, as CI does
