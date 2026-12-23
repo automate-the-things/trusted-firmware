@@ -542,14 +542,13 @@ where only one fits, its image links one link file, chosen by its profile, as
   [architecture.md](architecture.md#device-state-machine). Its `flags`:
   - bit 0: the last trial ended (`src/core/ota_ctl.c`'s `OTA_STATE` is `FAILED`),
     whether by a refusal at evaluation or an unconfirmed trial
-    (`src/core/ota_ctl.c:85-86`);
+    (`src/core/ota_ctl.c`);
   - bit 1: the fall-back followed a refusal at evaluation, not an unconfirmed
-    trial (`INFO_FLAG_REFUSED` 0x02, `src/core/ota_ctl.c:54`; `SlotRefused`,
-    `sdk/go/ota.go:69`). It is set only beside bit 0, when the platform
-    block's `TFW_BOOT_EE_FLAG_REFUSED` (`include/tfw/boot.h:257`) is set
-    (`src/core/ota_ctl.c:87-88`); tfw-boot writes that flag in the block write
-    of a fall-back after a refusal (`boot/boot_prev.c:58`, stored at
-    `boot/boot_prev.c:49`) and clears it at a fall-back from an unconfirmed
+    trial (`INFO_FLAG_REFUSED` 0x02, `src/core/ota_ctl.c`; `SlotRefused`,
+    `sdk/go/ota.go`). It is set only beside bit 0, when the platform
+    block's `TFW_BOOT_EE_FLAG_REFUSED` (`include/tfw/boot.h`) is set
+    (`src/core/ota_ctl.c`); tfw-boot writes that flag in the block write
+    of a fall-back after a refusal (`boot/boot_prev.c`) and clears it at a fall-back from an unconfirmed
     trial, so a refusal reads `0x03` and an unconfirmed trial `0x01`. Only the
     328P's and 32U4's fall-back (`boot/boot_prev.c`) writes it; the 2560's
     swap-back leaves it clear ([architecture.md](architecture.md));
@@ -629,7 +628,7 @@ where only one fits, its image links one link file, chosen by its profile, as
     > ends in a reset either way, and tfw-boot verifies the recorded
     > confirmation at that reset. See
     > [architecture.md](architecture.md#device-state-machine), "The confirm
-    > keeps the trial deadline" (`architecture.md:186-201`).
+    > keeps the trial deadline".
 - A host tells an OTA-capable image by `OTA_INFO` answering. An image without it
   answers `TFW_ERR_UNKNOWN_CMD`. There is no `CAPS` bit, following `APP_INFO`.
 - On an M33 under TF-M the application maps these commands onto PSA Firmware
@@ -681,10 +680,10 @@ The machine is drawn in
     itself is the application's.
 - **What a failed trial reports.** The rolled-back image sets `OTA_INFO`'s
   `flags`: bit 0, set because the `OTA_STATE` it clears to is `FAILED`
-  (`src/core/ota_ctl.c:85-86`); and bit 1, "refused at evaluation", beside it
+  (`src/core/ota_ctl.c`); and bit 1, "refused at evaluation", beside it
   when the fall-back followed a refusal rather than an unconfirmed trial: the
-  platform block's `TFW_BOOT_EE_FLAG_REFUSED` (`include/tfw/boot.h:257`),
-  written by `boot/boot_prev.c:58`, read at `src/core/ota_ctl.c:87-88`. A
+  platform block's `TFW_BOOT_EE_FLAG_REFUSED` (`include/tfw/boot.h`),
+  written by `boot/boot_prev.c`, read at `src/core/ota_ctl.c`. A
   refusal reads `0x03`, an unconfirmed trial `0x01`.
   `state` is `FAILED`, and slot 1's `image_version` and `measurement` are zero, the
   failed image's having been neither kept nor reported (`MARK` cleared at the
@@ -718,7 +717,7 @@ The machine is drawn in
   > the confirmation at the reset that ends the trial, and only a valid one
   > sets `CONFIRMED` and advances the floor. See
   > [architecture.md](architecture.md#device-state-machine), "The confirm
-  > keeps the trial deadline" (`architecture.md:186-201`).
+  > keeps the trial deadline".
 
 ### 10. Keys, custody and the provisioning seam — ACCEPTED (custody, per-board keys), PROPOSED (one key for both formats)
 
