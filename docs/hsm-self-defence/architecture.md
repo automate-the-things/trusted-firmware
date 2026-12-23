@@ -32,7 +32,7 @@ go-xkms's, the policies arrive through go-trusted-platform's control plane, the
 platform image and System Manager configuration are trusted-imx95's, and the
 A55 detector, the NPU model and the IMA log are outside the project. Related
 rows: `imx95` ([`../imx95/architecture.md`](../imx95/architecture.md))
-and `cortex-m` ([`../cortex-m/`](../cortex-m/README.md)).
+and `cortex-m` ([`../cortex-m/`](../cortex-m/architecture.md)).
 
 ## Sources and how they are cited
 

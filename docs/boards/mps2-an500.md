@@ -12,7 +12,7 @@ Arm's MPS2+ FPGA image AN500, a Cortex-M7 (ARMv7-M, no TrustZone), as
 generic Cortex-M port's second CI target, so every change to the core boots on
 an ARMv7-M M7 as well as the ARMv8-M M33 of `mps2-an505`
 (`profile.mk`; `board_profile.h`). The decisions are
-[`../cortex-m/README.md`](../cortex-m/README.md) and its two ADRs.
+[`../cortex-m/architecture.md`](../cortex-m/architecture.md) and its two ADRs.
 
 ## The machine
 
@@ -182,8 +182,8 @@ HardFault, whose handler resets with the panic marker, and SYS_INFO reports
 `PANIC`. The fault record at `RAM_END - 127` (`0x203FFF80`) then holds that
 PC. The A/B row's `TestQEMUABWatchdog` parks a trial image in the NMI's loop.
 The CMSDK watchdog, wired to the NMI in `hw/arm/mps2.c`, then bites, SYS_INFO
-reports `WATCHDOG`, and the trial is rolled back. See the reset cause in
-`docs/cortex-m/README.md`.
+reports `WATCHDOG`, and the trial is rolled back. See "The reset cause" in
+[`docs/cortex-m/engineering.md`](../cortex-m/engineering.md#the-reset-cause).
 
 The base row then boots three more times for the MPU rows
 (`sdk/go/cmd/tfwctl/mpu_qemu_test.go`), which run on `mps2-an500` only:

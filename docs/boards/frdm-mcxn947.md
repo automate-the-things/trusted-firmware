@@ -4,7 +4,7 @@
 >
 > SPEC row `mcxn947`; `boards/frdm-mcxn947/`, `src/hal/cortex-m/mcxn94x/` and
 > `boot/hal/cortex-m/mcxn94x/`. The board as data and the SoC half of the generic Cortex-M port
-> ([`../cortex-m/README.md`](../cortex-m/README.md)). The application and
+> ([`../cortex-m/architecture.md`](../cortex-m/architecture.md)). The application and
 > tfw-boot build; no board has run either, and the probe recipes have never
 > run. The normative contract is [`adding-a-board.md`](adding-a-board.md).
 
@@ -133,7 +133,7 @@ pin, carries the tone.
   `make board-restore ... BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin`
   writes it back and compares. No CMPA/CFPA read, and never a write there:
   their place in the map is not cited. Steps:
-  [`../cortex-m/README.md`](../cortex-m/README.md).
+  [`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first).
 
 ## I2C bus
 

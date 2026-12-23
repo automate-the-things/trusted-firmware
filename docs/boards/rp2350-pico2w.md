@@ -235,7 +235,7 @@ CM_PROBE_SERIAL=<serial>` reads the whole 4 MiB from `0x10000000`
 No OTP write, ever. None of these recipes has run on the board. With the
 plain images these goals write, tfw-boot halts: it has no pinned key and finds
 no platform block, and no make goal builds a signed set for this board. Steps:
-[`../cortex-m/README.md`](../cortex-m/README.md).
+[`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first).
 
 Not built: any transport for enrolment, and any OTP or secure-boot use. OTP
 and secure boot stay out of every lane until the owner rules (the ADR's open
