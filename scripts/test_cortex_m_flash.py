@@ -575,6 +575,20 @@ class TestSlotCheck(Bench):
         self.assertEqual(bytes.fromhex(mem[str(base)]), bytes(range(256)) * 4)
         self.assertNotIn(str(0x32768), mem)
 
+    def test_an_empty_tfm_ns_keeps_the_boot_trailer(self):
+        # Review #1688: TF-M is selected only by TFM_NS=1; an empty TFM_NS
+        # builds ordinary firmware, whose slot keeps the boot trailer out
+        # (ATmega2560: 64 KiB less 128 bytes, as with TFM_NS=0).
+        sizes = {}
+        for ns in ("0", ""):
+            p = subprocess.run(["make", "-s", "--no-print-directory", "--eval", PRINT, "tfw-print-FW_SLOT_SIZE",
+                                "tfw-print-FWHASH_SIZE", "BOARD=atmega2560", "TFM_NS=" + ns],
+                               cwd=REPO, capture_output=True, text=True, check=False)
+            self.assertEqual(0, p.returncode, p.stderr)
+            sizes[ns] = p.stdout.split()
+        self.assertEqual(str(int(sizes[""][1], 0) - 128), sizes[""][0])
+        self.assertEqual(sizes["0"], sizes[""])
+
 
 class TestRecordWriteRestore(Bench):
     def cycle(self, board):

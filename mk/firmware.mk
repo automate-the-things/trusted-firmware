@@ -306,9 +306,12 @@ endif
 TFM_NS_SRCS := $(TFM_IDENTITY_SRCS)
 # The client answers ATTEST_CERT and ATTEST_CSR whatever CRYPTO links, so both are in the dispatch and in CAPS.
 ALIAS_DEFS  := -DTFW_FEATURE_ALIAS_CERT=1 -DTFW_FEATURE_ATTEST_CSR=1
+# TF-M's BL2 boots this image, not tfw-boot: no boot trailer in its slot (FW_SLOT_TRAILER, size-check below).
+FW_SLOT_TFW_BOOT  =
 else
 TFM_NS_SRCS :=
 TFM_NS_LIBS :=
+FW_SLOT_TFW_BOOT  = $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 endif
 
 # The SUIT manifest reader and activation gate, by file selection: on the element tier, whose stored image key verifies the manifest's ES256, and only on a board whose profile.mk opts in with OTA_MANIFEST := 1, the ATmega2560 today.
@@ -1180,7 +1183,10 @@ endif
 # TF-M's BL2 boots the image, not tfw-boot, so it has no trailer and fills
 # all of FWHASH_SIZE (review #1682).
 BOOT_TRAILER_LEN = $(shell sed -n 's/^\#define TFW_BOOT_TRAILER_LEN[[:space:]]*\([0-9][0-9]*\)u$$/\1/p' include/tfw/boot.h)
-FW_SLOT_TRAILER  = $(if $(and $(filter-out 1,$(TFM_NS)),$(filter $(BOARD):%,$(BOOT_SUPPORTED))),$(or $(BOOT_TRAILER_LEN),$(error include/tfw/boot.h names no TFW_BOOT_TRAILER_LEN)),0)
+# The exception is taken in the branch that selects TF-M (FW_SLOT_TFW_BOOT,
+# empty in ifeq ($(TFM_NS),1) above; review #1688): any other TFM_NS, an
+# empty one included, builds ordinary firmware, which keeps its trailer.
+FW_SLOT_TRAILER  = $(if $(FW_SLOT_TFW_BOOT),$(or $(BOOT_TRAILER_LEN),$(error include/tfw/boot.h names no TFW_BOOT_TRAILER_LEN)),0)
 FW_SLOT_SIZE     = $(shell echo $$(( $(FWHASH_SIZE) - $(FW_SLOT_TRAILER) )))
 ifeq ($(ALIAS_V3_OUTER),)
 # Each reading is checked on its own, and a size tool that fails fails it
