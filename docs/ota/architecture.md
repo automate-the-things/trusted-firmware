@@ -106,7 +106,7 @@ network input.
 | Board | Boot | Application | Transports in the shipped image |
 |---|---|---|---|
 | ATmega2560 | serial session, swap-move, trial: 7 954 of 8 192; or store read, swap-move, trial: 6 492 of 8 192 (verify-measured, with the confirm request). Both together, without the confirm request, measure 8 916, which does not fit (element tier, with `ARCH_BOOT_OPT_CFLAGS`; 9 110 with `-mcall-prologues` alone, 9 616 with neither) | `ETH=1`, stager, manifest reader: about 24 445 of 65 536 | both |
-| ATmega328P | verify-and-copy, trial: 3 924 of 4 096; the store row `atmega328p:atecc608a:atecc608a:atecc608a:0:1`, without the `PREV` restore (option (a), below): measured by `make bootloader-check` (avr-gcc 14.2.0, at `cb104cf4`), it overflows its 4096-byte boot section (the part's largest `BOOTSZ`) by 1498 bytes, while the base row fits at 3712 / 4096; it is not in `BOOT_SUPPORTED`, and activation on the 328P goes back to the owner (#52); with the restore it measured 5 982, over | `ETH=1`, stager: about 19 267, and about 22 153 with the manifest reader | both, under the 28 672 region budget (proposed); none under the 16 384 policy line |
+| ATmega328P | verify-and-copy, trial: 3 924 of 4 096; the store row `atmega328p:atecc608a:atecc608a:atecc608a:0:1`, without the `PREV` restore (option (a), below): measured by `make bootloader-check` (avr-gcc 14.2.0, at `cb104cf4`), it overflows its 4096-byte boot section (the part's largest `BOOTSZ`) by 1498 bytes, while the base row fits at 3712 / 4096; it is not in `BOOT_SUPPORTED`, and activation on the 328P goes back to the owner (#52); with the restore it measured 5 982, over | `ETH=1`, stager: about 19 267, and about 22 153 with the manifest reader | both, under the 28 672 region budget (`FLASH_BUDGET` in `boards/atmega328p/profile.mk`) |
 | ATmega32U4 | verify only, the base row: 3 828 of 4 096; the store row with the restore, `atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, is a candidate, 1 724 bytes over the section (`make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1`, below) | the controller is wired in the build (`ETH_CHIP ?= w5100` in the 32U4 profile); stager unmeasured | follow-up |
 
 ## Device state machine
@@ -353,7 +353,7 @@ code is in this tree. The vectors are literals in `testdata/suit_vectors.h`.
 
 Of the AVR boards only the ATmega2560 links the reader (`OTA_MANIFEST := 1` in
 its `profile.mk`), on the element and auto tiers: `mk/firmware.mk` adds
-`src/core/suit.c` to the object list for `CRYPTO=atecc608a` or `auto`. The 328P and 32U4 keep the trailer alone under their 16 384-byte line,
+`src/core/suit.c` to the object list for `CRYPTO=atecc608a` or `auto`. The 328P and 32U4 keep the trailer alone (`mk/firmware.mk` refuses `OTA_MANIFEST=1` on them),
 and the software tier has no stored key to verify against.
 
 On AVR the application calls the gate at `OTA_ACTIVATE`
