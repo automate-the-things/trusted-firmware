@@ -1,17 +1,16 @@
 # OTA — user guide
 
-> **Status: DRAFT** · Issue: #75, #52 · Scope: trusted-firmware · Last verified: 2026-11-21
-> Staging an image into the external store of an ATmega2560, as main does it
-> today. `tfwctl ota-stage <image>` and `tfwctl ota-status` stage an image and
+> **Status: DRAFT** · Issue: #75, #52 · Scope: trusted-firmware · Last verified: 2026-12-23
+> Staging an image into the external store of an ATmega2560. `tfwctl ota-stage <image>` and `tfwctl ota-status` stage an image and
 > read the session, and `tfwctl ota-activate --sig=... [now]` takes it
 > ([cli.md](../wire-protocol/cli.md)); the steps below also use `sdk/go`.
 
 ## What you need
 
-- An Arduino Mega 2560 with an SPI NOR part on D8 (`TFW_OTA_STORE_CS_PIN`, a
-  proposal: the ADR's open question 2). The store holds the image in its
-  `STAGE` area, 65 536 bytes from address `0x000000`, and the `MARK` record at
-  `0x011000`.
+- An Arduino Mega 2560 with an SPI NOR part on D8 (`TFW_OTA_STORE_CS_PIN`). The
+  store holds the image in its `STAGE` area, 65 536 bytes from address
+  `0x000000` (`TFW_OTA_STORE_STAGE_ADDR`, `TFW_OTA_STORE_STAGE_LEN`), and the
+  `MARK` record at `0x011000` (`TFW_OTA_STORE_MARK_ADDR`).
 - The ATECC608C for the element tier.
 - tfw-boot built on the store row and written over ISP:
 
@@ -143,8 +142,9 @@ device is resetting, so it does not read `OTA_STATUS`, and `-json` prints
 
 A board with one slot, the ATmega328P or ATmega32U4 with a stager, answers
 `OTA_ACTIVATE` the same way, with the same re-check, the same `MARK` and the
-same refusals. At the reset its tfw-boot copies the image into its one internal
-slot, with the previous image backed up in the store.
+same refusals. Neither board's store row is in `BOOT_SUPPORTED` (`mk/boot.mk`;
+[README](README.md), requirements 1 and 2), so no supported tfw-boot of either
+takes the staged image at the reset.
 
 ## At the next reset
 
@@ -216,12 +216,12 @@ unauthenticated plain flash: that includes code running in a compromised
 application, since the ESP32 application has raw flash access, so a
 compromised application can erase the record and get floor 0. The fuse floor
 (`TFW_L0_FUSE_FLOOR`) is the real defence on production boards, and is the
-owner's decision per board (README, question 9).
+owner's decision per board ([README](README.md), open question 4).
 
 ## Not covered here
 
-- The ATmega328P and ATmega32U4 in detail: they have a store row with one slot
-  and the previous image kept as `PREV` in the store, copied back at a fallback
-  (`mk/boot.mk`, #52); "Activate the image" above covers what differs.
+- The ATmega328P and ATmega32U4 store rows, one slot with the previous image
+  kept as `PREV` in the store: not in `BOOT_SUPPORTED` (`mk/boot.mk`,
+  [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)).
 - tfw-boot's own serial session (`BOOT_OTA=1`), which writes the secondary
   directly: see [architecture.md](architecture.md).
