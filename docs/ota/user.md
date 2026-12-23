@@ -1,9 +1,11 @@
 # OTA — user guide
 
-> **Status: DRAFT** · Issue: #75, #52 · Scope: trusted-firmware · Last verified: 2026-12-23
-> Staging an image into the external store of an ATmega2560. `tfwctl ota-stage <image>` and `tfwctl ota-status` stage an image and
-> read the session, and `tfwctl ota-activate --sig=... [now]` takes it
-> ([cli.md](../wire-protocol/cli.md)); the steps below also use `sdk/go`.
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+
+Staging an image into the external store of an ATmega2560 (issues #75, #52).
+`tfwctl ota-stage <image>` and `tfwctl ota-status` stage an image and read the
+session, and `tfwctl ota-activate --sig=... [now]` takes it
+([cli.md](../wire-protocol/cli.md)); the steps below also use `sdk/go`.
 
 ## What you need
 

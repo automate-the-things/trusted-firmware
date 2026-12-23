@@ -1,15 +1,14 @@
 # Bench board: NXP FRDM-IMX95-PRO (i.MX 95, row #428)
 
-> **Status: RECORD** · SPEC row: `imx95` · Scope: the bench FRDM-IMX95-PRO's
-> factory reads and the M7 boot-container run; the board is
-> `boards/frdm-imx95-m7/` · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-23
+
+SPEC row: `imx95`. The board is `boards/frdm-imx95-m7/`.
 
 The read-only factory record of one bench FRDM-IMX95-PRO under CA ruling 583:
 these boards become the HA HSM cluster, so nothing on them is programmed,
-fused, closed or written without the owner. The Company Agent's own capture
-(the lifecycle, the SRK fuses, OP-TEE, the console baud) came first; this
-record adds the reads that capture did not hold and checks the
-lifecycle against it. The record files stay on the bench host; their SHA-256
+fused, closed or written without the owner. The Company Agent's capture holds
+the lifecycle, the SRK fuses, OP-TEE and the console baud; this record adds
+the reads that capture does not hold and checks the lifecycle against it. The record files stay on the bench host; their SHA-256
 sums are listed at the end. No serial number, UID, ECID, MAC or eMMC CID is
 written here.
 
@@ -114,7 +113,7 @@ the USB interfaces 0, 2, 4 and 6 of the Consoles row above.
 Rules in force: no serial break or SysRq on any port; no fuse, ELE
 lifecycle, SRK or secure-boot command; no write to eMMC; no `saveenv`.
 
-### 1. Board state before any load (2026-11-14)
+### 1. Board state before any load
 
 The four ports were opened at 115200 8N1, raw, `-hupcl`, and read for 8 s
 with nothing sent: all four were silent. One carriage return was then sent
@@ -241,7 +240,7 @@ Rules: no fuse, OTP, ELE lifecycle or SRK command; no signed or
 AHAB-authenticated container; the write touches the boot container location
 only (no other partition, no `saveenv`, no rootfs change); no serial break.
 
-### 1. Backup of the boot container (2026-11-14)
+### 1. Backup of the boot container
 
 The board's Ethernet is now up on the development network; every A55 command
 below ran over SSH as root, in the foreground, its output captured. The

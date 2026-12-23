@@ -1,7 +1,6 @@
 # Application SDK — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
 
 ## Problem
 
@@ -16,7 +15,8 @@ It needs one documented way to become part of a firmware image without editing
 a line here: what it must provide, when the firmware calls it, what it may do
 in each call, how it is configured, how it is built, and how it is updated.
 The first consumer is the BMC on the ESP32-P4. The interface is defined and
-tested on the architecture that exists today, AVR, and against the host build.
+tested on AVR and Cortex-M (the `atmega2560` and `mps2-an505` builds of
+`app-firmware-check`, `mk/stages.mk`) and against the host build.
 
 ## Chosen shape
 
