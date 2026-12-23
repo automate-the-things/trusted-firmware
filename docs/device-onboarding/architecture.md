@@ -166,7 +166,7 @@ the commands that do it are absent from a production image
    ([device-provisioning CLI](../device-provisioning/cli.md#the-provisioning-record)).
 5. **Lock bits and the production image.** Lock bits go on only after `--verify`
    passes. The production image carries no `PROV_*` handler. An Ethernet image is
-   `make ETH=1` ([build selection](../ethernet-transport/architecture.md#build-selection)).
+   `make firmware BOARD=atmega2560 CRYPTO=atecc608a ETH=1` ([build selection](../ethernet-transport/architecture.md#build-selection)).
 6. **The network block.** `Device.WriteNetConfig` encodes `tfw.NetConfig` and
    writes the 32-byte block at EEPROM `0x140` (`TFW_NETCFG_ADDR`) with `EEPROM_WRITE` (`0x41`) over
    serial; `tfwctl netcfg set` does it from the command line, and
