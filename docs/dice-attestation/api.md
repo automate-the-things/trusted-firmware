@@ -113,7 +113,7 @@ lengths differ.
 | subjectPublicKeyInfo | `id-ecPublicKey` / `prime256v1`; **the DeviceID point: the element's, or the soft root's P-256 one** — there is no separate Alias key (`architecture.md`) |
 | extensions | two: `DiceTcbInfo` (`2.23.133.5.4.1`), non-critical, `flags` (#130) and `vendorInfo` naming the root type (go-xkms `RootTypeVendorInfo`: hardware for the element tiers, software for the soft root; #48); then `tcg-dice-UCCS-evidence`, **critical** |
 
-`TBSCertificate` is a 264-byte PROGMEM template (`TBS_PREFIX`, `src/caps/alias_tmpl_v1.c`) with two holes
+`TBSCertificate` is a 264-byte PROGMEM template (`tfw_alias_tmpl_prefix`, `src/caps/alias_tmpl_v1.c`) with two holes
 patched in place (serial number, SPKI) plus the 151-byte claims set appended
 as the tail — `_Static_assert(TBS_PREFIX_LEN == 264)`,
 `_Static_assert(TBS_LEN == 415)`. The software root's TBS swaps the header and
@@ -214,14 +214,14 @@ them fixed except four holes the device fills from its own state:
 ```
 off  size  field
   0    9   30 82 01 69  02 01 00  30 00         SEQUENCE, version 0, subject = empty Name
-  9   27   SubjectPublicKeyInfo header          id-ecPublicKey / prime256v1, BIT STRING 00 04  -- from TBS_PREFIX
+  9   27   SubjectPublicKeyInfo header          id-ecPublicKey / prime256v1, BIT STRING 00 04  -- from tfw_alias_tmpl_prefix
  36   64   HOLE: the DeviceID point X‖Y
 100   57   attributes [0]: one extensionRequest (1.2.840.113549.1.9.14) holding
              subjectAltName (2.5.29.17), critical:
                otherName id-on-permanentIdentifier (1.3.6.1.5.5.7.8.3),
                PermanentIdentifier { identifierValue UTF8String (34) }
 157   34   HOLE: the UEID, 17 bytes as 34 lowercase hex digits
-191   23   tcg-dice-UCCS-evidence Extension header, critical                    -- from TBS_PREFIX
+191   23   tcg-dice-UCCS-evidence Extension header, critical                    -- from tfw_alias_tmpl_prefix
 214  151   HOLE: the UCCS claims set above, with b as the nonce
 ```
 
@@ -230,7 +230,7 @@ then the DeviceID, 34 digits, e.g. `01a1b2c3d4e5f60718293a4b5c6d7e8f90` — as
 go-xkms#1441 profiles it. The device hexes the very 17 bytes it places in the
 `ueid` claim, so the name and the evidence cannot disagree.
 
-The two headers marked `TBS_PREFIX` are read from the alias certificate's
+The two headers marked `tfw_alias_tmpl_prefix` are read from the alias certificate's
 template, so the request and the certificate cannot describe the key or the
 evidence differently. The subject is empty, which is why the subjectAltName is
 critical (RFC 5280 §4.2.1.6). `assigner` is omitted from the
