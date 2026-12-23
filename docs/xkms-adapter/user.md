@@ -1,6 +1,6 @@
 # AVR Device Backend — User Guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## What this is for
@@ -52,12 +52,14 @@ device says about its own root of trust.
   certificate certifies it. `GetKey` reads the same key with `PROV_PUBKEY`,
   which is a provisioning command too.
 - **Use the bench calls over Ethernet.** The Ethernet link admits `CAPS`,
-  `APP_INFO`, `ATTEST`, `ATTEST_CERT`, `ATTEST_CSR` and the OTA staging
-  commands, nothing else. Over it `Identity`, `Health` and `GetKey` answer
+  `APP_INFO`, `ATTEST`, `ATTEST_CERT`, `ATTEST_CSR` and the OTA commands,
+  nothing else. Over it `Identity`, `Health` and `GetKey` answer
   `ErrCommandUnavailable`, and the connection stays usable: the next
   `AttestKey` succeeds. Building the backend (`CAPS`), `AttestKey` and
-  `PossessionSigner` work on it as on serial
-  (`xkms/avr/fieldlink_test.go`, against the real firmware's Ethernet link).
+  `PossessionSigner` work on it as on serial.
+  The security-event record is serial-only: over Ethernet set
+  `AttestationConfig.NetworkLink`, and `CertificateOnly` for an enrolment (see
+  [`api.md`](api.md#attestation)).
 - **Finalize after another attestation.** The device keeps its latest
   certificate's nonce only, so a possession signer for an earlier attestation
   is refused (`ErrInvalidArgument`) once the device has attested to a new
@@ -110,8 +112,7 @@ device says about its own root of trust.
 ## When an attestation is refused
 
 The backend checks the alias certificate with go-xkms's `dice.Verify` and hands
-its error back unwrapped (`checkAliasCertificate`,
-[`xkms/avr/attestation.go`](../../xkms/avr/attestation.go)). The message is
+its error back unwrapped. The message is
 go-xkms's, not this backend's; what each check means to you:
 
 - **The nonce.** The certificate answers some other challenge, compared in
@@ -135,13 +136,16 @@ The backend's own refusals here are these:
   not 32 bytes. Most likely a raw key authorization instead of
   `DICENonce` of one, or the device's *other* nonce: the 16-byte one belongs in
   the evidence frame and means runtime freshness, not enrolment.
-- `avr backend: unsupported on this build or part` — a software-tier
-  ATmega328P or ATmega32U4, whose HMAC signer has no public half to certify. This
-  is a part to change, not a build.
+- `avr backend: the alias certificate does not carry the provisioned DeviceID key`
+  — the certificate's subject key is not the DeviceID key
+  `AttestationConfig.DeviceIDKey` pins.
+- `avr backend: unsupported on this build or part` — the device's
+  `CAPS` lists no alias certificate on an ECDSA P-256 signer, such as the
+  ATmega32U4 software-tier image, whose HMAC identity has no public half to
+  certify. This is a part or tier to change, not a build.
 
 Once the chain verifies, the device's evidence is read by the SDK
-(`tfw.AliasUCCS` and `tfw.ApplicationEvidence`,
-[`sdk/go/appevidence.go`](../../sdk/go/appevidence.go)), whose errors begin
+(`tfw.AliasUCCS` and `tfw.ApplicationEvidence`), whose errors begin
 `tfw: malformed evidence:`:
 
 - `no tcg-dice-UCCS-evidence extension` — the device put its challenge
@@ -157,5 +161,5 @@ Once the chain verifies, the device's evidence is read by the SDK
 ## A note about time
 
 The device has no clock. Nothing it reports is a timestamp, and `Health.Uptime`
-is not one either — it says how long the part has been running. Freshness, when
-attestation arrives, will always be a nonce the verifier chose.
+is not one either — it says how long the part has been running. Freshness is always a
+nonce the verifier chose.

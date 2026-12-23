@@ -1,11 +1,10 @@
 # Reproducible builds
 
-> **Status: NORMATIVE** · Scope: `mk/firmware.mk`, `mk/boot.mk`, `mk/arch/`, `scripts/repro_build.py`,
-> `make reproducible-check`, `make bootloader-reproducible-check`
-> · Last verified: 2026-11-21
->
-> This is a requirement, not a property we happen to have. It is checked on
-> every commit and a regression fails the build.
+> **Status: NORMATIVE** · Scope: `mk/firmware.mk`, `mk/boot.mk`, `mk/arch/`, `scripts/repro_build.py`, `make reproducible-check`, `make bootloader-reproducible-check` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+This is a requirement, not a property we happen to have. It is checked on
+every commit and a regression fails the build.
 
 ## Why
 
@@ -36,16 +35,17 @@ So reproducibility is the difference between attestation and ceremony.
 
 ## The toolchain is the part that bites
 
-The CI runner's own `avr-gcc` is 7.3.0. It rejects `-ffile-prefix-map`, which
-did not exist then, and it generates different code.
+A host's own `avr-gcc` can be older than the pinned one: a version that
+predates `-ffile-prefix-map` rejects it, and any other version generates
+different code.
 
-Installing the toolchain per job — the obvious arrangement — means a build that
+Installing the toolchain per job means a build that
 silently uses a different compiler than the one anyone tested with, which breaks
 reproducibility *and* moves every size-budget number at the same time. The
 toolchain is therefore pinned in the devcontainer
 (`build/docker/devcontainer/Dockerfile`, every version in `scripts/tool-pins.sh`),
 the image records what it contains in `/etc/ci-toolchain.txt`, and
-`make docker-build` prints it.
+`make docker-build-toolchain` (part of `make docker-build`) prints it.
 
 A reproducible build is reproducible **with a stated toolchain**. Without naming
 the compiler, the claim is not falsifiable.
@@ -74,8 +74,8 @@ what is checked is the commit, not the working tree. Each build runs with
 `SOURCE_DATE_EPOCH` set to the commit time (`git log -1 --format=%ct HEAD`).
 The command-line variables of the calling `make` (`BUILD_DIR`, `IMX_BOOT`,
 `V`, ...) reach both builds as they were typed, `$(...)` references
-included; a forwarded `BUILD_DIR` must be relative and
-inside the tree, so each copy holds its own outputs.
+included; a forwarded `BUILD_DIR` must be non-empty, relative, inside the
+tree and free of make references, so each copy holds its own outputs.
 
 Two different directories specifically, because the most common
 reproducibility defect is a path leaking into the image, and a check that
@@ -89,13 +89,13 @@ passed by absolute path (`repro_build.py --app-dir`). `make build` runs
 `bootloader-reproducible-check` (`mk/stages.mk`). The bootloader check builds
 the ATmega2560 row `BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft
 BOOT_OTA=0 BOOT_STORE=0`; `make bootloader-reproducible` checks whatever row
-its `BOOT_*` variables name.
+its `BOARD` and `BOOT_*` variables name.
 
 The crypto tier is part of the build path, so on a board with more than one
 tier (`BOARD_TIERS` in its `boards/<board>/profile.mk`) each tier's image is a
 separate artifact with its own measurement: they are different firmware. The
-ATmega328P has one tier, `atecc608a`, and refuses `CRYPTO=soft`
-(`BOARD_REFUSED_TIERS`).
+ATmega328P has one tier, `atecc608a`, and refuses `CRYPTO=soft` and
+`CRYPTO=auto` (`BOARD_REFUSED_TIERS`).
 
 ## What a verifier does with this
 

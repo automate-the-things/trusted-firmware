@@ -1,24 +1,21 @@
 # FRDM-MCXN947
 
-> **Status: INFORMATIVE** · SPEC row: `mcxn947` (in progress) · Scope:
-> `boards/frdm-mcxn947/`, `src/hal/cortex-m/mcxn94x/`, `boot/hal/cortex-m/mcxn94x/`
-> · Last verified: 2026-11-16
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
-> The board as data and the SoC half of the generic Cortex-M port
+> SPEC row `mcxn947`; `boards/frdm-mcxn947/`, `src/hal/cortex-m/mcxn94x/` and
+> `boot/hal/cortex-m/mcxn94x/`. The board as data and the SoC half of the generic Cortex-M port
 > ([`../cortex-m/README.md`](../cortex-m/README.md)). The application and
-> tfw-boot build; no board has run either, and nothing writes the part over a
-> debug probe. The normative contract is [`adding-a-board.md`](adding-a-board.md).
+> tfw-boot build; no board has run either, and the probe recipes have never
+> run. The normative contract is [`adding-a-board.md`](adding-a-board.md).
 
-**NXP's manuals were not read**: nxp.com answered 404 to every request from
-the lane, its home page included. Every value below comes from NXP's
-MCUXpresso SDK, pinned by commit and SHA-256 in
+**NXP's manuals are not a source of this page.** Every value below comes from
+NXP's MCUXpresso SDK, pinned by commit and SHA-256 in
 [`../reference/README.md`](../reference/README.md), "Board sources". A value
 that no pinned file states is written **not confirmed**.
 
 ## Requirements
 
-The SPEC row (`docs/SPEC.md`, row `mcxn947`) and this page, audited against
-main on 2026-11-16 (#459). Every test is a `RUN_TEST` in the file named;
+The SPEC row (`docs/SPEC.md`, row `mcxn947`) and this page. Every test is a `RUN_TEST` in the file named;
 "done" means built and host-tested, since no board has run an image.
 
 | Requirement | Status | Code | Test |
@@ -41,8 +38,8 @@ main on 2026-11-16 (#459). Every test is a `RUN_TEST` in the file named;
 | tfw-boot polled LPUART4 | done | `boot/hal/cortex-m/mcxn94x/boot_uart.c`, `mcxn_uart.c` | `boot/hal/cortex-m/mcxn94x/test/test_mcxn_uart.c`: `test_start_sets_the_unit_up_as_a_polled_lpuart` |
 | tfw-boot flash writer through the boot ROM driver | done | `boot/hal/cortex-m/mcxn94x/boot_flash.c`, `mcxn_flash.c` | `boot/hal/cortex-m/mcxn94x/test/test_mcxn_flash.c`: `test_a_platform_write_erases_and_programs_one_sector`, `test_the_rom_interface_is_pinned` |
 | tfw-boot fit in the 32 KB region | done for both rows (measured, "tfw-boot" below) | `mk/boot.mk` `boot-size-check` | `make bootloader` size line, no unit test |
-| DICE evidence, soft root | done (generic) | `boards/frdm-mcxn947/profile.mk` `BOARD_TIERS := soft` | `test/unit/test_dice_evidence.c`: `test_the_soft_root_evidence_frame_matches_the_literal` |
-| DICE evidence on the EdgeLock secure subsystem (`CRYPTO=enclave`, CAPS tier 5, #426) | done, host-tested only: the DeviceID is made and signs inside ELS from the CDI slot tfw-boot leaves; whether that slot's properties allow HKDF is **not confirmed** until a board run (#426 slice 7) | `boards/frdm-mcxn947/profile.mk:36` `BOARD_TIERS := soft enclave`; `src/crypto/mcxn94x/provider_els.c:62` `tfw_crypto_init`, `:127` `tfw_crypto_sign`; `boot/hal/cortex-m/mcxn94x/boot_els.c:37` `tfw_boot_cdi_tier` | `test/unit/test_mcxn94x_provider_els.c`: `test_the_deviceid_derives_from_the_cdi_slot_not_the_device_key`, `test_sign_is_es256_and_verifies_under_the_exported_key`, `test_another_tier_handoff_derives_nothing`, `test_a_sign_error_deletes_the_slot_and_refuses_after`; `test/unit/test_dice_evidence.c:272` (built as `test_dice_evidence_enclave`): `test_the_enclave_evidence_frame_is_es256_under_the_deviceid`; `boot/hal/cortex-m/mcxn94x/test/test_mcxn_els_boot.c`: `test_the_handoff_names_the_enclave_tier`; `firmware-matrix` and the CI step `make firmware BOARD=frdm-mcxn947 CRYPTO=enclave` build the row |
+| DICE evidence, soft root | done (generic) | `boards/frdm-mcxn947/profile.mk` `BOARD_TIERS := soft enclave` | `test/unit/test_dice_evidence.c`: `test_the_soft_root_evidence_frame_matches_the_literal` |
+| DICE evidence on the EdgeLock secure subsystem (`CRYPTO=enclave`, CAPS tier 5, #426) | done, host-tested only: the DeviceID is made and signs inside ELS from the CDI slot tfw-boot leaves; whether that slot's properties allow HKDF is **not confirmed** until a board run (#426 slice 7) | `boards/frdm-mcxn947/profile.mk:35` `BOARD_TIERS := soft enclave`; `src/crypto/mcxn94x/provider_els.c:60` `tfw_crypto_init`, `:125` `tfw_crypto_sign`; `boot/hal/cortex-m/mcxn94x/boot_els.c:37` `tfw_boot_cdi_tier` | `test/unit/test_mcxn94x_provider_els.c`: `test_the_deviceid_derives_from_the_cdi_slot_not_the_device_key`, `test_sign_is_es256_and_verifies_under_the_exported_key`, `test_another_tier_handoff_derives_nothing`, `test_a_sign_error_deletes_the_slot_and_refuses_after`; `test/unit/test_dice_evidence.c:272` (built as `test_dice_evidence_enclave`): `test_the_enclave_evidence_frame_is_es256_under_the_deviceid`; `boot/hal/cortex-m/mcxn94x/test/test_mcxn_els_boot.c`: `test_the_handoff_names_the_enclave_tier`; `firmware-matrix` and the CI step `make firmware BOARD=frdm-mcxn947 CRYPTO=enclave` build the row |
 | Enrollment through go-xkms into go-trusted-platform | not started on this board | the generic enrollment path only | none on this board: needs an image run on a board |
 | Writing the part over the MCU-Link (pyOCD), record first | partial: recipes written, never run | `boards/frdm-mcxn947/profile.mk` `CM_FLASH_TOOL`, `mk/arch/cortex-m.mk` | none: needs the board |
 | OTA_CONFIRM's request reaches flash | done, host-tested only: a read-modify-write of the platform sector through `tfw_mcxn_flash_update` (#626); a power loss mid-rewrite can lose the platform block ("EEPROM") | `src/hal/cortex-m/mcxn94x/hal_eeprom.c` | `test/unit/test_mcxn94x_eeprom.c`: `test_the_confirm_request_is_programmed_into_the_platform_sector` |
@@ -50,30 +47,17 @@ main on 2026-11-16 (#459). Every test is a `RUN_TEST` in the file named;
 
 ### Remaining slices
 
-1. **OTA_CONFIRM through the ROM flash driver**: **done** (#626): the confirm
-   request in `src/hal/cortex-m/mcxn94x/hal_eeprom.c` goes through
-   `boot/hal/cortex-m/mcxn94x/mcxn_flash.c` (`tfw_mcxn_flash_update`) into the
-   platform sector, proven by `test_the_confirm_request_is_programmed_into_the_platform_sector`
-   in `test/unit/test_mcxn94x_eeprom.c`; a power loss mid-rewrite can still
-   lose the platform block, as the requirement table says.
-2. **EdgeLock DICE tier**: **done** (#1445) on the host: the ELS driver
-   `src/hal/cortex-m/mcxn94x/els.c` and its boot side under
-   `boot/hal/cortex-m/mcxn94x/`, proven by `test/unit/test_mcxn94x_els.c`
-   against a model, and the `enclave` tier in `profile.mk` `BOARD_TIERS`
-   (#426); its board run is slice 3's.
-3. **First run on the board**: `make board-record`, `make boot-flash` and
-   `make flash` on a FRDM-MCXN947 over the MCU-Link, the link answering on
-   LPUART4; needs hardware: the board is at the bench, "Arrived", not yet
-   worked on ([inventory](../development/bench/inventory.md)).
-4. **Enrollment end to end**: the board's soft-tier evidence enrolled through
-   go-xkms into go-trusted-platform; needs slice 3 and the other two projects.
-5. **Close the "Not confirmed" items** below (pins, clock steps, WWDT
-   prescaler, RAM ECC marker, ROM entry, erased-flash reads, I2C header, ADC
-   reference, clock, alignment and pin mux), each by a citation on this page
+1. **First run on the board**: `make board-record`, `make boot-flash` and
+   `make flash` on a FRDM-MCXN947 over the MCU-Link; the enclave rows' ELS
+   slot properties confirmed there. An answering link on LPUART4 needs a
+   tfw-boot with a pinned key, a signed application and a platform block; no
+   make goal builds these for this board. Needs
+   hardware: the [inventory](../development/bench/inventory.md) lists the
+   board as not connected, with no MCU-Link.
+2. **Enrollment end to end**: the board's evidence enrolled through go-xkms
+   into go-trusted-platform; needs slice 1 and the other two projects.
+3. **Close the "Not confirmed" items** below, each by a citation on this page
    or a board measurement; needs the reference manual or UM12018, or hardware.
-6. **SPEC row text**: `docs/SPEC.md` line 49 still says the tfw-boot fit "is
-   not yet measured" while this page and `docs/cortex-m/README.md` give the
-   measurement; the SPEC edit is the owner's.
 
 ## The board
 
@@ -113,16 +97,8 @@ a calibration that does not finish leaves every read `TFW_ERR_UNSUPPORTED`.
 not driven. The steps are fsl_lpadc's (`LPADC_Init`, the offset and the
 auto calibration, one `CAL_REQ` waiting on both sides' `GCC`), each field's
 place the device header's, both pinned in
-[`../reference/README.md`](../reference/README.md); items 7 to 10 below are what the
+[`../reference/README.md`](../reference/README.md); items 9 to 12 below are what the
 pinned files do not settle.
-
-**Verification.** Ran green in the lane container: `make host-test`, which
-runs `test_mcxn94x_adc`; `make board-sweep`, which runs
-`test_board_frdm-mcxn947` (host-test leaves the `test_board_*` suites to
-board-sweep by design, `mk/host.mk`); `make lint`; `make lint-arch-leak`. Did
-not run there: `make firmware-matrix` and with it `make ci`, because the lane
-container has no arm-none-eabi-gcc (nor avr-gcc or qemu-system-arm). The ARM
-build, link and size check of this board are left to CI.
 
 ## Tone
 
@@ -144,16 +120,18 @@ pin, carries the tone.
 
 ## What the port does not do
 
-- Drive the EdgeLock secure subsystem, program a fuse, or start core 1.
+- Drive the EdgeLock secure subsystem outside `CRYPTO=enclave` and tfw-boot's
+  enclave row, program a fuse, or start core 1.
 - Disable the voltage and clock glitch detectors, which the SDK's
   `SystemInit` does.
 - Write the part: pyOCD (`CM_FLASH_TOOL := pyocd`, target `mcxn947vdf`, from
-  `pyocd pack install mcxn947vdf`) over the on-board MCU-Link. First
+  `pyocd pack install mcxn947vdf`) over the on-board MCU-Link; the recipes have
+  never run. First
   `make board-record BOARD=frdm-mcxn947 CM_PROBE_SERIAL=<serial>` reads the
   whole flash at `0x10000000`; `make flash` and `make boot-flash` refuse until
   that record exists, and
   `make board-restore ... BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin`
-  writes it back and compares. No CMPA/CFPA read yet, and never a write there:
+  writes it back and compares. No CMPA/CFPA read, and never a write there:
   their place in the map is not cited. Steps:
   [`../cortex-m/README.md`](../cortex-m/README.md).
 
@@ -170,7 +148,7 @@ element.
 
 - Clock: the 12 MHz FRO through `FCCLKSEL2` and `FLEXCOMMCLKDIV2`, as the
   debug UART does. `lpi2c_timing.c` is the SDK's `LPI2C_MasterSetBaudRate`
-  (FILTSCL 0) in 32-bit arithmetic: 100 kHz is prescale 0, CLKLO 61,
+  (FILTSCL 0): 100 kHz is prescale 0, CLKLO 61,
   CLKHI 55. A rate it cannot time within 5% is refused.
 - Status: NACK on the address or a data byte is `TFW_ERR_NACK`; a bus another
   master holds is `TFW_ERR_TIMEOUT` without a START; arbitration lost is
@@ -181,16 +159,16 @@ element.
 
 The boot row is `frdm-mcxn947:soft:soft:p256-soft:0:0` in `mk/boot.mk`
 `BOOT_SUPPORTED`: the software DICE root, the soft store, P-256 signature
-verify, the 32 KB boot region every Cortex-M row uses. The fit is
+verify, the 32 KB boot region (`BOOT_SECTION` in `profile.mk`). The fit is
 measured by `make bootloader` for that row (`mk/boot.mk`, `boot-size-check`):
 
 ```
-tfw-boot frdm-mcxn947 flash   8492 / 32768    ram  8516 / 319488 (soft tier, p256-soft)
+tfw-boot frdm-mcxn947 flash   8316 / 32768    ram  8596 / 319488 (soft tier, p256-soft)
 ```
 
-Flash is 8492 of the 32768-byte region, 24276 bytes (74%) of headroom; RAM is
-8516 of 319488 bytes, 310972 bytes of headroom. Measured at commit `48d85486`
-with arm-none-eabi-gcc 14.2.1 20241119 (Arm GNU Toolchain 14.2.Rel1).
+Flash is 8316 of the 32768-byte region, 24452 bytes (75%) of headroom; RAM is
+8596 of 319488 bytes, 310892 bytes of headroom, with arm-none-eabi-gcc 14.2.1
+20241119 (Arm GNU Toolchain 14.2.Rel1).
 
 The enclave row, `frdm-mcxn947:enclave:soft:p256-soft:0:0` (#426 slice 5),
 keeps the CDI in the ELS: `boot/hal/cortex-m/mcxn94x/boot_els.c` links
@@ -199,7 +177,7 @@ in place of `boot/tier/cdi_soft.c`, along with the application's ELS driver
 a layer 0 intermediate and HKDFs that into the CDI slot, with the measured
 image hash as the data. It then deletes the intermediate: the SDK names no
 slot lock, so a lock is not confirmed. The CDI is never exported to RAM; that
-is Q2, the owner's open question. The slot numbers are named constants in
+is the plan's Q2. The slot numbers are named constants in
 `boot_els.h`, all not confirmed (Q1). `test_mcxn_els_boot` covers it on the
 register model.
 
@@ -208,10 +186,8 @@ tfw-boot frdm-mcxn947 flash   8308 / 32768    ram  8596 / 319488 (enclave tier, 
 ```
 
 Flash is 8308 of the 32768-byte region, 24460 bytes (75%) of headroom; RAM is
-8596 of 319488 bytes, 310892 bytes of headroom, and `boot-size-check` passes.
-Measured at commit `77c811ef` with arm-none-eabi-gcc 14.2.1 20241119 (Arm GNU
-Toolchain 14.2.Rel1), cross-build only. At the same commit the soft row
-measures `flash 8316 / 32768, ram 8596 / 319488`: the enclave row drops
+8596 of 319488 bytes, 310892 bytes of headroom, and `boot-size-check` passes,
+with the same toolchain, cross-build only. Against the soft row the enclave row drops
 `cdi_soft.c`'s UDS read and SHA-256 KDF and adds the ELS driver, and the two
 come out 8 bytes apart.
 
@@ -272,8 +248,8 @@ power loss mid-write does on the AVR's EEPROM; the platform block is not
 touched. The test runs against a flash model
 (`test/unit/test_mcxn94x_eeprom.c`).
 
-OTA_CONFIRM's request is the one write below `TFW_BOOT_EE_LEN`, and since
-#626 it goes through the same helper, handed the platform sector's end: a
+OTA_CONFIRM's request is the one write below `TFW_BOOT_EE_LEN`, and it goes
+through the same helper (#626), handed the platform sector's end: a
 store into flash programs nothing, so the platform sector is read, merged,
 erased and programmed whole, and read back. Its other bytes, tfw-boot's
 provisioned block among them, are kept only in the helper's RAM buffer
@@ -290,8 +266,9 @@ board.
 ## EdgeLock
 
 Row #426 ([`../plans/426.md`](../plans/426.md)) runs the DICE layer-0 keys in
-the MCXN947's EdgeLock Secure subsystem (ELS). This section is design only:
-nothing here has run on the board, and nothing in this row writes a fuse, a
+the MCXN947's EdgeLock Secure subsystem (ELS): `src/hal/cortex-m/mcxn94x/els.c`
+drives it, `els_regs.h` holds the values below. Nothing here has run on the
+board, and nothing in this row writes a fuse, a
 lock bit, CMPA/CFPA or the EdgeLock lifecycle. Every value is cited to a file
 pinned in [`../reference/README.md`](../reference/README.md) at mcux-sdk
 `8a289764`, by file and line; short names below:
@@ -340,7 +317,7 @@ plus `ELS_START`, `ELS_EN` and `BYTE_ORDER` (`Internal.h` 135-138, 141).
 | `p256_public`: public key export | none separate: KEYGEN writes the public key to `RES0` | — | `Ecc.c` 58-63 | 64 bytes (`Ecc.h` 151). KEYOUT (10, `cfg.h` 147) exports wrapped keys, not an ECC public key; `p256_public` keeps the KEYGEN output |
 | `p256_sign`: sign a 32-byte digest | ECSIGN | 4 (141) | `Ecc.c` 165-168: `KIDX0` = key slot, `SRC0` = digest and length, `RES0` = signature | Hashed input: `ECC_VALUE_HASHED` 0 (`Ecc.h` 60), option bit `ECHASHCHL` 0 (`cfg.h` 187); signature 64 bytes (`Ecc.h` 152) |
 | `clear`: delete a slot | KDELETE | 11 (148) | `KeyManagement.c` 65-66: `KIDX0` = slot, `CMDCFG0` = 0 | `KeyManagement.h` 184 |
-| slice 4 hash (below) | HASH | 20 (157) | `Hash.c` 53-56: `SRC0` = input and length, `SRC1` = state, `RES0` = digest | SHA-256 is mode 0 (`Hash.h` 76), digest 32 bytes (126) |
+| none: `els.c` does not issue it ("Hash engine" below) | HASH | 20 (157) | `Hash.c` 53-56: `SRC0` = input and length, `SRC1` = state, `RES0` = digest | SHA-256 is mode 0 (`Hash.h` 76), digest 32 bytes (126) |
 
 ### Key slots and properties
 
@@ -362,9 +339,11 @@ through `ELS_KPROPIN` (`Types.h`) and read back in `ELS_KSn` (`dev.h`):
 | Device unique key | 1<<29 (87) | `UDUK` 0x20000000 (62492) |
 | Privileged / not secure | 1<<30 (88), 1<<31 (91) | `UPPROT` 0xC0000000 (62496) |
 
-The plan's slots: the derived slot is 256-bit, active, CKDF- or HKDF-derived
-with the key-generation-source property; the P-256 private-key slot is
-256-bit, active, sign-only. Which properties ELS refuses together is **not
+The code's slots (`boot/hal/cortex-m/mcxn94x/boot_els.h`,
+`src/crypto/mcxn94x/provider_els.c`): the layer 0 slot is 256-bit, active, an
+HKDF source only; the CDI slot is 256-bit, active, a CKDF and HKDF source,
+with no export property; the DeviceID slot is derived 256-bit, active, a
+key-generation source, and KEYGEN makes it 256-bit, active, sign-only. Which properties ELS refuses together is **not
 confirmed**.
 
 ### Status and error bits
@@ -394,9 +373,13 @@ PUF key format for KEYIN (`cfg.h` 115). The plan's chain is: the device
 unique key slot is the CKDF/HKDF derivation key; the derivation data is the
 plan's label, reduced to the command's size (12 bytes for CKDF, or the
 32-byte SHA-256 of the label for HKDF; this reduction is a design choice of
-this row, not an SDK value); the derived key-generation-source slot feeds a
-deterministic KEYGEN, which gives the P-256 key and its public key; ECSIGN
-signs with it; KDELETE clears both slots.
+this row, not an SDK value). In the code, tfw-boot CKDFs the device unique
+key slot with the 12-byte label `TFW_BOOT_ELS_L0_LABEL` into the layer 0
+slot, HKDFs that with the measured image hash into the CDI slot, and deletes
+the layer 0 slot (`boot_els.c`). The application HKDFs the CDI slot, with the
+SHA-256 of the DeviceID label, into the DeviceID slot, runs a deterministic
+KEYGEN on it, which gives the P-256 key and its public key, and signs with
+ECSIGN; any ELS error deletes the slot (`provider_els.c`).
 
 **Not confirmed**: which slot holds the device unique key after reset, and
 whether the ROM loads it from the PUF; whether the PUF needs an activation
@@ -404,15 +387,15 @@ code or enrollment first (the plan's Q4 bars a lane from enrolling it);
 `ELS_CFG` and the `ELS_CMDCFG0` fields beyond the option bits cited above.
 They are listed under the plan's Q1.
 
-### Hash engine (slice 4)
+### Hash engine
 
-Yes. The pinned configuration builds ELS with SHA-2 and the HASH command
+The pinned configuration builds ELS with SHA-2 and the HASH command
 (`ID_CFG_CSS_SHA2` 1, `cfg.h` 230; `HASH` 1, 255), and `Hash.h` gives
 SHA-256 as mode 0 (76) with a 32-byte output (126) through
-`mcuxClEls_Hash_Async` (237) and the SHA-direct path (265, 330). Slice 4's
-sha256 can therefore go through the ELS HASH command, not
-`src/crypto/sha256.c`; its throughput and the direct-mode bus rules are
-**not confirmed**.
+`mcuxClEls_Hash_Async` (237) and the SHA-direct path (265, 330). The code
+does not use it: the enclave tier links `src/crypto/sha256.c`
+(`ARCH_CRYPTO_SRCS_enclave` in `profile.mk`). The engine's throughput and the
+direct-mode bus rules are **not confirmed**.
 
 ## Not confirmed
 
@@ -448,29 +431,22 @@ runs an image:
    below the platform block from the application, after tfw-boot has handed
    over, with the same `flash_init` call tfw-boot makes, is not in a pinned
    file: reference manual, flash chapter, and a run on the board.
-8. **OTA_CONFIRM's request: done (#620).** It is programmed into the
-   platform sector through tfw-boot's ROM flash helper
-   (`tfw_mcxn_flash_update`), a read-modify-write that keeps the platform
-   block's other bytes if it completes (a power loss mid-rewrite can lose
-   them: "EEPROM" above), where `tfw_boot_nvm_read` finds it; a plain store
-   into flash programmed nothing. Host-tested against the ROM flash model
-   (`test_mcxn94x_eeprom`), not yet on the board.
-9. **I2C header: open.** P4_0/P4_1 as SDA/SCL with function 2 is the SDK
+8. **I2C header: open.** P4_0/P4_1 as SDA/SCL with function 2 is the SDK
    example's `pin_mux.c`. Which header pins they reach, and whether the board
    fits pull-ups, is not in a pinned file: UM12018, board schematic.
-8. **Default reference pin: open.** `CFG.REFSEL` stays 0, the SDK's default
+9. **Default reference pin: open.** `CFG.REFSEL` stays 0, the SDK's default
    ("option 1"), taken as the board's 3.3 V VREFH; which pin option 1 is, and
    what UM12018 ties it to, is not in a pinned file: reference manual, ADC
    chapter, and UM12018.
-9. **ADC clock: open.** FRO12M (`ADC0CLKSEL` 3, `kFRO12M_to_ADC0`), divider 1,
-   is the board's core clock and the reversible choice; that 12 MHz is inside
-   the converter's range at the sample time used is not in a pinned file:
-   data sheet, ADC characteristics.
-10. **Result alignment: open.** The 12-bit result is taken from bits 14:3 of
+10. **ADC clock: open.** FRO12M (`ADC0CLKSEL` 3, `kFRO12M_to_ADC0`), divider 1,
+    is the board's core clock and the reversible choice; that 12 MHz is inside
+    the converter's range at the sample time used is not in a pinned file:
+    data sheet, ADC characteristics.
+11. **Result alignment: open.** The 12-bit result is taken from bits 14:3 of
     `RESFIFO`'s 16-bit `D`, as the SDK's lpadc examples shift it; that a
     standard-resolution single-ended result sits there is not in a pinned
     file: reference manual, ADC chapter.
-11. **Analog pin mux: open.** Each read first releases the channel's board
+12. **Analog pin mux: open.** Each read first releases the channel's board
     pins from the GPIO: the `PDDR` bit cleared and the `PCR` written 0 (pin
     function 0, no pull, input buffer off; `test_mcxn94x_adc` checks it lands
     before the trigger). SW2's pin is A5, so a read of A5 leaves the switch

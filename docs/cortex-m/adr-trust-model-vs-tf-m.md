@@ -1,91 +1,50 @@
 # ADR: the Cortex-M trust model, and its relation to TF-M
 
-> **Status: ACCEPTED** · Issue: #15 · Scope: trusted-firmware (the
-> Cortex-M secure world and boot chain); go-xkms and go-quicbaas (what they must
-> accept, seam only) · Related: #14,
-> [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md);
-> the Security Extension (TrustZone-M) is the Armv8-M Architecture Reference
-> Manual's (DDI 0553), and the CI machine's board is AN505's (DAI 0505), both
-> listed in [`../reference/README.md`](../reference/README.md#cortex-m-sources) ·
-> Last verified: 2026-12-10
->
-> The owner accepted the trust model per core on 2026-11-14; the open
-> questions it does not answer stay open. On main, the M33's TrustZone-M split
-> and NSC veneer (`src/hal/cortex-m/tz/`, row #590) and the DICE layer as a
-> TF-M Application RoT partition (row #608) are built and tested on QEMU and
-> the host; nothing of it has run on a board, and the M7 parts of the model
-> are not built.
-> This ADR changes no code, no wire vector and no SPEC row.
+> **Status: NORMATIVE** · Scope: trusted-firmware, the Cortex-M secure world and boot chain (#15); go-xkms and go-quicbaas at the seam only · Last verified: 2026-12-10
+> Conflicts with this document are defects. Fix them here first.
 
-## Amended by ruling 1024 (owner, 2026-11-20)
+Decision status: **ACCEPTED**.
 
-The owner decided on 2026-11-20,
-verbatim:
+Related: #14, [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md).
+The Security Extension (TrustZone-M) is the Armv8-M Architecture Reference
+Manual's (DDI 0553), and the CI machine's board is AN505's (DAI 0505), both
+listed in [`../reference/README.md`](../reference/README.md#cortex-m-sources).
 
-> "the TrustZone-M secure world is built on Trusted Firmware-M with our DICE
-> layer on top, not a secure monitor written from scratch."
+On main, the M33's TrustZone-M split and NSC veneer (`src/hal/cortex-m/tz/`,
+row #590) and the DICE layer as a TF-M Application RoT partition (row #608)
+are built and tested on QEMU and the host, and the M7's MPU-only isolation
+(`src/hal/cortex-m/hal_mpu.c`) is built and tested on QEMU `mps2-an500`;
+nothing of it has run on a board.
 
-For this ADR it means:
+## What is decided
 
-- on the STM32H5 (NUCLEO-H563ZI, STM32H573I-DK) and the nRF54L15, (b1), TF-M
-  Profile Medium with our DICE layer as an Application RoT partition, is taken
-  in place of ruling 935's option (a), our own secure world. Option (a) goes
-  back to reserve, as ruling 632 left it;
-- ruling 935's other two points stand: no vendor secure world (not ST's Secure
-  Manager, and upstream TF-M rather than a vendor's build of it), and no PSA
-  token. TF-M is built without its Initial Attestation partition, or with it
-  present but not exposed to the non-secure side; the only evidence offered
-  is the DICE evidence through go-xkms device-attest-01.
+| Part of this ADR | Decision |
+|---|---|
+| Recommendation, Cortex-M33 | **decided**: (b1), upstream TF-M Profile Medium with our DICE layer as an Application RoT partition in the M33 secure world, on the STM32H5 (NUCLEO-H563ZI, STM32H573I-DK) and the nRF54L15. The secure world is built on TF-M, not a secure monitor written from scratch |
+| Recommendation, Cortex-M7 | **decided**: (c), MPU-only isolation, no TrustZone |
+| Recommendation, (a) | in reserve, not chosen |
+| The reference part | the i.MX 95 M7 (#14 question 1 (a)) |
+| Open question 1 | **closed**: (b1) on the M33 |
+| Open question 2 | **closed**: no vendor secure world: not ST's Secure Manager, and upstream TF-M rather than a vendor's build of it |
+| Open question 4 | **closed**: no PSA token is offered and no PSA or EAT verifier is added. TF-M is built without its Initial Attestation partition, or with it present but not exposed to the non-secure side |
+| Open questions 3 and 5 to 13 | open (one line each below) |
+
+Every MCU has one attestation path: TCG DICE evidence through go-xkms
+device-attest-01, with the DICE layer and the DeviceID and alias keys in the
+secure world
+([`../multi-arch/adr-mcu-dice-attestation.md`](../multi-arch/adr-mcu-dice-attestation.md)).
+The passages below that offer the Secure Manager or a PSA token are kept as
+analysis and are marked **not taken**. A SPEC row's wording on the secure
+world changes in a SPEC change, not in this ADR.
 
 The TF-M pin is the one `scripts/tfm-measure.sh` measures, v2.3.1. Which of
 our boards that release has a platform port for is tracked in row #608.
+TF-M v2.3.1 has no platform for `mps2-an505`, so the footprint is measured on
+the STM32H573I-DK's build.
 
-## Amended by ruling 935 (owner queue 236)
+## Measured footprint (#483, follow-up F1)
 
-Ruling 935 sets one attestation path for every MCU: TCG DICE evidence through
-go-xkms device-attest-01, with the DICE layer and the DeviceID and alias keys
-in the secure world, which on the STM32H5 and the nRF54L is our own
-TrustZone-M firmware, "not ST Secure Manager, no PSA token verifier". The
-decision and its slices are in
-[`../multi-arch/adr-mcu-dice-attestation.md`](../multi-arch/adr-mcu-dice-attestation.md).
-For this ADR it means:
-
-- *superseded by ruling 1024*: on the STM32H5 (NUCLEO-H563ZI, STM32H573I-DK)
-  and the nRF54L15, option (a), our own secure world, is taken in place of
-  (b1);
-- open question 2 (vendor secure worlds) is closed: no vendor secure world,
-  not ST's Secure Manager;
-- open question 4 (the PSA token) is closed: no PSA token is offered and no
-  PSA or EAT verifier is added.
-
-The passages below that offer the Secure Manager or a PSA token are kept as
-the analysis first recorded and are marked **not taken**.
-
-## Accepted on 2026-11-14
-
-The owner ruled on 2026-11-14, verbatim:
-
-> "ADRs #14 and #15 adopt the i.MX 95 M7 reference part, QEMU mps2-an505
-> emulation, TF-M Profile Medium plus our DICE attestation partition on the M33
-> secure world, and MPU-only isolation on the M7. Record it as one PR."
-
-What the ruling decides in this ADR:
-
-| Part of this ADR | Now |
-|---|---|
-| Recommendation, Cortex-M33 | **decided**: (b1), TF-M Profile Medium with our DICE attestation partition in the M33 secure world |
-| Recommendation, Cortex-M7 | **decided**: (c), MPU-only isolation, no TrustZone |
-| Recommendation, (a) | stays in reserve, not chosen |
-| The reference part | the i.MX 95 M7, decided in #14 on the same ruling (#14 question 1 (a)) |
-| Open question 1 | **closed**: (b1) on the M33 |
-| Open questions 2 to 13 | open; the ruling does not answer them (one line each below) |
-
-The ruling does not touch the SPEC: the `stm32h5` row's wording ("our own
-TrustZone secure world") changes in its own SPEC change, not here.
-
-## Measured on 2026-11-16 (#483, follow-up F1)
-
-Option (b1)'s footprint is no longer an estimate. `scripts/tfm-measure.sh`
+`scripts/tfm-measure.sh`
 fetches TF-M v2.3.1 at its release tag (commit
 `0b40d7806136baadf489febf8e2f91bf87aca63d`) and tf-m-extras at the commit that
 tag fetches (`2ac90aff6da35cde4a67f2d34076b1adf6ca9161`), outside the tree. It
@@ -125,45 +84,16 @@ How to read it:
 - The stub's 576 bytes of RAM are its 512-byte stack and 64 bytes of SPM
   bookkeeping. Its flash is the load-list entry, the service code and the SPM
   glue.
-- The stub carries no template builder. Our partition's own code (the three
-  builders, the UCCS encoder, the DER walker) is still an estimate: it has no
-  build yet.
+- The stub carries no template builder. Our DICE partition's own figures are
+  in [`engineering.md`](engineering.md#tf-m-on-the-m33): 3536 B of flash and
+  4151 B of RAM in the link map.
 - The board was not used. These are link-time figures; nothing was flashed.
 
-What the figures change: (b1)'s "Code size" and the Comparison row below now
-carry them, and F1's (b1) part is done. They answer none of the open
-questions. Flash and RAM were never the deciding constraint on the M33 parts
-("Every M33 target has room"), and these figures confirm that on the
-STM32H573: 135.0 KiB of flash and 72.9 KiB of RAM for BL2 and the secure
-image, beside 2 MB and 640 KB. The decisions and the open questions are
-unchanged.
-
-## Changes on 2026-10-20
-
-| Part of this ADR | What changed |
-|---|---|
-| The parts in view, the Recommendation | corrected with #14 decision 1. The 2026-10-18 revision made the Cortex-M33 the reference part and the i.MX 95 M7 a board of the port. CA m623 does not say that, and the SPEC row `cortex-m` still names the M7 as the reference part and the STM32H5 as the second target. The M33 recommendation, (b1), is unchanged; only the order of the parts is restored. Which part is the reference is #14's open question 1 |
-| Where the DICE root lives, per part | new: the UDS, the layer-0 engine, the lock before hand-off and the DeviceID key on each part, cited to the vendor document and section that was read, with what is still open |
-| Open questions | new: 13, the DICE root on the two M33 bench boards |
-
-## Changes on 2026-10-18
-
-The owner ruled on 2026-10-18 that #14 and this ADR are no
-longer gated, and that both are decided against the Cortex-M parts on the bench
-host: the STM32H573I-DK and the nRF54L15-DK, both Cortex-M33 with TrustZone-M.
-The CI target is QEMU `mps2-an505`. #14 carries the same ruling. This revision
-also made the i.MX 95 M7 a board of the port rather than its reference part,
-which the ruling does not say; that is corrected above (2026-10-20).
-
-| Part of this ADR | What changed |
-|---|---|
-| The parts in view | the STM32H573I-DK is the reference board and the nRF54L15-DK the second; the i.MX 95 M7 is a board of the port; the CI target is `mps2-an505`, not `mps2-an500` |
-| Where each secure world sits | new: one row per board, including the CI machine |
-| What TF-M owns and what we own | new: the split, capability by capability (L1) |
-| PSA interfaces | new: Attestation, Crypto and Firmware Update are implemented where they are the standard, and nothing is designed in their place (L2). The Firmware Update API is cited as the title page has it, 1.0 issue 1 |
-| Recommendation | the M33 first, in #14's new order; the M7 second |
-| Open questions | reordered: the M33 questions first, two new (3 and 11), the i.MX 95 M7 last (12) |
-| F1 | TF-M v2.3.1 has no platform for `mps2-an505`; the footprint is measured on the STM32H573I-DK's build |
+(b1)'s "Code size" and the Comparison row below carry these figures. They
+answer none of the open questions. Flash and RAM are not the deciding
+constraint on the M33 parts ("Every M33 target has room"): on the STM32H573,
+BL2 and the secure image take 135.0 KiB of flash and 72.9 KiB of RAM, beside
+2 MB and 640 KB.
 
 ## The question
 
@@ -194,7 +124,7 @@ L2 say.
 
 ## Context
 
-- **What we sign today, and the rule that protects it.** The DeviceID key signs
+- **What we sign, and the rule that protects it.** The DeviceID key signs
   exactly three structures: the 164-byte `ATTEST` evidence frame, the alias
   `TBSCertificate` carrying `tcg-dice-UCCS-evidence` (OID `2.23.133.5.4.6`),
   and the PKCS#10 `CertificationRequestInfo` for ACME finalize. **Only fixed
@@ -218,16 +148,14 @@ L2 say.
   store; go-quicbaas re-exports them (handbook `00-ownership-and-sdk-boundary.md`, L1). A gap
   in either is reported, not worked around.
 - **The parts in view** (SPEC rows, and #14,
-  [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md),
-  after CA m623, corrected 2026-10-20).
+  [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md)).
   - The reference part is the i.MX 95's Cortex-M7, as the SPEC row `cortex-m`
     has it. The core HAL is checked against the two Cortex-M33 bench boards, the
     STM32H573I-DK (row `stm32h5`, the second target) and the nRF54L15-DK (#14
-    decision 1). Making the M33 the reference part instead is #14's open
-    question 1 (b).
+    decision 1). The M33 as the reference part was #14's question 1 (b), not
+    taken.
   - The CI target is QEMU `mps2-an505`, a Cortex-M33 with TrustZone-M, and its
-    image runs in the Secure state alone until this ADR is accepted (#14
-    decision 3 and its question 2).
+    default image runs in the Secure state alone (#14 decision 3).
   - The i.MX 95's Cortex-M7 is a board of the port (#49). Its EdgeLock secure
     enclave (ELE) holds the keys and AHAB verifies the M7 image. Its M33 runs
     NXP's System Manager, which stays NXP's. The M7 runs from TCM and has no
@@ -240,7 +168,7 @@ L2 say.
   and 640 KB of SRAM, the MCXN947 2 MB and 512 KB, the nRF54L15 1.5 MB of RRAM
   and 256 KB, and the RP2350 520 KB of SRAM with external flash. Flash is not
   the constraint it was on the 328P.
-- **Board pages checked, 2026-10-16**
+- **Board pages checked**
   ([`stm32h573i-dk.md`](../boards/stm32h573i-dk.md),
   [`rp2350-pico2w.md`](../boards/rp2350-pico2w.md),
   [`nrf54l15-dk.md`](../boards/nrf54l15-dk.md)). Three differences from the
@@ -257,12 +185,12 @@ L2 say.
 
   The facts bear on open questions 2 (Secure Manager, UM3254; Nordic's TF-M as
   the only nRF54L15 secure world; closed, the vendor secure worlds **not
-  taken**, ruling 935) and 5 (the RP2350's OTP key store has no
+  taken**) and 5 (the RP2350's OTP key store has no
   public-key accelerator; the nRF54L15's KMU hides keys from secure code).
 
 ## What TF-M is, in the terms that matter here
 
-TF-M pages are cited at v2.3.1, retrieved 2026-10-15, by path under
+TF-M pages are cited at v2.3.1, by path under
 <https://trustedfirmware-m.readthedocs.io/en/tf-mv2.3.1/>. "Latest" pages were
 checked against those pinned pages.
 
@@ -315,7 +243,7 @@ checked against those pinned pages.
   built and tested on Arm's RSE platform
   (<https://trustedfirmware-m.readthedocs.io/projects/tf-m-extras/en/latest/partitions/dice_protection_environment/dice_protection_environment.html>,
   which reports v2.3.1).
-- **Platforms upstream at v2.3.1** (`platform/index.html`, re-read 2026-10-18).
+- **Platforms upstream at v2.3.1** (`platform/index.html`).
   STM32H573I-DK (not the NUCLEO-H563ZI), FRDM-MCXN947, LPCXpresso55S69, RP2350,
   nRF5340 and nRF9160/9161, and the MCIMX93-EVK (the i.MX 93, whose M33 is not
   taken by a System Manager). There is no nRF54L15 port upstream; Nordic carries
@@ -327,8 +255,8 @@ checked against those pinned pages.
 
 | Board | Core | Secure world | Where it sits | What is ours |
 |---|---|---|---|---|
-| STM32H573I-DK (second target, row `stm32h5`) | M33, TrustZone-M | ST's Secure Manager, or upstream TF-M (open question 2) (upstream TF-M Profile Medium taken, ruling 1024) | the Secure state of the same core | an Application RoT partition and the non-secure firmware |
-| nRF54L15-DK (bench board) | M33, TrustZone-M | Nordic's TF-M from its SDK (upstream TF-M Profile Medium taken, ruling 1024); keys in the KMU | the Secure state of the same core | the same partition and non-secure firmware |
+| STM32H573I-DK (second target, row `stm32h5`) | M33, TrustZone-M | ST's Secure Manager, or upstream TF-M (open question 2) (upstream TF-M Profile Medium taken) | the Secure state of the same core | an Application RoT partition and the non-secure firmware |
+| nRF54L15-DK (bench board) | M33, TrustZone-M | Nordic's TF-M from its SDK (upstream TF-M Profile Medium taken); keys in the KMU | the Secure state of the same core | the same partition and non-secure firmware |
 | QEMU `mps2-an505` (CI) | M33, TrustZone-M | none until this ADR is accepted; TF-M v2.3.1 has no platform for it (open question 11) | the whole image runs Secure (#14 question 2) | the whole image |
 | i.MX 95 M7 (reference part, #49) | M7, no TrustZone | none on the core; the ELE holds the keys, AHAB verifies, the System Manager on the M33 sets domain access | off the core: the ELE and the M33, both NXP's, configured by trusted-imx95 | the privileged layer, the SVC gate and the unprivileged firmware (option (c)) |
 
@@ -377,10 +305,10 @@ Under the recommended option (b1), one owner per capability (L1):
 |---|---|
 | Secure partition manager, isolation, IPC (FF-M) | TF-M |
 | Crypto, key store and builtin-key policy (PSA Crypto API) | TF-M (TF-PSA-Crypto inside it) |
-| Initial Attestation token (PSA Attestation API, RFC 9783) | TF-M (built without, or not exposed to the non-secure side, ruling 1024) |
+| Initial Attestation token (PSA Attestation API, RFC 9783) | TF-M (built without, or not exposed to the non-secure side) |
 | Firmware update service (PSA FWU API) | TF-M |
 | BL2: image verification, security counters, A/B | MCUboot |
-| The vendor RoT on parts that ship one | ST (Secure Manager), Nordic (its SDK's TF-M); **not taken** (ruling 935) |
+| The vendor RoT on parts that ship one | ST (Secure Manager), Nordic (its SDK's TF-M); **not taken** |
 | The three template builders, and the partition that holds them | this project |
 | The partition manifest and the board integration | this project |
 | The non-secure firmware: wire protocol, capabilities, application | this project |
@@ -526,7 +454,7 @@ There are two shapes, and only one of them keeps the signing rule.
   that token is not an alias certificate or a PKCS#10, so it cannot complete
   device-attest-01 alone. It is an addition to (b1), never a replacement.
 
-- **Code size (measured 2026-11-16, #483; see "Measured on 2026-11-16").**
+- **Code size (measured, #483; see "Measured footprint").**
   On the STM32H573I-DK's TF-M v2.3.1 build at Profile Medium:
   - BL2: 48.0 KiB of flash and 25.5 KiB of RAM.
   - The secure image: 86.4 KiB of flash and 46.8 KiB of RAM.
@@ -534,15 +462,12 @@ There are two shapes, and only one of them keeps the signing rule.
   - The stub partition itself: 0.5 KiB of flash and 0.5 KiB of RAM.
   - A non-secure stub: 21.7 KiB of flash and 8.7 KiB of RAM.
 
-  The earlier estimate was "on the order of 100 KB of flash and tens of KB of
-  RAM". Our partition's own code, the three template builders and the UCCS
-  encoder, is still an estimate of about 4–6 KB (unmeasured: it has no build
-  yet), because the crypto is TF-M's. It fits every M33 target listed above
-  with room to spare.
+  Our DICE partition links 3536 B of flash and 4151 B of RAM (the link map,
+  [`engineering.md`](engineering.md#tf-m-on-the-m33)), because the crypto is
+  TF-M's. It fits every M33 target listed above with room to spare.
 - **Evidence.** Our three structures come from the partition, unchanged, as in
   (a). Optionally the RFC 9783 PSA token rides beside them as a second piece of
-  evidence, signed by TF-M's IAK (the PSA token **not taken**, ruling 935,
-  kept by ruling 1024). **What go-xkms must accept:**
+  evidence, signed by TF-M's IAK (the PSA token **not taken**). **What go-xkms must accept:**
   - Everything listed for (a).
   - If the owner wants the token: the RFC 9783 token under the `tfm` profile
     (tagged `COSE_Sign1`, ES256 at least, a 33-byte `ueid`, a 32–64-byte
@@ -601,8 +526,8 @@ There are two shapes, and only one of them keeps the signing rule.
     moves either to the device (our partition, before it accepts the image) or
     to the Verifier at attestation (open question 7).
   - The TF-M secure image itself is updated on TF-M's cadence. TF-M has two LTS
-    lines (2.1 to May 2027, 2.3 to April 2029; v2.3.1 is of 2026-08-19,
-    `releases/index.html`) and fourteen advisories to date (TFMV-1 to TFMV-14,
+    lines (2.1 to May 2027, 2.3 to April 2029; v2.3.1 is on the 2.3 line,
+    `releases/index.html`) and fourteen advisories at the cited pages (TFMV-1 to TFMV-14,
     `security/security_advisories/index.html`), and we would owe our fleet a release for each advisory that touches our
     configuration.
 - **L1 and L2.** L1: the secure partition manager, isolation, crypto, secure
@@ -688,43 +613,37 @@ commands. Until then the M7 image runs the `none` and `soft` crypto tiers.
 
 ## Recommendation
 
-**Decided 2026-11-14: (b1) on the Cortex-M33 and
-(c) on the Cortex-M7, as recommended below.** The i.MX 95 M7 is the reference
-part (#14 question 1 (a)).
+**Decided: (b1) on the Cortex-M33 and (c) on the Cortex-M7.** The i.MX 95 M7
+is the reference part.
 
-One model per core, whichever part #14's open question 1 makes the reference:
-the Cortex-M33 with TrustZone-M on the two bench boards, and the i.MX 95's M7,
-the reference part in the SPEC row `cortex-m`. The M33 comes first below because
-both bench boards are M33s and its questions are the ones the next slice meets
-(corrected 2026-10-20; the 2026-10-18 revision ordered them as reference and
-board of the port).
+One model per core: the Cortex-M33 with TrustZone-M on the two bench boards,
+and the i.MX 95's M7, the reference part in the SPEC row `cortex-m`. The M33
+comes first below because both bench boards are M33s and its questions are the
+ones the next slice meets.
 
 - **Cortex-M33: (b1), TF-M Profile Medium with our attestation code as an
-  Application RoT secure partition** (decided 2026-11-14), on the STM32H573I-DK and the nRF54L15-DK.
+  Application RoT secure partition**, on the STM32H573I-DK and the nRF54L15-DK.
   - The wire protocol and the application run non-secure.
   - MCUboot is BL2.
   - The PSA Attestation, Crypto and Firmware Update APIs are the interfaces to
     the secure world, as "PSA interfaces" lists; nothing is designed in their
-    place. The PSA Attestation API as an interface is **not taken** (ruling
-    935, kept by ruling 1024): no PSA token is offered.
-  - TF-M is pinned to an LTS release (2.3 today), with no local fork.
+    place. The PSA Attestation API as an interface is **not taken**: no PSA token is offered.
+  - TF-M is pinned to an LTS release (2.3), with no local fork.
   - Optionally, TF-M's PSA token is offered beside our three structures.
-    **Not taken** (ruling 935, kept by ruling 1024).
+    **Not taken**.
 
   Size does not decide on these parts, and reuse does: we would otherwise write
   and maintain a secure world that TF-M already maintains, with advisories,
   across ports that already exist for the STM32H573I-DK, the FRDM-MCXN947 and the
   RP2350. Where a part ships a vendor secure world (ST's Secure Manager on the
   STM32H573I-DK, Nordic's TF-M on the nRF54L15), the same partition targets the
-  vendor's PSA-compatible secure world if the licence allows (**not taken**,
-  ruling 935); otherwise it targets upstream TF-M. This was open question 2 and the `stm32h5` row's
-  open decision; ruling 935 closed it: on the STM32H5 and the nRF54L15 the
-  vendor secure worlds are **not taken** (not ST's Secure Manager, not
-  Nordic's TF-M build) and the PSA token is not offered. Ruling 935's other
-  half, our own TrustZone-M firmware as the secure world, is *superseded by
-  ruling 1024*: TF-M Profile Medium with our DICE partition, (b1)
+  vendor's PSA-compatible secure world if the licence allows (**not taken**);
+  otherwise it targets upstream TF-M. Open question 2 is closed: on the STM32H5
+  and the nRF54L15 the vendor secure worlds are **not taken** (not ST's Secure
+  Manager, not Nordic's TF-M build), the PSA token is not offered, and the
+  secure world is TF-M Profile Medium with our DICE partition, (b1)
   ([`../multi-arch/adr-mcu-dice-attestation.md`](../multi-arch/adr-mcu-dice-attestation.md)).
-- **Cortex-M7: (c), MPU-only** (decided 2026-11-14).
+- **Cortex-M7: (c), MPU-only**.
   - The template builders run privileged, behind an SVC gate.
   - Layer 0 is the SoC's where it has one (NXP's ROM, ELE and System Manager
     on the i.MX 95), and tfw-boot where it does not.
@@ -734,11 +653,9 @@ board of the port).
   - `hsm-self-defence`'s policy-signature check and its actions on the enclave
     run privileged.
 - **(a) is held in reserve, not chosen.** It is the fallback for an M33 part
-  that TF-M has no port for and on which a port is not worth upstreaming. If the
-  owner prefers (a) on the NUCLEO-H563ZI, as the `stm32h5` row's wording ("our
-  own TrustZone secure world") suggests today, that is open question 1.
-  *Closed*: ruling 632 item 208 a took (b1); ruling 1024 keeps (b1) on the
-  NUCLEO-H563ZI and STM32H573I-DK; the SPEC row's wording is the CA's change.
+  that TF-M has no port for and on which a port is not worth upstreaming. (b1), not
+  (a), is decided for the NUCLEO-H563ZI and the STM32H573I-DK (open question
+  1).
 - **Language rule, proposed.** Never describe a device as "PSA Certified" unless
   it carries a certificate number, for the same reason the SPEC forbids "TCG
   DICE compliant".
@@ -753,8 +670,8 @@ extends without renumbering:
   (question 5);
 - a second certificate in the alias chain (question 6);
 - a command that returns the PSA token, if the owner wants it offered
-  (question 4); **not taken** (ruling 935): question 4 is closed and no PSA
-  token is offered.
+  (question 4); **not taken**: question 4 is closed and no PSA token is
+  offered.
 
 ## Rejected alternatives
 
@@ -781,30 +698,27 @@ extends without renumbering:
 
 ## Open questions for the owner
 
-Owner ruling 632 item 208 a (2026-11-14) closes question 1. It does not answer
-questions 2 to 13, which stay open:
+Questions 1, 2 and 4 are closed; the others stay open:
 
-- 2, vendor secure worlds: closed by ruling 935, none on the STM32H5 and
-  nRF54L15 (not ST's Secure Manager, not Nordic's TF-M build); ruling 935's
-  own TrustZone-M firmware is *superseded by ruling 1024*: TF-M Profile Medium
-  with our DICE partition, (b1).
-- 3, the PSA interfaces: open; the ruling does not name them.
-- 4, the PSA token: closed by ruling 935, not offered, no PSA verifier.
+- 1, the M33 trust model: closed, (b1).
+- 2, vendor secure worlds: closed, none on the STM32H5 and nRF54L15 (not ST's
+  Secure Manager, not Nordic's TF-M build); the secure world is TF-M Profile
+  Medium with our DICE partition, (b1).
+- 3, the PSA interfaces: open.
+- 4, the PSA token: closed, not offered, no PSA verifier.
 - 5, crypto tier values: open.
 - 6, the alias key: open.
 - 7, where the CoRIM check runs: open.
 - 8, TF-M release policy: open.
 - 9, PSA Certified and the language rule: open.
 - 10, upstream contributions: open.
-- 11, the secure world in CI: open; the ruling picks `mps2-an505` as the CI
-  machine but not whether TF-M runs on it.
-- 12, the i.MX 95 M7: open; the ruling picks MPU-only isolation, not the facts
-  or the MPU's timing listed there.
+- 11, the secure world in CI: open; `mps2-an505` is the CI machine, and
+  whether TF-M runs on it is the question.
+- 12, the i.MX 95 M7: open; MPU-only isolation is decided, not the facts or
+  the MPU's timing listed there.
 - 13, the DICE root on the M33 parts: open.
 
-1. **Closed 2026-11-14: yes, (b1) on the M33.** The
-   SPEC row `stm32h5` still reads "our own TrustZone secure world"; aligning
-   it is a SPEC change, not this ADR's.
+1. **Closed: yes, (b1) on the M33.**
    **M33 trust model.** Accept (b1), TF-M with our partition, on the
    STM32H573I-DK and the nRF54L15-DK? If so, the `stm32h5` row's "our own
    TrustZone secure world" on the NUCLEO-H563ZI becomes "our partition on
@@ -920,17 +834,15 @@ questions 2 to 13, which stay open:
   carries the measurement only if open question 11 is answered yes. Measure the
   (c) privileged layer in the M7 build (`mps2-an500` is #14's question 8).
   Replace every estimate in this ADR with the measured figure.
-  **(b1) done 2026-11-16 (#483):** see "Measured on 2026-11-16". **Our partition, done
-  (#608 slice 8):** our DICE partition links 3536 B of flash and 4151 B of
+  **(b1) measured (#483):** see "Measured footprint". **Our partition
+  measured (#608):** our DICE partition links 3536 B of flash and 4151 B of
   RAM on the STM32H573I-DK (its archive in `tfm_s.map`, CI run 47879440671;
-  [`engineering.md`](engineering.md) remaining slice 2). Still open: (c)'s
+  [`engineering.md`](engineering.md#tf-m-on-the-m33)). Still open: (c)'s
   privileged layer, and (a), which has no build.
 - **F2.** Once open question 4 is answered, the coordinator files the go-xkms
   and go-quicbaas gaps it names. This ADR touches neither repository.
-- **F3.** When the owner accepts a model, update `docs/multi-arch/architecture.md`
-  §6 and the `cortex-m` and `stm32h5` rows in one change.
+- **F3.** Update `docs/multi-arch/architecture.md` §6 and the `cortex-m` and
+  `stm32h5` rows to the accepted models in one change.
 - **F4.** The reference part and the CI emulation target are #14's:
   [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md).
-  If the owner accepts (b1), #14's HAL-table row for tfw-boot on the M33 boards
-  ("depends on #15's model") becomes "none; BL2 is MCUboot" in the same change as
-  F3.
+  #14's table gives tfw-boot on the TF-M boards as "none; BL2 is MCUboot".

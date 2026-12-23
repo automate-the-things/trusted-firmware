@@ -1,8 +1,12 @@
 # Device onboarding — user guide
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #53 · Last verified: 2026-10-19
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 >
-> The operator's path today, from a blank board to a device go-trusted-platform
+> Decision status: DRAFT; this repository's side is on main. Issue: #53 · SPEC
+> row: `device-onboarding` (in progress).
+>
+> The operator's path from a blank board to a device go-trusted-platform
 > can enrol. Each step links the page that is normative for it.
 
 See [`architecture.md`](architecture.md) for why the steps are in this order and
@@ -10,13 +14,28 @@ who owns each, [`api.md`](api.md) for what the device presents.
 
 ## What you need
 
-- An ATmega2560 board with the ATECC608C element: today the only part that can
-  enrol, because `ATTEST_CSR` is built only on its element tier
+- A board whose image carries `ATTEST_CSR`. Among the AVR boards that is the
+  ATmega2560 with the ATECC608C element: the ATmega328P and ATmega32U4 profiles
+  turn `ATTEST_CSR` off
   ([which parts can enrol](../dice-attestation/architecture.md)). For Ethernet,
   a W5100 or W5500 shield ([what you need](../ethernet-transport/user.md#what-you-need)).
 - An ISP programmer for fuses and lock bits, and a serial connection.
 - `tfwprov` and `tfwctl`: `go build ./cmd/<name>` or `go run ./cmd/<name>` from
   `sdk/go` (`make sdk-build` only checks it compiles).
+
+**Before step 1, record the part as it arrived.** Steps 1 and 2 write the
+EEPROM and the fuses, and nothing in them keeps the factory state. Read every
+fuse byte, the lock byte, the EEPROM and the flash over ISP before any write
+([provisioning, before step 1](../device-provisioning/user.md#task-provision-a-new-part)):
+
+```sh
+avrdude -c <isp-prog> -p <part> -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h \
+        -U lock:r:-:h -U eeprom:r:factory.eeprom.bin:r -U flash:r:factory.flash.bin:r
+```
+
+That factory record is what `make board-restore` puts back
+([fuses and lock bits](../security/fuses-and-lockbits.md)); it is not the
+provisioning record `device.json` below.
 
 ## 1. Bake the platform block and start the record
 
@@ -26,7 +45,7 @@ tfwprov --bake-eeprom --serial <16-byte hex> --operator-pubkey <64-byte hex> \
 avrdude -c <prog> -p <part> -D -U eeprom:w:platform.eep:i
 ```
 
-`device.json` now holds `{"ueid": …}`: the serial as the device's UEID. Keep
+`device.json` holds `{"ueid": …}`: the serial as the device's UEID. Keep
 the file: the same one goes to step 3. A record of another serial is refused,
 never overwritten ([the provisioning record](../device-provisioning/cli.md#the-provisioning-record)).
 
@@ -38,34 +57,55 @@ Set the fuses with `avrdude`, then flash an image built with `PROVISION=1`
 ## 3. Provision the element and join the key to the record
 
 ```sh
-tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <port>
-tfwprov --commit  --config sdk/go/templates/atecc608a-dice.conf --record device.json --yes-i-mean-it <port>
-tfwprov --verify  --config sdk/go/templates/atecc608a-dice.conf --record device.json <port>
+tfwprov --dry-run --config <your-template>.conf <port>
+tfwprov --commit  --config <your-template>.conf --record device.json --yes-i-mean-it <port>
+tfwprov --verify  --config <your-template>.conf --record device.json <port>
 ```
 
 `--commit` is irreversible ([the guard](../device-provisioning/cli.md#the-irreversibility-guard)).
+Commit only your own reviewed template, never
+`sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are
+placeholders ([provisioning, step 5](../device-provisioning/user.md#task-provision-a-new-part)).
 It generates the DeviceID key and adds it to the record as `cnf.jwk`; `--verify`
 reads the key back and checks it against the record. The ATECC608C on the
 MIKROE-6774 board ships locked, and `--commit` refuses it until the owner
 rules on its slot map (T4 below).
 
-## 4. Lock bits and the production image
+## 4. The image key, the production image and the lock bits
 
-Only after `--verify` passes: lock bits, then the production image, `make ETH=1`
-for Ethernet ([build](../ethernet-transport/user.md#build)).
+Only after `--verify` passes, and while the provisioning image still runs,
+write the image public key into element slot 2:
+
+```sh
+tfwprov --write-pubkey <image-key-file> --slot 2 <port>
+```
+
+`--commit` does not write it, the production image refuses the command, and
+without the key `tfw-boot` starts no application
+([provisioning, step 7](../device-provisioning/user.md#task-provision-a-new-part)).
+Then `tfw-boot`, the signed production image and the lock bits, steps 8 and 9
+there. The Ethernet image is `make firmware BOARD=atmega2560 CRYPTO=atecc608a
+ETH=1`; it goes in sealed, over ISP, as step 8 there says
+([build](../ethernet-transport/user.md#build)).
 
 ## 5. Write the network block
 
-Over serial; the Ethernet link refuses `EEPROM_WRITE`:
+Over serial; the Ethernet link refuses `EEPROM_WRITE`. The element tier writes
+the block only in an operator auth session, opened with the device serial and
+the private half of the operator key baked in step 1:
 
 ```sh
 tfwctl <port> netcfg set --mac <mac> --ip <a.b.c.d> --mask <a.b.c.d> \
-    --gateway <a.b.c.d> --endpoint <a.b.c.d:port>
+    --gateway <a.b.c.d> --endpoint <a.b.c.d:port> \
+    --serial <16-byte hex> --operator-key <key.pem>
 tfwctl <port> netcfg get
 ```
 
+`--dhcp` replaces `--ip`, `--mask` and `--gateway` in an image built with `DHCP=1`.
+
 The endpoint is go-trusted-platform's device-facing address, taken from its
-deployment. Flags and exit codes: [ethernet-transport CLI](../ethernet-transport/cli.md).
+deployment. Flags: [tfwctl reference](../host-sdk/cli.md); the Ethernet side:
+[ethernet-transport CLI](../ethernet-transport/cli.md).
 `tfwprov --bake-netblock` writes the same block into the step 1 image instead.
 
 ## 6. Hand the record to go-trusted-platform
@@ -82,9 +122,8 @@ ACME client and server against the board in process
 
 ## Open, and the owner's
 
-- **T3 — the ATmega328P cannot enrol.** Its element-tier Ethernet image is over
-  its flash budget and its profile leaves `ATTEST_CSR` out; the choice is the
-  owner's ([the 328P budget](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)).
+- **T3 — the ATmega328P cannot enrol.** Its profile leaves `ATTEST_CSR` out;
+  the choice is the owner's ([the 328P budget](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)).
 - **T4 — the ATECC608C slot map.** Step 3 on the pre-provisioned part waits on
   the owner's slot map
   ([slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md)).

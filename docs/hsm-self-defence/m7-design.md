@@ -1,17 +1,17 @@
-# HSM self-defence: the M7 enforcement on the board #49 landed
+# HSM self-defence: the M7 enforcement on the i.MX 95
 
-> **Status: PROPOSED** · Issue: [#50](../../../../issues/50) · SPEC row:
-> `hsm-self-defence` (future) · Scope: trusted-firmware (the M7 enforcement and
-> the signature check); go-xkms, go-trusted-platform, trusted-imx95 and NXP
-> (seams only) · Last verified: 2026-11-21
->
-> The row's design when it starts again after #49 closed (2026-10-25). The
-> requirements, signals S1–S6, actions A1–A6 and rules R1–R7 are in
-> [`architecture.md`](architecture.md) and are not restated; the policy format
-> is [`adr-response-policy-format.md`](adr-response-policy-format.md) ("ADR").
-> This page lays them on what row `imx95` put on `main`, names the standard or
-> vendor interface for every part, and sets the slices that follow. Its slices
-> supersede rows 5–8 of [`engineering.md`](engineering.md), Slices.
+> **Status: NORMATIVE** · Scope: trusted-firmware, the M7 enforcement and the signature check of SPEC row `hsm-self-defence` ([#50](../../../../issues/50)); go-xkms, go-trusted-platform, trusted-imx95 and NXP at the seams only · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+Design status: PROPOSED; in part on main.
+
+The row's design on the board row `imx95`. The requirements, signals S1–S6,
+actions A1–A6 and rules R1–R7 are in [`architecture.md`](architecture.md) and
+are not restated; the policy format is
+[`adr-response-policy-format.md`](adr-response-policy-format.md) ("ADR"). This
+page lays them on what row `imx95` put on `main`, names the standard or vendor
+interface for every part, and sets the slices that follow. Its slices govern
+rows 5–8 of [`engineering.md`](engineering.md), Slices.
 
 ## 1. On main, and what the row lacks
 
@@ -28,14 +28,15 @@ through is `src/core/hsm_port.h`, four functions: `tfw_hsm_port_act` (A1–A6,
 `tfw_hsm_port_sense` and `tfw_hsm_port_measure`. Its implementations are
 tfwsim's (`tools/tfwsim/hsm_port.c`: act, measure, key), QEMU's
 (`src/hal/cortex-m/mps2/hsm_port.c`: all four), the i.MX 95's
-(`src/hal/cortex-m/imx95/hsm_port.c`: act, measure, sense; no key yet) and
+(`src/hal/cortex-m/imx95/hsm_port.c`: all four; the key is
+`TFW_IMX95_HSM_TENANT_PUB`, all zero) and
 the unit tests' (`test/unit/test_hsm_cmd.c`, `test/unit/test_hsm_loop.c`).
 
 **On main from #49** (`docs/multi-arch/imx95-design.md` §9, §10), each "met
 (host, register model)" against `test/model/imx95_model.c` and built in CI, not
 run on the board:
 
-| Landed | Where | What it gives this row |
+| On main | Where | What it gives this row |
 |---|---|---|
 | The board as data, id `0x41` (provisional) | `boards/frdm-imx95-m7/` | The profile the port's ids and class ids go in |
 | The SCMI client: Base PROTOCOL_VERSION, PROTOCOL_ATTRIBUTES; Clock CLOCK_CONFIG_SET, CLOCK_RATE_GET; Power domain POWER_STATE_SET; Reset domain RESET; imx-sm's Logical Machine Management LMM_SHUTDOWN | `src/hal/cortex-m/imx95/scmi.c`, `scmi.h` | A2 (power domains off) and, if a PHY sits behind a reset or power domain, A1. Not called until imx95 question 21 names the channel and ids |
@@ -48,15 +49,15 @@ run on the board:
 
 | Part | Lacks | Slice |
 |---|---|---|
-| H1, the M7 application | The board's `tfw_hsm_port_key`; `HSM := 1` in `boards/frdm-imx95-m7/profile.mk`, which puts the engine, `hsm_cmd.c` and the loop in the M7's object list and waits on O2 (`hsm_port.c` for the i.MX 95 is slice 5's, the loop slice 3's) | 5 |
+| H1, the M7 application | The tenant key, all zero in `board_profile.h` until go-trusted-platform names it, so every policy load is refused; the engine in the default image. `boards/frdm-imx95-m7/profile.mk` has `HSM ?= 0`, and CI builds `HSM=1` (the `soft:HSM=1` row), which links the engine, `hsm_cmd.c` and the loop with micro-ecc as the verifier (O2) | 5 |
 | A2 | The power-domain ids the M7's agent may switch (imx95 Q21; architecture Q7) | 5 |
 | A1 | Which reset or power domain holds the Ethernet PHYs (architecture Q10) | 5 |
 | A5 | SCMI System power management's SYSTEM_POWER_STATE_SET, in `scmi.c` (slice 6, done) | 6 |
 | A2 by logical machine | The System Manager's logical-machine stop, imx-sm's LMM_SHUTDOWN, in `scmi.c` (slice 7, done) | 7 |
 | A3 | A lock call: the client has KEY_STORE_CLOSE, which ends our own handle, not go-xkms's session (architecture Q4). Until it is answered, A3 is A2 (O5), and slice 8 adds no call | 8 |
 | A4 | The key-group delete and the whole-store wipe (architecture Q5). Key deletion and the strict operation that commits it are in `ele_mu.c` (slice 8, done) | 8 |
-| S3 | Device attestation, absent from `ele_mu.c`; the expected values (ADR Q9) | 9 |
-| S1, S2, S5 | How each reaches the M7 (architecture Q1, Q2, Q6, Q11) | 10 |
+| S3 | The attestation message's id and layout and the expected values, zero in `board_profile.h` (ADR Q9) | 9 |
+| S1, S2, S5 | Their ids, pad and interrupt vectors; the intake code is on main, `hsm_intake.c` (architecture Q1, Q2, Q6, Q11) | 10 |
 | A6, the report | A store that survives reset (architecture Q12) and a read path (§5) | 11a, 11b-1 (the read, done), 11b-2 (the engine's call sites, done), 11b-3 (the durable store) |
 | H2 | The M7 started only by the ROM and the System Manager, closed to the A55 (question O1) | trusted-imx95 |
 
@@ -84,15 +85,16 @@ its place (`documentation.md` §9).
 As architecture.md §2, with what #49 changes:
 
 - **S1, tamper pins.** M7-observed only if the event is routed to the M7, to
-  the System Manager (an SCMI notification) or to the enclave. Nothing on main
-  receives an interrupt or a notification; `scmi.c` has no notification
-  channel. Open until IMX95SRM is on file.
+  the System Manager (an SCMI notification) or to the enclave. The entry
+  `tfw_imx95_hsm_notify_isr` is on main, but no vector reaches it: the
+  channel's notification receiver does not exist. Open until IMX95SRM is on
+  file.
 - **S2, AHAB failure.** The M7's own container failing means the M7 never runs.
   For an A55 container the M7 hears nothing unless the enclave or the System
   Manager tells it. Open (architecture Q6).
-- **S3, measurement.** The M7 asks the enclave over the MU `ele_mu.c` drives;
-  GET_INFO's lifecycle field is on main, the attestation call is not. M7-observed
-  once the M7 has the MU (imx95 Q3).
+- **S3, measurement.** The M7 asks the enclave over the MU `ele_mu.c` drives:
+  device attestation (`tfw_ele_dev_attest`), or GET_INFO's lifecycle field while
+  the attestation id is zero. M7-observed once the M7 has the MU (imx95 Q3).
 - **S4, IMA; S5, hotplug through Linux; the verdict; the selection.**
   A55-reported, as `0x76`–`0x7A`; on the M7 their transport is LPUART7,
   the M7 console (#474), until an MU channel exists (architecture Q9). A compromised A55 can forge or drop them.
@@ -172,17 +174,17 @@ and the switch path is the host test's.
 
 | # | Slice | Without hardware | Waits on |
 |---|---|---|---|
-| 5 | **The i.MX 95 port, A1 and A2.** `src/hal/cortex-m/imx95/hsm_port.c` on `tfw_scmi_power_state_set` and `tfw_scmi_reset`; the ids in `boards/frdm-imx95-m7/board_profile.h`, zero meaning unsupported; the engine in the board's object list | Host: the SCMI bytes each action puts in the model's shared memory; an id left zero returns `TFW_ERR_UNSUPPORTED` | Code and tests done: `tfw_imx95_hsm_act`, `test_imx95_hsm_port`. The ids and the channel, zero in `board_profile.h`, still wait on imx95 Q21 (the PHYs' domain also on architecture Q10). The engine in the board's object list waits on O2: `tfw_hsm_load` needs the M7's verifier |
+| 5 | **The i.MX 95 port, A1 and A2.** `src/hal/cortex-m/imx95/hsm_port.c` on `tfw_scmi_power_state_set` and `tfw_scmi_reset`; the ids in `boards/frdm-imx95-m7/board_profile.h`, zero meaning unsupported; the engine in the board's object list | Host: the SCMI bytes each action puts in the model's shared memory; an id left zero returns `TFW_ERR_UNSUPPORTED` | Code and tests done: `tfw_imx95_hsm_act`, `test_imx95_hsm_port`. The ids and the channel, zero in `board_profile.h`, still wait on imx95 Q21 (the PHYs' domain also on architecture Q10). The engine is in the board's object list only with `HSM=1`, built in CI, with micro-ecc as the verifier (O2) |
 | 6 | **A5.** SYSTEM_POWER_STATE_SET in `scmi.c`, from DEN0056E's System power management protocol | Host: its bytes against DEN0056E's table; every status | Done: `tfw_scmi_system_power_state_set`, `tfw_scmi_system_power_status` |
 | 7 | **A2 by logical machine.** The System Manager's logical-machine stop in `scmi.c` | Host: its bytes against the imx-sm documentation | Done: `tfw_scmi_lmm_shutdown`, `tfw_scmi_lmm_status`, from imx-sm `rel_imx_sm_2026q3`; `test_imx95_scmi.c`: `test_the_lmm_identifiers_are_imx_sms`, `test_lmm_shutdown_is_lm_id_flags`, `test_lmm_shutdown_clears_reserved_flags`, `test_lmm_shutdown_of_lm_zero_is_unsupported`, `test_every_lmm_status_maps` |
-| 8 | **A3, A4.** Key deletion and the strict operation in `ele_mu.c`, from imx-secure-enclave as #49's pieces were; A4 done only on the acknowledgement | Host: the model answers, refuses, times out; a wipe the commit refuses is not done | Done for A4's keys: `tfw_ele_key_delete` with `TFW_ELE_DEL_KEY_STRICT`, `tfw_imx95_hsm_wipe`; `test_imx95_ele_mu.c`: `test_a_good_delete_is_strict_and_acknowledged`, `test_a_refused_delete_is_a_status_error`, `test_a_delete_never_answered_times_out`; `test_imx95_hsm_port.c`: `test_a4_acknowledged_deletes_every_key_strictly_and_closes`, `test_a4_a_refused_delete_is_not_done_and_the_rest_are_tried`, `test_a4_no_answer_to_a_delete_is_a_timeout_not_done`; `test_hsm_engine.c`: `test_r3_an_unacknowledged_wipe_is_not_counted_done`, `test_r3_a_refused_or_silent_wipe_is_not_done_and_locks_down`. A3 is A2, the documented default (O5). On the board A4 answers unsupported until go-xkms defines the seam (architecture Q4, Q5, Q19; ruling 1873, item 459): `test_the_boards_a4_is_unsupported_until_go_xkms_names_its_store` |
+| 8 | **A3, A4.** Key deletion and the strict operation in `ele_mu.c`, from imx-secure-enclave as #49's pieces were; A4 done only on the acknowledgement | Host: the model answers, refuses, times out; a wipe the commit refuses is not done | Done for A4's keys: `tfw_ele_key_delete` with `TFW_ELE_DEL_KEY_STRICT`, `tfw_imx95_hsm_wipe`; `test_imx95_ele_mu.c`: `test_a_good_delete_is_strict_and_acknowledged`, `test_a_refused_delete_is_a_status_error`, `test_a_delete_never_answered_times_out`; `test_imx95_hsm_port.c`: `test_a4_acknowledged_deletes_every_key_strictly_and_closes`, `test_a4_a_refused_delete_is_not_done_and_the_rest_are_tried`, `test_a4_no_answer_to_a_delete_is_a_timeout_not_done`; `test_hsm_engine.c`: `test_r3_an_unacknowledged_wipe_is_not_counted_done`, `test_r3_a_refused_or_silent_wipe_is_not_done_and_locks_down`. A3 is A2, the documented default (O5). On the board A4 answers unsupported until go-xkms defines the seam (architecture Q4, Q5, Q19): `test_the_boards_a4_is_unsupported_until_go_xkms_names_its_store` |
 | 9 | **S3.** The enclave's device attestation in `ele_mu.c`; the comparison against the policy's expected values in the engine | Host: model; a mismatch raises S3 | Code and tests done: `tfw_ele_dev_attest` on a caller-given `struct tfw_ele_attest_layout`, `tfw_imx95_hsm_attest` (session open, attest under a nonce, close, compare), `test_imx95_ele_mu`, `test_imx95_hsm_port`; the measure falls back to GET_INFO while the id is zero. The message's id and layout, the report's layout and the S3 keys stay zero placeholders in `board_profile.h` (ADR Q9 (a)). The report's signature is not verified (architecture Q17). The M7's messaging unit and domain wait on imx95 Q3 (a) |
 | 10 | **S1, S2, S5 on silicon.** Their intake on the i.MX 95 port | Host: an injected interrupt or notification raises the engine's signal | Code and tests done: `hsm_intake.c`, `tfw_hsm_port_sense`, `test_imx95_hsm_intake`. S1 is the System Manager's SCMI notification (Q2 (b)), taken through `tfw_imx95_hsm_notify_isr`; the channel's notification receiver and the protocol's NOTIFY subscription, and S1's ids, stay open (IMX95SRM). S5 is an M7 GPIO pin interrupt, no fuse (Q1 (a)), the pin the System Manager assigns with the A55's report a hint (Q11 (c)); its pad and interrupt stay open (board schematic), no vector installed. S2 polls hsm_get_event (Q6 (a)), unconfirmed until the bench test; its message and event code stay open (IMX95RM, imx-secure-enclave) |
 | 11a | **The record behind a store.** A6 as a fixed-size append-only log of signal, decision and action entries, each action with its result, in `src/core/hsm_record.c`; full, it keeps its first entries, refuses the rest and counts them. The store is `src/core/hsm_store.h`, substituted at link time; its one implementation, `hsm_store_ram.c`, survives nothing | Host: `test_hsm_record`: an empty record, append and read-back, overflow, the dropped count's top | Done. No command id, wire vector or status code (O9); the engine's call sites append since 11b-2, after slices 8 to 10 changed the engine |
-| 11b-1 | **The read.** `HSM_RECORD_READ` (`0x7C`), one new command id that extends: `[index:1]` returns `[count:1][dropped:2][at:4][kind:1][what:1][result:1]`, an index at or past the count is `TFW_ERR_RANGE`, any other payload length `TFW_ERR_BAD_ARGC`. `tfw_hsm_cmd_record_read` in `hsm_cmd.c`; `tfw_hsm_record_erase` is reachable from no command | Host: `test_hsm_cmd`, `test_frame`, tfwsim, literal vectors and the Go mirror | Done. `test_hsm_cmd.c`: `test_an_empty_record_reads_range`, `test_one_entry_reads_back_with_every_field`, `test_the_last_index_reads_and_the_one_past_it_is_range`, `test_a_full_record_reads_with_its_dropped_count`, `test_the_read_leaves_the_engine_and_the_record_alone`, `test_the_record_read_is_one_byte_long_in_the_table`; `test_frame.c`: `test_hsm_channel_frames_match_the_vectors`; the Go SDK's `HSMRecordRead` and `HSMRecordReadAll`, `TestHSMRecordRead*` and, against tfwsim, `TestSimHSMRecordRead*`. O9 answered (item 173). The record stayed empty until 11b-2 wired the engine's call sites |
+| 11b-1 | **The read.** `HSM_RECORD_READ` (`0x7C`), one new command id that extends: `[index:1]` returns `[count:1][dropped:2][at:4][kind:1][what:1][result:1]`, an index at or past the count is `TFW_ERR_RANGE`, any other payload length `TFW_ERR_BAD_ARGC`. `tfw_hsm_cmd_record_read` in `hsm_cmd.c`; `tfw_hsm_record_erase` is reachable from no command | Host: `test_hsm_cmd`, `test_frame`, tfwsim, literal vectors and the Go mirror | Done. `test_hsm_cmd.c`: `test_an_empty_record_reads_range`, `test_one_entry_reads_back_with_every_field`, `test_the_last_index_reads_and_the_one_past_it_is_range`, `test_a_full_record_reads_with_its_dropped_count`, `test_the_read_leaves_the_engine_and_the_record_alone`, `test_the_record_read_is_one_byte_long_in_the_table`; `test_frame.c`: `test_hsm_channel_frames_match_the_vectors`; the Go SDK's `HSMRecordRead` and `HSMRecordReadAll`, `TestHSMRecordRead*` and, against tfwsim, `TestSimHSMRecordRead*`. O9 answered. 11b-2 wires the engine's call sites into the record |
 | 11b-2 | **The engine's call sites.** The engine's calls to `tfw_hsm_record_append` in `hsm_engine.c`: `tfw_hsm_signal` appends a `TFW_HSM_REC_SIGNAL` on entry; `tfw_hsm_verdict` appends a `TFW_HSM_REC_DECISION` with V on receipt, signal or no signal (R4); R3 appends a `TFW_HSM_REC_DECISION` with the V it consults (`corroborated`, nowhere else) on every wipe-enabled rule, before any wipe, so a withheld wipe is explained by a clear or expired V; every `tfw_hsm_port_act` call, in `lockdown`, `run` and R3's wipe, appends a `TFW_HSM_REC_ACTION` with its status. The engine ignores the append's status: a full record changes nothing it does | Host: the engine appends what it saw, decided and did, over the recording mock port | Done. `test_hsm_engine.c`: `test_a6_nothing_is_recorded_without_a_signal`, `test_a6_a_verdict_with_no_signal_is_recorded_and_acts_on_nothing`, `test_a6_r3_a_clear_verdict_records_the_decision_and_wipes_nothing`, `test_a6_r3_an_expired_verdict_records_the_decision_and_wipes_nothing`, `test_a6_r1_lockdown_records_the_signal_then_the_four_actions`, `test_a6_r5_heartbeat_loss_records_s6_then_lockdown`, `test_a6_r2_p_actions_are_recorded_and_the_wipe_is_not`, `test_a6_r3_an_acknowledged_wipe_records_signal_decision_wipe_lockdown`, `test_a6_r3_a_refused_wipe_records_the_ports_status`, `test_a6_a_full_record_does_not_stop_the_engine` |
-| 11b-3 | **The durable store.** A store that survives reset, as another file behind `hsm_store.h` | Host: the store against its model | Open. The durable store is option (c), the monotonic counter in the EdgeLock or ATECC608C, named in the ADR before this slice ships (item 172, O4) |
-| 12 | **Bench.** End to end on the FRDM-IMX95-PRO, a stand-in detector on the A55, throwaway keys | None: this is the board level | Leaves this row (ruling 1873, item 459; #50 plan questions 8 and 9): no bench runs on the FRDM-IMX95 (production); the row closes at simulator and CI level, and the bench becomes its own future row |
+| 11b-3 | **The durable store.** A store that survives reset, as another file behind `hsm_store.h` | Host: the store against its model | Open. The durable store is option (c), the monotonic counter in the EdgeLock or ATECC608C, named in the ADR before this slice ships (O4) |
+| 12 | **Bench.** End to end on the FRDM-IMX95-PRO, a stand-in detector on the A55, throwaway keys | None: this is the board level | Leaves this row (#50 plan questions 8 and 9): no bench runs on the FRDM-IMX95 (production); the row closes at simulator and CI level, and the bench becomes its own future row |
 
 Nothing in a slice fuses the board or arms a tamper pin (engineering.md level
 3). The NPU model is not a slice: the row starts it only after the HSM node
@@ -190,10 +192,8 @@ runs.
 
 ### Slice 6's values against DEN0056E
 
-Slice 6 entered SYSTEM_POWER_STATE_SET without the specification at hand. Each
-value it added or uses was then read against DEN0056E (version 3.2, issue E;
-2026-10-26). Every value matched. The only change was to the citations, which
-moved from §4.4 to §4.4.2.5, and to the comment's wording for each status.
+Each value slice 6 uses, against DEN0056E (version 3.2, issue E). Every value
+matches.
 
 | Name | Ours | DEN0056E | Section, page |
 | --- | --- | --- | --- |
@@ -213,20 +213,18 @@ moved from §4.4 to §4.4.2.5, and to the comment's wording for each status.
 | SUCCESS, NOT_SUPPORTED, INVALID_PARAMETERS, DENIED | 0, -1, -2, -3 | 0, -1, -2, -3 | §4.1.4, Table 5, p. 23 |
 | NOT_FOUND to IN_USE; -12 to -127 | -4 to -11; unrecognised | -4 to -11; reserved | §4.1.4, Table 5, p. 23 |
 
-The test (`test/unit/test_imx95_scmi.c`) already pinned each value as a
-literal, so only its comments changed.
+The test (`test/unit/test_imx95_scmi.c`) pins each value as a literal.
 
 ## 8. Open questions for the owner
 
 Marked **[#14]** or **[#15]** where the answer waits on that ADR, both
 PROPOSED on `main`.
 
-1. **O1. The loader.** #49 landed a remoteproc resource table so Linux can load
+1. **O1. The loader.** Row `imx95` (#49) has a remoteproc resource table so Linux can load
    and start the M7, while the ref ADR says the M7 is started by the ROM and
    the System Manager, never by remoteproc. If the A55 can load, stop or
    rewrite the M7, H2 fails and nothing here holds. Is remoteproc
-   development-only? (imx95 Q19.) **[#14] [#15]** **Answered** (owner
-   ruling 1873 item 459, Q7): yes. Outside development the M7 is closed to the
+   development-only? (imx95 Q19.) **[#14] [#15]** **Answered** (#50 plan question 7): yes. Outside development the M7 is closed to the
    A55. The boot container's `IMX_BOOT=1` image links no resource table
    (`boards/frdm-imx95-m7/profile.mk`; `scripts/test_provenance.py`
    `ItcmSlotBoard`), and the default image, the development one remoteproc
@@ -237,26 +235,27 @@ PROPOSED on `main`.
 3. **O3. The board id.** `0x41` is provisional and claimed by four rows (imx95
    Q20). **[#14]**
 4. **O4. Durable state** for the latch, the floor and the record, on an M7 with
-   no NVM (architecture Q12; ADR Q8). **[#14]** Answered (CA m1656, order
-   (b)): "172: #50 slice 11 proceeds with the TCM behind an interface and the
-   durable store as option (c), the monotonic counter in the EdgeLock or
-   ATECC608C, named in the ADR before slice 11 ships." Slice 11b-3 carries it.
+   no NVM (architecture Q12; ADR Q8). **[#14]** Answered: the TCM behind an interface, and the durable store as
+   option (c), the monotonic counter in the EdgeLock or the ATECC608C
+   ([`adr-a6-durable-store.md`](adr-a6-durable-store.md)). Slice 11b-3 carries it.
 5. **O5. A3 as A2.** Until the enclave offers a lock on go-xkms's store, is
    powering off the A55 an acceptable "keys locked"?
 6. **O6. May an A55-reported signal corroborate a wipe?** (architecture Q15,
-   ADR Q10.)
+   ADR Q10.) Answered: no. The engine never wipes on a reported signal
+   (`src/core/hsm_engine.c`, `decide`), and the reader refuses a set that
+   pairs S4 with a wipe (`src/core/hsm_payload.c`).
 7. **O7. Tamper pins and fuses.** Arming either is the owner's decision; which,
-   and when? Answered (ruling 1873, item 459; #50 plan question 8): no. No
+   and when? Answered (#50 plan question 8): no. No
    bench runs on the FRDM-IMX95 (production), so nothing in this row arms a
    tamper pin or burns a fuse; the tamper-pin rework is not done.
 8. **O8. Gate #7.** engineering.md gates every slice on the AVR end-to-end gate
    unless lifted for this row; is it lifted for slices 3 to 11?
-   Answered (ruling 1873, item 459; #50 plan question 9): the row closes at
+   Answered (#50 plan question 9): the row closes at
    simulator and CI level; the bench becomes its own row (slice 12 leaves
    this row, §7).
 9. **O9. The record's reader.** Does go-trusted-platform read A6 over the
-   channel, or does it reach the verifier only as go-xkms's evidence? Answered: "173 trusted-firmware #50 O9, option (b) xkms
-   evidence through the tf xkms adapter, the new command id is allowed". The
+   channel, or does it reach the verifier only as go-xkms's evidence? Answered: option (b), go-xkms's
+   evidence through the trusted-firmware `xkms` adapter, on a new command id. The
    command id is `HSM_RECORD_READ` (`0x7C`), slice 11b-1. The evidence through
    the adapter is row `device-security-event-evidence` (#283): the
    version-2 alias certificate carries the record's digest, taken at each
@@ -266,10 +265,9 @@ PROPOSED on `main`.
    device-security-event-evidence".
 10. The policy-format questions, ADR Q1–Q11, stand as written there.
 11. **The A4 store and the NDA documents.** Architecture Q4, Q5 and Q19:
-    answered (ruling 1873, item 459; #50 plan question 5): not yet. A4 (key
+    answered (#50 plan question 5): not yet. A4 (key
     deletion) answers "unsupported" until go-xkms defines the seam, so on
     the board A4 answers `TFW_ERR_UNSUPPORTED` and sends nothing. The A6
     durable store's questions, `adr-a6-durable-store.md` Q1 to Q4, and the
-    ids from IMX95RM and IMX95SRM (#257): answered (ruling 1873, item 459;
-    #50 plan questions 6 and 10): they wait on the NXP manuals (IMX95RM,
+    ids from IMX95RM and IMX95SRM (#257): answered (#50 plan questions 6 and 10): they wait on the NXP manuals (IMX95RM,
     IMX95SRM).

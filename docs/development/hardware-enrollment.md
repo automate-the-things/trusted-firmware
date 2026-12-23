@@ -1,23 +1,23 @@
-# Hardware enrollment — the #7 run
+# Hardware enrollment
 
-> **Status: INFORMATIVE** · Scope: `make hw-enroll`, `xkms/e2e/hw_enroll_test.go`
-> · Last verified: 2026-10-16
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
-> Not a gate. CI has no board and never runs `TestHardwareEnrollment` on one
-> (#163 decision 2); `make xkms-e2e-soft`, in `integration-test-host`, runs the
-> harness's soft-root case on `tfwsim-auto`.
+> Scope: `make hw-enroll`, `xkms/e2e/hw_enroll_test.go`.
+>
+> Not a gate. CI has no board and never runs `TestHardwareEnrollment` on one.
+> `make xkms-e2e-soft`, in `integration-test-host`, runs the harness's no-board
+> tests on `tfwsim`, `tfwsim-auto` and `tfwsim-atecc608a`.
 
-Issue #7's exit is a recorded run that shows the certificate each board was
-issued. `make hw-enroll` makes that run one command. It enrolls a flashed,
+A recorded run shows the certificate each board was issued. `make hw-enroll` makes that run one command. It enrolls a flashed,
 provisioned board through device-attest-01, using go-xkms's ACME client and
 the same flow as `TestSoftRootEnrollsThroughDeviceAttest01`. It then writes
 a run record, which the operator commits.
 
 The harness is `TestHardwareEnrollment` in `xkms/e2e`, and `make hw-enroll`
 runs it on a board. `make xkms-test` leaves the `xkms/e2e` package out of its
-list (#163 decision 2): out of the list, not skipped inside it, and
-`make xkms-coverage` leaves it out too. `make xkms-e2e-soft` runs the three
-`xkms/e2e` tests that need no board by name. Run directly with `go test ./e2e` and no
+list: out of the list, not skipped inside it, and
+`make xkms-coverage` leaves it out too. `make xkms-e2e-soft` runs by name the
+`xkms/e2e` tests that need no board. Run directly with `go test ./e2e` and no
 `TFW_HW_DEVICE`, the harness enrolls `tfwsim-atecc608a` over serial and over TCP
 and reads back the record each run wrote, which is how a change to it is checked
 before a bench run:
@@ -35,21 +35,21 @@ provisioned DeviceID key that the device cannot export.
 | Board | Element | Can enrol |
 |---|---|---|
 | Arduino Mega 2560 | ATECC608C on the MIKROE-6774 Click board (build name `CRYPTO=atecc608a`) | yes, once the preconditions below are met |
-| Arduino Nano (ATmega328P) | the same | not yet. Its element-tier image fits (`docs/dice-attestation/adr-possession-at-acme-finalize.md`), but it needs the ISP route below |
+| Arduino Nano (ATmega328P) | the same | no. Its profile sets `TFW_FEATURE_ATTEST_CSR 0` (`boards/atmega328p/board_profile.h`), so its image answers no `ATTEST_CSR`; it also needs the ISP programmer below |
 
-The owner's dev-complete criterion (2026-10-15) is both boards enrolling and
+The dev-complete criterion is both boards enrolling and
 attesting **over Ethernet** against the go-trusted-platform test control
 plane. The harness drives a board over serial or over TCP (see Ethernet
 below).
 
-## Preconditions and their blockers (2026-10-15)
+## Preconditions
 
-| Precondition | Why | Blocker today |
-|---|---|---|
-| ATECC608C on a MIKROE-6774, wired to the board | the element tier | the part has not arrived |
-| An ISP programmer | `tfw-boot`, which measures the image into the DICE handoff, is written over ISP (`make boot-flash`). The fuses and the platform block are ISP too (`docs/device-provisioning/user.md`). The Nano has no other route | none on the bench |
-| A route from the operator's host to the development network, VLAN 101 (owner ruling 627, 2026-11-14: the development network for every board, as the bench pages name it) | the test control plane, and the Ethernet boards | none from the lane containers (Infrastructure) |
-| A signed production image: trailer v1 for the board id, signed with the image key the element holds | `tfw-boot` boots nothing else (`docs/secure-boot/user.md`, "Install the application under tfw-boot") | `make firmware` writes no trailer, and this tree has no signing key or trailer tool. The key is go-xkms's |
+| Precondition | Why |
+|---|---|
+| ATECC608C on a MIKROE-6774, wired to the board | the element tier |
+| An ISP programmer | `tfw-boot`, which measures the image into the DICE handoff, is written over ISP (`make boot-flash`). The fuses and the platform block are ISP too (`docs/device-provisioning/user.md`). The Nano has no other route |
+| A route from the operator's host to the development network | the test control plane, and the Ethernet boards |
+| A signed production image: trailer v1 for the board id, signed with the image key the element holds | `tfw-boot` boots nothing else (`docs/secure-boot/user.md`, "Install the application under tfw-boot"). `make firmware` writes no trailer, and this tree holds no signing key: `make image-seal` builds the tool that emits the bytes to sign and lays out the signed trailer. The key is go-xkms's |
 
 ## The commands
 
@@ -57,7 +57,7 @@ The order is the one in `docs/secure-boot/user.md`: provision through the
 Mega's stock bootloader, then `tfw-boot`, then the signed production image over
 ISP. `tfw-boot` has to come after provisioning: until the element holds the
 image key it verifies nothing, the provisioning image included. And once it is
-on, the stock bootloader is gone, so `make flash` over `/dev/ttyACM0` has
+on, the stock bootloader is gone, so `make flash` over the serial port has
 nothing to talk to.
 
 Flash the provisioning image through the stock bootloader. `make flash` takes
@@ -68,21 +68,36 @@ instead. The EEPROM block and the fuses go first, over ISP
 
 ```sh
 make firmware   BOARD=atmega2560 CRYPTO=atecc608a PROVISION=1
-make flash      BOARD=atmega2560 CRYPTO=atecc608a PROVISION=1 AVRDUDE_PORT=/dev/ttyACM0
+make flash      BOARD=atmega2560 CRYPTO=atecc608a PROVISION=1 AVRDUDE_PORT=<port>
 ```
 
 Provision the element and **record the `deviceid` line** that `--commit`
 prints. The whole procedure, fuses and lock bits included, is in
-`docs/device-provisioning/user.md`.
+`docs/device-provisioning/user.md`. `--commit` locks the element for good: run
+it on a spare part first. Every flag goes before the port; a flag after it is
+not read, and `tfwprov` prints its usage, exits 2 and writes nothing. Commit
+only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`:
+its blocks and lock CRCs are placeholders (`docs/device-provisioning/user.md`,
+step 5).
 
 ```sh
-tfwprov --commit --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0 --yes-i-mean-it
-tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf /dev/ttyACM0
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>   # IRREVERSIBLE
+tfwprov --verify --config <your-template>.conf <port>
+```
+
+Write the image public key into element slot 2 while the provisioning image
+still runs: `--commit` does not write it, the production image refuses the
+command, and `tfw-boot` verifies every image against it
+(`docs/device-provisioning/user.md`, step 7).
+
+```sh
+tfwprov --write-pubkey <image-key-file> --slot 2 <port>
 ```
 
 Flash `tfw-boot` over ISP. The variables are the Mega's row with the serial OTA
-session. `make boot-flash` refuses any configuration that does not fit, and
-`BOOT_TIER=atecc608a` alone does not (`docs/secure-boot/cli.md`). The
+session. `make boot-flash` refuses any configuration that does not fit
+(`docs/secure-boot/cli.md`); `BOOT_TIER=atecc608a` alone selects the same row,
+because the other three default from it on this board (`mk/boot.mk`). The
 programmer and port are avrdude's `-c` and `-P`. It chip-erases the part: the
 provisioning image goes, the element keeps its keys and, with `EESAVE`, the
 EEPROM keeps its block.
@@ -94,20 +109,27 @@ make boot-flash BOARD=atmega2560 BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a \
 
 Install the production image over the same ISP, without an erase, so the boot
 section stays. It must carry a trailer signed with the image key, or `tfw-boot`
-stays in recovery. The build writes no trailer and nothing here signs one, so
-this step waits for the signed image (preconditions above). Then set the lock
-bits (`docs/device-provisioning/user.md`, step 7).
+stays in recovery. The build writes no trailer and nothing here signs one:
+go-xkms signs the bytes `make image-tbs` writes, and `make image-seal` writes
+the signed application region. On this tier the image also carries a SUIT
+manifest: `make suit-tbs` and `make suit-envelope` first
+(`docs/secure-boot/user.md`, "Install the application under tfw-boot"). Then
+set the lock bits (`docs/device-provisioning/user.md`, step 9).
 
 ```sh
-make firmware BOARD=atmega2560 CRYPTO=atecc608a
-avrdude -c <prog> -P <port> -p m2560 -D -U flash:w:<signed trusted-firmware.hex>:i
+make image-tbs  BOARD=atmega2560 CRYPTO=atecc608a IMAGE_VERSION=<n>
+make image-seal BOARD=atmega2560 CRYPTO=atecc608a IMAGE_SIG=<file>
+avrdude -c <prog> -P <port> -p m2560 -D -U flash:w:<image>.region:r
 ```
+
+`<image>.region` is the file `image-seal` prints. `make flash` is not this
+step: it writes the build's unsigned `trusted-firmware.hex`.
 
 Enrol, against the in-process go-xkms server. Its registry holds the DeviceID
 you recorded:
 
 ```sh
-make hw-enroll DEVICE=/dev/ttyACM0 DEVICEID=<hex X||Y from tfwprov> APP_REFERENCE=<hex 32 bytes>
+make hw-enroll DEVICE=<port> DEVICEID=<hex X||Y from tfwprov> APP_REFERENCE=<hex 32 bytes>
 ```
 
 ### The application reference
@@ -126,7 +148,7 @@ and never read from the device being enrolled:
    any 32-byte hex nonce:
 
    ```sh
-   tfwctl -json /dev/ttyACM0 attest-cert <64 hex digits>
+   tfwctl -json <port> attest-cert <64 hex digits>
    ```
 
 2. Record the `app_evidence` field of the JSON it prints, 64 hex digits: a
@@ -146,7 +168,7 @@ Or enrol against the control plane, which holds its own registry. ACME_ROOTS
 is optional; without it the system pool is used.
 
 ```sh
-make hw-enroll DEVICE=/dev/ttyACM0 ACME_DIRECTORY=https://<control plane>/acme/directory ACME_ROOTS=<pem>
+make hw-enroll DEVICE=<port> ACME_DIRECTORY=https://<control plane>/acme/directory ACME_ROOTS=<pem>
 ```
 
 The control plane anchors the evidence on its own record, so this run needs
@@ -164,7 +186,7 @@ with no local anchor it refuses the version-2 claims set
 | `APP_REFERENCE` | the in-process server only. The approved image's 32-byte application reference, in hex: `app_evidence` from `tfwctl -json <port> attest-cert <nonce>` (above). Passed as `TFW_HW_APP_REFERENCE`; missing or not 32 bytes fails the run |
 | `ACME_DIRECTORY` | an external ACME directory URL. Unset, the in-process server |
 | `ACME_ROOTS` | a PEM file of the roots the directory's TLS chains to |
-| `SOFT_ROOT` | `1` admits a soft root (#7): the relying party permits `notSecure`, which a soft root's alias certificate sets, and with no `DEVICEID` the in-process registry takes the DeviceID the device attests on the run's connection, trust on first use, since a soft root has no `tfwprov` provisioning; that run passes only on a software root (the alias certificate classifies as software-rooted and its signed flags carry `notSecure`). With a provisioned `DEVICEID` the pin anchors the chain, so either root enrols: a `CRYPTO=auto` board whose secure element answers enrols on its hardware root. Unset, a soft root is refused. Any other value fails the run |
+| `SOFT_ROOT` | `1` admits a soft root: the relying party permits `notSecure`, which a soft root's alias certificate sets, and with no `DEVICEID` the in-process registry takes the DeviceID the device attests on the run's connection, trust on first use, since a soft root has no `tfwprov` provisioning; that run passes only on a software root (the alias certificate classifies as software-rooted and its signed flags carry `notSecure`). With a provisioned `DEVICEID` the pin anchors the chain, so either root enrols: a `CRYPTO=auto` board whose secure element answers enrols on its hardware root. Unset, a soft root is refused. Any other value fails the run |
 | `BOOT_WAIT` | serial only. How long to wait for the board's BOOT event after the port opens (Go duration). Raise it for a `BOOT_MEASURE=atecc608a` boot |
 | `CONNECT_WAIT` | TCP only. How long to wait for the board to connect (Go duration). Default `1m` |
 | `HW_ENROLL_RECORDS` | where the record goes. Default `docs/development/enrollment-runs` |
@@ -212,12 +234,13 @@ make hw-enroll DEVICE=192.0.2.1:7000 ACME_DIRECTORY=https://<control plane>/acme
 (RFC 5737 documentation range); take the real one from the bench. A port that
 cannot be bound, or no device connecting within `CONNECT_WAIT`, fails the run.
 
-The Ethernet link's allow-list (`src/proto/link_eth.h`) keeps the
-security-event record read, `HSM_RECORD_READ`, on serial, so over TCP the
-harness builds its backend with `AttestationConfig.NetworkLink` and
-`AttestationConfig.CertificateOnly` (an enrolment asks for the certificate
-alone), and a device minting a version-2 claims set enrolls without it; its record is read over
-serial (`tfwctl hsm-records`). Read the application reference over serial too.
+The Ethernet link's allow-list (`src/proto/link_eth.h`) leaves out the
+security-event record read, `HSM_RECORD_READ`, so it stays on serial. The
+harness builds its backend with `avr.AttestationConfig.CertificateOnly` on
+every transport (an enrolment asks for the certificate alone), and over TCP
+also with `avr.AttestationConfig.NetworkLink`. A device minting a version-2
+claims set enrolls without the record; the record is read over serial
+(`tfwctl hsm-records`). Read the application reference over serial too.
 
 `hw-enroll` only listens on `DEVICE` and writes no network block, so behind a
 published port `DEVICE` is the listen address, a wildcard included:
@@ -231,4 +254,4 @@ On a run with no `TFW_HW_DEVICE` the TCP target is `tfwsim.StartElementEthernet`
 simulator boots with a network block whose endpoint is a loopback listener,
 dials it, and is enrolled over that connection. Its record says `tcp`.
 
-`make integration-test-boot-enrol` runs `make hw-enroll DEVICE=127.0.0.1:0 SOFT_ROOT=1` against the soft-root Mega under simavr: the listener binds a port the kernel picks and logs `hw-enroll listening on port <n>`, which the recipe reads from that run's own log (each invocation has its own directory under `build/integration/boot-enrol`), and the recipe bridges the simulated device's TCP connection to that port (#55): a rehearsal of the bench run, not a board record.
+`make integration-test-boot-enrol` runs `make hw-enroll DEVICE=127.0.0.1:0 SOFT_ROOT=1` against the soft-root Mega under simavr: the listener binds a port the kernel picks and logs `hw-enroll listening on port <n>`, which the recipe reads from that run's own log (each invocation has its own directory under `build/integration/boot-enrol`), and the recipe bridges the simulated device's TCP connection to that port: a rehearsal of the bench run, not a board record.
