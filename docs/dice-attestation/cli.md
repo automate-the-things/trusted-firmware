@@ -17,8 +17,9 @@ application. `<port>` is a serial port, `tcp://host:port` or `unix:<path>`
 endpoint in the device's network block, and runs the command on the first
 device to connect within `-timeout`; `unix:<path>` is an emulator's UART on a
 Unix socket (QEMU `-serial unix:<path>,server=on`). Over Ethernet the device
-answers only CAPS, APP_INFO, ATTEST, ATTEST_CERT, ATTEST_CSR and OTA staging
-(OTA_BEGIN, OTA_DATA, OTA_END, OTA_STATUS), the list in
+answers only CAPS, APP_INFO, ATTEST, ATTEST_CERT, ATTEST_CSR, OTA staging
+(OTA_BEGIN, OTA_DATA, OTA_END, OTA_STATUS) and OTA_AUTH, OTA_ACTIVATE and
+OTA_CONFIRM, the list in
 `src/proto/link_eth.h` `tfw_link_eth_allows`, so every verb on this page works
 over it and `tfwprov` does not.
 
