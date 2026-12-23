@@ -10,7 +10,7 @@
 > [`../multi-arch/imx95-design.md`](../multi-arch/imx95-design.md) ("the
 > design" below); this page cites it or `boards/frdm-imx95-m7/` for each fact
 > and adds none of its own. A fact neither gives is marked **to confirm against
-> IMX95RM**, the i.MX 95 Reference Manual, which this project does not hold.
+> IMX95RM**, the i.MX 95 Reference Manual, which this project holds outside this repository.
 
 ## Who owns what
 

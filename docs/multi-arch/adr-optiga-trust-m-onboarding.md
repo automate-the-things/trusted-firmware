@@ -183,7 +183,7 @@ test has none on main.
 | R14 | HMAC, pubkey and verify_image return `TFW_ERR_UNSUPPORTED` | done | `src/crypto/optiga/optiga_crypto.c`, `include/tfw/crypto.h` | `test/unit/test_optiga_crypto.c`: `test_the_unsupported_calls_send_nothing` |
 | R15 | `CRYPTO=optiga` links the provider | done; `PROVISION=1` and a build with the bus off are refused | `mk/firmware.mk` | `scripts/test_prov_absent_check.py`: `test_a_tier_make_refuses_to_provision_is_planned_production_only`; `scripts/test_optiga_bus_refused.py`: `test_optiga_with_the_bus_off_is_refused`, `test_optiga_with_i2c_on_links_the_transport` (slice 2) |
 | R16 | No board's tiers name it | holds | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` | none on main |
-| R17 | The ATmega2560 builds it only as two measurement rows, so its flash cost is measured | partial: the rows build (`optiga:ETH=1`, `optiga:ETH=0`; mps2-an505 adds `optiga:I2C=1`; the SPEC row names both boards' measurement rows, not `I2C=1` or the MPS2 I2C master); the fit table's cells are filled from those rows | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` (`BOARD_ROWS`) | `make firmware-matrix` (`mk/firmware.mk`) |
+| R17 | The ATmega2560 builds it only as two measurement rows, so its flash cost is measured | done: the rows build (`optiga:ETH=1`, `optiga:ETH=0`; mps2-an505 adds `optiga:I2C=1`); the fit table's cells are filled from those rows | `boards/atmega2560/profile.mk`, `boards/mps2-an505/profile.mk` (`BOARD_ROWS`) | `make firmware-matrix` (`mk/firmware.mk`) |
 | R18 | Which boards it fits stays the owner's question | open: question 5, with the coordinator's proposal under "Follow-ups", the sixth part | this ADR, "Follow-ups" | none |
 
 ## Remaining slices
@@ -191,10 +191,6 @@ test has none on main.
 In order. "Hardware" means the shield on the bench under §4; "owner" means an
 owner decision first; "other project" means the work is not this repository's.
 
-1. **Bring the SPEC row up to date** (coordinator, no hardware): the
-   `optiga-trust-m` row of `docs/SPEC.md` names the ATmega2560's and
-   mps2-an505's measurement rows, not `I2C=1` or the MPS2 I2C master. Touches that
-   file; no test (docs gates only).
 2. **Bench factory record** (hardware, owner): needs question 1 (cabling and
    host) and question 2 (the reading tool). Reads `0xE0E0` and every object's
    metadata once, read-only (§4 step 3), kept off the repository; a bench page
