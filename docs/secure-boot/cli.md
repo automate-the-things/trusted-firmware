@@ -19,7 +19,7 @@ make bootloader BOARD=atmega328p BOOT_TIER=atecc608a \
 
 | Flag | Values | Default | Required |
 |---|---|---|---|
-| `BOARD` | a name under `boards/` (`atmega328p`, `atmega32u4`, `atmega2560`, …) | — | yes |
+| `BOARD` | a name under `boards/` (`atmega328p`, `atmega32u4`, `atmega2560`, …) | `atmega328p` (`mk/firmware.mk`), so leaving it out builds for the 328P | no |
 | `BOOT_TIER` | `soft`, `atecc608a`, `enclave` | `atecc608a` on a 4 KB section, else `soft` | no |
 | `BOOT_MEASURE` | `soft`, `atecc608a` | `BOOT_TIER`; `soft` on the `enclave` tier | no |
 | `BOOT_SIG` | `ed25519-donna`, `atecc608a`, `p256-soft` | the row's P-256 verifier: `atecc608a` on the element tier, `p256-soft` on the soft tier; `ed25519-donna` for `bootloader-budget` and `boot-core-size` | no |
@@ -72,7 +72,7 @@ make boot-core-size BOARD=atmega328p
 
 | Flag | Values | Required |
 |---|---|---|
-| `BOARD` | a board name | yes |
+| `BOARD` | a board name; `atmega328p` when left out | no |
 
 Links the core (measure, OTA/recovery, EEPROM, CDI, boot decision) with
 `tfw_boot_verify`, `tfw_boot_pubkey` and `tfw_boot_cose_alg` resolved to zero by
@@ -87,7 +87,7 @@ make bootloader-reproducible BOARD=atmega328p BOOT_TIER=atecc608a
 
 | Flag | Values | Required |
 |---|---|---|
-| `BOARD` | a board name | yes |
+| `BOARD` | a board name; `atmega328p` when left out | no |
 | `BOOT_TIER`, `BOOT_MEASURE`, `BOOT_SIG`, `BOOT_OTA`, `BOOT_STORE` | as for `bootloader` | no (defaults as for `bootloader`) |
 
 Builds twice, each in a `git archive HEAD` copy of the tree (no `build/`, no
@@ -144,7 +144,7 @@ make boot-flash BOARD=atmega328p BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a \
 
 | Flag | Values | Default | Required |
 |---|---|---|---|
-| `BOARD` | a board name | — | yes |
+| `BOARD` | a board name | `atmega328p` | no |
 | `BOOT_TIER`, `BOOT_MEASURE`, `BOOT_SIG`, `BOOT_OTA` | a supported row for `BOARD`, below | the board's supported row: `atecc608a`, `atecc608a`, `atecc608a`, `0` on a 4 KB section; `soft`, `soft`, `p256-soft`, `0` on the 2560 | no |
 | `ISP_PROG` | any `avrdude -c` programmer id | `usbasp` | no |
 | `ISP_PORT` | any `avrdude -P` port | `usb` | no |
@@ -287,7 +287,7 @@ The OTA commands (see [api.md](api.md) and [../ota/api.md](../ota/api.md))
 have Go SDK bindings (`sdk/go/ota.go`, `sdk/go/upload.go`) and `tfwctl`
 subcommands:
 
-- `ota-stage [--activate[=now]] <image>` sends `OTA_BEGIN`/`OTA_DATA`…/`OTA_END`
+- `ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>` sends `OTA_BEGIN`/`OTA_DATA`…/`OTA_END`
   (`Upload`)
   (then, with `--activate`, `OTA_ACTIVATE` on the same connection);
 - `ota-status` sends `OTA_STATUS`;

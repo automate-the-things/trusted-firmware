@@ -41,10 +41,14 @@ fit the board. Pick the row for your board from [cli.md](cli.md)'s table.
   (`BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0`).
 - The ATtiny85 has no boot section and no `tfw-boot`.
 
-A board's first boot flash adds `BOOT_FIRST_FLASH=1`, which takes the factory
-record; step 7 of
-[../device-provisioning/user.md](../device-provisioning/user.md) says what the
-record holds.
+`BOOT_FIRST_FLASH=1` acts only on a part whose `EESAVE` is not programmed:
+`boot-flash` first reads the fuse and lock bytes, the EEPROM and the flash into
+`build/factory-<board>-<UTC>.mk` and its two `.bin` files, then programs
+`EESAVE` alone, reads the fuse back, and only then erases and flashes
+(`mk/arch/avr.mk`). With `EESAVE` already programmed it takes no record. The
+provisioning procedure programs `EESAVE` in its step 2, so it records the part
+by hand before its first write
+([../device-provisioning/user.md](../device-provisioning/user.md)).
 
 Order matters, because `boot-flash` chip-erases the part (see [cli.md](cli.md)):
 
@@ -79,10 +83,20 @@ signature verifies against the image key in the element
 no trailer is `TFW_ERR_UNSUPPORTED`, a wrong measurement or signature
 `TFW_ERR_CRYPTO`. `make firmware` writes no trailer, and this tree holds no
 signing key: the image key is go-xkms's
-([../ota/architecture.md](../ota/architecture.md)). `make image-tbs
-IMAGE_VERSION=<n>` writes the trailer's to-be-signed bytes; go-xkms signs them;
-`make image-seal IMAGE_SIG=<file>` writes the signed image twice, as the OTA
-stream (`.stream`) and as the application region (`.region`) (`mk/suit.mk`).
+([../ota/architecture.md](../ota/architecture.md)). Name the board and tier:
+with no `BOARD` both targets act on `atmega328p` (`mk/firmware.mk`).
+
+```sh
+make image-tbs BOARD=<board> CRYPTO=<tier> IMAGE_VERSION=<n>
+make image-seal BOARD=<board> CRYPTO=<tier> IMAGE_SIG=<file>
+```
+
+`image-tbs` writes the trailer's to-be-signed bytes; go-xkms signs them;
+`image-seal` writes the signed image twice, as the OTA stream (`.stream`) and
+as the application region (`.region`) (`mk/suit.mk`). On the `atmega2560`'s
+`atecc608a` and `auto` tiers the image also carries a SUIT manifest, and
+`image-seal` refuses until it exists: run `make suit-tbs` and `make
+suit-envelope` first, as in [../ota/user.md](../ota/user.md).
 The one exception is the bench Mega's soft tier, which is development only:
 there `make bench-sign` signs with a bench key kept outside the tree
 ([its bench page](../development/bench/mega2560.md#the-soft-roots-key-and-uds-development-only)).
@@ -105,8 +119,10 @@ There are two routes for a signed image:
   Do it before the lock bits are set.
 - **Over the wire**, on the `atmega2560`: tfw-boot's serial session on the
   `BOOT_OTA=1` row, as in "Update the application" below, or, on the
-  `BOOT_STORE=1` row, the application's stager: `tfwctl ota-stage <image>`,
-  `tfwctl ota-status` and `tfwctl ota-activate` ([../host-sdk/cli.md](../host-sdk/cli.md),
+  `BOOT_STORE=1` row, the application's stager, in one connection:
+  `tfwctl <port> ota-stage --activate=now --sig-file=<sig> <image>`. Each
+  new connection resets a Mega on USB serial, which loses the staged state,
+  and activation needs the signature ([../host-sdk/cli.md](../host-sdk/cli.md),
   [Activate the image](../ota/user.md#activate-the-image)).
 
 Provisioning writes the pinned public-key hash and the initial rollback floor
