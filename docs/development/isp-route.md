@@ -2,7 +2,7 @@
 
 > **Status: REFERENCE** · Last verified: 2026-12-23
 
-The bench's ISP route and the runs made on it, as measured. Issues #7 and #55.
+The bench's ISP route and the runs made on it, as measured.
 Two parts on the bench need an ISP programmer:
 
 - The Nano has no serial bootloader that answers
@@ -113,8 +113,8 @@ re-provisioning and the reflash below were on the stock board, which has no
 W5100. The readings below are a factory board as it ships.
 
 The USBasp is on the Mega's ICSP header, and the Mega is on USB as
-`<mega port>`. Nothing was written to the Mega. The run stopped at
-`make boot-flash`, which does not build (step 3).
+`<mega port>`. Nothing was written to the Mega in this run: it stopped
+before `make boot-flash` reached avrdude (step 3).
 
 **0. Signature and fuses.**
 
@@ -182,62 +182,62 @@ because a chip erase with `EESAVE` unprogrammed takes the EEPROM.
   `ARCH_BOOT_FLASH` there writes with
   `avrdude -v -p$(AVRDUDE_PART) -c$(ISP_PROG) -P$(ISP_PORT) -Uflash:w:$<:i`.
   It reads `EESAVE` first and refuses an erase that would take the EEPROM
-  (see [the next step](#the-next-step-the-nano-programs-the-mega)). The
-  recipe this run met ran the write without that read.
-- `boards/atmega2560/profile.mk` gives the boot section's size and base, and
-  no fuse or lock value.
+  (step 3).
+- `boards/atmega2560/profile.mk` gives the boot section's size and base, the
+  `EESAVE` fuse and bit, the lock bits `make lock-check` wants programmed, and
+  the factory fuse and lock values `make board-restore` puts back.
+  `boot-flash` writes only `EESAVE` of these.
 
 So it writes no lock bit, and no fuse except `EESAVE` when `BOOT_FIRST_FLASH=1`
 asks for it. It passes no `-D`, so avrdude erases the chip first. That erases
 the application and the lock bits, and the EEPROM unless `EESAVE` is
 programmed.
 
-**3. `make boot-flash` does not build.**
+**3. What `make boot-flash` builds, what it replaces, and when it refuses.**
 
 ```sh
 make boot-flash BOARD=atmega2560 ISP_PROG=usbasp ISP_PORT=usb
 ```
 
-The command exits 2 before avrdude runs. With no `BOOT_*` variables it builds
-`make bootloader`'s default row:
+With no `BOOT_*` variables it builds the 2560's default row,
+`soft:soft:p256-soft:0:0` (`BOOT_TIER`:`BOOT_MEASURE`:`BOOT_SIG`:`BOOT_OTA`:`BOOT_STORE`,
+`mk/boot.mk`):
 
-- `BOOT_TIER` soft (`mk/boot.mk`'s `BOOT_TIER`);
-- `BOOT_SIG` ed25519-donna (under item 79 the default is the P-256 verifier,
-  below);
-- `BOOT_MEASURE` soft (`BOOT_MEASURE`);
-- `BOOT_OTA` 1 (`BOOT_OTA`).
+- `BOOT_TIER` soft: the element is the default only on a 4096-byte boot
+  section;
+- `BOOT_SIG` p256-soft and `BOOT_MEASURE` soft, from the tier;
+- `BOOT_OTA` 0, because `BOOT_SIG` is not `atecc608a`;
+- `BOOT_STORE` 0.
 
-The link fails at line 175, because the core alone is 9152 of the 8192 bytes,
-before any signature backend. That row is not in `BOOT_SUPPORTED` in
-`mk/boot.mk`.
+That row is in `BOOT_SUPPORTED`, so the command builds it and goes on to
+avrdude. The write replaces the stock STK500v2 bootloader in the boot section
+at `0x3E000`; after it, `make flash` over the serial port has no bootloader to
+talk to. Before writing, `ARCH_BOOT_FLASH` reads the high fuse:
 
-Read again over ISP afterwards, the signature and all four fuse bytes were
-unchanged. The EEPROM's SHA-256 was `e6804337…bd1a1e2f`, the same as before.
+- `EESAVE` programmed: it flashes, and the chip erase keeps the EEPROM.
+- `EESAVE` unprogrammed, as in the stock Mega's `0xD8`: it refuses and writes
+  nothing, unless `BOOT_FIRST_FLASH=1` (write the factory record, program
+  `EESAVE` alone, then flash) or `BOOT_EEPROM_RESTORE=1` (save the EEPROM,
+  flash, write it back and compare). It refuses the two together.
 
-| Row (`BOOT_TIER`:`BOOT_MEASURE`:`BOOT_SIG`:`BOOT_OTA`) | Where it comes from | Result | SHA-256 of the `.hex` |
-|---|---|---|---|
-| soft:soft:ed25519-donna:1 | the default, and the command above | does not link: core 9152 / 8192 | — |
-| atecc608a:soft:ed25519-donna:1 | [hardware enrolment](hardware-enrollment.md) line 50, which sets `BOOT_TIER` only | does not link: core 10254 / 8192 | — |
-| atecc608a:atecc608a:atecc608a:1 | `BOOT_SUPPORTED` | builds: 6840 / 8192 flash, 774 / 8192 RAM | `692055b275466c56a4963e6a4a61e4b3a54d58e6d854cf8c8176c0c68ad68dcf` |
+A row that is not in `BOOT_SUPPORTED` is refused at parse time, before
+anything is built, and the error lists the board's supported rows.
 
-Neither `ed25519-donna` row above is a row under item 79: the verifier is
-P-256 on every row. `make` defaults to the board's supported row:
-`soft:soft:p256-soft:0:0` on the 2560.
+| Row (`BOOT_TIER`:`BOOT_MEASURE`:`BOOT_SIG`:`BOOT_OTA`:`BOOT_STORE`) | Variables | In `BOOT_SUPPORTED` |
+|---|---|---|
+| soft:soft:p256-soft:0:0 | none: the default | yes |
+| atecc608a:atecc608a:atecc608a:1:0 | `BOOT_TIER=atecc608a` alone, or with the other three as [hardware enrolment](hardware-enrollment.md#the-commands) sets them | yes |
+| soft:soft:ed25519-donna:1:0 | `BOOT_SIG=ed25519-donna BOOT_OTA=1` | no: refused at parse time |
+| atecc608a:soft:ed25519-donna:1:0 | `BOOT_TIER=atecc608a BOOT_MEASURE=soft BOOT_SIG=ed25519-donna` | no: refused at parse time |
 
-Since commit 5342430, `make bootloader` and `make boot-flash` refuse the
-two soft-signature rows at parse time, before anything is built:
+In this run the command exited 2 before avrdude ran: the row it built did not
+link. Read again over ISP afterwards, the signature and all four fuse bytes
+were unchanged. The EEPROM's SHA-256 was `e6804337…bd1a1e2f`, the same as
+before.
 
-```text
-mk/boot.mk:520: *** boot-flash: atmega2560:soft:soft:ed25519-donna:1:0 (BOARD:BOOT_TIER:BOOT_MEASURE:BOOT_SIG:BOOT_OTA:BOOT_STORE) is not a supported configuration. For atmega2560 the supported rows, which fit, are: atmega2560:atecc608a:atecc608a:atecc608a:0:0 atmega2560:atecc608a:atecc608a:atecc608a:1:0 atmega2560:atecc608a:atecc608a:atecc608a:0:1. See BOOT_SUPPORTED in mk/boot.mk and docs/secure-boot/cli.md.  Stop.
-```
+Neither supported row was flashed:
 
-The two refused rows' cores measure 10 004 and 11 242 of 8192
-(`make boot-core-size`), and the supported row builds to 7832 / 8192 flash and
-1037 / 8192 RAM.
-
-The supported row was not flashed, for three reasons:
-
-- It needs the element. The ATECC608C is not fitted
+- The element row needs the element. The ATECC608C is not fitted
   ([the matrix](../ethernet-transport/test-matrix.md#matrix)), and until its
   slot map is chosen it answers `NOT_PROVISIONED`.
 - The EEPROM holds no provisioning, and "a bootloader flashed before
@@ -251,7 +251,7 @@ The supported row was not flashed, for three reasons:
 erased nothing, and no `tfw-boot` went in. `make hw-test` needs an
 application, and the Mega had none.
 
-**What the run's gaps became.**
+**Where the rest of the route is.**
 
 1. `make boot-flash` builds the row its own `BOOT_*` variables name: its
    prerequisite is `$(BOOT_FLASH_HEX)`, which is `$(BOOT_TARGET).hex` under

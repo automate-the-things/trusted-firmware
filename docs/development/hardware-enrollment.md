@@ -95,8 +95,9 @@ tfwprov --write-pubkey <image-key-file> --slot 2 <port>
 ```
 
 Flash `tfw-boot` over ISP. The variables are the Mega's row with the serial OTA
-session. `make boot-flash` refuses any configuration that does not fit, and
-`BOOT_TIER=atecc608a` alone does not (`docs/secure-boot/cli.md`). The
+session. `make boot-flash` refuses any configuration that does not fit
+(`docs/secure-boot/cli.md`); `BOOT_TIER=atecc608a` alone selects the same row,
+because the other three default from it on this board (`mk/boot.mk`). The
 programmer and port are avrdude's `-c` and `-P`. It chip-erases the part: the
 provisioning image goes, the element keeps its keys and, with `EESAVE`, the
 EEPROM keeps its block.
