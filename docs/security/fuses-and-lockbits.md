@@ -145,13 +145,15 @@ part.
 This is the entire reason `tfwprov` has three separate modes rather than one:
 
 ```sh
-tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <port>
-tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf <port>
-tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <port>   # IRREVERSIBLE
+tfwprov --dry-run --config <your-template>.conf <port>
+tfwprov --verify --config <your-template>.conf <port>
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>   # IRREVERSIBLE
 ```
 
 Every flag goes before the port. A flag after it is not read: `tfwprov`
-prints its usage, exits 2 and writes nothing.
+prints its usage, exits 2 and writes nothing. Commit only your own reviewed
+template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders
+([provisioning, step 5](../device-provisioning/user.md#task-provision-a-new-part)).
 
 `--dry-run` prints the plan and touches nothing. `--verify` reads the part back:
 both zone locks and the DeviceID key. It reports the template's config blocks as

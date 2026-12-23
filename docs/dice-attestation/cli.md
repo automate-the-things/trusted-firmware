@@ -117,9 +117,9 @@ take none of them and no `--config` ([the provisioning CLI](../device-provisioni
 Examples:
 
 ```
-tfwprov --dry-run --config sdk/go/templates/atecc608a-dice.conf <port>
-tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <port>
-tfwprov --verify --config sdk/go/templates/atecc608a-dice.conf <port>
+tfwprov --dry-run --config <your-template>.conf <port>
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>
+tfwprov --verify --config <your-template>.conf <port>
 ```
 
 `--commit` runs, in the one order the element allows: write config blocks,
@@ -127,3 +127,5 @@ lock the config zone, generate the DeviceID key in the element (`GENKEY`,
 slot 0 — see `tfw.SlotDeviceID`), seed the UDS from the element's TRNG
 (`SEED_UDS`, slot 1 — `tfw.SlotUDS`), lock the data zone. Every step is
 irreversible from the second one on; run `--commit` on a spare part first.
+Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders
+([provisioning, step 5](../device-provisioning/user.md#task-provision-a-new-part)).
