@@ -1,6 +1,8 @@
 # trusted-firmware
 
-Generic firmware for classic AVR, and the Layer 0 Go SDK that drives it. It is
+> **Status: INFORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+
+Generic firmware, classic AVR first, and the Layer 0 Go SDK that drives it. It is
 a drop-in replacement for basic Arduino firmware on any microcontroller and any
 application: every Arduino capability — digital and analog I/O, PWM, tone, pulse
 timing, EEPROM, I²C, SPI, 1-Wire — is reachable over a compact binary protocol
@@ -23,7 +25,7 @@ the device offers capability, the host supplies meaning.
 |---|---|
 | Language | ANSI C (`-std=c11`), bare metal, `avr-gcc` + `avr-libc` |
 | Not used | The Arduino core, C++, and every Arduino library |
-| Transport | A framed binary protocol over UART, CRC-16 checked |
+| Transport | A framed binary protocol, CRC-16 checked, over UART or over TCP through a WIZnet W5100 or W5500 |
 | Host SDK | `sdk/go` — a Layer 0 Go module with **zero in-house dependencies** |
 | Tested | host unit tests, the firmware under simavr, and the Go SDK against `tfwsim` (the real firmware built for the host); no hardware required |
 
@@ -42,7 +44,7 @@ needs a board.
 ```sh
 make tfwsim             # the firmware, compiled for the host
 make tfwsim-atecc608a   # the same with the ATECC608A driver: DICE evidence, no hardware
-cd sdk/go && go run ./cmd/tfwctl /dev/ttyUSB0 caps
+cd sdk/go && go run ./cmd/tfwctl <port> caps   # a serial port, or tcp://host:port
 ```
 
 ## How it is tested without hardware
@@ -86,7 +88,7 @@ src/caps/        capability modules — one per command group
 src/hal/<arch>/  the firmware's HAL, the only firmware code that touches a register (avr, cortex-m, esp32; HAL_DIR in mk/firmware.mk)
 boot/            tfw-boot, the bootloader; its own HAL in boot/hal/<arch>/
 boards/          per-board descriptors: data, not code
-sdk/go/          the host SDK and tfwctl
+sdk/go/          the host SDK, tfwctl and tfwprov
 tools/tfwsim/    the firmware, built for the host
 testdata/        the wire vectors, shared with sdk/go
 ```
