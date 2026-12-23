@@ -26,6 +26,13 @@ bake modes (`--bake-eeprom`, `--bake-netblock`, or both) is required. The first
 four take exactly one positional argument, the serial port; the bake modes take
 none.
 
+Every flag goes before the port. `tfwprov` parses with Go's `flag` package,
+which stops at the first argument that is not a flag, so a flag after the port
+is a second positional argument and nothing is written (see
+[exit behavior](#exit-behavior)). `-flag` and `--flag` are the same flag; this
+page writes `--flag`. Every flag, its default, what it requires and what it
+refuses is also in [the host SDK CLI reference](../host-sdk/cli.md#tfwprov--provisioning-with-a-guard).
+
 ## Flags
 
 | Flag | Default | Meaning |
@@ -39,9 +46,9 @@ none.
 | `--baud` | `115200` | serial baud rate (`serialport.DefaultBaud`). Refused with `--bake-eeprom`/`--bake-netblock` |
 | `--timeout` | `30s` | how long to wait for a reply. Refused with `--bake-eeprom`/`--bake-netblock` |
 | `--force` | `false` | **refused**, not an alias. `tfwprov` exits with an error naming `--yes-i-mean-it` instead of accepting it |
-| `--serial` | `""` | `--bake-eeprom`: the 16-byte device serial, hex |
+| `--serial` | `""` | `--bake-eeprom`: the 16-byte device serial, hex; required. All zero, the unprovisioned sentinel, is refused |
 | `--pubkey-hash` | `""` | `--bake-eeprom`: SHA-256 of the bootloader's Ed25519 pubkey, hex. Ignored on the element tier; load-bearing on `BOOT_SIG=ed25519-donna` builds — omitting it there bakes an all-zero hash and prints a warning, and `tfw-boot` will refuse every image until the real one is set. An explicit all-zero value is refused |
-| `--operator-pubkey` | `""` | `--bake-eeprom`: 64-byte P-256 operator public key (X‖Y), hex — the `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor, element tier only. Omitting it bakes an all-zero key and prints a warning: `AUTH_RESPONSE` will refuse every attempt until the real key is set |
+| `--operator-pubkey` | `""` | `--bake-eeprom`: 64-byte P-256 operator public key (X‖Y), hex — the `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor, element tier only. A point off P-256 is refused. Omitting it bakes an all-zero key and prints a warning: `AUTH_RESPONSE` will refuse every attempt until the real key is set |
 | `--out` | `""` | `--bake-eeprom`/`--bake-netblock`: the `.eep` file to write |
 | `--record` | `""` | the [provisioning record](#the-provisioning-record), a JSON file. `--bake-eeprom` starts it with the serial; `--commit` and `--verify` join the DeviceID point to it. Refused with `--dry-run`, and with `--bake-netblock` alone (the network block is not part of the record) |
 | `--bake-netblock` | `false` | write the Ethernet network block (`sdk/go/netcfg.go`, layout in [../ethernet-transport/api.md](../ethernet-transport/api.md)) as an `.eep` image at `[0x140, 0x160)` (`NetConfigAddr`, which is `EEPROMReservedEnd`), encoded by `NetConfig.MarshalBinary`. Opens no port. With `--bake-eeprom` too, one file of both blocks in two runs, `[0x000, 0x0C0)` and `[0x140, 0x160)`; the gap between them is left as the part holds it (`writeBakedImage`, `sdk/go/cmd/tfwprov/eeprom.go`) |
@@ -75,8 +82,8 @@ call `--verify` uses and is safe on any part — it writes nothing.
 
 ## The irreversibility guard
 
-`--commit` is the only mode that writes, and it is deliberately hard to invoke
-by accident:
+`--commit` is the only mode that locks the element, and it is deliberately hard
+to invoke by accident:
 
 - it requires `--yes-i-mean-it` in the same invocation, or `tfwprov` refuses
   before opening the port
@@ -105,7 +112,7 @@ the part's config or data zone is already locked, since that changes what
 ### 2. `--commit` — write, irreversible
 
 ```sh
-tfwprov --commit --config sdk/go/templates/atecc608a-dice.conf <port> --yes-i-mean-it
+tfwprov --commit --yes-i-mean-it --config sdk/go/templates/atecc608a-dice.conf <port>   # IRREVERSIBLE; spare part first
 ```
 
 Performs the sequence in [`engineering.md`](engineering.md): write config
@@ -132,8 +139,8 @@ than reporting a weaker pass as a clean one.
 `--record <file>` writes the pair the device registry anchors enrolment in
 ([onboarding step 4](../device-onboarding/architecture.md)): the serial
 `--bake-eeprom` wrote, joined to the DeviceID point `--commit` generated. The
-two halves come from two runs, so the same file is passed to both. No member is
-ours; the record is a JSON claims set of two registered claims:
+two halves come from two runs, so the same file is passed to both. The record
+is a JSON claims set of two registered claims:
 
 | Member | Standard | Value |
 |---|---|---|
@@ -165,14 +172,17 @@ with another's:
 - `--bake-eeprom` writes `{"ueid": …}` if the file is absent. It leaves a
   record of the same serial as it is, and refuses one of another serial before
   it writes the image.
-- `--commit` refuses, before it sends the element anything, when the record is
+- `--commit` refuses, before it writes anything to the element, when the record is
   missing or already holds a point: a new key would not be that device's. A
   failed commit leaves the record unchanged.
 - `--commit` and `--verify` add `cnf` and leave a record that already holds the
   same point as it is. They refuse a different point: that element is another
   device.
-- A file that is not a record is refused, never rewritten: an unknown member, a
-  `ueid` of another shape, or a `cnf.jwk` that is not a P-256 point.
+- A file that is not a record is refused, never rewritten: an unknown member,
+  bytes after the record's object, a `ueid` of another shape, or a `cnf.jwk`
+  that is not a P-256 point. The one member of ours a reader takes is
+  `version`: version 1 is written without it, and any other version is refused
+  (`recordVersion`, `sdk/go/cmd/tfwprov/record.go`).
 - The file is replaced whole, through a rename in its own directory.
 
 `tfwprov` cannot check on the device that the element sits on the board whose
@@ -182,12 +192,15 @@ the same file to both runs.
 
 ## Exit behavior
 
-A flag `tfwprov` does not know, none or more than one of `--dry-run`,
-`--verify` and `--commit` (with no bake mode and no `--write-pubkey`), or other
-than one positional argument to them prints the usage text to stderr and exits
-2. Every other failure — including a `--commit` attempted without
+A flag `tfwprov` does not know or a flag value that does not parse, none or
+more than one of `--dry-run`, `--verify` and `--commit` (with no bake mode and
+no `--write-pubkey` or `--slot`), or other than one positional argument to them
+prints the usage text to stderr and exits 2. A flag after the port is that last
+case. `-h` or `--help` prints the usage and exits 0. Every other failure — including a `--commit` attempted without
 `--yes-i-mean-it`, a missing `--config`, a bake mode beside a wire mode, and
-every refusal on this page — prints `tfwprov: <error>` to stderr and exits 1. A `ProvInfo` failure at startup is reported with a
+every refusal on this page, and a `--write-pubkey` or bake mode given the wrong
+number of positional arguments — prints `tfwprov: <error>` to stderr and exits
+1. A `ProvInfo` failure at startup is reported with a
 hint: `(is this device running a PROVISION=1 image?)`, since an unknown-command
 error against a production image is the most common cause by far.
 
