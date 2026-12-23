@@ -306,9 +306,12 @@ endif
 TFM_NS_SRCS := $(TFM_IDENTITY_SRCS)
 # The client answers ATTEST_CERT and ATTEST_CSR whatever CRYPTO links, so both are in the dispatch and in CAPS.
 ALIAS_DEFS  := -DTFW_FEATURE_ALIAS_CERT=1 -DTFW_FEATURE_ATTEST_CSR=1
+# TF-M's BL2 boots this image, not tfw-boot: no boot trailer in its slot (FW_SLOT_TRAILER, size-check below).
+FW_SLOT_TFW_BOOT  =
 else
 TFM_NS_SRCS :=
 TFM_NS_LIBS :=
+FW_SLOT_TFW_BOOT  = $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 endif
 
 # The SUIT manifest reader and activation gate, by file selection: on the element tier, whose stored image key verifies the manifest's ES256, and only on a board whose profile.mk opts in with OTA_MANIFEST := 1, the ATmega2560 today.
@@ -677,10 +680,19 @@ endif
 ALIAS_V3_REL_GOALS := $(strip $(call alias_v3_uniq,$(filter $(ALIAS_V3_REL),$(MAKECMDGOALS))))
 $(filter-out $(ALIAS_V3_REL_GOALS),firmware coswid-ref flash provenance-one size-check suit-tbs image-tbs):
 	@$(ALIAS_V3_LOCKED_MAKE) $@
+# The outer make runs its goals one after the other when a release goal is
+# asked for (review #1688), so a goal asked for before them has finished when
+# they start and one after them starts when they are done, also under -j;
+# the locked make keeps its own parallel jobs. The others run nothing of their
+# own, but each fails unless the first one's make ran in this make (review
+# #1688): with -o naming the first, the others would otherwise report success
+# without their outputs.
 ifneq ($(ALIAS_V3_REL_GOALS),)
+.NOTPARALLEL:
 $(firstword $(ALIAS_V3_REL_GOALS)):
-	@$(ALIAS_V3_LOCKED_MAKE) $(ALIAS_V3_REL_GOALS)
-$(wordlist 2,$(words $(ALIAS_V3_REL_GOALS)),$(ALIAS_V3_REL_GOALS)): $(firstword $(ALIAS_V3_REL_GOALS)) ;
+	@$(eval ALIAS_V3_REL_RAN := 1)$(ALIAS_V3_LOCKED_MAKE) $(ALIAS_V3_REL_GOALS)
+$(wordlist 2,$(words $(ALIAS_V3_REL_GOALS)),$(ALIAS_V3_REL_GOALS)): $(firstword $(ALIAS_V3_REL_GOALS))
+	@$(if $(ALIAS_V3_REL_RAN),:,echo "$@: not made: it runs in the make of $(firstword $(ALIAS_V3_REL_GOALS)), which this make did not run (make -o?)" >&2; exit 1)
 endif
 $(TARGET).elf $(TARGET).hex $(TARGET).coswid $(ALIAS_V3_ID_H) &: FORCE
 	@$(ALIAS_V3_LOCKED_MAKE) firmware
@@ -1180,7 +1192,10 @@ endif
 # TF-M's BL2 boots the image, not tfw-boot, so it has no trailer and fills
 # all of FWHASH_SIZE (review #1682).
 BOOT_TRAILER_LEN = $(shell sed -n 's/^\#define TFW_BOOT_TRAILER_LEN[[:space:]]*\([0-9][0-9]*\)u$$/\1/p' include/tfw/boot.h)
-FW_SLOT_TRAILER  = $(if $(and $(filter-out 1,$(TFM_NS)),$(filter $(BOARD):%,$(BOOT_SUPPORTED))),$(or $(BOOT_TRAILER_LEN),$(error include/tfw/boot.h names no TFW_BOOT_TRAILER_LEN)),0)
+# The exception is taken in the branch that selects TF-M (FW_SLOT_TFW_BOOT,
+# empty in ifeq ($(TFM_NS),1) above; review #1688): any other TFM_NS, an
+# empty one included, builds ordinary firmware, which keeps its trailer.
+FW_SLOT_TRAILER  = $(if $(FW_SLOT_TFW_BOOT),$(or $(BOOT_TRAILER_LEN),$(error include/tfw/boot.h names no TFW_BOOT_TRAILER_LEN)),0)
 FW_SLOT_SIZE     = $(shell echo $$(( $(FWHASH_SIZE) - $(FW_SLOT_TRAILER) )))
 ifeq ($(ALIAS_V3_OUTER),)
 # Each reading is checked on its own, and a size tool that fails fails it
@@ -1244,8 +1259,12 @@ ifeq ($(ALIAS_V3_OUTER),)
 # On Cortex-M, flash programs the image its own slot check held
 # (mk/arch/cortex-m.mk's cm_write_held, reviews #1685, #1686), never the HEX
 # read again; a TZ=1 build's images are tz-size-check's, not this check's.
-flash: CM_FLASH_HELD = $(if $(filter 1,$(TZ)),,1)
-flash: $(TARGET).hex size-check
+# That check is the whole of size-check, made in flash's recipe on the one
+# read of the HEX it programs, so flash does not run size-check first (review
+# #1688): a check an earlier read passed is never what admits the image.
+FLASH_HELD = $(if $(filter 1,$(TZ)),,$(filter cortex-m,$(ARCH)))
+flash: CM_FLASH_HELD = $(FLASH_HELD)
+flash: $(TARGET).hex $(if $(FLASH_HELD),$(TARGET).elf,size-check)
 	$(ARCH_FLASH)
 provenance-one: size-check
 endif

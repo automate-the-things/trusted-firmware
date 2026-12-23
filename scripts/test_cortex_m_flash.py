@@ -550,6 +550,58 @@ class TestSlotCheck(Bench):
             self.assertEqual(0, p.returncode, p.stderr)
             self.assertEqual(str(size), p.stdout.strip(), "TFM_NS=" + ns)
 
+    def test_flash_reads_the_hex_once(self):
+        # Review #1688: flash ran size-check first and then its own check on
+        # a second read of the HEX, which another build could have replaced
+        # between the two. Its one check, on the one read it programs, is
+        # the whole size-check: the size line is printed once.
+        board = "stm32h573i-dk"
+        self._record(board)
+        r = self.flash(board, "CM_PROBE_SERIAL=SN1")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(1, len(re.findall(rf"^{board} +flash ", r.stdout, re.M)), r.stdout)
+
+    def test_a_decimal_app_base_is_written_where_it_was_checked(self):
+        # Review #1688: APP_BASE=32768 equals nrf54l15-dk's 0x00008000 as a
+        # number, but J-Link Commander reads the bare digits as 0x32768. The
+        # probe is given the one canonical 0x address the check compared.
+        board = "nrf54l15-dk"
+        base, _ = slot(board)
+        self._record(board)
+        r = self.flash(board, "CM_PROBE_SERIAL=SN1", f"APP_BASE={base}")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(self.env["FAKE_MEM"], encoding="utf-8") as f:
+            mem = json.load(f)
+        self.assertEqual(bytes.fromhex(mem[str(base)]), bytes(range(256)) * 4)
+        self.assertNotIn(str(0x32768), mem)
+
+    def test_an_empty_tfm_ns_keeps_the_boot_trailer(self):
+        # Review #1688: TF-M is selected only by TFM_NS=1; an empty TFM_NS
+        # builds ordinary firmware, whose slot keeps the boot trailer out
+        # (ATmega2560: 64 KiB less 128 bytes, as with TFM_NS=0).
+        sizes = {}
+        for ns in ("0", ""):
+            p = subprocess.run(["make", "-s", "--no-print-directory", "--eval", PRINT, "tfw-print-FW_SLOT_SIZE",
+                                "tfw-print-FWHASH_SIZE", "BOARD=atmega2560", "TFM_NS=" + ns],
+                               cwd=REPO, capture_output=True, text=True, check=False)
+            self.assertEqual(0, p.returncode, p.stderr)
+            sizes[ns] = p.stdout.split()
+        self.assertEqual(str(int(sizes[""][1], 0) - 128), sizes[""][0])
+        self.assertEqual(sizes["0"], sizes[""])
+
+    def test_a_tz_build_publishes_no_provenance(self):
+        # Review #1688: a TZ=1 build is a split secure and non-secure image
+        # with no one application slot, so provenance-one handed fwhash.py
+        # an empty FW_SLOT_SIZE. It is refused before anything is staged.
+        with tempfile.TemporaryDirectory() as d:
+            rel = os.path.join(d, "rel")
+            p = subprocess.run(["make", "-s", "--no-print-directory", "BUILD_DIR=" + os.path.join(d, "b"),
+                                "REL_DIR=" + rel, "BOARD=mps2-an505", "TZ=1", "SOURCE_COMMIT=" + "1" * 40,
+                                "provenance-one"], cwd=REPO, capture_output=True, text=True, check=False)
+            self.assertNotEqual(0, p.returncode)
+            self.assertIn("provenance: TZ=1 builds a split secure and non-secure image", p.stderr)
+            self.assertFalse(os.path.exists(rel) and os.listdir(rel), "something was written beside the release")
+
 
 class TestRecordWriteRestore(Bench):
     def cycle(self, board):

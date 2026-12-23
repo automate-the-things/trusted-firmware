@@ -12,8 +12,11 @@ REL_NAME := $(BOARD)-$(if $(filter 1,$(ALIAS_UCCS_V3)),uccs-v3-$(FW_VARIANT),$(C
 # Each publication names the make that made it (review #1686): REL_MAKE_ID, drawn once per
 # make, is what provenance-one writes to REL_PUBLISHER under the release name's lock, and
 # mk/suit.mk's signing steps sign the published .bin only while that file names their make.
+# The file is kept in the image's build directory (TARGET's, where the ELF and HEX are), not
+# beside the release (review #1688): a
+# writer of REL_DIR alone cannot change the digest a step expects along with the .bin.
 REL_MAKE_ID   := $(shell od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-REL_PUBLISHER := $(REL_DIR)/.$(REL_NAME).publisher
+REL_PUBLISHER  = $(dir $(TARGET)).$(REL_NAME).publisher
 
 ## provenance: record what each image is, so a verifier has a golden measurement
 provenance:
@@ -101,6 +104,9 @@ ID_HEADER_VERSION = python3 -B -c 'import sys; sys.path.insert(0, "scripts"); im
 ifeq ($(ALIAS_V3_OUTER),)
 provenance-one: export TFW_REL_VERSION = $(value VERSION)
 provenance-one: $(TARGET).elf $(TARGET).hex
+	@# A TZ=1 build is a split image (tz-size-check's), which has no one application slot to
+	@# measure: refused before anything is staged (review #1688).
+	@$(if $(filter 1,$(TZ)),echo "provenance: TZ=1 builds a split secure and non-secure image that provenance-one does not measure: nothing published" >&2; exit 1,:)
 	@mkdir -p $(REL_DIR)
 	@if [ "$(filter 1,$(ALIAS_UCCS_V3))" = 1 ]; then \
 	   hv=$$($(ID_HEADER_VERSION) $(ALIAS_V3_ID_H)) || exit 1; \
@@ -125,8 +131,9 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# slot size-check holds the HEX to (less the boot trailer where tfw-boot
 	@# boots the image, review #1682), and the check below holds image_len to
 	@# it, because a device's measurement covers application flash only.
-	@# The .bin and the manifest are written to temporary files beside their
-	@# names, and published only after every reading succeeded (review #1661),
+	@# The .bin and the manifest are written to temporary files in one directory
+	@# beside their names, whose removal is set the moment it is made (review
+	@# #1688), and published only after every reading succeeded (review #1661),
 	@# each digest held to 64 hex digits first: a failed reading leaves the
 	@# pair it found, never a new .bin beside an old manifest, nor half a
 	@# manifest, nor an empty digest field.
@@ -158,8 +165,9 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# review #1686): mk/suit.mk's signing steps sign the published .bin only
 	@# while it names their make and the .bin's digest, never an
 	@# image read again from a HEX another build may have replaced since, and
-	@# nothing is copied for them. The publisher file is removed before the
-	@# old manifest and written last, as a new file renamed over its name, so
+	@# nothing is copied for them. The publisher file is removed, in a command
+	@# of its own that fails the run (review #1688), before the old manifest is
+	@# touched, and written last, as a new file renamed over its name, so
 	@# a run that fails or is killed between the renames names no publisher,
 	@# and a symbolic link there is replaced, never written through.
 	@# Every reading is taken from one snapshot of the ELF and the HEX (review
@@ -169,8 +177,8 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	@# file changed while they were made and the HEX is not older than the
 	@# ELF (one build's make writes the HEX after the ELF it converts).
 	@set -e; rel=$(REL_DIR)/$(REL_NAME); \
-	 tb=$$(mktemp "$$rel.bin.XXXXXX"); tj=$$(mktemp "$$rel.json.XXXXXX"); tp=$$(mktemp "$$rel.pub.XXXXXX"); src=$$(mktemp -d "$$rel.src.XXXXXX"); \
-	 trap 'rm -f "$$tb" "$$tj" "$$tp"; rm -rf "$$src"' EXIT; \
+	 t=$$(mktemp -d "$$rel.stage.XXXXXX"); trap 'rm -rf "$$t"' EXIT; \
+	 tb=$$t/bin; tj=$$t/json; tp=$$t/pub; src=$$t/src; mkdir "$$src"; \
 	 st() { stat -L -c '%d:%i:%s:%y:%z' -- "$$1"; }; \
 	 e0=$$(st $(TARGET).elf) && h0=$$(st $(TARGET).hex) || { echo "provenance: cannot read $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
 	 cp -- $(TARGET).elf "$$src/$(notdir $(TARGET)).elf" && cp -- $(TARGET).hex "$$src/$(notdir $(TARGET)).hex" || { echo "provenance: cannot copy $(TARGET).elf and $(TARGET).hex"; exit 1; }; \
@@ -233,7 +241,8 @@ provenance-one: $(TARGET).elf $(TARGET).hex
 	 regular "$$rel.bin"; regular "$$rel.json"; \
 	 keepmode "$$tb" "$$rel.bin"; keepmode "$$tj" "$$rel.json"; \
 	 [ -n '$(REL_MAKE_ID)' ] || { echo "provenance: this make drew no REL_MAKE_ID: nothing published"; exit 1; }; \
-	 rm -f "$(REL_PUBLISHER)" "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"; \
+	 rm -f -- "$(REL_PUBLISHER)" || { echo "provenance: cannot remove $(REL_PUBLISHER): nothing published"; exit 1; }; \
+	 rm -f -- "$$rel.json"; mv -fT "$$tb" "$$rel.bin"; mv -fT "$$tj" "$$rel.json"; \
 	 printf '%s %s\n' '$(REL_MAKE_ID)' "$$fwhash" > "$$tp"; mv -fT "$$tp" "$(REL_PUBLISHER)"
 	@echo "  $(REL_DIR)/$(REL_NAME).json"
 endif
