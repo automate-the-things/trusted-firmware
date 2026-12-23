@@ -106,10 +106,14 @@ test file.
 
 ## Open questions for the owner
 
-None of these is decided here. [adr-claims-layout.md](adr-claims-layout.md)
-(PROPOSED) recommends an answer to each, with its alternatives: version 3,
-one evidence file per layer in the one CoSWID, short fs-names, a private-use
-claim carrying the `TFW_CRYPTO_*` tier, and a fixed layer set per image.
+None of these is decided here. The ADR [per-layer evidence on EAT, CoRIM
+and CoSWID](adr-claims-layout.md) (PROPOSED, redone per owner ruling 1978)
+recommends an answer to each on standard formats, with its alternatives: the
+EAT profile go-xkms#2933 is asked to publish, one evidence file per layer in
+the one CoSWID of measurements (273), short fs-names, oemid and hwmodel with
+the tier in a CoRIM endorsement, a fixed layer set per image and a wider
+length cap. It replaces question 1 (no new home-made version) and lists
+what in the shipped versions 1 and 2 is this project's own format.
 
 1. **Version.** A new claims-set version 3 (new `TFW_UCCS_VERSION`, new
    eat_profile URI, new template and vectors), or an additive change to
