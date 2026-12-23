@@ -4,8 +4,8 @@
 > Conflicts with this document are defects. Fix them here first.
 
 Every verb and flag below is taken from the corresponding `main.go`/`main.c`.
-`make sdk-lint` runs `scripts/cli-doc-check.py`, which fails when the `tfwctl`
-table and the code disagree. Build with `make sdk-build` (see `engineering.md`) or
+`python3 scripts/cli-doc-check.py` fails when the `tfwctl` table and the code
+disagree. Build with `make sdk-build` (see `engineering.md`) or
 `go run ./cmd/<name>` from `sdk/go`.
 
 ## `tfwctl` — the reference client
@@ -20,7 +20,7 @@ tfwctl ports
 | `<port>` | Transport |
 |---|---|
 | a serial port path, as `tfwctl ports` lists it | opened at `-baud`; tfwctl waits `-boot-wait` for the BOOT event, then sends the command |
-| `tcp://<host>:<port>` | an Ethernet device: tfwctl **listens** on that address, the device's network-block endpoint (`netcfg set --endpoint`), and runs the command on the first device to connect within `-timeout`. Over Ethernet the device answers only `caps`, `app`, the attestation verbs and OTA staging. An address that is not `host:port` exits 1 |
+| `tcp://<host>:<port>` | an Ethernet device: tfwctl **listens** on that address, the device's network-block endpoint (`netcfg set --endpoint`), and runs the command on the first device to connect within `-timeout`. Over Ethernet the device answers only `caps`, `app`, the attestation verbs and `ota-stage`, `ota-status`, `ota-activate` and `ota-confirm`. An address that is not `host:port` exits 1 |
 | `unix:<path>` | an emulator's UART on a Unix socket (QEMU `-serial unix:<path>,server=on`): tfwctl dials it within `-timeout` and talks to it as to a serial port, with `-boot-wait`. An empty path exits 1 |
 
 ### Flags
