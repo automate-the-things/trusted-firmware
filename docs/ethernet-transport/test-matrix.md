@@ -1,10 +1,11 @@
 # Ethernet transport — hardware test matrix
 
-> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-12-23
-> What the hardware run of [the ADR](adr-wire-protocol-over-w5x00.md) covers on
-> each board, now and when the ATECC608C (MIKROE-6774 Click board) arrives, and
-> the record of each bench run. The Mega has run the serial items; no TCP item
-> has passed on a board. The Nano has not run.
+> **Status: REFERENCE** · Last verified: 2026-12-23
+
+What the hardware run of [the ADR](adr-wire-protocol-over-w5x00.md) covers on
+each board, with and without the ATECC608C (MIKROE-6774 Click board), and the
+record of each bench run. The Mega has run the serial items; no TCP item has
+passed on a board. The Nano has not run.
 
 ## Acceptance clauses (row ethernet-transport, #431)
 
@@ -13,7 +14,7 @@ and test that proves it, or why it is open.
 
 | Clause | Proof, or open |
 |---|---|
-| A device reaches the network, enrols (device-attest-01, through go-trusted-platform) and attests without a serial host | open: needs the Mega's enrolment run over Ethernet against go-trusted-platform's device-facing endpoint on the bench; the [2026-10-21 run](#the-mega-over-tcp-on-the-bench-network-block-2026-10-21-171) stopped at the board not answering on the bench block (#171) |
+| A device reaches the network, enrols (device-attest-01, through go-trusted-platform) and attests without a serial host | open: needs the Mega's enrolment run over Ethernet against go-trusted-platform's device-facing endpoint on the bench; [the run over TCP on main 5122402](#the-mega-over-tcp-on-the-bench-network-block-2026-10-21-171) stopped at the board not answering on the bench block (#171) |
 | The hardware TCP/IP stack carries the existing frames unchanged over a TCP connection the device opens | `test/unit/test_link_eth.c` `test_a_frame_over_ethernet_is_answered_over_ethernet`; `sdk/go/cmd/tfwctl/e2e_ethernet_test.go` `TestEthernetDeviceAnswersCapsOverTCP` (the device dials the listener) |
 | Frames, command ids and wire vectors do not change | one framer for both links (`src/proto/link_eth.c`, `link_serial.c`); `e2e_ethernet_test.go` `TestEthernetAndSerialAreAnsweredSideBySide`; the wire vectors' tests (`sdk/go/cmd/tfwctl/e2e_wire_test.go`) are unchanged by this row |
 | The Ethernet link accepts only attestation and enrolment, the allow-list widened by the OTA ADR's decision 8 (owner answer 8) to the staging ids 0x68–0x6B and by ruling 1881 TF-1 to `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_AUTH` (0x6D–0x6F), an authorization held only by its connection | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `test_ota_hold_link.c` `test_an_ota_auth_holds_nothing_past_255_reconnects`; `test_h5_eth_wire.c` `test_new_conn_answers_serial_then_open_then_drop_and_reopen`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceAdmitsTheOTAIdsOverTCP`, `TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP`; `e2e_ota_test.go` `TestE2EOTAControlOverTCPNeedsASessionOfItsOwn` |
@@ -33,11 +34,11 @@ and test that proves it, or why it is open.
 | The ATECC608C element tier runs once the owner wires it | open: the owner's wiring; nothing waits on it |
 | `ETH=1` is the ATmega2560 default; the shieldless Mega is an explicit `ETH=0` row | `ETH ?= 1` and `BOARD_ROWS` (`soft:ETH=0 atecc608a:ETH=0 auto:ETH=0 optiga:ETH=1 optiga:ETH=0 auto:ETH=1,DHCP=1`) in `boards/atmega2560/profile.mk` (the three `ETH=0` rows are the shieldless Mega; the optiga rows and `auto:ETH=1,DHCP=1` are measurements, `profile.mk` lines 51-52), built by `make firmware-matrix` and `make board-sweep` |
 | The soft-crypto 328P Ethernet node is withdrawn; no 328P row builds Ethernet | Withdrawn: `boards/atmega328p/profile.mk` has `BOARD_TIERS := atecc608a` and `BOARD_REFUSED_TIERS := soft auto`, so no soft-crypto 328P image builds. Not what main does: the same file has `BOARD_ROWS := atecc608a:ETH=1 atecc608a:ETH=1,ETH_CHIP=w5500`, so `make firmware-matrix` builds the 328P element tier with Ethernet on either chip |
-| The 328P element image is over its flash and RAM budgets with `ETH=1` (W5100) | [engineering.md, Flash and RAM](engineering.md#flash-and-ram): 21 612 / 16 384 bytes of flash and 1 121 / 1 024 of RAM, measured with avr-gcc 14.2.0 on main 48d85486. Main's budget is no longer 16 384: `boards/atmega328p/profile.mk` sets `FLASH_BUDGET := 28672` (the application region below tfw-boot) and `RAM_BUDGET := 1024`, and its `BOARD_ROWS` size-check the `ETH=1` element images against them |
+| The 328P element image is over its flash and RAM budgets with `ETH=1` (W5100) | [engineering.md, Flash and RAM](engineering.md#flash-and-ram): 21 612 / 16 384 bytes of flash and 1 121 / 1 024 of RAM, measured with avr-gcc 14.2.0 on main 48d85486. The budget is not 16 384: `boards/atmega328p/profile.mk` sets `FLASH_BUDGET := 28672` (the application region below tfw-boot) and `RAM_BUDGET := 1024`, and its `BOARD_ROWS` size-check the `ETH=1` element images against them |
 | `sdk/go` gains a TCP transport beside serial | `sdk/go/tcp.go`; `sdk/go/tcp_test.go` `TestAcceptReturnsAWorkingDeviceWithoutWaitingForBoot` and the rest of the file |
 | Serial or network chosen at build time by object list, never `#if` in logic | `mk/firmware.mk` links `link_eth.c` or `link_serial.c` (both define `tfw/link.h`); `TFW_FEATURE_ETHERNET` is used only as a value (`include/tfw/board.h`), never in an `#if` |
 | Seam: go-trusted-platform's device-facing endpoint accepts these connections | open: go-trusted-platform's side, that repository's |
-| #171 static addresses for the bench boards on the development network, VLAN 101 (owner ruling 627, 2026-11-14) | bench configuration, kept out of this repository (RFC 5737 here). The harness half is done: `HW_ETH` names the address the board dials and `HW_ETH_LISTEN` the wildcard the suite listens on (`sdk/go/internal/peer/peer_test.go` `TestEndpointRefusesAWildcardAndNamesTheListenVariable`, `TestListenIsTheListenAddressWhenOneIsNamed`), defect C of the 2026-10-21 run. Open: the board answering on the bench block, Infrastructure and the bench |
+| #171 static addresses for the bench boards on the development network, VLAN 101 (owner ruling 627) | bench configuration, kept out of this repository (RFC 5737 here). The harness half is done: `HW_ETH` names the address the board dials and `HW_ETH_LISTEN` the wildcard the suite listens on (`sdk/go/internal/peer/peer_test.go` `TestEndpointRefusesAWildcardAndNamesTheListenVariable`, `TestListenIsTheListenAddressWhenOneIsNamed`), defect C of [the run over TCP](#the-mega-over-tcp-on-the-bench-network-block-2026-10-21-171). Open: the board answering on the bench block, Infrastructure and the bench |
 
 ## Values the run writes
 
@@ -59,9 +60,9 @@ reads the same with either.
 
 | Board | Port | Shield / controller | ATECC608C (MIKROE-6774 Click board) | Tier | What is tested |
 |---|---|---|---|---|---|
-| Mega (ATmega2560) | USB serial; Ethernet on the bench network | W5100 (probed, [docs/development/wiznet-probe.md](../development/wiznet-probe.md)) | Not fitted (ordered) | Software (`CRYPTO=soft`; `ETH=1` is the 2560's default since item 48) | Now: everything below except the element tier and enrolment. |
+| Mega (ATmega2560) | USB serial; Ethernet on the bench network | W5100 (probed, [docs/development/wiznet-probe.md](../development/wiznet-probe.md)) | Not fitted (ordered) | Software (`CRYPTO=soft`; `ETH=1` is the 2560's default, item 48) | Now: everything below except the element tier and enrolment. |
 | Mega (ATmega2560) | USB serial; Ethernet on the bench network | W5100 (probed) | Fitted: Click SDA to D20, SCL to D21 | Element (`CRYPTO=atecc608a`, `ETH=1` by default) | The day the ATECC608C (MIKROE-6774 Click board) arrives: the element tier and device-attest-01 enrolment. Optional: the soft DICE root is the default and the element is never required. |
-| Mega (ATmega2560) | USB serial only | None used: W5100 fitted in [the 10-15 first pass](#the-mega-run-2026-10-15), no shield in [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) and [train/ota75e](#the-bench-mega-on-trainota75e-2026-10-16) | Not used by this tier; did not answer in [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) | Software, serial only: the shieldless bench Mega, its own row (`CRYPTO=soft ETH=0`, item 48; before it, `ETH=0` was the default) | Run in [the 10-15 first pass](#the-mega-run-2026-10-15), [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) and [train/ota75e](#the-bench-mega-on-trainota75e-2026-10-16): built, size-checked, flashed with `make flash`, and `make hw-test`'s whole cross-implementation suite over serial, each a pass. In fd7a696 and train/ota75e: `0x000`–`0x0FF` read back unchanged across the flash, and the `OTA_*` commands and `tfwctl ota-stage`/`ota-status` answer "unknown command", as an image linking `ota_stage_none.c` does. No TCP item applies. |
+| Mega (ATmega2560) | USB serial only | None used: W5100 fitted in [the first pass](#the-mega-run-2026-10-15), no shield in [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) and [train/ota75e](#the-bench-mega-on-trainota75e-2026-10-16) | Not used by this tier; did not answer in [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) | Software, serial only: the shieldless bench Mega, its own row (`CRYPTO=soft ETH=0`, item 48) | Run in [the first pass](#the-mega-run-2026-10-15), [fd7a696](#the-bench-mega-on-main-fd7a696-2026-10-16) and [train/ota75e](#the-bench-mega-on-trainota75e-2026-10-16): built, size-checked, flashed with `make flash`, and `make hw-test`'s whole cross-implementation suite over serial, each a pass. In fd7a696 and train/ota75e: `0x000`–`0x0FF` read back unchanged across the flash, and the `OTA_*` commands and `tfwctl ota-stage`/`ota-status` answer "unknown command", as an image linking `ota_stage_none.c` does. No TCP item applies. |
 | Nano (ATmega328P) | USB serial; Ethernet on the bench network | W5100 expected; not probed (no serial bootloader answers; Optiboot goes in by ISP first) | Fitted: Click SDA to A4, SCL to A5 | Element (`CRYPTO=atecc608a ETH=1`) | Built, not run. `BOARD_ROWS` in `boards/atmega328p/profile.mk` builds the element tier with `ETH=1` on the W5100 and on the W5500 (`ETH_CHIP=w5500`), each size-checked against `FLASH_BUDGET` (28 672) and `RAM_BUDGET` (1 024). The soft-crypto Ethernet node is refused (`BOARD_REFUSED_TIERS := soft auto`). The board run waits for Optiboot to go in by ISP first ([the Nano's page](../development/bench/nano.md)). |
 | Nano (ATmega328P) | USB serial only | None | Fitted: Click SDA to A4, SCL to A5 | Element, serial only (`CRYPTO=atecc608a`, `ETH ?= 0` in `mk/firmware.mk`), the 328P's default image | No TCP item applies. Not run. It waits, as the Nano's other work does, for Optiboot to go in by ISP first ([the Nano's page](../development/bench/nano.md)). |
 | ATmega32U4, ATtiny85 | — | None | — | — | Covered by the simulator. |
@@ -99,22 +100,17 @@ the bench network or a provisioned identity. It is its own target, outside
 `integration-test-host`, until a run's time on the integration image is
 measured; the bench run of slice 3 on the board is still open.
 
-**The rehearsal was red, and the cause was the soft root's speed (2026-12-13; green since, below).**
-The bridge's frame trace (`TFW_SIMAVR_BRIDGE_TRACE=<file>`, one line per
-chunk with its simulated and wall time) shows CAPS answered at once and the
-ATTEST_CERT request (32-byte nonce) delivered whole. The device's answer, page
-0 of a 505-byte alias certificate with `TFW_OK`, leaves it 796 simulated seconds
-later: about 13 minutes on a 16 MHz Mega, so the board would miss the deadline too.
-`xkms/e2e` `diceElement.attest` gives each attestation 10 s, so hw-enroll fails
-with "context deadline exceeded" before any ACME order. Nothing is lost on the
-wire. The application compiles micro-ecc with the boot's `UECC_DEFS`, at the
-boot's `UECC_OPT` 0 (portable C, no fast reduction); the mint is
-`tfw_crypto_pubkey` plus an RFC 6979 sign in `src/crypto/deviceid_p256.c`.
-Compiling only the application's micro-ecc at level 2 (the AVR assembly
-multiply) was tried and is not a fix: the device closed the connection about
-480 s after the request without answering. Open: find out why the level-2
-image fails (under simavr or in the firmware), or pick another way to make
-the mint fast; the 10 s bound stays as it is.
+**The soft root's mint and the 10 s bound.** `xkms/e2e` `diceElement.attest`
+gives each attestation 10 s. The mint is `tfw_crypto_pubkey` plus an RFC 6979
+sign in `src/crypto/deviceid_p256.c`, on micro-ecc compiled with the boot's
+`UECC_DEFS`. At micro-ecc level 0 (portable C, no fast reduction) the
+device's answer to ATTEST_CERT, page 0 of a 505-byte alias certificate with
+`TFW_OK`, left it 796 simulated seconds after the request: about 13 minutes on
+a 16 MHz Mega, so hw-enroll failed with "context deadline exceeded" before any
+ACME order, and the board would miss the deadline too. The bridge's frame
+trace (`TFW_SIMAVR_BRIDGE_TRACE=<file>`, one line per chunk with its simulated
+and wall time) showed nothing lost on the wire. The 10 s bound stays as it is;
+the mint is made fast instead.
 
 The breakdown (#55 slice 3, `make p256-stages-run`: the mint's calls on the
 2560 under simavr, cycles per stage, 16 MHz): the mint is three P-256
@@ -126,18 +122,18 @@ seconds fails and names its last stage.
 
 | micro-ecc level | pubkey | sign's derive | sign | whole mint |
 |---|---|---|---|---|
-| 0 (now) | 264.4 s | 264.4 s | 265.0 s | 793.8 s |
+| 0 | 264.4 s | 264.4 s | 265.0 s | 793.8 s |
 | 1 | 4.5 s | 4.5 s | 5.1 s | 14.1 s |
 | 2 (with patches/0003) | 4.1 s | 4.1 s | 4.6 s | 13.0 s |
 
-Level 2's failure was micro-ecc's: its AVR add and subtract never load the
-result pointer when one curve is built, and the first multiplication
-overwrote its own return address (fixed by
+Unpatched, micro-ecc's AVR add and subtract at level 2 never load the result
+pointer when one curve is built, and the first multiplication overwrote its own
+return address (fixed by
 `src/third_party/micro-ecc/patches/0003-avr-asm-add-sub-one-curve.patch`).
-With that fixed, the level-2 mint ran to the end but its signature did not
-verify (the bench's own `uECC_verify`, and three "evidence verifies under the
-DeviceID key" checks of `integration-test-boot`'s net-identity run). The cause
-was micro-ecc's too: none of `asm_avr.inc`'s blocks names `"memory"` in its
+With that fixed and without patch 0004, the level-2 mint runs to the end but
+its signature does not verify (the bench's own `uECC_verify`, and three "evidence verifies under the
+DeviceID key" checks of `integration-test-boot`'s net-identity run). The cause is
+micro-ecc's too: none of `asm_avr.inc`'s blocks names `"memory"` in its
 clobbers, though each loads and stores through pointers it receives in
 registers, so under `-Os -flto` the compiler kept values across a block that had
 rewritten them. Level 1 had the same fault in the "small" add, subtract,
@@ -147,19 +143,19 @@ compile into code that did not show it.
 clobber to every block the build compiles, and `make uecc-avr-vectors-run`
 (the first step of `integration-test-boot`) checks levels 1 and 2 on the 2560
 under simavr: add and subtract on their carry, borrow and modulus edges, then
-RFC 6979 A.2.5's key and signature byte for byte. Before the patch it failed
+RFC 6979 A.2.5's key and signature byte for byte. Without the patch it fails
 at its first check. The level 1 and 2 timings in the table above were taken
 before it, with wrong results; the table below is after it.
 
 **One derive per boot, level 2 in the application (#55 slice 3d).** The sign
-now derives only its scalar, by compares and hashes (micro-ecc refuses exactly
+derives only its scalar, by compares and hashes (micro-ecc refuses exactly
 1, n-2 and n-1, which `tfw_deviceid_p256_reduce` skips without a
 multiplication); `src/crypto/soft/id_p256.c` keeps the public point from the
-boot's first `PUBKEY`, and the seed and scalar are still zeroed after every
+boot's first `PUBKEY`, and the seed and scalar are zeroed after every
 call. `FW_UECC_OPT` (mk/firmware.mk) builds the application's micro-ecc alone
 at level 2 on the 2560; tfw-boot keeps `UECC_OPT` 0 (8 164 / 8 192 bytes,
 unchanged). Level 3 and up need `asm_avr_mult_square.inc`, which the vendored
-tree does not carry. `make p256-stages-run` now times the boot's first mint
+tree does not carry. `make p256-stages-run` times the boot's first mint
 and a later one:
 
 | application micro-ecc | first mint: pubkey | sign's scalar | sign | first mint | later mint |
@@ -172,7 +168,7 @@ RAM 1 552 bytes (38 934 before the patch, whose clobbers make the compiler
 reload what it had kept in registers; 37 574 and 1 550 at level 0 before it;
 `make size-check BOARD=atmega2560 ETH=1 CRYPTO=auto` with the soft boot row).
 
-**The rehearsal is green (2026-12-13, #55 slice 3).** With patches/0004 and
+**The rehearsal is green (#55 slice 3).** With patches/0004 and
 level 2 in the application, `make integration-test-boot-enrol` passes:
 `make hw-enroll` registers its ACME account, starts device-attest-01, and
 go-xkms accepts the soft root's evidence and issues the leaf 4 s after the
@@ -251,21 +247,20 @@ which item 7's evidence needs
 ([the ISP route](../development/isp-route.md#the-mega-2026-10-16)). Nothing
 was written to the Mega.
 
-**Correction, 2026-10-16:** this Mega is a different board
+This Mega is a different board
 from the one in [the Mega run](#the-mega-run-2026-10-15). It is a stock
 factory Arduino Mega 2560. The owner replaced the board that carries the W5100
 shield, because the shield blocks the ICSP header the USBasp needs. The
 2026-10-15 serial runs and the W5100 probe were on the shield board. The
 2026-10-16 ISP runs, the re-provisioning and the reflash below were on the
 stock board. The erased application and EEPROM, the stock bootloader and the
-factory fuses are that board as shipped, not an erase, and the m233 finding
-in the table is withdrawn. The W5100 path is not on the stock board. The
+factory fuses are that board as shipped, not an erase. The W5100 path is not on the stock board. The
 results stand as measured.
 
 | What ran | Result |
 |---|---|
 | Signature and fuses over ISP | `0x1E9801`; fuses `0xFF` (low), `0xD8` (high), `0xFD` (extended); lock `0xCF`. The same before and after the run |
-| The EEPROM, read out over ISP | All `0xFF`. The platform block and network block of the second pass above are gone, and so is the application. The STK500v2 bootloader is intact. They were erased between that pass and this run, by something this run did not see. *Correction, 2026-10-16: not erased; the stock board as shipped, see above* |
+| The EEPROM, read out over ISP | All `0xFF`. The platform block and network block of the second pass above are gone, and so is the application. The STK500v2 bootloader is intact. This is the stock board as shipped, not an erase (see above) |
 | `make boot-flash BOARD=atmega2560 ISP_PROG=usbasp ISP_PORT=usb` | **Did not build.** The default row (soft, ed25519-donna) does not fit the 8 KB boot section, and avrdude never ran. Since item 79 the default is the 2560 soft row, `p256-soft` with no OTA: the verifier is P-256 on every row. The supported element row builds, but needs the ATECC608C and a provisioned EEPROM |
 | `make hw-test`, the identity and the `tfw-boot` evidence | **Not run.** There is no application on the part and no `tfw-boot` |
 | Re-provisioning over ISP, later that day | **Pass**, on the stock board. The platform block came from `tfwprov --bake-eeprom --serial <serial>` (the same `.eep` as the second pass). The network block came from `NetConfig.MarshalBinary` with the second pass's values. Both were written with `avrdude -c usbasp -p m2560 -D -U eeprom:w:…:i`: no erase, no fuse, no lock. Read back over ISP, `0x000`–`0x0FF` equals the second pass's dump byte for byte |
@@ -275,7 +270,7 @@ results stand as measured.
 
 The same Mega, after the re-provisioning above, through a USBasp on ISP
 (`-c usbasp -P usb`), with avrdude 7.1. That is the stock board
-(correction, 2026-10-16, [above](#the-mega-over-isp-2026-10-16)).
+([above](#the-mega-over-isp-2026-10-16)).
 The run was read-only. A wrapper named `avrdude`, first on `PATH`, passed a
 command to the real avrdude only when every `-U` was a read (`:r:`) and there
 was no `-e`, `-t`, `-T` or `-x`. It logged and refused anything else. Before

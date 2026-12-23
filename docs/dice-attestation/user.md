@@ -1,7 +1,6 @@
 # DICE attestation — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
-> Conflicts with this document are defects. Fix them here first.
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
 
 Task-oriented. For the design and the wire detail behind each task, see
 `architecture.md`, `engineering.md` and `api.md` in this folder.

@@ -1,7 +1,8 @@
 # OTA
 
-> **Status: DRAFT** · SPEC row: `ota` (in progress) · Issue:
-> [#52](../../../../issues/52) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+
+SPEC row `ota` (in progress), issue [#52](../../../../issues/52).
 
 Signed over-the-air updates of the whole image, firmware and application
 together: A/B where the flash holds two slots, one internal slot with its backup
@@ -51,7 +52,7 @@ rows in `mk/boot.mk` (`BOOT_SUPPORTED`) and ADR decision 7.
 | Board | Flash | Layout | State on main |
 |---|---|---|---|
 | ATtiny85 | 8 KB, no boot section | none: no secure boot, so no verified update | the one board without OTA (ADR open question 3) |
-| ATmega328P | 32 KB, 4 KB boot, 16 384 B application budget | one internal slot; no boot-time rollback (owner queue 176, option (a)): tfw-boot verifies and copies the staged image, and a failed activation is recovered by reflash | the store row, without the `PREV` restore, is not in `BOOT_SUPPORTED`: measured 1498 bytes over its 4096-byte boot section ([architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)) |
+| ATmega328P | 32 KB, 4 KB boot, 16 384 B application budget | one internal slot; no boot-time rollback (option (a), [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)): tfw-boot verifies and copies the staged image, and a failed activation is recovered by reflash | the store row, without the `PREV` restore, is not in `BOOT_SUPPORTED`: measured 1498 bytes over its 4096-byte boot section ([architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)) |
 | ATmega2560 | 256 KB, 8 KB boot | A/B by swap-move: 64 KB slots (`TFW_SWAP_SLOT_LEN`), primary at `0x00000`, secondary at `0x10100` (`TFW_SWAP_SECONDARY_BASE`), progress journalled at EEPROM `0x0E0`–`0x0E9` (`TFW_SWAP_RECORD_ADDR`) | runs on the `BOOT_OTA=1` and `BOOT_STORE=1` rows ([architecture.md](architecture.md#atmega2560-ab-by-swap-move)) |
 | ATmega32U4 | 32 KB, 4 KB boot, 14 336 B budget | as the 328P | written, not run: the `PREV` restore is not on a `BOOT_SUPPORTED` row (1 730 B over its 4 096-byte boot section at `383ec3b5`); the W5100 is named in the build (`ETH_CHIP ?= w5100`); the `ETH=1` stager measured 18 490 / 14 336 at `383ec3b5`, 4 154 B over ([engineering.md](engineering.md#the-32u4-measured)) |
 | ESP32-P4, esp32-qemu | 16 MB | ESP-IDF's `ota_0`/`ota_1`, `otadata` and app rollback, composed | runs (#48) |
@@ -72,8 +73,8 @@ Over the commands on main (`src/core/commands.def`, [api.md](api.md)):
 3. It sends `OTA_AUTH` (`0x6F`), the row key's 64-byte ES256 signature over
    the action, the measurement and the version, then `OTA_ACTIVATE` (`0x6D`).
    On the ATmega2560's element tier the application checks the manifest there,
-   before it writes the authorization. This leg runs over serial or TCP
-   (owner ruling 1881 TF-1); the `OTA_AUTH` holds only on the connection it
+   before it writes the authorization. This leg runs over serial or TCP;
+   the `OTA_AUTH` holds only on the connection it
    came on (`tfw_link_new_conn`), so the `OTA_ACTIVATE` it authorizes goes on
    the same one.
 4. At the next reset tfw-boot checks the activate authorization, the trailer's
@@ -98,7 +99,7 @@ ADR decision 9; [architecture.md](architecture.md), "Device state machine".
   ends the trial at once by the same reset.
 - An image refused after the swap: board id, signature or floor.
 
-A rolled-back image is never copied back in, and its `MARK` is cleared (item 56).
+A rolled-back image is never copied back in, and its `MARK` is cleared.
 Recovery is another OTA round. An activation signed for another measurement, or
 an image below the floor, is not taken, so nothing rolls back.
 
@@ -145,8 +146,7 @@ requirements on each repo are in the ADR, "Seams".
 Items 3, 4, 6, 7, 8 and 11 are met on main, each with where; every other item
 is unmet ([engineering.md](engineering.md)).
 
-1. The ATmega328P store row fits its boot section. Ruled (ADR open question 1,
-   option (a)): the 328P's tfw-boot keeps signature verification and
+1. The ATmega328P store row fits its boot section. Decided (option (a)): the 328P's tfw-boot keeps signature verification and
    activation and drops the `PREV` restore and the confirm, so a failed
    activation is recovered by reflash; rollback stays on the 2560 and 32U4
    rows where it fits. The row links `boot_swap_none.c` in place of
@@ -169,20 +169,20 @@ is unmet ([engineering.md](engineering.md)).
    section at `383ec3b5` (1 724 at `9a338a82`;
    [engineering.md](engineering.md#the-32u4-measured),
    [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)),
-   `BOOTSZ` is at its maximum, and the owner's ruling OD-4 keeps the 32U4's
-   rollback only where it fits. Until the core shrinks or the row fits, the
-   32U4 boot is the `:0:0` row.
+   `BOOTSZ` is at its maximum, and the same decision keeps the 32U4's
+   rollback only where it fits. While the row does not fit, the 32U4 boot is
+   the `:0:0` row.
 3. The ATmega2560 application's size with the manifest check, measured on the
    CI image. Met: "Measurements" below.
-4. No manifest check on the 328P and 32U4 (owner queue 176, option (a)). Met:
+4. No manifest check on the 328P and 32U4 (option (a), as requirement 1). Met:
    both applications link `ota_manifest_none.c`, and `make` refuses
    `OTA_MANIFEST=1` on `BOARD=atmega328p` and `BOARD=atmega32u4`
    (`mk/firmware.mk`; `scripts/test_manifest_refused.py`).
 5. The manifest check on the soft tier, with a home for its verification key
    (open question 2 below).
 6. `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP, the authorization
-   ending with its connection (ADR open question 8). Met: owner ruling 1881 TF-1
-   admits the three over TCP (`src/proto/link_eth.c`), and the transport
+   ending with its connection (ADR open question 8). Met: the three are admitted
+   over TCP (`src/proto/link_eth.c`), and the transport
    drops the authorization when a frame comes on another connection
    (`tfw_link_new_conn`; `test/unit/test_ota_hold_link.c`,
    `TestE2EOTAAuthSessionEndsWithItsConnection`,
@@ -208,8 +208,8 @@ is unmet ([engineering.md](engineering.md)).
 14. The ESP32-P4 eFuse anti-rollback on the board (open question 4 below). The software
     floor in `tfw_floor` runs on both ESP32 boards without it ("Where the
     anti-rollback floor lives"); the fuse-backed floor stays behind
-    `TFW_L0_FUSE_FLOOR`, off by default, and no fuse is burnt until the owner
-    rules.
+    `TFW_L0_FUSE_FLOOR`, off by default, and no fuse is burnt on any board before the first v1
+    release candidate.
 
 ## Measurements
 
@@ -226,7 +226,7 @@ in [wiznet-probe.md](../development/wiznet-probe.md), "Toolchain".
 | Without (`OTA_MANIFEST=0`: `src/core/ota_manifest_none.c`) | 25 030 / 65 536 | 1 192 / 2 048 |
 | The check's cost | 3 772 | 18 |
 
-The ADR's estimate was about 3 086 bytes: 2 886 for the reader, linked against
+The ADR's estimate is about 3 086 bytes: 2 886 for the reader, linked against
 stubs, plus up to 200 for the check.
 
 ## Open questions for the owner
@@ -234,7 +234,7 @@ stubs, plus up to 200 for the check.
 Each is open in the docs named. This page only gathers them. The questions the
 owner has ruled are recorded in the ADR, "Still PROPOSED: open questions".
 
-1. How the 32U4's restore fits a 4 KB boot section (ADR open question 1, ruled
+1. How the 32U4's restore fits a 4 KB boot section (decided
    for the 328P: option (a), no restore; [architecture.md](architecture.md),
    "The store on the 4 KB parts").
 2. One key per board id for both the trailer and the manifest, and whether the
@@ -243,8 +243,8 @@ owner has ruled are recorded in the ADR, "Still PROPOSED: open questions".
 3. The Cortex-M33 path: the RP2350 under TF-M or its boot ROM's A/B; PSA FWU
    as the device side of `device-ota`; whether `tfw.ParseImage` reads
    MCUboot's header (ADR open question 9).
-4. Which releases advance a board's eFuse floor on the ESP32-P4: owner ruling
-   1881 says none before the first v1 production release candidate, no fuse
-   burn on any board until then, and a fuse simulation tier first. Until then
-   the floor is the software record in `tfw_floor` ([api.md](api.md),
+4. Which releases advance a board's eFuse floor on the ESP32-P4. Decided in
+   part: none before the first v1 production release candidate, no fuse burn
+   on any board before it, and a fuse simulation tier first. Before it the
+   floor is the software record in `tfw_floor` ([api.md](api.md),
    "ESP32").
