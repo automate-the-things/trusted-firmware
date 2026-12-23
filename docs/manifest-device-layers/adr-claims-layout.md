@@ -4,8 +4,9 @@
 > Conflicts with this document are defects. Fix them here first.
 
 Decision: **ACCEPTED** for decisions 2, 3 and 4 and open
-points 6 and 7. Decision 1 (the profile identifier) and the go-xkms questions
-1-5 are open in go-xkms#2933. Row: `manifest-device-layers` (#1555).
+points 6 and 7. go-xkms has published decision 1's profile, which refuses an
+item decision 2 writes: open question 8. The go-xkms questions 2-5 are open in
+go-xkms#2933. Row: `manifest-device-layers` (#1555).
 
 The formats are fixed, and a home-made claims-set format
 is rejected: evidence is EAT (RFC 9711, a CBOR claims set on the device);
@@ -33,7 +34,7 @@ private-use claim.
 
 ## Decisions
 
-### 1. EAT profile: the one go-xkms#2933 is asked to publish (OPEN, profile identifier pending go-xkms#2933)
+### 1. EAT profile: the one go-xkms publishes (OPEN: it refuses software-version, question 8)
 
 The device declares its profile in **eat_profile** (CWT Claims registry key
 265, RFC 9711 section 4.3.2).
@@ -47,17 +48,25 @@ the measurement format or the layer names the Verifier must appraise. The
 URI version 2 sends (below) names a profile nobody published.
 
 Recommended: the device declares the profile go-xkms publishes for this
-device family in answer to go-xkms#2933, written to the checklist of RFC
-9711 section 6.2 (encoding, carrier, key and algorithm, freshness by
-eat_nonce, the claims required, and the measurement format of decision 2).
-Its identifier, URI or OID, is go-xkms's to choose and is **open**. An OID
-costs about 14 bytes against the 58 of version 2's URI (decision 4).
+device family (`docs/dice-device-identity/eat-profile.md` in go-xkms
+v0.70.13-alpha, the version this repository pins). A new device sends its
+revision 2, the OID `1.3.6.1.4.1.29377.102.2`: 14 bytes as a claim
+(`19 01 09 4A 2B 06 01 04 01 81 E5 41 66 02`) against the 58 of version 2's
+URI (decision 4).
 
-Until the identifier exists the claims set does not write eat_profile: the
-version-3 encoder (`src/caps/uccs_v3.c`) leaves key 265 out, and a Verifier
-tells version 3 apart from versions 1 and 2 by its oemid (258) and hwmodel
-(259) beside measurements (273), and by its file per layer. Profile
-identifier pending go-xkms#2933.
+The device cannot send it yet. Section 6 of the profile has the CoSWID keep
+`tag-id`, `tag-version`, `software-name`, `entity` and `evidence` "and no
+others", and go-xkms refuses a set that names the profile and holds
+`software-version` (13), which decision 2 writes. With the claim added, each of
+the three version-3 vectors is refused for field 13 alone, and each verifies
+once field 13 is taken out. A set that named the profile and kept the item
+would claim a layout it does not have.
+
+Until open question 8 is settled the claims set does not write eat_profile:
+the version-3 encoder (`src/caps/uccs_v3.c`) leaves key 265 out. go-xkms
+reads a set without the claim as version 1 or 2, so it does not appraise
+version 3's layers. `sdk/go` tells version 3 apart by its oemid (258) and
+hwmodel (259) beside measurements (273), and by its file per layer.
 
 ### 2. Per-layer measurements: measurements (273), one CoSWID, one evidence file per layer
 
@@ -189,7 +198,7 @@ layers, `"boot"`, `"fw"`, `"app"`:
 On `TFW_FEATURE_HSM` images submods (266) adds 43 bytes (key 3 + map 1 +
 `"a6"` 3 + Detached Submodule Digest 36): 361. The version-3 encoder writes
 it between hwmodel (259) and measurements (273), in key order; its `fw`+`app`
-HSM set is 258 bytes (`TFWV_UCCS_V3_FW_APP_HSM`). With an OID profile (about 14
+HSM set is 258 bytes (`TFWV_UCCS_V3_FW_APP_HSM`). With go-xkms's OID profile (14
 bytes) the 3-layer set is 274: still over. The PEN oemid (6 bytes) is 14
 bytes shorter than the rejected 16-byte random oemid (20). Even the
 measurements claim and the freshness claims alone (1 + 35 + 21 + 190 = 247)
@@ -263,8 +272,8 @@ The `"boot"` layer and eat_profile are still to do; see
 
 ## Open questions (go-xkms#2933)
 
-1. go-xkms: the profile's identifier (URI or OID) and its text per RFC 9711
-   section 6.2.
+1. Closed: the profile's identifier is the OID `1.3.6.1.4.1.29377.102.2`
+   (decision 1).
 2. go-xkms: per-layer reference values as a CoSWID `payload` tag (TCG RIM)
    or as CoMID `reference-triples`; the layer fs-names.
 3. go-xkms: the tier's encoding in a CoRIM endorsement extension, and the
@@ -276,3 +285,9 @@ The `"boot"` layer and eat_profile are still to do; see
    Number 29377, a CBOR unsigned integer.
 7. Closed: the cap widens to a `uint16_t` length, for
    the new layout only (decision 4).
+8. The owner and go-xkms: `software-version` (13) in the evidence CoSWID.
+   Decision 2 writes it because RFC 9393 section 2.3 requires it of this tag;
+   the published profile refuses it. Recommended: the profile takes the item,
+   so the tag stays valid CoSWID. The alternative is that decision 2 drops it
+   and the version is read from the reference CoSWID alone. eat_profile lands
+   with either.

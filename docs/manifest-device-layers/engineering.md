@@ -46,7 +46,7 @@ Three versions, each built by the alias mint at `ATTEST_CERT`:
   then the crypto tier, per the go-xkms EAT profile section 3) and measurements (273):
   one CoSWID whose evidence file item holds one file-entry per layer, `"fw"`
   always and `"app"` when the image links an application. eat_profile is not
-  written: its identifier waits on go-xkms#2933. Pinned by `TFWV_UCCS_V3_FW`
+  written: go-xkms's profile refuses this set's software-version (below). Pinned by `TFWV_UCCS_V3_FW`
   (170 bytes) and `TFWV_UCCS_V3_FW_APP` (215 bytes) in
   `test/unit/test_uccs_v3.c`; the certificate and CSR forms in
   `test/unit/test_alias_v3_forms.c` and `test/unit/test_csr_v3.c`.
@@ -118,8 +118,12 @@ test file.
 
 ## What is left
 
-- **eat_profile.** Version 3 writes none until go-xkms#2933 names the profile
-  identifier.
+- **eat_profile.** Version 3 writes none, so go-xkms does not appraise its
+  layers yet. go-xkms v0.70.13-alpha publishes the profile (the OID
+  `1.3.6.1.4.1.29377.102.2`), but it refuses the `software-version` (13) that
+  version 3's CoSWID carries: either the profile takes the item or the ADR
+  drops it ([open question 8](adr-claims-layout.md#open-questions-go-xkms2933)).
+  The rest of the set verifies there.
 - **Boot-stage measurement** (requirement 4). The boot hand-off per platform
   (tfw-boot on AVR, layer 0 on the ESP32) carries no measurement of the boot
   stage to the application. On composed platforms the vendor's boot chain

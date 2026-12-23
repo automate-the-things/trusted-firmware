@@ -25,7 +25,8 @@
  * HSM's Detached Submodule Digest under "a6", as version 2 does (RFC 9711
  * section 4.2.18): the same 36 bytes, the same submodule name.
  *
- * eat_profile (265) is not written: its identifier is pending go-xkms#2933.
+ * eat_profile (265) is not written: go-xkms's published profile refuses the
+ * software-version (13) this CoSWID carries (the ADR's open question 8).
  * A verifier tells this set from versions 1 and 2 by oemid and hwmodel
  * beside measurements (273) and by its "fw" file.
  *

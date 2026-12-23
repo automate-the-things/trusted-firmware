@@ -519,7 +519,7 @@
  * Version 3 of the claims set, src/caps/uccs_v3.c over the vector identity
  * above and TFWV_UCCS_V3_TAG_ID, the layout of
  * docs/manifest-device-layers/adr-claims-layout.md decision 4 without
- * eat_profile (pending go-xkms#2933). Made by an encoder independent of
+ * eat_profile (its open question 8). Made by an encoder independent of
  * uccs_v3.c, decoded under core-deterministic rules with no trailing bytes,
  * and checked against the ADR table. Decoded, the fw-only set:
  *   A5                                  map, 5 entries
