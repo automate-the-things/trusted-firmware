@@ -389,7 +389,7 @@ SUIT_UNBOUND_CFLAGS := $(filter-out -DTFW_FEATURE_ATTEST=% -DTFW_FEATURE_ALIAS_C
                          $(subst -Iboards/$(HOST_BOARD) ,-Iboards/attiny85 ,$(HOST_CFLAGS)))
 $(HOST_DIR)/test_suit_integrated_unbound: CFLAGS_SUIT = $(SUIT_UNBOUND_CFLAGS)
 $(HOST_DIR)/test_suit_integrated: CFLAGS_SUIT = $(SUIT_TEST_CFLAGS)
-# The golden envelopes (docs/public-surfaces.md): files in test/data/suit/.
+# The golden envelopes (docs/public-surface-stability/): files in test/data/suit/.
 $(HOST_DIR)/test_suit_golden: CFLAGS_SUIT = $(SUIT_TEST_CFLAGS) -DSUIT_GOLDEN_DIR='"$(CURDIR)/test/data/suit"'
 # The mutation test signs its cases with the build's emitter.
 $(HOST_DIR)/test_suit_integrated_mutate: CFLAGS_SUIT = $(SUIT_TEST_CFLAGS) -Itools/suit-emit

@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The wire protocol is a public surface (row #1547, docs/public-surfaces.md):
+// The wire protocol is a public surface (row #1547, docs/public-surface-stability/):
 // a host built from this SDK talks to devices still running an earlier
 // release. testdata/frames/ keeps the frames tfwsim exchanged with the SDK
 // for each call in frameCalls, one file per recording, named with the

@@ -232,7 +232,7 @@ static void test_take_leaves_the_rest_of_the_region_alone(void)
                                   TFW_BOOT_HANDOFF_LEN - TFW_BOOT_REQUEST_LEN);
 }
 
-/* The update-session request is a public surface (docs/public-surfaces.md): an
+/* The update-session request is a public surface (docs/public-surface-stability/): an
  * application of one release asks the tfw-boot of another. test/data/boot-records/
  * keeps the request each release's application writes, named with the release;
  * the current tfw-boot must honour each on a watchdog reset.
