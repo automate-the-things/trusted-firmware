@@ -355,8 +355,9 @@ PWM on the CMSDK dual timer) and tone (`hal_tone.c`) are built in the `PWM=1`
 and `TONE=1` rows, both off by default (`boards/mps2-an505/profile.mk`); pulse
 is the core `src/hal/cortex-m/hal_pulse.c`, built in the `PULSE=1` row; and
 one-wire is `tfw_hal_ow_reset`, `_write` and `_read` in `mps2/hal_bus.c`,
-built in the `ONEWIRE=1` row. EEPROM is left out of the object list. They do
-not pretend.
+built in the `ONEWIRE=1` row. EEPROM is the core `src/hal/cortex-m/hal_eeprom.c`,
+linked in every image: a window over the platform block (`TFW_EEPROM_SIZE`
+is `TFW_CM_PLATFORM_SIZE`). They do not pretend.
 
 **How it runs in `make ci` without a skip guard:**
 
@@ -416,13 +417,13 @@ the dual-core AN505 (AN521, DAI 0521) and adds nothing a single-core port needs.
 | `tfw_hal_pwm_write`, `_stop` | SoC | `hal_pwm.c`, software PWM on the CMSDK dual timer, in the `PWM=1` row | TPM |
 | `tfw_hal_tone_start`, `_stop` | SoC | `hal_tone.c`, CMSDK TIMER0 toggling an FPGAIO LED, in the `TONE=1` row | TPM |
 | `tfw_hal_pulse_in`, `tfw_hal_pulse_capture` | core | `hal_pulse.c`: the GPIO polled, time counted on SysTick, in the `PULSE=1` row | TPM input capture |
-| `tfw_hal_eeprom_read`, `_write` | — | not linked; `TFW_EEPROM_SIZE 0` | not linked; `TFW_EEPROM_SIZE 0` |
+| `tfw_hal_eeprom_read`, `_write` | core | `hal_eeprom.c`, a window over the platform block (`TFW_EEPROM_SIZE` = `TFW_CM_PLATFORM_SIZE`) | `TFW_EEPROM_SIZE 0`, `TFW_FEATURE_EEPROM 0` |
 | `tfw_hal_nvm_read` | SoC | the platform block in SSRAM-0 (decision 5) | question 7 |
 | `tfw_hal_handoff_block` | core | the linker-placed `.handoff` at `RAM_END - 111` | none: no tfw-boot, so no handoff (as the ATtiny85) |
 | `tfw_hal_i2c_init`, `_xfer` | SoC | SBCon bit-bang | LPI2C |
 | `tfw_hal_spi_init`, `_xfer` | SoC | PL022 | LPSPI |
 | `tfw_hal_ow_reset`, `_write`, `_read` | SoC | `hal_bus.c`, in the `ONEWIRE=1` row | RGPIO and `tfw_hal_delay_us` |
-| `tfw_hal_free_ram` | core | the stack pointer less the end of `.bss`, from linker symbols | the same |
+| `tfw_hal_free_ram` | core | the stack pointer less `__heap_start`, the end of `.noinit`, a linker symbol | the same |
 
 "Not linked" means the capability's `.c` file is left out of the object list for
 that board. The HAL symbol is then never referenced, and the board's CAPS page

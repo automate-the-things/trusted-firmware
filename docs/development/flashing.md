@@ -1,7 +1,7 @@
 # Flashing
 
 > **Status: INFORMATIVE** · Scope: `mk/arch/avr.mk`, `boards/*/profile.mk`
-> · Last verified: 2026-09-22
+> · Last verified: 2026-12-23
 >
 > Nothing here runs in CI. CI touches no hardware and no USB device at all.
 
@@ -10,16 +10,14 @@ board's own settings from `boards/<board>/profile.mk`.
 
 ```sh
 make BOARD=atmega328p firmware
-make BOARD=atmega328p flash AVRDUDE_PORT=/dev/ttyUSB0
+make BOARD=atmega328p flash AVRDUDE_PORT=<port>
 ```
 
-`AVRDUDE_PORT` defaults per board, in the board's `profile.mk`: `/dev/ttyUSB0`
-on the ATmega328P (the default `BOARD`), `/dev/ttyACM0` on the ATmega2560 and
-the ATmega32U4, `usb` on the ATtiny85. It is the one setting you will
-usually override.
+`AVRDUDE_PORT` defaults per board, in the board's `profile.mk`; the
+Makefile sets no default of its own. The ATtiny85 default is `usb`. It is the
+one setting you will usually override.
 
-> Corrected 2026-10-16: this said `AVRDUDE_PORT` defaults to `/dev/ttyUSB0`.
-> The Makefile sets no default of its own; each `boards/<board>/profile.mk` does. `AVRDUDE_PART`, `AVRDUDE_PROG` and `AVRDUDE_BAUD` come from
+`AVRDUDE_PART`, `AVRDUDE_PROG` and `AVRDUDE_BAUD` come from
 the profile — an Uno is `arduino` at 115200, a Nano with the old bootloader is
 the same programmer at 57600, and getting that wrong looks like a dead board
 rather than a wrong baud rate.
@@ -49,9 +47,9 @@ once provisioned.
 ## Bring-up
 
 ```sh
-tfwctl /dev/ttyUSB0 ping
-tfwctl /dev/ttyUSB0 caps      # board id, pin count, crypto tier, algorithms
-tfwctl /dev/ttyUSB0 pin 13    # one pin's descriptor
+tfwctl <port> ping
+tfwctl <port> caps      # board id, pin count, crypto tier, algorithms
+tfwctl <port> pin 13    # one pin's descriptor
 ```
 
 Flashing itself, and the `avrdude` invocation right before it, both open the
@@ -75,7 +73,7 @@ application has started.
 Then the one check that proves the scheduler is real:
 
 ```sh
-tfwctl /dev/ttyUSB0 timer 13 1 5s
+tfwctl <port> timer 13 1 5s
 # now unplug the host. The LED must still go out at 5 s.
 ```
 
@@ -87,7 +85,7 @@ property this firmware exists to provide is not there.
 Once the image is flashed, run the SDK's cross-implementation suite against it:
 
 ```sh
-make hw-test BOARD=atmega2560 PORT=/dev/ttyACM0
+make hw-test BOARD=atmega2560 PORT=<port>
 ```
 
 This is the suite `make sdk-test` runs against `tfwsim`. Each test resets the
@@ -123,7 +121,7 @@ vendor-signed. See [device provisioning](../device-provisioning/user.md#task-bak
 
 ## Re-provisioning a board over ISP
 
-The bench commands the Mega's re-provisioning ran on 2026-10-16 are in [the
+The bench commands for re-provisioning the Mega are in [the
 ISP route record](isp-route.md#the-mega-re-provisioned-over-isp-2026-10-16):
 the EEPROM read before anything writes, and the image written with `-D`. What
 this project's tools add to that route is below. `ISP_PROG`/`ISP_PORT`
@@ -132,11 +130,12 @@ default to `usbasp`/`usb`. The Mega with the element and the Ethernet shield:
 ```sh
 ROW="BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a BOOT_SIG=atecc608a BOOT_OTA=1"
 
-# The EEPROM image: platform block and network block, one 224-byte file.
+# The EEPROM image: platform block and network block, one file: the 192-byte
+# platform block at 0x000 and the 32-byte network block at 0x140.
 make build/tools/tfwprov
 build/tools/tfwprov --bake-eeprom --serial <16-byte hex> \
         --operator-pubkey <64-byte hex> \
-        --bake-netblock --mac 5a:ed:09:10:bf:59 --ip 198.51.100.22/24 \
+        --bake-netblock --mac <mac> --ip 198.51.100.22/24 \
         --gateway 0.0.0.0 --endpoint 198.51.100.1:7020 \
         --out build/eeprom.eep
 

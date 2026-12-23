@@ -1,6 +1,6 @@
 # Device provisioning — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 Provisioning is what turns a blank part into a device with an identity: fuses
@@ -9,8 +9,8 @@ locking, and the device serial. It happens once, on a bench or a jig, never
 over the network and never from the production firmware.
 
 The boards take the ATECC608C (MIKROE-6774 Click board), which ships
-pre-provisioned with its zones already locked. Until the owner chooses a slot
-map for it, `tfwprov --commit` refuses it; see
+pre-provisioned with its zones already locked. Until a slot map is chosen for
+it, `tfwprov --commit` refuses it; see
 [`engineering.md`](engineering.md#the-atecc608c-mikroe-6774-click-board).
 
 See also: [`engineering.md`](engineering.md) (exported surface, invariants,
@@ -71,8 +71,9 @@ in [`engineering.md`](engineering.md).
   remote path to a fuse, a lock bit, or a secure-element write. A provisioning
   jig is on a bench with a wired connection, not a fielded device with a radio.
 - **The host never holds the UDS.** `ProvSeedUDS` takes a slot and no key
-  material — the ATECC608A's own TRNG fills the slot over its internal bus, so
-  a compromised provisioning station learns nothing it could use.
+  material — the ATECC608A's own TRNG makes the value, and it travels only
+  between the element and the MCU over I2C, never the serial link, so a
+  compromised provisioning station learns nothing it could use.
 - **The device cannot prove its own provisioning state.** Anything a device
   reports about its own fuses or lock bits is something an attacker with code
   execution could also report. The provisioning record — held by the operator,
@@ -91,10 +92,10 @@ in [`engineering.md`](engineering.md).
 | Alternative | Rejected because |
 |---|---|
 | Allow `tfwprov --commit` to skip the summary CRC on lock | the ATECC608A accepts a no-CRC lock that writes without checking the zone holds what the caller believes; on a part with no erase and no reset that turns one transcription error into permanent scrap. The CRC is mandatory in both the firmware (`tfw_prov_cmd_lock`) and the SDK (`Device.ProvLock`). |
-| Parse the template as YAML | a YAML library is a dependency, and `sdk/go`'s dependency list is load-bearing — it is imported by go-xkms and go-trusted-platform, so a module added here is added to both. The template format is six keys; a 30-line hand-written parser (`sdk/go/cmd/tfwprov/template.go`) costs less than a third-party parser in every consumer's graph. |
+| Parse the template as YAML | a YAML library is a dependency, and `sdk/go`'s dependency list is load-bearing — it is imported by go-xkms and go-trusted-platform, so a module added here is added to both. The template format is five keys; a small hand-written parser (`sdk/go/cmd/tfwprov/template.go`) costs less than a third-party parser in every consumer's graph. |
 | Generate the UDS on the host and write it to the slot | a UDS the host generated is a UDS the host has seen, and a provisioning station is exactly the machine an attacker would target to get it. `TFW_CMD_PROV_SEED_UDS` takes no key material by design. |
 | Let the firmware decide slot policy | a policy encoded in C is not something anyone reads before locking a part. The template is the reviewable artefact; its hash belongs in the provisioning record. |
-| A CDI-derived DeviceID by default | ties identity to the exact bootloader/application measurement, so any firmware update forces a new element and a new board. Kept as an opt-in (`CONFIG_DICE_STRICT_DEVICEID`), not the default. |
+| A CDI-derived DeviceID by default | ties identity to the exact bootloader/application measurement, so any firmware update forces a new element and a new board. No build offers it. |
 
 ## What this deliberately does not do
 
