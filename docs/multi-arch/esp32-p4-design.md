@@ -9,7 +9,7 @@ Design status: PROPOSED. Issue: [#48](../../../../issues/48). ADR:
 The design of the ESP32-P4 HAL and boot-HAL port: the DeviceID, layer 0's
 gate, OTA, provisioning, the operator session and the bench steps. The
 requirements and their state are in
-[`esp32-p4-engineering.md`](esp32-p4-engineering.md).
+[`esp32-p4/engineering.md`](../esp32-p4/engineering.md).
 
 ## Sources and how they are cited
 

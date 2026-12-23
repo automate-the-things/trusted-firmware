@@ -37,6 +37,7 @@ Where trusted-firmware sits in the stack and how the projects above reach a devi
 | [`cortex-m/`](cortex-m/architecture.md) | the Cortex-M port: the generic core HAL, tfw-boot's hardware layer, and its boards, QEMU `mps2-an505` and `mps2-an500` (#161) |
 | [`hsm-self-defence/`](hsm-self-defence/architecture.md) | the i.MX 95 M7's tamper response under a tenant-signed policy: requirements, policy format, test plan, and the reader and decision engine that run on the host and, with the engine's loop, on QEMU mps2-an505 (#50) |
 | [`esp32/`](esp32/engineering.md) | the ESP-IDF port for the ESP32 parts, the ESP32-P4 first: its requirements and their status |
+| [`esp32-p4/`](esp32-p4/engineering.md) | the `esp32-p4` row, requirement by requirement, against the code (#48); its design is in `multi-arch/` |
 | [`multi-arch/`](multi-arch/architecture.md) | the architecture ports beyond AVR, the onboarding ADRs of each part, and the ESP32-P4 and i.MX 95 designs |
 | [`manifest-device-layers/`](manifest-device-layers/engineering.md) | the evidence that names each measured layer of the device and its root type (#1555) |
 | [`optee-trustzone/`](optee-trustzone/README.md) | the OP-TEE trusted applications on TrustZone-A: `SEAL`/`UNSEAL` and the vault TA (#1389) |

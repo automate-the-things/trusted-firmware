@@ -5,8 +5,8 @@
 
 The `esp32-p4` row of [SPEC.md](../SPEC.md) (#48), requirement by requirement,
 against the code at the commit that last changed this table. The design and
-its slices are [`esp32-p4-design.md`](esp32-p4-design.md); the integration
-boundary is the ADR, [`adr-esp-idf-integration.md`](adr-esp-idf-integration.md).
+its slices are [`esp32-p4-design.md`](../multi-arch/esp32-p4-design.md); the integration
+boundary is the ADR, [`adr-esp-idf-integration.md`](../multi-arch/adr-esp-idf-integration.md).
 
 ## Requirements
 
