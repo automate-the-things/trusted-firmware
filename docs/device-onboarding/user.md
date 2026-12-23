@@ -1,6 +1,7 @@
 # Device onboarding — user guide
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #53 · Last verified: 2026-10-19
+> **Status: DRAFT; this repository's side is on main** · Scope: trusted-firmware ·
+> Issue: #53 · SPEC row: `device-onboarding` (future) · Last verified: 2026-12-23
 >
 > The operator's path today, from a blank board to a device go-trusted-platform
 > can enrol. Each step links the page that is normative for it.
@@ -10,8 +11,9 @@ who owns each, [`api.md`](api.md) for what the device presents.
 
 ## What you need
 
-- An ATmega2560 board with the ATECC608C element: today the only part that can
-  enrol, because `ATTEST_CSR` is built only on its element tier
+- A board whose image carries `ATTEST_CSR`. Among the AVR boards that is the
+  ATmega2560 with the ATECC608C element: the ATmega328P and ATmega32U4 profiles
+  turn `ATTEST_CSR` off
   ([which parts can enrol](../dice-attestation/architecture.md)). For Ethernet,
   a W5100 or W5500 shield ([what you need](../ethernet-transport/user.md#what-you-need)).
 - An ISP programmer for fuses and lock bits, and a serial connection.
@@ -56,16 +58,22 @@ for Ethernet ([build](../ethernet-transport/user.md#build)).
 
 ## 5. Write the network block
 
-Over serial; the Ethernet link refuses `EEPROM_WRITE`:
+Over serial; the Ethernet link refuses `EEPROM_WRITE`. The element tier writes
+the block only in an operator auth session, opened with the device serial and
+the private half of the operator key baked in step 1:
 
 ```sh
 tfwctl <port> netcfg set --mac <mac> --ip <a.b.c.d> --mask <a.b.c.d> \
-    --gateway <a.b.c.d> --endpoint <a.b.c.d:port>
+    --gateway <a.b.c.d> --endpoint <a.b.c.d:port> \
+    --serial <16-byte hex> --operator-key <key.pem>
 tfwctl <port> netcfg get
 ```
 
+`--dhcp` replaces `--ip`, `--mask` and `--gateway` in an image built with `DHCP=1`.
+
 The endpoint is go-trusted-platform's device-facing address, taken from its
-deployment. Flags and exit codes: [ethernet-transport CLI](../ethernet-transport/cli.md).
+deployment. Flags: [tfwctl reference](../host-sdk/cli.md); the Ethernet side:
+[ethernet-transport CLI](../ethernet-transport/cli.md).
 `tfwprov --bake-netblock` writes the same block into the step 1 image instead.
 
 ## 6. Hand the record to go-trusted-platform
@@ -82,9 +90,8 @@ ACME client and server against the board in process
 
 ## Open, and the owner's
 
-- **T3 — the ATmega328P cannot enrol.** Its element-tier Ethernet image is over
-  its flash budget and its profile leaves `ATTEST_CSR` out; the choice is the
-  owner's ([the 328P budget](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)).
+- **T3 — the ATmega328P cannot enrol.** Its profile leaves `ATTEST_CSR` out;
+  the choice is the owner's ([the 328P budget](../ethernet-transport/adr-wire-protocol-over-w5x00.md#the-328p-budget)).
 - **T4 — the ATECC608C slot map.** Step 3 on the pre-provisioned part waits on
   the owner's slot map
   ([slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md)).
