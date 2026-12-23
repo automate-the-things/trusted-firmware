@@ -52,10 +52,12 @@ by hand before its first write
 
 Order matters, because `boot-flash` chip-erases the part (see [cli.md](cli.md)):
 
-1. Provision first, through the board's stock bootloader, steps 1 to 6 of
-   [../device-provisioning/user.md](../device-provisioning/user.md). Until the
-   element holds the image key, `tfw-boot` has nothing to verify an image
-   against, the provisioning image included, and stays in recovery.
+1. Provision first, through the board's stock bootloader, steps 1 to 7 of
+   [../device-provisioning/user.md](../device-provisioning/user.md). Step 7
+   writes the image key into element slot 2
+   (`tfwprov --write-pubkey <file> --slot 2 <port>`); `tfwprov --commit` does
+   not. Until the element holds the image key, `tfw-boot` has nothing to verify
+   an image against, the provisioning image included, and stays in recovery.
 2. `make boot-flash`. The element keeps its keys, and the application is
    erased. The EEPROM, which holds the platform block, survives the erase only
    with `EESAVE` programmed, so `boot-flash` reads the fuse first and refuses if
@@ -125,10 +127,13 @@ There are two routes for a signed image:
   and activation needs the signature ([../host-sdk/cli.md](../host-sdk/cli.md),
   [Activate the image](../ota/user.md#activate-the-image)).
 
-Provisioning writes the pinned public-key hash and the initial rollback floor
-that `tfw-boot` checks on every boot, and on the element tier places the image
-key; a bootloader on a part that was never provisioned has nothing to verify
-against and stays in recovery.
+On the element tier `tfw-boot` verifies against the image key in element
+slot 2, which provisioning step 7 writes. On the soft tier the key is compiled
+into the bootloader (`boot/verify/verify_p256_soft.c`). Neither backend can
+read its key back, so on every `BOOT_SUPPORTED` row `tfw-boot` does not check
+the pinned public-key hash in reserved EEPROM (`tfw_boot_pubkey`,
+`boot/boot_policy.h`). A bootloader on an element that holds no image key has
+nothing to verify against and stays in recovery.
 
 ## Tell whether a device is running your application or the bootloader
 
@@ -196,15 +201,16 @@ leaves the bootloader in charge, not a crash (`boot/boot_ota.h`).
   a downgrade (`TFW_ERR_PROTECTED_REGION`), a tampered or unsigned image
   (`TFW_ERR_CRYPTO`), or a device that was never provisioned
   (`TFW_ERR_NOT_PROVISIONED`). Send a new, correctly signed image at or above
-  the reported floor.
+  the device's floor; the `EVENT` carries a status and no payload, so it does
+  not report the floor (`boot/recovery/recovery_ota.c`).
 - **`BOOT_OTA=0` AVR boards** give no signal at all — the device sleeps with
   interrupts off (`boot/hal/avr/recovery_halt.c`). The 328P's 4 KB boot section
   has no room for the framer. Recovery requires an ISP programmer and a
   known-good application image.
 - **A device stuck in the bootloader immediately after a fresh flash** almost
-  always means provisioning didn't run, or ran against a different key than
-  the one this bootloader build was flashed with — re-check the pinned
-  public-key hash against what was provisioned.
+  always means provisioning didn't run, or the image was signed with a different key
+  than the one `tfw-boot` verifies against: re-check the image key in element
+  slot 2 (element tier) or the key the bootloader was built with (soft tier).
 
 ## What this cannot do
 
