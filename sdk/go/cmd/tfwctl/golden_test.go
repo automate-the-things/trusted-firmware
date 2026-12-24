@@ -8,16 +8,16 @@ import (
 	"encoding/asn1"
 	"errors"
 	"flag"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"sort"
 	"testing"
 	"time"
 
@@ -242,7 +242,6 @@ func TestGoldenVerbOutput(t *testing.T) {
 		t.Run(verb, func(t *testing.T) { checkGolden(t, verb, files[verb].String()) })
 	}
 }
-
 
 // dispatchedVerbs reads the verbs tfwctl dispatches from its non-test Go files,
 // as scripts/cli-doc-check.py does for the CLI page: the string cases of every
