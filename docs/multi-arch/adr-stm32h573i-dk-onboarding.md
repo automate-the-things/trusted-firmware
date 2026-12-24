@@ -65,8 +65,11 @@ One line per requirement of SPEC row `stm32h5` (`docs/SPEC.md`) and of this
 ADR, against main. "Test" names a file and a test in it;
 `make host-test` runs the C suites and `make scripts-test` the Python ones. A
 line with no test has none on main. Nothing below has run on the NUCLEO-H563ZI;
-what has run on the STM32H573I-DK is in
-[`../boards/stm32h573i-dk.md`](../boards/stm32h573i-dk.md), rows 12, 13 and 15.
+what has run on the STM32H573I-DK is on its board page, sections
+[The board](../boards/stm32h573i-dk.md#the-board),
+[Hardware crypto on the kit](../boards/stm32h573i-dk.md#hardware-crypto-on-the-kit),
+[Bench run](../boards/stm32h573i-dk.md#bench-run) and
+[Feature matrix](../boards/stm32h573i-dk.md#feature-matrix).
 
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
