@@ -32,6 +32,32 @@ import (
 // a single conversation over one link. These tests are the seam between the
 // two.
 
+func TestAnsweringLinkSurvivesSchedulingPause(t *testing.T) {
+	link := newGatedLink(secureElementLink().
+		answer(tfw.CmdSysInfo, sysInfoPayload(90*time.Second, 512, tfw.ResetPowerOn)))
+	b, err := NewBackend(context.Background(), testConfig(), newTestDevice(link))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, b.Close()) })
+
+	link.armed.Store(true)
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.Health(context.Background())
+		done <- err
+	}()
+	select {
+	case <-link.held:
+	case err := <-done:
+		t.Fatalf("call never reached the wire: %v", err)
+	}
+
+	// Simulate a runner descheduling the exchange for longer than the old
+	// 50 ms shared deadline. The link still supplies its complete reply.
+	time.Sleep(100 * time.Millisecond)
+	close(link.release)
+	require.NoError(t, <-done)
+}
+
 // TestConcurrentCallsDoNotConsumeEachOthersReplies drives SYS_INFO, PROV_INFO,
 // PROV_PUBKEY and the paged ATTEST_CERT from several goroutines at once.
 //
@@ -57,17 +83,7 @@ func TestConcurrentCallsDoNotConsumeEachOthersReplies(t *testing.T) {
 		answer(tfw.CmdProvPubKey, point).
 		answerAttestCertRepeating(certificate)
 
-	// What this pins is which reply a caller gets, not how fast: a crossed
-	// reply fails at once (the fake link answers EOF once its buffer is
-	// drained, and -race reports the unsynchronised access), so it needs no
-	// deadline to surface. linkTimeout is wall clock started once the wire is
-	// held, and on a loaded -race runner the holder of the wire can be
-	// descheduled mid-AttestCert for longer than 50ms: that tripped this test
-	// with "context deadline exceeded" while every reply was its own.
-	// Deadlines are pinned by the RequestTimeout tests below.
-	config := testConfig()
-	config.RequestTimeout = 30 * time.Second
-	b, err := NewBackend(context.Background(), config, newTestDevice(link))
+	b, err := NewBackend(context.Background(), testConfig(), newTestDevice(link))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, b.Close()) })
 	attrs := &types.KeyAttributes{CN: DefaultKeyCN}
@@ -154,11 +170,7 @@ func TestBothRegistrationNamesShareOneWire(t *testing.T) {
 		answer(tfw.CmdProvPubKey, point).
 		answerAttestCertRepeating(certificate)
 
-	// As in TestConcurrentCallsDoNotConsumeEachOthersReplies, a crossed reply
-	// fails at once; the generous timeout keeps a descheduled holder of the
-	// wire on a loaded -race runner from reading as one.
 	config := testConfig()
-	config.RequestTimeout = 30 * time.Second
 	shared := newTestDevice(link)
 	entry := map[string]interface{}{ConfigKeyDevice: shared, ConfigKeyConfig: config}
 
@@ -391,8 +403,9 @@ func TestRequestTimeoutBoundsTheDeviceRead(t *testing.T) {
 
 	// Built the way a caller who knows nothing of this backend's configuration
 	// builds it: with the SDK's default deadline.
+	const requestTimeout = 100 * time.Millisecond
 	config := testConfig()
-	config.RequestTimeout = 100 * time.Millisecond
+	config.RequestTimeout = requestTimeout
 
 	b, err := NewBackend(context.Background(), config, tfw.New(link))
 	require.NoError(t, err)
@@ -405,6 +418,7 @@ func TestRequestTimeoutBoundsTheDeviceRead(t *testing.T) {
 	elapsed := time.Since(start)
 
 	require.Error(t, err, "a device that never answered was reported healthy")
+	assert.GreaterOrEqual(t, elapsed, requestTimeout, "the read ended before RequestTimeout")
 	assert.Less(t, elapsed, 2*time.Second,
 		"the read ran to the SDK's own deadline: Config.RequestTimeout never reached the device")
 }
