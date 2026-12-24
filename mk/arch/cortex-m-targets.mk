@@ -271,19 +271,43 @@ cm-dk-pack-test: CM_DK_DIR = $(BUILD_DIR)/cm-dk-pack-test
 cm-dk-pack-test: ARCH_OBJCOPY = $(or $(CM_DK_TEST_OBJCOPY),objcopy)
 cm-dk-pack-test:
 	@rm -rf $(CM_DK_DIR) && mkdir -p $(CM_DK_DIR)
-	@printf 'BOOT_AT=0x08000000\nAPP_AT=0x08020000\nPLATFORM_AT=0x081F0000\n' > $(CM_DK_DIR)/addrs.env
+	@printf 'BOOT_AT=0x08000000\nAPP_AT=0x08008000\nPLATFORM_AT=0x080FE000\n' > $(CM_DK_DIR)/addrs.env
 	@for f in boot.bin app.bin platform.bin; do printf '%s-0123456789' $$f > $(CM_DK_DIR)/$$f; done
 	@$(call cm-dk-pack,boot.bin,bench.hex)
 	@echo "cm-dk-pack-test: one start-address and one end-of-file record"
 	@rm -rf $(CM_DK_DIR)
 
-## bench-flash: write the packed bench set cortex-m-dk-image left, over the whole flash through the debug probe (needs a board-record; BENCH_FLASH_HEX picks the hex)
-# The set is one HEX from the boot region to the platform block, which boot-flash refuses past BOOT_SECTION: this holds it to the part's flash instead. fwhash.py reads a gap as 0xFF, so everything below the set's last byte that the set does not name is left erased. The record, probe and read-back checks are boot-flash's.
+## bench-flash: write the packed bench set cortex-m-dk-image left through the debug probe, its boot, application and platform block each on its own, the user EEPROM left as it was (needs a board-record; BENCH_FLASH_HEX picks the hex)
+# The set is one HEX of three parts, which boot-flash refuses past BOOT_SECTION. fwhash.py reads it once and splits it (review of #1727): every record in the boot region [BOOT_BASE, + BOOT_SECTION), the slot [APP_BASE, + FWHASH_SIZE) or the platform block [TFW_CM_PLATFORM_BASE, + TFW_CM_PLATFORM_SIZE), each part at its region's base, no region reaching the user EEPROM, every region whole sectors (TFW_CM_PLATFORM_SIZE, the one-sector block, scripts/test_cortex_m_flash.py holds it to the flash driver's sector), or nothing is written. Each part is then written, read back and compared on its own: no byte between them reaches the probe, so the probe's sector erase never touches the user EEPROM. The record and probe checks are boot-flash's.
 BENCH_FLASH_HEX ?= $(CM_DK_DIR)/bench.hex
 bench-flash: $(BENCH_FLASH_HEX)
 	@$(if $(filter $(BOARD),$(CM_DK_BOARDS)),$(if $(strip $(CM_FLASH_GATED_WHY)),$(ARCH_CM_GATED),$(if \
-	   $(CM_FLASH_TOOL),$(call cm_write_image,$(CM_FLASH_BASE),$(FLASH_TOTAL)),$(ARCH_CM_NOFLASH))),echo \
+	   $(CM_FLASH_TOOL),$(cm_write_bench),$(ARCH_CM_NOFLASH))),echo \
 	   "$@: BOARD=$(BOARD) is not one of $(CM_DK_BOARDS)" >&2; exit 1)
+
+# $(call cm_profile,MACRO): MACRO of the board's board_profile.h under BOARD_DEFS, the one definition, in decimal; empty if the host preprocessor cannot read it as a number (an undefined MACRO is left a name, which the case refuses).
+cm_profile = $(shell printf '%s\n' '$(1)' | $(CC) -E -P -x c -include $(BOARD_DIR)/board_profile.h $(BOARD_DEFS) - 2>/dev/null | \
+  tr -d 'uUlL' | while IFS= read -r l; do case "$$l" in (''|*[!0-9A-Fa-fxX\ \(\)+*-]*) ;; (*) echo "$$(( $$l ))";; esac; done)
+CM_BENCH_PLATFORM = $(call cm_addr,$(call cm_profile,TFW_CM_PLATFORM_BASE))
+CM_BENCH_SECTOR   = $(call cm_profile,TFW_CM_PLATFORM_SIZE)
+CM_BENCH_KEEP_OUT = $(call cm_addr,$(call cm_profile,TFW_CM_USER_EE_BASE)):$(call cm_profile,TFW_CM_USER_EE_SIZE)
+# Each part as NAME:ADDR:SIZE, ADDR in cm_addr's one spelling for the split, the write and the read-back.
+cm_bench_parts = boot:$(call cm_addr,$(BOOT_BASE)):$(BOOT_SECTION) app:$(call cm_addr,$(APP_BASE)):$(FWHASH_SIZE) \
+  platform:$(1):$(2)
+cm_bench_word = $(word $(2),$(subst :, ,$(1)))
+cm_write_bench = $(call cm_write_bench_at,$(call cm_bench_parts,$(CM_BENCH_PLATFORM),$(CM_BENCH_SECTOR)),$(CM_BENCH_KEEP_OUT),$(CM_BENCH_SECTOR))
+cm_write_bench_at = \
+  case '$(1) $(2) $(3)' in (*::*|*:\ *|*:|*' ') \
+    echo "$@: REFUSED. $(BOARD)'s platform block or user EEPROM is not readable from $(BOARD_DIR)/board_profile.h with $(CC): nothing written" >&2; exit 1;; esac; \
+  d=$$(mktemp -d "$(basename $<).flash.XXXXXX") || { echo "$@: cannot create a directory beside $<" >&2; exit 1; }; \
+  trap 'rm -rf "$$d"' EXIT; \
+  python3 -B scripts/fwhash.py $(foreach p,$(1),--part $(p):"$$d/$(call cm_bench_word,$(p),1).bin") \
+    --keep-out $(2) --sector $(3) $< > /dev/null || \
+    { echo "$@: $< is not a whole bench set of $(BOARD): nothing written" >&2; exit 1; }; \
+  $(CM_PROBE_CHECK); \
+  $(CM_RECORD_GUARD); \
+  $(foreach p,$(1),$(call cm_write_verify,"$$d/$(call cm_bench_word,$(p),1).bin",$(call cm_bench_word,$(p),2));) \
+  echo "$@: $(BOARD) has the boot, application and platform block of $< at their bases, each read back equal; the user EEPROM is left as it was"
 
 # The signer for the DK: cm_image's sources, with CM_DK_DEFS added to the board's BOARD_DEFS, in a directory of its own.
 $(CM_DK_DIR)/cm_image: test/integration/cortex-m/cm_image.c boot/boot_image.c boot/boot_platform.c boot/boot_cose.c \

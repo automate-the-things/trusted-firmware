@@ -56,7 +56,9 @@ The SPEC row (`docs/SPEC.md`, row `mcxn947`) and this page. Every test is a `RUN
    (with a UDS) and `bench-unprovisioned.hex` (UDS slot erased) in
    `build/integration/frdm-mcxn947/bench/`. `make bench-flash
    BOARD=frdm-mcxn947 CM_PROBE_SERIAL=<serial>` writes `bench.hex`, or the
-   HEX `BENCH_FLASH_HEX` names; `make boot-flash` refuses either, as it holds
+   HEX `BENCH_FLASH_HEX` names, as its three parts, each written and read
+   back on its own, so the user EEPROM sector below the platform block is
+   left as it was; `make boot-flash` refuses either, as it holds
    the image to the 32 KiB boot region. No board has run this set. Needs
    hardware: the [inventory](../development/bench/inventory.md) lists the
    board as not connected, with no MCU-Link.

@@ -598,11 +598,15 @@ given on the command line and never written into the repository:
    `CM_PROBE_SERIAL`, refuse to write while no whole record of that board and
    probe exists. Each converts the image to binary, writes it and reads it back
    to compare. `make boot-flash` refuses an image that leaves the boot region.
-   On `stm32h573i-dk` and `frdm-mcxn947`, `make bench-flash` writes the whole
+   On `stm32h573i-dk` and `frdm-mcxn947`, `make bench-flash` writes the
    signed set `make cortex-m-dk-image` packed, under the same checks:
-   `bench.hex`, or the HEX `BENCH_FLASH_HEX` names. It is one image from the
-   flash base to the set's last byte, so what the set does not name below
-   that byte is left erased.
+   `bench.hex`, or the HEX `BENCH_FLASH_HEX` names. It reads the HEX once and
+   splits it into its boot, application and platform block, each held to its
+   region (the boot region, the slot, the platform block's one sector, from
+   the board's profile), and refuses, writing nothing, a HEX that lacks a
+   part, has a part off its region's base or a record outside the three
+   regions. Each part is written and read back on its own; no byte between
+   them is sent, so the user EEPROM is left as it was.
 3. `make board-restore BOARD=<board> CM_PROBE_SERIAL=<serial>
    BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` checks the record's
    length and hash, writes it at the flash base and reads it back to compare.
