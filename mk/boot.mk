@@ -1505,14 +1505,29 @@ integration-test-boot-upgrade:
 	     BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft BOOT_PREV_IMAGE=$$img; \
 	 done
 
-## boot-release-image: record this release's store-row running image for integration-test-boot-upgrade
+## boot-release-image: record a release's store-row running image for integration-test-boot-upgrade (RELEASE=<tag>)
+# RELEASE names the file. A recorded image is never replaced: both targets refuse, before
+# anything is built, a file that exists, and a name integration-test-boot-upgrade would not
+# read (v*, no "/").
+RELEASE ?= v$(VERSION)
+ifneq ($(filter boot-release-image boot-release-image-run,$(MAKECMDGOALS)),)
+ifneq ($(words $(RELEASE)),1)
+$(error boot-release-image: RELEASE="$(RELEASE)" is not one release tag. Pass RELEASE=<tag>)
+endif
+ifneq ($(filter-out v%,$(RELEASE))$(findstring /,$(RELEASE)),)
+$(error boot-release-image: RELEASE=$(RELEASE) must start with v and hold no /: integration-test-boot-upgrade reads v*-<board>-store.bin. Pass RELEASE=<tag>)
+endif
+BOOT_RELEASE_IMAGE := $(BOOT_RELEASE_IMAGES_DIR)/$(RELEASE)-$(if $(filter boot-release-image,$(MAKECMDGOALS)),$(BOOT_INT_BOARD),$(BOARD))-store.bin
+ifneq ($(wildcard $(BOOT_RELEASE_IMAGE)),)
+$(error boot-release-image: $(BOOT_RELEASE_IMAGE) exists, and a recorded release image is never replaced. Pass RELEASE=<tag> to record another release)
+endif
+endif
 boot-release-image:
 	@$(MAKE) --no-print-directory boot-release-image-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft
 boot-release-image-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	@mkdir -p $(BOOT_RELEASE_IMAGES_DIR)
-	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image \
-	   $(BOOT_RELEASE_IMAGES_DIR)/v$(VERSION)-$(BOARD)-store.bin
+	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image $(BOOT_RELEASE_IMAGE)
 
 .PHONY: integration-test-boot integration-test-boot-1 integration-test-boot-2 integration-test-boot-3 integration-test-boot-prev integration-test-boot-upgrade integration-test-boot-enrol boot-harness-run boot-bridge-run boot-release-image boot-release-image-run
 
