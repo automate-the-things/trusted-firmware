@@ -17,11 +17,12 @@
  *    SRAM and, on a part without a boot section, all of flash. Lock bits stop
  *    an external programmer and say nothing about application code.
  *
- *  - The signature is an HMAC, so the VERIFIER HOLDS THE KEY and can forge any
- *    response it could verify. That is the TCG symmetric-identity path, which
- *    the spec defines precisely for parts too small for asymmetric crypto -- and
- *    it means this tier is for local attestation behind an attested gateway,
- *    never for admission to a public network.
+ *  - With the HMAC identity (id_hmac.c; the P-256 identity, id_p256.c, signs
+ *    ES256) the signature is an HMAC, so the VERIFIER HOLDS THE KEY and can
+ *    forge any response it could verify. That is the TCG symmetric-identity
+ *    path, which the spec defines precisely for parts too small for asymmetric
+ *    crypto -- and it means this tier is for local attestation behind an
+ *    attested gateway, never for admission to a public network.
  *
  * So this tier reports TFW_CRYPTO_SOFTWARE, and a verifier that treats it as
  * equivalent to an element-backed device is making a mistake the firmware has

@@ -6,7 +6,7 @@
  * the eFuse purpose lookup faked as test_esp_crypto_hmac_p256 fakes them. The
  * operator key in the platform block is the operator's only when its
  * operator_bind tag is HMAC(UDS, "tfw-opsess-v1" || key)
- * (docs/multi-arch/esp32-p4-design.md 2.5). The fake is the one place the
+ * (docs/esp32-p4/architecture.md 2.5). The fake is the one place the
  * UDS is held; the provider never sees it. Each of the tag's 32 bytes is
  * checked on its own: a tag wrong in any one byte is refused (#48).
  */

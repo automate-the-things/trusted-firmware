@@ -10,7 +10,7 @@ Two parts on the bench need an ISP programmer:
   Optiboot goes in by ISP before anything can be flashed over USB.
 - `tfw-boot` can only be installed by ISP
   ([secure boot](../secure-boot/user.md#prerequisites)), and the Mega needs it
-  for `ATTEST` evidence ([the Mega run](../ethernet-transport/test-matrix.md#the-mega-with-its-w5100-shield-two-passes),
+  for `ATTEST` evidence ([the Mega run](bench/mega2560.md#the-mega-with-its-w5100-shield-two-passes),
   item 7).
 
 The programmer is a USBasp ([the USBasp path](#the-usbasp-path)). The fallback,
@@ -238,7 +238,7 @@ before.
 Neither supported row was flashed:
 
 - The element row needs the element. The ATECC608C is not fitted
-  ([the matrix](../ethernet-transport/test-matrix.md#matrix)), and until its
+  ([the matrix](../ethernet-transport/engineering.md#matrix)), and until its
   slot map is chosen it answers `NOT_PROVISIONED`.
 - The EEPROM holds no provisioning, and "a bootloader flashed before
   provisioning has nothing to verify against and stays in recovery"
@@ -287,7 +287,7 @@ set by hand.
 
   The pubkey hash and the operator key are not given, so `tfwprov` bakes its
   documented all-zero default for both. That is what the shield board's block held
-  ([the Mega run](../ethernet-transport/test-matrix.md#the-mega-with-its-w5100-shield-two-passes)).
+  ([the Mega run](bench/mega2560.md#the-mega-with-its-w5100-shield-two-passes)).
   The `.eep`'s SHA-256 is
   `1f1d2e349937a2f436f240d2069356e3beb08e10ce7116d0d4e50dd5aeed8c29`, the same
   file as that run's.
@@ -345,7 +345,7 @@ make flash BOARD=atmega2560 CRYPTO=soft ETH=1 AVRDUDE_PORT=<mega port>
 The command ran `avrdude -v -pm2560 -cwiring -P<mega port> -b115200 -D
 -Uflash:w:build/atmega2560/soft-eth-w5100/trusted-firmware.hex:i`. It wrote and
 verified 15262 bytes. The `.hex` is `923646184b…b0b26bb`, the second-pass image
-of [the Mega run](../ethernet-transport/test-matrix.md#the-mega-with-its-w5100-shield-two-passes).
+of [the Mega run](bench/mega2560.md#the-mega-with-its-w5100-shield-two-passes).
 
 - `tfwctl <mega port> caps` answers board `0x02` (atmega2560), protocol 2.0,
   root of trust `software`.
@@ -357,7 +357,7 @@ of [the Mega run](../ethernet-transport/test-matrix.md#the-mega-with-its-w5100-s
 
 `make hw-test` and `ATTEST` evidence were not run. Behind a stock bootloader
 the software tier has no UDS, so `ATTEST` answers "no provisioned identity"
-([item 7](../ethernet-transport/test-matrix.md#the-mega-with-its-w5100-shield-two-passes)).
+([item 7](bench/mega2560.md#the-mega-with-its-w5100-shield-two-passes)).
 
 **The network block offline.** `tfwprov --bake-netblock --mac --ip --gateway
 --endpoint --out` writes the network block as an `.eep` image, and with

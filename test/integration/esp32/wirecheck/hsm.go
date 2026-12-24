@@ -1,7 +1,7 @@
 package main
 
 // -hsm: the tamper-response cases on QEMU's mps2-an505 (docs/hsm-self-defence/
-// m7-design.md slice 3), each on a fresh image. The sets are hsm_sets.c's,
+// engineering.md slice 3), each on a fresh image. The sets are hsm_sets.c's,
 // read from -hsm-dir. What the engine decided is read twice: its state off
 // the channel, and the board's LEDs over DigitalRead, which is what its port
 // drove (src/hal/cortex-m/mps2/hsm_port.c): LED 0 for lockdown, LED 1 for

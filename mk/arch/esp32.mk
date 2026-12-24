@@ -71,5 +71,5 @@ ARCH_PULSE_SRCS_rmt  := src/hal/esp32/hal_pulse_rmt.c
 ARCH_HAL_OPTIONAL    += $(ARCH_PULSE_SRCS_poll) $(ARCH_PULSE_SRCS_rmt)
 ARCH_EXTRA_SRCS      += $(ARCH_PULSE_SRCS_$(ESP_PULSE))
 
-# Its PROVISION=1 jig image: the wire of src/caps/provision.c over the eFuse UDS backend, which draws the UDS from the part's noise source and burns it into the HMAC_UP key block (docs/multi-arch/esp32-p4-design.md section 2.4).
+# Its PROVISION=1 jig image: the wire of src/caps/provision.c over the eFuse UDS backend, which draws the UDS from the part's noise source and burns it into the HMAC_UP key block (docs/esp32-p4/architecture.md section 2.4).
 ARCH_PROV_SRCS_hmac-p256    := src/caps/provision_uds.c src/hal/esp32/prov_uds.c

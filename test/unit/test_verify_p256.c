@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * tfw_crypto_verify_operator in software (src/crypto/soft/verify_p256.c), the
- * verify an HSM image checks a policy set with (#50, m7-design.md slice 3).
+ * verify an HSM image checks a policy set with (#50, engineering.md slice 3).
  *
  * The genuine case is a literal: SUIT_POLICY_ENVELOPE's COSE_Sign1 signature
  * (testdata/suit_vectors.h), made outside this tree under the throwaway tenant

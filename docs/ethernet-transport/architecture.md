@@ -9,7 +9,7 @@ describes the shape they produce.
 
 In this folder: [`api.md`](api.md), [`user.md`](user.md),
 [`cli.md`](cli.md) (`tfwctl netcfg set|get` and the `tcp://` device address),
-[`engineering.md`](engineering.md) and [`test-matrix.md`](test-matrix.md).
+and [`engineering.md`](engineering.md).
 
 ## Ownership boundary
 

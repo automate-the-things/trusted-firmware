@@ -64,7 +64,7 @@ class TheTreeAgrees(unittest.TestCase):
                 else:
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.copyfile(src, dst)
-            os.makedirs(os.path.join(tmp, "docs"), exist_ok=True)
+            os.makedirs(os.path.dirname(os.path.join(tmp, psc.PAGE)), exist_ok=True)
             with open(os.path.join(tmp, psc.PAGE), "w", encoding="utf-8") as f:
                 f.write(page)
             self.assertEqual(psc.check(tmp), [])
@@ -88,7 +88,7 @@ class TheTreeAgrees(unittest.TestCase):
                 kept = [ln for ln in lines if not ln.startswith("| %s |" % surface)]
                 self.assertEqual(len(kept), len(lines) - 1)
                 with tempfile.TemporaryDirectory() as tmp:
-                    os.makedirs(os.path.join(tmp, "docs"))
+                    os.makedirs(os.path.dirname(os.path.join(tmp, psc.PAGE)))
                     with open(os.path.join(tmp, psc.PAGE), "w", encoding="utf-8") as f:
                         f.write("".join(kept))
                     errors = psc.check(tmp)
@@ -190,7 +190,7 @@ class TheCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             with self.assertRaises(psc.CheckError):
                 psc.check(root)
-            os.makedirs(os.path.join(root, "docs"))
+            os.makedirs(os.path.dirname(os.path.join(root, psc.PAGE)))
             with open(os.path.join(root, psc.PAGE), "w", encoding="utf-8") as f:
                 f.write("# nothing\n")
             with self.assertRaises(psc.CheckError):

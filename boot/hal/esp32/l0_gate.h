@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The ES256 gate of the ESP32 layer 0: trailer v1 and the SUIT manifest after
- * an image ESP-IDF has already verified (docs/multi-arch/esp32-p4-design.md
+ * an image ESP-IDF has already verified (docs/esp32-p4/architecture.md
  * section 2.2). Portable C over the boot HAL's flash and NVM reads, so the host tests
  * run it against the mock HAL; boot_l0.c calls it with what esp_image_verify
  * returned.

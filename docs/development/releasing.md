@@ -41,7 +41,7 @@ and is tagged by hand. `VERSION` is not read or written: the handbook keeps it
 and the tag as two sources of truth (§2).
 
 At a release, record its store-row image for the
-[update from the previous release](../public-surfaces.md#the-update-from-the-previous-release):
+[update from the previous release](../public-surface-stability/engineering.md#the-update-from-the-previous-release):
 run `make boot-release-image RELEASE=<tag>` on the release's tree and commit the
 file when it differs from the newest recorded one.
 

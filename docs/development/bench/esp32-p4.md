@@ -10,7 +10,7 @@ this record. The project may flash, provision and reconfigure the board.
 Before any write, the board is read again and compares it with this
 page. The steps that burn an eFuse or enable secure boot or flash encryption
 are owner decisions
-([`../../multi-arch/esp32-p4-design.md`](../../multi-arch/esp32-p4-design.md) §4).
+([`../../esp32-p4/engineering.md`](../../esp32-p4/engineering.md) §3).
 The part has 32 MB of flash and the board profile builds for 32 MB
 (`boards/esp32p4-poe/sdkconfig.defaults`); its partitions stay in the first
 16 MB ("Pins" below says why).
@@ -407,7 +407,7 @@ reset, which step 4 does not observe.
 ### Reflashed with 2cfeb877's image
 
 The requirement "Every bench board reflashed with an image whose trailer
-carries its board id" (`docs/ota/README.md`), as the
+carries its board id" (`docs/ota/engineering.md`), as the
 [Mega's](mega2560.md#the-mega-reflashed-with-main-a0f9902as-image)
 was. `ESP_PORT=<by-id path>` only, esptool / espefuse v5.6.0 (pip, in a venv
 outside the repository), ESP-IDF `v5.5.5` from Espressif's tag
@@ -723,7 +723,7 @@ is wired to the board.
 | `hal_pulse_rmt.c` | a pulse measurement on a free pin, nothing driving it | returns the no-pulse (timeout) result, not an error |
 | `hal_eeprom.c` | the whole 4 KB sector of `tfw_eeprom` saved; a pattern written at a test offset in it, read back; the whole sector written back whatever that test's status | the read equals the pattern, the whole sector reads back equal to the saved one |
 | C6 enable | GPIO 54's level after `hal_board.c` | low |
-| `hal_bus.c` | not in these runs; first run on the board in the development-key run (below): an I2C probe of address 0x08, which no device on the board's bus uses; a two-byte SPI transfer with the chip select on a free pin; a 1-Wire reset and one byte read on a free pulled-up pin | NACK; the transfer returns OK; no presence pulse and the byte reads 0xff |
+| `hal_bus.c` | not in these runs; first run on the board in the development-key run (below): an I2C probe of address 0x08, which no device on the board's bus uses; the two bytes `a5 5a` sent over SPI with the chip select on a free pin and, for that transfer, SPI2's MISO input routed to the MOSI pad, so the controller reads its own output; a 1-Wire reset and one byte read on a free pulled-up pin | NACK; the transfer returns OK and the bytes read back equal `a5 5a`; no presence pulse and the byte reads 0xff |
 
 Steps, each over the by-id port, no break:
 

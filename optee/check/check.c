@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * tfw-ta-check (docs/optee-trustzone/README.md, "How go-enclave's backendtest
- * reaches the TA"): a session to the TA through the GlobalPlatform TEE Client
+ * tfw-ta-check (docs/optee-trustzone/engineering.md, "How go-enclave's
+ * backendtest reaches the TA"): a session to the TA through the GlobalPlatform TEE Client
  * API v1.0, as libteec implements it, and each command against the literal
  * vectors: GET_INFO and GET_RANDOM, their bad parameters, and the ids the TA
  * does not implement; SEAL and UNSEAL (a round trip, a fresh nonce, a tampered

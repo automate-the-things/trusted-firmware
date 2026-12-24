@@ -41,7 +41,7 @@ import (
 // none, and the device registry and released tfwprov builds, which refuse an
 // unknown member, read today's bytes unchanged. A later layout writes its
 // number there; this build refuses any version but 1 rather than rewrite a
-// layout it does not know (docs/public-surfaces.md, "Provisioning record").
+// layout it does not know (docs/public-surface-stability/, "Provisioning record").
 
 // ueidTypeRAND is RFC 9711 §4.2.1's UEID type byte for a random number.
 const ueidTypeRAND = 0x01
