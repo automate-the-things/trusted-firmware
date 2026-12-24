@@ -75,7 +75,7 @@ int tfw_avr_atomic_leave(void)
 static const tfw_pinref_t oc2a_328p = { 0x23u, 3u };
 static const tfw_pinref_t oc2a_2560 = { 0x23u, 4u };
 
-#define TCCR2A_SEED 0xB5u   /* COM2A0 set, other bits a pattern to keep */
+#define TCCR2A_SEED 0x15u   /* no PWM pin connected, other bits a pattern */
 #define TCCR2B_SEED 0x5Au
 #define OCR2A_SEED  0xC3u
 #define TCNT2_SEED  0xF0u   /* above every top the fast tones use */
@@ -111,7 +111,9 @@ static void only_changed(unsigned a)
 }
 
 void setUp(void) {}
-void tearDown(void) {}
+
+/* The tone's own record outlives a case. */
+void tearDown(void) { (void)tfw_hal_tone_stop(); }
 
 static const struct {
     uint16_t hz;
@@ -165,21 +167,30 @@ static void test_start_below_reach_is_range_and_touches_nothing(void)
     }
 }
 
+static void sound(uint16_t hz)
+{
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_tone_start(&oc2a_328p, hz));
+    regs[TFW_AVR_TCNT2] = 100u;
+    memcpy(before, mem, sizeof mem);
+    atomic_blocks = 0;
+}
+
 static void check_stopped(void)
 {
-    TEST_ASSERT_EQUAL_HEX8((uint8_t)(TCCR2A_SEED & ~0x40u), regs[TFW_AVR_TCCR2A]);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, regs[TFW_AVR_TCCR2A]);      /* pin and CTC mode */
     TEST_ASSERT_EQUAL_HEX8(0x00u, regs[TFW_AVR_TCCR2B]);
-    TEST_ASSERT_EQUAL_HEX8(OCR2A_SEED, regs[TFW_AVR_OCR2A]);  /* left alone */
-    TEST_ASSERT_EQUAL_HEX8(TCNT2_SEED, regs[TFW_AVR_TCNT2]);  /* left alone */
+    TEST_ASSERT_EQUAL_UINT8(124u, regs[TFW_AVR_OCR2A]);       /* left alone */
+    TEST_ASSERT_EQUAL_UINT8(100u, regs[TFW_AVR_TCNT2]);       /* left alone */
     only_changed(MEM);                                        /* pin left as it was */
     TEST_ASSERT_EQUAL_INT(1, atomic_blocks);
     TEST_ASSERT_EQUAL_INT(0, outside_atomic);
     TEST_ASSERT_EQUAL_INT(0, atomic_depth);
 }
 
-static void test_stop_disconnects_pin_and_stops_clock(void)
+static void test_stop_frees_timer2(void)
 {
     fill();
+    sound(1000u);
     TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_tone_stop());
     check_stopped();
 }
@@ -187,20 +198,58 @@ static void test_stop_disconnects_pin_and_stops_clock(void)
 static void test_start_zero_hz_is_stop(void)
 {
     fill();
+    sound(1000u);
     TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_tone_start(&oc2a_328p, 0u));
     check_stopped();
 }
 
-static void test_start_then_stop(void)
+/* Timer2 as src/hal/avr/hal_pwm.c runs it: phase-correct at clk/64, with one
+ * of its two pins connected. */
+static void load_pwm(uint8_t com)
 {
     fill();
-    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_tone_start(&oc2a_328p, 1000u));
-    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_tone_stop());
-    TEST_ASSERT_EQUAL_HEX8(0x02u, regs[TFW_AVR_TCCR2A]);      /* WGM21 stays */
-    TEST_ASSERT_EQUAL_HEX8(0x00u, regs[TFW_AVR_TCCR2B]);
-    TEST_ASSERT_EQUAL_UINT8(124u, regs[TFW_AVR_OCR2A]);
-    TEST_ASSERT_EQUAL_INT(2, atomic_blocks);
+    regs[TFW_AVR_TCCR2A] = (uint8_t)(com | 0x01u);
+    regs[TFW_AVR_TCCR2B] = 0x04u;
+}
+
+static void check_pwm_runs(uint8_t com)
+{
+    TEST_ASSERT_EQUAL_HEX8((uint8_t)(com | 0x01u), regs[TFW_AVR_TCCR2A]);
+    TEST_ASSERT_EQUAL_HEX8(0x04u, regs[TFW_AVR_TCCR2B]);
+    TEST_ASSERT_EQUAL_HEX8(OCR2A_SEED, regs[TFW_AVR_OCR2A]);
+    TEST_ASSERT_EQUAL_HEX8(OCR2A_BUF_SEED, ocr2a_buf);
+    TEST_ASSERT_EQUAL_HEX8(TCNT2_SEED, regs[TFW_AVR_TCNT2]);
+    only_changed(MEM);                                        /* no direction bit */
+    TEST_ASSERT_EQUAL_INT(0, atomic_depth);
     TEST_ASSERT_EQUAL_INT(0, outside_atomic);
+}
+
+static const uint8_t timer2_pwm_pins[] = { 0x80u, 0x20u, 0xA0u };   /* COM2A1, COM2B1, both */
+
+static void test_tone_start_with_a_timer2_pwm_pin_connected_is_busy(void)
+{
+    unsigned i;
+
+    for (i = 0u; i < sizeof timer2_pwm_pins; i++) {
+        load_pwm(timer2_pwm_pins[i]);
+        TEST_ASSERT_EQUAL_INT(TFW_ERR_BUSY, tfw_hal_tone_start(&oc2a_328p, 1000u));
+        check_pwm_runs(timer2_pwm_pins[i]);
+        /* The refused start left no tone to stop. */
+        TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_tone_stop());
+        check_pwm_runs(timer2_pwm_pins[i]);
+    }
+}
+
+static void test_tone_stop_with_no_tone_leaves_timer2_alone(void)
+{
+    unsigned i;
+
+    for (i = 0u; i < sizeof timer2_pwm_pins; i++) {
+        load_pwm(timer2_pwm_pins[i]);
+        TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_tone_stop());
+        TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_tone_start(&oc2a_328p, 0u));
+        check_pwm_runs(timer2_pwm_pins[i]);
+    }
 }
 
 /* CTC misses a compare value below the running count: the counter runs on to
@@ -230,26 +279,19 @@ static void test_retune_down_to_a_lower_top_clears_the_count(void)
     TEST_ASSERT_EQUAL_INT(0, outside_atomic);
 }
 
-/* After PWM_WRITE on a Timer2 pin, and after its stop, WGM20 stays set: the
+/* After PWM_WRITE with duty 0 the pin is disconnected and WGM20 stays set: the
  * compare value is double buffered. Start must select CTC (unbuffered) before
  * it writes the top, or the tone keeps the PWM duty as its compare value. */
 static void test_a_tone_after_pwm_on_timer2_takes_its_own_top(void)
 {
     fill();
-    regs[TFW_AVR_TCCR2A] = 0x83u;   /* COM2A1 | WGM21 | WGM20: fast PWM, driving */
+    regs[TFW_AVR_TCCR2A] = 0x01u;   /* PWM stopped: COM2A1 cleared, WGM20 kept */
     regs[TFW_AVR_OCR2A]  = 200u;    /* the duty in the compare unit */
     TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_tone_start(&oc2a_328p, 4400u));
     TEST_ASSERT_EQUAL_UINT8(27u, regs[TFW_AVR_OCR2A]);
     TEST_ASSERT_EQUAL_HEX8(OCR2A_BUF_SEED, ocr2a_buf);       /* nothing went to the buffer */
     TEST_ASSERT_EQUAL_HEX8(0x42u, regs[TFW_AVR_TCCR2A]);     /* COM2A0 | WGM21: CTC */
     TEST_ASSERT_EQUAL_HEX8(0x04u, regs[TFW_AVR_TCCR2B]);
-
-    fill();
-    regs[TFW_AVR_TCCR2A] = 0x03u;   /* PWM stopped: COM2A cleared, WGM20 kept */
-    regs[TFW_AVR_OCR2A]  = 200u;
-    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_hal_tone_start(&oc2a_328p, 1000u));
-    TEST_ASSERT_EQUAL_UINT8(124u, regs[TFW_AVR_OCR2A]);
-    TEST_ASSERT_EQUAL_HEX8(OCR2A_BUF_SEED, ocr2a_buf);
 }
 
 int main(void)
@@ -257,9 +299,10 @@ int main(void)
     UNITY_BEGIN();
     RUN_TEST(test_start_sets_ctc_toggle_and_top);
     RUN_TEST(test_start_below_reach_is_range_and_touches_nothing);
-    RUN_TEST(test_stop_disconnects_pin_and_stops_clock);
+    RUN_TEST(test_stop_frees_timer2);
     RUN_TEST(test_start_zero_hz_is_stop);
-    RUN_TEST(test_start_then_stop);
+    RUN_TEST(test_tone_start_with_a_timer2_pwm_pin_connected_is_busy);
+    RUN_TEST(test_tone_stop_with_no_tone_leaves_timer2_alone);
     RUN_TEST(test_start_clears_the_count_so_a_lower_top_is_not_missed);
     RUN_TEST(test_retune_down_to_a_lower_top_clears_the_count);
     RUN_TEST(test_a_tone_after_pwm_on_timer2_takes_its_own_top);
