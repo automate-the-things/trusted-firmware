@@ -49,7 +49,7 @@ URI version 2 sends (below) names a profile nobody published.
 
 Recommended: the device declares the profile go-xkms publishes for this
 device family (`docs/dice-device-identity/eat-profile.md` in go-xkms
-v0.70.17-alpha, the version this repository pins). A new device sends its
+v0.70.25-alpha, the version this repository pins). A new device sends its
 revision 2, the OID `1.3.6.1.4.1.29377.102.2`: 14 bytes as a claim
 (`19 01 09 4A 2B 06 01 04 01 81 E5 41 66 02`) against the 58 of version 2's
 URI (decision 4).
