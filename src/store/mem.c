@@ -6,7 +6,7 @@
  *
  * For a board with no NOR part and a RAM that keeps its contents across the
  * reset the update cycle uses -- the emulated MPS2 boards, whose machine RAM
- * QEMU neither loads nor clears on system_reset (docs/cortex-m/README.md, "The
+ * QEMU neither loads nor clears on system_reset (docs/cortex-m/engineering.md, "The
  * image store"). The span is board data: TFW_OTA_STORE_MEM_BASE and
  * TFW_OTA_STORE_MEM_SIZE in board_profile.h, and the store's addresses are
  * offsets into it, so the layout (TFW_OTA_STORE_*) reads as it does on a NOR.

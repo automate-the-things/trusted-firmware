@@ -7,8 +7,8 @@
  * bounded wait. The commands here are GET_INFO, the open and close of the
  * session, the key store and the key management service, KEY_GENERATE for
  * one NIST P-256 key, the signature generation and verification services and
- * their SIGN_GENERATE and SIGN_VERIFY, PUB_KEY_EXPORT, key delete, get event
- * and device attestation.
+ * their SIGN_GENERATE and SIGN_VERIFY, PUB_KEY_EXPORT, key delete, get event,
+ * device attestation and GET_RANDOM.
  *
  * NXP RM00284 Rev. 4.5, "EdgeLock Enclave Hardware Security Module API", is
  * the library's API and holds none of this: it names no message header,
@@ -24,7 +24,7 @@
  * drivers/mailbox/imx-mailbox.c ("fsl,imx95-mu-ele"), a secondary source;
  * they are unconfirmed against IMX95RM, which this project does not hold.
  * Which MU, if any, joins the M7 to the enclave is question 3 of
- * docs/multi-arch/imx95-design.md, so the channel is the caller's data.
+ * docs/imx95/architecture.md, so the channel is the caller's data.
  */
 #ifndef TFW_CM_IMX95_ELE_MU_H
 #define TFW_CM_IMX95_ELE_MU_H
@@ -90,7 +90,7 @@
 
 /* The flags this client sends (include/hsm/internal/hsm_key_store.h lines
  * 35 to 41): LOAD opens a store created before, CREATE makes a new one. No
- * other flag is sent; docs/multi-arch/imx95-design.md section 9.9 says why. */
+ * other flag is sent; docs/imx95/engineering.md section 9.9 says why. */
 #define TFW_ELE_KEY_STORE_LOAD   0x00u
 #define TFW_ELE_KEY_STORE_CREATE 0x01u
 
@@ -131,7 +131,7 @@
 /* The one key this client generates: NIST P-256, its public key the 64
  * bytes x then y (include/hsm/internal/hsm_key.h lines 112 and 173;
  * test/common/test_key_generate.c line 57), held in the enclave for the
- * life of its key store, never persistent (docs/multi-arch/imx95-design.md
+ * life of its key store, never persistent (docs/imx95/engineering.md
  * section 9.11 says why). The usage bits and the algorithm are hsm_key.h
  * lines 50 and 54 and hsm_common_def.h line 35. */
 #define TFW_ELE_KEY_TYPE_ECC_NIST     0x7112u       /* HSM_KEY_TYPE_ECC_NIST */
@@ -697,5 +697,34 @@ int32_t tfw_ele_dev_attest_cmd(struct tfw_ele_msg *m, const struct tfw_ele_attes
 int32_t tfw_ele_dev_attest(const struct tfw_ele_chan *c, const struct tfw_ele_attest_layout *l,
                            uint32_t session, const uint8_t *nonce, uint32_t nonce_len,
                            uint64_t buf_addr, uint32_t buf_len, uint32_t *status);
+
+/* GET_RANDOM, the library's SAB_RNG_GET_RANDOM, 0xCD (sab_msg_def.h lines 37
+ * to 39; src/plat/ele/include/plat_sab_msg_def.h does not override it).
+ * PSA_COMPLIANT layout (src/common/sab_msg/include/sab_rng.h lines 11 to 26,
+ * filled in src/common/sab_msg/sab_rng.c lines 54 to 93): the request is the
+ * header, a reserved half-word then the flags half-word, the output address
+ * and the size in bytes: four words, so no CRC word. The response is the
+ * header and the status. The request carries no handle: the library takes
+ * the session handle only to find its MU, and refuses handle 0
+ * (src/common/hsm_api/hsm_rng.c lines 41 to 63). The enclave writes the
+ * random bytes to the output address; none come back in the response. The
+ * flags stay zero, no reseed (include/common/rng.h lines 33 to 65). */
+#define TFW_ELE_GET_RANDOM           0xCDu
+#define TFW_ELE_GET_RANDOM_CMD_WORDS 4u
+#define TFW_ELE_GET_RANDOM_RSP_WORDS 2u
+
+/* GET_RANDOM's request: `size` bytes into the caller's buffer at `out_addr`,
+ * the flags zero. */
+void tfw_ele_get_random_cmd(struct tfw_ele_msg *m, uint32_t out_addr, uint32_t size);
+
+/* Have the enclave write `size` random bytes into the caller's buffer at
+ * `out_addr`, on the session `session`, which the caller opened and keeps.
+ * Refused unsent: session 0, TFW_ELE_E_SESSION, as the library refuses it
+ * (hsm_rng.c line 46); size 0, TFW_ELE_E_BUFFER, a request for no bytes. 0
+ * only once the enclave answers with success: only then do the bytes hold.
+ * Every other refusal is tfw_ele_call's; on any refusal the buffer is not
+ * the enclave's. */
+int32_t tfw_ele_get_random(const struct tfw_ele_chan *c, uint32_t session, uint32_t out_addr,
+                           uint32_t size, uint32_t *status);
 
 #endif /* TFW_CM_IMX95_ELE_MU_H */

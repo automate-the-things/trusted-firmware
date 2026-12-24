@@ -33,6 +33,8 @@ func TestMain(m *testing.M) {
 			}
 		}
 		flag.CommandLine = flag.NewFlagSet("tfwctl", flag.ExitOnError)
+		// As the real CommandLine does: -h prints whatever main set flag.Usage to.
+		flag.CommandLine.Usage = func() { flag.Usage() }
 		main()
 		os.Exit(0)
 	}
@@ -120,9 +122,9 @@ func TestRunArgumentErrorsAreRefusedBeforeTheWire(t *testing.T) {
 		{"timer-cancel with a bad pin", "timer-cancel", []string{"x"}, `pin "x": `},
 		{"timer-query without a pin", "timer-query", nil, "usage: timer-query <pin>"},
 		{"timer-query with a bad pin", "timer-query", []string{"x"}, `pin "x": `},
-		{"ota-stage without an image", "ota-stage", nil, "usage: ota-stage [--activate[=now]] <image>"},
-		{"ota-stage with two images", "ota-stage", []string{"a", "b"}, "usage: ota-stage [--activate[=now]] <image>"},
-		{"ota-stage with a missing image", "ota-stage", []string{missing}, "usage: ota-stage [--activate[=now]] <image>: open "},
+		{"ota-stage without an image", "ota-stage", nil, "usage: ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>"},
+		{"ota-stage with two images", "ota-stage", []string{"a", "b"}, "usage: ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>"},
+		{"ota-stage with a missing image", "ota-stage", []string{missing}, "usage: ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>: open "},
 		{"ota-status with an argument", "ota-status", []string{"now"}, "usage: ota-status"},
 		{"ota-info without a slot", "ota-info", nil, "usage: ota-info <slot>"},
 		{"ota-info with two slots", "ota-info", []string{"0", "1"}, "usage: ota-info <slot>"},

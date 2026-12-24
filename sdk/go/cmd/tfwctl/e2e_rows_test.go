@@ -146,11 +146,11 @@ const avrPeripherals = tfw.FeatureGPIO | tfw.FeatureSched | tfw.FeatureAnalog | 
 // boardImages is each AVR hw-test board's default image, provisioned (the
 // rows verify under DEVICEID).
 var boardImages = map[string]boardImage{
-	// CRYPTO=atecc608a, the part's one tier. board_profile.h turns
-	// AUTH_SESSION and ATTEST_CSR off; ETH=0, so no stager (OTA_STAGE follows
-	// ETH).
+	// CRYPTO=atecc608a, the part's one tier, with the alias certificate and
+	// ATTEST_CSR beside it. board_profile.h turns AUTH_SESSION off; ETH=0, so
+	// no stager (OTA_STAGE follows ETH).
 	"atmega328p": {
-		caps:  avrPeripherals | tfw.FeatureAliasCert,
+		caps:  avrPeripherals | tfw.FeatureAliasCert | tfw.FeatureAttestCSR,
 		tier:  elementTier,
 		parts: partIdentity,
 	},
@@ -202,6 +202,22 @@ var boardImages = map[string]boardImage{
 		// connect resets nothing and events stay on the UART, and a TCP
 		// peer gets the Ethernet allow-list only.
 		tcpParts: partTCP | partEthAllowList,
+	},
+	// The default image this checkout builds for the FRDM-MCXN947
+	// (boards/frdm-mcxn947/board_profile.h and profile.mk, mk/firmware.mk's
+	// CRYPTO ?= soft): CAPS gpio sched analog pwm tone pulse eeprom attest,
+	// the soft tier, no stager, no provisioned identity. I2C (off unless
+	// I2C=1), SPI and 1-Wire are off, so their refusal rows run. Its wire is
+	// LPUART4 on the MCU-Link's virtual COM port; there is no TCP wire.
+	"frdm-mcxn947": {
+		caps: tfw.FeatureGPIO | tfw.FeatureSched | tfw.FeatureAnalog | tfw.FeaturePWM |
+			tfw.FeatureTone | tfw.FeaturePulse | tfw.FeatureEEPROM | tfw.FeatureAttest,
+		tier: softTier,
+		// Whether the boot `make boot-flash` writes carries a UDS, so that
+		// attest signs (software P-256 at 12 MHz) rather than refuses, is the
+		// first board run's to settle (docs/plans/426.md slice 7), as #570
+		// settled it on the DK.
+		drop: map[string]string{"TestFirmwareAttestRefusedUnprovisioned": "#426"},
 	},
 }
 
@@ -257,6 +273,7 @@ var firmwareRowNeeds = map[string]rowNeed{
 	"TestFirmwareI2C":                                    {caps: tfw.FeatureI2C},
 	"TestFirmwareI2CConfig":                              {caps: tfw.FeatureI2C},
 	"TestFirmwareSPIConfig":                              {caps: tfw.FeatureSPI},
+	"TestFirmwareSPILoopback":                            {caps: tfw.FeatureSPI},
 	"TestFirmwareOneWire":                                {caps: tfw.FeatureOneWire},
 	"TestFirmwarePulseIn":                                {caps: tfw.FeaturePulse},
 
@@ -442,11 +459,11 @@ func TestEachAVRBoardRunsTheRowsItsImageServes(t *testing.T) {
 			"TestFirmwarePulseIn", "TestFirmwareTone",
 			"TestFirmwareAttestCertIsDICEEvidenceBoundToTheCallersNonce",
 			"TestFirmwareElementReportsItsRootOfTrust",
-			"TestFirmwareRefusesTheAuthSessionItsCapsLacks", "TestFirmwareRefusesAttestCSRItsCapsLacks",
+			"TestFirmwareRefusesTheAuthSessionItsCapsLacks", "TestFirmwareAttestCSRPrintsTheSignatureAsHex",
 			"TestFirmwareTone",
 		}, []string{
 			"TestFirmwareToneRefusesTheShieldsPin",
-			"TestFirmwareAnOperatorSignatureOpensTheSession", "TestFirmwareAttestCSRPrintsTheSignatureAsHex",
+			"TestFirmwareAnOperatorSignatureOpensTheSession", "TestFirmwareRefusesAttestCSRItsCapsLacks",
 			"TestFirmwareOTAInfo", "TestFirmwareOTAActivate", "TestFirmwareOTAAuthLetsTheCommandPastTheGate",
 			"TestFirmwareAttestRefusedUnprovisioned", "TestFirmwareBlankElementRefusesToAttest",
 			"TestFirmwareSoftwareTierStillCannotIssueACertificate",
@@ -477,6 +494,22 @@ func TestEachAVRBoardRunsTheRowsItsImageServes(t *testing.T) {
 			"TestFirmwareI2C", "TestFirmwareSPIConfig", "TestFirmwareOneWire",
 			"TestFirmwareOTAInfo", "TestFirmwareElementReportsItsRootOfTrust",
 			"TestFirmwareAttestRefusedUnprovisioned",
+		}},
+		{"frdm-mcxn947", []string{
+			"TestFirmwarePing", "TestFirmwareSys", "TestFirmwarePingDeliversTheBootEventWithNoBootWait",
+			"TestFirmwarePin", "TestFirmwareWrite", "TestFirmwareTimer",
+			"TestFirmwareEEPROM", "TestFirmwareAnalog", "TestFirmwarePWM",
+			"TestFirmwarePulseIn", "TestFirmwareTone",
+			"TestFirmwareSoftwareTierStillCannotIssueACertificate",
+			"TestFirmwareRefusesI2CItsCapsLacks", "TestFirmwareRefusesSPIItsCapsLacks",
+			"TestFirmwareRefusesOneWireItsCapsLacks",
+		}, []string{
+			"TestFirmwareRefusesAnalogItsCapsLacks", "TestFirmwareRefusesPWMItsCapsLacks",
+			"TestFirmwareRefusesPulseItsCapsLacks", "TestFirmwareRefusesEEPROMItsCapsLacks",
+			"TestFirmwareI2C", "TestFirmwareSPIConfig", "TestFirmwareSPILoopback", "TestFirmwareOneWire",
+			"TestFirmwareOTAInfo", "TestFirmwareElementReportsItsRootOfTrust",
+			"TestFirmwareToneRefusesTheShieldsPin", "TestFirmwareAttestRefusedUnprovisioned",
+			"TestEthernetStagesAnImage",
 		}},
 		// The HIL-0 image has no crypto tier, and its wire is TCP: connecting
 		// resets nothing, so the reset rows reset it through its hook or
@@ -628,7 +661,7 @@ func TestBoardRunRunsTheMeddlerRowOnATCPBoard(t *testing.T) {
 // lists both.
 func TestEveryBoardRunsTheBootEventRow(t *testing.T) {
 	for _, row := range []string{"TestFirmwarePingDeliversTheBootEventWithNoBootWait", "TestFirmwarePingAfterAMalformedBurst", "TestFirmwareSys"} {
-		for _, board := range []string{"atmega328p", "atmega2560", "esp32p4-poe"} {
+		for _, board := range []string{"atmega328p", "atmega2560", "esp32p4-poe", "frdm-mcxn947"} {
 			if !boardRun(t, board, false).MatchString(row) {
 				t.Errorf("%s: %s is not run", board, row)
 			}

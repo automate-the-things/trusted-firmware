@@ -34,6 +34,12 @@
 #include "platform_id.h"
 #include "boot_platform.h"
 #include "boot_measure.h"
+#ifdef TFW_DICE_EVIDENCE_ENCLAVE
+#include "uECC.h"
+#include "els_model_p256.h"
+#include "deviceid_p256.h"
+#include "../../boot/hal/cortex-m/mcxn94x/boot_els.h"
+#endif
 
 /* "tfw dice vector UDS, not a key!!" */
 static const uint8_t kUds[32] = {
@@ -107,6 +113,7 @@ static tfw_status_t run(const uint8_t *p, uint8_t n)
 
 /* What tfw-boot leaves behind on a soft root: the platform serial in EEPROM
  * and a SOFTWARE-tier handoff carrying the CDI and the measurement. */
+#ifndef TFW_DICE_EVIDENCE_ENCLAVE
 static void boot_soft_root(void)
 {
     tfw_boot_platform_t plat;
@@ -127,6 +134,7 @@ static void boot_soft_root(void)
 
     tfw_mock_set_millis(UPTIME_MS);
 }
+#endif
 
 static void whole_frame(uint8_t *whole)
 {
@@ -164,6 +172,7 @@ static void test_the_cdi_is_hmac_of_the_uds_over_the_measurement(void)
 
 /* THE HEADLINE. Every byte of the soft root's evidence, across the pages,
  * equals the independently computed frame. */
+#ifndef TFW_DICE_EVIDENCE_ENCLAVE
 static void test_the_soft_root_evidence_frame_matches_the_literal(void)
 {
     uint8_t whole[TFW_ATTEST_LEN];
@@ -218,7 +227,80 @@ static void test_the_soft_root_refuses_a_public_key(void)
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_crypto_pubkey(out));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(want, out, sizeof out);
 }
+#endif
 
+#ifdef TFW_DICE_EVIDENCE_ENCLAVE
+/*
+ * Tier 5, the MCXN947's enclave (src/crypto/mcxn94x/provider_els.c), built
+ * as test_dice_evidence_enclave over the ELS register model with real P-256.
+ * tfw-boot's BOOT_TIER=enclave leaves kCdi in the ELS CDI slot and hands over
+ * tier 5 with zeroed CDI bytes. Bytes [0, 73) are kEvidence's own; then
+ *
+ *   DeviceID = P-256 key from HMAC-SHA256(CDI, SHA-256("tfw-deviceid-v1"))
+ *   frame    = evidence | AlgID 0x01 | ES256(SHA-256(evidence[0, 73)))
+ *              | 26 zero reserved
+ *
+ * ECDSA's nonce makes the signature differ per run: it is pinned by
+ * verifying it under the DeviceID public key computed here, not by bytes.
+ */
+static void boot_enclave_root(void)
+{
+    static const uint8_t zero_cdi[32] = { 0 };
+    tfw_boot_platform_t plat;
+    uint8_t             raw[TFW_BOOT_EE_BLOCK_LEN];
+    uint8_t             block[TFW_BOOT_HANDOFF_LEN];
+
+    els_model_p256_reset(&P256_HOOKS);
+    *ks(TFW_BOOT_ELS_CDI_SLOT) = TFW_BOOT_ELS_CDI_PROPS;
+    memcpy(slot_seed[TFW_BOOT_ELS_CDI_SLOT], kCdi, sizeof kCdi);
+
+    memset(&plat, 0, sizeof plat);
+    memcpy(plat.serial, kSerial, sizeof plat.serial);
+    memset(raw, 0, sizeof raw);
+    tfw_boot_platform_serialise(&plat, raw);
+    memcpy(tfw_mock_eeprom(), raw, TFW_BOOT_EE_BLOCK_LEN);
+    tfw_platform_id_init();
+
+    tfw_boot_handoff_build(block, TFW_CRYPTO_SOC_ENCLAVE, zero_cdi, kFwHash, 1u, 0u);
+    memcpy(tfw_mock_handoff(), block, TFW_BOOT_HANDOFF_LEN);
+    tfw_boot_handoff_init();
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_init());
+
+    tfw_mock_set_millis(UPTIME_MS);
+}
+
+static void test_the_enclave_evidence_frame_is_es256_under_the_deviceid(void)
+{
+    uint8_t whole[TFW_ATTEST_LEN];
+    uint8_t label[32], seed[32], want[64], pub[64], digest[32];
+    uint8_t zero[TFW_ATTEST_LEN - 74u - 64u];
+
+    boot_enclave_root();
+    TEST_ASSERT_EQUAL_INT(TFW_CRYPTO_SOC_ENCLAVE, tfw_crypto_tier());
+    tfw_sha256((const uint8_t *)TFW_DEVICEID_LABEL, TFW_DEVICEID_LABEL_LEN, label);
+    tfw_hmac_sha256(kCdi, sizeof kCdi, label, sizeof label, seed);
+    TEST_ASSERT_TRUE(tfw_deviceid_p256_public(seed, want));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_crypto_pubkey(pub));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, pub, sizeof pub);
+
+    whole_frame(whole);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(kEvidence, whole, 73u);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ALG_ECDSA_P256_SHA256, whole[73]);
+    tfw_sha256(whole, 73u, digest);
+    TEST_ASSERT_EQUAL_INT(1, uECC_verify(want, digest, 32u, &whole[74], uECC_secp256r1()));
+    memset(zero, 0, sizeof zero);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(zero, &whole[74u + 64u], sizeof zero);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_the_measurement_is_sha256_of_the_image);
+    RUN_TEST(test_the_cdi_is_hmac_of_the_uds_over_the_measurement);
+    RUN_TEST(test_the_enclave_evidence_frame_is_es256_under_the_deviceid);
+    return UNITY_END();
+}
+#else
 int main(void)
 {
     UNITY_BEGIN();
@@ -230,3 +312,4 @@ int main(void)
     RUN_TEST(test_the_soft_root_refuses_a_public_key);
     return UNITY_END();
 }
+#endif

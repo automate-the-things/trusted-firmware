@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 #
-# Bench HIL-0 on the ESP32-P4 PoE board (docs/multi-arch/esp32-p4-design.md
-# §4, docs/development/bench/esp32-p4.md "HIL-0"). Passed as
+# Bench HIL-0 on the ESP32-P4 PoE board (docs/esp32-p4/engineering.md
+# §3, docs/development/bench/esp32-p4.md "HIL-0"). Passed as
 # ESP_SDKCONFIG_EXTRA, which applies after this board's sdkconfig.defaults:
 #
 #   make esp32-build BOARD=esp32p4-poe CRYPTO=none \

@@ -29,6 +29,14 @@ typedef union {
 
 #define TEE_SUCCESS              0x00000000u
 #define TEE_ERROR_GENERIC        0xFFFF0000u
+#define TEE_ERROR_ACCESS_DENIED  0xFFFF0001u
+#define TEE_LOGIN_PUBLIC            0x00000000u
+#define TEE_LOGIN_USER              0x00000001u
+#define TEE_LOGIN_GROUP             0x00000002u
+#define TEE_LOGIN_APPLICATION       0x00000004u
+#define TEE_LOGIN_USER_APPLICATION  0x00000005u
+#define TEE_LOGIN_GROUP_APPLICATION 0x00000006u
+#define TEE_LOGIN_TRUSTED_APP       0xF0000000u
 #define TEE_ERROR_BAD_PARAMETERS 0xFFFF0006u
 #define TEE_ERROR_NOT_SUPPORTED  0xFFFF000Au
 
@@ -142,6 +150,16 @@ typedef struct __TEE_PropSetHandle *TEE_PropSetHandle;
 
 TEE_Result TEE_GetPropertyAsUUID(TEE_PropSetHandle propsetOrEnumerator, const char *name,
                                  TEE_UUID *value);
+
+/* The session's client: "gpd.client.identity" is its login and UUID. */
+typedef struct {
+    uint32_t login;
+    TEE_UUID uuid;
+} TEE_Identity;
+#define TEE_PROPSET_CURRENT_CLIENT ((TEE_PropSetHandle)(uintptr_t)0xFFFFFFFEu)
+
+TEE_Result TEE_GetPropertyAsIdentity(TEE_PropSetHandle propsetOrEnumerator, const char *name,
+                                     TEE_Identity *value);
 
 TEE_Result TEE_OpenTASession(const TEE_UUID *destination, uint32_t cancellationRequestTimeout,
                              uint32_t paramTypes, TEE_Param params[TEE_NUM_PARAMS],

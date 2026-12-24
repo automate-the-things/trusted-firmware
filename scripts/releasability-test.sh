@@ -74,8 +74,8 @@ expect_clean() {
 # ---------------------------------------------------- a hit for each pattern
 
 expect_hit lab-host    'forge at http://git.example.internal/o/r'   # lab-string-ok: plant
-expect_hit lab-host    'printer at printer.home.arpa'               # lab-string-ok: plant
-expect_hit lab-host    'share at nas.lan:445'                       # lab-string-ok: plant
+expect_hit lab-host    'printer at host-a.home.arpa'                # lab-string-ok: plant
+expect_hit lab-host    'share at host-b.lan:445'                    # lab-string-ok: plant
 expect_hit owner-path  'cd /home/example/sources'                   # lab-string-ok: plant
 expect_hit owner-path  'built in /Users/someone/src'                # lab-string-ok: plant
 expect_hit owner-path  'key at ~/.agent-identity/keys/agent.key'    # lab-string-ok: plant

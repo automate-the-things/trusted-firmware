@@ -35,6 +35,10 @@ for a in args:
 last = args[-1] if args else ""
 if last.startswith("SOURCE_DATE_EPOCH="):
     args = args[:-1]
+# The original checkout's HEAD, just before the epoch (review #1645 item 5).
+commit = args[-1] if args and args[-1].startswith("SOURCE_COMMIT=") else ""
+if commit:
+    args = args[:-1]
 files = sorted(os.path.relpath(os.path.join(d, f), tree)
                for d, _, fs in os.walk(tree) for f in fs)
 out = os.path.join(tree, {IMAGE!r})
@@ -44,6 +48,7 @@ with open(out, "w") as f:
     f.write("epoch=%s\\n" % epoch)
     f.write("env_epoch=%s\\n" % os.environ.get("SOURCE_DATE_EPOCH", "<unset>"))
     f.write("last=%s\\n" % last)
+    f.write("commit=%s\\n" % commit)
     f.write("args=%s\\n" % " ".join(args))
     f.write("argv=%s\\n" % json.dumps(argv))
     if args[:1] == ["with-path"]:
@@ -325,7 +330,7 @@ class ReproBuild(unittest.TestCase):
             # from "-DA" and "-DB" in two; the JSON argv can.
             argv = json.loads(image["argv"])
             self.assertNotIn("-DB", argv)
-            self.assertEqual(argv, ["EXTRA_CFLAGS=-DA -DB", "V=1",
+            self.assertEqual(argv, ["EXTRA_CFLAGS=-DA -DB", "V=1", image["commit"],
                                     f"SOURCE_DATE_EPOCH={COMMIT_TIME}"])
 
     def test_a_forwarded_variable_reference_reaches_the_builds_unexpanded_once(self):
@@ -334,8 +339,9 @@ class ReproBuild(unittest.TestCase):
         run = self.run_with_makeflags("-- IMX_BOOT=$$(MODE) MODE=1")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         for d in (self.a, self.b):
-            argv = json.loads(self.image(d)["argv"])
-            self.assertEqual(argv, ["IMX_BOOT=$(MODE)", "MODE=1",
+            image = self.image(d)
+            argv = json.loads(image["argv"])
+            self.assertEqual(argv, ["IMX_BOOT=$(MODE)", "MODE=1", image["commit"],
                                     f"SOURCE_DATE_EPOCH={COMMIT_TIME}"])
 
     def test_a_literal_dollar_stays_escaped_for_the_child_make(self):

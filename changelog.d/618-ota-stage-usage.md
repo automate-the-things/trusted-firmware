@@ -1,0 +1,3 @@
+### Fixed
+
+- **`tfwctl ota-stage` usage names the signature `--activate` needs** (Refs #618): the help text and the usage errors now read `ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>`, as `docs/secure-boot/cli.md` does; the same calls are refused with the same exit code. `TestGoldenUsage`, `TestRunArgumentErrorsAreRefusedBeforeTheWire` and `TestOTAStageActivateIsOneConnectionOnABoardThatResetsOnOpen` pin the new text. On the ESP32, `test_info_with_no_running_partition_is_internal` covers OTA_INFO answering an internal error for either slot when no running partition is found; the ESP-IDF mock gains `no_running` for it.

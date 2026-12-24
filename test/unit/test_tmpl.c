@@ -49,7 +49,7 @@ static void walk(tfw_emit_t *e, tfw_sha256_t *h, uint8_t *out,
                  uint16_t from, uint8_t cap)
 {
     memset(e, 0, sizeof *e);
-    e->hash = h;
+    tfw_emit_hash(e, h);
     e->out  = out;
     e->from = from;
     e->cap  = cap;

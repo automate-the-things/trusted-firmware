@@ -81,7 +81,9 @@ tfw_status_t tfw_hsm_cmd_heartbeat(tfw_reader_t *r, tfw_writer_t *w)
 
 /* Only the signals the A55 observes: S4 (IMA) and S5 (hotplug). S1-S3 are the
  * M7's own sensors and S6 its own timer, so a compromised A55 cannot raise
- * them, or the response they name, by claiming them. */
+ * them, or the response they name, by claiming them. A reported signal never
+ * starts R3's wipe (tfw_hsm_report): with V, also the A55's, it would be the
+ * A55's word twice. */
 tfw_status_t tfw_hsm_cmd_report(tfw_reader_t *r, tfw_writer_t *w)
 {
     uint32_t   now    = tfw_hal_millis();
@@ -91,7 +93,7 @@ tfw_status_t tfw_hsm_cmd_report(tfw_reader_t *r, tfw_writer_t *w)
     if (signal != TFW_HSM_SIG_IMA_VIOLATION && signal != TFW_HSM_SIG_HOTPLUG) {
         return TFW_ERR_RANGE;
     }
-    tfw_hsm_signal(h, signal, now);
+    tfw_hsm_report(h, signal, now);
     return state(h, w);
 }
 

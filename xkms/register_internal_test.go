@@ -31,6 +31,12 @@ func TestARefusedRegistrationPanics(t *testing.T) {
 	t.Fatal("mustRegister returned on a refused registration")
 }
 
+// init holds "avr" as well; a second claim is refused like "tfw"'s.
+func TestTheLegacyNameIsHeldAgainstASecondClaim(t *testing.T) {
+	assert.ErrorIs(t, RegisterAVRLegacyBackend(), types.ErrBackendTypeRegistered)
+	assert.Equal(t, types.BackendType("avr"), AVRLegacyBackendType)
+}
+
 func TestAVRConfigKeysAreTheFactoryKeys(t *testing.T) {
 	assert.Equal(t, avr.ConfigKeyDevice, AVRConfigKeyDevice)
 	assert.Equal(t, avr.ConfigKeyConfig, AVRConfigKeyConfig)

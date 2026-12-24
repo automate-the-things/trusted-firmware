@@ -279,9 +279,9 @@ class GoAnswer(unittest.TestCase):
         self.assertIn("  ok      trivy ", out)
 
     def test_a_release_line_passes(self):
-        rep, out = self.toolchain("go1.27.4\ntime 2026-01-01T00:00:00Z\n")
+        rep, out = self.toolchain("go1.27.5\ntime 2026-01-01T00:00:00Z\n")
         self.assertEqual(rep.failed, 0)
-        self.assertIn("  ok      go 1.27.4", out)
+        self.assertIn("  ok      go 1.27.5", out)
 
     def test_report_check_refuses_an_empty_latest(self):
         rep = dc.Report()

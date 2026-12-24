@@ -19,7 +19,7 @@ REPO = os.path.dirname(HERE)
 # The flags under test, and the make state a parent make passes down: none of
 # them may reach the child from the caller's environment.
 SCRUB = ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "MAKEOVERRIDES", "BOARD", "CRYPTO", "ETH", "DHCP",
-         "PROVISION", "OTA_STAGE", "MEASURE_SOFT_CSR", "SOFT_ID", "UECC_OPT", "BOOT_OPT_EXTRA",
+         "PROVISION", "OTA_STAGE", "MEASURE_SOFT_CSR", "SOFT_ID", "UECC_OPT", "FW_UECC_OPT", "BOOT_OPT_EXTRA",
          "BOOT_TIER", "BOOT_SIG", "BOOT_MEASURE", "BOOT_OTA", "BOOT_STORE", "APP_DIR", "BOOT_AB",
          "I2C", "SPI", "ETH_CHIP", "IMAGE_FLAGS", "HOST_BOARD", "HOST_EXTRA_DEFS")
 
@@ -82,9 +82,23 @@ class TestFirmwareFlags(unittest.TestCase):
         self.assertEqual(fw("CRYPTO=atecc608a"), fw("CRYPTO=atecc608a", "SOFT_ID=p256"))
 
     def test_uecc_opt(self):
+        # The 2560's application takes its own level, FW_UECC_OPT (2 by default, #55); UECC_OPT is its boot's.
         base = ("BOARD=atmega2560", "CRYPTO=soft", "ETH=0")
-        self.assertEqual("build/atmega2560/soft-uecc1", fw(*base, "UECC_OPT=1"))
-        self.assertNotEqual(fw(*base, "UECC_OPT=1"), fw(*base, "UECC_OPT=2"))
+        self.assertEqual("build/atmega2560/soft", fw(*base, "FW_UECC_OPT=2"))
+        self.assertEqual("build/atmega2560/soft-uecc1", fw(*base, "FW_UECC_OPT=1"))
+        self.assertNotEqual(fw(*base, "FW_UECC_OPT=1"), fw(*base, "FW_UECC_OPT=0"))
+        self.assertEqual(fw(*base), fw(*base, "UECC_OPT=1"))
+        # Elsewhere UECC_OPT is the application's level too, and names its directory.
+        p256 = ("BOARD=atmega32u4", "SOFT_ID=p256")
+        self.assertEqual(fw(*p256), fw(*p256, "UECC_OPT=0"))
+        self.assertEqual(fw(*p256) + "-uecc1", fw(*p256, "UECC_OPT=1"))
+        self.assertEqual(fw(*p256, "UECC_OPT=1"), fw(*p256, "FW_UECC_OPT=1"))
+
+    def test_uecc_opt_of_the_hsm_verifier(self):
+        # The MPS2 HSM engine links uECC.c for its signature check even where SOFT_ID=hmac leaves the tier without it.
+        hsm = ("BOARD=mps2-an505", "CRYPTO=soft", "SOFT_ID=hmac", "ARCH_CC=arm-none-eabi-gcc")
+        self.assertEqual(fw(*hsm), fw(*hsm, "FW_UECC_OPT=0"))
+        self.assertEqual(fw(*hsm) + "-uecc1", fw(*hsm, "FW_UECC_OPT=1"))
 
     def test_uecc_opt_where_the_image_links_no_micro_ecc(self):
         # The 328P's element tier carries no micro-ecc.
@@ -190,7 +204,7 @@ class TestOtherFlags(unittest.TestCase):
         base = ("BOARD=atmega2560", "ETH=0")
         self.assertEqual("build/bench/atmega2560/auto-eth-w5100", make("bench-dir", "BOARD=atmega2560"))
         self.assertEqual("build/bench/atmega2560/auto-hmac", make("bench-dir", *base, "SOFT_ID=hmac"))
-        self.two("bench-dir", base, "UECC_OPT", "1", "2")
+        self.two("bench-dir", base, "FW_UECC_OPT", "1", "0")
         self.two("bench-dir", base, "CRYPTO", "soft", "atecc608a")
         for flags in ((), ("ETH=0",), ("ETH=0", "PROVISION=1"), ("CRYPTO=soft", "ETH=0")):
             with self.subTest(flags=flags):

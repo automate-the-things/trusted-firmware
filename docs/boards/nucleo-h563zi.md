@@ -1,18 +1,19 @@
 # NUCLEO-H563ZI
 
-> **Status: INFORMATIVE** · SPEC rows: `stm32h5`, `cortex-m` · Scope:
-> `boards/nucleo-h563zi/` and `src/hal/cortex-m/stm32h5/soc_console.h`,
-> built and host-tested, not yet run on the board · Last verified: 2026-11-21
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
-> SPEC row `stm32h5`'s second target (#14), beside the
+> SPEC rows `stm32h5` and `cortex-m`; `boards/nucleo-h563zi/` and
+> `src/hal/cortex-m/stm32h5/soc_console.h`, built and host-tested, not run on
+> the board. SPEC row `stm32h5`'s second target (#14), beside the
 > [STM32H573I-DK](stm32h573i-dk.md): ST's NUCLEO-H563ZI as data on the same
 > `stm32h5` SoC. The board is built in CI and its tables are checked on the
 > host; nothing has been flashed or measured on it. The normative contract
 > is [`adding-a-board.md`](adding-a-board.md).
 
 **Sources.** ST's user manual for the board, UM3115, and ST's CMSIS header
-for the part, `stm32h563xx.h`, were not held when this page was written. Every value below that only they state is **TO CONFIRM**, in
-this table and in the code comments that carry it.
+for the part, `stm32h563xx.h`, have not been read. Every value below that
+only they state is **TO CONFIRM**, in this table and in the code comments
+that carry it.
 
 ## The board
 
@@ -32,7 +33,7 @@ this table and in the code comments that carry it.
 | LD1 green | PB0 | TO CONFIRM (UM3115) |
 | LD2 yellow | PF4 | TO CONFIRM (UM3115) |
 | LD3 red | PG4 | TO CONFIRM (UM3115) |
-| User button B1 | PC13 | TO CONFIRM (UM3115); not in the pin table yet |
+| User button B1 | PC13 | TO CONFIRM (UM3115); not in the pin table |
 
 ## The port
 
@@ -54,25 +55,36 @@ this table and in the code comments that carry it.
 - **Soft tier, application only.** The part has no crypto accelerators and
   the board no secure element, so `BOARD_TIERS` is `soft`. There is no
   tfw-boot row for this board (`mk/boot.mk`); the boot geometry in
-  `profile.mk` is stated for the day one is added.
-- **The own TrustZone-M split (TZ=1, #590) is retired (#608).** TF-M with
-  the DICE partition is the TrustZone-M path, below; `make firmware TZ=1`
-  stops with an error. Running a secure image needs TZEN=1 and the bank 1
-  secure watermark: option bytes the owner sets (CA 583). Nothing in this
-  tree writes an option byte.
+  `profile.mk` is stated for when one is added.
+- **TrustZone-M split, built only (TZ=1, #590).** `profile.mk` sets
+  `TZ_MAP` to `src/hal/cortex-m/tz/tz_map_nucleo_h563zi.h`, which sets the
+  split:
 
-- **TF-M v2.3.1, built only (#608).** `make tfm-image TFM_BOARD=nucleo-h563zi`
-  (`mk/arch/tfm-targets.mk`, `scripts/tfm-build.sh`) builds BL2, the secure
-  image and the example non-secure image from the out-of-tree port
-  `src/tz/tfm/platform/nucleo_h563zi`, derived from TF-M's STM32H573I-DK
-  port. The crypto runs in software (CRYPTO_HW_ACCELERATOR off: the H563 has
-  no SAES or PKA), and the console is USART3, the ST-LINK virtual COM port.
-  The images are built and never flashed.
+  | Region | Base | Size |
+  |---|---|---|
+  | Secure code | `0x0C000000` | `0x1F800` |
+  | Non-secure callable | `0x0C01F800` | `0x800` |
+  | Non-secure code | `0x08020000` | `0x40000` |
+  | Secure RAM | `0x30000000` | `0x10000` |
+  | Non-secure RAM | `0x20010000` | `0x10000` |
+  | Non-secure peripherals | `0x40000000` | `0x10000000` |
+
+  The SAU table (`src/hal/cortex-m/tz/tz_regions.c`) holds four of them:
+  the non-secure code, RAM and peripherals and the non-secure callable
+  region. What it does not cover is Secure.
+
+  `make tz-firmware BOARD=nucleo-h563zi` (`mk/arch/cortex-m-targets.mk`)
+  builds the secure image, its veneer import library and the non-secure
+  image, and size-checks them; the host test
+  `test_tz_regions_nucleo_h563zi` (`test/unit/test_tz_regions.c`) checks the
+  board's SAU table. Running the images needs TZEN=1 and the bank 1 secure
+  watermark over the secure image's 128 KiB: option bytes the owner sets.
+  Nothing in this tree writes an option byte.
 
 ## What is not verified
 
 - Every value marked TO CONFIRM above.
 - Nothing has run on the board: no image has been flashed, and the console,
   the LEDs and the watchdog have not been seen to work.
-- The TF-M images: built, never flashed; they need option bytes this tree
-  does not write.
+- The TZ=1 images: built and size-checked, never flashed; they need option
+  bytes this tree does not write.

@@ -37,6 +37,15 @@
 #include TFW_BOARD_HEADER
 #endif
 
+/* The alias certificate's claims-set version (#283): the header of numbers
+ * src/caps/alias_tmpl.h reads, named by the makefile beside the template file
+ * it links -- alias_tmpl_v1.h with alias_tmpl_v1.c, alias_tmpl_v2.h with
+ * alias_tmpl_v2.c. The name resolves against src/caps, alias_tmpl.h's own
+ * directory, so no build needs an include path for it. */
+#ifndef TFW_ALIAS_TMPL_HEADER
+#define TFW_ALIAS_TMPL_HEADER "alias_tmpl_v1.h"
+#endif
+
 /* ------------------------------------------------------------ capabilities */
 
 #ifndef TFW_FEATURE_GPIO
@@ -89,10 +98,16 @@
  * DEFAULT 0, and the Makefile turns it on only beside TFW_FEATURE_ALIAS_CERT:
  * the request reads its key and evidence headers out of the alias certificate's
  * template, so it cannot exist without it. A board can still say 0 to this
- * alone, which is how the ATmega32U4's and ATmega328P's profiles record the
- * owner's exclusion. */
+ * alone, which is how the ATmega32U4's profile records the owner's exclusion;
+ * the ATmega328P's profile ties it to TFW_FEATURE_ALIAS_CERT. */
 #ifndef TFW_FEATURE_ATTEST_CSR
 #define TFW_FEATURE_ATTEST_CSR  0
+#endif
+/* Refused at compile time rather than left to the Makefile: a build that
+ * sets the request on without the certificate would link a CSR with no
+ * template to read its headers from. */
+#if TFW_FEATURE_ATTEST_CSR && !TFW_FEATURE_ALIAS_CERT
+#error "TFW_FEATURE_ATTEST_CSR needs TFW_FEATURE_ALIAS_CERT: the request reads its headers out of the alias certificate's template"
 #endif
 #ifndef TFW_FEATURE_DEADMAN
 #define TFW_FEATURE_DEADMAN     0   /* opt-in: safe for a motor, wrong for a lamp */
@@ -237,6 +252,27 @@
 #endif
 #ifndef TFW_BOARD_ID
 #define TFW_BOARD_ID   0x00u
+#endif
+/* The board number of the hwmodel claim (259) in the go-xkms EAT profile
+ * (docs/dice-device-identity/eat-profile.md section 3), 1 to 65535; not
+ * TFW_BOARD_ID. 0 is reserved and means "none": a version 3 image of a board
+ * without one does not build (src/caps/alias_tmpl_v3.c). */
+#ifndef TFW_HWMODEL_BOARD
+#define TFW_HWMODEL_BOARD 0x0000u
+#endif
+
+/* The install-time gate OTA_ACTIVATE's manifest check calls
+ * (src/core/ota_manifest.c): the SUIT gate, tfw-boot checking the trailer's
+ * signature at the next reset. A board with no tfw-boot names its own gate,
+ * which checks the trailer too, and keeps the staged trailer for it
+ * (TFW_OTA_GATE_TRAILER_LEN = TFW_BOOT_TRAILER_LEN; 1, none kept, elsewhere):
+ * frdm-imx95-m7, #1440 slice 11. */
+#ifndef TFW_OTA_INSTALL_GATE
+#define TFW_OTA_INSTALL_GATE(p, raw, tr, digest, len, env, env_len) \
+    tfw_suit_gate((p), (tr), (digest), (len), (env), (env_len))
+#endif
+#ifndef TFW_OTA_GATE_TRAILER_LEN
+#define TFW_OTA_GATE_TRAILER_LEN 1u
 #endif
 
 /* The image_flags a signer stamps into the image trailer (include/tfw/boot.h):

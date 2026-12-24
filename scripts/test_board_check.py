@@ -95,6 +95,7 @@ ALPHA_H = """#ifndef TFW_BOARD_ALPHA_H
 #define TFW_BOARD_ALPHA_H
 #define TFW_BOARD_NAME "alpha"
 #define TFW_BOARD_ID   0x01u   /* the first AVR id */
+#define TFW_HWMODEL_BOARD 0x0001u
 #define TFW_PIN_COUNT  4u
 #define TFW_PORT_COUNT 2u
 #define TFW_PWM_COUNT  1u
@@ -136,6 +137,7 @@ BOARD_TIERS    := none
 
 TINY_H = """#define TFW_BOARD_NAME "tiny"
 #define TFW_BOARD_ID   0x04u
+#define TFW_HWMODEL_BOARD 0x0004u
 #define TFW_PIN_COUNT  1u
 #define TFW_PORT_COUNT 1u
 #define TFW_PWM_COUNT  0u
@@ -261,6 +263,27 @@ class TestIds(FixtureTree):
         self.edit("boards/tinz/board_profile.h", '"tiny"', '"tinz"')
         self.write("test/unit/test_board_tinz.c", "")
         self.assertFails("boards/tinz: TFW_BOARD_ID 0x04 is also boards/tiny's: ids never repeat")
+
+
+class TestHwmodelBoard(FixtureTree):
+    """TFW_HWMODEL_BOARD, hwmodel's board number in go-xkms's EAT profile
+    (section 3): every board has one, 1 to 65535, and no two share it."""
+
+    def test_shared_number_fails(self):
+        self.edit("boards/tiny/board_profile.h", "0x0004u", "0x0001u")
+        self.assertFails("boards/tiny: TFW_HWMODEL_BOARD 1 is also boards/alpha's: board numbers never repeat")
+
+    def test_reserved_zero_fails(self):
+        self.edit("boards/tiny/board_profile.h", "0x0004u", "0x0000u")
+        self.assertFails("boards/tiny", "TFW_HWMODEL_BOARD 0 is not a go-xkms board number")
+
+    def test_past_16_bits_fails(self):
+        self.edit("boards/tiny/board_profile.h", "0x0004u", "0x10000u")
+        self.assertFails("TFW_HWMODEL_BOARD 65536 is not a go-xkms board number")
+
+    def test_missing_number_fails(self):
+        self.edit("boards/tiny/board_profile.h", "#define TFW_HWMODEL_BOARD 0x0004u\n", "")
+        self.assertFails("boards/tiny", "defines no TFW_HWMODEL_BOARD")
 
     def test_id_outside_its_family_range_fails(self):
         self.edit("boards/alpha/board_profile.h", "0x01u", "0x41u")
@@ -402,6 +425,17 @@ class TestBudgets(FixtureTree):
         self.edit("boards/alpha/profile.mk", "BOOT_SECTION   := 4096", "BOOT_SECTION := 2048")
         errors = self.assertFails("BOOT_BASE 0x7000 + BOOT_SECTION 2048 is not the top of flash 32768")
         self.assertNotIn("boot region", "\n".join(errors))
+
+    def test_imx95_m7_reserves_no_tfw_boot_region(self):
+        # AHAB alone (#1440 slice 8): the System Manager starts the M7 image
+        # from ITCM 0, so the part has no boot_end and the board no BOOT_*.
+        part = bc.PARTS["mimx9596-m7"]
+        self.assertNotIn("boot_end", part)
+        self.assertTrue(part["boot"])
+        mk = bc.read_mk(os.path.join(REPO, "boards", "frdm-imx95-m7", "profile.mk"))
+        for name in ("BOOT_SECTION", "BOOT_BASE", "BOOT_BUDGET"):
+            self.assertNotIn(name, mk)
+        self.assertEqual(int(mk["APP_BASE"], 0), 0)
 
     def test_no_boot_part_with_a_soft_tier_fails(self):
         self.edit("boards/tiny/profile.mk", "BOARD_TIERS    := none", "BOARD_TIERS := soft none")

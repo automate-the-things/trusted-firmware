@@ -150,7 +150,13 @@ func TestDoReadsAFrameByteByByte(t *testing.T) {
 type stallConn struct {
 	frameLink
 	deadline time.Time
+	// clock is the device's (WithClock): it stands still until a read finds
+	// nothing, then steps just past the read deadline, the way a real
+	// stream's read returns at or after its deadline and never before.
+	clock time.Time
 }
+
+func (c *stallConn) now() time.Time { return c.clock }
 
 type stallAddr struct{}
 
@@ -159,6 +165,12 @@ func (stallAddr) String() string  { return "mem" }
 
 func (c *stallConn) Read(p []byte) (int, error) {
 	if c.rx.Len() == 0 {
+		if c.deadline.IsZero() {
+			panic("stallConn: Read with nothing to return and no read deadline set")
+		}
+		if !c.clock.After(c.deadline) {
+			c.clock = c.deadline.Add(time.Nanosecond)
+		}
 		return 0, os.ErrDeadlineExceeded
 	}
 	return c.rx.Read(p)
@@ -174,14 +186,16 @@ func (c *stallConn) SetWriteDeadline(_ time.Time) error { return nil }
 // response answers as it does on a serial link, and every truncation of it,
 // a run of noise or a frame claiming more bytes than ever arrive answers a
 // *TimeoutError at the Device's timeout, with a read deadline set -- a short
-// frame is never a hang.
+// frame is never a hang. The device reads stallConn's clock, which moves
+// only when a read times out: how long the scheduler keeps the test off the
+// CPU can neither time it out before its first read nor shorten Elapsed.
 func TestTCPDeviceStalledFrame(t *testing.T) {
 	const timeout = 2 * time.Millisecond
 	valid := []byte(frameVectors["OTA_INFO resp"])
 	wantF, wantErr := doFrame(&frameLink{reply: valid}, valid)
 	tcp := func(reply []byte) (*stallConn, Frame, error) {
-		c := &stallConn{frameLink: frameLink{reply: reply}}
-		d := &TCPDevice{Device: New(c, WithBootWait(0), WithTimeout(timeout)), conn: c}
+		c := &stallConn{frameLink: frameLink{reply: reply}, clock: time.Unix(1<<30, 0)}
+		d := &TCPDevice{Device: New(c, WithBootWait(0), WithTimeout(timeout), WithClock(c.now)), conn: c}
 		d.seq = Seq(valid[2] - 1)
 		f, err := d.Do(context.Background(), Cmd(valid[3]&^0x80), nil)
 		return c, f, err

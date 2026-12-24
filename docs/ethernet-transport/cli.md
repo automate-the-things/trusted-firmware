@@ -1,11 +1,12 @@
 # Ethernet transport — CLI
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issues: #55, #75 · Last verified: 2026-10-19
->
-> The two `tfwctl` surfaces this feature adds: the `netcfg` verbs, and the TCP
-> device address. Read from `sdk/go/cmd/tfwctl` (`netcfg.go`, `tcp.go`,
-> `main.go`). The whole `tfwctl` reference, its global flags and every other
-> verb, is [`../host-sdk/cli.md`](../host-sdk/cli.md).
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+Issues: #55, #75. The two `tfwctl` surfaces this feature adds: the `netcfg`
+verbs, and the TCP device address. Read from `sdk/go/cmd/tfwctl` (`netcfg.go`,
+`tcp.go`, `main.go`). The whole `tfwctl` reference, its global flags and every
+other verb, is [`../host-sdk/cli.md`](../host-sdk/cli.md).
 
 See [`user.md`](user.md) for the task walkthrough, [`api.md`](api.md) for the
 block's layout.
@@ -36,8 +37,8 @@ and writes nothing (#233). On the element tier the operator key is
 provisioned first, and `netcfg set --serial <device serial hex>
 --operator-key <key.pem>` opens that session with the exchange `tfwctl auth`
 makes before it writes; without the two flags a 17 is reported naming
-`--operator-key` (the network peer-binding ADR, `adr-network-peer-binding.md`,
-option B, owner ruling 130).
+`--operator-key` ([network peer-binding ADR](adr-network-peer-binding.md)).
+`--serial` without `--operator-key`, or the reverse, is refused.
 
 ## The TCP device address
 
@@ -54,8 +55,10 @@ the connection. An empty host (`tcp://:7020`) listens on every address.
 | `-baud`, `-boot-wait` | not used: there is no serial port to open |
 
 Only the allow-listed commands are answered over TCP: `caps`, `app`, `attest`,
-`attest-cert`, `attest-csr` and OTA staging (`ota-stage` without `--activate`,
-`ota-status`). Every other verb, `auth` and `ota-activate` among them, gets
+`attest-cert`, `attest-csr`, `ota-stage` (with or without `--activate`),
+`ota-status`, `ota-activate` and `ota-confirm`. `ota-stage --activate`,
+`ota-activate` and `ota-confirm` send their `OTA_AUTH` signature on the same connection, and the authorization holds only
+on that connection. Every other verb, `auth` and `ota-info` among them, gets
 unknown command; use serial for those ([api.md](api.md)).
 
 ```sh

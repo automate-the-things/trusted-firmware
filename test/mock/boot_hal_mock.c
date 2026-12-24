@@ -6,6 +6,100 @@
 
 #include "boot_hal_mock.h"
 #include "boot_hal.h"
+#include "hal/esp32/l0_gate.h"
+
+/* The ESP32 layer 0's tfw_floor partition: copy A, copy B. */
+static uint8_t  floor_part[2][TFW_BOOT_MOCK_FLOOR_SECTOR];
+static int      floor_absent;
+static unsigned floor_tear = UINT_MAX;
+static uint8_t  floor_flip;
+static unsigned floor_writes[2];
+static unsigned floor_read_fails; /* armed: fail this many reads after the next write */
+static unsigned floor_reads_failing;
+
+static void floor_reset(void)
+{
+    memset(floor_part, 0xFF, sizeof floor_part);
+    floor_absent    = 0;
+    floor_tear      = UINT_MAX;
+    floor_flip      = 0u;
+    floor_writes[0] = floor_writes[1] = 0u;
+    floor_read_fails    = 0u;
+    floor_reads_failing = 0u;
+}
+
+uint8_t *tfw_boot_mock_floor_copy(uint8_t copy)
+{
+    return floor_part[copy & 1u];
+}
+
+void tfw_boot_mock_floor_absent(int absent)
+{
+    floor_absent = absent;
+}
+
+void tfw_boot_mock_floor_tear(unsigned bytes)
+{
+    floor_tear = bytes;
+}
+
+void tfw_boot_mock_floor_flip(uint8_t mask)
+{
+    floor_flip = mask;
+}
+
+void tfw_boot_mock_floor_read_fail(unsigned reads)
+{
+    floor_read_fails = reads;
+}
+
+unsigned tfw_boot_mock_floor_writes(uint8_t copy)
+{
+    return floor_writes[copy & 1u];
+}
+
+tfw_status_t tfw_l0_floor_read(uint8_t a[TFW_L0_FLOOR_LEN], uint8_t b[TFW_L0_FLOOR_LEN])
+{
+    if (floor_absent) {
+        return TFW_ERR_CRC;
+    }
+    if (floor_reads_failing != 0u) {
+        floor_reads_failing--;
+        return TFW_ERR_INTERNAL;
+    }
+    memcpy(a, floor_part[0], TFW_L0_FLOOR_LEN);
+    memcpy(b, floor_part[1], TFW_L0_FLOOR_LEN);
+    return TFW_OK;
+}
+
+tfw_status_t tfw_l0_floor_write(uint8_t copy, const uint8_t rec[TFW_L0_FLOOR_LEN])
+{
+    unsigned n = TFW_L0_FLOOR_LEN;
+
+    if (floor_absent) {
+        return TFW_ERR_CRC;
+    }
+    if (copy > 1u) {
+        return TFW_ERR_RANGE;
+    }
+    floor_writes[copy]++;
+    memset(floor_part[copy], 0xFF, sizeof floor_part[copy]);
+    if (floor_tear < n) {
+        n = floor_tear;
+    }
+    memcpy(floor_part[copy], rec, n);
+    if (floor_flip != 0u) {
+        floor_part[copy][1] ^= floor_flip;
+        floor_flip = 0u;
+    }
+    if (floor_tear != UINT_MAX) {
+        floor_tear = UINT_MAX;
+        return TFW_ERR_INTERNAL;
+    }
+    floor_reads_failing = floor_read_fails;
+    floor_read_fails    = 0u;
+    return TFW_OK;
+}
 
 /* The 328P's page size, because the host build is configured for that board and
  * a mock that invented its own would let an address bug pass every test. */
@@ -70,6 +164,7 @@ void tfw_boot_mock_reset(void)
     rx_idle_hook = 0;
     cause = TFW_RESET_UNKNOWN;
     page_size = MOCK_PAGE;
+    floor_reset();
 }
 
 uint8_t *tfw_boot_mock_flash(void)     { return flash; }

@@ -5,7 +5,8 @@
  *
  * As there, no address is written here: mk/arch/cortex-m.mk passes every one
  * from the board's profile.mk (boards/frdm-imx95-m7/profile.mk holds the TCM
- * map, at the M7's addresses, and the addresses the A55 side sees it at). The
+ * map, at the M7's addresses; the A55's addresses are in
+ * docs/imx95/engineering.md section 9.1, Memory map). The
  * code region is the ITCM and .data, .bss, the stack and the handoff block are
  * the DTCM; a loader writes both, so the layout for flash in image.ld, with
  * .data's initial values after the code, holds here as well.
@@ -28,7 +29,8 @@ ASSERT((__tfw_text_base & 0x1FF) == 0, "the vector table needs a 512-byte aligne
  * because a section placed from here, after that script's last section, would
  * take an address below ld's location counter, which GNU ld warns of on every
  * link ("dot moved backwards"). Only the application links rsc_table.c
- * (src/hal/cortex-m/imx95/), so a tfw-boot image has no table. */
+ * (src/hal/cortex-m/imx95/); no tfw-boot is built for this board (AHAB
+ * alone, #1440 slice 8). */
 ASSERT(SIZEOF(.resource_table) == 0 || SIZEOF(.resource_table) >= 16,
        "the resource table is shorter than its 16-byte header")
 ASSERT(SIZEOF(.resource_table) == 0 || (ADDR(.resource_table) & 3) == 0,

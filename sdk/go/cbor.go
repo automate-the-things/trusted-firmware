@@ -23,6 +23,11 @@ const cborMaxDepth = 8
 
 type cborReader struct {
 	b []byte
+	// unordered records a map read so far whose keys are not in ascending
+	// order. Core-deterministic CBOR sorts unsigned keys ascending (RFC 8949
+	// §4.2.1), and the version-3 encoder writes them so; the version-3 path
+	// refuses a set that sets it, and versions 1 and 2 are read as before.
+	unordered bool
 }
 
 // cborDecode decodes exactly one item from b, refusing trailing bytes.
@@ -88,6 +93,32 @@ func (r *cborReader) count(arg uint64) (int, error) {
 	return int(arg), nil // #nosec G115 -- arg is at most len(r.b): the check above bounds it
 }
 
+// keyOrder notes whether key, the i-th of its map, follows prev, the one
+// before it, in ascending order, and makes key the new prev.
+func (r *cborReader) keyOrder(i int, key uint64, prev *uint64) {
+	if i > 0 && key <= *prev {
+		r.unordered = true
+	}
+	*prev = key
+}
+
+// cborDecodeOrdered is cborDecode that also refuses a map whose keys are not
+// in ascending order: the version-3 path's decoder.
+func cborDecodeOrdered(b []byte) (any, error) {
+	r := cborReader{b: b}
+	v, err := r.item(0)
+	if err != nil {
+		return nil, err
+	}
+	if len(r.b) != 0 {
+		return nil, fmt.Errorf("%d trailing bytes after the item", len(r.b))
+	}
+	if r.unordered {
+		return nil, fmt.Errorf("map keys are not in ascending order (RFC 8949 §4.2.1)")
+	}
+	return v, nil
+}
+
 func (r *cborReader) item(depth int) (any, error) {
 	if depth > cborMaxDepth {
 		return nil, fmt.Errorf("nested deeper than %d", cborMaxDepth)
@@ -133,7 +164,8 @@ func (r *cborReader) item(depth int) (any, error) {
 			return nil, err
 		}
 		m := make(map[uint64]any, n)
-		for range n {
+		var prev uint64
+		for i := range n {
 			k, err := r.item(depth + 1)
 			if err != nil {
 				return nil, err
@@ -145,6 +177,7 @@ func (r *cborReader) item(depth int) (any, error) {
 			if _, dup := m[key]; dup {
 				return nil, fmt.Errorf("map key %d appears twice", key)
 			}
+			r.keyOrder(i, key, &prev)
 			v, err := r.item(depth + 1)
 			if err != nil {
 				return nil, err

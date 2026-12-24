@@ -193,5 +193,59 @@ class CommandLine(unittest.TestCase):
             self.assertIn("missing.hex", err)
 
 
+class SplitSet(unittest.TestCase):
+    """--part: make bench-flash's split of a set into its parts (review of
+    #1727): one read, every record in a part's region, each part at its base,
+    no region reaching a kept-out range or sharing a sector beyond itself."""
+
+    PARTS = [("low", 0x000, 0x100), ("high", 0x100, 0x100)]
+
+    def test_each_part_is_its_own_image(self):
+        low, high = fwhash.split_set(FIXED_HEX, self.PARTS)
+        self.assertEqual(low, bytes(range(16)))
+        self.assertEqual(high, bytes(i ^ 0x5A for i in range(0x20)))
+
+    def refused(self, why, text=FIXED_HEX, parts=None, **kw):
+        with self.assertRaisesRegex(fwhash.HexError, why):
+            fwhash.split_set(text, self.PARTS if parts is None else parts, **kw)
+
+    def test_a_record_outside_every_region_is_refused(self):
+        self.refused("a record names the byte at 0x00000100, outside the set's regions",
+                     parts=[("low", 0x000, 0x100)])
+
+    def test_a_missing_part_is_refused(self):
+        self.refused("no top part at 0x00000200", parts=self.PARTS + [("top", 0x200, 0x100)])
+
+    def test_a_part_off_its_base_is_refused(self):
+        self.refused("the high part starts at 0x00000100, not at its region's base 0x00000080",
+                     parts=[("low", 0x000, 0x80), ("high", 0x080, 0x180)])
+
+    def test_a_region_reaching_a_kept_out_range_is_refused(self):
+        self.refused(r"the high region \[0x00000100, 0x00000200\) reaches the kept-out",
+                     keep_out=[(0x1F0, 0x10)])
+
+    def test_a_region_not_whole_sectors_is_refused(self):
+        self.refused("is not whole 512-byte sectors", sector=0x200)
+        fwhash.split_set(FIXED_HEX, self.PARTS, sector=0x100)
+
+    def test_overlapping_regions_are_refused(self):
+        self.refused("the low and high regions overlap", parts=[("low", 0x000, 0x180), ("high", 0x100, 0x100)])
+
+    def test_the_command_writes_no_part_of_a_refused_set(self):
+        with tempfile.TemporaryDirectory() as d:
+            hexfile = os.path.join(d, "set.hex")
+            with open(hexfile, "w", encoding="ascii") as f:
+                f.write(FIXED_HEX)
+            low, high = os.path.join(d, "low.bin"), os.path.join(d, "high.bin")
+            args = ["--part", f"low:0:256:{low}", "--part", f"high:0x100:256:{high}", hexfile]
+            with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(fwhash.main(["--keep-out", "0x1F0:16"] + args), 1)
+            self.assertFalse(os.path.exists(low) or os.path.exists(high))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(fwhash.main(args), 0)
+            with open(high, "rb") as f:
+                self.assertEqual(f.read(), bytes(i ^ 0x5A for i in range(0x20)))
+
+
 if __name__ == "__main__":
     unittest.main()

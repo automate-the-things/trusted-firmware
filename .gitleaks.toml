@@ -1,0 +1,12 @@
+# gitleaks (CI's diff scan, ci-template v1.80): the default rules, and one
+# path allowed. The development-only layer 0 image key (row #48 plan slice 0,
+# test/testdata/keys/README.md) is public by being in this repository and is
+# refused by every production build. It is the only private key committed;
+# the entry names that one file by its full path and nothing wider.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "the development-only ESP32 layer 0 image key (row #48 slice 0)"
+paths = ['''^test/testdata/keys/DEVELOPMENT-ONLY-esp32-l0-image-key-p256\.pem$''']

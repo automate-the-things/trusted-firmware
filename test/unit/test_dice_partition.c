@@ -1,667 +1,582 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The TF-M DICE partition (#608 slice 3) on host: tfw_dice_partition_start's
- * derivation, tfw_dice_dispatch's vector checks, and the non-secure client
- * (src/tz/tz_s_client.c) end to end over this suite's psa_call, which hands
- * the vectors to the dispatcher as TF-M's SPM hands them to the partition's
- * SFN (src/tz/tfm/tfw_dice_partition.c): sizes from the vectors, reads and
- * writes by copy, each out length set to the bytes written.
+ * The DICE partition's PSA service (#608 slice 4) on host, through the PSA
+ * service fake (test/mock/psa/service.h): each message goes in as a client's
+ * psa_call would hand it over, tfw_dice_partition_serve takes it with
+ * psa_get and answers it with psa_reply, and the fake records every byte the
+ * partition writes.
  *
- * The references are computed here from the UDS and the measurement:
- * CDI = HMAC-SHA256(UDS, measurement), the alias key from
- * HMAC-SHA256(CDI, TFW_DICE_ALIAS_LABEL), the UEID the first
- * TFW_ATTEST_ID_LEN bytes of HMAC-SHA256(UDS, TFW_DICE_UEID_LABEL), and the
- * DeviceID key SEED_PUB (test_soft_id_p256's point for UDS 00..1F).
+ * Each message type answers what the DICE core (over the soft provider)
+ * answers for the same input. A wrong in-vector count or size, or an
+ * out-vector past the listed ones, is refused with nothing written; an
+ * out-vector too small is refused with nothing written; every other type
+ * value is refused with nothing written (the plan's signing-oracle guard).
  */
+#include <limits.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 #include "unity.h"
 #include "uECC.h"
 #include "tfw/crypto.h"
+#include "tfw/hal.h"
 #include "tfw/protocol.h"
-#include "tfw/tz_s_api.h"
-#include "psa/client.h"
-#include "psa_manifest/sid.h"
 #include "sha256.h"
 #include "deviceid_p256.h"
-#include "handoff.h"
-#include "id.h"
-#include "../../src/caps/attest.h"
-#include "../../src/tz/dice_service.h"
-#include "../../src/tz/dice_partition.h"
+#include "psa/service.h"
+#include "tfw/dice_psa.h"
+#include "../../src/core/app_runner.h"
+#include "../../src/core/handoff.h"
+#include "../../src/core/platform_id.h"
+#include "../../src/tz/dice_core.h"
+#include "../../src/tz/dice_crypto.h"
+#include "../../src/tz/tfm/dice_partition.h"
 
 static uint8_t UDS[32];
-static uint8_t MEAS[32];
+static uint8_t CDI[32];
+static uint8_t UEID[TFW_ATTEST_ID_LEN];
+static uint8_t FW_HASH[32];
 static uint8_t NONCE[32];
 static uint8_t DIGEST[32];
 
-static const uint8_t SEED_PUB[64] = {
-    0xC4,0x57,0x5D,0x64,0xA4,0xD8,0x9A,0x2A,0x53,0x2B,0x03,0x82,0xF3,0xA0,0x02,0xA2,
-    0xB7,0x8D,0x4E,0xCB,0xC1,0x70,0x50,0x7E,0xDE,0x97,0x91,0xEB,0xFC,0xC9,0x7F,0x0E,
-    0x55,0x4D,0xFC,0xFD,0x69,0x4E,0x65,0x91,0x04,0xB0,0xDE,0xEE,0xAC,0xCE,0x0C,0x47,
-    0x00,0x2A,0x51,0x6E,0xA8,0xE5,0xF0,0xCE,0x96,0x22,0x0E,0x84,0x1C,0xC7,0x5C,0xA6
-};
+#define BOOT   0x01020304u
+#define UPTIME 0x0A0B0C0Du
 
-/* ---- the environment alias.c and the soft identity link against --------- */
+/* ---- the partition's own counter and clock --------------------------------- */
 
-uint8_t tfw_boot_handoff_device_seed(uint8_t out[32])
+uint32_t tfw_dice_partition_boot(void) { return BOOT; }
+uint32_t tfw_dice_partition_uptime_ms(void) { return UPTIME; }
+
+/* The partition's init status, as each case sets it (setUp: no inputs). */
+static tfw_status_t s_init_status;
+tfw_status_t tfw_dice_partition_init_status(void) { return s_init_status; }
+
+/* ---- alias.c's, attest.c's and csr.c's environment: not reached ------------- */
+
+tfw_status_t tfw_crypto_pubkey(uint8_t out[64])
 {
-    tfw_hmac_sha256(UDS, 32u, (const uint8_t *)TFW_DEVICEID_LABEL,
-                    TFW_DEVICEID_LABEL_LEN, out);
-    return 1u;
+    (void)out;
+    return TFW_ERR_UNSUPPORTED;
 }
-
-tfw_status_t tfw_crypto_pubkey(uint8_t out[64]) { return tfw_soft_id_pubkey(out); }
 tfw_status_t tfw_crypto_sign(const uint8_t digest[32], uint8_t sig[64], uint8_t *alg)
 {
-    return tfw_soft_id_sign(UDS, digest, sig, alg);
+    (void)digest;
+    (void)sig;
+    (void)alg;
+    return TFW_ERR_UNSUPPORTED;
 }
+tfw_status_t tfw_crypto_sha256(const uint8_t *data, uint16_t len, uint8_t out[TFW_SHA256_LEN])
+{
+    tfw_sha256(data, len, out);
+    return TFW_OK;
+}
+tfw_status_t tfw_crypto_counter(uint8_t idx, uint32_t *out)
+{
+    (void)idx;
+    *out = 0u;
+    return TFW_OK;
+}
+tfw_ms_t tfw_hal_millis(void) { return 0u; }
 tfw_crypto_tier_t tfw_crypto_tier(void) { return TFW_CRYPTO_SOFTWARE; }
-void tfw_attest_measurement(uint8_t out[TFW_SHA256_LEN]) { memcpy(out, MEAS, 32u); }
-const uint8_t *tfw_attest_device_id(void) { return UDS; }
-
-/* ---- the SPM's side of psa_call ------------------------------------------ */
-
-typedef struct {
-    const psa_invec *in;
-    size_t           in_len;
-    psa_outvec      *out;
-    size_t           written[TFW_DICE_IOVEC];
-    unsigned         writes;
-} call_t;
-
-static size_t call_read(void *ctx, uint32_t vec, void *buf, size_t len)
+const uint8_t *tfw_platform_id_serial(void) { return UEID; }
+const uint8_t *tfw_boot_handoff_measurement(void) { return FW_HASH; }
+const uint8_t *tfw_boot_handoff_fw_hash(void) { return FW_HASH; }
+tfw_status_t tfw_app_runner_evidence(uint8_t out[TFW_APP_EVIDENCE_LEN])
 {
-    call_t *c = ctx;
-    size_t  n = c->in[vec].len < len ? c->in[vec].len : len;
-
-    memcpy(buf, c->in[vec].base, n);
-    return n;
+    (void)out;
+    return TFW_ERR_UNSUPPORTED;
 }
 
-static void call_write(void *ctx, uint32_t vec, const void *buf, size_t len)
-{
-    call_t *c = ctx;
+/* ---- helpers ---------------------------------------------------------------- */
 
-    /* The SPM refuses a write past the client's vector. */
-    TEST_ASSERT_TRUE(len <= c->out[vec].len - c->written[vec]);
-    memcpy((uint8_t *)c->out[vec].base + c->written[vec], buf, len);
-    c->written[vec] += len;
-    c->writes++;
+static void init_core(void)
+{
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_init(&tfw_dice_crypto_soft, &in));
 }
 
-static unsigned     s_calls;
-static psa_status_t s_framework_error; /* nonzero: psa_call answers it */
-static int          s_lie_vec = -1;     /* >= 0: psa_call reports s_lie_len */
-static size_t       s_lie_len;          /* as that out-vector's length */
+/* A well-formed message of each type, its vectors at the listed sizes. */
+static uint8_t s_cert_win[TFW_DICE_PSA_ALIAS_CERT_IN1];
 
-psa_status_t psa_call(psa_handle_t handle, int32_t type,
-                      const psa_invec *in_vec, size_t in_len,
-                      psa_outvec *out_vec, size_t out_len)
+static psa_fake_msg_t good(int32_t type)
 {
-    call_t         c;
-    tfw_dice_msg_t m;
-    tfw_status_t   st;
+    psa_fake_msg_t m;
 
-    s_calls++;
-    if (s_framework_error != PSA_SUCCESS) {
-        return s_framework_error;
-    }
-    TEST_ASSERT_EQUAL_INT32((psa_handle_t)TFW_DICE_SERVICE_HANDLE, handle);
-    TEST_ASSERT_TRUE(in_len <= TFW_DICE_IOVEC && out_len <= TFW_DICE_IOVEC);
-    memset(&c, 0, sizeof c);
     memset(&m, 0, sizeof m);
-    c.in = in_vec;
-    c.in_len = in_len;
-    c.out = out_vec;
-    for (size_t i = 0u; i < in_len; i++) { m.in_size[i] = in_vec[i].len; }
-    for (size_t i = 0u; i < out_len; i++) { m.out_size[i] = out_vec[i].len; }
-    m.read = call_read;
-    m.write = call_write;
-    m.ctx = &c;
-    st = tfw_dice_dispatch(type, &m);
-    for (size_t i = 0u; i < out_len; i++) { out_vec[i].len = c.written[i]; }
-    if (s_lie_vec >= 0 && (size_t)s_lie_vec < out_len) {
-        out_vec[s_lie_vec].len = s_lie_len;
+    m.type = type;
+    switch (type) {
+    case TFW_DICE_PSA_DEVICEID_PUB:
+        m.out_size[0] = TFW_DICE_PSA_DEVICEID_PUB_OUT0;
+        break;
+    case TFW_DICE_PSA_ALIAS_PUB:
+        m.out_size[0] = TFW_DICE_PSA_ALIAS_PUB_OUT0;
+        break;
+    case TFW_DICE_PSA_ALIAS_SIGN:
+        m.in[0]       = DIGEST;
+        m.in_size[0]  = TFW_DICE_PSA_ALIAS_SIGN_IN0;
+        m.out_size[0] = TFW_DICE_PSA_ALIAS_SIGN_OUT0;
+        break;
+    case TFW_DICE_PSA_ALIAS_CERT:
+        m.in[0]       = NONCE;
+        m.in_size[0]  = TFW_DICE_PSA_ALIAS_CERT_IN0;
+        m.in[1]       = s_cert_win;
+        m.in_size[1]  = TFW_DICE_PSA_ALIAS_CERT_IN1;
+        m.out_size[0] = TFW_DICE_PSA_ALIAS_CERT_OUT0;
+        m.out_size[1] = s_cert_win[2];
+        break;
+    case TFW_DICE_PSA_ATTEST:
+        m.in[0]       = NONCE;
+        m.in_size[0]  = TFW_DICE_PSA_ATTEST_IN0;
+        m.out_size[0] = TFW_DICE_PSA_ATTEST_OUT0;
+        break;
+    case TFW_DICE_PSA_CSR:
+        m.in[0]       = NONCE;
+        m.in_size[0]  = TFW_DICE_PSA_CSR_IN0;
+        m.out_size[0] = TFW_DICE_PSA_CSR_OUT0;
+        break;
+    default:
+        TEST_FAIL_MESSAGE("no such type");
     }
-    return (psa_status_t)st;
+    return m;
 }
 
-/* ---- helpers ------------------------------------------------------------- */
+static const int32_t TYPES[] = {
+    TFW_DICE_PSA_DEVICEID_PUB, TFW_DICE_PSA_ALIAS_PUB, TFW_DICE_PSA_ALIAS_SIGN,
+    TFW_DICE_PSA_ALIAS_CERT,   TFW_DICE_PSA_ATTEST,    TFW_DICE_PSA_CSR,
+};
+#define N_TYPES (sizeof TYPES / sizeof TYPES[0])
 
-static void cdi_ref(uint8_t out[32])
+/* Posts m, serves it once, and returns the one reply's status. */
+static psa_status_t call(const psa_fake_msg_t *m)
 {
-    tfw_hmac_sha256(UDS, 32u, MEAS, 32u, out);
+    psa_status_t st = 0x7777;
+
+    psa_fake_post(m);
+    tfw_dice_partition_serve(1u);
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fake_replies(&st));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_violations());
+    return st;
 }
 
-static void alias_pub_ref(uint8_t out[64])
+static void refused(const psa_fake_msg_t *m, psa_status_t want)
 {
-    uint8_t cdi[32], seed[32];
+    char what[48];
 
-    cdi_ref(cdi);
-    tfw_hmac_sha256(cdi, 32u, (const uint8_t *)TFW_DICE_ALIAS_LABEL,
-                    TFW_DICE_ALIAS_LABEL_LEN, seed);
-    TEST_ASSERT_TRUE(tfw_deviceid_p256_public(seed, out));
+    snprintf(what, sizeof what, "type %ld", (long)m->type);
+    TEST_ASSERT_EQUAL_INT_MESSAGE(want, call(m), what);
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(0u, psa_fake_writes(), what);
 }
 
-static void ueid_ref(uint8_t out[32])
+static void written(uint32_t idx, const uint8_t *want, size_t n)
 {
-    tfw_hmac_sha256(UDS, 32u, (const uint8_t *)TFW_DICE_UEID_LABEL,
-                    TFW_DICE_UEID_LABEL_LEN, out);
-}
+    size_t         len;
+    const uint8_t *w = psa_fake_written(idx, &len);
 
-/* The whole alias certificate for NONCE through the client, page by page. */
-static uint32_t client_cert(uint8_t *buf, size_t cap, size_t page)
-{
-    uint32_t off = 0u, total = 0u;
-    size_t   got;
-
-    do {
-        got = 0u;
-        TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_cert(NONCE, off, buf + off,
-                                                        page, &got, &total));
-        TEST_ASSERT_TRUE(got > 0u && got <= page && total <= cap);
-        off += (uint32_t)got;
-    } while (off < total);
-    return total;
-}
-
-/* The same certificate from the service directly. */
-static uint32_t service_cert(uint8_t *buf, uint32_t cap)
-{
-    tfw_dice_cert_page_t r;
-    uint32_t             off = 0u;
-
-    do {
-        memcpy(r.nonce, NONCE, sizeof r.nonce);
-        r.off = off;
-        r.out = buf + off;
-        r.cap = 255u;
-        TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_alias_cert(&r));
-        TEST_ASSERT_TRUE(r.total <= cap);
-        off += r.got;
-    } while (off < r.total);
-    return r.total;
-}
-
-static int contains(const uint8_t *hay, size_t n, const uint8_t *needle,
-                    size_t len)
-{
-    for (size_t i = 0u; i + len <= n; i++) {
-        if (memcmp(hay + i, needle, len) == 0) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* A direct dispatch over in-vectors in0/in1 (NULL for none) and out-vectors of
- * the given sizes, preset to 0xEE; the call's record is left in s_call. */
-static call_t     s_call;
-static psa_invec  s_in[2];
-static psa_outvec s_out[2];
-static uint8_t    s_out0[300], s_out1[8];
-static size_t   (*s_read)(void *, uint32_t, void *, size_t) = call_read;
-static int        s_extra_in = -1; /* >= 0: that in-vector's size is 1 */
-static int        s_extra_out = -1; /* >= 0: that out-vector's size is 1 */
-
-static tfw_status_t dispatch(int32_t op, const void *in0, size_t len0,
-                             const void *in1, size_t len1,
-                             size_t out0, size_t out1)
-{
-    tfw_dice_msg_t m;
-
-    memset(&s_call, 0, sizeof s_call);
-    memset(&m, 0, sizeof m);
-    memset(s_out0, 0xEE, sizeof s_out0);
-    memset(s_out1, 0xEE, sizeof s_out1);
-    s_in[0].base = in0;
-    s_in[0].len = in0 != NULL ? len0 : 0u;
-    s_in[1].base = in1;
-    s_in[1].len = in1 != NULL ? len1 : 0u;
-    s_out[0].base = s_out0;
-    s_out[0].len = out0;
-    s_out[1].base = s_out1;
-    s_out[1].len = out1;
-    s_call.in = s_in;
-    s_call.in_len = 2u;
-    s_call.out = s_out;
-    m.in_size[0] = s_in[0].len;
-    m.in_size[1] = s_in[1].len;
-    if (s_extra_in >= 0) {
-        m.in_size[s_extra_in] = 1u;
-    }
-    m.out_size[0] = out0;
-    m.out_size[1] = out1;
-    if (s_extra_out >= 0) {
-        m.out_size[s_extra_out] = 1u;
-    }
-    m.read = s_read;
-    m.write = call_write;
-    m.ctx = &s_call;
-    return tfw_dice_dispatch(op, &m);
-}
-
-static void assert_nothing_written(void)
-{
-    TEST_ASSERT_EQUAL_UINT(0u, s_call.writes);
-    TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, s_out0, sizeof s_out0);
-    TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, s_out1, sizeof s_out1);
+    TEST_ASSERT_EQUAL_UINT(n, len);
+    TEST_ASSERT_EQUAL_MEMORY(want, w, n);
 }
 
 void setUp(void)
 {
-    for (uint8_t i = 0u; i < sizeof UDS; i++) { UDS[i] = i; }
-    memset(MEAS, 0x27, sizeof MEAS);
-    for (uint8_t i = 0u; i < sizeof NONCE; i++) { NONCE[i] = (uint8_t)(0xA0u + i); }
-    tfw_sha256((const uint8_t *)"dice-608", 8u, DIGEST);
-    s_calls = 0u;
-    s_framework_error = PSA_SUCCESS;
-    s_lie_vec = -1;
-    s_read = call_read;
-    s_extra_in = -1;
-    s_extra_out = -1;
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_partition_start(UDS, MEAS, TFW_CRYPTO_SOFTWARE));
+    size_t i;
+
+    for (i = 0u; i < 32u; i++) {
+        UDS[i]     = (uint8_t)i;
+        CDI[i]     = (uint8_t)(0x40u + i);
+        FW_HASH[i] = (uint8_t)(0x80u + i);
+        NONCE[i]   = (uint8_t)(0xA0u + i);
+        DIGEST[i]  = (uint8_t)(0xC0u + i);
+    }
+    for (i = 0u; i < TFW_ATTEST_ID_LEN; i++) {
+        UEID[i] = (uint8_t)(0x10u + i);
+    }
+    s_cert_win[0] = 0u;
+    s_cert_win[1] = 0u;
+    s_cert_win[2] = TFW_DICE_PSA_PAGE_MAX;
+    psa_fake_service_reset();
+    tfw_dice_core_clear();
+    s_init_status = TFW_ERR_NOT_PROVISIONED;
+}
+void tearDown(void) { tfw_dice_core_clear(); }
+
+/* ---- the shared header ------------------------------------------------------ */
+
+/* The header the non-secure client includes holds plain numbers; they are the
+ * core's sizes. */
+void test_header_sizes_are_the_cores(void)
+{
+    TEST_ASSERT_EQUAL_UINT(TFW_DICE_KEY_LEN, TFW_DICE_PSA_DEVICEID_PUB_OUT0);
+    TEST_ASSERT_EQUAL_UINT(TFW_DICE_KEY_LEN, TFW_DICE_PSA_ALIAS_PUB_OUT0);
+    TEST_ASSERT_EQUAL_UINT(TFW_DICE_DIGEST_LEN, TFW_DICE_PSA_ALIAS_SIGN_IN0);
+    TEST_ASSERT_EQUAL_UINT(TFW_DICE_SIG_LEN, TFW_DICE_PSA_ALIAS_SIGN_OUT0);
+    TEST_ASSERT_EQUAL_UINT(TFW_DICE_NONCE_LEN, TFW_DICE_PSA_ALIAS_CERT_IN0);
+    TEST_ASSERT_EQUAL_UINT(TFW_DICE_PAGE_MAX, TFW_DICE_PSA_PAGE_MAX);
+    TEST_ASSERT_EQUAL_UINT(TFW_ATTEST_NONCE_LEN, TFW_DICE_PSA_ATTEST_IN0);
+    TEST_ASSERT_EQUAL_UINT(TFW_ATTEST_LEN, TFW_DICE_PSA_ATTEST_OUT0);
+    TEST_ASSERT_EQUAL_UINT(TFW_DICE_NONCE_LEN, TFW_DICE_PSA_CSR_IN0);
+    TEST_ASSERT_EQUAL_UINT(TFW_DICE_SIG_LEN, TFW_DICE_PSA_CSR_OUT0);
 }
 
-void tearDown(void)
+/* ---- the fake itself -------------------------------------------------------- */
+
+void test_fake_hands_over_one_message_and_records_writes_and_reply(void)
 {
-    tfw_dice_service_clear();
-}
+    static const uint8_t in0[3] = { 1u, 2u, 3u };
+    psa_fake_msg_t m;
+    psa_msg_t      msg;
+    uint8_t        buf[8];
+    psa_status_t   st;
 
-/* ---- start: the DICE layer 0 derivation ---------------------------------- */
-
-static void test_deviceid_pub_is_the_uds_deviceid(void)
-{
-    uint8_t got[64];
-
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_deviceid_pub(got));
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(SEED_PUB, got, 64);
-}
-
-static void test_alias_pub_is_from_the_cdi_of_uds_and_measurement(void)
-{
-    uint8_t got[64], ref[64];
-
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_pub(got));
-    alias_pub_ref(ref);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, got, 64);
-}
-
-static void test_another_measurement_moves_the_alias_key_only(void)
-{
-    uint8_t dev0[64], alias0[64], dev1[64], alias1[64], ref[64];
-
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_deviceid_pub(dev0));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_pub(alias0));
-    MEAS[31] ^= 1u;
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_partition_start(UDS, MEAS, TFW_CRYPTO_SOFTWARE));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_deviceid_pub(dev1));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_pub(alias1));
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(dev0, dev1, 64);
-    TEST_ASSERT_NOT_EQUAL(0, memcmp(alias0, alias1, 64));
-    alias_pub_ref(ref);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, alias1, 64);
-}
-
-static void test_alias_cert_carries_the_ueid_measurement_and_alias_pub(void)
-{
-    static uint8_t got[1024];
-    uint8_t        ueid[32], alias[64];
-    uint32_t       n = client_cert(got, sizeof got, 255u);
-
-    ueid_ref(ueid);
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_pub(alias));
-    TEST_ASSERT_TRUE(contains(got, n, ueid, TFW_ATTEST_ID_LEN));
-    TEST_ASSERT_TRUE(contains(got, n, MEAS, 32u));
-    TEST_ASSERT_TRUE(contains(got, n, alias, 32u));
-    TEST_ASSERT_TRUE(contains(got, n, alias + 32, 32u));
-}
-
-static void test_start_keeps_no_secret_in_any_answer(void)
-{
-    static uint8_t got[1024];
-    uint8_t        cdi[32], sig[64];
-    uint32_t       n = client_cert(got, sizeof got, 255u);
-
-    cdi_ref(cdi);
-    TEST_ASSERT_FALSE(contains(got, n, cdi, 32u));
-    TEST_ASSERT_FALSE(contains(got, n, UDS, 32u));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_sign(DIGEST, sig));
-    TEST_ASSERT_FALSE(contains(sig, sizeof sig, cdi, 32u));
-}
-
-/* ---- the client over psa_call: same bytes as the service ----------------- */
-
-static void test_start_tier_is_the_certificate_tier(void)
-{
-    static uint8_t sw[1024], se[1024];
-    uint8_t        alias0[64], alias1[64];
-    uint32_t       n_sw = client_cert(sw, sizeof sw, 255u);
-    uint32_t       n_se;
-
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_pub(alias0));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_partition_start(UDS, MEAS, TFW_CRYPTO_SECURE_ELEMENT));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_pub(alias1));
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(alias0, alias1, 64);
-    n_se = client_cert(se, sizeof se, 255u);
-    TEST_ASSERT_FALSE(n_se == n_sw && memcmp(sw, se, n_sw) == 0);
-}
-
-static void test_client_cert_is_the_service_cert_at_any_page_size(void)
-{
-    static uint8_t ref[1024], got[1024];
-    uint32_t       n = service_cert(ref, sizeof ref);
-
-    TEST_ASSERT_EQUAL_UINT32(n, client_cert(got, sizeof got, 255u));
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, got, n);
-    memset(got, 0, sizeof got);
-    TEST_ASSERT_EQUAL_UINT32(n, client_cert(got, sizeof got, 17u));
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, got, n);
-    /* A buffer past the page limit still gets one page at most. */
-    memset(got, 0, sizeof got);
-    TEST_ASSERT_EQUAL_UINT32(n, client_cert(got, sizeof got, 1000u));
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(ref, got, n);
-}
-
-static void test_client_sign_verifies_under_the_alias_pub_only(void)
-{
-    uint8_t alias[64], dev[64], sig[64];
-
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_pub(alias));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_deviceid_pub(dev));
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_s_dice_alias_sign(DIGEST, sig));
-    TEST_ASSERT_TRUE(uECC_verify(alias, DIGEST, 32u, sig, uECC_secp256r1()));
-    TEST_ASSERT_FALSE(uECC_verify(dev, DIGEST, 32u, sig, uECC_secp256r1()));
-}
-
-static void test_client_offset_past_the_end_is_range(void)
-{
-    uint8_t  page[255];
-    size_t   got = 7u;
-    uint32_t total = 0xEEEEEEEEu;
-
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_s_dice_alias_cert(NONCE, 70000u, page,
-                                                           sizeof page, &got, &total));
-    TEST_ASSERT_EQUAL_size_t(7u, got);
-    TEST_ASSERT_EQUAL_HEX32(0xEEEEEEEEu, total);
-}
-
-static void test_client_null_arguments_are_refused_without_a_call(void)
-{
-    uint8_t  buf[255];
-    size_t   got;
-    uint32_t total;
-
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_s_dice_deviceid_pub(NULL));
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_s_dice_alias_pub(NULL));
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_s_dice_alias_sign(NULL, buf));
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_s_dice_alias_sign(DIGEST, NULL));
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_s_dice_alias_cert(NULL, 0u, buf, 255u, &got, &total));
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_s_dice_alias_cert(NONCE, 0u, NULL, 255u, &got, &total));
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_s_dice_alias_cert(NONCE, 0u, buf, 255u, NULL, &total));
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_s_dice_alias_cert(NONCE, 0u, buf, 255u, &got, NULL));
-    TEST_ASSERT_EQUAL_UINT(0u, s_calls);
-}
-
-/* An answer whose out-vector length is not the operation's is the
- * framework's fault, not a result: the client refuses it. */
-static void test_client_refuses_an_answer_of_the_wrong_length(void)
-{
-    uint8_t  buf[255], key[64];
-    size_t   got = 7u;
-    uint32_t total;
-
-    s_lie_vec = 0;
-    s_lie_len = 63u;
-    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_s_dice_deviceid_pub(key));
-    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_s_dice_alias_pub(key));
-    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_s_dice_alias_sign(DIGEST, key));
-    s_lie_len = 0u;
-    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_s_dice_alias_cert(NONCE, 0u, buf, 17u, &got, &total));
-    s_lie_len = 18u;
-    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_s_dice_alias_cert(NONCE, 0u, buf, 17u, &got, &total));
-    s_lie_vec = 1;
-    s_lie_len = 3u;
-    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_s_dice_alias_cert(NONCE, 0u, buf, 17u, &got, &total));
-    TEST_ASSERT_EQUAL_size_t(7u, got);
-}
-
-static void test_framework_error_is_internal(void)
-{
-    uint8_t buf[64];
-
-    s_framework_error = PSA_ERROR_CONNECTION_REFUSED;
-    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_s_dice_deviceid_pub(buf));
-    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_s_dice_alias_sign(DIGEST, buf));
-}
-
-/* ---- dispatch: wrong vectors refused, nothing written -------------------- */
-
-static void test_wrong_input_sizes_are_bad_argc_untouched(void)
-{
-    uint8_t  big[40];
-    uint32_t off = 0u;
-    uint16_t short_off = 0u;
-
-    memset(big, 0x11, sizeof big);
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_DEVICEID_PUB, big, 1u, NULL, 0u, 64u, 0u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_PUB, NULL, 0u, big, 1u, 64u, 0u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_CERT, NONCE, 31u, &off, 4u, 255u, 4u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_CERT, big, 33u, &off, 4u, 255u, 4u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_CERT, NONCE, 32u, &short_off, 2u, 255u, 4u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_CERT, NONCE, 32u, NULL, 0u, 255u, 4u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_SIGN, DIGEST, 31u, NULL, 0u, 64u, 0u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_SIGN, big, 33u, NULL, 0u, 64u, 0u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_SIGN, DIGEST, 32u, big, 1u, 64u, 0u));
-    assert_nothing_written();
-}
-
-static void test_short_outputs_are_range_untouched(void)
-{
-    uint32_t off = 0u;
-
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, dispatch(TFW_DICE_OP_DEVICEID_PUB, NULL, 0u, NULL, 0u, 63u, 0u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, dispatch(TFW_DICE_OP_ALIAS_PUB, NULL, 0u, NULL, 0u, 0u, 0u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, dispatch(TFW_DICE_OP_ALIAS_SIGN, DIGEST, 32u, NULL, 0u, 63u, 0u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, dispatch(TFW_DICE_OP_ALIAS_CERT, NONCE, 32u, &off, 4u, 0u, 4u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, dispatch(TFW_DICE_OP_ALIAS_CERT, NONCE, 32u, &off, 4u, 255u, 3u));
-    assert_nothing_written();
-}
-
-static void test_exact_outputs_are_written_once(void)
-{
-    uint32_t off = 0u;
-
-    TEST_ASSERT_EQUAL(TFW_OK, dispatch(TFW_DICE_OP_DEVICEID_PUB, NULL, 0u, NULL, 0u, 64u, 0u));
-    TEST_ASSERT_EQUAL_size_t(64u, s_call.written[0]);
-    TEST_ASSERT_EQUAL_HEX8_ARRAY(SEED_PUB, s_out0, 64);
-    TEST_ASSERT_EQUAL(TFW_OK, dispatch(TFW_DICE_OP_ALIAS_CERT, NONCE, 32u, &off, 4u, 17u, 4u));
-    TEST_ASSERT_EQUAL_size_t(17u, s_call.written[0]);
-    TEST_ASSERT_EQUAL_size_t(4u, s_call.written[1]);
-    TEST_ASSERT_EQUAL_UINT(2u, s_call.writes);
-}
-
-static void test_unknown_operations_are_refused_untouched(void)
-{
-    TEST_ASSERT_EQUAL(TFW_ERR_UNKNOWN_CMD, dispatch(0, NULL, 0u, NULL, 0u, 64u, 4u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_UNKNOWN_CMD, dispatch(5, NULL, 0u, NULL, 0u, 64u, 4u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_UNKNOWN_CMD, dispatch(-1, NULL, 0u, NULL, 0u, 64u, 4u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_dispatch(TFW_DICE_OP_ALIAS_PUB, NULL));
-}
-
-/* A message without its read or write callback is the glue's fault: the
- * dispatcher refuses it before any operation runs, so nothing is written. */
-static void test_missing_read_or_write_is_range_untouched(void)
-{
-    tfw_dice_msg_t m;
-    uint32_t       off = 0u;
-
-    memset(&s_call, 0, sizeof s_call);
     memset(&m, 0, sizeof m);
-    memset(s_out0, 0xEE, sizeof s_out0);
-    memset(s_out1, 0xEE, sizeof s_out1);
-    s_in[0].base = NONCE;
-    s_in[0].len = 31u;
-    s_in[1].base = &off;
-    s_in[1].len = 4u;
-    s_out[0].base = s_out0;
-    s_out[0].len = 64u;
-    s_out[1].base = s_out1;
-    s_out[1].len = 4u;
-    s_call.in = s_in;
-    s_call.in_len = 2u;
-    s_call.out = s_out;
-    m.out_size[0] = 64u;
-    m.ctx = &s_call;
-    m.write = call_write; /* no read: DEVICEID_PUB would read nothing */
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_dispatch(TFW_DICE_OP_DEVICEID_PUB, &m));
-    assert_nothing_written();
-    m.read = call_read;
-    m.write = NULL;      /* no write: the 31-byte nonce would be BAD_ARGC */
-    m.in_size[0] = 31u;
-    m.in_size[1] = 4u;
+    m.type        = 7;
+    m.in[0]       = in0;
+    m.in_size[0]  = sizeof in0;
     m.out_size[1] = 4u;
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_dispatch(TFW_DICE_OP_ALIAS_CERT, &m));
-    assert_nothing_written();
+    psa_fake_post(&m);
+
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, psa_get(1u, &msg));
+    TEST_ASSERT_EQUAL_INT(7, msg.type);
+    TEST_ASSERT_EQUAL_UINT(3u, msg.in_size[0]);
+    TEST_ASSERT_EQUAL_UINT(4u, msg.out_size[1]);
+    TEST_ASSERT_EQUAL_UINT(2u, psa_read(msg.handle, 0u, buf, 2u));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_read(msg.handle, 0u, buf + 2, 8u));
+    TEST_ASSERT_EQUAL_MEMORY(in0, buf, 3u);
+    psa_write(msg.handle, 1u, in0, 3u);
+    psa_reply(msg.handle, PSA_ERROR_NOT_SUPPORTED);
+
+    written(1u, in0, 3u);
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fake_replies(&st));
+    TEST_ASSERT_EQUAL_INT(PSA_ERROR_NOT_SUPPORTED, st);
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fake_violations());
 }
 
-/* A read that comes back one byte short of the vector's size is refused
- * like a wrong size, so no operation runs on an input it did not get all of.
- * short_read copies the whole vector and reports one byte less, so a
- * dispatcher that ignores the count runs on defined bytes and answers OK. */
-static int s_short_vec;
-
-static size_t short_read(void *ctx, uint32_t vec, void *buf, size_t len)
+void test_fake_counts_what_tfm_would_panic_on(void)
 {
-    size_t n = call_read(ctx, vec, buf, len);
+    psa_fake_msg_t m;
+    psa_msg_t      msg;
+    psa_status_t   st;
+    uint8_t        buf[8] = { 0 };
 
-    return (int)vec == s_short_vec && n > 0u ? n - 1u : n;
+    TEST_ASSERT_EQUAL_INT(PSA_ERROR_DOES_NOT_EXIST, psa_get(1u, &msg));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fake_violations());
+
+    memset(&m, 0, sizeof m);
+    m.out_size[0] = 2u;
+    psa_fake_post(&m);
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, psa_get(1u, &msg));
+    psa_write(msg.handle, 0u, buf, 3u);            /* past the vector */
+    psa_write(msg.handle, PSA_MAX_IOVEC, buf, 1u); /* no such vector */
+    psa_reply(msg.handle, PSA_SUCCESS);
+    psa_reply(msg.handle, PSA_SUCCESS);            /* a second reply */
+    TEST_ASSERT_EQUAL_UINT(3u, psa_fake_violations());
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fake_replies(&st));
 }
 
-static void test_short_read_is_bad_argc_untouched(void)
-{
-    uint32_t off = 0u;
+/* ---- each message type answers what the core answers ----------------------- */
 
-    s_read = short_read;
-    s_short_vec = 0;
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_SIGN, DIGEST, 32u, NULL, 0u, 64u, 0u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_CERT, NONCE, 32u, &off, 4u, 255u, 4u));
-    assert_nothing_written();
-    s_short_vec = 1;
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_CERT, NONCE, 32u, &off, 4u, 255u, 4u));
-    assert_nothing_written();
+void test_deviceid_pub_is_the_cores(void)
+{
+    psa_fake_msg_t m = good(TFW_DICE_PSA_DEVICEID_PUB);
+    uint8_t        want[TFW_DICE_KEY_LEN];
+
+    init_core();
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, call(&m));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_deviceid_pub(want));
+    written(0u, want, sizeof want);
 }
 
-/* A psa_call carries up to four in-vectors and no operation takes a third or
- * a fourth: a message with one is refused before the operation runs, so an
- * otherwise good call writes nothing. */
-static void test_third_or_fourth_in_vector_is_bad_argc_untouched(void)
+void test_alias_pub_is_the_cores(void)
 {
-    uint32_t off = 0u;
+    psa_fake_msg_t m = good(TFW_DICE_PSA_ALIAS_PUB);
+    uint8_t        want[TFW_DICE_KEY_LEN];
 
-    for (s_extra_in = 2; s_extra_in < (int)TFW_DICE_IOVEC; s_extra_in++) {
-        TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_DEVICEID_PUB, NULL, 0u, NULL, 0u, 64u, 0u));
-        assert_nothing_written();
-        TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_PUB, NULL, 0u, NULL, 0u, 64u, 0u));
-        assert_nothing_written();
-        TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_CERT, NONCE, 32u, &off, 4u, 255u, 4u));
-        assert_nothing_written();
-        TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_SIGN, DIGEST, 32u, NULL, 0u, 64u, 0u));
-        assert_nothing_written();
+    init_core();
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, call(&m));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_alias_pub(want));
+    written(0u, want, sizeof want);
+}
+
+void test_alias_sign_is_the_cores_and_verifies_under_the_alias_key(void)
+{
+    psa_fake_msg_t m = good(TFW_DICE_PSA_ALIAS_SIGN);
+    uint8_t        want[TFW_DICE_SIG_LEN];
+    uint8_t        pub[TFW_DICE_KEY_LEN];
+    size_t         len;
+    const uint8_t *sig;
+
+    init_core();
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, call(&m));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_alias_sign(DIGEST, want));
+    written(0u, want, sizeof want);
+    sig = psa_fake_written(0u, &len);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_alias_pub(pub));
+    TEST_ASSERT_EQUAL_INT(1, uECC_verify(pub, DIGEST, 32u, sig, uECC_secp256r1()));
+}
+
+/* Two windows: the first page whole, and one from an odd offset with an odd
+ * cap into a larger out-vector. */
+void test_alias_cert_pages_are_the_cores(void)
+{
+    static const struct { uint16_t off; uint8_t cap; size_t out1; } W[] = {
+        { 0u, 255u, 255u }, { 257u, 37u, 300u },
+    };
+    size_t i;
+
+    init_core();
+    for (i = 0u; i < sizeof W / sizeof W[0]; i++) {
+        uint8_t        page[TFW_DICE_PAGE_MAX];
+        uint8_t        head[TFW_DICE_PSA_ALIAS_CERT_OUT0];
+        uint16_t       total = 0u;
+        uint8_t        got   = 0u;
+        psa_fake_msg_t m;
+
+        s_cert_win[0] = (uint8_t)(W[i].off & 0xFFu);
+        s_cert_win[1] = (uint8_t)(W[i].off >> 8);
+        s_cert_win[2] = W[i].cap;
+        m             = good(TFW_DICE_PSA_ALIAS_CERT);
+        m.out_size[1] = W[i].out1;
+        TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, call(&m));
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_alias_cert(NONCE, W[i].off, page,
+                                                           W[i].cap, &total, &got));
+        TEST_ASSERT_EQUAL_UINT(W[i].cap, got);
+        head[0] = (uint8_t)(total & 0xFFu);
+        head[1] = (uint8_t)(total >> 8);
+        head[2] = got;
+        written(0u, head, sizeof head);
+        written(1u, page, got);
     }
 }
 
-/* An out-vector no operation writes is refused like an extra in-vector: a
- * client that passes one would get TFW_OK and nothing in it. The key and
- * signature operations write out-vector 0 only; none writes a third or a
- * fourth. */
-static void test_out_vector_no_operation_writes_is_bad_argc_untouched(void)
+void test_alias_cert_past_the_end_is_the_cores_refusal(void)
 {
-    uint32_t off = 0u;
+    psa_fake_msg_t m;
 
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_DEVICEID_PUB, NULL, 0u, NULL, 0u, 64u, 4u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_PUB, NULL, 0u, NULL, 0u, 64u, 4u));
-    assert_nothing_written();
-    TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_SIGN, DIGEST, 32u, NULL, 0u, 64u, 4u));
-    assert_nothing_written();
-    for (s_extra_out = 2; s_extra_out < (int)TFW_DICE_IOVEC; s_extra_out++) {
-        TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_DEVICEID_PUB, NULL, 0u, NULL, 0u, 64u, 0u));
-        assert_nothing_written();
-        TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_PUB, NULL, 0u, NULL, 0u, 64u, 0u));
-        assert_nothing_written();
-        TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_CERT, NONCE, 32u, &off, 4u, 255u, 4u));
-        assert_nothing_written();
-        TEST_ASSERT_EQUAL(TFW_ERR_BAD_ARGC, dispatch(TFW_DICE_OP_ALIAS_SIGN, DIGEST, 32u, NULL, 0u, 64u, 0u));
-        assert_nothing_written();
+    init_core();
+    s_cert_win[0] = 0xFFu;
+    s_cert_win[1] = 0xFFu;
+    m             = good(TFW_DICE_PSA_ALIAS_CERT);
+    refused(&m, (psa_status_t)TFW_ERR_RANGE);
+}
+
+/* boot and uptime are the partition's own (tfw_dice_partition_boot and
+ * _uptime_ms), never the caller's. */
+void test_attest_is_the_cores_with_the_partitions_counter_and_clock(void)
+{
+    psa_fake_msg_t m = good(TFW_DICE_PSA_ATTEST);
+    uint8_t        want[TFW_ATTEST_LEN];
+
+    init_core();
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, call(&m));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_attest(NONCE, BOOT, UPTIME, want));
+    written(0u, want, sizeof want);
+}
+
+void test_csr_is_the_cores(void)
+{
+    psa_fake_msg_t m = good(TFW_DICE_PSA_CSR);
+    uint8_t        want[TFW_DICE_SIG_LEN];
+
+    init_core();
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, call(&m));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_csr(NONCE, want));
+    written(0u, want, sizeof want);
+}
+
+/* A larger out-vector than listed is accepted; the answer's length is the
+ * listed one. */
+void test_a_larger_out_vector_takes_the_listed_length(void)
+{
+    psa_fake_msg_t m = good(TFW_DICE_PSA_CSR);
+    uint8_t        want[TFW_DICE_SIG_LEN];
+
+    init_core();
+    m.out_size[0] = PSA_FAKE_OUT_MAX;
+    TEST_ASSERT_EQUAL_INT(PSA_SUCCESS, call(&m));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_core_csr(NONCE, want));
+    written(0u, want, sizeof want);
+}
+
+/* The core's refusal is the reply, with nothing written. */
+void test_before_init_every_type_is_not_provisioned_and_writes_nothing(void)
+{
+    size_t i;
+
+    for (i = 0u; i < N_TYPES; i++) {
+        psa_fake_msg_t m = good(TYPES[i]);
+
+        refused(&m, (psa_status_t)TFW_ERR_NOT_PROVISIONED);
     }
 }
 
-/* ---- not started: every call answers NOT_PROVISIONED --------------------- */
-
-static void test_without_start_every_call_is_not_provisioned(void)
+/* review F2: a failed init is TFW_ERR_CRYPTO, not an unprovisioned device;
+ * an init that succeeded and a partition with no inputs stay not provisioned
+ * when the core is uninitialised. */
+void test_a_failed_init_answers_crypto_and_writes_nothing(void)
 {
-    uint8_t  buf[255];
-    size_t   got = 7u;
-    uint32_t total = 0xEEEEEEEEu;
+    static const tfw_status_t KEEP[] = { TFW_OK, TFW_ERR_NOT_PROVISIONED };
+    size_t i;
+    size_t k;
 
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_partition_start(NULL, MEAS, TFW_CRYPTO_SOFTWARE));
-    memset(buf, 0xEE, sizeof buf);
-    TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED, tfw_s_dice_deviceid_pub(buf));
-    TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED, tfw_s_dice_alias_pub(buf));
-    TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED, tfw_s_dice_alias_sign(DIGEST, buf));
-    TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED,
-                      tfw_s_dice_alias_cert(NONCE, 0u, buf, sizeof buf, &got, &total));
-    TEST_ASSERT_EACH_EQUAL_HEX8(0xEE, buf, sizeof buf);
-    TEST_ASSERT_EQUAL_size_t(7u, got);
-    TEST_ASSERT_EQUAL_HEX32(0xEEEEEEEEu, total);
-    /* A start refused after a good one leaves nothing of the good one. */
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_partition_start(UDS, MEAS, TFW_CRYPTO_SOFTWARE));
-    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_partition_start(UDS, NULL, TFW_CRYPTO_SOFTWARE));
-    TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED, tfw_s_dice_alias_pub(buf));
+    s_init_status = TFW_ERR_CRYPTO;
+    for (i = 0u; i < N_TYPES; i++) {
+        psa_fake_msg_t m = good(TYPES[i]);
+
+        refused(&m, (psa_status_t)TFW_ERR_CRYPTO);
+    }
+    s_init_status = TFW_ERR_RANGE;
+    {
+        psa_fake_msg_t m = good(TYPES[0]);
+
+        refused(&m, (psa_status_t)TFW_ERR_CRYPTO);
+    }
+    for (k = 0u; k < sizeof KEEP / sizeof KEEP[0]; k++) {
+        psa_fake_msg_t m = good(TYPES[0]);
+
+        s_init_status = KEEP[k];
+        refused(&m, (psa_status_t)TFW_ERR_NOT_PROVISIONED);
+    }
+}
+
+/* A failed init does not hide the shape refusals before the core is asked. */
+void test_a_failed_init_leaves_a_shape_refusal_alone(void)
+{
+    psa_fake_msg_t m = good(TFW_DICE_PSA_DEVICEID_PUB);
+
+    s_init_status = TFW_ERR_CRYPTO;
+    m.type = -1;
+    refused(&m, PSA_ERROR_NOT_SUPPORTED);
+}
+
+/* ---- refusals: nothing written --------------------------------------------- */
+
+void test_a_wrong_in_vector_size_is_refused(void)
+{
+    size_t i;
+    int    d;
+
+    init_core();
+    for (i = 0u; i < N_TYPES; i++) {
+        uint32_t v;
+
+        for (v = 0u; v < PSA_MAX_IOVEC; v++) {
+            for (d = -1; d <= 1; d += 2) {
+                psa_fake_msg_t m = good(TYPES[i]);
+
+                if (m.in_size[v] == 0u && d < 0) {
+                    continue;
+                }
+                m.in[v]      = m.in[v] != NULL ? m.in[v] : NONCE;
+                m.in_size[v] = (size_t)((long)m.in_size[v] + d);
+                refused(&m, PSA_ERROR_INVALID_ARGUMENT);
+            }
+        }
+    }
+}
+
+/* A listed in-vector left out, or an out-vector past the listed ones. */
+void test_a_wrong_vector_count_is_refused(void)
+{
+    size_t i;
+
+    init_core();
+    for (i = 0u; i < N_TYPES; i++) {
+        psa_fake_msg_t base = good(TYPES[i]);
+        uint32_t       v;
+
+        for (v = 0u; v < PSA_MAX_IOVEC; v++) {
+            psa_fake_msg_t m = base;
+
+            if (m.in_size[v] != 0u) {
+                m.in_size[v] = 0u;
+                refused(&m, PSA_ERROR_INVALID_ARGUMENT);
+            }
+            m = base;
+            if (m.out_size[v] == 0u &&
+                !(TYPES[i] == TFW_DICE_PSA_ALIAS_CERT && v == 1u)) {
+                m.out_size[v] = 1u;
+                refused(&m, PSA_ERROR_INVALID_ARGUMENT);
+            }
+        }
+    }
+}
+
+void test_an_out_vector_too_small_is_refused(void)
+{
+    size_t i;
+
+    init_core();
+    for (i = 0u; i < N_TYPES; i++) {
+        psa_fake_msg_t m = good(TYPES[i]);
+
+        m.out_size[0]--;
+        refused(&m, PSA_ERROR_BUFFER_TOO_SMALL);
+    }
+}
+
+void test_an_alias_cert_page_smaller_than_its_cap_is_refused(void)
+{
+    psa_fake_msg_t m;
+
+    init_core();
+    s_cert_win[2] = 40u;
+    m             = good(TFW_DICE_PSA_ALIAS_CERT);
+    m.out_size[1] = 39u;
+    refused(&m, PSA_ERROR_BUFFER_TOO_SMALL);
+    m.out_size[1] = 0u;
+    refused(&m, PSA_ERROR_BUFFER_TOO_SMALL);
+}
+
+/* Every type value not in dice_psa.h, with vectors any listed type would
+ * take, is refused: no unlisted type reaches the core. */
+void test_every_other_type_is_refused(void)
+{
+    static const int32_t EDGES[] = { INT32_MIN, INT32_MIN + 1, -2, -1, 0,
+                                     INT32_MAX - 1, INT32_MAX };
+    size_t   i;
+    int32_t  t;
+
+    init_core();
+    for (i = 0u; i < sizeof EDGES / sizeof EDGES[0]; i++) {
+        size_t k;
+
+        for (k = 0u; k < N_TYPES; k++) {
+            psa_fake_msg_t m = good(TYPES[k]);
+
+            m.type = EDGES[i];
+            refused(&m, PSA_ERROR_NOT_SUPPORTED);
+        }
+    }
+    for (t = TFW_DICE_PSA_CSR + 1; t <= 0x1000; t++) {
+        psa_fake_msg_t m = good(TFW_DICE_PSA_ATTEST);
+
+        m.type = t;
+        refused(&m, PSA_ERROR_NOT_SUPPORTED);
+    }
 }
 
 int main(void)
 {
     UNITY_BEGIN();
-    RUN_TEST(test_deviceid_pub_is_the_uds_deviceid);
-    RUN_TEST(test_alias_pub_is_from_the_cdi_of_uds_and_measurement);
-    RUN_TEST(test_another_measurement_moves_the_alias_key_only);
-    RUN_TEST(test_alias_cert_carries_the_ueid_measurement_and_alias_pub);
-    RUN_TEST(test_start_keeps_no_secret_in_any_answer);
-    RUN_TEST(test_start_tier_is_the_certificate_tier);
-    RUN_TEST(test_client_cert_is_the_service_cert_at_any_page_size);
-    RUN_TEST(test_client_sign_verifies_under_the_alias_pub_only);
-    RUN_TEST(test_client_offset_past_the_end_is_range);
-    RUN_TEST(test_client_null_arguments_are_refused_without_a_call);
-    RUN_TEST(test_client_refuses_an_answer_of_the_wrong_length);
-    RUN_TEST(test_framework_error_is_internal);
-    RUN_TEST(test_wrong_input_sizes_are_bad_argc_untouched);
-    RUN_TEST(test_short_outputs_are_range_untouched);
-    RUN_TEST(test_exact_outputs_are_written_once);
-    RUN_TEST(test_unknown_operations_are_refused_untouched);
-    RUN_TEST(test_missing_read_or_write_is_range_untouched);
-    RUN_TEST(test_short_read_is_bad_argc_untouched);
-    RUN_TEST(test_third_or_fourth_in_vector_is_bad_argc_untouched);
-    RUN_TEST(test_out_vector_no_operation_writes_is_bad_argc_untouched);
-    RUN_TEST(test_without_start_every_call_is_not_provisioned);
+    RUN_TEST(test_header_sizes_are_the_cores);
+    RUN_TEST(test_fake_hands_over_one_message_and_records_writes_and_reply);
+    RUN_TEST(test_fake_counts_what_tfm_would_panic_on);
+    RUN_TEST(test_deviceid_pub_is_the_cores);
+    RUN_TEST(test_alias_pub_is_the_cores);
+    RUN_TEST(test_alias_sign_is_the_cores_and_verifies_under_the_alias_key);
+    RUN_TEST(test_alias_cert_pages_are_the_cores);
+    RUN_TEST(test_alias_cert_past_the_end_is_the_cores_refusal);
+    RUN_TEST(test_attest_is_the_cores_with_the_partitions_counter_and_clock);
+    RUN_TEST(test_csr_is_the_cores);
+    RUN_TEST(test_a_larger_out_vector_takes_the_listed_length);
+    RUN_TEST(test_before_init_every_type_is_not_provisioned_and_writes_nothing);
+    RUN_TEST(test_a_failed_init_answers_crypto_and_writes_nothing);
+    RUN_TEST(test_a_failed_init_leaves_a_shape_refusal_alone);
+    RUN_TEST(test_a_wrong_in_vector_size_is_refused);
+    RUN_TEST(test_a_wrong_vector_count_is_refused);
+    RUN_TEST(test_an_out_vector_too_small_is_refused);
+    RUN_TEST(test_an_alias_cert_page_smaller_than_its_cap_is_refused);
+    RUN_TEST(test_every_other_type_is_refused);
     return UNITY_END();
 }

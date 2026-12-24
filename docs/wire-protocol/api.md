@@ -1,6 +1,6 @@
 # Wire protocol — API reference
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 Every frame and every command, on every transport. Source of truth:
@@ -15,7 +15,7 @@ type.
 | transport | carries the frame bytes unmodified | notes |
 |---|---|---|
 | UART, 8N1 | yes | `TFW_UART_BAUD` default 115200; `serialport.Open` in the Go SDK |
-| TCP over WIZnet W5100/W5500 | yes | the device opens the connection; allow-listed commands only — see `../ethernet-transport/` |
+| TCP over a WIZnet W5100/W5500 or the SoC's own Ethernet MAC (`ETH_MAC=1`) | yes | the device opens the connection; allow-listed commands only — see `../ethernet-transport/` |
 | `tfwsim` stdio pipe | yes | real firmware compiled for the host; same codec, same bytes |
 
 No second framing exists for any of them. Ethernet is a second `Link`
@@ -66,7 +66,8 @@ off  size  field
  6    1    pin count
  7    1    sched slots
  8    1    max payload
- 9    1    crypto tier      0 none, 1 software, 2 secure-element, 3 tpm2-discrete, 4 trustzone, 5 soc-enclave
+ 9    1    crypto tier      0 none, 1 software, 2 secure-element, 3 tpm2-discrete,
+                     4 trustzone, 5 soc-enclave (`TFW_CRYPTO_*`, include/tfw/types.h)
 10    4    feature bitmap, little-endian uint32 (below)
 14    2    algorithm bitmap, little-endian uint16 (below) -- APPENDED; absent from older firmware
 ```
@@ -81,8 +82,7 @@ attestation frame (`0x01`, `0x02`, `0x10`, `0x11` — sparse, to leave room belo
 `0x10` for future asymmetric algorithms; the `0x1_` values are the software
 DICE root's, `0x11` its ES256, #130).
 
-**Pin descriptor** response (request carries a one-byte pin index), 6 bytes
-(#12; was 5, with port and bit packed into one byte as two nibbles):
+**Pin descriptor** response (request carries a one-byte pin index), 6 bytes:
 
 ```
 off  size  field
@@ -96,17 +96,17 @@ off  size  field
 
 Port and bit are a whole byte each so a part with 32-bit ports (Cortex-M) fits.
 How the board table stores a pin's coordinate is the architecture's
-(`tfw_pin_coord_t` in `src/hal/<arch>/hal_types.h`): the AVR keeps one byte of
-two nibbles, since its ports and bits fit, and the host build (`tfwsim`) stores
-a whole byte of each. Core reads the coordinate only through the architecture's
+(`tfw_pin_coord_t` in `src/hal/<arch>/hal_types.h`, and in
+`test/mock/hal_types.h` for the host build): the AVR keeps one byte of two
+nibbles, since its ports and bits fit; Cortex-M, ESP32 and the host build
+(`tfwsim`) store a whole byte of each. Core reads the coordinate only through the architecture's
 accessors, so the page carries whatever the architecture stores, untruncated.
 
 The board id (header offset 5) is allocated per architecture family:
 [`../boards/board-id-registry.md`](../boards/board-id-registry.md).
 
-Both major and minor of the reported proto version are checked by a host: a
-major mismatch is refused (`ProtocolVersionError` in the Go SDK), minor is
-tolerated in either direction.
+A host checks the major of the reported proto version: a mismatch is refused
+(`ProtocolVersionError` in the Go SDK). The minor is reported and never refused.
 
 The current version is **2.0**. History:
 
@@ -123,16 +123,16 @@ Pinned as `TFWV_CAPS_PROTO_REPLY` and `TFWV_CAPS_PIN13_REPLY` in
 
 ## Command table
 
-`id` — `name` — request payload — response payload. `min`/`max` are the
-byte bounds `tfw_dispatch` enforces from `commands.def` before a handler
-runs; where request shape has two forms (mint vs. page) both are listed.
+`tfw_dispatch` checks each request's length against the bounds in
+`commands.def` before a handler runs (`TFW_ERR_BAD_ARGC` otherwise). Where a
+request has two forms (mint vs. page) both are listed.
 
 | id | name | build gate | request | response |
 |---|---|---|---|---|
 | 0x00 | `CAPS` | always | `[]` or `[pin:1]` | board header or pin descriptor, above |
 | 0x01 | `PING` | always | `bytes[0..MaxPayload]` | the same bytes, echoed |
-| 0x02 | `RESET` | always | `[mode:1]` (0 soft, 1 bootloader) | none; device acks, drains, then restarts. Mode 0 restarts the application. Mode 1 restarts into tfw-boot's OTA session (see below). Mode 1 requires the operator auth session (`TFW_ERR_AUTH_REQUIRED` without one) on the element tier; soft and `CRYPTO=none` builds link the permissive gate and need none. On a board with no boot section (ATtiny85) mode 1 is refused with `TFW_ERR_UNSUPPORTED` and nothing resets, so the host is told rather than silently handed the application. Any other mode is `TFW_ERR_RANGE` |
-| 0x03 | `SYS_INFO` | always | `[]` | `[uptime_ms:4][free_ram:2][reset_cause:1][err_crc:2][err_format:2][free_ram32:4]` -- the last four bytes of the counters are appended (#5) and `free_ram32` after them (#12); a host that knows only the first seven still parses correctly. `free_ram` saturates at 0xFFFF; `free_ram32` is exact and wins when present |
+| 0x02 | `RESET` | always | `[mode:1]` (0 soft, 1 bootloader) | none; device acks, drains, then restarts. Mode 0 restarts the application. Mode 1 restarts into tfw-boot's OTA session (see below), which only a tfw-boot built with `BOOT_OTA=1` has. Mode 1 requires the operator auth session (`TFW_ERR_AUTH_REQUIRED` without one) on an image that links it (`TFW_FEATURE_AUTH_SESSION`); an image without it links the permissive gate and needs none. On a board with no boot section (ATtiny85) mode 1 is refused with `TFW_ERR_UNSUPPORTED` and nothing resets, so the host is told rather than silently handed the application. Any other mode is `TFW_ERR_RANGE` |
+| 0x03 | `SYS_INFO` | always | `[]` | `[uptime_ms:4][free_ram:2][reset_cause:1][err_crc:2][err_format:2][free_ram32:4]` -- the counters and `free_ram32` follow the first seven bytes, so a host that knows only the first seven still parses correctly. `free_ram` saturates at 0xFFFF; `free_ram32` is exact and wins when present |
 | 0x04 | `WDT_SET` | **reserved, no handler in any build** | — | `TFW_ERR_UNKNOWN_CMD` |
 | 0x05 | `SLEEP` | **reserved, no handler in any build** | — | `TFW_ERR_UNKNOWN_CMD` |
 | 0x06 | `APP_INFO` | `TFW_FEATURE_APP` (images built with an `APP_DIR` only) | `[]` | `[state:1][overruns:2][abi:1][ota_slots:1][major:1][minor:1][patch:2][config_len:2][required_caps:4][name:16][profile:32]`, 63 bytes — the runner and the application descriptor as written, in every state; see [application-sdk/api.md](../application-sdk/api.md#app_info) |
@@ -153,8 +153,8 @@ runs; where request shape has two forms (mint vs. page) both are listed.
 | 0x32 | `PULSE_COUNT_READ` | `TFW_FEATURE_PULSE` (defined, no table entry) | — | `TFW_ERR_UNKNOWN_CMD` |
 | 0x33 | `PULSE_COUNT_STOP` | `TFW_FEATURE_PULSE` (defined, no table entry) | — | `TFW_ERR_UNKNOWN_CMD` |
 | 0x34 | `PULSE_CAPTURE` | `TFW_FEATURE_PULSE` | `[pin:1][start_high:1][max_edges:1][timeout_us:4]` | `[count:1][interval_us:2]*count` |
-| 0x40 | `EEPROM_READ` | `TFW_FEATURE_EEPROM` | `[addr:2][len:1]` | `bytes[len]`; any byte below `EEPROMReservedEnd` (0x140, `TFW_BOOT_EE_LEN`) additionally requires an authenticated session on a tier that enforces one (`TFW_FEATURE_AUTH_SESSION`) — `TFW_ERR_AUTH_REQUIRED` otherwise, unconditional on other tiers |
-| 0x41 | `EEPROM_WRITE` | `TFW_FEATURE_EEPROM` | `[addr:2]bytes[1..8]` (chunk-limited) | none; any byte below `EEPROMReservedEnd` (0x140, `TFW_BOOT_EE_LEN`) is `TFW_ERR_PROTECTED_REGION`, unconditionally on every tier; a range overlapping the network block takes the auth gate first, `TFW_ERR_AUTH_REQUIRED` outside an operator session on the element tier ([ota/api.md](../ota/api.md#eeprom_write-on-the-network-block-233)) |
+| 0x40 | `EEPROM_READ` | `TFW_FEATURE_EEPROM` | `[addr:2][len:1]`, `len` at most 8 | `bytes[len]`; any byte below `EEPROMReservedEnd` (0x140, `TFW_BOOT_EE_LEN`) additionally requires an authenticated session on a tier that enforces one (`TFW_FEATURE_AUTH_SESSION`) — `TFW_ERR_AUTH_REQUIRED` otherwise, unconditional on other tiers |
+| 0x41 | `EEPROM_WRITE` | `TFW_FEATURE_EEPROM` | `[addr:2]bytes[1..8]` (chunk-limited) | none; any byte below `EEPROMReservedEnd` (0x140, `TFW_BOOT_EE_LEN`) is `TFW_ERR_PROTECTED_REGION`, unconditionally on every tier; a range overlapping the network block takes the auth gate first, `TFW_ERR_AUTH_REQUIRED` outside an operator session on an image that links the auth session ([ota/api.md](../ota/api.md#eeprom_write-on-the-network-block-233)) |
 | 0x50 | `I2C_XFER` | `TFW_FEATURE_I2C` | `[addr7:1][read_len:1]bytes[write...]` | `bytes[read_len]`; `addr7 == 0x60` (`TFW_I2C_RESERVED_ADDR`) or the board profile's element address (`0x36` on the Nano and Mega), or `0x30` on a build that links the OPTIGA Trust M transport, is `TFW_ERR_PROTECTED_REGION` |
 | 0x51 | `SPI_XFER` | `TFW_FEATURE_SPI` | `[cs:1]bytes[write...]` | `bytes[len(write)]`, full duplex, CS held throughout |
 | 0x52 | `ONEWIRE_RESET` | `TFW_FEATURE_ONEWIRE` | `[pin:1]` | `[presence:1]` |
@@ -163,18 +163,18 @@ runs; where request shape has two forms (mint vs. page) both are listed.
 | 0x55 | `I2C_CONFIG` | `TFW_FEATURE_I2C` | `[hz:4]` | none; `hz` outside `TFW_I2C_HZ_MIN..TFW_I2C_HZ_MAX` (1 kHz..400 kHz) is `TFW_ERR_RANGE`; on a secure-element build, EVERY request is `TFW_ERR_PROTECTED_REGION`, checked first |
 | 0x56 | `SPI_CONFIG` | `TFW_FEATURE_SPI` | `[mode:1][clkdiv:1][lsb_first:1]` | none; `mode` or `clkdiv` above 3, or `lsb_first` above 1, is `TFW_ERR_RANGE` |
 | 0x60 | `ATTEST` | `TFW_FEATURE_ATTEST` | `[nonce:16]` (mint) or `[page:1]` | `[page:1][total:1][bytes:0..48]` — evidence is 164 bytes total, paged |
-| 0x61 | `AUTH_CHALLENGE` | `TFW_FEATURE_AUTH_SESSION` (element tier only) | `[]` | `[nonce:16]`, single-use |
-| 0x62 | `AUTH_RESPONSE` | `TFW_FEATURE_AUTH_SESSION` (element tier only) | `[sig:64]` — P-256 over `domain\|\|device_serial\|\|nonce` under the operator public key | none; grants a session lasting until reset |
-| 0x63 | `ATTEST_CERT` | `TFW_FEATURE_ALIAS_CERT` | `[nonce:32]` (mint) or `[page:1]` | `[page:1][total:2 LE][bytes:0..60]` — DER cert, 488-490 bytes total, paged |
-| 0x64 | `ATTEST_CSR` | `TFW_FEATURE_ATTEST_CSR` (ATmega2560 element tier only) | `[b:32]` | `[sig:64]` r‖s — the DeviceID key's P-256 signature over the 365-byte CertificationRequestInfo the device builds and the host rebuilds; nothing paged, nothing kept. Any other length is `TFW_ERR_BAD_ARGC` |
+| 0x61 | `AUTH_CHALLENGE` | `TFW_FEATURE_AUTH_SESSION` (see below) | `[]` | `[nonce:16]`, single-use |
+| 0x62 | `AUTH_RESPONSE` | `TFW_FEATURE_AUTH_SESSION` (see below) | `[sig:64]` — P-256 over `domain\|\|device_serial\|\|nonce` under the operator public key | none; grants a session lasting until reset |
+| 0x63 | `ATTEST_CERT` | `TFW_FEATURE_ALIAS_CERT` | `[nonce:32]` (mint) or `[page:1]` | `[page:1][total:2 LE][bytes:0..60]` — DER cert, 504-507 bytes with version 1 claims and larger with later versions (read `total`), paged |
+| 0x64 | `ATTEST_CSR` | `TFW_FEATURE_ATTEST_CSR` (beside `ATTEST_CERT`, see below) | `[b:32]` | `[sig:64]` r‖s — the DeviceID key's P-256 signature over the CertificationRequestInfo (365 bytes with version 1 claims, 470 with version 2) the device builds and the host rebuilds; nothing paged, nothing kept. Any other length is `TFW_ERR_BAD_ARGC` |
 | 0x68 | `OTA_BEGIN` | tfw-boot; the application with `TFW_FEATURE_OTA_STAGE` | `[total_len:4]` | none; the stager erases the store's `MARK` and opens a session into its `STAGE` area ([ota/api.md](../ota/api.md#wire)) |
 | 0x69 | `OTA_DATA` | tfw-boot; the application with `TFW_FEATURE_OTA_STAGE` | `[offset:4]bytes[1..]`, 5 to `MaxPayload` bytes in all | none; `offset` must be the received count |
 | 0x6A | `OTA_END` | tfw-boot; the application with `TFW_FEATURE_OTA_STAGE` | `[]` | none; the stager checks the trailer and the image's SHA-256, not the signature or the floor (tfw-boot does, at the next reset) |
 | 0x6B | `OTA_STATUS` | tfw-boot; the application with `TFW_FEATURE_OTA_STAGE` | `[]` | `[state:1][received:4]`, state 0 idle, 1 receiving, 2 complete, 3 failed |
 | 0x6C | `OTA_INFO` | `TFW_FEATURE_OTA_INFO` (follows `TFW_FEATURE_OTA_CTL`); serial only | `[slot:1]`, 0 running or 1 staged | `[slots:1][active:1][flags:1][floor:4][state:1][image_version:4][measurement:32]`, 44 bytes; `slot` above 1 is `TFW_ERR_RANGE`. The ESP32 answers `OTA_INFO`, `OTA_ACTIVATE` and `OTA_CONFIRM` itself, over ESP-IDF's trial (`src/hal/esp32/hal_ota.c`) ([ota/api.md](../ota/api.md#activate-confirm-and-info)) |
-| 0x6D | `OTA_ACTIVATE` | `TFW_FEATURE_OTA_ACTIVATE` (every stager); serial only | `[mode:1]`, 0 at the next reset, 1 reset now | none; re-verifies the staged image and writes `MARK`, after an `OTA_AUTH`. `mode` above 1 is `TFW_ERR_RANGE` |
-| 0x6E | `OTA_CONFIRM` | `TFW_FEATURE_OTA_CTL` (an image whose tfw-boot runs the trial); serial only | `[]` | none; writes the confirm request for the running image with the held `OTA_AUTH` signature, which tfw-boot verifies at the next reset. No held signature is `TFW_ERR_AUTH_REQUIRED`; no trial running is `TFW_ERR_BAD_STATE` |
-| 0x6F | `OTA_AUTH` | `TFW_FEATURE_OTA_ACTIVATE`; serial only | `[sig:64]`; the table admits 0 to 64 bytes | none; holds the signature for the next `OTA_ACTIVATE` or `OTA_CONFIRM`. Any length but 64 drops a held signature and is `TFW_ERR_BAD_ARGC` ([ota/api.md](../ota/api.md#authorization-by-the-row-key-137-design-code-in-slice-2)) |
+| 0x6D | `OTA_ACTIVATE` | `TFW_FEATURE_OTA_ACTIVATE` (every stager); serial and Ethernet | `[mode:1]`, 0 at the next reset, 1 reset now | none; re-verifies the staged image and writes `MARK`, after an `OTA_AUTH`. `mode` above 1 is `TFW_ERR_RANGE` |
+| 0x6E | `OTA_CONFIRM` | `TFW_FEATURE_OTA_CTL` (an image whose tfw-boot runs the trial); serial and Ethernet | `[]` | none; writes the confirm request for the running image with the held `OTA_AUTH` signature, which tfw-boot verifies at the next reset. No held signature is `TFW_ERR_AUTH_REQUIRED`; no trial running is `TFW_ERR_BAD_STATE` |
+| 0x6F | `OTA_AUTH` | `TFW_FEATURE_OTA_ACTIVATE`; serial and Ethernet | `[sig:64]`; the table admits 0 to 64 bytes | none; holds the signature for the next `OTA_ACTIVATE` or `OTA_CONFIRM` on the same connection: a frame on another connection drops it. Any length but 64 drops a held signature and is `TFW_ERR_BAD_ARGC` ([ota/api.md](../ota/api.md#authorization-by-the-row-key-137)) |
 | 0x70 | `PROV_INFO` | `TFW_FEATURE_PROVISION` (jig only) | `[]` | `[revision:4][config_block0:32][lock_value:1][lock_config:1]`, 38 bytes |
 | 0x71 | `PROV_WRITE_CONFIG` | `TFW_FEATURE_PROVISION` (jig only) | `[block:1]bytes[32]` | none; blocks 0-1 refused as `TFW_ERR_PROTECTED_REGION` |
 | 0x72 | `PROV_LOCK` | `TFW_FEATURE_PROVISION` (jig only) | `[zone:1][crc:2]` | none; irreversible, and the CRC over the zone's expected contents is required nonzero |
@@ -198,12 +198,16 @@ the bus usable in the first place; see `src/main.c` and `src/caps/bus.c`.
 
 `OTA_*` and `PROV_*` are entries of `commands.def` like any other, each
 under its own gate. `OTA_BEGIN` to `OTA_STATUS` (0x68-0x6B) are answered by
-`tfw-boot` always, and by the application only when it is built with the
+a `tfw-boot` built with `BOOT_OTA=1` (`mk/boot.mk` links its session only
+then), and by the application only when it is built with the
 stager (`TFW_FEATURE_OTA_STAGE`, `OTA_STAGE=1`), which streams the image into
 the external store instead of flash. An application built without it answers
 `TFW_ERR_UNKNOWN_CMD`, which tells a host to reset into the bootloader and ask
-there. `OTA_INFO` to `OTA_AUTH` (0x6C-0x6F) are the application's only, on
-serial only: the Ethernet allow-list stays 0x68-0x6B. `PROV_*` is present only
+there. `OTA_INFO` to `OTA_AUTH` (0x6C-0x6F) are the application's only. `OTA_INFO`
+is on serial only; `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_AUTH` (0x6D-0x6F)
+are on serial and on Ethernet: the Ethernet
+allow-list is 0x68-0x6B and 0x6D-0x6F (`src/proto/link_eth.h`), and a held
+`OTA_AUTH` is dropped when a frame comes on another connection. `PROV_*` is present only
 in a provisioning-jig build (`TFW_FEATURE_PROVISION`, default 0, so 0 in every
 fielded image); a fielded device has no handler at all and answers
 `TFW_ERR_UNKNOWN_CMD`.
@@ -219,7 +223,7 @@ at all is open question 4 of
 
 `APP_INFO` (issue #51) is in the table only of an image built with an
 application (`TFW_FEATURE_APP`, set by `APP_DIR`). Every other image answers
-`TFW_ERR_UNKNOWN_CMD`, as it did before the id existed. It has no CAPS bit:
+`TFW_ERR_UNKNOWN_CMD`. It has no CAPS bit:
 the command answering is the capability. `APP_CMD` (issue #635) is in the
 table on the same terms: an image with an application has both, and every
 other image answers `TFW_ERR_UNKNOWN_CMD` to both. `APP_CMD` is not on the
@@ -228,9 +232,12 @@ Ethernet allow-list (`tfw_link_admits()`), so over Ethernet it answers
 ([adr-application-wire-commands.md](../application-sdk/adr-application-wire-commands.md),
 decision 6).
 
-`AUTH_CHALLENGE`/`AUTH_RESPONSE` (issue #4) are implemented, but **element
-tier only** (`TFW_FEATURE_AUTH_SESSION`, on for `CRYPTO=atecc608a` except where
-a board profile says no — see `boards/atmega328p/board_profile.h`). A
+`AUTH_CHALLENGE`/`AUTH_RESPONSE` (issue #4) are linked by `TFW_FEATURE_AUTH_SESSION`:
+on for `CRYPTO=atecc608a`, `auto` (the ATmega2560's default) and `optiga`
+except where a board profile says no (the ATmega328P's, see
+`boards/atmega328p/board_profile.h`), and for an architecture tier only where
+the board turns it on (`BOARD_FEATURES_ON += AUTH_SESSION`, as the ESP32-P4's
+`boards/esp32p4-poe/profile.mk` does). A
 soft-tier or `CRYPTO=none` image does not compile them in at all and answers
 `TFW_ERR_UNKNOWN_CMD`, the same as any other absent feature: the only
 available software-tier verify primitive does not fit this device family
@@ -239,15 +246,17 @@ available software-tier verify primitive does not fit this device family
 `ATTEST_CSR` (issue #30) is built only beside `ATTEST_CERT`, so never on the
 ATtiny85 or the ATmega32U4, and the ATmega328P's profile turns it off by name
 because it puts that part's element image over its flash budget; the 32U4's
-profile says so by name too (#6). The ATmega2560's
-element tier is the one image that carries it; elsewhere 0x64 answers
+profile says so by name too (#6). Every image with `ATTEST_CERT` carries it
+except the ATmega328P's: the ATmega2560's `atecc608a` and `auto` images, an
+architecture tier unless its board turns it off, and any `TFM_NS=1` image.
+Elsewhere 0x64 answers
 `TFW_ERR_UNKNOWN_CMD` and CAPS bit 15 is clear. The
 host sends 32 bytes and nothing else; the device fills a fixed PKCS#10
 CertificationRequestInfo from its own key, UEID and measurement, puts `b`
 in the evidence extension's nonce, and signs it. It names itself by the
 lowercase hex of its full UEID (type byte + DeviceID, 34 digits, go-xkms#1441).
 The host never sends a digest
-and never sees the CRI: it rebuilds the same 365 bytes from the alias
+and never sees the CRI: it rebuilds the same bytes (365 with version 1 claims, 470 with version 2) from the alias
 certificate and `b`, and wraps them with the signature. The template and the
 host's rebuild recipe are in
 [../dice-attestation/api.md](../dice-attestation/api.md); the bytes are pinned
@@ -285,14 +294,15 @@ ordinary restart.
 
 ## Events
 
-`OP = 0xFF`, `STATUS` present (always `TFW_OK`), one payload byte: the event
-id.
+`OP = 0xFF`, `STATUS` present. An application event has status `TFW_OK` and
+one payload byte, the event id. tfw-boot's events carry no payload and may
+carry an error status (see the session above).
 
 | id | name | meaning |
 |---|---|---|
-| 0x01 | `EVENT_BOOT` | sent once at startup; an unexpected one means the device reset |
-| 0x02 | `EVENT_DEADMAN` | the link went quiet and scheduled pins were driven to safety |
-| 0x03 | `EVENT_COUNTER_WRAP` | a pulse counter wrapped |
+| 0x01 | `EVENT_BOOT` | sent once at startup (`src/main.c`); an unexpected one means the device reset |
+| 0x02 | `EVENT_DEADMAN` | reserved, not emitted by any build: the link went quiet and scheduled pins were driven to safety |
+| 0x03 | `EVENT_COUNTER_WRAP` | reserved, not emitted by any build: a pulse counter wrapped |
 
 Emitted only when no response is in flight; see `engineering.md` invariants.
 
@@ -311,17 +321,17 @@ One byte, carried in every response and event.
 | 6 | `TFW_ERR_BAD_PIN` | pin index out of range for this board |
 | 7 | `TFW_ERR_UNSUPPORTED` | compiled out, or this pin lacks the capability |
 | 8 | `TFW_ERR_BUSY` | peripheral already in use |
-| 9 | `TFW_ERR_TIMEOUT` | `PULSE_IN`, I2C, SPI or 1-Wire timed out |
+| 9 | `TFW_ERR_TIMEOUT` | a bus, a pulse, an ADC conversion, a secure element or the external store did not answer in time |
 | 10 | `TFW_ERR_NACK` | I2C address or data NACK |
 | 11 | `TFW_ERR_RANGE` | value outside the permitted interval |
 | 12 | `TFW_ERR_NO_SLOT` | scheduler or counter table full |
-| 13 | `TFW_ERR_RESERVED_PIN` | pin is `/RESET`, or claimed by the soft UART |
+| 13 | `TFW_ERR_RESERVED_PIN` | pin is reserved (`/RESET`, a software peripheral's) or claimed by this build |
 | 14 | `TFW_ERR_CRYPTO` | the crypto provider failed the operation |
 | 15 | `TFW_ERR_NOT_PROVISIONED` | no device identity has been provisioned |
 | 16 | `TFW_ERR_PROTECTED_REGION` | the target is platform-reserved |
 | 17 | `TFW_ERR_AUTH_REQUIRED` | command needs an authenticated session |
 | 18 | `TFW_ERR_INTERNAL` | a condition the firmware believes impossible |
-| 19 | `TFW_ERR_BAD_STATE` | the command is not valid in the current OTA state |
+| 19 | `TFW_ERR_BAD_STATE` | the command is not valid in the current OTA or application state |
 | 20 | `TFW_ERR_NO_STORE` | the external store did not answer its JEDEC ID, or did not latch WEL after WREN before a write |
 
 `TFW_STATUS_MAX` = 0xFE; values extend upward and never renumber.

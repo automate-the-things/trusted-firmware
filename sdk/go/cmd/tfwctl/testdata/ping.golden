@@ -1,0 +1,8 @@
+$ tfwctl ping hello there
+pong: "hello there"
+\ no newline at the end of stdout
+$ tfwctl -json ping hello there
+{
+  "echo": "hello there",
+  "hex": "68656c6c6f207468657265"
+}

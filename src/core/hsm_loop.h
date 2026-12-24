@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The tamper-response loop (docs/hsm-self-defence/m7-design.md, slice 3): the
+ * The tamper-response loop (docs/hsm-self-defence/engineering.md, slice 3): the
  * superloop's one call into the engine. Each pass ticks the engine, so R5's
  * heartbeat deadline is kept without a message, and raises every signal the
  * port senses (hsm_port.h, tfw_hsm_port_sense) on its rising edge.

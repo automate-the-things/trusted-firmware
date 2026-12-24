@@ -19,20 +19,19 @@ RAM_BUDGET     := 65536
 FLASH_TOTAL    := 262144
 RAM_TOTAL      := 262144
 
-APP_BASE       := 0x00008000
+# AHAB alone (#1440 slice 8, docs/plans/1440.md): the boot container's AHAB verifies the M7 image and the System Manager starts it from the vector at ITCM 0, so the application links at the ITCM base and no tfw-boot region is reserved (no BOOT_SECTION, BOOT_BASE or BOOT_BUDGET).
+APP_BASE       := 0x00000000
 RAM_BASE       := 0x20000000
 RAM_END        := 0x2003FFFF
 
-# The region tfw-boot measures (mk/release.mk's provenance): the application slot, TFW_APP_REGION_BASE and TFW_APP_REGION_SIZE in board_profile.h.
+# With no tfw-boot to check a staged trailer at the next reset, OTA_ACTIVATE's manifest check (src/core/ota_manifest.c) is the install-time gate in the running M7 (docs/plans/1440.md slice 11): trailer v1 with board id 0x41, the SUIT gate with the software floor (O10 (a)), then the trailer's signature under the pinned image key (O7 (a)). Linked with the manifest check, where the board stages an image.
+BOARD_OTA_GATE_SRCS := src/core/ota_gate_imx95.c
+
+# The region the image is measured over (mk/release.mk's provenance): the application region, TFW_APP_REGION_BASE and TFW_APP_REGION_SIZE in board_profile.h.
 FWHASH_BASE    := $(APP_BASE)
 FWHASH_SIZE    := $(FLASH_BUDGET)
 
-# Tfw-boot's geometry, reserved for its port; mk/arch/cortex-m.mk computes the load limit from it.
-BOOT_SECTION   := 32768
-BOOT_BASE      := 0x00000000
-BOOT_BUDGET    := 32768
-
-# IMX_BOOT=1: the image the boot container carries, linked and measured from ITCM 0 in its own BUILD_DIR (FW_DIR suffix -imxboot).
+# IMX_BOOT=1: the image the boot container carries, the same layout without the remoteproc resource table, in its own BUILD_DIR (FW_DIR suffix -imxboot).
 IMX_BOOT       ?= 0
 ifneq ($(filter-out 0 1,$(IMX_BOOT)),)
 $(error IMX_BOOT is 0 or 1, not "$(IMX_BOOT)")
@@ -40,17 +39,17 @@ endif
 ifeq ($(IMX_BOOT),1)
 # Absolute paths: build/, ./build and the repo's absolute build/ all match.
 ifeq ($(abspath $(BUILD_DIR)),$(abspath build))
-$(error IMX_BOOT=1 links the application at ITCM 0, not the slot: give it its own BUILD_DIR (make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware), or the ELF linked for the other mode is reused)
+$(error IMX_BOOT=1 links no resource table: give it its own BUILD_DIR (make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware), or the ELF linked for the other mode is reused)
 endif
-APP_BASE       := 0x00000000
-FWHASH_BASE    := $(APP_BASE)
 BOARD_FEATURES_ON += IMXBOOT
+# No resource table: remoteproc is development-only and the M7 is closed to the A55 outside it (owner ruling 1873 item 459, Q7; #50). The default image, the one remoteproc loads, keeps it.
+BOARD_HAL_OPTIONAL += src/hal/cortex-m/imx95/rsc_table.c
 endif
 
 # The soft root until the EdgeLock enclave tier lands: the row's key tier is the enclave, and this slice does not touch it.
 BOARD_TIERS    := soft
 
-# PWM on the M7's TPM (src/hal/cortex-m/imx95/hal_pwm.c), off by default: the TPM instance the System Manager gives the M7 is open (imx95-design.md question 17), so TFW_IMX95_TPM_BASE is zero and every PWM call answers unsupported.
+# PWM on the M7's TPM (src/hal/cortex-m/imx95/hal_pwm.c), off by default: the TPM instance the System Manager gives the M7 is open (docs/imx95/architecture.md question 17), so TFW_IMX95_TPM_BASE is zero and every PWM call answers unsupported.
 PWM               ?= 0
 BOARD_DEFS        += $(if $(filter 1,$(PWM)),-DTFW_CM_PWM=1)
 BOARD_FEATURES_ON += $(if $(filter 1,$(PWM)),PWM)
@@ -68,8 +67,16 @@ BOARD_DEFS        += $(if $(filter 1,$(I2C)),-DTFW_CM_I2C=1)
 BOARD_FEATURES_ON += $(if $(filter 1,$(I2C)),I2C)
 BOARD_ROWS        += soft:I2C=1
 
-# Tone on a GPT output compare, off by default: the timer's base is to CONFIRM (docs/multi-arch/imx95-design.md question 17), so every call answers TFW_ERR_UNSUPPORTED until it is known.
+# Tone on a GPT output compare, off by default: the timer's base is to CONFIRM (docs/imx95/architecture.md question 17), so every call answers TFW_ERR_UNSUPPORTED until it is known.
 TONE              ?= 0
 BOARD_DEFS        += $(if $(filter 1,$(TONE)),-DTFW_CM_TONE=1)
 BOARD_FEATURES_ON += $(if $(filter 1,$(TONE)),TONE)
 BOARD_ROWS        += soft:TONE=1
+
+# The tamper-response engine (#50 slice 2; mk/firmware.mk HSM_SRCS, behind src/hal/cortex-m/imx95/hsm_port.c), off by default: built in CI in the soft:HSM=1 row, never loaded on the board. Every id and the tenant key are zero in board_profile.h, so every action is unsupported and every policy load is refused (docs/hsm-self-defence/engineering.md).
+HSM               ?= 0
+ifneq ($(filter-out 0 1,$(HSM)),)
+$(error HSM is 0 or 1, not "$(HSM)")
+endif
+BOARD_FEATURES_ON += $(if $(filter 1,$(HSM)),HSM)
+BOARD_ROWS        += soft:HSM=1

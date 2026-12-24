@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The ES256 gate of the ESP32 layer 0: trailer v1 and the SUIT manifest after
- * an image ESP-IDF has already verified (docs/multi-arch/esp32-p4-design.md
+ * an image ESP-IDF has already verified (docs/esp32-p4/architecture.md
  * section 2.2). Portable C over the boot HAL's flash and NVM reads, so the host tests
  * run it against the mock HAL; boot_l0.c calls it with what esp_image_verify
  * returned.
@@ -19,6 +19,17 @@
 #include <stdint.h>
 #include "tfw/boot.h"
 #include "tfw/status.h"
+#include "l0_floor.h"
+
+/*
+ * The tfw_floor partition (TFW_BOOT_FLOOR_COPY_SPAN): copy A at byte 0 of its
+ * first sector, copy B at byte 0 of its second. Reads both copies; a missing
+ * partition is TFW_ERR_CRC, never floor 0.
+ */
+tfw_status_t tfw_l0_floor_read(uint8_t a[TFW_L0_FLOOR_LEN], uint8_t b[TFW_L0_FLOOR_LEN]);
+
+/* Erases copy `copy`'s sector (0 = A, 1 = B), then writes `rec` at its start. */
+tfw_status_t tfw_l0_floor_write(uint8_t copy, const uint8_t rec[TFW_L0_FLOOR_LEN]);
 
 /*
  * The image at flash offset `base`, in a slot of `slot_size` bytes. `esp_len`
