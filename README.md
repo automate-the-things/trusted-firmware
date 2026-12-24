@@ -66,7 +66,7 @@ One line for each feature row of [docs/SPEC.md](docs/SPEC.md):
 | [ota](docs/ota/architecture.md) | in progress | Signed updates with a trial boot, confirm and rollback |
 | [device-onboarding](docs/device-onboarding/architecture.md) | in progress | This project's side of enrolling a device that has no TPM |
 | [public-surface-stability](docs/public-surface-stability/engineering.md) | shipped | Every public surface, its version and the check that guards it |
-| [docs-match-main](docs/README.md) | planned | The documents describe what main does |
+| [docs-match-main](docs/README.md) | shipped | The documents describe what main does |
 | [maintenance](../../issues/1045) | in progress | Dependency updates and CI configuration |
 | [sbom](../../issues/1675) | planned | A signed CycloneDX SBOM for every released artifact |
 
