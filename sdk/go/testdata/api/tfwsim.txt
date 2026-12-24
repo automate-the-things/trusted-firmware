@@ -1,0 +1,14 @@
+DirEnv const = simproc.DirEnv
+Start func(tb testing.TB, opts ...tfw.Option) *tfw.Device
+StartBlankElement func(tb testing.TB, opts ...tfw.Option) *tfw.Device
+StartElement func(tb testing.TB, opts ...tfw.Option) *tfw.Device
+StartElementApp func(tb testing.TB, opts ...tfw.Option) *tfw.Device
+StartElementEthernet func(tb testing.TB, opts ...tfw.Option) (serial *tfw.Device, eth *tfw.TCPDevice)
+StartElementVia func(tb testing.TB, wrap func(io.ReadWriter) io.ReadWriter, opts ...tfw.Option) *tfw.Device
+StartElementWith func(tb testing.TB, args []string, opts ...tfw.Option) *tfw.Device
+StartElementWithOperator func(tb testing.TB, operator *ecdsa.PublicKey, opts ...tfw.Option) *tfw.Device
+StartProvisioningWith func(tb testing.TB, args []string, opts ...tfw.Option) *tfw.Device
+TestDeviceIDPublicKey func() *ecdsa.PublicKey
+TestFWHash var = sha256.Sum256([]byte(TestImage))
+TestImage const untyped string
+TestSerial var [tfw.SerialLen]byte
