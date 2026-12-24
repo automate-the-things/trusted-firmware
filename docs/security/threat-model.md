@@ -43,7 +43,10 @@ for an actuator it is not. That is unchanged and is not what the auth session
 below closes — it protects two specific resources, not the command channel in
 general.
 
-**One resource now requires an authenticated session, element tier only.**
+**One resource now requires an authenticated session, on an image that links
+it:** the element tier, except the ATmega328P's
+(`TFW_FEATURE_AUTH_SESSION` 0 in its `board_profile.h`), and the ESP32-P4 PoE
+board.
 `AUTH_CHALLENGE`/`AUTH_RESPONSE` (0x61/0x62, issue #4) let a host prove it
 holds an operator private key: the device issues a single-use nonce, the host
 signs `domain||device_serial||nonce` with the operator key, and the device
@@ -57,7 +60,7 @@ public key does not need secrecy once trusted, but a host that has not yet
 proven it holds the matching private key has no business confirming what the
 anchor even is.
 
-`RESET` mode 1 ("bootloader") is gated by the same session on the element tier
+`RESET` mode 1 ("bootloader") is gated by the same session on those images
 (`TFW_ERR_AUTH_REQUIRED` without one, checked before anything else about the
 request, so an unauthenticated peer learns nothing from the answer). Mode 1
 leaves a one-shot request that makes tfw-boot open its OTA session on a healthy
