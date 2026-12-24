@@ -22,6 +22,7 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **host-sdk** — `tfw_` rename, `Device.AttestCSR`, host rebuild on header change, `sdk/go` — [#2](../../issues/2), [#31](../../issues/31), [#29](../../issues/29), [sdk/go/v0.3.0-alpha](../../releases/tag/sdk/go/v0.3.0-alpha) — done
 - **application-sdk** — the application interface for `trusted-firmware-<application>` repositories: APP_INFO, the evidence claims, the update hooks and APP_CMD — [#51](../../issues/51) closed — done
 - **public-surface-stability** — the wire protocol, the host SDK and CLI, the image and provisioning formats, the persistent layouts and the evidence listed with versions; additive-only from the platform's version 1 freeze; guarded by the SDK export check, recorded frames, golden images and an update-from-previous run — [docs/public-surface-stability/](docs/public-surface-stability/engineering.md), [#1547](../../issues/1547) closed — done
+- **docs-match-main** — the SPEC statuses, every `docs/<feature>/` folder, the README, the API and SDK reference and the operator guides describe what main does today — [#1691](../../issues/1691) closed — done
 
 ## Now
 
@@ -51,7 +52,6 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 ## Later
 
 - **sbom** — signed CycloneDX SBOM per released artifact; licence check on every PR against `docs/licence-allowlist` — [#1675](../../issues/1675) — planned
-- **docs-match-main** — the SPEC statuses, every `docs/<feature>/` folder, the README, the API and SDK reference and the operator guides describe what main does today — [#1691](../../issues/1691) closed — done
 
 ## Future
 
