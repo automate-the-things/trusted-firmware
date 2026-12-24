@@ -48,13 +48,14 @@ func readSimResponse(t *testing.T, conn *simproc.Conn) []byte {
 // changed command id, frame layout, status code or payload layout in the
 // firmware fails here even when the SDK changed with it.
 func TestFrameGoldensReplayAgainstTfwsim(t *testing.T) {
-	for _, name := range frameGoldens {
+	for _, g := range frameGoldens {
+		name := g.name
 		rec := readFrameRecording(t, name)
-		require.Len(t, rec.Calls, len(frameCalls), "%s: one recorded call per frameCalls entry", name)
+		require.Len(t, rec.Calls, len(g.calls), "%s: one recorded call per call of its list", name)
 		conn := simproc.Start(t, simproc.Software)
 		link := &frameReplayLink{}
 		d := New(link, WithTimeout(time.Second))
-		for i, fc := range frameCalls {
+		for i, fc := range g.calls {
 			r := rec.Calls[i]
 			require.Equal(t, fc.name, r.Call, "%s: call %d", name, i)
 			live := make([]frameExchange, 0, len(r.Frames))

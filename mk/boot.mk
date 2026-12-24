@@ -902,6 +902,9 @@ $(BOOT_TEST_DIR)/test_boot_swap: \
     BOOT_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
 $(BOOT_TEST_DIR)/test_boot_l0_esp32 $(BOOT_TEST_DIR)/test_boot_l0_esp32_rom $(BOOT_TEST_DIR)/test_boot_l0_esp32_sha: \
     L0_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
+# The recorded platform blocks of past releases (docs/public-surfaces.md).
+$(BOOT_TEST_DIR)/test_boot_platform: \
+    BOOT_TEST_CFLAGS += -DEEPROM_GOLDEN_DIR='"$(CURDIR)/test/data/eeprom"'
 
 $(BOOT_TEST_DIR)/test_boot_stage: $(BOOT_STAGE_TEST_SRCS) $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1505,14 +1508,29 @@ integration-test-boot-upgrade:
 	     BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft BOOT_PREV_IMAGE=$$img; \
 	 done
 
-## boot-release-image: record this release's store-row running image for integration-test-boot-upgrade
+## boot-release-image: record a release's store-row running image for integration-test-boot-upgrade (RELEASE=<tag>)
+# RELEASE names the file. A recorded image is never replaced: both targets refuse, before
+# anything is built, a file that exists, and a name integration-test-boot-upgrade would not
+# read (v*, no "/").
+RELEASE ?= v$(VERSION)
+ifneq ($(filter boot-release-image boot-release-image-run,$(MAKECMDGOALS)),)
+ifneq ($(words $(RELEASE)),1)
+$(error boot-release-image: RELEASE="$(RELEASE)" is not one release tag. Pass RELEASE=<tag>)
+endif
+ifneq ($(filter-out v%,$(RELEASE))$(findstring /,$(RELEASE)),)
+$(error boot-release-image: RELEASE=$(RELEASE) must start with v and hold no /: integration-test-boot-upgrade reads v*-<board>-store.bin. Pass RELEASE=<tag>)
+endif
+BOOT_RELEASE_IMAGE := $(BOOT_RELEASE_IMAGES_DIR)/$(RELEASE)-$(if $(filter boot-release-image,$(MAKECMDGOALS)),$(BOOT_INT_BOARD),$(BOARD))-store.bin
+ifneq ($(wildcard $(BOOT_RELEASE_IMAGE)),)
+$(error boot-release-image: $(BOOT_RELEASE_IMAGE) exists, and a recorded release image is never replaced. Pass RELEASE=<tag> to record another release)
+endif
+endif
 boot-release-image:
 	@$(MAKE) --no-print-directory boot-release-image-run \
 	   BOARD=$(BOOT_INT_BOARD) $(BOOT_INT_STORE_ROW) ETH=0 OTA_STAGE=1 CRYPTO=soft
 boot-release-image-run: $(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf
 	@mkdir -p $(BOOT_RELEASE_IMAGES_DIR)
-	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image \
-	   $(BOOT_RELEASE_IMAGES_DIR)/v$(VERSION)-$(BOARD)-store.bin
+	@$(BOOT_INT_DIR)/boot_harness $(BOOT_TARGET).elf $(TARGET).elf image $(BOOT_RELEASE_IMAGE)
 
 .PHONY: integration-test-boot integration-test-boot-1 integration-test-boot-2 integration-test-boot-3 integration-test-boot-prev integration-test-boot-upgrade integration-test-boot-enrol boot-harness-run boot-bridge-run boot-release-image boot-release-image-run
 

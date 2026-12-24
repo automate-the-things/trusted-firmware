@@ -41,8 +41,8 @@ version. "none" means the surface has no version of its own today.
 | Image trailer | `include/tfw/boot.h`, `sdk/go/image.go` | `include/tfw/boot.h:TFW_BOOT_TRAILER_VERSION = 1`, `sdk/go/image.go:ImageTrailerVersion = 1` | `sdk/go/image_constants_test.go`, `sdk/go/image_vectors_test.go`, `sdk/go/trailer_vectors_test.go`, `test/unit/boot/test_boot_policy.c` under `make boot-test` (signed images with their trailers in `test/data/boot-images/`, named with the release that wrote them, verified by the current tfw-boot), `make integration-test-boot-upgrade` (below) |
 | Signed manifest subset an image carries (SUIT) | `src/core/suit_cbor.h`, `src/core/suit_integrated.c` | `src/core/suit_cbor.h:TFW_SUIT_MAN_VERSION = 1` (the suit-manifest-version key; its value, 1, is a literal in `src/core/suit_integrated.c`) | `test/unit/test_suit_golden.c` (golden envelopes in `test/data/suit/`, named with the release they were recorded at) |
 | Provisioning record | `sdk/go/cmd/tfwprov/record.go` | `sdk/go/cmd/tfwprov/record.go:recordVersion = 1` (the record's `version` member; a record without it is version 1, and version 1 is written without it, so released records and readers are unchanged) | `sdk/go/cmd/tfwprov/record_golden_test.go` (records written by `tfwprov` in `sdk/go/cmd/tfwprov/testdata/records/`, named with the release that wrote them, read and rewritten byte for byte by the current `tfwprov`) |
-| Persistent layout: EEPROM platform block | `include/tfw/boot.h`, `sdk/go/platform.go` | `include/tfw/boot.h:TFW_BOOT_EE_VERSION = 2`, `sdk/go/platform.go:platformVersion = 2` | `sdk/go/platform_constants_test.go` |
-| Persistent layout: EEPROM network configuration | `include/tfw/eth.h`, `sdk/go/netcfg.go` | `include/tfw/eth.h:TFW_NETCFG_VERSION = 1`, `sdk/go/netcfg.go:netcfgVersion = 1` | `sdk/go/header_mirrors_test.go` |
+| Persistent layout: EEPROM platform block | `include/tfw/boot.h`, `sdk/go/platform.go` | `include/tfw/boot.h:TFW_BOOT_EE_VERSION = 2`, `sdk/go/platform.go:platformVersion = 2` | `sdk/go/platform_constants_test.go`; the block v0.5.2-alpha wrote, `test/data/eeprom/`, read by `make boot-test` (`test_boot_platform`) and rewritten byte for byte by `sdk/go/eeprom_golden_test.go` |
+| Persistent layout: EEPROM network configuration | `include/tfw/eth.h`, `sdk/go/netcfg.go` | `include/tfw/eth.h:TFW_NETCFG_VERSION = 1`, `sdk/go/netcfg.go:netcfgVersion = 1` | `sdk/go/header_mirrors_test.go`; the static and DHCP blocks v0.5.2-alpha wrote, `test/data/eeprom/`, read by `test_netcfg_mutate` and written and read back byte for byte by `sdk/go/eeprom_golden_test.go` |
 | Persistent layout: EEPROM boot records (confirm, update request, auth) | `include/tfw/boot.h` | `include/tfw/boot.h:TFW_BOOT_RECORDS_VERSION = 1` (no version byte: the magic is the version slot, so a record with today's magic is version 1 and a later layout takes a new magic) | under `make boot-test`, each against records in `test/data/boot-records/` named with the release that wrote them: `test/unit/boot/test_boot_request.c` (the update-session request, honoured by the current tfw-boot), `test/unit/boot/test_boot_swap.c` (the confirm request, with the trailer it names and the Sig_structure it was signed over, settling the trial in `boot/boot_swap.c`), `test/unit/boot/test_boot_l0_esp32.c` (the ESP32 activate authorizations in both modes and the confirm request, with the image key they were signed with, taken by `boot/hal/esp32/l0_gate.c`) |
 | Persistent layout: the external store | `src/core/ota_store.h`, `src/core/ota_stage.h` | `include/tfw/boot.h:TFW_STAGE_MARK_VERSION = 1` for the MARK, authorization and mode byte (the magic is the version slot, as for the boot records); the staged image carries its own trailer version | `test/unit/boot/test_boot_stage.c` under `make boot-test` (the store's MARK, authorization and mode byte in `test/data/boot-records/`, named with the release that wrote them, taken by the current tfw-boot), `make integration-test-boot-upgrade` (the update from the previous release's image, below) |
 | Attestation evidence: ATTEST response | `include/tfw/protocol.h` | `include/tfw/protocol.h:TFW_ATTEST_VERSION = 1` | `sdk/go/attest_golden_test.go` (responses recorded from `tfwsim` in `sdk/go/testdata/attest/`, named with the release they were recorded at) |
@@ -54,10 +54,19 @@ version. "none" means the surface has no version of its own today.
 
 `make integration-test-boot-upgrade`, part of `make integration-test-boot`,
 boots under simavr the store row's application image as each earlier release
-recorded it (`test/data/release-images/`, named with the release; `make
-boot-release-image` records the current one), signed with the trailer that
-release wrote. From the host the Go SDK stages this build's image into it and
+recorded it (`test/data/release-images/`, named with the release), signed
+with the trailer that release wrote. From the host the Go SDK stages this build's image into it and
 activates it; the current tfw-boot takes it from the external store and the
 EEPROM the earlier image left, the new image comes up on trial, is confirmed
 and settles. The run fails if the earlier image does not boot, does not answer
 the current SDK, or leaves a store or EEPROM the current code does not take.
+
+`make boot-release-image RELEASE=<tag>` records a release's image as
+`<tag>-atmega2560-store.bin`; `RELEASE` defaults to `v$(VERSION)`. A
+recorded image is never replaced: the target, and `boot-release-image-run`
+beneath it, refuse before building anything when the file exists, and refuse a
+name that does not start with `v` or holds a `/`, which the upgrade run would
+not read. The store-row image built from v0.5.2-alpha's own tree is
+byte-identical to the recorded v0.4.0-alpha file, so that file stands for both
+releases and there is no second copy. A release whose image differs from every
+recorded one gets its own file.
