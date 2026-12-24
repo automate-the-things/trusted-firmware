@@ -46,8 +46,8 @@ layer in `boot/boot_hal.h`.
 | `tfw_hal_adc_init` | S `hal_adc.c` | `TFW_OK`: `main` calls it on every board |
 | `tfw_hal_adc_set_ref` | S `hal_adc.c` | `TFW_ERR_UNSUPPORTED` |
 | `tfw_hal_adc_read` | S `hal_adc.c` | `TFW_ERR_RANGE`: the boards have no channel |
-| `tfw_hal_i2c_init`, `_xfer` | S `hal_bus.c` over `sbcon.c` | `I2C=1` only: a bit-banged master on the shield 0 SBCon ([README](README.md)) |
-| `tfw_hal_spi_init`, `_xfer` | S `hal_bus.c` over `pl022.c` | `SPI=1` only: the shield 0 PL022, its select in the FPGA I/O MISC register ([README](README.md)) |
+| `tfw_hal_i2c_init`, `_xfer` | S `hal_bus.c` over `sbcon.c` | `I2C=1` only: a bit-banged master on the shield 0 SBCon ([engineering.md](engineering.md#the-mps2-peripherals-and-feature-rows)) |
+| `tfw_hal_spi_init`, `_xfer` | S `hal_bus.c` over `pl022.c` | `SPI=1` only: the shield 0 PL022, its select in the FPGA I/O MISC register ([engineering.md](engineering.md#the-mps2-peripherals-and-feature-rows)) |
 | `tfw_hal_ow_reset`, `_write`, `_read` | S `hal_bus.c` | `ONEWIRE=1` only: bit-banged on GPIO block 0 bit 0 (pin 3, `board.c`); another pin `TFW_ERR_RANGE` |
 | `tfw_hal_pwm_write`, `_stop` | S `hal_pwm.c` | `PWM=1` only: software PWM on the CMSDK dual timer, the two LEDs, 256 steps; another pin `TFW_ERR_BAD_PIN` |
 | `tfw_hal_tone_start`, `_stop` | S `hal_tone.c` | `TONE=1` only: LED1 toggled from TIMER0's interrupt |
@@ -87,7 +87,7 @@ the `ONEWIRE=1` row links `src/caps/bus.c` and `hal_bus.c`.
 | `tfw_boot_jump_application` | B `boot_jump.c` | UART off, MSP from the slot's word 0, branch to word 1 |
 | `tfw_boot_reset` | B `boot_hal_cortex-m.c` | `tfw_cm_system_reset` |
 | `tfw_boot_watchdog_arm` | B `boot_hal_cortex-m.c` → `src/hal/cortex-m/mps2/hal_soc.c` | the same watchdog as the application's |
-| `tfw_boot_store_open`, `_cmd`, `_close` | B `boot_ota_store_cortex-m.c` | the store rows (`…:0:1`): the memory image store, answering the SPI NOR opcodes `boot/boot_stage.c` sends ([README](README.md#the-image-store)) |
+| `tfw_boot_store_open`, `_cmd`, `_close` | B `boot_ota_store_cortex-m.c` | the store rows (`…:0:1`): the memory image store, answering the SPI NOR opcodes `boot/boot_stage.c` sends ([engineering.md](engineering.md#the-image-store)) |
 | `tfw_boot_uart_init`, `_rx`, `_tx` | B `mps2/boot_uart.c` | UART0 polled; no interrupt is enabled in tfw-boot |
 | `tfw_boot_session_open` | B `recovery_halt.c` | does nothing: a row without OTA in boot has no session |
 | `tfw_boot_recovery` | B `recovery_halt.c` | masks interrupts, sends the reason as an EVENT frame on entry and for every frame it receives, answers nothing else; never returns (#542) |

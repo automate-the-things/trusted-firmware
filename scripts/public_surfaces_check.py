@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""public_surfaces_check: docs/public-surfaces.md and the code agree.
+"""public_surfaces_check: docs/public-surface-stability/engineering.md and the code agree.
 
     python3 scripts/public_surfaces_check.py [ROOT]
 
@@ -8,16 +8,17 @@ Every row of the surfaces table names its version source as
 whose whole content is the version), or says "none". The check fails when a
 named symbol is missing or holds another value, when a backticked path in the
 row does not exist, when a row names no version source and does not say
-"none", or when a surface issue #1547 lists has no row.
+"none", or when a surface issue #1547 lists has no row or more than one.
 """
 
 import os
 import re
 import sys
 
-PAGE = "docs/public-surfaces.md"
+PAGE = "docs/public-surface-stability/engineering.md"
 
-# The surfaces issue #1547 lists: each must start the Surface cell of a row.
+# The surfaces issue #1547 lists: each must be the whole Surface cell of
+# exactly one row, so that deleting any one row of the table fails the check.
 REQUIRED = (
     "Wire protocol: frame format",
     "Wire protocol: command ids",
@@ -25,12 +26,16 @@ REQUIRED = (
     "Go SDK exported API",
     "`tfwctl` verbs, flags and output",
     "Image trailer",
-    "Signed manifest subset",
+    "Signed manifest subset an image carries (SUIT)",
     "Provisioning record",
-    "Persistent layout: EEPROM",
+    "Persistent layout: EEPROM platform block",
+    "Persistent layout: EEPROM network configuration",
+    "Persistent layout: EEPROM boot records (confirm, update request, auth)",
     "Persistent layout: the external store",
+    "Attestation evidence: ATTEST response",
     "Attestation evidence: alias certificate",
     "Attestation evidence: UCCS claims",
+    "Attestation evidence: DICE PSA token (TF-M)",
 )
 
 SOURCE = re.compile(r"`([\w./-]+)(?::(\w+))? = ([^`]+)`")
@@ -93,8 +98,11 @@ def check(root):
         raise CheckError("%s has no surfaces table" % PAGE)
     errors = []
     for need in REQUIRED:
-        if not any(r[0].startswith(need) for r in table):
+        n = sum(1 for r in table if r[0] == need)
+        if n == 0:
             errors.append("no row for the surface %r" % need)
+        elif n > 1:
+            errors.append("%d rows for the surface %r, want one" % (n, need))
     for r in table:
         if len(r) != 4:
             errors.append("row %r: %d cells, want 4" % (r[0], len(r)))

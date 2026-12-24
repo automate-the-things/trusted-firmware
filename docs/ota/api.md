@@ -227,7 +227,7 @@ and tfw-boot decides ([architecture.md](architecture.md), "Authorization").
 ### ESP32: the session on `esp_ota` (#48)
 
 An ESP32 image stages through ESP-IDF's `esp_ota`
-(`src/hal/esp32/hal_ota.c`; [the ESP32-P4 design](../multi-arch/esp32-p4-design.md)
+(`src/hal/esp32/hal_ota.c`; [the ESP32-P4 design](../esp32-p4/architecture.md)
 §2.3), not through an
 external store. The commands, ids and formats are those above. The ESP32 image
 links `src/proto/link_serial.c`, so its TCP wire admits every command it links:

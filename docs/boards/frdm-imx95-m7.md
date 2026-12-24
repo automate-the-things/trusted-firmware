@@ -7,10 +7,11 @@
 > image was started on the board and its console stayed silent
 > ([the bench record](../development/bench/frdm-imx95.md)); the present image has not run there. A profile of the board and of what this project builds for it. Its design,
 > with every source and every open question, is
-> [`../multi-arch/imx95-design.md`](../multi-arch/imx95-design.md) ("the
-> design" below); this page cites it or `boards/frdm-imx95-m7/` for each fact
+> [`../imx95/architecture.md`](../imx95/architecture.md) ("the
+> design" below; its sections 3, 7, 9 and 10, the board as built among them,
+> are in [`../imx95/engineering.md`](../imx95/engineering.md)); this page cites it or `boards/frdm-imx95-m7/` for each fact
 > and adds none of its own. A fact neither gives is marked **to confirm against
-> IMX95RM**, the i.MX 95 Reference Manual, which this project does not hold.
+> IMX95RM**, the i.MX 95 Reference Manual, which this project holds outside this repository.
 
 ## Who owns what
 

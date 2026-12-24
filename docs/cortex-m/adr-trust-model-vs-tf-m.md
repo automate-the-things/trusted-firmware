@@ -1,6 +1,6 @@
 # ADR: the Cortex-M trust model, and its relation to TF-M
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, the Cortex-M secure world and boot chain (#15); go-xkms and go-quicbaas at the seam only · Last verified: 2026-12-10
+> **Status: NORMATIVE** · Scope: trusted-firmware, the Cortex-M secure world and boot chain (#15); go-xkms and go-quicbaas at the seam only · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: **ACCEPTED**.
@@ -12,9 +12,11 @@ listed in [`../reference/README.md`](../reference/README.md#cortex-m-sources).
 
 On main, the M33's TrustZone-M split and NSC veneer (`src/hal/cortex-m/tz/`,
 row #590) and the DICE layer as a TF-M Application RoT partition (row #608)
-are built and tested on QEMU and the host, and the M7's MPU-only isolation
-(`src/hal/cortex-m/hal_mpu.c`) is built and tested on QEMU `mps2-an500`;
-nothing of it has run on a board.
+are built and tested on QEMU and the host. On the M7, the MPU guard regions
+(`src/hal/cortex-m/hal_mpu.c`: null page, stack and tfw-boot, with the
+privileged default map everywhere else) are built and tested on QEMU
+`mps2-an500`; the privileged/unprivileged split and SVC gate of option (c) are
+not built. Nothing of it has run on a board.
 
 ## What is decided
 
@@ -52,14 +54,17 @@ builds platform `stm/stm32h573i_dk` at `TFM_PROFILE=profile_medium` with BL2
 and `CMAKE_BUILD_TYPE=MinSizeRel`, with the platform's own `config.cmake`
 otherwise. That config enables Crypto with ST's hardware accelerator, ITS, PS,
 Initial Attestation, Firmware Update and the Platform partition, and sets the
-log level to INFO. The script builds the secure image twice, as shipped and
-with tf-m-extras' example partition as a stub Application RoT partition (one
-IPC service, no crypto of its own). The difference between the two is the
-stub. It then builds tf-m-extras' example non-secure application as the
-non-secure stub. The compiler is `arm-none-eabi-gcc (15:14.2.rel1-1) 14.2.1
+log level to INFO. The table below was taken with an
+older method of the script: it built the secure image twice, as shipped (with
+Initial Attestation) and with tf-m-extras' example partition as a stub
+Application RoT partition (one IPC service, no crypto of its own), and the
+difference between the two is the stub. It then built tf-m-extras' example
+non-secure application as the non-secure stub. The script now builds both
+secure trees with Initial Attestation off, the second with our DICE partition;
+its output has not replaced the table. The compiler is `arm-none-eabi-gcc (15:14.2.rel1-1) 14.2.1
 20241119`, the toolchain image's Debian package (`docker/packages.txt`), with
-CMake 3.31.6. The command was `scripts/tfm-measure.sh /tmp/tfm-measure`, and
-it ran to the end on a development host. Its output, verbatim:
+CMake 3.31.6. The command was `scripts/tfm-measure.sh /tmp/tfm-measure`. Its output,
+verbatim:
 
 ```
 TF-M TF-Mv2.3.1 (0b40d7806136baadf489febf8e2f91bf87aca63d), tf-m-extras 2ac90aff6da35cde4a67f2d34076b1adf6ca9161
@@ -247,17 +252,17 @@ checked against those pinned pages.
   STM32H573I-DK (not the NUCLEO-H563ZI), FRDM-MCXN947, LPCXpresso55S69, RP2350,
   nRF5340 and nRF9160/9161, and the MCIMX93-EVK (the i.MX 93, whose M33 is not
   taken by a System Manager). There is no nRF54L15 port upstream; Nordic carries
-  TF-M for that part in its own SDK. There is no MPS2 platform either, so none
-  for QEMU `mps2-an505`: the Arm reference platforms listed are Corstone-300,
-  Corstone-310 and Alcor FPGA and FVP builds.
+  TF-M for that part in its own SDK. Among the Arm platforms is `arm/mps2/an521`, on which CI
+  runs our DICE partition under QEMU (`ci.yml`, the `tfm-qemu` steps); there
+  is none for QEMU `mps2-an505`.
 
 ## Where each secure world sits
 
 | Board | Core | Secure world | Where it sits | What is ours |
 |---|---|---|---|---|
-| STM32H573I-DK (second target, row `stm32h5`) | M33, TrustZone-M | ST's Secure Manager, or upstream TF-M (open question 2) (upstream TF-M Profile Medium taken) | the Secure state of the same core | an Application RoT partition and the non-secure firmware |
+| STM32H573I-DK (second target, row `stm32h5`) | M33, TrustZone-M | upstream TF-M Profile Medium (open question 2, closed: not ST's Secure Manager) | the Secure state of the same core | an Application RoT partition and the non-secure firmware |
 | nRF54L15-DK (bench board) | M33, TrustZone-M | Nordic's TF-M from its SDK (upstream TF-M Profile Medium taken); keys in the KMU | the Secure state of the same core | the same partition and non-secure firmware |
-| QEMU `mps2-an505` (CI) | M33, TrustZone-M | none until this ADR is accepted; TF-M v2.3.1 has no platform for it (open question 11) | the whole image runs Secure (#14 question 2) | the whole image |
+| QEMU `mps2-an505` (CI) | M33, TrustZone-M | none in the default build; TF-M v2.3.1 has no platform for it (open question 11) | the whole image runs Secure (#14 question 2) | the whole image |
 | i.MX 95 M7 (reference part, #49) | M7, no TrustZone | none on the core; the ELE holds the keys, AHAB verifies, the System Manager on the M33 sets domain access | off the core: the ELE and the M33, both NXP's, configured by trusted-imx95 | the privileged layer, the SVC gate and the unprivileged firmware (option (c)) |
 
 On both bench boards the secure world is on the same core as our firmware, one
@@ -280,9 +285,9 @@ replaces it. The vendor documents are listed by title, revision and URL in
 | Part | UDS | Layer-0 engine | Lock before hand-off | DeviceID key | Open |
 |---|---|---|---|---|---|
 | i.MX 95 M7 (reference part) | inside the ELE; no M7 code reads it. The ELE holds the keys and AHAB verifies the M7 image (RM00284 Rev. 4.5, as in question 12) | the Boot ROM and the ELE, NXP's. tfw-boot does not run (#14 decision 8) | the ELE boundary: the secret never leaves the enclave, so no lock is ours | an ELE key, or a key derived in the ELE from the measured M7 image | whether the ELE derives a key bound to the M7's measurement (a CDI) is in IMX95SRM, not read: question 12 |
-| STM32H573I-DK (row `stm32h5`) | not named in any ST document read. STiRoT and OEMiRoT keep their keys in the OBKeys area (STM32CubeH5, `OEMiROT_Boot/README.md`, directory contents, `keys_map.c`). Whether the part has a hardware unique key that only Secure code before HDP can use is in RM0481, not retrieved | STiRoT, ST's immutable root, which offers secure boot and secure firmware update (STM32CubeH5, `ROT_Provisioning/STiROT/README.md`, description); or an OEMiRoT of ours on MCUboot and mbed-crypto, full Secure (`OEMiROT_Boot/README.md`, description). Neither readme names DICE | HDP, the hide-protection area, and the TrustZone boundary: RM0481, to confirm | the Secure Manager's attestation key (**not taken**, ruling 935), a key in our partition ((b1)), or a key in our own secure world ((a)) | which of these is the UDS and the engine: the STM32H573I-DK onboarding ADR's questions 2 and 3, and question 13 here |
+| STM32H573I-DK (row `stm32h5`) | not named in any ST document read. STiRoT and OEMiRoT keep their keys in the OBKeys area (STM32CubeH5, `OEMiROT_Boot/README.md`, directory contents, `keys_map.c`). Whether the part has a hardware unique key that only Secure code before HDP can use is in RM0481, not retrieved | STiRoT, ST's immutable root, which offers secure boot and secure firmware update (STM32CubeH5, `ROT_Provisioning/STiROT/README.md`, description); or an OEMiRoT of ours on MCUboot and mbed-crypto, full Secure (`OEMiROT_Boot/README.md`, description). Neither readme names DICE | HDP, the hide-protection area, and the TrustZone boundary: RM0481, to confirm | the Secure Manager's attestation key (**not taken**), a key in our partition ((b1)), or a key in our own secure world ((a)) | which of these is the UDS and the engine: the STM32H573I-DK onboarding ADR's questions 2 and 3, and question 13 here |
 | nRF54L15-DK | a 384-bit seed in the KMU, provisioned or generated at first boot by the CRACEN RNG. Only the KMU can push it to CRACEN's seed register, and the CPU and software never see it (sdk-nrf, `kmu_cracen_overview.rst`, "CRACEN Isolated Key Generator") | the immutable boot region: UICR BOOTCONF makes the RRAM controller apply it before any code runs, and writes to it are blocked except by a full chip erase (sdk-nrf, `bootloader_nrf54l_memory_protection.rst`, "At reset (before bootloader software runs)"). The NSIB, or a layer 0 of ours, sits in it | the region can be made no longer readable, writable or executable at NSIB hand-off (same document, "At NSIB hand-off"). The IKG keys are not retained and are regenerated at each CRACEN power cycle ("CRACEN Isolated Key Generator") | the IKG derives three keys from the seed, used through PSA Crypto builtin key ids; under TF-M the identity key is the Initial Attestation Key ("CRACEN Isolated Key Generator") | whether the IKG identity key is the DeviceID, or a CDI over the seed and the next layer's measurement is: question 13 |
-| QEMU `mps2-an505` (CI) | none: the machine is RAM only, with no key store and no one-time memory (QEMU 10.0.0, `hw/arm/mps2-tz.c`) | none; the whole image runs Secure (#14 decision 3) in the default build. As built, `TZ=1` splits it: a secure image sets up the SAU and enters a non-secure image (`src/hal/cortex-m/tz/tz_map_mps2_an505.h`, `tz_s_main.c`, `tz_ns_main.c`), run by `integration-test-cortex-m-tz` (`mk/arch/cortex-m-targets.mk`), not in `ci.yml` | none | none until this ADR is accepted; a soft root for tests only, never a DeviceID | whether CI carries a TF-M build at all: question 11 |
+| QEMU `mps2-an505` (CI) | none: the machine is RAM only, with no key store and no one-time memory (QEMU 10.0.0, `hw/arm/mps2-tz.c`) | none; the whole image runs Secure (#14 decision 3) in the default build. As built, `TZ=1` splits it: a secure image sets up the SAU and enters a non-secure image (`src/hal/cortex-m/tz/tz_map_mps2_an505.h`, `tz_s_main.c`, `tz_ns_main.c`), run by `integration-test-cortex-m-tz` (`mk/arch/cortex-m-targets.mk`), not in `ci.yml` | none | a soft root for tests only, never a DeviceID | whether CI carries a TF-M build at all: question 11 |
 
 On every M33 part the HUK, if TF-M owns the secure world, is a builtin key for
 derivation "by any secure partition or NS caller that requires keys that are
@@ -352,8 +357,8 @@ and none of them applies; the ELE's interface is NXP's.
   - Our OTA transport delivers the image to the update client, which drives the
     §4.5 sequence through the §5.6 functions: prepare, install, test (the trial)
     and accept.
-  - The bootloader side (§4.6) is MCUboot's. tfw-boot does not run on these
-    boards.
+  - The bootloader side (§4.6) is MCUboot's: in the TF-M build, BL2 is
+    MCUboot; the default build uses tfw-boot.
   - How each OTA command maps onto §5.6 is the implementing change's to state,
     not this ADR's.
 
@@ -514,13 +519,14 @@ There are two shapes, and only one of them keeps the signing rule.
   - The non-secure image (firmware and application) is our OTA unit, written
     through the PSA Firmware Update API (see "PSA interfaces") from
     go-trusted-platform's OTA endpoint.
-  - `tfw-boot` does not run on these parts. The boot policy is MCUboot's, and the
-    image format is MCUboot's TLV trailer, signed with `imgtool`, not ours. Our
+  - In the TF-M build, BL2 is MCUboot; the default build uses tfw-boot
+    (`BOOT_SUPPORTED` in `mk/boot.mk`). In the TF-M build the boot policy is
+    MCUboot's, and the image format is MCUboot's TLV trailer, signed with `imgtool`, not ours. Our
     `secure-boot` feature on this core class becomes MCUboot configuration.
   - #14 leaves tfw-boot on the M33 boards to this ADR (its HAL table: "depends
-    on #15's model"). Under (b1), tfw-boot runs on neither bench board; it stays
-    on `mps2-an505` while that image runs Secure alone, and on M33 parts that
-    take (a) (open question 1).
+    on #15's model"). Under (b1), the TF-M build of each bench board boots
+    through MCUboot; the default build of both, `mps2-an505` while that image
+    runs Secure alone, and M33 parts that take (a) use tfw-boot.
   - The `ota` row says an image is accepted only if its measurement also matches
     the CoRIM manifest. MCUboot checks only its own signature, so that check
     moves either to the device (our partition, before it accepts the image) or
@@ -601,7 +607,7 @@ commands. Until then the M7 image runs the `none` and `soft` crypto tiers.
 |---|---|---|---|
 | Cores | M33 | M33 | M7 (and any M33 fallback) |
 | Boards | a fallback only | STM32H573I-DK, nRF54L15-DK | i.MX 95 M7 |
-| Secure image, flash | 16–24 KB (estimate) | 135.0 KiB with BL2 and a stub partition (measured, #483), plus about 4–6 KB ours (estimate) | 6–12 KB (estimate) |
+| Secure image, flash | 16–24 KB (estimate) | 135.0 KiB with BL2 and a stub partition (measured, #483), plus 3536 B of flash and 4151 B of RAM ours (measured) | 6–12 KB (estimate) |
 | TCB we write | all of it | the partition | privileged layer and SVC gate |
 | Our three structures | unchanged | unchanged | unchanged |
 | PSA token (RFC 9783) | none | optional, from TF-M | none |
@@ -713,7 +719,8 @@ Questions 1, 2 and 4 are closed; the others stay open:
 - 9, PSA Certified and the language rule: open.
 - 10, upstream contributions: open.
 - 11, the secure world in CI: open; `mps2-an505` is the CI machine, and
-  whether TF-M runs on it is the question.
+  whether TF-M runs on it is the question. CI already runs our partition on
+  TF-M's `arm/mps2/an521` under QEMU.
 - 12, the i.MX 95 M7: open; MPU-only isolation is decided, not the facts or
   the MPU's timing listed there.
 - 13, the DICE root on the M33 parts: open.
@@ -759,7 +766,8 @@ Questions 1, 2 and 4 are closed; the others stay open:
 10. **Upstream contributions.** Generic TF-M fixes go upstream under
     BSD-3-Clause with a DCO, while the partition stays under our dual licence.
     Is that acceptable?
-11. **The secure world in CI.** TF-M v2.3.1 has no platform for `mps2-an505`.
+11. **The secure world in CI.** TF-M v2.3.1 has no platform for `mps2-an505`;
+    CI runs our DICE partition on its `arm/mps2/an521` under QEMU.
     Do we write one, out of tree and offered upstream, so `make ci` runs (b1)
     under QEMU? Or does the CI image stay Secure-only (#14 question 2), with
     (b1) proven on the bench boards alone?
@@ -836,7 +844,7 @@ Questions 1, 2 and 4 are closed; the others stay open:
   Replace every estimate in this ADR with the measured figure.
   **(b1) measured (#483):** see "Measured footprint". **Our partition
   measured (#608):** our DICE partition links 3536 B of flash and 4151 B of
-  RAM on the STM32H573I-DK (its archive in `tfm_s.map`, CI run 47879440671;
+  RAM on the STM32H573I-DK (its archive in `tfm_s.map`;
   [`engineering.md`](engineering.md#tf-m-on-the-m33)). Still open: (c)'s
   privileged layer, and (a), which has no build.
 - **F2.** Once open question 4 is answered, the coordinator files the go-xkms
@@ -845,4 +853,5 @@ Questions 1, 2 and 4 are closed; the others stay open:
   `stm32h5` rows to the accepted models in one change.
 - **F4.** The reference part and the CI emulation target are #14's:
   [`adr-reference-part-and-emulation.md`](adr-reference-part-and-emulation.md).
-  #14's table gives tfw-boot on the TF-M boards as "none; BL2 is MCUboot".
+  #14's table gives the TF-M boards' boot as MCUboot BL2 in the TF-M build and
+  tfw-boot in the default build.

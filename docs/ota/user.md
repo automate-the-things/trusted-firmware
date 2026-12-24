@@ -157,7 +157,7 @@ device is resetting, so it does not read `OTA_STATUS`, and `-json` prints
 A board with one slot, the ATmega328P or ATmega32U4 with a stager, answers
 `OTA_ACTIVATE` the same way, with the same re-check, the same `MARK` and the
 same refusals. Neither board's store row is in `BOOT_SUPPORTED` (`mk/boot.mk`;
-[README](README.md), requirements 1 and 2), so no supported tfw-boot of either
+[engineering.md](engineering.md#open-and-met-items-1-to-14), items 1 and 2), so no supported tfw-boot of either
 takes the staged image at the reset.
 
 ## At the next reset
@@ -228,7 +228,7 @@ unauthenticated plain flash: that includes code running in a compromised
 application, since the ESP32 application has raw flash access, so a
 compromised application can erase the record and get floor 0. The fuse floor
 (`TFW_L0_FUSE_FLOOR`) is the real defence on production boards, and is decided per
-board ([README](README.md), open question 4).
+board ([architecture.md](architecture.md#open-questions-for-the-owner), open question 4).
 
 ## Not covered here
 

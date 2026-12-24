@@ -27,7 +27,7 @@ import (
 )
 
 // The HSM channel is in the element-tier simulator alone (mk/host.mk). The
-// engine appends to the A6 record since m7-design.md row 11b-2: a signal on
+// engine appends to the A6 record since engineering.md slice 11b-2: a signal on
 // entry, the verdict a wipe-enabled rule consults, and every action with its
 // port's status. A simulator that has seen no signal answers from an empty
 // record, which is what the first two tests pin with the command's refusals:

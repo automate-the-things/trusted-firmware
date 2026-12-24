@@ -14,7 +14,7 @@
  * hold.
  *
  * Which LPI2C instance the System Manager gives the M7 is open
- * (docs/multi-arch/imx95-design.md questions 13 and 17): the base is
+ * (docs/imx95/architecture.md questions 13 and 17): the base is
  * TFW_IMX95_LPI2C_BASE in board_profile.h, zero (unsupported) until known.
  */
 #ifndef TFW_CM_IMX95_LPI2C_H

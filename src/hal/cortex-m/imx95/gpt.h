@@ -7,7 +7,7 @@
  * IMX95RM is not held. The offsets and bits are Linux's,
  * drivers/clocksource/timer-imx-gpt.c (the V2 register layout), facts only;
  * every one is TO CONFIRM against IMX95RM. The timer's base, its clock and its
- * interrupt are docs/multi-arch/imx95-design.md question 17: the base is zero
+ * interrupt are docs/imx95/architecture.md question 17: the base is zero
  * until then, and hal_tone.c answers TFW_ERR_UNSUPPORTED without touching a
  * register. The System Manager owns the timer's clock and pads; nothing here
  * programs either.

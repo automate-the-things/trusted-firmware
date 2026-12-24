@@ -10,7 +10,7 @@
  * pin is also CTIMER0's PWM output. ADC1, the other timers, SPI and 1-Wire
  * are not driven by this port yet, so every other capability is off by file
  * selection. The EdgeLock subsystem is
- * not driven at all: the soft root is the board's only tier.
+ * driven only on CRYPTO=enclave; the board builds the soft and enclave tiers.
  *
  * The board id 0x46 is allocated in docs/boards/board-id-registry.md.
  */

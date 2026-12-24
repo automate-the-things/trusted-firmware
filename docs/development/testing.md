@@ -176,7 +176,7 @@ wire suite (`make hw-test`) against it, resetting the guest with QMP
 `system_reset` where a board's DTR line would
 (`test/integration/cortex-m/qemu_wire_test.sh`), then the store, A/B, SPI,
 PWM, I2C, tone, 1-Wire, pulse, reset-cause and fault rows, and on
-`mps2-an500` the MPU rows. `docs/cortex-m/README.md` lists every row per board.
+`mps2-an500` the MPU rows. [`docs/cortex-m/engineering.md`](../cortex-m/engineering.md#the-suite-rows-per-board) lists every row per board.
 
 No row sleeps: every wait is a bounded one (`CM_WAIT`, default 60 s, for an
 answer; `CM_SILENT`, default 10 s, for a refused image's silence). A missing

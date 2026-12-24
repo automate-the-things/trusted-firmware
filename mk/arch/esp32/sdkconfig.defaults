@@ -36,7 +36,7 @@ CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC_SIZE=0x70
 CONFIG_APP_REPRODUCIBLE_BUILD=y
 CONFIG_APP_COMPILE_TIME_DATE=n
 
-# The identity self-check runs DS and a big-number verify on the main task.
+# The main task's stack size, in bytes.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y

@@ -62,10 +62,19 @@ func TestRecordFrames(t *testing.T) {
 	}
 	require.NotEmpty(t, *framesRelease, "-frames-release names the release tfwsim was built at")
 
+	name := *framesRelease + "-tfwsim"
+	var calls []frameCall
+	for _, g := range frameGoldens {
+		if g.name == name {
+			calls = g.calls
+		}
+	}
+	require.NotEmpty(t, calls, "%s: no frameGoldens entry names its calls", name)
+
 	rec := &frameRecorder{conn: simproc.Start(t, simproc.Software)}
 	d := New(rec, WithTimeout(5*time.Second))
 	out := frameRecording{Release: *framesRelease, Image: "tfwsim"}
-	for _, fc := range frameCalls {
+	for _, fc := range calls {
 		rec.frames = nil
 		value, status, err := frameOutcome(fc.run(context.Background(), d))
 		require.NoError(t, err, fc.name)
@@ -75,7 +84,7 @@ func TestRecordFrames(t *testing.T) {
 
 	raw, err := json.MarshalIndent(out, "", "  ")
 	require.NoError(t, err)
-	path := filepath.Join("testdata", "frames", *framesRelease+"-tfwsim.json")
+	path := filepath.Join("testdata", "frames", name+".json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 	require.NoError(t, os.WriteFile(path, append(raw, '\n'), 0o600))
 }
