@@ -54,10 +54,19 @@ version. "none" means the surface has no version of its own today.
 
 `make integration-test-boot-upgrade`, part of `make integration-test-boot`,
 boots under simavr the store row's application image as each earlier release
-recorded it (`test/data/release-images/`, named with the release; `make
-boot-release-image` records the current one), signed with the trailer that
-release wrote. From the host the Go SDK stages this build's image into it and
+recorded it (`test/data/release-images/`, named with the release), signed
+with the trailer that release wrote. From the host the Go SDK stages this build's image into it and
 activates it; the current tfw-boot takes it from the external store and the
 EEPROM the earlier image left, the new image comes up on trial, is confirmed
 and settles. The run fails if the earlier image does not boot, does not answer
 the current SDK, or leaves a store or EEPROM the current code does not take.
+
+`make boot-release-image RELEASE=<tag>` records a release's image as
+`<tag>-atmega2560-store.bin`; `RELEASE` defaults to `v$(VERSION)`. A
+recorded image is never replaced: the target, and `boot-release-image-run`
+beneath it, refuse before building anything when the file exists, and refuse a
+name that does not start with `v` or holds a `/`, which the upgrade run would
+not read. The store-row image built from v0.5.2-alpha's own tree is
+byte-identical to the recorded v0.4.0-alpha file, so that file stands for both
+releases and there is no second copy. A release whose image differs from every
+recorded one gets its own file.
