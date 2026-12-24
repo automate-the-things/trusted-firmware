@@ -18,8 +18,8 @@ CI runs. "none" means no test that proves it.
 |---|---|---|---|---|
 | 1 | Signed update of the whole image, firmware and application together | done | `tools/image-seal/`, `boot/boot_image.c` | `test/unit/test_image_seal.c: test_a_sealed_region_boots_under_tfw_boot` |
 | 2 | Over serial | done | `src/core/ota_stage.c`, `boot/boot_stage.c` | `sdk/go/cmd/tfwctl/ota_stage_simavr_test.go: TestOTAStageThroughTfwBoot` |
-| 3 | Over TCP through the W5100 | done | `src/proto/link_eth.c`, `src/core/ota_stage.c` | `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestEthernetStagesAnImage`; `make integration-test-boot` (W5100 model) |
-| 4 | Over TCP through the W5500 | partial | `src/proto/link_eth.c` | none: bench only (remaining 10) |
+| 3 | Over TCP through the W5100 | done | `src/proto/link_eth.c`, `src/core/ota_stage.c` | `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestEthernetStagesAnImage`; `make integration-test-boot` (W5100 and W5500 models) |
+| 4 | Over TCP through the W5500 | partial | `src/proto/link_eth.c` | `make integration-test-boot` (W5500 model, under simavr); a real network: bench only (remaining 10) |
 | 5 | One update path per image, chosen by object list, never `#if` | done | `mk/firmware.mk`, `mk/boot.mk` (`make bootloader` refuses `BOOT_OTA=1 BOOT_STORE=1` on the 2560) | `scripts/test_boot_onepath.py: BootOnePath.test_both_paths_are_refused_with_the_two_choices` |
 | 6 | AVR: the application stages into the external SPI store; tfw-boot verifies and copies | done | `src/core/ota_stage.c`, `boot/boot_stage.c` | `test/unit/boot/test_boot_stage.c: test_a_valid_image_copies_and_enters_its_trial` |
 | 7 | ATmega2560: A/B slots by swap-move | done | `boot/boot_swap.c` | `test/unit/boot/test_boot_swap.c: test_an_image_refused_in_the_secondary_is_never_swapped`; `test/unit/boot/test_boot_swap.c: test_a_cut_at_any_page_resumes` |
@@ -417,7 +417,7 @@ No `#if` outside the four allowed places selects any of this.
 | `make host-test` (`test_ota_manifest`) | `OTA_ACTIVATE`'s manifest check on a 2560 element stager, from `testdata/suit_vectors.h`: a good envelope marks; no envelope, a length of zero or past the padding, a flipped signature byte, another board's class id, an image the manifest does not name and a sequence that is not the trailer's version each leave the store unmarked |
 | `make test` (`test_esp_ota`) | The ESP32 session against a mock `esp_ota` (`test/mock/esp_ota_mock.c`): every accept path and refusal, `OTA_INFO`, and nothing that activates |
 | `make esp32-qemu-test` (`test/integration/esp32/qemu_test.py`) | Over Ethernet in QEMU: a tampered app refused at `OTA_END`, the app written to `ota_1`, `ota_0` and `otadata` untouched, and the next boot still on `ota_0` |
-| `make integration-test-boot` | The real tfw-boot and application under simavr on two 2560 rows, `BOOT_OTA=1` and the store row; the cases are in [architecture.md, "The OTA round under simavr"](architecture.md#the-ota-round-under-simavr-75-77) |
+| `make integration-test-boot` | The real tfw-boot and application under simavr on two 2560 rows, `BOOT_OTA=1` and the store row, and stages an image through a simulated W5500 as well as a W5100; the cases are in [architecture.md, "The OTA round under simavr"](architecture.md#the-ota-round-under-simavr-75-77) |
 
 The simavr suite needs simavr and avr-gcc. It runs one fixed row per board
 (`BOOT_INT_BOARD`, `BOOT_INT_ROW` in `mk/boot.mk`) whatever `BOARD` the caller
