@@ -5,7 +5,7 @@
 
 ARG GO_IMAGE
 ARG BASE_IMAGE=debian:trixie-slim
-ARG BASE_DIGEST=sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+ARG BASE_DIGEST=sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 # espressif/idf:v5.5.5, by the digest of its multi-architecture index.
 ARG ESP_IDF_IMAGE=espressif/idf:v5.5.5
 ARG ESP_IDF_DIGEST=sha256:a9231d0697ab8f7517cc072e93b7c83e04907bfbfba80b6440d7dbbf90665cf2
