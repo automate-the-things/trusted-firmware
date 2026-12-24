@@ -1,6 +1,6 @@
 # ADR: network peer binding
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`) · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 Decision: **ACCEPTED**. Issues: #232, #233.
@@ -68,16 +68,27 @@ the HAL links at link time, and preprocessor conditionals stay in
 - **The link reloads the block at every connection attempt**
   (`src/proto/link_eth.c:76`). That is why a new block takes effect with no
   reset.
-- **The auth session exists on the element tier, and on a board that turns it
-  on in its profile** (`BOARD_FEATURES_ON += AUTH_SESSION`: the ESP32-P4 PoE
-  board on `hmac-p256`). Elsewhere the soft tier and
-  `CRYPTO=none` link `src/core/auth_session_none.c`, whose gate always answers
-  `TFW_OK` (`mk/firmware.mk:208`, `:215`). `auth_session_auto.c` gates only
-  when the element is the tier in use (`src/core/auth_session_auto.c:22-28`).
-  On the element tier a session opens only against the operator public key,
+- **The auth session is linked per image, not per tier**
+  (`mk/firmware.mk:204-290`).
+  - `CRYPTO=atecc608a` and `optiga` link `src/core/auth_session.c`, unless the
+    board's profile turns the session off. The ATmega328P's does
+    (`TFW_FEATURE_AUTH_SESSION` 0, `boards/atmega328p/board_profile.h:79`).
+  - `CRYPTO=auto`, the ATmega2560's default, links `auth_session.c` and
+    `src/core/auth_session_auto.c`, which gates only when the element is the
+    tier in use (`src/core/auth_session_auto.c:22-28`).
+  - An architecture tier links `auth_session.c` where the board turns it on
+    (`BOARD_FEATURES_ON += AUTH_SESSION`: the ESP32-P4 PoE board on
+    `hmac-p256`).
+  - Every other image, the soft tier, `CRYPTO=none` and the ATmega328P's
+    element image among them, links `src/core/auth_session_none.c`, whose gate
+    always answers `TFW_OK`.
+
+  Below, "with the session" means an image that links `auth_session.c` and,
+  under `auto`, runs on the element. There a session opens only against the operator public key,
   which lives in the reserved region (`src/core/auth_session.c:61-116`).
   The 328P builds the element tier only (`boards/atmega328p/profile.mk`
   refuses `CRYPTO=soft`), so its Ethernet rows are element-tier images
+  without the session
   ([engineering.md](engineering.md#matrix)).
 - **`OTA_BEGIN` erases.** `tfw_stage_cmd_begin`
   (`src/core/ota_stage.c:143-190`) bounds the length, probes the store, erases
@@ -99,11 +110,11 @@ the HAL links at link time, and preprocessor conditionals stay in
 Nothing the network peer sends can run unless all of the following pass.
 `take` (`boot/boot_stage.c:196-277`) needs the MARK, which only `OTA_ACTIVATE`
 writes. On every tier and link `OTA_ACTIVATE` needs a held `OTA_AUTH`
-signature, and on the element tier a session as well
+signature, and on an image with the session a session as well
 (`src/core/ota_activate.c:49-57`); over Ethernet the `OTA_AUTH` must come from
 the same connection. A session opens on serial only (`0x61` and `0x62` are not
-on the Ethernet list), so on the element tier `OTA_ACTIVATE` over TCP answers
-`TFW_ERR_AUTH_REQUIRED`. Before a byte of the running image is replaced, `take`
+on the Ethernet list), so on such an image `OTA_ACTIVATE` over W5x00 TCP answers
+`TFW_ERR_AUTH_REQUIRED`; on the ATmega328P the held `OTA_AUTH` is enough. Before a byte of the running image is replaced, `take`
 checks (`:239-262`):
 
 - the trailer parses;
@@ -122,7 +133,7 @@ what sits in the store, and when.
 
 | Reach | Who | What they can cause without these decisions |
 |---|---|---|
-| Serial | Whoever holds the USB or UART: the bench host, or someone with physical access | On the soft tier, everything. On the element tier, everything not behind the session or `OTA_AUTH`, including a rewrite of the network block (#233) |
+| Serial | Whoever holds the USB or UART: the bench host, or someone with physical access | On the soft tier, everything. On the element tier, everything not behind `OTA_AUTH` or, on an image that links it, the session, including a rewrite of the network block (#233) |
 | Network | Whoever answers the device's outbound connection to the provisioned endpoint IP and port. That is the endpoint itself, or anyone on the path: the link carries no TLS, and the device's evidence does not depend on it ([W5x00 ADR](adr-wire-protocol-over-w5x00.md#context)). With the DHCP flag set, a rogue DHCP server that supplies the gateway puts itself on the path | `0x68`–`0x6B` with no further check (#232) |
 
 What each can cause:
@@ -150,7 +161,8 @@ An on-path network attacker can always deny service by dropping the
 connection. What it must not be able to do is destroy hardware, or undo
 something an authorised party did. On the element tier, a serial holder
 without the operator key must not be able to plant an effect that persists
-after the serial cable is gone.
+after the serial cable is gone. The ATmega328P does not meet that last
+requirement: its element image has no session (decision 2).
 
 ## Decisions
 
@@ -206,23 +218,27 @@ not the total: a year at one `OTA_BEGIN` a minute is over 5 × 10⁵ erases.
 | Option | What it closes | Wire | Size, ATmega2560 | Size, ATmega328P |
 |---|---|---|---|---|
 | A. Accept and document: "anyone holding the serial port already owns the device" | nothing | none | 0 | 0 |
-| **B. A write overlapping `TFW_NETCFG_ADDR` for `TFW_NETCFG_LEN` bytes calls `tfw_auth_gate()` (chosen)** | on the element tier, a redirect by a serial holder without the operator key | none new: `TFW_ERR_AUTH_REQUIRED` (17), which already exists, from `EEPROM_WRITE` in one more case | RAM 0; flash ≈ 16–24 B on the element tier | element tier ≈ 16–24 B of its ≈ 320 free; soft tier ≈ 0, where the stub gate inlines to `TFW_OK` under `-flto` |
+| **B. A write overlapping `TFW_NETCFG_ADDR` for `TFW_NETCFG_LEN` bytes calls `tfw_auth_gate()` (chosen)** | on an image with the session, a redirect by a serial holder without the operator key; nothing on the ATmega328P | none new: `TFW_ERR_AUTH_REQUIRED` (17), which already exists, from `EEPROM_WRITE` in one more case | RAM 0; flash ≈ 16–24 B on the element tier | ≈ 0: the stub gate inlines to `TFW_OK` under `-flto` |
 | C. Apply at reset only: the link latches the block's CRC at its first load, and a changed block keeps the link down until reset | an unnoticed live redirect | none | RAM 2 B; flash ≈ 30 B | ≈ 30 B |
 | D. The block becomes tfw-boot's: `EEPROM_WRITE` refuses it, and a request record is applied at reset | as B, and on the soft tier | `EEPROM_WRITE` to `TFW_NETCFG_ADDR` starts answering `TFW_ERR_PROTECTED_REGION` (16), which breaks `sdk/go`'s existing writer; a new command id for the request | tfw-boot gains the apply path, ≈ 100 B or more in the bootloader | the same, in the 328P's bootloader |
 | E. A lock bit: flags bit 1, reserved and ignored (`include/tfw/eth.h:33-34`), marks the block locked; a write overlapping a locked block answers `TFW_ERR_PROTECTED_REGION` (16) without a session | as B, and on the soft tier once locked; a locked soft-tier block then changes only by ISP | a flag bit assigned, an extension. Older firmware ignores it, so a host learns from the image version whether the lock holds | RAM 0; flash ≈ 30–40 B (one EEPROM byte read) | ≈ 30–40 B |
 
 **B** is chosen. It mirrors the read gate the same file already has for the reserved region
 (`src/caps/storage.c:84-89`), and it is the same accepted gap on the soft
-tier (`:39-45`): a soft-tier image has no session to gate with. On the
-element tier, a redirect then takes the operator's signature, the same as the
-other things on that tier that outlast a serial session.
+tier (`:39-45`): a soft-tier image has no session to gate with. On an image
+with the session, a redirect then takes the operator's signature, the same as the
+other things there that outlast a serial session.
 
-The consequence is an order on the bench. On the element tier the operator key
+**Open: the ATmega328P.** Its element image links the permissive gate, so
+decision 2 does not protect its network block. Whether and how to close that
+is not decided here (question 7 below).
+
+The consequence is an order on the bench. With the session, the operator key
 must be provisioned before the network block can be written, because a session
 opens only against it. `tfwctl netcfg set` opens the session there. `sdk/go`'s block encoder does not change. A host reading
 `TFW_ERR_AUTH_REQUIRED` from `EEPROM_WRITE` already knows the status.
 
-**Rejected.** A leaves the element tier's one persistent effect that needs no
+**Rejected.** A leaves, on an image with the session, the one persistent effect that needs no
 operator key. C closes nothing against the serial holder, who can send
 `RESET`. D breaks an existing writer and costs bootloader flash. E is the only
 option that reaches the soft tier. It is additive on top of B, which it
@@ -236,8 +252,8 @@ an ISP visit.
 | `OTA_BEGIN` while an `OTA_ACTIVATE` mode 0 awaits reset | executed; the MARK is erased | `TFW_ERR_BAD_STATE` (19); nothing erased |
 | `OTA_BEGIN` past the budget since reset | executed | `TFW_ERR_BAD_STATE` (19); nothing erased |
 | `OTA_BEGIN` otherwise; `OTA_DATA`, `OTA_END`, `OTA_STATUS` | executed | executed |
-| `EEPROM_WRITE` overlapping `TFW_NETCFG_ADDR` for `TFW_NETCFG_LEN` bytes, element tier, no session | executed | `TFW_ERR_AUTH_REQUIRED` (17) |
-| the same, with a session, or on the soft tier | executed | executed |
+| `EEPROM_WRITE` overlapping `TFW_NETCFG_ADDR` for `TFW_NETCFG_LEN` bytes, image with the session, none open | executed | `TFW_ERR_AUTH_REQUIRED` (17) |
+| the same, with a session open, or on an image without one (the soft tier, the ATmega328P) | executed | executed |
 
 **No wire byte changes.** No command id, status code, frame or reply layout is
 added or moved. Two existing statuses answer from existing commands in more
@@ -269,10 +285,10 @@ cases, and an older host already decodes both. No existing vector moves.
 - An on-path network peer can still deny updates until a reset, and can still
   wear the store by the budget per boot. It cannot cancel an
   authorised activation.
-- On the soft tier, the serial holder still owns the network block, as the
-  W5x00 ADR states, unless E is taken.
-- The W5x00 ADR's decision 3 states that an element-tier write to the
-  network block needs the operator session. The OTA ADR's "begin while an
+- On the soft tier and on the ATmega328P, the serial holder still owns the
+  network block, as the W5x00 ADR states, unless E is taken.
+- The W5x00 ADR's decision 3 states that a write to the network block needs
+  the operator session on an image that links it. The OTA ADR's "begin while an
   image is pending" is implemented.
 
 ## Decisions and open questions
@@ -288,3 +304,5 @@ cases, and an older host already decodes both. No existing vector moves.
 6. Both: the session's scope on TCP (OTA ADR open question 8) is not needed by
    either decision; it is settled there: a session ends at a frame on another
    connection.
+7. #233: the ATmega328P's element image has no session, so B does not gate its
+   network block. Open.
