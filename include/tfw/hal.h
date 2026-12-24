@@ -109,10 +109,14 @@ tfw_status_t      tfw_hal_adc_read(uint8_t channel, uint16_t *out_raw);
  * architecture too (hal_types.h). The HAL takes it rather than a pin number for
  * the same reason: it does no lookup. */
 
+/* TFW_ERR_BUSY, with no timer register written, where the pin's timer already
+ * has another use: on the AVR, a tone on Timer2. */
 tfw_status_t      tfw_hal_pwm_write(const tfw_pwmref_t *p, uint8_t duty);
 tfw_status_t      tfw_hal_pwm_stop(const tfw_pwmref_t *p);
 
-/* Square wave on a pin, for a piezo. hz of 0 stops it. */
+/* Square wave on a pin, for a piezo. hz of 0 stops it. TFW_ERR_BUSY, with no
+ * timer register written, where the timer is in use: on the AVR, a Timer2 pin
+ * under PWM. */
 tfw_status_t      tfw_hal_tone_start(const tfw_pinref_t *p, uint16_t hz);
 tfw_status_t      tfw_hal_tone_stop(void);
 

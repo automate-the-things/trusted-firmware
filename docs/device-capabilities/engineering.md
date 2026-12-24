@@ -51,6 +51,16 @@ Go SDK (`sdk/go/commands.go`) mirrors this 1:1 as `(*Device)` methods —
 - **PWM duty zero disconnects the pin from its compare unit**, rather than
   holding it low through the timer, which would silently break
   `DIGITAL_WRITE` on that pin afterwards.
+- **On the AVR boards `PWM_WRITE` starts its timer's clock**, at clk/64 in
+  phase-correct 8-bit mode, so the rate is F_CPU / (64 x 510), about 490 Hz at
+  16 MHz. The clock keeps running after duty zero. Timer0, the system tick's,
+  drives no PWM pin and is not written.
+- **Timer2 on the ATmega328P and ATmega2560 is first come between PWM and
+  tone.** `TONE` answers `TFW_ERR_BUSY` while either Timer2 pin is under PWM,
+  and `PWM_WRITE` with a duty above 0 on either Timer2 pin answers
+  `TFW_ERR_BUSY` while a tone sounds. The refused call writes no timer
+  register, so the first owner keeps running. Duty 0 on the pins under PWM, or
+  `NO_TONE`, frees the timer.
 - **`TFW_PWM_RSVD` and `TFW_PWM_NONE` are different refusals**, both folded to
   `TFW_ERR_UNSUPPORTED` by `tfw_board_pwm()`; the distinguishing byte lives only
   in the `CAPS` pin page, because a host that cannot tell them apart moves a
@@ -128,7 +138,7 @@ the dispatcher and CRC errors from the framer.
 | `TFW_ERR_BAD_ARGC` | payload length outside the command's `commands.def` bounds (`tfw_dispatch`) |
 | `TFW_ERR_TIMEOUT` | `PULSE_IN`/`PULSE_CAPTURE` saw no qualifying edge, or an I2C/SPI/1-Wire transaction timed out |
 | `TFW_ERR_NACK` | I2C address or data NACK |
-| `TFW_ERR_BUSY` | peripheral already in use |
+| `TFW_ERR_BUSY` | peripheral already in use; on the ATmega328P and ATmega2560, `TONE` while a Timer2 pin is under PWM, or `PWM_WRITE` with a duty above 0 on a Timer2 pin while a tone sounds |
 
 A HAL error is returned as the HAL gave it, with no reply bytes. `TIMER_SET`
 that cannot drive its pin arms nothing, and a re-arm that cannot keeps the

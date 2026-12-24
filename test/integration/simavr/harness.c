@@ -520,7 +520,7 @@ int main(int argc, char **argv)
             duty_ok += (unsigned)within(edge[i + 1u].at - edge[i].at, high, count);
         }
         check(periods >= 18u && rate_ok == periods,
-              "PWM_WRITE on pin 9 toggles the pin at F_CPU / (64 x 510)");
+              "PWM_WRITE on pin 9 toggles the pin at 16 MHz / (64 x 510)");
         check(periods >= 18u && duty_ok == periods,
               "the high time is duty / 255 of the period");
 

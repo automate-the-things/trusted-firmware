@@ -34,7 +34,8 @@ _Static_assert(TFW_TONE_TIMER == 2u,
 
 tfw_status_t tfw_hal_tone_start(const tfw_pinref_t *p, uint16_t hz)
 {
-    uint32_t top;
+    uint32_t     top;
+    tfw_status_t st = TFW_ERR_BUSY;
 
     if (hz == 0u) {
         return tfw_hal_tone_stop();
@@ -47,34 +48,45 @@ tfw_status_t tfw_hal_tone_start(const tfw_pinref_t *p, uint16_t hz)
         return TFW_ERR_RANGE;   /* below about 490 Hz at this prescaler */
     }
     ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-        /* The direction bit comes from the pin the CALLER resolved, not from a
-         * literal. DDRB bit 3 is OC2A on a 328P and MISO on a Mega, where OC2A
-         * is PB4 -- so the literal version set the direction of one pin while
-         * the timer drove another, and the tone simply did not sound. The
-         * board descriptor already knows where OC2A is; use what it said. */
-        _SFR_MEM8(p->port + 1u) |= (uint8_t)_BV(p->bit);
-        /* In CTC a top written below the running count is missed: the counter
-         * runs on to 0xFF and wraps first. Stop the clock and zero the count. */
-        TCCR2B = 0u;
-        TCNT2  = 0u;
-        /* CTC before the top: PWM_WRITE leaves WGM20 set, and in a PWM mode
-         * OCR2A is double buffered, reaching the compare unit only at TOP on
-         * a running clock. Written there with the clock stopped, the top would
-         * never land and the tone would use the old duty as its compare. */
-        TCCR2A = (uint8_t)(_BV(COM2A0) | _BV(WGM21));
-        OCR2A  = (uint8_t)top;
-        TCCR2B = (uint8_t)_BV(CS22);
+        /* Timer2 is first come: a pin it drives for PWM keeps it. */
+        if ((TCCR2A & (_BV(COM2A1) | _BV(COM2B1))) == 0u) {
+            /* The direction bit comes from the pin the CALLER resolved, not
+             * from a literal. DDRB bit 3 is OC2A on a 328P and MISO on a Mega,
+             * where OC2A is PB4 -- so the literal version set the direction of
+             * one pin while the timer drove another, and the tone simply did
+             * not sound. The board descriptor already knows where OC2A is; use
+             * what it said. */
+            _SFR_MEM8(p->port + 1u) |= (uint8_t)_BV(p->bit);
+            /* In CTC a top written below the running count is missed: the
+             * counter runs on to 0xFF and wraps first. Stop the clock and zero
+             * the count. */
+            TCCR2B = 0u;
+            TCNT2  = 0u;
+            /* CTC before the top: a stopped PWM leaves WGM20 set, and in a PWM
+             * mode OCR2A is double buffered, reaching the compare unit only at
+             * TOP on a running clock. Written there with the clock stopped,
+             * the top would never land and the tone would use the old duty as
+             * its compare. */
+            TCCR2A = (uint8_t)(_BV(COM2A0) | _BV(WGM21));
+            OCR2A  = (uint8_t)top;
+            TCCR2B = (uint8_t)_BV(CS22);
+            tone_active = 1u;
+            st = TFW_OK;
+        }
     }
-    tone_active = 1u;
-    return TFW_OK;
+    return st;
 }
 
 tfw_status_t tfw_hal_tone_stop(void)
 {
-    ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
-        TCCR2A = (uint8_t)(TCCR2A & (uint8_t)~_BV(COM2A0));
-        TCCR2B = 0u;
+    /* With no tone, Timer2 is idle or running PWM: not this file's to stop. */
+    if (tone_active != 0u) {
+        ATOMIC_BLOCK(ATOMIC_RESTORESTATE) {
+            /* The mode goes too: CTC is how hal_pwm.c knows Timer2 is taken. */
+            TCCR2A = 0u;
+            TCCR2B = 0u;
+        }
+        tone_active = 0u;
     }
-    tone_active = 0u;
     return TFW_OK;
 }
