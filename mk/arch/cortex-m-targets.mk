@@ -277,6 +277,14 @@ cm-dk-pack-test:
 	@echo "cm-dk-pack-test: one start-address and one end-of-file record"
 	@rm -rf $(CM_DK_DIR)
 
+## bench-flash: write the packed bench set cortex-m-dk-image left, over the whole flash through the debug probe (needs a board-record; BENCH_FLASH_HEX picks the hex)
+# The set is one HEX from the boot region to the platform block, which boot-flash refuses past BOOT_SECTION: this holds it to the part's flash instead. fwhash.py reads a gap as 0xFF, so everything below the set's last byte that the set does not name is left erased. The record, probe and read-back checks are boot-flash's.
+BENCH_FLASH_HEX ?= $(CM_DK_DIR)/bench.hex
+bench-flash: $(BENCH_FLASH_HEX)
+	@$(if $(filter $(BOARD),$(CM_DK_BOARDS)),$(if $(strip $(CM_FLASH_GATED_WHY)),$(ARCH_CM_GATED),$(if \
+	   $(CM_FLASH_TOOL),$(call cm_write_image,$(CM_FLASH_BASE),$(FLASH_TOTAL)),$(ARCH_CM_NOFLASH))),echo \
+	   "$@: BOARD=$(BOARD) is not one of $(CM_DK_BOARDS)" >&2; exit 1)
+
 # The signer for the DK: cm_image's sources, with CM_DK_DEFS added to the board's BOARD_DEFS, in a directory of its own.
 $(CM_DK_DIR)/cm_image: test/integration/cortex-m/cm_image.c boot/boot_image.c boot/boot_platform.c boot/boot_cose.c \
         src/crypto/sha256.c src/crypto/deviceid_p256.c src/core/secure_zero.c \
@@ -522,6 +530,6 @@ integration-test-tfm-wire: tfm-smoke-expected
 .PHONY: integration-test-cortex-m cortex-m-qemu-run cortex-m-qemu-image \
         integration-test-cortex-m-wire cortex-m-qemu-wire-run cortex-m-qemu-pulse-wire cortex-m-qemu-store-wire cortex-m-qemu-ab-wire \
         cortex-m-qemu-spi-wire cortex-m-qemu-i2c-wire cortex-m-qemu-tone-wire cortex-m-qemu-onewire-wire cortex-m-qemu-pwm-wire \
-        cortex-m-qemu-cycle cortex-m-dk-image cortex-m-dk-sign cm-dk-pack-test \
+        cortex-m-qemu-cycle cortex-m-dk-image cortex-m-dk-sign cm-dk-pack-test bench-flash \
         $(addprefix integration-test-cortex-m-,$(CM_QEMU_BOARDS)) \
         $(addprefix integration-test-cortex-m-wire-,$(CM_QEMU_BOARDS))

@@ -248,6 +248,93 @@ class TestDryRun(Bench):
                         self.assertNotIn(word, line, f"{board} {goal}: {line}")
 
 
+class TestBenchFlash(Bench):
+    """bench-flash writes a packed bench set (#426): the boot, the application
+    and the platform block in one HEX, which boot-flash refuses past its
+    region."""
+
+    PLATFORM = {"stm32h573i-dk": 0x081F0000, "frdm-mcxn947": 0x101FE000}
+
+    def bench_set(self, board, past=False):
+        """A packed set's path and the bytes the flash must hold; past adds a
+        record one past the part's flash."""
+        base, app = int(BOARDS[board]["base"], 0), int(BOARDS[board]["app"], 0)
+        parts = [(base, b"B" * 64), (app, b"A" * 64), (self.PLATFORM[board], b"P" * 64)]
+        image = bytearray(b"\xff" * (self.PLATFORM[board] + 64 - base))
+        for at, data in parts:
+            image[at - base:at - base + len(data)] = data
+        if past:
+            parts.append((base + BOARDS[board]["total"], b"X"))
+        eof = ":00000001FF\n"
+        path = os.path.join(self.tmp, "bench.hex")
+        with open(path, "w", encoding="ascii") as f:
+            f.write("".join(intel_hex(at, data).replace(eof, "") for at, data in parts) + eof)
+        return path, bytes(image)
+
+    def goal(self, goal, board, *extra):
+        return self.make(goal, f"BOARD={board}", "CM_PROBE_SERIAL=SN1",
+                         f"CM_RECORD_DIR={self.records}", *extra)
+
+    def test_the_whole_set_is_written_after_a_record(self):
+        for board in self.PLATFORM:
+            with self.subTest(board=board):
+                path, image = self.bench_set(board)
+                r = self.goal("board-record", board)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                with open(self.env["FAKE_MEM"], encoding="utf-8") as f:
+                    written = bytes.fromhex(json.load(f)[str(int(BOARDS[board]["base"], 0))])
+                self.assertEqual(written, image)
+                self.assertEqual([], [n for n in os.listdir(self.tmp) if ".flash." in n])
+
+    def test_boot_flash_refuses_the_set(self):
+        board = "frdm-mcxn947"
+        path, _ = self.bench_set(board)
+        self.assertEqual(self.goal("board-record", board).returncode, 0)
+        before = self.calls()
+        r = self.goal("boot-flash", board, f"BOOT_FLASH_HEX={path}")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("does not fit [0x10000000, 0x10000000 + 32768) of frdm-mcxn947: nothing written", r.stderr)
+        self.assertEqual(self.calls(), before)
+
+    def test_a_set_past_the_flash_is_refused(self):
+        board = "frdm-mcxn947"
+        path, _ = self.bench_set(board, past=True)
+        self.assertEqual(self.goal("board-record", board).returncode, 0)
+        before = self.calls()
+        r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("does not fit [0x10000000, 0x10000000 + 2097152) of frdm-mcxn947: nothing written", r.stderr)
+        self.assertEqual(self.calls(), before)
+
+    def test_a_set_without_a_record_is_refused(self):
+        path, _ = self.bench_set("frdm-mcxn947")
+        r = self.goal("bench-flash", "frdm-mcxn947", f"BENCH_FLASH_HEX={path}")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("bench-flash: REFUSED. No whole factory record of frdm-mcxn947 with probe SN1", r.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_board_without_a_bench_set_is_refused(self):
+        path, _ = self.bench_set("frdm-mcxn947")
+        for board in ("rp2350-pico2w", "mps2-an505", "atmega2560"):
+            with self.subTest(board=board):
+                r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}")
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn(f"bench-flash: BOARD={board} is not one of stm32h573i-dk frdm-mcxn947", r.stderr)
+                self.assertEqual(self.calls(), [])
+
+    def test_a_gated_board_is_refused(self):
+        board = "frdm-mcxn947"
+        path, _ = self.bench_set(board)
+        self.assertEqual(self.goal("board-record", board).returncode, 0)
+        before = self.calls()
+        r = self.goal("bench-flash", board, f"BENCH_FLASH_HEX={path}", "CM_FLASH_GATED_WHY=is held back")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("bench-flash: REFUSED. frdm-mcxn947 is held back", r.stderr)
+        self.assertEqual(self.calls(), before)
+
+
 class TestQemuBoard(Bench):
     def test_flash_and_record_keep_their_refusal(self):
         r = self.flash("mps2-an505")
