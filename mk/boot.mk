@@ -902,7 +902,7 @@ $(BOOT_TEST_DIR)/test_boot_swap: \
     BOOT_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
 $(BOOT_TEST_DIR)/test_boot_l0_esp32 $(BOOT_TEST_DIR)/test_boot_l0_esp32_rom $(BOOT_TEST_DIR)/test_boot_l0_esp32_sha: \
     L0_TEST_CFLAGS += -DBOOT_RECORDS_GOLDEN_DIR='"$(CURDIR)/test/data/boot-records"'
-# The recorded platform blocks of past releases (docs/public-surfaces.md).
+# The recorded platform blocks of past releases (docs/public-surface-stability/engineering.md).
 $(BOOT_TEST_DIR)/test_boot_platform: \
     BOOT_TEST_CFLAGS += -DEEPROM_GOLDEN_DIR='"$(CURDIR)/test/data/eeprom"'
 
