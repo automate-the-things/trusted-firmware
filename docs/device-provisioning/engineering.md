@@ -15,7 +15,7 @@ merges.
 
 | # | Requirement | On `main` | Met by, or what is missing |
 |---|---|---|---|
-| R1 | A part is provisioned once: once the data zone is locked no tool changes it; an interrupted commit repeats key generation and UDS seeding | met | `sdk/go/cmd/tfwprov/steps.go` (`runCommit` refuses a locked data zone and skips a locked config zone); `tools/platform-bake/bake.c` (`already`, `refused`); the element's locks are irreversible |
+| R1 | A part is provisioned once: once the data zone is locked no tool changes it; an interrupted commit repeats key generation and UDS seeding | met | `sdk/go/cmd/tfwprov/steps.go` (`runCommit` refuses a locked data zone and skips a locked config zone; it and `plan` say that a new DeviceID key replaces an unfinished run's), held by `steps_test.go` (`TestRunCommitAgainOnAnUnfinishedPartMakesANewKey`, `TestRunCommitOnAnUnfinishedPartSaysTheKeyIsReplaced`, `TestPlanSaysAnUnfinishedCommitMakesANewKey`) and `record_test.go` (`TestCommitRecordedAfterAnInterruptedCommitRecordsTheSecondPoint`) beside it; `tools/platform-bake/bake.c` (`already`, `refused`); the element's locks are irreversible |
 | R2 | On a bench, never over the network | met | `src/proto/link_eth.c` (`tfw_link_admits` admits none of `0x70`–`0x75` or `0x7B` over Ethernet: the allow-list is `tfw_link_eth_allows`, `src/proto/link_eth.h`), pinned id by id in `test/unit/test_link_eth.c`; a jig image takes the commands over serial only |
 | R3 | Provisioning commands are absent from every production image | met | file selection: `mk/firmware.mk` (`PROV_SRCS` only for `PROVISION=1`) and `src/core/commands.def` (the entries only under `TFW_FEATURE_PROVISION`), held by `scripts/prov-absent-check.py` over every image's object list, run by `make scripts-test` ([below](#the-production-image-check-scriptsprov-absent-checkpy)) |
 | R4 | Fuses and lock bits, the secure element and the serial are set by independent tools | met | the ISP programmer (`avrdude`, the operator's; `boot-flash` writes no fuse but the `EESAVE` bit, and that only under `BOOT_FIRST_FLASH=1` (R7), `mk/arch/avr.mk`), `tfwprov --commit` (the element), `tfwprov --bake-eeprom` and `make platform-bake` (the serial); [`architecture.md`](architecture.md), component boundaries |
@@ -266,7 +266,12 @@ the data zone cannot lock before the config zone does:
 4. seed the UDS from the element's TRNG (`ProvSeedUDS`, `SlotUDS`)
 5. lock the data zone (`ProvLock`, `ZoneData`) — **irreversible**
 
-If the config zone is already locked, steps 1–2 are skipped. If the data zone
+If the config zone is already locked, steps 1–2 are skipped and steps 3–5 run:
+a new DeviceID key replaces any key an unfinished run made, and a point that
+run printed is no longer the part's. `runCommit` says so before it sends
+anything; it cannot tell whether an earlier run made a key or seeded the UDS.
+The record is joined only after step 5, so it never holds the replaced point.
+If the data zone
 is already locked, `runCommit` refuses outright: the part cannot be
 reconfigured.
 

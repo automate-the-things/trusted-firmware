@@ -107,7 +107,8 @@ tfwprov --dry-run --config <your-template>.conf <port>
 Prints every config block the template would write, the two lock steps marked
 `IRREVERSIBLE`, and the key-generation and UDS-seeding steps — plus a note if
 the part's config or data zone is already locked, since that changes what
-`--commit` will do.
+`--commit` will do. With only the config zone locked, the note also says that
+the commit makes a new DeviceID key (below).
 
 ### 2. `--commit` — write, irreversible
 
@@ -122,6 +123,14 @@ that key to the record; without it, record the printed key yourself. The
 provisioning record is the authority on this device's identity, not the
 device itself. Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders
 ([user guide, step 5](user.md#task-provision-a-new-part)).
+
+A commit that stopped after the config lock can be run again: the config steps
+are skipped, and the key generation, the UDS seeding and the data lock run. The
+new DeviceID key replaces any key the unfinished run made, so a `deviceid` that
+run printed is no longer the part's; keep the one printed by the run that
+finishes. The first line of the commit's steps says so. `tfwprov` cannot tell
+whether an earlier run made a key or seeded the UDS, so it says the same for
+every part whose config zone alone is locked.
 
 ### 3. `--verify` — read back and compare
 
