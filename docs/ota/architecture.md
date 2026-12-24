@@ -329,7 +329,7 @@ the image path's key and verifier (`boot/boot_swap.c`, `confirm_requested`).
   | Row | Boot flash | Fits | Time at the settling boot |
   |---|---|---|---|
   | 2560 soft base (UECC_OPT 0) | about 250 B: the Sig_structure prefix, the payload encoding, one SHA-256 and verify call, the signature read | no: the supported soft row, which links no OTA, is 8 064 / 8 192 (`mk/boot.mk`), 128 B short of it | one more P-256 verify, about 303 s more, so about 606 s at the activation boot and 303 s more at the confirm-settling boot; every other boot unchanged |
-  | 2560 element tier | about 200 B; the verify is the element's | 8192 B: yes on the supported row ([isp-route.md](../development/isp-route.md), 7832 B) | tens of ms |
+  | 2560 element tier | about 200 B; the verify is the element's | 8192 B: yes on the supported row ([secure-boot/cli.md](../secure-boot/cli.md#make-boot-flash--write-tfw-boot-to-the-board), 7 832 B) | tens of ms |
   | 328P and 32U4, 4 KB boot (trailer-only) | about 250 B | not established; the 328P has no soft row | as the 2560 at the same UECC_OPT |
 - **One trial.** The trial state is written before the jump, so any reset in
   it, whether the deadline, the watchdog, a crash or a power cut, rolls back.
