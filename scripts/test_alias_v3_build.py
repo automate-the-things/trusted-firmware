@@ -7,7 +7,8 @@
 # identity get different tag-ids; a failing generator or measurement fails the
 # build; make firmware writes the reference with the image, and images that
 # cannot carry version 3 (v1, TF-M, ESP-IDF) are refused. Builds the
-# ATmega2560 in a temporary build directory, so it needs make and avr-gcc.
+# ATmega2560 in a temporary build directory, so it needs make and avr-gcc:
+# without them the tests fail in CI (CI set) and skip elsewhere.
 
 import fcntl
 import glob
@@ -27,6 +28,7 @@ import ref_coswid  # noqa: E402
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _MAKE = shutil.which("make")
 _AVR = shutil.which("avr-gcc")
+_TOOLS = ("make", "avr-gcc")
 _BOARD = "BOARD=atmega2560"
 
 
@@ -38,8 +40,19 @@ def _env():
     return env
 
 
-@unittest.skipUnless(_MAKE and _AVR, "make and avr-gcc are needed")
 class AliasV3BuildTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # The toolchain image CI runs this in has both, so there an absent
+        # one is a broken image and fails: a skip would leave version 3's
+        # build untested on a green run. A host without them skips.
+        missing = [t for t in _TOOLS if shutil.which(t) is None]
+        if missing:
+            why = "not on PATH: " + ", ".join(missing)
+            if os.environ.get("CI"):
+                raise AssertionError(why)
+            raise unittest.SkipTest(why)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -2281,6 +2294,42 @@ class AliasV3BuildTest(unittest.TestCase):
                 # Cortex-M toolchain, which this host may not have).
                 p = self._make("-n", goal, *tz, ok=False)
                 self.assertNotIn("ALIAS_UCCS_V3", p.stdout + p.stderr)
+
+
+class AliasV3ToolsTest(unittest.TestCase):
+    """AliasV3BuildTest where a tool is absent: CI fails, and a host skips
+    (#1555). The class runs in its own interpreter on a PATH holding only
+    the tools a row names; setUpClass ends it before any build."""
+
+    def _run(self, tools, ci):
+        with tempfile.TemporaryDirectory() as path:
+            for name in tools:
+                os.symlink("/bin/true", os.path.join(path, name))
+            env = dict(_env(), PATH=path)
+            env.pop("CI", None)
+            if ci is not None:
+                env["CI"] = ci
+            return subprocess.run(
+                [sys.executable, "-B", "-m", "unittest",
+                 "test_alias_v3_build.AliasV3BuildTest"],
+                cwd=os.path.dirname(os.path.abspath(__file__)), env=env,
+                capture_output=True, text=True, timeout=120)
+
+    def test_a_missing_tool_fails_in_ci(self):
+        for tools, missing in ((("make",), "avr-gcc"), (("avr-gcc",), "make"),
+                               ((), "make, avr-gcc")):
+            with self.subTest(missing=missing):
+                p = self._run(tools, "true")
+                self.assertNotEqual(0, p.returncode, p.stderr)
+                self.assertIn("not on PATH: " + missing + "\n", p.stderr)
+
+    def test_a_missing_tool_skips_outside_ci(self):
+        # in-toolchain-image.sh passes CI on as "" where the host has none.
+        for ci in (None, ""):
+            with self.subTest(ci=ci):
+                p = self._run(("make",), ci)
+                self.assertEqual(0, p.returncode, p.stderr)
+                self.assertIn("OK (skipped=", p.stderr)
 
 
 if __name__ == "__main__":
