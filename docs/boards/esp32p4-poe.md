@@ -1,6 +1,6 @@
 # esp32p4-poe (ESP32-P4 PoE Ethernet)
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-24
 
 SPEC row: `esp32-p4`. Scope: `boards/esp32p4-poe/`. A summary of what the
 board files say, with each value cited to where the build reads it. The
@@ -14,9 +14,8 @@ its radio is never enabled (`profile.mk:4`; the C6's enable line at
 `board_profile.h:65`–`68`, held low from the first instruction of
 `tfw_hal_init`). The row is `esp32-p4` of [`../SPEC.md`](../SPEC.md). The
 board runs this firmware (bench HIL-0,
-[`../development/bench/esp32-p4.md`](../development/bench/esp32-p4.md)); what
-has run on it is in "Feature matrix". The
-port is also exercised on Espressif's QEMU ([`esp32-qemu.md`](esp32-qemu.md)).
+[`../development/bench/esp32-p4.md`](../development/bench/esp32-p4.md)); what has run on
+it is in "Feature matrix". The port is also exercised on Espressif's QEMU ([`esp32-qemu.md`](esp32-qemu.md)).
 
 ## The part
 
@@ -114,200 +113,96 @@ for a new board or a new image key is its own procedure,
 
 ## Feature matrix
 
-Each "row 536" line is the run of row 536 on the bench HIL-0 image: `make esp32-build
-BOARD=esp32p4-poe CRYPTO=none` with `sdkconfig.hil0` and a static-address
-overlay, sealed `trusted-firmware.bin` SHA-256
-`ba46a004da85c8d0be6065b29a7adf5cbb07ed74512dcd59f1dbbab1f2edab6a`, measured
-by layer 0 as `649e1db9…8f6c10c`. The build's `sdkconfig` has
-`CONFIG_SECURE_BOOT` and `CONFIG_SECURE_FLASH_ENC_ENABLED` not set. Each row is
-`make hw-test BOARD=esp32p4-poe PORT=tcp:<board>:21574
-HW_TEST_RUN='^TestFirmware<Row>$'`: the wire on this port is the TCP server of
-`src/hal/esp32/hal_uart.c`, so the serial console answers no PING, and the
-`tcp:` port serves it. The whole-flash read before the first write and
-`espefuse summary` before and after are in the bench record outside the tree;
-the two summaries differ in no eFuse line.
-The re-run of row 536 (#546), `espefuse.py v4.13.0 summary`
-only, before and after the I2C, SPI, pin and PWM rows: both files have SHA-256
-`ea2a655c29fd0daabf56cba3471dee0e62134f1bd4564939b8bcccaead4d114e`, byte
-for byte the same, so the list of differing lines is empty. Comparing the 237
-lines left after removing the MAC, chip-ID/unique-ID and key-block lines
-(left out here because they identify the device or its keys) also gives no
-difference. Each "#564" line is the soft-tier run below.
+How a row is run:
 
-| SPEC row | Feature | Result | Evidence |
+```
+make hw-test BOARD=esp32p4-poe PORT=tcp:<board>:21574 HW_TEST_RUN='^TestFirmware<Row>$'
+```
+
+- The wire on this board is the TCP server of `src/hal/esp32/hal_uart.c`, so
+  the serial console answers no PING. Leave `HW_TEST_RUN` out to run the whole
+  list. It must name a test: `CAPS` matches none.
+- The image is the HIL-0 image of "Building and HIL-0": `make esp32-build
+  BOARD=esp32p4-poe CRYPTO=none
+  ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, or `CRYPTO=soft` for
+  the soft tier. With no static-address overlay it takes its address by DHCP;
+  read that from the `tfw-eth: link up` line on the console.
+- Check that the build's `sdkconfig` has `CONFIG_SECURE_BOOT` and
+  `CONFIG_SECURE_FLASH_ENC_ENABLED` not set before you write it: with either one
+  on, the first boot burns eFuses.
+- A new application on a provisioned board is an app-only write: `esptool
+  write-flash 0x20000 trusted-firmware.bin`, sealed with the image key the
+  board's bootloader holds. It writes no bootloader, partition table or
+  `tfw_plat`, and erases nothing; those are
+  [provisioning](esp32p4-provisioning.md).
+- Take `espefuse summary` before and after. No eFuse moved in any run below.
+- Reset with `HW_RESET=cmd:<EN pulse through RTS, IO0 high>`. `RESET_PORT` also
+  resets the board, but the link then comes up later than the boot-event row
+  waits.
+
+"Verified" is a run on the board. A row that passes without checking a known
+input is listed as not measured.
+
+| SPEC row | Feature | Result on the board | Record |
 |---|---|---|---|
-| esp32-p4 | boot, layer 0, Ethernet link | verified (row 536) | console: `tfw-l0: app at 0x20000 verified`, `tfw-eth: link up … wire on tcp/21574` |
-| esp32-p4 | wire over the P4's EMAC (board as server) | verified (row 536) | rows `Ping`, `PingAfterAMalformedBurst`, `Sys` (after a fresh boot) pass over TCP |
-| esp32-p4 | Ethernet DHCP lease | verified (#539) on the DHCP image, written to the app partition only ("The DHCP image" below): `tfw-eth: link up, address <a dev-VLAN lease>, wire on tcp/21574`, after the got-IP event 4.5 s after `ethernet attached to netif`, the gateway in the lease's own subnet; the image has `CONFIG_TFW_ETH_STATIC_IP` not set, so DHCP is its only address path | an app sealed with a layer-0 image key other than the one the board's bootloader holds is refused: `Signature Check Failed` and `tfw-l0: app at 0x20000 refused by the trailer gate (status 14): no CDI`, then `no app passed the gate` and a reset loop (#539, `make esp32-build` with the HIL-0 overlay only, the sealed app written to `ota_0` alone). Such an app boots only with the bootloader and table from its own build: [`esp32p4-provisioning.md`](esp32p4-provisioning.md). MAC recorded in the bench record |
-| esp32-p4 | tfw-wire over TCP | verified (#539) | `make hw-test BOARD=esp32p4-poe PORT=tcp:<board>:21574 HW_TEST_RUN='^TestFirmwareCaps$'` passes (`--- PASS: TestFirmwareCaps`): CAPS read over TCP from the bench host. `HW_TEST_RUN='CAPS'` matches no test (`no tests to run`), so the row names the test |
-| esp32-p4 | GPIO | verified (row 536) | rows `Write`, `Timer` pass (GPIO32/33) |
-| esp32-p4 | ADC (ADC1) | fails: not measured | row `Analog` passes on GPIO20, ADC1 channel 4, but it only decodes Raw and never asserts it against a known input, so a constant result or a wrong channel passes it too; needs known input voltages on the ADC1 pins with the results recorded within tolerance; channels 0–3 (GPIO16–19) are the C6's SDIO and not in the table; issue to file |
-| esp32-p4 | I2C (header 7/8) | verified (row 536) | rows `I2C`, `I2CConfig` pass; bus transfer: a scan of 0x08–0x77 with `tfwctl i2c <addr> - 1` gets NACK on 110 addresses, the refusal on 0x60 (reserved), and an ACK at 0x18, whose registers 0xFD/0xFE read back `83`/`11`, the ES8311 codec's chip ID |
-| esp32-p4 | SPI (46/47/48) | fails: no target on the bus | row `SPIConfig` passes, but it only records the configuration: `hal_bus.c` creates the SPI driver on the first transfer, and none was recorded; the bench self-check reads its own bytes back through the GPIO matrix (below), but no board run of it is recorded; needs an SPI target or a MOSI-MISO loopback on GPIO 46/47/48, issue #569 |
-| esp32-p4 | 1-Wire, pulse-in | fails: not measured | rows `OneWire` and `PulseIn` (one row, `OneWireAndPulseIn`, in the runs below) pass, but they do not check the presence value and only see pulse-in time out on a silent pin, so a detector that always answers "absent" and a receiver that never captures an edge pass too; needs a 1-Wire device on the pin answering presence, and a known pulse on the pulse-in pin measured within tolerance; issue to file |
-| esp32-p4 | refusals of families CAPS lacks | verified (row 536) | rows `RefusesTheAuthSessionItsCapsLacks`, `RefusesAttestCSRItsCapsLacks` pass |
-| esp32-p4 | PWM (LEDC 0–3) | fails: not measured on the board | rows `Pin`, `PWM` pass (#547 over `PORT=tcp:<board>:21574`, #564) with the board facts `pwmPin` (GPIO2, LEDC0), `noLED` and no tick pin; the board has no LED on the header, so pin 11, GPIO32, is digital with no led flag (#574). Row `PWM` times GPIO2 as row `Tone` times its pin: duty 128 at `PWM_HZ` (1 kHz) captured by `PULSE_CAPTURE` on the same pin, the period within 5% and the high time within 5% of the period of 128/255 (`pwmCaptureFits`); that timing has not run on the board, and LEDC channels 1, 2 and 3 are never driven; needs duty and frequency measured on each LEDC channel's pin within tolerance; issue to file |
-| esp32-p4 | tone (GPIO6) | verified (#548) | row `Tone` on the image, sealed `trusted-firmware.bin` SHA-256 `20a73898aad8f209cbbad23ef60ea6c4f41eb8e483a5081a51d8240897b923fe` ("Run hw-561b" below), whose capture loops back the pin LEDC owns after NOTONE too, so the silence capture keeps the pad's output and reads what LEDC drives: 1 kHz on pin 4 read back with `pulse-capture` on the same pin as `1000.0 Hz measured over 28 half periods, 1000 Hz asked` (within 5%); after `notone`, 0 edges: the 4-edge, 20 ms capture answers TIMEOUT. The run on `6c6a3dfb` captured after NOTONE with the pad's output off, so its silence proves nothing |
-| esp32-p4 | EEPROM (`tfw_eeprom`) | verified (#564, #539) | row `EEPROM` passes on the soft-tier image (#564) and on the `CRYPTO=none` image ("The DHCP image" below); on the none tier the row expects the reserved read answered, as `tfw_auth_gate` gives it (#575) |
-| esp32-p4 | CAPS, I2C_CONFIG | verified (#564, #539) | rows `Caps`, `I2CConfig` pass on the soft-tier image (#564); on the `CRYPTO=none` image row `Caps` passes ("tfw-wire over TCP" above); the rows hold none-tier facts (CAPS reports no algorithm, I2C_CONFIG applies the clock) and are in this board's row list (#576) |
-| esp32-p4 | ATTEST unprovisioned | verified (#564) | row `AttestRefusedUnprovisioned` passes on the soft-tier image; a none-tier board answers UNSUPPORTED (`0x7`), as "Building and HIL-0" says a tier with no UDS does, and on a none-tier image the row wants UNSUPPORTED (`attestRefusal`, `sdk/go/cmd/tfwctl/e2e_rows_test.go`) |
-| esp32-p4 | boot event after a reset | verified with `HW_RESET` (#583); fails with `RESET_PORT` | with `HW_RESET`, row `PingDeliversTheBootEventWithNoBootWait` passes three of three ("The DHCP image" below). In hw-564a, the reset by `RESET_PORT` (EN by RTS) between rows: rows `PingAfterAMalformedBurst` and `Sys` (power-on reset cause, zero sticky framing counters) pass; row `PingDeliversTheBootEventWithNoBootWait` fails, `Condition never satisfied` after 5 s: no BOOT event reached the wire within the row's wait after the reset, while the console shows the link coming up about 4.2 s after reset and the DHCP lease after it |
-| esp32-p4 | CLI CAPS through the port | not re-run | row `ElementWithoutTheCapsBitIsRefusedAsUnsupported` hung in the row 536 run; the test's wrapper keeps the TCP read deadline and waits for no BOOT; needs a hardware re-run |
-| esp32-p4 | wire over Ethernet, board dials (`HW_ETH`) | not run | the `TestEthernet*` rows listen for the board's dial; the run's host was not on the development VLAN; issue to file |
-| esp32-p4, ota | OTA write (OTA_STAGE over the wire) | verified (#564) with the sealed image; row fails | by hand, `tfwctl ota-stage --activate` over the board's wire port (a Unix socket piped to its TCP port; the CLI's `tcp://` form listens for a dialling board): the sealed image, 532480 bytes, `complete, 532480 bytes received`, three times, the last two into each slot; `esp_ota_end` takes it. Row `OTAAuthLetsTheCommandPastTheGate`, `HW_TEST_RUN='OTA'`: fails at `ota-stage` with `crypto provider failed`, as in the row 536 run: the row stages its own ESP-IDF app image, which no image key seals, and `esp_ota_end` refuses it at the app signature check; the row needs the build's sealed image or its image key; a soft-tier row that stages the build's sealed image is tracked in #640 |
-| esp32-p4, ota | OTA activate gate on the soft tier | verified (#564) | row `SoftTierOTAActivateWithoutOTAAuthIsAuthRequired` passes |
-| esp32-p4, ota | OTA_INFO | verified (#564) by hand; row fails | `tfwctl ota-info 0` on the soft image: `slots 2, active 0`, flags `0x00` settled, `0x04` on trial, `0x01` after the fall-back, and the running image's measurement, the one layer 0 prints; row `OTAInfo` fails with `this row needs a secure-element-tier peer`: the row wants tier 2, the soft image reports tier 1, and the P4 has no element fitted; the row's tier requirement on a soft-tier board is tracked in #640 |
-| esp32-p4, ota | OTA trial, confirm, roll back | verified (#564) by hand | soft tier, no operator session (`auth_session_none.c`). Authorizations: the image key's ES256 signature over OTA_ACTIVATE's and OTA_CONFIRM's Sig_structure for the trailer's measurement and version 1, made on the host. Roll back: stage and activate into `ota_1`; at the reset `tfw-l0: app at 0x620000 on trial, activate authorized`, then `verified`, and OTA_INFO flags `0x04`; a reset with no confirm boots `ota_0`: `tfw-l0: app at 0x20000 verified`, `Loaded app from partition at offset 0x20000`, flags `0x01`. Trial and confirm: stage and activate into `ota_1` again, the trial boot as before, `ota-confirm` answers `confirmed; settled at the next reset` and flags go `0x04` to `0x00`; the next reset boots `0x620000` with no trial line. The same into `ota_0`: trial at `0x20000`, confirmed, settled. Rows `OTAActivate`, `OTAConfirm` are skipped (`this row needs CAPS feature auth (0x4000)`, the element tier's session); no host row drives this lifecycle on the soft tier. The simulator rows `TestE2EOTA*` start simulators, not the board: they are no evidence for this line. The hw-test rows `TestFirmwareOTAActivate`/`TestFirmwareOTAConfirm` are not applicable on this soft-tier board (#563, option (c): "Record the OTA trial, confirm and roll back rows as not applicable on the ESP32-P4 soft tier in SPEC ota.") |
-| esp32-p4, ota | OTA on the `CRYPTO=none` image | not run | the `CRYPTO=none` image has no operator session, so every OTA row is out of its row list; needs an element- or soft-tier image signed with the board's key, the open owner question in #562 and #568 |
-| esp32-p4 | secure boot v2, flash encryption | owner | each burns eFuses |
-| esp32-p4 | UDS / HMAC DICE identity (`hmac-p256`) | owner | needs the UDS written to an eFuse key block |
-| esp32 | the ESP-IDF port on the P4 | verified in part | the rows above; the rest as the `esp32-p4` lines |
+| esp32-p4 | Boot, layer 0, Ethernet link | verified: `tfw-l0: app at 0x20000 verified`, then `tfw-eth: link up` | #539 |
+| esp32-p4 | Wire over the P4's EMAC, board as server | verified: rows `Ping`, `PingAfterAMalformedBurst`, `Sys` | #539 |
+| esp32-p4 | Ethernet DHCP lease | verified on an image with no static address. An app sealed with an image key other than the one the board's bootloader holds is refused: `Signature Check Failed`, `tfw-l0: app at 0x20000 refused by the trailer gate (status 14): no CDI`, then `no app passed the gate` and a reset loop. Such an app boots only with the bootloader and table from its own build ([`esp32p4-provisioning.md`](esp32p4-provisioning.md)) | #539 |
+| esp32-p4 | CAPS over TCP, I2C_CONFIG | verified: rows `Caps`, `I2CConfig` | #539, #564, #576 |
+| esp32-p4 | GPIO | verified: rows `Write`, `Timer` on GPIO32 and GPIO33 | #539 |
+| esp32-p4 | ADC (ADC1) | **not measured.** Row `Analog` passes, but it checks no known input. Channels 0–3 (GPIO16–19) are the C6's SDIO and not in the table | #539 |
+| esp32-p4 | I2C (header 7/8) | verified: row `I2C`, and a scan of 0x08–0x77 that refuses the reserved 0x60 and finds only 0x18, the ES8311 codec, whose chip ID registers 0xFD and 0xFE read `83` and `11` | #546 |
+| esp32-p4 | SPI (46/47/48) | **not verified.** Row `SPIConfig` passes, but it only records the configuration; no transfer against a target or a loopback is recorded | #569 |
+| esp32-p4 | 1-Wire, pulse-in | **not measured.** Rows `OneWire` and `PulseIn` pass on a silent pin, so a detector that always answers "absent" passes too | #539 |
+| esp32-p4 | Refusals of families CAPS lacks | verified: rows `RefusesTheAuthSessionItsCapsLacks`, `RefusesAttestCSRItsCapsLacks` | #539 |
+| esp32-p4 | PWM (LEDC 0–3) | **not measured.** Rows `Pin` and `PWM` pass, but the check of period and high time (`pwmCaptureFits`, within 5%) has not run on the board, and channels 1, 2 and 3 are never driven. The header has no LED (#574) | #547, #564 |
+| esp32-p4 | Tone (GPIO6) | verified: 1 kHz read back on the same pin within 5%, and no edge after NOTONE | #548 |
+| esp32-p4 | EEPROM (`tfw_eeprom`) | verified on the soft and the none tier. On the none tier a reserved read is answered (#575) | #564, #539 |
+| esp32-p4 | ATTEST unprovisioned | verified: refused NOT_PROVISIONED on the soft tier and UNSUPPORTED (`0x7`) on the none tier | #564, #539 |
+| esp32-p4 | Boot event after a reset | verified with `HW_RESET`; fails with `RESET_PORT` (row `PingDeliversTheBootEventWithNoBootWait`) | #583 |
+| esp32-p4 | CLI CAPS through the port | **not verified.** Row `ElementWithoutTheCapsBitIsRefusedAsUnsupported` hung, and has not run on the board since | #546 |
+| esp32-p4 | Wire over Ethernet, board dials (`HW_ETH`) | **not run** (rows `TestEthernet*`) | #48 |
+| esp32-p4, ota | OTA write over the wire | verified by hand: `tfwctl ota-stage --activate` with the build's sealed image, into each slot. Row `OTAAuthLetsTheCommandPastTheGate` fails: it stages its own image, which no image key seals | #564, #640 |
+| esp32-p4, ota | OTA activate gate on the soft tier | verified: row `SoftTierOTAActivateWithoutOTAAuthIsAuthRequired` | #564 |
+| esp32-p4, ota | OTA_INFO | verified by hand on the soft tier: two slots, and flags `0x00` settled, `0x04` on trial, `0x01` after a fall-back. Row `OTAInfo` fails: it wants an element-tier peer | #564, #640 |
+| esp32-p4, ota | OTA trial, confirm, roll back | verified by hand on the soft tier: trial and confirm in both slots, and a reset with no confirm goes back from `ota_1` to `ota_0`. Rows `OTAActivate` and `OTAConfirm` do not apply to this tier (#563) | #564 |
+| esp32-p4, ota | OTA on the `CRYPTO=none` image | **not run**: that image has no operator session | #562, #568 |
+| esp32-p4 | Secure boot v2, flash encryption | **not run**: each burns eFuses, an owner decision | #48 |
+| esp32-p4 | UDS / HMAC DICE identity (`hmac-p256`) | **not run**: it needs the UDS written to an eFuse key block, an owner decision | #48 |
+| esp32 | The ESP-IDF port on the P4 | verified in part: the rows above | #48 |
 
-SPI loopback (#569, not run): the SPI line above moves only on a
-recorded transfer. The bench wiring is one jumper from GPIO46 (MOSI) to
-GPIO47 (MISO), with nothing else on the bus; GPIO48 (SCK) stays free. The
-scenario `TestFirmwareSPILoopback` configures mode 0 at the slowest divider,
-sends `a5 5a 00 ff 3c` with GPIO33 (pin 12) as the select, MSB first and then
-LSB first, and asserts each transfer reads back the bytes sent. It skips
-unless the bench declares the jumper with `HW_SPI_LOOPBACK=1`:
+### SPI loopback
 
-`make hw-test BOARD=esp32p4-poe PORT=<dev> HW_SPI_LOOPBACK=1 HW_TEST_RUN='^TestFirmwareSPILoopback$'`
+The SPI row moves only on a recorded transfer. Fit one jumper from GPIO46
+(MOSI) to GPIO47 (MISO), with nothing else on the bus, and leave GPIO48 (SCK)
+free. Then:
 
-The bench self-check (`CONFIG_TFW_PERIPH_SELFCHECK`) needs no jumper: for
-its checked transfer the GPIO matrix routes SPI2's MISO input signal to the
-MOSI pad (GPIO46), sends `a5 5a` and passes only when the transfer succeeds
-and the bytes received equal those sent; then the MISO signal goes back to
-GPIO47. A pass shows the controller, its clock and shifting, and the MOSI
-pad's output and input; it does not show the MISO pad (GPIO47), the header
-or a peripheral, which the jumper scenario above covers. No board run of
-this read-back is recorded.
+```
+make hw-test BOARD=esp32p4-poe PORT=<dev> HW_SPI_LOOPBACK=1 HW_TEST_RUN='^TestFirmwareSPILoopback$'
+```
 
-### HIL-0 run (#561)
+`TestFirmwareSPILoopback` uses GPIO33 (pin 12) as the select and asserts that
+each transfer, MSB first and LSB first, reads back the bytes sent. It skips
+unless `HW_SPI_LOOPBACK=1` declares the jumper.
 
-The HIL-0 image of "Building and HIL-0": `make
-esp32-build BOARD=esp32p4-poe CRYPTO=none
-ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, sealed `trusted-firmware.bin` SHA-256
-`3acc3f4a9520d3eddae87372b42c4db7e092409a560edd058f77fa885f8be341`, measured by
-layer 0 as `6be4c98a…0df590e6b2a73`. Only the app partition was written
-(`write-flash 0x20000`, `Hash of data verified.`); `espefuse summary` is
-identical before and after. After an RTS reset the console shows `tfw-l0: app
-at 0x20000 verified` and `tfw-eth: link up` with a dev-VLAN lease. The run is
-`GOFLAGS=-v make hw-test BOARD=esp32p4-poe PORT=tcp:<lease>:21574
-RESET_PORT=<the board's UART>` (`HW_RESET` takes only `qmp:`, and the TCP rows
-reset through `RESET_PORT`, which drives EN by RTS with IO0 high):
-
-- `PingDeliversTheBootEventWithNoBootWait`: failed: after the
-  `RESET_PORT` reset the row's poll for `tcp/21574` timed out ("Condition
-  never satisfied", 5.1 s); on the console the link comes up 5.2 s after reset,
-  so the board is not back inside the row's window
-- `Ping`, `PingAfterAMalformedBurst`, `Sys`, `Write`, `Timer`, `I2C`,
-  `AttestRefusedUnprovisioned`, `RefusesTheAuthSessionItsCapsLacks`,
-  `RefusesAttestCSRItsCapsLacks`: verified
-- `Caps` and `I2CConfig` (none-tier facts, #576), `Pin` (pin 11 digital with
-  no led flag, #574), `EEPROM` (reserved read answered on the none tier,
-  #575): verified
-- `Analog`, `PWM`, `SPIConfig`, `OneWire` and `PulseIn` (then one row): pass;
-  not measured, as their lines say
-- `Tone`: verified, 1000.0 Hz over 28 half periods for 1000 Hz
-
-### Tone run (#548)
-
-The same build command (no static-address overlay; `CONFIG_SECURE_BOOT`,
-`CONFIG_SECURE_FLASH_ENC_ENABLED` and `CONFIG_TFW_ETH_STATIC_IP` not set),
-ESP-IDF v5.5.5, sealed with the image key of the
-bootloader the board runs, sealed `trusted-firmware.bin` SHA-256
-`20a73898aad8f209cbbad23ef60ea6c4f41eb8e483a5081a51d8240897b923fe`. esptool
-v5.6.0 `write-flash 0x20000` alone over the CH343P console (USB id
-`1a86:55d3`, checked first): `Wrote 532480 bytes`, one `Hash of data
-verified.`. `espefuse summary` before and after differ only in esptool's
-`Connecting...` progress dots. After an RTS reset (IO0 high): `tfw-l0: app at
-0x20000 verified, measurement 53ab8cb3…5006ea2`, `App version:
-xkms/v0.2.0-alpha-360-g2195e2cf`, and `tfw-eth: link up, address <a dev-VLAN
-lease>`, the lease from the board's own got-IP line. `GOFLAGS=-v make hw-test
-BOARD=esp32p4-poe PORT=tcp:<a dev-VLAN lease>:21574 RESET_PORT=<the board's
-UART>`, first with `HW_TEST_RUN='Tone'`, then the full list:
-
-- `Tone` (`HW_TEST_RUN='Tone'`): verified, 1000.0 Hz over 28 half
-  periods, 0 edges after NOTONE (TIMEOUT). The same selector also matches the
-  simulator row `TestE2ELinksAnalogPWMTonePulse`, which failed because
-  `build/host/tfwsim-atecc608a` was not built in this run, not on the board
-- `PingDeliversTheBootEventWithNoBootWait`: failed, "Condition
-  never satisfied" after 5.1 s, as in the run above: the link comes up 5.2 s
-  after the reset
-- `Ping`, `PingAfterAMalformedBurst`, `Caps`, `Sys`, `Pin`, `Write`, `Timer`,
-  `EEPROM`, `AttestRefusedUnprovisioned`, `Analog`, `PWM`, `Tone`, `I2C`,
-  `I2CConfig`, `SPIConfig`, `OneWire` and `PulseIn` (then one row),
-  `RefusesTheAuthSessionItsCapsLacks`, `RefusesAttestCSRItsCapsLacks`: each
-  verified (`--- PASS`; the rows that only decode or configure stay
-  "not measured" in the matrix)
-
-### Soft-tier run (#564)
-
-The soft-tier run (#564): `make
-esp32-build BOARD=esp32p4-poe CRYPTO=soft
-ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, no static-address
-overlay, sealed with the image key of the
-board's layer-0 build. Sealed `trusted-firmware.bin` SHA-256
-`c206ed4ca28e12527e63aa87bc64c605880c68ac6d9afaa2d96764419282f7e3`, trailer
-version 1, measurement
-`adb97d94550a111b930247699ea4527702599fabd0058eba2acb4cd8f9602839`. Flashed
-app-only: esptool v5.6.0 `write-flash 0x20000` of that
-image, one `Hash of data verified.`, and no other esptool write; the OTA
-writes are the firmware's own, over the wire. After a reset by `RESET_PORT`
-the console shows `tfw-l0: app at 0x20000 verified`, `tfw-eth: link up` and a
-dev-VLAN lease. Then `make hw-test BOARD=esp32p4-poe PORT=tcp:<board>:21574
-RESET_PORT=<the UART> HW_TEST_RUN='OTA'`, the lifecycle by hand, and the full
-`make hw-test` with the same ports: 18 board rows pass (`Ping`,
-`PingAfterAMalformedBurst`, `Caps`, `Sys`, `Pin`, `Write`, `Timer`, `EEPROM`,
-`AttestRefusedUnprovisioned`, `Analog`, `PWM`, `Tone`, `I2C`, `I2CConfig`,
-`SPIConfig`, `OneWire` and `PulseIn` as one row, and the two CAPS refusals) and
-`PingDeliversTheBootEventWithNoBootWait` fails; the rows' own limits in the
-lines above stand. In that run's `HW_TEST_RUN='OTA'` set, the simulator rows
-fail with their simulators not built and the `TestEthernet*` rows for want of
-`HW_ETH`: neither touches the board. `espefuse summary` before and after are
-identical. The board is left on this image in `ota_0`, confirmed. The
-full-image flash was provisioning, not evidence.
-
-### The DHCP image
-
-`make esp32-build BOARD=esp32p4-poe CRYPTO=none
-ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0` (no static-address
-overlay; the build's `sdkconfig` has `CONFIG_TFW_ETH_STATIC_IP`,
-`CONFIG_SECURE_BOOT` and `CONFIG_SECURE_FLASH_ENC_ENABLED` not set), ESP-IDF
-v5.5.5 and sealed with the image key of the
-bootloader the board already runs, sealed `trusted-firmware.bin` SHA-256
-`8ee12ea1b7d8290fe87e2d906a3fc8f5d9692ff1f22052da96f463d3ce42cc08`. Only the
-app partition was written: `ota_0` at 0x20000 (the build's partition table
-places it there), over the CH343P console port (USB id `1a86:55d3`, checked
-first) with esptool v5.6.0 `write-flash 0x20000 trusted-firmware.bin`. No
-bootloader, partition table, `tfw_plat` or erase was written. The board is
-left on this image. Writing the bootloader, partition table and `tfw_plat`
-is the provisioning procedure, not part of this evidence.
-
-| Row | Result | Evidence |
-|---|---|---|
-| app-only flash | verified | `write-flash 0x20000` alone: `Wrote 532480 bytes … at 0x00020000`, one `Hash of data verified.`; `espefuse summary` before and after identical (the only `espefuse` command run); no serial break |
-| boot, layer 0 | verified | console after one reset (EN through RTS, IO0 high), 120 s: `tfw-l0: app at 0x20000 verified, measurement f931b517ff8b0d8362588a1153fe06abea482e2b9bace0e9ec98b5e6e05cbd80`, `boot: Loaded app from partition at offset 0x20000`, `App version: xkms/v0.2.0-alpha-377-g74be91a5` |
-| EMAC/PHY link up | verified | `ethernet attached to netif` at 0.76 s, `tfw-eth: link up, address <a dev-VLAN lease>, wire on tcp/21574` at 5.24 s; the image logs no separate PHY link line |
-| DHCP lease | verified | the got-IP event (`esp_netif_handlers: eth ip: <a dev-VLAN lease>`, gateway in the same subnet) 4.5 s after the netif attached, well within 60 s; the address was read from that line only. The image has no DHCP-client log line of its own |
-| `Ping`, `PingAfterAMalformedBurst`, `Caps`, `Sys`, `EEPROM` | verified | `make hw-test BOARD=esp32p4-poe PORT=tcp:<a dev-VLAN lease>:21574` (`GOFLAGS=-v`): each `--- PASS` |
-| `Pin`, `Write`, `Timer`, `Analog`, `PWM`, `Tone`, `I2C`, `I2CConfig`, `SPIConfig`, `OneWire` and `PulseIn` (then one row) | verified (row passes) | same run, each `--- PASS`. Rows that only decode or configure stay "not measured" in the matrix above |
-| `AttestRefusedUnprovisioned`, `RefusesTheAuthSessionItsCapsLacks`, `RefusesAttestCSRItsCapsLacks` | verified | same run, each `--- PASS` |
-| `PingDeliversTheBootEventWithNoBootWait` | verified (#583) | skipped in the run above (no `HW_RESET`); then `make hw-test BOARD=esp32p4-poe PORT=tcp:<a dev-VLAN lease>:21574 HW_RESET=cmd:<EN pulse through RTS, IO0 high> HW_TEST_RUN='^TestFirmwarePingDeliversTheBootEventWithNoBootWait$'` (`GOFLAGS=-v`), three of three runs `--- PASS` (5.42 s, 5.42 s, 7.46 s) within the 30 s `TCPResetBound` |
+The bench self-check (`CONFIG_TFW_PERIPH_SELFCHECK`) needs no jumper: the GPIO
+matrix routes SPI2's MISO input to the MOSI pad for one transfer. A pass shows
+the controller and the MOSI pad. It does not show the MISO pad, the header or a
+peripheral. No board run of it is recorded.
 
 ## What is not met yet
 
-The board runs this firmware and answers the wire over its own EMAC; GPIO
-and tone pass on it (Feature matrix). Not met:
-PWM has no measured duty or frequency on any LEDC channel and ADC no result
-checked against a known input; SPI has no recorded bus transfer, by the jumper scenario or the self-check's read-back (#569); 1-Wire has no device answering
-presence and pulse-in no measured pulse; the BOOT event does not reach the
-wire within the row's wait after a `RESET_PORT` reset (it does with
-`HW_RESET`, #583); the board-dials Ethernet rows have not run; OTA write,
-trial, confirm and roll back pass on the board by hand with the sealed image
-(#564), but the rows `OTAAuth` and `OTAInfo` fail on their own image and
-tier (#640), and the trial, confirm and roll back hw-test rows are not
-applicable on the soft tier (#563), so no host row for that
-lifecycle is owed; secure boot v2,
-flash encryption and the
-identity keyed from the UDS need eFuse writes and wait for the owner.
+- **PWM**: no measured duty or frequency on any LEDC channel.
+- **ADC**: no result checked against a known input voltage.
+- **SPI**: no recorded bus transfer (#569).
+- **1-Wire and pulse-in**: no device answering presence, and no known pulse
+  measured.
+- **The boot event after a `RESET_PORT` reset** does not reach the wire within
+  the row's wait. With `HW_RESET` it does (#583).
+- **The CLI CAPS row** needs a run on the board.
+- **The board-dials Ethernet rows** have not run.
+- **OTA host rows**: `OTAAuthLetsTheCommandPastTheGate` and `OTAInfo` fail on
+  their own image and tier (#640). The trial, confirm and roll back rows do not
+  apply to the soft tier (#563), so none is owed.
+- **Secure boot v2, flash encryption and the identity keyed from the UDS** need
+  eFuse writes and wait for the owner.
