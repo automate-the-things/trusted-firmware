@@ -64,10 +64,14 @@ func runWritePubKey(set, args []string, path string, slot, baud int, timeout tim
 
 // writePubKey writes key, X||Y, into slot. Device.ProvWritePubKey compares
 // the slot's read-back with the key and fails with a *tfw.ReadBackError when
-// they differ.
+// they differ. A part whose UDS is an eFuse key has no slots and answers
+// UNSUPPORTED (src/caps/provision_uds.c), which the error says.
 func writePubKey(ctx context.Context, dev *tfw.Device, slot uint8, key []byte) error {
 	fmt.Printf("  writing the public key into slot %d\n", slot)
 	if err := dev.ProvWritePubKey(ctx, slot, key); err != nil {
+		if errors.Is(err, tfw.StatusErrUnsupported) {
+			return fmt.Errorf("--write-pubkey needs a secure element; this part's UDS is an eFuse key and it has no public-key slots: %w", err)
+		}
 		return fmt.Errorf("write public key into slot %d: %w", slot, err)
 	}
 	fmt.Printf("  slot %d reads back %s\n", slot, hex.EncodeToString(key))
