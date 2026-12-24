@@ -96,13 +96,18 @@ HW_TFM         ?= 0
 HW_TFM_BOARDS  := stm32h573i-dk
 HW_TFM_RUN     := ^TestTFMWire$$
 
-## api-doc-check: check docs/host-sdk/api.md names every exported symbol of sdk/go
+## api-doc-check: check docs/host-sdk/api.md names every exported symbol of sdk/go, and the exported API matches sdk/go/testdata/api/
+# The page check compares names only; TestAPISurface compares the signatures,
+# fields, constant values and build constraints recorded in testdata/api/, so
+# an incompatible change fails this target too.
 api-doc-check:
 	@python3 -B scripts/api-doc-check.py $(CURDIR)
-
-## sdk-lint: gofmt and vet the Go SDK, and check its API page
-sdk-lint: api-doc-check
 	@python3 scripts/deps-check.py download $(SDK_DIR)
+	@cd $(SDK_DIR) && out=$$($(GO) test -count=1$(call go-tags,-tags) -run '^TestAPISurface' . 2>&1) || \
+	  { echo "$$out"; exit 1; }; echo "api-doc-check: the exported API of sdk/go matches testdata/api/"
+
+## sdk-lint: gofmt and vet the Go SDK, and check its API page and listing
+sdk-lint: api-doc-check
 	@cd $(SDK_DIR) && out=$$($(GO) fmt ./... ) && \
 	  if [ -n "$$out" ]; then echo "gofmt rewrote:"; echo "$$out"; exit 1; fi
 	@cd $(SDK_DIR) && $(GO) vet$(call go-tags,-tags) ./...
