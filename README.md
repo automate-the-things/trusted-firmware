@@ -1,46 +1,86 @@
 # trusted-firmware
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-24
 
-Generic microcontroller firmware and the Layer 0 Go SDK that drives it. It is
-a drop-in replacement for basic Arduino firmware on any microcontroller and any
-application: every Arduino capability — digital and analog I/O, PWM, tone, pulse
-timing, EEPROM, I²C, SPI, 1-Wire — is reachable over a compact binary protocol
-and from the Go SDK, and the firmware knows nothing about what is wired to it.
+Generic microcontroller firmware in ANSI C, and the Layer 0 Go SDK that drives
+it. It is for people who build devices on a microcontroller and want what basic
+Arduino firmware does, digital and analog I/O, PWM, tone, pulse timing, EEPROM,
+I²C, SPI and 1-Wire, over a compact binary protocol, together with what that
+firmware lacks: a secure bootloader (`tfw-boot`) that measures and verifies the
+application, a DICE device identity, and evidence that lets
+go-trusted-platform attest a device and enroll it into a fleet.
 
-What basic Arduino firmware lacks, this adds: a secure bootloader (`tfw-boot`)
-that measures and verifies the application, DICE device identity rooted in
-hardware, and integration with go-trusted-platform so a platform can attest a
-device, enforce policy on it and enroll it into a fleet. One ANSI C codebase,
-small enough for the AVR-8 family and testable without hardware.
+## Status
+
+The project has only alpha tags. Any public surface may change until the
+version 1 release candidate
+([what is public](docs/public-surface-stability/engineering.md)).
+
+- **Works today:** the wire protocol, the device capabilities, secure boot,
+  DICE evidence, provisioning, the Go SDK and the application interface. CI
+  tests them with no hardware: the AVR images under simavr, and the SDK against
+  the firmware built for the host.
+- **Does not work yet:** no real board has a recorded enrollment run
+  ([#7](../../issues/7)). The Cortex-M, ESP32 and OP-TEE ports are in
+  progress; CI builds them and runs their emulated targets under QEMU, and
+  several boards have never run their image. The SE05x element tier is not
+  started.
+
+[docs/SPEC.md](docs/SPEC.md) says what is done and what is left, row by row.
 
 ## Features
 
-The firmware exposes primitives — GPIO, the pin scheduler, ADC, PWM, EEPROM,
-I²C, SPI, 1-Wire — and decodes no sensors. A sensor protocol such as DHT22 is
-decoded by the host, from timings the device captures. That is what makes one
-image useful on any board: the device offers capability, the host supplies
-meaning.
+The firmware offers primitives and decodes no sensors. The host decodes a
+sensor protocol such as DHT22 from the timings the device captures, so one
+image is useful on any board.
 
-| | |
-|---|---|
-| Language | ANSI C (`-std=c11`), bare metal |
-| Not used | The Arduino core, C++, and every Arduino library |
-| Architectures | `ARCH` in each board's `profile.mk`: `avr` (`avr-gcc` + `avr-libc`), `cortex-m` (`arm-none-eabi-gcc`), `esp32` (ESP-IDF, `idf.py`) |
-| Transport | A framed binary protocol, CRC-16 checked, over a UART, or over TCP through Ethernet (see below) |
-| Host SDK | `sdk/go` — a Layer 0 Go module with **zero in-house dependencies** |
-| Tested | host unit tests, the AVR firmware under simavr, the Cortex-M and ESP32 firmware under QEMU, and the Go SDK against `tfwsim` (the real firmware built for the host); no hardware required |
+One line for each feature row of [docs/SPEC.md](docs/SPEC.md):
+
+| Feature | Status | What it is |
+|---|---|---|
+| [wire-protocol](docs/wire-protocol/architecture.md) | shipped | The framed, CRC-16 checked binary protocol, the same over a UART and TCP |
+| [device-capabilities](docs/device-capabilities/architecture.md) | shipped | GPIO, the pin scheduler, analog read, PWM, tone, pulse, EEPROM, I²C, SPI and 1-Wire as commands |
+| [boards](docs/boards/) | shipped | A board is data: a profile, pin tables and build budgets |
+| [dice-attestation](docs/dice-attestation/architecture.md) | shipped | The device's DICE identity, alias certificate and signed evidence |
+| [secure-boot](docs/secure-boot/architecture.md) | shipped | `tfw-boot` measures and verifies the application on every reset and refuses a rollback |
+| [device-provisioning](docs/device-provisioning/architecture.md) | shipped | Takes a blank part to a device with an identity, once, on a bench |
+| [host-sdk](docs/host-sdk/architecture.md) | shipped | The Go SDK, `tfwctl`, `tfwprov` and the host-built firmware `tfwsim` |
+| [xkms-adapter](docs/xkms-adapter/architecture.md) | in progress | The device as a read-only go-xkms key provider |
+| [ethernet-transport](docs/ethernet-transport/architecture.md) | in progress | The wire protocol over TCP through a WIZnet W5100 or W5500 |
+| [cortex-m](docs/cortex-m/architecture.md) | in progress | The Cortex-M port, Cortex-M7 and Cortex-M33 first |
+| [stm32h5](docs/multi-arch/adr-stm32h573i-dk-onboarding.md) | in progress | The STM32H5 boards, with TF-M as the secure world |
+| [secure-element-se05x](docs/development/bench/se052f.md) | future | An element tier on the NXP EdgeLock SE052F |
+| [optiga-trust-m](docs/multi-arch/adr-optiga-trust-m-onboarding.md) | in progress | An element tier on the Infineon OPTIGA Trust M V3 |
+| [rp2350](docs/multi-arch/adr-rp2350-pico2w-onboarding.md) | in progress | The Raspberry Pi Pico 2 W |
+| [nrf54l15](docs/boards/nrf54l15-dk.md) | in progress | The nRF54L15-DK; on hold |
+| [mcxn947](docs/boards/frdm-mcxn947.md) | in progress | The FRDM-MCXN947, with its identity in the EdgeLock secure subsystem |
+| [optee-trustzone](docs/optee-trustzone/architecture.md) | in progress | The OP-TEE trusted application on Arm TrustZone-A |
+| [optee-vault-ta](docs/optee-trustzone/architecture.md) | in progress | An OP-TEE trusted application that keeps bytes in secure-world RAM behind a handle |
+| [esp32](docs/esp32/engineering.md) | in progress | The ESP-IDF port for the ESP32 parts |
+| [esp32-p4](docs/esp32-p4/engineering.md) | in progress | The ESP32-P4 over Ethernet, with its identity keyed from an eFuse secret |
+| [imx95](docs/imx95/architecture.md) | in progress | The firmware on the i.MX 95's Cortex-M7 |
+| [hsm-self-defence](docs/hsm-self-defence/architecture.md) | in progress | The i.MX 95 M7's tamper response under a policy the tenant signs |
+| [device-security-event-evidence](docs/xkms-adapter/engineering.md#requirements-device-security-event-evidence) | in progress | The digest of the device's security-event record inside its signed evidence |
+| [manifest-device-layers](docs/manifest-device-layers/engineering.md) | in progress | Evidence that names each measured layer and the type of its root |
+| [application-sdk](docs/application-sdk/architecture.md) | shipped | The interface an application in its own repository links against |
+| [ota](docs/ota/architecture.md) | in progress | Signed updates with a trial boot, confirm and rollback |
+| [device-onboarding](docs/device-onboarding/architecture.md) | in progress | This project's side of enrolling a device that has no TPM |
+| [public-surface-stability](docs/public-surface-stability/engineering.md) | shipped | Every public surface, its version and the check that guards it |
+| [docs-match-main](docs/README.md) | planned | The documents describe what main does |
+| [maintenance](../../issues/1045) | in progress | Dependency updates and CI configuration |
+| [sbom](../../issues/1675) | planned | A signed CycloneDX SBOM for every released artifact |
 
 ### Boards
 
 Each board is a directory under `boards/` (`profile.mk`, `board_profile.h`,
-`board.c`); `make firmware BOARD=<name>` builds it.
+`board.c`); `make firmware BOARD=<name>` builds it. The firmware is bare metal
+C (`-std=c11`), with no Arduino core, C++ or Arduino library.
 
-| Architecture | Boards |
-|---|---|
-| `avr` | `atmega328p` (the default), `atmega2560`, `atmega32u4`, `attiny85` |
-| `cortex-m` | `nucleo-h563zi`, `stm32h573i-dk`, `frdm-mcxn947`, `nrf54l15-dk`, `rp2350-pico2w`, `frdm-imx95-m7` (Cortex-M7), `mps2-an505` and `mps2-an500` (QEMU models) |
-| `esp32` | `esp32p4-poe`, `esp32-qemu` (QEMU model) |
+| Architecture | Toolchain | Boards |
+|---|---|---|
+| `avr` | `avr-gcc`, `avr-libc` | `atmega328p` (the default), `atmega2560`, `atmega32u4`, `attiny85` |
+| `cortex-m` | `arm-none-eabi-gcc` | `nucleo-h563zi`, `stm32h573i-dk`, `frdm-mcxn947`, `nrf54l15-dk`, `rp2350-pico2w`, `frdm-imx95-m7` (Cortex-M7), `mps2-an505` and `mps2-an500` (QEMU models) |
+| `esp32` | ESP-IDF, `idf.py` | `esp32p4-poe`, `esp32-qemu` (QEMU model) |
 
 ### Transports
 
@@ -68,9 +108,19 @@ The firmware is built from this repository; Docker supplies every toolchain.
 
 ## Quick start
 
+With no hardware, run the firmware on the host and talk to it:
+
+```sh
+make tfwsim             # the firmware, compiled for the host
+make tfwsim-atecc608a   # the same with the ATECC608A driver: DICE evidence, no hardware
+cd sdk/go && go run ./cmd/tfwctl <port> caps   # a serial port, tcp://host:port, or unix:<path>
+```
+
+[docs/host-sdk/user.md](docs/host-sdk/user.md) starts the simulator and gives
+its port. For a board:
+
 ```sh
 make docker-build      # the toolchain images: avr-gcc, arm-none-eabi-gcc, simavr, QEMU, Go, the linters; ESP-IDF
-make docker-ci         # everything the gate requires
 make docker-firmware   # build for BOARD (default atmega328p) in the toolchain image
 make flash             # write it to a board on AVRDUDE_PORT
 ```
@@ -78,12 +128,28 @@ make flash             # write it to a board on AVRDUDE_PORT
 Only `flash` needs a board, and it runs on your machine: it calls the
 board's flasher (`avrdude` on AVR) there, and builds the image there with
 the host's toolchain when it is missing (`make firmware` is that host build).
+Read [docs/development/flashing.md](docs/development/flashing.md) first.
 
-```sh
-make tfwsim             # the firmware, compiled for the host
-make tfwsim-atecc608a   # the same with the ATECC608A driver: DICE evidence, no hardware
-cd sdk/go && go run ./cmd/tfwctl <port> caps   # a serial port, tcp://host:port, or unix:<path>
-```
+## Configuration
+
+The inputs are `make` variables, set on the command line:
+
+| Input | Default | What it sets |
+|---|---|---|
+| `BOARD` | `atmega328p` | The board: a directory under `boards/` |
+| `CRYPTO` | the board's profile, else `soft` | The crypto tier; the board's `BOARD_TIERS` lists what it builds |
+| `ETH` | `0`; `1` on `atmega2560` | `1` links the WIZnet Ethernet transport |
+| `ETH_CHIP` | the board's profile, `w5100` | The WIZnet controller: `w5100` or `w5500` |
+| `DHCP` | `0` | `1` links the DHCP client; needs `ETH=1` |
+| `ETH_MAC` | `0` | `1` links the STM32H5's own Ethernet MAC |
+| `APP_DIR` | empty | The application to link ([application SDK](docs/application-sdk/user.md)) |
+| `AVRDUDE_PORT` | the board's profile | The port `make flash` writes an AVR board on |
+| `CM_PROBE_SERIAL` | empty | The debug probe of a Cortex-M board |
+| `MODULE_ENV_FILE` | empty | The file of forge credentials `make docker-build` fetches the private Go modules with |
+
+The bootloader's switches are in
+[docs/secure-boot/cli.md](docs/secure-boot/cli.md), and a device's network
+settings in [docs/ethernet-transport/cli.md](docs/ethernet-transport/cli.md).
 
 ## Documentation
 
@@ -93,65 +159,17 @@ cd sdk/go && go run ./cmd/tfwctl <port> caps   # a serial port, tcp://host:port,
 
 ## Development
 
-The build, test and flash targets: [docs/development/building.md](docs/development/building.md).
-
-### How it is tested without hardware
-
-`tfwsim` is the firmware compiled for the host: the same `src/proto`, `src/core`
-and `src/caps` the device runs, linked against a mock HAL, speaking the real
-protocol on stdio or a pty. The Go SDK's tests talk to it. So the two codecs are
-proven to agree before any board is involved — and the thing they are proven
-against is the firmware itself rather than a hand-written fake that would drift
-the moment either side changed.
-
-Beyond that: the framer takes ten million random bytes under AddressSanitizer
-and must never overrun, wedge or report a frame that was not there. The real
-ATmega328P pin table is asserted against the datasheet on x86, because a wrong
-port bit for pin 13 is otherwise findable only by wiring up a board and noticing
-the wrong LED.
-
-### Gates that are unusual, and why
-
-- **`size-check`** fails the build when an image exceeds its board's budget. It
-  is a prerequisite of `firmware`, not a report, so flash creep is caught on the
-  commit that causes it.
-- **`reproducible-check`** builds twice in different directories and fails if
-  the images differ. The firmware hash is signed evidence, so a verifier needs a
-  golden measurement computable from source; without this, an attestation
-  verdict can never be better than "trust whatever hash the device reported".
-- **`sdk-verify`** fails if `sdk/go` gains any in-house dependency. It is
-  imported by projects above it in the stack, and a dependency pointing upward
-  would make it unimportable by the very projects it exists for.
-- **`verify-vectors`** holds the C and Go wire vectors to the same bytes. They
-  are two files because neither language can include the other's, and two files
-  that must agree eventually will not.
-
-### Layout
-
+```sh
+make docker-build   # the toolchain images
+make docker-ci      # build, test, integration test and security checks: what CI requires
+make host-test      # the unit tests alone
+make help           # every target
 ```
-Makefile, mk/    the build: CI runs the same targets a developer runs; mk/arch/ per architecture
-include/tfw/     the contracts: status, protocol, config, HAL, board
-src/proto/       CRC, framing, transport, the UART and Ethernet links
-src/core/        bounded cursors, command dispatch
-src/caps/        capability modules — one per command group
-src/crypto/      the firmware's cryptography
-src/net/         the WIZnet drivers, network configuration, DHCP
-src/store/       persistent storage
-src/tz/          the TrustZone secure side
-src/hal/<arch>/  the firmware's HAL, the only firmware code that touches a register (avr, cortex-m, esp32; per-SoC directories under cortex-m)
-boot/            tfw-boot, the bootloader; its own HAL in boot/hal/<arch>/
-boards/          per-board descriptors: data, not code
-sdk/go/          the host SDK, tfwctl and tfwprov
-xkms/            the go-xkms device adapter (its own Go module)
-optee/           the OP-TEE trusted application and vault
-tools/           tfwsim (the firmware, built for the host), image-seal, suit-emit, platform-bake
-test/            unit, integration, model, bench and hardware tests
-testdata/        the wire vectors, shared with sdk/go
-third_party/     vendored sources (lwIP)
-docs/            the specification and every feature's documents
-scripts/         the checks CI runs
-docker/, build/  the toolchain images
-```
+
+- The build, the source layout and adding a board:
+  [docs/development/building.md](docs/development/building.md)
+- What each test tier and gate catches, and why:
+  [docs/development/testing.md](docs/development/testing.md)
 
 ## License
 
