@@ -217,7 +217,9 @@ bench, not in the repository.
   at `0x08000000`, were written by `make boot-flash BOOT_FLASH_HEX=<image>`.
   `make boot-flash` now holds its image to the 32 KiB boot region and refuses
   a packed one; `make bench-flash BENCH_FLASH_HEX=<image>` writes it, with the
-  same record check and read-back. tfw-boot's P-256 check takes
+  same record check, as its boot, application and platform block (at
+  `0x080FE000`), each written and read back on its own; the user EEPROM is
+  left as it was. tfw-boot's P-256 check takes
   about 10 s at 64 MHz, then the application sends its boot frame.
 - **The Ethernet probe (#579).** The bench image again, its
   application built with `ETH_PROBE=1`. The signer needs the board's load
