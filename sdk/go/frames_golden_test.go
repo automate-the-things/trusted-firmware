@@ -123,7 +123,9 @@ var frameCallsTree = []frameCall{
 	{"OneWireWrite/7", func(ctx context.Context, d *Device) (any, error) { return nil, d.OneWireWrite(ctx, 7, []byte{0xcc}) }},
 	{"OneWireRead/7", func(ctx context.Context, d *Device) (any, error) { return d.OneWireRead(ctx, 7, 1) }},
 	{"Attest", func(ctx context.Context, d *Device) (any, error) { return d.Attest(ctx, []byte("golden-nonce-016")) }},
-	{"AttestCert", func(ctx context.Context, d *Device) (any, error) { return d.AttestCert(ctx, []byte("golden-nonce-032-golden-nonce-32")) }},
+	{"AttestCert", func(ctx context.Context, d *Device) (any, error) {
+		return d.AttestCert(ctx, []byte("golden-nonce-032-golden-nonce-32"))
+	}},
 	// AttestCSR sends nothing to an image whose CAPS lack FeatureAttestCSR,
 	// as the software tier's do: the frame goes through Do, with the payload
 	// AttestCSR writes, the nonce as is.
