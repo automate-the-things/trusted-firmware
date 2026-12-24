@@ -253,8 +253,8 @@ record. The image idles, the A55 untouched.
 
 ## Requirements
 
-The SPEC row's text (`docs/SPEC.md`, row `hsm-self-defence`), one requirement
-per line, against main. "Host" means the unit build
+The scope in [architecture.md section 1](architecture.md#1-scope-and-non-goals),
+one requirement per line, against main. "Host" means the unit build
 under the mock HAL (`make host-test`) and, for the i.MX 95 port, the register
 model `test/model/imx95_model.c`; nothing in this table has run on the board.
 Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
