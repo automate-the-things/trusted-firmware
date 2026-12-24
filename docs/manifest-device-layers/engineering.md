@@ -46,7 +46,9 @@ Three versions, each built by the alias mint at `ATTEST_CERT`:
   then the crypto tier, per the go-xkms EAT profile section 3) and measurements (273):
   one CoSWID whose evidence file item holds one file-entry per layer, `"fw"`
   always and `"app"` when the image links an application. eat_profile is not
-  written yet: the go-xkms EAT profile, section 1, names its identifier and lists the claim as required, but the profile refuses this set's software-version (below). Pinned by `TFWV_UCCS_V3_FW`
+  written yet: the go-xkms EAT profile names its identifier (section 1) and
+  requires the claim (section 5), but refuses this set's software-version
+  (below). Pinned by `TFWV_UCCS_V3_FW`
   (170 bytes) and `TFWV_UCCS_V3_FW_APP` (215 bytes) in
   `test/unit/test_uccs_v3.c`; the certificate and CSR forms in
   `test/unit/test_alias_v3_forms.c` and `test/unit/test_csr_v3.c`.
@@ -145,13 +147,13 @@ silicon can measure.
 ## What is left
 
 - **eat_profile.** Version 3 writes none, so go-xkms does not appraise its
-  layers yet. go-xkms v0.70.17-alpha, the version this repository pins,
-  publishes the profile (the OID `1.3.6.1.4.1.29377.102.2`; section 1 names
-  its identifier and lists the claim as required), but it refuses the
-  `software-version` (13) that version 3's CoSWID carries: either the profile
-  takes the item or the ADR drops it
+  layers yet. go-xkms v0.70.25-alpha, the version this repository pins,
+  publishes the profile (section 1 names its identifier, the OID
+  `1.3.6.1.4.1.29377.102.2`, and section 5 requires the claim), but it refuses
+  the `software-version` (13) that version 3's CoSWID carries: either the
+  profile takes the item or the ADR drops it
   ([open question 8](adr-claims-layout.md#open-questions-go-xkms2933)).
-  The rest of the set verifies there.
+  The rest of the set verifies there. This is slice 8.
 - **Boot-stage measurement** (requirement 4). The boot hand-off per platform
   (tfw-boot on AVR, layer 0 on the ESP32) carries no measurement of the boot
   stage to the application. On composed platforms the vendor's boot chain
@@ -174,7 +176,7 @@ silicon can measure.
   the layer's.
 - **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1`, ESP-IDF and `HSM=1`.
 
-Slices 5 and 6 each wait for their own decision; neither waits on the other.
+Slices 5, 6 and 8 each wait for their own decision; none waits on another.
 The SPEC row becomes `shipped` only when requirements 1 to 6 all read done, in
 the pull request of whichever slice lands last. A decision that a layer is not
 in the row changes the SPEC row and the requirement first.
