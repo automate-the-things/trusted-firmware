@@ -147,7 +147,7 @@ not describe these blocks. So no pinned document confirms them. Each stays marke
 
 | Fact | Where | Value | Result |
 |---|---|---|---|
-| The M7's UART | `board_profile.h`, `soc_regs.h` | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2 | the bench record, sections 14 and 15 |
+| The M7's UART | `board_profile.h`, `soc_regs.h` | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2 | as the two files and #474 give it; not shown on the board: our image has not run there ([what is not met yet](../development/bench/frdm-imx95.md#what-is-not-met-yet)) |
 | The watchdog | `soc_regs.h`, `hal_soc.c` | WDOG5 at `0x424B0000`, WDOG32 on the 32 kHz LPO | unverifiable (question 17) |
 | The start address | `profile.mk` (`APP_BASE`) | ITCM at M7 `0x00000000`, the application at the ITCM's base; A55 `0x203C0000` is Linux's alias (section 9.1) | unverifiable. SPSDK loads `cortex_m7_app` at `0x303C0000` (d12); whether that is the other alias of the same TCM is open |
 | The clock | `board_profile.h` | the M7 at 800 MHz, the LPUART root at 24 MHz | unverifiable. 800 MHz agrees with IMX95CEC Table 1 as [`architecture.md`](architecture.md) section 2.1 cites it, a datasheet `docs/reference/` does not hold |
@@ -163,7 +163,7 @@ SoC's map, not which blocks the System Manager gives the M7.
 
 | Fact | Board read | Result |
 |---|---|---|
-| LPUART7 at `0x42690000` | the bench record, sections 14 and 15; #474 | base and NVIC line 68 as the bench record gives them |
+| LPUART7 at `0x42690000` | `serial@42690000`, GIC SPI `0x44`, as `soc_regs.h` cites it (#474) | base and NVIC line 68 are the values in `soc_regs.h`; our image has not shown output on LPUART7 |
 | WDOG5 at `0x424B0000` | no node there (the only watchdog node is `0x42490000`) | TO CONFIRM |
 | GPIO1 to GPIO5 | `gpio@47400000` (disabled for Linux), `gpio@43810000`, `gpio@43820000`, `gpio@43840000`, `gpio@43850000` | bases confirmed |
 | The six TPM bases (`tpm.h`) | `pwm@44310000`, `44320000`, `424e0000`, `424f0000`, `42500000`, `42510000` | bases confirmed |

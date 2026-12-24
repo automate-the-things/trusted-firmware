@@ -8,6 +8,12 @@ record. `make lwip-check` and `make lwip-upstream-check` verify those bytes.
 
 - Release: lwIP 2.2.1, tag `STABLE-2_2_1_RELEASE`, commit
   `77dcd25a72509eb83f72b033d219b1d40cd8eb95` (`VERSION`).
+- Upstream: `https://github.com/lwip-tcpip/lwip`, the GitHub mirror of
+  `https://git.savannah.nongnu.org/git/lwip.git`.
+- Tag identity: the tag is annotated, object
+  `009c2256469004009488b3385ba269461e8eb616`, and peels (`^{}`) to the commit
+  above. To repeat it: `git ls-remote https://github.com/lwip-tcpip/lwip
+  'refs/tags/STABLE-2_2_1_RELEASE*'`.
 - Checksums: `SHA256SUMS` lists every vendored file, summed from a fresh
   fetch of that commit. `scripts/vendor_sums.py` fails on a changed, missing
   or unlisted file. `VERSION`, `SHA256SUMS` and this file are exempt.
@@ -16,8 +22,9 @@ record. `make lwip-check` and `make lwip-upstream-check` verify those bytes.
   SNMP, MQTT, makefsdata and the rest), `src/api/` (sockets, netconn),
   `src/core/ipv6/`, `src/netif/ppp/` sources (PPP headers only, with PPP
   off), and the other netifs (zepif, slipif, 6LoWPAN, bridgeif).
-- Port, which code review covers: `src/hal/cortex-m/stm32h5/lwipopts.h`,
-  `lwip-port/arch/cc.h`, `hal_eth_netif.c` (with the RFC 6528 TCP ISN hook,
+- Port, outside this directory, which code review covers. In
+  `src/hal/cortex-m/stm32h5/`: `lwipopts.h`, `lwip-port/arch/cc.h`,
+  `hal_eth_netif.c` (with the RFC 6528 TCP ISN hook,
   keyed from `hal_rng.c`), `hal_eth_wire_tcp.c`. Codex reviews our port and
   integration, not upstream's lines.
 
@@ -31,9 +38,9 @@ record. `make lwip-check` and `make lwip-upstream-check` verify those bytes.
 - Why that archive: upstream's Savannah release zip,
   https://download.savannah.nongnu.org/releases/lwip/lwip-2.2.1.zip (SHA-256
   `7b622662dba2383d71f874f2e494b54ae948531559c17acbe75797966d646878`),
-  stores CRLF line endings. The archive check against it on 2026-11-19
-  found all 145 vendored files equal to it except for line endings, so it is
-  not byte-identical. The tag archive is, and is the one checked.
+  stores CRLF line endings: the 145 vendored files equal it except for
+  line endings, so it is not byte-identical. The tag archive is, and is the
+  one checked.
 
 ## Local patches
 
@@ -54,10 +61,18 @@ as its own diff, listed here, and the upgrade rule below changes with it.
 Each mode names each file that differs or is missing. With no network it
 reports SKIP, never PASS.
 
-- 2026-11-19: PASS. All 145 vendored files are byte-identical to upstream at
-  that commit.
-- 2026-11-19: PASS, archive mode. All 145 vendored files are byte-identical
-  to the tag archive above, and its SHA-256 matched.
+Result: PASS in both modes. All 145 vendored files are byte-identical to
+upstream at that commit and to the tag archive, whose SHA-256 matched.
+
+`SHA256SUMS` holds for upstream's tree too, so the sums are of upstream's
+bytes, not only of the vendored copy. To repeat it, run
+`sha256sum -c` on it from this directory, and again from the root of the
+unpacked release archive.
+
+`make lwip-check` runs `make lwip-upstream-check` first, then checks
+`SHA256SUMS` with `scripts/vendor_sums.py`, so it needs the network. No build
+depends on it: run it by hand. The offline check is `make scripts-test`
+(`scripts/test_vendor_sums.py`).
 
 ## CVE tracking
 

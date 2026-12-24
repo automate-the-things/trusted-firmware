@@ -118,7 +118,8 @@ Rejected:
 
 ### D4. One policy set per envelope; the sequence number is its floor — PROPOSED
 
-The model selects among signed policies (row). So one envelope carries the
+The model selects among signed policies
+([architecture.md section 1](architecture.md#1-scope-and-non-goals)). So one envelope carries the
 tenant's whole **policy set**: a list of policies, entry 0 the tenant's
 default. A newer set replaces the old one whole. The model's selection names
 an entry of the current set by its index.
