@@ -16,7 +16,7 @@ import (
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/peer"
 )
 
-// The I2C row on a QEMU MPS2 board (docs/cortex-m/README.md): the image is the
+// The I2C row on a QEMU MPS2 board (docs/cortex-m/engineering.md): the image is the
 // base row's built with I2C=1, so I2C_XFER reaches the shield 0 SBCon through
 // tfwctl's i2c verb.
 //

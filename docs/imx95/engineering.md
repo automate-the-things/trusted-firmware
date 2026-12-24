@@ -1,133 +1,15 @@
-# i.MX 95 Cortex-M7 board: the design of row `imx95`
+# i.MX 95 Cortex-M7 board: the engineering of row `imx95`
 
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 Design status: PROPOSED. Issue: #49. SPEC row: `imx95` (in progress).
 
-Sections 1 to 8 are the row's design. Section 9 is the board as built, and
-section 10 the row's requirements one by one. SPEC rows change at merge.
-
-## Sources and how they are cited
-
-Every claim names its source as a vendor document and section, or as a `path`
-and section in this repository.
-
-- **NXP, read for this page** (the vendor set indexed by the references
-  README of the device):
-  - UM12527, *FRDM-IMX95-PRO Board User Manual*, Rev. 1.0, 22 June 2026: §1.2
-    Table 1, §2.1, §2.18, §2.19;
-  - IMX95CEC, *i.MX 95 Applications Processors Data Sheet for Commercial
-    Products*, Rev. 8: Tables 1 and 2, Figure 3, §4.1.5.1, §4.1.9;
-  - RM00284, *EdgeLock Enclave Hardware Security Module API*, Rev. 4.5,
-    24 September 2026: §1, §2.1–§2.4.2, §3.2, §3.4–§3.8, §3.10, §3.12, §3.21,
-    §3.35, §3.37, §3.45, revision history;
-  - AN14471, *Using Hardware Security Module for Code Signing*, Rev. 1.0: §1,
-    §1.1. It targets the i.MX RT1170 (§1); only its statement of what the CST
-    signs is used here;
-  - AN14861, *Secure OEM Key Provisioning with EdgeLock Secure Enclave on
-    RT1180*, Rev. 1.0: §1, §2. Written for the RT1180; used only to say why
-    this design does not import keys.
-- **NXP, via OTA ADR d12:** facts checked under #52 and not re-read here
-  (UM12527 §2.3 Table 7 boot modes; RM00284 §3.19, §3.24, §3.25) and the public
-  SPSDK and U-Boot facts outside the set. They are marked "(d12)".
-- **This repository:** `docs/SPEC.md` rows `imx95`, `cortex-m`,
-  `hsm-self-defence` and `ota`; [`adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md)
-  (#14, "ref ADR");
-  [`adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)
-  (#15, "trust ADR"); [`../ota/adr-ota-image-format-and-trust.md`](../ota/adr-ota-image-format-and-trust.md)
-  decision 12 and its rejected alternatives ("OTA ADR d12"); the #50 design,
-  [`../hsm-self-defence/architecture.md`](../hsm-self-defence/architecture.md);
-  `include/tfw/hal.h`, `include/tfw/crypto.h`, `include/tfw/types.h`,
-  `boot/boot_hal.h`.
-- **Missing, never guessed:** the i.MX 95 Reference Manual (IMX95RM), the i.MX
-  95 Security Reference Manual (IMX95SRM) with the fuse map, and the System
-  Manager interface document. Every fact this design needs from one of them is
-  an open question in section 8.
-
-## 1. Scope and non-goals
-
-The row (`docs/SPEC.md`, `imx95`): "The NXP i.MX 95 (FRDM-IMX95-PRO) as a board
-of the `cortex-m` port, with our firmware core on its Cortex-M7. The key tier
-is the SoC's EdgeLock secure enclave: the DICE root and keys are held there,
-and no key leaves it in the clear. AHAB secure boot verifies the M7 image as a
-signed container before it runs. [...] trusted-imx95 owns the platform image,
-its boot container and the System Manager configuration. This row owns only
-the M7 firmware and its board profile, with a board id in the Cortex-M range
-(0x40–0x7F)."
-
-| Ours (this row) | trusted-imx95's | NXP's |
-|---|---|---|
-| The M7 firmware: the core, the protocol, the application hooks | The platform image and its AHAB boot container | The Boot ROM and the ELE firmware |
-| `boards/frdm-imx95-m7/board_profile.h` and its board id (`0x41`, confirmed by the owner) | The System Manager configuration: the M7 logical machine, its TCM, pins, LPUART, Ethernet, messaging unit, TRDC | The System Manager (`imx-sm`) on the M33 |
-| The SoC files `src/hal/cortex-m/imx95/` on the shared core `src/hal/cortex-m/` (#161) | Signing the container (SRK keys, through go-xkms's custody) | The AHAB format |
-| The enclave crypto provider (section 4) and our trailer and SUIT check (section 5) | Staging the container on the boot device | |
-
-**The rest of the SoC.** The owner has fixed who owns the rest of the SoC. The Cortex-A55 secure world is upstream Arm Trusted Firmware-A and OP-TEE
-from NXP's BSP, not code of this project. go-trusted-platform and go-xkms run
-in Linux and reach TrustZone through OP-TEE: the firmware TPM trusted
-application through the kernel's TPM resource-manager device, the PKCS#11
-trusted application through go-xkms's PKCS#11 backend, and the kernel's TEE
-device for any custom trusted application. The M33's System Manager stays NXP
-firmware, and the EdgeLock Enclave is the hardware root. trusted-firmware
-stays the Cortex-M product, and on the i.MX 95 that is the M7. The board page
-is [`../boards/frdm-imx95-m7.md`](../boards/frdm-imx95-m7.md); hardware work on
-the board is queued after #535 and #536.
-
-**Non-goals.** No tfw-boot: L0 is NXP's ROM, ELE and System Manager (ref ADR
-decisions 1 and 8). No code on the M33, which runs the System Manager (IMX95CEC
-§4.1.5.1). No DICE ASN.1, certificate profile or verification (go-xkms's), no
-enrollment or registry (go-trusted-platform's). The `hsm-self-defence`
-enforcement is #50's row; it runs on this port. No algorithm but ES256 (P-256,
-SHA-256). No format of our own: AHAB is NXP's, the trailer
-and SUIT manifest are the `ota` row's, the evidence roles are RFC 9334's.
-
-## 2. The M7, its memory and its boot
-
-### 2.1 What the documents give
-
-| Fact | Source |
-|---|---|
-| The board carries up to six Cortex-A55, one Cortex-M33 and one Cortex-M7; the M7 and M33 are two independent real-time domains | UM12527 §1.2 Table 1, §2.1 |
-| The M7 runs at up to 800 MHz (400 / 667 / 800 MHz by operating mode) | IMX95CEC Table 1, §4.1.9 |
-| The M7 has 512 kB of TCM, "sum of instruction and data", with ECC; a 32 kB + 32 kB I/D cache, FPU, MPU and NVIC | IMX95CEC Table 1, Figure 3 |
-| The low-power real-time domain block lists a watchdog, a periodic timer, two timer/PWM and two timers; which are the M7's is not stated | IMX95CEC Figure 3; question 17 |
-| The M7 sits in M7MIX; the M33 in AONMIX runs the System Manager; in Low Power RUN the A55 is off and the M7 "handles all the computing" | IMX95CEC §4.1.5.1 |
-| Ethernet sits in NETCMIX | IMX95CEC Figure 3 and its power-domain figure |
-| Memories: 16 GB LPDDR5, 32 GB eMMC 5.1 (uSDHC1, the default boot device), microSD (uSDHC2), 512 Mbit QSPI NOR | UM12527 §1.2 Table 1; boot modes (d12: UM12527 §2.3 Table 7) |
-| The M7 image is the optional `cortex_m7_app` in the OEM container of the primary container set, loaded to `0x303C0000`, sharing that container's fuse version | public, outside the set (d12: SPSDK) |
-| IMX95CEC Table 1 lists the M7 platform as "Arm v8-M supporting Trustzone-M"; ref ADR decision 1 has it as Armv7E-M with no Security Extension | IMX95CEC Table 1; open question 2 |
-
-**What no document in hand gives:** the M7's TCM addresses and the ITCM/DTCM
-split as the M7 sees them, whether `0x303C0000` is that TCM, and how much of it
-the System Manager configuration leaves the M7 (questions 1 and 18).
-
-### 2.2 The boot chain
-
-```
-power-on
-  └─ Boot ROM + ELE ............ NXP: AHAB authenticates the container
-       └─ System Manager (M33) .. NXP code, configured by trusted-imx95;
-                                 starts the M7 logical machine, image in TCM
-            └─ tfw firmware (M7) . ours: core + application, no tfw-boot
-```
-
-This is ref ADR decision 8. The CST signs AHAB containers, and its back end can
-be a PKCS#11 HSM (AN14471 §1.1); the SRK keys therefore sit in go-xkms's
-custody, through trusted-imx95's signing, never here.
-
-### 2.3 Where our image goes
-
-One image: the core and the application, code linked at the ITCM base
-(`APP_BASE` `0x00000000`) and data in the DTCM (`RAM_BASE` `0x20000000`),
-with trailer v1 and the SUIT manifest appended inside the span AHAB signs
-(section 5). There is no tfw-boot region (`TFW_BOOT_REGION_SIZE 0` in
-`board_profile.h`) and no boot section, and no tfw-boot fills the handoff
-block. The budgets are 192 KiB code and 64 KiB RAM (`FLASH_BUDGET`,
-`RAM_BUDGET` in `boards/frdm-imx95-m7/profile.mk`) of the 256 KiB ITCM and
-256 KiB DTCM; question 18 still asks what the System Manager configuration
-gives the M7. The linker takes the bases and sizes from the board profile
-(`--defsym` in `mk/arch/cortex-m.mk`), so an answer is a data change.
+The design of row `imx95` is [`architecture.md`](architecture.md), its
+sections 1, 2, 4 to 6 and 8; this page holds sections 3, 7, 9 and 10. Here
+"question n" is open question n of `architecture.md` (its section 8), and
+"ref ADR", "trust ADR", "OTA ADR", "(d12)" and "TO CONFIRM" are defined in its
+"Sources and how they are cited" section. SPEC rows change at merge.
 
 ## 3. The HAL, function by function
 
@@ -151,7 +33,7 @@ has gained since (`tfw_hal_flash_read`, the watchdog).
 | `tfw_hal_pulse_in`, `tfw_hal_pulse_capture` | core | `hal_pulse.c`, timed on SysTick at the processor clock (`TFW_FEATURE_PULSE 1`) | — |
 | `tfw_hal_eeprom_read`, `_write` | core | the generic `hal_eeprom.c`; `TFW_FEATURE_EEPROM 0`, `TFW_EEPROM_SIZE 0` | ref ADR d4 |
 | `tfw_hal_nvm_read` | core | `hal_nvm.c`: the platform block, the last 4 KiB of the ITCM (`TFW_CM_PLATFORM_BASE`), which survives a reset, not a power cycle | ref ADR Q4; question 6 |
-| `tfw_hal_flash_read` | core | `hal_nvm.c`: a copy from the running image in TCM (the trailer and SUIT reader read the image through it) | section 2.3 |
+| `tfw_hal_flash_read` | core | `hal_nvm.c`: a copy from the running image in TCM (the trailer and SUIT reader read the image through it) | [`architecture.md`](architecture.md), section 2.3 |
 | `tfw_hal_handoff_block` | core | `hal_handoff.c`: the `.handoff` section; no tfw-boot fills it | ref ADR d4 |
 | `tfw_hal_i2c_init`, `_xfer` | SoC | one LPI2C instance as a polled master (`hal_bus.c`, registers in `lpi2c.h`), built only with `I2C=1` (`profile.mk`, the `soft:I2C=1` row); tested on the host against a register model (section 9.5); while `TFW_IMX95_LPI2C_BASE` is zero every call answers `TFW_ERR_UNSUPPORTED` and touches no register; not yet run on a board | ref ADR d4; questions 13, 17 |
 | `tfw_hal_spi_init`, `_xfer` | SoC | not on this board: `TFW_ERR_UNSUPPORTED` (`hal_bus.c`) | ref ADR d4 |
@@ -171,124 +53,11 @@ questions 14 and 15. Until then the M7 speaks the protocol over its LPUART only.
 `boot/` sources the core shares (`boot_image.c`, `boot_handoff.c`,
 `boot_platform.c` and others, `mk/firmware.mk`). The QEMU board `mps2-an505` (#161) keeps tfw-boot for the core.
 
-## 4. The key tier: the EdgeLock enclave
-
-The tier is `TFW_CRYPTO_SOC_ENCLAVE` (5, `include/tfw/types.h`; trust ADR D3).
-The provider is `src/crypto/ele/provider.c`, host-tested
-(`test/unit/test_ele_crypto_provider.c`); `profile.mk`'s `BOARD_TIERS` does
-not list it yet. It speaks RM00284's services through a session:
-"The session establishes a route (MU, DomainID...) between the requester and
-the HSM" (RM00284 §2.1). Whether the M7 has such a route is question 3; every
-row below waits on it.
-
-| `crypto.h` function | RM00284 service | Notes |
-|---|---|---|
-| `tfw_crypto_init` | `hsm_open_session` (§3.1), then the key store service (§2.3, §3.22) | at most 8 sessions and 32 services (§3.1) |
-| `tfw_crypto_tier` | — | 5 |
-| `tfw_crypto_algorithms` | — | ES256 only |
-| `tfw_crypto_random` | `hsm_get_random` / `hsm_do_rng` (§3.6) | the enclave's TRNG |
-| `tfw_crypto_sha256` | — | `src/crypto/sha256.c`: the input is public, so no round trip to the enclave |
-| `tfw_crypto_hmac` | `hsm_mac_one_go` (§3.10) under an `HSM_KEY_TYPE_HMAC` key permitted `HMAC_SHA256` (§3.2) | the DICE one-way function with the UDS as a key generated in the enclave; which measurement it takes is question 5 |
-| `tfw_crypto_sign` | signature generation, `HSM_SIGNATURE_SCHEME_ECDSA_SHA256` (§3.4), under an `HSM_KEY_TYPE_ECC_NIST` key of 256 bits permitted `ECDSA_SHA256` (§3.2) | the DeviceID key, generated in the enclave |
-| `tfw_crypto_pubkey` | exported at generation, or `hsm_pub_key_recovery` (§2.4, §3.21) | only symmetric and private keys are stored (§2.4) |
-| `tfw_crypto_counter` | none | RM00284 offers no general monotonic counter to software (d12, by absence across §3); `TFW_ERR_UNSUPPORTED` |
-| `tfw_crypto_verify_operator` | `hsm_verify_signature` (§3.5) with the key passed in the call (§3.5.2.2) | signatures as `r‖s`, uncompressed keys only (§3.5) |
-| `tfw_crypto_verify_image` | `hsm_verify_signature` (§3.5) under the board id's image key | the key is "provisioned", never named by the caller (`crypto.h`); where the pin lives is question 6 |
-
-**The private key never leaves the enclave.** "Secret keys cannot be exported
-under any circumstances, while they can be imported in encrypted form" (RM00284
-§2.4). The DeviceID and the UDS are generated inside the enclave, never
-imported: AN14861 §2's import flow (ECDH with NXP's manufacturing key, a wrapped
-blob) is for keys made outside, and a key made outside has been outside.
-
-**What the documents constrain.**
-
-- **Durability.** A key store reaches the external NVM only after an operation
-  flagged `STRICT OPERATION`; all else is lost at reset, and the monotonic
-  counter that protects those exports is limited, so updates are batched
-  (§2.4, §2.4.2). Generation of the DeviceID and UDS is one strict operation.
-  Where that NVM is for an M7 with no file system is question 4: the data
-  storage service keeps its blobs in "the Linux filesystem" (§3.8.5.1).
-- **Generic crypto is not supported on the i.MX 95** (§3.45; removed on B0 in
-  RM00284 v4.0, revision history). The provider uses only the dedicated
-  services above. The board's silicon revision is question 16.
-- **Key derivation** is HKDF-SHA256 inside the key store, from a stored key, to
-  a volatile derived key (§3.37). Whether it can yield a P-256 key, and what
-  measurement it can take, is question 5. Until it is answered the enclave row
-  keeps the DeviceID as the alias subject (trust ADR D4, "Element and enclave
-  rows").
-
-**Attestation.** `hsm_dev_attest` (§3.12) returns, under a caller's nonce, the
-SoC id and revision, the lifecycle, the chip UID, the hash of the installed
-enclave firmware, the OEM SRK hash and its revocation status, and a signature.
-In RFC 9334 terms the enclave's report is evidence about the platform below us,
-endorsed by NXP; our DICE evidence, signed by the DeviceID, is evidence about
-the M7 image. Both go to the verifier unchanged; how go-xkms appraises the
-enclave's report is go-xkms's (section 6). Whether the M7's session may call
-it is question 3.
-
-## 5. OTA on this board
-
-The composed model (#79): the vendor's signature and ours, two keys, two
-owners. "The vendor's signature only, on composed platforms" is rejected,
-because "our trailer rides beside it" (OTA ADR, rejected alternatives); the
-`ota` row says the same.
-
-1. **AHAB (NXP's, trusted-imx95's key).** The ROM and the ELE authenticate the
-   container before the M7 starts (section 2.2).
-2. **Our ES256 gate (the row key).** Trailer v1 with board id `0x41` and the
-   SUIT-subset manifest (ES256, SHA-256), appended to the M7 image before the
-   container is signed, so both lie inside the AHAB-signed span, as on the
-   ESP32-P4 (`esp32-p4-design.md` §2.2).
-
-**Where our gate runs.** There is no tfw-boot here. The running, AHAB-verified
-M7 firmware checks an incoming image before `OTA_ACTIVATE`, in
-`tfw_imx95_ota_gate` (`src/core/ota_gate_imx95.c`, `BOARD_OTA_GATE_SRCS` in
-`profile.mk`): `tfw_boot_trailer_parse` (`boot/boot_image.c`) and board id
-`0x41`, then `tfw_suit_gate` (`src/core/suit.c`: binding, digest, size,
-sequence and the software floor), then the trailer's signature by
-`tfw_crypto_verify_image`. Until the enclave tier is in `BOARD_TIERS`, that
-verify is the soft provider's. The `OTA_ACTIVATE` authorization, a
-COSE_Sign1 ES256 over the action, measurement and version (the `ota` row), is
-checked at the same point, not at the next reset. Whether this install-time
-check meets the rule that every row verifies a signature (`docs/SPEC.md`
-row `ota`, item 23) for a row with no tfw-boot is question 12.
-
-**The anti-rollback floor.** The enclave holds exactly one monotonic value that
-bears on the M7 image: the OEM container's fuse version, burned by `hsm_commit`
-with `HSM_COMMIT_OEM_FW_VERSION` (RM00284 §3.35). It is shared with the System
-Manager and U-Boot SPL in that container (d12, SPSDK), it is a fuse with few
-steps (question 7), and only the boot ELE firmware offers the commit (d12),
-so whether the M7 may call it is question 9. The brief's "floor in an enclave
-counter" has no other home in RM00284: the monotonic counter guards key-store
-exports only (§2.4.2), and data storage claims no roll-back protection (§3.8,
-d12). The per-release floor that the `ota` row advances at confirm therefore
-has no store on the documents in hand (question 8). Following ref ADR Q5, there
-is no M7 OTA command until questions 8, 10 and 11 are answered.
-
-**Staging and trial.** OTA ADR d12 recommends the A-core agent stage into the
-inactive container slot, with the ROM's primary/secondary fallback as the trial
-and the boot pointer flipped after the control plane's confirm. What triggers
-the fallback, and who stages, are questions 10 and 11.
-
-## 6. Seams
-
-| Seam | Other side | What crosses | Ours |
-|---|---|---|---|
-| Key tier and attestation | go-xkms | The DeviceID public key and our DICE evidence; the enclave's `hsm_dev_attest` report to appraise; the DICE certificate profile; the signing service that signs the trailer, the SUIT manifest and the `OTA_ACTIVATE` authorization with the row key | `imx95` (the provider), `ota` |
-| AHAB signing keys | go-xkms (custody, PKCS#11), through trusted-imx95 | SRK signatures over the container (AN14471 §1.1); no key here | none |
-| Enrollment and OTA control | go-trusted-platform | Device enrollment and registry; its `device-ota` seam; the confirm after appraisal | `ota` |
-| Container and System Manager configuration | trusted-imx95 | The M7 logical machine, its TCM, LPUART, pins, Ethernet, messaging unit, TRDC, watchdog; the container slot the stager writes | `imx95` |
-| ROM, ELE firmware, System Manager | NXP | AHAB; RM00284's services; SCMI | `imx95` |
-| The M7 enforcement | this repository | The port this row provides | `hsm-self-defence` (#50) |
-
 ## 7. Slices
 
 Each is one PR. **Gates:** every slice waits on #7, the AVR end-to-end gate, as
-the #50 design's slices do, unless the owner lifts it for this row as it was
-lifted for `esp32-p4` and the Cortex-M ADRs; the hardware order is SE052F, then the
-i.MX 95 M7, then the STM32H5.
-The owner lifted #7 for this row's slices 5 to 11.
+the #50 design's slices do, unless it is lifted for this row; the hardware order is SE052F, then the
+i.MX 95 M7, then the STM32H5. Slices 5 to 11 of this row are not held.
 
 | # | Slice | Files | Test | Gate |
 |---|---|---|---|---|
@@ -303,121 +72,15 @@ The owner lifted #7 for this row's slices 5 to 11.
 
 Slices 1, 2 and 4 need no board.
 
-## 8. Open questions
-
-Each names the document that answers it; none is guessed here.
-
-1. **The M7's TCM map.** The ITCM and DTCM addresses and split as the M7 sees
-   them, and whether `0x303C0000` (SPSDK) is that TCM. IMX95RM, memory map.
-2. **The M7's architecture.** IMX95CEC Table 1 says "Arm v8-M supporting
-   Trustzone-M"; ref ADR decision 1 says Armv7E-M. Which, for the compiler
-   flags and the MPU? IMX95RM, the Arm core chapter.
-3. **A route from the M7 to the enclave.** Does the M7 have a messaging unit to
-   the ELE, under which domain ID, and may it open a session and call
-   `hsm_dev_attest`? IMX95RM (MU chapter), IMX95SRM. The message layer is
-   built against the ELE MU's registers as Linux gives them (section 9.7);
-   that the M7 can reach such an MU at all is what stays open.
-4. **Where the M7's key store lives.** RM00284 §2.4.2 exports it to "external
-   NVM"; on Linux that is a file system. For an M7 running without Linux, what
-   holds it across reset? IMX95SRM, the System Manager interface document.
-5. **The CDI source.** Can the enclave take a measurement of the M7 image made
-   below the M7 (ROM, ELE or System Manager) into a derivation, and can §3.37's
-   HKDF yield a P-256 key? IMX95SRM, key-derivation chapter.
-6. **The image key pin and the platform block.** Is the row's image key a value
-   inside the AHAB-signed container, an imported public key the enclave keeps,
-   or fuse data? IMX95RM (AHAB chapter), IMX95SRM; the owner (ref ADR Q4).
-7. **The fuse version.** Which fuse word backs the OEM container's fuse
-   version, how many steps it has, and how many monotonic-counter fuse words
-   the i.MX 95 has. IMX95SRM, the fuse map.
-8. **The per-release floor.** With no general counter in RM00284 and no
-   roll-back claim on data storage, where does the floor advanced at confirm
-   live? The owner, with IMX95SRM.
-9. **The commit.** May the M7's session call `hsm_commit` for
-   `HSM_COMMIT_OEM_FW_VERSION`, or only another core? IMX95SRM.
-10. **The trial.** What triggers the ROM's secondary boot, which fuse sets its
-    offset, can software force one secondary boot, and does the ROM boot the
-    enabled eMMC partition first? IMX95RM, System Boot chapter.
-11. **The stager.** Does the A-core agent write the inactive container slot, or
-    does the M7? The owner and trusted-imx95 (trust ADR Q5).
-12. **The signature verify.** With no tfw-boot on this row, is the install-time
-    check of section 5 the signature verify every row requires? The owner.
-13. **The console.** Which LPUART and pins the System Manager gives the M7, and
-    which J22 channel that is (UM12527 §2.19: not fixed). trusted-imx95.
-    Answered: LPUART7, GPIO_IO36/37 at ALT2, J22 port 2 (PR #449 bench
-    record; the owner's answer on #474, option (a)).
-14. **Ethernet.** Which controller and port the M7 may own, given the shared
-    ENET2 MDIO (UM12527 §2.18), and may we compose NXP's driver for it?
-    IMX95RM (NETC chapter), the System Manager interface document; the owner
-    for the licence.
-15. **SCMI.** Which protocols and resources the M7's agent may use, and the
-    encoding of its reset reason. The System Manager interface document.
-16. **The silicon revision.** The board carries MIMX9596AVZXNAC (UM12527 §1.2
-    Table 1). IMX95CEC Table 2 lists only the `MIMX9596D…` parts, all silicon
-    revision B0, and RM00284 v4.0 changed the enclave API on B0. Which
-    revision is the board's part? The data sheet that covers it, or the chip.
-17. **The watchdog.** Which watchdog the M7 owns, and whether its expiry resets
-    the M7 logical machine only. IMX95RM, the System Manager interface document.
-18. **The budgets.** 192 KiB code and 64 KiB RAM (`profile.mk`) against the
-    TCM the System Manager configuration gives the M7. trusted-imx95; IMX95RM.
-19. **The boot choice: tfw-boot on the M7, or AHAB alone.** The owner's. This
-    is a proposal with the facts for each side. Built: AHAB alone
-    ([`../plans/1440.md`](../plans/1440.md) slice 8): no tfw-boot region, the
-    application at the ITCM base.
-    - *AHAB alone* (section 2.2, ref ADR decision 8). The ROM and the ELE
-      authenticate the container that holds the M7 image, and the System
-      Manager starts the M7, so no code of ours runs below the application.
-      The application gets the ITCM tfw-boot would take (question 18). The
-      M7 starts with no Linux, as the ref ADR requires. Against it: the
-      signature verify every row requires would be AHAB's, not ours
-      (question 12). The CDI would have to come from the enclave (question 5),
-      not from tfw-boot's soft path as on every other board. And OTA's trial
-      boot would be the ROM's (question 10), not tfw-boot's.
-    - *tfw-boot on the M7*. It would take 32 KiB at the ITCM base, where the
-      M7's reset vector points (TO CONFIRM), with its handoff block in the
-      DTCM and its soft UDS in its region. tfw-boot
-      would verify trailer v1 and the SUIT manifest with the ES256 code every
-      other board uses, and would derive the soft DeviceID as it does there
-      (#48, #130, #173). Against it: the TCM is RAM, so a loader writes
-      tfw-boot in again at every power-on, and its integrity is still AHAB's,
-      or nobody's when Linux loads it. A UDS carried in a loaded image is as
-      secret as that image's storage.
-    - *The loader*. The board carries the remoteproc resource table
-      (section 9.2, met in section 10) so that Linux can load and start
-      the M7. The ref ADR
-      says the M7 is started "by the ROM and the SM, never by Linux
-      `remoteproc`". The kernel's ELF loader checks the table's form, not a
-      signature. Is remoteproc a supported loader, a development-only one, or
-      none? Under AHAB alone, an image Linux loads is verified by nothing.
-      The default image keeps the table for remoteproc; `IMX_BOOT=1` builds
-      the boot container's image without it (`profile.mk`).
-20. **The board id.** Answered: the owner confirmed `0x41` for this board, and the registry
-    (`../boards/board-id-registry.md`) records it as confirmed.
-21. **The M7 agent's SCMI channel.** Partly answered for the console's pad
-    request (#474): `board_profile.h` names MU5_MUA at
-    `0x44610000`, its SRAM area at `0x44611000` (`0x80` bytes), doorbell 0
-    and the CRC-32 imx-sm checks, from the public NXP sources it lists. Still
-    open: the agent id; the SCMI clock id of LPUART7's root; and the power,
-    reset and logical-machine ids the M7 may use (question 15). So the
-    console's clock is not enabled through SCMI yet.
-    The System Manager configuration (trusted-imx95) and the System Manager
-    interface document answer the ids. IMX95RM Rev. 7 confirms the MU
-    side: the GCR sits at `0x114` (section 55.7.1.13, pp. 2773-2774), as
-    `scmi_mu.h` has it, and MU5_MUA is at `0x44610000` (section 3.5,
-    p. 101). Linux v6.12 `drivers/mailbox/imx-mailbox.c` agrees, as a
-    secondary source. Because a GCR request bit stays set until the System
-    Manager takes it, the agent waits for its doorbell's earlier request to
-    be taken before it rings again, and refuses a doorbell past the MU's
-    four (`scmi_mu.c`). The agent id and the ids in question 15 stay open.
-
 ## 9. The board as built (frdm-imx95-m7)
 
 The i.MX 95's Cortex-M7 is a board of the `cortex-m` port, whose reference
 board is the QEMU board `mps2-an505`. `boards/frdm-imx95-m7/` takes the next Cortex-M id,
-`0x41`, confirmed by the owner (question 20;
+`0x41`, confirmed (question 20;
 `../boards/board-id-registry.md`). The board
 is in NXP UM12527, "FRDM-IMX95-PRO Board User Manual", Rev. 1.0. Its SoC is in
 NXP IMX95RM, the "i.MX 95 Applications Processor Reference Manual", which this
-project does not hold. Every address here is therefore to be confirmed against
+project holds outside this repository. Except where a citation says otherwise, every address here is still to be confirmed against
 IMX95RM (`boards/frdm-imx95-m7/profile.mk`). The A55 addresses are those in
 Linux's `drivers/remoteproc/imx_rproc.c`.
 
@@ -456,11 +119,12 @@ and copies the table back to the section's address after loading.
   out from the format.
 
 The table does not settle who starts the M7; the ref ADR says Linux never does
-(section 8, question 19).
+([`architecture.md`](architecture.md), question 19).
 
 ### 9.3 The SoC directory
 
-`src/hal/cortex-m/imx95/` drives three blocks:
+`src/hal/cortex-m/imx95/` also holds the I2C, PWM, ADC, tone, SCMI MU and
+ELE MU drivers described below. Its core drives three blocks:
 
 - LPUART7, on interrupt 68, as the byte link;
 - the RGPIO banks GPIO1 to GPIO5;
@@ -483,10 +147,10 @@ not describe these blocks. So no pinned document confirms them. Each stays marke
 
 | Fact | Where | Value | Result |
 |---|---|---|---|
-| The M7's UART | `board_profile.h`, `soc_regs.h` | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2 | the owner's answer on #474, from the PR #449 bench record, sections 14 and 15 |
+| The M7's UART | `board_profile.h`, `soc_regs.h` | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2 | the bench record, sections 14 and 15 |
 | The watchdog | `soc_regs.h`, `hal_soc.c` | WDOG5 at `0x424B0000`, WDOG32 on the 32 kHz LPO | unverifiable (question 17) |
 | The start address | `profile.mk` (`APP_BASE`) | ITCM at M7 `0x00000000`, the application at the ITCM's base; A55 `0x203C0000` is Linux's alias (section 9.1) | unverifiable. SPSDK loads `cortex_m7_app` at `0x303C0000` (d12); whether that is the other alias of the same TCM is open |
-| The clock | `board_profile.h` | the M7 at 800 MHz, the LPUART root at 24 MHz | unverifiable. 800 MHz agrees with IMX95CEC Table 1 as section 2.1 cites it, a datasheet `docs/reference/` does not hold |
+| The clock | `board_profile.h` | the M7 at 800 MHz, the LPUART root at 24 MHz | unverifiable. 800 MHz agrees with IMX95CEC Table 1 as [`architecture.md`](architecture.md) section 2.1 cites it, a datasheet `docs/reference/` does not hold |
 | The pins | `board.c`, `soc_calc.c` | GPIO2_IO00 and GPIO2_IO01; GPIO1 to GPIO5 at `0x47400000`, `0x43810000`, `0x43820000`, `0x43840000`, `0x43850000` | unverifiable |
 
 #### 9.4.1 The board read
@@ -499,12 +163,12 @@ SoC's map, not which blocks the System Manager gives the M7.
 
 | Fact | Board read | Result |
 |---|---|---|
-| LPUART7 at `0x42690000` | the PR #449 bench record, sections 14 and 15; #474 | base and NVIC line 68 as the bench record gives them |
+| LPUART7 at `0x42690000` | the bench record, sections 14 and 15; #474 | base and NVIC line 68 as the bench record gives them |
 | WDOG5 at `0x424B0000` | no node there (the only watchdog node is `0x42490000`) | TO CONFIRM |
 | GPIO1 to GPIO5 | `gpio@47400000` (disabled for Linux), `gpio@43810000`, `gpio@43820000`, `gpio@43840000`, `gpio@43850000` | bases confirmed |
 | The six TPM bases (`tpm.h`) | `pwm@44310000`, `44320000`, `424e0000`, `424f0000`, `42500000`, `42510000` | bases confirmed |
 | SAR ADC | `adc@44530000`, `nxp,imx93-adc`, owned by Linux in the stock image | base seen; the M7's instance stays open |
-| The M7 | `imx95-cm7`: SCMI CPU id 1 (`m7p`), logical machine 1; RPMsg on the MU at `0x42430000`; vrings from `0x88000000`, resource table at `0x88220000` | recorded; the M7's own MU bases (SCMI, ELE) are not in the A55's tree and stay zero |
+| The M7 | `imx95-cm7`: SCMI CPU id 1 (`m7p`), logical machine 1; RPMsg on the MU at `0x42430000`; vrings from `0x88000000`, resource table at `0x88220000` | recorded; the M7's own MU bases (SCMI, ELE) are not in the A55's tree; `board_profile.h` sets the SCMI base `TFW_IMX95_SCMI_MU_BASE` (`0x44610000`), and only the ELE base stays zero |
 | The clocks, the ITCM alias, the pins' pads | not visible from Linux | TO CONFIRM |
 | ELE lifecycle | `0x0010`, OEM Open; OEM and PQC SRK hashes zero; ELE firmware 2.0.6 | recorded |
 
@@ -525,7 +189,7 @@ Its SAR ADC, in the `soft:ADC=1` row, runs the same way against the register
 model in `test/unit/test_imx95_adc.c`; its register layout is NXP's i.MX 95
 device header `PERI_ADC.h`, cross-checked against Linux
 `drivers/iio/adc/imx93_adc.c` at v6.12, both pinned in
-[`../reference/README.md`](../reference/README.md) (IMX95RM is not held, so the
+[`../reference/README.md`](../reference/README.md) (the layout is not yet checked against IMX95RM, so the
 header is the authority). The base is zero (unsupported) until a pinned source
 gives the M7's instance, so the firmware's analog read answers unsupported on
 the board.
@@ -628,7 +292,8 @@ SCMI ([`../reference/README.md`](../reference/README.md)).
   - It never asks for the completion interrupt, and nothing sleeps.
   - It refuses a message, sent or received, that is longer than the area
     or the buffer.
-- The channel (MU, doorbell, area) is the caller's data. Its one caller is
+- The channel (MU, doorbell, area) is the caller's data. It has two callers:
+  `hsm_port.c`, on `soft:HSM=1`, and
   `console_pins.c`, which sets the console's pads with
   PINCTRL_SETTINGS_CONFIGURE on the channel `board_profile.h` gives
   (`TFW_IMX95_SCMI_*`). Which channel the M7 has is question 21.
@@ -697,7 +362,8 @@ section 9.7's message layer, the step before the key store.
 
 - **What RM00284 holds.** §3.1 is `hsm_open_session` and
   `hsm_close_session`, the library calls over these two messages, with at
-  most 8 sessions (section 4's table). It gives no ids or sizes.
+  most 8 sessions ([`architecture.md`](architecture.md), section 4's
+  table). It gives no ids or sizes.
 - **Where the values come from** (imx-secure-enclave d7e1180b):
   - SESSION_OPEN is 0x10 and SESSION_CLOSE 0x11
     (`src/common/include/sab_msg_def.h` lines 26 and 27).
@@ -1074,7 +740,7 @@ links it in CI on Arm's toolchain; nothing runs on the board yet.
 
 | Requirement | State | File | Test |
 |---|---|---|---|
-| The board as data, id `0x41` (confirmed by the owner, question 20), in the Cortex-M range | done | `boards/frdm-imx95-m7/` | `test/unit/test_board_frdm-imx95-m7.c` |
+| The board as data, id `0x41` (confirmed, question 20), in the Cortex-M range | done | `boards/frdm-imx95-m7/` | `test/unit/test_board_frdm-imx95-m7.c` |
 | The TCM map at the M7's addresses, the 512-byte vector alignment | built | `mk/arch/cortex-m/imx95.ld`, `boards/frdm-imx95-m7/profile.mk` | `firmware-matrix` (CI); `imx95.ld`'s asserts |
 | The LPUART divisor search and the RGPIO bank table | done | `src/hal/cortex-m/imx95/soc_calc.c` | `test/unit/test_imx95_soc_calc.c` |
 | LPUART7, RGPIO and WDOG5 behind `hal.h` | met (host, register model) | `src/hal/cortex-m/imx95/hal_uart.c`, `hal_gpio.c`, `hal_soc.c`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_hal.c`: `test_uart_init_*`, `test_tx_*`, `test_rx_*`, `test_the_interrupt_*`, `test_gpio_*`, `test_early_disarms_the_watchdog`, `test_arm_marks_and_sets_eight_seconds`, `test_pet_is_one_refresh_key`, `test_a_locked_watchdog_does_not_park_the_core` |
@@ -1084,7 +750,7 @@ links it in CI on Arm's toolchain; nothing runs on the board yet.
 | The board in the board sweeps: its part, its registry row, its Go name | done | `scripts/board-check.py` (`mimx9596-m7`), `../boards/board-id-registry.md`, `sdk/go/boardid.go` | `scripts/test_board_check.py`, `sdk/go/boardid_test.go`, `make board-sweep` |
 | The boot: AHAB alone, the row's plan (`docs/plans/1440.md`, slice 8) | the layout done: no tfw-boot region, the application at the ITCM's base; the resource table kept (below) | `boards/frdm-imx95-m7/profile.mk` (no `BOOT_*`, `APP_BASE`), `board_profile.h` (`TFW_BOOT_REGION_SIZE` 0, `TFW_APP_REGION_BASE` 0), `scripts/board-check.py` (`mimx9596-m7`, no `boot_end`) | `scripts/test_provenance.py` (`ItcmSlotBoard`), `scripts/test_board_check.py` |
 | The SCMI client (slice 2 of section 7) | met (host, register model); called at start-up by `console_pins.c` for the console's pads, on the channel `board_profile.h` names; the clock, power and reset ids wait on question 21 | `src/hal/cortex-m/imx95/scmi.c`, `scmi_mu.c`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_scmi.c` (each command's bytes, every status: `test_every_status_code_reads_back_as_numbered`, `test_a_wrong_message_or_type_is_refused`); `test/unit/test_imx95_scmi_mu.c` (`test_a_wrong_token_is_refused`, `test_a_wrong_protocol_is_refused`, `test_a_channel_left_busy_after_the_send_times_out`, `test_a_reply_longer_than_the_channel_is_refused`) |
-| Tier value 5 (slice 4) | done (PR #1314): `TFW_CRYPTO_SOC_ENCLAVE` is 5, extend-only, shared with row `mcxn947` | `include/tfw/types.h`, the Go mirror `CryptoSoCEnclave` in `sdk/go/` | `sdk/go/header_mirrors_test.go` (`TestCryptoTiersMatchTypesH`, its `TFW_CRYPTO_SOC_ENCLAVE` case) |
+| Tier value 5 (slice 4) | done: `TFW_CRYPTO_SOC_ENCLAVE` is 5, extend-only, shared with row `mcxn947` | `include/tfw/types.h`, the Go mirror `CryptoSoCEnclave` in `sdk/go/` | `sdk/go/header_mirrors_test.go` (`TestCryptoTiersMatchTypesH`, its `TFW_CRYPTO_SOC_ENCLAVE` case) |
 | The enclave's message layer and GET_INFO (the first piece of slice 5, section 9.7) | met (host, register model); not called until question 3 is answered | `src/hal/cortex-m/imx95/ele_mu.c`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_ele_mu.c` (`test_get_info_is_four_words_through_tr0_to_tr3`, `test_a_wrong_tag_is_refused`, `test_a_wrong_version_is_refused`, `test_a_wrong_size_is_refused_unread`, `test_a_failure_status_is_refused_with_its_word`, `test_a_response_that_never_comes_times_out`, `test_the_information_buffer_parses`) |
 | The enclave session, open and close (the second piece of slice 5, section 9.8) | met (host, register model); called by the enclave provider, in no image, and by `hsm_port.c` in the `soft:HSM=1` row, where every id is zero (question 3) | `src/hal/cortex-m/imx95/ele_mu.c` | `test/unit/test_imx95_ele_mu.c` (`test_a_good_open_returns_the_handle`, `test_a_good_close_sends_the_handle`, `test_the_handles_flow_session_to_key_store_and_back`, `test_a_refused_open_leaves_the_handle`, `test_a_close_the_enclave_refuses_is_a_handle_error`, `test_an_open_answered_short_is_refused_unread`, `test_a_close_answered_long_is_refused_unread`, `test_an_open_answered_as_a_close_is_refused`, `test_a_close_answered_as_an_open_is_refused`, `test_an_open_never_answered_times_out`, `test_a_close_never_answered_times_out`) |
 | The enclave key store, open and close (the third piece of slice 5, section 9.9) | met (host, register model); called by the enclave provider, in no image, and by `hsm_port.c` in the `soft:HSM=1` row (questions 3 and 4) | `src/hal/cortex-m/imx95/ele_mu.c` | `test/unit/test_imx95_ele_mu.c` (`test_a_good_key_store_create_returns_the_handle`, `test_a_key_store_load_sends_no_flag`, `test_a_good_key_store_close_sends_the_handle`, `test_the_handles_flow_session_to_key_store_and_back`, `test_a_refused_key_store_open_leaves_the_handle`, `test_a_key_store_open_on_a_closed_session_is_a_session_error`, `test_a_key_store_open_with_no_session_is_not_sent`, `test_a_key_store_close_the_enclave_refuses_is_a_handle_error`, `test_a_key_store_open_answered_short_is_refused_unread`, `test_a_key_store_close_answered_long_is_refused_unread`, `test_a_key_store_open_answered_as_a_close_is_refused`, `test_a_key_store_close_answered_as_a_session_close_is_refused`, `test_a_key_store_open_never_answered_times_out`, `test_a_key_store_close_never_answered_times_out`) |
@@ -1106,7 +772,7 @@ the application links at ITCM `0x00000000`, and the OTA gate is slice 6's
 install-time check. *tfw-boot on the M7*, the alternative: the board would
 get a `mk/boot.mk` row and a reserved region, as `mps2-an505` has, and
 tfw-boot's trailer, SUIT and soft-root code would run on it unchanged.
-Remoteproc is development-only (an owner decision),
+Remoteproc is development-only,
 not excluded, so the default image keeps the resource table and `IMX_BOOT=1` leaves it
 out.
 
@@ -1119,17 +785,17 @@ on the M7, because QEMU has no i.MX 95 and no slice has reached the bench.
 | # | Requirement (SPEC row) | Status | Code | Test |
 |---|---|---|---|---|
 | R1 | A board of the `cortex-m` port, our firmware core on the M7 | done (built, not run) | `boards/frdm-imx95-m7/profile.mk` (`ARCH := cortex-m`, `CPU := cortex-m7`), `mk/arch/cortex-m.mk` | `make build`'s `firmware-matrix` (`mk/stages.mk`, `mk/firmware.mk`), every `BOARD_TIERS` and `BOARD_ROWS` row of the board |
-| R2 | The board as data, `boards/frdm-imx95-m7`, id `0x41` in the Cortex-M range `0x40`–`0x7F`, provisional | done; the owner confirmed `0x41` (question 20) | `boards/frdm-imx95-m7/board_profile.h` (`TFW_BOARD_ID`), `board.c`, `sdk/go/boardid.go` (`BoardFRDMIMX95M7`), `docs/boards/board-id-registry.md` | `test/unit/test_board_frdm-imx95-m7.c`: `test_the_board_is_the_next_provisional_cortex_m_id`; `sdk/go/boardid_test.go`: `TestBoardIDsAreThePublishedValues`, `TestBoardIDEveryValue`; `scripts/test_board_check.py`: `test_id_outside_its_family_range_fails` |
-| R3 | The M7's TCM map and the addresses the A55 loads it at | partial: linked and asserted at the M7's addresses; the A55's aliases are Linux's (section 9.1), in no file of this repository; both are TO CONFIRM (question 1, section 9.4) | `boards/frdm-imx95-m7/profile.mk`, `mk/arch/cortex-m/imx95.ld`, `src/hal/cortex-m/imx95/rsc_table.c` | `imx95.ld`'s `ASSERT`s (512-byte vector alignment, the resource table's size and alignment) under `firmware-matrix`; `test/unit/test_imx95_rsc_table.c`: `test_linux_takes_the_images_table` |
+| R2 | The board as data, `boards/frdm-imx95-m7`, id `0x41` in the Cortex-M range `0x40`–`0x7F` | done; `0x41` confirmed (question 20) | `boards/frdm-imx95-m7/board_profile.h` (`TFW_BOARD_ID`), `board.c`, `sdk/go/boardid.go` (`BoardFRDMIMX95M7`), `docs/boards/board-id-registry.md` | `test/unit/test_board_frdm-imx95-m7.c`: `test_the_board_is_the_next_provisional_cortex_m_id`; `sdk/go/boardid_test.go`: `TestBoardIDsAreThePublishedValues`, `TestBoardIDEveryValue`; `scripts/test_board_check.py`: `test_id_outside_its_family_range_fails` |
+| R3 | The M7's TCM map | partial: linked and asserted at the M7's addresses; the A55's aliases are Linux's (section 9.1), in no file of this repository; both are TO CONFIRM (question 1, section 9.4) | `boards/frdm-imx95-m7/profile.mk`, `mk/arch/cortex-m/imx95.ld`, `src/hal/cortex-m/imx95/rsc_table.c` | `imx95.ld`'s `ASSERT`s (512-byte vector alignment, the resource table's size and alignment) under `firmware-matrix`; `test/unit/test_imx95_rsc_table.c`: `test_linux_takes_the_images_table` |
 | R4 | The M7 console on LPUART7, RGPIO and WDOG5 under `src/hal/cortex-m/imx95/` (#474) | done on the host against the register model; not run | `src/hal/cortex-m/imx95/hal_uart.c`, `hal_gpio.c`, `hal_soc.c`, `soc_calc.c`, `soc_regs.h`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_hal.c`: `test_uart_init_programs_the_divisor_and_enables`, `test_gpio_output_drives_psor_and_pcor`, `test_arm_marks_and_sets_eight_seconds`; `test/unit/test_imx95_soc_calc.c`: `test_9600_is_exact`, `test_the_gpio_banks` |
 | R5 | The soft root, until the enclave tier | partial: the board builds at `soft` with `TFW_FEATURE_ATTEST`, but its UDS sits in tfw-boot's region and its CDI is handed over by tfw-boot, which this board does not build (AHAB alone, question 19), so nothing derives it on the M7 | `boards/frdm-imx95-m7/profile.mk` (`BOARD_TIERS := soft`), `board_profile.h` (`TFW_FEATURE_ATTEST`; `TFW_BOOT_REGION_SIZE` 0, no tfw-boot region) | `firmware-matrix`'s `frdm-imx95-m7 soft` row; the soft path itself runs only on the QEMU boards `mps2-an505` and `mps2-an500`, under `make integration-test-cortex-m` (`mk/arch/cortex-m-targets.mk`) |
 | R6 | Built in CI but not run | done | `mk/stages.mk` (`build: ... firmware-matrix`), `mk/firmware.mk` (`firmware-matrix`, `firmware-matrix-list`) | `make build` in CI; the host tests under `make host-test` (`mk/host.mk`'s `test_imx95_*` and `test_board_frdm-imx95-m7` binaries) |
-| R7 | Every SoC fact confirmed against NXP IMX95RM | partial: IMX95RM is not held. The board read (section 9.4.1) confirms the GPIO1–GPIO5 and TPM bases, and the PR #449 bench record gives the console's, LPUART7 at `0x42690000` (#474); WDOG5's base, the M7's interrupt lines, the clocks, the ITCM alias and the pads stay TO CONFIRM | the "TO CONFIRM" marks in `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/soc_regs.h` | none: a document check, sections 9.4 and 9.4.1; the register model pins the layouts as stated, not as the silicon has them |
-| R8 | The key tier is the EdgeLock enclave: the DICE root and keys held there, no key leaves it in the clear | partial: the M7's half of the enclave's messaging, its random message and one volatile P-256 key's life (generate, sign, export the public half, verify) are built on the host against a model enclave, and the tier value 5, `TFW_CRYPTO_SOC_ENCLAVE`, is defined (PR #1314); the provider behind `crypto.h` is met on the host against the model enclave (#1440 slice 3) but no build selects it, so the board stays at `soft`. Not started: the provider in a board build, the DICE root in the enclave and an enclave-held HMAC key (the plan's slice 10, which waits for IMX95SRM) | `src/hal/cortex-m/imx95/ele_mu.c`, `ele_mu.h`, `src/crypto/ele/` | `test/unit/test_imx95_ele_mu.c`: `test_get_info_is_four_words_through_tr0_to_tr3`, `test_a_generated_key_signs_exports_and_verifies`, `test_model_sign_then_verify_round_trip`; `test/unit/test_ele_crypto_provider.c`: `test_sign_verifies_under_the_provider_pubkey` |
-| R9 | AHAB secure boot verifies the M7 image as a signed container before it runs | not ours to build: the container and its signing are trusted-imx95's (section 6). The row's plan takes AHAB alone (question 19): the image links at the ITCM's base with no tfw-boot region (#1440 slice 8), and our own check is the install-time OTA gate of slice 11, under the image key pinned in the AHAB-signed span. The bench board's SRK hashes are not fused (bench record) | `boards/frdm-imx95-m7/profile.mk`, `src/core/ota_gate_imx95.c` | `test/unit/test_board_frdm-imx95-m7.c`: `test_ahab_alone_leaves_no_boot_region_and_the_app_at_itcm_0`; `test/unit/test_imx95_ota_gate.c`: `test_a_bad_trailer_signature_is_refused` |
+| R7 | Every SoC fact confirmed against NXP IMX95RM | partial: IMX95RM is held, and the open facts are not yet checked against it. The board read (section 9.4.1) confirms the GPIO1–GPIO5 and TPM bases, and the bench record gives the console's, LPUART7 at `0x42690000` (#474); WDOG5's base, the M7's interrupt lines, the clocks, the ITCM alias and the pads stay TO CONFIRM | the "TO CONFIRM" marks in `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/soc_regs.h` | none: a document check, sections 9.4 and 9.4.1; the register model pins the layouts as stated, not as the silicon has them |
+| R8 | The key tier is the EdgeLock enclave: the DICE root and keys held there, no key leaves it in the clear | partial: the M7's half of the enclave's messaging, its random message and one volatile P-256 key's life (generate, sign, export the public half, verify) are built on the host against a model enclave, and the tier value 5, `TFW_CRYPTO_SOC_ENCLAVE`, is defined; the provider behind `crypto.h` is met on the host against the model enclave (#1440 slice 3) but no build selects it, so the board stays at `soft`. Not started: the provider in a board build, the DICE root in the enclave and an enclave-held HMAC key (the plan's slice 10, which waits for IMX95SRM) | `src/hal/cortex-m/imx95/ele_mu.c`, `ele_mu.h`, `src/crypto/ele/` | `test/unit/test_imx95_ele_mu.c`: `test_get_info_is_four_words_through_tr0_to_tr3`, `test_a_generated_key_signs_exports_and_verifies`, `test_model_sign_then_verify_round_trip`; `test/unit/test_ele_crypto_provider.c`: `test_sign_verifies_under_the_provider_pubkey` |
+| R9 | AHAB secure boot verifies the M7 image as a signed container before it runs | not ours to build: the container and its signing are trusted-imx95's ([`architecture.md`](architecture.md), section 6). The row's plan takes AHAB alone (question 19): the image links at the ITCM's base with no tfw-boot region (#1440 slice 8), and our own check is the install-time OTA gate of slice 11, under the image key pinned in the AHAB-signed span. The bench board's SRK hashes are not fused (bench record) | `boards/frdm-imx95-m7/profile.mk`, `src/core/ota_gate_imx95.c` | `test/unit/test_board_frdm-imx95-m7.c`: `test_ahab_alone_leaves_no_boot_region_and_the_app_at_itcm_0`; `test/unit/test_imx95_ota_gate.c`: `test_a_bad_trailer_signature_is_refused` |
 | R10 | Clocks, power and resources through SCMI to NXP's System Manager on the M33 | partial: the client and its MU transport are built and host-tested; the console's pad request runs on MU5_MUA (`TFW_IMX95_SCMI_*`); the agent, clock, power and reset ids are open (question 21), so no clock is set through SCMI | `src/hal/cortex-m/imx95/scmi.c`, `scmi_mu.c` | `test/unit/test_imx95_scmi.c`: `test_clock_rate_get_is_the_clock_id`, `test_power_state_set_is_flags_domain_state`; `test/unit/test_imx95_scmi_mu.c`: `test_a_wrong_token_is_refused` |
-| R11 | The M33 runs code of ours only where the System Manager leaves room | not started: no code of ours targets the M33, which meets the row today; any M33 code is the owner's and trusted-imx95's call | none | none |
-| R12 | The row owns only the M7 firmware and its board profile; trusted-imx95 owns the platform image, its boot container and the System Manager configuration | done, a boundary: no container, platform image or System Manager configuration is in this repository; every value they own and have not given is zero in `board_profile.h` | `boards/frdm-imx95-m7/board_profile.h` (`TFW_IMX95_ELE_MU_*` and the SCMI domain ids at zero; the SCMI channel from public NXP sources, question 21); section 6 | none: a boundary |
+| R11 | The M33 runs code of ours only where the System Manager leaves room (a design boundary, not in the SPEC row) | not started: no code of ours targets the M33, which meets the row today; any M33 code is the owner's and trusted-imx95's call | none | none |
+| R12 | The row owns only the M7 firmware and its board profile; trusted-imx95 owns the platform image, its boot container and the System Manager configuration | done, a boundary: no container, platform image or System Manager configuration is in this repository; every value they own and have not given is zero in `board_profile.h` | `boards/frdm-imx95-m7/board_profile.h` (`TFW_IMX95_ELE_MU_*` and the SCMI domain ids at zero; the SCMI channel from public NXP sources, question 21); [`architecture.md`](architecture.md), section 6 | none: a boundary |
 
 ### 10.2 Remaining slices
 

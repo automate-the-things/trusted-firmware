@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The tamper-response engine's port on the i.MX 95 M7 (src/core/hsm_port.h;
- * docs/hsm-self-defence/m7-design.md section 7, slice 5): A1, A2 and A5 as SCMI
+ * docs/hsm-self-defence/engineering.md, slice 5): A1, A2 and A5 as SCMI
  * messages to the System Manager (Arm DEN0056E), over the MU channel.
  *
  *   A1 PHYs off  RESET held asserted on the PHYs' reset domain, then
@@ -28,7 +28,7 @@
  *
  * The other actions answer TFW_ERR_UNSUPPORTED until their slices, and the
  * engine carries on with the next. The channel and the ids are the board's
- * (board_profile.h), all zero until docs/multi-arch/imx95-design.md question
+ * (board_profile.h), all zero until docs/imx95/architecture.md question
  * 21 names them, so on the board today every action is unsupported and nothing
  * is sent. A reply's status maps as scmi.c's tfw_scmi_system_power_status maps
  * it: NOT_FOUND, which these commands list and that one does not, reads as
@@ -36,7 +36,7 @@
  *
  * The tenant key, tfw_hsm_port_key, is the board's (board_profile.h
  * TFW_IMX95_HSM_TENANT_PUB), checked by micro-ecc in M7 code
- * (src/crypto/soft/verify_p256.c; m7-design.md question O2, docs/plans/50.md
+ * (src/crypto/soft/verify_p256.c; architecture.md question O2, docs/plans/50.md
  * question 1's recommended answer). It is all zero until go-trusted-platform
  * names it (question 2): off the curve, so every policy load is refused and
  * lockdown, the default, stands.

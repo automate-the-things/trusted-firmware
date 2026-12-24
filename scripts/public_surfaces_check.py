@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""public_surfaces_check: docs/public-surfaces.md and the code agree.
+"""public_surfaces_check: docs/public-surface-stability/engineering.md and the code agree.
 
     python3 scripts/public_surfaces_check.py [ROOT]
 
@@ -15,7 +15,7 @@ import os
 import re
 import sys
 
-PAGE = "docs/public-surfaces.md"
+PAGE = "docs/public-surface-stability/engineering.md"
 
 # The surfaces issue #1547 lists: each must be the whole Surface cell of
 # exactly one row, so that deleting any one row of the table fails the check.

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * A6, the record (docs/hsm-self-defence/m7-design.md slice 11a), over the RAM
+ * A6, the record (docs/hsm-self-defence/engineering.md slice 11a), over the RAM
  * store: an empty record, append and read-back, and what a full one does.
  */
 

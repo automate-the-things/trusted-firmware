@@ -38,7 +38,7 @@ const uint8_t *tfw_nor_model_mem(void);
 void           tfw_nor_model_corrupt(uint32_t addr);
 void           tfw_nor_model_set_busy_polls(uint8_t n);
 /* No part on the select: the bus answers for it. ECHO returns each byte as
- * sent (the bench Mega, test-matrix.md #137); HIGH reads 0xFF on every byte.
+ * sent (the bench Mega, docs/development/bench/mega2560.md #137); HIGH reads 0xFF on every byte.
  * Reset restores PRESENT. */
 typedef enum {
     TFW_NOR_MODEL_PRESENT = 0,

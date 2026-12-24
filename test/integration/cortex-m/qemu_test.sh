@@ -29,7 +29,7 @@
 #              the genuine image and no platform block, neither the factory
 #              copy nor the home (#542): tfw-boot refuses, and says why, an
 #              EVENT carrying TFW_ERR_NOT_PROVISIONED (15)
-#   hsm-*      the tamper-response engine and its loop (m7-design.md slice 3),
+#   hsm-*      the tamper-response engine and its loop (engineering.md slice 3),
 #              on the sets hsm_sets.c wrote:
 #                noset      no set, S5 reported: lockdown, LED 0 lit
 #                forged     a set under another key: refused, counted

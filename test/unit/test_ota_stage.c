@@ -896,7 +896,7 @@ static void test_the_signature_is_stored_with_the_mark(void)
     TEST_ASSERT_EQUAL_MEMORY(want, sig, sizeof sig);
 }
 
-/* No part on the select (#75, test-matrix.md #137, #167): OTA_BEGIN's JEDEC ID
+/* No part on the select (#75, docs/development/bench/mega2560.md #137, #167): OTA_BEGIN's JEDEC ID
  * probe reads no manufacturer and refuses before the store is touched, the
  * session left IDLE. The probe is the only transfer: no erase, no program, no
  * backup. */

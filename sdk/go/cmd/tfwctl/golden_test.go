@@ -28,7 +28,7 @@ import (
 )
 
 // tfwctl's output is a public surface (row #1547, public-surface-stability,
-// docs/public-surfaces.md): scripts parse it. These tests hold the usage text
+// docs/public-surface-stability/): scripts parse it. These tests hold the usage text
 // and every verb's text and JSON output against the bench device to the
 // goldens in testdata/, one file per verb. A change to what tfwctl prints
 // fails here; when the change is meant, rewrite the goldens with
@@ -167,7 +167,7 @@ func checkGolden(t *testing.T, name, got string) {
 		t.Fatalf("%v (run with -update to write it)", err)
 	}
 	if diff := goldenDiff(string(want), got); diff != "" {
-		t.Fatalf("tfwctl's output differs from %s (a public surface: docs/public-surfaces.md); "+
+		t.Fatalf("tfwctl's output differs from %s (a public surface: docs/public-surface-stability/); "+
 			"if the change is meant, rerun with -update and commit the golden:\n%s", path, diff)
 	}
 }

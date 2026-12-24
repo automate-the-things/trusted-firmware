@@ -107,7 +107,7 @@ static tfw_status_t write_at(const tfw_pwmref_t *p, uint8_t duty)
 /* 1 kHz from the 24 MHz root: 24000 counts, MOD 23999; half duty (128) is
  * 128 * 24000 / 255 counts high, edge-aligned, counting every clock. */
 /* The six TPM bases tpm.h states are the ones the board read found pwm@
- * nodes at (docs/multi-arch/imx95-design.md section 9.4.1). */
+ * nodes at (docs/imx95/engineering.md section 9.4.1). */
 static void test_tpm_bases_are_the_board_reads(void)
 {
     TEST_ASSERT_EQUAL_HEX32(0x44310000u, TFW_IMX95_TPM1_BASE);

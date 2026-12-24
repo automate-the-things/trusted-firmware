@@ -3,10 +3,10 @@
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
-The design is in [multi-arch/](../multi-arch/): the integration ADR
-([adr-esp-idf-integration.md](../multi-arch/adr-esp-idf-integration.md), #16)
-and the first part's design
-([esp32-p4-design.md](../multi-arch/esp32-p4-design.md), #48). This page is the
+The integration ADR is in [multi-arch/](../multi-arch/)
+([adr-esp-idf-integration.md](../multi-arch/adr-esp-idf-integration.md), #16);
+the first part's design is in its own folder
+([esp32-p4/architecture.md](../esp32-p4/architecture.md), #48). This page is the
 row's requirements and status.
 
 ## Requirements
@@ -72,3 +72,22 @@ another row, hardware or the AVR gate (#7), in this order:
    owner decision on the part): the same files and tests as slice 3, on the
    `hmac-p256` tier, with the identity proven on the board as the `esp32c3`
    run of `make esp32-qemu-test` proves it on QEMU.
+
+## Test strategy
+
+"Row status" names the test behind each requirement, and nothing is missing on
+the host or on QEMU. The table lists only the cases that need a new board.
+"Blocked" means the case waits for the AVR gate (#7) and the owner's choice of
+part.
+
+| Requirement | Tier | Existing test | Missing case | Pass condition |
+|---|---|---|---|---|
+| Xtensa and RISC-V parts, boards are data | host | `test/unit/test_board_esp32-qemu.c`: `test_the_board_is_the_second_esp32_id`, `test_every_pin_exists_on_both_machines_and_is_free_on_both`; `scripts/test_esp32_port.py`: `test_every_listed_file_exists`, `test_every_board_selects_a_known_verify` | blocked: `test/unit/test_board_<board>.c`, and the board's rows in `ImageObjectList` and `LayerZeroObjectList` | the id is the registered one, every pin exists on the part and is free; `make board-sweep` passes |
+| Xtensa and RISC-V parts, layer 0 | bench | `test/unit/boot/test_boot_l0_esp32.c`: `test_a_bit_flipped_image_is_refused`, `test_an_image_below_the_floor_is_refused` | blocked: a good, a changed and an older image on the board | the good image boots; the other two are refused and the application does not start |
+| RISC-V parts, identity (`hmac-p256` tier) | bench | `test/unit/test_esp_crypto_hmac_p256.c`: `test_the_deviceid_does_not_move_with_the_measurement`; `test/unit/test_esp_alias_hmac_p256.c`: `test_the_certificate_verifies_under_the_deviceid` | blocked: the identity checks of the `esp32c3` QEMU run, on the board; the UDS burn needs the owner's written decision | the DeviceID is the same after a reset, a cold start and a reflash; `ATTEST` verifies as ES256 |
+| Xtensa parts, a part with no HMAC peripheral (`none` tier) | bench | the `esp32` run of `make esp32-qemu-test` | blocked: `ATTEST` on the board | the request is refused and `CAPS` reports the `none` tier |
+| The HAL on silicon | bench | `test/unit/test_esp_adc.c`, `test/unit/test_esp_bus_mutate.c` (models) | blocked: ADC, I2C and SPI, which the QEMU machines do not model | a known voltage reads within the part's stated error; a known I2C and SPI device answers |
+
+Flash encryption is off on QEMU, so it also has no emulated proof. Turning on
+flash encryption or the ROM's secure boot on a board writes eFuses and needs the
+owner's written decision. The ESP32-P4 has its own row and page.

@@ -63,6 +63,7 @@ here.
 | 12 | go-trusted-platform's, go-quicbaas's and go-xkms's SPECs name the same seam | the three other projects | theirs; not checkable from this repository | none | none |
 | 13 | T3: the ATmega328P's element image carries `ATTEST_CSR`, so the Nano can enrol | this | met in the image, within the 28 672-byte budget; no Nano has run `ATTEST_CSR` or enrolled on hardware | `boards/atmega328p/profile.mk` (the flash budget), `boards/atmega328p/board_profile.h` (`TFW_FEATURE_ATTEST_CSR` follows `TFW_FEATURE_ALIAS_CERT`) | `test_the_element_image_carries_the_alias_certificate_and_attest_csr` in `test/unit/test_board_328p.c`; `test_attest_csr_is_present_in_a_328p_build_and_caps_says_so` in `test/unit/test_dispatch.c` |
 | 14 | T4 (the ATECC608C slot map) waits on the owner | the owner | open: `tfwprov --commit` refuses the pre-locked part | `sdk/go/cmd/tfwprov/template.go`; [slot-map ADR](../device-provisioning/adr-trustflex-608c-slot-map.md) | `sdk/go/cmd/tfwprov/template_test.go` (the current map only) |
+| 15 | T2: `tfwctl netcfg set` and `get` write and read the network configuration | this | met | `sdk/go/cmd/tfwctl/netcfg.go` | `TestE2ENetcfgSetPointsTheDeviceAtTheWrittenEndpoint` in `sdk/go/cmd/tfwctl/e2e_netcfg_test.go` |
 
 ### Remaining slices
 
@@ -94,7 +95,7 @@ here.
    project.
 5. **Enrolment on the bench over Ethernet.** `make hw-enroll`
    (`TestHardwareEnrollment`, `xkms/e2e/hw_enroll_test.go`) over TCP through a
-   W5500 board, recorded in
+   W5100 or W5500 board, recorded in
    [hardware enrollment](../development/hardware-enrollment.md). Needs
    hardware.
 6. **Owner question 1: the composition root.** Which repository's binary
