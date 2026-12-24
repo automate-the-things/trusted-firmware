@@ -1,6 +1,6 @@
 # Per-layer device evidence — Engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 SPEC row `manifest-device-layers` (status `in progress`): the device's evidence,
@@ -145,7 +145,7 @@ silicon can measure.
 ## What is left
 
 - **eat_profile.** Version 3 writes none, so go-xkms does not appraise its
-  layers yet. go-xkms v0.70.17-alpha, the version this repository pins,
+  layers yet. go-xkms v0.70.17-alpha
   publishes the profile (the OID `1.3.6.1.4.1.29377.102.2`; section 1 names
   its identifier and lists the claim as required), but it refuses the
   `software-version` (13) that version 3's CoSWID carries: either the profile
