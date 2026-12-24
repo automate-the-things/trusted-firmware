@@ -1,0 +1,3 @@
+DefaultBaud const untyped int
+List func() ([]string, error)
+Open func(path string, baud int) (io.ReadWriteCloser, error)

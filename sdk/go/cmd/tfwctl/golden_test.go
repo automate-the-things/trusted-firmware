@@ -8,15 +8,20 @@ import (
 	"encoding/asn1"
 	"errors"
 	"flag"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jeremyhahn/trusted-firmware/sdk/go"
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/internal/vectors"
 )
 
@@ -29,13 +34,17 @@ import (
 //	go test ./cmd/tfwctl -run TestGolden -update
 //
 // and commit them with the change. What varies between runs is masked: the
-// operator key's temporary path. The alias certificate is fixed (Ed25519
+// temporary paths of the operator key, the OTA image and the HSM envelope. The alias certificate is fixed (Ed25519
 // signs deterministically) so its bytes and length are part of the golden.
 
 var updateGoldens = flag.Bool("update", false, "rewrite the testdata/*.golden files from tfwctl's output")
 
-// goldenKeyPath stands for the operator key's temporary path in a golden.
-const goldenKeyPath = "<key.pem>"
+// The temporary paths of the files a verb reads stand in a golden as these.
+const (
+	goldenKeyPath      = "<key.pem>"
+	goldenImagePath    = "<app.bin>"
+	goldenEnvelopePath = "<envelope.cbor>"
+)
 
 // goldenAliasCert is benchAliasCert's shape with a fixed key: an Ed25519
 // signature is a function of the key and the message, so the DER is the same
@@ -64,7 +73,7 @@ func goldenAliasCert(t *testing.T) []byte {
 }
 
 // goldenVerbs is every verb tfwctl runs against the bench device, in the
-// order its golden lists them. goldenKeyPath stands for the operator key.
+// order its golden lists them. The golden*Path constants stand for the files.
 var goldenVerbs = [][]string{
 	{"ping", "hello", "there"},
 	{"caps"},
@@ -115,6 +124,26 @@ var goldenVerbs = [][]string{
 	{"attest-csr", "--nonce", nonce32},
 	{"auth", nonce16, goldenKeyPath},
 	{"auth", nonce16, goldenKeyPath, "--", "read", "3"},
+	{"ota-stage", goldenImagePath},
+	{"ota-stage", "--activate", otaSig, goldenImagePath},
+	{"ota-stage", "--activate=now", otaSig, goldenImagePath},
+	netcfgSetArgs,
+	{"netcfg", "get"},
+	netcfgDHCPArgs,
+	{"netcfg", "get"},
+	{"hsm-heartbeat"},
+	{"hsm-report", "ima"},
+	{"hsm-verdict", "clear"},
+	{"hsm-select", "3"},
+	{"hsm-load", goldenEnvelopePath},
+	{"hsm-record", "1"},
+	{"hsm-records"},
+}
+
+// goldenExempt is each verb tfwctl dispatches that has no golden, with the
+// reason it cannot run against the bench device.
+var goldenExempt = map[string]string{
+	"ports": "main answers it before it opens a device: it lists the host's serial ports, which differ per host",
 }
 
 // checkGolden compares got with testdata/<name>.golden, or rewrites the file
@@ -167,6 +196,15 @@ func goldenDiff(want, got string) string {
 func TestGoldenVerbOutput(t *testing.T) {
 	key := writeTestECKey(t)
 	cert := goldenAliasCert(t)
+	image := writeImage(t, patterned(2*tfw.OTAChunk+5))
+	envelope := filepath.Join(t.TempDir(), "envelope.cbor")
+	if err := os.WriteFile(envelope, []byte{0xD8, 0x6B}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	toReal := strings.NewReplacer(goldenKeyPath, key, goldenImagePath, image, goldenEnvelopePath, envelope)
+	toGolden := strings.NewReplacer(key, goldenKeyPath, image, goldenImagePath, envelope, goldenEnvelopePath)
+	// One EEPROM for every netcfg run, so a get reads back the set before it.
+	netEEPROM := &eepromDevice{}
 	var order []string
 	files := map[string]*strings.Builder{}
 	for _, args := range goldenVerbs {
@@ -177,10 +215,14 @@ func TestGoldenVerbOutput(t *testing.T) {
 		}
 		real := make([]string, len(args))
 		for i, a := range args {
-			real[i] = strings.ReplaceAll(a, goldenKeyPath, key)
+			real[i] = toReal.Replace(a)
 		}
 		for _, asJSON := range []bool{false, true} {
-			got, err := runVerb(t, &benchDevice{cert: cert}, asJSON, real...)
+			bench := &benchDevice{cert: cert}
+			if verb == "netcfg" {
+				bench.eeprom = netEEPROM
+			}
+			got, err := runVerb(t, bench, asJSON, real...)
 			if err != nil {
 				t.Fatalf("%v (json %v): %v", args, asJSON, err)
 			}
@@ -190,7 +232,7 @@ func TestGoldenVerbOutput(t *testing.T) {
 			}
 			b := files[verb]
 			b.WriteString(prompt + strings.Join(args, " ") + "\n")
-			b.WriteString(strings.ReplaceAll(got, key, goldenKeyPath))
+			b.WriteString(toGolden.Replace(got))
 			if !strings.HasSuffix(got, "\n") {
 				b.WriteString("\n")
 			}
@@ -198,6 +240,110 @@ func TestGoldenVerbOutput(t *testing.T) {
 	}
 	for _, verb := range order {
 		t.Run(verb, func(t *testing.T) { checkGolden(t, verb, files[verb].String()) })
+	}
+}
+
+// dispatchedVerbs reads the verbs tfwctl dispatches from its non-test Go files,
+// as scripts/cli-doc-check.py does for the CLI page: the string cases of every
+// `switch cmd`, and each string main compares flag.Arg(0) against. A nested
+// switch on an argument (`in`, `out`, `pullup`) is not on cmd, so it is not a
+// verb.
+func dispatchedVerbs(t *testing.T) map[string]bool {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verbs := map[string]bool{}
+	str := func(e ast.Expr) (string, bool) {
+		lit, ok := e.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return "", false
+		}
+		v, err := strconv.Unquote(lit.Value)
+		return v, err == nil
+	}
+	fset := token.NewFileSet()
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch n := n.(type) {
+			case *ast.SwitchStmt:
+				if tag, ok := n.Tag.(*ast.Ident); !ok || tag.Name != "cmd" {
+					return true
+				}
+				for _, c := range n.Body.List {
+					for _, e := range c.(*ast.CaseClause).List {
+						if v, ok := str(e); ok {
+							verbs[v] = true
+						}
+					}
+				}
+			case *ast.BinaryExpr:
+				call, ok := n.X.(*ast.CallExpr)
+				if n.Op != token.EQL || !ok || len(call.Args) != 1 {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if !ok || sel.Sel.Name != "Arg" {
+					return true
+				}
+				if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "flag" {
+					return true
+				}
+				if arg, ok := call.Args[0].(*ast.BasicLit); !ok || arg.Value != "0" {
+					return true
+				}
+				if v, ok := str(n.Y); ok {
+					verbs[v] = true
+				}
+			}
+			return true
+		})
+	}
+	return verbs
+}
+
+// Every verb tfwctl dispatches has a golden or a named exemption, so a verb
+// added without one fails here; an exemption for a verb that is gone or has a
+// golden fails too.
+func TestGoldenCoversEveryDispatchedVerb(t *testing.T) {
+	dispatched := dispatchedVerbs(t)
+	if len(dispatched) == 0 {
+		t.Fatal("read no verb from the dispatch code")
+	}
+	recorded := map[string]bool{}
+	for _, args := range goldenVerbs {
+		recorded[args[0]] = true
+	}
+	var problems []string
+	for v := range dispatched {
+		if !recorded[v] && goldenExempt[v] == "" {
+			problems = append(problems, v+": dispatched, but has no golden in goldenVerbs and no exemption in goldenExempt")
+		}
+	}
+	for v := range recorded {
+		if !dispatched[v] {
+			problems = append(problems, v+": has a golden, but tfwctl does not dispatch it")
+		}
+	}
+	for v := range goldenExempt {
+		switch {
+		case !dispatched[v]:
+			problems = append(problems, v+": exempt, but tfwctl does not dispatch it (a stale exemption)")
+		case recorded[v]:
+			problems = append(problems, v+": exempt, but it has a golden (a stale exemption)")
+		}
+	}
+	sort.Strings(problems)
+	if len(problems) != 0 {
+		t.Fatalf("goldens and the dispatched verbs disagree:\n%s", strings.Join(problems, "\n"))
 	}
 }
 
