@@ -1,21 +1,27 @@
 $ tfwctl ota-stage <app.bin>
 complete, 4096 bytes received
+stderr| \rota-stage: 60/125 bytes\rota-stage: 120/125 bytes\rota-stage: 125/125 bytes
 $ tfwctl -json ota-stage <app.bin>
 {
   "received": 4096,
   "state": "complete"
 }
+stderr| \rota-stage: 60/125 bytes\rota-stage: 120/125 bytes\rota-stage: 125/125 bytes
 $ tfwctl ota-stage --activate --sig=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee <app.bin>
 complete, 4096 bytes received
+stderr| \rota-stage: 60/125 bytes\rota-stage: 120/125 bytes\rota-stage: 125/125 bytes
 $ tfwctl -json ota-stage --activate --sig=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee <app.bin>
 {
   "received": 4096,
   "state": "complete"
 }
+stderr| \rota-stage: 60/125 bytes\rota-stage: 120/125 bytes\rota-stage: 125/125 bytes
 $ tfwctl ota-stage --activate=now --sig=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee <app.bin>
 activated; the device resets now
+stderr| \rota-stage: 60/125 bytes\rota-stage: 120/125 bytes\rota-stage: 125/125 bytes
 $ tfwctl -json ota-stage --activate=now --sig=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee <app.bin>
 {
   "activated": true,
   "reset_now": true
 }
+stderr| \rota-stage: 60/125 bytes\rota-stage: 120/125 bytes\rota-stage: 125/125 bytes

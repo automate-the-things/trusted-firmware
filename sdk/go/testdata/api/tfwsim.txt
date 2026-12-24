@@ -1,4 +1,4 @@
-DirEnv const = simproc.DirEnv
+DirEnv const untyped string = "TFWSIM_DIR"
 Start func(tb testing.TB, opts ...tfw.Option) *tfw.Device
 StartBlankElement func(tb testing.TB, opts ...tfw.Option) *tfw.Device
 StartElement func(tb testing.TB, opts ...tfw.Option) *tfw.Device
@@ -10,5 +10,6 @@ StartElementWithOperator func(tb testing.TB, operator *ecdsa.PublicKey, opts ...
 StartProvisioningWith func(tb testing.TB, args []string, opts ...tfw.Option) *tfw.Device
 TestDeviceIDPublicKey func() *ecdsa.PublicKey
 TestFWHash var = sha256.Sum256([]byte(TestImage))
-TestImage const untyped string
+TestImage const untyped string = "tfwsim-test-firmware-image-v1"
 TestSerial var [tfw.SerialLen]byte
+package tfwsim
