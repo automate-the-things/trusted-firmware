@@ -1244,6 +1244,11 @@ ifeq ($(ALIAS_V3_OUTER),)
 # and tfw-boot measures, gap and padding included. The ELF's text + data is
 # held to it too, so a section the conversion drops still counts; the figure
 # printed is the larger of the two.
+# On a board whose profile.mk sets STACK_CHECK=1 (AVR, which has no stack
+# guard: an overflow overwrites static data unseen), scripts/avr-stack-depth.py
+# also reads the ELF's deepest stack path, the deepest interrupt added, and
+# fails the check when the stack between __stack and the end of static data
+# leaves fewer than STACK_MIN_LEFT bytes beside it.
 # SIZE_CHECK_RUN is the check as one shell command: size-check runs it, and
 # the Cortex-M flash recipe runs it too (mk/arch/cortex-m.mk's cm_write_held,
 # review #1686), with $(1) a file in that recipe's own directory: fwhash.py
@@ -1266,6 +1271,7 @@ SIZE_CHECK_RUN = set -o pipefail; \
  fail=0; \
  if [ "$$flash" -gt "$(FLASH_BUDGET)" ]; then echo "FLASH BUDGET EXCEEDED for $(BOARD)"; fail=1; fi; \
  if [ "$$ram"   -gt "$(RAM_BUDGET)"   ]; then echo "RAM BUDGET EXCEEDED for $(BOARD)";   fail=1; fi; \
+ $(if $(filter 1,$(STACK_CHECK)),python3 -B scripts/avr-stack-depth.py --min-left $(STACK_MIN_LEFT) $(TARGET).elf || fail=1;) \
  exit $$fail
 size-check: $(TARGET).elf $(TARGET).hex
 	@$(call SIZE_CHECK_RUN,)

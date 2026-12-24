@@ -168,14 +168,20 @@ keeps no CDI copy on a tier whose provider never reads one
 says why neither loses a byte, 80 bytes). `make firmware-matrix` builds both
 `ETH=1` rows.
 
-The size check counts static RAM only. The stack starts 112 bytes below the
-top of RAM (`mk/arch/avr.mk`), so the W5100 image leaves 2 048 − 112 − 1 016 =
-920 bytes for it. Its deepest path is `ATTEST_CSR`'s: `main`, which the
-dispatcher is inlined into, `tfw_csr_cmd`, the template digest and SHA-256's
-block transform, 852 bytes with return addresses, plus 8 for the deepest
-interrupt, 860, leaving 60. `ATTEST_CERT`'s deepest path is 560. The figures
-are worst-case frame sizes read from the linked image's disassembly (pushes and
-frame allocations per function, along the call graph); no gate checks them.
+The RAM column counts static data, the 112-byte handoff block at the top of
+RAM included. The stack runs from `__stack`, just below that block
+(`mk/arch/avr.mk`), down to the end of static data: 1 032 bytes on both
+`ETH=1` images and 1 173 on the serial one. `size-check` runs
+`scripts/avr-stack-depth.py` on every 328P image and fails the build when
+the deepest path, with the deepest interrupt on top, does not fit. The script
+reads the linked image's disassembly: every push and frame allocation per
+function, along the call graph from the reset vector, the dispatcher's
+handlers read out of its table in flash. On the W5100 image the deepest path
+is `OTA_ACTIVATE`'s: `main`, which the dispatcher is inlined into,
+`tfw_otactl_cmd_activate`, its signature check, `tfw_sha256_final` and
+SHA-256's block transform, 971 bytes with return addresses, plus 8 for the
+deepest interrupt, 979, leaving 53. The W5500 image needs 975 and leaves 57;
+the serial image needs 905 and leaves 268.
 
 On the Mega's `CRYPTO=atecc608a` image, Ethernet costs 10 176 bytes of flash and
 152 of RAM. The DHCP client costs 4 030 bytes of flash and 44 of RAM on both Mega
