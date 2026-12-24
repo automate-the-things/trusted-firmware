@@ -70,5 +70,78 @@ class MeasureSoftCSRTest(unittest.TestCase):
         self.assertIn("MEASURE_SOFT_CSR=1 measures CRYPTO=soft, not CRYPTO=atecc608a", got.stderr)
 
 
+# The network sources an AVR image links, by the link it speaks. The firmware
+# brings no IP stack: the WIZnet chip runs TCP/IP, and src/net/ only drives it
+# (docs/ethernet-transport/engineering.md). A source added to an Ethernet row,
+# an IP stack above all, changes one of these lists and fails here.
+SERIAL_NET = ["src/proto/crc16.c", "src/proto/frame.c", "src/proto/link_serial.c",
+              "src/proto/transport.c"]
+
+
+def eth_net(chip, dhcp):
+    return sorted(["src/net/dhcp.c" if dhcp else "src/net/dhcp_none.c",
+                   "src/net/netcfg.c", "src/net/%s.c" % chip, "src/net/w5x00.c",
+                   "src/proto/crc16.c", "src/proto/frame.c", "src/proto/link_eth.c",
+                   "src/proto/transport.c"])
+
+
+# Words that name an IP stack's parts, wherever a source sits in the tree.
+STACK_WORDS = ("lwip", "uip", "tcp", "udp", "ipv4", "ipv6", "arp", "icmp", "dns", "socket")
+
+
+def network_sources(srcs):
+    return sorted(s for s in srcs
+                  if s.startswith(("src/net/", "src/proto/"))
+                  or any(w in os.path.basename(s).lower() for w in STACK_WORDS))
+
+
+def avr_rows():
+    got = make("firmware-matrix-list")
+    if got.returncode != 0:
+        raise AssertionError(got.stderr)
+    rows = [line.split() for line in got.stdout.splitlines()]
+    return [r for r in rows if r and r[0].startswith(("atmega", "attiny"))]
+
+
+class NetworkSourcesTest(unittest.TestCase):
+    # Issue #55: the "no IP stack" requirement, pinned on what each row links.
+    # The ATmega2560 defaults to ETH=1, so its rows without ETH= are Ethernet rows.
+    ETH_DEFAULT = {"atmega2560": True}
+
+    def test_every_avr_ethernet_row_links_the_listed_network_sources(self):
+        eth_rows = 0
+        for row in avr_rows():
+            board, tier, flags = row[0], row[1], row[2:]
+            eth = "ETH=1" in flags or ("ETH=0" not in flags and self.ETH_DEFAULT.get(board, False))
+            if not eth:
+                continue
+            eth_rows += 1
+            with self.subTest(row=" ".join(row)):
+                got = make("firmware-srcs", "BOARD=" + board, "CRYPTO=" + tier, *flags)
+                self.assertEqual(0, got.returncode, got.stderr)
+                chip = make("board-eth-chip", "BOARD=" + board, *flags)
+                self.assertEqual(0, chip.returncode, chip.stderr)
+                want = eth_net(chip.stdout.strip(), "DHCP=1" in flags)
+                self.assertEqual(want, network_sources(got.stdout.split()))
+        # The 2560's plain, optiga and DHCP rows, and the Nano's two shields.
+        self.assertGreaterEqual(eth_rows, 7)
+
+    def test_the_serial_rows_link_no_network_driver(self):
+        for row in avr_rows():
+            board, tier, flags = row[0], row[1], row[2:]
+            if "ETH=0" not in flags or "ETH=1" in flags:
+                continue
+            with self.subTest(row=" ".join(row)):
+                got = make("firmware-srcs", "BOARD=" + board, "CRYPTO=" + tier, *flags)
+                self.assertEqual(0, got.returncode, got.stderr)
+                self.assertEqual(SERIAL_NET, network_sources(got.stdout.split()))
+
+    def test_an_added_source_fails_the_comparison(self):
+        srcs = eth_net("w5100", False) + ["src/main.c", "src/third_party/lwip/tcp_in.c"]
+        self.assertNotEqual(eth_net("w5100", False), network_sources(srcs))
+        self.assertNotEqual(eth_net("w5100", False),
+                            network_sources(eth_net("w5100", False) + ["src/net/ip.c"]))
+
+
 if __name__ == "__main__":
     unittest.main()
