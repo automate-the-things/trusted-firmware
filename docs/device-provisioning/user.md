@@ -314,7 +314,10 @@ reset.
   already correctly provisioned (run `--verify` to confirm) or as scrap.
 - With only the config zone locked, `--commit` skips the config steps and
   continues at the DeviceID key under the configuration already there: it
-  generates the key, seeds the UDS and locks the data zone. Check that
+  generates the key, seeds the UDS and locks the data zone. The new key
+  replaces any DeviceID key an unfinished run made: discard a point that run
+  printed, and record the one the finishing run prints. `tfwprov` cannot tell
+  whether an earlier run made a key or seeded the UDS. Check the
   configuration first: `--verify` does not read config blocks 2 and 3
   (`runVerify`, `sdk/go/cmd/tfwprov/steps.go`).
 

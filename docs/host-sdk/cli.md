@@ -143,7 +143,7 @@ or `--bake-netblock` the bake mode, and otherwise exactly one of `--dry-run`,
 |---|---|
 | `--dry-run` | a port and `--config`: prints the element's state and the plan, with both lock steps marked `IRREVERSIBLE`; writes nothing |
 | `--verify` | a port and `--config`: checks that both zones are locked and the DeviceID slot holds a key, prints that key, and says the config blocks are not read back; writes nothing |
-| `--commit` | a port, `--config` and `--yes-i-mean-it`: writes the config blocks and locks the config zone (skipped when it is already locked), generates the DeviceID key, seeds the UDS, locks the data zone and prints the DeviceID point. **Irreversible.** Refuses a part whose data zone is locked |
+| `--commit` | a port, `--config` and `--yes-i-mean-it`: writes the config blocks and locks the config zone (skipped when it is already locked), generates the DeviceID key, seeds the UDS, locks the data zone and prints the DeviceID point. On a part whose config zone alone is locked, the new key replaces any key an unfinished run made, and a point that run printed is no longer the part's; `--dry-run` and `--commit` both say so. **Irreversible.** Refuses a part whose data zone is locked |
 | `--bake-eeprom`, `--bake-netblock` | no port and no template, `--out FILE`: writes a `.eep` image of the platform block, of the network block at `0x140`, or of both. Touches no device. Does not combine with `--dry-run`, `--verify` or `--commit` |
 | `--write-pubkey FILE --slot N` | a port and no template: writes a P-256 public key into one element slot and checks its read-back |
 
