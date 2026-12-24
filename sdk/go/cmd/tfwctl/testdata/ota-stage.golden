@@ -1,0 +1,21 @@
+$ tfwctl ota-stage <app.bin>
+complete, 4096 bytes received
+$ tfwctl -json ota-stage <app.bin>
+{
+  "received": 4096,
+  "state": "complete"
+}
+$ tfwctl ota-stage --activate --sig=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee <app.bin>
+complete, 4096 bytes received
+$ tfwctl -json ota-stage --activate --sig=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee <app.bin>
+{
+  "received": 4096,
+  "state": "complete"
+}
+$ tfwctl ota-stage --activate=now --sig=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee <app.bin>
+activated; the device resets now
+$ tfwctl -json ota-stage --activate=now --sig=eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee <app.bin>
+{
+  "activated": true,
+  "reset_now": true
+}
