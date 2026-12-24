@@ -80,19 +80,42 @@ endif
 APP_WARN_CFLAGS := -Wall -Wextra -Werror -Wconversion -Wshadow \
                    -Wpointer-arith -Wcast-qual -Wstrict-prototypes
 
-## app-sdk-check: build the example application from outside the tree and run it on tfwsim
+## app-sdk-check: build the example application, and the example as the last release published it, from outside the tree and run each on tfwsim
+# APP_SDK_RELEASES: the snapshots under test/app/release-<tag>/, each test/app/example at a release tag, byte for byte,
+# with the tag in RELEASE (test/app/release-*/README.md says how one is renewed). They are built before the current
+# example, and a snapshot that does not build is never edited: the application interface broke for that release.
+APP_SDK_RELEASES ?= $(patsubst %/RELEASE,%,$(wildcard test/app/release-*/RELEASE))
 app-sdk-check:
+	@rels='$(strip $(APP_SDK_RELEASES))'; \
+	[ -n "$$rels" ] || { echo "app-sdk-check: no release snapshot test/app/release-<tag>/ with a RELEASE file to build"; exit 1; }; \
+	for r in $$rels; do \
+	  tag=$$(cat "$$r/RELEASE" 2>/dev/null); \
+	  [ -n "$$tag" ] || { echo "app-sdk-check: $$r records no release tag in $$r/RELEASE"; exit 1; }; \
+	  [ -s "$$r/app.mk" ] || { echo "app-sdk-check: the snapshot of $$tag in $$r has no app.mk, or an empty one"; exit 1; }; \
+	  srcs=$$(ls "$$r"/*.c 2>/dev/null); [ -n "$$srcs" ] || { echo "app-sdk-check: the snapshot of $$tag in $$r has no .c file"; exit 1; }; \
+	  for c in $$srcs; do [ -s "$$c" ] || { echo "app-sdk-check: the snapshot of $$tag has an empty $$c"; exit 1; }; done; \
+	done; \
+	for r in $$rels; do \
+	  tag=$$(cat "$$r/RELEASE"); \
+	  $(MAKE) --no-print-directory app-sdk-build APP_SDK_SRC="$$r" APP_SDK_WHAT="the example of $$tag" || \
+	    { echo "app-sdk-check: the example as release $$tag published it ($$r) no longer builds and runs on this tree:"; \
+	      echo "  the application interface broke for applications written for $$tag. Never edit $$r to make it pass."; exit 1; }; \
+	done; \
+	$(MAKE) --no-print-directory app-sdk-build APP_SDK_SRC=test/app/example APP_SDK_WHAT="the example" || exit 1; \
+	echo "app-sdk-check: the example, and the example of $$(for r in $$rels; do cat "$$r/RELEASE"; done | paste -sd, -), build out of tree and run"
+
+# One application directory of app-sdk-check (APP_SDK_SRC), copied out of the tree, built into tfwsim and run.
+app-sdk-build:
 	@t=$$(mktemp -d) && trap 'rm -rf "$$t"' EXIT && \
-	cp -a test/app/example/. "$$t/" && \
+	cp -a $(APP_SDK_SRC)/. "$$t/" && \
 	d=$$($(MAKE) --no-print-directory -s app-obj-dirs APP_DIR="$$t") && \
 	rm -rf $$d && trap 'rm -rf "$$t" '"$$d" EXIT && \
 	$(MAKE) --no-print-directory tfwsim APP_DIR="$$t" > "$$t.log" 2>&1 || \
-	  { cat "$$t.log"; rm -f "$$t.log"; echo "app-sdk-check: the example did not build from $$t"; exit 1; }; \
+	  { cat "$$t.log" 2>/dev/null; rm -f "$$t.log"; echo "app-sdk-check: $(APP_SDK_WHAT) did not build from $$t"; exit 1; }; \
 	rm -f "$$t.log"; \
-	name=$$(sed -n 's/^APP_NAME *:*= *//p' test/app/example/app.mk); \
+	name=$$(sed -n 's/^APP_NAME *:*= *//p' $(APP_SDK_SRC)/app.mk); \
 	./$(HOST_DIR)/tfwsim-app-$$name < /dev/null > /dev/null || \
-	  { echo "app-sdk-check: tfwsim-app-$$name did not exit cleanly"; exit 1; }; \
-	echo "app-sdk-check: the example builds out of tree and runs"
+	  { echo "app-sdk-check: tfwsim-app-$$name, $(APP_SDK_WHAT), did not exit cleanly"; exit 1; }
 
 ## tfwsim-app-example: build the software- and element-tier simulators with the example application linked
 tfwsim-app-example:
@@ -273,5 +296,5 @@ app-link-check-selftest:
 host-test: app-header-check app-link-check
 security: app-header-check-selftest app-link-check-selftest app-firmware-check-selftest
 
-.PHONY: app-sdk-check app-firmware-check app-obj-dirs app-image tfwsim-app-example app-header-check app-header-board app-header-sets app-header-check-selftest \
+.PHONY: app-sdk-check app-sdk-build app-firmware-check app-obj-dirs app-image tfwsim-app-example app-header-check app-header-board app-header-sets app-header-check-selftest \
         app-link-check app-link-check-selftest app-firmware-check-selftest
