@@ -54,7 +54,6 @@ var links = []link{
 	{"tcp", func(_, e *tfw.Device) *tfw.Device { return e }, func(v string) bool { return ethAdmits[v] }},
 }
 
-
 // ethSends is the commands each verb of ethAdmits puts on the wire, by the
 // names src/proto/link_eth.h gives them.
 var ethSends = map[string][]string{
