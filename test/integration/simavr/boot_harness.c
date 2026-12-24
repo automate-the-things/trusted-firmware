@@ -3139,7 +3139,8 @@ static void net_stage(elf_firmware_t *boot, elf_firmware_t *app, uint8_t *seqp)
     attach_eth();
     check(run_until(app_booted, boot_store_budget()), "the running image boots, the store empty");
     check(run_until(net_up, BUDGET_NET_UP),
-          "it connects out through the W5100 and the harness takes the connection");
+          eth_w5500 ? "it connects out through the W5500 and the harness takes the connection"
+                    : "it connects out through the W5100 and the harness takes the connection");
 
     put_u32(pl, total);
     st = net_exchange(++seq, TFW_CMD_OTA_BEGIN, pl, 4u, BUDGET_NET_FRAME);
@@ -3229,7 +3230,8 @@ static void test_a_network_staged_image_runs_its_trial(elf_firmware_t *boot,
     int      booted, stored;
     tfw_boot_platform_t p;
 
-    printf("store row, over the network: an image staged through the W5100 to its trial:\n");
+    printf("store row, over the network: an image staged through the %s to its trial:\n",
+           eth_w5500 ? "W5500" : "W5100");
     net_stage(boot, app, &seq);
     check(net_activate(&seq, &status) && status == TFW_OK,
           "OTA_ACTIVATE over serial is taken");
@@ -3247,10 +3249,10 @@ static void test_a_network_staged_image_runs_its_trial(elf_firmware_t *boot,
     check(stored && p.boot_state == TFW_BOOT_STATE_TRIAL, "TRIAL was stored before the jump");
     if (!booted) {
         /* Where it stopped: a PC in the boot section is tfw-boot still at
-         * work; W5100 register writes mean the application ran, since
+         * work; W5x00 register writes mean the application ran, since
          * tfw-boot only holds its select high. */
         printf("  after the reset: pc 0x%05lx (boot section from 0x%05lx), boot_state %u,"
-               " ota_state %u, UART bytes %u, W5100 writes %lu\n",
+               " ota_state %u, UART bytes %u, W5x00 writes %lu\n",
                (unsigned long)avr->pc, (unsigned long)boot->flashbase,
                stored ? (unsigned)p.boot_state : 0xFFu, stored ? (unsigned)p.ota_state : 0xFFu,
                from_device_n, (unsigned long)w5x_model_writes());

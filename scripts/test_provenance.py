@@ -8,8 +8,9 @@
 #
 # The manifest is built by the real recipe in mk/release.mk, run by make over a
 # fixture HEX. Only the toolchain is stood in for (`-o` keeps make from
-# rebuilding the image, ARCH_SIZE/ARCH_CC/ARCH_RAM_USED answer for the ELF),
-# because the field under test comes from the HEX alone and this runs where
+# rebuilding the image, ARCH_SIZE/ARCH_CC/ARCH_RAM_USED answer for the ELF,
+# STACK_CHECK=0 because the stand-in ELF holds no code and so no stack path;
+# scripts/test_avr_stack_depth.py tests the stack check), because the field under test comes from the HEX alone and this runs where
 # there is no avr-gcc or arm-none-eabi-gcc.
 
 import hashlib
@@ -130,7 +131,7 @@ def provenance(tmp, target, board="atmega328p", *make_vars):
          "SOURCE_COMMIT=0000000",
          f"ARCH_SIZE={tools['size']}", f"ARCH_CC={tools['cc']}",
          f"ARCH_OBJCOPY={tools['objcopy']}",
-         "ARCH_RAM_USED=echo 7", *make_vars],
+         "ARCH_RAM_USED=echo 7", "STACK_CHECK=0", *make_vars],
         capture_output=True, text=True, check=False)
     if os.path.exists(tools["objcopy"] + ".ran"):
         raise AssertionError(f"provenance-one ran objcopy\n{run.stdout}{run.stderr}")

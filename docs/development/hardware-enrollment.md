@@ -40,7 +40,7 @@ device answers `NOT_PROVISIONED`.
 |---|---|---|
 | Arduino Mega 2560 | ATECC608C on the MIKROE-6774 Click board (build name `CRYPTO=atecc608a`) | yes, once the preconditions below are met |
 | Arduino Mega 2560 | none: the soft root of the default `CRYPTO=auto` image | yes, with `SOFT_ROOT=1`; no board run is recorded |
-| Arduino Nano (ATmega328P) | the same | yes, once the preconditions below are met: its image answers `ATTEST_CSR` (`boards/atmega328p/board_profile.h`). It also needs the ISP programmer below. No Nano has enrolled on hardware yet |
+| Arduino Nano (ATmega328P) | the same | yes, once the preconditions below are met: its image answers `ATTEST_CSR` (`boards/atmega328p/board_profile.h`), and `size-check` fails any build whose deepest stack path does not fit. It also needs the ISP programmer below. No Nano has enrolled on hardware yet |
 
 The dev-complete criterion is both boards enrolling and
 attesting **over Ethernet** against the go-trusted-platform test control

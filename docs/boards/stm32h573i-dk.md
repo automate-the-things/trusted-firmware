@@ -209,15 +209,18 @@ bench, not in the repository.
   BOARD=stm32h573i-dk` (`mk/arch/cortex-m-targets.mk`, with
   `cortex-m-dk-sign`) builds the signed set: tfw-boot with the bench key
   pinned, the signed application and the platform block, packed for `make
-  boot-flash BOOT_FLASH_HEX=`; it ran on the board (the attestation row
-  below). The plain `make boot-flash` then `make flash` path writes no
+  bench-flash`; it ran on the board (the attestation row below). The plain `make boot-flash` then `make flash` path writes no
   pinned key and no platform block, so it halts.
 - **The bench image.** The QEMU integration's signer
   (`test/integration/cortex-m/cm_image.c`), built for this board with its load
   addresses on the compiler line, pins a P-256 key in tfw-boot, signs the
   application and writes the platform block. The three, packed into one image
-  at `0x08000000`, are written by `make boot-flash BOOT_FLASH_HEX=<image>`,
-  which keeps the record check and the read-back. tfw-boot's P-256 check takes
+  at `0x08000000`, were written by `make boot-flash BOOT_FLASH_HEX=<image>`.
+  `make boot-flash` now holds its image to the 32 KiB boot region and refuses
+  a packed one; `make bench-flash BENCH_FLASH_HEX=<image>` writes it, with the
+  same record check, as its boot, application and platform block (at
+  `0x080FE000`), each written and read back on its own; the user EEPROM is
+  left as it was. tfw-boot's P-256 check takes
   about 10 s at 64 MHz, then the application sends its boot frame.
 - **The Ethernet probe (#579).** The bench image again, its
   application built with `ETH_PROBE=1`. The signer needs the board's load
@@ -569,7 +572,8 @@ that row passing in the whole-list run, 385 s, every row from a probe reset.
   There `bench-unprovisioned.hex` packs `boot-unprovisioned.bin`, `app.bin`
   and `platform.bin` at the addresses in `addrs.env`, and `bench.hex` the
   same with `boot.bin`, the bench boot. Write the first with `make
-  boot-flash BOARD=stm32h573i-dk BOOT_FLASH_HEX=<bench>/bench-unprovisioned.hex`
+  bench-flash BOARD=stm32h573i-dk CM_PROBE_SERIAL=<serial>
+  BENCH_FLASH_HEX=<bench>/bench-unprovisioned.hex`
   (the packed HEX carries one start-address record, so it loads directly;
   the three blobs with `pyocd load -t stm32h573iikxq -e sector` also work), and
   run the row by name. On that boot
