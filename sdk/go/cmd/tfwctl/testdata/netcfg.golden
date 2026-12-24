@@ -1,0 +1,66 @@
+$ tfwctl netcfg set --mac 02:00:00:00:00:01 --ip 192.0.2.10 --mask 255.255.255.0 --gateway 192.0.2.1 --endpoint 198.51.100.20:7020
+wrote the network block; the device dials with it from its next boot or link retry
+dhcp     false
+mac      02:00:00:00:00:01
+ip       192.0.2.10
+mask     255.255.255.0
+gateway  192.0.2.1
+endpoint 198.51.100.20:7020
+$ tfwctl -json netcfg set --mac 02:00:00:00:00:01 --ip 192.0.2.10 --mask 255.255.255.0 --gateway 192.0.2.1 --endpoint 198.51.100.20:7020
+{
+  "dhcp": false,
+  "endpoint": "198.51.100.20:7020",
+  "gateway": "192.0.2.1",
+  "ip": "192.0.2.10",
+  "mac": "02:00:00:00:00:01",
+  "mask": "255.255.255.0"
+}
+$ tfwctl netcfg get
+dhcp     false
+mac      02:00:00:00:00:01
+ip       192.0.2.10
+mask     255.255.255.0
+gateway  192.0.2.1
+endpoint 198.51.100.20:7020
+$ tfwctl -json netcfg get
+{
+  "dhcp": false,
+  "endpoint": "198.51.100.20:7020",
+  "gateway": "192.0.2.1",
+  "ip": "192.0.2.10",
+  "mac": "02:00:00:00:00:01",
+  "mask": "255.255.255.0"
+}
+$ tfwctl netcfg set --dhcp --mac 02:00:00:00:00:01 --endpoint 198.51.100.20:7020
+wrote the network block; the device dials with it from its next boot or link retry
+dhcp     true
+mac      02:00:00:00:00:01
+ip       0.0.0.0
+mask     0.0.0.0
+gateway  0.0.0.0
+endpoint 198.51.100.20:7020
+$ tfwctl -json netcfg set --dhcp --mac 02:00:00:00:00:01 --endpoint 198.51.100.20:7020
+{
+  "dhcp": true,
+  "endpoint": "198.51.100.20:7020",
+  "gateway": "0.0.0.0",
+  "ip": "0.0.0.0",
+  "mac": "02:00:00:00:00:01",
+  "mask": "0.0.0.0"
+}
+$ tfwctl netcfg get
+dhcp     true
+mac      02:00:00:00:00:01
+ip       0.0.0.0
+mask     0.0.0.0
+gateway  0.0.0.0
+endpoint 198.51.100.20:7020
+$ tfwctl -json netcfg get
+{
+  "dhcp": true,
+  "endpoint": "198.51.100.20:7020",
+  "gateway": "0.0.0.0",
+  "ip": "0.0.0.0",
+  "mac": "02:00:00:00:00:01",
+  "mask": "0.0.0.0"
+}
