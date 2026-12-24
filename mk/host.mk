@@ -1471,7 +1471,8 @@ $(HOST_DIR)/test_link_eth $(HOST_DIR)/test_netcfg_mutate: $(HOST_DIR)/%: test/un
                         $(filter-out src/proto/link_serial.c,$(HOST_LIB_SRCS)) \
                         src/proto/link_eth.c src/net/netcfg.c src/net/dhcp_none.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -DTFW_FEATURE_ETHERNET=1 -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -DTFW_FEATURE_ETHERNET=1 \
+	   -DEEPROM_GOLDEN_DIR='"$(CURDIR)/test/data/eeprom"' -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The same link, its faked socket hostile: states that flip, starts that fail,
 # replies refused part way, request frames mutated on the way in.
