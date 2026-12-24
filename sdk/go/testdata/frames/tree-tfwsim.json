@@ -1,0 +1,394 @@
+{
+  "release": "tree",
+  "image": "tfwsim",
+  "calls": [
+    {
+      "call": "AppCommand/0",
+      "frames": [
+        {
+          "req": "a503010700bbb1",
+          "resp": "a503018704a7ea"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "PulseIn/2/high/10ms",
+      "frames": [
+        {
+          "req": "a508023002011027000046de",
+          "resp": "a50302b00958fe"
+        }
+      ],
+      "value": null,
+      "status": 9
+    },
+    {
+      "call": "PulseCapture/2/high/4/10ms",
+      "frames": [
+        {
+          "req": "a5090334020104102700007614",
+          "resp": "a50303b409ac05"
+        }
+      ],
+      "value": null,
+      "status": 9
+    },
+    {
+      "call": "I2CTransfer/0x50",
+      "frames": [
+        {
+          "req": "a5050450500100d3dc",
+          "resp": "a50304d00ab177"
+        }
+      ],
+      "value": null,
+      "status": 10
+    },
+    {
+      "call": "SPITransfer/10",
+      "frames": [
+        {
+          "req": "a50505510a9f00dda2",
+          "resp": "a50505d1000000f1b0"
+        }
+      ],
+      "value": "AAA=",
+      "status": 0
+    },
+    {
+      "call": "OneWireReset/7",
+      "frames": [
+        {
+          "req": "a50306520786b5",
+          "resp": "a50406d2000067b4"
+        }
+      ],
+      "value": false,
+      "status": 0
+    },
+    {
+      "call": "OneWireWrite/7",
+      "frames": [
+        {
+          "req": "a504075307ccee4f",
+          "resp": "a50307d300f8da"
+        }
+      ],
+      "value": null,
+      "status": 0
+    },
+    {
+      "call": "OneWireRead/7",
+      "frames": [
+        {
+          "req": "a504085407017116",
+          "resp": "a50408d400009da4"
+        }
+      ],
+      "value": "AA==",
+      "status": 0
+    },
+    {
+      "call": "Attest",
+      "frames": [
+        {
+          "req": "a5120960676f6c64656e2d6e6f6e63652d3031368b1d",
+          "resp": "a50309e00fd060"
+        }
+      ],
+      "value": null,
+      "status": 15
+    },
+    {
+      "call": "AttestCert",
+      "frames": [
+        {
+          "req": "a5220a63676f6c64656e2d6e6f6e63652d3033322d676f6c64656e2d6e6f6e63652d33324fec",
+          "resp": "a5030ae304b8dd"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "Do/AttestCSR",
+      "frames": [
+        {
+          "req": "a5220b640000000000000000000000000000000000000000000000000000000000000000c4ad",
+          "resp": "a5030be4041f73"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "AuthChallenge",
+      "frames": [
+        {
+          "req": "a5020c61169b",
+          "resp": "a5030ce1047a09"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "AuthResponse",
+      "frames": [
+        {
+          "req": "a5420d6200000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000001bebd",
+          "resp": "a5030de204196b"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "OTAInfo/0",
+      "frames": [
+        {
+          "req": "a5030e6c005a4a",
+          "resp": "a5030eec0f2da0"
+        }
+      ],
+      "value": null,
+      "status": 15
+    },
+    {
+      "call": "OTAStatus",
+      "frames": [
+        {
+          "req": "a5020f6b0f6f",
+          "resp": "a5080feb00000000000083bb"
+        }
+      ],
+      "value": [
+        0,
+        0
+      ],
+      "status": 0
+    },
+    {
+      "call": "OTABegin/64",
+      "frames": [
+        {
+          "req": "a506106840000000023f",
+          "resp": "a50310e80b0f74"
+        }
+      ],
+      "value": null,
+      "status": 11
+    },
+    {
+      "call": "OTAData/0",
+      "frames": [
+        {
+          "req": "a52611690000000000000000000000000000000000000000000000000000000000000000000000008251",
+          "resp": "a50311e9086d40"
+        }
+      ],
+      "value": null,
+      "status": 8
+    },
+    {
+      "call": "OTAEnd",
+      "frames": [
+        {
+          "req": "a502126a010a",
+          "resp": "a50312ea086e4c"
+        }
+      ],
+      "value": null,
+      "status": 8
+    },
+    {
+      "call": "OTAAuth/zero",
+      "frames": [
+        {
+          "req": "a542136f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004b29",
+          "resp": "a50313ef00a305"
+        }
+      ],
+      "value": null,
+      "status": 0
+    },
+    {
+      "call": "OTAConfirm",
+      "frames": [
+        {
+          "req": "a502146e23e0",
+          "resp": "a50314ee0fed42"
+        }
+      ],
+      "value": null,
+      "status": 15
+    },
+    {
+      "call": "ProvInfo",
+      "frames": [
+        {
+          "req": "a5021570ed20",
+          "resp": "a50315f004cae4"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "ProvWriteConfig/0",
+      "frames": [
+        {
+          "req": "a523167100000000000000000000000000000000000000000000000000000000000000000011e7",
+          "resp": "a50316f104ab8e"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "ProvLock/0",
+      "frames": [
+        {
+          "req": "a5051772000100b3b2",
+          "resp": "a50317f204c8ec"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "ProvGenKey/0",
+      "frames": [
+        {
+          "req": "a503187300d4a8",
+          "resp": "a50318f304c8f3"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "ProvPubKey/0",
+      "frames": [
+        {
+          "req": "a5031974007306",
+          "resp": "a50319f4046f5d"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "ProvSeedUDS/0",
+      "frames": [
+        {
+          "req": "a5031a7500126c",
+          "resp": "a5031af5040e37"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "ProvWritePubKey/0",
+      "frames": [
+        {
+          "req": "a5241b7b00000000000000000000000000000000000000000000000000000000000000000000b760",
+          "resp": "a5031bfb043123"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "HSMHeartbeat",
+      "frames": [
+        {
+          "req": "a5021c76b3fa",
+          "resp": "a5031cf604fdd0"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "HSMReport/4",
+      "frames": [
+        {
+          "req": "a5031d770464cf",
+          "resp": "a5031df704fcd4"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "HSMVerdict/0",
+      "frames": [
+        {
+          "req": "a5031e78008ec6",
+          "resp": "a5031ef804929d"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "HSMSelect/0",
+      "frames": [
+        {
+          "req": "a5031f79008fc2",
+          "resp": "a5031ff9049399"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "HSMLoad/8",
+      "frames": [
+        {
+          "req": "a50e207a0800000000000000000000001ad9",
+          "resp": "a50320fa045425"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "HSMRecordRead/0",
+      "frames": [
+        {
+          "req": "a503217c00dee3",
+          "resp": "a50321fc04c2b8"
+        }
+      ],
+      "value": null,
+      "status": 4
+    },
+    {
+      "call": "OTAActivate/0",
+      "frames": [
+        {
+          "req": "a503226d00cc8a",
+          "resp": "a50322ed114493"
+        }
+      ],
+      "value": null,
+      "status": 17
+    },
+    {
+      "call": "Reset/soft",
+      "frames": [
+        {
+          "req": "a503230200e8a6",
+          "resp": "a50323820070bd"
+        }
+      ],
+      "value": null,
+      "status": 0
+    }
+  ]
+}
