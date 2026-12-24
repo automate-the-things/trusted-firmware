@@ -1,8 +1,8 @@
 # Raspberry Pi Pico 2 W (RP2350)
 
-> **Status: INFORMATIVE** · SPEC rows: `rp2350`, `cortex-m` (in progress) · Scope:
-> the board's first port slice, `boards/rp2350-pico2w/` · Last verified: 2026-10-21
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
+> SPEC rows `rp2350` and `cortex-m`; the board's port, `boards/rp2350-pico2w/`.
 > A profile of a board on the bench. The port's application is built in CI and
 > has never run on the board: nothing here has been measured. Each
 > value is cited to the vendor's document. A value that could not be read from
@@ -14,29 +14,27 @@
 
 Documents cited:
 
-- **[PB]** *RP2350* product brief, Raspberry Pi Ltd, RP-008374-DS-1, published
-  August 2024.
+- **[PB]** *RP2350* product brief, Raspberry Pi Ltd, RP-008374-DS-1.
 - **[DOC]** Raspberry Pi documentation, *Pico-series microcontrollers*, section
-  "Raspberry Pi Pico 2 W" (web page, retrieved 2026-10-16). It links the board
+  "Raspberry Pi Pico 2 W" (web page). It links the board
   datasheet below.
 - **[DS]** *Raspberry Pi Pico 2 W Datasheet: An RP2350-based microcontroller
-  board*, RP-008304-DS, release 2 (03 July 2026, build d4e0f1799616), read in
-  full by slice 3 and copied as
+  board*, RP-008304-DS, release 2 (build d4e0f1799616), copied as
   [`../reference/pico-2-w-datasheet.pdf`](../reference/pico-2-w-datasheet.pdf).
 - **[RP-DS]** *RP2350 Datasheet*, RP-008373-DS, release 8 (build
-  80d627281ed5), read by slice 3 and copied as
+  80d627281ed5), copied as
   [`../reference/rp2350-datasheet.pdf`](../reference/rp2350-datasheet.pdf).
 
 ## Requirements
 
-The SPEC row `rp2350` (`docs/SPEC.md`, line 47), one line per requirement in
-its text, audited against main for #480. "Done" means done in the build and
+The SPEC row `rp2350` (`docs/SPEC.md`), one line per requirement in
+its text. "Done" means done in the build and
 on the host: nothing on this board has run on silicon. Test names are the C
 functions, Go `Test` functions or Python methods in the files named.
 
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
-| R1 | The firmware core as a HAL port on the Pico 2 W (the application) | **partial**: built in CI, host-tested over register models; never run on the board; OTA_CONFIRM's request reaches tfw-boot's platform block since #500, host-tested only (see "The application's EEPROM") | `src/hal/cortex-m/rp2350/hal_soc.c`, `hal_uart.c`, `hal_gpio.c`; `boards/rp2350-pico2w/board.c`, `profile.mk` | `test/unit/test_board_rp2350-pico2w.c` `test_the_pins_are_the_header_gpios_in_order`; `test/unit/test_rp2350_soc.c` `test_uart_divisors_at_115200_from_12mhz`; `test/unit/test_rp2350_reset.c` `test_the_watchdog_timer_is_a_watchdog_whatever_else` |
+| R1 | The firmware core as a HAL port on the Pico 2 W (the application) | **partial**: built in CI, host-tested over register models; never run on the board; OTA_CONFIRM's request reaches tfw-boot's platform block, host-tested only (see "The application's EEPROM") | `src/hal/cortex-m/rp2350/hal_soc.c`, `hal_uart.c`, `hal_gpio.c`; `boards/rp2350-pico2w/board.c`, `profile.mk` | `test/unit/test_board_rp2350-pico2w.c` `test_the_pins_are_the_header_gpios_in_order`; `test/unit/test_rp2350_soc.c` `test_uart_divisors_at_115200_from_12mhz`; `test/unit/test_rp2350_reset.c` `test_the_watchdog_timer_is_a_watchdog_whatever_else` |
 | R2 | The core's boot stage on the board (tfw-boot, row `rp2350-pico2w:soft:soft:p256-soft:0:0`) | **partial**: built and size-checked in CI, host-tested; never run on the board | `mk/boot.mk` (`BOOT_SUPPORTED`); `boot/hal/cortex-m/rp2350/rp_flash_rom.c`, `rp_flash.c`, `boot_uart.c` | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_rom.c` `test_a_sector_is_erased_and_programmed_in_the_roms_order`; `test/unit/boot/test_boot_rp2350_map.c` `test_the_platform_block_is_the_last_sector`; `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_uart.c` `test_init_releases_uart0_and_sets_115200_8n1` |
 | R3 | DICE evidence on the part's OTP | **not started**: tfw-boot's row is the soft tier, holding the soft DeviceID seed; no OTP is read, and the UDS page, layer 0 and the lock are the owner's (ADR open questions 1-3) | `boot/boot_cdi.h` (the generic CDI the board would feed); no RP2350 OTP code | none for the RP2350; the generic derivation is `test/unit/boot/test_boot_cdi_soft_uds.c` `test_a_provisioned_uds_derives_the_device_seed` |
 | R4 | Secure boot | **not started** for the boot ROM's own secure boot (the key fingerprint in OTP); tfw-boot verifies the application's P-256 signature in software (R2), and the IMAGE_DEF block is unsigned by design | `src/hal/cortex-m/rp2350/soc_calc.h` (IMAGE_DEF), `mk/arch/cortex-m/rp2350.ld` | `test/unit/test_rp2350_soc.c` `test_image_def_is_the_minimal_secure_arm_exe_block` (pins the unsigned block) |
@@ -46,22 +44,13 @@ functions, Go `Test` functions or Python methods in the files named.
 
 ### Remaining slices
 
-1. **OTA_CONFIRM to tfw-boot** (no hardware): **done** by #500, proven by
-   `test/unit/test_rp2350_eeprom.c`
-   `test_the_confirm_request_is_programmed_into_the_platform_sector`. It was to route the confirm request at
-   `TFW_BOOT_CONFIRM_ADDR` through the flash helper in
-   `src/hal/cortex-m/rp2350/hal_eeprom.c` so it lands in the platform block,
-   proven by a new test in `test/unit/test_rp2350_eeprom.c` that reads the
-   request back from the NOR model's platform sector.
-2. **The datasheet checks left open** (no hardware): **done** by #496. The
-   ADC, clk_adc, PLL_USB and PWM rows of `src/hal/cortex-m/rp2350/soc_regs.h`
-   matched the copied [RP-DS] tables, none corrected; `test/unit/test_rp2350_adc.c`
-   and `test/unit/test_rp2350_pwm.c` pass unchanged.
+The list keeps its slice numbers, which the rest of this page cites.
+
 3. **The first bench run** (needs hardware and the bench): factory record,
    the flash part's JEDEC id, the console on GPIO0/1, then tfw-boot and the
    application flashed and the wire protocol answered, then the peripheral
    check of #429 slice 3; it updates this page's "What is not
-   verified", proven by `make board-record BOARD=rp2350-pico2w` and the
+   verified", proven by `make board-record BOARD=rp2350-pico2w CM_PROBE_SERIAL=<serial>` and the
    recorded session.
 4. **The enrolment transport** (owner decision, ADR open question 5, then
    another project's registry): Wi-Fi on the CYW43439, USB, a UART bridge or a
@@ -72,8 +61,7 @@ functions, Go `Test` functions or Python methods in the files named.
 5. **DICE on OTP** (owner decision, ADR open questions 1-3; an OTP write needs
    hardware and possibly a sacrificial board): an OTP read and page lock under
    `boot/hal/cortex-m/rp2350/` feeding `boot/boot_cdi.h`, a new `BOOT_SUPPORTED`
-   row in `mk/boot.mk`, proven by a new `test/unit/boot/test_boot_rp2350_otp.c`
-   over an OTP model and, on silicon, by a bench run.
+   row in `mk/boot.mk`, proven by a new host test over an OTP model and, on silicon, by a bench run.
 6. **Boot-ROM secure boot** (owner decision, ADR open question 1; an OTP write,
    needs hardware): a signed IMAGE_DEF in `src/hal/cortex-m/rp2350/soc_calc.h`
    and `mk/arch/cortex-m/rp2350.ld` and the signing step in the board's
@@ -83,6 +71,29 @@ functions, Go `Test` functions or Python methods in the files named.
    question 4): the `CAPS` tier an OTP-plus-TrustZone key reports, set in
    `boards/rp2350-pico2w/board_profile.h`, proven by a case in
    `test/unit/test_board_rp2350-pico2w.c`; waits on slice 5.
+
+## Test strategy
+
+"Requirements" names the host tests. This table lists only the missing cases;
+the slice numbers are those of "Remaining slices". Nothing here has run on
+silicon, so every bench row belongs to the first run (slice 3) or later.
+
+| Requirement | Tier | Existing test | Missing case | Pass condition |
+|---|---|---|---|---|
+| R1, before any write | bench | `scripts/test_cortex_m_flash.py`: `test_rp2350_pico2w`, `test_write_without_record_is_refused` | `make board-record`, then the flash part's JEDEC id | the record is complete and the id names a 4 MiB part; otherwise the run stops |
+| R2, a good image | bench | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_uart.c`: `test_init_releases_uart0_and_sets_115200_8n1` | a make goal that builds a signed image set for this board, then its first boot | tfw-boot verifies and starts the application; `CAPS` answers on GPIO0/1 with board id 0x44 |
+| R2, a changed image | bench | none for this board | the same set with one application byte changed | tfw-boot refuses the image and the application does not start |
+| R2, flash through the ROM | bench | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_rom.c`: `test_a_sector_is_erased_and_programmed_in_the_roms_order` | erase and program one sector on the board, then read it back | the sector equals the data and the sectors beside it are unchanged |
+| R1, watchdog | bench | `test/unit/test_rp2350_reset.c`: `test_the_watchdog_timer_is_a_watchdog_whatever_else` | stop feeding the watchdog | the board resets after its 8 s period and reports the watchdog as the cause |
+| R1, EEPROM and confirm | bench | `test/unit/test_rp2350_eeprom.c`: `test_the_confirm_request_is_programmed_into_the_platform_sector`, `test_a_45_ms_write_advances_the_clock_45_ms` | write a user byte, send a confirm request, then reset | the byte survives, the clock loses no time, and tfw-boot reads the request |
+| R7 | bench | `test/unit/test_rp2350_i2c.c`: `test_write_then_read_with_restart`; `test/unit/test_rp2350_pwm.c`: `test_pwm_duty_compare_values`; `test/unit/test_rp2350_adc.c`: `test_one_read_per_channel_converts_its_gpio`; `test/unit/test_rp2350_tone.c`: `test_irq_toggles_and_rearms_from_target` | each peripheral against a known device or instrument | the I2C device answers; duty, voltage and frequency are within the stated tolerance |
+| R3 | host, then bench | `test/unit/boot/test_boot_cdi_soft_uds.c`: `test_a_provisioned_uds_derives_the_device_seed` (generic) | blocked, slice 5: the OTP read and page lock over a model; writing or locking OTP on a board needs the owner's written decision | the seed equals the pinned one; after the lock the application cannot read the page |
+| R4 | host, then bench | `test/unit/test_rp2350_soc.c`: `test_image_def_is_the_minimal_secure_arm_exe_block` (unsigned) | blocked, slice 6: a signed IMAGE_DEF case; burning the key fingerprint needs the owner's written decision | the signed block equals its vector; on the board an unsigned image does not boot |
+| R5 | host, then bench | `xkms/e2e/soft_enroll_test.go`: `TestSoftRootEnrollsThroughDeviceAttest01` (another root) | blocked, slice 4: the chosen transport over a model, then an enrolment | the board receives a certificate for its own key |
+
+This project runs no emulated tier for the RP2350. The crypto tier (slice 7)
+adds one host case to `test/unit/test_board_rp2350-pico2w.c` once slice 5 is
+decided.
 
 ## The board
 
@@ -99,9 +110,9 @@ functions, Go `Test` functions or Python methods in the files named.
 
 ## Security facilities
 
-All from [PB], "Overview" and "Key features". The RP2350 datasheet
-(RP-008373-DS), whose security chapter is the register-level source, was not
-read; its section numbers are **not confirmed**.
+All from [PB], "Overview" and "Key features". The security chapter of
+[RP-DS] is the register-level source; it is not checked here, and its
+section numbers are **not confirmed**.
 
 | | |
 |---|---|
@@ -132,10 +143,9 @@ upstream TF-M platform at **v2.3.1**.
 
 ## The port
 
-The first slice (row `rp2350`): the board as data on the generic Cortex-M port
-(#161), the application only. Its values were first written from memory of
-the RP2350 datasheet; slice 3 checked each against [RP-DS] release 8
-("Values against the datasheets", below).
+The application (row `rp2350`): the board as data on the generic Cortex-M port
+(#161). Each value is checked against [RP-DS] release 8 ("Values against the
+datasheets", below).
 
 | | | Where |
 |---|---|---|
@@ -148,7 +158,7 @@ the RP2350 datasheet; slice 3 checked each against [RP-DS] release 8
 | Pins | GPIO2-22 and GPIO26-28 through SIO; GPIO23-25 and 29 are the radio's; no LED (the board's is the CYW43439's) | `boards/rp2350-pico2w/board.c` |
 | I2C | I2C0 on GPIO4 (SDA) and GPIO5 (SCL), pico-sdk 2.1.1's `PICO_DEFAULT_I2C`, with the pad pull-ups on; in the default image (`I2C ?= 1`), off in the `soft:I2C=0` row | `profile.mk`, `board_profile.h` |
 | PWM | eight header GPIOs, one per slice, each channel A: GP2, 4, 6, 8, 10, 12, 14 (slices 1-7) and GP16 (slice 0); 8-bit duty at 1 kHz; in the default image, off in the `soft:PERIPH=0` row | `board.c`, `board_profile.h` |
-| SPEC gate | the owner lifted the AVR gate (#7) for the RP2350, so the default image carries I2C, PWM, the converter (GPIO26-28), the tone (GP7) and the flash EEPROM (`I2C ?= 1`, `PERIPH ?= 1`; `TFW_CM_I2C`, `TFW_CM_PERIPH`) and `make flash` refuses no row. `soft:I2C=0` and `soft:PERIPH=0` are the rows without them, which size-check also measures; host-tested, not yet run on a board (the bench check follows, #429 slice 3) | `profile.mk`, `board_profile.h` |
+| SPEC gate | the AVR gate (#7) is lifted for the RP2350, so the default image carries I2C, PWM, the converter (GPIO26-28), the tone (GP7) and the flash EEPROM (`I2C ?= 1`, `PERIPH ?= 1`; `TFW_CM_I2C`, `TFW_CM_PERIPH`) and `make flash` refuses no row. `soft:I2C=0` and `soft:PERIPH=0` are the rows without them, which size-check also measures; host-tested, not run on a board | `profile.mk`, `board_profile.h` |
 | Not driven | SPI, 1-Wire, USB, the radio | |
 
 The HAL: `C` is the core directory `src/hal/cortex-m/`, `S` is
@@ -173,17 +183,17 @@ values, channels A and B in CC's two halves, stop, and a bad slice refused.
 The register values (PWM base `0x400A8000`, slices `0x14` apart with CSR,
 DIV, CTR, CC and TOP at `+0x0`-`+0x10`; CSR.EN bit 0; DIV INT bits 11:4 and
 FRAC bits 3:0; CC A bits 15:0 and B bits 31:16; RESET bit 16; FUNCSEL 4) cite
-[RP-DS] release 8 §12.5 and §9.4. #496 matched each against the copied
-datasheet: the register list §12.5.3 table 1184 (twelve slices, CH11_TOP at
+[RP-DS] release 8 §12.5 and §9.4, and match the copied datasheet: the
+register list §12.5.3 table 1184 (twelve slices, CH11_TOP at
 `0xEC`, EN at `0xF0`), CSR table 1185 (EN bit 0, DIVMODE 5:4 0 free-running),
 DIV table 1186, CC table 1188, the GPIO-to-slice map §12.5.2 table 1183,
-RESET.PWM §7.5.3 table 567 and PWM as F4 in §9.4 table 677. None differed.
+RESET.PWM §7.5.3 table 567 and PWM as F4 in §9.4 table 677.
 
-The second slice: tfw-boot, the `rp2350-pico2w:soft:soft:p256-soft:0:0` row
+tfw-boot: the `rp2350-pico2w:soft:soft:p256-soft:0:0` row
 of `BOOT_SUPPORTED` (`mk/boot.mk`). Like the mps2-an505 row it hashes and
 verifies P-256 in software, holds the soft DeviceID seed, and sheds OTA and the
-external store. Slice 3 checked its values against [RP-DS] release 8, all but
-the ROM flag's, which slice 4 took from pico-sdk (below). Its size, measured
+external store. Its values are checked against [RP-DS] release 8, all but
+the ROM flag's, which is from pico-sdk (below). Its size, measured
 by `make bootloader-check` at 48d85486 with arm-none-eabi-gcc 14.2.1:
 
 ```
@@ -210,11 +220,9 @@ for each. The SCL counts are literals in `test/unit/test_rp2350_soc.c`. No
 I2C device has been wired to the board.
 
 Still for the bench: the flash part's JEDEC id (below), the first real erase
-and program through the ROM, and the console on GPIO0/1. No lane touches the
-board.
+and program through the ROM, and the console on GPIO0/1.
 
-Not yet built for the target in a lane: the lane image has no
-`arm-none-eabi-gcc`. `make bootloader-check` in CI builds the row and fails if
+`make bootloader-check` in CI builds the row and fails if
 it overflows the 32 KiB region.
 
 The write path is `picotool` 2.0.0 or later over USB, the board held in
@@ -224,12 +232,14 @@ CM_PROBE_SERIAL=<serial>` reads the whole 4 MiB from `0x10000000`
 `make boot-flash` refuse until that record exists, then write with
 `picotool load -v` and read back to compare; `make board-restore` with
 `BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` writes the record back.
-No OTP write, ever; it has not run on the board yet. Steps:
-[`../cortex-m/README.md`](../cortex-m/README.md).
+No OTP write, ever. None of these recipes has run on the board. With the
+plain images these goals write, tfw-boot halts: it has no pinned key and finds
+no platform block, and no make goal builds a signed set for this board. Steps:
+[`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first).
 
-Not in either slice: any transport
-for enrolment, and any OTP or secure-boot use. OTP and secure boot stay out of
-every lane until the owner rules (the ADR's open question 1).
+Not built: any transport for enrolment, and any OTP or secure-boot use. OTP
+and secure boot stay out of every lane until the owner rules (the ADR's open
+question 1).
 
 ### The application's EEPROM
 
@@ -260,7 +270,7 @@ count, carrying the part of a millisecond to the next write, so
 `tfw_hal_millis` (scheduled GPIO holds, execution time) stays right across a
 write. `tfw_cm_soc_early` starts TIMER0's 1 µs tick and takes it out of reset.
 
-OTA_CONFIRM. Since #500 the confirm request (`TFW_BOOT_CONFIRM_ADDR`,
+OTA_CONFIRM. The confirm request (`TFW_BOOT_CONFIRM_ADDR`,
 `TFW_BOOT_CONFIRM_LEN`) is a read-modify-write of the platform block's first
 sector through the same flash helper, so it reaches tfw-boot on this board;
 any other write into the platform window is refused. Host-tested
@@ -273,11 +283,11 @@ user sector, or timed a write, on a Pico 2 W.
 
 ### Values against the datasheets
 
-Slice 3 read both datasheets, copied in [`../reference/`](../reference/README.md):
+Both datasheets are copied in [`../reference/`](../reference/README.md):
 the RP2350 datasheet (RP-008373-DS) **release 8**, build 80d627281ed5, and
 the Pico 2 W datasheet (RP-008304-DS) **release 2**, build d4e0f1799616.
-Section numbers are release 8's unless marked [DS]. Every value below was
-checked; **none differed, so none was corrected**. The section is cited beside
+Section numbers are release 8's unless marked [DS]. Every value below is
+checked against them. The section is cited beside
 each group in the source as well.
 
 | Values | Section | Status |
@@ -291,19 +301,19 @@ each group in the source as well.
 | TICKS `0x40108000`, WATCHDOG CTRL `+0x30` (ENABLE bit 0), CYCLES `+0x34` | §8.5.2 tables 662-663 | matched |
 | WATCHDOG `0x400D8000`, CTRL ENABLE bit 30, PAUSE_DBG1/DBG0/JTAG `0x07000000`, LOAD 24 bits | §12.9.7 tables 1358-1360 | matched |
 | PSM WDSEL `0x40018008`, bits 0-24 (`0x01FFFFFF`), ROSC bit 2 and XOSC bit 3 (`0xC`) | §7.4.4 tables 561, 564 | matched |
-| Reset cause (`soc_reset.c`, from land/cmboards-fix): WATCHDOG.REASON `+0x008`, TIMER bit 0, FORCE bit 1; POWMAN `0x40100000`, CHIP_RESET `+0x02c`, HAD_POR 16, HAD_BOR 17, HAD_RUN_LOW 18, all HAD_ flags `0x1FEF0000` (bit 20 reserved); a PSM-only watchdog reset leaves CHIP_RESET as it was | §12.9.7 table 1361; §6.4 table 521; §6.3.9 (base); §7.3.3, §7.4 | matched; the datasheet names bit 28 `HAD_WATCHDOG_RESET_PSM`, pico-sdk `_RSM` |
+| Reset cause (`soc_reset.c`): WATCHDOG.REASON `+0x008`, TIMER bit 0, FORCE bit 1; POWMAN `0x40100000`, CHIP_RESET `+0x02c`, HAD_POR 16, HAD_BOR 17, HAD_RUN_LOW 18, all HAD_ flags `0x1FEF0000` (bit 20 reserved); a PSM-only watchdog reset leaves CHIP_RESET as it was | §12.9.7 table 1361; §6.4 table 521; §6.3.9 (base); §7.3.3, §7.4 | matched; the datasheet names bit 28 `HAD_WATCHDOG_RESET_PSM`, pico-sdk `_RSM` |
 | IO_BANK0 CTRL(n) `0x40028004 + 8n`, FUNCSEL 4:0, NULL `0x1F`, UART 2, SIO 5; GPIO0 F2 UART0 TX, GPIO1 F2 UART0 RX | §9.11.1 table 683; §9.4 table 677 | matched |
 | PADS_BANK0 GPIO(n) `0x40038004 + 4n`: ISO 8, OD 7, IE 6, DRIVE 5:4 (4 mA = 1), PUE 3, PDE 2, SCHMITT 1 | §9.11.3 tables 883, 885 | matched |
 | SIO `0xD0000000`: GPIO_IN `0x4`, OUT `0x10`, OUT_SET `0x18`, OUT_CLR `0x20`, OE_SET `0x38`, OE_CLR `0x40` | §2.2.5; §3.1.11 | matched |
 | UART0 `0x40070000`, PL011 offsets; FR TXFE 7, TXFF 5, RXFE 4, BUSY 3; LCR_H `0x70`; CR `0x301`; IMSC `0x50`; ICR `0x7FF`; IRQ 33 | §12.1.8 tables 1081-1089; §3.2 table 95 | matched |
-| The divisor arithmetic: 125 MHz at 115200 = IBRD 67, FBRD 52; divisors latch on the LCR_H write after them (both drivers write it last) | §12.1.7.1 | matched; now a literal in `test_rp2350_soc.c` |
+| The divisor arithmetic: 125 MHz at 115200 = IBRD 67, FBRD 52; divisors latch on the LCR_H write after them (both drivers write it last) | §12.1.7.1 | matched; a literal in `test_rp2350_soc.c` |
 | IMAGE_DEF: `0xFFFFDED3`, IMAGE_TYPE `0x42` size 1, flags EXE `0x1`, Secure `0x20`, Arm `0x000`, RP2350 `0x1000`; LAST `0x1FF`; link 0; `0xAB123579`; within the first 4 KiB | §5.9.1 table 487; §5.9.3.1 tables 492-493; §5.1.12 | matched |
 | Boot ROM: lookup pointer halfword at `0x16`; code `c1 \| c2 << 8`; `IF` `EX` `RE` `RP` `FC` `CX` and their signatures; sector 4096, page 256, erase `20h` | §5.4.1 table 464; §5.4.8.3-.11 | matched |
 | I2C0 `0x40090000`; IC_CON, IC_TAR, IC_DATA_CMD (CMD 8, STOP 9, RESTART 10), FS_SCL_HCNT/LCNT, RAW_INTR_STAT (TX_ABRT 6, STOP_DET 9), the CLR_ registers, ENABLE (ABORT 1), STATUS, TX_ABRT_SOURCE, ENABLE_STATUS, FS_SPKLEN; RESETS I2C0 bit 4; GPIO4/5 F3 I2C0 | §12.2.17 tables 1108-1146; §7.5.3 table 566; §9.4 table 677 | read for row `rp2350` |
 | The SCL counts: LCNT > SPKLEN+7, HCNT > SPKLEN+5, low LCNT+1 and high HCNT+SPKLEN+7 cycles; fast mode 1300 ns low, 600 ns high; spikes 50 ns, SPKLEN at least 1 | §12.2.14.1, figure 94; §12.2.14.2.1; §12.2.11 | read for row `rp2350`; literals in `test_rp2350_soc.c` |
 | Pico 2 W pins: GPIO23 radio power, 24 SPI data/IRQ, 25 SPI CS, 29 SPI CLK/ADC3; GPIO26-28 ADC-capable | [DS] §2.1 | matched |
 
-**Not in the datasheets.** Slice 4 looked each up in pico-sdk tag 2.1.1
+**Not in the datasheets.** Each is looked up in pico-sdk tag 2.1.1
 (`bddd20f928ce`, listed in [`../reference/`](../reference/README.md)):
 
 | Value | Source | Status |
@@ -329,18 +339,16 @@ is read on the bench before the first flash write.
 ## What is not verified
 
 Nothing here has run on the board, the I2C bus included. The part's JEDEC id (the flash size above)
-and the console wiring stay open until a lane with the board settles them.
+and the console wiring stay open until a bench run settles them.
 
-**The converter (`hal_adc.c`).** Its registers were written from pico-sdk
+**The converter (`hal_adc.c`).** Its register names are pico-sdk
 2.1.1's `hardware_regs` names (`adc.h`, `resets.h`, `clocks.h`,
-`addressmap.h`); #496 matched each against the copied [RP-DS] release 8
-tables, and none differed, so none was corrected and no `TODO(datasheet)` is
-left in `soc_regs.h`:
+`addressmap.h`) and match the copied [RP-DS] release 8 tables:
 
 | Value | Section | Status |
 |---|---|---|
 | ADC base `0x400A0000`; CS `+0x0` (EN 0, START_ONCE 2, READY 8, ERR 9, AINSEL 15:12), RESULT `+0x4` (11:0), FCS `+0x8`, DIV `+0x10` | §2.2 table 13; §12.4.7 tables 1173-1175 | matched |
-| RESETS ADC bit 0 | §7.5.3 table 567 (the source cited 566, the register list; corrected in the comment) | matched |
+| RESETS ADC bit 0 | §7.5.3 table 567 | matched |
 | CLK_ADC_CTRL `+0x6C` (ENABLE 11, AUXSRC 7:5, clksrc_pll_usb 0), CLK_ADC_DIV `+0x70` (INT 19:16) | §8.1.7 tables 603-604 | matched |
 | RESETS PLL_USB bit 15 | §7.5.3 table 567 | matched |
 | PLL_USB `0x40058000`; CS `+0x0` (LOCK 31, REFDIV 5:0), PWR `+0x4` (PD 0, POSTDIVPD 3, VCOPD 5), FBDIV_INT `+0x8` (11:0), PRIM `+0xC` (POSTDIV1 18:16, POSTDIV2 14:12) | §2.2 table 13; §8.6.5 tables 668-672 | matched |

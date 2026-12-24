@@ -60,13 +60,10 @@ func TestConcurrentCallsDoNotConsumeEachOthersReplies(t *testing.T) {
 	// What this pins is which reply a caller gets, not how fast: a crossed
 	// reply fails at once (the fake link answers EOF once its buffer is
 	// drained, and -race reports the unsynchronised access), so it needs no
-	// deadline to surface. linkTimeout is wall clock started once the wire is
-	// held, and on a loaded -race runner the holder of the wire can be
-	// descheduled mid-AttestCert for longer than 50ms: that tripped this test
-	// with "context deadline exceeded" while every reply was its own.
+	// deadline to surface. testConfig's deadline is linkTimeout, one a
+	// descheduled holder of the wire on a loaded -race runner cannot reach.
 	// Deadlines are pinned by the RequestTimeout tests below.
 	config := testConfig()
-	config.RequestTimeout = 30 * time.Second
 	b, err := NewBackend(context.Background(), config, newTestDevice(link))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, b.Close()) })
@@ -137,6 +134,112 @@ func TestConcurrentCallsDoNotConsumeEachOthersReplies(t *testing.T) {
 // thing RequestTimeout is supposed to bound, takes no time at all. A backend
 // that started the deadline before Lock would fail every queued caller; this
 // asserts every one still succeeds.
+// TestBothRegistrationNamesShareOneWire is the migration case: one device in
+// both the "tfw" and the "avr" configuration entry, so AutoInitialize calls
+// both factories on the same *tfw.Device. The two providers it gets back are
+// one conversation, and must hold one lock: two private locks would let a call
+// through one name consume a reply to a call through the other, or interleave
+// the pages of two alias certificates.
+func TestBothRegistrationNamesShareOneWire(t *testing.T) {
+	device := newAliasDevice(t)
+	nonce := bytes.Repeat([]byte{0x5A}, tfw.AliasNonceLen)
+	certificate := device.mint(t, nonce)
+
+	point, _ := testPoint(t)
+	link := secureElementLink().
+		answer(tfw.CmdSysInfo, sysInfoPayload(90*time.Second, 512, tfw.ResetPowerOn)).
+		answer(tfw.CmdProvPubKey, point).
+		answerAttestCertRepeating(certificate)
+
+	// As in TestConcurrentCallsDoNotConsumeEachOthersReplies, a crossed reply
+	// fails at once, and testConfig's linkTimeout keeps a descheduled holder of
+	// the wire on a loaded -race runner from reading as one.
+	config := testConfig()
+	shared := newTestDevice(link)
+	entry := map[string]interface{}{ConfigKeyDevice: shared, ConfigKeyConfig: config}
+
+	current, err := NewKeyProvider(entry)
+	require.NoError(t, err)
+	legacy, err := NewLegacyKeyProvider(entry)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, current.Close())
+		require.NoError(t, legacy.Close())
+		wiresMu.Lock()
+		defer wiresMu.Unlock()
+		assert.NotContains(t, wires, shared, "the last Close must let go of the device's lock")
+	})
+	require.Same(t, current.(*Backend).wire, legacy.(*Backend).wire,
+		"two names for one device must hold one lock")
+
+	attrs := &types.KeyAttributes{CN: DefaultKeyCN}
+	var calls []func() error
+	for _, provider := range []*Backend{current.(*Backend), legacy.(*Backend)} {
+		b := provider
+		calls = append(calls,
+			func() error {
+				health, err := b.Health(context.Background())
+				if err == nil && health.FreeRAM != 512 {
+					return &testMismatch{what: "free ram"}
+				}
+				return err
+			},
+			func() error {
+				_, err := b.GetKey(context.Background(), attrs)
+				return err
+			},
+			func() error {
+				result, err := b.AttestKey(context.Background(), attrs, nonce)
+				if err == nil && !bytes.Equal(result.(*Attestation).CertificateDER, certificate) {
+					return &testMismatch{what: "alias certificate"}
+				}
+				return err
+			},
+		)
+	}
+
+	const rounds = 12
+	errs := make(chan error, len(calls)*rounds)
+	var wg sync.WaitGroup
+	for _, call := range calls {
+		for round := 0; round < rounds; round++ {
+			wg.Add(1)
+			go func(run func() error) {
+				defer wg.Done()
+				errs <- run()
+			}(call)
+		}
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err, "a call through one name was answered with a reply meant for the other")
+	}
+}
+
+// Closing one of two backends on a device leaves the other's lock in place,
+// and closing a backend twice gives its share back once.
+func TestClosingOneBackendKeepsTheSharedWire(t *testing.T) {
+	shared := newTestDevice(secureElementLink())
+	a, err := NewBackend(context.Background(), testConfig(), shared)
+	require.NoError(t, err)
+	b, err := NewBackend(context.Background(), testConfig(), shared)
+	require.NoError(t, err)
+	require.Same(t, a.wire, b.wire)
+
+	require.NoError(t, a.Close())
+	require.NoError(t, a.Close())
+	c, err := NewBackend(context.Background(), testConfig(), shared)
+	require.NoError(t, err)
+	assert.Same(t, b.wire, c.wire, "a second Close must not drop the lock b still holds")
+
+	require.NoError(t, b.Close())
+	require.NoError(t, c.Close())
+	wiresMu.Lock()
+	defer wiresMu.Unlock()
+	assert.NotContains(t, wires, shared)
+}
+
 func TestRequestTimeoutExcludesQueueing(t *testing.T) {
 	const (
 		callers        = 16

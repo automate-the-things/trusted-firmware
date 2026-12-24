@@ -24,6 +24,16 @@ typedef struct tfw_alias_parts {
     const uint8_t *nonce;    /* TFW_ALIAS_NONCE_LEN -- 32, not the frame's 16 */
     const uint8_t *ueid;     /* TFW_ATTEST_ID_LEN    */
     const uint8_t *fw_hash;  /* TFW_SHA256_LEN, 273's value: tfw_attest_measurement */
+    /* Version 3's layers and root (#1555, the claims-layout ADR), read by
+     * alias_tmpl_v3.c only. layer_fw is the "fw" file's hash, the firmware
+     * measurement (tfw_attest_fw_hash); layer_app the "app" file's, the
+     * application's evidence or 32 zero bytes, which the template of an image
+     * that links no application never reads (its layer set is the image's,
+     * alias_tmpl_v3.h or alias_tmpl_v3_app.h); hwmodel TFW_ALIAS_HWMODEL_LEN
+     * bytes (tfw_alias_hwmodel). oemid is the constant PEN, not a part. */
+    const uint8_t *layer_fw;
+    const uint8_t *layer_app;
+    const uint8_t *hwmodel;
     const uint8_t *pubkey;   /* TFW_ALIAS_POINT_LEN, X||Y */
     const uint8_t *sig;      /* TFW_SIG_LEN, raw r||s     */
     /* The root the subject key and the signature come from: tfw_crypto_tier()
@@ -101,5 +111,25 @@ void        tfw_alias_reset_state(void);   /* test seam */
  */
 tfw_status_t tfw_alias_measurement_for(const uint8_t *b,
                                        uint8_t out[TFW_SHA256_LEN]);
+
+/*
+ * Version 3's counterpart for ATTEST_CSR: points p's layer_fw, layer_app and
+ * hwmodel at the values the certificate last minted for the nonce b carried,
+ * kept from that mint, and refuses exactly as tfw_alias_measurement_for does.
+ * An image on version 1 or 2 keeps no layers, and gets the three NULL.
+ */
+tfw_status_t tfw_alias_layers_for(const uint8_t *b, tfw_alias_parts_t *p);
+
+/*
+ * The hwmodel claim (259) of a root of this tier on this board: one value
+ * per board and root (ADR decision 3), the go-xkms EAT profile's 3 bytes
+ * (docs/dice-device-identity/eat-profile.md section 3): bytes 0 and 1 the
+ * board's TFW_HWMODEL_BOARD, unsigned 16-bit big-endian, and byte 2 the tier.
+ * The board number is the profile's, not TFW_BOARD_ID; a version 3 image
+ * whose board has none does not build (alias_tmpl_v3.c). The tier is the
+ * root's whether or not the profile lists it for the board.
+ */
+#define TFW_ALIAS_HWMODEL_LEN 3u
+void tfw_alias_hwmodel(tfw_crypto_tier_t tier, uint8_t out[TFW_ALIAS_HWMODEL_LEN]);
 
 #endif /* TFW_CAPS_ALIAS_H */

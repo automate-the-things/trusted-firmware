@@ -13,7 +13,7 @@
  *   LPUART7  the byte link, the M7 console on port 2 of the FRDM-IMX95-PRO;
  *            base and NVIC line confirmed (below)
  *   GPIO1-5  RGPIO banks; their addresses are in soc_calc.c, which the host
- *            tests link; bases confirmed (docs/multi-arch/imx95-design.md
+ *            tests link; bases confirmed (docs/imx95/engineering.md
  *            section 9.4.1, the board read: gpio@47400000, gpio@43810000,
  *            gpio@43820000, gpio@43840000, gpio@43850000)
  *   WDOG5    the watchdog the System Manager configuration gives the M7
@@ -69,7 +69,7 @@ _Static_assert(TFW_IMX95_LPUART7_BASE == 0x42690000u && TFW_IMX95_LPUART7_IRQ ==
 /* ---- WDOG5, a WDOG32 */
 /* TO CONFIRM: the stock image's device tree has no node at 0x424B0000 (its
  * only watchdog is 0x42490000), so the board read neither confirms nor
- * refutes WDOG5 here (docs/multi-arch/imx95-design.md section 9.4.1;
+ * refutes WDOG5 here (docs/imx95/engineering.md section 9.4.1;
  * docs/plans/1440.md slice 9). */
 #define TFW_IMX95_WDOG5_BASE  0x424B0000u
 #define TFW_IMX95_WDOG_CS     TFW_CM_REG(TFW_IMX95_WDOG5_BASE + 0x0u)

@@ -211,8 +211,14 @@ class TestEsp32QemuParts(unittest.TestCase):
     def test_no_selector_runs_every_part(self):
         _, parts = self.h.split_parts(["q.py", "out", "esp32", "wc", "se"])
         self.assertIsNone(parts)
-        self.assertEqual(self.h.parts_to_run(None, "esp32", None), {"ota", "gate", "prov"})
-        self.assertEqual(set(self.h.PARTS), {"ota", "gate", "prov"})
+        every = {"ota", "ota-rounds", "ota-confirm", "gate", "prov"}
+        self.assertEqual(self.h.parts_to_run(None, "esp32", None), every)
+        self.assertEqual(set(self.h.PARTS), every)
+
+    def test_each_round_runs_in_one_ota_part(self):
+        names = [n for n, _ in self.h.ROUNDS]
+        self.assertEqual(names, ["unauthorized", "rollback", "confirmed", "forged"])
+        self.assertEqual({p for _, p in self.h.ROUNDS}, set(self.h.OTA_PARTS) - {"ota"})
 
     def test_named_parts_run_alone(self):
         self.assertEqual(self.h.parts_to_run({"gate"}, "esp32", None), {"gate"})
@@ -230,7 +236,7 @@ class TestEsp32QemuMainParts(unittest.TestCase):
     steps stubbed. With no --part every step runs, provisioning last; the
     ota part's own locals (its partition table) cannot reach the selection."""
 
-    STEPS = ("boots", "gate", "ota_session", "provisioning")
+    STEPS = ("boots", "gate", "ota_session", "stage_release_1", "ota_rounds", "provisioning")
 
     @classmethod
     def setUpClass(cls):
@@ -279,11 +285,16 @@ class TestEsp32QemuMainParts(unittest.TestCase):
 
     def test_no_part_runs_every_step_provisioning_last(self):
         ran, last = self.run_main(None)
-        self.assertEqual(ran, ["boots", "gate", "ota_session", "provisioning"])
+        self.assertEqual(ran, ["boots", "gate", "ota_session", "ota_rounds", "provisioning"])
         self.assertEqual(last, "green")
 
     def test_each_part_runs_its_steps_alone(self):
+        rounds = ["boots", "stage_release_1", "ota_rounds"]
         for asked, want in (({"ota"}, ["boots", "ota_session"]),
+                            ({"ota-rounds"}, rounds),
+                            ({"ota-confirm"}, rounds),
+                            ({"ota-rounds", "ota-confirm"}, rounds),
+                            ({"ota", "ota-confirm"}, ["boots", "ota_session", "ota_rounds"]),
                             ({"gate"}, ["gate"]),
                             ({"prov"}, ["provisioning"]),
                             ({"ota", "prov"}, ["boots", "ota_session", "provisioning"])):

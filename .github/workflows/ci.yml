@@ -1,4 +1,13 @@
-# ci-template: v1.86.0 — canonical CI for all first-party Go repos.
+# ci-template: v1.86.1 — canonical CI for all first-party Go repos.
+# v1.86.1 (owner order 12-11, ruling 1959): one repository variable,
+# CI_RUNNER_POOL, chooses where every movable job runs, with no workflow
+# change: `hosted`, `self-hosted` or `balanced` (overflow both ways; a
+# hosted backlog at CI_HOSTED_SHARE with the self-hosted pools under
+# CI_SELF_HOSTED_BIGDISK and CI_SELF_HOSTED_BIGDISK_DOCKER now goes
+# self-hosted, which v1.86.0 forbade). Any other value fails preflight, and
+# under `balanced` so does a cap or share that is unset, 0 or not a whole
+# number (no default of 150, no silent hosted run). Only `Balanced runner
+# pool (ruling 1137)` changes. testdata/runner-select-tests.py T, V, C, W.
 # v1.86.0 (owner ruling 1926: ONE template update with every optimisation,
 # rolled out once; rulings 1906, 1910, 1914). Scoped pull-request CI, safe by
 # construction, under the merge queue only: the merge_group run, a push to
@@ -651,7 +660,6 @@
 # customized: Lint Gates runs this repository's make lint-gates in the toolchain image.
 # customized: the Releasability (private patterns) step reads the RELEASABILITY_PATTERNS secret.
 # customized: pull_request also fires on ready_for_review (#376).
-# customized: v1.56's "SPEC and ROADMAP agree" step is not adopted yet: docs/SPEC.md's maintenance row status `standing` fails scripts/spec-roadmap-check.py; it adopts after a docs PR makes the check pass on main.
 # customized: the Row job's if: adds the schedule clause every job that needs preflight carries here (a no-op on pull_request).
 # customized: the Signatures job stays in ci.yml (no signatures.yml in this repository yet).
 # customized: no publish-images job yet: it waits on the release runner, RELEASE_RUNNER and an owner ruling (#615 slice 2).
@@ -958,42 +966,13 @@
 # lint-gates job runs `make lint-gates` without `-k`, so the first failing gate
 # ends the step and reports at once; the gates after it run on the next push.
 # v1.29.0 (ruling 220(5) and 221(4), 2026-10-27; handbook #474):
-# the Alpine package index checksum joins the integration image's tag hash,
-# through a "Read the Alpine package index" step (scripts/apk-index-sum.sh)
-# before "Name the integration image". NOT ADOPTED HERE (CUSTOMIZE): this
-# repository's `integration` stage is `FROM base`, a Debian image, so there is
-# no Alpine index in the integration image to hash, and the script has no
-# global ARG default for the GO_IMAGE of the tools and modules stages (it
-# would fail the step and need APK_BASE_IMAGES, which is a value to decide).
-# The step, the script, the Makefile's APK_INDEX_SUM and the Dockerfile's ARG
-# and `apk upgrade --no-cache` are left out together until the owner rules.
-# v1.28.0 (ruling 219(3), 2026-10-26; adopted here under ruling
-# 220(3)): `make deps-check` joins the PR tier as a lint-class gate. Its step
-# runs on every event, as `make lint` does, so a module behind its dependency
-# floor fails the PR, not main after the merge. The step keeps
-# IN_IMAGE_NETWORK=bridge for the module proxy and runs in seconds; it stays
-# on the full tier too. The image job is already `pr` in CI Gate, so no needs
-# or results line changes. A repository adopts v1.28 as a CI-file PR; none
-# hand-patches its ci.yml ahead of it.
-# v1.27.0 (Company Agent m1192 (6), item 27; adopted here under ruling 211):
-# a new `lint-gates` job runs a repository's `make -k lint-gates` in parallel
-# with the image job's `make lint`. It runs only when the Makefile or a tracked
-# *.mk defines the target; this repository defines none, so it prints OK and
-# passes. It skips on a draft, is `pr` in CI Gate's needs and results check.
-# v1.26.2 (m1167 (5), ruling 145): the main concurrency group is
-# `main-{event}-{sha}`; this supersedes this file's v1.25.1 local form
-# (Software DS-3465) and v1.25's `main-{event}` group.
-# v1.26.1 (m1128 (9)): a docs-only PR runs `make releasability`.
-# v1.26 (m804 item 3, ruling 137): a draft PR runs no CI. Every job but CI Gate
-# skips on a draft and CI Gate fails on one; there is no edited or
-# ready_for_review trigger.
-# v1.25.4: `pull_request` types are [opened, synchronize, reopened].
-# v1.25.3 and v1.25.2 (the image lock, IT_LEASE_ID and reap-stale-ci-stacks.sh
-# v4 and v5) are adopted (ruling 211) on this file's v1.23 lease step; the
-# v1.25.1 rebuild-once text is not in this file, so a missing image still
-# takes no lease.
-# v1.25 (Company Agent m857, 2026-10-20): main has one concurrency group per
-# event, so a newer push to main cancels the older in-progress main push run.
+# the Alpine index sum joins the integration image's tag hash. NOT ADOPTED
+# HERE (CUSTOMIZE): our `integration` stage is `FROM base` (Debian), with no
+# Alpine index to hash; left out until the owner rules. Older notes here:
+# v1.28.0 deps-check in the PR tier; v1.27.0 the lint-gates job; v1.26.2 main
+# concurrency `main-{event}-{sha}`; v1.26.1 docs-only runs releasability;
+# v1.26 a draft PR runs no CI; v1.25.2-v1.25.4 adopted (ruling 211) on the
+# v1.23 lease step.
 # v1.34.1 (2026-11-08, Tenant Agent m2226 item 2, ruling 377): one change.
 # GO_BUILD_PROXY is <DEVCACHE_GOPROXY>|https://proxy.golang.org, with no
 # trailing `direct`: the handbook allows no direct fetch anywhere
@@ -2192,10 +2171,10 @@ jobs:
       # are repository variables set by the Infra Department, plain decimal
       # integers: HS = vars.CI_HOSTED_SHARE (this repository's share of the
       # account's hosted runners, 150 to 300; unset, 0 or not a whole number
-      # gives a ::warning and HS=150, v1.86.0), C1 =
+      # fails preflight under `balanced`, v1.86.1), C1 =
       # vars.CI_SELF_HOSTED_BIGDISK and C2 = vars.CI_SELF_HOSTED_BIGDISK_DOCKER
-      # (the units of each label; either unset, 0 or not a whole number: the
-      # hosted default with a ::warning). Hosted use is H/HS; self-hosted use
+      # (the units of each label; either unset, 0 or not a whole number
+      # fails preflight under `balanced`). Hosted use is H/HS; self-hosted use
       # is the larger of S1/C1 and S2/C2. Then:
       #   - both below their limit: hosted (v1.85.2; the v1.54 comparison of
       #     use, a tie self-hosted, is gone);
@@ -2216,8 +2195,8 @@ jobs:
       # v1.86.0 (owner, 12-10): a hosted backlog (a hosted job of this
       # repository queued past OW at its share) with no self-hosted backlog
       # keeps the run hosted: GitHub raises the hosted limit only while
-      # hosted jobs wait. Only a self-hosted backlog moves a run between
-      # pools, and only to hosted. Every self-hosted pool carries the
+      # hosted jobs wait (v1.86.1 replaces this: under `balanced` a backlog
+      # moves a run both ways). Every self-hosted pool carries the
       # merge-queue label (the Infra Department's runners), so the queue
       # label appended below always names a pair some runner has.
       # v1.86.1 (owner order 12-11, ruling 1959): the repository variable
@@ -2231,7 +2210,7 @@ jobs:
       # unset included, fails preflight with an ::error::; under `balanced`
       # so does a cap or share that is unset, 0 or not a whole number. A
       # fork's pull request and an event the self-hosted runners refuse run
-      # hosted under every value; a job pinned in its runs-on keeps its pin.
+      # hosted under every valid value; a job pinned in its runs-on keeps its pin.
       # It outputs `runner` and `runner_docker` as runs-on JSON:
       # `"ubuntu-latest"`, or `["self-hosted","linux","x64","bigdisk"]` and
       # `["self-hosted","linux","x64","bigdisk-docker"]`. A count it cannot
@@ -3510,8 +3489,9 @@ jobs:
       # the DICE partition and core (src/tz/), the sources it links
       # (src/caps/, src/core/), the crypto the link-map check keeps out
       # (src/crypto/), include/tfw/, the Cortex-M make files, the DK's board
-      # profile (TFM_PLATFORM), the TF-M scripts, the toolchain image's inputs
-      # and the workflow. A push, schedule or dispatch leaves it false: the job
+      # profile (TFM_PLATFORM), the TF-M scripts, the QEMU wire run's inputs
+      # (tfwctl, mk/go.mk, mk/firmware.mk, the cortex-m wire test and its
+      # qmp_pty.py), the toolchain image's inputs and the workflow. A push, schedule or dispatch leaves it false: the job
       # runs on schedule and dispatch whatever it says.
       - name: Does any changed file feed the TF-M secure build?
         id: tfm
@@ -3520,7 +3500,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EVENT: ${{ github.event_name }}
-          TFM_PATHS: '^(src/tz/|src/caps/|src/core/|src/crypto/|include/tfw/|mk/arch/cortex-m|boards/stm32h573i-dk/|scripts/(tfm-[a-z-]+|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|scripts/test_tfm_(measure|qemu_run)\.py$|test/tfm/|mk/host\.mk$|docker/packages\.txt$|build/docker/devcontainer/|\.github/workflows/ci\.yml$)'
+          TFM_PATHS: '^(src/tz/|src/caps/|src/core/|src/crypto/|include/tfw/|mk/arch/cortex-m|boards/stm32h573i-dk/|boards/mps2-an505/|scripts/(tfm-[a-z-]+|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|scripts/test_tfm_(measure|qemu_run)\.py$|test/tfm/|test/integration/cortex-m/(qemu_tfm_wire_test\.sh|qmp_pty\.py)$|scripts/test_qemu_tfm_wire_args\.py$|mk/(host|go|firmware)\.mk$|sdk/go/cmd/tfwctl/|docker/packages\.txt$|build/docker/devcontainer/|\.github/workflows/ci\.yml$)'
         run: |
           tfm=false
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
@@ -3550,7 +3530,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}  # #1348: merge_group diffs as a PR
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           EVENT: ${{ github.event_name }}
-          OPTEE_PATHS: '^(optee/|mk/optee\.mk$|docs/optee-trustzone/|scripts/optee_run\.py$|mk/docker\.mk$|build/docker/devcontainer/Dockerfile$|docker/packages\.txt$|scripts/(tool-pins|in-toolchain-image|ci-registry-login|ensure-image)\.sh$|\.github/workflows/ci\.yml$)'
+          OPTEE_PATHS: '^(optee/|mk/optee\.mk$|docs/optee-trustzone/|scripts/optee_run\.py$|mk/docker\.mk$|build/docker/devcontainer/Dockerfile$|docker/packages\.txt$|scripts/(tool-pins|in-toolchain-image|ci-registry-login|ensure-image|optee-stack-build)\.sh$|\.github/workflows/ci\.yml$)'
         run: |
           optee=false
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = merge_group ]; then
@@ -4919,6 +4899,14 @@ jobs:
           name: ${{ needs.toolchain.outputs.artifact }}
           path: ${{ runner.temp }}/handoff-toolchain
 
+      # v1.56 (2026-11-22, the Tenant Agent's 12:47Z order): the SPEC/ROADMAP
+      # agreement check (handbook roadmap.md §2a), from the checkout, with no
+      # token and no network. Every feature in docs/SPEC.md's `## Features`
+      # table sits in the ROADMAP.md section its status names, and ROADMAP.md
+      # names no other. It runs on every event, a docs-only PR included.
+      - name: SPEC and ROADMAP agree (roadmap.md §2a)
+        run: python3 -I scripts/spec-roadmap-check.py
+
       # v1.80 (trusted-firmware): the registry cache first, as cortex-m and
       # lint-gates: a hit names TOOLCHAIN_IMAGE and the build step below does
       # not run, so a hosted leg no longer builds the toolchain image (about
@@ -5572,12 +5560,21 @@ jobs:
           IN_IMAGE_CACHE_SAVE: '1'
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" scripts/tfm-qemu-smoke.sh
 
+      # #608 slice 9e: the wire suite on our non-secure image; see the script.
+      - name: Wire suite on our non-secure image, QEMU mps2-an521 (tfm-qemu, toolchain image)
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+          IN_IMAGE_CACHE: ${{ runner.temp }}/tfm-work:/var/tmp/tfm-work
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" scripts/tfm-qemu-wire-ci.sh
+
       # A red build names its log: tfm-build.sh writes them to TFM_WORK/logs
-      # (TFM_WORK/an521/logs for the an521 tree and the smoke image).
+      # (TFM_WORK/an521/logs for the an521 tree and the smoke image),
+      # and the wire run's QEMU log sits beside our non-secure image.
       - name: Show the TF-M build logs
         if: ${{ failure() }}
         run: |
-          for f in "$RUNNER_TEMP/tfm-work"/logs/*.log "$RUNNER_TEMP/tfm-work"/an521/logs/*.log; do
+          for f in "$RUNNER_TEMP/tfm-work"/logs/*.log "$RUNNER_TEMP/tfm-work"/an521/logs/*.log "$RUNNER_TEMP/tfm-work"/an521/tfw-ns/*.log; do
             [ -f "$f" ] || continue
             echo "::group::$f (last 80 lines)"
             tail -n 80 "$f"
@@ -5786,8 +5783,9 @@ jobs:
     # part of qemu_test.py each (--part, through ESP_QEMU_PART), each building
     # only the images its part boots; their union is the whole of `make
     # esp32-qemu-test` (scripts/test_esp32_mk.py Esp32QemuJobLegs holds it).
-    # ota: boots 1-3, the OTA session and rounds; gate: secure boot v2 and the
-    # gate's refusals, the example application; prov: the provisioning image.
+    # ota: boots 1-3, the OTA session; ota-rounds, ota-confirm: the OTA rounds
+    # (#1621: esp32 ota took 27 min); gate: secure boot v2 and the gate's
+    # refusals, the example application; prov: the provisioning image.
     # CI Gate reads the matrix as one result: any failed leg fails it.
     strategy:
       fail-fast: false
@@ -5796,11 +5794,19 @@ jobs:
           - target: esp32c3
             part: ota
           - target: esp32c3
+            part: ota-rounds
+          - target: esp32c3
+            part: ota-confirm
+          - target: esp32c3
             part: gate
           - target: esp32c3
             part: prov
           - target: esp32
             part: ota
+          - target: esp32
+            part: ota-rounds
+          - target: esp32
+            part: ota-confirm
           - target: esp32
             part: gate
     env:
@@ -5911,9 +5917,9 @@ jobs:
     # esp32-build job ahead of esp32-qemu-test): the OP-TEE stack (the
     # fetched release, its toolchains and the built stack) is built and
     # cached here, ahead of the optee job, so the test job always starts
-    # from a warm cache. On a hit this job only looks the key up and passes
-    # in minutes; on a miss it builds the stack cold and actions/cache's post
-    # step saves it. It runs under the optee job's own needs and if.
+    # from a warm cache. On a miss it builds the stack cold and actions/cache's
+    # post step saves it. #1594: it runs optee-qemu, this commit's TAs, once a
+    # run for the legs (artifact optee-qemu). It runs under the optee job's if.
     name: OP-TEE stack [optee-tools, optee-qemu]
     # v1.80 (trusted-firmware, PR pipeline target 30 min): it builds or
     # reuses its own image, so it needs preflight, not the image job, and
@@ -6039,34 +6045,42 @@ jobs:
           echo "host cache: enabled=$enabled hit=$hit ${dir:+dir=$dir}"
           { echo "enabled=$enabled"; echo "hit=$hit"; echo "dir=$dir"; } >> "$GITHUB_OUTPUT"
 
-      # lookup-only: a hit downloads nothing, since the optee job restores
-      # the stack itself; a miss leaves the post step to save the build. With
-      # a host cache that lacks the stack (v1.36) the step restores it, for
-      # the keep step below; a host hit skips it.
+      # A hit restores the stack for optee-qemu (#1594; a host hit skips
+      # this); a miss leaves the post step to save the build.
       - name: Look up the OP-TEE stack
         id: cache
         if: ${{ steps.host.outputs.hit != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '45'
         with:
           path: ${{ runner.temp }}/optee-cache
           key: optee-${{ steps.pin.outputs.key }}
-          lookup-only: ${{ steps.host.outputs.enabled != 'true' }}
 
       - name: Log in to the forge registry
-        if: ${{ steps.host.outputs.hit != 'true' && steps.cache.outputs.cache-hit != 'true' }}
         run: scripts/ci-registry-login.sh
 
-      # On a miss only: scripts/optee-stack-build.sh reuses or builds the
-      # optee image and builds the stack in one container into the empty
-      # cache dir, which it copies back out for the post step to save.
-      - name: make optee-tools, optee-qemu (optee image)
-        if: ${{ steps.host.outputs.hit != 'true' && steps.cache.outputs.cache-hit != 'true' }}
+      # scripts/optee-stack-build.sh reuses or builds the optee image and, in
+      # one container, builds the stack (warm: only the TAs) and packs the
+      # rebuilt rootfs; only a miss copies the stack back out for the save.
+      - name: make optee-tools, optee-qemu, optee-qemu-pack (optee image)
         env:
+          OPTEE_STACK_SAVE: ${{ steps.host.outputs.hit != 'true' && steps.cache.outputs.cache-hit != 'true' && '1' || '0' }}
+          OPTEE_DIR: ${{ steps.host.outputs.hit == 'true' && steps.host.outputs.dir || format('{0}/optee-cache', runner.temp) }}
           # Tenant CI speed order 12-11: on github.com ensure-image.sh takes
           # main's build of this content hash from ghcr.io (packages: read)
           # before it builds; a miss builds, as before.
           GHCR_TOKEN: ${{ github.server_url == 'https://github.com' && secrets.GITHUB_TOKEN || '' }}
-        run: scripts/optee-stack-build.sh "$RUNNER_TEMP/optee-cache"
+        run: scripts/optee-stack-build.sh "$OPTEE_DIR" "$RUNNER_TEMP/optee-qemu.tar"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: optee-qemu
+          path: ${{ runner.temp }}/optee-qemu.tar
+          retention-days: 30
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
 
       # Host-local OP-TEE cache (v1.36): a copy renamed into place, so a
       # concurrent job either sees the whole stack or none; the loser of a
@@ -6129,11 +6143,8 @@ jobs:
     # and this job restores it. On ubuntu-latest (DS-7400) both jobs share the
     # repository's Actions cache.
     runs-on: ${{ github.server_url == 'https://github.com' && fromJSON(needs.preflight.outputs.runner_docker) || 'bigdisk' }}   # the preflight runner selection, as integration
-    # CUSTOMIZE: run 70765 on a cold cache: setup and image 2 min,
-    # integration-test-optee 26. Warm, the restore and the copy into the
-    # container add about what the save (over 2) and the copy out (13) took,
-    # and optee-qemu rebuilds only the TA: 2 + 2 + 13 + 26 = 43 warm, so
-    # about twice that, 90.
+    # CUSTOMIZE: run 70765: setup and image 2 min, the restore 2, the copy into
+    # the container 13, the tests 26: 43, so about twice that, 90.
     timeout-minutes: 90
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
@@ -6312,21 +6323,23 @@ jobs:
           make docker-image-optee ${bp:+"$bp"}
           echo "OPTEE_IMAGE=$(make -s optee-image)" >> "$GITHUB_ENV"
 
-      # One container, so the cache is copied in once (IN_IMAGE_CACHE in
-      # in-toolchain-image.sh) and never back out. optee-qemu runs every time:
-      # integration-test-optee builds only when the cache holds no build, and
-      # a restored build holds the TA of the commit that saved it, not this
-      # one's. The network is kept for any fetch optee-qemu's prerequisites
-      # make.
-      # Ruling 1906: each leg runs its own targets (matrix.targets) with its
-      # OPTEE_XTEST_LEG; the leg's guest runs only its group of xtest cases.
-      - name: make optee-qemu, the leg's targets (optee image)
+      # #1594: optee-stack's optee-qemu-pack, this commit's rootfs.
+      - name: Download the run's optee-qemu build
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: optee-qemu
+
+      # One container; the cache is copied in once (IN_IMAGE_CACHE) and never
+      # back out. A restored build holds the TAs of the commit that saved it:
+      # optee-qemu-unpack puts this commit's, built once by optee-stack, over
+      # it, so no leg runs optee-qemu. Ruling 1906: each leg runs its targets
+      # with its OPTEE_XTEST_LEG, so its guest runs only its xtest group.
+      - name: make optee-qemu-unpack, the leg's targets (optee image)
         env:
-          IN_IMAGE_NETWORK: bridge
           # v1.36: the host's copy when this host holds the stack.
           IN_IMAGE_CACHE: ${{ steps.host.outputs.hit == 'true' && steps.host.outputs.dir || format('{0}/optee-cache', runner.temp) }}:/var/cache/tfw-optee
           IN_IMAGE_CACHE_SAVE: '0'
-        run: scripts/in-toolchain-image.sh "$OPTEE_IMAGE" "make optee-qemu OPTEE_CACHE=/var/cache/tfw-optee && make $OPTEE_TARGETS OPTEE_CACHE=/var/cache/tfw-optee OPTEE_XTEST_LEG=$OPTEE_XTEST_LEG"
+        run: scripts/in-toolchain-image.sh "$OPTEE_IMAGE" "make optee-qemu-unpack OPTEE_CACHE=/var/cache/tfw-optee OPTEE_PREBUILT=optee-qemu.tar && make $OPTEE_TARGETS OPTEE_CACHE=/var/cache/tfw-optee OPTEE_XTEST_LEG=$OPTEE_XTEST_LEG"
 
       - name: Tear down
         if: always()
@@ -6768,7 +6781,7 @@ jobs:
   # first (v1.18) and keeps its own teardown last under `if: always()`.
   # v1.23: full tier only (CI_FULL_TIER's expression). v1.41: every PR.
   integration:
-    name: Integration [integration image]
+    name: Integration [integration image, shard ${{ matrix.shard }}]
     # v1.26: never on a draft PR, ci:full or not. v1.29.3: on a schedule run,
     # only on the schedule guard's `run`. v1.30: only on `run` on every event
     # (a proven main push and a refused run skip it).
@@ -6788,10 +6801,16 @@ jobs:
     # `make integration-test-host`: the real AVR images under simavr, and
     # tfwsim against the Go SDK, the example application and the xkms adapter.
     timeout-minutes: 60       # CUSTOMIZE: ceil(1.5 x this job's 72-hour p95), ci-standard.md §12
+    # CUSTOMIZE (trusted-firmware, #1622): one leg per mk/stages.mk IT_SHARD_N
+    # (scripts/test_it_shards.py); CI Gate reads the matrix as one result.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
     env:
       CI_STACK_PREFIX: ${{ github.event.repository.name }}-ci-
       CI_CACHE_CLASS: ${{ (github.event_name == 'push' || github.event_name == 'schedule') && 'main' || github.event_name == 'merge_group' && 'mq' || 'pr' }}   # v1.85.0: merge_group is `mq`
-      IT_PROJECT: ${{ github.event.repository.name }}-ci-${{ github.run_id }}-${{ github.run_attempt }}
+      IT_PROJECT: ${{ github.event.repository.name }}-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
       # CUSTOMIZE (trusted-firmware, Company Agent m644): the image job's trust
       # classes. This job computes the same hash-tagged toolchain image name
       # from the same commit (mk/docker.mk) and builds the integration image
@@ -6802,7 +6821,7 @@ jobs:
       # this image at once on a schedule or dispatch run; each builds under its
       # own temporary tag, and docker.mk's tag to IT_IMAGE is the one write of
       # the shared name.
-      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.job }}-${{ matrix.shard }}
     permissions:            # v1.85.0: packages: read pulls main's integration image by digest
       contents: read
       packages: read
@@ -7013,7 +7032,7 @@ jobs:
             docker tag "$IT_LEASE_ID" "$IT_IMAGE"
             image_unlock
           fi
-          make integration-test IT_PROJECT="$IT_PROJECT" IT_IMAGE="$IT_IMAGE" GO_BUILD_TAGS="$GO_BUILD_TAGS"
+          make integration-test-shard-${{ matrix.shard }} IT_PROJECT="$IT_PROJECT" IT_IMAGE="$IT_IMAGE" GO_BUILD_TAGS="$GO_BUILD_TAGS"
 
       - name: Tear down
         if: always()

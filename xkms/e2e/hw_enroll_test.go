@@ -16,11 +16,13 @@
 package e2e
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -70,6 +72,13 @@ const (
 	// notSecure, and with no DeviceID given the registry takes the device's
 	// own (deviceIDFromAttestation). Unset, a soft root is refused.
 	envSoftRoot = "TFW_HW_SOFT_ROOT"
+	// envAppReference is the board's application reference as its
+	// provisioning record holds it: the hex of the 32-byte measurements claim
+	// (273) of the approved image, recorded at provisioning
+	// (docs/development/hardware-enrollment.md). The in-process registry
+	// holds it, and the board's evidence must match it; it is never read from
+	// the board being enrolled. A control plane holds its own.
+	envAppReference = "TFW_HW_APP_REFERENCE"
 )
 
 // defaultConnectWait covers a board's boot, its link coming up and its first
@@ -84,9 +93,32 @@ type enrollTarget struct {
 	// deviceID is the DeviceID key the in-process registry holds: the
 	// provisioned one, or for a soft root with none the device's own.
 	deviceID func(t *testing.T, element *diceElement) *ecdsa.PublicKey
+	// pinned is the provisioned DeviceID key the adapter anchors the alias
+	// chain on from its first attestation; nil for a soft root whose key is
+	// read on first use.
+	pinned func(t *testing.T) *ecdsa.PublicKey
+	// appReference is the approved image's application reference the
+	// registry records, from a separate factory boot or the operator's
+	// record: never from the enrolment connection.
+	appReference func(t *testing.T) []byte
 	// permitted is the relying party's policy: none by default, notSecure
 	// when the run is asked to admit a soft root.
 	permitted dice.OperationalFlags
+	// expectSoftRoot is set when the registry takes the device's own DeviceID
+	// (deviceIDFromAttestation): nothing provisioned anchors the key, so the
+	// run passes only on a software root (softRootVerdict). A soft-root run
+	// with a provisioned DeviceID admits either root: a CRYPTO=auto board
+	// whose element answers enrols on its hardware root (docs/SPEC.md #55).
+	expectSoftRoot bool
+}
+
+// rootVerdict is softRootVerdict for a target that expects a software root,
+// and nil for any other: a pinned DeviceID anchors either root.
+func (tg enrollTarget) rootVerdict(verified *deviceattest01.VerifiedAttestation) error {
+	if !tg.expectSoftRoot {
+		return nil
+	}
+	return softRootVerdict(verified)
 }
 
 // enrollTargets is the operator's board when one is named, else the
@@ -100,35 +132,60 @@ func enrollTargets(t *testing.T) []enrollTarget {
 	soft := softRootAsked(t)
 	var permitted dice.OperationalFlags
 	operatorID := operatorDeviceID
+	operatorPin := func(t *testing.T) *ecdsa.PublicKey { return operatorDeviceID(t, nil) }
+	operatorSoft := false
 	if soft {
 		permitted = softRootPermitted
 		if os.Getenv(envDeviceID) == "" {
 			operatorID = deviceIDFromAttestation
+			operatorPin = nil
+			operatorSoft = true
 		}
+	}
+	if os.Getenv(envACMEDirectory) != "" && os.Getenv(envDeviceID) == "" {
+		// The external server anchors the evidence on its own record, so
+		// the local pin is optional: version-1 evidence enrols without it.
+		// Version-2 evidence still needs one here, as the adapter anchors
+		// the raw-key alias leaf on it (docs/development/hardware-enrollment.md).
+		operatorPin = nil
 	}
 	spec := os.Getenv(envDevice)
 	if spec == "" && soft {
+		softReference := func(t *testing.T) []byte {
+			return factoryApplicationReference(t, startSoftSerial, softRootPermitted, nil)
+		}
 		return []enrollTarget{{
-			name:      "tfwsim-auto-serial",
-			transport: "serial",
-			open:      startSoftSerial,
-			deviceID:  deviceIDFromAttestation,
-			permitted: permitted,
+			name:           "tfwsim-auto-serial",
+			transport:      "serial",
+			open:           startSoftSerial,
+			deviceID:       deviceIDFromAttestation,
+			appReference:   softReference,
+			permitted:      permitted,
+			expectSoftRoot: true,
 		}, {
-			name:      "tfwsim-auto-tcp",
-			transport: "tcp",
-			open:      startSoftEthernet,
-			deviceID:  deviceIDFromAttestation,
-			permitted: permitted,
+			name:           "tfwsim-auto-tcp",
+			transport:      "tcp",
+			open:           startSoftEthernet,
+			deviceID:       deviceIDFromAttestation,
+			appReference:   softReference,
+			permitted:      permitted,
+			expectSoftRoot: true,
 		}}
 	}
 	if spec == "" {
 		simID := func(*testing.T, *diceElement) *ecdsa.PublicKey { return tfwsim.TestDeviceIDPublicKey() }
+		simPin := func(*testing.T) *ecdsa.PublicKey { return tfwsim.TestDeviceIDPublicKey() }
+		openSerial := func(t *testing.T) *tfw.Device { return tfwsim.StartElement(t) }
+		simReference := func(t *testing.T) []byte {
+			return factoryApplicationReference(t, openSerial, dice.OperationalFlags{}, tfwsim.TestDeviceIDPublicKey())
+		}
 		return []enrollTarget{{
-			name:      "tfwsim-serial",
-			transport: "serial",
-			open:      func(t *testing.T) *tfw.Device { return tfwsim.StartElement(t) },
-			deviceID:  simID,
+			name:         "tfwsim-serial",
+			transport:    "serial",
+			open:         openSerial,
+			deviceID:     simID,
+			pinned:       simPin,
+			appReference: simReference,
 		}, {
 			name:      "tfwsim-tcp",
 			transport: "tcp",
@@ -136,25 +193,116 @@ func enrollTargets(t *testing.T) []enrollTarget {
 				_, eth := tfwsim.StartElementEthernet(t)
 				return eth.Device
 			},
-			deviceID: simID,
+			deviceID:     simID,
+			pinned:       simPin,
+			appReference: simReference,
 		}}
 	}
 	if _, _, err := net.SplitHostPort(spec); err == nil {
 		return []enrollTarget{{
-			name:      "operator-tcp",
-			transport: "tcp",
-			open:      func(t *testing.T) *tfw.Device { return acceptTCPBoard(t, spec) },
-			deviceID:  operatorID,
-			permitted: permitted,
+			name:           "operator-tcp",
+			transport:      "tcp",
+			open:           func(t *testing.T) *tfw.Device { return acceptTCPBoard(t, spec) },
+			deviceID:       operatorID,
+			pinned:         operatorPin,
+			appReference:   operatorApplicationReference,
+			permitted:      permitted,
+			expectSoftRoot: operatorSoft,
 		}}
 	}
 	return []enrollTarget{{
-		name:      "operator-serial",
-		transport: "serial",
-		open:      func(t *testing.T) *tfw.Device { return openSerialBoard(t, spec) },
-		deviceID:  operatorID,
-		permitted: permitted,
+		name:           "operator-serial",
+		transport:      "serial",
+		open:           func(t *testing.T) *tfw.Device { return openSerialBoard(t, spec) },
+		deviceID:       operatorID,
+		pinned:         operatorPin,
+		appReference:   operatorApplicationReference,
+		permitted:      permitted,
+		expectSoftRoot: operatorSoft,
 	}}
+}
+
+// pin is the target's provisioned DeviceID key, nil when it has none.
+func (tg enrollTarget) pin(t *testing.T) *ecdsa.PublicKey {
+	t.Helper()
+	if tg.pinned == nil {
+		return nil
+	}
+	return tg.pinned(t)
+}
+
+// reference is the approved image's application reference the registry
+// records, supplied apart from the enrolment connection. A target that names
+// none is a configuration error, reported as one rather than a nil call.
+func (tg enrollTarget) reference(t *testing.T) ([]byte, error) {
+	t.Helper()
+	if tg.appReference == nil {
+		return nil, fmt.Errorf("configuration: enrolment target %q has no application reference for the approved image: "+
+			"set %s to the hex of its 32-byte measurement, or name a control plane with %s",
+			tg.name, envAppReference, envACMEDirectory)
+	}
+	return tg.appReference(t), nil
+}
+
+// operatorApplicationReference is the board's application reference from its
+// provisioning record (envAppReference).
+func operatorApplicationReference(t *testing.T) []byte {
+	t.Helper()
+	s := os.Getenv(envAppReference)
+	if s == "" {
+		t.Fatalf("the in-process ACME server needs the board's application reference: set %s to the "+
+			"hex of the approved image's 32-byte measurement its provisioning record holds "+
+			"(docs/development/hardware-enrollment.md), or name a control plane with %s",
+			envAppReference, envACMEDirectory)
+	}
+	ref, err := hex.DecodeString(strings.TrimSpace(s))
+	require.NoError(t, err, "%s", envAppReference)
+	require.Len(t, ref, tfw.ApplicationEvidenceLen, "%s is the 32-byte application reference", envAppReference)
+	return ref
+}
+
+// The registry's application reference is the approved image's, recorded at
+// provisioning; a candidate whose measurement is any other value is refused
+// and issued nothing, however steady its measurement stays through the run.
+func TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference(t *testing.T) {
+	deviceID := tfwsim.TestDeviceIDPublicKey()
+	open := func(t *testing.T) *tfw.Device { return tfwsim.StartElement(t) }
+	approved := factoryApplicationReference(t, open, dice.OperationalFlags{}, deviceID)
+	other := append([]byte(nil), approved...)
+	other[0] ^= 0xff
+
+	element := newDiceElementOn(t, open(t), dice.OperationalFlags{}, deviceID)
+	local := newDiceEnrollment(t, provisioningRecord(t, element.identity, deviceID, other), dice.OperationalFlags{})
+	_, err := deviceAttest(local.client, element)
+	require.Error(t, err, "a device whose image is not the approved one enrolled")
+	require.ErrorIs(t, local.verifier.Refusal(), dice.ErrApplicationEvidenceMismatch)
+	select {
+	case <-local.server.issued:
+		t.Fatal("the server issued a certificate to a device running another image")
+	default:
+	}
+}
+
+// The onboarding procedure (docs/development/hardware-enrollment.md): the
+// approved image's measurement, as tfwctl attest-cert -json prints it at the
+// factory, is the record's reference (TFW_HW_APP_REFERENCE), and a device
+// registered from that record alone, DeviceID key and reference, enrolls.
+func TestEnrollmentFromARecordCarryingTheApprovedReference(t *testing.T) {
+	deviceID := tfwsim.TestDeviceIDPublicKey()
+	open := func(t *testing.T) *tfw.Device { return tfwsim.StartElement(t) }
+	t.Setenv(envAppReference, hex.EncodeToString(factoryApplicationReference(t, open, dice.OperationalFlags{}, deviceID)))
+
+	element := newDiceElementOn(t, open(t), dice.OperationalFlags{}, deviceID)
+	local := newDiceEnrollment(t, provisioningRecord(t, element.identity, deviceID, operatorApplicationReference(t)), dice.OperationalFlags{})
+	cert, err := deviceAttest(local.client, element)
+	require.NoError(t, err)
+	require.NoError(t, local.verifier.Refusal())
+	select {
+	case issued := <-local.server.issued:
+		assert.Equal(t, issued.Raw, cert.Raw)
+	default:
+		t.Fatal("the server issued no certificate")
+	}
 }
 
 // softRootAsked reads envSoftRoot: 1 admits a soft root, unset refuses it, and
@@ -199,14 +347,29 @@ func acceptTCPBoard(t *testing.T, addr string) *tfw.Device {
 	}
 	raw, err := net.Listen("tcp", addr)
 	require.NoError(t, err, "listening on %s", addr)
+	t.Log(listeningLine(raw.Addr()))
 	ln := tfw.NewListener(raw)
 	t.Cleanup(func() { _ = ln.Close() })
 	require.NoError(t, raw.(*net.TCPListener).SetDeadline(time.Now().Add(connectWait)))
 	eth, err := ln.Accept()
 	require.NoError(t, err, "no device connected to %s within %s: check the board's network block names "+
-		"this address as its endpoint, and raise %s if it boots slowly", addr, connectWait, envConnectWait)
+		"this address as its endpoint, and raise %s if it boots slowly", raw.Addr(), connectWait, envConnectWait)
 	t.Cleanup(func() { _ = eth.Close() })
 	return eth.Device
+}
+
+// listeningPrefix starts the line a TCP run logs once it listens, the bound
+// port after it. A run that names port 0 learns the port from its own output
+// (make integration-test-boot-enrol reads it from the child's log): the run
+// writes no file.
+const listeningPrefix = "hw-enroll listening on port "
+
+// listeningLine is that line for the listener's address.
+func listeningLine(addr net.Addr) string {
+	if tcp, ok := addr.(*net.TCPAddr); ok {
+		return fmt.Sprintf("%s%d", listeningPrefix, tcp.Port)
+	}
+	return fmt.Sprintf("hw-enroll listening on %s", addr)
 }
 
 func operatorDeviceID(t *testing.T, _ *diceElement) *ecdsa.PublicKey {
@@ -229,11 +392,31 @@ func deviceIDFromAttestation(t *testing.T, element *diceElement) *ecdsa.PublicKe
 	t.Helper()
 	att, err := element.attest(deviceattest01.DICENonce("factory"))
 	require.NoError(t, err)
-	pub, ok := att.Certificate.PublicKey.(*ecdsa.PublicKey)
-	require.True(t, ok, "the soft root certified a %T", att.Certificate.PublicKey)
-	require.NoError(t, att.Certificate.CheckSignature(x509.ECDSAWithSHA256, att.Certificate.RawTBSCertificate, att.Certificate.Signature),
-		"the soft root's alias certificate does not verify under its DeviceID")
+	pub, err := deviceIDOf(att.Certificate, att.Chain)
+	require.NoError(t, err)
 	return pub
+}
+
+// deviceIDOf is the DeviceID key the alias certificate leaf verifies under.
+// The soft root's is self-signed by its DeviceID key; on the TrustZone tier
+// the subject is the per-boot alias key and the DeviceID key is the issuer's,
+// the chain's next certificate (plan 608 Q2). chain[0] is leaf's DER.
+func deviceIDOf(leaf *x509.Certificate, chain [][]byte) (*ecdsa.PublicKey, error) {
+	issuers := []*x509.Certificate{leaf}
+	for i := 1; i < len(chain); i++ {
+		c, err := x509.ParseCertificate(chain[i])
+		if err != nil {
+			return nil, fmt.Errorf("chain certificate %d: %w", i, err)
+		}
+		issuers = append(issuers, c)
+	}
+	for _, issuer := range issuers {
+		pub, ok := issuer.PublicKey.(*ecdsa.PublicKey)
+		if ok && issuer.CheckSignature(x509.ECDSAWithSHA256, leaf.RawTBSCertificate, leaf.Signature) == nil {
+			return pub, nil
+		}
+	}
+	return nil, errors.New("the alias certificate verifies under no DeviceID key of its chain")
 }
 
 // parseDeviceID reads the 64-byte X||Y point tfwprov prints.
@@ -260,6 +443,46 @@ type enrollment struct {
 	confirm func(t *testing.T, cert *x509.Certificate)
 }
 
+// softRootVerdict is nil when go-xkms judged this run's verified alias
+// certificate software-rooted and the certificate's signed DiceTcbInfo flags
+// include notSecure (docs/SPEC.md row #55: a soft root is told apart from a
+// hardware one). Permitting notSecure and learning the DeviceID from the
+// device let issuance succeed for a software-signed certificate that claims
+// a hardware root; this refuses that run.
+func softRootVerdict(verified *deviceattest01.VerifiedAttestation) error {
+	if verified == nil || verified.Leaf == nil {
+		return fmt.Errorf("go-xkms accepted no attestation")
+	}
+	// go-xkms reports RootType only on the endorsed DeviceID path; on the
+	// raw-key record this run makes it is unreported (RequireRootType), so
+	// the verified leaf goes through go-xkms's own classifier as well.
+	if verified.RootType != dice.RootTypeUnreported && verified.RootType != dice.RootTypeSoftware {
+		return fmt.Errorf("go-xkms reported the alias certificate's root as %v, not %v",
+			verified.RootType, dice.RootTypeSoftware)
+	}
+	root, err := dice.RootTypeFromPaths([][]*x509.Certificate{{verified.Leaf}})
+	if err != nil {
+		return fmt.Errorf("classifying the alias certificate's root: %w", err)
+	}
+	if root != dice.RootTypeSoftware {
+		return fmt.Errorf("go-xkms classifies the alias certificate's root as %v, not %v", root, dice.RootTypeSoftware)
+	}
+	for _, ext := range verified.Leaf.Extensions {
+		if !ext.Id.Equal(dice.OIDTcbInfo) {
+			continue
+		}
+		info, err := dice.ParseTcbInfo(ext.Value)
+		if err != nil {
+			return fmt.Errorf("the alias certificate's DiceTcbInfo: %w", err)
+		}
+		if info.Flags == nil || !info.Flags.NotSecure {
+			return fmt.Errorf("the alias certificate's signed flags do not include notSecure")
+		}
+		return nil
+	}
+	return fmt.Errorf("the alias certificate carries no DiceTcbInfo")
+}
+
 func newRunEnrollment(t *testing.T, target enrollTarget, element *diceElement) *enrollment {
 	t.Helper()
 	if directory := os.Getenv(envACMEDirectory); directory != "" {
@@ -278,7 +501,10 @@ func newRunEnrollment(t *testing.T, target enrollTarget, element *diceElement) *
 		}
 	}
 
-	local := newDiceEnrollment(t, provisioningRecord(t, element.identity, target.deviceID(t, element)), target.permitted)
+	reference, err := target.reference(t)
+	require.NoError(t, err)
+	record := provisioningRecord(t, element.identity, target.deviceID(t, element), reference)
+	local := newDiceEnrollment(t, record, target.permitted)
 	how := "provisioned DeviceID"
 	if target.permitted.NotSecure {
 		how = "soft root: notSecure permitted, DeviceID read from the device"
@@ -290,6 +516,7 @@ func newRunEnrollment(t *testing.T, target enrollTarget, element *diceElement) *
 		client: local.client,
 		verdict: func(t *testing.T) string {
 			require.NoError(t, local.verifier.Refusal())
+			require.NoError(t, target.rootVerdict(local.verifier.Verified()))
 			return "accepted by go-xkms deviceattest01.TrustAnchorVerifier (DICE, device-signed leaf, " + how + ")"
 		},
 		issuer: local.issuer,
@@ -318,13 +545,16 @@ type runRecord struct {
 	Verdict     string
 	Time        time.Time
 	Chain       []*x509.Certificate
+	// ClaimsV2 is whether the device's alias evidence carried the version-2
+	// claims set (dice.IsClaimsSetV2); not rendered in the record.
+	ClaimsV2 bool
 }
 
 // enrollOnce enrolls the target through the same flow as
 // TestSoftRootEnrollsThroughDeviceAttest01 and checks what it was issued.
 func enrollOnce(t *testing.T, target enrollTarget) *runRecord {
 	t.Helper()
-	element := newDiceElementOn(t, target.open(t), target.permitted)
+	element := newDiceElementOver(t, target.open(t), target.transport == "tcp", target.permitted, target.pin(t))
 	acme := newRunEnrollment(t, target, element)
 
 	cert, err := deviceAttest(acme.client, element)
@@ -361,6 +591,7 @@ func enrollOnce(t *testing.T, target enrollTarget) *runRecord {
 		Verdict:     verdict,
 		Time:        time.Now().UTC(),
 		Chain:       chain,
+		ClaimsV2:    att.Claims != nil && dice.IsClaimsSetV2(att.Claims),
 	}
 }
 
@@ -418,6 +649,29 @@ func TestHardwareEnrollmentAdmitsASoftRootWhenAsked(t *testing.T) {
 	}
 }
 
+// TestSimulatorEnrollment enrolls the two tfwsim targets, serial and TCP,
+// through the same harness as TestHardwareEnrollment, with every operator
+// variable cleared so no board is reached. It is the CI form of the
+// harness: TestHardwareEnrollment stays the bench's (make hw-enroll). make
+// xkms-e2e-soft runs this one on the default, version-2 simulators and make
+// xkms-test-v1 on the version-1 ones (TFWSIM_ALIAS_TMPL=v1); each target's
+// alias evidence carries the claims set of the template the simulator was
+// built with, TCP as well as serial.
+func TestSimulatorEnrollment(t *testing.T) {
+	t.Setenv(envDevice, "")
+	t.Setenv(envDeviceID, "")
+	t.Setenv(envACMEDirectory, "")
+	t.Setenv(envRecordDir, "")
+	t.Setenv(envSoftRoot, "")
+	t.Setenv(envAppReference, "")
+	wantV2 := os.Getenv("TFWSIM_ALIAS_TMPL") != "v1"
+	records := runHardwareEnrollment(t)
+	require.Len(t, records, 2, "the tfwsim serial and TCP targets")
+	for _, record := range records {
+		assert.Equal(t, wantV2, record.ClaimsV2, "%s: version-2 claims set", record.Transport)
+	}
+}
+
 // runHardwareEnrollment enrolls each target once, writes its record and reads
 // it back, and returns the records.
 func runHardwareEnrollment(t *testing.T) []*runRecord {
@@ -458,6 +712,22 @@ func runHardwareEnrollment(t *testing.T) []*runRecord {
 	return records
 }
 
+// TestListeningLineNamesTheBoundPort: a run told to listen on port 0 logs the
+// port the kernel bound, and a dial to that port reaches the listener (make
+// integration-test-boot-enrol reads it from the run's own output).
+func TestListeningLineNamesTheBoundPort(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	line := listeningLine(ln.Addr())
+	require.True(t, strings.HasPrefix(line, listeningPrefix), "%q", line)
+	port := strings.TrimPrefix(line, listeningPrefix)
+	require.Equal(t, fmt.Sprint(ln.Addr().(*net.TCPAddr).Port), port)
+	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", port))
+	require.NoError(t, err, "nothing listens on the logged port")
+	_ = conn.Close()
+}
+
 // TestEnrollTargetsTransportFromDevice pins the rule `make hw-enroll` documents:
 // the form of DEVICE picks the transport, and an unset DEVICE runs the
 // simulator over both.
@@ -488,4 +758,54 @@ func TestEnrollTargetsTransportFromDevice(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+}
+
+// An external control plane anchors the evidence on its own record: an
+// operator run that names only its directory builds its targets without the
+// local DeviceID pin, so version-1 evidence enrols without TFW_HW_DEVICEID.
+func TestExternalEnrollmentNeedsNoLocalPin(t *testing.T) {
+	for _, device := range []string{"/dev/ttyACM0", "192.0.2.1:7000"} {
+		t.Run(device, func(t *testing.T) {
+			t.Setenv(envDevice, device)
+			t.Setenv(envSoftRoot, "")
+			t.Setenv(envDeviceID, "")
+			t.Setenv(envACMEDirectory, "https://acme.example/directory")
+			targets := enrollTargets(t)
+			require.Len(t, targets, 1)
+			assert.Nil(t, targets[0].pin(t), "an external run without %s pins nothing locally", envDeviceID)
+		})
+	}
+}
+
+// With a DeviceID named, the external run still pins it locally, which is
+// what a version-2 device's raw-key alias leaf needs.
+func TestExternalEnrollmentPinsANamedDeviceID(t *testing.T) {
+	key := tfwsim.TestDeviceIDPublicKey()
+	raw, err := key.Bytes()
+	require.NoError(t, err)
+	xy := raw[1:] // the uncompressed point without its 0x04 prefix: X || Y
+	t.Setenv(envDevice, "/dev/ttyACM0")
+	t.Setenv(envSoftRoot, "")
+	t.Setenv(envDeviceID, hex.EncodeToString(xy))
+	t.Setenv(envACMEDirectory, "https://acme.example/directory")
+	targets := enrollTargets(t)
+	require.Len(t, targets, 1)
+	pin := targets[0].pin(t)
+	require.NotNil(t, pin)
+	assert.True(t, pin.Equal(key))
+}
+
+// A target without an application reference is a configuration error, never
+// a nil call: the TF-M bench target takes the operator's reference.
+func TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError(t *testing.T) {
+	_, err := enrollTarget{name: "bare"}.reference(t)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "configuration")
+	assert.Contains(t, err.Error(), envAppReference)
+
+	ref := bytes.Repeat([]byte{0x5A}, tfw.ApplicationEvidenceLen)
+	t.Setenv(envAppReference, hex.EncodeToString(ref))
+	got, err := tfmWireTarget("stm32h573i-dk", "serial", nil).reference(t)
+	require.NoError(t, err)
+	assert.Equal(t, ref, got)
 }

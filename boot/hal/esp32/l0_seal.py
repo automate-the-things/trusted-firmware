@@ -18,7 +18,7 @@
         envelope is what the board's own suit-emit builds, so its vendor and
         class ids are the ones the bootloader compares against.
 
-The layout is docs/multi-arch/esp32-p4-design.md section 2.2:
+The layout is docs/esp32-p4/architecture.md section 2.2:
 
     | ESP-IDF image | SHA-256 | trailer v1 | u16 len | SUIT envelope | 0xFF to 4 KB | signature sector |
     '------- image_len ------'

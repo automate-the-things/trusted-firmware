@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The trusted application for go-enclave's arm-trustzone backend (#253;
- * docs/optee-trustzone/README.md, "The trusted application"). It speaks the
+ * docs/optee-trustzone/api.md, "The trusted application"). It speaks the
  * GlobalPlatform TEE Internal Core API v1.3.1 as written: the five TA entry
  * points, TEE_Param and TEE_GenerateRandom. It stores no key and keeps no state
  * across sessions, so every session context is NULL.

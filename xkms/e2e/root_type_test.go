@@ -16,6 +16,7 @@ import (
 
 	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
 	"github.com/jeremyhahn/trusted-firmware/sdk/go/tfwsim"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	deviceattest01 "github.com/jeremyhahn/go-xkms/pkg/acme/challenges/device-attest-01"
@@ -61,11 +62,26 @@ func deviceIDRoot(t *testing.T, leaf *x509.Certificate, pub *ecdsa.PublicKey) *x
 // and returns the root type go-xkms established.
 func verifyRootType(t *testing.T, element *diceElement, deviceID *ecdsa.PublicKey, permitted dice.OperationalFlags, anchored bool) dice.RootType {
 	t.Helper()
+	ev, _, err := verifyAlias(t, element, deviceID, permitted, anchored)
+	require.NoError(t, err)
+	return ev.RootType
+}
+
+// verifyAlias has the element attest and verifies its alias certificate
+// with dice.Verify, anchored at the DeviceID or not. It also reports whether
+// the claims set is version 2 (it carries the security-event record digest),
+// which go-xkms refuses unanchored.
+func verifyAlias(t *testing.T, element *diceElement, deviceID *ecdsa.PublicKey, permitted dice.OperationalFlags, anchored bool) (*dice.Evidence, bool, error) {
+	t.Helper()
 	nonce := deviceattest01.DICENonce("root-type")
 	att, err := element.attest(nonce)
 	require.NoError(t, err)
 	leaf, err := x509.ParseCertificate(att.CertificateDER)
 	require.NoError(t, err, "the firmware's alias certificate does not parse")
+	uccs, err := tfw.AliasUCCS(att.CertificateDER)
+	require.NoError(t, err)
+	_, v2, err := tfw.SecurityEventDigest(uccs)
+	require.NoError(t, err)
 
 	opts := &dice.VerifyOptions{
 		ExpectedNonce:           nonce,
@@ -79,8 +95,7 @@ func verifyRootType(t *testing.T, element *diceElement, deviceID *ecdsa.PublicKe
 		opts.TrustedRoots = roots
 	}
 	ev, err := dice.Verify([]*x509.Certificate{leaf}, opts)
-	require.NoError(t, err)
-	return ev.RootType
+	return ev, v2, err
 }
 
 func TestAliasCertificateRootTypeThroughDiceVerify(t *testing.T) {
@@ -112,12 +127,22 @@ func TestAliasCertificateRootTypeThroughDiceVerify(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			deviceID := tc.deviceID(t)
-			element := newDiceElementOn(t, tc.open(t), tc.permitted)
+			element := newDiceElementOn(t, tc.open(t), tc.permitted, deviceID)
 
 			require.Equal(t, tc.want, verifyRootType(t, element, deviceID, tc.permitted, true),
 				"go-xkms's root type for a chain anchored at the DeviceID")
-			require.Equal(t, dice.RootTypeUnreported, verifyRootType(t, element, deviceID, tc.permitted, false),
-				"an unanchored chain must report no root type, whatever it declares")
+			ev, v2, err := verifyAlias(t, element, deviceID, tc.permitted, false)
+			if v2 {
+				// A version-2 claims set (the simulator's default template) is
+				// never read unanchored: the verifier refuses it outright.
+				require.ErrorIs(t, err, dice.ErrClaimsSetV2Unanchored)
+				assert.Nil(t, ev, "a refused version-2 chain yields no evidence")
+			} else {
+				// A version-1 claims set verifies unanchored, with no root type.
+				require.NoError(t, err)
+				require.Equal(t, dice.RootTypeUnreported, ev.RootType,
+					"an unanchored chain must report no root type, whatever it declares")
+			}
 		})
 	}
 }

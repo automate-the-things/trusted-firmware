@@ -27,7 +27,7 @@ import (
 )
 
 // The HSM channel is in the element-tier simulator alone (mk/host.mk). The
-// engine appends to the A6 record since m7-design.md row 11b-2: a signal on
+// engine appends to the A6 record since engineering.md slice 11b-2: a signal on
 // entry, the verdict a wipe-enabled rule consults, and every action with its
 // port's status. A simulator that has seen no signal answers from an empty
 // record, which is what the first two tests pin with the command's refusals:
@@ -236,19 +236,19 @@ func TestSimHSMRecordKeepsAReportedSignalAndItsActionsAndNoWipe(t *testing.T) {
 	require.ErrorIs(t, err, StatusErrRange, "the index past the last")
 }
 
-// The element simulator links the record. Built with TFWSIM_ALIAS_TMPL=v2
-// (mk/host.mk, #283), its alias certificate carries the version-2 claims set:
+// The element simulator links the record. Built with TFWSIM_ALIAS_TMPL=v2,
+// the default (mk/host.mk, #283), its alias certificate carries the version-2 claims set:
 // submods "a6" is the Detached Submodule Digest of the record as it stood at
 // the mint. The test computes that digest from HSMRecordReadAll alone, in
 // go-xkms's security-event Claims-Set encoding (src/core/hsm_digest.h), before
-// and after a signal grows the record. Built by default, the simulator stays on
-// version 1 until the go-xkms raise (docs/plans/283.md slice 5), and its claims
-// set carries no submods. make sdk-test passes the variable through.
+// and after a signal grows the record. Built with TFWSIM_ALIAS_TMPL=v1, the
+// version-1 leg, its claims set carries no submods. make sdk-test passes the
+// variable through; unset means the default, version 2.
 func TestSimAliasCarriesTheRecordDigest(t *testing.T) {
 	d := New(simproc.Start(t, simproc.Element, "--provision-element"), WithTimeout(5*time.Second))
 	ctx := context.Background()
 
-	if os.Getenv("TFWSIM_ALIAS_TMPL") != "v2" {
+	if os.Getenv("TFWSIM_ALIAS_TMPL") == "v1" {
 		der, err := d.AttestCert(ctx, bytes.Repeat([]byte{0x11}, AliasNonceLen))
 		require.NoError(t, err)
 		uccs, err := AliasUCCS(der)
@@ -280,9 +280,9 @@ func TestSimAliasCarriesTheRecordDigest(t *testing.T) {
 	empty := mintDigest(0x11)
 	assert.Equal(t, recordDigest(), empty, "an empty record's digest")
 
-	_, err := d.HSMLoad(ctx, simPolicyFor(t, HSMSignalIMAViolation))
-	require.NoError(t, err)
-	_, err = d.HSMReport(ctx, HSMSignalIMAViolation)
+	// The provisioned element refuses HSM_LOAD; its built-in policy answers
+	// the signal, as the xkms recorder's capture shows (five entries).
+	_, err := d.HSMReport(ctx, HSMSignalIMAViolation)
 	require.NoError(t, err)
 
 	grown := mintDigest(0x22)

@@ -1,7 +1,8 @@
 # ADR: the element tier on the shipped ATECC608C-TFLXTLS
 
-> **Status: PROPOSED** · Scope: trusted-firmware, #7 · Last verified: 2026-10-15
-> An owner decision. Nothing here changes code, vectors, SPEC or row status.
+> **Status: REFERENCE** · Last verified: 2026-12-23
+>
+> Decision status: PROPOSED. Scope: trusted-firmware, #7. An owner decision. Nothing here changes code, vectors, SPEC or row status.
 
 ## Context
 
@@ -22,7 +23,7 @@ slot map Microchip ships, and the ways to reconcile the two.
 | UDS | slot 1 (`TFW_ATECC_SLOT_UDS`) | `SHA` in HMAC mode, keyed by the slot | tfw-boot derives CDI = HMAC(UDS, H(fw)) (`boot/tier/cdi_atecc.c`). The application recomputes an HMAC on slot 1 and then zeroizes it. A success sets `have_cdi`, and `tfw_crypto_sign` refuses to sign without it (`src/crypto/atecc608a/provider.c`). On this tier the application uses the UDS only as the gate that says "this part went through our ceremony" |
 | Boot image-signing public key | slot 2 (`SLOT_IMAGE_SIGNING`, `boot/verify/verify_atecc608a.c`) | `Verify`, stored mode, P-256 | The build system's signing key. It never enters the boot section as a value ([secure boot](../secure-boot/architecture.md#trust-boundaries)). `PROV_WRITE_PUBKEY` (`0x7B`, `tfwprov --write-pubkey <file> --slot 2`) writes it once the config zone is locked and while the slot's SlotLocked bit is set, and answers the slot read back ([api](api.md#prov_write_pubkey)) |
 | Boot counter | counter 0 (`TFW_ATECC_COUNTER_BOOT`) | `Counter` read and increment | The monotonic anti-rollback floor. `tfw_crypto_counter` also reads counters 0 and 1 |
-| Operator key | none | `Nonce` pass-through, then `Verify` external | The public key arrives in the packet (`AUTH_RESPONSE`, #4) |
+| Operator key | none | `Nonce` pass-through, then `Verify` external | The public key arrives in the packet (`AUTH_RESPONSE`) |
 | Image measurement | none | `SHA` | `boot/measure/measure_atecc608a.c` |
 
 These dependencies are pinned in three places:
@@ -34,12 +35,13 @@ These dependencies are pinned in three places:
   under its CRC, runs `GenKey` on slot 0, seeds the UDS into slot 1, and then
   locks the data zone. It refuses a part whose data zone is already locked.
   `PROV_SEED_UDS` runs `Random`, then a pass-through `Nonce`, then a clear
-  32-byte `Write`. The UDS therefore crosses the I2C bus once, and the code
-  comment says so.
-- **In verification.** `tfwprov --verify` checks that slot 0 holds a key and
-  that slot 1 is not readable ([fuses and lock bits](../security/fuses-and-lockbits.md#verification)).
+  32-byte `Write`. The UDS therefore crosses the I2C bus three times, and the
+  code comment says so. It never crosses the serial link.
+- **In verification.** `tfwprov --verify` checks that both zones are locked and
+  that slot 0 holds a key. It does not read slot 1
+  (`runVerify`, `sdk/go/cmd/tfwprov/steps.go`).
 
-The template `sdk/go/templates/atecc608a-dice.conf` still holds placeholder
+The template `sdk/go/templates/atecc608a-dice.conf` holds placeholder
 blocks and CRCs. So the blank-part flow cannot run on any part until real values
 are generated. This is true whichever option is chosen.
 
@@ -114,8 +116,8 @@ The Click's other two parts:
 
   These are not guessed. The bench questions below answer the ones the tier
   needs.
-- **Public, but not retrieved this session:**
-  - the ATECC608C-TNGTLS data sheet (a guessed DS40002514 URL returned HTML);
+- **Public, but not retrieved:**
+  - the ATECC608C-TNGTLS data sheet;
   - the ECC608-TMNGTLS data sheet;
   - the microchip.com and mikroe.com product pages, which sit behind a bot
     challenge;
@@ -139,7 +141,7 @@ Each role moves to a slot whose policy fits it:
   point can always be generated, so `PROV_PUBKEY` works. `PROV_GENKEY` is not
   used.
 - **UDS: two candidate slots.**
-  - **(a1) Slot 6.** Seeded with today's `PROV_SEED_UDS` sequence, aimed at
+  - **(a1) Slot 6.** Seeded with the `PROV_SEED_UDS` sequence, aimed at
     slot 6, and then slot-locked. The slot gives up its I/O-protection role. The
     firmware uses no command whose output that role protects.
   - **(a2) Slot 5.** An encrypted `Write` under an I/O protection key in slot 6.
@@ -163,10 +165,11 @@ Rejected UDS homes:
 - **Runtime images:** a slot number is a constant, so moving one adds no code to
   the application or to tfw-boot. The numbers become board-profile data, as the
   I2C address did, so no `#if` enters the logic. Nothing is added to the 328P's
-  application budget, which is already full.
+  application image.
 - **Provisioning image (`TFW_FEATURE_PROVISION`):**
-  - **(a1)** adds a SlotLock mode to the existing `Lock` path, a slot-15 public
-    key write, and a full config read.
+  - **(a1)** adds a SlotLock mode to the existing `Lock` path and a full config
+    read. The slot-15 public-key write exists: `PROV_WRITE_PUBKEY` accepts
+    slots 2 and 15.
   - **(a2)** adds `GenDig` and the encrypted write as well. That code computes
     the write's mask and MAC with SHA-256, and it must hold and protect the I/O
     key.
@@ -176,12 +179,12 @@ Rejected UDS homes:
 
 **Wire, extend only.**
 
-- **New commands** at unused ids (`0x76` onward is free in
-  `include/tfw/protocol.h`): a SlotLock, a public-key write for slot 15, and a
-  full config read. `PROV_INFO` forwards only block 0 and the lock bytes.
+- **New commands** at unused ids (`0x7D` and `0x7E` are free in
+  `include/tfw/protocol.h`; `0x7F` is never assigned): a SlotLock and a full
+  config read. The slot-15 public-key write is `PROV_WRITE_PUBKEY` (`0x7B`). `PROV_INFO` forwards only block 0 and the lock bytes.
 - **Wider argument ranges.** `PROV_SEED_UDS` also accepts slot 6 under (a1) or
   slot 5 under (a2); `PROV_PUBKEY` keeps slot 0. An older firmware refuses the
-  new slot with the status it uses today, so nothing changes meaning.
+  new slot with the status it uses for any other slot, so nothing changes meaning.
 - **SDK.** `sdk/go` adds new constants beside `SlotDeviceID` and `SlotUDS`;
   those two keep their values.
 - **Host flow.** `tfwprov` gains a TrustFLEX plan, because there are no config
@@ -194,7 +197,7 @@ Rejected UDS homes:
   not by our ceremony. The public data sheet does not say whether any record of
   it exists outside the part.
 - **UDS.**
-  - **(a1)** crosses the bus once, in the clear, as on a blank part today.
+  - **(a1)** crosses the bus in the clear, as on a blank part.
   - **(a2)** sends the I/O key across the bus in the clear and leaves it in AVR
     memory. A bus observer during provisioning therefore recovers the UDS under
     (a2) as well. Against that attacker (a2) adds nothing. After SlotLock both
@@ -239,9 +242,9 @@ encrypted write to slot 5.
   - **Flash.** Choosing the part is a board-profile address change. If no UDS
     slot is writable, the tier can only run as in (d2).
   - **Boot.** Without a writable slot 15, `BOOT_SIG=atecc608a` has no key to
-    verify against. There is no `BOOT_SIG=ed25519-donna` row to fall back to:
-    item 79 makes the verifier P-256 on every row, so
-    boot falls back to `BOOT_SIG=p256-soft`, at that row's boot-section cost.
+    verify against. Off the `atecc608a` tier the default is
+    `BOOT_SIG=p256-soft` (`mk/boot.mk`), so boot falls back to it, at that
+    row's boot-section cost.
   - **Wire.** Nothing new beyond (d2).
 - **(b2) TMNGTLS at `0x38`.** Its slot map is not recorded: its data sheet was
   not retrieved. Its key lifecycle is meant to run through Microchip's keySTREAM
@@ -259,7 +262,7 @@ encrypted write to slot 5.
 - **Flash.** None.
 - **Wire.** None.
 - **Security.** Our own policy, our own ceremony, and the UDS bus exposure
-  accepted today.
+  of the blank-part flow.
 - **Cost.** It needs:
   - real template values and CRCs, which are needed anyway;
   - a part off the MIKROE-6774, since the Click's three parts are soldered and
@@ -267,8 +270,7 @@ encrypted write to slot 5.
   - lead time.
 - **TrustCUSTOM.** It means a configuration agreed with Microchip. Its terms are
   not in the public documents.
-- **Effect on the plan.** It moves the "day it arrives" run off the Click that
-  was ordered.
+- **Effect on the plan.** The first bench run is no longer on the MIKROE-6774.
 
 ### (d) Other choices the data sheet supports
 
@@ -305,9 +307,9 @@ encrypted write to slot 5.
 
 Reasons:
 
-- It uses the part already ordered.
+- It uses the part on the MIKROE-6774.
 - It adds no bytes to either runtime image.
-- It matches today's UDS exposure. (a2) costs more provisioning code and gives
+- It keeps the blank-part flow's UDS exposure. (a2) costs more provisioning code and gives
   no extra protection against the attacker who matters at provisioning.
 
 Fallbacks:
@@ -323,11 +325,10 @@ Fallbacks:
    DeviceID come from our ceremony, through (d1) or (c)?
 2. Slot 6 or slot 5 for the UDS? Should the UDS gate stay at all on this tier
    (d2)?
-3. Should we order blank 608C parts now as a fallback? That needs an ordering
+3. Should blank 608C parts be ordered as a fallback? That needs an ordering
    code and a carrier board.
 4. Do the Microchip certificates in slots 10–12 play any part in enrolment?
-   That is go-xkms's call (certificate profiles), so it is filed there if
-   wanted.
+   That is go-xkms's call (certificate profiles).
 5. Do the new command ids and SDK constants of (a) fit the provisioning image on
    the 328P?
 

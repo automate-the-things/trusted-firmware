@@ -211,7 +211,7 @@ func startSoftEthernet(t *testing.T) *tfw.Device {
 // key crosses into the registry.
 func softFactoryDeviceID(t *testing.T) *ecdsa.PublicKey {
 	t.Helper()
-	return deviceIDFromAttestation(t, newDiceElementOn(t, startSoftSerial(t), softRootPermitted))
+	return deviceIDFromAttestation(t, newDiceElementOn(t, startSoftSerial(t), softRootPermitted, nil))
 }
 
 // softRootPermitted is the relying party's policy that accepts a software
@@ -223,6 +223,7 @@ func TestSoftRootEnrollsThroughDeviceAttest01(t *testing.T) {
 	require.False(t, deviceID.Equal(tfwsim.TestDeviceIDPublicKey()), "the soft root answered with the element's DeviceID")
 	spki, err := x509.MarshalPKIXPublicKey(deviceID)
 	require.NoError(t, err)
+	appReference := factoryApplicationReference(t, startSoftSerial, softRootPermitted, deviceID)
 
 	for _, link := range []struct {
 		name  string
@@ -233,8 +234,8 @@ func TestSoftRootEnrollsThroughDeviceAttest01(t *testing.T) {
 	} {
 		t.Run(link.name, func(t *testing.T) {
 			device := link.start(t)
-			element := newDiceElementOn(t, device, softRootPermitted)
-			local := newDiceEnrollment(t, provisioningRecord(t, element.identity, deviceID), softRootPermitted)
+			element := newDiceElementOver(t, device, link.name == "tcp", softRootPermitted, deviceID)
+			local := newDiceEnrollment(t, provisioningRecord(t, element.identity, deviceID, appReference), softRootPermitted)
 
 			// (a) The enrolment completes and the production verifier accepted it.
 			cert, err := deviceAttest(local.client, element)

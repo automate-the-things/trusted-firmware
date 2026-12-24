@@ -13,9 +13,9 @@
  * software beside the p256-m driver.
  *
  * Only DETERMINISTIC_ECDSA uses that software ECP path; every other P-256
- * operation stays on p256-m. This file is used in the arm/mps2/an521 QEMU
- * smoke build only: scripts/tfm-build.sh passes it for no other platform, so
- * the STM32H573I-DK secure image keeps TF-M's own crypto configuration.
+ * operation stays on p256-m. scripts/tfm-build.sh passes this file to
+ * every secure image it builds, the arm/mps2/an521 QEMU smoke's and the
+ * STM32H573I-DK's (profile_medium) alike (#1586).
  */
 #ifndef TFW_TFM_CRYPTO_EXTRA_CONFIG_H
 #define TFW_TFM_CRYPTO_EXTRA_CONFIG_H

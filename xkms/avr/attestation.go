@@ -44,10 +44,14 @@ type AttestationConfig struct {
 	// Optional, and the shape of the decision rather than an oversight. A
 	// device on a bench has nowhere to anchor to and its certificate is still
 	// worth collecting; a device enrolling with a CA is anchored by the CA,
-	// which holds the roots and is not this process. When it is nil, AttestKey
-	// still checks everything that does not need a root -- the challenge, the
-	// curve, the signature algorithm -- and reports Anchored false so a caller
-	// cannot mistake one for the other.
+	// which holds the roots and is not this process. When it is nil and
+	// DeviceIDKey is set, the provisioned key anchors the evidence instead
+	// (Attestation.Anchored true, with no root behind it). When both are nil,
+	// AttestKey still checks everything that does not need an anchor -- the
+	// challenge, the curve, the signature algorithm -- and reports Anchored
+	// false so a caller cannot mistake one for the other; a version-2 claims
+	// set is then refused (dice.ErrClaimsSetV2Unanchored), because go-xkms
+	// never accepts one unanchored.
 	TrustStore *truststore.Config `yaml:"trust_store" json:"trust_store"`
 
 	// Intermediates are DER certificates between the device's alias
@@ -56,12 +60,45 @@ type AttestationConfig struct {
 	// operator supplies them here.
 	Intermediates [][]byte `yaml:"intermediates" json:"intermediates"`
 
+	// DeviceIDKey is the device's provisioned DeviceID public key, a DER
+	// SubjectPublicKeyInfo: the key the provisioning record holds and the
+	// one that signs the alias certificate. When it is set, AttestKey checks
+	// the alias certificate is signed by exactly this key
+	// (dice.VerifyOptions.LeafSignerKey), which anchors the chain in place of
+	// a trust store -- device-attest-01's raw-key path. go-xkms refuses a
+	// version-2 claims set (the one carrying the security-event record
+	// digest) from a chain anchored by neither, so a device minting one needs
+	// a trust store or this key.
+	DeviceIDKey []byte `yaml:"device_id_key" json:"device_id_key"`
+
 	// PermittedFlags are the operational states the verify tolerates, passed
 	// to dice.VerifyOptions.PermittedFlags unchanged. The zero value permits
 	// none, so a software root, which reports notSecure, is refused unless
 	// the caller permits it. Fleet policy belongs to the relying party: this
 	// adapter adds no default and no switch on the crypto tier.
 	PermittedFlags dice.OperationalFlags `yaml:"permitted_flags" json:"permitted_flags"`
+
+	// NetworkLink says the backend's device is reached over a network link
+	// (Ethernet, the TCP transport) rather than serial. The network link's
+	// allow-list (src/proto/link_eth.h; docs/SPEC.md, ethernet-transport)
+	// admits only the attestation, enrolment and OTA commands, so the
+	// security-event record read, HSM_RECORD_READ (0x7C), stays serial-only
+	// and the device refuses it there. With NetworkLink set, AttestKey cannot
+	// deliver the record a version-2 claims set describes, so it refuses
+	// such evidence with ErrSecurityEventsUnavailable unless CertificateOnly
+	// is also set; the record is read over serial (tfwctl hsm-records).
+	// Unset, a version-2 claims set is answered with the record beside it.
+	NetworkLink bool `yaml:"network_link" json:"network_link"`
+
+	// CertificateOnly says the caller asks for the attested certificate
+	// alone -- an enrolment, which needs the verified chain and claims but
+	// not the security-event record -- and accepts Attestation.SecurityEvents
+	// nil for version-2 evidence. AttestKey then reads no record on any link;
+	// the version-2 claims set is still verified whole by dice.Verify, digest
+	// claim included. Unset, a version-2 claims set is answered with the
+	// record beside it, or refused where the link cannot carry the read
+	// (NetworkLink): the record travels beside the envelope (docs/SPEC.md).
+	CertificateOnly bool `yaml:"certificate_only" json:"certificate_only"`
 }
 
 // Attestation is what the device answered and what this host made of it.
@@ -124,9 +161,16 @@ type Attestation struct {
 	// said rather than this host's classification of it.
 	CryptoTier tfw.CryptoTier
 
-	// Anchored reports whether the certificate was verified against configured
-	// roots. False means no roots were configured -- never that anchoring was
-	// attempted and skipped, which refuses.
+	// Anchored reports whether the certificate was anchored, which it is in
+	// one of two ways: its chain verified to a root in TrustStore, or (with
+	// AttestationConfig.DeviceIDKey set) the alias leaf carries exactly the
+	// provisioned DeviceID key and is signed by it -- the raw-key path, which
+	// proves the device holds the provisioned key, not that any root vouched
+	// for it. False means neither a trust store nor a DeviceID key was
+	// configured -- never that anchoring was attempted and failed, which
+	// refuses. A version-2 claims set (one carrying the security-event record
+	// digest) is refused outright when unanchored, so Anchored false only
+	// ever accompanies version-1 evidence.
 	Anchored bool
 
 	// SecurityEvents is the device's security-event record, read under the
@@ -261,8 +305,14 @@ func (b *Backend) attestPair(ctx context.Context, nonce []byte) (*Attestation, e
 	if err != nil {
 		return nil, err
 	}
-	if !ok {
+	if !ok || b.certificateOnly() {
 		return att, nil
+	}
+	if b.networkLink() {
+		return nil, &errs.Detail{
+			Err:    ErrSecurityEventsUnavailable,
+			Detail: "the network link carries no HSM_RECORD_READ; set CertificateOnly for an enrolment, or read the record over serial",
+		}
 	}
 	rctx, cancel := context.WithTimeout(ctx, b.config.RequestTimeout)
 	defer cancel()
@@ -272,6 +322,18 @@ func (b *Backend) attestPair(ctx context.Context, nonce []byte) (*Attestation, e
 	}
 	att.SecurityEvents = rec
 	return att, nil
+}
+
+// networkLink reports AttestationConfig.NetworkLink: the device is reached
+// over the network link, whose allow-list carries no HSM_RECORD_READ.
+func (b *Backend) networkLink() bool {
+	return b.config != nil && b.config.Attestation != nil && b.config.Attestation.NetworkLink
+}
+
+// certificateOnly reports AttestationConfig.CertificateOnly: the caller asks
+// for the attested certificate without the security-event record.
+func (b *Backend) certificateOnly() bool {
+	return b.config != nil && b.config.Attestation != nil && b.config.Attestation.CertificateOnly
 }
 
 // checkAliasCertificate is everything that happens after the bytes arrive.
@@ -296,6 +358,13 @@ func (b *Backend) checkAliasCertificate(der, nonce []byte) (*Attestation, error)
 	// round is gone and there is one implementation of what DICE evidence means.
 	// The alias certificate now carries a TCG DiceTcbInfo beside the UCCS
 	// evidence (#213).
+	// The raw-key path anchors on the provisioned DeviceID key twice, as
+	// go-xkms's verifier does: the leaf carries exactly that key, and is
+	// signed by it (LeafSignerKey below). A leaf the pinned key signed over
+	// some other subject key is not the device's.
+	if b.deviceIDKey != nil && !bytes.Equal(leaf.RawSubjectPublicKeyInfo, b.deviceIDSPKI) {
+		return nil, ErrDeviceIDKeyMismatch
+	}
 	chain := append([]*x509.Certificate{leaf}, b.intermediateCerts...)
 	opts := dice.VerifyOptions{
 		ExpectedNonce: nonce,
@@ -311,6 +380,7 @@ func (b *Backend) checkAliasCertificate(der, nonce []byte) (*Attestation, error)
 		// backend whose documentation promises the one algorithm the element
 		// emits.
 		RequireDeviceSignedLeaf: true,
+		LeafSignerKey:           b.deviceIDKey,
 	}
 	if b.config != nil && b.config.Attestation != nil {
 		opts.PermittedFlags = b.config.Attestation.PermittedFlags
@@ -320,16 +390,22 @@ func (b *Backend) checkAliasCertificate(der, nonce []byte) (*Attestation, error)
 		return nil, err
 	}
 
-	// Claim 273 is read by sdk/go, which owns its format, and not decoded a
-	// second time here. dice.Verify keeps it verbatim in Claims.Other; this is
-	// the same extension it read, so the two cannot describe different bytes.
-	uccs, err := tfw.AliasUCCS(der)
-	if err != nil {
-		return nil, err
+	// Claim 273 is read from the claims dice.Verify verified, by the decoder
+	// go-xkms's enrolment server applies to the same claim
+	// (dice.ApplicationEvidence): a CoSWID that server refuses -- a producer
+	// field missing, file keys out of canonical order -- is refused here too,
+	// never reported anchored for an enrolment that would then fail.
+	var claim273 []byte
+	if evidence.Claims != nil {
+		claim273 = evidence.Claims.Other[dice.ClaimMeasurements]
 	}
-	measurement, err := tfw.ApplicationEvidence(uccs)
+	value, err := dice.ApplicationEvidence(claim273)
 	if err != nil {
-		return nil, err
+		return nil, &errs.Joined{Lead: ErrMalformedCertificate, Detail: "claim 273", Cause: err}
+	}
+	var measurement [tfw.ApplicationEvidenceLen]byte
+	if copy(measurement[:], value) != len(measurement) || len(value) != len(measurement) {
+		return nil, &errs.Joined{Lead: ErrMalformedCertificate, Detail: "claim 273", Cause: dice.ErrMeasurementsShape}
 	}
 
 	// Not fatal, and deliberately so -- see the identical fail-safe-to-
@@ -361,7 +437,7 @@ func (b *Backend) checkAliasCertificate(der, nonce []byte) (*Attestation, error)
 		// Whether anchoring RAN, never conflated with whether it passed: a
 		// chain from an unknown issuer with roots configured is refused above,
 		// not reported here with Anchored false.
-		Anchored: b.roots != nil,
+		Anchored: b.roots != nil || b.deviceIDKey != nil,
 	}, nil
 }
 

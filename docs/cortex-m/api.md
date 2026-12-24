@@ -1,6 +1,7 @@
 # Cortex-M — API
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #161 · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
 The port adds no command, no status code and no frame. A Cortex-M image speaks
 the [wire protocol](../wire-protocol/) unchanged, and the host SDK talks to it
@@ -39,14 +40,14 @@ layer in `boot/boot_hal.h`.
 | `tfw_hal_nvm_read` | C `hal_nvm.c` | the platform block at `TFW_CM_PLATFORM_BASE`; `TFW_ERR_RANGE` past its 4 KiB |
 | `tfw_hal_flash_read` | C `hal_nvm.c` | a plain copy: one address space |
 | `tfw_hal_handoff_block` | C `hal_handoff.c` | the 112-byte `.handoff` section at `RAM_END - 111` |
-| `tfw_hal_eeprom_read`, `_write` | C `hal_eeprom.c` | linked only with the stager (`OTA_STAGE=1`): the platform window past the block, where OTA_CONFIRM's request goes; a write into the block is refused |
+| `tfw_hal_eeprom_read`, `_write` | C `hal_eeprom.c` | the platform window past the block, where OTA_CONFIRM's request goes; a write into the block is refused |
 | `tfw_hal_uart_init`, `_rx`, `_tx_try`, `_tx_idle` | S `hal_uart.c` | CMSDK UART0, interrupt-driven, a 128-byte receive ring and a 64-byte transmit ring; NVIC lines 32 and 33 on mps2-an505, 0 and 1 on mps2-an500 |
 | `tfw_hal_gpio_mode`, `_write`, `_read` | S `hal_gpio.c` | the FPGA I/O LED register, two LEDs; output only, an input mode is `TFW_ERR_UNSUPPORTED`, another pin `TFW_ERR_BAD_PIN` |
 | `tfw_hal_adc_init` | S `hal_adc.c` | `TFW_OK`: `main` calls it on every board |
 | `tfw_hal_adc_set_ref` | S `hal_adc.c` | `TFW_ERR_UNSUPPORTED` |
 | `tfw_hal_adc_read` | S `hal_adc.c` | `TFW_ERR_RANGE`: the boards have no channel |
-| `tfw_hal_i2c_init`, `_xfer` | S `hal_bus.c` over `sbcon.c` | `I2C=1` only: a bit-banged master on the shield 0 SBCon ([README](README.md)) |
-| `tfw_hal_spi_init`, `_xfer` | S `hal_bus.c` over `pl022.c` | `SPI=1` only: the shield 0 PL022, its select in the FPGA I/O MISC register ([README](README.md)) |
+| `tfw_hal_i2c_init`, `_xfer` | S `hal_bus.c` over `sbcon.c` | `I2C=1` only: a bit-banged master on the shield 0 SBCon ([engineering.md](engineering.md#the-mps2-peripherals-and-feature-rows)) |
+| `tfw_hal_spi_init`, `_xfer` | S `hal_bus.c` over `pl022.c` | `SPI=1` only: the shield 0 PL022, its select in the FPGA I/O MISC register ([engineering.md](engineering.md#the-mps2-peripherals-and-feature-rows)) |
 | `tfw_hal_ow_reset`, `_write`, `_read` | S `hal_bus.c` | `ONEWIRE=1` only: bit-banged on GPIO block 0 bit 0 (pin 3, `board.c`); another pin `TFW_ERR_RANGE` |
 | `tfw_hal_pwm_write`, `_stop` | S `hal_pwm.c` | `PWM=1` only: software PWM on the CMSDK dual timer, the two LEDs, 256 steps; another pin `TFW_ERR_BAD_PIN` |
 | `tfw_hal_tone_start`, `_stop` | S `hal_tone.c` | `TONE=1` only: LED1 toggled from TIMER0's interrupt |
@@ -64,9 +65,9 @@ board's `soft:<FEATURE>=1` row (`BOARD_ROWS` in `boards/<board>/profile.mk`):
 `bus.c`) and the HAL file only when the feature is on, so the default image
 references none of the functions above.
 
-`TFW_FEATURE_EEPROM` is 0 as well on the silicon boards, so `src/caps/storage.c`
-and the EEPROM commands are dropped and `hal_eeprom.c` serves only the stager.
-The MPS2 boards turn it on: `TFW_EEPROM_SIZE` is the platform window's 4 KiB,
+`hal_eeprom.c` is always linked. Where `TFW_FEATURE_EEPROM` is 0,
+`src/caps/storage.c` and the EEPROM commands are dropped and `hal_eeprom.c`
+serves only the stager. The MPS2 boards turn it on: `TFW_EEPROM_SIZE` is the platform window's 4 KiB,
 tfw-boot's span refused to `EEPROM_WRITE` by `hal_eeprom.c` as on the AVR. With I2C, SPI and
 1-Wire all 0, the base image links `bus_none.c` instead of `src/caps/bus.c`;
 the `ONEWIRE=1` row links `src/caps/bus.c` and `hal_bus.c`.
@@ -83,10 +84,10 @@ the `ONEWIRE=1` row links `src/caps/bus.c` and `hal_bus.c`.
 | `tfw_boot_nvm_read`, `_write` | B `boot_hal_cortex-m.c` | the platform block |
 | `tfw_boot_handoff_write`, `_read` | B `boot_hal_cortex-m.c` | the same `.handoff` section the application names |
 | `tfw_boot_reset_cause` | B `boot_hal_cortex-m.c` | the latch the shared reset handler decoded |
-| `tfw_boot_jump_application` | B `boot_hal_cortex-m.c` | UART off, MSP from the slot's word 0, branch to word 1 |
+| `tfw_boot_jump_application` | B `boot_jump.c` | UART off, MSP from the slot's word 0, branch to word 1 |
 | `tfw_boot_reset` | B `boot_hal_cortex-m.c` | `tfw_cm_system_reset` |
 | `tfw_boot_watchdog_arm` | B `boot_hal_cortex-m.c` → `src/hal/cortex-m/mps2/hal_soc.c` | the same watchdog as the application's |
-| `tfw_boot_store_open`, `_cmd`, `_close` | B `boot_ota_store_cortex-m.c` | the store rows (`…:0:1`): the memory image store, answering the SPI NOR opcodes `boot/boot_stage.c` sends ([README](README.md#the-image-store)) |
+| `tfw_boot_store_open`, `_cmd`, `_close` | B `boot_ota_store_cortex-m.c` | the store rows (`…:0:1`): the memory image store, answering the SPI NOR opcodes `boot/boot_stage.c` sends ([engineering.md](engineering.md#the-image-store)) |
 | `tfw_boot_uart_init`, `_rx`, `_tx` | B `mps2/boot_uart.c` | UART0 polled; no interrupt is enabled in tfw-boot |
 | `tfw_boot_session_open` | B `recovery_halt.c` | does nothing: a row without OTA in boot has no session |
 | `tfw_boot_recovery` | B `recovery_halt.c` | masks interrupts, sends the reason as an EVENT frame on entry and for every frame it receives, answers nothing else; never returns (#542) |

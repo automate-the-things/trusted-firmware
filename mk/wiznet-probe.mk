@@ -14,15 +14,28 @@ WIZPROBE_SRCS := $(WIZPROBE_SRC_DIR)/main.c $(WIZPROBE_SRC_DIR)/wizprobe.c \
                  src/core/board_lookup.c $(BOARD_DIR)/board.c
 WIZPROBE_OBJS := $(patsubst %.c,$(WIZPROBE_DIR)/%.o,$(WIZPROBE_SRCS))
 
+# Version 3's build-written layout header (mk/firmware.mk), which FW_CFLAGS
+# reaches; these objects link no alias_tmpl_v3.c, so never the id header.
+# Outside the image directory's lock the probe image is built by a make under
+# it (mk/firmware.mk, ALIAS_V3_LOCKED_MAKE), so these objects read the header
+# while no firmware build rewrites it.
+ifeq ($(ALIAS_UCCS_V3),1)
+$(WIZPROBE_OBJS): $(ALIAS_V3_LAYOUT_H)
+endif
 $(WIZPROBE_DIR)/%.o: %.c $(WIZPROBE_SRC_DIR)/wizprobe.h
 	@mkdir -p $(dir $@)
 	@$(ARCH_CC) $(FW_CFLAGS) -I$(WIZPROBE_SRC_DIR) -frandom-seed=$(notdir $<) -c -o $@ $<
 
+ifeq ($(ALIAS_V3_OUTER),)
 $(WIZPROBE_TARGET).elf: $(WIZPROBE_OBJS)
 	@$(ARCH_CC) $(FW_LDFLAGS) -o $@ $(WIZPROBE_OBJS)
 
 $(WIZPROBE_TARGET).hex: $(WIZPROBE_TARGET).elf
 	@$(ARCH_OBJCOPY) -O ihex -R .eeprom $< $@
+else
+$(WIZPROBE_TARGET).elf $(WIZPROBE_TARGET).hex &: FORCE
+	@$(ALIAS_V3_LOCKED_MAKE) $(WIZPROBE_TARGET).hex
+endif
 
 ## wiznet-probe: build the bench probe that reads which Ethernet chip a shield carries
 wiznet-probe: $(WIZPROBE_TARGET).hex

@@ -10,7 +10,7 @@
  *
  * Every register value below is a literal, worked from the block layouts
  * soc_regs.h cites (NXP's LPUART, RGPIO and WDOG32, TO CONFIRM against
- * IMX95RM, docs/multi-arch/imx95-design.md section 9.4), not from the code:
+ * IMX95RM, docs/imx95/engineering.md section 9.4), not from the code:
  *
  *   LPUART CTRL  TIE 0x00800000, RIE 0x00200000, TE 0x00080000, RE 0x00040000
  *   LPUART BAUD  0x19000008 at 115200 from 24 MHz: OSR 25 (x26), SBR 8

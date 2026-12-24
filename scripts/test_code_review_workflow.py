@@ -28,6 +28,8 @@ class CodeReviewWorkflowTests(unittest.TestCase):
             (tmp / "testdata").mkdir()
             shutil.copyfile(ROOT / "scripts" / "testdata" / name, tmp / "testdata" / name)
             shutil.copyfile(ROOT / ".github" / "workflows" / "code-review.yml", tmp / "code-review.yml")
+            # v5.20.0: the version history ships beside the workflow.
+            shutil.copyfile(ROOT / ".github" / "workflows" / "CHANGELOG-code-review.md", tmp / "CHANGELOG-code-review.md")
             r = subprocess.run([sys.executable, "-I", str(tmp / "testdata" / name)],
                                capture_output=True, text=True, timeout=300, cwd=d)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -65,12 +67,12 @@ class CodeReviewWorkflowTests(unittest.TestCase):
     def test_v5_14_4(self):
         # code-review v5.14.4 suite, vendored from handbook main: reviews are
         # never parked; needs-owner is the only hold.
-        self.run_suite("code-review-v5144-tests.py")
+        self.run_sibling_suite("code-review-v5144-tests.py")
 
     def test_v5_14_5(self):
         # code-review v5.14.5 suite, vendored from handbook main: five review
         # rounds, no needs-coordinator, the gate names the true cause.
-        self.run_suite("code-review-v5145-tests.py")
+        self.run_sibling_suite("code-review-v5145-tests.py")
 
     def test_v5_14_7(self):
         # code-review v5.14.7 suite, vendored from handbook main: the
@@ -107,6 +109,12 @@ class CodeReviewWorkflowTests(unittest.TestCase):
         # and its paths fixture beside itself): the no-runner probe and the
         # one head approval. It ends "0 failed".
         self.run_suite("code-review-v5190-tests.py", done="\n0 failed\n")
+
+    def test_v5_20_6(self):
+        # code-review v5.20.6 suite, verbatim from handbook #291 (owner ruling
+        # 1993): the blocking set is the repository variable REVIEW_BLOCKING.
+        # It ends "0 failed".
+        self.run_suite("code-review-v5206-tests.py", done="\n0 failed\n")
 
     def config_only(self, files):
         """CONFIG_ONLY_PR over a live same-repository PR labelled ci by an approver."""

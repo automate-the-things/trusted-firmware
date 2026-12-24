@@ -23,11 +23,17 @@
 #include "tfw/protocol.h"
 #include "../../../src/tz/dice_core.h"
 #include "../../../src/tz/tfm/dice_partition.h"
+#include "../../../src/caps/alias.h"
+#include "../../../src/caps/csr.h"
+#include "../../../src/third_party/micro-ecc/uECC.h"
 
 /* include/tfw/protocol.h's frame: [Version:1][Nonce:16][DeviceID:16]
  * [FWHash:32] is the head, then [BootCount:4][UptimeMs:4][AlgID:1]. */
 #define HEAD_LEN 65u
 #define ALG_OFF  73u
+/* attest.c's frame: the UEID and the firmware hash, as dice_core.c places them. */
+#define UEID_OFF    17u
+#define FW_HASH_OFF 33u
 
 static void bytes(const char *name, const uint8_t *b, unsigned n)
 {
@@ -38,11 +44,46 @@ static void bytes(const char *name, const uint8_t *b, unsigned n)
     printf(" }\n");
 }
 
+/* The SHA-256 of the CertificationRequestInfo the partition signs for
+ * b = 00 01 .. 1f, the b the wire suite pins its CSR digest over
+ * (TFW_HW_CRI_DIGEST, sdk/go/cmd/tfwctl/e2e_peer_test.go). csr.c lays it out
+ * from the DeviceID key, the UEID and the firmware hash, read here from the
+ * frame the core signed, at the TrustZone tier the development inputs give.
+ * The core's own ATTEST_CSR signature must verify over it under the DeviceID
+ * key, so a digest the core would not sign is never written. */
+static int cri_digest(const uint8_t pub[64], const uint8_t frame[TFW_ATTEST_LEN],
+                      uint8_t out[TFW_SHA256_LEN])
+{
+    uint8_t           b[TFW_ALIAS_NONCE_LEN];
+    uint8_t           sig[TFW_DICE_SIG_LEN];
+    tfw_alias_parts_t p;
+
+    for (unsigned i = 0; i < sizeof b; i++) {
+        b[i] = (uint8_t)i;
+    }
+    p.nonce   = b;
+    p.ueid    = &frame[UEID_OFF];
+    p.fw_hash = &frame[FW_HASH_OFF];
+    p.pubkey  = pub;
+    p.sig     = NULL;
+    p.tier    = TFW_CRYPTO_TRUSTZONE;
+    if (tfw_csr_cri_digest(&p, out) != TFW_OK || tfw_dice_core_csr(b, sig) != TFW_OK) {
+        fprintf(stderr, "tfm-smoke-expected: no CertificationRequestInfo digest for the development inputs\n");
+        return 1;
+    }
+    if (!uECC_verify(pub, out, TFW_SHA256_LEN, sig, uECC_secp256r1())) {
+        fprintf(stderr, "tfm-smoke-expected: the core's ATTEST_CSR signature is not over the CertificationRequestInfo csr.c lays out\n");
+        return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     uint8_t pub[64];
     uint8_t challenge[TFW_ATTEST_NONCE_LEN];
     uint8_t frame[TFW_ATTEST_LEN];
+    uint8_t digest[TFW_SHA256_LEN];
 
     for (unsigned i = 0; i < sizeof challenge; i++) {
         challenge[i] = (uint8_t)(0xa0u + i);
@@ -60,6 +101,11 @@ int main(void)
     printf("#define TFW_DICE_SMOKE_ATTEST_HEAD_LEN %uu\n", HEAD_LEN);
     bytes("TFW_DICE_SMOKE_ATTEST_HEAD", frame, HEAD_LEN);
     printf("#define TFW_DICE_SMOKE_ATTEST_ALG 0x%02xu\n", frame[ALG_OFF]);
+    if (cri_digest(pub, frame, digest) != 0) {
+        tfw_dice_core_clear();
+        return 1;
+    }
+    bytes("TFW_DICE_SMOKE_CRI_DIGEST", digest, sizeof digest);
     printf("#endif\n");
     tfw_dice_core_clear();
     return 0;

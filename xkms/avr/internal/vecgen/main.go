@@ -4,7 +4,7 @@
 // Command vecgen derives the alias certificate vectors of
 // testdata/uccs_vectors.h from the header's own inputs and writes them back
 // in place (#48). The inputs are the vector identity (TFWV_UCCS_NONCE,
-// TFWV_ALIAS_PUBKEY), the two claims sets (TFWV_UCCS, TFWV_UCCS_V2) and the
+// TFWV_ALIAS_PUBKEY), the claims sets (TFWV_UCCS, TFWV_UCCS_V2 and version 3's two) and the
 // stress signature (TFWV_ALIAS_SIG_PAD); everything else about the
 // certificates is encoded here, independently of the firmware's template:
 //
@@ -16,14 +16,14 @@
 //     (private scalar SHA-256("tfwsim-atecc608a TEST DeviceID key v1"),
 //     RFC 6979 deterministic, so a rerun writes the same bytes);
 //   - the certificate, the certificate with TFWV_ALIAS_SIG_PAD, the two
-//     malformed ones, and the version-2 certificate with version 1's
-//     signature bytes.
+//     malformed ones, and the version-2 and version-3 (#1555, one per layer
+//     set) certificates with version 1's signature bytes.
 //
 // Each result is checked with crypto/x509 and dice.ParseTcbInfo before it is
 // written, and the firmware's C tests pin its templates against the result.
 // Only the bytes of the derived #defines change; every comment and every
 // input stays as it is. It also rewrites vecAliasCertHex in
-// xkms/avr/vectors_test.go. Run it with `make vectors`; TestHeaderIsCurrent
+// xkms/avr/vectors_test.go. Run it with `make vectors`: it reads and writes only under -root; TestHeaderIsCurrent
 // fails when the checked-in files are not what it would write.
 package main
 
@@ -35,12 +35,15 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/asn1"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"math/big"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -57,17 +60,35 @@ var (
 )
 
 func main() {
-	header := flag.String("header", "../testdata/uccs_vectors.h", "uccs_vectors.h to rewrite")
-	mirror := flag.String("mirror", "avr/vectors_test.go", "Go mirror of the certificate to rewrite")
+	root := flag.String("root", "..", "the repository root; -header and -mirror name files under it")
+	header := flag.String("header", "testdata/uccs_vectors.h", "uccs_vectors.h to rewrite, relative to -root")
+	mirror := flag.String("mirror", "xkms/avr/vectors_test.go", "Go mirror of the certificate to rewrite, relative to -root")
 	flag.Parse()
-	if err := run(*header, *mirror); err != nil {
+	if err := run(*root, *header, *mirror); err != nil {
 		fmt.Fprintln(os.Stderr, "vecgen:", err)
 		os.Exit(1)
 	}
 }
 
-func run(headerPath, mirrorPath string) error {
-	h, err := os.ReadFile(headerPath)
+func run(rootDir, headerName, mirrorName string) (err error) {
+	root, err := os.OpenRoot(rootDir)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := root.Close(); err == nil {
+			err = cerr
+		}
+	}()
+	// Both files are read and both replacements prepared before the first
+	// write: a mirror that cannot be read or spliced leaves the header as it
+	// is. A mirror write that fails after the header write still leaves the
+	// two files out of step; run returns that error.
+	h, err := readFile(root, headerName)
+	if err != nil {
+		return err
+	}
+	m, err := readFile(root, mirrorName)
 	if err != nil {
 		return err
 	}
@@ -79,24 +100,59 @@ func run(headerPath, mirrorPath string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(headerPath, out, 0o644); err != nil {
-		return err
-	}
-	m, err := os.ReadFile(mirrorPath)
-	if err != nil {
-		return err
-	}
 	mout, err := SpliceMirror(m, v)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(mirrorPath, mout, 0o644)
+	if err := writeFile(root, headerName, out); err != nil {
+		return err
+	}
+	return writeFile(root, mirrorName, mout)
+}
+
+// errNotUnderRoot is the error for a name that is absolute or leaves -root.
+var errNotUnderRoot = errors.New("not a name under the root")
+
+// localName refuses a name that is absolute or leaves the root's directory
+// lexically. It returns the name as given, not cleaned: cleaning
+// "link/../f" to "f" would name another file when link is a symlink to a
+// subdirectory; os.Root resolves the name component by component, symlinks
+// included, and refuses one that escapes.
+func localName(name string) (string, error) {
+	if !filepath.IsLocal(name) {
+		return "", fmt.Errorf("%q: %w", name, errNotUnderRoot)
+	}
+	return name, nil
+}
+
+// readFile reads name under root; os.Root refuses a symlink out of it too.
+func readFile(root *os.Root, name string) ([]byte, error) {
+	n, err := localName(name)
+	if err != nil {
+		return nil, err
+	}
+	return root.ReadFile(n)
+}
+
+// fileMode is the mode a file vecgen creates gets; a file it rewrites keeps
+// its own (the header and the mirror are checked-in sources, git records
+// their mode).
+const fileMode = 0o600
+
+// writeFile writes name under root.
+func writeFile(root *os.Root, name string, b []byte) error {
+	n, err := localName(name)
+	if err != nil {
+		return err
+	}
+	return root.WriteFile(n, b, fileMode)
 }
 
 // Vectors are the derived values.
 type Vectors struct {
-	Sig, TBSDigest, Cert, CertPad, BadOuter, BadInner []byte
-	V2TBSDigest, V2Cert                               []byte
+	Sig, TBSDigest, Cert, CertPad, BadOuter, BadInner  []byte
+	V2TBSDigest, V2Cert                                []byte
+	V3FwTBSDigest, V3FwCert, V3AppTBSDigest, V3AppCert []byte
 }
 
 // TestKey is the TEST DeviceID key.
@@ -106,9 +162,18 @@ func TestKey() (*ecdsa.PrivateKey, error) {
 }
 
 // Derive computes every derived vector from the header's inputs.
-func Derive(h []byte) (*Vectors, error) {
+func Derive(h []byte) (v *Vectors, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			le, ok := r.(lenError)
+			if !ok {
+				panic(r)
+			}
+			v, err = nil, le.error
+		}
+	}()
 	in := map[string][]byte{}
-	for _, n := range []string{"TFWV_UCCS_NONCE", "TFWV_ALIAS_PUBKEY", "TFWV_ALIAS_SIG_PAD", "TFWV_UCCS", "TFWV_UCCS_V2"} {
+	for _, n := range []string{"TFWV_UCCS_NONCE", "TFWV_ALIAS_PUBKEY", "TFWV_ALIAS_SIG_PAD", "TFWV_UCCS", "TFWV_UCCS_V2", "TFWV_UCCS_V3_FW", "TFWV_UCCS_V3_FW_APP"} {
 		b, err := defineBytes(h, n)
 		if err != nil {
 			return nil, err
@@ -141,7 +206,7 @@ func Derive(h []byte) (*Vectors, error) {
 	rs.R.FillBytes(sig[:32])
 	rs.S.FillBytes(sig[32:])
 
-	v := &Vectors{Sig: sig, TBSDigest: d1[:]}
+	v = &Vectors{Sig: sig, TBSDigest: d1[:]}
 	v.Cert = cert(tbs1, sig)
 	v.CertPad = cert(tbs1, in["TFWV_ALIAS_SIG_PAD"])
 	// BAD_OUTER: the TBSCertificate's length, one more.
@@ -153,6 +218,11 @@ func Derive(h []byte) (*Vectors, error) {
 	d2 := sha256.Sum256(tbs2)
 	v.V2TBSDigest = d2[:]
 	v.V2Cert = cert(tbs2, sig)
+	tbs3f := tbs(nonce, pub, tcb, in["TFWV_UCCS_V3_FW"])
+	tbs3a := tbs(nonce, pub, tcb, in["TFWV_UCCS_V3_FW_APP"])
+	d3f, d3a := sha256.Sum256(tbs3f), sha256.Sum256(tbs3a)
+	v.V3FwTBSDigest, v.V3AppTBSDigest = d3f[:], d3a[:]
+	v.V3FwCert, v.V3AppCert = cert(tbs3f, sig), cert(tbs3a, sig)
 
 	if err := check(v, key, tcb, d1[:]); err != nil {
 		return nil, err
@@ -174,7 +244,7 @@ func check(v *Vectors, key *ecdsa.PrivateKey, tcb, digest []byte) error {
 	if !ecdsa.VerifyASN1(&key.PublicKey, digest, sigDER(v.Sig)) {
 		return errors.New("the signature does not verify over the TBS")
 	}
-	for name, der := range map[string][]byte{"cert": v.Cert, "cert_pad": v.CertPad, "v2_cert": v.V2Cert} {
+	for name, der := range map[string][]byte{"cert": v.Cert, "cert_pad": v.CertPad, "v2_cert": v.V2Cert, "v3_fw_cert": v.V3FwCert, "v3_fw_app_cert": v.V3AppCert} {
 		c, err := x509.ParseCertificate(der)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
@@ -220,17 +290,30 @@ func check(v *Vectors, key *ecdsa.PrivateKey, tcb, digest []byte) error {
 
 func tlv(tag byte, parts ...[]byte) []byte {
 	body := bytes.Join(parts, nil)
-	n := len(body)
-	out := []byte{tag}
-	switch {
-	case n < 0x80:
-		out = append(out, byte(n))
-	case n < 0x100:
-		out = append(out, 0x81, byte(n))
-	default:
-		out = append(out, 0x82, byte(n>>8), byte(n))
+	l, err := derLen(len(body))
+	if err != nil {
+		panic(lenError{err})
 	}
-	return append(out, body...)
+	return append(append([]byte{tag}, l...), body...)
+}
+
+// lenError carries derLen's error out of tlv to Derive, which returns it.
+type lenError struct{ error }
+
+// errTooLong: a DER length vecgen does not encode, past two length bytes.
+var errTooLong = errors.New("DER length out of range")
+
+// derLen is the minimal DER length of n, up to 0xFFFF.
+func derLen(n int) ([]byte, error) {
+	switch {
+	case n < 0 || n > math.MaxUint16:
+		return nil, fmt.Errorf("%w: %d", errTooLong, n)
+	case n < 0x80:
+		return []byte{byte(n)}, nil
+	case n < 0x100:
+		return []byte{0x81, byte(n)}, nil
+	}
+	return binary.BigEndian.AppendUint16([]byte{0x82}, uint16(n)), nil
 }
 
 func derInt(mag []byte) []byte {
@@ -356,6 +439,10 @@ func SpliceHeader(h []byte, v *Vectors) ([]byte, error) {
 		{"TFWV_ALIAS_CERT_BAD_INNER", v.BadInner, true},
 		{"TFWV_ALIAS_V2_TBS_DIGEST", v.V2TBSDigest, false},
 		{"TFWV_ALIAS_V2_CERT", v.V2Cert, true},
+		{"TFWV_ALIAS_V3_FW_TBS_DIGEST", v.V3FwTBSDigest, false},
+		{"TFWV_ALIAS_V3_FW_CERT", v.V3FwCert, true},
+		{"TFWV_ALIAS_V3_FW_APP_TBS_DIGEST", v.V3AppTBSDigest, false},
+		{"TFWV_ALIAS_V3_FW_APP_CERT", v.V3AppCert, true},
 	} {
 		if h, err = replaceDefine(h, d.name, d.val); err != nil {
 			return nil, err

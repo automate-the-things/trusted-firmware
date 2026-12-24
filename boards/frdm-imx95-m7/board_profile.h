@@ -7,7 +7,7 @@
  * Processor Reference Manual"), which this project does not hold: a SoC fact
  * here or in src/hal/cortex-m/imx95/ with no citation where it is stated is
  * TO CONFIRM against it (docs/plans/1440.md slice 9 lists them). The board
- * read (docs/multi-arch/imx95-design.md section 9.4.1) confirmed the GPIO1 to
+ * read (docs/imx95/engineering.md section 9.4.1) confirmed the GPIO1 to
  * GPIO5 and TPM bases; the SCMI channel below cites its sources.
  *
  * The byte link is LPUART7, the M7 console on port 2 of the board, on
@@ -21,13 +21,14 @@
  * M7, so the HAL muxes nothing: a pin the configuration did not give the M7
  * does not move.
  *
- * The board id is PROVISIONAL (boards/frdm-imx95-m7/profile.mk).
+ * The board id is 0x41 (docs/boards/board-id-registry.md).
  */
 #ifndef TFW_BOARD_FRDM_IMX95_M7_H
 #define TFW_BOARD_FRDM_IMX95_M7_H
 
 #define TFW_BOARD_NAME "frdm-imx95-m7"
 #define TFW_BOARD_ID   0x41u   /* confirmed, owner ruling 1881 TF-1 */
+#define TFW_HWMODEL_BOARD 0x0007u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* No tfw-boot (AHAB alone, docs/plans/1440.md slice 8): OTA_ACTIVATE's manifest
  * check runs the M7's own install-time gate on the kept staged trailer
@@ -91,8 +92,8 @@
 #define TFW_FEATURE_PWM     0
 #endif
 /* Tone on a GPT compare interrupt toggling pin 1 (src/hal/cortex-m/imx95/
- * hal_tone.c), off by default: the timer's base is TO CONFIRM (imx95-design.md
- * question 17) and the soft:TONE=1 row builds it. */
+ * hal_tone.c), off by default: the timer's base is TO CONFIRM (docs/imx95/
+ * architecture.md question 17) and the soft:TONE=1 row builds it. */
 #if defined(TFW_CM_TONE)
 #define TFW_FEATURE_TONE    1
 #define TFW_TONE_PIN        1u   /* GPIO2_IO01 */
@@ -114,8 +115,8 @@
 #define TFW_FEATURE_SPI     0
 #define TFW_FEATURE_ONEWIRE 0
 
-/* The soft root, as on mps2-an505, until the EdgeLock enclave tier: the UDS
- * in tfw-boot's region, the CDI handed over in the DTCM. */
+/* The soft root, as on mps2-an505, until the EdgeLock enclave tier. This board
+ * has no tfw-boot, so no UDS or CDI is supplied. */
 #define TFW_FEATURE_ATTEST 1
 
 /* The M7's core clock, which SysTick counts. The System Manager configuration
@@ -129,7 +130,7 @@
 
 /* The LPI2C instance the M7's I2C uses (src/hal/cortex-m/imx95/hal_bus.c).
  * Which one the System Manager gives the M7, and on which pins, is open
- * (docs/multi-arch/imx95-design.md questions 13 and 17), so the base is zero:
+ * (docs/imx95/architecture.md questions 13 and 17), so the base is zero:
  * unsupported, every I2C call answers TFW_ERR_UNSUPPORTED and touches no
  * register. Its functional clock root, which the divisor counts, is the 24 MHz
  * oscillator as the LPUART's (TO CONFIRM: the configuration sets the root). */
@@ -138,9 +139,9 @@
 
 /* The M7's TPM for PWM (src/hal/cortex-m/imx95/hal_pwm.c, tpm.h). The low-
  * power domain has two, tpm1 and tpm2 (Linux imx95.dtsi; tpm.h lists every
- * base, each confirmed by the board read, docs/multi-arch/imx95-design.md
+ * base, each confirmed by the board read, docs/imx95/engineering.md
  * section 9.4.1), and which one the System Manager gives the M7 is open
- * (docs/multi-arch/imx95-design.md question 17): zero, unsupported, until it
+ * (docs/imx95/architecture.md question 17): zero, unsupported, until it
  * is known; every PWM call answers TFW_ERR_UNSUPPORTED and touches no
  * register. Its clock root, the 24 MHz oscillator as LPUART7's, is TO
  * CONFIRM: the System Manager configuration sets it. No image overrides the
@@ -153,10 +154,11 @@
 /* Handing a PWM pad between the TPM and RGPIO. src/caps/pwm.c's duty 0 stops
  * the channel so that a later DIGITAL_WRITE drives the pin, which needs the
  * pad muxed back from its TPM channel to RGPIO; the System Manager owns the
- * pads' mux, and the M7's way to ask it (SCMI pin control) is not built. Until
- * it is, this is 0: no pin offers a PWM channel even with the TPM known, and
- * hal_pwm.c refuses every PWM call, so the pad never leaves RGPIO. Only the
- * board's descriptor test sets it, to check the pin mapping it will have. */
+ * pads' mux, and the M7's way to ask it (SCMI pin control) is used for the
+ * console pads only. Until it covers the PWM pads, this is 0: no pin offers a
+ * PWM channel even with the TPM known, and hal_pwm.c refuses every PWM call,
+ * so the pad never leaves RGPIO. Only the board's descriptor test sets it, to
+ * check the pin mapping it will have. */
 #ifndef TFW_IMX95_PWM_PAD_HANDOFF
 #define TFW_IMX95_PWM_PAD_HANDOFF 0
 #endif
@@ -185,7 +187,7 @@
 
 /* The M7 agent's SCMI channel to the System Manager and the domains the
  * tamper-response engine's A1 and A2 switch through it (src/hal/cortex-m/imx95/
- * hsm_port.c; docs/hsm-self-defence/m7-design.md section 7, slice 5). Every
+ * hsm_port.c; docs/hsm-self-defence/engineering.md, slice 5). Every
  * value is the System Manager configuration's.
  *
  * Sources (all public NXP):
@@ -204,7 +206,7 @@
  *   0x44610000 and is the M7's side, with the M33 (the SM) on side B; each
  *   MU's SRAM is 1 KB at base + 0x1000.
  * Every SMT message carries a CRC32 (check=crc32).
- * The domain ids below stay OPEN, docs/multi-arch/imx95-design.md question
+ * The domain ids below stay OPEN, docs/imx95/architecture.md question
  * 21 (and, for the PHYs' domain, hsm-self-defence architecture Q10).
  * Zero means unsupported: an action whose id is zero, or any action while the
  * channel is zero, answers TFW_ERR_UNSUPPORTED and sends nothing. */
@@ -268,7 +270,7 @@
  * nothing; while the delete's id or every key id is zero, A4 does the same.
  *
  * The M7's MU to the enclave, and its interrupt index in SESSION_OPEN: OPEN,
- * docs/multi-arch/imx95-design.md question 3. */
+ * docs/imx95/architecture.md question 3. */
 #ifndef TFW_IMX95_ELE_MU_BASE
 #define TFW_IMX95_ELE_MU_BASE    0x00000000uL
 #endif
@@ -390,7 +392,7 @@
 #endif
 
 /* The device attestation message (ele_mu.h struct tfw_ele_attest_layout;
- * m7-design.md slice 9): RM00284 section 3.12 gives the call, its nonce and
+ * engineering.md slice 9): RM00284 section 3.12 gives the call, its nonce and
  * the fields it reports, not the message's id or words, nor the report's
  * size and layout (architecture question 17). While the id is zero S3 asks
  * GET_INFO instead, as above. */

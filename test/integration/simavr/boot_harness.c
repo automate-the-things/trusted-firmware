@@ -85,6 +85,8 @@
 #include "tfw/hal.h"
 #include "tfw/eth.h"
 #include "w5x00_model.h"
+#include "boot_harness_bridge.h"
+#include <time.h>
 
 /* The element's CRC, from the driver rather than from a second copy of it.
  * Declared rather than included, because atecc.h also declares the transport
@@ -451,6 +453,9 @@ static void element_sign(const uint8_t digest[32], uint8_t sig[64])
  * after avr_load_firmware, and the key's SHA-256 pinned in the platform block.
  */
 static int     soft_row;
+/* No element on the bus (net-bridge): every address is NACKed, so an auto
+ * image runs on its soft root. */
+static int     el_absent;
 static uint8_t soft_priv[32], soft_pub[64];
 /* The soft-ed25519 leg (#137, CA m522): BOOT_SIG=ed25519-donna, signed with
  * the host build of the same donna (boot_harness_donna.h). */
@@ -745,6 +750,7 @@ static void on_twi(struct avr_irq_t *irq, uint32_t value, void *param)
     avr_twi_msg_irq_t m;
     (void)irq; (void)param;
     m.u.v = value;
+    if (el_absent) { return; }
 
     if (m.u.twi.msg & TWI_COND_START) {
         uint8_t sla = m.u.twi.addr;
@@ -2787,7 +2793,7 @@ static void test_a_host_staged_image_runs_its_trial(elf_firmware_t *boot,
 
     /* The running image is this build's, or, given one, an image recorded at
      * an earlier release: the update from the previous release
-     * (docs/public-surfaces.md). */
+     * (docs/public-surface-stability/). */
     if (running != NULL) {
         printf("  the running image: %s\n", running);
         load_image(running);
@@ -2998,7 +3004,7 @@ static void attach_eth(void)
 
 /* The network settings the link reads at TFW_NETCFG_ADDR (include/tfw/eth.h):
  * a device at 192.168.1.50 connecting out to the harness at .10, port 9000. */
-static void provision_netcfg(void)
+static void provision_netcfg_to(const uint8_t endpoint[4], uint16_t port)
 {
     uint8_t raw[TFW_NETCFG_LEN];
     uint16_t crc;
@@ -3012,12 +3018,19 @@ static void provision_netcfg(void)
     raw[12] = 192u; raw[13] = 168u; raw[14] = 1u;   raw[15] = 50u;
     raw[16] = 255u; raw[17] = 255u; raw[18] = 255u; raw[19] = 0u;
     raw[20] = 192u; raw[21] = 168u; raw[22] = 1u;   raw[23] = 1u;
-    raw[24] = 192u; raw[25] = 168u; raw[26] = 1u;   raw[27] = 10u;
-    raw[28] = (uint8_t)(9000u >> 8); raw[29] = (uint8_t)(9000u & 0xFFu);
+    memcpy(&raw[24], endpoint, 4u);
+    raw[28] = (uint8_t)(port >> 8); raw[29] = (uint8_t)(port & 0xFFu);
     crc = tfw_crc16(raw, 30u);
     raw[30] = (uint8_t)(crc & 0xFFu);
     raw[31] = (uint8_t)(crc >> 8);
     avr_ioctl(avr, AVR_IOCTL_EEPROM_SET, &d);
+}
+
+static void provision_netcfg(void)
+{
+    static const uint8_t endpoint[4] = { 192u, 168u, 1u, 10u };
+
+    provision_netcfg_to(endpoint, 9000u);
 }
 
 /* The peer's side of the wire, run between steps: take the connect, and move
@@ -3126,7 +3139,8 @@ static void net_stage(elf_firmware_t *boot, elf_firmware_t *app, uint8_t *seqp)
     attach_eth();
     check(run_until(app_booted, boot_store_budget()), "the running image boots, the store empty");
     check(run_until(net_up, BUDGET_NET_UP),
-          "it connects out through the W5100 and the harness takes the connection");
+          eth_w5500 ? "it connects out through the W5500 and the harness takes the connection"
+                    : "it connects out through the W5100 and the harness takes the connection");
 
     put_u32(pl, total);
     st = net_exchange(++seq, TFW_CMD_OTA_BEGIN, pl, 4u, BUDGET_NET_FRAME);
@@ -3216,7 +3230,8 @@ static void test_a_network_staged_image_runs_its_trial(elf_firmware_t *boot,
     int      booted, stored;
     tfw_boot_platform_t p;
 
-    printf("store row, over the network: an image staged through the W5100 to its trial:\n");
+    printf("store row, over the network: an image staged through the %s to its trial:\n",
+           eth_w5500 ? "W5500" : "W5100");
     net_stage(boot, app, &seq);
     check(net_activate(&seq, &status) && status == TFW_OK,
           "OTA_ACTIVATE over serial is taken");
@@ -3234,10 +3249,10 @@ static void test_a_network_staged_image_runs_its_trial(elf_firmware_t *boot,
     check(stored && p.boot_state == TFW_BOOT_STATE_TRIAL, "TRIAL was stored before the jump");
     if (!booted) {
         /* Where it stopped: a PC in the boot section is tfw-boot still at
-         * work; W5100 register writes mean the application ran, since
+         * work; W5x00 register writes mean the application ran, since
          * tfw-boot only holds its select high. */
         printf("  after the reset: pc 0x%05lx (boot section from 0x%05lx), boot_state %u,"
-               " ota_state %u, UART bytes %u, W5100 writes %lu\n",
+               " ota_state %u, UART bytes %u, W5x00 writes %lu\n",
                (unsigned long)avr->pc, (unsigned long)boot->flashbase,
                stored ? (unsigned)p.boot_state : 0xFFu, stored ? (unsigned)p.ota_state : 0xFFu,
                from_device_n, (unsigned long)w5x_model_writes());
@@ -4005,6 +4020,158 @@ static void test_the_mega_keeps_its_identity_over_tcp(elf_firmware_t *boot, elf_
     }
 }
 
+/* net-bridge (#55 slice 3, simulator part): the soft-root Mega's TCP
+ * connection, carried byte for byte to a real listener on loopback, so the
+ * bench's own enrolment test (`make hw-enroll DEVICE=localhost:<port>
+ * SOFT_ROOT=1`) drives the simulated part. The device still connects out: the
+ * harness opens its client socket only when socket 0 sends its SYN. */
+#define BRIDGE_CONNECT_WAIT_S 600u   /* the listener compiles its test first */
+#define BRIDGE_IDLE_S         600    /* no byte either way for this long: give up */
+#define BRIDGE_SLICE          20000L /* cycles between two looks at the socket */
+
+static int net_syn(void)
+{
+    return w5x_model_sock(W5X_S0_SR) == W5X_SR_SYNSENT;
+}
+
+/* 1 when a side closed cleanly, 0 on a stall, a failed write or a receive
+ * error. Each read takes at most the W5100's free receive space: what does not
+ * fit stays queued in TCP, as a real peer holds it behind the closed window,
+ * and is never written over bytes the firmware has not yet read. */
+static int bridge_copy(int fd)
+{
+    uint8_t buf[512];
+    time_t  idle_until = time(NULL) + BRIDGE_IDLE_S;
+
+    for (;;) {
+        uint16_t n, room;
+        long     r;
+
+        for (long i = 0; i < BRIDGE_SLICE; i++) {
+            avr_run(avr);
+        }
+        n = w5x_model_peer_recv(buf, (uint16_t)sizeof buf);
+        if (n > 0u) {
+            tfw_bridge_trace('>', (double)avr->cycle / 16e6, buf, n);
+            if (tfw_bridge_write(fd, buf, n) != 0) {
+                printf("  the listener went away mid-write\n");
+                return 0;
+            }
+            idle_until = time(NULL) + BRIDGE_IDLE_S;
+        }
+        room = w5x_model_rx_free();
+        r    = tfw_bridge_read(fd, buf, room < sizeof buf ? room : sizeof buf);
+        if (r == TFW_BRIDGE_ERR) {
+            printf("  the connection to the listener failed\n");
+            tfw_bridge_trace_note((double)avr->cycle / 16e6, "receive error");
+            return 0;
+        }
+        if (r < 0) {
+            printf("  the listener closed the connection\n");
+            tfw_bridge_trace_note((double)avr->cycle / 16e6, "listener closed");
+            w5x_model_peer_close();
+            run_cycles(BRIDGE_SLICE);
+            return 1;
+        }
+        if (r > 0) {
+            tfw_bridge_trace('<', (double)avr->cycle / 16e6, buf, (size_t)r);
+            if (w5x_model_peer_send(buf, (uint16_t)r) != (uint16_t)r) {
+                printf("  the W5100 took fewer bytes than its free space\n");
+                return 0;
+            }
+            idle_until = time(NULL) + BRIDGE_IDLE_S;
+        }
+        if (w5x_model_sock(W5X_S0_SR) != W5X_SR_ESTAB) {
+            printf("  the device closed the connection (SR 0x%02X)\n",
+                   (unsigned)w5x_model_sock(W5X_S0_SR));
+            return 1;
+        }
+        if (time(NULL) > idle_until) {
+            printf("  nothing crossed the bridge for %d s\n", BRIDGE_IDLE_S);
+            return 0;
+        }
+    }
+}
+
+/* 1 when socket 0's SYN goes to ip:port (Sn_DIPR, Sn_DPORT big-endian), the
+ * endpoint provisioned: the bridge opens its host socket on its own port
+ * argument, so without this a firmware that swapped the port bytes or dropped
+ * the address would still enrol here and never reach the bench host. */
+static int s0_dialled(const uint8_t ip[4], uint16_t port)
+{
+    int ok = w5x_model_sock16(W5X_SN_MODEL_DPORT) == port;
+
+    for (unsigned i = 0u; i < 4u; i++) {
+        ok &= w5x_model_sock((uint16_t)(W5X_SN_MODEL_DIPR + i)) == ip[i];
+    }
+    return ok;
+}
+
+static void test_the_mega_enrols_over_a_bridge(elf_firmware_t *boot, elf_firmware_t *app)
+{
+    static const uint8_t elsewhere[4] = { 127u, 0u, 0u, 2u };
+    static const uint8_t loopback[4] = { 127u, 0u, 0u, 1u };
+    const char   *peer = getenv("TFW_SIMAVR_NET_PEER");
+    char         *end  = NULL;
+    unsigned long port = 0ul;
+    int           fd, st;
+
+    if (peer && *peer) {
+        port = strtoul(peer, &end, 10);
+    }
+    if (!peer || !*peer || !end || *end || port == 0ul || port > 65535ul) {
+        check(0, "TFW_SIMAVR_NET_PEER names the listener's loopback port");
+        return;
+    }
+    soft_row  = 1;
+    el_absent = 1;
+    if (!uECC_make_key(soft_pub, soft_priv, uECC_secp256r1())) {
+        fprintf(stderr, "uECC_make_key failed\n");
+        exit(2);
+    }
+
+    printf("soft row, over a loopback bridge: the Mega enrols on its soft root (port %lu):\n",
+           port);
+    build_image(app, 3u, -1);
+    build_eeprom();
+    tfw_nor_model_reset();
+    nor_overrun = 0;
+    boot_with_store(boot, 0u);
+    provision_netcfg_to(loopback, (uint16_t)port);
+    attach_eth();
+    st = run_until(app_booted, BUDGET_BOOT_SOFT_MAX);
+    check(st, "the soft-root image boots with no element on the bus");
+    if (!st) {
+        return;
+    }
+    st = run_until(net_syn, BUDGET_NET_UP);
+    check(st, "it opens its TCP connection through the W5100");
+    if (!st) {
+        return;
+    }
+    st = s0_dialled(loopback, (uint16_t)port);
+    check(st, "to the provisioned address and port (Sn_DIPR, Sn_DPORT)");
+    check(!s0_dialled(elsewhere, (uint16_t)port) &&
+              ((port >> 8) == (port & 0xFFu) ||
+               !s0_dialled(loopback, (uint16_t)((port >> 8) | ((port & 0xFFu) << 8)))) &&
+              !s0_dialled(loopback, (uint16_t)(port + 1u)),
+          "and the check refuses another address, swapped port bytes or another port");
+    if (!st) {
+        return;
+    }
+    fd = tfw_bridge_connect((uint16_t)port, BRIDGE_CONNECT_WAIT_S);
+    check(fd >= 0, "the harness reaches the listener on loopback");
+    if (fd < 0) {
+        return;
+    }
+    w5x_model_peer_accept();
+    tfw_bridge_trace_note((double)avr->cycle / 16e6, "accepted");
+    eth_accepts++;
+    check(bridge_copy(fd), "the bridge carries the connection until a side closes it");
+    tfw_bridge_close(fd);
+    check(eth_overrun == 0, "no W5100 frame ran past four bytes under its select");
+}
+
 int main(int argc, char **argv)
 {
     elf_firmware_t boot, app;
@@ -4088,6 +4255,12 @@ int main(int argc, char **argv)
     }
     if (argc > 3 && strcmp(argv[3], "net-identity") == 0) {
         test_the_mega_keeps_its_identity_over_tcp(&boot, &app);
+        store_bus_report();
+        printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
+        return failures ? 1 : 0;
+    }
+    if (argc > 3 && strcmp(argv[3], "net-bridge") == 0) {
+        test_the_mega_enrols_over_a_bridge(&boot, &app);
         store_bus_report();
         printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
         return failures ? 1 : 0;

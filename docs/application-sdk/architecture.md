@@ -1,6 +1,6 @@
 # Application SDK — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-10-18
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## Problem
@@ -16,7 +16,8 @@ It needs one documented way to become part of a firmware image without editing
 a line here: what it must provide, when the firmware calls it, what it may do
 in each call, how it is configured, how it is built, and how it is updated.
 The first consumer is the BMC on the ESP32-P4. The interface is defined and
-tested on the architecture that exists today, AVR, and against the host build.
+tested on AVR and Cortex-M (the `atmega2560` and `mps2-an505` builds of
+`app-firmware-check`, `mk/stages.mk`) and against the host build.
 
 ## Chosen shape
 
@@ -25,8 +26,9 @@ directory and linked into the firmware image. tfw-boot measures the image it
 boots, so `FWHash` covers the firmware and the application together. There is
 no second image, no loader and no relocation.
 
-**Five hooks and a descriptor, resolved at link time.** `include/tfw/app.h`
-declares them. The application defines all six symbols. The firmware calls the
+**Six hooks and a descriptor, resolved at link time.** `include/tfw/app.h`
+declares them. The application defines all seven symbols, and an eighth,
+`tfw_app_command`, when it sets `APP_COMMANDS := yes`. The firmware calls the
 hooks directly, by name. A missing hook is a link error, exactly as a HAL
 function missing from the mock is.
 
@@ -37,16 +39,20 @@ tfw_app_run             every superloop pass while running
 tfw_app_shutdown        before a commanded reset
 tfw_app_before_update   before a reset into the bootloader for an update
 tfw_app_after_update    once on the trial boot of a new image, after init
+tfw_app_evidence        once per alias certificate minted: 32 bytes of claim 273
+tfw_app_command         optional: one APP_CMD request (APP_COMMANDS := yes)
 ```
 
 **A no-application default that costs nothing.** A build with no `APP_DIR`
-links `src/core/app_runner_none.c` in place of the runner: the runner's five
+links `src/core/app_runner_none.c` in place of the runner: the runner's
 entry points, empty. No runner, no descriptor, no descriptor check and no
 configuration code are in that image, and under `-flto` the empty calls inline
-away, so it is byte for byte the size it was before applications existed. The
-firmware's call sites never change, and nothing in `src/` is conditional on
-whether an application exists. That is the rule CLAUDE.md states: a feature is
-a file in or out of the object list, never an `#if`.
+away. The firmware's call sites never change. Outside the command table, where
+`TFW_FEATURE_APP` (set by `mk/app.mk`) adds `APP_INFO` and `APP_CMD`, nothing in
+`src/` is conditional on whether an application exists. A feature is a file in
+or out of the object list, and preprocessor conditionals stay in the four places
+[device-capabilities/architecture.md](../device-capabilities/architecture.md#preprocessor-conditionals-are-confined-to-four-places)
+names.
 
 **Applications target boards with room.** The runner, the descriptor and the
 application's own code are flash the smallest tiers do not have: the
@@ -75,9 +81,9 @@ application is replaced over the air, not with a programmer.
 | A table of function pointers in the descriptor | A vtable. It costs RAM or flash per entry, makes every entry a live reference so `--gc-sections` drops nothing, and is a writable or patchable indirection on a part with no memory protection. CLAUDE.md forbids it for the HAL for the same reasons. |
 | Weak default hooks the application overrides | A misspelt hook links silently against the default and the application never runs. A link error names the missing symbol. The mock's weak I2C symbols exist to be overridden by a model, not to hide an omission. |
 | A separately built and loaded application image | No MMU, no MPU and no position-independent code on classic AVR. Two images would need two measurements, two update paths and a loader inside the trusted computing base. One image keeps one `FWHash` and the update path that exists. |
-| `#if TFW_APP` in `main.c` | Forbidden outside the four permitted places. It would also mean the image with an application and the image without one are different code paths that are never both tested. |
+| `#if TFW_APP` in `main.c` | Forbidden outside the four places ([device-capabilities/architecture.md](../device-capabilities/architecture.md#preprocessor-conditionals-are-confined-to-four-places)). It would also mean the image with an application and the image without one are different code paths that are never both tested. |
 | Threads or an RTOS task per application | Classic AVR has neither the RAM for a second stack nor an RTOS. The firmware is a cooperative superloop, and the application is one more cooperative step in it. A later architecture with an RTOS keeps this interface: `run` becomes the body of a task loop. |
-| Application-defined wire commands | Command ids are one global namespace that extends and never renumbers. Giving applications a range is a wire-protocol design of its own, with vectors, and was decided in its own ADR rather than guessed at here: [adr-application-wire-commands.md](adr-application-wire-commands.md), accepted by owner ruling 1243. One firmware id, `APP_CMD` `0x07`, carries the application's own `app_op` byte, serial only. |
+| Application-defined wire commands | Command ids are one global namespace that extends and never renumbers. Giving applications a range is a wire-protocol design of its own, with vectors, decided in its own ADR: [adr-application-wire-commands.md](adr-application-wire-commands.md), accepted. One firmware id, `APP_CMD` `0x07`, carries the application's own `app_op` byte, serial only. |
 | Enforcing the run budget by preemption | Needs a timer interrupt that can abandon a call. C cannot unwind it safely, and the only blunt tool, a watchdog reset, turns a slow application into a reset loop. The runner measures and counts overruns instead. |
 
 ## Boundaries
@@ -229,7 +235,7 @@ as one EAT submodule:
 - **Encoding.** Core deterministic CBOR (RFC 8949 §4.2.1), as the rest of the
   claims set already is. Positive keys sort before negative ones, so the
   firmware writes 270 and 271 first and the application's pairs follow.
-- **Hook.** A seventh hook, `tfw_app_claims`, will hand the firmware the
+- **Hook.** A further hook, `tfw_app_claims`, will hand the firmware the
   application's encoded pairs. It is not declared yet: declaring it now would
   make every application define a function nothing calls.
 - **Seam to go-xkms.** go-xkms parses the UCCS. It needs to recognise

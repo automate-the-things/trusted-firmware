@@ -201,5 +201,143 @@ class AppCommandsRelinkTest(unittest.TestCase):
                         "\n".join(elf))
 
 
+@unittest.skipIf(_MAKE is None, "no make")
+class AppHeaderSetsTest(unittest.TestCase):
+    """app-header-check compiles under the flag sets the builds use, read from
+    their own variables for each board, less the flags host gcc cannot take.
+    app-header-sets prints them; make parses the Makefile and compiles nothing."""
+
+    def _sets(self, board):
+        env = dict(os.environ)
+        for name in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "APP_DIR",
+                     "HOST_BOARD"):
+            env.pop(name, None)
+        p = subprocess.run(
+            [_MAKE, "--no-print-directory", "-s", "-C", _REPO,
+             "app-header-sets", "BOARD=" + board],
+            env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        sets = {}
+        for line in p.stdout.splitlines():
+            name, flags = line.split(": ", 1)
+            sets[name] = flags.split()
+        return sets
+
+    def test_cortex_m_board_takes_the_firmware_set_without_machine_flags(self):
+        sets = self._sets("mps2-an505")
+        self.assertEqual(sorted(sets), ["fw"])
+        fw = sets["fw"]
+        for want in ("-Iinclude", "-Isrc/hal/cortex-m", "-Iboards/mps2-an505",
+                     "-Werror=vla", "-fsyntax-only"):
+            self.assertIn(want, fw)
+        for flag in fw:
+            self.assertFalse(flag.startswith(("-m", "-O", "-g", "-specs")),
+                             flag)
+            self.assertNotIn(flag, ("-flto", "-ffunction-sections"))
+        self.assertFalse([f for f in fw if f.startswith("-Isrc")
+                          and f != "-Isrc/hal/cortex-m"], fw)
+
+    def test_host_board_also_takes_the_host_set(self):
+        sets = self._sets("atmega328p")
+        self.assertEqual(sorted(sets), ["fw", "host"])
+        self.assertIn("-Isrc/hal/avr", sets["fw"])
+        self.assertIn("-Itest/mock", sets["host"])
+        self.assertIn("-Iboards/atmega328p", sets["host"])
+        self.assertIn("-DTFW_FEATURE_ATTEST=1", sets["host"])
+        self.assertFalse([f for f in sets["host"] if f.startswith("-Isrc")])
+
+    def test_esp32_board_also_takes_the_esp_set(self):
+        sets = self._sets("esp32-qemu")
+        self.assertEqual(sorted(sets), ["esp", "fw"])
+        esp = sets["esp"]
+        for want in ("-Iinclude", "-Isrc/hal/esp32", "-Iboards/esp32-qemu",
+                     "-fsyntax-only"):
+            self.assertIn(want, esp)
+        self.assertEqual(
+            [f for f in esp if f.startswith("-DTFW_BOARD_HEADER=")],
+            ["-DTFW_BOARD_HEADER='\"board_profile.h\"'"])
+
+
+@unittest.skipIf(_MAKE is None, "no make")
+class AppSdkReleaseTest(unittest.TestCase):
+    """app-sdk-check builds the example as the last release published it, from
+    the snapshot under test/app/release-<tag>/. These tests compile nothing: the
+    snapshot's checks fail before a compiler runs, and the planted snapshot is
+    refused when make parses its app.mk."""
+
+    def _snapshots(self):
+        app = os.path.join(_REPO, "test", "app")
+        return sorted(d for d in os.listdir(app)
+                      if d.startswith("release-")
+                      and os.path.isfile(os.path.join(app, d, "RELEASE")))
+
+    def test_the_tree_holds_one_release_snapshot_that_is_not_empty(self):
+        snaps = self._snapshots()
+        self.assertEqual(len(snaps), 1, snaps)
+        d = os.path.join(_REPO, "test", "app", snaps[0])
+        with open(os.path.join(d, "RELEASE"), encoding="utf-8") as f:
+            tag = f.read().strip()
+        self.assertEqual("release-" + tag, snaps[0])
+        with open(os.path.join(d, "app.mk"), encoding="utf-8") as f:
+            app_mk = f.read()
+        self.assertIn("APP_NAME := heartbeat\n", app_mk)
+        srcs = [line.split(":=", 1)[1].split() for line in app_mk.splitlines()
+                if line.startswith("APP_SRCS")]
+        self.assertEqual(srcs, [["example.c"]])
+        with open(os.path.join(d, "example.c"), encoding="utf-8") as f:
+            self.assertIn("tfw_app_init", f.read())
+
+    def _check(self, releases):
+        env = dict(os.environ)
+        for name in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "APP_DIR"):
+            env.pop(name, None)
+        return subprocess.run(
+            [_MAKE, "--no-print-directory", "-C", _REPO, "app-sdk-check",
+             "APP_SDK_RELEASES=" + releases],
+            env=env, capture_output=True, text=True, timeout=300)
+
+    def _snapshot(self, tmp, app_mk, c_text="int x;\n", tag="v9.9.9-test"):
+        d = os.path.join(tmp, "release-" + tag)
+        os.mkdir(d)
+        with open(os.path.join(d, "RELEASE"), "w", encoding="utf-8") as f:
+            f.write(tag + "\n")
+        with open(os.path.join(d, "app.mk"), "w", encoding="utf-8") as f:
+            f.write(app_mk)
+        if c_text is not None:
+            with open(os.path.join(d, "example.c"), "w",
+                      encoding="utf-8") as f:
+                f.write(c_text)
+        return d
+
+    def test_no_snapshot_fails(self):
+        p = self._check("")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("no release snapshot", p.stdout + p.stderr)
+
+    def test_an_empty_snapshot_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self._snapshot(tmp, "", c_text=None)
+            p = self._check(d)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("the snapshot of v9.9.9-test", p.stdout + p.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self._snapshot(tmp, "APP_NAME := x\nAPP_SRCS := example.c\n",
+                               c_text="")
+            p = self._check(d)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("has an empty", p.stdout + p.stderr)
+
+    def test_a_snapshot_that_does_not_build_fails_naming_the_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = self._snapshot(
+                tmp, "APP_NAME := x\nAPP_SRCS := gone.c\n")
+            p = self._check(d)
+        out = p.stdout + p.stderr
+        self.assertNotEqual(p.returncode, 0, out)
+        self.assertIn("APP_SRCS names files that do not exist", out)
+        self.assertIn("the example as release v9.9.9-test published it", out)
+        self.assertIn("Never edit", out)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: commercial */
 /*
  * The trusted application's interface, shared by the TA and tfw-ta-check
- * (docs/optee-trustzone/README.md, "The trusted application"): its UUID and
+ * (docs/optee-trustzone/api.md, "The trusted application"): its UUID and
  * its command ids, as literals. Ids extend and never renumber; an id the TA
  * does not know answers TEE_ERROR_NOT_SUPPORTED, so an older TA reads a newer
  * command as unrecognised. optee/testdata/vectors.h pins every value here.

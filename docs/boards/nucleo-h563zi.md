@@ -1,18 +1,19 @@
 # NUCLEO-H563ZI
 
-> **Status: INFORMATIVE** · SPEC rows: `stm32h5`, `cortex-m` · Scope:
-> `boards/nucleo-h563zi/` and `src/hal/cortex-m/stm32h5/soc_console.h`,
-> built and host-tested, not yet run on the board · Last verified: 2026-12-03
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
-> SPEC row `stm32h5`'s second target (#14), beside the
+> SPEC rows `stm32h5` and `cortex-m`; `boards/nucleo-h563zi/` and
+> `src/hal/cortex-m/stm32h5/soc_console.h`, built and host-tested, not run on
+> the board. SPEC row `stm32h5`'s second target (#14), beside the
 > [STM32H573I-DK](stm32h573i-dk.md): ST's NUCLEO-H563ZI as data on the same
 > `stm32h5` SoC. The board is built in CI and its tables are checked on the
 > host; nothing has been flashed or measured on it. The normative contract
 > is [`adding-a-board.md`](adding-a-board.md).
 
 **Sources.** ST's user manual for the board, UM3115, and ST's CMSIS header
-for the part, `stm32h563xx.h`, were not held when this page was written. Every value below that only they state is **TO CONFIRM**, in
-this table and in the code comments that carry it.
+for the part, `stm32h563xx.h`, have not been read. Every value below that
+only they state is **TO CONFIRM**, in this table and in the code comments
+that carry it.
 
 ## The board
 
@@ -32,7 +33,7 @@ this table and in the code comments that carry it.
 | LD1 green | PB0 | TO CONFIRM (UM3115) |
 | LD2 yellow | PF4 | TO CONFIRM (UM3115) |
 | LD3 red | PG4 | TO CONFIRM (UM3115) |
-| User button B1 | PC13 | TO CONFIRM (UM3115); not in the pin table yet |
+| User button B1 | PC13 | TO CONFIRM (UM3115); not in the pin table |
 
 ## The port
 
@@ -54,10 +55,10 @@ this table and in the code comments that carry it.
 - **Soft tier, application only.** The part has no crypto accelerators and
   the board no secure element, so `BOARD_TIERS` is `soft`. There is no
   tfw-boot row for this board (`mk/boot.mk`); the boot geometry in
-  `profile.mk` is stated for the day one is added.
+  `profile.mk` is stated for when one is added.
 - **TrustZone-M split, built only (TZ=1, #590).** `profile.mk` sets
-  `TZ_MAP` to `src/hal/cortex-m/tz/tz_map_nucleo_h563zi.h`, whose SAU table
-  splits the part in five regions:
+  `TZ_MAP` to `src/hal/cortex-m/tz/tz_map_nucleo_h563zi.h`, which sets the
+  split:
 
   | Region | Base | Size |
   |---|---|---|
@@ -66,14 +67,19 @@ this table and in the code comments that carry it.
   | Non-secure code | `0x08020000` | `0x40000` |
   | Secure RAM | `0x30000000` | `0x10000` |
   | Non-secure RAM | `0x20010000` | `0x10000` |
+  | Non-secure peripherals | `0x40000000` | `0x10000000` |
+
+  The SAU table (`src/hal/cortex-m/tz/tz_regions.c`) holds four of them:
+  the non-secure code, RAM and peripherals and the non-secure callable
+  region. What it does not cover is Secure.
 
   `make tz-firmware BOARD=nucleo-h563zi` (`mk/arch/cortex-m-targets.mk`)
   builds the secure image, its veneer import library and the non-secure
   image, and size-checks them; the host test
   `test_tz_regions_nucleo_h563zi` (`test/unit/test_tz_regions.c`) checks the
   board's SAU table. Running the images needs TZEN=1 and the bank 1 secure
-  watermark over the secure image's 128 KiB: option bytes the owner sets
-  (CA 583). Nothing in this tree writes an option byte.
+  watermark over the secure image's 128 KiB: option bytes the owner sets.
+  Nothing in this tree writes an option byte.
 
 ## What is not verified
 
