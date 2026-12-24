@@ -13,6 +13,7 @@
 !/test/data/boot-records/*.bin
 !/test/data/boot-images/*.bin
 !/test/data/release-images/*.bin
+!/test/data/eeprom/*.bin
 *.map
 *.lst
 *.su
