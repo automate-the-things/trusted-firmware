@@ -201,5 +201,62 @@ class AppCommandsRelinkTest(unittest.TestCase):
                         "\n".join(elf))
 
 
+@unittest.skipIf(_MAKE is None, "no make")
+class AppHeaderSetsTest(unittest.TestCase):
+    """app-header-check compiles under the flag sets the builds use, read from
+    their own variables for each board, less the flags host gcc cannot take.
+    app-header-sets prints them; make parses the Makefile and compiles nothing."""
+
+    def _sets(self, board):
+        env = dict(os.environ)
+        for name in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "APP_DIR",
+                     "HOST_BOARD"):
+            env.pop(name, None)
+        p = subprocess.run(
+            [_MAKE, "--no-print-directory", "-s", "-C", _REPO,
+             "app-header-sets", "BOARD=" + board],
+            env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        sets = {}
+        for line in p.stdout.splitlines():
+            name, flags = line.split(": ", 1)
+            sets[name] = flags.split()
+        return sets
+
+    def test_cortex_m_board_takes_the_firmware_set_without_machine_flags(self):
+        sets = self._sets("mps2-an505")
+        self.assertEqual(sorted(sets), ["fw"])
+        fw = sets["fw"]
+        for want in ("-Iinclude", "-Isrc/hal/cortex-m", "-Iboards/mps2-an505",
+                     "-Werror=vla", "-fsyntax-only"):
+            self.assertIn(want, fw)
+        for flag in fw:
+            self.assertFalse(flag.startswith(("-m", "-O", "-g", "-specs")),
+                             flag)
+            self.assertNotIn(flag, ("-flto", "-ffunction-sections"))
+        self.assertFalse([f for f in fw if f.startswith("-Isrc")
+                          and f != "-Isrc/hal/cortex-m"], fw)
+
+    def test_host_board_also_takes_the_host_set(self):
+        sets = self._sets("atmega328p")
+        self.assertEqual(sorted(sets), ["fw", "host"])
+        self.assertIn("-Isrc/hal/avr", sets["fw"])
+        self.assertIn("-Itest/mock", sets["host"])
+        self.assertIn("-Iboards/atmega328p", sets["host"])
+        self.assertIn("-DTFW_FEATURE_ATTEST=1", sets["host"])
+        self.assertFalse([f for f in sets["host"] if f.startswith("-Isrc")])
+
+    def test_esp32_board_also_takes_the_esp_set(self):
+        sets = self._sets("esp32-qemu")
+        self.assertEqual(sorted(sets), ["esp", "fw"])
+        esp = sets["esp"]
+        for want in ("-Iinclude", "-Isrc/hal/esp32", "-Iboards/esp32-qemu",
+                     "-fsyntax-only"):
+            self.assertIn(want, esp)
+        self.assertEqual(
+            [f for f in esp if f.startswith("-DTFW_BOARD_HEADER=")],
+            ["-DTFW_BOARD_HEADER='\"board_profile.h\"'"])
+
+
 if __name__ == "__main__":
     unittest.main()
