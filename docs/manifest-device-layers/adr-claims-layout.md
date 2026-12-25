@@ -1,6 +1,6 @@
 # ADR: per-layer evidence on EAT, CoRIM and CoSWID
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 Decision: **ACCEPTED** for decisions 2, 3 and 4 and open
@@ -48,15 +48,15 @@ the measurement format or the layer names the Verifier must appraise. The
 URI version 2 sends (below) names a profile nobody published.
 
 Recommended: the device declares the profile go-xkms publishes for this
-device family (`docs/dice-device-identity/eat-profile.md` in go-xkms
-v0.70.25-alpha, the version this repository pins). A new device sends its
+device family (`docs/dice-device-identity/eat-profile.md` in go-xkms, read here
+at v0.70.25-alpha). A new device sends its
 revision 2, the OID `1.3.6.1.4.1.29377.102.2`: 14 bytes as a claim
 (`19 01 09 4A 2B 06 01 04 01 81 E5 41 66 02`) against the 58 of version 2's
 URI (decision 4).
 
 The device cannot send it yet. Section 6 of the profile has the CoSWID keep
 `tag-id`, `tag-version`, `software-name`, `entity` and `evidence` "and no
-others", and go-xkms refuses a set that names the profile and holds
+others", and go-xkms at that version refuses a set that names the profile and holds
 `software-version` (13), which decision 2 writes. With the claim added, each of
 the three version-3 vectors is refused for field 13 alone, and each verifies
 once field 13 is taken out. A set that named the profile and kept the item

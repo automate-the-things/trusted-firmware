@@ -1,6 +1,6 @@
 # Per-layer device evidence — Engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `manifest-device-layers` · Issue #1555 · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 SPEC row `manifest-device-layers` (status `in progress`): the device's evidence,
@@ -147,11 +147,10 @@ silicon can measure.
 ## What is left
 
 - **eat_profile.** Version 3 writes none, so go-xkms does not appraise its
-  layers yet. go-xkms v0.70.25-alpha, the version this repository pins,
-  publishes the profile (section 1 names its identifier, the OID
-  `1.3.6.1.4.1.29377.102.2`, and section 5 requires the claim), but it refuses
-  the `software-version` (13) that version 3's CoSWID carries: either the
-  profile takes the item or the ADR drops it
+  layers yet. go-xkms publishes the profile (section 1 names its identifier,
+  the OID `1.3.6.1.4.1.29377.102.2`, and section 5 requires the claim), but at
+  v0.70.25-alpha it refuses the `software-version` (13) that version 3's CoSWID
+  carries: either the profile takes the item or the ADR drops it
   ([open question 8](adr-claims-layout.md#open-questions-go-xkms2933)).
   The rest of the set verifies there. This is slice 8.
 - **Boot-stage measurement** (requirement 4). The boot hand-off per platform

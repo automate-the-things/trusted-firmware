@@ -1,6 +1,6 @@
 # tfw-boot — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 `tfw-boot` is a second, separate firmware image, linked with its own `main()`,
@@ -101,7 +101,8 @@ The request is app-to-bootloader, the reverse of the CDI handoff, and shares its
 SRAM span because both images already agree on its address. It is bounded by an
 idle timeout, falls through to the ordinary verify-and-jump, and grants nothing
 (the images are checked as always). See [api.md](api.md#update-session-request).
-The `RESET` itself needs the operator auth session on the element tier.
+The `RESET` itself needs the operator auth session on an image that
+links it (the element tier, except the ATmega328P's).
 
 ## Trust boundaries
 

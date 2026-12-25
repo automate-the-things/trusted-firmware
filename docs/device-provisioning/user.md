@@ -1,6 +1,6 @@
 # Device provisioning — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 This is a bench procedure: physical access to the part, on a jig, never over
@@ -75,8 +75,8 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    `--pubkey-hash` is also this step's job on `BOOT_SIG=ed25519-donna`
    (software-verify) builds; it is ignored on the element tier and may be
    omitted there. `--operator-pubkey` is this step's job for the
-   `AUTH_CHALLENGE`/`AUTH_RESPONSE` session (element tier only) —
-   omit it on a soft-tier or `CRYPTO=none` build, where nothing ever reads
+   `AUTH_CHALLENGE`/`AUTH_RESPONSE` session —
+   omit it on a build without that session (soft tier, `CRYPTO=none`, the ATmega328P), where nothing ever reads
    the field. See [`cli.md`](cli.md).
 
    An Ethernet board (`ETH=1`) also needs its network block at `0x140`

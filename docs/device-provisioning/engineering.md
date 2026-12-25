@@ -1,6 +1,6 @@
 # Device provisioning — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 See [`architecture.md`](architecture.md) for component boundaries and trust
@@ -121,7 +121,7 @@ application's own `EEPROM_READ` reads the block back as written.
 Do not trust avrdude's EEPROM verification through this bootloader, and do not
 take a failed one as proof of a bad write. Check the block on the part: with
 the application's `EEPROM_READ` (the software tier reads the reserved region;
-the element tier gates the read behind the operator session), or with the
+an image that links the operator session gates the read behind it), or with the
 bench bake image below, which writes the block from code running on the part
 and checks it with the firmware's own parse. The bake image is the documented
 route for a board without an ISP programmer. It does not depend on the
