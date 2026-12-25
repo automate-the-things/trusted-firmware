@@ -42,6 +42,7 @@ static uint8_t  adc_read_fails;          /* every conversion refused */
 static uint16_t tone_hz;
 static uint16_t tone_port;               /* the pin tfw_hal_tone_start was handed */
 static uint8_t  tone_bit;
+#define NO_BIT 0xFFu
 static tfw_status_t tone_stop_fail;      /* tfw_hal_tone_stop's status; TFW_OK = none */
 static uint32_t pulse_in_us;
 static uint16_t capture_us[32];
@@ -564,8 +565,9 @@ tfw_status_t tfw_hal_tone_start(const tfw_pinref_t *p, uint16_t hz)
      * exercised where it can be asserted. */
     if (hz < 490u) { return TFW_ERR_RANGE; }
     tone_hz   = hz;
-    tone_port = p->port;
-    tone_bit  = p->bit;
+    /* A suite may start a tone with no pin: it drives none. */
+    tone_port = p ? p->port : 0u;
+    tone_bit  = p ? p->bit : NO_BIT;
     return TFW_OK;
 }
 

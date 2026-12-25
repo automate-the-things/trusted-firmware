@@ -63,11 +63,24 @@ static uint16_t adc_value(uint8_t ch)
     return (uint16_t)(ch * 100u + 7u);
 }
 
+/* The PWM and tone records in src/caps outlive tfw_mock_reset, and a pin one of
+ * them holds refuses the other. */
+static void release_pins(void)
+{
+    unsigned pin;
+
+    for (pin = 0u; pin < TFW_PIN_COUNT; pin++) {
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_pwm_release((uint8_t)pin));
+    }
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_tone_release(TFW_TONE_PIN));
+}
+
 void setUp(void)
 {
     unsigned i;
 
     tfw_mock_reset();
+    release_pins();
     for (i = 0u; i < CAPTURE_MAX; i++) {
         edges[i] = (uint16_t)(i * 37u + 11u);
     }
