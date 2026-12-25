@@ -24,6 +24,12 @@
 #define PIN_PORT TFW_ADDR_PIND
 #define PIN_BIT  2u
 
+/* D9 (OC1A, PORTB bit 1) for PWM and D11 (OC2A, PORTB bit 3) for the tone. */
+#define PWM_PIN  9u
+#define PWM_BIT  1u
+#define TONE_PIN 11u
+#define TONE_BIT 3u
+
 static uint8_t     inbuf[TFW_MAX_PAYLOAD];
 static uint8_t     outbuf[TFW_MAX_PAYLOAD];
 static tfw_reader_t r;
@@ -34,7 +40,6 @@ void setUp(void)
     tfw_mock_reset();
     tfw_sched_init();
 }
-void tearDown(void) {}
 
 static tfw_status_t run(uint8_t cmd, const uint8_t *p, uint8_t n)
 {
@@ -50,6 +55,16 @@ static tfw_status_t timer_set(tfw_pin_t pin, uint8_t level, uint32_t ms)
                      (uint8_t)(ms), (uint8_t)(ms >> 8),
                      (uint8_t)(ms >> 16), (uint8_t)(ms >> 24) };
     return run(TFW_CMD_TIMER_SET, p, 6u);
+}
+
+/* The PWM and tone records in src/caps outlive tfw_mock_reset, so each case
+ * stops both. The slots go first: an armed pin refuses PWM_WRITE. */
+void tearDown(void)
+{
+    tfw_mock_reset();
+    tfw_sched_init();
+    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ PWM_PIN, 0u }, 2u));
+    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_NO_TONE, NULL, 0u));
 }
 
 static uint8_t level_now(void) { return tfw_mock_pin_level(PIN_PORT, PIN_BIT); }
@@ -445,6 +460,176 @@ static void test_rearming_to_a_shorter_duration_shortens_the_deadline(void)
     TEST_ASSERT_EQUAL_UINT8(0u, tfw_sched_active());
 }
 
+static tfw_status_t pwm_write(uint8_t pin, uint8_t duty)
+{
+    return run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ pin, duty }, 2u);
+}
+
+static tfw_status_t tone(uint16_t hz)
+{
+    return run(TFW_CMD_TONE, (const uint8_t[]){ TONE_PIN, (uint8_t)hz, (uint8_t)(hz >> 8) }, 3u);
+}
+
+static uint8_t pwm_connected(void)
+{
+    return tfw_mock_pwm_connected(TFW_ADDR_TCCR1A, COM1A1_BIT);
+}
+
+/* The compare unit's level is set to the complement of the one expected, so a
+ * pin the unit still drives reads wrong at every check. */
+static void check_portb_level(uint8_t bit, uint8_t level)
+{
+    tfw_mock_compare_level(TFW_ADDR_PINB, bit, (uint8_t)!level);
+    TEST_ASSERT_EQUAL_UINT8(level, tfw_mock_pin_level(TFW_ADDR_PINB, bit));
+}
+
+/* The hold of 1000 ms armed at time 0 on a PORTB pin: held to the last
+ * millisecond, then reverted. */
+static void check_hold_reverts_on_time(uint8_t bit, uint8_t level)
+{
+    check_portb_level(bit, level);
+    tfw_mock_set_millis(999u);
+    tfw_sched_poll();
+    check_portb_level(bit, level);
+    tfw_mock_set_millis(1000u);
+    tfw_sched_poll();
+    check_portb_level(bit, (uint8_t)!level);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_sched_active());
+}
+
+static void test_a_hold_on_a_pin_under_pwm_disconnects_it_and_reverts_on_time(void)
+{
+    uint8_t level;
+
+    tfw_mock_pwm_pin(TFW_ADDR_TCCR1A, COM1A1_BIT, TFW_ADDR_PINB, PWM_BIT);
+    for (level = 0u; level <= 1u; level++) {
+        tfw_mock_set_millis(0u);
+        TEST_ASSERT_EQUAL(TFW_OK, pwm_write(PWM_PIN, 128u));
+        TEST_ASSERT_TRUE(pwm_connected());
+        TEST_ASSERT_EQUAL(TFW_OK, timer_set(PWM_PIN, level, 1000u));
+        TEST_ASSERT_FALSE(pwm_connected());
+        check_hold_reverts_on_time(PWM_BIT, level);
+    }
+}
+
+/* Refused before the mode write as well: a mode write the HAL would refuse is
+ * armed and still pending afterwards. */
+static void test_pwm_write_on_an_armed_pin_is_busy_and_the_pin_reverts_on_time(void)
+{
+    tfw_mock_pwm_pin(TFW_ADDR_TCCR1A, COM1A1_BIT, TFW_ADDR_PINB, PWM_BIT);
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(PWM_PIN, 1u, 1000u));
+    tfw_mock_gpio_mode_fails_once(TFW_ERR_TIMEOUT);
+    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, pwm_write(PWM_PIN, 128u));
+    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, pwm_write(PWM_PIN, 0u));
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT,
+                      run(TFW_CMD_PIN_MODE, (const uint8_t[]){ PIN, 1u }, 2u));
+    TEST_ASSERT_FALSE(pwm_connected());
+    check_hold_reverts_on_time(PWM_BIT, 1u);
+}
+
+static void test_a_hold_on_the_tone_pin_stops_the_tone_and_reverts_on_time(void)
+{
+    uint8_t level;
+
+    for (level = 0u; level <= 1u; level++) {
+        tfw_mock_set_millis(0u);
+        TEST_ASSERT_EQUAL(TFW_OK, tone(1000u));
+        TEST_ASSERT_EQUAL(TFW_OK, timer_set(TONE_PIN, level, 1000u));
+        TEST_ASSERT_EQUAL_UINT16(0u, tfw_mock_tone_hz());
+        check_hold_reverts_on_time(TONE_BIT, level);
+    }
+}
+
+static void test_tone_on_an_armed_pin_is_busy_and_the_pin_reverts_on_time(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(TONE_PIN, 1u, 1000u));
+    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, tone(1000u));
+    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, tone(1u));
+    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, tone(0u));
+    TEST_ASSERT_EQUAL_UINT16(0u, tfw_mock_tone_hz());
+    check_hold_reverts_on_time(TONE_BIT, 1u);
+}
+
+/* On the HALs other than AVR's a stop drives the pin low, under the hold. */
+static void test_no_tone_on_an_armed_tone_pin_is_ok_and_reaches_no_hal(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tone(1000u));
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(TONE_PIN, 1u, 1000u));
+    tfw_mock_tone_stop_fails(TFW_ERR_TIMEOUT);
+    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_NO_TONE, NULL, 0u));
+    check_hold_reverts_on_time(TONE_BIT, 1u);
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, run(TFW_CMD_NO_TONE, NULL, 0u));
+}
+
+static void test_a_hold_whose_disconnect_the_hal_refuses_arms_nothing(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, pwm_write(PWM_PIN, 128u));
+    tfw_mock_pwm_fails(TFW_ERR_TIMEOUT);
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, timer_set(PWM_PIN, 1u, 1000u));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_sched_active());
+    TEST_ASSERT_TRUE(pwm_connected());
+
+    TEST_ASSERT_EQUAL(TFW_OK, tone(1000u));
+    tfw_mock_tone_stop_fails(TFW_ERR_INTERNAL);
+    TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, timer_set(TONE_PIN, 1u, 1000u));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_sched_active());
+    TEST_ASSERT_EQUAL_UINT16(1000u, tfw_mock_tone_hz());
+
+    /* Both pins are still recorded as taken: once the HAL answers, so does
+     * the hold, through the same two stops. */
+    tfw_mock_pwm_fails(TFW_OK);
+    tfw_mock_tone_stop_fails(TFW_OK);
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(PWM_PIN, 1u, 1000u));
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(TONE_PIN, 1u, 1000u));
+    TEST_ASSERT_FALSE(pwm_connected());
+    TEST_ASSERT_EQUAL_UINT16(0u, tfw_mock_tone_hz());
+}
+
+static void test_a_hold_on_a_pin_never_under_pwm_calls_no_stop(void)
+{
+    tfw_mock_pwm_fails(TFW_ERR_TIMEOUT);
+    tfw_mock_tone_stop_fails(TFW_ERR_TIMEOUT);
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(PWM_PIN, 1u, 1000u));
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(PWM_PIN, 1u, 1000u));
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(TONE_PIN, 1u, 1000u));
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(TONE_PIN, 1u, 1000u));
+
+    /* Nor does a re-arm of a hold that took its pin from PWM. */
+    tfw_mock_pwm_fails(TFW_OK);
+    tfw_sched_init();
+    TEST_ASSERT_EQUAL(TFW_OK, pwm_write(PWM_PIN, 128u));
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(PWM_PIN, 1u, 1000u));
+    tfw_mock_pwm_fails(TFW_ERR_TIMEOUT);
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(PWM_PIN, 1u, 1000u));
+}
+
+static void test_pwm_and_tone_are_accepted_again_after_the_revert(void)
+{
+    uint8_t cancel;
+
+    for (cancel = 0u; cancel <= 1u; cancel++) {
+        TEST_ASSERT_EQUAL(TFW_OK, timer_set(PWM_PIN, 1u, 1000u));
+        TEST_ASSERT_EQUAL(TFW_OK, timer_set(TONE_PIN, 1u, 1000u));
+        TEST_ASSERT_EQUAL(TFW_ERR_BUSY, pwm_write(PWM_PIN, 128u));
+        TEST_ASSERT_EQUAL(TFW_ERR_BUSY, tone(1000u));
+        if (cancel) {
+            TEST_ASSERT_EQUAL(TFW_OK,
+                run(TFW_CMD_TIMER_CANCEL, (const uint8_t[]){ PWM_PIN, 0u }, 2u));
+            TEST_ASSERT_EQUAL(TFW_OK,
+                run(TFW_CMD_TIMER_CANCEL, (const uint8_t[]){ TONE_PIN, 0u }, 2u));
+        } else {
+            tfw_mock_advance(1000u);
+            tfw_sched_poll();
+        }
+        TEST_ASSERT_EQUAL(TFW_OK, pwm_write(PWM_PIN, 128u));
+        TEST_ASSERT_TRUE(pwm_connected());
+        TEST_ASSERT_EQUAL(TFW_OK, tone(1000u));
+        TEST_ASSERT_EQUAL_UINT16(1000u, tfw_mock_tone_hz());
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -467,5 +652,13 @@ int main(void)
     RUN_TEST(test_cancel_and_query_of_an_unarmed_pin);
     RUN_TEST(test_rearming_with_the_other_level_flips_the_revert_level);
     RUN_TEST(test_rearming_to_a_shorter_duration_shortens_the_deadline);
+    RUN_TEST(test_a_hold_on_a_pin_under_pwm_disconnects_it_and_reverts_on_time);
+    RUN_TEST(test_pwm_write_on_an_armed_pin_is_busy_and_the_pin_reverts_on_time);
+    RUN_TEST(test_a_hold_on_the_tone_pin_stops_the_tone_and_reverts_on_time);
+    RUN_TEST(test_tone_on_an_armed_pin_is_busy_and_the_pin_reverts_on_time);
+    RUN_TEST(test_no_tone_on_an_armed_tone_pin_is_ok_and_reaches_no_hal);
+    RUN_TEST(test_a_hold_whose_disconnect_the_hal_refuses_arms_nothing);
+    RUN_TEST(test_a_hold_on_a_pin_never_under_pwm_calls_no_stop);
+    RUN_TEST(test_pwm_and_tone_are_accepted_again_after_the_revert);
     return UNITY_END();
 }
