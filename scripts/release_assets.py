@@ -2,12 +2,14 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-License-Identifier: commercial
 #
-# The files of a release, and the decisions of the workflow that publishes it
-# (docs/development/releasing.md). `make release-assets` runs `version` and
-# `assemble`; .github/workflows/release.yml runs the rest. Nothing here reaches
-# the network: a forge answer is a JSON file the workflow fetched.
+# The files of a release (docs/development/releasing.md). `make release-assets`,
+# which .github/workflows/release-on-push.yml runs, runs `version`, `output` and
+# `assemble`. The rest are the decisions for a release of a tag a person made
+# (-rc.N, X.Y.Z); no workflow runs them. Nothing here reaches the network: a
+# forge answer is a JSON file its caller fetched.
 #
 #   release_assets.py version V                     refuse V unless it is a release version
+#   release_assets.py output D                      refuse D unless `assemble` may write it
 #   release_assets.py assemble ... BOARD:TIER=DIR ...
 #                                                   collect, check and hash the file set
 #   release_assets.py verify --dir D --version V --commit C
@@ -178,14 +180,31 @@ def verify(directory, version, commit):
     return sorted(sums) + [SUMS]
 
 
-def clear_output(out):
-    """Remove the set an earlier run wrote. A directory that is not one is kept."""
+def check_output(out):
+    """Refuse out unless it is absent, empty, or whole the set an earlier run
+    wrote: exactly SHA256SUMS and the files it names, unchanged."""
     if not os.path.lexists(out):
         return
-    if os.path.islink(out) or not os.path.isdir(out) or (
-            os.listdir(out) and not os.path.isfile(os.path.join(out, SUMS))):
+    if os.path.islink(out) or not os.path.isdir(out):
+        raise Refused(f"{out} exists and is not a directory: remove it or name another directory")
+    present = set(os.listdir(out))
+    if not present:
+        return
+    if SUMS not in present:
         raise Refused(f"{out} exists and is not a release set: remove it or name another directory")
-    shutil.rmtree(out)
+    sums = read_sums(out)
+    other = sorted(n for n in present - {SUMS}
+                   if n not in sums or digest(regular(os.path.join(out, n))) != sums[n])
+    if other:
+        raise Refused(f"{out} holds files that are not its release set's: {' '.join(other)}; "
+                      "remove them or name another directory")
+
+
+def clear_output(out):
+    """Remove the set an earlier run wrote. A directory that is not one is kept."""
+    check_output(out)
+    if os.path.lexists(out):
+        shutil.rmtree(out)
 
 
 def assemble(a):
@@ -329,6 +348,7 @@ def parser():
         return c
 
     command("version").add_argument("version")
+    command("output").add_argument("out")
     c = command("assemble", "--rel-dir", "--tools-dir", "--out", "--version",
                 "--commit", "--license")
     c.add_argument("--platforms", required=True, type=str.split, help="os/arch, space separated")
@@ -347,6 +367,8 @@ def parser():
 def run(a):
     if a.cmd == "version":
         check_version(a.version)
+    elif a.cmd == "output":
+        check_output(os.path.abspath(a.out))
     elif a.cmd == "assemble":
         assemble(a)
     elif a.cmd == "verify":
