@@ -29,11 +29,12 @@ preference.
 > Software and any derivatives **exclusively with Microchip products**.
 
 That is a field-of-use restriction, and it survives into derivatives. This
-project is AGPL-3.0-or-later, and GPLv3 §7 permits no further restrictions on
-the rights it grants: a recipient of our firmware must be free to use, modify
-and redistribute it for **any** purpose, including on a part that is not
-Microchip's. Linking CryptoAuthLib into a distributed AGPL work would hand every
-downstream recipient a licence we have no right to narrow.
+project is offered under AGPL-3.0-or-later or a commercial licence. Under the
+AGPL grant, §7 permits no further restrictions on the rights it grants: a
+recipient of our firmware must be free to use, modify and redistribute it for
+**any** purpose, including on a part that is not Microchip's. Linking
+CryptoAuthLib into a distributed AGPL work would hand every downstream recipient
+a licence we have no right to narrow.
 
 Redistribution in source or binary is otherwise permitted, and the terms are not
 onerous — the incompatibility is specifically the exclusivity clause, not the
