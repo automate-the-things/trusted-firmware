@@ -130,6 +130,33 @@ class AssembleTest(Tree):
         self.refused(self.assemble(), "is not a release set")
         self.assertEqual(read(kept), b"mine")
 
+    def test_keeps_a_file_it_did_not_write(self):
+        out = self.complete()
+        for name in ("notes", "LICENSE"):
+            with self.subTest(name):
+                kept = os.path.join(out, name)
+                before = read(kept) if os.path.exists(kept) else None
+                write(kept, b"mine")
+                self.refused(self.assemble(), f"holds files that are not its release set's: {name};")
+                self.refused(self.run_cmd("output", out), name)
+                self.assertEqual(read(kept), b"mine")
+                if before is None:
+                    os.remove(kept)
+                else:
+                    write(kept, before)
+
+    def test_output_that_can_be_written(self):
+        self.assertEqual(self.run_cmd("output", self.out)[0], 0)
+        os.makedirs(self.out)
+        self.assertEqual(self.run_cmd("output", self.out)[0], 0)
+        self.complete()
+        self.assertEqual(self.run_cmd("output", self.out)[0], 0)
+        self.assertTrue(os.path.exists(os.path.join(self.out, "SHA256SUMS")), "output changed the directory")
+
+    def test_output_that_is_not_a_directory(self):
+        write(self.out, b"mine")
+        self.refused(self.run_cmd("output", self.out), "is not a directory")
+
     def test_missing_manifest(self):
         os.remove(os.path.join(self.rel, "beta-soft.json"))
         self.assemble_refused("beta-soft.json is missing")
