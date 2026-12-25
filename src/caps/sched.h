@@ -4,6 +4,7 @@
 #define TFW_CAPS_SCHED_H
 
 #include "tfw/status.h"
+#include "tfw/types.h"
 #include "../core/reader.h"
 #include "../core/writer.h"
 
@@ -19,5 +20,8 @@ void tfw_sched_poll(void);
 
 /* How many slots are currently armed. For CAPS and the tests. */
 uint8_t tfw_sched_active(void);
+
+/* 1 while the pin has an armed timer. PWM_WRITE and TONE are refused on it. */
+uint8_t tfw_sched_holds(tfw_pin_t pin);
 
 #endif /* TFW_CAPS_SCHED_H */

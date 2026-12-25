@@ -2,8 +2,46 @@
 /* SPDX-License-Identifier: commercial */
 
 #include "pwm.h"
+#include "sched.h"
 #include "tfw/board.h"
+#include "tfw/config.h"
 #include "tfw/hal.h"
+
+/* One bit per pin whose compare unit is connected. A stop is called only for a
+ * pin recorded here: on some HALs it drives the pin low and can fail. */
+static uint8_t g_on[(TFW_PIN_COUNT / 8u) + 1u];
+
+static uint8_t pin_bit(tfw_pin_t pin) { return (uint8_t)(1u << (pin & 7u)); }
+
+static tfw_status_t stop(tfw_pin_t pin, const tfw_pwmref_t *ref)
+{
+    tfw_status_t st = tfw_hal_pwm_stop(ref);
+
+    if (st == TFW_OK) {
+        g_on[pin >> 3] &= (uint8_t)~pin_bit(pin);
+    }
+    return st;
+}
+
+uint8_t tfw_pwm_holds(tfw_pin_t pin)
+{
+    return (uint8_t)((g_on[pin >> 3] & pin_bit(pin)) != 0u);
+}
+
+tfw_status_t tfw_pwm_release(tfw_pin_t pin)
+{
+    tfw_pwmref_t ref;
+    tfw_status_t st;
+
+    if (!tfw_pwm_holds(pin)) {
+        return TFW_OK;
+    }
+    st = tfw_board_pwm(pin, &ref);
+    if (st != TFW_OK) {
+        return st;
+    }
+    return stop(pin, &ref);
+}
 
 tfw_status_t tfw_pwm_cmd_write(tfw_reader_t *r, tfw_writer_t *w)
 {
@@ -28,6 +66,11 @@ tfw_status_t tfw_pwm_cmd_write(tfw_reader_t *r, tfw_writer_t *w)
     if (st != TFW_OK) {
         return st;
     }
+    /* A timed hold or a sounding tone keeps its pin, and nothing on it is
+     * touched: a duty of zero would stop the unit and drive the pin as well. */
+    if (tfw_sched_holds(pin) || tfw_tone_holds(pin)) {
+        return TFW_ERR_BUSY;
+    }
     /* The pin must be an output for the compare unit to drive it. Doing this
      * here rather than requiring the host to call pin_mode first removes a
      * step whose omission produces a PWM that silently does nothing. */
@@ -39,7 +82,11 @@ tfw_status_t tfw_pwm_cmd_write(tfw_reader_t *r, tfw_writer_t *w)
         /* Zero disconnects rather than setting a duty of zero, which would
          * hold the pin low through the timer and quietly break digital_write
          * on it afterwards. */
-        return tfw_hal_pwm_stop(&ref);
+        return stop(pin, &ref);
     }
-    return tfw_hal_pwm_write(&ref, duty);
+    st = tfw_hal_pwm_write(&ref, duty);
+    if (st == TFW_OK) {
+        g_on[pin >> 3] |= pin_bit(pin);
+    }
+    return st;
 }

@@ -19,6 +19,7 @@
  */
 
 #include "sched.h"
+#include "pwm.h"
 #include "tfw/board.h"
 #include "tfw/config.h"
 #include "tfw/hal.h"
@@ -60,6 +61,11 @@ static tfw_sched_slot_t *slot_for(tfw_pin_t pin)
         }
     }
     return 0;
+}
+
+uint8_t tfw_sched_holds(tfw_pin_t pin)
+{
+    return (uint8_t)(slot_for(pin) != 0);
 }
 
 static tfw_sched_slot_t *free_slot(void)
@@ -112,6 +118,17 @@ tfw_status_t tfw_sched_cmd_set(tfw_reader_t *r, tfw_writer_t *w)
         return TFW_ERR_NO_SLOT;
     }
 
+    /* A connected compare unit drives the pin whatever the latch holds: neither
+     * this level nor the revert would reach it. So the hold takes the pin from
+     * PWM or a tone, and arms nothing when the HAL refuses the disconnect. */
+    st = tfw_pwm_release(pin);
+    if (st != TFW_OK) {
+        return st;
+    }
+    st = tfw_tone_release(pin);
+    if (st != TFW_OK) {
+        return st;
+    }
     st = tfw_hal_gpio_mode(&ref, TFW_PIN_OUTPUT);
     if (st != TFW_OK) {
         return st;
