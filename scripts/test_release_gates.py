@@ -10,12 +10,15 @@ another commit than the one released, fails them too. Each rule is also shown
 to fail on a changed copy of the text.
 """
 
+import fnmatch
 import os
 import re
+import subprocess
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WORKFLOWS = os.path.join(os.path.dirname(HERE), ".github", "workflows")
+ROOT = os.path.dirname(HERE)
+WORKFLOWS = os.path.join(ROOT, ".github", "workflows")
 
 # Each job of release-gates.yml, and the workflow whose job of that name it copies.
 GATES = {
@@ -225,6 +228,24 @@ class ReleaseGates(unittest.TestCase):
         for command, (gate, _) in OMITTED.items():
             if gate:
                 self.assertIn(command, commands(gates[gate]))
+
+    def test_every_make_target_of_a_gate_is_defined(self):
+        read_only = subprocess.run(["make", "-C", ROOT, "-pn", "help"], stdin=subprocess.DEVNULL, capture_output=True,
+                                   text=True, timeout=300, check=True)
+        rules = re.sub(r"(?m)^# Not a target:\n.*\n", "", read_only.stdout)
+        defined = set(re.findall(r"(?m)^([\w.%-]+):(?!=)", rules))
+        for name, job in jobs(self.text).items():
+            here = defined | set(re.findall(r"--eval '([\w-]+):", job))
+            called = {word for c in commands(job) if c.startswith("make ") for word in [c.split()[1]]}
+            called |= {t for leg in legs(job) for v in leg if v.startswith("targets=") for t in v[8:].split()}
+            for target in sorted(called - {"$OPTEE_TARGETS"}):
+                for leg in legs(job):
+                    whole = re.sub(r"<matrix\.([a-z]+)>", lambda m, leg=leg: dict(v.split("=", 1) for v in leg)[m.group(1)], target)
+                    with self.subTest(gate=name, target=whole):
+                        if name == "lint-gates" and whole not in here:
+                            self.assertIn("if ! grep -qE '^lint-gates", job)  # the gate looks for it first, as ci.yml does
+                            continue
+                        self.assertTrue(any(fnmatch.fnmatchcase(whole, d.replace("%", "*")) for d in here), whole)
 
     def test_fips_uses_the_go_of_the_nightly_run(self):
         nightly = re.search(r"(?m)^  GO_VERSION: '?([0-9.]+)", read("nightly.yml")).group(1)
