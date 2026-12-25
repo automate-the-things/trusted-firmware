@@ -667,3 +667,693 @@ jobs:
             tail -n 80 "$f"
             echo "::endgroup::"
           done
+
+  esp32-build:
+    name: ESP32 build
+    runs-on: ubuntu-latest
+    timeout-minutes: 69
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-esp32-build
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Free the runner's disk in the background
+        env:
+          CI_FREE_DISK_MIN_GB: ${{ vars.CI_FREE_DISK_MIN_GB }}
+        run: scripts/ci-free-disk.sh start
+
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Wait for the freed disk
+        run: scripts/ci-free-disk.sh wait
+
+      - name: Reuse the esp32 image
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          make docker-image-esp32
+          echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV"
+
+      - name: Check the esp32 image carries no private address
+        if: ${{ !cancelled() && env.ESP32_IMAGE != '' }}
+        run: scripts/ci-image-history.sh "$ESP32_IMAGE"
+
+      - name: make esp32-build (esp32 image)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32p4-poe
+
+      - name: make esp32-build (esp32c3 QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3
+
+      - name: make esp32-build (esp32c3 provisioning QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 ESP_APP_EXAMPLE=0
+
+      - name: make esp32-build (esp32 QEMU image, link only)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-build BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0
+
+  esp32-qemu-test:
+    name: ESP32 QEMU [${{ matrix.target }}, ${{ matrix.part }}]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: esp32c3
+            part: ota
+          - target: esp32c3
+            part: ota-rounds
+          - target: esp32c3
+            part: ota-confirm
+          - target: esp32c3
+            part: gate
+          - target: esp32c3
+            part: prov
+          - target: esp32
+            part: ota
+          - target: esp32
+            part: ota-rounds
+          - target: esp32
+            part: ota-confirm
+          - target: esp32
+            part: gate
+    env:
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-esp32-qemu-test-${{ matrix.target }}-${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Free the runner's disk in the background
+        env:
+          CI_FREE_DISK_MIN_GB: ${{ vars.CI_FREE_DISK_MIN_GB }}
+        run: scripts/ci-free-disk.sh start
+
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Wait for the freed disk
+        run: scripts/ci-free-disk.sh wait
+
+      - name: Reuse the esp32 image
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          make docker-image-esp32
+          echo "ESP32_IMAGE=$(make -s esp32-image)" >> "$GITHUB_ENV"
+
+      - name: make esp32-qemu-test-${{ matrix.target }} ESP_QEMU_PART=${{ matrix.part }} (esp32 image)
+        run: scripts/in-toolchain-image.sh "$ESP32_IMAGE" make esp32-qemu-test-${{ matrix.target }} ESP_QEMU_PART=${{ matrix.part }}
+
+  optee-stack:
+    name: OP-TEE stack [once per run]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-optee-stack
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Free the runner's disk in the background
+        env:
+          CI_FREE_DISK_MIN_GB: ${{ vars.CI_FREE_DISK_MIN_GB }}
+        run: scripts/ci-free-disk.sh start
+
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Wait for the freed disk
+        run: scripts/ci-free-disk.sh wait
+
+      - name: The OP-TEE pin
+        id: pin
+        run: echo "key=$(make -s optee-stack-key)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the OP-TEE stack
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: '45'
+        with:
+          path: ${{ runner.temp }}/optee-cache
+          key: optee-${{ steps.pin.outputs.key }}
+
+      - name: make optee-tools, optee-qemu, optee-qemu-pack (optee image)
+        env:
+          OPTEE_STACK_SAVE: ${{ steps.cache.outputs.cache-hit != 'true' && '1' || '0' }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: scripts/optee-stack-build.sh "$RUNNER_TEMP/optee-cache" "$RUNNER_TEMP/optee-qemu.tar"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: optee-qemu
+          path: ${{ runner.temp }}/optee-qemu.tar
+          retention-days: 1
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+
+      - name: Hand the OP-TEE stack to the run's jobs
+        run: tar -C "$RUNNER_TEMP/optee-cache" -cf "$RUNNER_TEMP/optee-stack.tar" .
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: optee-stack
+          path: ${{ runner.temp }}/optee-stack.tar
+          retention-days: 1
+          compression-level: 1
+          overwrite: true
+          if-no-files-found: error
+
+  optee:
+    name: OP-TEE [${{ matrix.leg }}]
+    needs: [optee-stack]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: regression_1
+            targets: integration-test-optee-xtest
+          - leg: regression_4
+            targets: integration-test-optee-xtest
+          - leg: regression_6
+            targets: integration-test-optee-xtest
+          - leg: pkcs11
+            targets: integration-test-optee-xtest
+          - leg: rest
+            targets: integration-test-optee-xtest integration-test-optee-tachk
+    env:
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-optee-${{ matrix.leg }}
+      OPTEE_XTEST_LEG: ${{ matrix.leg }}
+      OPTEE_TARGETS: ${{ matrix.targets }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Free the runner's disk in the background
+        env:
+          CI_FREE_DISK_MIN_GB: ${{ vars.CI_FREE_DISK_MIN_GB }}
+        run: scripts/ci-free-disk.sh start
+
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Wait for the freed disk
+        run: scripts/ci-free-disk.sh wait
+
+      - name: Download the run's OP-TEE stack
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: optee-stack
+          path: ${{ runner.temp }}/handoff-optee
+
+      - name: Unpack the OP-TEE stack
+        run: |
+          mkdir -p "$RUNNER_TEMP/optee-cache"
+          tar -C "$RUNNER_TEMP/optee-cache" -xf "$RUNNER_TEMP/handoff-optee/optee-stack.tar"
+          rm -f "$RUNNER_TEMP/handoff-optee/optee-stack.tar"
+
+      - name: Reuse the optee image
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          make docker-image-optee
+          echo "OPTEE_IMAGE=$(make -s optee-image)" >> "$GITHUB_ENV"
+
+      - name: Download the run's optee-qemu build
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: optee-qemu
+
+      - name: make optee-qemu-unpack, the leg's targets (optee image)
+        env:
+          IN_IMAGE_CACHE: ${{ runner.temp }}/optee-cache:/var/cache/tfw-optee
+          IN_IMAGE_CACHE_SAVE: '0'
+        run: scripts/in-toolchain-image.sh "$OPTEE_IMAGE" "make optee-qemu-unpack OPTEE_CACHE=/var/cache/tfw-optee OPTEE_PREBUILT=optee-qemu.tar && make $OPTEE_TARGETS OPTEE_CACHE=/var/cache/tfw-optee OPTEE_XTEST_LEG=$OPTEE_XTEST_LEG"
+
+  integration-image:
+    name: Integration image [once per run]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    outputs:
+      artifact: ${{ steps.save.outputs.artifact }}
+      id: ${{ steps.save.outputs.id }}
+    env:
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-integration-image
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Free the runner's disk in the background
+        env:
+          CI_FREE_DISK_MIN_GB: ${{ vars.CI_FREE_DISK_MIN_GB }}
+        run: scripts/ci-free-disk.sh start
+
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Wait for the freed disk
+        run: scripts/ci-free-disk.sh wait
+
+      - name: Build the integration image once
+        run: |
+          IT_IMAGE=$(make -s it-image)
+          echo "IT_IMAGE=$IT_IMAGE" >> "$GITHUB_ENV"
+          make docker-build-it IT_IMAGE="$IT_IMAGE"
+
+      - name: Check the integration image carries no private address
+        run: scripts/ci-image-history.sh "$IT_IMAGE"
+
+      - name: Hand the integration image to the run's jobs
+        id: save
+        run: |
+          mkdir -p "$RUNNER_TEMP/handoff-it"
+          id=$(scripts/ci-image-cache.sh save it "$RUNNER_TEMP/handoff-it/it.tar")
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "artifact=integration-image-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ steps.save.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-it/it.tar
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+
+  integration:
+    name: Integration [shard ${{ matrix.shard }}]
+    needs: [integration-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    env:
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-integration-${{ matrix.shard }}
+      IT_PROJECT: trusted-firmware-ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Free the runner's disk in the background
+        env:
+          CI_FREE_DISK_MIN_GB: ${{ vars.CI_FREE_DISK_MIN_GB }}
+        run: scripts/ci-free-disk.sh start
+
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Wait for the freed disk
+        run: scripts/ci-free-disk.sh wait
+
+      - name: Download the run's integration image
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.integration-image.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-it
+
+      - name: Take the run's integration image
+        env:
+          IMAGE_TAR: ${{ runner.temp }}/handoff-it/it.tar
+          IMAGE_ID: ${{ needs.integration-image.outputs.id }}
+        run: |
+          scripts/ci-image-cache.sh pull it
+          echo "IT_IMAGE=$(make -s it-image)" >> "$GITHUB_ENV"
+
+      - name: Check the integration image carries no private address
+        run: scripts/ci-image-history.sh "$IT_IMAGE"
+
+      - name: make integration-test (integration image)
+        run: make integration-test-shard-${{ matrix.shard }} IT_PROJECT="$IT_PROJECT" IT_IMAGE="$IT_IMAGE" GO_BUILD_TAGS="$GO_BUILD_TAGS"
+
+      - name: Tear down
+        if: always()
+        run: TRUSTED_FIRMWARE_IT_IMAGE="$IT_IMAGE" docker compose -f build/docker/devcontainer/compose.yaml -p "$IT_PROJECT" down --volumes
+
+  template-harness:
+    name: Template harness
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CI_REQUIRE_PYTHON3: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        if: ${{ env.TEMPLATE_HARNESS_TEST != 'none' }}
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Template harness (python3 required)
+        run: |
+          set -u
+          if [ -z "${TEMPLATE_HARNESS_TEST}" ]; then
+            echo "::error::TEMPLATE_HARNESS_TEST is empty: set it to the template harness wrappers' go test arguments (package and -run pattern), or to none when the repository has no wrapper"
+            exit 1
+          fi
+          if [ "${TEMPLATE_HARNESS_TEST}" = none ]; then
+            echo "Template harness: none in this repository (TEMPLATE_HARNESS_TEST=none)"
+            exit 0
+          fi
+          if ! command -v python3 >/dev/null 2>&1; then
+            echo "::error::python3 is not on this runner; the template harness scripts need it and CI_REQUIRE_PYTHON3=1 allows no skip"
+            exit 1
+          fi
+          python3 --version
+          log="${RUNNER_TEMP:-/tmp}/template-harness.log"
+          set -o pipefail
+          rc=0
+          eval "go test -count=1 -v ${TEMPLATE_HARNESS_TEST}" 2>&1 | tee "$log" || rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::the template harness failed (go test exit $rc)"
+            exit 1
+          fi
+          if grep -qiE 'python3? (not found|missing|is not|absent)|no python3' "$log"; then
+            echo "::error::a template harness wrapper skipped for want of python3 although CI_REQUIRE_PYTHON3=1; make it read the flag (t.Fatalf in place of t.Skipf)"
+            exit 1
+          fi
+          if grep -q 'no tests to run' "$log" || ! grep -q '^--- PASS' "$log"; then
+            echo "::error::TEMPLATE_HARNESS_TEST ran no test; its -run pattern matches no wrapper"
+            exit 1
+          fi
+          echo "Template harness: $(grep -c '^--- PASS' "$log") wrapper test(s) passed with python3"
+
+  signatures:
+    name: Signatures
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify commit signatures against .github/allowed_signers
+        env:
+          SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+          REPO: ${{ github.repository }}
+          API: ${{ github.api_url }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          ASF="$RUNNER_TEMP/allowed_signers"
+          git cat-file -e "$SHA^{commit}" || { echo "::error::the commit $SHA cannot be read"; exit 1; }
+          # The version being released may already hold a tag, from a run that stopped after it.
+          if base=$(git describe --tags --abbrev=0 --match 'v*' --exclude "v$VERSION" "$SHA" 2>/dev/null); then
+            range=$base..$SHA
+          else
+            range=$SHA
+          fi
+          commits=$(git rev-list --reverse "$range") || { echo "::error::cannot list the range $range"; exit 1; }
+          [ -n "$commits" ] || { echo "::error::the range $range holds no commit"; exit 1; }
+          echo "checking $(printf '%s\n' "$commits" | wc -l) commit(s) in $range"
+          # Each step of main is checked with the registry it was pushed on: the one of
+          # its first parent. The steps before the first registry take the commit's own.
+          declare -A registry
+          for m in $(git rev-list --first-parent "$range"); do
+            if git cat-file -e "$m^1:.github/allowed_signers" 2>/dev/null; then r=$(git rev-parse "$m^1"); else r=$SHA; fi
+            if git rev-parse -q --verify "$m^1" >/dev/null; then step=$m^1..$m; else step=$m; fi
+            for c in $(git rev-list "$step"); do registry[$c]=$r; done
+          done
+          shown() { # print an email only when it is public: a registry principal or a GitHub noreply
+            if awk '!/^[[:space:]]*(#|$)/ {print $1}' "$ASF" | grep -qxF -- "$1" || printf '%s' "$1" | grep -qE '@users\.noreply\.github\.com$|^noreply@github\.com$'; then
+              printf '%s' "$1"; else printf 'an address not in the registry'; fi
+          }
+          BAD=0
+          for c in $commits; do
+            if [ -z "${registry[$c]:-}" ] || ! git show "${registry[$c]}:.github/allowed_signers" > "$ASF"; then
+              echo "FAIL ${c:0:12} no .github/allowed_signers to check it with"; BAD=1; continue
+            fi
+            ce=$(git log -1 --format=%ce "$c")
+            s=$(git log -1 --format=%s "$c" | cut -c1-60)
+            if [ "$ce" = noreply@github.com ]; then
+              v=$(curl -fsS --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H 'Accept: application/vnd.github+json' \
+                  "${API}/repos/${REPO}/commits/${c}" | jq -r '[(.commit.verification.verified|tostring), .commit.verification.reason, (.committer.login // "none")] | @tsv') \
+                || { echo "FAIL ${c:0:12} committed by GitHub, and the API could not be read: $s"; BAD=1; continue; }
+              IFS=$'\t' read -r ok reason login <<<"$v"
+              if [ "$ok" = true ] && [ "$login" = web-flow ]; then
+                echo "OK   ${c:0:12} GitHub web-flow, verified: $s"
+              else
+                echo "FAIL ${c:0:12} committed as GitHub but not verified (verified=$ok reason=$reason committer=$login): $s"; BAD=1
+              fi
+              continue
+            fi
+            if ! git cat-file commit "$c" | grep '^gpgsig' >/dev/null; then
+              echo "FAIL ${c:0:12} unsigned, committer $(shown "$ce"): $s"; BAD=1; continue
+            fi
+            g() { git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile="$ASF" "$@"; }
+            if ! g verify-commit "$c" >/dev/null 2>&1; then
+              echo "FAIL ${c:0:12} signed by a key not in the registry (or a bad signature), committer $(shown "$ce"): $s"; BAD=1; continue
+            fi
+            signer=$(g log -1 --format=%GS "$c")
+            if [ "$signer" != "$ce" ]; then
+              echo "FAIL ${c:0:12} principal mismatch: the key is registered to $signer, the committer is $(shown "$ce"): $s"; BAD=1; continue
+            fi
+            echo "OK   ${c:0:12} signed by $signer: $s"
+          done
+          exit $BAD
+
+  gitleaks:
+    name: Gitleaks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: '8.30.1'
+      GITLEAKS_SHA256: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install gitleaks (pinned, checksum checked)
+        run: |
+          set -euo pipefail
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL --retry 3 --max-time 120 -o "$RUNNER_TEMP/gitleaks.tar.gz" "$url"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          "$RUNNER_TEMP/gitleaks/gitleaks" version
+
+      - name: gitleaks (every commit since the last version)
+        env:
+          SHA: ${{ inputs.sha }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          git cat-file -e "$SHA^{commit}" || { echo "::error::the commit $SHA cannot be read"; exit 1; }
+          # The version being released may already hold a tag, from a run that stopped after it.
+          if base=$(git describe --tags --abbrev=0 --match 'v*' --exclude "v$VERSION" "$SHA" 2>/dev/null); then
+            range=$base..$SHA
+          else
+            range=$SHA
+          fi
+          commits=$(git rev-list --reverse "$range") || { echo "::error::cannot list the range $range"; exit 1; }
+          [ -n "$commits" ] || { echo "::error::the range $range holds no commit"; exit 1; }
+          echo "gitleaks: $(printf '%s\n' "$commits" | wc -l) commit(s) in $range"
+          "$RUNNER_TEMP/gitleaks/gitleaks" git --no-banner --redact --exit-code 1 \
+            --log-opts="--no-merges $range" .
+
+  fips:
+    name: FIPS
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOFIPS140: latest
+      GODEBUG: fips140=only
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+
+      - name: Build all packages (FIPS mode)
+        run: |
+          (cd xkms && go build -tags codec_json ./...)
+          (cd sdk/go && go build ./...)
+
+      - name: Unit tests (FIPS mode)
+        run: make xkms-coverage sdk-coverage GO_BUILD_TAGS=codec_json
+
+  scans:
+    name: Scans
+    needs: [toolchain, integration-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE_BUILD_ID: ${{ github.run_id }}-${{ github.run_attempt }}-scans
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Free the runner's disk in the background
+        env:
+          CI_FREE_DISK_MIN_GB: ${{ vars.CI_FREE_DISK_MIN_GB }}
+        run: scripts/ci-free-disk.sh start
+
+      - name: Mask the LAN addresses
+        env:
+          SECRETS_CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+        run: scripts/ci-mask-lan.sh
+
+      - name: Wait for the freed disk
+        run: scripts/ci-free-disk.sh wait
+
+      - name: Download the run's toolchain image
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.toolchain.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+
+      - name: Take the run's toolchain image
+        env:
+          IMAGE_TAR: ${{ runner.temp }}/handoff-toolchain/toolchain.tar
+          IMAGE_ID: ${{ needs.toolchain.outputs.id }}
+        run: |
+          scripts/ci-image-cache.sh pull
+          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+
+      - name: Check the toolchain image carries no private address
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        run: scripts/ci-image-history.sh "$TOOLCHAIN_IMAGE"
+
+      - name: Download the run's integration image
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.integration-image.outputs.artifact }}
+          path: ${{ runner.temp }}/handoff-it
+
+      - name: Take the run's integration image
+        env:
+          IMAGE_TAR: ${{ runner.temp }}/handoff-it/it.tar
+          IMAGE_ID: ${{ needs.integration-image.outputs.id }}
+        run: |
+          scripts/ci-image-cache.sh pull it
+          echo "IT_IMAGE=$(make -s it-image)" >> "$GITHUB_ENV"
+
+      - name: Scans (deps-check, gosec, go mod verify, make vuln, trivy image)
+        id: scans
+        if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
+        env:
+          IN_IMAGE_NETWORK: bridge
+        run: |
+          fired=
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make deps-check || fired="$fired deps-check"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make go-gosec GO_BUILD_TAGS='$GO_BUILD_TAGS'" || fired="$fired gosec"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make --no-print-directory --eval 'ci-xkms-gosec: ; @cd \$(XKMS_DIR) && gosec -quiet\$(call go-tags,-tags,\$(XKMS_TAGS)) ./...' ci-xkms-gosec" || fired="$fired gosec-xkms"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make go-mod-verify || fired="$fired mod-verify"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make --no-print-directory --eval 'ci-xkms-mod-verify: ; @cd \$(XKMS_DIR) && \$(GO) mod verify' ci-xkms-mod-verify" || fired="$fired mod-verify-xkms"
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make vuln GO_BUILD_TAGS='$GO_BUILD_TAGS'" || fired="$fired vuln"
+          if docker save -o it-image.tar "$IT_IMAGE"; then
+            scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" \
+              trivy image --input it-image.tar --ignore-unfixed --skip-dirs /opt/go/mod --severity CRITICAL,HIGH --exit-code 1 || fired="$fired trivy-image"
+          else
+            fired="$fired trivy-image"
+          fi
+          rm -f it-image.tar
+          fired=${fired# }
+          echo "scans: ${fired:-none fired}"
+          echo "fired=$fired" >> "$GITHUB_OUTPUT"
+
+      - name: Fail on a finding
+        if: ${{ !cancelled() && steps.scans.outputs.fired != '' }}
+        env:
+          FIRED: ${{ steps.scans.outputs.fired }}
+        run: |
+          echo "::error title=scans::firing: $FIRED (see the Scans step log)"
+          exit 1
+
+  trivy:
+    name: Trivy
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+
+      - name: Resolve pinned trivy version
+        id: trivy_version
+        run: |
+          version=$(awk '{for(i=1;i<=NF;i++){n++;v=$i}} END{if(n==1)print v}' .trivy-version)
+          if [ -z "$version" ]; then
+            echo "::error::.trivy-version is malformed (empty, whitespace, or multiple tokens); refusing to resolve a scrubbed version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Trivy gate (fail on CRITICAL/HIGH)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25  # v0.36.0
+        with:
+          version: v${{ steps.trivy_version.outputs.version }}
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          severity: CRITICAL,HIGH
+          exit-code: 1
+          format: table
+          skip-dirs: test,examples
+          trivyignores: .trivyignore
+          cache: 'false'
