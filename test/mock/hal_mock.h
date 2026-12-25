@@ -91,6 +91,14 @@ uint8_t *tfw_mock_handoff(void);
 uint8_t tfw_mock_pwm_duty(uint16_t duty_key);
 uint8_t tfw_mock_pwm_connected(uint16_t ctl_key, uint8_t bit);
 uint16_t tfw_mock_tone_hz(void);
+/* A connected compare unit drives its pin whatever the output latch holds.
+ * tfw_mock_pwm_pin names the pin a channel drives; the tone's is the one
+ * tfw_hal_tone_start was handed. While the channel is connected, or the tone
+ * sounds, tfw_mock_pin_level and tfw_hal_gpio_read answer the level
+ * tfw_mock_compare_level set (0 until then) and not the latch. A channel with
+ * no pin named drives none. tfw_mock_reset forgets both. */
+void tfw_mock_pwm_pin(uint16_t ctl_key, uint8_t bit, uint16_t port, uint8_t pin_bit);
+void tfw_mock_compare_level(uint16_t port, uint8_t pin_bit, uint8_t level);
 
 /* tone: while st is not TFW_OK, tfw_hal_tone_stop answers st and leaves the
  * tone sounding. The AVR HAL cannot fail; the ESP32's ledc_stop and an i.MX95
