@@ -1,6 +1,6 @@
 # Testing
 
-> **Status: NORMATIVE** · Scope: `make ci`, `make bench-check` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `make ci`, `make bench-check` · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 How this firmware is tested, what each tier can and cannot catch, and why the
@@ -67,6 +67,14 @@ intermittently.
 `make test-asan` reruns the same suites under AddressSanitizer and UBSan. The
 codec is pointer-heavy parser code reached from untrusted bytes, so it gets its
 own gate rather than riding along.
+
+`test_random_bytes_never_overrun_or_wedge_the_framer` (`test/unit/test_frame.c`)
+feeds the framer ten million random bytes. It must never overrun, wedge or
+report a frame that was not there.
+
+Each board's pin table has its own test, `test/unit/test_board_<board>.c`.
+`test_board_328p.c` asserts the ATmega328P's against the datasheet: a wrong port
+bit is otherwise found only by wiring up a board and seeing the wrong LED light.
 
 ## Tier 2 — the real image under simavr
 
@@ -186,10 +194,15 @@ missing Arm toolchain fails the build of the images; nothing skips.
 ## Tier 3 — build integrity
 
 - **`size-check`** fails the build when an image exceeds its board budget. It is
-  a prerequisite of `firmware` and `flash`, not a report.
+  a prerequisite of `firmware`, not a report, so flash creep is caught on the
+  commit that causes it. `make flash` makes the same check.
 - **`reproducible-check`** builds twice, from clean copies of HEAD in
   different directories, and fails if the `.hex` differs. This is load-bearing: `FWHash` is signed evidence, so a
-  verifier has to be able to recompute the measurement from source.
+  verifier has to be able to recompute the measurement from source. Without
+  that, a verdict is no better than trusting the hash the device reported.
+- **`sdk-verify`** fails if `sdk/go` gains an in-house dependency. The projects
+  above it in the stack import it, and a dependency pointing upward would make
+  it unimportable by them.
 - **`lint`** is cppcheck with the board configuration supplied rather than its
   complaints suppressed — told the configuration it can analyse the code,
   whereas a suppression would also hide the next genuinely unknown macro.
@@ -392,7 +405,8 @@ their blockers are in
 The protocol codec necessarily exists twice — in C for the device and in Go for
 the host — because Go does not run on an ATmega328P. The shared hex vectors are
 what hold the two to the same wire, and `make verify-vectors` asserts both
-implementations produce them.
+implementations produce them. They are two files, because neither language can
+include the other's, and without the gate the two would drift.
 
 They are literals **on purpose**. A failure there is a wire break, not a test to
 update.

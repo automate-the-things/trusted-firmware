@@ -1,6 +1,6 @@
 # FRDM-MCXN947
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-24
 >
 > SPEC row `mcxn947`; `boards/frdm-mcxn947/`, `src/hal/cortex-m/mcxn94x/` and
 > `boot/hal/cortex-m/mcxn94x/`. The board as data and the SoC half of the generic Cortex-M port
@@ -60,8 +60,8 @@ The SPEC row (`docs/SPEC.md`, row `mcxn947`) and this page. Every test is a `RUN
    back on its own, so the user EEPROM sector below the platform block is
    left as it was; `make boot-flash` refuses either, as it holds
    the image to the 32 KiB boot region. No board has run this set. Needs
-   hardware: the [inventory](../development/bench/inventory.md) lists the
-   board as not connected, with no MCU-Link.
+   the board with its debug probe attached
+   ([inventory](../development/bench/inventory.md#boards)).
 2. **Enrollment end to end**: the board's evidence enrolled through go-xkms
    into go-trusted-platform; needs slice 1 and the other two projects.
 3. **Close the "Not confirmed" items** below, each by a citation on this page
