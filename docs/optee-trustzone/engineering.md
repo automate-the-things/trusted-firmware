@@ -1,8 +1,8 @@
 # OP-TEE on QEMU `virt` — engineering
 
-> **Status: NORMATIVE** · Issue: [#253](../../../../issues/253) · SPEC row:
+> **Status: BUILT** · Issue: [#253](../../../../issues/253) · SPEC row:
 > `optee-trustzone` (in progress, #430) · Scope: trusted-firmware; go-enclave (seam only,
-> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-12-24
+> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-11-12
 > Conflicts with this document are defects. Fix them here first.
 
 What this project builds and how it is proven. The composition, the pin, the
@@ -13,10 +13,11 @@ UUIDs and command tables are in [api.md](api.md).
 
 Slice 2 is proven: the pin (OP-TEE 4.11.0) and `make optee-tools`,
 `optee-qemu` and `optee-run` are in `mk/optee.mk`. From an
-empty `OPTEE_CACHE`, `make optee-qemu` fetches the release and its toolchains
-and builds the stack. `make optee-run OPTEE_GUEST_CMD='xtest -l 0'` boots TF-A,
-U-Boot, Linux and OP-TEE OS on QEMU `virt`, runs `xtest -l 0` and exits with
-the guest's status. `make optee-tools` names
+empty `OPTEE_CACHE` on a 24-thread host, `make optee-qemu` fetched the release
+and its toolchains and built the stack in 1154 s (19 min 14 s). `make optee-run
+OPTEE_GUEST_CMD='xtest -l 0'` booted TF-A v2.14.0, U-Boot 2025.07, Linux and
+OP-TEE OS on QEMU `virt` and ran `xtest -l 0` in 320 s: 149 test cases and
+43508 subtests, 0 failed, 0 skipped, guest status 0. `make optee-tools` names
 every missing host package before it fetches anything.
 
 Slices 3 to 5 are built and proven in the guest: the TA (`optee/ta/`, with
@@ -27,7 +28,9 @@ On the host, the TA's dispatch and the check pass `test_optee_ta`
 pinned stack, runs `xtest -l 0` and then `tfw-ta-check`, and fails unless the
 guest exits 0 and the log carries `tfw-ta-check: ok` for `get-info`,
 `get-random`, `seal-unseal`, `unseal-mac-invalid`, `seal-max`, `seal-over` and
-`unseal-over`, and `tfw-ta-check: PASS, 21 of 21 passed`.
+`unseal-over`, and `tfw-ta-check: PASS, 21 of 21 passed`. Main's CI run 138, at
+commit `ec7d341d`, passed it in that run's `OP-TEE [optee-qemu, integration-test-optee]`
+job.
 
 The CI jobs (slice 4) are in `.github/workflows/ci.yml`, in the `optee`
 image, with `OPTEE_CACHE` cached under the key `optee-` and the stack key
@@ -38,9 +41,11 @@ when the cache misses, and the `OP-TEE [<leg>, optee-qemu, <targets>]` legs,
 after it, only restore the stack and run the tests: five legs run
 `integration-test-optee-xtest`, one xtest group each, and the `rest` leg also
 runs `integration-test-optee-tachk`, which fails unless the guest's log carries
-every `tfw-ta-check` line `make integration-test-optee` requires.
+every `tfw-ta-check` line `make integration-test-optee` requires. In run 138 the
+stack job hit the cache and finished in seconds; the test job ran in 30
+minutes.
 
-The stack job also runs `make optee-qemu` once per run for the
+Since #1594 the stack job also runs `make optee-qemu` once per run for the
 commit's TAs. It hands the rebuilt root filesystem to the five `OP-TEE [<leg>,
 ...]` legs as the artifact `optee-qemu`, packed by `make optee-qemu-pack`.
 Each leg restores the stack, runs `make optee-qemu-unpack` and then its xtest
