@@ -147,7 +147,8 @@ jobs:
           IMAGE_ID: ${{ needs.gates.outputs.toolchain-id }}
         run: |
           scripts/ci-image-cache.sh pull
-          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          image=$(make -s toolchain-image)
+          echo "TOOLCHAIN_IMAGE=${image:?}" >> "$GITHUB_ENV"
       - name: Build the assets
         env:
           IN_IMAGE_NETWORK: bridge

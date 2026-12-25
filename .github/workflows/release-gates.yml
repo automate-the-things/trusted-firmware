@@ -133,7 +133,8 @@ jobs:
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           scripts/ci-image-cache.sh pull
-          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          image=$(make -s toolchain-image)
+          echo "TOOLCHAIN_IMAGE=${image:?}" >> "$GITHUB_ENV"
 
       - name: Check the toolchain image carries no private address
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
@@ -304,7 +305,8 @@ jobs:
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           scripts/ci-image-cache.sh pull
-          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          image=$(make -s toolchain-image)
+          echo "TOOLCHAIN_IMAGE=${image:?}" >> "$GITHUB_ENV"
 
       - name: Check the toolchain image carries no private address
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
@@ -386,7 +388,8 @@ jobs:
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           scripts/ci-image-cache.sh pull
-          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          image=$(make -s toolchain-image)
+          echo "TOOLCHAIN_IMAGE=${image:?}" >> "$GITHUB_ENV"
 
       - name: Check the toolchain image carries no private address
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
@@ -451,7 +454,8 @@ jobs:
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           scripts/ci-image-cache.sh pull
-          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          image=$(make -s toolchain-image)
+          echo "TOOLCHAIN_IMAGE=${image:?}" >> "$GITHUB_ENV"
 
       - name: Check the toolchain image carries no private address
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
@@ -493,7 +497,8 @@ jobs:
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           scripts/ci-image-cache.sh pull
-          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          image=$(make -s toolchain-image)
+          echo "TOOLCHAIN_IMAGE=${image:?}" >> "$GITHUB_ENV"
 
       - name: Check the toolchain image carries no private address
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
@@ -603,7 +608,8 @@ jobs:
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           scripts/ci-image-cache.sh pull
-          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          image=$(make -s toolchain-image)
+          echo "TOOLCHAIN_IMAGE=${image:?}" >> "$GITHUB_ENV"
 
       - name: Check the toolchain image carries no private address
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
@@ -1025,7 +1031,8 @@ jobs:
           IMAGE_ID: ${{ needs.integration-image.outputs.id }}
         run: |
           scripts/ci-image-cache.sh pull it
-          echo "IT_IMAGE=$(make -s it-image)" >> "$GITHUB_ENV"
+          image=$(make -s it-image)
+          echo "IT_IMAGE=${image:?}" >> "$GITHUB_ENV"
 
       - name: Check the integration image carries no private address
         run: scripts/ci-image-history.sh "$IT_IMAGE"
@@ -1279,7 +1286,8 @@ jobs:
           IMAGE_ID: ${{ needs.toolchain.outputs.id }}
         run: |
           scripts/ci-image-cache.sh pull
-          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
+          image=$(make -s toolchain-image)
+          echo "TOOLCHAIN_IMAGE=${image:?}" >> "$GITHUB_ENV"
 
       - name: Check the toolchain image carries no private address
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
@@ -1297,7 +1305,8 @@ jobs:
           IMAGE_ID: ${{ needs.integration-image.outputs.id }}
         run: |
           scripts/ci-image-cache.sh pull it
-          echo "IT_IMAGE=$(make -s it-image)" >> "$GITHUB_ENV"
+          image=$(make -s it-image)
+          echo "IT_IMAGE=${image:?}" >> "$GITHUB_ENV"
 
       - name: Scans (deps-check, gosec, go mod verify, make vuln, trivy image)
         id: scans
