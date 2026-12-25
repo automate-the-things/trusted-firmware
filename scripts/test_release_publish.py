@@ -1,22 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-License-Identifier: commercial
 """Tests for release-on-push.yml and release-publish.sh (owner order 2026-12-25).
 
 Every tag has a release and the numbers are contiguous: the tag is pushed only
 after the gates passed and a complete draft exists. A local bare repository is
 the remote; a stub gh keeps the releases in a JSON file; a stub docker logs.
 
-  python3 -I software/templates/github-actions/testdata/release-publish-tests.py
+`make scripts-test` runs it, each case as one test.
 """
 import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TEMPLATES = os.path.dirname(HERE)
-SCRIPT = os.path.join(TEMPLATES, "release-publish.sh")
-WORKFLOW = os.path.join(TEMPLATES, "release-on-push.yml")
+REPO = os.path.dirname(HERE)
+SCRIPT = os.path.join(HERE, "release-publish.sh")
+WORKFLOW = os.path.join(REPO, ".github", "workflows", "release-on-push.yml")
 
 GH = r'''#!/usr/bin/env python3
 import json, os, subprocess, sys
@@ -59,6 +61,11 @@ json.dump(r, open(path, "w"))
 DOCKER = '#!/bin/sh\necho "docker $*" >> "$STUB_DIR/calls"\n[ -z "$DOCKER_FAIL" ]\n'
 
 failures = []
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
 
 
 def check(cond, msg):
@@ -108,13 +115,13 @@ class Repo:
         open(path, "w").close()
         rc, out = self.script("plan", HEAD_SHA=sha, GITHUB_OUTPUT=path, **env)
         self.git("checkout", "-q", "main")
-        return rc, out, dict(x.split("=", 1) for x in open(path).read().splitlines())
+        return rc, out, dict(x.split("=", 1) for x in read(path).splitlines())
 
     def finish(self, sha, **env):
         path = os.path.join(self.stub, "output")
         open(path, "w").close()
         rc, out = self.script("finish", HEAD_SHA=sha, GITHUB_OUTPUT=path, **env)
-        return rc, out, open(path).read().strip()
+        return rc, out, read(path).strip()
 
     def publish(self, tag, sha, **env):
         self.git("checkout", "-q", sha)
@@ -128,11 +135,11 @@ class Repo:
 
     def releases(self):
         path = os.path.join(self.stub, "releases.json")
-        return json.load(open(path)) if os.path.exists(path) else {}
+        return json.loads(read(path)) if os.path.exists(path) else {}
 
     def calls(self):
         path = os.path.join(self.stub, "calls")
-        return open(path).read().splitlines() if os.path.exists(path) else []
+        return read(path).splitlines() if os.path.exists(path) else []
 
 
 def case(fn):
@@ -301,25 +308,64 @@ def unreadable_tags(r, n):
     check(rc != 0 and r.releases() == {} and r.tags() == set(), f"{n}: publish: {out}")
 
 
-for fn in (green, failed_gate_uses_no_number, push_dies_then_resumes, publish_rerun_keeps_the_draft,
-           draft_deleted_by_a_person, draft_deleted_then_upload_dies, draft_incomplete_or_stale, hand_tags,
-           nested_tag_taken, refusals, unreadable_tags):
-    case(fn)
+def first_release_names_the_tags_before_it(r, n):
+    said = "the version tags before v0.1.0-alpha have no release"
+    a = r.commit("first")
+    r.git("tag", "v0.0.9-alpha", a)
+    r.git("push", "-q", "origin", "v0.0.9-alpha")
+    b = r.commit("second")
+    rc, out = r.publish("v0.1.0-alpha", b, DOCKER_FAIL="1")
+    notes = r.releases().get("v0.1.0-alpha", {}).get("notes", "")
+    check(rc != 0 and said in notes and "- second" in notes, f"{n}: the first release says it: {notes!r} {out}")
+    os.unlink(os.path.join(r.stub, "releases.json"))
+    rc, out = r.publish("v0.1.0-alpha", b)
+    notes = r.releases().get("v0.1.0-alpha", {}).get("notes", "")
+    check(rc == 0 and said in notes, f"{n}: its own tag does not count when it is made again: {notes!r} {out}")
+    c = r.commit("third")
+    rc, out = r.publish("v0.1.1-alpha", c)
+    notes = r.releases().get("v0.1.1-alpha", {}).get("notes", "")
+    check(rc == 0 and "- third" in notes and "have no release" not in notes, f"{n}: the second does not: {notes!r} {out}")
+
 
 # ---- the workflow --------------------------------------------------------------
-text = open(WORKFLOW).read()
-jobs = dict(re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n)+)", text.split("\njobs:\n")[1], re.M))
-check(list(jobs) == ["plan", "gates", "build", "publish", "cut-off", "failure-issue"], f"jobs {list(jobs)}")
-check("needs: [plan, gates]" in jobs["build"] and "needs: [plan, gates, build]" in jobs["publish"], "publish waits for every gate")
-check("if:" not in jobs["publish"].split("steps:")[0], "publish carries no `if` that could run it past a failed gate")
-check([j for j in jobs if "release-publish.sh publish" in jobs[j]] == ["publish"], "one job publishes")
-check(jobs["plan"].index("release-publish.sh finish") < jobs["plan"].index("release-publish.sh plan"), "an interrupted release is finished before a number is given")
-check("contains(needs.*.result, 'cancelled')" in jobs["cut-off"] and "exit 1" in jobs["cut-off"] and "publish, cut-off]" in jobs["failure-issue"], "a cancelled job opens the issue")
-check("git push" not in text and "gh workflow run" not in text, "the workflow itself pushes no tag and dispatches nothing")
-check("cancel-in-progress: false" in text and "'release-on-push' || format(" in text, "one serialized group, red CI runs outside it")
-check("contents: write" not in jobs["gates"] + jobs["build"], "gates and build cannot write a tag")
+def workflow():
+    text = read(WORKFLOW)
+    jobs = dict(re.findall(r"^  ([a-z-]+):\n((?:    .*\n|\n)+)", text.split("\njobs:\n")[1], re.M))
+    check(list(jobs) == ["plan", "gates", "build", "publish", "cut-off", "failure-issue"], f"jobs {list(jobs)}")
+    check("needs: [plan, gates]" in jobs["build"] and "needs: [plan, gates, build]" in jobs["publish"], "publish waits for every gate")
+    check("if:" not in jobs["publish"].split("steps:")[0], "publish carries no `if` that could run it past a failed gate")
+    check([j for j in jobs if "release-publish.sh publish" in jobs[j]] == ["publish"], "one job publishes")
+    check(jobs["plan"].index("release-publish.sh finish") < jobs["plan"].index("release-publish.sh plan"), "an interrupted release is finished before a number is given")
+    check("contains(needs.*.result, 'cancelled')" in jobs["cut-off"] and "exit 1" in jobs["cut-off"] and "publish, cut-off]" in jobs["failure-issue"], "a cancelled job opens the issue")
+    check("git push" not in text and "gh workflow run" not in text, "the workflow itself pushes no tag and dispatches nothing")
+    check("cancel-in-progress: false" in text and "'release-on-push' || format(" in text, "one serialized group, red CI runs outside it")
+    check("contents: write" not in jobs["gates"] + jobs["build"], "gates and build cannot write a tag")
 
-if failures:
-    print("\n".join("FAIL " + f for f in failures))
-    sys.exit(1)
-print("ok: release-on-push.yml and release-publish.sh")
+
+class ReleasePublish(unittest.TestCase):
+    def setUp(self):
+        failures.clear()
+
+    def test_script_is_executable(self):
+        self.assertTrue(os.access(SCRIPT, os.X_OK), SCRIPT)
+
+    def test_workflow(self):
+        workflow()
+        self.assertEqual(failures, [])
+
+
+def add_case(fn):
+    def test(self):
+        case(fn)
+        self.assertEqual(failures, [])
+    setattr(ReleasePublish, "test_" + fn.__name__, test)
+
+
+for fn in (green, failed_gate_uses_no_number, push_dies_then_resumes, publish_rerun_keeps_the_draft,
+           draft_deleted_by_a_person, draft_deleted_then_upload_dies, draft_incomplete_or_stale, hand_tags,
+           nested_tag_taken, refusals, unreadable_tags, first_release_names_the_tags_before_it):
+    add_case(fn)
+
+
+if __name__ == "__main__":
+    unittest.main()

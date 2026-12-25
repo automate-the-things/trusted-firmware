@@ -28,6 +28,13 @@ on:
       CI_IMAGE_REGISTRY:
         description: A registry name to mask in the logs
         required: false
+    outputs:
+      toolchain-artifact:
+        description: The artifact that holds the commit's toolchain image
+        value: ${{ jobs.toolchain.outputs.artifact }}
+      toolchain-id:
+        description: The id of that image
+        value: ${{ jobs.toolchain.outputs.id }}
 
 permissions:
   contents: read

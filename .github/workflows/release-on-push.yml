@@ -57,7 +57,7 @@ permissions:
   contents: read
 
 env:
-  RELEASE_MODULES: ""         # CUSTOMIZE: nested modules tagged in lockstep, "sdk/go"
+  RELEASE_MODULES: "sdk/go"   # CUSTOMIZE: nested modules tagged in lockstep, "sdk/go"
   RELEASE_IMAGES: ""          # CUSTOMIZE: "ghcr.io/<owner>/<repo>/<image>", no tag
 
 jobs:
@@ -108,18 +108,23 @@ jobs:
     with:
       sha: ${{ needs.plan.outputs.sha }}
       version: ${{ needs.plan.outputs.version }}
+    secrets:                  # CUSTOMIZE (trusted-firmware): what the gates read, by name
+      RELEASABILITY_PATTERNS: ${{ secrets.RELEASABILITY_PATTERNS }}
+      CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
 
   build:
     name: Build the release
     needs: [plan, gates]
     runs-on: ubuntu-latest
-    timeout-minutes: 60       # CUSTOMIZE: ceil(1.5 x a release build's p95)
+    timeout-minutes: 80       # CUSTOMIZE: the image gate's, whose make build builds every board too
     permissions:
       contents: read
       packages: write         # the images, as :sha-<commit> only
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       SHA: ${{ needs.plan.outputs.sha }}
+      CI_CACHE_CLASS: main    # CUSTOMIZE (trusted-firmware): both as release-gates.yml sets them
+      IMAGE_CLASS: main
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -129,8 +134,26 @@ jobs:
       # CUSTOMIZE: release.yml's build steps, moved unchanged. They write every
       # asset as a plain file into build/release/ (with SHA256SUMS), and push
       # each of RELEASE_IMAGES as <image>:sha-$SHA, never under the version.
+      # CUSTOMIZE (trusted-firmware): in the toolchain image the gates built from
+      # this commit. Only build/release/ comes back out of the container.
+      - name: Download the run's toolchain image
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.gates.outputs.toolchain-artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Take the run's toolchain image
+        env:
+          IMAGE_TAR: ${{ runner.temp }}/handoff-toolchain/toolchain.tar
+          IMAGE_ID: ${{ needs.gates.outputs.toolchain-id }}
+        run: |
+          scripts/ci-image-cache.sh pull
+          echo "TOOLCHAIN_IMAGE=$(make -s toolchain-image)" >> "$GITHUB_ENV"
       - name: Build the assets
-        run: make release-assets VERSION="$VERSION"
+        env:
+          IN_IMAGE_NETWORK: bridge
+          IN_IMAGE_CACHE: ${{ github.workspace }}/build/release:/src/build/release
+          IN_IMAGE_CACHE_SAVE: '1'
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make release-assets VERSION='$VERSION' RELEASE_DIR=build/release SOURCE_COMMIT='$SHA'"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release-assets

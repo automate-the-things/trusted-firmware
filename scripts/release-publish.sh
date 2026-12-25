@@ -176,10 +176,24 @@ plan() {
   printf 'tag=%s\nversion=%s\nsha=%s\n' "$tag" "${tag#v}" "$sha" >> "$GITHUB_OUTPUT"
 }
 
+# CUSTOMIZE (trusted-firmware): the whole function.
+first_release() { # tag: no other version tag was made by this script
+  local other
+  while IFS= read -r other; do
+    if [ -n "$other" ] && [ "$other" != "$1" ] && own_tag "$other"; then return 1; fi
+  done <<<"$(git tag --list 'v*')"
+}
+
 notes() { # tag commit
   local previous
   previous=$(git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname --merged "$2" | grep -vxF -- "$1" | sed -n 1p || true)
   echo "Commit $2, every release gate green."
+  # CUSTOMIZE (trusted-firmware): the versions tagged by hand before the first
+  # release of this workflow have no release, and its notes say so.
+  if [ -n "$previous" ] && first_release "$1"; then # CUSTOMIZE (trusted-firmware)
+    echo                                            # CUSTOMIZE (trusted-firmware)
+    echo "This is the first release: the version tags before $1 have no release." # CUSTOMIZE (trusted-firmware)
+  fi                                                # CUSTOMIZE (trusted-firmware)
   echo
   git log --no-merges --format='- %s' "${previous:+$previous..}$2"
 }
