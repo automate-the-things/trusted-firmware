@@ -13,7 +13,7 @@ nothing until the record is finished, with the USBasp on the Nano's ICSP header
 | | |
 |---|---|
 | Board | Arduino Nano clone, USB through a CH340 (`1a86:7523`), `<nano-port>` on the bench host |
-| MCU | ATmega328P, expected from the board ([the probe page](../wiznet-probe.md#arduino-nano-atmega328p)). Not confirmed: the signature has not been read |
+| MCU | ATmega328P, expected from the board ([the probe page](../wiznet-probe.md), section Arduino Nano). Not confirmed: the signature has not been read |
 | Programmer | USBasp (`16c0:05dc`), on the Nano's ICSP header |
 | Toolchain | avrdude 7.1, version and package hashes in [the ISP route](../isp-route.md#toolchain-and-sources) |
 

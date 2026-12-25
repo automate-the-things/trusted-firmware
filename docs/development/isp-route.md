@@ -6,7 +6,7 @@ How to write a bench AVR board over ISP, and what each step gives.
 Two parts on the bench need an ISP programmer:
 
 - The Nano has no serial bootloader that answers
-  ([the probe page](wiznet-probe.md#arduino-nano-atmega328p)), so
+  ([the probe page](wiznet-probe.md), section Arduino Nano), so
   Optiboot goes in by ISP before anything can be flashed over USB.
 - `tfw-boot` can only be installed by ISP
   ([secure boot](../secure-boot/user.md#prerequisites)), and the Mega needs it
