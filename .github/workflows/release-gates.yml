@@ -465,7 +465,18 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         env:
           IN_IMAGE_NETWORK: none
-        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make lint-gates GO_BUILD_TAGS='$GO_BUILD_TAGS'"
+        # As in ci.yml, a Makefile without the target has nothing to run here.
+        run: |
+          mapfile -t mk < <(git ls-files -- Makefile '*.mk')
+          if [ "${#mk[@]}" -eq 0 ]; then
+            echo "::error::no makefile is tracked"
+            exit 1
+          fi
+          if ! grep -qE '^lint-gates[[:space:]]*:([^=]|$)' "${mk[@]}"; then
+            echo "OK: no lint-gates target in the Makefile; nothing to run"
+            exit 0
+          fi
+          scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make lint-gates GO_BUILD_TAGS='$GO_BUILD_TAGS'"
 
   cortex-m:
     name: Cortex-M
