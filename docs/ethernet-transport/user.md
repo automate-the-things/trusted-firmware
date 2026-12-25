@@ -54,7 +54,12 @@ On an element-tier device the operator key is provisioned first, and
 `netcfg set` takes `--serial <device serial hex> --operator-key <key.pem>` to
 open the operator auth session it writes in; without them the device answers
 `TFW_ERR_AUTH_REQUIRED` (17) and writes nothing
-([network peer-binding ADR](adr-network-peer-binding.md)).
+([network peer-binding ADR](adr-network-peer-binding.md)). The Nano and the Uno
+are the exception: the ATmega328P's image does not link the operator auth
+session (`TFW_FEATURE_AUTH_SESSION` is 0 in
+`boards/atmega328p/board_profile.h`), so the device accepts `netcfg set` from
+any host on its serial port, without the operator key. Leave out `--serial` and
+`--operator-key` there.
 
 `netcfg get` reads the block back. Every `netcfg set` flag but `--serial` and
 `--operator-key` is required. A value tfwctl cannot parse is refused naming the
