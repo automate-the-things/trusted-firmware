@@ -1,6 +1,6 @@
 # HSM self-defence: architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, the M7 enforcement and the signature check of SPEC row `hsm-self-defence` ([#50](../../../../issues/50)); go-xkms, go-trusted-platform, trusted-imx95 and NXP at the seams only · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, the M7 enforcement and the signature check of SPEC row `hsm-self-defence` ([#50](../../../../issues/50)); go-xkms, go-trusted-platform, trusted-imx95 and NXP at the seams only · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 The tamper response of the i.MX 95 HSM appliance, enforced by our firmware on
@@ -87,33 +87,35 @@ its place (`documentation.md` §9).
 
 ## 1. Scope and non-goals
 
-The row's requirement text, word for word (`docs/SPEC.md` row
-`hsm-self-defence`, without its issue number and its closing note on what runs
-today):
+The requirement is `docs/SPEC.md` row `hsm-self-defence`. This section states
+the scope it sets, and section 1a numbers each part:
 
-> HSM self-defence on the i.MX 95: the M7 application of row `imx95`, on the
-> `cortex-m` port, enforces the tamper response, so a compromised Linux side on
-> the A55 cannot suppress it. Its inputs are deterministic tamper signals: the
-> EdgeLock tamper pins, AHAB and measurement failures, IMA violations, hotplug
-> events, and loss of the heartbeat from the tamper detector on the A55. It acts
-> through NXP's System Manager and the EdgeLock secure enclave: power domains,
-> PHYs, key zeroisation and shutdown. A response policy signed by the tenant
-> decides which action follows which signal, a custom response script is a
-> signed artefact too, and the M7 accepts only a policy or script whose tenant
-> signature verifies. The NPU model on the A55 selects among the signed policies
-> and never acts on its own. The default response is lockdown, and keys are
-> wiped only when a deterministic signal corroborates the model's verdict. Seam
-> to go-xkms: the keys the M7 locks or wipes are those of go-xkms, which runs on
-> the board as the HSM appliance, and go-xkms's SPEC names the same seam. Seam
-> to go-trusted-platform: the signed policies and scripts reach the device
-> through go-trusted-platform's control plane, which provisions and attests the
-> HSM device (its `hsm-device-lifecycle` row), and go-trusted-platform's SPEC
-> names the same seam. This row owns the M7 enforcement and the signature check.
-> The A55 detector, the NPU model and the IMA log are outside this project, the
-> System Manager stays NXP's, and the model work starts only after the HSM node
-> runs.
+- **Enforcement.** The M7 application of row `imx95`, on the `cortex-m` port,
+  enforces the tamper response, so a compromised Linux on the A55 cannot
+  suppress it.
+- **Inputs.** The EdgeLock tamper pins, AHAB and measurement failures, IMA
+  violations, hotplug events, and loss of the heartbeat from the tamper
+  detector on the A55 (S1–S6, section 2). An IMA violation reaches the M7 only
+  as an A55 report, so it never supports a wipe (R3).
+- **Response.** The M7 acts through NXP's System Manager and the EdgeLock
+  enclave: power domains, PHYs, key lock and zeroisation, and shutdown (A1–A5,
+  section 3).
+- **Policy.** A response policy signed by the tenant decides which action
+  follows which signal. A custom response script is a signed artefact too. The
+  M7 accepts only a policy or script whose tenant signature verifies.
+- **Model.** The NPU model on the A55 selects among the signed policies and
+  never acts on its own.
+- **Default.** The default response is lockdown. Keys are wiped only when a
+  deterministic signal that the M7 observes itself corroborates the model's
+  verdict (R3).
+- **Seam to go-xkms.** The keys the M7 locks or wipes are those of go-xkms,
+  which runs on the board as the HSM appliance.
+- **Seam to go-trusted-platform.** The signed policies and scripts reach the
+  device through its control plane, which provisions and attests the HSM device
+  (its `hsm-device-lifecycle` row).
+- **Order.** The model work starts only after the HSM node runs.
 
-**In scope** (the row's last sentences): the M7 enforcement, meaning signal
+**In scope**, what this row owns: the M7 enforcement, meaning signal
 intake, the decision and the dispatch of actions; and the signature check of
 the policy and the script.
 
@@ -137,7 +139,7 @@ ADR's open question 7; without it nothing on this page holds (question 8).
 
 ## 1a. Every requirement, its component and its state
 
-The row split into its requirements, in its own order. **Met** means code on
+The scope of section 1 split into its requirements. **Met** means code on
 `main` does it, **unmet** that this project owes it, **outside** that another
 owner does. None is met on the board: the frdm-imx95-m7 image links the engine
 only in its `soft:HSM=1` CI build, which is never loaded. "Host" marks a
@@ -146,7 +148,7 @@ requirement whose logic is portable C in `src/core/` (question 16), tested by
 image. The state of each requirement on main, with its code and tests, is in
 [engineering.md, Requirements](engineering.md#requirements).
 
-| # | Requirement (row) | Component | Signal source | Action path | State |
+| # | Requirement | Component | Signal source | Action path | State |
 |---|---|---|---|---|---|
 | H1 | The M7 application of row `imx95`, on the `cortex-m` port | The enforcement engine and loop, on the M7 HAL (§3, "Where the code sits") | — | — | Unmet on the board; rows `cortex-m` and `imx95` are in progress |
 | H2 | A compromised Linux on the A55 cannot suppress the response | The M7 started by the ROM and the System Manager; its TCM and resources closed to the A55 | — | — | Unmet here; the isolation is trusted-imx95's System Manager and TRDC configuration (questions 8, 9) |
@@ -175,10 +177,10 @@ image. The state of each requirement on main, with its code and tests, is in
 
 | Alternative | Why not |
 |---|---|
-| In Linux on the A55, beside the detector | The row's premise: a compromised A55 suppresses it |
+| In Linux on the A55, beside the detector | The row's premise: a compromised Linux on the A55 suppresses it |
 | In the System Manager on the M33 | The System Manager stays NXP's (row `imx95`); code of ours on the M33 only where it leaves room |
 | In the EdgeLock enclave | NXP's firmware; it runs no application code of ours |
-| The model acting directly | The row: the model selects, never acts (H16) |
+| The model acting directly | The model selects, never acts (H16) |
 
 ## 2. Signals in
 
@@ -187,7 +189,7 @@ can neither forge nor suppress it. "A55-reported" means it arrives from the A55
 over the inter-core channel (question 9): a compromised A55 can forge it and
 suppress it.
 
-| # | Signal (row) | Source | How the M7 learns of it | Class |
+| # | Signal | Source | How the M7 learns of it | Class |
 |---|---|---|---|---|
 | S1 | EdgeLock tamper pins | The SoC's tamper logic | **Open:** an interrupt routed to the M7, a System Manager notification over SCMI, or an enclave event (questions 1, 2) | M7-observed, if routed to the M7 or the System Manager |
 | S2 | AHAB failure | The ROM and the enclave, authenticating a container | A failure of the M7's own container means the M7 never runs, and the response is the ROM's. For a container loaded later for the A55, the result goes to the core that asked: **open** whether and how the M7 hears of it (question 6) | M7-observed only if the enclave or the System Manager tells the M7 |
@@ -196,8 +198,8 @@ suppress it.
 | S5 | Hotplug | A USB, SD-card or PCIe event | Through Linux: a message on the channel. Directly: a pin the System Manager assigns to the M7, **if one exists** (question 11) | A55-reported, or M7-observed per event |
 | S6 | Heartbeat loss | The M7's own timer | No heartbeat message within the policy's period (section 5) | M7-observed. A compromised A55 can force it (which only locks down) but can also keep beating: a heartbeat proves liveness, not integrity |
 
-Two further inputs are **not signals**, because the row says the model "never
-acts on its own": the model's **verdict** (V) and its **policy selection**.
+Two further inputs are **not signals**, because the model never
+acts on its own (H16): the model's **verdict** (V) and its **policy selection**.
 Both are A55-reported, on the same channel.
 
 **The channel carries the wire protocol.** Messages from the A55 are commands
@@ -234,7 +236,7 @@ What the i.MX 95 port adds to the table:
 
 ## 3. Actions out
 
-| # | Action (row) | What performs it | Cited, or open |
+| # | Action | What performs it | Cited, or open |
 |---|---|---|---|
 | A1 | PHYs off: the network is cut | A PHY reset line or power domain, through the System Manager | **Open:** which line or domain holds the board's Ethernet PHYs off (question 10), and whether the M7's agent may drive it (question 7) |
 | A2 | Power domains off: the A55 stops | SCMI power-domain management or the System Manager's logical-machine stop, as an SCMI agent (Arm DEN0056; `imx-sm`) | **Open:** which protocol and which permission the System Manager configuration gives the M7 (question 7) |
@@ -357,10 +359,10 @@ verified policy *P*, or none.
 | Signal | *P* | *V* in *W* | *P* names | Response |
 |---|---|---|---|---|
 | any | none | any | — | lockdown (R1) |
-| S1–S6 | yes | none, or not compromised | any | *P*'s actions, wipe excluded; lockdown if *P* names nothing (R2) |
+| S1–S5 | yes | none, or not compromised | any | *P*'s actions, wipe excluded; lockdown if *P* names nothing (R2) |
 | S1–S3, or S5 on the M7's own pin | yes | compromised | wipe | wipe, committed by a strict operation, then lockdown (R3, A4) |
-| S1–S6, A55-reported | yes | compromised | wipe | *P*'s actions, wipe excluded (R3) |
-| S1–S6 | yes | compromised | no wipe | *P*'s actions (R2) |
+| S5, A55-reported | yes | compromised | wipe | *P*'s actions, wipe excluded (R3) |
+| S1–S5 | yes | compromised | no wipe | *P*'s actions (R2) |
 | none | any | any | — | none; selection only (R4) |
 | S6 | any | — | — | lockdown, never wipe (R5) |
 | bad envelope | any | any | — | refused, counted (R7) |
@@ -495,8 +497,7 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
 15. **May an A55-reported signal corroborate a wipe?** **Answered:** no. The
     engine runs a wipe only for a signal the M7 observes itself
     (`src/core/hsm_engine.c`, `decide`), and the reader refuses a set that
-    pairs S4 with a wipe (`src/core/hsm_payload.c`). The SPEC row lists IMA
-    violations among the deterministic signals; the code keeps S4 out of R3.
+    pairs S4 with a wipe (`src/core/hsm_payload.c`).
 16. **Where the enforcement lives:** here, as the row says, or in a
     `trusted-firmware-<application>` repository on the application hooks, as
     `docs/application-sdk/architecture.md` ("Problem") says of application

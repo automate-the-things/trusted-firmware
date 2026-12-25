@@ -1,20 +1,29 @@
 # Bench board: NXP FRDM-IMX95-PRO (i.MX 95, row #428)
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-24
 
 SPEC row: `imx95`. The board is `boards/frdm-imx95-m7/`.
 
-The read-only factory record of one bench FRDM-IMX95-PRO. These boards become the HA HSM cluster, so nothing on them is fused or
-closed. A separate factory capture holds
-the lifecycle, the SRK fuses, OP-TEE and the console baud; this record adds
-the reads that capture does not hold and checks the lifecycle against it. The record files stay on the bench host; their SHA-256
-sums are listed at the end. No serial number, UID, ECID, MAC or eMMC CID is
-written here.
+How to work an FRDM-IMX95-PRO on a bench: its factory state, its consoles and
+resets, how the Cortex-M7 image gets on it and off again, and what has been
+verified. What this project builds for it is on
+[the board page](../../boards/frdm-imx95-m7.md).
 
-Taking this record wrote nothing to the board: no `fuse prog`/`override`/`sense`, no
-`ahab_*` or `ele_message`, no `setenv`/`saveenv`, no `mmc` write, erase or
-partconf, no `ums`/`uuu`/`fastboot`, SW4 unchanged (eMMC). The M7 image
-written later is under [Write and read-back](#3-write-and-read-back).
+## Rules
+
+- **Nothing on this board is programmed, fused, closed or written without the
+  owner, an ordinary firmware flash included.** These boards become the HA HSM
+  cluster. Only read-only work is open on it.
+- No fuse, OTP, ELE lifecycle or SRK command, and no secure-boot command. No
+  signed or AHAB-authenticated container.
+- A read-only pass uses no `fuse prog`, `fuse override` or `fuse sense`, no
+  `ahab_*` or `ele_message`, no `setenv` or `saveenv`, no `mmc` write, erase or
+  partconf, and no `ums`, `uuu` or `fastboot`. SW4 stays on eMMC boot.
+- **Never send a serial break.** It fires the Linux SysRq.
+- Write no serial number, UID, ECID, MAC or eMMC CID into this tree. Keep the
+  record files, the fuse dump among them, outside it.
+
+## Factory state
 
 | | |
 |---|---|
@@ -32,20 +41,33 @@ written later is under [Write and read-back](#3-write-and-read-back).
 | Linux | 6.18.20-2.0.0, NXP i.MX Distro 6.18-wrynose (`fsl-imx-xwayland`) |
 | Consoles | J22 quad UART: interface 0 is the A55 (LPUART1, 115200 8N1), interface 2 the M33 SM monitor (`>$`, 115200), interface 4 the M7 (silent) |
 
-## Console note
+The lifecycle read is U-Boot's `ele_info`, which only displays. This U-Boot has
+no `ahab_status` command.
 
-Before the record's first reboot the A55 console read cleanly only at 57600
-on the host. After a Linux `reboot` it read cleanly
-at 115200, and every record after that is at 115200. Never send a serial
-break: it fires the Linux SysRq.
+### Fuses (U-Boot `fuse read`, through the ELE)
 
-## Reset behaviour
+| Banks | Read |
+|---|---|
+| 1 to 5, 16, 17, 41 to 51, 56 to 75 | all 8 words |
+| 0, 6, 7, 22, 23, 39, 40 | some words |
+| the rest of 8 to 39, 52 to 55, 76 to 95 | refused, ELE response `0xbc29` |
 
-A Linux `reboot` resets the A55 logical machine only: the SM and ELE keep
-running (SM `reason`: boot reason `por`; Linux: SYS reason `por`, LM reason
-`sw`). The boot log therefore starts at U-Boot SPL; the ROM, ELE and SM boot
-banners need a power cycle and are not recorded (open). The SM console
-printed nothing during an A55 reboot.
+Read a refusing bank word by word. The ELE logs every refused read as an event
+(`0x0397BC29`), so its event log holds those until a power cycle clears it.
+Bank 6 words 0 to 3 are the UID and bank 1 words 4 to 7 the ECID: keep their
+values out of this tree.
+
+### eMMC
+
+| | |
+|---|---|
+| Device | 29.64 GiB (31826378752 bytes, 62160896 sectors), HS400 enhanced strobe, 8-bit, 1.8 V |
+| Table | DOS: p1 FAT32 (LBA), bootable, sectors 16384 to 540671 (256 MiB, `/run/media/boot-mmcblk0p1`); p2 Linux ext4, sectors 540672 to 25785229 (12 GiB, `/`). The rest is unpartitioned |
+| boot0, boot1 | 33030144 bytes each, read-only (`force_ro` 1), both all zero: SHA-256 `5d1f03c3d35232b4f5042ffc8133935dbcae29f701e5a71eda33057644cab80d`, the hash of 33030144 zero bytes. The boot image is in the user area at 32 KiB |
+| RPMB | 4 MiB |
+
+A full eMMC backup has not been taken. The boot area has
+([below](#1-back-up-the-boot-container)).
 
 ## SCMI to the System Manager (from the Linux boot log)
 
@@ -57,208 +79,82 @@ NXP vendor protocols: 0x80 LMM v1.1 (3 logical machines), 0x81 BBM v1.0
 domains. The SM's `err` log held one SCMI error, channel 5, protocol 0x11
 (power domain), message 0x2, status -4.
 
-## Fuses (U-Boot `fuse read`, through the ELE)
+## Consoles
 
-Banks 0 to 95 were read, 8 words each, then word by word where a bank
-refused. Fully readable: banks 1 to 5, 16, 17, 41 to 51, 56 to 75.
-Partly readable: 0, 6, 7, 22, 23, 39, 40. Refused (ELE response `0xbc29`):
-the rest of 8 to 39, 52 to 55, 76 to 95. Every read refusal is logged as
-an ELE event (`0x0397BC29`), so the ELE event log after this record holds
-those events; it is volatile and a power cycle clears it. Bank 6 words 0
-to 3 hold the UID and bank 1 words 4 to 7 the ECID; their values stay in
-the record file.
+J22 is a four-port USB-UART bridge. Open each port at 115200 8N1, raw, with
+`-hupcl`. Ports are named by role; ports 0 to 3 are USB interfaces 0, 2, 4 and 6.
 
-## eMMC
-
-| | |
-|---|---|
-| Device | 29.64 GiB (31826378752 bytes, 62160896 sectors), HS400 enhanced strobe, 8-bit, 1.8 V |
-| Table | DOS: p1 FAT32 (LBA), bootable, sectors 16384 to 540671 (256 MiB, `/run/media/boot-mmcblk0p1`); p2 Linux ext4, sectors 540672 to 25785229 (12 GiB, `/`). The rest is unpartitioned |
-| boot0, boot1 | 33030144 bytes each, read-only (`force_ro` 1), both all zero: SHA-256 `5d1f03c3d35232b4f5042ffc8133935dbcae29f701e5a71eda33057644cab80d`, the hash of 33030144 zero bytes. The boot image is in the user area at 32 KiB |
-| RPMB | 4 MiB |
-
-The full eMMC backup is open: Ethernet is down and the USB transfer waits
-for a USB cable.
-
-## Record files (SHA-256)
-
-| File | SHA-256 |
-|---|---|
-| imx95-linux.txt (`/proc/version`, os-release, soc0, dmesg) | `9d2f6926941120c16b91a82535c72e8a15d24ab7f2673fa25bef3375226f61fe` |
-| imx95-linux-hw.txt (`/proc/iomem`, eMMC ios, device tree) | `1fb5a6bf6d1d110bb41e7c3bc462acea0e7be460302d26452ec0a2bcadc86d88` |
-| imx95-emmc-layout.txt | `39e839945e48eb5109cf25173b9f02ced9d6b1f8bd345a665bd159411a8bd784` |
-| imx95-boot1-a55-57600.log (first reboot, unreadable after reset) | `35a6bdfc7e8c5928f72ed61ae8968d17c9dd0b42fd998eee0e45e88cc3496340` |
-| imx95-boot-a55.log (SPL to Linux login) | `1caa690b8dedd0b5ce1b4c619d25f8069017edd68305e800d5d653327c65a741` |
-| imx95-boot-sm.log (empty: the SM does not reboot) | `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` |
-| imx95-uboot-boot.log (boot to the U-Boot prompt) | `3d0ccf355ca78fd0d4d53d2848f3756a5feb1bd0983a1decec1b4175515b16e1` |
-| imx95-uboot.txt (`help`, `version`, `bdinfo`, `printenv`, `mmc`) | `e0fe3c21d76b408da2117129b6c5a149eb6796e815bc07dc42578c5a3873ec21` |
-| imx95-ahab-first.txt (`version`, `ele_info`) | `1b79df8136fa28ada82566c62738dce91ea635b79320979a5d697afc8c4f538b` |
-| imx95-ahab-last.txt (`ele_info` at the end) | `34335f978449f9a13c7050c9a60c7e79467fc4f4e535c9287988b4f374d47ef5` |
-| imx95-fuses.txt (banks 0 to 95) | `c032a3d61c227e233f0a90d5efcee303a85bfc445cfa19dc892177903d691b93` |
-| imx95-fuses-words.txt (refusing banks word by word) | `bc312e3fd363c4c482fc27ddc762bdb558bbda3ff1864968759aa2a2d66a276c` |
-| imx95-sm.txt (SM `help`, `info`, `ele info/ext/events`, `err`, `btime`, `reason`) | `38830cdb7cba141bae1de04514a5258da52a3df0edfaed483c83ec109a66a70a` |
-| imx95-boot-after-uboot.log (`boot` back to Linux) | `12b5d6f2468b6bb724fa1add80d5d2c3b24a1d2c5e833e3c6d231a1fa9917e18` |
-| imx95-dt.txt (device tree nodes for the M7's peripherals, the M7 node) | `d80bbbef63e135a0e20613d09908e771eafddf5b51517b9fe911a6f29379faf1` |
-
-U-Boot has no `ahab_status` command; `ele_info` (display only) is its
-lifecycle read, and the first and last reads are identical.
-
-## Cortex-M7 image in RAM, console capture
-
-The board has no Ethernet cable; every
-step runs over the four-port USB-UART bridge on the board's debug USB (J22).
-Ports are named here by role, never by device path. Bridge ports 0 to 3 are
-the USB interfaces 0, 2, 4 and 6 of the Consoles row above.
-
-Rules in force: no serial break or SysRq on any port; no fuse, ELE
-lifecycle, SRK or secure-boot command; no write to eMMC; no `saveenv`.
-
-### 1. Board state before any load
-
-The four ports were opened at 115200 8N1, raw, `-hupcl`, and read for 8 s
-with nothing sent: all four were silent. One carriage return was then sent
-to each port, one at a time:
-
-| Bridge port | Role | Answer to CR |
+| Bridge port | Role | Answer to a carriage return |
 |---|---|---|
-| port 0 | A55 Linux console (`ttyLP0`) | root shell prompt |
-| port 1 | System Manager (M33) debug monitor | `>$` |
-| port 2 | M7 console (LPUART3), identified in section 3 | nothing (idle) |
-| port 3 | silent | nothing |
+| 0 | A55 Linux console (`ttyLP0`) | a root shell prompt |
+| 1 | System Manager (M33) debug monitor | `>$` |
+| 2 | M7 console: the vendor's M7 image prints here (LPUART3) | nothing |
+| 3 | silent | nothing |
 
-A55 (Linux), read-only commands:
+If the A55 console is unreadable at 115200, read it at 57600: that is how the
+board read before its first Linux `reboot`, and at 115200 after it.
 
-```
-Linux ... 6.18.20-2.0.0-gb096ce610e95 #1 SMP PREEMPT Tue Jun  9 02:25:20 UTC 2026 aarch64
-ID=fsl-imx-xwayland  NAME="NXP i.MX Distro with Wayland and XWayland"
-cmdline: console=ttyLP0,115200 earlycon root=(eMMC p2) rootwait rw
-remoteproc0 neutron-rproc offline
-remoteproc1 imx-rproc     attached   (firmware: unknown)
-imx-rproc imx95-cm7: Using LMM Protocol OPS
-imx-rproc imx95-cm7: lmm(1) not under Linux Control
-remoteproc remoteproc1: remote processor imx-rproc is now attached
-/lib/firmware: NXP imx95-15x15-evk_m7_TCM_* demo images (hello_world,
-               power_mode_switch, rpmsg_lite_pingpong_rtos_linux_remote)
-```
+## Reset behaviour
 
-System Manager monitor, read-only commands (`info`, `lm info`, `cpu.r`):
+| Reset | What restarts |
+|---|---|
+| Linux `reboot` (port 0) | the A55 logical machine only. The SM, the ELE and the M7 keep running, the log starts at U-Boot SPL, and the ROM does not read the boot container again |
+| SM monitor `reset` (port 1) | the whole system, from the boot container. The SM console shows the DDR OEI and the SM banner |
 
-```
-SM Version    = Build 896, Commit 44f76dcb
-SM Config     = mx95frdm-pro, mSel=0
-Silicon       = i.MX95 B0, MIMX9596XVZXNAC
-Boot mode     = normal   Boot device = MMC1   Boot stage = primary   Boot set = 1
-lm info:  000: SM = on   001: M7 = on   002: AP = on (default)
-cpu.r:    001: m7p => run-mode = RUN, slp-mode = RUN, vector = 0x00000000_00000000
-          a55c0..5 vector = 0x00000000_8A200178
-```
+- **To start a new M7 image, use the SM's `reset`,** not a Linux `reboot`.
+- `lm reset 1`, meant for the M7, rebooted the A55 and left the M7 running. The
+  monitor's `lm` argument may not be the `lm info` row number. Confirm which
+  logical machine it names in NXP's SM monitor documentation before the next
+  `lm` command.
+- The ROM and ELE boot banners need a power cycle and are not recorded.
 
-Reading: the SM boots the M7 in its own logical machine (LM1) from the
-boot container at reset, with its vector at 0 (ITCM). Linux only attaches
-to it (`not under Linux Control`): the LM is not Linux's to stop, load or
-start, so the remoteproc path is closed on this SM
-configuration (no remoteproc state change was tried). The M7 is controlled from the SM monitor (`lm`).
+## How the M7 is loaded
 
-### 2. Build
+The SM starts the M7 in its own logical machine (LM1), from the M7 image in the
+eMMC boot container, at vector 0 (the ITCM base). As configured (`mSel` 0) there
+is no RAM-only route:
 
-```
-make BOARD=frdm-imx95-m7 firmware
-frdm-imx95-m7 flash  10696 / 196608 ( 4% of part)   ram   816 / 65536 ( 0% of part)
-built build/frdm-imx95-m7/soft/trusted-firmware.hex
-```
+| Route | Why it is closed |
+|---|---|
+| Linux remoteproc | `lmm(1) not under Linux Control`: Linux only attaches. It cannot stop, load or start the M7 |
+| A55 write to the TCM through `/dev/mem` | a read at `0x203C0000` ends in `Bus error`: the TRDC gives the A55 no access to the M7's TCM |
+| SM monitor `md`, `mm` | reach no memory outside the monitor's own |
+| SM monitor `cpu.w 1 vector` | `Invalid parameter(s)!`: the monitor sets no CPU vector |
+| U-Boot `loady` and `bootaux` | not tried. U-Boot runs under the same TRDC as Linux, and `bootaux` on the i.MX 95 needs the M7 under AP control |
 
-`arm-none-eabi-objcopy -O binary` gives a 10 696-byte image for ITCM
-`0x00008000` (A55 view `0x203C8000`); its vector table opens with SP
-`0x2003FF80`, reset `0x0000A061`. The image carries `.resource_table`.
+So our image needs one of: a boot container with our M7 image, which is an eMMC
+write; an SM configuration with the M7 under AP control (`mSel` 1, also set in
+the boot container); or a serial-download boot, which needs the boot-mode
+switches and a USB cable. Each is an owner decision.
 
-### 3. Load attempts (RAM only): every route is closed on mSel=0
+## Writing a boot container with our M7 image
 
-| Route | Command | Result |
-|---|---|---|
-| Linux remoteproc | (state read only) | `lmm(1) not under Linux Control`: attach only, no stop, no start, no firmware load |
-| A55 write to the TCM through `/dev/mem` | read 16 bytes at `0x203C0000` with `mmap` | `Bus error` (SIGBUS) in the process; the kernel is unaffected. TRDC gives the AP domain no access to the M7 TCM |
-| SM monitor `md`/`mm` | `md 0x203C0000 8`, `md 0x90000000 4` | `????????` on the TCM and on DDR alike: the monitor reaches no memory outside its own |
-| SM monitor M7 vector | `cpu.w 1 vector` | `Invalid parameter(s)!`: the monitor sets no CPU vector |
-| U-Boot `loady` + `bootaux` | not run | U-Boot runs on the A55 in the same LM, under the same TRDC as Linux, and NXP's `bootaux` on i.MX 95 needs the M7 LM under AP control |
+The write touches the boot container's location only: no other partition, no
+`saveenv`, no change to the root file system.
 
-The M7 LM is booted only by the SM, from the M7 image in the eMMC boot
-container. Loading our image therefore needs one of: a boot container with
-our M7 image (an eMMC write), the SM configuration
-with the M7 under AP control (`mSel` 1, also set in the boot container), or a
-serial-download boot of a new container (boot-mode switches and a USB
-cable: a person at the bench). Each is an owner decision.
-
-#### M7 console identified (vendor image)
-
-`lm reset 1` on the SM monitor, meant for the M7, rebooted the A55 instead,
-and the M7 kept running. Why is not known: the monitor's `lm` argument may
-not be the `lm info` row number. The vendor M7
-image, still running, printed on port 2 while Linux rebooted:
-
-```
-Other side(AP) entered poweroff state through linux command: poweroff
-Handle Peer Core Reboot
-Handle Peer Core Linkup
-```
-
-So port 2 is the M7 console at 115200 8N1. After the reboot the board was
-in its section-1 state again: Linux up, `remoteproc1 attached`, SM
-`lm info` all three on. Nothing was written to eMMC, fuses or the ELE.
-Before the next `lm` command, confirm which LM its argument names
-(NXP's SM monitor documentation).
-
-Our image's console output is not captured: no RAM-only loader exists on
-this board as configured.
-
-## imx-boot with our M7 image
-
-This board is a dev board with full write access. Load the M7 image the non-volatile way, in the boot container
-(imx-boot) that the System Manager boots LM1 from.
-
-Plan, in order:
-
-1. Read the current boot container from the eMMC user area (image set 0 at
-   offset 0x8000, the Boot ROM path row above) from the A55 Linux, copy it to
-   the bench host, and record its SHA-256, size, device and offset here,
-   matching on both sides. The backup binary stays on the bench host, out of
-   git.
-2. Build an unsigned imx-boot that carries our Cortex-M7 image for LM1, from
-   the same SoC firmware pieces as the board's container (ELE firmware,
-   OEI, System Manager with the same mSel 0 configuration, TF-A, U-Boot):
-   only the M7 image changes.
-3. Write it from the A55 Linux to the same device and offset, `sync`, read it
-   back and compare digests.
-4. `reboot` from the A55 console; capture port 2 (the M7 console) for our
-   banner and port 0 for U-Boot.
-
-Recovery path, stated before any write: restore the backup
-from the A55 Linux; if the board does not boot, uuu over USB serial
+**Recovery, before any write.** Restore the backup from the A55 Linux
+([Restore](#restore)). If the board does not boot, use uuu over USB serial
 download, which needs the owner to set SW4.
 
-Rules: no fuse, OTP, ELE lifecycle or SRK command; no signed or
-AHAB-authenticated container; the write touches the boot container location
-only (no other partition, no `saveenv`, no rootfs change); no serial break.
+### 1. Back up the boot container
 
-### 1. Backup of the boot container
-
-The board's Ethernet is now up on the development network; every A55 command
-below ran over SSH as root, in the foreground, its output captured. The
-partition table puts p1 at sector 16384, so the image set lives in the user
-area between 32 KiB and 8 MiB:
+p1 starts at sector 16384, so the image set lives in the eMMC user area between
+32 KiB and 8 MiB. From the A55 Linux:
 
 ```
 dd if=/dev/mmcblk0 of=emmc-head-8M.bin  bs=512 count=16384           # sectors 0..16383, MBR included
 dd if=/dev/mmcblk0 of=imx-boot-orig.bin bs=512 skip=64 count=16320   # offset 0x8000 (32 KiB) to 8 MiB
 ```
 
+The factory values:
+
 | File | Device, offset | Size | SHA-256 (board and bench host alike) |
 |---|---|---|---|
 | imx-boot-orig.bin | eMMC user area (`mmcblk0`), 0x8000 | 8355840 | `1d775624af162149a6c974d8c838b8b618f027bcf70dad5dc9a1c397a890081f` |
 | emmc-head-8M.bin | eMMC user area, 0x0 | 8388608 | `f2168cefa7eed2dd098bdf20f35d86a624bf4cf7e9e274aa4c48c529c920daa5` |
 
-Copied off the board with `scp` and hashed again on the bench host. Both
-files stay in a backup directory on the board and on the bench host; neither
-is in git (NXP firmware).
+Copy both off the board and hash them again there. Keep one copy on the board and
+one off it, and neither in git: they are NXP firmware.
 
 The image set it holds (offsets from 0x8000):
 
@@ -270,102 +166,63 @@ The image set it holds (offsets from 0x8000):
 
 ### 2. Build
 
-The SM starts the M7 at vector 0 (the ITCM base). The board's map then
-reserved tfw-boot there, so the bench image was our application linked at
-ITCM 0. On main the application region itself starts at ITCM 0 and no
-tfw-boot region is reserved (`TFW_BOOT_REGION_SIZE` 0 in
-`boards/frdm-imx95-m7/board_profile.h`). The run's commands:
-
 ```
-make BOARD=frdm-imx95-m7 APP_BASE=0x00000000 BOOT_SECTION=0 BUILD_DIR=build/imx95-imxboot/m7-at-0 firmware
-arm-none-eabi-objcopy -O binary build/imx95-imxboot/m7-at-0/frdm-imx95-m7/soft/trusted-firmware.elf m7-at-0.bin
-./imx-boot-m7.py imx-boot-orig.bin m7-at-0.bin imx-boot-m7.bin
+make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware
 ```
 
-The container tool was a bench-only script, since removed from this
-repository: trusted-imx95 owns the boot container
-([imx95 R12](../../imx95/engineering.md)). The same ITCM-0
-image is now built with
-`make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware`
-([board page](../../boards/frdm-imx95-m7.md)).
+That is the M7 image at the ITCM's base
+([the board page](../../boards/frdm-imx95-m7.md)). The boot container around it
+is trusted-imx95's ([imx95 R12](../../imx95/engineering.md)): this repository has
+no tool that builds one. Only the M7 image may differ from the board's own
+container. The ELE firmware, the OEI, the System Manager with its `mSel` 0
+configuration, SPL, TF-A, U-Boot and OP-TEE stay the board's.
 
-11216 bytes, initial SP `0x2003FF80`, reset `0x00002245`. The bench script
-does what imx-mkimage's
-`-m7 <image> 0 0x303C0000` does without rebuilding the rest: it replaces
-entry 3's data (padded to 0x2C00), size and SHA-384 and zeroes the rest of
-its slot. Every other byte of the image set is the board's: the ELE
-container, OEI, the System Manager with its mSel 0 configuration, SPL, TF-A,
-U-Boot and OP-TEE. Changed bytes span 0x8195 to 0xC03AB only (the entry and
-the M7 slot); `imx-boot-m7.py --show` checks every SHA-384 again.
+### 3. Write and read back
 
-imx-boot-m7.bin: 8355840 bytes, SHA-256
-`2babcf24c5b1e65a8dce8f00ee3413b5692faa464ed9a9defe14a119e33f285c`.
-
-### 3. Write and read-back
-
-Copied to the board with `scp`; its SHA-256 on the board matched, and the
-device still read as the backup just before the write. Then, from the A55
+Copy the container to the board, check its SHA-256 there, and check that the
+device still reads as the backup just before the write. Then, from the A55
 Linux:
 
 ```
-dd if=imx-boot-m7.bin of=/dev/mmcblk0 bs=512 seek=64 conv=fsync,notrunc   # rc 0
+dd if=imx-boot-m7.bin of=/dev/mmcblk0 bs=512 seek=64 conv=fsync,notrunc
 sync
-dd if=/dev/mmcblk0 bs=512 skip=64 count=16320 iflag=direct | sha256sum   # 2babcf24...f285c, matches
-dd if=/dev/mmcblk0 bs=512 count=64 iflag=direct | sha256sum              # first 32 KiB unchanged (MBR)
+dd if=/dev/mmcblk0 bs=512 skip=64 count=16320 iflag=direct | sha256sum   # equals the file's
+dd if=/dev/mmcblk0 bs=512 count=64 iflag=direct | sha256sum              # the first 32 KiB (MBR), unchanged
 ```
 
-### 4. Boot and the M7 console
+Then `reset` on the SM monitor, reading every port.
 
-All four ports were read for the whole of each step; nothing but the one
-command line was sent, and no break.
+## Restore
 
-**Linux `reboot` (A55 console, port 0).** The A55 went through U-Boot SPL,
-U-Boot and Linux to the login prompt, `remoteproc1` attached again. As the
-reset-behaviour section says, this resets the A55 LM only: the M7 kept the
-vendor image, which printed on port 2 `Handle Peer Core Reboot` and
-`Handle Peer Core Linkup`. The ROM did not read the new container.
-
-**System reset (SM monitor `reset`, port 1).** The vendor M7 printed
-`SCMI system notification: graceful=0, state=0x8` and was cut off. The SM
-console then showed the whole boot from the new container:
+To return to the vendor image, from the A55 Linux:
 
 ```
-Reset request: reason=sw, errId=0, srcLm=0
-DDR OEI: (Build 217, Commit e9bce6f4, Jun 16 2026 06:04:20)
-DDR OEI: Compiled for SOC MIMX95(B0), Board mx95lp5
-DDR OEI: done, err = 0
-Hello from SM (Build 896, Commit 44f76dcb, Jun 16 2026 06:04:24)
+dd if=imx-boot-orig.bin of=/dev/mmcblk0 bs=512 seek=64 conv=fsync,notrunc
 ```
 
-The A55 reached U-Boot and the Linux login. SM `lm info`: SM, M7, AP all
-`on`; `cpu.r`: `m7p => run-mode = RUN, vector = 0x00000000_00000000`. So
-the ROM and ELE accepted the container, and the SM started LM1 at ITCM 0 on
-our image.
+Then SM `reset`. This restore has not been run. The bench board's container
+still carries our earlier M7 image.
 
-**Port 2 stayed silent** for the 120 s after the reset: our image's boot
-event (`TFW_EVENT_BOOT`, the first frame `main` sends) did not appear.
-Reason, from NXP's FRDM-IMX95 M7 board support (mcuxsdk-examples,
-`_boards/frdmimx95/common/pin_mux/pin_mux.c`, `BOARD_InitPins`): the M7
-console pads, GPIO_IO14 (LPUART3 TX) and GPIO_IO15 (LPUART3 RX), are muxed
-by the M7 image itself at startup, through SCMI pin control to the System
-Manager (`HAL_PinctrlSetPinMux`), which owns the IOMUXC. The vendor image did
-that before the reset; a system reset returns the pads to their default, and
-the image of this run had no SCMI channel, so its LPUART3 drove no pad.
+## Feature matrix
 
-### 5. Board state after this run
+| Feature | Verified on the board | Record |
+|---|---|---|
+| Factory record: chip, lifecycle, fuses, eMMC layout, SCMI | Yes, read-only | #428 |
+| Backup of the boot container | Yes. The same hash on the board and off it | #428 |
+| Boot container with our M7 image, written and read back | Yes, with an earlier image linked at ITCM 0. The first 32 KiB did not change | #428 |
+| The ROM, ELE and SM accept that container | Yes. The A55 reached the Linux login, and the SM shows the M7 in `RUN` at vector 0 | #428 |
+| Our M7 image on its console | **Not verified.** Port 2 stayed silent: that image had no SCMI channel, so it could not ask the System Manager for the console's pads | #428 |
+| Main's M7 image | **Not verified.** It has not run on the board | #474 |
+| Restore of the vendor container | **Not verified** | #428 |
 
-The eMMC boot container is imx-boot-m7.bin (our M7 image, silent); the
-board boots to Linux as before, the M7 runs our image. To return to the
-vendor image: `dd if=imx-boot-orig.bin of=/dev/mmcblk0 bs=512 seek=64
-conv=fsync,notrunc` from the A55 Linux (the backup is on the board and the
-bench host), then SM `reset`. Not done: the next step only replaces the M7
-image again.
+## What is not met yet
 
-Main's image has the SCMI channel this run lacked: `TFW_IMX95_SCMI_MU_BASE`
-and `TFW_IMX95_SCMI_SHM_BASE` in `boards/frdm-imx95-m7/board_profile.h`, and
-`src/hal/cortex-m/imx95/console_pins.c` asks the System Manager to route the
-console's pads before the console starts. The console is LPUART7
-(`TFW_IMX95_LPUART7_IRQ` in `src/hal/cortex-m/imx95/soc_regs.h`), not
-LPUART3. That image has not run on this board: the next bench step builds it
-with `IMX_BOOT=1`, writes its boot container, resets through the SM and reads
-the M7 console.
+- **A boot of main's image.** It asks the System Manager for the console's pads
+  over SCMI before the console starts
+  (`src/hal/cortex-m/imx95/console_pins.c`), and its console is LPUART7
+  (`TFW_IMX95_LPUART7_IRQ` in `src/hal/cortex-m/imx95/soc_regs.h`), not the
+  LPUART3 the vendor's image uses. The next step builds it with `IMX_BOOT=1`,
+  writes its boot container, resets through the SM and reads the M7 console.
+- **A full eMMC backup** and the ROM and ELE boot banners.
+- **AHAB.** The SRK hashes are not fused, and closing the part is an owner
+  decision.

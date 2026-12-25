@@ -31,12 +31,13 @@ Both verbs go over serial. On the Ethernet link `EEPROM_WRITE` and
 `EEPROM_READ` are not on the allow-list, so over a `tcp://` address the device
 answers unknown command
 ([allow-list](adr-wire-protocol-over-w5x00.md#2-allow-list)). Over serial,
-on an element-tier device, `netcfg set`'s `EEPROM_WRITE` needs an operator
-auth session; outside one the device answers `TFW_ERR_AUTH_REQUIRED` (17)
-and writes nothing (#233). On the element tier the operator key is
-provisioned first, and `netcfg set --serial <device serial hex>
---operator-key <key.pem>` opens that session with the exchange `tfwctl auth`
-makes before it writes; without the two flags a 17 is reported naming
+on an image that links the operator auth session (the element tier, except the
+ATmega328P's), `netcfg set`'s `EEPROM_WRITE` needs such a session; outside one
+the device answers `TFW_ERR_AUTH_REQUIRED` (17) and writes nothing (#233). The
+ATmega328P's image accepts the write without one. Where the session is linked,
+the operator key is provisioned first, and `netcfg set --serial <device serial
+hex> --operator-key <key.pem>` opens that session with the exchange `tfwctl
+auth` makes before it writes; without the two flags a 17 is reported naming
 `--operator-key` ([network peer-binding ADR](adr-network-peer-binding.md)).
 `--serial` without `--operator-key`, or the reverse, is refused.
 

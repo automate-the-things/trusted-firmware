@@ -1,6 +1,6 @@
 # ADR: OTA image format, trust and device state
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware (image format, device side, `sdk/go` upload helper); go-trusted-platform, go-quicbaas, go-xkms and qrdb (seams only) · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED for the decisions marked ACCEPTED; the parts marked
@@ -465,7 +465,7 @@ application:
 | both, `ETH=1`, W5100 | 18 054 | **over by 1 670** | fits |
 | both, `ETH=1`, W5500 | 18 062 | **over by 1 678** | fits |
 | both, W5500 + stager | about 19 267 | over | fits, about 9 277 free |
-| both, W5500 + stager + manifest reader | about 22 153 | over | fits, about 6 391 free |
+| both, W5500 + stager + manifest reader | not buildable: `mk/firmware.mk` refuses `OTA_MANIFEST=1` on the 328P | — | — |
 
 RAM: `ETH=1` is 943 of the 1 024 budget line. The stager adds 8 bytes; the
 manifest reader works on 64-byte blocks on the stack.
@@ -507,7 +507,7 @@ Open question 2.
 |---|---|---|---|---|
 | ATmega2560 | `ETH=1`, element tier | serial or the store, one per image (7 924 with swap, store and trial, projected; measured 9 110 with `ARCH_BOOT_OPT_CFLAGS`, which does not fit: [architecture.md](architecture.md#limits-and-open-items)) | serial **and** network (about 24 445 with stager and manifest) | **both**: network through the application, serial through the application or the boot session |
 | ATmega2560 | `ETH=0` (no shield) | serial | serial | serial in the boot session; the application's serial path needs the store, which sits on the shield bus |
-| ATmega328P | `ETH=1`, region budget | none: verify only; the store row does not fit (6.3) | serial **and** network (about 22 153) | **both** links in the application; no activation until a store row fits |
+| ATmega328P | `ETH=1`, region budget | none: verify only; the store row does not fit (6.3) | serial **and** network (about 19 267) | **both** links in the application; no activation until a store row fits |
 | ATmega328P | 16 384 policy line | none | serial, no OTA | **no OTA**: no transport fits (6.3) |
 | ATmega32U4 | as the 328P | as the 328P | as the 328P | as the 328P, unmeasured |
 | ATtiny85 | — | — | — | no OTA (question 3) |
@@ -619,8 +619,8 @@ where only one fits, its image links one link file, chosen by its profile, as
   `OTA_AUTH`, answers `TFW_OK` and changes nothing (`src/core/ota_activate.c`). The split keeps one owner per transition: the stream's
   end is the stager's, the decision to boot it is the control plane's, and an
   image changed in the store between the two is refused rather than tried.
-  `OTA_ACTIVATE` is served on serial and over TCP. On the element tier it
-  also needs a session, which TCP cannot open (`0x61` and `0x62` are serial
+  `OTA_ACTIVATE` is served on serial and over TCP. On an image that links the
+  operator session (the element tier, except the ATmega328P's) it also needs one, which TCP cannot open (`0x61` and `0x62` are serial
   only, and a session ends at a frame on another connection), so there
   `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP answer `TFW_ERR_AUTH_REQUIRED`.
 - **The confirm request record.** `OTA_CONFIRM` does not write the platform
@@ -781,7 +781,7 @@ The machine is drawn in
 | Class | Framework | Our code |
 |---|---|---|
 | Cortex-M33 (STM32H5, nRF54L15, MCXN947, RP2350) | TF-M with MCUboot as BL2 and PSA Firmware Update: slots, swap, test and confirm, security counters | the wire mapping of `0x68`–`0x6E` onto PSA FWU in the non-secure application, and the manifest gate; pending the trust-model ADR (open question 9) |
-| ESP32-P4 | ESP-IDF `esp_ota_*`, `otadata`, app rollback, secure boot v2's signature, eFuse secure version | our trailer v1 (`board_id` `0x80`) beside the vendor's signature, checked by our code before `esp_ota_set_boot_partition`; the manifest gate; the wire mapping. The esp32 port's ADR (#16) states where the trailer sits in ESP-IDF's image |
+| ESP32-P4 | ESP-IDF `esp_ota_*`, `otadata`, app rollback, secure boot v2's signature; the eFuse secure version on the esp32c3 QEMU machine only | the floor, layer 0's record in the `tfw_floor` partition; our trailer v1 (`board_id` `0x80`) beside the vendor's signature, checked by our code before `esp_ota_set_boot_partition`; the manifest gate; the wire mapping. The esp32 port's ADR (#16) states where the trailer sits in ESP-IDF's image |
 | i.MX 95 M7 | NXP AHAB and the EdgeLock Enclave, in trusted-imx95's container | the install-time gate at `OTA_ACTIVATE` (`src/core/ota_gate_imx95.c`): trailer v1 with board id `0x41`, the manifest gate, the trailer's signature (decision 12) |
 | AVR | none exists for a 4 KB boot section with an element | `tfw-boot` (decisions 2–9) |
 | All | — | the common abstraction: the trailer, the manifest profile, the `OTA_*` wire, `sdk/go`'s upload helper |
@@ -983,8 +983,8 @@ those repos' work; this ADR only reports them.
 > encodes the frames itself. It sends `OTA_ACTIVATE` and `OTA_CONFIRM` only for
 > a principal holding `ota.activate` or `ota.confirm` in the device's tenant,
 > inside the device's operator auth session where the tier needs one. The
-> session opens on serial only, so on the element tier both are refused over
-> TCP.
+> session opens on serial only, so on an AVR image that links it both are
+> refused over TCP; the ATmega328P's links none.
 >
 > **control-plane confirm** — After an update it attests the device within the
 > board's trial timeout and appraises the new `FWHash` through go-quicbaas. It
