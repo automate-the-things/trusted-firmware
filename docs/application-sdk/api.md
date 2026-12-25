@@ -169,6 +169,7 @@ them.
 | `APP_SRCS` | yes | `.c` files, relative to the application directory |
 | `APP_CFLAGS` | no | extra flags for the application's own files, such as `-I$(APP_DIR)/include` or a `-D` |
 | `APP_COMMANDS` | no | empty, or `yes` for an application that defines `tfw_app_command`; any other value is refused before anything is compiled. Empty links `src/core/app_cmd_none.c`. `yes` without the hook is a missing symbol, and the hook without `yes` a duplicate one: both fail at link time |
+| `APP_EVIDENCE_REF` | no | 64 hex digits, the digest of the application's evidence: the reference for the `app` layer. With `ALIAS_UCCS_V3=1`, any other value fails the build, and `make coswid-ref` refuses an application that names none |
 
 ## Make targets
 
@@ -177,7 +178,7 @@ them.
 | `make firmware APP_DIR=<path> BOARD=<board> [CRYPTO=<tier>]` | `build/<board>/<tier>-app-<name>/trusted-firmware.hex` |
 | `make tfwsim APP_DIR=<path>` | `build/host/tfwsim-app-<name>` |
 | `make tfwsim CRYPTO=atecc608a APP_DIR=<path>` | `build/host/tfwsim-atecc608a-app-<name>` |
-| `make app-sdk-check` | builds and runs the example from outside the tree |
+| `make app-sdk-check` | builds and runs, from outside the tree, each release's snapshot of the example (`test/app/release-<tag>/`) and then the current example |
 | `make app-firmware-check` | builds the example's firmware image for `BOARD` |
 | `make app-header-check` | compiles each `include/tfw/` header alone against every board, with an application's flags |
 
