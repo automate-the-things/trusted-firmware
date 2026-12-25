@@ -274,4 +274,41 @@ sbom:
 	@printf '  ]\n}\n' >> $(REL_DIR)/sbom.json
 	@echo "sbom: $(REL_DIR)/sbom.json"
 
-.PHONY: provenance provenance-one sbom
+## release-assets: every file of a GitHub release and its SHA256SUMS, in RELEASE_DIR; VERSION=<v> names the release (docs/development/releasing.md)
+# What .github/workflows/release.yml publishes, made without the forge. The rows are
+# provenance's own, and each image is its row's default one: a switch that changes the image
+# (FW_ROW_FLAGS), given on the command line or in the environment, is refused, PROVISION=1 first
+# of all. scripts/release_assets.py holds each image to its manifest, and refuses a provisioning
+# image and a file it does not expect.
+# The host tools have no version of their own and are built with no VCS stamp, so the version is
+# in their file names; `go version -m` reads their dependencies.
+RELEASE_DIR       ?= $(BUILD_DIR)/release-assets
+RELEASE_TOOLS_DIR := $(BUILD_DIR)/release-tools
+# Where both tools compile without cgo.
+RELEASE_PLATFORMS := linux/amd64 linux/arm64 darwin/arm64 windows/amd64
+release-assets:
+	@$(if $(filter VERSION=%,$(MAKEOVERRIDES)),:,echo "release-assets: name the release: make release-assets VERSION=<v>" >&2; exit 1)
+	@$(if $(FW_ROW_SUFFIX),echo "release-assets: a release holds each board's default images: set none of $(FW_ROW_FLAGS)" >&2; exit 1,:)
+	@python3 -B scripts/release_assets.py version '$(VERSION)'
+	@$(MAKE) --no-print-directory provenance
+	@set -e; tools='$(abspath $(RELEASE_TOOLS_DIR))'; rm -rf -- "$${tools:?}"; mkdir -p "$$tools"; \
+	 for p in $(RELEASE_PLATFORMS); do \
+	   os=$${p%/*}; arch=$${p#*/}; ext=; [ "$$os" != windows ] || ext=.exe; \
+	   for c in tfwctl tfwprov; do \
+	     (cd $(SDK_DIR) && GOWORK=off CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch $(GO) build -trimpath \
+	        -buildvcs=false -o "$$tools/$$c-$(VERSION)-$$os-$$arch$$ext" ./cmd/$$c); \
+	   done; \
+	 done
+	@set -e; rows=; \
+	 for b in $(FIRMWARE_BOARDS); do \
+	   tiers=$$($(MAKE) -s board-tiers BOARD=$$b); \
+	   [ -n "$$tiers" ] || { echo "release-assets: $$b names no tier" >&2; exit 1; }; \
+	   for t in $$tiers; do \
+	     dir=$$($(MAKE) -s firmware-dir BOARD=$$b CRYPTO=$$t); rows="$$rows $$b:$$t=$$dir"; \
+	   done; \
+	 done; \
+	 python3 -B scripts/release_assets.py assemble --rel-dir $(REL_DIR) \
+	   --tools-dir $(RELEASE_TOOLS_DIR) --out '$(RELEASE_DIR)' --version '$(VERSION)' \
+	   --commit '$(SOURCE_COMMIT)' --license LICENSE --platforms '$(RELEASE_PLATFORMS)' $$rows
+
+.PHONY: provenance provenance-one sbom release-assets

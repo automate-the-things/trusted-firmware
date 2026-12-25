@@ -8,7 +8,8 @@
 # the network: a forge answer is a JSON file the workflow fetched.
 #
 #   release_assets.py version V                     refuse V unless it is a release version
-#   release_assets.py assemble ... BOARD:TIER ...   collect, check and hash the file set
+#   release_assets.py assemble ... BOARD:TIER=DIR ...
+#                                                   collect, check and hash the file set
 #   release_assets.py verify --dir D --version V --commit C
 #                                                   check an assembled set again
 #   release_assets.py tag --tag T                   the commit, version and pre-release flag of a
@@ -39,7 +40,7 @@ IMAGE = "trusted-firmware"
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(-alpha|-rc\.[1-9][0-9]*)?")
 COMMIT = re.compile(r"[0-9a-f]{40}")
 SHA256 = re.compile(r"[0-9a-f]{64}")
-ROW = re.compile(r"([a-z0-9][a-z0-9-]*):([a-z0-9]+)")
+ROW = re.compile(r"([a-z0-9][a-z0-9-]*):([a-z0-9]+)=(.+)")
 SUMS_LINE = re.compile(r"([0-9a-f]{64})  ([A-Za-z0-9][A-Za-z0-9._-]*)")
 
 
@@ -106,22 +107,20 @@ def check_manifest(directory, name, version, commit):
     return m
 
 
-def find_hex(build_dir, board, tier, want):
-    """The HEX the manifest hashes, from the directory of the row's default image.
-    A PROVISION=1 build has a directory of its own (mk/firmware.mk's FW_VARIANT,
-    <tier>-prov...), and its provenance has the production image's name: when the
-    digest is one of those, the refusal says so."""
-    root = os.path.join(build_dir, board)
-    path = os.path.join(root, tier, IMAGE + ".hex")
-    if os.path.lexists(path) and digest(regular(path)) == want:
-        return path
+def find_hex(directory, name, want):
+    """The HEX the manifest hashes, from directory, where the build of the row's
+    default image puts it. A PROVISION=1 build has a directory of its own beside it
+    (mk/firmware.mk's FW_VARIANT, <tier>-prov...), and its provenance has the
+    production image's name: when the digest is one of those, the refusal says so."""
+    path = os.path.join(directory, IMAGE + ".hex")
+    root, own = os.path.split(directory)
     for variant in sorted(os.listdir(root)) if os.path.isdir(root) else []:
         other = os.path.join(root, variant, IMAGE + ".hex")
-        if "-prov" in variant and os.path.isfile(other) and digest(other) == want:
-            raise Refused(f"the image of {board} {tier} is a provisioning image ({other})")
-    if not os.path.lexists(path):
-        raise Refused(f"{path} is missing")
-    raise Refused(f"{path} does not hash to the hex_sha256 of {board}-{tier}.json")
+        if "-prov" in variant and os.path.isfile(other) and (variant == own or digest(other) == want):
+            raise Refused(f"the image of {name} is a provisioning image ({other})")
+    if digest(regular(path)) != want:
+        raise Refused(f"{path} does not hash to the hex_sha256 of {name}.json")
+    return path
 
 
 def check_only(directory, expected, what):
@@ -194,19 +193,18 @@ def assemble(a):
     and SHA256SUMS. It appears complete or not at all."""
     check_version(a.version)
     check_commit(a.commit)
-    rows = []
+    rows = {}
     for r in a.rows:
         m = ROW.fullmatch(r)
-        if not m or m.groups() in rows:
-            raise Refused(f"{r!r} is not a board:tier row, or is named twice")
-        rows.append(m.groups())
+        if not m or f"{m.group(1)}-{m.group(2)}" in rows:
+            raise Refused(f"{r!r} is not a board:tier=directory row, or is named twice")
+        rows[f"{m.group(1)}-{m.group(2)}"] = m.group(3).rstrip("/")
     sources = {}
-    for board, tier in rows:
-        name = f"{board}-{tier}"
+    for name, directory in rows.items():
         manifest = check_manifest(a.rel_dir, name, a.version, a.commit)
         sources[name + ".bin"] = os.path.join(a.rel_dir, name + ".bin")
         sources[name + ".json"] = os.path.join(a.rel_dir, name + ".json")
-        sources[name + ".hex"] = find_hex(a.build_dir, board, tier, manifest["hex_sha256"])
+        sources[name + ".hex"] = find_hex(directory, name, manifest["hex_sha256"])
     check_only(a.rel_dir, sources, "the provenance directory")
     tools = {}
     for platform in a.platforms:
@@ -331,10 +329,10 @@ def parser():
         return c
 
     command("version").add_argument("version")
-    c = command("assemble", "--build-dir", "--rel-dir", "--tools-dir", "--out", "--version",
+    c = command("assemble", "--rel-dir", "--tools-dir", "--out", "--version",
                 "--commit", "--license")
     c.add_argument("--platforms", required=True, type=str.split, help="os/arch, space separated")
-    c.add_argument("rows", nargs="+", metavar="BOARD:TIER")
+    c.add_argument("rows", nargs="+", metavar="BOARD:TIER=DIR")
     command("verify", "--dir", "--version", "--commit")
     c = command("tag", "--tag")
     c.add_argument("--repo", default=".")

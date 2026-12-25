@@ -9,6 +9,7 @@ import contextlib
 import hashlib
 import importlib.util
 import io
+import itertools
 import json
 import os
 import subprocess
@@ -22,7 +23,8 @@ _spec.loader.exec_module(ra)
 
 VERSION = "1.2.3-alpha"
 COMMIT = "a" * 40
-ROWS = ["alpha-board:soft", "alpha-board:none", "beta:soft"]
+# The last row's default image has a feature its board turns on, which its directory names.
+ROWS = {"alpha-board:soft": "soft", "alpha-board:none": "none", "beta:soft": "soft-eth"}
 PLATFORMS = ["linux/amd64", "windows/amd64"]
 
 
@@ -54,22 +56,22 @@ class Tree(unittest.TestCase):
         self.out = os.path.join(self.build, "release-assets")
         self.license = os.path.join(self.root, "LICENSE")
         write(self.license, b"licence\n")
-        for row in ROWS:
-            self.image(*row.split(":"))
+        for row, directory in ROWS.items():
+            self.image(*row.split(":"), directory)
         write(os.path.join(self.rel, ".beta-soft.lock"), b"")
         for name in ("linux-amd64", "windows-amd64.exe"):
             for tool in ("tfwctl", "tfwprov"):
                 write(os.path.join(self.tools, f"{tool}-{VERSION}-{name}"), f"{tool} {name}".encode())
 
-    def image(self, board, tier, /, variant=None, **fields):
-        """A row's .bin and manifest, and its HEX in the directory of variant."""
+    def image(self, board, tier, directory, /, **fields):
+        """A row's .bin and manifest, and its HEX in build/board/directory."""
         name = f"{board}-{tier}"
-        image, text = f"image {name}".encode(), f"hex {name} {variant}".encode()
+        image, text = f"image {name}".encode(), f"hex {name} {directory}".encode()
         manifest = {"board": board, "crypto_tier": tier, "version": VERSION, "source_commit": COMMIT,
                     "image_len": len(image), "fwhash_sha256": sha(image), "hex_sha256": sha(text), **fields}
         write(os.path.join(self.rel, name + ".bin"), image)
         write(os.path.join(self.rel, name + ".json"), json.dumps(manifest).encode())
-        write(os.path.join(self.build, board, variant or tier, "trusted-firmware.hex"), text)
+        write(os.path.join(self.build, board, directory, "trusted-firmware.hex"), text)
 
     def run_cmd(self, *argv):
         """(status, stdout, stderr) of the command line."""
@@ -78,11 +80,14 @@ class Tree(unittest.TestCase):
             status = ra.main(list(argv))
         return status, out.getvalue(), err.getvalue()
 
+    def row(self, row, directory):
+        return f"{row}={os.path.join(self.build, row.split(':')[0], directory)}"
+
     def assemble(self, version=VERSION, commit=COMMIT, rows=None):
         return self.run_cmd(
-            "assemble", "--build-dir", self.build, "--rel-dir", self.rel, "--tools-dir", self.tools,
+            "assemble", "--rel-dir", self.rel, "--tools-dir", self.tools,
             "--out", self.out, "--version", version, "--commit", commit, "--license", self.license,
-            "--platforms", " ".join(PLATFORMS), *(ROWS if rows is None else rows))
+            "--platforms", " ".join(PLATFORMS), *(itertools.starmap(self.row, ROWS.items()) if rows is None else rows))
 
     def refused(self, result, reason):
         status, _, err = result
@@ -134,21 +139,22 @@ class AssembleTest(Tree):
         self.assemble_refused("beta-soft.bin is not the image")
 
     def test_hex_is_not_the_hashed_one(self):
-        write(os.path.join(self.build, "beta", "soft", "trusted-firmware.hex"), b"another build")
+        write(os.path.join(self.build, "beta", "soft-eth", "trusted-firmware.hex"), b"another build")
         self.assemble_refused("does not hash to the hex_sha256")
 
     def test_missing_hex(self):
-        os.remove(os.path.join(self.build, "beta", "soft", "trusted-firmware.hex"))
+        os.remove(os.path.join(self.build, "beta", "soft-eth", "trusted-firmware.hex"))
         self.assemble_refused("trusted-firmware.hex is missing")
 
     def test_provisioning_image(self):
         # A PROVISION=1 build writes its HEX to a directory of its own and its
         # provenance over the production image's: here with the production HEX
-        # still in place, then without it.
-        self.image("beta", "soft", variant="soft-prov")
+        # still in place, then without it, then with that directory as the row's.
+        self.image("beta", "soft", "soft-prov-eth")
         self.assemble_refused("is a provisioning image")
-        os.remove(os.path.join(self.build, "beta", "soft", "trusted-firmware.hex"))
+        os.remove(os.path.join(self.build, "beta", "soft-eth", "trusted-firmware.hex"))
         self.assemble_refused("is a provisioning image")
+        self.assemble_refused("is a provisioning image", rows=[self.row("beta:soft", "soft-prov-eth")])
 
     def test_unexpected_file(self):
         extra = os.path.join(self.rel, "gamma-soft.bin")
@@ -165,7 +171,7 @@ class AssembleTest(Tree):
     def test_manifest_of_another_build(self):
         for field, value in (("version", "1.2.2"), ("source_commit", "b" * 40), ("board", "gamma")):
             with self.subTest(field):
-                self.image("beta", "soft", **{field: value})
+                self.image("beta", "soft", "soft-eth", **{field: value})
                 self.assemble_refused("beta-soft.json")
 
     def test_symbolic_link(self):
@@ -177,8 +183,9 @@ class AssembleTest(Tree):
     def test_bad_arguments(self):
         self.assemble_refused("is not a release version", version="1.2")
         self.assemble_refused("is not a full commit id", commit="abc123")
-        self.assemble_refused("named twice", rows=["beta:soft", "beta:soft"])
-        self.assemble_refused("is not a board:tier row", rows=["../beta:soft"])
+        self.assemble_refused("named twice", rows=[self.row("beta:soft", "soft-eth")] * 2)
+        for row in ("../beta:soft=x", "beta:soft", "beta:soft="):
+            self.assemble_refused("is not a board:tier=directory row", rows=[row])
 
 
 class VersionTest(Tree):
