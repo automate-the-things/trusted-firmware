@@ -206,10 +206,11 @@
  *   0x44610000 and is the M7's side, with the M33 (the SM) on side B; each
  *   MU's SRAM is 1 KB at base + 0x1000.
  * Every SMT message carries a CRC32 (check=crc32).
- * The domain ids below stay OPEN, docs/imx95/architecture.md question
- * 21 (and, for the PHYs' domain, hsm-self-defence architecture Q10).
- * Zero means unsupported: an action whose id is zero, or any action while the
- * channel is zero, answers TFW_ERR_UNSUPPORTED and sends nothing. */
+ * The agent's own ids are set below. The tamper-response engine's
+ * (TFW_IMX95_HSM_*) stay OPEN (for the PHYs' domain, hsm-self-defence
+ * architecture Q10), and there zero means unsupported: an action whose id is
+ * zero, or any action while the channel is zero, answers TFW_ERR_UNSUPPORTED
+ * and sends nothing. */
 #define TFW_IMX95_SCMI_MU_BASE   0x44610000uL   /* MU5_MUA, M7 side of SM mu=9 */
 #define TFW_IMX95_SCMI_SHM_BASE  0x44611000uL   /* MU5 SRAM, doorbell 0's area */
 #define TFW_IMX95_SCMI_SHM_LEN   0x80u          /* one SMT channel */
@@ -217,6 +218,19 @@
 /* The same MAILBOX line's check=crc32: each message's CRC-32 at shm+0x0C,
  * both ways (scmi_mu.h, tfw_scmi_crc32). */
 #define TFW_IMX95_SCMI_CRC       1u
+
+/* What the System Manager lets the M7's agent ask for. Source: trusted-imx95,
+ * system-manager/m7-scmi.txt at 0eb77123bc338cc0fea717b488ec5b45400c9f59, the
+ * SCMI permissions of agent 0, the Cortex-M7, in the configuration
+ * mx95frdm-pro. The M7 asks only for what that file lists. It lists no reset
+ * domain, so there is no reset id here. Agent 0 is an index, not "none". */
+#define TFW_IMX95_SCMI_AGENT         0u
+#define TFW_IMX95_SCMI_LPUART7_CLOCK 146u  /* DEV_SM_CLK_LPUART7: the console's clock */
+/* The logical machine the agent may act on ("lmm 2"). Not the M7's own number:
+ * the A55's device tree and Linux give that as 1 (docs/imx95/engineering.md,
+ * section 9.4.1). */
+#define TFW_IMX95_SCMI_LM            2u
+#define TFW_IMX95_SCMI_M7_POWER      17u   /* DEV_SM_PD_M7 */
 
 /* LPUART7's pads, which the SM owns: the M7 asks it, over the channel above,
  * to mux them before the console starts (console_pins.c). Port 2 of the
