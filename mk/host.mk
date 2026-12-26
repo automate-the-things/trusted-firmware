@@ -837,12 +837,15 @@ $(HOST_DIR)/test_sys_noboot: test/unit/test_sys_noboot.c \
 # test_sys_store is the 2560 stage image's side (#52, one update path per
 # image): the whole host library with update_request_store.c where
 # update_request.c would be, which is exactly what mk/firmware.mk links where
-# BOOT_AB and OTA_STAGE=1.
+# BOOT_AB and OTA_STAGE=1. Its slot count is that image's own flag, not the
+# host library's default.
 $(HOST_DIR)/test_sys_store: test/unit/test_sys_store.c \
                         $(filter-out src/core/update_request.c,$(HOST_LIB_SRCS)) \
                         src/core/update_request_store.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Isrc/core -o $@ $^ $(EXTRA_LDFLAGS)
+	@defs=$$($(MAKE) -s --no-print-directory feature-defs BOARD=atmega2560 OTA_STAGE=1) || exit 1; slots=; \
+	for d in $$defs; do case $$d in -DTFW_OTA_SLOTS=*) slots=$$d ;; esac; done; \
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $$slots $(EXTRA_CFLAGS) -Isrc/core -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The no-boot stand-ins (#130): the four files a build without tfw-boot links
 # where the handoff, the platform block, the stager and PREV would be. No host

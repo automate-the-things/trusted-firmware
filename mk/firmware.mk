@@ -412,6 +412,9 @@ FW_ROW_SUFFIX := $(if $(filter command environment override,$(foreach v,$(FW_ROW
 # The toolchain binaries and the flags that name a machine, an optimisation policy and a link placement are the architecture's (mk/arch/$(ARCH).mk).
 FW_INCLUDES := -Iinclude -Isrc -Isrc/proto -Isrc/crypto -Iboot -I$(HAL_DIR) -I$(BOARD_DIR)
 
+# The board's update path has two slots where tfw-boot runs two (tfw/config.h's default is one); the firmware and an application both count them.
+OTA_SLOT_DEFS := $(if $(filter 1,$(BOOT_AB)),-DTFW_OTA_SLOTS=2u)
+
 # The reproducibility flags are not optional.
 FW_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) \
              -Wall -Wextra -Werror -Wconversion -Wshadow \
@@ -419,7 +422,7 @@ FW_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) \
              -ffile-prefix-map=$(CURDIR)=. \
              $(FW_INCLUDES) \
              -DTFW_BOARD_HEADER='"board_profile.h"' $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) \
-             $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(BOARD_DEFS) $(ETH_MAC_DEFS)
+             $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(BOARD_DEFS) $(ETH_MAC_DEFS) $(OTA_SLOT_DEFS)
 
 # The CDI handoff block's placement is the architecture's: see ARCH_FW_PLACEMENT_LDFLAGS, which is empty on a board with no RAM_END.
 FW_LDFLAGS := $(strip $(ARCH_LDFLAGS) $(ARCH_FW_PLACEMENT_LDFLAGS))
@@ -946,7 +949,7 @@ APP_FW_OBJS := $(patsubst %.c,$(FW_DIR)/app/%.o,$(APP_SRCS))
 APP_FW_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) $(APP_WARN_CFLAGS) \
                  -ffile-prefix-map=$(CURDIR)=. $(APP_PREFIX_MAP) \
                  -Iinclude -I$(APP_HAL_DIR) -I$(BOARD_DIR) \
-                 -DTFW_BOARD_HEADER='"board_profile.h"' $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) \
+                 -DTFW_BOARD_HEADER='"board_profile.h"' $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(OTA_SLOT_DEFS) \
                  $(APP_CFLAGS)
 
 # mk/app.mk's selection stamp: the ELF depends on it, so changing APP_COMMANDS
@@ -1126,7 +1129,7 @@ board-tiers:
 
 ## feature-defs: print the -D feature flags the BOARD/CRYPTO image compiles with (used by board-sweep)
 feature-defs:
-	@echo $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(HSM_DEFS)
+	@echo $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(HSM_DEFS) $(OTA_SLOT_DEFS)
 
 ## firmware-dir: print the directory `firmware` builds BOARD's image in, for the flags given (used by scripts/test_build_dirs.py)
 firmware-dir:
