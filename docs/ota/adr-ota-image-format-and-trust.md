@@ -1064,8 +1064,8 @@ reference value. A gap there is filed against go-xkms.
    ([architecture.md](architecture.md), "The selects").
 3. **The ATtiny85.** Decided: with no boot section it can have neither secure boot nor a
    verified update, so it is the one board without OTA.
-4. **One key per board id for both the trailer and the manifest, or two?** One
-   is proposed (decision 3).
+4. **One key per board id for both the trailer and the manifest.** Settled: one
+   (decision 3).
 5. **Manifest carriage.** Settled: the signed
    envelope rides in the `OTA_DATA` stream after the image, in the padding
    before the trailer, a little-endian u16 length then the envelope, counted in
@@ -1083,11 +1083,11 @@ reference value. A gap there is filed against go-xkms.
    a frame comes on another connection than the last (`tfw_link_new_conn`,
    `include/tfw/link.h`). `test/unit/test_ota_hold_link.c` and
    `TestE2EOTAAuthSessionEndsWithItsConnection` pin it.
-9. **The Cortex-M33 path**, with the trust-model ADR's open questions 1 and 6:
-   - the RP2350 under TF-M and MCUboot, or its boot ROM's own A/B;
-   - the non-secure application serving `0x68`–`0x6E` over PSA FWU as the device
-     side of `device-ota`;
-   - whether `tfw.ParseImage` also reads MCUboot's header.
+9. **The Cortex-M33 path.** Settled: TF-M and MCUboot on every Cortex-M33 board,
+   the RP2350 included, and the non-secure application serving `0x68`–`0x6F` over
+   PSA Firmware Update as the device side of `device-ota`. Open: whether
+   `tfw.ParseImage` also reads MCUboot's header, and which world checks our
+   trailer and manifest (plan 1692, questions 3 and 4).
 10. **New EEPROM records.** Settled as built: the swap record
     at `0x0E0` and the `TRIAL`, `CONFIRMED` and `PENDING` values, all inside the
     bootloader-owned EEPROM that ends at `0x140`. The swap journal's two copies

@@ -229,9 +229,9 @@ tier (`:39-45`): a soft-tier image has no session to gate with. On an image
 with the session, a redirect then takes the operator's signature, the same as the
 other things there that outlast a serial session.
 
-**Open: the ATmega328P.** Its element image links the permissive gate, so
-decision 2 does not protect its network block. Whether and how to close that
-is not decided here (question 7 below).
+**The ATmega328P.** Its element image links the permissive gate, so decision 2
+does not protect its network block. That is accepted and stated, as it is for
+the soft tier (question 7 below).
 
 The consequence is an order on the bench. With the session, the operator key
 must be provisioned before the network block can be written, because a session
@@ -305,4 +305,10 @@ cases, and an older host already decodes both. No existing vector moves.
    either decision; it is settled there: a session ends at a frame on another
    connection.
 7. #233: the ATmega328P's element image has no session, so B does not gate its
-   network block. Open.
+   network block. Decided: accepted, for the reason of question 5: whoever
+   holds the serial port of that board can already drive its pins and reset it.
+   The board has the flash for a session and not the RAM (1 016 of 1 024 bytes
+   of static data with Ethernet, `docs/plans/55.md`). A redirected device gives
+   its new peer nothing reusable: the evidence carries the verifier's nonce,
+   and an image still needs `OTA_AUTH` and its signature. E, the lock bit,
+   costs no RAM and stays available for every board without a session.

@@ -150,9 +150,9 @@ silicon can measure.
   layers yet. go-xkms publishes the profile (section 1 names its identifier,
   the OID `1.3.6.1.4.1.29377.102.2`, and section 5 requires the claim), but at
   v0.70.25-alpha it refuses the `software-version` (13) that version 3's CoSWID
-  carries: either the profile takes the item or the ADR drops it
-  ([open question 8](adr-claims-layout.md#open-questions-go-xkms2933)).
-  The rest of the set verifies there. This is slice 8.
+  carries. RFC 9393 section 2.4 requires the item, so it stays and the
+  profile's revision 2 takes it (go-xkms#2933). The rest of the set verifies
+  there. This is slice 8.
 - **Boot-stage measurement** (requirement 4). The boot hand-off per platform
   (tfw-boot on AVR, layer 0 on the ESP32) carries no measurement of the boot
   stage to the application. On composed platforms the vendor's boot chain
@@ -175,7 +175,8 @@ silicon can measure.
   the layer's.
 - **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1`, ESP-IDF and `HSM=1`.
 
-Slices 5, 6 and 8 each wait for their own decision; none waits on another.
+Slices 5 and 6 each wait for the owner's decision, and slice 8 for the go-xkms
+release that takes `software-version`; none waits on another.
 The SPEC row becomes `shipped` only when requirements 1 to 6 all read done, in
 the pull request of whichever slice lands last. A decision that a layer is not
 in the row changes the SPEC row and the requirement first.

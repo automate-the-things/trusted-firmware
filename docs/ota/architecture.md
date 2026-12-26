@@ -1052,14 +1052,16 @@ already decided are recorded in the ADR, "Still PROPOSED: open questions".
 1. How the 32U4's restore fits a 4 KB boot section (decided
    for the 328P: option (a), no restore; [Limits and open items](#limits-and-open-items),
    "The store on the 4 KB parts").
-2. One key per board id for both the trailer and the manifest, and whether the
-   soft tier gets a stored key to check the manifest (ADR open question 4;
-   [engineering.md](engineering.md)).
-3. The Cortex-M33 path: the RP2350 under TF-M or its boot ROM's A/B; PSA FWU
-   as the device side of `device-ota`; whether `tfw.ParseImage` reads
-   MCUboot's header (ADR open question 9).
+2. Whether the soft tier gets a stored key to check the manifest
+   ([engineering.md](engineering.md)). One key per board id signs both the
+   trailer and the manifest.
+3. Whether `tfw.ParseImage` reads MCUboot's header (ADR open question 9).
+   Every Cortex-M33 board, the RP2350 included, takes TF-M with MCUboot, and
+   its application serves the OTA commands over PSA Firmware Update.
 4. Which releases advance a board's eFuse floor on the ESP32-P4. Decided in
    part: none before the first v1 production release candidate, no fuse burn
    on any board before it, and a fuse simulation tier first. Before it the
    floor is the software record in `tfw_floor` ([api.md](api.md),
-   "ESP32").
+   "ESP32"). Layer 0 and ESP-IDF's bootloader raise it, after a confirmed
+   trial only. Waits for the owner: whether every release after that candidate
+   advances it, or only one marked as closing a security hole.
