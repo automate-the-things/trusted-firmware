@@ -31,7 +31,7 @@ tfw_status_t tfw_dice_client_attest_cmd(tfw_reader_t *r, tfw_writer_t *w);
 /* ATTEST_CERT: [nonce:32] -> page 0, or [page:1] of the last certificate;
  * reply [page:1][total:2][bytes <= 60]. */
 tfw_status_t tfw_dice_client_cert_cmd(tfw_reader_t *r, tfw_writer_t *w);
-/* ATTEST_CSR: [nonce:32] -> the DeviceID key's r||s, 64 bytes. */
+/* ATTEST_CSR: [nonce:32] -> the alias key's r||s, 64 bytes. */
 tfw_status_t tfw_dice_client_csr_cmd(tfw_reader_t *r, tfw_writer_t *w);
 
 /* Forgets the last evidence and certificate nonce (a test's setUp). */
