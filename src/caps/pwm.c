@@ -13,12 +13,23 @@ static uint8_t g_on[(TFW_PIN_COUNT / 8u) + 1u];
 
 static uint8_t pin_bit(tfw_pin_t pin) { return (uint8_t)(1u << (pin & 7u)); }
 
-static tfw_status_t stop(tfw_pin_t pin, const tfw_pwmref_t *ref)
+/* Every connect and disconnect goes through here, so the record follows each
+ * call the HAL accepts. A duty of zero disconnects rather than setting a duty of
+ * zero, which would hold the pin low through the timer and quietly break
+ * digital_write on it afterwards. */
+static tfw_status_t drive(tfw_pin_t pin, const tfw_pwmref_t *ref, uint8_t duty)
 {
-    tfw_status_t st = tfw_hal_pwm_stop(ref);
+    uint8_t      on = (uint8_t)(g_on[pin >> 3] & (uint8_t)~pin_bit(pin));
+    tfw_status_t st;
 
+    if (duty != 0u) {
+        on |= pin_bit(pin);
+        st = tfw_hal_pwm_write(ref, duty);
+    } else {
+        st = tfw_hal_pwm_stop(ref);
+    }
     if (st == TFW_OK) {
-        g_on[pin >> 3] &= (uint8_t)~pin_bit(pin);
+        g_on[pin >> 3] = on;
     }
     return st;
 }
@@ -40,7 +51,7 @@ tfw_status_t tfw_pwm_release(tfw_pin_t pin)
     if (st != TFW_OK) {
         return st;
     }
-    return stop(pin, &ref);
+    return drive(pin, &ref, 0u);
 }
 
 tfw_status_t tfw_pwm_cmd_write(tfw_reader_t *r, tfw_writer_t *w)
@@ -49,8 +60,7 @@ tfw_status_t tfw_pwm_cmd_write(tfw_reader_t *r, tfw_writer_t *w)
     uint8_t     duty = tfw_read_u8(r);
     tfw_pwmref_t ref;
     tfw_pinref_t pref;
-    tfw_status_t st, stopped;
-    uint8_t      output = 0u;   /* the pin has been made an output */
+    tfw_status_t st;
 
     (void)w;
     if (tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
@@ -72,46 +82,28 @@ tfw_status_t tfw_pwm_cmd_write(tfw_reader_t *r, tfw_writer_t *w)
     if (tfw_sched_holds(pin) || tfw_tone_holds(pin)) {
         return TFW_ERR_BUSY;
     }
-    /* A duty above 0 goes write, mode, write; duty 0 goes mode, stop. The loop
-     * holds the only call of each: a second write call puts the ATmega32U4's
-     * element image over its flash budget. */
-    for (;;) {
-        if (duty != 0u) {
-            st = tfw_hal_pwm_write(&ref, duty);
-            if (output == 0u) {
-                /* The HAL is asked before the pin is touched: a write it
-                 * refuses leaves the pin's mode as it was. */
-                if (st != TFW_OK) {
-                    return st;
-                }
-                g_on[pin >> 3] |= pin_bit(pin);
-            } else {
-                /* The second write, because the mode call gives the pin to
-                 * GPIO on the STM32H5, MCXN and RP2350, and their write takes
-                 * it back. */
-                if (st == TFW_OK) {
-                    return TFW_OK;
-                }
-                break;
-            }
-        }
-        /* The pin must be an output for the compare unit to drive it. Doing
-         * this here rather than requiring the host to call pin_mode first
-         * removes a step whose omission produces a PWM that silently does
-         * nothing. */
-        st = tfw_hal_gpio_mode(&pref, TFW_PIN_OUTPUT);
-        if (duty == 0u && st != TFW_OK) {
+    /* The HAL is asked before the pin is touched: a write it refuses leaves the
+     * pin's mode as it was. */
+    if (duty != 0u) {
+        st = drive(pin, &ref, duty);
+        if (st != TFW_OK) {
             return st;
         }
-        if (duty == 0u || st != TFW_OK) {
-            break;
-        }
-        output = 1u;
     }
-    /* Duty 0, or an error after the first write connected the unit. Zero
-     * disconnects rather than setting a duty of zero, which would hold the pin
-     * low through the timer and quietly break digital_write on it afterwards;
-     * an error must not leave the unit driving the pin. */
-    stopped = stop(pin, &ref);
-    return duty == 0u ? stopped : st;
+    /* The pin must be an output for the compare unit to drive it. Doing this
+     * here rather than requiring the host to call pin_mode first removes a
+     * step whose omission produces a PWM that silently does nothing. */
+    st = tfw_hal_gpio_mode(&pref, TFW_PIN_OUTPUT);
+    if (st == TFW_OK) {
+        /* Duty 0 disconnects here. A duty above 0 is written again, because the
+         * mode call gives the pin to GPIO on the STM32H5, MCXN and RP2350, and
+         * their write takes it back. */
+        st = drive(pin, &ref, duty);
+    }
+    if (st != TFW_OK && duty != 0u) {
+        /* The first write connected the unit: an error must not leave it
+         * driving the pin. */
+        (void)drive(pin, &ref, 0u);
+    }
+    return st;
 }
