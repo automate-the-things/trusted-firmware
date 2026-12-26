@@ -5296,7 +5296,7 @@ jobs:
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=frdm-imx95-m7 CRYPTO=soft
 
-      # CUSTOMIZE (trusted-firmware): the FRDM-IMX95 M7's EdgeLock enclave tier (#1440), built and never run.
+      # CUSTOMIZE (trusted-firmware): the FRDM-IMX95 M7's EdgeLock enclave tier (#1440), built, never run.
       - name: make firmware BOARD=frdm-imx95-m7 CRYPTO=ele (toolchain image)
         if: ${{ !cancelled() && env.TOOLCHAIN_IMAGE != '' }}
         run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" make firmware BOARD=frdm-imx95-m7 CRYPTO=ele
