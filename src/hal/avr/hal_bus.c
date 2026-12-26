@@ -272,31 +272,39 @@ tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
     return TFW_OK;
 }
 
-static void ow_write_bit(const tfw_pinref_t *p, uint8_t bit)
-{
-    ow_low(p);
-    if (bit) { _delay_us(6);  ow_release(p); _delay_us(64); }
-    else     { _delay_us(60); ow_release(p); _delay_us(10); }
-}
-
-static uint8_t ow_read_bit(const tfw_pinref_t *p)
+/* One bit slot. A read is a write of 1 with the line sampled 15 us in, so one
+ * function gives the three slots of the protocol: 6 us low and 64 us released
+ * for a 1 and for a read, 60 us low and 10 us released for a 0. */
+static uint8_t ow_slot(const tfw_pinref_t *p, uint8_t bit)
 {
     uint8_t v;
     ow_low(p);
+    if (!bit) { _delay_us(54); }
     _delay_us(6);
     ow_release(p);
     _delay_us(9);
     v = ow_level(p);
-    _delay_us(55);
+    if (bit) { _delay_us(54); }
+    _delay_us(1);
+    return v;
+}
+
+/* Eight slots, LSB first: each sends the low bit of v and takes the level
+ * sampled in at the top. */
+static uint8_t ow_byte(const tfw_pinref_t *p, uint8_t v)
+{
+    for (uint8_t b = 0u; b < 8u; b++) {
+        uint8_t in = ow_slot(p, (uint8_t)(v & 1u));
+        v = (uint8_t)(v >> 1);
+        if (in) { v |= 0x80u; }
+    }
     return v;
 }
 
 tfw_status_t tfw_hal_ow_write(const tfw_pinref_t *p, const uint8_t *buf, uint8_t len)
 {
     for (uint8_t i = 0u; i < len; i++) {
-        for (uint8_t b = 0u; b < 8u; b++) {
-            ow_write_bit(p, (uint8_t)((buf[i] >> b) & 1u));   /* LSB first */
-        }
+        (void)ow_byte(p, buf[i]);
     }
     return TFW_OK;
 }
@@ -304,11 +312,7 @@ tfw_status_t tfw_hal_ow_write(const tfw_pinref_t *p, const uint8_t *buf, uint8_t
 tfw_status_t tfw_hal_ow_read(const tfw_pinref_t *p, uint8_t *buf, uint8_t len)
 {
     for (uint8_t i = 0u; i < len; i++) {
-        uint8_t v = 0u;
-        for (uint8_t b = 0u; b < 8u; b++) {
-            if (ow_read_bit(p)) { v |= (uint8_t)(1u << b); }
-        }
-        buf[i] = v;
+        buf[i] = ow_byte(p, 0xFFu);
     }
     return TFW_OK;
 }
