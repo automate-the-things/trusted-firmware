@@ -338,10 +338,10 @@ github.com/jeremyhahn/go-quicraft v1.0.53-alpha h1:Mweipd2WETgwVXfJxc4lc7U82DeTB
 github.com/jeremyhahn/go-quicraft v1.0.53-alpha/go.mod h1:dAUBLoR8usPek/DsvKOot9WtqFkHFwLBfz3KAOjrKS4=
 github.com/jeremyhahn/go-truststrap v0.7.1-alpha h1:3yuOg1WBLwKT6HOqTxEn5OUJbGcQ68rszD7XgIyaays=
 github.com/jeremyhahn/go-truststrap v0.7.1-alpha/go.mod h1:UQAVYMRw30DA4GbRNmbgN/Lk4UpKIYfgcbOoJPwbSEE=
-github.com/jeremyhahn/go-xkms v0.70.52-alpha h1:SQNXdoBiEM2RxZu8WpsGOcumg1SreexIJrpSXpWPOnE=
-github.com/jeremyhahn/go-xkms v0.70.52-alpha/go.mod h1:4+CKMXA+EkrmRV0Whx1Zbh1L6sKUxCKwPSHMN9wTixg=
-github.com/jeremyhahn/go-xkms/sdk/go v0.70.52-alpha h1:uSI9+zDp2kF5PLA89yLE79kISmvfqArjx7T37k1SjCY=
-github.com/jeremyhahn/go-xkms/sdk/go v0.70.52-alpha/go.mod h1:VKdDEgw98pSzGHM+lyfPAZOZb2hJQ2rK/gNEGuQ16PI=
+github.com/jeremyhahn/go-xkms v0.70.58-alpha h1:vySlx69M82mEx4+cKvHjQBIU+4xBHCfxQkiv7nMXzAc=
+github.com/jeremyhahn/go-xkms v0.70.58-alpha/go.mod h1:4+CKMXA+EkrmRV0Whx1Zbh1L6sKUxCKwPSHMN9wTixg=
+github.com/jeremyhahn/go-xkms/sdk/go v0.70.58-alpha h1:rLVRTon2HyFal4EZUvu1eXW9LFSA2ufbyouYBmezuLc=
+github.com/jeremyhahn/go-xkms/sdk/go v0.70.58-alpha/go.mod h1:VKdDEgw98pSzGHM+lyfPAZOZb2hJQ2rK/gNEGuQ16PI=
 github.com/jeremyhahn/trusted-firmware/sdk/go v0.5.2-alpha h1:0OzE4sWxXxjQhPRNv4DrW54TS13325CvAod3wnWUEok=
 github.com/jeremyhahn/trusted-firmware/sdk/go v0.5.2-alpha/go.mod h1:k9DYY/mxO9b5ncpu8VcyxKaykD+VmLL/TpsFBGfIqhE=
 github.com/jeroenrinzema/psql-wire v0.20.1 h1:gShAYk26ZCrlUr0HoIBW8Hd0GGhCIlNzduwHwgU+peo=
