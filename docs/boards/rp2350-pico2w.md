@@ -68,7 +68,7 @@ The list keeps its slice numbers, which the rest of this page cites.
    `profile.mk`, proven by a new case in `test/unit/test_rp2350_soc.c` and a
    bench boot with the key fingerprint burnt.
 7. **The crypto tier** (owner decision, ADR open question 4 and ADR #15 open
-   question 4): the `CAPS` tier an OTP-plus-TrustZone key reports, set in
+   question 5): the `CAPS` tier an OTP-plus-TrustZone key reports, set in
    `boards/rp2350-pico2w/board_profile.h`, proven by a case in
    `test/unit/test_board_rp2350-pico2w.c`; waits on slice 5.
 
@@ -132,10 +132,10 @@ upstream TF-M platform at **v2.3.1**.
 
 ## What this page bears on
 
-- **ADR #15 open question 4** (crypto tier values): the key store here is OTP
+- **ADR #15 open question 5** (crypto tier values): the key store here is OTP
   plus TrustZone, with no hardware ECC, which is neither AVR's element tier nor
   an SoC enclave.
-- **ADR #15 open question 5** (the alias key): with software P-256 the M33 can
+- **ADR #15 open question 6** (the alias key): with software P-256 the M33 can
   derive a per-boot alias key from a CDI, which the ADR's context assumes.
 - **The `rp2350` row's enrolment**: there is no Ethernet on this board, so a
   port enrols over Wi-Fi, USB or a UART, or adds a W5x00 module; which is not
@@ -170,7 +170,7 @@ The HAL: `C` is the core directory `src/hal/cortex-m/`, `S` is
 | `tfw_hal_watchdog_arm`, `_pet` | C `hal_sys.c` → S `hal_soc.c` | the RP2350 watchdog on 1 us ticks; reset 8 s after the last pet |
 | `tfw_hal_uart_init`, `_rx`, `_tx_try`, `_tx_idle` | S `hal_uart.c` | PL011 UART0 on GPIO0/1; receive interrupt-driven into a 64-byte ring on NVIC line 33; transmit into the 32-byte FIFO, `0` when it is full |
 | `tfw_hal_gpio_mode`, `_write`, `_read` | S `hal_gpio.c` | SIO, GPIO0-29; input, output and input-pullup; the board's table lists only the header pins |
-| `tfw_hal_tone_start`, `_stop` | S `hal_tone.c` | `TFW_FEATURE_TONE` 1, so CAPS lists tone: the tone pin is logical 5, GP7 (`TFW_TONE_PIN`), toggled through SIO's GPIO_OUT_XOR by TIMER1 alarm 0 on NVIC line 4; the alarm steps half a period on the 1 us tick, re-armed from the previous target so a late interrupt does not drift the period; 1 Hz to 25 kHz, 0 Hz and faster refused `TFW_ERR_RANGE`; a start while playing retargets with the old pin low; stop disarms and drives the pin low. Host test: `test/unit/test_rp2350_tone.c` over `test/model/cortex-m/rp2350/tone/` |
+| `tfw_hal_tone_start`, `_stop` | S `hal_tone.c` | `TFW_FEATURE_TONE` 1, so CAPS lists tone: the tone pin is logical 5, GP7 (`TFW_TONE_PIN`), toggled through SIO's GPIO_OUT_XOR by TIMER1 alarm 0 on NVIC line 4; the alarm steps half a period on the 1 us tick, re-armed from the previous target so a late interrupt does not drift the period; 1 Hz to 25 kHz; 0 Hz stops the tone; a half period that rounds to under 20 us is refused with `TFW_ERR_RANGE`; a start while playing retargets with the old pin low; stop disarms and drives the pin low. Host test: `test/unit/test_rp2350_tone.c` over `test/model/cortex-m/rp2350/tone/` |
 | `tfw_hal_adc_*` | S `hal_adc.c` | the SAR converter, one conversion per read on GPIO26-28 (ADC0-2, `adc_ch` 0-2; GPIO29/ADC3 is the radio's and the temperature sensor is not exposed); clk_adc at 48 MHz from PLL_USB, as §12.4.3 requires (REFDIV 1, FBDIV 100, POSTDIV 5/5; a PLL that never locks is `TFW_ERR_TIMEOUT`); the pad's IE cleared and OD set before a conversion; READY polled with a bound (`TFW_ERR_TIMEOUT`), CS.ERR is `TFW_ERR_INTERNAL`; 12-bit RESULT; only `TFW_ADC_REF_VCC` (ADC_AVDD). Host-tested against `test/model/cortex-m/rp2350/adc/adc_model.c` (`test_rp2350_adc.c`); built, not run on the board |
 | `tfw_hal_i2c_init`, `_xfer` | S `hal_bus.c` | the DW_apb_i2c I2C0 master, polled, standard mode up to 100 kHz (`TFW_RP_I2C_SS_HZ_MAX`, the SS_SCL counts) and fast mode above it (the FS_SCL counts); SCL counts and spike length from clk_sys (12 MHz: HCNT 7, LCNT 17, SPKLEN 1, about 364 kHz for 400 kHz, never faster), a rate the 16-bit counts cannot make refused with `TFW_ERR_RANGE`. `TFW_ERR_NACK` from IC_TX_ABRT_SOURCE bits 0-4, `TFW_ERR_BUSY` on arbitration lost, `TFW_ERR_TIMEOUT` on a bus that does not come free; a STOP on every return that reached the bus (STOP_DET, else IC_ENABLE.ABORT). **Built and host-tested, not run on the board** |
 | `tfw_hal_spi_*`, `tfw_hal_ow_*` | S `hal_bus.c` | `TFW_ERR_UNSUPPORTED` |

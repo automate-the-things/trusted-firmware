@@ -1,8 +1,8 @@
 # The ISP route on the bench
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-24
 
-The bench's ISP route and the runs made on it, as measured.
+How to write a bench AVR board over ISP, and what each step gives.
 Two parts on the bench need an ISP programmer:
 
 - The Nano has no serial bootloader that answers
@@ -10,8 +10,10 @@ Two parts on the bench need an ISP programmer:
   Optiboot goes in by ISP before anything can be flashed over USB.
 - `tfw-boot` can only be installed by ISP
   ([secure boot](../secure-boot/user.md#prerequisites)), and the Mega needs it
-  for `ATTEST` evidence ([the Mega run](bench/mega2560.md#the-mega-with-its-w5100-shield-two-passes),
-  item 7).
+  for `ATTEST` evidence: without `tfw-boot` the software tier has no UDS, and
+  `ATTEST` answers `TFW_ERR_NOT_PROVISIONED`
+  ([the Mega's feature matrix](bench/mega2560.md#feature-matrix), row `ATTEST`
+  evidence).
 
 The programmer is a USBasp ([the USBasp path](#the-usbasp-path)). The fallback,
 not taken, is for each board to take its turn as the other's programmer,
@@ -25,9 +27,8 @@ running the ArduinoISP sketch through its own serial bootloader:
    [the next step](#the-next-step-the-nano-programs-the-mega).
 
 Nothing here runs in CI, and nothing is installed on the bench host. The
-ArduinoISP programmer is a sketch in flash that the stock bootloader replaces
-at the end of the run. The ArduinoISP sections record that fallback as far as
-it ran.
+ArduinoISP programmer is a sketch in flash, which the next `make flash` over
+the stock bootloader replaces.
 
 ## Toolchain and sources
 
@@ -84,37 +85,29 @@ purpose: the next image for the Nano's boot section may be `tfw-boot`.
 ## The USBasp path
 
 The programmer is a USBasp clone: vendor `16c0`, product `05dc`, strings
-`USBasp` and `www.fischl.de`. Whether it is on the bench host's USB is in
+`USBasp` and `www.fischl.de`. What it is for, and its limit, is in
 [the bench inventory](bench/inventory.md#programmers). The bench host's udev
 rule gives it group `dialout`, mode `0660`. avrdude is the 7.1 in the table
 above. Every run prints `cannot set sck period; please check for usbasp
 firmware update`, because the clone's firmware predates that request. It then
-programs at its own default clock, and every read below completed through it.
+programs at its own default clock, and reads complete through it.
 
-Each bench board has a page with its factory bootloader, fuse bytes and
-restore procedure, written before the project's first write to it:
-[the Mega 2560](bench/mega2560.md) and [the Nano](bench/nano.md). The ESP32-P4 board is not an ISP board; its
-factory flash image and eFuse state are on [its page](bench/esp32-p4.md).
-The NXP EdgeLock SE052F board is recorded, unprobed, on [its page](bench/se052f.md).
-What the bench holds, is using, has ordered and still lacks is on [the bench
-inventory](bench/inventory.md).
-The Mega's page also records that this USBasp cannot address the
-ATmega2560's low 128 KB. The bench change that moved the USBasp, with each
-board named, is in the table on [the Nano's
-page](bench/nano.md#the-bench-change).
+**It cannot address the ATmega2560's low 128 KB**
+([why](bench/mega2560.md#the-usbasp-cannot-see-the-low-128-kb)): it reaches the
+Mega's boot section, fuses and EEPROM, not an application at `0x00000`.
+
+Before the first write to a board, record its factory state: the bootloader,
+the fuse bytes, the lock byte and the EEPROM. The record is on the board's page:
+[the Mega 2560](bench/mega2560.md#factory-values), with its
+[restore](bench/mega2560.md#restore), and
+[the Nano](bench/nano.md#before-the-first-write), whose ISP reads are still to
+be taken.
 
 ### The stock Mega: read-out and `make boot-flash`
 
-The Mega on the ICSP header in this run is a stock factory Arduino Mega 2560,
-not the board that carries the Ethernet shield: the shield blocks the ICSP
-header the USBasp needs. The serial runs, the ArduinoISP check and
-[the W5100 probe](wiznet-probe.md) were on the shield board. This run, the
-re-provisioning and the reflash below were on the stock board, which has no
-W5100. The readings below are a factory board as it ships.
-
-The USBasp is on the Mega's ICSP header, and the Mega is on USB as
-`<mega port>`. Nothing was written to the Mega in this run: it stopped
-before `make boot-flash` reached avrdude (step 3).
+Use a Mega with no Ethernet shield on it: the shield covers the ICSP header the
+USBasp needs. The USBasp is on the Mega's ICSP header, and the Mega is on USB
+as `<mega port>`. The values below are a factory board's, as it ships.
 
 **0. Signature and fuses.**
 
@@ -123,13 +116,13 @@ avrdude -c usbasp -P usb -p m2560 -v \
         -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h -U lock:r:-:h
 ```
 
-| | Read | A second reading |
-|---|---|---|
-| Signature | `0x1E9801` (ATmega2560) | the same |
-| Low fuse | `0xFF` | the same |
-| High fuse | `0xD8` | the same |
-| Extended fuse | `0xFD` | the same |
-| Lock | `0xCF` | the same |
+| | Read |
+|---|---|
+| Signature | `0x1E9801` (ATmega2560) |
+| Low fuse | `0xFF` |
+| High fuse | `0xD8` |
+| Extended fuse | `0xFD` |
+| Lock | `0xCF` |
 
 The high fuse `0xD8` has `BOOTRST` programmed and `BOOTSZ` `00`, which is the
 8 KB section at `0x3E000` (`BOOT_BASE` in `boards/atmega2560/profile.mk`).
@@ -141,37 +134,12 @@ The high fuse `0xD8` has `BOOTRST` programmed and `BOOTSZ` `00`, which is the
 avrdude -c usbasp -P usb -p m2560 -U eeprom:r:m2560-eeprom-pre.hex:i
 ```
 
-All 4096 bytes read `0xFF`.
+Keep the file in a work directory outside the repository: a chip erase with
+`EESAVE` unprogrammed takes the EEPROM, and this file is then the only copy.
 
-| | SHA-256 |
-|---|---|
-| `m2560-eeprom-pre.hex` (Intel hex) | `e68043379dd6686b8a327c9fe63829307ae42a5663794a693a629d26bd1a1e2f` |
-| The same 4096 bytes, binary | `f47a8ec3e9aff2318d896942282ad4fe37d6391c82914f54a5da8a37de1300c6` |
-
-The file is kept in a work directory outside the repository.
-
-It does not match the shield board's dump. Before ArduinoISP went in,
-`tfwctl eeprom-read` dumped the shield board's `0x000`–`0x0FF` (see
-[Flash and check](#flash-and-check)):
-
-- the platform block at `0x000`, with serial
-  `<serial>` at `0x034` and its CRC at `0x0BE`;
-- the network block at `0x0C0`, with MAC `<mac>`;
-- `0xFF` from `0x0E0`.
-
-On the stock board every byte of those two blocks reads `0xFF`, and there is
-no application:
-
-- Over ISP, flash reads `0xFF` from `0x00000`.
-- The boot section at `0x3E000` begins with the STK500v2 bootloader's vector
-  table (`0d 94 89 f1 0d 94 b2 f1`).
-- The stock bootloader, read with `avrdude -c wiring` in terminal mode, shows
-  the same flash and the same EEPROM.
-
-An empty application and EEPROM, the stock bootloader and the factory fuses
-are how the stock board ships; nothing was erased. The shield board's two
-blocks are in its dump, kept in the same work directory. The read-out is kept
-because a chip erase with `EESAVE` unprogrammed takes the EEPROM.
+On a factory board all 4096 bytes read `0xFF`, there is no application, and the
+boot section at `0x3E000` holds the STK500v2 bootloader. On a provisioned board
+the file holds the platform block at `0x000` and the network block at `0x140`.
 
 **2. What `make boot-flash` writes.**
 
@@ -180,7 +148,8 @@ because a chip erase with `EESAVE` unprogrammed takes the EEPROM.
   `boot-flash-uds` names its own copy.
 - `mk/arch/avr.mk` sets `ISP_PROG ?= usbasp` and `ISP_PORT ?= usb`.
   `ARCH_BOOT_FLASH` there writes with
-  `avrdude -v -p$(AVRDUDE_PART) -c$(ISP_PROG) -P$(ISP_PORT) -Uflash:w:$<:i`.
+  `$(ARCH_ISP) -v -Uflash:w:$<:i`, where `ARCH_ISP` is
+  `avrdude -p$(AVRDUDE_PART) -c$(ISP_PROG) -P$(ISP_PORT)`.
   It reads `EESAVE` first and refuses an erase that would take the EEPROM
   (step 3).
 - `boards/atmega2560/profile.mk` gives the boot section's size and base, the
@@ -230,26 +199,21 @@ anything is built, and the error lists the board's supported rows.
 | soft:soft:ed25519-donna:1:0 | `BOOT_SIG=ed25519-donna BOOT_OTA=1` | no: refused at parse time |
 | atecc608a:soft:ed25519-donna:1:0 | `BOOT_TIER=atecc608a BOOT_MEASURE=soft BOOT_SIG=ed25519-donna` | no: refused at parse time |
 
-In this run the command exited 2 before avrdude ran: the row it built did not
-link. Read again over ISP afterwards, the signature and all four fuse bytes
-were unchanged. The EEPROM's SHA-256 was `e6804337…bd1a1e2f`, the same as
-before.
+What to have in place before the write:
 
-Neither supported row was flashed:
-
-- The element row needs the element. The ATECC608C is not fitted
-  ([the matrix](../ethernet-transport/engineering.md#matrix)), and until its
-  slot map is chosen it answers `NOT_PROVISIONED`.
-- The EEPROM holds no provisioning, and "a bootloader flashed before
-  provisioning has nothing to verify against and stays in recovery"
+- **The element row needs the element.** Until the ATECC608C is fitted and its
+  slot map is chosen ([the matrix](../ethernet-transport/engineering.md#matrix)),
+  it answers `NOT_PROVISIONED`.
+- **Provision the EEPROM first.** A bootloader flashed before provisioning has
+  nothing to verify against and stays in recovery
   ([secure boot](../secure-boot/user.md#build-and-flash-a-bootloader)).
-- `boot-flash` replaces the STK500v2 bootloader that every application flash
-  on the bench has gone through.
+- **The STK500v2 bootloader goes.** `boot-flash` replaces the bootloader every
+  application flash over USB goes through.
+  [Restore](bench/mega2560.md#restore) puts it back.
 
-**4. Not run.** These are the EEPROM write-back, the application install,
-`make hw-test`, the identity read-back and the `tfw-boot` evidence. This run
-erased nothing, and no `tfw-boot` went in. `make hw-test` needs an
-application, and the Mega had none.
+No `tfw-boot` has been written to the bench Mega
+([the feature matrix](bench/mega2560.md#feature-matrix)). `make hw-test` needs
+an application on the board, and a stock Mega ships with none.
 
 **Where the rest of the route is.**
 
@@ -268,49 +232,32 @@ application, and the Mega had none.
 
 ### The stock Mega re-provisioned over ISP
 
-The stock board, blank as it ships, was given the shield board's two EEPROM
-blocks over ISP, with the values of the shield board's dump. No chip erase, no
-fuse, no lock bit, and no flash write over ISP. So the stock board holds the
-same serial and MAC as the shield board's last dump. The W5100 path is not on
-the stock board: the reflash below put the W5100 image on a board with no
-shield.
+This gives a board its two EEPROM blocks over ISP: a new identity, or the one
+in another board's EEPROM dump. It does no chip erase and writes no fuse, no
+lock bit and no flash over ISP. Two boards given the same dump have the same
+serial and MAC, so do not put both on one network.
 
-**The image.** The two blocks are built by the project's encoders. No byte was
-set by hand.
+**The image.** The project's encoder builds both blocks. Set no byte by hand.
 
-- **The platform block, `0x000`–`0x0BF`**, from `tfwprov`, built by
-  `mk/platform-bake.mk`'s `build/tools/tfwprov` rule:
+```sh
+make build/tools/tfwprov
+build/tools/tfwprov --bake-eeprom --serial <serial> \
+        --bake-netblock --mac <mac> --ip <ip>/24 \
+        --gateway 0.0.0.0 --endpoint <endpoint ip>:7020 \
+        --out m2560-provision.hex
+```
 
-  ```sh
-  tfwprov --bake-eeprom --serial <serial> --out m2560-platform.eep
-  ```
+- **The platform block, `0x000`–`0x0BF`.** With no `--pubkey-hash` and no
+  `--operator-pubkey`, `tfwprov` bakes its documented all-zero default for both.
+- **The network block, `0x140`–`0x15F`** (`tfw.NetConfigAddr`,
+  `sdk/go/netcfg.go`): MAC, IP and mask, gateway, endpoint. Over serial,
+  `tfwctl netcfg set` writes the same block.
 
-  The pubkey hash and the operator key are not given, so `tfwprov` bakes its
-  documented all-zero default for both. That is what the shield board's block held
-  ([the Mega run](bench/mega2560.md#the-mega-with-its-w5100-shield-two-passes)).
-  The `.eep`'s SHA-256 is
-  `1f1d2e349937a2f436f240d2069356e3beb08e10ce7116d0d4e50dd5aeed8c29`, the same
-  file as that run's.
-- **The network block, `0x0C0`–`0x0DF`**, from `sdk/go`'s
-  `NetConfig.MarshalBinary`:
-  - MAC `<mac>`;
-  - IP `<ip>`, mask `255.255.255.0`;
-  - gateway `0.0.0.0`;
-  - endpoint `<endpoint ip>:7020`.
+`--bake-eeprom` or `--bake-netblock` alone writes an image of that block only.
+The output is Intel hex and leaves `0x0C0`–`0x13F` out.
 
-  These are the dump's values. The run wrote this block with a helper
-  outside the repository that calls `MarshalBinary` and prints its 32 bytes as
-  Intel HEX records at `0x0C0`, the network block's address in that run's
-  layout. On main the network block is at `tfw.NetConfigAddr`, `0x140`
-  (`sdk/go/netcfg.go`), and `tfwprov --bake-netblock` writes it as a file.
-
-The two files are joined into one, `m2560-provision.hex`, which covers 224
-bytes from `0x000` to `0x0DF`. Its SHA-256 is
-`ebc30e37c5a2ad919ecf184b7ea54eff4284243a79e142698058a89e943289c3`. Over
-`0x000`–`0x0FF` it equals the shield board's dump byte for byte, and the dump holds
-only `0xFF` beyond `0x0DF`.
-
-**The avrdude commands, as run:**
+**The avrdude commands:** read the EEPROM before anything writes, write with
+`-D`, then read the EEPROM, the fuses and the lock byte back.
 
 ```sh
 avrdude -c usbasp -P usb -p m2560 -U eeprom:r:m2560-eeprom-prewrite.hex:i
@@ -319,19 +266,16 @@ avrdude -c usbasp -P usb -p m2560 -U eeprom:r:m2560-eeprom-post-provision.hex:i 
         -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h -U lock:r:-:h
 ```
 
-The read before the write was all `0xFF`, the same SHA-256 as
-[step 1](#the-stock-mega-read-out-and-make-boot-flash) (`e6804337…bd1a1e2f`). avrdude wrote and
-verified 224 bytes. The fuses read `0xFF`, `0xD8`, `0xFD` and lock `0xCF`
-after the write, as before it.
+The result to expect:
 
-**The read-back**, all 4096 bytes. The Intel hex has SHA-256 `9d50fdf4…97e8a062`,
-and the binary `9860d5e8…c8581cff`. Diffed three ways:
+- The two blocks read back equal to the image.
+- Every byte outside them reads as it did before the write.
+- The fuses and the lock byte read as before the write: `0xFF`, `0xD8`, `0xFD`
+  and lock `0xCF` on a board with factory fuses.
 
-| Against | Bytes that differ |
-|---|---|
-| The image written | none in `0x000`–`0x0DF`; `0x0E0`–`0xFFF` all `0xFF` |
-| The shield board's dump (`0x000`–`0x0FF`) | none |
-| The read before the write | `0x000`–`0x0CF` and `0x0D3`–`0x0DF`: every byte of the two blocks that is not `0xFF` (`0x0D0`–`0x0D2` are the mask's `0xFF`). None outside the blocks |
+The bench Mega gave this result with the network block at its earlier address,
+`0x0C0`; the write at `0x140` has not run on the board
+([the feature matrix](bench/mega2560.md#feature-matrix)).
 
 **Through the firmware.**
 [Secure boot](../secure-boot/user.md#build-and-flash-a-bootloader) sends the
@@ -342,27 +286,17 @@ that is `make flash`, which passes `-D` and writes flash only.
 make flash BOARD=atmega2560 CRYPTO=soft ETH=1 AVRDUDE_PORT=<mega port>
 ```
 
-The command ran `avrdude -v -pm2560 -cwiring -P<mega port> -b115200 -D
--Uflash:w:build/atmega2560/soft-eth-w5100/trusted-firmware.hex:i`. It wrote and
-verified 15262 bytes. The `.hex` is `923646184b…b0b26bb`, the second-pass image
-of [the Mega run](bench/mega2560.md#the-mega-with-its-w5100-shield-two-passes).
+Then check the blocks through the application:
 
 - `tfwctl <mega port> caps` answers board `0x02` (atmega2560), protocol 2.0,
   root of trust `software`.
-- `tfwctl eeprom-read`, in 28 reads of 8 bytes, reads `0x000`–`0x0DF` back
-  equal to the image. That includes serial `<serial>`
-  at `0x034` and MAC `<mac>` at `0x0C6`.
-- An ISP read after the application ran gives the same SHA-256 as the
-  read-back above.
+- `tfwctl <mega port> eeprom-read <addr> 8`, at most 8 bytes a command, reads
+  the two blocks back equal to the image: the serial is at `0x034` and the MAC
+  at `0x146`.
 
-`make hw-test` and `ATTEST` evidence were not run. Behind a stock bootloader
-the software tier has no UDS, so `ATTEST` answers "no provisioned identity"
-([item 7](bench/mega2560.md#the-mega-with-its-w5100-shield-two-passes)).
-
-**The network block offline.** `tfwprov --bake-netblock --mac --ip --gateway
---endpoint --out` writes the network block as an `.eep` image, and with
-`--bake-eeprom` it writes one image of both blocks, EEPROM `[0x000, 0x0C0)`
-and `[0x140, 0x160)`. Over serial, `WriteNetConfig` writes it.
+`ATTEST` gives no evidence on this board. Behind a stock bootloader the software
+tier has no UDS, so it answers `TFW_ERR_NOT_PROVISIONED`
+([the feature matrix](bench/mega2560.md#feature-matrix)).
 
 ### The Nano, next
 
@@ -392,20 +326,20 @@ Before the Nano slice:
 
 ### The bench change: the cabling question
 
-The USBasp was moved to a standard Arduino with no Ethernet shield, and
-left the shield board on USB alone. The USBasp's target still does not answer:
-`program enable: target does not answer (0x01)`, and the signature reads
-`0x000000` under `-F`. While a USBasp session held the target's RESET low,
-both boards on USB kept running, the Nano's sketch on `<nano port>` and the
-Mega's bootloader on `<mega port>`. So the USBasp's RESET line is on neither
-of them. [The Nano's page](bench/nano.md#the-bench-change) has the
-bench table and the reads. Nothing was written, and no factory record could be
-taken.
+The USBasp's target does not answer: avrdude prints `program enable: target does
+not answer (0x01)`, and the signature reads `0x000000` under `-F`. Until it
+answers, no factory record can be taken, so write nothing.
+
+First find whose RESET the USBasp holds. A USBasp session holds its target's
+RESET low, so a board that keeps running during one is not on the cable, or the
+cable does not reach its RESET. [The Nano's
+page](bench/nano.md#whose-reset-the-usbasp-holds) has the commands and the
+bench's reads: neither board on USB stopped.
 
 What software cannot tell, and what the bench has to answer:
 
 1. **Which board is the USBasp's cable on?** Two Arduinos are on USB: the Mega
-   (`2341:0042`, the shield board) and the CH340 Nano (`1a86:7523`). Is the
+   (`2341:0042`, with the Ethernet shield) and the CH340 Nano (`1a86:7523`). Is the
    ISP board the Nano, or a third board that is not on USB?
 2. **If it is the Nano: the 6-pin header's orientation and seating.** The plug's
    pin 1 (MISO, the cable's marked wire) goes on the Nano ICSP header's pin 1,
@@ -505,24 +439,22 @@ avr-objcopy -O ihex -R .eeprom ArduinoISP.elf ArduinoISP.hex
 `SPI_CLOCK` (166 kHz) is above `F_CPU / 128`, so it uses the hardware SPI on
 D50 (MISO), D51 (MOSI) and D52 (SCK), at 125 kHz.
 
-| Artifact | Size (text / data / bss) | SHA-256 |
-|---|---|---|
-| `ArduinoISP.cpp`, patched | | `4151e5e00c8f338daf702e38bec03f4128dfb0c3283c039a792ee3554e888a6a` |
-| `ArduinoISP.hex` for the ATmega2560 | 8216 / 46 / 934 bytes | `e279c6d8e1ac2da8882f5b985665733fd78e65ea2efcec96c24d4d151ea2ef1e` |
+The patched `ArduinoISP.cpp` has SHA-256
+`4151e5e00c8f338daf702e38bec03f4128dfb0c3283c039a792ee3554e888a6a`. A different
+hash means a different sketch or a patch that did not apply whole.
 
 ### Flash and check
 
-Flashed through the Mega's stock bootloader, which avrdude verified:
+Flash it through the Mega's stock bootloader; avrdude verifies the write:
 
 ```sh
 avrdude -v -c wiring -p m2560 -b 115200 -P <mega port> -D -U flash:w:ArduinoISP.hex:i
 ```
 
-Before the flash, the Mega ran the `CRYPTO=soft ETH=1` image. Its EEPROM
-`0x000`–`0x0FF`, read with `tfwctl eeprom-read`, held the platform block
-(serial `<serial>`) and the network block at `0x0C0`
-(MAC `<mac>`). A bootloader flash with `-D` does not touch the
-EEPROM; the restore at the end of the run checks that.
+A bootloader flash with `-D` does not touch the EEPROM. To check that, read the
+platform and network blocks with `tfwctl eeprom-read` before this flash and
+again after the restore, and compare them. The restore is the application,
+flashed back with `make flash` ([flashing](flashing.md)).
 
 Then the programmer check, with no target wired:
 
@@ -535,7 +467,7 @@ avrdude -c stk500v1 -b 19200 -P <mega port> -p m328p
    Mega's bootloader, not ArduinoISP, is running when avrdude sends its sync
    bytes.
 2. **After `stty -F <mega port> -hupcl` and a 3-second wait: the programmer
-   answers.** avrdude reported `AVR device initialized and ready to accept
+   answers.** avrdude reports `AVR device initialized and ready to accept
    instructions`, then `device signature = 0x000000` and `Invalid device
    signature`, which is what no target looks like. `-hupcl` leaves DTR
    asserted when a program closes the port, so the next open makes no DTR
@@ -544,7 +476,7 @@ avrdude -c stk500v1 -b 19200 -P <mega port> -p m328p
 
 So the auto-reset is real, and `-hupcl` clears it without hardware. The 10 µF
 capacitor on the Mega's RESET is **not** fitted. It would also stop the Mega's
-own bootloader from being reached, which the restore at the end of the run
+own bootloader from being reached, which the restore
 needs.
 
 ## Wiring: the Mega programs the Nano
@@ -563,8 +495,8 @@ to the Nano before it is done.
 6. **5 V: not connected.** The Nano stays on its USB cable, which powers it, and
    a wire from the Mega's 5 V would join two USB supplies. If the Nano is ever
    taken off USB for this, connect Mega 5V → Nano ICSP pin 2 (VCC) instead.
-7. **No capacitor** on the Mega's RESET. Step 2 above showed the auto-reset is
-   handled in software.
+7. **No capacitor** on the Mega's RESET. `stty -hupcl` handles the
+   auto-reset ([flash and check](#flash-and-check), step 2).
 8. **The Mega's Ethernet shield stays on.** The patched sketch holds the W5100
    (D10) and the SD card (D4) deselected and resets the target from D22. The
    Mega's ICSP header is under the shield, so take D50, D51, D52, D22 and GND
@@ -583,7 +515,7 @@ item carry the same nets and are the safer choice if the marking is unclear.
 
 Part of the ArduinoISP route: a fallback path, not taken.
 
-Pending the wiring. The planned commands, each preceded by
+Not run: it needs the wiring above. The commands, each preceded by
 `stty -F <mega port> -hupcl` and a 3-second wait:
 
 ```sh
@@ -603,7 +535,7 @@ free to lose.
 
 Part of the ArduinoISP route: a fallback path, not taken.
 
-Recorded here so the next run can check it before it starts:
+Check these before starting:
 
 - **Wiring.** The Nano, off its base and on USB, runs the stock ArduinoISP
   (reset on D10, which is free once the base is off). The Mega's Ethernet

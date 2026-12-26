@@ -32,7 +32,7 @@ An internal alpha is cut by the project agent whenever CI is green on `main`.
    if the cut or the push fails, the tags this run cut are deleted, so the next
    run cuts the same version; a tag that no longer points at this run's tag
    object, such as a competing run's, is kept;
-6. prints the post-tag step, which the coordinator runs (runbook step 12):
+6. prints the post-tag step. Run next:
    `consumer-check github.com/jeremyhahn/trusted-firmware/sdk/go sdk/go/vX.Y.Z-alpha`.
 
 The parent and `sdk/go` move in lockstep: `vX.Y.Z-alpha` and

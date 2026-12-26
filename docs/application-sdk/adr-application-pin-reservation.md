@@ -67,12 +67,12 @@ vtable, and preprocessor conditionals stay in the four places.
   into `test_pin_coord` with no runner (`mk/host.mk`) and into the WIZnet
   probe (`mk/wiznet-probe.mk`). A call from it into the application runner
   would make each of those link a runner.
-- **The example application already conflicts.** It drives pin 13, the LED,
-  on a board that has one, and pin 0 on any other (`HEARTBEAT_PIN` in
+- **The example application already conflicts.** It drives pin 13 on a board
+  with more than 13 pins, and pin 0 on any other (`HEARTBEAT_PIN` in
   `test/app/example/example.c`). A host may write the same pin. On the
   ATmega328P, pin 13 is the Ethernet shield's SCK in an Ethernet image
-  (`boards/atmega328p/board.c`): there the application drives a pin the
-  firmware itself has taken.
+  (`boards/atmega328p/board.c`): there the application drives a pin the firmware
+  itself has taken.
 - **The application runs before any host command.** Start-up in `src/main.c`
   calls `tfw_app_runner_start()`, which checks the descriptor and calls `init`
   (`src/core/app_runner.c`), before interrupts are enabled and before

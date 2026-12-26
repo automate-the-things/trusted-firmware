@@ -1,6 +1,6 @@
 # ADR: the wire protocol over a WIZnet W5100 or W5500
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), go-trusted-platform (device-facing endpoint, seam only) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), go-trusted-platform (device-facing endpoint, seam only) · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 Decision: **ACCEPTED**. Issue: #55.
@@ -106,8 +106,8 @@ The Ethernet link accepts exactly these commands:
 | `0x69` | `OTA_DATA` | Update: carries the image bytes into the external store, one chunk at the offset the device expects, under the OTA ADR's decision 8. |
 | `0x6A` | `OTA_END` | Update: closes the transfer once every byte arrived; the device checks the staged image against its trailer; under the OTA ADR's decision 8. |
 | `0x6B` | `OTA_STATUS` | Update: the staging state and the bytes received, so the control plane can resume; read-only; under the OTA ADR's decision 8. |
-| `0x6D` | `OTA_ACTIVATE` | Update: takes the staged image, under a held `OTA_AUTH` sent on the same connection. On the element tier it also needs a session, which TCP cannot open, so it answers `TFW_ERR_AUTH_REQUIRED` there. |
-| `0x6E` | `OTA_CONFIRM` | Update: confirms the image on trial; on the element tier over TCP it answers `TFW_ERR_AUTH_REQUIRED`, as `OTA_ACTIVATE` does. |
+| `0x6D` | `OTA_ACTIVATE` | Update: takes the staged image, under a held `OTA_AUTH` sent on the same connection. On an image that links the operator session (the element tier, except the ATmega328P's) it also needs a session, which TCP cannot open, so it answers `TFW_ERR_AUTH_REQUIRED` there. |
+| `0x6E` | `OTA_CONFIRM` | Update: confirms the image on trial; on an image that links the session, over TCP it answers `TFW_ERR_AUTH_REQUIRED`, as `OTA_ACTIVATE` does. |
 | `0x6F` | `OTA_AUTH` | Update: the row key's signature, held only by the connection that sent it. |
 
 - Every other command received on Ethernet is answered with the existing status
@@ -156,8 +156,9 @@ The Ethernet link accepts exactly these commands:
   provisioning vector moves.
 - **Written over serial with `EEPROM_WRITE`**, which the Ethernet link refuses.
   The network cannot reconfigure the device's addressing. On the soft tier
-  anyone holding the serial port already owns the device. On the element tier
-  a write that overlaps the block takes an operator session
+  anyone holding the serial port already owns the device. On an image that
+  links the operator session, which the ATmega328P's does not, a write that
+  overlaps the block takes one
   ([the peer-binding ADR, decision 2](adr-network-peer-binding.md#2-233-gate-the-network-block-on-the-session--b-accepted)).
   `sdk/go` encodes the block. The next connection attempt picks up a new block
   without a reset.

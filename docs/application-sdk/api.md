@@ -152,14 +152,16 @@ When each is called, what it may do and its budget are in
 `progmem.h`, and `reader.h` and `writer.h` for an application with
 `tfw_app_command` (the request's arguments and the reply). `crypto.h` and `boot.h` are public for the firmware's own layers;
 an application has no business with keys or the bootloader and does not call
-them.
+them. Of the HAL only `hal.h` is included; it brings the architecture's
+`hal_types.h` itself, and no other header of a HAL directory is on the
+application's include path.
 
 ## Knobs, `include/tfw/config.h`
 
 | Knob | Default | Meaning |
 |---|---|---|
 | `TFW_APP_RUN_BUDGET_MS` | `2u` | a `run` that takes longer counts one overrun |
-| `TFW_OTA_SLOTS` | `1u` | image slots this board's update path has; a board profile with A/B raises it |
+| `TFW_OTA_SLOTS` | `1u` | image slots this board's update path has: 2 on a board built with two slots (`BOOT_AB=1`: the ATmega2560, and the MPS2 boards where it is chosen) and on the ESP32 boards |
 
 ## `app.mk`, in the application's directory
 
@@ -169,6 +171,7 @@ them.
 | `APP_SRCS` | yes | `.c` files, relative to the application directory |
 | `APP_CFLAGS` | no | extra flags for the application's own files, such as `-I$(APP_DIR)/include` or a `-D` |
 | `APP_COMMANDS` | no | empty, or `yes` for an application that defines `tfw_app_command`; any other value is refused before anything is compiled. Empty links `src/core/app_cmd_none.c`. `yes` without the hook is a missing symbol, and the hook without `yes` a duplicate one: both fail at link time |
+| `APP_EVIDENCE_REF` | no | 64 hex digits, the digest of the application's evidence: the reference for the `app` layer. With `ALIAS_UCCS_V3=1`, any other value fails the build, and `make coswid-ref` refuses an application that names none |
 
 ## Make targets
 
@@ -177,7 +180,7 @@ them.
 | `make firmware APP_DIR=<path> BOARD=<board> [CRYPTO=<tier>]` | `build/<board>/<tier>-app-<name>/trusted-firmware.hex` |
 | `make tfwsim APP_DIR=<path>` | `build/host/tfwsim-app-<name>` |
 | `make tfwsim CRYPTO=atecc608a APP_DIR=<path>` | `build/host/tfwsim-atecc608a-app-<name>` |
-| `make app-sdk-check` | builds and runs the example from outside the tree |
+| `make app-sdk-check` | builds and runs, from outside the tree, each release's snapshot of the example (`test/app/release-<tag>/`) and then the current example |
 | `make app-firmware-check` | builds the example's firmware image for `BOARD` |
 | `make app-header-check` | compiles each `include/tfw/` header alone against every board, with an application's flags |
 

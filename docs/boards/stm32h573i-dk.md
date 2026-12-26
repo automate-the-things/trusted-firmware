@@ -1,6 +1,6 @@
 # STM32H573I-DK
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-24
 
 SPEC rows: `stm32h5`, `cortex-m`. Scope: `boards/stm32h573i-dk/`,
 `src/hal/cortex-m/stm32h5/` and `boot/hal/cortex-m/stm32h5/`.
@@ -178,8 +178,8 @@ upstream TF-M platform at **v2.3.1**; the NUCLEO-H563ZI is not.
 
 The secure image is TF-M Profile Medium with our DICE partition
 (`src/tz/tfm`, #608), built by `make tfm-secure BOARD=stm32h573i-dk`; nothing of
-it has been flashed. In that build tfw-boot has no row: "none; BL2 is MCUboot"
-(ADR #15 F4); the soft-tier tfw-boot row above is the TrustZone-off image's.
+it has been flashed. In that build BL2 is MCUboot and tfw-boot has no row (ADR
+#15 F4); the soft-tier tfw-boot row above is the TrustZone-off image's.
 Footprint, `scripts/tfm-measure.sh`:
 
 | Partition | flash | RAM |
@@ -199,8 +199,8 @@ RAM; BL2 and the secure image with the partition together are 135232 B
 ## Bench run
 
 At the #535 bench run the board ran with TrustZone off (OPTSR2 TZEN `0xC3`, the
-factory state), no option byte written; TZEN has been `0xB4` since (the
-"Security state" row above). Its factory record is taken first and kept on the
+factory state), no option byte written; the current state is the
+"Security state" row above. Its factory record is taken first and kept on the
 bench, not in the repository.
 
 - **The plain build leaves the board silent.** `make boot-flash` then `make
@@ -500,7 +500,8 @@ only the owner makes: option bytes or provisioning).
   the NUCLEO-H563ZI.
 - **The `stm32h5` row's "enrolling over Ethernet"**: this board has Ethernet on
   board, so no W5x00 module is needed for it. With no hardware TCP/IP stack,
-  an IP stack runs on the MCU; which one is the Ethernet ADR's open question 1
+  an IP stack runs on the MCU: the `ETH_MAC=1` image builds lwIP 2.2.1, and the
+  choice is still the Ethernet ADR's open question 1
   ([`../multi-arch/adr-stm32h5-ethernet.md`](../multi-arch/adr-stm32h5-ethernet.md)).
 
 ## Owner question

@@ -302,5 +302,17 @@ flash, which a flash rewrite could replace, so the eFuse binds the key:
   for the tag of any key. Secure boot keeps that application ours.
 - **Which images**: the P4 board opts in (`BOARD_FEATURES_ON += AUTH_SESSION`
   in `boards/esp32p4-poe/profile.mk`). The QEMU C3 board keeps the open gate.
-- **Provisioning the tag**: nothing writes it yet. Until it is written, the
+- **Provisioning the tag**: the provisioning image writes it, on the part. The
+  operator key is baked into the platform block (`tfwprov --bake-eeprom
+  --operator-pubkey`) with the tag's 32 bytes zero. A `PROVISION=1` image of
+  this tier then binds the key: right after `PROV_GENKEY` has burned the UDS,
+  and at every start on a part that has one, it reads the block, and when the
+  block is valid, holds an operator key and does not hold that key's tag, it
+  asks the HMAC peripheral for the tag and writes the block back with the tag
+  and a new CRC, every other byte unchanged. A block that is not valid, or
+  holds no operator key, is left alone. A new operator key is bound the same
+  way: bake the block, start the provisioning image once, then flash the
+  production image. No wire command writes the tag, and no production image can:
+  it would bind any key someone wrote into flash. Not built yet
+  ([`engineering.md`](engineering.md), Remaining slices, 8); until then the
   check refuses every operator key on the P4.

@@ -28,6 +28,7 @@
 #ifndef TFW_HAL_TYPES_H
 #define TFW_HAL_TYPES_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include "tfw/progmem.h"
 
@@ -81,7 +82,16 @@ static inline tfw_pin_coord_t tfw_pin_coord_load(const tfw_pin_coord_t *row)
 static inline uint8_t tfw_pin_coord_port(tfw_pin_coord_t c) { return (uint8_t)(c >> 4); }
 static inline uint8_t tfw_pin_coord_bit(tfw_pin_coord_t c)  { return (uint8_t)(c & 0x0Fu); }
 
-/* Row -> reference. The row is read through tfw_pgm_*: it lives in flash. */
+/* Row -> reference. The row is read through tfw_pgm_*: it lives in flash. A PWM
+ * row is copied whole, which is less code than four reads, so the two types must
+ * agree in layout. */
+_Static_assert(sizeof(tfw_pwmref_t) == sizeof(tfw_pwm_desc_t) &&
+               offsetof(tfw_pwmref_t, tccra) == offsetof(tfw_pwm_desc_t, tccra) &&
+               offsetof(tfw_pwmref_t, ocr) == offsetof(tfw_pwm_desc_t, ocr) &&
+               offsetof(tfw_pwmref_t, com_bit) == offsetof(tfw_pwm_desc_t, com_bit) &&
+               offsetof(tfw_pwmref_t, is16) == offsetof(tfw_pwm_desc_t, is16),
+               "a PWM row and its reference differ in layout");
+
 static inline void tfw_pinref_resolve(tfw_pinref_t *out, const tfw_port_desc_t *port,
                                       uint8_t bit)
 {
@@ -91,10 +101,7 @@ static inline void tfw_pinref_resolve(tfw_pinref_t *out, const tfw_port_desc_t *
 
 static inline void tfw_pwmref_resolve(tfw_pwmref_t *out, const tfw_pwm_desc_t *row)
 {
-    out->tccra   = tfw_pgm_u16(&row->tccra);
-    out->ocr     = tfw_pgm_u16(&row->ocr);
-    out->com_bit = tfw_pgm_u8(&row->com_bit);
-    out->is16    = tfw_pgm_u8(&row->is16);
+    tfw_pgm_copy(out, row, sizeof *out);
 }
 
 #endif /* TFW_HAL_TYPES_H */

@@ -133,13 +133,13 @@ gives the M7. The linker takes the bases and sizes from the board profile
 
 ## 4. The key tier: the EdgeLock enclave
 
-The tier is `TFW_CRYPTO_SOC_ENCLAVE` (5, `include/tfw/types.h`; trust ADR D3).
-The provider is `src/crypto/ele/provider.c`, host-tested
-(`test/unit/test_ele_crypto_provider.c`); `profile.mk`'s `BOARD_TIERS` does
-not list it yet. It speaks RM00284's services through a session:
-"The session establishes a route (MU, DomainID...) between the requester and
-the HSM" (RM00284 §2.1). Whether the M7 has such a route is question 3; every
-row below waits on it.
+The tier is `TFW_CRYPTO_SOC_ENCLAVE` (5, `include/tfw/types.h`; trust ADR
+question 5). The provider is `src/crypto/ele/provider.c`, host-tested
+(`test/unit/test_ele_crypto_provider.c`); `profile.mk`'s `BOARD_TIERS` does not
+list it yet. It speaks RM00284's services through a session: "The session
+establishes a route (MU, DomainID...) between the requester and the HSM"
+(RM00284 §2.1). Whether the M7 has such a route is question 3; every row below
+waits on it.
 
 | `crypto.h` function | RM00284 service | Notes |
 |---|---|---|
@@ -175,8 +175,7 @@ blob) is for keys made outside, and a key made outside has been outside.
 - **Key derivation** is HKDF-SHA256 inside the key store, from a stored key, to
   a volatile derived key (§3.37). Whether it can yield a P-256 key, and what
   measurement it can take, is question 5. Until it is answered the enclave row
-  keeps the DeviceID as the alias subject (trust ADR D4, "Element and enclave
-  rows").
+  keeps the DeviceID as the alias subject (trust ADR question 6).
 
 **Attestation.** `hsm_dev_attest` (§3.12) returns, under a caller's nonce, the
 SoC id and revision, the lifecycle, the chip UID, the hash of the installed
@@ -223,7 +222,7 @@ so whether the M7 may call it is question 9. The brief's "floor in an enclave
 counter" has no other home in RM00284: the monotonic counter guards key-store
 exports only (§2.4.2), and data storage claims no roll-back protection (§3.8,
 d12). The per-release floor that the `ota` row advances at confirm therefore
-has no store on the documents in hand (question 8). Following ref ADR Q5, there
+has no store on the documents in hand (question 8). Following ref ADR Q9, there
 is no M7 OTA command until questions 8, 10 and 11 are answered.
 
 **Staging and trial.** OTA ADR d12 recommends the A-core agent stage into the
@@ -265,7 +264,7 @@ Each names the document that answers it; none is guessed here.
    HKDF yield a P-256 key? IMX95SRM, key-derivation chapter.
 6. **The image key pin and the platform block.** Is the row's image key a value
    inside the AHAB-signed container, an imported public key the enclave keeps,
-   or fuse data? IMX95RM (AHAB chapter), IMX95SRM; the owner (ref ADR Q4).
+   or fuse data? IMX95RM (AHAB chapter), IMX95SRM; the owner (ref ADR Q7).
 7. **The fuse version.** Which fuse word backs the OEM container's fuse
    version, how many steps it has, and how many monotonic-counter fuse words
    the i.MX 95 has. IMX95SRM, the fuse map.
@@ -278,7 +277,7 @@ Each names the document that answers it; none is guessed here.
     offset, can software force one secondary boot, and does the ROM boot the
     enabled eMMC partition first? IMX95RM, System Boot chapter.
 11. **The stager.** Does the A-core agent write the inactive container slot, or
-    does the M7? The owner and trusted-imx95 (trust ADR Q5).
+    does the M7? The owner and trusted-imx95 (trust ADR Q12).
 12. **The signature verify.** With no tfw-boot on this row, is the install-time
     check of section 5 the signature verify every row requires? The owner.
 13. **The console.** Which LPUART and pins the System Manager gives the M7, and
@@ -336,16 +335,16 @@ Each names the document that answers it; none is guessed here.
 21. **The M7 agent's SCMI channel.** Partly answered for the console's pad
     request (#474): `board_profile.h` names MU5_MUA at
     `0x44610000`, its SRAM area at `0x44611000` (`0x80` bytes), doorbell 0
-    and the CRC-32 imx-sm checks, from the public NXP sources it lists. Still
-    open: the agent id; the SCMI clock id of LPUART7's root; and the power,
-    reset and logical-machine ids the M7 may use (question 15). So the
-    console's clock is not enabled through SCMI yet.
-    The System Manager configuration (trusted-imx95) and the System Manager
-    interface document answer the ids. IMX95RM Rev. 7 confirms the MU
+    and the CRC-32 imx-sm checks, from the public NXP sources it lists. The
+    ids are answered by trusted-imx95's `system-manager/m7-scmi.txt`
+    ([`engineering.md`](engineering.md), section 9.6): the M7 is agent 0, and
+    may use LPUART7's clock 146, logical machine 2 and power domain 17. The
+    console asks for that clock at start-up; it has not run on the board.
+    Still open: a reset id, which that file does not list. IMX95RM Rev. 7 confirms the MU
     side: the GCR sits at `0x114` (section 55.7.1.13, pp. 2773-2774), as
     `scmi_mu.h` has it, and MU5_MUA is at `0x44610000` (section 3.5,
     p. 101). Linux v6.12 `drivers/mailbox/imx-mailbox.c` agrees, as a
     secondary source. Because a GCR request bit stays set until the System
     Manager takes it, the agent waits for its doorbell's earlier request to
     be taken before it rings again, and refuses a doorbell past the MU's
-    four (`scmi_mu.c`). The agent id and the ids in question 15 stay open.
+    four (`scmi_mu.c`). The encoding of the reset reason stays open (question 15).

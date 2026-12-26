@@ -40,6 +40,8 @@
 
 static avr_t *avr;
 
+#define F_CPU_HZ 16000000u
+
 #define RXCAP 4096
 static uint8_t  from_device[RXCAP];
 static unsigned from_device_n;
@@ -167,38 +169,6 @@ static void on_spi_output(struct avr_irq_t *irq, uint32_t value, void *param)
 {
     (void)irq; (void)value; (void)param;
     avr_raise_irq(avr_io_getirq(avr, AVR_IOCTL_SPI_GETIRQ(0), SPI_IRQ_INPUT), SPI_SLAVE_BYTE);
-}
-
-/* ------------------------------------------------------------ PWM (#1712)
- *
- * The edges of pin 9 (PB1, OC1A), each with the simulated cycle it fell on. */
-#define F_CPU_HZ   16000000u
-#define EDGES      64u
-
-static struct {
-    avr_cycle_count_t at;
-    int               level;
-} edge[EDGES];
-static unsigned edge_n;
-static int      pin9_level = -1;
-
-static void on_pin9(struct avr_irq_t *irq, uint32_t value, void *param)
-{
-    int level = (value & 1u) != 0u;
-
-    (void)irq; (void)param;
-    if (level == pin9_level) { return; }   /* a write that changed nothing */
-    pin9_level = level;
-    if (edge_n < EDGES) {
-        edge[edge_n].at    = avr->cycle;
-        edge[edge_n].level = level;
-        edge_n++;
-    }
-}
-
-static int within(avr_cycle_count_t got, avr_cycle_count_t want, avr_cycle_count_t slack)
-{
-    return got + slack >= want && got <= want + slack;
 }
 
 /* ------------------------------------------------------------- framing */
@@ -335,9 +305,6 @@ int main(int argc, char **argv)
     avr_irq_register_notify(
         avr_io_getirq(avr, AVR_IOCTL_SPI_GETIRQ(0), SPI_IRQ_OUTPUT),
         on_spi_output, NULL);
-    avr_irq_register_notify(
-        avr_io_getirq(avr, AVR_IOCTL_IOPORT_GETIRQ('B'), 1),
-        on_pin9, NULL);
 
     printf("simavr integration: %s\n", elf);
 
@@ -494,35 +461,28 @@ int main(int argc, char **argv)
 #undef R_TWBR
     }
 
-    /* PWM_WRITE must start its timer's clock, or the pin never toggles (#1712).
-     * Phase-correct 8-bit counts 0 to 255 and back, 510 counts a period, at
-     * clk/64; the output is high for 2 x duty of them, duty / 255 of the
-     * period. The slack is one count: simavr runs a due timer event between
-     * two instructions, so an edge lands at most a few cycles late. */
+    /* PWM_WRITE must start its timer's clock, or the pin never carries the duty
+     * (#1712). The registers are read and not the pin: no simavr release runs
+     * phase-correct 8-bit mode, so the simulated pin shows neither rate nor
+     * duty. */
     {
-        const uint8_t           duty   = 64u;
-        const uint8_t           pwm[2] = { 9u, duty };
-        const avr_cycle_count_t count  = 64u;
-        const avr_cycle_count_t period = count * 510u;
-        const avr_cycle_count_t high   = period * duty / 255u;
-        unsigned periods = 0u, rate_ok = 0u, duty_ok = 0u;
-        uint32_t t1, t2 = 0u;
+#define R_TCCR1A 0x80u
+#define R_TCCR1B 0x81u
+#define R_OCR1AL 0x88u
+#define R_OCR1AH 0x89u
+        const uint8_t pwm[2] = { 9u, 64u };
+        uint32_t      t1, t2 = 0u;
 
         int ok = exchange(0x31, TFW_CMD_PWM_WRITE, pwm, 2, &status, out, &outlen);
         check(ok && status == TFW_OK, "PWM_WRITE accepted on pin 9");
-
-        edge_n = 0u;
-        run_until_cycle(avr->cycle + 20u * period);
-        for (unsigned i = 0u; i + 2u < edge_n; i++) {
-            if (!edge[i].level) { continue; }          /* a period starts high */
-            periods++;
-            rate_ok += (unsigned)within(edge[i + 2u].at - edge[i].at, period, count);
-            duty_ok += (unsigned)within(edge[i + 1u].at - edge[i].at, high, count);
-        }
-        check(periods >= 18u && rate_ok == periods,
-              "PWM_WRITE on pin 9 toggles the pin at 16 MHz / (64 x 510)");
-        check(periods >= 18u && duty_ok == periods,
-              "the high time is duty / 255 of the period");
+        check(ok && avr->data[R_TCCR1A] == 0x81u      /* COM1A1 | WGM10 */
+                 && avr->data[R_TCCR1B] == 0x03u      /* CS11 | CS10 */
+                 && avr->data[R_OCR1AL] == 64u && avr->data[R_OCR1AH] == 0u,
+              "PWM_WRITE on pin 9 runs Timer1 at clk/64 in phase-correct 8-bit mode with the duty asked");
+#undef R_TCCR1A
+#undef R_TCCR1B
+#undef R_OCR1AL
+#undef R_OCR1AH
 
         /* The PWM clock is Timer1's: Timer0 keeps the system tick. */
         ok = exchange(0x32, TFW_CMD_SYS_INFO, NULL, 0, &status, out, &outlen);

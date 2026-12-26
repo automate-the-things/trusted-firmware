@@ -116,7 +116,7 @@ The list keeps its slice numbers, which the rest of this page cites.
    `mk/arch/cortex-m/nrf54l.ld`, proven by new cases in
    `test/unit/test_nrf54l_soc.c` over the register model, then a bench boot.
 7. **CRACEN and the crypto tier** (owner decision, ADR open question 4 and
-   ADR #15 open question 4; waits on slices 2 and 5): a provider beside
+   ADR #15 open question 5; waits on slices 2 and 5): a provider beside
    `src/crypto/optiga/`, the `CAPS` tier set in
    `boards/nrf54l15-dk/board_profile.h`, proven by a case in
    `test/unit/test_board_nrf54l15-dk.c` and a host test of the provider over
@@ -191,7 +191,7 @@ tfw-boot nrf54l15-dk flash   8208 / 32768    ram   328 / 262144 (soft tier, p256
 
 The reset handler, in tfw-boot and in the application alike, hands its reset
 marker to the SoC (`tfw_cm_soc_reset_cause`, `src/hal/cortex-m/hal_early.h`).
-`mps2-tz` decodes the marker alone. `nrf54l` reads `RESET.RESETREAS`
+`mps2` decodes the marker alone. `nrf54l` reads `RESET.RESETREAS`
 (`0x5010E600`), decodes it and clears it by writing all ones: the register is
 write-1-to-clear, as `SystemInit`'s pin-reset fold shows
 (`src/hal/cortex-m/nrf54l/soc_reset.c`, host-tested against a fake word).
@@ -258,7 +258,7 @@ SDK.
 - **ADR #15 open question 2** (vendor secure worlds): with no upstream port,
   this part's secure world is Nordic's TF-M or none, so the licence check of
   Nordic's SDK is on this board's path.
-- **ADR #15 open question 4** (crypto tier values): a KMU key used through
+- **ADR #15 open question 5** (crypto tier values): a KMU key used through
   CRACEN is hidden even from secure code, which is a stronger claim than
   "TrustZone-isolated key".
 - **The `nrf54l15` row's enrolment**: there is no Ethernet on this board.

@@ -39,15 +39,15 @@ and on the i.MX 95 that world is the BSP's.
 | SoC | i.MX 95: the bench board reads part MIMX9596XVZXNAC, Rev 2.0 (B0); UM12527 names MIMX9596AVZXNAC | [the bench record](../development/bench/frdm-imx95.md) (U-Boot); UM12527 §1.2 Table 1; the design, question 16 |
 | Cores | up to six Cortex-A55, one Cortex-M33, one Cortex-M7; the M7 and M33 are two independent real-time domains | the design, section 2.1 (UM12527 §1.2 Table 1, §2.1) |
 | The M7 | up to 800 MHz; 512 kB of TCM with ECC; 32 kB + 32 kB I/D cache, FPU, MPU and NVIC | the design, section 2.1 (IMX95CEC Table 1, Figure 3) |
-| Console | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2, routed by an SCMI pin-control request to the System Manager | #474; [the bench record](../development/bench/frdm-imx95.md) |
+| Console | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2; its clock is enabled and its pads routed by SCMI requests to the System Manager | `src/hal/cortex-m/imx95/soc_regs.h`, `boards/frdm-imx95-m7/board_profile.h`, #474; our image has not shown output on it |
 | Watchdog | WDOG5, WDOG32 on the 32 kHz LPO | the design, section 9.4, question 17; **to confirm against IMX95RM** |
 | Ethernet | two RGMII Gigabit ports and a 10 GbE SlimSAS, every PHY on ENET2's MDIO; which the M7 may own is open | the design, section 3 (UM12527 §2.18), question 14 |
 
 ## The port
 
-What `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/` set. Every SoC
-value is marked TO CONFIRM in the file that states it (the design, section
-9.4: "Matched: none. Corrected: none. Unverifiable: all five.").
+What `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/` set. A SoC value is
+TO CONFIRM against IMX95RM unless the board read confirmed it or the file that
+states it cites a source (the design, sections 9.4 and 9.4.1).
 
 | | | Source |
 |---|---|---|
@@ -56,7 +56,7 @@ value is marked TO CONFIRM in the file that states it (the design, section
 | Loaders | the boot container (AHAB, trusted-imx95's) or Linux's remoteproc on the A55. Remoteproc is development-only (#50, question 7), so only the default image carries the empty remoteproc resource table. The `IMX_BOOT=1` image leaves `rsc_table.c` out, and its `.resource_table` is empty (#50) | `profile.mk` (`BOARD_HAL_OPTIONAL`); `scripts/test_provenance.py` (`ItcmSlotBoard`); the design, sections 9.1 and 9.2 |
 | Boot-container image | Every build links the application at ITCM `0x00000000` and measures it from there (#1440 slice 8). That is where the System Manager loads the container's M7 image and starts it from the vector. `IMX_BOOT=1` (#473) is the same layout without the resource table. make tracks no flag, so this build takes its own `BUILD_DIR` (`make BOARD=frdm-imx95-m7 IMX_BOOT=1 BUILD_DIR=build/imx95-imxboot firmware`). It is refused in the default `build/`, and an `IMX_BOOT` other than 0 or 1 is refused. The container itself is trusted-imx95's | `profile.mk` (`IMX_BOOT`); `scripts/test_provenance.py` (`ItcmSlotBoard`); the design, R12 |
 | Clock | `TFW_CM_CPU_HZ` 800 MHz; the LPUART root at 24 MHz | `board_profile.h`; the design, section 9.4; **to confirm against IMX95RM** |
-| Clocks, pins, power | none set by us: the System Manager on the M33 owns them, reached over SCMI. The image's SCMI client asks for the console's pads (`console_pins.c`); `hsm_port.c`'s A1 and A2 actions use it too, linked only with `HSM=1` (the `soft:HSM=1` row). The agent's other ids are open (question 21) | `profile.mk` (`HSM`); the design, sections 9.3 and 9.6 |
+| Clocks, pins, power | none set by us: the System Manager on the M33 owns them, reached over SCMI. At start-up the image asks, as agent 0, for LPUART7's clock (146) and then for the console's pads (`console_pins.c`); if either is refused the console stays off. This is host-tested and has not run on the board. The ids are `TFW_IMX95_SCMI_*`, from trusted-imx95's `system-manager/m7-scmi.txt`, which lists no reset id (question 21). `hsm_port.c`'s A1 and A2 actions use the client too, linked only with `HSM=1` (the `soft:HSM=1` row) | `board_profile.h`; `profile.mk` (`HSM`); the design, sections 9.3 and 9.6 |
 | Crypto tier | `BOARD_TIERS := soft`; the EdgeLock Enclave is not a board tier | `profile.mk`; the design, section 4 |
 | Writing the board | nothing is flashed: the image is loaded into TCM | `profile.mk` |
 
@@ -85,7 +85,7 @@ One line per row of `docs/SPEC.md`'s table, in its order; "SPEC" is the
 row's status there. Every row that applies to this board is **not run**: the
 board is queued after #535 and #536, and trusted-imx95 must first
 give the M7 its logical machine, console and boot-container slot
-(`docs/cortex-m/engineering.md`, Remaining slices, item 5). "Evidence" is what
+(`docs/cortex-m/engineering.md`, Remaining work, item 1). "Evidence" is what
 exists off the board. A row that is not this board's says why.
 
 | Row | SPEC | Status | Evidence | Issue |
@@ -134,8 +134,9 @@ exists off the board. A row that is not this board's says why.
 ## What is not verified
 
 An earlier M7 image was started on the board, with its console silent; the
-present image has not run there. Every SoC value (addresses, interrupt
-numbers, clocks, pins, the watchdog) is from the files and secondary sources
-the design names, not from IMX95RM, and is **to confirm against IMX95RM**. The
-first bench slice (the design's slice 8) records the board's factory state
+present image has not run there. The watchdog, the M7's interrupt lines, the
+clocks, the ITCM alias, the pads and the LPUART register offsets come from
+secondary sources and are **to confirm against IMX95RM**. The board read
+confirmed the GPIO1 to GPIO5 and TPM bases, and the SCMI MU base cites IMX95RM.
+The first bench slice (the design's slice 8) records the board's factory state
 first and reads IMX95RM before it relies on any of them.

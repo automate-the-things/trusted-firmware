@@ -1,6 +1,6 @@
 # Device provisioning — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 This is a bench procedure: physical access to the part, on a jig, never over
@@ -75,8 +75,8 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    `--pubkey-hash` is also this step's job on `BOOT_SIG=ed25519-donna`
    (software-verify) builds; it is ignored on the element tier and may be
    omitted there. `--operator-pubkey` is this step's job for the
-   `AUTH_CHALLENGE`/`AUTH_RESPONSE` session (element tier only) —
-   omit it on a soft-tier or `CRYPTO=none` build, where nothing ever reads
+   `AUTH_CHALLENGE`/`AUTH_RESPONSE` session —
+   omit it on a build without that session (soft tier, `CRYPTO=none`, the ATmega328P), where nothing ever reads
    the field. See [`cli.md`](cli.md).
 
    An Ethernet board (`ETH=1`) also needs its network block at `0x140`
@@ -314,7 +314,10 @@ reset.
   already correctly provisioned (run `--verify` to confirm) or as scrap.
 - With only the config zone locked, `--commit` skips the config steps and
   continues at the DeviceID key under the configuration already there: it
-  generates the key, seeds the UDS and locks the data zone. Check that
+  generates the key, seeds the UDS and locks the data zone. The new key
+  replaces any DeviceID key an unfinished run made: discard a point that run
+  printed, and record the one the finishing run prints. `tfwprov` cannot tell
+  whether an earlier run made a key or seeded the UDS. Check the
   configuration first: `--verify` does not read config blocks 2 and 3
   (`runVerify`, `sdk/go/cmd/tfwprov/steps.go`).
 

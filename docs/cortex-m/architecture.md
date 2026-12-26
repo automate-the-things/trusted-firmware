@@ -162,9 +162,9 @@ disagree with the board.
    (micro-ecc, `BOOT_SIG=p256-soft`) against the key in its provisioned slot,
    whose hash the platform block pins.
 3. On success it writes the CDI handoff block and jumps:
-   `tfw_boot_jump_application` (`boot/hal/cortex-m/boot_jump.c`) turns
-   its UART off, loads MSP from the application's word 0 and branches to word
-   1. The application's own reset handler sets VTOR.
+   `tfw_boot_jump_application` (`boot/hal/cortex-m/boot_jump.c`) turns its UART
+   and its MPU table off, loads MSP from the application's word 0 and branches
+   to word 1. The application's own reset handler sets VTOR.
 4. On a refusal, a row without OTA in boot links
    `boot/hal/cortex-m/recovery_halt.c`, which masks interrupts and stops
    forever, polling its UART: it sends the reason as an EVENT frame on entry

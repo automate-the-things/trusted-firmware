@@ -43,7 +43,10 @@ for an actuator it is not. That is unchanged and is not what the auth session
 below closes — it protects two specific resources, not the command channel in
 general.
 
-**One resource now requires an authenticated session, element tier only.**
+**One resource now requires an authenticated session, on an image that links
+it:** the element tier, except the ATmega328P's
+(`TFW_FEATURE_AUTH_SESSION` 0 in its `board_profile.h`), and the ESP32-P4 PoE
+board.
 `AUTH_CHALLENGE`/`AUTH_RESPONSE` (0x61/0x62, issue #4) let a host prove it
 holds an operator private key: the device issues a single-use nonce, the host
 signs `domain||device_serial||nonce` with the operator key, and the device
@@ -57,7 +60,14 @@ public key does not need secrecy once trusted, but a host that has not yet
 proven it holds the matching private key has no business confirming what the
 anchor even is.
 
-`RESET` mode 1 ("bootloader") is gated by the same session on the element tier
+**Residual gap: the ATmega328P's network block has no operator gate.** On an
+image that links the session, an `EEPROM_WRITE` to the network block needs it.
+The ATmega328P's image does not link it, so the device accepts a new network
+block from any host on its serial port, without the operator key
+([#233](../../../../issues/233), [#55](../../../../issues/55);
+[ethernet-transport/user.md](../ethernet-transport/user.md)).
+
+`RESET` mode 1 ("bootloader") is gated by the same session on those images
 (`TFW_ERR_AUTH_REQUIRED` without one, checked before anything else about the
 request, so an unauthenticated peer learns nothing from the answer). Mode 1
 leaves a one-shot request that makes tfw-boot open its OTA session on a healthy
@@ -135,9 +145,10 @@ own UEID, its own measurement — for any `b` it likes. That is a statement the
 device makes about itself and nothing else. It proves possession of the key,
 not authority to enrol it: the ACME server must still check that the SAN is
 the identifier being finalized and that `b` is the value its own challenge
-bound (`docs/dice-attestation/adr-possession-at-acme-finalize.md`). Only the
-ATmega2560's element tier builds the command. The ATmega32U4 and ATmega328P do
-not (#6: excluded where it puts the part over budget), so neither can prove possession at finalize at all.
+bound (`docs/dice-attestation/adr-possession-at-acme-finalize.md`). Among the
+AVR boards, the ATmega2560's `atecc608a` and `auto` images and the ATmega328P's
+element image build the command. The ATmega32U4 and the ATtiny85 do not, so
+neither can prove possession at finalize at all.
 
 ## Structural limits that will not be fixed
 

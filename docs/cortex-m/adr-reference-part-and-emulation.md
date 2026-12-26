@@ -90,8 +90,8 @@ The trust model, and how it relates to TF-M, is #15 and is not decided here.
 
 - **No skip guards.** A Cortex-M test that cannot find its toolchain or its
   emulator fails and says what to install.
-- **No `#if` outside the four places.** A per-CPU or per-SoC difference is a
-  make conditional in `mk/arch/cortex-m.mk`, a whole file under
+- **No `#if` outside the places listed under Context.** A per-CPU or per-SoC
+  difference is a make conditional in `mk/arch/cortex-m.mk`, a whole file under
   `src/hal/cortex-m/<soc>/`, or a macro in `board_profile.h`.
 - **No private keys in this repository's images or SDK.** On the i.MX 95, keys
   live in the EdgeLock secure enclave (ELE), which mirrors the AVR element tier.
@@ -444,8 +444,9 @@ The versions are from the Debian sources API for trixie
 
 `mk/arch/cortex-m.mk`:
 
-- `ARCH_CC := arm-none-eabi-gcc`, with `ARCH_OBJCOPY` and `ARCH_SIZE` to match,
-  and `ARCH_LIBC := newlib-nano`.
+- `ARCH_CC`, `ARCH_OBJCOPY`, `ARCH_SIZE` and `ARCH_NM` are the `arm-none-eabi-`
+  tools, and a tool missing from PATH stops the build with the packages to
+  install; `ARCH_LIBC := newlib-nano`.
 - `ARCH_MACH_CFLAGS := -mcpu=$(CPU) -mthumb -mfloat-abi=soft`.
   - The firmware has no floating point today.
   - A soft-float ABI means no `CPACR` set-up, no lazy FPU stacking in ISRs, and
@@ -469,9 +470,9 @@ The versions are from the Debian sources API for trixie
 - `ARCH_FLASH`:
   - **QEMU board:** the recipe refuses (`ARCH_CM_NOFLASH` in
     `mk/arch/cortex-m.mk`) and names `make integration-test-cortex-m`.
-  - **i.MX 95:** the recipe stops and says the image ships inside
-    trusted-imx95's container. This repository does not sign or write AHAB
-    containers.
+  - **i.MX 95:** the recipe refuses and says the board has no write path yet.
+    The image ships inside trusted-imx95's container. This repository does not
+    sign or write AHAB containers.
 
 ### 7. Budgets
 

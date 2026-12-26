@@ -337,9 +337,10 @@ repository root; a test is `file: name`.
 
 ### Remaining slices
 
-1. **Firmware: one image.** No board image links both the record and the
-   alias builder: `HSM` needs `CRYPTO=soft`, and the soft tier drops the
-   alias sources unless `MEASURE_SOFT_CSR=1`.
+1. **Firmware: one image**, `mps2-an505` on QEMU ([plan 283](../plans/283.md),
+   slice 8): its profile turns the alias builder on at the soft tier, and a
+   wire test compares the certificate's digest with the record read back. The
+   row closes with it.
 2. **Hardware.** The record and its digest from a real board: needs the M7
    of row `imx95` running the engine (row `hsm-self-defence`, slice 3 on
    QEMU first) and the A6 durable store (slice 11b-3); recorded in

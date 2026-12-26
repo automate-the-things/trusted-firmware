@@ -90,9 +90,11 @@ ETH=1`; it goes in sealed, over ISP, as step 8 there says
 
 ## 5. Write the network block
 
-Over serial; the Ethernet link refuses `EEPROM_WRITE`. The element tier writes
-the block only in an operator auth session, opened with the device serial and
-the private half of the operator key baked in step 1:
+Over serial; the Ethernet link refuses `EEPROM_WRITE`. The element tier,
+except the ATmega328P's, writes the block only in an operator auth session,
+opened with the device serial and the private half of the operator key baked in
+step 1. On the ATmega328P leave out `--serial` and `--operator-key`: its image
+does not link that session and accepts the write without one.
 
 ```sh
 tfwctl <port> netcfg set --mac <mac> --ip <a.b.c.d> --mask <a.b.c.d> \

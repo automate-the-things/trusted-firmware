@@ -1,10 +1,38 @@
 # Building and testing
 
-> **Status: NORMATIVE** · Scope: the build system · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: the build system · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 Nothing here requires an AVR toolchain on your machine. `make docker-build`
 produces the devcontainer with all of it, and every other target runs inside it.
+
+## Layout
+
+```
+Makefile, mk/    the build: CI runs the same targets a developer runs; mk/arch/ per architecture
+include/tfw/     the contracts: status, protocol, config, HAL, board
+src/proto/       CRC, framing, transport, the UART and Ethernet links
+src/core/        bounded cursors, command dispatch
+src/caps/        capability modules, one per command group
+src/crypto/      the firmware's cryptography
+src/net/         the WIZnet drivers, network configuration, DHCP
+src/store/       persistent storage
+src/tz/          the TrustZone secure side
+src/hal/<arch>/  the firmware's HAL, the only firmware code that touches a register (avr, cortex-m, esp32; per-SoC directories under cortex-m)
+src/third_party/ vendored cryptography (micro-ecc, ed25519-donna)
+boot/            tfw-boot, the bootloader; its own HAL in boot/hal/<arch>/
+boards/          per-board descriptors: data, not code
+sdk/go/          the host SDK, tfwctl and tfwprov
+xkms/            the go-xkms device adapter (its own Go module)
+optee/           the OP-TEE trusted application and vault
+tools/           tfwsim (the firmware, built for the host), image-seal, suit-emit, platform-bake
+test/            unit, integration, model, bench and hardware tests
+testdata/        the wire vectors, shared with sdk/go
+third_party/     vendored sources (lwIP)
+docs/            the specification and every feature's documents
+scripts/         the checks CI runs
+docker/, build/  the toolchain images
+```
 
 ## The image
 

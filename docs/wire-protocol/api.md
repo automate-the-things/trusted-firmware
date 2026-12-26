@@ -244,21 +244,18 @@ available software-tier verify primitive does not fit this device family
 (`docs/security/threat-model.md`).
 
 `ATTEST_CSR` (issue #30) is built only beside `ATTEST_CERT`, so never on the
-ATtiny85 or the ATmega32U4, and the ATmega328P's profile turns it off by name
-because it puts that part's element image over its flash budget; the 32U4's
-profile says so by name too (#6). Every image with `ATTEST_CERT` carries it
-except the ATmega328P's: the ATmega2560's `atecc608a` and `auto` images, an
-architecture tier unless its board turns it off, and any `TFM_NS=1` image.
-Elsewhere 0x64 answers
-`TFW_ERR_UNKNOWN_CMD` and CAPS bit 15 is clear. The
-host sends 32 bytes and nothing else; the device fills a fixed PKCS#10
-CertificationRequestInfo from its own key, UEID and measurement, puts `b`
-in the evidence extension's nonce, and signs it. It names itself by the
-lowercase hex of its full UEID (type byte + DeviceID, 34 digits, go-xkms#1441).
-The host never sends a digest
-and never sees the CRI: it rebuilds the same bytes (365 with version 1 claims, 470 with version 2) from the alias
-certificate and `b`, and wraps them with the signature. The template and the
-host's rebuild recipe are in
+ATtiny85 or the ATmega32U4; the 32U4's profile also turns it off by name (#6).
+Every image with `ATTEST_CERT` carries it unless its board turns it off: the
+ATmega328P's `atecc608a` image, the ATmega2560's `atecc608a` and `auto` images,
+an architecture tier, and any `TFM_NS=1` image. Elsewhere 0x64 answers
+`TFW_ERR_UNKNOWN_CMD` and CAPS bit 15 is clear. The host sends 32 bytes and
+nothing else; the device fills a fixed PKCS#10 CertificationRequestInfo from its
+own key, UEID and measurement, puts `b` in the evidence extension's nonce, and
+signs it. It names itself by the lowercase hex of its full UEID (type byte +
+DeviceID, 34 digits, go-xkms#1441). The host never sends a digest and never sees
+the CRI: it rebuilds the same bytes (365 with version 1 claims, 470 with version
+2) from the alias certificate and `b`, and wraps them with the signature. The
+template and the host's rebuild recipe are in
 [../dice-attestation/api.md](../dice-attestation/api.md); the bytes are pinned
 as `TFWV_CSR_CRI` in `testdata/vectors.h`. CAPS reports it as feature bit 15.
 

@@ -118,7 +118,8 @@ Rejected:
 
 ### D4. One policy set per envelope; the sequence number is its floor — PROPOSED
 
-The model selects among signed policies (row). So one envelope carries the
+The model selects among signed policies
+([architecture.md section 1](architecture.md#1-scope-and-non-goals)). So one envelope carries the
 tenant's whole **policy set**: a list of policies, entry 0 the tenant's
 default. A newer set replaces the old one whole. The model's selection names
 an entry of the current set by its index.
@@ -231,6 +232,10 @@ none is renumbered.
   gap there is a question below, naming the repository.
 
 ## Open questions for the owner
+
+Questions 1, 2, 3, 6, 7 and 11 wait for the owner as one: is this format, as
+its reader is built, the one format of a response policy in every project, and
+who owns its text? Questions 8 and 9 wait for the NXP manuals.
 
 1. **Who owns the payload CDDL (D5)**: this row, as the device's requirement,
    or go-trusted-platform's `hsm-device-lifecycle` row? Either way both SPECs

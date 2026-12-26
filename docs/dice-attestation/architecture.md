@@ -1,6 +1,6 @@
 # DICE attestation — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 ## Ownership boundary
@@ -443,8 +443,8 @@ image on that bus finds the element and rightly takes the element's path
 (one more element HMAC at init, and an ATTEST that signs).
 
 The bridge row (`boot-bridge-run`) is `CRYPTO=soft` as well. Its test,
-`TestOTAStageThroughTfwBoot`, checks the stager through tfw-boot. On an element
-tier, OTA_ACTIVATE takes the operator session gate (`tfw_auth_gate()`, called
+`TestOTAStageThroughTfwBoot`, checks the stager through tfw-boot. On an image
+that links the operator session, OTA_ACTIVATE takes the operator session gate (`tfw_auth_gate()`, called
 by the handler itself). There is no list of gated commands. The harness bakes
 no operator key, so no session could be opened there, and the gate stays.
 

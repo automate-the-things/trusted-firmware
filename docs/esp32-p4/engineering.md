@@ -216,7 +216,7 @@ before it is made, and the factory restore is declared ended at HIL-2.
 
 ## Remaining slices
 
-Every slice below but 7 needs the bench P4; slices 2 to 6 also need the
+Every slice below but 7 and 8 needs the bench P4; slices 2 to 6 also need the
 owner's written decision first, because an eFuse cannot be put back. Each run
 records `espefuse summary` before and after on
 `../development/bench/esp32-p4.md`.
@@ -255,5 +255,19 @@ records `espefuse summary` before and after on
    this tier (TBS 415 bytes, 520 for v2); go-xkms reports it only on the
    endorsed DeviceID path, where the hardware root type is asserted.
 
+8. **The operator key's tag** (no board, no eFuse): the `PROVISION=1` image
+   writes `operator_bind` as architecture.md section 2.5 says. Files:
+   `src/hal/esp32/prov_uds.c` or a file beside it, linked by
+   `ARCH_PROV_SRCS_hmac-p256` only; `src/caps/provision_uds.c`;
+   `test/unit/test_provision_uds.c`, `test/unit/test_efuse_sim_uds.c`,
+   `test/unit/test_esp_opsess.c`; `docs/boards/esp32p4-provisioning.md`,
+   `docs/device-provisioning/user.md`. Tests, over the fuse simulation: a
+   part with a baked key and a burned UDS gets a tag that
+   `tfw_crypto_verify_operator` accepts; a second start writes nothing; a
+   re-baked key is bound again; a damaged block and a block with no key are
+   left alone; no other byte of the block changes; a build with
+   `PROVISION=0` links no writer. `make esp32-qemu-test` opens an operator
+   session on the esp32c3 machine after the provisioning image has run.
+
 When slices 2 to 6 are run, the owner can mark the SPEC row shipped; slice 7
-is shared with row `dice-attestation`.
+is shared with row `dice-attestation`, and slice 8 waits for nothing.
