@@ -17,6 +17,10 @@
  * The model is never reset between requests: state carried across a refusal is
  * part of what is checked.
  *
+ * Pin 11 is both a PWM pin and the tone pin, and the first of the two keeps it:
+ * PWM_WRITE on it while a tone sounds, and TONE on it while its unit is
+ * connected, are busy at every duty and every frequency.
+ *
  * TONE is [pin:1][hz:2 little-endian]; NO_TONE takes an optional pin byte and
  * ignores it. Its oracle is a model of the one tone generator, written as
  * literals: tone plays only on pin 11 (OC2A) and every other pin byte is
@@ -40,6 +44,7 @@
 #define PIN_COUNT_328P 22u
 #define PWM_SEED       0x163B0A7Du
 #define TONE_SEED      0x163C70E5u
+#define MIXED_SEED     0x17120B0Bu
 #define RANDOM_CASES   100000u
 #define TONE_PIN       11u
 #define MIN_HZ         490u
@@ -76,7 +81,6 @@ static uint8_t m_pins[72];   /* every pin but the four units' as it was at setUp
 static uint16_t m_hz;
 
 void setUp(void)    { tfw_mock_reset(); m_hz = 0u; }
-void tearDown(void) {}
 
 static uint32_t rnd(void)
 {
@@ -86,6 +90,8 @@ static uint32_t rnd(void)
     return rng;
 }
 
+static void model_reset(void);
+
 static tfw_status_t run(uint8_t cmd, const uint8_t *p, uint8_t n)
 {
     if (n) { memcpy(inbuf, p, n); }
@@ -93,6 +99,19 @@ static tfw_status_t run(uint8_t cmd, const uint8_t *p, uint8_t n)
     tfw_reader_init(&r, inbuf, n);
     tfw_writer_init(&w, outbuf, (uint8_t)sizeof outbuf);
     return tfw_dispatch(cmd, &r, &w);
+}
+
+/* The PWM and tone records in src/caps outlive tfw_mock_reset, so each case
+ * stops both. The tone goes first: its pin refuses PWM_WRITE while it sounds. */
+void tearDown(void)
+{
+    tfw_mock_reset();
+    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_NO_TONE, NULL, 0u));
+    for (int i = 0; i < 4; i++) {
+        TEST_ASSERT_EQUAL(TFW_OK,
+            run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ UNITS[i].pin, 0u }, 2u));
+    }
+    model_reset();
 }
 
 static int unit_of(uint8_t pin)
@@ -151,6 +170,7 @@ static tfw_status_t expected_status(uint8_t pin)
     if (pin >= PIN_COUNT_328P) { return TFW_ERR_BAD_PIN; }
     if (pin <= 1u)             { return TFW_ERR_RESERVED_PIN; }
     if (unit_of(pin) < 0)      { return TFW_ERR_UNSUPPORTED; }
+    if (pin == TONE_PIN && m_hz != 0u) { return TFW_ERR_BUSY; }
     return TFW_OK;
 }
 
@@ -165,6 +185,7 @@ static void check_model(const char *msg)
         TEST_ASSERT_EQUAL_UINT8_MESSAGE(m_output[i],
             tfw_mock_pin_is_output(UNITS[i].port, UNITS[i].bit), msg);
     }
+    TEST_ASSERT_EQUAL_UINT16_MESSAGE(m_hz, tfw_mock_tone_hz(), msg);
     snapshot_other_pins(now);
     TEST_ASSERT_EQUAL_MEMORY_MESSAGE(m_pins, now, sizeof now, msg);
 }
@@ -199,6 +220,7 @@ static void start(uint8_t pin, uint16_t hz, const char *msg)
     tfw_status_t exp;
 
     if (pin != TONE_PIN)            { exp = TFW_ERR_UNSUPPORTED; }
+    else if (m_connected[unit_of(TONE_PIN)]) { exp = TFW_ERR_BUSY; }
     else if (hz != 0u && hz < MIN_HZ) { exp = TFW_ERR_RANGE; }
     else                            { exp = TFW_OK; m_hz = hz; }
 
@@ -472,6 +494,64 @@ static void test_tone_random_requests_with_a_fixed_seed(void)
     }
 }
 
+static void test_tone_on_a_pin_under_pwm_is_busy(void)
+{
+    static const uint16_t hzs[] = { 0u, 1u, MIN_HZ, 1000u };
+
+    model_reset();
+    step(TONE_PIN, 200u, "pwm first");
+    for (size_t k = 0u; k < sizeof hzs / sizeof hzs[0]; k++) {
+        const uint8_t p[3] = { TONE_PIN, (uint8_t)hzs[k], (uint8_t)(hzs[k] >> 8) };
+
+        TEST_ASSERT_EQUAL(TFW_ERR_BUSY, run(TFW_CMD_TONE, p, 3u));
+        check_model("the pwm still runs");
+    }
+    step(TONE_PIN, 100u, "a new duty");
+    step(TONE_PIN, 0u, "pwm off");
+    start(TONE_PIN, 1000u, "the pin is free");
+}
+
+/* Refused before the mode write as well: a mode write the HAL would refuse is
+ * armed and still pending afterwards. */
+static void test_pwm_write_on_the_sounding_tone_pin_is_busy(void)
+{
+    model_reset();
+    start(TONE_PIN, 1000u, "tone first");
+    tfw_mock_gpio_mode_fails_once(TFW_ERR_TIMEOUT);
+    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ TONE_PIN, 200u }, 2u));
+    check_model("the tone still sounds");
+    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ TONE_PIN, 0u }, 2u));
+    check_model("the tone still sounds");
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ 9u, 200u }, 2u));
+    start(TONE_PIN, 2000u, "a new rate");
+    stop(NULL, 0u, "tone off");
+    step(TONE_PIN, 200u, "the pin is free");
+}
+
+/* Random PWM_WRITE, TONE and NO_TONE with the state carried through: each owner
+ * of pin 11 meets the other's commands. A unit that is refused keeps its
+ * registers, and one that is stopped frees the pin. */
+static void test_pwm_and_tone_random_requests_with_a_fixed_seed(void)
+{
+    char msg[48];
+
+    model_reset();
+    rng = MIXED_SEED;
+    for (uint32_t i = 0u; i < RANDOM_CASES; i++) {
+        uint32_t x   = rnd();
+        uint8_t  pin = (x & 0xCu) ? TONE_PIN : (uint8_t)(x >> 24);
+
+        snprintf(msg, sizeof msg, "seed 0x%08lx case %lu",
+                 (unsigned long)MIXED_SEED, (unsigned long)i);
+        switch (x & 0x3u) {
+        case 0u: stop(NULL, 0u, msg); break;
+        case 1u: start(pin, (x & 0x10u) ? 0u : (uint16_t)(x >> 8), msg); break;
+        default: step(pin, (x & 0x10u) ? 0u : (uint8_t)(x >> 16), msg); break;
+        }
+        check_model(msg);
+    }
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -489,5 +569,8 @@ int main(void)
     RUN_TEST(test_no_tone_with_every_pin_byte);
     RUN_TEST(test_tone_every_other_length_is_refused);
     RUN_TEST(test_tone_random_requests_with_a_fixed_seed);
+    RUN_TEST(test_tone_on_a_pin_under_pwm_is_busy);
+    RUN_TEST(test_pwm_write_on_the_sounding_tone_pin_is_busy);
+    RUN_TEST(test_pwm_and_tone_random_requests_with_a_fixed_seed);
     return UNITY_END();
 }

@@ -216,6 +216,14 @@ CRYPTO_MUTATE_BINS += $(HOST_DIR)/test_atecc_bus_mutate
 CRYPTO_MUTATE_BINS += $(HOST_DIR)/test_atecc_provider_mutate
 TEST_BINS   := $(filter-out $(CRYPTO_MUTATE_BINS),$(TEST_BINS))
 
+# sched.c, pwm.c and tone.c ask each other for a pin's owner. A suite that links
+# sched.c alone takes the two stand-ins. One that links pwm.c alone takes the
+# scheduler's own table and the tone stand-in; the linker drops the scheduler's
+# handlers, which would need a clock those suites do not have.
+SCHED_ALONE_SRCS := src/caps/pwm_none.c src/caps/tone_none.c
+PWM_ALONE_SRCS   := src/caps/sched.c src/caps/tone_none.c
+PWM_ALONE_FLAGS  := -ffunction-sections -Wl,--gc-sections
+
 # Production sources reachable from the host build. Grows as layers land.
 HOST_LIB_SRCS := src/proto/crc16.c \
                  src/proto/crc16_update.c \
@@ -956,12 +964,12 @@ $(HOST_DIR)/test_mcxn_ctimer_pwm: test/unit/test_mcxn_ctimer_pwm.c src/hal/corte
 # src/hal/cortex-m/ ahead of test/mock gives the port's own hal_types.h.
 HOST_MCXN_CFLAGS = -Isrc/hal/cortex-m/mcxn94x -Isrc/hal/cortex-m \
                    -Iboards/frdm-mcxn947 $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
-$(HOST_DIR)/test_mcxn_pwm_cmd: test/unit/test_mcxn_pwm_cmd.c src/caps/pwm.c src/core/reader.c \
+$(HOST_DIR)/test_mcxn_pwm_cmd: test/unit/test_mcxn_pwm_cmd.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
                         src/core/board_lookup.c boards/frdm-mcxn947/board.c \
                         src/hal/cortex-m/mcxn94x/hal_gpio.c src/hal/cortex-m/mcxn94x/hal_pwm.c \
                         src/hal/cortex-m/mcxn94x/ctimer_pwm.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_MCXN_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_MCXN_CFLAGS) $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The MCXN94x gpio HAL (hal_gpio.c) alone against the suite's register file:
 # test/model/cortex-m/ ahead of src/hal/cortex-m/ gives the cm_regs.h that
@@ -1026,20 +1034,20 @@ $(HOST_DIR)/test_imx95_hal: test/unit/test_imx95_hal.c test/model/imx95_model.c 
 # board's own table, so a refusal is checked to leave the pin's direction.
 $(HOST_DIR)/test_imx95_tpm: test/unit/test_imx95_tpm.c src/hal/cortex-m/imx95/hal_pwm.c \
                         src/hal/cortex-m/imx95/hal_gpio.c src/hal/cortex-m/imx95/soc_calc.c \
-                        src/caps/pwm.c src/core/reader.c src/core/board_lookup.c \
+                        src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c src/core/board_lookup.c \
                         boards/frdm-imx95-m7/board.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The same suite with the TPM known, at the model's stand-in base: no pad can
 # yet be handed between the TPM and RGPIO (TFW_IMX95_PWM_PAD_HANDOFF), so
 # PWM_WRITE(128), PWM_WRITE(0) then DIGITAL_WRITE leave the pad on RGPIO.
 $(HOST_DIR)/test_imx95_tpm_base: test/unit/test_imx95_tpm.c src/hal/cortex-m/imx95/hal_pwm.c \
                         src/hal/cortex-m/imx95/hal_gpio.c src/hal/cortex-m/imx95/soc_calc.c \
-                        src/caps/pwm.c src/core/reader.c src/core/board_lookup.c \
+                        src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c src/core/board_lookup.c \
                         boards/frdm-imx95-m7/board.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 -DTFW_IMX95_TPM_BASE=0x10000000uL \
-	  $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	  $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The board's descriptor suite on the PWM=1 image, with profile.mk's
 # BOARD_DEFS for it: board-sweep compiles the default PWM=0 only, so the PWM
@@ -1896,7 +1904,7 @@ $(HOST_DIR)/test_cm_hal_eeprom: test/unit/test_cm_hal_eeprom.c src/hal/cortex-m/
 # write's masked time is checked against millis and a deadline.
 $(HOST_DIR)/test_mcxn94x_eeprom: test/unit/test_mcxn94x_eeprom.c boot/hal/cortex-m/mcxn94x/mcxn_flash.c \
                                  src/core/secure_zero.c src/hal/cortex-m/mcxn94x/hal_eeprom.c \
-                                 src/caps/sched.c src/core/reader.c src/core/writer.c \
+                                 src/caps/sched.c $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
                                  src/hal/cortex-m/hal_tick.c src/hal/cortex-m/cm_cycles.h \
                                  test/model/cortex-m/mcxn94x/cm_tick_model.h \
                                  $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -2282,13 +2290,14 @@ $(HOST_DIR)/test_avr_adc_mutate_t85: test/unit/hal/test_avr_adc_mutate.c src/hal
 	    $(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS)) -DREFS2=4 -DTFW_TEST_ADC_PART=2 \
 	    $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-HOST_EXTRA_BINS += $(HOST_DIR)/test_avr_pwm_mutate
-$(HOST_DIR)/test_avr_pwm_mutate: test/unit/hal/test_avr_pwm_mutate.c src/hal/avr/hal_pwm.c \
-                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(AVR_HAL_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-
 # hal_tone.c with -Wno-conversion, as hal_uart_soft.c: the compare value, a
 # uint32_t from an unsigned long F_CPU expression, narrows on the host only.
+# The PWM suite links it too: PWM and tone share Timer2.
+HOST_EXTRA_BINS += $(HOST_DIR)/test_avr_pwm_mutate
+$(HOST_DIR)/test_avr_pwm_mutate: test/unit/hal/test_avr_pwm_mutate.c src/hal/avr/hal_pwm.c \
+                                 src/hal/avr/hal_tone.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(AVR_HAL_TEST_CFLAGS) -Wno-conversion -DF_CPU=16000000UL $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
 HOST_EXTRA_BINS += $(HOST_DIR)/test_avr_tone_mutate
 $(HOST_DIR)/test_avr_tone_mutate: test/unit/hal/test_avr_tone_mutate.c src/hal/avr/hal_tone.c \
                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -3518,10 +3527,19 @@ $(HOST_DIR)/test_app_netcfg: test/unit/test_app_netcfg.c $(HOST_LIB_SRCS) $(HOST
 $(HOST_DIR)/test_cm_reset_cause $(HOST_DIR)/test_cm_fault_frame: $(HOST_DIR)/%: test/unit/%.c $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/model/cortex-m -o $@ $< $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
-# The no-bus stand-in, src/caps/bus_none.c (#163), against the mock HAL alone:
-# HOST_LIB_SRCS carries bus.c, a second tfw_bus_init. It stays in TEST_SRCS;
-# this explicit rule takes the place of the pattern rule.
-$(HOST_DIR)/test_caps_none_stubs_mutate: test/unit/test_caps_none_stubs_mutate.c src/caps/bus_none.c \
+# The no-bus, no-PWM and no-tone stand-ins (#163, #1712) against the mock HAL
+# alone: HOST_LIB_SRCS carries the files they stand in for. The suite stays in
+# TEST_SRCS; this explicit rule takes the place of the pattern rule.
+$(HOST_DIR)/test_caps_none_stubs_mutate: test/unit/test_caps_none_stubs_mutate.c src/caps/bus_none.c $(SCHED_ALONE_SRCS) \
+                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The scheduler beside the same two stand-ins, as an image without PWM or tone
+# links it (#1712). The same arrangement as the suite above.
+$(HOST_DIR)/test_sched_no_pwm_tone: test/unit/test_sched_no_pwm_tone.c src/caps/sched.c $(SCHED_ALONE_SRCS) \
+                        src/core/reader.c src/core/writer.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                         test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -3633,7 +3651,7 @@ $(HOST_DIR)/test_nrf54l_twim: test/unit/test_nrf54l_twim.c src/hal/cortex-m/nrf5
 # link takes the list, not $^: the test #includes src/caps/analog.c, which the
 # .d file would add to $^ a second time.
 NRF54L15_BOARD_TEST_SRCS := test/unit/test_board_nrf54l15-dk.c src/caps/gpio.c src/caps/sched.c \
-                            src/core/reader.c src/core/writer.c \
+                            $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
                             src/core/board_lookup.c boards/nrf54l15-dk/board.c \
                             $(HOST_DIR)/unity.o
 
@@ -3651,10 +3669,10 @@ $(HOST_DIR)/test_board_nrf54l15_i2c1: $(NRF54L15_BOARD_TEST_SRCS) | $(HOST_DIR)
 $(HOST_DIR)/test_nrf54l_pwm: test/unit/test_nrf54l_pwm.c test/model/nrf54l_model.c \
                              src/hal/cortex-m/nrf54l/hal_pwm.c \
                              src/hal/cortex-m/nrf54l/soc_tables.c \
-                             src/hal/cortex-m/nrf54l/hal_gpio.c src/caps/pwm.c src/core/reader.c \
+                             src/hal/cortex-m/nrf54l/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
                              boards/nrf54l15-dk/board.c src/core/board_lookup.c \
                              $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Itest/model/cortex-m/nrf54l $(HOST_NRF54L_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) -Itest/model/cortex-m/nrf54l $(HOST_NRF54L_CFLAGS) $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The reset causes of the stm32h5, rp2350 and mcxn94x SoCs, the same way:
 # each soc_reset.c reads its registers through pointers the caller names.
@@ -3694,10 +3712,10 @@ $(HOST_DIR)/test_stm32h5_adc: test/unit/test_stm32h5_adc.c src/hal/cortex-m/stm3
 HOST_STM32H5_CFLAGS = -DTFW_CM_MODEL_REGFILE -Itest/model/cortex-m -Isrc/hal/cortex-m/stm32h5 -Isrc/hal/cortex-m \
                       -Iboards/stm32h573i-dk $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
 $(HOST_DIR)/test_stm32h5_pwm: test/unit/test_stm32h5_pwm.c src/hal/cortex-m/stm32h5/hal_pwm.c \
-                              src/hal/cortex-m/stm32h5/hal_gpio.c src/caps/pwm.c \
+                              src/hal/cortex-m/stm32h5/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) \
                               src/core/board_lookup.c boards/stm32h573i-dk/board.c src/core/reader.c \
                               test/model/cortex-m/regfile_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # Its byte link (hal_uart.c), on the same register file.
 $(HOST_DIR)/test_stm32h5_uart: test/unit/test_stm32h5_uart.c src/hal/cortex-m/stm32h5/hal_uart.c \
                                test/model/cortex-m/regfile_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -3796,7 +3814,7 @@ H5_NETIF_LWIP := $(addprefix third_party/lwip/src/core/,init.c def.c inet_chksum
 # micro-ecc (patches/0002's ladder hook).
 $(HOST_DIR)/test_h5_sign_yield: test/unit/test_h5_sign_yield.c \
                                 src/hal/cortex-m/stm32h5/hal_eth_sign_yield.c \
-                                src/caps/sched.c src/core/reader.c src/core/writer.c \
+                                src/caps/sched.c $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
                                 src/crypto/deviceid_p256.c src/crypto/sha256.c \
                                 src/core/secure_zero.c $(HOST_DIR)/uECC.o \
                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -3869,9 +3887,9 @@ $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350
 HOST_RP2350_CFLAGS = -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
                      -Iboards/rp2350-pico2w -DTFW_CM_PERIPH=1 $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
 $(HOST_DIR)/test_rp2350_pwm: test/unit/test_rp2350_pwm.c src/hal/cortex-m/rp2350/hal_pwm.c \
-                             src/hal/cortex-m/rp2350/hal_gpio.c src/caps/pwm.c src/core/reader.c \
+                             src/hal/cortex-m/rp2350/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
                              test/model/cortex-m/rp2350/rp2350_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_RP2350_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_RP2350_CFLAGS) $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The rp2350 converter driver against its own register model, which steps
 # the converter as the hardware does: test/model/cortex-m/rp2350/adc/ goes

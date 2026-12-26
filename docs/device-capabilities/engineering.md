@@ -13,9 +13,9 @@ writer over the frame payload (`include/tfw/reader.h`, `include/tfw/writer.h`).
 | header | handler | does |
 |---|---|---|
 | `src/caps/gpio.h` | `tfw_gpio_cmd_mode`, `tfw_gpio_cmd_read`, `tfw_gpio_cmd_write` | direction, level in, level out |
-| `src/caps/sched.h` | `tfw_sched_cmd_set`, `_cancel`, `_query`; `tfw_sched_init`, `tfw_sched_poll`, `tfw_sched_active` | arm/cancel/query a timed pin; `poll` runs from the main loop |
+| `src/caps/sched.h` | `tfw_sched_cmd_set`, `_cancel`, `_query`; `tfw_sched_init`, `tfw_sched_poll`, `tfw_sched_active`, `tfw_sched_holds` | arm/cancel/query a timed pin; `poll` runs from the main loop; `holds` is whether a pin has an armed timer |
 | `src/caps/analog.h` | `tfw_analog_cmd_read`, `tfw_analog_cmd_set_ref` | raw ADC count, reference select |
-| `src/caps/pwm.h` | `tfw_pwm_cmd_write`, `tfw_tone_cmd_start`, `tfw_tone_cmd_stop` | duty cycle; tone lives in its own `.c` for file-selection gating |
+| `src/caps/pwm.h` | `tfw_pwm_cmd_write`, `tfw_tone_cmd_start`, `tfw_tone_cmd_stop`; `tfw_pwm_holds`, `tfw_tone_holds`, `tfw_pwm_release`, `tfw_tone_release` | duty cycle; tone lives in its own `.c` for file-selection gating; whether PWM or a tone drives a pin, and the stop a timed hold uses to take it |
 | `src/caps/pulse.h` | `tfw_pulse_cmd_in`, `tfw_pulse_cmd_capture` | one pulse width; edge-interval capture |
 | `src/caps/storage.h` | `tfw_storage_cmd_read`, `tfw_storage_cmd_write` | EEPROM read/write |
 | `src/caps/bus.h` | `tfw_i2c_cmd_xfer`, `tfw_i2c_cmd_config`, `tfw_spi_cmd_xfer`, `tfw_spi_cmd_config`, `tfw_ow_cmd_reset`, `_write`, `_read`; `tfw_bus_init` | I2C, SPI, 1-Wire; `tfw_bus_init` applies the boot defaults, called once from `main.c` |
@@ -51,6 +51,33 @@ Go SDK (`sdk/go/commands.go`) mirrors this 1:1 as `(*Device)` methods —
 - **PWM duty zero disconnects the pin from its compare unit**, rather than
   holding it low through the timer, which would silently break
   `DIGITAL_WRITE` on that pin afterwards.
+- **On the AVR boards `PWM_WRITE` starts its timer's clock**, at clk/64 in
+  phase-correct 8-bit mode, so the rate is F_CPU / (64 x 510), about 490 Hz at
+  16 MHz. The clock keeps running after duty zero. Timer0, the system tick's,
+  drives no PWM pin and is not written.
+- **One feature drives a pin at a time, on every board.** A connected compare
+  unit drives its pin whatever the output latch holds, so a hold under PWM or a
+  tone would neither hold nor revert. The hold wins, because it is the part that
+  must happen with no host there:
+
+  | drives the pin now | `TIMER_SET` | `PWM_WRITE` | `TONE` |
+  |---|---|---|---|
+  | a timed hold | re-arms | `TFW_ERR_BUSY`, any duty | `TFW_ERR_BUSY`, any rate |
+  | PWM | disconnects PWM, then holds | new duty | `TFW_ERR_BUSY`, any rate |
+  | a tone | stops the tone, then holds | `TFW_ERR_BUSY`, any duty | new rate |
+
+  `NO_TONE` while the tone pin has an armed timer answers `TFW_OK` and calls no
+  HAL function. The revert, or `TIMER_CANCEL`, frees the pin. `sched.c`,
+  `pwm.c` and `tone.c` each keep the record of their own pins and ask the other
+  two; a stop is called only for a pin so recorded, because on some HALs it
+  drives the pin low and can fail. An image without PWM or tone links
+  `pwm_none.c` or `tone_none.c`, which hold no pin.
+- **Timer2 on the ATmega328P and ATmega2560 is first come between PWM and
+  tone.** `TONE` answers `TFW_ERR_BUSY` while either Timer2 pin is under PWM,
+  and `PWM_WRITE` with a duty above 0 on either Timer2 pin answers
+  `TFW_ERR_BUSY` while a tone sounds. The refused call writes no timer
+  register, so the first owner keeps running. Duty 0 on the pins under PWM, or
+  `NO_TONE`, frees the timer.
 - **`TFW_PWM_RSVD` and `TFW_PWM_NONE` are different refusals**, both folded to
   `TFW_ERR_UNSUPPORTED` by `tfw_board_pwm()`; the distinguishing byte lives only
   in the `CAPS` pin page, because a host that cannot tell them apart moves a
@@ -128,11 +155,11 @@ the dispatcher and CRC errors from the framer.
 | `TFW_ERR_BAD_ARGC` | payload length outside the command's `commands.def` bounds (`tfw_dispatch`) |
 | `TFW_ERR_TIMEOUT` | `PULSE_IN`/`PULSE_CAPTURE` saw no qualifying edge, or an I2C/SPI/1-Wire transaction timed out |
 | `TFW_ERR_NACK` | I2C address or data NACK |
-| `TFW_ERR_BUSY` | peripheral already in use |
+| `TFW_ERR_BUSY` | peripheral already in use; `PWM_WRITE` or `TONE` on a pin with an armed timer; `TONE` on a pin under PWM, or `PWM_WRITE` on the pin a tone sounds on; on the ATmega328P and ATmega2560, `TONE` while a Timer2 pin is under PWM, or `PWM_WRITE` with a duty above 0 on a Timer2 pin while a tone sounds |
 
 A HAL error is returned as the HAL gave it, with no reply bytes. `TIMER_SET`
-that cannot drive its pin arms nothing, and a re-arm that cannot keeps the
-running timer's deadline. `TIMER_CANCEL` with `apply_final` that cannot drive
+that cannot drive its pin, or cannot disconnect the PWM or tone that drives it,
+arms nothing, and a re-arm that cannot keeps the running timer's deadline. `TIMER_CANCEL` with `apply_final` that cannot drive
 the final level returns that error and leaves the timer armed, so the pin
 still reverts at its deadline (`test/unit/test_caps_faults.c`).
 
@@ -176,7 +203,7 @@ the file that meets it and the host test that holds it.
 | I²C, SPI and 1-Wire | met | `src/caps/bus.c` | `test_bus.c` `test_an_i2c_transfer_reaches_the_addressed_device`, `test_an_spi_transfer_is_full_duplex`, `test_a_onewire_sensor_exchange_needs_no_sensor_code_in_firmware` |
 | every command refuses a payload outside its bounds, and a HAL or bus error reaches the host with no reply bytes | met | `src/core/dispatch.c`, `src/caps/*.c` | `test_caps_faults.c` `test_every_capability_refuses_a_payload_outside_its_bounds` and its bus, EEPROM and gpio fault tests |
 | the HAL is substituted at link time, never through a vtable | met by construction | `include/tfw/hal.h`; `mk/host.mk` links `test/mock/hal_mock.c` in place of `src/hal/<arch>/` | no test: the link is the check, and a `hal.h` function the mock lacks fails `make host-test` |
-| a held pin reverts on time whether or not the host is present | met | `src/caps/sched.c` `tfw_sched_poll` | `test_sched.c` `test_a_timed_pin_reverts_without_the_host`, `test_a_revert_the_hal_refuses_keeps_the_timer_and_the_next_sweep_retries`; `test_caps_faults.c` `test_a_cancel_that_cannot_apply_the_final_level_keeps_the_timer`, `test_a_failed_rearm_keeps_the_first_deadline` |
+| a held pin reverts on time whether or not the host is present | met | `src/caps/sched.c` `tfw_sched_poll`; `src/caps/pwm.c` `tfw_pwm_release`; `src/caps/tone.c` `tfw_tone_release` | `test_sched.c` `test_a_timed_pin_reverts_without_the_host`, `test_a_revert_the_hal_refuses_keeps_the_timer_and_the_next_sweep_retries`, `test_a_hold_on_a_pin_under_pwm_disconnects_it_and_reverts_on_time`, `test_pwm_write_on_an_armed_pin_is_busy_and_the_pin_reverts_on_time`, `test_a_hold_on_the_tone_pin_stops_the_tone_and_reverts_on_time`, `test_tone_on_an_armed_pin_is_busy_and_the_pin_reverts_on_time`; `test_sched_no_pwm_tone.c` `test_a_hold_arms_and_reverts_with_the_stand_ins_linked`; `test_caps_faults.c` `test_a_cancel_that_cannot_apply_the_final_level_keeps_the_timer`, `test_a_failed_rearm_keeps_the_first_deadline` |
 | there is no `delay()` | met, enforced | `src/` has only `tfw_hal_delay_us`, for bus bit-banging; `make lint-no-delay` (in `make lint`) refuses `delay()`, `_delay_ms()`, `delayMicroseconds()` and `vTaskDelay()` in `src/`, `boot/`, `boards/` and `include/` | `make lint-grep-selftest` plants each refused call and must see the gate fail; a `_delay_us` call and a comment naming `delay()` must pass |
 
 ## Test strategy
@@ -194,7 +221,11 @@ state is inspected through `tfw_mock_pin_level`, `tfw_mock_pin_is_output`,
 EEPROM array — each a seam that exists so a test can assert the *effect* on
 hardware, not just the return status. `tfw_mock_bus_fails`,
 `tfw_mock_gpio_io_fails` and `tfw_mock_eeprom_read_fails` make the HAL answer
-an error, so the fault paths are driven through `tfw_dispatch()` too. The mock cannot model `ADEN`/`SPE`:
+an error, so the fault paths are driven through `tfw_dispatch()` too.
+`tfw_mock_pwm_pin` names the pin a PWM channel drives and
+`tfw_mock_compare_level` sets what a compare unit puts out: while the channel is
+connected, or a tone sounds on the pin, that level is the pin's and the latch is
+not. The mock cannot model `ADEN`/`SPE`:
 it answers a fixed value whether or not a peripheral was ever initialised,
 so the simavr suite below is what exercises those bits.
 

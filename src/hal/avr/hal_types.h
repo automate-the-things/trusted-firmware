@@ -15,7 +15,9 @@
  * A pin is the address of its PINx register and a bit. On every classic AVR
  * DDRx is PINx+1 and PORTx is PINx+2, so this pair locates all three, which is
  * what lets the HAL do no lookup and be identical code on every part in the
- * family. A PWM channel is TCCRnA, OCRnx and the COMnx1 bit within TCCRnA.
+ * family. A PWM channel is TCCRnA, OCRnx and the COMnx1 bit within TCCRnA;
+ * TCCRnB, which holds the clock select, is TCCRnA+1 on every timer that has one
+ * in a board's PWM table.
  *
  * The port and PWM ROW types are here too, because a board's tables are data in
  * this architecture's shape (boards/<board>/board.c fills them positionally),

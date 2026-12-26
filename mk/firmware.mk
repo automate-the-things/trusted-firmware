@@ -47,10 +47,11 @@ profile_says = $(shell grep -Eq '^[[:space:]]*#[[:space:]]*define[[:space:]]+$(1
 # A board whose profile turns a feature on only for a named row (mps2-an505's I2C=1) lists it in BOARD_FEATURES_ON from profile.mk, beside the -D that board_profile.h tests; its #else still says 0, which the grep would read.
 feature_off  = $(if $(filter $(1),$(BOARD_FEATURES_ON)),,$(call profile_says,TFW_FEATURE_$(1),0))
 
-TONE_SRCS := $(if $(call feature_off,TONE),,src/caps/tone.c $(call hal_src,hal_tone.c))
+# sched.c asks tone.c and pwm.c which pins they drive, so the row without the feature links its stand-in.
+TONE_SRCS := $(if $(call feature_off,TONE),src/caps/tone_none.c,src/caps/tone.c $(call hal_src,hal_tone.c))
 
 # PWM.
-PWM_SRCS := $(if $(call feature_off,PWM),,src/caps/pwm.c $(call hal_src,hal_pwm.c))
+PWM_SRCS := $(if $(call feature_off,PWM),src/caps/pwm_none.c,src/caps/pwm.c $(call hal_src,hal_pwm.c))
 
 # EEPROM and pulse measurement, each its own command family over its own HAL entry points.
 STORAGE_SRCS := $(if $(call feature_off,EEPROM),,src/caps/storage.c)
