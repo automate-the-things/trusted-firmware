@@ -11,8 +11,8 @@ the board page [`../boards/rp2350-pico2w.md`](../boards/rp2350-pico2w.md).
 
 Documentation only. This ADR changes no code, build file, board profile,
 board id or SPEC status. Each board on the bench gets one docs-only
-onboarding ADR. Nothing here is decided until the owner accepts it; every
-choice is an open question below.
+onboarding ADR. Nothing here is decided until the owner accepts it; every choice
+is an open question below, except the board id (question 8), which is answered.
 
 Documents cited:
 
@@ -150,7 +150,7 @@ secure boot stays off (see "Onboarding on the bench host").
 
 ## Open questions for the owner
 
-None of these is decided here.
+None of these is decided here, except question 8, which is answered.
 
 1. **OTP and secure boot.** Is any OTP write, and secure boot in particular, ever
    allowed on this bench board, or only on a second, sacrificial one?
@@ -161,7 +161,8 @@ None of these is decided here.
 4. **Crypto tier.** Which `CAPS` crypto tier value an OTP-plus-TrustZone key
    reports (ADR #15 open question 5). `tfw_crypto_tier_t`
    (`include/tfw/types.h`) has `TFW_CRYPTO_TRUSTZONE` (4), whose comment names
-   the RP2350; no board reports it yet.
+   the RP2350. `stm32h573i-dk` and `mps2-an505` report it when built with
+   `TFM_NS=1`; this board does not yet.
 5. **Transport.** The board has no Ethernet. Does it enrol over Wi-Fi (CYW43439),
    USB, a UART, or an added W5x00 module (#55)?
 6. **Cores.** Arm Cortex-M33 only, or the Hazard3 RISC-V cores too (outside ADR

@@ -32,7 +32,7 @@ has gained since (`tfw_hal_flash_read`, the watchdog).
 | `tfw_hal_tone_start`, `_stop` | `hal_tone.c`, `gpt.h` | built (soft:TONE=1 row), host-tested, not run: GPT output compare 1 in restart mode, its interrupt toggling the pin through `tfw_hal_gpio_write`; base zero (unsupported), 24 MHz clock and vector `tfw_cm_irq0` TO CONFIRM, question 17 | Linux `drivers/clocksource/timer-imx-gpt.c` |
 | `tfw_hal_pulse_in`, `tfw_hal_pulse_capture` | core | `hal_pulse.c`, timed on SysTick at the processor clock (`TFW_FEATURE_PULSE 1`) | — |
 | `tfw_hal_eeprom_read`, `_write` | core | the generic `hal_eeprom.c`; `TFW_FEATURE_EEPROM 0`, `TFW_EEPROM_SIZE 0` | ref ADR d4 |
-| `tfw_hal_nvm_read` | core | `hal_nvm.c`: the platform block, the last 4 KiB of the ITCM (`TFW_CM_PLATFORM_BASE`), which survives a reset, not a power cycle | ref ADR Q4; question 6 |
+| `tfw_hal_nvm_read` | core | `hal_nvm.c`: the platform block, the last 4 KiB of the ITCM (`TFW_CM_PLATFORM_BASE`), which survives a reset, not a power cycle | ref ADR Q7; question 6 |
 | `tfw_hal_flash_read` | core | `hal_nvm.c`: a copy from the running image in TCM (the trailer and SUIT reader read the image through it) | [`architecture.md`](architecture.md), section 2.3 |
 | `tfw_hal_handoff_block` | core | `hal_handoff.c`: the `.handoff` section; no tfw-boot fills it | ref ADR d4 |
 | `tfw_hal_i2c_init`, `_xfer` | SoC | one LPI2C instance as a polled master (`hal_bus.c`, registers in `lpi2c.h`), built only with `I2C=1` (`profile.mk`, the `soft:I2C=1` row); tested on the host against a register model (section 9.5); while `TFW_IMX95_LPI2C_BASE` is zero every call answers `TFW_ERR_UNSUPPORTED` and touches no register; not yet run on a board | ref ADR d4; questions 13, 17 |

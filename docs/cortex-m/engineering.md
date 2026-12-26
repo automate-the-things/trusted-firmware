@@ -54,7 +54,7 @@ text, R17–R24 this page's.
 | R14 | Each silicon board is written through one probe tool; `make board-record` first, `make flash`, `make boot-flash` and `make bench-flash` refuse without the record, `make board-restore` writes it back | done (tooling), except `frdm-imx95-m7`, which names no probe tool, so its write goals refuse | `mk/arch/cortex-m.mk` (`CM_TOOL_*`, `cm_read_*`, `cm_write_*`), `mk/board-restore.mk` | `scripts/test_cortex_m_flash.py` `test_write_without_record_is_refused`, `test_a_set_without_a_record_is_refused`, `test_restore_needs_a_record` (`make scripts-test`) |
 | R15 | No option-byte, protection, lock, OTP or fuse operation is ever run | done | `mk/arch/cortex-m.mk` (`CM_PROBE_ARGS` refusal) | `scripts/test_cortex_m_flash.py` `test_no_refused_operation_in_any_line`, `test_refused_probe_args` |
 | R16 | Then hardware, in the order SE052F, i.MX 95 M7, STM32H5 | partial: the STM32H573I-DK has run (R9); the i.MX 95 M7 has not (R8) | — | none yet: needs the boards |
-| R17 | No `#if` outside the four places | done | every Cortex-M file selected by `ARCH` and `SOC` in `mk/` | `make lint-conditionals` (`mk/host.mk`) |
+| R17 | No `#if` outside the places [the reference-part ADR](adr-reference-part-and-emulation.md#context) lists | done | every Cortex-M file selected by `ARCH` and `SOC` in `mk/` | `make lint-conditionals` (`mk/host.mk`) |
 | R18 | One reset path; the reset marker outlives one reset and decodes to `WATCHDOG`, `SOFTWARE` or `PANIC` | done | `src/hal/cortex-m/hal_early.c`, `hal_reset_decode.h` | `test/unit/test_cm_reset_cause.c` `test_the_markers_are_the_words_the_images_write`; `sdk/go/cmd/tfwctl/reset_qemu_test.go` `TestQEMUResetCause` |
 | R19 | The fault record keeps PC, LR and xPSR across the panic reset | done | `src/hal/cortex-m/hal_fault_frame.h`, `hal_early.c` | `test/unit/test_cm_fault_frame.c` `test_the_record_keeps_pc_lr_and_xpsr`; `sdk/go/cmd/tfwctl/fault_qemu_test.go` `TestQEMUFaultPanic` |
 | R20 | Two images, one address formula from `RAM_END`; `NOLOAD` sections neither reset handler touches | done | `mk/arch/cortex-m.mk`, `mk/arch/cortex-m/image.ld`, `src/hal/cortex-m/hal_handoff.c` | `test/integration/cortex-m/qemu_test.sh` (the handoff across both images); `test/unit/hal/test_cm_handoff.c` `test_block_is_the_whole_handoff_section` |
@@ -225,8 +225,9 @@ TF-M's non-secure memory under `TFM_NS=1`, as above.
 
 ## Invariants
 
-- **No `#if` outside the four places.** The port adds none: every Cortex-M
-  file is selected by `ARCH` and `SOC` in the make files, and
+- **No `#if` outside the places [the reference-part
+  ADR](adr-reference-part-and-emulation.md#context) lists.** The port adds none:
+  every Cortex-M file is selected by `ARCH` and `SOC` in the make files, and
   `make lint-conditionals` holds it.
 - **One reset path.** The vector table and the reset handler are
   `hal_early.c`, linked by both images. The reset handler touches no global
@@ -284,7 +285,8 @@ Flags: `-mcpu=$(CPU) -mthumb -mfloat-abi=soft`, `-Os -flto` with section GC,
 `mk/host.mk`'s `lint-arch-leak` keeps each architecture in its own
 directories. Every `.c` and `.h` under `src`, `boot`, `tools`, `include` and
 `test` is stripped of comments by the preprocessor (`-fpreprocessed -dD`) and
-matched against two patterns:
+matched against two patterns, and a second pass checks for ESP-IDF names
+(below):
 
 - `ARCH_LEAK_PAT`, the AVR's: `<avr/`, `F_CPU`, `MCUSR`, a bare `PROGMEM`.
   Exempt: `src/hal/avr/`, `boot/hal/avr/`.
@@ -294,12 +296,16 @@ matched against two patterns:
   `NVIC`, `SysTick*`; `__DSB`, `__ISB`, `__DMB`, `__WFI`, `__WFE`,
   `__disable_irq`, `__enable_irq`; and an asm string beginning `dsb`, `isb`,
   `dmb`, `wfi`, `wfe`, `cpsie`, `cpsid`, `msr` or `mrs`. Exempt:
-  `src/hal/cortex-m/`, `boot/hal/cortex-m/`.
+  `src/hal/cortex-m/`, `boot/hal/cortex-m/`, `test/model/cortex-m/`.
 
-`include/tfw/progmem.h` is exempt from both. A board constant such as
-`TFW_CM_PLATFORM_BASE` is board data and is not matched. `lint-arch-leak-selftest`
-plants each leak in a temporary tree and checks the gate fails on it, and that
-prose in a comment and the exempt directories pass.
+`include/tfw/progmem.h` and `test/mock/avr_regs/` are exempt from both. The
+second pass keeps ESP-IDF includes and names (`ARCH_LEAK_ESP_INC`,
+`ARCH_LEAK_ESP_PAT`) out of `src`, `boot`, `include`, `tools` and `boards`.
+Exempt: `src/hal/esp32/`, `boot/hal/esp32/`, `src/third_party/` and each board
+whose `profile.mk` sets `ARCH := esp32`. A board constant such as
+`TFW_CM_PLATFORM_BASE` is board data and is not matched.
+`lint-arch-leak-selftest` plants each leak in a temporary tree and checks the
+gate fails on it, and that prose in a comment and the exempt directories pass.
 
 ## `progmem.h` and far reads
 
@@ -575,13 +581,12 @@ to the pty and `HW_RESET=qmp:<socket>`, so the seam, `sdk/go/internal/peer`,
 resets the guest with `system_reset` where it pulses DTR on a real board, and
 opens the pty without asking for modem lines, which a pseudo-terminal does not
 have. The start wait after the reset is the same. `peerBoards` in
-`e2e_firmware_test.go` has a row for each MPS2 board (two LEDs, outputs only,
-and the SPI select as pin 2).
-A row whose family the board lacks would fail, naming it (#7), so the script
-leaves it out of the board's run by name. That covers ADC, PWM, I2C,
-SPI, 1-Wire and pulse, and the alias certificate, operator session and CSR,
-and the OTA and app rows the image has no stager or application for. Every wait is
-bounded, and the script's trap kills QEMU on every exit.
+`e2e_pins_test.go` has a row for each MPS2 board (two LEDs, outputs only, and
+the SPI select as pin 2). A row whose family the board lacks would fail, naming
+it (#7), so the script leaves it out of the board's run by name. That covers
+ADC, PWM, I2C, SPI, 1-Wire and pulse, and the alias certificate, operator
+session and CSR, and the OTA and app rows the image has no stager or application
+for. Every wait is bounded, and the script's trap kills QEMU on every exit.
 
 The script boots each board for the suite twice, and twice more for the reset
 cause and the fault below; mps2-an500 boots three more times for its MPU rows.

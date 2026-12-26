@@ -14,11 +14,11 @@ is that far over budget. This document is where the numbers live.
 
 ## The ceiling policy
 
-`test/bench/targets.h` carries two columns per row: `target`, the plan's own
-number, kept verbatim; and `ceiling`, what the gate actually enforces. Where
-the firmware meets its target the two are the same number and the row is
-enforced there directly -- `sustained command rate` and
-`DIGITAL_WRITE, device share only`. Where it does not, the
+`test/bench/targets.h` holds each row's `target`, the plan's own number, in
+`tfw_bench_budget`, and a per-board `ceiling` in `tfw_bench_pins` for each row
+that misses its target. A row with no pin is enforced at its target. Where the
+firmware meets its target the row is enforced there directly -- `sustained
+command rate` and `DIGITAL_WRITE, device share only`. Where it does not, the
 ceiling is pinned at what the code costs today, to the cycle or, for a
 wall-clock span, to the measured worst plus two percent rounded up to the next
 25 us. **A ceiling only ever moves down, by making the code faster** -- never
@@ -71,8 +71,8 @@ image, so it times the 328P's `CRYPTO=atecc608a` image.
 Two of eight rows are met. Two of the eight restate targets the
 plan could never have met as literally stated (the full sweep total, and the
 whole round trip including the wire); one of those restatements passes.
-The remaining rows that miss are enforced at what they cost today — see
-*Target vs ceiling* above.
+The remaining rows that miss are enforced at what they cost today — see *Target
+vs ceiling, in one place* below.
 
 ### What dominates each miss
 

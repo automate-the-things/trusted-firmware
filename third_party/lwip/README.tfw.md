@@ -63,6 +63,7 @@ reports SKIP, never PASS.
 
 Result: PASS in both modes. All 145 vendored files are byte-identical to
 upstream at that commit and to the tag archive, whose SHA-256 matched.
+Last verified: 2026-11-19.
 
 `SHA256SUMS` holds for upstream's tree too, so the sums are of upstream's
 bytes, not only of the vendored copy. To repeat it, run
