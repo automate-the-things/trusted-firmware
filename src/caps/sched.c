@@ -79,6 +79,23 @@ static tfw_sched_slot_t *free_slot(void)
     return 0;
 }
 
+/* Drive the slot's pin to its final level and free the slot. A write the HAL
+ * refuses leaves the timer armed: dropping the slot would leave the pin held
+ * with nothing left to revert it. */
+static tfw_status_t revert(tfw_sched_slot_t *s)
+{
+    tfw_pinref_t ref;
+    tfw_status_t st = TFW_OK;
+
+    if (tfw_board_pin(s->pin, &ref) == TFW_OK) {
+        st = tfw_hal_gpio_write(&ref, (uint8_t)((s->flags & SLOT_FINAL_LEVEL) ? 1u : 0u));
+    }
+    if (st == TFW_OK) {
+        s->flags = 0u;
+    }
+    return st;
+}
+
 tfw_status_t tfw_sched_cmd_set(tfw_reader_t *r, tfw_writer_t *w)
 {
     tfw_pin_t         pin   = tfw_read_u8(r);
@@ -162,17 +179,8 @@ tfw_status_t tfw_sched_cmd_cancel(tfw_reader_t *r, tfw_writer_t *w)
     if (!s) {
         return TFW_ERR_NO_SLOT;
     }
-    /* A final level that could not be driven leaves the timer armed and says
-     * so: dropping the slot would leave the pin held with nothing left to
-     * revert it. */
     if (apply_final) {
-        tfw_pinref_t ref;
-        if (tfw_board_pin(pin, &ref) == TFW_OK) {
-            tfw_status_t st = tfw_hal_gpio_write(&ref, (uint8_t)((s->flags & SLOT_FINAL_LEVEL) ? 1u : 0u));
-            if (st != TFW_OK) {
-                return st;
-            }
-        }
+        return revert(s);
     }
     s->flags = 0u;
     return TFW_OK;
@@ -205,8 +213,6 @@ void tfw_sched_poll(void)
     uint8_t i;
 
     for (i = 0u; i < TFW_SCHED_SLOTS; i++) {
-        tfw_pinref_t ref;
-
         if (!(g_slots[i].flags & SLOT_ACTIVE)) {
             continue;
         }
@@ -220,22 +226,11 @@ void tfw_sched_poll(void)
          * then, for a few milliseconds, fire every armed timer at once or none
          * of them ever again -- a bug that reproduces twice a year.
          */
-        if ((int32_t)(now - g_slots[i].deadline) >= 0) {
-            tfw_status_t st = TFW_OK;
-
-            if (tfw_board_pin(g_slots[i].pin, &ref) == TFW_OK) {
-                /* A revert the HAL refused stays armed so the next sweep drives
-                 * it: dropping it would leave the pin held for good. The
-                 * deadline restarts at now so the signed difference stays
-                 * below 2^31 ms however long the HAL refuses. */
-                st = tfw_hal_gpio_write(&ref,
-                    (uint8_t)((g_slots[i].flags & SLOT_FINAL_LEVEL) ? 1u : 0u));
-            }
-            if (st == TFW_OK) {
-                g_slots[i].flags = 0u;
-            } else {
-                g_slots[i].deadline = now;
-            }
+        if ((int32_t)(now - g_slots[i].deadline) >= 0 && revert(&g_slots[i]) != TFW_OK) {
+            /* The next sweep drives a refused revert again. The deadline
+             * restarts at now so the signed difference stays below 2^31 ms
+             * however long the HAL refuses. */
+            g_slots[i].deadline = now;
         }
     }
 }
