@@ -1317,7 +1317,7 @@ $(HOST_DIR)/test_model_p256: test/unit/test_model_p256.c $(ELEMENT_MODEL) \
 # with the project's warning set, since it is linked into the image. Like
 # unity.o, WITHOUT $(EXTRA_CFLAGS): the object outlives one invocation.
 APP_HOST_BASE_CFLAGS := -std=c11 -g -O1 $(APP_WARN_CFLAGS) \
-                        -Iinclude -Itest/mock -Iboards/$(HOST_BOARD) \
+                        -Iinclude -Itest/mock/app -Iboards/$(HOST_BOARD) \
                         -DTFW_BOARD_HEADER='"board_profile.h"' $(HOST_EXTRA_DEFS)
 
 # test_app_none: the build with no application, which is every build without

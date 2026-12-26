@@ -35,6 +35,8 @@ include mk/arch/$(ARCH).mk
 
 # Where this architecture's register-level code lives.
 HAL_DIR := src/hal/$(ARCH)
+# What an application gets of it: the architecture's hal_types.h and no other header.
+APP_HAL_DIR := $(HAL_DIR)/app
 
 # An architecture that spans more than one family of parts keeps its core in HAL_DIR and each SoC's peripherals in a directory under it, named by the profile's SOC (src/hal/cortex-m/mps2/).
 HAL_SOC_DIR := $(if $(SOC),$(HAL_DIR)/$(SOC))
@@ -943,7 +945,7 @@ endif
 APP_FW_OBJS := $(patsubst %.c,$(FW_DIR)/app/%.o,$(APP_SRCS))
 APP_FW_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) $(APP_WARN_CFLAGS) \
                  -ffile-prefix-map=$(CURDIR)=. $(APP_PREFIX_MAP) \
-                 -Iinclude -I$(HAL_DIR) -I$(BOARD_DIR) \
+                 -Iinclude -I$(APP_HAL_DIR) -I$(BOARD_DIR) \
                  -DTFW_BOARD_HEADER='"board_profile.h"' $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) \
                  $(APP_CFLAGS)
 

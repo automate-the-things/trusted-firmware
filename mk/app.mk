@@ -165,7 +165,7 @@ app-firmware-check-selftest:
 ## app-header-check: every public header compiles on its own against every board, under each flag set an application is built with
 # The sets are the builds' own variables, read in a make run per board (BOARD set to it): fw = mk/firmware.mk's
 # APP_FW_CFLAGS, host (HOST_BOARD, the one board host builds take) = mk/host.mk's APP_HOST_BASE_CFLAGS, esp (ESP32 boards) = mk/arch/esp32-targets.mk's ESP_APP_CFLAGS plus the
-# include/, HAL and board directories mk/arch/esp32/main/CMakeLists.txt gives the tfw_app library. Machine, code-generation,
+# directories mk/arch/esp32/main/CMakeLists.txt gives the tfw_app library, read from it. Machine, code-generation,
 # optimisation and debug flags are dropped, so the host's gcc parses every board's set; the board header define is put back quoted.
 APP_HEADER_ROOT     ?= .
 APP_HEADER_HOSTCC_OUT := -m% -f% -O% -g -g% -specs=% --specs=% -DTFW_BOARD_HEADER=%
@@ -173,12 +173,17 @@ APP_HEADER_SYNTAX    = -DTFW_BOARD_HEADER='"board_profile.h"' -fsyntax-only
 APP_HEADER_SETS      = fw $(if $(filter $(HOST_BOARD),$(BOARD)),host) $(if $(filter esp32,$(ARCH)),esp)
 APP_HEADER_CFLAGS_fw   = $(filter-out $(APP_HEADER_HOSTCC_OUT),$(APP_FW_CFLAGS)) $(APP_HEADER_SYNTAX)
 APP_HEADER_CFLAGS_host = $(filter-out $(APP_HEADER_HOSTCC_OUT),$(APP_HOST_BASE_CFLAGS)) $(APP_HEADER_SYNTAX)
-APP_HEADER_CFLAGS_esp  = $(filter-out $(APP_HEADER_HOSTCC_OUT),$(ESP_APP_CFLAGS)) -Iinclude -I$(HAL_DIR) -I$(BOARD_DIR) $(APP_HEADER_SYNTAX)
+APP_HEADER_CFLAGS_esp  = $(filter-out $(APP_HEADER_HOSTCC_OUT),$(ESP_APP_CFLAGS)) $(APP_HEADER_ESP_DIRS) $(APP_HEADER_SYNTAX)
+APP_HEADER_ESP_DIRS    = $(subst $${TFW_ROOT}/,-I,$(subst $${TFW_BOARD_DIR},-I$(BOARD_DIR),$(shell \
+  sed -n '/target_include_directories(tfw_app /,/)/{s/.*(tfw_app PRIVATE//;s/[")]//g;p;}' mk/arch/esp32/main/CMakeLists.txt)))
 APP_HEADER_VAR_fw    := APP_FW_CFLAGS
 APP_HEADER_VAR_host  := APP_HOST_BASE_CFLAGS
 APP_HEADER_VAR_esp   := ESP_APP_CFLAGS
-# The private headers a probe includes: the runner's, by the two paths an -Isrc or an -I. would open.
+# The private headers no set may reach: the runner's, by the two paths an -Isrc or an -I. would open, and every header
+# of a HAL directory (the host's is test/mock) but hal_types.h, by its bare name. The probe asks __has_include, with no
+# system directory, so a header that is reached but does not compile on its own is still found.
 APP_HEADER_PRIVATE  := core/app_runner.h src/core/app_runner.h
+APP_HEADER_HAL       = find src/hal test/mock -maxdepth 3 -name '*.h' ! -name hal_types.h
 app-header-check:
 	@cd $(APP_HEADER_ROOT) && hdrs=$$(ls include/tfw/*.h 2>/dev/null); boards=$$(ls -d boards/*/ 2>/dev/null); \
 	[ -n "$$hdrs" ] && [ -n "$$boards" ] || \
@@ -199,14 +204,16 @@ app-header-board:
 	mkdir -p "$$t/plant/tfw" && \
 	printf '#ifndef TFW_PLANT_H\n#define TFW_PLANT_H\nuint8_t tfw_plant(void);\n#endif\n' > "$$t/plant/tfw/plant.h" && \
 	printf '#include "tfw/plant.h"\n' > "$$t/plant.c" && \
+	hal=$$($(APP_HEADER_HAL)) && [ -n "$$hal" ] || { echo "app-header-check: no HAL header to probe for"; exit 1; }; \
+	for inc in $(APP_HEADER_PRIVATE) $$(printf '%s\n' "$$hal" | sed 's|.*/||' | sort -u); do \
+	  printf '#if __has_include("%s")\n#error reached %s\n#endif\n' "$$inc" "$$inc"; done > "$$t/private.c" && \
 	$(foreach s,$(APP_HEADER_SETS),\
 	if $(CC) $(APP_HEADER_CFLAGS_$(s)) -I"$$t/plant" "$$t/plant.c" > /dev/null 2>&1; then \
 	  echo "app-header-check: a header that needs <stdint.h> included before it was accepted against $$b with the $(s) flags"; fail=1; fi; \
-	for inc in $(APP_HEADER_PRIVATE); do \
-	  printf '#include "%s"\n' "$$inc" > "$$t/internal.c"; \
-	  if $(CC) $(APP_HEADER_CFLAGS_$(s)) "$$t/internal.c" > /dev/null 2>&1; then \
-	    echo "app-header-check: an application reached $$inc against $$b with the $(s) flags ($(APP_HEADER_VAR_$(s)))"; fail=1; fi; \
-	done; \
+	$(CC) $(APP_HEADER_CFLAGS_$(s)) -nostdinc "$$t/private.c" > "$$t/private.log" 2>&1 || { fail=1; \
+	  sed -n 's/.*error: .*reached \(.*\)/\1/p' "$$t/private.log" | while read -r inc; do \
+	    echo "app-header-check: an application reached $$inc against $$b with the $(s) flags ($(APP_HEADER_VAR_$(s)))"; done; \
+	  grep -q 'error: .*reached ' "$$t/private.log" || head -n 5 "$$t/private.log"; }; \
 	for h in $$hdrs; do \
 	  i=$${h#include/}; n=$$((n + 1)); \
 	  printf '#include "%s"\n#include "%s"\n' "$$i" "$$i" > "$$t/h.c"; \
@@ -219,7 +226,7 @@ app-header-board:
 app-header-sets:
 	@$(foreach s,$(APP_HEADER_SETS),printf '%s\n' '$(s): $(subst ','\'',$(APP_HEADER_CFLAGS_$(s)))';)
 
-## app-header-check-selftest: the header gate rejects a header that is not self-contained, and one that reaches src/ under any flag set
+## app-header-check-selftest: the header gate rejects a header that is not self-contained, and one that reaches src/ or a HAL directory under any flag set
 APP_HEADER_ESP_BOARD := esp32-qemu
 app-header-check-selftest:
 	@t=$$(mktemp -d) && trap 'rm -rf "$$t"' EXIT && \
@@ -241,6 +248,20 @@ app-header-check-selftest:
 	  done; \
 	done; \
 	rm -f "$$t/include/tfw/reach.h" && \
+	for inc in cm_regs.h hal_early.h hal_esp32.h; do \
+	  for d in "$$t"/src/hal/*/app "$$t/test/mock/app"; do printf '#error private\n' > "$$d/$$inc"; done; done && \
+	if out=$$($(MAKE) --no-print-directory app-header-check APP_HEADER_ROOT="$$t" 2>&1); then \
+	  echo "selftest: the gate passed a private header on the application's include path"; exit 1; fi; \
+	for inc in cm_regs.h hal_early.h hal_esp32.h; do \
+	  for want in 'boards/$(HOST_BOARD) with the fw' 'boards/$(HOST_BOARD) with the host' \
+	              'boards/$(APP_HEADER_ESP_BOARD) with the fw' \
+	              'boards/$(APP_HEADER_ESP_BOARD) with the esp'; do \
+	    case "$$out" in *"an application reached $$inc against $$want flags"*) ;; \
+	      *) echo "selftest: $$inc on the include path was not refused against $$want flags"; printf '%s\n' "$$out"; exit 1 ;; esac; \
+	  done; \
+	done; \
+	rm -f "$$t"/src/hal/*/app/cm_regs.h "$$t"/src/hal/*/app/hal_early.h "$$t"/src/hal/*/app/hal_esp32.h \
+	  "$$t/test/mock/app/cm_regs.h" "$$t/test/mock/app/hal_early.h" "$$t/test/mock/app/hal_esp32.h" && \
 	printf '#ifndef TFW_LEAN_H\n#define TFW_LEAN_H\nsize_t tfw_lean(void);\n#endif\n' > "$$t/include/tfw/lean.h" && \
 	if out=$$($(MAKE) --no-print-directory app-header-check APP_HEADER_ROOT="$$t" 2>&1); then \
 	  echo "selftest: the gate passed tfw/lean.h, which needs <stddef.h>"; exit 1; fi; \
