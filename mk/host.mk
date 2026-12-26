@@ -222,7 +222,7 @@ TEST_BINS   := $(filter-out $(CRYPTO_MUTATE_BINS),$(TEST_BINS))
 # through gpio.c. The linker drops the handlers a suite does not call, which
 # would need a clock or HAL calls it does not have.
 SCHED_ALONE_SRCS := src/caps/pwm_none.c src/caps/tone_none.c
-PWM_ALONE_SRCS   := src/caps/sched.c src/caps/tone_none.c
+PWM_ALONE_SRCS   := src/caps/sched.c src/caps/gpio.c src/caps/tone_none.c
 CAPS_ALONE_FLAGS  := -ffunction-sections -Wl,--gc-sections
 
 # Production sources reachable from the host build. Grows as layers land.
@@ -1905,11 +1905,11 @@ $(HOST_DIR)/test_cm_hal_eeprom: test/unit/test_cm_hal_eeprom.c src/hal/cortex-m/
 # write's masked time is checked against millis and a deadline.
 $(HOST_DIR)/test_mcxn94x_eeprom: test/unit/test_mcxn94x_eeprom.c boot/hal/cortex-m/mcxn94x/mcxn_flash.c \
                                  src/core/secure_zero.c src/hal/cortex-m/mcxn94x/hal_eeprom.c \
-                                 src/caps/sched.c $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
+                                 src/caps/sched.c src/caps/gpio.c $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
                                  src/hal/cortex-m/hal_tick.c src/hal/cortex-m/cm_cycles.h \
                                  test/model/cortex-m/mcxn94x/cm_tick_model.h \
                                  $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Iboards/frdm-mcxn947 $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ \
+	@$(HOST_CC) -Iboards/frdm-mcxn947 $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ \
 	  $(filter %.o,$^) $(filter-out %/mcxn94x/hal_eeprom.c %/hal_tick.c,$(filter %.c,$^)) $(EXTRA_LDFLAGS)
 
 # test_mcxn_boot_flash compiles tfw-boot's MCXN947 flash write,
@@ -3539,7 +3539,7 @@ $(HOST_DIR)/test_caps_none_stubs_mutate: test/unit/test_caps_none_stubs_mutate.c
 
 # The scheduler beside the same two stand-ins, as an image without PWM or tone
 # links it (#1712). The same arrangement as the suite above.
-$(HOST_DIR)/test_sched_no_pwm_tone: test/unit/test_sched_no_pwm_tone.c src/caps/sched.c $(SCHED_ALONE_SRCS) \
+$(HOST_DIR)/test_sched_no_pwm_tone: test/unit/test_sched_no_pwm_tone.c src/caps/sched.c src/caps/gpio.c $(SCHED_ALONE_SRCS) \
                         src/core/reader.c src/core/writer.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                         test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
@@ -3815,11 +3815,11 @@ H5_NETIF_LWIP := $(addprefix third_party/lwip/src/core/,init.c def.c inet_chksum
 # micro-ecc (patches/0002's ladder hook).
 $(HOST_DIR)/test_h5_sign_yield: test/unit/test_h5_sign_yield.c \
                                 src/hal/cortex-m/stm32h5/hal_eth_sign_yield.c \
-                                src/caps/sched.c $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
+                                src/caps/sched.c src/caps/gpio.c $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
                                 src/crypto/deviceid_p256.c src/crypto/sha256.c \
                                 src/core/secure_zero.c $(HOST_DIR)/uECC.o \
                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 
 $(HOST_DIR)/test_h5_netif: test/unit/test_h5_netif.c src/hal/cortex-m/stm32h5/hal_eth_netif.c \
                            src/hal/cortex-m/stm32h5/hal_eth_sign_yield.c \

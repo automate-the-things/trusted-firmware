@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 
+#include "gpio.h"
 #include "pwm.h"
 #include "sched.h"
 #include "tfw/board.h"
@@ -63,17 +64,14 @@ tfw_status_t tfw_pwm_cmd_write(tfw_reader_t *r, tfw_writer_t *w)
     tfw_status_t st;
 
     (void)w;
-    if (tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
-        return TFW_ERR_RESERVED_PIN;
+    st = tfw_gpio_resolve(pin, &pref);
+    if (st != TFW_OK) {
+        return st;
     }
     /* TFW_ERR_UNSUPPORTED covers both "this pin has no compare unit" and "its
      * unit belongs to the tick timer". CAPS distinguishes them up front, so a
      * host never has to discover it here. */
     st = tfw_board_pwm(pin, &ref);
-    if (st != TFW_OK) {
-        return st;
-    }
-    st = tfw_board_pin(pin, &pref);
     if (st != TFW_OK) {
         return st;
     }

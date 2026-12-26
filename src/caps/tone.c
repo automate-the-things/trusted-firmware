@@ -10,6 +10,7 @@
  * arrangement under which the build that ships is the build that was tested.
  */
 
+#include "gpio.h"
 #include "pwm.h"
 #include "sched.h"
 #include "tfw/board.h"
@@ -54,10 +55,7 @@ tfw_status_t tfw_tone_cmd_start(tfw_reader_t *r, tfw_writer_t *w)
     if (pin != TFW_TONE_PIN) {
         return TFW_ERR_UNSUPPORTED;
     }
-    if (tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
-        return TFW_ERR_RESERVED_PIN;
-    }
-    st = tfw_board_pin(pin, &ref);
+    st = tfw_gpio_resolve(pin, &ref);
     if (st != TFW_OK) {
         return st;
     }

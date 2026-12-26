@@ -19,6 +19,7 @@
  */
 
 #include "sched.h"
+#include "gpio.h"
 #include "pwm.h"
 #include "tfw/board.h"
 #include "tfw/config.h"
@@ -105,10 +106,7 @@ tfw_status_t tfw_sched_cmd_set(tfw_reader_t *r, tfw_writer_t *w)
     tfw_sched_slot_t *s;
     tfw_status_t      st;
 
-    if (tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
-        return TFW_ERR_RESERVED_PIN;
-    }
-    st = tfw_board_pin(pin, &ref);
+    st = tfw_gpio_resolve(pin, &ref);
     if (st != TFW_OK) {
         return st;
     }
