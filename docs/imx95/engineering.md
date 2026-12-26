@@ -248,11 +248,11 @@ is the M7's, its 24 MHz clock and its interrupt (`tfw_cm_irq0`) are question
 and NVIC and an array of its own for the GPT; `test_imx95_gpt_nobase` at the
 board's zero base, where no register may be touched.
 
-It has no tfw-boot row and no EdgeLock enclave tier. It has the enclave's
-message layer (section 9.7) and the session, key-store and
-device-attestation calls over it (`tfw_ele_session_open`,
-`tfw_ele_key_store_open`, `tfw_ele_dev_attest` in `ele_mu.h`). The enclave
-provider (`src/crypto/ele/provider.c`) calls the first two: the board's
+The board has no tfw-boot row. Its EdgeLock enclave tier (`CRYPTO=ele`) is
+built, not run. The port has the enclave's message layer (section 9.7) and the
+session, key-store and device-attestation calls over it
+(`tfw_ele_session_open`, `tfw_ele_key_store_open`, `tfw_ele_dev_attest` in
+`ele_mu.h`). The enclave provider (`src/crypto/ele/provider.c`) calls the first two: the board's
 `ele` row links it, built and not run, and so does the host test
 `test_ele_crypto_provider`. `hsm_port.c` and
 `hsm_intake.c` call them in the `soft:HSM=1` row, where every id is zero, so
