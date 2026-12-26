@@ -152,14 +152,16 @@ When each is called, what it may do and its budget are in
 `progmem.h`, and `reader.h` and `writer.h` for an application with
 `tfw_app_command` (the request's arguments and the reply). `crypto.h` and `boot.h` are public for the firmware's own layers;
 an application has no business with keys or the bootloader and does not call
-them.
+them. Of the HAL only `hal.h` is included; it brings the architecture's
+`hal_types.h` itself, and no other header of a HAL directory is on the
+application's include path.
 
 ## Knobs, `include/tfw/config.h`
 
 | Knob | Default | Meaning |
 |---|---|---|
 | `TFW_APP_RUN_BUDGET_MS` | `2u` | a `run` that takes longer counts one overrun |
-| `TFW_OTA_SLOTS` | `1u` | image slots this board's update path has; a board profile with A/B raises it |
+| `TFW_OTA_SLOTS` | `1u` | image slots this board's update path has: 2 on a board built with two slots (`BOOT_AB=1`: the ATmega2560, and the MPS2 boards where it is chosen) and on the ESP32 boards |
 
 ## `app.mk`, in the application's directory
 

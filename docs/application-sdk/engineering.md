@@ -138,8 +138,9 @@ observe do not.
    passes with no existing vector moved.
 6. **An application compiles against public headers only.** Its include path
    is `include/`, the board directory (for `board_profile.h`, which
-   `config.h` pulls in) and the architecture's `hal_types.h` directory (for the
-   opaque `tfw_pinref_t`). There is no `-Isrc`. An application that includes a
+   `config.h` pulls in) and a directory that holds the architecture's
+   `hal_types.h` and nothing else (for the opaque `tfw_pinref_t`). There is no
+   `-Isrc` and no HAL directory. An application that includes a
    firmware-internal header fails to compile.
 
 ## Lifecycle and timing
@@ -222,8 +223,8 @@ The descriptor check fails, in this order, when:
    field with no NUL;
 4. `required_caps` has a bit `TFW_FEATURE_BITMAP` lacks;
 5. `ota_slots` is more than the image's update path serves
-   (`tfw_update_slots()`): `TFW_OTA_SLOTS` where tfw-boot serves one, 2 on
-   ESP32 (ESP-IDF's ota_0 and ota_1, answered by `src/hal/esp32/hal_ota.c`),
+   (`tfw_update_slots()`): `TFW_OTA_SLOTS` where tfw-boot serves one (2 where
+   the board is built with two slots, else 1), 2 on ESP32 (ESP-IDF's ota_0 and ota_1, answered by `src/hal/esp32/hal_ota.c`),
    0 on a board with neither;
 6. `TFW_APP_CONFIG_BASE + config_len` exceeds `TFW_EEPROM_SIZE`.
 
@@ -348,7 +349,7 @@ Nothing secret goes in the region. Any host with wire access can read it.
 | `make app-sdk-check` | the example copied to a temporary directory outside the tree builds `tfwsim` with `APP_DIR` and runs it; so does the example as the last release published it, the snapshot under `test/app/release-<tag>/` (the tag in its `RELEASE`, renewed at each release as its `README.md` says), built first: a snapshot that fails names its release and is never edited to pass, as the failure means the application interface broke for that release; `scripts/test_app_mk.py` fails if the snapshot is missing or empty, or if the check stops building it |
 | `make app-firmware-check` | a copy at a fixed path under `build/`, refreshed on every run, builds a firmware image for `BOARD`, through the size gate |
 | `make app-header-check`, run by `host-test` | every header in `include/tfw/` compiles as the whole of a translation unit, included twice, against every board under `boards/`, under each flag set an application is built with, read for that board from the builds' own variables: `APP_FW_CFLAGS` (`mk/firmware.mk`) on every board, `APP_HOST_BASE_CFLAGS` (`mk/host.mk`) on `HOST_BOARD`, and on an ESP32 board `ESP_APP_CFLAGS` (`mk/arch/esp32-targets.mk`) with the directories `mk/arch/esp32/main/CMakeLists.txt` adds; machine, code-generation and optimisation flags are dropped so host gcc parses every set (`make app-header-sets BOARD=<b>` prints them); a header that needs another included first fails, and `src/core/app_runner.h` cannot be reached by `core/` or `src/core/` under any set |
-| `make app-header-check-selftest`, in the `security` stage | the gate fails on a planted header that needs `<stddef.h>` from its includer, and names it; and on a planted public header that includes a private header planted under `src/core/`, by each of `core/`, `src/core/` and its bare name, under every set (fw and host on `HOST_BOARD`, fw and esp on `esp32-qemu`), naming the set; the HAL directory stays on the firmware and ESP32 paths by design, so the HAL's headers are reachable there and the plant is outside it |
+| `make app-header-check-selftest`, in the `security` stage | the gate fails on a planted header that needs `<stddef.h>` from its includer, and names it; and on a planted public header that includes a private header planted under `src/core/`, by each of `core/`, `src/core/` and its bare name, under every set (fw and host on `HOST_BOARD`, fw and esp on `esp32-qemu`), naming the set; and on an application that includes a HAL-private header by its bare name (`cm_regs.h`, `hal_early.h`, `hal_esp32.h`), under every set |
 | `make tfwsim`, `make verify-vectors`, the SDK suite | the default image is unchanged on the wire, and the APP_INFO vectors agree in C and Go |
 | `make sdk-test` | `Device.AppInfo` decodes what `tfwsim-app-heartbeat` sends, and the default `tfwsim` answers `TFW_ERR_UNKNOWN_CMD` |
 | `test_app`, `test_app_none`, `test_app_example` (evidence) | a running application's evidence comes back through a copy; a failed, stopped or refused one is never asked; the empty runner supplies none; the example supplies `0xE0..0xFF` |
@@ -390,6 +391,25 @@ name, under `test/unit/` unless a path is given.
 | Builds against a released SDK version | done | the interface first released in `v0.4.0-alpha` (`CHANGELOG.md`); `abi` checked at boot | `make app-sdk-check` (`mk/app.mk`), the example and the example of the last release (`test/app/release-<tag>/`) built from outside the tree and run on tfwsim, in `make integration-test-host` (`IT_GATES` in `mk/stages.mk`); `test_app.c`: `test_a_newer_abi_is_refused` |
 | Board-independent: board as data at build time, any board the framework supports | done | `make firmware APP_DIR=<path> BOARD=<b>` (`APP_FW_OBJS` and `APP_FW_CFLAGS` in `mk/firmware.mk`) on AVR and Cortex-M; on an ESP32 board `make esp32-build APP_DIR=<path>` hands ESP-IDF the application's sources and flags (`ESP_APP_SRCS` and `ESP_APP_CFLAGS` in `mk/arch/esp32-targets.mk`), an object library of its own in `mk/arch/esp32/main/CMakeLists.txt` | `make app-firmware-check` (`mk/app.mk`), which fails unless the image holds one of the application's symbols, in the `build` stage for `BOARD=atmega2560` and `BOARD=mps2-an505` (`mk/stages.mk`), and for `BOARD=esp32p4-poe` by the `esp32-build` rule (`ESP_APP_EXAMPLE` in `mk/arch/esp32-targets.mk`) in CI's ESP32 Build job; `BOARD=esp32-qemu`: `make esp32-qemu-test` builds the example's esp32c3 image and boots it once, `wirecheck -app-name heartbeat` requiring APP_INFO to name it running (`test/integration/esp32/qemu_test.py`); `make app-header-check` against every board |
 | The same firmware, application, board and tier give the same image | done | `$(APP_PREFIX_MAP)` in `APP_FW_CFLAGS` and `-frandom-seed` on each application object, `mk/firmware.mk` | `make reproducible-check APP_DIR=test/app/example BOARD=atmega2560` (`mk/firmware.mk`, through `scripts/repro_build.py --app-dir`), in the `build` stage (`mk/stages.mk`), beside the one without `APP_DIR`; `scripts/test_repro_build.py`: `test_an_application_in_the_tree_is_the_committed_one_in_each_copy`, `test_an_application_outside_the_tree_is_one_directory_for_both` |
+
+### Left on main
+
+Both are corrections of the code to this page (#51):
+
+- **No HAL directory on an application's path** (invariant 6).
+  `APP_FW_CFLAGS` (`mk/firmware.mk`), the ESP32 flags
+  (`mk/arch/esp32-targets.mk`, `mk/arch/esp32/main/CMakeLists.txt`) and the
+  host's give an application a directory with the architecture's
+  `hal_types.h` alone in place of `-I$(HAL_DIR)`. Test: `make
+  app-header-check` probes each HAL-private header by its bare name under each
+  real flag set, and `make app-header-check-selftest` sees a planted one
+  refused.
+- **Two slots where two are built** (the check of `ota_slots`).
+  `mk/firmware.mk` gives `TFW_OTA_SLOTS` the value 2 with `BOOT_AB=1`; no
+  board profile repeats it. Test: `test_sys_store` starts an application that
+  declares `TFW_APP_OTA_AB` on the ATmega2560's store image and refuses one
+  that asks for three; `scripts/test_app_static_check.py` holds the compile
+  check for both values.
 
 ### What is not in this row
 
