@@ -32,10 +32,23 @@
 
 static struct tfw_imx95_model *m;
 
-/* The console's pad request (console_pins.c, its own test): counted here, so
- * the console is seen to ask before it starts. */
+/* The console's clock and pad requests (console_pins.c, tested with
+ * test_imx95_scmi.c and test_imx95_console_pins.c): counted here, so the
+ * console is seen to ask before it starts. */
+static uint32_t clocks, routes_at_clock, lpuart_resets_at_clock, lpuart_baud_at_clock;
+static int32_t clock_rc;
 static uint32_t routes, lpuart_resets_at_route;
 static int32_t route_rc;
+
+int32_t tfw_imx95_console_clock(void);
+int32_t tfw_imx95_console_clock(void)
+{
+    clocks++;
+    routes_at_clock        = routes;
+    lpuart_resets_at_clock = tfw_imx95_model_get()->lpuart.resets;
+    lpuart_baud_at_clock   = tfw_imx95_model_get()->lpuart.baud;
+    return clock_rc;
+}
 
 int32_t tfw_imx95_console_route(void);
 int32_t tfw_imx95_console_route(void)
@@ -47,6 +60,9 @@ int32_t tfw_imx95_console_route(void)
 
 void setUp(void)
 {
+    clocks = 0u;
+    clock_rc = 0;
+    routes_at_clock = lpuart_resets_at_clock = lpuart_baud_at_clock = 0xFFFFFFFFu;
     routes = 0u;
     route_rc = 0;
     lpuart_resets_at_route = 0xFFFFFFFFu;
@@ -125,7 +141,77 @@ static void test_uart_init_refuses_a_baud_it_cannot_make_and_touches_nothing(voi
     TEST_ASSERT_EQUAL_HEX32(0x0F000004u, m->lpuart.baud);       /* reset value */
     TEST_ASSERT_EQUAL_HEX32(0u, m->lpuart.ctrl);
     TEST_ASSERT_EQUAL_HEX32(0u, m->nvic.iser[2]);
+    TEST_ASSERT_EQUAL_UINT32(0u, clocks);
     TEST_ASSERT_EQUAL_UINT32(0u, routes);
+}
+
+/* The clock is asked for once, before the pads, the LPUART's reset and the
+ * first BAUD write. */
+static void test_uart_init_asks_for_the_clock_once_before_the_divisor(void)
+{
+    uart_up();
+    TEST_ASSERT_EQUAL_UINT32(1u, clocks);
+    TEST_ASSERT_EQUAL_UINT32(0u, routes_at_clock);
+    TEST_ASSERT_EQUAL_UINT32(0u, lpuart_resets_at_clock);
+    TEST_ASSERT_EQUAL_HEX32(0x0F000004u, lpuart_baud_at_clock);   /* reset value */
+    TEST_ASSERT_EQUAL_HEX32(0x19000008u, m->lpuart.baud);
+}
+
+/* A refused or failed clock request: the pads are not asked for, and the
+ * console is left off as a failed pad request leaves it. */
+static void test_a_failed_clock_request_leaves_the_console_off(void)
+{
+    static const struct {
+        int32_t      rc;
+        tfw_status_t want;
+    } cases[] = {
+        { TFW_SCMI_DENIED, TFW_ERR_BUSY },
+        { TFW_SCMI_BUSY, TFW_ERR_BUSY },
+        { TFW_SCMI_IN_USE, TFW_ERR_BUSY },
+        { TFW_SCMI_E_TIMEOUT, TFW_ERR_TIMEOUT },
+        { TFW_SCMI_E_CRC, TFW_ERR_CRC },
+        { TFW_SCMI_NOT_FOUND, TFW_ERR_INTERNAL },
+        { TFW_SCMI_E_SHORT, TFW_ERR_INTERNAL },
+        { TFW_SCMI_E_CHANNEL, TFW_ERR_INTERNAL },
+    };
+    uint32_t i;
+
+    for (i = 0u; i < sizeof cases / sizeof cases[0]; i++) {
+        setUp();
+        clock_rc = cases[i].rc;
+        /* A previous image left the console on: TE, RE, RIE, TIE, IRQ 68. */
+        m->lpuart.ctrl  = 0x00AC0000u;
+        m->nvic.iser[2] = 0x00000010u;
+        TEST_ASSERT_EQUAL_MESSAGE(cases[i].want, tfw_hal_uart_init(115200u), "mapped status");
+        m = tfw_imx95_model_get();
+        TEST_ASSERT_EQUAL_UINT32(1u, clocks);
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(0u, routes, "pads not asked for");
+        TEST_ASSERT_EQUAL_UINT32_MESSAGE(0u, m->lpuart.resets, "no LPUART reset");
+        TEST_ASSERT_EQUAL_HEX32_MESSAGE(0u, m->lpuart.ctrl & 0x00AC0000u,
+                                        "TE, RE, RIE and TIE clear");
+        TEST_ASSERT_EQUAL_HEX32_MESSAGE(0u, m->nvic.iser[2] & 0x10u, "interrupt 68 disabled");
+        TEST_ASSERT_EQUAL_HEX32_MESSAGE(0x0F000004u, m->lpuart.baud, "BAUD untouched");
+    }
+}
+
+static void test_a_refused_clock_after_a_good_init_turns_the_console_off(void)
+{
+    static const uint8_t line[] = { 0x7Eu };
+    uint8_t              b      = 0u;
+
+    uart_up();
+    tfw_imx95_model_line_rx(line, sizeof line);
+    tfw_imx95_model_uart_interrupt();
+    clock_rc = TFW_SCMI_DENIED;
+    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, tfw_hal_uart_init(115200u));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1u, routes, "the pads of the first init only");
+    TEST_ASSERT_EQUAL_HEX32(0u, m->lpuart.ctrl & 0x00AC0000u);
+    TEST_ASSERT_EQUAL_HEX32(0u, m->nvic.iser[2] & 0x10u);
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(1u, tfw_hal_uart_tx_try(0x55u), "dropped, not full");
+    TEST_ASSERT_EQUAL_HEX32_MESSAGE(0u, m->lpuart.ctrl & 0x00800000u, "TIE not raised");
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+    TEST_ASSERT_EQUAL_UINT8_MESSAGE(0u, tfw_hal_uart_rx(&b), "rx reads nothing");
 }
 
 /* The pads are asked for once, before the LPUART's reset. */
@@ -249,6 +335,7 @@ static void test_a_refused_baud_after_a_good_init_keeps_the_console(void)
     uart_up();
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_uart_init(0u));
     m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, clocks);
     TEST_ASSERT_EQUAL_UINT32(1u, routes);
     TEST_ASSERT_EQUAL_UINT32(1u, m->lpuart.resets);
     TEST_ASSERT_EQUAL_HEX32(0x19000008u, m->lpuart.baud);
@@ -782,6 +869,9 @@ int main(void)
     RUN_TEST(test_uart_init_resets_before_the_divisor);
     RUN_TEST(test_uart_init_clears_a_latched_overrun);
     RUN_TEST(test_uart_init_refuses_a_baud_it_cannot_make_and_touches_nothing);
+    RUN_TEST(test_uart_init_asks_for_the_clock_once_before_the_divisor);
+    RUN_TEST(test_a_failed_clock_request_leaves_the_console_off);
+    RUN_TEST(test_a_refused_clock_after_a_good_init_turns_the_console_off);
     RUN_TEST(test_uart_init_routes_the_pads_once_before_the_reset);
     RUN_TEST(test_a_failed_pad_request_leaves_the_console_off);
     RUN_TEST(test_a_granted_pad_request_starts_the_console);

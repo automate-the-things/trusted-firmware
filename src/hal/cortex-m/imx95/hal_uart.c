@@ -50,9 +50,10 @@ static volatile uint8_t tx_head, tx_tail;   /* head: main writes. tail: ISR writ
  * stays up. */
 static volatile uint8_t uart_up;
 
-/* tfw_imx95_console_route's result as the HAL's status: the channel's own
- * failures (scmi.h TFW_SCMI_E_*) and the SM's refusals (SCMI statuses). */
-static tfw_status_t route_status(int32_t rc)
+/* The result of a console request (console_pins.h) as the HAL's status: the
+ * channel's own failures (scmi.h TFW_SCMI_E_*) and the SM's refusals (SCMI
+ * statuses). */
+static tfw_status_t request_status(int32_t rc)
 {
     switch (rc) {
     case 0:
@@ -73,6 +74,7 @@ static tfw_status_t route_status(int32_t rc)
 tfw_status_t tfw_hal_uart_init(uint32_t baud)
 {
     uint32_t     reg;
+    int32_t      rc;
     tfw_status_t st;
 
     st = tfw_imx95_lpuart_baud((uint32_t)TFW_IMX95_LPUART_CLK_HZ, baud, &reg);
@@ -80,13 +82,18 @@ tfw_status_t tfw_hal_uart_init(uint32_t baud)
         return st;
     }
     uart_up = 0u;
-    /* The pads first: the SM owns the IOMUX and routes LPUART7 to them only
-     * when asked. The console starts only when both pads were granted; a
-     * refusal or a failed exchange turns the LPUART's transmitter, receiver
-     * and interrupt off (whatever a previous image left on) and the status
-     * comes back, so a refused RX never leaves a TX-only console
-     * (console_pins.h). */
-    st = route_status(tfw_imx95_console_route());
+    /* The clock and the pads first: the SM owns both, enables LPUART7's clock
+     * and routes LPUART7 to its pads only when asked. The console starts only
+     * when the clock and both pads were granted, and the pads are not asked for
+     * without the clock. A refusal or a failed exchange turns the LPUART's
+     * transmitter, receiver and interrupt off (whatever a previous image left
+     * on) and the status comes back, so a refused RX never leaves a TX-only
+     * console (console_pins.h). */
+    rc = tfw_imx95_console_clock();
+    if (rc == 0) {
+        rc = tfw_imx95_console_route();
+    }
+    st = request_status(rc);
     if (st != TFW_OK) {
         tfw_cm_nvic_disable(TFW_IMX95_LPUART7_IRQ);
         TFW_IMX95_LPUART_CTRL &= ~(TFW_IMX95_LPUART_CTRL_TE | TFW_IMX95_LPUART_CTRL_RE |
