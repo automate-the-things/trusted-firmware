@@ -95,7 +95,7 @@ checked against the literal point of a fixed UDS, its ATTEST verified as ES256
 ES256 gate, the wire over Ethernet, and the ATTEST refusal. Both check layer 0's
 gate and refuse tampered and mis-sealed images and manifests; the C3 run also
 boots the `PROVISION=1` image on a part with no UDS
-(`mk/arch/esp32-targets.mk:156`–`162`). Only the C3 row keeps `ESP_APP_EXAMPLE`,
+(`mk/arch/esp32-targets.mk:128`–`132`). Only the C3 row keeps `ESP_APP_EXAMPLE`,
 so its `app-firmware-check` links the example application into
 `esp32-qemu-esp32c3-hmac-p256-app-heartbeat`, and the C3 run boots that image
 once and runs `wirecheck -app-name heartbeat`: `APP_INFO` must name the
