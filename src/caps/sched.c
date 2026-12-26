@@ -189,21 +189,22 @@ tfw_status_t tfw_sched_cmd_cancel(tfw_reader_t *r, tfw_writer_t *w)
 tfw_status_t tfw_sched_cmd_query(tfw_reader_t *r, tfw_writer_t *w)
 {
     tfw_pin_t               pin = tfw_read_u8(r);
-    const tfw_sched_slot_t *s   = slot_for(pin);
-    tfw_ms_t                now = tfw_hal_millis();
+    const tfw_sched_slot_t *s    = slot_for(pin);
+    uint8_t                 held = 0u;
+    tfw_ms_t                left = 0u;
 
-    if (!s) {
-        tfw_write_u8(w, 0u);     /* not active */
-        tfw_write_u8(w, 0u);
-        tfw_write_u32(w, 0u);
-        return TFW_OK;
+    if (s) {
+        held = (uint8_t)((s->flags & SLOT_FINAL_LEVEL) ? 0u : 1u);
+        /* Clamped at zero: a deadline already passed but not yet swept would
+         * otherwise report a remaining time of four billion milliseconds. */
+        left = s->deadline - tfw_hal_millis();
+        if ((int32_t)left < 0) {
+            left = 0u;
+        }
     }
-    tfw_write_u8(w, 1u);
-    tfw_write_u8(w, (uint8_t)((s->flags & SLOT_FINAL_LEVEL) ? 0u : 1u));  /* held level */
-    /* Clamped at zero: a deadline already passed but not yet swept would
-     * otherwise report a remaining time of four billion milliseconds. */
-    tfw_write_u32(w, (tfw_ms_t)((int32_t)(s->deadline - now) > 0
-                              ? (s->deadline - now) : 0u));
+    tfw_write_u8(w, (uint8_t)(s != 0));
+    tfw_write_u8(w, held);
+    tfw_write_u32(w, left);
     return TFW_OK;
 }
 
