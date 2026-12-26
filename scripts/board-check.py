@@ -24,6 +24,7 @@ naming the board and the fact, when
   - a profile with a budget names no part in PARTS, its totals are not that
     part's, a budget exceeds its total, or the geometry the profile and
     board_profile.h both state disagree;
+  - a board with a boot section states no BOARD_TIERS;
   - a part with no boot section carries a tier other than none, states boot
     geometry, or has a BOOT_SUPPORTED row in mk/boot.mk;
   - a pin table names a port, bit, ADC channel or PWM unit the part does not
@@ -164,6 +165,17 @@ def read_mk(path):
         if m and m.group(1) not in out:
             out[m.group(1)] = m.group(2)
     return out
+
+
+def board_tiers(path):
+    """Every tier a profile.mk lists in BOARD_TIERS, a += line and a
+    continued line included: [] when it states none."""
+    tiers = []
+    for line in read(path).replace("\\\n", " ").splitlines():
+        m = re.match(r"^\s*BOARD_TIERS\s*(?::=|\?=|\+=|=)(.*)$", line.split("#", 1)[0])
+        if m:
+            tiers.extend(m.group(1).split())
+    return tiers
 
 
 def strip_c_comments(text):
@@ -428,6 +440,11 @@ def check_board(root, board, ranges, errors):
     if hwmodel is not None and not 1 <= hwmodel <= 0xFFFF:
         fail("TFW_HWMODEL_BOARD %d is not a go-xkms board number (1-65535; 0 is reserved)" % hwmodel)
         hwmodel = None
+
+    part = PARTS.get(mk.get("MCU", mk.get("QEMU_MACHINE")), {})
+    tiers = board_tiers(os.path.join(bdir, "profile.mk"))
+    if not tiers and ("BOOT_SECTION" in mk or part.get("boot")):
+        fail("a boot section, but profile.mk states no BOARD_TIERS")
 
     check_budgets(board, mk, defs, value, fail)
     check_pins(board, arch, bdir, defs, value, fail)

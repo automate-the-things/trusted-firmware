@@ -89,6 +89,7 @@ BOOT_SECTION   := 4096
 BOOT_BASE      := 0x7000
 BOOT_BUDGET    := 4096
 RAM_END        := 0x08FF
+BOARD_TIERS    := soft atecc608a
 """
 
 ALPHA_H = """#ifndef TFW_BOARD_ALPHA_H
@@ -461,6 +462,32 @@ class TestBudgets(FixtureTree):
         for line in ("FLASH_BUDGET   := 16384\n", "RAM_BUDGET     := 1024\n", "MCU            := atmega328p\n"):
             self.edit("boards/alpha/profile.mk", line, "")
         self.assertEqual([], bc.check(self.root))
+
+
+class TestTiers(FixtureTree):
+    LINE = "BOARD_TIERS    := soft atecc608a\n"
+    NONE_STATED = "boards/alpha: a boot section, but profile.mk states no BOARD_TIERS"
+
+    def test_a_boot_section_board_states_its_tiers(self):
+        self.edit("boards/alpha/profile.mk", self.LINE, "# BOARD_TIERS := soft\n")
+        self.assertEqual([self.NONE_STATED], bc.check(self.root))
+
+    def test_an_empty_list_states_none(self):
+        self.edit("boards/alpha/profile.mk", self.LINE, "BOARD_TIERS :=\n")
+        self.assertFails(self.NONE_STATED)
+
+    def test_the_part_alone_says_there_is_a_boot_section(self):
+        # The FRDM-IMX95's M7 has key tiers and no BOOT_SECTION of its own.
+        self.edit("boards/alpha/profile.mk", self.LINE, "")
+        self.edit("boards/alpha/profile.mk", "BOOT_SECTION   := 4096\n", "")
+        self.assertFails(self.NONE_STATED)
+
+    def test_boot_geometry_alone_says_there_is_a_boot_section(self):
+        # A board with no budget need not name a part.
+        for line in (self.LINE, "FLASH_BUDGET   := 16384\n", "RAM_BUDGET     := 1024\n",
+                     "MCU            := atmega328p\n"):
+            self.edit("boards/alpha/profile.mk", line, "")
+        self.assertFails(self.NONE_STATED)
 
 
 class TestPins(FixtureTree):

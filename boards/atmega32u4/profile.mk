@@ -16,6 +16,9 @@ RAM_BUDGET     := 1280
 FLASH_TOTAL    := 32768
 RAM_TOTAL      := 2560
 
+# The crypto tiers this board can carry: the soft root and the ATECC608A.
+BOARD_TIERS    := soft atecc608a
+
 # Tfw-boot's geometry.
 BOOT_SECTION   := 4096
 BOOT_BASE      := 0x7000
