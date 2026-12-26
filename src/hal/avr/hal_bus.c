@@ -284,31 +284,24 @@ tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
     return TFW_OK;
 }
 
-/* One bit slot. A read is a write of 1 with the line sampled 15 us in, so one
- * function gives the three slots of the protocol: 6 us low and 64 us released
- * for a 1 and for a read, 60 us low and 10 us released for a 0. */
-static uint8_t ow_slot(const tfw_pinref_t *p, uint8_t bit)
-{
-    uint8_t v;
-    ow_low(p);
-    if (!bit) { _delay_us(54); }
-    _delay_us(6);
-    ow_release(p);
-    _delay_us(9);
-    v = ow_level(p);
-    if (bit) { _delay_us(54); }
-    _delay_us(1);
-    return v;
-}
-
-/* Eight slots, LSB first: each sends the low bit of v and takes the level
- * sampled in at the top. */
-static uint8_t ow_byte(const tfw_pinref_t *p, uint8_t v)
+/* Eight slots, LSB first: each sends the low bit of v and, for a read, takes
+ * the level sampled 15 us in at the top. A read sends 1s, so one loop gives the
+ * three slots of the protocol: 6 us low and 64 us released for a 1 and for a
+ * read, 60 us low and 10 us released for a 0. A write never samples. */
+static uint8_t ow_byte(const tfw_pinref_t *p, uint8_t v, uint8_t read)
 {
     for (uint8_t b = 0u; b < 8u; b++) {
-        uint8_t in = ow_slot(p, (uint8_t)(v & 1u));
+        uint8_t bit = (uint8_t)(v & 1u);
+
         v = (uint8_t)(v >> 1);
-        if (in) { v |= 0x80u; }
+        ow_low(p);
+        if (!bit) { _delay_us(54); }
+        _delay_us(6);
+        ow_release(p);
+        _delay_us(9);
+        if (read && ow_level(p)) { v |= 0x80u; }
+        if (bit) { _delay_us(54); }
+        _delay_us(1);
     }
     return v;
 }
@@ -316,7 +309,7 @@ static uint8_t ow_byte(const tfw_pinref_t *p, uint8_t v)
 tfw_status_t tfw_hal_ow_write(const tfw_pinref_t *p, const uint8_t *buf, uint8_t len)
 {
     for (uint8_t i = 0u; i < len; i++) {
-        (void)ow_byte(p, buf[i]);
+        (void)ow_byte(p, buf[i], 0u);
     }
     return TFW_OK;
 }
@@ -324,7 +317,7 @@ tfw_status_t tfw_hal_ow_write(const tfw_pinref_t *p, const uint8_t *buf, uint8_t
 tfw_status_t tfw_hal_ow_read(const tfw_pinref_t *p, uint8_t *buf, uint8_t len)
 {
     for (uint8_t i = 0u; i < len; i++) {
-        buf[i] = ow_byte(p, 0xFFu);
+        buf[i] = ow_byte(p, 0xFFu, 1u);
     }
     return TFW_OK;
 }
