@@ -61,6 +61,11 @@ compiler, and fails when any of these is false:
   never with `TFW_PWM_RSVD`.
 - A pin with no port is not `TFW_PIN_DIGITAL`, and every pin is digital or ADC.
 - Every `TFW_*_PIN` define in the profile is below `TFW_PIN_COUNT`.
+- The code of `src/core`, `src/caps` and `src/proto` names no directory under
+  `boards/`, in a string or as part of an identifier. Comments are not read.
+  Names of parts and board ids are not checked: a part's port lives under
+  `src/hal/`, and a gate may hold itself to one board id
+  (`src/core/ota_gate_imx95.c`).
 
 A failure names the board and the value. A value that fails is wrong in the
 board or missing from the registry; it is never fixed by editing the check.
@@ -74,7 +79,7 @@ The `boards` row of [SPEC.md](../SPEC.md), requirement by requirement, on
 | Requirement | Status | Implemented at | Pinned by |
 |---|---|---|---|
 | A board is data: a profile, pin tables and build budgets | shipped | `boards/<board>/{board_profile.h,board.c,profile.mk}`; rules in `adding-a-board.md` | `make scripts-test` (`test_board_check.py`, `TestRepository`); `make board-sweep`, each board's descriptor test against its own profile |
-| Adding a board touches nothing under `src/` unless the part lacks a peripheral | unpinned | `src/core/board_lookup.c` reads the tables and names no board | nothing yet: the check of board names under "Open" (#1719) |
+| Adding a board touches nothing under `src/` unless the part lacks a peripheral | shipped | `src/core/board_lookup.c` reads the tables; the shared sources name no board, checked by `scripts/board-check.py` | `test_board_check.py` `TestSharedSources` and `TestRepository` |
 | ATmega328P, ATmega2560, ATmega32U4 and ATtiny85 are registered | shipped | `board-id-registry.md` ids 0x01–0x04; `sdk/go/boardid.go` | `test_board_check.py` `TestRepository`; `sdk/go/boardid_test.go` `TestBoardIDsAreThePublishedValues` |
 | Each board names the crypto tiers it can carry | shipped | `BOARD_TIERS` in `profile.mk`; atmega328p states `atecc608a` (`CRYPTO ?= atecc608a`) and refuses `soft` and `auto` (`BOARD_REFUSED_TIERS`); no board with a boot section leaves it to `mk/firmware.mk`'s default | `test_board_check.py` `TestTiers` and `TestRepository`; `make firmware-matrix`, every board at every tier (CI only: it needs avr-gcc) |
 | A part with no boot section reports the none tier | shipped | `boards/attiny85/profile.mk` (`BOARD_TIERS := none`, `CRYPTO ?= none`); `src/crypto/none/provider.c` answers `TFW_CRYPTO_NONE` | `test_crypto_none.c` `test_reports_the_unattested_tier`; `test_board_check.py` `test_no_boot_part_with_a_soft_tier_fails`, `test_no_boot_part_takes_no_default_tiers` |
@@ -95,12 +100,6 @@ The `boards` row of [SPEC.md](../SPEC.md), requirement by requirement, on
 
 The checks and the goal the row still lacks (#1719):
 
-- **No board name in the shared sources.** `scripts/board-check.py` fails when
-  the name of a directory under `boards/` stands in the code of `src/core`,
-  `src/caps` or `src/proto`. Comments are not read. Names of parts and board
-  ids are not checked: a part's port lives under `src/hal/`, and a gate may
-  hold itself to one board id (`src/core/ota_gate_imx95.c`). Test: a planted
-  name fails, the same name in a comment passes.
 - **OPTIGA is a measurement.** `scripts/board-check.py` fails for a board that
   lists `optiga` in `BOARD_TIERS`; it stays in `BOARD_ROWS` until row
   `optiga-trust-m` names a board. Test: a fixture with it.

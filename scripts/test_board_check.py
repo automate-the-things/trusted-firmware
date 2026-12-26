@@ -177,6 +177,9 @@ class FixtureTree(unittest.TestCase):
             "boards/tiny/board.c": TINY_C,
             "test/unit/test_board_alpha.c": "",
             "test/unit/test_board_tiny.c": "",
+            "src/core/main.c": "int main(void)\n{\n    return 0;\n}\n",
+            "src/caps/caps.h": "",
+            "src/proto/commands.def": "",
         }
         for rel, text in files.items():
             self.write(rel, text)
@@ -488,6 +491,40 @@ class TestTiers(FixtureTree):
                      "MCU            := atmega328p\n"):
             self.edit("boards/alpha/profile.mk", line, "")
         self.assertFails(self.NONE_STATED)
+
+
+class TestSharedSources(FixtureTree):
+    """src/core, src/caps and src/proto name no board."""
+
+    def test_a_board_name_in_code_fails(self):
+        for rel in ("src/core/main.c", "src/caps/caps.h", "src/proto/commands.def", "src/core/sub/x.c"):
+            with self.subTest(rel=rel):
+                self.write(rel, '/* one\n * two */\nconst char *b = "tiny";\n')
+                self.assertEqual(["%s:3: names the board tiny: a board is data, under boards/" % rel],
+                                 bc.check(self.root))
+                self.write(rel, "")
+
+    def test_a_board_name_in_a_comment_passes(self):
+        self.write("src/core/main.c", "/* the tiny board\n * and tiny */\nint a; // tiny\nint b; /* alpha */\n")
+        self.assertEqual([], bc.check(self.root))
+
+    def test_a_comment_marker_in_a_string_hides_nothing(self):
+        self.write("src/core/main.c", 'f("http://x", \'"\', "/*", tiny_pins); /* alpha */\n')
+        self.assertFails("src/core/main.c:1: names the board tiny")
+
+    def test_an_identifier_names_a_hyphenated_board(self):
+        errors = []
+        self.write("src/core/main.c", "int pico_2w_pins, pico2w;\n")
+        bc.check_shared_sources(self.root, ["pico-2w"], errors)
+        self.assertEqual(["src/core/main.c:1: names the board pico_2w: a board is data, under boards/"], errors)
+
+    def test_part_of_a_word_and_a_part_macro_pass(self):
+        self.write("src/core/main.c", "#ifdef __AVR_TINY__\nint alphabet, destiny;\n#endif\n")
+        self.assertEqual([], bc.check(self.root))
+
+    def test_a_missing_shared_directory_fails(self):
+        shutil.rmtree(self.path("src/proto"))
+        self.assertFails("src/proto is not a directory")
 
 
 class TestPins(FixtureTree):

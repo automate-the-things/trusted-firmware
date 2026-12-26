@@ -29,7 +29,9 @@ naming the board and the fact, when
     geometry, or has a BOOT_SUPPORTED row in mk/boot.mk;
   - a pin table names a port, bit, ADC channel or PWM unit the part does not
     have, two pins share one, a table's row count is not its declared count,
-    or a pin-number define in board_profile.h is past the last pin.
+    or a pin-number define in board_profile.h is past the last pin;
+  - the code of src/core, src/caps or src/proto, comments apart, names a
+    directory of boards/.
 
 It changes nothing. A failure is a wrong value or a missing row, not a check to
 relax: report the value, and fix it where it is defined.
@@ -148,6 +150,9 @@ REGISTRY = os.path.join("docs", "boards", "board-id-registry.md")
 GO_MIRROR = os.path.join("sdk", "go", "boardid.go")
 BOOT_MK = os.path.join("mk", "boot.mk")
 
+# The code every board shares. A part's port is under src/hal/.
+SHARED_SOURCES = tuple(os.path.join("src", d) for d in ("core", "caps", "proto"))
+
 BOOT_GEOMETRY = ("BOOT_SECTION", "BOOT_BASE", "BOOT_BUDGET", "RAM_END")
 
 
@@ -178,9 +183,14 @@ def board_tiers(path):
     return tiers
 
 
+# A comment, or a literal: the literal is matched so that a comment marker
+# inside a string ("https://...") does not hide the code after it.
+C_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*|(\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')", re.S)
+
+
 def strip_c_comments(text):
-    text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
-    return re.sub(r"//[^\n]*", "", text)
+    """`text` with each comment replaced by its line breaks, or a space."""
+    return C_COMMENT.sub(lambda m: m.group(1) or "\n" * m.group(0).count("\n") or " ", text)
 
 
 def read_defines(path):
@@ -605,6 +615,29 @@ def check_pins(board, arch, bdir, defs, value, fail):
                 fail("%s is pin %d, but TFW_PIN_COUNT is %d" % (name, n, pin_count))
 
 
+def check_shared_sources(root, boards, errors):
+    """No board's name in the code every board shares (SHARED_SOURCES).
+
+    A name counts as a whole word, its hyphens also as underscores, so an
+    identifier or a string that names the board is found. Case is kept:
+    __AVR_ATmega328P__ is the part, not the board."""
+    names = "|".join(re.escape(b).replace(r"\-", "[-_]") for b in sorted(boards, key=len, reverse=True))
+    word = re.compile(r"(?<![A-Za-z0-9])(?:%s)(?![A-Za-z0-9])" % names)
+    for top in SHARED_SOURCES:
+        if not os.path.isdir(os.path.join(root, top)):
+            errors.append("%s is not a directory: SHARED_SOURCES names the code every board shares" % top)
+        for d, dirs, files in os.walk(os.path.join(root, top)):
+            dirs.sort()
+            for f in sorted(files):
+                if not f.endswith((".c", ".h", ".def")):
+                    continue
+                path = os.path.join(d, f)
+                for n, line in enumerate(strip_c_comments(read(path)).split("\n"), 1):
+                    for m in word.finditer(line):
+                        errors.append("%s:%d: names the board %s: a board is data, under boards/"
+                                      % (os.path.relpath(path, root), n, m.group(0)))
+
+
 def check(root):
     """Every failure under `root`, one line each; empty when the boards are right."""
     errors = []
@@ -632,6 +665,8 @@ def check(root):
                           % (board, board_id, claimed[board_id]))
         else:
             claimed[board_id] = board
+
+    check_shared_sources(root, boards, errors)
 
     for label, rows in ((REGISTRY, registry), (GO_MIRROR, go_rows)):
         by_id, by_dir = {}, {}
