@@ -85,21 +85,40 @@ tfw_status_t tfw_hal_i2c_init(uint32_t hz)
     return TFW_OK;
 }
 
-static tfw_status_t twi_start(uint8_t addr_rw)
+/* Start one bus step and wait for it to end. */
+static tfw_status_t twi_step(uint8_t ctl)
 {
-    TWCR = (uint8_t)(_BV(TWINT) | _BV(TWSTA) | _BV(TWEN));
-    if (!twi_wait()) { return TFW_ERR_TIMEOUT; }
-    TWDR = addr_rw;
-    TWCR = (uint8_t)(_BV(TWINT) | _BV(TWEN));
-    if (!twi_wait()) { return TFW_ERR_TIMEOUT; }
-    /* 0x18 = address+W acked, 0x40 = address+R acked. Anything else means no
-     * device answered, which is a NACK and not a timeout -- the distinction
-     * tells a host "nothing there" rather than "the bus is broken". */
-    if ((TWSR & 0xF8u) != 0x18u && (TWSR & 0xF8u) != 0x40u) {
-        TWCR = (uint8_t)(_BV(TWINT) | _BV(TWSTO) | _BV(TWEN));
-        return TFW_ERR_NACK;
+    TWCR = (uint8_t)(_BV(TWINT) | _BV(TWEN) | ctl);
+    return twi_wait() ? TFW_OK : TFW_ERR_TIMEOUT;
+}
+
+static void twi_stop(void)
+{
+    TWCR = (uint8_t)(_BV(TWINT) | _BV(TWSTO) | _BV(TWEN));
+}
+
+/* Send one byte. Any status but `acked` means no device answered, which is a
+ * NACK and not a timeout -- the distinction tells a host "nothing there" rather
+ * than "the bus is broken". */
+static tfw_status_t twi_send(uint8_t byte, uint8_t acked)
+{
+    tfw_status_t st;
+
+    TWDR = byte;
+    st = twi_step(0u);
+    if (st == TFW_OK && (TWSR & 0xF8u) != acked) {
+        twi_stop();
+        st = TFW_ERR_NACK;
     }
-    return TFW_OK;
+    return st;
+}
+
+/* 0x18 = address+W acked, 0x40 = address+R acked, 0x28 = data acked. */
+static tfw_status_t twi_start(uint8_t addr_rw, uint8_t acked)
+{
+    tfw_status_t st = twi_step((uint8_t)_BV(TWSTA));
+
+    return (st == TFW_OK) ? twi_send(addr_rw, acked) : st;
 }
 
 tfw_status_t tfw_hal_i2c_xfer(uint8_t addr7, const uint8_t *wr, uint8_t wlen,
@@ -109,31 +128,24 @@ tfw_status_t tfw_hal_i2c_xfer(uint8_t addr7, const uint8_t *wr, uint8_t wlen,
     uint8_t     i;
 
     if (wlen) {
-        st = twi_start((uint8_t)(addr7 << 1));
-        if (st != TFW_OK) { return st; }
-        for (i = 0u; i < wlen; i++) {
-            TWDR = wr[i];
-            TWCR = (uint8_t)(_BV(TWINT) | _BV(TWEN));
-            if (!twi_wait()) { return TFW_ERR_TIMEOUT; }
-            if ((TWSR & 0xF8u) != 0x28u) {
-                TWCR = (uint8_t)(_BV(TWINT) | _BV(TWSTO) | _BV(TWEN));
-                return TFW_ERR_NACK;
-            }
+        st = twi_start((uint8_t)(addr7 << 1), 0x18u);
+        for (i = 0u; st == TFW_OK && i < wlen; i++) {
+            st = twi_send(wr[i], 0x28u);
         }
+        if (st != TFW_OK) { return st; }
     }
     if (rlen) {
-        st = twi_start((uint8_t)((addr7 << 1) | 1u));
+        st = twi_start((uint8_t)((addr7 << 1) | 1u), 0x40u);
         if (st != TFW_OK) { return st; }
         for (i = 0u; i < rlen; i++) {
             /* ACK every byte but the last: the final NACK is how the slave is
              * told to stop driving the bus. */
-            TWCR = (uint8_t)(_BV(TWINT) | _BV(TWEN) |
-                             ((i + 1u < rlen) ? _BV(TWEA) : 0u));
-            if (!twi_wait()) { return TFW_ERR_TIMEOUT; }
+            st = twi_step((i + 1u < rlen) ? (uint8_t)_BV(TWEA) : 0u);
+            if (st != TFW_OK) { return st; }
             rd[i] = TWDR;
         }
     }
-    TWCR = (uint8_t)(_BV(TWINT) | _BV(TWSTO) | _BV(TWEN));
+    twi_stop();
     return TFW_OK;
 }
 
