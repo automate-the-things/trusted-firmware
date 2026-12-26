@@ -40,6 +40,8 @@
 
 static avr_t *avr;
 
+#define F_CPU_HZ 16000000u
+
 #define RXCAP 4096
 static uint8_t  from_device[RXCAP];
 static unsigned from_device_n;
@@ -232,6 +234,44 @@ static int exchange(uint8_t seq, uint8_t cmd, const uint8_t *pay, uint8_t plen,
     return find_response(seq, status, out, outlen);
 }
 
+/* The millisecond count that opens a SYS_INFO reply. */
+static uint32_t uptime_ms(const uint8_t *out)
+{
+    return (uint32_t)out[0] | ((uint32_t)out[1] << 8)
+         | ((uint32_t)out[2] << 16) | ((uint32_t)out[3] << 24);
+}
+
+/* Waits exactly one simulated second of AVR clock, not an instruction count,
+ * then asks SYS_INFO for the uptime. avr->cycle is the counter simavr
+ * increments per instruction from the part's own timing table; the former
+ * run_cycles(16000000) counted calls to avr_run() instead, which execute one
+ * instruction each at 1.436 cycles apiece for this firmware (measured): "one
+ * simulated second" was actually ~1.44. */
+static int uptime_a_second_later(uint8_t seq, uint32_t *ms)
+{
+    uint8_t status, out[64], outlen;
+
+    run_until_cycle(avr->cycle + F_CPU_HZ);
+    if (!exchange(seq, TFW_CMD_SYS_INFO, NULL, 0, &status, out, &outlen) || status != TFW_OK) {
+        return 0;
+    }
+    *ms = uptime_ms(out);
+    return 1;
+}
+
+/* The bound is derived from the wait above rather than guessed. The wait
+ * guarantees at least 1 000 ms of tick-ISR time elapsed (16 MHz / 16 000
+ * cycles-per-tick), less at most one tick's phase slip against where t1
+ * happened to land -- hence the 990 floor. The ceiling adds the second
+ * exchange() itself, which is not free: send() paces six wire bytes at 20 000
+ * instructions apiece plus a 400 000-instruction settle, 520 000 instructions
+ * that cost at most a handful of cycles each, i.e. well under 200 ms even at a
+ * pessimistic 5 cycles/instr. */
+static int tick_is_1khz(uint32_t t1, uint32_t t2)
+{
+    return t2 - t1 >= 990u && t2 - t1 <= 1200u;
+}
+
 int main(int argc, char **argv)
 {
     elf_firmware_t f;
@@ -247,7 +287,7 @@ int main(int argc, char **argv)
      * match the -DF_CPU the firmware was built with, or every baud divisor and
      * timer reload in the image is computed against a different clock than the
      * one it runs on. */
-    f.frequency = 16000000;
+    f.frequency = F_CPU_HZ;
     strcpy(f.mmcu, "atmega328p");
 
     avr = avr_make_mcu_by_name(f.mmcu);
@@ -295,8 +335,7 @@ int main(int argc, char **argv)
     /* SYS_INFO proves the TIMER0 tick interrupt is actually firing -- something
      * no host test can show, because on the host millis() is a variable. */
     {
-        uint32_t           t1, t2;
-        avr_cycle_count_t  before;
+        uint32_t t1, t2 = 0u;
         int ok = exchange(0x23, TFW_CMD_SYS_INFO, NULL, 0, &status, out, &outlen);
         check(ok && status == TFW_OK, "SYS_INFO answers");
         /* #12: the reply is 15 bytes. err_crc and err_format (bytes 7..10)
@@ -319,32 +358,10 @@ int main(int argc, char **argv)
                   && ram16 == ((ram32 > 0xFFFFu) ? 0xFFFFu : ram32),
                   "the u16 free_ram is the u32 saturated at 0xFFFF");
         }
-        t1 = (uint32_t)out[0] | ((uint32_t)out[1] << 8)
-           | ((uint32_t)out[2] << 16) | ((uint32_t)out[3] << 24);
-
-        /* Exactly one simulated second of AVR clock, not an instruction
-         * count. f.frequency above is 16 MHz, so 16 000 000 is one second of
-         * avr->cycle -- the counter simavr increments per instruction from
-         * the part's own timing table. The former run_cycles(16000000) counted
-         * calls to avr_run() instead, which execute one instruction each at
-         * 1.436 cycles apiece for this firmware (measured): "one simulated
-         * second" was actually ~1.44. */
-        before = avr->cycle;
-        run_until_cycle(before + 16000000u);
-
-        ok = exchange(0x24, TFW_CMD_SYS_INFO, NULL, 0, &status, out, &outlen);
-        t2 = (uint32_t)out[0] | ((uint32_t)out[1] << 8)
-           | ((uint32_t)out[2] << 16) | ((uint32_t)out[3] << 24);
+        t1 = uptime_ms(out);
+        ok = uptime_a_second_later(0x24, &t2);
         check(ok && t2 > t1, "the millisecond tick ISR is running");
-        /* The bound is derived from the wait above rather than guessed. The
-         * wait guarantees at least 1 000 ms of tick-ISR time elapsed (16 MHz /
-         * 16 000 cycles-per-tick), less at most one tick's phase slip against
-         * where t1 happened to land -- hence the 990 floor. The ceiling adds
-         * the second exchange() itself, which is not free: send() paces six
-         * wire bytes at 20 000 instructions apiece plus a 400 000-instruction
-         * settle, 520 000 instructions that cost at most a handful of cycles
-         * each, i.e. well under 200 ms even at a pessimistic 5 cycles/instr. */
-        check(t2 - t1 >= 990 && t2 - t1 <= 1200,
+        check(ok && tick_is_1khz(t1, t2),
               "the tick rate is 1 kHz to a bound derived from the simulated clock");
     }
 
@@ -442,6 +459,36 @@ int main(int argc, char **argv)
         check(ok && avr->data[R_TWBR] == 15u,
               "I2C_CONFIG rounds the divisor so the real clock never exceeds the request");
 #undef R_TWBR
+    }
+
+    /* PWM_WRITE must start its timer's clock, or the pin never carries the duty
+     * (#1712). The registers are read and not the pin: no simavr release runs
+     * phase-correct 8-bit mode, so the simulated pin shows neither rate nor
+     * duty. */
+    {
+#define R_TCCR1A 0x80u
+#define R_TCCR1B 0x81u
+#define R_OCR1AL 0x88u
+#define R_OCR1AH 0x89u
+        const uint8_t pwm[2] = { 9u, 64u };
+        uint32_t      t1, t2 = 0u;
+
+        int ok = exchange(0x31, TFW_CMD_PWM_WRITE, pwm, 2, &status, out, &outlen);
+        check(ok && status == TFW_OK, "PWM_WRITE accepted on pin 9");
+        check(ok && avr->data[R_TCCR1A] == 0x81u      /* COM1A1 | WGM10 */
+                 && avr->data[R_TCCR1B] == 0x03u      /* CS11 | CS10 */
+                 && avr->data[R_OCR1AL] == 64u && avr->data[R_OCR1AH] == 0u,
+              "PWM_WRITE on pin 9 runs Timer1 at clk/64 in phase-correct 8-bit mode with the duty asked");
+#undef R_TCCR1A
+#undef R_TCCR1B
+#undef R_OCR1AL
+#undef R_OCR1AH
+
+        /* The PWM clock is Timer1's: Timer0 keeps the system tick. */
+        ok = exchange(0x32, TFW_CMD_SYS_INFO, NULL, 0, &status, out, &outlen);
+        t1 = uptime_ms(out);
+        ok = ok && status == TFW_OK && uptime_a_second_later(0x33, &t2);
+        check(ok && tick_is_1khz(t1, t2), "the tick rate is still 1 kHz after PWM_WRITE");
     }
 
     printf("%s: %d failure(s)\n", failures ? "FAIL" : "PASS", failures);
