@@ -100,7 +100,9 @@ NO_TONE    req  (pin ignored if present)                      resp  (none)
 ```
 
 `duty=0` disconnects the pin from its compare unit rather than driving it
-low. `TONE` is refused on every pin except the board's single `TFW_TONE_PIN`.
+low. A `PWM_WRITE` with a duty above 0 makes the pin an output; one the HAL
+refuses leaves the pin's mode as it was. `TONE` is refused on every pin except
+the board's single `TFW_TONE_PIN`.
 
 On the ATmega328P and ATmega2560 the tone and two of the PWM pins share Timer2,
 and the first to take it keeps it:

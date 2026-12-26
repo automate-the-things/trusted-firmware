@@ -52,9 +52,13 @@ Go SDK (`sdk/go/commands.go`) mirrors this 1:1 as `(*Device)` methods —
   holding it low through the timer, which would silently break
   `DIGITAL_WRITE` on that pin afterwards.
 - **On the AVR boards `PWM_WRITE` starts its timer's clock**, at clk/64 in
-  phase-correct 8-bit mode, so the rate is F_CPU / (64 x 510), about 490 Hz at
-  16 MHz. The clock keeps running after duty zero. Timer0, the system tick's,
-  drives no PWM pin and is not written.
+  phase-correct 8-bit mode. From those registers the rate is F_CPU / (64 x 510),
+  490 Hz at 16 MHz by calculation; no test times the pin. The clock keeps
+  running after duty zero. Timer0, the system tick's, drives no PWM pin and is
+  not written.
+- **A `PWM_WRITE` with a duty above 0 that the HAL refuses leaves the pin's mode
+  as it was.** The HAL is asked before the pin is made an output, so an input
+  is still an input after the error.
 - **Timer2 on the ATmega328P and ATmega2560 is first come between PWM and
   tone.** `TONE` answers `TFW_ERR_BUSY` while either Timer2 pin is under PWM,
   and `PWM_WRITE` with a duty above 0 on either Timer2 pin answers
@@ -144,7 +148,9 @@ A HAL error is returned as the HAL gave it, with no reply bytes. `TIMER_SET`
 that cannot drive its pin arms nothing, and a re-arm that cannot keeps the
 running timer's deadline. `TIMER_CANCEL` with `apply_final` that cannot drive
 the final level returns that error and leaves the timer armed, so the pin
-still reverts at its deadline (`test/unit/test_caps_faults.c`).
+still reverts at its deadline (`test/unit/test_caps_faults.c`). `PWM_WRITE`
+that connected the compare unit but cannot make its pin an output returns that
+error with the unit disconnected (`test/unit/test_caps_mutate.c`).
 
 ## Configuration
 
@@ -179,7 +185,7 @@ the file that meets it and the host test that holds it.
 | GPIO as wire commands | met | `src/caps/gpio.c` | `test_gpio.c` `test_writing_a_pin_sets_the_right_bit_of_the_right_port`, `test_the_uart_pins_cannot_be_driven` |
 | the pin scheduler as wire commands | met | `src/caps/sched.c` | `test_sched.c` `test_a_deadline_across_the_millisecond_wrap_is_honoured`, `test_a_reserved_pin_cannot_be_scheduled` |
 | analog read | met | `src/caps/analog.c` | `test_analog.c` `test_reading_an_analog_pin_uses_the_right_channel` |
-| PWM | met | `src/caps/pwm.c` | `test_pwm.c` `test_a_duty_of_zero_disconnects_rather_than_holding_low` |
+| PWM | met | `src/caps/pwm.c` | `test_pwm.c` `test_a_duty_of_zero_disconnects_rather_than_holding_low`, `test_a_pwm_write_the_hal_refuses_leaves_the_pin_mode` |
 | tone | met | `src/caps/tone.c` | `test_pwm.c` `test_tone_starts_and_stops` |
 | pulse | met | `src/caps/pulse.c` | `test_pulse.c` `test_pulse_in_returns_the_measured_width`, `test_capture_returns_the_intervals_a_host_turns_into_bits` |
 | EEPROM | met | `src/caps/storage.c` | `test_storage.c` `test_a_round_trip_through_the_user_area` |
@@ -221,8 +227,10 @@ exercised with zero hardware. See `../host-sdk/architecture.md`.
 ATmega328P emulator, which models `ADEN` and `SPE` where the mock cannot: it
 feeds `ADC_IRQ_OUT_TRIGGER` a voltage so `ANALOG_READ` converts something
 real, and answers `SPI_IRQ_OUTPUT` with a fixed byte so `SPI_XFER` has
-something to read back. Every exchange is bounded by a fixed cycle count, so
-a regression that hangs the bus FAILS the suite rather than blocking it.
+something to read back. After `PWM_WRITE` it reads the Timer1 registers and not
+the pin, because no simavr release runs phase-correct 8-bit mode. Every
+exchange is bounded by a fixed cycle count, so a regression that hangs the bus
+FAILS the suite rather than blocking it.
 
 ## Observability
 
