@@ -1736,6 +1736,7 @@ $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate: $(HOST_DIR
                                 src/caps/provision_uds.c test/mock/prov_uds_mock.c \
                                 src/core/reader.c src/core/writer.c src/core/secure_zero.c \
                                 src/crypto/deviceid_p256.c src/crypto/sha256.c \
+                                boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                                 $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) \
 	   -DTFW_FEATURE_PROVISION=1 -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1855,7 +1856,7 @@ $(HOST_DIR)/test_esp_alias_hmac_p256: test/unit/test_esp_alias_hmac_p256.c \
 	    -Itest/mock/esp32 -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 # The P4's operator session (row #606): auth_session.c over that provider, the
 # operator key bound to the faked UDS (docs/esp32-p4/architecture.md 2.5).
-$(HOST_DIR)/test_esp_opsess: test/unit/test_esp_opsess.c src/core/auth_session.c \
+$(HOST_DIR)/test_esp_opsess: test/unit/test_esp_opsess.c src/core/auth_session.c src/caps/provision_uds.c \
                              src/core/platform_id.c src/core/reader.c src/core/writer.c \
                              src/hal/esp32/crypto_hmac_p256.c src/crypto/deviceid_p256.c \
                              src/crypto/sha256.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed_none.c \
@@ -2373,7 +2374,8 @@ $(HOST_DIR)/test_esp_prov_uds_mutate: test/unit/test_esp_prov_uds_mutate.c src/h
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_prov_uds_mutate
 
 # The host eFuse simulation tier (#618 slice 11, owner ruling 1881): its own
-# rules, then src/hal/esp32/prov_uds.c's UDS burn over it unchanged, with the
+# rules, then src/hal/esp32/prov_uds.c's UDS burn over it unchanged, and the
+# operator key's tag from the burned block to tfw_crypto_verify_operator, with the
 # HMAC, RNG, ADC lock and log stand-ins of test/mock/esp32/prov/. The fuse
 # floor over it is mk/boot.mk's test_boot_hal_esp32_fuse.
 $(HOST_DIR)/test_efuse_sim: test/unit/test_efuse_sim.c test/mock/esp32/efuse_sim.c \
@@ -2382,9 +2384,15 @@ $(HOST_DIR)/test_efuse_sim: test/unit/test_efuse_sim.c test/mock/esp32/efuse_sim
 HOST_EXTRA_BINS += $(HOST_DIR)/test_efuse_sim
 
 $(HOST_DIR)/test_efuse_sim_uds: test/unit/test_efuse_sim_uds.c test/mock/esp32/efuse_sim.c \
-                                src/hal/esp32/prov_uds.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+                                src/hal/esp32/prov_uds.c src/hal/esp32/prov_bind.c \
+                                src/caps/provision_uds.c src/hal/esp32/crypto_hmac_p256.c \
+                                src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                                src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed_none.c \
+                                boot/boot_handoff.c boot/boot_platform.c \
+                                src/proto/crc16.c src/proto/crc16_update.c \
+                                $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 \
-	    -Itest/mock/esp32/prov -o $@ $^ $(EXTRA_LDFLAGS)
+	    -Itest/mock/esp32/prov -Itest/mock/esp32 -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_efuse_sim_uds
 
 # The ESP32 pin HALs (#163): src/hal/esp32/hal_gpio.c, hal_pulse.c, hal_pwm.c,
