@@ -39,7 +39,7 @@ and on the i.MX 95 that world is the BSP's.
 | SoC | i.MX 95: the bench board reads part MIMX9596XVZXNAC, Rev 2.0 (B0); UM12527 names MIMX9596AVZXNAC | [the bench record](../development/bench/frdm-imx95.md) (U-Boot); UM12527 §1.2 Table 1; the design, question 16 |
 | Cores | up to six Cortex-A55, one Cortex-M33, one Cortex-M7; the M7 and M33 are two independent real-time domains | the design, section 2.1 (UM12527 §1.2 Table 1, §2.1) |
 | The M7 | up to 800 MHz; 512 kB of TCM with ECC; 32 kB + 32 kB I/D cache, FPU, MPU and NVIC | the design, section 2.1 (IMX95CEC Table 1, Figure 3) |
-| Console | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2, routed by an SCMI pin-control request to the System Manager | #474; [the bench record](../development/bench/frdm-imx95.md) |
+| Console | LPUART7 at `0x42690000`, interrupt 68, on GPIO_IO36/37 at ALT2, routed by an SCMI pin-control request to the System Manager | `src/hal/cortex-m/imx95/soc_regs.h`, `boards/frdm-imx95-m7/board_profile.h`, #474; our image has not shown output on it |
 | Watchdog | WDOG5, WDOG32 on the 32 kHz LPO | the design, section 9.4, question 17; **to confirm against IMX95RM** |
 | Ethernet | two RGMII Gigabit ports and a 10 GbE SlimSAS, every PHY on ENET2's MDIO; which the M7 may own is open | the design, section 3 (UM12527 §2.18), question 14 |
 

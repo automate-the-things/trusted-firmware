@@ -1,6 +1,6 @@
 # Device provisioning — CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 `tfwprov` (`sdk/go/cmd/tfwprov`) is the only tool in this repo that drives the
@@ -48,7 +48,7 @@ refuses is also in [the host SDK CLI reference](../host-sdk/cli.md#tfwprov--prov
 | `--force` | `false` | **refused**, not an alias. `tfwprov` exits with an error naming `--yes-i-mean-it` instead of accepting it |
 | `--serial` | `""` | `--bake-eeprom`: the 16-byte device serial, hex; required. All zero, the unprovisioned sentinel, is refused |
 | `--pubkey-hash` | `""` | `--bake-eeprom`: SHA-256 of the bootloader's Ed25519 pubkey, hex. Ignored on the element tier; load-bearing on `BOOT_SIG=ed25519-donna` builds — omitting it there bakes an all-zero hash and prints a warning, and `tfw-boot` will refuse every image until the real one is set. An explicit all-zero value is refused |
-| `--operator-pubkey` | `""` | `--bake-eeprom`: 64-byte P-256 operator public key (X‖Y), hex — the `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor, element tier only. A point off P-256 is refused. Omitting it bakes an all-zero key and prints a warning: `AUTH_RESPONSE` will refuse every attempt until the real key is set |
+| `--operator-pubkey` | `""` | `--bake-eeprom`: 64-byte P-256 operator public key (X‖Y), hex — the `AUTH_CHALLENGE`/`AUTH_RESPONSE` session's trust anchor, read only by an image that links the session (not the ATmega328P's). A point off P-256 is refused. Omitting it bakes an all-zero key and prints a warning: `AUTH_RESPONSE` will refuse every attempt until the real key is set |
 | `--out` | `""` | `--bake-eeprom`/`--bake-netblock`: the `.eep` file to write |
 | `--record` | `""` | the [provisioning record](#the-provisioning-record), a JSON file. `--bake-eeprom` starts it with the serial; `--commit` and `--verify` join the DeviceID point to it. Refused with `--dry-run`, and with `--bake-netblock` alone (the network block is not part of the record) |
 | `--bake-netblock` | `false` | write the Ethernet network block (`sdk/go/netcfg.go`, layout in [../ethernet-transport/api.md](../ethernet-transport/api.md)) as an `.eep` image at `[0x140, 0x160)` (`NetConfigAddr`, which is `EEPROMReservedEnd`), encoded by `NetConfig.MarshalBinary`. Opens no port. With `--bake-eeprom` too, one file of both blocks in two runs, `[0x000, 0x0C0)` and `[0x140, 0x160)`; the gap between them is left as the part holds it (`writeBakedImage`, `sdk/go/cmd/tfwprov/eeprom.go`) |
@@ -107,7 +107,8 @@ tfwprov --dry-run --config <your-template>.conf <port>
 Prints every config block the template would write, the two lock steps marked
 `IRREVERSIBLE`, and the key-generation and UDS-seeding steps — plus a note if
 the part's config or data zone is already locked, since that changes what
-`--commit` will do.
+`--commit` will do. With only the config zone locked, the note also says that
+the commit makes a new DeviceID key (below).
 
 ### 2. `--commit` — write, irreversible
 
@@ -122,6 +123,14 @@ that key to the record; without it, record the printed key yourself. The
 provisioning record is the authority on this device's identity, not the
 device itself. Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders
 ([user guide, step 5](user.md#task-provision-a-new-part)).
+
+A commit that stopped after the config lock can be run again: the config steps
+are skipped, and the key generation, the UDS seeding and the data lock run. The
+new DeviceID key replaces any key the unfinished run made, so a `deviceid` that
+run printed is no longer the part's; keep the one printed by the run that
+finishes. The first line of the commit's steps says so. `tfwprov` cannot tell
+whether an earlier run made a key or seeded the UDS, so it says the same for
+every part whose config zone alone is locked.
 
 ### 3. `--verify` — read back and compare
 

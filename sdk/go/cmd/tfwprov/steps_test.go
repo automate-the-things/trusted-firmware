@@ -21,6 +21,9 @@ type element struct {
 	refuseNth    int
 	refuseStatus tfw.Status
 	pub          []byte
+	// genkeys, when set, are the points successive PROV_GENKEYs make: each
+	// replaces pub, as a new key replaces the slot's.
+	genkeys [][]byte
 	// lock is ProvInfo's data and config lock bytes; 0x55 is unlocked.
 	lock [2]byte
 	// slot is the X||Y PROV_WRITE_PUBKEY writes and answers; a set
@@ -52,7 +55,12 @@ func (e *element) answer(f tfw.Frame) (tfw.Status, []byte) {
 	switch cmd {
 	case tfw.CmdProvInfo:
 		return tfw.StatusOK, append(make([]byte, 4+32), e.lock[:]...)
-	case tfw.CmdProvGenKey, tfw.CmdProvPubKey:
+	case tfw.CmdProvGenKey:
+		if len(e.genkeys) > 0 {
+			e.pub, e.genkeys = e.genkeys[0], e.genkeys[1:]
+		}
+		return tfw.StatusOK, e.pub
+	case tfw.CmdProvPubKey:
 		return tfw.StatusOK, e.pub
 	case tfw.CmdProvWriteConfig, tfw.CmdProvLock, tfw.CmdProvSeedUDS:
 		return tfw.StatusOK, nil
@@ -327,7 +335,7 @@ func planOutput(t *testing.T, info *tfw.ElementInfo) string {
 }
 
 // plan says what runCommit will do: it skips the config steps on a locked
-// config zone (steps.go:113) and refuses a locked data zone outright.
+// config zone (runCommit) and refuses a locked data zone outright.
 func TestPlanSaysWhatCommitWillDoOnALockedPart(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -354,5 +362,70 @@ func TestPlanSaysWhatCommitWillDoOnALockedPart(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// wantReplacedKey fails unless text says that a new DeviceID key replaces an
+// unfinished run's and that the point that run printed is not the part's.
+func wantReplacedKey(t *testing.T, text string) {
+	t.Helper()
+	for _, w := range []string{
+		"a new DeviceID key replaces any key an unfinished run made",
+		"a point that run printed is no longer the part's",
+	} {
+		if !strings.Contains(text, w) {
+			t.Errorf("printed %q, missing %q", text, w)
+		}
+	}
+}
+
+func TestPlanSaysAnUnfinishedCommitMakesANewKey(t *testing.T) {
+	wantReplacedKey(t, planOutput(t, &tfw.ElementInfo{ConfigLocked: true}))
+	for _, info := range []tfw.ElementInfo{{}, {ConfigLocked: true, DataLocked: true}} {
+		if out := planOutput(t, &info); strings.Contains(out, "unfinished run") {
+			t.Errorf("the plan of a part no run left unfinished printed %q", out)
+		}
+	}
+}
+
+func TestRunCommitOnAnUnfinishedPartSaysTheKeyIsReplaced(t *testing.T) {
+	commit := func(info tfw.ElementInfo) string {
+		dev := startElement(t, &element{pub: bytes.Repeat([]byte{0x11}, 64)})
+		return udsOutput(t, func() {
+			if _, err := runCommit(context.Background(), dev, testTemplate(), &info); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	// The first line: the operator reads it before the key is replaced.
+	first, _, _ := strings.Cut(commit(tfw.ElementInfo{ConfigLocked: true}), "\n")
+	wantReplacedKey(t, first)
+	if out := commit(tfw.ElementInfo{}); strings.Contains(out, "unfinished run") {
+		t.Errorf("the commit of a blank part printed %q", out)
+	}
+}
+
+// R1: a commit that stopped at the UDS seed, run again, repeats the key
+// generation and the seeding, and its point is the second key's.
+func TestRunCommitAgainOnAnUnfinishedPartMakesANewKey(t *testing.T) {
+	first, second := bytes.Repeat([]byte{0x11}, 64), bytes.Repeat([]byte{0x22}, 64)
+	e := &element{refuseCmd: tfw.CmdProvSeedUDS, refuseNth: 1, refuseStatus: tfw.StatusErrBusy,
+		genkeys: [][]byte{first, second}}
+	dev := startElement(t, e)
+	if _, err := runCommit(context.Background(), dev, testTemplate(), &tfw.ElementInfo{}); !errors.Is(err, tfw.StatusErrBusy) {
+		t.Fatalf("the interrupted commit: err = %v, want the seed's status", err)
+	}
+	sent := len(e.commands())
+
+	pub, err := runCommit(context.Background(), dev, testTemplate(), &tfw.ElementInfo{ConfigLocked: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(pub, second) {
+		t.Fatalf("point = %x, want the second key's", pub)
+	}
+	want := []tfw.Cmd{tfw.CmdProvGenKey, tfw.CmdProvSeedUDS, tfw.CmdProvLock}
+	if got := e.commands()[sent:]; !equalCmds(got, want) {
+		t.Fatalf("the second run sent %v, want %v", got, want)
 	}
 }
