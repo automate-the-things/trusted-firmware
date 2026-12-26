@@ -178,8 +178,8 @@ upstream TF-M platform at **v2.3.1**; the NUCLEO-H563ZI is not.
 
 The secure image is TF-M Profile Medium with our DICE partition
 (`src/tz/tfm`, #608), built by `make tfm-secure BOARD=stm32h573i-dk`; nothing of
-it has been flashed. In that build tfw-boot has no row: "none; BL2 is MCUboot"
-(ADR #15 F4); the soft-tier tfw-boot row above is the TrustZone-off image's.
+it has been flashed. In that build BL2 is MCUboot and tfw-boot has no row (ADR
+#15 F4); the soft-tier tfw-boot row above is the TrustZone-off image's.
 Footprint, `scripts/tfm-measure.sh`:
 
 | Partition | flash | RAM |
@@ -500,7 +500,8 @@ only the owner makes: option bytes or provisioning).
   the NUCLEO-H563ZI.
 - **The `stm32h5` row's "enrolling over Ethernet"**: this board has Ethernet on
   board, so no W5x00 module is needed for it. With no hardware TCP/IP stack,
-  an IP stack runs on the MCU; which one is the Ethernet ADR's open question 1
+  an IP stack runs on the MCU: the `ETH_MAC=1` image builds lwIP 2.2.1, and the
+  choice is still the Ethernet ADR's open question 1
   ([`../multi-arch/adr-stm32h5-ethernet.md`](../multi-arch/adr-stm32h5-ethernet.md)).
 
 ## Owner question

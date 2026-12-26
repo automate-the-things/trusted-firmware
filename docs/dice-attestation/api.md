@@ -181,14 +181,14 @@ requires an evidence CoSWID, and a payload tag would claim this is what was
 
 Proof of possession of the DeviceID key at ACME finalize
 ([adr-possession-at-acme-finalize.md](adr-possession-at-acme-finalize.md)).
-Built beside the alias certificate (`mk/firmware.mk`): on the AVR boards only
-the ATmega2560's `atecc608a` and `auto` tiers carry it. It needs `ATTEST_CERT`, so
-`boards/attiny85` has no handler; the `boards/atmega32u4` and
-`boards/atmega328p` profiles turn it off by name (#6) — the 328P because it put the element image over its former 16 384-byte flash budget, and it stays off under the present 28 672;
-see `engineering.md`. Each answers `TFW_ERR_UNKNOWN_CMD` and reports `CAPS`
-bit 15 clear. On a build that has it, a tier with no asymmetric key answers
-`TFW_ERR_UNSUPPORTED` and an unprovisioned element `TFW_ERR_NOT_PROVISIONED`,
-exactly as `ATTEST_CERT`'s mint does.
+Built beside the alias certificate (`mk/firmware.mk`): on the AVR boards the
+ATmega2560's `atecc608a` and `auto` tiers and the ATmega328P's `atecc608a` tier
+carry it. It needs `ATTEST_CERT`, so `boards/attiny85` and `boards/atmega32u4`
+have no handler; the `boards/atmega32u4` profile also turns it off by name (#6);
+see `engineering.md`. Each of the two answers `TFW_ERR_UNKNOWN_CMD` and reports
+`CAPS` bit 15 clear. On a build that has it, a tier with no asymmetric key
+answers `TFW_ERR_UNSUPPORTED` and an unprovisioned element
+`TFW_ERR_NOT_PROVISIONED`, exactly as `ATTEST_CERT`'s mint does.
 
 ```
 request:  ATTEST_CSR(b[32])

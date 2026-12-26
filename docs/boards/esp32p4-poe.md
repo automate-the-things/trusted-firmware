@@ -11,7 +11,7 @@ defect.
 Waveshare's ESP32-P4-WIFI6-POE-ETH on the bench, with an ESP32-C6
 co-processor this firmware holds in reset — no firmware of ours runs on it and
 its radio is never enabled (`profile.mk:4`; the C6's enable line at
-`board_profile.h:65`–`68`, held low from the first instruction of
+`board_profile.h:66`–`69`, held low from the first instruction of
 `tfw_hal_init`). The row is `esp32-p4` of [`../SPEC.md`](../SPEC.md). The
 board runs this firmware (bench HIL-0,
 [`../development/bench/esp32-p4.md`](../development/bench/esp32-p4.md)); what has run on
@@ -22,10 +22,10 @@ it is in "Feature matrix". The port is also exercised on Espressif's QEMU ([`esp
 | | Value | Source |
 |---|---|---|
 | MCU | ESP32-P4, `ESP_TARGET=esp32p4` | `profile.mk:7`–`8` |
-| Ethernet | the P4's own EMAC and an IP101GRI PHY over RMII, the 50 MHz clock coming in on GPIO50 from the PHY, which makes it from its own 25 MHz crystal; PHY address 1, the PHY's strapping | `board_profile.h:50`–`63`; `sdkconfig.defaults:4`, `:15`–`17` |
+| Ethernet | the P4's own EMAC and an IP101GRI PHY over RMII, the 50 MHz clock coming in on GPIO50 from the PHY, which makes it from its own 25 MHz crystal; PHY address 1, the PHY's strapping | `board_profile.h:51`–`64`; `sdkconfig.defaults:4`, `:15`–`17` |
 | Flash | 32 MB — a GD25Q256 in the vendor schematic, JEDEC `0xC8` `0x4019` read on the bench | `sdkconfig.defaults:10`–`11`, `:18`; `partitions.csv:4` |
-| Flash geometry | `TFW_FLASH_TOTAL` 16 MiB, the trailer parser's bound; the part is laid out in its first 16 MB because ESP-IDF v5.5.5 maps an app through the cache only below that on quad flash | `board_profile.h:92`–`97`, `:98`; `partitions.csv:4`, `:7`–`9` |
-| EEPROM | 4 096 bytes, the `tfw_eeprom` partition | `board_profile.h:42`; `partitions.csv:15` |
+| Flash geometry | `TFW_FLASH_TOTAL` 16 MiB, the trailer parser's bound; the part is laid out in its first 16 MB because ESP-IDF v5.5.5 maps an app through the cache only below that on quad flash | `board_profile.h:93`–`98`, `:99`; `partitions.csv:4`, `:7`–`9` |
+| EEPROM | 4 096 bytes, the `tfw_eeprom` partition | `board_profile.h:43`; `partitions.csv:15` |
 | Secure boot | ESP-IDF's secure boot v2 with an RSA image signature, outside our DICE chain; layer 0 verifies the ES256 trailer with the ROM's ECDSA, because micro-ecc does not fit the P4 bootloader's iram_loader_seg | `profile.mk:12`–`13` |
 | Flash encryption | on, in release mode, on top of secure boot v2; release mode is permanent once the first boot burns it | `sdkconfig.defaults:4`–`8`, `:28`–`29` |
 
@@ -38,7 +38,7 @@ the schematic is listed by title and URL in
 [`../reference/README.md`](../reference/README.md) ("Board sources").
 
 The OTA trial deadline is 60 s, as each AVR board with a boot section
-(`board_profile.h:82`–`85`).
+(`board_profile.h:83`–`86`).
 
 ## The partitions
 
@@ -68,18 +68,18 @@ of `tfw_floor` ([../ota/user.md](../ota/user.md#the-esp32-floor)).
 `0x80`, the first id in the ESP32 range of the
 [board-id registry](board-id-registry.md) (`board_profile.h:23`). The SUIT
 class id is UUIDv5 `b7535d26-c463-598f-a55f-ecc936e674e1`
-(`board_profile.h:25`–`28`).
+(`board_profile.h:26`–`29`).
 
 ## Pins in summary
 
 | | Value | Source |
 |---|---|---|
-| Pins | 17, the GPIOs the board brings out on its 40-pin header less the reserved ones — GPIO 2, 3, 4, 5, 6, 7, 8, 20, 21, 22, 23, 32, 33, 46, 47, 48, 53 | `board_profile.h:38`; `board.c:20`–`37` |
-| Ports | 2: GPIO 0–31 and 32–54; a pin's GPIO is base plus bit | `board_profile.h:39`; `board.c:9`–`13` |
-| PWM | 4 units, LEDC channels 0–3 on timer 0 (the low-speed group only); the tone generator takes the last timer and channel | `board_profile.h:40`; `board.c:40`–`47` |
-| ADC | 8 channels: ADC1 channels 0–7, GPIO 16+n; four of them on the header, 20–23 | `board_profile.h:41`; `board.c:19`, `:28`–`31` |
-| Tone | GPIO6, the first pin with no PWM channel, through LEDC. It also runs to the C6's IO2, harmless while the C6 is held in reset | `board_profile.h:70`–`72`; `board.c:17`, `:25` |
-| Buses | I2C on the header's GPIO 7/8, shared on the board with the ES8311 codec and the camera and display connectors; SPI on 46/47/48 | `board_profile.h:74`–`80`; `board.c:26`–`27`, `:34`–`36` |
+| Pins | 17, the GPIOs the board brings out on its 40-pin header less the reserved ones — GPIO 2, 3, 4, 5, 6, 7, 8, 20, 21, 22, 23, 32, 33, 46, 47, 48, 53 | `board_profile.h:39`; `board.c:20`–`37` |
+| Ports | 2: GPIO 0–31 and 32–54; a pin's GPIO is base plus bit | `board_profile.h:40`; `board.c:9`–`13` |
+| PWM | 4 units, LEDC channels 0–3 on timer 0 (the low-speed group only); the tone generator takes the last timer and channel | `board_profile.h:41`; `board.c:40`–`47` |
+| ADC | 8 channels: ADC1 channels 0–7, GPIO 16+n; four of them on the header, 20–23 | `board_profile.h:42`; `board.c:19`, `:28`–`31` |
+| Tone | GPIO6, the first pin with no PWM channel, through LEDC. It also runs to the C6's IO2, harmless while the C6 is held in reset | `board_profile.h:71`–`73`; `board.c:17`, `:25` |
+| Buses | I2C on the header's GPIO 7/8, shared on the board with the ES8311 codec and the camera and display connectors; SPI on 46/47/48 | `board_profile.h:75`–`81`; `board.c:26`–`27`, `:34`–`36` |
 | GPIO53 | also the speaker amplifier's enable: driving it high switches the amplifier on | `board.c:18`–`19`, `:37` |
 
 **Reserved, so absent from the pin table:** the RMII lines and the IP101's
@@ -96,7 +96,7 @@ never in `make ci`, whose image has no ESP-IDF (`profile.mk:5`–`6`); the
 default tier is the part's crypto tier, `hmac-p256` (`profile.mk:9`–`10`).
 `ATTEST` signs with the P-256 DeviceID the `hmac-p256` tier derives from the
 eFuse UDS; a tier with no UDS answers it NOT_PROVISIONED or UNSUPPORTED
-(`board_profile.h:44`–`48`). `ATTEST_CERT` and `ATTEST_CSR` mint the DICE
+(`board_profile.h:45`–`49`). `ATTEST_CERT` and `ATTEST_CSR` mint the DICE
 alias certificate and its possession request with the same key on that tier,
 for go-xkms device-attest-01; with no UDS they answer NOT_PROVISIONED
 (`mk/firmware.mk`, the architecture tier's branch). The bench HIL-0 image is built `CRYPTO=none` with

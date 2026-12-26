@@ -88,7 +88,7 @@ C (`-std=c11`), with no Arduino core, C++ or Arduino library.
 |---|---|---|
 | UART | the default (`src/proto/link_serial.c`) | every AVR and Cortex-M board |
 | TCP through a WIZnet W5100 or W5500 | `ETH=1`, `ETH_CHIP` from the board profile (`src/net/`), `DHCP=1` for a lease | AVR boards whose profile names an `ETH_CHIP` |
-| TCP through the SoC's own MAC, under lwIP | `ETH_MAC=1` (`hal_eth_netif.c`, `third_party/lwip`) | STM32H5 |
+| TCP through the SoC's own MAC, under lwIP | `ETH_MAC=1` (`src/hal/cortex-m/stm32h5/hal_eth_netif.c`, `third_party/lwip`) | STM32H5 |
 | TCP through the SoC's MAC under ESP-IDF `esp_eth` (`src/hal/esp32/hal_eth.c`, `hal_uart.c`) | always: the board's `sdkconfig.defaults` selects the EMAC or QEMU's OpenCores MAC | every ESP32 board, which has no UART link |
 
 `tfwctl` takes a serial port, `tcp://host:port` for an Ethernet device, or

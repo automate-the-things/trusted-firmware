@@ -102,13 +102,13 @@ edge (`arm_next()` in `hal_pwm.c`), so a period takes one interrupt per
 distinct running duty plus one, three at most with the two LEDs. At each
 interrupt the handler sets or clears each LED's bit in the FPGA I/O LED
 register against its duty.
-Duty 0 and 255 drive the pin and leave the timer alone. The registers are the
-*Arm Cortex-M System Design Kit Technical Reference Manual* (DDI 0479C) APB
-dual-input timer's, as QEMU v10.0.0's `hw/timer/cmsdk-apb-dualtimer.c` models
-them; the base and the line are AN500 Table 3-1 and QEMU `hw/arm/mps2.c`.
-Pin 2, the SPI select, has no PWM row and is refused. The row is off by
-default because nothing on the board needs it and QEMU cannot show an LED's
-duty.
+Duty 0 and 255 drive the pin low and high and take the channel off the timer,
+which stops when no channel is left on it. The registers are the *Arm Cortex-M
+System Design Kit Technical Reference Manual* (DDI 0479C) APB dual-input
+timer's, as QEMU v10.0.0's `hw/timer/cmsdk-apb-dualtimer.c` models them; the
+base and the line are AN500 Table 3-1 and QEMU `hw/arm/mps2.c`. Pin 2, the SPI
+select, has no PWM row and is refused. The row is off by default because nothing
+on the board needs it and QEMU cannot show an LED's duty.
 
 ## Boot
 
