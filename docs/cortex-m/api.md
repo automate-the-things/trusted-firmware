@@ -33,14 +33,14 @@ layer in `boot/boot_hal.h`.
 | `tfw_hal_reset_cause` | C `hal_sys.c` | tfw-boot's handed-off cause, else this image's latch |
 | `tfw_hal_reset` | C `hal_sys.c` | `tfw_cm_system_reset`: the reset-request marker, then AIRCR.SYSRESETREQ, so tfw-boot runs first |
 | `tfw_hal_irq_enable` | C `hal_sys.c` | clears PRIMASK |
-| `tfw_hal_free_ram` | C `hal_sys.c` | the gap from the end of `.bss` to the stack |
+| `tfw_hal_free_ram` | C `hal_sys.c` | the gap from the end of `.noinit` (`__heap_start`) to the current stack |
 | `tfw_hal_watchdog_arm`, `_pet` | C `hal_sys.c` → S `hal_soc.c` | the CMSDK watchdog at `TFW_MPS2_WDOG_BASE`, a 4 s period, interrupt and reset enabled, so the second expiry, 8 s after the last pet, resets the core; arming writes the `WATCHDOG` reset mark first |
 | `tfw_hal_millis` | C `hal_tick.c` | SysTick at `TFW_CM_CPU_HZ / 1000`, a true millisecond |
 | `tfw_hal_delay_us` | C `hal_tick.c` | bus bit timing only; counts SysTick's current value |
 | `tfw_hal_nvm_read` | C `hal_nvm.c` | the platform block at `TFW_CM_PLATFORM_BASE`; `TFW_ERR_RANGE` past its 4 KiB |
 | `tfw_hal_flash_read` | C `hal_nvm.c` | a plain copy: one address space |
 | `tfw_hal_handoff_block` | C `hal_handoff.c` | the 112-byte `.handoff` section at `RAM_END - 111` |
-| `tfw_hal_eeprom_read`, `_write` | C `hal_eeprom.c` | the platform window past the block, where OTA_CONFIRM's request goes; a write into the block is refused |
+| `tfw_hal_eeprom_read`, `_write` | C `hal_eeprom.c` | the platform window; a write that starts in tfw-boot's span (`TFW_BOOT_EE_LEN`) or runs past the window is `TFW_ERR_RANGE`, except OTA_CONFIRM's one whole request; a read may cover the whole window |
 | `tfw_hal_uart_init`, `_rx`, `_tx_try`, `_tx_idle` | S `hal_uart.c` | CMSDK UART0, interrupt-driven, a 128-byte receive ring and a 64-byte transmit ring; NVIC lines 32 and 33 on mps2-an505, 0 and 1 on mps2-an500 |
 | `tfw_hal_gpio_mode`, `_write`, `_read` | S `hal_gpio.c` | the FPGA I/O LED register, two LEDs; output only, an input mode is `TFW_ERR_UNSUPPORTED`, another pin `TFW_ERR_BAD_PIN` |
 | `tfw_hal_adc_init` | S `hal_adc.c` | `TFW_OK`: `main` calls it on every board |
@@ -84,7 +84,7 @@ the `ONEWIRE=1` row links `src/caps/bus.c` and `hal_bus.c`.
 | `tfw_boot_nvm_read`, `_write` | B `boot_hal_cortex-m.c` | the platform block |
 | `tfw_boot_handoff_write`, `_read` | B `boot_hal_cortex-m.c` | the same `.handoff` section the application names |
 | `tfw_boot_reset_cause` | B `boot_hal_cortex-m.c` | the latch the shared reset handler decoded |
-| `tfw_boot_jump_application` | B `boot_jump.c` | UART off, MSP from the slot's word 0, branch to word 1 |
+| `tfw_boot_jump_application` | B `boot_jump.c` | UART off, MPU off, MSP from the slot's word 0, branch to word 1 |
 | `tfw_boot_reset` | B `boot_hal_cortex-m.c` | `tfw_cm_system_reset` |
 | `tfw_boot_watchdog_arm` | B `boot_hal_cortex-m.c` → `src/hal/cortex-m/mps2/hal_soc.c` | the same watchdog as the application's |
 | `tfw_boot_store_open`, `_cmd`, `_close` | B `boot_ota_store_cortex-m.c` | the store rows (`…:0:1`): the memory image store, answering the SPI NOR opcodes `boot/boot_stage.c` sends ([engineering.md](engineering.md#the-image-store)) |

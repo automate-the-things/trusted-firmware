@@ -179,6 +179,10 @@ configuration, SPL, TF-A, U-Boot and OP-TEE stay the board's.
 
 ### 3. Write and read back
 
+**Do not run this step without the owner.** Nothing on this board is
+programmed, fused, closed or written without the owner, and only read-only work
+is open on it ([Rules](#rules)).
+
 Copy the container to the board, check its SHA-256 there, and check that the
 device still reads as the backup just before the write. Then, from the A55
 Linux:
@@ -193,6 +197,10 @@ dd if=/dev/mmcblk0 bs=512 count=64 iflag=direct | sha256sum              # the f
 Then `reset` on the SM monitor, reading every port.
 
 ## Restore
+
+**Do not run this step without the owner.** Nothing on this board is
+programmed, fused, closed or written without the owner, and only read-only work
+is open on it ([Rules](#rules)).
 
 To return to the vendor image, from the A55 Linux:
 

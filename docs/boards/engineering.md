@@ -11,7 +11,7 @@ for writing a board are in [adding-a-board.md](adding-a-board.md); the ids are i
 
 | File | Purpose |
 |---|---|
-| `boards/<board>/board_profile.h` | the board's constants: name, id, pin, port, PWM and ADC counts, flash and EEPROM sizes, the boot region |
+| `boards/<board>/board_profile.h` | the board's constants: name, id, hwmodel board number, pin, port, PWM and ADC counts, flash and EEPROM sizes, the boot region |
 | `boards/<board>/board.c` | the three tables: `tfw_board_ports`, `tfw_board_pins`, `tfw_board_pwms` |
 | `boards/<board>/profile.mk` | `ARCH`, the part (`MCU`, or `QEMU_MACHINE` for an emulated board), the budgets and totals, the boot geometry, `BOARD_TIERS` |
 | `test/unit/test_board_<short>.c` | the board's descriptor test; `<short>` is the directory name less an `atmega` prefix |
@@ -28,6 +28,7 @@ compiler, and fails when any of these is false:
 - `TFW_BOARD_NAME` is the directory name.
 - `TFW_BOARD_ID` lies in the registry's range for the board's family (avr
   0x01–0x3F, cortex-m 0x40–0x7F, esp32 0x80–0xBF), and no two boards share one.
+- `TFW_HWMODEL_BOARD` is defined and lies in 1–65535, and no two boards share one.
 - The registry's Allocated ids table and `sdk/go/boardid.go` (constants and
   `boardNames`) each give every board its own id, allocate no id twice, and name
   no directory that does not exist. The registry's Ranges table and
@@ -35,7 +36,8 @@ compiler, and fails when any of these is false:
 - A board with a budget names its part, and the part is one the check knows.
   `PARTS` in the script holds each part's flash, SRAM, SRAM start, EEPROM and
   boot section, and where they apply its flash start and the end of its boot
-  region, each row citing its data sheet.
+  region, each row citing its source. The `stm32h563zit6` and `mimx9596-m7` rows
+  are marked TO CONFIRM.
 - Every budget is at most its total. `FLASH_TOTAL`, `RAM_TOTAL`,
   `TFW_FLASH_TOTAL` and `TFW_EEPROM_SIZE` are the part's.
 - On a part with a boot section, `RAM_END` is the last SRAM address,

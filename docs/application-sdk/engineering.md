@@ -33,7 +33,7 @@ Internal, in `src/core/app_runner.h`. Applications must not include it.
 
 | Symbol | Caller |
 |---|---|
-| `tfw_app_runner_start(void)` | `startup()` in `src/main.c`, `run()` in `tools/tfwsim/main.c` |
+| `tfw_app_runner_start(void)` | `startup()` in `src/main.c`, `boot()` in `tools/tfwsim/main.c` |
 | `tfw_app_runner_poll(void)` | the superloop, and tfwsim's `pump()` |
 | `tfw_app_runner_stop(uint8_t for_update)` | `tfw_sys_poll()` in `src/caps/sys.c`, before the reset |
 | `tfw_app_runner_state(void)` | tests |

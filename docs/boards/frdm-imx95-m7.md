@@ -45,9 +45,9 @@ and on the i.MX 95 that world is the BSP's.
 
 ## The port
 
-What `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/` set. Every SoC
-value is marked TO CONFIRM in the file that states it (the design, section
-9.4: "Matched: none. Corrected: none. Unverifiable: all five.").
+What `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/` set. A SoC value is
+TO CONFIRM against IMX95RM unless the board read confirmed it or the file that
+states it cites a source (the design, sections 9.4 and 9.4.1).
 
 | | | Source |
 |---|---|---|
@@ -85,7 +85,7 @@ One line per row of `docs/SPEC.md`'s table, in its order; "SPEC" is the
 row's status there. Every row that applies to this board is **not run**: the
 board is queued after #535 and #536, and trusted-imx95 must first
 give the M7 its logical machine, console and boot-container slot
-(`docs/cortex-m/engineering.md`, Remaining slices, item 5). "Evidence" is what
+(`docs/cortex-m/engineering.md`, Remaining work, item 1). "Evidence" is what
 exists off the board. A row that is not this board's says why.
 
 | Row | SPEC | Status | Evidence | Issue |
@@ -134,8 +134,9 @@ exists off the board. A row that is not this board's says why.
 ## What is not verified
 
 An earlier M7 image was started on the board, with its console silent; the
-present image has not run there. Every SoC value (addresses, interrupt
-numbers, clocks, pins, the watchdog) is from the files and secondary sources
-the design names, not from IMX95RM, and is **to confirm against IMX95RM**. The
-first bench slice (the design's slice 8) records the board's factory state
+present image has not run there. The watchdog, the M7's interrupt lines, the
+clocks, the ITCM alias, the pads and the LPUART register offsets come from
+secondary sources and are **to confirm against IMX95RM**. The board read
+confirmed the GPIO1 to GPIO5 and TPM bases, and the SCMI MU base cites IMX95RM.
+The first bench slice (the design's slice 8) records the board's factory state
 first and reads IMX95RM before it relies on any of them.
