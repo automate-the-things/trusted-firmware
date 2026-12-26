@@ -512,8 +512,8 @@ static void test_a_hold_on_a_pin_under_pwm_disconnects_it_and_reverts_on_time(vo
     }
 }
 
-/* Refused before the mode write as well: a mode write the HAL would refuse is
- * armed and still pending afterwards. */
+/* Refused before any HAL call: no compare unit is written or stopped, and a mode
+ * write the HAL would refuse is armed and still pending afterwards. */
 static void test_pwm_write_on_an_armed_pin_is_busy_and_the_pin_reverts_on_time(void)
 {
     tfw_mock_pwm_pin(TFW_ADDR_TCCR1A, COM1A1_BIT, TFW_ADDR_PINB, PWM_BIT);
@@ -521,6 +521,7 @@ static void test_pwm_write_on_an_armed_pin_is_busy_and_the_pin_reverts_on_time(v
     tfw_mock_gpio_mode_fails_once(TFW_ERR_TIMEOUT);
     TEST_ASSERT_EQUAL(TFW_ERR_BUSY, pwm_write(PWM_PIN, 128u));
     TEST_ASSERT_EQUAL(TFW_ERR_BUSY, pwm_write(PWM_PIN, 0u));
+    TEST_ASSERT_EQUAL_UINT32(0u, tfw_mock_pwm_calls());
     TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT,
                       run(TFW_CMD_PIN_MODE, (const uint8_t[]){ PIN, 1u }, 2u));
     TEST_ASSERT_FALSE(pwm_connected());
@@ -605,6 +606,33 @@ static void test_a_hold_on_a_pin_never_under_pwm_calls_no_stop(void)
     TEST_ASSERT_EQUAL(TFW_OK, timer_set(PWM_PIN, 1u, 1000u));
 }
 
+/* PWM_WRITE connects the unit before the mode write, and disconnects it when
+ * that write fails: the pin is free again, so the hold calls no stop. */
+static void test_a_hold_after_a_pwm_write_whose_mode_write_failed_calls_no_stop(void)
+{
+    uint32_t calls;
+
+    tfw_mock_gpio_mode_fails_once(TFW_ERR_TIMEOUT);
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, pwm_write(PWM_PIN, 128u));
+    TEST_ASSERT_FALSE(pwm_connected());
+    calls = tfw_mock_pwm_calls();
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(PWM_PIN, 1u, 1000u));
+    TEST_ASSERT_EQUAL_UINT32(calls, tfw_mock_pwm_calls());
+}
+
+/* A PWM_WRITE of 0 the HAL refuses leaves the unit driving the pin, so the hold
+ * still has a unit to stop. */
+static void test_a_hold_after_a_pwm_stop_that_failed_stops_the_unit(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, pwm_write(PWM_PIN, 128u));
+    tfw_mock_pwm_fails(TFW_ERR_TIMEOUT);
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, pwm_write(PWM_PIN, 0u));
+    TEST_ASSERT_TRUE(pwm_connected());
+    tfw_mock_pwm_fails(TFW_OK);
+    TEST_ASSERT_EQUAL(TFW_OK, timer_set(PWM_PIN, 1u, 1000u));
+    TEST_ASSERT_FALSE(pwm_connected());
+}
+
 static void test_pwm_and_tone_are_accepted_again_after_the_revert(void)
 {
     uint8_t cancel;
@@ -659,6 +687,8 @@ int main(void)
     RUN_TEST(test_no_tone_on_an_armed_tone_pin_is_ok_and_reaches_no_hal);
     RUN_TEST(test_a_hold_whose_disconnect_the_hal_refuses_arms_nothing);
     RUN_TEST(test_a_hold_on_a_pin_never_under_pwm_calls_no_stop);
+    RUN_TEST(test_a_hold_after_a_pwm_write_whose_mode_write_failed_calls_no_stop);
+    RUN_TEST(test_a_hold_after_a_pwm_stop_that_failed_stops_the_unit);
     RUN_TEST(test_pwm_and_tone_are_accepted_again_after_the_revert);
     return UNITY_END();
 }

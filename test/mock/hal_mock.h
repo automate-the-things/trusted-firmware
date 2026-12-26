@@ -148,6 +148,9 @@ void tfw_mock_gpio_io_fails(tfw_status_t st);
  * AVR HAL cannot fail either; the MCXN94x's ct_start can. tfw_mock_reset turns
  * it off again. */
 void tfw_mock_pwm_fails(tfw_status_t st);
+/* tfw_hal_pwm_write and tfw_hal_pwm_stop calls since tfw_mock_reset, refused
+ * ones included. */
+uint32_t tfw_mock_pwm_calls(void);
 
 /* system */
 void   tfw_mock_set_reset_cause(tfw_reset_cause_t c);
