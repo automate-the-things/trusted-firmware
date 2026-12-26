@@ -143,12 +143,9 @@ tfw_status_t tfw_spi_cmd_xfer(tfw_reader_t *r, tfw_writer_t *w)
     }
     /* A chip-select that is reserved -- a TPM's, or the UART's pins -- is
      * refused for the same reason the element's I2C address is. */
-    if (tfw_board_pin_flags(cs) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
-        return TFW_ERR_PROTECTED_REGION;
-    }
-    st = tfw_board_pin(cs, &ref);
+    st = tfw_gpio_resolve(cs, &ref);
     if (st != TFW_OK) {
-        return st;
+        return (st == TFW_ERR_RESERVED_PIN) ? TFW_ERR_PROTECTED_REGION : st;
     }
     wr = tfw_read_blob(r, len);
     if (!wr) {
