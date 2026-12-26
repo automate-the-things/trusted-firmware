@@ -1,6 +1,6 @@
 # ATmega2560 (Arduino Mega 2560)
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-24
 >
 > A summary of what the board files in `boards/atmega2560/` say, with each value cited to where the
 > build reads it. The normative contract is [`adding-a-board.md`](adding-a-board.md);
@@ -160,9 +160,11 @@ not copy them.
 The application goes in over the stock STK500v2 bootloader, through the
 on-board 16U2 as an ACM device: avrdude programmer `wiring` at 115200
 (`AVRDUDE_PROG`, `AVRDUDE_BAUD` in `profile.mk`). tfw-boot goes in only by
-ISP; the bench board's programmer, factory fuses and bootloader are its
-factory record and the record of every run on this board,
-[`../development/bench/mega2560.md`](../development/bench/mega2560.md).
+ISP. The bench board's page,
+[`../development/bench/mega2560.md`](../development/bench/mega2560.md), holds
+its factory record (programmer, fuses, bootloader) and the
+[feature matrix](../development/bench/mega2560.md#feature-matrix): what has been
+verified on the board.
 `make boot-flash` reads EESAVE before any erase (`BOOT_EESAVE_FUSE`,
 `BOOT_EESAVE_BIT`;
 [`../development/flashing.md`](../development/flashing.md#re-provisioning-a-board-over-isp)).

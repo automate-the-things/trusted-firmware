@@ -1,6 +1,6 @@
 # Ethernet transport — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 ## Wire
@@ -38,8 +38,9 @@ and `OTA_CONFIRM` an image that boots a trial ([OTA API](../ota/api.md)). An
 ## Network block
 
 32 bytes at EEPROM address `0x140` (`TFW_NETCFG_ADDR`), written over serial with `EEPROM_WRITE`.
-A write that overlaps the block calls `tfw_auth_gate` first (#233). On the
-element tier, outside an operator auth session, it answers
+A write that overlaps the block calls `tfw_auth_gate` first (#233). On an
+image that links the operator auth session (the element tier, except the
+ATmega328P's), outside a session, it answers
 `TFW_ERR_AUTH_REQUIRED` (17) and writes nothing
 ([OTA API](../ota/api.md#eeprom_write-on-the-network-block-233)).
 Multi-byte values are big-endian (network order) except where noted.

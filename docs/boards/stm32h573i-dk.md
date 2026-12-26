@@ -1,6 +1,6 @@
 # STM32H573I-DK
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-24
 
 SPEC rows: `stm32h5`, `cortex-m`. Scope: `boards/stm32h573i-dk/`,
 `src/hal/cortex-m/stm32h5/` and `boot/hal/cortex-m/stm32h5/`.
@@ -199,8 +199,8 @@ RAM; BL2 and the secure image with the partition together are 135232 B
 ## Bench run
 
 At the #535 bench run the board ran with TrustZone off (OPTSR2 TZEN `0xC3`, the
-factory state), no option byte written; TZEN has been `0xB4` since (the
-"Security state" row above). Its factory record is taken first and kept on the
+factory state), no option byte written; the current state is the
+"Security state" row above. Its factory record is taken first and kept on the
 bench, not in the repository.
 
 - **The plain build leaves the board silent.** `make boot-flash` then `make

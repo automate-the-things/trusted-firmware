@@ -139,7 +139,8 @@ the board's budget. The ATmega328P has no soft tier, and its element image has
 no room for an application ([engineering](engineering.md)).
 
 Include only `tfw/*.h`. The build gives your files no path into the
-firmware's `src/`, so an internal header fails to compile. That is on purpose:
+firmware's `src/`, so an internal header fails to compile, the HAL's own
+headers among them: `tfw/hal.h` brings the types it needs. That is on purpose:
 the public headers are the interface that stays stable across firmware
 versions.
 
@@ -173,9 +174,10 @@ write the region. Do not store secrets there.
 ## Update it
 
 Declare the update path you rely on in `ota_slots`. A board serves 1 image
-slot where tfw-boot serves the update (`TFW_OTA_SLOTS` in
-`include/tfw/config.h`), 2 on the ESP32 boards (ESP-IDF's ota_0 and ota_1),
-and 0 on a board with neither. `TFW_APP_OTA_SINGLE` needs one,
+slot where tfw-boot replaces the image in place, 2 where it keeps the previous
+image and swaps back to it (`TFW_OTA_SLOTS` in `include/tfw/config.h`: the
+ATmega2560, and an MPS2 board built with `BOOT_AB=1`) and on the ESP32 boards
+(ESP-IDF's ota_0 and ota_1), and 0 on a board with neither. `TFW_APP_OTA_SINGLE` needs one,
 `TFW_APP_OTA_AB` needs two. On a board that serves fewer, your application
 refuses to start rather than run without its rollback.
 
