@@ -541,7 +541,7 @@ static void test_pwm_write_on_the_sounding_tone_pin_is_busy(void)
     check_model("the tone still sounds");
     TEST_ASSERT_EQUAL(TFW_ERR_BUSY, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ TONE_PIN, 0u }, 2u));
     check_model("the tone still sounds");
-    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ 9u, 200u }, 2u));
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ 9u, 0u }, 2u));
     start(TONE_PIN, 2000u, "a new rate");
     stop(NULL, 0u, "tone off");
     step(TONE_PIN, 200u, "the pin is free");
