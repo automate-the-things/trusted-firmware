@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"io"
 	"os"
 	"path/filepath"
@@ -90,4 +91,79 @@ func TestSimHSMRecordOfTheEmptyRecord(t *testing.T) {
 	var out bytes.Buffer
 	require.NoError(t, run(context.Background(), dev, "hsm-records", nil, false, &out))
 	assert.Equal(t, "count 0, dropped 0\n", out.String())
+}
+
+// recordDigest is the Detached Submodule Digest of the record the device holds
+// now, [-16, SHA-256(Detached EAT Bundle claims)], built here from the entries
+// HSM_RECORD_READ answers and from nothing the certificate says, and the number
+// of entries it covers.
+func recordDigest(t *testing.T, dev *tfw.Device) ([]byte, int) {
+	t.Helper()
+	entries, err := dev.HSMRecordReadAll(context.Background())
+	require.NoError(t, err)
+
+	head := func(b []byte, major byte, v uint64) []byte {
+		switch {
+		case v < 24:
+			return append(b, major<<5|byte(v))
+		case v <= 0xFF:
+			return append(b, major<<5|24, byte(v))
+		case v <= 0xFFFF:
+			return append(b, major<<5|25, byte(v>>8), byte(v))
+		default:
+			return append(b, major<<5|26, byte(v>>24), byte(v>>16), byte(v>>8), byte(v))
+		}
+	}
+	var count, dropped uint64
+	if len(entries) > 0 {
+		count, dropped = uint64(entries[0].Count), uint64(entries[0].Dropped)
+	}
+	// {-71765: {1: count, 2: dropped, 3: [{1: at, 2: kind, 3: what, 4: result}]}}
+	b := []byte{0xA1, 0x3A, 0x00, 0x01, 0x18, 0x54, 0xA3, 0x01}
+	b = head(b, 0, count)
+	b = head(append(b, 0x02), 0, dropped)
+	b = head(append(b, 0x03), 4, uint64(len(entries)))
+	for _, e := range entries {
+		b = head(append(b, 0xA4, 0x01), 0, uint64(e.At))
+		b = head(append(b, 0x02), 0, uint64(e.Kind))
+		b = head(append(b, 0x03), 0, uint64(e.What))
+		b = head(append(b, 0x04), 0, uint64(e.Result))
+	}
+	sum := sha256.Sum256(b)
+	return append([]byte{0x82, 0x2F, 0x58, 0x20}, sum[:]...), len(entries)
+}
+
+// The alias certificate's claims set names the record the device holds when it
+// mints: the digest is the one of the record read off the wire, and a signal
+// that grows the record changes it. The simulator built with the version-1
+// claims set (TFWSIM_ALIAS_TMPL=v1) must carry no digest at all; a board this
+// row is selected for has the record, so there a missing digest fails.
+func TestFirmwareAliasCarriesTheRecordDigest(t *testing.T) {
+	p := certServing(t)
+	mint := func(seed byte) ([]byte, bool) {
+		t.Helper()
+		uccs, err := tfw.AliasUCCS(cliAttestCert(t, p.serial, aliasNonce(seed)))
+		require.NoError(t, err)
+		digest, ok, err := tfw.SecurityEventDigest(uccs)
+		require.NoError(t, err)
+		return digest, ok
+	}
+
+	first, ok := mint(0x10)
+	if !p.board && os.Getenv("TFWSIM_ALIAS_TMPL") == "v1" {
+		require.False(t, ok, "a version-1 claims set carries a record digest: %x", first)
+		return
+	}
+	require.True(t, ok, "the claims set carries no record digest")
+	want, before := recordDigest(t, p.serial)
+	assert.Equal(t, want, first, "the digest of the record as it stood")
+
+	cliHSMState(t, p.serial, "hsm-report", "ima")
+
+	second, ok := mint(0x50)
+	require.True(t, ok, "the second claims set carries no record digest")
+	want, after := recordDigest(t, p.serial)
+	require.Greater(t, after, before, "the signal is in the record")
+	assert.Equal(t, want, second, "the digest of the grown record")
+	assert.NotEqual(t, first, second)
 }
