@@ -17,6 +17,8 @@ for writing a board are in [adding-a-board.md](adding-a-board.md); the ids are i
 | `test/unit/test_board_<short>.c` | the board's descriptor test; `<short>` is the directory name less an `atmega` prefix |
 | `scripts/board-check.py` | the host check below, run by `make scripts-test` |
 | `scripts/test_board_check.py` | its tests, and the run on this tree |
+| `test/integration/cortex-m/cm_image.c` | signs a silicon Cortex-M board's bench set, and verifies it (`cm_image verify`) |
+| `scripts/test_cortex_m_dk_set.py` | the set made from small blobs, and refused with a byte changed |
 
 ## Invariants
 
@@ -72,6 +74,26 @@ compiler, and fails when any of these is false:
 A failure names the board and the value. A value that fails is wrong in the
 board or missing from the registry; it is never fixed by editing the check.
 
+### The signed set of a silicon Cortex-M board
+
+`make cortex-m-dk-image` builds and signs tfw-boot, the application and a
+platform block for each board of `CM_DK_BOARDS`
+(`mk/arch/cortex-m-targets.mk`): the STM32H573I-DK, the FRDM-MCXN947 and the
+Pico 2 W. It ends in `make cm-dk-verify`, which splits both packed HEX files as
+`make bench-flash` does and fails when any of these is false:
+
+- tfw-boot is the build's, byte for byte, outside its key slot and its UDS
+  slot. The unprovisioned set's UDS slot is erased.
+- The slot holds the build's application, erased bytes, then a trailer for this
+  board that measures the application and verifies under tfw-boot's key.
+- The platform block parses and pins the hash of that key.
+- `addrs.env` gives the parts' addresses and the DeviceID of tfw-boot's UDS.
+
+A set is not a board write. `make bench-flash` takes the boards of
+`CM_BENCH_BOARDS` and refuses the Pico 2 W
+(`scripts/test_cortex_m_flash.py` holds that): writing its set is part of row
+`rp2350`'s first bench run.
+
 ## Row status
 
 The `boards` row of [SPEC.md](../SPEC.md), requirement by requirement, on
@@ -93,23 +115,16 @@ The `boards` row of [SPEC.md](../SPEC.md), requirement by requirement, on
   two boards, one with a boot section and one without. Each test breaks one fact
   and asserts the failure that names it. `TestRepository` runs the check on this
   tree, so a board that breaks an invariant fails the gate.
+- `make scripts-test` also runs `scripts/test_cortex_m_dk_set.py`. It makes each
+  board's set from small blobs in the place of the two builds, with no cross
+  compiler, then changes one byte in each part of the Pico 2 W's and asserts the
+  refusal that names it. The set of the real images needs the Arm compiler.
 - `make board-sweep` compiles every board's descriptor test against that
   board's profile and runs it, with the host compiler.
 - `make firmware-matrix` builds every board at every tier its profile claims,
   and fails on a budget. It needs the target compilers, so only CI runs it.
 
 ## Open
-
-The checks and the goal the row still lacks (#1719):
-
-- **A signed set for the Pico 2 W.** `make cortex-m-dk-image
-  BOARD=rp2350-pico2w` builds and signs tfw-boot, the application and a
-  platform block, as it does for the STM32H573I-DK and the FRDM-MCXN947. A
-  host check verifies the set and refuses a changed byte. `make bench-flash`
-  keeps refusing this board (`scripts/test_cortex_m_flash.py` holds that):
-  writing the set is part of row `rp2350`'s first bench run.
-
-Each is host work and stands alone.
 
 - A board added on a branch must add its registry row, its `sdk/go/boardid.go`
   constant and name, and its part's `PARTS` row in `scripts/board-check.py` in

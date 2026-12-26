@@ -228,8 +228,10 @@ $(CM_QEMU_DIR)/cm_image: test/integration/cortex-m/cm_image.c boot/boot_image.c 
 	   -DTFW_IMAGE_FLAGS='$(IMAGE_FLAGS)u' -o $@ $^
 	@echo "built $@"
 
-## cortex-m-dk-image: the signed soft-tier bench set, with its unprovisioned boot (BOARD=stm32h573i-dk or frdm-mcxn947)
-CM_DK_BOARDS := stm32h573i-dk frdm-mcxn947
+## cortex-m-dk-image: the signed soft-tier bench set, with its unprovisioned boot, each checked against the build (BOARD=stm32h573i-dk, frdm-mcxn947 or rp2350-pico2w)
+CM_DK_BOARDS := stm32h573i-dk frdm-mcxn947 rp2350-pico2w
+# The boards bench-flash writes a set to. The Pico 2 W's first set is written by row rp2350's first bench run.
+CM_BENCH_BOARDS := stm32h573i-dk frdm-mcxn947
 CM_DK_DIR    := $(BOOT_INT_DIR)/bench
 CM_DK_DEFS   := -DTFW_CM_LOAD_APP_AT=TFW_APP_REGION_BASE -DTFW_CM_LOAD_PLATFORM_AT=TFW_CM_PLATFORM_BASE \
                 -DTFW_OTA_STORE_STAGE_LEN=0x020000ul
@@ -247,11 +249,28 @@ cortex-m-dk-sign: $(CM_DK_DIR)/cm_image
 	@$(ARCH_OBJCOPY) -O binary $(BOOT_TARGET).elf $(CM_DK_DIR)/tfw-boot.bin
 	@$(ARCH_NM) $(BOOT_TARGET).elf > $(CM_DK_DIR)/tfw-boot.nm
 	@$(ARCH_OBJCOPY) -O binary $(TARGET).elf $(CM_DK_DIR)/trusted-firmware.bin
+	@$(MAKE) --no-print-directory cm-dk-set
+
+# The set from the two raw images and the nm listing in CM_DK_DIR: signed, packed, then checked. No cross compiler: scripts/test_cortex_m_dk_set.py runs it on small blobs.
+cm-dk-set: $(CM_DK_DIR)/cm_image
 	@$(CM_DK_DIR)/cm_image $(CM_DK_DIR)/tfw-boot.bin $(CM_DK_DIR)/tfw-boot.nm \
 	   $(CM_DK_DIR)/trusted-firmware.bin $(CM_DK_DIR)
 	@$(call cm-dk-pack,boot.bin,bench.hex)
 	@$(call cm-dk-pack,boot-unprovisioned.bin,bench-unprovisioned.hex)
+	@$(MAKE) --no-print-directory cm-dk-verify
 	@echo "$(BOARD): bench set in $(CM_DK_DIR) (bench.hex, bench-unprovisioned.hex)"
+
+# The packed set against the build it was made from, a changed byte refused: each HEX split as bench-flash splits it, then its parts held by cm_image verify.
+cm-dk-verify: $(CM_DK_DIR)/cm_image
+	@$(call cm-dk-verify-hex,bench.hex,$(CM_DK_DIR)/addrs.env)
+	@$(call cm-dk-verify-hex,bench-unprovisioned.hex)
+	@echo "$(BOARD): bench.hex and bench-unprovisioned.hex are the build's, signed for this board"
+cm-dk-verify-hex = d=$(CM_DK_DIR); mkdir -p "$$d/verify" && \
+	python3 -B scripts/fwhash.py $(foreach p,$(call cm_bench_parts,$(CM_BENCH_PLATFORM),$(CM_BENCH_SECTOR)),--part \
+	   $(p):"$$d/verify/$(call cm_bench_word,$(p),1).bin") --keep-out $(CM_BENCH_KEEP_OUT) --sector $(CM_BENCH_SECTOR) \
+	   "$$d/$(1)" > /dev/null && \
+	"$$d/cm_image" verify "$$d/tfw-boot.bin" "$$d/tfw-boot.nm" "$$d/trusted-firmware.bin" "$$d/verify" $(2) || \
+	{ echo "$@: $(1) is not a set of $(BOARD) this build made" >&2; exit 1; }
 
 # One Intel HEX of a boot, app.bin and platform.bin at addrs.env's addresses: each blob converted on its own, their end-of-file records dropped, one added.
 cm-dk-pack = d=$(CM_DK_DIR); . $$d/addrs.env || exit 1; \
@@ -281,9 +300,9 @@ cm-dk-pack-test:
 # The set is one HEX of three parts, which boot-flash refuses past BOOT_SECTION. fwhash.py reads it once and splits it (review of #1727): every record in the boot region [BOOT_BASE, + BOOT_SECTION), the slot [APP_BASE, + FWHASH_SIZE) or the platform block [TFW_CM_PLATFORM_BASE, + TFW_CM_PLATFORM_SIZE), each part at its region's base, no region reaching the user EEPROM, every region whole sectors (TFW_CM_PLATFORM_SIZE, the one-sector block, scripts/test_cortex_m_flash.py holds it to the flash driver's sector), or nothing is written. Each part is then written, read back and compared on its own: no byte between them reaches the probe, so the probe's sector erase never touches the user EEPROM. The record and probe checks are boot-flash's.
 BENCH_FLASH_HEX ?= $(CM_DK_DIR)/bench.hex
 bench-flash: $(BENCH_FLASH_HEX)
-	@$(if $(filter $(BOARD),$(CM_DK_BOARDS)),$(if $(strip $(CM_FLASH_GATED_WHY)),$(ARCH_CM_GATED),$(if \
+	@$(if $(filter $(BOARD),$(CM_BENCH_BOARDS)),$(if $(strip $(CM_FLASH_GATED_WHY)),$(ARCH_CM_GATED),$(if \
 	   $(CM_FLASH_TOOL),$(cm_write_bench),$(ARCH_CM_NOFLASH))),echo \
-	   "$@: BOARD=$(BOARD) is not one of $(CM_DK_BOARDS)" >&2; exit 1)
+	   "$@: BOARD=$(BOARD) is not one of $(CM_BENCH_BOARDS)" >&2; exit 1)
 
 # $(call cm_profile,MACRO): MACRO of the board's board_profile.h under BOARD_DEFS, the one definition, in decimal; empty if the host preprocessor cannot read it as a number (an undefined MACRO is left a name, which the case refuses).
 cm_profile = $(shell printf '%s\n' '$(1)' | $(CC) -E -P -x c -include $(BOARD_DIR)/board_profile.h $(BOARD_DEFS) - 2>/dev/null | \
@@ -554,6 +573,6 @@ integration-test-tfm-wire: tfm-smoke-expected
 .PHONY: integration-test-cortex-m cortex-m-qemu-run cortex-m-qemu-image \
         integration-test-cortex-m-wire cortex-m-qemu-wire-run cortex-m-qemu-pulse-wire cortex-m-qemu-store-wire cortex-m-qemu-ab-wire \
         cortex-m-qemu-spi-wire cortex-m-qemu-i2c-wire cortex-m-qemu-tone-wire cortex-m-qemu-onewire-wire cortex-m-qemu-pwm-wire \
-        cortex-m-qemu-cycle cortex-m-dk-image cortex-m-dk-sign cm-dk-pack-test bench-flash \
+        cortex-m-qemu-cycle cortex-m-dk-image cortex-m-dk-sign cm-dk-set cm-dk-verify cm-dk-pack-test bench-flash \
         $(addprefix integration-test-cortex-m-,$(CM_QEMU_BOARDS)) \
         $(addprefix integration-test-cortex-m-wire-,$(CM_QEMU_BOARDS))
