@@ -72,7 +72,7 @@ The `boards` row of [SPEC.md](../SPEC.md), requirement by requirement, on
 | Requirement | Status | Implemented at | Pinned by |
 |---|---|---|---|
 | A board is data: a profile, pin tables and build budgets | shipped | `boards/<board>/{board_profile.h,board.c,profile.mk}`; rules in `adding-a-board.md` | `make scripts-test` (`test_board_check.py`, `TestRepository`); `make board-sweep`, each board's descriptor test against its own profile |
-| Adding a board touches nothing under `src/` unless the part lacks a peripheral | unpinned | `src/core/board_lookup.c` reads the tables and names no board | nothing: this is a fact about a change, not about the tree, so no check over the tree can see it |
+| Adding a board touches nothing under `src/` unless the part lacks a peripheral | unpinned | `src/core/board_lookup.c` reads the tables and names no board | nothing yet: the check of board names under "Open" (#1719) |
 | ATmega328P, ATmega2560, ATmega32U4 and ATtiny85 are registered | shipped | `board-id-registry.md` ids 0x01–0x04; `sdk/go/boardid.go` | `test_board_check.py` `TestRepository`; `sdk/go/boardid_test.go` `TestBoardIDsAreThePublishedValues` |
 | Each board names the crypto tiers it can carry | shipped | `BOARD_TIERS` in `profile.mk`; atmega328p states `atecc608a` (`CRYPTO ?= atecc608a`) and refuses `soft` and `auto` (`BOARD_REFUSED_TIERS`); atmega32u4 states none and takes `mk/firmware.mk`'s default, `soft atecc608a` | `make firmware-matrix`, every board at every tier (CI only: it needs avr-gcc) |
 | A part with no boot section reports the none tier | shipped | `boards/attiny85/profile.mk` (`BOARD_TIERS := none`, `CRYPTO ?= none`); `src/crypto/none/provider.c` answers `TFW_CRYPTO_NONE` | `test_crypto_none.c` `test_reports_the_unattested_tier`; `test_board_check.py` `test_no_boot_part_with_a_soft_tier_fails`, `test_no_boot_part_takes_no_default_tiers` |
@@ -90,6 +90,30 @@ The `boards` row of [SPEC.md](../SPEC.md), requirement by requirement, on
   and fails on a budget. It needs the target compilers, so only CI runs it.
 
 ## Open
+
+The checks and the goal the row still lacks (#1719):
+
+- **Tiers stated.** `scripts/board-check.py` fails for a board with a boot
+  section whose `profile.mk` states no `BOARD_TIERS`; `boards/atmega32u4`
+  states its own. Test: a fixture without the line, in
+  `scripts/test_board_check.py`.
+- **No board name in the shared sources.** `scripts/board-check.py` fails when
+  the name of a directory under `boards/` stands in the code of `src/core`,
+  `src/caps` or `src/proto`. Comments are not read. Names of parts and board
+  ids are not checked: a part's port lives under `src/hal/`, and a gate may
+  hold itself to one board id (`src/core/ota_gate_imx95.c`). Test: a planted
+  name fails, the same name in a comment passes.
+- **OPTIGA is a measurement.** `scripts/board-check.py` fails for a board that
+  lists `optiga` in `BOARD_TIERS`; it stays in `BOARD_ROWS` until row
+  `optiga-trust-m` names a board. Test: a fixture with it.
+- **A signed set for the Pico 2 W.** `make cortex-m-dk-image
+  BOARD=rp2350-pico2w` builds and signs tfw-boot, the application and a
+  platform block, as it does for the STM32H573I-DK and the FRDM-MCXN947. A
+  host check verifies the set and refuses a changed byte. `make bench-flash`
+  keeps refusing this board (`scripts/test_cortex_m_flash.py` holds that):
+  writing the set is part of row `rp2350`'s first bench run.
+
+Each is host work and stands alone.
 
 - A board added on a branch must add its registry row, its `sdk/go/boardid.go`
   constant and name, and its part's `PARTS` row in `scripts/board-check.py` in
