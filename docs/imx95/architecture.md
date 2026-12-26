@@ -135,11 +135,11 @@ gives the M7. The linker takes the bases and sizes from the board profile
 
 The tier is `TFW_CRYPTO_SOC_ENCLAVE` (5, `include/tfw/types.h`; trust ADR
 question 5). The provider is `src/crypto/ele/provider.c`, host-tested
-(`test/unit/test_ele_crypto_provider.c`); `profile.mk`'s `BOARD_TIERS` does not
-list it yet. It speaks RM00284's services through a session: "The session
-establishes a route (MU, DomainID...) between the requester and the HSM"
-(RM00284 §2.1). Whether the M7 has such a route is question 3; every row below
-waits on it.
+(`test/unit/test_ele_crypto_provider.c`) and built, not run, in the board's
+`ele` row (`profile.mk`'s `BOARD_TIERS`). It speaks RM00284's services through
+a session: "The session establishes a route (MU, DomainID...) between the
+requester and the HSM" (RM00284 §2.1). Whether the M7 has such a route is
+question 3; every row below waits on it.
 
 | `crypto.h` function | RM00284 service | Notes |
 |---|---|---|
@@ -206,8 +206,9 @@ M7 firmware checks an incoming image before `OTA_ACTIVATE`, in
 `profile.mk`): `tfw_boot_trailer_parse` (`boot/boot_image.c`) and board id
 `0x41`, then `tfw_suit_gate` (`src/core/suit.c`: binding, digest, size,
 sequence and the software floor), then the trailer's signature by
-`tfw_crypto_verify_image`. Until the enclave tier is in `BOARD_TIERS`, that
-verify is the soft provider's. The `OTA_ACTIVATE` authorization, a
+`tfw_crypto_verify_image`. In the `soft` row that verify is the soft
+provider's; the enclave provider answers it `TFW_ERR_UNSUPPORTED`, so the
+gate refuses every image in the `ele` row. The `OTA_ACTIVATE` authorization, a
 COSE_Sign1 ES256 over the action, measurement and version (the `ota` row), is
 checked at the same point, not at the next reset. Whether this install-time
 check meets the rule that every row verifies a signature (`docs/SPEC.md`
