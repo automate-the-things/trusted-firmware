@@ -493,6 +493,24 @@ class TestTiers(FixtureTree):
         self.assertFails(self.NONE_STATED)
 
 
+class TestOptiga(FixtureTree):
+    FAILURE = "boards/alpha: BOARD_TIERS lists optiga"
+
+    def test_optiga_as_a_tier_fails(self):
+        self.edit("boards/alpha/profile.mk", "soft atecc608a", "soft optiga")
+        self.assertFails(self.FAILURE)
+
+    def test_an_appended_or_continued_optiga_fails(self):
+        for line in ("BOARD_TIERS += optiga\n", "BOARD_TIERS += \\\n  optiga\n"):
+            with self.subTest(line=line):
+                self.write("boards/alpha/profile.mk", ALPHA_MK + line)
+                self.assertFails(self.FAILURE)
+
+    def test_optiga_as_a_measured_row_passes(self):
+        self.write("boards/alpha/profile.mk", ALPHA_MK + "BOARD_ROWS := optiga:I2C=1  # not optiga in BOARD_TIERS\n")
+        self.assertEqual([], bc.check(self.root))
+
+
 class TestSharedSources(FixtureTree):
     """src/core, src/caps and src/proto name no board."""
 

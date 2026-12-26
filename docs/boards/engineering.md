@@ -46,6 +46,8 @@ compiler, and fails when any of these is false:
   `TFW_BOOT_REGION_BASE`.
 - A board with a boot section, its own (`BOOT_SECTION`) or its part's, states
   its `BOARD_TIERS`.
+- No board lists `optiga` in `BOARD_TIERS`. It is a measurement, a row of
+  `BOARD_ROWS`, until row `optiga-trust-m` names a board.
 - On a part with no boot section, `BOARD_TIERS` is exactly `none`, and
   `profile.mk` states no boot geometry. No `BOOT_SUPPORTED` row in
   `mk/boot.mk` names a board without `BOOT_SECTION`.
@@ -81,7 +83,7 @@ The `boards` row of [SPEC.md](../SPEC.md), requirement by requirement, on
 | A board is data: a profile, pin tables and build budgets | shipped | `boards/<board>/{board_profile.h,board.c,profile.mk}`; rules in `adding-a-board.md` | `make scripts-test` (`test_board_check.py`, `TestRepository`); `make board-sweep`, each board's descriptor test against its own profile |
 | Adding a board touches nothing under `src/` unless the part lacks a peripheral | shipped | `src/core/board_lookup.c` reads the tables; the shared sources name no board, checked by `scripts/board-check.py` | `test_board_check.py` `TestSharedSources` and `TestRepository` |
 | ATmega328P, ATmega2560, ATmega32U4 and ATtiny85 are registered | shipped | `board-id-registry.md` ids 0x01–0x04; `sdk/go/boardid.go` | `test_board_check.py` `TestRepository`; `sdk/go/boardid_test.go` `TestBoardIDsAreThePublishedValues` |
-| Each board names the crypto tiers it can carry | shipped | `BOARD_TIERS` in `profile.mk`; atmega328p states `atecc608a` (`CRYPTO ?= atecc608a`) and refuses `soft` and `auto` (`BOARD_REFUSED_TIERS`); no board with a boot section leaves it to `mk/firmware.mk`'s default | `test_board_check.py` `TestTiers` and `TestRepository`; `make firmware-matrix`, every board at every tier (CI only: it needs avr-gcc) |
+| Each board names the crypto tiers it can carry | shipped | `BOARD_TIERS` in `profile.mk`; atmega328p states `atecc608a` (`CRYPTO ?= atecc608a`) and refuses `soft` and `auto` (`BOARD_REFUSED_TIERS`); no board with a boot section leaves it to `mk/firmware.mk`'s default | `test_board_check.py` `TestTiers`, `TestOptiga` and `TestRepository`; `make firmware-matrix`, every board at every tier (CI only: it needs avr-gcc) |
 | A part with no boot section reports the none tier | shipped | `boards/attiny85/profile.mk` (`BOARD_TIERS := none`, `CRYPTO ?= none`); `src/crypto/none/provider.c` answers `TFW_CRYPTO_NONE` | `test_crypto_none.c` `test_reports_the_unattested_tier`; `test_board_check.py` `test_no_boot_part_with_a_soft_tier_fails`, `test_no_boot_part_takes_no_default_tiers` |
 | Board ids come from the board-id registry | shipped | `TFW_BOARD_ID` in each `board_profile.h`, checked by `scripts/board-check.py` | `test_board_check.py` `TestIds` and `TestRepository`; `test_duplicate_id_fails` |
 
@@ -100,9 +102,6 @@ The `boards` row of [SPEC.md](../SPEC.md), requirement by requirement, on
 
 The checks and the goal the row still lacks (#1719):
 
-- **OPTIGA is a measurement.** `scripts/board-check.py` fails for a board that
-  lists `optiga` in `BOARD_TIERS`; it stays in `BOARD_ROWS` until row
-  `optiga-trust-m` names a board. Test: a fixture with it.
 - **A signed set for the Pico 2 W.** `make cortex-m-dk-image
   BOARD=rp2350-pico2w` builds and signs tfw-boot, the application and a
   platform block, as it does for the STM32H573I-DK and the FRDM-MCXN947. A

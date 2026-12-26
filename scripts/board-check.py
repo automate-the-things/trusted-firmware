@@ -24,7 +24,9 @@ naming the board and the fact, when
   - a profile with a budget names no part in PARTS, its totals are not that
     part's, a budget exceeds its total, or the geometry the profile and
     board_profile.h both state disagree;
-  - a board with a boot section states no BOARD_TIERS;
+  - a board with a boot section states no BOARD_TIERS, or a board lists the
+    optiga tier there: until SPEC row optiga-trust-m names a board it is a
+    measured row (BOARD_ROWS);
   - a part with no boot section carries a tier other than none, states boot
     geometry, or has a BOOT_SUPPORTED row in mk/boot.mk;
   - a pin table names a port, bit, ADC channel or PWM unit the part does not
@@ -455,6 +457,9 @@ def check_board(root, board, ranges, errors):
     tiers = board_tiers(os.path.join(bdir, "profile.mk"))
     if not tiers and ("BOOT_SECTION" in mk or part.get("boot")):
         fail("a boot section, but profile.mk states no BOARD_TIERS")
+    if "optiga" in tiers:
+        fail("BOARD_TIERS lists optiga, a build that is measured and no board's tier: "
+             "it stays in BOARD_ROWS until SPEC row optiga-trust-m names a board")
 
     check_budgets(board, mk, defs, value, fail)
     check_pins(board, arch, bdir, defs, value, fail)
