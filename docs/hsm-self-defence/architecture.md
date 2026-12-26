@@ -380,7 +380,7 @@ destruction. Question 15 is answered.
 
 | Seam | Other side | Its SPEC row | Ours | What crosses | Issue |
 |---|---|---|---|---|---|
-| Keys locked or wiped | go-xkms | the seam row its SPEC names for this one (name not read here; question 19) | `hsm-self-defence` | Which key store and key groups the M7 acts on, and the domain that opens them | to file |
+| Keys locked or wiped | go-xkms | `ele-cross-domain-lock` (the lock A3 and the wipe A4) and `hsm-self-defence` (the tenant's lockdown and signed unlock) | `hsm-self-defence` | For A3 the M7's authenticated lock request and its acknowledgement; for A4 what the owner's answer on the wipe seam gives (question 4) | go-xkms#1802, go-xkms#2655 |
 | The policy-set digest and floor in attestation evidence | go-xkms | — | `hsm-self-defence` | The policy-set digest and floor, as evidence for the verifier go-xkms names ("The report", section 3) | to file |
 | Policy and script delivery, device provisioning and attestation | go-trusted-platform | `hsm-device-lifecycle` | `hsm-self-defence` | The SUIT envelopes, the payload CDDL, the tenant key value, its rotation, reading the record A6 | to file |
 | Policy signing | go-xkms's signing service, reached by go-trusted-platform's control plane, off the device | its signing-service row (as `ota`'s seam) | `hsm-self-defence` | Signatures over the envelopes; no private key here | — |
@@ -525,10 +525,10 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
     for §2.4 (fuller in §2.4.2), §3.12, §3.13 and §3.22.1 (p98); §3.8 does
     not support the claim once cited for it, and question 12 does not rest
     on it.
-19. **The name of go-xkms's seam row for this one.** go-xkms's SPEC.
-    **Answered (#50 plan question 5):** not yet. A4
-    answers "unsupported" until go-xkms defines the seam; filing the seam
-    issue in go-xkms is the coordinator's.
+19. **The name of go-xkms's seam row for this one.** **Answered:**
+    `ele-cross-domain-lock` (go-xkms#1802) carries the lock (A3) and the wipe
+    (A4); `hsm-self-defence` (go-xkms#2655) carries the tenant's lockdown and
+    signed unlock. A4 answers "unsupported" until the wipe seam is decided.
 
 ### Questions of the i.MX 95 port
 

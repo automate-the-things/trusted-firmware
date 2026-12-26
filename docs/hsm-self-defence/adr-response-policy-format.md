@@ -233,6 +233,10 @@ none is renumbered.
 
 ## Open questions for the owner
 
+Questions 1, 2, 3, 6, 7 and 11 wait for the owner as one: is this format, as
+its reader is built, the one format of a response policy in every project, and
+who owns its text? Questions 8 and 9 wait for the NXP manuals.
+
 1. **Who owns the payload CDDL (D5)**: this row, as the device's requirement,
    or go-trusted-platform's `hsm-device-lifecycle` row? Either way both SPECs
    name the seam. *go-trusted-platform.*
