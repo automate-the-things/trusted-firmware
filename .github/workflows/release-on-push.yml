@@ -1,0 +1,219 @@
+# release-on-push: v1.0. One -alpha release per green push to main, tagged
+# only after its release gates passed (owner order 2026-12-25; handbook
+# software/conventions/release-versioning.md §5). Copy to
+# .github/workflows/release-on-push.yml, with release-publish.sh as
+# scripts/release-publish.sh and failure-issue.yml beside it.
+#
+#   plan     publishes the checked draft of an earlier run that died after its
+#            tag, if there is one; then the commit and the version it will get
+#   gates    release-gates.yml, the project's own release gates, on that commit
+#   build    the assets, and the images as :sha-<commit>
+#   publish  draft release with every asset -> tags -> image tags -> published
+#
+# Why the tag is last: a workflow that tags first and runs the gates in
+# release.yml afterwards leaves a tag with no release whenever a gate fails,
+# and a later number is published before it. Here a failed gate uses no
+# number: the next green commit gets the same one.
+#
+# All four jobs run in ONE serialized group. GitHub keeps one running and one
+# waiting run per group, and a newer waiting run replaces the older. While a
+# long release runs, commits between it and the newest green one therefore
+# get no version of their own; the next release contains them. The same holds
+# for the one commit whose run has to make a release again because a person
+# deleted its draft (release-publish.sh).
+#
+# release-gates.yml is the project's file, not a template:
+#
+#   on:
+#     workflow_call:
+#       inputs:
+#         sha:     {type: string, required: true}
+#         version: {type: string, required: true}
+#
+# It holds every gate job release.yml ran before publishing, moved unchanged:
+# no gate is dropped. Each checks out `ref: ${{ inputs.sha }}` and reads
+# inputs.version where it read GITHUB_REF_NAME. A job skipped by its own `if`
+# counts as passed there, so no gate carries an `if`.
+#
+# A tag pushed with the workflow token starts no workflow, so release.yml's
+# `push: tags` trigger does not run for these tags. release.yml stays for the
+# -rc.N and vX.Y.Z tags the owner calls for. A repository with this workflow
+# cuts no -alpha by hand and dispatches release.yml from nowhere.
+name: Release on push
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+# A run that releases nothing (a red CI run) takes a group of its own, or it
+# would replace a green commit that waits.
+concurrency:
+  group: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && 'release-on-push' || format('release-on-push-none-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_MODULES: "sdk/go"   # CUSTOMIZE: nested modules tagged in lockstep, "sdk/go"
+  RELEASE_IMAGES: ""          # CUSTOMIZE: "ghcr.io/<owner>/<repo>/<image>", no tag
+
+jobs:
+  plan:
+    name: Plan the release
+    if: ${{ github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write         # a draft release is readable only with write
+      packages: write         # the image tags of an interrupted release
+    outputs:
+      finished: ${{ steps.finish.outputs.finished }}
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      sha: ${{ steps.plan.outputs.sha }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+      - name: Log in to the image registry
+        if: ${{ env.RELEASE_IMAGES != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Finish an interrupted release
+        id: finish
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-publish.sh finish
+      - name: Choose the commit and its version
+        id: plan
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-publish.sh plan
+
+  gates:
+    name: Release gates
+    needs: plan
+    if: ${{ needs.plan.outputs.tag != '' }}
+    permissions:              # CUSTOMIZE: what the project's gates read
+      contents: read
+      packages: read
+    uses: ./.github/workflows/release-gates.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.version }}
+    secrets:                  # CUSTOMIZE (trusted-firmware): what the gates read, by name
+      RELEASABILITY_PATTERNS: ${{ secrets.RELEASABILITY_PATTERNS }}
+      CI_IMAGE_REGISTRY: ${{ secrets.CI_IMAGE_REGISTRY }}
+
+  build:
+    name: Build the release
+    needs: [plan, gates]
+    runs-on: ubuntu-latest
+    timeout-minutes: 80       # CUSTOMIZE: the image gate's, whose make build builds every board too
+    permissions:
+      contents: read
+      packages: write         # the images, as :sha-<commit> only
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      SHA: ${{ needs.plan.outputs.sha }}
+      CI_CACHE_CLASS: main    # CUSTOMIZE (trusted-firmware): both as release-gates.yml sets them
+      IMAGE_CLASS: main
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # CUSTOMIZE: release.yml's build steps, moved unchanged. They write every
+      # asset as a plain file into build/release/ (with SHA256SUMS), and push
+      # each of RELEASE_IMAGES as <image>:sha-$SHA, never under the version.
+      # CUSTOMIZE (trusted-firmware): in the toolchain image the gates built from
+      # this commit. Only build/release/ comes back out of the container.
+      - name: Download the run's toolchain image
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ needs.gates.outputs.toolchain-artifact }}
+          path: ${{ runner.temp }}/handoff-toolchain
+      - name: Take the run's toolchain image
+        env:
+          IMAGE_TAR: ${{ runner.temp }}/handoff-toolchain/toolchain.tar
+          IMAGE_ID: ${{ needs.gates.outputs.toolchain-id }}
+        run: |
+          scripts/ci-image-cache.sh pull
+          image=$(make -s toolchain-image)
+          echo "TOOLCHAIN_IMAGE=${image:?}" >> "$GITHUB_ENV"
+      - name: Build the assets
+        env:
+          IN_IMAGE_NETWORK: bridge
+          IN_IMAGE_CACHE: ${{ github.workspace }}/build/release:/src/build/release
+          IN_IMAGE_CACHE_SAVE: '1'
+        run: scripts/in-toolchain-image.sh "$TOOLCHAIN_IMAGE" "make release-assets VERSION='$VERSION' RELEASE_DIR=build/release SOURCE_COMMIT='$SHA'"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: release-assets
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish the release
+    needs: [plan, gates, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write         # the tags and the release
+      packages: write         # the version tag on the images
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets
+      - name: Log in to the image registry
+        if: ${{ env.RELEASE_IMAGES != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Draft, tag, publish
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-publish.sh publish "$RUNNER_TEMP/release-assets"
+
+  # failure-issue.yml writes nothing for a cancelled job. A release job that
+  # was cancelled or cut off at its time limit left a release undone, so it
+  # becomes a failure here.
+  cut-off:
+    name: No release job was cut off
+    needs: [plan, gates, build, publish]
+    if: ${{ always() && contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Report it as a failure
+        run: |
+          echo "::error::a release job was cancelled or reached its time limit"
+          exit 1
+
+  # A failed release is never silent: ONE issue, closed by the next published
+  # release. A run that had nothing to release neither opens nor closes it.
+  failure-issue:
+    needs: [plan, gates, build, publish, cut-off]
+    if: ${{ always() && github.server_url == 'https://github.com' && (contains(needs.*.result, 'failure') || needs.publish.result == 'success' || needs.plan.outputs.finished != '') }}
+    permissions:
+      issues: write
+    uses: ./.github/workflows/failure-issue.yml
+    with:
+      needs: ${{ toJSON(needs) }}
