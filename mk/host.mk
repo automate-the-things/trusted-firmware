@@ -218,11 +218,12 @@ TEST_BINS   := $(filter-out $(CRYPTO_MUTATE_BINS),$(TEST_BINS))
 
 # sched.c, pwm.c and tone.c ask each other for a pin's owner. A suite that links
 # sched.c alone takes the two stand-ins. One that links pwm.c alone takes the
-# scheduler's own table and the tone stand-in; the linker drops the scheduler's
-# handlers, which would need a clock those suites do not have.
+# scheduler's own table and the tone stand-in. Both, and bus.c, resolve a pin
+# through gpio.c. The linker drops the handlers a suite does not call, which
+# would need a clock or HAL calls it does not have.
 SCHED_ALONE_SRCS := src/caps/pwm_none.c src/caps/tone_none.c
 PWM_ALONE_SRCS   := src/caps/sched.c src/caps/tone_none.c
-PWM_ALONE_FLAGS  := -ffunction-sections -Wl,--gc-sections
+CAPS_ALONE_FLAGS  := -ffunction-sections -Wl,--gc-sections
 
 # Production sources reachable from the host build. Grows as layers land.
 HOST_LIB_SRCS := src/proto/crc16.c \
@@ -647,7 +648,7 @@ $(HOST_DIR)/test_attest_root: test/unit/test_attest_root.c src/caps/attest.c \
 # functions, which bus.c's other handlers reference as one translation unit.
 $(HOST_DIR)/test_bus_element: test/unit/test_bus_element.c \
                                $(ELEMENT_MODEL) \
-                               src/caps/bus.c src/caps/bus_held_none.c \
+                               src/caps/bus.c src/caps/bus_held_none.c src/caps/gpio.c \
                                src/core/reader.c src/core/writer.c \
                                src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                                src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
@@ -655,7 +656,7 @@ $(HOST_DIR)/test_bus_element: test/unit/test_bus_element.c \
                                src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c \
                                src/proto/crc16.c src/proto/crc16_update.c \
                                $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The MPS2 bus registers (#628): the image's sbcon.c and pl022.c, built under
@@ -727,13 +728,13 @@ $(HOST_DIR)/test_mps2_adc: test/unit/test_mps2_adc.c src/hal/cortex-m/mps2/hal_a
 # TFW_CM_SPI, as its profile.mk's SPI=1 builds them, and SPI_XFER from
 # src/caps/bus.c through hal_bus.c to the suite's modelled PL022. Its board
 # directory comes ahead of HOST_CFLAGS' so board_profile.h is the MPS2 one.
-$(HOST_DIR)/test_mps2_spi_row: test/unit/test_mps2_spi_row.c src/caps/bus.c src/caps/bus_held_none.c \
+$(HOST_DIR)/test_mps2_spi_row: test/unit/test_mps2_spi_row.c src/caps/bus.c src/caps/bus_held_none.c src/caps/gpio.c \
                                src/hal/cortex-m/mps2/hal_bus.c test/mock/mps2_gpio_line_idle.c \
                                src/core/reader.c src/core/writer.c \
                                src/core/board_lookup.c boards/mps2-an505/board.c \
                                $(MPS2_BUS_REGS_OBJS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Itest/model -DTFW_CM_SPI=1 \
-	   $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(MPS2_BUS_REGS_WRAP) $(EXTRA_LDFLAGS)
+	   $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(MPS2_BUS_REGS_WRAP) $(EXTRA_LDFLAGS)
 
 # The MPS2 byte link (row cortex-m): src/hal/cortex-m/mps2/hal_uart.c, unchanged,
 # on mps2-an505's profile. test/model/cortex-m/ goes first so its cm_regs.h
@@ -969,7 +970,7 @@ $(HOST_DIR)/test_mcxn_pwm_cmd: test/unit/test_mcxn_pwm_cmd.c src/caps/pwm.c $(PW
                         src/hal/cortex-m/mcxn94x/hal_gpio.c src/hal/cortex-m/mcxn94x/hal_pwm.c \
                         src/hal/cortex-m/mcxn94x/ctimer_pwm.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_MCXN_CFLAGS) $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_MCXN_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The MCXN94x gpio HAL (hal_gpio.c) alone against the suite's register file:
 # test/model/cortex-m/ ahead of src/hal/cortex-m/ gives the cm_regs.h that
@@ -1037,7 +1038,7 @@ $(HOST_DIR)/test_imx95_tpm: test/unit/test_imx95_tpm.c src/hal/cortex-m/imx95/ha
                         src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c src/core/board_lookup.c \
                         boards/frdm-imx95-m7/board.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The same suite with the TPM known, at the model's stand-in base: no pad can
 # yet be handed between the TPM and RGPIO (TFW_IMX95_PWM_PAD_HANDOFF), so
 # PWM_WRITE(128), PWM_WRITE(0) then DIGITAL_WRITE leave the pad on RGPIO.
@@ -1047,7 +1048,7 @@ $(HOST_DIR)/test_imx95_tpm_base: test/unit/test_imx95_tpm.c src/hal/cortex-m/imx
                         boards/frdm-imx95-m7/board.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 -DTFW_IMX95_TPM_BASE=0x10000000uL \
-	  $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	  $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The board's descriptor suite on the PWM=1 image, with profile.mk's
 # BOARD_DEFS for it: board-sweep compiles the default PWM=0 only, so the PWM
@@ -3672,7 +3673,7 @@ $(HOST_DIR)/test_nrf54l_pwm: test/unit/test_nrf54l_pwm.c test/model/nrf54l_model
                              src/hal/cortex-m/nrf54l/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
                              boards/nrf54l15-dk/board.c src/core/board_lookup.c \
                              $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Itest/model/cortex-m/nrf54l $(HOST_NRF54L_CFLAGS) $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) -Itest/model/cortex-m/nrf54l $(HOST_NRF54L_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The reset causes of the stm32h5, rp2350 and mcxn94x SoCs, the same way:
 # each soc_reset.c reads its registers through pointers the caller names.
@@ -3715,7 +3716,7 @@ $(HOST_DIR)/test_stm32h5_pwm: test/unit/test_stm32h5_pwm.c src/hal/cortex-m/stm3
                               src/hal/cortex-m/stm32h5/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) \
                               src/core/board_lookup.c boards/stm32h573i-dk/board.c src/core/reader.c \
                               test/model/cortex-m/regfile_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # Its byte link (hal_uart.c), on the same register file.
 $(HOST_DIR)/test_stm32h5_uart: test/unit/test_stm32h5_uart.c src/hal/cortex-m/stm32h5/hal_uart.c \
                                test/model/cortex-m/regfile_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -3889,7 +3890,7 @@ HOST_RP2350_CFLAGS = -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isr
 $(HOST_DIR)/test_rp2350_pwm: test/unit/test_rp2350_pwm.c src/hal/cortex-m/rp2350/hal_pwm.c \
                              src/hal/cortex-m/rp2350/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
                              test/model/cortex-m/rp2350/rp2350_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_RP2350_CFLAGS) $(PWM_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_RP2350_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The rp2350 converter driver against its own register model, which steps
 # the converter as the hardware does: test/model/cortex-m/rp2350/adc/ goes
@@ -4038,12 +4039,12 @@ $(HOST_DIR)/test_optiga_crypto: test/unit/test_optiga_crypto.c src/crypto/optiga
 # I2C_XFER on a build whose object list carries the OPTIGA transport: bus.c
 # with optiga_i2c.c in place of bus_held_none.c, the bus faked in the suite.
 # It stays in TEST_SRCS; this explicit rule takes the place of the pattern rule.
-$(HOST_DIR)/test_bus_optiga: test/unit/test_bus_optiga.c src/caps/bus.c \
+$(HOST_DIR)/test_bus_optiga: test/unit/test_bus_optiga.c src/caps/bus.c src/caps/gpio.c \
                              src/crypto/optiga/optiga_i2c.c \
                              src/core/reader.c src/core/writer.c \
                              src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                              $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Isrc/crypto/optiga -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -Isrc/crypto/optiga -o $@ $^ $(EXTRA_LDFLAGS)
 
 # A trial whose platform block leaves TRIAL before its deadline (#163), on
 # test_ota_trial's link. It stays in TEST_SRCS; this explicit rule takes the

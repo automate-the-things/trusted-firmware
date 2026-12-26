@@ -22,6 +22,7 @@
  */
 
 #include "bus.h"
+#include "gpio.h"
 #include "tfw/board.h"
 #include "tfw/config.h"
 #include "tfw/crypto.h"
@@ -189,10 +190,7 @@ tfw_status_t tfw_ow_cmd_reset(tfw_reader_t *r, tfw_writer_t *w)
     tfw_status_t st;
     uint8_t     presence = 0u;
 
-    if (tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
-        return TFW_ERR_RESERVED_PIN;
-    }
-    st = tfw_board_pin(pin, &ref);
+    st = tfw_gpio_resolve(pin, &ref);
     if (st != TFW_OK) {
         return st;
     }
@@ -216,10 +214,7 @@ tfw_status_t tfw_ow_cmd_write(tfw_reader_t *r, tfw_writer_t *w)
     if (len == 0u || len > TFW_BUS_MAX) {
         return TFW_ERR_RANGE;
     }
-    if (tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
-        return TFW_ERR_RESERVED_PIN;
-    }
-    st = tfw_board_pin(pin, &ref);
+    st = tfw_gpio_resolve(pin, &ref);
     if (st != TFW_OK) {
         return st;
     }
@@ -241,10 +236,7 @@ tfw_status_t tfw_ow_cmd_read(tfw_reader_t *r, tfw_writer_t *w)
     if (len == 0u || len > TFW_BUS_MAX) {
         return TFW_ERR_RANGE;
     }
-    if (tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
-        return TFW_ERR_RESERVED_PIN;
-    }
-    st = tfw_board_pin(pin, &ref);
+    st = tfw_gpio_resolve(pin, &ref);
     if (st != TFW_OK) {
         return st;
     }
