@@ -196,6 +196,19 @@ static void test_a_pin_that_cannot_be_made_an_output_is_not_driven(void)
     TEST_ASSERT_EQUAL_UINT8(78u, tfw_mock_pwm_duty(TFW_ADDR_OCR1AL));
 }
 
+/* Kills: gpio_mode's status ignored at duty 0, and the unit disconnected
+ * although the command answers an error. */
+static void test_a_duty_of_zero_reports_a_mode_failure_and_leaves_the_unit(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ 9u, 77u }, 2u));
+    tfw_mock_gpio_mode_fails_once(TFW_ERR_TIMEOUT);
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ 9u, 0u }, 2u));
+    TEST_ASSERT_TRUE(tfw_mock_pwm_connected(TFW_ADDR_TCCR1A, COM1A1_BIT));
+    TEST_ASSERT_EQUAL_UINT8(0u, w.pos);
+    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ 9u, 0u }, 2u));
+    TEST_ASSERT_FALSE(tfw_mock_pwm_connected(TFW_ADDR_TCCR1A, COM1A1_BIT));
+}
+
 /* ---- tone.c ------------------------------------------------------------ */
 
 /* Kills: the pin check dropped or inverted. */
@@ -347,6 +360,7 @@ int main(void)
     RUN_TEST(test_pwm_on_the_tick_pin_is_unsupported_and_leaves_the_pin);
     RUN_TEST(test_duty_one_drives_and_duty_zero_disconnects);
     RUN_TEST(test_a_pin_that_cannot_be_made_an_output_is_not_driven);
+    RUN_TEST(test_a_duty_of_zero_reports_a_mode_failure_and_leaves_the_unit);
     RUN_TEST(test_tone_only_on_its_one_pin);
     RUN_TEST(test_tone_frequency_is_little_endian_and_refusal_passes_back);
     RUN_TEST(test_no_tone_silences);
