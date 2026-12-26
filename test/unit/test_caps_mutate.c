@@ -179,18 +179,21 @@ static void test_duty_one_drives_and_duty_zero_disconnects(void)
     TEST_ASSERT_EQUAL_UINT8(1u, tfw_mock_pwm_duty(TFW_ADDR_OCR1AL));
 }
 
-/* Kills: gpio_mode's status ignored (the unit would be driven on a pin that
- * never became an output, and the host told OK). */
+/* Kills: gpio_mode's status ignored (the host told OK for a pin that never
+ * became an output), and the unit left connected after the error. The HAL is
+ * asked first (#1712), so the compare register keeps the duty it was given,
+ * as it does after any disconnect. */
 static void test_a_pin_that_cannot_be_made_an_output_is_not_driven(void)
 {
     tfw_mock_gpio_mode_fails_once(TFW_ERR_TIMEOUT);
     TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ 9u, 77u }, 2u));
     TEST_ASSERT_FALSE(tfw_mock_pin_is_output(TFW_ADDR_PINB, 1u));
     TEST_ASSERT_FALSE(tfw_mock_pwm_connected(TFW_ADDR_TCCR1A, COM1A1_BIT));
-    TEST_ASSERT_EQUAL_UINT8(0u, tfw_mock_pwm_duty(TFW_ADDR_OCR1AL));
-    TEST_ASSERT_EQUAL_UINT8(0u, w.pos);
-    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ 9u, 77u }, 2u));
     TEST_ASSERT_EQUAL_UINT8(77u, tfw_mock_pwm_duty(TFW_ADDR_OCR1AL));
+    TEST_ASSERT_EQUAL_UINT8(0u, w.pos);
+    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_PWM_WRITE, (const uint8_t[]){ 9u, 78u }, 2u));
+    TEST_ASSERT_TRUE(tfw_mock_pwm_connected(TFW_ADDR_TCCR1A, COM1A1_BIT));
+    TEST_ASSERT_EQUAL_UINT8(78u, tfw_mock_pwm_duty(TFW_ADDR_OCR1AL));
 }
 
 /* ---- tone.c ------------------------------------------------------------ */
