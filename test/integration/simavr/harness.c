@@ -431,9 +431,9 @@ int main(int argc, char **argv)
         /* Pin 13 is SCK. The same write was accepted before SPI came on. */
         const uint8_t setting[3] = { 0u, 3u, 0u };  /* mode 0, slowest clock, MSB first */
         const uint8_t low[2]     = { 13u, 0u };
-        ok = exchange(0x33, TFW_CMD_SPI_CONFIG, setting, 3, &status, out, &outlen);
+        ok = exchange(0x34, TFW_CMD_SPI_CONFIG, setting, 3, &status, out, &outlen);
         check(ok && status == TFW_OK, "SPI_CONFIG is accepted once SPI is on");
-        ok = exchange(0x34, TFW_CMD_DIGITAL_WRITE, low, 2, &status, out, &outlen);
+        ok = exchange(0x35, TFW_CMD_DIGITAL_WRITE, low, 2, &status, out, &outlen);
         check(ok && status == TFW_ERR_RESERVED_PIN,
               "SPI_CONFIG, then DIGITAL_WRITE on SCK, answers TFW_ERR_RESERVED_PIN");
     }
