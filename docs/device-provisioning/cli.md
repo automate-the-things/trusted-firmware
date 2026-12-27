@@ -1,6 +1,6 @@
 # Device provisioning — CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `tfwprov` (`sdk/go/cmd/tfwprov`) is the only tool in this repo that drives a
@@ -251,9 +251,10 @@ with another's:
 - The file is replaced whole, through a rename in its own directory.
 
 `tfwprov` cannot check on the device that the part it commits is the board
-whose serial the record holds. During `--commit` the platform block cannot be read
-without an authenticated session, so the join rests on the operator passing
-the same file to both runs.
+whose serial the record holds. It does not read the platform block, and a build
+with the operator session (`TFW_FEATURE_AUTH_SESSION`) refuses that read until
+the session is open. So the join rests on the operator passing the same file to
+both runs.
 
 ## Exit behavior
 
@@ -279,9 +280,12 @@ The bake modes touch a file, never a device; every other mode here only
 ever touches the secure element. Fuses and lock bits are set with `avrdude`,
 outside this tool, and always in this order relative to it:
 
+In the `avrdude` lines `-P <port>` is the ISP programmer's port (`usb` for a
+USBasp), not the serial port `tfwprov` takes.
+
 ```sh
 # 0. Before any write, record the part as it arrived (user.md, "Before step 1").
-avrdude -c <prog> -p <part> -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h \
+avrdude -c <prog> -P <port> -p <part> -U lfuse:r:-:h -U hfuse:r:-:h -U efuse:r:-:h \
         -U lock:r:-:h -U eeprom:r:factory.eeprom.bin:r -U flash:r:factory.flash.bin:r
 
 # 1. Bake the platform-reserved EEPROM block and flash it, before anything else.
@@ -293,7 +297,7 @@ tfwprov --bake-eeprom --serial <16-byte hex> \
        [--bake-netblock --mac <mac> --ip <a.b.c.d/n> --gateway <a.b.c.d> \
         --endpoint <a.b.c.d:port>] \
        --out platform.eep --record device.json
-avrdude -c <prog> -p <part> -D -U eeprom:w:platform.eep:i
+avrdude -c <prog> -P <port> -p <part> -D -U eeprom:w:platform.eep:i
 #    On a BENCH part with no ISP programmer, still running its stock serial
 #    bootloader, the bench bake image writes the same tfwprov block instead
 #    (never a production part; fuses and lock bits stay on ISP):
@@ -301,7 +305,7 @@ avrdude -c <prog> -p <part> -D -U eeprom:w:platform.eep:i
 #      make platform-bake-flash BOARD=<board> SERIAL=<16-byte hex> AVRDUDE_PORT=<dev>
 
 # 2. Fuses, EESAVE programmed.
-avrdude -c <prog> -p <part> -U lfuse:w:...:m -U hfuse:w:...:m -U efuse:w:...:m
+avrdude -c <prog> -P <port> -p <part> -U lfuse:w:...:m -U hfuse:w:...:m -U efuse:w:...:m
 
 # 3. Flash a PROVISIONING image (TFW_FEATURE_PROVISION=1).
 make BOARD=atmega328p CRYPTO=atecc608a PROVISION=1 firmware
@@ -321,11 +325,11 @@ make boot-flash BOARD=atmega328p BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a \
      BOOT_SIG=atecc608a BOOT_OTA=0 ISP_PROG=usbasp ISP_PORT=usb
 make image-tbs  BOARD=atmega328p CRYPTO=atecc608a IMAGE_VERSION=<n>
 make image-seal BOARD=atmega328p CRYPTO=atecc608a IMAGE_SIG=<file>
-avrdude -c <prog> -p m328p -D -U flash:w:<image>.region:r
+avrdude -c <prog> -P <port> -p m328p -D -U flash:w:<image>.region:r
 
 # 9. Lock bits last, only after --verify passes and the production
 #    application is written; then make lock-check BOARD=<board>.
-avrdude -c <prog> -p <part> -U lock:w:0x0C:m
+avrdude -c <prog> -P <port> -p <part> -U lock:w:0x0C:m
 make lock-check BOARD=atmega328p
 ```
 

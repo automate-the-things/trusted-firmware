@@ -128,8 +128,11 @@ The two-slot build (`BOOT_AB=1`) moves the application to `0x38040000` and
 block, which tfw-boot copies home ([engineering.md](engineering.md#two-slots)).
 
 The code regions are RAM that QEMU loads. QEMU copies the images it loaded in
-again on every system reset, so the store and the platform block, which it
-does not load, survive a reset; nothing survives a new QEMU.
+again on every system reset. The image store, which it does not load, survives
+a reset. In the one-slot build the application and the platform block are
+loaded images, so a reset returns them to what was loaded; in the two-slot
+build only their factory copies are, so the slots and the platform block
+survive. Nothing survives a new QEMU.
 
 ## Placement: one linker script, two images
 
@@ -218,8 +221,8 @@ either board. mps2-an505 also builds and size-checks the `atecc608a:I2C=1` and
   with BLXNS on mps2-an505 (#590); nucleo-h563zi builds the same split
   (`TZ_MAP` in its `profile.mk`). It is the SAU and NSC
   fixture under QEMU; the M33 secure world is TF-M's (#608). The open MPU
-  question is in
-  [engineering.md](engineering.md), and the isolation design is
+  question is question 5 of
+  [adr-reference-part-and-emulation.md](adr-reference-part-and-emulation.md#open-questions-for-the-owner), and the isolation design is
   [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md)'s.
 - `tfw_boot_flash_write_page` refuses any page outside the application region.
   tfw-boot's region is writable RAM on these boards, so that range check is
@@ -238,10 +241,11 @@ either board. mps2-an505 also builds and size-checks the `atecc608a:I2C=1` and
   [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), #608). Under TF-M,
   BL2 is MCUboot and tfw-boot does not run. The partition's footprint is
   `scripts/tfm-measure.sh`'s ([engineering.md](engineering.md)).
-- No secure element on QEMU: mps2-an505's `atecc608a:I2C=1` row is built and
-  size-checked, never booted.
-- EEPROM is the platform window on the MPS2
-  boards, RAM under QEMU: a write outlives a reset, not the QEMU process.
+- No secure element on QEMU: mps2-an505's `atecc608a:I2C=1` and
+  `optiga:I2C=1` rows are built and size-checked, never booted.
+- EEPROM is the platform window on the MPS2 boards, RAM under QEMU. A write
+  outlives a reset only in the two-slot build ([memory map](#memory-map)), and
+  never the QEMU process.
 - No `make flash`. The boards are emulated, and `make flash` says so and
   exits 1 (`ARCH_CM_NOFLASH`).
 

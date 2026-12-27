@@ -1,6 +1,6 @@
 # Fuses and lock bits
 
-> **Status: NORMATIVE** · Scope: provisioning, `docs/device-provisioning/user.md` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: provisioning, `docs/device-provisioning/user.md` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 >
 > Several settings on this page are **irreversible**. Read the whole page before
@@ -94,10 +94,13 @@ section holds nothing the application itself may not read.
 
 An EEPROM write on a sagging supply does not fail cleanly — it corrupts. This
 EEPROM holds platform-reserved material in `0x000`–`0x13F` (the bound is
-`TFW_BOOT_EE_LEN`, 320 bytes), including the
-bootloader's public key hash and the anti-rollback floor. A corrupted floor is a
-downgrade attack that arrives by accident, and a corrupted key hash is a device
-that will never accept another update.
+`TFW_BOOT_EE_LEN`, 320 bytes): the state of an update trial, the device serial,
+the operator public key and, on a soft root, the anti-rollback floor. An element
+root keeps its floor in the element's counter. The block ends in a CRC
+(`include/tfw/boot.h`). When the CRC does not match, `tfw-boot` starts no
+application and does not write the block again: the device stays in recovery
+until the block is repaired with a programmer (`boot/boot_main.c`,
+`boot/boot_store.c`).
 
 With BOD enabled the part halts below the threshold instead of writing.
 
@@ -127,8 +130,9 @@ and each step needs the state the one before leaves:
    profile names (`BOOT_EESAVE_FUSE`, `BOOT_EESAVE_BIT`) before its chip
    erase and refuses unless that bit reads 0 (`EESAVE` programmed); the erase
    keeps the EEPROM and removes the stock bootloader and the provisioning
-   image (`ARCH_BOOT_FLASH` in `mk/arch/avr.mk`). `BOOT_EEPROM_RESTORE=1` is
-   the only other opt-in: it saves the EEPROM, flashes, writes it back and
+   image (`ARCH_BOOT_FLASH` in `mk/arch/avr.mk`). Two switches replace that
+   refusal, and only one may be given: `BOOT_FIRST_FLASH=1` (below), and
+   `BOOT_EEPROM_RESTORE=1`, which saves the EEPROM, flashes, writes it back and
    compares.
    A soft root has no element, so steps 3 to 7 do not apply, and
    `make boot-provision-uds` takes the place of `make boot-flash`: it writes
@@ -184,13 +188,20 @@ prints its usage, exits 2 and writes nothing. Commit only your own reviewed
 template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders
 ([provisioning, step 5](../device-provisioning/user.md#task-provision-a-new-part)).
 
-`--dry-run` prints the plan and touches nothing. `--verify` reads the part back:
+`--dry-run` reads the part, prints the plan and changes nothing. `--verify` reads the part back:
 both zone locks and the DeviceID key. It reports the template's config blocks as
-unchecked, because a locked config zone is not read back. `--commit` is the only
-one that writes, and it requires the flag that cannot be typed by accident.
+unchecked, because a locked config zone is not read back. `--commit` is the only one of
+the three that writes, and it requires the flag that cannot be typed by accident.
 
 **Do the first commit on a spare part.** Not as a precaution — as the
 procedure.
+
+The same three modes provision an ESP32 part of the `hmac-p256` tier, which has
+no element and takes no `--config`. There `--commit` burns the UDS into an eFuse
+key block. That is permanent too: `tfwprov` refuses a part that already holds a
+UDS
+([provision an eFuse-UDS
+part](../device-provisioning/user.md#task-provision-an-efuse-uds-part)).
 
 ## Decommissioning
 
@@ -225,8 +236,8 @@ this repository checks it.
 | The element's config zone is locked | `tfwprov --verify` |
 | The element's data zone is locked | `tfwprov --verify` |
 | The element's config zone holds what the template wrote | No command here checks this. `tfwprov --verify` says that it does not read config blocks 2 and 3 back |
-| The element's serial number is the one recorded | No command here compares it. Every `tfwprov` mode reads and prints it |
-| The device serial in EEPROM is the one recorded | No command here compares it. `tfwctl eeprom-read` reads it, 16 bytes at `TFW_BOOT_EE_O_SERIAL` (`0x034`) |
+| The element's serial number is the one recorded | No command here compares it. `tfwprov --dry-run`, `--verify` and `--commit` each read and print it |
+| The device serial in EEPROM is the one recorded | No command here compares it. `tfwctl eeprom-read` reads it, 16 bytes at `TFW_BOOT_EE_O_SERIAL` (`0x034`) in two reads of 8. An image with the operator session answers only inside one (`tfwctl auth`) |
 | Slot 0 holds a DeviceID key | `tfwprov --verify` |
 | Slot 1 is not readable | No command here checks this |
 
