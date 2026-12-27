@@ -1,6 +1,6 @@
 # ADR: application pin reservation
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: PROPOSED. Nothing in the code changes until the owner rules.
@@ -38,17 +38,22 @@ vtable, and preprocessor conditionals stay in the four places.
   (`include/tfw/board.h`). The ATtiny85 marks `/RESET` reserved
   (`boards/attiny85/board.c`); every AVR board marks its UART pins in use
   (`boards/atmega2560/board.c`, pins 0 and 1).
-- **There is no runtime claim.** Nothing in `src/` takes or releases a pin
-  while the firmware runs. `test/unit/test_pin_coord.c` tests a pin's
-  coordinate, how a port and a bit reach the wire and the HAL, not a claim.
-- **Eight checks refuse a claimed pin, all the same way.** Each reads
+- **SPI makes the one claim at run time.** It holds MOSI, SCK and SS from its
+  first use until reset (`tfw_bus_spi_holds()` in `src/caps/bus.c`), and no
+  pin's flags show it. `test/unit/test_pin_coord.c` tests a pin's coordinate,
+  how a port and a bit reach the wire and the HAL, not a claim.
+- **Eight checks refuse a claimed pin.** All but one go through
+  `tfw_gpio_resolve()` (`src/caps/gpio.c`), which reads
   `tfw_board_pin_flags()` (`src/core/board_lookup.c`) and answers
-  `TFW_ERR_RESERVED_PIN` (13) for `RESERVED | IN_USE`: `PIN_MODE` and
-  `DIGITAL_WRITE` (`resolve_writable()` in `src/caps/gpio.c`), `TIMER_SET`
+  `TFW_ERR_RESERVED_PIN` (13) for `RESERVED | IN_USE`, and for a pin SPI
+  holds: `PIN_MODE` and `DIGITAL_WRITE` (`src/caps/gpio.c`), `TIMER_SET`
   (`src/caps/sched.c`), `PWM_WRITE` (`src/caps/pwm.c`), `TONE`
-  (`src/caps/tone.c`), `SPI_XFER`'s chip select and the three 1-Wire commands
-  (`src/caps/bus.c`). The status is documented as a pin that is reserved
-  (`/RESET`, a software peripheral's) or claimed by this build
+  (`src/caps/tone.c`) and the three 1-Wire commands (`src/caps/bus.c`). The
+  other is `SPI_XFER`'s chip select (`cs_resolve()` in `src/caps/bus.c`): it
+  answers `TFW_ERR_PROTECTED_REGION` (16) for the same flags, and for the
+  MOSI and SCK pins.
+- **The status is documented.** `TFW_ERR_RESERVED_PIN` is a pin that is
+  reserved (`/RESET`, a software peripheral's) or claimed by this build
   (`include/tfw/status.h`, the status table in `docs/wire-protocol/api.md`),
   and the Go SDK decodes it as `StatusErrReservedPin` (`sdk/go/status.go`).
 - **Reads are not refused.** `DIGITAL_READ` (`tfw_gpio_cmd_read()` in
@@ -263,7 +268,8 @@ pin 13 and checks that no image `make app-firmware-check` builds takes it.
 The pins the hardware buses use without a pin argument are not flagged: the
 ATmega2560's SDA and SCL rows, pins 20 and 21, carry no claim
 (`boards/atmega2560/board.c`), and the hardware SPI lines carry one only
-in an Ethernet image. An application that claims SDA in an image with I2C
+in an Ethernet image; in any other, a host is refused them only once SPI has
+been used. An application that claims SDA in an image with I2C
 passes the check, and a host's `I2C_XFER` still drives the line. Whether the
 board tables mark those pins, or the check refuses them by feature, is open
 question 7.
