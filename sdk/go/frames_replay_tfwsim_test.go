@@ -40,6 +40,16 @@ func readSimResponse(t *testing.T, conn *simproc.Conn) []byte {
 	}
 }
 
+// replaySim is the simulator a recording replays against: tfwsim, or for the
+// release whose tfwsim left SPI off until its first use, the image that still
+// does. Its recording drives pins 8 and 13, which a stager's store holds.
+func replaySim(recording string) simproc.Binary {
+	if recording == "v0.4.2-alpha-tfwsim" {
+		return simproc.OTABoot
+	}
+	return simproc.Software
+}
+
 // TestFrameGoldensReplayAgainstTfwsim is the simulator half of the recorded
 // frames guard (row #1547): every request frame an earlier release's SDK sent,
 // as testdata/frames/ keeps it, goes byte for byte to the current tfwsim, which
@@ -52,7 +62,7 @@ func TestFrameGoldensReplayAgainstTfwsim(t *testing.T) {
 		name := g.name
 		rec := readFrameRecording(t, name)
 		require.Len(t, rec.Calls, len(g.calls), "%s: one recorded call per call of its list", name)
-		conn := simproc.Start(t, simproc.Software)
+		conn := simproc.Start(t, replaySim(name))
 		link := &frameReplayLink{}
 		d := New(link, WithTimeout(time.Second))
 		for i, fc := range g.calls {

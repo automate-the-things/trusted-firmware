@@ -55,6 +55,7 @@
 #include "sched.h"
 #include "bus.h"
 #include "app_runner.h"
+#include "ota_stage.h"
 #include "ota_trial.h"
 #include "sim_boot.h"
 #include "tier.h"
@@ -177,7 +178,8 @@ static void boot(void)
 {
     tfw_sys_reset_state();
     /* src/main.c's startup(), in its order, so a test peer cannot behave
-     * differently from the device. The bus comes up BEFORE the crypto provider,
+     * differently from the device: the stager's store takes SPI here, so the
+     * same pins are reserved. The bus comes up BEFORE the crypto provider,
      * which sets the I2C rate it needs and must be the call left standing; and
      * both consuming reads precede the provider, whose init is what takes the
      * handed-off CDI. Without them the platform block and the handoff the tier
@@ -185,6 +187,7 @@ static void boot(void)
      * whatever it was given. */
     (void)tfw_hal_adc_init();
     tfw_bus_init();
+    tfw_stage_init();
     tfw_platform_id_init();
     tfw_boot_handoff_init();
     (void)tfw_crypto_init();
