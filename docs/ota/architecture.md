@@ -71,12 +71,12 @@ Implemented precisely, nothing designed in their place (handbook
 
 | Part | Standard | On file |
 |---|---|---|
-| The manifest | SUIT manifest, the subset in ADR decision 3 | `draft-ietf-suit-manifest-37.txt` (pinned -37) |
+| The manifest | SUIT manifest, the subset in ADR decision 3 | `draft-ietf-suit-manifest-38.txt` (pinned -38) |
 | The manifest's algorithms | `suit-sha256-es256-ecdh-a128ctr`, authentication half; on a hybrid board also the HSS/LMS signature of `suit-sha256-hsslms-a256kw-a256ctr` (ADR decision 3, "Signature class per board") | `draft-ietf-suit-mti-23.txt` (pinned -23) |
 | The manifest's and the authorization's signature | `COSE_Sign1`, detached payload; ES256; SHA-256 identifier | `rfc9052.txt`, `rfc9053.txt`, `rfc9054.txt` |
 | The manifest's encoding | CBOR | `rfc8949.txt` |
 | The image measurement | SHA-256 | `NIST.FIPS.180-4.pdf` |
-| The rollback counter | `suit-manifest-sequence-number` (§8.4.2), equal to the trailer's `image_version`, the one security version boot compares (ADR decision 5) | `draft-ietf-suit-manifest-37.txt` |
+| The rollback counter | `suit-manifest-sequence-number` (§8.4.2), equal to the trailer's `image_version`, the one security version boot compares (ADR decision 5) | `draft-ietf-suit-manifest-38.txt` |
 | The measurement the control plane appraises before it confirms | TCG DICE, Layer 0 CDI over H(code) | listed, not copied (TCG licence) |
 
 No standard covers the image container of a raw AVR flash image, so trailer v1
@@ -472,13 +472,38 @@ profile does not list:
 
 It authenticates before it parses: the manifest digest over the bstr-wrapped
 manifest, then ES256 over the Sig_structure
-`["Signature1", h'A10126', h'', <the digest member>]`, verified by the element
+`["Signature1", h'A10126', h'', payload]`, verified by the element
 against the board id's one image key in slot 2, the key `tfw-boot` already
 uses (`tfw_crypto_verify_image`). No new crypto library. The gate writes
 `VERIFIED` when every check holds and `FAILED` otherwise. `OTA_ACTIVATE`
 runs the same checks again (`tfw_ota_manifest`, `src/core/ota_activate.c`)
 before it writes anything, so a refused manifest writes no `MARK` and no boot
-request. Existing status codes only:
+request.
+
+**The signed payload** is the contents of the authentication wrapper's first
+bstr: the CBOR encoding of the SUIT_Digest array `[-16, bstr32]`
+(draft-ietf-suit-manifest-38 §5.2, §8.3). The Sig_structure's own byte-string
+head is the only one around it, and the COSE object carries `nil` in its place.
+A signature over the array wrapped once more is refused
+(`test/unit/test_suit.c`: `test_a_signature_over_the_digest_array_reads`,
+`test_a_signature_over_a_wrapped_digest_array_is_refused`). `tools/suit-emit/`
+emits the same bytes (`test/unit/test_suit_emit.c`:
+`test_the_tbs_is_the_vectors`,
+`test_the_signed_payload_is_the_envelopes_digest_array`).
+
+**An unsupported command, condition or parameter is refused**, never skipped
+(§6.1), whether the draft defines it or not and whether
+`suit-parameter-soft-failure` is set or not. That holds in the shared sequence,
+in the `suit-install` of an integrated payload, and for a sequence the profile
+does not have, such as `suit-validate`
+(`test/unit/test_suit.c`: `test_an_unsupported_command_in_the_shared_sequence_is_refused`,
+`test_an_unsupported_parameter_in_the_shared_sequence_is_refused`,
+`test_a_command_sequence_the_image_profile_lacks_is_refused`;
+`test/unit/test_suit_integrated.c`: `test_an_unsupported_command_in_install_is_refused`,
+`test_an_unsupported_parameter_in_install_is_refused`,
+`test_a_validate_sequence_is_refused`).
+
+Existing status codes only:
 
 | Refused | Status |
 |---|---|

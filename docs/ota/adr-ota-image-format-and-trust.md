@@ -212,7 +212,7 @@ it adds no command and no trailer version. It settles open question 5.
   code checks it, and classical where the checker verifies nothing more; the
   release record names the class of each signature of an image. The hybrid pair is
   two authentication blocks over the one manifest digest
-  (draft-ietf-suit-manifest-37 §8.3): ES256, and the board's post-quantum
+  (draft-ietf-suit-manifest-38 §8.3): ES256, and the board's post-quantum
   algorithm. A device on a hybrid board accepts a manifest only when both
   verify. The post-quantum algorithm is a value of the board profile; its
   default is HSS/LMS (COSE `-46`), the algorithm draft-ietf-suit-mti-23 §3.6

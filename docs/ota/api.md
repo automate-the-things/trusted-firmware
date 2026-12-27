@@ -181,7 +181,7 @@ confirm payload:  ["tfw-ota-confirm",  measurement: bstr32, version: uint]
   remains: an authorization replays only for the same image at the same
   version, which its signer already approved once.
 - No SUIT construct covers this: SUIT authenticates a manifest
-  (draft-ietf-suit-manifest-37 §8.3), and a second envelope with an invoke
+  (draft-ietf-suit-manifest-38 §8.3), and a second envelope with an invoke
   sequence per command would put the envelope parser on the boot path. COSE_Sign1
   over a fixed payload reuses the manifest's algorithm, header and key.
 

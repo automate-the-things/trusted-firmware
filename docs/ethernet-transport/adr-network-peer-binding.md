@@ -31,7 +31,7 @@ has reason to trust: the stager to the network peer, and the network block to
 the serial host.
 
 No standard covers either. The SUIT manifest draft pinned in
-[`docs/reference/`](../reference/draft-ietf-suit-manifest-37.txt) requires a
+[`docs/reference/`](../reference/draft-ietf-suit-manifest-38.txt) requires a
 manifest to be authenticated before its contents are used (REQ.SEC.AUTHENTIC,
 line 3895 there). The image trailer and `OTA_AUTH` meet that before anything
 runs (below). Neither SUIT nor RFC 9019 says who may write the staging area
