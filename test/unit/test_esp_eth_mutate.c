@@ -402,6 +402,36 @@ static void test_a_glue_esp_idf_cannot_make_stops_before_the_attach(void)
     TEST_ASSERT_EQUAL_UINT(seq, glue_at);
 }
 
+/* ESP-IDF's error codes are positive (ESP_ERR_INVALID_ARG 0x102); only
+ * ESP_FAIL is negative. Each call the start checks stops it on a positive
+ * code too, as the last call made, and the start says so once. */
+static void test_a_positive_esp_idf_error_stops_the_start_too(void)
+{
+    unsigned *at[7] = { &init_at, &dhcpc_at, &set_ip_at, &install_at,
+                        &attach_at, &register_at, &start_at };
+    unsigned  knob;
+
+    for (knob = 0u; knob < 7u; knob++) {
+        if ((knob == 1u || knob == 2u) && !CONFIG_TFW_ETH_STATIC_IP) {
+            continue;
+        }
+        setUp();
+        start_err = ESP_FAIL;   /* a call read as passed must not latch the start */
+        switch (knob) {
+        case 0u: init_err     = ESP_ERR_INVALID_ARG; break;
+        case 1u: dhcpc_err    = ESP_ERR_INVALID_ARG; break;
+        case 2u: set_ip_err   = ESP_ERR_INVALID_ARG; break;
+        case 3u: install_err  = ESP_ERR_INVALID_ARG; break;
+        case 4u: attach_err   = ESP_ERR_INVALID_ARG; break;
+        case 5u: register_err = ESP_ERR_INVALID_ARG; break;
+        default: start_err    = ESP_ERR_INVALID_ARG; break;
+        }
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_esp_eth_start());
+        TEST_ASSERT_EQUAL_UINT(seq, *at[knob]);
+        TEST_ASSERT_EQUAL_UINT(1u, logs);
+    }
+}
+
 static void test_a_failed_start_says_so_once(void)
 {
     unsigned knob;
@@ -551,6 +581,17 @@ static void test_link_up_logs_the_netifs_address(void)
     TEST_ASSERT_EQUAL_UINT(1u, logs);
 }
 
+/* A netif that cannot give its address with a positive code logs nothing,
+ * as with ESP_FAIL: no address made of whatever the info held. */
+static void test_link_up_with_a_positive_get_ip_error_logs_nothing(void)
+{
+    TEST_ASSERT_NOT_NULL(got_ip);
+    get_ip_err = ESP_ERR_INVALID_ARG;
+    got_ip(&netif_obj, IP_EVENT, IP_EVENT_ETH_GOT_IP, NULL);
+    TEST_ASSERT_EQUAL_UINT(1u, get_ip_n);
+    TEST_ASSERT_EQUAL_UINT(0u, logs);
+}
+
 static void test_the_start_then_the_handler(void)
 {
     test_the_link_starts_as_the_board_says();
@@ -571,10 +612,12 @@ int main(void)
     RUN_TEST(test_a_failed_driver_install_stops);
     RUN_TEST(test_a_failed_attach_register_or_start_stops);
     RUN_TEST(test_a_glue_esp_idf_cannot_make_stops_before_the_attach);
+    RUN_TEST(test_a_positive_esp_idf_error_stops_the_start_too);
     RUN_TEST(test_a_failed_start_says_so_once);
     RUN_TEST(test_the_start_then_the_handler);
     RUN_TEST(test_a_second_start_does_nothing);
     RUN_TEST(test_a_start_that_works_logs_nothing);
     RUN_TEST(test_link_up_logs_the_netifs_address);
+    RUN_TEST(test_link_up_with_a_positive_get_ip_error_logs_nothing);
     return UNITY_END();
 }

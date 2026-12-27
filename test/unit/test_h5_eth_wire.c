@@ -46,6 +46,7 @@ static unsigned sent_len;
 static uint16_t send_room;              /* what the fake TCP's buffer has left */
 static unsigned send_calls;
 static unsigned recved_total;
+static uint16_t send_over;              /* the fake claims this many bytes more than it took */
 
 void tfw_h5_wire_dial_poll(void) { }
 
@@ -57,7 +58,7 @@ uint16_t tfw_h5_wire_send(const uint8_t *buf, uint16_t len)
     memcpy(sent + sent_len, buf, n);
     sent_len += n;
     send_room = (uint16_t)(send_room - n);
-    return n;
+    return (uint16_t)(n + send_over);
 }
 
 void tfw_h5_wire_recved(uint16_t n) { recved_total += n; }
@@ -103,6 +104,7 @@ void setUp(void)
     sent_len = send_calls = recved_total = finish_calls = abort_calls = 0u;
     fake_ms = 1000u;
     send_room = 0xFFFFu;
+    send_over = 0u;
     tfw_h5_wire_drop();
     /* Leave the link on the UART, as a fresh boot is. */
     uart_feed("x");
@@ -462,6 +464,33 @@ static void test_a_partly_sent_reply_finishes_on_the_next_poll(void)
     TEST_ASSERT_EQUAL_MEMORY("123", sent, 3);
 }
 
+/* A send that claims more than it was handed counts as the whole batch: the
+ * batch is emptied, never wound past its start, no stall is begun, and the
+ * next reply goes out alone. */
+static void test_a_send_that_claims_more_than_the_batch_empties_it_and_no_more(void)
+{
+    uint8_t b;
+
+    tfw_h5_wire_open();
+    (void)tcp_feed("a");
+    (void)tfw_link_rx(&b, 0u);
+    (void)tfw_link_tx_try('1', 0u);
+    (void)tfw_link_tx_try('2', 0u);
+    send_over = 3u;
+    tfw_link_tx_done(0u);
+    TEST_ASSERT_EQUAL_UINT(1, send_calls);
+    TEST_ASSERT_EQUAL_UINT(2, sent_len);
+    send_over = 0u;
+    tfw_link_poll();
+    TEST_ASSERT_EQUAL_UINT(1, send_calls);      /* nothing left to send */
+    TEST_ASSERT_EQUAL_UINT8(1, tfw_link_tx_try('3', 0u));
+    tfw_link_tx_done(0u);
+    TEST_ASSERT_EQUAL_UINT(2, send_calls);
+    TEST_ASSERT_EQUAL_UINT(3, sent_len);
+    TEST_ASSERT_EQUAL_MEMORY("123", sent, 3);
+    TEST_ASSERT_EQUAL_UINT(0, abort_calls);
+}
+
 static void test_a_reply_owed_to_a_dropped_peer_is_discarded(void)
 {
     uint8_t b;
@@ -767,6 +796,7 @@ int main(void)
     RUN_TEST(test_a_peer_that_stops_reading_is_reset_and_serial_is_answered);
     RUN_TEST(test_a_slow_reader_is_not_reset);
     RUN_TEST(test_a_partly_sent_reply_finishes_on_the_next_poll);
+    RUN_TEST(test_a_send_that_claims_more_than_the_batch_empties_it_and_no_more);
     RUN_TEST(test_a_reply_owed_to_a_dropped_peer_is_discarded);
     RUN_TEST(test_a_new_connection_starts_clean);
     RUN_TEST(test_a_new_peer_starts_its_own_stall_bound);

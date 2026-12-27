@@ -83,7 +83,10 @@ never in `make ci`, whose image has no ESP-IDF (`profile.mk:5`–`6`); the
 default tier is the part's crypto tier, `hmac-p256` (`profile.mk:9`–`10`).
 `ATTEST` signs with the P-256 DeviceID the `hmac-p256` tier derives from the
 eFuse UDS; a tier with no UDS answers it NOT_PROVISIONED or UNSUPPORTED
-(`board_profile.h:36`–`40`). The bench HIL-0 image is built `CRYPTO=none` with
+(`board_profile.h:36`–`40`). `ATTEST_CERT` and `ATTEST_CSR` mint the DICE
+alias certificate and its possession request with the same key on that tier,
+for go-xkms device-attest-01; with no UDS they answer NOT_PROVISIONED
+(`mk/firmware.mk`, the architecture tier's branch). The bench HIL-0 image is built `CRYPTO=none` with
 the overlay `boards/esp32p4-poe/sdkconfig.hil0`, which turns off secure boot
 and flash encryption so first boot burns no eFuse, while the app is still
 built signed with the `--secure-pad-v2` segment that `l0_seal.py` grows for the

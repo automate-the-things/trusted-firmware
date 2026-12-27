@@ -56,6 +56,8 @@ static uint32_t  kr_mark[LOG_MAX];
 static unsigned  kr_n;
 static uint32_t  access_log[LOG_MAX];
 static unsigned  access_n;
+static unsigned  cr_n;           /* RCC_CR accesses so far */
+static unsigned  cr_divf_at;     /* nonzero: the RCC_CR access that sets HSIDIVF */
 
 volatile uint32_t *__wrap_tfw_cm_model_reg(uintptr_t addr)
 {
@@ -65,6 +67,9 @@ volatile uint32_t *__wrap_tfw_cm_model_reg(uintptr_t addr)
         TEST_ASSERT_TRUE_MESSAGE(kr_n < LOG_MAX, "key log full");
         kr_mark[kr_n] = h5_reset_mark;
         return (volatile uint32_t *)&kr_keys[kr_n++];
+    }
+    if (addr == RCC_CR_ADDR && ++cr_n == cr_divf_at) {
+        *__real_tfw_cm_model_reg(addr) |= 1u << 5;   /* the divider has switched */
     }
     return __real_tfw_cm_model_reg(addr);
 }
@@ -80,6 +85,8 @@ void setUp(void)
     regfile_model_reset();
     kr_n              = 0u;
     access_n          = 0u;
+    cr_n              = 0u;
+    cr_divf_at        = 0u;
     h5_reset_mark = 0u;
     preset(FLASH_ACR_ADDR, FLASH_ACR_RESET);
     preset(RCC_CR_ADDR, RCC_CR_RESET);
@@ -165,6 +172,22 @@ static void test_early_leaves_the_reset_mark_alone(void)
     h5_reset_mark = TFW_CM_MARK_PANIC;
     h5_soc_early();
     TEST_ASSERT_EQUAL_HEX32(TFW_CM_MARK_PANIC, h5_reset_mark);
+}
+
+/* RM0481 RCC_CR: HSIDIVF (bit 5) reads 0 from the HSIDIV write until the
+ * divider has switched. The early hook polls that flag, not HSIRDY beside it
+ * nor the HSIDIV field it just wrote: with HSIDIVF clear after the write and
+ * set only on the fourth RCC_CR access, it reads RCC_CR once more than the
+ * read, the write and one poll, and returns with the flag set. */
+static void test_early_waits_for_hsidivf_after_the_divider_write(void)
+{
+    preset(RCC_CR_ADDR, 0x0000000Bu);       /* HSION, HSIRDY, HSIDIV 01, HSIDIVF 0 */
+    cr_divf_at = 4u;
+    h5_soc_early();
+    TEST_ASSERT_EQUAL_UINT(4u, cr_n);
+    TEST_ASSERT_EQUAL_UINT(8u, access_n);
+    TEST_ASSERT_EQUAL_HEX32((uint32_t)RCC_CR_ADDR, access_log[7]);
+    TEST_ASSERT_EQUAL_HEX32(0x00000023u, regfile_model_peek(RCC_CR_ADDR));
 }
 
 /* RM0481 IWDG: 0xCCCC starts it, 0x5555 opens PR and RLR, 0xAAAA reloads. */
@@ -307,6 +330,7 @@ int main(void)
     RUN_TEST(test_early_raises_the_wait_states_before_the_divider);
     RUN_TEST(test_early_keeps_prefetch_and_write_delay_beside_the_latency);
     RUN_TEST(test_early_leaves_the_reset_mark_alone);
+    RUN_TEST(test_early_waits_for_hsidivf_after_the_divider_write);
     RUN_TEST(test_arm_writes_start_access_reload_keys_in_order);
     RUN_TEST(test_arm_writes_pr_and_rlr_then_waits_on_sr);
     RUN_TEST(test_arm_sets_pr_3_and_rlr_3999);

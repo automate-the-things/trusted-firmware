@@ -25,7 +25,9 @@
  *     activated with is OK, another mode is BAD_STATE, and neither writes;
  *   - activate and install_pending with a session still receiving;
  *   - the activate record's reserved bytes, zero over a dirty stack;
- *   - OTA_INFO when either slot's description or digest cannot be read.
+ *   - OTA_INFO when either slot's description or digest cannot be read;
+ *   - OTA_INFO's flags with the running image on trial and the other slot
+ *     fallen back: both bits, and the trial state.
  *
  * The image end is poked into the mock's flash after the image is ended,
  * where ESP-IDF's metadata reads it. Deterministic: literal lengths only.
@@ -549,6 +551,23 @@ static void test_info_on_a_receiving_slot_describes_nothing(void)
     abandon();
 }
 
+/* A running image on trial with the other slot fallen back sets both flags,
+ * 0x05, and still reports the running slot as on trial: neither bit is
+ * written over the other. */
+static void test_info_reports_a_trial_and_a_fall_back_together(void)
+{
+    uint8_t out[INFO_LEN];
+
+    mock_esp.state[0] = ESP_OTA_IMG_PENDING_VERIFY;
+    mock_esp.state[1] = ESP_OTA_IMG_INVALID;
+    TEST_ASSERT_EQUAL(TFW_OK, info(0u, out));
+    TEST_ASSERT_EQUAL_HEX8(0x05u, out[2]);
+    TEST_ASSERT_EQUAL_UINT8(TFW_BOOT_STATE_TRIAL, out[7]);
+    TEST_ASSERT_EQUAL(TFW_OK, info(1u, out));
+    TEST_ASSERT_EQUAL_HEX8(0x05u, out[2]);
+    TEST_ASSERT_EQUAL_UINT8(TFW_STAGE_IDLE, out[7]);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -579,5 +598,6 @@ int main(void)
     RUN_TEST(test_info_on_a_running_slot_with_no_digest_is_internal);
     RUN_TEST(test_info_on_a_staged_slot_with_no_description_is_internal);
     RUN_TEST(test_info_on_a_receiving_slot_describes_nothing);
+    RUN_TEST(test_info_reports_a_trial_and_a_fall_back_together);
     return UNITY_END();
 }
