@@ -115,9 +115,18 @@
 #define TFW_FEATURE_SPI     0
 #define TFW_FEATURE_ONEWIRE 0
 
-/* The soft root, as on mps2-an505, until the EdgeLock enclave tier. This board
- * has no tfw-boot, so no UDS or CDI is supplied. */
+/* The soft root, as on mps2-an505, or the EdgeLock enclave (CRYPTO=ele). This
+ * board has no tfw-boot, so no UDS or CDI is supplied. */
 #define TFW_FEATURE_ATTEST 1
+/* No alias certificate and no CSR on either tier. The builder names the
+ * tier's public key, and the enclave provider has none to give: with
+ * TFW_IMX95_ELE_MU_BASE zero its init refuses. mk/firmware.mk reads these
+ * lines and links neither command. The #ifndef is for the host tests, which
+ * build on this header with the certificate on. */
+#ifndef TFW_FEATURE_ALIAS_CERT
+#define TFW_FEATURE_ALIAS_CERT 0
+#endif
+#define TFW_FEATURE_ATTEST_CSR 0
 
 /* The M7's core clock, which SysTick counts. The System Manager configuration
  * sets it; 800 MHz is the part's M7 maximum (NXP IMX95CEC, the i.MX 95 data
