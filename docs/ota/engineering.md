@@ -150,7 +150,7 @@ main, each with where; every other item is unmet (the table above).
 8. Bench reflash of every board with a board-id image (the Nano waits on the ISP cabling question); hardware.
 9. The seams in go-trusted-platform, go-quicbaas, qrdb and go-xkms, and `tfwprov` placing go-xkms's key once its row lands; other projects.
 10. The W5500 on a real network; hardware.
-11. The hybrid manifest signature: a second authentication block in `src/core/suit.c` and `tools/suit-emit/`, the post-quantum algorithm and `TFW_SUIT_ENVELOPE_MAX` as board values, both blocks required on a hybrid board, and the verifier behind `tfw_crypto_verify_image`'s provider seam; proved by vectors from go-xkms in `test/unit/test_suit.c`. After go-xkms row `pq-hash-based` (go-xkms #3514); an issue of its own under this row.
+11. The hybrid manifest signature ([plan 1807](../plans/1807.md), #1807): a second authentication block in `src/core/suit.c` and `tools/suit-emit/`, the post-quantum algorithm and `TFW_SUIT_ENVELOPE_MAX` as board values, both blocks required on a hybrid board, and the verifier behind a provider entry of its own beside `tfw_crypto_verify_image`; proved by the vectors of RFC 8554 and by hybrid envelopes in `test/unit/test_suit_hybrid.c`. Only the last slice, which makes the product boards hybrid by default, waits for go-xkms rows `pq-hash-based` (go-xkms #3514) and `ota-image-keys`.
 
 ### `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP
 
