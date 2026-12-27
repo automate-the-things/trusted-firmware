@@ -190,9 +190,17 @@ def board_tiers(path):
 C_COMMENT = re.compile(r"/\*.*?\*/|//[^\n]*|(\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*')", re.S)
 
 
-def strip_c_comments(text):
-    """`text` with each comment replaced by its line breaks, or a space."""
-    return C_COMMENT.sub(lambda m: m.group(1) or "\n" * m.group(0).count("\n") or " ", text)
+def strip_c_comments(text, keep_lines=False):
+    """`text` with each block comment one space, as in C, and each line comment
+    gone. keep_lines puts a block comment's line breaks after its space, so
+    that a line keeps its number."""
+    def blank(m):
+        if m.group(1):
+            return m.group(1)
+        if m.group(0).startswith("//"):
+            return ""
+        return " " + "\n" * (m.group(0).count("\n") if keep_lines else 0)
+    return C_COMMENT.sub(blank, text)
 
 
 def read_defines(path):
@@ -637,7 +645,7 @@ def check_shared_sources(root, boards, errors):
                 if not f.endswith((".c", ".h", ".def")):
                     continue
                 path = os.path.join(d, f)
-                for n, line in enumerate(strip_c_comments(read(path)).split("\n"), 1):
+                for n, line in enumerate(strip_c_comments(read(path), keep_lines=True).split("\n"), 1):
                     for m in word.finditer(line):
                         errors.append("%s:%d: names the board %s: a board is data, under boards/"
                                       % (os.path.relpath(path, root), n, m.group(0)))
