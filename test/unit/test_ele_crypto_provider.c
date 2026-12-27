@@ -47,13 +47,13 @@ static uint32_t gen_count;
 static uint8_t  block[TFW_BOOT_EE_BLOCK_LEN]; /* the platform block */
 static tfw_status_t nvm_status;      /* what the NVM window answers */
 
+/* Copies the block whatever it answers: a caller that ignores the status
+ * reads a block that parses. */
 tfw_status_t tfw_hal_nvm_read(uint16_t addr, uint8_t *buf, uint8_t len)
 {
     TEST_ASSERT_EQUAL_UINT16(TFW_BOOT_EE_BASE, addr);
     TEST_ASSERT_EQUAL_UINT8(sizeof block, len);
-    if (nvm_status == TFW_OK) {
-        memcpy(buf, block, len);
-    }
+    memcpy(buf, block, len);
     return nvm_status;
 }
 
@@ -354,12 +354,14 @@ void test_verify_image_fails_closed_on_an_enclave_error(void)
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(digest, sig));
     TEST_ASSERT_EQUAL_UINT32(1u, count_cmd(TFW_ELE_SIGN_VERIFY));
 
-    /* The enclave not up: refused, and nothing is sent. */
+    /* The enclave not up: refused, with no key loaded and nothing sent. */
     fail_cmd = 0u;
     TEST_ASSERT_EQUAL(TFW_ERR_UNSUPPORTED, tfw_ele_provider_init_on(0u));
     uint32_t before = log_n;
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_verify_image(digest, sig));
     TEST_ASSERT_EQUAL_UINT32(before, log_n);
+    TEST_ASSERT_EACH_EQUAL_UINT8(0u, tfw_ele_provider_dma()->peer,
+                                 sizeof tfw_ele_provider_dma()->peer);
 }
 
 void test_enclave_error_fails_closed(void)
