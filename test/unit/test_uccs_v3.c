@@ -14,6 +14,7 @@
 #include "uccs_v2.h"
 #include "uccs_v3.h"
 #include "uccs_vectors.h"
+#include "tfw/boot.h"
 #include "tfw/protocol.h"
 #include "hsm_digest.h"
 #include "hsm_record.h"
@@ -395,6 +396,54 @@ static void test_v3_hsm_binds_the_record_after_an_event(void)
     TEST_ASSERT_EQUAL(TFW_OK, tfw_hsm_record_erase());
 }
 
+/* A stage never measures itself, so an image names "boot" only where something
+ * that ran before the boot stage handed its hash over. The hand-off block has
+ * no such field: these are all of its bytes, and the one measurement is the
+ * application image's, "fw". A field added for the boot stage's hash fails the
+ * first loop, and "boot" in a layer set without one fails the second. */
+static void test_no_layer_set_names_boot_without_a_hand_over(void)
+{
+    static const uint8_t handoff[][2] = {   /* offset, width */
+        { TFW_BOOT_HO_MAGIC, 4u },        { TFW_BOOT_HO_VERSION, 1u },
+        { TFW_BOOT_HO_TIER, 1u },         { TFW_BOOT_HO_FLAGS, 2u },
+        { TFW_BOOT_HO_CDI, 32u },         { TFW_BOOT_HO_MEASUREMENT, TFW_BOOT_MEASURE_LEN },
+        { TFW_BOOT_HO_IMAGE_VER, 4u },    { TFW_BOOT_HO_RESET_CAUSE, 1u },
+        { TFW_BOOT_HO_RESERVED0, 1u },    { TFW_BOOT_HO_CRC, 2u },
+        { TFW_BOOT_HO_DEVICE_SEED, TFW_BOOT_SEED_LEN },
+    };
+    static const uint8_t dsd[TFW_HSM_DSD_LEN] = { 0 };
+    unsigned             at = 0u;
+
+    for (unsigned i = 0u; i < sizeof handoff / sizeof handoff[0]; i++) {
+        TEST_ASSERT_EQUAL_UINT(at, handoff[i][0]);
+        at += handoff[i][1];
+    }
+    TEST_ASSERT_EQUAL_UINT_MESSAGE(TFW_BOOT_HANDOFF_LEN, at, "a new hand-off field: is it the boot stage's hash?");
+
+    for (unsigned set = 0u; set < 3u; set++) {   /* fw, fw+app, fw+app+HSM */
+        tfw_uccs_v3_t p = parts(set == 0u ? NULL : APPHASH);
+        unsigned      layers = 1u;
+
+        p.dsd = set == 2u ? dsd : NULL;
+        tfw_writer16_init(&w, buf, sizeof buf);
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_uccs_encode_v3(&w, &p));
+        /* The evidence's file item: one bare file-entry, or an array of them. */
+        at = OFF_MEAS + (set == 2u ? TFW_UCCS_V3_SUBMODS_LEN : 0u) + 10u + 38u;
+        if ((buf[at] & 0xE0u) == 0x80u) {
+            layers = buf[at++] & 0x1Fu;
+        }
+        for (; layers > 0u; layers--) {
+            at += 40u;   /* {7: [1, h'32 bytes'], 24: and then the fs-name */
+            TEST_ASSERT_EQUAL_HEX8(0x60u, buf[at] & 0xE0u);
+            unsigned n = buf[at++] & 0x1Fu;
+            TEST_ASSERT_FALSE_MESSAGE(n == 4u && memcmp(&buf[at], "boot", 4u) == 0,
+                                      "\"boot\" is a layer and nothing hands its hash over");
+            at += n;
+        }
+        TEST_ASSERT_EQUAL_HEX8(0x0Cu, buf[at]);   /* every layer read: tag-version is next */
+    }
+}
+
 static void test_v1_is_unchanged(void)
 {
     uint8_t      one[TFW_UCCS_LEN];
@@ -437,6 +486,7 @@ int main(void)
     RUN_TEST(test_a_wrong_nonce_width_is_refused);
     RUN_TEST(test_v3_hsm_is_the_bytes_the_vector_pins);
     RUN_TEST(test_v3_hsm_binds_the_record_after_an_event);
+    RUN_TEST(test_no_layer_set_names_boot_without_a_hand_over);
     RUN_TEST(test_v1_is_unchanged);
     RUN_TEST(test_v2_is_unchanged);
     return UNITY_END();
