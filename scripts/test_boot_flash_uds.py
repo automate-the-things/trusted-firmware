@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import pathlib
+import shlex
 import stat
 import subprocess
 import tempfile
@@ -23,9 +24,10 @@ import unittest
 from test_bench_key import (BOARD, ROW, SPKI_P256, ihex, make, make_var, public_der,
                             require_avr_gcc, sha256, symbol, throwaway_key)
 
-# The stand-in. $FAKE_AVRDUDE_STATE holds the fuses; a flash write copies its
-# file to $FAKE_AVRDUDE_FLASHED/<n>.hex, unless $FAKE_AVRDUDE_FAIL is set, and
-# logs whether the file was there to $FAKE_AVRDUDE_LOG.
+# The stand-in. $FAKE_AVRDUDE_STATE holds the fuses and the lock byte, "error"
+# for one that cannot be read; a flash write copies its file to
+# $FAKE_AVRDUDE_FLASHED/<n>.hex, unless $FAKE_AVRDUDE_FAIL is set, and logs the
+# programmer and whether the file was there to $FAKE_AVRDUDE_LOG.
 FAKE_AVRDUDE = r'''#!/usr/bin/env python3
 import json, os, shutil, sys
 args = sys.argv[1:]
@@ -36,10 +38,13 @@ ops = [args[i + 1] if a == "-U" else a[2:] for i, a in enumerate(args)
 for op in ops:
     mem, rw, path, fmt = op.split(":", 3)
     if rw == "r" and path == "-":
+        if state[mem] == "error":
+            sys.exit(f"stand-in avrdude: cannot read {mem}")
         print(state[mem])
     elif rw == "w" and mem == "flash":
         with open(os.environ["FAKE_AVRDUDE_LOG"], "a") as f:
-            f.write(json.dumps({"path": path, "there": os.path.isfile(path)}) + "\n")
+            f.write(json.dumps({"path": path, "there": os.path.isfile(path),
+                                "isp": [a for a in args if a[:2] in ("-c", "-P")]}) + "\n")
         if os.environ.get("FAKE_AVRDUDE_FAIL"):
             print("avrdude: stand-in: flash write failed", file=sys.stderr)
             sys.exit(1)
@@ -52,6 +57,8 @@ for op in ops:
 # The ATmega2560's high fuse with EESAVE (bit 3) programmed, and without.
 HFUSE_EESAVE = "0xd0"
 HFUSE_NO_EESAVE = "0xd8"
+# Its lock byte as its maker ships it: BLB12 and BLB11 programmed, LB2 and LB1 not.
+LOCK_FACTORY = "0xcf"
 
 
 def public_pem(key):
@@ -101,7 +108,7 @@ class BootFlashUds(unittest.TestCase):
         self.flashed = self.run_dir / "flashed"
         self.flashed.mkdir()
         self.state = self.run_dir / "part.json"
-        self.state.write_text(json.dumps({"hfuse": HFUSE_EESAVE}))
+        self.part()
         self.log = self.run_dir / "avrdude.log"
         self.log.write_text("")
         self.env = dict(os.environ, HOME=str(self.run_dir), TMPDIR=str(self.tmpdir),
@@ -109,6 +116,9 @@ class BootFlashUds(unittest.TestCase):
                         FAKE_AVRDUDE_STATE=str(self.state), FAKE_AVRDUDE_LOG=str(self.log),
                         FAKE_AVRDUDE_FLASHED=str(self.flashed))
         self.record.unlink(missing_ok=True)
+
+    def part(self, hfuse=HFUSE_EESAVE, lock=LOCK_FACTORY):
+        self.state.write_text(json.dumps({"hfuse": hfuse, "lock": lock}))
 
     def flash(self, *extra, env=None):
         return make([*self.vars, *extra, "boot-flash-uds"], env or self.env)
@@ -174,7 +184,7 @@ class BootFlashUds(unittest.TestCase):
 
     def test_a_refused_erase_flashes_nothing_and_leaves_nothing(self):
         # boot-flash's own EESAVE check refuses, inside boot-flash-uds.
-        self.state.write_text(json.dumps({"hfuse": HFUSE_NO_EESAVE}))
+        self.part(hfuse=HFUSE_NO_EESAVE)
         r = self.flash()
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("REFUSED", r.stderr)
@@ -271,7 +281,7 @@ class BootFlashUds(unittest.TestCase):
         self.assertEqual(len(self.writes()), 1)
         self.assertEqual(list(self.tmpdir.iterdir()), [])
         self.log.write_text("")
-        self.state.write_text(json.dumps({"hfuse": HFUSE_NO_EESAVE}))
+        self.part(hfuse=HFUSE_NO_EESAVE)
         self.assert_refused(self.provision(), "REFUSED. EESAVE is not programmed")
 
     def test_provision_uds_refuses_a_bench_key(self):
@@ -302,19 +312,75 @@ class BootFlashUds(unittest.TestCase):
                                            "BOOT_SIG=atecc608a"),
                             "has no UDS and key slots in flash")
 
+    def test_provision_uds_leaves_a_locked_part_alone(self):
+        r = self.provision()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn(f"the lock byte reads {LOCK_FACTORY}: LB1 and LB2 are unprogrammed"
+                      " (programmed: BLB11 BLB12)", r.stdout)
+        self.log.write_text("")
+        # The operator's lock step, then the same command again.
+        self.part(lock="0x0c")
+        r = self.provision()
+        self.assert_refused(r, "REFUSED. The lock byte reads 0x0c, with LB1 LB2 BLB11 BLB12"
+                               " programmed: this part is locked")
+        self.assertNotIn("a fresh UDS", r.stdout)
+        # No variable of boot-flash's opens it, and one lock bit is enough.
+        for lock, named, extra in (("0x0c", "LB1 LB2 BLB11 BLB12", "BOOT_FIRST_FLASH=1"),
+                                   ("0x0c", "LB1 LB2 BLB11 BLB12", "BOOT_EEPROM_RESTORE=1"),
+                                   ("0xfe", "LB1", "BOOT_OTA=0"), ("0xfd", "LB2", "BOOT_OTA=0")):
+            with self.subTest(lock=lock, extra=extra):
+                self.part(lock=lock)
+                self.assert_refused(self.provision(extra),
+                                    f"The lock byte reads {lock}, with {named} programmed")
+
+    def test_provision_uds_refuses_a_part_whose_lock_byte_it_cannot_read(self):
+        for lock in ("error", "", "avrdude: no", "0x", "0xzz", "0xcfg", "0xff\n0x0c"):
+            with self.subTest(lock=lock):
+                self.part(lock=lock)
+                r = self.provision()
+                self.assert_refused(r, "could not read the lock byte")
+                self.assertNotIn("a fresh UDS", r.stdout)
+
+    def test_boot_flash_uds_does_not_read_the_lock_byte(self):
+        self.part(lock="error")
+        r = self.flash()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.writes()), 1)
+
+    def test_provision_uds_refuses_a_board_with_no_lock_check(self):
+        def provision(*args):
+            return make([*args, f"BUILD_DIR={self.run_dir / 'build'}", f"BENCH_KEY={self.key}",
+                         f"BOOT_PUBKEY={public_pem(self.image_key)}", "boot-provision-uds"], self.env)
+        why = "names no LB1 and LB2 in BOOT_LOCK_PROGRAMMED that make lock-check can read"
+        for bits in ("", "0:LB1", "1:LB2 4:BLB11 5:BLB12"):
+            with self.subTest(bits=bits):
+                self.assert_refused(provision(f"BOARD={BOARD}", f"BOOT_LOCK_PROGRAMMED={bits}"), why)
+        for bits in ([], ["BOOT_LOCK_PROGRAMMED=0:LB1 1:LB2"]):
+            with self.subTest(board="stm32h573i-dk", bits=bits):
+                self.assert_refused(provision("BOARD=stm32h573i-dk", *bits), why)
+        self.assertFalse((self.run_dir / "build").exists())
+
     def test_provision_uds_names_lock_check_as_the_last_step(self):
         r = self.provision()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         *_, state, last = r.stdout.splitlines()
         self.assertIn("NOT PROVISIONED until make lock-check passes", state)
         self.assertIn("lock bits LB1 LB2 BLB11 BLB12 by hand", last)
-        self.assertTrue(last.endswith(f"then make lock-check BOARD={BOARD}"), last)
+        self.assertTrue(last.endswith(
+            f"then make lock-check BOARD={BOARD} ISP_PROG=usbasp ISP_PORT=usb"), last)
         # One write, the flash: the stand-in stops at any other, a lock byte's included.
         self.assertEqual(len(self.writes()), 1)
-        # A board whose profile names no lock bits is told that it cannot pass.
-        r = self.provision("-n", "BOOT_LOCK_PROGRAMMED=")
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("it cannot count as provisioned", r.stdout)
+
+    def test_the_printed_lock_check_reads_the_part_that_was_written(self):
+        # The recipes put both variables in a command line, so a port with a
+        # blank in it carries its own quotes; what is printed must carry them too.
+        isp = ["ISP_PROG=stk500v2", "ISP_PORT='net:bench host:5555'"]
+        r = self.provision(*isp)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        (write,) = self.writes()
+        self.assertEqual(write["isp"], ["-cstk500v2", "-Pnet:bench host:5555"])
+        printed = shlex.split(r.stdout.splitlines()[-1].split("then ")[-1])
+        self.assertEqual(printed, ["make", "lock-check", f"BOARD={BOARD}", *isp])
 
 
 if __name__ == "__main__":

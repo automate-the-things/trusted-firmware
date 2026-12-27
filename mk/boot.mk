@@ -1211,10 +1211,13 @@ BOOT_ROW  := $(BOARD):$(BOOT_TIER):$(BOOT_MEASURE):$(BOOT_SIG):$(BOOT_OTA):$(BOO
 BOOT_FITS := $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 # A literal comma, which $(if) would otherwise read as its argument separator.
 BOOT_COMMA := ,
-# boot-provision-uds places the soft root's UDS, so a board needs a soft-root row; asked before the row gate, so one refusal names the reason whatever BOOT_TIER is.
+# boot-provision-uds places the soft root's UDS, so a board needs a soft-root row; asked before the row gate, so one refusal names the reason whatever BOOT_TIER is. It also needs lock bits make lock-check can read, or its UDS could never be shown to be locked.
 ifneq ($(filter boot-provision-uds,$(MAKECMDGOALS)),)
 ifeq ($(filter $(BOARD):soft:%,$(BOOT_SUPPORTED)),)
 $(error boot-provision-uds: REFUSED. $(BOARD) has no soft-root row in BOOT_SUPPORTED (mk/boot.mk), so no tfw-boot of its own holds a UDS in flash$(if $(BOOT_FITS),. Its rows are: $(BOOT_FITS)). See docs/device-provisioning/user.md)
+endif
+ifeq ($(and $(filter %:LB1,$(BOOT_LOCK_PROGRAMMED)),$(filter %:LB2,$(BOOT_LOCK_PROGRAMMED)),$(value ARCH_LOCK_OPEN)),)
+$(error boot-provision-uds: REFUSED. boards/$(BOARD)/profile.mk names no LB1 and LB2 in BOOT_LOCK_PROGRAMMED that make lock-check can read on this board, so its UDS could not be shown to be locked and the part could never count as provisioned. See docs/device-provisioning/user.md)
 endif
 endif
 BOOT_GATED_GOAL := $(firstword $(filter bootloader boot-flash boot-bench boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
@@ -1285,12 +1288,13 @@ $(error boot-provision-uds: REFUSED. BOOT_PUBKEY="$(BOOT_PUBKEY)" is not one pat
 endif
 endif
 
-# What is left once the UDS is on the part. This makefile writes no lock bit.
+# $(call BOOT_SHQ,<text>): <text> as one single-quoted shell word.
+BOOT_SHQ = '$(subst ','\'',$(1))'
+# What is left once the UDS is on the part, with the programmer that wrote it, so lock-check reads the same part. This makefile writes no lock bit.
 BOOT_LOCK_NAMES = $(foreach pair,$(BOOT_LOCK_PROGRAMMED),$(lastword $(subst :, ,$(pair))))
-BOOT_UDS_LAST_STEP = $(if $(BOOT_LOCK_PROGRAMMED),\
-  echo "  Last$(BOOT_COMMA) once the signed application is on it: program the lock bits $(BOOT_LOCK_NAMES) by hand" \
-       "(docs/device-provisioning/user.md$(BOOT_COMMA) step 9)$(BOOT_COMMA) then make lock-check BOARD=$(BOARD)",\
-  echo "  boards/$(BOARD)/profile.mk names no BOOT_LOCK_PROGRAMMED: make lock-check refuses this board$(BOOT_COMMA) and it cannot count as provisioned")
+BOOT_UDS_LAST_STEP = \
+  printf '  Last, once the signed application is on it: program the lock bits %s by hand (docs/device-provisioning/user.md, step 9), then make lock-check BOARD=%s ISP_PROG=%q ISP_PORT=%q\n' \
+    '$(BOOT_LOCK_NAMES)' '$(BOARD)' $(call BOOT_SHQ,$(ISP_PROG)) $(call BOOT_SHQ,$(ISP_PORT))
 
 # The image is patched and flashed by mk/boot-bench.mk's BOOT_UDS_FLASH, as boot-flash-uds's is. The bench key's private half is on a bench, so a part that trusts it is not a released part.
 ## boot-provision-uds: flash the release tfw-boot with BOOT_PUBKEY=<pem> and a fresh UDS that is never kept (soft tier); lock-check is the last step
@@ -1306,6 +1310,7 @@ boot-provision-uds: $(BOOT_TARGET).elf
 	     echo "$@: REFUSED. BOOT_PUBKEY=$(BOOT_PUBKEY) is the bench key's public half (BENCH_KEY=$(BENCH_KEY)), development only; nothing was flashed" >&2; exit 1; \
 	   fi; \
 	 fi; \
+	 $(ARCH_LOCK_OPEN); \
 	 $(call BOOT_SLOT_PATCH,$<,tfw_boot_p256_key,$$tmp/pub,$$tmp/keyed.elf); \
 	 $(call BOOT_UDS_FLASH,$$tmp/keyed.elf,the release tfw-boot); \
 	 echo "$@: flashed, and NOT PROVISIONED until make lock-check passes: a programmer can still read the UDS"; \
