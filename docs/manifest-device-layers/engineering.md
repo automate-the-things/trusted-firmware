@@ -45,20 +45,39 @@ Three versions, each built by the alias mint at `ATTEST_CERT`:
   `tfw_alias_hwmodel`: go-xkms's board number `TFW_HWMODEL_BOARD`, big-endian,
   then the crypto tier, per the go-xkms EAT profile section 3) and measurements (273):
   one CoSWID whose evidence file item holds one file-entry per layer, `"fw"`
-  always and `"app"` when the image links an application. eat_profile is not
+  always and `"app"` when the image links an application. An image with no
+  application has no `"app"` entry. An application that supplies no evidence
+  (it is not running, or `tfw_app_evidence` failed) keeps its entry, with 32
+  zero bytes. The CoSWID's `tag-id` is the image's own and its
+  `software-version` (13) is the image's `VERSION`; the build writes both to
+  `alias_v3_id.h`. eat_profile is not
   written yet: the go-xkms EAT profile names its identifier (section 1) and
   requires the claim (section 5), but refuses this set's software-version
   (below). Pinned by `TFWV_UCCS_V3_FW`
   (170 bytes) and `TFWV_UCCS_V3_FW_APP` (215 bytes) in
-  `test/unit/test_uccs_v3.c`; the certificate and CSR forms in
+  `test/unit/test_uccs_v3.c`, both with the 5-character version `0.5.1`; the
+  certificate and CSR forms in
   `test/unit/test_alias_v3_forms.c` and `test/unit/test_csr_v3.c`.
   `mk/firmware.mk` refuses `ALIAS_UCCS_V3=1` with `TZ=1`, `TFM_NS=1`, the
   ESP-IDF build, `HSM=1`, and a tier that links no alias certificate builder.
+  `make tz-firmware`, `tz-size-check`, `tfm-secure` and `tfm-secure-dev` refuse
+  it too.
 
 Each length is a constant per image, not a bound: the certificate template
 bakes the DER lengths around the extension into flash. Versions 1 and 2 stay
 at or under 255 bytes (`src/caps/uccs.h`, `src/caps/uccs_v2.h`); version 3's
-length is a `uint16_t` (`TFW_UCCS_V3_LEN` in `src/caps/uccs_v3.h`).
+length is a `uint16_t` (`TFW_UCCS_V3_LEN` in `src/caps/uccs_v3.h`), set by the
+image's layers and the length of its version.
+
+### The reference CoSWID
+
+`make firmware` with `ALIAS_UCCS_V3=1` writes the image's reference CoSWID
+beside it, `<image>.coswid`, and `make coswid-ref` writes it on its own
+(`mk/release.mk`, `scripts/ref_coswid.py`). It carries the evidence's `tag-id`
+and `software-version`, and one payload file-entry per layer. The `"app"`
+digest is `APP_EVIDENCE_REF`, 64 hex digits the application's `app.mk` names;
+an image whose application names none is refused, because its reference would
+lack a layer the evidence has. Version 1 and 2 images have no reference CoSWID.
 
 ### Layer by layer
 
@@ -66,7 +85,7 @@ length is a `uint16_t` (`TFW_UCCS_V3_LEN` in `src/caps/uccs_v3.h`).
 |---|---|---|
 | Boot stage (tfw-boot, ESP32 layer 0, the vendor ROM/secure boot) | absent | absent: no platform hands its hash over (next section) |
 | Firmware | the 32-byte SHA-256 in claim 273's one file `"app"`, only when no application supplies evidence | its own file-entry `"fw"` |
-| Application | `tfw_app_evidence` (`src/core/app_runner.c`) replaces the firmware hash in the same file | its own file-entry `"app"` |
+| Application | `tfw_app_evidence` (`src/core/app_runner.c`) replaces the firmware hash in the same file | its own file-entry `"app"`; no entry when the image links no application, 32 zero bytes when the application supplies no evidence |
 | Further layers (TrustZone secure side, M7 on i.MX 95, OP-TEE TA) | absent | absent |
 | Security-event record (A6) | version 2 only: submods `"a6"` | refused at build time (`HSM=1`) |
 
