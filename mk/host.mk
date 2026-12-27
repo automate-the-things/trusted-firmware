@@ -216,13 +216,15 @@ CRYPTO_MUTATE_BINS += $(HOST_DIR)/test_atecc_bus_mutate
 CRYPTO_MUTATE_BINS += $(HOST_DIR)/test_atecc_provider_mutate
 TEST_BINS   := $(filter-out $(CRYPTO_MUTATE_BINS),$(TEST_BINS))
 
-# sched.c, pwm.c and tone.c ask each other for a pin's owner. A suite that links
-# sched.c alone takes the two stand-ins. One that links pwm.c alone takes the
-# scheduler's own table and the tone stand-in. Both, and bus.c, resolve a pin
-# through gpio.c. The linker drops the handlers a suite does not call, which
-# would need a clock or HAL calls it does not have.
-SCHED_ALONE_SRCS := src/caps/pwm_none.c src/caps/tone_none.c
-PWM_ALONE_SRCS   := src/caps/sched.c src/caps/gpio.c src/caps/tone_none.c
+# sched.c, pwm.c, tone.c and bus.c ask each other for a pin's owner. A suite that
+# links sched.c alone takes the three stand-ins. One that links pwm.c or bus.c
+# alone takes the scheduler's own table and the stand-ins of the other two. All
+# of them resolve a pin through gpio.c. The linker drops the handlers a suite
+# does not call, which would need a clock or HAL calls it does not have.
+SCHED_ALONE_SRCS := src/caps/pwm_none.c src/caps/tone_none.c src/caps/bus_none.c
+PWM_ALONE_SRCS   := src/caps/sched.c src/caps/gpio.c src/caps/tone_none.c src/caps/bus_none.c
+BUS_ALONE_SRCS   := src/caps/bus_held_none.c src/caps/sched.c src/caps/gpio.c \
+                    src/caps/pwm_none.c src/caps/tone_none.c
 CAPS_ALONE_FLAGS  := -ffunction-sections -Wl,--gc-sections
 
 # Production sources reachable from the host build. Grows as layers land.
@@ -280,6 +282,16 @@ $(HOST_DIR)/unity.o: $(UNITY_DIR)/unity.c | $(HOST_DIR)
 
 $(HOST_DIR)/%: test/unit/%.c $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -o $@ $< $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+
+# The bus commands beside the two drivers that share SPI with them, which take
+# its pins at their start (#1712). It stays in TEST_SRCS; this explicit rule
+# takes the place of the pattern rule.
+BUS_DRIVER_SRCS := src/store/spi_nor.c src/net/w5x00.c src/net/w5500.c
+
+$(HOST_DIR)/test_bus: test/unit/test_bus.c $(HOST_LIB_SRCS) $(BUS_DRIVER_SRCS) \
+                      $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Isrc/net \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The ATECC608A driver against the software element. A separate link because
 # the model IS the I2C HAL here -- linking it beside the mock would be two
@@ -648,7 +660,7 @@ $(HOST_DIR)/test_attest_root: test/unit/test_attest_root.c src/caps/attest.c \
 # functions, which bus.c's other handlers reference as one translation unit.
 $(HOST_DIR)/test_bus_element: test/unit/test_bus_element.c \
                                $(ELEMENT_MODEL) \
-                               src/caps/bus.c src/caps/bus_held_none.c src/caps/gpio.c \
+                               src/caps/bus.c $(BUS_ALONE_SRCS) \
                                src/core/reader.c src/core/writer.c \
                                src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                                src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
@@ -728,7 +740,7 @@ $(HOST_DIR)/test_mps2_adc: test/unit/test_mps2_adc.c src/hal/cortex-m/mps2/hal_a
 # TFW_CM_SPI, as its profile.mk's SPI=1 builds them, and SPI_XFER from
 # src/caps/bus.c through hal_bus.c to the suite's modelled PL022. Its board
 # directory comes ahead of HOST_CFLAGS' so board_profile.h is the MPS2 one.
-$(HOST_DIR)/test_mps2_spi_row: test/unit/test_mps2_spi_row.c src/caps/bus.c src/caps/bus_held_none.c src/caps/gpio.c \
+$(HOST_DIR)/test_mps2_spi_row: test/unit/test_mps2_spi_row.c src/caps/bus.c $(BUS_ALONE_SRCS) \
                                src/hal/cortex-m/mps2/hal_bus.c test/mock/mps2_gpio_line_idle.c \
                                src/core/reader.c src/core/writer.c \
                                src/core/board_lookup.c boards/mps2-an505/board.c \
@@ -1383,7 +1395,7 @@ $(HOST_DIR)/test_app_example: test/unit/test_app_example.c \
 # w5x00.c's would write one pair and `make coverage` would read a stamp
 # mismatch. Hence the model is w5x00_model.c, after its header.
 W5X_TEST_SRCS := test/unit/test_w5x00.c test/model/w5x00_model.c src/net/w5x00.c \
-                 src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                 src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100: $(W5X_TEST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1396,7 +1408,7 @@ $(HOST_DIR)/test_w5500: $(W5X_TEST_SRCS) src/net/w5500.c $(HOST_DIR)/unity.o | $
 # The same drivers with the chip select on A7, which has no digital port on the
 # host atmega328p: the board lookup refuses it before the bus is touched.
 W5X_NOCS_SRCS := test/unit/test_w5x00_nocs.c test/model/w5x00_model.c src/net/w5x00.c \
-                 src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                 src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100_nocs: $(W5X_NOCS_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1417,7 +1429,7 @@ $(HOST_DIR)/test_boot_harness_bridge: test/unit/test_boot_harness_bridge.c \
 # server the test, which reads each datagram off the model's wire and hands
 # replies up behind the header the chip prepends. The clock is the suite's.
 DHCP_TEST_SRCS := test/unit/test_dhcp.c test/model/w5x00_model.c src/net/w5x00.c src/net/dhcp.c \
-                  src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                  src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_dhcp_w5100: $(DHCP_TEST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1431,7 +1443,7 @@ $(HOST_DIR)/test_dhcp_w5500: $(DHCP_TEST_SRCS) src/net/w5500.c $(HOST_DIR)/unity
 # model's tfw_hal_spi_xfer at link time to rewrite what the socket registers
 # answer, so the driver and the model are linked exactly as above.
 W5X_MUT_SRCS := test/unit/test_w5x00_mutate.c test/model/w5x00_model.c src/net/w5x00.c \
-                src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100_mutate: $(W5X_MUT_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1453,7 +1465,7 @@ $(HOST_DIR)/test_w5100_spi_mutate: test/unit/test_w5100_spi_mutate.c src/net/w51
 # The DHCP client against hostile replies, judged by the suite's own reading of
 # RFC 2131 and the row: linked exactly as test_dhcp is.
 DHCP_ROBUST_SRCS := test/unit/test_dhcp_robust.c test/model/w5x00_model.c src/net/w5x00.c src/net/dhcp.c \
-                    src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                    src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_dhcp_robust_w5100: $(DHCP_ROBUST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1467,7 +1479,7 @@ $(HOST_DIR)/test_dhcp_robust_w5500: $(DHCP_ROBUST_SRCS) src/net/w5500.c $(HOST_D
 # wrapped, oversized, hung up on and flipped.
 W5X_ROBUST_SRCS := test/unit/test_w5x00_robust.c test/model/w5x00_model.c src/net/w5x00.c \
                    src/proto/frame.c src/proto/crc16.c src/proto/crc16_update.c \
-                   src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                   src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100_robust: $(W5X_ROBUST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1572,7 +1584,7 @@ $(HOST_DIR)/test_ota_manifest: test/unit/test_ota_manifest.c $(ELEMENT_MODEL) \
                         src/core/ota_activate.c src/core/ota_manifest.c src/core/ota_auth.c src/core/auth_session_none.c \
                         src/core/suit.c boot/boot_image.c boot/boot_platform.c \
                         src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c src/crypto/sha256.c \
-                        src/core/reader.c src/core/writer.c test/mock/hal_mock.c src/core/board_lookup.c boards/atmega2560/board.c \
+                        src/core/reader.c src/core/writer.c test/mock/hal_mock.c src/caps/bus_none.c src/core/board_lookup.c boards/atmega2560/board.c \
                         src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) -Itest/model -Isrc/core -Isrc/crypto -DTFW_FEATURE_OTA_STAGE=1 -DTFW_FEATURE_OTA_ACTIVATE=1 -o $@ $^ $(EXTRA_LDFLAGS)
@@ -3534,14 +3546,14 @@ $(HOST_DIR)/test_cm_reset_cause $(HOST_DIR)/test_cm_fault_frame: $(HOST_DIR)/%: 
 # The no-bus, no-PWM and no-tone stand-ins (#163, #1712) against the mock HAL
 # alone: HOST_LIB_SRCS carries the files they stand in for. The suite stays in
 # TEST_SRCS; this explicit rule takes the place of the pattern rule.
-$(HOST_DIR)/test_caps_none_stubs_mutate: test/unit/test_caps_none_stubs_mutate.c src/caps/bus_none.c $(SCHED_ALONE_SRCS) \
+$(HOST_DIR)/test_caps_none_stubs_mutate: test/unit/test_caps_none_stubs_mutate.c $(SCHED_ALONE_SRCS) \
                         test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The scheduler beside the same two stand-ins, as an image without PWM or tone
-# links it (#1712). The same arrangement as the suite above.
+# The scheduler beside the same stand-ins, as an image without PWM, tone or a
+# bus links it (#1712). The same arrangement as the suite above.
 $(HOST_DIR)/test_sched_no_pwm_tone: test/unit/test_sched_no_pwm_tone.c src/caps/sched.c src/caps/gpio.c $(SCHED_ALONE_SRCS) \
                         src/core/reader.c src/core/writer.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                         test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
@@ -4042,7 +4054,8 @@ $(HOST_DIR)/test_optiga_crypto: test/unit/test_optiga_crypto.c src/crypto/optiga
 # I2C_XFER on a build whose object list carries the OPTIGA transport: bus.c
 # with optiga_i2c.c in place of bus_held_none.c, the bus faked in the suite.
 # It stays in TEST_SRCS; this explicit rule takes the place of the pattern rule.
-$(HOST_DIR)/test_bus_optiga: test/unit/test_bus_optiga.c src/caps/bus.c src/caps/gpio.c \
+$(HOST_DIR)/test_bus_optiga: test/unit/test_bus_optiga.c src/caps/bus.c \
+                             $(filter-out src/caps/bus_held_none.c,$(BUS_ALONE_SRCS)) \
                              src/crypto/optiga/optiga_i2c.c \
                              src/core/reader.c src/core/writer.c \
                              src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \

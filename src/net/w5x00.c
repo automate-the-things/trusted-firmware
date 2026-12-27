@@ -15,6 +15,7 @@
 
 #include "tfw/eth.h"
 #include "tfw/board.h"
+#include "../caps/bus.h"
 #include "w5x00.h"
 
 /* Mode 0, MSB first, fosc/4: the controller's bus, whatever a host last set. */
@@ -41,7 +42,7 @@ tfw_status_t w5x_bus_init(tfw_pinref_t *cs)
     }
     (void)tfw_hal_gpio_write(&sd, 1u);
     (void)tfw_hal_gpio_mode(&sd, TFW_PIN_OUTPUT);
-    return TFW_OK;
+    return tfw_bus_spi_take();
 }
 
 void w5x_xfer(const tfw_pinref_t *cs, uint8_t *buf, uint8_t len)

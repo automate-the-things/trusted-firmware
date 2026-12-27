@@ -32,6 +32,7 @@
 #include <string.h>
 #include "tfw/board.h"
 #include "tfw/hal.h"
+#include "../caps/bus.h"
 #include "../core/ota_store.h"
 
 #define NOR_READ       0x03u
@@ -163,11 +164,13 @@ static tfw_status_t program(uint32_t addr, const uint8_t *src, uint8_t len)
 tfw_status_t tfw_store_init(void)
 {
     tfw_pinref_t other;
+    tfw_status_t st;
 
     /* The WIZnet and the SD card answer whenever their selects float low. */
     (void)deselect(TFW_ETH_CS_PIN, &other);
     (void)deselect(TFW_ETH_SD_CS_PIN, &other);
-    return deselect(TFW_OTA_STORE_CS_PIN, &cs);
+    st = deselect(TFW_OTA_STORE_CS_PIN, &cs);
+    return (st == TFW_OK) ? tfw_bus_spi_take() : st;
 }
 
 tfw_status_t tfw_store_probe(void)

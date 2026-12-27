@@ -257,6 +257,12 @@ static void mutate_known(uint8_t cmd)
     }
 }
 
+/* Run last: SPI holds its pins once a command has used it. */
+static int uses_spi(unsigned id)
+{
+    return id == TFW_CMD_SPI_XFER || id == TFW_CMD_SPI_CONFIG;
+}
+
 static void test_mutated_payloads_never_overrun_or_misreport(void)
 {
     uint8_t  buf[PAYLOAD_LIMIT];
@@ -271,7 +277,9 @@ static void test_mutated_payloads_never_overrun_or_misreport(void)
     for (id = 0u; id < 256u; id++) {
         if (tfw_dispatch_knows((uint8_t)id)) {
             known++;
-            mutate_known((uint8_t)id);
+            if (!uses_spi(id)) {
+                mutate_known((uint8_t)id);
+            }
         } else {
             feed((uint8_t)id, buf, 0u);
             for (k = 0u; k < UNKNOWN_PER_ID; k++) {
@@ -279,6 +287,11 @@ static void test_mutated_payloads_never_overrun_or_misreport(void)
                 random_fill(buf, n);
                 TEST_ASSERT_EQUAL(TFW_ERR_UNKNOWN_CMD, feed((uint8_t)id, buf, n));
             }
+        }
+    }
+    for (id = 0u; id < 256u; id++) {
+        if (uses_spi(id) && tfw_dispatch_knows((uint8_t)id)) {
+            mutate_known((uint8_t)id);
         }
     }
 

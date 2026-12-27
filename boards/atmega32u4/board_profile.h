@@ -299,9 +299,14 @@ _Static_assert(MUX5 == 5, "MUX5 bit position: ADC channels above 7 are unreachab
 /* The SPI pins' bit positions within port B. The HAL must set their direction
  * before the peripheral works, and it cannot ask the pin table for them:
  * the SPI lines are the hardware's, not logical pins a host names.
- * PB2 MOSI, PB1 SCK, PB0 SS -- pins 16, 15 and 17 on the Micro's map. */
+ * PB2 MOSI, PB1 SCK, PB0 SS. */
 #define TFW_SPI_BIT_MOSI 2u
 #define TFW_SPI_BIT_SCK  1u
 #define TFW_SPI_BIT_SS   0u
+
+/* The same three on the Micro's map: what SPI holds once it is in use. */
+#define TFW_SPI_PIN_MOSI 16u
+#define TFW_SPI_PIN_SCK  15u
+#define TFW_SPI_PIN_SS   17u
 
 #endif /* TFW_BOARD_ATMEGA32U4_H */
