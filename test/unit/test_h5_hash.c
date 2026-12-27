@@ -381,6 +381,28 @@ void test_h5_hash_sets_nblw_before_the_first_word_and_again_with_dcal(void)
     TEST_ASSERT_EQUAL_HEX32(24u | ST_HASH_STR_DCAL, m.str_log[1]);
 }
 
+/* STR holds NBLW (bits 4:0) and DCAL (bit 8) and nothing else the driver may
+ * set: at every length to 140 its two writes are exactly (len % 4) * 8, then
+ * that with DCAL, so no bit of the length leaks past NBLW into STR's
+ * reserved bits 7:5. The model reads NBLW through its mask and would not
+ * notice one. */
+static void test_h5_hash_writes_only_nblw_and_dcal_to_str_at_every_length(void)
+{
+    uint8_t data[140];
+
+    for (uint32_t i = 0; i < sizeof data; i++)
+        data[i] = (uint8_t)(i * 7u + 3u);
+    for (uint16_t len = 0; len <= sizeof data; len++) {
+        uint32_t nblw = (uint32_t)(len % 4u) * 8u;
+
+        setUp();
+        check_against_soft(data, len);
+        TEST_ASSERT_EQUAL_UINT32(2u, m.str_writes);
+        TEST_ASSERT_EQUAL_HEX32(nblw, m.str_log[0]);
+        TEST_ASSERT_EQUAL_HEX32(nblw | ST_HASH_STR_DCAL, m.str_log[1]);
+    }
+}
+
 /* Every HASH fact the driver uses equals ST's (h5_vendor_facts.h): a wrong
  * offset, bit or field value in h5_crypto_regs.h fails here even where the
  * model would not notice it. */
@@ -421,5 +443,6 @@ int main(void)
     RUN_TEST(test_h5_hash_of_a_message_under_one_block_never_waits_on_busy);
     RUN_TEST(test_h5_hash_fills_a_part_last_word_with_zeros_not_the_bytes_past_len);
     RUN_TEST(test_h5_hash_sets_nblw_before_the_first_word_and_again_with_dcal);
+    RUN_TEST(test_h5_hash_writes_only_nblw_and_dcal_to_str_at_every_length);
     return UNITY_END();
 }
