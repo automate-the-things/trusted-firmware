@@ -74,12 +74,16 @@ computed outside this code.
 ## `ATTEST_CERT` — 0x63
 
 An alias certificate carrying the same challenge, in the shape TCG DICE
-Attestation Architecture r23 defines. Absent (`TFW_ERR_UNKNOWN_CMD`) on
-`CRYPTO=soft` and `CRYPTO=none` images built without `TFM_NS=1`, on
-`CRYPTO=optiga` images, and on `boards/attiny85` and `boards/atmega32u4`
-regardless of tier — see `engineering.md`. A `TFM_NS=1` image carries it
-whatever `CRYPTO` is (`mk/firmware.mk`). A
-`CRYPTO=auto` image carries it: with an element present the element's key is
+Attestation Architecture r23 defines. Absent (`TFW_ERR_UNKNOWN_CMD`) on:
+
+- `CRYPTO=soft` and `CRYPTO=none` images, unless they are built with `TFM_NS=1`
+  or the board names `ALIAS_CERT` in `BOARD_FEATURES_ON`, as the emulated
+  `mps2-an505` does (`mk/firmware.mk`);
+- `CRYPTO=optiga` images;
+- `boards/attiny85`, `boards/atmega32u4` and `boards/frdm-imx95-m7`, whatever the
+  tier — see `engineering.md`.
+
+A `CRYPTO=auto` image carries it: with an element present the element's key is
 the subject; with no element the soft fallback certifies its P-256 DeviceID,
 and answers `TFW_ERR_NOT_PROVISIONED` when tfw-boot handed off no DeviceID
 seed. A build that carries the command under a provider with no asymmetric key
@@ -88,7 +92,7 @@ answers `TFW_ERR_UNSUPPORTED`.
 ```
 request 1: ATTEST_CERT(nonce[32])   mint, return page 0
 request 2: ATTEST_CERT(page[1])     return a later page
-response:  [page:1][total:2 little-endian][bytes:0..60]
+response:  [page:1][total:2 little-endian][bytes:1..60]
 ```
 
 `total` is 504 with neither INTEGER of the ECDSA signature padded, up to 506
@@ -184,9 +188,9 @@ Proof of possession of the DeviceID key at ACME finalize
 ([adr-possession-at-acme-finalize.md](adr-possession-at-acme-finalize.md)).
 Built beside the alias certificate (`mk/firmware.mk`): on the AVR boards the
 ATmega2560's `atecc608a` and `auto` tiers and the ATmega328P's `atecc608a` tier
-carry it. It needs `ATTEST_CERT`, so `boards/attiny85` and `boards/atmega32u4`
-have no handler; the `boards/atmega32u4` profile also turns it off by name (#6);
-see `engineering.md`. Each of the two answers `TFW_ERR_UNKNOWN_CMD` and reports
+carry it. It needs `ATTEST_CERT`, so `boards/attiny85`, `boards/atmega32u4` and
+`boards/frdm-imx95-m7` have no handler; the last two profiles also turn it off by
+name (#6); see `engineering.md`. Each of the three answers `TFW_ERR_UNKNOWN_CMD` and reports
 `CAPS` bit 15 clear. On a build that has it, a tier with no asymmetric key
 answers `TFW_ERR_UNSUPPORTED` and an unprovisioned element
 `TFW_ERR_NOT_PROVISIONED`, exactly as `ATTEST_CERT`'s mint does.
