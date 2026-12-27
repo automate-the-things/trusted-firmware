@@ -311,8 +311,8 @@ One byte, carried in every response and event.
 |---|---|---|
 | 0 | `TFW_OK` | success |
 | 1 | `TFW_ERR_CRC` | frame CRC mismatch |
-| 2 | `TFW_ERR_FRAMING` | implausible LEN, or idle timeout mid-frame |
-| 3 | `TFW_ERR_TOO_LONG` | request exceeds `TFW_MAX_LEN`, or a response overflowed |
+| 2 | `TFW_ERR_FRAMING` | `OTA_END` before every declared byte arrived, or a malformed answer from a secure element. Never the answer to a bad frame: an implausible LEN gets no reply and counts in `SYS_INFO`'s `err_format`, and a frame that stops arriving is dropped with no reply |
+| 3 | `TFW_ERR_TOO_LONG` | a reply or a secure element's answer does not fit its buffer, or `tfw-boot` got a `PING` longer than `TFW_MAX_PAYLOAD`. A request whose LEN exceeds `TFW_MAX_LEN` gets no reply |
 | 4 | `TFW_ERR_UNKNOWN_CMD` | no table entry for this command id |
 | 5 | `TFW_ERR_BAD_ARGC` | payload length wrong for this command |
 | 6 | `TFW_ERR_BAD_PIN` | pin index out of range for this board |
