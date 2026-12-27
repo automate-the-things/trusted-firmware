@@ -973,13 +973,15 @@ def gate(machine, work, efuse, wc, wlog, link, tier, attest, sealed, tampered, b
     ]
 
     def gate_refuses(name, image, status, what):
+        fuses = copy(efuse, work / f'efuse-{name}.bin')
         text, ok = refused(machine, with_app(work, base, app, image.read_bytes(), name),
-                           copy(efuse, work / f'efuse-{name}.bin'), wc, wlog,
+                           fuses, wc, wlog,
                            work / f'boot-{name}.log', r'tfw-l0: app at 0x[0-9a-f]+ refused by the trailer gate')
         expect(ok and f'refused by the trailer gate (status {status})' in text
                and not SB_REFUSED.search(text),
                f'{what}, re-signed for secure boot v2: the gate refused it (status {status}); '
                'no measurement, no wire')
+        return fuses
 
     for name, board, version, key, tamper, tamper_envelope, status, what in cases:
         image = work / f'app-{name}.bin'
@@ -988,9 +990,14 @@ def gate(machine, work, efuse, wc, wlog, link, tier, attest, sealed, tampered, b
         gate_refuses(name, image, status, what)
     if anti_rollback:
         # The build refuses the pair (ESP_SECURE_VERSION); so does boot_l0.c.
-        gate_refuses('secure-version', release(unsealed, 2, 1, image_key, sign_key, suit_emit,
-                                               work / 'app-secure-version.bin'),
-                     ERR_PROTECTED_REGION, 'an image of secure_version 2 sealed with trailer version 1')
+        before = fused_secure_version(efuse)
+        fuses = gate_refuses('secure-version', release(unsealed, 2, 1, image_key, sign_key, suit_emit,
+                                                       work / 'app-secure-version.bin'),
+                             ERR_PROTECTED_REGION, 'an image of secure_version 2 sealed with trailer version 1')
+        after = fused_secure_version(fuses)
+        expect(after == before,
+               f'the refused secure_version 2 burned nothing: the emulated eFuse holds {after}, '
+               f'from {before}', logs=(work / 'boot-secure-version.log',))
 
     # 7: the example application's image, before any OTA round raises the
     # eFuse floor past its secure_version. A flash of its own, so ota_0 of
