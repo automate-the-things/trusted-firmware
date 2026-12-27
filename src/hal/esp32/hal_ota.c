@@ -320,7 +320,7 @@ static tfw_status_t check_staged(void)
     uint32_t             image_len = 0u;
     uint32_t             floor = 0u;
     uint32_t             raised;
-    uint8_t              old_table;
+    uint8_t              old_table = 0u;
     tfw_status_t         st;
 
     st = image_end(slot, &image_len);
