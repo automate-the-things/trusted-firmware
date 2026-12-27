@@ -84,6 +84,34 @@ static void test_a_reset_over_tcp_is_not_admitted(void)
     TEST_ASSERT_EQUAL_UINT(0, tfw_mock_reset_count());
 }
 
+/* The other edge of the same boundary: a RESET refused over TCP leaves the
+ * UART carrying every command, so the same RESET arriving on serial is
+ * admitted, answered TFW_OK on the UART and does reset the part. */
+static uint8_t uart_answered(uint8_t seq);
+
+static void test_a_reset_refused_over_tcp_is_carried_over_the_uart(void)
+{
+    static const uint8_t mode = 0u;
+    uint8_t  wire[TFW_MAX_FRAME];
+    uint16_t len = tfw_frame_encode_request(wire, sizeof wire, 9u, TFW_CMD_RESET, 0, 0u);
+
+    tfw_h5_wire_open();
+    TEST_ASSERT_EQUAL_UINT16(len, tfw_h5_wire_push(wire, len));
+    for (unsigned i = 0u; i < 4u; i++) { tfw_transport_poll(&t); }
+    TEST_ASSERT_TRUE(answered_with(9u, TFW_ERR_UNKNOWN_CMD));
+    TEST_ASSERT_EQUAL_UINT(0, tfw_mock_reset_count());
+
+    len = tfw_frame_encode_request(wire, sizeof wire, 11u, TFW_CMD_RESET, &mode, 1u);
+    TEST_ASSERT_NOT_EQUAL(0u, len);
+    tfw_mock_feed_rx(wire, len);
+    for (unsigned k = 0u; k < 64u; k++) { tfw_transport_poll(&t); }
+
+    TEST_ASSERT_TRUE(uart_answered(11u));
+    TEST_ASSERT_TRUE(tfw_sys_reset_pending());
+    tfw_sys_poll();
+    TEST_ASSERT_EQUAL_UINT(1, tfw_mock_reset_count());
+}
+
 static void test_a_replacement_connection_is_not_read_as_the_old_frames_tail(void)
 {
     uint8_t  wire[TFW_MAX_FRAME];
@@ -223,14 +251,159 @@ static void test_a_stalled_tcp_frame_holds_until_the_idle_timeout(void)
     TEST_ASSERT_FALSE(answered(2u));
 }
 
+/* A UART frame in progress reads only the UART: a whole TCP request waits
+ * off it, even while the UART's next byte is late, and is answered once the
+ * UART frame completes. */
+static void test_a_uart_frame_in_progress_holds_tcp_until_it_completes(void)
+{
+    uint8_t  uart[TFW_MAX_FRAME];
+    uint8_t  wire[TFW_MAX_FRAME];
+    uint16_t ulen = tfw_frame_encode_request(uart, sizeof uart, 7u, TFW_CMD_CAPS, 0, 0u);
+    uint16_t len  = tfw_frame_encode_request(wire, sizeof wire, 2u, TFW_CMD_CAPS, 0, 0u);
+
+    TEST_ASSERT_NOT_EQUAL(0u, ulen);
+    TEST_ASSERT_NOT_EQUAL(0u, len);
+    tfw_h5_wire_open();
+    tfw_mock_feed_rx(uart, 3u);
+    tfw_transport_poll(&t);
+    TEST_ASSERT_TRUE(t.in_frame);
+    TEST_ASSERT_EQUAL_UINT16(len, tfw_h5_wire_push(wire, len));
+
+    tfw_mock_advance(200u);
+    for (unsigned k = 0u; k < 16u; k++) { tfw_transport_poll(&t); }
+    TEST_ASSERT_EQUAL_UINT(0u, sent_len);
+    TEST_ASSERT_TRUE(t.in_frame);
+
+    tfw_mock_feed_rx(uart + 3u, (size_t)(ulen - 3u));
+    for (unsigned k = 0u; k < 64u; k++) { tfw_transport_poll(&t); }
+    TEST_ASSERT_TRUE(uart_answered(7u));
+    TEST_ASSERT_TRUE(answered(2u));
+}
+
+/* With requests waiting on both wires the link takes one frame from each in
+ * turn, so neither wire starves the other. */
+static void test_requests_waiting_on_both_wires_take_turns(void)
+{
+    uint8_t  w2[TFW_MAX_FRAME];
+    uint8_t  w3[TFW_MAX_FRAME];
+    uint16_t l2 = tfw_frame_encode_request(w2, sizeof w2, 2u, TFW_CMD_CAPS, 0, 0u);
+    uint16_t l3 = tfw_frame_encode_request(w3, sizeof w3, 3u, TFW_CMD_CAPS, 0, 0u);
+
+    TEST_ASSERT_NOT_EQUAL(0u, l2);
+    TEST_ASSERT_NOT_EQUAL(0u, l3);
+    tfw_h5_wire_open();
+    feed_uart_request(7u);
+    tfw_transport_poll(&t);
+    TEST_ASSERT_TRUE(uart_answered(7u));
+
+    feed_uart_request(8u);
+    TEST_ASSERT_EQUAL_UINT16(l2, tfw_h5_wire_push(w2, l2));
+    TEST_ASSERT_EQUAL_UINT16(l3, tfw_h5_wire_push(w3, l3));
+
+    tfw_transport_poll(&t);
+    TEST_ASSERT_TRUE(answered(2u));
+    TEST_ASSERT_FALSE(uart_answered(8u));
+    sent_len = 0u;
+    tfw_framer_init(&rxf);
+
+    tfw_transport_poll(&t);
+    TEST_ASSERT_TRUE(uart_answered(8u));
+    TEST_ASSERT_EQUAL_UINT(0u, sent_len);
+
+    tfw_transport_poll(&t);
+    TEST_ASSERT_TRUE(answered(3u));
+}
+
+/* A TCP connect and drop while a UART frame is half read is not a new peer
+ * of the UART's: the frame completes and is answered on the UART (#599). */
+static void test_a_tcp_reconnect_leaves_a_uart_frame_in_progress_alone(void)
+{
+    uint8_t  uart[TFW_MAX_FRAME];
+    uint16_t ulen = tfw_frame_encode_request(uart, sizeof uart, 7u, TFW_CMD_CAPS, 0, 0u);
+
+    TEST_ASSERT_NOT_EQUAL(0u, ulen);
+    tfw_mock_feed_rx(uart, 3u);
+    tfw_transport_poll(&t);
+    TEST_ASSERT_TRUE(t.in_frame);
+
+    tfw_h5_wire_open();
+    tfw_transport_poll(&t);
+    tfw_h5_wire_drop();
+    tfw_transport_poll(&t);
+    TEST_ASSERT_TRUE(t.in_frame);
+
+    tfw_mock_feed_rx(uart + 3u, (size_t)(ulen - 3u));
+    for (unsigned k = 0u; k < 64u; k++) { tfw_transport_poll(&t); }
+    TEST_ASSERT_TRUE(uart_answered(7u));
+    TEST_ASSERT_EQUAL_UINT(0u, sent_len);
+}
+
+/* A peer that sends a request and then FIN is answered on TCP first and
+ * closed on the next poll, after which the wire takes no more bytes (#599). */
+static void test_a_request_ahead_of_a_fin_is_answered_before_the_close(void)
+{
+    uint8_t  wire[TFW_MAX_FRAME];
+    uint16_t len = tfw_frame_encode_request(wire, sizeof wire, 5u, TFW_CMD_CAPS, 0, 0u);
+
+    TEST_ASSERT_NOT_EQUAL(0u, len);
+    tfw_h5_wire_open();
+    TEST_ASSERT_EQUAL_UINT16(len, tfw_h5_wire_push(wire, len));
+    tfw_h5_wire_eof();
+    tfw_transport_poll(&t);
+    TEST_ASSERT_TRUE(answered(5u));
+
+    sent_len = 0u;
+    tfw_transport_poll(&t);
+    TEST_ASSERT_EQUAL_UINT16(0u, tfw_h5_wire_push(wire, len));
+    TEST_ASSERT_EQUAL_UINT(0u, sent_len);
+}
+
+/* A diagnostic said while a UART reply is part way out waits for the reply's
+ * last byte even when the UART ring has room for it, so the line never lands
+ * inside the frame: it follows the whole reply (#584). */
+static void test_a_diagnostic_said_mid_reply_waits_with_room_in_the_ring(void)
+{
+    static const char line[] = "eth: dhcp bound\r\n";
+    uint8_t  out[512];
+    size_t   n;
+    tfw_framer_t f;
+    size_t   end = 0u;
+
+    tfw_mock_set_tx_capacity(4u);
+    feed_uart_request(7u);
+    for (unsigned k = 0u; k < 8u; k++) { tfw_transport_poll(&t); }
+    TEST_ASSERT_EQUAL_UINT(4u, tfw_mock_tx_pending());
+    tfw_mock_set_tx_capacity(0u);
+    tfw_h5_wire_say(line);
+    TEST_ASSERT_EQUAL_UINT(4u, tfw_mock_tx_pending());
+    for (unsigned k = 0u; k < 64u; k++) { tfw_transport_poll(&t); }
+    n = tfw_mock_drain_tx(out, sizeof out);
+    tfw_framer_init(&f);
+    for (size_t i = 0u; i < n && end == 0u; i++) {
+        if (tfw_framer_push(&f, out[i]) == TFW_FRAME_READY) {
+            TEST_ASSERT_EQUAL_UINT8(7u, tfw_frame_seq(&f));
+            end = i + 1u;
+        }
+    }
+    TEST_ASSERT_NOT_EQUAL(0u, end);
+    TEST_ASSERT_EQUAL_UINT(end + sizeof line - 1u, n);
+    TEST_ASSERT_EQUAL_MEMORY(line, out + end, sizeof line - 1u);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_a_replacement_connection_is_not_read_as_the_old_frames_tail);
     RUN_TEST(test_a_reply_owed_to_the_old_connection_is_not_sent_to_the_new);
     RUN_TEST(test_a_reset_over_tcp_is_not_admitted);
+    RUN_TEST(test_a_reset_refused_over_tcp_is_carried_over_the_uart);
     RUN_TEST(test_tcp_noise_does_not_hold_off_a_uart_request);
     RUN_TEST(test_a_tcp_frame_in_progress_holds_until_it_completes);
     RUN_TEST(test_a_stalled_tcp_frame_holds_until_the_idle_timeout);
+    RUN_TEST(test_a_uart_frame_in_progress_holds_tcp_until_it_completes);
+    RUN_TEST(test_requests_waiting_on_both_wires_take_turns);
+    RUN_TEST(test_a_tcp_reconnect_leaves_a_uart_frame_in_progress_alone);
+    RUN_TEST(test_a_request_ahead_of_a_fin_is_answered_before_the_close);
+    RUN_TEST(test_a_diagnostic_said_mid_reply_waits_with_room_in_the_ring);
     return UNITY_END();
 }

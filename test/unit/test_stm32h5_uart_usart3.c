@@ -69,6 +69,28 @@ static void test_the_console_is_usart3(void)
     TEST_ASSERT_EQUAL_UINT32(60u, TFW_H5_CON_IRQ);
 }
 
+static void test_a_baud_out_of_range_writes_no_usart3_register(void)
+{
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_uart_init(0u));
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_uart_init(64000000u));   /* divisor 1, under 16 */
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_uart_init(900u));        /* divisor 71111, over 0xFFFF */
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(USART3_CR1));
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(USART3_BRR));
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(USART3_ICR));
+    TEST_ASSERT_EQUAL_HEX32(0u, regfile_model_peek(RCC_APB1LENR) & USART3EN);
+    TEST_ASSERT_EQUAL_HEX32(0u, TFW_H5_RCC_AHB2ENR);
+    TEST_ASSERT_EQUAL_HEX32(0u, TFW_H5_GPIO_MODER(GPIOD));
+    TEST_ASSERT_EQUAL_HEX32(0u, TFW_H5_GPIO_AFRH(GPIOD));
+    TEST_ASSERT_EQUAL_HEX32(0u, regfile_model_peek(NVIC_ISER1_ADDR));
+}
+
+static void test_a_refused_baud_then_115200_initialises(void)
+{
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_hal_uart_init(0u));
+    init_115200();
+    TEST_ASSERT_EQUAL_HEX32(BRR_115200_AT_64MHZ, peek(USART3_BRR));
+}
+
 static void test_init_clocks_usart3_on_apb1l(void)
 {
     init_115200();
@@ -165,6 +187,36 @@ static void test_rx_ignores_usart1s_rdr(void)
     TEST_ASSERT_EQUAL_HEX8(0x11u, b);
 }
 
+static void test_a_second_init_drops_a_received_byte_not_yet_read(void)
+{
+    uint8_t b = 0x11u;
+
+    init_115200();
+    TFW_H5_CON_RDR = 0x5Au;
+    TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+    tfw_cm_irq60();
+    init_115200();
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
+    TEST_ASSERT_EQUAL_HEX8(0x11u, b);
+}
+
+static void test_after_a_second_init_the_first_byte_read_is_the_next_received(void)
+{
+    uint8_t b = 0x11u;
+
+    init_115200();
+    TFW_H5_CON_RDR = 0x5Au;
+    TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+    tfw_cm_irq60();
+    init_115200();
+    TFW_H5_CON_RDR = 0x6Bu;
+    TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+    tfw_cm_irq60();
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+    TEST_ASSERT_EQUAL_HEX8(0x6Bu, b);
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
+}
+
 static void test_an_overrun_is_cleared_in_usart3s_icr(void)
 {
     init_115200();
@@ -174,10 +226,141 @@ static void test_an_overrun_is_cleared_in_usart3s_icr(void)
     TEST_ASSERT_EQUAL_HEX32(TFW_H5_USART_ICR_ORECF, peek(USART3_ICR));
 }
 
+/* The console's clock enables are read-modify-writes: TIM3 (bit 1, the tone)
+ * and TIM5 (the PWM) share RCC_APB1LENR with USART3, and the other GPIO bank
+ * clocks share RCC_AHB2ENR with GPIOD, so a console (re)init must not switch
+ * them off. */
+static void test_init_keeps_the_other_clock_enables(void)
+{
+    TFW_H5_RCC_APB1LENR = TFW_H5_RCC_APB1LENR_TIM5EN | (0x1u << 1);
+    TFW_H5_RCC_AHB2ENR = (0x1u << 0) | (0x1u << 1) | (0x1u << 5);   /* A, B, F */
+    init_115200();
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_RCC_APB1LENR_TIM5EN | (0x1u << 1) | USART3EN,
+                            regfile_model_peek(RCC_APB1LENR));
+    TEST_ASSERT_EQUAL_HEX32((0x1u << 0) | (0x1u << 1) | (0x1u << 5) | GPIODEN,
+                            TFW_H5_RCC_AHB2ENR);
+}
+
+/* PD8/PD9 are set field by field: every other GPIOD pin keeps its reset
+ * (analog) mode and its alternate function. */
+static void test_the_pins_keep_gpiods_other_pins(void)
+{
+    TFW_H5_GPIO_MODER(GPIOD) = 0xFFFFFFFFu;
+    TFW_H5_GPIO_AFRH(GPIOD) = 0xFFFFFFFFu;
+    init_115200();
+    TEST_ASSERT_EQUAL_HEX32(0xFFFAFFFFu, TFW_H5_GPIO_MODER(GPIOD));
+    TEST_ASSERT_EQUAL_HEX32(0xFFFFFF77u, TFW_H5_GPIO_AFRH(GPIOD));
+}
+
+/* Each ring is 64 slots and holds 63: a full receive ring keeps what it has
+ * and drops the next byte, it does not overwrite the oldest. */
+static void test_a_full_rx_ring_keeps_63_bytes_in_order_and_drops_the_64th(void)
+{
+    uint8_t b = 0u;
+    uint32_t i;
+
+    init_115200();
+    for (i = 0u; i < 64u; i++) {
+        TFW_H5_CON_RDR = 0x40u + i;
+        TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+        tfw_cm_irq60();
+    }
+    for (i = 0u; i < 63u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+        TEST_ASSERT_EQUAL_HEX8(0x40u + i, b);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
+    TEST_ASSERT_EQUAL_HEX8(0x7Eu, b);           /* untouched: 0x7F was dropped */
+}
+
+/* A full transmit ring refuses the 64th byte, keeps the 63 queued, and the
+ * console is not idle while any of them is still queued, even with TC set. */
+static void test_a_full_tx_ring_refuses_the_64th_byte_and_sends_63_in_order(void)
+{
+    uint32_t i;
+
+    init_115200();
+    for (i = 0u; i < 63u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)(0x80u + i)));
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_try(0xFFu));
+
+    TFW_H5_CON_ISR = TFW_H5_USART_ISR_TXE | TFW_H5_USART_ISR_TC;
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_tx_idle());
+    for (i = 0u; i < 63u; i++) {
+        tfw_cm_irq60();
+        TEST_ASSERT_EQUAL_HEX32(0x80u + i, peek(USART3_TDR));
+        TEST_ASSERT_EQUAL_HEX32(TFW_H5_USART_CR1_TXEIE, peek(USART3_CR1) & TFW_H5_USART_CR1_TXEIE);
+    }
+    tfw_cm_irq60();
+    TEST_ASSERT_EQUAL_HEX32(0x80u + 62u, peek(USART3_TDR));   /* no 0xFF sent */
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(USART3_CR1) & TFW_H5_USART_CR1_TXEIE);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+}
+
+/* Head and tail meet at 60, then ten more bytes arrive: the head runs
+ * 60..63 then wraps to 0..5, below the tail, and every byte is still read
+ * in order. */
+static void test_rx_bytes_received_across_the_ring_end_are_read_in_order(void)
+{
+    uint8_t b = 0u;
+    uint32_t i;
+
+    init_115200();
+    for (i = 0u; i < 60u; i++) {
+        TFW_H5_CON_RDR = 0x10u + i;
+        TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+        tfw_cm_irq60();
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+        TEST_ASSERT_EQUAL_HEX8(0x10u + i, b);
+    }
+    for (i = 0u; i < 10u; i++) {
+        TFW_H5_CON_RDR = 0x60u + i;
+        TFW_H5_CON_ISR = TFW_H5_USART_ISR_RXNE;
+        tfw_cm_irq60();
+    }
+    for (i = 0u; i < 10u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_rx(&b));
+        TEST_ASSERT_EQUAL_HEX8(0x60u + i, b);
+    }
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_hal_uart_rx(&b));
+}
+
+/* Sixty bytes are queued and sent one by one, so both indices sit at 60;
+ * ten more are queued with the head wrapping to 0..5, and all ten go out
+ * in order before the transmit interrupt is dropped. */
+static void test_tx_bytes_queued_across_the_ring_end_are_sent_in_order(void)
+{
+    uint32_t i;
+
+    init_115200();
+    TFW_H5_CON_ISR = TFW_H5_USART_ISR_TXE | TFW_H5_USART_ISR_TC;
+    for (i = 0u; i < 60u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)(0x10u + i)));
+        tfw_cm_irq60();
+        TEST_ASSERT_EQUAL_HEX32(0x10u + i, peek(USART3_TDR));
+    }
+    tfw_cm_irq60();
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+    for (i = 0u; i < 10u; i++) {
+        TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_try((uint8_t)(0xC0u + i)));
+    }
+    for (i = 0u; i < 10u; i++) {
+        tfw_cm_irq60();
+        TEST_ASSERT_EQUAL_HEX32(0xC0u + i, peek(USART3_TDR));
+    }
+    tfw_cm_irq60();
+    TEST_ASSERT_EQUAL_HEX32(0xC0u + 9u, peek(USART3_TDR));
+    TEST_ASSERT_EQUAL_HEX32(0u, peek(USART3_CR1) & TFW_H5_USART_CR1_TXEIE);
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_hal_uart_tx_idle());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_the_console_is_usart3);
+    RUN_TEST(test_a_baud_out_of_range_writes_no_usart3_register);
+    RUN_TEST(test_a_refused_baud_then_115200_initialises);
     RUN_TEST(test_init_clocks_usart3_on_apb1l);
     RUN_TEST(test_init_programs_usart3s_brr_and_cr1);
     RUN_TEST(test_init_touches_no_usart1_register);
@@ -188,6 +371,14 @@ int main(void)
     RUN_TEST(test_tx_idle_reads_usart3s_tc);
     RUN_TEST(test_rx_takes_usart3s_rdr_on_irq60);
     RUN_TEST(test_rx_ignores_usart1s_rdr);
+    RUN_TEST(test_a_second_init_drops_a_received_byte_not_yet_read);
+    RUN_TEST(test_after_a_second_init_the_first_byte_read_is_the_next_received);
     RUN_TEST(test_an_overrun_is_cleared_in_usart3s_icr);
+    RUN_TEST(test_init_keeps_the_other_clock_enables);
+    RUN_TEST(test_the_pins_keep_gpiods_other_pins);
+    RUN_TEST(test_a_full_rx_ring_keeps_63_bytes_in_order_and_drops_the_64th);
+    RUN_TEST(test_a_full_tx_ring_refuses_the_64th_byte_and_sends_63_in_order);
+    RUN_TEST(test_rx_bytes_received_across_the_ring_end_are_read_in_order);
+    RUN_TEST(test_tx_bytes_queued_across_the_ring_end_are_sent_in_order);
     return UNITY_END();
 }

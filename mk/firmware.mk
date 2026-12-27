@@ -255,8 +255,18 @@ endif
 else ifneq ($(filter $(CRYPTO),$(ARCH_CRYPTO_TIERS)),)
 # A tier the architecture provides, because its provider drives that architecture's own key hardware, the ESP32's HMAC peripheral, say.
 CRYPTO_SRCS := $(ARCH_CRYPTO_SRCS_$(CRYPTO))
+# An architecture's tier signs ES256 with its DeviceID (the ESP32's hmac-p256), so it certifies an alias as the element does (docs/multi-arch/esp32-p4-design.md 2.1).
+ifeq ($(call feature_off,ALIAS_CERT),1)
 ALIAS_SRCS  :=
 ALIAS_DEFS  :=
+else
+ALIAS_SRCS  := src/caps/alias.c src/caps/tmpl.c src/caps/uccs.c
+ALIAS_DEFS  := -DTFW_FEATURE_ALIAS_CERT=1
+ifneq ($(call feature_off,ATTEST_CSR),1)
+ALIAS_SRCS  += src/caps/csr.c
+ALIAS_DEFS  += -DTFW_FEATURE_ATTEST_CSR=1
+endif
+endif
 ifneq ($(filter AUTH_SESSION,$(BOARD_FEATURES_ON)),)
 AUTH_SRCS   := src/core/auth_session.c
 AUTH_DEFS   := -DTFW_FEATURE_AUTH_SESSION=1

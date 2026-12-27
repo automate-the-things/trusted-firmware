@@ -41,25 +41,40 @@ static uint8_t  link_up_flag;
 /* PSCSR: speed field bits 4:2, 0x6 = 100 Mbit/s full duplex; or a failed read. */
 static uint16_t pscsr_val = 0x0018u;
 static uint8_t  pscsr_fail;
+static uint8_t  bmsr_fail;              /* the BMSR read fails */
+static uint8_t  phy_absent;     /* every MDIO address reads 0xFFFF: no PHY */
+static uint8_t  mac_reset_fail; /* the MAC never leaves its software reset */
 static uint32_t mac_cr;
 static uint8_t  mac_running;
 static uint8_t  mac_seen[6];            /* the address the MAC was started with */
 static unsigned tx_frames;
+static uint8_t tx_last[TFW_ETH_BUF_SIZE];   /* the last frame the MAC took */
+static size_t tx_last_len;
+static unsigned tx_busy;                    /* ring-full answers left; UINT_MAX: forever */
 
 tfw_ms_t tfw_hal_millis(void) { return now_ms; }
 
 /* --- the PHY on MDIO: present at address 0, link as link_up_flag says ----- */
 void tfw_h5_eth_mdio_init(void) { }
+static unsigned bmsr_latched_low;       /* BMSR reads left that give the latched-low 0 */
 int tfw_h5_eth_mdio_read(uint8_t addr, uint8_t reg, uint16_t *val)
 {
-    if (addr != 0u) {
+    if (addr != 0u || phy_absent) {
         *val = 0xFFFFu;
+        return 0;
+    }
+    if (reg == TFW_PHY_REG_BMSR && bmsr_latched_low > 0u) {
+        bmsr_latched_low--;             /* the read that clears the latch */
+        *val = 0u;
         return 0;
     }
     switch (reg) {
     case TFW_PHY_REG_PHYID1: *val = 0x0007u; break;
     case TFW_PHY_REG_PHYID2: *val = 0xC0F1u; break;
     case TFW_PHY_REG_BMSR:
+        if (bmsr_fail) {
+            return -1;
+        }
         *val = link_up_flag ? (uint16_t)(TFW_PHY_BMSR_LINK | TFW_PHY_BMSR_ANDONE) : 0u;
         break;
     case TFW_PHY_REG_PSCSR:
@@ -87,8 +102,15 @@ static uint8_t  dhcp_xid[4];            /* the xid of the last one */
 static unsigned arp_probes;             /* ARP probes for offered_ip */
 static uint8_t  rx_frame[400];
 static size_t   rx_len;
+/* Answers the rx stub gives in order before the rx_frame slot: a length of
+ * -1 is a frame the MAC dropped, any other one the frame in its buffer. */
+#define RX_SCRIPT_MAX 4u
+static uint8_t  rx_script_frame[RX_SCRIPT_MAX][sizeof rx_frame];
+static int      rx_script_len[RX_SCRIPT_MAX];
+static size_t   rx_script_n;            /* answers scripted */
+static size_t   rx_script_used;         /* answers given */
 
-int tfw_eth_mac_reset(tfw_eth_mac_t *m, uint32_t spin) { (void)m; (void)spin; return 0; }
+int tfw_eth_mac_reset(tfw_eth_mac_t *m, uint32_t spin) { (void)m; (void)spin; return mac_reset_fail ? -1 : 0; }
 void tfw_eth_mac_init(tfw_eth_mac_t *m, const uint8_t mac[6], uint32_t sp) { (void)m; memcpy(mac_seen, mac, 6); mac_cr = sp; }
 void tfw_eth_mac_start(tfw_eth_mac_t *m) { (void)m; mac_running = 1u; }
 void tfw_eth_mac_stop(tfw_eth_mac_t *m) { (void)m; mac_running = 0u; }
@@ -204,7 +226,15 @@ int tfw_eth_mac_tx(tfw_eth_mac_t *m, const void *frame, size_t len)
     static const uint8_t zero[4];
 
     (void)m;
+    if (tx_busy != 0u) {
+        if (tx_busy != UINT_MAX) {
+            tx_busy--;
+        }
+        return -1;
+    }
     tx_frames++;
+    tx_last_len = len < sizeof tx_last ? len : sizeof tx_last;
+    memcpy(tx_last, f, tx_last_len);
     ka_tx(f, len);
     if (len >= 42u && f[12] == 0x08u && f[13] == 0x06u && f[21] == 1u &&
         memcmp(f + 28, zero, 4) == 0 && memcmp(f + 38, offered_ip, 4) == 0) {
@@ -228,6 +258,17 @@ int tfw_eth_mac_rx(tfw_eth_mac_t *m, void *out, size_t cap)
     size_t n = rx_len;
 
     (void)m;
+    if (rx_script_used < rx_script_n) {
+        int len = rx_script_len[rx_script_used];
+
+        if (len > 0 && (size_t)len <= cap) {
+            memcpy(out, rx_script_frame[rx_script_used], (size_t)len);
+        } else {
+            len = -1;
+        }
+        rx_script_used++;
+        return len;
+    }
     if (n == 0u || n > cap) {
         return 0;
     }
@@ -249,7 +290,30 @@ void tfw_h5_wire_dial_poll(void)
         connects++;
     }
 }
-void tfw_h5_wire_say(const char *s) { (void)s; }
+static unsigned bound_says;
+static char bound_line[48];
+static unsigned phy_none_says, mac_reset_says;
+static unsigned unprov_says, rng_failed_says;
+
+void tfw_h5_wire_say(const char *s)
+{
+    if (strcmp(s, "eth: not provisioned\r\n") == 0) {
+        unprov_says++;
+    }
+    if (strcmp(s, "eth: rng failed\r\n") == 0) {
+        rng_failed_says++;
+    }
+    if (strcmp(s, "eth: phy none\r\n") == 0) {
+        phy_none_says++;
+    }
+    if (strcmp(s, "eth: mac reset timeout\r\n") == 0) {
+        mac_reset_says++;
+    }
+    if (strncmp(s, "eth: dhcp bound", 15u) == 0) {
+        bound_says++;
+        strncpy(bound_line, s, sizeof bound_line - 1u);
+    }
+}
 void tfw_h5_wire_say_poll(void) { say_polls++; }
 
 /* --- the network block in EEPROM (#584, Codex round 4, ruling 989) -------- */
@@ -342,6 +406,230 @@ static void static_block(void)
 static void test_a_static_block_sets_its_address_and_mac_and_no_dhcp(void)
 {
     TEST_ASSERT_EQUAL_INT(0, in_child(static_block));
+}
+
+static void rx_script_reset(void)
+{
+    rx_script_n = 0u;
+    rx_script_used = 0u;
+}
+
+/* Script the MAC's next answer: a dropped frame (-1), or the frame now in
+ * the rx_frame slot, which it takes and empties. */
+static void rx_script_drop(void)
+{
+    TEST_ASSERT_TRUE(rx_script_n < RX_SCRIPT_MAX);
+    rx_script_len[rx_script_n++] = -1;
+}
+
+static void rx_script_take_frame(void)
+{
+    TEST_ASSERT_TRUE(rx_script_n < RX_SCRIPT_MAX);
+    TEST_ASSERT_TRUE(rx_len > 0u);
+    memcpy(rx_script_frame[rx_script_n], rx_frame, rx_len);
+    rx_script_len[rx_script_n++] = (int)rx_len;
+    rx_len = 0u;
+}
+
+/* The last frame sent is our ARP reply for 192.0.2.20. */
+static void assert_arp_reply_sent(void)
+{
+    TEST_ASSERT_TRUE(tx_frames > 0u);
+    TEST_ASSERT_TRUE(tx_last_len >= 42u);
+    TEST_ASSERT_EQUAL_HEX8(0x08u, tx_last[12]);
+    TEST_ASSERT_EQUAL_HEX8(0x06u, tx_last[13]);
+    TEST_ASSERT_EQUAL_HEX8(0x00u, tx_last[20]);
+    TEST_ASSERT_EQUAL_HEX8(0x02u, tx_last[21]);                /* reply */
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ka_dev_ip, tx_last + 28, 4);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(ka_peer_mac, tx_last + 32, 6);
+}
+
+static void dropped_rx_frame(void)
+{
+    static_block();
+    rx_script_reset();
+    tx_frames = 0u;
+    rx_script_drop();                   /* an error, split or long frame */
+    ka_inject_arp_request();
+    rx_script_take_frame();
+    run_for(100u);                      /* one poll */
+    TEST_ASSERT_EQUAL_UINT(2u, rx_script_used);
+    assert_arp_reply_sent();
+}
+
+static void test_a_dropped_rx_frame_does_not_hold_back_the_next_one(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(dropped_rx_frame));
+}
+
+static void empty_pbuf_pool(void)
+{
+    struct pbuf *held[PBUF_POOL_SIZE + 1];
+    size_t n = 0u;
+
+    static_block();
+    rx_script_reset();
+    tx_frames = 0u;
+    while (n < sizeof held / sizeof held[0]) {
+        held[n] = pbuf_alloc(PBUF_RAW, 1u, PBUF_POOL);
+        if (held[n] == NULL) {
+            break;
+        }
+        n++;
+    }
+    TEST_ASSERT_TRUE(n < sizeof held / sizeof held[0]);   /* pool is empty */
+
+    ka_inject_arp_request();            /* frame A */
+    rx_script_take_frame();
+    ka_inject_arp_request();            /* and the one behind it */
+    rx_script_take_frame();
+    run_for(100u);                      /* one poll */
+    TEST_ASSERT_EQUAL_UINT(2u, rx_script_used);   /* both taken off the ring */
+    TEST_ASSERT_EQUAL_UINT(0u, tx_frames);        /* neither answered */
+
+    while (n > 0u) {
+        (void)pbuf_free(held[--n]);
+    }
+    ka_inject_arp_request();
+    run_for(100u);
+    TEST_ASSERT_EQUAL_size_t(0u, rx_len);
+    assert_arp_reply_sent();
+}
+
+static void test_an_empty_pbuf_pool_drops_the_frame_and_keeps_draining(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(empty_pbuf_pool));
+}
+
+/* One pass reads at most TFW_ETH_DESC_COUNT (4) answers off the ring: four
+ * dropped frames end the pass, and the frame behind them waits for the next
+ * poll, so a ring the DMA keeps refilling cannot hold the poll loop. */
+static void rx_pass_bound(void)
+{
+    static_block();
+    rx_script_reset();
+    for (unsigned i = 0u; i < TFW_ETH_DESC_COUNT; i++) {
+        rx_script_drop();
+    }
+    ka_inject_arp_request();            /* the fifth answer, in the rx_frame slot */
+    run_for(100u);                      /* one poll */
+    TEST_ASSERT_EQUAL_UINT(4u, rx_script_used);
+    TEST_ASSERT_EQUAL_size_t(60u, rx_len);      /* not read this pass */
+    tx_frames = 0u;
+    run_for(100u);                      /* the next poll takes it */
+    TEST_ASSERT_EQUAL_size_t(0u, rx_len);
+    assert_arp_reply_sent();
+}
+
+static void test_one_rx_pass_reads_at_most_the_ring_and_leaves_the_rest(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(rx_pass_bound));
+}
+
+static void failed_bmsr_read(void)
+{
+    struct netif *nif;
+
+    static_block();
+    nif = netif_default;
+    TEST_ASSERT_TRUE(netif_is_link_up(nif));
+
+    bmsr_fail = 1u;                     /* reads as link down */
+    run_for(1000u);
+    TEST_ASSERT_FALSE(mac_running);
+    TEST_ASSERT_FALSE(netif_is_link_up(nif));
+
+    bmsr_fail = 0u;
+    run_for(5000u);
+    TEST_ASSERT_TRUE(mac_running);
+    TEST_ASSERT_TRUE(netif_is_link_up(nif));
+}
+
+static void test_a_failed_bmsr_read_takes_a_running_link_down(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(failed_bmsr_read));
+}
+
+/* A PBUF_RAM pbuf of len bytes: an Ethernet header with the local
+ * experimental ethertype 0x88B5 (so ka_tx and the ARP/DHCP decode ignore it),
+ * then bytes counting up from seed. */
+static struct pbuf *raw_pbuf(u16_t len, uint8_t seed)
+{
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, len, PBUF_RAM);
+    uint8_t *b;
+
+    TEST_ASSERT_NOT_NULL(p);
+    b = p->payload;
+    for (u16_t i = 0u; i < len; i++) {
+        b[i] = (uint8_t)(seed + i);
+    }
+    if (len >= 14u) {
+        b[12] = 0x88u;
+        b[13] = 0xB5u;
+    }
+    return p;
+}
+
+static void linkoutput_cases(void)
+{
+    struct netif *n;
+    struct pbuf *head, *tail, *p;
+    uint8_t want[100];
+    unsigned before;
+
+    static_block();
+    n = netif_default;
+
+    /* (a) a chain of two pbufs goes out as one frame, both parts in order */
+    head = raw_pbuf(60u, 0x10u);
+    tail = raw_pbuf(40u, 0xA0u);
+    memcpy(want, head->payload, 60u);
+    memcpy(want + 60, tail->payload, 40u);
+    pbuf_cat(head, tail);
+    TEST_ASSERT_EQUAL_UINT(100u, head->tot_len);
+    tx_last_len = 0u;
+    before = tx_frames;
+    TEST_ASSERT_EQUAL_INT(ERR_OK, n->linkoutput(n, head));
+    TEST_ASSERT_EQUAL_UINT(before + 1u, tx_frames);
+    TEST_ASSERT_EQUAL_UINT(100u, tx_last_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, tx_last, 100);
+    pbuf_free(head);
+
+    /* (b) one byte over the frame buffer is refused and nothing is sent */
+    p = raw_pbuf((u16_t)(TFW_ETH_BUF_SIZE + 1u), 0x20u);
+    before = tx_frames;
+    TEST_ASSERT_EQUAL_INT(ERR_BUF, n->linkoutput(n, p));
+    TEST_ASSERT_EQUAL_UINT(before, tx_frames);
+    pbuf_free(p);
+
+    /* (c) exactly the frame buffer's size is sent */
+    p = raw_pbuf((u16_t)TFW_ETH_BUF_SIZE, 0x30u);
+    tx_last_len = 0u;
+    TEST_ASSERT_EQUAL_INT(ERR_OK, n->linkoutput(n, p));
+    TEST_ASSERT_EQUAL_UINT(TFW_ETH_BUF_SIZE, tx_last_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(p->payload, tx_last, TFW_ETH_BUF_SIZE);
+    pbuf_free(p);
+
+    /* (d) a ring full for a few tries still sends the frame once */
+    p = raw_pbuf(64u, 0x40u);
+    tx_busy = 3u;
+    before = tx_frames;
+    TEST_ASSERT_EQUAL_INT(ERR_OK, n->linkoutput(n, p));
+    TEST_ASSERT_EQUAL_UINT(0u, tx_busy);
+    TEST_ASSERT_EQUAL_UINT(before + 1u, tx_frames);
+
+    /* (e) a ring that never drains ends in an error, not a hang */
+    tx_busy = UINT_MAX;
+    before = tx_frames;
+    TEST_ASSERT_EQUAL_INT(ERR_IF, n->linkoutput(n, p));
+    TEST_ASSERT_EQUAL_UINT(before, tx_frames);
+    tx_busy = 0u;
+    pbuf_free(p);
+}
+
+static void test_the_netif_link_output_refuses_flattens_and_bounds_the_send(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(linkoutput_cases));
 }
 
 static void dhcp_block(void)
@@ -545,6 +833,16 @@ static void test_an_unanswered_probe_binds_the_offered_address(void)
     TEST_ASSERT_EQUAL_HEX32(PP_HTONL(0xC000020Au), ip4_addr_get_u32(netif_ip4_addr(netif_default)));
 }
 
+/* hal_eth_netif.c lines 11-12 and 500-503: the bind above says "eth: dhcp
+ * bound" and the leased address once, and later polls say it no more. */
+static void test_the_console_says_the_bound_address_once(void)
+{
+    TEST_ASSERT_EQUAL_UINT(1u, bound_says);
+    TEST_ASSERT_EQUAL_STRING("eth: dhcp bound 192.0.2.10\r\n", bound_line);
+    run_for(5000u);
+    TEST_ASSERT_EQUAL_UINT(1u, bound_says);
+}
+
 static void bind_by_hand(struct netif *nif)
 {
     struct dhcp *d = netif_dhcp_data(nif);
@@ -686,6 +984,116 @@ static void test_a_transient_rng_seed_error_recovers_on_the_next_retry(void)
     TEST_ASSERT_TRUE((fake_rng[TFW_H5_RNG_CR_IX] & TFW_H5_RNG_CR_RNGEN) != 0u);
 }
 
+/* HSI48 never readies: the RNG clock and the RNG stay off and the netif stays
+ * down, with no fallback key. The next retry, with HSI48 ready, brings it up. */
+static void hsi48_never_ready(void)
+{
+    fake_rcc_cr = 0u;
+    fake_rcc_ahb2enr = 0u;
+    fake_rng[TFW_H5_RNG_CR_IX] = 0u;
+    link_up_flag = 0u;
+    run_for(1000u);
+    TEST_ASSERT_NULL(netif_default);
+    TEST_ASSERT_FALSE(mac_running);
+    TEST_ASSERT_TRUE((fake_rcc_cr & TFW_H5_RCC_CR_HSI48ON) != 0u);
+    TEST_ASSERT_EQUAL_HEX32(0u, fake_rcc_ahb2enr & TFW_H5_RCC_AHB2ENR_RNGEN);
+    TEST_ASSERT_EQUAL_HEX32(0u, fake_rng[TFW_H5_RNG_CR_IX] & TFW_H5_RNG_CR_RNGEN);
+
+    fake_rcc_cr |= TFW_H5_RCC_CR_HSI48RDY;
+    run_for(2000u);
+    TEST_ASSERT_NOT_NULL(netif_default);
+    TEST_ASSERT_TRUE((fake_rcc_ahb2enr & TFW_H5_RCC_AHB2ENR_RNGEN) != 0u);
+    TEST_ASSERT_TRUE((fake_rng[TFW_H5_RNG_CR_IX] & TFW_H5_RNG_CR_RNGEN) != 0u);
+}
+
+static void test_an_hsi48_that_never_readies_keeps_the_rng_off_and_the_netif_down(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(hsi48_never_ready));
+}
+
+/* A missing PHY or a MAC stuck in reset is terminal for the boot: unlike an
+ * RNG or netcfg refusal, bring-up is not retried, lwIP is never brought up
+ * and never polled, and nothing is sent or dialled. */
+static void bringup_fails_for_the_boot(uint8_t *flag, const unsigned *says)
+{
+    static const uint8_t mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u };
+
+    put_block(0u, mac);
+    link_up_flag = 1u;
+    *flag = 1u;
+    run_for(1000u);
+    TEST_ASSERT_NULL(netif_default);
+    TEST_ASSERT_FALSE(mac_running);
+    TEST_ASSERT_EQUAL_UINT(0u, tx_frames);
+    TEST_ASSERT_EQUAL_UINT(0u, dial_calls);
+    TEST_ASSERT_EQUAL_UINT(1u, *says);
+
+    tfw_h5_eth_service_deadlines();       /* lwIP untouched while failed */
+    TEST_ASSERT_NULL(netif_default);
+
+    *flag = 0u;                           /* the fault clears: still no retry */
+    run_for(2000u);
+    TEST_ASSERT_NULL(netif_default);
+    TEST_ASSERT_FALSE(mac_running);
+    TEST_ASSERT_EQUAL_UINT(0u, tx_frames);
+    TEST_ASSERT_EQUAL_UINT(0u, dial_calls);
+    TEST_ASSERT_EQUAL_UINT(1u, *says);
+}
+
+static void phy_absent_fails_for_the_boot(void)
+{
+    bringup_fails_for_the_boot(&phy_absent, &phy_none_says);
+    TEST_ASSERT_EQUAL_UINT(0u, mac_reset_says);
+}
+
+static void mac_reset_timeout_fails_for_the_boot(void)
+{
+    bringup_fails_for_the_boot(&mac_reset_fail, &mac_reset_says);
+    TEST_ASSERT_EQUAL_UINT(0u, phy_none_says);
+}
+
+static void test_no_phy_keeps_the_netif_down_for_the_boot(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(phy_absent_fails_for_the_boot));
+}
+
+static void test_a_mac_reset_timeout_keeps_the_netif_down_for_the_boot(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(mac_reset_timeout_fails_for_the_boot));
+}
+
+/* The driver alone, on its own fake registers (hal_rng.c lines 33-105): an
+ * error that does not clear fails init and read, a clock error with no latch
+ * is still an error, no DRDY is no word, and a refused read leaves *out. */
+static void test_the_rng_driver_reports_an_error_that_stays_and_no_ready_word(void)
+{
+    volatile uint32_t regs[3] = { 0u, 0u, RNG_WORD };
+    volatile uint32_t rcc_cr = TFW_H5_RCC_CR_HSI48RDY;
+    volatile uint32_t rcc_ahb2enr = 0u;
+    const tfw_h5_rng_t r = { regs, &rcc_cr, &rcc_ahb2enr };
+    uint32_t out = 0xA5A5A5A5u;
+
+    regs[TFW_H5_RNG_SR_IX] = TFW_H5_RNG_SR_CECS | TFW_H5_RNG_SR_CEIS |
+                             TFW_H5_RNG_SR_DRDY;
+    TEST_ASSERT_EQUAL_INT(-1, tfw_h5_rng_init(&r));
+
+    regs[TFW_H5_RNG_SR_IX] = TFW_H5_RNG_SR_SECS | TFW_H5_RNG_SR_SEIS |
+                             TFW_H5_RNG_SR_DRDY;
+    TEST_ASSERT_EQUAL_INT(-1, tfw_h5_rng_init(&r));
+
+    regs[TFW_H5_RNG_SR_IX] = TFW_H5_RNG_SR_CECS | TFW_H5_RNG_SR_DRDY;
+    TEST_ASSERT_EQUAL_INT(-1, tfw_h5_rng_read(&r, &out));
+
+    regs[TFW_H5_RNG_SR_IX] = 0u;
+    TEST_ASSERT_EQUAL_INT(-1, tfw_h5_rng_read(&r, &out));
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, out);
+
+    regs[TFW_H5_RNG_SR_IX] = TFW_H5_RNG_SR_DRDY;
+    TEST_ASSERT_EQUAL_INT(0, tfw_h5_rng_init(&r));
+    TEST_ASSERT_EQUAL_INT(0, tfw_h5_rng_read(&r, &out));
+    TEST_ASSERT_EQUAL_HEX32(RNG_WORD, out);
+}
+
 /* RFC 6528: two listeners (local ports) and two keys on one 4-tuple at one M
  * give unrelated ISNs; the same tuple and key at a later M advances by M. The
  * hook lwIP calls uses the key drawn from the RNG at bring-up. */
@@ -719,6 +1127,26 @@ static void test_tcp_isns_follow_rfc6528(void)
     TEST_ASSERT_EQUAL_HEX32(b, a);
     b = tfw_h5_tcp_isn(&local, 21575u, &remote, 50000u);
     TEST_ASSERT_TRUE(bits_set(a ^ b) >= 8u);
+}
+
+/* The ISN is M plus F, F the first four bytes big-endian of SHA-256 over
+ * local address, local port, remote address, remote port (each high byte
+ * first) and the key. The answer is computed outside the firmware:
+ *   hashlib.sha256(bytes([192,0,2,10,0x54,0x46,198,51,100,7,0xC3,0x50]+list(range(1,17)))).digest()[:4]
+ * = 0x12ef3b0d, so a byte-order slip in an address or port is caught. */
+static void test_tcp_isn_is_m_plus_the_hash_of_the_tuple_and_key_known_answer(void)
+{
+    static const uint8_t key[16] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 };
+    ip4_addr_t local, remote;
+
+    IP4_ADDR(&local, 192, 0, 2, 10);
+    IP4_ADDR(&remote, 198, 51, 100, 7);
+
+    TEST_ASSERT_EQUAL_HEX32(0x22ef3b0du,
+                            tfw_h5_tcp_isn_keyed(key, 0x10000000u, &local, 21574u, &remote, 50000u));
+    /* M adds modulo 2^32 */
+    TEST_ASSERT_EQUAL_HEX32(0x12ef3a0du,
+                            tfw_h5_tcp_isn_keyed(key, 0xFFFFFF00u, &local, 21574u, &remote, 50000u));
 }
 
 /* --- a block changed after bring-up applies before the next dial (#584) --- */
@@ -864,9 +1292,403 @@ static void new_mac(void)
     TEST_ASSERT_EQUAL_INT(1, reconcile_from_block());
 }
 
+/* An octet of exactly 100 keeps its hundreds digit on the bound line: the
+ * lease is put in place by hand in a fresh child, so the poll says it once. */
+static void bound_at_a_hundred(void)
+{
+    struct dhcp *d;
+    ip4_addr_t ip, mask, gw;
+
+    put_block(TFW_NETCFG_DHCP, mac_a);
+    link_up_flag = 1u;
+    run_for(5000u);                                     /* still discovering */
+    TEST_ASSERT_EQUAL_UINT(0u, bound_says);
+    d = netif_dhcp_data(netif_default);
+    TEST_ASSERT_NOT_NULL(d);
+    IP4_ADDR(&ip, 192, 0, 2, 100);      /* RFC 5737 documentation range */
+    IP4_ADDR(&mask, 255, 255, 255, 0);
+    IP4_ADDR(&gw, 192, 0, 2, 1);
+    d->state = DHCP_STATE_BOUND;
+    netif_set_addr(netif_default, &ip, &mask, &gw);
+    run_for(1000u);
+    TEST_ASSERT_EQUAL_UINT(1u, bound_says);
+    TEST_ASSERT_EQUAL_STRING("eth: dhcp bound 192.0.2.100\r\n", bound_line);
+}
+
+static void test_the_bound_line_keeps_the_hundreds_digit_of_an_octet_of_100(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(bound_at_a_hundred));
+}
+
+/* The poll that sees the link go down says nothing on the console: the lease
+ * was said once when it bound, and a lost link is no new binding (lines
+ * 11-12, 326-330, 500-503). */
+static void flap_says_no_bound_line(void)
+{
+    struct dhcp *d;
+    ip4_addr_t ip, mask, gw;
+
+    put_block(TFW_NETCFG_DHCP, mac_a);
+    link_up_flag = 1u;
+    run_for(5000u);                                     /* still discovering */
+    d = netif_dhcp_data(netif_default);
+    TEST_ASSERT_NOT_NULL(d);
+    IP4_ADDR(&ip, 192, 0, 2, 10);       /* RFC 5737 documentation range */
+    IP4_ADDR(&mask, 255, 255, 255, 0);
+    IP4_ADDR(&gw, 192, 0, 2, 1);
+    d->state = DHCP_STATE_BOUND;
+    netif_set_addr(netif_default, &ip, &mask, &gw);
+    run_for(1000u);
+    TEST_ASSERT_EQUAL_UINT(1u, bound_says);
+
+    link_up_flag = 0u;
+    run_for(1000u);
+    TEST_ASSERT_FALSE(netif_is_link_up(netif_default));
+    TEST_ASSERT_FALSE(mac_running);
+    TEST_ASSERT_EQUAL_UINT(1u, bound_says);
+}
+
+static void test_a_lost_link_does_not_say_the_bound_line_again(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(flap_says_no_bound_line));
+}
+
 static void test_a_new_block_mac_reprograms_the_mac_before_the_next_dial(void)
 {
     TEST_ASSERT_EQUAL_INT(0, in_child(new_mac));
+}
+
+/* A new block MAC on a DHCP block drops the lease the old MAC held: the
+ * address goes at once, and at the next link up DHCP starts over from
+ * DISCOVER with the new MAC rather than asking to keep the old lease. */
+static void dhcp_new_mac(void)
+{
+    put_block(TFW_NETCFG_DHCP, mac_a);
+    link_up_flag = 1u;
+    run_for(5000u);
+    bind_by_hand(netif_default);
+    TEST_ASSERT_TRUE(dhcp_supplied_address(netif_default));
+
+    put_block(TFW_NETCFG_DHCP, mac_b);
+    dhcp_sent = 0u;
+    TEST_ASSERT_EQUAL_INT(0, reconcile_from_block());   /* relinks first */
+    TEST_ASSERT_EQUAL_UINT(1u << DHCP_RELEASE, dhcp_sent);   /* the old lease let go */
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(mac_a, tx_last + 70, 6);    /* chaddr: the old MAC's */
+    TEST_ASSERT_TRUE(ip4_addr_isany_val(*netif_ip4_addr(netif_default)));
+    TEST_ASSERT_FALSE(dhcp_supplied_address(netif_default));
+    TEST_ASSERT_FALSE(mac_running);
+    dhcp_sent = 0u;
+    run_for(2000u);
+    TEST_ASSERT_TRUE(mac_running);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(mac_b, mac_seen, 6);
+    TEST_ASSERT_EQUAL_UINT(1u << DHCP_DISCOVER, dhcp_sent);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(mac_b, tx_last + 70, 6);   /* chaddr */
+}
+
+static void test_a_new_block_mac_on_dhcp_drops_the_lease_and_discovers_again(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(dhcp_new_mac));
+}
+
+/* --- the PHY link is read LINK_POLL_MS (100 ms) after bring-up and after
+ * each poll, no sooner and not a period late (#599). run_for steps 100 ms,
+ * so these step now_ms by hand to land on either side of the edge. */
+static void link_first_poll(void)
+{
+    static const uint8_t mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x40u };
+    tfw_ms_t t0;
+
+    put_block(0u, mac);
+    link_up_flag = 1u;
+    t0 = now_ms;
+    tfw_hal_eth_poll();                                 /* bring-up */
+    TEST_ASSERT_NOT_NULL(netif_default);
+    TEST_ASSERT_FALSE(mac_running);
+    now_ms = t0 + 99u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_FALSE(mac_running);                     /* not read yet */
+    now_ms = t0 + 100u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_TRUE(mac_running);                      /* read at 100 ms */
+    TEST_ASSERT_TRUE(netif_is_link_up(netif_default));
+}
+
+static void test_the_link_is_first_polled_link_poll_ms_after_bring_up(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(link_first_poll));
+}
+
+static void link_lost_poll(void)
+{
+    static const uint8_t mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x41u };
+    tfw_ms_t t0;
+
+    put_block(0u, mac);
+    link_up_flag = 1u;
+    t0 = now_ms;
+    tfw_hal_eth_poll();                                 /* bring-up */
+    now_ms = t0 + 100u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_TRUE(mac_running);
+    link_up_flag = 0u;
+    now_ms = t0 + 199u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_TRUE(mac_running);                      /* not read yet */
+    TEST_ASSERT_TRUE(netif_is_link_up(netif_default));
+    now_ms = t0 + 200u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_FALSE(mac_running);                     /* read at +100 ms */
+    TEST_ASSERT_FALSE(netif_is_link_up(netif_default));
+}
+
+static void test_a_lost_link_is_seen_link_poll_ms_after_the_last_poll(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(link_lost_poll));
+}
+
+/* --- BMSR's link bit latches low: the link is the second of two reads (#599) */
+static void bmsr_latch_coming_up(void)
+{
+    static const uint8_t mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x42u };
+    tfw_ms_t t0;
+
+    put_block(0u, mac);
+    link_up_flag = 1u;
+    t0 = now_ms;
+    tfw_hal_eth_poll();                                 /* bring-up */
+    TEST_ASSERT_NOT_NULL(netif_default);
+    bmsr_latched_low = 1u;                              /* the first read: 0 */
+    now_ms = t0 + 100u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_EQUAL_UINT(0u, bmsr_latched_low);
+    TEST_ASSERT_TRUE(mac_running);                      /* the second read: up */
+    TEST_ASSERT_TRUE(netif_is_link_up(netif_default));
+}
+
+static void test_a_link_coming_up_is_taken_from_the_second_bmsr_read(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(bmsr_latch_coming_up));
+}
+
+static void bmsr_latch_running(void)
+{
+    static const uint8_t mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x43u };
+    tfw_ms_t t0;
+
+    put_block(0u, mac);
+    link_up_flag = 1u;
+    t0 = now_ms;
+    tfw_hal_eth_poll();                                 /* bring-up */
+    now_ms = t0 + 100u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_TRUE(mac_running);
+    bmsr_latched_low = 1u;                              /* a drop since the last poll */
+    now_ms = t0 + 200u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_EQUAL_UINT(0u, bmsr_latched_low);
+    TEST_ASSERT_TRUE(mac_running);                      /* the second read: still up */
+    TEST_ASSERT_TRUE(netif_is_link_up(netif_default));
+}
+
+static void test_a_running_link_with_a_latched_low_first_read_stays_up(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(bmsr_latch_running));
+}
+
+/* --- a failed bring-up is tried again RNG_RETRY_MS on (#599) ------------- */
+
+/* A missing block or a failed RNG draw holds bring-up for RNG_RETRY_MS
+ * (1000 ms): not tried again on the next pass, and not a poll period late. */
+static void retry_after_missing_block(void)
+{
+    static const uint8_t mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x44u };
+    tfw_ms_t t0;
+
+    eeprom_fails = 1u;
+    link_up_flag = 1u;
+    t0 = now_ms;
+    tfw_hal_eth_poll();                                 /* the load fails */
+    TEST_ASSERT_NULL(netif_default);
+    eeprom_fails = 0u;
+    put_block(0u, mac);
+    now_ms = t0 + 999u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_NULL(netif_default);                    /* no sooner */
+    now_ms = t0 + 1000u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_NOT_NULL(netif_default);                /* not a period late */
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(mac, netif_default->hwaddr, 6);
+}
+
+static void test_a_missing_block_is_read_again_rng_retry_ms_after_the_failed_load(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(retry_after_missing_block));
+}
+
+static void retry_after_failed_rng(void)
+{
+    static const uint8_t mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x45u };
+    tfw_ms_t t0;
+
+    put_block(0u, mac);
+    link_up_flag = 1u;
+    fake_rng[TFW_H5_RNG_SR_IX] = TFW_H5_RNG_SR_SECS | TFW_H5_RNG_SR_SEIS |
+                                 TFW_H5_RNG_SR_DRDY;    /* a seed error that stays */
+    t0 = now_ms;
+    tfw_hal_eth_poll();                                 /* the draw fails */
+    TEST_ASSERT_NULL(netif_default);
+    good_seed();
+    now_ms = t0 + 999u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_NULL(netif_default);                    /* no sooner */
+    now_ms = t0 + 1000u;
+    tfw_hal_eth_poll();
+    TEST_ASSERT_NOT_NULL(netif_default);                /* not a period late */
+}
+
+static void test_a_failed_rng_draw_is_tried_again_rng_retry_ms_after_it(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(retry_after_failed_rng));
+}
+
+/* --- a failed bring-up says its line once, not on every retry ------------ */
+
+static void unprov_said_once(void)
+{
+    eeprom_fails = 1u;                                  /* no block at all */
+    link_up_flag = 1u;
+    run_for(3500u);                                     /* four bring-up tries */
+    TEST_ASSERT_NULL(netif_default);
+    TEST_ASSERT_EQUAL_UINT(1u, unprov_says);
+    TEST_ASSERT_EQUAL_UINT(0u, rng_failed_says);
+}
+
+static void test_the_console_says_not_provisioned_once_over_the_retries(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(unprov_said_once));
+}
+
+static void rng_failed_said_once(void)
+{
+    static const uint8_t mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x46u };
+
+    put_block(0u, mac);
+    link_up_flag = 1u;
+    fake_rng[TFW_H5_RNG_SR_IX] = TFW_H5_RNG_SR_SECS | TFW_H5_RNG_SR_SEIS |
+                                 TFW_H5_RNG_SR_DRDY;    /* a seed error that stays */
+    run_for(3500u);                                     /* four bring-up tries */
+    TEST_ASSERT_NULL(netif_default);
+    TEST_ASSERT_EQUAL_UINT(1u, rng_failed_says);
+    TEST_ASSERT_EQUAL_UINT(0u, unprov_says);
+}
+
+static void test_the_console_says_rng_failed_once_over_the_retries(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(rng_failed_said_once));
+}
+
+/* --- the not-provisioned line re-arms after a load; the rng line does not */
+
+static void unprov_said_again_after_a_load(void)
+{
+    static const uint8_t mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x47u };
+
+    eeprom_fails = 1u;                                  /* no block at all */
+    link_up_flag = 1u;
+    run_for(500u);                                      /* try 1: no block */
+    put_block(0u, mac);
+    eeprom_fails = 0u;
+    fake_rng[TFW_H5_RNG_SR_IX] = TFW_H5_RNG_SR_SECS | TFW_H5_RNG_SR_SEIS |
+                                 TFW_H5_RNG_SR_DRDY;    /* a seed error that stays */
+    run_for(1000u);                                     /* try 2: loads, draw fails */
+    eeprom_fails = 1u;
+    run_for(1000u);                                     /* try 3: no block again */
+    TEST_ASSERT_NULL(netif_default);
+    TEST_ASSERT_EQUAL_UINT(2u, unprov_says);
+    TEST_ASSERT_EQUAL_UINT(1u, rng_failed_says);
+}
+
+static void test_not_provisioned_is_said_again_after_a_block_that_loaded(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(unprov_said_again_after_a_load));
+}
+
+static void rng_failed_not_said_again_after_a_missing_block(void)
+{
+    static const uint8_t mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x48u };
+
+    put_block(0u, mac);
+    link_up_flag = 1u;
+    fake_rng[TFW_H5_RNG_SR_IX] = TFW_H5_RNG_SR_SECS | TFW_H5_RNG_SR_SEIS |
+                                 TFW_H5_RNG_SR_DRDY;    /* a seed error that stays */
+    run_for(500u);                                      /* try 1: draw fails */
+    eeprom_fails = 1u;
+    run_for(1000u);                                     /* try 2: no block */
+    eeprom_fails = 0u;
+    run_for(1000u);                                     /* try 3: draw fails again */
+    TEST_ASSERT_NULL(netif_default);
+    TEST_ASSERT_EQUAL_UINT(1u, rng_failed_says);
+    TEST_ASSERT_EQUAL_UINT(1u, unprov_says);
+    good_seed();
+    run_for(1000u);                                     /* try 4: comes up */
+    TEST_ASSERT_NOT_NULL(netif_default);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(mac, netif_default->hwaddr, 6);
+    TEST_ASSERT_EQUAL_UINT(1u, rng_failed_says);        /* try 3 loaded and drew */
+}
+
+static void test_rng_failed_is_not_said_again_after_a_missing_block(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(rng_failed_not_said_again_after_a_missing_block));
+}
+
+/* --- LWIP_RAND: xorshift32, seeded at bring-up from the RNG (#599) --- */
+
+/* LWIP_RAND is tfw_h5_eth_rand, seeded from the fifth RNG word with bit 0
+ * set (good_seed reads 0x5eed1234 on every word, so the seed is 0x5EED1235)
+ * before lwip_init. lwip_init runs udp_init and then tcp_init, each taking
+ * one draw for its first local port: the first draw (0x69D24060) is UDP's,
+ * the second (0x1A14416F) is TCP's, so tcp_port starts at 0xC16F and the
+ * first bind to port 0 takes the next one, 0xC170. */
+static void first_tcp_port(void)
+{
+    link_up_flag = 0u;
+    put_block(0u, mac_a);
+    run_for(100u);                                      /* bring-up */
+    TEST_ASSERT_NOT_NULL(netif_default);
+
+    struct tcp_pcb *pcb = tcp_new();
+    TEST_ASSERT_NOT_NULL(pcb);
+    TEST_ASSERT_EQUAL_INT(ERR_OK, tcp_bind(pcb, IP4_ADDR_ANY, 0u));
+    TEST_ASSERT_EQUAL_UINT16(0xC170u, pcb->local_port);
+    TEST_ASSERT_EQUAL_INT(ERR_OK, tcp_close(pcb));
+}
+
+static void test_the_first_local_tcp_port_comes_from_the_rng_seed(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(first_tcp_port));
+}
+
+/* Before bring-up the generator runs from its boot state 1; the RNG seed
+ * then replaces that state, so the draws after bring-up are the seed's
+ * own third and fourth (udp_init and tcp_init took the first two), with
+ * nothing of the boot-state draws in them. */
+static void rand_steps(void)
+{
+    TEST_ASSERT_EQUAL_HEX32(0x00042021u, tfw_h5_eth_rand());
+    TEST_ASSERT_EQUAL_HEX32(0x04080601u, tfw_h5_eth_rand());
+    TEST_ASSERT_EQUAL_HEX32(0x9DCCA8C5u, tfw_h5_eth_rand());
+
+    link_up_flag = 0u;
+    put_block(0u, mac_a);
+    run_for(100u);                                      /* seeded, two draws */
+
+    TEST_ASSERT_EQUAL_HEX32(0xD504E613u, tfw_h5_eth_rand());
+    TEST_ASSERT_EQUAL_HEX32(0x7112FCF0u, tfw_h5_eth_rand());
+}
+
+static void test_lwip_rand_steps_xorshift32_and_the_seed_replaces_the_boot_state(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(rand_steps));
 }
 
 /* --- the network deadlines run through an ATTEST signature (#584) -------- */
@@ -1004,6 +1826,10 @@ int main(void)
 
     UNITY_BEGIN();
     RUN_TEST(test_a_static_block_sets_its_address_and_mac_and_no_dhcp);
+    RUN_TEST(test_a_dropped_rx_frame_does_not_hold_back_the_next_one);
+    RUN_TEST(test_an_empty_pbuf_pool_drops_the_frame_and_keeps_draining);
+    RUN_TEST(test_one_rx_pass_reads_at_most_the_ring_and_leaves_the_rest);
+    RUN_TEST(test_a_failed_bmsr_read_takes_a_running_link_down);
     RUN_TEST(test_a_dhcp_block_starts_dhcp_with_the_block_mac);
     RUN_TEST(test_an_all_zero_block_mac_takes_the_deviceid_mac);
     RUN_TEST(test_a_missing_or_bad_block_keeps_the_device_off_the_network);
@@ -1013,14 +1839,36 @@ int main(void)
     RUN_TEST(test_a_switch_to_static_stops_dhcp_and_keeps_the_block_address);
     RUN_TEST(test_a_static_address_set_before_any_lease_is_kept);
     RUN_TEST(test_a_static_block_written_while_unbound_applies_through_the_poll);
+    RUN_TEST(test_the_bound_line_keeps_the_hundreds_digit_of_an_octet_of_100);
+    RUN_TEST(test_a_lost_link_does_not_say_the_bound_line_again);
     RUN_TEST(test_a_new_block_mac_reprograms_the_mac_before_the_next_dial);
+    RUN_TEST(test_a_new_block_mac_on_dhcp_drops_the_lease_and_discovers_again);
+    RUN_TEST(test_the_link_is_first_polled_link_poll_ms_after_bring_up);
+    RUN_TEST(test_a_lost_link_is_seen_link_poll_ms_after_the_last_poll);
+    RUN_TEST(test_a_link_coming_up_is_taken_from_the_second_bmsr_read);
+    RUN_TEST(test_a_running_link_with_a_latched_low_first_read_stays_up);
+    RUN_TEST(test_a_missing_block_is_read_again_rng_retry_ms_after_the_failed_load);
+    RUN_TEST(test_a_failed_rng_draw_is_tried_again_rng_retry_ms_after_it);
+    RUN_TEST(test_the_console_says_not_provisioned_once_over_the_retries);
+    RUN_TEST(test_the_console_says_rng_failed_once_over_the_retries);
+    RUN_TEST(test_not_provisioned_is_said_again_after_a_block_that_loaded);
+    RUN_TEST(test_rng_failed_is_not_said_again_after_a_missing_block);
+    RUN_TEST(test_the_first_local_tcp_port_comes_from_the_rng_seed);
+    RUN_TEST(test_lwip_rand_steps_xorshift32_and_the_seed_replaces_the_boot_state);
     RUN_TEST(test_the_lease_expires_on_time_during_a_signature);
     RUN_TEST(test_keepalive_answers_are_read_during_a_signature);
+    RUN_TEST(test_the_netif_link_output_refuses_flattens_and_bounds_the_send);
+    RUN_TEST(test_an_hsi48_that_never_readies_keeps_the_rng_off_and_the_netif_down);
+    RUN_TEST(test_no_phy_keeps_the_netif_down_for_the_boot);
+    RUN_TEST(test_a_mac_reset_timeout_keeps_the_netif_down_for_the_boot);
+    RUN_TEST(test_the_rng_driver_reports_an_error_that_stays_and_no_ready_word);
     RUN_TEST(test_an_rng_seed_error_leaves_the_netif_down);
     RUN_TEST(test_a_transient_rng_seed_error_recovers_on_the_next_retry);
     RUN_TEST(test_tcp_isns_follow_rfc6528);
+    RUN_TEST(test_tcp_isn_is_m_plus_the_hash_of_the_tuple_and_key_known_answer);
     RUN_TEST(test_a_conflicting_arp_reply_declines_the_offered_address);
     RUN_TEST(test_an_unanswered_probe_binds_the_offered_address);
+    RUN_TEST(test_the_console_says_the_bound_address_once);
     RUN_TEST(test_a_link_flap_keeps_the_lease_clock_and_an_expired_lease_clears);
     RUN_TEST(test_a_bad_pscsr_leaves_the_mac_stopped_until_a_good_read);
     return UNITY_END();

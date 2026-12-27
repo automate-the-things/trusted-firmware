@@ -121,6 +121,34 @@ static void test_lpi2c_clock_smallest_cycle(void)
     TEST_ASSERT_EQUAL_UINT32(SENTINEL, c0);
 }
 
+/* A zero bus rate is refused before any quotient is taken; nothing is written. */
+static void test_lpi2c_clock_a_zero_bus_rate_is_refused_and_writes_nothing(void)
+{
+    uint32_t c1 = SENTINEL, c0 = SENTINEL;
+
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_imx95_lpi2c_clock(24000000uL, 0uL, &c1, &c0));
+    TEST_ASSERT_EQUAL_UINT32(SENTINEL, c1);
+    TEST_ASSERT_EQUAL_UINT32(SENTINEL, c0);
+    TEST_ASSERT_FALSE(ref(24000000uL, 0uL).ok);
+}
+
+/* Quotients 3, 2, 1 and 0 (a bus above the clock) are refused like 4, nothing written. */
+static void test_lpi2c_clock_quotients_under_4_are_refused_and_write_nothing(void)
+{
+    static const uint32_t clks[]  = { 3000000uL, 2000000uL, 1000000uL, 24000000uL };
+    static const uint32_t buses[] = { 1000000uL, 1000000uL, 1000000uL, 25000000uL };
+    size_t                i;
+
+    for (i = 0u; i < sizeof(clks) / sizeof(clks[0]); i++) {
+        uint32_t c1 = SENTINEL, c0 = SENTINEL;
+
+        TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_imx95_lpi2c_clock(clks[i], buses[i], &c1, &c0));
+        TEST_ASSERT_EQUAL_UINT32(SENTINEL, c1);
+        TEST_ASSERT_EQUAL_UINT32(SENTINEL, c0);
+        TEST_ASSERT_FALSE(ref(clks[i], buses[i]).ok);
+    }
+}
+
 /* The last prescaler is tried, and past it the rate is refused. 50 kHz from
  * 400 MHz leaves LO 81 at prescaler 6 (a 122-count cycle) and fits at 7: a
  * 59-count cycle, 39 and 20. 20 kHz leaves LO 102 even at 7 (a 153-count
@@ -139,6 +167,27 @@ static void test_lpi2c_clock_prescaler_7_is_the_last(void)
     TEST_ASSERT_EQUAL_UINT32(SENTINEL, c1);
     TEST_ASSERT_EQUAL_UINT32(SENTINEL, c0);
     TEST_ASSERT_FALSE(ref(400000000uL, 20000uL).ok);
+}
+
+/* The clock always passes SETHOLD equal to HI, so only distinct values show
+ * the field order: LO, HI, SETHOLD, DATAVD from bit 0 up. Each count is cut
+ * to six bits, so no high bit reaches a reserved bit or the next field. */
+static void test_lpi2c_mccr0_packs_four_six_bit_fields_in_order(void)
+{
+    TEST_ASSERT_EQUAL_HEX32(0x04030201u, TFW_LPI2C_MCCR0_VAL(1u, 2u, 3u, 4u));
+    TEST_ASSERT_EQUAL_HEX32(0x3F00013Fu,
+                            TFW_LPI2C_MCCR0_VAL(0x7Fu, 0x41u, 0x40u, 0xFFu));
+}
+
+/* An MTDR word is the command over one data byte; data past a byte is cut,
+ * not carried into the command. */
+static void test_lpi2c_cmd_puts_the_command_over_one_data_byte(void)
+{
+    /* a 256-byte RECEIVE */
+    TEST_ASSERT_EQUAL_HEX32(0x000001FFu, TFW_LPI2C_CMD(TFW_LPI2C_CMD_RX, 255u));
+    TEST_ASSERT_EQUAL_HEX32(0x00000200u, TFW_LPI2C_CMD(TFW_LPI2C_CMD_STOP, 0u));
+    TEST_ASSERT_EQUAL_HEX32(0x000004FFu,
+                            TFW_LPI2C_CMD(TFW_LPI2C_CMD_START, 0x1FFu));
 }
 
 /* Every root against every standard bus rate gives Linux's prescale and split,
@@ -188,7 +237,11 @@ int main(void)
     RUN_TEST(test_lpi2c_clock_low_count_63_keeps_prescaler_0);
     RUN_TEST(test_lpi2c_clock_low_count_64_takes_prescaler_1);
     RUN_TEST(test_lpi2c_clock_smallest_cycle);
+    RUN_TEST(test_lpi2c_clock_a_zero_bus_rate_is_refused_and_writes_nothing);
+    RUN_TEST(test_lpi2c_clock_quotients_under_4_are_refused_and_write_nothing);
     RUN_TEST(test_lpi2c_clock_prescaler_7_is_the_last);
     RUN_TEST(test_lpi2c_clock_sweep_matches_linux);
+    RUN_TEST(test_lpi2c_mccr0_packs_four_six_bit_fields_in_order);
+    RUN_TEST(test_lpi2c_cmd_puts_the_command_over_one_data_byte);
     return UNITY_END();
 }

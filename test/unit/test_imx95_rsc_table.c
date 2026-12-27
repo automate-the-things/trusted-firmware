@@ -12,9 +12,12 @@
  * packed. A computed vector would move with the code it pins.
  */
 
+#include <elf.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/auxv.h>
 
 #include "unity.h"
 #include "rsc_table.h"
@@ -57,6 +60,78 @@ static void test_the_table_holds_its_header_and_offsets(void)
 static void test_the_table_is_word_aligned(void)
 {
     TEST_ASSERT_EQUAL_UINT(0u, (uintptr_t)&tfw_imx95_rsc_table & 3u);
+}
+
+/* The kernel finds the table by its section's name. The host links
+ * `.resource_table` as an orphan section of its own, so the suite reads its
+ * own section headers, as test_cm_handoff.c does for `.handoff`. */
+static uintptr_t rsc_addr;
+static uint64_t  rsc_size;
+static uint64_t  rsc_flags;
+static int       rsc_found;
+
+static uintptr_t load_bias(void)
+{
+    const Elf64_Phdr *ph = (const Elf64_Phdr *)getauxval(AT_PHDR);
+    unsigned long     n  = getauxval(AT_PHNUM);
+    unsigned long     i;
+
+    for (i = 0u; i < n; i++) {
+        if (ph[i].p_type == PT_PHDR) {
+            return (uintptr_t)ph - (uintptr_t)ph[i].p_vaddr;
+        }
+    }
+    return 0u;    /* not PIE: no PT_PHDR is needed, and no bias */
+}
+
+static void find_rsc_section(void)
+{
+    static Elf64_Shdr sh[256];
+    static char       names[65536];
+    Elf64_Ehdr        eh;
+    FILE             *f = fopen("/proc/self/exe", "rb");
+    unsigned          i;
+
+    rsc_found = 0;
+    TEST_ASSERT_NOT_NULL_MESSAGE(f, "cannot open /proc/self/exe");
+    TEST_ASSERT_EQUAL_size_t(1u, fread(&eh, sizeof eh, 1u, f));
+    TEST_ASSERT_EQUAL_MEMORY(ELFMAG, eh.e_ident, SELFMAG);
+    TEST_ASSERT_EQUAL_UINT8(ELFCLASS64, eh.e_ident[EI_CLASS]);
+    TEST_ASSERT_TRUE(eh.e_shnum <= 256u);
+    TEST_ASSERT_EQUAL_INT(0, fseek(f, (long)eh.e_shoff, SEEK_SET));
+    TEST_ASSERT_EQUAL_size_t(eh.e_shnum, fread(sh, sizeof sh[0], eh.e_shnum, f));
+    TEST_ASSERT_TRUE(sh[eh.e_shstrndx].sh_size <= sizeof names);
+    TEST_ASSERT_EQUAL_INT(0, fseek(f, (long)sh[eh.e_shstrndx].sh_offset, SEEK_SET));
+    TEST_ASSERT_EQUAL_size_t(1u, fread(names, sh[eh.e_shstrndx].sh_size, 1u, f));
+    fclose(f);
+
+    for (i = 0u; i < eh.e_shnum; i++) {
+        if (strcmp(&names[sh[i].sh_name], ".resource_table") == 0) {
+            rsc_addr  = (uintptr_t)sh[i].sh_addr + load_bias();
+            rsc_size  = sh[i].sh_size;
+            rsc_flags = sh[i].sh_flags;
+            rsc_found = 1;
+        }
+    }
+}
+
+/* The section holds the table and nothing else: 16 bytes, from its first
+ * byte, so the loader's table starts where the image's does. */
+static void test_the_table_is_the_whole_resource_table_section(void)
+{
+    find_rsc_section();
+    TEST_ASSERT_TRUE_MESSAGE(rsc_found, "no .resource_table section in the image");
+    TEST_ASSERT_EQUAL_UINT64(16u, rsc_size);
+    TEST_ASSERT_EQUAL_PTR((const void *)rsc_addr, (const void *)&tfw_imx95_rsc_table);
+}
+
+/* Allocated, not writable and not code (0x2): the table is const data. */
+static void test_the_resource_table_section_is_loaded_and_read_only(void)
+{
+    find_rsc_section();
+    TEST_ASSERT_TRUE_MESSAGE(rsc_found, "no .resource_table section in the image");
+    TEST_ASSERT_EQUAL_HEX64((uint64_t)SHF_ALLOC,
+                            rsc_flags & (uint64_t)(SHF_ALLOC | SHF_WRITE | SHF_EXECINSTR));
 }
 
 /* ---- the table as Linux's loader reads it
@@ -297,6 +372,8 @@ int main(void)
     RUN_TEST(test_the_header_fields_sit_at_the_formats_offsets);
     RUN_TEST(test_the_table_holds_its_header_and_offsets);
     RUN_TEST(test_the_table_is_word_aligned);
+    RUN_TEST(test_the_table_is_the_whole_resource_table_section);
+    RUN_TEST(test_the_resource_table_section_is_loaded_and_read_only);
     RUN_TEST(test_linux_takes_the_images_table);
     RUN_TEST(test_the_parser_reads_a_carveout_and_a_vdev);
     RUN_TEST(test_a_vdev_with_three_vrings_is_refused);

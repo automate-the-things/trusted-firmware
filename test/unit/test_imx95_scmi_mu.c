@@ -92,6 +92,23 @@ static void test_a_command_is_laid_out_and_rung(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
+/* The ring sets this channel's GCR bit and keeps the others, so a
+ * doorbell another channel raised and the platform has not yet taken
+ * is still pending after this channel rings. */
+static void test_a_ring_keeps_another_channels_pending_doorbell(void)
+{
+    m->scmi.gcr = 0x1u;              /* doorbell 0, not taken */
+    tfw_scmi_clock_rate_get(&cmd, 1u, 42u);
+    reply_n        = 3u;
+    reply_words[1] = 0u;
+    reply_words[2] = 0u;
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+    TEST_ASSERT_EQUAL_HEX32(0x4u, m->scmi.rung);
+    TEST_ASSERT_EQUAL_HEX32(0x1u, m->scmi.gcr);
+}
+
 static void test_the_agent_marks_the_channel_busy_before_ringing(void)
 {
     m->scmi.platform = NULL;
@@ -256,6 +273,38 @@ static void test_a_reply_that_exactly_fits_is_taken(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
+/* The command is copied word by word up to its length and no further: a
+ * 12-byte payload that fills the channel's room leaves the word after it,
+ * past the channel, as it was. */
+static void test_a_command_that_exactly_fits_writes_nothing_past_it(void)
+{
+    chan.shm_len     = 0x1Cu + 12u;  /* room for the 12-byte payload, no more */
+    m->scmi.shm[10]  = 0xA5A5A5A5u;  /* the word after the payload (7, 8, 9) */
+    tfw_scmi_clock_config_set(&cmd, 5u, 0x00030000u, 42u, 1u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, seen[6]);          /* as rung */
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, m->scmi.shm[10]);  /* and after */
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+/* The reply is copied byte by byte up to its length and no further: an
+ * 8-byte reply leaves rsp.payload[8] alone though the area's next word
+ * holds data. */
+static void test_a_reply_fills_the_buffer_only_to_its_length(void)
+{
+    tfw_scmi_protocol_version(&cmd, TFW_SCMI_PROTO_BASE, 0u);
+    reply_n          = 2u;
+    reply_words[1]   = 0x00020000u;  /* version 2.0 */
+    m->scmi.shm[9]   = 0x77777777u;  /* the word after the reply (7, 8) */
+    rsp.payload[8]   = 0xEEu;
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    TEST_ASSERT_EQUAL_UINT32(8u, rsp.len);
+    TEST_ASSERT_EQUAL_HEX8(0xEEu, rsp.payload[8]);
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
 static void test_a_channel_shorter_than_its_header_is_not_used(void)
 {
     int32_t rc;
@@ -306,10 +355,67 @@ static void test_the_token_counts_and_wraps_at_ten_bits(void)
     TEST_ASSERT_EQUAL_UINT32(0u, tfw_scmi_token(&chan));
 }
 
+/* A clock id of four different bytes: each must land in its own lane. */
+static void test_each_command_byte_lands_in_its_own_lane(void)
+{
+    tfw_scmi_clock_rate_get(&cmd, 1u, 0x04030201u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    TEST_ASSERT_EQUAL_HEX32(0x00000008u, seen[1]);   /* length: header + 4 */
+    TEST_ASSERT_EQUAL_HEX32(0x00045006u, seen[2]);   /* header: token 1, 0x14, 0x6 */
+    TEST_ASSERT_EQUAL_HEX32(0x04030201u, seen[3]);   /* clock_id */
+}
+
+/* The CRC values were worked out outside the code under test: zlib CRC-32
+ * over the little-endian bytes. The command, 06 50 04 00 01 02 03 04, gives
+ * 0x8C71599E; the reply, the same header and one zero word, would need
+ * 0x1B097D4F. The System Manager here leaves word 3 as the agent wrote it. */
+static void test_a_crc_channel_signs_its_command_and_refuses_an_unmatched_reply(void)
+{
+    chan.crc = 1u;
+    tfw_scmi_clock_rate_get(&cmd, 1u, 0x04030201u);
+    TEST_ASSERT_EQUAL_INT32(TFW_SCMI_E_CRC, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0x8C71599Eu, m->scmi.shm[3]);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+}
+
+/* The System Manager above, signing its reply with the CRC worked out
+ * above: zlib CRC-32 over 06 50 04 00 00 00 00 00 is 0x1B097D4F. */
+static void platform_signed(struct tfw_imx95_model *mm)
+{
+    platform(mm);
+    mm->scmi.shm[3] = 0x1B097D4Fu;
+}
+
+static void test_a_crc_channel_takes_a_reply_whose_crc_matches(void)
+{
+    chan.crc = 1u;
+    m->scmi.platform = platform_signed;
+    tfw_scmi_clock_rate_get(&cmd, 1u, 0x04030201u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    TEST_ASSERT_EQUAL_HEX32(0x00045006u, rsp.header);
+    TEST_ASSERT_EQUAL_UINT32(4u, rsp.len);
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+}
+
+/* Without CRC, word 3 is imx-sm's reserved word: the agent neither writes
+ * nor checks it. */
+static void test_a_channel_without_crc_leaves_word_three_alone(void)
+{
+    m->scmi.shm[3] = 0xDEADBEEFu;
+    tfw_scmi_clock_rate_get(&cmd, 1u, 0x04030201u);
+    TEST_ASSERT_EQUAL_INT32(0, tfw_scmi_xfer(&chan, &cmd, &rsp));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xDEADBEEFu, m->scmi.shm[3]);
+    TEST_ASSERT_EQUAL_UINT32(1u, m->scmi.rings);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_a_command_is_laid_out_and_rung);
+    RUN_TEST(test_a_ring_keeps_another_channels_pending_doorbell);
     RUN_TEST(test_the_agent_marks_the_channel_busy_before_ringing);
     RUN_TEST(test_a_rate_comes_back);
     RUN_TEST(test_a_status_reaches_the_caller);
@@ -326,10 +432,16 @@ int main(void)
     RUN_TEST(test_a_command_of_part_words_is_not_sent);
     RUN_TEST(test_a_command_that_exactly_fits_is_sent);
     RUN_TEST(test_a_reply_that_exactly_fits_is_taken);
+    RUN_TEST(test_a_command_that_exactly_fits_writes_nothing_past_it);
+    RUN_TEST(test_a_reply_fills_the_buffer_only_to_its_length);
     RUN_TEST(test_a_channel_shorter_than_its_header_is_not_used);
     RUN_TEST(test_a_reply_into_a_part_word_of_room_is_refused);
     RUN_TEST(test_a_reply_without_a_header_is_short);
     RUN_TEST(test_a_channel_error_is_reported);
     RUN_TEST(test_the_token_counts_and_wraps_at_ten_bits);
+    RUN_TEST(test_each_command_byte_lands_in_its_own_lane);
+    RUN_TEST(test_a_crc_channel_signs_its_command_and_refuses_an_unmatched_reply);
+    RUN_TEST(test_a_crc_channel_takes_a_reply_whose_crc_matches);
+    RUN_TEST(test_a_channel_without_crc_leaves_word_three_alone);
     return UNITY_END();
 }

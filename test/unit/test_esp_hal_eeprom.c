@@ -271,6 +271,28 @@ static void test_a_write_across_a_sector_boundary_lands_in_both(void)
                                  3u * SEC - at - sizeof in);
 }
 
+/* The middle sector, entered at offset 0, holds its bytes: only the two ends are rewritten. */
+static void test_a_write_over_three_sectors_rewrites_only_the_ends_that_change(void)
+{
+    uint8_t in[SEC + 200u], before[3u * SEC];
+    const uint32_t at = SEC - 100u;
+
+    memcpy(before, store[2], sizeof before);
+    memcpy(in, store[2] + at, sizeof in);
+    fill(in, 100u, 0x5au);
+    fill(in + 100u + SEC, 100u, 0xa5u);
+    TEST_ASSERT_EQUAL(ST_OK, tfw_esp_part_write(WIDE, at, in, sizeof in));
+    TEST_ASSERT_EQUAL_UINT(3u, n_reads);
+    TEST_ASSERT_EQUAL_UINT(2u, n_erases);
+    TEST_ASSERT_EQUAL_UINT(2u, n_writes);
+    TEST_ASSERT_EQUAL_UINT(0u, erased_at[0]);
+    TEST_ASSERT_EQUAL_UINT(2u * SEC, erased_at[1]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(before, store[2], at);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(in, store[2] + at, sizeof in);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(before + at + sizeof in, store[2] + at + sizeof in,
+                                 3u * SEC - at - sizeof in);
+}
+
 /* Bytes the flash already holds are not erased and written again (wear). */
 static void test_a_write_of_the_bytes_already_there_erases_nothing(void)
 {
@@ -375,6 +397,7 @@ int main(void)
     RUN_TEST(test_a_write_reads_back_and_rewrites_only_its_sector);
     RUN_TEST(test_a_write_ending_on_a_boundary_touches_one_sector);
     RUN_TEST(test_a_write_across_a_sector_boundary_lands_in_both);
+    RUN_TEST(test_a_write_over_three_sectors_rewrites_only_the_ends_that_change);
     RUN_TEST(test_a_write_of_the_bytes_already_there_erases_nothing);
     RUN_TEST(test_no_partition_is_unsupported);
     RUN_TEST(test_a_refused_read_is_internal);
