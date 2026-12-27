@@ -371,17 +371,23 @@ the "est." figures stand.
 |---|---|
 | `src/core/ota_stage.c`, `src/core/ota_stage.h` | Application stager: `OTA_BEGIN`, `OTA_DATA`, `OTA_END`, `OTA_STATUS` into the external store's `STAGE` area; checks the trailer, board id and SHA-256 at `OTA_END`; `OTA_ACTIVATE` writes `MARK` (`tfw_stage_activate`) |
 | `src/core/ota_manifest.c`, `src/core/ota_manifest_none.c` | `OTA_ACTIVATE`'s manifest check: reads the envelope after the staged image and holds it to the staged trailer through `tfw_suit_gate`. The stub, which answers `TFW_OK`, on every stager that does not link the reader |
+| `src/core/ota_gate_imx95.c` | The i.MX 95 M7's gate behind that check (`BOARD_OTA_GATE_SRCS`, `TFW_OTA_INSTALL_GATE`): the trailer and its signature, the board id, the manifest and the floor, on a board with no tfw-boot. No image links it yet |
+| `src/core/ota_activate.c` | `OTA_ACTIVATE`, on every stager over an external store |
+| `src/core/ota_auth.c` | `OTA_AUTH`: holds the authorization for the next command only |
+| `src/core/ota_ctl.c` | `OTA_INFO` and `OTA_CONFIRM`, where the stager is on a `BOOT_AB=1` board; `ota_floor_atecc.c`, `ota_floor_eeprom.c` or `ota_floor_auto.c` beside it reads the floor |
+| `src/core/ota_prev.c`, `src/core/ota_prev_none.c` | `OTA_BEGIN`'s backup of the running image into the store's `PREV`; the stub where the board falls back to its other slot (`BOOT_AB=1`) or keeps no backup (`OTA_NO_PREV := 1`, the 328P) |
+| `src/core/ota_trial.c`, `src/core/ota_trial_none.c` | The trial boot in the application: the watchdog, armed and petted, and the confirm deadline; the stub where nothing runs a trial |
 | `src/core/ota_stage_none.c` | Linked instead where no stager is built: a no-op `tfw_stage_init`, which `main.c` calls on every image |
 | `src/hal/esp32/hal_ota.c` | The ESP32's stager and `OTA_INFO` on ESP-IDF's `esp_ota` (#48): the inactive app slot, ESP-IDF's image check at `OTA_END`, `OTA_ACTIVATE` writing the activate authorization to `tfw_auth` and setting the boot partition, `OTA_CONFIRM` writing the confirm request to `tfw_auth`; it marks no image valid and raises no floor: layer 0 verifies both at the next reset ([api.md](api.md), "ESP32") |
-| `src/store/spi_nor.c` | The store driver the board's `OTA_STORE` names |
-| `src/core/commands.def` | The four `TFW_CMD_ENTRY` rows, under `TFW_FEATURE_OTA_STAGE` |
+| `src/store/spi_nor.c`, `src/store/mem.c` | The store driver the board's `OTA_STORE` names: a SPI NOR part, or memory that a reset leaves alone (`mem`, the MPS2 boards) |
+| `src/core/commands.def` | The four staging `TFW_CMD_ENTRY` rows, under `TFW_FEATURE_OTA_STAGE`; `OTA_INFO` under `TFW_FEATURE_OTA_INFO`, `OTA_ACTIVATE` and `OTA_AUTH` under `TFW_FEATURE_OTA_ACTIVATE`, `OTA_CONFIRM` under `TFW_FEATURE_OTA_CTL` |
 | `src/proto/link_eth.c`, `src/proto/link_eth.h` | `tfw_link_admits` over `tfw_link_eth_allows`: the four staging ids, `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_AUTH` are on the Ethernet allow-list |
 | `boot/boot_stage.c`, `boot/boot_stage_none.c` | tfw-boot reads `MARK`, checks the staged image again and copies it into the destination slot; the stub where `BOOT_STORE=0` |
-| `boot/boot_swap.c`, `boot/boot_swap_none.c` | The 2560's A/B swap-move and its EEPROM journal; the stub on every other row but a one-slot store row with `BOOT_PREV=1`, which links `boot/boot_prev.c` |
+| `boot/boot_swap.c`, `boot/boot_swap_none.c` | The A/B swap-move and its EEPROM journal, on the 2560 and the MPS2 `:ab` rows; the stub on every other row but a one-slot store row with `BOOT_PREV=1`, which links `boot/boot_prev.c` |
 | `boot/boot_trial.c` | The one trial: `PENDING`, `TRIAL`, `CONFIRMED`, `FAILED`, and the floor at settle |
 | `test/model/spi_nor_model.c` | NOR part model on the mock's SPI bus, shared by the unit tests, `tfwsim` and the simavr harness |
 | `tools/image-seal/` | The build's sealer for tfw-boot rows, built per board: emits trailer v1's 48-byte signed span (board id from the board's profile) for go-xkms to sign, then wraps the signature into the trailer and writes the stream `tfwctl ota-stage` sends and the region tfw-boot's serial session writes. On a board that checks the manifest the stream carries `make suit-envelope`'s envelope after the image, a u16 length first. Encodes and reads back through `boot/boot_image.c`; holds no key |
-| `sdk/go/ota.go` | `OTABegin`, `OTAData`, `OTAEnd`, `OTAStatus`, `StageImage` |
+| `sdk/go/ota.go` | `OTABegin`, `OTAData`, `OTAEnd`, `OTAStatus`, `StageImage`; `OTAInfo`, `OTAAuth`, `OTAActivate`, `OTAConfirm`; `Activate` and `Confirm`, which send the authorization first |
 
 ## Gating by object list
 
