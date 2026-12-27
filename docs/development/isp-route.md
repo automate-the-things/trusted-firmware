@@ -1,6 +1,6 @@
 # The ISP route on the bench
 
-> **Status: REFERENCE** · Last verified: 2026-12-24
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 How to write a bench AVR board over ISP, and what each step gives.
 Two parts on the bench need an ISP programmer:

@@ -1,6 +1,6 @@
 # Bench board: ST STM32H573I-DK (STM32H573IIK3Q, row #608 slice 9)
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 The read-only factory record of the bench STM32H573I-DK, taken before the
 board's first write. A development board

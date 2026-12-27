@@ -1,6 +1,6 @@
 # Testing
 
-> **Status: NORMATIVE** · Scope: `make ci`, `make bench-check` · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: `make ci`, `make bench-check` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 How this firmware is tested, what each tier can and cannot catch, and why the
@@ -106,7 +106,9 @@ What it checks:
 - `ANALOG_READ` returns a converted ADC value
 - `SPI_XFER` returns its readback, and the device still answers after it
 - `I2C_CONFIG` refuses a clock no TWBR value can give, and accepts the default
-  and 350 kHz
+  and 350 kHz, with TWBR rounded so the bus is never faster than asked
+- `PWM_WRITE` starts its timer's clock, read **from the timer's registers**,
+  because simavr does not run phase-correct 8-bit mode on the pin
 
 Emulation, not simulation: simavr models the ADC, EEPROM, USART, SPI, TWI,
 timers, GPIO with pin-change interrupts and the watchdog. `qemu-system-avr` was
@@ -178,6 +180,7 @@ The first signs the application three ways with
 | tampered | one bit flipped after signing | tfw-boot refuses it: no PING is answered for the whole window, and QEMU is still up |
 | otherkey | signed with another key | the same as tampered |
 | unprovisioned | the genuine image, no platform block | tfw-boot refuses and says why: no PING is answered, an EVENT carries `TFW_ERR_NOT_PROVISIONED` (`wirecheck -refusal`), and QEMU is still up |
+| hsm-* | the signed application built with `HSM=1` at `CRYPTO=soft`, which links the tamper-response engine; other images do not run these | a set under another key or below the floor is refused; the loop locks down on a lapsed heartbeat with no message sent |
 
 The second boots the signed image with its UART on a pty and runs the tfwctl
 wire suite (`make hw-test`) against it, resetting the guest with QMP
@@ -250,9 +253,16 @@ The one difference is the transport, chosen in `sdk/go/internal/peer`:
 - With `TFW_HW_PORT` set (`hw-test` sets it from `PORT`, and `TFW_HW_BOARD`
   from `BOARD`), the peer is the board on that port. The seam first resets the
   board the way `HW_RESET` names (`TFW_HW_RESET`). Unset, it pulses DTR, as
-  avrdude does: every AVR board. `qmp:<socket>` sends QMP `system_reset` to an
-  emulated board. The `stm32h573i-dk` defaults to a reset through its probe,
-  and `hw-test` then needs `CM_PROBE_SERIAL`. The seam then waits for the board
+  avrdude does: every AVR board. `cmd:<command>` runs a command that resets
+  the board, and `qmp:<socket>` sends QMP `system_reset` to an emulated board;
+  any other value is refused. The `stm32h573i-dk` on a serial port defaults to a
+  `cmd:` reset through its probe, and `hw-test` then needs `CM_PROBE_SERIAL`.
+  `PORT` may also be a board's wire over TCP: `tcp:<host>:<port>` dials a board
+  that serves it (the ESP32 port), and `tcp-listen:<port>` waits for a board
+  that dials out (the `stm32h573i-dk`'s `ETH_MAC=1` image). TCP has no DTR, so
+  such a board is found running, and the BOOT-event row is skipped, unless
+  `HW_RESET=cmd:` resets it; its bound is then 30 s (`peer.TCPResetBound`).
+  The seam then waits for the board
   to transmit, up to 5 s (`peer.StartBound`; 30 s on the `stm32h573i-dk`), and
   hands the first bytes, the BOOT event, to the suite unconsumed. Each test therefore gets a freshly reset board, as it would get a
   fresh `tfwsim` process.
@@ -290,7 +300,8 @@ CAPS has no bit for (#7). It is never skipped, and never ends early as a pass.
 The one bench-wiring exception is `TestFirmwareSPILoopback`, which runs only
 with `HW_SPI_LOOPBACK=1`, a jumper from MOSI to MISO.
 So which rows run is chosen by name. On a board with an entry in
-`boardImages` (`atmega328p`, `atmega2560`, `esp32p4-poe`, `stm32h573i-dk`) the
+`boardImages` (`atmega328p`, `atmega2560`, `esp32p4-poe`, `stm32h573i-dk`,
+`frdm-mcxn947`) the
 command runs the rows its default image serves, chosen from that entry and
 each row's needs in `firmwareRowNeeds`
 (`sdk/go/cmd/tfwctl/e2e_rows_test.go`). A row in no list fails the run, and so
@@ -355,17 +366,26 @@ make hw-test BOARD=<board> PORT=<serial port> HW_ETH=<ip:port> DEVICEID=<hex X||
 
 `HW_ETH` adds the `TestEthernet*` rows to the run: every row of
 `sdk/go/cmd/tfwctl/e2e_ethernet_test.go` (CAPS, ATTEST, the alias certificate,
-the CSR signature, the allow-list refusals, the OTA staging ids, AUTH and
-OTA_ACTIVATE refused, serial and Ethernet side by side, the network block read
-back) and the two staging rows of `e2e_ota_test.go`. `HW_ETH` is the `ip:port` on
+the CSR signature, the allow-list refusals, the OTA staging ids, AUTH_CHALLENGE
+and OTA_INFO refused as unknown, OTA_ACTIVATE and OTA_CONFIRM admitted but
+`AUTH_REQUIRED` without an operator session, serial and Ethernet side by side,
+the network block read
+back) and the three staging rows of `e2e_ota_test.go`: an image staged, a
+length that is not whole pages refused, and a staging loop refused once its
+budget is spent. `HW_ETH` is the `ip:port` on
 the bench host that the board's network block names as its endpoint
 (`tfwctl netcfg`); `hw-test` passes it as `TFW_HW_ETH`, and it has no default.
 It is not `ETH`, the firmware build's Ethernet switch, which a board's
 `profile.mk` may set: the 2560's says `ETH ?= 1`.
 
+`HW_ETH_LISTEN` (`TFW_HW_ETH_LISTEN`) is the `ip:port` this host listens on
+when it is not `HW_ETH`: behind a NAT or a published port, `0.0.0.0:7020` for
+example. Unset, the suite listens on `HW_ETH`.
+
 The rows take the same seam as the serial ones. Each listens where
 `peer.Target.Listen` says: a loopback port the kernel picks for `tfwsim`,
-written into the simulator's network block, or `HW_ETH` on a board. Each then
+written into the simulator's network block, or `HW_ETH_LISTEN`, else `HW_ETH`,
+on a board. Each then
 starts the device through `peer.Start`, which resets a board through `PORT`,
 and waits for the device to dial, up to 30 s. There is no wall-clock wait. A
 board that never dials fails the row, and so do `HW_ETH` without `PORT`, an `HW_ETH`
