@@ -178,6 +178,25 @@ class BootFlashUds(unittest.TestCase):
         self.assertTrue(write["path"].startswith(f"{self.tmpdir}/tfw-uds."), write)
         self.assertEqual(list(self.tmpdir.iterdir()), [])
 
+    def test_the_temporary_image_is_in_memory_where_the_host_allows_it(self):
+        env = {k: v for k, v in self.env.items() if k != "TMPDIR"}
+        shm = "/dev/shm" if os.access("/dev/shm", os.W_OK) else "/tmp"
+        # /dev/shm on tmpfs, on a disk, and a stat that cannot say.
+        for answer, where in (("echo tmpfs", shm), ("echo ext2/ext3", "/tmp"), ("exit 1", "/tmp")):
+            for run in (self.flash, self.provision):
+                with self.subTest(answer=answer, target=run.__name__):
+                    self.stand_in("stat", "#!/bin/sh\n"
+                                  f"if [ \"$1\" = -f ]; then {answer}; exit; fi\n"
+                                  f"exec '{shutil.which('stat')}' \"$@\"\n")
+                    self.log.write_text("")
+                    r = run(env=env)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    (write,) = self.writes()
+                    self.assertTrue(write["there"])
+                    image = pathlib.Path(write["path"])
+                    self.assertTrue(str(image).startswith(f"{where}/tfw-uds."), image)
+                    self.assertFalse(image.parent.exists())
+
     def test_the_temporary_image_is_gone_after_a_failed_flash(self):
         r = self.flash(env=dict(self.env, FAKE_AVRDUDE_FAIL="1"))
         self.assertNotEqual(r.returncode, 0, r.stdout)

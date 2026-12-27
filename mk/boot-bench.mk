@@ -120,9 +120,10 @@ bench-sign: $(BENCH_KEY)
 BOOT_UDS_RECORD := $(BOOT_DIR_OUT)/uds-flashed.sha256
 BOOT_SUBMAKE     = $(MAKE)
 
-# A private directory, $$tmp, gone when the recipe's shell ends, however it ends.
+# A private directory, $$tmp, gone when the recipe's shell ends, unless it is killed outright. So it is in memory where the host has a writable tmpfs at /dev/shm and TMPDIR names no other place: a killed run then leaves no UDS on a disk.
 BOOT_UDS_TMP = \
-  tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/tfw-uds.XXXXXX") || exit 1; \
+  dir=/tmp; if [ "$$(stat -f -c %T /dev/shm 2> /dev/null)" = tmpfs ] && [ -w /dev/shm ]; then dir=/dev/shm; fi; \
+  tmp=$$(mktemp -d "$${TMPDIR:-$$dir}/tfw-uds.XXXXXX") || exit 1; \
   trap 'rm -rf "$${tmp:?}"' EXIT; trap 'exit 1' INT TERM HUP
 
 # $(call BOOT_UDS_FLASH,<elf>,<what it is>): <elf> flashed by boot-flash with 32 fresh random bytes in its uds_slot. Runs after BOOT_UDS_TMP; the bytes are only ever in files under $$tmp. Leaves the image's SHA-256 in $$sum.
