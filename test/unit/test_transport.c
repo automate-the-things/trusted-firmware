@@ -220,25 +220,23 @@ static void test_a_response_frame_sent_to_the_device_is_ignored(void)
 }
 
 /* Feeds one response-shaped frame whose CRC no longer matches and checks that
- * the device counts it, answers nothing, leaves the last command as it was and
- * answers the next good PING. */
+ * the device counts it, answers nothing, records it as a refused command, which
+ * ends what OTA_AUTH holds, and answers the next good PING. */
 static void assert_corrupted_frame_gets_no_reply(const uint8_t *wire, uint16_t len)
 {
     uint16_t before;
-    uint8_t  last;
 
-    /* A command other than PING, so a refusal recorded for either frame's OP
-     * would show in tfw_dispatch_last(). */
     TEST_ASSERT_TRUE(exchange(0x50u, TFW_CMD_SYS_INFO, 0, 0u));
     before = t.framer.err_crc;
-    last   = tfw_dispatch_last();
-    TEST_ASSERT_EQUAL_HEX8(TFW_CMD_SYS_INFO, last);
+    TEST_ASSERT_EQUAL_HEX8(TFW_CMD_SYS_INFO, tfw_dispatch_last());
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_dispatch_last_ok());
 
     tfw_mock_feed_rx(wire, len);
     for (unsigned i = 0; i < 8u; i++) { tfw_transport_poll(&t); }
     TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_tx_pending());
     TEST_ASSERT_EQUAL_UINT16(before + 1u, t.framer.err_crc);
-    TEST_ASSERT_EQUAL_HEX8(last, tfw_dispatch_last());
+    TEST_ASSERT_EQUAL_HEX8(wire[3], tfw_dispatch_last());   /* OP, after SOF LEN SEQ */
+    TEST_ASSERT_EQUAL_UINT8(0u, tfw_dispatch_last_ok());
 
     TEST_ASSERT_TRUE(exchange(0x51u, TFW_CMD_PING, 0, 0u));
     TEST_ASSERT_EQUAL_HEX8(0x51u, tfw_frame_seq(&rxf));
