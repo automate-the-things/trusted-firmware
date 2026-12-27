@@ -20,19 +20,19 @@ CI runs. "none" means no test that proves it.
 | 2 | Over serial | done | `src/core/ota_stage.c`, `boot/boot_stage.c` | `sdk/go/cmd/tfwctl/ota_stage_simavr_test.go: TestOTAStageThroughTfwBoot` |
 | 3 | Over TCP through the W5100 | done | `src/proto/link_eth.c`, `src/core/ota_stage.c` | `sdk/go/cmd/tfwctl/e2e_ota_test.go: TestEthernetStagesAnImage`; `make integration-test-boot` (W5100 and W5500 models) |
 | 4 | Over TCP through the W5500 | partial | `src/proto/link_eth.c` | `make integration-test-boot` (W5500 model, under simavr); a real network: bench only (remaining 10) |
-| 5 | One update path per image, chosen by object list, never `#if` | done | `mk/firmware.mk`, `mk/boot.mk` (`make bootloader` refuses `BOOT_OTA=1 BOOT_STORE=1` on the 2560) | `scripts/test_boot_onepath.py: BootOnePath.test_both_paths_are_refused_with_the_two_choices` |
+| 5 | One update path per image, chosen by object list, never `#if` | done | `mk/firmware.mk`, `mk/boot.mk` (`make bootloader` refuses `BOOT_OTA=1 BOOT_STORE=1` on every board) | `scripts/test_boot_onepath.py: BootOnePath.test_both_paths_are_refused_with_the_two_choices` |
 | 6 | AVR: the application stages into the external SPI store; tfw-boot verifies and copies | done | `src/core/ota_stage.c`, `boot/boot_stage.c` | `test/unit/boot/test_boot_stage.c: test_a_valid_image_copies_and_enters_its_trial` |
 | 7 | ATmega2560: A/B slots by swap-move | done | `boot/boot_swap.c` | `test/unit/boot/test_boot_swap.c: test_an_image_refused_in_the_secondary_is_never_swapped`; `test/unit/boot/test_boot_swap.c: test_a_cut_at_any_page_resumes` |
-| 8 | ATmega328P: one internal slot, the backup in the store (row limit: no restore, option (a)) | partial | `boot/boot_swap_none.c`, `boards/atmega328p/profile.mk` (`BOOT_PREV`) | none: the store row overflows its boot section by 1498 B and is not in `BOOT_SUPPORTED` (remaining 1) |
-| 9 | ATmega32U4: one internal slot with the restore from the store | not started | `boot/boot_prev.c` (written, on no supported row: 1 730 B over its 4 096-byte boot section, [below](#the-32u4-measured)) | none on a supported row (remaining 2) |
+| 8 | ATmega328P: one internal slot, the backup in the store (row limit: no restore, option (a)) | partial | `boot/boot_swap_none.c`, `boards/atmega328p/profile.mk` (`BOOT_PREV`) | none: the store row overflows its boot section by 1 484 B and is not in `BOOT_SUPPORTED` (remaining 1) |
+| 9 | ATmega32U4: one internal slot with the restore from the store | partial | `boot/boot_prev.c` (written, on no supported row: 1 710 B over its 4 096-byte boot section, [below](#the-32u4-measured)) | none on a supported row (remaining 2) |
 | 10 | ATtiny85: no OTA | done | nothing linked | none: a decision |
 | 11 | Cortex-M33: MCUboot, TF-M and PSA Firmware Update composed | not started | none | none (remaining 5) |
 | 12 | Generic Cortex-M port: the same swap-move as boot-HAL data | done | `boot/boot_swap.c`, `boot/hal/cortex-m/boot_slots.h` | `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go: TestQEMUABRollback`; `sdk/go/cmd/tfwctl/ota_ab_qemu_test.go: TestQEMUABFloor` |
 | 13 | ESP32-P4: ESP-IDF's OTA composed (#48) | done | `src/hal/esp32/hal_ota.c` | `test/unit/test_esp_ota.c: test_info_reports_the_running_slot_and_the_session`; `test/unit/test_esp_ota.c: test_auth_activate_and_confirm_are_on_the_wire` |
-| 14 | i.MX 95 M7: AHAB composed (#15) | not started | none | none (remaining 6) |
+| 14 | i.MX 95 M7: AHAB composed (#15) | partial | `src/core/ota_gate_imx95.c`: the application's check of the trailer, the manifest and the floor; no image links it yet, because the board names no `OTA_STORE` | `test/unit/test_imx95_ota_gate.c: test_a_sequence_below_the_floor_is_refused`; the composition itself: none (remaining 6) |
 | 15 | Trailer v1 with the board id; tfw-boot refuses another board's image | done | `boot/boot_image.c`, `boot/boot_policy.c` | `test/unit/boot/test_boot_policy.c: test_a_signed_image_for_another_board_is_refused`; `test/unit/boot/test_boot_policy.c: test_a_relabelled_board_id_is_refused` |
 | 16 | ESP32-P4: the trailer inside the signed image | done | `boot/hal/esp32/boot_l0.c` | `test/unit/boot/test_boot_l0_esp32.c: test_another_boards_image_is_refused` |
-| 17 | Composed platforms: the trailer beside the vendor's signature | not started | none | none (remaining 5, 6) |
+| 17 | Composed platforms: the trailer beside the vendor's signature | partial | the i.MX 95's gate reads the trailer and verifies its signature (`src/core/ota_gate_imx95.c`); the Cortex-M33 under TF-M: none | `test/unit/test_imx95_ota_gate.c: test_a_signed_trailer_and_envelope_pass`; `test/unit/test_imx95_ota_gate.c: test_a_trailer_for_another_board_is_refused`; the Cortex-M33: none (remaining 5, 6) |
 | 18 | SUIT-subset manifest (ES256, SHA-256) checked before activation: ATmega2560 element tier, in the application at `OTA_ACTIVATE` | done | `src/core/ota_manifest.c`, `src/core/suit.c` (`tfw_suit_gate`) | `test/unit/test_ota_manifest.c: test_a_good_manifest_activates`; `test/unit/test_ota_manifest.c: test_another_boards_class_id_is_refused`; `sdk/go/cmd/tfwctl/e2e_ota_manifest_test.go: TestE2EOTAManifestAcceptsAnImageItNames` |
 | 19 | The same, ESP32 layer 0 | done | `boot/hal/esp32/boot_l0.c` | `test/unit/boot/test_boot_l0_esp32.c: test_a_manifest_sequence_below_the_floor_is_refused` |
 | 20 | The same, soft tier | not started | none: no stored key ([architecture.md](architecture.md#open-questions-for-the-owner), open question 2) | none (remaining 4) |
@@ -64,7 +64,7 @@ CI runs. "none" means no test that proves it.
 | 46 | ESP32: ESP-IDF's anti-rollback; which releases advance the eFuse floor | partial | the software floor runs on every ESP32 target: a two-copy record in `tfw_floor`, checked by layer 0 at boot and by the application at `OTA_ACTIVATE` (`boot/hal/esp32/l0_floor.c`, `src/hal/esp32/hal_ota.c`), raised only by layer 0 after a verified confirm (`boot/hal/esp32/l0_floor_store.c`, `settle_trial` in `boot/hal/esp32/boot_l0.c`); ESP-IDF's eFuse anti-rollback on the esp32c3 QEMU machine only, where `TFW_L0_FUSE_FLOOR` is on (`mk/arch/esp32-targets.mk`), off by default; the eFuse release policy is decided: only a release marked as closing a security hole raises it, through `ESP_SECURE_VERSION`, and no board's eFuse floor advances before the first v1 release candidate (remaining 7) | `make esp32-qemu-test`; `test/integration/esp32/qemu_test.py: floor_rounds` (#52: on the esp32, outside `ESP_ANTI_ROLLBACK_TARGETS`, layer 0's `tfw_floor` record holds floor 2 with no eFuse: release 1 refused at `OTA_ACTIVATE`, release 1 written to ota_0 by hand not booted, release 3's unconfirmed trial leaves floor 2) |
 | 47 | Every board reflashed with an image that carries its board id | partial | the 2560 and the ESP32-P4 done; the Nano not | none: bench records (remaining 8) |
 | 48 | Seams: go-trusted-platform `device-ota`, go-xkms reference values, go-quicbaas image store, qrdb `ota.activate`/`ota.confirm`, go-xkms signer and provisioning row | not started | other projects ([architecture.md](architecture.md#seams), "Seams") | none in this repository (remaining 9) |
-| 49 | ESP32-P4 soft tier: the trial, confirm and roll back rows are not applicable (#563, #618): no secure element, and the operator session links only on element tiers | done | `src/hal/esp32/hal_ota.c` | none on the soft tier: `TestFirmwareOTAActivate` and `TestFirmwareOTAConfirm` do not run there; the run on the board is recorded in `docs/boards/esp32p4-poe.md` |
+| 49 | ESP32-P4: the trial, confirm and roll back rows need the operator session (#563, #618). `CRYPTO=soft` and `CRYPTO=none` link none, so the rows are not applicable there; the board's `hmac-p256` tier links it | done | `src/hal/esp32/hal_ota.c`, `boards/esp32p4-poe/profile.mk` (`BOARD_FEATURES_ON += AUTH_SESSION`) | none on the board: its row list (`sdk/go/cmd/tfwctl/e2e_rows_test.go`) is that of the `CRYPTO=none` image, on which `TestFirmwareOTAActivate` and `TestFirmwareOTAConfirm` do not run; the run by hand is recorded in `docs/boards/esp32p4-poe.md` |
 | 50 | The manifest's signature is hybrid where our own code checks it, and classical where the checker verifies nothing more; the release record names the class ([ADR](adr-ota-image-format-and-trust.md), decision 3, "Signature class per board") | not started | `src/core/suit.c` reads one ES256 block | none (remaining 11) |
 
 ### Open and met items 1 to 14
@@ -107,13 +107,13 @@ main, each with where; every other item is unmet (the table above).
    questions for the owner", question 2).
 6. `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP, the authorization
    ending with its connection (ADR open question 8). Met: the three are admitted
-   over TCP (`src/proto/link_eth.c`), and the transport
+   over TCP (`tfw_link_eth_allows`, `src/proto/link_eth.h`), and the transport
    drops the authorization when a frame comes on another connection
    (`tfw_link_new_conn`; `test/unit/test_ota_hold_link.c`,
    `TestE2EOTAAuthSessionEndsWithItsConnection`,
    `TestE2EOTAControlOverTCPNeedsASessionOfItsOwn`).
 7. One update path per image on the ATmega2560. Met:
-   `make bootloader` refuses a 2560 build with both `BOOT_OTA=1` and
+   `make bootloader` refuses a build with both `BOOT_OTA=1` and
    `BOOT_STORE=1` (`mk/boot.mk`; [architecture.md](architecture.md), "The
    2560 with OTA and the store").
 8. No stale `MARK` after a UART update. Met by one update path
@@ -128,7 +128,10 @@ main, each with where; every other item is unmet (the table above).
     geometry in `boot/hal/cortex-m/boot_slots.h` (the table above).
 12. The Cortex-M33 under TF-M: `0x68`–`0x6E` mapped onto PSA Firmware Update
     and checked in our update partition ([plan 1692](../plans/1692.md)).
-13. The i.MX 95 M7 under AHAB (with #15).
+13. The i.MX 95 M7 under AHAB (with #15). The check of the trailer, the
+    manifest and the floor is written (`tfw_imx95_ota_gate`,
+    `src/core/ota_gate_imx95.c`); the staging it runs behind and the AHAB
+    container are not.
 14. The ESP32-P4 eFuse anti-rollback on the board
     ([architecture.md](architecture.md#open-questions-for-the-owner), "Open
     questions for the owner", question 4). The software
@@ -141,11 +144,11 @@ main, each with where; every other item is unmet (the table above).
 ### Remaining work
 
 1. ATmega328P store row: make it fit its 4 KB boot section or decide its activation (#618); touches `boot/`, `boards/atmega328p/profile.mk`; proved by `make bootloader-check`.
-2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 730 B ([below](#the-32u4-measured)) or a decision (#618).
-3. ATmega32U4 `ETH=1` stager: 18 490 / 14 336, 4 154 B over ([below](#the-32u4-measured)); a core shrink or a decision (#618) before it is a supported image.
+2. ATmega32U4 restore from `PREV` on a supported row and under simavr; touches `boot/boot_prev.c`, `test/integration/simavr/boot_harness_prev.c`; proved by `make integration-test-boot-prev BOARD=atmega32u4` (not in `integration-test-boot` or CI, mk/boot.mk) and the supported-row size check; needs the core to shrink by 1 710 B ([below](#the-32u4-measured)) or a decision (#618).
+3. ATmega32U4 `ETH=1` stager: 18 470 / 14 336, 4 134 B over ([below](#the-32u4-measured)); a core shrink or a decision (#618) before it is a supported image.
 4. Manifest check on the soft tier with a key home; touches `src/core/ota_manifest.c`, `mk/firmware.mk`; proved by a soft-row case in `test/unit/test_ota_manifest.c`; [architecture.md](architecture.md#open-questions-for-the-owner) open question 2 first.
 5. Cortex-M33 under TF-M (#1692): `0x68`–`0x6E` mapped onto PSA Firmware Update, the trailer beside MCUboot's signature, the authorization, the trailer and the manifest checked in our update partition; the slices are in [plan 1692](../plans/1692.md).
-6. i.MX 95 M7 under AHAB, the trailer beside the container signature; with #15 and trusted-imx95.
+6. i.MX 95 M7 under AHAB, the trailer beside the container signature: an image that stages and links `src/core/ota_gate_imx95.c`, and the AHAB container; with #15 and trusted-imx95.
 7. ESP32-P4 eFuse anti-rollback on the board, with `ESP_SECURE_VERSION` as its number: hardware, with no fuse burn on any board until the first v1 release candidate, after a fuse simulation tier. The board's floor is the software record in `tfw_floor` before it (row 46); the fuse-backed floor is behind `TFW_L0_FUSE_FLOOR`, off by default. The fuse simulation tier: `test/mock/esp32/efuse_sim.c` holds the fuse rules on the host behind ESP-IDF's eFuse calls (write-once bits that only OR in, a unary secure version, a burn past a field's width or behind its write-disable bit refused, a refused burn changes nothing: `test/unit/test_efuse_sim.c`); `src/hal/esp32/prov_uds.c` burns the UDS once over it and refuses the second burn (`test/unit/test_efuse_sim_uds.c: test_a_second_burn_is_refused_and_the_first_uds_stays`); `tfw_l0_fuse_floor_read` with `TFW_L0_FUSE_FLOOR=1` follows the simulated secure version and never goes back (`test/unit/boot/test_boot_hal_esp32_mutate.c: test_the_fuse_floor_advances_and_never_goes_back`, built as `test_boot_hal_esp32_fuse`). No fuse is burnt on a board before the v1 release candidate.
 8. Bench reflash of every board with a board-id image (the Nano waits on the ISP cabling question); hardware.
 9. The seams in go-trusted-platform, go-quicbaas, qrdb and go-xkms, and `tfwprov` placing go-xkms's key once its row lands; other projects.
