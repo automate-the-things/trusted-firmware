@@ -1,6 +1,6 @@
 # ADR: onboarding the OPTIGA Trust M V3 shield
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > Decision status: PROPOSED. Issue: #127 · SPEC row: `optiga-trust-m` (in
 > progress) · Scope: trusted-firmware (the on-device driver only); go-enclave

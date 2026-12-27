@@ -1,6 +1,6 @@
 # Adding a board
 
-> **Status: NORMATIVE** · Scope: `boards/`, `include/tfw/board.h`, `src/core/board_lookup.c` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `boards/`, `include/tfw/board.h`, `src/core/board_lookup.c` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 >
 > The claim this document makes is falsifiable: adding a board touches nothing
@@ -54,7 +54,9 @@ register. Assert every address and every bit position you introduce; the cost is
 one line each and the alternative is a wrong pin on a bench.
 
 Also state, with the reasoning in a comment: `TFW_BOARD_NAME`, a unique
-`TFW_BOARD_ID`, `TFW_PIN_COUNT`, `TFW_PORT_COUNT`, `TFW_PWM_COUNT`, `TFW_ADC_COUNT`,
+`TFW_BOARD_ID`, a unique `TFW_HWMODEL_BOARD` from 1 to 65535 (the board number
+in go-xkms's EAT profile, a different number from the board id),
+`TFW_PIN_COUNT`, `TFW_PORT_COUNT`, `TFW_PWM_COUNT`, `TFW_ADC_COUNT`,
 `TFW_EEPROM_SIZE`, `TFW_TICK_TIMER`, `TFW_SCHED_SLOTS`, the flash and RAM budgets,
 the flash geometry (`TFW_FLASH_TOTAL`, `TFW_APP_REGION_BASE`/`_SIZE`,
 `TFW_BOOT_REGION_BASE`/`_SIZE` and `TFW_OTA_PAGE_MAX`, which
@@ -129,24 +131,30 @@ family's range in the registry.
 `ARCH` is **required**, and it is how the build finds everything that is
 not the board's: the toolchain, flags, programmer and linker placement come from
 `mk/arch/$(ARCH).mk`, and the register-level HAL is `src/hal/$(ARCH)/` (with
-`boot/hal/$(ARCH)/boot_hal_$(ARCH).c` for tfw-boot). A profile that omits it, or
-names an architecture with no `mk/arch/<arch>.mk`, fails `make` with a message
+`boot/hal/$(ARCH)/boot_hal_$(ARCH).c` for tfw-boot). A Cortex-M profile also
+states `SOC`, which adds the part family's own files: `src/hal/$(ARCH)/$(SOC)/`
+and `boot/hal/$(ARCH)/$(SOC)/`. A profile that omits `ARCH`, or names an
+architecture with no `mk/arch/<arch>.mk`, fails `make` with a message
 that says which. Boards stay flat — `boards/<board>/`, never
 `boards/<arch>/<board>/` — and `BOARD=` is unchanged.
 
-A board on an architecture the tree already has adds nothing else. **A new
+A board on an architecture and a part family the tree already has adds nothing
+else, except a row in `BOOT_SUPPORTED` in `mk/boot.mk` when it runs `tfw-boot`:
+`make bootloader` refuses a board without one. **A new
 architecture** is `mk/arch/<arch>.mk` (the contract is listed under "The mk/firmware.mk contract" in
 `mk/arch/esp32.mk`), `src/hal/<arch>/`, and `boot/hal/<arch>/` if it has a bootloader; its toolchain
-goes in the devcontainer. No edit to `mk/firmware.mk`, `.github/workflows/ci.yml`,
-`mk/boot.mk` or `mk/release.mk`.
+goes in the devcontainer. No rule in `mk/firmware.mk`, `.github/workflows/ci.yml`,
+`mk/boot.mk` or `mk/release.mk` changes.
 
 The budgets are **gates, not estimates** — `make firmware` fails when an image
 exceeds one. Set them from what the part should reasonably spend, not from what
 the build happens to produce, and if the build does not fit, report the number
 rather than raising the budget to meet it.
 
-Optionally `BOARD_TIERS`, the crypto tiers this part can carry. A board that says
-nothing gets `soft atecc608a` (`mk/firmware.mk`). State it when one of them is impossible: the
+`BOARD_TIERS` is the crypto tiers this part can carry. A board or a part with a
+boot section must state it, and it may not list `optiga`, or board-check fails.
+Any other board that says
+nothing gets `soft atecc608a` (`mk/firmware.mk`). Leave a tier out when it is impossible: the
 element tier needs I2C, and the software tier's whole definition is a key in
 boot-section flash behind lock bits. `make firmware-matrix` reads this, and CI runs
 `make build`, which runs firmware-matrix, so CI cannot queue a build that could
@@ -167,7 +175,7 @@ section, also states no `BOOT_BASE`, `BOOT_SECTION`, `BOOT_BUDGET` or
 `BOARD_TIERS` is exactly `none`, or board-check fails. The rule is for those
 parts only: a board on a part with a boot section is checked against the sums
 above, whatever tiers it lists (`frdm-imx95-m7`'s profile states `RAM_END`
-and `BOARD_TIERS := soft`).
+and `BOARD_TIERS := soft ele`).
 
 ## The test
 
@@ -271,7 +279,8 @@ name to `sdk/go/boardid.go`; add the part's row to `PARTS` in
 `scripts/board-check.py`, citing the data sheet. Without all three,
 `make scripts-test` fails: `TFW_BOARD_ID ... is not its row in` the registry or
 `boardid.go`, and `part ... is not one board-check
-knows: add its data sheet's numbers to PARTS`. The registry's
+knows: add its data sheet's numbers to PARTS`. It also fails on a missing or
+repeated `TFW_HWMODEL_BOARD`. The registry's
 [Rules](board-id-registry.md#rules) say the same.
 
 ```sh

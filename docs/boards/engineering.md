@@ -1,6 +1,6 @@
 # Boards — engineering
 
-> **Status: NORMATIVE** · Scope: the `boards` row · Last verified: 2026-12-26
+> **Status: NORMATIVE** · Scope: the `boards` row · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 How the `boards` row of [SPEC.md](../SPEC.md) is held true on `main`. The rules
@@ -53,6 +53,10 @@ compiler, and fails when any of these is false:
 - On a part with no boot section, `BOARD_TIERS` is exactly `none`, and
   `profile.mk` states no boot geometry. No `BOOT_SUPPORTED` row in
   `mk/boot.mk` names a board without `BOOT_SECTION`.
+- No profile names a `boot` evidence layer (a `*_LAYER_BOOT` define, or `boot`
+  in a `*_LAYERS` list) while `include/tfw/boot.h` has no
+  `TFW_BOOT_HO_BOOT_MEASUREMENT`: without that hand-over field the image has no
+  measurement of tfw-boot to report.
 - Each table has the row count its `TFW_*_COUNT` declares.
 - In every pin row:
   - the port is below `TFW_PORT_COUNT`;
