@@ -89,6 +89,18 @@ func csrVerifiesUnder(t *testing.T, pub *ecdsa.PublicKey, sig []byte, digestHex 
 	return ecdsa.Verify(pub, digest, r, s)
 }
 
+// csrKey mints p's certificate for b and returns its subject, the key that
+// signs b's request: the DeviceID key where the device has one key, and the
+// per-boot alias key, never the DeviceID key, on the TrustZone tier (#608).
+func csrKey(t *testing.T, p serialPeer, b []byte) *ecdsa.PublicKey {
+	t.Helper()
+	subject, ok := parseCert(t, cliAttestCert(t, p.serial, b)).PublicKey.(*ecdsa.PublicKey)
+	require.True(t, ok, "certificate subject is not an ECDSA key")
+	require.Equal(t, p.tier(t) != tfw.CryptoTrustZone, subject.Equal(p.deviceID(t)),
+		"the certificate names the DeviceID key on every tier but TrustZone")
+	return subject
+}
+
 func TestFirmwareAttestCSRPrintsTheSignatureAsHex(t *testing.T) {
 	p := csrServing(t)
 	d := p.serial
@@ -112,17 +124,17 @@ func TestFirmwareAttestCSRSignatureVerifiesOverTheKnownDigest(t *testing.T) {
 		b[i] = byte(i)
 	}
 	p := csrServing(t)
-	cliAttestCert(t, p.serial, b)
+	key := csrKey(t, p, b)
 	sig, err := cliCSR(t, p.serial, b)
 	require.NoError(t, err)
 	assert.NotEqual(t, make([]byte, tfw.CSRSigLen), sig)
-	assert.True(t, csrVerifiesUnder(t, p.deviceID(t), sig, p.criDigest(t)),
-		"the signature must verify under the DeviceID key over the pinned digest")
+	assert.True(t, csrVerifiesUnder(t, key, sig, p.criDigest(t)),
+		"the signature must verify under the certificate's subject key over the pinned digest")
 }
 
 func TestFirmwareAttestCSRSignatureIsOverTheNonce(t *testing.T) {
 	p := csrServing(t)
-	cliAttestCert(t, p.serial, aliasNonce(0x10))
+	key := csrKey(t, p, aliasNonce(0x10))
 	a, err := cliCSR(t, p.serial, aliasNonce(0x10))
 	require.NoError(t, err)
 	cliAttestCert(t, p.serial, aliasNonce(0x20))
@@ -130,7 +142,7 @@ func TestFirmwareAttestCSRSignatureIsOverTheNonce(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.NotEqual(t, a, b)
-	assert.False(t, csrVerifiesUnder(t, p.deviceID(t), a, p.criDigest(t)), "a signature for another b is not over the pinned digest")
+	assert.False(t, csrVerifiesUnder(t, key, a, p.criDigest(t)), "a signature for another b is not over the pinned digest")
 }
 
 // b with no certificate minted for it is refused as the wrong argument, as a

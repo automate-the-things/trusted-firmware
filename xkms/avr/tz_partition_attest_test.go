@@ -15,6 +15,11 @@ package avr
 // must accept that evidence and refuse it for another challenge, another
 // UEID and a changed alias certificate.
 //
+// Slice 9g adds the finalize half: the emitter also writes the signature
+// ATTEST_CSR returned for the same nonce, which the alias key made. go-xkms
+// must accept that request for the certificate the partition answered, and
+// refuse it for another nonce and for another certificate.
+//
 // The partition path is two-tier: the alias certificate carries the alias
 // key and is signed by the DeviceID key. That is go-xkms's endorsement path
 // (ProvisionedDevice.DeviceIDCertificate): the registry holds the DeviceID
@@ -31,6 +36,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"math/big"
 	"os"
@@ -41,6 +47,7 @@ import (
 
 	deviceattest01 "github.com/jeremyhahn/go-xkms/pkg/acme/challenges/device-attest-01"
 	"github.com/jeremyhahn/go-xkms/pkg/attestation/dice"
+	tfw "github.com/jeremyhahn/trusted-firmware/sdk/go"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -55,9 +62,13 @@ type tzEvidence struct {
 	cert  []byte            // alias certificate DER
 	alias *x509.Certificate // the same, parsed
 	key   *ecdsa.PublicKey  // DeviceID public key
+	csr   []byte            // ATTEST_CSR's r||s for the same nonce
 }
 
-func emitTZEvidence(t *testing.T, keyAuth string) tzEvidence {
+// emitTZEvidence runs the emitter for keyAuth's nonce. cdi is its optional
+// last argument: the byte, in hex, that fills the partition's CDI. Another CDI
+// is another alias key under the same DeviceID key.
+func emitTZEvidence(t *testing.T, keyAuth string, cdi ...string) tzEvidence {
 	t.Helper()
 	dir := os.Getenv("TFWSIM_DIR")
 	require.NotEmpty(t, dir, "TFWSIM_DIR names the host build (make xkms-test sets it)")
@@ -67,7 +78,9 @@ func emitTZEvidence(t *testing.T, keyAuth string) tzEvidence {
 	out := t.TempDir()
 	certPath := filepath.Join(out, "alias.der")
 	pubPath := filepath.Join(out, "deviceid.pub")
-	cmd := exec.Command(bin, "--emit-alias-cert", hex.EncodeToString(nonce[:]), certPath, pubPath)
+	csrPath := filepath.Join(out, "csr.sig")
+	args := append([]string{"--emit-alias-cert", hex.EncodeToString(nonce[:]), certPath, pubPath, csrPath}, cdi...)
+	cmd := exec.Command(bin, args...)
 	msg, err := cmd.CombinedOutput()
 	require.NoError(t, err, "emitter: %s", msg)
 
@@ -76,6 +89,9 @@ func emitTZEvidence(t *testing.T, keyAuth string) tzEvidence {
 	pub, err := os.ReadFile(pubPath)
 	require.NoError(t, err)
 	require.Len(t, pub, 64, "the DeviceID key is X||Y on P-256")
+	csr, err := os.ReadFile(csrPath)
+	require.NoError(t, err)
+	require.Len(t, csr, tfw.CSRSigLen, "ATTEST_CSR answers r||s")
 	alias, err := x509.ParseCertificate(cert)
 	require.NoError(t, err)
 
@@ -84,7 +100,48 @@ func emitTZEvidence(t *testing.T, keyAuth string) tzEvidence {
 		X:     new(big.Int).SetBytes(pub[:32]),
 		Y:     new(big.Int).SetBytes(pub[32:]),
 	}
-	return tzEvidence{cert: cert, alias: alias, key: key}
+	return tzEvidence{cert: cert, alias: alias, key: key, csr: csr}
+}
+
+// possessionRequest is the certification request a host assembles from the
+// partition's answer: go-xkms's request for the alias certificate's key and
+// claims and keyAuth's nonce, with the signature ATTEST_CSR returned.
+func (ev tzEvidence) possessionRequest(t *testing.T, keyAuth string) *x509.CertificateRequest {
+	t.Helper()
+	claims, err := dice.UccsFromCertificate(ev.alias)
+	require.NoError(t, err)
+	alias, ok := ev.alias.PublicKey.(*ecdsa.PublicKey)
+	require.True(t, ok, "the alias key is an ECDSA key")
+	cri, err := deviceattest01.BuildPossessionCRI(alias, claims, deviceattest01.DICENonce(keyAuth))
+	require.NoError(t, err)
+	sig, err := asn1.Marshal(struct{ R, S *big.Int }{
+		new(big.Int).SetBytes(ev.csr[:tfw.CSRSigLen/2]),
+		new(big.Int).SetBytes(ev.csr[tfw.CSRSigLen/2:]),
+	})
+	require.NoError(t, err)
+	der, err := deviceattest01.AssemblePossessionCSR(cri, sig)
+	require.NoError(t, err)
+	return parseCSR(t, der)
+}
+
+// applicationReference is the application evidence of ev's alias certificate,
+// which the test's registry records as the device's reference.
+func (ev tzEvidence) applicationReference(t *testing.T) []byte {
+	t.Helper()
+	claims, err := dice.UccsFromCertificate(ev.alias)
+	require.NoError(t, err)
+	reference, err := dice.ApplicationEvidence(claims.Other[dice.ClaimMeasurements])
+	require.NoError(t, err)
+	return reference
+}
+
+// verifyTZEvidence is ev as go-xkms holds it after the challenge.
+func verifyTZEvidence(t *testing.T, ev tzEvidence) *deviceattest01.VerifiedAttestation {
+	t.Helper()
+	verifier := tzVerifier(t, provisionTZDevice(t, ev, tzUeidHex), tzUeidHex)
+	verified, err := deviceattest01.VerifyAttestation(context.Background(), verifier, tzRequest(t, ev.cert), recKeyAuth)
+	require.NoError(t, err)
+	return verified
 }
 
 // tzProvisioning is the provisioning CA's side: its root, and the DeviceID
@@ -194,6 +251,43 @@ func TestTZPartitionEvidenceIsAccepted(t *testing.T) {
 	record, err := verified.RegistrySnapshot(ctx, verifier)
 	require.NoError(t, err)
 	require.NoError(t, verified.ConfirmRegistration(ctx, verifier, record))
+}
+
+func TestTZPartitionRequestIsAcceptedForItsCertificate(t *testing.T) {
+	ev := emitTZEvidence(t, recKeyAuth)
+	verified := verifyTZEvidence(t, ev)
+
+	csr := ev.possessionRequest(t, recKeyAuth)
+
+	require.NoError(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(tzUeidHex), ev.applicationReference(t)))
+	require.NoError(t, verified.BindCSRKey(csr))
+	assert.Equal(t, ev.alias.RawSubjectPublicKeyInfo, csr.RawSubjectPublicKeyInfo, "the request is for the alias key")
+	assert.False(t, ev.key.Equal(csr.PublicKey), "and not for the DeviceID key")
+}
+
+func TestTZPartitionRequestRefusedForAnotherNonce(t *testing.T) {
+	ev := emitTZEvidence(t, recKeyAuth)
+	verified := verifyTZEvidence(t, ev)
+	another := emitTZEvidence(t, recAnotherKeyAuth)
+	require.Equal(t, ev.alias.RawSubjectPublicKeyInfo, another.alias.RawSubjectPublicKeyInfo, "one boot, one alias key")
+
+	csr := another.possessionRequest(t, recAnotherKeyAuth)
+
+	require.NoError(t, csr.CheckSignature(), "the partition signed this request")
+	assert.ErrorIs(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(tzUeidHex), ev.applicationReference(t)),
+		deviceattest01.ErrPossessionNonceMismatch)
+}
+
+func TestTZPartitionRequestRefusedForAnotherCertificate(t *testing.T) {
+	verified := verifyTZEvidence(t, emitTZEvidence(t, recKeyAuth))
+	another := emitTZEvidence(t, recKeyAuth, "3c")
+
+	csr := another.possessionRequest(t, recKeyAuth)
+
+	require.NoError(t, csr.CheckSignature(), "the partition signed this request")
+	assert.ErrorIs(t, verified.VerifyPossessionCSR(csr, ueidIdentifiers(tzUeidHex), another.applicationReference(t)),
+		deviceattest01.ErrPossessionKeyMismatch)
+	assert.Error(t, verified.BindCSRKey(csr), "the certificate would go to another alias key")
 }
 
 // The soft provider's evidence says what it is: go-xkms's strictest policy

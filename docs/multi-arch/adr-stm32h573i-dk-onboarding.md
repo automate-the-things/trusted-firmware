@@ -154,7 +154,8 @@ waits for rows 14 and 19.
    `docs/boards/stm32h573i-dk.md`, "TF-M bench run (slice 9)" (`docs/plans/608.md`
    slice 9): a board record, TZEN and the secure watermark set, which the owner
    allows a lane on this dev board and which can be
-   regressed, then `make tfm-flash` and `make hw-test HW_TFM=1`
+   regressed, then `make tfm-flash` and
+   `make hw-test HW_TFM=1 DEVICEID=<hex X||Y> APP_REFERENCE=<hex 32 bytes>`
    (`xkms/e2e/tfm_wire_test.go`). `make tfm-flash` refuses the pinned TF-M's
    set today: its BL2 programs option bytes (the secure watermarks, WRP and
    HDP) on first boot, and stops unless SECBOOTADD is `0xC0100`, which no

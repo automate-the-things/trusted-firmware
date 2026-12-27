@@ -114,14 +114,20 @@ two resources to be protected on it.
 
 ## What the DeviceID key will sign
 
-Whoever holds the serial line can ask the DeviceID key for a signature, so
-what it signs is the whole of what that line can obtain. It signs three
+Whoever holds the serial line can ask the device for a signature, so what its
+identity keys sign is the whole of what that line can obtain. They sign three
 structures and no others:
 
 1. the `ATTEST` evidence frame, bytes `[0, 73)`, with a 16-byte host nonce;
 2. the alias `TBSCertificate` (`ATTEST_CERT`), with a 32-byte host nonce;
 3. a PKCS#10 `CertificationRequestInfo` (`ATTEST_CSR`, issue #30), with a
    32-byte host `b`.
+
+On a board with one key the DeviceID key signs all three: there the alias key
+is the DeviceID key. Behind the TF-M partition (`src/tz/dice_core.c`) the
+DeviceID key signs the first two only. The third names the per-boot alias key
+as its subject and is signed with that key, inside the partition, so it proves
+possession of the key the certificate certifies (`test/unit/test_dice_core.c`).
 
 **Only fixed templates with fixed-width host fields are ever signed.** Each
 structure is built on the device from a template in its own flash and its own
@@ -140,12 +146,13 @@ one is never a valid signature over another (`test/unit/test_csr.c` checks all
 six directions).
 
 What a hostile host *can* obtain from `ATTEST_CSR` is a CSR naming this device
-— its own key, a subjectAltName `permanentIdentifier` holding the hex of its
-own UEID, its own measurement — for any `b` it likes. That is a statement the
-device makes about itself and nothing else. It proves possession of the key,
-not authority to enrol it: the ACME server must still check that the SAN is
-the identifier being finalized and that `b` is the value its own challenge
-bound (`docs/dice-attestation/adr-possession-at-acme-finalize.md`). Among the
+— the key its alias certificate names, a subjectAltName `permanentIdentifier`
+holding the hex of its own UEID, its own measurement — for any `b` it likes.
+That is a statement the device makes about itself and nothing else. It proves
+possession of the key, not authority to enrol it: the ACME server must still
+check that the SAN is the identifier being finalized and that `b` is the value
+its own challenge bound
+(`docs/dice-attestation/adr-possession-at-acme-finalize.md`). Among the
 AVR boards, the ATmega2560's `atecc608a` and `auto` images and the ATmega328P's
 element image build the command. The ATmega32U4 and the ATtiny85 do not, so
 neither can prove possession at finalize at all.

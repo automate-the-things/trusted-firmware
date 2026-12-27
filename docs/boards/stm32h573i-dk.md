@@ -305,13 +305,18 @@ The run is the commands below, in this order. `<serial>` is the kit's ST-LINK se
    is open: [#608](https://github.com/automate-the-things/trusted-firmware/issues/608),
    [plan 608](../plans/608.md) slice 9.
 6. **The wire.** `make hw-test BOARD=stm32h573i-dk PORT=<port>
-   CM_PROBE_SERIAL=<serial> HW_TFM=1 APP_REFERENCE=<hex 32 bytes>` runs the
-   tfwctl suite, then
+   CM_PROBE_SERIAL=<serial> HW_TFM=1 DEVICEID=<hex X||Y>
+   APP_REFERENCE=<hex 32 bytes>` runs the tfwctl suite, then
    `xkms/e2e/tfm_wire_test.go`: `ATTEST`, `ATTEST_CERT` and `ATTEST_CSR` over
    the wire, and the enrolment through device-attest-01 accepted by go-xkms.
+   `DEVICEID` is the board's 64-byte DeviceID public key. The board sends its
+   alias certificate alone, and that key signs it without being in it, so the
+   run cannot take the key from the wire. A development image
+   (`make tfm-secure-dev`) has the key `make tfm-smoke-expected` derives on the
+   host, `TFW_DICE_SMOKE_DEVICEID_PUB` in the header it names.
    `APP_REFERENCE` is the approved image's reference, read over serial as for
    `make hw-enroll` (`docs/development/hardware-enrollment.md`); `HW_TFM=1`
-   refuses without it.
+   refuses to start without either.
 
 What the run shows and what it does not:
 

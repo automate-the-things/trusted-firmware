@@ -65,7 +65,7 @@
 #define TFW_DICE_PSA_ATTEST_IN0  16u
 #define TFW_DICE_PSA_ATTEST_OUT0 164u
 
-/* CSR: in0 the 32-byte nonce; out0 the DeviceID key's r||s over the
+/* CSR: in0 the 32-byte nonce; out0 the alias key's r||s over the
  * CertificationRequestInfo the core builds. */
 #define TFW_DICE_PSA_CSR_IN0  32u
 #define TFW_DICE_PSA_CSR_OUT0 64u
