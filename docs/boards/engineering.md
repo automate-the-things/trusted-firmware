@@ -68,7 +68,8 @@ compiler, and fails when any of these is false:
 - `TFW_PIN_ADC` comes with an ADC channel and `TFW_PIN_PWM` with a PWM unit,
   never with `TFW_PWM_RSVD`.
 - A pin with no port is not `TFW_PIN_DIGITAL`, and every pin is digital or ADC.
-- Every `TFW_*_PIN` define in the profile is below `TFW_PIN_COUNT`.
+- Every `TFW_*_PIN` and `TFW_*_PIN_<NAME>` define in the profile is below
+  `TFW_PIN_COUNT`.
 - The code of `src/core`, `src/caps` and `src/proto` names no directory under
   `boards/`, in a string or as part of an identifier. Comments are not read.
   Names of parts and board ids are not checked: a part's port lives under
@@ -126,7 +127,8 @@ The `boards` row of [SPEC.md](../SPEC.md), requirement by requirement, on
 - `make board-sweep` compiles every board's descriptor test against that
   board's profile and runs it, with the host compiler.
 - `make firmware-matrix` builds every board at every tier its profile claims,
-  and fails on a budget. It needs the target compilers, so only CI runs it.
+  and fails on a budget. A board whose profile sets `IMAGE_TARGET` (the ESP-IDF
+  boards) is not in it. It needs the target compilers, so only CI runs it.
 
 ## Open
 
