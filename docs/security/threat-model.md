@@ -13,7 +13,7 @@ not say where it stops is not a claim anyone can act on.
 | Attacker | Has | Defended |
 |---|---|---|
 | **Serial peer** | Can send arbitrary bytes to the UART | Partly — see below |
-| **Network** | Reaches the gateway, not the device | Yes, by construction: the device speaks no IP |
+| **Network** | Reaches the gateway, and on an image with a network link the device's TCP connection | On a serial-only image, yes, by construction: it speaks no IP. On a network image, partly: see [the network link](#the-network-link) |
 | **Malicious host** | Owns the machine the device is plugged into | No. A host that can command a device can command it |
 | **Physical** | Holds the board | Partly. Lock bits raise the cost; they do not stop a determined attacker |
 | **Compromised gateway** | Relays for many devices | Partly — see "containment" |
@@ -39,78 +39,104 @@ idle window rather than absorbing the next good frame's opening bytes.
 
 **The serial link is unauthenticated for driving pins.** Anyone who can reach
 the UART can drive every pin. For a lighting controller that is a nuisance;
-for an actuator it is not. That is unchanged and is not what the auth session
-below closes — it protects two specific resources, not the command channel in
-general.
+for an actuator it is not. The operator session below does not close that: it
+protects the operations it lists, not the command channel in general.
 
-**One resource now requires an authenticated session, on an image that links
-it:** the element tier, except the ATmega328P's
-(`TFW_FEATURE_AUTH_SESSION` 0 in its `board_profile.h`), and the ESP32-P4 PoE
-board.
-`AUTH_CHALLENGE`/`AUTH_RESPONSE` (0x61/0x62, issue #4) let a host prove it
-holds an operator private key: the device issues a single-use nonce, the host
-signs `domain||device_serial||nonce` with the operator key, and the device
-verifies the P-256 signature in the ATECC608A against the operator public key
-`tfwprov` baked into the platform-reserved EEPROM block. A session granted this
-way gates `EEPROM_READ` below `EEPROMReservedEnd`:
+**Some operations require an operator session, on an image that links it.**
+Those images are the `atecc608a` tier, except the ATmega328P's
+(`TFW_FEATURE_AUTH_SESSION` 0 in its `board_profile.h`); the `auto` tier, where
+the gate holds only while the element is the tier in use; the `optiga` tier; and
+the ESP32-P4 PoE board. `AUTH_CHALLENGE`/`AUTH_RESPONSE` (0x61/0x62, issue #4)
+let a host prove it holds an operator private key: the device issues a
+single-use nonce, the host signs `domain||device_serial||nonce` with the
+operator key, and the device verifies the P-256 signature against the operator
+public key `tfwprov` baked into the platform-reserved EEPROM block. The secure
+element does the verification. On the ESP32-P4 it is software, after a check
+that the key is the one
+[bound to the eFuse secret](../esp32-p4/architecture.md#25-the-operator-session-bound-to-the-efuse-uds).
 
-This was previously unconditional, since the region's contents (a hash, a
-serial, and now an operator public key) were considered fine to disclose. A
-public key does not need secrecy once trusted, but a host that has not yet
-proven it holds the matching private key has no business confirming what the
-anchor even is.
+The session gates:
 
-**Residual gap: the ATmega328P's network block has no operator gate.** On an
-image that links the session, an `EEPROM_WRITE` to the network block needs it.
-The ATmega328P's image does not link it, so the device accepts a new network
-block from any host on its serial port, without the operator key
+- `EEPROM_READ` below `EEPROMReservedEnd`. The region holds a hash, a serial and
+  the operator public key. A public key does not need secrecy once trusted, but
+  a host that has not yet proven it holds the matching private key has no
+  business confirming what the anchor even is;
+- `EEPROM_WRITE` to the network block;
+- `RESET` mode 1, described below;
+- `OTA_ACTIVATE` and `OTA_CONFIRM`, which on every tier also need the row key's
+  signature from `OTA_AUTH`;
+- what an application chooses to put behind `tfw_app_session_ok()`.
+
+`EEPROM_WRITE` below `EEPROMReservedEnd` is refused on every tier, session or
+not.
+
+**Residual gap: without the session, the network block has no operator gate.**
+The ATmega328P's image does not link the session, so the device accepts a new
+network block from any host on its serial port, without the operator key
 ([#233](../../../../issues/233), [#55](../../../../issues/55);
-[ethernet-transport/user.md](../ethernet-transport/user.md)).
+[ethernet-transport/user.md](../ethernet-transport/user.md)). The same holds on
+the soft and `CRYPTO=none` tiers
+([ADR](../ethernet-transport/adr-network-peer-binding.md)).
 
-`RESET` mode 1 ("bootloader") is gated by the same session on those images
+`RESET` mode 1 ("bootloader") is gated by the same session
 (`TFW_ERR_AUTH_REQUIRED` without one, checked before anything else about the
 request, so an unauthenticated peer learns nothing from the answer). Mode 1
-leaves a one-shot request that makes tfw-boot open its OTA session on a healthy
-device (see [../secure-boot/api.md](../secure-boot/api.md#update-session-request)).
-Mode 0 is never gated. What the gate protects is the entry; the session itself
-is unauthenticated, and is bounded instead: it ends after an idle timeout -- in
-empty polls and, independently, in bytes received, so a flood of junk is bounded
-too -- that only accepted `OTA_*` frames restart, **and** after a ceiling nothing
-restarts (60 s of loop iterations, or the application size plus framing and slack
-in bytes), **and** after the first `OTA_END` that fails to verify. The ceiling
+leaves a one-shot request that makes a `tfw-boot` built with `BOOT_OTA=1` open
+its OTA session on a healthy device (see
+[../secure-boot/api.md](../secure-boot/api.md#update-session-request)). One
+built without it ignores the request. Mode 0 is never gated.
+
+What the gate protects is the entry; the OTA session itself is unauthenticated,
+and is bounded instead. It ends after an idle timeout, in empty polls and,
+independently, in bytes received, so a flood of junk is bounded too; only
+accepted `OTA_*` frames restart it. It ends after a ceiling nothing restarts
+(60 s of loop iterations, or the application size plus framing and slack in
+bytes). And it ends after the first `OTA_END` that fails to verify. The ceiling
 matters because an accepted frame is well-formed, not authenticated: a peer that
-speaks the grammar can drip valid frames inside every idle window. The session
-then falls through to a normal verified boot, and grants nothing, since every image is signature- and floor-checked. What a hostile peer can still do on the soft and `CRYPTO=none` tiers is destroy
-the running application: pages written before the session ends are not restored
-(single slot), so the device falls through into recovery and needs a signed
-image. It can never make the device run an unsigned one. The
-auth session is lost with the reset it triggers. On the soft and `CRYPTO=none`
-tiers the gate is the permissive no-op, so any peer on the serial link can
-request a session; that is the same accepted gap as the rest of this section
-and its worst case is a 10 second delay per request plus a refused update.
+speaks the grammar can drip valid frames inside every idle window. `tfw-boot`
+then falls through to a normal verified boot, and grants nothing, since every
+image is signature- and floor-checked. The operator session is lost with the
+reset it triggers.
 
-A session lasts until the device resets; there is no separate inactivity
-timeout.
+On the soft and `CRYPTO=none` tiers the gate is the permissive no-op, so any
+peer on the serial link can request the OTA session. Of the soft rows in
+`BOOT_SUPPORTED`, only one, the MPS2 AN505 on QEMU, has a session to open. There
+a request alone costs a 10 second delay, and a hostile peer that goes on to send
+`OTA_BEGIN` can destroy the running application: pages written before the
+session ends are not restored on a single-slot row, so the device falls through
+into recovery and needs a signed image. It can never make the device run an
+unsigned one.
 
-> Item 79: the tfw-boot verifier is P-256 on every
-> row; the 2560 soft row verifies with `BOOT_SIG=p256-soft` (the default at
-> `mk/boot.mk:30`, the p256-soft sources at `mk/boot.mk:38`-`46`). The
-> paragraph below predates it.
+An operator session lasts until the device resets or its connection ends; there
+is no separate inactivity timeout. On a serial-only image the one UART is the
+one connection. On an image with a network link, a frame from another connection
+closes the session.
 
-**This is element tier only, and that is a real gap on the other two, not a
-temporary one.** The software tier's only available primitive for an
-external-key signature check, ed25519-donna (already vendored for
-`BOOT_SIG=ed25519-donna`), does not fit this device family: its verify path
-alone measures 72,930–85,452 bytes of flash and a single ~2.95 KB stack
-frame, which overflows an ATmega328P's entire 32 KB of flash before the rest
-of the firmware is counted, and is 31–47% over this project's own 64 KB
-application-flash budget on an ATmega2560. No smaller alternative is vendored.
-So on the soft and `CRYPTO=none` tiers, `AUTH_CHALLENGE`/`AUTH_RESPONSE` are
-not compiled in at all (the same `TFW_ERR_UNKNOWN_CMD` any other absent
-feature gets), and `EEPROM_READ` is consequently ungated there,
-exactly as they always were. A verifier reading a soft-tier device's `CAPS`
-already knows this — the feature bit is clear — and should not expect these
-two resources to be protected on it.
+**The soft and `CRYPTO=none` tiers have no operator session.**
+`AUTH_CHALLENGE`/`AUTH_RESPONSE` are not compiled in there (the same
+`TFW_ERR_UNKNOWN_CMD` any other absent feature gets), and the operations above
+are ungated by it. The software P-256 verifier in `tfw-boot`
+(`BOOT_SIG=p256-soft`, `mk/boot.mk`) checks images, and opens no operator
+session. A verifier reading a soft-tier device's `CAPS` already knows this, since
+the feature bit is clear. An `auto` image has the bit set on either root, so
+there the tier `CAPS` reports is what says whether the gate holds.
+
+### The network link
+
+**The link has no TLS, and the device does not authenticate its peer.** Anyone
+on the path can read the traffic or drop the connection. The evidence does not
+depend on the link: it is signed over the verifier's nonce.
+
+- An image with a W5100 or W5500, and the STM32H5's with its own Ethernet MAC,
+  listens on nothing. It opens one TCP connection to the endpoint in its network
+  block, and a peer there gets [an allow-list](../ethernet-transport/cli.md):
+  `CAPS`, `APP_INFO`, the three attestation reads and the `OTA_*` staging,
+  activation and authorization commands. Pins, EEPROM, `RESET` and the operator
+  session stay on serial. What such a peer can do, and what bounds it, is in
+  [the peer-binding ADR](../ethernet-transport/adr-network-peer-binding.md).
+- The ESP32-P4 PoE board serves the wire protocol
+  [on a TCP port](../multi-arch/adr-esp-idf-integration.md), to one host at a
+  time.
 
 ## What the DeviceID key will sign
 
@@ -187,9 +213,9 @@ neither can prove possession at finalize at all.
 runs, it can read all of SRAM. A CDI that transits SRAM is readable by
 application code. The element tier therefore keeps its signing key inside the
 ATECC608A and zeroizes its CDI buffer as soon as derivation is done. The soft
-tier cannot: its CDI keys `tfw_crypto_hmac` and gates every signature (on the
-ATmega328P and ATmega32U4 it is the HMAC signing key itself), so it stays
-resident in SRAM for the life of the process. Its P-256 DeviceID's seed and
+tier cannot: its CDI keys `tfw_crypto_hmac` and gates every signature (with
+`SOFT_ID=hmac`, the ATmega32U4's default, it is the HMAC signing key itself), so
+it stays resident in SRAM for the life of the process. Its P-256 DeviceID's seed and
 scalar are derived from the UDS for each signature and zeroed after it
 (`src/crypto/soft/id_p256.c`). Neither tier derives a per-boot Alias key
 (see `docs/dice-attestation/architecture.md`).
@@ -206,8 +232,8 @@ the device to know the date is wrong.
 
 **Evidence is bound to a nonce, not to a transport channel.** The platform
 binds TLS channel data into a quote's qualifying data so it cannot be replayed
-onto another connection. A device speaking serial has no TLS. The transcript
-binding covers the serial segment; the gateway's mTLS terminates at the gateway.
+onto another connection. The device has no TLS, on serial or on TCP. The
+transcript binding covers the device's segment; the gateway's mTLS terminates at the gateway.
 This is weaker than an x86_64 node and is stated here rather than discovered.
 
 ## Containment: the gateway relays, it never re-signs
@@ -242,7 +268,7 @@ lists the state of each feature.
 
 ## Security properties the product provides
 
-- **The device is the key custodian.** Private keys are generated and held on the device. The host SDK holds no private key.
+- **The device is the key custodian.** Private keys are held on the device, and the host SDK holds none. A secure element generates its key, and the ESP32's `hmac-p256` tier derives its key from a secret the part draws itself. The AVR soft root derives its key from a secret that [provisioning draws on the host](../device-provisioning/user.md), writes into `tfw-boot` and does not keep. With `SOFT_ID=hmac` the key is symmetric, and [the verifier holds it too](../dice-attestation/architecture.md#the-two-profiles).
 - **A device proves which device it is.** Its DeviceID key signs evidence over
   the verifier's nonce and the firmware measurement, and signs
   [only fixed structures](#what-the-deviceid-key-will-sign). Row T13 says what
@@ -298,7 +324,7 @@ The algorithms are described in
 
 ### Deployment models
 
-- A USB- or serial-attached device used by go-xkms (through the read-only adapter), go-xkey or a platform boot image.
+- A USB-, serial- or Ethernet-attached device (Ethernet is in progress) used by go-xkms (through the read-only adapter), go-xkey or a platform boot image.
 - The OP-TEE trusted applications on an Arm system with TrustZone-A. Today that is QEMU `virt`, and no board.
 - Supported architectures: AVR (shipped); Cortex-M (Cortex-M7 and Cortex-M33 first) and ESP32 (both in progress). A board is described by data.
 
@@ -306,7 +332,7 @@ The algorithms are described in
 
 | Asset | Notes |
 |---|---|
-| Device-held keys | In a secure element, EEPROM or flash, or in Cortex-M secure storage. |
+| Device-held keys | In a secure element, EEPROM or flash, in Cortex-M secure storage, or derived from an ESP32 eFuse secret. |
 | Firmware images and their signing key | Whoever signs firmware controls the device. The key is [held in go-xkms](../ota/architecture.md#ownership), never here or on a device. |
 | The wire-protocol session | Commands to read and write EEPROM, drive pins, request attestation evidence (`ATTEST`, `ATTEST_CERT`, `ATTEST_CSR`) and start an update. No command decrypts, or signs a host's digest. |
 | Signing key and sealing key of the trusted applications | On QEMU the signing key is upstream's development key; who signs beyond QEMU is [open](../optee-trustzone/architecture.md#open-questions-for-the-owner). The sealing key is derived on each call and never stored. |
@@ -323,7 +349,7 @@ The algorithms are described in
 
 ### Trust boundaries
 
-1. **Host to device,** over the wire protocol (USB or serial): T1, T7, T10 and T13.
+1. **Host to device,** over the wire protocol (USB, serial or TCP): T1, T7, T10 and T13.
 2. **Normal world to secure world** (OP-TEE, TrustZone-M): T11 and T12.
 3. **A firmware image to the device,** at update time: T3 and T14.
 
@@ -331,7 +357,7 @@ The algorithms are described in
 
 - The device's command parser: T10 for malformed input, T1 for well-formed commands.
 - The bootloader and update path: T3 and T14.
-- Debug interfaces: ISP, JTAG and SWD: T2 and T15. UART carries the wire protocol: T1 and T10.
+- Debug interfaces: ISP, JTAG and SWD: T2 and T15. UART carries the wire protocol, and so does TCP on an image with a [network link](#the-network-link): T1 and T10.
 - Invocation of the trusted application: T11.
 
 ## Threats
@@ -340,9 +366,9 @@ The IDs are stable. T4, T5, T6 and T8 are not used, and no row is missing.
 
 | ID | STRIDE | Threat | How the product mitigates it | Residual risk | What the operator must do |
 |---|---|---|---|---|---|
-| T1 | Spoofing | Any host process that can open the device asks it for attestation evidence or to drive its pins. | The host operating system limits who can open the device node. The DeviceID key signs [three fixed structures only](#what-the-deviceid-key-will-sign). | [The link is unauthenticated for driving pins](#what-it-does-not-defend-against-today). The operator session exists on some images only, and there it gates reserved EEPROM, the network block and entry to the update session, not the pins. | Restrict the device node to the service account with udev rules. Dedicate each device to one host. |
+| T1 | Spoofing | Any host process that can open the device asks it for attestation evidence or to drive its pins. | The host operating system limits who can open the device node. The DeviceID key signs [three fixed structures only](#what-the-deviceid-key-will-sign). | [The link is unauthenticated for driving pins](#what-it-does-not-defend-against-today). The operator session exists on some images only, and there it gates reserved EEPROM, the network block, entry to the update session and activation, not the pins. | Restrict the device node to the service account with udev rules. Dedicate each device to one host. |
 | T2 | Information disclosure | Keys are extracted physically from an AVR device. | Lock bits. On the element tier the signing key stays in the ATECC608A. | **AVR devices are not tamper-resistant.** Lock bits can be defeated by glitching. The Cortex-M33 and TrustZone-A alternatives have run on QEMU only. | Use a Cortex-M33 or TrustZone target for high-value keys. Physically secure AVR devices. |
-| T3 | Tampering | Unsigned or older firmware is installed on a device. | On a board with a verifying `tfw-boot`, [the image's signature and a rollback floor](../secure-boot/architecture.md#trust-boundaries) are checked before it runs. | A board without `tfw-boot` does not have this check. It does not stop a write over a programming interface (T15). On the soft and `CRYPTO=none` tiers a peer can [destroy the application](#what-it-does-not-defend-against-today), not replace it. | Flash devices only from trusted hosts. Lock the debug and programming interfaces after provisioning. |
+| T3 | Tampering | Unsigned or older firmware is installed on a device. | On a board with a verifying `tfw-boot`, [the image's signature and a rollback floor](../secure-boot/architecture.md#trust-boundaries) are checked before it runs. | A board without `tfw-boot` does not have this check. It does not stop a write over a programming interface (T15). Where `tfw-boot` has an OTA session and the image has no operator session, a peer can [destroy the application](#what-it-does-not-defend-against-today), not replace it. | Flash devices only from trusted hosts. Lock the debug and programming interfaces after provisioning. |
 | T7 | Spoofing, Tampering | A device moved to a hostile USB host is commanded or reflashed. | None against the host itself. With a verifying `tfw-boot`, the host cannot install unsigned or older firmware over the wire protocol (T3). | [A hostile host can command the device](#attacker-classes) while it is attached. A host wired to ISP or debug pins can reflash it (T15). | Treat a device that has been on an untrusted host as compromised: re-provision it. |
 | T9 | Information disclosure | Host software built on the SDK starts handling private keys. | The SDK holds no private key by design. | The SDK cannot constrain the application that imports it. An operator session needs the operator's private key on the host's side. | Keep private keys on the device or in go-xkms. |
 | T10 | Tampering, Denial of service | A peer sends malformed frames to the command parser. | A bounded framer, range-checked payloads and an idle window: [what the protocol layer defends against](#what-the-protocol-layer-defends-against-today). | The parser checks form, not origin: a well-formed command is obeyed (T1). | As T1. |
