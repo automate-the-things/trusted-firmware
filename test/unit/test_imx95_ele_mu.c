@@ -170,7 +170,9 @@ static void test_a_wrong_version_is_refused(void)
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_VERSION, tfw_ele_get_info(&chan, 0u, NULL));
 }
 
-static void test_a_wrong_size_is_refused_and_drained(void)
+/* "Unread", here and below: the caller gets no word after the header. The
+ * driver drains them, which rsp_pos counts. */
+static void test_a_wrong_size_is_refused_unread(void)
 {
     reply[0] = 0xE1DA0306u;   /* three words where GET_INFO's response is two */
     reply[2] = 0u;
@@ -441,7 +443,7 @@ static void test_a_refused_open_leaves_the_handle(void)
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
 }
 
-static void test_an_open_answered_short_is_refused_and_drained(void)
+static void test_an_open_answered_short_is_refused_unread(void)
 {
     uint32_t handle = 0x0BADu;
 
@@ -500,7 +502,7 @@ static void test_a_close_the_enclave_refuses_is_a_handle_error(void)
     TEST_ASSERT_EQUAL_HEX32(0x00000429u, status);
 }
 
-static void test_a_close_answered_long_is_refused_and_drained(void)
+static void test_a_close_answered_long_is_refused_unread(void)
 {
     close_reply();
     reply[0] = 0xE1110306u;   /* three words where the close's response is two */
@@ -635,7 +637,7 @@ static void test_a_key_store_open_with_no_session_is_not_sent(void)
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
 }
 
-static void test_a_key_store_open_answered_short_is_refused_and_drained(void)
+static void test_a_key_store_open_answered_short_is_refused_unread(void)
 {
     uint32_t handle = 0x0BADu;
 
@@ -700,7 +702,7 @@ static void test_a_key_store_close_the_enclave_refuses_is_a_handle_error(void)
     TEST_ASSERT_EQUAL_HEX32(0x00000729u, status);
 }
 
-static void test_a_key_store_close_answered_long_is_refused_and_drained(void)
+static void test_a_key_store_close_answered_long_is_refused_unread(void)
 {
     ks_close_reply();
     reply[0] = 0xE1310306u;   /* three words where the close's response is two */
@@ -835,7 +837,7 @@ static void test_a_key_management_open_with_no_store_is_not_sent(void)
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
 }
 
-static void test_a_key_management_open_answered_short_is_refused_and_drained(void)
+static void test_a_key_management_open_answered_short_is_refused_unread(void)
 {
     uint32_t handle = 0x0BADu;
 
@@ -894,7 +896,7 @@ static void test_a_key_management_close_the_enclave_refuses_is_a_handle_error(vo
     TEST_ASSERT_EQUAL_HEX32(0x00000729u, status);
 }
 
-static void test_a_key_management_close_answered_long_is_refused_and_drained(void)
+static void test_a_key_management_close_answered_long_is_refused_unread(void)
 {
     km_close_reply();
     reply[0] = 0xE1410306u;   /* three words where the close's response is two */
@@ -1118,7 +1120,7 @@ static void test_a_persistent_key_is_not_sent(void)
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, id);
 }
 
-static void test_a_key_generate_answered_short_is_refused_and_drained(void)
+static void test_a_key_generate_answered_short_is_refused_unread(void)
 {
     const struct tfw_ele_key_gen k = p256();
     uint32_t id = 0x0BADu;
@@ -1274,7 +1276,7 @@ static void test_a_signature_open_with_no_store_is_not_sent(void)
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
 }
 
-static void test_a_signature_open_answered_short_is_refused_and_drained(void)
+static void test_a_signature_open_answered_short_is_refused_unread(void)
 {
     uint32_t handle = 0x0BADu;
 
@@ -1334,7 +1336,7 @@ static void test_a_signature_close_on_a_closed_handle_is_a_handle_error(void)
     TEST_ASSERT_EQUAL_HEX32(0x00000729u, status);
 }
 
-static void test_a_signature_close_answered_long_is_refused_and_drained(void)
+static void test_a_signature_close_answered_long_is_refused_unread(void)
 {
     sg_close_reply();
     reply[0] = 0xE1710306u;   /* three words where the close's response is two */
@@ -1491,7 +1493,7 @@ static void test_a_sign_with_another_scheme_is_not_sent(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.req_len);
 }
 
-static void test_a_sign_answered_short_is_refused_and_drained(void)
+static void test_a_sign_answered_short_is_refused_unread(void)
 {
     const struct tfw_ele_sign s = es256();
 
@@ -1705,7 +1707,7 @@ static void test_an_export_into_a_buffer_too_small_is_not_sent(void)
     TEST_ASSERT_EQUAL_HEX8(0x00u, pub_out[0]);
 }
 
-static void test_an_export_answered_short_is_refused_and_drained(void)
+static void test_an_export_answered_short_is_refused_unread(void)
 {
     const struct tfw_ele_key_export x = p256_export();
 
@@ -1845,7 +1847,7 @@ static void test_a_verification_close_never_answered_times_out(void)
     TEST_ASSERT_EQUAL_UINT32(2u, m->ele.req_len);   /* sent in full */
 }
 
-static void test_a_verification_open_answered_short_is_refused_and_drained(void)
+static void test_a_verification_open_answered_short_is_refused_unread(void)
 {
     uint32_t handle = 0x0BADu;
 
@@ -1881,7 +1883,7 @@ static void test_a_verification_open_never_answered_times_out(void)
     TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
 }
 
-static void test_a_verification_close_answered_long_is_refused_and_drained(void)
+static void test_a_verification_close_answered_long_is_refused_unread(void)
 {
     sv_close_reply();
     reply[0] = 0xE1810306u;   /* three words where the close's response is two */
@@ -2063,7 +2065,7 @@ static void test_a_verify_with_a_short_signature_is_not_sent(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
 }
 
-static void test_a_verify_answered_short_is_refused_and_drained(void)
+static void test_a_verify_answered_short_is_refused_unread(void)
 {
     const struct tfw_ele_verify v = es256_verify();
 
@@ -3031,7 +3033,7 @@ int main(void)
     RUN_TEST(test_a_failure_status_is_refused_with_its_word);
     RUN_TEST(test_a_wrong_tag_is_refused);
     RUN_TEST(test_a_wrong_version_is_refused);
-    RUN_TEST(test_a_wrong_size_is_refused_and_drained);
+    RUN_TEST(test_a_wrong_size_is_refused_unread);
     RUN_TEST(test_a_refused_response_is_drained_for_the_next_call);
     RUN_TEST(test_a_drain_stops_at_the_longest_message);
     RUN_TEST(test_a_drain_ends_where_the_response_does);
@@ -3049,12 +3051,12 @@ int main(void)
     RUN_TEST(test_the_information_buffer_takes_both_bytes_of_rev_and_lifecycle);
     RUN_TEST(test_a_good_open_returns_the_handle);
     RUN_TEST(test_a_refused_open_leaves_the_handle);
-    RUN_TEST(test_an_open_answered_short_is_refused_and_drained);
+    RUN_TEST(test_an_open_answered_short_is_refused_unread);
     RUN_TEST(test_an_open_answered_as_a_close_is_refused);
     RUN_TEST(test_an_open_never_answered_times_out);
     RUN_TEST(test_a_good_close_sends_the_handle);
     RUN_TEST(test_a_close_the_enclave_refuses_is_a_handle_error);
-    RUN_TEST(test_a_close_answered_long_is_refused_and_drained);
+    RUN_TEST(test_a_close_answered_long_is_refused_unread);
     RUN_TEST(test_a_close_answered_as_an_open_is_refused);
     RUN_TEST(test_a_close_never_answered_times_out);
     RUN_TEST(test_a_good_key_store_create_returns_the_handle);
@@ -3063,12 +3065,12 @@ int main(void)
     RUN_TEST(test_a_key_store_open_on_a_closed_session_is_a_session_error);
     RUN_TEST(test_a_key_store_open_on_a_closed_session_without_status_is_a_session_error);
     RUN_TEST(test_a_key_store_open_with_no_session_is_not_sent);
-    RUN_TEST(test_a_key_store_open_answered_short_is_refused_and_drained);
+    RUN_TEST(test_a_key_store_open_answered_short_is_refused_unread);
     RUN_TEST(test_a_key_store_open_answered_as_a_close_is_refused);
     RUN_TEST(test_a_key_store_open_never_answered_times_out);
     RUN_TEST(test_a_good_key_store_close_sends_the_handle);
     RUN_TEST(test_a_key_store_close_the_enclave_refuses_is_a_handle_error);
-    RUN_TEST(test_a_key_store_close_answered_long_is_refused_and_drained);
+    RUN_TEST(test_a_key_store_close_answered_long_is_refused_unread);
     RUN_TEST(test_a_key_store_close_answered_as_a_session_close_is_refused);
     RUN_TEST(test_a_key_store_close_never_answered_times_out);
     RUN_TEST(test_the_handles_flow_session_to_key_store_and_back);
@@ -3077,12 +3079,12 @@ int main(void)
     RUN_TEST(test_a_key_management_open_on_a_closed_store_is_a_key_store_error);
     RUN_TEST(test_a_key_management_open_on_a_closed_store_without_status_is_a_key_store_error);
     RUN_TEST(test_a_key_management_open_with_no_store_is_not_sent);
-    RUN_TEST(test_a_key_management_open_answered_short_is_refused_and_drained);
+    RUN_TEST(test_a_key_management_open_answered_short_is_refused_unread);
     RUN_TEST(test_a_key_management_open_answered_as_a_key_store_open_is_refused);
     RUN_TEST(test_a_key_management_open_never_answered_times_out);
     RUN_TEST(test_a_good_key_management_close_sends_the_handle);
     RUN_TEST(test_a_key_management_close_the_enclave_refuses_is_a_handle_error);
-    RUN_TEST(test_a_key_management_close_answered_long_is_refused_and_drained);
+    RUN_TEST(test_a_key_management_close_answered_long_is_refused_unread);
     RUN_TEST(test_a_key_management_close_answered_as_a_key_store_close_is_refused);
     RUN_TEST(test_a_key_management_close_never_answered_times_out);
     RUN_TEST(test_the_handles_flow_session_to_key_management_and_back);
@@ -3094,7 +3096,7 @@ int main(void)
     RUN_TEST(test_a_key_generate_into_a_buffer_too_small_is_not_sent);
     RUN_TEST(test_a_key_type_other_than_p256_is_not_sent);
     RUN_TEST(test_a_persistent_key_is_not_sent);
-    RUN_TEST(test_a_key_generate_answered_short_is_refused_and_drained);
+    RUN_TEST(test_a_key_generate_answered_short_is_refused_unread);
     RUN_TEST(test_a_key_generate_answered_as_a_key_management_open_is_refused);
     RUN_TEST(test_a_key_generate_never_answered_times_out);
     RUN_TEST(test_the_handles_flow_session_to_a_generated_key_and_back);
@@ -3102,12 +3104,12 @@ int main(void)
     RUN_TEST(test_a_refused_signature_open_leaves_the_handle);
     RUN_TEST(test_a_signature_open_on_a_closed_store_is_a_key_store_error);
     RUN_TEST(test_a_signature_open_with_no_store_is_not_sent);
-    RUN_TEST(test_a_signature_open_answered_short_is_refused_and_drained);
+    RUN_TEST(test_a_signature_open_answered_short_is_refused_unread);
     RUN_TEST(test_a_signature_open_answered_as_a_key_management_open_is_refused);
     RUN_TEST(test_a_signature_open_never_answered_times_out);
     RUN_TEST(test_a_good_signature_close_sends_the_handle);
     RUN_TEST(test_a_signature_close_on_a_closed_handle_is_a_handle_error);
-    RUN_TEST(test_a_signature_close_answered_long_is_refused_and_drained);
+    RUN_TEST(test_a_signature_close_answered_long_is_refused_unread);
     RUN_TEST(test_a_signature_close_answered_as_a_key_management_close_is_refused);
     RUN_TEST(test_a_signature_close_never_answered_times_out);
     RUN_TEST(test_a_good_sign_returns_r_and_s_in_the_callers_buffer);
@@ -3118,7 +3120,7 @@ int main(void)
     RUN_TEST(test_a_sign_with_a_key_other_than_p256_is_not_sent);
     RUN_TEST(test_a_sign_into_a_buffer_too_small_is_not_sent);
     RUN_TEST(test_a_sign_with_another_scheme_is_not_sent);
-    RUN_TEST(test_a_sign_answered_short_is_refused_and_drained);
+    RUN_TEST(test_a_sign_answered_short_is_refused_unread);
     RUN_TEST(test_a_sign_answered_as_a_key_generate_is_refused);
     RUN_TEST(test_a_sign_never_answered_times_out);
     RUN_TEST(test_the_handles_flow_session_to_a_signature_and_back);
@@ -3129,7 +3131,7 @@ int main(void)
     RUN_TEST(test_an_export_of_a_key_type_other_than_nist_is_not_sent);
     RUN_TEST(test_an_export_of_a_key_other_than_p256_is_not_sent);
     RUN_TEST(test_an_export_into_a_buffer_too_small_is_not_sent);
-    RUN_TEST(test_an_export_answered_short_is_refused_and_drained);
+    RUN_TEST(test_an_export_answered_short_is_refused_unread);
     RUN_TEST(test_an_export_answered_as_a_key_generate_is_refused);
     RUN_TEST(test_an_export_never_answered_times_out);
     RUN_TEST(test_a_good_verification_open_returns_the_handle);
@@ -3140,10 +3142,10 @@ int main(void)
     RUN_TEST(test_a_good_verification_close_sends_the_handle);
     RUN_TEST(test_a_verification_close_on_a_closed_handle_is_a_handle_error);
     RUN_TEST(test_a_verification_close_never_answered_times_out);
-    RUN_TEST(test_a_verification_open_answered_short_is_refused_and_drained);
+    RUN_TEST(test_a_verification_open_answered_short_is_refused_unread);
     RUN_TEST(test_a_verification_open_answered_as_a_signature_open_is_refused);
     RUN_TEST(test_a_verification_open_never_answered_times_out);
-    RUN_TEST(test_a_verification_close_answered_long_is_refused_and_drained);
+    RUN_TEST(test_a_verification_close_answered_long_is_refused_unread);
     RUN_TEST(test_a_verification_close_answered_as_a_signature_close_is_refused);
     RUN_TEST(test_a_good_verify_passes);
     RUN_TEST(test_a_verify_that_fails_is_a_bad_signature_not_a_transport_error);
@@ -3156,7 +3158,7 @@ int main(void)
     RUN_TEST(test_a_verify_with_a_key_other_than_p256_is_not_sent);
     RUN_TEST(test_a_verify_with_a_short_key_is_not_sent);
     RUN_TEST(test_a_verify_with_a_short_signature_is_not_sent);
-    RUN_TEST(test_a_verify_answered_short_is_refused_and_drained);
+    RUN_TEST(test_a_verify_answered_short_is_refused_unread);
     RUN_TEST(test_a_verify_answered_as_a_sign_is_refused);
     RUN_TEST(test_a_verify_never_answered_times_out);
     RUN_TEST(test_a_generated_key_signs_exports_and_verifies);
