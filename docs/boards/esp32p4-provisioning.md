@@ -1,6 +1,6 @@
 # esp32p4-poe: provisioning (bootloader, partition table, `tfw_plat`)
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 SPEC row: `esp32-p4`. Scope: `boards/esp32p4-poe/`.
 
@@ -135,6 +135,16 @@ With esptool v5.6.0 and ESP-IDF v5.5.5, from the build directory,
    esptool --chip esp32p4 --port $ESP_PORT erase-region 0x12000 0x5000
    ```
 
+   On a board still on its factory image, erase `tfw_floor` (`0x17000` to
+   `0x18FFF`) as well: factory bytes there read as two damaged copies of the
+   anti-rollback floor, and layer 0 then refuses every image. Leave it on a
+   board that already runs this firmware, because the erase puts the floor back
+   to 0 ([`../ota/user.md`](../ota/user.md#the-esp32-floor)):
+
+   ```sh
+   esptool --chip esp32p4 --port $ESP_PORT erase-region 0x17000 0x2000
+   ```
+
 3. **Write the bootloader, table, `tfw_plat` and app**, in that order, one
    command; esptool prints `Hash of data verified.` after each of the four:
 
@@ -171,7 +181,7 @@ them only by hash or by "no line differs".
 - **eFuse burns** of any kind, and no `espefuse` command but `summary`.
 - **Enabling secure boot v2 or flash encryption**: each burns eFuses,
   and so does the UDS the `hmac-p256` tier needs.
-- **`erase-flash`**: only the region in step 2 is erased.
+- **`erase-flash`**: only the regions in step 2 are erased.
 - **Owner-only steps**: the eFuse work above and any step the bench record
   leaves to the owner. Putting a board back on its factory image is the
   bench record's "Restore", not this procedure.
