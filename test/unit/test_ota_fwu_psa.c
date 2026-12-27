@@ -1,0 +1,453 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
+/*
+ * The stager over the PSA Firmware Update API (src/tz/ota_fwu_psa.c, #1692)
+ * against the fake service (test/mock/psa_fwu_fake.c), which holds the
+ * specification's state machine and the bytes written.
+ *
+ * The oracle is the command mapping of the row: BEGIN empties the component
+ * and starts it, DATA writes what lies before the tail window and nothing of
+ * the window, END writes the image's rest and nothing of the envelope, the
+ * padding or the trailer, and a session that fails leaves the component READY.
+ * The stream is composed here as the row lays it out, its trailer by
+ * tfw_boot_trailer_serialise.
+ */
+#include <stdint.h>
+#include <string.h>
+
+#include "unity.h"
+#include "tfw/boot.h"
+#include "tfw/config.h"
+#include "tfw/protocol.h"
+#include "boot_image.h"
+#include "reader.h"
+#include "writer.h"
+#include "dispatch.h"
+#include "ota_stage.h"
+#include "psa_fwu_fake.h"
+#include "../../src/tz/ota_fwu_psa.h"
+
+#define ENVELOPE_LEN 300u
+#define PAGE         256u
+/* An image whose length is off the write alignment, and whose rest at OTA_END
+ * is larger than one psa_fwu_write. */
+#define IMAGE_LEN    5003u
+#define ALIGN        (1u << PSA_FWU_LOG2_WRITE_ALIGN)
+/* A frame's bytes, off the write alignment too. */
+#define FRAME        59u
+
+/* src/core/ota_auth.c's view of the dispatcher; no command here reaches it. */
+uint8_t tfw_dispatch_last(void) { return 0u; }
+uint8_t tfw_dispatch_last_ok(void) { return 0u; }
+
+static uint8_t  stream[PSA_FWU_FAKE_MAX_SIZE];
+static uint32_t stream_len;
+
+/* [image][u16 envelope length][envelope][0xFF padding][trailer v1], a whole
+ * number of pages, for a trailer that says trailer_image_len. */
+static void compose(uint32_t image_len, uint32_t trailer_image_len)
+{
+    uint32_t           used = image_len + 2u + ENVELOPE_LEN + (uint32_t)TFW_BOOT_TRAILER_LEN;
+    tfw_boot_trailer_t tr;
+
+    stream_len = (used + PAGE - 1u) / PAGE * PAGE;
+    TEST_ASSERT_LESS_OR_EQUAL_UINT32(sizeof stream, stream_len);
+    memset(stream, 0xFF, sizeof stream);
+    for (uint32_t i = 0u; i < image_len; i++) {
+        stream[i] = (uint8_t)(i * 31u + (i >> 8));
+    }
+    stream[image_len]      = (uint8_t)(ENVELOPE_LEN & 0xFFu);
+    stream[image_len + 1u] = (uint8_t)(ENVELOPE_LEN >> 8);
+    memset(&stream[image_len + 2u], 0xE5, ENVELOPE_LEN);
+    memset(&tr, 0, sizeof tr);
+    tr.image_version = 7u;
+    tr.image_len     = trailer_image_len;
+    tr.board_id      = 1u;
+    tfw_boot_trailer_serialise(&tr, &stream[stream_len - (uint32_t)TFW_BOOT_TRAILER_LEN]);
+}
+
+static uint8_t      reply[8];
+static tfw_writer_t reply_w;
+
+static tfw_status_t run(tfw_status_t (*cmd)(tfw_reader_t *, tfw_writer_t *),
+                        const uint8_t *req, uint8_t len)
+{
+    tfw_reader_t r;
+
+    tfw_reader_init(&r, req, len);
+    tfw_writer_init(&reply_w, reply, (uint8_t)sizeof reply);
+    return cmd(&r, &reply_w);
+}
+
+static void put_u32(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static tfw_status_t begin(uint32_t len)
+{
+    uint8_t req[4];
+
+    put_u32(req, len);
+    return run(tfw_stage_cmd_begin, req, (uint8_t)sizeof req);
+}
+
+static tfw_status_t data(uint32_t off, uint32_t from, uint8_t n)
+{
+    uint8_t req[4u + FRAME];
+
+    put_u32(req, off);
+    memcpy(&req[4], &stream[from], n);
+    return run(tfw_stage_cmd_data, req, (uint8_t)(4u + n));
+}
+
+static tfw_status_t end(void)
+{
+    return run(tfw_stage_cmd_end, NULL, 0u);
+}
+
+/* The stream's bytes from..to, in frames. */
+static void send(uint32_t from, uint32_t to)
+{
+    while (from < to) {
+        uint8_t n = (uint8_t)(to - from < FRAME ? to - from : FRAME);
+
+        TEST_ASSERT_EQUAL_HEX8(TFW_OK, data(from, from, n));
+        from += n;
+    }
+}
+
+static void assert_status(uint8_t state, uint32_t received)
+{
+    uint8_t want[5];
+
+    want[0] = state;
+    put_u32(&want[1], received);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, run(tfw_stage_cmd_status, NULL, 0u));
+    TEST_ASSERT_EQUAL_UINT8(sizeof want, tfw_writer_len(&reply_w));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, reply, sizeof want);
+}
+
+/* The service holds the first len bytes of the stream, and no more. */
+static void assert_staged(uint32_t len)
+{
+    size_t         got;
+    const uint8_t *p = psa_fwu_fake_staged(&got);
+
+    TEST_ASSERT_EQUAL_UINT32(len, got);
+    if (len != 0u) {
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(stream, p, len);
+    }
+}
+
+/* The session failed with st, and its candidate is gone. */
+static void assert_failed(tfw_status_t st, tfw_status_t got)
+{
+    TEST_ASSERT_EQUAL_HEX8(st, got);
+    TEST_ASSERT_EQUAL_UINT8(TFW_OK, run(tfw_stage_cmd_status, NULL, 0u));
+    TEST_ASSERT_EQUAL_UINT8(TFW_STAGE_FAILED, reply[0]);
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_READY, psa_fwu_fake_state());
+    assert_staged(0u);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, data(0u, 0u, 1u));
+}
+
+/* A new boot over an empty component, and the whole stream of an image. */
+static void fresh(void)
+{
+    psa_fwu_fake_reset();
+    tfw_stage_init();
+    compose(IMAGE_LEN, IMAGE_LEN);
+}
+
+static void upload(void)
+{
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    send(0u, stream_len);
+}
+
+/* Where the window of the composed stream starts: the last aligned offset
+ * that leaves at least the window behind it. */
+static uint32_t window(void)
+{
+    return (stream_len - TFW_FWU_TAIL_MAX) / ALIGN * ALIGN;
+}
+
+void setUp(void) { fresh(); }
+void tearDown(void) {}
+
+static void test_begin_starts_the_component(void)
+{
+    static const uint8_t busy[] = { PSA_FWU_STAGED, PSA_FWU_TRIAL, PSA_FWU_REJECTED };
+
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_WRITING, psa_fwu_fake_state());
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_START));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_CANCEL));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_CLEAN));
+    assert_status(TFW_STAGE_RECEIVING, 0u);
+
+    for (size_t i = 0u; i < sizeof busy; i++) {
+        fresh();
+        psa_fwu_fake_set_state(busy[i]);
+        TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, begin(stream_len));
+        TEST_ASSERT_EQUAL_UINT8(busy[i], psa_fwu_fake_state());
+        TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_START));
+        assert_status(TFW_STAGE_IDLE, 0u);
+    }
+}
+
+static void test_begin_refuses_a_length_out_of_range(void)
+{
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, begin(0u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, begin(TFW_BOOT_TRAILER_LEN));
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, begin(PSA_FWU_FAKE_MAX_SIZE + 1u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, begin(UINT32_MAX));
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_START));
+    assert_status(TFW_STAGE_IDLE, 0u);
+
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(TFW_BOOT_TRAILER_LEN + 1u));
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(PSA_FWU_FAKE_MAX_SIZE));
+
+    /* A refused length leaves the upload under way. */
+    send(0u, FRAME);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, begin(0u));
+    assert_status(TFW_STAGE_RECEIVING, FRAME);
+}
+
+static void test_begin_drops_a_left_over_candidate(void)
+{
+    static const uint8_t left[] = { PSA_FWU_WRITING, PSA_FWU_CANDIDATE };
+    static const uint8_t over[] = { PSA_FWU_FAILED, PSA_FWU_UPDATED };
+
+    /* At boot nothing is held for it, so it goes before any command. */
+    for (size_t i = 0u; i < sizeof left; i++) {
+        fresh();
+        psa_fwu_fake_set_state(left[i]);
+        tfw_stage_init();
+        TEST_ASSERT_EQUAL_UINT8(PSA_FWU_READY, psa_fwu_fake_state());
+        assert_status(TFW_STAGE_IDLE, 0u);
+    }
+    /* A finished update's state stays readable at boot; BEGIN cleans it. */
+    for (size_t i = 0u; i < sizeof over; i++) {
+        fresh();
+        psa_fwu_fake_set_state(over[i]);
+        tfw_stage_init();
+        TEST_ASSERT_EQUAL_UINT8(over[i], psa_fwu_fake_state());
+        TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+        TEST_ASSERT_EQUAL_UINT8(PSA_FWU_WRITING, psa_fwu_fake_state());
+        TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_CANCEL));
+    }
+    /* This session's own: ended, then half sent. */
+    fresh();
+    upload();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    assert_staged(0u);
+    send(0u, stream_len / 2u);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    TEST_ASSERT_EQUAL_UINT(2u, psa_fwu_fake_calls(PSA_FWU_FAKE_CANCEL));
+    TEST_ASSERT_EQUAL_UINT(2u, psa_fwu_fake_calls(PSA_FWU_FAKE_CLEAN));
+    assert_staged(0u);
+    assert_status(TFW_STAGE_RECEIVING, 0u);
+    /* The new session's stream is whole. */
+    send(0u, stream_len);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    assert_staged(IMAGE_LEN);
+}
+
+static void test_begin_budget_per_boot(void)
+{
+    for (unsigned i = 0u; i < TFW_OTA_BEGIN_BUDGET; i++) {
+        TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    }
+    send(0u, FRAME);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BAD_STATE, begin(stream_len));
+    TEST_ASSERT_EQUAL_UINT(TFW_OTA_BEGIN_BUDGET, psa_fwu_fake_calls(PSA_FWU_FAKE_START));
+    /* The upload under way goes on. */
+    send(FRAME, stream_len);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+
+    tfw_stage_init();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+}
+
+static void test_data_is_written_in_order_and_the_tail_is_held(void)
+{
+    const uint32_t at = window();
+
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    /* Whole blocks go to the service as they arrive; the rest waits. */
+    send(0u, FRAME);
+    assert_staged(FRAME / ALIGN * ALIGN);
+    send(FRAME, 2u * FRAME);
+    assert_staged(2u * FRAME / ALIGN * ALIGN);
+    send(2u * FRAME, stream_len);
+    assert_staged(at);
+    TEST_ASSERT_GREATER_THAN_UINT32(at, IMAGE_LEN);
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_FINISH));
+    assert_status(TFW_STAGE_RECEIVING, stream_len);
+
+    /* A stream no longer than the window is held whole. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(TFW_FWU_TAIL_MAX));
+    send(0u, TFW_FWU_TAIL_MAX);
+    assert_staged(0u);
+    /* One a block longer has that block written. */
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(TFW_FWU_TAIL_MAX + ALIGN));
+    send(0u, TFW_FWU_TAIL_MAX + ALIGN);
+    assert_staged(ALIGN);
+}
+
+static void test_data_out_of_order_is_refused(void)
+{
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, data(0u, 0u, FRAME));
+
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    send(0u, FRAME);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, data(0u, 0u, FRAME));
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, data(FRAME + 1u, FRAME + 1u, FRAME));
+    assert_status(TFW_STAGE_RECEIVING, FRAME);
+
+    /* Past the length BEGIN gave; the session goes on after each refusal. */
+    send(FRAME, stream_len - 1u);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_RANGE, data(stream_len - 1u, 0u, 2u));
+    send(stream_len - 1u, stream_len);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    assert_staged(IMAGE_LEN);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, data(stream_len, 0u, 1u));
+}
+
+static void test_end_writes_the_image_part_of_the_tail_and_finishes(void)
+{
+    unsigned before;
+
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, end());
+
+    upload();
+    before = psa_fwu_fake_calls(PSA_FWU_FAKE_WRITE);
+    TEST_ASSERT_GREATER_THAN_UINT32(PSA_FWU_MAX_WRITE_SIZE, IMAGE_LEN - window());
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    TEST_ASSERT_EQUAL_UINT(before + 2u, psa_fwu_fake_calls(PSA_FWU_FAKE_WRITE));
+    assert_staged(IMAGE_LEN);
+    TEST_ASSERT_EQUAL_UINT8(PSA_FWU_CANDIDATE, psa_fwu_fake_state());
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_INSTALL));
+    assert_status(TFW_STAGE_COMPLETE, stream_len);
+    TEST_ASSERT_EQUAL_HEX8(TFW_ERR_BUSY, end());
+
+    /* An image held whole. */
+    fresh();
+    compose(700u, 700u);
+    upload();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    assert_staged(700u);
+
+    /* An image that ends where the window starts, and one that ends before it:
+     * its envelope is with the service already. */
+    fresh();
+    compose(IMAGE_LEN, window());
+    upload();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    assert_staged(window());
+    fresh();
+    compose(IMAGE_LEN, window() - 1u);
+    upload();
+    assert_failed(TFW_ERR_RANGE, end());
+
+    /* An image up to the trailer, and one that runs into it. */
+    fresh();
+    compose(IMAGE_LEN, stream_len - TFW_BOOT_TRAILER_LEN);
+    upload();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    fresh();
+    compose(IMAGE_LEN, stream_len - TFW_BOOT_TRAILER_LEN + 1u);
+    upload();
+    assert_failed(TFW_ERR_RANGE, end());
+
+    /* A stream that does not end in a trailer, and one not all here. */
+    fresh();
+    stream[stream_len - TFW_BOOT_TRAILER_LEN] ^= 1u;
+    upload();
+    assert_failed(TFW_ERR_UNSUPPORTED, end());
+    fresh();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    send(0u, stream_len - 1u);
+    assert_failed(TFW_ERR_FRAMING, end());
+}
+
+static void test_status_reports_state_and_received(void)
+{
+    unsigned queries;
+
+    assert_status(TFW_STAGE_IDLE, 0u);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    assert_status(TFW_STAGE_RECEIVING, 0u);
+    send(0u, 1000u);
+    assert_status(TFW_STAGE_RECEIVING, 1000u);
+    send(1000u, stream_len);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    queries = psa_fwu_fake_calls(PSA_FWU_FAKE_QUERY);
+    assert_status(TFW_STAGE_COMPLETE, stream_len);
+    TEST_ASSERT_EQUAL_UINT(queries, psa_fwu_fake_calls(PSA_FWU_FAKE_QUERY));
+    tfw_stage_init();
+    assert_status(TFW_STAGE_IDLE, 0u);
+}
+
+static void test_a_service_error_fails_the_stage_and_drops_the_candidate(void)
+{
+    /* BEGIN: each call it makes. */
+    psa_fwu_fake_fail(PSA_FWU_FAKE_QUERY, PSA_ERROR_STORAGE_FAILURE);
+    assert_failed(TFW_ERR_INTERNAL, begin(stream_len));
+    psa_fwu_fake_fail(PSA_FWU_FAKE_START, PSA_ERROR_BAD_STATE);
+    assert_failed(TFW_ERR_BAD_STATE, begin(stream_len));
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    psa_fwu_fake_fail(PSA_FWU_FAKE_CANCEL, PSA_ERROR_STORAGE_FAILURE);
+    assert_failed(TFW_ERR_INTERNAL, begin(stream_len));
+
+    /* A clean that fails is not followed by a start; the retry cleans. */
+    fresh();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    psa_fwu_fake_fail(PSA_FWU_FAKE_CLEAN, PSA_ERROR_STORAGE_FAILURE);
+    assert_failed(TFW_ERR_INTERNAL, begin(stream_len));
+    TEST_ASSERT_EQUAL_UINT(1u, psa_fwu_fake_calls(PSA_FWU_FAKE_START));
+
+    /* DATA: the write leaves the component WRITING, or FAILED. */
+    fresh();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    psa_fwu_fake_fail(PSA_FWU_FAKE_WRITE, PSA_ERROR_STORAGE_FAILURE);
+    assert_failed(TFW_ERR_INTERNAL, data(0u, 0u, FRAME));
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, begin(stream_len));
+    psa_fwu_fake_fail(PSA_FWU_FAKE_WRITE, PSA_ERROR_INVALID_SIGNATURE);
+    assert_failed(TFW_ERR_CRYPTO, data(0u, 0u, FRAME));
+
+    /* END: the first piece, so no second one follows, and the finish. */
+    fresh();
+    upload();
+    psa_fwu_fake_fail(PSA_FWU_FAKE_WRITE, PSA_ERROR_STORAGE_FAILURE);
+    assert_failed(TFW_ERR_INTERNAL, end());
+    TEST_ASSERT_EQUAL_UINT(0u, psa_fwu_fake_calls(PSA_FWU_FAKE_FINISH));
+    upload();
+    psa_fwu_fake_fail(PSA_FWU_FAKE_FINISH, PSA_ERROR_INVALID_SIGNATURE);
+    assert_failed(TFW_ERR_CRYPTO, end());
+
+    /* The next session is whole. */
+    upload();
+    TEST_ASSERT_EQUAL_HEX8(TFW_OK, end());
+    assert_staged(IMAGE_LEN);
+}
+
+int main(void)
+{
+    UNITY_BEGIN();
+    RUN_TEST(test_begin_starts_the_component);
+    RUN_TEST(test_begin_refuses_a_length_out_of_range);
+    RUN_TEST(test_begin_drops_a_left_over_candidate);
+    RUN_TEST(test_begin_budget_per_boot);
+    RUN_TEST(test_data_is_written_in_order_and_the_tail_is_held);
+    RUN_TEST(test_data_out_of_order_is_refused);
+    RUN_TEST(test_end_writes_the_image_part_of_the_tail_and_finishes);
+    RUN_TEST(test_status_reports_state_and_received);
+    RUN_TEST(test_a_service_error_fails_the_stage_and_drops_the_candidate);
+    return UNITY_END();
+}

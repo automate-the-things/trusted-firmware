@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
+/*
+ * The stager's entry points (src/core/ota_stage.h) over the PSA Firmware
+ * Update API, for a board whose secure side is TF-M: src/tz/ota_fwu_psa.c
+ * defines them in place of src/core/ota_stage.c. This header holds the size of
+ * what the adapter keeps in RAM.
+ *
+ * The update stream is
+ *
+ *   [MCUboot-signed image][u16 envelope length][SUIT envelope][padding][trailer v1]
+ *
+ * and only the image reaches the service. Where the image ends is in the
+ * trailer, the last bytes to arrive, so the end of the stream is held until
+ * then.
+ */
+#ifndef TFW_OTA_FWU_PSA_H
+#define TFW_OTA_FWU_PSA_H
+
+#include "tfw/boot.h"
+#include "tfw/config.h"
+#include "../core/suit.h"
+
+/* The most of MCUboot's TLV area, at the end of the image, that is held. */
+#define TFW_FWU_TLV_MAX 1024u
+
+/* The tail window: all that can follow the image (the envelope with its length
+ * field, less than a page of padding, the trailer) and the image's TLV area. */
+#define TFW_FWU_TAIL_MAX \
+    (TFW_FWU_TLV_MAX + 2u + TFW_SUIT_ENVELOPE_MAX + TFW_OTA_PAGE_MAX + TFW_BOOT_TRAILER_LEN)
+
+#endif /* TFW_OTA_FWU_PSA_H */
