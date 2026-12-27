@@ -46,9 +46,8 @@ err := goxkms.AutoInitialize(&goxkms.AutoConfig{
 })
 ```
 
-The `init` registers both `tfw` and `avr` and panics if either name is already
-registered. `RegisterAVRBackend` and `RegisterAVRLegacyBackend` are exported, but
-`init` has already called them; a second call returns an error satisfying `errors.Is(err, types.ErrBackendTypeRegistered)`. A value of the wrong
+The `init` registers `tfw` and panics if the name is already registered.
+`RegisterAVRBackend` is exported, but `init` has already called it; a second call returns an error satisfying `errors.Is(err, types.ErrBackendTypeRegistered)`. A value of the wrong
 type under either key fails with `ErrInvalidFactoryConfig`, and a missing device
 with `ErrNilDevice`.
 
@@ -196,11 +195,10 @@ than the SDK's own 10-second default.
 The backend's type, and its keys' store type, is `"tfw"` (`avr.BackendType`,
 re-exported as `xkms.AVRBackendType`), the name this adapter registers with
 go-xkms. go-xkms has no type of its own for this device: consumers name
-the registered `tfw`, and a Key ID reads `tfw:...`. The adapter also registers
-`"avr"` (`avr.LegacyBackendType`, `xkms.AVRLegacyBackendType`, built by
-`avr.NewLegacyKeyProvider`), so a configuration naming `BackendConfigs["avr"]`
-and a stored Key ID beginning `avr:` still resolve: that backend reports `avr` as
-its type and its key's store type.
+the registered `tfw`, and a Key ID reads `tfw:...`. The adapter registers no other
+name. `avr` in the names of this module is the device family, not a backend type:
+go-xkms refuses a configuration naming `BackendConfigs["avr"]` with
+`ErrFeatureNotCompiled` and a Key ID beginning `avr:` with `ErrInvalidBackendType`.
 
 ## Other exported names of `xkms/avr`
 
@@ -215,7 +213,7 @@ its type and its key's store type.
 | `FormatDICE` | the attestation format `AttestKey` produces |
 | `DefaultRequestTimeout` | 30 s, the bound on one command |
 | `Config.Validate()` | checks a configuration and fills in its defaults |
-| `Backend.Type()` | the name the backend was constructed under, `tfw` or `avr` |
+| `Backend.Type()` | `BackendType`, `"tfw"` |
 | `Backend.Capabilities()` | go-xkms capabilities, from what the device reported |
 | `Backend.Caps()` | the device's CAPS reply, read at construction |
 | `Backend.Identity(ctx)` | the element's serial, revision and zone locks, as an `*Identity` |

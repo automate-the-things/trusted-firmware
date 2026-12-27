@@ -7,7 +7,7 @@ No CLI surface. The backend is reachable only through the Go API: it is
 constructed around a link the caller has already opened, and `xkmsctl` has no
 verb that opens a serial port.
 
-The backend registers with go-xkms as types `tfw` and `avr` when a program
+The backend registers with go-xkms as type `tfw` when a program
 imports package `xkms` (see [`api.md`](api.md)), and go-xkms never imports this module, so
 `xkmsctl backends list` will not show it. Whether a daemon links the module is
 that daemon's decision: no configuration in this repository says which port a
