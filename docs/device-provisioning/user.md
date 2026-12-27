@@ -78,6 +78,10 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    `AUTH_CHALLENGE`/`AUTH_RESPONSE` session —
    omit it on a build without that session (soft tier, `CRYPTO=none`, the ATmega328P), where nothing ever reads
    the field. See [`cli.md`](cli.md).
+   On the ESP32-P4 the key also needs a tag made on the part: bake it with
+   `make esp32-build ... OPERATOR_PUBKEY=<hex>`, start the `PROVISION=1` image
+   once, then flash the production image
+   ([the board's steps](../boards/esp32p4-provisioning.md#the-operator-key)).
 
    An Ethernet board (`ETH=1`) also needs its network block at `0x140`
    (`TFW_NETCFG_ADDR`), right after tfw-boot's reserved EEPROM. `--bake-netblock` encodes it with the SDK's
