@@ -366,7 +366,9 @@ class PreflightRunsOn(unittest.TestCase):
         # takes the v1.63 expression: bigdisk for a push to main and a
         # same-repository pull request, the main-only label on a push to main
         # when both main labels are set. A fork, a merge_group run and every
-        # other event stay hosted.
+        # other event stay hosted. v1.66 (handbook issue 172, owner item 393 a):
+        # a merge_group run takes bigdisk like a same-repository pull request,
+        # and a push to main with both main labels set takes ubuntu-latest.
         ns = {}
         exec(policy_script().split("\nfiles = sorted(", 1)[0], ns)
         jobs = load(CI)["jobs"]
@@ -386,12 +388,15 @@ class PreflightRunsOn(unittest.TestCase):
         for event, ref, head, want in (("push", "refs/heads/main", "", dells),
                                        ("pull_request", "refs/pull/1/merge", "o/r", dells),
                                        ("pull_request", "refs/pull/1/merge", "fork/r", hosted),
-                                       ("merge_group", "refs/heads/gh-readonly-queue/main/x", "", hosted),
+                                       ("merge_group", "refs/heads/gh-readonly-queue/main/x", "", dells),
                                        ("schedule", "refs/heads/main", "", hosted),
                                        ("push", "refs/heads/feature", "", hosted)):
             with self.subTest(sel="bal-unset", event=event, ref=ref, head=head):
                 self.assertEqual(ns["runs_on_labels"](ro, event, ref, head, "bal-unset"), want)
-        self.assertEqual(ns["runs_on_labels"](ro, "push", "refs/heads/main", "", "bal-main"), main_only)
+        # v1.66 (handbook issue 172): with both main labels set, preflight on a push
+        # to main takes ubuntu-latest and never reads the label value.
+        self.assertEqual(ns["runs_on_labels"](ro, "push", "refs/heads/main", "", "bal-main"), hosted)
+        self.assertNotEqual(main_only, hosted)
         with open(CI, encoding="utf-8") as f:
             text = f.read()
         code = [l for l in text.splitlines() if not l.lstrip().startswith("#")]
@@ -406,10 +411,10 @@ class PreflightRunsOn(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("reads CI_RUNNER_POOL in its runs-on", r.stdout)
 
-    def test_header_names_v1_65(self):
+    def test_header_names_v1_66(self):
         with open(CI, encoding="utf-8") as f:
             self.assertEqual(f.readline(),
-                             "# ci-template: v1.65 preflight balanced pool + v1.64 merge_group + hosted default on"
+                             "# ci-template: v1.66 preflight known runner + merge_group balanced + v1.65 preflight balanced pool + v1.64 merge_group + hosted default on"
                              " v1.63 main-only runner label + v1.62 pool overflow + v1.61 main-push group on v1.60 (customized)\n")
 
     def test_merge_group_trigger_and_gate(self):
@@ -837,8 +842,8 @@ class BalancedPool(unittest.TestCase):
             with self.subTest(event=event, ref=ref):
                 out, outputs, calls = self.balance(win, event=event, head="o/r", ref=ref)
                 self.assertEqual(outputs, HOSTED_OUT, out)
-                self.assertIn(f"::notice::runner selection: event {event} on {ref} is not a push to main "
-                              "or a pull request, which the self-hosted runners refuse", out)
+                self.assertIn(f"::notice::runner selection: event {event} on {ref} is not a push to main, "
+                              "a pull request or a merge queue run, which the self-hosted runners refuse", out)
                 self.assertEqual(calls, [])
 
     def test_quiet_schedule_run_stays_hosted(self):
