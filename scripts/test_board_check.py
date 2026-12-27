@@ -363,6 +363,41 @@ class TestHwmodelBoard(FixtureTree):
             "docs/boards/board-id-registry.md: range 0xC0-0xDF (spare) is not a Family() case in sdk/go/boardid.go")
 
 
+class TestBootLayer(FixtureTree):
+    """A board names "boot" as an evidence layer only where the hand-off block
+    has a field for the boot stage's hash."""
+
+    HEADER = "boards/alpha/board_profile.h"
+    LAYER = "#define TFW_UCCS_V3_LAYER_BOOT 1\n"
+    REFUSED = "boards/alpha: %s names a \"boot\" layer, but include/tfw/boot.h has no TFW_BOOT_HO_BOOT_MEASUREMENT"
+
+    def add(self, rel, text):
+        with open(self.path(rel), "a", encoding="utf-8") as f:
+            f.write("\n" + text)
+
+    def test_no_board_names_boot_without_a_hand_over(self):
+        self.write("include/tfw/boot.h", "#define TFW_BOOT_HO_MEASUREMENT 40u\n")
+        self.add(self.HEADER, self.LAYER)
+        self.assertFails(self.REFUSED % "board_profile.h")
+
+    def test_the_makefile_profile_is_held_to_it_too(self):
+        for line in ("UCCS_V3_LAYERS := fw boot\n", "UCCS_V3_LAYERS := fw \\\n  boot\n",
+                     "CPPFLAGS += -DTFW_UCCS_V3_LAYER_BOOT=1\n"):
+            with self.subTest(line=line):
+                self.write("boards/alpha/profile.mk", ALPHA_MK + "\n" + line)
+                self.assertFails(self.REFUSED % "profile.mk")
+
+    def test_a_hand_over_field_allows_it(self):
+        self.write("include/tfw/boot.h", "#define TFW_BOOT_HO_BOOT_MEASUREMENT 112u\n")
+        self.add(self.HEADER, self.LAYER)
+        self.assertEqual([], bc.check(self.root))
+
+    def test_a_comment_or_another_layer_is_not_a_boot_layer(self):
+        self.add(self.HEADER, "/* TFW_UCCS_V3_LAYER_BOOT */\n#define TFW_UCCS_V3_LAYER_APP 1\n")
+        self.add("boards/alpha/profile.mk", "# UCCS_V3_LAYERS := fw boot\nUCCS_V3_LAYERS := fw app\n")
+        self.assertEqual([], bc.check(self.root))
+
+
 class TestBudgets(FixtureTree):
     def test_budget_over_total_fails(self):
         self.edit("boards/alpha/profile.mk", "RAM_BUDGET     := 1024", "RAM_BUDGET := 4096")
