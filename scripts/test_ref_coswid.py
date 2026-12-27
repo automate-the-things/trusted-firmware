@@ -394,6 +394,16 @@ class Reference(unittest.TestCase):
         self.assertNotIn("_APP_F_", header)
         both = ref_coswid.layout_header("v" * 60, False, both_sets=True)
         self.assertIn("#define TFW_ALIAS_V3_APP_F_EXTS_TAG 2", both)
+        # The security-event record's digest: 43 bytes more, and the longest
+        # set still fits the template's two copy steps (510).
+        forms, lens = ref_coswid.der_forms(5, False, has_hsm=True)
+        self.assertEqual((213, (1, 1, 1, 1, 2, 2)),
+                         (lens["CLAIMS"], tuple(forms[k] for k in ref_coswid.DER_HEADS)))
+        forms, lens = ref_coswid.der_forms(5, True, has_hsm=True)
+        self.assertEqual((258, {2}), (lens["CLAIMS"], set(forms.values())))
+        self.assertEqual(510, ref_coswid.der_forms(255, True, has_hsm=True)[1]["CLAIMS"])
+        self.assertIn("#define TFW_ALIAS_V3_APP_HSM_F_CLAIMS 2",
+                      ref_coswid.layout_header(VERSION, True, has_hsm=True))
 
     def test_the_layout_header_never_carries_the_tag_id(self):
         # Review #1645 decision (a): alias.c, csr.c and dispatch.c take the
