@@ -36,7 +36,7 @@
 /* The SPI settings of the host's transfers, in one byte with the "on" bit. */
 #define SPI_ON 0x80u
 #define SPI_SETTINGS(mode, clkdiv, lsb_first) \
-    ((uint8_t)(SPI_ON | (mode) | ((clkdiv) << 2) | ((lsb_first) << 4)))
+    ((uint8_t)(SPI_ON | (mode) | ((unsigned)(clkdiv) << 2) | ((unsigned)(lsb_first) << 4)))
 #define SPI_DEFAULTS SPI_SETTINGS(TFW_SPI_DEFAULT_MODE, TFW_SPI_DEFAULT_CLKDIV, \
                                   TFW_SPI_DEFAULT_LSB_FIRST)
 
