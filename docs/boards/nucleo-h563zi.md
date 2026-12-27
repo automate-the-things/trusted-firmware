@@ -1,6 +1,6 @@
 # NUCLEO-H563ZI
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > SPEC rows `stm32h5` and `cortex-m`; `boards/nucleo-h563zi/` and
 > `src/hal/cortex-m/stm32h5/soc_console.h`, built and host-tested, not run on

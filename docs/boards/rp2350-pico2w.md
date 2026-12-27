@@ -1,6 +1,6 @@
 # Raspberry Pi Pico 2 W (RP2350)
 
-> **Status: REFERENCE** · Last verified: 2026-12-26
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > SPEC rows `rp2350` and `cortex-m`; the board's port, `boards/rp2350-pico2w/`.
 > A profile of a board on the bench. The port's application is built in CI and
@@ -239,9 +239,9 @@ signed set, with both, and checks it; `make bench-flash` does not write this
 board yet: that is the first bench run (slice 3). Steps:
 [`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first).
 
-Not built: any transport for enrolment, and any OTP or secure-boot use. OTP
-and secure boot stay out of every lane until the owner rules (the ADR's open
-question 1).
+Not built: any transport for enrolment, and any OTP or secure-boot use. OTP and
+secure boot wait for the owner's decision (the ADR's open question 1): an OTP
+write cannot be undone.
 
 ### The application's EEPROM
 
@@ -251,7 +251,7 @@ keep the AVR's map (`TFW_EEPROM_SIZE`, `0x1140` bytes) over flash
 
 | EEPROM address | Where | Write |
 |---|---|---|
-| `0x0000`-`0x013F` (`TFW_BOOT_EE_LEN`) | tfw-boot's span, read from the platform block at `0x103FF000` | refused (`TFW_ERR_RANGE`), except the 75-byte confirm request at `TFW_BOOT_CONFIRM_ADDR` |
+| `0x0000`-`0x013F` (`TFW_BOOT_EE_LEN`) | tfw-boot's span, read from the platform block at `0x103FF000` | refused (`EEPROM_WRITE` answers `TFW_ERR_PROTECTED_REGION`; the HAL under it, `TFW_ERR_RANGE`), except the 75-byte confirm request at `TFW_BOOT_CONFIRM_ADDR` |
 | `0x0140`-`0x113F` | the user sector, `0x103FE000`-`0x103FEFFF` (`TFW_CM_USER_EE_BASE`), the 4 KiB directly below the platform block | a read-modify-write of the whole sector through tfw-boot's `rp_flash.c`, then read back; a mismatch is `TFW_ERR_INTERNAL` |
 
 No EEPROM address reaches the platform sector: the user span is held inside

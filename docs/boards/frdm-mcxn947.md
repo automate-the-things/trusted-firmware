@@ -1,6 +1,6 @@
 # FRDM-MCXN947
 
-> **Status: REFERENCE** · Last verified: 2026-12-24
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > SPEC row `mcxn947`; `boards/frdm-mcxn947/`, `src/hal/cortex-m/mcxn94x/` and
 > `boot/hal/cortex-m/mcxn94x/`. The board as data and the SoC half of the generic Cortex-M port
@@ -239,7 +239,7 @@ picks over the generic `src/hal/cortex-m/hal_eeprom.c`, keeps the AVR's map:
 
 | Address | Backing | Write |
 |---|---|---|
-| below `TFW_BOOT_EE_LEN` (`0x140`) | the platform window, `TFW_CM_PLATFORM_BASE` | refused (`TFW_ERR_RANGE`), but OTA_CONFIRM's request, a read-modify-write of the platform sector |
+| below `TFW_BOOT_EE_LEN` (`0x140`) | the platform window, `TFW_CM_PLATFORM_BASE` | refused (`EEPROM_WRITE` answers `TFW_ERR_PROTECTED_REGION`; the HAL under it, `TFW_ERR_RANGE`), but OTA_CONFIRM's request, a read-modify-write of the platform sector |
 | `TFW_BOOT_EE_LEN` to 1023 | the user sector, `TFW_CM_USER_EE_BASE`, from its own zero | read-modify-write of the sector |
 
 The user sector is the 8 KiB sector directly below the platform block's
