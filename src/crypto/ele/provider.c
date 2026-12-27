@@ -175,13 +175,14 @@ tfw_status_t tfw_crypto_init(void)
 
 tfw_crypto_tier_t tfw_crypto_tier(void)
 {
-    /* The enclave tier (#1440 slice 6): the board's CRYPTO=ele row links this provider. */
-    return TFW_CRYPTO_SOC_ENCLAVE;
+    /* None until init has brought the enclave up, as the element providers
+     * report an element that did not answer: CAPS names no key there is not. */
+    return g_ele.up ? TFW_CRYPTO_SOC_ENCLAVE : TFW_CRYPTO_NONE;
 }
 
 uint16_t tfw_crypto_algorithms(void)
 {
-    return TFW_ALGBIT_ECDSA_P256_SHA256;
+    return g_ele.up ? TFW_ALGBIT_ECDSA_P256_SHA256 : 0u;
 }
 
 tfw_status_t tfw_crypto_random(uint8_t *out, uint8_t len)
