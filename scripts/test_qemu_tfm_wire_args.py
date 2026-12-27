@@ -109,7 +109,7 @@ class TestTfmWireArgs(unittest.TestCase):
                                 'tail -f /dev/null > /dev/null 2>&1 &\necho $! > "$2"\n')
         self.write_stub("python3", 'case "$*" in *qmp_pty.py*) echo /dev/null ;; '
                                    f'*) exec "{sys.executable}" "$@" ;; esac\n')
-        self.write_stub("go", 'echo "$TFW_HW_BOARD $TFW_HW_APP_REFERENCE $*" '
+        self.write_stub("go", 'echo "$TFW_HW_BOARD $TFW_HW_DEVICEID $TFW_HW_APP_REFERENCE $*" '
                               f'>> "{self.path("runs")}"\n')
         got = self.run_script(*self.images(), MAKE="make", GO=self.path("go"),
                               PATH=self.dir + os.pathsep + os.environ["PATH"])
@@ -117,8 +117,12 @@ class TestTfmWireArgs(unittest.TestCase):
         self.assertIn("qemu_tfm_wire_test: enrols with ^TestTFMWire$/^enrol$\n", got.stdout)
         with open(self.path("runs")) as f:
             suite, enrol = [l for l in f.read().splitlines() if " test " in l]
+        # Both runs get the header's DeviceID key: the enrolment has no wire
+        # answer to read it from.
+        given = f"mps2-an505 {POINT.hex()} {APP_REFERENCE.hex()} test "
+        self.assertTrue(suite.startswith(given), suite)
         self.assertIn("./cmd/tfwctl", suite)
-        self.assertTrue(enrol.startswith(f"mps2-an505 {APP_REFERENCE.hex()} test "), enrol)
+        self.assertTrue(enrol.startswith(given), enrol)
         self.assertIn(" -run ^TestTFMWire$/^enrol$ ", enrol)
         self.assertTrue(enrol.endswith(" ./e2e/"), enrol)
 

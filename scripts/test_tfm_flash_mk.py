@@ -18,6 +18,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 BOARD = "stm32h573i-dk"
 PROBE = "TESTPROBE"
+DEVICEID = "c3" * 64
 FLASH_TOTAL = 2097152
 
 STUB = """#!/bin/sh
@@ -482,7 +483,7 @@ class HwTestTfmWiring(unittest.TestCase):
         return r.stdout + r.stderr
 
     def test_hw_tfm_runs_the_wire_test(self):
-        out = self.run_n(f"BOARD={BOARD}", "HW_TFM=1")
+        out = self.run_n(f"BOARD={BOARD}", "HW_TFM=1", f"DEVICEID={DEVICEID}")
         self.assertIn("TFW_HW_BOARD=stm32h573i-dk", out)
         self.assertIn("-run '^TestTFMWire$'", out)
         self.assertIn("./e2e/", out)
@@ -494,30 +495,52 @@ class HwTestTfmWiring(unittest.TestCase):
     def test_hw_tfm_forwards_the_application_reference(self):
         ref = "5a" * 32
         rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1",
-                                         f"APP_REFERENCE={ref}")
+                                         f"DEVICEID={DEVICEID}", f"APP_REFERENCE={ref}")
         self.assertEqual(rc, 0, err)
         # Both go test runs, the SDK's and the TF-M wire test, see it in the
         # environment, as the value and nothing else.
         self.assertEqual(seen, [ref, ref])
+
+    def test_hw_tfm_forwards_the_deviceid(self):
+        rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1",
+                                         f"DEVICEID={DEVICEID}", f"APP_REFERENCE={'5a' * 32}",
+                                         record="TFW_HW_DEVICEID")
+        self.assertEqual(rc, 0, err)
+        # The SDK's run checks the frame under it and the enrolment pins it: a
+        # TF-M board's DeviceID key is on no wire answer to read it from.
+        self.assertEqual(seen, [DEVICEID, DEVICEID])
+
+    def test_hw_tfm_refuses_without_a_deviceid(self):
+        rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1",
+                                         "DEVICEID=", f"APP_REFERENCE={'5a' * 32}")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("DEVICEID=<hex X||Y>", err)
+        self.assertEqual(seen, [], "the board run started without the board's DeviceID key")
+
+    def test_a_board_without_tfm_needs_no_deviceid(self):
+        rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "DEVICEID=",
+                                         record="TFW_HW_DEVICEID")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen, [""])
 
     def test_hw_tfm_refuses_a_malformed_application_reference(self):
         for ref, why in (("5a" * 31, "62 hex digits, not 64"), ("5a" * 33, "66 hex digits, not 64"),
                          ("zz" * 32, "is not hex")):
             with self.subTest(ref=ref):
                 rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}",
-                                                 "HW_TFM=1", f"APP_REFERENCE={ref}")
+                                                 "HW_TFM=1", f"DEVICEID={DEVICEID}", f"APP_REFERENCE={ref}")
                 self.assertNotEqual(rc, 0)
                 self.assertIn(why, err)
                 self.assertEqual(seen, [], "the board run started on a malformed reference")
 
 
-def run_with_fake_go(target, *args):
-    """Run make target with GO as a script recording TFW_HW_APP_REFERENCE per call: (rc, values seen, stderr)."""
+def run_with_fake_go(target, *args, record="TFW_HW_APP_REFERENCE"):
+    """Run make target with GO as a script recording the variable `record` per call: (rc, values seen, stderr)."""
     with tempfile.TemporaryDirectory() as tmp:
         seen = Path(tmp, "seen")
         seen.touch()
         fake = Path(tmp, "go")
-        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$TFW_HW_APP_REFERENCE\" >> '{seen}'\n")
+        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"${record}\" >> '{seen}'\n")
         fake.chmod(0o755)
         r = subprocess.run(["make", "-s", "--no-print-directory", target, f"GO={fake}",
                             f"HW_ENROLL_RECORDS={tmp}/records", *args],
@@ -542,7 +565,8 @@ class AppReferenceIsData(unittest.TestCase):
                 self.assertEqual(seen, [], "the board run started on a malformed reference")
 
     def test_hw_test(self):
-        self.check("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1")
+        self.check("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1",
+                   f"DEVICEID={DEVICEID}")
 
     def test_hw_enroll(self):
         self.check("hw-enroll", "DEVICE=127.0.0.1:7020")
@@ -561,7 +585,7 @@ class AppReferenceIsData(unittest.TestCase):
 
     def test_hw_tfm_refuses_without_an_application_reference(self):
         r = subprocess.run(["make", "-s", "--no-print-directory", "hw-test", "GO=true", "PORT=tcp-listen:127.0.0.1:7020",
-                            f"BOARD={BOARD}", "HW_TFM=1", "APP_REFERENCE="],
+                            f"BOARD={BOARD}", "HW_TFM=1", f"DEVICEID={DEVICEID}", "APP_REFERENCE="],
                            cwd=REPO, capture_output=True, text=True, timeout=120)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("APP_REFERENCE=<hex 32 bytes>", r.stderr)
