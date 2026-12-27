@@ -215,6 +215,30 @@ soft image runs. `scripts/test_qemu_tfm_wire_args.py` tests the script with a st
 QEMU. The image store, platform block and application region are in
 TF-M's non-secure memory under `TFM_NS=1`, as above.
 
+## Firmware update in the TF-M build
+
+The update path of the `ota` row under TF-M ([plan](../plans/1692.md)) needs
+four things of the build. `scripts/tfm-build.sh` runs
+`scripts/tfm-fwu-facts.sh` on every `stm/stm32h573i_dk` and `arm/mps2/an521`
+build. That script reads the exported `api_ns` tree
+(`cmake/spe_config.cmake` and the headers under `interface/include`), prints
+the facts, and fails the build with the missing one named. The table's middle
+column is read from TF-M v2.3.1's source; whether a build has it is the
+check's answer, in job `tfm-secure`.
+
+| Need | In TF-M's source | The check refuses |
+|---|---|---|
+| The PSA Firmware Update API 1.0 | `interface/include/psa/update.h` declares the ten calls, `psa_fwu_query` to `psa_fwu_accept`, and eight component states, `READY` 0 to `UPDATED` 7. The largest write is `TFM_CONFIG_FWU_MAX_WRITE_SIZE`: 1024 bytes on both platforms | a call, a state or the largest write missing from the installed headers |
+| The Firmware Update partition | `stm/stm32h573i_dk` turns it on. `arm/mps2/an521` does not, so `scripts/tfm-build.sh` passes the arguments that do | the partition off |
+| A strategy that can revert | `stm/stm32h573i_dk` sets `SWAP_USING_SCRATCH`. `arm/mps2/an521` has the default, `OVERWRITE_ONLY`, which cannot revert, and a scratch area in its `flash_layout.h`; `scripts/tfm-build.sh` passes `SWAP_USING_SCRATCH` | any strategy but `SWAP_USING_SCRATCH` and `SWAP_USING_MOVE` |
+| The component that is the non-secure image | With two images (`MCUBOOT_IMAGE_NUMBER`, the default) the secure image is component 0 and the non-secure image component 1, `FWU_COMPONENT_ID_NONSECURE`. With one image there is a single component, `FWU_COMPONENT_ID_FULL` | one image, or no `FWU_COMPONENT_ID_NONSECURE` |
+
+TF-M accepts the partition only with `PLATFORM_HAS_FIRMWARE_UPDATE_SUPPORT`,
+`TFM_PARTITION_PLATFORM` and `MCUBOOT_DATA_SHARING` on
+(`config/check_config.cmake`); the first and the last are among the arguments
+`arm/mps2/an521` is given. A platform `scripts/tfm-build.sh` does not name
+builds with its own settings and without the check.
+
 ## Remaining work
 
 1. **Silicon**: the SE052F (row `secure-element-se05x`),
