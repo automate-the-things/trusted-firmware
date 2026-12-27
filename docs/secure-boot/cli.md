@@ -34,8 +34,9 @@ Produces `build/<board>/boot/<config>/tfw-boot.hex`, where `<config>`
 (`BOOT_CFG`) encodes the tier, measure, signature, OTA and store choices and
 the row's suffixes, so two configurations never share objects. Runs
 `boot-size-check` as a prerequisite and fails the build — not just the size
-report — when the linked image exceeds `BOOT_BUDGET`. A failed link prints the
-core/backend breakdown automatically; see `make bootloader-budget` below.
+report — when the linked image exceeds `BOOT_BUDGET`. A failed link runs
+`make boot-core-size`, below, which prints the core's size and what it leaves
+a signature backend.
 
 ## `make bootloader-check` — build every supported configuration
 
@@ -253,6 +254,21 @@ A board with no `BOOT_EESAVE_*` in its
 profile is refused at parse time. How the application then gets onto the board
 is in [user.md](user.md).
 
+## `make boot-provision-uds` and `make lock-check` — the soft root's UDS
+
+On the `atmega2560` soft row the UDS and the image public key sit in the boot
+section, and `boot-flash` writes the image without them. `boot-provision-uds`
+takes its place: it needs `BOOT_PUBKEY`, a PEM `PUBLIC KEY`, puts that key and
+a fresh UDS in a temporary copy of `tfw-boot`, and flashes it with
+`boot-flash`'s checks. It refuses a board with no soft row, a board whose
+profile names no `LB1` and `LB2` in `BOOT_LOCK_PROGRAMMED`, and a part whose
+`LB1` or `LB2` is programmed.
+
+No target writes a lock bit. `lock-check` reads the lock byte over ISP and
+refuses the part unless every bit `BOOT_LOCK_PROGRAMMED` names is programmed;
+until then a programmer can read the UDS. The procedure is in
+[../device-provisioning/user.md](../device-provisioning/user.md).
+
 ## `make boot-test` — the host unit suite
 
 ```sh
@@ -295,8 +311,8 @@ tfwctl [--baud 9600] [--timeout 10s] <port> reset boot
 | `--boot-wait` | duration | `tfw.DefaultBootWait` (2 s) | no |
 
 Sends `TFW_CMD_RESET` with the bootloader-mode argument; the application
-acknowledges, then resets. An image with no boot section, or a 2560 image
-built for the external store, refuses it with `TFW_ERR_UNSUPPORTED`. On AVR, with `BOOTRST` programmed, the next reset always
+acknowledges, then resets. An image with no boot section, an ESP32 image, or a
+2560 image built for the external store, refuses it with `TFW_ERR_UNSUPPORTED`. On AVR, with `BOOTRST` programmed, the next reset always
 runs `tfw-boot` first — this verb does not select the bootloader over the
 application, it only causes the reset that `tfw-boot` then evaluates.
 
