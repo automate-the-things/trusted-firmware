@@ -171,6 +171,30 @@ static void on_spi_output(struct avr_irq_t *irq, uint32_t value, void *param)
     avr_raise_irq(avr_io_getirq(avr, AVR_IOCTL_SPI_GETIRQ(0), SPI_IRQ_INPUT), SPI_SLAVE_BYTE);
 }
 
+/* SS, D10, is PB2. An output takes its level from PORTB the moment DDRB makes
+ * it one, so PORTB must hold SS high by then: a low one selects whatever is
+ * wired there with no transfer under way. simavr raises the direction IRQ from
+ * the DDRB write itself, so this sees PORTB as it stands at that instruction. */
+#define R_PORTB 0x25u
+#define SS_MASK 0x04u
+
+static struct {
+    unsigned enabled;       /* times SS turned from input to output */
+    unsigned enabled_low;   /* of those, with SS low in PORTB */
+    int      output;
+} ss;
+
+static void on_portb_direction(struct avr_irq_t *irq, uint32_t value, void *param)
+{
+    int output = (value & SS_MASK) != 0u;
+    (void)irq; (void)param;
+    if (output && !ss.output) {
+        ss.enabled++;
+        if ((avr->data[R_PORTB] & SS_MASK) == 0u) { ss.enabled_low++; }
+    }
+    ss.output = output;
+}
+
 /* ------------------------------------------------------------- framing */
 
 static unsigned frame_request(uint8_t *out, uint8_t seq, uint8_t cmd,
@@ -305,6 +329,9 @@ int main(int argc, char **argv)
     avr_irq_register_notify(
         avr_io_getirq(avr, AVR_IOCTL_SPI_GETIRQ(0), SPI_IRQ_OUTPUT),
         on_spi_output, NULL);
+    avr_irq_register_notify(
+        avr_io_getirq(avr, AVR_IOCTL_IOPORT_GETIRQ('B'), IOPORT_IRQ_DIRECTION_ALL),
+        on_portb_direction, NULL);
 
     printf("simavr integration: %s\n", elf);
 
@@ -415,12 +442,15 @@ int main(int argc, char **argv)
 #define R_SPCR 0x4Cu
         check(avr->data[R_SPCR] == 0u, "SPCR is 0 until the first SPI command");
 #undef R_SPCR
+        check(ss.enabled == 0u, "SS is an input until the first SPI command");
         const uint8_t cs_and_data[3] = { 10u, 0x12u, 0x34u };  /* cs, then two bytes out */
         int ok = exchange(0x2C, TFW_CMD_SPI_XFER, cs_and_data, 3, &status, out, &outlen);
         check(ok, "SPI_XFER round-trips through the emulated SPI peripheral");
         check(ok && status == TFW_OK, "SPI_XFER returns TFW_OK");
         check(ok && outlen == 2 && out[0] == SPI_SLAVE_BYTE && out[1] == SPI_SLAVE_BYTE,
               "SPI_XFER reads back what the emulated peripheral clocked in");
+        check(ss.enabled > 0u && ss.enabled_low == 0u,
+              "SS is high in PORTB before DDRB makes it an output");
 
         /* The device must still be alive afterwards -- #16's actual failure
          * was not the one bad transfer, it was every command after it. */
