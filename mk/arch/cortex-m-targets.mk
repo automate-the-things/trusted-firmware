@@ -491,7 +491,7 @@ TFM_SET      := bl2.bin s.bin ns.bin layout.env
 TFM_LAYOUT_CMD = layout=$$(scripts/tfm-flash-layout.sh "$(TFM_PLATFORM)" "$(TFM_WORK)" $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE)) && \
   printf '%s\n' "$$layout" | scripts/tfm-layout-check.sh $(TFM_FLASH_S_BASE) $(TFM_FLASH_NS_BASE) $(FLASH_TOTAL)
 
-## tfm-layout: TF-M boards: print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure first); no board, no image
+## tfm-layout: TF-M boards: print BL2_AT, S_AT, NS_AT and BL2_SETS_OB, checked, from TFM_WORK's TF-M checkout and build (make tfm-secure-dev first, or make tfm-secure); no board, no image
 tfm-layout:
 	@if [ -z "$(TFM_PLATFORM)" ]; then \
 	   echo "$@: $(BOARD) has no TFM_PLATFORM in its profile.mk (stm32h573i-dk has)" >&2; exit 1; fi
@@ -509,7 +509,7 @@ tfm-image-set:
 	@if [ -z "$(TFM_NS_IMAGE)" ]; then \
 	   echo "$@: REFUSED. Name the non-secure firmware, signed for this build's non-secure slot: TFM_NS_IMAGE=<file>" >&2; exit 1; fi
 	@for f in $(TFM_BIN)/bl2.bin $(TFM_BIN)/tfm_s_signed.bin $(TFM_NS_IMAGE); do [ -f "$$f" ] || { \
-	   echo "$@: REFUSED. No $$f: run make tfm-secure BOARD=$(BOARD) and sign the firmware first" >&2; exit 1; }; done
+	   echo "$@: REFUSED. No $$f: run make tfm-secure-dev BOARD=$(BOARD) TFM_WORK=$(TFM_WORK) and sign the firmware first" >&2; exit 1; }; done
 	@if [ $(TFM_NS_IMAGE) -ot $(TFM_BIN)/tfm_s_signed.bin ]; then \
 	   echo "$@: REFUSED. $(TFM_NS_IMAGE) is older than $(TFM_BIN)/tfm_s_signed.bin: not signed against this build" >&2; exit 1; fi
 	@rm -rf $(TFM_SET_DIR) && mkdir -p $(TFM_SET_DIR)

@@ -14,3 +14,8 @@
   before they checked who signed it, and the Ethernet row checked the
   certificate under its own subject key, which a device with a separate alias
   key fails.
+- **The TF-M bench steps and the targets name the same commands** (#608 slice
+  9k). `make tfm-image-set` and the help of `make tfm-layout` name `make
+  tfm-secure-dev`, the procedure's build, and the board page passes one
+  `TFM_WORK=<dir>` to every step, so the set and the write no longer look in
+  the default directory.

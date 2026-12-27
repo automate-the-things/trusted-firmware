@@ -782,5 +782,46 @@ class HwTfmRows(unittest.TestCase):
         self.assertEqual(len(seen), 1)
 
 
+class TfmBenchProcedure(unittest.TestCase):
+    """The bench procedure on the board's page, steps 3 to 5, and the targets' own text name the same commands."""
+
+    PAGE = REPO / "docs" / "boards" / f"{BOARD}.md"
+
+    def setUp(self):
+        self.work = Path(tempfile.mkdtemp(prefix="tfm-bench-test-"))
+        self.addCleanup(shutil.rmtree, self.work)
+
+    def commands(self):
+        section = self.PAGE.read_text().split("\n## TF-M bench run")[1].split("\n## ")[0]
+        found = re.findall(rf"`(make (tfm-[a-z-]+) BOARD={BOARD}[^`]*)`", " ".join(section.split()))
+        return {target: command for command, target in found}
+
+    def make(self, *args):
+        r = subprocess.run(["make", "-s", "--no-print-directory", f"BOARD={BOARD}", *args], cwd=REPO,
+                           capture_output=True, text=True, timeout=120)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_every_step_works_in_the_same_directory(self):
+        commands = self.commands()
+        self.assertEqual(set(commands), {"tfm-secure-dev", "tfm-ns-image", "tfm-image-set", "tfm-flash"})
+        for target, command in commands.items():
+            with self.subTest(target=target):
+                self.assertIn("TFM_WORK=<dir>", command.split())
+
+    def test_the_image_set_refusal_names_the_procedures_build(self):
+        ns = self.work / "ns.bin"
+        ns.write_bytes(b"NS")
+        rc, out = self.make("tfm-image-set", f"TFM_WORK={self.work}", f"TFM_NS_IMAGE={ns}")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("REFUSED", out)
+        self.assertIn(self.commands()["tfm-secure-dev"].replace("<dir>", str(self.work)), out)
+
+    def test_the_layout_help_names_the_procedures_build(self):
+        targets = (REPO / "mk" / "arch" / "cortex-m-targets.mk").read_text()
+        lines = [line for line in targets.splitlines() if line.startswith("## tfm-layout:")]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("make tfm-secure-dev", lines[0])
+
+
 if __name__ == "__main__":
     unittest.main()
