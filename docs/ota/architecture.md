@@ -1054,7 +1054,7 @@ Each is open in the docs named. This page only gathers them. The questions
 already decided are recorded in the ADR, "Still PROPOSED: open questions".
 
 1. How the 328P and the 32U4 take an update: the store row of neither fits its
-   boot section ([plan 618](../plans/618.md), slice 2). With it, how the 32U4's
+   boot section ([plan 618](../plans/618.md): slice 2 measures, slice 5 decides). With it, how the 32U4's
    restore fits a 4 KB boot section (decided
    for the 328P: option (a), no restore; [Limits and open items](#limits-and-open-items),
    "The store on the 4 KB parts").
