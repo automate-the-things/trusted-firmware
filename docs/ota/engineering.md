@@ -202,12 +202,12 @@ pins the select and the UART.
 
 One thing is left, on the 32U4 (the 328P keeps no restore, so its row has no
 `prev` run; its store row, without the restore, is not in `BOOT_SUPPORTED`:
-`make bootloader-check` (avr-gcc 14.2.0) finds it overflows its
-4096-byte boot section (the part's largest `BOOTSZ`) by 1498 bytes, while the
-base row fits at 3712 / 4096; the open work is in #618):
+`make bootloader-candidate` (avr-gcc 14.2.0) finds it overflows its
+4 096-byte boot section (the part's largest `BOOTSZ`) by 1 484 bytes, while the
+base row fits at 3 698 / 4 096; the open work is in #618):
 
 1. **No tfw-boot to load.** The 32U4's `BOOT_STORE=1` row is not in
-   `BOOT_SUPPORTED`, because its boot image does not fit: it is 1 730 bytes
+   `BOOT_SUPPORTED`, because its boot image does not fit: it is 1 710 bytes
    over the 4 096-byte section, measured with `make bootloader-candidate`,
    avr-gcc 14.2.0 ([architecture.md](architecture.md); the breakdown is
    [below](#the-32u4-measured)).
@@ -233,23 +233,23 @@ The restore logic itself is covered on the host by
 
 Both 32U4 OTA images, measured with avr-gcc 14.2.0 and the
 tree's own flags (`-Os -flto -ffunction-sections -fdata-sections`,
-`--gc-sections --relax`, and for tfw-boot `-mcall-prologues -mstrict-X`,
-`mk/arch/avr.mk`). Neither fits, and neither is cut to fit: no check is
+`--gc-sections --relax`, and for tfw-boot `-mcall-prologues -mstrict-X
+-fno-tree-scev-cprop`, `mk/arch/avr.mk`). Neither fits, and neither is cut to fit: no check is
 dropped or weakened to save bytes.
 
 | Image | Command | Flash | RAM | Result |
 |---|---|---|---|---|
-| application, `ETH=0` (default) | `make firmware BOARD=atmega32u4` | 12 852 / 14 336 | 773 / 1 280 | fits |
-| application, `ETH=1`, no stager | `make firmware BOARD=atmega32u4 ETH=1 OTA_STAGE=0` | 14 982 / 14 336 | 798 / 1 280 | 646 B over |
-| application, `ETH=1`, the stager (`OTA_STAGE` follows `ETH` with `OTA_STORE=spi_nor`) | `make firmware BOARD=atmega32u4 ETH=1` | 18 490 / 14 336 | 912 / 1 280 | 4 154 B over |
-| tfw-boot, row `:0:1` with the `PREV` restore | `make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1` | ld: `text` overflowed by 1 730 B; core 5 992 / 4 096 | 639 | 1 730 B over |
+| application, `ETH=0` (default) | `make firmware BOARD=atmega32u4` | 12 844 / 14 336 | 778 / 1 280 | fits |
+| application, `ETH=1`, no stager | `make firmware BOARD=atmega32u4 ETH=1 OTA_STAGE=0` | 15 004 / 14 336 | 805 / 1 280 | 668 B over |
+| application, `ETH=1`, the stager (`OTA_STAGE` follows `ETH` with `OTA_STORE=spi_nor`) | `make firmware BOARD=atmega32u4 ETH=1` | 18 470 / 14 336 | 919 / 1 280 | 4 134 B over |
+| tfw-boot, row `:0:1` with the `PREV` restore | `make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1` | ld: `text` overflowed by 1 710 B; core 5 972 / 4 096 | 639 | 1 710 B over |
 
-The W5100 driver and the network stack alone take the application 646 bytes
-past its line; the stager adds 3 508 more.
+The W5100 driver and the network stack alone take the application 668 bytes
+past its line; the stager adds 3 466 more.
 
 **The boot overrun.** The `:0:1` core (`measure/core.elf` of the candidate
-build) is 5 880 bytes of text and 112 of initialised data, against the `:0:0`
-row's 3 816. Its ten largest symbols (`avr-nm --size-sort -S`, text):
+build) is 5 860 bytes of text and 112 of initialised data, against the `:0:0`
+row's 3 700. Its ten largest symbols (`avr-nm --size-sort -S`, text):
 
 | Symbol | Bytes | What it holds |
 |---|---|---|
@@ -259,16 +259,16 @@ row's 3 816. Its ten largest symbols (`avr-nm --size-sort -S`, text):
 | `tfw_atecc_exec.part.0` | 328 | the ATECC608A command exchange |
 | `tfw_boot_measure_from.constprop.0` | 316 | the image hash through the element |
 | `tfw_boot_trailer_parse` | 214 | magic, layout, length bound, version |
-| `tfw_hal_i2c_xfer` | 198 | the element's I2C link |
+| `tfw_hal_i2c_xfer` | 200 | the element's I2C link |
 | `tfw_atecc_wake` | 150 | the element's wake |
 | `tfw_boot_floor_read.part.0` | 138 | the rollback floor read |
 | `copy` | 126 | the page loop, body first and the trailer page last (`boot/boot_stage.c`) |
 
 The tree already builds tfw-boot with every size flag above, so no flag
-change recovers 1 730 bytes, 42 % of the section; BOOTSZ is at its 4 096
+change recovers 1 710 bytes, 42 % of the section; BOOTSZ is at its 4 096
 maximum. Every listed symbol is a check or the copy the restore needs. The
-row stays out of `BOOT_SUPPORTED`, requirement 9 stays not started, and the
-32U4's rollback is open work in #618: a core shrink of 1 730 bytes, or
+row stays out of `BOOT_SUPPORTED`, requirement 9 stays partial, and the
+32U4's rollback is open work in #618: a core shrink of 1 710 bytes, or
 a decision as the 328P's (option (a)).
 
 ### The split gate, measured per row
