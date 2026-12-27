@@ -1155,7 +1155,7 @@ board-ota-store:
 stage-srcs:
 	@echo $(STAGE_SRCS)
 
-## provision-backend: print "none" when BOARD/CRYPTO has no provisioning backend, else "yes" (used by prov-absent-check)
+## provision-backend: print "none" when BOARD/CRYPTO has no provisioning backend, else "yes" (used by prov-absent-check and platform-bake-no-link-check)
 provision-backend:
 	@echo $(or $(PROV_BACKEND),yes)
 
