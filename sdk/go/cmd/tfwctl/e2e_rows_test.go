@@ -46,6 +46,7 @@ const (
 	partTCP                                 // served over TCP: the connect resets nothing, so no BOOT event comes
 	partTonePinHeld                         // ETH=1 holds TFW_TONE_PIN: the Mega's pin 10 is the shield's chip select
 	partEthAllowList                        // over TCP it admits the Ethernet allow-list only (src/proto/link_eth.h): any other command is UNKNOWN_CMD
+	partRecord                              // the security-event record (HSM_RECORD_READ), whose digest a version-2 claims set carries (#283)
 )
 
 // rowTier is the crypto tier a row starts its peer on: startPeer checks it on
@@ -289,6 +290,9 @@ var firmwareRowNeeds = map[string]rowNeed{
 	"TestFirmwareElementReportsItsRootOfTrust":                                {caps: tfw.FeatureAliasCert, tier: elementTier},
 	"TestFirmwareBlankElementRefusesToAttest":                                 {caps: tfw.FeatureAliasCert, tier: elementTier, not: partIdentity},
 	"TestFirmwareSoftwareTierStillCannotIssueACertificate":                    {lacks: tfw.FeatureAliasCert, tier: softTier},
+
+	// e2e_hsm_test.go
+	"TestFirmwareAliasCarriesTheRecordDigest": {caps: tfw.FeatureAliasCert, has: partIdentity | partRecord},
 
 	// e2e_attestcsr_test.go
 	"TestFirmwareAttestCSRPrintsTheSignatureAsHex":               {caps: tfw.FeatureAttestCSR, has: partIdentity},

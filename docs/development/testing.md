@@ -307,11 +307,12 @@ unknown, and that the soft tier answers OTA_ACTIVATE with no OTA_AUTH with
 | `e2e_dice_test.go` | the seven alias-certificate and evidence rows, and `AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement` | provisioned; the last with no application | `DEVICEID` |
 | `e2e_dice_test.go` | `ElementReportsItsRootOfTrust` | element tier | — |
 | `e2e_dice_test.go` | `BlankElementRefusesToAttest` | element tier, not yet provisioned | — |
-| `e2e_dice_test.go` | `SoftwareTierStillCannotIssueACertificate` | soft tier | — |
+| `e2e_dice_test.go` | `SoftwareTierStillCannotIssueACertificate` | soft tier; not yet provisioned, where the image has the ALIAS_CERT CAPS bit | — |
+| `e2e_hsm_test.go` | `AliasCarriesTheRecordDigest` | provisioned, with the ALIAS_CERT CAPS bit and the security-event record: `mps2-an505` on QEMU | — |
 | `e2e_auth_test.go` | the five AUTH rows | the AUTH_SESSION CAPS bit, provisioned with an operator key | `OPERATOR_KEY` |
 | `e2e_attestcsr_test.go` | the four signature and caps rows, and `AttestCSRRefusesBWithNoCertificateMintedForIt` | provisioned, with the ATTEST_CSR CAPS bit | `DEVICEID`, `CRI_DIGEST` |
 | `e2e_attestcsr_test.go` | `ElementWithoutTheCapsBitIsRefusedAsUnsupported` | any board | — |
-| `e2e_attestcsr_test.go` | `AttestCSRReportsADeviceThatCannotIssueOne` | soft tier | — |
+| `e2e_attestcsr_test.go` | `AttestCSRReportsADeviceThatCannotIssueOne` | soft tier; not yet provisioned, where the image has the ATTEST_CSR CAPS bit | — |
 | `e2e_ota_test.go` | `OTAAuthLetsTheCommandPastTheGate` | soft tier with the OTA stager | — |
 | `e2e_ota_test.go` | `OTAInfo`, `OTAActivate`, `OTAConfirm` | the OTA stager; `OTAInfo` the element tier, the other two the AUTH_SESSION CAPS bit; `OTAInfo` and `OTAConfirm` also OTA_INFO and OTA_CONFIRM (`BOOT_AB=1`); provisioned with an operator key, OTA state fresh | `OPERATOR_KEY` |
 | `e2e_app_test.go` | `AppReportsItsApplication` | soft tier, the heartbeat application image | — |

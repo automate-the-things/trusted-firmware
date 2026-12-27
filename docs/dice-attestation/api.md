@@ -101,10 +101,11 @@ end is `TFW_ERR_RANGE`.
 
 This section describes claims-set version 1 (`src/caps/alias_tmpl_v1.c`),
 the default. Version 2 (`alias_tmpl_v2.c`) is linked only when `HSM=1` and an
-alias builder meet, which no shipped image does: `HSM=1` links only with
-`CRYPTO=soft`, which links no alias builder, so a shipped `HSM=1` image has no
-`ATTEST_CERT`. The one build with version 2 is the ATmega2560 measurement
-`MEASURE_SOFT_CSR=1 HSM=1` (`mk/firmware.mk`). `ALIAS_UCCS_V3=1`
+alias builder meet. `HSM=1` links only with `CRYPTO=soft`, which links an
+alias builder only on a board that names `ALIAS_CERT` in `BOARD_FEATURES_ON`:
+the emulated `mps2-an505` does, and no other board. The other build with
+version 2 is the ATmega2560 measurement `MEASURE_SOFT_CSR=1 HSM=1`
+(`mk/firmware.mk`). `ALIAS_UCCS_V3=1`
 selects version 3 (`alias_tmpl_v3.c`,
 [the claims-layout ADR](../manifest-device-layers/adr-claims-layout.md)); their
 lengths differ: the CSR request information is 365 bytes in version 1, 470 in

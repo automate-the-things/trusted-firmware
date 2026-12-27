@@ -305,7 +305,8 @@ point, OID `1.3.101.112`) and an Ed25519 signature (64 bytes raw, not an
 ASN.1 `SEQUENCE` of two integers) cannot be expressed inside that template
 without a different certificate profile, and this repo does not own DICE
 ASN.1 profiles (see "Ownership boundary" above). A `CRYPTO=soft` or `CRYPTO=none` image
-compiles `ATTEST_CERT` out and answers `TFW_ERR_UNKNOWN_CMD`. A `CRYPTO=auto`
+compiles `ATTEST_CERT` out and answers `TFW_ERR_UNKNOWN_CMD`; the one
+exception is the emulated `mps2-an505`'s soft image (#283). A `CRYPTO=auto`
 image carries it; with no element its soft fallback certifies its P-256
 DeviceID, or answers `TFW_ERR_NOT_PROVISIONED` when tfw-boot handed off no
 DeviceID seed. A build that carries the command under a provider with no public

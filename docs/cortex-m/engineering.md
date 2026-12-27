@@ -723,8 +723,10 @@ Every suite row on each board. **Runs** means the row exercises the command.
 or the image lacks what CAPS cannot report (a stager, OTA_INFO, an
 application). Such a row fails, naming what is missing and the board, rather
 than passing having tested nothing (#7), so `qemu_wire_test.sh` leaves it out
-of the board's run by name. The CAPS bits are the same on both boards,
-because they boot the same tier.
+of the board's run by name. Both boards boot the same tier, and their CAPS
+differ in two bits: the mps2-an505 names `ALIAS_CERT` in its profile, so its
+image links the alias certificate (bit 13) and `ATTEST_CSR` (bit 15) beside
+the security-event record it keeps (#283).
 
 | Row (`TestFirmware…`) | mps2-an505 (0x40) | mps2-an500 (0x42) |
 |---|---|---|
@@ -737,16 +739,21 @@ because they boot the same tier.
 | `OneWire`, `PulseIn` | left out: CAPS lacks bits 9 (OneWire) and 5 (Pulse) | left out: CAPS lacks bits 9 (OneWire) and 5 (Pulse) |
 | `AttestRefusedUnprovisioned` | runs, on `boot-unprovisioned.bin` | runs, on `boot-unprovisioned.bin` |
 | `AttestEvidenceFrame`, `EvidenceFrameRejectsTamperingAndOtherKeys` | runs (bit 10, Attest) | runs (bit 10, Attest) |
-| `SoftwareTierStillCannotIssueACertificate` | runs | runs |
-| `AttestCertIsDICEEvidenceBoundToTheCallersNonce`, `AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement`, `AttestCertSignatureVerifiesUnderTheDeviceIDKey`, `AttestCertSignatureRejectsTamperingAndOtherKeys`, `AttestCertDiffersWithTheNonce`, `EvidenceAndCertificateShareOneKey`, `ElementReportsItsRootOfTrust`, `BlankElementRefusesToAttest` | left out: CAPS lacks bit 13 (AliasCert) | left out: CAPS lacks bit 13 (AliasCert) |
+| `SoftwareTierStillCannotIssueACertificate` | runs, on `boot-unprovisioned.bin`: `ERR_NOT_PROVISIONED` | runs: `ERR_UNKNOWN_CMD` |
+| `AttestCertIsDICEEvidenceBoundToTheCallersNonce`, `AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement`, `AttestCertSignatureVerifiesUnderTheDeviceIDKey`, `AttestCertSignatureRejectsTamperingAndOtherKeys`, `AttestCertDiffersWithTheNonce`, `EvidenceAndCertificateShareOneKey` | runs (bit 13, AliasCert) | left out: CAPS lacks bit 13 (AliasCert) |
+| `AliasCarriesTheRecordDigest` | runs: the certificate's claims set names the record `HSM_RECORD_READ` answers, before and after a reported signal | left out: CAPS lacks bit 13 (AliasCert), and it keeps no record |
+| `ElementReportsItsRootOfTrust`, `BlankElementRefusesToAttest` | left out: not an element | left out: CAPS lacks bit 13 (AliasCert) |
 | `AuthSessionIsAdvertisedByTheElementTier`, `AnOperatorSignatureOpensTheSession`, `ASignatureFromAnotherKeyDoesNotOpenTheSession`, `ASignatureBoundToAnotherDevicesSerialIsRefused`, `EachAuthTakesAFreshChallenge` | left out: CAPS lacks bit 14 (AuthSession) | left out: CAPS lacks bit 14 (AuthSession) |
-| `AttestCSRPrintsTheSignatureAsHex`, `AttestCSRSignatureVerifiesOverTheKnownDigest`, `AttestCSRSignatureIsOverTheNonce`, `AttestCSRRefusesBWithNoCertificateMintedForIt`, `CapsNamesAttestCSROnADeviceThatOffersIt` | left out: CAPS lacks bit 15 (AttestCSR) | left out: CAPS lacks bit 15 (AttestCSR) |
-| `AttestCSRReportsADeviceThatCannotIssueOne`, `ElementWithoutTheCapsBitIsRefusedAsUnsupported` | runs (tfwctl refuses on CAPS) | runs (tfwctl refuses on CAPS) |
+| `AttestCSRPrintsTheSignatureAsHex`, `AttestCSRRefusesBWithNoCertificateMintedForIt`, `CapsNamesAttestCSROnADeviceThatOffersIt` | runs (bit 15, AttestCSR) | left out: CAPS lacks bit 15 (AttestCSR) |
+| `AttestCSRSignatureVerifiesOverTheKnownDigest`, `AttestCSRSignatureIsOverTheNonce` | left out: this run computes no CSR digest (`TFW_HW_CRI_DIGEST`) | left out: CAPS lacks bit 15 (AttestCSR) |
+| `AttestCSRReportsADeviceThatCannotIssueOne` | runs, on `boot-unprovisioned.bin`: `ERR_NOT_PROVISIONED` | runs (tfwctl refuses on CAPS) |
+| `ElementWithoutTheCapsBitIsRefusedAsUnsupported` | runs (tfwctl refuses on CAPS) | runs (tfwctl refuses on CAPS) |
 | `OTAAuthLetsTheCommandPastTheGate`, `OTAInfo` | base image: left out, no stager (OTA_STATUS `ERR_UNKNOWN_CMD`) | the same |
 | `OTAActivate`, `OTAConfirm` | base image: left out: CAPS lacks bit 14 (AuthSession), and no stager | the same |
 | `AppReportsItsApplication` | left out: no application (APP_INFO `ERR_UNKNOWN_CMD`) | left out: same |
 | `AppIsAnUnknownCommandWithoutAnApplication` | runs | runs |
-| `Refuses{Analog,PWM,Pulse,I2C,SPI,OneWire,TheAuthSession,AttestCSR}ItsCapsLacks` | runs: each family's command `ERR_UNKNOWN_CMD` | runs |
+| `Refuses{Analog,PWM,Pulse,I2C,SPI,OneWire,TheAuthSession}ItsCapsLacks` | runs: each family's command `ERR_UNKNOWN_CMD` | runs |
+| `RefusesAttestCSRItsCapsLacks` | left out: CAPS has bit 15 (AttestCSR) | runs: `ERR_UNKNOWN_CMD` |
 | `SoftTierOTAActivateWithoutOTAAuthIsAuthRequired` | staging image: runs (`ERR_AUTH_REQUIRED`) | the same |
 
 **The staging image's OTA rows.** On both boards the wire run boots a
