@@ -162,10 +162,10 @@ xkms-test-v1:
 	  TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR="$$dir" \
 	    $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '^TestSimulatorEnrollment$$' ./e2e
 
-## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root, the default (version-2) simulators over serial and TCP (TestSimulatorEnrollment), and the operator-configuration tests of the enrolment harness
-xkms-e2e-soft: tfwsim tfwsim-auto tfwsim-atecc608a
+## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root, the default (version-2) simulators over serial and TCP (TestSimulatorEnrollment), the TF-M partition's evidence, and the operator-configuration tests of the enrolment harness
+xkms-e2e-soft: tfwsim tfwsim-auto tfwsim-atecc608a dice-psa-evidence
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) \
-	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestSimulatorEnrollment|TestEnrolmentAsksForTheCertificateAloneOnEveryTransport|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestSoftRootVerdictRefusesAHardwareRootTemplate|TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID|TestListeningLineNamesTheBoundPort|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError)$$' ./e2e
+	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestSimulatorEnrollment|TestEnrolmentAsksForTheCertificateAloneOnEveryTransport|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestSoftRootVerdictRefusesAHardwareRootTemplate|TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID|TestListeningLineNamesTheBoundPort|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError|TestTFMBoardEnrollsUnderTheOperatorsDeviceID|TestTFMBoardRefusedForAnotherApplicationReference|TestEndorsementRefusesABoardOfAnotherDeviceIDKey)$$' ./e2e
 
 ## xkms-coverage: xkms adapter unit-test statement coverage, failing if it or any package is under the floor
 xkms-coverage:
