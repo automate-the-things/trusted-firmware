@@ -38,7 +38,7 @@ static uint32_t total;
 static uint32_t received;
 /* OTA_BEGINs since reset. */
 static uint8_t  begins;
-/* Where the tail window starts, on the service's write alignment. */
+/* Where the tail window starts. */
 static uint32_t tail_at;
 /* The stream's bytes from offset written to received; those before it are with
  * the service. Outside the window less than one aligned block waits here. */
@@ -145,10 +145,7 @@ tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)
     total    = len;
     received = 0u;
     written  = 0u;
-    tail_at  = 0u;
-    if (len > TFW_FWU_TAIL_MAX) {
-        tail_at = (len - TFW_FWU_TAIL_MAX) & ~(uint32_t)(WRITE_ALIGN - 1u);
-    }
+    tail_at  = len > TFW_FWU_TAIL_MAX ? len - TFW_FWU_TAIL_MAX : 0u;
     st = empty(info.state);
     if (st == PSA_SUCCESS) {
         st = psa_fwu_start(COMPONENT, NULL, 0u);
