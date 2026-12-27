@@ -112,7 +112,7 @@ exists off the board. A row that is not this board's says why.
 | `esp32-p4` | in progress | not this board's | another board | — |
 | `imx95` | in progress | not run | board as data, SoC HAL, SCMI and the enclave provider built and host-tested (the design, section 10) | #49 |
 | `hsm-self-defence` | in progress | not run | the SUIT reader, payload reader and decision engine on the host (`make host-test`), and the wire commands `0x76` to `0x7A` and `0x7C` (`HSM_RECORD_READ`) in tfwsim-atecc608a (`make sdk-test`); the M7's port, `src/hal/cortex-m/imx95/hsm_port.c`, host-tested (`test/unit/test_imx95_hsm_port.c`) and linked only in the `soft:HSM=1` row (`profile.mk`, `HSM`) | #50 |
-| `device-security-event-evidence` | in progress | not this board's | carried by `xkms-adapter`, the AVR backend | — |
+| `device-security-event-evidence` | shipped | not this board's | carried by `xkms-adapter`, the AVR backend | — |
 | `manifest-device-layers` | in progress | not run | nothing board-specific built | — |
 | `application-sdk` | shipped | not run | applications are board-independent; nothing board-specific built | #49 |
 | `ota` | in progress | not run | AHAB plus our trailer v1 and SUIT gate checked by the running M7 at `OTA_ACTIVATE` (`BOARD_OTA_GATE_SRCS`, `src/core/ota_gate_imx95.c`), host-tested (`test/unit/test_imx95_ota_gate.c`) | #52 |
