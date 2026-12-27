@@ -205,8 +205,8 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    `boot-provision-uds` in place of `boot-flash`:
 
    ```sh
-   make boot-provision-uds BOARD=atmega2560 BOOT_PUBKEY=<image-key.pem> \
-        ISP_PROG=usbasp ISP_PORT=usb
+   make boot-provision-uds BOARD=atmega2560 CRYPTO=soft \
+        BOOT_PUBKEY=<image-key.pem> ISP_PROG=usbasp ISP_PORT=usb
    ```
 
    `BOOT_PUBKEY` is the image-signing public key as one PEM `PUBLIC KEY`. A
@@ -214,18 +214,29 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    `BENCH_KEY`. That check needs the bench key's file on this host: without it
    there is nothing to compare, so give the key go-xkms signs with.
 
+   The target then reads the lock byte and prints it. It draws and writes
+   nothing when `LB1` or `LB2` is programmed, or when the byte cannot be read:
+   a locked part already holds its UDS, and the erase would take it. No switch
+   overrides this. The boot lock bits alone do not stop it, because the
+   ATmega2560 ships with `BLB1` programmed (`0xCF`).
+
    The target draws 32 bytes from the host's random source, puts them and the
    key into a private temporary copy of the release `tfw-boot`, and has
    `boot-flash` write it with every check `boot-flash` makes. The copy is
-   deleted whether the write passes or fails. The UDS is never printed or
-   kept; only the image's SHA-256 is printed. A second run draws a new UDS and
-   so gives the part a new identity.
+   deleted whether the write passes or fails. A run killed outright (`kill -9`,
+   a power cut) cannot delete it, so it is in memory under `/dev/shm` where the
+   host has that and `TMPDIR` is unset, and otherwise you must delete the
+   `tfw-uds.*` directory such a run leaves in `TMPDIR` or `/tmp`. The UDS is
+   never printed or kept; only the image's SHA-256 is printed. Until the part is
+   locked, a second run draws a new UDS and so gives it a new identity.
 
    A board with no soft-root row in `BOOT_SUPPORTED` (`mk/boot.mk`) is
-   refused: the ATmega328P and ATmega32U4 are element tier only. The target
-   writes no lock bit. Until step 9 is done and `make lock-check` passes, a
-   programmer can read the UDS and the part is not provisioned. A board whose
-   profile names no `BOOT_LOCK_PROGRAMMED` cannot pass that check.
+   refused: the ATmega328P and ATmega32U4 are element tier only. So is a board
+   whose profile names no `LB1` and `LB2` in `BOOT_LOCK_PROGRAMMED`, which is
+   every Cortex-M board: nothing there can tell whether the part is locked.
+   The target writes no lock bit. Until step 9 is done and the
+   `make lock-check` line the target prints passes, a programmer can read the
+   UDS and the part is not provisioned.
 
    Then write the production application, over ISP, into the blank region the
    erase left. `make flash` cannot do this: its `arduino` programmer needs the
@@ -240,7 +251,16 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    avrdude -c <isp-prog> -p m328p -D -U flash:w:<image>.region:r
    ```
 
+   On the soft root above, for the same board and tier:
+
+   ```sh
+   make image-tbs BOARD=atmega2560 CRYPTO=soft IMAGE_VERSION=<n>
+   make image-seal BOARD=atmega2560 CRYPTO=soft IMAGE_SIG=<file>
+   avrdude -c <isp-prog> -p m2560 -D -U flash:w:<image>.region:r
+   ```
+
    `<image>.region` is the application-region file `image-seal` prints.
+   `<part>` in step 9 is the same `-p` name.
 
    The provisioning image must never ship. It is what makes re-provisioning
    possible, and a fielded device must not have that capability. After this
@@ -263,8 +283,11 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    not locked. A board whose profile names no bit is refused, never passed.
 
    ```sh
-   make lock-check BOARD=<board>
+   make lock-check BOARD=<board> ISP_PROG=<prog> ISP_PORT=<port>
    ```
+
+   Name the programmer that wrote the part: the defaults are `usbasp` and
+   `usb`. `boot-provision-uds` prints this line with the ones it used.
 
 Full flag reference: [`cli.md`](cli.md). Wire-level detail: [`api.md`](api.md).
 
