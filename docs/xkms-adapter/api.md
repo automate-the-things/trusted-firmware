@@ -1,6 +1,6 @@
 # AVR Device Backend — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## Transports
@@ -230,6 +230,8 @@ its type and its key's store type.
 | Error | Text |
 |---|---|
 | `ErrNilConfig` | `avr backend: nil configuration` |
+| `ErrNilDevice` | `avr backend: nil device` |
+| `ErrInvalidFactoryConfig` | `avr backend: invalid factory configuration` |
 | `ErrMissingKeyCN` | `avr backend: key common name is required` |
 | `ErrInvalidSlot` | `avr backend: invalid element slot` |
 | `ErrBackendClosed` | `avr backend: closed` |
@@ -237,7 +239,12 @@ its type and its key's store type.
 | `ErrUnknownKey` | `avr backend: unknown key` |
 | `ErrInvalidNonce` | `avr backend: attestation nonce is not the enrolment width` |
 | `ErrTrustStoreInit` | `avr backend: trust store initialization failed` |
+| `ErrSigningUnsupported` | `avr backend: the device signs no host-supplied digest` |
+| `ErrInvalidAttestation` | `avr backend: not an attestation this backend produced` |
+| `ErrPossessionMismatch` | `avr backend: the device signed a different possession request` |
 | `ErrDeviceIDKeyMismatch` | `avr backend: the alias certificate does not carry the provisioned DeviceID key` |
+| `ErrSecurityEventsUnavailable` | `avr backend: the security-event record the claims set describes cannot be read over this link` |
+| `ErrSecurityEventMismatch` | `avr backend: the security-event record does not match the digest the alias certificate carries` |
 | `ErrDecryptionUnsupported` | `avr backend: decryption not supported` |
 | `ErrGenerationUnsupported` | `avr backend: key generation is a provisioning operation` |
 | `ErrDeletionUnsupported` | `avr backend: the element's key cannot be deleted` |
@@ -257,6 +264,7 @@ its type and its key's store type.
 | `ErrDeviceBusy` | `avr backend: device peripheral busy` |
 | `ErrProtectedRegion` | `avr backend: target is platform-reserved on the device` |
 | `ErrDeviceInternal` | `avr backend: device reported an internal error` |
+| `ErrUnsupportedByDevice` | `avr backend: unsupported on this build or part` |
 | `ErrElementUnreachable` | `avr backend: secure element did not answer its bus` |
 | `ErrInvalidArgument` | `avr backend: argument outside the range the wire carries` |
 
