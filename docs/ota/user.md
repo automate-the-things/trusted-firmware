@@ -228,7 +228,8 @@ unauthenticated plain flash: that includes code running in a compromised
 application, since the ESP32 application has raw flash access, so a
 compromised application can erase the record and get floor 0. The fuse floor
 (`TFW_L0_FUSE_FLOOR`) is the real defence on production boards, and is decided per
-board ([architecture.md](architecture.md#open-questions-for-the-owner), open question 4).
+board; a release raises it only when it is marked as closing a security hole
+(`ESP_SECURE_VERSION`, [the ADR](adr-ota-image-format-and-trust.md), decision 5).
 
 ## Not covered here
 
