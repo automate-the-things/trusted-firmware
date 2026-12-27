@@ -49,7 +49,7 @@ esp_list   = $(subst $(esp_space),;,$(strip $(1)))
 # ESP_SDKCONFIG_EXTRA is a space-separated list of overlays, each its own SDKCONFIG_DEFAULTS entry in the order given, so a later file wins.
 ESP_SDKCONFIG_MISSING = $(strip $(foreach f,$(ESP_SDKCONFIG_EXTRA),$(if $(wildcard $(f)),,$(f))))
 
-## esp32-build: build an ESP32 board's ESP-IDF image (BOARD=esp32-qemu|esp32p4-poe, ESP_TARGET for QEMU, ESP_SDKCONFIG_EXTRA="<file> ..." for a deployment's overlays in order, e.g. HIL-0 and a static address, ESP_IMAGE_VERSION, SERIAL for tfw_plat)
+## esp32-build: build an ESP32 board's ESP-IDF image (BOARD=esp32-qemu|esp32p4-poe, ESP_TARGET for QEMU, ESP_SDKCONFIG_EXTRA="<file> ..." for a deployment's overlays in order, e.g. HIL-0 and a static address, ESP_IMAGE_VERSION, SERIAL and OPERATOR_PUBKEY for tfw_plat)
 esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	@$(if $(ESP_SDKCONFIG_MISSING),$(error esp32-build: ESP_SDKCONFIG_EXTRA names no such file: $(ESP_SDKCONFIG_MISSING)))
 	@$(if $(wildcard $(ESP_IMAGE_KEY)),,$(error esp32-build: ESP_IMAGE_KEY names no such file: $(ESP_IMAGE_KEY); none is generated: name a key that exists, or none for the development-only key in $(ESP_DEV_KEY_DIR)))
@@ -83,7 +83,7 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	   "$(abspath $(BOARD_DIR))" "$(ESP_L0_VERIFY)" "$(ESP_L0_FUSE_FLOOR)" > $(ESP_L0_GEN)/tfw_l0.cmake
 	@python $(ESP_L0_SEAL) keyslot $(ESP_IMAGE_KEY) $(ESP_L0_GEN)/p256_key_slot.c > $(ESP_L0_GEN)/pin.hex
 	@$(TFWPROV_BIN) --bake-eeprom --serial $(or $(SERIAL),$(PLATBAKE_CHECK_SERIAL)) \
-	   --pubkey-hash $$(cat $(ESP_L0_GEN)/pin.hex) --out $(ESP_L0_GEN)/tfw_plat.eep > /dev/null
+	   --pubkey-hash $$(cat $(ESP_L0_GEN)/pin.hex) $(if $(OPERATOR_PUBKEY),--operator-pubkey $(OPERATOR_PUBKEY) )--out $(ESP_L0_GEN)/tfw_plat.eep > /dev/null
 	@$(PLATBAKE_HEX2BIN) -I ihex -O binary $(ESP_L0_GEN)/tfw_plat.eep $(ESP_OUT)/tfw_plat.bin
 	@printf 'CONFIG_SECURE_BOOT_SIGNING_KEY="%s"\nCONFIG_PARTITION_TABLE_CUSTOM_FILENAME="%s"\n' \
 	   "$(abspath $(ESP_SIGN_KEY))" "$(abspath $(BOARD_DIR)/partitions.csv)" > $(ESP_OUT)/sdkconfig.build
@@ -139,8 +139,13 @@ esp32-qemu-test:
 # ESP_QEMU_PART: which of qemu_test.py's parts a run takes, comma-separated
 # (ota, ota-rounds, ota-confirm, gate, prov; its --part); empty, every part. A leg builds only the
 # images its parts boot: the example application's for gate, the PROVISION=1
-# image for prov.
+# image and the operator session's for prov.
 ESP_QEMU_PART ?=
+# The operator key of the provisioning image's platform block, test only: RFC 6979 A.2.5's
+# P-256 key, whose private half qemu_test.py signs with. The operator session is linked into
+# an image of its own; the board's keeps the open gate (docs/esp32-p4/architecture.md 2.5).
+ESP_QEMU_OPERATOR := 60fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299
+ESP_QEMU_OPSESS   := $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-auth_session
 esp_comma     := ,
 esp_qemu_parts = $(subst $(esp_comma),$(esp_space),$(ESP_QEMU_PART))
 esp_qemu_part  = $(if $(strip $(ESP_QEMU_PART)),$(filter $(1),$(esp_qemu_parts)),$(1))
@@ -152,13 +157,14 @@ esp32-qemu-prep:
 	@mkdir -p $(ESP_ROOT)
 	@cd test/integration/esp32 && $(GO) build$(call go-tags,-tags) -o $(abspath $(ESP_ROOT))/wirecheck ./wirecheck
 
-## esp32-qemu-test-esp32c3: esp32-qemu-test's esp32c3 run alone (hmac-p256 tier, its PROVISION=1 and example application images); ESP_QEMU_PART=ota|ota-rounds|ota-confirm|gate|prov for one part
+## esp32-qemu-test-esp32c3: esp32-qemu-test's esp32c3 run alone (hmac-p256 tier, its PROVISION=1, operator session and example application images); ESP_QEMU_PART=ota|ota-rounds|ota-confirm|gate|prov for one part
 esp32-qemu-test-esp32c3: esp32-qemu-prep
 	@$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3$(if $(call esp_qemu_part,gate),, ESP_APP_EXAMPLE=0)
-	@$(if $(call esp_qemu_part,prov),$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 ESP_APP_EXAMPLE=0,true)
+	@$(if $(call esp_qemu_part,prov),$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 ESP_APP_EXAMPLE=0 OPERATOR_PUBKEY=$(ESP_QEMU_OPERATOR),true)
+	@$(if $(call esp_qemu_part,prov),$(MAKE) --no-print-directory esp32-build BOARD=esp32-qemu ESP_TARGET=esp32c3 BOARD_FEATURES_ON=AUTH_SESSION ESP_APP_EXAMPLE=0 ESP_OUT=$(ESP_QEMU_OPSESS),true)
 	@$(call esp_qemu_run,$(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256 esp32c3 $(ESP_ROOT)/wirecheck \
 	   $(BUILD_DIR)/tools/suit-emit-esp32-qemu $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-prov \
-	   $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-app-heartbeat)
+	   $(ESP_ROOT)/esp32-qemu-esp32c3-hmac-p256-app-heartbeat $(ESP_QEMU_OPSESS))
 	@echo "esp32-qemu-test-esp32c3: green"
 
 ## esp32-qemu-test-esp32: esp32-qemu-test's esp32 run alone (none tier); ESP_QEMU_PART=ota|ota-rounds|ota-confirm|gate for one part

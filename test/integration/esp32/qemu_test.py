@@ -3,11 +3,13 @@
 # SPDX-License-Identifier: commercial
 """One ESP32 image in Espressif's QEMU, end to end. Run by `make esp32-qemu-test`.
 
-    qemu_test.py <build-out> <machine> <wirecheck> <suit-emit> [<prov-build-out> [<app-build-out>]]
+    qemu_test.py <build-out> <machine> <wirecheck> <suit-emit> [<prov-build-out> [<app-build-out> [<opsess-build-out>]]]
 
 <build-out> is an `esp32-build` output directory, <machine> esp32c3 or esp32,
 <suit-emit> the board's (mk/suit.mk), which l0_seal.py builds the envelope with.
-<prov-build-out>, on the esp32c3 only, is the same tier's PROVISION=1 build.
+<prov-build-out>, on the esp32c3 only, is the same tier's PROVISION=1 build, its
+platform block baked with OPERATOR_KEY's public half; it needs <opsess-build-out>,
+the same tier's build with the operator session linked.
 <app-build-out>, on the esp32c3 only, is the same tier's build of the example
 application (test/app/example), which `esp32-build`'s app-firmware-check links.
 The eFuse image is generated here, into <build-out>/qemu. The secure-boot
@@ -25,7 +27,7 @@ of the checks below, so CI runs one machine's suite as parallel legs:
                round, then the floor rounds from its flash);
   gate         provisioning, then 4 to 7 (secure boot v2 and the gate's
                refusals, the example application's image);
-  prov         provisioning, then 12 (needs <prov-build-out>).
+  prov         provisioning, then 12 and 13 (needs <prov-build-out>).
 
 The rounds start from 8's flash; run without 8, from boot 3's with the app in
 ota_1, as 8 is checked to leave it. With no --part every part runs, in the
@@ -117,7 +119,14 @@ What it checks, in order:
      the point. A normal boot on those eFuses then logs the DeviceID of that
      point and ATTEST verifies under it. This UDS came from the part's noise
      source, so the point is checked against what the device returned, not a
-     literal.
+     literal. The platform block was baked with an operator key, so the burn
+     bound it (section 2.5): in the flash the block holds that key's tag under
+     the burned UDS, and no other byte but its CRC has changed.
+ 13. With <opsess-build-out>, after 12: the image that links the operator
+     session, on 12's eFuses and with 12's platform block, as a deployment
+     flashes production over the provisioning image. Over one connection the
+     reserved EEPROM is refused with no session, a stranger's signature opens
+     none, and the operator's opens it (wirecheck -operator-key).
 
 The serial logs are left in <build-out>/qemu for the reader.
 """
@@ -198,6 +207,13 @@ UDS = bytes(range(32))
 DEVICEID_PUB = bytes.fromhex(
     'c4575d64a4d89a2a532b0382f3a002a2b78d4ecbc170507ede9791ebfcc97f0e'
     '554dfcfd694e659104b0deeeacce0c47002a516ea8e5f0ce96220e841cc75ca6')
+
+# The operator key's private half, test only and public: RFC 6979 A.2.5's P-256
+# key x, whose point is ESP_QEMU_OPERATOR in mk/arch/esp32-targets.mk.
+OPERATOR_KEY = 0xC9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721
+# The platform block, include/tfw/boot.h (TFW_BOOT_EE_*)
+PLAT_LEN = 192
+PLAT_OPERATOR, PLAT_BIND, PLAT_CRC = slice(68, 132), slice(132, 164), slice(190, 192)
 
 # anti_rollback: ESP_ANTI_ROLLBACK_TARGETS, boards/esp32-qemu/profile.mk
 MACHINES = {
@@ -485,7 +501,7 @@ def read_back(machine, efuse, logpath, point):
     espefuse refuses to read. In the eFuses themselves, read offline from QEMU's
     file once QEMU has exited: one HMAC_UP key, read-protected so the chip
     blanks it to software, write-protected with its purpose, and holding the
-    key that derives `point` -- the burn the device answered for."""
+    key that derives `point` -- the burn the device answered for. Returns it."""
     try:
         with download_mode(machine, efuse, logpath) as espefuse:
             rc = run(espefuse + ['summary'], logpath, timeout=120)
@@ -503,8 +519,9 @@ def read_back(machine, efuse, logpath, point):
            'read back offline: the HMAC_UP block is read-protected, and it and its purpose write-protected')
     # Byte order as esp_efuse_write_key left it, either way round: what is held
     # to the point is that this key, and no other, is the one the device used.
-    expect(point in (deviceid_point(key), deviceid_point(key[::-1])),
-           'read back offline: the burned key derives the point PROV_GENKEY returned')
+    uds = next((k for k in (key, key[::-1]) if deviceid_point(k) == point), None)
+    expect(uds is not None, 'read back offline: the burned key derives the point PROV_GENKEY returned')
+    return uds
 
 
 # ----------------------------------------------------------------- a boot
@@ -570,14 +587,51 @@ def expect(cond, what, logs=()):
     log(f'  ok  {what}')
 
 
-def provisioning(prov, machine, sign_key, wc, work, out):
-    """Step 11: the PROVISION=1 image burns a UDS of its own drawing, and the
-    normal image boots with the DeviceID it returned."""
+def bound_block(baked, flashed, uds):
+    """What is wrong with the platform block the provisioning image left:
+    baked with the operator key's tag under uds and a new CRC, and nothing
+    else; '' when nothing is."""
+    operator = baked[PLAT_OPERATOR]
+    if flashed[PLAT_BIND] != hmac.new(uds, b'tfw-opsess-v1' + operator, hashlib.sha256).digest():
+        return 'the tag is not the operator key\'s under the burned UDS'
+    want = bytearray(baked)
+    want[PLAT_BIND], want[PLAT_CRC] = flashed[PLAT_BIND], flashed[PLAT_CRC]
+    return '' if want == flashed else 'a byte that is not the tag or the CRC changed'
+
+
+def operator_session(opsess, machine, efuse, wc, work, plat, point):
+    """Step 13: the image with the operator session, on the eFuses and the
+    tfw_plat partition the provisioning image left."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    keyfile = work / 'operator.pem'
+    keyfile.write_bytes(ec.derive_private_key(OPERATOR_KEY, ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
+    path = work / 'flash-opsess.bin'
+    off = make_flash(opsess, machine, path)['tfw_plat'][0]
+    flash = bytearray(path.read_bytes())
+    flash[off:off + len(plat)] = plat
+    path.write_bytes(flash)
+    wlog = work / 'wirecheck-opsess.log'
+    q, port = boot(machine, path, efuse, work / 'boot-opsess.log')
+    try:
+        q.wait_for(r'tfw-eth: link up')
+        expect(wirecheck(wc, port, wlog, '-tier', str(TIER_SECURE_ELEMENT), '-deviceid', point.hex(),
+                         '-operator-key', keyfile) == 0,
+               'operator session: refused to a stranger, opened by the key the provisioning image bound', [wlog])
+    finally:
+        q.stop()
+
+
+def provisioning(prov, machine, sign_key, wc, work, out, opsess):
+    """Steps 12 and 13: the PROVISION=1 image burns a UDS of its own drawing
+    and binds the operator key to it, the normal image boots with the DeviceID
+    it returned, and the operator opens a session on the image that links one."""
     expect(deviceid_point(UDS) == DEVICEID_PUB,
            'prov: the harness derivation gives the pinned point for the fixed UDS')
     efuse = provision_efuses(work, machine, sign_key, work / 'provision-prov.log', work / 'efuse-prov.bin', uds=False)
     log('  ok  prov: fresh eFuses burned: secure boot v2 key digest and enable, no UDS')
-    make_flash(prov, machine, work / 'flash-prov.bin')
+    plat, size = make_flash(prov, machine, work / 'flash-prov.bin')['tfw_plat']
     pointfile = work / 'deviceid-prov.hex'
     wlog = work / 'wirecheck-prov.log'
     q, port = boot(machine, work / 'flash-prov.bin', efuse, work / 'boot-prov.log')
@@ -590,7 +644,10 @@ def provisioning(prov, machine, sign_key, wc, work, out):
         q.stop()
     point = bytes.fromhex(pointfile.read_text())
     expect(point != DEVICEID_PUB, 'prov: the point is not the fixed UDS\'s: the part drew its own')
-    read_back(machine, efuse, work / 'readback.log', point)
+    uds = read_back(machine, efuse, work / 'readback.log', point)
+    left = (work / 'flash-prov.bin').read_bytes()[plat:plat + size]
+    wrong = bound_block((prov / 'tfw_plat.bin').read_bytes()[:PLAT_LEN], left[:PLAT_LEN], uds)
+    expect(not wrong, 'prov: ' + (wrong or 'the platform block holds the operator key\'s tag, no other byte changed'))
     make_flash(out, machine, work / 'flash-after-prov.bin')
     q, port = boot(machine, work / 'flash-after-prov.bin', efuse, work / 'boot-after-prov.log')
     try:
@@ -602,6 +659,7 @@ def provisioning(prov, machine, sign_key, wc, work, out):
     facts = boot_facts((work / 'boot-after-prov.log').read_text(errors='replace'))
     expect(facts['deviceid'] == [deviceid_fingerprint(point)],
            f'normal boot after provisioning: DeviceID p256 {deviceid_fingerprint(point)}, the point PROV_GENKEY returned')
+    operator_session(opsess, machine, efuse, wc, work, left, point)
 
 
 def refused(machine, flash, efuse, wc, wlog, logpath, pattern):
@@ -952,11 +1010,14 @@ def main():
     suit_emit = Path(ARGV[4]).resolve()
     prov = Path(ARGV[5]).resolve() if len(ARGV) > 5 else None
     app_out = Path(ARGV[6]).resolve() if len(ARGV) > 6 else None
+    opsess = Path(ARGV[7]).resolve() if len(ARGV) > 7 else None
     if machine not in MACHINES:
         raise Failure(f'machine {machine}: not one of {", ".join(MACHINES)}')
     selected = parts_to_run(PARTS_ASKED, machine, prov)
     identity = MACHINES[machine]['identity']
     anti_rollback = MACHINES[machine]['anti_rollback']
+    if prov and not opsess:
+        raise Failure(f'machine {machine}: <prov-build-out> with no <opsess-build-out>')
     if prov and not identity:
         raise Failure(f'machine {machine}: no UDS to provision (none tier)')
     idf = out / 'idf'
@@ -1018,9 +1079,9 @@ def main():
         ota_rounds(machine, work, efuse, wc, link, attest, measurement, sealed, unsealed, image_key, stranger,
                    sign_key, suit_emit, anti_rollback, selected)
 
-    # 12: the provisioning image, on fresh eFuses and a flash of its own; last.
+    # 12 and 13: the provisioning image, on fresh eFuses and a flash of its own; last.
     if 'prov' in selected and prov:
-        provisioning(prov, machine, sign_key, wc, work, out)
+        provisioning(prov, machine, sign_key, wc, work, out, opsess)
     log('green')
 
 
