@@ -13,7 +13,7 @@ import (
 
 // mainEnv set to 1 makes the test binary run main() with the arguments after
 // "--" instead of the tests: the only way to observe main's exit codes, which
-// it reaches through os.Exit (main.go:152 usage, main.go:250 fail).
+// it reaches through os.Exit (main's usage exit, and fail).
 const mainEnv = "TFWPROV_TEST_RUN_MAIN"
 
 func TestMain(m *testing.M) {
@@ -56,7 +56,7 @@ func TestMainExitCodes(t *testing.T) {
 	tmpl := writeTemplate(t, goodTemplate+block32+"\n")
 	serial := strings.Repeat("00", 16)
 	goodSerial := strings.Repeat("01", 16)
-	const usageLine = "tfwprov -- provision an trusted-firmware device's secure element"
+	const usageLine = "tfwprov -- provision a trusted-firmware device's identity"
 	for _, tc := range []struct {
 		name  string
 		args  []string
@@ -89,7 +89,11 @@ func TestMainExitCodes(t *testing.T) {
 		{"bake-netblock with --record", []string{"--bake-netblock", "--out", out, "--record", filepath.Join(dir, "r.json")}, 1, "tfwprov: --record needs the serial: pass --bake-eeprom --serial"},
 		{"dry-run with --record", []string{"--dry-run", "--record", filepath.Join(dir, "r.json"), port}, 1, "tfwprov: --record is written by --bake-eeprom, --commit and --verify"},
 		{"commit without confirmation", []string{"--commit", port}, 1, "tfwprov: --commit is irreversible on this part: pass --yes-i-mean-it"},
-		{"no --config", []string{"--dry-run", port}, 1, "tfwprov: --config is required"},
+		// The part decides whether --config is required, so without it a wire
+		// mode goes on to the port.
+		{"dry-run with no --config", []string{"--dry-run", port}, 1, "tfwprov: serialport: opening "},
+		{"verify with no --config", []string{"--verify", port}, 1, "tfwprov: serialport: opening "},
+		{"commit with no --config", []string{"--commit", "--yes-i-mean-it", port}, 1, "tfwprov: serialport: opening "},
 		{"a missing template", []string{"--dry-run", "--config", filepath.Join(dir, "absent.tmpl"), port}, 1, "tfwprov: open "},
 		{"a port that cannot be opened", []string{"--verify", "--config", tmpl, port}, 1, "tfwprov: serialport: opening "},
 	} {
