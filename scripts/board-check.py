@@ -21,6 +21,8 @@ naming the board and the fact, when
   - a profile defines no TFW_HWMODEL_BOARD (the board number of the hwmodel
     claim in go-xkms's EAT profile, section 3), it is outside 1-65535, or two
     boards share one;
+  - a profile names the boot stage as an evidence layer while the boot hand-off
+    block (include/tfw/boot.h) has no field for the boot stage's hash;
   - a profile with a budget names no part in PARTS, its totals are not that
     part's, a budget exceeds its total, or the geometry the profile and
     board_profile.h both state disagree;
@@ -146,6 +148,12 @@ BOARD_FILES = ("board_profile.h", "board.c", "profile.mk")
 REGISTRY = os.path.join("docs", "boards", "board-id-registry.md")
 GO_MIRROR = os.path.join("sdk", "go", "boardid.go")
 BOOT_MK = os.path.join("mk", "boot.mk")
+BOOT_H = os.path.join("include", "tfw", "boot.h")
+
+# The hand-off field a port adds when an earlier stage hashed its boot stage,
+# and a profile's ways to name that stage as a layer: X_LAYER_BOOT or X_LAYERS := fw boot.
+BOOT_HASH_FIELD = "TFW_BOOT_HO_BOOT_MEASUREMENT"
+BOOT_LAYER = re.compile(r"\w*LAYERS?_BOOT\b|\w*LAYERS?\b[^\n]*\bboot\b")
 
 BOOT_GEOMETRY = ("BOOT_SECTION", "BOOT_BASE", "BOOT_BUDGET", "RAM_END")
 
@@ -379,6 +387,24 @@ def descriptor_test(root, board):
     return None
 
 
+def check_boot_layer(root, bdir, fail):
+    """A profile names the boot stage as an evidence layer only where something
+    that ran before it handed its hash over: a stage never measures itself
+    (docs/manifest-device-layers/engineering.md)."""
+    texts = {
+        "board_profile.h": strip_c_comments(read(os.path.join(bdir, "board_profile.h"))),
+        "profile.mk": re.sub(r"#[^\n]*", "", read(os.path.join(bdir, "profile.mk"))),
+    }
+    named = [f for f, text in texts.items() if BOOT_LAYER.search(text)]
+    if not named:
+        return
+    boot_h = os.path.join(root, BOOT_H)
+    if os.path.isfile(boot_h) and BOOT_HASH_FIELD in read_defines(boot_h):
+        return
+    for f in named:
+        fail("%s names a \"boot\" layer, but %s has no %s: nothing hands its hash over" % (f, BOOT_H, BOOT_HASH_FIELD))
+
+
 def check_board(root, board, ranges, errors):
     """Check one board directory; return (id, arch) or None when unreadable."""
     def fail(msg):
@@ -429,6 +455,7 @@ def check_board(root, board, ranges, errors):
         fail("TFW_HWMODEL_BOARD %d is not a go-xkms board number (1-65535; 0 is reserved)" % hwmodel)
         hwmodel = None
 
+    check_boot_layer(root, bdir, fail)
     check_budgets(board, mk, defs, value, fail)
     check_pins(board, arch, bdir, defs, value, fail)
     return (board_id, arch, hwmodel) if board_id is not None else None
