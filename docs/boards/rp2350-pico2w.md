@@ -1,6 +1,6 @@
 # Raspberry Pi Pico 2 W (RP2350)
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-26
 >
 > SPEC rows `rp2350` and `cortex-m`; the board's port, `boards/rp2350-pico2w/`.
 > A profile of a board on the bench. The port's application is built in CI and
@@ -81,8 +81,8 @@ silicon, so every bench row belongs to the first run (slice 3) or later.
 | Requirement | Tier | Existing test | Missing case | Pass condition |
 |---|---|---|---|---|
 | R1, before any write | bench | `scripts/test_cortex_m_flash.py`: `test_rp2350_pico2w`, `test_write_without_record_is_refused` | `make board-record`, then the flash part's JEDEC id | the record is complete and the id names a 4 MiB part; otherwise the run stops |
-| R2, a good image | bench | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_uart.c`: `test_init_releases_uart0_and_sets_115200_8n1` | a make goal that builds a signed image set for this board, then its first boot | tfw-boot verifies and starts the application; `CAPS` answers on GPIO0/1 with board id 0x44 |
-| R2, a changed image | bench | none for this board | the same set with one application byte changed | tfw-boot refuses the image and the application does not start |
+| R2, a good image | bench | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_uart.c`: `test_init_releases_uart0_and_sets_115200_8n1`; `scripts/test_cortex_m_dk_set.py`: `test_each_board_s_set_is_made_and_verifies` | the first boot of the set `make cortex-m-dk-image BOARD=rp2350-pico2w` signs | tfw-boot verifies and starts the application; `CAPS` answers on GPIO0/1 with board id 0x44 |
+| R2, a changed image | bench | on the host, before a write: `scripts/test_cortex_m_dk_set.py`: `test_a_changed_byte_is_refused` | the same set with one application byte changed | tfw-boot refuses the image and the application does not start |
 | R2, flash through the ROM | bench | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_rom.c`: `test_a_sector_is_erased_and_programmed_in_the_roms_order` | erase and program one sector on the board, then read it back | the sector equals the data and the sectors beside it are unchanged |
 | R1, watchdog | bench | `test/unit/test_rp2350_reset.c`: `test_the_watchdog_timer_is_a_watchdog_whatever_else` | stop feeding the watchdog | the board resets after its 8 s period and reports the watchdog as the cause |
 | R1, EEPROM and confirm | bench | `test/unit/test_rp2350_eeprom.c`: `test_the_confirm_request_is_programmed_into_the_platform_sector`, `test_a_45_ms_write_advances_the_clock_45_ms` | write a user byte, send a confirm request, then reset | the byte survives, the clock loses no time, and tfw-boot reads the request |
@@ -234,7 +234,9 @@ CM_PROBE_SERIAL=<serial>` reads the whole 4 MiB from `0x10000000`
 `BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` writes the record back.
 No OTP write, ever. None of these recipes has run on the board. With the
 plain images these goals write, tfw-boot halts: it has no pinned key and finds
-no platform block, and no make goal builds a signed set for this board. Steps:
+no platform block. `make cortex-m-dk-image BOARD=rp2350-pico2w` builds the
+signed set, with both, and checks it; `make bench-flash` does not write this
+board yet: that is the first bench run (slice 3). Steps:
 [`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first).
 
 Not built: any transport for enrolment, and any OTP or secure-boot use. OTP
