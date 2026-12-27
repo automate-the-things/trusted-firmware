@@ -188,6 +188,60 @@ static void test_a_write_disabled_key_block_is_skipped(void)
     TEST_ASSERT_EQUAL_INT(EFUSE_BLK_KEY1, blk);
 }
 
+/* KEY0 as a burn that failed part way leaves it: the UDS and its purpose are
+ * in, neither protection is. */
+static void burn_key0_without_protection(void)
+{
+    const uint8_t           purpose = (uint8_t)ESP_EFUSE_KEY_PURPOSE_HMAC_UP;
+    const esp_efuse_desc_t  d       = {EFUSE_BLK0, 64, 4, EFUSE_SIM_WR_DIS_KEY_PURPOSE0};
+    const esp_efuse_desc_t *field[] = {&d, NULL};
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_write_field_blob(ESP_EFUSE_KEY0, UDS, 256));
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_write_field_blob(field, &purpose, 4));
+}
+
+static void read_protect_key0(void)
+{
+    const uint8_t key0 = 1u;
+
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_write_field_blob(ESP_EFUSE_RD_DIS, &key0, 7));
+}
+
+/* The part holds a UDS, and PROV_PUBKEY, which recovery and --verify read,
+ * gives no point for it: the key is never used. */
+static void no_point(void)
+{
+    uint8_t pub[64];
+
+    hmac_key = -1;
+    TEST_ASSERT_TRUE(tfw_prov_uds_present());
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_CRYPTO, tfw_prov_pubkey(0u, pub));
+    TEST_ASSERT_EQUAL_INT(-1, hmac_key);
+}
+
+static void test_a_uds_software_can_read_gives_no_point(void)
+{
+    uint8_t pub[64];
+
+    burn_key0_without_protection();
+    TEST_ASSERT_EQUAL_INT(ESP_OK, efuse_sim_write_disable(EFUSE_SIM_WR_DIS_KEY0));
+    no_point();
+    /* The missing bit was the only thing wrong. */
+    read_protect_key0();
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_prov_pubkey(0u, pub));
+}
+
+static void test_a_uds_software_can_rewrite_gives_no_point(void)
+{
+    uint8_t pub[64];
+
+    burn_key0_without_protection();
+    read_protect_key0();
+    no_point();
+    TEST_ASSERT_EQUAL_INT(ESP_OK, efuse_sim_write_disable(EFUSE_SIM_WR_DIS_KEY0));
+    TEST_ASSERT_EQUAL_INT(TFW_OK, tfw_prov_pubkey(0u, pub));
+}
+
 /* ------------------------------------------------- the operator key's tag */
 static uint8_t op_priv[32];
 static uint8_t op_pub[TFW_BOOT_OPERATOR_PUBKEY_LEN];
@@ -389,5 +443,7 @@ int main(void)
     RUN_TEST(test_a_second_burn_is_refused_and_the_first_uds_stays);
     RUN_TEST(test_a_burn_with_no_free_block_is_no_slot);
     RUN_TEST(test_a_write_disabled_key_block_is_skipped);
+    RUN_TEST(test_a_uds_software_can_read_gives_no_point);
+    RUN_TEST(test_a_uds_software_can_rewrite_gives_no_point);
     return UNITY_END();
 }
