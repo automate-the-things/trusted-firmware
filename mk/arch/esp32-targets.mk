@@ -30,12 +30,16 @@ ESP_IMAGE_KEY_SHA256     = $(firstword $(shell openssl pkey -in $(call esp_shq,$
 ESP_IMAGE_KEY_REFUSED    = $(if $(filter 1,$(ESP_PRODUCTION)),$(if $(ESP_DEV_IMAGE_KEY_SHA256),$(if $(ESP_IMAGE_KEY_SHA256),$(if $(filter $(ESP_DEV_IMAGE_KEY_SHA256),$(ESP_IMAGE_KEY_SHA256)),the development-only key; a production image needs its own,),no public key could be read from it with openssl),the development key's digest $(ESP_DEV_IMAGE_KEY_DIGEST) is missing or empty: no key can be told apart from the development key))
 ESP_L0_SEAL   := boot/hal/esp32/l0_seal.py
 ESP_L0_GEN     = $(ESP_OUT)/tfw_l0
-# Trailer v1's image_version, the anti-rollback number the gate holds against the eFuse floor. 0 is refused.
+# Trailer v1's image_version, the anti-rollback number the gate holds against the floor in tfw_floor. 0 is refused.
 ESP_IMAGE_VERSION ?= 1
+# ESP-IDF's secure_version, the number held against the eFuse where the target has ESP-IDF's anti-rollback. Each step burns one of ESP_SEC_VER_MAX bits for good, so only a release that closes a security hole raises it; it never passes ESP_IMAGE_VERSION.
+ESP_SECURE_VERSION ?= 1
 # Non-empty where boards/<board>/profile.mk lists this target for ESP-IDF's anti-rollback.
 ESP_ANTI_ROLLBACK   = $(filter $(ESP_TARGET),$(ESP_ANTI_ROLLBACK_TARGETS))
 ESP_SEC_VER_MAX    := 16
-# Layer 0's floor is the record in tfw_floor; where ESP-IDF's anti-rollback is on (the esp32c3 QEMU target) it is the higher of that and the eFuse secure version, so the two checks hold one number. Off on every other target and on both boards (boot/hal/esp32/l0_floor.h).
+# Why ESP_SECURE_VERSION is refused; empty when it is not.
+ESP_SECURE_VERSION_REFUSED = $(shell if ! [ "$(ESP_SECURE_VERSION)" -ge 0 ] 2>/dev/null; then echo "is not a number"; elif [ "$(ESP_SECURE_VERSION)" -gt $(ESP_SEC_VER_MAX) ]; then echo "is past the $(ESP_SEC_VER_MAX)-bit secure-version eFuse"; elif ! [ "$(ESP_SECURE_VERSION)" -le "$(ESP_IMAGE_VERSION)" ] 2>/dev/null; then echo "is above ESP_IMAGE_VERSION $(ESP_IMAGE_VERSION)"; fi)
+# Layer 0 holds image_version against the record in tfw_floor; where ESP-IDF's anti-rollback is on (the esp32c3 QEMU target) it also holds secure_version against the eFuse. Off on every other target and on both boards (boot/hal/esp32/l0_floor.h).
 ESP_L0_FUSE_FLOOR   = $(if $(ESP_ANTI_ROLLBACK),1,0)
 # esp32-build also builds the example application's image beside the one with none, unless ESP_APP_EXAMPLE=0, APP_DIR is set (that build is the example's) or PROVISION=1; esp32-qemu-test keeps it for the esp32c3 image only, whose example image it boots.
 ESP_APP_EXAMPLE    ?= 1
@@ -49,9 +53,10 @@ esp_list   = $(subst $(esp_space),;,$(strip $(1)))
 # ESP_SDKCONFIG_EXTRA is a space-separated list of overlays, each its own SDKCONFIG_DEFAULTS entry in the order given, so a later file wins.
 ESP_SDKCONFIG_MISSING = $(strip $(foreach f,$(ESP_SDKCONFIG_EXTRA),$(if $(wildcard $(f)),,$(f))))
 
-## esp32-build: build an ESP32 board's ESP-IDF image (BOARD=esp32-qemu|esp32p4-poe, ESP_TARGET for QEMU, ESP_SDKCONFIG_EXTRA="<file> ..." for a deployment's overlays in order, e.g. HIL-0 and a static address, ESP_IMAGE_VERSION, SERIAL and OPERATOR_PUBKEY for tfw_plat)
+## esp32-build: build an ESP32 board's ESP-IDF image (BOARD=esp32-qemu|esp32p4-poe, ESP_TARGET for QEMU, ESP_SDKCONFIG_EXTRA="<file> ..." for a deployment's overlays in order, e.g. HIL-0 and a static address, ESP_IMAGE_VERSION, ESP_SECURE_VERSION, SERIAL and OPERATOR_PUBKEY for tfw_plat)
 esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	@$(if $(ESP_SDKCONFIG_MISSING),$(error esp32-build: ESP_SDKCONFIG_EXTRA names no such file: $(ESP_SDKCONFIG_MISSING)))
+	@$(if $(ESP_SECURE_VERSION_REFUSED),$(error esp32-build: ESP_SECURE_VERSION $(ESP_SECURE_VERSION) $(ESP_SECURE_VERSION_REFUSED)))
 	@$(if $(wildcard $(ESP_IMAGE_KEY)),,$(error esp32-build: ESP_IMAGE_KEY names no such file: $(ESP_IMAGE_KEY); none is generated: name a key that exists, or none for the development-only key in $(ESP_DEV_KEY_DIR)))
 	@$(if $(ESP_IMAGE_KEY_REFUSED),$(error esp32-build: ESP_PRODUCTION=1 refuses ESP_IMAGE_KEY $(ESP_IMAGE_KEY): $(ESP_IMAGE_KEY_REFUSED)))
 	@if [ "$(ARCH)" != esp32 ]; then \
@@ -64,8 +69,6 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	   *) echo "esp32-build: $(BOARD) sets ESP_PULSE '$(ESP_PULSE)', not poll or rmt"; exit 1;; esac
 	@if [ "$(ESP_PULSE)" = rmt ] && [ "$(ESP_TARGET)" = esp32 ]; then \
 	   echo "esp32-build: ESP_PULSE=rmt needs RX ping-pong, which the esp32 has not; it polls"; exit 1; fi
-	@if [ -n "$(ESP_ANTI_ROLLBACK)" ] && [ "$(ESP_IMAGE_VERSION)" -gt $(ESP_SEC_VER_MAX) ]; then \
-	   echo "esp32-build: ESP_IMAGE_VERSION $(ESP_IMAGE_VERSION) is past the $(ESP_TARGET)'s $(ESP_SEC_VER_MAX)-bit secure-version eFuse"; exit 1; fi
 	@if [ "$(PROVISION)" = 1 ] && [ -z "$(ARCH_PROV_SRCS_$(CRYPTO))" ]; then \
 	   echo "esp32-build: no provisioning image for the $(CRYPTO) tier -- only $(ARCH_CRYPTO_TIERS) burns a UDS"; exit 1; fi
 	@command -v idf.py >/dev/null || { \
@@ -87,10 +90,10 @@ esp32-build: $(TFWPROV_BIN) $(SUIT_EMIT_BIN)
 	@$(PLATBAKE_HEX2BIN) -I ihex -O binary $(ESP_L0_GEN)/tfw_plat.eep $(ESP_OUT)/tfw_plat.bin
 	@printf 'CONFIG_SECURE_BOOT_SIGNING_KEY="%s"\nCONFIG_PARTITION_TABLE_CUSTOM_FILENAME="%s"\n' \
 	   "$(abspath $(ESP_SIGN_KEY))" "$(abspath $(BOARD_DIR)/partitions.csv)" > $(ESP_OUT)/sdkconfig.build
-	@# Where the board turns anti-rollback on, the app's secure version is the
-	@# trailer's image_version, and layer 0 refuses an image whose two differ.
+	@# Where the board turns anti-rollback on, layer 0 refuses an image whose
+	@# secure version is above its trailer's image_version.
 	@$(if $(ESP_ANTI_ROLLBACK),printf 'CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y\nCONFIG_BOOTLOADER_APP_SECURE_VERSION=%s\n' \
-	   "$(ESP_IMAGE_VERSION)" >> $(ESP_OUT)/sdkconfig.build,true)
+	   "$(ESP_SECURE_VERSION)" >> $(ESP_OUT)/sdkconfig.build,true)
 	@# Regenerated from the defaults every time: a stale sdkconfig would keep
 	@# a setting the defaults no longer say.
 	@rm -f $(ESP_OUT)/sdkconfig

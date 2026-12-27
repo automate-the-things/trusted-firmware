@@ -69,7 +69,7 @@ What it checks, in order:
      another board, signed by an ES256 key the device was not paired with, a
      measurement flipped, the ES256 signature flipped, a SUIT manifest byte
      flipped under a valid trailer; under anti-rollback (the esp32c3), a
-     trailer version other than the image's secure_version. No
+     secure_version above the trailer's version. No
      measurement, no wire.
   7. With <app-build-out>: its image, the example application linked in,
      in ota_0 on the same eFuses. It boots, and APP_INFO over Ethernet names
@@ -95,13 +95,15 @@ What it checks, in order:
  11. Release 2 activated and confirmed (OTA_CONFIRM, ES256 signed, owner
      q316 b): the app writes the request and stays on trial; at the reset
      after it layer 0 verifies the request with the image key and writes the
-     entry VALID, and OTA_INFO gives it good, unflagged, with secure version 2
+     entry VALID, and OTA_INFO gives it good, unflagged, with image version 2
      and floor 2, the record layer 0 wrote in tfw_floor at the verified
-     confirm (#52) -- and on the esp32c3 the eFuse floor raised to 2 by
+     confirm (#52) -- and on the esp32c3 the eFuse raised to 2 by
      ESP-IDF's bootloader as it loads a VALID entry, in QEMU's file-backed
      eFuses only. A cold boot runs it from ota_1 with no trial. A confirm
      signed by another key is taken by the app, refused by layer 0 at the
      reset, and ESP-IDF rolls back to ota_0 with the floor where it was.
+     On the esp32c3 the same round again with a release 2 whose
+     secure_version is still 1: floor 2, and the eFuse as it was.
 11c. On the esp32 only, outside ESP_ANTI_ROLLBACK_TARGETS, where no eFuse
      holds a floor and tfw_floor's record alone does (#52), from 11's flash:
      release 1 staged is refused at OTA_ACTIVATE (PROTECTED_REGION) and
@@ -233,9 +235,11 @@ LOG_LOCK = threading.Lock()
 OTA_PARTS = ('ota', 'ota-rounds', 'ota-confirm')
 PARTS = OTA_PARTS + ('gate', 'prov')
 # 9 to 11b, in round order, and the part each runs in. ota-confirm also runs
-# 11c, from confirmed's flash.
+# 11c, from confirmed's flash. unchanged runs only under anti-rollback, where
+# an eFuse holds the secure version.
 ROUNDS = (('unauthorized', 'ota-rounds'), ('rollback', 'ota-rounds'),
-          ('confirmed', 'ota-confirm'), ('forged', 'ota-rounds'))
+          ('confirmed', 'ota-confirm'), ('unchanged', 'ota-confirm'),
+          ('forged', 'ota-rounds'))
 
 
 def split_parts(argv):
@@ -493,6 +497,16 @@ def efuse_keys(efuse):
              bool(wr_dis >> (8 + n) & 1),                      # esp_efuse.c:173-178, KEY_PURP_n is bit 8+n
              struct.pack('<8I', *w[28 + 8 * n:36 + 8 * n]))
             for n in range(6)]
+
+
+def fused_secure_version(efuse):
+    """The secure version burned in an esp32c3's QEMU eFuse file: how many of
+    SECURE_VERSION's 16 bits are set, the number ESP-IDF's bootloader compares
+    an image's secure_version with. BLOCK0 bits 142 to 157
+    (esptool v4.12.0 espefuse/efuse_defs/esp32c3.yaml), word 4 of the file
+    from bit 14."""
+    word = struct.unpack_from('<I', efuse.read_bytes(), 4 * 4)[0]
+    return bin(word >> 14 & 0xffff).count('1')
 
 
 def read_back(machine, efuse, logpath, point):
@@ -769,7 +783,7 @@ def floor_rounds(machine, work, wc, attest, link, sealed, unsealed, image_key, i
     flash11, efuse11 = settled
     (o0, s0), (o1, _), (od, sd) = parts['ota_0'], parts['ota_1'], parts['otadata']
     image = sealed.read_bytes()                       # release 1, trailer version 1
-    floor, sv = 2, 0                                  # no secure_version stamped on this machine
+    floor, v2, v3 = 2, 2, 3
     rel3 = release(unsealed, None, 3, image_key, sign_key, suit_emit, work / 'app-release-3.bin')
     m3 = LoadFirmwareImage(machine, str(rel3)).stored_digest.hex()
 
@@ -803,7 +817,7 @@ def floor_rounds(machine, work, wc, attest, link, sealed, unsealed, image_key, i
         before, after = flash11.read_bytes(), flash.read_bytes()
         _, live = live_otadata(before, od)
         ls, ss = od + live * 0x1000, od + (1 - live) * 0x1000
-        expect(info == (STATE_GOOD, sv, floor, 0, m2)
+        expect(info == (STATE_GOOD, v2, floor, 0, m2)
                and after[ls:ls + 0x1000] == before[ls:ls + 0x1000]
                and after[ss:ss + 0x1000] in (before[ss:ss + 0x1000], b'\xff' * 0x1000)
                and sd == 0x2000,
@@ -830,7 +844,7 @@ def floor_rounds(machine, work, wc, attest, link, sealed, unsealed, image_key, i
                and verified(blog) == [(f'{o1:x}', m2)],
                f'release 1 written into ota_0 by hand and selected VALID in otadata: layer 0 refused it '
                f'below floor {floor} (PROTECTED_REGION) and ota_1 at 0x{o1:x} ran', logs=(blog,))
-        expect(info[:3] == (STATE_GOOD, sv, floor) and info[4] == m2,
+        expect(info[:3] == (STATE_GOOD, v2, floor) and info[4] == m2,
                f'OTA_INFO: release 2 good, floor still {floor} (got {info})')
 
     def trial_unconfirmed():
@@ -851,12 +865,12 @@ def floor_rounds(machine, work, wc, attest, link, sealed, unsealed, image_key, i
             back = ota_info(wc, port, work / f'info-{name}-2.log', *attest, logs=(blog,))
         finally:
             q.stop()
-        expect(trial == (STATE_TRIAL, sv, floor, FLAG_TRIAL, m3),
+        expect(trial == (STATE_TRIAL, v3, floor, FLAG_TRIAL, m3),
                f'release 3 on trial: OTA_INFO says TRIAL, floor {floor} (got {trial})')
         expect(verified(blog) == [(f'{o1:x}', m2), (f'{o0:x}', m3), (f'{o1:x}', m2)],
                f'unconfirmed, the trial reset itself within {TRIAL_TIMEOUT}s and ESP-IDF rolled back '
                'to ota_1', logs=(blog,))
-        expect(back == (STATE_GOOD, sv, floor, FLAG_FELL_BACK, m2),
+        expect(back == (STATE_GOOD, v2, floor, FLAG_FELL_BACK, m2),
                f'after the roll-back: release 2 good, FELL_BACK, the floor still {floor}, not 3 '
                f'(got {back})')
 
@@ -957,21 +971,26 @@ def gate(machine, work, efuse, wc, wlog, link, tier, attest, sealed, tampered, b
         ('manifest-flip', BOARD_ID, 1, image_key, None, flip(-1), ERR_CRYPTO,
          'an image whose SUIT manifest has one byte flipped under a valid trailer'),
     ]
-    if anti_rollback:
-        # The build stamps one number into both; boot_l0.c refuses two.
-        cases.append(('version-mismatch', BOARD_ID, 2, image_key, None, None,
-                      ERR_PROTECTED_REGION,
-                      'an image of secure_version 1 sealed with trailer version 2'))
-    for name, board, version, key, tamper, tamper_envelope, status, what in cases:
-        image = work / f'app-{name}.bin'
-        l0_seal.seal(unsealed, board, version, key, sign_key, image, suit_emit, tamper,
-                     tamper_envelope)
-        text, ok = refused(machine, with_app(work, base, app, image.read_bytes(), name), efuse, wc, wlog,
+
+    def gate_refuses(name, image, status, what):
+        text, ok = refused(machine, with_app(work, base, app, image.read_bytes(), name),
+                           copy(efuse, work / f'efuse-{name}.bin'), wc, wlog,
                            work / f'boot-{name}.log', r'tfw-l0: app at 0x[0-9a-f]+ refused by the trailer gate')
         expect(ok and f'refused by the trailer gate (status {status})' in text
                and not SB_REFUSED.search(text),
                f'{what}, re-signed for secure boot v2: the gate refused it (status {status}); '
                'no measurement, no wire')
+
+    for name, board, version, key, tamper, tamper_envelope, status, what in cases:
+        image = work / f'app-{name}.bin'
+        l0_seal.seal(unsealed, board, version, key, sign_key, image, suit_emit, tamper,
+                     tamper_envelope)
+        gate_refuses(name, image, status, what)
+    if anti_rollback:
+        # The build refuses the pair (ESP_SECURE_VERSION); so does boot_l0.c.
+        gate_refuses('secure-version', release(unsealed, 2, 1, image_key, sign_key, suit_emit,
+                                               work / 'app-secure-version.bin'),
+                     ERR_PROTECTED_REGION, 'an image of secure_version 2 sealed with trailer version 1')
 
     # 7: the example application's image, before any OTA round raises the
     # eFuse floor past its secure_version. A flash of its own, so ota_0 of
@@ -1155,20 +1174,22 @@ def ota_rounds(machine, work, efuse, wc, link, attest, measurement, sealed, unse
     parts = partitions((work / 'flash.bin').read_bytes()[0x10000:0x10c00])
     (o0, _), (o1, _) = parts['ota_0'], parts['ota_1']
 
-    # 9-11b: release 2, what the build makes of ESP_IMAGE_VERSION=2. Each starts
-    # from boot 5's flash and eFuses, copied, so none sees another's otadata or
-    # floor. OTA_INFO's version is the app's secure_version, which the build
-    # stamps only under anti-rollback; the esp32c3's first boot set the floor
-    # to ota_0's. On the esp32 the two releases differ in the trailer alone,
-    # which the measurement does not cover: there the slot tells them apart.
+    # 9-11b: release 2, what the build makes of ESP_IMAGE_VERSION=2 and, under
+    # anti-rollback, ESP_SECURE_VERSION=2. Each starts from boot 5's flash and
+    # eFuses, copied, so none sees another's otadata, floor or fuses. The
+    # build stamps a secure_version only under anti-rollback, so on the esp32
+    # the two releases differ in the trailer alone, which the measurement does
+    # not cover: there the slot tells them apart. So it is with `same`, release
+    # 2 with ESP_SECURE_VERSION left at 1.
     rel2 = release(unsealed, 2 if anti_rollback else None, 2, image_key, sign_key, suit_emit,
                    work / 'app-release-2.bin')
     m1, m2 = measurement.hex(), LoadFirmwareImage(machine, str(rel2)).stored_digest.hex()
-    v1, v2 = (1, 2) if anti_rollback else (0, 0)
-    # The floor layer 0 records in tfw_floor at a verified confirm is the
-    # trailer's version (#52), on both machines; before any confirm it is the
-    # eFuse's on the esp32c3 and the erased record's 0 on the esp32: v1.
-    f2 = 2
+    same = release(unsealed, None, 2, image_key, sign_key, suit_emit, work / 'app-release-2-same.bin')
+    # OTA_INFO's version is the trailer's and its floor tfw_floor's record, on
+    # both machines: 0 while erased, the trailer's version once layer 0 has
+    # verified a confirm (#52). The esp32c3's eFuse is in neither.
+    v1, v2 = 1, 2
+    f1, f2 = 0, 2
     image_pem = image_key_path()
     stranger_pem = work / 'stranger.pem'
     stranger_pem.write_bytes(stranger.private_bytes(serialization.Encoding.PEM,
@@ -1206,10 +1227,10 @@ def ota_rounds(machine, work, efuse, wc, link, attest, measurement, sealed, unse
                and verified(blog) == [(f'{o0:x}', m1)] * 3,
                'at reset layer 0 refused the trial (AUTH_REQUIRED) and ota_0 ran; the next reset did '
                'not try it again', logs=(blog,))
-        want = (STATE_GOOD, v1, v1, FLAG_FELL_BACK, m1)
-        refused = (STATE_GOOD, v1, v1, FLAG_FELL_BACK | FLAG_REFUSED, m1)
+        want = (STATE_GOOD, v1, f1, FLAG_FELL_BACK, m1)
+        refused = (STATE_GOOD, v1, f1, FLAG_FELL_BACK | FLAG_REFUSED, m1)
         expect(fell == refused and again == want,
-               f'OTA_INFO after each: ota_0 good, version {v1}, floor {v1}, its own measurement, '
+               f'OTA_INFO after each: ota_0 good, version {v1}, floor {f1}, its own measurement, '
                f'FELL_BACK|REFUSED while the refused trial is still PENDING_VERIFY, then FELL_BACK '
                f'once it is ABORTED (got {fell}, then {again})')
 
@@ -1232,30 +1253,31 @@ def ota_rounds(machine, work, efuse, wc, link, attest, measurement, sealed, unse
             back = ota_info(wc, port, work / f'info-{name}-2.log', *attest, logs=(blog,))
         finally:
             q.stop()
-        want = (STATE_TRIAL, v2, v1, FLAG_TRIAL, m2)
+        want = (STATE_TRIAL, v2, f1, FLAG_TRIAL, m2)
         expect(trial == want,
-               f'on its trial: OTA_INFO says TRIAL, version {v2}, floor {v1}, release 2\'s measurement '
+               f'on its trial: OTA_INFO says TRIAL, version {v2}, floor {f1}, release 2\'s measurement '
                f'(got {trial})')
         text = blog.read_text(errors='replace')
         expect(len(re.findall(authorized, text)) == 1
                and verified(blog) == [(f'{o0:x}', m1), (f'{o1:x}', m2), (f'{o0:x}', m1)],
                f'unconfirmed, the trial reset itself within {TRIAL_TIMEOUT}s and ESP-IDF rolled back '
                'to ota_0', logs=(blog,))
-        want = (STATE_GOOD, v1, v1, FLAG_FELL_BACK, m1)
+        want = (STATE_GOOD, v1, f1, FLAG_FELL_BACK, m1)
         expect(back == want,
-               f'after the roll-back: ota_0 good, version {v1}, FELL_BACK, the floor still {v1} '
+               f'after the roll-back: ota_0 good, version {v1}, FELL_BACK, the floor still {f1} '
                f'(got {back})')
 
-    # 11: an authorized trial, confirmed.
-    def confirmed():
-        name = 'confirmed'
+    # 11: an authorized trial, confirmed: release 2 `rel` of measurement `m`,
+    # and under anti-rollback the secure version `fused` its eFuse then holds.
+    def confirmed(name='confirmed', rel=rel2, m=m2, fused=2):
         blog, wlog10 = work / f'boot-{name}.log', work / f'ota-{name}.log'
         flash10, efuse10 = (copy(work / 'flash.bin', work / f'flash-{name}.bin'),
                             copy(efuse, work / f'efuse-{name}.bin'))
         q, port = boot(machine, flash10, efuse10, blog)
         try:
             q.wait_for(link)
-            expect(wirecheck(wc, port, wlog10, *stage, '-auth-key', image_pem) == 0,
+            expect(wirecheck(wc, port, wlog10, *attest, *ota(rel), '-activate', '0', '-reset',
+                             '-auth-key', image_pem) == 0,
                    'release 2 streamed and activated, OTA_AUTH signed by the image key; soft reset',
                    logs=(wlog10, blog))
             q.wait_for(authorized)
@@ -1263,18 +1285,18 @@ def ota_rounds(machine, work, efuse, wc, link, attest, measurement, sealed, unse
             # wirecheck confirms, prints OTA_INFO, then resets: the app only
             # writes the request, so the info is still the trial's.
             asked = ota_info(wc, port, work / f'info-{name}-1.log', *attest,
-                             '-confirm', '-signed-image', rel2, '-auth-key', image_pem, '-reset',
+                             '-confirm', '-signed-image', rel, '-auth-key', image_pem, '-reset',
                              logs=(blog,))
             q.wait_for(link, count=3)
             kept = ota_info(wc, port, work / f'info-{name}-settled.log', *attest, logs=(blog,))
         finally:
             q.stop()
-        expect(asked == (STATE_TRIAL, v2, v1, FLAG_TRIAL, m2),
+        expect(asked == (STATE_TRIAL, v2, f1, FLAG_TRIAL, m),
                f'OTA_CONFIRM refused without OTA_AUTH, taken after one; the app writes the request '
                f'and release 2 stays on trial until the reset (got {asked})')
         expect('tfw-l0: trial confirmed' in blog.read_text(errors='replace'),
                'at the reset layer 0 verified the confirm request and settled the trial', logs=(blog,))
-        want = (STATE_GOOD, v2, f2, 0, m2)
+        want = (STATE_GOOD, v2, f2, 0, m)
         expect(kept == want,
                f'after the reset: release 2 good, unflagged, version {v2}, floor {f2} (got {kept})')
         cold_log = work / f'boot-{name}-cold.log'
@@ -1284,10 +1306,21 @@ def ota_rounds(machine, work, efuse, wc, link, attest, measurement, sealed, unse
             cold = ota_info(wc, port, work / f'info-{name}-2.log', *attest, logs=(cold_log,))
         finally:
             q.stop()
-        expect(cold == want and verified(cold_log) == [(f'{o1:x}', m2)]
+        expect(cold == want and verified(cold_log) == [(f'{o1:x}', m)]
                and not re.findall(on_trial, cold_log.read_text(errors='replace')),
                f'cold boot: release 2 from ota_1 at 0x{o1:x}, no trial, the same OTA_INFO', logs=(cold_log,))
+        if anti_rollback:
+            # Release 1's own 1 is burned since the first boot.
+            burned = fused_secure_version(efuse), fused_secure_version(efuse10)
+            expect(burned == (1, fused),
+                   f'release 2 confirmed with secure_version {fused}: the emulated eFuse holds {fused}, '
+                   f'from 1 (got {burned})', logs=(blog, cold_log))
         return flash10, efuse10
+
+    # 11 on the esp32c3 again: a release that closes no security hole keeps
+    # its secure_version, and spends no eFuse bit.
+    def unchanged():
+        return confirmed('unchanged', same, m1, 1)
 
     # 11b: an authorized trial, confirmed by a signature the image key did not make.
     def forged():
@@ -1309,7 +1342,7 @@ def ota_rounds(machine, work, efuse, wc, link, attest, measurement, sealed, unse
             back = ota_info(wc, port, work / f'info-{name}-2.log', *attest, logs=(blog,))
         finally:
             q.stop()
-        expect(asked == (STATE_TRIAL, v2, v1, FLAG_TRIAL, m2),
+        expect(asked == (STATE_TRIAL, v2, f1, FLAG_TRIAL, m2),
                f'a confirm signed by another key: the app holds no key and takes it, release 2 '
                f'still on trial (got {asked})')
         text = blog.read_text(errors='replace')
@@ -1318,17 +1351,18 @@ def ota_rounds(machine, work, efuse, wc, link, attest, measurement, sealed, unse
                and verified(blog) == [(f'{o0:x}', m1), (f'{o1:x}', m2), (f'{o0:x}', m1)],
                'at the reset layer 0 refused the forged confirm and ESP-IDF rolled back to ota_0',
                logs=(blog,))
-        want = (STATE_GOOD, v1, v1, FLAG_FELL_BACK, m1)
+        want = (STATE_GOOD, v1, f1, FLAG_FELL_BACK, m1)
         expect(back == want,
-               f'after the roll-back: ota_0 good, version {v1}, FELL_BACK, the floor still {v1} '
+               f'after the roll-back: ota_0 good, version {v1}, FELL_BACK, the floor still {f1} '
                f'(got {back})')
 
     # 9-11b share nothing but their read-only inputs, so they run side by side:
     # each its own QEMU, copies, port and logs, and each streams the whole
     # image. Every round runs to its end, so each stops its own QEMU; then the
     # first failure in round order is raised.
-    by_name = {r.__name__: r for r in (unauthorized, rollback, confirmed, forged)}
-    chosen = [by_name[name] for name, part in ROUNDS if part in selected]
+    by_name = {r.__name__: r for r in (unauthorized, rollback, confirmed, unchanged, forged)}
+    chosen = [by_name[name] for name, part in ROUNDS
+              if part in selected and (anti_rollback or name != 'unchanged')]
     with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
         rounds = {r: pool.submit(r) for r in chosen}
     for r in rounds.values():
