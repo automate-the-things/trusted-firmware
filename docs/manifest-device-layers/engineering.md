@@ -31,7 +31,7 @@ Three versions, each built by the alias mint at `ATTEST_CERT`:
   certificate template (`src/caps/alias_tmpl_v1.c`). Claims: nonce (10),
   ueid (256), measurements (273). Pinned byte for byte by `TFWV_UCCS`
   (`testdata/uccs_vectors.h`) in `test/unit/test_uccs.c`.
-- **Version 2**, on `HSM=1` images. `TFW_UCCS_V2_LEN` 252 bytes,
+- **Version 2**, on `HSM=1` images built without `ALIAS_UCCS_V3=1`. `TFW_UCCS_V2_LEN` 252 bytes,
   `TFW_UCCS_VERSION` 2 (`src/caps/uccs_v2.h`), built by `tfw_uccs_encode_v2`
   (`src/caps/uccs_v2.c`) for `src/caps/alias_tmpl_v2.c`. Version 1's claims
   plus eat_profile (265) and submods (266), whose one entry `"a6"` is the
@@ -52,8 +52,16 @@ Three versions, each built by the alias mint at `ATTEST_CERT`:
   (170 bytes) and `TFWV_UCCS_V3_FW_APP` (215 bytes) in
   `test/unit/test_uccs_v3.c`; the certificate and CSR forms in
   `test/unit/test_alias_v3_forms.c` and `test/unit/test_csr_v3.c`.
+  On an `HSM=1` image the set also carries submods (266), version 2's `"a6"`:
+  the digest of the security-event record, which the mint takes once per
+  certificate (`tfw_alias_tmpl_take` in `src/caps/alias_tmpl_v3.c`). Pinned by
+  `TFWV_UCCS_V3_FW_HSM` (213 bytes) and `TFWV_UCCS_V3_FW_APP_HSM` (258 bytes),
+  and their certificates by `TFWV_ALIAS_V3_FW_HSM_CERT` and
+  `TFWV_ALIAS_V3_FW_APP_HSM_CERT`. The build names the layer set's numbers:
+  `src/caps/alias_tmpl_v3.h`, or `alias_tmpl_v3_app.h` with an application,
+  and the `_hsm` counterpart of each with the record.
   `mk/firmware.mk` refuses `ALIAS_UCCS_V3=1` with `TZ=1`, `TFM_NS=1`, the
-  ESP-IDF build, `HSM=1`, and a tier that links no alias certificate builder.
+  ESP-IDF build, and a tier that links no alias certificate builder.
 
 Each length is a constant per image, not a bound: the certificate template
 bakes the DER lengths around the extension into flash. Versions 1 and 2 stay
@@ -68,7 +76,7 @@ length is a `uint16_t` (`TFW_UCCS_V3_LEN` in `src/caps/uccs_v3.h`).
 | Firmware | the 32-byte SHA-256 in claim 273's one file `"app"`, only when no application supplies evidence | its own file-entry `"fw"` |
 | Application | `tfw_app_evidence` (`src/core/app_runner.c`) replaces the firmware hash in the same file | its own file-entry `"app"` |
 | Further layers (TrustZone secure side, M7 on i.MX 95, OP-TEE TA) | absent | absent |
-| Security-event record (A6) | version 2 only: submods `"a6"` | refused at build time (`HSM=1`) |
+| Security-event record (A6), on `HSM=1` images | version 2 only: submods `"a6"` | submods `"a6"` |
 
 In versions 1 and 2 the firmware and the application share one file under one
 name, so a Verifier cannot tell from the claims set which of the two the 32
@@ -129,7 +137,7 @@ endorsement, which is go-xkms's.
   a `DeviceLayerSet`: each `Layer` (name and measurement), `OEMID` and
   `HWModel`. It refuses versions 1 and 2.
 - `tfw.SecurityEventDigest` (`sdk/go/appevidence.go`) returns the
-  version-2 `"a6"` submodule digest.
+  `"a6"` submodule digest of a version-2 or version-3 set.
 
 ## Requirements
 
@@ -190,7 +198,7 @@ silicon can measure.
   layer set in `src/caps/uccs_v3.c`; its tests are a vector per new layer set in
   `test/unit/test_uccs_v3.c` and the test on QEMU that the measurement is the
   secure image's.
-- **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1`, ESP-IDF and `HSM=1`.
+- **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1` and ESP-IDF.
 
 Slice 6 waits for the boot record (plan 608, question 7) and slice 8 for the
 go-xkms release that takes `software-version`; neither waits on the other.
