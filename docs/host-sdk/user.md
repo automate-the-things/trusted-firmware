@@ -1,6 +1,6 @@
 # Host SDK — using it
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Task-oriented. Full flag reference: `cli.md`. Design rationale: `architecture.md`.
@@ -99,7 +99,8 @@ This is also how the SDK's own cross-implementation tests run — see
 [engineering.md](engineering.md#test-strategy).
 
 For DICE evidence — `ATTEST` and `ATTEST_CERT` — build the element-tier
-simulator instead, `make tfwsim-atecc608a`, and start it with an identity. From a
+simulator instead, `make tfwsim-atecc608a`, and start it with an identity:
+`tfwsim` has no `ATTEST_CERT`, and answers `ATTEST` only with `--uds`. From a
 Go test, `tfwsim.StartElement(t)` does both; see `api.md` and
 `docs/dice-attestation/user.md`. Its evidence is a TEST identity: the
 signatures verify, but the key is derived from a published string, so the
@@ -146,6 +147,12 @@ tfwprov --verify --config <your-template>.conf <serial-port>
 
 A flag after the port is not read: `tfwprov` prints its usage, exits 2 and
 writes nothing.
+
+A part that burns its own UDS (the ESP32 `hmac-p256` tier) has no element and
+no template: `tfwprov` refuses `--config` on it. There `--commit
+--yes-i-mean-it` burns the UDS eFuse key once, and nothing can undo it. Run
+`--dry-run` first; it prints whether the part already holds a UDS
+([cli.md](cli.md#modes)).
 
 The device must be running a provisioning image (`PROVISION=1`); a production build
 answers "unknown command" for every provisioning verb by design. Full
