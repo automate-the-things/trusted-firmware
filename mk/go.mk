@@ -91,9 +91,9 @@ hw-test:
 	   cd $(XKMS_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
 	     $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '$(HW_TFM_RUN)' -v ./e2e/; fi
 
-# HW_TFM=1 (#608 slice 9): the board runs make tfm-flash's set, so hw-test also asks the DICE partition for ATTEST, ATTEST_CERT and ATTEST_CSR over the wire and enrols it with go-xkms (xkms/e2e/tfm_wire_test.go).
+# HW_TFM=1 (#608 slice 9): the board runs make tfm-flash's set, so hw-test also asks the DICE partition for ATTEST, ATTEST_CERT and ATTEST_CSR over the wire and enrols it with go-xkms (xkms/e2e/tfm_wire_test.go). mps2-an505 is QEMU's row of it (qemu_tfm_wire_test.sh).
 HW_TFM         ?= 0
-HW_TFM_BOARDS  := stm32h573i-dk
+HW_TFM_BOARDS  := stm32h573i-dk mps2-an505
 HW_TFM_RUN     := ^TestTFMWire$$
 
 ## api-doc-check: check docs/host-sdk/api.md names every exported symbol of sdk/go, and the exported API matches sdk/go/testdata/api/

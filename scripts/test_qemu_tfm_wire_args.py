@@ -6,13 +6,16 @@ mk/arch/cortex-m-targets.mk's integration-test-tfm-wire passes BL2's ELF, the
 secure image and our signed non-secure image at its slot (#608 slice 9e). A
 stub QEMU records its arguments and exits 1, so a run the script accepts gets
 as far as the boot and fails there, naming it; what it refuses ends earlier.
-The rows and the DeviceID key are printed before the boot. No QEMU.
+The rows and the values read from the header are printed before the boot. One
+test goes past the boot, to read what make hw-test runs: its stubs stand in
+for QEMU, the QMP exchange and go. No QEMU.
 """
 
 import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -23,6 +26,9 @@ USAGE = ("usage: qemu_tfm_wire_test.sh <bl2.axf> <tfm_s_signed.bin>[@ADDR] "
          "<tfw_ns_signed.bin>@ADDR\n")
 POINT = bytes(range(1, 65))
 CRI = bytes(range(0x80, 0xa0))
+APP_REFERENCE = bytes(range(0xc0, 0xe0))
+# The evidence frame's head: version, challenge, UEID, then the firmware hash.
+HEAD = b"\x01" + b"\xa0" * 16 + b"\xb0" * 16 + APP_REFERENCE
 
 
 class TestTfmWireArgs(unittest.TestCase):
@@ -33,9 +39,7 @@ class TestTfmWireArgs(unittest.TestCase):
                 f.write(b"\0")
         self.argv = self.path("argv")
         self.qemu = self.path("qemu")
-        with open(self.qemu, "w") as f:
-            f.write(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{self.argv}"\nexit 1\n')
-        os.chmod(self.qemu, stat.S_IRWXU)
+        self.write_stub("qemu", f'printf "%s\\n" "$@" > "{self.argv}"\nexit 1\n')
         self.write_header(b"\x04" + POINT)
 
     def tearDown(self):
@@ -44,19 +48,24 @@ class TestTfmWireArgs(unittest.TestCase):
     def path(self, name):
         return os.path.join(self.dir, name)
 
-    def write_header(self, key, cri=CRI):
-        body = ", ".join(f"0x{b:02x}" for b in key)
-        digest = ", ".join(f"0x{b:02x}" for b in cri)
-        with open(self.path("expected.h"), "w") as f:
-            f.write("/* Generated */\n#ifndef X\n#define X\n"
-                    f"#define TFW_DICE_SMOKE_DEVICEID_PUB {{ {body} }}\n"
-                    f"#define TFW_DICE_SMOKE_CRI_DIGEST {{ {digest} }}\n#endif\n")
+    def write_stub(self, name, body):
+        with open(self.path(name), "w") as f:
+            f.write("#!/bin/sh\n" + body)
+        os.chmod(self.path(name), stat.S_IRWXU)
 
-    def run_script(self, *args):
-        env = dict(os.environ, QEMU=self.qemu, MAKE="false",
-                   TFM_WIRE_EXPECTED=self.path("expected.h"))
-        return subprocess.run([SCRIPT, *args], env=env, capture_output=True,
-                              text=True, timeout=30)
+    def write_header(self, key, cri=CRI, head=HEAD):
+        def macro(name, value):
+            return f"#define TFW_DICE_SMOKE_{name} {{ {', '.join(f'0x{b:02x}' for b in value)} }}\n"
+        with open(self.path("expected.h"), "w") as f:
+            f.write("/* Generated */\n#ifndef X\n#define X\n" + macro("DEVICEID_PUB", key)
+                    + "#define TFW_DICE_SMOKE_ATTEST_HEAD_LEN 65u\n" + macro("ATTEST_HEAD", head)
+                    + macro("CRI_DIGEST", cri) + "#endif\n")
+
+    def run_script(self, *args, **env):
+        env = {**os.environ, "QEMU": self.qemu, "MAKE": "false",
+               "TFM_WIRE_EXPECTED": self.path("expected.h"), **env}
+        return subprocess.run([SCRIPT, *args], env=env, cwd=REPO, capture_output=True,
+                              text=True, timeout=60)
 
     def images(self, s="tfm_s_signed.bin", ns="tfw_ns_signed.bin@0x10100000"):
         return (self.path("bl2.axf"), self.path(s), self.path(ns))
@@ -92,6 +101,27 @@ class TestTfmWireArgs(unittest.TestCase):
                      "AttestCertWithoutAnApplicationCarriesTheFirmwareMeasurement"):
             self.assertNotIn(name, rows)
 
+    def test_hw_test_enrols_the_image_after_the_wire_suite(self):
+        # The stub QEMU leaves a live process behind its pidfile, as
+        # -daemonize does, and python3 answers for qmp_pty.py with a path that
+        # exists. make hw-test is the real one; go records each run.
+        self.write_stub("qemu", 'while [ "$1" != -pidfile ]; do shift; done\n'
+                                'tail -f /dev/null > /dev/null 2>&1 &\necho $! > "$2"\n')
+        self.write_stub("python3", 'case "$*" in *qmp_pty.py*) echo /dev/null ;; '
+                                   f'*) exec "{sys.executable}" "$@" ;; esac\n')
+        self.write_stub("go", 'echo "$TFW_HW_BOARD $TFW_HW_APP_REFERENCE $*" '
+                              f'>> "{self.path("runs")}"\n')
+        got = self.run_script(*self.images(), MAKE="make", GO=self.path("go"),
+                              PATH=self.dir + os.pathsep + os.environ["PATH"])
+        self.assertEqual(got.returncode, 0, got.stderr)
+        self.assertIn("qemu_tfm_wire_test: enrols with ^TestTFMWire$/^enrol$\n", got.stdout)
+        with open(self.path("runs")) as f:
+            suite, enrol = [l for l in f.read().splitlines() if " test " in l]
+        self.assertIn("./cmd/tfwctl", suite)
+        self.assertTrue(enrol.startswith(f"mps2-an505 {APP_REFERENCE.hex()} test "), enrol)
+        self.assertIn(" -run ^TestTFMWire$/^enrol$ ", enrol)
+        self.assertTrue(enrol.endswith(" ./e2e/"), enrol)
+
     def test_deviceid_is_the_header_point_without_its_prefix(self):
         for key in (b"\x04" + POINT, POINT):
             with self.subTest(prefixed=len(key) == 65):
@@ -115,6 +145,17 @@ class TestTfmWireArgs(unittest.TestCase):
         got = self.run_script(*self.images())
         self.assertEqual(got.returncode, 1)
         self.assertIn("CertificationRequestInfo digest", got.stderr)
+        self.assertFalse(os.path.exists(self.argv))
+
+    def test_the_application_reference_is_the_frame_heads_firmware_hash(self):
+        out = self.run_script(*self.images()).stdout
+        self.assertIn(f"qemu_tfm_wire_test: APP_REFERENCE {APP_REFERENCE.hex()} ", out)
+
+    def test_a_header_without_a_whole_frame_head_is_refused_before_the_boot(self):
+        self.write_header(b"\x04" + POINT, head=HEAD[:33])
+        got = self.run_script(*self.images())
+        self.assertEqual(got.returncode, 1)
+        self.assertIn("65-byte evidence frame head", got.stderr)
         self.assertFalse(os.path.exists(self.argv))
 
     def test_a_missing_image_is_refused_before_the_boot(self):
