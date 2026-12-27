@@ -127,6 +127,31 @@ func TestE2ELinksOTAControl(t *testing.T) {
 	}.run(t)
 }
 
+// OTA control on an image with no operator session: CRYPTO=auto with no
+// element, whose soft gate is open. Neither verb stops at the session, so
+// each link carries it past OTA_AUTH to the device's own state: nothing is
+// staged to activate, and no trial runs to confirm.
+func TestE2ELinksOTAControlState(t *testing.T) {
+	linkSuite{
+		start: func(t *testing.T, args []string) *tfw.Device {
+			args = append(args, softBoot...)
+			return tfw.New(simproc.Start(t, simproc.Auto, args...), tfw.WithTimeout(10*time.Second))
+		},
+		cases: []linkCase{
+			{name: "activate, nothing staged", verb: "ota-activate", args: []string{heldSig},
+				refused: tfw.StatusErrBadState},
+			{name: "activate now, nothing staged", verb: "ota-activate", args: []string{"now", heldSig},
+				refused: tfw.StatusErrBadState},
+			{name: "confirm outside TRIAL", verb: "ota-confirm", args: []string{heldSig},
+				refused: tfw.StatusErrBadState},
+		},
+		settled: func(t *testing.T, l link, serial *tfw.Device) {
+			assert.Equal(t, tfw.CryptoSoftware, cliCaps(t, serial).CryptoTier, "%s: the soft tier answered", l.name)
+			assert.Equal(t, 0, cliOTAInfo(t, serial, "1").State, "%s: slot 1 left IDLE", l.name)
+		},
+	}.run(t)
+}
+
 // linkCase is one tfwctl run. With check set it must succeed on a link that
 // carries the verb, and check reads its --json reply; without, the device
 // must refuse it with refused. usage, when set, is a refusal tfwctl makes
@@ -168,8 +193,10 @@ func (c linkCase) runOn(t *testing.T, l link, dev *tfw.Device) {
 type linkSuite struct {
 	operator *ecdsa.PublicKey
 	app      bool // the element image with the example application linked
-	cases    []linkCase
-	settled  func(t *testing.T, l link, serial *tfw.Device)
+	// start, when set, runs another image than the element's with args.
+	start   func(t *testing.T, args []string) *tfw.Device
+	cases   []linkCase
+	settled func(t *testing.T, l link, serial *tfw.Device)
 }
 
 func (s linkSuite) run(t *testing.T) {
@@ -182,7 +209,10 @@ func (s linkSuite) run(t *testing.T) {
 	for _, l := range links {
 		t.Run(l.name, func(t *testing.T) {
 			var start func(args []string) *tfw.Device
-			if s.app {
+			switch {
+			case s.start != nil:
+				start = func(args []string) *tfw.Device { return s.start(t, args) }
+			case s.app:
 				start = func(args []string) *tfw.Device {
 					return tfw.New(simproc.Start(t, simproc.ElementApp, args...), tfw.WithTimeout(10*time.Second))
 				}
