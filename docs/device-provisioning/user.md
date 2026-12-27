@@ -214,13 +214,25 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
 
    ```sh
    make boot-provision-uds BOARD=atmega2560 CRYPTO=soft \
-        BOOT_PUBKEY=<image-pub.pem> ISP_PROG=usbasp ISP_PORT=usb
+        BOOT_PUBKEY=<image-pub.pem> BENCH_PUBKEY=<bench-pub.pem> \
+        ISP_PROG=usbasp ISP_PORT=usb
    ```
 
    `BOOT_PUBKEY` is the image-signing public key as one PEM `PUBLIC KEY`. A
-   private key is refused, and so is the public half of the bench key at
-   `BENCH_KEY`. That check needs the bench key's file on this host: without it
-   there is nothing to compare, so give the key go-xkms signs with.
+   private key is refused, and so is the bench key's public half: give the key
+   go-xkms signs with. `BENCH_PUBKEY` is that public half, in the same form, and
+   the target stops without it. Make it once on the bench and copy it to the
+   host that provisions; the private half stays on the bench:
+
+   ```sh
+   openssl pkey -in <bench-key.pem> -pubout -out <bench-pub.pem>
+   ```
+
+   Where the bench key itself is on this host, at `BENCH_KEY`, `BOOT_PUBKEY` is
+   compared with it too.
+
+   The programmer must be on this host. A network `ISP_PORT` (`net:...`) is
+   refused, because it would send the UDS over the network.
 
    The target then reads the lock byte and prints it. It draws and writes
    nothing when `LB1` or `LB2` is programmed, or when the byte cannot be read:
@@ -230,7 +242,10 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
 
    The target draws 32 bytes from the host's random source, puts them and the
    key into a private temporary copy of the release `tfw-boot`, and has
-   `boot-flash` write it with every check `boot-flash` makes. The copy is
+   `boot-flash` write it with every check `boot-flash` makes. If avrdude's
+   verification fails, the byte values it prints are replaced by `0x??`. The
+   target then reads the `EESAVE` fuse back and fails unless it is programmed,
+   so `BOOT_EEPROM_RESTORE=1` cannot finish a part without it. The copy is
    deleted whether the write passes or fails. A run killed outright (`kill -9`,
    a power cut) cannot delete it, so it is in memory under `/dev/shm` where the
    host has that and `TMPDIR` is unset, and otherwise you must delete the
@@ -256,7 +271,7 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    ```sh
    make image-tbs BOARD=atmega328p CRYPTO=atecc608a IMAGE_VERSION=<n>
    make image-seal BOARD=atmega328p CRYPTO=atecc608a IMAGE_SIG=<file>
-   avrdude -c <isp-prog> -p m328p -D -U flash:w:<image>.region:r
+   avrdude -c <isp-prog> -P <port> -p m328p -D -U flash:w:<image>.region:r
    ```
 
    On the soft root above, for the same board and tier:
@@ -264,10 +279,12 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    ```sh
    make image-tbs BOARD=atmega2560 CRYPTO=soft IMAGE_VERSION=<n>
    make image-seal BOARD=atmega2560 CRYPTO=soft IMAGE_SIG=<file>
-   avrdude -c <isp-prog> -p m2560 -D -U flash:w:<image>.region:r
+   avrdude -c <isp-prog> -P <port> -p m2560 -D -U flash:w:<image>.region:r
    ```
 
    `<image>.region` is the application-region file `image-seal` prints.
+   `<port>` is the `ISP_PORT` that wrote `tfw-boot`, here and in step 9: with two
+   programmers attached, avrdude picks one itself when no port is named.
    `<part>` in step 9 is the same `-p` name.
 
    The provisioning image must never ship. It is what makes re-provisioning
@@ -281,7 +298,7 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    stop ISP writes, and only a chip erase clears them.
 
    ```sh
-   avrdude -c <prog> -p <part> -U lock:w:0x0C:m
+   avrdude -c <prog> -P <port> -p <part> -U lock:w:0x0C:m
    ```
 
    Then read them back. `make lock-check` reads the lock byte over ISP and
