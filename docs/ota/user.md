@@ -62,6 +62,48 @@ tfw-boot row, and a span for another image. The signature is not checked
 until the device checks it. `IMAGE_VERSION` must not be below the board's
 floor, or tfw-boot refuses the image.
 
+## Build an update for a TF-M board
+
+On a board TF-M's BL2 starts, two checks stand between a download and the
+running image: the device's own, over the trailer and the SUIT manifest, and
+BL2's, over MCUboot's signature. `make tfm-ota-image` builds one stream both
+read. It needs the board's `make tfm-secure` build in `TFM_WORK`, and refuses a
+board whose `profile.mk` does not name `TFM_OTA_SRCS`. No board names it yet.
+
+The signatures are made outside the build, so it runs twice:
+
+```sh
+make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n>
+# <dir>/tfw-ns/tfw_ns_update.bin       the image, signed for BL2
+# <dir>/tfw-ns/tfw_ns_update.suit.tbs  the manifest's span: go-xkms signs it, r||s
+# <dir>/tfw-ns/tfw_ns_update.tbs       the trailer's span: go-xkms signs it, r||s
+make tfm-ota-image BOARD=<board> TFM_WORK=<dir> IMAGE_VERSION=<n> \
+     SUIT_SIG=<r||s file> IMAGE_SIG=<r||s file>
+# <dir>/tfw-ns/tfw_ns_update.stream    what ota-stage sends
+```
+
+The second run seals the image the first one signed, and refuses if
+`IMAGE_VERSION` or `IMAGE_FLAGS` has changed since. For development, `bench-sign`
+makes both signatures, in place of go-xkms:
+
+```sh
+make bench-sign BENCH_KEY=<key.pem> SUIT_OUT=<dir>/tfw-ns/tfw_ns_update.suit
+# writes tfw_ns_update.suit.sig, for SUIT_SIG
+make bench-sign BENCH_KEY=<key.pem> SUIT_OUT=<dir>/tfw-ns/tfw_ns_update
+# writes tfw_ns_update.sig, for IMAGE_SIG
+```
+
+`IMAGE_VERSION` is a decimal number from 1 to 4294967295, and the one version of
+the update: the trailer's `image_version`, the manifest's sequence number and
+MCUboot's security counter. MCUboot's version string is made from it, so 7 is
+`0.0.7+0`. `make tfm-ns-image` takes it too, for the image that is flashed;
+without it, that image carries the TF-M build's own version and counter.
+
+BL2's signature is made with TF-M's public development key: the image is for a
+development board only. The update is not padded to the slot and not marked
+confirmed, as the flashed image is, so BL2 starts it on trial and goes back to
+the image before it unless the update confirms itself.
+
 ## Stage the image
 
 From a shell, over serial ([cli.md](../host-sdk/cli.md)):
