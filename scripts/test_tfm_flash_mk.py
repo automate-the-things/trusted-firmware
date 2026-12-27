@@ -639,5 +639,70 @@ class DeviceIdIsData(unittest.TestCase):
                     self.assertEqual(seen, [""])
 
 
+class HwTfmRows(unittest.TestCase):
+    """HW_TFM=1 with no HW_TEST_RUN selects the rows a TF-M image answers, not the board's soft-tier list (#608)."""
+
+    TFM = ("HW_TFM=1", f"DEVICEID={DEVICEID}", f"APP_REFERENCE={'5a' * 32}")
+    CRI = "CRI_DIGEST=" + "7e" * 32
+    # The two rows that check the signature against the digest CRI_DIGEST names.
+    DIGEST_ROWS = {"AttestCSRSignatureVerifiesOverTheKnownDigest", "AttestCSRSignatureIsOverTheNonce"}
+
+    def sdk_run(self, *args, board=BOARD):
+        """The SDK suite's go test command line and its TFW_HW_ROWS, of one make hw-test."""
+        run = ("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={board}", *args)
+        rc, argv, err = run_with_fake_go(*run, record="*")
+        self.assertEqual(rc, 0, err)
+        rc, rows, err = run_with_fake_go(*run, record="TFW_HW_ROWS")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(argv[0].endswith("./cmd/tfwctl"), argv[0])
+        return argv[0], rows[0]
+
+    def selected(self, *args, board=BOARD):
+        """The TestFirmware rows a HW_TFM=1 run selects by name."""
+        argv, rows = self.sdk_run(*self.TFM, *args, board=board)
+        self.assertEqual(rows, "", "the board's own row list is asked for too")
+        m = re.search(r" -run \^TestFirmware\(([A-Za-z0-9|]+)\)\$ ", argv)
+        self.assertIsNotNone(m, f"no row list in {argv}")
+        return m.group(1).split("|")
+
+    def test_the_rows_are_the_qemu_wire_tests(self):
+        # QEMU runs its list against the same image in CI, so that list is what the image answers.
+        text = (REPO / "test/integration/cortex-m/qemu_tfm_wire_test.sh").read_text()
+        want = "|".join(re.findall(r"^(?:caps|attest|cert|csr)='([A-Za-z0-9|]+)'$", text, re.M)).split("|")
+        self.assertGreater(len(want), len(self.DIGEST_ROWS))
+        for board in (BOARD, "mps2-an505"):
+            with self.subTest(board=board):
+                self.assertEqual(sorted(self.selected(self.CRI, board=board)), sorted(want))
+
+    def test_the_digest_rows_need_a_digest(self):
+        with_digest = set(self.selected(self.CRI))
+        self.assertEqual(with_digest - set(self.selected()), self.DIGEST_ROWS)
+        self.assertEqual(with_digest - set(self.selected("CRI_DIGEST=")), self.DIGEST_ROWS)
+
+    def test_every_row_is_a_test(self):
+        text = "".join(p.read_text() for p in (REPO / "sdk/go/cmd/tfwctl").glob("e2e_*_test.go"))
+        for row in self.selected(self.CRI):
+            with self.subTest(row=row):
+                self.assertIn(f"func TestFirmware{row}(t *testing.T)", text)
+
+    def test_a_named_run_wins(self):
+        argv, rows = self.sdk_run(*self.TFM, "HW_TEST_RUN=^TestFirmwareCaps$$")
+        self.assertIn(" -run ^TestFirmwareCaps$ ", argv)
+        self.assertEqual(rows, "")
+
+    def test_a_run_without_tfm_keeps_the_boards_rows(self):
+        for off in ((), ("HW_TFM=0",)):
+            with self.subTest(off=off):
+                argv, rows = self.sdk_run(*off, self.CRI)
+                self.assertNotIn(" -run ", argv)
+                self.assertEqual(rows, "1")
+
+    def test_a_board_without_tfm_is_refused_before_the_run(self):
+        rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", "BOARD=atmega2560", *self.TFM)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("HW_TFM=1 is for a board with TF-M under it", err)
+        self.assertEqual(seen, [], "the board run started on a board with no TF-M image")
+
+
 if __name__ == "__main__":
     unittest.main()

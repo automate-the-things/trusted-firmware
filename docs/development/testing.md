@@ -301,6 +301,14 @@ image lacks a family. Each asserts that the family's command is refused as
 unknown, and that the soft tier answers OTA_ACTIVATE with no OTA_AUTH with
 `AUTH_REQUIRED`.
 
+A board that runs our firmware as TF-M's non-secure image serves only the CAPS
+rows and the identity rows. `HW_TFM=1` selects those by name
+(`HW_TFM_ROWS` in `mk/go.mk`), the same rows QEMU runs against that image
+(`test/integration/cortex-m/qemu_tfm_wire_test.sh`), and the two that check a
+digest only with `CRI_DIGEST`. It selects no `TestEthernet*` row, with `HW_ETH`
+or without. `HW_TEST_RUN` replaces this selection too, and
+[a TF-M board](hardware-enrollment.md#a-tf-m-board) has what the run needs.
+
 | File | Rows (`TestFirmware*`) | The board they need | Values they take |
 |---|---|---|---|
 | `e2e_firmware_test.go` | every row | any tier, with the CAPS bit of the row's family; `AttestRefusedUnprovisioned` an image with no provisioned identity | `BOARD` |

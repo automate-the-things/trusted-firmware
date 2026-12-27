@@ -94,13 +94,13 @@ hw-test:
 	    '') echo "hw-test: REFUSED. $(BOARD) resets through its probe: name it, make hw-test BOARD=$(BOARD) PORT=$(PORT) CM_PROBE_SERIAL=<serial>" >&2; exit 1;; \
 	    *[!A-Za-z0-9_-]*) echo "hw-test: REFUSED. CM_PROBE_SERIAL '$(CM_PROBE_SERIAL)' is not letters, digits, - and _" >&2; exit 1;; esac; fi
 	@if [ -z "$(filter tcp:% tcp-listen:%,$(PORT))" ] && [ ! -e "$(PORT)" ]; then echo "hw-test: $(PORT) does not exist -- is the board plugged in?"; exit 1; fi
+	@if [ "$(HW_TFM)" = 1 ] && [ -z "$(filter $(BOARD),$(HW_TFM_BOARDS))" ]; then echo "hw-test: HW_TFM=1 is for a board with TF-M under it ($(HW_TFM_BOARDS)), not $(BOARD)" >&2; exit 1; fi
 	@if [ "$(HW_TFM)" = 1 ] && [ -z "$$TFW_HW_APP_REFERENCE" ]; then echo "hw-test: HW_TFM=1 enrols the board: name its approved image's reference, APP_REFERENCE=<hex 32 bytes> (docs/development/hardware-enrollment.md)" >&2; exit 1; fi
 	@if [ "$(HW_TFM)" = 1 ] && [ -z "$$TFW_HW_DEVICEID" ]; then echo "hw-test: HW_TFM=1 enrols the board: name its DeviceID key, DEVICEID=<hex X||Y>, which a TF-M board never sends (docs/development/hardware-enrollment.md)" >&2; exit 1; fi
 	@$(call app-reference-check,hw-test)
 	@$(call deviceid-check,hw-test)
-	@cd $(SDK_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_ESP_TARGET='$(ESP_TARGET)' TFW_HW_ETH='$(HW_ETH)' TFW_HW_ETH_LISTEN='$(HW_ETH_LISTEN)' TFW_HW_RESET='$(HW_RESET)' TFW_HW_RESET_PORT='$(RESET_PORT)' TFW_HW_SPI_LOOPBACK='$(HW_SPI_LOOPBACK)' TFW_HW_CRI_DIGEST='$(CRI_DIGEST)' TFW_HW_OPERATOR_KEY='$(if $(OPERATOR_KEY),$(abspath $(OPERATOR_KEY)))' TFW_HW_ROWS='$(if $(HW_TEST_RUN),,1)' $(GO) test -count=1$(call go-tags,-tags,tfwsim hwtest) -p 1$(if $(HW_TEST_RUN), -run '$(HW_TEST_RUN)') ./cmd/tfwctl
+	@cd $(SDK_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_ESP_TARGET='$(ESP_TARGET)' TFW_HW_ETH='$(HW_ETH)' TFW_HW_ETH_LISTEN='$(HW_ETH_LISTEN)' TFW_HW_RESET='$(HW_RESET)' TFW_HW_RESET_PORT='$(RESET_PORT)' TFW_HW_SPI_LOOPBACK='$(HW_SPI_LOOPBACK)' TFW_HW_CRI_DIGEST='$(CRI_DIGEST)' TFW_HW_OPERATOR_KEY='$(if $(OPERATOR_KEY),$(abspath $(OPERATOR_KEY)))' TFW_HW_ROWS='$(if $(hw-test-run),,1)' $(GO) test -count=1$(call go-tags,-tags,tfwsim hwtest) -p 1$(if $(hw-test-run), -run '$(hw-test-run)') ./cmd/tfwctl
 	@if [ "$(HW_TFM)" = 1 ]; then \
-	   if [ -z "$(filter $(BOARD),$(HW_TFM_BOARDS))" ]; then echo "hw-test: HW_TFM=1 is for a board with TF-M under it ($(HW_TFM_BOARDS)), not $(BOARD)" >&2; exit 1; fi; \
 	   cd $(XKMS_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) \
 	     TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
 	     $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '$(HW_TFM_RUN)' -v ./e2e/; fi
@@ -109,6 +109,19 @@ hw-test:
 HW_TFM         ?= 0
 HW_TFM_BOARDS  := stm32h573i-dk mps2-an505
 HW_TFM_RUN     := ^TestTFMWire$$
+# The board's own row list (e2e_rows_test.go) is its soft-tier image's, with
+# rows that expect a device that issues no certificate, so HW_TFM=1 selects
+# the TestFirmware rows a TF-M image answers instead: the identity rows
+# qemu_tfm_wire_test.sh runs, whose header says why each other row is left out
+# (scripts/test_tfm_flash_mk.py holds the two lists equal). The digest rows
+# check against CRI_DIGEST and run when it is given. No TestEthernet row is
+# selected, HW_ETH or not: no TF-M image with an Ethernet link is built here.
+HW_TFM_ROWS        := Caps|CapsNamesAttestCSROnADeviceThatOffersIt|AttestEvidenceFrame|EvidenceFrameRejectsTamperingAndOtherKeys|EvidenceAndCertificateShareOneKey|AttestCertIsDICEEvidenceBoundToTheCallersNonce|AttestCertSignatureVerifiesUnderTheDeviceIDKey|AttestCertSignatureRejectsTamperingAndOtherKeys|AttestCertDiffersWithTheNonce|AttestCSRPrintsTheSignatureAsHex|AttestCSRRefusesBWithNoCertificateMintedForIt
+HW_TFM_DIGEST_ROWS := AttestCSRSignatureVerifiesOverTheKnownDigest|AttestCSRSignatureIsOverTheNonce
+hw-tfm-rows = ^TestFirmware($(HW_TFM_ROWS)$(if $(CRI_DIGEST),|$(HW_TFM_DIGEST_ROWS)))$$
+# hw-test-run: the SDK suite's -run pattern: HW_TEST_RUN, else HW_TFM=1's rows,
+# else empty, which leaves the choice to the board's row list (TFW_HW_ROWS).
+hw-test-run = $(or $(HW_TEST_RUN),$(if $(filter 1,$(HW_TFM)),$(hw-tfm-rows)))
 
 ## api-doc-check: check docs/host-sdk/api.md names every exported symbol of sdk/go, and the exported API matches sdk/go/testdata/api/
 # The page check compares names only; TestAPISurface compares the signatures,
