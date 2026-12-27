@@ -135,15 +135,11 @@ With esptool v5.6.0 and ESP-IDF v5.5.5, from the build directory,
    esptool --chip esp32p4 --port $ESP_PORT erase-region 0x12000 0x5000
    ```
 
-   On a board still on its factory image, erase `tfw_floor` (`0x17000` to
-   `0x18FFF`) as well: factory bytes there read as two damaged copies of the
-   anti-rollback floor, and layer 0 then refuses every image. Leave it on a
-   board that already runs this firmware, because the erase puts the floor back
-   to 0 ([`../ota/user.md`](../ota/user.md#the-esp32-floor)):
-
-   ```sh
-   esptool --chip esp32p4 --port $ESP_PORT erase-region 0x17000 0x2000
-   ```
+   On a board still on its factory image, run the same command on `tfw_floor`
+   as well, address `0x17000`, length `0x2000`: factory bytes there read as two
+   damaged copies of the anti-rollback floor, and layer 0 then refuses every
+   image. Leave it on a board that already runs this firmware, because the erase
+   puts the floor back to 0 ([`../ota/user.md`](../ota/user.md#the-esp32-floor)).
 
 3. **Write the bootloader, table, `tfw_plat` and app**, in that order, one
    command; esptool prints `Hash of data verified.` after each of the four:
