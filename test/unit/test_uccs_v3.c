@@ -399,8 +399,8 @@ static void test_v3_hsm_binds_the_record_after_an_event(void)
 /* A stage never measures itself, so an image names "boot" only where something
  * that ran before the boot stage handed its hash over. The hand-off block has
  * no such field: these are all of its bytes, and the one measurement is the
- * application image's, "fw". A field added for the boot stage's hash fails the
- * first loop, and "boot" in a layer set without one fails the second. */
+ * application image's, "fw". A field added to the block fails the sum below,
+ * and "boot" in a layer set fails the walk. */
 static void test_no_layer_set_names_boot_without_a_hand_over(void)
 {
     static const uint8_t handoff[][2] = {   /* offset, width */

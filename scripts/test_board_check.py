@@ -377,7 +377,8 @@ class TestBootLayer(FixtureTree):
         self.assertFails(self.REFUSED % "board_profile.h")
 
     def test_the_makefile_profile_is_held_to_it_too(self):
-        for line in ("UCCS_V3_LAYERS := fw boot\n", "CPPFLAGS += -DTFW_UCCS_V3_LAYER_BOOT=1\n"):
+        for line in ("UCCS_V3_LAYERS := fw boot\n", "UCCS_V3_LAYERS := fw \\\n  boot\n",
+                     "CPPFLAGS += -DTFW_UCCS_V3_LAYER_BOOT=1\n"):
             with self.subTest(line=line):
                 self.write("boards/alpha/profile.mk", ALPHA_MK + "\n" + line)
                 self.assertFails(self.REFUSED % "profile.mk")

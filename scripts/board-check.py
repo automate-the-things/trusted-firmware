@@ -395,7 +395,7 @@ def check_boot_layer(root, bdir, fail):
         "board_profile.h": strip_c_comments(read(os.path.join(bdir, "board_profile.h"))),
         "profile.mk": re.sub(r"#[^\n]*", "", read(os.path.join(bdir, "profile.mk"))),
     }
-    named = [f for f, text in texts.items() if BOOT_LAYER.search(text)]
+    named = [f for f, text in texts.items() if BOOT_LAYER.search(text.replace("\\\n", " "))]
     if not named:
         return
     boot_h = os.path.join(root, BOOT_H)
