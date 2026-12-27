@@ -1,6 +1,6 @@
 # ADR: network peer binding
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`) · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision: **ACCEPTED**. Issues: #232, #233.
@@ -69,7 +69,7 @@ the HAL links at link time, and preprocessor conditionals stay in
   (`src/proto/link_eth.c:76`). That is why a new block takes effect with no
   reset.
 - **The auth session is linked per image, not per tier**
-  (`mk/firmware.mk:204-290`).
+  (`mk/firmware.mk:211-299`).
   - `CRYPTO=atecc608a` and `optiga` link `src/core/auth_session.c`, unless the
     board's profile turns the session off. The ATmega328P's does
     (`TFW_FEATURE_AUTH_SESSION` 0, `boards/atmega328p/board_profile.h:79`).
@@ -91,8 +91,8 @@ the HAL links at link time, and preprocessor conditionals stay in
   without the session
   ([engineering.md](engineering.md#matrix)).
 - **`OTA_BEGIN` erases.** `tfw_stage_cmd_begin`
-  (`src/core/ota_stage.c:143-190`) bounds the length, probes the store, erases
-  the MARK sector (`:181`) and calls `tfw_ota_prev_backup` (`:183`). In an
+  (`src/core/ota_stage.c:145-192`) bounds the length, probes the store, erases
+  the MARK sector (`:183`) and calls `tfw_ota_prev_backup` (`:185`). In an
   image that links `src/core/ota_prev.c`, that erases and rewrites an
   application-sized region of the store (`src/core/ota_prev.c:21-35`); the
   2560 (`BOOT_AB=1`) and the 328P (`OTA_NO_PREV=1`) link
@@ -101,8 +101,8 @@ the HAL links at link time, and preprocessor conditionals stay in
   `TFW_ERR_BAD_STATE` (19) answers
   ([OTA ADR](../ota/adr-ota-image-format-and-trust.md), decision 8). Without
   decision 1, `tfw_stage_cmd_begin` checks no state before it erases;
-  decision 1 adds the checks ahead of the erase (`:157-165`).
-- **An Ethernet image with a store stages by default** (`mk/firmware.mk:330`).
+  decision 1 adds the checks ahead of the erase (`:155-167`).
+- **An Ethernet image with a store stages by default** (`mk/firmware.mk:339`).
   The 2560, the 328P and the 32U4 each name `OTA_STORE := spi_nor`.
 
 ### What tfw-boot still checks on a staged image
@@ -212,6 +212,9 @@ signed message and a nonce exchange, and it does not fit the 328P's soft tier.
 It is additive on top of B if wanted later ([open question 3](#decisions-and-open-questions)). D
 reopens the same decision and is a no-op on the soft tier. E bounds the rate but
 not the total: a year at one `OTA_BEGIN` a minute is over 5 × 10⁵ erases.
+`0x6F` is on the list today as `OTA_AUTH`, the authorization of an activation
+([context](#what-the-code-does)), so C would need a message and a nonce for
+staging, not that id.
 
 ### 2. #233: gate the network block on the session — B, ACCEPTED
 

@@ -1,6 +1,6 @@
 # Ethernet transport — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## Requirements
@@ -52,7 +52,7 @@ and test that proves it, or why it is open.
 
 | Clause | Proof, or open |
 |---|---|
-| A device reaches the network, enrols (device-attest-01, through go-trusted-platform) and attests without a serial host | open: needs the Mega's enrolment run over Ethernet against go-trusted-platform's device-facing endpoint on the bench; [the run over TCP on main 5122402](../development/bench/mega2560.md#the-mega-over-tcp-on-the-bench-network-block-171) stopped at the board not answering on the bench block (#171) |
+| A device reaches the network, enrols (device-attest-01, through go-trusted-platform) and attests without a serial host | open: needs the Mega's enrolment run over Ethernet against go-trusted-platform's device-facing endpoint on the bench; [the run over TCP](../development/bench/mega2560.md#the-mega-over-tcp-on-the-bench-network-block-171) stopped at the board not answering on the bench block (#171) |
 | The hardware TCP/IP stack carries the existing frames unchanged over a TCP connection the device opens | `test/unit/test_link_eth.c` `test_a_frame_over_ethernet_is_answered_over_ethernet`; `sdk/go/cmd/tfwctl/e2e_ethernet_test.go` `TestEthernetDeviceAnswersCapsOverTCP` (the device dials the listener) |
 | Frames, command ids and wire vectors do not change | one framer for both links (`src/proto/link_eth.c`, `link_serial.c`); `e2e_ethernet_test.go` `TestEthernetAndSerialAreAnsweredSideBySide`; the wire vectors' tests (`sdk/go/cmd/tfwctl/e2e_wire_test.go`) are unchanged by this row |
 | The Ethernet link accepts only attestation and enrolment, the allow-list widened by the OTA ADR's decision 8 to the staging ids 0x68–0x6B and to `OTA_ACTIVATE`, `OTA_CONFIRM` and `OTA_AUTH` (0x6D–0x6F), an authorization held only by its connection | `test_link_eth.c` `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`, `test_every_id_off_the_list_is_answered_unknown_over_ethernet`; `test_ota_hold_link.c` `test_an_ota_auth_holds_nothing_past_255_reconnects`; `test_h5_eth_wire.c` `test_new_conn_answers_serial_then_open_then_drop_and_reopen`; `e2e_ethernet_test.go` `TestEthernetDeviceRefusesWhatIsNotOnTheAllowList`, `TestEthernetDeviceAdmitsTheOTAIdsOverTCP`, `TestEthernetDeviceAdmitsOTAControlButNotAuthOverTCP`; `e2e_ota_test.go` `TestE2EOTAControlOverTCPNeedsASessionOfItsOwn` |
@@ -214,8 +214,8 @@ run on the Mega's `ETH_CHIP=w5500` image (Shield 2's part) against the model's
 W5500 framing, so both chips' drivers answer under simavr. Its `net-dhcp`
 mode runs the Mega's `ETH=1 DHCP=1` image with the harness as DHCP server:
 the lease is taken after a probe, the device dials from it, and the T1
-renewal goes out on socket 1 with the connection held; it is not slice 2's
-board measurement, and `DHCP=1` stays off by default. Its `net-identity` mode
+renewal goes out on socket 1 with the connection held; it is not a board
+measurement, and `DHCP=1` stays off by default. Its `net-identity` mode
 rehearses item 7 the same way on the soft-root image (`ETH=1`, `CRYPTO=soft`),
 which links no alias certificate and no ATTEST_CSR: the whole 164-byte
 evidence read over TCP verifies, before and after a reset, under the DeviceID
@@ -226,7 +226,7 @@ item 7 among them, still need the board. `make integration-test-boot-enrol` rehe
 enrolment: the harness's `net-bridge` mode carries
 the soft-root Mega's TCP connection (`ETH=1`, `CRYPTO=auto` with no element on
 the bus, so the soft root answers) to a loopback listener, and
-`make hw-enroll DEVICE=localhost:<port> SOFT_ROOT=1` enrols it through the
+`make hw-enroll DEVICE=127.0.0.1:0 SOFT_ROOT=1` enrols it through the
 in-process go-xkms server. It proves, on the simulator only, over loopback and
 with a development UDS, that the enrolment flow the bench runs completes
 against the image's own wire answers; it proves nothing of the W5100 hardware,
@@ -255,8 +255,9 @@ and does not prove is as above; the bench run on the board stays open.
    `198.51.100.1` and a `tfw.Listener` there accepts it.
 5. **Attestation commands over TCP on the tier the board has.** `CAPS` reports
    the software tier. `ATTEST` returns evidence over the host's nonce, and it
-   verifies under the device's key. `ATTEST_CERT` and `ATTEST_CSR` answer
-   "unknown command" on this tier, as they do over serial.
+   verifies under the device's key. A `CRYPTO=soft` image answers `ATTEST_CERT`
+   and `ATTEST_CSR` with "unknown command", as it does over serial. The default
+   `CRYPTO=auto` image with no element answers both from its soft root.
 6. **The off-allow-list refusal.** `PING` and `EEPROM_WRITE` over TCP answer
    "unknown command", and the EEPROM is unchanged; the same commands work over
    serial.
