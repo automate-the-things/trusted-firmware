@@ -397,26 +397,31 @@ No `#if` outside the four allowed places selects any of this.
   architecture names `ARCH_OTA_SRCS`, to `ETH` where the board's `profile.mk`
   names an `OTA_STORE`, and to `0` otherwise. With `OTA_STAGE=1` the build
   links `ota_stage.c`, the store driver, `sha256.c` and, for a store on a bus,
-  `hal_bus.c`, and passes `-DTFW_FEATURE_OTA_STAGE=1`, which only
-  `commands.def` reads, and `-DTFW_FEATURE_OTA_ACTIVATE=1`. Every stager links
-  `ota_activate.c` and `ota_auth.c` and, where the board links the SUIT reader
-  (`OTA_MANIFEST := 1` on the element tier, the 2560), `ota_manifest.c`;
-  elsewhere `ota_manifest_none.c`.
+  `hal_bus.c`, and passes `-DTFW_FEATURE_OTA_STAGE=1`, which
+  `commands.def` and the store's pin flag in `include/tfw/board.h` read, and
+  `-DTFW_FEATURE_OTA_ACTIVATE=1`. Every stager links
+  `ota_activate.c`, `ota_auth.c`, `ota_prev.c` or `ota_prev_none.c` and, where
+  the board links the SUIT reader (`OTA_MANIFEST := 1` with `CRYPTO=atecc608a`
+  or `CRYPTO=auto`, the 2560), `ota_manifest.c`, `boot/boot_image.c` and the
+  board's `BOARD_OTA_GATE_SRCS`; elsewhere `ota_manifest_none.c`. With
+  `BOOT_AB=1` it also links `ota_ctl.c` and passes
+  `-DTFW_FEATURE_OTA_CTL=1`.
   Otherwise it links `ota_stage_none.c`. `OTA_STAGE=1` on
   a board with no `OTA_STORE` is a build error. A serial image with the stager
   gets the `-stage` suffix; an Ethernet image without it gets `-nostage`.
   An architecture whose update path is its own names it in `ARCH_OTA_SRCS`
   (`mk/arch/esp32.mk`: `src/hal/esp32/hal_ota.c` and
   `boot/hal/esp32/l0_floor.c`). Those are then the stager on every image, in
-  place of `ota_stage.c` and the store, with `ota_auth.c`, and
+  place of `ota_stage.c` and the store, with `ota_auth.c` and `boot/boot_image.c`, and
   `-DTFW_FEATURE_OTA_STAGE=1 -DTFW_FEATURE_OTA_INFO=1
   -DTFW_FEATURE_OTA_ACTIVATE=1 -DTFW_FEATURE_OTA_CTL=1 -DTFW_ARCH_OTA=1`.
 - **Boot** (`mk/boot.mk`). `BOOT_STORE` (default `0`) links `boot_stage.c` or
   `boot_stage_none.c`. `boot_swap.c` is linked where the board has the slots
-  (`BOOT_AB` in `profile.mk`) and the row is `BOOT_OTA=1` or `BOOT_STORE=1`.
+  (`BOOT_AB=1`, from the 2560's `profile.mk` or the optional seventh field `ab`
+  of an MPS2 row) and the row is `BOOT_OTA=1` or `BOOT_STORE=1`.
   `boot_trial.c` is linked on every row. `BOOT_STORE` is the sixth field of a
   `BOOT_SUPPORTED` row ([secure-boot engineering](../secure-boot/engineering.md)),
-  and `make bootloader` refuses `BOOT_OTA=1 BOOT_STORE=1` on the 2560.
+  and `make bootloader` refuses `BOOT_OTA=1 BOOT_STORE=1` on every board.
 
 ## Tests
 
@@ -427,23 +432,25 @@ No `#if` outside the four allowed places selects any of this.
 | `make integration-test-host` (`sdk/go/cmd/tfwctl`, `TestEthernetStagesAnImage`, `TestEthernetStagerRefusesALengthNotWholePages`, `TestE2EOTAStageResumesAfterALostFrame`) | `tfwctl ota-stage` (`Upload`) against `tfwsim` over serial and TCP, and its going on from `OTA_STATUS`'s count after a lost `OTA_DATA`, or on a board with `make hw-test HW_ETH=`; needs `make tfwsim` |
 | `make boot-test` (`test_boot_prev`, `test_boot_settle`), `make host-test` (`test_ota_stage`) | The 328P/32U4 fall-back writes `TFW_BOOT_EE_FLAG_REFUSED` after a refusal and clears it after an unconfirmed trial; the flags byte stays inside the block's CRC; `OTA_INFO` reports it as flags bit 1 beside `FAILED` only (no 328P/32U4 image links `OTA_INFO`, and the 2560 does not write the bit) |
 | `make host-test` (`test_image_seal`) | The sealer against the 2560 tfw-boot with p256-soft: the span is the wire vector's layout, a sealed region boots, the floor and a changed byte refuse it, the stream installs as the region, the largest image boots, and a span or signature for another image is refused; the envelope's length bytes and bytes after the image, as literals, and the page it can add |
-| `make host-test` (`test_ota_manifest`) | `OTA_ACTIVATE`'s manifest check on a 2560 element stager, from `testdata/suit_vectors.h`: a good envelope marks; no envelope, a length of zero or past the padding, a flipped signature byte, another board's class id, an image the manifest does not name and a sequence that is not the trailer's version each leave the store unmarked |
-| `make test` (`test_esp_ota`) | The ESP32 session against a mock `esp_ota` (`test/mock/esp_ota_mock.c`): every accept path and refusal, `OTA_INFO`, and nothing that activates |
-| `make esp32-qemu-test` (`test/integration/esp32/qemu_test.py`) | Over Ethernet in QEMU: a tampered app refused at `OTA_END`, the app written to `ota_1`, `ota_0` and `otadata` untouched, and the next boot still on `ota_0` |
-| `make integration-test-boot` | The real tfw-boot and application under simavr on two 2560 rows, `BOOT_OTA=1` and the store row, and stages an image through a simulated W5500 as well as a W5100; the cases are in [architecture.md, "The OTA round under simavr"](architecture.md#the-ota-round-under-simavr-75-77) |
+| `make host-test` (`test_ota_manifest`) | `OTA_ACTIVATE`'s manifest check on a 2560 element stager, from `testdata/suit_vectors.h`: a good envelope marks; no envelope, a length of zero or past the padding, a flipped signature byte, another board's class id, an image the manifest does not name, a sequence that is not the trailer's version and a sequence below the floor each leave the store unmarked |
+| `make host-test` (`test_imx95_ota_gate`) | The i.MX 95 gate: a signed trailer and envelope pass; another board's trailer, a bad trailer signature and a sequence below the floor are refused |
+| `make test` (`test_esp_ota`) | The ESP32 session against a mock `esp_ota` (`test/mock/esp_ota_mock.c`): staging and its refusals, `OTA_INFO`, `OTA_AUTH`, `OTA_ACTIVATE`, `OTA_CONFIRM`, the floor and the trial's deadline |
+| `make esp32-qemu-test` (`test/integration/esp32/qemu_test.py`) | Over Ethernet in QEMU: a tampered app refused at `OTA_END`; the app written to `ota_1`, with `ota_0` and `otadata` untouched until `OTA_ACTIVATE`; the trial boot, an unconfirmed trial rolled back, a signed confirm, a forged and a missing authorization refused, and the `tfw_floor` record |
+| `make integration-test-cortex-m-wire` (`TestQEMUOTACycle`, `TestQEMUABInfo`, `TestQEMUABConfirm`, `TestQEMUABRollback`, `TestQEMUABWatchdog`, `TestQEMUABFloor`) | The store row and the `:ab` row on the MPS2 boards under QEMU: stage, activate, trial, confirm, roll back and the floor |
+| `make integration-test-boot` | The real tfw-boot and application under simavr on three 2560 rows, `BOOT_OTA=1`, the store row and the soft row; it stages an image through a simulated W5500 as well as a W5100; the cases are in [architecture.md, "The OTA round under simavr"](architecture.md#the-ota-round-under-simavr-75-77) |
 
-The simavr suite needs simavr and avr-gcc. It runs one fixed row per board
-(`BOOT_INT_BOARD`, `BOOT_INT_ROW` in `mk/boot.mk`) whatever `BOARD` the caller
-set.
+The simavr suite needs simavr and avr-gcc. It runs three fixed rows of one board
+(`BOOT_INT_BOARD`; `BOOT_INT_ROW`, `BOOT_INT_STORE_ROW` and `BOOT_INT_SOFT_ROW`
+in `mk/boot.mk`) whatever `BOARD` the caller set.
 
 ## Sizes
 
 The boot sizes come from `make bootloader-check`, which builds every
 `BOOT_SUPPORTED` row and checks it against the boot section. The application
 sizes come from `make firmware`'s size check. `make bootloader-budget` breaks
-tfw-boot down by part. The current boot sizes are in
-[architecture.md](architecture.md) and
-[secure-boot/cli.md](../secure-boot/cli.md); this page does not copy them.
+tfw-boot down by part. The AVR boot sizes are in
+[the split-gate table](#the-split-gate-measured-per-row) above; the rows are
+described in [secure-boot/cli.md](../secure-boot/cli.md).
 
 ### The manifest check on the ATmega2560
 
@@ -456,9 +463,9 @@ in [wiznet-probe.md](../development/wiznet-probe.md), "Toolchain".
 
 | Image | Flash | RAM |
 |---|---|---|
-| With the manifest check (`OTA_MANIFEST := 1`, the profile's: `src/core/ota_manifest.c`, `src/core/suit.c`) | 28 802 / 65 536 | 1 210 / 2 048 |
-| Without (`OTA_MANIFEST=0`: `src/core/ota_manifest_none.c`) | 25 030 / 65 536 | 1 192 / 2 048 |
-| The check's cost | 3 772 | 18 |
+| With the manifest check (`OTA_MANIFEST := 1`, the profile's: `src/core/ota_manifest.c`, `src/core/suit.c`) | 29 186 / 65 536 | 1 197 / 2 048 |
+| Without (`OTA_MANIFEST=0`: `src/core/ota_manifest_none.c`) | 25 400 / 65 536 | 1 179 / 2 048 |
+| The check's cost | 3 786 | 18 |
 
 The ADR's estimate is about 3 086 bytes: 2 886 for the reader, linked against
 stubs, plus up to 200 for the check.
