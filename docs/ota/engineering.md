@@ -310,22 +310,26 @@ measure the application.
 
 | Row (`BOARD:TIER:MEASURE:SIG:OTA:STORE`) | Boot, full gate | Field checks in boot | Boot, verify only | Headroom vs BOOTSZ, verify only | Application: field checks at `OTA_ACTIVATE`, headroom vs `TFW_FLASH_BUDGET` | Gate |
 |---|---|---|---|---|---|---|
-| `atmega328p:atecc608a:atecc608a:atecc608a:0:0` | 3 746 / 4 096, rec. (`mk/boot.mk`, avr-gcc 14.2.0) | ≤ 300, rec. (avr-gcc 14.2.0), one call site | ≥ 3 446 | ≤ 650 | no OTA in boot, nothing to stage: n/a | full, fits |
-| `atmega32u4:atecc608a:atecc608a:atecc608a:0:0` | 3 816 / 4 096, rec. (`mk/boot.mk`) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 3 516 | ≤ 580 | n/a, as the 328P | full, fits |
-| `atmega2560:atecc608a:atecc608a:atecc608a:0:0` | 3 906 / 8 192, rec. (`mk/boot.mk`) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 3 606 | ≤ 4 586 | n/a | full, fits |
-| `atmega2560:atecc608a:atecc608a:atecc608a:1:0` | 7 954 / 8 192, rec. (with the confirm request) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 7 654 | ≤ 538 | ≤ 100, est.; app about 24 445 / 65 536 rec. (`architecture.md`) | full, fits |
-| `atmega2560:atecc608a:atecc608a:atecc608a:0:1` | 6 492 / 8 192, rec. | ≤ 600, rec. (avr-gcc 14.2.0), two call sites | ≥ 5 892 | ≤ 2 300 | ≤ 100, est.; app as above | full, fits |
-| `atmega2560:soft:soft:p256-soft:0:0` | 8 064 / 8 192, rec. (`mk/boot.mk`) | ≤ 304, rec. (avr-gcc 14.2.0) | not built: the soft row keeps the full gate | 128 with the full gate, rec. | n/a | full, by the split gate |
+| `atmega328p:atecc608a:atecc608a:atecc608a:0:0` | 3 698 / 4 096, rec. (`make bootloader`, avr-gcc 14.2.0) | ≤ 300, rec. (avr-gcc 14.2.0), one call site | ≥ 3 398 | ≤ 698 | no OTA in boot, nothing to stage: n/a | full, fits |
+| `atmega32u4:atecc608a:atecc608a:atecc608a:0:0` | 3 700 / 4 096, rec. (as above) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 3 400 | ≤ 696 | n/a, as the 328P | full, fits |
+| `atmega2560:atecc608a:atecc608a:atecc608a:0:0` | 3 756 / 8 192, rec. (as above) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 3 456 | ≤ 4 736 | n/a | full, fits |
+| `atmega2560:atecc608a:atecc608a:atecc608a:1:0` | 8 138 / 8 192, rec. (as above) | ≤ 300, rec. (avr-gcc 14.2.0) | ≥ 7 838 | ≤ 354 | ≤ 100, est.; app 29 186 / 65 536 with the manifest check, rec. ([below](#the-manifest-check-on-the-atmega2560)) | full, fits |
+| `atmega2560:atecc608a:atecc608a:atecc608a:0:1` | 7 056 / 8 192, rec. (as above) | ≤ 600, rec. (avr-gcc 14.2.0), two call sites | ≥ 6 456 | ≤ 1 736 | ≤ 100, est.; app as above | full, fits |
+| `atmega2560:soft:soft:p256-soft:0:0` | 8 164 / 8 192, rec. (as above) | ≤ 304, rec. (avr-gcc 14.2.0) | not built: the soft row keeps the full gate | 28 with the full gate, rec. | n/a | full, by the split gate |
 | `mps2-an505:soft:soft:p256-soft:0:0` | 6 956 / 32 768, rec. (`make bootloader-check`, arm-none-eabi-gcc 14.2.1); ram 324 / 32 768 | not measured | not built: soft row | 25 812 with the full gate, rec. | n/a | full, by the split gate |
-| `atmega328p:atecc608a:atecc608a:atecc608a:0:1` (measured with the `PREV` restore; the row links no restore, is not in `BOOT_SUPPORTED`, and measured 1498 bytes over without it) | 5 814 / 4 096: 1 718 over, rec. (`make bootloader-candidate` on the CI image) | ≤ 600, rec. (avr-gcc 14.2.0, the `-noprev` build), two call sites | ≥ 5 214 | ≥ 1 118 over | ≤ 100, est.; app about 19 267 with `ETH=1` and the stager, under the 28 672 budget, rec. (`architecture.md`) | does not fit either way |
-| `atmega32u4:atecc608a:atecc608a:atecc608a:0:1` (candidate) | 5 804 / 4 096: 1 708 over, rec. (as above); 1 730 over by `make bootloader-candidate` (avr-gcc 14.2.0) | ≤ 600, rec. (avr-gcc 14.2.0), two call sites | ≥ 5 204 | ≥ 1 108 over | ≤ 100, est.; app with `ETH=1` and the stager 18 490 / 14 336, 4 154 over, rec. (`make firmware BOARD=atmega32u4 ETH=1`) | does not fit either way; not in `BOOT_SUPPORTED` |
+| `atmega328p:atecc608a:atecc608a:atecc608a:0:1` (measured with the `PREV` restore, `BOOT_PREV=1`; the row links no restore, is not in `BOOT_SUPPORTED`, and measured 1 484 bytes over without it) | 5 816 / 4 096: 1 720 over, rec. (`make bootloader-candidate`, avr-gcc 14.2.0) | ≤ 600, rec. (avr-gcc 14.2.0, the `-noprev` build), two call sites | ≥ 5 216 | ≥ 1 120 over | ≤ 100, est.; app 22 910 / 28 672 with `ETH=1` and the stager, rec. (`make firmware BOARD=atmega328p ETH=1`) | does not fit either way |
+| `atmega32u4:atecc608a:atecc608a:atecc608a:0:1` (candidate) | 5 806 / 4 096: 1 710 over, rec. (as above) | ≤ 600, rec. (avr-gcc 14.2.0), two call sites | ≥ 5 206 | ≥ 1 110 over | ≤ 100, est.; app with `ETH=1` and the stager 18 470 / 14 336, 4 134 over, rec. (`make firmware BOARD=atmega32u4 ETH=1`) | does not fit either way; not in `BOOT_SUPPORTED` |
+
+The table leaves out the supported Cortex-M rows other than the `mps2-an505`
+base row.
 
 **The result.** No row needs the split:
 
-- Every `BOOT_SUPPORTED` row already fits with the full gate.
+- Every `BOOT_SUPPORTED` row fits with the full gate: `make bootloader-check`
+  fails on one that does not.
 - The two rows that do not fit, the 328P and 32U4 store rows with the restore,
-  are 1 718 and 1 708 bytes over (the 32U4's 1 730 by `make bootloader-candidate`; the 328P links no restore, option
-  (a)), and the 328P store row without it measures 1498 bytes
+  are 1 720 and 1 710 bytes over (the 328P links no restore, option
+  (a)), and the 328P store row without it is 1 484 bytes
   over. Moving the field checks out recovers 600 bytes at
   most, measured (two call sites of 300), so both stay more than 1 100 bytes
   over, and the 328P store row without the restore about 900.
@@ -351,15 +355,15 @@ avr-nm --size-sort -S build/<b>/boot/<t>-<m>-<g>-ota<o>-store<s>/measure/boot_bo
 `-ffunction-sections`. `avr-nm` then prints `tfw_boot_binding_permit`,
 `tfw_boot_rollback_permit` and `tfw_boot_trailer_parse` at their own sizes,
 which bound the inlined cost from above. The 328P store row builds into
-`ota0-store1-noprev`. The full-gate column comes from
-`make bootloader-check`, and for the two candidates from
+`ota0-store1-noprev`. The full-gate column comes from the size check of
+`make bootloader` with the same fields, and for the two candidates from
 `make bootloader-candidate BOOT_CANDIDATE=<row>`. The application column can be
 measured only where checks exist at `OTA_ACTIVATE`: it is the difference in
 `make firmware BOARD=<b> ETH=1` (`size-check`) without and with them. The
-2560's element tier has them (`src/core/ota_manifest.c`), so its figure is
-`make firmware BOARD=atmega2560 CRYPTO=atecc608a ETH=1` before and after the
-commit that added them, on the CI image; the "est." figures stand until it is
-measured.
+2560's element tier has them (`src/core/ota_manifest.c`), and `OTA_MANIFEST=0`
+builds it without. That difference is the whole manifest check with its
+[reader](#the-manifest-check-on-the-atmega2560), not the field checks alone, so
+the "est." figures stand.
 
 ## Files
 
