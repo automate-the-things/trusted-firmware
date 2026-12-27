@@ -1,6 +1,6 @@
 # ADR: the ESP-IDF integration boundary and transport
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (HAL, boot HAL, board profiles, build) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware (HAL, boot HAL, board profiles, build) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED (decisions 1, 3, 5 and 8, and the composition in 2).

@@ -1,6 +1,6 @@
 # ADR: Ethernet transport on the STM32H573I-DK
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, documentation only · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, documentation only · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: PROPOSED. Issue: #540. SPEC rows: `stm32h5`,
@@ -41,7 +41,9 @@ The decision status stays the owner's.
   `ATTEST_CSR`, and the update commands `OTA_BEGIN`, `OTA_DATA`, `OTA_END`,
   `OTA_STATUS`, `OTA_AUTH`, `OTA_ACTIVATE` and `OTA_CONFIRM`. Provisioning
   stays on serial. On AVR the TCP/IP stack is the WIZnet controller's, in hardware, and
-  the row states "No IP stack, TLS or ACME client of ours runs on the device".
+  the row's requirement table
+  ([`../ethernet-transport/engineering.md`](../ethernet-transport/engineering.md))
+  states "No IP stack, TLS or ACME client of ours on the device".
   The H573 has a MAC and no hardware stack, so on this part a software IP
   stack must run on the MCU, and the row's sentence has to be read as "of
   ours": a composed stack keeps it, a stack we write does not.
@@ -57,10 +59,9 @@ The decision status stays the owner's.
 - **The precedent on the ESP32-P4.** `src/hal/esp32/hal_eth.c` composes
   ESP-IDF's Ethernet driver and its lwIP through `esp_netif`, with ESP-IDF's
   DHCP client; nothing of the stack is ours.
-- **Compose first.** The SPEC's rows compose the vendor's or community's
-  framework before writing one (the `ota` row: "the vendor's or community's
-  framework is composed first"; the `optee-trustzone` row: "reimplements none
-  of it"). The Cortex-M port links no vendor SDK or CMSIS today
+- **Compose first.** The vendor's or community's framework is composed before
+  one is written (the `esp32-p4` row: ESP-IDF's parts are "composed and never
+  re-implemented"). The Cortex-M port links no vendor SDK or CMSIS today
   ([`../cortex-m/architecture.md`](../cortex-m/architecture.md), "Ownership
   boundary"), and its HAL is substituted at link time, with SoC peripherals
   under `src/hal/cortex-m/<SOC>/`.
@@ -249,8 +250,8 @@ TCP ran on the board ("The hardware" above).
    application slot, may slice 2 grow the slot in `boards/stm32h573i-dk/`
    (bank 1 has room), or must the row shed something? Answered by the build:
    the row fits the slot unchanged (35 816 bytes of flash, "The hardware").
-4. **The row's wording.** Should the `ethernet-transport` row's "No IP stack
-   ... of ours runs on the device" be reworded to name the composed stack on
+4. **The row's wording.** Should the `ethernet-transport` requirement "No IP
+   stack ... of ours on the device" be reworded to name the composed stack on
    parts with a bare MAC, in the change that lands slice 2?
 5. **The board facts.** May slice 2 take the PHY part, its address and the
    RMII pins from ST's board-support or example source at a pinned commit, as
