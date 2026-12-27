@@ -2,8 +2,15 @@
 /* SPDX-License-Identifier: commercial */
 
 #include "gpio.h"
+#include "bus.h"
 #include "tfw/board.h"
 #include "tfw/hal.h"
+
+uint8_t tfw_gpio_pin_taken(tfw_pin_t pin)
+{
+    return (uint8_t)((tfw_board_pin_flags(pin) & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) ||
+                     tfw_bus_spi_holds(pin));
+}
 
 /*
  * Resolves a logical pin and refuses the ones this build must not touch.
@@ -15,13 +22,12 @@
  */
 tfw_status_t tfw_gpio_resolve(tfw_pin_t pin, tfw_pinref_t *ref)
 {
-    uint8_t     flags = tfw_board_pin_flags(pin);
-    tfw_status_t st    = tfw_board_pin(pin, ref);
+    tfw_status_t st = tfw_board_pin(pin, ref);
 
     if (st != TFW_OK) {
         return st;
     }
-    if (flags & (TFW_PIN_RESERVED | TFW_PIN_IN_USE)) {
+    if (tfw_gpio_pin_taken(pin)) {
         return TFW_ERR_RESERVED_PIN;
     }
     return TFW_OK;

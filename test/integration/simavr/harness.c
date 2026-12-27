@@ -412,6 +412,9 @@ int main(int argc, char **argv)
      * never rose, and hal_bus.c's wait was unbounded: this exchange would
      * wedge the firmware permanently, exactly as it did on real hardware. */
     {
+#define R_SPCR 0x4Cu
+        check(avr->data[R_SPCR] == 0u, "SPCR is 0 until the first SPI command");
+#undef R_SPCR
         const uint8_t cs_and_data[3] = { 10u, 0x12u, 0x34u };  /* cs, then two bytes out */
         int ok = exchange(0x2C, TFW_CMD_SPI_XFER, cs_and_data, 3, &status, out, &outlen);
         check(ok, "SPI_XFER round-trips through the emulated SPI peripheral");
@@ -424,6 +427,15 @@ int main(int argc, char **argv)
         const uint8_t msg[5] = { 'a', 'l', 'i', 'v', 'e' };
         ok = exchange(0x2D, TFW_CMD_PING, msg, 5, &status, out, &outlen);
         check(ok && status == TFW_OK, "the device still answers after an SPI transfer");
+
+        /* Pin 13 is SCK. The same write was accepted before SPI came on. */
+        const uint8_t setting[3] = { 0u, 3u, 0u };  /* mode 0, slowest clock, MSB first */
+        const uint8_t low[2]     = { 13u, 0u };
+        ok = exchange(0x34, TFW_CMD_SPI_CONFIG, setting, 3, &status, out, &outlen);
+        check(ok && status == TFW_OK, "SPI_CONFIG is accepted once SPI is on");
+        ok = exchange(0x35, TFW_CMD_DIGITAL_WRITE, low, 2, &status, out, &outlen);
+        check(ok && status == TFW_ERR_RESERVED_PIN,
+              "SPI_CONFIG, then DIGITAL_WRITE on SCK, answers TFW_ERR_RESERVED_PIN");
     }
 
     /* I2C_CONFIG against the REAL TWBR register, on real F_CPU. 1 kHz is

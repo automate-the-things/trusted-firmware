@@ -11,6 +11,8 @@
  * nothing: no I2C clock, no SPI mode, no pin, no EEPROM. Linked against the
  * mock HAL alone, so a stub that starts to bring a bus up -- bus.c's body
  * pasted back in, or one half of it -- shows in the mock's recorded state.
+ * It answers the pin's other owners too: SPI holds no pin, and a driver that
+ * takes the bus is told OK.
  */
 #include "unity.h"
 #include "hal_mock.h"
@@ -76,11 +78,25 @@ static void test_the_tone_stand_in_holds_nothing_and_releases_ok(void)
     assert_untouched();
 }
 
+/* The HAL refuses every setting, so a take that reached it would not be OK. */
+static void test_the_bus_stand_in_holds_no_spi_pin(void)
+{
+    unsigned pin;
+
+    tfw_mock_bus_init_fails(TFW_ERR_TIMEOUT);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_bus_spi_take());
+    for (pin = 0u; pin < 256u; pin++) {
+        TEST_ASSERT_EQUAL_UINT8(0u, tfw_bus_spi_holds((uint8_t)pin));
+    }
+    assert_untouched();
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_bus_none_init_twice_touches_nothing);
     RUN_TEST(test_the_pwm_stand_in_holds_nothing_and_releases_ok);
     RUN_TEST(test_the_tone_stand_in_holds_nothing_and_releases_ok);
+    RUN_TEST(test_the_bus_stand_in_holds_no_spi_pin);
     return UNITY_END();
 }

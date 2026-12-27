@@ -6,9 +6,21 @@
 #include "tfw/hal.h"
 #include "tfw/config.h"
 
-#define PIN_REG(p)  _SFR_MEM8((p)->port)
-#define DDR_REG(p)  _SFR_MEM8((p)->port + 1u)
-#define PORT_REG(p) _SFR_MEM8((p)->port + 2u)
+#define PIN_REG(port)  _SFR_MEM8(port)
+#define DDR_REG(port)  _SFR_MEM8((port) + 1u)
+#define PORT_REG(port) _SFR_MEM8((port) + 2u)
+#define PIN_MASK(p) ((uint8_t)(1u << (p)->bit))
+
+/* Drive a line low: the latch first, so an input never drives high on the
+ * way. */
+static void line_low(const tfw_pinref_t *p)
+{
+    const uint16_t port = p->port;
+    const uint8_t  mask = PIN_MASK(p);
+
+    PORT_REG(port) = (uint8_t)(PORT_REG(port) & (uint8_t)~mask);
+    DDR_REG(port) |= mask;
+}
 
 /* ------------------------------------------------------------------- I2C */
 
@@ -185,10 +197,10 @@ tfw_status_t tfw_hal_spi_init(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
      * SS must be an output even when unused: leaving it an input and letting it
      * go low takes the SPI hardware out of master mode mid-transfer.
      *
-     * DESELECTED FIRST, and that ordering is load-bearing. This now runs at
-     * boot (main.c's tfw_bus_init()), before a host has issued a single
-     * SPI_XFER -- so if the hardware SS pin also happens to be a real
-     * device's chip-select, as it usually is, PORTB's latch must already say
+     * DESELECTED FIRST, and that ordering is load-bearing. This runs at the
+     * first use of SPI (tfw_bus_spi_take), before the first transfer asserts
+     * any chip-select -- so if the hardware SS pin also happens to be a real
+     * device's, as it usually is, PORTB's latch must already say
      * "high" before DDRB turns the pin into a driven output. Reversed, the
      * pin drives LOW for the instant between the two writes -- SS's reset
      * value is 0 -- which selects that device the moment DDRB takes effect,
@@ -206,43 +218,33 @@ tfw_status_t tfw_hal_spi_init(uint8_t mode, uint8_t clkdiv, uint8_t lsb_first)
 }
 
 /*
- * A KNOWN GAP, NOT ADDRESSED HERE: nothing marks MOSI/SCK/hardware-SS
- * reserved in the board descriptor, so PIN_MODE/DIGITAL_WRITE can still
- * reach them as ordinary GPIO after this runs -- clearing SCK's DDR bit
- * stops the clock from toggling, and driving the hardware SS pin low while
- * it is an input clears MSTR per the datasheet, dropping out of master mode
- * entirely. Re-running tfw_hal_spi_init() would restore both, but nothing
- * calls it again once boot has. The same gap exists for I2C's SDA/SCL,
- * predates this file's boot-time init, and is a board-descriptor /
- * pin-ownership question -- whether these pins should be marked reserved
- * once their bus is enabled, unconditionally or only once first used --
- * bigger than bounding a wait or choosing a default, and is not decided
- * here.
+ * A KNOWN GAP, NOT ADDRESSED HERE: nothing reserves I2C's SDA and SCL, so
+ * PIN_MODE and DIGITAL_WRITE reach them as ordinary GPIO while the TWI
+ * peripheral is on. SPI's pins are held from its first use (src/caps/bus.c).
  */
 
 tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
                             uint8_t *rd, uint8_t len)
 {
-    uint8_t i;
+    tfw_status_t st = TFW_OK;
+    uint8_t      i;
 
-    DDR_REG(cs)  |= (uint8_t)(1u << cs->bit);
-    PORT_REG(cs)  = (uint8_t)(PORT_REG(cs) & (uint8_t)~(1u << cs->bit));  /* assert */
+    line_low(cs);                                  /* assert */
 
     for (i = 0u; i < len; i++) {
         SPDR = wr[i];
         if (!spi_wait()) {
-            /* Released even on the failure path: leaving CS asserted after
-             * giving up would hold the device that was on the other end of it
-             * selected forever, which is a second failure riding on the
-             * first. */
-            PORT_REG(cs) |= (uint8_t)(1u << cs->bit);
-            return TFW_ERR_TIMEOUT;
+            st = TFW_ERR_TIMEOUT;
+            break;
         }
         rd[i] = SPDR;
     }
 
-    PORT_REG(cs) |= (uint8_t)(1u << cs->bit);      /* release */
-    return TFW_OK;
+    /* Released even on the failure path: leaving CS asserted after giving up
+     * would hold the device that was on the other end of it selected forever,
+     * which is a second failure riding on the first. */
+    PORT_REG(cs->port) |= PIN_MASK(cs);
+    return st;
 }
 
 /* --------------------------------------------------------------- 1-Wire */
@@ -255,25 +257,22 @@ tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
  * fight another device that is pulling low.
  */
 
-static void ow_low(const tfw_pinref_t *p)
-{
-    PORT_REG(p) = (uint8_t)(PORT_REG(p) & (uint8_t)~(1u << p->bit));
-    DDR_REG(p) |= (uint8_t)(1u << p->bit);
-}
-
 static void ow_release(const tfw_pinref_t *p)
 {
-    DDR_REG(p) = (uint8_t)(DDR_REG(p) & (uint8_t)~(1u << p->bit));
+    const uint16_t port = p->port;
+    const uint8_t  mask = PIN_MASK(p);
+
+    DDR_REG(port) = (uint8_t)(DDR_REG(port) & (uint8_t)~mask);
 }
 
 static uint8_t ow_level(const tfw_pinref_t *p)
 {
-    return (uint8_t)((PIN_REG(p) & (uint8_t)(1u << p->bit)) != 0u);
+    return (uint8_t)((PIN_REG(p->port) & PIN_MASK(p)) != 0u);
 }
 
 tfw_status_t tfw_hal_ow_reset(const tfw_pinref_t *p, uint8_t *out_presence)
 {
-    ow_low(p);
+    line_low(p);
     _delay_us(480);
     ow_release(p);
     _delay_us(70);
@@ -294,7 +293,7 @@ static uint8_t ow_byte(const tfw_pinref_t *p, uint8_t v, uint8_t read)
         uint8_t bit = (uint8_t)(v & 1u);
 
         v = (uint8_t)(v >> 1);
-        ow_low(p);
+        line_low(p);
         if (!bit) { _delay_us(54); }
         _delay_us(6);
         ow_release(p);
