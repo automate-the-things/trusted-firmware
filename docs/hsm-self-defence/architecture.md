@@ -283,6 +283,21 @@ implemented once per SoC and by the mock at link time, never through a vtable
 (CLAUDE.md). The payload reader and the decision engine are portable C in
 `src/core/` (question 16); `src/core/hsm_port.h` is that port header.
 
+### The notice to the A55
+
+Before the first action of a response the M7 sends the A55 a tamper-event
+record, in the contract of trusted-imx95's
+`docs/hsm-self-defence/a55-tamper-response-design.md`. Two messages leave the M7
+on a tamper, with one meaning each:
+
+| Message | Authenticated | What it causes |
+|---|---|---|
+| The tamper-event record, to the board's key service | No: it carries a CRC and no key | Quarantine only: new key operations are refused and the sessions end, until the A55 is reset |
+| The signed request, to go-xkms (`ele-cross-domain-lock`) | Yes: signed, with a counter, bound to the device | The lock of the key store, or the deletion of its keys. No other message causes either |
+
+The M7 waits for no answer to the record, and its own actions (A1 to A5) depend
+on neither message. The slices are 1, 5 and 7 of [plan 50](../plans/50.md).
+
 ### The report
 
 What the device says and to whom.
@@ -386,6 +401,7 @@ destruction. Question 15 is answered.
 | Seam | Other side | Its SPEC row | Ours | What crosses | Issue |
 |---|---|---|---|---|---|
 | Keys locked or wiped | go-xkms | `ele-cross-domain-lock` (go-xkms#1802) for the lock (A3) and the check at go-xkms's start, `hsm-self-defence` (go-xkms#2655) for the wipe (A4), the tenant's lockdown and the signed unlock | `hsm-self-defence` | The M7's signed lock and wipe request, go-xkms's question at its start and the M7's answer; which key store and key groups are deleted | go-xkms#1802, go-xkms#2655 |
+| The tamper-event record | trusted-imx95 | `hsm-self-defence` | `hsm-self-defence` | The 28-byte record of trusted-imx95's contract, from the M7 to the A55; quarantine only | #50 slices 1 and 5; trusted-imx95#26 |
 | The policy-set digest and floor in attestation evidence | go-xkms | — | `hsm-self-defence` | The policy-set digest and floor, as evidence for the verifier go-xkms names ("The report", section 3) | to file |
 | Policy and script delivery, device provisioning and attestation | go-trusted-platform | `hsm-device-lifecycle` | `hsm-self-defence` | The SUIT envelopes, the tenant key value, its rotation, reading the record A6 | to file |
 | Policy format and signing | go-xkms, reached by go-trusted-platform's control plane, off the device | `hsm-self-defence` | `hsm-self-defence` | The payload CDDL, the tool that writes the envelopes, and the signatures over them; no private key here | — |
