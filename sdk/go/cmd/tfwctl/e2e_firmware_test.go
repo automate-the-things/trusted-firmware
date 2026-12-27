@@ -956,8 +956,8 @@ func TestFirmwareToneRefusesTheShieldsPin(t *testing.T) {
 	board, b := firmwareBoard(t)
 	target, err := peer.FromEnv()
 	require.NoError(t, err)
-	// The simulator (a 328P) and the P4 leave the tone pin free, and a run
-	// named by HW_TEST_RUN skips the row selector, so the row asks the image.
+	// The simulator TestFirmwareTone starts and the P4 leave the tone pin free,
+	// and a run named by HW_TEST_RUN skips the row selector, so the row asks the image.
 	if !tonePinHeld(target.Hardware(), board) {
 		t.Skipf("%s: the image leaves pin %d free; TestFirmwareTone covers it", board, b.tonePin)
 	}
