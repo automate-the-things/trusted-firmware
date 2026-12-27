@@ -11,7 +11,8 @@
   runs both against a stub programmer.
 - **The TF-M wire test** (#608 slice 9). `xkms/e2e/tfm_wire_test.go` asks the
   board for `ATTEST`, `ATTEST_CERT` and `ATTEST_CSR` and enrols it with
-  go-xkms as development evidence; `make hw-test BOARD=stm32h573i-dk HW_TFM=1`
+  go-xkms as development evidence; `make hw-test BOARD=stm32h573i-dk HW_TFM=1
+  DEVICEID=<hex X||Y> APP_REFERENCE=<hex 32 bytes>`
   runs it, and it skips on a host.
 - **docs/boards/stm32h573i-dk.md, "TF-M bench run (slice 9)"**: the order of
   the run, with TZEN and the watermark as the owner's step only (CA 583).

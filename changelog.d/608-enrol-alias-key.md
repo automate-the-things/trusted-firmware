@@ -17,3 +17,8 @@
   certificate. The QEMU wire run, `make integration-test-tfm-wire`, also
   selects `TestTFMWire/enrol`, with the application reference the host
   derives.
+- **`make hw-test HW_TFM=1` takes the board's DeviceID key** (#608 slice 9g).
+  A TF-M board sends its alias certificate alone, so the enrolment needs
+  `DEVICEID=<hex X||Y>` as well as `APP_REFERENCE`, and is refused without
+  either. `make xkms-e2e-soft` enrols the partition's evidence that way
+  without a board.

@@ -206,6 +206,20 @@ run. None of these is a skip.
 Take the control plane's address and the board's addresses from the bench,
 never from this tree. `make releasability` refuses them.
 
+## A TF-M board
+
+`make hw-test HW_TFM=1` enrols a board that runs our firmware as TF-M's
+non-secure image, after the wire rows, and takes `DEVICEID` and `APP_REFERENCE`
+as above. It refuses to start without either. There the DeviceID key signs the
+alias certificate and the evidence, and the certificate's subject is another
+key, the per-boot alias key. go-xkms admits a raw DeviceID key only for a
+certificate that carries it, so the harness registers a certificate for the key
+instead: it checks that `DEVICEID` signed the board's alias certificate, then
+issues the DeviceID certificate under a root made for the run, as a
+provisioning CA would. A board of another key is refused
+(`xkms/e2e/endorsed_enroll_test.go`, which also runs the flow without a board).
+`make hw-enroll` does not do this and does not enrol a TF-M board.
+
 ## The run record
 
 Each run writes `docs/development/enrollment-runs/<board>-<transport>-<UTC>.md`.

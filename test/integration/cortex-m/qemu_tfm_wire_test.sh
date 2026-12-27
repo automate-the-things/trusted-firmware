@@ -46,8 +46,8 @@
 #   the digest of the CertificationRequestInfo for b = 00 01 .. 1f, which the
 #   same header carries;
 #   TestTFMWire/enrol (xkms/e2e/tfm_wire_test.go, hw-test's HW_TFM=1): go-xkms
-#   enrols the image through device-attest-01, with APP_REFERENCE the
-#   development inputs' firmware hash, from the same header.
+#   enrols the image through device-attest-01 under DEVICEID, with APP_REFERENCE
+#   the development inputs' firmware hash, both from the same header.
 #
 # Left out by name, each with its reason:
 #
