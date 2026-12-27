@@ -1,0 +1,11 @@
+### Fixed
+
+- **`DEVICEID` and `APP_REFERENCE` win over the names they are exported as**
+  (#608 slice 9k). A `TFW_HW_DEVICEID` or `TFW_HW_APP_REFERENCE` on the command
+  line, or from a parent make, replaced the value given to `make hw-test` and
+  `make hw-enroll` without a message.
+- **`CRI_DIGEST` reaches `make hw-test` as data** (#608 slice 9k). No shell or
+  make expansion runs its text, and a value that is not 64 hex digits is
+  refused before the run, as `DEVICEID` is.
+- **`make hw-test HW_TFM=1` refuses `PORT=tcp:<addr>`** (#608 slice 9k). The
+  enrolment does not dial a board, so it skipped and the run passed without it.

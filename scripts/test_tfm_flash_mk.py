@@ -534,8 +534,9 @@ class HwTestTfmWiring(unittest.TestCase):
                 self.assertEqual(seen, [], "the board run started on a malformed reference")
 
 
-def run_with_fake_go(target, *args, record="TFW_HW_APP_REFERENCE"):
-    """Run make target with GO as a script recording the variable `record` per call: (rc, values seen, stderr)."""
+def run_with_fake_go(target, *args, record="TFW_HW_APP_REFERENCE", env=None):
+    """Run make target with GO as a script recording the variable `record` per call: (rc, values seen, stderr).
+    env is added to make's environment."""
     with tempfile.TemporaryDirectory() as tmp:
         seen = Path(tmp, "seen")
         seen.touch()
@@ -544,7 +545,7 @@ def run_with_fake_go(target, *args, record="TFW_HW_APP_REFERENCE"):
         fake.chmod(0o755)
         r = subprocess.run(["make", "-s", "--no-print-directory", target, f"GO={fake}",
                             f"HW_ENROLL_RECORDS={tmp}/records", *args],
-                           cwd=REPO, capture_output=True, text=True, timeout=120)
+                           cwd=REPO, env={**os.environ, **(env or {})}, capture_output=True, text=True, timeout=120)
         return r.returncode, seen.read_text().splitlines(), r.stderr
 
 
@@ -639,6 +640,72 @@ class DeviceIdIsData(unittest.TestCase):
                     self.assertEqual(seen, [""])
 
 
+class HwInputsWinOverTheirExports(unittest.TestCase):
+    """What DEVICEID, APP_REFERENCE and CRI_DIGEST say reaches the run, whatever else sets the names they are exported as (#608)."""
+
+    HW_TEST = ("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}")
+    HW_ENROLL = ("hw-enroll", "DEVICE=127.0.0.1:7020")
+    # Each input: a valid value, another, and the targets that hand it on.
+    INPUTS = {"DEVICEID": (DEVICEID, "4d" * 64, (HW_TEST, HW_ENROLL)),
+              "APP_REFERENCE": ("5a" * 32, "4d" * 32, (HW_TEST, HW_ENROLL)),
+              "CRI_DIGEST": ("7e" * 32, "4d" * 32, (HW_TEST,))}
+
+    def test_a_conflicting_export_loses(self):
+        for name, (value, other, runs) in self.INPUTS.items():
+            exported = f"TFW_HW_{name}"
+            # On this make's command line, from a parent make's, and from an environment make -e puts first.
+            for args, env in (((f"{exported}={other}",), None),
+                              ((), {"MAKEFLAGS": f" -- {exported}={other}"}),
+                              (("-e",), {exported: other})):
+                for run in runs:
+                    for given in (value, ""):
+                        with self.subTest(run=run[0], name=name, args=args, env=env, given=given):
+                            rc, seen, err = run_with_fake_go(*run, f"{name}={given}", *args, record=exported, env=env)
+                            self.assertEqual(rc, 0, err)
+                            self.assertEqual(seen, [given])
+
+
+class CriDigestIsData(unittest.TestCase):
+    """CRI_DIGEST is literal data as DEVICEID and APP_REFERENCE are: 64 hex digits or nothing (#608)."""
+
+    HW_TEST = ("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}")
+    TFM = ("HW_TFM=1", f"DEVICEID={DEVICEID}", f"APP_REFERENCE={'5a' * 32}")
+
+    def refused(self, why, *args, env=None):
+        rc, seen, err = run_with_fake_go(*args, record="TFW_HW_CRI_DIGEST", env=env)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("hw-test: REFUSED. CRI_DIGEST", err)
+        self.assertIn(why, err)
+        self.assertEqual(seen, [], "the board run started on a malformed digest")
+
+    def test_no_shell_or_make_runs_its_text(self):
+        for run in (self.HW_TEST, (*self.HW_TEST, *self.TFM)):
+            for payload in AppReferenceIsData.PAYLOADS:
+                for by_env in (False, True):
+                    with self.subTest(run=run, payload=payload, by_env=by_env), tempfile.TemporaryDirectory() as tmp:
+                        mark = Path(tmp, "ran")
+                        text = payload.format(mark=mark)
+                        if by_env:
+                            self.refused("is not hex", *run, env={"CRI_DIGEST": text})
+                        else:
+                            self.refused("is not hex", *run, f"CRI_DIGEST={text}")
+                        self.assertFalse(mark.exists(), "hw-test executed text from CRI_DIGEST")
+
+    def test_refuses_what_is_not_64_hex_digits(self):
+        for value, why in (("7e" * 31, "62 hex digits, not 64"), ("7e" * 33, "66 hex digits, not 64"),
+                           ("7e" * 31 + "7", "63 hex digits, not 64"), ("zz" * 32, "is not hex")):
+            with self.subTest(value=value):
+                self.refused(why, *self.HW_TEST, f"CRI_DIGEST={value}")
+
+    def test_forwards_a_valid_digest(self):
+        for value in ("7e" * 32, "7E" * 32):
+            for tfm in ((), self.TFM):
+                with self.subTest(value=value, tfm=tfm):
+                    rc, seen, err = run_with_fake_go(*self.HW_TEST, *tfm, f"CRI_DIGEST={value}", record="TFW_HW_CRI_DIGEST")
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(seen[0], value)
+
+
 class HwTfmRows(unittest.TestCase):
     """HW_TFM=1 with no HW_TEST_RUN selects the rows a TF-M image answers, not the board's soft-tier list (#608)."""
 
@@ -702,6 +769,17 @@ class HwTfmRows(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("HW_TFM=1 is for a board with TF-M under it", err)
         self.assertEqual(seen, [], "the board run started on a board with no TF-M image")
+
+    def test_a_dialled_tcp_port_is_refused_before_the_run(self):
+        # TestTFMWire opens a serial port or listens for the board; it does not dial, so tcp: would enrol nothing.
+        dial = "PORT=tcp:board.example.com:7020"
+        rc, seen, err = run_with_fake_go("hw-test", dial, f"BOARD={BOARD}", *self.TFM)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("hw-test: REFUSED. HW_TFM=1", err)
+        self.assertEqual(seen, [], "the SDK rows started on a port the enrolment does not open")
+        rc, seen, err = run_with_fake_go("hw-test", dial, f"BOARD={BOARD}")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(len(seen), 1)
 
 
 if __name__ == "__main__":
