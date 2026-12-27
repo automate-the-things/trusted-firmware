@@ -758,7 +758,10 @@ once in the secondary and once in the primary.
     answers `RESET(1)` with the existing `TFW_ERR_UNSUPPORTED`.
   - An application built `OTA_STAGE=0` links `update_request.c` and
     `ota_stage_none.c` and none of the store's files, so `RESET(1)` reaches
-    the session and the store's commands answer `TFW_ERR_UNKNOWN_CMD`.
+    the session and the store's commands answer `TFW_ERR_UNKNOWN_CMD`. It links
+    `ota_ctl.c` and `ota_auth.c` as the stage image does, so `OTA_INFO`,
+    `OTA_AUTH` and `OTA_CONFIRM` read and confirm the trial of an image the
+    session installed.
 
   `scripts/test_boot_onepath.py` pins the refusal and both object lists;
   `tfwsim` (the stage image) and `tfwsim-otaboot` (the image without the
@@ -896,6 +899,7 @@ deadline on the emulated part, with no reset from the harness.
 |---|---|---|
 | `OTA_BEGIN`/`OTA_DATA`/`OTA_END` over TCP through the W5100 into the 2560's stager and store (`ETH=1`), then tfw-boot's copy and the trial | yes, `test_a_network_staged_image_runs_its_trial` (`boot_harness ... net`): the W5x00 model (`test/model/w5x00_model.c`) on the emulated SPI bus behind D10, beside the NOR part behind D8, and the harness the TCP peer through the model's peer calls; the W5100 only, the board's `ETH_CHIP` | `tfwsim`, `sdk/go/cmd/tfwctl/e2e_ota_test.go`, serial and TCP; the bench |
 | the host's `(*Device).StageImage` over the emulated UART into the 2560's stager and store (`OTA_STAGE=1`), then tfw-boot's copy and the trial | yes, `TestOTAStageThroughTfwBoot` against the harness's bridge mode (`boot_harness ... bridge`); the trial state is asserted by the harness, not over the wire | `TestOTAStageAgainstFirmware`, on `tfwsim` |
+| an image tfw-boot's own session writes over the emulated UART (`BOOT_OTA=1`, `OTA_STAGE=0`), its trial, then `OTA_AUTH` and `OTA_CONFIRM` on the wire, or no confirm | yes, on the `BOOT_OTA=1` row: `test_a_confirmed_serial_update_settles`, `test_an_unconfirmed_serial_update_swaps_back` | `test_ota_ctl_serial`; `tfwsim-otaboot`, `sdk/go/cmd/tfwctl/e2e_onepath_test.go` |
 | tfw-boot reads `MARK` and `STAGE`, checks, copies into the secondary, swaps in, arms `TRIAL`, the application boots | yes, `test_a_store_image_runs_its_trial_and_settles` | `test_boot_stage_2560`, `test_boot_swap` |
 | `CONFIRMED` at reset: the floor advances to the version, `GOOD`; the mark is not copied again | yes, same test; the harness leaves `OTA_CONFIRM`'s request record and resets; tfw-boot confirms, settles and clears it | `test_boot_trial`, `test_boot_swap` |
 | `OTA_ACTIVATE` and `OTA_CONFIRM` from the application | on the wire at `0x6D` and `0x6E` (decision 8), beside `OTA_INFO` at `0x6C` (`include/tfw/protocol.h`), `OTA_ACTIVATE` with `TFW_FEATURE_OTA_ACTIVATE` and the other two with `TFW_FEATURE_OTA_CTL` (`src/core/commands.def`); `OTA_INFO` serial only, `OTA_ACTIVATE` and `OTA_CONFIRM` over TCP too (`src/proto/link_eth.c`); `boot_harness.c` sends `OTA_ACTIVATE` over the emulated UART | `test_ota_stage`, `test_ota_single`; `tfwsim`, `sdk/go/cmd/tfwctl/e2e_ota_test.go` |
@@ -961,7 +965,7 @@ it followed a trial left unconfirmed, in the same block write that stores
 `FAILED` the bit is not reported. `test_boot_prev` pins both writes,
 `test_boot_settle` that the byte survives the block's CRC and a later store,
 and `test_ota_stage` the three answers. Two halves do not meet: among the AVR
-boards `OTA_INFO` is linked only into a `BOOT_AB` image with the stager
+boards `OTA_INFO` is linked only into a `BOOT_AB` image
 (`mk/firmware.mk`), the 2560's, whose swap-back does not set the bit, so there bit 1 stays clear after
 a refusal too; and a 328P or 32U4 image, whose tfw-boot writes it, serves no
 `OTA_INFO`. Until one of them moves, only `tfwsim` reports bit 1.

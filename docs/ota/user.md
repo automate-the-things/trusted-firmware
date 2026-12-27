@@ -186,6 +186,10 @@ the next reset after a trial swaps the previous image back and marks the
 new one `FAILED`; the same staged image is not taken again. The states and
 each case are in [architecture.md](architecture.md).
 
+An image that tfw-boot's own serial session installed on the 2560 has the same
+one trial, and `ota-info` and `ota-confirm` answer on it as they do on an image
+that stages.
+
 ## The ESP32 floor
 
 On the ESP32 boards layer 0 keeps the anti-rollback floor in flash, in the

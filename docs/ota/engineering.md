@@ -364,7 +364,8 @@ measured.
 |---|---|
 | `src/core/ota_stage.c`, `src/core/ota_stage.h` | Application stager: `OTA_BEGIN`, `OTA_DATA`, `OTA_END`, `OTA_STATUS` into the external store's `STAGE` area; checks the trailer, board id and SHA-256 at `OTA_END`; `OTA_ACTIVATE` writes `MARK` (`tfw_stage_activate`) |
 | `src/core/ota_manifest.c`, `src/core/ota_manifest_none.c` | `OTA_ACTIVATE`'s manifest check: reads the envelope after the staged image and holds it to the staged trailer through `tfw_suit_gate`. The stub, which answers `TFW_OK`, on every stager that does not link the reader |
-| `src/core/ota_stage_none.c` | Linked instead where no stager is built: a no-op `tfw_stage_init`, which `main.c` calls on every image |
+| `src/core/ota_stage_none.c` | Linked instead where no stager is built: a no-op `tfw_stage_init`, which `main.c` calls on every image, and a `tfw_stage_marked` that finds no staged image, for `OTA_INFO` |
+| `src/core/ota_ctl.c`, `src/core/ota_auth.c` | `OTA_INFO` and `OTA_CONFIRM`, and the `OTA_AUTH` before a confirm, on every image for a two-slot tfw-boot, with or without the stager |
 | `src/hal/esp32/hal_ota.c` | The ESP32's stager and `OTA_INFO` on ESP-IDF's `esp_ota` (#48): the inactive app slot, ESP-IDF's image check at `OTA_END`, `OTA_ACTIVATE` writing the activate authorization to `tfw_auth` and setting the boot partition, `OTA_CONFIRM` writing the confirm request to `tfw_auth`; it marks no image valid and raises no floor: layer 0 verifies both at the next reset ([api.md](api.md), "ESP32") |
 | `src/store/spi_nor.c` | The store driver the board's `OTA_STORE` names |
 | `src/core/commands.def` | The four `TFW_CMD_ENTRY` rows, under `TFW_FEATURE_OTA_STAGE` |
@@ -389,7 +390,9 @@ No `#if` outside the four allowed places selects any of this.
   `ota_activate.c` and `ota_auth.c` and, where the board links the SUIT reader
   (`OTA_MANIFEST := 1` on the element tier, the 2560), `ota_manifest.c`;
   elsewhere `ota_manifest_none.c`.
-  Otherwise it links `ota_stage_none.c`. `OTA_STAGE=1` on
+  Otherwise it links `ota_stage_none.c`. `BOOT_AB=1` alone links `ota_ctl.c`,
+  its floor file and `ota_auth.c`, and passes `-DTFW_FEATURE_OTA_CTL=1`, so an
+  image without the stager confirms its trial too. `OTA_STAGE=1` on
   a board with no `OTA_STORE` is a build error. A serial image with the stager
   gets the `-stage` suffix; an Ethernet image without it gets `-nostage`.
   An architecture whose update path is its own names it in `ARCH_OTA_SRCS`
@@ -410,6 +413,7 @@ No `#if` outside the four allowed places selects any of this.
 | Target | Covers |
 |---|---|
 | `make test` (`test_ota_stage`) | The stager against the NOR model: begin, data, end, status, and each refusal |
+| `make host-test` (`test_ota_ctl_serial`) | `OTA_INFO`, `OTA_AUTH` and `OTA_CONFIRM` on a 2560 image without the stager: the trial and no staged image, the signed request, and the refusals that write nothing |
 | `make boot-test` (`test_boot_stage`, `test_boot_stage_2560`, `test_boot_swap`, `test_boot_trial`, `test_boot_main`) | The copy, a cut copy, the swap and every cut point, rollback, confirm, the floor; listed in [architecture.md](architecture.md). `test_boot_main` runs tfw-boot's own `boot/boot_main.c`, its `main` renamed by the link, on the host board's in-place row: arm before the watchdog and the jump, an unconfirmed trial failed at the next reset, a settle, the floor refusals, and a reset before each write |
 | `make integration-test-host` (`sdk/go/cmd/tfwctl`, `TestEthernetStagesAnImage`, `TestEthernetStagerRefusesALengthNotWholePages`, `TestE2EOTAStageResumesAfterALostFrame`) | `tfwctl ota-stage` (`Upload`) against `tfwsim` over serial and TCP, and its going on from `OTA_STATUS`'s count after a lost `OTA_DATA`, or on a board with `make hw-test HW_ETH=`; needs `make tfwsim` |
 | `make boot-test` (`test_boot_prev`, `test_boot_settle`), `make host-test` (`test_ota_stage`) | The 328P/32U4 fall-back writes `TFW_BOOT_EE_FLAG_REFUSED` after a refusal and clears it after an unconfirmed trial; the flags byte stays inside the block's CRC; `OTA_INFO` reports it as flags bit 1 beside `FAILED` only (no 328P/32U4 image links `OTA_INFO`, and the 2560 does not write the bit) |
