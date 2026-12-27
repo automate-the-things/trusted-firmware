@@ -9,3 +9,8 @@
   refused before the run, as `DEVICEID` is.
 - **`make hw-test HW_TFM=1` refuses `PORT=tcp:<addr>`** (#608 slice 9k). The
   enrolment does not dial a board, so it skipped and the run passed without it.
+- **The attestation rows check the alias certificate under the pinned DeviceID
+  key** (#608 slice 9k). The request rows took the certificate's subject key
+  before they checked who signed it, and the Ethernet row checked the
+  certificate under its own subject key, which a device with a separate alias
+  key fails.
