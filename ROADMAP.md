@@ -9,7 +9,7 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 
 ## Milestones
 
-- [Dev complete](../../milestone/35) — RC
+- [Dev complete](../../milestone/3) — RC
 
 ## Complete
 
