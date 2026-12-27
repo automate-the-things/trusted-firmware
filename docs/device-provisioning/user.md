@@ -199,6 +199,34 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
    row for another board is in [../secure-boot/cli.md](../secure-boot/cli.md)'s
    table.
 
+   **On a soft root**, `tfw-boot` with `BOOT_TIER=soft`, the UDS and the image
+   public key are in the boot section and not in an element. Steps 3 to 7 are
+   the element's and do not apply. Install `tfw-boot` with
+   `boot-provision-uds` in place of `boot-flash`:
+
+   ```sh
+   make boot-provision-uds BOARD=atmega2560 BOOT_PUBKEY=<image-key.pem> \
+        ISP_PROG=usbasp ISP_PORT=usb
+   ```
+
+   `BOOT_PUBKEY` is the image-signing public key as one PEM `PUBLIC KEY`. A
+   private key is refused, and so is the public half of the bench key at
+   `BENCH_KEY`. That check needs the bench key's file on this host: without it
+   there is nothing to compare, so give the key go-xkms signs with.
+
+   The target draws 32 bytes from the host's random source, puts them and the
+   key into a private temporary copy of the release `tfw-boot`, and has
+   `boot-flash` write it with every check `boot-flash` makes. The copy is
+   deleted whether the write passes or fails. The UDS is never printed or
+   kept; only the image's SHA-256 is printed. A second run draws a new UDS and
+   so gives the part a new identity.
+
+   A board with no soft-root row in `BOOT_SUPPORTED` (`mk/boot.mk`) is
+   refused: the ATmega328P and ATmega32U4 are element tier only. The target
+   writes no lock bit. Until step 9 is done and `make lock-check` passes, a
+   programmer can read the UDS and the part is not provisioned. A board whose
+   profile names no `BOOT_LOCK_PROGRAMMED` cannot pass that check.
+
    Then write the production application, over ISP, into the blank region the
    erase left. `make flash` cannot do this: its `arduino` programmer needs the
    stock bootloader, which is gone, and the 328P's `BOOT_OTA=0` tfw-boot takes

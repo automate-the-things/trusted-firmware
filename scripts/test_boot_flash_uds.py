@@ -1,12 +1,14 @@
-"""Tests for `make boot-flash-uds`: the soft tier's UDS, placed at flash time (#7).
+"""Tests for `make boot-flash-uds` and `make boot-provision-uds`: the soft tier's
+UDS, placed at flash time (#7, #1714).
 
-DEVELOPMENT ONLY. The recipe is in mk/boot-bench.mk. It runs here end to end
+boot-flash-uds is DEVELOPMENT ONLY and in mk/boot-bench.mk; boot-provision-uds,
+in mk/boot.mk, does the same to the release tfw-boot. They run here end to end
 through make, with a stand-in `avrdude` first on PATH that touches no
 programmer: it answers the EESAVE read from a JSON file, copies the image it is
 told to write, and fails the write when asked. TMPDIR is a directory of the
-test's own, so whatever the recipe leaves there is seen. The key is a
-throwaway in that directory, the bench image is built once for the class, and
-the test removes all of it. Without avr-gcc it fails; it never skips.
+test's own, so whatever the recipe leaves there is seen. The keys are
+throwaways in that directory, the images are built once for the class, and the
+test removes all of it. Without avr-gcc it fails; it never skips.
 """
 
 import hashlib
@@ -18,8 +20,8 @@ import subprocess
 import tempfile
 import unittest
 
-from test_bench_key import (BOARD, ROW, ihex, make, make_var, require_avr_gcc,
-                            sha256, symbol, throwaway_key)
+from test_bench_key import (BOARD, ROW, SPKI_P256, ihex, make, make_var, public_der,
+                            require_avr_gcc, sha256, symbol, throwaway_key)
 
 # The stand-in. $FAKE_AVRDUDE_STATE holds the fuses; a flash write copies its
 # file to $FAKE_AVRDUDE_FLASHED/<n>.hex, unless $FAKE_AVRDUDE_FAIL is set, and
@@ -52,6 +54,14 @@ HFUSE_EESAVE = "0xd0"
 HFUSE_NO_EESAVE = "0xd8"
 
 
+def public_pem(key):
+    """The PEM PUBLIC KEY of `key`, in a file beside it."""
+    out = key.with_suffix(".pub")
+    subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout", "-out", str(out)],
+                   check=True, capture_output=True)
+    return out
+
+
 class BootFlashUds(unittest.TestCase):
 
     @classmethod
@@ -60,6 +70,7 @@ class BootFlashUds(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory(prefix="tfw-uds-test-")
         cls.dir = pathlib.Path(cls.tmp.name)
         cls.key = throwaway_key(cls.dir / "keys" / "k.pem")
+        cls.image_key = throwaway_key(cls.dir / "keys" / "image.pem")
         cls.vars = [f"BOARD={BOARD}", f"BUILD_DIR={cls.dir / 'build'}", *ROW,
                     f"BENCH_KEY={cls.key}"]
         r = make([*cls.vars, "bootloader", "boot-bench"], dict(os.environ, HOME=str(cls.dir)))
@@ -71,6 +82,8 @@ class BootFlashUds(unittest.TestCase):
         cls.record = pathlib.Path(make_var("$(BOOT_UDS_RECORD)", cls.vars))
         cls.slot = symbol(make_var("$(ARCH_NM)", cls.vars),
                           cls.target.with_suffix(".elf"), "uds_slot")
+        cls.key_slot = symbol(make_var("$(ARCH_NM)", cls.vars),
+                              cls.target.with_suffix(".elf"), "tfw_boot_p256_key")
 
     @classmethod
     def tearDownClass(cls):
@@ -99,6 +112,16 @@ class BootFlashUds(unittest.TestCase):
 
     def flash(self, *extra, env=None):
         return make([*self.vars, *extra, "boot-flash-uds"], env or self.env)
+
+    def provision(self, *extra, pubkey=None, env=None):
+        return make([*self.vars, f"BOOT_PUBKEY={pubkey or public_pem(self.image_key)}", *extra,
+                     "boot-provision-uds"], env or self.env)
+
+    def assert_refused(self, r, why):
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn(why, r.stderr)
+        self.assertEqual(self.writes(), [])
+        self.assertEqual(list(self.tmpdir.iterdir()), [])
 
     def writes(self):
         return [json.loads(l) for l in self.log.read_text().splitlines()]
@@ -209,6 +232,89 @@ class BootFlashUds(unittest.TestCase):
         self.assertIn("inside the repository tree", r.stderr)
         self.assertEqual(self.writes(), [])
         self.assertFalse(inside.exists())
+
+    def test_provision_uds_patches_the_release_boot_and_keeps_nothing(self):
+        release = self.target.with_suffix(".hex")
+        kept = {p: sha256(p) for p in self.target.parent.iterdir() if p.is_file()}
+        # -x: every command the recipes run, its arguments expanded, on stderr.
+        runs = [self.provision(".SHELLFLAGS=-xc") for _ in range(2)]
+        for r in runs:
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn("+ mktemp -d", r.stderr)
+        at, size = self.slot
+        key_at, key_size = self.key_slot
+        slots = {*range(at, at + size), *range(key_at, key_at + key_size)}
+        before = ihex(release)
+        images = self.flashed_images()
+        for image in images:
+            after = ihex(image)
+            self.assertEqual(before.keys(), after.keys())
+            self.assertLessEqual({a for a in before if before[a] != after[a]}, slots)
+            self.assertEqual(SPKI_P256 + bytes(after[a] for a in range(key_at, key_at + key_size)),
+                             public_der(self.image_key))
+        drawn = [self.uds_of(p) for p in images]
+        self.assertEqual(len({b"\xff" * 32, *drawn}), 3)
+        for uds in drawn:
+            for text in (t for r in runs for t in (r.stdout, r.stderr)):
+                self.assertNotIn(uds.hex(), text.lower())
+                self.assertNotIn(hashlib.sha256(uds).hexdigest(), text)
+        for write in self.writes():
+            self.assertTrue(write["path"].startswith(f"{self.tmpdir}/tfw-uds."), write)
+        self.assertEqual(list(self.tmpdir.iterdir()), [])
+        self.assertEqual({p: sha256(p) for p in self.target.parent.iterdir() if p.is_file()}, kept)
+
+    def test_provision_uds_keeps_nothing_when_boot_flash_stops(self):
+        r = self.provision(env=dict(self.env, FAKE_AVRDUDE_FAIL="1"))
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("FAILED", r.stderr)
+        self.assertNotIn("lock-check", r.stdout)
+        self.assertEqual(len(self.writes()), 1)
+        self.assertEqual(list(self.tmpdir.iterdir()), [])
+        self.log.write_text("")
+        self.state.write_text(json.dumps({"hfuse": HFUSE_NO_EESAVE}))
+        self.assert_refused(self.provision(), "REFUSED. EESAVE is not programmed")
+
+    def test_provision_uds_refuses_a_bench_key(self):
+        self.assert_refused(self.provision(pubkey=public_pem(self.key)),
+                            "is the bench key's public half")
+
+    def test_provision_uds_refuses_what_is_not_one_public_key(self):
+        two = self.run_dir / "two.pem"
+        two.write_text(public_pem(self.image_key).read_text() + self.image_key.read_text())
+        for key in (self.key, self.image_key, two, self.run_dir / "none.pub"):
+            with self.subTest(key=key.name):
+                self.assert_refused(self.provision(pubkey=key), "is not one PEM PUBLIC KEY")
+        p384 = public_pem(throwaway_key(self.run_dir / "p384.pem", "P-384"))
+        self.assert_refused(self.provision(pubkey=p384), "is not a P-256 public key in PEM")
+        r = make([*self.vars, "boot-provision-uds"], self.env)
+        self.assert_refused(r, 'REFUSED. BOOT_PUBKEY=""')
+
+    def test_provision_uds_refuses_a_board_with_no_soft_root(self):
+        for board in ("atmega328p", "atmega32u4"):
+            for row in ([], ROW):
+                with self.subTest(board=board, row=row):
+                    r = make([f"BOARD={board}", f"BUILD_DIR={self.run_dir / 'build'}", *row,
+                              f"BENCH_KEY={self.key}",
+                              f"BOOT_PUBKEY={public_pem(self.image_key)}",
+                              "boot-provision-uds"], self.env)
+                    self.assert_refused(r, f"REFUSED. {board} has no soft-root row")
+        self.assert_refused(self.provision("BOOT_TIER=atecc608a", "BOOT_MEASURE=atecc608a",
+                                           "BOOT_SIG=atecc608a"),
+                            "has no UDS and key slots in flash")
+
+    def test_provision_uds_names_lock_check_as_the_last_step(self):
+        r = self.provision()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        *_, state, last = r.stdout.splitlines()
+        self.assertIn("NOT PROVISIONED until make lock-check passes", state)
+        self.assertIn("lock bits LB1 LB2 BLB11 BLB12 by hand", last)
+        self.assertTrue(last.endswith(f"then make lock-check BOARD={BOARD}"), last)
+        # One write, the flash: the stand-in stops at any other, a lock byte's included.
+        self.assertEqual(len(self.writes()), 1)
+        # A board whose profile names no lock bits is told that it cannot pass.
+        r = self.provision("-n", "BOOT_LOCK_PROGRAMMED=")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("it cannot count as provisioned", r.stdout)
 
 
 if __name__ == "__main__":

@@ -1211,7 +1211,13 @@ BOOT_ROW  := $(BOARD):$(BOOT_TIER):$(BOOT_MEASURE):$(BOOT_SIG):$(BOOT_OTA):$(BOO
 BOOT_FITS := $(filter $(BOARD):%,$(BOOT_SUPPORTED))
 # A literal comma, which $(if) would otherwise read as its argument separator.
 BOOT_COMMA := ,
-BOOT_GATED_GOAL := $(firstword $(filter bootloader boot-flash boot-bench boot-flash-uds,$(MAKECMDGOALS)))
+# boot-provision-uds places the soft root's UDS, so a board needs a soft-root row; asked before the row gate, so one refusal names the reason whatever BOOT_TIER is.
+ifneq ($(filter boot-provision-uds,$(MAKECMDGOALS)),)
+ifeq ($(filter $(BOARD):soft:%,$(BOOT_SUPPORTED)),)
+$(error boot-provision-uds: REFUSED. $(BOARD) has no soft-root row in BOOT_SUPPORTED (mk/boot.mk), so no tfw-boot of its own holds a UDS in flash$(if $(BOOT_FITS),. Its rows are: $(BOOT_FITS)). See docs/device-provisioning/user.md)
+endif
+endif
+BOOT_GATED_GOAL := $(firstword $(filter bootloader boot-flash boot-bench boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
 ifneq ($(BOOT_GATED_GOAL),)
 # One update path per image: tfw-boot opens a session over the UART or installs what the application staged in the external store, never both.
 ifeq ($(BOOT_OTA)$(BOOT_STORE),11)
@@ -1251,10 +1257,11 @@ bootloader-candidate:
 
 .PHONY: bootloader-candidate
 
-ifneq ($(filter boot-flash boot-flash-uds,$(MAKECMDGOALS)),)
+BOOT_FLASH_GOAL := $(firstword $(filter boot-flash boot-flash-uds boot-provision-uds,$(MAKECMDGOALS)))
+ifneq ($(BOOT_FLASH_GOAL),)
 ifeq ($(ARCH),avr)
 ifeq ($(and $(BOOT_EESAVE_FUSE),$(BOOT_EESAVE_BIT)),)
-$(error $(firstword $(filter boot-flash boot-flash-uds,$(MAKECMDGOALS))): boards/$(BOARD)/profile.mk names no BOOT_EESAVE_FUSE/BOOT_EESAVE_BIT, so boot-flash cannot check that the chip erase keeps the EEPROM)
+$(error $(BOOT_FLASH_GOAL): boards/$(BOARD)/profile.mk names no BOOT_EESAVE_FUSE/BOOT_EESAVE_BIT, so boot-flash cannot check that the chip erase keeps the EEPROM)
 endif
 endif
 endif
@@ -1262,10 +1269,49 @@ endif
 # On AVR the recipe reads EESAVE before the chip erase and refuses an erase that would take the EEPROM; see ARCH_BOOT_FLASH in mk/arch/$(ARCH).mk.
 boot-flash: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT_SIG=$(BOOT_SIG) \
                         BOOT_OTA=$(BOOT_OTA) BOOT_STORE=$(BOOT_STORE)
-# BOOT_FLASH_HEX is the image it writes: the build's, unless mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
+# BOOT_FLASH_HEX is the image it writes: the build's, unless boot-provision-uds or mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
 BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
 boot-flash: $(BOOT_FLASH_HEX)
 	@$(ARCH_BOOT_FLASH)
+
+# The image-signing public key boot-provision-uds puts in the release tfw-boot: a PEM PUBLIC KEY.
+BOOT_PUBKEY ?=
+ifneq ($(filter boot-provision-uds,$(MAKECMDGOALS)),)
+ifneq ($(BOOT_TIER):$(BOOT_SIG),soft:p256-soft)
+$(error boot-provision-uds: BOOT_TIER=$(BOOT_TIER) BOOT_SIG=$(BOOT_SIG) has no UDS and key slots in flash; the soft root is BOOT_TIER=soft BOOT_SIG=p256-soft)
+endif
+ifneq ($(words $(BOOT_PUBKEY)),1)
+$(error boot-provision-uds: REFUSED. BOOT_PUBKEY="$(BOOT_PUBKEY)" is not one path without spaces: name the PEM PUBLIC KEY that verifies this board's images)
+endif
+endif
+
+# What is left once the UDS is on the part. This makefile writes no lock bit.
+BOOT_LOCK_NAMES = $(foreach pair,$(BOOT_LOCK_PROGRAMMED),$(lastword $(subst :, ,$(pair))))
+BOOT_UDS_LAST_STEP = $(if $(BOOT_LOCK_PROGRAMMED),\
+  echo "  Last$(BOOT_COMMA) once the signed application is on it: program the lock bits $(BOOT_LOCK_NAMES) by hand" \
+       "(docs/device-provisioning/user.md$(BOOT_COMMA) step 9)$(BOOT_COMMA) then make lock-check BOARD=$(BOARD)",\
+  echo "  boards/$(BOARD)/profile.mk names no BOOT_LOCK_PROGRAMMED: make lock-check refuses this board$(BOOT_COMMA) and it cannot count as provisioned")
+
+# The image is patched and flashed by mk/boot-bench.mk's BOOT_UDS_FLASH, as boot-flash-uds's is. The bench key's private half is on a bench, so a part that trusts it is not a released part.
+## boot-provision-uds: flash the release tfw-boot with BOOT_PUBKEY=<pem> and a fresh UDS that is never kept (soft tier); lock-check is the last step
+boot-provision-uds: $(BOOT_TARGET).elf
+	@set -o pipefail; $(BOOT_UDS_TMP); \
+	 if [ "$$(grep -e '-----BEGIN' '$(BOOT_PUBKEY)')" != '-----BEGIN PUBLIC KEY-----' ]; then \
+	   echo "$@: REFUSED. BOOT_PUBKEY=$(BOOT_PUBKEY) is not one PEM PUBLIC KEY; a private key is never read here" >&2; exit 1; \
+	 fi; \
+	 $(call P256_PUB,-pubin -in '$(BOOT_PUBKEY)',BOOT_PUBKEY=$(BOOT_PUBKEY) is not a P-256 public key in PEM,"$$tmp/pub"); \
+	 if [ -e '$(BENCH_KEY)' ]; then \
+	   $(call BENCH_KEY_PUB,"$$tmp/bench.pub"); \
+	   if cmp -s "$$tmp/pub" "$$tmp/bench.pub"; then \
+	     echo "$@: REFUSED. BOOT_PUBKEY=$(BOOT_PUBKEY) is the bench key's public half (BENCH_KEY=$(BENCH_KEY)), development only; nothing was flashed" >&2; exit 1; \
+	   fi; \
+	 fi; \
+	 $(call BOOT_SLOT_PATCH,$<,tfw_boot_p256_key,$$tmp/pub,$$tmp/keyed.elf); \
+	 $(call BOOT_UDS_FLASH,$$tmp/keyed.elf,the release tfw-boot); \
+	 echo "$@: flashed, and NOT PROVISIONED until make lock-check passes: a programmer can still read the UDS"; \
+	 $(BOOT_UDS_LAST_STEP)
+
+.PHONY: boot-provision-uds
 
 ## lock-check: read the lock bits back over ISP; refuse unless they lock the UDS
 ifneq ($(filter lock-check,$(MAKECMDGOALS)),)
