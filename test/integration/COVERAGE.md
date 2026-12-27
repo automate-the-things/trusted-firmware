@@ -25,7 +25,7 @@ the image.
 | `host-sdk` | `sdk-test` | the SDK, `tfwctl` and `tfwprov` against `tfwsim` |
 | `xkms-adapter` | `xkms-test`, `xkms-test-v1`, `xkms-e2e-soft` | the adapter on simulated devices, with each alias template version; enrolment through device-attest-01 over serial and TCP |
 | `ethernet-transport` | `integration-test-boot`, `sdk-test` | the W5100 and W5500 images under simavr: DHCP, staging and attestation over TCP; the TCP allow list on `tfwsim` |
-| `cortex-m` | `integration-test-cortex-m`, `integration-test-cortex-m-wire`, `integration-test-cortex-m-tz` | verified boot and the wire suite on QEMU `mps2-an505` and `mps2-an500`; the TrustZone-M split on `mps2-an505`, which CI does not run |
+| `cortex-m` | `integration-test-cortex-m`, `integration-test-cortex-m-wire`, `integration-test-cortex-m-tz` | verified boot and the wire suite on QEMU `mps2-an505` and `mps2-an500`; the TrustZone-M split on `mps2-an505`, which `integration-test-cortex-m` ends with |
 | `stm32h5` | none | No integration test for the part. `firmware-matrix` builds its images and `host-test` runs its drivers on register models |
 | `secure-element-se05x` | none | Future; no integration test |
 | `optiga-trust-m` | none | No integration test. `host-test` runs the driver on a model, and `size-check` measures its rows |
