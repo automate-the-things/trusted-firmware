@@ -1,6 +1,6 @@
 # HSM self-defence: architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, the M7 enforcement and the signature check of SPEC row `hsm-self-defence` ([#50](../../../../issues/50)); go-xkms, go-trusted-platform, trusted-imx95 and NXP at the seams only · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware, the M7 enforcement and the signature check of SPEC row `hsm-self-defence` ([#50](../../../../issues/50)); go-xkms, go-trusted-platform, trusted-imx95 and NXP at the seams only · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The tamper response of the i.MX 95 HSM appliance, enforced by our firmware on
@@ -57,10 +57,12 @@ document and section.
   <https://www.nxp.com/docs/en/reference-manual/RM00284.pdf>;
   *FRDM-IMX95-PRO Board User Manual*, UM12527 Rev. 1.0,
   <https://www.nxp.com/docs/en/user-manual/UM12527.pdf>.
-- **Missing and not guessed:** the i.MX 95 Reference Manual (IMX95RM) and
-  Security Reference Manual (IMX95SRM), both under NDA; the System Manager
-  interface document; the tamper pin and fuse map. Every fact the design needs
-  from one of them is an open question.
+- **Missing and not guessed:** the i.MX 95 Security Reference Manual
+  (IMX95SRM), under NDA; the System Manager interface document; the tamper pin
+  and fuse map. Every fact the design needs from one of them is an open
+  question.
+- **Held outside this repository:** the i.MX 95 Reference Manual (IMX95RM,
+  Rev. 7). A question below that names it is not yet checked against it.
 - **Listed in `docs/reference/` (not copied; checked against DEN0056E):** Arm SCMI (DEN0056), the protocol
   the M7 speaks to the System Manager (ref ADR decision 4, `tfw_hal_init` row).
   [`docs/reference/README.md`](../reference/README.md#not-redistributable)
@@ -254,8 +256,8 @@ below. An action whose id the profile leaves zero returns
 
 | Action | Decides | Executes | Through |
 |---|---|---|---|
-| A1 PHYs off | The engine | The System Manager | `tfw_scmi_reset` or `tfw_scmi_power_state_set` on the PHY's domain (DEN0056E) |
-| A2 A55 off | The engine | The System Manager | `tfw_scmi_power_state_set` on the A55's domains; or the logical-machine stop (slice 7) |
+| A1 PHYs off | The engine | The System Manager | `tfw_scmi_reset`, held asserted, on the PHYs' reset domain, then `tfw_scmi_power_state_set` off on their power domain, each where its id is set (DEN0056E) |
+| A2 A55 off | The engine | The System Manager | `tfw_scmi_lmm_shutdown`, forceful, on the A55's logical machine where its id is set; `tfw_scmi_power_state_set` off on its power domain where the stop is not sent or not acknowledged |
 | A3 keys locked | The engine | The enclave, on go-xkms's key store | Open (question 4). Until a call exists, A3 is A2: with the A55 off no session uses the keys |
 | A4 keys wiped | The engine, under R3 only | The enclave, on go-xkms's key store: at the M7's own request where the enclave admits it, else at go-xkms's next start on the M7's signed request | Deletion, then the strict operation; done only when it is acknowledged (RM00284 §2.4) |
 | A5 shutdown | The engine | The System Manager | SYSTEM_POWER_STATE_SET (DEN0056E, slice 6) |
@@ -464,7 +466,11 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
    notification. **Open:** IMX95RM (AHAB chapter).
 7. **Which SCMI protocols and resources the M7's agent may use**: A55 power
    domains or logical machine, PHY lines, system shutdown. The System Manager
-   interface document; trusted-imx95's configuration.
+   interface document; trusted-imx95's configuration. Its
+   `system-manager/m7-scmi.txt` gives the M7's agent LPUART7's clock, logical
+   machine 2 and power domain 17, and no reset domain
+   ([`../imx95/engineering.md`](../imx95/engineering.md), section 9.6). The
+   ids A1, A2 and A5 need stay open.
 8. **Whether the configuration stops the A55 halting, resetting or writing the
    M7 or its TCM.** IMX95RM (TRDC chapter), the System Manager interface
    document, trusted-imx95 (trust ADR open question 7).
@@ -539,8 +545,8 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
 
 ### Questions of the i.MX 95 port
 
-Marked **[#14]** or **[#15]** where the answer waits on that ADR, both
-PROPOSED on `main`.
+Marked **[#14]** or **[#15]** where the answer belongs to that ADR, both
+ACCEPTED on `main`.
 
 - **O1. The loader.** Row `imx95` (#49) has a remoteproc resource table so Linux can load
   and start the M7, while the ref ADR says the M7 is started by the ROM and
@@ -554,8 +560,10 @@ PROPOSED on `main`.
   trusted-imx95.
 - **O2. Where the policy signature is checked:** micro-ecc in privileged M7
   code (trust ADR option (c)) or the enclave's SIGNATURE_VERIFY. **[#15]**
-- **O3. The board id.** `0x41` is provisional and claimed by four rows (imx95
-  Q20). **[#14]**
+  **Answered** (#50 plan question 1): micro-ecc in M7 code
+  (`src/crypto/soft/verify_p256.c`).
+- **O3. The board id.** **[#14]** **Answered** (imx95 Q20): `0x41`, confirmed
+  in [`board-id-registry.md`](../boards/board-id-registry.md).
 - **O4. Durable state** for the latch, the floor and the record, on an M7 with
   no NVM (question 12; ADR Q8). **[#14]** Answered: the TCM behind an interface, and the durable store as
   option (c), the monotonic counter in the EdgeLock or the ATECC608C
