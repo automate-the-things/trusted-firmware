@@ -492,10 +492,11 @@ FW_CFLAGS += $(HSM_DEFS)
 # The alias claims set's version, by file (#283): an image that keeps the
 # security-event record links alias_tmpl_v2.c, whose claims set carries the
 # record's digest, and names its numbers' header to alias_tmpl.h; every other
-# image keeps version 1 and the default in tfw/config.h. HSM needs CRYPTO=soft,
+# image keeps version 1 and the default in tfw/config.h. ALIAS_UCCS_V3=1
+# (below) takes version 3 in place of either. HSM needs CRYPTO=soft,
 # so two builds reach this rule: a board that names ALIAS_CERT (above), and the
 # ATmega2560 measurement, MEASURE_SOFT_CSR=1 HSM=1.
-ifneq ($(HSM_DEFS),)
+ifneq ($(if $(filter 1,$(ALIAS_UCCS_V3)),,$(HSM_DEFS)),)
 ifneq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
 ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
               src/caps/alias_tmpl_v2.c src/caps/uccs_v2.c src/core/hsm_digest.c
@@ -509,8 +510,9 @@ endif
 # builder is alias_tmpl_v3.c. The layer set is the image's (ADR decision 2): an
 # image with an application (APP_NAME, mk/app.mk) carries "fw" and "app" and
 # names alias_tmpl_v3_app.h, every other image "fw" alone and alias_tmpl_v3.h.
-# Version 3 does not carry the record's digest, so an image that keeps the
-# record stays on version 2. Selection applies where the certificate is minted:
+# An image that keeps the security-event record (HSM=1) carries its digest too:
+# it names the same header's _hsm counterpart and links src/core/hsm_digest.c.
+# Selection applies where the certificate is minted:
 # an image whose alias builder is not this makefile's version-1 one (TF-M's
 # secure partition, src/tz/tfm/CMakeLists.txt; ESP-IDF's component build,
 # whose sealer measures a sealed binary and not a HEX) or that links none is
@@ -543,20 +545,18 @@ endif
 ifeq ($(ARCH),esp32)
 $(error ALIAS_UCCS_V3=1: the ESP-IDF build takes its definitions through TFW_DEFS and its measurement from the layer-0 sealer, neither of which carries version 3 yet)
 endif
-ifneq ($(HSM_DEFS),)
-$(error ALIAS_UCCS_V3=1: an image that keeps the security-event record (HSM=1) carries version 2's claims set)
-endif
 ifeq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
 $(error ALIAS_UCCS_V3=1: $(BOARD) CRYPTO=$(CRYPTO) links no alias certificate builder, so it has no version-3 claims set to mint)
 endif
 ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
-              src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c
-FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"$(if $(APP_NAME),alias_tmpl_v3_app.h,alias_tmpl_v3.h)"' \
+              src/caps/alias_tmpl_v3.c src/caps/uccs_v3.c src/core/writer16.c \
+              $(if $(HSM_DEFS),src/core/hsm_digest.c)
+FW_CFLAGS += -DTFW_ALIAS_TMPL_HEADER='"alias_tmpl_v3$(if $(APP_NAME),_app)$(if $(HSM_DEFS),_hsm).h"' \
              -I$(ALIAS_V3_ID_DIR)
 # The software version's length and the DER length forms it decides are in a
 # header the build writes from VERSION and the layer set alone
 # (scripts/ref_coswid.py --layout-header, alias_v3_layout.h), which
-# alias_tmpl_v3.h and alias_tmpl_v3_app.h include, so alias.c, csr.c and
+# alias_tmpl_v3.h and its counterparts include, so alias.c, csr.c and
 # dispatch.c see them. No layout number depends on the tag-id, a fixed 16
 # bytes. The tag-id and the version's bytes are in a second header
 # (--id-header, alias_v3_id.h) that alias_tmpl_v3.c alone includes (review
@@ -719,7 +719,7 @@ $(ALIAS_V3_LAYOUT_H): export TFW_ALIAS_V3_VERSION = $(value VERSION)
 $(ALIAS_V3_LAYOUT_H): FORCE
 	@mkdir -p $(dir $@)
 	@python3 -B scripts/ref_coswid.py --layout-header $@ --version-env TFW_ALIAS_V3_VERSION \
-	   $(if $(APP_NAME),--app)
+	   $(if $(APP_NAME),--app) $(if $(HSM_DEFS),--hsm)
 endif
 else ifneq ($(ALIAS_UCCS_V3),0)
 $(error ALIAS_UCCS_V3 must be 0 or 1, not "$(ALIAS_UCCS_V3)")
@@ -1092,6 +1092,7 @@ $(ALIAS_V3_ID_H): $(ALIAS_V3_ID_OBJS) $(FW_LDFLAGS_STAMP) $(ALIAS_V3_ID_OBJ:.o=.
 	 specs=(); while IFS= read -r f; do [ -z "$$f" ] || specs+=(--identity-file "$$f"); done <<< "$$list"; \
 	 python3 -B scripts/ref_coswid.py --id-header $@ --tag-name-env TFW_ALIAS_V3_TAG_NAME \
 	   --version-env TFW_ALIAS_V3_VERSION $(if $(APP_NAME),--app --input-root app=$(APP_ABS)) \
+	   $(if $(HSM_DEFS),--hsm) \
 	   --input-root obj=$(FW_DIR) --input-root toolchain="$$tcroot" \
 	   --identity-env TFW_ALIAS_V3_IDENTITY --inputs "$$work/inputs" \
 	   --link-trace "$$work/link" --link-tmp "$$work" --tools "$$work/tools" \
