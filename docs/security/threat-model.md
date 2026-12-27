@@ -1,7 +1,7 @@
 # Threat model
 
 > **Status: NORMATIVE** · Scope: the firmware, its protocol and its device identity
-> · Last verified: 2026-09-22
+> · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This document says what the device defends against, what it does not, and which
@@ -201,3 +201,137 @@ cannot be minted. Self-provisioned device identities are cheap to mint if the
 provisioning CA leaks, which makes them a Sybil vector against a global network
 rather than a local one. Devices attest locally and reach the wider network
 through a gateway that is itself attested.
+
+## The deployed product
+
+trusted-firmware is a device application framework and SDK. It includes:
+
+- bare-metal firmware for AVR, Cortex-M and ESP32 boards, and the device wire protocol;
+- a host-side Go SDK for that protocol, with few third-party dependencies;
+- an adapter that exposes a device to go-xkms as a read-only key provider (in progress);
+- two OP-TEE trusted applications for Arm TrustZone-A (in progress): one seals
+  and unseals bytes, the other is a vault that stores them.
+
+This threat model describes the product design. Where a control is planned, or
+has run only on an emulator, the text says so. The [README](../../README.md)
+lists the state of each feature.
+
+## Security properties the product provides
+
+- **The device is the key custodian.** Private keys are generated and held on the device. The host SDK holds no private key.
+- **A device proves which device it is.** Its DeviceID key signs evidence over
+  the verifier's nonce and the firmware measurement, and signs
+  [only fixed structures](#what-the-deviceid-key-will-sign). Row T13 says what
+  that proof is worth.
+- **A minimal host SDK.** The SDK has few third-party dependencies, which keeps the attack surface on the host small.
+- **A choice of tamper class.**
+  - An AVR target offers lock-bit protection only. On the element tier the
+    signing key stays inside the ATECC608A.
+  - A Cortex-M7 target has no TrustZone-M. It offers MPU guard regions around
+    the null page, the stack and `tfw-boot`, run on QEMU only. All its code is
+    privileged: the split between privileged and unprivileged code is
+    [not built](../cortex-m/adr-trust-model-vs-tf-m.md). The i.MX 95's M7 does
+    not use `tfw-boot`, and
+    [its enclave tier has not run](../boards/frdm-imx95-m7.md#security-facilities).
+  - A Cortex-M33 target offers TrustZone-M isolation when it is built with TF-M
+    as its secure world, run on QEMU only. The default image
+    [does not separate the application from `tfw-boot`](../cortex-m/architecture.md#trust-boundaries).
+  - An ESP32-P4 target (in progress) derives its DeviceID key through the HMAC
+    peripheral, from an eFuse secret that
+    [software does not read](../esp32-p4/architecture.md#21-the-p-256-deviceid-on-the-p4).
+  - The OP-TEE trusted applications offer TrustZone-A isolation, run on
+    [QEMU only](../optee-trustzone/architecture.md#boundary). The vault keeps
+    bytes in secure-world RAM behind a handle and holds no key. The sealing
+    application derives its key on each call from the TA unique key. Neither
+    uses secure storage.
+- **go-xkms integration (in progress).** The adapter exposes the device to
+  go-xkms as a [read-only key provider](../xkms-adapter/architecture.md). It
+  reports the device's identity and attestation. It does not generate, rotate or
+  delete keys, decrypt, or sign arbitrary digests.
+
+### Cryptography
+
+No page of this repository claims a FIPS 140 validation for any implementation
+below, so treat each as not validated.
+
+| Use | Algorithm | Approved by FIPS |
+|---|---|---|
+| Image signature, DeviceID signature, operator session | ECDSA P-256 with SHA-256, in a secure element or SoC peripheral, or in software (micro-ecc) | Yes, FIPS 186-5 |
+| Secure boot v2 on the ESP32-P4, which is ESP-IDF's | RSA-3072 with SHA-256 | Yes, FIPS 186-5 |
+| Firmware measurement | SHA-256 | Yes, FIPS 180-4 |
+| DICE derivation, and the evidence of a `SOFT_ID=hmac` device | HMAC-SHA-256 | Yes, as a MAC (FIPS 198-1). Its use as the DICE derivation is **not claimed as a FIPS-approved KDF** |
+| Sealed blob of the OP-TEE trusted application | AES-256-GCM | Yes, FIPS 197 and SP 800-38D |
+| Key of that blob | HKDF-SHA-256 (RFC 5869) | **Not claimed as FIPS-approved** for this use |
+| `BOOT_SIG=ed25519-donna`, a size measurement that [no supported row](../secure-boot/cli.md) ships | Ed25519 | Yes, FIPS 186-5 |
+
+The algorithms are described in
+[dice-attestation](../dice-attestation/architecture.md),
+[secure-boot](../secure-boot/architecture.md),
+[esp32-p4](../esp32-p4/architecture.md) and
+[optee-trustzone](../optee-trustzone/api.md#the-trusted-application).
+
+## Scope
+
+### Deployment models
+
+- A USB- or serial-attached device used by go-xkms (through the read-only adapter), go-xkey or a platform boot image.
+- The OP-TEE trusted applications on an Arm system with TrustZone-A. Today that is QEMU `virt`, and no board.
+- Supported architectures: AVR (shipped); Cortex-M (Cortex-M7 and Cortex-M33 first) and ESP32 (both in progress). A board is described by data.
+
+### Assets
+
+| Asset | Notes |
+|---|---|
+| Device-held keys | In a secure element, EEPROM or flash, or in Cortex-M secure storage. |
+| Firmware images and their signing key | Whoever signs firmware controls the device. The key is [held in go-xkms](../ota/architecture.md#ownership), never here or on a device. |
+| The wire-protocol session | Commands to read and write EEPROM, drive pins, request attestation evidence (`ATTEST`, `ATTEST_CERT`, `ATTEST_CSR`) and start an update. No command decrypts, or signs a host's digest. |
+| Signing key and sealing key of the trusted applications | On QEMU the signing key is upstream's development key; who signs beyond QEMU is [open](../optee-trustzone/architecture.md#open-questions-for-the-owner). The sealing key is derived on each call and never stored. |
+
+### Actors
+
+- **Legitimate:** go-xkms through the adapter; go-xkey and platform boot images over USB; device owners.
+- **Adversaries:**
+  - a person with physical access to the device, through debug ports, fuse readout, glitching or power analysis;
+  - a malicious USB host;
+  - local malware on the host that talks to the device;
+  - a normal-world client on the Arm system that runs the trusted applications;
+  - whoever obtains the firmware signing key.
+
+### Trust boundaries
+
+1. **Host to device,** over the wire protocol (USB or serial): T1, T7, T10 and T13.
+2. **Normal world to secure world** (OP-TEE, TrustZone-M): T11 and T12.
+3. **A firmware image to the device,** at update time: T3 and T14.
+
+### Entry points
+
+- The device's command parser: T10 for malformed input, T1 for well-formed commands.
+- The bootloader and update path: T3 and T14.
+- Debug interfaces: ISP, JTAG and SWD: T2 and T15. UART carries the wire protocol: T1 and T10.
+- Invocation of the trusted application: T11.
+
+## Threats
+
+The IDs are stable. T4, T5, T6 and T8 are not used, and no row is missing.
+
+| ID | STRIDE | Threat | How the product mitigates it | Residual risk | What the operator must do |
+|---|---|---|---|---|---|
+| T1 | Spoofing | Any host process that can open the device asks it for attestation evidence or to drive its pins. | The host operating system limits who can open the device node. The DeviceID key signs [three fixed structures only](#what-the-deviceid-key-will-sign). | [The link is unauthenticated for driving pins](#what-it-does-not-defend-against-today). The operator session exists on some images only, and there it gates reserved EEPROM, the network block and entry to the update session, not the pins. | Restrict the device node to the service account with udev rules. Dedicate each device to one host. |
+| T2 | Information disclosure | Keys are extracted physically from an AVR device. | Lock bits. On the element tier the signing key stays in the ATECC608A. | **AVR devices are not tamper-resistant.** Lock bits can be defeated by glitching. The Cortex-M33 and TrustZone-A alternatives have run on QEMU only. | Use a Cortex-M33 or TrustZone target for high-value keys. Physically secure AVR devices. |
+| T3 | Tampering | Unsigned or older firmware is installed on a device. | On a board with a verifying `tfw-boot`, [the image's signature and a rollback floor](../secure-boot/architecture.md#trust-boundaries) are checked before it runs. | A board without `tfw-boot` does not have this check. It does not stop a write over a programming interface (T15). On the soft and `CRYPTO=none` tiers a peer can [destroy the application](#what-it-does-not-defend-against-today), not replace it. | Flash devices only from trusted hosts. Lock the debug and programming interfaces after provisioning. |
+| T7 | Spoofing, Tampering | A device moved to a hostile USB host is commanded or reflashed. | None against the host itself. With a verifying `tfw-boot`, the host cannot install unsigned or older firmware over the wire protocol (T3). | [A hostile host can command the device](#attacker-classes) while it is attached. A host wired to ISP or debug pins can reflash it (T15). | Treat a device that has been on an untrusted host as compromised: re-provision it. |
+| T9 | Information disclosure | Host software built on the SDK starts handling private keys. | The SDK holds no private key by design. | The SDK cannot constrain the application that imports it. An operator session needs the operator's private key on the host's side. | Keep private keys on the device or in go-xkms. |
+| T10 | Tampering, Denial of service | A peer sends malformed frames to the command parser. | A bounded framer, range-checked payloads and an idle window: [what the protocol layer defends against](#what-the-protocol-layer-defends-against-today). | The parser checks form, not origin: a well-formed command is obeyed (T1). | As T1. |
+| T11 | Spoofing, Elevation of privilege | A normal-world client that should not reach the secure world invokes it. | The vault [refuses public and user logins](../optee-trustzone/api.md#the-vault-trusted-application) and binds each item to its client. The TF-M partition signs [the same three structures only](../cortex-m/adr-trust-model-vs-tf-m.md). | The sealing application [accepts any client](../optee-trustzone/api.md#the-trusted-application). On Linux the vault's client is a group, so its members share items. Both secure worlds have run on QEMU only. | Give each vault client its own group. Restrict the TEE device node. |
+| T12 | Tampering | An older trusted application, or older secure storage, is put back. | OP-TEE verifies a trusted application's signature when it loads it. None keeps anything [in secure storage](../optee-trustzone/architecture.md#open-questions-for-the-owner), and the vault's items end at reboot, so there is no stored state to put back. | Run on QEMU only, with upstream's development signing key. Who signs beyond QEMU is open. | Do not deploy an image signed with the development key. Control who can write the normal world's file system. |
+| T13 | Spoofing | A counterfeit or re-flashed device presents itself as genuine. | The DeviceID key signs [evidence over the verifier's nonce](#what-the-deviceid-key-will-sign), with the firmware measurement. [A device with no registry entry is refused](../device-onboarding/architecture.md#trust-boundaries). | The proof is only as good as the enrolment record, and no real board has a recorded enrolment run ([#7](../../../../issues/7)). With `SOFT_ID=hmac` the [verifier holds the same key](../dice-attestation/architecture.md#the-two-profiles). | Enrol each device on a trusted bench. Verify evidence with a fresh nonce, and compare the measurement. |
+| T14 | Spoofing, Tampering | The firmware signing key is lost or stolen. | The key is [held in go-xkms](../ota/architecture.md#ownership), one per board id. The device holds the public half only. | A thief can sign an image that every device of that board id accepts. Without the key, no update can be signed. There is [no key rotation over the wire](../secure-boot/architecture.md#what-this-deliberately-does-not-do). | Protect and back up the key under go-xkms policy. After a loss or theft, re-provision the devices with a new key. |
+| T15 | Tampering, Information disclosure | A person with the board reads or writes it over ISP, JTAG or SWD. | On AVR, [lock bits](fuses-and-lockbits.md#what-lock-bits-do-and-do-not-do) stop external access. `make lock-check` verifies them. | Lock bits are [procedural](#structural-limits-that-will-not-be-fixed), and a chip erase clears them. On Cortex-M this project's tools [set no debug lock](../cortex-m/engineering.md). On ESP32 closing JTAG is [undecided](../esp32-p4/engineering.md). | Set the lock bits on AVR. Physically secure every other board. |
+
+## Out of scope
+
+- The go-xkms service: covered by the go-xkms project's own threat model. The [adapter page](../xkms-adapter/architecture.md) draws the boundary.
+- Applications built on this SDK, such as a secure BMC or a board-specific HSM: covered by each application's own threat model. T9 covers what the SDK leaves to them.
+- Host operating-system security: covered by the threat model of the platform that runs the host. T1 and T7 say what a hostile host can do to the device.
+- Laboratory-grade physical attacks on AVR parts, which are not defended against: see T2 and [the structural limits](#structural-limits-that-will-not-be-fixed).
+- The build and release process of the firmware: [releasing.md](../development/releasing.md) says how a release is cut and its tags signed, [reproducible-builds.md](../development/reproducible-builds.md#what-a-verifier-does-with-this) how to rebuild an image and compare it with a device's evidence, and [secure-boot](../secure-boot/user.md#install-the-application-under-tfw-boot) how an image is signed. T14 covers the signing key.
