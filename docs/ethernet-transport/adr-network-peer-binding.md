@@ -209,7 +209,7 @@ admitted.
 decision that the OTA ADR adds `0x68`–`0x6B` to the list and no more.
 It needs a new
 signed message and a nonce exchange, and it does not fit the 328P's soft tier.
-It is additive on top of B if wanted later ([open question 3](#decisions-and-open-questions)). D
+It is not built ([question 3](#decisions-and-open-questions)). D
 reopens the same decision and is a no-op on the soft tier. E bounds the rate but
 not the total: a year at one `OTA_BEGIN` a minute is over 5 × 10⁵ erases.
 `0x6F` is on the list today as `OTA_AUTH`, the authorization of an activation
@@ -299,8 +299,10 @@ cases, and an older host already decodes both. No existing vector moves.
 1. #232: B, C, D or E? Decided: B.
 2. #232, B: the budget of `OTA_BEGIN`s per boot. Decided: 4, as a board-profile
    constant.
-3. #232: C (an authorised stage) as a later extension, reopening the allow-list decision for
-   `0x6F`? Open.
+3. #232: C (an authorised stage) as a later extension? Decided: not built. B
+   bounds what a peer can do to the store, and `OTA_AUTH` with the checks of
+   tfw-boot decides what runs. C would need a signed message and a nonce for
+   staging, so it would be a row of its own.
 4. #233: B, C, D or E? Decided: B.
 5. #233: E (the lock bit) on top of B, for the soft tier? Decided: not now; the
    soft tier's serial holder can do worse.
