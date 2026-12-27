@@ -104,7 +104,10 @@ free id, before it is implemented on either side.
    go-xkms, and does go-enclave or this project define the blob? Answered for
    the sealed blob, and shipped in #288: go-xkms defines the blob, and the TA
    holds no stored key, only one derived on each call from the TA unique key.
-   Still open for signing keys and anything stored in secure storage.
+   Answered for signing keys: none lives in a TA of this project, and no TA of
+   this project signs. go-xkms signs inside the secure world through OP-TEE's own
+   PKCS#11 TA, over its PKCS#11 backend. Still open for
+   anything stored in secure storage.
 2. **TA signing key.** OP-TEE verifies a TA's signature at load. On QEMU,
    upstream's development key is used. For any image beyond QEMU, is the TA
    signed by go-xkms (this project holds no private key)?

@@ -1,6 +1,6 @@
 # Public surfaces
 
-> **Status: NORMATIVE** · Scope: every public surface of trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: every public surface of trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 > Each surface another party depends on, where it is defined, what versions it, and the guard that fails the build when it changes incompatibly (row #1547, public-surface-stability).
 

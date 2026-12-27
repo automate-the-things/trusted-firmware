@@ -18,6 +18,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 BOARD = "stm32h573i-dk"
 PROBE = "TESTPROBE"
+DEVICEID = "c3" * 64
 FLASH_TOTAL = 2097152
 
 STUB = """#!/bin/sh
@@ -482,7 +483,7 @@ class HwTestTfmWiring(unittest.TestCase):
         return r.stdout + r.stderr
 
     def test_hw_tfm_runs_the_wire_test(self):
-        out = self.run_n(f"BOARD={BOARD}", "HW_TFM=1")
+        out = self.run_n(f"BOARD={BOARD}", "HW_TFM=1", f"DEVICEID={DEVICEID}")
         self.assertIn("TFW_HW_BOARD=stm32h573i-dk", out)
         self.assertIn("-run '^TestTFMWire$'", out)
         self.assertIn("./e2e/", out)
@@ -494,30 +495,52 @@ class HwTestTfmWiring(unittest.TestCase):
     def test_hw_tfm_forwards_the_application_reference(self):
         ref = "5a" * 32
         rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1",
-                                         f"APP_REFERENCE={ref}")
+                                         f"DEVICEID={DEVICEID}", f"APP_REFERENCE={ref}")
         self.assertEqual(rc, 0, err)
         # Both go test runs, the SDK's and the TF-M wire test, see it in the
         # environment, as the value and nothing else.
         self.assertEqual(seen, [ref, ref])
+
+    def test_hw_tfm_forwards_the_deviceid(self):
+        rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1",
+                                         f"DEVICEID={DEVICEID}", f"APP_REFERENCE={'5a' * 32}",
+                                         record="TFW_HW_DEVICEID")
+        self.assertEqual(rc, 0, err)
+        # The SDK's run checks the frame under it and the enrolment pins it: a
+        # TF-M board's DeviceID key is on no wire answer to read it from.
+        self.assertEqual(seen, [DEVICEID, DEVICEID])
+
+    def test_hw_tfm_refuses_without_a_deviceid(self):
+        rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1",
+                                         "DEVICEID=", f"APP_REFERENCE={'5a' * 32}")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("DEVICEID=<hex X||Y>", err)
+        self.assertEqual(seen, [], "the board run started without the board's DeviceID key")
+
+    def test_a_board_without_tfm_needs_no_deviceid(self):
+        rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "DEVICEID=",
+                                         record="TFW_HW_DEVICEID")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(seen, [""])
 
     def test_hw_tfm_refuses_a_malformed_application_reference(self):
         for ref, why in (("5a" * 31, "62 hex digits, not 64"), ("5a" * 33, "66 hex digits, not 64"),
                          ("zz" * 32, "is not hex")):
             with self.subTest(ref=ref):
                 rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}",
-                                                 "HW_TFM=1", f"APP_REFERENCE={ref}")
+                                                 "HW_TFM=1", f"DEVICEID={DEVICEID}", f"APP_REFERENCE={ref}")
                 self.assertNotEqual(rc, 0)
                 self.assertIn(why, err)
                 self.assertEqual(seen, [], "the board run started on a malformed reference")
 
 
-def run_with_fake_go(target, *args):
-    """Run make target with GO as a script recording TFW_HW_APP_REFERENCE per call: (rc, values seen, stderr)."""
+def run_with_fake_go(target, *args, record="TFW_HW_APP_REFERENCE"):
+    """Run make target with GO as a script recording the variable `record` per call: (rc, values seen, stderr)."""
     with tempfile.TemporaryDirectory() as tmp:
         seen = Path(tmp, "seen")
         seen.touch()
         fake = Path(tmp, "go")
-        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$TFW_HW_APP_REFERENCE\" >> '{seen}'\n")
+        fake.write_text(f"#!/bin/sh\nprintf '%s\\n' \"${record}\" >> '{seen}'\n")
         fake.chmod(0o755)
         r = subprocess.run(["make", "-s", "--no-print-directory", target, f"GO={fake}",
                             f"HW_ENROLL_RECORDS={tmp}/records", *args],
@@ -542,7 +565,8 @@ class AppReferenceIsData(unittest.TestCase):
                 self.assertEqual(seen, [], "the board run started on a malformed reference")
 
     def test_hw_test(self):
-        self.check("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1")
+        self.check("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}", "HW_TFM=1",
+                   f"DEVICEID={DEVICEID}")
 
     def test_hw_enroll(self):
         self.check("hw-enroll", "DEVICE=127.0.0.1:7020")
@@ -561,10 +585,123 @@ class AppReferenceIsData(unittest.TestCase):
 
     def test_hw_tfm_refuses_without_an_application_reference(self):
         r = subprocess.run(["make", "-s", "--no-print-directory", "hw-test", "GO=true", "PORT=tcp-listen:127.0.0.1:7020",
-                            f"BOARD={BOARD}", "HW_TFM=1", "APP_REFERENCE="],
+                            f"BOARD={BOARD}", "HW_TFM=1", f"DEVICEID={DEVICEID}", "APP_REFERENCE="],
                            cwd=REPO, capture_output=True, text=True, timeout=120)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("APP_REFERENCE=<hex 32 bytes>", r.stderr)
+
+
+class DeviceIdIsData(unittest.TestCase):
+    """DEVICEID comes from a provisioning record too: literal data, and X||Y or nothing (#608)."""
+
+    HW_TEST = ("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}")
+    HW_ENROLL = ("hw-enroll", "DEVICE=127.0.0.1:7020")
+
+    def refused(self, why, target, *args):
+        rc, seen, err = run_with_fake_go(target, *args, record="TFW_HW_DEVICEID")
+        self.assertNotEqual(rc, 0)
+        self.assertIn(f"{target}: REFUSED. DEVICEID", err)
+        self.assertIn(why, err)
+        self.assertEqual(seen, [], "the board run started on a malformed DeviceID key")
+
+    def test_no_shell_or_make_runs_its_text(self):
+        for run in (self.HW_TEST, (*self.HW_TEST, "HW_TFM=1", f"APP_REFERENCE={'5a' * 32}"), self.HW_ENROLL):
+            for payload in AppReferenceIsData.PAYLOADS:
+                with self.subTest(run=run, payload=payload), tempfile.TemporaryDirectory() as tmp:
+                    mark = Path(tmp, "ran")
+                    self.refused("is not hex", *run, "DEVICEID=" + payload.format(mark=mark))
+                    self.assertFalse(mark.exists(), f"{run[0]} executed text from DEVICEID")
+
+    def test_refuses_what_the_go_readers_refuse(self):
+        # The last is the SEC 1 form: the Go readers take X||Y and add the 04 themselves.
+        for value, why in (("c3" * 63, "126 hex digits, not 128"), ("c3" * 65, "130 hex digits, not 128"),
+                           ("c3" * 63 + "c", "127 hex digits, not 128"), ("zz" * 64, "is not hex"),
+                           ("04" + DEVICEID, "without the 04 prefix")):
+            for run in (self.HW_TEST, self.HW_ENROLL):
+                with self.subTest(run=run[0], value=value):
+                    self.refused(why, *run, f"DEVICEID={value}")
+
+    def test_forwards_a_valid_key(self):
+        for value in (DEVICEID, DEVICEID.upper()):
+            for run in (self.HW_TEST, self.HW_ENROLL):
+                with self.subTest(run=run[0], value=value):
+                    rc, seen, err = run_with_fake_go(*run, f"DEVICEID={value}", record="TFW_HW_DEVICEID")
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(seen, [value])
+
+    def test_runs_without_a_key(self):
+        # A board that sends its key needs none: unset, and empty as make boot-enrol passes it.
+        for run in (self.HW_TEST, self.HW_ENROLL):
+            for given in ((), ("DEVICEID=",)):
+                with self.subTest(run=run[0], given=given):
+                    rc, seen, err = run_with_fake_go(*run, *given, record="TFW_HW_DEVICEID")
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(seen, [""])
+
+
+class HwTfmRows(unittest.TestCase):
+    """HW_TFM=1 with no HW_TEST_RUN selects the rows a TF-M image answers, not the board's soft-tier list (#608)."""
+
+    TFM = ("HW_TFM=1", f"DEVICEID={DEVICEID}", f"APP_REFERENCE={'5a' * 32}")
+    CRI = "CRI_DIGEST=" + "7e" * 32
+    # The two rows that check the signature against the digest CRI_DIGEST names.
+    DIGEST_ROWS = {"AttestCSRSignatureVerifiesOverTheKnownDigest", "AttestCSRSignatureIsOverTheNonce"}
+
+    def sdk_run(self, *args, board=BOARD):
+        """The SDK suite's go test command line and its TFW_HW_ROWS, of one make hw-test."""
+        run = ("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={board}", *args)
+        rc, argv, err = run_with_fake_go(*run, record="*")
+        self.assertEqual(rc, 0, err)
+        rc, rows, err = run_with_fake_go(*run, record="TFW_HW_ROWS")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue(argv[0].endswith("./cmd/tfwctl"), argv[0])
+        return argv[0], rows[0]
+
+    def selected(self, *args, board=BOARD):
+        """The TestFirmware rows a HW_TFM=1 run selects by name."""
+        argv, rows = self.sdk_run(*self.TFM, *args, board=board)
+        self.assertEqual(rows, "", "the board's own row list is asked for too")
+        m = re.search(r" -run \^TestFirmware\(([A-Za-z0-9|]+)\)\$ ", argv)
+        self.assertIsNotNone(m, f"no row list in {argv}")
+        return m.group(1).split("|")
+
+    def test_the_rows_are_the_qemu_wire_tests(self):
+        # QEMU runs its list against the same image in CI, so that list is what the image answers.
+        text = (REPO / "test/integration/cortex-m/qemu_tfm_wire_test.sh").read_text()
+        want = "|".join(re.findall(r"^(?:caps|attest|cert|csr)='([A-Za-z0-9|]+)'$", text, re.M)).split("|")
+        self.assertGreater(len(want), len(self.DIGEST_ROWS))
+        for board in (BOARD, "mps2-an505"):
+            with self.subTest(board=board):
+                self.assertEqual(sorted(self.selected(self.CRI, board=board)), sorted(want))
+
+    def test_the_digest_rows_need_a_digest(self):
+        with_digest = set(self.selected(self.CRI))
+        self.assertEqual(with_digest - set(self.selected()), self.DIGEST_ROWS)
+        self.assertEqual(with_digest - set(self.selected("CRI_DIGEST=")), self.DIGEST_ROWS)
+
+    def test_every_row_is_a_test(self):
+        text = "".join(p.read_text() for p in (REPO / "sdk/go/cmd/tfwctl").glob("e2e_*_test.go"))
+        for row in self.selected(self.CRI):
+            with self.subTest(row=row):
+                self.assertIn(f"func TestFirmware{row}(t *testing.T)", text)
+
+    def test_a_named_run_wins(self):
+        argv, rows = self.sdk_run(*self.TFM, "HW_TEST_RUN=^TestFirmwareCaps$$")
+        self.assertIn(" -run ^TestFirmwareCaps$ ", argv)
+        self.assertEqual(rows, "")
+
+    def test_a_run_without_tfm_keeps_the_boards_rows(self):
+        for off in ((), ("HW_TFM=0",)):
+            with self.subTest(off=off):
+                argv, rows = self.sdk_run(*off, self.CRI)
+                self.assertNotIn(" -run ", argv)
+                self.assertEqual(rows, "1")
+
+    def test_a_board_without_tfm_is_refused_before_the_run(self):
+        rc, seen, err = run_with_fake_go("hw-test", "PORT=tcp-listen:127.0.0.1:7020", "BOARD=atmega2560", *self.TFM)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("HW_TFM=1 is for a board with TF-M under it", err)
+        self.assertEqual(seen, [], "the board run started on a board with no TF-M image")
 
 
 if __name__ == "__main__":

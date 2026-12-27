@@ -18,9 +18,9 @@ against the code at the commit that last changed this table. The design is
 | `mk/arch/esp32-targets.mk` | `esp32-build` (see below) and `esp32-qemu-test`. |
 | `mk/arch/esp32/CMakeLists.txt`, `main/CMakeLists.txt`, `main/Kconfig.projbuild`, `sdkconfig.defaults` | The ESP-IDF project (ADR decision 1, option 1c). One component registers exactly `TFW_SRCS`. `Kconfig.projbuild` carries `CONFIG_TFW_ETH_STATIC_IP`. `sdkconfig.defaults` turns on app rollback and puts the partition table at `0x10000`. |
 | `boot/hal/esp32/bootloader_components/main/CMakeLists.txt`, `layer0.ld`, `layer0_p4.ld` | Layer 0's bootloader component and its linker placement. Sources: `boot_l0.c`, `l0_gate.c`, `l0_floor.c`, `l0_floor_store.c`, `boot_hal_esp32.c`, `flash_span.c`, `measure_esp32.c`, `l0_crypto.c`, the trailer, COSE, handoff, platform and policy files of `boot/`, the generated key slot, `src/core/suit.c`, the CRC, and the board's verify (`ESP_L0_VERIFY`). |
-| `boot/hal/esp32/boot_l0.c` | Replaces `call_start_cpu0` (ADR decision 3, option 2c). Order: `bootloader_init`, the partition table, `settle_trial`, `bootloader_utility_get_selected_boot_partition`, `first_passing`, `bootloader_utility_load_boot_image`. `check_slot` runs `esp_image_verify`, reads the floor (`tfw_l0_floor_now`), runs `tfw_l0_gate`, holds the trailer's `image_version` to `data.secure_version` only under `CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK`, and on a trial boot checks the activate authorization from `tfw_auth` (`tfw_l0_auth_read`, `tfw_l0_authorized`). Only a slot that passes is measured. `derive_cdi` computes `HMAC-SHA256(UDS, measurement)` through `ets_hmac_calculate_message` on the `HMAC_UP` key block. `first_passing` walks ESP-IDF's fallback order under the same gate; a refused slot is never loaded, and with none passing nothing runs. The handoff carries the trailer's `image_version` as the image version. |
+| `boot/hal/esp32/boot_l0.c` | Replaces `call_start_cpu0` (ADR decision 3, option 2c). Order: `bootloader_init`, the partition table, `settle_trial`, `bootloader_utility_get_selected_boot_partition`, `first_passing`, `bootloader_utility_load_boot_image`. `check_slot` runs `esp_image_verify`, reads the floor (`tfw_l0_floor_now`), runs `tfw_l0_gate`, checks `data.secure_version` (`tfw_l0_secure_version_check`) only under `CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK`, and on a trial boot checks the activate authorization from `tfw_auth` (`tfw_l0_auth_read`, `tfw_l0_authorized`). Only a slot that passes is measured. `derive_cdi` computes `HMAC-SHA256(UDS, measurement)` through `ets_hmac_calculate_message` on the `HMAC_UP` key block. `first_passing` walks ESP-IDF's fallback order under the same gate; a refused slot is never loaded, and with none passing nothing runs. The handoff carries the trailer's `image_version` as the image version. |
 | `boot/hal/esp32/l0_gate.c`, `l0_gate.h` | Layer 0's gate ([`architecture.md`](architecture.md) section 2.2): `tfw_l0_gate`, `tfw_l0_authorized` (activate), `tfw_l0_confirmed` (confirm). |
-| `boot/hal/esp32/l0_floor.c`, `l0_floor.h`, `l0_floor_store.c` | Layer 0's software floor: the two-copy record in `tfw_floor` (`tfw_l0_floor_parse`, `tfw_l0_floor_in_force`), read by `tfw_l0_floor_now` and raised by `tfw_l0_floor_commit` (architecture.md section 2.3). |
+| `boot/hal/esp32/l0_floor.c`, `l0_floor.h`, `l0_floor_store.c` | Layer 0's software floor: the two-copy record in `tfw_floor` (`tfw_l0_floor_parse`), read by `tfw_l0_floor_now` and raised by `tfw_l0_floor_commit`; and the rule for ESP-IDF's `secure_version` (`tfw_l0_secure_version_check`) (architecture.md section 2.3). |
 | `boot/hal/esp32/verify_p256_rom.c`, `verify_digest_soft.c`, `l0_crypto.c`, `measure_esp32.c`, `flash_span.c` | The verify (`p256-rom`: the ROM's ECDSA; `p256-soft`: the digest entry beside `boot/verify/verify_p256_soft.c`), the bootloader SHA-256 under `suit.c`, the measurement hash, and the flash span read. |
 | `boot/hal/esp32/l0_seal.py` | `keyslot` writes the key slot C file from the image key. `seal` appends trailer v1 and the SUIT envelope and re-signs for secure boot v2 (architecture.md section 2.2). The harness also uses it for its mis-sealed images. |
 | `boot/hal/esp32/boot_hal_esp32.c` | The boot HAL: flash read and page write on 4096-byte sectors, NVM on `tfw_plat`, the `tfw_auth` and `tfw_floor` records, the otadata write, the eFuse floor read, the handoff in RTC-retained memory, reset cause, jump and reset. |
@@ -34,6 +34,7 @@ against the code at the commit that last changed this table. The design is
 | `src/hal/esp32/crypto_hmac_p256.c` | The `hmac-p256` provider (architecture.md section 2.1). `tfw_crypto_init` takes the CDI from the handoff (tier `SECURE_ELEMENT`) and derives the DeviceID (`deviceid_seed`, `deviceid_init`) through `src/crypto/deviceid_p256.c`. `tfw_crypto_algorithms` reports ECDSA P-256 once a UDS is found, and HMAC-SHA256 once a CDI is handed off. `tfw_crypto_sign` signs ES256 with RFC 6979 nonces; `tfw_crypto_pubkey` returns the 64-byte point; `tfw_crypto_verify_image` answers `UNSUPPORTED`. `tfw_crypto_random` takes the ADC1 lock (`BUSY` if held), turns the noise source on, calls `esp_fill_random` and turns it off. `tfw_crypto_verify_operator` is architecture.md section 2.5. No DS. `tfw_id` is reserved and not read. |
 | `src/hal/esp32/hal_ota.c` | The OTA session on `esp_ota` (architecture.md section 2.3). |
 | `src/hal/esp32/prov_uds.c` | The part HAL of `src/caps/provision_uds.c` in the `PROVISION=1` image (architecture.md section 2.4): `tfw_prov_uds_random`, `tfw_prov_uds_burn`, `tfw_prov_uds_hmac`. |
+| `src/hal/esp32/prov_bind.c` | The operator key's tag in the `PROVISION=1` image (architecture.md section 2.5): `tfw_prov_uds_store_block` writes the platform block back, `tfw_esp_prov_start` binds the key at every start. |
 | `boards/esp32p4-poe/` | `board_profile.h` (`TFW_BOARD_ID` `0x80`, SUIT class ids), `board.c`, `profile.mk` (`ESP_TARGET := esp32p4`, `BOARD_TIERS := hmac-p256`, `ESP_L0_VERIFY := p256-rom`, `ESP_PULSE := rmt`, `AUTH_SESSION`, the factory flash size and SHA-256), `partitions.csv` (below), `sdkconfig.defaults` (EMAC and IP101, 32 MB flash, flash encryption in release mode), `sdkconfig.hil0` (the HIL-0 overlay, section 3). |
 | `boards/esp32-qemu/` | The QEMU board, `0x81`, for both machines (`ESP_TARGETS := esp32c3 esp32`; ADR decision 8), tiers `hmac-p256` and `none`, `ESP_L0_VERIFY := p256-soft`, `ESP_ANTI_ROLLBACK_TARGETS := esp32c3`, with `sdkconfig.defaults.esp32` for the Xtensa run. |
 | `test/integration/esp32/qemu_test.py`, `wirecheck/` | The QEMU harness (section 1.2). Its steps are in the module docstring. A fixed UDS is pinned to its DeviceID point (`deviceid_point`). `provision_efuses` burns it as `HMAC_UP` in `BLOCK_KEY1`, with the secure boot digest, through QEMU's download mode. `release` seals OTA releases with `l0_seal.py`. `provisioning` and `read_back` run the `PROVISION=1` image. `wirecheck` drives `sdk/go` over the emulated Ethernet: CAPS, `ATTEST` against `-deviceid`, the EEPROM mark, `-ota`, `-activate`, `-confirm`, `-info`, `-genkey`, `-app-name`. |
@@ -51,12 +52,16 @@ against the code at the commit that last changed this table. The design is
   `test/testdata/keys/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pem`, which
   `ESP_PRODUCTION=1` refuses. A missing named key stops the build;
 - writes the key slot (`l0_seal.py keyslot`) and pins the image key in
-  `tfw_plat.bin` (`tfwprov --bake-eeprom`);
+  `tfw_plat.bin` (`tfwprov --bake-eeprom`), with the operator key of
+  `OPERATOR_PUBKEY` when one is given;
+- refuses an `ESP_SECURE_VERSION` (default 1) above `ESP_SEC_VER_MAX` (16, the
+  bits of the eFuse field) or above `ESP_IMAGE_VERSION`. The release step
+  takes the number, and raises it only for a release marked as closing a
+  security hole ([the OTA user guide](../ota/user.md#the-esp32-floor));
 - under anti-rollback (`ESP_ANTI_ROLLBACK`, the target in the board's
-  `ESP_ANTI_ROLLBACK_TARGETS`) refuses an `ESP_IMAGE_VERSION` above
-  `ESP_SEC_VER_MAX` (16, the bits of the eFuse field) and sets
-  `CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK` and
-  `CONFIG_BOOTLOADER_APP_SECURE_VERSION` from it;
+  `ESP_ANTI_ROLLBACK_TARGETS`) sets `CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK`, and
+  `CONFIG_BOOTLOADER_APP_SECURE_VERSION` from `ESP_SECURE_VERSION`; elsewhere
+  the image carries `secure_version` 0;
 - refuses `PROVISION=1` for a tier with no `ARCH_PROV_SRCS_<tier>`;
 - applies the overlays in `ESP_SDKCONFIG_EXTRA`, runs `idf.py`, then
   `l0_seal.py seal ... --suit-emit` (`ESP_L0_SEAL`);
@@ -74,8 +79,8 @@ slots are `0x20000` and `0x200000`, `0x1E0000` each.
 ### 1.2 What `make esp32-qemu-test` proves
 
 `esp32-qemu-test` runs `esp32-qemu-test-esp32c3` (`hmac-p256`, its
-`PROVISION=1` image and the example application) and then
-`esp32-qemu-test-esp32` (`none`). The secure boot key and the eFuse image are
+`PROVISION=1` image, an image with the operator session and the example
+application) and then `esp32-qemu-test-esp32` (`none`). The secure boot key and the eFuse image are
 generated at test time; the ES256 image key defaults to the committed
 development key (`ESP_DEV_IMAGE_KEY`). The steps
 are in `qemu_test.py`'s docstring:
@@ -94,21 +99,28 @@ are in `qemu_test.py`'s docstring:
 - a trailer byte flipped and nothing re-signed is refused by secure boot v2;
 - layer 0's gate refuses an image sealed for another board, signed by another
   ES256 key, with its measurement or signature flipped, with a SUIT byte
-  flipped, or, under anti-rollback, with a trailer version other than its
-  `secure_version`;
+  flipped, or, under anti-rollback, with a `secure_version` above its
+  trailer's version;
 - the example application image boots and reports its name
   (`wirecheck -app-name`);
 - OTA: a tampered image fails at `OTA_END`; the image lands in the inactive
   slot only; `OTA_ACTIVATE` without `OTA_AUTH` is refused;
 - on `esp32c3`: an activate authorized by another key is refused at reset and
   `ota_0` runs; an unconfirmed trial rolls back at its deadline; a confirmed
-  release stays, with floor 2 in `tfw_floor` and QEMU's file-backed eFuse
-  floor raised; a confirm by another key is refused;
+  release stays, with floor 2 in `tfw_floor`; a confirm by another key is
+  refused;
+- on `esp32c3`, a confirmed release with an unchanged `ESP_SECURE_VERSION`
+  leaves QEMU's file-backed eFuse as it was, and one with a higher number
+  advances it;
 - on `esp32`, layer 0's software floor refuses an image below it;
 - on `esp32c3`, the `PROVISION=1` image (architecture.md section 2.4) burns a UDS from the
   noise source, returns its DeviceID point, refuses a second burn, and the
   eFuse file read offline holds one protected `HMAC_UP` key that derives the
-  point; the next normal boot attests under it.
+  point; the next normal boot attests under it;
+- on `esp32c3`, that image leaves the operator key's tag in the platform block
+  and changes no other byte but the CRC; an image with the operator session,
+  on the same eFuses and block, refuses a stranger's signature and opens the
+  session for the operator's (`wirecheck -operator-key`).
 
 It proves nothing on the P4 itself. The P4 image is built in CI and runs only
 on the bench (section 3).
@@ -216,7 +228,7 @@ before it is made, and the factory restore is declared ended at HIL-2.
 
 ## Remaining slices
 
-Every slice below but 7 needs the bench P4; slices 2 to 6 also need the
+Every open slice below but 7 needs the bench P4; slices 2 to 6 also need the
 owner's written decision first, because an eFuse cannot be put back. Each run
 records `espefuse summary` before and after on
 `../development/bench/esp32-p4.md`.
@@ -254,6 +266,16 @@ records `espefuse summary` before and after on
    certificate's DiceTcbInfo `vendorInfo` carries the hardware root type on
    this tier (TBS 415 bytes, 520 for v2); go-xkms reports it only on the
    endorsed DeviceID path, where the hardware root type is asserted.
+
+8. **The operator key's tag** (no board, no eFuse): done. The `PROVISION=1`
+   image writes `operator_bind` as architecture.md section 2.5 says, in
+   `src/hal/esp32/prov_bind.c`, linked by `ARCH_PROV_SRCS_hmac-p256` only.
+   Pinned over the fuse simulation by `test_efuse_sim_uds`,
+   `test_provision_uds` and `test_esp_opsess`; by
+   `scripts/prov-absent-check.py`, which refuses a production image that
+   links it; and by `make esp32-qemu-test` step 13. The P4's own tag is
+   written when slice 2 has burned its UDS
+   ([`../boards/esp32p4-provisioning.md`](../boards/esp32p4-provisioning.md#the-operator-key)).
 
 When slices 2 to 6 are run, the owner can mark the SPEC row shipped; slice 7
 is shared with row `dice-attestation`.

@@ -1,11 +1,11 @@
 # ADR: per-layer evidence on EAT, CoRIM and CoSWID
 
-> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), with go-xkms (the Verifier) · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 Decision: **ACCEPTED** for decisions 2, 3 and 4 and open
-points 6 and 7. go-xkms has published decision 1's profile, which refuses an
-item decision 2 writes: open question 8. The go-xkms questions 2-5 are open in
+points 6, 7 and 8. go-xkms has published decision 1's profile; its revision 2
+takes the `software-version` decision 2 writes. The go-xkms questions 2-5 are open in
 go-xkms#2933. Row: `manifest-device-layers` (#1555).
 
 The formats are fixed, and a home-made claims-set format
@@ -34,7 +34,7 @@ private-use claim.
 
 ## Decisions
 
-### 1. EAT profile: the one go-xkms publishes (OPEN: it refuses software-version, question 8)
+### 1. EAT profile: the one go-xkms publishes
 
 The device declares its profile in **eat_profile** (CWT Claims registry key
 265, RFC 9711 section 4.3.2).
@@ -48,21 +48,20 @@ the measurement format or the layer names the Verifier must appraise. The
 URI version 2 sends (below) names a profile nobody published.
 
 Recommended: the device declares the profile go-xkms publishes for this
-device family (`docs/dice-device-identity/eat-profile.md` in go-xkms
-v0.70.17-alpha, the version this repository pins). A new device sends its
+device family (`docs/dice-device-identity/eat-profile.md` in go-xkms, read here
+at v0.70.25-alpha). A new device sends its
 revision 2, the OID `1.3.6.1.4.1.29377.102.2`: 14 bytes as a claim
 (`19 01 09 4A 2B 06 01 04 01 81 E5 41 66 02`) against the 58 of version 2's
 URI (decision 4).
 
-The device cannot send it yet. Section 6 of the profile has the CoSWID keep
-`tag-id`, `tag-version`, `software-name`, `entity` and `evidence` "and no
-others", and go-xkms refuses a set that names the profile and holds
-`software-version` (13), which decision 2 writes. With the claim added, each of
+The device sends it once `xkms/go.mod` pins a go-xkms whose profile takes
+`software-version` (13), which decision 2 writes and RFC 9393 section 2.4
+requires. go-xkms v0.70.25-alpha still refuses it: with the claim added, each of
 the three version-3 vectors is refused for field 13 alone, and each verifies
-once field 13 is taken out. A set that named the profile and kept the item
-would claim a layout it does not have.
+once field 13 is taken out. The item stays; the profile's revision 2 takes it
+(go-xkms#2933).
 
-Until open question 8 is settled the claims set does not write eat_profile:
+Until then the claims set does not write eat_profile:
 the version-3 encoder (`src/caps/uccs_v3.c`) leaves key 265 out. go-xkms
 reads a set without the claim as version 1 or 2, so it does not appraise
 version 3's layers. `sdk/go` tells version 3 apart by its oemid (258) and
@@ -76,7 +75,7 @@ is `application/swid+cbor` in the CoAP Content-Formats registry: the shape
 versions 1 and 2 already send. The CoSWID (RFC 9393 `concise-swid-tag`) keeps its required
 items, `tag-id` (0), `tag-version` (12), `software-name` (1) and `entity`
 (2) with `role` (33) `tag-creator`, adds `software-version` (13), the
-image's version as text, which RFC 9393 section 2.3 requires of a tag that
+image's version as text, which RFC 9393 section 2.4 requires of a tag that
 is neither `corpus`, `patch` nor `supplemental` (the evidence tag is none of
 them), and its `evidence` (3) item's `file`
 (17) holds one `file-entry` per layer, each
@@ -285,9 +284,7 @@ The `"boot"` layer and eat_profile are still to do; see
    Number 29377, a CBOR unsigned integer.
 7. Closed: the cap widens to a `uint16_t` length, for
    the new layout only (decision 4).
-8. The owner and go-xkms: `software-version` (13) in the evidence CoSWID.
-   Decision 2 writes it because RFC 9393 section 2.3 requires it of this tag;
-   the published profile refuses it. Recommended: the profile takes the item,
-   so the tag stays valid CoSWID. The alternative is that decision 2 drops it
-   and the version is read from the reference CoSWID alone. eat_profile lands
-   with either.
+8. Closed: `software-version` (13) stays in the evidence CoSWID. RFC 9393
+   section 2.4 requires it of this tag, so the profile takes the item and a
+   Verifier holds it to the reference CoSWID's (go-xkms#2933). eat_profile
+   lands with the go-xkms release that does.

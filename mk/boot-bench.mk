@@ -4,7 +4,7 @@
 # The soft-rooted bench Mega's signing key.
 BENCH_KEY ?= $(HOME)/.config/trusted-firmware/bench-p256.pem
 
-BENCH_KEY_GOALS := $(filter bench-key boot-bench bench-sign boot-flash-uds,$(MAKECMDGOALS))
+BENCH_KEY_GOALS := $(filter bench-key boot-bench bench-sign boot-flash-uds boot-provision-uds,$(MAKECMDGOALS))
 ifneq ($(BENCH_KEY_GOALS),)
 ifneq ($(words $(BENCH_KEY)),1)
 $(error $(firstword $(BENCH_KEY_GOALS)): REFUSED. BENCH_KEY="$(BENCH_KEY)" is not one path without spaces)
@@ -43,13 +43,18 @@ bench-key:
 # A P-256 SubjectPublicKeyInfo in DER is these 27 bytes, the last the uncompressed point's 0x04, then X || Y: the 64 bytes tfw_boot_p256_key holds.
 BENCH_SPKI_P256 := 3059301306072a8648ce3d020106082a8648ce3d03010703420004
 
+# $(call P256_PUB,<openssl pkey input>,<refusal>,<out>): that key's public half, X || Y, to <out>; <refusal> is what is said of a key that is not P-256. The recipe sets pipefail.
+P256_PUB = \
+  der=$$(openssl pkey $(1) -pubout -outform DER | od -An -v -tx1 | tr -d ' \n'); \
+  case "$$der" in $(BENCH_SPKI_P256)*) ;; *) echo "$@: $(2)" >&2; exit 1;; esac; \
+  if [ $${\#der} -ne 182 ]; then echo "$@: $(2): its public half is not 91 bytes of DER" >&2; exit 1; fi; \
+  if ! printf '%s' "$${der\#$(BENCH_SPKI_P256)}" | tr a-f A-F | basenc --base16 -d > $(3) || \
+     [ "$$(stat -c %s $(3))" != 64 ]; then \
+    echo "$@: could not write a public key's 64 bytes to" $(3) >&2; exit 1; \
+  fi
+
 # $(call BENCH_KEY_PUB,<out>): the bench key's public half, X || Y, to <out>.
-BENCH_KEY_PUB = \
-  der=$$(openssl pkey -in '$(BENCH_KEY)' -pubout -outform DER | od -An -v -tx1 | tr -d ' \n'); \
-  case "$$der" in $(BENCH_SPKI_P256)*) ;; \
-    *) echo "$@: $(BENCH_KEY) is not a P-256 key" >&2; exit 1;; esac; \
-  if [ $${\#der} -ne 182 ]; then echo "$@: $(BENCH_KEY)'s public key is not 91 bytes of DER" >&2; exit 1; fi; \
-  printf '%s' "$${der\#$(BENCH_SPKI_P256)}" | tr a-f A-F | basenc --base16 -d > $(1)
+BENCH_KEY_PUB = $(call P256_PUB,-in '$(BENCH_KEY)',$(BENCH_KEY) is not a P-256 key,$(1))
 
 # $(call BOOT_SLOT_PATCH,<elf>,<symbol>,<bytes>,<out elf>): <elf> with the bytes of the file <bytes> in place of the flash slot <symbol>, written to <out elf>; <elf> is not touched.
 BOOT_SLOT_PATCH = \
@@ -115,23 +120,31 @@ bench-sign: $(BENCH_KEY)
 BOOT_UDS_RECORD := $(BOOT_DIR_OUT)/uds-flashed.sha256
 BOOT_SUBMAKE     = $(MAKE)
 
+# A private directory, $$tmp, gone when the recipe's shell ends, unless it is killed outright. So it is in memory where the host has a writable tmpfs at /dev/shm and TMPDIR names no other place: a killed run then leaves no UDS on a disk.
+BOOT_UDS_TMP = \
+  dir=/tmp; if [ "$$(stat -f -c %T /dev/shm 2> /dev/null)" = tmpfs ] && [ -w /dev/shm ]; then dir=/dev/shm; fi; \
+  tmp=$$(mktemp -d "$${TMPDIR:-$$dir}/tfw-uds.XXXXXX") || exit 1; \
+  trap 'rm -rf "$${tmp:?}"' EXIT; trap 'exit 1' INT TERM HUP
+
+# $(call BOOT_UDS_FLASH,<elf>,<what it is>): <elf> flashed by boot-flash with 32 fresh random bytes in its uds_slot. Runs after BOOT_UDS_TMP; the bytes are only ever in files under $$tmp. Leaves the image's SHA-256 in $$sum.
+BOOT_UDS_FLASH = \
+  (umask 077; head -c 32 /dev/urandom > "$$tmp/uds") && [ "$$(stat -c %s "$$tmp/uds")" = 32 ] || \
+    { echo "$@: could not read 32 bytes from /dev/urandom; nothing was flashed" >&2; exit 1; }; \
+  $(call BOOT_SLOT_PATCH,$(1),uds_slot,$$tmp/uds,$$tmp/tfw-boot.elf); \
+  rm -f "$${tmp:?}/uds"; \
+  $(ARCH_OBJCOPY) -O ihex -R .eeprom "$$tmp/tfw-boot.elf" "$$tmp/tfw-boot.hex" || exit 1; \
+  sum=$$(sha256sum "$$tmp/tfw-boot.hex" | cut -d' ' -f1); \
+  echo "$@: $(2) with a fresh UDS, image SHA-256 $$sum; the UDS is not kept"; \
+  if ! $(BOOT_SUBMAKE) --no-print-directory boot-flash BOOT_FLASH_HEX="$$tmp/tfw-boot.hex"; then \
+    echo "$@: FAILED. The image and its UDS are deleted, nothing kept; what boot-flash" >&2; \
+    echo "  says to run again, run as make $@ with the same variables" >&2; \
+    exit 1; \
+  fi
+
 ## boot-flash-uds: flash the bench tfw-boot over ISP with a fresh UDS that is never kept (soft tier, development only)
 boot-flash-uds: $(BOOT_BENCH).elf
-	@set -o pipefail; \
-	 tmp=$$(mktemp -d "$${TMPDIR:-/tmp}/tfw-uds.XXXXXX") || exit 1; \
-	 trap 'rm -rf "$$tmp"' EXIT; trap 'exit 1' INT TERM HUP; \
-	 (umask 077; head -c 32 /dev/urandom > "$$tmp/uds") && [ "$$(stat -c %s "$$tmp/uds")" = 32 ] || \
-	   { echo "$@: could not read 32 bytes from /dev/urandom; nothing was flashed" >&2; exit 1; }; \
-	 $(call BOOT_SLOT_PATCH,$<,uds_slot,$$tmp/uds,$$tmp/tfw-boot.elf); \
-	 rm -f "$$tmp/uds"; \
-	 $(ARCH_OBJCOPY) -O ihex -R .eeprom "$$tmp/tfw-boot.elf" "$$tmp/tfw-boot.hex" || exit 1; \
-	 sum=$$(sha256sum "$$tmp/tfw-boot.hex" | cut -d' ' -f1); \
-	 echo "$@: the bench tfw-boot with a fresh UDS, image SHA-256 $$sum; the UDS is not kept"; \
-	 if ! $(BOOT_SUBMAKE) --no-print-directory boot-flash BOOT_FLASH_HEX="$$tmp/tfw-boot.hex"; then \
-	   echo "$@: FAILED. The image and its UDS are deleted, nothing kept; what boot-flash" >&2; \
-	   echo "  says to run again, run as make $@ with the same variables" >&2; \
-	   exit 1; \
-	 fi; \
+	@set -o pipefail; $(BOOT_UDS_TMP); \
+	 $(call BOOT_UDS_FLASH,$<,the bench tfw-boot); \
 	 echo "$$(date -u +%Y-%m-%dT%H:%M:%SZ) $$sum $(BOARD) tfw-boot-bench, UDS not kept" >> $(BOOT_UDS_RECORD); \
 	 echo "$@: flashed; image SHA-256 $$sum, added to $(BOOT_UDS_RECORD)"
 

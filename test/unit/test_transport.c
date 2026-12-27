@@ -219,6 +219,58 @@ static void test_a_response_frame_sent_to_the_device_is_ignored(void)
     TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_tx_pending());
 }
 
+/* Feeds one response-shaped frame whose CRC no longer matches and checks that
+ * the device counts it, answers nothing, leaves the last command as it was and
+ * answers the next good PING. */
+static void assert_corrupted_frame_gets_no_reply(const uint8_t *wire, uint16_t len)
+{
+    uint16_t before;
+    uint8_t  last;
+
+    /* A command other than PING, so a refusal recorded for either frame's OP
+     * would show in tfw_dispatch_last(). */
+    TEST_ASSERT_TRUE(exchange(0x50u, TFW_CMD_SYS_INFO, 0, 0u));
+    before = t.framer.err_crc;
+    last   = tfw_dispatch_last();
+    TEST_ASSERT_EQUAL_HEX8(TFW_CMD_SYS_INFO, last);
+
+    tfw_mock_feed_rx(wire, len);
+    for (unsigned i = 0; i < 8u; i++) { tfw_transport_poll(&t); }
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_tx_pending());
+    TEST_ASSERT_EQUAL_UINT16(before + 1u, t.framer.err_crc);
+    TEST_ASSERT_EQUAL_HEX8(last, tfw_dispatch_last());
+
+    TEST_ASSERT_TRUE(exchange(0x51u, TFW_CMD_PING, 0, 0u));
+    TEST_ASSERT_EQUAL_HEX8(0x51u, tfw_frame_seq(&rxf));
+    TEST_ASSERT_EQUAL_HEX8(TFW_CMD_PING | TFW_OP_RESPONSE_BIT, tfw_frame_op(&rxf));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_frame_status(&rxf));
+}
+
+/* A bad CRC does not turn a response into a request: answering it with
+ * TFW_ERR_CRC would start the same argument (#1713). */
+static void test_a_corrupted_response_frame_gets_no_reply(void)
+{
+    uint8_t  wire[TFW_MAX_FRAME];
+    uint16_t len = tfw_frame_encode_response(wire, sizeof wire, 1u, TFW_CMD_PING, TFW_OK, 0, 0u);
+
+    TEST_ASSERT_NOT_EQUAL(0u, len);
+    wire[4] ^= 0x01u;                                /* STATUS, after SOF LEN SEQ OP */
+    assert_corrupted_frame_gets_no_reply(wire, len);
+}
+
+static void test_a_corrupted_event_frame_gets_no_reply(void)
+{
+    uint8_t wire[TFW_MAX_FRAME];
+    size_t  len;
+
+    TEST_ASSERT_EQUAL_UINT8(1u, tfw_transport_send_event(&t, TFW_EVENT_BOOT));
+    len = tfw_mock_drain_tx(wire, sizeof wire);
+    TEST_ASSERT_GREATER_THAN_UINT(5u, len);
+    TEST_ASSERT_EQUAL_HEX8(TFW_OP_EVENT, wire[3]);
+    wire[5] ^= 0x01u;                                /* the event id */
+    assert_corrupted_frame_gets_no_reply(wire, (uint16_t)len);
+}
+
 static void test_an_event_is_emitted_when_nothing_is_in_flight(void)
 {
     uint8_t back[TFW_MAX_FRAME];
@@ -418,6 +470,8 @@ int main(void)
     RUN_TEST(test_a_stalled_partial_frame_is_abandoned_after_the_idle_window);
     RUN_TEST(test_a_bad_format_event_and_the_good_frame_after_it_are_two_polls);
     RUN_TEST(test_a_response_frame_sent_to_the_device_is_ignored);
+    RUN_TEST(test_a_corrupted_response_frame_gets_no_reply);
+    RUN_TEST(test_a_corrupted_event_frame_gets_no_reply);
     RUN_TEST(test_an_event_is_emitted_when_nothing_is_in_flight);
     RUN_TEST(test_a_long_session_is_answered_past_four_kib_from_the_host);
     RUN_TEST(test_every_request_id_is_answered_under_its_seq_and_op);

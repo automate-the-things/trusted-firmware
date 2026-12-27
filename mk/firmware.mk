@@ -35,6 +35,8 @@ include mk/arch/$(ARCH).mk
 
 # Where this architecture's register-level code lives.
 HAL_DIR := src/hal/$(ARCH)
+# What an application gets of it: the architecture's hal_types.h and no other header.
+APP_HAL_DIR := $(HAL_DIR)/app
 
 # An architecture that spans more than one family of parts keeps its core in HAL_DIR and each SoC's peripherals in a directory under it, named by the profile's SOC (src/hal/cortex-m/mps2/).
 HAL_SOC_DIR := $(if $(SOC),$(HAL_DIR)/$(SOC))
@@ -47,10 +49,11 @@ profile_says = $(shell grep -Eq '^[[:space:]]*#[[:space:]]*define[[:space:]]+$(1
 # A board whose profile turns a feature on only for a named row (mps2-an505's I2C=1) lists it in BOARD_FEATURES_ON from profile.mk, beside the -D that board_profile.h tests; its #else still says 0, which the grep would read.
 feature_off  = $(if $(filter $(1),$(BOARD_FEATURES_ON)),,$(call profile_says,TFW_FEATURE_$(1),0))
 
-TONE_SRCS := $(if $(call feature_off,TONE),,src/caps/tone.c $(call hal_src,hal_tone.c))
+# sched.c asks tone.c and pwm.c which pins they drive, so the row without the feature links its stand-in.
+TONE_SRCS := $(if $(call feature_off,TONE),src/caps/tone_none.c,src/caps/tone.c $(call hal_src,hal_tone.c))
 
 # PWM.
-PWM_SRCS := $(if $(call feature_off,PWM),,src/caps/pwm.c $(call hal_src,hal_pwm.c))
+PWM_SRCS := $(if $(call feature_off,PWM),src/caps/pwm_none.c,src/caps/pwm.c $(call hal_src,hal_pwm.c))
 
 # EEPROM and pulse measurement, each its own command family over its own HAL entry points.
 STORAGE_SRCS := $(if $(call feature_off,EEPROM),,src/caps/storage.c)
@@ -200,7 +203,8 @@ CRYPTO_SRCS := src/crypto/sha256.c src/crypto/soft/provider.c src/crypto/soft/ud
 ALIAS_SRCS  :=
 ALIAS_DEFS  :=
 # MEASURE_SOFT_CSR=1 is a measurement, never a row: it links the alias builder and ATTEST_CSR into a soft image only to read what they cost on the ATmega2560's budget (MEASURE_SOFT_CSR_BOARD above).
-ifeq ($(MEASURE_SOFT_CSR),1)
+# A board that names ALIAS_CERT in BOARD_FEATURES_ON links both in every soft image it builds (#283, mps2-an505).
+ifneq ($(filter 1,$(MEASURE_SOFT_CSR))$(filter ALIAS_CERT,$(BOARD_FEATURES_ON)),)
 ALIAS_SRCS  := src/caps/alias.c src/caps/alias_tmpl_v1.c src/caps/tmpl.c src/caps/tmpl_digest.c src/caps/uccs.c src/caps/csr.c
 ALIAS_DEFS  := -DTFW_FEATURE_ALIAS_CERT=1 -DTFW_FEATURE_ATTEST_CSR=1
 endif
@@ -269,7 +273,12 @@ endif
 else ifneq ($(filter $(CRYPTO),$(ARCH_CRYPTO_TIERS)),)
 # A tier the architecture provides, because its provider drives that architecture's own key hardware, the ESP32's HMAC peripheral, say.
 CRYPTO_SRCS := $(ARCH_CRYPTO_SRCS_$(CRYPTO))
-# An architecture's tier signs ES256 with its DeviceID (the ESP32's hmac-p256), so it certifies an alias as the element does (docs/esp32-p4/architecture.md 2.1).
+# ARCH_PROV_BACKEND_<tier> := none, in the profile: a tier with nothing to provision, so no jig image.
+PROV_BACKEND := $(ARCH_PROV_BACKEND_$(CRYPTO))
+ifeq ($(PROV_BACKEND)$(PROVISION),none1)
+$(error PROVISION=1 has no backend on CRYPTO=$(CRYPTO) -- the $(BOARD) profile names none for it)
+endif
+# An architecture's tier signs ES256 with its DeviceID (the ESP32's hmac-p256), so it certifies an alias as the element does (docs/esp32-p4/architecture.md 2.1), unless the board's profile says no.
 ifeq ($(call feature_off,ALIAS_CERT),1)
 ALIAS_SRCS  :=
 ALIAS_DEFS  :=
@@ -375,9 +384,10 @@ ID_SUFFIX := $(if $(filter $(SOFT_ID_SRCS),$(CRYPTO_SRCS)),$(if $(filter-out $(S
 
 # Likewise -ab, only on a board where two slots are a choice (BOOT_AB_OPTIONAL in profile.mk, the MPS2 boards); the 2560 always has two and keeps its paths.
 AB_SUFFIX := $(if $(BOOT_AB_OPTIONAL),$(if $(filter 1,$(BOOT_AB)),-ab))
-# And a bus a board turns on only for a named row (BOARD_FEATURES_ON in profile.mk: the MPS2 boards' soft:I2C=1 and soft:SPI=1), as -i2c and -spi.
-ROW_FEATURE_SUFFIX := $(if $(strip $(BOARD_FEATURES_ON)),-$(subst $() ,-,$(shell printf '%s' \
-                      '$(strip $(BOARD_FEATURES_ON))' | tr A-Z a-z)))
+# And a bus a board turns on only for a named row (BOARD_FEATURES_ON in profile.mk: the MPS2 boards' soft:I2C=1 and soft:SPI=1), as -i2c and -spi. ALIAS_CERT is no row's: its board's every soft image has it, so it names no directory.
+ROW_FEATURES       := $(filter-out ALIAS_CERT,$(BOARD_FEATURES_ON))
+ROW_FEATURE_SUFFIX := $(if $(ROW_FEATURES),-$(subst $() ,-,$(shell printf '%s' \
+                      '$(ROW_FEATURES)' | tr A-Z a-z)))
 
 # Every make variable that changes the image's objects names the directory, and only where it differs from its default, so every default image keeps its path.
 # The alias claims set's version 3 (#1555), below, is a path component of its
@@ -410,6 +420,9 @@ FW_ROW_SUFFIX := $(if $(filter command environment override,$(foreach v,$(FW_ROW
 # The toolchain binaries and the flags that name a machine, an optimisation policy and a link placement are the architecture's (mk/arch/$(ARCH).mk).
 FW_INCLUDES := -Iinclude -Isrc -Isrc/proto -Isrc/crypto -Iboot -I$(HAL_DIR) -I$(BOARD_DIR)
 
+# The board's update path has two slots where tfw-boot runs two (tfw/config.h's default is one); the firmware and an application both count them.
+OTA_SLOT_DEFS := $(if $(filter 1,$(BOOT_AB)),-DTFW_OTA_SLOTS=2u)
+
 # The reproducibility flags are not optional.
 FW_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) \
              -Wall -Wextra -Werror -Wconversion -Wshadow \
@@ -417,7 +430,7 @@ FW_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) \
              -ffile-prefix-map=$(CURDIR)=. \
              $(FW_INCLUDES) \
              -DTFW_BOARD_HEADER='"board_profile.h"' $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) \
-             $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(BOARD_DEFS) $(ETH_MAC_DEFS)
+             $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(BOARD_DEFS) $(ETH_MAC_DEFS) $(OTA_SLOT_DEFS)
 
 # The CDI handoff block's placement is the architecture's: see ARCH_FW_PLACEMENT_LDFLAGS, which is empty on a board with no RAM_END.
 FW_LDFLAGS := $(strip $(ARCH_LDFLAGS) $(ARCH_FW_PLACEMENT_LDFLAGS))
@@ -479,9 +492,9 @@ FW_CFLAGS += $(HSM_DEFS)
 # The alias claims set's version, by file (#283): an image that keeps the
 # security-event record links alias_tmpl_v2.c, whose claims set carries the
 # record's digest, and names its numbers' header to alias_tmpl.h; every other
-# image keeps version 1 and the default in tfw/config.h. No board links both
-# (HSM needs CRYPTO=soft, which links no alias builder); the one build that
-# reaches this rule is the ATmega2560 measurement, MEASURE_SOFT_CSR=1 HSM=1.
+# image keeps version 1 and the default in tfw/config.h. HSM needs CRYPTO=soft,
+# so two builds reach this rule: a board that names ALIAS_CERT (above), and the
+# ATmega2560 measurement, MEASURE_SOFT_CSR=1 HSM=1.
 ifneq ($(HSM_DEFS),)
 ifneq ($(filter src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)),)
 ALIAS_SRCS := $(filter-out src/caps/alias_tmpl_v1.c,$(ALIAS_SRCS)) \
@@ -789,6 +802,8 @@ $(patsubst %.c,$(FW_DIR)/%.o,$(CRYPTO_SRCS)): FW_CFLAGS += -Dtfw_crypto_tier=tfw
 endif
 # The STM32H5 provider turns the HASH, RNG and PKA clocks on through the SoC's RCC, named in the SoC's soc_regs.h, which it includes by its own name.
 $(FW_DIR)/src/crypto/stm32h5/provider.o: FW_CFLAGS += -I$(HAL_DIR)/stm32h5
+# The i.MX 95 enclave provider includes the SoC's enclave message layer, ele_mu.h, by its own name.
+$(FW_DIR)/src/crypto/ele/provider.o: FW_CFLAGS += -I$(HAL_DIR)/imx95
 # The RP2350's flash EEPROM includes tfw-boot's flash helper by its own name, as the boot's files do: a path through hal/reads to lint-arch-leak as ESP-IDF.
 $(FW_DIR)/src/hal/cortex-m/rp2350/hal_eeprom.o: FW_CFLAGS += -Iboot/hal/cortex-m/rp2350
 # The MCXN947's ELS provider reads tfw-boot's boot_els.h, which includes the SoC's ELS driver header, els.h, by its own name, as tfw-boot's build reaches it.
@@ -941,8 +956,8 @@ endif
 APP_FW_OBJS := $(patsubst %.c,$(FW_DIR)/app/%.o,$(APP_SRCS))
 APP_FW_CFLAGS := -std=c11 $(ARCH_MACH_CFLAGS) $(ARCH_OPT_CFLAGS) $(APP_WARN_CFLAGS) \
                  -ffile-prefix-map=$(CURDIR)=. $(APP_PREFIX_MAP) \
-                 -Iinclude -I$(HAL_DIR) -I$(BOARD_DIR) \
-                 -DTFW_BOARD_HEADER='"board_profile.h"' $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) \
+                 -Iinclude -I$(APP_HAL_DIR) -I$(BOARD_DIR) \
+                 -DTFW_BOARD_HEADER='"board_profile.h"' $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(OTA_SLOT_DEFS) \
                  $(APP_CFLAGS)
 
 # mk/app.mk's selection stamp: the ELF depends on it, so changing APP_COMMANDS
@@ -1122,7 +1137,7 @@ board-tiers:
 
 ## feature-defs: print the -D feature flags the BOARD/CRYPTO image compiles with (used by board-sweep)
 feature-defs:
-	@echo $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(HSM_DEFS)
+	@echo $(PROV_DEFS) $(ALIAS_DEFS) $(AUTH_DEFS) $(LINK_DEFS) $(STAGE_DEFS) $(APP_DEFS) $(HSM_DEFS) $(OTA_SLOT_DEFS)
 
 ## firmware-dir: print the directory `firmware` builds BOARD's image in, for the flags given (used by scripts/test_build_dirs.py)
 firmware-dir:
@@ -1148,7 +1163,7 @@ board-ota-store:
 stage-srcs:
 	@echo $(STAGE_SRCS)
 
-## provision-backend: print "none" when BOARD/CRYPTO has no provisioning backend, else "yes" (used by prov-absent-check)
+## provision-backend: print "none" when BOARD/CRYPTO has no provisioning backend, else "yes" (used by prov-absent-check and platform-bake-no-link-check)
 provision-backend:
 	@echo $(or $(PROV_BACKEND),yes)
 

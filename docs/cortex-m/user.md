@@ -1,6 +1,6 @@
 # Cortex-M — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This guide covers the two emulated Cortex-M boards: Arm's AN505 (a
@@ -33,6 +33,7 @@ any other configuration is refused before anything is built.
 | Row | Application | tfw-boot |
 |---|---|---|
 | base | as above | as above |
+| OTA in boot, mps2-an505 only; built, not run in QEMU | as above | `BOOT_OTA=1` |
 | store | `OTA_STAGE=1` | `BOOT_STORE=1` |
 | two slots | `OTA_STAGE=1 BOOT_AB=1` | `BOOT_STORE=1 BOOT_AB=1` |
 | a bus or pin feature | one of `SPI=1`, `I2C=1`, `PWM=1`, `TONE=1`, `PULSE=1`, `ONEWIRE=1` | the base row's |
@@ -50,11 +51,14 @@ them.
 ```
 make integration-test-cortex-m
 make integration-test-cortex-m-wire
+make integration-test-cortex-m-tz
 ```
 
-Neither needs a `BOARD`; each runs mps2-an505 and then mps2-an500, and
+None needs a `BOARD`. The first two run mps2-an505 and then mps2-an500, and
 `integration-test-cortex-m-<board>` or `integration-test-cortex-m-wire-<board>`
-runs one board.
+runs one board. The third runs the TrustZone-M split (`TZ=1`) on mps2-an505: the
+secure image enters the non-secure one, and a non-secure read of secure SRAM is
+a SecureFault (`test/integration/cortex-m/qemu_tz_test.sh`).
 
 `integration-test-cortex-m` builds the base row, provisions tfw-boot with a
 fresh P-256 key and a fresh device secret, signs the application, and boots
@@ -68,8 +72,8 @@ four QEMU machines, each with the console on a local socket
 | otherkey | signed with a key tfw-boot does not hold | the same |
 | unprovisioned | the genuine image, no platform block loaded | it answers no `PING`, its EVENT names `TFW_ERR_NOT_PROVISIONED`, and QEMU is still running (#542) |
 
-On an image that links the tamper-response engine (`HSM=1` on the soft tier,
-`mk/arch/cortex-m-targets.mk`), the run also boots one machine per case
+On mps2-an505, whose image links the tamper-response engine (`HSM := 1` in its
+`profile.mk`), the run also boots one machine per case
 `noset`, `forged`, `replay`, `silence`, `reported` and `noverdict`, each on a fresh
 image and each driven by `wirecheck -hsm`
 (`test/integration/cortex-m/qemu_test.sh`).

@@ -1,6 +1,6 @@
 # AVR Device Backend — User Guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## What this is for
@@ -131,7 +131,8 @@ go-xkms's, not this backend's; what each check means to you:
 The backend's own refusals here are these:
 
 - `avr backend: device returned an unparseable certificate` — the bytes the
-  device sent are not DER this host can parse.
+  device sent are not DER this host can parse, or the certificate's measurement
+  claim (273) is missing or not in the shape the firmware emits.
 - `avr backend: attestation nonce is not the enrolment width` — the challenge is
   not 32 bytes. Most likely a raw key authorization instead of
   `DICENonce` of one, or the device's *other* nonce: the 16-byte one belongs in
@@ -143,10 +144,16 @@ The backend's own refusals here are these:
   `CAPS` lists no alias certificate on an ECDSA P-256 signer, such as the
   ATmega32U4 software-tier image, whose HMAC identity has no public half to
   certify. This is a part or tier to change, not a build.
+- `avr backend: the security-event record does not match the digest the alias certificate carries`
+  — the record the device returned is not the one its certificate describes, on
+  two tries.
+- `avr backend: the security-event record the claims set describes cannot be read over this link`
+  — `NetworkLink` is set and the device keeps a record, which is read over serial
+  only. Set `CertificateOnly` for an enrolment.
 
-Once the chain verifies, the device's evidence is read by the SDK
-(`tfw.AliasUCCS` and `tfw.ApplicationEvidence`), whose errors begin
-`tfw: malformed evidence:`:
+Once the chain and the measurement verify, the SDK reads the security-event
+digest from the claims set (`tfw.AliasUCCS` and `tfw.SecurityEventDigest`). It
+reads the set whole, and its errors begin `tfw: malformed evidence:`:
 
 - `no tcg-dice-UCCS-evidence extension` — the device put its challenge
   somewhere other than where the specification says. There is no fallback to
@@ -154,9 +161,9 @@ Once the chain verifies, the device's evidence is read by the SDK
 - `tcg-dice-UCCS-evidence is not a UccsEvidence`,
   `trailing bytes after the UccsEvidence` — the extension is there and is not
   what the specification says it holds.
-- `no measurements claim (273)` and the other claims-set reasons — the
-  evidence does not carry exactly one SHA-256 measurement of the application
-  in the shape the firmware emits.
+- `without oemid (258) and hwmodel (259) the set is version 1 or 2, and is not what the device writes:`
+  and a reason, or another claims-set reason — the claims set is not one the
+  firmware emits.
 
 ## A note about time
 

@@ -1,6 +1,6 @@
 # Ethernet transport — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The ATmega2560's default image is the Ethernet node (`ETH=1`, `CRYPTO=auto`,
@@ -14,7 +14,10 @@ W5100). The ATmega328P builds Ethernet on the element tier with `ETH=1`.
 - The ATECC608C (MIKROE-6774 Click board) for the element tier: signed attestation, the alias
   certificate and enrolment. Without it, the Mega 2560 runs the software tier,
   which signs `ATTEST` evidence ES256 under a P-256 DeviceID derived from its
-  UDS. The Nano and Uno have no software tier: `CRYPTO=soft` and `CRYPTO=auto`
+  UDS. The Mega's default `CRYPTO=auto` image also issues the alias certificate
+  from that DeviceID and can enrol with it; a `CRYPTO=soft` image has no alias
+  certificate and cannot enrol. The Nano and Uno have no software tier:
+  `CRYPTO=soft` and `CRYPTO=auto`
   are refused on the 328P.
 - A serial connection for provisioning and for writing the network settings.
 
@@ -54,7 +57,12 @@ On an element-tier device the operator key is provisioned first, and
 `netcfg set` takes `--serial <device serial hex> --operator-key <key.pem>` to
 open the operator auth session it writes in; without them the device answers
 `TFW_ERR_AUTH_REQUIRED` (17) and writes nothing
-([network peer-binding ADR](adr-network-peer-binding.md)).
+([network peer-binding ADR](adr-network-peer-binding.md)). The Nano and the Uno
+are the exception: the ATmega328P's image does not link the operator auth
+session (`TFW_FEATURE_AUTH_SESSION` is 0 in
+`boards/atmega328p/board_profile.h`), so the device accepts `netcfg set` from
+any host on its serial port, without the operator key. Leave out `--serial` and
+`--operator-key` there.
 
 `netcfg get` reads the block back. Every `netcfg set` flag but `--serial` and
 `--operator-key` is required. A value tfwctl cannot parse is refused naming the
@@ -106,7 +114,7 @@ Only `CAPS`, `APP_INFO`, `ATTEST`, `ATTEST_CERT`, `ATTEST_CSR`, the OTA
 staging commands (`OTA_BEGIN`, `OTA_DATA`, `OTA_END`, `OTA_STATUS`) and the
 signed OTA controls (`OTA_AUTH`, `OTA_ACTIVATE`, `OTA_CONFIRM`) are admitted
 over Ethernet ([api.md](api.md)). On an image with the auth session (the
-element tier), activate and confirm still need the operator session, which
+element tier, except the ATmega328P's), activate and confirm still need the operator session, which
 opens only over serial, so they run over serial; over W5x00 Ethernet they
 answer `TFW_ERR_AUTH_REQUIRED`. Every other command answers "unknown command";
 use serial for those.

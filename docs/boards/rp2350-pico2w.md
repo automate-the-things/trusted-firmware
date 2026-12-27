@@ -1,6 +1,6 @@
 # Raspberry Pi Pico 2 W (RP2350)
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > SPEC rows `rp2350` and `cortex-m`; the board's port, `boards/rp2350-pico2w/`.
 > A profile of a board on the bench. The port's application is built in CI and
@@ -81,8 +81,8 @@ silicon, so every bench row belongs to the first run (slice 3) or later.
 | Requirement | Tier | Existing test | Missing case | Pass condition |
 |---|---|---|---|---|
 | R1, before any write | bench | `scripts/test_cortex_m_flash.py`: `test_rp2350_pico2w`, `test_write_without_record_is_refused` | `make board-record`, then the flash part's JEDEC id | the record is complete and the id names a 4 MiB part; otherwise the run stops |
-| R2, a good image | bench | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_uart.c`: `test_init_releases_uart0_and_sets_115200_8n1` | a make goal that builds a signed image set for this board, then its first boot | tfw-boot verifies and starts the application; `CAPS` answers on GPIO0/1 with board id 0x44 |
-| R2, a changed image | bench | none for this board | the same set with one application byte changed | tfw-boot refuses the image and the application does not start |
+| R2, a good image | bench | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_uart.c`: `test_init_releases_uart0_and_sets_115200_8n1`; `scripts/test_cortex_m_dk_set.py`: `test_each_board_s_set_is_made_and_verifies` | the first boot of the set `make cortex-m-dk-image BOARD=rp2350-pico2w` signs | tfw-boot verifies and starts the application; `CAPS` answers on GPIO0/1 with board id 0x44 |
+| R2, a changed image | bench | on the host, before a write: `scripts/test_cortex_m_dk_set.py`: `test_a_changed_byte_is_refused` | the same set with one application byte changed | tfw-boot refuses the image and the application does not start |
 | R2, flash through the ROM | bench | `boot/hal/cortex-m/rp2350/test/test_boot_rp2350_rom.c`: `test_a_sector_is_erased_and_programmed_in_the_roms_order` | erase and program one sector on the board, then read it back | the sector equals the data and the sectors beside it are unchanged |
 | R1, watchdog | bench | `test/unit/test_rp2350_reset.c`: `test_the_watchdog_timer_is_a_watchdog_whatever_else` | stop feeding the watchdog | the board resets after its 8 s period and reports the watchdog as the cause |
 | R1, EEPROM and confirm | bench | `test/unit/test_rp2350_eeprom.c`: `test_the_confirm_request_is_programmed_into_the_platform_sector`, `test_a_45_ms_write_advances_the_clock_45_ms` | write a user byte, send a confirm request, then reset | the byte survives, the clock loses no time, and tfw-boot reads the request |
@@ -170,7 +170,7 @@ The HAL: `C` is the core directory `src/hal/cortex-m/`, `S` is
 | `tfw_hal_watchdog_arm`, `_pet` | C `hal_sys.c` → S `hal_soc.c` | the RP2350 watchdog on 1 us ticks; reset 8 s after the last pet |
 | `tfw_hal_uart_init`, `_rx`, `_tx_try`, `_tx_idle` | S `hal_uart.c` | PL011 UART0 on GPIO0/1; receive interrupt-driven into a 64-byte ring on NVIC line 33; transmit into the 32-byte FIFO, `0` when it is full |
 | `tfw_hal_gpio_mode`, `_write`, `_read` | S `hal_gpio.c` | SIO, GPIO0-29; input, output and input-pullup; the board's table lists only the header pins |
-| `tfw_hal_tone_start`, `_stop` | S `hal_tone.c` | `TFW_FEATURE_TONE` 1, so CAPS lists tone: the tone pin is logical 5, GP7 (`TFW_TONE_PIN`), toggled through SIO's GPIO_OUT_XOR by TIMER1 alarm 0 on NVIC line 4; the alarm steps half a period on the 1 us tick, re-armed from the previous target so a late interrupt does not drift the period; 1 Hz to 25 kHz, 0 Hz and faster refused `TFW_ERR_RANGE`; a start while playing retargets with the old pin low; stop disarms and drives the pin low. Host test: `test/unit/test_rp2350_tone.c` over `test/model/cortex-m/rp2350/tone/` |
+| `tfw_hal_tone_start`, `_stop` | S `hal_tone.c` | `TFW_FEATURE_TONE` 1, so CAPS lists tone: the tone pin is logical 5, GP7 (`TFW_TONE_PIN`), toggled through SIO's GPIO_OUT_XOR by TIMER1 alarm 0 on NVIC line 4; the alarm steps half a period on the 1 us tick, re-armed from the previous target so a late interrupt does not drift the period; 1 Hz to 25 kHz; 0 Hz stops the tone; a half period that rounds to under 20 us is refused with `TFW_ERR_RANGE`; a start while playing retargets with the old pin low; stop disarms and drives the pin low. Host test: `test/unit/test_rp2350_tone.c` over `test/model/cortex-m/rp2350/tone/` |
 | `tfw_hal_adc_*` | S `hal_adc.c` | the SAR converter, one conversion per read on GPIO26-28 (ADC0-2, `adc_ch` 0-2; GPIO29/ADC3 is the radio's and the temperature sensor is not exposed); clk_adc at 48 MHz from PLL_USB, as §12.4.3 requires (REFDIV 1, FBDIV 100, POSTDIV 5/5; a PLL that never locks is `TFW_ERR_TIMEOUT`); the pad's IE cleared and OD set before a conversion; READY polled with a bound (`TFW_ERR_TIMEOUT`), CS.ERR is `TFW_ERR_INTERNAL`; 12-bit RESULT; only `TFW_ADC_REF_VCC` (ADC_AVDD). Host-tested against `test/model/cortex-m/rp2350/adc/adc_model.c` (`test_rp2350_adc.c`); built, not run on the board |
 | `tfw_hal_i2c_init`, `_xfer` | S `hal_bus.c` | the DW_apb_i2c I2C0 master, polled, standard mode up to 100 kHz (`TFW_RP_I2C_SS_HZ_MAX`, the SS_SCL counts) and fast mode above it (the FS_SCL counts); SCL counts and spike length from clk_sys (12 MHz: HCNT 7, LCNT 17, SPKLEN 1, about 364 kHz for 400 kHz, never faster), a rate the 16-bit counts cannot make refused with `TFW_ERR_RANGE`. `TFW_ERR_NACK` from IC_TX_ABRT_SOURCE bits 0-4, `TFW_ERR_BUSY` on arbitration lost, `TFW_ERR_TIMEOUT` on a bus that does not come free; a STOP on every return that reached the bus (STOP_DET, else IC_ENABLE.ABORT). **Built and host-tested, not run on the board** |
 | `tfw_hal_spi_*`, `tfw_hal_ow_*` | S `hal_bus.c` | `TFW_ERR_UNSUPPORTED` |
@@ -234,12 +234,14 @@ CM_PROBE_SERIAL=<serial>` reads the whole 4 MiB from `0x10000000`
 `BOARD_RESTORE_IMAGE=build/records/<record>.flash.bin` writes the record back.
 No OTP write, ever. None of these recipes has run on the board. With the
 plain images these goals write, tfw-boot halts: it has no pinned key and finds
-no platform block, and no make goal builds a signed set for this board. Steps:
+no platform block. `make cortex-m-dk-image BOARD=rp2350-pico2w` builds the
+signed set, with both, and checks it; `make bench-flash` does not write this
+board yet: that is the first bench run (slice 3). Steps:
 [`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first).
 
-Not built: any transport for enrolment, and any OTP or secure-boot use. OTP
-and secure boot stay out of every lane until the owner rules (the ADR's open
-question 1).
+Not built: any transport for enrolment, and any OTP or secure-boot use. OTP and
+secure boot wait for the owner's decision (the ADR's open question 1): an OTP
+write cannot be undone.
 
 ### The application's EEPROM
 
@@ -249,7 +251,7 @@ keep the AVR's map (`TFW_EEPROM_SIZE`, `0x1140` bytes) over flash
 
 | EEPROM address | Where | Write |
 |---|---|---|
-| `0x0000`-`0x013F` (`TFW_BOOT_EE_LEN`) | tfw-boot's span, read from the platform block at `0x103FF000` | refused (`TFW_ERR_RANGE`), except the 75-byte confirm request at `TFW_BOOT_CONFIRM_ADDR` |
+| `0x0000`-`0x013F` (`TFW_BOOT_EE_LEN`) | tfw-boot's span, read from the platform block at `0x103FF000` | refused (`EEPROM_WRITE` answers `TFW_ERR_PROTECTED_REGION`; the HAL under it, `TFW_ERR_RANGE`), except the 75-byte confirm request at `TFW_BOOT_CONFIRM_ADDR` |
 | `0x0140`-`0x113F` | the user sector, `0x103FE000`-`0x103FEFFF` (`TFW_CM_USER_EE_BASE`), the 4 KiB directly below the platform block | a read-modify-write of the whole sector through tfw-boot's `rp_flash.c`, then read back; a mismatch is `TFW_ERR_INTERNAL` |
 
 No EEPROM address reaches the platform sector: the user span is held inside

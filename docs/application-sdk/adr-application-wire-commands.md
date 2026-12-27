@@ -1,6 +1,6 @@
 # ADR: application-defined wire commands
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED. Decisions 1-6 are accepted as recommended, with the
@@ -53,7 +53,9 @@ preprocessor conditionals stay in the four places.
 - On the element tier `tfw_auth_gate()` guards `RESET` mode 1, the reserved
   EEPROM reads, EEPROM writes into the network block, `OTA_ACTIVATE` and
   `OTA_CONFIRM`. Every other tier links the permissive gate
-  (`src/core/auth_session_none.c`). The application
+  (`src/core/auth_session_none.c`), except `CRYPTO=auto`, which picks the
+  element's gate or a permissive one at boot
+  (`src/core/auth_session_auto.c`). The application
   may include only `include/tfw/*.h` and has no interface to the auth session.
 
 ## Decisions
@@ -70,7 +72,7 @@ author.
 | Option | Ids spent | Commands an application gets | Cost |
 |---|---|---|---|
 | **A. One id, a sub-op byte (recommended)** | 1 | 256 | one byte of each request |
-| B. A block of ids, `0x78..0x7E` | 7 | 7 | the provisioning group's last free ids; an application with an eighth command has nowhere to go |
+| B. A block of ids, `0x7D..0x7E` | 2 | 2 | the provisioning group's last free ids; an application with a third command has nowhere to go |
 | C. A second OP namespace (an escape OP, or a wider OP) | 1 or 0 | 256 or more | a frame format change, every host and every vector |
 
 A keeps the firmware's namespace almost whole. B lets a future firmware

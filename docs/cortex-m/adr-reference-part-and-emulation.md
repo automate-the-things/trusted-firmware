@@ -1,6 +1,6 @@
 # ADR: the Cortex-M reference part and its CI emulation target
 
-> **Status: NORMATIVE** · Scope: trusted-firmware; issue #14, SPEC rows `cortex-m`, `imx95`, `stm32h5`, `nrf54l15` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware; issue #14, SPEC rows `cortex-m`, `imx95`, `stm32h5`, `nrf54l15` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: **ACCEPTED**.
@@ -61,9 +61,9 @@ The trust model, and how it relates to TF-M, is #15 and is not decided here.
   - A `boot/hal/<arch>/` directory.
 
   A board's `profile.mk` names its `ARCH` (see `mk/arch/avr.mk`).
-- **`#if` is confined.** It is allowed only in `include/tfw/config.h`,
+- **`#if` is confined.** It is allowed only in `include/tfw/`,
   `boards/*/board_profile.h`, `src/core/commands.def`, `src/hal/*/` and
-  `boot/hal/*/`, plus `include/tfw/progmem.h`.
+  `boot/hal/*/`.
   - The lint gate's exemption already matches nested directories such as
     `src/hal/cortex-m/<soc>/`.
 - **Two placements are fixed by contract.**
@@ -90,8 +90,8 @@ The trust model, and how it relates to TF-M, is #15 and is not decided here.
 
 - **No skip guards.** A Cortex-M test that cannot find its toolchain or its
   emulator fails and says what to install.
-- **No `#if` outside the four places.** A per-CPU or per-SoC difference is a
-  make conditional in `mk/arch/cortex-m.mk`, a whole file under
+- **No `#if` outside the places listed under Context.** A per-CPU or per-SoC
+  difference is a make conditional in `mk/arch/cortex-m.mk`, a whole file under
   `src/hal/cortex-m/<soc>/`, or a macro in `board_profile.h`.
 - **No private keys in this repository's images or SDK.** On the i.MX 95, keys
   live in the EdgeLock secure enclave (ELE), which mirrors the AVR element tier.
@@ -311,7 +311,7 @@ is the core `src/hal/cortex-m/hal_pulse.c`, built in the `PULSE=1` row; and
 one-wire is `tfw_hal_ow_reset`, `_write` and `_read` in `mps2/hal_bus.c`,
 built in the `ONEWIRE=1` row. EEPROM is the core `src/hal/cortex-m/hal_eeprom.c`,
 linked in every image unless the SoC supplies its own (`mk/firmware.mk`,
-`EEPROM_HAL_SRCS`; the nRF54L does): a window over the platform block (`TFW_EEPROM_SIZE`
+`EEPROM_HAL_SRCS`; the STM32H5, MCXN94x, RP2350 and nRF54L do): a window over the platform block (`TFW_EEPROM_SIZE`
 is `TFW_CM_PLATFORM_SIZE`). They do not pretend.
 
 **How it runs in `make ci` without a skip guard:**
@@ -389,7 +389,7 @@ default build, for `stm32h573i-dk`, `rp2350-pico2w`, `nrf54l15-dk` and
 
 | `boot_hal.h` function | `mps2-an505` |
 |---|---|
-| `tfw_boot_flash_read`, `_write_page`, `_page_size` | memory copy over the application slot in SSRAM-0; the page size is the profile's `TFW_OTA_PAGE_MAX` |
+| `tfw_boot_flash_read`, `_write_page`, `_page_size` | memory copy over the application slot in SSRAM-1; the page size is the profile's `TFW_OTA_PAGE_MAX` |
 | `tfw_boot_nvm_read`, `_write` | the platform block at `0x383FF000` |
 | `tfw_boot_uart_init`, `_rx`, `_tx` | CMSDK UART0, polled |
 | `tfw_boot_handoff_write`, `_read` | the `.handoff` section |
@@ -444,8 +444,9 @@ The versions are from the Debian sources API for trixie
 
 `mk/arch/cortex-m.mk`:
 
-- `ARCH_CC := arm-none-eabi-gcc`, with `ARCH_OBJCOPY` and `ARCH_SIZE` to match,
-  and `ARCH_LIBC := newlib-nano`.
+- `ARCH_CC`, `ARCH_OBJCOPY`, `ARCH_SIZE` and `ARCH_NM` are the `arm-none-eabi-`
+  tools, and a tool missing from PATH stops the build with the packages to
+  install; `ARCH_LIBC := newlib-nano`.
 - `ARCH_MACH_CFLAGS := -mcpu=$(CPU) -mthumb -mfloat-abi=soft`.
   - The firmware has no floating point today.
   - A soft-float ABI means no `CPACR` set-up, no lazy FPU stacking in ISRs, and
@@ -469,9 +470,9 @@ The versions are from the Debian sources API for trixie
 - `ARCH_FLASH`:
   - **QEMU board:** the recipe refuses (`ARCH_CM_NOFLASH` in
     `mk/arch/cortex-m.mk`) and names `make integration-test-cortex-m`.
-  - **i.MX 95:** the recipe stops and says the image ships inside
-    trusted-imx95's container. This repository does not sign or write AHAB
-    containers.
+  - **i.MX 95:** the recipe refuses and says the board has no write path yet.
+    The image ships inside trusted-imx95's container. This repository does not
+    sign or write AHAB containers.
 
 ### 7. Budgets
 

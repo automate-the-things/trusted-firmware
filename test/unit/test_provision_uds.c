@@ -12,10 +12,13 @@
 #include <string.h>
 #include "unity.h"
 #include "provision.h"
+#include "provision_uds.h"
 #include "prov_uds_mock.h"
 #include "tfw/protocol.h"
 #include "crypto/sha256.h"
 #include "crypto/deviceid_p256.h"
+#include "boot_platform.h"
+#include "tfw/boot.h"
 #include "uECC.h"
 
 static uint8_t      inbuf[64];
@@ -258,9 +261,102 @@ static void test_a_slot_other_than_the_deviceid_is_a_range_error_and_burns_nothi
     TEST_ASSERT_EQUAL_MEMORY(UDS_00_1F_PUB, outbuf, 64u);
 }
 
+/* An operator key baked into the platform block, as tfwprov leaves it: valid,
+ * no tag. */
+static void bake_operator(uint8_t fill)
+{
+    tfw_boot_platform_t plat;
+
+    memset(&plat, 0, sizeof plat);
+    memset(plat.serial, 0x42, sizeof plat.serial);
+    memset(plat.operator_pubkey, fill, sizeof plat.operator_pubkey);
+    tfw_boot_platform_serialise(&plat, tfw_mock_prov_uds_block());
+}
+
+/* The tag of an operator key of `fill` bytes under the part's UDS, by the
+ * specification: HMAC-SHA256(UDS, "tfw-opsess-v1" || key). */
+static void want_tag(uint8_t fill, uint8_t tag[32])
+{
+    uint8_t msg[13 + 64];
+
+    memcpy(msg, "tfw-opsess-v1", 13u);
+    memset(&msg[13], fill, 64u);
+    tfw_hmac_sha256(tfw_mock_prov_uds_burned(), 32u, msg, (uint16_t)sizeof msg, tag);
+}
+
+static void test_genkey_binds_the_baked_operator_key_after_the_burn(void)
+{
+    tfw_boot_platform_t plat;
+    uint8_t             tag[32];
+
+    bake_operator(0x77u);
+    TEST_ASSERT_EQUAL(TFW_OK, genkey(0u));
+    TEST_ASSERT_EQUAL_MEMORY(UDS_00_1F_PUB, outbuf, 64u);
+    TEST_ASSERT_EQUAL_UINT(1u, tfw_mock_prov_uds_stores());
+    want_tag(0x77u, tag);
+    TEST_ASSERT_EQUAL_MEMORY(tag, tfw_mock_prov_uds_block() + TFW_BOOT_EE_O_OPERATOR_BIND, 32u);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_boot_platform_parse(tfw_mock_prov_uds_block(), &plat));
+
+    /* Neither a refused second GENKEY nor a read of the point writes. */
+    TEST_ASSERT_EQUAL(TFW_ERR_PROTECTED_REGION, genkey(0u));
+    TEST_ASSERT_EQUAL(TFW_OK, pubkey(0u));
+    TEST_ASSERT_EQUAL_UINT(1u, tfw_mock_prov_uds_stores());
+}
+
+static void test_a_part_with_no_uds_binds_nothing(void)
+{
+    bake_operator(0x77u);
+    /* Not even a read: a block that cannot be read is no failure here. */
+    tfw_mock_prov_uds_fail_read(TFW_ERR_INTERNAL);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_prov_uds_bind_operator());
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_prov_uds_stores());
+}
+
+/* A key that could not be bound is GENKEY's status, with no point; the burn
+ * stands, PUBKEY reads the point, and the next start binds the key. */
+static void test_a_failed_bind_after_the_burn_is_a_status_and_the_next_start_binds(void)
+{
+    static void (*const fail[])(tfw_status_t) = {
+        tfw_mock_prov_uds_fail_read, tfw_mock_prov_uds_fail_store
+    };
+    uint8_t tag[32];
+    uint8_t i;
+
+    for (i = 0u; i < 2u; i++) {
+        tfw_mock_prov_uds_reset(0x00u);
+        bake_operator(0x77u);
+        fail[i](TFW_ERR_INTERNAL);
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, genkey(0u));
+        TEST_ASSERT_EQUAL_UINT8(0u, tfw_writer_len(&w));
+        TEST_ASSERT_NOT_NULL(tfw_mock_prov_uds_burned());
+        TEST_ASSERT_EQUAL(TFW_OK, pubkey(0u));
+        TEST_ASSERT_EQUAL_MEMORY(UDS_00_1F_PUB, outbuf, 64u);
+
+        fail[i](TFW_OK);
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_prov_uds_bind_operator());
+        want_tag(0x77u, tag);
+        TEST_ASSERT_EQUAL_MEMORY(tag, tfw_mock_prov_uds_block() + TFW_BOOT_EE_O_OPERATOR_BIND,
+                                 32u);
+    }
+}
+
+/* The HMAC refused at a start: the status, and no tag of whatever it left. */
+static void test_a_refused_hmac_at_a_start_writes_nothing(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, genkey(0u));
+    bake_operator(0x77u);
+    tfw_mock_prov_uds_fail_hmac(TFW_ERR_CRYPTO);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_prov_uds_bind_operator());
+    TEST_ASSERT_EQUAL_UINT(0u, tfw_mock_prov_uds_stores());
+}
+
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_genkey_binds_the_baked_operator_key_after_the_burn);
+    RUN_TEST(test_a_part_with_no_uds_binds_nothing);
+    RUN_TEST(test_a_failed_bind_after_the_burn_is_a_status_and_the_next_start_binds);
+    RUN_TEST(test_a_refused_hmac_at_a_start_writes_nothing);
     RUN_TEST(test_genkey_returns_the_pinned_point_of_the_uds_it_burned);
     RUN_TEST(test_genkey_returns_the_host_derivation_from_the_burned_uds);
     RUN_TEST(test_pubkey_reads_the_point_back_and_burns_nothing);

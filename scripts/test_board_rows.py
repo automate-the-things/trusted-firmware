@@ -143,5 +143,34 @@ class NetworkSourcesTest(unittest.TestCase):
                             network_sources(eth_net("w5100", False) + ["src/net/ip.c"]))
 
 
+class SoftAliasTest(unittest.TestCase):
+    # Issue #283: one soft image links the alias builder, the mps2-an505's, and
+    # with the record it keeps that is the version-2 claims set.
+    def test_only_the_an505_links_the_alias_builder_on_the_soft_tier(self):
+        got = make("firmware-matrix-list")
+        self.assertEqual(0, got.returncode, got.stderr)
+        links = {}
+        for row in (line.split() for line in got.stdout.splitlines()):
+            # TFM_NS=1 mints in the secure partition, not in the soft tier.
+            if row[1:2] != ["soft"] or "TFM_NS=1" in row:
+                continue
+            with self.subTest(row=" ".join(row)):
+                srcs = make("firmware-srcs", "BOARD=" + row[0], "CRYPTO=soft", *row[2:])
+                self.assertEqual(0, srcs.returncode, srcs.stderr)
+                links.setdefault("src/caps/alias.c" in srcs.stdout.split(), set()).add(row[0])
+        self.assertEqual({"mps2-an505"}, links[True])
+        self.assertNotIn("mps2-an505", links[False])
+        self.assertIn("atmega2560", links[False])
+
+    def test_the_an505_links_the_record_and_the_version_2_claims_set(self):
+        got = make("firmware-srcs", "BOARD=mps2-an505")
+        self.assertEqual(0, got.returncode, got.stderr)
+        srcs = got.stdout.split()
+        for src in ("src/core/hsm_record.c", "src/core/hsm_digest.c", "src/caps/alias.c",
+                    "src/caps/alias_tmpl_v2.c", "src/caps/uccs_v2.c", "src/caps/csr.c"):
+            self.assertIn(src, srcs)
+        self.assertNotIn("src/caps/alias_tmpl_v1.c", srcs)
+
+
 if __name__ == "__main__":
     unittest.main()

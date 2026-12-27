@@ -1,6 +1,6 @@
 # Application SDK — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## Exported surface
@@ -33,11 +33,14 @@ Internal, in `src/core/app_runner.h`. Applications must not include it.
 
 | Symbol | Caller |
 |---|---|
-| `tfw_app_runner_start(void)` | `startup()` in `src/main.c`, `run()` in `tools/tfwsim/main.c` |
+| `tfw_app_runner_start(void)` | `startup()` in `src/main.c`, `boot()` in `tools/tfwsim/main.c` |
 | `tfw_app_runner_poll(void)` | the superloop, and tfwsim's `pump()` |
 | `tfw_app_runner_stop(uint8_t for_update)` | `tfw_sys_poll()` in `src/caps/sys.c`, before the reset |
-| `tfw_app_runner_state(void)` | tests |
+| `tfw_app_runner_state(void)` | `tfw_ota_trial_after_init()` in `src/core/ota_trial.c`, and tests |
+| `tfw_app_runner_after_update(void)` | `tfw_ota_trial_after_init()` in `src/core/ota_trial.c` |
+| `tfw_app_runner_evidence(out)` | the alias certificate mint: `src/caps/attest.c`, `src/caps/alias_tmpl_v3.c` |
 | `tfw_app_runner_overruns(void)` | tests |
+| `tfw_app_runner_reset_state(void)` | tests |
 | `tfw_app_cmd_info(r, w)` | the dispatcher, for APP_INFO, through `src/core/commands.def` when `TFW_FEATURE_APP` is on |
 | `tfw_app_cmd_command(r, w)` | the dispatcher, for APP_CMD (0x07), through `src/core/commands.def` in the same `TFW_FEATURE_APP` block; it calls `tfw_app_command` only in `RUNNING` |
 
@@ -60,29 +63,34 @@ code. `app_runner_none.c` defines the runner's entry points empty, so under
 `-flto` the calls in `startup()`, the superloop and `tfw_sys_poll()` inline to
 nothing. An
 application build costs the runner and the application. Applications target
-boards with room: one that does not fit the ATmega328P or ATmega32U4 ATECC608A
-tier is expected, and no budget is raised for it.
+boards with room: one that does not fit the ATmega32U4 ATECC608A tier is
+expected, and no budget is raised for it.
 
 Measured with avr-gcc 14.2.0 (Debian 13, binutils-avr 2.43.50, avr-libc 2.2.1),
 `make firmware BOARD=<b> CRYPTO=<t>`, sizes from `avr-size`: flash is `.text` +
 `.data`, RAM is `.data` + `.bss`, in bytes. The example application is
-`APP_DIR=test/app/example`.
+`APP_DIR=test/app/example`. The ATmega2560 images carry Ethernet, the board's
+default.
 
 | Board | Tier | No application | Example application |
 |---|---|---|---|
-| atmega328p | soft | 12898 flash / 717 RAM | 13620 flash / 728 RAM |
-| atmega328p | atecc608a | 16076 flash / 923 RAM | does not fit: 16804 flash against the 16384 limit (RAM 934) |
-| atmega2560 | soft | 13290 flash / 765 RAM | 14016 flash / 776 RAM |
-| atmega2560 | atecc608a | 18366 flash / 989 RAM | 19088 flash / 1000 RAM |
+| atmega328p | atecc608a | 17344 flash / 881 RAM | 18302 flash / 894 RAM |
+| atmega2560 | soft | 28418 flash / 1053 RAM | 29290 flash / 1066 RAM |
+| atmega2560 | atecc608a | 29184 flash / 1179 RAM | 30068 flash / 1192 RAM |
+| atmega32u4 | atecc608a | 14250 flash / 809 RAM | not measured |
 
-The `atmega328p` `soft` row is a recorded measurement: the 328P is
-element-only, and `CRYPTO=soft` is refused on it (`boards/atmega328p/profile.mk`).
-On the 328P's element-tier default the example application measures 16872 flash
-against the 16384 limit, so it does not fit; the `build` stage runs
+The budgets are 28672 flash and 1024 RAM on the ATmega328P, 65536 and 2048 on
+the ATmega2560, 14336 and 1280 on the ATmega32U4 (`FLASH_BUDGET` and
+`RAM_BUDGET` in each `profile.mk`). The 328P is element-only:
+`CRYPTO=soft` is refused on it (`boards/atmega328p/profile.mk`). With `ETH=1`
+the 328P's example image fails `size-check`.
+
+The `build` stage runs
 `app-firmware-check` with `BOARD=atmega2560` and `BOARD=mps2-an505`
 (`mk/stages.mk`).
 
-The example application costs 722 to 726 bytes of flash and 11 of RAM.
+The runner and the example application cost 872 to 958 bytes of flash and 13 of
+RAM.
 
 ## The descriptor
 
@@ -138,8 +146,9 @@ observe do not.
    passes with no existing vector moved.
 6. **An application compiles against public headers only.** Its include path
    is `include/`, the board directory (for `board_profile.h`, which
-   `config.h` pulls in) and the architecture's `hal_types.h` directory (for the
-   opaque `tfw_pinref_t`). There is no `-Isrc`. An application that includes a
+   `config.h` pulls in) and a directory that holds the architecture's
+   `hal_types.h` and nothing else (for the opaque `tfw_pinref_t`). There is no
+   `-Isrc` and no HAL directory. An application that includes a
    firmware-internal header fails to compile.
 
 ## Lifecycle and timing
@@ -162,7 +171,8 @@ request and its reply, so the receive ring is not being drained: 10 ms is the
 host's to wait for, not the ring's to absorb. The application should hand back
 bytes it already holds, a hash it keeps current in `run`, rather than compute
 one here. Its output goes through a copy, so a refusal that wrote half of
-`out` leaves the claim the firmware measurement.
+`out` leaves the claim the firmware measurement (in claims layout version 3,
+the `app` layer 32 zero bytes).
 
 **Why 2 ms.** At 115 200 baud a byte arrives every 87 µs, and the default receive
 ring (`TFW_UART_RX_RING`, 64 in `src/hal/avr/hal_uart.c`) holds 63 bytes, so it
@@ -222,8 +232,8 @@ The descriptor check fails, in this order, when:
    field with no NUL;
 4. `required_caps` has a bit `TFW_FEATURE_BITMAP` lacks;
 5. `ota_slots` is more than the image's update path serves
-   (`tfw_update_slots()`): `TFW_OTA_SLOTS` where tfw-boot serves one, 2 on
-   ESP32 (ESP-IDF's ota_0 and ota_1, answered by `src/hal/esp32/hal_ota.c`),
+   (`tfw_update_slots()`): `TFW_OTA_SLOTS` where tfw-boot serves one (2 where
+   the board is built with two slots, else 1), 2 on ESP32 (ESP-IDF's ota_0 and ota_1, answered by `src/hal/esp32/hal_ota.c`),
    0 on a board with neither;
 6. `TFW_APP_CONFIG_BASE + config_len` exceeds `TFW_EEPROM_SIZE`.
 
@@ -333,7 +343,7 @@ Nothing secret goes in the region. Any host with wire access can read it.
   out, and `-frandom-seed` is the file name, as for the firmware. The same
   firmware commit, application commit, board and tier give the same image.
 - `size-check` counts the application against the board's flash and RAM
-  budgets. The ATtiny85 has about 800 bytes of flash and 86 bytes of RAM to
+  budgets. The ATtiny85 has about 700 bytes of flash and 80 bytes of RAM to
   spare.
 
 ## Test strategy
@@ -347,8 +357,8 @@ Nothing secret goes in the region. Any host with wire access can read it.
 | `test_ota_stage` (`RESET` after mode 0) | a `RESET` mode 0 after `OTA_ACTIVATE` mode 0 calls `before_update` then `shutdown`; with nothing marked, or ended and not activated, only `shutdown`; a later `OTA_BEGIN`, a failed stage and a failed second activation clear it |
 | `make app-sdk-check` | the example copied to a temporary directory outside the tree builds `tfwsim` with `APP_DIR` and runs it; so does the example as the last release published it, the snapshot under `test/app/release-<tag>/` (the tag in its `RELEASE`, renewed at each release as its `README.md` says), built first: a snapshot that fails names its release and is never edited to pass, as the failure means the application interface broke for that release; `scripts/test_app_mk.py` fails if the snapshot is missing or empty, or if the check stops building it |
 | `make app-firmware-check` | a copy at a fixed path under `build/`, refreshed on every run, builds a firmware image for `BOARD`, through the size gate |
-| `make app-header-check`, run by `host-test` | every header in `include/tfw/` compiles as the whole of a translation unit, included twice, against every board under `boards/`, under each flag set an application is built with, read for that board from the builds' own variables: `APP_FW_CFLAGS` (`mk/firmware.mk`) on every board, `APP_HOST_BASE_CFLAGS` (`mk/host.mk`) on `HOST_BOARD`, and on an ESP32 board `ESP_APP_CFLAGS` (`mk/arch/esp32-targets.mk`) with the directories `mk/arch/esp32/main/CMakeLists.txt` adds; machine, code-generation and optimisation flags are dropped so host gcc parses every set (`make app-header-sets BOARD=<b>` prints them); a header that needs another included first fails, and `src/core/app_runner.h` cannot be reached by `core/` or `src/core/` under any set |
-| `make app-header-check-selftest`, in the `security` stage | the gate fails on a planted header that needs `<stddef.h>` from its includer, and names it; and on a planted public header that includes a private header planted under `src/core/`, by each of `core/`, `src/core/` and its bare name, under every set (fw and host on `HOST_BOARD`, fw and esp on `esp32-qemu`), naming the set; the HAL directory stays on the firmware and ESP32 paths by design, so the HAL's headers are reachable there and the plant is outside it |
+| `make app-header-check`, run by `host-test` | every header in `include/tfw/` compiles as the whole of a translation unit, included twice, against every board under `boards/`, under each flag set an application is built with, read for that board from the builds' own variables: `APP_FW_CFLAGS` (`mk/firmware.mk`) on every board, `APP_HOST_BASE_CFLAGS` (`mk/host.mk`) on `HOST_BOARD`, and on an ESP32 board `ESP_APP_CFLAGS` (`mk/arch/esp32-targets.mk`) with the directories `mk/arch/esp32/main/CMakeLists.txt` adds; machine, code-generation and optimisation flags are dropped so host gcc parses every set (`make app-header-sets BOARD=<b>` prints them); a header that needs another included first fails, `src/core/app_runner.h` cannot be reached by `core/` or `src/core/` under any set, and no header of a HAL directory or of `test/mock/` but `hal_types.h` can be reached by its bare name under any set |
+| `make app-header-check-selftest`, in the `security` stage | the gate fails on a planted header that needs `<stddef.h>` from its includer, and names it; and on a planted public header that includes a private header planted under `src/core/`, by each of `core/`, `src/core/` and its bare name, under every set (fw and host on `HOST_BOARD`, fw and esp on `esp32-qemu`), naming the set; and on a HAL-private header planted on an application's include path (`cm_regs.h`, `hal_early.h`, `hal_esp32.h`), under every set, naming the header and the set |
 | `make tfwsim`, `make verify-vectors`, the SDK suite | the default image is unchanged on the wire, and the APP_INFO vectors agree in C and Go |
 | `make sdk-test` | `Device.AppInfo` decodes what `tfwsim-app-heartbeat` sends, and the default `tfwsim` answers `TFW_ERR_UNKNOWN_CMD` |
 | `test_app`, `test_app_none`, `test_app_example` (evidence) | a running application's evidence comes back through a copy; a failed, stopped or refused one is never asked; the empty runner supplies none; the example supplies `0xE0..0xFF` |
@@ -377,19 +387,34 @@ name, under `test/unit/` unless a path is given.
 | Hook `before_update`: `RESET` mode 1, `OTA_ACTIVATE` mode 1, `RESET` mode 0 after `OTA_ACTIVATE` mode 0 | done | `tfw_app_runner_stop` in `src/core/app_runner.c`; `tfw_sys_reset_soon()` in `src/caps/sys.c`, called from `src/core/ota_activate.c`; `tfw_stage_install_pending()` in `src/core/ota_stage.c`, asked by `tfw_sys_poll()` | `test_app.c`: `test_reset_to_bootloader_calls_before_update_then_shutdown`, `test_an_install_reset_calls_before_update_then_shutdown`; `test_ota_stage.c`: `test_activate_tells_the_application_of_the_update_it_resets_into`, `test_a_reset_after_activate_mode_0_is_an_update`, `test_a_reset_with_nothing_marked_only_shuts_down`, `test_a_failed_activate_clears_the_install`; `test_none_variants.c`: `test_stage_install_pending_is_zero` |
 | Hook `after_update`, once on a trial boot after `init`; a refusal ends the trial, `TFW_OK` confirms nothing | done | declared in `include/tfw/app.h`; `tfw_ota_trial_after_init()` in `src/core/ota_trial.c`, which resets through `tfw_hal_reset()`; `tfw_app_runner_after_update()` in `src/core/app_runner.c`; `src/core/ota_trial_none.c` where the trial is not linked | `test_ota_trial.c`: `test_an_accepted_after_update_leaves_the_trial_running`, `test_a_refused_after_update_ends_the_trial_at_once`, `test_outside_a_trial_after_update_is_not_asked`; `test_app.c`: `test_a_running_application_answers_the_trial`, `test_a_running_application_can_refuse_the_trial`, `test_an_application_that_is_not_running_is_not_asked_by_the_trial`; `test_app_none.c`: `test_the_empty_runner_never_refuses_a_trial`; `test_none_standins.c`: `test_ota_trial_after_init_returns` |
 | Configuration: the EEPROM region from `TFW_APP_CONFIG_BASE`, bounded by `config_len` | done | `TFW_APP_CONFIG_BASE` in `include/tfw/app.h`; `tfw_app_config_read` and `tfw_app_config_write` in `src/core/app_runner.c` | `test_app.c`: `test_configuration_lands_after_the_boot_block`, `test_a_config_write_never_touches_the_network_block`, `test_configuration_past_the_declared_length_is_out_of_range`, `test_an_empty_access_at_the_end_is_allowed_and_past_it_is_not`; `test_app_state_wire.c`: `test_a_config_write_the_eeprom_refuses_returns_the_eeprom_status` |
-| Evidence claims: 32 bytes in claim 273 of the alias certificate and `ATTEST_CSR`, the firmware hash without an application | done | `tfw_app_runner_evidence` in `src/core/app_runner.c`, called from `src/caps/attest.c`; `CLAIM_MEASUREMENTS` in `src/caps/uccs.c`; `src/caps/csr.c`; `ApplicationEvidence` in `sdk/go/appevidence.go`; vectors `TFWV_APPEV_WITH_UCCS` and `TFWV_APPEV_WITHOUT_UCCS` in `testdata/vectors.h` | `test_uccs.c`: `test_application_evidence_is_the_bytes_the_with_vector_pins`, `test_no_application_evidence_is_the_bytes_the_without_vector_pins`; `test_alias.c`: `test_a_running_applications_evidence_is_the_claim_every_page_carries`; `test_csr.c`: `test_a_running_applications_evidence_is_what_the_request_signs`; `test_app.c`: `test_a_failed_application_is_not_asked_for_evidence`; `sdk/go/appevidence_test.go`: `TestApplicationEvidenceWithTheClaim`, `TestApplicationEvidenceWithoutTheClaim`; `sdk/go/cmd/tfwctl/e2e_dice_test.go`: `TestE2EAttestCertCarriesTheApplicationsEvidence` |
-| OTA slots the images use | done | `TFW_APP_OTA_*` in `include/tfw/app.h`; checked by `descriptor_ok` in `src/core/app_runner.c` and at compile time by `TFW_APP_STATIC_CHECK` in `include/tfw/app.h` | `test_app.c`: `test_more_update_slots_than_the_board_has_are_refused`, `test_the_slots_the_board_has_are_accepted` |
+| Evidence claims: 32 bytes in claim 273 of the alias certificate and `ATTEST_CSR`, the firmware hash without an application (claims layout version 3: the `app` layer, zeros without one) | done | `tfw_app_runner_evidence` in `src/core/app_runner.c`, called from `src/caps/attest.c` and `src/caps/alias_tmpl_v3.c`; `CLAIM_MEASUREMENTS` in `src/caps/uccs.c`; `src/caps/csr.c`; `ApplicationEvidence` in `sdk/go/appevidence.go`; vectors `TFWV_APPEV_WITH_UCCS` and `TFWV_APPEV_WITHOUT_UCCS` in `testdata/vectors.h` | `test_uccs.c`: `test_application_evidence_is_the_bytes_the_with_vector_pins`, `test_no_application_evidence_is_the_bytes_the_without_vector_pins`; `test_alias.c`: `test_a_running_applications_evidence_is_the_claim_every_page_carries`; `test_csr.c`: `test_a_running_applications_evidence_is_what_the_request_signs`; `test_app.c`: `test_a_failed_application_is_not_asked_for_evidence`; `sdk/go/appevidence_test.go`: `TestApplicationEvidenceWithTheClaim`, `TestApplicationEvidenceWithoutTheClaim`; `sdk/go/cmd/tfwctl/e2e_dice_test.go`: `TestE2EAttestCertCarriesTheApplicationsEvidence` |
+| OTA slots the images use | done | `TFW_APP_OTA_*` in `include/tfw/app.h`; checked by `descriptor_ok` in `src/core/app_runner.c` and at compile time by `TFW_APP_STATIC_CHECK` in `include/tfw/app.h`; the count, `OTA_SLOT_DEFS` in `mk/firmware.mk` | `test_app.c`: `test_more_update_slots_than_the_board_has_are_refused`, `test_the_slots_the_board_has_are_accepted`; `test_sys_store.c`: `test_an_application_on_a_store_image_keeps_its_update_slots`; `scripts/test_app_static_check.py`: `test_slots_the_board_has_compile`, `test_more_slots_than_the_board_has_is_a_compile_error` |
 | APP_INFO (0x06) reports the descriptor and the runner state | done | `tfw_app_cmd_info` in `src/core/app_runner.c`, in the table in `src/core/commands.def` when an application is linked | `test_app.c`: `test_app_info_reports_the_runner_and_the_descriptor`, `test_app_info_reports_a_refused_descriptor_as_written`, `test_app_info_takes_no_payload`; `test_app_example.c`: `test_app_info_reports_the_example`; `sdk/go/appinfo_test.go`: `TestAppInfoParsesTheExample`; `sdk/go/cmd/tfwctl/e2e_app_test.go`: `TestFirmwareAppReportsItsApplication` |
 | No application: no application logic, the image and wire as before | done | `src/core/app_runner_none.c`, selected by `APP_RUNNER_SRCS` in `mk/app.mk` | `test_app_none.c`: `test_the_empty_runner_stays_idle`, `test_app_info_is_unknown_without_an_application`; `sdk/go/cmd/tfwctl/e2e_app_test.go`: `TestFirmwareAppIsAnUnknownCommandWithoutAnApplication` |
 | APP_CMD (0x07): the application's sub-ops, the three refusals, `APP_COMMANDS` in app.mk | done | `tfw_app_cmd_command` in `src/core/app_runner.c`, in the table in `src/core/commands.def`; the stand-in `tfw_app_command` in `src/core/app_cmd_none.c`, linked unless `APP_COMMANDS := yes` (`APP_CMD_SRCS` in `mk/app.mk`, which refuses any other value); the example's sub-op `0x00` in `test/app/example/example.c`; the host side `Device.AppCommand` in `sdk/go/commands.go` and `tfwctl app-cmd` | `test_app_cmd.c`: `test_a_running_application_gets_the_op_and_args_and_answers`, `test_the_hooks_refusal_is_the_answer`, `test_an_empty_request_is_bad_argc_and_calls_nothing`, `test_the_largest_request_is_admitted`, `test_an_application_not_started_is_bad_state`, `test_an_application_whose_init_failed_is_bad_state`, `test_a_refused_descriptor_is_bad_state`, `test_a_stopped_application_is_bad_state`, `test_a_call_over_the_budget_counts_one_overrun`, `test_session_ok_follows_the_auth_gate`; `test_app_cmd_gate.c`: `test_a_running_application_gets_app_cmd_with_the_gate_closed`; `test_app_cmd_none.c`: `test_op_00_is_unsupported`, `test_op_ff_is_unsupported`, `test_an_empty_request_is_bad_argc`; `test_app_example.c`: `test_the_blink_count_answers_the_toggles_so_far`, `test_the_blink_count_refuses_a_trailing_byte`, `test_an_op_the_example_does_not_define_is_unsupported`, `test_the_blink_count_needs_a_running_heartbeat`; `test_app_none.c`: `test_app_cmd_is_unknown_without_an_application`; `scripts/test_app_mk.py`: `test_app_commands_other_than_yes_refused`, `test_app_commands_yes_accepted`, `test_commands_turned_on_relinks`, `test_commands_turned_off_relinks`; `sdk/go/appcmd_test.go`: `TestAppCommandSendsTheOpThenTheArgs`, `TestAppCommandReturnsTheDeviceRefusals`; `sdk/go/cmd/tfwctl/main_test.go`: `TestAppCmdSendsTheFrameItNames` |
 | APP_CMD is serial only, not on the Ethernet allow-list | done | `tfw_link_admits()` in `src/proto/link_eth.c` leaves `TFW_CMD_APP_CMD` off the list; `tfw_link_admits()` in `src/proto/link_serial.c` admits every command | `test_link_eth.c`: `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else` (asserts `tfw_link_admits(TFW_CMD_APP_CMD)` is 0), `test_serial_admits_every_command` |
-| Inherits the TCB, attestation, OTA and boot and re-implements none: public headers only, no `-Isrc` (invariant 6) | done | `-Iinclude -I$(HAL_DIR) -I$(BOARD_DIR)` in `APP_FW_CFLAGS`, `mk/firmware.mk` | `make app-header-check` and `make app-header-check-selftest` (`mk/app.mk`) |
+| Inherits the TCB, attestation, OTA and boot and re-implements none: public headers only, no `-Isrc` (invariant 6) | done | `-Iinclude -I$(APP_HAL_DIR) -I$(BOARD_DIR)` in `APP_FW_CFLAGS`, `mk/firmware.mk`; `APP_HAL_DIR` holds `hal_types.h` alone | `make app-header-check` and `make app-header-check-selftest` (`mk/app.mk`) |
 | Onboarding by device profile | moved | to the SPEC row `device-onboarding`; this row keeps its device side, `profile` in the descriptor (`include/tfw/app.h`) reported by APP_INFO (`tfw_app_cmd_info`), which the APP_INFO row above proves | `test_app.c`: `test_app_info_reports_the_runner_and_the_descriptor`; `sdk/go/appinfo_test.go`: `TestAppInfoParsesTheExample` |
 | One application per image, no dynamic loading | done | one `APP_DIR` in `mk/app.mk`; strong hook symbols, no weak default (`include/tfw/app.h`) | `make app-link-check` (`mk/app.mk`): the example linked beside `test/mock/app_mock.c` must fail on a multiple definition of a `tfw_app_` hook; `test_app_example.c` links exactly one application (the mock filtered out) |
-| The runner is the only caller of a hook (invariant 1) | done | outside `src/core/app_runner.c`, `src/` names only `tfw_app_runner_*`, `tfw_app_config_*` and `tfw_app_cmd_info` | `make app-link-check` fails on a hook named in any other file of `src/`; `make app-link-check-selftest` plants a call in `main.c` and sees it named; `test_app.c`: `test_a_stopped_application_is_not_run_or_stopped_again` proves the order |
+| The runner is the only caller of a hook (invariant 1) | done | no other file of `src/` names a hook; the stand-in `src/core/app_cmd_none.c` defines `tfw_app_command` and calls none | `make app-link-check` fails on a hook named in any other file of `src/`; `make app-link-check-selftest` plants a call in `main.c` and sees it named; `test_app.c`: `test_a_stopped_application_is_not_run_or_stopped_again` proves the order |
 | Builds against a released SDK version | done | the interface first released in `v0.4.0-alpha` (`CHANGELOG.md`); `abi` checked at boot | `make app-sdk-check` (`mk/app.mk`), the example and the example of the last release (`test/app/release-<tag>/`) built from outside the tree and run on tfwsim, in `make integration-test-host` (`IT_GATES` in `mk/stages.mk`); `test_app.c`: `test_a_newer_abi_is_refused` |
 | Board-independent: board as data at build time, any board the framework supports | done | `make firmware APP_DIR=<path> BOARD=<b>` (`APP_FW_OBJS` and `APP_FW_CFLAGS` in `mk/firmware.mk`) on AVR and Cortex-M; on an ESP32 board `make esp32-build APP_DIR=<path>` hands ESP-IDF the application's sources and flags (`ESP_APP_SRCS` and `ESP_APP_CFLAGS` in `mk/arch/esp32-targets.mk`), an object library of its own in `mk/arch/esp32/main/CMakeLists.txt` | `make app-firmware-check` (`mk/app.mk`), which fails unless the image holds one of the application's symbols, in the `build` stage for `BOARD=atmega2560` and `BOARD=mps2-an505` (`mk/stages.mk`), and for `BOARD=esp32p4-poe` by the `esp32-build` rule (`ESP_APP_EXAMPLE` in `mk/arch/esp32-targets.mk`) in CI's ESP32 Build job; `BOARD=esp32-qemu`: `make esp32-qemu-test` builds the example's esp32c3 image and boots it once, `wirecheck -app-name heartbeat` requiring APP_INFO to name it running (`test/integration/esp32/qemu_test.py`); `make app-header-check` against every board |
 | The same firmware, application, board and tier give the same image | done | `$(APP_PREFIX_MAP)` in `APP_FW_CFLAGS` and `-frandom-seed` on each application object, `mk/firmware.mk` | `make reproducible-check APP_DIR=test/app/example BOARD=atmega2560` (`mk/firmware.mk`, through `scripts/repro_build.py --app-dir`), in the `build` stage (`mk/stages.mk`), beside the one without `APP_DIR`; `scripts/test_repro_build.py`: `test_an_application_in_the_tree_is_the_committed_one_in_each_copy`, `test_an_application_outside_the_tree_is_one_directory_for_both` |
+
+### The HAL path and the slot count
+
+- **No HAL directory is on an application's path** (invariant 6). Each HAL
+  directory has an `app/` directory whose one file, `hal_types.h`, includes
+  the architecture's. `APP_FW_CFLAGS` (`mk/firmware.mk`) and the ESP32 flags
+  (`mk/arch/esp32-targets.mk`, `mk/arch/esp32/main/CMakeLists.txt`) name
+  `src/hal/<arch>/app`, and the host's (`mk/host.mk`) name `test/mock/app`.
+  A header added to an `app/` directory becomes reachable by an application,
+  and `make app-header-check` refuses it.
+- **Two slots where two are built** (the check of `ota_slots`).
+  `mk/firmware.mk` gives the firmware and the application `TFW_OTA_SLOTS=2`
+  with `BOOT_AB=1`: the ATmega2560, and an MPS2 board built with it. No
+  profile of such a board repeats it; an ESP32 board, whose slots are
+  ESP-IDF's, sets it in its `board_profile.h`.
 
 ### What is not in this row
 

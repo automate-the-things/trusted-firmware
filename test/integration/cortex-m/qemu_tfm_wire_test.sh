@@ -4,7 +4,7 @@
 #
 # The tfwctl wire suite against our firmware as TF-M's non-secure image on
 # QEMU mps2-an521 (#608 slice 9e), run by `make integration-test-tfm-wire`
-# (mk/arch/cortex-m-targets.mk).
+# (mk/arch/cortex-m-targets.mk), then go-xkms's enrolment of it (slice 9g).
 #
 #   qemu_tfm_wire_test.sh <bl2.axf> <tfm_s_signed.bin>[@ADDR] <tfw_ns_signed.bin>@ADDR
 #
@@ -21,8 +21,10 @@
 # That key is the one the partition derives from src/tz/tfm/dice_inputs_dev.c,
 # read from the header `make tfm-smoke-expected` writes on the host (slice
 # 9a; TFM_WIRE_EXPECTED, default build/host/tfm_smoke/tfw_dice_smoke_expected.h),
-# so every row that verifies a signature verifies it against a key the host
-# computed, not one the guest reported.
+# so the evidence frame and the certificate are verified against a key the host
+# computed, not one the guest reported. The certification request is signed by
+# the certificate's subject, the per-boot alias key, over a digest the host
+# computed with that key in it (slice 9g).
 #
 # The rows this image serves, the identity commands answered by the DICE
 # partition through our non-secure client (src/tz/dice_client_psa.c):
@@ -42,7 +44,10 @@
 #   AttestCSRSignatureIsOverTheNonce and
 #   AttestCSRRefusesBWithNoCertificateMintedForIt: ATTEST_CSR, with CRI_DIGEST
 #   the digest of the CertificationRequestInfo for b = 00 01 .. 1f, which the
-#   same header carries.
+#   same header carries;
+#   TestTFMWire/enrol (xkms/e2e/tfm_wire_test.go, hw-test's HW_TFM=1): go-xkms
+#   enrols the image through device-attest-01 under DEVICEID, with APP_REFERENCE
+#   the development inputs' firmware hash, both from the same header.
 #
 # Left out by name, each with its reason:
 #
@@ -54,6 +59,7 @@
 #   ElementWithoutTheCapsBitIsRefusedAsUnsupported, BlankElementRefusesToAttest
 #   and AttestRefusedUnprovisioned: the soft and element tiers' refusals,
 #   which a partition that issues certificates cannot show.
+#   TestTFMWire/wire: the ATTEST_CERT and ATTEST_CSR rows above check more.
 #   Every other row (pins, timers, EEPROM, buses, OTA, the operator session,
 #   the application, the reset and fault cycles): this slice's scope is the
 #   identity commands; those rows run on the soft image (qemu_wire_test.sh).
@@ -104,15 +110,24 @@ deviceid=$(sed -n 's/.*DEVICEID_PUB {\(.*\)}.*/\1/p' "$expected" | sed 's/0x//g;
 # for b = 00 01 .. 1f, which the same header carries, as hex.
 cri=$(sed -n 's/.*CRI_DIGEST {\(.*\)}.*/\1/p' "$expected" | sed 's/0x//g; s/[ ,]//g')
 [ ${#cri} -eq 64 ] || die "$expected holds no 32-byte CertificationRequestInfo digest"
+# APP_REFERENCE: the firmware hash, which claim 273 carries for this image. It
+# is the last 32 bytes of the header's 65-byte evidence frame head (version,
+# challenge, UEID, firmware hash).
+head=$(sed -n 's/.*ATTEST_HEAD {\(.*\)}.*/\1/p' "$expected" | sed 's/0x//g; s/[ ,]//g')
+[ ${#head} -eq 130 ] || die "$expected holds no 65-byte evidence frame head"
+appref=${head:66}
 
 caps='Caps|CapsNamesAttestCSROnADeviceThatOffersIt'
 attest='AttestEvidenceFrame|EvidenceFrameRejectsTamperingAndOtherKeys|EvidenceAndCertificateShareOneKey'
 cert='AttestCertIsDICEEvidenceBoundToTheCallersNonce|AttestCertSignatureVerifiesUnderTheDeviceIDKey|AttestCertSignatureRejectsTamperingAndOtherKeys|AttestCertDiffersWithTheNonce'
 csr='AttestCSRPrintsTheSignatureAsHex|AttestCSRSignatureVerifiesOverTheKnownDigest|AttestCSRSignatureIsOverTheNonce|AttestCSRRefusesBWithNoCertificateMintedForIt'
 rows="^TestFirmware($caps|$attest|$cert|$csr)\$"
+enrol='^TestTFMWire$/^enrol$'
 echo "qemu_tfm_wire_test: runs $rows"
+echo "qemu_tfm_wire_test: enrols with $enrol"
 echo "qemu_tfm_wire_test: DEVICEID $deviceid (from $expected)"
 echo "qemu_tfm_wire_test: CRI_DIGEST $cri (from $expected)"
+echo "qemu_tfm_wire_test: APP_REFERENCE $appref (from $expected)"
 
 # The sockets in a short directory of their own (a Unix socket's path is
 # limited to about a hundred bytes); the logs beside the non-secure image.
@@ -146,9 +161,11 @@ pty=$(python3 -I "$here/qmp_pty.py" "$qmp" serial0 10) ||
 [ -e "$pty" ] || die "$board tfm: QMP named $pty, which does not exist"
 echo "qemu_tfm_wire_test: $board tfm: QEMU $pid, serial0 on $pty, QMP at $qmp"
 
+# make expands a variable given on its command line, so each $ is doubled.
 "$make" --no-print-directory hw-test BOARD="$board" PORT="$pty" HW_RESET="qmp:$qmp" \
-    DEVICEID="$deviceid" CRI_DIGEST="$cri" HW_TEST_RUN="$rows" ||
-    die "$board tfm: the wire suite failed (QEMU's log: $log)"
+    DEVICEID="$deviceid" CRI_DIGEST="$cri" HW_TEST_RUN="$rows" \
+    HW_TFM=1 APP_REFERENCE="$appref" HW_TFM_RUN="${enrol//\$/\$\$}" ||
+    die "$board tfm: the wire suite or the enrolment failed (QEMU's log: $log)"
 kill -0 "$pid" 2>/dev/null || die "$board tfm: QEMU exited during the run (its log: $log)"
 stop
 echo "qemu_tfm_wire_test: $board tfm row: green"

@@ -187,7 +187,7 @@ with no local anchor it refuses the version-2 claims set
 | Variable | Meaning |
 |---|---|
 | `DEVICE` | required. The board. Its form picks the transport: a `host:port` is TCP, the address this host listens on; anything else is a serial port |
-| `DEVICEID` | the 64-byte X‖Y DeviceID key, in hex. Required with the in-process server; with `ACME_DIRECTORY`, required for a version-2 device (the local anchor, above) and optional for version 1 |
+| `DEVICEID` | the 64-byte X‖Y DeviceID key, in hex: 128 digits, without the `04` prefix of an uncompressed point. Any other value is refused before the run. Required with the in-process server; with `ACME_DIRECTORY`, required for a version-2 device (the local anchor, above) and optional for version 1 |
 | `APP_REFERENCE` | the in-process server only. The approved image's 32-byte application reference, in hex: `app_evidence` from `tfwctl -json <port> attest-cert <nonce>` (above). Passed as `TFW_HW_APP_REFERENCE`; missing or not 32 bytes fails the run |
 | `ACME_DIRECTORY` | an external ACME directory URL. Unset, the in-process server |
 | `ACME_ROOTS` | a PEM file of the roots the directory's TLS chains to |
@@ -205,6 +205,25 @@ run. None of these is a skip.
 
 Take the control plane's address and the board's addresses from the bench,
 never from this tree. `make releasability` refuses them.
+
+## A TF-M board
+
+`make hw-test HW_TFM=1` enrols a board that runs our firmware as TF-M's
+non-secure image, and takes `DEVICEID` and `APP_REFERENCE` as above. It
+refuses to start without either. The wire rows that image answers run first:
+the capability and identity rows, and with `CRI_DIGEST=<hex>` the two that
+check the request's signature over that digest. `HW_TEST_RUN` names others
+([which rows run on a board](testing.md#which-rows-run-on-a-board)).
+
+There the DeviceID key signs the
+alias certificate and the evidence, and the certificate's subject is another
+key, the per-boot alias key. go-xkms admits a raw DeviceID key only for a
+certificate that carries it, so the harness registers a certificate for the key
+instead: it checks that `DEVICEID` signed the board's alias certificate, then
+issues the DeviceID certificate under a root made for the run, as a
+provisioning CA would. A board of another key is refused
+(`xkms/e2e/endorsed_enroll_test.go`, which also runs the flow without a board).
+`make hw-enroll` does not do this and does not enrol a TF-M board.
 
 ## The run record
 

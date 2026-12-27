@@ -1,6 +1,6 @@
 # DICE attestation — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 ## Ownership boundary
@@ -305,7 +305,8 @@ point, OID `1.3.101.112`) and an Ed25519 signature (64 bytes raw, not an
 ASN.1 `SEQUENCE` of two integers) cannot be expressed inside that template
 without a different certificate profile, and this repo does not own DICE
 ASN.1 profiles (see "Ownership boundary" above). A `CRYPTO=soft` or `CRYPTO=none` image
-compiles `ATTEST_CERT` out and answers `TFW_ERR_UNKNOWN_CMD`. A `CRYPTO=auto`
+compiles `ATTEST_CERT` out and answers `TFW_ERR_UNKNOWN_CMD`; the one
+exception is the emulated `mps2-an505`'s soft image (#283). A `CRYPTO=auto`
 image carries it; with no element its soft fallback certifies its P-256
 DeviceID, or answers `TFW_ERR_NOT_PROVISIONED` when tfw-boot handed off no
 DeviceID seed. A build that carries the command under a provider with no public
@@ -443,8 +444,8 @@ image on that bus finds the element and rightly takes the element's path
 (one more element HMAC at init, and an ATTEST that signs).
 
 The bridge row (`boot-bridge-run`) is `CRYPTO=soft` as well. Its test,
-`TestOTAStageThroughTfwBoot`, checks the stager through tfw-boot. On an element
-tier, OTA_ACTIVATE takes the operator session gate (`tfw_auth_gate()`, called
+`TestOTAStageThroughTfwBoot`, checks the stager through tfw-boot. On an image
+that links the operator session, OTA_ACTIVATE takes the operator session gate (`tfw_auth_gate()`, called
 by the handler itself). There is no list of gated commands. The harness bakes
 no operator key, so no session could be opened there, and the gate stays.
 

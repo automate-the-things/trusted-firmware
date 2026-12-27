@@ -7,14 +7,83 @@
  * protocol_id 17:10, token 27:18), the protocol and message identifiers, each
  * command's parameter words and the status codes. None is computed from the
  * code under test.
+ *
+ * And the console's clock request (console_pins.c) as the System Manager's
+ * side of the board's channel sees it, over the register model's MU and shared
+ * memory. The board's ids are the published ones: trusted-imx95,
+ * system-manager/m7-scmi.txt at 0eb77123 (agent 0, clock 146
+ * DEV_SM_CLK_LPUART7, logical machine 2, power domain 17 DEV_SM_PD_M7).
  */
+#include <stdint.h>
 #include <string.h>
 
 #include "unity.h"
+#include "imx95_model.h"
+#include "console_pins.h"
 #include "scmi.h"
+#include "tfw/config.h"
 
-void setUp(void) {}
-void tearDown(void) {}
+static uint32_t asked;            /* the requests the platform saw */
+static uint32_t request[2][5];    /* each one's length, header and three words */
+static uint32_t answer_status[2]; /* the status each gets */
+static uint32_t answer_version;   /* PROTOCOL_VERSION's answer */
+static uint32_t answer_len;       /* PROTOCOL_VERSION's answer, header included */
+
+/* CRC-32 (IEEE 802.3) bit by bit: the channel's check=crc32, written here
+ * and not taken from scmi_mu.c. */
+static uint32_t crc32_words(const uint32_t *w, uint32_t bytes)
+{
+    uint32_t crc = 0xFFFFFFFFu;
+    uint32_t i, b;
+
+    for (i = 0u; i < bytes; i++) {
+        crc ^= (w[i / 4u] >> (8u * (i % 4u))) & 0xFFu;
+        for (b = 0u; b < 8u; b++) {
+            crc = (crc >> 1) ^ ((crc & 1u) != 0u ? 0xEDB88320u : 0u);
+        }
+    }
+    return ~crc;
+}
+
+/* The System Manager: PROTOCOL_VERSION first, then whatever follows it. */
+static void platform(struct tfw_imx95_model *mm)
+{
+    uint32_t k = asked < 2u ? asked : 1u;
+    uint32_t i;
+
+    for (i = 0u; i < 5u; i++) {
+        request[k][i] = mm->scmi.shm[5u + i];
+    }
+    asked++;
+    mm->scmi.shm[7] = answer_status[k];
+    mm->scmi.shm[8] = answer_version;
+    mm->scmi.shm[5] = k == 0u ? answer_len : 8u;
+    mm->scmi.shm[3] = crc32_words(&mm->scmi.shm[6], mm->scmi.shm[5]);
+    mm->scmi.shm[1] = 0x1u;                       /* free */
+}
+
+void setUp(void)
+{
+    struct tfw_imx95_model *m;
+
+    tfw_imx95_model_reset();
+    m = tfw_imx95_model_get();
+    m->scmi.mu_base   = 0x44610000u;   /* MU5_MUA, agent 0's channel */
+    m->scmi.shm_base  = 0x44611000u;   /* its doorbell 0 area */
+    m->scmi.shm_words = 32u;
+    m->scmi.shm[1]    = 0x1u;
+    m->scmi.platform  = platform;
+    asked = 0u;
+    memset(request, 0, sizeof request);
+    answer_status[0] = answer_status[1] = 0u;
+    answer_version = 0x00030000u;
+    answer_len     = 12u;
+}
+
+void tearDown(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0u, tfw_imx95_model_get()->unmodelled);
+}
 
 static struct tfw_scmi_msg cmd, rsp;
 
@@ -535,6 +604,61 @@ static void test_pinctrl_settings_configure_refuses_a_third_config_untouched(voi
     TEST_ASSERT_EQUAL_HEX8(0x00u, cmd.payload[8]);   /* attributes: no configs */
 }
 
+/* The board's ids, as the published file gives them. */
+static void test_the_boards_ids_are_the_published_ones(void)
+{
+    TEST_ASSERT_EQUAL_UINT32(0u, TFW_IMX95_SCMI_AGENT);
+    TEST_ASSERT_EQUAL_UINT32(146u, TFW_IMX95_SCMI_LPUART7_CLOCK);
+    TEST_ASSERT_EQUAL_UINT32(2u, TFW_IMX95_SCMI_LM);
+    TEST_ASSERT_EQUAL_UINT32(17u, TFW_IMX95_SCMI_M7_POWER);
+}
+
+/* The clock protocol's version is asked, then clock 146 is enabled, on the
+ * channel setUp gives the platform; the token (bits 27:18) is the channel's. */
+static void test_the_console_clock_request_enables_clock_146(void)
+{
+    TEST_ASSERT_EQUAL_INT32(0, tfw_imx95_console_clock());
+    TEST_ASSERT_EQUAL_UINT32(2u, asked);
+    TEST_ASSERT_EQUAL_UINT32(4u, request[0][0]);                    /* no parameters */
+    TEST_ASSERT_EQUAL_HEX32(0x00005000u, request[0][1] & 0x3FFFFu); /* 0x14, message 0 */
+    TEST_ASSERT_EQUAL_UINT32(4u + 12u, request[1][0]);
+    TEST_ASSERT_EQUAL_HEX32(0x00005007u, request[1][1] & 0x3FFFFu); /* 0x14, message 7 */
+    TEST_ASSERT_EQUAL_UINT32(146u, request[1][2]);
+    TEST_ASSERT_EQUAL_HEX32(1u, request[1][3]);                     /* enable */
+    TEST_ASSERT_EQUAL_HEX32(0u, request[1][4]);                     /* extended_config_val */
+}
+
+/* The layout is the answered version's: before 3.0, two words. */
+static void test_the_console_clock_request_follows_the_answered_version(void)
+{
+    answer_version = 0x00020000u;
+    TEST_ASSERT_EQUAL_INT32(0, tfw_imx95_console_clock());
+    TEST_ASSERT_EQUAL_UINT32(2u, asked);
+    TEST_ASSERT_EQUAL_UINT32(4u + 8u, request[1][0]);
+    TEST_ASSERT_EQUAL_UINT32(146u, request[1][2]);
+    TEST_ASSERT_EQUAL_HEX32(1u, request[1][3]);
+}
+
+/* No version, no request: its layout would be a guess. */
+static void test_the_console_clock_is_not_asked_for_without_a_version(void)
+{
+    answer_status[0] = 0xFFFFFFFFu;                                 /* NOT_SUPPORTED */
+    TEST_ASSERT_EQUAL_INT32(-1, tfw_imx95_console_clock());
+    TEST_ASSERT_EQUAL_UINT32(1u, asked);
+
+    setUp();
+    answer_len = 8u;                                                /* a status alone */
+    TEST_ASSERT_EQUAL_INT32(4, tfw_imx95_console_clock());          /* TFW_SCMI_E_SHORT */
+    TEST_ASSERT_EQUAL_UINT32(1u, asked);
+}
+
+static void test_a_refused_console_clock_comes_back(void)
+{
+    answer_status[1] = 0xFFFFFFFDu;                                 /* DENIED */
+    TEST_ASSERT_EQUAL_INT32(-3, tfw_imx95_console_clock());
+    TEST_ASSERT_EQUAL_UINT32(2u, asked);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -575,5 +699,10 @@ int main(void)
     RUN_TEST(test_clock_config_set_reads_only_the_major_version);
     RUN_TEST(test_pinctrl_settings_configure_fills_the_payload_with_two_configs);
     RUN_TEST(test_pinctrl_settings_configure_refuses_a_third_config_untouched);
+    RUN_TEST(test_the_boards_ids_are_the_published_ones);
+    RUN_TEST(test_the_console_clock_request_enables_clock_146);
+    RUN_TEST(test_the_console_clock_request_follows_the_answered_version);
+    RUN_TEST(test_the_console_clock_is_not_asked_for_without_a_version);
+    RUN_TEST(test_a_refused_console_clock_comes_back);
     return UNITY_END();
 }

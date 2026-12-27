@@ -45,6 +45,7 @@ static uint8_t  resp[64];
 static unsigned ran;
 static unsigned ok_runs;
 static unsigned refused_runs;
+static uint8_t  spi_on;                    /* SPI has been switched on */
 
 static uint32_t rnd(void)
 {
@@ -132,8 +133,13 @@ static const char *check(uint8_t cmd, const uint8_t *p, unsigned n, tfw_status_t
     if (cmd != TFW_CMD_I2C_CONFIG && tfw_mock_last_i2c_hz() != 0xFFFFFFFFuL) {
         return "a command that is not I2C_CONFIG reached tfw_hal_i2c_init";
     }
-    if (cmd != TFW_CMD_SPI_CONFIG && tfw_mock_last_spi_mode() != 0xFFu) {
-        return "a command that is not SPI_CONFIG reached tfw_hal_spi_init";
+    if (tfw_mock_last_spi_mode() != 0xFFu) {
+        /* The first transfer switches SPI on; after it only SPI_CONFIG
+         * reaches the init. */
+        if (cmd != TFW_CMD_SPI_CONFIG && (cmd != TFW_CMD_SPI_XFER || !taken || spi_on)) {
+            return "a command that is not SPI_CONFIG reached tfw_hal_spi_init";
+        }
+        spi_on = 1u;
     }
     if (!taken) {
         if (cmd == TFW_CMD_I2C_XFER && st != TFW_ERR_NACK && addr != 0xFFu) {

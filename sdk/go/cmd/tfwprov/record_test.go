@@ -305,6 +305,28 @@ func TestCommitRecordedLeavesTheRecordWhenTheCommitFails(t *testing.T) {
 	}
 }
 
+// The interrupted run's point never reaches the record: the run that locks the
+// data zone joins its own.
+func TestCommitRecordedAfterAnInterruptedCommitRecordsTheSecondPoint(t *testing.T) {
+	path := bakedRecord(t)
+	before := readFile(t, path)
+	e := &element{refuseCmd: tfw.CmdProvSeedUDS, refuseNth: 1, refuseStatus: tfw.StatusErrBusy,
+		genkeys: [][]byte{mustHex(t, p256DoubleHex), mustHex(t, p256GeneratorHex)}}
+	dev := startElement(t, e)
+	if err := commitRecorded(context.Background(), dev, testTemplate(), &tfw.ElementInfo{}, path); !errors.Is(err, tfw.StatusErrBusy) {
+		t.Fatalf("the interrupted commit: err = %v, want the seed's status", err)
+	}
+	if got := readFile(t, path); got != before {
+		t.Fatalf("the interrupted commit changed the record to\n%s", got)
+	}
+	if err := commitRecorded(context.Background(), dev, testTemplate(), &tfw.ElementInfo{ConfigLocked: true}, path); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, path); got != goldenRecord {
+		t.Fatalf("record after the second commit =\n%s\nwant the second point:\n%s", got, goldenRecord)
+	}
+}
+
 func TestCommitRecordedRefusesAnOffCurvePointAfterTheCommit(t *testing.T) {
 	path := recordPath(t)
 	if err := recordSerial(path, testSerial(t, testSerialHex)); err != nil {

@@ -55,9 +55,10 @@ const (
 	// envConnectWait is how long to wait for a board over Ethernet to
 	// connect (Go duration). Unset, defaultConnectWait.
 	envConnectWait = "TFW_HW_CONNECT_WAIT"
-	// envDeviceID is the board's DeviceID public key as tfwprov --commit
-	// printed it (hex X||Y). The in-process server's registry holds it; a
-	// control plane holds its own and does not read this.
+	// envDeviceID is the board's DeviceID public key (hex X||Y): the one
+	// tfwprov --commit printed, or a TF-M board's from its provisioning
+	// record. The in-process server's registry holds it; a control plane
+	// holds its own and does not read this.
 	envDeviceID = "TFW_HW_DEVICEID"
 	// envACMEDirectory is an external ACME directory URL: the
 	// go-trusted-platform test control plane. Unset, the in-process server.
@@ -97,6 +98,12 @@ type enrollTarget struct {
 	// chain on from its first attestation; nil for a soft root whose key is
 	// read on first use.
 	pinned func(t *testing.T) *ecdsa.PublicKey
+	// endorsed is set when the alias certificate is for another key than
+	// the DeviceID key that signs it: a TF-M board's per-boot alias key. The
+	// raw-key path demands one key for both, so the registry and the adapter
+	// anchor on a DeviceID certificate for the pinned key instead
+	// (newEndorsedElement).
+	endorsed bool
 	// appReference is the approved image's application reference the
 	// registry records, from a separate factory boot or the operator's
 	// record: never from the enrolment connection.
@@ -229,6 +236,34 @@ func (tg enrollTarget) pin(t *testing.T) *ecdsa.PublicKey {
 		return nil
 	}
 	return tg.pinned(t)
+}
+
+// element is the target's device, opened, with the adapter anchored on what
+// provisioning knows of it.
+func (tg enrollTarget) element(t *testing.T) *diceElement {
+	t.Helper()
+	device, network := tg.open(t), tg.transport == "tcp"
+	if tg.endorsed {
+		return newEndorsedElement(t, device, network, tg.permitted, tg.pin(t))
+	}
+	return newDiceElementOver(t, device, network, tg.permitted, tg.pin(t))
+}
+
+// registration is the registry's record of the element's device, the roots it
+// anchors in, and the words the run record says it with.
+func (tg enrollTarget) registration(t *testing.T, element *diceElement, reference []byte) (deviceRegistry, []*x509.Certificate, string) {
+	t.Helper()
+	if e := element.endorsed; e != nil {
+		return e.record(element.identity, reference), []*x509.Certificate{e.root}, "DeviceID certificate for the provisioned DeviceID"
+	}
+	how := "provisioned DeviceID"
+	if tg.permitted.NotSecure {
+		how = "soft root: notSecure permitted, DeviceID read from the device"
+		if os.Getenv(envDeviceID) != "" {
+			how = "soft root: notSecure permitted, provisioned DeviceID"
+		}
+	}
+	return provisioningRecord(t, element.identity, tg.deviceID(t, element), reference), nil, how
 }
 
 // reference is the approved image's application reference the registry
@@ -372,13 +407,16 @@ func listeningLine(addr net.Addr) string {
 	return fmt.Sprintf("hw-enroll listening on %s", addr)
 }
 
+// operatorDeviceID is the board's DeviceID key from its provisioning record
+// (envDeviceID).
 func operatorDeviceID(t *testing.T, _ *diceElement) *ecdsa.PublicKey {
 	t.Helper()
 	s := os.Getenv(envDeviceID)
 	if s == "" {
-		t.Fatalf("the in-process ACME server needs the board's provisioned DeviceID key: set %s to "+
-			"the hex X||Y tfwprov --commit printed, set %s=1 for a soft root with none, or name a "+
-			"control plane with %s", envDeviceID, envSoftRoot, envACMEDirectory)
+		t.Fatalf("the run needs the board's provisioned DeviceID key: set %s to its hex X||Y, as "+
+			"tfwprov --commit printed it or as a TF-M board's provisioning record holds it. make "+
+			"hw-enroll also takes %s=1 for a soft root with none, or a control plane named with %s",
+			envDeviceID, envSoftRoot, envACMEDirectory)
 	}
 	return parseDeviceID(t, s)
 }
@@ -503,15 +541,8 @@ func newRunEnrollment(t *testing.T, target enrollTarget, element *diceElement) *
 
 	reference, err := target.reference(t)
 	require.NoError(t, err)
-	record := provisioningRecord(t, element.identity, target.deviceID(t, element), reference)
-	local := newDiceEnrollment(t, record, target.permitted)
-	how := "provisioned DeviceID"
-	if target.permitted.NotSecure {
-		how = "soft root: notSecure permitted, DeviceID read from the device"
-		if os.Getenv(envDeviceID) != "" {
-			how = "soft root: notSecure permitted, provisioned DeviceID"
-		}
-	}
+	record, roots, how := target.registration(t, element, reference)
+	local := newDiceEnrollment(t, record, target.permitted, roots...)
 	return &enrollment{
 		client: local.client,
 		verdict: func(t *testing.T) string {
@@ -554,7 +585,7 @@ type runRecord struct {
 // TestSoftRootEnrollsThroughDeviceAttest01 and checks what it was issued.
 func enrollOnce(t *testing.T, target enrollTarget) *runRecord {
 	t.Helper()
-	element := newDiceElementOver(t, target.open(t), target.transport == "tcp", target.permitted, target.pin(t))
+	element := target.element(t)
 	acme := newRunEnrollment(t, target, element)
 
 	cert, err := deviceAttest(acme.client, element)

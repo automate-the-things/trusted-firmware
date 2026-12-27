@@ -40,6 +40,9 @@ static tfw_status_t adc_ref_fail;        /* tfw_hal_adc_set_ref's status; TFW_OK
 static tfw_status_t gpio_mode_fail;      /* the next tfw_hal_gpio_mode's status; TFW_OK = none */
 static uint8_t  adc_read_fails;          /* every conversion refused */
 static uint16_t tone_hz;
+static uint16_t tone_port;               /* the pin tfw_hal_tone_start was handed */
+static uint8_t  tone_bit;
+#define NO_BIT 0xFFu
 static tfw_status_t tone_stop_fail;      /* tfw_hal_tone_stop's status; TFW_OK = none */
 static uint32_t pulse_in_us;
 static uint16_t capture_us[32];
@@ -55,6 +58,7 @@ static tfw_status_t bus_fail;            /* every bus transfer's status; TFW_OK 
 static tfw_status_t bus_init_fail;       /* i2c_init/spi_init's status; TFW_OK = none */
 static tfw_status_t gpio_io_fail;        /* every gpio read/write's status; TFW_OK = none */
 static tfw_status_t pwm_fail;            /* every pwm write/stop's status; TFW_OK = none */
+static uint32_t pwm_calls;               /* pwm writes and stops since the reset */
 
 /* Pin and PWM state, kept per OPAQUE KEY and not in a register file.
  *
@@ -72,6 +76,7 @@ typedef struct {
     uint32_t line;   /* level driven onto an input by the test */
     uint32_t dir;    /* 1 = output */
     uint32_t latch;  /* output level, or the pull-up on an input */
+    uint32_t compare; /* what a compare unit puts out while it drives the pin */
 } mock_port_t;
 
 static uint32_t pin_mask(uint8_t bit) { return (uint32_t)1u << bit; }
@@ -86,6 +91,18 @@ typedef struct {
 static mock_port_t ports[MOCK_SLOTS];
 static mock_word_t pwm_ctl[MOCK_SLOTS];   /* connected bits, per control key */
 static mock_word_t pwm_duty[MOCK_SLOTS];  /* duty, per duty key */
+
+/* The pin a PWM channel drives, as the test named it. */
+typedef struct {
+    uint16_t ctl;
+    uint8_t  bit;
+    uint16_t port;
+    uint8_t  pin_bit;
+} mock_channel_t;
+
+#define MOCK_CHANNELS 8u
+static mock_channel_t channels[MOCK_CHANNELS];
+static uint8_t        channel_n;
 
 static void slot_overflow(void)
 {
@@ -147,6 +164,7 @@ void tfw_mock_reset(void)
     memset(ports, 0, sizeof ports);
     memset(pwm_ctl, 0, sizeof pwm_ctl);
     memset(pwm_duty, 0, sizeof pwm_duty);
+    channel_n = 0u;
     memset(eeprom, 0xFF, sizeof eeprom);   /* erased EEPROM reads as 0xFF */
     ee_written = 0u; ee_lo = ee_hi = 0u; ee_stuck = EE_NOT_STUCK;
     ee_read_fails = 0u; ee_write_fail = TFW_OK;
@@ -161,6 +179,7 @@ void tfw_mock_reset(void)
     bus_resp_n = 0u; last_i2c_addr = 0xFFu; ow_present = 0u; ow_reads = 0u;
     last_i2c_hz = 0xFFFFFFFFuL; last_spi_mode = last_spi_clkdiv = last_spi_lsb = 0xFFu;
     bus_fail = TFW_OK; bus_init_fail = TFW_OK; gpio_io_fail = TFW_OK; pwm_fail = TFW_OK;
+    pwm_calls = 0u;
 }
 
 void tfw_mock_set_bus_response(const uint8_t *b, uint8_t n)
@@ -182,6 +201,7 @@ void     tfw_mock_bus_fails(tfw_status_t st)     { bus_fail = st; }
 void     tfw_mock_bus_init_fails(tfw_status_t st) { bus_init_fail = st; }
 void     tfw_mock_gpio_io_fails(tfw_status_t st) { gpio_io_fail = st; }
 void     tfw_mock_pwm_fails(tfw_status_t st)     { pwm_fail = st; }
+uint32_t tfw_mock_pwm_calls(void)                { return pwm_calls; }
 
 uint8_t tfw_mock_pwm_duty(uint16_t duty_key)
 {
@@ -191,6 +211,36 @@ uint8_t tfw_mock_pwm_duty(uint16_t duty_key)
 uint8_t tfw_mock_pwm_connected(uint16_t ctl_key, uint8_t bit)
 {
     return (uint8_t)((word_find(pwm_ctl, ctl_key, 0u)->val & (uint8_t)(1u << bit)) != 0u);
+}
+
+void tfw_mock_pwm_pin(uint16_t ctl_key, uint8_t bit, uint16_t port, uint8_t pin_bit)
+{
+    if (channel_n == MOCK_CHANNELS) { slot_overflow(); }
+    channels[channel_n++] = (mock_channel_t){ ctl_key, bit, port, pin_bit };
+}
+
+void tfw_mock_compare_level(uint16_t port, uint8_t pin_bit, uint8_t level)
+{
+    mock_port_t *s = port_find(port, 1u);
+    uint32_t mask = pin_mask(pin_bit);
+
+    if (level) { s->compare |= mask; }
+    else       { s->compare = s->compare & ~mask; }
+}
+
+/* A connected PWM channel or a sounding tone drives the pin, not its latch. */
+static uint8_t compare_drives(uint16_t port, uint8_t pin_bit)
+{
+    uint8_t i;
+
+    if (tone_hz != 0u && tone_port == port && tone_bit == pin_bit) { return 1u; }
+    for (i = 0u; i < channel_n; i++) {
+        if (channels[i].port == port && channels[i].pin_bit == pin_bit
+            && tfw_mock_pwm_connected(channels[i].ctl, channels[i].bit)) {
+            return 1u;
+        }
+    }
+    return 0u;
 }
 
 uint16_t tfw_mock_tone_hz(void) { return tone_hz; }
@@ -237,6 +287,9 @@ uint8_t tfw_mock_pin_level(uint16_t port, uint8_t bit)
     const mock_port_t *s = port_find(port, 0u);
     uint32_t mask = pin_mask(bit);
 
+    if (compare_drives(port, bit)) {
+        return (uint8_t)((s->compare & mask) != 0u);
+    }
     /* An output pin's level is its latch; an input's is the line. */
     if (s->dir & mask) {
         return (uint8_t)((s->latch & mask) != 0u);
@@ -491,6 +544,7 @@ void tfw_hal_flash_read(uint32_t addr, uint8_t *buf, uint8_t len)
 
 tfw_status_t tfw_hal_pwm_write(const tfw_pwmref_t *p, uint8_t duty)
 {
+    pwm_calls++;
     if (pwm_fail != TFW_OK) { return pwm_fail; }
     word_find(pwm_ctl, p->ctl, 1u)->val |= (uint8_t)(1u << p->bit);
     word_find(pwm_duty, p->duty, 1u)->val = duty;
@@ -501,6 +555,7 @@ tfw_status_t tfw_hal_pwm_stop(const tfw_pwmref_t *p)
 {
     mock_word_t *w;
 
+    pwm_calls++;
     if (pwm_fail != TFW_OK) { return pwm_fail; }
     w = word_find(pwm_ctl, p->ctl, 1u);
     w->val = (uint8_t)(w->val & (uint8_t)~(1u << p->bit));
@@ -509,13 +564,15 @@ tfw_status_t tfw_hal_pwm_stop(const tfw_pwmref_t *p)
 
 tfw_status_t tfw_hal_tone_start(const tfw_pinref_t *p, uint16_t hz)
 {
-    (void)p;
     if (hz == 0u) { tone_hz = 0u; return TFW_OK; }
     /* The AVR implementation refuses below about 490 Hz at its prescaler; the
      * mock models that rather than accepting everything, so the range check is
      * exercised where it can be asserted. */
     if (hz < 490u) { return TFW_ERR_RANGE; }
-    tone_hz = hz;
+    tone_hz   = hz;
+    /* A suite may start a tone with no pin: it drives none. */
+    tone_port = p ? p->port : 0u;
+    tone_bit  = p ? p->bit : NO_BIT;
     return TFW_OK;
 }
 

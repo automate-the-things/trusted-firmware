@@ -3,17 +3,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-License-Identifier: commercial
 
-// The TF-M bench run (row #608 slice 9): on a board make tfm-flash wrote,
-// BL2, TF-M with the DICE partition, and the firmware in the non-secure
-// world, ATTEST, ATTEST_CERT and ATTEST_CSR are answered over the wire and
-// go-xkms accepts the enrolment. make hw-test BOARD=stm32h573i-dk PORT=...
-// HW_TFM=1 runs it; without TFW_HW_PORT it skips, so go test on a host
-// passes over it. The evidence is development evidence (plan Q6): BL2 runs
-// TF-M's test keys (Q8), so the relying party admits it as not secure.
+// The TF-M wire run (row #608 slices 9 and 9g): with BL2, TF-M with the DICE
+// partition, and the firmware in the non-secure world, ATTEST, ATTEST_CERT and
+// ATTEST_CSR are answered over the wire and go-xkms accepts the enrolment.
+// make hw-test BOARD=stm32h573i-dk PORT=... HW_TFM=1 DEVICEID=...
+// APP_REFERENCE=... runs it on a board make tfm-flash wrote, and make
+// integration-test-tfm-wire runs its enrol row on QEMU; without TFW_HW_PORT it
+// skips, so go test on a host passes over it. endorsed_enroll_test.go enrols
+// the same target on the host, with the partition's code and no QEMU. The
+// evidence is development evidence (plan Q6): BL2 runs TF-M's test keys (Q8),
+// so the relying party admits it as not secure.
 package e2e
 
 import (
 	"context"
+	"crypto/ecdsa"
 	"os"
 	"strings"
 	"testing"
@@ -32,7 +36,7 @@ const (
 )
 
 // tfmWireBoards are the boards with TF-M under the firmware (mk/go.mk HW_TFM_BOARDS).
-var tfmWireBoards = map[string]bool{"stm32h573i-dk": true}
+var tfmWireBoards = map[string]bool{"stm32h573i-dk": true, "mps2-an505": true}
 
 // tfmWirePermitted admits development evidence: test-key BL2, no DICE layer 0 in ROM.
 var tfmWirePermitted = dice.OperationalFlags{NotSecure: true}
@@ -49,15 +53,20 @@ func tfmWireOpen(t *testing.T, port string) (*tfw.Device, string) {
 	return openSerialBoard(t, port), "serial"
 }
 
-// tfmWireTarget is the TF-M board's enrolment target. Its application
-// reference is the approved image's, supplied apart from the board
-// (envAppReference), never read off the connection being enrolled.
+// tfmWireTarget is the TF-M board's enrolment target. The board sends its
+// alias certificate alone, for a per-boot alias key, signed by the DeviceID
+// key; that key is in no answer, so it comes from the operator (envDeviceID)
+// and the device is registered by a DeviceID certificate for it (endorsed).
+// The application reference is the approved image's, from the operator too
+// (envAppReference). Neither is ever read off the connection being enrolled.
 func tfmWireTarget(board, transport string, device *tfw.Device) enrollTarget {
 	return enrollTarget{
 		name:         board + "-tfm",
 		transport:    transport,
 		open:         func(*testing.T) *tfw.Device { return device },
-		deviceID:     deviceIDFromAttestation,
+		deviceID:     operatorDeviceID,
+		pinned:       func(t *testing.T) *ecdsa.PublicKey { return operatorDeviceID(t, nil) },
+		endorsed:     true,
 		appReference: operatorApplicationReference,
 		permitted:    tfmWirePermitted,
 	}

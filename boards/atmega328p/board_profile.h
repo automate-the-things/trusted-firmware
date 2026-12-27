@@ -237,10 +237,15 @@ _Static_assert(COM2A1_BIT == COM2A1, "COM2A1 bit position");
 /* The SPI pins' bit positions within port B. The HAL must set their direction
  * before the peripheral works, and it cannot ask the pin table for them:
  * the SPI lines are the hardware's, not logical pins a host names.
- * PB3 MOSI, PB5 SCK, PB2 SS -- pins 11, 13 and 10. */
+ * PB3 MOSI, PB5 SCK, PB2 SS. */
 #define TFW_SPI_BIT_MOSI 3u
 #define TFW_SPI_BIT_SCK  5u
 #define TFW_SPI_BIT_SS   2u
+
+/* The same three as a host names them: what SPI holds once it is in use. */
+#define TFW_SPI_PIN_MOSI 11u
+#define TFW_SPI_PIN_SCK  13u
+#define TFW_SPI_PIN_SS   10u
 
 /* The secure element: ATECC608C (MIKROE-6774 Click board) -- issue #7.
  *

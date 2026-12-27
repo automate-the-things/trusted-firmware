@@ -117,6 +117,10 @@ type diceElement struct {
 
 	backend  *avr.Backend
 	identity string
+	// endorsed is what the registry anchors the device on when its alias
+	// certificate is for another key than the DeviceID key that signs it
+	// (newEndorsedElement); nil for a device registered by its raw key.
+	endorsed *endorsement
 }
 
 // newDiceElementOn is the element on a device the caller opened: the
@@ -166,14 +170,22 @@ func TestEnrolmentAsksForTheCertificateAloneOnEveryTransport(t *testing.T) {
 
 func newDiceElementOver(t *testing.T, device *tfw.Device, network bool, permitted dice.OperationalFlags, deviceID *ecdsa.PublicKey) *diceElement {
 	t.Helper()
-	cfg := avr.DefaultConfig()
-	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
-	cfg.Attestation = enrolmentAttestation(network, permitted)
+	attestation := enrolmentAttestation(network, permitted)
 	if deviceID != nil {
 		spki, err := x509.MarshalPKIXPublicKey(deviceID)
 		require.NoError(t, err)
-		cfg.Attestation.DeviceIDKey = spki
+		attestation.DeviceIDKey = spki
 	}
+	return newDiceElementWith(t, device, attestation)
+}
+
+// newDiceElementWith is the element on a device under the attestation
+// configuration the caller anchored.
+func newDiceElementWith(t *testing.T, device *tfw.Device, attestation *avr.AttestationConfig) *diceElement {
+	t.Helper()
+	cfg := avr.DefaultConfig()
+	cfg.Logger = slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg.Attestation = attestation
 	backend, err := avr.NewBackend(context.Background(), cfg, device)
 	require.NoError(t, err)
 
@@ -318,11 +330,14 @@ type diceEnrollment struct {
 // newDiceEnrollment serves device-attest-01 with "dice" evidence anchored in
 // devices. RequireDeviceSignedLeaf is the AVR profile the xkmsd configuration
 // sets: the alias certificate's issuer is the element's own DeviceID key.
-func newDiceEnrollment(t *testing.T, devices deviceattest01.DeviceResolver, permitted dice.OperationalFlags) *diceEnrollment {
+// roots are the provisioning CAs a record's DeviceID certificate must anchor
+// in; a record of a raw DeviceID key needs none.
+func newDiceEnrollment(t *testing.T, devices deviceattest01.DeviceResolver, permitted dice.OperationalFlags, roots ...*x509.Certificate) *diceEnrollment {
 	t.Helper()
 	verifier, err := deviceattest01.NewTrustAnchorVerifier(deviceattest01.TrustAnchors{
-		Devices: devices,
-		DICE:    deviceattest01.DICEPolicy{RequireDeviceSignedLeaf: true, PermittedFlags: permitted},
+		DICERoots: roots,
+		Devices:   devices,
+		DICE:      deviceattest01.DICEPolicy{RequireDeviceSignedLeaf: true, PermittedFlags: permitted},
 	})
 	require.NoError(t, err)
 

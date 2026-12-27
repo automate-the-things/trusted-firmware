@@ -89,6 +89,19 @@ func csrVerifiesUnder(t *testing.T, pub *ecdsa.PublicKey, sig []byte, digestHex 
 	return ecdsa.Verify(pub, digest, r, s)
 }
 
+// csrKey mints p's certificate for b over dev, p's serial line or its
+// Ethernet link, and returns its subject, the key that signs b's request: the
+// DeviceID key where the device has one key, and the per-boot alias key, never
+// the DeviceID key, on the TrustZone tier (#608).
+func csrKey(t *testing.T, p serialPeer, dev *tfw.Device, b []byte) *ecdsa.PublicKey {
+	t.Helper()
+	subject, ok := parseCert(t, cliAttestCert(t, dev, b)).PublicKey.(*ecdsa.PublicKey)
+	require.True(t, ok, "certificate subject is not an ECDSA key")
+	require.Equal(t, p.tier(t) != tfw.CryptoTrustZone, subject.Equal(p.deviceID(t)),
+		"the certificate names the DeviceID key on every tier but TrustZone")
+	return subject
+}
+
 func TestFirmwareAttestCSRPrintsTheSignatureAsHex(t *testing.T) {
 	p := csrServing(t)
 	d := p.serial
@@ -112,17 +125,17 @@ func TestFirmwareAttestCSRSignatureVerifiesOverTheKnownDigest(t *testing.T) {
 		b[i] = byte(i)
 	}
 	p := csrServing(t)
-	cliAttestCert(t, p.serial, b)
+	key := csrKey(t, p, p.serial, b)
 	sig, err := cliCSR(t, p.serial, b)
 	require.NoError(t, err)
 	assert.NotEqual(t, make([]byte, tfw.CSRSigLen), sig)
-	assert.True(t, csrVerifiesUnder(t, p.deviceID(t), sig, p.criDigest(t)),
-		"the signature must verify under the DeviceID key over the pinned digest")
+	assert.True(t, csrVerifiesUnder(t, key, sig, p.criDigest(t)),
+		"the signature must verify under the certificate's subject key over the pinned digest")
 }
 
 func TestFirmwareAttestCSRSignatureIsOverTheNonce(t *testing.T) {
 	p := csrServing(t)
-	cliAttestCert(t, p.serial, aliasNonce(0x10))
+	key := csrKey(t, p, p.serial, aliasNonce(0x10))
 	a, err := cliCSR(t, p.serial, aliasNonce(0x10))
 	require.NoError(t, err)
 	cliAttestCert(t, p.serial, aliasNonce(0x20))
@@ -130,7 +143,7 @@ func TestFirmwareAttestCSRSignatureIsOverTheNonce(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.NotEqual(t, a, b)
-	assert.False(t, csrVerifiesUnder(t, p.deviceID(t), a, p.criDigest(t)), "a signature for another b is not over the pinned digest")
+	assert.False(t, csrVerifiesUnder(t, key, a, p.criDigest(t)), "a signature for another b is not over the pinned digest")
 }
 
 // b with no certificate minted for it is refused as the wrong argument, as a
@@ -160,7 +173,8 @@ func TestFirmwareAttestCSRReportsADeviceThatCannotIssueOne(t *testing.T) {
 	// A CRYPTO=soft image has no ATTEST_CSR and says so in caps, so tfwctl
 	// refuses it before sending. A CRYPTO=auto image on the soft root reports
 	// it, and the device refuses it at the subject key: no identity without a
-	// UDS from tfw-boot (#7). Either way the software tier signs nothing.
+	// UDS from tfw-boot (#7), as mps2-an505's soft image does (#283). Either
+	// way this device signs nothing.
 	d := startPeer(t, simproc.Software).serial
 	want := tfw.StatusErrUnsupported
 	if cliCaps(t, d).Has(tfw.FeatureAttestCSR) {

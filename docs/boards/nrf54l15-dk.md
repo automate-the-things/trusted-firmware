@@ -1,6 +1,6 @@
 # nRF54L15-DK
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > SPEC rows `nrf54l15` and `cortex-m`; `boards/nrf54l15-dk`,
 > `src/hal/cortex-m/nrf54l/` and `boot/hal/cortex-m/nrf54l/`. A profile of the
@@ -191,7 +191,7 @@ tfw-boot nrf54l15-dk flash   8208 / 32768    ram   328 / 262144 (soft tier, p256
 
 The reset handler, in tfw-boot and in the application alike, hands its reset
 marker to the SoC (`tfw_cm_soc_reset_cause`, `src/hal/cortex-m/hal_early.h`).
-`mps2-tz` decodes the marker alone. `nrf54l` reads `RESET.RESETREAS`
+`mps2` decodes the marker alone. `nrf54l` reads `RESET.RESETREAS`
 (`0x5010E600`), decodes it and clears it by writing all ones: the register is
 write-1-to-clear, as `SystemInit`'s pin-reset fold shows
 (`src/hal/cortex-m/nrf54l/soc_reset.c`, host-tested against a fake word).

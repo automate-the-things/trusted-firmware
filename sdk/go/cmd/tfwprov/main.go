@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-License-Identifier: commercial
 
-// Command tfwprov provisions an trusted-firmware device's secure element.
+// Command tfwprov provisions a trusted-firmware device's identity: its secure
+// element or, on a part with none, the UDS it burns into its own eFuse.
 //
 // THE GUARD IS THE REASON THIS TOOL EXISTS. It is not a convenience wrapper
 // around a handful of writes; it is three modes around a procedure whose middle
@@ -15,6 +16,10 @@
 //	--commit    writes, and demands --yes-i-mean-it before it will
 //
 // Run --commit on a spare part first. That is the procedure, not a precaution.
+//
+// The part says which tier it is. One whose UDS is an eFuse key (the ESP32's
+// hmac-p256 tier) has no config zone, so it takes no template: --commit burns
+// the UDS once, and --verify reads the DeviceID point back (uds.go).
 //
 // The device must be running a PROVISIONING image. A production firmware is
 // built with TFW_FEATURE_PROVISION 0 and has no handler for any of these
@@ -45,15 +50,19 @@ import (
 )
 
 func usage() {
-	fmt.Fprint(os.Stderr, `tfwprov -- provision an trusted-firmware device's secure element
+	fmt.Fprint(os.Stderr, `tfwprov -- provision a trusted-firmware device's identity
 
   tfwprov [flags] <port>
 
 exactly one mode is required
 
   --dry-run    print the plan; write nothing
-  --verify     read the part back and compare against the template
+  --verify     read the part back and check it
   --commit     write. IRREVERSIBLE. requires --yes-i-mean-it
+
+the part says which tier it is: a secure-element part requires --config, the
+template it is checked against; an eFuse-UDS part (ESP32 hmac-p256) refuses
+--config, and --commit burns its UDS once
 
 a separate mode, taking no port and no --config:
 
@@ -80,7 +89,7 @@ flags
 `)
 	flag.PrintDefaults()
 	fmt.Fprint(os.Stderr, `
-The element cannot be unlocked. Run --commit on a spare part first.
+Neither a locked element nor a burned UDS can be undone. Run --commit on a spare part first.
 See docs/device-provisioning/user.md.
 `)
 }
@@ -93,11 +102,11 @@ var bakeWireFlags = map[string]bool{"config": true, "yes-i-mean-it": true, "baud
 func main() {
 	var (
 		dryRun     = flag.Bool("dry-run", false, "print the plan and change nothing")
-		verify     = flag.Bool("verify", false, "read the part back and compare")
+		verify     = flag.Bool("verify", false, "read the part back and check it")
 		commit     = flag.Bool("commit", false, "write; irreversible")
 		bakeEEPROM = flag.Bool("bake-eeprom", false, "write a platform-block .eep image; touches no device (see --serial, --out)")
 		confirm    = flag.Bool("yes-i-mean-it", false, "required by --commit")
-		cfgPath    = flag.String("config", "", "provisioning template (key = value; see sdk/go/templates)")
+		cfgPath    = flag.String("config", "", "provisioning template (key = value; see sdk/go/templates); required on a secure-element part, refused on an eFuse-UDS part")
 		baud       = flag.Int("baud", serialport.DefaultBaud, "serial baud rate")
 		timeout    = flag.Duration("timeout", 30*time.Second, "how long to wait for a reply")
 		confirm2   = flag.Bool("force", false, "deprecated alias; refused, use --yes-i-mean-it")
@@ -206,13 +215,14 @@ func main() {
 	if *commit && !*confirm {
 		fail(errors.New("--commit is irreversible on this part: pass --yes-i-mean-it"))
 	}
-	if *cfgPath == "" {
-		fail(errors.New("--config is required: the template is what the element is checked against"))
-	}
 
-	tmpl, err := loadTemplate(*cfgPath)
-	if err != nil {
-		fail(err)
+	// Whether the part takes a template is the part's answer: provision asks.
+	var tmpl *template
+	if *cfgPath != "" {
+		var err error
+		if tmpl, err = loadTemplate(*cfgPath); err != nil {
+			fail(err)
+		}
 	}
 
 	link, err := serialport.Open(flag.Arg(0), *baud)
@@ -238,14 +248,28 @@ func main() {
 // provision is everything a wire mode sends: ProvInfo, then the mode's steps.
 // It is the whole of tfwprov's traffic to a device, so a test that drives it
 // sees every frame the tool can send.
+//
+// The part chooses the tier: only the backend with no element answers ProvInfo
+// with UNSUPPORTED. tmpl is nil when no --config was given; a template that is
+// missing on one tier, or given on the other, stops the run at that read.
 func provision(ctx context.Context, dev *tfw.Device, tmpl *template, mode, recordPath string) error {
 	info, err := dev.ProvInfo(ctx)
+	if errors.Is(err, tfw.StatusErrUnsupported) {
+		fmt.Println("tier      eFuse UDS, no secure element")
+		if tmpl != nil {
+			return errors.New("--config has no meaning on an eFuse-UDS part, which has no config zone to check against a template: run again without it")
+		}
+		return provisionUDS(ctx, dev, mode, recordPath)
+	}
 	if err != nil {
 		// The most common cause by far, and worth saying rather than making
 		// someone infer it from "unknown command".
 		return fmt.Errorf("%w (is this device running a PROVISION=1 image?)", err)
 	}
 	report(info)
+	if tmpl == nil {
+		return errors.New("--config is required on a secure-element part: the template is what the element is checked against")
+	}
 
 	switch mode {
 	case "--dry-run":
@@ -266,7 +290,29 @@ func provision(ctx context.Context, dev *tfw.Device, tmpl *template, mode, recor
 	return nil
 }
 
+// provisionUDS runs mode's steps on a part of the eFuse-UDS tier.
+func provisionUDS(ctx context.Context, dev *tfw.Device, mode, recordPath string) error {
+	switch mode {
+	case "--dry-run":
+		return udsPlan(ctx, dev)
+	case "--verify":
+		if err := udsVerifyRecorded(ctx, dev, recordPath); err != nil {
+			return err
+		}
+		fmt.Println("verify: the part holds a UDS and its DeviceID point is on P-256")
+	case "--commit":
+		if err := udsCommitRecorded(ctx, dev, recordPath); err != nil {
+			return err
+		}
+		fmt.Println("commit: done. Run --verify before locking anything else.")
+	default:
+		return fmt.Errorf("unknown mode %q", mode)
+	}
+	return nil
+}
+
 func report(i *tfw.ElementInfo) {
+	fmt.Println("tier      secure element")
 	fmt.Printf("element   revision %s  serial %s\n",
 		hex.EncodeToString(i.Revision[:]), hex.EncodeToString(i.Serial[:]))
 	fmt.Printf("zones     config %s  data %s\n",

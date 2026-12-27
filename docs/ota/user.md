@@ -228,7 +228,25 @@ unauthenticated plain flash: that includes code running in a compromised
 application, since the ESP32 application has raw flash access, so a
 compromised application can erase the record and get floor 0. The fuse floor
 (`TFW_L0_FUSE_FLOOR`) is the real defence on production boards, and is decided per
-board ([architecture.md](architecture.md#open-questions-for-the-owner), open question 4).
+board; a release raises it only when it is marked as closing a security hole
+(`ESP_SECURE_VERSION`, [the ADR](adr-ota-image-format-and-trust.md), decision 5).
+
+A release takes two numbers:
+
+```sh
+make esp32-build BOARD=<board> ESP_IMAGE_VERSION=<n> ESP_SECURE_VERSION=<m>
+```
+
+- `ESP_IMAGE_VERSION` is the trailer's version. It rises with every release,
+  and the `tfw_floor` record follows it.
+- `ESP_SECURE_VERSION` (default 1) is the number the eFuse follows. Give the
+  last release's number again. Raise it by one only for a release marked as
+  closing a security hole: once a board with the fuse floor confirms it, the
+  step has burned one of 16 bits for good, and no image with a lower number
+  boots there again.
+
+The build refuses an `ESP_SECURE_VERSION` above 16 or above
+`ESP_IMAGE_VERSION`.
 
 ## Not covered here
 

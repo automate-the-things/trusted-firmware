@@ -112,31 +112,30 @@ func twoKeyChain(t *testing.T, deviceID, alias *ecdsa.PrivateKey) (*x509.Certifi
 	return leaf, [][]byte{leafDER, idDER}
 }
 
-// On the two-key chain ATTEST_CSR is signed by the DeviceID key, the alias
-// certificate's verified issuer, not the alias key in its subject: the signer
-// is that key, and the finalize path's Sign returns the device's signature.
-func TestPossessionSignerUsesTheDeviceIDOfATwoKeyChain(t *testing.T) {
+// On the two-key chain ATTEST_CSR is signed by the alias key, the
+// certificate's subject and the key go-xkms attests, not by the DeviceID key
+// that issued the certificate: the signer is the alias key, and a request the
+// DeviceID key signed is refused.
+func TestPossessionSignerUsesTheAliasKeyOfATwoKeyChain(t *testing.T) {
 	deviceID, alias := testPossessionKey(t), testPossessionKey(t)
 	leaf, chain := twoKeyChain(t, deviceID, alias)
-	cri := []byte("the CertificationRequestInfo the TF-M partition builds")
-	b := newTestBackend(t, possessionLink(t, deviceID, cri))
-
-	signer, err := b.PossessionSigner(&Attestation{
+	att := &Attestation{
 		Format: FormatDICE, Certificate: leaf, CertificateDER: chain[0], Chain: chain, Nonce: possessionNonce,
-	})
-	require.NoError(t, err)
-	assert.True(t, deviceID.PublicKey.Equal(signer.Public()), "the signer is the DeviceID key")
-
+	}
+	cri := []byte("the CertificationRequestInfo the TF-M partition builds")
 	digest := sha256.Sum256(cri)
+
+	signer, err := newTestBackend(t, possessionLink(t, alias, cri)).PossessionSigner(att)
+	require.NoError(t, err)
+	assert.True(t, alias.PublicKey.Equal(signer.Public()), "the signer is the alias key")
 	der, err := signer.Sign(rand.Reader, digest[:], crypto.SHA256)
 	require.NoError(t, err)
-	assert.True(t, ecdsa.VerifyASN1(&deviceID.PublicKey, digest[:], der))
+	assert.True(t, ecdsa.VerifyASN1(&alias.PublicKey, digest[:], der))
 
-	// The leaf without its issuer: no DeviceID to verify the request under.
-	_, err = b.PossessionSigner(&Attestation{
-		Format: FormatDICE, Certificate: leaf, Chain: [][]byte{chain[0], chain[0]}, Nonce: possessionNonce,
-	})
-	assert.ErrorIs(t, err, ErrInvalidAttestation)
+	signer, err = newTestBackend(t, possessionLink(t, deviceID, cri)).PossessionSigner(att)
+	require.NoError(t, err)
+	_, err = signer.Sign(rand.Reader, digest[:], crypto.SHA256)
+	assert.ErrorIs(t, err, ErrPossessionMismatch, "the DeviceID key signs no request")
 }
 
 // The device signs its own request whatever digest the caller hands over. A

@@ -68,7 +68,9 @@ PULSE             ?= 0
 ONEWIRE           ?= 0
 BOARD_FEATURES_ON := $(if $(filter 1,$(I2C)),I2C) $(if $(filter 1,$(SPI)),SPI) $(if $(filter 1,$(TONE)),TONE) $(if $(filter 1,$(PULSE)),PULSE) \
                      $(if $(filter 1,$(ONEWIRE)),ONEWIRE) $(if $(filter 1,$(PWM)),PWM) \
-                     $(if $(filter 1,$(TFM_NS)),TFM_NS)
+                     $(if $(filter 1,$(TFM_NS)),TFM_NS,ALIAS_CERT)
+# ALIAS_CERT: the soft image links the alias certificate and ATTEST_CSR beside the security-event record HSM := 1 keeps, so its claims set carries the record's digest (#283).
+# Under TFM_NS=1 the secure partition mints instead, and keeps no record.
 BOARD_ROWS        := atecc608a:I2C=1 soft:I2C=1 soft:SPI=1 soft:TONE=1 soft:PULSE=1 soft:ONEWIRE=1 soft:PWM=1 optiga:I2C=1
 # The optiga row is a measurement, as on the 2560 (row optiga-trust-m): the OPTIGA Trust M provider over the same SBCon, built and size-checked so its Cortex-M cost is a number.
 

@@ -216,6 +216,17 @@ CRYPTO_MUTATE_BINS += $(HOST_DIR)/test_atecc_bus_mutate
 CRYPTO_MUTATE_BINS += $(HOST_DIR)/test_atecc_provider_mutate
 TEST_BINS   := $(filter-out $(CRYPTO_MUTATE_BINS),$(TEST_BINS))
 
+# sched.c, pwm.c, tone.c and bus.c ask each other for a pin's owner. A suite that
+# links sched.c alone takes the three stand-ins. One that links pwm.c or bus.c
+# alone takes the scheduler's own table and the stand-ins of the other two. All
+# of them resolve a pin through gpio.c. The linker drops the handlers a suite
+# does not call, which would need a clock or HAL calls it does not have.
+SCHED_ALONE_SRCS := src/caps/pwm_none.c src/caps/tone_none.c src/caps/bus_none.c
+PWM_ALONE_SRCS   := src/caps/sched.c src/caps/gpio.c src/caps/tone_none.c src/caps/bus_none.c
+BUS_ALONE_SRCS   := src/caps/bus_held_none.c src/caps/sched.c src/caps/gpio.c \
+                    src/caps/pwm_none.c src/caps/tone_none.c
+CAPS_ALONE_FLAGS  := -ffunction-sections -Wl,--gc-sections
+
 # Production sources reachable from the host build. Grows as layers land.
 HOST_LIB_SRCS := src/proto/crc16.c \
                  src/proto/crc16_update.c \
@@ -271,6 +282,16 @@ $(HOST_DIR)/unity.o: $(UNITY_DIR)/unity.c | $(HOST_DIR)
 
 $(HOST_DIR)/%: test/unit/%.c $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -o $@ $< $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
+
+# The bus commands beside the two drivers that share SPI with them, which take
+# its pins at their start (#1712). It stays in TEST_SRCS; this explicit rule
+# takes the place of the pattern rule.
+BUS_DRIVER_SRCS := src/store/spi_nor.c src/net/w5x00.c src/net/w5500.c
+
+$(HOST_DIR)/test_bus: test/unit/test_bus.c $(HOST_LIB_SRCS) $(BUS_DRIVER_SRCS) \
+                      $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Isrc/net \
+	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The ATECC608A driver against the software element. A separate link because
 # the model IS the I2C HAL here -- linking it beside the mock would be two
@@ -639,7 +660,7 @@ $(HOST_DIR)/test_attest_root: test/unit/test_attest_root.c src/caps/attest.c \
 # functions, which bus.c's other handlers reference as one translation unit.
 $(HOST_DIR)/test_bus_element: test/unit/test_bus_element.c \
                                $(ELEMENT_MODEL) \
-                               src/caps/bus.c src/caps/bus_held_none.c \
+                               src/caps/bus.c $(BUS_ALONE_SRCS) \
                                src/core/reader.c src/core/writer.c \
                                src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                                src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c \
@@ -647,7 +668,7 @@ $(HOST_DIR)/test_bus_element: test/unit/test_bus_element.c \
                                src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c \
                                src/proto/crc16.c src/proto/crc16_update.c \
                                $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
+	@$(HOST_CC) $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) \
 	   -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The MPS2 bus registers (#628): the image's sbcon.c and pl022.c, built under
@@ -719,13 +740,13 @@ $(HOST_DIR)/test_mps2_adc: test/unit/test_mps2_adc.c src/hal/cortex-m/mps2/hal_a
 # TFW_CM_SPI, as its profile.mk's SPI=1 builds them, and SPI_XFER from
 # src/caps/bus.c through hal_bus.c to the suite's modelled PL022. Its board
 # directory comes ahead of HOST_CFLAGS' so board_profile.h is the MPS2 one.
-$(HOST_DIR)/test_mps2_spi_row: test/unit/test_mps2_spi_row.c src/caps/bus.c src/caps/bus_held_none.c \
+$(HOST_DIR)/test_mps2_spi_row: test/unit/test_mps2_spi_row.c src/caps/bus.c $(BUS_ALONE_SRCS) \
                                src/hal/cortex-m/mps2/hal_bus.c test/mock/mps2_gpio_line_idle.c \
                                src/core/reader.c src/core/writer.c \
                                src/core/board_lookup.c boards/mps2-an505/board.c \
                                $(MPS2_BUS_REGS_OBJS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) -Iboards/mps2-an505 -Isrc/hal/cortex-m/mps2 -Itest/model -DTFW_CM_SPI=1 \
-	   $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(MPS2_BUS_REGS_WRAP) $(EXTRA_LDFLAGS)
+	   $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(MPS2_BUS_REGS_WRAP) $(EXTRA_LDFLAGS)
 
 # The MPS2 byte link (row cortex-m): src/hal/cortex-m/mps2/hal_uart.c, unchanged,
 # on mps2-an505's profile. test/model/cortex-m/ goes first so its cm_regs.h
@@ -837,12 +858,15 @@ $(HOST_DIR)/test_sys_noboot: test/unit/test_sys_noboot.c \
 # test_sys_store is the 2560 stage image's side (#52, one update path per
 # image): the whole host library with update_request_store.c where
 # update_request.c would be, which is exactly what mk/firmware.mk links where
-# BOOT_AB and OTA_STAGE=1.
+# BOOT_AB and OTA_STAGE=1. Its slot count is that image's own flag, not the
+# host library's default.
 $(HOST_DIR)/test_sys_store: test/unit/test_sys_store.c \
                         $(filter-out src/core/update_request.c,$(HOST_LIB_SRCS)) \
                         src/core/update_request_store.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Isrc/core -o $@ $^ $(EXTRA_LDFLAGS)
+	@defs=$$($(MAKE) -s --no-print-directory feature-defs BOARD=atmega2560 OTA_STAGE=1) || exit 1; slots=; \
+	for d in $$defs; do case $$d in -DTFW_OTA_SLOTS=*) slots=$$d ;; esac; done; \
+	$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $$slots $(EXTRA_CFLAGS) -Isrc/core -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The no-boot stand-ins (#130): the four files a build without tfw-boot links
 # where the handoff, the platform block, the stager and PREV would be. No host
@@ -956,12 +980,12 @@ $(HOST_DIR)/test_mcxn_ctimer_pwm: test/unit/test_mcxn_ctimer_pwm.c src/hal/corte
 # src/hal/cortex-m/ ahead of test/mock gives the port's own hal_types.h.
 HOST_MCXN_CFLAGS = -Isrc/hal/cortex-m/mcxn94x -Isrc/hal/cortex-m \
                    -Iboards/frdm-mcxn947 $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
-$(HOST_DIR)/test_mcxn_pwm_cmd: test/unit/test_mcxn_pwm_cmd.c src/caps/pwm.c src/core/reader.c \
+$(HOST_DIR)/test_mcxn_pwm_cmd: test/unit/test_mcxn_pwm_cmd.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
                         src/core/board_lookup.c boards/frdm-mcxn947/board.c \
                         src/hal/cortex-m/mcxn94x/hal_gpio.c src/hal/cortex-m/mcxn94x/hal_pwm.c \
                         src/hal/cortex-m/mcxn94x/ctimer_pwm.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_MCXN_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_MCXN_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The MCXN94x gpio HAL (hal_gpio.c) alone against the suite's register file:
 # test/model/cortex-m/ ahead of src/hal/cortex-m/ gives the cm_regs.h that
@@ -1026,20 +1050,20 @@ $(HOST_DIR)/test_imx95_hal: test/unit/test_imx95_hal.c test/model/imx95_model.c 
 # board's own table, so a refusal is checked to leave the pin's direction.
 $(HOST_DIR)/test_imx95_tpm: test/unit/test_imx95_tpm.c src/hal/cortex-m/imx95/hal_pwm.c \
                         src/hal/cortex-m/imx95/hal_gpio.c src/hal/cortex-m/imx95/soc_calc.c \
-                        src/caps/pwm.c src/core/reader.c src/core/board_lookup.c \
+                        src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c src/core/board_lookup.c \
                         boards/frdm-imx95-m7/board.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The same suite with the TPM known, at the model's stand-in base: no pad can
 # yet be handed between the TPM and RGPIO (TFW_IMX95_PWM_PAD_HANDOFF), so
 # PWM_WRITE(128), PWM_WRITE(0) then DIGITAL_WRITE leave the pad on RGPIO.
 $(HOST_DIR)/test_imx95_tpm_base: test/unit/test_imx95_tpm.c src/hal/cortex-m/imx95/hal_pwm.c \
                         src/hal/cortex-m/imx95/hal_gpio.c src/hal/cortex-m/imx95/soc_calc.c \
-                        src/caps/pwm.c src/core/reader.c src/core/board_lookup.c \
+                        src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c src/core/board_lookup.c \
                         boards/frdm-imx95-m7/board.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) -DTFW_CM_PWM=1 -DTFW_IMX95_TPM_BASE=0x10000000uL \
-	  $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	  $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The board's descriptor suite on the PWM=1 image, with profile.mk's
 # BOARD_DEFS for it: board-sweep compiles the default PWM=0 only, so the PWM
@@ -1138,11 +1162,13 @@ $(HOST_DIR)/test_imx95_gpt_nobase: test/unit/test_imx95_gpt.c test/model/imx95_m
 	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -DTFW_IMX95_GPT_BASE=0uL \
 	    '-DTFW_IMX95_GPT_REG(off)=(*tfw_test_gpt_reg(off))' -o $@ $^ $(EXTRA_LDFLAGS)
 
-# The SCMI messages the M7 sends the System Manager: scmi.c has no register
-# access and is linked alone, as soc_calc.c is.
-$(HOST_DIR)/test_imx95_scmi: test/unit/test_imx95_scmi.c src/hal/cortex-m/imx95/scmi.c \
+# The SCMI messages the M7 sends the System Manager, and the console's clock
+# request over the board's channel, against the register model.
+$(HOST_DIR)/test_imx95_scmi: test/unit/test_imx95_scmi.c test/model/imx95_model.c \
+                        src/hal/cortex-m/imx95/console_pins.c \
+                        src/hal/cortex-m/imx95/scmi_mu.c src/hal/cortex-m/imx95/scmi.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Isrc/hal/cortex-m/imx95 -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_IMX95_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The SCMI channel over the MU doorbell, against the register model's MU and
 # shared memory, compiled as test_imx95_hal's SoC files are.
@@ -1315,7 +1341,7 @@ $(HOST_DIR)/test_model_p256: test/unit/test_model_p256.c $(ELEMENT_MODEL) \
 # with the project's warning set, since it is linked into the image. Like
 # unity.o, WITHOUT $(EXTRA_CFLAGS): the object outlives one invocation.
 APP_HOST_BASE_CFLAGS := -std=c11 -g -O1 $(APP_WARN_CFLAGS) \
-                        -Iinclude -Itest/mock -Iboards/$(HOST_BOARD) \
+                        -Iinclude -Itest/mock/app -Iboards/$(HOST_BOARD) \
                         -DTFW_BOARD_HEADER='"board_profile.h"' $(HOST_EXTRA_DEFS)
 
 # test_app_none: the build with no application, which is every build without
@@ -1369,7 +1395,7 @@ $(HOST_DIR)/test_app_example: test/unit/test_app_example.c \
 # w5x00.c's would write one pair and `make coverage` would read a stamp
 # mismatch. Hence the model is w5x00_model.c, after its header.
 W5X_TEST_SRCS := test/unit/test_w5x00.c test/model/w5x00_model.c src/net/w5x00.c \
-                 src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                 src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100: $(W5X_TEST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1382,7 +1408,7 @@ $(HOST_DIR)/test_w5500: $(W5X_TEST_SRCS) src/net/w5500.c $(HOST_DIR)/unity.o | $
 # The same drivers with the chip select on A7, which has no digital port on the
 # host atmega328p: the board lookup refuses it before the bus is touched.
 W5X_NOCS_SRCS := test/unit/test_w5x00_nocs.c test/model/w5x00_model.c src/net/w5x00.c \
-                 src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                 src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100_nocs: $(W5X_NOCS_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1403,7 +1429,7 @@ $(HOST_DIR)/test_boot_harness_bridge: test/unit/test_boot_harness_bridge.c \
 # server the test, which reads each datagram off the model's wire and hands
 # replies up behind the header the chip prepends. The clock is the suite's.
 DHCP_TEST_SRCS := test/unit/test_dhcp.c test/model/w5x00_model.c src/net/w5x00.c src/net/dhcp.c \
-                  src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                  src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_dhcp_w5100: $(DHCP_TEST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1417,7 +1443,7 @@ $(HOST_DIR)/test_dhcp_w5500: $(DHCP_TEST_SRCS) src/net/w5500.c $(HOST_DIR)/unity
 # model's tfw_hal_spi_xfer at link time to rewrite what the socket registers
 # answer, so the driver and the model are linked exactly as above.
 W5X_MUT_SRCS := test/unit/test_w5x00_mutate.c test/model/w5x00_model.c src/net/w5x00.c \
-                src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100_mutate: $(W5X_MUT_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1439,7 +1465,7 @@ $(HOST_DIR)/test_w5100_spi_mutate: test/unit/test_w5100_spi_mutate.c src/net/w51
 # The DHCP client against hostile replies, judged by the suite's own reading of
 # RFC 2131 and the row: linked exactly as test_dhcp is.
 DHCP_ROBUST_SRCS := test/unit/test_dhcp_robust.c test/model/w5x00_model.c src/net/w5x00.c src/net/dhcp.c \
-                    src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                    src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_dhcp_robust_w5100: $(DHCP_ROBUST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1453,7 +1479,7 @@ $(HOST_DIR)/test_dhcp_robust_w5500: $(DHCP_ROBUST_SRCS) src/net/w5500.c $(HOST_D
 # wrapped, oversized, hung up on and flipped.
 W5X_ROBUST_SRCS := test/unit/test_w5x00_robust.c test/model/w5x00_model.c src/net/w5x00.c \
                    src/proto/frame.c src/proto/crc16.c src/proto/crc16_update.c \
-                   src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
+                   src/caps/bus_none.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c
 
 $(HOST_DIR)/test_w5100_robust: $(W5X_ROBUST_SRCS) src/net/w5100.c $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Itest/model -DW5X_TEST_CHIP=1 \
@@ -1558,7 +1584,7 @@ $(HOST_DIR)/test_ota_manifest: test/unit/test_ota_manifest.c $(ELEMENT_MODEL) \
                         src/core/ota_activate.c src/core/ota_manifest.c src/core/ota_auth.c src/core/auth_session_none.c \
                         src/core/suit.c boot/boot_image.c boot/boot_platform.c \
                         src/crypto/atecc608a/atecc.c src/crypto/atecc608a/provider.c src/crypto/sha256.c \
-                        src/core/reader.c src/core/writer.c test/mock/hal_mock.c src/core/board_lookup.c boards/atmega2560/board.c \
+                        src/core/reader.c src/core/writer.c test/mock/hal_mock.c src/caps/bus_none.c src/core/board_lookup.c boards/atmega2560/board.c \
                         src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(SUIT_TEST_CFLAGS) $(EXTRA_CFLAGS) $(MODEL_INC) -Itest/model -Isrc/core -Isrc/crypto -DTFW_FEATURE_OTA_STAGE=1 -DTFW_FEATURE_OTA_ACTIVATE=1 -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1734,6 +1760,7 @@ $(HOST_DIR)/test_provision_uds $(HOST_DIR)/test_provision_uds_mutate: $(HOST_DIR
                                 src/caps/provision_uds.c test/mock/prov_uds_mock.c \
                                 src/core/reader.c src/core/writer.c src/core/secure_zero.c \
                                 src/crypto/deviceid_p256.c src/crypto/sha256.c \
+                                boot/boot_platform.c src/proto/crc16.c src/proto/crc16_update.c \
                                 $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) \
 	   -DTFW_FEATURE_PROVISION=1 -o $@ $^ $(EXTRA_LDFLAGS)
@@ -1853,7 +1880,7 @@ $(HOST_DIR)/test_esp_alias_hmac_p256: test/unit/test_esp_alias_hmac_p256.c \
 	    -Itest/mock/esp32 -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 # The P4's operator session (row #606): auth_session.c over that provider, the
 # operator key bound to the faked UDS (docs/esp32-p4/architecture.md 2.5).
-$(HOST_DIR)/test_esp_opsess: test/unit/test_esp_opsess.c src/core/auth_session.c \
+$(HOST_DIR)/test_esp_opsess: test/unit/test_esp_opsess.c src/core/auth_session.c src/caps/provision_uds.c \
                              src/core/platform_id.c src/core/reader.c src/core/writer.c \
                              src/hal/esp32/crypto_hmac_p256.c src/crypto/deviceid_p256.c \
                              src/crypto/sha256.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed_none.c \
@@ -1894,11 +1921,11 @@ $(HOST_DIR)/test_cm_hal_eeprom: test/unit/test_cm_hal_eeprom.c src/hal/cortex-m/
 # write's masked time is checked against millis and a deadline.
 $(HOST_DIR)/test_mcxn94x_eeprom: test/unit/test_mcxn94x_eeprom.c boot/hal/cortex-m/mcxn94x/mcxn_flash.c \
                                  src/core/secure_zero.c src/hal/cortex-m/mcxn94x/hal_eeprom.c \
-                                 src/caps/sched.c src/core/reader.c src/core/writer.c \
+                                 src/caps/sched.c src/caps/gpio.c $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
                                  src/hal/cortex-m/hal_tick.c src/hal/cortex-m/cm_cycles.h \
                                  test/model/cortex-m/mcxn94x/cm_tick_model.h \
                                  $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Iboards/frdm-mcxn947 $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ \
+	@$(HOST_CC) -Iboards/frdm-mcxn947 $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ \
 	  $(filter %.o,$^) $(filter-out %/mcxn94x/hal_eeprom.c %/hal_tick.c,$(filter %.c,$^)) $(EXTRA_LDFLAGS)
 
 # test_mcxn_boot_flash compiles tfw-boot's MCXN947 flash write,
@@ -2280,13 +2307,14 @@ $(HOST_DIR)/test_avr_adc_mutate_t85: test/unit/hal/test_avr_adc_mutate.c src/hal
 	    $(filter-out $(HOST_EXTRA_DEFS),$(HOST_CFLAGS)) -DREFS2=4 -DTFW_TEST_ADC_PART=2 \
 	    $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-HOST_EXTRA_BINS += $(HOST_DIR)/test_avr_pwm_mutate
-$(HOST_DIR)/test_avr_pwm_mutate: test/unit/hal/test_avr_pwm_mutate.c src/hal/avr/hal_pwm.c \
-                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(AVR_HAL_TEST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
-
 # hal_tone.c with -Wno-conversion, as hal_uart_soft.c: the compare value, a
 # uint32_t from an unsigned long F_CPU expression, narrows on the host only.
+# The PWM suite links it too: PWM and tone share Timer2.
+HOST_EXTRA_BINS += $(HOST_DIR)/test_avr_pwm_mutate
+$(HOST_DIR)/test_avr_pwm_mutate: test/unit/hal/test_avr_pwm_mutate.c src/hal/avr/hal_pwm.c \
+                                 src/hal/avr/hal_tone.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(AVR_HAL_TEST_CFLAGS) -Wno-conversion -DF_CPU=16000000UL $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
 HOST_EXTRA_BINS += $(HOST_DIR)/test_avr_tone_mutate
 $(HOST_DIR)/test_avr_tone_mutate: test/unit/hal/test_avr_tone_mutate.c src/hal/avr/hal_tone.c \
                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -2370,7 +2398,8 @@ $(HOST_DIR)/test_esp_prov_uds_mutate: test/unit/test_esp_prov_uds_mutate.c src/h
 HOST_EXTRA_BINS += $(HOST_DIR)/test_esp_prov_uds_mutate
 
 # The host eFuse simulation tier (#618 slice 11, owner ruling 1881): its own
-# rules, then src/hal/esp32/prov_uds.c's UDS burn over it unchanged, with the
+# rules, then src/hal/esp32/prov_uds.c's UDS burn over it unchanged, and the
+# operator key's tag from the burned block to tfw_crypto_verify_operator, with the
 # HMAC, RNG, ADC lock and log stand-ins of test/mock/esp32/prov/. The fuse
 # floor over it is mk/boot.mk's test_boot_hal_esp32_fuse.
 $(HOST_DIR)/test_efuse_sim: test/unit/test_efuse_sim.c test/mock/esp32/efuse_sim.c \
@@ -2379,9 +2408,15 @@ $(HOST_DIR)/test_efuse_sim: test/unit/test_efuse_sim.c test/mock/esp32/efuse_sim
 HOST_EXTRA_BINS += $(HOST_DIR)/test_efuse_sim
 
 $(HOST_DIR)/test_efuse_sim_uds: test/unit/test_efuse_sim_uds.c test/mock/esp32/efuse_sim.c \
-                                src/hal/esp32/prov_uds.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+                                src/hal/esp32/prov_uds.c src/hal/esp32/prov_bind.c \
+                                src/caps/provision_uds.c src/hal/esp32/crypto_hmac_p256.c \
+                                src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
+                                src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed_none.c \
+                                boot/boot_handoff.c boot/boot_platform.c \
+                                src/proto/crc16.c src/proto/crc16_update.c \
+                                $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -iquote src/hal/esp32 \
-	    -Itest/mock/esp32/prov -o $@ $^ $(EXTRA_LDFLAGS)
+	    -Itest/mock/esp32/prov -Itest/mock/esp32 -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 HOST_EXTRA_BINS += $(HOST_DIR)/test_efuse_sim_uds
 
 # The ESP32 pin HALs (#163): src/hal/esp32/hal_gpio.c, hal_pulse.c, hal_pwm.c,
@@ -3516,10 +3551,19 @@ $(HOST_DIR)/test_app_netcfg: test/unit/test_app_netcfg.c $(HOST_LIB_SRCS) $(HOST
 $(HOST_DIR)/test_cm_reset_cause $(HOST_DIR)/test_cm_fault_frame: $(HOST_DIR)/%: test/unit/%.c $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(HOST_APP_DEFS) $(EXTRA_CFLAGS) -Itest/model/cortex-m -o $@ $< $(HOST_LIB_SRCS) $(HOST_DIR)/unity.o $(EXTRA_LDFLAGS)
 
-# The no-bus stand-in, src/caps/bus_none.c (#163), against the mock HAL alone:
-# HOST_LIB_SRCS carries bus.c, a second tfw_bus_init. It stays in TEST_SRCS;
-# this explicit rule takes the place of the pattern rule.
-$(HOST_DIR)/test_caps_none_stubs_mutate: test/unit/test_caps_none_stubs_mutate.c src/caps/bus_none.c \
+# The no-bus, no-PWM and no-tone stand-ins (#163, #1712) against the mock HAL
+# alone: HOST_LIB_SRCS carries the files they stand in for. The suite stays in
+# TEST_SRCS; this explicit rule takes the place of the pattern rule.
+$(HOST_DIR)/test_caps_none_stubs_mutate: test/unit/test_caps_none_stubs_mutate.c $(SCHED_ALONE_SRCS) \
+                        test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
+                        boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
+                        $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+
+# The scheduler beside the same stand-ins, as an image without PWM, tone or a
+# bus links it (#1712). The same arrangement as the suite above.
+$(HOST_DIR)/test_sched_no_pwm_tone: test/unit/test_sched_no_pwm_tone.c src/caps/sched.c src/caps/gpio.c $(SCHED_ALONE_SRCS) \
+                        src/core/reader.c src/core/writer.c src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                         test/mock/hal_mock.c src/core/handoff.c src/core/handoff_cdi.c src/core/handoff_seed.c src/core/secure_zero.c \
                         boot/boot_handoff.c src/proto/crc16.c src/proto/crc16_update.c \
                         $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -3631,7 +3675,7 @@ $(HOST_DIR)/test_nrf54l_twim: test/unit/test_nrf54l_twim.c src/hal/cortex-m/nrf5
 # link takes the list, not $^: the test #includes src/caps/analog.c, which the
 # .d file would add to $^ a second time.
 NRF54L15_BOARD_TEST_SRCS := test/unit/test_board_nrf54l15-dk.c src/caps/gpio.c src/caps/sched.c \
-                            src/core/reader.c src/core/writer.c \
+                            $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
                             src/core/board_lookup.c boards/nrf54l15-dk/board.c \
                             $(HOST_DIR)/unity.o
 
@@ -3649,10 +3693,10 @@ $(HOST_DIR)/test_board_nrf54l15_i2c1: $(NRF54L15_BOARD_TEST_SRCS) | $(HOST_DIR)
 $(HOST_DIR)/test_nrf54l_pwm: test/unit/test_nrf54l_pwm.c test/model/nrf54l_model.c \
                              src/hal/cortex-m/nrf54l/hal_pwm.c \
                              src/hal/cortex-m/nrf54l/soc_tables.c \
-                             src/hal/cortex-m/nrf54l/hal_gpio.c src/caps/pwm.c src/core/reader.c \
+                             src/hal/cortex-m/nrf54l/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
                              boards/nrf54l15-dk/board.c src/core/board_lookup.c \
                              $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) -Itest/model/cortex-m/nrf54l $(HOST_NRF54L_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) -Itest/model/cortex-m/nrf54l $(HOST_NRF54L_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The reset causes of the stm32h5, rp2350 and mcxn94x SoCs, the same way:
 # each soc_reset.c reads its registers through pointers the caller names.
@@ -3692,10 +3736,10 @@ $(HOST_DIR)/test_stm32h5_adc: test/unit/test_stm32h5_adc.c src/hal/cortex-m/stm3
 HOST_STM32H5_CFLAGS = -DTFW_CM_MODEL_REGFILE -Itest/model/cortex-m -Isrc/hal/cortex-m/stm32h5 -Isrc/hal/cortex-m \
                       -Iboards/stm32h573i-dk $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
 $(HOST_DIR)/test_stm32h5_pwm: test/unit/test_stm32h5_pwm.c src/hal/cortex-m/stm32h5/hal_pwm.c \
-                              src/hal/cortex-m/stm32h5/hal_gpio.c src/caps/pwm.c \
+                              src/hal/cortex-m/stm32h5/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) \
                               src/core/board_lookup.c boards/stm32h573i-dk/board.c src/core/reader.c \
                               test/model/cortex-m/regfile_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_STM32H5_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # Its byte link (hal_uart.c), on the same register file.
 $(HOST_DIR)/test_stm32h5_uart: test/unit/test_stm32h5_uart.c src/hal/cortex-m/stm32h5/hal_uart.c \
                                test/model/cortex-m/regfile_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
@@ -3794,11 +3838,11 @@ H5_NETIF_LWIP := $(addprefix third_party/lwip/src/core/,init.c def.c inet_chksum
 # micro-ecc (patches/0002's ladder hook).
 $(HOST_DIR)/test_h5_sign_yield: test/unit/test_h5_sign_yield.c \
                                 src/hal/cortex-m/stm32h5/hal_eth_sign_yield.c \
-                                src/caps/sched.c src/core/reader.c src/core/writer.c \
+                                src/caps/sched.c src/caps/gpio.c $(SCHED_ALONE_SRCS) src/core/reader.c src/core/writer.c \
                                 src/crypto/deviceid_p256.c src/crypto/sha256.c \
                                 src/core/secure_zero.c $(HOST_DIR)/uECC.o \
                                 $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -I$(UECC_DIR) -o $@ $^ $(EXTRA_LDFLAGS)
 
 $(HOST_DIR)/test_h5_netif: test/unit/test_h5_netif.c src/hal/cortex-m/stm32h5/hal_eth_netif.c \
                            src/hal/cortex-m/stm32h5/hal_eth_sign_yield.c \
@@ -3867,9 +3911,9 @@ $(HOST_DIR)/test_rp2350_i2c: test/unit/test_rp2350_i2c.c src/hal/cortex-m/rp2350
 HOST_RP2350_CFLAGS = -Itest/model/cortex-m/rp2350 -Isrc/hal/cortex-m/rp2350 -Isrc/hal/cortex-m \
                      -Iboards/rp2350-pico2w -DTFW_CM_PERIPH=1 $(filter-out -Iboards/$(HOST_BOARD),$(HOST_CFLAGS))
 $(HOST_DIR)/test_rp2350_pwm: test/unit/test_rp2350_pwm.c src/hal/cortex-m/rp2350/hal_pwm.c \
-                             src/hal/cortex-m/rp2350/hal_gpio.c src/caps/pwm.c src/core/reader.c \
+                             src/hal/cortex-m/rp2350/hal_gpio.c src/caps/pwm.c $(PWM_ALONE_SRCS) src/core/reader.c \
                              test/model/cortex-m/rp2350/rp2350_model.c $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_RP2350_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_RP2350_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
 # The rp2350 converter driver against its own register model, which steps
 # the converter as the hardware does: test/model/cortex-m/rp2350/adc/ goes
@@ -4019,11 +4063,12 @@ $(HOST_DIR)/test_optiga_crypto: test/unit/test_optiga_crypto.c src/crypto/optiga
 # with optiga_i2c.c in place of bus_held_none.c, the bus faked in the suite.
 # It stays in TEST_SRCS; this explicit rule takes the place of the pattern rule.
 $(HOST_DIR)/test_bus_optiga: test/unit/test_bus_optiga.c src/caps/bus.c \
+                             $(filter-out src/caps/bus_held_none.c,$(BUS_ALONE_SRCS)) \
                              src/crypto/optiga/optiga_i2c.c \
                              src/core/reader.c src/core/writer.c \
                              src/core/board_lookup.c boards/$(HOST_BOARD)/board.c \
                              $(HOST_DIR)/unity.o | $(HOST_DIR)
-	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -Isrc/crypto/optiga -o $@ $^ $(EXTRA_LDFLAGS)
+	@$(HOST_CC) $(HOST_CFLAGS) $(CAPS_ALONE_FLAGS) $(EXTRA_CFLAGS) -Isrc/crypto/optiga -o $@ $^ $(EXTRA_LDFLAGS)
 
 # A trial whose platform block leaves TRIAL before its deadline (#163), on
 # test_ota_trial's link. It stays in TEST_SRCS; this explicit rule takes the

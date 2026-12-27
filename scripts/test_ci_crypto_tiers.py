@@ -242,6 +242,21 @@ class CiCryptoTiersTest(unittest.TestCase):
         self.assertIn(("frdm-imx95-m7", "soft"),
                       missing_cortex_m_builds(dropped))
 
+    def test_dropping_the_imx95_enclave_step_is_reported(self):
+        # The board's EdgeLock enclave tier (#1440) has its own step; dropping
+        # that run command alone reports the tier, and not the soft one.
+        self.assertNotIn(("frdm-imx95-m7", "ele"),
+                         missing_cortex_m_builds(self.ci))
+        lines = self.ci.splitlines(keepends=True)
+        kept = [l for l in lines
+                if not (l.lstrip().startswith("run:")
+                        and "BOARD=frdm-imx95-m7 CRYPTO=ele" in l)]
+        self.assertEqual(len(lines) - len(kept), 1,
+                         "ci.yml has not one frdm-imx95-m7 ele run command")
+        missing = missing_cortex_m_builds("".join(kept))
+        self.assertIn(("frdm-imx95-m7", "ele"), missing)
+        self.assertNotIn(("frdm-imx95-m7", "soft"), missing)
+
     def test_the_scan_sees_a_missing_step(self):
         builds = ci_firmware_builds(
             "make firmware BOARD=stm32h573i-dk CRYPTO=soft\n")

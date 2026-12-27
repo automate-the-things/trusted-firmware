@@ -11,6 +11,20 @@
  * away. */
 #define TFW_CAPTURE_MAX ((uint8_t)((TFW_MAX_PAYLOAD - 1u) / 2u))
 
+/* What both commands ask of their pin, level and timeout. */
+static tfw_status_t resolve(tfw_pin_t pin, uint8_t level, uint32_t timeout, tfw_pinref_t *ref)
+{
+    tfw_status_t st = tfw_board_pin(pin, ref);
+
+    if (st != TFW_OK) {
+        return st;
+    }
+    if (level > 1u || timeout == 0u || timeout > TFW_PULSE_MAX_US) {
+        return TFW_ERR_RANGE;
+    }
+    return TFW_OK;
+}
+
 tfw_status_t tfw_pulse_cmd_in(tfw_reader_t *r, tfw_writer_t *w)
 {
     tfw_pin_t    pin     = tfw_read_u8(r);
@@ -20,15 +34,9 @@ tfw_status_t tfw_pulse_cmd_in(tfw_reader_t *r, tfw_writer_t *w)
     tfw_status_t st;
     uint32_t    us;
 
-    st = tfw_board_pin(pin, &ref);
+    st = resolve(pin, level, timeout, &ref);
     if (st != TFW_OK) {
         return st;
-    }
-    if (level > 1u) {
-        return TFW_ERR_RANGE;
-    }
-    if (timeout == 0u || timeout > TFW_PULSE_MAX_US) {
-        return TFW_ERR_RANGE;
     }
     st = tfw_hal_pulse_in(&ref, level, timeout, &us);
     if (st != TFW_OK) {
@@ -60,17 +68,11 @@ tfw_status_t tfw_pulse_cmd_capture(tfw_reader_t *r, tfw_writer_t *w)
     tfw_status_t st;
     uint8_t     n = 0u;
 
-    st = tfw_board_pin(pin, &ref);
+    st = resolve(pin, start, timeout, &ref);
     if (st != TFW_OK) {
         return st;
     }
-    if (start > 1u) {
-        return TFW_ERR_RANGE;
-    }
     if (max_edges == 0u || max_edges > TFW_CAPTURE_MAX) {
-        return TFW_ERR_RANGE;
-    }
-    if (timeout == 0u || timeout > TFW_PULSE_MAX_US) {
         return TFW_ERR_RANGE;
     }
 
