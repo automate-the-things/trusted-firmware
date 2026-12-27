@@ -1,6 +1,6 @@
 # Roadmap
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 > What is complete and what remains, in milestone order. Features and requirements: [docs/SPEC.md](docs/SPEC.md); an issue marked closed is closed on the forge while its row may still be open.
 
 ## Mission
@@ -9,7 +9,7 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 
 ## Milestones
 
-- [Dev complete](../../milestone/35) — RC
+- [Dev complete](../../milestone/3) — RC
 
 ## Complete
 
@@ -23,6 +23,7 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **application-sdk** — the application interface for `trusted-firmware-<application>` repositories: APP_INFO, the evidence claims, the update hooks and APP_CMD — [#51](../../issues/51) closed — done
 - **public-surface-stability** — the wire protocol, the host SDK and CLI, the image and provisioning formats, the persistent layouts and the evidence listed with versions; additive-only from the platform's version 1 freeze; guarded by the SDK export check, recorded frames, golden images and an update-from-previous run — [docs/public-surface-stability/](docs/public-surface-stability/engineering.md), [#1547](../../issues/1547) closed — done
 - **docs-match-main** — the SPEC statuses, every `docs/<feature>/` folder, the README, the API and SDK reference and the operator guides describe what main does today — [#1691](../../issues/1691) closed — done
+- **device-security-event-evidence** — the device's security-event record bound as a Detached Submodule Digest under `a6` in the version-2 claims set, read over serial with `HSM_RECORD_READ` (0x7C) and carried beside the evidence by the xkms adapter; the format is go-xkms's row of the same name — [#283](../../issues/283) closed, [go-xkms #1765](../../../go-xkms/issues/1765) — done
 
 ## Now
 
@@ -42,7 +43,6 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **mcxn947** — MCXN947 on the FRDM-MCXN947: the application builds for board id 0x46 on the MCXN94x HAL (soft tier, CI build step, host tests); tfw-boot's soft and enclave rows on a polled UART and the ROM-API flash writer, and the application's `CRYPTO=enclave` provider on the EdgeLock subsystem (host tests on register and ROM models); next: the open board-page items and a run on the board — [#426](../../issues/426), [docs/boards/frdm-mcxn947.md](docs/boards/frdm-mcxn947.md) — open — blocked on vendor documents (the NXP MCXNx4x Reference Manual or UM12018: the values the SDK does not settle), deferred by the owner; the parts that do not need them continue
 - **optee-vault-ta** — the vault TA for go-enclave's arm-trustzone backend: store, fetch and wipe by handle, secure-world RAM only, configurable heap; kept in trusted-firmware as its TrustZone-A component, an OP-TEE client, not a Cortex-A port; the access model landed, built and run on the QEMU guest in CI; open until go-enclave runs its backendtest against the vault — [#1389](../../issues/1389) — open
 - **manifest-device-layers** — the device's UCCS evidence names each measured layer with its measurement, and the type of its hardware root, for go-xkms's `hardware-root-endorsement` row to appraise; the layout decided in its ADR, the version-3 claims set built with `ALIAS_UCCS_V3=1`; left: eat_profile, the boot stage and further layers — [#1555](../../issues/1555), [docs/manifest-device-layers/](docs/manifest-device-layers/engineering.md) — open
-- **device-security-event-evidence** — the device's security-event record bound as a Detached Submodule Digest under `a6` in the version-2 claims set, read over serial with `HSM_RECORD_READ` (0x7C) and carried beside the evidence by the xkms adapter; the format is go-xkms's row of the same name — [#283](../../issues/283), [go-xkms #1765](../../../go-xkms/issues/1765) — open
 - **hsm-self-defence** — i.MX 95 M7 tamper-response enforcement under tenant-signed policies; the SUIT reader, the payload reader, the decision engine and the wire commands run on the host, the engine and its loop on QEMU mps2-an505, nothing on the M7 yet — [#50](../../issues/50) — open — blocked: vendor documents (the i.MX 95 Reference Manual and Security Reference Manual); the parts that do not need them continue
 - **optiga-trust-m** — the OPTIGA Trust M element tier: the I2C transport, the read-only command layer and the crypto provider (`CRYPTO=optiga`) in `src/crypto/optiga/`, host-tested; no board's tiers name it; the AVR gate (#7) is not lifted for it — [docs/multi-arch/](docs/multi-arch/architecture.md) — open
 - **nrf54l15** — nRF54L15 on the nRF54L15-DK; docs-only onboarding ADR [#129](../../issues/129); port: the board builds on the generic cortex-m HAL and tfw-boot's soft row builds, neither run on the board yet; outside the fixed hardware order; on hold by the owner — [#17](../../issues/17), [docs/multi-arch/](docs/multi-arch/architecture.md) — open

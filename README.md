@@ -1,6 +1,6 @@
 # trusted-firmware
 
-> **Status: REFERENCE** · Last verified: 2026-12-24
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 Generic microcontroller firmware in ANSI C, and the Layer 0 Go SDK that drives
 it. It is for people who build devices on a microcontroller and want what basic
@@ -60,7 +60,7 @@ One line for each feature row of [docs/SPEC.md](docs/SPEC.md):
 | [esp32-p4](docs/esp32-p4/engineering.md) | in progress | The ESP32-P4 over Ethernet, with its identity keyed from an eFuse secret |
 | [imx95](docs/imx95/architecture.md) | in progress | The firmware on the i.MX 95's Cortex-M7 |
 | [hsm-self-defence](docs/hsm-self-defence/architecture.md) | in progress | The i.MX 95 M7's tamper response under a policy the tenant signs |
-| [device-security-event-evidence](docs/xkms-adapter/engineering.md#requirements-device-security-event-evidence) | in progress | The digest of the device's security-event record inside its signed evidence |
+| [device-security-event-evidence](docs/xkms-adapter/engineering.md#requirements-device-security-event-evidence) | shipped | The digest of the device's security-event record inside its signed evidence |
 | [manifest-device-layers](docs/manifest-device-layers/engineering.md) | in progress | Evidence that names each measured layer and the type of its root |
 | [application-sdk](docs/application-sdk/architecture.md) | shipped | The interface an application in its own repository links against |
 | [ota](docs/ota/architecture.md) | in progress | Signed updates with a trial boot, confirm and rollback |
