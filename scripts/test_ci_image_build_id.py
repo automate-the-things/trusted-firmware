@@ -30,7 +30,7 @@ def builds_it(job):
 
 def render(value, key):
     """The value a job's IMAGE_BUILD_ID takes in run R, attempt A."""
-    subs = {"github.run_id": "R", "github.run_attempt": "A", "github.job": key, "matrix.leg": "L"}
+    subs = {"github.run_id": "R", "github.run_attempt": "A", "github.job": key, "matrix.leg": "L", "matrix.shard": "S"}
 
     def one(m):
         expr = m.group(1).strip()

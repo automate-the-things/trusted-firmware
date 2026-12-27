@@ -98,3 +98,17 @@ TEE_Result TEE_GetPropertyAsUUID(TEE_PropSetHandle propsetOrEnumerator, const ch
     *value = tfw_tee_session_mock.app_id;
     return TEE_SUCCESS;
 }
+
+TEE_Result TEE_GetPropertyAsIdentity(TEE_PropSetHandle propsetOrEnumerator, const char *name,
+                                     TEE_Identity *value)
+{
+    /* The TA reads its client's identity and nothing else. */
+    if (propsetOrEnumerator != TEE_PROPSET_CURRENT_CLIENT ||
+        strcmp(name, "gpd.client.identity") != 0)
+        abort();
+    tfw_tee_session_mock.client_reads++;
+    if (tfw_tee_session_mock.client_result != TEE_SUCCESS)
+        return tfw_tee_session_mock.client_result;
+    *value = tfw_tee_session_mock.client;
+    return TEE_SUCCESS;
+}

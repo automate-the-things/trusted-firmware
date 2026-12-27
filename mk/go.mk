@@ -14,6 +14,18 @@ go_tags_comma := ,
 go-tag-list = $(subst $(go_tags_space),$(go_tags_comma),$(sort $(1) $(GO_BUILD_TAGS)))
 go-tags = $(if $(call go-tag-list,$(2)), $(1) $(call go-tag-list,$(2)))
 
+# go-pkgs: the packages of module $(1) (a repo-root-relative directory) a Go target runs, module-relative, for
+# the selection $(2) (GO_TEST_PKGS or go-lint-sel, declared in the root Makefile): ./... when the selection is
+# empty or names ./..., else the selected packages inside $(1), none when it names none there.
+go-pkgs-norm = $(patsubst %/,%,$(patsubst ./%,%,$(1)))
+go-pkgs-everything = $(if $(strip $(1)),$(filter ./... ...,$(strip $(1))),all)
+go-pkgs-in = $(strip $(foreach p,$(call go-pkgs-norm,$(2)),$(if $(filter $(1),$(p)),.,$(if $(filter $(1)/%,$(p)),./$(patsubst $(1)/%,%,$(p))))))
+go-pkgs = $(if $(call go-pkgs-everything,$(2)),./...,$(call go-pkgs-in,$(1),$(2)))
+# go-lint-sel: lint's selection, GO_LINT_PKGS, or GO_TEST_PKGS when that is unset.
+go-lint-sel = $(or $(strip $(GO_LINT_PKGS)),$(strip $(GO_TEST_PKGS)))
+# go-none: a shell guard that ends a recipe line with one message when module $(1) has none of the selection $(2) ($(3) names it, $(4) what is not run).
+go-none = if [ -z '$(call go-pkgs,$(1),$(2))' ]; then echo "$(1): no package selected by $(3), no $(4)"; exit 0; fi;
+
 # go-cover-floor prints a `go test -cover` log ($(2)) and fails if any one package in it is under the floor ($(1)).
 go-cover-floor = ( low=0; while IFS= read -r l; do printf '%s\n' "$$l"; \
   case $$l in *'coverage: '*'% of statements'*) p=$${l\#\#*coverage: }; p=$${p%%.*}; \
@@ -27,13 +39,15 @@ sdk-build:
 
 ## sdk-test: run the Go tests, including the cross-implementation suite
 sdk-test: tfwsim tfwsim-atecc608a tfwsim-auto tfwsim-app-example tfwsim-prov tfwsim-otaboot tfwsim-manifest
-	@cd $(SDK_DIR) && $(GO) test -count=1$(call go-tags,-tags,tfwsim) ./...
+	@$(call go-none,$(SDK_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,go test) \
+	 cd $(SDK_DIR) && TFWSIM_ALIAS_TMPL=$(TFWSIM_ALIAS_TMPL) $(GO) test -count=1$(call go-tags,-tags,tfwsim) $(call go-pkgs,$(SDK_DIR),$(GO_TEST_PKGS))
 
 ## sdk-coverage: Go SDK unit-test statement coverage, failing if it or any package is under the floor
 SDK_COVERAGE_FLOOR ?= 90
 sdk-coverage:
 	@mkdir -p coverage
-	@cd $(SDK_DIR) && { $(GO) test -count=1$(call go-tags,-tags) -coverprofile=../../coverage/sdk.out ./... \
+	@$(call go-none,$(SDK_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,coverage run) \
+	 cd $(SDK_DIR) && { $(GO) test -count=1$(call go-tags,-tags) -coverprofile=../../coverage/sdk.out $(call go-pkgs,$(SDK_DIR),$(GO_TEST_PKGS)) \
 	    > ../../coverage/sdk-packages.txt 2>&1; rc=$$?; \
 	  $(call go-cover-floor,$(SDK_COVERAGE_FLOOR),../../coverage/sdk-packages.txt) && [ $$rc -eq 0 ]; } && \
 	  total=$$($(GO) tool cover -func=../../coverage/sdk.out | tail -n 1 | tr -s ' \t' ' ' | cut -d' ' -f3 | tr -d '%') && \
@@ -42,8 +56,24 @@ sdk-coverage:
 	    echo "sdk/go coverage is below the floor"; exit 1; \
 	  fi
 
-## hw-test: run the cross-implementation suite against a real board (BOARD=, PORT=, HW_ETH=, HW_ETH_LISTEN=, HW_RESET=)
+## hw-test: run the cross-implementation suite against a real board (BOARD=, PORT=, HW_ETH=, HW_ETH_LISTEN=, HW_RESET=, HW_SPI_LOOPBACK=, HW_TFM=1 APP_REFERENCE=<hex> on a TF-M board)
 HW_TEST_RUN ?=
+# HW_SPI_LOOPBACK=1 declares a jumper from the board's SPI MOSI to its MISO,
+# nothing else on the bus: TestFirmwareSPILoopback runs instead of skipping (#569).
+HW_SPI_LOOPBACK ?=
+# APP_REFERENCE comes from a provisioning record, so it is data, never shell
+# text: hw-test and hw-enroll hand it to their recipes as the literal value of
+# TFW_HW_APP_REFERENCE in the environment ($(value) keeps make from expanding
+# it), read only as "$$TFW_HW_APP_REFERENCE", and app-reference-check refuses
+# anything but 64 hex digits before the board run starts. The Makefile's first
+# lines pin APP_REFERENCE itself to its literal text.
+hw-test hw-enroll: export TFW_HW_APP_REFERENCE = $(APP_REFERENCE)
+# app-reference-check: a recipe guard that refuses a non-empty
+# TFW_HW_APP_REFERENCE other than 64 hex digits ($(1) names the target).
+app-reference-check = case "$$TFW_HW_APP_REFERENCE" in *[!0-9A-Fa-f]*) \
+	  echo "$(1): REFUSED. APP_REFERENCE is not hex: name the approved image's reference, 64 hex digits (docs/development/hardware-enrollment.md)" >&2; exit 1;; esac; \
+	if [ -n "$$TFW_HW_APP_REFERENCE" ] && [ $${\#TFW_HW_APP_REFERENCE} -ne 64 ]; then \
+	  echo "$(1): REFUSED. APP_REFERENCE is $${\#TFW_HW_APP_REFERENCE} hex digits, not 64 (32 bytes)" >&2; exit 1; fi
 HW_RESET_stm32h573i-dk ?= cmd:STM32_Programmer_CLI -c port=SWD sn=$(CM_PROBE_SERIAL) mode=HOTPLUG -rst
 hw-test: HW_RESET_DEFAULT := $(if $(HW_RESET)$(filter tcp:% tcp-listen:%,$(PORT)),,$(HW_RESET_$(BOARD)))
 hw-test: HW_RESET := $(or $(HW_RESET),$(HW_RESET_DEFAULT))
@@ -53,15 +83,31 @@ hw-test:
 	    '') echo "hw-test: REFUSED. $(BOARD) resets through its probe: name it, make hw-test BOARD=$(BOARD) PORT=$(PORT) CM_PROBE_SERIAL=<serial>" >&2; exit 1;; \
 	    *[!A-Za-z0-9_-]*) echo "hw-test: REFUSED. CM_PROBE_SERIAL '$(CM_PROBE_SERIAL)' is not letters, digits, - and _" >&2; exit 1;; esac; fi
 	@if [ -z "$(filter tcp:% tcp-listen:%,$(PORT))" ] && [ ! -e "$(PORT)" ]; then echo "hw-test: $(PORT) does not exist -- is the board plugged in?"; exit 1; fi
-	@cd $(SDK_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_ESP_TARGET='$(ESP_TARGET)' TFW_HW_ETH='$(HW_ETH)' TFW_HW_ETH_LISTEN='$(HW_ETH_LISTEN)' TFW_HW_RESET='$(HW_RESET)' TFW_HW_RESET_PORT='$(RESET_PORT)' TFW_HW_DEVICEID='$(DEVICEID)' TFW_HW_CRI_DIGEST='$(CRI_DIGEST)' TFW_HW_OPERATOR_KEY='$(if $(OPERATOR_KEY),$(abspath $(OPERATOR_KEY)))' TFW_HW_ROWS='$(if $(HW_TEST_RUN),,1)' $(GO) test -count=1$(call go-tags,-tags,tfwsim hwtest) -p 1$(if $(HW_TEST_RUN), -run '$(HW_TEST_RUN)') ./cmd/tfwctl
+	@if [ "$(HW_TFM)" = 1 ] && [ -z "$$TFW_HW_APP_REFERENCE" ]; then echo "hw-test: HW_TFM=1 enrols the board: name its approved image's reference, APP_REFERENCE=<hex 32 bytes> (docs/development/hardware-enrollment.md)" >&2; exit 1; fi
+	@$(call app-reference-check,hw-test)
+	@cd $(SDK_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_ESP_TARGET='$(ESP_TARGET)' TFW_HW_ETH='$(HW_ETH)' TFW_HW_ETH_LISTEN='$(HW_ETH_LISTEN)' TFW_HW_RESET='$(HW_RESET)' TFW_HW_RESET_PORT='$(RESET_PORT)' TFW_HW_SPI_LOOPBACK='$(HW_SPI_LOOPBACK)' TFW_HW_DEVICEID='$(DEVICEID)' TFW_HW_CRI_DIGEST='$(CRI_DIGEST)' TFW_HW_OPERATOR_KEY='$(if $(OPERATOR_KEY),$(abspath $(OPERATOR_KEY)))' TFW_HW_ROWS='$(if $(HW_TEST_RUN),,1)' $(GO) test -count=1$(call go-tags,-tags,tfwsim hwtest) -p 1$(if $(HW_TEST_RUN), -run '$(HW_TEST_RUN)') ./cmd/tfwctl
+	@if [ "$(HW_TFM)" = 1 ]; then \
+	   if [ -z "$(filter $(BOARD),$(HW_TFM_BOARDS))" ]; then echo "hw-test: HW_TFM=1 is for a board with TF-M under it ($(HW_TFM_BOARDS)), not $(BOARD)" >&2; exit 1; fi; \
+	   cd $(XKMS_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
+	     $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '$(HW_TFM_RUN)' -v ./e2e/; fi
 
-## api-doc-check: check docs/host-sdk/api.md names every exported symbol of sdk/go
+# HW_TFM=1 (#608 slice 9): the board runs make tfm-flash's set, so hw-test also asks the DICE partition for ATTEST, ATTEST_CERT and ATTEST_CSR over the wire and enrols it with go-xkms (xkms/e2e/tfm_wire_test.go).
+HW_TFM         ?= 0
+HW_TFM_BOARDS  := stm32h573i-dk
+HW_TFM_RUN     := ^TestTFMWire$$
+
+## api-doc-check: check docs/host-sdk/api.md names every exported symbol of sdk/go, and the exported API matches sdk/go/testdata/api/
+# The page check compares names only; TestAPISurface compares the signatures,
+# fields, constant values and build constraints recorded in testdata/api/, so
+# an incompatible change fails this target too.
 api-doc-check:
 	@python3 -B scripts/api-doc-check.py $(CURDIR)
-
-## sdk-lint: gofmt and vet the Go SDK, and check its API page
-sdk-lint: api-doc-check
 	@python3 scripts/deps-check.py download $(SDK_DIR)
+	@cd $(SDK_DIR) && out=$$($(GO) test -count=1$(call go-tags,-tags) -run '^TestAPISurface' . 2>&1) || \
+	  { echo "$$out"; exit 1; }; echo "api-doc-check: the exported API of sdk/go matches testdata/api/"
+
+## sdk-lint: gofmt and vet the Go SDK, and check its API page and listing
+sdk-lint: api-doc-check
 	@cd $(SDK_DIR) && out=$$($(GO) fmt ./... ) && \
 	  if [ -n "$$out" ]; then echo "gofmt rewrote:"; echo "$$out"; exit 1; fi
 	@cd $(SDK_DIR) && $(GO) vet$(call go-tags,-tags) ./...
@@ -69,8 +115,9 @@ sdk-lint: api-doc-check
 	@echo "sdk/go: gofmt and vet clean"
 
 ## sdk-verify: check the module graph carries no in-house dependency
+# sdk/go's `go mod verify` is go-mod-verify's (mk/stages.mk): it reads the
+# network, so it runs nightly (scans.yml), not on every pull request.
 sdk-verify:
-	@cd $(SDK_DIR) && $(GO) mod verify >/dev/null
 	@if cd $(SDK_DIR) && $(GO) list -m all | grep -E 'jeremyhahn/(go-|xkey)' | grep -v 'trusted-firmware'; then \
 	  echo "LAYER 0 VIOLATION: sdk/go depends on an in-house module (see above)"; exit 1; \
 	fi
@@ -83,19 +130,48 @@ XKMS_COVERAGE_FLOOR ?= 90
 XKMS_SIM_DIR        ?= $(abspath build/host)
 
 ## xkms-test: run the xkms adapter's tests, all but the e2e package
-xkms-test: tfwsim tfwsim-atecc608a
+xkms-test: tfwsim tfwsim-atecc608a dice-psa-evidence
+ifneq ($(call go-pkgs-everything,$(GO_TEST_PKGS)),)
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) \
 	  $$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) ./... | grep -v '/e2e$$')
+else
+	@$(call go-none,$(XKMS_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,go test) \
+	 cd $(XKMS_DIR) && list=$$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) $(call go-pkgs,$(XKMS_DIR),$(GO_TEST_PKGS))) || exit 1; \
+	  pkgs=$$(printf '%s\n' "$$list" | grep -v '/e2e$$'); \
+	  if [ -z "$$pkgs" ]; then echo "$(XKMS_DIR): GO_TEST_PKGS selects only its e2e package, no go test"; exit 0; fi; \
+	  TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) $$pkgs
+endif
 
-## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root
-xkms-e2e-soft: tfwsim-auto
+## xkms-test-v1: the version-1 leg: field-link and enrolment tests on simulators built with TFWSIM_ALIAS_TMPL=v1
+# TestSimulatorEnrollment, never TestHardwareEnrollment: the bench test is
+# make hw-enroll's alone, so CI enrols no simulator through it (docs/SPEC.md).
+# The tests run the simulators in the directory the recursive build wrote,
+# asked of its host-dir with the same settings: HOST_BOARD and HOST_EXTRA_DEFS
+# rename it (host-<board>, a checksum suffix), so it is never assumed.
+XKMS_V1_BUILD_DIR ?= build/tmpl-v1
+xkms-test-v1:
+	@$(MAKE) --no-print-directory BUILD_DIR=$(XKMS_V1_BUILD_DIR) TFWSIM_ALIAS_TMPL=v1 tfwsim tfwsim-atecc608a
+	@dir=$$($(MAKE) -s --no-print-directory BUILD_DIR=$(XKMS_V1_BUILD_DIR) TFWSIM_ALIAS_TMPL=v1 host-dir | tail -n 1) && \
+	  [ -n "$$dir" ] || { echo "xkms-test-v1: host-dir printed nothing"; exit 1; }; \
+	  case "$$dir" in /*) ;; *) dir="$(CURDIR)/$$dir" ;; esac; \
+	  [ -x "$$dir/tfwsim" ] || { echo "xkms-test-v1: no tfwsim in $$dir"; exit 1; }; \
+	  cd $(XKMS_DIR) && TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR="$$dir" \
+	    $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS) tfwsim) -run '^TestFieldLink' ./avr && \
+	  TFWSIM_ALIAS_TMPL=v1 TFWSIM_DIR="$$dir" \
+	    $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '^TestSimulatorEnrollment$$' ./e2e
+
+## xkms-e2e-soft: enrol the no-element CRYPTO=auto image through device-attest-01 on its soft root, the default (version-2) simulators over serial and TCP (TestSimulatorEnrollment), and the operator-configuration tests of the enrolment harness
+xkms-e2e-soft: tfwsim tfwsim-auto tfwsim-atecc608a
 	@cd $(XKMS_DIR) && TFWSIM_DIR=$(XKMS_SIM_DIR) $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) \
-	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestEnrollTargetsTransportFromDevice)$$' ./e2e
+	  -run '^(TestSoftRootEnrollsThroughDeviceAttest01|TestSimulatorEnrollment|TestEnrolmentAsksForTheCertificateAloneOnEveryTransport|TestAliasCertificateRootTypeThroughDiceVerify|TestHardwareEnrollmentAdmitsASoftRootWhenAsked|TestSoftRootVerdictRefusesAHardwareRootTemplate|TestSoftRootRunAdmitsAHardwareRootWithAProvisionedDeviceID|TestListeningLineNamesTheBoundPort|TestEnrollTargetsTransportFromDevice|TestEnrollmentRefusesAMeasurementOtherThanTheApprovedReference|TestEnrollmentFromARecordCarryingTheApprovedReference|TestExternalEnrollmentNeedsNoLocalPin|TestExternalEnrollmentPinsANamedDeviceID|TestEnrollTargetWithoutAnApplicationReferenceIsAConfigurationError)$$' ./e2e
 
 ## xkms-coverage: xkms adapter unit-test statement coverage, failing if it or any package is under the floor
 xkms-coverage:
 	@mkdir -p coverage
-	@cd $(XKMS_DIR) && pkgs=$$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS)) ./... | grep -v '/e2e$$') && \
+	@$(call go-none,$(XKMS_DIR),$(GO_TEST_PKGS),GO_TEST_PKGS,coverage run) \
+	 cd $(XKMS_DIR) && list=$$($(GO) list$(call go-tags,-tags,$(XKMS_TAGS)) $(call go-pkgs,$(XKMS_DIR),$(GO_TEST_PKGS))) || exit 1; \
+	  pkgs=$$(printf '%s\n' "$$list" | grep -v '/e2e$$'); \
+	  if [ -z "$$pkgs" ]; then echo "$(XKMS_DIR): GO_TEST_PKGS selects only its e2e package, no coverage run"; exit 0; fi; \
 	  { $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -coverprofile=../coverage/xkms.out $$pkgs \
 	    > ../coverage/xkms-packages.txt 2>&1; rc=$$?; \
 	  $(call go-cover-floor,$(XKMS_COVERAGE_FLOOR),../coverage/xkms-packages.txt) && [ $$rc -eq 0 ]; } && \
@@ -109,10 +185,11 @@ xkms-coverage:
 HW_ENROLL_RECORDS ?= docs/development/enrollment-runs
 hw-enroll:
 	@if [ -z "$(DEVICE)" ]; then \
-	  echo "hw-enroll: set DEVICE=<serial port> or DEVICE=<listen host:port>, e.g. make hw-enroll DEVICE=/dev/ttyACM0 DEVICEID=<hex X||Y>"; \
+	  echo "hw-enroll: set DEVICE=<serial port> or DEVICE=<listen host:port>, e.g. make hw-enroll DEVICE=/dev/ttyACM0 DEVICEID=<hex X||Y> APP_REFERENCE=<hex 32 bytes>"; \
 	  echo "           or DEVICE=<port> ACME_DIRECTORY=<url> [ACME_ROOTS=<pem>] (docs/development/hardware-enrollment.md)"; \
 	  exit 1; \
 	fi
+	@$(call app-reference-check,hw-enroll)
 	@mkdir -p $(HW_ENROLL_RECORDS)
 	@cd $(XKMS_DIR) && TFW_HW_DEVICE='$(DEVICE)' TFW_HW_DEVICEID='$(DEVICEID)' TFW_HW_BOOT_WAIT='$(BOOT_WAIT)' TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
 	  TFW_HW_ACME_DIRECTORY='$(ACME_DIRECTORY)' TFW_HW_ACME_ROOTS='$(if $(ACME_ROOTS),$(abspath $(ACME_ROOTS)))' \
@@ -133,5 +210,5 @@ go-tags-bridge-prereqs:
 verify-vectors:
 	@./scripts/verify-vectors.sh
 
-.PHONY: sdk-build sdk-test sdk-coverage hw-test api-doc-check sdk-lint sdk-verify verify-vectors xkms-test xkms-e2e-soft xkms-coverage hw-enroll \
+.PHONY: sdk-build sdk-test sdk-coverage hw-test api-doc-check sdk-lint sdk-verify verify-vectors xkms-test xkms-test-v1 xkms-e2e-soft xkms-coverage hw-enroll \
         go-tags-selftest go-tags-bridge-prereqs

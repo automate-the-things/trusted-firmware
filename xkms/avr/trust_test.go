@@ -38,6 +38,8 @@ func TestTrustForClassifiesEveryKnownTier(t *testing.T) {
 		{"software", tfw.CryptoSoftware, types.AttestLevelSoftware, types.SecurityLevelLow, false},
 		{"secure element", tfw.CryptoSecureElement, types.AttestLevelHardware, types.SecurityLevelHigh, true},
 		{"discrete tpm2", tfw.CryptoTPM2, types.AttestLevelHardware, types.SecurityLevelVeryHigh, true},
+		{"trustzone", tfw.CryptoTrustZone, types.AttestLevelHardware, types.SecurityLevelHigh, true},
+		{"soc enclave", tfw.CryptoSoCEnclave, types.AttestLevelHardware, types.SecurityLevelHigh, true},
 	}
 
 	for _, tt := range tests {
@@ -51,12 +53,19 @@ func TestTrustForClassifiesEveryKnownTier(t *testing.T) {
 	}
 }
 
+// The tiers are wire numbers (include/tfw/types.h's TFW_CRYPTO_*): the names
+// the table uses are the ones the device sends.
+func TestTrustForTiersAreTheWireNumbers(t *testing.T) {
+	assert.Equal(t, tfw.CryptoTier(4), tfw.CryptoTrustZone)
+	assert.Equal(t, tfw.CryptoTier(5), tfw.CryptoSoCEnclave)
+}
+
 // A tier this host has no name for must never resolve to hardware. Tiers
 // extend and never renumber, so a larger number carries no promise of being a
 // stronger root of trust, and assuming it did would grant an unknown provider
 // the standing reserved for a secure element.
 func TestTrustForRefusesToGuessAtAnUnknownTier(t *testing.T) {
-	for _, tier := range []tfw.CryptoTier{4, 7, 255} {
+	for _, tier := range []tfw.CryptoTier{6, 7, 255} {
 		got, known := trustFor(tier)
 
 		assert.False(t, known, "tier %d", tier)

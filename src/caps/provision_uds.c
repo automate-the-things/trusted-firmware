@@ -3,7 +3,7 @@
 /*
  * Provisioning on a part whose UDS is a one-time key it burns itself -- the
  * backend under the wire handlers of provision.c for the ESP32's hmac-p256
- * tier (docs/multi-arch/esp32-p4-design.md section 2.4). Linked only beside
+ * tier (docs/esp32-p4/architecture.md section 2.4). Linked only beside
  * provision.c, so everything that file says about a production image applies.
  *
  * PROV_GENKEY is the whole of it. The part draws 32 bytes from its own true

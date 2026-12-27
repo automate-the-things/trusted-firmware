@@ -1,0 +1,7 @@
+$ tfwctl timer-cancel 3 apply
+timer on pin 3 cancelled
+$ tfwctl -json timer-cancel 3 apply
+{
+  "applied_final": true,
+  "pin": 3
+}

@@ -197,7 +197,20 @@ func (c *cbor) next() any {
 			out[i] = c.next()
 		}
 		return out
+	case 1:
+		// -16, COSE's SHA-256, in submods' Detached Submodule Digest (#283).
+		return -1 - int64(info)
 	case 5:
+		// The claims set's maps are keyed by integers; submods (266), in a
+		// version-2 claims set (#283), is keyed by text.
+		if info > 0 && c.b[0]>>5 == 3 {
+			out := make(map[string]any, info)
+			for i := uint64(0); i < info; i++ {
+				k := c.next().(string)
+				out[k] = c.next()
+			}
+			return out
+		}
 		out := make(map[uint64]any, info)
 		for i := uint64(0); i < info; i++ {
 			k := c.next().(uint64)

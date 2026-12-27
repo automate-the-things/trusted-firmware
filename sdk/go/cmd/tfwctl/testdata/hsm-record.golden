@@ -1,0 +1,17 @@
+$ tfwctl hsm-record 1
+count 2, dropped 1
+  1  at 1001  decision 4  result 0
+$ tfwctl -json hsm-record 1
+{
+  "count": 2,
+  "dropped": 1,
+  "entries": [
+    {
+      "index": 1,
+      "at": 1001,
+      "kind": "decision",
+      "what": 4,
+      "result": 0
+    }
+  ]
+}

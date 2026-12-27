@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"strconv"
@@ -62,6 +63,27 @@ func TestPeerBoardFactsSayWhatTheBoardLacks(t *testing.T) {
 		assert.False(t, b.noLED, "%s has an LED on pin 13", name)
 		assert.GreaterOrEqual(t, b.tickPin, 0, "%s ticks on timer0, whose compare pins are spent", name)
 	}
+}
+
+// TestPeerBoardSPISelectIsAFreePin pins the select the SPI loopback scenario
+// (#569) hands SPI_XFER against boards/esp32p4-poe/board.c: pin 12, GPIO33,
+// a plain digital pin; not the LED stand-in (pin 11, GPIO32) and not the
+// bus's own MOSI, MISO and SCK (GPIO46/47/48, pins 13-15), which a select
+// toggled between bytes would corrupt.
+func TestPeerBoardSPISelectIsAFreePin(t *testing.T) {
+	p4 := peerBoards["esp32p4-poe"]
+	assert.Equal(t, 12, p4.spiSelect, "esp32p4-poe's select is GPIO33, table pin 12")
+	assert.NotEqual(t, int(p4.ledPin), p4.spiSelect, "the select is not the LED pin")
+	for _, bus := range []int{13, 14, 15} { // GPIO46 MOSI, GPIO47 MISO, GPIO48 SCK
+		assert.NotEqual(t, bus, p4.spiSelect, "the select is not one of the bus's own pins")
+	}
+	for name, b := range peerBoards {
+		if b.spiSelect < 0 {
+			continue
+		}
+		assert.NotEqual(t, int(b.ledPin), b.spiSelect, "%s: the select is not the LED pin", name)
+	}
+	assert.Negative(t, peerBoards["stm32h573i-dk"].spiSelect, "stm32h573i-dk builds no SPI")
 }
 
 // startFirmware opens the device the seam names. A missing simulator binary or
@@ -365,11 +387,13 @@ const espWireHold = 512
 // host on accept; what it sends with no host after that is dropped.
 func serveESPWire(ln net.Listener, board io.ReadWriter, onAccept func()) {
 	var (
-		mu       sync.Mutex
-		client   net.Conn
-		accepted bool
-		holding  = true
-		held     []byte
+		mu     sync.Mutex
+		client net.Conn
+		// clientDone closes when client's copy to the board has ended.
+		clientDone chan struct{}
+		accepted   bool
+		holding    = true
+		held       []byte
 		// booted closes once the reader has taken the board's first output
 		// (the boot event): the accept loop waits on it, so the first host is
 		// always accepted after that output, as on the device, never racing it.
@@ -409,11 +433,25 @@ func serveESPWire(ln net.Listener, board io.ReadWriter, onAccept func()) {
 			onAccept()
 			mu.Lock()
 			if client != nil {
+				// A host that has closed is gone once its copy below sees
+				// EOF, which runs apart from this loop: wait for that, so a
+				// host that dials as the last one leaves is not refused on
+				// the race. One still connected is refused.
+				prev := clientDone
 				mu.Unlock()
-				_ = c.Close()
-				continue
+				select {
+				case <-prev:
+				case <-time.After(2 * time.Second):
+				}
+				mu.Lock()
+				if client != nil {
+					mu.Unlock()
+					_ = c.Close()
+					continue
+				}
 			}
-			client, accepted = c, true
+			done := make(chan struct{})
+			client, clientDone, accepted = c, done, true
 			_, _ = c.Write(held)
 			held = nil
 			mu.Unlock()
@@ -424,6 +462,7 @@ func serveESPWire(ln net.Listener, board io.ReadWriter, onAccept func()) {
 					client = nil
 				}
 				mu.Unlock()
+				close(done)
 			}()
 		}
 	}()
@@ -496,6 +535,11 @@ func capsTierRow(t *testing.T, c tfw.Caps, soft tfw.AlgorithmSet) {
 			"algorithms = %s, want ecdsa-p256-sha256 and hmac-sha256", c.Algorithms)
 	case "none":
 		assert.Zero(t, c.Algorithms, "algorithms = %s, want none on a CRYPTO=none image", c.Algorithms)
+	case "trustzone":
+		// A TF-M non-secure image (TFM_NS=1): the DICE partition signs with
+		// the DeviceID key's ES256, and the image's own provider is soft.
+		assert.True(t, c.Algorithms.Can(tfw.AlgECDSAP256SHA256),
+			"algorithms = %s, want ecdsa-p256-sha256", c.Algorithms)
 	default:
 		t.Fatalf("crypto tier %s: no facts for it", tier)
 	}
@@ -800,7 +844,9 @@ func TestFirmwareAnalog(t *testing.T) {
 }
 
 func TestFirmwarePWM(t *testing.T) {
-	_, b := firmwareBoard(t)
+	board, b := firmwareBoard(t)
+	target, err := peer.FromEnv()
+	require.NoError(t, err)
 	dev := startFirmware(t)
 	requireFeature(t, dev, tfw.FeaturePWM)
 	require.NoError(t, run(context.Background(), dev, "pwm", []string{strconv.Itoa(int(b.pwmPin)), "128"}, false, &strings.Builder{}),
@@ -811,6 +857,23 @@ func TestFirmwarePWM(t *testing.T) {
 	t.Cleanup(func() {
 		_ = run(context.Background(), dev, "pwm", []string{strconv.Itoa(int(b.pwmPin)), "0"}, false, &strings.Builder{})
 	})
+
+	// On a board whose PWM frequency is known, the pin is timed where it is
+	// driven, as the tone row does: nothing else is set on it, and
+	// PULSE_CAPTURE reads the level the timer puts out (the P4 keeps the
+	// LEDC output on a capture, changelog.d/48-esp-pwm-pin-capture-loop-back.md).
+	// A simulator's pin carries no waveform, so there the row proves the
+	// duty is taken, as before.
+	if target.Hardware() && b.pwmHz != 0 {
+		var got struct {
+			EdgesUS []uint16 `json:"edges_us"`
+		}
+		cliJSON(t, dev, &got, "pulse-capture", strconv.Itoa(int(b.pwmPin)), "1", "30", "50ms")
+		// 30 edges: TFW_CAPTURE_MAX is 31 at a 64-byte payload; 15 periods at 1 kHz.
+		require.Len(t, got.EdgesUS, 30, "%s: pin %d at duty 128 gives 30 edges in 15 periods", board, b.pwmPin)
+		t.Logf("%s: pin %d captured %v us, %d Hz duty 128 asked", board, b.pwmPin, got.EdgesUS, b.pwmHz)
+		assert.NoError(t, pwmCaptureFits(got.EdgesUS, b.pwmHz, 128), "%s: pin %d PWM output", board, b.pwmPin)
+	}
 	// Timer0 is the millisecond tick, so its compare pins have units that are
 	// spent (5 and 6 on the 328P, 4 and 13 on the Mega). The refusal is what
 	// stops a host writing a duty into a timer counting something else and
@@ -946,6 +1009,79 @@ func TestToneFrequencyFits(t *testing.T) {
 	}
 }
 
+// pwmDutyTolerance is how far the measured high time may sit from the duty
+// asked, as a fraction of the period: 5%, 50 us at 1 kHz, room for a
+// polling capture's latency on each edge.
+const pwmDutyTolerance = 0.05
+
+// pwmCaptureFits checks a PULSE_CAPTURE of a PWM pin started at level 1:
+// edgesUS[0] runs from the capture seeing the line high to the first fall, so
+// it is dropped, and the rest alternate low, high, low and so on. The mean of
+// the whole periods must be within 5% of 1/hz, and the high time within
+// pwmDutyTolerance of duty/255 of it. Duty 0 and 255 hold the line, so they
+// leave no edge to time and are refused here.
+func pwmCaptureFits(edgesUS []uint16, hz uint32, duty uint8) error {
+	if hz == 0 {
+		return fmt.Errorf("no PWM frequency to check against")
+	}
+	if duty == 0 || duty == 255 {
+		return fmt.Errorf("duty %d holds the line: no edges to time", duty)
+	}
+	if len(edgesUS) < 3 {
+		return fmt.Errorf("%d edges: no whole period left to time", len(edgesUS))
+	}
+	halves := edgesUS[1:]
+	if len(halves)%2 != 0 {
+		halves = halves[:len(halves)-1]
+	}
+	var sum, high uint64
+	for i, h := range halves {
+		sum += uint64(h)
+		if i%2 == 1 {
+			high += uint64(h)
+		}
+	}
+	if sum == 0 {
+		return fmt.Errorf("%d half periods summing to 0 us", len(halves))
+	}
+	periodUS := float64(sum) / float64(len(halves)/2)
+	wantUS := 1e6 / float64(hz)
+	if math.Abs(periodUS-wantUS) > wantUS*0.05 {
+		return fmt.Errorf("%.1f us period measured, over 5%% from the %.1f us of %d Hz", periodUS, wantUS, hz)
+	}
+	gotDuty := float64(high) / float64(sum)
+	wantDuty := float64(duty) / 255
+	if math.Abs(gotDuty-wantDuty) > pwmDutyTolerance {
+		return fmt.Errorf("high %.1f%% of the period measured, over %.0f%% from the %.1f%% of duty %d",
+			gotDuty*100, pwmDutyTolerance*100, wantDuty*100, duty)
+	}
+	return nil
+}
+
+func TestPWMCaptureFits(t *testing.T) {
+	// A 1 kHz period split 498 us low, 502 us high: duty 128.
+	good := []uint16{37, 498, 502, 498, 502, 498, 502, 498}
+	for _, c := range []struct {
+		name  string
+		edges []uint16
+		duty  uint8
+		fits  bool
+	}{
+		{"a good capture", good, 128, true},
+		{"a period 6% long", []uint16{37, 528, 532, 528, 532}, 128, false},
+		{"a period 6% short", []uint16{37, 468, 472, 468, 472}, 128, false},
+		{"a high time off the duty", []uint16{37, 600, 400, 600, 400}, 128, false},
+		{"a constant line, no edges", nil, 128, false},
+		{"one partial interval only", []uint16{37, 498}, 128, false},
+		{"duty 0", good, 0, false},
+		{"duty 255", good, 255, false},
+	} {
+		err := pwmCaptureFits(c.edges, 1000, c.duty)
+		assert.Equal(t, c.fits, err == nil, "%s: %v", c.name, err)
+	}
+	assert.Error(t, pwmCaptureFits(good, 0, 128), "no frequency to check against")
+}
+
 func TestFirmwareI2C(t *testing.T) {
 	dev := startFirmware(t)
 	requireFeature(t, dev, tfw.FeatureI2C)
@@ -991,6 +1127,40 @@ func TestFirmwareSPIConfig(t *testing.T) {
 	var ae *tfw.ArgRangeError
 	require.ErrorAs(t, run(ctx, dev, "spi-config", []string{"4", fmt.Sprint(uint8(tfw.SPIClockDiv4)), "msb"}, false, &strings.Builder{}),
 		&ae, "a mode past 3")
+}
+
+// TestFirmwareSPILoopback is #569's board run: with MOSI jumpered to MISO
+// and nothing else on the bus, an SPI_XFER reads back the bytes it sent. It
+// is the one scenario that makes a transfer on a real bus, so the HAL's
+// lazily created driver (src/hal/esp32/hal_bus.c) is built and used. It
+// skips unless the bench declares the jumper (make hw-test
+// HW_SPI_LOOPBACK=1), which tfwsim never does. Both bit orders are sent: a
+// loopback echoes either way, and each setting reaches a real transfer.
+func TestFirmwareSPILoopback(t *testing.T) {
+	_, b := firmwareBoard(t)
+	target, err := peer.FromEnv()
+	require.NoError(t, err)
+	dev := startFirmware(t)
+	ctx := context.Background()
+	requireFeature(t, dev, tfw.FeatureSPI)
+	if !target.SPILoopback {
+		t.Skipf("#569: no MOSI-to-MISO jumper declared (%s=1, make hw-test HW_SPI_LOOPBACK=1)", peer.SPILoopbackEnv)
+	}
+	if b.spiSelect < 0 {
+		t.Skipf("#569: %s names no SPI select in peerBoards", target.Board)
+	}
+	const pattern = "a55a00ff3c"
+	cs := strconv.Itoa(b.spiSelect)
+	mode0, slow := fmt.Sprint(uint8(tfw.SPIMode0)), fmt.Sprint(uint8(tfw.SPIClockDiv128))
+	for _, order := range []string{"msb", "lsb"} {
+		require.NoError(t, run(ctx, dev, "spi-config", []string{mode0, slow, order}, false, &strings.Builder{}),
+			"SPI_CONFIG mode 0, the slowest divider, %s first", order)
+		var out strings.Builder
+		require.NoError(t, run(ctx, dev, "spi", []string{cs, pattern}, false, &out),
+			"SPI_XFER on pin %s, %s first", cs, order)
+		assert.Equal(t, pattern+"\n", out.String(),
+			"SPI_XFER, %s first: a MOSI-to-MISO jumper echoes the bytes sent", order)
+	}
 }
 
 func TestFirmwareOneWire(t *testing.T) {

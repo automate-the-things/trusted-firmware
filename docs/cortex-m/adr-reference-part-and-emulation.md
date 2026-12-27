@@ -1,64 +1,29 @@
 # ADR: the Cortex-M reference part and its CI emulation target
 
-> **Status: ACCEPTED** · Issue: #14 · SPEC rows: `cortex-m` (future),
-> `imx95`, `stm32h5`, `nrf54l15` · Scope: trusted-firmware only · Last verified: 2026-11-14
->
-> Documentation only. No code, build file, board id or SPEC row changes with this
-> ADR. Every number marked *confirm* comes from a document that could not be read
-> (named where it is used), and is a starting point for the owner, not a fact.
+> **Status: NORMATIVE** · Scope: trusted-firmware; issue #14, SPEC rows `cortex-m`, `imx95`, `stm32h5`, `nrf54l15` · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
 
+Decision status: **ACCEPTED**.
 
-## Accepted on 2026-11-14
+Every number marked *confirm* comes from a document that could not be read
+(named where it is used), and is a starting point for the owner, not a fact.
 
-The owner ruled on 2026-11-14, verbatim:
+## What is decided
 
-> "ADRs #14 and #15 adopt the i.MX 95 M7 reference part, QEMU mps2-an505
-> emulation, TF-M Profile Medium plus our DICE attestation partition on the M33
-> secure world, and MPU-only isolation on the M7. Record it as one PR."
-
-What the ruling decides in this ADR:
-
-| Decision | Now |
+| Decision | State |
 |---|---|
-| 1. Reference part | **decided**: the i.MX 95 Cortex-M7 is the reference part, checked against the STM32H573I-DK, the nRF54L15-DK and `mps2-an505`. Question 1 is answered (a): the M7, not an M33 |
-| 3. CI emulation | **decided**: the CI emulation target is QEMU `mps2-an505`. Question 2 is answered for the target; whether `mps2-an500` joins it is question 8, still open |
-| 2, 4 to 8 | accepted as written; the ruling does not name them, and the open questions on them stay open |
+| 1. Reference part | **decided**: the i.MX 95 Cortex-M7 is the reference part, checked against the two Cortex-M33 bench boards, the STM32H573I-DK and the nRF54L15-DK, and against `mps2-an505`. Question 1 is answered (a): the M7, not an M33 |
+| 3. CI emulation | **decided**: the CI emulation target is QEMU `mps2-an505`. Question 2 is answered for the target. Question 8 is answered by the build: `mps2-an500` runs in CI beside `mps2-an505` (`mk/arch/cortex-m-targets.mk` `CM_QEMU_BOARDS`), with `CPU := cortex-m7` (`boards/mps2-an500/profile.mk`) |
+| 2, 4 to 8 | accepted as written; the open questions on them stay open |
 
-The trust model the ruling picks for the M33 and the M7 is recorded in #15
-([`adr-trust-model-vs-tf-m.md`](adr-trust-model-vs-tf-m.md)), accepted on the
-same ruling. Questions 3 to 10 below are not answered by it and stay open.
+The QEMU board is `mps2-an505` (`CPU := cortex-m33`), and its map is on its
+SSRAM. Its budgets are below every board's. The hardware order is the
+SE052F, then the i.MX 95 M7, then the STM32H5; the STM32H5 port follows the
+ESP32-P4's composed vendor-boot model (#79).
 
-## Correction on 2026-10-20
-
-Decision 1 is corrected. The 2026-10-18 revision made the Cortex-M33 the
-reference part and gave CA m623 as the reason, but CA m623 does not move the
-reference part, and the SPEC row `cortex-m` still names the i.MX 95's Cortex-M7.
-Decision 1 records the M7 as the reference part again. The two M33 bench
-boards are the parts it is checked against, and `mps2-an505` stays the CI
-target. Question 1 now asks the owner to choose between the two. Decisions 2 to
-8 are unchanged.
-
-## Changes on 2026-10-18
-
-The owner ruled on 2026-10-18 that this ADR is no longer gated
-on the i.MX 95, and that it is decided against the Cortex-M parts on the bench
-host: the STM32H573I-DK and the nRF54L15-DK, both Cortex-M33 with TrustZone-M.
-The generic `cortex-m` port runs on QEMU `mps2-an505` in CI. The hardware order
-stays the SE052F, then the i.MX 95 M7, then the STM32H5, and the STM32H5 port
-starts only once the ESP32-P4 has proven the composed vendor-boot model (#79).
-
-| Decision | What changed |
-|---|---|
-| 1. Reference part | decided against the two bench boards, the STM32H573I-DK and the nRF54L15-DK. This revision also made the Cortex-M33 the reference part, which the ruling does not say; corrected 2026-10-20 (see above) |
-| 2. Layout | the QEMU board is `mps2-an505` (`CPU := cortex-m33`), not `mps2-an500` |
-| 3. CI emulation | `mps2-an505` is the CI target now, not "the M33 later". `mps2-an500` was kept only as an option for the M7 (question 8); as built, it runs in CI beside `mps2-an505` (`mk/arch/cortex-m-targets.mk` `CM_QEMU_BOARDS`) |
-| 4. HAL table | the QEMU column is `mps2-an505`; the M7 column is unchanged |
-| 5. QEMU placement | the map is on `mps2-an505`'s SSRAM, not `mps2-an500`'s PSRAM |
-| 7. Budgets | the QEMU board carries the smallest board's figures; the M7 TCM size is now known for the family |
-| 6, 8 | unchanged |
-
-Each decision below carries the ruling where it changed. The onboarding ADRs
-for the two bench boards are
+The trust model for the M33 and the M7 is recorded in #15
+([`adr-trust-model-vs-tf-m.md`](adr-trust-model-vs-tf-m.md)). Questions 3 to
+10 below stay open. The onboarding ADRs for the two bench boards are
 [`../multi-arch/adr-stm32h573i-dk-onboarding.md`](../multi-arch/adr-stm32h573i-dk-onboarding.md)
 (#126) and
 [`../multi-arch/adr-nrf54l15-dk-onboarding.md`](../multi-arch/adr-nrf54l15-dk-onboarding.md)
@@ -102,7 +67,7 @@ The trust model, and how it relates to TF-M, is #15 and is not decided here.
   - The lint gate's exemption already matches nested directories such as
     `src/hal/cortex-m/<soc>/`.
 - **Two placements are fixed by contract.**
-  - The CDI handoff block is 112 bytes (version 4; 80 before #173) at `RAM_END - 111`, and both images place
+  - The CDI handoff block is 112 bytes (version 4) at `RAM_END - 111`, and both images place
     it with the same linker formula.
   - The platform block is read through `tfw_hal_nvm_read`. Only tfw-boot writes
     it.
@@ -141,20 +106,14 @@ The trust model, and how it relates to TF-M, is #15 and is not decided here.
 
 ### 1. The reference part: the i.MX 95 Cortex-M7, checked against the two M33 boards
 
-**Decided 2026-11-14: the i.MX 95 M7 is the
-reference part.** Question 1 is answered (a).
-
-*Corrected 2026-10-20.* The 2026-10-18 revision of this decision made the
-Cortex-M33 the reference part and gave CA m623 as the reason. The ruling does
-not say that. It decides this ADR against the boards present, puts the generic
-port on `mps2-an505` in CI and keeps the hardware order. The SPEC row `cortex-m`
-still names the i.MX 95's Cortex-M7 as the reference part and the STM32H5 as the
-second target. This decision records the SPEC's reference part. Making the M33
-the reference part instead is option (b) of question 1, for the owner.
+**Decided: the i.MX 95 M7 is the reference part.** Question 1 is answered
+(a). The SPEC row `cortex-m` names the i.MX 95's Cortex-M7 as the reference
+part and the STM32H5 as the second target. The M33 as the reference part was
+option (b) of question 1 (see "Rejected alternatives").
 
 The **reference part is the Cortex-M7 of the NXP i.MX 95** on the NXP
-FRDM-IMX95-PRO (UM12527; SPEC rows `cortex-m` and `imx95`, #49). As CA m623
-rules, the ADR is decided against the Cortex-M parts on the bench host. Both are
+FRDM-IMX95-PRO (UM12527; SPEC rows `cortex-m` and `imx95`, #49). The ADR is decided against
+the Cortex-M parts on the bench host. Both are
 Cortex-M33s with TrustZone-M, and both are the next targets:
 
 - the **STM32H573I-DK** (SPEC row `stm32h5`), the second target in the SPEC: an
@@ -165,8 +124,7 @@ Cortex-M33s with TrustZone-M, and both are the next targets:
 
 In CI the core is QEMU `mps2-an505`, also an M33 (decision 3). "Reference"
 names the part whose constraints the core HAL must meet. It does not set the
-order in which boards are brought up. That order is the owner's and stays as
-ruled: the SE052F, then the i.MX 95 M7, then the STM32H5, which waits for #79.
+order in which boards are brought up. That order is the owner's: the SE052F, then the i.MX 95 M7, then the STM32H5, which waits for #79.
 
 | | i.MX 95 Cortex-M7 (reference part) | STM32H573I-DK (second target) | nRF54L15-DK (bench board) |
 |---|---|---|---|
@@ -175,7 +133,7 @@ ruled: the SE052F, then the i.MX 95 M7, then the STM32H5, which waits for #79.
 | Root of trust | ROM + ELE: AHAB verifies the container against the fused SRK hash | ST's boot ROM (STiRoT or OEMiRoT); #126 | an immutable boot region in RRAM; #129 |
 | Where keys live | ELE, outside the core | the secure world (#15) | the secure world, or a KMU slot (#15) |
 | Isolation from other masters | SoC: TRDC configured by the SM; a separate core from the A55 | TrustZone-M (SAU/IDAU), with the flash and SRAM attribution set by the secure world | TrustZone-M, with peripherals assigned to either world |
-| tfw-boot | none; L0 is NXP's ROM, ELE and SM | depends on #15's model | depends on #15's model |
+| tfw-boot | none; L0 is NXP's ROM, ELE and SM | in the TF-M build, BL2 is MCUboot (#15 option (b1)); the default build uses tfw-boot (`BOOT_SUPPORTED` in `mk/boot.mk`) | the same |
 | Link to the host | an LPUART the SM assigns | Ethernet, and the STLINK virtual COM port | the J-Link virtual COM port |
 
 Where the DICE root lives on each of them is #15's ("Where the DICE root lives,
@@ -196,8 +154,8 @@ Why the M7 is the reference part:
 Why the core HAL is still checked on the M33:
 
 - **Both bench parts are M33s**, and the M7 image ships inside trusted-imx95's
-  container. Until trusted-imx95 places it there, the M7 is checked by the
-  board-sweep build alone (question 8).
+  container. Until trusted-imx95 places it there, the M7's flags are checked on
+  QEMU `mps2-an500` (question 8), not on an M7 part.
 - **`mps2-an505` models the M33 and its security controllers**, so CI proves the
   same core the bench boards carry (decision 3).
 - **The core HAL carries over between the two.** SysTick, NVIC, SCB, the MPU and
@@ -209,10 +167,10 @@ Why the core HAL is still checked on the M33:
 
 What it costs:
 
-- **The secure/non-secure split is #15's.** Until #15 is accepted, the QEMU
-  image runs in the Secure state alone, as a part with no secure world would.
-  That is a CI configuration, not a trust model: no Cortex-M board holds a
-  DeviceID key until #15 is accepted.
+- **The secure/non-secure split is #15's.** The QEMU `mps2-an505` image runs
+  in the Secure state alone, with the SAU off, as a part with no secure world
+  would. That is a CI configuration, not a trust model: the M33 secure world is
+  TF-M with our DICE partition (#15).
 - **The M7 board still depends on trusted-imx95.** That repository must assign
   the M7 a logical machine in the SM configuration, and place the M7 image in
   the boot container. This is a dependency to report, not work to do here.
@@ -225,7 +183,7 @@ What it costs:
 ### 2. One architecture, `cortex-m`; CPUs and SoCs are data
 
 ```
-mk/arch/cortex-m.mk          ARCH := cortex-m; picks -mcpu/-mfpu by $(CPU)
+mk/arch/cortex-m.mk          ARCH := cortex-m; -mcpu=$(CPU), soft float, no -mfpu
 src/hal/cortex-m/            the core: shared by every Cortex-M part
 src/hal/cortex-m/mps2/       CMSDK UART, FPGAIO, PL022, SBCon (QEMU board)
 src/hal/cortex-m/imx95/      LPUART, RGPIO, LPI2C, LPSPI, TPM, SCMI-over-MU client
@@ -245,12 +203,8 @@ boards/frdm-imx95-m7/        profile.mk: ARCH := cortex-m, CPU := cortex-m7, SOC
 
 ### 3. The CI emulation target: QEMU `mps2-an505`
 
-**Decided 2026-11-14: the CI emulation is QEMU
-`mps2-an505`.**
-
-*Changed 2026-10-18.* The CI target was QEMU `mps2-an500`, a
-Cortex-M7, with `mps2-an505` "for the M33 later". The owner ruled that the
-generic port runs on `mps2-an505` in CI, so that text is superseded.
+**Decided: the CI emulation is QEMU `mps2-an505`.** QEMU `mps2-an500`, a
+Cortex-M7, as the CI target is a rejected alternative.
 
 The CI target is **QEMU `mps2-an505`**: the Arm MPS2 board with the AN505 FPGA
 image, a single Cortex-M33 with the Security Extension, on Arm's IoT Kit
@@ -355,8 +309,10 @@ PWM on the CMSDK dual timer) and tone (`hal_tone.c`) are built in the `PWM=1`
 and `TONE=1` rows, both off by default (`boards/mps2-an505/profile.mk`); pulse
 is the core `src/hal/cortex-m/hal_pulse.c`, built in the `PULSE=1` row; and
 one-wire is `tfw_hal_ow_reset`, `_write` and `_read` in `mps2/hal_bus.c`,
-built in the `ONEWIRE=1` row. EEPROM is left out of the object list. They do
-not pretend.
+built in the `ONEWIRE=1` row. EEPROM is the core `src/hal/cortex-m/hal_eeprom.c`,
+linked in every image unless the SoC supplies its own (`mk/firmware.mk`,
+`EEPROM_HAL_SRCS`; the nRF54L does): a window over the platform block (`TFW_EEPROM_SIZE`
+is `TFW_CM_PLATFORM_SIZE`). They do not pretend.
 
 **How it runs in `make ci` without a skip guard:**
 
@@ -378,8 +334,9 @@ not pretend.
   - As planned; not built: `-icount` would make virtual time a function of
     instructions retired, so a run is deterministic. The harness passes no
     `-icount`.
-  - The harness enforces a hard bound on wall-clock time and on virtual time.
-    Exceeding either is a failure, as the cycle bound is for simavr.
+  - Every wait in the harness is bounded on the wall clock (wirecheck's
+    deadline on the socket), and exceeding it is a failure. With no `-icount`
+    there is no bound on virtual time.
 - **No skip.** If `qemu-system-arm` or `arm-none-eabi-gcc` is not on `PATH`,
   the target stops with an error that names the Debian package. It never prints
   a skip.
@@ -388,14 +345,12 @@ not pretend.
   directory under `boards/`.
 
 **`mps2-an500`, kept for the M7 only.** QEMU `mps2-an500` (`hw/arm/mps2.c` at
-v10.0.0; Arm AN500, DAI 0500) is the only Cortex-M7 machine in QEMU 10.0. It
-was this decision's CI target until 2026-10-18. As built, it runs in CI again:
+v10.0.0; Arm AN500, DAI 0500) is the only Cortex-M7 machine in QEMU 10.0. As built, it runs in CI:
 `integration-test-cortex-m` runs both boards (`CM_QEMU_BOARDS` in
 `mk/arch/cortex-m-targets.mk`), `mps2-an500` with `CPU := cortex-m7`
-(`boards/mps2-an500/profile.mk`), so the build question 8 asks about now
-exists. Whether a
-second CI board builds and runs the image with `CPU := cortex-m7`, so that the
-M7's flags are proven before the i.MX 95 port, is question 8. `mps2-an521` is
+(`boards/mps2-an500/profile.mk`), so the build question 8 asks about exists: a
+second CI board builds and runs the image with `CPU := cortex-m7`, and the M7's
+flags are proven before the i.MX 95 port. `mps2-an521` is
 the dual-core AN505 (AN521, DAI 0521) and adds nothing a single-core port needs.
 
 ### 4. The HAL, function by function
@@ -416,24 +371,26 @@ the dual-core AN505 (AN521, DAI 0521) and adds nothing a single-core port needs.
 | `tfw_hal_pwm_write`, `_stop` | SoC | `hal_pwm.c`, software PWM on the CMSDK dual timer, in the `PWM=1` row | TPM |
 | `tfw_hal_tone_start`, `_stop` | SoC | `hal_tone.c`, CMSDK TIMER0 toggling an FPGAIO LED, in the `TONE=1` row | TPM |
 | `tfw_hal_pulse_in`, `tfw_hal_pulse_capture` | core | `hal_pulse.c`: the GPIO polled, time counted on SysTick, in the `PULSE=1` row | TPM input capture |
-| `tfw_hal_eeprom_read`, `_write` | — | not linked; `TFW_EEPROM_SIZE 0` | not linked; `TFW_EEPROM_SIZE 0` |
-| `tfw_hal_nvm_read` | SoC | the platform block in SSRAM-0 (decision 5) | question 7 |
+| `tfw_hal_eeprom_read`, `_write` | core | `hal_eeprom.c`, a window over the platform block (`TFW_EEPROM_SIZE` = `TFW_CM_PLATFORM_SIZE`) | `TFW_EEPROM_SIZE 0`, `TFW_FEATURE_EEPROM 0` |
+| `tfw_hal_nvm_read` | core (`src/hal/cortex-m/hal_nvm.c`) | the 4 KiB platform block at `0x383FF000` (decision 5) | question 7 |
 | `tfw_hal_handoff_block` | core | the linker-placed `.handoff` at `RAM_END - 111` | none: no tfw-boot, so no handoff (as the ATtiny85) |
 | `tfw_hal_i2c_init`, `_xfer` | SoC | SBCon bit-bang | LPI2C |
 | `tfw_hal_spi_init`, `_xfer` | SoC | PL022 | LPSPI |
 | `tfw_hal_ow_reset`, `_write`, `_read` | SoC | `hal_bus.c`, in the `ONEWIRE=1` row | RGPIO and `tfw_hal_delay_us` |
-| `tfw_hal_free_ram` | core | the stack pointer less the end of `.bss`, from linker symbols | the same |
+| `tfw_hal_free_ram` | core | the stack pointer less `__heap_start`, the end of `.noinit`, a linker symbol | the same |
 
 "Not linked" means the capability's `.c` file is left out of the object list for
 that board. The HAL symbol is then never referenced, and the board's CAPS page
 says the capability is absent.
 
-The boot HAL (`boot/boot_hal.h`), on the QEMU board only:
+The boot HAL (`boot/boot_hal.h`) is built for the QEMU boards and, in the
+default build, for `stm32h573i-dk`, `rp2350-pico2w`, `nrf54l15-dk` and
+`frdm-mcxn947` (`BOOT_SUPPORTED` in `mk/boot.mk`). On `mps2-an505`:
 
 | `boot_hal.h` function | `mps2-an505` |
 |---|---|
 | `tfw_boot_flash_read`, `_write_page`, `_page_size` | memory copy over the application slot in SSRAM-0; the page size is the profile's `TFW_OTA_PAGE_MAX` |
-| `tfw_boot_nvm_read`, `_write` | the platform block at the top of SSRAM-0 |
+| `tfw_boot_nvm_read`, `_write` | the platform block at `0x383FF000` |
 | `tfw_boot_uart_init`, `_rx`, `_tx` | CMSDK UART0, polled |
 | `tfw_boot_handoff_write`, `_read` | the `.handoff` section |
 | `tfw_boot_reset_cause`, `tfw_boot_reset` | as the application HAL |
@@ -445,38 +402,32 @@ the header does not change.
 
 ### 5. Placement on the QEMU board, and the one QEMU behaviour it is built around
 
-QEMU copies every image it loaded (`-kernel`, `-device loader`) back into memory
+QEMU copies every image it loaded (`-device loader`) back into memory
 on **every** system reset, `SYSRESETREQ` included. A write over a loaded region
 therefore does not survive a reset. RAM that QEMU did not load keeps its
 contents across a system reset for the life of the process. *Confirm* this
 against `hw/core/loader.c` in the implementing change.
 
-*Changed 2026-10-18:* the map was on `mps2-an500`'s SSRAM1
-and PSRAM. On `mps2-an505` it follows the same rule. The addresses are the
-Secure aliases, because the image runs Secure until #15 is accepted, and each
+On `mps2-an505` the map follows that rule. The addresses are the
+Secure aliases, because the image runs Secure with the SAU off, and each
 is to *confirm* in the implementing change:
 
 | Region | Address | Holds | Why there |
 |---|---|---|---|
-| tfw-boot | SSRAM-0 `0x10000000`, 32 KiB | `-kernel` image; the Secure vector table QEMU resets to | reloaded on each reset, which is what a ROM or a locked boot section does |
-| Application slot | SSRAM-0 `0x10100000` (1 MiB up) | written by OTA through the boot HAL | not loaded by QEMU, so an OTA write survives `SYSRESETREQ` |
-| Platform block | top 4 KiB of SSRAM-0 | written by tfw-boot only | as above |
-| SRAM | SSRAM-1 `0x38000000`, `RAM_END` at the RAM budget | `.data`, `.bss`, stack, handoff | the RAM budget is enforced by the linker map, as on AVR |
+| tfw-boot | `0x10000000`, 32 KiB | `-device loader` image; the Secure vector table QEMU resets to | reloaded on each reset, which is what a ROM or a locked boot section does |
+| Application slot | `0x38000000`, or `0x38040000` with `BOOT_AB=1` (`APP_BASE` in `boards/mps2-an505/profile.mk`) | written through the boot HAL | not loaded by QEMU, so an OTA write survives `SYSRESETREQ` |
+| Platform block | 4 KiB at `0x383FF000` (`TFW_CM_PLATFORM_BASE` in `board_profile.h`) | written by tfw-boot only | as above |
+| SRAM | `0x30000000`–`0x30007FFF` (`RAM_BASE`, `RAM_END`), 16 384 bytes budgeted | `.data`, `.bss`, stack, handoff | the RAM budget is enforced by the linker map, as on AVR |
 
-As a result, the QEMU integration run exercises tfw-boot's whole loop on every
-CI run:
+The QEMU integration run is built with `BOOT_OTA=0` (`CM_QEMU_ROW` in
+`mk/arch/cortex-m-targets.mk`): it has no empty-slot recovery and no OTA over
+UART0. On every CI run tfw-boot verifies and measures the loaded image, hands
+off and jumps, the protocol assertions run, the board resets and boots again,
+and tfw-boot refuses a tampered image, one signed with another key and an
+unprovisioned board. The wire run adds the store and A/B rows
+(`CM_QEMU_STORE_ROW`, `CM_QEMU_AB_ROW`).
 
-1. boot with an empty slot;
-2. recover;
-3. OTA the image over UART0;
-4. `SYSRESETREQ`;
-5. verify and measure;
-6. hand off;
-7. jump;
-8. run the protocol assertions.
-
-Tests that do not need tfw-boot load the application alone with `-kernel` at
-the application slot.
+Every image is loaded with `-device loader`; no test uses `-kernel`.
 
 ### 6. Toolchain
 
@@ -502,18 +453,22 @@ The versions are from the Debian sources API for trixie
   - If a capability ever needs the FPU, this flag changes to `-mfpu=fpv5-d16`
     for the M7 and `fpv5-sp-d16` for the M33.
 - `ARCH_OPT_CFLAGS := -Os -flto -ffunction-sections -fdata-sections -fno-fat-lto-objects`,
-  as on AVR.
-- `ARCH_LDFLAGS := -mcpu=$(CPU) -mthumb -specs=nano.specs -specs=nosys.specs -nostartfiles -Wl,--gc-sections`.
+  as on AVR, plus the frame bound (`CM_FRAME_CFLAGS`: no frame over
+  `CM_FRAME_MAX`, 1024 bytes, no VLA, no `alloca`) the MPU's stack guard rests
+  on.
+- `ARCH_LDFLAGS := -mcpu=$(CPU) -mthumb -mfloat-abi=soft -Os -flto -specs=nano.specs -specs=nosys.specs -nostartfiles -Wl,--gc-sections`, with the same frame bound.
   The vector table and reset handler are ours, in `src/hal/cortex-m/`.
   The stack top is 8-byte aligned, as the AAPCS requires at a public
   interface (IHI 0042, 2025Q4, "The Stack" › "Stack constraints at a public
   interface"; copied in [`../reference/aapcs32-2025Q4.rst`](../reference/aapcs32-2025Q4.rst)).
 - `ARCH_FW_PLACEMENT_LDFLAGS` and `ARCH_BOOT_PLACEMENT_LDFLAGS`:
-  - a per-SoC linker script from `mk/arch/cortex-m/<soc>.ld`;
+  - `mk/arch/cortex-m/image.ld` by default (`CM_LDSCRIPT`); a profile may name
+    its own (`imx95.ld`, `rp2350.ld`, `nrf54l.ld`);
   - the same `RAM_END - 111` formula for `.handoff` as `avr.mk`, without AVR's
     `0x800000` offset.
 - `ARCH_FLASH`:
-  - **QEMU board:** the recipe runs QEMU.
+  - **QEMU board:** the recipe refuses (`ARCH_CM_NOFLASH` in
+    `mk/arch/cortex-m.mk`) and names `make integration-test-cortex-m`.
   - **i.MX 95:** the recipe stops and says the image ships inside
     trusted-imx95's container. This repository does not sign or write AHAB
     containers.
@@ -525,15 +480,15 @@ not the silicon's size.
 
 | Board | Code budget | RAM budget | Region |
 |---|---|---|---|
-| `mps2-an505` | 131 072 (128 KiB) | 32 768 (32 KiB) | application slot in SSRAM-0; RAM in SSRAM-1 |
-| `mps2-an505` tfw-boot | 32 768 (32 KiB) | 8 192 (8 KiB) | SSRAM-0 |
-| `frdm-imx95-m7` | 131 072 (128 KiB) *confirm* | 32 768 (32 KiB) *confirm* | the M7's TCM; the split comes from IMX95RM and the SM configuration |
+| `mps2-an505` | 131 072 (128 KiB) | 16 384 (16 KiB) | application slot at `0x38000000`; RAM at `0x30000000` |
+| `mps2-an505` tfw-boot | 32 768 (32 KiB) | 8 192 (8 KiB) | `0x10000000` |
+| `frdm-imx95-m7` | 196 608 (192 KiB) | 65 536 (64 KiB) | the M7's TCM; the split comes from IMX95RM and the SM configuration |
 
 - **The figures are a ceiling, not a target.** They are about twice the
   ATmega2560's 64 KiB and 1 KiB, to leave room for 32-bit code, larger stacks
   and the soft crypto tier.
-- **The QEMU board carries the smallest board's figures.** *Changed 2026-10-18:* it carried the i.MX 95's, as the reference part's. It
-  still does in size, since the two are equal; the reason is now the fit. The
+- **The QEMU board's figures are below every board's.** The i.MX 95's are
+  larger (`boards/frdm-imx95-m7/profile.mk`). The
   STM32H573 (2 MB flash, 640 KB SRAM) and the nRF54L15 (up to 1524 KB RRAM,
   256 KB RAM) are larger (onboarding ADRs #126 and #129, both *confirm*), so a
   build that fits the emulator fits every board. A secure image (#15) takes its
@@ -577,11 +532,10 @@ power-on
 ## Open questions for the owner
 
 Each question is answered yes or no; a "no" sends the decision it names back
-for a revision. The ADR was accepted on 2026-11-14 (owner ruling 632 item
-208 a), which answers question 1 and the CI target of question 2. Questions 3
-to 10 are not answered by the ruling and stay open.
+for a revision. Question 1 and the CI target of question 2 are answered.
+Questions 3 to 10 stay open.
 
-1. **Closed 2026-11-14: (a), the i.MX 95 M7.**
+1. **Closed: (a), the i.MX 95 M7.**
    **The reference part** (decision 1). (a) Does the i.MX 95 Cortex-M7 stay the
    reference part, as the SPEC row `cortex-m` has it, with the core HAL checked
    on the STM32H573I-DK, the nRF54L15-DK and `mps2-an505`? Or (b) does the
@@ -589,19 +543,23 @@ to 10 are not answered by the ruling and stay open.
    STM32H573I-DK as the reference board and the i.MX 95 M7 a board of the port
    (#49)? A (b) changes the SPEC rows `cortex-m` and `stm32h5` in the same
    change. The ADR proposes (a), because the SPEC names it.
-2. **Closed 2026-11-14 for the target: QEMU `mps2-an505` (ruling 632 item
-   208 a).** Whether it stays the only Cortex-M machine is question 8, open.
+2. **Closed for the target: QEMU `mps2-an505`.** It is not the only Cortex-M machine: question 8 is answered by the build, `mps2-an500` runs in CI beside it with `CPU := cortex-m7` (`CM_QEMU_BOARDS`).
    **The CI target** (decision 3). Is QEMU `mps2-an505` the only Cortex-M machine
    in `make ci`, with the image running in the Secure state alone until #15 is
    accepted?
-3. **Board ids.** Does the emulation board take `0x40`, as `esp32-qemu` takes
-   one, and do the STM32H573I-DK, the nRF54L15-DK and `frdm-imx95-m7` take the
-   next free ids in `0x40`–`0x7F` in the order their ports land? Each id is
-   allocated in the change that adds the board, not here.
-4. **Reset causes.** `tfw_reset_cause_t` has no `SOFTWARE` and no `LOCKUP`, and
-   both are common on Cortex-M. Are they appended as `5` and `6`, an extend-only
-   wire change in its own PR? Until then they read as `UNKNOWN`.
-5. **The MPU.** Does the MPU stay out of the first port and land, with
+3. **Board ids: answered by the build.** `sdk/go/boardid.go` allocates
+   `0x40`–`0x47` to `mps2-an505`, `frdm-imx95-m7`, `mps2-an500`,
+   `stm32h573i-dk`, `rp2350-pico2w`, `nrf54l15-dk`, `frdm-mcxn947` and
+   `nucleo-h563zi`; each later board takes the next free id in the change that
+   adds it.
+4. **Reset causes.** `tfw_reset_cause_t` (`include/tfw/types.h`) has
+   `TFW_RESET_SOFTWARE` (5) and `TFW_RESET_PANIC` (6), and no `LOCKUP`, which is
+   common on Cortex-M. Is `LOCKUP` appended, an extend-only wire change in its
+   own PR? Until then a reset with no marker reads as `POWER_ON`
+   (`src/hal/cortex-m/hal_reset_decode.h`).
+5. **The MPU.** As built, `mps2-an500` arms the MPU guard regions
+   (`src/hal/cortex-m/hal_mpu.c`) and `mps2-an505` arms none. Does the MPU stay
+   out of the first port and land, with
    stack-overflow and null-pointer guard regions, before any image links a
    key-backed attestation command (#15)?
 6. **The soft-float ABI** (decision 6). Is `-mfloat-abi=soft` kept? It costs one
@@ -614,23 +572,23 @@ to 10 are not answered by the ruling and stay open.
 8. **`mps2-an500` for the M7.** Is `mps2-an500` added as a second CI board,
    built with `CPU := cortex-m7`, before the i.MX 95 port lands? A "no" leaves
    the M7 flags proven only by the board-sweep build and the bench.
+   Answered by the build: `mps2-an500` is in `CM_QEMU_BOARDS`, built with
+   `CPU := cortex-m7`, so `integration-test-cortex-m` builds and runs the M7
+   image in CI.
 9. **M7 OTA.** Does the M7 stay without an OTA command, its image updated only
    inside trusted-imx95's container, until #15 settles the anti-rollback floor
-   and who stages the image? This carries the owner's partial answer of
-   2026-10-15 (Q11: AHAB and the enclave verify the M7 container).
+   and who stages the image? The partial answer (Q11) is that AHAB
+   and the enclave verify the M7 container.
 10. **The nRF54L15-DK's place in the order.** The hardware order is the SE052F,
     then the i.MX 95 M7, then the STM32H5. Does the nRF54L15-DK port
     wait behind the STM32H5, under the same #79 gate?
-
-Answered since the last revision: "when does `mps2-an505` land" (with the
-STM32H5 port, or with #15) is closed by CA m623: it is the CI target now.
 
 ## Rejected alternatives
 
 | Alternative | Why not |
 |---|---|
-| The Cortex-M33 as the reference part | Not rejected: it is option (b) of question 1. The 2026-10-18 revision chose it, citing CA m623, and the ruling does not say so. Both bench parts are M33s, but the SPEC row names the M7 (correction of 2026-10-20). |
-| QEMU `mps2-an500` as the CI target | Superseded 2026-10-18: the CI target is `mps2-an505`. `mps2-an500` stays an option for the M7 only (question 8). |
+| The Cortex-M33 as the reference part | Option (b) of question 1, which is answered (a). Both bench parts are M33s, but the SPEC row names the M7. |
+| QEMU `mps2-an500` as the CI target | The CI target is `mps2-an505`. `mps2-an500` is kept for the M7 only, and runs in CI beside `mps2-an505` with `CPU := cortex-m7` (question 8, answered by the build). |
 | QEMU `mps3-an547` | A Cortex-M55: Armv8.1-M with Helium. That is the wrong ISA for both the M7 and the M33. |
 | QEMU `netduinoplus2`, `olimex-stm32-h405` | STM32F405, a Cortex-M4: neither an M7 nor TrustZone-M. |
 | QEMU `lm3s6965evb`, `lm3s811evb`, `mps2-an385`, `mps2-an511` | Cortex-M3: no Armv7E-M, no FPU, and no part we target. |
@@ -641,16 +599,6 @@ STM32H5 port, or with #15) is closed by CA m623: it is the CI target now.
 
 ## Follow-ups (not in this ADR)
 
-- **The lint gates.**
-  - `lint-arch-leak` matches AVR patterns only. A Cortex-M leak pattern
-    (`<cmsis`, `__DSB`, `SCB->`) should be added with the first Cortex-M code.
-  - The cppcheck call in `mk/host.mk` hard-codes `-Isrc/hal/avr`.
-- **`multi-arch/architecture.md`.**
-  - §6 still names the LPC55S69, MCXN and STM32U5 as the Cortex-M33 roots of
-    trust.
-  - §7 has no Cortex-M7 row.
-
-  Both need a docs pass to match this ADR.
 - **trusted-imx95.** It must provide the M7 logical machine, its console and
   the M7 slot in the boot container. This is reported as a dependency, not
   worked around here.

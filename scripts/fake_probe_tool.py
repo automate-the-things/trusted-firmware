@@ -8,7 +8,10 @@ picotool, JLinkExe, pyocd, arm-none-eabi-objcopy) and put first on PATH. It
 logs every call to $FAKE_LOG, one line each, and models the part's memory in
 $FAKE_MEM: a write stores the file's bytes at its address, a read of the same
 address and length gives them back, any other read gives 0xFF bytes,
-FAKE_SHORT fewer than asked when that is set. It talks to no device.
+FAKE_SHORT fewer than asked when that is set. A write erases what it covers:
+every stored write that shares a byte with it is dropped first. A read at the
+address FAKE_CORRUPT names gives its first byte inverted, a part that reads
+back other than written. It talks to no device.
 """
 
 import json
@@ -27,7 +30,11 @@ def load_mem():
 def write(path, addr):
     mem = load_mem()
     with open(path, "rb") as f:
-        mem[str(int(addr, 0))] = f.read().hex()
+        data = f.read()
+    lo, hi = int(addr, 0), int(addr, 0) + len(data)
+    for key in [k for k, v in mem.items() if int(k) < hi and lo < int(k) + len(v) // 2]:
+        del mem[key]
+    mem[str(lo)] = data.hex()
     with open(os.environ["FAKE_MEM"], "w", encoding="utf-8") as f:
         json.dump(mem, f)
 
@@ -37,6 +44,9 @@ def read(addr, size, path):
     data = bytes.fromhex(load_mem().get(str(int(addr, 0)), ""))
     if len(data) != size:
         data = b"\xff" * (size - int(os.environ.get("FAKE_SHORT", "0")))
+    corrupt = os.environ.get("FAKE_CORRUPT")
+    if data and corrupt and int(corrupt, 0) == int(addr, 0):
+        data = bytes([data[0] ^ 0xFF]) + data[1:]
     with open(path, "wb") as f:
         f.write(data)
 
@@ -74,12 +84,23 @@ def main():
             for line in f:
                 cmd, _, rest = line.strip().partition(" ")
                 args = rest.split(",")
+                # J-Link Commander reads an address without 0x as hex digits.
+                addr = args[1] if len(args) > 1 else ""
+                addr = addr if addr[:2].lower() == "0x" else "0x" + addr
                 if cmd == "savebin":
-                    read(args[1], args[2], args[0])
+                    read(addr, args[2], args[0])
                 elif cmd == "loadbin":
-                    write(args[0], args[1])
+                    write(args[0], addr)
     elif tool == "pyocd":
-        if argv[0] == "cmd":
+        reads32 = [argv[i + 1].split()[1] for i, a in enumerate(argv[:-1])
+                   if a == "-c" and argv[i + 1].startswith("read32 ")]
+        if argv[0] == "cmd" and reads32:
+            # Option-byte registers: one word each, little-endian in the memory model, as pyOCD prints them.
+            mem = load_mem()
+            for addr in reads32:
+                word = bytes.fromhex(mem.get(str(int(addr, 0)), "ffffffff"))
+                print(f"{int(addr, 0):08x}:  {int.from_bytes(word, 'little'):08x}  |....|")
+        elif argv[0] == "cmd":
             # The recipe halts the core before it reads: the last -c reads.
             last = len(argv) - 1 - argv[::-1].index("-c")
             _, addr, size, path = argv[last + 1].split()

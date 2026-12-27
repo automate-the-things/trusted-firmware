@@ -9,11 +9,12 @@
  * sets CONFIG_TFW_PERIPH_SELFCHECK (mk/arch/esp32/main/Kconfig.projbuild)
  * runs them here, once, from tfw_hal_init(), before the wire starts. Each
  * check prints one "tfw-selfcheck: <name> PASS|FAIL ..." line on the console.
- * Only pins the board leaves unconnected are used, and nothing needs wiring:
- * the buses (hal_bus.c) are checked against no device -- an I2C address
- * nothing on the board answers, an SPI transfer with no peripheral selected,
- * a 1-Wire reset on a free pin -- so what runs is the HAL's own path on
- * silicon, not a peripheral's answer.
+ * Only pins the board leaves unconnected are used, and nothing needs wiring.
+ * I2C and 1-Wire (hal_bus.c) are checked against no device -- an I2C address
+ * nothing on the board answers, a 1-Wire reset on a free pin -- so what runs
+ * is the HAL's own path on silicon, not a peripheral's answer. SPI, with no
+ * peripheral selected, reads its own output back: the GPIO matrix routes the
+ * MISO input to the MOSI pad for the check.
  *
  * Off -- the default, and main's image -- the function is empty.
  */
@@ -31,6 +32,9 @@
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_log.h"
+#include "esp_rom_gpio.h"
+#include "hal/spi_types.h"
+#include "soc/spi_periph.h"
 
 static const char *TAG = "tfw-selfcheck";
 
@@ -178,12 +182,20 @@ static void check_i2c(void)
            "probe status (NACK expected)", (int)st, "address", SC_I2C_ADDR);
 }
 
-/* A two-byte transfer with the chip select on a free pin: the bus comes up and
- * the transfer completes. MISO is floating, so what it reads is not checked. */
+/* SPI reads back its own bytes, with the chip select on a free pin and no
+ * jumper: for the checked transfer the GPIO matrix routes SPI2's MISO input
+ * signal to the MOSI pad, whose input buffer the bus init leaves on (it sets
+ * the pad to input and output), so the controller receives what it shifts
+ * out. A first transfer brings the bus up, as hal_bus.c does on the first
+ * transfer: its init routes MISO back to its own pad, so the loop is set only
+ * after it. The route goes back to the MISO pad after the checked transfer,
+ * failed or not. A pass shows the controller, its clock and shifting, and the
+ * MOSI pad's output and input; not the MISO pad, the header or a peripheral.
+ * The line reports the bytes received as one number, 42330 being a5 5a. */
 static void check_spi(void)
 {
     static const uint8_t wr[2] = { 0xa5u, 0x5au };
-    uint8_t rd[2];
+    uint8_t rd[2] = { 0u, 0u };
     tfw_pinref_t cs;
     tfw_status_t pin = tfw_board_pin(SC_SPI_CS_PIN, &cs);
     tfw_status_t st = pin;
@@ -192,8 +204,17 @@ static void check_spi(void)
     if (st == TFW_OK) st = tfw_hal_gpio_write(&cs, 1u);
     if (st == TFW_OK) st = tfw_hal_spi_init(0u, 1u, 0u);
     if (st == TFW_OK) st = tfw_hal_spi_xfer(&cs, wr, rd, sizeof wr);
+    if (st == TFW_OK) {
+        esp_rom_gpio_connect_in_signal(TFW_ESP_SPI_MOSI_GPIO,
+                                       spi_periph_signal[SPI2_HOST].spiq_in, false);
+        rd[0] = rd[1] = 0u; /* unlike the pattern and the idle line's 0xff */
+        st = tfw_hal_spi_xfer(&cs, wr, rd, sizeof wr);
+        esp_rom_gpio_connect_in_signal(TFW_ESP_SPI_MISO_GPIO,
+                                       spi_periph_signal[SPI2_HOST].spiq_in, false);
+    }
     if (pin == TFW_OK) (void)tfw_hal_gpio_mode(&cs, TFW_PIN_INPUT);
-    report("hal_bus_spi", st == TFW_OK, "status", (int)st, "bytes", (int)sizeof wr);
+    report("hal_bus_spi", st == TFW_OK && memcmp(rd, wr, sizeof wr) == 0,
+           "status", (int)st, "received (42330 = a5 5a)", ((int)rd[0] << 8) | (int)rd[1]);
 }
 
 /* A reset on a pulled-up pin with nothing on it: no presence pulse, and a

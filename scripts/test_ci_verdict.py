@@ -18,6 +18,9 @@
    and labels replace the event's, a conflict holds, `unknown` is read again
    twice, and a failed read lets the event payload decide with no conflict
    check.
+6. ci-template v1.81.1: pull_request takes no `labeled` or `unlabeled`, no
+   job `if:` or the concurrency group reads `unlabeled`, and CI Gate's name
+   is the literal `CI Gate`.
 
 Run: python3 scripts/test_ci_verdict.py
 """
@@ -188,15 +191,24 @@ class MergeGroupIsThePullRequestGate(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("FAIL optee (skipped)", r.stdout)
 
-    def test_push_still_runs_every_platform_job_but_esp32_qemu(self):
-        # #1368: esp32-qemu-test moved from the push to the merge queue.
+    def test_push_still_runs_every_platform_job(self):
+        # #1368 Codex P1: a push with no merge_group proof (verdict run, a
+        # direct merge) runs esp32-qemu-test too; a skipped one fails it.
         r = run_gate_on("push", set(PLATFORM) | {"row", "soak"})
         self.assertNotEqual(r.returncode, 0, r.stdout)
         for job in PLATFORM:
-            if job == "esp32-qemu-test":
-                self.assertIn("SKIP esp32-qemu-test", r.stdout)
-            else:
-                self.assertIn("FAIL %s (skipped)" % job, r.stdout)
+            self.assertIn("FAIL %s (skipped)" % job, r.stdout)
+
+    def test_push_skips_esp32_qemu_only_with_a_queue_proof(self):
+        # #1368 Codex P1: the skip is the queue's run standing in for the push.
+        for proof, ok in (("42", True), ("", False)):
+            with self.subTest(proof=proof):
+                r = run_gate_on("push", {"esp32-qemu-test", "row", "soak"}, proof=proof)
+                if ok:
+                    self.assertIn("SKIP esp32-qemu-test", r.stdout)
+                    self.assertNotIn("FAIL esp32-qemu-test", r.stdout)
+                else:
+                    self.assertIn("FAIL esp32-qemu-test (skipped)", r.stdout)
 
     def test_queue_run_that_changed_esp32_must_run_its_qemu_test(self):
         # #1368: a queue run that touched an ESP32 path fails on a skipped,
@@ -217,11 +229,11 @@ class MergeGroupIsThePullRequestGate(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0, r.stdout)
                 self.assertIn("FAIL esp32-qemu-test (%s)" % result, r.stdout)
 
-    def test_pull_request_and_push_pass_a_skipped_qemu_test(self):
-        for event in ("pull_request", "push"):
+    def test_pull_request_and_proven_push_pass_a_skipped_qemu_test(self):
+        for event, proof in (("pull_request", ""), ("push", "42")):
             with self.subTest(event=event):
                 r = run_gate_on(event, {"esp32-qemu-test", "row", "soak"}, esp32="true",
-                                optee="true")
+                                optee="true", proof=proof)
                 self.assertIn("SKIP esp32-qemu-test", r.stdout)
                 self.assertNotIn("FAIL esp32-qemu-test", r.stdout)
 
@@ -229,20 +241,23 @@ class MergeGroupIsThePullRequestGate(unittest.TestCase):
         r = run_gate_on("workflow_dispatch", {"esp32-qemu-test"})
         self.assertIn("FAIL esp32-qemu-test (skipped)", r.stdout)
 
-    def test_qemu_test_runs_in_the_queue_not_on_push(self):
-        # #1368: evaluate the job's if: per event.
+    def test_qemu_test_runs_in_the_queue_and_on_an_unproven_push(self):
+        # #1368: evaluate the job's if: per event; Codex P1: a push whose
+        # preflight found no queue proof (verdict run) runs it too.
         evaluate, truthy = expression_evaluator()
         cond = str(load(CI)["jobs"]["esp32-qemu-test"]["if"]).split(" }}")[0] + " }}"
 
-        def runs(event, esp32="true"):
+        def runs(event, esp32="true", verdict="run"):
             ctx = {"github": {"event_name": event, "event": {}},
                    "needs": {"image": {"result": "success", "outputs": {"built": "true"}},
                              "preflight": {"result": "success",
-                                           "outputs": {"esp32": esp32, "verdict": "run"}}}}
+                                           "outputs": {"esp32": esp32, "verdict": verdict}}}}
             return truthy(evaluate(cond, ctx)[0])
         self.assertTrue(runs("merge_group"))
         self.assertFalse(runs("merge_group", esp32="false"))
-        self.assertFalse(runs("push"))
+        self.assertTrue(runs("push"))
+        self.assertTrue(runs("push", esp32="false"))
+        self.assertFalse(runs("push", verdict="proven"))
         self.assertFalse(runs("pull_request"))
         self.assertTrue(runs("schedule", esp32="false"))
         self.assertTrue(runs("workflow_dispatch", esp32="false"))
@@ -331,10 +346,9 @@ class HeldPullRequestRun(unittest.TestCase):
         for s in later:
             with self.subTest(step=s.get("name") or s.get("uses")):
                 self.assertIn("steps.guard.outputs.verdict != 'held'", str(s.get("if")))
-        # The job itself runs on every held run; its only `if:` (v1.70) skips
-        # an `unlabeled` run of any label but needs-owner.
-        self.assertEqual(load(CI)["jobs"]["preflight"].get("if"),
-                         "${{ github.event.action != 'unlabeled' || github.event.label.name == 'needs-owner' }}")
+        # The job itself runs on every held run: v1.81.1 drops v1.70's
+        # `unlabeled` if:, so preflight has none.
+        self.assertIsNone(load(CI)["jobs"]["preflight"].get("if"))
 
     def gate_steps(self):
         steps = load(CI)["jobs"]["ci-gate"]["steps"]
@@ -502,14 +516,29 @@ def expression_evaluator():
         exec(compile(text[:-len("main()")], path, "exec"), ns)
     finally:
         sys.argv = saved
+    # ci-template v1.85.0: a job that needs `toolchain` reads
+    # contains(fromJSON('["success","skipped"]'), needs.toolchain.result);
+    # the vendored suite (verbatim) has no fromJSON, so it is added here.
+    expr = ns["Expr"]
+    call = expr.call
+
+    def call_with_fromjson(self, name, args):
+        if name.lower() == "fromjson":
+            return json.loads(args[0])
+        return call(self, name, args)
+
+    expr.call = call_with_fromjson
     return ns["evaluate"], ns["truthy"]
 
 
-class NeedsOwnerRestartTests(unittest.TestCase):
-    """Codex round 4 P1 on #1356: removing needs-owner restarts a held CI run;
-    removing any other label starts nothing and cancels nothing."""
+class NoLabelEventRuns(unittest.TestCase):
+    """ci-template v1.81.1 (Tenant Agent order 2026-12-04 19:35Z): v1.70's
+    `unlabeled` customization is gone. A label removal starts no CI run, so
+    the newest run on a head is always one that posts the required `CI Gate`
+    (a skipped `unlabeled` run left #1388, #1400 and #1402 with none); a held
+    run restarts by a re-run (automerge's `Restart a held CI run`)."""
 
-    OTHER = ("ci", "task:ready", "task:in-progress", "code-review", "ci:full", "dept:software")
+    OTHER = ("needs-owner", "ci", "task:ready", "task:in-progress", "code-review", "ci:full", "dept:software")
 
     @classmethod
     def setUpClass(cls):
@@ -566,30 +595,38 @@ class NeedsOwnerRestartTests(unittest.TestCase):
             run(j)
         return ran
 
-    def test_pull_request_takes_unlabeled(self):
+    def test_pull_request_takes_no_label_event(self):
         on = self.wf.get("on", self.wf.get(True))
-        self.assertIn("unlabeled", on["pull_request"]["types"])
+        types = on["pull_request"]["types"]
+        if isinstance(types, str):      # the text loader keeps a flow list as its text
+            types = [t.strip() for t in types.strip("[]").split(",")]
+        self.assertNotIn("unlabeled", types)
+        self.assertNotIn("labeled", types)
+        self.assertEqual(types, ["opened", "synchronize", "reopened", "ready_for_review"])
 
-    def test_needs_owner_removed_restarts_the_pr_run(self):
-        sync = self.group(self.ctx("synchronize"))
-        restart = self.ctx("unlabeled", "needs-owner")
-        self.assertEqual(self.group(restart), sync, "the restart joins (and supersedes) the PR's held run")
-        ran = self.ran(restart)
-        self.assertTrue(ran["preflight"], ran)
-        self.assertTrue(ran["ci-gate"], ran)
-        self.assertEqual(self.value(self.wf["jobs"]["ci-gate"]["name"], restart), "CI Gate")
+    def test_ci_gate_name_is_literal(self):
+        name = self.wf["jobs"]["ci-gate"]["name"]
+        self.assertEqual(name, "CI Gate")
+        for label in self.OTHER:
+            self.assertEqual(self.value(name, self.ctx("unlabeled", label)), "CI Gate")
 
-    def test_another_label_removed_starts_nothing_and_cancels_nothing(self):
+    def test_no_unlabeled_clause_anywhere(self):
+        with open(CI, encoding="utf-8") as f:
+            text = f.read()
+        # v1.81.1's own changelog names the old form, so the check reads the
+        # workflow's text with its comment lines left out.
+        body = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotIn("CI Gate (not run)", body)
+        self.assertNotIn("unlabeled", str(self.wf["concurrency"]["group"]))
+        for j, job in self.wf["jobs"].items():
+            with self.subTest(job=j):
+                self.assertNotIn("unlabeled", str(job.get("if", "")))
+                self.assertNotIn("${{", str(job.get("name", "")) if j == "ci-gate" else "")
+
+    def test_a_label_event_shares_the_pr_group(self):
         sync = self.group(self.ctx("synchronize"))
         for label in self.OTHER:
-            c = self.ctx("unlabeled", label)
-            g = self.group(c)
-            self.assertNotEqual(g, sync, f"{label} removed: the run must not join the PR's group")
-            self.assertIn("4242", g, f"{label} removed: the group is the run's own")
-            ran = self.ran(c)
-            self.assertFalse(any(ran.values()), f"{label} removed: no job runs ({ran})")
-            self.assertNotEqual(self.value(self.wf["jobs"]["ci-gate"]["name"], c), "CI Gate",
-                                f"{label} removed: the skipped gate never posts the required CI Gate context")
+            self.assertEqual(self.group(self.ctx("unlabeled", label)), sync, label)
 
     def test_other_events_keep_their_group_and_jobs(self):
         c = self.ctx("synchronize")
@@ -787,6 +824,26 @@ class GatePassesAProvenPush(unittest.TestCase):
         for name in ("image", "lint-gates", "integration", "soak"):
             with self.subTest(job=name):
                 self.assertIn("needs.preflight.outputs.verdict == 'run'", jobs[name]["if"])
+
+
+class Esp32Paths(unittest.TestCase):
+    """#1368 Codex P1: preflight's ESP32_PATHS names every input of the
+    esp32-qemu-test images, so a change to one runs the queue's QEMU test."""
+
+    def paths(self):
+        for step in load(CI)["jobs"]["preflight"]["steps"]:
+            env = step.get("env") or {}
+            if "ESP32_PATHS" in env:
+                return re.compile(env["ESP32_PATHS"]), re.compile(env["ESP32_PATHS_EXCLUDE"])
+        self.fail("no ESP32_PATHS in preflight")
+
+    def test_heartbeat_app_is_an_esp32_path(self):
+        # mk/arch/esp32-targets.mk builds test/app/example/ (app-firmware-check)
+        # and qemu_test.py boots it and checks APP_INFO.
+        inc, exc = self.paths()
+        for path in ("test/app/example/example.c", "test/app/example/app.mk"):
+            with self.subTest(path=path):
+                self.assertTrue(inc.search(path) and not exc.search(path))
 
 
 if __name__ == "__main__":

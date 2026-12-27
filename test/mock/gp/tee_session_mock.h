@@ -33,6 +33,9 @@ struct tfw_tee_session_mock {
     TEE_UUID app_id;          /* what "gpd.ta.appID" answers: the TA's own UUID */
     TEE_Result app_id_result; /* what TEE_GetPropertyAsUUID answers */
     unsigned int app_id_reads;
+    TEE_Identity client;      /* what "gpd.client.identity" answers: gp_bridge.c sets it */
+    TEE_Result client_result; /* what TEE_GetPropertyAsIdentity answers */
+    unsigned int client_reads;
 };
 
 extern struct tfw_tee_session_mock tfw_tee_session_mock;

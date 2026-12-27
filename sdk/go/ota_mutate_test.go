@@ -83,7 +83,8 @@ func TestOTAInfoMutations(t *testing.T) {
 }
 
 // TestOTAStatusMutations: an OTA_STATUS reply, [state][received:4 LE] --
-// receiving, 19456 bytes, the 76-page image of test-matrix.md -- every byte
+// receiving, 19456 bytes, the 76-page image of
+// docs/development/bench/mega2560.md -- every byte
 // of which is read.
 func TestOTAStatusMutations(t *testing.T) {
 	type status struct {

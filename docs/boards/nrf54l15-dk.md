@@ -1,11 +1,11 @@
 # nRF54L15-DK
 
-> **Status: INFORMATIVE** · SPEC rows: `nrf54l15`, `cortex-m` (future) · Scope:
-> `boards/nrf54l15-dk`, `src/hal/cortex-m/nrf54l/`, `boot/hal/cortex-m/nrf54l/` · Last verified: 2026-10-20
+> **Status: REFERENCE** · Last verified: 2026-12-23
 >
-> A profile of a board on the bench and of the port's first two slices (#17).
-> They build; nothing here has been measured on the board, because no board
-> was attached to it. Each value is cited to the vendor's document or source. A
+> SPEC rows `nrf54l15` and `cortex-m`; `boards/nrf54l15-dk`,
+> `src/hal/cortex-m/nrf54l/` and `boot/hal/cortex-m/nrf54l/`. A profile of the
+> board and of the port (#17). The port builds; nothing here has been measured
+> on the board. Each value is cited to the vendor's document or source. A
 > value that could not be read from one is written **not confirmed**. The
 > normative contract the port follows is [`adding-a-board.md`](adding-a-board.md);
 > the decisions it follows are ADR #14
@@ -20,7 +20,7 @@ Documents cited:
   PCA10156 and mentions DK v0.9.1. Sections cited by title.
 - **[PS]** *nRF54L15 | nRF54L10 | nRF54L05 Datasheet*, Nordic Semiconductor
   (docs.nordicsemi.com, `ps_nrf54l15`; version **not confirmed**, and not
-  pinned: the site answered a Cloudflare challenge on 2026-11-16, #513).
+  pinned: no copy is held).
   Sections cited by title.
 - **[MDK]** the nrfx MDK, Nordic's device headers and `SystemInit`
   (<https://github.com/NordicSemiconductor/nrfx>, revision `d1f2c35a4820961f4f7b7b2ece007f8e037842db`),
@@ -51,20 +51,20 @@ Both sources are listed in [`../reference/README.md`](../reference/README.md),
 
 ## Requirements
 
-The SPEC row `nrf54l15` (`docs/SPEC.md`, line 48), one line per requirement in
-its text, audited against main for #503. "Done" means done in the build and
+The SPEC row `nrf54l15` (`docs/SPEC.md`), one line per requirement in
+its text. "Done" means done in the build and
 on the host: nothing on this board has run on silicon. Test names are the C
 functions or Go `Test` functions in the files named.
 
 | # | Requirement | Status | Code | Test |
 |---|---|---|---|---|
 | R1 | The firmware core as a HAL port on the nRF54L15-DK, on the generic cortex-m HAL (#161): application only, soft tier, memory map, clock, watchdog and UARTE console, in the firmware matrix | **partial**: built in `firmware-matrix` and CI's toolchain-image step (`.github/workflows/ci.yml`), host-tested over register models; never run on the board | `boards/nrf54l15-dk/board.c`, `board_profile.h`, `profile.mk`; `src/hal/cortex-m/nrf54l/hal_soc.c`, `hal_uart.c`, `hal_gpio.c`, `soc_tables.c`; `mk/arch/cortex-m/nrf54l.ld` | `test/unit/test_board_nrf54l15-dk.c` `test_the_pins_are_the_four_leds_then_the_four_buttons`; `test/unit/test_nrf54l_soc.c` `test_early_pll_at_128mhz_and_crystal_started`, `test_arm_programs_and_starts_the_watchdog`; `test/unit/test_nrf54l_uart.c` `test_init_writes_the_115200_baudrate_word` |
-| R2 | tfw-boot's soft row (`nrf54l15-dk:soft:soft:p256-soft:0:0`): a polled UARTE console and RRAM-controller writes for the platform block, P-256 verify and the soft DeviceID seed handoff | **partial**: built and size-checked by `bootloader-check`; the RRAM span check and the shared write sequence are host-tested, but `boot_uart.c` and `boot_rram.c` have no host test of their own; never run on the board | `mk/boot.mk` (`BOOT_SUPPORTED`); `boot/hal/cortex-m/nrf54l/boot_uart.c`, `boot_rram.c`; `src/hal/cortex-m/nrf54l/rram_write.h` | `test/unit/test_nrf54l_soc_tables.c` `test_a_span_into_tfw_boots_region_is_refused`; `test/unit/test_nrf54l_eeprom.c` `test_the_confirm_request_lands_whole_where_tfw_boot_reads_it` (the shared RRAMC sequence) |
+| R2 | tfw-boot's soft row (`nrf54l15-dk:soft:soft:p256-soft:0:0`): a polled UARTE console and RRAM-controller writes for the platform block, P-256 verify and the soft DeviceID seed handoff | **partial**: built and size-checked by `bootloader-check`; `boot_uart.c` and `boot_rram.c` are host-tested in `make boot-test`; never run on the board | `mk/boot.mk` (`BOOT_SUPPORTED`); `boot/hal/cortex-m/nrf54l/boot_uart.c`, `boot_rram.c`; `src/hal/cortex-m/nrf54l/rram_write.h` | `test/unit/test_nrf54l_soc_tables.c` `test_a_span_into_tfw_boots_region_is_refused`; `test/unit/test_nrf54l_eeprom.c` `test_the_confirm_request_lands_whole_where_tfw_boot_reads_it` (the shared RRAMC sequence); `boot/hal/cortex-m/nrf54l/test/test_boot_nrf54l_uart.c`, `test_boot_nrf54l_rram.c` |
 | R3 | DICE evidence on the part's KMU | **not started**: tfw-boot's row is the soft tier, holding the soft DeviceID seed; no KMU code. UDS, CDI and DeviceID placement are the owner's (ADR open questions 2-4) | `boot/boot_cdi.h`, `boot/tier/cdi_soft.c` (the generic CDI the board would feed); no nRF54L KMU code | none for the nRF54L15; the generic derivation is `test/unit/boot/test_boot_cdi_soft_uds.c` `test_a_provisioned_uds_derives_the_device_seed` |
 | R4 | TrustZone | **not started**: the reset path leaves out `SystemInit`'s SAU, SPU, approtect and tamper set-up; the secure world is the owner's (ADR open question 5, ADR #15 open question 2) | `src/hal/cortex-m/nrf54l/hal_soc.c` (the reset path that omits it) | none |
 | R5 | Enrolment through go-xkms into go-trusted-platform | **not started** on this board: it has no Ethernet and no transport is chosen (ADR open question 6); the enrolment path exists for other roots | `xkms/` (the adapter); no nRF54L15 transport | none for the nRF54L15; the path is `xkms/e2e/soft_enroll_test.go` `TestSoftRootEnrollsThroughDeviceAttest01` |
 | R6 | The onboarding ADR, docs-only (#129) | **done** (PROPOSED; its open questions wait on the owner) | `docs/multi-arch/adr-nrf54l15-dk-onboarding.md` | docs only; no test applies |
-| R7 | Not in ruling 269's hardware order | **holds**: the order is SE052F, i.MX 95 M7, STM32H5; where this board goes is ADR open question 1 | `docs/SPEC.md` (row `cortex-m`) | docs only; no test applies |
+| R7 | Outside the fixed hardware order | **holds**: the `cortex-m` row's order is SE052F, i.MX 95 M7, STM32H5; where this board goes is ADR open question 1 | `docs/SPEC.md` (row `cortex-m`) | docs only; no test applies |
 
 Beyond the row's text, the board carries the generic peripherals, each built
 and host-tested and none run on the board: PWM (`hal_pwm.c`,
@@ -77,21 +77,15 @@ and host-tested and none run on the board: PWM (`hal_pwm.c`,
 
 ### Remaining slices
 
-1. **Host tests for tfw-boot's nRF54L halves** (no hardware): **done** by
-   #529, the two test files below passing in `make boot-test`. Tests for
-   `boot/hal/cortex-m/nrf54l/boot_uart.c` (`INTEN` 0, one byte per transfer,
-   the reset values put back before the jump) and `boot_rram.c` (`WEN` only
-   inside the write, a span below the region end refused, a bounded wait that
-   fails), over `test/model/nrf54l_model.h`, wired in `mk/boot.mk` as the
-   RP2350's are; proven by the new `boot/hal/cortex-m/nrf54l/test/test_boot_nrf54l_uart.c`
-   and `test_boot_nrf54l_rram.c`.
+The list keeps its slice numbers, which the rest of this page cites.
+
 2. **The datasheet reads left open** (no hardware; ADR open question 9 pins
-   [PS]'s revision): read for #513, "Datasheet reads (#513)" below. The UICR's
-   address (`0x00FFD000`, used by `make board-record`) is settled from [MDK];
+   [PS]'s revision): "Datasheet reads (#513)" below. The UICR's
+   address (`0x00FFD000`, `CM_EXTRA_BASE` in `profile.mk`, which
+   `make board-record` reads) is settled from [MDK];
    the KMU's slot count and fields, the `BOOTCONF` and `RRAMC.REGION`
    registers and the CRACEN driver's curves are recorded from [MDK] and
-   sdk-nrf. Still open, because [PS] could not be retrieved (a Cloudflare
-   challenge): the KMU's slot and metadata layout, the immutable boot
+   sdk-nrf. Still open, because no copy of [PS] is held: the KMU's slot and metadata layout, the immutable boot
    region's start and `BOOTCONF.SIZE` unit, the system `RRAMC.REGION`,
    CRACEN's hardware curves, and the PWM and tone items under "What is not
    verified". Once a copy of [PS] is held: pin it in
@@ -99,10 +93,12 @@ and host-tested and none run on the board: PWM (`hal_pwm.c`,
 3. **The first bench run** (needs hardware and the bench; ADR open question 7
    for the restore): `make board-record BOARD=nrf54l15-dk
    CM_PROBE_SERIAL=<serial>`, then `make boot-flash` and `make flash`, the
-   console on UARTE20, the wire protocol answered and the peripheral checks
-   above, following [`../cortex-m/README.md`](../cortex-m/README.md). No
+   console on UARTE20 and the peripheral checks above, following [`../cortex-m/engineering.md`](../cortex-m/engineering.md#writing-a-silicon-board-record-first). No
    UICR, APPROTECT or KMU write, no erase, no recover. It updates "What is not
-   verified", proven by the factory record and the recorded session.
+   verified", proven by the factory record and the recorded session. The wire
+   protocol answering needs a tfw-boot with a pinned key, a signed
+   application and a platform block; no make goal builds these for this
+   board.
 4. **The enrolment transport** (owner decision, ADR open question 6, then
    go-trusted-platform's side): serial over the J-Link OB, a radio or an
    Ethernet add-on, as a driver under `src/hal/cortex-m/nrf54l/` with a host
@@ -111,9 +107,8 @@ and host-tested and none run on the board: PWM (`hal_pwm.c`,
 5. **DICE on the KMU** (owner decision, ADR open questions 2-4; a KMU write
    needs hardware; waits on slice 2): a KMU driver under
    `boot/hal/cortex-m/nrf54l/` feeding `boot/boot_cdi.h`, a new
-   `BOOT_SUPPORTED` row in `mk/boot.mk`, proven by a new
-   `test/unit/boot/test_boot_nrf54l_kmu.c` over a KMU model and, on silicon,
-   by a bench run.
+   `BOOT_SUPPORTED` row in `mk/boot.mk`, proven by a new host test
+   over a KMU model and, on silicon, by a bench run.
 6. **TrustZone** (owner decision, ADR open questions 3 and 5, ADR #15 open
    question 2; the immutable boot region lock is a `UICR` write and needs
    hardware and the owner's yes): the SAU and SPU set-up and approtect in
@@ -121,7 +116,7 @@ and host-tested and none run on the board: PWM (`hal_pwm.c`,
    `mk/arch/cortex-m/nrf54l.ld`, proven by new cases in
    `test/unit/test_nrf54l_soc.c` over the register model, then a bench boot.
 7. **CRACEN and the crypto tier** (owner decision, ADR open question 4 and
-   ADR #15 question 5; waits on slices 2 and 5): a provider beside
+   ADR #15 open question 5; waits on slices 2 and 5): a provider beside
    `src/crypto/optiga/`, the `CAPS` tier set in
    `boards/nrf54l15-dk/board_profile.h`, proven by a case in
    `test/unit/test_board_nrf54l15-dk.c` and a host test of the provider over
@@ -142,7 +137,7 @@ on P1.6, P1.7, P1.11 and P1.12 as pins 8-11 (ADC channels 0-3). `make firmware
 BOARD=nrf54l15-dk CRYPTO=soft` builds it in `firmware-matrix`, and CI builds
 it again in the toolchain image.
 
-| | What the slice does | Source |
+| | What the port does | Source |
 |---|---|---|
 | Memory map | tfw-boot's 32 KB at `0x0`, the application from `0x8000`, the platform block in the last 4 KB below `0x17D000`; RAM from `0x20000000` | `profile.mk`, `board_profile.h` |
 | Reset | the vendor's `SystemInit` for a Secure image, less the SAU, approtect and tamper set-up: `PLL.FREQ`, the FICR trim copy, the device configuration word, errata 31, 32 and 40 on the first revision (part `0x1C`, revision `0x01`), the `RESETREAS` pin-reset fold | [MDK] `system_nrf54l.c`, `nrf54l_erratas.h` |
@@ -153,7 +148,7 @@ it again in the toolchain image.
 | I2C (`I2C=1` row only) | **built, not run on the board.** TWIM21 (`0x500C7000`; TWIM20 shares UARTE20's base, the console's), master, polled with `INTEN` 0, at 100, 250 or 400 kHz (`FREQUENCY` `K100`/`K250`/`K400`; under 100 kHz is refused). One EasyDMA transfer per part: the write from a RAM copy, the read into the caller's buffer, the repeated START by `SHORTS` `LASTTX_DMA_RX_START`, the STOP by `LASTTX_STOP`/`LASTRX_STOP`, or after an `ERROR` by `TASKS_RESUME` then `TASKS_STOP` as nrfx's driver does. `ERRORSRC` `ANACK`/`DNACK` is `NACK`; no `STOPPED` within 100 ms is `TIMEOUT` after `TASKS_STOP`. SDA P1.8 and SCL P1.10 with the pull-up on, open-drain (`DRIVE1` `D1`): the controller pins of Zephyr's TWIM test for this DK, since the board's own devicetree routes no I2C. They are also BUTTON2 and LED1, which the bus takes while it runs. SPI and 1-Wire refuse with `UNSUPPORTED`. `soft:I2C=1` is a `BOARD_ROWS` entry; host-tested against a TWIM register model (`test/unit/test_nrf54l_twim.c`) | [MDK] `nrf54l15_types.h`, `nrf54l15_global.h`, `nrf54l15_application_peripherals.h`; [Z] `tests/drivers/i2c/i2c_nrfx_twim/boards/nrf54l15dk_nrf54l15_cpuapp.overlay` |
 | Vectors | the core's 96 entries, then IRQs 80-198 in `.vectors.soc`; the linker script asserts the two meet and the table sits on a 1 KB boundary | `mk/arch/cortex-m/nrf54l.ld` |
 | EEPROM | the command family over the platform window, 4096 bytes of RRAM addressed from its own zero (`TFW_EEPROM_SIZE`), with the generic Cortex-M rules: tfw-boot's span refused but for the whole confirm request, a span past the window `TFW_ERR_RANGE`, both checked before `CONFIG.WEN` opens. A read is a load; a write is tfw-boot's RRAMC sequence (`src/hal/cortex-m/nrf54l/hal_eeprom.c`, `rram_write.h`). Host-tested over an RRAM model in which `WEN` gates every store (`test/unit/test_nrf54l_eeprom.c`); built, not run on the board | [MDK] `haly/nrfy_rramc.h`, `nrf54l15_types.h` |
-| Pulse | the wire's `PULSE_IN` and `PULSE_CAPTURE` (`TFW_FEATURE_PULSE 1`) through the generic Cortex-M `src/hal/cortex-m/hal_pulse.c`: any table pin, its level as `tfw_hal_gpio_read` reads it (the port's `IN` register, `src/hal/cortex-m/nrf54l/hal_gpio.c`), timed on SysTick at the processor clock, 128 MHz (`TFW_CM_CPU_HZ`). No nRF timer or GPIOTE is used. Built, not yet run on the board | `board_profile.h` |
+| Pulse | the wire's `PULSE_IN` and `PULSE_CAPTURE` (`TFW_FEATURE_PULSE 1`) through the generic Cortex-M `src/hal/cortex-m/hal_pulse.c`: any table pin, its level as `tfw_hal_gpio_read` reads it (the port's `IN` register, `src/hal/cortex-m/nrf54l/hal_gpio.c`), timed on SysTick at the processor clock, 128 MHz (`TFW_CM_CPU_HZ`). No nRF timer or GPIOTE is used. Built, not run on the board | `board_profile.h` |
 
 ## Tone (the `nrf54l15` row)
 
@@ -169,7 +164,7 @@ board**.
 | Arithmetic | the smallest `PRESCALER` (0-9) whose rounded half-period fits 16 bits (`tone_calc.h`, host-tested): 1 kHz is prescaler 0, `CC` 8000; 1 Hz is prescaler 7, `CC` 62500. Every 16-bit frequency from 1 Hz is reachable; `RANGE` is for a half-period under two ticks, above the wire's `uint16_t` | |
 | One tone | a second start stops the first and retargets; stop stops the TIMER, unpublishes, clears the DPPI channel and the subscription, drives the pin low as a GPIO output and then disables the GPIOTE channel; 0 Hz stops | |
 
-## tfw-boot (#17, slice 2)
+## tfw-boot
 
 The core boots from `0x0`, tfw-boot's region. tfw-boot has one row on this
 board (`BOOT_SUPPORTED` in `mk/boot.mk`), `nrf54l15-dk:soft:soft:p256-soft:0:0`,
@@ -187,16 +182,16 @@ tfw-boot nrf54l15-dk flash   8208 / 32768    ram   328 / 262144 (soft tier, p256
 
 | | What tfw-boot does | Source |
 |---|---|---|
-| Core half | `boot/hal/cortex-m/boot_hal_cortex-m.c`, shared with `mps2-an505`. It range-checks every write and calls the SoC's `tfw_cm_boot_code_write` (`boot/hal/cortex-m/boot_soc.h`) to make it | |
+| Core half | `boot/hal/cortex-m/boot_hal_cortex-m.c`, shared with `mps2-an505`. It range-checks every write and calls the SoC's `tfw_cm_boot_flash_write` (`boot/hal/cortex-m/boot_soc.h`) to make it | |
 | Console | UARTE20 on the application's pins and baud table, polled: `INTEN` stays 0. One byte goes each way per EasyDMA transfer. A receive transfer is always armed, and its end event means a byte is waiting. A send waits for `TXDRDY`. Before the jump the receiver is stopped (`RXTO`), and the UARTE and both pins go back to their reset values (`boot/hal/cortex-m/nrf54l/boot_uart.c`) | [MDK] `nrf54l15_types.h` |
 | RRAM writes | `boot/hal/cortex-m/nrf54l/boot_rram.c` follows the vendor's sequence, in `src/hal/cortex-m/nrf54l/rram_write.h`, which the application's EEPROM shares. It sets `CONFIG.WEN` with the write buffer off and waits for `READY`. Before each store it waits for `READYNEXT`, storing a word where the address is aligned and a byte otherwise. Then it puts `CONFIG` back and waits for `READY`. The vendor's waits are unbounded; these are bounded, and a write that times out fails. While `WEN` is set every RRAM byte is writable, so the file refuses any span below tfw-boot's region end or past the RRAM (`tfw_nrf54l_rram_span`, host-tested) | [MDK] `haly/nrfy_rramc.h`, `nrf54l15_types.h` |
 | What it writes | the platform block, rewritten whole when the rollback floor advances. The OTA swap's journal and confirm byte (`boot/boot_swap.c`) and page writes are not on this row, which has no OTA | `boot/boot_store.c` |
 
-## The reset cause (#17, slice 3)
+## The reset cause
 
 The reset handler, in tfw-boot and in the application alike, hands its reset
 marker to the SoC (`tfw_cm_soc_reset_cause`, `src/hal/cortex-m/hal_early.h`).
-`mps2-tz` decodes the marker alone, as before. `nrf54l` reads `RESET.RESETREAS`
+`mps2-tz` decodes the marker alone. `nrf54l` reads `RESET.RESETREAS`
 (`0x5010E600`), decodes it and clears it by writing all ones: the register is
 write-1-to-clear, as `SystemInit`'s pin-reset fold shows
 (`src/hal/cortex-m/nrf54l/soc_reset.c`, host-tested against a fake word).
@@ -217,7 +212,7 @@ it. Bits, offsets and lines are cited in `soc_reset.c` ([MDK]
 ## Security facilities
 
 As Nordic names them, from [PS] section titles and their summaries. Register
-detail is **not confirmed**; none is used by the first slice.
+detail is **not confirmed**; the port uses none of it.
 
 | | |
 |---|---|
@@ -229,13 +224,12 @@ detail is **not confirmed**; none is used by the first slice.
 
 ## Datasheet reads (#513)
 
-Slice 2 of "Remaining slices": the values the page left open for [PS]. [PS]
-could not be read: on 2026-11-16 every Nordic documentation host answered 403
-with a Cloudflare browser challenge, so its revision is not pinned
+Slice 2 of "Remaining slices": the values the page leaves open for [PS]. No
+copy of [PS] is held, so its revision is not pinned
 ([`../reference/README.md`](../reference/README.md), "Cortex-M sources") and
 no item below is settled by a [PS] section. What the pinned [MDK] files and
 sdk-nrf documents ([NCS], below) settle is recorded; what they leave is
-**open**, waiting on a copy of [PS]. Nothing here is used by the code yet.
+**open**, waiting on a copy of [PS]. The code uses nothing here.
 
 | Item | What the pinned sources settle | Open, and why |
 |---|---|---|
@@ -255,32 +249,23 @@ and *Cryptographic supported features*, each listed with its SHA-256 in
 
 ## Upstream TF-M
 
-TF-M **v2.3.1** carries an nRF54L15 port,
-`nordic_nrf/nrf54l15dk_nrf54l15_cpuapp` (read from the pin, #608). Its
-`common/nrf54l/config.cmake` forces BL2 OFF (and NRF_NS_SECONDARY OFF),
-overriding `-DBL2=ON`, so there is no MCUboot boot record and no Measured
-Boot slot 3 for our DICE partition: upstream expects MCUboot built outside
-TF-M. `scripts/tfm-build.sh` does not take nrf54l15-dk until the coordinator
-rules (#608). ADR #15's "Platforms upstream at v2.3.1" line
-([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md))
-says there is no nRF54L15 port upstream; its correction is the coordinator's.
+As ADR #15 states it ("Platforms upstream at v2.3.1"): there is **no nRF54L15
+port in upstream TF-M** at v2.3.1. Nordic carries TF-M for the part in its own
+SDK.
 
 ## What this page bears on
 
-- **ADR #15 open question 2** (vendor secure worlds): with upstream's port
-  forcing BL2 off, this part's secure world with our DICE partition is
-  Nordic's TF-M, an external MCUboot or none, so the licence check of
+- **ADR #15 open question 2** (vendor secure worlds): with no upstream port,
+  this part's secure world is Nordic's TF-M or none, so the licence check of
   Nordic's SDK is on this board's path.
-- **ADR #15 question 5** (crypto tier values): closed (owner question 323); a
-  KMU key used through CRACEN is hidden even from secure code, a hardware key
-  store, so this board reports `TFW_CRYPTO_SECURE_ELEMENT` (2) when that
-  provider lands.
+- **ADR #15 open question 5** (crypto tier values): a KMU key used through
+  CRACEN is hidden even from secure code, which is a stronger claim than
+  "TrustZone-isolated key".
 - **The `nrf54l15` row's enrolment**: there is no Ethernet on this board.
 
 ## What is left in the row
 
-The numbered list under "Remaining slices" in "Requirements" above (#503).
-It folds the earlier list: the KMU (slices 2 and 5), TrustZone and the
+The numbered list under "Remaining slices" in "Requirements" above: the KMU (slices 2 and 5), TrustZone and the
 immutable boot region (slices 2 and 6), CRACEN (slice 7), the bench run with
 J-Link Commander (`JLinkExe`, device `NRF54L15_M33`, slice 3), OTA and the
 store (slice 8), and the SAADC and PWM on the DK (slice 3).
@@ -319,7 +304,7 @@ verified:
   disconnected as far as the registers say.
 
 For the PWM, none of these is verified on the board, and each needs [PS],
-"PWM — Pulse width modulation", which #513 could not retrieve:
+"PWM — Pulse width modulation":
 
 - that PWM20 reaches port 1 only (the port drives no port 0 or port 2 pin
   with it, the reversible choice) and that its EasyDMA reads the sequence
@@ -334,8 +319,7 @@ For the PWM, none of these is verified on the board, and each needs [PS],
   disconnected (the port never clears it, rather than clearing it before
   `EVENTS_STOPPED`).
 
-For the tone, none of these is verified ([PS] was not read; #513 could not
-retrieve it):
+For the tone, none of these is verified ([PS] is not held):
 
 - that GPIOTE20 drives P1's pins and no other port's (taken from the
   instance numbers and addresses above);
@@ -344,5 +328,5 @@ retrieve it):
 - whether a pin GPIOTE releases keeps the GPIO's `OUT` and `PIN_CNF` (the
   port sets both before the release);
 - whether anything else in the image uses DPPIC20 channel 0 or GPIOTE20
-  channel 0 (nothing does today);
+  channel 0 (nothing does);
 - the frequency on the board, measured.

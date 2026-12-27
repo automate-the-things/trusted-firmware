@@ -1,15 +1,26 @@
 # Cortex-M — architecture
 
-> **Status: DRAFT** · Scope: trusted-firmware · Issue: #161 · Last verified: 2026-11-21
-> The decisions and their reasons are in the two ADRs,
-> [adr-reference-part-and-emulation.md](adr-reference-part-and-emulation.md) and
-> [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), both ACCEPTED. This
-> page describes what the row has built from them; what each slice added, and
-> the QEMU rows that test it, are in the [README](README.md).
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+The decisions and their reasons are in the two ADRs,
+[adr-reference-part-and-emulation.md](adr-reference-part-and-emulation.md) and
+[adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), both ACCEPTED. This
+page describes what is built from them; the QEMU rows that test it are in
+[engineering.md](engineering.md#tests).
+
+The port covers the Cortex-M architecture: Cortex-M7 and Cortex-M33 first.
+Each is a HAL and boot-HAL port under `src/hal/cortex-m/` and
+`boot/hal/cortex-m/`, and boards are data. The generic port runs on QEMU's
+`mps2-an505` and `mps2-an500` ([below](#the-two-qemu-boards)); the hardware
+boards follow in the SPEC row's order. Building for QEMU and running
+`make integration-test-cortex-m` and `make integration-test-cortex-m-wire` is
+in [user.md](user.md). The multi-architecture plan these ports belong to is
+[`../multi-arch/architecture.md`](../multi-arch/architecture.md).
 
 ## The problem
 
-The core, the wire protocol and tfw-boot were written for an 8-bit AVR. A
+The core, the wire protocol and tfw-boot run on an 8-bit AVR. A
 32-bit core must run the same code with no `#if` in it, and a board must be
 data, not a fork. The row proves this on two cores as QEMU models them, with
 no vendor SoC: the Cortex-M33 in Arm's AN505 (`qemu-system-arm -M mps2-an505`)
@@ -54,8 +65,36 @@ with go-xkms, as for every other architecture.
   two MPS2 boards share the SoC directory because their peripherals are the
   same CMSDK blocks at different addresses, which each `board_profile.h` names.
 - **The board.** `boards/mps2-an505/` and `boards/mps2-an500/` hold the memory
-  map, the budgets, the pin table and the feature switches. Board ids `0x40`
-  and `0x42` are in [`../boards/board-id-registry.md`](../boards/board-id-registry.md).
+  map, the budgets, the pin table and the feature switches. Their ids are
+  [below](#the-two-qemu-boards).
+
+### The two QEMU boards
+
+The generic port and its two QEMU boards:
+
+- `boards/mps2-an505`: Arm's AN505 (a Cortex-M33) as QEMU models it, board id
+  `0x40`;
+- `boards/mps2-an500`: Arm's AN500 (a Cortex-M7, ARMv7-M, no TrustZone) as
+  QEMU models it, board id `0x42` ([`mps2-an500.md`](../boards/mps2-an500.md)).
+
+Both ids are allocated in [`board-id-registry.md`](../boards/board-id-registry.md),
+and soft is the only tier either board runs in QEMU; mps2-an505 also
+size-checks an `atecc608a:I2C=1` and an `optiga:I2C=1` row. The architecture's make file is
+`mk/arch/cortex-m.mk`; the CPU flags come from each profile's `CPU`
+(`cortex-m33` or `cortex-m7`, FPU off). The two MPS2 images share one SoC directory
+([above](#three-layers-architecture-soc-board)), which holds:
+
+- the linker script `mk/arch/cortex-m/image.ld`, which every SoC uses unless
+  its `profile.mk` names its own;
+- the drivers in `src/hal/cortex-m/mps2/` and `boot/hal/cortex-m/mps2/`.
+
+Each `board_profile.h` states its block's base addresses and UART interrupt
+numbers. The core HAL is in `src/hal/cortex-m/`, and tfw-boot's hardware layer
+is in `boot/hal/cortex-m/`. Each board builds the application
+(`make firmware BOARD=<board> CRYPTO=soft`) and the tfw-boot rows of
+`mk/boot.mk` ([engineering.md](engineering.md#why-some-ota-rows-are-refused)): soft tier and
+measurement, P-256 verified in software. mps2-an505 also links the
+tamper-response engine (`HSM := 1`, `src/hal/cortex-m/mps2/hsm_port.c`).
 
 ## The HAL is substituted at link time
 
@@ -80,13 +119,13 @@ Cortex-M7 has no TrustZone.
 |---|---|---|---|
 | tfw-boot | `0x10000000` (SSRAM-0) | `0x00000000` (ZBT SSRAM1) | tfw-boot's 32 KiB region, where the reset vector points |
 | application | `0x38000000` (SSRAM-1/2) | `0x00008000` | the 128 KiB slot, its trailer at the slot's end |
-| image store | `0x38200000` | `0x00200000` | 264 KiB, the stager's store ([README](README.md#the-image-store)) |
+| image store | `0x38200000` | `0x00200000` | 264 KiB, the stager's store ([engineering.md](engineering.md#the-image-store)) |
 | platform block | `0x383FF000` | `0x003FF000` | 4 KiB (`TFW_CM_PLATFORM_BASE`) |
 | SRAM | `0x30000000`, 32 KiB | `0x20000000`, 4 MiB | `.data`, `.bss`, the stack, the fault record, the reset marker, the handoff block |
 
 The two-slot build (`BOOT_AB=1`) moves the application to `0x38040000` and
 `0x00040000` and loads factory copies of the application and the platform
-block, which tfw-boot copies home ([README](README.md#two-slots)).
+block, which tfw-boot copies home ([engineering.md](engineering.md#two-slots)).
 
 The code regions are RAM that QEMU loads. QEMU copies the images it loaded in
 again on every system reset, so the store and the platform block, which it
@@ -158,9 +197,10 @@ mps2-an500:soft:soft:p256-soft:0:1:ab
 Every row is the soft tier and soft measurement with ECDSA P-256 verified in
 software; they differ in OTA in boot, the store and two slots. Every tfw-boot
 row verifies a signature, the soft one included; there is no `BOOT_SIG=none`
-row. The boards' only crypto tier is `soft` (`BOARD_TIERS := soft`): the UDS is
+row. `soft` is the only crypto tier run in QEMU (`BOARD_TIERS := soft`): the UDS is
 in tfw-boot's soft slot (`boot/tier/cdi_soft.c`), and no secure element is on
-either board.
+either board. mps2-an505 also builds and size-checks the `atecc608a:I2C=1` and
+`optiga:I2C=1` rows (`BOARD_ROWS` in `boards/mps2-an505/profile.mk`).
 
 ## Trust boundaries
 
@@ -172,25 +212,31 @@ either board.
   reading tfw-boot's region. mps2-an500 sets `TFW_CM_MPU 1` in its
   `board_profile.h`, and `tfw_cm_reset` (`src/hal/cortex-m/hal_early.c`) calls
   `tfw_cm_mpu_arm()` (`src/hal/cortex-m/hal_mpu.c`): MPU-only isolation on the
-  M7 (#482, #497). The own TrustZone-M split
-  (`TZ=1`, #590) is retired in #608: the TrustZone-M path is the TF-M build
-  (`make tfm-image`, `mk/arch/tfm-targets.mk`), with TF-M and our DICE
-  partition as the secure world. The open MPU question is in
+  M7 (#482, #497). The `TZ=1` row's secure image
+  (`src/hal/cortex-m/tz/tz_s_main.c`, built by `tz-firmware` in
+  `mk/arch/cortex-m-targets.mk`) programs the SAU and enters a Non-secure image
+  with BLXNS on mps2-an505 (#590). It is the SAU and NSC
+  fixture under QEMU; the M33 secure world is TF-M's (#608). The open MPU
+  question is in
   [engineering.md](engineering.md), and the isolation design is
   [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md)'s.
 - `tfw_boot_flash_write_page` refuses any page outside the application region.
   tfw-boot's region is writable RAM on these boards, so that range check is
   the only thing that protects it.
 
-## What the row does not do yet
+## What the port does not do
 
 - The vendor SoC ports (`SOC` imx95, mcxn94x, stm32h5, rp2350 and nrf54l, on
   frdm-imx95-m7, frdm-mcxn947, nucleo-h563zi, stm32h573i-dk, rp2350-pico2w and
   nrf54l15-dk) are documented on their pages under
   [`../boards/`](../boards/); they are not run under QEMU, whose rows are the
   two MPS2 boards. QEMU has no i.MX 95.
-- No TF-M in this repo: the TrustZone-M secure world is TF-M with our DICE
-  layer ([adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), #609).
+- No TF-M source in this repo: the TrustZone-M secure world is upstream TF-M
+  v2.3.1, fetched by tag and commit, with our DICE layer as an Application RoT
+  partition (`src/tz/tfm`, `make tfm-secure`;
+  [adr-trust-model-vs-tf-m.md](adr-trust-model-vs-tf-m.md), #608). Under TF-M,
+  BL2 is MCUboot and tfw-boot does not run. The partition's footprint is
+  `scripts/tfm-measure.sh`'s ([engineering.md](engineering.md)).
 - No secure element on QEMU: mps2-an505's `atecc608a:I2C=1` row is built and
   size-checked, never booted.
 - EEPROM is the platform window on the MPS2

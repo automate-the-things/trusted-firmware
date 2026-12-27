@@ -34,6 +34,10 @@
 #include "boot_image.h"
 #include "l0_gate.h"
 #include "tfw/boot.h"
+#if TFW_L0_FUSE_FLOOR /* test_boot_hal_esp32_fuse: the fuse floor over the eFuse simulation */
+#include "efuse_sim.h"
+#include "l0_floor.h"
+#endif
 
 /* ---- the stand-ins ---------------------------------------------------- */
 
@@ -294,6 +298,9 @@ void setUp(void)
     loaded_index = -1;
     loads = resets = calls = reset_call = load_call = 0;
     entries = 0;
+#if TFW_L0_FUSE_FLOOR
+    efuse_sim_reset();
+#endif
 }
 
 void tearDown(void)
@@ -744,6 +751,206 @@ static void test_auth_clear_erases_the_sector_once_and_only_when_written(void)
     TEST_ASSERT_EQUAL_INT(0, erases);
 }
 
+/* The real layer 0 floor store (row #618 slice 2): two copies in the
+ * `tfw_floor` partition, copy A at its offset 0 and copy B one
+ * TFW_BOOT_FLOOR_COPY_SPAN on. Other tests use boot_hal_mock.c's stand-ins. */
+#define FLOOR_OFF  0x18000u
+#define FLOOR_SPAN TFW_BOOT_FLOOR_COPY_SPAN
+
+static void test_floor_read_takes_copy_a_at_0_and_copy_b_one_span_on(void)
+{
+    uint8_t a[TFW_L0_FLOOR_LEN + 1u];
+    uint8_t b[TFW_L0_FLOOR_LEN + 1u];
+    uint32_t i;
+
+    add_partition("tfw_plat", PLAT_OFF, 0x2000u);
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+    for (i = 0; i < TFW_L0_FLOOR_LEN; i++) {
+        flash.bytes[FLOOR_OFF + i]              = (uint8_t)(0x10u + i);
+        flash.bytes[FLOOR_OFF + FLOOR_SPAN + i] = (uint8_t)(0xA0u + i);
+    }
+    a[TFW_L0_FLOOR_LEN] = 0x77u;
+    b[TFW_L0_FLOOR_LEN] = 0x77u;
+    encrypted = true;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_read(a, b));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&flash.bytes[FLOOR_OFF], a, TFW_L0_FLOOR_LEN);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(&flash.bytes[FLOOR_OFF + FLOOR_SPAN], b, TFW_L0_FLOOR_LEN);
+    TEST_ASSERT_EQUAL_HEX8(0x77u, a[TFW_L0_FLOOR_LEN]);  /* no more than a record */
+    TEST_ASSERT_EQUAL_HEX8(0x77u, b[TFW_L0_FLOOR_LEN]);
+    TEST_ASSERT_EQUAL_INT(0, reads_decrypt);              /* plain, as tfw_auth */
+}
+
+static void test_floor_write_of_copy_b_lands_one_span_on_and_keeps_copy_a(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {1, 2, 3, 4, 5, 6, 7};
+    uint8_t              copy_a[FLOOR_SPAN];
+    uint32_t             b_off = FLOOR_OFF + FLOOR_SPAN;
+
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);                     /* both copies written */
+    memcpy(copy_a, &flash.bytes[FLOOR_OFF], sizeof copy_a);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_write(1u, rec));
+    TEST_ASSERT_EQUAL_INT(1, erases);
+    TEST_ASSERT_EQUAL_UINT(b_off / SECTOR, erased_sector);
+    TEST_ASSERT_EQUAL_INT(1, writes);
+    TEST_ASSERT_EQUAL_UINT(b_off, written_at);
+    TEST_ASSERT_FALSE(written_encrypted);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(rec, &flash.bytes[b_off], TFW_L0_FLOOR_LEN);
+    TEST_ASSERT_EQUAL_HEX8(0xFFu, flash.bytes[b_off + TFW_L0_FLOOR_LEN]);  /* erased tail */
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(copy_a, &flash.bytes[FLOOR_OFF], sizeof copy_a);
+}
+
+static void test_floor_write_of_copy_a_lands_at_0_and_keeps_copy_b(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {9, 8, 7, 6, 5, 4, 3};
+    uint8_t              copy_b[FLOOR_SPAN];
+
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+    memcpy(copy_b, &flash.bytes[FLOOR_OFF + FLOOR_SPAN], sizeof copy_b);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_write(0u, rec));
+    TEST_ASSERT_EQUAL_UINT(FLOOR_OFF / SECTOR, erased_sector);
+    TEST_ASSERT_EQUAL_UINT(FLOOR_OFF, written_at);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(rec, &flash.bytes[FLOOR_OFF], TFW_L0_FLOOR_LEN);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(copy_b, &flash.bytes[FLOOR_OFF + FLOOR_SPAN], sizeof copy_b);
+}
+
+static void test_floor_write_of_a_third_copy_is_refused(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {0};
+
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+    TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_l0_floor_write(2u, rec));
+    TEST_ASSERT_EQUAL_INT(0, erases);
+    TEST_ASSERT_EQUAL_INT(0, writes);
+}
+
+/* A flash read that fails is TFW_ERR_INTERNAL, never a floor: the copy it
+ * failed on is left as the caller had it, so no zero floor can come back. */
+static void test_a_failed_floor_read_is_internal(void)
+{
+    uint8_t a[TFW_L0_FLOOR_LEN];
+    uint8_t b[TFW_L0_FLOOR_LEN];
+    uint8_t want[TFW_L0_FLOOR_LEN];
+    int     at;
+
+    memset(want, 0x5Au, sizeof want);
+    for (at = 1; at <= 2; at++) {                         /* copy a, then copy b */
+        setUp();
+        add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+        memset(&flash.bytes[FLOOR_OFF], 0x00u, TFW_L0_FLOOR_LEN);
+        memset(&flash.bytes[FLOOR_OFF + FLOOR_SPAN], 0x00u, TFW_L0_FLOOR_LEN);
+        memset(a, 0x5Au, sizeof a);
+        memset(b, 0x5Au, sizeof b);
+        read_fail_at = at;
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_l0_floor_read(a, b));
+        TEST_ASSERT_EQUAL_INT(at, reads);                 /* stops at the failure */
+        if (at == 1) {
+            TEST_ASSERT_EQUAL_HEX8_ARRAY(want, a, sizeof a);
+        }
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(want, b, sizeof b);
+    }
+}
+
+/* An erase that fails is TFW_ERR_INTERNAL, writes nothing and leaves both
+ * copies as they were. */
+static void test_a_failed_floor_erase_is_internal(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {1, 2, 3, 4, 5, 6, 7};
+    static uint8_t       before[2u * FLOOR_SPAN];
+    uint8_t              copy;
+
+    for (copy = 0u; copy <= 1u; copy++) {
+        setUp();
+        add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+        fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+        memcpy(before, &flash.bytes[FLOOR_OFF], sizeof before);
+        erase_fails = true;
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_l0_floor_write(copy, rec));
+        TEST_ASSERT_EQUAL_INT(1, erases);
+        TEST_ASSERT_EQUAL_INT(0, writes);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(before, &flash.bytes[FLOOR_OFF], sizeof before);
+    }
+}
+
+/* A write that fails is TFW_ERR_INTERNAL and leaves the other copy as it was. */
+static void test_a_failed_floor_write_is_internal(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {1, 2, 3, 4, 5, 6, 7};
+    uint8_t              other[FLOOR_SPAN];
+    uint8_t              copy;
+    uint32_t             other_off;
+
+    for (copy = 0u; copy <= 1u; copy++) {
+        setUp();
+        add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+        fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+        other_off = FLOOR_OFF + (copy == 0u ? FLOOR_SPAN : 0u);
+        memcpy(other, &flash.bytes[other_off], sizeof other);
+        write_fails = true;
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_l0_floor_write(copy, rec));
+        TEST_ASSERT_EQUAL_INT(1, erases);
+        TEST_ASSERT_EQUAL_INT(1, writes);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY(other, &flash.bytes[other_off], sizeof other);
+    }
+}
+
+/* Every floor partition the store cannot use fails closed: TFW_ERR_CRC,
+ * which l0_floor_store.c reads as "no record", never as floor 0; the
+ * caller's buffers are untouched and nothing is erased or written. */
+static void assert_floor_fails_closed(void)
+{
+    static const uint8_t rec[TFW_L0_FLOOR_LEN] = {1, 2, 3, 4, 5, 6, 7};
+    uint8_t              a[TFW_L0_FLOOR_LEN];
+    uint8_t              b[TFW_L0_FLOOR_LEN];
+    uint8_t              want[TFW_L0_FLOOR_LEN];
+
+    memset(a, 0x5Au, sizeof a);
+    memset(b, 0x5Au, sizeof b);
+    memset(want, 0x5Au, sizeof want);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, tfw_l0_floor_read(a, b));
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, a, sizeof a);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(want, b, sizeof b);
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, tfw_l0_floor_write(0u, rec));
+    TEST_ASSERT_EQUAL(TFW_ERR_CRC, tfw_l0_floor_write(1u, rec));
+    TEST_ASSERT_EQUAL_INT(0, erases);
+    TEST_ASSERT_EQUAL_INT(0, writes);
+}
+
+static void test_floor_without_the_partition_fails_closed(void)
+{
+    add_partition("tfw_plat", PLAT_OFF, 0x2000u);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);                     /* bytes, no entry */
+    assert_floor_fails_closed();
+}
+
+static void test_floor_partition_smaller_than_two_copies_fails_closed(void)
+{
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN - 1u);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+    assert_floor_fails_closed();
+    setUp();
+    add_partition("tfw_floor", FLOOR_OFF, FLOOR_SPAN);
+    assert_floor_fails_closed();
+}
+
+static void test_floor_partition_off_a_sector_boundary_fails_closed(void)
+{
+    add_partition("tfw_floor", FLOOR_OFF + 0x100u, 2u * FLOOR_SPAN);
+    assert_floor_fails_closed();
+}
+
+static void test_a_near_match_label_is_not_the_floor_partition(void)
+{
+    add_partition("tfw_floo", FLOOR_OFF, 2u * FLOOR_SPAN);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+    assert_floor_fails_closed();
+    setUp();
+    add_partition("tfw_floor_old", FLOOR_OFF, 2u * FLOOR_SPAN);
+    fill(FLOOR_OFF, 2u * FLOOR_SPAN);
+    assert_floor_fails_closed();
+}
+
 static void test_otadata_write_erases_then_writes_the_entry(void)
 {
     uint8_t entry[33];
@@ -1154,6 +1361,70 @@ static void test_reset_resets(void)
     TEST_ASSERT_EQUAL_INT(0, loads);
 }
 
+#if TFW_L0_FUSE_FLOOR
+/* Layer 0's fuse floor (tfw_l0_fuse_floor_read, unchanged) over the host
+ * eFuse simulation tier (test/mock/esp32/efuse_sim.c, #618 slice 11, owner
+ * ruling 1881): no fuse on any board is burned to prove it. */
+static void test_the_fuse_floor_is_the_simulated_secure_version(void)
+{
+    uint32_t fuse = 99u;
+
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_fuse_floor_read(&fuse));
+    TEST_ASSERT_EQUAL_UINT32(0u, fuse);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_update_secure_version(3u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_fuse_floor_read(&fuse));
+    TEST_ASSERT_EQUAL_UINT32(3u, fuse);
+}
+
+static void test_the_fuse_floor_advances_and_never_goes_back(void)
+{
+    uint32_t floor = 0, fuse = 0;
+
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN); /* erased: soft floor 0 */
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_update_secure_version(4u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
+    TEST_ASSERT_EQUAL_UINT32(4u, floor);
+    TEST_ASSERT_NOT_EQUAL(TFW_OK, tfw_l0_floor_check(3u, floor));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_check(4u, floor));
+    /* A lower secure version burns nothing: the floor stays. */
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_update_secure_version(2u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
+    TEST_ASSERT_EQUAL_UINT32(4u, floor);
+    /* The fuse advances one bit more: so does the floor. */
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_update_secure_version(5u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
+    TEST_ASSERT_EQUAL_UINT32(5u, floor);
+    /* A confirmed release raises the software record; layer 0 burns no fuse. */
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_commit(1, 6u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
+    TEST_ASSERT_EQUAL_UINT32(6u, floor);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_fuse_floor_read(&fuse));
+    TEST_ASSERT_EQUAL_UINT32(5u, fuse);
+    /* Erasing the record does not take it below the fuse: the fuses outlive the flash. */
+    memset(&flash.bytes[FLOOR_OFF], 0xFF, 2u * FLOOR_SPAN);
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
+    TEST_ASSERT_EQUAL_UINT32(5u, floor);
+}
+
+static void test_a_refused_fuse_burn_leaves_the_floor(void)
+{
+    uint32_t floor = 0;
+
+    add_partition("tfw_floor", FLOOR_OFF, 2u * FLOOR_SPAN);
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_update_secure_version(2u));
+    TEST_ASSERT_EQUAL_INT(ESP_OK, efuse_sim_write_disable(EFUSE_SIM_WR_DIS_SECURE_VERSION));
+    TEST_ASSERT_EQUAL_INT(ESP_ERR_EFUSE, esp_efuse_update_secure_version(3u));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
+    TEST_ASSERT_EQUAL_UINT32(2u, floor);
+    /* A fresh part burned to the field's top: one more is refused. */
+    efuse_sim_reset();
+    TEST_ASSERT_EQUAL_INT(ESP_OK, esp_efuse_update_secure_version(EFUSE_SIM_SECURE_VERSION_BITS));
+    TEST_ASSERT_EQUAL_INT(ESP_ERR_EFUSE_CNT_IS_FULL, esp_efuse_write_field_cnt(ESP_EFUSE_SECURE_VERSION, 1));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_l0_floor_now(&floor));
+    TEST_ASSERT_EQUAL_UINT32(EFUSE_SIM_SECURE_VERSION_BITS, floor);
+}
+#endif
+
 int main(void)
 {
     UNITY_BEGIN();
@@ -1193,6 +1464,17 @@ int main(void)
     RUN_TEST(test_confirm_read_takes_its_record_after_the_activate_one);
     RUN_TEST(test_confirm_read_without_the_partition_is_unconfirmed);
     RUN_TEST(test_auth_clear_erases_the_sector_once_and_only_when_written);
+    RUN_TEST(test_floor_read_takes_copy_a_at_0_and_copy_b_one_span_on);
+    RUN_TEST(test_floor_write_of_copy_b_lands_one_span_on_and_keeps_copy_a);
+    RUN_TEST(test_floor_write_of_copy_a_lands_at_0_and_keeps_copy_b);
+    RUN_TEST(test_floor_write_of_a_third_copy_is_refused);
+    RUN_TEST(test_a_failed_floor_read_is_internal);
+    RUN_TEST(test_a_failed_floor_erase_is_internal);
+    RUN_TEST(test_a_failed_floor_write_is_internal);
+    RUN_TEST(test_floor_without_the_partition_fails_closed);
+    RUN_TEST(test_floor_partition_smaller_than_two_copies_fails_closed);
+    RUN_TEST(test_floor_partition_off_a_sector_boundary_fails_closed);
+    RUN_TEST(test_a_near_match_label_is_not_the_floor_partition);
     RUN_TEST(test_otadata_write_erases_then_writes_the_entry);
     RUN_TEST(test_otadata_write_off_a_sector_or_past_an_entry_is_refused);
     RUN_TEST(test_seeded_random_partition_tables_match_a_reference_walk);
@@ -1212,5 +1494,10 @@ int main(void)
     RUN_TEST(test_jump_with_no_selectable_image_only_resets);
     RUN_TEST(test_jump_with_no_partition_table_only_resets);
     RUN_TEST(test_reset_resets);
+#if TFW_L0_FUSE_FLOOR
+    RUN_TEST(test_the_fuse_floor_is_the_simulated_secure_version);
+    RUN_TEST(test_the_fuse_floor_advances_and_never_goes_back);
+    RUN_TEST(test_a_refused_fuse_burn_leaves_the_floor);
+#endif
     return UNITY_END();
 }

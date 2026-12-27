@@ -51,9 +51,9 @@ OPTEE_IMAGE_CACHE_FROM = $(call cache_from,$(OPTEE_IMAGE) $(OPTEE_IMAGE_TRUSTED)
 IMAGE_PULL        ?= 0
 IMAGE_PUSH        ?= 0
 
-# The integration image bakes the source in, so it is tagged by its whole build context: the commit's tree, on a dirty checkout the diff and every untracked file .gitignore keeps, and the one build arg the tree does not hold, GO_BUILD_PROXY (the pins are in scripts/tool-pins.sh).
+# The integration image bakes the source in, so it is tagged by its whole build context: the commit's tree, on a dirty checkout the diff and every untracked file .gitignore keeps (the pins are in scripts/tool-pins.sh; the module proxy reaches the build as a secret and changes no layer).
 IT_TAG             = $(eval IT_TAG := $(shell { git rev-parse 'HEAD^{tree}'; \
-                       echo '$(GO_BUILD_PROXY)'; git diff HEAD --binary; \
+                       git diff HEAD --binary; \
                        git ls-files -z --others --exclude-standard | xargs -0r sha256sum; } | \
                        sha256sum | cut -c1-16))$(IT_TAG)
 IT_IMAGE          ?= trusted-firmware-ci-it:$(IT_TAG)
@@ -65,12 +65,20 @@ IT_CMD            ?= make integration-test-host
 MODULE_ENV_FILE   ?=
 
 # The pins, from the one pin file: from cannot read a file, so they go in as build args.
+# The module proxy chain, GO_BUILD_PROXY from the environment or the make
+# command line (empty when unset), goes in as the goproxy BuildKit secret,
+# never a build arg: BuildKit records a build arg in the history of every RUN
+# in its scope. Each build writes it to a private temporary file that the EXIT
+# trap deletes.
 pin = $(shell . scripts/tool-pins.sh && echo "$$$(1)")
-DOCKER_BUILD = DOCKER_BUILDKIT=1 $(DOCKER) build -f $(DEVCONTAINER)/Dockerfile \
+DOCKER_BUILD = goproxy_secret=$$(mktemp) || exit 1; \
+               trap 'rm -f -- "$$goproxy_secret"' EXIT; \
+               printf '%s' "$${GO_BUILD_PROXY:-}" > "$$goproxy_secret"; \
+               DOCKER_BUILDKIT=1 $(DOCKER) build -f $(DEVCONTAINER)/Dockerfile \
                --build-arg GO_IMAGE=$(call pin,GO_IMAGE) \
                --build-arg BASE_IMAGE=$(call pin,BASE_IMAGE) \
                --build-arg BASE_DIGEST=$(call pin,BASE_DIGEST) \
-               $(if $(GO_BUILD_PROXY),--build-arg "GO_BUILD_PROXY=$(GO_BUILD_PROXY)") \
+               --secret id=goproxy$(comma)src="$$goproxy_secret" \
                $(if $(MODULE_ENV_FILE),--secret id=gomodauth$(comma)src=$(MODULE_ENV_FILE))
 comma := ,
 
@@ -104,6 +112,10 @@ toolchain-hash:
 ## esp32-hash: print the hash of the esp32 image's inputs, its tag
 esp32-hash:
 	@echo $(ESP32_TAG)
+
+## optee-hash: print the hash of the optee image's inputs, its tag
+optee-hash:
+	@echo $(OPTEE_IMAGE_TAG)
 
 ## docker-build: build the toolchain, integration and esp32 images
 docker-build: docker-build-it docker-build-toolchain docker-build-esp32
@@ -169,4 +181,4 @@ docker-ci:
 docker-firmware:
 	@$(DOCKER) run --rm $(DOCKER_USER) $(DOCKER_ENV) -v "$(CURDIR)":/src $(TOOLCHAIN_IMAGE) make firmware BOARD=$(BOARD)
 
-.PHONY: optee-image docker-image-optee docker-build-optee toolchain-image esp32-image it-image toolchain-hash esp32-hash docker-build docker-images docker-image-toolchain docker-image-esp32 docker-build-toolchain docker-build-esp32 docker-build-it docker-run docker-ci docker-firmware
+.PHONY: optee-image docker-image-optee docker-build-optee toolchain-image esp32-image it-image toolchain-hash esp32-hash optee-hash docker-build docker-images docker-image-toolchain docker-image-esp32 docker-build-toolchain docker-build-esp32 docker-build-it docker-run docker-ci docker-firmware

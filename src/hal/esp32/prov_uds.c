@@ -6,7 +6,7 @@
  * block the bootloader's layer 0 (boot/hal/esp32/boot_l0.c) and the app's
  * DeviceID (crypto_hmac_p256.c) both find by that purpose. Linked only into
  * a PROVISION=1 image of the tier (mk/arch/esp32.mk ARCH_PROV_SRCS_hmac-p256).
- * docs/multi-arch/esp32-p4-design.md section 2.4.
+ * docs/esp32-p4/architecture.md section 2.4.
  *
  * THE NOISE SOURCE IS OFF WHEN THE APP RUNS. ESP-IDF v5.5.5's second-stage
  * bootloader calls bootloader_random_disable() unconditionally before it

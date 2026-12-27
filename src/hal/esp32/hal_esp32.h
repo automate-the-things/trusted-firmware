@@ -64,5 +64,6 @@ void tfw_esp_gpio_release(int gpio);
 #define TFW_ESP_PART_PLATFORM "tfw_plat"     /* the platform block (TFW_BOOT_EE_*) */
 #define TFW_ESP_PART_IDENTITY "tfw_id"       /* reserved, not read: the DeviceID is derived (crypto_hmac_p256.c) */
 #define TFW_ESP_PART_AUTH     "tfw_auth"     /* OTA_ACTIVATE's authorization (TFW_BOOT_AUTH_*) */
+#define TFW_ESP_PART_FLOOR    "tfw_floor"    /* layer 0's anti-rollback floor, two copies (TFW_BOOT_FLOOR_COPY_SPAN) */
 
 #endif /* TFW_HAL_ESP32_H */

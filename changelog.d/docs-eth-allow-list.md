@@ -1,0 +1,1 @@
+- docs: the Ethernet allow-list pages state the list `tfw_link_eth_allows` has (CAPS, APP_INFO, ATTEST, ATTEST_CERT, ATTEST_CSR and the staging ids 0x68–0x6B), widened by the OTA ADR's decision 8 (owner answer 8), with item 48 keeping the rest off.

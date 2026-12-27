@@ -1,0 +1,25 @@
+$ tfwctl caps
+protocol    2.0
+firmware    1.2.3
+board id    0x01 (atmega328p)
+pins        20
+sched slots 4
+max payload 64
+root of trust software
+features    gpio sched analog pwm tone pulse eeprom i2c spi onewire attest deadman provision attest-cert auth attest-csr
+algorithms  ecdsa-p256-sha256
+$ tfwctl -json caps
+{
+  "ProtoMajor": 2,
+  "ProtoMinor": 0,
+  "FirmwareMajor": 1,
+  "FirmwareMinor": 2,
+  "FirmwarePatch": 3,
+  "BoardID": 1,
+  "PinCount": 20,
+  "SchedSlots": 4,
+  "MaxPayload": 64,
+  "CryptoTier": 1,
+  "Features": 4294967295,
+  "Algorithms": 1
+}

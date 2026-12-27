@@ -1,6 +1,6 @@
 # AVR Device Backend — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-10-20
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## Transports
@@ -46,9 +46,9 @@ err := goxkms.AutoInitialize(&goxkms.AutoConfig{
 })
 ```
 
-The `init` panics if the name `tfw` is already registered. `RegisterAVRBackend`
-is exported, but `init` has already called it; a second call returns an error
-satisfying `errors.Is(err, types.ErrBackendTypeRegistered)`. A value of the wrong
+The `init` registers both `tfw` and `avr` and panics if either name is already
+registered. `RegisterAVRBackend` and `RegisterAVRLegacyBackend` are exported, but
+`init` has already called them; a second call returns an error satisfying `errors.Is(err, types.ErrBackendTypeRegistered)`. A value of the wrong
 type under either key fails with `ErrInvalidFactoryConfig`, and a missing device
 with `ErrNilDevice`.
 
@@ -62,7 +62,7 @@ import (
     "github.com/jeremyhahn/go-xkms/pkg/types"
 )
 
-port, err := serialport.Open("/dev/ttyUSB0", 115200)   // the caller's link
+port, err := serialport.Open("<port>", 115200)   // the caller's link
 if err != nil {
     return err
 }
@@ -100,7 +100,28 @@ att.Claims.Other[256]     // the ueid, as the raw CBOR the device encoded
 att.Claims.Other[273]     // the measurement (application evidence, else the firmware's), likewise
 att.AttestLevel           // from the device's crypto tier
 att.Anchored              // false means no roots were configured -- not that anchoring failed
+att.SecurityEvents        // the security-event record, checked against the claims set's digest; nil on version 1
 ```
+
+`Attestation.SecurityEvents` (`*avr.SecurityEventRecord`: `Entries`, `Count`,
+`Dropped`, `ClaimsSet`, `Digest`) is read only when the verified claims set
+carries `submods` with the record's Detached Submodule Digest (`"a6"`, #283);
+a version-1 claims set sends no `HSM_RECORD_READ` and leaves it nil. A backend
+whose device is reached over the Ethernet link sets
+`AttestationConfig.NetworkLink` (`network_link`): that link's allow-list
+(`src/proto/link_eth.h`, SPEC ethernet-transport) keeps `HSM_RECORD_READ`
+serial-only, so `AttestKey` cannot deliver the record a version-2 claims set
+describes there and refuses it with `ErrSecurityEventsUnavailable`. A caller
+that wants the certificate alone, an enrolment, sets
+`AttestationConfig.CertificateOnly` (`certificate_only`): `AttestKey` then
+reads no record on any link, verifies the version-2 claims set whole, digest
+claim included, and leaves `SecurityEvents` nil; the record is read over
+serial (`tfwctl hsm-records`). The record
+is read under the same hold of the wire as the certificate, and its Claims-Set
+(go-xkms `securityevent.Encode`) must digest to the claim, compared in constant
+time. On a mismatch, or replies that disagree on `Count` or `Dropped`,
+`AttestKey` takes the certificate and the record once more and then refuses
+with `ErrSecurityEventMismatch`.
 
 Anchoring is configured, not passed per call:
 
@@ -134,9 +155,13 @@ other than SHA-256 or a digest that is not 32 bytes returns
 `ErrSigningUnsupported` before the device is asked; any other digest returns
 `ErrPossessionMismatch`. `PossessionSigner` returns `ErrInvalidAttestation` for
 a nil `att` or one without a certificate, a key that is not P-256, or a nonce
-that is not `tfw.AliasNonceLen` bytes; a well-formed attestation this backend
-did not produce is accepted there and fails at `Sign` with
-`ErrPossessionMismatch`.
+that is not `tfw.AliasNonceLen` bytes, and `ErrUnsupportedByDevice` for a device
+whose CAPS lists no `ATTEST_CSR`. An attestation this backend did not produce
+fails in one of three ways: `PossessionSigner` returns `ErrInvalidAttestation`
+when the alias certificate's issuer is not in its chain; `Sign` returns
+`ErrInvalidArgument` when its nonce is not the device's latest, because the
+device refuses `ATTEST_CSR` with `TFW_ERR_BAD_ARGC` (`src/caps/alias.c`,
+`tfw_alias_measurement_for`); otherwise `Sign` returns `ErrPossessionMismatch`.
 
 ### Through package `xkms`
 
@@ -155,6 +180,10 @@ if errors.Is(err, xkms.ErrAVRNoDeviceKey) {
 }
 ```
 
+Each `avr.<Name>` is `xkms.AVR<Name>` and each `avr.Err<Name>` is
+`xkms.ErrAVR<Name>`; `NewAVRBackend` and `DefaultAVRConfig` are `avr.NewBackend`
+and `avr.DefaultConfig`. Two errors are not re-exported and need an import of
+`xkms/avr`: `avr.ErrDeviceIDKeyMismatch` and `avr.ErrSecurityEventsUnavailable`.
 The device comes from `trusted-firmware/sdk/go` directly, which this module does
 not re-export.
 
@@ -165,7 +194,71 @@ than the SDK's own 10-second default.
 ## Backend type
 
 The backend's type, and its keys' store type, is `"tfw"` (`avr.BackendType`,
-re-exported as `xkms.AVRBackendType`). go-xkms's own `types.BackendTypeAVR`
-(`"avr"`) names its built-in backend, not this one, until go-xkms#1439 step 3; a
-Key ID beginning `avr:` does not resolve to this backend, and a Key ID reads
-`tfw:...`.
+re-exported as `xkms.AVRBackendType`), the name this adapter registers with
+go-xkms. go-xkms has no type of its own for this device: consumers name
+the registered `tfw`, and a Key ID reads `tfw:...`. The adapter also registers
+`"avr"` (`avr.LegacyBackendType`, `xkms.AVRLegacyBackendType`, built by
+`avr.NewLegacyKeyProvider`), so a configuration naming `BackendConfigs["avr"]`
+and a stored Key ID beginning `avr:` still resolve: that backend reports `avr` as
+its type and its key's store type.
+
+## Other exported names of `xkms/avr`
+
+| Name | What it is |
+|---|---|
+| `Algorithm` | a signature algorithm name (string) |
+| `AlgorithmECDSAP256SHA256`, `AlgorithmEd25519`, `AlgorithmHMACSHA256` | `"ecdsa-p256-sha256"`, `"ed25519"`, `"hmac-sha256"` |
+| `Algorithms` | the device's CAPS algorithm bitmap |
+| `Algorithms.Can(alg)` | whether the device can perform `alg` |
+| `Algorithms.Named()`, `Algorithms.Unnamed()` | the algorithms this host names, in a stable order; the bits it does not |
+| `Algorithms.Empty()`, `Algorithms.Set()`, `Algorithms.String()` | no algorithm claimed (firmware before the bitmap); the raw bitmap; the SDK's rendering |
+| `FormatDICE` | the attestation format `AttestKey` produces |
+| `DefaultRequestTimeout` | 30 s, the bound on one command |
+| `Config.Validate()` | checks a configuration and fills in its defaults |
+| `Backend.Type()` | the name the backend was constructed under, `tfw` or `avr` |
+| `Backend.Capabilities()` | go-xkms capabilities, from what the device reported |
+| `Backend.Caps()` | the device's CAPS reply, read at construction |
+| `Backend.Identity(ctx)` | the element's serial, revision and zone locks, as an `*Identity` |
+| `Backend.Health(ctx)` | the device's uptime, free RAM and reset cause, as a `*Health` |
+| `Backend.ListKeys(ctx)` | the one key the device holds, or none without a crypto provider |
+| `Backend.GenerateKey`, `DeleteKey`, `RotateKey`, `Decrypter` | refused: `ErrGenerationUnsupported`, `ErrDeletionUnsupported`, `ErrRotationUnsupported`, `ErrDecryptionUnsupported` |
+| `Identity` | `Serial`, `SerialBytes`, `Revision`, `ConfigLocked`, `DataLocked` |
+| `Identity.Provisioned()`, `Identity.String()` | both zones locked; a log line |
+| `Health` | `Uptime`, `FreeRAM`, `ResetCause` |
+| `DeviceKey.Public()`, `Slot()`, `CN()`, `Equal(other)` | the identity public key, its element slot, its common name; same slot and point |
+
+| Error | Text |
+|---|---|
+| `ErrNilConfig` | `avr backend: nil configuration` |
+| `ErrMissingKeyCN` | `avr backend: key common name is required` |
+| `ErrInvalidSlot` | `avr backend: invalid element slot` |
+| `ErrBackendClosed` | `avr backend: closed` |
+| `ErrInvalidKeyAttributes` | `avr backend: invalid key attributes` |
+| `ErrUnknownKey` | `avr backend: unknown key` |
+| `ErrInvalidNonce` | `avr backend: attestation nonce is not the enrolment width` |
+| `ErrTrustStoreInit` | `avr backend: trust store initialization failed` |
+| `ErrDeviceIDKeyMismatch` | `avr backend: the alias certificate does not carry the provisioned DeviceID key` |
+| `ErrDecryptionUnsupported` | `avr backend: decryption not supported` |
+| `ErrGenerationUnsupported` | `avr backend: key generation is a provisioning operation` |
+| `ErrDeletionUnsupported` | `avr backend: the element's key cannot be deleted` |
+| `ErrRotationUnsupported` | `avr backend: key rotation not supported` |
+| `ErrMalformedCertificate` | `avr backend: device returned an unparseable certificate` |
+| `ErrProtocolVersion` | `avr backend: device speaks an unsupported protocol version` |
+| `ErrUnknownCryptoTier` | `avr backend: unrecognised crypto tier` |
+| `ErrNoDeviceKey` | `avr backend: device has no crypto provider` |
+| `ErrInvalidDevicePoint` | `avr backend: device returned an invalid public point` |
+| `ErrDeviceUnreachable` | `avr backend: device did not answer` |
+| `ErrDeviceProtocol` | `avr backend: unreadable reply from device` |
+| `ErrDeviceRefused` | `avr backend: device refused the command` |
+| `ErrCommandUnavailable` | `avr backend: this firmware carries no handler for the command` |
+| `ErrNotProvisioned` | `avr backend: device has no provisioned identity` |
+| `ErrDeviceCrypto` | `avr backend: device crypto provider failed` |
+| `ErrAuthRequired` | `avr backend: command requires an authenticated session` |
+| `ErrDeviceBusy` | `avr backend: device peripheral busy` |
+| `ErrProtectedRegion` | `avr backend: target is platform-reserved on the device` |
+| `ErrDeviceInternal` | `avr backend: device reported an internal error` |
+| `ErrElementUnreachable` | `avr backend: secure element did not answer its bus` |
+| `ErrInvalidArgument` | `avr backend: argument outside the range the wire carries` |
+
+The device's wire status maps onto the device errors in `xkms/avr/device.go`;
+a status with no mapping is `ErrDeviceRefused`.

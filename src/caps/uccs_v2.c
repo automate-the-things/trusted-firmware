@@ -41,7 +41,7 @@ static const uint8_t SUBMOD_A6[2] TFW_PROGMEM = { 'a', '6' };
 #define V2_PROFILE_LEN (3u + 2u + sizeof PROFILE_PREFIX + 1u)
 #define V2_SUBMODS_LEN (3u + 1u + 1u + sizeof SUBMOD_A6 + TFW_HSM_DSD_LEN)
 #define V2_MEAS_LEN    (TFW_UCCS_LEN - (TFW_UCCS_OFF_UEID + TFW_UCCS_UEID_LEN))
-_Static_assert(V2_HEAD_LEN == TFW_UCCS_OFF_UEID + TFW_UCCS_UEID_LEN,
+_Static_assert(V2_HEAD_LEN == TFW_UCCS_V2_OFF_UEID + TFW_UCCS_UEID_LEN,
                "version 2 moved the UEID the possession CSR reads");
 _Static_assert(TFW_UCCS_V2_LEN == V2_HEAD_LEN + V2_PROFILE_LEN + V2_SUBMODS_LEN + V2_MEAS_LEN,
                "the version-2 claims set length and its parts disagree");

@@ -1,0 +1,1 @@
+- The ESP32-C3 bootloader links again after the tfw_floor record (#52): layer 0 is built with `-msave-restore` on the C3 and placed behind ESP-IDF's code in `iram_seg`, so `iram_seg` no longer overflows and ESP-IDF's own calls into `iram_loader_seg` stay out of reach of the compressed-jump truncation (Refs #52, Refs #599).

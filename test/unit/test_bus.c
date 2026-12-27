@@ -19,7 +19,29 @@ static uint8_t     outbuf[TFW_MAX_PAYLOAD];
 static tfw_reader_t r;
 static tfw_writer_t w;
 
-void setUp(void)    { tfw_mock_reset(); }
+/* The bus as test_an_spi_transfer_is_full_duplex sees it: hal_mock.c's weak
+ * tfw_hal_spi_xfer, which drops the bytes written, with every call and the
+ * bytes it clocks out recorded first. */
+static uint8_t spi_calls;
+static uint8_t spi_len;
+static uint8_t spi_wr[8];
+
+tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
+                              uint8_t *rd, uint8_t len)
+{
+    spi_calls++;
+    spi_len = len;
+    memcpy(spi_wr, wr, len < sizeof spi_wr ? len : sizeof spi_wr);
+    return tfw_mock_spi_xfer(cs, wr, rd, len);
+}
+
+void setUp(void)
+{
+    tfw_mock_reset();
+    spi_calls = 0u;
+    spi_len = 0u;
+    memset(spi_wr, 0, sizeof spi_wr);
+}
 void tearDown(void) {}
 
 static tfw_status_t run(uint8_t cmd, const uint8_t *p, uint8_t n)
@@ -148,6 +170,22 @@ static void test_an_spi_transfer_returns_the_bytes_clocked_in(void)
     /* cs on pin 10, two bytes out */
     TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_SPI_XFER, (const uint8_t[]){ 10u, 0xAAu, 0xBBu }, 3u));
     TEST_ASSERT_EQUAL_HEX8_ARRAY(resp, outbuf, 2u);
+}
+
+/* Full duplex: the bytes out and the bytes in share one transfer, on the same
+ * clocks: a single bus call of the write's length that carries the bytes
+ * written and answers the bytes read. */
+static void test_an_spi_transfer_is_full_duplex(void)
+{
+    const uint8_t out[3] = { 0xAAu, 0xBBu, 0xCCu };
+    const uint8_t resp[3] = { 0x12u, 0x34u, 0x56u };
+    tfw_mock_set_bus_response(resp, 3u);
+
+    TEST_ASSERT_EQUAL(TFW_OK, run(TFW_CMD_SPI_XFER, (const uint8_t[]){ 10u, 0xAAu, 0xBBu, 0xCCu }, 4u));
+    TEST_ASSERT_EQUAL_UINT8(1u, spi_calls);
+    TEST_ASSERT_EQUAL_UINT8(3u, spi_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(out, spi_wr, 3u);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(resp, outbuf, 3u);
 }
 
 /* A reserved chip-select -- a TPM's, or the UART's pins -- is refused for the
@@ -319,6 +357,7 @@ int main(void)
     RUN_TEST(test_the_highest_seven_bit_address_reaches_the_bus);
     RUN_TEST(test_a_transfer_of_the_largest_reply_is_accepted_on_every_bus);
     RUN_TEST(test_an_spi_transfer_returns_the_bytes_clocked_in);
+    RUN_TEST(test_an_spi_transfer_is_full_duplex);
     RUN_TEST(test_a_reserved_chip_select_is_refused);
     RUN_TEST(test_a_onewire_reset_reports_presence);
     RUN_TEST(test_a_onewire_sensor_exchange_needs_no_sensor_code_in_firmware);

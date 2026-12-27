@@ -15,6 +15,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -60,7 +61,7 @@ commands
   timer <pin> <0|1> <duration>   drive a pin, the DEVICE reverts it
   timer-cancel <pin> [apply]
   timer-query <pin>
-  ota-stage [--activate[=now]] <image>
+  ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>
                      stage an image file; the DEVICE gates it. --activate
                      sends ota-activate [now] on the same connection: the
                      one way on a board that resets on open (the Mega 2560)
@@ -442,6 +443,8 @@ func run(ctx context.Context, dev *tfw.Device, cmd string, args []string, asJSON
 		})
 
 	case "ota-stage":
+		// --activate needs the row key's signature: without one it sends nothing.
+		const otaStageUsage = "usage: ota-stage [--activate[=now] --sig=<128 hex digits>|--sig-file=<path>] <image>"
 		// --activate sends OTA_ACTIVATE on this same connection after
 		// OTA_END. The session's COMPLETE state is RAM only, and a board that
 		// resets on open (the Mega 2560 over USB serial) loses it before a
@@ -458,12 +461,12 @@ func run(ctx context.Context, dev *tfw.Device, cmd string, args []string, asJSON
 			case "--activate=now":
 				activate, mode = true, tfw.OTAActivateResetNow
 			default:
-				return fmt.Errorf("usage: ota-stage [--activate[=now]] <image>")
+				return errors.New(otaStageUsage)
 			}
 			args = args[1:]
 		}
 		if len(args) != 1 || signed && !activate {
-			return fmt.Errorf("usage: ota-stage [--activate[=now]] <image>")
+			return errors.New(otaStageUsage)
 		}
 		if activate && !signed {
 			return needOTASig("ota-stage --activate")
@@ -472,7 +475,7 @@ func run(ctx context.Context, dev *tfw.Device, cmd string, args []string, asJSON
 		// status, returned as every other verb returns one.
 		image, err := os.ReadFile(args[0])
 		if err != nil {
-			return fmt.Errorf("usage: ota-stage [--activate[=now]] <image>: %w", err)
+			return fmt.Errorf("%s: %w", otaStageUsage, err)
 		}
 		// Upload, not StageImage: an OTA_DATA that fails is asked after
 		// with OTA_STATUS, and the session goes on from the device's count.

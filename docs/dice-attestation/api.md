@@ -1,6 +1,6 @@
 # DICE attestation — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-10-18
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 ## One wire transport
@@ -42,8 +42,8 @@ nonces — a new nonce invalidates in-flight paging of the previous one.
 off  size  field
   0    1   Version     TFW_ATTEST_VERSION = 1
   1   16   Nonce       the verifier's 16-byte challenge, echoed
- 17   16   DeviceID    TFW_ATTEST_ID_LEN; zero until the bootloader handoff lands (architecture.md)
- 33   32   FWHash      SHA-256 of the measured firmware; zero, same reason
+ 17   16   DeviceID    TFW_ATTEST_ID_LEN; the serial tfwprov wrote to the platform block
+ 33   32   FWHash      SHA-256 tfw-boot measured and handed off; zero with no handoff
  65    4   BootCount   little-endian; 0 if the provider has no counter
  69    4   UptimeMs    little-endian; elapsed time since boot, NOT a timestamp
  73    1   AlgID       0x00 none, 0x01 ECDSA-P256-SHA256, 0x02 Ed25519, 0x10 HMAC-SHA256,
@@ -60,8 +60,9 @@ without knowing the device's tier out of band; it is not itself signed.
 `AlgID` also names the root that signed (#130). The
 `0x1_` values are the software DICE root's: `0x10` its HMAC identity, `0x11`
 its P-256 DeviceID, whose `Signature` is the same raw r‖s as `0x01`'s. `0x01`
-comes only from a tier that is not software: the element, or the ESP32-P4's
-eFuse HMAC key. On a `CRYPTO=auto` Mega 2560 an element that answers at init
+comes from every hardware tier (the element, the ESP32-P4's eFuse HMAC key,
+the MCXN947's ELS); `0x11` marks a software-tier signer
+(`src/caps/attest.c`). On a `CRYPTO=auto` Mega 2560 an element that answers at init
 gives `0x01`, and with no element the soft root gives `0x11`. A verifier that
 does not know `0x11` reads it as unrecognised, never as `0x01`. Because `AlgID`
 is outside the signed span, it names the root a verifier then appraises the
@@ -73,9 +74,11 @@ computed outside this code.
 ## `ATTEST_CERT` — 0x63
 
 An alias certificate carrying the same challenge, in the shape TCG DICE
-Attestation Architecture r23 defines. Absent (`TFW_ERR_UNKNOWN_CMD`) on every
-`CRYPTO=soft` and `CRYPTO=none` image, and on `boards/attiny85` and
-`boards/atmega32u4` regardless of tier — see `engineering.md`. A
+Attestation Architecture r23 defines. Absent (`TFW_ERR_UNKNOWN_CMD`) on
+`CRYPTO=soft` and `CRYPTO=none` images built without `TFM_NS=1`, on
+`CRYPTO=optiga` images, and on `boards/attiny85` and `boards/atmega32u4`
+regardless of tier — see `engineering.md`. A `TFM_NS=1` image carries it
+whatever `CRYPTO` is (`mk/firmware.mk`). A
 `CRYPTO=auto` image carries it: with an element present the element's key is
 the subject; with no element the soft fallback certifies its P-256 DeviceID,
 and answers `TFW_ERR_NOT_PROVISIONED` when tfw-boot handed off no DeviceID
@@ -88,13 +91,24 @@ request 2: ATTEST_CERT(page[1])     return a later page
 response:  [page:1][total:2 little-endian][bytes:0..60]
 ```
 
-`total` is 489 with neither INTEGER of the ECDSA signature padded, up to 491
-with both, less when an INTEGER has leading zeros (488 is pinned); one more on
+`total` is 504 with neither INTEGER of the ECDSA signature padded, up to 506
+with both, less when an INTEGER has leading zeros (504 is pinned); one more on
 the software root's certificate. Pages are regenerated per request, never cached — a 328P
 does not have the RAM to hold the certificate whole. A page at or past the
 end is `TFW_ERR_RANGE`.
 
 ### The certificate, `src/caps/alias.c`
+
+This section describes claims-set version 1 (`src/caps/alias_tmpl_v1.c`),
+the default. Version 2 (`alias_tmpl_v2.c`) is linked only when `HSM=1` and an
+alias builder meet, which no shipped image does: `HSM=1` links only with
+`CRYPTO=soft`, which links no alias builder, so a shipped `HSM=1` image has no
+`ATTEST_CERT`. The one build with version 2 is the ATmega2560 measurement
+`MEASURE_SOFT_CSR=1 HSM=1` (`mk/firmware.mk`). `ALIAS_UCCS_V3=1`
+selects version 3 (`alias_tmpl_v3.c`,
+[the claims-layout ADR](../manifest-device-layers/adr-claims-layout.md)); their
+lengths differ: the CSR request information is 365 bytes in version 1, 470 in
+version 2, and computed in version 3 (`TFW_ALIAS_CSR_CRI_LEN`).
 
 | Field | Value |
 |---|---|
@@ -105,14 +119,15 @@ end is `TFW_ERR_RANGE`.
 | validity | `20200101000000Z` .. `99991231235959Z` — RFC 5280 §4.1.2.5's "no well-defined expiration"; carries no information, no board here has a clock |
 | subject | `CN=tfw Alias` |
 | subjectPublicKeyInfo | `id-ecPublicKey` / `prime256v1`; **the DeviceID point: the element's, or the soft root's P-256 one** — there is no separate Alias key (`architecture.md`) |
-| extensions | two: `DiceTcbInfo` (`2.23.133.5.4.1`), non-critical, `flags` only (#130); then `tcg-dice-UCCS-evidence`, **critical** |
+| extensions | two: `DiceTcbInfo` (`2.23.133.5.4.1`), non-critical, `flags` (#130) and `vendorInfo` naming the root type (go-xkms `RootTypeVendorInfo`: hardware for the element tiers, software for the soft root; #48); then `tcg-dice-UCCS-evidence`, **critical** |
 
-`TBSCertificate` is a 249-byte PROGMEM template (`TBS_PREFIX`) with two holes
+`TBSCertificate` is a 264-byte PROGMEM template (`tfw_alias_tmpl_prefix`, `src/caps/alias_tmpl_v1.c`) with two holes
 patched in place (serial number, SPKI) plus the 151-byte claims set appended
-as the tail — `_Static_assert(TBS_PREFIX_LEN == 249)`,
-`_Static_assert(TBS_LEN == 400)`. The software root's TBS swaps the header and
-`DiceTcbInfo` for `SOFT_PREFIX` (whose `flags` set `notSecure`) —
-`_Static_assert(SOFT_TBS_LEN == 401)`.
+as the tail — `_Static_assert(TBS_PREFIX_LEN == 264)`,
+`_Static_assert(TBS_LEN == 415)`. The software root's TBS swaps the header and
+`DiceTcbInfo` for `SOFT_PREFIX` (whose `flags` set `notSecure` and whose
+`vendorInfo` names the software root type) —
+`_Static_assert(SOFT_TBS_LEN == 416)`.
 
 ### The UCCS claims set — `tcg-dice-UCCS-evidence`, OID `2.23.133.5.4.6`
 
@@ -145,6 +160,11 @@ CoSWID (RFC 9393), the smallest tag the spec permits carrying one measurement:
   12: 0 }                         -- tag-version
 ```
 
+The tag-id is uuid5(NAMESPACE_URL,
+`https://github.com/jeremyhahn/trusted-firmware/coswid/firmware`) =
+`bcc71007-1a66-53c1-967e-f0d3d5ede421`, frozen (`TAG_ID`, `src/caps/uccs.c`);
+go-xkms's acme-issuance row consumes this shape.
+
 The hash-entry's 32 bytes are the running application's evidence, what its
 `tfw_app_evidence` hook wrote ([application-sdk/api.md](../application-sdk/api.md)).
 Where the image has no application, the application is not running, or its hook
@@ -161,9 +181,10 @@ requires an evidence CoSWID, and a payload tag would claim this is what was
 
 Proof of possession of the DeviceID key at ACME finalize
 ([adr-possession-at-acme-finalize.md](adr-possession-at-acme-finalize.md)).
-Built only on the ATmega2560's element tier. It needs `ATTEST_CERT`, so
+Built beside the alias certificate (`mk/firmware.mk`): on the AVR boards only
+the ATmega2560's `atecc608a` and `auto` tiers carry it. It needs `ATTEST_CERT`, so
 `boards/attiny85` has no handler; the `boards/atmega32u4` and
-`boards/atmega328p` profiles turn it off by name (#6) — the 328P because it puts the element image over its flash budget;
+`boards/atmega328p` profiles turn it off by name (#6) — the 328P because it put the element image over its former 16 384-byte flash budget, and it stays off under the present 28 672;
 see `engineering.md`. Each answers `TFW_ERR_UNKNOWN_CMD` and reports `CAPS`
 bit 15 clear. On a build that has it, a tier with no asymmetric key answers
 `TFW_ERR_UNSUPPORTED` and an unprovisioned element `TFW_ERR_NOT_PROVISIONED`,
@@ -200,20 +221,20 @@ written.
 
 ### What the device signs, `src/caps/csr.c`
 
-A PKCS#10 `CertificationRequestInfo` (RFC 2986 §4.1), 365 bytes, every one of
+A PKCS#10 `CertificationRequestInfo` (RFC 2986 §4.1), 365 bytes in version 1 (the layout below) and 470 in version 2, every one of
 them fixed except four holes the device fills from its own state:
 
 ```
 off  size  field
   0    9   30 82 01 69  02 01 00  30 00         SEQUENCE, version 0, subject = empty Name
-  9   27   SubjectPublicKeyInfo header          id-ecPublicKey / prime256v1, BIT STRING 00 04  -- from TBS_PREFIX
+  9   27   SubjectPublicKeyInfo header          id-ecPublicKey / prime256v1, BIT STRING 00 04  -- from tfw_alias_tmpl_prefix
  36   64   HOLE: the DeviceID point X‖Y
 100   57   attributes [0]: one extensionRequest (1.2.840.113549.1.9.14) holding
              subjectAltName (2.5.29.17), critical:
                otherName id-on-permanentIdentifier (1.3.6.1.5.5.7.8.3),
                PermanentIdentifier { identifierValue UTF8String (34) }
 157   34   HOLE: the UEID, 17 bytes as 34 lowercase hex digits
-191   23   tcg-dice-UCCS-evidence Extension header, critical                    -- from TBS_PREFIX
+191   23   tcg-dice-UCCS-evidence Extension header, critical                    -- from tfw_alias_tmpl_prefix
 214  151   HOLE: the UCCS claims set above, with b as the nonce
 ```
 
@@ -222,7 +243,7 @@ then the DeviceID, 34 digits, e.g. `01a1b2c3d4e5f60718293a4b5c6d7e8f90` — as
 go-xkms#1441 profiles it. The device hexes the very 17 bytes it places in the
 `ueid` claim, so the name and the evidence cannot disagree.
 
-The two headers marked `TBS_PREFIX` are read from the alias certificate's
+The two headers marked `tfw_alias_tmpl_prefix` are read from the alias certificate's
 template, so the request and the certificate cannot describe the key or the
 evidence differently. The subject is empty, which is why the subjectAltName is
 critical (RFC 5280 §4.2.1.6). `assigner` is omitted from the
@@ -232,13 +253,13 @@ PermanentIdentifier.
 
 This repo does not own certificate profiles. The host knows every hole — `b`
 because it chose it, and the point, the DeviceID and the firmware hash from the
-alias certificate it already verified — so go-xkms reproduces the 365 bytes
+alias certificate it already verified — so go-xkms reproduces the same bytes
 itself (go-xkms#1441), checks the device's signature over SHA-256 of them under
 the DeviceID point, and wraps the `CertificationRequest`:
 
 ```
 CertificationRequest ::= SEQUENCE {
-  certificationRequestInfo  <the 365 bytes>,
+  certificationRequestInfo  <the request information>,
   signatureAlgorithm        ecdsa-with-SHA256 (1.2.840.10045.4.3.2), no parameters,
   signature                 BIT STRING, DER ECDSA-Sig-Value { r, s } from the 64 bytes }
 }
@@ -274,7 +295,7 @@ private key and the SDK holds none.
 
 ```
 off  size  field
-  9    1   CryptoTier     tfw_crypto_tier_t: 0 none, 1 software, 2 secure element, 3 tpm2 (reserved, unimplemented)
+  9    1   CryptoTier     tfw_crypto_tier_t (`include/tfw/types.h`): 0 none, 1 software, 2 secure element, 3 tpm2 (no provider reports it), 4 TrustZone, 5 SoC enclave
  10    4   Features       little-endian bitmap; bit 10 = TFW_FEATURE_ATTEST, bit 13 = TFW_FEATURE_ALIAS_CERT, bit 15 = TFW_FEATURE_ATTEST_CSR
  14    2   Algorithms     little-endian bitmap; bit 0 ECDSA-P256-SHA256, bit 1 Ed25519, bit 2 HMAC-SHA256; absent on firmware built before it existed
 ```

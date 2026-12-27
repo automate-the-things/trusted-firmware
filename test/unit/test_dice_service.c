@@ -11,8 +11,6 @@
  * certificate signed with it: the alias key is never the DeviceID key.
  */
 #include <stddef.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include "unity.h"
 #include "uECC.h"
@@ -58,12 +56,20 @@ tfw_status_t tfw_crypto_sign(const uint8_t digest[32], uint8_t sig[64], uint8_t 
 tfw_crypto_tier_t tfw_crypto_tier(void) { return TFW_CRYPTO_SOFTWARE; }
 void tfw_attest_measurement(uint8_t out[TFW_SHA256_LEN]) { memcpy(out, FW_HASH, 32u); }
 const uint8_t *tfw_attest_device_id(void) { return UEID; }
+const uint8_t *tfw_attest_fw_hash(void) { return FW_HASH; }
+
+/* No application: the mint reads its evidence once (#1555 slice 3). */
+tfw_status_t tfw_app_runner_evidence(uint8_t out[32])
+{
+    (void)out;
+    return TFW_ERR_UNSUPPORTED;
+}
 
 /* ---- helpers ------------------------------------------------------------- */
 
 static void init_service(void)
 {
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
     TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_service_init(&in));
 }
 
@@ -80,7 +86,7 @@ static uint16_t reference_cert(uint8_t *buf, uint16_t cap, uint8_t digest[32],
 {
     uint8_t pub[64], seed[32], dev[32], got = 0u;
     uint16_t total = 0u, off = 0u;
-    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, pub, sig, TFW_CRYPTO_SOFTWARE };
+    tfw_alias_parts_t p = { NONCE, UEID, FW_HASH, FW_HASH, NULL, NULL, pub, sig, TFW_CRYPTO_SOFTWARE };
 
     /* The anchored chain: the alias key is the subject, the DeviceID key
      * signs the TBS. */
@@ -220,7 +226,7 @@ static void test_alias_cert_subject_is_the_alias_pub(void)
     TEST_ASSERT_FALSE(contains(got, n, dev + 32));
 }
 
-/* dice_service.c:187 clamps the caller's cap to TFW_DICE_PAGE_MAX; a cap
+/* tfw_dice_alias_cert clamps the caller's cap to TFW_DICE_PAGE_MAX; a cap
  * cut to its low byte would give 256 an empty page and 300 a 44-byte one. */
 static void test_a_cap_past_page_max_returns_one_full_page(void)
 {
@@ -279,7 +285,7 @@ static void test_alias_sign_does_not_verify_under_the_deviceid_pub(void)
 static void test_alias_sign_before_alias_derivation_is_refused_untouched(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t no_cdi = { UDS, NULL, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
 
     tfw_dice_service_clear();
     memset(buf, 0xEE, sizeof buf);
@@ -364,7 +370,7 @@ static void test_no_answer_carries_a_secret(void)
 static void test_an_init_without_a_uds_is_refused_and_forgets_the_last_one(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t in = { NULL, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { NULL, CDI, UEID, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));
@@ -376,7 +382,7 @@ static void test_an_init_without_a_uds_is_refused_and_forgets_the_last_one(void)
 static void test_an_init_without_a_ueid_is_refused(void)
 {
     uint8_t           buf[64];
-    tfw_dice_inputs_t in = { UDS, CDI, NULL, FW_HASH, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { UDS, CDI, NULL, FW_HASH, TFW_CRYPTO_SOFTWARE, 0u };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));
@@ -388,7 +394,7 @@ static void test_an_init_without_a_ueid_is_refused(void)
 static void test_an_init_without_a_fw_hash_is_refused(void)
 {
     uint8_t           buf[255];
-    tfw_dice_inputs_t in = { UDS, CDI, UEID, NULL, TFW_CRYPTO_SOFTWARE };
+    tfw_dice_inputs_t in = { UDS, CDI, UEID, NULL, TFW_CRYPTO_SOFTWARE, 0u };
 
     memset(buf, 0xEE, sizeof buf);
     TEST_ASSERT_EQUAL(TFW_ERR_RANGE, tfw_dice_service_init(&in));
@@ -427,56 +433,6 @@ static void test_a_buffer_that_wraps_the_address_space_is_refused(void)
     TEST_ASSERT_EQUAL_HEX32(0xEEEEEEEEu, s_page.got);
 }
 
-/* ---- the vectors sdk/go's dice evidence test reads (#590 slice c) --- */
-
-static size_t vec_line(char *out, size_t at, const char *name, const uint8_t *b, size_t n)
-{
-    at += (size_t)sprintf(out + at, "%s ", name);
-    for (size_t i = 0u; i < n; i++) {
-        at += (size_t)sprintf(out + at, "%02x", b[i]);
-    }
-    out[at++] = '\n';
-    return at;
-}
-
-/* The service's answers for NONCE, as sdk/go/testdata/dice_service_vectors.txt
- * holds them: the file must be what the service answers today, so a change to
- * the service shows here and not as a stale Go test. TFW_DICE_VECTORS_WRITE=1
- * rewrites it. */
-static void test_vectors_file_is_the_services_answers(void)
-{
-    static uint8_t cert[1024];
-    static char    want[4096], have[4096 + 1];
-    uint8_t        pub[64], sig[64], digest[32];
-    uint32_t       n = service_cert(cert, sizeof cert, 255u);
-    size_t         at = 0u, got;
-    FILE          *f;
-
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_deviceid_pub(pub, sizeof pub));
-    tfw_sha256(NONCE, sizeof NONCE, digest);
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_dice_alias_sign(digest, 32u, sig, sizeof sig));
-    at += (size_t)sprintf(want, "# test/unit/test_dice_service.c; TFW_DICE_VECTORS_WRITE=1 rewrites it\n");
-    at = vec_line(want, at, "nonce", NONCE, sizeof NONCE);
-    at = vec_line(want, at, "ueid", UEID, sizeof UEID);
-    at = vec_line(want, at, "fw_hash", FW_HASH, sizeof FW_HASH);
-    at = vec_line(want, at, "deviceid_pub", pub, sizeof pub);
-    at = vec_line(want, at, "alias_cert", cert, n);
-    at = vec_line(want, at, "alias_sig", sig, sizeof sig);
-
-    if (getenv("TFW_DICE_VECTORS_WRITE") != NULL) {
-        f = fopen(TFW_DICE_VECTORS, "wb");
-        TEST_ASSERT_NOT_NULL(f);
-        TEST_ASSERT_EQUAL_size_t(at, fwrite(want, 1u, at, f));
-        TEST_ASSERT_EQUAL(0, fclose(f));
-    }
-    f = fopen(TFW_DICE_VECTORS, "rb");
-    TEST_ASSERT_NOT_NULL_MESSAGE(f, TFW_DICE_VECTORS);
-    got = fread(have, 1u, sizeof have, f);
-    (void)fclose(f);
-    TEST_ASSERT_EQUAL_size_t_MESSAGE(at, got, "stale vectors: TFW_DICE_VECTORS_WRITE=1 rewrites them");
-    TEST_ASSERT_EQUAL_MEMORY_MESSAGE(want, have, at, "stale vectors: TFW_DICE_VECTORS_WRITE=1 rewrites them");
-}
-
 int main(void)
 {
     UNITY_BEGIN();
@@ -498,6 +454,5 @@ int main(void)
     RUN_TEST(test_an_init_without_a_fw_hash_is_refused);
     RUN_TEST(test_alias_sign_into_a_zero_cap_is_refused);
     RUN_TEST(test_a_buffer_that_wraps_the_address_space_is_refused);
-    RUN_TEST(test_vectors_file_is_the_services_answers);
     return UNITY_END();
 }

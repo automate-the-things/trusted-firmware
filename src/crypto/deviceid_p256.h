@@ -19,13 +19,16 @@
 #define TFW_DEVICEID_LABEL_LEN 15u
 
 /* Each returns 1, or 0 when micro-ecc refuses: then the output is zeroed and
- * must not be used. The derivation hashes a scalar again only when it is outside
- * [1, n-1] or is 1, n-2 or n-1, so only a failing blinding RNG (uECC_set_rng) makes
- * them refuse, and the next call with a working RNG gives the same key. */
+ * must not be used. The derivation hashes a scalar micro-ecc refuses again, so
+ * only a blinding RNG that keeps failing (uECC_set_rng) makes them refuse. */
 
 /* The scalar d from the seed, big-endian: one uECC_compute_public_key accepts,
  * so in [1, n-1] and neither 1 nor n-1. The caller zeroes it. */
 int tfw_deviceid_p256_scalar(const uint8_t seed[32], uint8_t d[32]);
+
+/* The same scalar by compares and hashes alone, no point multiplication, so
+ * it never refuses: what the sign uses (#55). The caller zeroes it. */
+void tfw_deviceid_p256_reduce(const uint8_t seed[32], uint8_t d[32]);
 
 /* The DeviceID's public point d.G, X || Y big-endian: the wire's PUBKEY. */
 int tfw_deviceid_p256_public(const uint8_t seed[32], uint8_t pub[64]);

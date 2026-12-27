@@ -21,6 +21,9 @@
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_partition.h"
+#include "esp_rom_gpio.h"
+#include "hal/spi_types.h"
+#include "soc/spi_periph.h"
 #include "hal_esp32.h"
 #include "tfw/board.h"
 #include "tfw/config.h"
@@ -123,6 +126,37 @@ int gpio_get_level(gpio_num_t n)
     TEST_ASSERT_EQUAL_INT(TFW_ESP_COPROC_EN_GPIO, n);
     g_get_level_calls++;
     return g_pad_input ? g_pad_ext : 0;
+}
+
+/* ------------------------------------------------- the SPI2 MISO route */
+
+/* The GPIO matrix input signal of SPI2's MISO line, a stand-in index. */
+#define SC_SPIQ_IN 63u
+
+const spi_signal_conn_t spi_periph_signal[SOC_SPI_PERIPH_NUM] = {
+    [SPI2_HOST] = { .spiq_in = SC_SPIQ_IN },
+};
+
+/* The pad the SPI2 MISO signal reads, and whether the bus is up and the MOSI
+ * pad's input buffer on. As spi_bus_initialize() does on the first transfer
+ * (ESP-IDF v5.5.5 spicommon_bus_initialize_io), the bus coming up routes the
+ * signal to the MISO pad and turns the MOSI pad to input and output, so a
+ * route set before it is lost. */
+static int g_miso_from;
+static int g_spi_bus_up;
+static int g_mosi_input;
+static unsigned g_routes;
+
+static void trace(const char *fmt, unsigned v);
+
+void esp_rom_gpio_connect_in_signal(uint32_t gpio_num, uint32_t signal_idx, bool inv)
+{
+    TEST_ASSERT_EQUAL_UINT32(SC_SPIQ_IN, signal_idx);
+    TEST_ASSERT_FALSE(inv);
+    TEST_ASSERT_TRUE(gpio_num == TFW_ESP_SPI_MOSI_GPIO || gpio_num == TFW_ESP_SPI_MISO_GPIO);
+    trace("route:%u ", gpio_num);
+    g_miso_from = (int)gpio_num;
+    g_routes++;
 }
 
 /* --------------------------------------------------------------- the LEDC */
@@ -242,6 +276,18 @@ static int g_i2c_addr;
 static int g_i2c_probe;
 static int g_spi_cs_at_xfer;
 static int g_spi_xfers;
+/* Transfers made with the chip select an output and high. */
+static int g_spi_cs_high_xfers;
+/* The one transfer, counted from 1, that returns TFW_ERR_INTERNAL (0: none);
+ * a byte every read returns instead of what the MISO pad carries (-1: none),
+ * as a loop that does not close; and a mask XORed into the second byte read,
+ * as a bit the loop corrupts. */
+static unsigned g_spi_fail_at;
+static int g_spi_rx_fill;
+static uint8_t g_spi_rx_flip;
+/* What the MISO pad reads with nothing on it, and the route at each transfer. */
+#define SC_MISO_FLOAT 0xffu
+static int g_spi_miso_at_xfer[4];
 /* What the SPI check last passed to spi_init and spi_xfer. */
 static int g_spi_mode, g_spi_clkdiv, g_spi_lsb, g_spi_len;
 static uint8_t g_spi_wr[4];
@@ -440,11 +486,29 @@ tfw_status_t tfw_hal_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
 {
     trace("spi ", 0u);
     (void)cs;
+    if (!g_spi_bus_up) {
+        g_spi_bus_up = 1;
+        g_miso_from = TFW_ESP_SPI_MISO_GPIO;
+        g_mosi_input = 1;
+    }
     g_spi_len = len;
     memcpy(g_spi_wr, wr, len < sizeof g_spi_wr ? len : sizeof g_spi_wr);
-    memset(rd, 0xff, len);
+    /* The MOSI pad reads back what the controller shifts out only while the
+     * MISO signal reads that pad and its input buffer is on. */
+    if (g_miso_from == TFW_ESP_SPI_MOSI_GPIO && g_mosi_input) {
+        memcpy(rd, wr, len);
+    } else {
+        memset(rd, SC_MISO_FLOAT, len);
+    }
+    if (g_spi_rx_fill >= 0) memset(rd, g_spi_rx_fill, len);
+    if (len > 1u) rd[1] ^= g_spi_rx_flip;
     g_spi_cs_at_xfer = g_gpio_mode == TFW_PIN_OUTPUT && g_gpio_level == 1u;
+    if (g_spi_cs_at_xfer) g_spi_cs_high_xfers++;
+    if ((unsigned)g_spi_xfers < sizeof g_spi_miso_at_xfer / sizeof g_spi_miso_at_xfer[0]) {
+        g_spi_miso_at_xfer[g_spi_xfers] = g_miso_from;
+    }
     g_spi_xfers++;
+    if (g_spi_fail_at == (unsigned)g_spi_xfers) return TFW_ERR_INTERNAL;
     return g_spi_st;
 }
 
@@ -501,6 +565,15 @@ void setUp(void)
     g_i2c_probe = 0;
     g_spi_cs_at_xfer = 0;
     g_spi_xfers = 0;
+    g_spi_cs_high_xfers = 0;
+    g_spi_fail_at = 0u;
+    g_spi_rx_fill = -1;
+    g_spi_rx_flip = 0u;
+    memset(g_spi_miso_at_xfer, 0, sizeof g_spi_miso_at_xfer);
+    g_miso_from = TFW_ESP_SPI_MISO_GPIO;
+    g_spi_bus_up = 0;
+    g_mosi_input = 0;
+    g_routes = 0u;
     g_i2c_init_st = g_spi_init_st = g_ow_reset_st = g_ow_read_st = TFW_OK;
     g_pin_refuse = -1;
     g_gpio_mode_refuse = -1;
@@ -581,11 +654,73 @@ static void test_an_i2c_bus_held_low_fails(void)
     TEST_ASSERT_TRUE(verdict_is("hal_bus_i2c", "FAIL"));
 }
 
+/* One transfer brings the bus up, the second is the one checked: both run
+ * with the chip select high. */
 static void test_the_spi_transfer_runs_with_the_chip_select_high_then_released(void)
 {
     tfw_esp_selfcheck();
+    TEST_ASSERT_EQUAL_INT(2, g_spi_xfers);
+    TEST_ASSERT_EQUAL_INT(2, g_spi_cs_high_xfers);
+    TEST_ASSERT_EQUAL_INT(TFW_PIN_INPUT, g_gpio_mode);
+}
+
+/* The MISO signal reads the MOSI pad for the checked transfer only: not for
+ * the one that brings the bus up (whose init would undo the route), and back
+ * on GPIO47 afterwards. */
+static void test_the_spi_check_reads_its_own_bytes_back_through_the_mosi_pad(void)
+{
+    tfw_esp_selfcheck();
+    TEST_ASSERT_TRUE(verdict_is("hal_bus_spi", "PASS"));
+    TEST_ASSERT_EQUAL_INT(TFW_ESP_SPI_MISO_GPIO, g_spi_miso_at_xfer[0]);
+    TEST_ASSERT_EQUAL_INT(TFW_ESP_SPI_MOSI_GPIO, g_spi_miso_at_xfer[1]);
+    TEST_ASSERT_EQUAL_INT(TFW_ESP_SPI_MISO_GPIO, g_miso_from);
+    TEST_ASSERT_EQUAL_UINT(2u, g_routes);
+    TEST_ASSERT_NOT_NULL(strstr(g_trace, "spi_init spi route:46 spi route:47 mode:0 "));
+    TEST_ASSERT_NOT_NULL(strstr(line_of("hal_bus_spi"), "status 0, received (42330 = a5 5a) 42330"));
+}
+
+/* A transfer that completes but reads the idle line: the loop did not close. */
+static void test_an_spi_transfer_that_reads_ff_ff_fails(void)
+{
+    g_spi_rx_fill = 0xff;
+    tfw_esp_selfcheck();
+    TEST_ASSERT_TRUE(verdict_is("hal_bus_spi", "FAIL"));
+    TEST_ASSERT_NOT_NULL(strstr(line_of("hal_bus_spi"), "status 0, received (42330 = a5 5a) 65535"));
+    TEST_ASSERT_EQUAL_INT(TFW_ESP_SPI_MISO_GPIO, g_miso_from);
+    TEST_ASSERT_EQUAL_INT(TFW_PIN_INPUT, g_gpio_mode);
+}
+
+static void test_an_spi_readback_with_one_wrong_byte_fails(void)
+{
+    g_spi_rx_flip = 0x01u;
+    tfw_esp_selfcheck();
+    TEST_ASSERT_TRUE(verdict_is("hal_bus_spi", "FAIL"));
+    TEST_ASSERT_NOT_NULL(strstr(line_of("hal_bus_spi"), "received (42330 = a5 5a) 42331"));
+    TEST_ASSERT_EQUAL_INT(TFW_ESP_SPI_MISO_GPIO, g_miso_from);
+}
+
+/* The bus did not come up: nothing is routed and nothing more transferred. */
+static void test_a_failed_first_spi_transfer_fails_and_routes_nothing(void)
+{
+    g_spi_fail_at = 1u;
+    tfw_esp_selfcheck();
+    TEST_ASSERT_TRUE(verdict_is("hal_bus_spi", "FAIL"));
     TEST_ASSERT_EQUAL_INT(1, g_spi_xfers);
-    TEST_ASSERT_TRUE(g_spi_cs_at_xfer);
+    TEST_ASSERT_EQUAL_UINT(0u, g_routes);
+    TEST_ASSERT_EQUAL_INT(TFW_ESP_SPI_MISO_GPIO, g_miso_from);
+    TEST_ASSERT_EQUAL_INT(TFW_PIN_INPUT, g_gpio_mode);
+}
+
+/* The checked transfer fails, though its bytes came back: the route is
+ * restored all the same. */
+static void test_a_failed_checked_spi_transfer_fails_and_restores_the_route(void)
+{
+    g_spi_fail_at = 2u;
+    tfw_esp_selfcheck();
+    TEST_ASSERT_TRUE(verdict_is("hal_bus_spi", "FAIL"));
+    TEST_ASSERT_EQUAL_INT(2, g_spi_xfers);
+    TEST_ASSERT_EQUAL_UINT(2u, g_routes);
+    TEST_ASSERT_EQUAL_INT(TFW_ESP_SPI_MISO_GPIO, g_miso_from);
     TEST_ASSERT_EQUAL_INT(TFW_PIN_INPUT, g_gpio_mode);
 }
 
@@ -1228,7 +1363,8 @@ static void test_an_unreadable_sector_is_never_written(void)
  * each duty read waits 20 ms after its write;
  * LEDC is stopped, and the tone sounds 20 ms before it stops;
  * the pulse pin is pulled up;
- * SPI is set up before its transfer. */
+ * SPI is set up and brought up by a first transfer, then the MISO signal
+ * reads the MOSI pad for the checked one and goes back to its own pad. */
 static void test_a_good_board_sets_up_settles_and_releases_each_peripheral_in_order(void)
 {
     tfw_esp_selfcheck();
@@ -1238,7 +1374,7 @@ static void test_a_good_board_sets_up_settles_and_releases_each_peripheral_in_or
                              "tone:1000 delay:20000 tone_stop "
                              "mode:2 pulse "
                              "i2c_init i2c "
-                             "mode:1 w1 spi_init spi mode:0 "
+                             "mode:1 w1 spi_init spi route:46 spi route:47 mode:0 "
                              "ow_reset ow_read ",
                              g_trace);
 }
@@ -1268,6 +1404,11 @@ int main(void)
     RUN_TEST(test_an_i2c_bus_held_low_fails);
     RUN_TEST(test_the_spi_transfer_runs_with_the_chip_select_high_then_released);
     RUN_TEST(test_the_spi_check_sends_a5_5a_at_mode_0_1_mhz_msb_first);
+    RUN_TEST(test_the_spi_check_reads_its_own_bytes_back_through_the_mosi_pad);
+    RUN_TEST(test_an_spi_transfer_that_reads_ff_ff_fails);
+    RUN_TEST(test_an_spi_readback_with_one_wrong_byte_fails);
+    RUN_TEST(test_a_failed_first_spi_transfer_fails_and_routes_nothing);
+    RUN_TEST(test_a_failed_checked_spi_transfer_fails_and_restores_the_route);
     RUN_TEST(test_a_failed_spi_transfer_fails_and_still_releases_the_chip_select);
     RUN_TEST(test_a_presence_pulse_on_the_free_pin_fails);
     RUN_TEST(test_a_1wire_line_that_reads_low_fails);

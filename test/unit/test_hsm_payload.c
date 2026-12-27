@@ -160,6 +160,25 @@ static void test_an_unknown_signal_is_refused(void)
     READ(TFW_ERR_UNSUPPORTED, HEAD, 0x81u, 0x81u, RULE(0x20u), TAIL);
 }
 
+/* S4 arrives only by HSM_REPORT, and a reported signal never wipes (R3):
+ * a rule pairing S4 with a wipe is refused, in any policy and position. S4
+ * without a wipe, and every other signal with one, are read. */
+static void test_a_set_pairing_s4_with_a_wipe_is_unsupported(void)
+{
+    READ(TFW_ERR_UNSUPPORTED, HEAD, 0x81u, 0x81u, 0x83u, 0x04u, 0x81u, 0x01u, 0xF5u, TAIL);
+    READ(TFW_ERR_UNSUPPORTED, HEAD, 0x81u, 0x81u, 0x83u, 0x04u, 0x58u, 0x20u, DIGEST, 0xF5u,
+         TAIL);
+    READ(TFW_ERR_UNSUPPORTED, HEAD, 0x82u, 0x81u, RULE(1u), 0x82u, RULE(2u), 0x83u, 0x04u,
+         0x81u, 0x04u, 0xF5u, TAIL);
+    READ(TFW_OK, HEAD, 0x81u, 0x81u, 0x83u, 0x04u, 0x81u, 0x04u, 0xF4u, TAIL);
+    for (uint8_t s = 1u; s <= 6u; s++) {
+        const uint8_t in[] = { HEAD, 0x81u, 0x81u, 0x83u, s, 0x81u, 0x01u, 0xF5u, TAIL };
+
+        TEST_ASSERT_EQUAL(s == TFW_HSM_SIG_IMA_VIOLATION ? TFW_ERR_UNSUPPORTED : TFW_OK,
+                          rd(in, sizeof in));
+    }
+}
+
 static void test_an_unknown_action_is_refused(void)
 {
     READ(TFW_OK, HEAD, 0x81u, 0x81u, 0x83u, 0x01u, 0x81u, 0x06u, 0xF4u, TAIL);
@@ -533,6 +552,11 @@ static void check_set(const tfw_hsm_set_t *s)
     TEST_ASSERT_TRUE(s->n >= 1u && s->n <= TFW_HSM_POLICIES_MAX);
     for (uint8_t i = 0u; i < s->n; i++) {
         TEST_ASSERT_TRUE(s->policy[i].n >= 1u && s->policy[i].n <= TFW_HSM_RULES_MAX);
+        for (uint8_t j = 0u; j < s->policy[i].n; j++) {
+            const tfw_hsm_rule_t *r = &s->policy[i].rule[j];
+
+            TEST_ASSERT_FALSE(r->wipe != 0u && r->signal == TFW_HSM_SIG_IMA_VIOLATION);
+        }
     }
     TEST_ASSERT_TRUE(s->n_expected <= TFW_HSM_EXPECTED_MAX);
     for (uint8_t i = 0u; i < s->n_expected; i++) {
@@ -641,6 +665,7 @@ int main(void)
     RUN_TEST(test_an_unknown_map_key_is_refused);
     RUN_TEST(test_a_version_other_than_1_is_refused);
     RUN_TEST(test_an_unknown_signal_is_refused);
+    RUN_TEST(test_a_set_pairing_s4_with_a_wipe_is_unsupported);
     RUN_TEST(test_an_unknown_action_is_refused);
     RUN_TEST(test_a_rule_not_of_the_cddl_is_refused);
     RUN_TEST(test_a_non_deterministic_encoding_is_refused);

@@ -12,7 +12,8 @@
  *   DATA   [offset:4][bytes]  in order, no gaps, straight to the store. A
  *                         sector is erased as the stream first enters it.
  *   END                   reads STAGE back, checks the trailer at its end and
- *                         the SHA-256 over image_len bytes, then writes MARK.
+ *                         the SHA-256 over image_len bytes. It writes no MARK:
+ *                         that is OTA_ACTIVATE's.
  *   STATUS -> [state:1][received:4]
  *
  * WHAT END DOES NOT CHECK. The rollback floor, the signature and the manifest:
@@ -24,7 +25,8 @@
  * WHY THE MARK IS IN THE STORE. The ADR has OTA_ACTIVATE set ota_state to
  * PENDING, but the platform block is tfw-boot's to write -- the application has
  * only tfw_hal_nvm_read. A record in the store is the staged mark tfw-boot
- * reads; who sets PENDING is OTA_ACTIVATE's, and its id is still a proposal.
+ * reads, and OTA_ACTIVATE, a command in src/core/commands.def, writes it
+ * (tfw_stage_activate below).
  */
 #include <string.h>
 #include "tfw/boot.h"

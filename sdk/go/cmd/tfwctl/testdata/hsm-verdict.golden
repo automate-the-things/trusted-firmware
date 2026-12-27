@@ -1,0 +1,13 @@
+$ tfwctl hsm-verdict clear
+flags    0x03 (set held, locked)
+selected 2
+refused  7
+$ tfwctl -json hsm-verdict clear
+{
+  "flags": 3,
+  "set_held": true,
+  "locked": true,
+  "wiped": false,
+  "selected": 2,
+  "refused": 7
+}

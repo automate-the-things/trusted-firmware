@@ -50,7 +50,8 @@ ARCH_HANDOFF := 1
 ARCH_UPDATE_REQUEST := arch
 
 # The OTA session: OTA_BEGIN/DATA/END/STATUS, then OTA_AUTH and OTA_ACTIVATE into the slot that is not running, OTA_CONFIRM on the trial and OTA_INFO, all on esp_ota.
-ARCH_OTA_SRCS := src/hal/esp32/hal_ota.c
+# OTA_ACTIVATE and OTA_INFO read layer 0's floor in tfw_floor through layer 0's own record parser, boot/hal/esp32/l0_floor.c (#52); its flash writer, l0_floor_store.c, is the bootloader's alone, so the application cannot write the floor.
+ARCH_OTA_SRCS := src/hal/esp32/hal_ota.c boot/hal/esp32/l0_floor.c
 
 # Sources the image needs that mk/firmware.mk leaves to the HAL.
 ARCH_EXTRA_SRCS := src/proto/crc16_update.c
@@ -70,5 +71,5 @@ ARCH_PULSE_SRCS_rmt  := src/hal/esp32/hal_pulse_rmt.c
 ARCH_HAL_OPTIONAL    += $(ARCH_PULSE_SRCS_poll) $(ARCH_PULSE_SRCS_rmt)
 ARCH_EXTRA_SRCS      += $(ARCH_PULSE_SRCS_$(ESP_PULSE))
 
-# Its PROVISION=1 jig image: the wire of src/caps/provision.c over the eFuse UDS backend, which draws the UDS from the part's noise source and burns it into the HMAC_UP key block (docs/multi-arch/esp32-p4-design.md section 2.4).
+# Its PROVISION=1 jig image: the wire of src/caps/provision.c over the eFuse UDS backend, which draws the UDS from the part's noise source and burns it into the HMAC_UP key block (docs/esp32-p4/architecture.md section 2.4).
 ARCH_PROV_SRCS_hmac-p256    := src/caps/provision_uds.c src/hal/esp32/prov_uds.c

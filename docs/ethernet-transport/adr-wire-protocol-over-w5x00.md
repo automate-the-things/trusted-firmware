@@ -1,21 +1,12 @@
 # ADR: the wire protocol over a WIZnet W5100 or W5500
 
-> **Status: PROPOSED** · Issue: #55 · Scope: trusted-firmware (device
-> and `sdk/go`), go-trusted-platform (device-facing endpoint, seam only)
-> · Last verified: 2026-10-16 for the build selection (Drivers, Transport per
-> image), the Ethernet link and its allow-list, and the `sdk/go` listener,
-> checked against `mk/firmware.mk`, `src/proto/link_eth.c`, `src/net/`,
-> `sdk/go/tcp.go` and `sdk/go/tfwsim/ethernet_test.go`; 2026-10-15 for the rest
->
-> 2026-10-16: decision 2's table brought in line with the code
-> (`tfw_link_admits`, `src/proto/link_eth.c`): the four `OTA_*` ids, which the
-> OTA ADR's decision 8 admits (#75, #55).
->
-> Every decision below is taken and implemented on the branch except one: how
-> the ATmega328P carries Ethernet within its flash. That needs the owner's choice
-> ("The 328P budget", below). The owner ruled on 2026-10-15 how an image selects
-> its transport (decision 7); that ruling does not make the choice. Nothing shipped changes until then: Ethernet is off
-> in every default image.
+> **Status: NORMATIVE** · Scope: trusted-firmware (device and `sdk/go`), go-trusted-platform (device-facing endpoint, seam only) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+Decision: **ACCEPTED**. Issue: #55.
+
+The 328P budget is option (a). The DHCP lease is renewed on socket 1,
+beside the connection.
 
 ## The question
 
@@ -39,23 +30,25 @@ offers a host, and what go-trusted-platform's SPEC needs to say.
   same common registers for gateway, mask, MAC and IP. They differ in SPI framing
   (W5100: opcode, address, one data byte; W5500: address, control byte, data), in
   where a socket's registers and buffers live, and in how each identifies itself.
-- The RAM budget is the tightest constraint on both reference boards. Before this
-  work the ATmega2560 element image used 988 of its 1 024-byte RAM budget, and the
-  ATmega328P element image used 922. A second transport instance (a framer plus a
-  frame buffer) would not fit on either. With `ETH=1` the 2560's default (issue
-  #55, item 48), its element image measured 1 027 bytes (`.bss` 946, `.noinit` 1,
-  the handoff block 80). No static could be freed without a change of behaviour,
-  so the 2560's gate is now 2 048 bytes, a quarter of SRAM like its flash budget.
-- The ATmega328P element image used 16 052 of its 16 384-byte flash budget: 332
-  bytes free.
+- The RAM budget is the tightest constraint on both reference boards. Without
+  Ethernet, the ATmega2560 element image used 988 of a 1 024-byte RAM budget,
+  and the ATmega328P element image 922. A second transport instance (a framer
+  plus a frame buffer) would not fit on either. With `ETH=1`, the 2560's
+  default, its element image measured 1 027 bytes (`.bss` 946,
+  `.noinit` 1, the handoff block 80). No static could be freed without a change
+  of behaviour, so the 2560's RAM budget is 2 048 bytes, a quarter of SRAM like
+  its flash budget.
+- Against the 16 384-byte flash budget this ADR was decided on, the ATmega328P
+  element image used 16 052 bytes: 332 bytes free.
 - Evidence (UCCS, the alias certificate, the CSR) is signed by the element and
   bound to the verifier's nonce. Its integrity does not depend on the transport.
 
 ## Constraints
 
 - No `delay()`; nothing in the transport blocks.
-- No new `#if` outside the whitelisted files; features are chosen by linking whole
-  files.
+- No new `#if` outside the four places
+  ([device-capabilities architecture](../device-capabilities/architecture.md#preprocessor-conditionals-are-confined-to-four-places));
+  features are chosen by linking whole files.
 - The HAL is substituted at link time; no vtable.
 - Command ids, status codes and wire vectors do not change. No provisioning
   vector moves.
@@ -93,7 +86,10 @@ offers a host, and what go-trusted-platform's SPEC needs to say.
   host that owns the device's pins. The Ethernet peer does not receive them and
   does not wait for a BOOT greeting.
 - **A reply owed to a connection that has gone is dropped**, so a dead peer can
-  never hold the transport and starve serial.
+  never hold the transport and starve serial. A reply a connected peer takes
+  none of for `TFW_LINK_ETH_TX_STALL_MS` (2 s, `src/proto/link_eth.h`) closes
+  the connection and is dropped the same way, so a live peer cannot hold it
+  either.
 
 ### 2. Allow-list
 
@@ -102,14 +98,17 @@ The Ethernet link accepts exactly these commands:
 | Id | Command | Why it is needed over Ethernet |
 |---|---|---|
 | `0x00` | `CAPS` | Enrolment: the xkms adapter decides what the device can do (tier, algorithms, board) from `CAPS`, and refuses a key the part cannot hold. Read-only. |
-| `0x06` | `APP_INFO` | Enrolment, added with #51: the application descriptor's `profile` is the device profile go-trusted-platform onboards the device under. Read-only, holds no secret, and unauthenticated like `CAPS`; `FWHash` binds it to the code. |
+| `0x06` | `APP_INFO` | Enrolment: the application descriptor's `profile` is the device profile go-trusted-platform onboards the device under. Read-only, holds no secret, and unauthenticated like `CAPS`; `FWHash` binds it to the code. |
 | `0x60` | `ATTEST` | Attestation: UCCS evidence over the verifier's nonce. |
 | `0x63` | `ATTEST_CERT` | Attestation and enrolment: the alias certificate over the nonce. |
 | `0x64` | `ATTEST_CSR` | Enrolment: the device-templated PKCS#10 for ACME finalize. |
-| `0x68` | `OTA_BEGIN` | Update, added with #75: opens staging of an image into the external store; the SPEC `ota` row has every board take its image over the network (TCP through the W5100 or W5500). The [OTA ADR's decision 8](../ota/adr-ota-image-format-and-trust.md#8-wire-commands--accepted-status-code-rbac-ethernet-proposed-ids-and-layouts) widens the list for the update path. |
-| `0x69` | `OTA_DATA` | Update, added with #75: carries the image bytes into the external store, one chunk at the offset the device expects, under the OTA ADR's decision 8. |
-| `0x6A` | `OTA_END` | Update, added with #75: closes the transfer once every byte arrived; the device checks the staged image against its trailer; under the OTA ADR's decision 8. |
-| `0x6B` | `OTA_STATUS` | Update, added with #75: the staging state and the bytes received, so the control plane can resume; read-only; under the OTA ADR's decision 8. |
+| `0x68` | `OTA_BEGIN` | Update: opens staging of an image into the external store; the SPEC `ota` row has every board take its image over the network (TCP through the W5100 or W5500). The [OTA ADR's decision 8](../ota/adr-ota-image-format-and-trust.md#8-wire-commands--accepted-status-code-rbac-ethernet-proposed-ids-and-layouts) widens the list for the update path. |
+| `0x69` | `OTA_DATA` | Update: carries the image bytes into the external store, one chunk at the offset the device expects, under the OTA ADR's decision 8. |
+| `0x6A` | `OTA_END` | Update: closes the transfer once every byte arrived; the device checks the staged image against its trailer; under the OTA ADR's decision 8. |
+| `0x6B` | `OTA_STATUS` | Update: the staging state and the bytes received, so the control plane can resume; read-only; under the OTA ADR's decision 8. |
+| `0x6D` | `OTA_ACTIVATE` | Update: takes the staged image, under a held `OTA_AUTH` sent on the same connection. On the element tier it also needs a session, which TCP cannot open, so it answers `TFW_ERR_AUTH_REQUIRED` there. |
+| `0x6E` | `OTA_CONFIRM` | Update: confirms the image on trial; on the element tier over TCP it answers `TFW_ERR_AUTH_REQUIRED`, as `OTA_ACTIVATE` does. |
+| `0x6F` | `OTA_AUTH` | Update: the row key's signature, held only by the connection that sent it. |
 
 - Every other command received on Ethernet is answered with the existing status
   `TFW_ERR_UNKNOWN_CMD` (4) and is never dispatched. That is the answer the device
@@ -117,43 +116,49 @@ The Ethernet link accepts exactly these commands:
   command is not in the image. A new status would tell a probing peer which
   commands exist; it would also be a new code an older host has to read as
   unrecognised. Nothing is renumbered.
-- A command on the list that the image does not carry (`ATTEST_CSR` on a 328P
-  image today, `APP_INFO` in an image with no application, the `OTA_*` commands in an image
+- A command on the list that the image does not carry (`ATTEST_CSR` on an
+  ATmega32U4 image, `APP_INFO` in an image with no application, the `OTA_*` commands in an image
   without the stager) answers `TFW_ERR_UNKNOWN_CMD` from the dispatcher, as it does on
   serial.
 - `PING`, `SYS_INFO` and `RESET` are left off. Liveness is TCP's; `SYS_INFO` is
   diagnostics for the bench host; `RESET` from the network is a denial of service.
   The provisioning commands, the auth-session pair and every capability stay on
   serial.
-- The check runs in the transport before dispatch, from a table in the Ethernet
-  link's file. A serial-only image has no table and no check. A unit test pins all
+- The check runs in the transport before dispatch, from a `switch` in
+  `tfw_link_eth_allows` (`src/proto/link_eth.h`). A serial-only image has no table and no check. A unit test pins all
   128 command ids against the literal list above.
-- **Widened since, by the OTA ADR, and narrowed to `0x68`–`0x6B`.**
-  `src/proto/link_eth.c` also admits `OTA_BEGIN`, `OTA_DATA`, `OTA_END` and
-  `OTA_STATUS`, for staging into the external store
-  ([OTA ADR](../ota/adr-ota-image-format-and-trust.md), decision 8). An image
-  without the stager answers them `TFW_ERR_UNKNOWN_CMD`, as above. The OTA ADR
-  proposed `AUTH_CHALLENGE` `0x61`, `AUTH_RESPONSE` `0x62` and `0x6C`–`0x6E` as
-  well; the owner's ruling on issue #55 (item 48, 2026-10-17) narrowed the
-  update commands to `0x68`–`0x6B`, so those answer `TFW_ERR_UNKNOWN_CMD` over
-  Ethernet like any other id off the list (`test/unit/test_link_eth.c`,
-  `test_an_update_command_past_0x6b_is_answered_unknown_over_ethernet`). No
-  status code and no command id changed.
+- **The OTA ids.** The list, `tfw_link_eth_allows` (`src/proto/link_eth.h`),
+  admits `OTA_BEGIN`, `OTA_DATA`, `OTA_END` and `OTA_STATUS` for staging into
+  the external store ([OTA ADR](../ota/adr-ota-image-format-and-trust.md),
+  decision 8), and `OTA_ACTIVATE` `0x6D`, `OTA_CONFIRM` `0x6E`
+  and `OTA_AUTH` `0x6F`. An `OTA_AUTH` authorization is held
+  only by the connection that sent it (`tfw_link_new_conn`,
+  `include/tfw/link.h`). The OTA ADR also proposed `AUTH_CHALLENGE` `0x61`,
+  `AUTH_RESPONSE` `0x62` and `OTA_INFO` `0x6C`; those are off the
+  list. They answer `TFW_ERR_UNKNOWN_CMD` over Ethernet like any
+  other id off the list (`test/unit/test_link_eth.c`,
+  `test_ethernet_admits_the_enrolment_attestation_and_ota_commands_and_nothing_else`,
+  `test_every_id_off_the_list_is_answered_unknown_over_ethernet`). An image
+  without the stager answers the OTA ids `TFW_ERR_UNKNOWN_CMD`, as above. No
+  status code and no command id is new.
 
 ### 3. Addressing
 
 - **Static, provisioned, in EEPROM.** The MAC, IP, mask, gateway, endpoint IP and
-  endpoint port are a 32-byte network block at EEPROM `0x140`, moved with #231 from
-  `0x0C0`, the first byte after the 192-byte platform block. It carries a magic, a version and a CRC-16
+  endpoint port are a 32-byte network block at EEPROM `0x140` (`TFW_NETCFG_ADDR`,
+  `include/tfw/eth.h`), the first byte after the bootloader's reserved EEPROM
+  (`TFW_BOOT_EE_LEN`, `include/tfw/boot.h`). It carries a magic, a version and a CRC-16
   (the frame CRC). A blank or corrupt block keeps the Ethernet link down; serial
   is unaffected. The block is read at each connection attempt and never held in
   RAM.
 - **Board-independent address.** `0x140` is the same on every board, so a host
-  needs no per-board table. The platform block is not touched, so no
+  needs no per-board table. The reserved region is not touched, so no
   provisioning vector moves.
-- **Written over serial with `EEPROM_WRITE`**, which already permits that range
-  and which the Ethernet link refuses. The network cannot reconfigure the
-  device's addressing; anyone holding the serial port already owns the device.
+- **Written over serial with `EEPROM_WRITE`**, which the Ethernet link refuses.
+  The network cannot reconfigure the device's addressing. On the soft tier
+  anyone holding the serial port already owns the device. On the element tier
+  a write that overlaps the block takes an operator session
+  ([the peer-binding ADR, decision 2](adr-network-peer-binding.md#2-233-gate-the-network-block-on-the-session--b-accepted)).
   `sdk/go` encodes the block. The next connection attempt picks up a new block
   without a reset.
 - **No address in the image.** Nothing under `src/` carries an address, a MAC or
@@ -171,11 +176,10 @@ The Ethernet link accepts exactly these commands:
   - **`id` on the element tier:** the DeviceID public key, the 64-byte X‖Y of
     its P-256 point.
   - **`id` on the software tier:** the 16-byte serial, the DeviceID field of
-    its `ATTEST` evidence. This ADR chose it when that tier had no public key,
-    its identity a symmetric secret, as it still is on the ATmega328P and
-    ATmega32U4 (`SOFT_ID=hmac`). The ATmega2560's soft root now has a P-256
-    DeviceID (#48, #130); whether its `id` moves to that key is not decided
-    here, so it stays the serial.
+    its `ATTEST` evidence. The serial was chosen because a soft-tier identity
+    with `SOFT_ID=hmac` (the ATmega328P and ATmega32U4 profiles) is a
+    symmetric secret with no public key. The ATmega2560's soft root has a
+    P-256 DeviceID; its `id` stays the serial.
 
   The derivation is the host's, not the device's: the device holds the one MAC
   the block gives it and costs no flash for this. A sticker value replaces a
@@ -183,51 +187,43 @@ The Ethernet link accepts exactly these commands:
 - **No gateway is allowed.** A network with no router takes `0.0.0.0` as the
   gateway. The controller then reaches on-link hosts only, which is all a
   device on the control plane's own segment needs.
-- **The reference values for the hardware run.** The bench network has no DHCP
-  yet, and the control plane's endpoint is on the same segment. These are the
+- **The reference values for the hardware run.** The run uses static
+  addresses, with the control plane's endpoint on the same segment. These are the
   values the hardware run writes into each board's block over serial. They
-  live here and in the [test matrix](test-matrix.md), not in code:
+  live here and in the [engineering page](engineering.md#values-the-run-writes), not in code:
 
   | Board | IP / mask | Gateway | Endpoint |
   |---|---|---|---|
   | Nano (ATmega328P) | `198.51.100.21/24` | none (`0.0.0.0`) | `198.51.100.1`, at the port the endpoint listens on |
   | Mega (ATmega2560) | `198.51.100.22/24` | none (`0.0.0.0`) | `198.51.100.1`, at the port the endpoint listens on |
 
-- **DHCP is not in the image. It arrives with the boot node.** A DHCP client on
-  the AVR is a UDP state machine (DISCOVER, OFFER, REQUEST, ACK, lease renewal)
-  in our code; neither the W5100 nor the W5500 has DHCP in silicon. The bench
-  network gets a DHCP server when the boot node starts serving it, and only then
-  is there anything for a client to talk to.
+- **DHCP is its own file, off by default.** A DHCP client on the AVR is a UDP
+  state machine (DISCOVER, OFFER, REQUEST, ACK, lease renewal) in our code;
+  neither the W5100 nor the W5500 has DHCP in silicon. `make ETH=1 DHCP=1`
+  links `src/net/dhcp.c`, an RFC 2131 client with RFC 2132's options. Every
+  other Ethernet image links `src/net/dhcp_none.c`, which refuses a block that
+  asks for DHCP, so the link stays down rather than connecting from addresses
+  nobody gave it. Flags bit 0 (`TFW_NETCFG_DHCP`) selects it; the block's
+  layout does not change and the other bits stay reserved. `DHCP=1` stays off
+  by default until the bench measures a lease on the board.
   - **Flash cost:** about 3 KB was the estimate, from the size of the Arduino
-    Ethernet library's DHCP client. Measured on the Mega on main 48d85486, the
+    Ethernet library's DHCP client. Measured on the Mega, the
     client in this tree costs 4030 bytes of flash and 44 of RAM (below).
-  - **RAM cost:** a second socket's state and a lease deadline, about 20 bytes.
-    The 548-byte message streams through the controller's socket buffer.
-  - **Fit:** on the Mega it fits, with about 45 KB of flash free in the Ethernet
-    image. On the 328P it does not fit under any of the budget options below
+  - **Fit:** on the Mega it fits, with about 28 KB of flash free in the Ethernet
+    image (37 292 of 65 536, below). On the 328P it does not fit under any of the budget options below
     except (a).
-  - **Shape when it comes:** a separate file, linked on boards with room. It is
-    selected by a reserved bit in the block's flags byte, so the block's layout
-    does not change.
-  - **A static address stays valid** after DHCP arrives. It also lets an
-    operator pin the device's address in the control plane's allow-list.
-  - **Amended 2026-10-20 (#55): the client is in the tree, off by default.**
-    `make ETH=1 DHCP=1` links `src/net/dhcp.c`, an RFC 2131 client with RFC
-    2132's options; every other Ethernet image links `src/net/dhcp_none.c`,
-    which refuses a block that asks for DHCP, so the link stays down rather
-    than connecting from addresses nobody gave it. Flags bit 0
-    (`TFW_NETCFG_DHCP`) is the reserved bit above; the layout is unchanged and
-    the other bits stay reserved.
-    - It runs on the controller's socket 1 in UDP mode, beside the TCP
+  - **A static address stays valid** beside DHCP. It also lets an operator pin
+    the device's address in the control plane's allow-list.
+  - It runs on the controller's socket 1 in UDP mode, beside the TCP
       connection on socket 0. Its socket's buffers are the controller's, so
       the MCU's RAM is the client's own state: 38 bytes, 4 of them the lease
-      length that renewal added. The driver keeps nothing for socket 1.
-    - It implements INIT, SELECTING, REQUESTING and BOUND: the 1–10 s first
+      length that renewal keeps. The driver keeps nothing for socket 1.
+  - It implements INIT, SELECTING, REQUESTING and BOUND: the 1–10 s first
       wait (§4.4.1), the BROADCAST flag, the 4 s doubling to 64 s ±1 s
       retransmission (§4.1), Table 5's fields, the discards §4.1 and §4.3.1
       require, DHCPNAK back to INIT, and the lease counted from the first
       DHCPREQUEST (§4.4.1).
-    - **Amended 2026-10-20 (slice 2): the ARP probe and DHCPDECLINE.** Before
+  - **The ARP probe and DHCPDECLINE.** Before
       it takes an acknowledged address the client checks that no host holds
       it (§2.2, §4.4.1). It sends one datagram to the address, port 9, while
       the controller's own address is still 0.0.0.0. The controller sends a
@@ -241,8 +237,7 @@ The Ethernet link accepts exactly these commands:
       free and the client binds. This adds no RAM. The controller's ARP
       timeout is about 1.8 s at its reset retry values; the client gives up
       after 4 s.
-    - **Amended 2026-10-20 (slice 2): RENEWING and REBINDING, beside the
-      connection.** At T1 the client opens socket 1 again, beside the live
+  - **RENEWING and REBINDING, beside the connection.** At T1 the client opens socket 1 again, beside the live
       connection on socket 0. It sends DHCPREQUEST to the server that
       granted the lease: unicast, ciaddr set, no requested IP or server id
       (§4.3.2). At T2 it broadcasts the same request, and any server may
@@ -256,7 +251,7 @@ The Ethernet link accepts exactly these commands:
       the link is back up. The link checks `tfw_dhcp_due()` each time it is
       polled while up; the check is a compare, plus one register read while
       a request is out.
-      - **Why socket 1 and not socket 0.** The other shape keeps one socket
+    - **Why socket 1 and not socket 0.** The other shape keeps one socket
         and drops the connection at T1 to renew. That leaves the device
         unreachable for a renewal round trip every half lease. It also turns
         a server that is slow at T1 into a lost connection that §4.4.5 did
@@ -265,18 +260,18 @@ The Ethernet link accepts exactly these commands:
         socket 0 is untouched, so the connection carries frames while the
         lease is renewed. WIZnet's own ioLibrary DHCP client takes the same
         shape: its own socket, beside the application's.
-      - **Open owner question (Q-DHCP-1).** Is renewing on socket 1, beside
-        the connection, the shape the owner wants? Or should a lease end the
-        connection at T1, accepting the gap, and leave all four sockets but
-        one free? Nothing else in the image uses sockets 1 to 3 today.
-    - Deviation from §4.4.5: T1 and T2 are always the defaults, half and
+    - **Socket 1.** The lease is renewed on
+        socket 1, beside the connection; a lease never ends the connection
+        at T1. Sockets 2 and 3 stay free.
+  - Deviation from §4.4.5: T1 and T2 are always the defaults, half and
       seven eighths of the lease. The server's options 58 and 59 are not
-      read, because holding them would cost 8 more bytes of RAM on a Mega
-      that has about 15 free. A server that sets T1 or T2 sees the client
+      read, because holding them would cost 8 more bytes of RAM. The `DHCP=1`
+      image leaves 528 of the Mega's 2 048-byte RAM budget
+      ([Flash and RAM](engineering.md#flash-and-ram)). A server that sets T1 or T2 sees the client
       renew at the RFC's default times instead.
-    - Not here: DHCPRELEASE, and option overload, whose messages are
+  - Not here: DHCPRELEASE, and option overload, whose messages are
       discarded.
-    - Its flash and RAM on the Mega are measured: on main 48d85486, avr-gcc
+  - Its flash and RAM on the Mega are measured: avr-gcc
       14.2.0, `make firmware BOARD=atmega2560 ETH=1 DHCP=1` size-checks at
       41322 of 65536 bytes of flash and 1520 of 2048 of RAM, and the same
       build without `DHCP=1` at 37292 and 1476. The DHCP client costs 4030
@@ -292,8 +287,9 @@ The Ethernet link accepts exactly these commands:
   socket logic common to both is `src/net/w5x00.c`, written once against those
   primitives. The board's `profile.mk` names its shield's controller
   (`ETH_CHIP`); `make ETH=1` links the link, the socket logic, the network
-  block's reader (`src/net/netcfg.c`) and that one driver file. No vtable, no
-  runtime dispatch.
+  block's reader (`src/net/netcfg.c`), that one driver file and the address
+  source (`src/net/dhcp_none.c`, or `src/net/dhcp.c` with `DHCP=1`). No
+  vtable, no runtime dispatch.
 - **Identity is checked before the chip is trusted, and the wrong chip fails
   closed.** Each driver resets the chip through `MR` and then reads:
   - **W5500:** `VERSIONR` at `0x0039` must read `0x04`.
@@ -335,16 +331,18 @@ The Ethernet link accepts exactly these commands:
 - **Tone.** Each board's tone pin is one the shield uses: D10 (OC2A) on the Mega
   is the chip select, and D11 (OC2A) on the 328P is MOSI. In an Ethernet image
   tone is refused with `TFW_ERR_RESERVED_PIN`, because driving the pin would
-  select the controller or corrupt the bus. This is why Ethernet is not on by
-  default in either image: turning it on removes tone, and that is the owner's
-  call. With the shield fitted, tone is physically unusable in any image.
+  select the controller or corrupt the bus. Turning Ethernet on by default
+  removes tone, so it is decided per board: the Mega's default image is
+  `ETH=1`, and the 328P's default image is serial only. With the
+  shield fitted, tone is physically unusable in any image.
 
 ### 5. sdk/go TCP transport
 
 - `tfw.Listen(addr string, opts ...Option) (*Listener, error)` opens a TCP
   listener. `(*Listener).Accept() (*TCPDevice, error)` waits for the next device
-  to connect and returns it as a `*Device` on that connection, with its remote
-  address and a `Close`. `tfw.NewListener(net.Listener, ...)` wraps a listener the
+  to connect and returns the `*Device` on that connection, with its
+  `RemoteAddr` and a `Close`. `(*Listener).Addr` is the address to write into
+  the device's network block as its endpoint. `tfw.NewListener(net.Listener, ...)` wraps a listener the
   caller already owns, such as a TLS-terminating proxy's.
 - The host accepts. It does not dial: the device opens the connection. A
   `TCPDevice` is an ordinary `Device`; the same `Caps`, `Attest`, `AttestCert` and
@@ -353,8 +351,8 @@ The Ethernet link accepts exactly these commands:
 - Who the device is comes from its evidence, never from its address. A host
   identifies the connection by `ATTEST_CERT` or `ATTEST`, verified by go-xkms.
 - `tfw.NetConfig` and its `MarshalBinary` encode the network block, and
-  `(*Device).WriteNetConfig` writes it over serial. Standard library only; the
-  module keeps zero in-house dependencies.
+  `(*Device).WriteNetConfig` writes it over serial. The encoder uses the
+  standard library only; the module keeps zero in-house dependencies.
 
 ### 6. Seam to go-trusted-platform
 
@@ -365,8 +363,9 @@ platform's SPEC needs, in its own words:
 > **device-endpoint-tcp** — The control plane's device-facing TCP endpoint for
 > trusted-firmware devices on Ethernet. It accepts connections the device opens
 > (the device never listens), through `sdk/go`'s `tfw.Listener`, and speaks the
-> trusted-firmware wire frames as the host. It issues only `CAPS`, `ATTEST`,
-> `ATTEST_CERT` and `ATTEST_CSR`, the device's Ethernet allow-list. It identifies
+> trusted-firmware wire frames as the host. It issues only commands on the
+> device's Ethernet allow-list: `CAPS`, `APP_INFO`, `ATTEST`, `ATTEST_CERT`
+> and `ATTEST_CSR` to enrol and attest, and the `OTA_*` commands to update. It identifies
 > the device from its signed, nonce-bound evidence verified through go-quicbaas
 > and go-xkms, never from its source address. It enrols through device-attest-01
 > as for a serial-attached device. The endpoint address and port are what an
@@ -377,32 +376,31 @@ Filing that row is go-trusted-platform's work; this ADR only reports it.
 
 ### 7. Transport per image
 
-The owner ruled on 2026-10-15 at 16:15Z, verbatim:
+The rule:
 
 > "a constrained board's image selects serial or network at build time where
 > both do not fit (object list, never #if in logic); both where they fit. The
-> 2560 carries both. For the 328P, the OTA ADR rewrite (#52) states which images
+> 2560 carries both. For the 328P, the OTA ADR states which images
 > carry which."
 
 - **Selection is by object list.** `make ETH=1` adds the Ethernet link, the
-  socket logic, the block reader and the board's driver file to the image
+  socket logic, the block reader, the board's driver file and the address
+  source to the image
   (`mk/firmware.mk`); without it the image links no network code. No `#if` in
   logic chooses a transport.
 - **Both links where they fit.** An image that carries Ethernet keeps serial,
   and the two share one transport (decision 1). The ATmega2560's `ETH=1` image
   carries both, and fits (The 328P budget, below).
 - **The 328P's split is the OTA ADR's.** Which 328P images carry serial,
-  Ethernet or both is stated in the OTA ADR rewrite (#52), not here.
-- **What the ruling does not settle**, both the owner's:
-  - whether `ETH=1` becomes the ATmega2560's default image, which changes the
-    default `CAPS` reply (tone refused, the shield's pins reserved) and the CI
-    matrix;
-  - the 328P budget choice among options (a)-(d) below.
+  Ethernet or both is stated in the OTA ADR, not here.
+- **`ETH=1` is the ATmega2560's default image**. That changes the
+  default `CAPS` reply (tone refused, the shield's pins reserved) and the CI
+  matrix. The 328P budget is option (a) (The 328P budget, below).
 
 ## The 328P budget
 
 Measured with avr-gcc 14.2.0, element tier (`CRYPTO=atecc608a`), against each
-board's `TFW_FLASH_BUDGET`:
+board's `FLASH_BUDGET` (its `profile.mk`):
 
 | Image | Flash / budget | Free | RAM (budget 1 024) |
 |---|---|---|---|
@@ -412,18 +410,15 @@ board's `TFW_FLASH_BUDGET`:
 | ATmega2560, `ETH=1` (W5100) | 20 328 / 65 536 | 45 208 | 1 009 |
 
 The W5500 images are 44 bytes larger. These are the figures the decision was
-taken on. Re-measured on main 48d85486, the 328P's element-tier Ethernet image
-is 21 612 / 16 384 bytes of flash and 1 121 / 1 024 of RAM; every row is in
-[engineering.md](engineering.md#flash-and-ram). The Mega fits. **The 328P's
-element-tier Ethernet image is 5 228 bytes over its flash budget and 97 over
-its RAM budget, and does not build.** The options for the owner are:
+taken on, against the 328P's flash budget of 16 384 bytes. The Mega fits; the
+328P's element-tier Ethernet image does not. The options were:
 
-- **(a) Raise the 328P's flash budget.** `TFW_FLASH_BUDGET` is 16 384, half the
+- **(a) Raise the 328P's flash budget.** `FLASH_BUDGET` was 16 384, half the
   part, a policy gate and not a physical limit: the application region is
   28 672 bytes (32 KB less the 4 KB boot section), and OTA writes in place with
   no staging slot. Cost: none in flash. It spends headroom the gate was set to
   protect, and the 328P would then also have room for `ATTEST_CSR` (500 bytes over
-  today), which enrolment needs.
+  the 16 384-byte budget), which enrolment needs.
 - **(b) An Ethernet profile for the 328P that leaves capabilities out.** A
   networked attestation node needs none of tone, pulse, the scheduler or PWM. Cost:
   those capabilities are absent from that image, and it is a second 328P image to
@@ -434,19 +429,19 @@ its RAM budget, and does not build.** The options for the owner are:
   at 14 850 bytes and fits. Cost: no element, so no `ATTEST_CERT` or `ATTEST_CSR`;
   its `ATTEST` evidence is an HMAC under a shared secret, which a verifier can
   only check by holding that secret. It cannot enrol through device-attest-01.
-  **Withdrawn** by owner ruling 2026-10-17: the 328P is supported only
-  with a secure element and `CRYPTO=soft` is refused on it at build time, so
-  this image no longer builds.
+  **Not available:** the 328P is supported only with a secure
+  element and `CRYPTO=soft` is refused on it at build time, so this image
+  does not build.
 
-Whichever is chosen, the 328P cannot enrol through device-attest-01 until it
-also carries `ATTEST_CSR`, which the owner excluded on flash grounds. Option (a)
+Whichever is chosen, the 328P cannot enrol through device-attest-01 unless it
+also carries `ATTEST_CSR`, which does not fit the 16 384-byte budget. Option (a)
 is the only one that also fits that.
 
-No option is applied. Nothing is dropped: the 328P's profile names its controller
-so the image can be measured, and its default image is unchanged. Since owner
-ruling 2026-10-17 no 328P row builds Ethernet: the element tier is the
-328P's only tier, and with `ETH=1` it is 1 652 bytes over the flash budget
-(table above).
+**Decided: option (a)**: an element-tier budget of 28 672 bytes, with network
+OTA over the W5x00 required on every board, the 328P included. The 328P's flash budget is its
+28 672-byte application region, and 112 bytes of RAM are trimmed. The element tier with `ETH=1` (W5100), `ATTEST_CSR` included,
+measures 22 820 / 28 672 bytes of flash and 1 016 / 1 024 of RAM
+([engineering.md](engineering.md#flash-and-ram)).
 
 ## Rejected alternatives
 
@@ -464,7 +459,8 @@ ruling 2026-10-17 no 328P row builds Ethernet: the element tier is the
 - **A new status code for "refused on this link".** It would leak the command set
   to the network and add a code older hosts must treat as unknown, for no
   behaviour a host can act on differently.
-- **DHCP in this change.** See Addressing: it arrives with the boot node.
+- **DHCP in every Ethernet image.** See Addressing: the client is its own
+  file, linked with `DHCP=1`, and a static block needs no server.
 - **The device derives its own MAC.** It would cost flash on every image to save
   the host one call, and it would put a second source of the MAC beside the
   block.
@@ -472,22 +468,23 @@ ruling 2026-10-17 no 328P row builds Ethernet: the element tier is the
 
 ## Follow-ups
 
-- **Ruled 2026-10-15 16:15Z:** how an image selects its transport, by object
-  list at build time (decision 7).
-- Open, the owner's: the choice for the 328P among (a)-(d) (above); the ruling
-  does not make it.
-- Open, the owner's: whether `ETH=1` becomes the Mega's default image, which
-  removes tone there and changes the default `CAPS` reply, and the CI matrix
-  entry for whichever Ethernet images ship; the ruling does not make it.
-- The Nano's shield, which could not be probed. A W5100 is expected.
-- The sticker MAC of each shield, which replaces the derived one when supplied.
-- DHCP, when the boot node serves the bench network (see Addressing): the
-  client is in (`DHCP=1`, amended 2026-10-20), with the ARP probe and renewal
-  at T1/T2 (slice 2). Left: its size on the Mega, the owner's Q-DHCP-1
-  (renewal on socket 1), and whether `DHCP=1` joins the Mega's default image,
-  which is the owner's.
-- go-trusted-platform's `device-endpoint-tcp` row (above).
-- A hardware run on both boards, under the physical end-to-end issue, as the
-  [test matrix](test-matrix.md) lays out.
-- Whether `SYS_INFO` should join the allow-list so the adapter's health check
-  works over Ethernet.
+- **Decided:** an image selects its transport by object list at build time
+  (decision 7).
+- **Decided (network OTA on every board):** the 328P
+  takes option (a) (The 328P budget, above).
+- **Decided:** `ETH=1` is the Mega's default image.
+- **Decided:** the shield is a W5100, as the probe read on
+  the reference Mega (`docs/development/wiznet-probe.md`); the Nano's profile
+  names the same chip.
+- **Decided:** the DHCP lease renews on socket 1;
+  `DHCP=1` stays off by default until the bench measures a lease on the board.
+- **Decided:** `SYS_INFO` stays off the Ethernet allow-list
+  (the allow-list decision narrowed it), and `tfw.DerivedMAC`'s `id` on the Mega's soft root
+  stays the serial.
+- Open: the sticker MAC of each shield, which replaces the derived one when
+  supplied.
+- Open: go-trusted-platform's `device-endpoint-tcp` row (above).
+- Open, and they need the bench: a hardware run on both boards, as the
+  [engineering page's matrix](engineering.md#matrix) lays out; the Mega's run over TCP, its
+  enrolment on the soft root (a development identity), and
+  the seam end to end (`docs/plans/55.md`, slices 2 to 4).

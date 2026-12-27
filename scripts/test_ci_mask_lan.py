@@ -61,12 +61,12 @@ class MaskLan(unittest.TestCase):
 
     def test_m4_host_case_and_terminal_dot(self):
         cases = (
-            ({"DEVCACHE_GO": "http://cache.INTERNAL:3000/go"},  # lab-string-ok: suffix-rule fixture
-             {"http://cache.INTERNAL:3000/go", "cache.INTERNAL:3000", "cache.INTERNAL"}),  # lab-string-ok: suffix-rule fixture
-            ({"CI_IMAGE_REGISTRY": "registry.lan.:5000"}, {"registry.lan.:5000", "registry.lan."}),  # lab-string-ok: suffix-rule fixture
-            ({"RELEASE_REGISTRY": "Pkgs.Home.Arpa."}, {"Pkgs.Home.Arpa."}),  # lab-string-ok: suffix-rule fixture
-            ({"GOPROXY": "http://buildcache.:3000"},
-             {"http://buildcache.:3000", "buildcache.:3000", "buildcache."}),
+            ({"DEVCACHE_GO": "http://host-a.INTERNAL:3000/go"},  # lab-string-ok: suffix-rule fixture
+             {"http://host-a.INTERNAL:3000/go", "host-a.INTERNAL:3000", "host-a.INTERNAL"}),  # lab-string-ok: suffix-rule fixture
+            ({"CI_IMAGE_REGISTRY": "host-b.lan.:5000"}, {"host-b.lan.:5000", "host-b.lan."}),  # lab-string-ok: suffix-rule fixture
+            ({"RELEASE_REGISTRY": "Host-C.Home.Arpa."}, {"Host-C.Home.Arpa."}),  # lab-string-ok: suffix-rule fixture
+            ({"GOPROXY": "http://host-d.:3000"},
+             {"http://host-d.:3000", "host-d.:3000", "host-d."}),
             ({"GOPROXY": "https://Proxy.Golang.Org.,DIRECT"}, set()),
             ({"GITHUB_SERVER_URL": "https://github.com"}, set()),
         )
@@ -85,6 +85,30 @@ class MaskLan(unittest.TestCase):
         self.assertTrue(steps, "no mask step in ci.yml")
         for body in steps:
             self.assertRegex(body, r"(?m)^ *SECRETS_CI_IMAGE_REGISTRY: \$\{\{ secrets\.CI_IMAGE_REGISTRY \}\}$")
+
+    def test_m5_every_building_job_masks_the_lan_first(self):
+        # #1368 Codex P1: ci.yml's rule (ruling 887) -- a job that builds
+        # (DEVCACHE_GOPROXY can reach GO_BUILD_PROXY on a cache miss) runs
+        # ci-mask-lan.sh as the step right after the credential mask.
+        with open(CI, encoding="utf-8") as f:
+            text = f.read()
+        jobs = text[text.index("\njobs:\n"):]
+        parts = re.split(r"(?m)^  ([A-Za-z0-9_-]+):\n", jobs)
+        building = 0
+        for name, body in zip(parts[1::2], parts[2::2]):
+            if "DEVCACHE_GOPROXY" not in body and "Mask the forge credentials" not in body:
+                continue
+            building += 1
+            with self.subTest(job=name):
+                steps = re.findall(r"(?m)^      - name: (.+)$", body)
+                self.assertIn("Mask the forge credentials", steps)
+                i = steps.index("Mask the forge credentials")
+                self.assertEqual(steps[i + 1:i + 2], ["Mask the LAN addresses"])
+                lan = body.index("- name: Mask the LAN addresses")
+                self.assertIn("run: scripts/ci-mask-lan.sh", body[lan:lan + 600])
+                if "DEVCACHE_GOPROXY" in body:
+                    self.assertLess(lan, body.index("DEVCACHE_GOPROXY"))
+        self.assertGreater(building, 0)
 
 
 if __name__ == "__main__":

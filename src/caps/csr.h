@@ -11,8 +11,9 @@
 #include "../core/writer.h"
 
 /* The CertificationRequestInfo, whole: its fixed width is what lets a host
- * rebuild it byte for byte from the same four values. */
-#define TFW_CSR_CRI_LEN 365u
+ * rebuild it byte for byte from the same four values. 365 bytes with version
+ * 1's claims set, 470 with version 2's (alias_tmpl.h). */
+#define TFW_CSR_CRI_LEN TFW_ALIAS_CSR_CRI_LEN
 
 /*
  * SHA-256 over the CertificationRequestInfo: the bytes the DeviceID key signs.

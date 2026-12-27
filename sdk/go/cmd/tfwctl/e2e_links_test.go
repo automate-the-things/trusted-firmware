@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -30,13 +31,15 @@ import (
 // a link that does not carry a verb answers it StatusErrUnknownCmd, and that
 // refusal is the case's answer there.
 
-// ethAdmits is the Ethernet allow-list, src/proto/link_eth.c tfw_link_admits,
-// named by the tfwctl verbs that send its ids. A literal, so a widening of
-// the list is a change here too.
+// ethAdmits is the Ethernet allow-list, src/proto/link_eth.h
+// tfw_link_eth_allows, named by the tfwctl verbs that send its ids. A literal,
+// so a widening of the list is a change here too; TestE2ELinksAllowList holds
+// it to the header through ethSends.
 var ethAdmits = map[string]bool{
 	"caps": true, "pin": true, // pin is CAPS with a pin page
 	"app": true, "attest": true, "attest-cert": true, "attest-csr": true,
 	"ota-stage": true, "ota-status": true,
+	"ota-activate": true, "ota-confirm": true, // OTA_AUTH, then the command
 }
 
 // link is one of the two transports a device answers on.
@@ -49,6 +52,79 @@ type link struct {
 var links = []link{
 	{"serial", func(s, _ *tfw.Device) *tfw.Device { return s }, func(string) bool { return true }},
 	{"tcp", func(_, e *tfw.Device) *tfw.Device { return e }, func(v string) bool { return ethAdmits[v] }},
+}
+
+// ethSends is the commands each verb of ethAdmits puts on the wire, by the
+// names src/proto/link_eth.h gives them.
+var ethSends = map[string][]string{
+	"caps": {"CAPS"}, "pin": {"CAPS"}, "app": {"APP_INFO"},
+	"attest": {"ATTEST"}, "attest-cert": {"ATTEST_CERT"}, "attest-csr": {"ATTEST_CSR"},
+	"ota-stage":    {"OTA_BEGIN", "OTA_DATA", "OTA_END"},
+	"ota-status":   {"OTA_STATUS"},
+	"ota-activate": {"OTA_AUTH", "OTA_ACTIVATE"},
+	"ota-confirm":  {"OTA_AUTH", "OTA_CONFIRM"},
+}
+
+// linkEthH is the firmware's Ethernet allow-list.
+const linkEthH = "../../../../src/proto/link_eth.h"
+
+// The verbs the TCP link admits send, together, exactly the commands the
+// firmware's allow-list takes: a command added to or dropped from
+// tfw_link_eth_allows, or a verb to ethAdmits, fails here.
+func TestE2ELinksAllowList(t *testing.T) {
+	src, err := os.ReadFile(linkEthH)
+	require.NoError(t, err)
+	var firmware []string
+	for _, m := range regexp.MustCompile(`(?m)^\s*case TFW_CMD_(\w+):`).FindAllSubmatch(src, -1) {
+		firmware = append(firmware, string(m[1]))
+	}
+	require.NotEmpty(t, firmware, "%s has no case TFW_CMD_", linkEthH)
+
+	seen := map[string]bool{}
+	var verbs []string
+	for verb, admitted := range ethAdmits {
+		require.True(t, admitted, "%s: ethAdmits lists only what TCP admits", verb)
+		cmds, ok := ethSends[verb]
+		require.True(t, ok, "ethSends names no command for %s", verb)
+		for _, c := range cmds {
+			if !seen[c] {
+				seen[c] = true
+				verbs = append(verbs, c)
+			}
+		}
+	}
+	assert.ElementsMatch(t, firmware, verbs, "ethAdmits against %s", linkEthH)
+	assert.Len(t, ethSends, len(ethAdmits), "ethSends names a verb ethAdmits does not")
+}
+
+// OTA control on both links (owner ruling 1881 TF-1): both verbs are on the
+// Ethernet allow-list, and each needs the operator session first, which only
+// serial opens (AUTH_CHALLENGE stays off the list). Inside it, an activate
+// with nothing staged and a confirm outside TRIAL are refused by state; the
+// running trial and its confirm are e2e_ota_test.go's.
+func TestE2ELinksOTAControl(t *testing.T) {
+	pub, key := writeOperatorKey(t)
+	linkSuite{
+		operator: pub,
+		cases: []linkCase{
+			{name: "activate without a session", verb: "ota-activate", args: []string{heldSig},
+				refused: tfw.StatusErrAuthRequired},
+			{name: "activate now without a session", verb: "ota-activate", args: []string{"now", heldSig},
+				refused: tfw.StatusErrAuthRequired},
+			{name: "confirm without a session", verb: "ota-confirm", args: []string{heldSig},
+				refused: tfw.StatusErrAuthRequired},
+			{name: "activate, nothing staged", verb: "auth",
+				args: []string{testSerialHex, key, "--", "ota-activate", heldSig}, refused: tfw.StatusErrBadState},
+			{name: "confirm outside TRIAL", verb: "auth",
+				args: []string{testSerialHex, key, "--", "ota-confirm", heldSig}, refused: tfw.StatusErrBadState},
+			{name: "activate without a signature", verb: "ota-activate", usage: "ota-activate needs the row key's authorization"},
+			{name: "confirm without a signature", verb: "ota-confirm", usage: "ota-confirm needs the row key's authorization"},
+		},
+		settled: func(t *testing.T, l link, serial *tfw.Device) {
+			// Nothing either link sent staged or marked an image.
+			assert.Equal(t, 0, cliOTAInfo(t, serial, "1").State, "%s: slot 1 left IDLE", l.name)
+		},
+	}.run(t)
 }
 
 // linkCase is one tfwctl run. With check set it must succeed on a link that

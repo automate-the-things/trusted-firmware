@@ -14,8 +14,11 @@
 package avr
 
 import (
+	"bytes"
 	"context"
 	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/x509"
 	"log/slog"
 	"strconv"
@@ -67,7 +70,13 @@ type Backend struct {
 	// The device's own SDK says so ("must not be called concurrently on one
 	// device"), and types.KeyProvider requires implementations to be
 	// thread-safe. This is where those two meet.
-	wire   sync.Mutex
+	//
+	// The mutex belongs to the DEVICE, not to this backend: every Backend
+	// built on the same *tfw.Device holds the same one (see acquireWire). A
+	// migration that registers one device under both "tfw" and "avr" gets two
+	// providers, and two private locks over one conversation would let them
+	// consume each other's replies.
+	wire   *sync.Mutex
 	device *tfw.Device
 
 	caps tfw.Caps
@@ -80,6 +89,18 @@ type Backend struct {
 	intermediates *x509.CertPool
 	// intermediateCerts is the same set as a chain, for dice.Verify.
 	intermediateCerts []*x509.Certificate
+
+	// deviceIDKey is AttestationConfig.DeviceIDKey parsed, for
+	// dice.VerifyOptions.LeafSignerKey; nil when none is configured.
+	deviceIDKey *ecdsa.PublicKey
+	// deviceIDSPKI is the same key as configured, the DER the alias leaf's
+	// SubjectPublicKeyInfo must equal byte for byte.
+	deviceIDSPKI []byte
+
+	// backendType is the name this backend was constructed under: BackendType,
+	// or LegacyBackendType when AutoInitialize built it from the "avr" entry.
+	// Empty reads as BackendType.
+	backendType types.BackendType
 
 	closed atomic.Bool
 }
@@ -123,11 +144,14 @@ func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backe
 	// is a Config field that lies.
 	tfw.WithTimeout(config.RequestTimeout)(device)
 
+	wire := acquireWire(device)
+	wire.Lock()
 	ctx, cancel := context.WithTimeout(ctx, config.RequestTimeout)
-	defer cancel()
-
 	caps, err := device.Caps(ctx)
+	cancel()
+	wire.Unlock()
 	if err != nil {
+		releaseWire(device)
 		// Caps returns what the device said ALONGSIDE a version error, and
 		// that is the one thing worth logging when a host refuses to talk to
 		// a device — but it is not a reason to proceed, because on a major
@@ -141,11 +165,13 @@ func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backe
 	logger := config.Logger.With("component", "avr_backend")
 	b := &Backend{
 		config: config,
+		wire:   wire,
 		device: device,
 		caps:   *caps,
 		logger: logger,
 	}
 	if err := b.initAttestation(); err != nil {
+		releaseWire(device)
 		return nil, err
 	}
 
@@ -203,6 +229,28 @@ func (b *Backend) initAttestation() error {
 		b.intermediates = pool
 	}
 
+	// nil means no pin; a non-nil empty value is a pin that lost its bytes
+	// (an empty file, a blank flag), and is refused rather than read as
+	// "omitted", which would silently disable pinning.
+	if spki := b.config.Attestation.DeviceIDKey; spki != nil {
+		if len(spki) == 0 {
+			return &errs.Detail{Err: ErrTrustStoreInit, Detail: "device id key is empty"}
+		}
+		pub, err := x509.ParsePKIXPublicKey(spki)
+		if err != nil {
+			return &errs.Joined{Lead: ErrTrustStoreInit, Detail: "device id key", Cause: err}
+		}
+		// P-256 only, as go-xkms's raw-key verifier holds a provisioning
+		// record to: the element's DeviceID key is never anything else, so a
+		// pin on another curve could anchor what the server refuses.
+		key, ok := pub.(*ecdsa.PublicKey)
+		if !ok || key.Curve != elliptic.P256() {
+			return &errs.Detail{Err: ErrTrustStoreInit, Detail: "device id key is not an ECDSA P-256 key"}
+		}
+		b.deviceIDKey = key
+		b.deviceIDSPKI = bytes.Clone(spki)
+	}
+
 	if b.config.Attestation.TrustStore == nil {
 		return nil
 	}
@@ -243,15 +291,22 @@ func (b *Backend) anchorRoots(store rootSource) error {
 
 // BackendType is the type this backend registers under with go-xkms, and the
 // backend segment of every Key ID it holds ("tfw:<type>:<algorithm>:<cn>").
-//
-// It is "tfw" and not "avr" because go-xkms still compiles in a backend of its
-// own under "avr" (pkg/backend/avr) until go-xkms#1439 step 3 removes it, and a
-// registry name is held once per process. Key IDs written as "avr:..." do not
-// resolve to this backend; see CHANGELOG.md.
 const BackendType types.BackendType = "tfw"
 
-// Type returns the backend type identifier.
-func (b *Backend) Type() types.BackendType { return BackendType }
+// LegacyBackendType is the name the backend also registers under so Key IDs
+// and configurations written as "avr:..." still resolve. go-xkms v0.67.0-alpha
+// removed its built-in AVR backend and leaves the name to this adapter; a
+// backend AutoInitialize builds from BackendConfigs["avr"] reports this type
+// and stamps it as the store type of its key.
+const LegacyBackendType types.BackendType = "avr"
+
+// Type returns the backend type identifier: the name it was constructed under.
+func (b *Backend) Type() types.BackendType {
+	if b.backendType == "" {
+		return BackendType
+	}
+	return b.backendType
+}
 
 // Capabilities reports what this backend can do, derived from what the device
 // said about itself.
@@ -493,11 +548,58 @@ func (b *Backend) RotateKey(ctx context.Context, attrs *types.KeyAttributes) err
 	return ErrRotationUnsupported
 }
 
-// Close marks the backend closed. The link underneath belongs to the caller
-// who opened it and is not closed here.
+// Close marks the backend closed and lets go of its share of the device's
+// lock. The link underneath belongs to the caller who opened it and is not
+// closed here.
 func (b *Backend) Close() error {
-	b.closed.Store(true)
+	if !b.closed.Swap(true) {
+		releaseWire(b.device)
+	}
 	return nil
+}
+
+// deviceWire is the one lock over a device's conversation, shared by every
+// Backend built on that device, and the count of those backends.
+type deviceWire struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// wires maps each device a live Backend is built on to its shared lock. An
+// entry lives while any Backend on that device is open, so a device the host
+// has finished with is not kept reachable from here.
+var (
+	wiresMu sync.Mutex
+	wires   = map[*tfw.Device]*deviceWire{}
+)
+
+// acquireWire returns the lock every Backend on device shares, taking a
+// reference that releaseWire gives back.
+func acquireWire(device *tfw.Device) *sync.Mutex {
+	wiresMu.Lock()
+	defer wiresMu.Unlock()
+	w, ok := wires[device]
+	if !ok {
+		w = &deviceWire{}
+		wires[device] = w
+	}
+	w.refs++
+	return &w.mu
+}
+
+// releaseWire gives back one reference acquireWire took on device's lock,
+// dropping the entry with the last one.
+func releaseWire(device *tfw.Device) {
+	wiresMu.Lock()
+	defer wiresMu.Unlock()
+	w, ok := wires[device]
+	if !ok {
+		return
+	}
+	w.refs--
+	if w.refs <= 0 {
+		delete(wires, device)
+	}
 }
 
 // hasDeviceKey reports whether the device has a crypto provider to hold an

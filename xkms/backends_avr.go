@@ -92,6 +92,10 @@ type AVRAlgorithms = avr.Algorithms
 // AVRAlgorithm names one algorithm a device may report.
 type AVRAlgorithm = avr.Algorithm
 
+// AVRSecurityEventRecord is the device's security-event record (#283), read
+// over HSM_RECORD_READ and matched to the digest its alias certificate carries.
+type AVRSecurityEventRecord = avr.SecurityEventRecord
+
 const (
 	// AVRAlgorithmECDSAP256SHA256 is what a secure element performs, and what
 	// the DeviceID keypair is.
@@ -275,4 +279,8 @@ var (
 
 	// ErrAVRInvalidArgument reports an argument the device rejected.
 	ErrAVRInvalidArgument = avr.ErrInvalidArgument
+
+	// ErrAVRSecurityEventMismatch reports a security-event record whose
+	// digest differs from the one the alias certificate carries.
+	ErrAVRSecurityEventMismatch = avr.ErrSecurityEventMismatch
 )

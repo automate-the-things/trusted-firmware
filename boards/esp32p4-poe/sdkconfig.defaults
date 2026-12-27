@@ -27,3 +27,11 @@ CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
 
 CONFIG_SECURE_FLASH_ENC_ENABLED=y
 CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y
+
+# The signed bootloader must stay under the partition table at 0x10000
+# (0xe000 from 0x2000): with layer 0's tfw_floor record it had grown past it.
+# ESP-IDF's own bootloader info lines are compiled out, its warnings and
+# errors stay, and layer 0 keeps its info lines (the measurement, the trial
+# outcome) with its own LOG_LOCAL_LEVEL (boot/hal/esp32/boot_l0.c), as the
+# classic ESP32 does at NONE (boards/esp32-qemu/sdkconfig.defaults.esp32).
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y

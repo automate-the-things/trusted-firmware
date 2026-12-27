@@ -187,5 +187,122 @@ class TestEsp32QemuHelpers(unittest.TestCase):
         })
 
 
+class TestEsp32QemuParts(unittest.TestCase):
+    """--part (#1535): CI's legs each run some parts; with none, all run, and
+    a selector that would run nothing fails rather than passes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.h = load_harness(cls.tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_split_parts_takes_the_selector_out_of_the_arguments(self):
+        argv, parts = self.h.split_parts(["q.py", "out", "esp32c3", "wc", "se", "--part=ota,gate"])
+        self.assertEqual(argv, ["q.py", "out", "esp32c3", "wc", "se"])
+        self.assertEqual(parts, {"ota", "gate"})
+        argv, parts = self.h.split_parts(["q.py", "--part=prov", "out", "esp32c3", "--part=ota"])
+        self.assertEqual(argv, ["q.py", "out", "esp32c3"])
+        self.assertEqual(parts, {"prov", "ota"})
+
+    def test_no_selector_runs_every_part(self):
+        _, parts = self.h.split_parts(["q.py", "out", "esp32", "wc", "se"])
+        self.assertIsNone(parts)
+        every = {"ota", "ota-rounds", "ota-confirm", "gate", "prov"}
+        self.assertEqual(self.h.parts_to_run(None, "esp32", None), every)
+        self.assertEqual(set(self.h.PARTS), every)
+
+    def test_each_round_runs_in_one_ota_part(self):
+        names = [n for n, _ in self.h.ROUNDS]
+        self.assertEqual(names, ["unauthorized", "rollback", "confirmed", "forged"])
+        self.assertEqual({p for _, p in self.h.ROUNDS}, set(self.h.OTA_PARTS) - {"ota"})
+
+    def test_named_parts_run_alone(self):
+        self.assertEqual(self.h.parts_to_run({"gate"}, "esp32", None), {"gate"})
+        self.assertEqual(self.h.parts_to_run({"prov", "ota"}, "esp32c3", Path("p")), {"prov", "ota"})
+
+    def test_a_selector_that_runs_nothing_fails(self):
+        for asked, prov in (({""}, None), ({"boot"}, None), ({"ota", "OTA"}, None), ({"prov"}, None)):
+            with self.subTest(asked=asked):
+                with self.assertRaises(self.h.Failure):
+                    self.h.parts_to_run(asked, "esp32", prov)
+
+
+class TestEsp32QemuMainParts(unittest.TestCase):
+    """main() under --part (#1535): the steps each selection runs, its QEMU
+    steps stubbed. With no --part every step runs, provisioning last; the
+    ota part's own locals (its partition table) cannot reach the selection."""
+
+    STEPS = ("boots", "gate", "ota_session", "stage_release_1", "ota_rounds", "provisioning")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.h = load_harness(cls.tmp.name)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def run_main(self, asked):
+        """main() on a machine with a UDS and a <prov-build-out>: the steps
+        it ran, in order, and the last line it logged."""
+        h = self.h
+        out = Path(self.tmp.name, "build", "out")
+        (out / "idf").mkdir(parents=True, exist_ok=True)
+        (out / "idf" / "trusted-firmware.bin").write_bytes(b"\x00" * 64)
+        machine = next(m for m, c in sorted(h.MACHINES.items()) if c["identity"])
+        ran, logged = [], []
+
+        def step(name):
+            return lambda *a, **k: ran.append(name)
+
+        asymmetric = types.ModuleType("cryptography.hazmat.primitives.asymmetric")
+        asymmetric.ec = mock.MagicMock()
+        crypto = {name: types.ModuleType(name) for name in (
+            "cryptography", "cryptography.hazmat", "cryptography.hazmat.primitives")}
+        crypto["cryptography.hazmat.primitives.asymmetric"] = asymmetric
+        image = types.SimpleNamespace(stored_digest=b"\x00" * 32, data_length=0x100)
+        patches = {name: step(name) for name in self.STEPS}
+        patches.update(
+            ARGV=["qemu_test.py", str(out), machine, "wc", "suit-emit", str(out.parent / "prov")],
+            PARTS_ASKED=asked,
+            LoadFirmwareImage=lambda *a: image,
+            make_flash=lambda out, machine, path: path.write_bytes(b"\xff" * 0x20000),
+            provision_efuses=lambda work, *a: work / "efuse.bin",
+            partitions=lambda raw: {"ota_0": (0x10000, 0x8000), "ota_1": (0x18000, 0x8000),
+                                    "otadata": (0xd000, 0x2000)},
+            image_key_path=lambda: Path("image-key.pem"),
+            l0_seal=types.SimpleNamespace(load_p256=lambda path: "image-key"),
+            log=logged.append,
+        )
+        with mock.patch.dict(sys.modules, crypto), mock.patch.multiple(h, **patches):
+            h.main()
+        return ran, logged[-1]
+
+    def test_no_part_runs_every_step_provisioning_last(self):
+        ran, last = self.run_main(None)
+        self.assertEqual(ran, ["boots", "gate", "ota_session", "ota_rounds", "provisioning"])
+        self.assertEqual(last, "green")
+
+    def test_each_part_runs_its_steps_alone(self):
+        rounds = ["boots", "stage_release_1", "ota_rounds"]
+        for asked, want in (({"ota"}, ["boots", "ota_session"]),
+                            ({"ota-rounds"}, rounds),
+                            ({"ota-confirm"}, rounds),
+                            ({"ota-rounds", "ota-confirm"}, rounds),
+                            ({"ota", "ota-confirm"}, ["boots", "ota_session", "ota_rounds"]),
+                            ({"gate"}, ["gate"]),
+                            ({"prov"}, ["provisioning"]),
+                            ({"ota", "prov"}, ["boots", "ota_session", "provisioning"])):
+            with self.subTest(asked=asked):
+                ran, last = self.run_main(asked)
+                self.assertEqual(ran, want)
+                self.assertEqual(last, "green")
+
+
 if __name__ == "__main__":
     unittest.main()

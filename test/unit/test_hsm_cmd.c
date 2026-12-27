@@ -455,13 +455,15 @@ static void test_a_compromised_verdict_with_no_set_never_wipes(void)
     state_is(LOCKED, 0u, 0u);
 }
 
-/* A set, heartbeat 1000 ms, W 500 ms, whose one policy has one rule:
- *   S4: [record], wipe
+/* A set, heartbeat 1000 ms, W 500 ms, whose one policy has two rules:
+ *   S1: [record], wipe     (the M7's own tamper line)
+ *   S5: [record], wipe     (hotplug, which the A55 may report)
  * signed at run time with the tenant key, as test_hsm_engine.c does. */
 static const uint8_t WIPE_SET[] = {
     0xA5u, 0x01u, 0x01u, 0x02u, 0x81u,
-    0x81u,
-    0x83u, 0x04u, 0x81u, 0x06u, 0xF5u,
+    0x82u,
+    0x83u, 0x01u, 0x81u, 0x06u, 0xF5u,
+    0x83u, 0x05u, 0x81u, 0x06u, 0xF5u,
     0x03u, 0xA0u, 0x04u, 0x19u, 0x03u, 0xE8u, 0x05u, 0x19u, 0x01u, 0xF4u,
 };
 static uint8_t  wipe_env[TFW_SUIT_INTEGRATED_MAX];
@@ -511,6 +513,15 @@ static tfw_status_t load_wipe_set(void)
     return load(wipe_env, (uint16_t)n);
 }
 
+/* S1 as the M7's sense path raises it (hsm_loop.c), not over the channel: a
+ * wipe needs a signal the M7 observes itself (R3, plan 50 slice 1). The state
+ * is read back by a heartbeat, which changes neither the latch nor the wipe. */
+static void observe_s1(void)
+{
+    tfw_hsm_signal(tfw_hsm_cmd_engine(clock_ms), TFW_HSM_SIG_TAMPER_PIN, clock_ms);
+    TEST_ASSERT_EQUAL(TFW_OK, call(tfw_hsm_cmd_heartbeat, NULL, 0u));
+}
+
 static void test_an_acknowledged_wipe_reports_wiped_in_the_state(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, load_wipe_set());
@@ -518,7 +529,7 @@ static void test_an_acknowledged_wipe_reports_wiped_in_the_state(void)
     TEST_ASSERT_EQUAL(TFW_OK, call1(tfw_hsm_cmd_verdict, TFW_HSM_VERDICT_COMPROMISED));
     NO_ACTS();
     clock_ms = 400u;
-    TEST_ASSERT_EQUAL(TFW_OK, call1(tfw_hsm_cmd_report, TFW_HSM_SIG_IMA_VIOLATION));
+    observe_s1();
     ACTS(TFW_HSM_ACT_KEYS_WIPE, LOCK);
     state_is(SET | LOCKED | TFW_HSM_STATE_WIPED, 0u, 0u);
 }
@@ -529,7 +540,7 @@ static void test_a_refused_wipe_never_reports_wiped(void)
     wipe_st = TFW_ERR_CRYPTO;
     TEST_ASSERT_EQUAL(TFW_OK, call1(tfw_hsm_cmd_verdict, TFW_HSM_VERDICT_COMPROMISED));
     clock_ms = 400u;
-    TEST_ASSERT_EQUAL(TFW_OK, call1(tfw_hsm_cmd_report, TFW_HSM_SIG_IMA_VIOLATION));
+    observe_s1();
     ACTS(TFW_HSM_ACT_KEYS_WIPE, LOCK);
     state_is(SET | LOCKED, 0u, 0u);
 }
@@ -538,7 +549,19 @@ static void test_an_uncorroborated_wipe_rule_never_reports_wiped(void)
 {
     TEST_ASSERT_EQUAL(TFW_OK, load_wipe_set());
     TEST_ASSERT_EQUAL(TFW_OK, call1(tfw_hsm_cmd_verdict, TFW_HSM_VERDICT_CLEAR));
-    TEST_ASSERT_EQUAL(TFW_OK, call1(tfw_hsm_cmd_report, TFW_HSM_SIG_IMA_VIOLATION));
+    observe_s1();
+    ACTS(TFW_HSM_ACT_RECORD);
+    state_is(SET, 0u, 0u);
+}
+
+/* HSM_REPORT enters as reported: under a rule with a wipe and a compromised V
+ * inside W, the rule's other actions run and the keys stay (R3). */
+static void test_a_reported_signal_with_a_compromised_verdict_never_wipes(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, load_wipe_set());
+    TEST_ASSERT_EQUAL(TFW_OK, call1(tfw_hsm_cmd_verdict, TFW_HSM_VERDICT_COMPROMISED));
+    clock_ms = 400u;
+    TEST_ASSERT_EQUAL(TFW_OK, call1(tfw_hsm_cmd_report, TFW_HSM_SIG_HOTPLUG));
     ACTS(TFW_HSM_ACT_RECORD);
     state_is(SET, 0u, 0u);
 }
@@ -745,6 +768,7 @@ int main(void)
     RUN_TEST(test_an_acknowledged_wipe_reports_wiped_in_the_state);
     RUN_TEST(test_a_refused_wipe_never_reports_wiped);
     RUN_TEST(test_an_uncorroborated_wipe_rule_never_reports_wiped);
+    RUN_TEST(test_a_reported_signal_with_a_compromised_verdict_never_wipes);
     RUN_TEST(test_a_refused_message_with_no_set_is_not_counted);
     RUN_TEST(test_an_empty_record_reads_range);
     RUN_TEST(test_one_entry_reads_back_with_every_field);

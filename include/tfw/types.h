@@ -62,9 +62,9 @@ typedef enum {
     TFW_CRYPTO_TRUSTZONE      = 4, /* a key isolated by the core's TrustZone-M
                                     * secure state (RP2350, STM32H5 under
                                     * TF-M) */
-    TFW_CRYPTO_SOC_ENCLAVE    = 5  /* a key held in an SoC security enclave the
-                                    * application core cannot read (i.MX 95
-                                    * EdgeLock) */
+    TFW_CRYPTO_SOC_ENCLAVE    = 5  /* a key held in an SoC enclave the
+                                    * application core cannot read (EdgeLock
+                                    * ELE) */
 } tfw_crypto_tier_t;
 
 #endif /* TFW_TYPES_H */

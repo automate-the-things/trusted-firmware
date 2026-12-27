@@ -17,6 +17,7 @@
 /* 0x01 is the 328P. Board ids extend and are never renumbered, because an older
  * host must read an unknown id as unrecognised rather than as a board it knows. */
 #define TFW_BOARD_ID   0x02u
+#define TFW_HWMODEL_BOARD 0x0001u  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* UUIDv5(TFW_SUIT_VENDOR_ID, "atmega2560"): the SUIT class id a manifest for
  * this board names (issue #78). dc97b9d0-38d6-58e0-bb18-98bb2414d131. */

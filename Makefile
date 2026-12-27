@@ -8,7 +8,60 @@
 MAKEFLAGS += --no-builtin-rules
 SHELL := /bin/bash
 
-VERSION := $(shell cat VERSION)
+# APP_REFERENCE (hw-test, hw-enroll; mk/go.mk) comes from a provisioning record and is data. make
+# exports a command-line variable to every $(shell) and recipe, and exporting a recursive one
+# expands it, so a $(shell ...) inside it would run at the first $(shell) below. Pinned to its
+# literal text here, before any $(shell), it is never expanded.
+override APP_REFERENCE := $(value APP_REFERENCE)
+
+# VERSION and APP_EVIDENCE_REF (ALIAS_UCCS_V3=1's claims set and reference, #1555) are data the
+# same way: one from the command line or the environment is pinned to its literal text here,
+# before any $(shell) or export could expand it. VERSION from the environment is replaced by the
+# file's, as before. VERSION is checked below, on every build; mk/firmware.mk checks
+# APP_EVIDENCE_REF (64 hex digits) under ALIAS_UCCS_V3=1. A value from the command line outranks
+# a plain assignment, so it is pinned with override (review #1655): without it the recursive value
+# would stay and a $(shell ...) in it would expand. An environment value is pinned with a plain
+# assignment (review #1661): it keeps make's normal precedence, so the application's app.mk, read
+# later, still sets the digest its firmware reports. Only under make -e, where the environment
+# outranks that assignment (it leaves the value recursive; GNU make 4.4 still names the origin
+# "environment"), is it pinned with override.
+ifeq ($(origin APP_EVIDENCE_REF),command line)
+override APP_EVIDENCE_REF := $(value APP_EVIDENCE_REF)
+else ifneq ($(filter environment,$(origin APP_EVIDENCE_REF)),)
+APP_EVIDENCE_REF := $(value APP_EVIDENCE_REF)
+ifeq ($(flavor APP_EVIDENCE_REF),recursive)
+override APP_EVIDENCE_REF := $(value APP_EVIDENCE_REF)
+endif
+endif
+ifeq ($(origin VERSION),command line)
+override VERSION := $(value VERSION)
+else
+override VERSION := $(value VERSION)
+override VERSION := $(shell cat VERSION)
+endif
+# Every build's VERSION, from the command line or the VERSION file, is checked here, while make
+# parses and before any recipe sees it (review #1645 round 3: `make version` echoes it and
+# mk/boot.mk names a file with it on the default build): letters, digits and . + _ - only, and
+# not empty, so a quote, "*/", "$(", a space or a newline is refused. The check reads the raw
+# text ($(value)), so a "$(" is not expanded away. ALIAS_UCCS_V3=1's limits on its length are
+# scripts/ref_coswid.py's.
+VERSION_CHARS := 0 1 2 3 4 5 6 7 8 9 a b c d e f g h i j k l m n o p q r s t u v w x y z \
+  A B C D E F G H I J K L M N O P Q R S T U V W X Y Z . + _ -
+VERSION_DROP = $(if $(2),$(call VERSION_DROP,$(subst $(firstword $(2)),,$(1)),$(wordlist 2,99,$(2))),$(1))
+ifeq ($(value VERSION),)
+$(error VERSION is empty: it names the image's software version)
+endif
+ifneq ($(call VERSION_DROP,$(value VERSION),$(VERSION_CHARS)),)
+$(error VERSION may hold only letters, digits and . + _ - (it reaches a shell and a C comment); it holds others)
+endif
+
+# The Go packages the unit, coverage and lint targets run, as repo-root-relative package paths
+# (./sdk/go/cmd/tfwctl ./xkms/avr ...), space separated: the CI template passes the packages a
+# change reaches. Each target runs the selected packages inside its own module, from that module,
+# and none for a module the selection does not reach. Unset, or ./..., runs every package.
+# GO_LINT_PKGS is lint's own selection; unset, lint takes GO_TEST_PKGS (mk/go.mk go-pkgs).
+GO_TEST_PKGS ?=
+GO_LINT_PKGS ?=
 
 # First: host.mk and firmware.mk both name their outputs after APP_DIR's application, and link the empty runner, app_runner_none.c, when there is none.
 include mk/app.mk

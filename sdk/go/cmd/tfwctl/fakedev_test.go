@@ -110,6 +110,9 @@ type benchDevice struct {
 	features   uint32 // CAPS feature bits when not zero; every bit otherwise
 	refuse     map[tfw.Cmd]tfw.Status
 	cert       []byte // ATTEST_CERT's certificate; nil serves benchAliasCert
+	// eeprom, when set, holds what EEPROM_WRITE writes and serves it to
+	// EEPROM_READ, so a netcfg set reads back; nil answers every read 0xDEAD.
+	eeprom *eepromDevice
 }
 
 // benchAliasCert is what benchDevice serves for ATTEST_CERT: a certificate whose
@@ -148,6 +151,9 @@ func fill(n int, b byte) []byte { return bytes.Repeat([]byte{b}, n) }
 func (b *benchDevice) answer(f tfw.Frame) (tfw.Status, []byte) {
 	if st, ok := b.refuse[f.Cmd()]; ok {
 		return st, nil
+	}
+	if b.eeprom != nil && (f.Cmd() == tfw.CmdEEPROMRead || f.Cmd() == tfw.CmdEEPROMWrite) {
+		return b.eeprom.answer(f)
 	}
 	p := f.Payload
 	switch f.Cmd() {
@@ -234,6 +240,9 @@ func (b *benchDevice) answer(f tfw.Frame) (tfw.Status, []byte) {
 		return tfw.StatusOK, fill(tfw.AuthNonceLen, 0x11)
 	case tfw.CmdOTAStatus:
 		return tfw.StatusOK, binary.LittleEndian.AppendUint32([]byte{byte(tfw.OTAComplete)}, 4096)
+	case tfw.CmdHSMHeartbeat, tfw.CmdHSMReport, tfw.CmdHSMVerdict, tfw.CmdHSMSelect, tfw.CmdHSMLoad, tfw.CmdHSMRecordRead:
+		// hsm_test.go's bench: a fixed state, and two records.
+		return (&hsmBench{sent: map[tfw.Cmd][]byte{}}).answer(f)
 	case tfw.CmdOTAInfo:
 		i := []byte{2, 0, tfw.SlotTrial, 7, 0, 0, 0, 4, 3, 0, 0, 0}
 		return tfw.StatusOK, append(i, fill(32, 0xAB)...)
