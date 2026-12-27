@@ -1277,8 +1277,7 @@ BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
 boot-flash: $(BOOT_FLASH_HEX)
 	@$(ARCH_BOOT_FLASH)
 
-# The image-signing public key boot-provision-uds puts in the release tfw-boot: a PEM PUBLIC KEY.
-BOOT_PUBKEY ?=
+# BOOT_PUBKEY is the image-signing public key boot-provision-uds puts in the release tfw-boot: a PEM PUBLIC KEY. The Makefile takes its name as data.
 ifneq ($(filter boot-provision-uds,$(MAKECMDGOALS)),)
 ifneq ($(BOOT_TIER):$(BOOT_SIG),soft:p256-soft)
 $(error boot-provision-uds: BOOT_TIER=$(BOOT_TIER) BOOT_SIG=$(BOOT_SIG) has no UDS and key slots in flash; the soft root is BOOT_TIER=soft BOOT_SIG=p256-soft)
@@ -1300,15 +1299,17 @@ BOOT_UDS_LAST_STEP = \
 ## boot-provision-uds: flash the release tfw-boot with BOOT_PUBKEY=<pem> and a fresh UDS that is never kept (soft tier); lock-check is the last step
 boot-provision-uds: $(BOOT_TARGET).elf
 	@set -o pipefail; $(BOOT_UDS_TMP); \
-	 if [ "$$(grep -e '-----BEGIN' '$(BOOT_PUBKEY)')" != '-----BEGIN PUBLIC KEY-----' ]; then \
-	   echo "$@: REFUSED. BOOT_PUBKEY=$(BOOT_PUBKEY) is not one PEM PUBLIC KEY; a private key is never read here" >&2; exit 1; \
+	 if [ "$$(tr -d '\r' < "$$BOOT_PUBKEY" | grep -e '-----BEGIN')" != '-----BEGIN PUBLIC KEY-----' ]; then \
+	   echo "$@: REFUSED. BOOT_PUBKEY=$$BOOT_PUBKEY is not one PEM PUBLIC KEY; a private key is never read here" >&2; exit 1; \
 	 fi; \
-	 $(call P256_PUB,-pubin -in '$(BOOT_PUBKEY)',BOOT_PUBKEY=$(BOOT_PUBKEY) is not a P-256 public key in PEM,"$$tmp/pub"); \
+	 $(call P256_PUB,-pubin < "$$BOOT_PUBKEY",BOOT_PUBKEY=$$BOOT_PUBKEY is not a P-256 public key in PEM,"$$tmp/pub"); \
 	 if [ -e '$(BENCH_KEY)' ]; then \
 	   $(call BENCH_KEY_PUB,"$$tmp/bench.pub"); \
-	   if cmp -s "$$tmp/pub" "$$tmp/bench.pub"; then \
-	     echo "$@: REFUSED. BOOT_PUBKEY=$(BOOT_PUBKEY) is the bench key's public half (BENCH_KEY=$(BENCH_KEY)), development only; nothing was flashed" >&2; exit 1; \
-	   fi; \
+	   cmp -s "$$tmp/pub" "$$tmp/bench.pub"; \
+	   case $$? in \
+	     1) ;; \
+	     0) echo "$@: REFUSED. BOOT_PUBKEY=$$BOOT_PUBKEY is the bench key's public half (BENCH_KEY=$(BENCH_KEY)), development only; nothing was flashed" >&2; exit 1;; \
+	     *) echo "$@: could not compare BOOT_PUBKEY=$$BOOT_PUBKEY with the bench key; nothing was flashed" >&2; exit 1;; esac; \
 	 fi; \
 	 $(ARCH_LOCK_OPEN); \
 	 $(call BOOT_SLOT_PATCH,$<,tfw_boot_p256_key,$$tmp/pub,$$tmp/keyed.elf); \

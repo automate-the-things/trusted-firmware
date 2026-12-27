@@ -16,6 +16,7 @@ import json
 import os
 import pathlib
 import shlex
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -100,9 +101,7 @@ class BootFlashUds(unittest.TestCase):
         self.run_dir = pathlib.Path(tempfile.mkdtemp(dir=self.dir, prefix="run-"))
         bindir = self.run_dir / "bin"
         bindir.mkdir()
-        fake = bindir / "avrdude"
-        fake.write_text(FAKE_AVRDUDE)
-        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
+        self.stand_in("avrdude", FAKE_AVRDUDE)
         self.tmpdir = self.run_dir / "tmp"
         self.tmpdir.mkdir()
         self.flashed = self.run_dir / "flashed"
@@ -116,6 +115,12 @@ class BootFlashUds(unittest.TestCase):
                         FAKE_AVRDUDE_STATE=str(self.state), FAKE_AVRDUDE_LOG=str(self.log),
                         FAKE_AVRDUDE_FLASHED=str(self.flashed))
         self.record.unlink(missing_ok=True)
+
+    def stand_in(self, name, text):
+        """`text` as the program `name`, first on PATH."""
+        fake = self.run_dir / "bin" / name
+        fake.write_text(text)
+        fake.chmod(fake.stat().st_mode | stat.S_IXUSR)
 
     def part(self, hfuse=HFUSE_EESAVE, lock=LOCK_FACTORY):
         self.state.write_text(json.dumps({"hfuse": hfuse, "lock": lock}))
@@ -298,6 +303,66 @@ class BootFlashUds(unittest.TestCase):
         self.assert_refused(self.provision(pubkey=p384), "is not a P-256 public key in PEM")
         r = make([*self.vars, "boot-provision-uds"], self.env)
         self.assert_refused(r, 'REFUSED. BOOT_PUBKEY=""')
+
+    def test_provision_uds_refuses_when_the_keys_cannot_be_compared(self):
+        self.stand_in("cmp", "#!/bin/sh\nexit 2\n")
+        self.assert_refused(self.provision(), "could not compare")
+
+    def test_provision_uds_refuses_a_key_that_does_not_convert(self):
+        # A decoder that fails, one that writes nothing and one that stops short.
+        for body in ("cat > /dev/null; exit 1", "cat > /dev/null", "head -c 63"):
+            with self.subTest(body=body):
+                self.stand_in("basenc", f"#!/bin/sh\n{body}\n")
+                self.assert_refused(self.provision(), "could not write a public key's 64 bytes")
+        # The first key converts and the bench key does not.
+        self.stand_in("basenc", "#!/bin/sh\n"
+                      f"if mkdir '{self.run_dir}/once' 2> /dev/null; then\n"
+                      f"exec '{shutil.which('basenc')}' \"$@\"\n"
+                      "else cat > /dev/null; fi\n")
+        self.assert_refused(self.provision(), "bench.pub")
+
+    def test_provision_uds_takes_the_key_file_name_as_data(self):
+        pem = public_pem(self.image_key).read_text()
+        for name in ("image'key.pub", "image$(id).pub", "a'\"`id`;$(id)$$,&b.pub"):
+            key = self.run_dir / name
+            for where in ("command line", "environment"):
+                with self.subTest(name=name, where=where):
+                    key.write_text(pem)
+                    self.log.write_text("")
+                    if where == "environment":
+                        def run():
+                            return make([*self.vars, "boot-provision-uds"],
+                                        dict(self.env, BOOT_PUBKEY=str(key)))
+                    else:
+                        def run():
+                            return self.provision(pubkey=key)
+                    r = run()
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertEqual(len(self.writes()), 1)
+                    self.log.write_text("")
+                    key.unlink()
+                    self.assert_refused(run(), f"BOOT_PUBKEY={key} is not one PEM PUBLIC KEY")
+
+    def test_make_does_not_expand_the_key_file_name(self):
+        ran = self.run_dir / "ran"
+        name = f"$(shell touch {ran})"
+        self.assert_refused(self.provision(pubkey=name), f'BOOT_PUBKEY="{name}" is not one path')
+        self.assertFalse(ran.exists())
+        r = make([*self.vars, "boot-provision-uds"], dict(self.env, BOOT_PUBKEY=name))
+        self.assert_refused(r, f'BOOT_PUBKEY="{name}" is not one path')
+        self.assertFalse(ran.exists())
+
+    def test_provision_uds_takes_a_key_with_crlf_line_ends(self):
+        crlf = self.run_dir / "crlf.pub"
+        pem = public_pem(self.image_key).read_bytes().replace(b"\n", b"\r\n")
+        crlf.write_bytes(pem)
+        r = self.provision(pubkey=crlf)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(len(self.writes()), 1)
+        self.log.write_text("")
+        for more in (pem, self.image_key.read_bytes().replace(b"\n", b"\r\n")):
+            crlf.write_bytes(pem + more)
+            self.assert_refused(self.provision(pubkey=crlf), "is not one PEM PUBLIC KEY")
 
     def test_provision_uds_refuses_a_board_with_no_soft_root(self):
         for board in ("atmega328p", "atmega32u4"):
