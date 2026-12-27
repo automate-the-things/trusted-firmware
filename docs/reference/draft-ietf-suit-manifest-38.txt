@@ -5,19 +5,19 @@
 Network Working Group                                           B. Moran
 Internet-Draft                                               Arm Limited
 Intended status: Standards Track                           H. Tschofenig
-Expires: 20 December 2026                                          H-BRS
+Expires: 8 May 2027                  University of the Bundeswehr Munich
                                                              H. Birkholz
                                                           Fraunhofer SIT
                                                              K. Zandberg
                                                                    Inria
                                                           Ø. Rønningstad
                                                     Nordic Semiconductor
-                                                            18 June 2026
+                                                         4 November 2026
 
 
 A Concise Binary Object Representation (CBOR)-based Serialization Format
     for the Software Updates for Internet of Things (SUIT) Manifest
-                      draft-ietf-suit-manifest-37
+                      draft-ietf-suit-manifest-38
 
 Abstract
 
@@ -45,7 +45,7 @@ Status of This Memo
    time.  It is inappropriate to use Internet-Drafts as reference
    material or to cite them other than as "work in progress."
 
-   This Internet-Draft will expire on 20 December 2026.
+   This Internet-Draft will expire on 8 May 2027.
 
 
 
@@ -53,9 +53,9 @@ Status of This Memo
 
 
 
-Moran, et al.           Expires 20 December 2026                [Page 1]
+Moran, et al.              Expires 8 May 2027                   [Page 1]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
 Copyright Notice
@@ -85,9 +85,9 @@ Table of Contents
      5.2.  Authentication Block  . . . . . . . . . . . . . . . . . .  13
      5.3.  Manifest  . . . . . . . . . . . . . . . . . . . . . . . .  13
        5.3.1.  Critical Metadata . . . . . . . . . . . . . . . . . .  13
-       5.3.2.  Common  . . . . . . . . . . . . . . . . . . . . . . .  13
+       5.3.2.  Common  . . . . . . . . . . . . . . . . . . . . . . .  14
        5.3.3.  Command Sequences . . . . . . . . . . . . . . . . . .  14
-       5.3.4.  Integrity Check Values  . . . . . . . . . . . . . . .  14
+       5.3.4.  Integrity Check Values  . . . . . . . . . . . . . . .  15
        5.3.5.  Human-Readable Text . . . . . . . . . . . . . . . . .  15
      5.4.   Severable Elements . . . . . . . . . . . . . . . . . . .  15
      5.5.  Integrated Payloads . . . . . . . . . . . . . . . . . . .  15
@@ -95,40 +95,40 @@ Table of Contents
      6.1.  Manifest Processor Setup  . . . . . . . . . . . . . . . .  16
      6.2.   Required Checks  . . . . . . . . . . . . . . . . . . . .  17
      6.3.  Interpreter Fundamental Properties  . . . . . . . . . . .  18
-       6.3.1.  Resilience to Disruption  . . . . . . . . . . . . . .  18
+       6.3.1.  Resilience to Disruption  . . . . . . . . . . . . . .  19
      6.4.  Abstract Machine Description  . . . . . . . . . . . . . .  19
-     6.5.  Special Cases of Component Index  . . . . . . . . . . . .  21
-     6.6.  Serialized Processing Interpreter . . . . . . . . . . . .  22
+     6.5.  Special Cases of Component Index  . . . . . . . . . . . .  22
+     6.6.  Serialized Processing Interpreter . . . . . . . . . . . .  23
      6.7.  Parallel Processing Interpreter . . . . . . . . . . . . .  23
-   7.  Creating Manifests  . . . . . . . . . . . . . . . . . . . . .  24
+   7.  Creating Manifests  . . . . . . . . . . . . . . . . . . . . .  25
      7.1.  Compatibility Check Template  . . . . . . . . . . . . . .  25
-     7.2.  Trusted Invocation Template . . . . . . . . . . . . . . .  25
+     7.2.  Trusted Invocation Template . . . . . . . . . . . . . . .  26
      7.3.  Component Download Template . . . . . . . . . . . . . . .  26
-     7.4.  Install Template  . . . . . . . . . . . . . . . . . . . .  26
+     7.4.  Install Template  . . . . . . . . . . . . . . . . . . . .  27
      7.5.  Integrated Payload Template . . . . . . . . . . . . . . .  27
 
 
 
-Moran, et al.           Expires 20 December 2026                [Page 2]
+Moran, et al.              Expires 8 May 2027                   [Page 2]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
-     7.6.  Load from Nonvolatile Storage Template  . . . . . . . . .  27
+     7.6.  Load from Nonvolatile Storage Template  . . . . . . . . .  28
      7.7.  A/B Image Template  . . . . . . . . . . . . . . . . . . .  28
-   8.  Metadata Structure  . . . . . . . . . . . . . . . . . . . . .  29
+   8.  Metadata Structure  . . . . . . . . . . . . . . . . . . . . .  30
      8.1.  Encoding Considerations . . . . . . . . . . . . . . . . .  30
      8.2.  Envelope  . . . . . . . . . . . . . . . . . . . . . . . .  30
-     8.3.  Authenticated Manifests . . . . . . . . . . . . . . . . .  30
-     8.4.  Manifest  . . . . . . . . . . . . . . . . . . . . . . . .  31
+     8.3.  Authenticated Manifests . . . . . . . . . . . . . . . . .  31
+     8.4.  Manifest  . . . . . . . . . . . . . . . . . . . . . . . .  32
        8.4.1.  suit-manifest-version . . . . . . . . . . . . . . . .  32
-       8.4.2.  suit-manifest-sequence-number . . . . . . . . . . . .  32
-       8.4.3.  suit-reference-uri  . . . . . . . . . . . . . . . . .  32
-       8.4.4.  suit-text . . . . . . . . . . . . . . . . . . . . . .  32
-       8.4.5.  suit-common . . . . . . . . . . . . . . . . . . . . .  34
-       8.4.6.  SUIT_Command_Sequence . . . . . . . . . . . . . . . .  35
-       8.4.7.  Reporting Policy  . . . . . . . . . . . . . . . . . .  37
-       8.4.8.  SUIT_Parameters . . . . . . . . . . . . . . . . . . .  38
+       8.4.2.  suit-manifest-sequence-number . . . . . . . . . . . .  33
+       8.4.3.  suit-reference-uri  . . . . . . . . . . . . . . . . .  33
+       8.4.4.  suit-text . . . . . . . . . . . . . . . . . . . . . .  33
+       8.4.5.  suit-common . . . . . . . . . . . . . . . . . . . . .  35
+       8.4.6.  SUIT_Command_Sequence . . . . . . . . . . . . . . . .  36
+       8.4.7.  Reporting Policy  . . . . . . . . . . . . . . . . . .  38
+       8.4.8.  SUIT_Parameters . . . . . . . . . . . . . . . . . . .  39
        8.4.9.  SUIT_Condition  . . . . . . . . . . . . . . . . . . .  46
        8.4.10. SUIT_Directive  . . . . . . . . . . . . . . . . . . .  49
        8.4.11. suit-command-custom . . . . . . . . . . . . . . . . .  54
@@ -165,9 +165,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026                [Page 3]
+Moran, et al.              Expires 8 May 2027                   [Page 3]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    Appendix C.  Design Rationale . . . . . . . . . . . . . . . . . .  99
@@ -221,9 +221,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026                [Page 4]
+Moran, et al.              Expires 8 May 2027                   [Page 4]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    *  Extensible.
@@ -277,9 +277,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026                [Page 5]
+Moran, et al.              Expires 8 May 2027                   [Page 5]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    The available commands support simple steps, such as copying a
@@ -333,9 +333,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026                [Page 6]
+Moran, et al.              Expires 8 May 2027                   [Page 6]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    *  Update Authority: The owner of a cryptographic key used to sign
@@ -389,9 +389,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026                [Page 7]
+Moran, et al.              Expires 8 May 2027                   [Page 7]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    *  Firmware: Software that is typically changed infrequently, stored
@@ -445,9 +445,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026                [Page 8]
+Moran, et al.              Expires 8 May 2027                   [Page 8]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    The complete CDDL ([RFC8610]) definition is provided in Appendix A,
@@ -501,9 +501,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026                [Page 9]
+Moran, et al.              Expires 8 May 2027                   [Page 9]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    *  bootloader complexity constraints may require simple selection
@@ -557,9 +557,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 10]
+Moran, et al.              Expires 8 May 2027                  [Page 10]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    2.  Verify the applicability of the manifest.
@@ -613,9 +613,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 11]
+Moran, et al.              Expires 8 May 2027                  [Page 11]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
        2.  Common metadata, such as affected components.
@@ -669,9 +669,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 12]
+Moran, et al.              Expires 8 May 2027                  [Page 12]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    See Section 8.2 for more detail.
@@ -691,8 +691,10 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    *  COSE_Mac0_Tagged
 
-   Each of these objects is used in detached payload mode.  The payload
-   is the bstr-wrapped SUIT_Digest.
+   Each of these objects is used in detached payload mode.  The detached
+   payload bytes are the CBOR encoding of the SUIT_Digest array, carried
+   as the contents of the first byte string in SUIT_Authentication
+   (Section 8.3).
 
    See Section 8.3 for more detail.
 
@@ -713,6 +715,21 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    See Section 8.4.1, Section 8.4.2, and Section 8.4.3 for more detail.
 
+
+
+
+
+
+
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 13]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
 5.3.2.  Common
 
    Some metadata is used repeatedly and in more than one command
@@ -722,14 +739,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    sequence to execute prior to each other command sequence.  The common
    command sequence is typically used to set commonly used values and
    perform compatibility checks.  The common command sequence MUST NOT
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 13]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    have any side-effects outside of setting parameter values.
 
    See Section 8.4.5 for more detail.
@@ -762,6 +771,21 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    See Section 8.4.6 for more detail.
 
+
+
+
+
+
+
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 14]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
 5.3.4.  Integrity Check Values
 
    To enable severable elements Section 5.4, there needs to be a
@@ -772,19 +796,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    integrity-checked using Command Sequences.
 
    See Section 8.4.12 for more detail.
-
-
-
-
-
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 14]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
 5.3.5.  Human-Readable Text
 
@@ -824,6 +835,13 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    In some cases, it is beneficial to include a payload in the Envelope
    of a manifest.  For example:
 
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 15]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
    *  When an update is delivered via a comparatively unconstrained
       medium, such as a removable mass storage device, it may be
       beneficial to bundle updates into single files.
@@ -832,15 +850,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
       key, that payload may be placed in the manifest's envelope.
 
    See Section 7.5 for more detail.
-
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 15]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
 6.  Manifest Processor Behavior
 
@@ -882,6 +891,13 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    *  Payload not available.
 
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 16]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
    *  Application crashed when executed.
 
    *  Watchdog timeout occurred.
@@ -890,15 +906,21 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    *  Missing required component from a Component Set.
 
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 16]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    *  Required parameter not supplied.
+
+   A Manifest Processor MUST NOT silently ignore functionality that a
+   Recipient is required to process, including commands, conditions,
+   parameters, or other required processing functionality, when the
+   Manifest Processor does not support that functionality.  It MUST
+   report a failure according to the processing context in which the
+   unsupported functionality is encountered.  Conditions and Directives
+   share a single namespace making unsupported conditions and directives
+   indistinguishable from each other.  Consequently, if a Manifest
+   Processor attempts to execute an unsupported command, it MUST Abort
+   the current Procedure, regardless of the value of suit-parameter-
+   soft-failure.  This rule does not require processing of metadata that
+   its defining specification explicitly permits the Recipient to
+   ignore, not consume, or sever at the applicable processing stage.
 
    These failure reasons MAY be combined with retry mechanisms prior to
    marking a manifest as invalid.
@@ -924,6 +946,14 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    use an ACL (see Section 9) to determine the extent of the rights
    conferred by that authenticity.
 
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 17]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
    Once a valid, authentic manifest has been selected, the manifest
    processor MUST examine the component list and check that the number
    of components listed in the manifest is not larger than the number in
@@ -947,13 +977,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    If the manifest contains more than one component, each command
    sequence MUST begin with a Set Component Index Section 8.4.10.1.
 
-
-
-Moran, et al.           Expires 20 December 2026               [Page 17]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    If a Recipient supports groups of interdependent components (a
    Component Set), then it SHOULD verify that all Components in the
    Component Set are specified by one update, that is:
@@ -976,6 +999,16 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    3.  Executing the same manifest on multiple Recipients MUST result in
        the same system state.
+
+
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 18]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
 
    NOTE: when using A/B images, the manifest functions as two (or more)
    logical manifests, each of which applies to a system in a particular
@@ -1002,14 +1035,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    The journal enables the parser to re-create the state just prior to
    the disruption.  This journal can, for example, be a SUIT Report or a
    journaling file system. 4.  Where a command is not repeatable because
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 18]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    of the way in which it alters system state (e.g., swapping images or
    in-place delta) it is resumable or revertible.  This applies
    primarily to commands that modify at least one source component as
@@ -1033,6 +1058,14 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    arrays of binary strings and a Component Index is an index into the
    array of Component Identifiers.
 
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 19]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
    Conditions MUST NOT have any side-effects other than informing the
    interpreter of success or failure.  The Interpreter does not Abort if
    the Soft Failure flag (Section 8.4.8.15) is set when a Condition
@@ -1055,16 +1088,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    The following table describes the semantics of each operation.  The
    pseudo-code semantics are inspired by the Python programming
    language.
-
-
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 19]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
     +========================+========================================+
     | pseudo-code operation  | Semantics                              |
@@ -1091,6 +1114,14 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    represents the parameters for the current component.  Most commands
    operate on a component.
 
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 20]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
     +=========================+======================================+
     | Command Name            | Semantic of the Operation            |
     +=========================+======================================+
@@ -1114,14 +1145,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
     | Invoke                  | invoke(current)                      |
     +-------------------------+--------------------------------------+
     | Fetch                   | store(current,                       |
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 20]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
     |                         | fetch(current.params[uri]))          |
     +-------------------------+--------------------------------------+
     | Write                   | store(current,                       |
@@ -1147,6 +1170,14 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
     +-------------------------+--------------------------------------+
     | Run Sequence            | exec(arg)                            |
     +-------------------------+--------------------------------------+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 21]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
     | Invoke with Arguments   | invoke(current, arg)                 |
     +-------------------------+--------------------------------------+
 
@@ -1167,16 +1198,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    supports 3 or more components.  True MUST be supported by Set
    Component Index if the Recipient supports 2 or more components.  Each
    of these operates on the list of components declared in the manifest.
-
-
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 21]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
    Integer indices are the default case as described in the previous
    section.  An array of integers represents a list of the components
@@ -1205,6 +1226,14 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    for current in current-list:
        cmd(current)
 
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 22]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
    Try Each and Run Sequence are affected in the same way as other
    commands: they are invoked once for each possible Component.  This
    means that the sequences that are arguments to Try Each and Run
@@ -1223,16 +1252,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    overall volatile storage required to process the update so that the
    only limit on number of components is the size of the manifest.
    However, this approach requires additional processing power.
-
-
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 22]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
    In order to operate in this mode, the manifest processor loops on
    each section for every supported component, simply ignoring commands
@@ -1262,6 +1281,15 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    Processor MAY issue commands before it has completed adding all
    remaining commands to the issue queue/pool.
 
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 23]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
    While adding commands to the issue queue or pool, if the Manifest
    Processor encounters any of the following commands, it MUST treat the
    command as a barrier, draining the issue queue/pool and waiting for
@@ -1277,18 +1305,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    completed, the Manifest Processor issues the barrier command, after
    which it may resume parallel processing if Strict Order is still
    False.
-
-
-
-
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 23]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
    A Component MUST NOT be both a target of an operation and a source of
    data (for example, in Copy or Swap) in a Command Sequence where
@@ -1320,6 +1336,16 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
       presets the component index before each iteration of the sequence
       argument.
 
+
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 24]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
    These rules isolate each sequence from each other sequence, ensuring
    that they operate as expected.  When Strict Order = False, any
    further Set Component Index directives in the Run Sequence command
@@ -1335,16 +1361,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    into a sequence of operations required to achieve that state.  The
    process of constructing COSE structures and the calculation of
    cryptographic values is covered in [RFC9052].
-
-
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 24]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
    Compiling desired system state into a sequence of operations can be
    accomplished in many ways.  Several templates are provided below to
@@ -1378,6 +1394,14 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    *  Override Parameters directive (see Section 8.4.10.3) for Vendor ID
       and Class ID (see Section 8.4.8)
 
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 25]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
    *  Check Vendor Identifier condition (see Section 8.4.8.2)
 
    *  Check Class Identifier condition (see Section 8.4.8.2)
@@ -1394,13 +1418,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    *  Override Parameters directive (see Section 8.4.10.3) for Image
       Digest and Image Size (see Section 8.4.8)
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 25]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
    The system validation sequence contains the following commands:
 
@@ -1433,6 +1450,14 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    *  Override Parameters directive (see Section 8.4.10.3) for URI (see
       Section 8.4.8.10)
 
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 26]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
    *  Fetch directive (see Section 8.4.10.4)
 
    *  Check Image Match condition (see Section 8.4.9.2)
@@ -1447,16 +1472,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    The goal of the Install template is to use an image already stored in
    an identified component to copy into a second component.
-
-
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 26]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
    This template is typically used with the Component Download template,
    however a modification to that template is required: the Component
@@ -1492,6 +1507,13 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    a payload and add it to the manifest envelope, using the URI as the
    key.
 
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 27]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
 7.6.  Load from Nonvolatile Storage Template
 
    The goal of the Load from Nonvolatile Storage template is to load an
@@ -1506,13 +1528,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
       Component (see Section 8.4.8)
 
    *  Copy directive (see Section 8.4.10.5)
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 27]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
    As outlined in Section 6.4, the Copy directive needs a source and a
    destination to be configured.  The source is configured via Component
@@ -1547,6 +1562,14 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
          o  Check Slot Condition (see Section 8.4.9.4)
 
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 28]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
          o  Override Parameters directive (see Section 8.4.10.3) for
             Image Digest B and Image Size B (see Section 8.4.8)
 
@@ -1562,13 +1585,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
             Section 8.4.8) for Slot A
 
          o  Check Slot Condition (see Section 8.4.9.4)
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 28]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
          o  Set Parameters directive (see Section 8.4.10.3) for URI A
             (see Section 8.4.8)
@@ -1602,6 +1618,14 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
       -  Second Sequence:
 
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 29]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
          o  Override Parameters directive (see Section 8.4.10.3,
             Section 8.4.8) for Slot B
 
@@ -1618,13 +1642,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    The metadata for SUIT updates is composed of several primary
    constituent parts: Authentication Information, Manifest, Severable
    Elements and Integrated Payloads.
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 29]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
    For a diagram of the metadata structure, see Section 5.
 
@@ -1655,6 +1672,16 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    the SUIT metadata.  It allows for modular processing of the manifest
    by ordering components in the expected order of processing.
 
+
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 30]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
+
    The Envelope is encoded as a CBOR Map. Each element of the Envelope
    is enclosed in a bstr, which allows computation of a message digest
    against known bounds.
@@ -1674,14 +1701,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    SUIT_Authentication_Block /= COSE_Mac0_Tagged
    SUIT_Authentication_Block /= COSE_Sign1_Tagged
 
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 30]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    The SUIT_Digest is computed over the bstr-wrapped SUIT_Manifest that
    is present in the SUIT_Envelope at the suit-manifest key.  The
    SUIT_Digest MUST always be present.  The Manifest Processor requires
@@ -1689,9 +1708,15 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    protected from tampering between the time of creation and the time of
    signing/MACing.
 
-   The SUIT_Authentication_Block is computed using detached payloads, as
-   described in RFC 9052 [RFC9052].  The detached payload in each case
-   is the bstr-wrapped SUIT_Digest at the beginning of the list.
+   The SUIT_Authentication_Block is computed using detached payloads as
+   described in [RFC9052].  In each case, the detached payload bytes are
+   the contents of the first byte string in SUIT_Authentication, namely
+   the CBOR encoding of the SUIT_Digest array.  These bytes form the
+   value of the payload field in Sig_structure or MAC_structure, whose
+   byte-string encoding is supplied when that structure is encoded.  No
+   additional byte-string wrapper is included in the detached payload
+   bytes.  The payload field in the transmitted COSE object is nil.
+
    Signers (or MAC calculators) MUST verify the SUIT_Digest prior to
    performing the cryptographic computation to avoid "Time-of-check to
    time-of-use" type of attack.  When multiple
@@ -1705,6 +1730,13 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    element, regardless of canonical encoding of CBOR.  The algorithms
    used in SUIT_Authentication are defined by the profiles declared in
    [I-D.ietf-suit-mti].
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 31]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
 
 8.4.  Manifest
 
@@ -1730,14 +1762,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    The Text section, or any Command Sequence of the Update Procedure
    (Image Fetch, Image Installation and, System Validation) can be
    either a CBOR structure or a SUIT_Digest.  In each of these cases,
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 31]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    the SUIT_Digest provides for a severable element.  Severable elements
    are RECOMMENDED to implement.  In particular, the human-readable text
    SHOULD be severable, since most useful text elements occupy more
@@ -1754,6 +1778,21 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    The suit-manifest-version indicates the version of serialization used
    to encode the manifest.  Version 1 is the version described in this
    document. suit-manifest-version is REQUIRED to implement.
+
+
+
+
+
+
+
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 32]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
 
 8.4.2.  suit-manifest-sequence-number
 
@@ -1787,13 +1826,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    The SUIT_Text_Map is defined in the following CDDL.
 
-
-
-Moran, et al.           Expires 20 December 2026               [Page 32]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    tag38-ltag = text .regexp "[a-zA-Z]{1,8}(-[a-zA-Z0-9]{1,8})*"
 
    SUIT_Text_Map = {
@@ -1809,6 +1841,14 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    Each SUIT_Component_Identifier => map entry contains a map of integer
    => text values.  All SUIT_Component_Identifiers present in suit-text
    MUST also be present in suit-common (Section 8.4.5).
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 33]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
 
    suit-text contains all the human-readable information that describes
    any and all parts of the manifest, its payload(s) and its
@@ -1842,16 +1882,29 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
                                   Table 3
 
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 33]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    The following table describes the text fields available in each map
    identified by a SUIT_Component_Identifier.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 34]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
 
     +=================================+===============================+
     | CDDL Structure                  | Description                   |
@@ -1890,22 +1943,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    will be affected by the content of the current manifest. suit-
    components is REQUIRED to implement.
 
-
-
-
-
-
-
-
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 34]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    suit-shared-sequence is a SUIT_Command_Sequence to execute prior to
    executing any other command sequence.  Typical actions in suit-
    shared-sequence include setting expected Recipient identity and image
@@ -1915,6 +1952,15 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    Try Each command is required by more than one Command Sequence,
    placing that parameter or command in suit-shared-sequence results in
    a smaller encoding.
+
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 35]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
 
 8.4.5.1.  SUIT_Component_Identifier
 
@@ -1954,14 +2000,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
        payload from temporary storage, and unpacking a payload. suit-
        install is OPTIONAL to implement.
 
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 35]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    3.  Image Validation: suit-validate is a SUIT_Command_Sequence to
        execute in order to validate that the result of applying the
        update is correct.  Typical actions involve image validation.
@@ -1972,6 +2010,13 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
        include copying an image from permanent storage into RAM,
        optionally including actions such as decryption or decompression.
        suit-load is OPTIONAL to implement.
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 36]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
 
    5.  Invoke or Boot: suit-invoke is a SUIT_Command_Sequence to execute
        in order to invoke an image. suit-invoke typically contains a
@@ -2010,14 +2055,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    *  Set/Override Parameters
 
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 36]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    *  Try Each
 
    *  Run Sequence
@@ -2025,6 +2062,17 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    Reporting policies provide a hint to the manifest processor of
    whether to add the success or failure of a command to any report that
    it generates.
+
+
+
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 37]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
 
    Many conditions and directives apply to a given component, and these
    generally grouped together.  Therefore, a special command to set the
@@ -2066,14 +2114,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    Any or all of these policies may be enabled at once.
 
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 37]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    At the completion of each command, a Manifest Processor MAY forward
    information about the command to a Reporting Engine, which is
    responsible for reporting boot or update status to a third party.
@@ -2082,6 +2122,13 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    to the SUIT Manifest Processor.
 
    The information elements provided to the Reporting Engine are:
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 38]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
 
    *  The reporting policy
 
@@ -2121,15 +2168,6 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    consistent way.  This allows reuse of parameters between commands,
    thus reducing manifest size.
 
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 38]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
-
    Most parameters are scoped to a specific component.  This means that
    setting a parameter for one component has no effect on the parameters
    of any other component.  The only exceptions to this are two Manifest
@@ -2143,47 +2181,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 39]
+Moran, et al.              Expires 8 May 2027                  [Page 39]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    +==============+==================================+=================+
@@ -2237,9 +2237,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 40]
+Moran, et al.              Expires 8 May 2027                  [Page 40]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    division of responsibility within a pull parser.  The same
@@ -2293,9 +2293,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 41]
+Moran, et al.              Expires 8 May 2027                  [Page 41]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    Suppose that the Wi-Fi module's firmware has a proprietary update
@@ -2349,9 +2349,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 42]
+Moran, et al.              Expires 8 May 2027                  [Page 42]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    Class-specific-information is composed of a variety of data, for
@@ -2405,9 +2405,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 43]
+Moran, et al.              Expires 8 May 2027                  [Page 43]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
 8.4.8.8.  suit-parameter-component-slot
@@ -2461,9 +2461,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 44]
+Moran, et al.              Expires 8 May 2027                  [Page 44]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
 8.4.8.12.  suit-parameter-invoke-args
@@ -2517,9 +2517,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 45]
+Moran, et al.              Expires 8 May 2027                  [Page 45]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    suit-parameter-soft-failure is scoped to the enclosing
@@ -2573,9 +2573,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 46]
+Moran, et al.              Expires 8 May 2027                  [Page 46]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    +===================+==================================+===========+
@@ -2629,9 +2629,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 47]
+Moran, et al.              Expires 8 May 2027                  [Page 47]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    executing if suit-parameter-soft-failure (Section 8.4.8.15) is set.
@@ -2685,9 +2685,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 48]
+Moran, et al.              Expires 8 May 2027                  [Page 48]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
 8.4.9.3.  suit-condition-check-content
@@ -2741,9 +2741,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 49]
+Moran, et al.              Expires 8 May 2027                  [Page 49]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
     +===============+====================================+===========+
@@ -2797,9 +2797,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 50]
+Moran, et al.              Expires 8 May 2027                  [Page 50]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    If the following commands apply to ONE component, an unsigned integer
@@ -2853,9 +2853,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 51]
+Moran, et al.              Expires 8 May 2027                  [Page 51]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
 8.4.10.4.  suit-directive-fetch
@@ -2909,9 +2909,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 52]
+Moran, et al.              Expires 8 May 2027                  [Page 52]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    The size and digest of the payload to be fetched are typically set
@@ -2965,9 +2965,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 53]
+Moran, et al.              Expires 8 May 2027                  [Page 53]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
 8.4.10.8.  suit-directive-run-sequence
@@ -3021,9 +3021,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 54]
+Moran, et al.              Expires 8 May 2027                  [Page 54]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
 8.4.12.  Integrity Check Values
@@ -3077,9 +3077,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 55]
+Moran, et al.              Expires 8 May 2027                  [Page 55]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
       +=====================+==================+====================+
@@ -3133,9 +3133,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 56]
+Moran, et al.              Expires 8 May 2027                  [Page 56]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
       +==================+==================+======================+
@@ -3189,9 +3189,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 57]
+Moran, et al.              Expires 8 May 2027                  [Page 57]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    At time of manifest creation, the Author MAY chose to make a manifest
@@ -3245,9 +3245,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 58]
+Moran, et al.              Expires 8 May 2027                  [Page 58]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
 10.  SUIT Digest Container
@@ -3286,25 +3286,8 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
    Additionally, IANA is requested to register:
 
-   *  allocate CBOR tag 107 (suggested) in the "CBOR Tags" registry for
-      the SUIT Envelope.  The CBOR Tag's Data Item is a map, with
-      semantics of a SUIT_Envelope as defined in Appendix A
-
-   *  allocate CBOR tag 1070 (suggested) in the "CBOR Tags" registry for
-      the SUIT Manifest.  The CBOR Tag's Data Item is a map, with
-      semantics of a SUIT_Manifest as defined in Appendix A
-
    *  allocate media type application/suit-envelope+cose in the "Media
       Types" registry, see below.
-
-
-
-
-
-Moran, et al.           Expires 20 December 2026               [Page 59]
-
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
-
 
    *  allocate Namespace CBOR PEN in the "UUID Namespace IDs" registry
       with value 47fbdabb-f2e4-55f0-bb39-3620c2f6df4e, as defined in
@@ -3315,6 +3298,13 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
    IANA is requested to create a new category for Software Update for
    the Internet of Things (SUIT) and a page within this category for
    SUIT manifests.
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 59]
+
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
+
 
    IANA is also requested to create several registries defined in the
    subsections below.
@@ -3357,9 +3347,19 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 60]
+
+
+
+
+
+
+
+
+
+
+Moran, et al.              Expires 8 May 2027                  [Page 60]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
           +============+=================+======================+
@@ -3413,9 +3413,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 61]
+Moran, et al.              Expires 8 May 2027                  [Page 61]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
           | 1          | Encoding        | Section 8.4.1 of     |
@@ -3469,9 +3469,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 62]
+Moran, et al.              Expires 8 May 2027                  [Page 62]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
           +============+=================+======================+
@@ -3525,9 +3525,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 63]
+Moran, et al.              Expires 8 May 2027                  [Page 63]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
           |            |                 | [TBD: this document] |
@@ -3581,9 +3581,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 64]
+Moran, et al.              Expires 8 May 2027                  [Page 64]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
 11.5.  SUIT Parameters
@@ -3637,9 +3637,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 65]
+Moran, et al.              Expires 8 May 2027                  [Page 65]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
           |            | Component       | [TBD: this document] |
@@ -3693,9 +3693,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 66]
+Moran, et al.              Expires 8 May 2027                  [Page 66]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
           +============+=================+======================+
@@ -3749,9 +3749,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 67]
+Moran, et al.              Expires 8 May 2027                  [Page 67]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    *  Specifications are required for the standards track range of point
@@ -3805,9 +3805,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 68]
+Moran, et al.              Expires 8 May 2027                  [Page 68]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
         Type name: application
@@ -3861,9 +3861,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 69]
+Moran, et al.              Expires 8 May 2027                  [Page 69]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
 12.  Security Considerations
@@ -3917,9 +3917,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 70]
+Moran, et al.              Expires 8 May 2027                  [Page 70]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    +----------------------------+-------------------+-----------------------------------+
@@ -3973,9 +3973,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 71]
+Moran, et al.              Expires 8 May 2027                  [Page 71]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    +----------------------------+-------------------+-----------------------------------+
@@ -4029,9 +4029,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 72]
+Moran, et al.              Expires 8 May 2027                  [Page 72]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    We would like to thank our responsible area director, Roman Danyliw,
@@ -4085,9 +4085,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 73]
+Moran, et al.              Expires 8 May 2027                  [Page 73]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
               suit-update-management-12, 18 June 2026,
@@ -4141,9 +4141,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 74]
+Moran, et al.              Expires 8 May 2027                  [Page 74]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    [RFC9124]  Moran, B., Tschofenig, H., and H. Birkholz, "A Manifest
@@ -4197,9 +4197,9 @@ Appendix A.  Full CDDL
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 75]
+Moran, et al.              Expires 8 May 2027                  [Page 75]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    SUIT_start = SUIT_Envelope_Tagged / SUIT_Manifest_Tagged / start
@@ -4253,9 +4253,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 76]
+Moran, et al.              Expires 8 May 2027                  [Page 76]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    SUIT_Unseverable_Members = (
@@ -4309,9 +4309,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 77]
+Moran, et al.              Expires 8 May 2027                  [Page 77]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    IndexArg /= [+uint]
@@ -4365,9 +4365,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 78]
+Moran, et al.              Expires 8 May 2027                  [Page 78]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    $$SUIT_Parameters //= (suit-parameter-vendor-identifier =>
@@ -4421,9 +4421,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 79]
+Moran, et al.              Expires 8 May 2027                  [Page 79]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
        ? suit-text-manifest-description => tstr,
@@ -4477,9 +4477,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 80]
+Moran, et al.              Expires 8 May 2027                  [Page 80]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    suit-directive-try-each                 = 15
@@ -4533,12 +4533,12 @@ Appendix B.  Examples
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 81]
+Moran, et al.              Expires 8 May 2027                  [Page 81]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
-   [example private key omitted from this copy; see Appendix B (Examples) in https://datatracker.ietf.org/doc/html/draft-ietf-suit-manifest-37]
+   [example private key omitted from this copy; see Appendix B (Examples) in https://datatracker.ietf.org/doc/html/draft-ietf-suit-manifest-38]
 
    The corresponding public key can be used to verify these examples:
 
@@ -4585,9 +4585,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 82]
+Moran, et al.              Expires 8 May 2027                  [Page 82]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
      +===================+==========+==========+==========+==========+
@@ -4641,9 +4641,9 @@ B.1.  Example 0: Secure Boot
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 83]
+Moran, et al.              Expires 8 May 2027                  [Page 83]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
                    / unprotected / {
@@ -4697,9 +4697,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 84]
+Moran, et al.              Expires 8 May 2027                  [Page 84]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    d86ba2025827815824822f58206658ea560262696dd1f13b782239a064da
@@ -4753,9 +4753,9 @@ B.2.  Example 1: Simultaneous Download and Installation of Payload
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 85]
+Moran, et al.              Expires 8 May 2027                  [Page 85]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
                ]) >>
@@ -4809,9 +4809,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 86]
+Moran, et al.              Expires 8 May 2027                  [Page 86]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    d86ba2025827815824822f58201f2e7acca0dc2786f2fe4eb947f50873a6
@@ -4865,9 +4865,9 @@ B.3.  Example 2: Simultaneous Download, Installation, Secure Boot,
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 87]
+Moran, et al.              Expires 8 May 2027                  [Page 87]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
                    / unprotected / {
@@ -4921,9 +4921,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 88]
+Moran, et al.              Expires 8 May 2027                  [Page 88]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
                    / digest-bytes /
@@ -4977,9 +4977,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 89]
+Moran, et al.              Expires 8 May 2027                  [Page 89]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    d86ba4025873825824822f58206a5197ed8f9dccf733d1c89a359441708e
@@ -5033,9 +5033,9 @@ B.4.  Example 3: A/B images
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 90]
+Moran, et al.              Expires 8 May 2027                  [Page 90]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    107({
@@ -5089,9 +5089,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 91]
+Moran, et al.              Expires 8 May 2027                  [Page 91]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
                                }
@@ -5145,9 +5145,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 92]
+Moran, et al.              Expires 8 May 2027                  [Page 92]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
            } >>
@@ -5201,9 +5201,9 @@ B.5.  Example 4: Load from External Storage
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 93]
+Moran, et al.              Expires 8 May 2027                  [Page 93]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    *  Install (Section 7.4)
@@ -5257,9 +5257,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 94]
+Moran, et al.              Expires 8 May 2027                  [Page 94]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
                        / condition-vendor-identifier / 1,15,
@@ -5313,9 +5313,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 95]
+Moran, et al.              Expires 8 May 2027                  [Page 95]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
        })
@@ -5369,9 +5369,9 @@ B.6.  Example 5: Two Images
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 96]
+Moran, et al.              Expires 8 May 2027                  [Page 96]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    107({
@@ -5425,9 +5425,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 97]
+Moran, et al.              Expires 8 May 2027                  [Page 97]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
                                / algorithm-id / -16 / "sha256" /,
@@ -5481,9 +5481,9 @@ Internet-Draft          CBOR-based SUIT Manifest               June 2026
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 98]
+Moran, et al.              Expires 8 May 2027                  [Page 98]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    d86ba2025827815824822f582015ce60f77657e4531dc329155f8b0ed78f
@@ -5537,9 +5537,9 @@ Appendix C.  Design Rationale
 
 
 
-Moran, et al.           Expires 20 December 2026               [Page 99]
+Moran, et al.              Expires 8 May 2027                  [Page 99]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    the language specifies linear behavior, without reverse branches.
@@ -5593,9 +5593,9 @@ C.1.  C.1 Design Rationale: Envelope
 
 
 
-Moran, et al.           Expires 20 December 2026              [Page 100]
+Moran, et al.              Expires 8 May 2027                 [Page 100]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    3.  This enables multiple authentication schemes.
@@ -5649,9 +5649,9 @@ C.2.  C.2 Byte String Wrappers
 
 
 
-Moran, et al.           Expires 20 December 2026              [Page 101]
+Moran, et al.              Expires 8 May 2027                 [Page 101]
 
-Internet-Draft          CBOR-based SUIT Manifest               June 2026
+Internet-Draft          CBOR-based SUIT Manifest           November 2026
 
 
    A severed SUIT command sequence will appear in the envelope, so it
@@ -5674,7 +5674,7 @@ Authors' Addresses
 
 
    Hannes Tschofenig
-   University of Applied Sciences Bonn-Rhein-Sieg
+   University of the Bundeswehr Munich
    Germany
    Email: Hannes.Tschofenig@gmx.net
 
@@ -5705,4 +5705,4 @@ Authors' Addresses
 
 
 
-Moran, et al.           Expires 20 December 2026              [Page 102]
+Moran, et al.              Expires 8 May 2027                 [Page 102]
