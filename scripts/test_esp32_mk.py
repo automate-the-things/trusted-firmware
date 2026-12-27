@@ -60,6 +60,18 @@ def qemu_runs(target="esp32-qemu-test", *args):
     return runs
 
 
+# The operator session's build, in a directory of its own: the board's image
+# keeps the open gate, and ESP_OUT does not name the feature.
+OPSESS = ("BOARD_FEATURES_ON=AUTH_SESSION "
+          "ESP_OUT=build/esp32/esp32-qemu-esp32c3-hmac-p256-auth_session")
+
+
+def operator_key():
+    """The operator public key x||y the provisioning image's block is baked with."""
+    with open(os.path.join(REPO, "mk", "arch", "esp32-targets.mk"), encoding="utf-8") as f:
+        return re.search(r"^ESP_QEMU_OPERATOR := ([0-9a-f]{128})$", f.read(), re.M).group(1)
+
+
 def build_lines(target="esp32-qemu-test", *args):
     """The esp32-build sub-make lines of the dry run, their variables split."""
     return [line.split()[3:] for line in dry_run(target, *args)
@@ -114,8 +126,19 @@ class Esp32QemuTestBootsTheExampleApplication(unittest.TestCase):
         want = os.path.dirname(os.path.dirname(image.strip()))
         self.assertTrue(want.endswith("-esp32c3-hmac-p256-app-heartbeat"), want)
         args = qemu_runs()["esp32c3"]
-        self.assertEqual(len(args), 6, args)
+        self.assertEqual(len(args), 7, args)
         self.assertEqual(args[5], want)
+
+    def test_esp32c3_run_gets_the_operator_session_build_directory(self):
+        self.assertEqual("ESP_OUT=" + qemu_runs()["esp32c3"][6], OPSESS.split()[1])
+
+    def test_the_operator_key_reaches_the_platform_block(self):
+        args = ("BOARD=esp32-qemu", "ESP_TARGET=esp32c3", "ESP_APP_EXAMPLE=0")
+        bakes = [[c for c in dry_run("esp32-build", *args, *extra) if "--bake-eeprom" in c]
+                 for extra in ((), ("OPERATOR_PUBKEY=ab",))]
+        self.assertEqual([len(b) for b in bakes], [1, 1], bakes)
+        self.assertNotIn("--operator-pubkey", bakes[0][0])
+        self.assertIn(" --operator-pubkey ab --out ", bakes[1][0])
 
     def test_esp32_run_gets_no_prov_or_app_directory(self):
         args = qemu_runs()["esp32"]
@@ -124,9 +147,11 @@ class Esp32QemuTestBootsTheExampleApplication(unittest.TestCase):
     def test_only_the_plain_esp32c3_build_keeps_the_example(self):
         builds = {" ".join(v for v in line if v != "ESP_APP_EXAMPLE=0"): line
                   for line in build_lines()}
+        operator = operator_key()
         want = {
             "BOARD=esp32-qemu ESP_TARGET=esp32c3": False,
-            "BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1": True,
+            f"BOARD=esp32-qemu ESP_TARGET=esp32c3 PROVISION=1 OPERATOR_PUBKEY={operator}": True,
+            f"BOARD=esp32-qemu ESP_TARGET=esp32c3 {OPSESS}": True,
             "BOARD=esp32-qemu ESP_TARGET=esp32": True,
         }
         self.assertEqual(sorted(builds), sorted(want))
@@ -159,7 +184,9 @@ class Esp32QemuParts(unittest.TestCase):
         want = {
             ("esp32c3", "ota"): [f"{c3} ESP_APP_EXAMPLE=0"],
             ("esp32c3", "gate"): [c3],
-            ("esp32c3", "prov"): [f"{c3} ESP_APP_EXAMPLE=0", f"{c3} PROVISION=1 ESP_APP_EXAMPLE=0"],
+            ("esp32c3", "prov"): [f"{c3} ESP_APP_EXAMPLE=0",
+                                  f"{c3} PROVISION=1 ESP_APP_EXAMPLE=0 OPERATOR_PUBKEY={operator_key()}",
+                                  f"{c3} {OPSESS.replace(' ', ' ESP_APP_EXAMPLE=0 ', 1)}"],
             ("esp32", "ota"): ["BOARD=esp32-qemu ESP_TARGET=esp32 ESP_APP_EXAMPLE=0"],
             ("esp32c3", "ota-rounds"): [f"{c3} ESP_APP_EXAMPLE=0"],
             ("esp32c3", "ota-confirm"): [f"{c3} ESP_APP_EXAMPLE=0"],

@@ -84,6 +84,7 @@ func main() {
 	refusal := flag.Int("refusal", -1, "with -silent: pass only if the device also announces this status in an EVENT, or -1 for no check")
 	hsm := flag.String("hsm", "", "run this tamper-response case (hsm.go) and nothing else")
 	hsmDir := flag.String("hsm-dir", "", "the directory hsm_sets wrote the -hsm cases' sets to")
+	operator := flag.String("operator-key", "", "the PEM P-256 key that must open the operator session")
 	appName := flag.String("app-name", "", "require APP_INFO to name this application, running; empty sends no APP_INFO")
 	flag.Parse()
 
@@ -145,6 +146,9 @@ func main() {
 		provision(ctx, d, caps, *genKey)
 	} else {
 		checkAttest(ctx, d, caps, pub)
+	}
+	if *operator != "" {
+		operatorCheck(ctx, d, caps, *operator)
 	}
 
 	if *expect != "" {
