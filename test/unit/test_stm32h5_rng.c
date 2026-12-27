@@ -327,6 +327,36 @@ test_a_word_taken_while_only_a_seed_error_is_set_is_read_again(void)
     TEST_ASSERT_EQUAL_HEX32(0u, regs[TFW_H5_RNG_CR_IX] & TFW_H5_RNG_CR_CONDRST);
 }
 
+/* hal_rng.c lines 37 and 74: a seed error that is current (SECS) before SEIS
+ * has latched is still a seed error. The init that finds SECS alone recovers
+ * it with one CONDRST pulse and succeeds; a read whose first status is SECS
+ * alone takes the same one pulse, then the word. */
+static void
+test_a_seed_error_not_latched_yet_still_takes_the_condrst_pulse(void)
+{
+    uint32_t out = OUT0;
+
+    sr_script[0] = SECS | DRDY;             /* the init's read: SECS alone */
+    sr_script[1] = DRDY;                    /* the recovery's poll */
+    sr_len = 2u;
+    TEST_ASSERT_EQUAL_INT(0, tfw_h5_rng_init(&rng));
+    rng_sr_commit();
+    TEST_ASSERT_EQUAL_UINT32(1u, cr_pulses);
+    TEST_ASSERT_EQUAL_UINT32(1u, sr_nwrites);
+    TEST_ASSERT_EQUAL_UINT32(3u, sr_seq);   /* read, write, poll */
+    TEST_ASSERT_EQUAL_HEX32(TFW_H5_RNG_CR_RNGEN,
+                            regs[TFW_H5_RNG_CR_IX] & (TFW_H5_RNG_CR_RNGEN | TFW_H5_RNG_CR_CONDRST));
+
+    setUp();
+    script(SECS | DRDY, DRDY, DRDY);
+    TEST_ASSERT_EQUAL_INT(0, run_read(0x5eed1234u, &out));
+    TEST_ASSERT_EQUAL_HEX32(0x5eed1234u, out);
+    TEST_ASSERT_EQUAL_UINT32(1u, cr_pulses);
+    TEST_ASSERT_EQUAL_UINT32(1u, sr_nwrites);
+    /* RNG_SR: init, SECS, the write, its poll, DRDY, the one after DR. */
+    TEST_ASSERT_EQUAL_UINT32(6u, sr_seq);
+}
+
 static void
 test_a_clock_error_still_set_at_the_recovery_poll_is_waited_out(void)
 {
@@ -495,6 +525,7 @@ int main(void)
     RUN_TEST(test_a_flag_still_latched_at_the_recovery_poll_is_cleared_again);
     RUN_TEST(test_a_word_not_ready_yet_is_waited_for_not_taken);
     RUN_TEST(test_a_word_taken_while_only_a_seed_error_is_set_is_read_again);
+    RUN_TEST(test_a_seed_error_not_latched_yet_still_takes_the_condrst_pulse);
     RUN_TEST(test_a_clock_error_still_set_at_the_recovery_poll_is_waited_out);
     RUN_TEST(test_an_init_that_never_sees_hsi48_ready_fails_and_leaves_the_rng_off);
     RUN_TEST(test_a_seed_error_pulses_condrst_once_and_a_clock_error_never);

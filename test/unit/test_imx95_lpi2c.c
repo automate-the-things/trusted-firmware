@@ -79,6 +79,7 @@ static struct {
     unsigned accesses;    /* every register access */
     unsigned msr_reads;   /* MSR accesses that wrote nothing */
     int      stall;       /* the bus never runs a command */
+    int      stop_stall;  /* the bus never runs a STOP: it stays queued */
     int      rst_held;    /* MCR.RST holds the master in reset until cleared */
     int      nack_addr;   /* the target does not answer */
     int      nack_at;     /* the data byte the target refuses, -1 none */
@@ -118,6 +119,9 @@ static void run(void)
         uint8_t  d   = (uint8_t)c;
         unsigned i;
 
+        if (md.stop_stall && op == CMD_STOP) {
+            break;                 /* SCL held: the STOP never goes out */
+        }
         memmove(md.txq, md.txq + 1, (md.txn - 1u) * sizeof md.txq[0]);
         md.txn--;
         if (op == CMD_START) {
@@ -579,6 +583,26 @@ static void test_lpi2c_a_transfer_that_never_ends_times_out(void)
     TEST_ASSERT_EQUAL_UINT(0u, md.stops);
 }
 
+/* The address is refused, then the STOP never shows (SCL held): the bus is
+ * stuck, so the transfer is TIMEOUT, not the NACK, and the unsent STOP is
+ * flushed a second time so the next transfer does not start behind it. */
+static void test_lpi2c_a_nack_whose_stop_never_shows_is_timeout(void)
+{
+    static const uint8_t wr[] = { 0x01u, 0x02u };
+
+    md.nack_addr  = 1;
+    md.stop_stall = 1;
+    md.msr_reads  = 0u;
+    TEST_ASSERT_EQUAL(TFW_ERR_TIMEOUT, tfw_imx95_lpi2c_xfer(BASE, TARGET, wr, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(2u, md.logn);
+    TEST_ASSERT_EQUAL_HEX32(CMD(CMD_STOP, 0u), md.log[1]);
+    TEST_ASSERT_EQUAL_UINT(0u, md.stops);
+    TEST_ASSERT_EQUAL_UINT(2u, md.flushes);
+    TEST_ASSERT_EQUAL_UINT(0u, md.txn);
+    TEST_ASSERT_EQUAL_UINT(2u + 200000u, md.msr_reads);
+}
+
 /* Each wait gives up after exactly LPI2C_SPIN (200000) reads of MSR: the
  * stalled write reads it once for the START's TDF, 200000 times for the data
  * byte's TDF, then 200000 times for the STOP's SDF after the flush. */
@@ -853,6 +877,7 @@ int main(void)
     RUN_TEST(test_lpi2c_after_a_nack_that_halts_the_stop_the_next_transfer_works);
     RUN_TEST(test_lpi2c_a_transfer_that_never_ends_times_out);
     RUN_TEST(test_lpi2c_each_wait_reads_msr_exactly_lpi2c_spin_times);
+    RUN_TEST(test_lpi2c_a_nack_whose_stop_never_shows_is_timeout);
     RUN_TEST(test_lpi2c_arbitration_lost);
     RUN_TEST(test_lpi2c_arbitration_lost_at_the_stop);
     RUN_TEST(test_lpi2c_fifo_error);

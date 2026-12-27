@@ -548,6 +548,27 @@ static void test_s2_other_refusal_keeps_the_session(void)
     TEST_ASSERT_EQUAL_HEX32(EVT_CMD, ele_cmd[2]);
 }
 
+/* Pins that a refused hsm_get_event ends the AHAB edge even with nothing
+ * pending: after an S2 raised on pass 1 and a refused fetch on pass 2 (the
+ * session kept), the S2 fetched on pass 3 is raised on that pass, not
+ * deferred as if the bit were still high. */
+static void test_s2_a_refused_fetch_lowers_the_ahab_signal_for_the_next_event(void)
+{
+    events[0] = S2_EVENT;
+    n_events  = 1u;
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);
+    fail_at     = 3u;                             /* pass 2's get_event */
+    fail_status = 0x00000029u;
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(1u, n_raised);
+    TEST_ASSERT_EQUAL_HEX32(0x101u, in.session);  /* kept */
+    tfw_hsm_loop_poll();                          /* the next S2: its own pass */
+    TEST_ASSERT_EQUAL_UINT32(2u, n_raised);
+    TEST_ASSERT_EQUAL_UINT8(TFW_HSM_SIG_AHAB_FAILURE, raised[1]);
+    TEST_ASSERT_EQUAL_UINT32(4u, ele_n);          /* one SESSION_OPEN, three get_events */
+}
+
 static void test_s2_an_unanswered_get_event_raises_nothing_and_keeps_the_session(void)
 {
     events[0] = S2_EVENT;
@@ -655,6 +676,7 @@ int main(void)
     RUN_TEST(test_s2_session_the_enclave_lost_is_opened_again);
     RUN_TEST(test_s2_refused_session_is_retried_and_nothing_polled);
     RUN_TEST(test_s2_other_refusal_keeps_the_session);
+    RUN_TEST(test_s2_a_refused_fetch_lowers_the_ahab_signal_for_the_next_event);
     RUN_TEST(test_s2_an_unanswered_get_event_raises_nothing_and_keeps_the_session);
     RUN_TEST(test_s2_an_unanswered_session_open_is_opened_again_and_nothing_polled);
     RUN_TEST(test_s2_with_anything_unknown_sends_nothing);
