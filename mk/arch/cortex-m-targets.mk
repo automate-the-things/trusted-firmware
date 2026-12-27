@@ -77,9 +77,11 @@ cm-frame-bound-probe:
 
 .PHONY: cm-frame-bound-check cm-frame-bound-probe
 
-## integration-test-cortex-m: QEMU mps2-an505 (M33) and mps2-an500 (M7): tfw-boot verifies and boots the firmware across a reset; a tampered image and another key's stay silent; with no platform block tfw-boot refuses and names TFW_ERR_NOT_PROVISIONED; on mps2-an505 the tamper-response loop decides as its sets require
+## integration-test-cortex-m: QEMU mps2-an505 (M33) and mps2-an500 (M7): tfw-boot verifies and boots the firmware across a reset; a tampered image and another key's stay silent; with no platform block tfw-boot refuses and names TFW_ERR_NOT_PROVISIONED; on mps2-an505 the tamper-response loop decides as its sets require; then the TZ=1 split is built for nucleo-h563zi and run on mps2-an505
 integration-test-cortex-m:
 	@$(foreach b,$(CM_QEMU_BOARDS),$(MAKE) --no-print-directory integration-test-cortex-m-$(b) &&) true
+	@$(MAKE) --no-print-directory tz-firmware BOARD=nucleo-h563zi
+	@$(MAKE) --no-print-directory integration-test-cortex-m-tz
 	@echo "integration-test-cortex-m: green"
 
 $(addprefix integration-test-cortex-m-,$(CM_QEMU_BOARDS)): integration-test-cortex-m-%:

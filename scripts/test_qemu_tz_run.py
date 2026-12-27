@@ -8,7 +8,8 @@ QEMU: it records its argv, appends a fixed UART log to the -serial file: path
 (appends, so a log the script left in place would show),
 starts a `sleep 30` and writes its pid to the -pidfile path, as -daemonize
 would. Every log carries a SecureFault line, so the script's wait ends at
-once. No QEMU.
+once. No QEMU. TestTarget reads the dry run of the make target CI runs, with a
+recorder as its sub-make, so it needs no Cortex-M toolchain.
 """
 
 import os
@@ -52,6 +53,12 @@ sleep 30 > /dev/null 2>&1 < /dev/null &
 echo $! >> "$STUB_DIR/pids"
 echo $! > "$pidfile"
 exit 0
+"""
+
+# Stands in for $(MAKE): records its arguments, and fails on the goal MAKE_FAIL.
+MAKE_STUB = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$MAKE_LOG"
+case " $* " in *" $MAKE_FAIL "*) exit 1;; esac
 """
 
 
@@ -156,6 +163,43 @@ class TestRun(unittest.TestCase):
         lines = green()[:4] + ["tz: s: SecureFault SFSR=0x00000048 SFAR=0x30000004"]
         self.assertFails(self.run_script(lines),
                          "SFAR 0x30000004 is not the secure SRAM read at 0x30000000")
+
+
+class TestTarget(unittest.TestCase):
+    def dry_run(self, fail="none"):
+        """The exit status of `make -n integration-test-cortex-m`, and the
+        sub-makes it starts, which make starts under -n too."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stub, log = os.path.join(tmp, "make"), os.path.join(tmp, "log")
+            with open(stub, "w") as f:
+                f.write(MAKE_STUB)
+            os.chmod(stub, 0o755)
+            env = {k: v for k, v in os.environ.items()
+                   if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
+            env.update(MAKE_LOG=log, MAKE_FAIL=fail)
+            got = subprocess.run(
+                ["make", "-n", "--no-print-directory", "-C", REPO,
+                 "integration-test-cortex-m", f"MAKE={stub}"],
+                env=env, capture_output=True, text=True, timeout=60)
+            self.assertTrue(os.path.exists(log), got.stdout + got.stderr)
+            with open(log) as f:
+                calls = [line.replace("--no-print-directory ", "")
+                         for line in f.read().splitlines()]
+        return got.returncode, calls
+
+    def test_the_cortex_m_target_builds_and_runs_the_tz_split(self):
+        status, calls = self.dry_run()
+        self.assertEqual(status, 0)
+        self.assertEqual(calls, [
+            "integration-test-cortex-m-mps2-an505",
+            "integration-test-cortex-m-mps2-an500",
+            "tz-firmware BOARD=nucleo-h563zi",
+            "integration-test-cortex-m-tz",
+        ])
+        for goal in ("tz-firmware", "integration-test-cortex-m-tz"):
+            with self.subTest(fail=goal):
+                status, _ = self.dry_run(fail=goal)
+                self.assertNotEqual(status, 0)
 
 
 if __name__ == "__main__":
