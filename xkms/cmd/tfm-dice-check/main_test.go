@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jeremyhahn/go-xkms/pkg/attestation/dice"
 )
@@ -68,13 +69,25 @@ func newEvidence(t *testing.T) evidence {
 	t.Helper()
 	dev, alias := genKey(t), genKey(t)
 	nonce, digest := seq(0x00), seq(0x20)
-	ext, err := dice.CreateUccsEvidenceExtension(&dice.ClaimsSet{Nonce: nonce})
+	// The claims the partition states: the nonce, a random UEID (RFC 9711
+	// type 0x01) and claim 273, the application measurement as sdk/go reads
+	// it: [[258, bstr {3: {17: {24: "app", 7: [1, hash]}}}]].
+	coswid := append([]byte{0xA1, 0x03, 0xA1, 0x11, 0xA2, 0x18, 0x18, 0x63, 'a', 'p', 'p', 0x07, 0x82, 0x01, 0x58, 0x20},
+		bytes.Repeat([]byte{0x27}, 32)...)
+	measurement := append([]byte{0x81, 0x82, 0x19, 0x01, 0x02, 0x58, byte(len(coswid))}, coswid...)
+	ueid := append([]byte{0x51, 0x01}, bytes.Repeat([]byte{0x5a}, 16)...)
+	ext, err := dice.CreateUccsEvidenceExtension(&dice.ClaimsSet{
+		Nonce: nonce,
+		Other: map[int64][]byte{dice.ClaimUeid: ueid, 273: measurement},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	tmpl := &x509.Certificate{
 		SerialNumber:    big.NewInt(1),
 		Subject:         pkix.Name{CommonName: "alias"},
+		NotBefore:       time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC),
+		NotAfter:        time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC),
 		ExtraExtensions: []pkix.Extension{ext},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &alias.PublicKey, dev)
