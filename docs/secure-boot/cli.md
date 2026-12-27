@@ -1,6 +1,6 @@
 # tfw-boot — CLI
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `tfw-boot` is a bare-metal image with no shell of its own; its CLI is the
@@ -25,6 +25,7 @@ make bootloader BOARD=atmega328p BOOT_TIER=atecc608a \
 | `BOOT_SIG` | `ed25519-donna`, `atecc608a`, `p256-soft` | the row's P-256 verifier: `atecc608a` on the element tier, `p256-soft` on the soft tier; `ed25519-donna` for `bootloader-budget` and `boot-core-size` | no |
 | `BOOT_OTA` | `0`, `1` | `1` with `BOOT_SIG=atecc608a` on a section other than 4 KB, else `0` | no |
 | `BOOT_STORE` | `0`, `1` | `0` | no |
+| `BOOT_AB` | `0`, `1`: two application slots, on `mps2-an505` and `mps2-an500` with `BOOT_STORE=1` | `0` on those boards; the `atmega2560` always has two slots | no |
 
 `BOOT_OTA=1` and `BOOT_STORE=1` together are refused: they are two update
 paths.
@@ -50,6 +51,19 @@ Cortex-M boards (`mps2-an505` also with OTA, store and A/B variants,
 `mps2-an500` with store and A/B only), and the `frdm-mcxn947` `enclave` row. It fails if any row stops
 fitting its boot section or its load end (`__data_load_end`) runs past
 `BOOT_LOAD_LIMIT`. Part of `make ci`.
+
+## `make bootloader-candidate` — measure a row before it is supported
+
+```sh
+make bootloader-candidate BOOT_CANDIDATE=atmega32u4:atecc608a:atecc608a:atecc608a:0:1
+```
+
+`BOOT_CANDIDATE` is required: the six fields of a `BOOT_SUPPORTED` row,
+`BOARD:BOOT_TIER:BOOT_MEASURE:BOOT_SIG:BOOT_OTA:BOOT_STORE`. It builds the row
+and checks its size and load end as `bootloader-check` does, and exits non-zero
+when it does not fit. It refuses a row that is already supported. A candidate
+that fits is still refused by `bootloader` and `boot-flash` until it is in
+`BOOT_SUPPORTED`.
 
 ## `make bootloader-budget` — the per-component size breakdown
 
@@ -109,6 +123,9 @@ python3 scripts/fwhash.py [--image-len N] [--base ADDR] [--size N] [--write-imag
 | `--base` | the application region's first address, `TFW_APP_REGION_BASE` | `0`, where AVR's application starts | no |
 | `--size` | the application region's length in bytes | 16 MiB | no |
 | `--write-image` | a file to write the measured bytes, `[base, base + image_len)`, to | none | no |
+| `--part` | `NAME:BASE:SIZE:FILE`, repeatable: split a set of images and write the part in `[BASE, BASE + SIZE)` to `FILE`, instead of measuring | none | no |
+| `--keep-out` | `BASE:SIZE`, repeatable, with `--part`: a range no part may reach | none | no |
+| `--sector` | with `--part`: the erase unit each part's region must be whole sectors of | none | no |
 
 `<hex>` is the application's `trusted-firmware.hex` in its build directory
 (`TARGET` in `mk/firmware.mk`). It prints `<measurement>  <image_len>  <file>`: SHA-256 over `[base, base + image_len)`,
@@ -145,7 +162,7 @@ make boot-flash BOARD=atmega328p BOOT_TIER=atecc608a BOOT_MEASURE=atecc608a \
 | Flag | Values | Default | Required |
 |---|---|---|---|
 | `BOARD` | a board name | `atmega328p` | no |
-| `BOOT_TIER`, `BOOT_MEASURE`, `BOOT_SIG`, `BOOT_OTA` | a supported row for `BOARD`, below | the board's supported row: `atecc608a`, `atecc608a`, `atecc608a`, `0` on a 4 KB section; `soft`, `soft`, `p256-soft`, `0` on the 2560 | no |
+| `BOOT_TIER`, `BOOT_MEASURE`, `BOOT_SIG`, `BOOT_OTA`, `BOOT_STORE` | a supported row for `BOARD`, below | the board's supported row: `atecc608a`, `atecc608a`, `atecc608a`, `0`, `0` on a 4 KB section; `soft`, `soft`, `p256-soft`, `0`, `0` on the 2560 | no |
 | `ISP_PROG` | any `avrdude -c` programmer id | `usbasp` | no |
 | `ISP_PORT` | any `avrdude -P` port | `usb` | no |
 | `BOOT_FIRST_FLASH` | `0`, `1` | `0` | no: the board's first boot flash, below |

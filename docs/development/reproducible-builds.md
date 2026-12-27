@@ -1,6 +1,6 @@
 # Reproducible builds
 
-> **Status: NORMATIVE** · Scope: `mk/firmware.mk`, `mk/boot.mk`, `mk/arch/`, `scripts/repro_build.py`, `make reproducible-check`, `make bootloader-reproducible-check` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `mk/firmware.mk`, `mk/boot.mk`, `mk/arch/`, `scripts/repro_build.py`, `make reproducible-check`, `make bootloader-reproducible-check` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 This is a requirement, not a property we happen to have. It is checked on
@@ -104,18 +104,23 @@ ATmega328P has one tier, `atecc608a`, and refuses `CRYPTO=soft` and
 3. SHA-256 the application region of the resulting image.
 4. Compare with the `FWHash` in the device's signed evidence.
 
-A build-provenance manifest ships with each release carrying the expected hash,
-so step 4 does not require a verifier to build anything — but the point is that
-it *can*.
+`make provenance` (`mk/release.mk`, part of `make build`) does steps 2 and 3
+for every board and tier: it writes `build/release/<board>-<tier>.json`, whose
+`fwhash_sha256` is the expected hash, with the source commit, the compiler and
+the toolchain that made it. The manifest is not signed and no release carries
+it: `make release-alpha` publishes tags, not files. So a verifier builds the
+image, and does not take the hash from a file someone else sent. A signed SBOM
+per release is the planned row `sbom` in [SPEC.md](../SPEC.md).
 
 ## What this deliberately does not do
 
 - **No timestamp, anywhere, for any reason.** Not a build date in a banner, not
-  a version string with a date in it. If you want to know when an image was
-  built, ask the provenance manifest, which is signed and is not the image.
+  a version string with a date in it. The provenance manifest holds none
+  either: it names the source commit (`source_commit`), which is what an image
+  is rebuilt from.
 - **No `-march=native` or any host-derived flag.** The image must not depend on
   the machine that produced it.
 - **No claim of bit-identical output across toolchain versions.** Reproducible
   means *same source, same toolchain, same bytes*. Upgrading avr-gcc changes the
-  image and therefore the measurement, and that is a release event with a new
-  provenance manifest, not a regression.
+  image and therefore the measurement, and that is a release event with new
+  expected hashes, not a regression.

@@ -1,6 +1,6 @@
 # nRF54L15-DK
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > SPEC rows `nrf54l15` and `cortex-m`; `boards/nrf54l15-dk`,
 > `src/hal/cortex-m/nrf54l/` and `boot/hal/cortex-m/nrf54l/`. A profile of the

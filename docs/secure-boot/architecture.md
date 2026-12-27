@@ -1,6 +1,6 @@
 # tfw-boot — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `tfw-boot` is a second, separate firmware image, linked with its own `main()`,
@@ -77,10 +77,11 @@ reset (BOOTRST) -> .init3 (hal_early.c: clear MCUSR, disarm watchdog)
   -> swap_take (A/B: swap a pending secondary in)
   -> tfw_boot_evaluate(floor):
        trailer_parse -> binding_permit -> rollback_permit -> measure -> compare -> verify
-                                                                -> fail: swap_fall_back (A/B or PREV)
-                                                                   -> evaluate again
-                                                                -> fail: PENDING -> TRIAL+FAILED, recovery(reason)
                                                                 -> fail: PENDING -> stage_forget
+                                                                         swap_fall_back (A/B or PREV)
+                                                                   -> evaluate again
+                                                                -> fail: PENDING -> TRIAL+FAILED
+                                                                         recovery(reason)
   -> PENDING? arm: TRIAL, platform_store, watchdog_arm
   -> tfw_boot_hand_over: cdi_derive -> handoff_build -> handoff_write -> zeroize -> jump_application
 ```
@@ -130,7 +131,7 @@ links it (the element tier, except the ATmega328P's).
   from the inside — see [engineering.md](engineering.md) for the invariant.
 - **Reserved EEPROM `0x000`–`0x13F` is a trust boundary the application-facing
   storage API refuses to cross.** `src/caps/storage.c` rejects writes to it;
-  the pubkey hash, rollback floor and — element tier only —
+  the pubkey hash, rollback floor and — on an image that links the session —
   the `AUTH_CHALLENGE`/`AUTH_RESPONSE` operator public key living there is
   what makes that refusal a security boundary rather than tidiness.
 - **The anti-rollback floor is authoritative over the signature.** A signed

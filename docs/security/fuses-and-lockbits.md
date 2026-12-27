@@ -130,7 +130,18 @@ and each step needs the state the one before leaves:
    image (`ARCH_BOOT_FLASH` in `mk/arch/avr.mk`). `BOOT_EEPROM_RESTORE=1` is
    the only other opt-in: it saves the EEPROM, flashes, writes it back and
    compares.
-- **Step 9.** Lock bits last, then `make lock-check`.
+   A soft root has no element, so steps 3 to 7 do not apply, and
+   `make boot-provision-uds` takes the place of `make boot-flash`: it writes
+   the release `tfw-boot` with the image public key and a fresh UDS in it,
+   through `boot-flash` and its checks. It writes no lock bit. It reads the
+   lock byte first and writes nothing when `LB1` or `LB2` is programmed or the
+   byte cannot be read (`ARCH_LOCK_OPEN` in `mk/arch/avr.mk`), because its chip
+   erase would clear the lock and take the UDS of a provisioned part. The
+   ATmega2560's factory byte, `0xCF`, has only `BLB1` programmed and is let
+   through.
+- **Step 9.** Lock bits last, then `make lock-check`. On a soft root the UDS is
+   readable over ISP until this step, so the part is not provisioned until
+   `make lock-check` passes.
 
 `make boot-flash BOOT_FIRST_FLASH=1` is not part of this order. On a part
 whose `EESAVE` is not programmed it reads `lfuse hfuse efuse lock`, the EEPROM

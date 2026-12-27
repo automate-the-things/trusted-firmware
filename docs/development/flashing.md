@@ -1,6 +1,6 @@
 # Flashing
 
-> **Status: NORMATIVE** · Scope: `mk/arch/avr.mk`, `boards/*/profile.mk` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: `mk/arch/avr.mk`, `boards/*/profile.mk` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Nothing here runs in CI. CI touches no hardware and no USB device at all.

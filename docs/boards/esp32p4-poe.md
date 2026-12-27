@@ -1,6 +1,6 @@
 # esp32p4-poe (ESP32-P4 PoE Ethernet)
 
-> **Status: REFERENCE** · Last verified: 2026-12-24
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 SPEC row: `esp32-p4`. Scope: `boards/esp32p4-poe/`. A summary of what the
 board files say, with each value cited to where the build reads it. The

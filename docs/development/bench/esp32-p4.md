@@ -1,6 +1,6 @@
 # Bench board: ESP32-P4 PoE
 
-> **Status: REFERENCE** · Last verified: 2026-12-24
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 SPEC row: `esp32-p4`. The board is `boards/esp32p4-poe/`.
 
@@ -220,11 +220,11 @@ app's RSA signature (`CONFIG_SECURE_SIGNED_ON_BOOT_NO_SECURE_BOOT=n`). Layer
    secure boot and flash encryption are not set, `CONFIG_SECURE_SIGNED_APPS_NO_SECURE_BOOT=y`,
    and `CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y`.
 
-3. **Flash these four, erase four data partitions, nothing else.** From
+3. **Flash these four, erase five data partitions, nothing else.** From
    that build directory:
 
    ```sh
-   esptool --chip esp32p4 --port $ESP_PORT erase-region 0x12000 0x5000
+   esptool --chip esp32p4 --port $ESP_PORT erase-region 0x12000 0x7000
    esptool --chip esp32p4 --port $ESP_PORT write-flash \
      0x2000  idf/bootloader/bootloader.bin \
      0x10000 idf/partition_table/partition-table.bin \
@@ -244,12 +244,15 @@ app's RSA signature (`CONFIG_SECURE_SIGNED_ON_BOOT_NO_SECURE_BOOT=n`). Layer
    `tfw_auth` (`0x16000`) is not written: it holds the record of an
    `OTA_AUTH`, and layer 0 reads it only for an app on trial after an
    `OTA_ACTIVATE` (`boot/hal/esp32/boot_l0.c`). A write-flashed app is not on
-   trial. The erase covers it with `tfw_id`, `tfw_eeprom` and `otadata`
-   (`0x12000` to `0x16FFF`) because in the factory layout those sectors lie
-   inside `nvsfactory` and still hold its bytes. With `otadata` erased the
-   bootloader boots `ota_0`; with `tfw_auth` erased there is no stale record;
-   with `tfw_eeprom` erased the EEPROM capability reads blank. The restore in
-   step 5 writes the whole factory image back over all of it.
+   trial. The erase covers it with `tfw_id`, `tfw_eeprom`, `otadata` and
+   `tfw_floor` (`0x12000` to `0x18FFF`) because in the factory layout those
+   sectors lie inside `nvsfactory` and still hold its bytes. With `otadata`
+   erased the bootloader boots `ota_0`; with `tfw_auth` erased there is no
+   stale record; with `tfw_eeprom` erased the EEPROM capability reads blank;
+   with `tfw_floor` erased the rollback floor is 0. Layer 0 takes any other
+   bytes in both copies of the floor for a damaged record and boots nothing
+   (`the rollback floor is unreadable`). The restore in step 5 writes the whole
+   factory image back over all of it.
 
 4. **Checks.** The console (UART0, through the CH343P) shows layer 0's line
    that the part has no UDS, then the IP101 link up with the address the
@@ -351,6 +354,10 @@ unconnected, and prints one `tfw-selfcheck:` line a check
 
 - **Secure boot v2, flash encryption and an identity from the eFuse UDS.** Each
   burns eFuses, which cannot be put back, so each is an owner decision.
+  The tools for the identity are built: a `PROVISION=1` image of the `hmac-p256`
+  tier burns the UDS when it gets `PROV_GENKEY`, and `tfwprov --commit` sends
+  that command ([`cli.md`](../../device-provisioning/cli.md)). Do not send it to
+  this board without that decision; `tfwprov --dry-run` burns nothing.
 - **The peripherals against a known signal or device.** The lines marked
   "Partly" need a voltage, a pulse, a jumper or a device on the header.
 

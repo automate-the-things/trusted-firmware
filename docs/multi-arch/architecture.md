@@ -1,6 +1,6 @@
 # Multi-architecture strategy
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 AVR is implemented. The Cortex-M and ESP32 ports are in progress (§7). Order of
 work: [ROADMAP.md](../../ROADMAP.md); each row's status: [SPEC](../SPEC.md).
@@ -17,7 +17,9 @@ consumer repository uses this one's core and owns no protocol logic.
 ## 2. Portable code
 
 - `src/core`, `src/caps`, `src/proto`
-- Crypto providers: `src/crypto/soft`, `src/crypto/atecc608a`, `src/crypto/none`
+- Crypto providers: `src/crypto/soft`, `src/crypto/atecc608a`, `src/crypto/optiga`,
+  `src/crypto/auto`, `src/crypto/none`. The providers in `src/crypto/stm32h5`,
+  `src/crypto/mcxn94x` and `src/crypto/ele` each drive one SoC and are not portable.
 - Boot policy under `boot/`: image trailer, verify, measure, CDI tiers, OTA session
 - The Go SDK (`sdk/go`) and the literal wire vectors (`testdata`)
 - The simulator: the firmware compiled for the host against the mock HAL (`test/mock`)

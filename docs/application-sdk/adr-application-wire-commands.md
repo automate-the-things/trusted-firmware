@@ -1,6 +1,6 @@
 # ADR: application-defined wire commands
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` (device and `sdk/go`) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED. Decisions 1-6 are accepted as recommended, with the
@@ -53,7 +53,9 @@ preprocessor conditionals stay in the four places.
 - On the element tier `tfw_auth_gate()` guards `RESET` mode 1, the reserved
   EEPROM reads, EEPROM writes into the network block, `OTA_ACTIVATE` and
   `OTA_CONFIRM`. Every other tier links the permissive gate
-  (`src/core/auth_session_none.c`). The application
+  (`src/core/auth_session_none.c`), except `CRYPTO=auto`, which picks the
+  element's gate or a permissive one at boot
+  (`src/core/auth_session_auto.c`). The application
   may include only `include/tfw/*.h` and has no interface to the auth session.
 
 ## Decisions

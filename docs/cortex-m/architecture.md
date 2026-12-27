@@ -1,6 +1,6 @@
 # Cortex-M — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The decisions and their reasons are in the two ADRs,
@@ -13,7 +13,7 @@ The port covers the Cortex-M architecture: Cortex-M7 and Cortex-M33 first.
 Each is a HAL and boot-HAL port under `src/hal/cortex-m/` and
 `boot/hal/cortex-m/`, and boards are data. The generic port runs on QEMU's
 `mps2-an505` and `mps2-an500` ([below](#the-two-qemu-boards)); the hardware
-boards follow in the SPEC row's order. Building for QEMU and running
+boards are listed [below](#what-the-port-does-not-do). Building for QEMU and running
 `make integration-test-cortex-m` and `make integration-test-cortex-m-wire` is
 in [user.md](user.md). The multi-architecture plan these ports belong to is
 [`../multi-arch/architecture.md`](../multi-arch/architecture.md).
@@ -215,7 +215,8 @@ either board. mps2-an505 also builds and size-checks the `atecc608a:I2C=1` and
   M7 (#482, #497). The `TZ=1` row's secure image
   (`src/hal/cortex-m/tz/tz_s_main.c`, built by `tz-firmware` in
   `mk/arch/cortex-m-targets.mk`) programs the SAU and enters a Non-secure image
-  with BLXNS on mps2-an505 (#590). It is the SAU and NSC
+  with BLXNS on mps2-an505 (#590); nucleo-h563zi builds the same split
+  (`TZ_MAP` in its `profile.mk`). It is the SAU and NSC
   fixture under QEMU; the M33 secure world is TF-M's (#608). The open MPU
   question is in
   [engineering.md](engineering.md), and the isolation design is

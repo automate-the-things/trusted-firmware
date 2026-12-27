@@ -123,8 +123,9 @@ key, as it signs the trailer.
    vendor, the class id and the board id, the digest and size against the
    image and the trailer, and the sequence number against the trailer's
    `image_version`. Every boot, not only after an update.
-9. Under anti-rollback, the trailer's `image_version` must equal
-   `data.secure_version`.
+9. Under anti-rollback, `data.secure_version` must be no higher than the
+   trailer's `image_version`, and no lower than the eFuse
+   (`tfw_l0_secure_version_check`, 2.3).
 10. On a trial boot, the `OTA_ACTIVATE` authorization (`tfw_l0_authorized`,
     2.3).
 11. Only then `derive_cdi`. A refusal at any step hands off no tier, and the
@@ -181,9 +182,9 @@ OTA composes ESP-IDF's (`docs/SPEC.md` row `ota`;
 | `OTA_DATA` (`0x69`) | `esp_ota_write` in order; an out-of-order offset is refused. |
 | `OTA_END` (`0x6A`) | `esp_ota_end`, which also runs ESP-IDF's image check, so a bad image can already fail here with the verify-failure status. |
 | `OTA_STATUS` (`0x6B`) | The session's own counters. |
-| `OTA_INFO` (`0x6C`) | Each slot's state and description. `floor` is the floor in force (`floor_now`); a floor that cannot be read answers an error, never 0. `ESP_OTA_IMG_PENDING_VERIFY` maps to `TRIAL`. `flags`: bit 0 fell back, bit 1 a trial layer 0 refused is still pending, bit 2 on trial. |
+| `OTA_INFO` (`0x6C`) | Each slot's state and description; `image_version` is the slot's trailer's. `floor` is the floor in force (`floor_now`); a floor that cannot be read answers an error, never 0. `ESP_OTA_IMG_PENDING_VERIFY` maps to `TRIAL`. `flags`: bit 0 fell back, bit 1 a trial layer 0 refused is still pending, bit 2 on trial. |
 | `OTA_AUTH` (`0x6F`) | Holds the 64-byte ES256 signature (r‖s over the COSE_Sign1 Sig_structure, `boot/boot_cose.c`) for the next command only. |
-| `OTA_ACTIVATE` (`0x6D`) | After `OTA_AUTH`, on an ended image and not on trial (`tfw_stage_authorize`): the application checks the trailer as layer 0 will (binding, the floor from `floor_now`, `image_len` and the measurement, and under anti-rollback `image_version` = `secure_version`), writes the `TFW_BOOT_AUTH_*` record (`include/tfw/boot.h`) to `tfw_auth` at offset 0, then `esp_ota_set_boot_partition`; mode 1 resets. At that reset layer 0 checks the record with the image key (2.2, step 10). Refused: the fallback boots the previous slot, and ESP-IDF marks the entry `ABORTED` at the next reset. |
+| `OTA_ACTIVATE` (`0x6D`) | After `OTA_AUTH`, on an ended image and not on trial (`tfw_stage_authorize`): the application checks the trailer as layer 0 will (binding, the floor from `floor_now`, `image_len` and the measurement, and under anti-rollback the `secure_version` as in 2.2, step 9), writes the `TFW_BOOT_AUTH_*` record (`include/tfw/boot.h`) to `tfw_auth` at offset 0, then `esp_ota_set_boot_partition`; mode 1 resets. At that reset layer 0 checks the record with the image key (2.2, step 10). Refused: the fallback boots the previous slot, and ESP-IDF marks the entry `ABORTED` at the next reset. |
 | `OTA_CONFIRM` (`0x6E`) | After `OTA_AUTH`, on trial only: writes the confirm request (`TFW_BOOT_CONFIRM_*`: magic, the running image's measurement prefix, the signature, CRC16) to `tfw_auth` at offset 128 (`TFW_BOOT_AUTH_CONFIRM_AT`). It does not verify the signature, and the entry stays `PENDING_VERIFY`. |
 
 **Why `tfw_auth` and not `tfw_plat`.** `tfw_plat` is read-only to the
@@ -217,13 +218,16 @@ that is otherwise lost boots nothing. It holds against a remote downgrade,
 not against someone who can write the flash (`docs/ota/architecture.md`, "Where the
 anti-rollback floor lives").
 
-With `TFW_L0_FUSE_FLOOR` the floor in force is the higher of that record and
-the eFuse secure version (`tfw_l0_floor_in_force`, `tfw_l0_fuse_floor_read`).
+With `TFW_L0_FUSE_FLOOR` the eFuse secure version is a second floor, for the
+image's `secure_version` alone (`tfw_l0_secure_version_check`,
+`tfw_l0_fuse_floor_read`); the record stays the floor for `image_version`.
 The flag is on only for a target in the board's `ESP_ANTI_ROLLBACK_TARGETS`:
 today the `esp32c3` QEMU machine, where the eFuse is a file QEMU writes. There
-the build sets `CONFIG_BOOTLOADER_APP_SECURE_VERSION` from `image_version`,
-layer 0 refuses an image whose two values differ, and ESP-IDF advances the
-eFuse when a confirmed image carries a higher secure version. **Each advance
+the build sets `CONFIG_BOOTLOADER_APP_SECURE_VERSION` from
+`ESP_SECURE_VERSION`, layer 0 refuses an image whose `secure_version` is above
+its trailer's `image_version`, and ESP-IDF advances the eFuse when a confirmed
+image carries a higher secure version. A release that keeps the number burns
+nothing; only one that closes a security hole raises it. **Each advance
 burns eFuse bits and the supply is finite.** The P4 board does not turn it on:
 its rollback and software floor run, its eFuse floor does not. Nothing is
 burned on any chip before the first v1 production release candidate, and a

@@ -1,6 +1,6 @@
 # Code review
 
-> **Status: NORMATIVE** · Scope: `.github/workflows/code-review.yml` · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: `.github/workflows/code-review.yml` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 What a contributor sees on a pull request. The workflow is a shared template;

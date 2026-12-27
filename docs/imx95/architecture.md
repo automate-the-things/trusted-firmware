@@ -1,6 +1,6 @@
 # i.MX 95 Cortex-M7 board: the design of row `imx95`
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Design status: PROPOSED. Issue: #49. SPEC row: `imx95` (in progress).
@@ -139,7 +139,9 @@ question 5). The provider is `src/crypto/ele/provider.c`, host-tested
 `ele` row (`profile.mk`'s `BOARD_TIERS`). It speaks RM00284's services through
 a session: "The session establishes a route (MU, DomainID...) between the
 requester and the HSM" (RM00284 §2.1). Whether the M7 has such a route is
-question 3; every row below waits on it.
+question 3; every row below waits on it. The provider answers
+`TFW_ERR_UNSUPPORTED` for `tfw_crypto_hmac` and `tfw_crypto_verify_image`: their
+rows are the design, not built.
 
 | `crypto.h` function | RM00284 service | Notes |
 |---|---|---|
@@ -327,8 +329,8 @@ Each names the document that answers it; none is guessed here.
       the M7. The ref ADR
       says the M7 is started "by the ROM and the SM, never by Linux
       `remoteproc`". The kernel's ELF loader checks the table's form, not a
-      signature. Is remoteproc a supported loader, a development-only one, or
-      none? Under AHAB alone, an image Linux loads is verified by nothing.
+      signature, so under AHAB alone an image Linux loads is verified by
+      nothing. Remoteproc is therefore a development loader only.
       The default image keeps the table for remoteproc; `IMX_BOOT=1` builds
       the boot container's image without it (`profile.mk`).
 20. **The board id.** Answered: `0x41` for this board, and the registry

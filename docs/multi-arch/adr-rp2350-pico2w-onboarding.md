@@ -1,6 +1,6 @@
 # ADR: onboarding the Raspberry Pi Pico 2 W (RP2350)
 
-> **Status: NORMATIVE** · Scope: trusted-firmware only · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware only · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: PROPOSED. Issue: #128. SPEC rows: `rp2350` (in progress),
@@ -72,7 +72,7 @@ Cortex-M33 with TrustZone-M on the bench. In this project it is:
    decides, on a part upstream TF-M already supports (v2.3.1).
 
 It is not a reference part (that is the i.MX 95's M7, ADR #14 decision 1), and it
-is not the first M33 (that is the STM32H5, the SPEC row `cortex-m`).
+is not the first M33 (that is the STM32H5, the SPEC row `stm32h5`).
 
 ## Root of trust
 
