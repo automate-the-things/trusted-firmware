@@ -81,13 +81,13 @@ honest, not to drive loads (`board_profile.h:14`–`15`).
 Not a `make firmware` image, and never in `make ci`, whose image has no
 ESP-IDF (`profile.mk:5`–`6`). The build is
 `make esp32-build BOARD=esp32-qemu [ESP_TARGET=esp32]`
-(`mk/arch/esp32-targets.mk:57`–`129`), and the test is
-`make esp32-qemu-test` (`mk/arch/esp32-targets.mk:131`–`178`), which needs the
+(`mk/arch/esp32-targets.mk:63`–`136`), and the test is
+`make esp32-qemu-test` (`mk/arch/esp32-targets.mk:138`–`185`), which needs the
 pinned QEMU, `esp_develop_9.2.2_20260417` (`mk/arch/esp32.mk:8`). It runs
 `esp32-qemu-test-esp32c3` and then `esp32-qemu-test-esp32`, one QEMU at a time.
 The first builds the C3 row, a `PROVISION=1` C3 row and a C3 row with the
-operator session (`mk/arch/esp32-targets.mk:165`–`167`), the second the
-original-ESP32 row (`mk/arch/esp32-targets.mk:175`), and each runs its machine in QEMU. CI runs
+operator session (`mk/arch/esp32-targets.mk:172`–`174`), the second the
+original-ESP32 row (`mk/arch/esp32-targets.mk:182`), and each runs its machine in QEMU. CI runs
 each machine's target as legs of one job, split further by `ESP_QEMU_PART`
 (`qemu_test.py --part`). The C3 run carries the identity — the CDI and the P-256 DeviceID
 checked against the literal point of a fixed UDS, its ATTEST verified as ES256
@@ -95,7 +95,7 @@ checked against the literal point of a fixed UDS, its ATTEST verified as ES256
 ES256 gate, the wire over Ethernet, and the ATTEST refusal. Both check layer 0's
 gate and refuse tampered and mis-sealed images and manifests; the C3 run also
 boots the `PROVISION=1` image on a part with no UDS
-(`mk/arch/esp32-targets.mk:131`–`135`), where `PROV_GENKEY` burns one and the
+(`mk/arch/esp32-targets.mk:138`–`142`), where `PROV_GENKEY` burns one and the
 image writes the operator key's tag into `tfw_plat`, and then opens an operator
 session on the image that links it. Only the C3 row keeps `ESP_APP_EXAMPLE`,
 so its `app-firmware-check` links the example application into
