@@ -123,8 +123,9 @@ tfwprov --bake-netblock --mac MAC --endpoint A.B.C.D:PORT [flags] --out FILE   #
 tfwprov --write-pubkey FILE --slot N [--baud N] [--timeout D] <port>
 ```
 
-**`--commit` is irreversible on the part.** The element's locks cannot be
-undone. Run it on a spare part first.
+**`--commit` is irreversible on the part.** A secure element's locks cannot be
+undone, and neither can the eFuse key of a part that burns its own UDS (the
+ESP32's `hmac-p256` tier). Run it on a spare part first.
 
 Every flag goes before the port. `tfwprov` parses with Go's `flag` package,
 which stops at the first argument that is not a flag, so a flag after the port
@@ -141,25 +142,28 @@ or `--bake-netblock` the bake mode, and otherwise exactly one of `--dry-run`,
 
 | Mode | Takes |
 |---|---|
-| `--dry-run` | a port and `--config`: prints the element's state and the plan, with both lock steps marked `IRREVERSIBLE`; writes nothing |
-| `--verify` | a port and `--config`: checks that both zones are locked and the DeviceID slot holds a key, prints that key, and says the config blocks are not read back; writes nothing |
-| `--commit` | a port, `--config` and `--yes-i-mean-it`: writes the config blocks and locks the config zone (skipped when it is already locked), generates the DeviceID key, seeds the UDS, locks the data zone and prints the DeviceID point. On a part whose config zone alone is locked, the new key replaces any key an unfinished run made, and a point that run printed is no longer the part's; `--dry-run` and `--commit` both say so. **Irreversible.** Refuses a part whose data zone is locked |
+| `--dry-run` | a port, and `--config` on a secure element: prints the element's state and the plan, with both lock steps marked `IRREVERSIBLE`. On an eFuse-UDS part, prints whether it holds a UDS, and the one burn, marked the same. Writes nothing |
+| `--verify` | a port, and `--config` on a secure element: checks that both zones are locked and the DeviceID slot holds a key, prints that key, and says the config blocks are not read back. On an eFuse-UDS part, checks that it holds a UDS and prints its DeviceID point. Writes nothing |
+| `--commit` | a port, `--yes-i-mean-it`, and `--config` on a secure element: writes the config blocks and locks the config zone (skipped when it is already locked), generates the DeviceID key, seeds the UDS, locks the data zone and prints the DeviceID point. On a part whose config zone alone is locked, the new key replaces any key an unfinished run made, and a point that run printed is no longer the part's; `--dry-run` and `--commit` both say so. On an eFuse-UDS part, burns the UDS key once and prints the DeviceID point. **Irreversible.** Refuses a part whose data zone is locked or that already holds a UDS |
 | `--bake-eeprom`, `--bake-netblock` | no port and no template, `--out FILE`: writes a `.eep` image of the platform block, of the network block at `0x140`, or of both. Touches no device. Does not combine with `--dry-run`, `--verify` or `--commit` |
 | `--write-pubkey FILE --slot N` | a port and no template: writes a P-256 public key into one element slot and checks its read-back |
 
-Only the three wire modes first print what the element is: `--dry-run`,
-`--verify` and `--commit` call `ProvInfo` and print its revision, serial and
-zone locks. `--write-pubkey` sends no `ProvInfo`.
+Only the three wire modes first print what the part is: `--dry-run`,
+`--verify` and `--commit` call `ProvInfo` and print the tier. A secure element
+answers with its revision, serial and zone locks, printed next. An eFuse-UDS
+part answers `UNSUPPORTED`, which selects its steps: no flag does.
+`--write-pubkey` sends no `ProvInfo`. The tiers side by side are in
+[the provisioning CLI](../device-provisioning/cli.md#the-two-tiers).
 
 ### Flags
 
 | Flag | Default | Used by | Requires, refuses |
 |---|---|---|---|
-| `--dry-run` | `false` | its mode | `--config`. Refuses `--record` |
-| `--verify` | `false` | its mode | `--config` |
-| `--commit` | `false` | its mode | `--config` and `--yes-i-mean-it`; refused before the template is read or the port opened without it |
+| `--dry-run` | `false` | its mode | `--config` on a secure element. Refuses `--record` |
+| `--verify` | `false` | its mode | `--config` on a secure element |
+| `--commit` | `false` | its mode | `--yes-i-mean-it`, refused before the template is read or the port opened without it; `--config` on a secure element |
 | `--yes-i-mean-it` | `false` | `--commit` | refused with a bake mode and with `--write-pubkey` |
-| `--config FILE` | `""` | the wire modes | the provisioning template, `key = value` (see `sdk/go/templates`); required by all three. Refused with a bake mode and with `--write-pubkey` |
+| `--config FILE` | `""` | the wire modes | the provisioning template, `key = value` (see `sdk/go/templates`). Required by all three on a secure element and refused by all three on an eFuse-UDS part, each after `ProvInfo` and before any write. Refused with a bake mode and with `--write-pubkey` |
 | `--baud N` | `115200` (`serialport.DefaultBaud`) | the wire modes, `--write-pubkey` | serial baud rate. Refused with a bake mode |
 | `--timeout D` | `30s` | the wire modes, `--write-pubkey` | how long to wait for a reply, a Go duration. Refused with a bake mode |
 | `--force` | `false` | none | always refused, naming `--yes-i-mean-it` |
@@ -189,10 +193,11 @@ A bake mode takes no positional argument.
 | Code | When |
 |---|---|
 | `0` | the mode finished; also `-h` or `--help`, which prints the usage |
-| `1` | `tfwprov: <error>` on stderr: every refusal above, a template that does not load, a port that does not open, an element refusal, a `--verify` that finds a problem, and a `--write-pubkey` or bake mode given the wrong number of positional arguments |
+| `1` | `tfwprov: <error>` on stderr: every refusal above, a template that does not load, a port that does not open, a refusal by the part, a `--verify` that finds a problem, and a `--write-pubkey` or bake mode given the wrong number of positional arguments |
 | `2` | the usage on stderr: a flag `tfwprov` does not define or a flag value that does not parse; or, with no `--write-pubkey`, `--slot` or bake mode, not exactly one of `--dry-run`, `--verify` and `--commit`, or not exactly one positional argument |
 
-A `ProvInfo` failure adds `(is this device running a PROVISION=1 image?)`.
+A `ProvInfo` failure other than `UNSUPPORTED` adds
+`(is this device running a PROVISION=1 image?)`.
 
 ### Examples
 
@@ -203,6 +208,10 @@ tfwprov --dry-run --config <your-template>.conf <serial-port>
 tfwprov --commit --yes-i-mean-it --config <your-template>.conf <serial-port>   # IRREVERSIBLE; spare part first
 tfwprov --commit --yes-i-mean-it --config <your-template>.conf --record device.json <serial-port>   # IRREVERSIBLE
 tfwprov --verify --config <your-template>.conf <serial-port>
+# an eFuse-UDS part takes no template
+tfwprov --dry-run <serial-port>
+tfwprov --commit --yes-i-mean-it --record device.json <serial-port>   # IRREVERSIBLE; spare part first
+tfwprov --verify --record device.json <serial-port>
 ```
 
 Commit only your own reviewed template, never `sdk/go/templates/atecc608a-dice.conf`: its blocks and lock CRCs are placeholders.

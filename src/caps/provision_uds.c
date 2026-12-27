@@ -34,8 +34,8 @@
 #include "../core/secure_zero.h"
 #include "../crypto/deviceid_p256.h"
 
-/* The same slot number the element's DeviceID key has, so tfwprov drives
- * either backend with the same arguments. */
+/* The same slot number the element's DeviceID key has, so tfwprov sends
+ * either backend the same slot argument. */
 #define UDS_SLOT_DEVICEID 0u
 
 static tfw_status_t deviceid(uint8_t pub[64])

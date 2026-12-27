@@ -15,7 +15,7 @@ merges.
 
 | # | Requirement | On `main` | Met by, or what is missing |
 |---|---|---|---|
-| R1 | A part is provisioned once: once the data zone is locked no tool changes it; an interrupted commit repeats key generation and UDS seeding | met | `sdk/go/cmd/tfwprov/steps.go` (`runCommit` refuses a locked data zone and skips a locked config zone; it and `plan` say that a new DeviceID key replaces an unfinished run's), held by `steps_test.go` (`TestRunCommitAgainOnAnUnfinishedPartMakesANewKey`, `TestRunCommitOnAnUnfinishedPartSaysTheKeyIsReplaced`, `TestPlanSaysAnUnfinishedCommitMakesANewKey`) and `record_test.go` (`TestCommitRecordedAfterAnInterruptedCommitRecordsTheSecondPoint`) beside it; `tools/platform-bake/bake.c` (`already`, `refused`); the element's locks are irreversible |
+| R1 | A part is provisioned once: once the data zone is locked no tool changes it; an interrupted commit repeats key generation and UDS seeding | met | `sdk/go/cmd/tfwprov/steps.go` (`runCommit` refuses a locked data zone and skips a locked config zone; it and `plan` say that a new DeviceID key replaces an unfinished run's), held by `steps_test.go` (`TestRunCommitAgainOnAnUnfinishedPartMakesANewKey`, `TestRunCommitOnAnUnfinishedPartSaysTheKeyIsReplaced`, `TestPlanSaysAnUnfinishedCommitMakesANewKey`) and `record_test.go` (`TestCommitRecordedAfterAnInterruptedCommitRecordsTheSecondPoint`) beside it. On an eFuse-UDS part, `uds.go` (`runUDSCommit` refuses a part that holds a UDS and never sends the burn twice), held from the command line's `provision` by `uds_test.go` (`TestProvisionCommitRecordedCompletesOnAUDSPart`, `TestProvisionASecondCommitOnAUDSPartIsRefused`, `TestProvisionSendsAUDSPartTheDeviceIDSlot`). `tools/platform-bake/bake.c` (`already`, `refused`); the element's locks and the eFuse burn are irreversible |
 | R2 | On a bench, never over the network | met | `src/proto/link_eth.c` (`tfw_link_admits` admits none of `0x70`–`0x75` or `0x7B` over Ethernet: the allow-list is `tfw_link_eth_allows`, `src/proto/link_eth.h`), pinned id by id in `test/unit/test_link_eth.c`; a jig image takes the commands over serial only |
 | R3 | Provisioning commands are absent from every production image | met | file selection: `mk/firmware.mk` (`PROV_SRCS` only for `PROVISION=1`) and `src/core/commands.def` (the entries only under `TFW_FEATURE_PROVISION`), held by `scripts/prov-absent-check.py` over every image's object list, run by `make scripts-test` ([below](#the-production-image-check-scriptsprov-absent-checkpy)) |
 | R4 | Fuses and lock bits, the secure element and the serial are set by independent tools | met | the ISP programmer (`avrdude`, the operator's; `boot-flash` writes no fuse but the `EESAVE` bit, and that only under `BOOT_FIRST_FLASH=1` (R7), `mk/arch/avr.mk`), `tfwprov --commit` (the element), `tfwprov --bake-eeprom` and `make platform-bake` (the serial); [`architecture.md`](architecture.md), component boundaries |
@@ -256,7 +256,14 @@ the probe read nothing.
 
 ### The `--commit` sequence
 
-`runCommit` in `sdk/go/cmd/tfwprov/steps.go` performs, in this order — the only
+`provision` in `sdk/go/cmd/tfwprov/main.go` sends `PROV_INFO` first and lets
+the answer choose the tier: an element's state selects the steps below,
+`TFW_ERR_UNSUPPORTED` the [eFuse-UDS steps](#on-an-efuse-uds-part), and any
+other error ends the run. `--config` is checked there, before any further
+frame: its absence is refused on the element tier, its presence on the other.
+
+On a secure element, `runCommit` in `sdk/go/cmd/tfwprov/steps.go` performs, in
+this order — the only
 order the element accepts, since slot writes require a locked config zone and
 the data zone cannot lock before the config zone does:
 
@@ -274,6 +281,30 @@ The record is joined only after step 5, so it never holds the replaced point.
 If the data zone
 is already locked, `runCommit` refuses outright: the part cannot be
 reconfigured.
+
+#### On an eFuse-UDS part
+
+`runUDSCommit` in `sdk/go/cmd/tfwprov/uds.go` performs, against
+`src/caps/provision_uds.c`:
+
+1. with `--record`, check that the record exists and holds no point
+2. read the part's state (`ProvPubKey`, `SlotDeviceID`). `NOT_PROVISIONED`
+   continues; a point refuses the part as already provisioned; anything else
+   ends the run with nothing burned
+3. burn the UDS (`ProvGenKey`, `SlotDeviceID`) — **irreversible**. The part
+   draws the UDS, burns it and answers the DeviceID point
+4. if step 3 answered no P-256 point, read the state once more. A point is the
+   commit's result; `NOT_PROVISIONED` fails with the burn's error; anything
+   else fails with the state unknown, and names `--dry-run`
+5. with `--record`, join the point
+
+`PROV_GENKEY` is sent at most once in a run, whatever its answer: a burn can
+take and its reply still be lost. `--verify --record` joins the point of a part
+whose commit ended in the unknown state. `--dry-run` (`udsPlan`) and `--verify`
+(`runUDSVerify`) send `PROV_INFO` and `PROV_PUBKEY` only. Both tiers are sent
+the same slot argument, `SlotDeviceID`.
+
+#### The serial and the operator key
 
 The device serial is baked into a `.eep` image
 BEFORE the device is ever flashed, by `tfwprov --bake-eeprom`
@@ -297,13 +328,13 @@ step doing both keeps `tfwprov`'s pre-flash sequence a single operation.
 | Status | Meaning here | Raised by |
 |---|---|---|
 | `TFW_ERR_NACK` (10) | the element did not answer the wake | every ATECC backend `tfw_prov_*` (`src/caps/provision_atecc.c`) on `tfw_atecc_wake()` failure — not reported as "no element," since a miswired or overclocked bus is indistinguishable from an absent part |
-| `TFW_ERR_RANGE` (11) | a block index, zone id, or slot id outside the permitted set | the ATECC backend: `tfw_prov_write_config` (block ≥ 4), `tfw_prov_lock` (unknown zone), `tfw_prov_genkey`/`tfw_prov_pubkey` (slot ≠ `SlotDeviceID`), `tfw_prov_seed_uds` (slot ≠ `SlotUDS`), `tfw_prov_write_pubkey` (slot not 2 or 15, half > 1) |
+| `TFW_ERR_RANGE` (11) | a block index, zone id, or slot id outside the permitted set | the ATECC backend: `tfw_prov_write_config` (block ≥ 4), `tfw_prov_lock` (unknown zone), `tfw_prov_genkey`/`tfw_prov_pubkey` (slot ≠ `SlotDeviceID`), `tfw_prov_seed_uds` (slot ≠ `SlotUDS`), `tfw_prov_write_pubkey` (slot not 2 or 15, half > 1). The UDS backend: `tfw_prov_genkey`/`tfw_prov_pubkey` (slot ≠ `SlotDeviceID`) |
 | `TFW_ERR_BAD_ARGC` (5) | wrong payload length, or a zero summary CRC | `tfw_prov_cmd_write_config` (no data), `tfw_prov_lock` (CRC == 0, ATECC backend), `tfw_prov_cmd_write_pubkey` (not 34 bytes) |
 | `TFW_ERR_BAD_STATE` (19) | a data-zone write before the config zone is locked | `tfw_prov_write_pubkey` (ATECC backend) |
-| `TFW_ERR_PROTECTED_REGION` (16) | write targets config block 0 or 1, or a slot whose SlotLocked bit is clear | the ATECC backend: `tfw_prov_write_config`, `tfw_prov_write_pubkey` |
-| `TFW_ERR_UNSUPPORTED` (7) | an element command on the UDS backend, which has no element | `src/caps/provision_uds.c`: `tfw_prov_info`, `tfw_prov_write_config`, `tfw_prov_lock`, `tfw_prov_seed_uds`, `tfw_prov_write_pubkey` |
+| `TFW_ERR_PROTECTED_REGION` (16) | write targets config block 0 or 1, or a slot whose SlotLocked bit is clear; on the UDS backend, a second burn | the ATECC backend: `tfw_prov_write_config`, `tfw_prov_write_pubkey`. The UDS backend: `tfw_prov_genkey` on a part that holds a UDS |
+| `TFW_ERR_UNSUPPORTED` (7) | an element command on the UDS backend, which has no element. In answer to `PROV_INFO` it is how `tfwprov` knows the tier, not a failure | `src/caps/provision_uds.c`: `tfw_prov_info`, `tfw_prov_write_config`, `tfw_prov_lock`, `tfw_prov_seed_uds`, `tfw_prov_write_pubkey` |
 | `TFW_ERR_UNKNOWN_CMD` (4) | production image — no provisioning handler compiled in | any `0x70`–`0x75` or `0x7B` command against a device built with `TFW_FEATURE_PROVISION=0` |
-| `TFW_ERR_NOT_PROVISIONED` (15) | attestation attempted on an element with no UDS | not raised by this package; raised by the attestation path when steps 4–5 of `--commit` never completed — see `docs/security/threat-model.md` |
+| `TFW_ERR_NOT_PROVISIONED` (15) | the part holds no UDS | the UDS backend: `tfw_prov_pubkey` on an empty part, the one answer after which `tfwprov --commit` burns. On an element, not raised by this package but by the attestation path, when steps 4–5 of `--commit` never completed — see `docs/security/threat-model.md` |
 
 On the Go side, a short or malformed reply is `*ShortReplyError` (e.g.
 `ProvInfo` needs 38 bytes: 4 revision + 32 config block 0 + 2 lock bytes), and
@@ -315,7 +346,8 @@ frame is sent where the check does not require the device.
 - **Build-time gate:** `TFW_FEATURE_PROVISION` (`include/tfw/config.h`), default
   `0`. Set to `1` via `mk/firmware.mk`'s `PROV_DEFS` or `mk/host.mk`'s equivalent
   flag only for a provisioning-jig image; a fielded image must never carry it.
-- **Template:** a `key = value` file (not YAML — see
+- **Template**, for a secure-element part only: a `key = value` file (not
+  YAML — see
   [`architecture.md`](architecture.md) for why), parsed by
   `sdk/go/cmd/tfwprov/template.go`. Required: at least one `block<N>` (32 bytes
   hex, N is 2 or 3), and `config_lock_crc` and `data_lock_crc` (both non-zero).
@@ -384,7 +416,8 @@ proposed answer are in [the slot-map ADR](adr-trustflex-608c-slot-map.md).
 | Firmware unit (bake image) | `test/unit/test_platform_bake.c`, linked against the mock HAL | the bench bake image's decision on a LITERAL `tfwprov --bake-eeprom` block — blank and torn regions baked with exactly 192 bytes and nothing past them, an equal block `already` with nothing written, a different valid block `refused` and left alone, a stuck cell `readback-failed`, an invalid carried block never written, the exact result line |
 | Build (object lists) | `scripts/test_prov_absent_check.py`, under `make scripts-test` | no production image of any board, tier, Ethernet variant, matrix row or the example application links a provisioning unit or defines `TFW_FEATURE_PROVISION`; every jig image does; no boot image links one; each rule on literal lists, and a production image forced on make's command line to link the wire fails |
 | Build (object lists) | the same script, `check_bake` | no board's bench bake image links a provisioning, element, crypto-provider or element-bus unit (R5); a bake list forced on make's command line to link the element's driver fails |
-| Go unit (wire) | `sdk/go/cmd/tfwprov/noeeprom_test.go` | every `tfwprov` wire mode (`provision`: `--dry-run`, `--verify`, `--commit` on a blank, config-locked and locked part, `--commit` refused at each step) sends no frame whose id `src/core/commands.def` gates on `TFW_FEATURE_EEPROM` other than a read (R5); the same recorder, sent an `EEPROM_WRITE`, flags it |
+| Go unit (wire) | `sdk/go/cmd/tfwprov/uds_test.go`, over a fake that answers as `src/caps/provision_uds.c` does | the eFuse-UDS steps, and `provision` on such a part: a commit that records the point and names the tier, a second commit refused with no burn, `--dry-run` and `--verify` that only read, a failed burn and a lost reply, `SlotDeviceID` in every frame, `--config` refused here and required on an element with no further frame, and the `PROVISION=1` hint kept for every other `PROV_INFO` error |
+| Go unit (wire) | `sdk/go/cmd/tfwprov/noeeprom_test.go` | every `tfwprov` wire mode (`provision`: `--dry-run`, `--verify`, `--commit` on a blank, config-locked and locked element, `--commit` refused at each step, and the three modes on an eFuse-UDS part that is empty, provisioned, fails the burn or loses its reply) sends no frame whose id `src/core/commands.def` gates on `TFW_FEATURE_EEPROM` other than a read (R5); the same recorder, sent an `EEPROM_WRITE`, flags it |
 | Build (ISP recipe) | `scripts/test_boot_flash_eesave.py`, under `make scripts-test` | `make boot-flash` run for real against a stand-in `avrdude` that holds a part's fuse bytes, with the EESAVE fuse, bit and part asked of each board's profile: the refusal, the first boot flash (factory record, then the one bit, then the flash, R7 and R8), a fuse write that does not hold, an already programmed part, and `BOOT_FIRST_FLASH=1` with `BOOT_EEPROM_RESTORE=1` refused |
 | Build (lock read-back) | `scripts/test_lock_check.py`, under `make scripts-test` | `make lock-check` run for real against the same stand-in `avrdude`, with literal lock bytes against the ATmega2560's `BOOT_LOCK_PROGRAMMED`: the operator's `0x0C` and `0x00` pass; `0xFF`, the factory `0xCF` and one bit short (`0x1C`) refused with each unprogrammed bit named; an unreadable lock byte refused; a board whose profile names no bit (the ATtiny85) refused before `avrdude` runs; no call writes. The ATmega328P and ATmega32U4 by literal against their own profiles: `0x0C` passes, `0xFF` refused, one bit short (`0x2C`, `0x0D`) refused naming that bit (R6) |
 | Simulator / tfwsim | `sdk/go/cmd/tfwctl/e2e_firmware_test.go` (`TestFirmwareEEPROM`) | wire-level EEPROM reserved-region enforcement (`tfwctl eeprom-write` refused at `0x000`, at `0x0C0`, the old end, and across `0x13F`, the reserved region's last byte; written and read back at `0x180`) exercised against the real firmware build, not a model |
@@ -395,10 +428,12 @@ cross-implementation coverage runs through the simulator suite above.
 
 ## Observability
 
-`tfwprov` is the only operator-facing signal: it prints the element's revision,
-serial, and lock state (`report`) before `--dry-run`, `--verify` or `--commit` runs, and prints each
-`--commit` step and the resulting DeviceID public key as it executes
-(`runCommit`). `--record <file>` writes the provisioning record as JSON (the
+`tfwprov` is the only operator-facing signal. Before `--dry-run`, `--verify` or
+`--commit` runs it prints the tier and, on an element, its revision, serial and
+lock state (`report`). It prints each `--commit` step and the resulting
+DeviceID public key as it executes (`runCommit`, `runUDSCommit`); when a burn's
+reply is not a point, it prints that reply and what the part then read as.
+`--record <file>` writes the provisioning record as JSON (the
 EAT `ueid` from `--bake-eeprom`, the DeviceID point joined by `--commit` or
 `--verify`); stdout is the rest of the record, per
 [`architecture.md`](architecture.md)'s trust-boundary note that the record,

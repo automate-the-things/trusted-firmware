@@ -3,17 +3,28 @@
 > **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
-`tfwprov` (`sdk/go/cmd/tfwprov`) is the only tool in this repo that drives the
-ATECC608A's provisioning commands, plus one unrelated mode that bakes the
-platform-reserved EEPROM block into a file. See
+`tfwprov` (`sdk/go/cmd/tfwprov`) is the only tool in this repo that drives a
+part's provisioning commands, plus one unrelated mode that bakes the
+platform-reserved EEPROM block into a file. It provisions two tiers with the
+same three modes: a part with a secure element (the ATECC608A), and a part
+whose UDS is an eFuse key it burns itself (the ESP32's `hmac-p256` tier). The
+part says which it is, and `tfwprov` prints it; no flag selects a tier. See
 [`architecture.md`](architecture.md) for why the wire modes are three rather
 than one, and [`engineering.md`](engineering.md) for the exact `--commit`
-sequence.
+sequence on each tier.
 
 ## Synopsis
 
 ```
-tfwprov [flags] [--record <file>] <port>                # --dry-run / --verify / --commit
+# a secure-element part
+tfwprov --dry-run --config <file> [flags] <port>
+tfwprov --commit --yes-i-mean-it --config <file> [--record <file>] [flags] <port>
+tfwprov --verify --config <file> [--record <file>] [flags] <port>
+# an eFuse-UDS part
+tfwprov --dry-run [flags] <port>
+tfwprov --commit --yes-i-mean-it [--record <file>] [flags] <port>
+tfwprov --verify [--record <file>] [flags] <port>
+# the other modes
 tfwprov --bake-eeprom --serial <hex> --out <file> [--record <file>] [flags]  # no port, no element
 tfwprov --bake-netblock --mac <mac> --ip <a.b.c.d/n> --gateway <a.b.c.d> \
         --endpoint <a.b.c.d:port> --out <file>             # no port, no element
@@ -38,11 +49,11 @@ refuses is also in [the host SDK CLI reference](../host-sdk/cli.md#tfwprov--prov
 | Flag | Default | Meaning |
 |---|---|---|
 | `--dry-run` | `false` | print the plan; write nothing |
-| `--verify` | `false` | read the part back and compare against the template; writes nothing |
-| `--commit` | `false` | write the template. **Irreversible.** Requires `--yes-i-mean-it` |
+| `--verify` | `false` | read back what the part holds and check it; writes nothing |
+| `--commit` | `false` | provision the part: write the template and lock the element, or burn the UDS eFuse key. **Irreversible.** Requires `--yes-i-mean-it` |
 | `--bake-eeprom` | `false` | write a platform-block `.eep` image. Opens no port, touches no element; its own mode, not combinable with the three above |
 | `--yes-i-mean-it` | `false` | required by `--commit`; the flag that cannot be typed by accident. Refused with `--bake-eeprom`/`--bake-netblock` |
-| `--config` | `""` | path to the provisioning template (required for `--dry-run`/`--verify`/`--commit`). Refused with `--bake-eeprom`/`--bake-netblock` |
+| `--config` | `""` | path to the provisioning template. Required by `--dry-run`/`--verify`/`--commit` on a secure-element part, refused by them on an eFuse-UDS part ([by tier](#the-two-tiers)). Refused with `--bake-eeprom`/`--bake-netblock` |
 | `--baud` | `115200` | serial baud rate (`serialport.DefaultBaud`). Refused with `--bake-eeprom`/`--bake-netblock` |
 | `--timeout` | `30s` | how long to wait for a reply. Refused with `--bake-eeprom`/`--bake-netblock` |
 | `--force` | `false` | **refused**, not an alias. `tfwprov` exits with an error naming `--yes-i-mean-it` instead of accepting it |
@@ -73,25 +84,45 @@ A bake opens no port and reads no template, so a record it starts never looks te
 data-zone write before it (`BAD_STATE`), and none into a slot whose SlotLocked
 bit is clear (`PROTECTED_REGION`). The slot stays writable until it is
 slot-locked, so a second `--write-pubkey` replaces the first. It sends no
-`PROV_INFO` and reads no template.
+`PROV_INFO` and reads no template. An eFuse-UDS part has no public-key slots
+and answers `UNSUPPORTED`; the error says so.
 
-Every invocation of `--dry-run`/`--verify`/`--commit` first calls `ProvInfo`
-and prints the element's revision, serial, and lock state. This is the same
-call `--verify` uses and is safe on any part — it writes nothing.
-`--bake-eeprom` opens no port and makes this call not at all.
+## The two tiers
+
+Every invocation of `--dry-run`/`--verify`/`--commit` first calls `ProvInfo`,
+which writes nothing on any part. The answer names the tier, and the first line
+of the output prints it:
+
+| | Secure element | eFuse UDS |
+|---|---|---|
+| `ProvInfo` answers | the element's revision, serial and lock state, which are printed | `UNSUPPORTED` |
+| First line printed | `tier      secure element` | `tier      eFuse UDS, no secure element` |
+| `--config` | required | refused: the part has no config zone to check against a template |
+| `--record` | `--commit`, `--verify` | `--commit`, `--verify` |
+| `--yes-i-mean-it` | required by `--commit` | required by `--commit` |
+| `--baud`, `--timeout` | taken | taken |
+| `--write-pubkey`, `--slot` | slot 2 or 15 | refused by the part, which has no such slot |
+
+A missing `--config` on a secure-element part, and a `--config` given for an
+eFuse-UDS part, each end the run right after `ProvInfo`, with an error that
+names the tier; nothing else is sent. A template that does not load is refused
+before the port opens, whichever the part. `--bake-eeprom` opens no port and
+makes no `ProvInfo` call.
 
 ## The irreversibility guard
 
-`--commit` is the only mode that locks the element, and it is deliberately hard
-to invoke by accident:
+`--commit` is the only mode that locks the element or burns the UDS eFuse key,
+and it is deliberately hard to invoke by accident:
 
 - it requires `--yes-i-mean-it` in the same invocation, or `tfwprov` refuses
   before opening the port
 - `--force`, the flag typed from muscle memory on other tools, is explicitly
   rejected rather than accepted as a synonym
-- the underlying `ProvLock` call refuses a zero summary CRC, so even a
-  successful `--commit` cannot lock a zone without the element itself checking
-  the zone's contents against the template first
+- on a secure element, the underlying `ProvLock` call refuses a zero summary
+  CRC, so even a successful `--commit` cannot lock a zone without the element
+  itself checking the zone's contents against the template first
+- on an eFuse-UDS part, the burn is sent only after the part has said that it
+  holds no UDS, and at most once in a run, whatever its answer
 
 Run `--commit` on a spare part before a real one. That is the documented
 procedure, not a precaution.
@@ -101,7 +132,8 @@ procedure, not a precaution.
 ### 1. `--dry-run` — plan, write nothing
 
 ```sh
-tfwprov --dry-run --config <your-template>.conf <port>
+tfwprov --dry-run --config <your-template>.conf <port>   # secure element
+tfwprov --dry-run <port>                                 # eFuse UDS
 ```
 
 Prints every config block the template would write, the two lock steps marked
@@ -110,10 +142,16 @@ the part's config or data zone is already locked, since that changes what
 `--commit` will do. With only the config zone locked, the note also says that
 the commit makes a new DeviceID key (below).
 
+On an eFuse-UDS part it prints whether the part holds a UDS. If it does not,
+the plan is the one burn, marked `IRREVERSIBLE`. If it does, the plan is the
+part's DeviceID point and a note that `--commit` will refuse the part.
+
 ### 2. `--commit` — write, irreversible
 
 ```sh
-tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>   # IRREVERSIBLE; spare part first
+# IRREVERSIBLE on either tier; spare part first
+tfwprov --commit --yes-i-mean-it --config <your-template>.conf <port>   # secure element
+tfwprov --commit --yes-i-mean-it <port>                                 # eFuse UDS
 ```
 
 Performs the sequence in [`engineering.md`](engineering.md): write config
@@ -132,10 +170,23 @@ finishes. The first line of the commit's steps says so. `tfwprov` cannot tell
 whether an earlier run made a key or seeded the UDS, so it says the same for
 every part whose config zone alone is locked.
 
+On an eFuse-UDS part it burns the UDS key, which the part draws from its own
+random source, and prints the DeviceID public key derived from it. A part that
+already holds a UDS is refused before the burn, and the error gives its
+DeviceID point. The burn is never sent twice. When its reply is lost or is an
+error, `tfwprov` reads the part once more:
+
+| The part then | The run |
+|---|---|
+| returns a point | succeeds with that point: the burn took |
+| reports no UDS | fails with the burn's error |
+| gives no clear answer | fails, and says to read the part with `--dry-run` before anything else. If it holds a UDS, `--verify --record <file>` joins its point to the record |
+
 ### 3. `--verify` — read back and compare
 
 ```sh
-tfwprov --verify --config <your-template>.conf <port>
+tfwprov --verify --config <your-template>.conf <port>   # secure element
+tfwprov --verify <port>                                 # eFuse UDS
 ```
 
 Confirms both zones are locked, confirms the DeviceID slot holds a non-zero
@@ -143,6 +194,10 @@ key, and reads back the public key. It cannot check the config blocks
 themselves once the config zone is locked — the element does not return a
 locked config zone's contents — and says so explicitly in its output rather
 than reporting a weaker pass as a clean one.
+
+On an eFuse-UDS part it confirms that the part holds a UDS and that its
+DeviceID point is on P-256, and prints the point. A part with no UDS fails. The
+UDS itself is unreadable, to `tfwprov` as to the firmware.
 
 ## The provisioning record
 
@@ -182,11 +237,11 @@ with another's:
 - `--bake-eeprom` writes `{"ueid": …}` if the file is absent. It leaves a
   record of the same serial as it is, and refuses one of another serial before
   it writes the image.
-- `--commit` refuses, before it writes anything to the element, when the record is
+- `--commit` refuses, before it writes anything to the part, when the record is
   missing or already holds a point: a new key would not be that device's. A
   failed commit leaves the record unchanged.
 - `--commit` and `--verify` add `cnf` and leave a record that already holds the
-  same point as it is. They refuse a different point: that element is another
+  same point as it is. They refuse a different point: that part is another
   device.
 - A file that is not a record is refused, never rewritten: an unknown member,
   bytes after the record's object, a `ueid` of another shape, or a `cnf.jwk`
@@ -195,8 +250,8 @@ with another's:
   (`recordVersion`, `sdk/go/cmd/tfwprov/record.go`).
 - The file is replaced whole, through a rename in its own directory.
 
-`tfwprov` cannot check on the device that the element sits on the board whose
-serial the record holds. During `--commit` the platform block cannot be read
+`tfwprov` cannot check on the device that the part it commits is the board
+whose serial the record holds. During `--commit` the platform block cannot be read
 without an authenticated session, so the join rests on the operator passing
 the same file to both runs.
 
@@ -207,15 +262,19 @@ more than one of `--dry-run`, `--verify` and `--commit` (with no bake mode and
 no `--write-pubkey` or `--slot`), or other than one positional argument to them
 prints the usage text to stderr and exits 2. A flag after the port is that last
 case. `-h` or `--help` prints the usage and exits 0. Every other failure — including a `--commit` attempted without
-`--yes-i-mean-it`, a missing `--config`, a bake mode beside a wire mode, and
+`--yes-i-mean-it`, a `--config` missing on a secure-element part or given for
+an eFuse-UDS part, a bake mode beside a wire mode, and
 every refusal on this page, and a `--write-pubkey` or bake mode given the wrong
 number of positional arguments — prints `tfwprov: <error>` to stderr and exits
-1. A `ProvInfo` failure at startup is reported with a
+1. A `ProvInfo` failure at startup, other than the `UNSUPPORTED` that names the
+eFuse-UDS tier, is reported with a
 hint: `(is this device running a PROVISION=1 image?)`, since an unknown-command
 error against a production image is the most common cause by far.
 
 ## Full sequence, including the parts outside `tfwprov`
 
+This is the sequence of an AVR board with a secure element; an eFuse-UDS part
+has its own task in [`user.md`](user.md#task-provision-an-efuse-uds-part).
 The bake modes touch a file, never a device; every other mode here only
 ever touches the secure element. Fuses and lock bits are set with `avrdude`,
 outside this tool, and always in this order relative to it:

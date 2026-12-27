@@ -554,3 +554,180 @@ func TestWritePubKeyOnAUDSPartNamesTheTier(t *testing.T) {
 		t.Fatalf("err = %v, want %q", err, want)
 	}
 }
+
+// udsTierLine is how a wire mode names this tier.
+const udsTierLine = "tier      eFuse UDS, no secure element\n"
+
+// provisionPart runs one wire mode with no --config and returns what it
+// printed.
+func provisionPart(t *testing.T, p *udsPart, mode, record string) (string, error) {
+	t.Helper()
+	var err error
+	out := udsOutput(t, func() { err = provision(context.Background(), p.device(), nil, mode, record) })
+	return out, err
+}
+
+func TestProvisionCommitRecordedCompletesOnAUDSPart(t *testing.T) {
+	path := bakedRecord(t)
+	p := newUDSPart(t)
+	out, err := provisionPart(t, p, "--commit", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.wantSent(tfw.CmdProvInfo, tfw.CmdProvPubKey, tfw.CmdProvGenKey)
+	if got := readFile(t, path); got != goldenRecord {
+		t.Fatalf("record after --commit =\n%s", got)
+	}
+	for _, w := range []string{udsTierLine, p256GeneratorHex, "commit: done"} {
+		if !strings.Contains(out, w) {
+			t.Errorf("--commit printed %q, missing %q", out, w)
+		}
+	}
+}
+
+func TestProvisionASecondCommitOnAUDSPartIsRefused(t *testing.T) {
+	path := bakedRecord(t)
+	p := newUDSPart(t)
+	if _, err := provisionPart(t, p, "--commit", path); err != nil {
+		t.Fatalf("the first commit: %v", err)
+	}
+
+	p.seen = nil
+	out, err := provisionPart(t, p, "--commit", path)
+	wantRecordError(t, err, "a second commit with the same record")
+	p.wantSent(tfw.CmdProvInfo)
+	if strings.Contains(out, "commit: done") {
+		t.Errorf("a refused commit printed %q", out)
+	}
+
+	p.seen = nil
+	_, err = provisionPart(t, p, "--commit", "")
+	var ce *commitError
+	if !errors.As(err, &ce) {
+		t.Fatalf("a second commit with no record: err = %v, want a *commitError", err)
+	}
+	p.wantSent(tfw.CmdProvInfo, tfw.CmdProvPubKey)
+	if got := readFile(t, path); got != goldenRecord {
+		t.Fatalf("record after the refusals =\n%s", got)
+	}
+}
+
+func TestProvisionDryRunAndVerifyOnAUDSPart(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		burned     bool
+		want       string
+		fails      bool
+	}{
+		{"dry-run, empty", "--dry-run", false, "burn the UDS eFuse key", false},
+		{"dry-run, provisioned", "--dry-run", true, "--commit will refuse this part", false},
+		{"verify, empty", "--verify", false, "", true},
+		{"verify, provisioned", "--verify", true, "verify: the part holds a UDS", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newUDSPart(t)
+			p.burned = tc.burned
+			out, err := provisionPart(t, p, tc.mode, "")
+			if (err != nil) != tc.fails {
+				t.Fatalf("err = %v, want a failure: %v", err, tc.fails)
+			}
+			if tc.fails && strings.Contains(out, "verify:") {
+				t.Errorf("a failed --verify printed %q", out)
+			}
+			for _, w := range []string{udsTierLine, tc.want} {
+				if !strings.Contains(out, w) {
+					t.Errorf("%s printed %q, missing %q", tc.mode, out, w)
+				}
+			}
+			p.wantSent(tfw.CmdProvInfo, tfw.CmdProvPubKey)
+		})
+	}
+	t.Run("verify joins the point to the record", func(t *testing.T) {
+		path := bakedRecord(t)
+		p := newUDSPart(t)
+		p.burned = true
+		if _, err := provisionPart(t, p, "--verify", path); err != nil {
+			t.Fatal(err)
+		}
+		if got := readFile(t, path); got != goldenRecord {
+			t.Fatalf("record after --verify =\n%s", got)
+		}
+	})
+	t.Run("a mode provision does not have", func(t *testing.T) {
+		p := newUDSPart(t)
+		if _, err := provisionPart(t, p, "--erase", ""); err == nil {
+			t.Fatal("an unknown mode passed")
+		}
+		p.wantSent(tfw.CmdProvInfo)
+	})
+}
+
+func TestProvisionKeepsTheProvisionImageHintForOtherErrors(t *testing.T) {
+	for _, st := range []tfw.Status{tfw.StatusErrUnknownCmd, tfw.StatusErrNACK} {
+		t.Run(st.String(), func(t *testing.T) {
+			e := &element{refuseCmd: tfw.CmdProvInfo, refuseNth: 1, refuseStatus: st}
+			err := provision(context.Background(), startElement(t, e), nil, "--commit", "")
+			if !errors.Is(err, st) || !strings.Contains(err.Error(), "is this device running a PROVISION=1 image?") {
+				t.Fatalf("err = %v, want %v with the PROVISION=1 hint", err, st)
+			}
+			if got := e.commands(); !equalCmds(got, []tfw.Cmd{tfw.CmdProvInfo}) {
+				t.Fatalf("commands = %v, want ProvInfo only", got)
+			}
+		})
+	}
+}
+
+// The firmware side is test/unit/test_provision_uds.c's
+// test_a_slot_other_than_the_deviceid_is_a_range_error_and_burns_nothing.
+func TestProvisionSendsAUDSPartTheDeviceIDSlot(t *testing.T) {
+	for _, mode := range []string{"--dry-run", "--verify", "--commit"} {
+		p := newUDSPart(t)
+		p.burned = mode == "--verify"
+		// The lost reply makes --commit send every frame it has.
+		p.burn = &udsBurn{took: true, reply: udsReply{silent: true}}
+		if _, err := provisionPart(t, p, mode, ""); err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		slots := 0
+		for _, f := range p.seen {
+			if f.Cmd() == tfw.CmdProvInfo {
+				continue
+			}
+			slots++
+			if !bytes.Equal(f.Payload, []byte{tfw.SlotDeviceID}) {
+				t.Errorf("%s: command %v carries %x, want the DeviceID slot", mode, f.Cmd(), f.Payload)
+			}
+		}
+		if slots == 0 {
+			t.Errorf("%s sent no frame with a slot", mode)
+		}
+	}
+}
+
+func TestProvisionConfigFollowsTheTier(t *testing.T) {
+	for _, mode := range []string{"--dry-run", "--verify", "--commit"} {
+		t.Run(mode+" with no --config on an element part", func(t *testing.T) {
+			e := &element{pub: mustHex(t, p256GeneratorHex), lock: [2]byte{0x55, 0x55}}
+			dev := startElement(t, e)
+			var err error
+			out := udsOutput(t, func() { err = provision(context.Background(), dev, nil, mode, "") })
+			if err == nil || !strings.Contains(err.Error(), "--config is required on a secure-element part") {
+				t.Fatalf("err = %v, want --config required, with the tier named", err)
+			}
+			if !strings.Contains(out, "tier      secure element\n") {
+				t.Errorf("printed %q, which does not name the tier", out)
+			}
+			if got := e.commands(); !equalCmds(got, []tfw.Cmd{tfw.CmdProvInfo}) {
+				t.Fatalf("commands = %v, want ProvInfo only", got)
+			}
+		})
+		t.Run(mode+" with --config on a UDS part", func(t *testing.T) {
+			p := newUDSPart(t)
+			err := provision(context.Background(), p.device(), testTemplate(), mode, "")
+			if err == nil || !strings.Contains(err.Error(), "--config has no meaning on an eFuse-UDS part") {
+				t.Fatalf("err = %v, want --config refused, with the tier named", err)
+			}
+			p.wantSent(tfw.CmdProvInfo)
+		})
+	}
+}

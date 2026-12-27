@@ -11,7 +11,11 @@ care about — several steps below cannot be undone.
 
 - **Practice on a spare part first.** This is the documented procedure, not a
   precaution: `tfwprov --commit` locks the secure element, and a locked element
-  has no erase, no reset, and no factory unlock.
+  has no erase, no reset, and no factory unlock. On a part with no element it
+  burns an eFuse key, which is as final.
+- An ESP32 of the `hmac-p256` tier has no secure element, no template and no
+  ISP step: go to [its own task](#task-provision-an-efuse-uds-part). The rest
+  of this list is for an AVR board with a secure element.
 - Have your own reviewed provisioning template ready (see
   [`api.md`](api.md) for the format). The template is what the part is checked
   against; a wrong template on `--commit` bricks the part. The committed
@@ -244,6 +248,56 @@ The bytes are the `FACTORY_LFUSE`, `FACTORY_HFUSE`, `FACTORY_EFUSE` and
 
 Full flag reference: [`cli.md`](cli.md). Wire-level detail: [`api.md`](api.md).
 
+## Task: provision an eFuse-UDS part
+
+For a part of the ESP32's `hmac-p256` tier. Its UDS is an eFuse key that the
+part draws and burns itself, and its DeviceID key is derived from it. There is
+no template: `--config` is refused.
+
+The part must be running a provisioning image (`PROVISION=1`) of the
+`hmac-p256` tier
+([`../esp32-p4/architecture.md`](../esp32-p4/architecture.md), section 2.4).
+
+1. **Plan.** This only reads.
+
+   ```sh
+   tfwprov --dry-run <port>
+   ```
+
+   The first line must read `tier      eFuse UDS, no secure element`. The plan
+   says whether the part holds a UDS. If it does, stop: see "If the part is
+   already provisioned" below.
+
+2. **Commit, on a spare part first.** This burns an eFuse key block. **It
+   cannot be undone, and the part takes no second UDS.**
+
+   ```sh
+   tfwprov --commit --yes-i-mean-it [--record device.json] <port>
+   ```
+
+   It prints the DeviceID public key: record it. With `--record`, the key is
+   joined to the record `tfwprov --bake-eeprom --record` started, and a missing
+   record is refused before anything is burned.
+
+   If the run ends with an error, do not assume the part is still empty: run
+   `--dry-run` and read what it holds. If it holds a UDS, the burn took;
+   continue with step 3, which joins the key to the record. If it holds none,
+   the error names why the burn failed.
+
+3. **Verify.**
+
+   ```sh
+   tfwprov --verify [--record device.json] <port>
+   ```
+
+   It passes when the part holds a UDS and its DeviceID key is a valid P-256
+   point, and prints the key. With `--record` it also fails when the record
+   names another key.
+
+4. **Replace the provisioning image with the production image.** The
+   provisioning image must never ship. The UDS stays in the part, and the
+   production image derives the same DeviceID key from it.
+
 ## Task: bake the block on a bench board through its stock bootloader
 
 For a development board that still runs its stock serial bootloader — an Uno,
@@ -310,9 +364,9 @@ Full detail and the complete fuse table: `docs/security/fuses-and-lockbits.md`.
 
 ## If the part is already provisioned
 
-`tfwprov --dry-run` reads the element's lock state and says what `--commit`
-will do (`sdk/go/cmd/tfwprov/steps.go`). A locked zone has no erase and no
-reset.
+`tfwprov --dry-run` reads the part's state and says what `--commit` will do
+(`sdk/go/cmd/tfwprov/steps.go`, `uds.go`). A locked zone has no erase and no
+reset, and a burned UDS cannot be replaced.
 
 - `--commit` refuses a part whose data zone is locked. Treat it as either
   already correctly provisioned (run `--verify` to confirm) or as scrap.
@@ -324,6 +378,10 @@ reset.
   whether an earlier run made a key or seeded the UDS. Check the
   configuration first: `--verify` does not read config blocks 2 and 3
   (`runVerify`, `sdk/go/cmd/tfwprov/steps.go`).
+- `--commit` refuses an eFuse-UDS part that holds a UDS, before it burns
+  anything, and prints the part's DeviceID key. That key is the part's for
+  good. If its record has no key yet, `--verify --record device.json` joins
+  it.
 
 ## Decommissioning a device
 
