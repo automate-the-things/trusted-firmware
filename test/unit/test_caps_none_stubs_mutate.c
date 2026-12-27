@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
+ * The stand-ins for a feature that is off. src/caps/pwm_none.c and tone_none.c
+ * (#1712) answer sched.c, and each other's feature, for an image without PWM or
+ * tone: no pin is held, and a release is OK and stops nothing.
+ *
  * The no-bus stand-in, src/caps/bus_none.c (#163). A board with every bus off
  * links it where bus.c and the HAL's bus file would be, and main.c calls
  * tfw_bus_init() unconditionally. Its whole contract is that it touches
@@ -11,6 +15,7 @@
 #include "unity.h"
 #include "hal_mock.h"
 #include "bus.h"
+#include "pwm.h"
 
 #include <stdint.h>
 
@@ -46,9 +51,36 @@ static void test_bus_none_init_twice_touches_nothing(void)
     assert_untouched();
 }
 
+/* The HAL refuses every stop, so a release that reached it would not be OK. */
+static void test_the_pwm_stand_in_holds_nothing_and_releases_ok(void)
+{
+    unsigned pin;
+
+    tfw_mock_pwm_fails(TFW_ERR_TIMEOUT);
+    for (pin = 0u; pin < 256u; pin++) {
+        TEST_ASSERT_EQUAL_UINT8(0u, tfw_pwm_holds((uint8_t)pin));
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_pwm_release((uint8_t)pin));
+    }
+    assert_untouched();
+}
+
+static void test_the_tone_stand_in_holds_nothing_and_releases_ok(void)
+{
+    unsigned pin;
+
+    tfw_mock_tone_stop_fails(TFW_ERR_TIMEOUT);
+    for (pin = 0u; pin < 256u; pin++) {
+        TEST_ASSERT_EQUAL_UINT8(0u, tfw_tone_holds((uint8_t)pin));
+        TEST_ASSERT_EQUAL(TFW_OK, tfw_tone_release((uint8_t)pin));
+    }
+    assert_untouched();
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_bus_none_init_twice_touches_nothing);
+    RUN_TEST(test_the_pwm_stand_in_holds_nothing_and_releases_ok);
+    RUN_TEST(test_the_tone_stand_in_holds_nothing_and_releases_ok);
     return UNITY_END();
 }

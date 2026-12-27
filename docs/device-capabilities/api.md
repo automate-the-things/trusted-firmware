@@ -60,8 +60,11 @@ a new pin while all `TFW_SCHED_SLOTS` slots are held is `TFW_ERR_NO_SLOT`.
 Re-arming a pin that already has a timer reuses its slot and replaces its
 deadline and level; `slot` is that slot's index. A mode or level write the HAL
 refuses returns the HAL's status and arms nothing, so a failed re-arm keeps the
-first deadline. `TIMER_CANCEL` with an `apply_final` above 1 is
-`TFW_ERR_RANGE`, and of a pin with no timer is `TFW_ERR_NO_SLOT`.
+first deadline. On a pin under PWM or a sounding tone, `TIMER_SET` disconnects it
+first, so the pin follows the held level and the revert. A disconnect the HAL
+refuses returns the HAL's status and arms nothing.
+`TIMER_CANCEL` with an `apply_final` above 1 is `TFW_ERR_RANGE`, and of a pin
+with no timer is `TFW_ERR_NO_SLOT`.
 `apply_final` 1 drives the revert level (the complement of the held level);
 if the HAL refuses it, the command returns that status and the timer stays
 armed. `apply_final` 0 drops the timer and leaves the pin where it is.
@@ -100,9 +103,9 @@ NO_TONE    req  (pin ignored if present)                      resp  (none)
 ```
 
 `duty=0` disconnects the pin from its compare unit rather than driving it
-low. A `PWM_WRITE` with a duty above 0 makes the pin an output; one the HAL
-refuses leaves the pin's mode as it was. `TONE` is refused on every pin except
-the board's single `TFW_TONE_PIN`.
+low. An accepted `PWM_WRITE` makes the pin an output at any duty, 0 included. One
+with a duty above 0 that the HAL refuses leaves the pin's mode as it was. `TONE`
+is refused on every pin except the board's single `TFW_TONE_PIN`.
 
 On the ATmega328P and ATmega2560 the tone and two of the PWM pins share Timer2,
 and the first to take it keeps it:
@@ -111,6 +114,16 @@ and the first to take it keeps it:
   `PWM_WRITE` with `duty=0` on those pins first.
 - `PWM_WRITE` with a duty above 0 on either Timer2 pin answers `TFW_ERR_BUSY`
   while a tone sounds. Send `NO_TONE` first.
+
+A pin has one owner on every board, and these answer `TFW_ERR_BUSY`:
+
+- `PWM_WRITE` at any duty, 0 included, and `TONE` at any rate, on a pin with an
+  armed timer. After the revert or `TIMER_CANCEL` the pin takes them again.
+- `TONE` at any rate on a pin under PWM. Send `PWM_WRITE` with `duty=0` first.
+- `PWM_WRITE` at any duty on the pin a tone sounds on. Send `NO_TONE` first.
+
+`NO_TONE` while the tone pin has an armed timer answers `TFW_OK` and leaves the
+pin held.
 
 ## Pulse
 

@@ -3,6 +3,7 @@
 #ifndef TFW_CAPS_GPIO_H
 #define TFW_CAPS_GPIO_H
 
+#include "tfw/hal.h"
 #include "tfw/status.h"
 #include "../core/reader.h"
 #include "../core/writer.h"
@@ -10,5 +11,9 @@
 tfw_status_t tfw_gpio_cmd_mode(tfw_reader_t *r, tfw_writer_t *w);
 tfw_status_t tfw_gpio_cmd_read(tfw_reader_t *r, tfw_writer_t *w);
 tfw_status_t tfw_gpio_cmd_write(tfw_reader_t *r, tfw_writer_t *w);
+
+/* The pin's reference, for a command that drives it: the board's answer for a
+ * pin it cannot drive, TFW_ERR_RESERVED_PIN for one this build uses itself. */
+tfw_status_t tfw_gpio_resolve(tfw_pin_t pin, tfw_pinref_t *ref);
 
 #endif /* TFW_CAPS_GPIO_H */
