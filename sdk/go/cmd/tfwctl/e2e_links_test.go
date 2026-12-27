@@ -365,6 +365,14 @@ func TestE2ELinksApp(t *testing.T) {
 				assert.Equal(t, tfw.AppRunning, ai.State)
 				assert.EqualValues(t, 1, ai.ABI)
 			}},
+			// The count depends on time, so only its width is the case's.
+			{name: "blink count", verb: "app-cmd", args: []string{"0"}, check: func(t *testing.T, out []byte) {
+				assert.Len(t, jsonHex(t, out, "reply"), 2)
+			}},
+			{name: "blink count with an argument", verb: "app-cmd", args: []string{"0", "01"},
+				refused: tfw.StatusErrBadArgc},
+			{name: "an op the application lacks", verb: "app-cmd", args: []string{"1"},
+				refused: tfw.StatusErrUnsupported},
 		},
 	}.run(t)
 }
