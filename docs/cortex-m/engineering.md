@@ -200,13 +200,18 @@ boots BL2, the secure image and ours on one QEMU `mps2-an521`
 (`test/integration/cortex-m/qemu_tfm_wire_test.sh`, the UART on a pty and
 QMP on a socket, as `qemu_wire_test.sh`) and runs `make hw-test` with the
 identity rows only: CAPS, the `ATTEST` evidence frame, `ATTEST_CERT` and
-`ATTEST_CSR`, every signature verified against the development DeviceID
-key `make tfm-smoke-expected` derives on the host (`DEVICEID`). The rows
+`ATTEST_CSR`. The frame and the certificate are verified against the
+development DeviceID key `make tfm-smoke-expected` derives on the host
+(`DEVICEID`), and the certification request against the certificate's
+subject, the per-boot alias key, over the digest the same target derives
+(`CRI_DIGEST`). Then `TestTFMWire/enrol` (`xkms/e2e/tfm_wire_test.go`)
+enrols the image through go-xkms, with the development inputs' firmware
+hash as the application reference (`APP_REFERENCE`). The rows
 it leaves out are named in the script's header with their reasons: the
 soft and element tiers' refusals, the firmware-measurement row (BL2
-measures the image here, not tfw-boot), the CSR digest row (go-xkms's
-certificate profile) and every non-identity row, which the soft image
-runs. `scripts/test_qemu_tfm_wire_args.py` tests the script with a stub
+measures the image here, not tfw-boot), `TestTFMWire/wire`, which the
+certificate and request rows cover, and every non-identity row, which the
+soft image runs. `scripts/test_qemu_tfm_wire_args.py` tests the script with a stub
 QEMU. The image store, platform block and application region are in
 TF-M's non-secure memory under `TFM_NS=1`, as above.
 
