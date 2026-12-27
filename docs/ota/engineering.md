@@ -1,6 +1,6 @@
 # OTA — engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Covers the code on main; the open work is in #618. The design, the state
@@ -406,7 +406,7 @@ No `#if` outside the four allowed places selects any of this.
   board's `BOARD_OTA_GATE_SRCS`; elsewhere `ota_manifest_none.c`. With
   `BOOT_AB=1` it also links `ota_ctl.c` and passes
   `-DTFW_FEATURE_OTA_CTL=1`.
-  Otherwise it links `ota_stage_none.c`. `OTA_STAGE=1` on
+  With `OTA_STAGE=0` it links `ota_stage_none.c`. `OTA_STAGE=1` on
   a board with no `OTA_STORE` is a build error. A serial image with the stager
   gets the `-stage` suffix; an Ethernet image without it gets `-nostage`.
   An architecture whose update path is its own names it in `ARCH_OTA_SRCS`
