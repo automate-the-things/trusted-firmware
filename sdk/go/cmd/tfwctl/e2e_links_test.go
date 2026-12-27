@@ -387,13 +387,14 @@ func TestE2ELinksGPIO(t *testing.T) {
 	}
 	linkSuite{
 		cases: []linkCase{
-			{name: "mode out", verb: "mode", args: []string{"13", "out"}, check: func(t *testing.T, out []byte) {
+			{name: "mode out", verb: "mode", args: []string{"7", "out"}, check: func(t *testing.T, out []byte) {
 				assert.Equal(t, "out", jsonField(t, out, "mode"))
 			}},
-			{name: "write high", verb: "write", args: []string{"13", "1"}, check: level(true)},
-			{name: "read high", verb: "read", args: []string{"13"}, check: level(true)},
-			{name: "write low", verb: "write", args: []string{"13", "0"}, check: level(false)},
-			{name: "read low", verb: "read", args: []string{"13"}, check: level(false)},
+			{name: "write high", verb: "write", args: []string{"7", "1"}, check: level(true)},
+			{name: "read high", verb: "read", args: []string{"7"}, check: level(true)},
+			{name: "write low", verb: "write", args: []string{"7", "0"}, check: level(false)},
+			{name: "read low", verb: "read", args: []string{"7"}, check: level(false)},
+			{name: "write on the store's clock", verb: "write", args: []string{"13", "1"}, refused: tfw.StatusErrReservedPin},
 			{name: "mode in", verb: "mode", args: []string{"12", "in"}, check: func(t *testing.T, out []byte) {
 				assert.Equal(t, "in", jsonField(t, out, "mode"))
 			}},
@@ -414,7 +415,7 @@ func TestE2ELinksGPIO(t *testing.T) {
 			var r struct {
 				High bool `json:"high"`
 			}
-			cliJSON(t, serial, &r, "read", "13")
+			cliJSON(t, serial, &r, "read", "7")
 			assert.False(t, r.High, "a write refused over TCP drove the pin")
 		},
 	}.run(t)
@@ -566,10 +567,9 @@ func TestE2ELinksAnalogPWMTonePulse(t *testing.T) {
 			{name: "pwm", verb: "pwm", args: []string{"3", "128"}, check: pinReply(3)},
 			{name: "pwm on a pin without a timer", verb: "pwm", args: []string{"2", "128"}, refused: tfw.StatusErrUnsupported},
 			{name: "pwm duty past 255", verb: "pwm", args: []string{"3", "300"}, usage: `duty "300"`},
-			{name: "tone", verb: "tone", args: []string{"11", "1000"}, check: pinReply(11)},
+			{name: "tone on the store's MOSI", verb: "tone", args: []string{"11", "1000"}, refused: tfw.StatusErrReservedPin},
 			{name: "notone", verb: "notone", args: []string{"11"}, check: pinReply(11)},
 			{name: "tone on another pin", verb: "tone", args: []string{"3", "1000"}, refused: tfw.StatusErrUnsupported},
-			{name: "tone below the floor", verb: "tone", args: []string{"11", "440"}, refused: tfw.StatusErrRange},
 			{name: "pulse-in with no edge", verb: "pulse-in", args: []string{"2", "1", "10ms"}, refused: tfw.StatusErrTimeout},
 			{name: "pulse-in out of range", verb: "pulse-in", args: []string{"200", "1", "10ms"}, refused: tfw.StatusErrBadPin},
 			{name: "pulse-capture with no edge", verb: "pulse-capture", args: []string{"2", "1", "8", "10ms"},
@@ -596,17 +596,17 @@ func timerState(active, held bool) func(t *testing.T, out []byte) {
 func TestE2ELinksScheduler(t *testing.T) {
 	linkSuite{
 		cases: []linkCase{
-			{name: "hold", verb: "timer", args: []string{"13", "1", "1h"}, check: func(t *testing.T, out []byte) {
+			{name: "hold", verb: "timer", args: []string{"7", "1", "1h"}, check: func(t *testing.T, out []byte) {
 				var r struct {
 					Pin      int    `json:"pin"`
 					Duration string `json:"duration"`
 				}
 				jsonInto(t, out, &r)
-				assert.Equal(t, 13, r.Pin)
+				assert.Equal(t, 7, r.Pin)
 				assert.Equal(t, "1h0m0s", r.Duration)
 			}},
-			{name: "query held", verb: "timer-query", args: []string{"13"}, check: timerState(true, true)},
-			{name: "cancel applying the final level", verb: "timer-cancel", args: []string{"13", "apply"},
+			{name: "query held", verb: "timer-query", args: []string{"7"}, check: timerState(true, true)},
+			{name: "cancel applying the final level", verb: "timer-cancel", args: []string{"7", "apply"},
 				check: func(t *testing.T, out []byte) {
 					var r struct {
 						Applied bool `json:"applied_final"`
@@ -614,7 +614,7 @@ func TestE2ELinksScheduler(t *testing.T) {
 					jsonInto(t, out, &r)
 					assert.True(t, r.Applied)
 				}},
-			{name: "query cancelled", verb: "timer-query", args: []string{"13"}, check: timerState(false, false)},
+			{name: "query cancelled", verb: "timer-query", args: []string{"7"}, check: timerState(false, false)},
 			{name: "query a pin with no timer", verb: "timer-query", args: []string{"200"}, check: timerState(false, false)},
 			{name: "hold out of range", verb: "timer", args: []string{"200", "1", "5s"}, refused: tfw.StatusErrBadPin},
 			{name: "cancel with no timer", verb: "timer-cancel", args: []string{"200"}, refused: tfw.StatusErrNoSlot},
@@ -626,7 +626,7 @@ func TestE2ELinksScheduler(t *testing.T) {
 				return
 			}
 			var st tfw.TimerState
-			cliJSON(t, serial, &st, "timer-query", "13")
+			cliJSON(t, serial, &st, "timer-query", "7")
 			assert.False(t, st.Active, "a hold refused over TCP was armed")
 		},
 	}.run(t)
