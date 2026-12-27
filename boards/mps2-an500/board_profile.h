@@ -88,6 +88,7 @@
 #else
 #define TFW_FEATURE_SPI     0
 #endif
+#define TFW_SPI_PIN_CS      2u
 /* 1-Wire bit-banged on GPIO block 0 bit 0 (hal_bus.c), only in the ONEWIRE=1
  * row: QEMU puts no device on the line. */
 #if defined(TFW_CM_ONEWIRE)
