@@ -1,6 +1,6 @@
 # ADR: the signed response policy, the signed script and their check
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, the M7's verifier and the payload vocabulary of SPEC row `hsm-self-defence`; go-trusted-platform and go-xkms at the seams only · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, the M7's verifier and the payload vocabulary of SPEC row `hsm-self-defence`; go-trusted-platform and go-xkms at the seams only · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: PROPOSED, with questions 1, 2, 3, 6, 7, 10 and 11 answered; its
@@ -237,7 +237,7 @@ none is renumbered.
 
 ## Open questions for the owner
 
-Questions 1, 2, 3, 6, 7 and 11 are answered below. Questions 8 and 9 wait for
+Questions 1, 2, 3, 6, 7, 10 and 11 are answered below. Questions 8 and 9 wait for
 the NXP manuals.
 
 1. **Who owns the payload CDDL (D5)**: this row, as the device's requirement,

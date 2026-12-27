@@ -1,6 +1,6 @@
 # ADR: the A6 durable store is option (c), the ATECC608C counter
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, `src/core/hsm_store.h` and the file behind it (SPEC row `hsm-self-defence`) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, `src/core/hsm_store.h` and the file behind it (SPEC row `hsm-self-defence`) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: PROPOSED. D1 and D3 are decided; D2 and D4 are proposed. The
@@ -77,8 +77,10 @@ ATECC608C. This ADR takes the ATECC608C. The EdgeLock side is not written here.
   cortex-m `hal_eeprom.c` (window end `0x140`). `ota_floor_eeprom.c` keeps no
   bytes of its own: it returns `p->rollback_floor` from the platform block.
 - **The M7.** It "has no non-volatile store of its own" (architecture.md
-  question 12; the reference-part ADR, open question 4). Nothing in the
-  repository says the M7 has an I2C path to the element.
+  question 12; the reference-part ADR, open question 4). Its I2C driver
+  (`src/hal/cortex-m/imx95/hal_bus.c`, `I2C=1`) answers `TFW_ERR_UNSUPPORTED`
+  while `TFW_IMX95_LPI2C_BASE` is zero, and nothing in the repository puts an
+  element on that bus.
 
 ## Decisions
 
@@ -129,8 +131,9 @@ first four.
    A6? If so, which key slot signs it (the slot-map ADR assigns none), or is
    the counter alone accepted?
 4. **Can the M7 reach the element?** The driver talks I2C
-   (`TFW_ELEMENT_I2C_ADDR`, `tfw_hal_i2c_xfer`), and nothing in the repository
-   gives the i.MX 95's M7 a bus to it. Which part is the A6 store on that
+   (`TFW_ELEMENT_I2C_ADDR`, `tfw_hal_i2c_xfer`). The i.MX 95's M7 has an I2C
+   driver with no instance named, and nothing in the repository puts the
+   element on it. Which part is the A6 store on that
    board: this element on a bus the M7 owns, or the EdgeLock secure enclave?
 5. **How does the counter increment sit against the head write?** Incrementing
    before the head write makes a reset between them look like a rolled-back
