@@ -1,6 +1,6 @@
 # Bench board: Arduino Nano (ATmega328P, CH340)
 
-> **Status: REFERENCE** · Last verified: 2026-12-24
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 SPEC row: `ethernet-transport`. The board is `boards/atmega328p/`.
 
