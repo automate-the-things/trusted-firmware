@@ -108,6 +108,13 @@ static void up(void)
     TEST_ASSERT_EQUAL(TFW_OK, tfw_ele_provider_init_on(MU));
 }
 
+/* What CAPS reads while the enclave is not up. */
+static void reports_no_tier(void)
+{
+    TEST_ASSERT_EQUAL(TFW_CRYPTO_NONE, tfw_crypto_tier());
+    TEST_ASSERT_EQUAL_HEX16(0u, tfw_crypto_algorithms());
+}
+
 void test_init_refuses_a_zero_base_and_sends_nothing(void)
 {
     uint8_t pub[64];
@@ -121,6 +128,7 @@ void test_init_refuses_a_zero_base_and_sends_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(0u, log_n);
     TEST_ASSERT_EQUAL_UINT32(0u, tfw_imx95_ele_model_get()->answered);
     TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED, tfw_crypto_pubkey(pub));
+    reports_no_tier();
 }
 
 void test_sign_verifies_under_the_provider_pubkey(void)
@@ -198,6 +206,7 @@ void test_random_comes_from_the_enclave(void)
 
 void test_algorithms_is_es256_only(void)
 {
+    up();
     TEST_ASSERT_EQUAL_HEX16(TFW_ALGBIT_ECDSA_P256_SHA256, tfw_crypto_algorithms());
 }
 
@@ -227,6 +236,7 @@ void test_enclave_error_fails_closed(void)
     /* A failed key generate leaves the provider down. */
     fail_cmd = TFW_ELE_KEY_GENERATE;
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_ele_provider_init_on(MU));
+    reports_no_tier();
     TEST_ASSERT_EQUAL(TFW_ERR_NOT_PROVISIONED, tfw_crypto_pubkey(pub));
     memset(sig, 0xA5, sizeof sig);
     TEST_ASSERT_EQUAL(TFW_ERR_CRYPTO, tfw_crypto_sign(digest, sig, &alg));
@@ -268,7 +278,6 @@ void test_no_persistent_key_is_requested(void)
 void test_tier_is_soc_enclave(void)
 {
     TEST_ASSERT_EQUAL(5, TFW_CRYPTO_SOC_ENCLAVE);
-    TEST_ASSERT_EQUAL(TFW_CRYPTO_SOC_ENCLAVE, tfw_crypto_tier());
     up();
     TEST_ASSERT_EQUAL(TFW_CRYPTO_SOC_ENCLAVE, tfw_crypto_tier());
 }

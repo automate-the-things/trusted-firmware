@@ -273,7 +273,12 @@ endif
 else ifneq ($(filter $(CRYPTO),$(ARCH_CRYPTO_TIERS)),)
 # A tier the architecture provides, because its provider drives that architecture's own key hardware, the ESP32's HMAC peripheral, say.
 CRYPTO_SRCS := $(ARCH_CRYPTO_SRCS_$(CRYPTO))
-# An architecture's tier signs ES256 with its DeviceID (the ESP32's hmac-p256), so it certifies an alias as the element does (docs/esp32-p4/architecture.md 2.1).
+# ARCH_PROV_BACKEND_<tier> := none, in the profile: a tier with nothing to provision, so no jig image.
+PROV_BACKEND := $(ARCH_PROV_BACKEND_$(CRYPTO))
+ifeq ($(PROV_BACKEND)$(PROVISION),none1)
+$(error PROVISION=1 has no backend on CRYPTO=$(CRYPTO) -- the $(BOARD) profile names none for it)
+endif
+# An architecture's tier signs ES256 with its DeviceID (the ESP32's hmac-p256), so it certifies an alias as the element does (docs/esp32-p4/architecture.md 2.1), unless the board's profile says no.
 ifeq ($(call feature_off,ALIAS_CERT),1)
 ALIAS_SRCS  :=
 ALIAS_DEFS  :=
@@ -1158,7 +1163,7 @@ board-ota-store:
 stage-srcs:
 	@echo $(STAGE_SRCS)
 
-## provision-backend: print "none" when BOARD/CRYPTO has no provisioning backend, else "yes" (used by prov-absent-check)
+## provision-backend: print "none" when BOARD/CRYPTO has no provisioning backend, else "yes" (used by prov-absent-check and platform-bake-no-link-check)
 provision-backend:
 	@echo $(or $(PROV_BACKEND),yes)
 

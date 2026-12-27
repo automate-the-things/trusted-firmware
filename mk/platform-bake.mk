@@ -108,6 +108,7 @@ platform-bake-srcs:
 	@echo $(PLATBAKE_SRCS) $(PLATBAKE_GEN)/block.c
 
 ## platform-bake-no-link-check: fail if any bake object is in any application image's object list
+# A tier whose provision-backend is "none" has no jig image: the build refuses its PROVISION=1, so only that is not listed.
 platform-bake-no-link-check:
 	@own=$$($(MAKE) -s --no-print-directory platform-bake-srcs BOARD=atmega328p); \
 	 for p in $(PLATBAKE_SRC_DIR)/main.c $(PLATBAKE_SRC_DIR)/bake.c gen/block.c; do \
@@ -117,7 +118,10 @@ platform-bake-no-link-check:
 	 fail=0; n=0; \
 	 while read -r b t x; do \
 	   chip=$$($(MAKE) -s --no-print-directory board-eth-chip BOARD=$$b); \
-	   vs=("PROVISION=0 ETH=0" "PROVISION=1 ETH=0" $${chip:+"PROVISION=0 ETH=1" "PROVISION=1 ETH=1"}); \
+	   jig=$$($(MAKE) -s --no-print-directory provision-backend BOARD=$$b CRYPTO=$$t $$x) && [ -n "$$jig" ] || { \
+	     echo "platform-bake-no-link-check: provision-backend gave no answer for $$b $$t"; fail=1; continue; }; \
+	   vs=("PROVISION=0 ETH=0" $${chip:+"PROVISION=0 ETH=1"}); \
+	   [ "$$jig" = none ] || vs+=("PROVISION=1 ETH=0" $${chip:+"PROVISION=1 ETH=1"}); \
 	   [ -z "$$x" ] || vs=("$$x"); \
 	   for v in "$${vs[@]}"; do \
 	     srcs=$$($(MAKE) -s --no-print-directory firmware-srcs BOARD=$$b CRYPTO=$$t $$v) || { \

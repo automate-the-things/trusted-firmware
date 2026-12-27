@@ -46,10 +46,12 @@ BOARD_FEATURES_ON += IMXBOOT
 BOARD_HAL_OPTIONAL += src/hal/cortex-m/imx95/rsc_table.c
 endif
 
-# The soft root, and CRYPTO=ele: the EdgeLock secure enclave as the key tier (src/crypto/ele/provider.c over the HAL's ele_mu.c, tier TFW_CRYPTO_SOC_ENCLAVE). Built, not run: TFW_IMX95_ELE_MU_BASE is zero until its citation lands (docs/plans/1440.md item 10), so tfw_crypto_init refuses and sends nothing.
+# The soft root, and CRYPTO=ele: the EdgeLock secure enclave as the key tier (src/crypto/ele/provider.c over the HAL's ele_mu.c, tier TFW_CRYPTO_SOC_ENCLAVE once it is up). Built, not run: TFW_IMX95_ELE_MU_BASE is zero until its citation lands (docs/plans/1440.md item 10), so tfw_crypto_init refuses and sends nothing, and CAPS reports no tier. No alias certificate and no CSR: board_profile.h turns both off.
 BOARD_TIERS    := soft ele
 ARCH_CRYPTO_TIERS  := ele
 ARCH_CRYPTO_SRCS_ele = src/crypto/sha256.c src/crypto/ele/provider.c
+# Nothing to provision: the enclave makes the key at each start and keeps it. mk/firmware.mk refuses PROVISION=1.
+ARCH_PROV_BACKEND_ele := none
 
 # PWM on the M7's TPM (src/hal/cortex-m/imx95/hal_pwm.c), off by default: the TPM instance the System Manager gives the M7 is open (docs/imx95/architecture.md question 17), so TFW_IMX95_TPM_BASE is zero and every PWM call answers unsupported.
 PWM               ?= 0
@@ -79,6 +81,12 @@ BOARD_ROWS        += soft:TONE=1
 HSM               ?= 0
 ifneq ($(filter-out 0 1,$(HSM)),)
 $(error HSM is 0 or 1, not "$(HSM)")
+endif
+# mk/firmware.mk links the engine for the soft tier alone, so an image of another tier named -hsm would not have it.
+ifeq ($(HSM),1)
+ifneq ($(or $(CRYPTO),soft),soft)
+$(error HSM=1 needs CRYPTO=soft on $(BOARD) -- the tamper-response engine is not linked on CRYPTO=$(CRYPTO))
+endif
 endif
 BOARD_FEATURES_ON += $(if $(filter 1,$(HSM)),HSM)
 BOARD_ROWS        += soft:HSM=1
