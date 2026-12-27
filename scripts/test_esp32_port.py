@@ -394,6 +394,8 @@ def build_dry_run(*extra):
     env = make_env()
     env.pop("ESP_IMAGE_KEY", None)
     env.pop("ESP_PRODUCTION", None)
+    env.pop("ESP_IMAGE_VERSION", None)
+    env.pop("ESP_SECURE_VERSION", None)
     run = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True)
     return run.returncode, run.stdout, run.stderr
 
@@ -476,6 +478,42 @@ class LayerZeroImageKey(unittest.TestCase):
         rc, out, err = build_dry_run("ESP_PRODUCTION=1", "ESP_IMAGE_KEY=" + dev)
         self.assertNotEqual(0, rc, "a production build took the development key under a quoted path")
         self.assertIn("the development-only key", err)
+
+
+class SecureVersion(unittest.TestCase):
+    """ESP_SECURE_VERSION, the eFuse's number, apart from ESP_IMAGE_VERSION, the trailer's."""
+
+    def stamped(self, *extra):
+        """The secure version and the trailer version the dry run stamps."""
+        rc, out, err = build_dry_run(*extra)
+        self.assertEqual(0, rc, err[-2000:])
+        secure = re.search(r"CONFIG_BOOTLOADER_APP_SECURE_VERSION=%s\\n'[\s\\]+\"(\d+)\"", out)
+        image = re.search(r"--board-profile \S+ --version (\d+)\s", out)
+        self.assertTrue(secure and image, "the dry run stamps no version")
+        return int(secure.group(1)), int(image.group(1))
+
+    def test_a_release_leaves_the_secure_version_as_it_was(self):
+        self.assertEqual((1, 1), self.stamped())
+        self.assertEqual((1, 40), self.stamped("ESP_IMAGE_VERSION=40"))
+
+    def test_the_secure_version_is_stamped_up_to_both_bounds(self):
+        self.assertEqual((3, 3), self.stamped("ESP_IMAGE_VERSION=3", "ESP_SECURE_VERSION=3"))
+        self.assertEqual((16, 40), self.stamped("ESP_IMAGE_VERSION=40", "ESP_SECURE_VERSION=16"))
+
+    def test_a_secure_version_past_the_efuse_stops_the_build(self):
+        rc, out, err = build_dry_run("ESP_IMAGE_VERSION=40", "ESP_SECURE_VERSION=17")
+        self.assertNotEqual(0, rc, "esp32-build took a secure version the eFuse cannot hold")
+        self.assertIn("ESP_SECURE_VERSION 17 is past the 16-bit", err)
+
+    def test_a_secure_version_above_the_image_version_stops_the_build(self):
+        rc, out, err = build_dry_run("ESP_IMAGE_VERSION=3", "ESP_SECURE_VERSION=4")
+        self.assertNotEqual(0, rc, "esp32-build took a secure version above the image version")
+        self.assertIn("ESP_SECURE_VERSION 4 is above ESP_IMAGE_VERSION 3", err)
+
+    def test_a_secure_version_that_is_no_number_stops_the_build(self):
+        rc, out, err = build_dry_run("ESP_SECURE_VERSION=two")
+        self.assertNotEqual(0, rc, "esp32-build took a secure version that is no number")
+        self.assertIn("ESP_SECURE_VERSION two is not a number", err)
 
 
 if __name__ == "__main__":
