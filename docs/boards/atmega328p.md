@@ -1,6 +1,6 @@
 # ATmega328P (Arduino Nano)
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > A summary of what the board files in `boards/atmega328p/` say, with each value cited to where the
 > build reads it. The normative contract is [`adding-a-board.md`](adding-a-board.md);
@@ -102,7 +102,7 @@ The pins are stated in `board_profile.h`; `board.c` flags the shield's pins
 | WIZnet chip select | D10 | PB2 | `TFW_ETH_CS_IO`; `board.c` pin 10 |
 | SD socket select (held high) | D4 | PD4 | `TFW_SD_CS_IO`; `board.c` pin 4 |
 | SPI MOSI / MISO / SCK | D11 / D12 / D13 | PB3 / PB4 / PB5 | `TFW_SPI_BIT_MOSI`, `TFW_SPI_BIT_SCK`; `board.c` pins 11–13 |
-| OTA store chip select (proposed, ADR open question 2) | D8 | PB0 | `TFW_OTA_STORE_CS_PIN`, `TFW_OTA_STORE_CS_IO`; `board.c` pin 8 |
+| OTA store chip select (ADR open question 2, decided) | D8 | PB0 | `TFW_OTA_STORE_CS_PIN`, `TFW_OTA_STORE_CS_IO`; `board.c` pin 8 |
 | Element SDA / SCL | A4 / A5 | PC4 / PC5 | `TFW_ELEMENT_PIN_SDA`, `TFW_ELEMENT_PIN_SCL`; `board.c` pins 18, 19 |
 
 Pin 13 carries both the LED and SCK, and pin 11 both MOSI and the tone

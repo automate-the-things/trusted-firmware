@@ -1,6 +1,6 @@
 # ATtiny85
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > The normative contract is [`adding-a-board.md`](adding-a-board.md). This page
 > records what the ATtiny85 build (`boards/attiny85/`, `src/hal/avr/hal_uart_soft.c`,
@@ -193,8 +193,10 @@ though it is not the truth about the part.
 ## What this board is for
 
 A peripheral behind something that can attest, not a device that attests. It
-answers `CAPS`, `PING`, `SYS_INFO`, the GPIO commands, `ANALOG_READ`, the three
-timer commands, `PULSE_IN`/`PULSE_CAPTURE` and the two EEPROM commands, over a
+answers `CAPS`, `PING`, `RESET`, `SYS_INFO`, the GPIO commands, `ANALOG_READ` and
+`ADC_REF`, the three timer commands, `PULSE_IN`/`PULSE_CAPTURE` and the two
+EEPROM commands (a write below `0x140` is refused with
+`TFW_ERR_PROTECTED_REGION`, though this part has no tfw-boot), over a
 software serial link at 19200 baud. For 6 pins and 8 KB that is the whole useful
 surface of the part.
 

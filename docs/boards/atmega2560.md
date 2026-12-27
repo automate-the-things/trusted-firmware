@@ -1,6 +1,6 @@
 # ATmega2560 (Arduino Mega 2560)
 
-> **Status: REFERENCE** · Last verified: 2026-12-24
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > A summary of what the board files in `boards/atmega2560/` say, with each value cited to where the
 > build reads it. The normative contract is [`adding-a-board.md`](adding-a-board.md);
@@ -107,7 +107,7 @@ The pins are stated in `board_profile.h`; `board.c` flags the shield's pins
 | WIZnet chip select | D10 | PB4 | `TFW_ETH_CS_IO`; `board.c` pin 10 |
 | SD socket select (held high) | D4 | PG5 | `TFW_SD_CS_IO`; `board.c` pin 4 |
 | SPI MISO / MOSI / SCK / SS | D50 / D51 / D52 / D53 | PB3 / PB2 / PB1 / PB0 | `TFW_SPI_BIT_MOSI`, `_SCK`, `_SS`; `board.c` pins 50–53 |
-| OTA store chip select (proposed, ADR open question 2) | D8 | PH5 | `TFW_OTA_STORE_CS_PIN`, `TFW_OTA_STORE_CS_IO`; `board.c` pin 8 |
+| OTA store chip select (ADR open question 2, decided) | D8 | PH5 | `TFW_OTA_STORE_CS_PIN`, `TFW_OTA_STORE_CS_IO`; `board.c` pin 8 |
 | Element SDA / SCL | D20 / D21 | PD1 / PD0 | `TFW_ELEMENT_PIN_SDA`, `TFW_ELEMENT_PIN_SCL`; `board.c` pins 20, 21 |
 
 The controller is the Ethernet Shield Rev3's W5100 unless the build says
@@ -128,7 +128,8 @@ region is the A/B primary slot, 64 KB at `0x00000`; the secondary slot follows
 at `0x10100` (`TFW_SWAP_PRIMARY_BASE`, `TFW_SWAP_SECONDARY_BASE`,
 `TFW_SWAP_SLOT_LEN`; `BOOT_AB := 1` in `profile.mk`). OTA stages through an
 external SPI NOR store (`OTA_STORE := spi_nor`; `TFW_OTA_STORE_*`), and the
-element image carries the SUIT manifest reader (`OTA_MANIFEST := 1`).
+element and `auto` images carry the SUIT manifest reader (`OTA_MANIFEST := 1`;
+`mk/firmware.mk` leaves it out of the soft tier).
 
 The rows that ship are `BOOT_SUPPORTED` in `mk/boot.mk`. The 2560 has four: the
 element tier three ways, plain, with OTA, and with the store, and the soft tier
