@@ -227,21 +227,23 @@ class AppHeaderSetsTest(unittest.TestCase):
         sets = self._sets("mps2-an505")
         self.assertEqual(sorted(sets), ["fw"])
         fw = sets["fw"]
-        for want in ("-Iinclude", "-Isrc/hal/cortex-m", "-Iboards/mps2-an505",
-                     "-Werror=vla", "-fsyntax-only"):
+        for want in ("-Iinclude", "-Isrc/hal/cortex-m/app",
+                     "-Iboards/mps2-an505", "-Werror=vla", "-fsyntax-only"):
             self.assertIn(want, fw)
         for flag in fw:
             self.assertFalse(flag.startswith(("-m", "-O", "-g", "-specs")),
                              flag)
             self.assertNotIn(flag, ("-flto", "-ffunction-sections"))
         self.assertFalse([f for f in fw if f.startswith("-Isrc")
-                          and f != "-Isrc/hal/cortex-m"], fw)
+                          and f != "-Isrc/hal/cortex-m/app"], fw)
 
     def test_host_board_also_takes_the_host_set(self):
         sets = self._sets("atmega328p")
         self.assertEqual(sorted(sets), ["fw", "host"])
-        self.assertIn("-Isrc/hal/avr", sets["fw"])
-        self.assertIn("-Itest/mock", sets["host"])
+        self.assertIn("-Isrc/hal/avr/app", sets["fw"])
+        self.assertNotIn("-Isrc/hal/avr", sets["fw"])
+        self.assertIn("-Itest/mock/app", sets["host"])
+        self.assertNotIn("-Itest/mock", sets["host"])
         self.assertIn("-Iboards/atmega328p", sets["host"])
         self.assertIn("-DTFW_FEATURE_ATTEST=1", sets["host"])
         self.assertFalse([f for f in sets["host"] if f.startswith("-Isrc")])
@@ -250,9 +252,10 @@ class AppHeaderSetsTest(unittest.TestCase):
         sets = self._sets("esp32-qemu")
         self.assertEqual(sorted(sets), ["esp", "fw"])
         esp = sets["esp"]
-        for want in ("-Iinclude", "-Isrc/hal/esp32", "-Iboards/esp32-qemu",
-                     "-fsyntax-only"):
+        for want in ("-Iinclude", "-Isrc/hal/esp32/app",
+                     "-Iboards/esp32-qemu", "-fsyntax-only"):
             self.assertIn(want, esp)
+        self.assertNotIn("-Isrc/hal/esp32", esp)
         self.assertEqual(
             [f for f in esp if f.startswith("-DTFW_BOARD_HEADER=")],
             ["-DTFW_BOARD_HEADER='\"board_profile.h\"'"])
