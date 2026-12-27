@@ -103,6 +103,62 @@ A port whose earlier stage does hand a hash over adds the field
 `board-check.py` looks for, then `"boot"` to its layer set, and a vector for
 that set.
 
+### MCUboot's measurements under TF-M
+
+May a partition outside TF-M's tree read what MCUboot (BL2) measured? Not from
+the boot data; from TF-M's Measured Boot service, yes. This is read from the
+sources at the pins in `scripts/tfm-pins.sh`. It has not been run: no build
+here turns the service on.
+
+| Way | Answer | Where, in TF-M's source |
+|---|---|---|
+| `tfm_core_get_boot_data()`, the boot data the secure partition manager hands to a partition | refused with `PSA_ERROR_INVALID_ARGUMENT` | `secure_fw/spm/core/tfm_boot_data.c`: `access_policy_table` is a constant list of `TFM_SP_INITIAL_ATTESTATION`, `TFM_SP_FWU`, `TFM_SP_MEASURED_BOOT` and `TFM_SP_DPE`, and `tfm_core_check_boot_data_access_policy` refuses every other partition. Adding ours is a patch to TF-M |
+| `tfm_measured_boot_read_measurement()`, the service `TFM_MEASURED_BOOT` | allowed to a partition that lists the service in its manifest's `dependencies` | `secure_fw/spm/core/spm_ipc.c`: `tfm_spm_check_authorization`; in tf-m-extras, `partitions/measured_boot/measured_boot.c`: `is_read_access_prohibited` refuses no slot |
+| `psa_fwu_query()`, the Firmware Update service | no measurement of a running image: `candidate_digest` is the staged one's | `secure_fw/partitions/firmware_update/bootloader/mcuboot/tfm_mcuboot_fwu.c`: `get_second_image_digest` |
+
+BL2 fills one slot per image (`boot_save_shared_data` in
+`bl2/src/shared_data.c`, the slots in `platform/include/tfm_boot_measurement.h`,
+the names in `platform/ext/common/tfm_boot_measurement.c`):
+
+| Image | Slot | Component name |
+|---|---|---|
+| 0, secure | `BOOT_MEASUREMENT_SLOT_RT_0` | `RT_0` |
+| 1, non-secure | `BOOT_MEASUREMENT_SLOT_RT_1` | `RT_1` |
+
+Two properties of the service bind whoever reads it:
+
+- **The value is not the image hash.** The service extends a slot that starts
+  as zeros (`collect_shared_measurements`, `extend_measurement_value`), so with
+  SHA-256 a slot holds `SHA-256(32 zero bytes || image hash)`. A reference
+  value is computed the same way from the signed image.
+- **A slot can change after boot.** BL2 leaves its slots unlocked, and the
+  service takes `TFM_MEASURED_BOOT_EXTEND` from the non-secure side too
+  (`non_secure_clients` in `tfm_measured_boot.yaml`). So a partition reads its
+  slots at start, before the non-secure image runs. An extended slot loses its
+  component name (`extend_metadata`).
+
+`src/tz/tfm/dice_boot_record.c` checks one answer of the service: it gives the
+value of the slot that names the component asked for, and refuses one that
+names another or none, or whose value is not 32 bytes. No image links it.
+Until the partition calls the service, a development build signs the fixed
+firmware measurement of `src/tz/tfm/dice_inputs_dev.c`. The call needs:
+
+- in `scripts/tfm-build.sh`: tf-m-extras at its pin, with
+  `partitions/measured_boot/measured_boot_manifest_list.yaml` in the manifest
+  lists and `partitions/measured_boot` in the partition paths;
+  `TFM_PARTITION_MEASURED_BOOT=ON`, `MEASURED_BOOT_HASH_ALG=SHA256`,
+  `MCUBOOT_DATA_SHARING=ON` and
+  `CONFIG_TFM_BOOT_STORE_ENCODED_MEASUREMENTS=OFF`. With that last one on, its
+  default, BL2 writes the attestation service's records and no slot
+  (`bl2/CMakeLists.txt`: `TFM_MEASURED_BOOT_API`);
+- in `src/tz/tfm/tfw_dice.yaml`: `TFM_MEASURED_BOOT` in `dependencies`;
+- in `test/tfm/ns_dice_smoke/`: another way to the expected firmware
+  measurement. The smoke image has it compiled in, and an image cannot hold its
+  own measurement. The digest of the ATTEST_CSR request, which the wire test
+  compares, depends on it too;
+- the run on QEMU `mps2-an521` that shows the evidence carries the signed
+  non-secure image's measurement (`make integration-test-tfm-wire`).
+
 ### The type of the hardware root
 
 The device knows its root: the crypto tier (`TFW_CRYPTO_NONE`,
@@ -192,8 +248,9 @@ silicon can measure.
   secure image's.
 - **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1`, ESP-IDF and `HSM=1`.
 
-Slice 6 waits for the boot record (plan 608, question 7) and slice 8 for the
-go-xkms release that takes `software-version`; neither waits on the other.
+Slice 6 waits for the DICE partition to read what MCUboot measured
+("MCUboot's measurements under TF-M") and slice 8 for the go-xkms release that
+takes `software-version`; neither waits on the other.
 The SPEC row becomes `shipped` only when requirements 1 to 6 all read done, in
 the pull request of whichever slice lands last. A decision that a layer is not
 in the row changes the SPEC row and the requirement first.

@@ -1688,6 +1688,10 @@ $(HOST_DIR)/test_dice_partition: test/unit/test_dice_partition.c src/tz/tfm/dice
                                  src/crypto/deviceid_p256.c src/crypto/sha256.c src/core/secure_zero.c \
                                  $(HOST_DIR)/uECC.o $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# A slot of TF-M's Measured Boot service, as the DICE partition checks it.
+$(HOST_DIR)/test_dice_boot_record: test/unit/test_dice_boot_record.c src/tz/tfm/dice_boot_record.c \
+                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 # The TF-M DICE smoke's expected DeviceID key (#608 slice 9a): the partition's
 # own development inputs over the soft provider, never a copied constant.
 TFM_SMOKE_EXPECTED := $(HOST_DIR)/tfm_smoke/tfw_dice_smoke_expected.h
