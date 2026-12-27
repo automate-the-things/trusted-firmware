@@ -18,7 +18,8 @@
 void tfw_imx95_hsm_notified(struct tfw_imx95_hsm_intake *in,
                             const struct tfw_imx95_hsm_intake_ids *ids, uint32_t hdr)
 {
-    if (ids->s1_proto == 0u || TFW_SCMI_HDR_TYPE(hdr) != TFW_SCMI_TYPE_NOTIFICATION ||
+    if (ids->s1_proto == 0u || ids->s1_msg == 0u ||
+        TFW_SCMI_HDR_TYPE(hdr) != TFW_SCMI_TYPE_NOTIFICATION ||
         TFW_SCMI_HDR_PROTO(hdr) != ids->s1_proto || TFW_SCMI_HDR_MSG_ID(hdr) != ids->s1_msg) {
         return;
     }

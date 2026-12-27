@@ -30,22 +30,25 @@ uint32_t tfw_imx95_gpio_base(uint8_t port)
     return gpio_bases[port];
 }
 
-static uint32_t abs_diff(uint32_t a, uint32_t b)
-{
-    return (a > b) ? (a - b) : (b - a);
-}
-
 tfw_status_t tfw_imx95_lpuart_baud(uint32_t clk_hz, uint32_t baud, uint32_t *baud_reg)
 {
     uint32_t osr;
     uint32_t best_reg = 0u;
-    uint32_t best_err = 0xFFFFFFFFu;
+    uint64_t best_e = 0u;               /* |clk - baud * N| of the best */
+    uint64_t best_n = 0u;               /* its N = ratio * SBR; 0: none yet */
 
     if (clk_hz == 0u || baud == 0u) {
         return TFW_ERR_RANGE;
     }
+    /* The error is weighed on the real rate clk / N, not a truncated one:
+     * with P = baud * N, the clock that would give exactly `baud`, the
+     * relative error is |clk - P| / P. Bounds: baud * osr <= 0xFFFFFFFF (the
+     * guard below) and SBR <= 8191, so P < 2^45 and e = |clk - P| < 2^45;
+     * N <= 32 * 8191 = 262112 < 2^18, so e * N < 2^63; e * 1000 < 2^55 and
+     * P * 30 < 2^50. Nothing overflows a uint64_t. */
     for (osr = TFW_IMX95_LPUART_OSR_MIN; osr <= TFW_IMX95_LPUART_OSR_MAX; osr++) {
-        uint32_t d, sbr, rem, actual, err;
+        uint32_t d, sbr, rem;
+        uint64_t n, p, e;
 
         if (baud > 0xFFFFFFFFu / osr) {
             continue;                   /* the divisor would be below 1 */
@@ -58,21 +61,31 @@ tfw_status_t tfw_imx95_lpuart_baud(uint32_t clk_hz, uint32_t baud, uint32_t *bau
                                          * at the cap, the cap is the nearest
                                          * legal divisor */
         }
-        if (sbr == 0u || sbr > TFW_IMX95_LPUART_SBR_MAX) {
+        if (sbr > TFW_IMX95_LPUART_SBR_MAX) {
+            sbr = TFW_IMX95_LPUART_SBR_MAX; /* past the field, the cap is the
+                                             * nearest legal divisor too; the
+                                             * 3 % check below still refuses
+                                             * one too far off */
+        }
+        if (sbr == 0u) {
             continue;
         }
-        actual = clk_hz / (osr * sbr);
-        err    = abs_diff(actual, baud);
-        if (err <= best_err) {          /* <=: of equal errors, the higher ratio */
-            best_err = err;
+        n = (uint64_t)osr * sbr;
+        p = (uint64_t)baud * n;
+        e = (clk_hz > p) ? (uint64_t)clk_hz - p : p - clk_hz;
+        /* e / P against best_e / P_best, baud common to both: e * N_best
+         * against best_e * N. <=: of equal errors, the higher ratio. */
+        if (best_n == 0u || e * best_n <= best_e * n) {
+            best_e   = e;
+            best_n   = n;
             best_reg = ((osr - 1u) << TFW_IMX95_LPUART_BAUD_OSR_SHIFT) | sbr;
             if (osr < 8u) {
                 best_reg |= TFW_IMX95_LPUART_BAUD_BOTHEDGE;
             }
         }
     }
-    if (best_err == 0xFFFFFFFFu ||
-        (uint64_t)best_err * 1000u > (uint64_t)baud * TFW_IMX95_LPUART_ERR_PPT_MAX) {
+    if (best_n == 0u ||
+        best_e * 1000u > (uint64_t)baud * best_n * TFW_IMX95_LPUART_ERR_PPT_MAX) {
         return TFW_ERR_RANGE;
     }
     *baud_reg = best_reg;

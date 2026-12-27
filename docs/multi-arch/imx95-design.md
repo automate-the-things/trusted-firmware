@@ -396,12 +396,14 @@ Each names the document that answers it; none is guessed here.
     reset and logical-machine ids the M7 may use (question 15). So the
     console's clock is not enabled through SCMI yet.
     The System Manager configuration (trusted-imx95) and the System Manager
-    interface document answer the ids. IMX95RM, the MU chapter, answers the
-    GCR's offset, `0x114` in `scmi_mu.h`. It is unconfirmed: no document
-    this project holds gives it. Linux v6.12 `drivers/mailbox/imx-mailbox.c`
-    agrees, as a secondary source. There `fsl,imx95-mu` is an MU v2 whose
-    control registers are `{ 0x8, 0x110, 0x114, 0x120, 0x128 }`, and the
-    third is the GCR.
+    interface document answer the ids. IMX95RM Rev. 7 confirms the MU
+    side: the GCR sits at `0x114` (section 55.7.1.13, pp. 2773-2774), as
+    `scmi_mu.h` has it, and MU5_MUA is at `0x44610000` (section 3.5,
+    p. 101). Linux v6.12 `drivers/mailbox/imx-mailbox.c` agrees, as a
+    secondary source. Because a GCR request bit stays set until the System
+    Manager takes it, the agent waits for its doorbell's earlier request to
+    be taken before it rings again, and refuses a doorbell past the MU's
+    four (`scmi_mu.c`). The agent id and the ids in question 15 stay open.
 
 ## 9. The board as built (frdm-imx95-m7)
 

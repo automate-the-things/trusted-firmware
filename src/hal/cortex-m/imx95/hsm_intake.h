@@ -53,7 +53,8 @@ struct tfw_imx95_hsm_intake {
 };
 
 /* Take one SCMI message header from the channel's receiver: S1 counts when it
- * is a notification of protocol `s1_proto`, nonzero, and message `s1_msg`. */
+ * is a notification of protocol `s1_proto` and message `s1_msg`, both nonzero:
+ * an id of 0 is unknown and never matched. */
 void tfw_imx95_hsm_notified(struct tfw_imx95_hsm_intake *in,
                             const struct tfw_imx95_hsm_intake_ids *ids, uint32_t hdr);
 

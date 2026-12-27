@@ -96,6 +96,16 @@ struct tfw_imx95_model {
         uint32_t  rings;                 /* GCR bits raised */
         uint32_t  rung;                  /* the bits the last ring raised */
         uint32_t  status_reads;          /* reads of word 1, channel_status */
+        uint32_t  gcr_reads;             /* accesses of GCR: each poll read and
+                                            each ring's read-modify-write */
+        uint32_t  gcr_take_after;        /* set by a test, 0 = off: the access
+                                            that brings gcr_reads to this first
+                                            clears the bits pending in GCR (the
+                                            platform taking them), then reads */
+        uint32_t  taken_rings;           /* rings, at that take */
+        uint32_t  taken_hdr;             /* shm[6], message header, at that take */
+        uint32_t  taken_len;             /* shm[5], length, at that take */
+        uint32_t  taken_status;          /* shm[1], channel_status, at that take */
         tfw_imx95_model_platform_fn platform;
     } scmi;
     struct {

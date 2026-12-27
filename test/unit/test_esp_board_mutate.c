@@ -7,11 +7,15 @@
  * seen. Over a stand-in gpio driver (test/mock/esp32/board/) it holds that the
  * line is driven low before it is made an output, configured as a pulled-down
  * output with no interrupt, driven low again and held; and that any of those
- * calls failing stops the bring-up there with TFW_ERR_INTERNAL.
+ * calls failing stops the bring-up there with TFW_ERR_INTERNAL and logs one
+ * error line naming the enable GPIO.
  * test_esp_board_nocoproc_mutate.c holds the build without one.
  */
 
+#include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
 #include "unity.h"
 #include "driver/gpio.h"
 #include "hal_esp32.h"
@@ -23,6 +27,21 @@ static long          args[8][2];
 static unsigned      nops;
 static unsigned      fail_at;   /* 1-based call to fail; 0 none */
 static gpio_config_t cfg_seen;
+static unsigned      logs;
+static char          log_level, log_tag[16], log_line[96];
+
+/* The esp_log.h stand-in (test/mock/esp32/esp_log.h): counts and keeps the last line. */
+void mock_esp_log(char level, const char *tag, const char *fmt, ...)
+{
+    va_list ap;
+
+    logs++;
+    log_level = level;
+    snprintf(log_tag, sizeof log_tag, "%s", tag);
+    va_start(ap, fmt);
+    vsnprintf(log_line, sizeof log_line, fmt, ap);
+    va_end(ap);
+}
 
 static esp_err_t log_call(int op, long a, long b)
 {
@@ -54,6 +73,10 @@ void setUp(void)
 {
     nops    = 0u;
     fail_at = 0u;
+    logs        = 0u;
+    log_level   = 0;
+    log_tag[0]  = '\0';
+    log_line[0] = '\0';
     cfg_seen.pin_bit_mask = 0u;
     cfg_seen.mode         = GPIO_MODE_DISABLE;
     cfg_seen.pull_up_en   = GPIO_PULLUP_ENABLE;
@@ -97,10 +120,35 @@ static void test_a_failed_call_stops_the_bring_up(void)
     }
 }
 
+/* main() drops the status, so each refusal must leave one error line naming GPIO54. */
+static void test_a_failed_call_says_the_coprocessor_is_not_held(void)
+{
+    unsigned i;
+
+    for (i = 1u; i <= 4u; i++) {
+        setUp();
+        fail_at = i;
+        TEST_ASSERT_EQUAL(TFW_ERR_INTERNAL, tfw_esp_board_init());
+        TEST_ASSERT_EQUAL_UINT(1u, logs);
+        TEST_ASSERT_EQUAL_CHAR('E', log_level);
+        TEST_ASSERT_EQUAL_STRING("tfw-board", log_tag);
+        TEST_ASSERT_NOT_NULL(strstr(log_line, "GPIO54"));
+    }
+}
+
+/* A held enable is the normal boot and says nothing. */
+static void test_a_held_coprocessor_logs_nothing(void)
+{
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_esp_board_init());
+    TEST_ASSERT_EQUAL_UINT(0u, logs);
+}
+
 int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_the_coprocessor_is_driven_low_configured_and_held);
     RUN_TEST(test_a_failed_call_stops_the_bring_up);
+    RUN_TEST(test_a_failed_call_says_the_coprocessor_is_not_held);
+    RUN_TEST(test_a_held_coprocessor_logs_nothing);
     return UNITY_END();
 }

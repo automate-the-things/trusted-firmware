@@ -137,6 +137,18 @@ void tfw_ele_session_close_cmd(struct tfw_ele_msg *m, uint32_t handle)
     m->w[1] = handle;
 }
 
+/* Takes the handle an open's success answer hands back. Handle 0 is this
+ * client's "no handle", refused on every later call, so a success that hands
+ * back 0 is the open's no-handle error and the caller's handle is left. */
+static int32_t take_handle(uint32_t word, uint32_t *handle, int32_t no_handle)
+{
+    if (word == 0u) {
+        return no_handle;
+    }
+    *handle = word;
+    return 0;
+}
+
 int32_t tfw_ele_session_open(const struct tfw_ele_chan *c, uint8_t interrupt_idx,
                              uint32_t *handle, uint32_t *status)
 {
@@ -146,7 +158,7 @@ int32_t tfw_ele_session_open(const struct tfw_ele_chan *c, uint8_t interrupt_idx
     tfw_ele_session_open_cmd(&cmd, interrupt_idx);
     rc = tfw_ele_call(c, &cmd, TFW_ELE_SESSION_OPEN_RSP_WORDS, &rsp, status);
     if (rc == 0) {
-        *handle = rsp.w[2];
+        rc = take_handle(rsp.w[2], handle, TFW_ELE_E_SESSION);
     }
     return rc;
 }
@@ -195,7 +207,7 @@ int32_t tfw_ele_key_store_open(const struct tfw_ele_chan *c, uint32_t session, u
     tfw_ele_key_store_open_cmd(&cmd, session, id, nonce, create);
     rc = tfw_ele_call(c, &cmd, TFW_ELE_KEY_STORE_OPEN_RSP_WORDS, &rsp, sp);
     if (rc == 0) {
-        *handle = rsp.w[2];
+        rc = take_handle(rsp.w[2], handle, TFW_ELE_E_KEY_STORE);
     } else if (rc == TFW_ELE_E_STATUS && TFW_ELE_RATING(*sp) == TFW_ELE_RATING_UNKNOWN_HANDLE) {
         rc = TFW_ELE_E_SESSION;
     }
@@ -241,7 +253,7 @@ int32_t tfw_ele_key_mgmt_open(const struct tfw_ele_chan *c, uint32_t store, uint
     tfw_ele_key_mgmt_open_cmd(&cmd, store);
     rc = tfw_ele_call(c, &cmd, TFW_ELE_KEY_MGMT_OPEN_RSP_WORDS, &rsp, sp);
     if (rc == 0) {
-        *handle = rsp.w[2];
+        rc = take_handle(rsp.w[2], handle, TFW_ELE_E_KEY_MGMT);
     } else if (rc == TFW_ELE_E_STATUS && TFW_ELE_RATING(*sp) == TFW_ELE_RATING_UNKNOWN_HANDLE) {
         rc = TFW_ELE_E_KEY_STORE;
     }
@@ -331,7 +343,7 @@ int32_t tfw_ele_sign_gen_open(const struct tfw_ele_chan *c, uint32_t store, uint
     tfw_ele_sign_gen_open_cmd(&cmd, store);
     rc = tfw_ele_call(c, &cmd, TFW_ELE_SIGN_GEN_OPEN_RSP_WORDS, &rsp, sp);
     if (rc == 0) {
-        *handle = rsp.w[2];
+        rc = take_handle(rsp.w[2], handle, TFW_ELE_E_SIGN_GEN);
     } else if (rc == TFW_ELE_E_STATUS && TFW_ELE_RATING(*sp) == TFW_ELE_RATING_UNKNOWN_HANDLE) {
         rc = TFW_ELE_E_KEY_STORE;
     }
@@ -456,7 +468,7 @@ int32_t tfw_ele_sign_ver_open(const struct tfw_ele_chan *c, uint32_t session, ui
     tfw_ele_sign_ver_open_cmd(&cmd, session);
     rc = tfw_ele_call(c, &cmd, TFW_ELE_SIGN_VER_OPEN_RSP_WORDS, &rsp, sp);
     if (rc == 0) {
-        *handle = rsp.w[2];
+        rc = take_handle(rsp.w[2], handle, TFW_ELE_E_SIGN_VER);
     } else if (rc == TFW_ELE_E_STATUS && TFW_ELE_RATING(*sp) == TFW_ELE_RATING_UNKNOWN_HANDLE) {
         rc = TFW_ELE_E_SESSION;
     }
@@ -564,7 +576,8 @@ int32_t tfw_ele_key_delete_cmd(struct tfw_ele_msg *m, const struct tfw_ele_del_l
     if (l->command == 0u || l->cmd_words < 2u || l->cmd_words > TFW_ELE_MSG_WORDS
         || l->rsp_words < 2u || l->rsp_words > TFW_ELE_MSG_WORDS || l->flags_shift > 24u
         || l->w_handle == 0u || l->w_handle > last || l->w_key == 0u || l->w_key > last
-        || l->w_flags == 0u || l->w_flags > last) {
+        || l->w_flags == 0u || l->w_flags > last || l->w_key == l->w_handle
+        || l->w_flags == l->w_handle || l->w_flags == l->w_key) {
         return TFW_ELE_E_LAYOUT;
     }
     msg_start(m, l->command, l->cmd_words);
@@ -691,6 +704,17 @@ int32_t tfw_ele_dev_attest_cmd(struct tfw_ele_msg *m, const struct tfw_ele_attes
         || l->rsp_words > TFW_ELE_MSG_WORDS || l->w_session > last || l->w_nonce == 0u
         || nonce_last > last || l->w_addr_hi == 0u || l->w_addr_hi > last
         || l->w_addr_lo == 0u || l->w_addr_lo > last || l->w_size == 0u || l->w_size > last) {
+        return TFW_ELE_E_LAYOUT;
+    }
+    /* No two fields on one word: the nonce takes w_nonce to nonce_last. */
+    if ((l->w_session != 0u
+         && ((l->w_session >= l->w_nonce && l->w_session <= nonce_last)
+             || l->w_session == l->w_addr_hi || l->w_session == l->w_addr_lo
+             || l->w_session == l->w_size))
+        || (l->w_addr_hi >= l->w_nonce && l->w_addr_hi <= nonce_last)
+        || (l->w_addr_lo >= l->w_nonce && l->w_addr_lo <= nonce_last)
+        || (l->w_size >= l->w_nonce && l->w_size <= nonce_last) || l->w_addr_hi == l->w_addr_lo
+        || l->w_addr_hi == l->w_size || l->w_addr_lo == l->w_size) {
         return TFW_ELE_E_LAYOUT;
     }
     msg_start(m, l->command, l->cmd_words);

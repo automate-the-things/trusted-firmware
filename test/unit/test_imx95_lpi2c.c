@@ -82,6 +82,7 @@ static struct {
     int      stop_stall;  /* the bus never runs a STOP: it stays queued */
     int      rst_held;    /* MCR.RST holds the master in reset until cleared */
     int      nack_addr;   /* the target does not answer */
+    int      lose_addr;   /* another master wins the address byte as it NACKs */
     int      nack_at;     /* the data byte the target refuses, -1 none */
     int      nack_late;   /* that NACK reaches MSR only with the STOP */
     int      ndf_held;    /* a late NACK not yet in MSR */
@@ -129,6 +130,13 @@ static void run(void)
             md.addressed = d;
             if (md.nack_addr || (d >> 1) != TARGET) {
                 md.msr |= MSR_NDF;
+            }
+            if (md.lose_addr) {
+                /* Both flags land in one MSR read: the address byte is
+                 * NACKed as another master wins it, so the bus is not ours. */
+                md.busy      = 0u;
+                md.msr      |= MSR_NDF | MSR_ALF;
+                md.lost_logn = md.logn;
             }
         } else if (op == CMD_TX) {
             if (md.fef_at >= 0 && (unsigned)md.fef_at == md.gotn) {
@@ -645,6 +653,27 @@ static void test_lpi2c_arbitration_lost(void)
 
 /* The loss on the last byte shows only once the STOP is queued, with no SDF:
  * BUSY, and no second STOP is queued. */
+static void test_lpi2c_arbitration_lost_with_a_nack_is_busy_and_queues_no_stop(void)
+{
+    static const uint8_t out[] = { 0x10u, 0x20u };
+
+    /* ALF and NDF in the same MSR read: lost arbitration wins, so the
+     * transfer is BUSY and no STOP goes onto another master's bus. */
+    md.lose_addr = 1;
+    TEST_ASSERT_EQUAL(TFW_ERR_BUSY, tfw_imx95_lpi2c_xfer(BASE, TARGET, out, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(md.lost_logn, md.logn);   /* nothing after ALF */
+    TEST_ASSERT_EQUAL_UINT(0u, md.stops);
+    TEST_ASSERT_TRUE(md.flushes >= 1u);
+    TEST_ASSERT_EQUAL_UINT(0u, md.txn);
+    TEST_ASSERT_EQUAL_HEX32(0u, md.msr & MSR_W1C);
+
+    md.lose_addr = 0;
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_imx95_lpi2c_xfer(BASE, TARGET, out, 2u, NULL, 0u));
+    sync();
+    TEST_ASSERT_EQUAL_UINT(1u, md.stops);
+}
+
 static void test_lpi2c_arbitration_lost_at_the_stop(void)
 {
     static const uint8_t wr[] = { 0x01u, 0x02u };
@@ -892,5 +921,6 @@ int main(void)
     RUN_TEST(test_lpi2c_init_refuses_a_rate_and_touches_nothing);
     RUN_TEST(test_base_zero_refuses);
     RUN_TEST(test_spi_and_one_wire_are_unsupported_and_touch_nothing);
+    RUN_TEST(test_lpi2c_arbitration_lost_with_a_nack_is_busy_and_queues_no_stop);
     return UNITY_END();
 }

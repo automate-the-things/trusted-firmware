@@ -270,7 +270,8 @@ void tfw_ele_session_close_cmd(struct tfw_ele_msg *m, uint32_t handle);
 
 /* Open a session. On 0, `handle` gets the enclave's session handle, which
  * the caller keeps and hands to the close; on any refusal it is left as it
- * was. Returns 0 or a TFW_ELE_E_ code, as tfw_ele_call. */
+ * was. A success that hands back handle 0 is TFW_ELE_E_SESSION, `handle`
+ * left as it was. Returns 0 or a TFW_ELE_E_ code, as tfw_ele_call. */
 int32_t tfw_ele_session_open(const struct tfw_ele_chan *c, uint8_t interrupt_idx,
                              uint32_t *handle, uint32_t *status);
 
@@ -293,8 +294,9 @@ void tfw_ele_key_store_close_cmd(struct tfw_ele_msg *m, uint32_t handle);
  * refuses it (src/common/hsm_api/hsm_key_store.c line 54), and so is the
  * enclave's failure with the unknown-handle rating, a session closed. On 0,
  * `handle` gets the key store handle, which the caller keeps and hands to
- * the close; on any refusal it is left as it was. Every other refusal is
- * tfw_ele_call's. */
+ * the close; on any refusal it is left as it was. A success that hands back
+ * handle 0 is TFW_ELE_E_KEY_STORE, `handle` left as it was. Every other
+ * refusal is tfw_ele_call's. */
 int32_t tfw_ele_key_store_open(const struct tfw_ele_chan *c, uint32_t session, uint32_t id,
                                uint32_t nonce, uint8_t create, uint32_t *handle,
                                uint32_t *status);
@@ -320,7 +322,8 @@ void tfw_ele_key_mgmt_close_cmd(struct tfw_ele_msg *m, uint32_t handle);
  * 28), and so is the enclave's failure with the unknown-handle rating, a
  * store closed. On 0, `handle` gets the key management handle, which the
  * caller keeps and hands to the close; on any refusal it is left as it was.
- * Every other refusal is tfw_ele_call's. */
+ * A success that hands back handle 0 is TFW_ELE_E_KEY_MGMT, `handle` left as
+ * it was. Every other refusal is tfw_ele_call's. */
 int32_t tfw_ele_key_mgmt_open(const struct tfw_ele_chan *c, uint32_t store, uint32_t *handle,
                               uint32_t *status);
 
@@ -372,7 +375,8 @@ void tfw_ele_sign_gen_close_cmd(struct tfw_ele_msg *m, uint32_t handle);
  * TFW_ELE_E_KEY_STORE, as the library refuses it
  * (src/common/hsm_api/hsm_sign_gen.c line 31); so is the enclave's failure
  * with the unknown-handle rating, a store closed. On 0, `handle` gets the
- * service's handle; on any refusal it is left as it was. */
+ * service's handle; on any refusal it is left as it was. A success that
+ * hands back handle 0 is TFW_ELE_E_SIGN_GEN, `handle` left as it was. */
 int32_t tfw_ele_sign_gen_open(const struct tfw_ele_chan *c, uint32_t store, uint32_t *handle,
                               uint32_t *status);
 
@@ -472,7 +476,8 @@ void tfw_ele_sign_ver_close_cmd(struct tfw_ele_msg *m, uint32_t handle);
  * TFW_ELE_E_SESSION unsent, as the library refuses it (hsm_verify_sign.c line
  * 32); the enclave's failure with the unknown-handle rating is
  * TFW_ELE_E_SESSION too. On 0 `*handle` is the service's handle; on any
- * refusal it is left as it was. */
+ * refusal it is left as it was. A success that hands back handle 0 is
+ * TFW_ELE_E_SIGN_VER, `*handle` left as it was. */
 int32_t tfw_ele_sign_ver_open(const struct tfw_ele_chan *c, uint32_t session, uint32_t *handle,
                               uint32_t *status);
 
@@ -588,7 +593,8 @@ struct tfw_ele_del_layout {
  * the key `key_id`, the strict-operation flag always set. 0, or
  * TFW_ELE_E_LAYOUT, unbuilt, when the layout's id is 0, its sizes exceed
  * TFW_ELE_MSG_WORDS or are under two words, or a field's word is the header
- * or past the request (or the CRC word). */
+ * or past the request (or the CRC word), or two of the handle, key id and
+ * flags share a word. */
 int32_t tfw_ele_key_delete_cmd(struct tfw_ele_msg *m, const struct tfw_ele_del_layout *l,
                                uint32_t mgmt, uint32_t key_id);
 
@@ -673,7 +679,7 @@ struct tfw_ele_attest_layout {
  * for a nonce other than 4 or 16 bytes; TFW_ELE_E_LAYOUT, unbuilt, when the
  * layout's id or report size is 0, its sizes exceed TFW_ELE_MSG_WORDS or are
  * under two words, or a field's word is the header or past the request (or
- * the CRC word). */
+ * the CRC word), or two fields (the nonce's words counted) share a word. */
 int32_t tfw_ele_dev_attest_cmd(struct tfw_ele_msg *m, const struct tfw_ele_attest_layout *l,
                                uint32_t session, const uint8_t *nonce, uint32_t nonce_len,
                                uint64_t buf_addr);

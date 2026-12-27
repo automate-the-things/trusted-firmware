@@ -221,6 +221,19 @@ static void test_s1_with_its_protocol_unknown_takes_nothing(void)
     TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
 }
 
+/* A message id of 0 is unknown, as a protocol id of 0 is (hsm_intake.h,
+ * board_profile.h): with S1's protocol known and its message not, a
+ * notification of that protocol with message 0 is not S1. */
+static void test_s1_with_its_message_unknown_takes_nothing(void)
+{
+    no_s2();
+    ids.s1_msg = 0u;
+    tfw_imx95_hsm_notified(&in, &ids, HDR(TFW_SCMI_TYPE_NOTIFICATION, S1_PROTO, 0u));
+    tfw_hsm_loop_poll();
+    TEST_ASSERT_EQUAL_UINT32(0u, n_raised);
+    TEST_ASSERT_EQUAL_UINT32(0u, in.s1_seen);
+}
+
 /* The S1 and S5 counters are compared for a change, not an order: carried
  * from 0xFFFFFFFF to 0 each is still one tamper or hotplug edge. */
 static void test_s1_and_s5_counters_raise_across_their_wrap(void)
@@ -657,6 +670,7 @@ int main(void)
     RUN_TEST(test_s1_takes_only_its_own_notification);
     RUN_TEST(test_s1_takes_no_command_with_its_protocol_and_message);
     RUN_TEST(test_s1_with_its_protocol_unknown_takes_nothing);
+    RUN_TEST(test_s1_with_its_message_unknown_takes_nothing);
     RUN_TEST(test_s1_notifications_taken_on_one_pass_are_one_edge);
     RUN_TEST(test_s1_and_s5_counters_raise_across_their_wrap);
     RUN_TEST(test_s5_pins_taken_while_high_are_one_more_edge);

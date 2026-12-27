@@ -10,13 +10,19 @@
  * enabled. That is a property of this function and not of what the C6 was
  * flashed with, which is why it is enforced by holding reset rather than by
  * trusting the C6 to stay quiet. A board without one leaves the name
- * undefined.
+ * undefined. A refused call is TFW_ERR_INTERNAL and one error line naming the
+ * enable GPIO, since nothing above reports it.
  */
 
 #include "driver/gpio.h"
+#include "esp_log.h"
 
 #include "tfw/config.h"
 #include "hal_esp32.h"
+
+#ifdef TFW_ESP_COPROC_EN_GPIO
+static const char *TAG = "tfw-board";
+#endif
 
 tfw_status_t tfw_esp_board_init(void)
 {
@@ -33,6 +39,10 @@ tfw_status_t tfw_esp_board_init(void)
         gpio_config(&en) != ESP_OK ||
         gpio_set_level((gpio_num_t)TFW_ESP_COPROC_EN_GPIO, 0u) != ESP_OK ||
         gpio_hold_en((gpio_num_t)TFW_ESP_COPROC_EN_GPIO) != ESP_OK) {
+        /* main() drops the status (src/main.c), so this is the console's one
+         * trace that the C6 may be out of reset, its radio with it. */
+        ESP_LOGE(TAG, "C6 enable GPIO%d not held low: the co-processor may run",
+                 TFW_ESP_COPROC_EN_GPIO);
         return TFW_ERR_INTERNAL;
     }
 #endif

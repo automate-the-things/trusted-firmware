@@ -1272,6 +1272,13 @@ static void test_a_signature_close_answered_as_a_key_management_close_is_refused
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_COMMAND, tfw_ele_sign_gen_close(&chan, 0x5163A001u, NULL));
 }
 
+static void test_a_signature_close_never_answered_times_out(void)
+{
+    m->ele.enclave = NULL;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT, tfw_ele_sign_gen_close(&chan, 0x5163A001u, NULL));
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.req_len);   /* sent in full */
+}
+
 /* --- SIGNATURE_GENERATE (0x72) ---------------------------------------------- */
 
 static struct tfw_ele_sign es256(void)
@@ -1751,6 +1758,67 @@ static void test_a_verification_close_on_a_closed_handle_is_a_handle_error(void)
     TEST_ASSERT_EQUAL_HEX32(0x00000729u, status);
 }
 
+static void test_a_verification_close_never_answered_times_out(void)
+{
+    m->ele.enclave = NULL;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT, tfw_ele_sign_ver_close(&chan, 0x5E7A0001u, NULL));
+    TEST_ASSERT_EQUAL_UINT32(2u, m->ele.req_len);   /* sent in full */
+}
+
+static void test_a_verification_open_answered_short_is_refused_unread(void)
+{
+    uint32_t handle = 0x0BADu;
+
+    sv_open_reply(0x5E7A0001u);
+    reply[0] = 0xE1800206u;   /* two words where the open's response is three */
+    reply_n  = 2u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE,
+                            tfw_ele_sign_ver_open(&chan, 0x00C0FFEEu, &handle, NULL));
+    m = tfw_imx95_model_get();   /* the last read lands */
+    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+    TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
+}
+
+static void test_a_verification_open_answered_as_a_signature_open_is_refused(void)
+{
+    uint32_t handle = 0x0BADu;
+
+    sv_open_reply(0x5E7A0001u);
+    reply[0] = 0xE1700306u;   /* command 0x70 echoed */
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_COMMAND,
+                            tfw_ele_sign_ver_open(&chan, 0x00C0FFEEu, &handle, NULL));
+    TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
+}
+
+static void test_a_verification_open_never_answered_times_out(void)
+{
+    uint32_t handle = 0x0BADu;
+
+    m->ele.enclave = NULL;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_TIMEOUT,
+                            tfw_ele_sign_ver_open(&chan, 0x00C0FFEEu, &handle, NULL));
+    TEST_ASSERT_EQUAL_UINT32(6u, m->ele.req_len);   /* sent in full */
+    TEST_ASSERT_EQUAL_HEX32(0x0BADu, handle);
+}
+
+static void test_a_verification_close_answered_long_is_refused_unread(void)
+{
+    sv_close_reply();
+    reply[0] = 0xE1810306u;   /* three words where the close's response is two */
+    reply[2] = 0u;
+    reply_n  = 3u;
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIZE, tfw_ele_sign_ver_close(&chan, 0x5E7A0001u, NULL));
+    m = tfw_imx95_model_get();   /* the last read lands */
+    TEST_ASSERT_EQUAL_UINT32(1u, m->ele.rsp_pos);
+}
+
+static void test_a_verification_close_answered_as_a_signature_close_is_refused(void)
+{
+    sv_close_reply();
+    reply[0] = 0xE1710206u;   /* command 0x71 echoed */
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_COMMAND, tfw_ele_sign_ver_close(&chan, 0x5E7A0001u, NULL));
+}
+
 /* SIGNATURE_VERIFY (0x82) */
 static struct tfw_ele_verify es256_verify(void)
 {
@@ -1865,6 +1933,17 @@ static void test_a_verify_with_another_scheme_is_not_sent(void)
     struct tfw_ele_verify v = es256_verify();
 
     v.scheme = 0x06000610u;   /* ECDSA with SHA-512 */
+    verify_reply(0x5A3CC3A5u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_KEY_TYPE, tfw_ele_sign_verify(&chan, 0x5E7A0001u, &v, NULL, NULL));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.requests);
+}
+
+static void test_a_verify_with_a_key_type_other_than_nist_is_not_sent(void)
+{
+    struct tfw_ele_verify v = es256_verify();
+
+    v.key_type = 0x7130u;   /* HSM_KEY_TYPE_ECC_BP_R1 */
     verify_reply(0x5A3CC3A5u);
     TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_KEY_TYPE, tfw_ele_sign_verify(&chan, 0x5E7A0001u, &v, NULL, NULL));
     m = tfw_imx95_model_get();
@@ -2106,6 +2185,27 @@ static void test_a_delete_with_no_layout_is_not_sent(void)
         { 0x99u, 4u, 2u, 1u, 4u, 3u, 0u },    /* key id past the request */
         { 0x99u, 5u, 2u, 1u, 2u, 0u, 0u },    /* flags in the header */
         { 0x99u, 5u, 2u, 1u, 2u, 4u, 0u },    /* flags in the CRC word */
+    };
+    struct tfw_ele_msg cmd;
+    uint32_t i;
+
+    for (i = 0u; i < sizeof bad / sizeof bad[0]; i++) {
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_LAYOUT, tfw_ele_key_delete_cmd(&cmd, &bad[i], 1u, 7u));
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_LAYOUT,
+                                tfw_ele_key_delete(&chan, &bad[i], 0x4B3D0001u, 7u, NULL));
+    }
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.req_len);
+}
+
+/* Two fields on one word would have the key id overwrite the handle, or the
+ * strict flag ORed into the handle or the key id: refused unsent, as
+ * tfw_ele_get_event_cmd refuses a count word that is the first event's. */
+static void test_a_delete_whose_fields_share_a_word_is_not_sent(void)
+{
+    static const struct tfw_ele_del_layout bad[] = {
+        { 0x99u, 5u, 2u, 1u, 1u, 3u, 0u },    /* key id on the handle */
+        { 0x99u, 5u, 2u, 1u, 2u, 1u, 0u },    /* flags on the handle */
+        { 0x99u, 5u, 2u, 1u, 2u, 2u, 0u },    /* flags on the key id */
     };
     struct tfw_ele_msg cmd;
     uint32_t i;
@@ -2509,6 +2609,30 @@ static void test_an_attestation_with_no_layout_is_not_sent(void)
     TEST_ASSERT_EQUAL_UINT32(0u, m->ele.req_len);
 }
 
+/* Two fields on one word would have the address or size overwrite the
+ * session, or the nonce ORed into a field: refused unsent, as
+ * tfw_ele_get_event_cmd refuses a count word that is the first event's. */
+static void test_an_attestation_whose_fields_share_a_word_is_not_sent(void)
+{
+    static const struct tfw_ele_attest_layout bad[] = {
+        { 0x9Au, 10u, 2u, 3u, 2u, 6u, 7u, 8u, 256u },   /* session in the nonce */
+        { 0x9Au, 10u, 2u, 1u, 2u, 5u, 7u, 8u, 256u },   /* address high in the nonce */
+        { 0x9Au, 10u, 2u, 1u, 2u, 6u, 6u, 8u, 256u },   /* address low on address high */
+        { 0x9Au, 10u, 2u, 1u, 2u, 6u, 7u, 7u, 256u },   /* size on address low */
+        { 0x9Au, 10u, 2u, 8u, 2u, 6u, 7u, 8u, 256u },   /* session on size */
+    };
+    struct tfw_ele_msg cmd;
+    uint32_t i;
+
+    for (i = 0u; i < sizeof bad / sizeof bad[0]; i++) {
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_LAYOUT,
+                                tfw_ele_dev_attest_cmd(&cmd, &bad[i], 1u, nonce16, 16u, 0x2000u));
+        TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_LAYOUT, tfw_ele_dev_attest(&chan, &bad[i], 1u, nonce16,
+                                                                     16u, 0x2000u, 256u, NULL));
+    }
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.req_len);
+}
+
 /* The nonce may run up to the word before the CRC word and no further: a
  * 16-byte nonce from word 5 of a 10-word request ends on word 8, sent whole,
  * the CRC word after it. */
@@ -2545,6 +2669,80 @@ static void test_a_short_nonce_may_take_the_last_field_word_a_long_one_may_not(v
     TEST_ASSERT_EQUAL_UINT32(10u, m->ele.req_len);
     TEST_ASSERT_EQUAL_HEX32(0xEFBEADDEu, m->ele.req[8]);
     TEST_ASSERT_EQUAL_HEX32(req_crc(10u), m->ele.req[9]);
+}
+
+/* Handle 0 is this client's "no handle": every call refuses it unsent. An
+ * open the enclave answers with success but handle 0 must not hand that 0
+ * back as a good handle. */
+static void test_an_open_answered_with_handle_0_is_a_session_error(void)
+{
+    uint32_t handle = 0xA5A5A5A5u, status = 0u;
+
+    open_reply(0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SESSION, tfw_ele_session_open(&chan, 5u, &handle, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+    TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+    TEST_ASSERT_EQUAL_UINT32(3u, m->ele.req_len);   /* it was sent once */
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void test_a_key_store_open_answered_with_handle_0_is_a_key_store_error(void)
+{
+    uint32_t handle = 0xA5A5A5A5u, status = 0u;
+
+    ks_open_reply(0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_KEY_STORE,
+                            tfw_ele_key_store_open(&chan, 0x8A3C1D02u, 0x95u, 0x1234ABCDu, 1u,
+                                                   &handle, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+    TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void test_a_key_management_open_answered_with_handle_0_is_a_key_management_error(void)
+{
+    uint32_t handle = 0xA5A5A5A5u, status = 0u;
+
+    km_open_reply(0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_KEY_MGMT,
+                            tfw_ele_key_mgmt_open(&chan, 0x5EC0057Au, &handle, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+    TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void test_a_signature_open_answered_with_handle_0_is_a_signature_error(void)
+{
+    uint32_t handle = 0xA5A5A5A5u, status = 0u;
+
+    sg_open_reply(0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIGN_GEN,
+                            tfw_ele_sign_gen_open(&chan, 0x5EC0057Au, &handle, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+    TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
+}
+
+static void test_a_verification_open_answered_with_handle_0_is_a_verification_error(void)
+{
+    uint32_t handle = 0xA5A5A5A5u, status = 0u;
+
+    sv_open_reply(0u);
+    TEST_ASSERT_EQUAL_INT32(TFW_ELE_E_SIGN_VER,
+                            tfw_ele_sign_ver_open(&chan, 0x00C0FFEEu, &handle, &status));
+    m = tfw_imx95_model_get();
+    TEST_ASSERT_EQUAL_HEX32(0xA5A5A5A5u, handle);
+    TEST_ASSERT_EQUAL_HEX32(0x000000D6u, status);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->ele.out_of_turn);
+    TEST_ASSERT_EQUAL_UINT32(0u, m->unmodelled);
 }
 
 int main(void)
@@ -2632,6 +2830,7 @@ int main(void)
     RUN_TEST(test_a_signature_close_on_a_closed_handle_is_a_handle_error);
     RUN_TEST(test_a_signature_close_answered_long_is_refused_unread);
     RUN_TEST(test_a_signature_close_answered_as_a_key_management_close_is_refused);
+    RUN_TEST(test_a_signature_close_never_answered_times_out);
     RUN_TEST(test_a_good_sign_returns_r_and_s_in_the_callers_buffer);
     RUN_TEST(test_a_refused_sign_is_a_status_error);
     RUN_TEST(test_a_sign_on_a_closed_service_is_a_signature_service_error);
@@ -2661,6 +2860,12 @@ int main(void)
     RUN_TEST(test_a_verification_open_with_no_session_is_not_sent);
     RUN_TEST(test_a_good_verification_close_sends_the_handle);
     RUN_TEST(test_a_verification_close_on_a_closed_handle_is_a_handle_error);
+    RUN_TEST(test_a_verification_close_never_answered_times_out);
+    RUN_TEST(test_a_verification_open_answered_short_is_refused_unread);
+    RUN_TEST(test_a_verification_open_answered_as_a_signature_open_is_refused);
+    RUN_TEST(test_a_verification_open_never_answered_times_out);
+    RUN_TEST(test_a_verification_close_answered_long_is_refused_unread);
+    RUN_TEST(test_a_verification_close_answered_as_a_signature_close_is_refused);
     RUN_TEST(test_a_good_verify_passes);
     RUN_TEST(test_a_verify_that_fails_is_a_bad_signature_not_a_transport_error);
     RUN_TEST(test_a_verify_status_neither_passed_nor_failed_is_a_bad_signature);
@@ -2668,6 +2873,7 @@ int main(void)
     RUN_TEST(test_a_verify_on_a_closed_service_is_a_verification_service_error);
     RUN_TEST(test_a_verify_with_no_service_is_not_sent);
     RUN_TEST(test_a_verify_with_another_scheme_is_not_sent);
+    RUN_TEST(test_a_verify_with_a_key_type_other_than_nist_is_not_sent);
     RUN_TEST(test_a_verify_with_a_key_other_than_p256_is_not_sent);
     RUN_TEST(test_a_verify_with_a_short_key_is_not_sent);
     RUN_TEST(test_a_verify_with_a_short_signature_is_not_sent);
@@ -2682,6 +2888,7 @@ int main(void)
     RUN_TEST(test_a_delete_never_answered_times_out);
     RUN_TEST(test_a_delete_with_no_service_is_not_sent);
     RUN_TEST(test_a_delete_with_no_layout_is_not_sent);
+    RUN_TEST(test_a_delete_whose_fields_share_a_word_is_not_sent);
     RUN_TEST(test_a_delete_may_place_the_strict_flag_in_the_top_byte);
     RUN_TEST(test_a_delete_as_long_as_the_client_takes_is_sent_whole);
     RUN_TEST(test_a_get_event_names_its_session_and_returns_the_events);
@@ -2702,7 +2909,13 @@ int main(void)
     RUN_TEST(test_an_attestation_never_answered_times_out);
     RUN_TEST(test_an_attestation_with_no_session_or_too_small_a_buffer_is_not_sent);
     RUN_TEST(test_an_attestation_with_no_layout_is_not_sent);
+    RUN_TEST(test_an_attestation_whose_fields_share_a_word_is_not_sent);
     RUN_TEST(test_a_long_nonce_may_end_on_the_word_before_the_crc);
     RUN_TEST(test_a_short_nonce_may_take_the_last_field_word_a_long_one_may_not);
+    RUN_TEST(test_an_open_answered_with_handle_0_is_a_session_error);
+    RUN_TEST(test_a_key_store_open_answered_with_handle_0_is_a_key_store_error);
+    RUN_TEST(test_a_key_management_open_answered_with_handle_0_is_a_key_management_error);
+    RUN_TEST(test_a_signature_open_answered_with_handle_0_is_a_signature_error);
+    RUN_TEST(test_a_verification_open_answered_with_handle_0_is_a_verification_error);
     return UNITY_END();
 }

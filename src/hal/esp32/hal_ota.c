@@ -61,6 +61,7 @@
 #include "hal_esp32.h"
 
 #define INFO_FLAG_FELL_BACK 0x01u
+#define INFO_FLAG_REFUSED   0x02u
 #define INFO_FLAG_TRIAL     0x04u
 
 static uint8_t                state;
@@ -73,6 +74,8 @@ static const esp_partition_t *slot;
 static uint8_t                begins;
 /* The [mode:1] request of the pending activation (m1100 (3)). */
 static uint8_t                activated;
+/* 1 once this session's OTA_ACTIVATE set its slot to boot. */
+static uint8_t                set_boot;
 
 static tfw_status_t from_esp(esp_err_t err)
 {
@@ -114,6 +117,7 @@ void tfw_stage_init(void)
     received = 0u;
     slot     = NULL;
     begins   = 0u;
+    set_boot = 0u;
 }
 
 tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)
@@ -146,6 +150,7 @@ tfw_status_t tfw_stage_cmd_begin(tfw_reader_t *r, tfw_writer_t *w)
         (void)esp_ota_abort(handle);   /* a new BEGIN starts over */
     }
     state    = TFW_STAGE_IDLE;
+    set_boot = 0u;
     total    = len;
     received = 0u;
     slot     = next;
@@ -307,15 +312,18 @@ tfw_status_t tfw_stage_activate(void)
         return TFW_ERR_BAD_STATE;
     }
     begins = 0u;   /* a successful activate refills the budget */
+    set_boot = 1u;
     return TFW_OK;
 }
 
 /* RESET's question (#51): this session's OTA_ACTIVATE named its slot in
- * otadata, and no OTA_BEGIN has started over since. */
+ * otadata, and no OTA_BEGIN has started over since. otadata alone is not
+ * enough: after layer 0 refused a trial it still names the refused slot. */
 uint8_t tfw_stage_install_pending(void)
 {
     return (uint8_t)(state == TFW_STAGE_COMPLETE && slot != NULL
-                     && esp_ota_get_boot_partition() == slot);
+                     && esp_ota_get_boot_partition() == slot
+                     && set_boot != 0u);
 }
 
 /* OTA_ACTIVATE [mode:1], src/core/ota_activate.c's wire. That file reads
@@ -422,13 +430,14 @@ tfw_status_t tfw_otactl_cmd_info(tfw_reader_t *r, tfw_writer_t *w)
     if (run == NULL) {
         return TFW_ERR_INTERNAL;
     }
-    /* The bootloader marks a trial it rolled back from ABORTED, and the app
-     * marks one INVALID: either way the other slot fell back. So did a trial
-     * still PENDING_VERIFY while this image runs: layer 0 refused it at its
-     * one boot (no activate authorization), and ESP-IDF marks it ABORTED at
-     * the next reset. */
-    if (in_state(other, ESP_OTA_IMG_ABORTED) || in_state(other, ESP_OTA_IMG_INVALID)
-        || in_state(other, ESP_OTA_IMG_PENDING_VERIFY)) {
+    /* A trial the bootloader rolled back from is ABORTED, and one the app
+     * marked is INVALID: either way the other slot fell back. A trial still
+     * PENDING_VERIFY while this image runs was refused by layer 0 at its one
+     * boot (no activate authorization), so it is a fall-back after a
+     * refusal, 0x03, until ESP-IDF marks it ABORTED at the next reset. */
+    if (in_state(other, ESP_OTA_IMG_PENDING_VERIFY)) {
+        flags |= INFO_FLAG_FELL_BACK | INFO_FLAG_REFUSED;
+    } else if (in_state(other, ESP_OTA_IMG_ABORTED) || in_state(other, ESP_OTA_IMG_INVALID)) {
         flags |= INFO_FLAG_FELL_BACK;
     }
     if (in_state(run, ESP_OTA_IMG_PENDING_VERIFY)) {
