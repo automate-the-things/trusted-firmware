@@ -313,6 +313,6 @@ flash, which a flash rewrite could replace, so the eFuse binds the key:
   holds no operator key, is left alone. A new operator key is bound the same
   way: bake the block, start the provisioning image once, then flash the
   production image. No wire command writes the tag, and no production image can:
-  it would bind any key someone wrote into flash. Not built yet
-  ([`engineering.md`](engineering.md), Remaining slices, 8); until then the
-  check refuses every operator key on the P4.
+  it would bind any key someone wrote into flash. The decision is
+  `tfw_prov_uds_bind_operator` (`src/caps/provision_uds.c`); the write and the
+  call at start are `src/hal/esp32/prov_bind.c`.

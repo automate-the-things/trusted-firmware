@@ -34,6 +34,7 @@ against the code at the commit that last changed this table. The design is
 | `src/hal/esp32/crypto_hmac_p256.c` | The `hmac-p256` provider (architecture.md section 2.1). `tfw_crypto_init` takes the CDI from the handoff (tier `SECURE_ELEMENT`) and derives the DeviceID (`deviceid_seed`, `deviceid_init`) through `src/crypto/deviceid_p256.c`. `tfw_crypto_algorithms` reports ECDSA P-256 once a UDS is found, and HMAC-SHA256 once a CDI is handed off. `tfw_crypto_sign` signs ES256 with RFC 6979 nonces; `tfw_crypto_pubkey` returns the 64-byte point; `tfw_crypto_verify_image` answers `UNSUPPORTED`. `tfw_crypto_random` takes the ADC1 lock (`BUSY` if held), turns the noise source on, calls `esp_fill_random` and turns it off. `tfw_crypto_verify_operator` is architecture.md section 2.5. No DS. `tfw_id` is reserved and not read. |
 | `src/hal/esp32/hal_ota.c` | The OTA session on `esp_ota` (architecture.md section 2.3). |
 | `src/hal/esp32/prov_uds.c` | The part HAL of `src/caps/provision_uds.c` in the `PROVISION=1` image (architecture.md section 2.4): `tfw_prov_uds_random`, `tfw_prov_uds_burn`, `tfw_prov_uds_hmac`. |
+| `src/hal/esp32/prov_bind.c` | The operator key's tag in the `PROVISION=1` image (architecture.md section 2.5): `tfw_prov_uds_store_block` writes the platform block back, `tfw_esp_prov_start` binds the key at every start. |
 | `boards/esp32p4-poe/` | `board_profile.h` (`TFW_BOARD_ID` `0x80`, SUIT class ids), `board.c`, `profile.mk` (`ESP_TARGET := esp32p4`, `BOARD_TIERS := hmac-p256`, `ESP_L0_VERIFY := p256-rom`, `ESP_PULSE := rmt`, `AUTH_SESSION`, the factory flash size and SHA-256), `partitions.csv` (below), `sdkconfig.defaults` (EMAC and IP101, 32 MB flash, flash encryption in release mode), `sdkconfig.hil0` (the HIL-0 overlay, section 3). |
 | `boards/esp32-qemu/` | The QEMU board, `0x81`, for both machines (`ESP_TARGETS := esp32c3 esp32`; ADR decision 8), tiers `hmac-p256` and `none`, `ESP_L0_VERIFY := p256-soft`, `ESP_ANTI_ROLLBACK_TARGETS := esp32c3`, with `sdkconfig.defaults.esp32` for the Xtensa run. |
 | `test/integration/esp32/qemu_test.py`, `wirecheck/` | The QEMU harness (section 1.2). Its steps are in the module docstring. A fixed UDS is pinned to its DeviceID point (`deviceid_point`). `provision_efuses` burns it as `HMAC_UP` in `BLOCK_KEY1`, with the secure boot digest, through QEMU's download mode. `release` seals OTA releases with `l0_seal.py`. `provisioning` and `read_back` run the `PROVISION=1` image. `wirecheck` drives `sdk/go` over the emulated Ethernet: CAPS, `ATTEST` against `-deviceid`, the EEPROM mark, `-ota`, `-activate`, `-confirm`, `-info`, `-genkey`, `-app-name`. |
@@ -51,7 +52,8 @@ against the code at the commit that last changed this table. The design is
   `test/testdata/keys/DEVELOPMENT-ONLY-esp32-l0-image-key-p256.pem`, which
   `ESP_PRODUCTION=1` refuses. A missing named key stops the build;
 - writes the key slot (`l0_seal.py keyslot`) and pins the image key in
-  `tfw_plat.bin` (`tfwprov --bake-eeprom`);
+  `tfw_plat.bin` (`tfwprov --bake-eeprom`), with the operator key of
+  `OPERATOR_PUBKEY` when one is given;
 - under anti-rollback (`ESP_ANTI_ROLLBACK`, the target in the board's
   `ESP_ANTI_ROLLBACK_TARGETS`) refuses an `ESP_IMAGE_VERSION` above
   `ESP_SEC_VER_MAX` (16, the bits of the eFuse field) and sets
@@ -74,8 +76,8 @@ slots are `0x20000` and `0x200000`, `0x1E0000` each.
 ### 1.2 What `make esp32-qemu-test` proves
 
 `esp32-qemu-test` runs `esp32-qemu-test-esp32c3` (`hmac-p256`, its
-`PROVISION=1` image and the example application) and then
-`esp32-qemu-test-esp32` (`none`). The secure boot key and the eFuse image are
+`PROVISION=1` image, an image with the operator session and the example
+application) and then `esp32-qemu-test-esp32` (`none`). The secure boot key and the eFuse image are
 generated at test time; the ES256 image key defaults to the committed
 development key (`ESP_DEV_IMAGE_KEY`). The steps
 are in `qemu_test.py`'s docstring:
@@ -108,7 +110,11 @@ are in `qemu_test.py`'s docstring:
 - on `esp32c3`, the `PROVISION=1` image (architecture.md section 2.4) burns a UDS from the
   noise source, returns its DeviceID point, refuses a second burn, and the
   eFuse file read offline holds one protected `HMAC_UP` key that derives the
-  point; the next normal boot attests under it.
+  point; the next normal boot attests under it;
+- on `esp32c3`, that image leaves the operator key's tag in the platform block
+  and changes no other byte but the CRC; an image with the operator session,
+  on the same eFuses and block, refuses a stranger's signature and opens the
+  session for the operator's (`wirecheck -operator-key`).
 
 It proves nothing on the P4 itself. The P4 image is built in CI and runs only
 on the bench (section 3).
@@ -216,7 +222,7 @@ before it is made, and the factory restore is declared ended at HIL-2.
 
 ## Remaining slices
 
-Every slice below but 7 and 8 needs the bench P4; slices 2 to 6 also need the
+Every open slice below but 7 needs the bench P4; slices 2 to 6 also need the
 owner's written decision first, because an eFuse cannot be put back. Each run
 records `espefuse summary` before and after on
 `../development/bench/esp32-p4.md`.
@@ -255,19 +261,15 @@ records `espefuse summary` before and after on
    this tier (TBS 415 bytes, 520 for v2); go-xkms reports it only on the
    endorsed DeviceID path, where the hardware root type is asserted.
 
-8. **The operator key's tag** (no board, no eFuse): the `PROVISION=1` image
-   writes `operator_bind` as architecture.md section 2.5 says. Files:
-   `src/hal/esp32/prov_uds.c` or a file beside it, linked by
-   `ARCH_PROV_SRCS_hmac-p256` only; `src/caps/provision_uds.c`;
-   `test/unit/test_provision_uds.c`, `test/unit/test_efuse_sim_uds.c`,
-   `test/unit/test_esp_opsess.c`; `docs/boards/esp32p4-provisioning.md`,
-   `docs/device-provisioning/user.md`. Tests, over the fuse simulation: a
-   part with a baked key and a burned UDS gets a tag that
-   `tfw_crypto_verify_operator` accepts; a second start writes nothing; a
-   re-baked key is bound again; a damaged block and a block with no key are
-   left alone; no other byte of the block changes; a build with
-   `PROVISION=0` links no writer. `make esp32-qemu-test` opens an operator
-   session on the esp32c3 machine after the provisioning image has run.
+8. **The operator key's tag** (no board, no eFuse): done. The `PROVISION=1`
+   image writes `operator_bind` as architecture.md section 2.5 says, in
+   `src/hal/esp32/prov_bind.c`, linked by `ARCH_PROV_SRCS_hmac-p256` only.
+   Pinned over the fuse simulation by `test_efuse_sim_uds`,
+   `test_provision_uds` and `test_esp_opsess`; by
+   `scripts/prov-absent-check.py`, which refuses a production image that
+   links it; and by `make esp32-qemu-test` step 13. The P4's own tag is
+   written when slice 2 has burned its UDS
+   ([`../boards/esp32p4-provisioning.md`](../boards/esp32p4-provisioning.md#the-operator-key)).
 
 When slices 2 to 6 are run, the owner can mark the SPEC row shipped; slice 7
-is shared with row `dice-attestation`, and slice 8 waits for nothing.
+is shared with row `dice-attestation`.

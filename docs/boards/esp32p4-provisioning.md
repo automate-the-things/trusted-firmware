@@ -60,6 +60,44 @@ the gate` and a reset loop: the "Ethernet DHCP lease" row of
 bootloader rewrite in a feature run: it is this procedure, done once, with
 the key then kept.
 
+## The operator key
+
+For a part that has a UDS, on the `hmac-p256` tier. The production image links
+the operator session (`AUTH_SESSION`), and accepts an operator key only with a
+tag that this part's UDS made. The provisioning image writes that tag
+([`../esp32-p4/architecture.md`](../esp32-p4/architecture.md#25-the-operator-session-bound-to-the-efuse-uds)):
+
+1. **Bake the key** into the platform block of a provisioning image.
+   `OPERATOR_PUBKEY` is the P-256 public key, X then Y, 128 hex digits:
+
+   ```sh
+   make esp32-build BOARD=esp32p4-poe PROVISION=1 \
+     ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0 \
+     SERIAL=<16-byte hex> OPERATOR_PUBKEY=<64-byte hex>
+   ```
+
+   Keep the overlay, here and in the production build, for as long as the part
+   has flash encryption off: without it the board's `sdkconfig.defaults` turns
+   it on, which burns eFuses. `SERIAL` and
+   `ESP_IMAGE_KEY` are the ones the board already has, since the block holds
+   the serial and the image key's pin.
+
+2. **Write its `tfw_plat.bin` and app, and start it once.** The console says
+   `prov: operator key bound to this part's UDS`. A later start finds the tag
+   and writes nothing. On a part with no UDS nothing is bound until
+   `PROV_GENKEY` has burned one, which is an owner-only step (below).
+3. **Write the production app** (`ota_0`, `0x20000`) and leave `tfw_plat` as it
+   is: every build's own `tfw_plat.bin` has no tag, and a production image
+   refuses an operator key without one.
+
+A new operator key takes the same three steps. If power fails while the tag is
+being written, the block can be left damaged, and the provisioning image leaves
+a damaged block alone: write `tfw_plat.bin` again and start it again.
+
+Bind the operator key before flash encryption is enabled: `tfw_plat` is an
+`encrypted` partition, so from then on the part cannot read a plaintext block
+written to it.
+
 ## What a build produces
 
 From `make esp32-build BOARD=esp32p4-poe CRYPTO=none
@@ -70,7 +108,7 @@ ESP_SDKCONFIG_EXTRA=boards/esp32p4-poe/sdkconfig.hil0`, in
 |---|---|---|
 | `idf/bootloader/bootloader.bin` | `0x2000` | the second-stage bootloader, layer 0 and the image key's slot in it |
 | `idf/partition_table/partition-table.bin` | `0x10000` | `boards/esp32p4-poe/partitions.csv` (`CONFIG_PARTITION_TABLE_OFFSET`) |
-| `tfw_plat.bin` | `0x11000` (`tfw_plat`) | the platform block: the image key's pin and platform-bake's neutral test serial unless `SERIAL=` is given (never a device's in this tree) |
+| `tfw_plat.bin` | `0x11000` (`tfw_plat`) | the platform block: the image key's pin, platform-bake's neutral test serial unless `SERIAL=` is given (never a device's in this tree), and the operator key when `OPERATOR_PUBKEY=` is given |
 | `trusted-firmware.bin` | `0x20000` (`ota_0`) | the app sealed with trailer v1 and the SUIT envelope and re-signed; `idf/trusted-firmware.bin` has no trailer and layer 0 refuses it |
 
 The build's `sdkconfig` must have `CONFIG_SECURE_BOOT` and
