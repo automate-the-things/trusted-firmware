@@ -1,6 +1,6 @@
 # The Ethernet controller probe
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 The probe reads which Ethernet controller a bench shield carries, and nothing
 more. It is a probe, not the driver, and it is not part of
