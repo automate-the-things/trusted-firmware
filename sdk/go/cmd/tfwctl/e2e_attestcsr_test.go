@@ -89,12 +89,13 @@ func csrVerifiesUnder(t *testing.T, pub *ecdsa.PublicKey, sig []byte, digestHex 
 	return ecdsa.Verify(pub, digest, r, s)
 }
 
-// csrKey mints p's certificate for b and returns its subject, the key that
-// signs b's request: the DeviceID key where the device has one key, and the
-// per-boot alias key, never the DeviceID key, on the TrustZone tier (#608).
-func csrKey(t *testing.T, p serialPeer, b []byte) *ecdsa.PublicKey {
+// csrKey mints p's certificate for b over dev, p's serial line or its
+// Ethernet link, and returns its subject, the key that signs b's request: the
+// DeviceID key where the device has one key, and the per-boot alias key, never
+// the DeviceID key, on the TrustZone tier (#608).
+func csrKey(t *testing.T, p serialPeer, dev *tfw.Device, b []byte) *ecdsa.PublicKey {
 	t.Helper()
-	subject, ok := parseCert(t, cliAttestCert(t, p.serial, b)).PublicKey.(*ecdsa.PublicKey)
+	subject, ok := parseCert(t, cliAttestCert(t, dev, b)).PublicKey.(*ecdsa.PublicKey)
 	require.True(t, ok, "certificate subject is not an ECDSA key")
 	require.Equal(t, p.tier(t) != tfw.CryptoTrustZone, subject.Equal(p.deviceID(t)),
 		"the certificate names the DeviceID key on every tier but TrustZone")
@@ -124,7 +125,7 @@ func TestFirmwareAttestCSRSignatureVerifiesOverTheKnownDigest(t *testing.T) {
 		b[i] = byte(i)
 	}
 	p := csrServing(t)
-	key := csrKey(t, p, b)
+	key := csrKey(t, p, p.serial, b)
 	sig, err := cliCSR(t, p.serial, b)
 	require.NoError(t, err)
 	assert.NotEqual(t, make([]byte, tfw.CSRSigLen), sig)
@@ -134,7 +135,7 @@ func TestFirmwareAttestCSRSignatureVerifiesOverTheKnownDigest(t *testing.T) {
 
 func TestFirmwareAttestCSRSignatureIsOverTheNonce(t *testing.T) {
 	p := csrServing(t)
-	key := csrKey(t, p, aliasNonce(0x10))
+	key := csrKey(t, p, p.serial, aliasNonce(0x10))
 	a, err := cliCSR(t, p.serial, aliasNonce(0x10))
 	require.NoError(t, err)
 	cliAttestCert(t, p.serial, aliasNonce(0x20))

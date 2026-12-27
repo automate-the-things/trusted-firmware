@@ -115,8 +115,8 @@ two resources to be protected on it.
 ## What the DeviceID key will sign
 
 Whoever holds the serial line can ask the device for a signature, so what its
-identity keys sign is the whole of what that line can obtain. They sign three
-structures and no others:
+identity keys sign for that line is the whole of what it can obtain. For the
+line they sign three structures and no others:
 
 1. the `ATTEST` evidence frame, bytes `[0, 73)`, with a 16-byte host nonce;
 2. the alias `TBSCertificate` (`ATTEST_CERT`), with a 32-byte host nonce;
@@ -129,14 +129,38 @@ DeviceID key signs the first two only. The third names the per-boot alias key
 as its subject and is signed with that key, inside the partition, so it proves
 possession of the key the certificate certifies (`test/unit/test_dice_core.c`).
 
-**Only fixed templates with fixed-width host fields are ever signed.** Each
-structure is built on the device from a template in its own flash and its own
-state; the host's only input is a nonce whose width the dispatcher enforces,
-inside a field that no value of it can resize or retag. No command signs a
-host-supplied digest, and none takes a host-supplied subject, name or
-extension — a signing oracle over arbitrary bytes is what this rule exists to
-prevent. Adding a fourth structure, or any host field that is not fixed-width,
-changes this section first.
+**The three-structure limit is the serial interface's.** The partition has an
+interface of its own, which non-secure code on the chip can call, and there the
+two keys differ:
+
+- The DeviceID key signs the frame and the alias certificate, both built inside
+  the partition. No message makes it sign bytes the caller chose.
+- The alias key signs the request, and also any 32-byte digest a caller gives
+  `ALIAS_SIGN` (`include/tfw/dice_psa.h`). Our non-secure firmware never sends
+  that message (`src/tz/dice_client_psa.c`), so no serial command reaches it.
+
+So a signature by the alias key shows that this boot's key made it. It does not
+show that the partition built what was signed. The checks are split:
+
+- **The partition checks the message** (`src/tz/tfm/dice_partition.c`): its type
+  is one of the six listed, and its vectors have that type's count and sizes. It
+  copies the input once into secure memory before use. It does not check what an
+  `ALIAS_SIGN` digest is of, nor that a request's nonce has a certificate minted
+  for it. The non-secure firmware checks the second.
+- **The verifier checks the meaning** (go-xkms, held by
+  `xkms/avr/tz_partition_attest_test.go`): the DeviceID certificate registered
+  for the device issued the alias certificate; the request verifies under its
+  own key, which is the alias certificate's subject; its nonce is this order's;
+  and its application evidence and claims are the certificate's.
+
+**The serial line gets signatures over fixed templates with fixed-width host
+fields only.** Each structure is built on the device from a template in its own
+flash and its own state; the host's only input is a nonce whose width the
+dispatcher enforces, inside a field that no value of it can resize or retag. No
+serial command signs a host-supplied digest, and none takes a host-supplied
+subject, name or extension — a signing oracle over arbitrary bytes is what this
+rule exists to prevent. Adding a fourth structure, or any host field that is not
+fixed-width, changes this section first.
 
 The three cannot be confused for one another. The frame opens `0x01`, which no
 DER SEQUENCE does; the TBS has its `[0]` version tag at offset 4 where the CRI
@@ -322,7 +346,7 @@ The IDs are stable. T4, T5, T6 and T8 are not used, and no row is missing.
 | T7 | Spoofing, Tampering | A device moved to a hostile USB host is commanded or reflashed. | None against the host itself. With a verifying `tfw-boot`, the host cannot install unsigned or older firmware over the wire protocol (T3). | [A hostile host can command the device](#attacker-classes) while it is attached. A host wired to ISP or debug pins can reflash it (T15). | Treat a device that has been on an untrusted host as compromised: re-provision it. |
 | T9 | Information disclosure | Host software built on the SDK starts handling private keys. | The SDK holds no private key by design. | The SDK cannot constrain the application that imports it. An operator session needs the operator's private key on the host's side. | Keep private keys on the device or in go-xkms. |
 | T10 | Tampering, Denial of service | A peer sends malformed frames to the command parser. | A bounded framer, range-checked payloads and an idle window: [what the protocol layer defends against](#what-the-protocol-layer-defends-against-today). | The parser checks form, not origin: a well-formed command is obeyed (T1). | As T1. |
-| T11 | Spoofing, Elevation of privilege | A normal-world client that should not reach the secure world invokes it. | The vault [refuses public and user logins](../optee-trustzone/api.md#the-vault-trusted-application) and binds each item to its client. The TF-M partition signs [the same three structures only](../cortex-m/adr-trust-model-vs-tf-m.md). | The sealing application [accepts any client](../optee-trustzone/api.md#the-trusted-application). On Linux the vault's client is a group, so its members share items. Both secure worlds have run on QEMU only. | Give each vault client its own group. Restrict the TEE device node. |
+| T11 | Spoofing, Elevation of privilege | A normal-world client that should not reach the secure world invokes it. | The vault [refuses public and user logins](../optee-trustzone/api.md#the-vault-trusted-application) and binds each item to its client. The TF-M partition's DeviceID key signs [the evidence frame and the alias certificate only](#what-the-deviceid-key-will-sign); a non-secure caller can have its alias key sign a digest. | The sealing application [accepts any client](../optee-trustzone/api.md#the-trusted-application). On Linux the vault's client is a group, so its members share items. Both secure worlds have run on QEMU only. | Give each vault client its own group. Restrict the TEE device node. |
 | T12 | Tampering | An older trusted application, or older secure storage, is put back. | OP-TEE verifies a trusted application's signature when it loads it. None keeps anything [in secure storage](../optee-trustzone/architecture.md#open-questions-for-the-owner), and the vault's items end at reboot, so there is no stored state to put back. | Run on QEMU only, with upstream's development signing key. Who signs beyond QEMU is open. | Do not deploy an image signed with the development key. Control who can write the normal world's file system. |
 | T13 | Spoofing | A counterfeit or re-flashed device presents itself as genuine. | The DeviceID key signs [evidence over the verifier's nonce](#what-the-deviceid-key-will-sign), with the firmware measurement. [A device with no registry entry is refused](../device-onboarding/architecture.md#trust-boundaries). | The proof is only as good as the enrolment record, and no real board has a recorded enrolment run ([#7](../../../../issues/7)). With `SOFT_ID=hmac` the [verifier holds the same key](../dice-attestation/architecture.md#the-two-profiles). | Enrol each device on a trusted bench. Verify evidence with a fresh nonce, and compare the measurement. |
 | T14 | Spoofing, Tampering | The firmware signing key is lost or stolen. | The key is [held in go-xkms](../ota/architecture.md#ownership), one per board id. The device holds the public half only. | A thief can sign an image that every device of that board id accepts. Without the key, no update can be signed. There is [no key rotation over the wire](../secure-boot/architecture.md#what-this-deliberately-does-not-do). | Protect and back up the key under go-xkms policy. After a loss or theft, re-provision the devices with a new key. |

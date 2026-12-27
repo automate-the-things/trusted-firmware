@@ -74,6 +74,17 @@ app-reference-check = case "$$TFW_HW_APP_REFERENCE" in *[!0-9A-Fa-f]*) \
 	  echo "$(1): REFUSED. APP_REFERENCE is not hex: name the approved image's reference, 64 hex digits (docs/development/hardware-enrollment.md)" >&2; exit 1;; esac; \
 	if [ -n "$$TFW_HW_APP_REFERENCE" ] && [ $${\#TFW_HW_APP_REFERENCE} -ne 64 ]; then \
 	  echo "$(1): REFUSED. APP_REFERENCE is $${\#TFW_HW_APP_REFERENCE} hex digits, not 64 (32 bytes)" >&2; exit 1; fi
+# DEVICEID is data the same way: TFW_HW_DEVICEID in the environment, pinned to
+# its literal text in the Makefile's first lines, read only quoted.
+hw-test hw-enroll: export TFW_HW_DEVICEID = $(DEVICEID)
+# deviceid-check: a recipe guard that refuses a non-empty TFW_HW_DEVICEID other
+# than the 128 hex digits of X||Y. The Go readers (cmd/tfwctl's deviceID,
+# xkms/e2e's parseDeviceID) take 64 bytes and add the 04 prefix themselves, so
+# the 130-digit form with it is refused here too.
+deviceid-check = case "$$TFW_HW_DEVICEID" in *[!0-9A-Fa-f]*) \
+	  echo "$(1): REFUSED. DEVICEID is not hex: name the board's DeviceID public key, X||Y, 128 hex digits (docs/development/hardware-enrollment.md)" >&2; exit 1;; esac; \
+	if [ -n "$$TFW_HW_DEVICEID" ] && [ $${\#TFW_HW_DEVICEID} -ne 128 ]; then \
+	  echo "$(1): REFUSED. DEVICEID is $${\#TFW_HW_DEVICEID} hex digits, not 128 (X||Y, 64 bytes, without the 04 prefix)" >&2; exit 1; fi
 HW_RESET_stm32h573i-dk ?= cmd:STM32_Programmer_CLI -c port=SWD sn=$(CM_PROBE_SERIAL) mode=HOTPLUG -rst
 hw-test: HW_RESET_DEFAULT := $(if $(HW_RESET)$(filter tcp:% tcp-listen:%,$(PORT)),,$(HW_RESET_$(BOARD)))
 hw-test: HW_RESET := $(or $(HW_RESET),$(HW_RESET_DEFAULT))
@@ -83,13 +94,14 @@ hw-test:
 	    '') echo "hw-test: REFUSED. $(BOARD) resets through its probe: name it, make hw-test BOARD=$(BOARD) PORT=$(PORT) CM_PROBE_SERIAL=<serial>" >&2; exit 1;; \
 	    *[!A-Za-z0-9_-]*) echo "hw-test: REFUSED. CM_PROBE_SERIAL '$(CM_PROBE_SERIAL)' is not letters, digits, - and _" >&2; exit 1;; esac; fi
 	@if [ -z "$(filter tcp:% tcp-listen:%,$(PORT))" ] && [ ! -e "$(PORT)" ]; then echo "hw-test: $(PORT) does not exist -- is the board plugged in?"; exit 1; fi
+	@if [ "$(HW_TFM)" = 1 ] && [ -z "$(filter $(BOARD),$(HW_TFM_BOARDS))" ]; then echo "hw-test: HW_TFM=1 is for a board with TF-M under it ($(HW_TFM_BOARDS)), not $(BOARD)" >&2; exit 1; fi
 	@if [ "$(HW_TFM)" = 1 ] && [ -z "$$TFW_HW_APP_REFERENCE" ]; then echo "hw-test: HW_TFM=1 enrols the board: name its approved image's reference, APP_REFERENCE=<hex 32 bytes> (docs/development/hardware-enrollment.md)" >&2; exit 1; fi
-	@if [ "$(HW_TFM)" = 1 ] && [ -z '$(DEVICEID)' ]; then echo "hw-test: HW_TFM=1 enrols the board: name its DeviceID key, DEVICEID=<hex X||Y>, which a TF-M board never sends (docs/development/hardware-enrollment.md)" >&2; exit 1; fi
+	@if [ "$(HW_TFM)" = 1 ] && [ -z "$$TFW_HW_DEVICEID" ]; then echo "hw-test: HW_TFM=1 enrols the board: name its DeviceID key, DEVICEID=<hex X||Y>, which a TF-M board never sends (docs/development/hardware-enrollment.md)" >&2; exit 1; fi
 	@$(call app-reference-check,hw-test)
-	@cd $(SDK_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_ESP_TARGET='$(ESP_TARGET)' TFW_HW_ETH='$(HW_ETH)' TFW_HW_ETH_LISTEN='$(HW_ETH_LISTEN)' TFW_HW_RESET='$(HW_RESET)' TFW_HW_RESET_PORT='$(RESET_PORT)' TFW_HW_SPI_LOOPBACK='$(HW_SPI_LOOPBACK)' TFW_HW_DEVICEID='$(DEVICEID)' TFW_HW_CRI_DIGEST='$(CRI_DIGEST)' TFW_HW_OPERATOR_KEY='$(if $(OPERATOR_KEY),$(abspath $(OPERATOR_KEY)))' TFW_HW_ROWS='$(if $(HW_TEST_RUN),,1)' $(GO) test -count=1$(call go-tags,-tags,tfwsim hwtest) -p 1$(if $(HW_TEST_RUN), -run '$(HW_TEST_RUN)') ./cmd/tfwctl
+	@$(call deviceid-check,hw-test)
+	@cd $(SDK_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_ESP_TARGET='$(ESP_TARGET)' TFW_HW_ETH='$(HW_ETH)' TFW_HW_ETH_LISTEN='$(HW_ETH_LISTEN)' TFW_HW_RESET='$(HW_RESET)' TFW_HW_RESET_PORT='$(RESET_PORT)' TFW_HW_SPI_LOOPBACK='$(HW_SPI_LOOPBACK)' TFW_HW_CRI_DIGEST='$(CRI_DIGEST)' TFW_HW_OPERATOR_KEY='$(if $(OPERATOR_KEY),$(abspath $(OPERATOR_KEY)))' TFW_HW_ROWS='$(if $(hw-test-run),,1)' $(GO) test -count=1$(call go-tags,-tags,tfwsim hwtest) -p 1$(if $(hw-test-run), -run '$(hw-test-run)') ./cmd/tfwctl
 	@if [ "$(HW_TFM)" = 1 ]; then \
-	   if [ -z "$(filter $(BOARD),$(HW_TFM_BOARDS))" ]; then echo "hw-test: HW_TFM=1 is for a board with TF-M under it ($(HW_TFM_BOARDS)), not $(BOARD)" >&2; exit 1; fi; \
-	   cd $(XKMS_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) TFW_HW_DEVICEID='$(DEVICEID)' \
+	   cd $(XKMS_DIR) && TFW_HW_PORT=$(PORT) TFW_HW_BOARD=$(BOARD) \
 	     TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
 	     $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '$(HW_TFM_RUN)' -v ./e2e/; fi
 
@@ -97,6 +109,19 @@ hw-test:
 HW_TFM         ?= 0
 HW_TFM_BOARDS  := stm32h573i-dk mps2-an505
 HW_TFM_RUN     := ^TestTFMWire$$
+# The board's own row list (e2e_rows_test.go) is its soft-tier image's, with
+# rows that expect a device that issues no certificate, so HW_TFM=1 selects
+# the TestFirmware rows a TF-M image answers instead: the identity rows
+# qemu_tfm_wire_test.sh runs, whose header says why each other row is left out
+# (scripts/test_tfm_flash_mk.py holds the two lists equal). The digest rows
+# check against CRI_DIGEST and run when it is given. No TestEthernet row is
+# selected, HW_ETH or not: no TF-M image with an Ethernet link is built here.
+HW_TFM_ROWS        := Caps|CapsNamesAttestCSROnADeviceThatOffersIt|AttestEvidenceFrame|EvidenceFrameRejectsTamperingAndOtherKeys|EvidenceAndCertificateShareOneKey|AttestCertIsDICEEvidenceBoundToTheCallersNonce|AttestCertSignatureVerifiesUnderTheDeviceIDKey|AttestCertSignatureRejectsTamperingAndOtherKeys|AttestCertDiffersWithTheNonce|AttestCSRPrintsTheSignatureAsHex|AttestCSRRefusesBWithNoCertificateMintedForIt
+HW_TFM_DIGEST_ROWS := AttestCSRSignatureVerifiesOverTheKnownDigest|AttestCSRSignatureIsOverTheNonce
+hw-tfm-rows = ^TestFirmware($(HW_TFM_ROWS)$(if $(CRI_DIGEST),|$(HW_TFM_DIGEST_ROWS)))$$
+# hw-test-run: the SDK suite's -run pattern: HW_TEST_RUN, else HW_TFM=1's rows,
+# else empty, which leaves the choice to the board's row list (TFW_HW_ROWS).
+hw-test-run = $(or $(HW_TEST_RUN),$(if $(filter 1,$(HW_TFM)),$(hw-tfm-rows)))
 
 ## api-doc-check: check docs/host-sdk/api.md names every exported symbol of sdk/go, and the exported API matches sdk/go/testdata/api/
 # The page check compares names only; TestAPISurface compares the signatures,
@@ -192,8 +217,9 @@ hw-enroll:
 	  exit 1; \
 	fi
 	@$(call app-reference-check,hw-enroll)
+	@$(call deviceid-check,hw-enroll)
 	@mkdir -p $(HW_ENROLL_RECORDS)
-	@cd $(XKMS_DIR) && TFW_HW_DEVICE='$(DEVICE)' TFW_HW_DEVICEID='$(DEVICEID)' TFW_HW_BOOT_WAIT='$(BOOT_WAIT)' TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
+	@cd $(XKMS_DIR) && TFW_HW_DEVICE='$(DEVICE)' TFW_HW_BOOT_WAIT='$(BOOT_WAIT)' TFW_HW_CONNECT_WAIT='$(CONNECT_WAIT)' \
 	  TFW_HW_ACME_DIRECTORY='$(ACME_DIRECTORY)' TFW_HW_ACME_ROOTS='$(if $(ACME_ROOTS),$(abspath $(ACME_ROOTS)))' \
 	  TFW_HW_SOFT_ROOT='$(SOFT_ROOT)' TFW_HW_RECORD_DIR=$(abspath $(HW_ENROLL_RECORDS)) \
 	  $(GO) test -count=1$(call go-tags,-tags,$(XKMS_TAGS)) -run '^TestHardwareEnrollment$$' -v ./e2e/

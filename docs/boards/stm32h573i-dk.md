@@ -273,8 +273,11 @@ The run is the commands below, in this order. `<serial>` is the kit's ST-LINK se
    the newest record (`0xB4` on, the factory `0xC3` off) and refuses while it
    shows off. TF-M's `regression.sh` also sets SECBOOTADD, which is not one of
    the two; no recipe here writes it (step 5).
-3. **The secure image.** `make tfm-secure BOARD=stm32h573i-dk` builds BL2
-   (MCUboot) and TF-M v2.3.1 with our DICE partition.
+3. **The secure image.** `make tfm-secure-dev BOARD=stm32h573i-dk
+   TFM_WORK=<dir>` builds BL2 (MCUboot) and TF-M v2.3.1 with our DICE
+   partition on fixed test inputs: a development image, never for a shipped
+   board, and the one whose DeviceID key the host can derive for step 6. `make
+   tfm-secure` builds the same without the test inputs.
 4. **The firmware.** `make tfm-ns-image BOARD=stm32h573i-dk TFM_WORK=<dir>`
    reads the non-secure code and data region from the TF-M build
    (`scripts/tfm-ns-layout.sh`), links our application there with
@@ -306,17 +309,26 @@ The run is the commands below, in this order. `<serial>` is the kit's ST-LINK se
    [plan 608](../plans/608.md) slice 9.
 6. **The wire.** `make hw-test BOARD=stm32h573i-dk PORT=<port>
    CM_PROBE_SERIAL=<serial> HW_TFM=1 DEVICEID=<hex X||Y>
-   APP_REFERENCE=<hex 32 bytes>` runs the tfwctl suite, then
+   APP_REFERENCE=<hex 32 bytes> [CRI_DIGEST=<hex 32 bytes>]` runs the tfwctl
+   rows a TF-M image answers
+   ([a TF-M board](../development/hardware-enrollment.md#a-tf-m-board)), then
    `xkms/e2e/tfm_wire_test.go`: `ATTEST`, `ATTEST_CERT` and `ATTEST_CSR` over
    the wire, and the enrolment through device-attest-01 accepted by go-xkms.
-   `DEVICEID` is the board's 64-byte DeviceID public key. The board sends its
-   alias certificate alone, and that key signs it without being in it, so the
-   run cannot take the key from the wire. A development image
-   (`make tfm-secure-dev`) has the key `make tfm-smoke-expected` derives on the
-   host, `TFW_DICE_SMOKE_DEVICEID_PUB` in the header it names.
-   `APP_REFERENCE` is the approved image's reference, read over serial as for
-   `make hw-enroll` (`docs/development/hardware-enrollment.md`); `HW_TFM=1`
-   refuses to start without either.
+   `HW_TFM=1` needs `DEVICEID` and `APP_REFERENCE`, and refuses to start
+   without either:
+   - `DEVICEID` is the board's 64-byte DeviceID public key, 128 hex digits.
+     The board sends its alias certificate alone, and that key signs it
+     without being in it, so the run cannot take the key from the wire. Step
+     3's development image has the key `make tfm-smoke-expected` derives on
+     the host, `TFW_DICE_SMOKE_DEVICEID_PUB` in the header it names.
+   - `APP_REFERENCE` is the approved image's reference, read over serial as
+     for `make hw-enroll`
+     ([the application reference](../development/hardware-enrollment.md#the-application-reference)).
+     For the development image it is also the last 32 bytes of the header's
+     `TFW_DICE_SMOKE_ATTEST_HEAD`.
+   - `CRI_DIGEST` is optional and adds the two rows that check the request's
+     signature over that digest: `TFW_DICE_SMOKE_CRI_DIGEST` for the
+     development image.
 
 What the run shows and what it does not:
 

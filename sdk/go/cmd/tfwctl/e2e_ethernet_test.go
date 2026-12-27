@@ -255,11 +255,11 @@ func TestEthernetDeviceSignsTheCSRDigestOverTCP(t *testing.T) {
 	for i := range b {
 		b[i] = byte(i)
 	}
-	cliAttestCert(t, p.eth, b)
+	key := csrKey(t, p.serialPeer, p.eth, b)
 	sig, err := cliCSR(t, p.eth, b)
 	require.NoError(t, err)
-	assert.True(t, csrVerifiesUnder(t, p.deviceID(t), sig, p.criDigest(t)),
-		"the signature does not verify under the DeviceID key over the pinned digest")
+	assert.True(t, csrVerifiesUnder(t, key, sig, p.criDigest(t)),
+		"the signature does not verify under the certificate's subject key over the pinned digest")
 }
 
 // Off the allow-list, a command is answered UNKNOWN_CMD over TCP and does
