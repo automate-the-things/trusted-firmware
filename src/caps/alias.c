@@ -85,11 +85,10 @@ tfw_status_t tfw_alias_sources(const tfw_alias_parts_t *p, const uint8_t *own,
                              uint8_t uccs[TFW_ALIAS_CLAIMS_LEN],
                              const uint8_t *src[TFW_ALIAS_SRC_COUNT])
 {
-    tfw_writer_t uw;
+    uint16_t     len = 0u;
     tfw_status_t st;
 
-    tfw_writer_init(&uw, uccs, (uint8_t)TFW_ALIAS_CLAIMS_LEN);
-    st = tfw_alias_tmpl_claims(&uw, p);
+    st = tfw_alias_tmpl_claims(uccs, (uint16_t)TFW_ALIAS_CLAIMS_LEN, &len, p);
     if (st != TFW_OK) {
         return st;
     }
@@ -98,7 +97,7 @@ tfw_status_t tfw_alias_sources(const tfw_alias_parts_t *p, const uint8_t *own,
      * produce a certificate whose DER lengths describe a different document
      * than the one that follows them -- which is the failure mode that parses
      * somewhere and means nothing. */
-    if (tfw_writer_len(&uw) != TFW_ALIAS_CLAIMS_LEN) {
+    if (len != TFW_ALIAS_CLAIMS_LEN) {
         return TFW_ERR_INTERNAL;
     }
     src[TFW_ALIAS_SRC_TBS]    = tfw_alias_tmpl_prefix;
@@ -268,6 +267,10 @@ tfw_status_t tfw_alias_cert(const tfw_alias_parts_t *p, uint16_t off,
 static uint8_t nonce[TFW_ALIAS_NONCE_LEN];
 static uint8_t pubkey[TFW_ALIAS_POINT_LEN];
 static uint8_t measurement[TFW_SHA256_LEN];
+/* Version 3's layers and root are kept for the same reason as the measurement,
+ * by the template that reads them (tfw_alias_tmpl_measure): an image on
+ * version 1 or 2 keeps none of their 72 bytes, which the atmega328p's RAM
+ * budget cannot spare. */
 static uint8_t sig[TFW_SIG_LEN];
 static uint8_t have_cert;
 
@@ -276,6 +279,7 @@ void tfw_alias_reset_state(void)
     memset(nonce, 0, sizeof nonce);
     memset(pubkey, 0, sizeof pubkey);
     memset(measurement, 0, sizeof measurement);
+    tfw_alias_tmpl_reset();
     memset(sig, 0, sizeof sig);
     have_cert = 0u;
 }
@@ -292,14 +296,31 @@ tfw_status_t tfw_alias_measurement_for(const uint8_t *b,
     return TFW_OK;
 }
 
+tfw_status_t tfw_alias_layers_for(const uint8_t *b, tfw_alias_parts_t *p)
+{
+    if (!have_cert || memcmp(nonce, b, sizeof nonce) != 0) {
+        return TFW_ERR_BAD_ARGC;
+    }
+    tfw_alias_tmpl_layers(p);
+    return TFW_OK;
+}
+
+void tfw_alias_hwmodel(tfw_crypto_tier_t tier, uint8_t out[TFW_ALIAS_HWMODEL_LEN])
+{
+    out[0] = (uint8_t)((TFW_HWMODEL_BOARD >> 8) & 0xFFu);
+    out[1] = (uint8_t)(TFW_HWMODEL_BOARD & 0xFFu);
+    out[2] = (uint8_t)tier;
+}
+
 static void gather(tfw_alias_parts_t *p)
 {
-    p->nonce   = nonce;
-    p->ueid    = tfw_attest_device_id();
-    p->fw_hash = measurement;
-    p->pubkey  = pubkey;
-    p->sig     = sig;
-    p->tier    = tfw_crypto_tier();
+    p->nonce     = nonce;
+    p->ueid      = tfw_attest_device_id();
+    p->fw_hash   = measurement;
+    tfw_alias_tmpl_layers(p);
+    p->pubkey    = pubkey;
+    p->sig       = sig;
+    p->tier      = tfw_crypto_tier();
 }
 
 static tfw_status_t mint(const uint8_t *challenge)
@@ -326,7 +347,11 @@ static tfw_status_t mint(const uint8_t *challenge)
         return st;
     }
 
-    tfw_attest_measurement(measurement);
+    /* The application's evidence, read once per mint: the measurement is
+     * tfw_attest_measurement's (the evidence, else the firmware's hash), and
+     * the template keeps whatever layers its version binds from the same
+     * read (tfw_alias_tmpl_measure). */
+    tfw_alias_tmpl_measure(measurement);
     /* Whatever the claims-set version binds beyond the parts, taken once here
      * and kept: a page request and ATTEST_CSR re-encode from it and never take
      * it again. A refusal leaves have_cert 0. */

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /*
- * A6, the record (docs/hsm-self-defence/m7-design.md slice 11a): what the
+ * A6, the record (docs/hsm-self-defence/engineering.md slice 11a): what the
  * engine saw, what it decided and what it did, with each action's result, for
  * go-trusted-platform to read after recovery.
  *

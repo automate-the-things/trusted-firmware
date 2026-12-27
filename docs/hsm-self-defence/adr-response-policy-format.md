@@ -1,11 +1,10 @@
 # ADR: the signed response policy, the signed script and their check
 
-> **Status: PROPOSED** · SPEC row: `hsm-self-defence` (future) · Scope:
-> trusted-firmware (the M7's verifier and the payload vocabulary);
-> go-trusted-platform and go-xkms (seams only) · Last verified: 2026-11-21
->
-> Docs only. It adds no code, no command id and no status code. The owner
-> decides the questions at the end.
+> **Status: NORMATIVE** · Scope: trusted-firmware, the M7's verifier and the payload vocabulary of SPEC row `hsm-self-defence`; go-trusted-platform and go-xkms at the seams only · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+Decision status: PROPOSED; its reader and payload are on main. The owner
+decides the questions at the end.
 
 ## The question
 
@@ -44,10 +43,10 @@ row's, and everything around it is the standards above.
 
 ## Context
 
-- `src/core/suit.c` already reads a SUIT envelope with a `COSE_Sign1_Tagged`
+- `src/core/suit.c` reads a SUIT envelope with a `COSE_Sign1_Tagged`
   authentication, ES256 and SHA-256. `tfw_suit_read` (`src/core/suit.h:75`)
   verifies against the board's image key only. Its subset has a detached
-  payload and no integrated one ([`../ota/adr-ota-image-format-and-trust.md`](../ota/adr-ota-image-format-and-trust.md), subset table).
+  payload; the integrated one is `tfw_suit_read_integrated`'s (`src/core/suit_integrated.c`) ([`../ota/adr-ota-image-format-and-trust.md`](../ota/adr-ota-image-format-and-trust.md), subset table).
 - `tfw_suit_gate` (`src/core/suit.h:139`) binds a manifest to the vendor id and
   the board's class id, and maps each refusal to a status that already exists:
   binding `TFW_ERR_UNSUPPORTED`, digest `TFW_ERR_CRYPTO`, size `TFW_ERR_RANGE`,
@@ -119,7 +118,8 @@ Rejected:
 
 ### D4. One policy set per envelope; the sequence number is its floor — PROPOSED
 
-The model selects among signed policies (row). So one envelope carries the
+The model selects among signed policies
+([architecture.md section 1](architecture.md#1-scope-and-non-goals)). So one envelope carries the
 tenant's whole **policy set**: a list of policies, entry 0 the tenant's
 default. A newer set replaces the old one whole. The model's selection names
 an entry of the current set by its index.
@@ -179,8 +179,9 @@ expected-values = { * uint => bstr }   ; keys and sizes to confirm (question 9)
 - A map key, enum value or member the M7 does not know refuses the whole set
   (`TFW_ERR_UNSUPPORTED`), and the previous set stays. An older M7 never reads
   a newer vocabulary as something else.
-- The bounds (8 policies, 16 rules, 16 actions) are proposed. They size the
-  TCM buffer and are fixed in slice 2 against the M7's memory map.
+- The bounds are `TFW_HSM_POLICIES_MAX` (8 policies), `TFW_HSM_RULES_MAX`
+  (16 rules) and `TFW_HSM_ACTIONS_MAX` (16 actions) in `src/core/hsm.h`; a set
+  holds at most `TFW_HSM_EXPECTED_MAX` (8) expected values.
 
 ### D6. A script is data, never code — PROPOSED
 
@@ -218,13 +219,12 @@ none is renumbered.
 
 ## Consequences
 
-- One SUIT reader for images, policy sets and scripts (L1). Slice 1 adds
-  `tfw_suit_read_integrated` (`src/core/suit.h:114`), which takes the key
+- One SUIT reader for images, policy sets and scripts (L1).
+  `tfw_suit_read_integrated` (`src/core/suit.h:114`) takes the key
   and reads the integrated-payload member; `tfw_suit_read` still takes no
   key and verifies against the board's image key. The image
   gate and its vectors do not change.
-- The OTA ADR's subset table gains the integrated payload and the two class
-  ids.
+- The OTA ADR's subset lists the integrated payload.
 - `tools/suit-emit` emits policy sets and scripts for test vectors, signed with
   a throwaway test key; the vectors are literals in `testdata/`.
 - go-trusted-platform's `hsm-device-lifecycle` row produces these envelopes,
@@ -232,6 +232,10 @@ none is renumbered.
   gap there is a question below, naming the repository.
 
 ## Open questions for the owner
+
+Questions 1, 2, 3, 6, 7 and 11 wait for the owner as one: is this format, as
+its reader is built, the one format of a response policy in every project, and
+who owns its text? Questions 8 and 9 wait for the NXP manuals.
 
 1. **Who owns the payload CDDL (D5)**: this row, as the device's requirement,
    or go-trusted-platform's `hsm-device-lifecycle` row? Either way both SPECs
@@ -255,7 +259,7 @@ none is renumbered.
    attestation, and their sizes. RM00284 §3.12, §3.13, cited via the OTA ADR
    decision 12, to confirm (architecture.md question 17).
 10. **May a rule pair an A55-reported signal (S4, S5 through Linux) with a
-    wipe?** If not, step 7 refuses such a set (architecture.md question 15).
+    wipe?** **Answered:** no. The engine wipes only for a signal the M7 observes itself, and step 7 refuses a set that pairs S4 with a wipe (architecture.md question 15).
 11. **The signing service and the key.** Which go-xkms row signs with the
     tenant key, and is it the same service that signs images under `ota`?
     *go-xkms.*

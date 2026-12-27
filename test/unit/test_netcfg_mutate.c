@@ -16,6 +16,7 @@
  * xorshift32 from a literal seed, fixed counts; every loop asserts it ran.
  */
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -334,6 +335,68 @@ static void test_the_literal_block_afterwards(void)
     TEST_ASSERT_EQUAL_UINT(0u, eth_starts);
 }
 
+
+/*
+ * The network blocks the release v0.5.2-alpha wrote, recorded by
+ * sdk/go/eeprom_golden_test.go from NetConfig.MarshalBinary: documentation
+ * addresses (RFC 5737) and locally administered MACs, a different value in
+ * every field. A device keeps its block across every update, so the current
+ * decoder must read each to the same values. A new layout takes a new
+ * TFW_NETCFG_VERSION and a new file; these are never rewritten.
+ */
+typedef struct {
+    const char *file;
+    uint8_t     flags;
+    uint8_t     mac[6];
+    uint8_t     ip[4];
+    uint8_t     mask[4];
+    uint8_t     gateway[4];
+    uint8_t     peer[4];
+    uint16_t    port;
+} netcfg_golden_t;
+
+static const netcfg_golden_t NETCFG_GOLDENS[] = {
+    { "v0.5.2-alpha-netcfg-static.bin", 0u,
+      { 0x02, 0x5E, 0x10, 0x00, 0x00, 0x01 }, { 192, 0, 2, 10 }, { 255, 255, 255, 0 },
+      { 192, 0, 2, 1 }, { 192, 0, 2, 20 }, 7020u },
+    { "v0.5.2-alpha-netcfg-dhcp.bin", TFW_NETCFG_DHCP,
+      { 0x06, 0x5E, 0x10, 0x00, 0x00, 0x02 }, { 0, 0, 0, 0 }, { 0, 0, 0, 0 },
+      { 0, 0, 0, 0 }, { 192, 0, 2, 30 }, 7021u },
+};
+
+static void test_the_recorded_v0_5_2_blocks_are_decoded(void)
+{
+    char          path[512];
+    uint8_t       raw[TFW_NETCFG_LEN + 1u];
+    tfw_netcfg_t  c;
+    size_t        i;
+    size_t        n;
+    FILE         *f;
+
+    for (i = 0u; i < sizeof NETCFG_GOLDENS / sizeof NETCFG_GOLDENS[0]; i++) {
+        const netcfg_golden_t *g = &NETCFG_GOLDENS[i];
+
+        snprintf(path, sizeof path, "%s/%s", EEPROM_GOLDEN_DIR, g->file);
+        f = fopen(path, "rb");
+        TEST_ASSERT_NOT_NULL_MESSAGE(f, path);
+        n = fread(raw, 1u, sizeof raw, f);
+        fclose(f);
+        TEST_ASSERT_EQUAL_UINT_MESSAGE(TFW_NETCFG_LEN, n, path);
+        TEST_ASSERT_EQUAL_UINT8_MESSAGE(1u, raw[4], path);
+
+        memset(&c, 0xA5, sizeof c);
+        TEST_ASSERT_EQUAL_MESSAGE(TFW_OK, tfw_netcfg_decode(raw, &c), path);
+        TEST_ASSERT_EQUAL_HEX8_MESSAGE(g->flags, c.flags, path);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(g->mac, c.mac, 6u, path);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(g->ip, c.ip, 4u, path);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(g->mask, c.mask, 4u, path);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(g->gateway, c.gateway, 4u, path);
+        TEST_ASSERT_EQUAL_HEX8_ARRAY_MESSAGE(g->peer, c.peer, 4u, path);
+        TEST_ASSERT_EQUAL_UINT16_MESSAGE(g->port, c.port, path);
+    }
+    TEST_ASSERT_EQUAL_UINT(2u, i);
+}
+
 /* The two blocks that found the partial write: a valid magic, version and CRC
  * over the literal block with the peer zeroed, and with the port zeroed. */
 static const uint8_t NETCFG_ZERO_PEER[TFW_NETCFG_LEN] = {
@@ -389,6 +452,7 @@ int main(void)
     RUN_TEST(test_edge_addresses);
     RUN_TEST(test_a_refused_read_is_not_provisioned);
     RUN_TEST(test_the_literal_block_afterwards);
+    RUN_TEST(test_the_recorded_v0_5_2_blocks_are_decoded);
     RUN_TEST(test_a_zero_peer_leaves_the_config_untouched);
     RUN_TEST(test_a_zero_port_leaves_the_config_untouched);
     return UNITY_END();

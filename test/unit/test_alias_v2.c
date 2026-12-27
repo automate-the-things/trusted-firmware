@@ -398,7 +398,7 @@ static void test_a_take_refused_partway_keeps_the_last_taken_digest(void)
     uint8_t      kept[TFW_HSM_DSD_LEN], moved[TFW_HSM_DSD_LEN];
     uint8_t      fw[TFW_SHA256_LEN];
     uint8_t      claims[TFW_ALIAS_CLAIMS_LEN];
-    tfw_writer_t w;
+    uint16_t     clen = 0u;
     tfw_alias_parts_t p;
 
     provision();
@@ -424,9 +424,8 @@ static void test_a_take_refused_partway_keeps_the_last_taken_digest(void)
     p.nonce   = NONCE;
     p.ueid    = UEID;
     p.fw_hash = fw;
-    tfw_writer_init(&w, claims, sizeof claims);
-    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_claims(&w, &p));
-    TEST_ASSERT_EQUAL_UINT16(TFW_ALIAS_CLAIMS_LEN, tfw_writer_len(&w));
+    TEST_ASSERT_EQUAL(TFW_OK, tfw_alias_tmpl_claims(claims, sizeof claims, &clen, &p));
+    TEST_ASSERT_EQUAL_UINT16(TFW_ALIAS_CLAIMS_LEN, clen);
     TEST_ASSERT_TRUE(carries(claims, TFW_ALIAS_CLAIMS_LEN, kept, TFW_HSM_DSD_LEN));
     TEST_ASSERT_FALSE(carries(claims, TFW_ALIAS_CLAIMS_LEN, moved, TFW_HSM_DSD_LEN));
 }

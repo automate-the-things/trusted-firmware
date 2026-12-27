@@ -1,10 +1,10 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The console's pads on the i.MX 95 M7. The System Manager owns the IOMUX;
- * the M7 asks it, with SCMI pin control (scmi.h,
- * PINCTRL_SETTINGS_CONFIGURE), to route LPUART7 to its pads before the
- * console starts (hal_uart.c).
+ * What the i.MX 95 M7's console asks of the System Manager before it starts
+ * (hal_uart.c), over the board's one SCMI channel: LPUART7's clock (scmi.h,
+ * CLOCK_CONFIG_SET), then its pads (PINCTRL_SETTINGS_CONFIGURE). The System
+ * Manager owns both the clocks and the IOMUX.
  */
 #ifndef TFW_CM_IMX95_CONSOLE_PINS_H
 #define TFW_CM_IMX95_CONSOLE_PINS_H
@@ -26,6 +26,13 @@ struct tfw_imx95_console_pins {
  * TFW_SCMI_E_CHANNEL with no channel (a zero MU or shared memory base). */
 int32_t tfw_imx95_console_pins_set(struct tfw_scmi_chan *c,
                                    const struct tfw_imx95_console_pins *p);
+
+/* Enable the console's clock (board_profile.h, TFW_IMX95_SCMI_LPUART7_CLOCK) on
+ * the board's channel: PROTOCOL_VERSION of the clock protocol, then
+ * CLOCK_CONFIG_SET in that version's layout. 0 when enabled; TFW_SCMI_E_* or
+ * the platform's status of the first that failed, and nothing is asked after
+ * it. TFW_SCMI_E_CHANNEL with no channel. */
+int32_t tfw_imx95_console_clock(void);
 
 /* The board's channel and pins (board_profile.h). hal_uart.c calls it before
  * the console starts; the console starts only when both pads were granted (0).

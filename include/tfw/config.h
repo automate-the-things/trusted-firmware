@@ -98,10 +98,16 @@
  * DEFAULT 0, and the Makefile turns it on only beside TFW_FEATURE_ALIAS_CERT:
  * the request reads its key and evidence headers out of the alias certificate's
  * template, so it cannot exist without it. A board can still say 0 to this
- * alone, which is how the ATmega32U4's and ATmega328P's profiles record the
- * owner's exclusion. */
+ * alone, which is how the ATmega32U4's profile records the owner's exclusion;
+ * the ATmega328P's profile ties it to TFW_FEATURE_ALIAS_CERT. */
 #ifndef TFW_FEATURE_ATTEST_CSR
 #define TFW_FEATURE_ATTEST_CSR  0
+#endif
+/* Refused at compile time rather than left to the Makefile: a build that
+ * sets the request on without the certificate would link a CSR with no
+ * template to read its headers from. */
+#if TFW_FEATURE_ATTEST_CSR && !TFW_FEATURE_ALIAS_CERT
+#error "TFW_FEATURE_ATTEST_CSR needs TFW_FEATURE_ALIAS_CERT: the request reads its headers out of the alias certificate's template"
 #endif
 #ifndef TFW_FEATURE_DEADMAN
 #define TFW_FEATURE_DEADMAN     0   /* opt-in: safe for a motor, wrong for a lamp */
@@ -246,6 +252,13 @@
 #endif
 #ifndef TFW_BOARD_ID
 #define TFW_BOARD_ID   0x00u
+#endif
+/* The board number of the hwmodel claim (259) in the go-xkms EAT profile
+ * (docs/dice-device-identity/eat-profile.md section 3), 1 to 65535; not
+ * TFW_BOARD_ID. 0 is reserved and means "none": a version 3 image of a board
+ * without one does not build (src/caps/alias_tmpl_v3.c). */
+#ifndef TFW_HWMODEL_BOARD
+#define TFW_HWMODEL_BOARD 0x0000u
 #endif
 
 /* The install-time gate OTA_ACTIVATE's manifest check calls

@@ -4,7 +4,7 @@
 // Command vecgen derives the alias certificate vectors of
 // testdata/uccs_vectors.h from the header's own inputs and writes them back
 // in place (#48). The inputs are the vector identity (TFWV_UCCS_NONCE,
-// TFWV_ALIAS_PUBKEY), the two claims sets (TFWV_UCCS, TFWV_UCCS_V2) and the
+// TFWV_ALIAS_PUBKEY), the claims sets (TFWV_UCCS, TFWV_UCCS_V2 and version 3's two) and the
 // stress signature (TFWV_ALIAS_SIG_PAD); everything else about the
 // certificates is encoded here, independently of the firmware's template:
 //
@@ -16,8 +16,8 @@
 //     (private scalar SHA-256("tfwsim-atecc608a TEST DeviceID key v1"),
 //     RFC 6979 deterministic, so a rerun writes the same bytes);
 //   - the certificate, the certificate with TFWV_ALIAS_SIG_PAD, the two
-//     malformed ones, and the version-2 certificate with version 1's
-//     signature bytes.
+//     malformed ones, and the version-2 and version-3 (#1555, one per layer
+//     set) certificates with version 1's signature bytes.
 //
 // Each result is checked with crypto/x509 and dice.ParseTcbInfo before it is
 // written, and the firmware's C tests pin its templates against the result.
@@ -150,8 +150,9 @@ func writeFile(root *os.Root, name string, b []byte) error {
 
 // Vectors are the derived values.
 type Vectors struct {
-	Sig, TBSDigest, Cert, CertPad, BadOuter, BadInner []byte
-	V2TBSDigest, V2Cert                               []byte
+	Sig, TBSDigest, Cert, CertPad, BadOuter, BadInner  []byte
+	V2TBSDigest, V2Cert                                []byte
+	V3FwTBSDigest, V3FwCert, V3AppTBSDigest, V3AppCert []byte
 }
 
 // TestKey is the TEST DeviceID key.
@@ -172,7 +173,7 @@ func Derive(h []byte) (v *Vectors, err error) {
 		}
 	}()
 	in := map[string][]byte{}
-	for _, n := range []string{"TFWV_UCCS_NONCE", "TFWV_ALIAS_PUBKEY", "TFWV_ALIAS_SIG_PAD", "TFWV_UCCS", "TFWV_UCCS_V2"} {
+	for _, n := range []string{"TFWV_UCCS_NONCE", "TFWV_ALIAS_PUBKEY", "TFWV_ALIAS_SIG_PAD", "TFWV_UCCS", "TFWV_UCCS_V2", "TFWV_UCCS_V3_FW", "TFWV_UCCS_V3_FW_APP"} {
 		b, err := defineBytes(h, n)
 		if err != nil {
 			return nil, err
@@ -217,6 +218,11 @@ func Derive(h []byte) (v *Vectors, err error) {
 	d2 := sha256.Sum256(tbs2)
 	v.V2TBSDigest = d2[:]
 	v.V2Cert = cert(tbs2, sig)
+	tbs3f := tbs(nonce, pub, tcb, in["TFWV_UCCS_V3_FW"])
+	tbs3a := tbs(nonce, pub, tcb, in["TFWV_UCCS_V3_FW_APP"])
+	d3f, d3a := sha256.Sum256(tbs3f), sha256.Sum256(tbs3a)
+	v.V3FwTBSDigest, v.V3AppTBSDigest = d3f[:], d3a[:]
+	v.V3FwCert, v.V3AppCert = cert(tbs3f, sig), cert(tbs3a, sig)
 
 	if err := check(v, key, tcb, d1[:]); err != nil {
 		return nil, err
@@ -238,7 +244,7 @@ func check(v *Vectors, key *ecdsa.PrivateKey, tcb, digest []byte) error {
 	if !ecdsa.VerifyASN1(&key.PublicKey, digest, sigDER(v.Sig)) {
 		return errors.New("the signature does not verify over the TBS")
 	}
-	for name, der := range map[string][]byte{"cert": v.Cert, "cert_pad": v.CertPad, "v2_cert": v.V2Cert} {
+	for name, der := range map[string][]byte{"cert": v.Cert, "cert_pad": v.CertPad, "v2_cert": v.V2Cert, "v3_fw_cert": v.V3FwCert, "v3_fw_app_cert": v.V3AppCert} {
 		c, err := x509.ParseCertificate(der)
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
@@ -433,6 +439,10 @@ func SpliceHeader(h []byte, v *Vectors) ([]byte, error) {
 		{"TFWV_ALIAS_CERT_BAD_INNER", v.BadInner, true},
 		{"TFWV_ALIAS_V2_TBS_DIGEST", v.V2TBSDigest, false},
 		{"TFWV_ALIAS_V2_CERT", v.V2Cert, true},
+		{"TFWV_ALIAS_V3_FW_TBS_DIGEST", v.V3FwTBSDigest, false},
+		{"TFWV_ALIAS_V3_FW_CERT", v.V3FwCert, true},
+		{"TFWV_ALIAS_V3_FW_APP_TBS_DIGEST", v.V3AppTBSDigest, false},
+		{"TFWV_ALIAS_V3_FW_APP_CERT", v.V3AppCert, true},
 	} {
 		if h, err = replaceDefine(h, d.name, d.val); err != nil {
 			return nil, err

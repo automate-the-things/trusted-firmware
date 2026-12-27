@@ -1,13 +1,15 @@
 # Ethernet transport — architecture
 
-> **Status: DRAFT** · Scope: trusted-firmware · Last verified: 2026-10-20
-> The decisions and their reasons are in
-> [adr-wire-protocol-over-w5x00.md](adr-wire-protocol-over-w5x00.md). This page
-> describes the shape they produce.
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+The decisions and their reasons are in
+[adr-wire-protocol-over-w5x00.md](adr-wire-protocol-over-w5x00.md). This page
+describes the shape they produce.
 
 In this folder: [`api.md`](api.md), [`user.md`](user.md),
 [`cli.md`](cli.md) (`tfwctl netcfg set|get` and the `tcp://` device address),
-[`engineering.md`](engineering.md) and [`test-matrix.md`](test-matrix.md).
+and [`engineering.md`](engineering.md).
 
 ## Ownership boundary
 
@@ -42,7 +44,7 @@ the Ethernet link sits in the whole onboarding sequence is
 
 - The transport reads and writes bytes through the link layer, never the UART
   directly. A serial-only image links `link_serial.c`, whose functions are the
-  UART calls the transport used to make, and admits every command.
+  UART calls, and admits every command.
 - An Ethernet image links `link_eth.c` instead. It serves the UART and the
   controller's socket 0 to the same transport. It binds each frame to the link
   that delivered its first byte, refuses non-allow-listed commands arriving on
@@ -50,7 +52,8 @@ the Ethernet link sits in the whole onboarding sequence is
 - `w5x00.c` is the socket state machine both chips share: open, connect, read
   the receive buffer, write the transmit buffer, send, close. It reaches the chip
   through three primitives that `w5100.c` and `w5500.c` each define:
-  read a byte, write a byte, check identity.
+  read a register, write a register, reset and identify the chip
+  (`w5x_rd`, `w5x_wr`, `w5x_chip_init`).
 - `netcfg.c` reads and checks the network block from EEPROM.
 - The address comes from `tfw_dhcp_poll`, chosen at link time like the chip:
   `dhcp.c` (`DHCP=1`) leases one by RFC 2131 on socket 1 in UDP mode before the
@@ -81,13 +84,14 @@ the Ethernet link sits in the whole onboarding sequence is
 
 - `make ETH=1` selects the Ethernet link. The board's `profile.mk` names its
   controller in `ETH_CHIP`; `ETH_CHIP=w5500` overrides it.
-- Ethernet images build into their own directory, so they never overwrite the
-  default image.
-- `make ETH=1 DHCP=1` adds the DHCP client, into a `-dhcp` directory. It is off
-  by default until it is measured on a board.
-- No `#if` is added outside the whitelisted files. The one compile-time value is
-  `TFW_FEATURE_ETHERNET` in `include/tfw/config.h`, used by `include/tfw/board.h`
-  as an expression to flag the shield's pins in use.
+- Each Ethernet image builds into a directory named for its variant
+  (`-eth-<chip>`), so it never overwrites an image built without Ethernet. The
+  ATmega2560 profile sets `ETH=1` by default.
+- `make ETH=1 DHCP=1` adds the DHCP client, into a `-dhcp` directory. `DHCP`
+  defaults to 0.
+- The one compile-time value is `TFW_FEATURE_ETHERNET` in
+  `include/tfw/config.h`, used by `include/tfw/board.h` as an expression to flag
+  the shield's pins in use.
 
 ## On the host
 

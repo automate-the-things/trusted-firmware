@@ -186,9 +186,10 @@ func TestTZPartitionEvidenceIsAccepted(t *testing.T) {
 	served, err := verified.DeviceIdentity()
 	require.NoError(t, err)
 	assert.Equal(t, identity, served)
-	spki, err := x509.MarshalPKIXPublicKey(ev.key)
-	require.NoError(t, err)
-	assert.Equal(t, spki, verified.AttestedSPKI, "the attested key is the partition's DeviceID key")
+	// go-xkms v0.68.0-alpha (go-xkms#2933): on the DeviceID certificate path
+	// the attested key is the alias key, once the registered DeviceID
+	// certificate is confirmed to have issued the alias certificate.
+	assert.Equal(t, ev.alias.RawSubjectPublicKeyInfo, verified.AttestedSPKI, "the attested key is the partition's alias key")
 	ctx := context.Background()
 	record, err := verified.RegistrySnapshot(ctx, verifier)
 	require.NoError(t, err)

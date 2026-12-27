@@ -50,9 +50,9 @@ const tfw_pin_desc_t tfw_board_pins[TFW_PIN_COUNT] TFW_PROGMEM = {
 };
 
 #if TFW_PWM_COUNT
-/* PWM=1 only (profile.mk): channels 0 and 1 of the M7's TPM
- * (src/hal/cortex-m/imx95/hal_pwm.c; the instance is TFW_IMX95_TPM_BASE, zero
- * until imx95-design.md question 17 is answered), on the two PWM pins above.
+/* PWM=1 only (profile.mk): channels 0 and 1 of the M7's TPM (src/hal/cortex-m/
+ * imx95/hal_pwm.c; the instance is TFW_IMX95_TPM_BASE, zero until docs/imx95/
+ * architecture.md question 17 is answered), on the two PWM pins above.
  * PROVISIONAL as the pins above: which pads carry a TPM channel to UM12527's
  * expansion header, and the System Manager's mux for them, are TO CONFIRM. */
 const tfw_pwm_desc_t tfw_board_pwms[TFW_PWM_COUNT] TFW_PROGMEM = {

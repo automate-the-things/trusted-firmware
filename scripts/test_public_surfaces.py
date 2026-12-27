@@ -64,7 +64,7 @@ class TheTreeAgrees(unittest.TestCase):
                 else:
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.copyfile(src, dst)
-            os.makedirs(os.path.join(tmp, "docs"), exist_ok=True)
+            os.makedirs(os.path.dirname(os.path.join(tmp, psc.PAGE)), exist_ok=True)
             with open(os.path.join(tmp, psc.PAGE), "w", encoding="utf-8") as f:
                 f.write(page)
             self.assertEqual(psc.check(tmp), [])
@@ -76,6 +76,23 @@ class TheTreeAgrees(unittest.TestCase):
             errors = psc.check(tmp)
             self.assertTrue(errors)
             self.assertTrue(all("TFW_PROTO_VERSION_MAJOR is 3" in e for e in errors), errors)
+
+    def test_deleting_any_one_row_of_the_page_fails(self):
+        with open(os.path.join(ROOT, psc.PAGE), encoding="utf-8") as f:
+            page = f.read()
+        lines = page.splitlines(keepends=True)
+        surfaces = [r[0] for r in psc.rows(page)]
+        self.assertEqual(sorted(surfaces), sorted(psc.REQUIRED))
+        for surface in surfaces:
+            with self.subTest(surface=surface):
+                kept = [ln for ln in lines if not ln.startswith("| %s |" % surface)]
+                self.assertEqual(len(kept), len(lines) - 1)
+                with tempfile.TemporaryDirectory() as tmp:
+                    os.makedirs(os.path.dirname(os.path.join(tmp, psc.PAGE)))
+                    with open(os.path.join(tmp, psc.PAGE), "w", encoding="utf-8") as f:
+                        f.write("".join(kept))
+                    errors = psc.check(tmp)
+                self.assertIn("no row for the surface %r" % surface, errors)
 
     def test_main_reports_and_exits_zero(self):
         out = io.StringIO()
@@ -148,6 +165,17 @@ class TheCheck(unittest.TestCase):
             errors = psc.check(root)
         self.assertEqual(errors, ["no row for the surface 'Image trailer'"])
 
+    def test_a_prefix_or_a_second_row_does_not_stand_for_a_surface(self):
+        with Tree("| Image trailer |x | none | none yet |\n", {}) as root:
+            self.assertEqual(psc.check(root), ["2 rows for the surface 'Image trailer', want one"])
+        with Tree("", {}) as root:
+            page = os.path.join(root, psc.PAGE)
+            with open(page, encoding="utf-8") as f:
+                text = f.read()
+            with open(page, "w", encoding="utf-8") as f:
+                f.write(text.replace("| Image trailer |", "| Image trailer v2 |"))
+            self.assertEqual(psc.check(root), ["no row for the surface 'Image trailer'"])
+
     def test_wrong_cell_count_fails(self):
         with Tree("| A | x | none |\n", {}) as root:
             self.assertEqual(psc.check(root), ["row 'A': 3 cells, want 4"])
@@ -162,7 +190,7 @@ class TheCheck(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             with self.assertRaises(psc.CheckError):
                 psc.check(root)
-            os.makedirs(os.path.join(root, "docs"))
+            os.makedirs(os.path.dirname(os.path.join(root, psc.PAGE)))
             with open(os.path.join(root, psc.PAGE), "w", encoding="utf-8") as f:
                 f.write("# nothing\n")
             with self.assertRaises(psc.CheckError):

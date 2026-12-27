@@ -27,7 +27,7 @@ import (
 var updateDICEPSAGolden = flag.Bool("update-dice-psa", false,
 	"rewrite testdata/dice-psa/ from test_dice_client_psa in TFWSIM_DIR")
 
-// The DICE PSA token is a public surface (row #1547, docs/public-surfaces.md):
+// The DICE PSA token is a public surface (row #1547, docs/public-surface-stability/):
 // the evidence the TF-M partition path returns (include/tfw/dice_psa.h,
 // TFW_DICE_PSA_VERSION 1) must stay readable by a verifier after the
 // firmware that minted it is replaced. testdata/dice-psa/ keeps one token per
@@ -85,9 +85,9 @@ func TestDICEPSAGoldenTokenIsAccepted(t *testing.T) {
 		verifier := tzVerifier(t, provisionTZDevice(t, ev, tzUeidHex), tzUeidHex)
 		verified, err := deviceattest01.VerifyAttestation(context.Background(), verifier, tzRequest(t, ev.cert), recKeyAuth)
 		require.NoError(t, err, release)
-		spki, err := x509.MarshalPKIXPublicKey(ev.key)
-		require.NoError(t, err)
-		assert.Equal(t, spki, verified.AttestedSPKI, "%s: the attested key is the DeviceID key", release)
+		// go-xkms v0.68.0-alpha (go-xkms#2933): the attested key is the
+		// alias key the registered DeviceID certificate issued.
+		assert.Equal(t, ev.alias.RawSubjectPublicKeyInfo, verified.AttestedSPKI, "%s: the attested key is the alias key", release)
 	}
 }
 

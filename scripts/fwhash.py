@@ -28,6 +28,19 @@
 #   python3 scripts/fwhash.py build/atmega2560/soft/trusted-firmware.hex
 #   python3 scripts/fwhash.py --base 0x38000000 --size 131072 build/mps2-an505/soft/trusted-firmware.hex
 #   <measurement, 64 hex digits>  <image_len>  <file>
+#
+# With --part NAME:BASE:SIZE:FILE, given once for each part of a set (make
+# bench-flash's boot, application and platform block), the HEX is read once and
+# split: every record must lie in one of the parts' regions, each part must
+# start at its region's base, no region may reach a --keep-out range, and each
+# region must be whole --sector-byte sectors, so the probe's sector erase never
+# reaches a byte the set does not own. Only when every check holds is each
+# part's image, [BASE, its last byte] with a gap read as 0xFF, written to FILE.
+#
+#   python3 scripts/fwhash.py --sector 8192 --keep-out 0x101FC000:8192 \
+#       --part boot:0x10000000:32768:boot.bin --part app:0x10008000:131072:app.bin \
+#       --part platform:0x101FE000:8192:platform.bin bench.hex
+#   <name>  <base>  <length>  <file>, one line per part
 
 import argparse
 import hashlib
@@ -49,13 +62,14 @@ def check_region(base, size):
         raise HexError(f"region 0x{base:X} + {size} is not an application region")
 
 
-def parse_hex(text, base=0, size=MAX_FLASH):
+def parse_hex(text, base=0, size=MAX_FLASH, bounded=True):
     """Return the HEX's data as a sorted list of (offset from base, bytes), each
     record checked: its checksum, its length and its type. Two records that name
     the same byte are refused, because which one the programmer writes last is
     the programmer's choice and the measurement would depend on it. A record
     outside [base, base + size) is refused: it is not this board's application
-    region, so the device never measures it."""
+    region, so the device never measures it. bounded=False leaves that check
+    to the caller (split_set), whose own refusal names the byte."""
     check_region(base, size)
     ext = 0
     chunks = []
@@ -97,6 +111,8 @@ def parse_hex(text, base=0, size=MAX_FLASH):
     for (a0, d0), (a1, _) in zip(chunks, chunks[1:]):
         if a0 + len(d0) > a1:
             raise HexError(f"two records name the byte at 0x{a1:X}")
+    if not bounded:
+        return [(addr - base, data) for addr, data in chunks]
     if chunks and chunks[0][0] < base:
         raise HexError(f"a record names the byte at 0x{chunks[0][0]:X}, below the"
                        f" application region at 0x{base:X}")
@@ -127,6 +143,73 @@ def measure(text, image_len=None, base=0, size=MAX_FLASH):
     return hashlib.sha256(image).digest(), len(image)
 
 
+def split_set(text, parts, keep_out=(), sector=None):
+    """The images of a set's parts from one read of its HEX: parts is a list of
+    (name, base, size); keep_out a list of (base, size) no region may reach;
+    sector the erase unit every region must be whole sectors of. Returns one
+    image per part, in parts' order, each from its region's base to its last
+    named byte with gaps 0xFF; refuses the set if any check fails."""
+    if not parts:
+        raise HexError("no part named")
+    regions = sorted(parts, key=lambda p: p[1])
+    for name, base, size in regions:
+        check_region(base, size)
+        if sector is not None and (sector <= 0 or base % sector or size % sector):
+            raise HexError(f"the {name} region [0x{base:08X}, 0x{base + size:08X}) is not whole"
+                           f" {sector}-byte sectors: an erase would reach a byte the set does not own")
+        for kbase, ksize in keep_out:
+            if base < kbase + ksize and kbase < base + size:
+                raise HexError(f"the {name} region [0x{base:08X}, 0x{base + size:08X}) reaches the"
+                               f" kept-out [0x{kbase:08X}, 0x{kbase + ksize:08X})")
+    for (n0, b0, s0), (n1, b1, _) in zip(regions, regions[1:]):
+        if b0 + s0 > b1:
+            raise HexError(f"the {n0} and {n1} regions overlap")
+    chunks = parse_hex(text, bounded=False)
+    owned = {name: [] for name, _, _ in parts}
+    for addr, data in chunks:
+        for name, base, size in regions:
+            if base <= addr and addr + len(data) <= base + size:
+                owned[name].append((addr - base, data))
+                break
+        else:
+            raise HexError(f"a record names the byte at 0x{addr:08X}, outside the set's regions")
+    images = []
+    for name, base, size in parts:
+        mine = owned[name]
+        if not mine:
+            raise HexError(f"no {name} part at 0x{base:08X}")
+        if mine[0][0] != 0:
+            raise HexError(f"the {name} part starts at 0x{base + mine[0][0]:08X}, not at its"
+                           f" region's base 0x{base:08X}")
+        images.append(flash_image(mine, None, size))
+    return images
+
+
+def part_arg(s):
+    name, base, size, path = s.split(":", 3)
+    return name, int(base, 0), int(size, 0), path
+
+
+def range_arg(s):
+    base, size = s.split(":")
+    return int(base, 0), int(size, 0)
+
+
+def main_split(args):
+    try:
+        with open(args.hexfile, encoding="ascii") as f:
+            text = f.read()
+        images = split_set(text, [p[:3] for p in args.part], args.keep_out, args.sector)
+        for (name, base, _, path), image in zip(args.part, images):
+            with open(path, "wb") as f:
+                f.write(image)
+            print(f"{name}  0x{base:08X}  {len(image)}  {path}")
+    except (OSError, UnicodeDecodeError, HexError) as e:
+        print(f"fwhash: {args.hexfile}: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="The measurement tfw-boot takes of an application image.")
     ap.add_argument("hexfile", help="the application's Intel HEX, as built")
@@ -138,7 +221,15 @@ def main(argv=None):
                     help="the application region's length in bytes; a record past it is refused")
     ap.add_argument("--write-image", metavar="FILE", default=None,
                     help="also write the measured bytes, [base, base + image_len), to FILE")
+    ap.add_argument("--part", metavar="NAME:BASE:SIZE:FILE", type=part_arg, action="append", default=[],
+                    help="split a set: write the part in [BASE, BASE + SIZE) to FILE; every record in one part")
+    ap.add_argument("--keep-out", metavar="BASE:SIZE", type=range_arg, action="append", default=[],
+                    help="with --part: a range no part's region may reach")
+    ap.add_argument("--sector", type=lambda s: int(s, 0), default=None,
+                    help="with --part: the erase unit every part's region must be whole sectors of")
     args = ap.parse_args(argv)
+    if args.part:
+        return main_split(args)
     try:
         with open(args.hexfile, encoding="ascii") as f:
             image = flash_image(parse_hex(f.read(), args.base, args.size), args.image_len, args.size)

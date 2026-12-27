@@ -1,6 +1,6 @@
 # Host SDK — Go API surface
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-11-21
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
 > Conflicts with this document are defects. Fix them here first.
 
 What a consumer imports. Every exported symbol, with its signature and the
@@ -67,7 +67,7 @@ pty, or a `tfwsim` subprocess pipe, which is how the SDK's own tests run
 without hardware:
 
 ```go
-conn, err := serialport.Open("/dev/ttyUSB0", serialport.DefaultBaud)
+conn, err := serialport.Open(portPath, serialport.DefaultBaud) // a path serialport.List returned
 if err != nil {
     return err
 }
@@ -108,7 +108,7 @@ reaches for by task.
 | EEPROM | `EEPROMRead`, `EEPROMWrite` |
 | buses | `I2CTransfer`, `SetI2CClock`, `SPITransfer`, `ConfigureSPI`, `OneWireReset/Write/Read` |
 | attestation | `Attest(ctx, nonce []byte) ([]byte, error)`, `AttestCert(ctx, nonce []byte) ([]byte, error)`, `AttestCSR(ctx, b [32]byte) ([64]byte, error)` |
-| auth session (element tier only) | `AuthChallenge(ctx) ([]byte, error)`, `AuthResponse(ctx, signer crypto.Signer, nonce, serial []byte) error` |
+| auth session (images that link `TFW_FEATURE_AUTH_SESSION`) | `AuthChallenge(ctx) ([]byte, error)`, `AuthResponse(ctx, signer crypto.Signer, nonce, serial []byte) error` |
 | provisioning (jig image only) | `ProvInfo`, `ProvWriteConfig`, `ProvLock`, `ProvGenKey`, `ProvPubKey`, `ProvSeedUDS`, `ProvWritePubKey` |
 | network block | `ReadNetConfig`, `WriteNetConfig`, `tfw.DerivedMAC` ([ethernet-transport](../ethernet-transport/api.md)) |
 | OTA | `tfw.ParseImage` to check a stream's structure; `Upload` (resumes from `OTA_STATUS`), `StageImage`, or `OTABegin`/`OTAData`/`OTAEnd`/`OTAStatus`; `OTAAuth`, `OTAInfo`, `OTAActivate` (or `Activate`), `OTAConfirm` (or `Confirm`) ([ota](../ota/api.md)) |
@@ -118,7 +118,7 @@ reaches for by task.
 ## Error handling
 
 Every method returns a typed error from `sdk/go/errors.go`. Match with
-`errors.As` for the fields, `errors.Is` against the five published sentinels
+`errors.As` for the fields, `errors.Is` against the five category sentinels
 (`tfw.ErrShortFrame`, `tfw.ErrBadCRC`, `tfw.ErrBadFormat`, `tfw.ErrPayloadTooLarge`,
 `tfw.ErrTimeout`) for the category. Full table: `engineering.md#error-semantics`.
 
@@ -142,8 +142,10 @@ deliberately different and must not be conflated (see `attest.go` and
 
 ## The auth session
 
-`AuthChallenge`/`AuthResponse` (issue #4) authenticate the HOST to an
-element-tier device — the opposite direction from attestation, which
+`AuthChallenge`/`AuthResponse` authenticate the HOST to a device
+whose image links the auth session (`atecc608a`, `auto` and `optiga` images
+unless the board says no, as the ATmega328P's does; an architecture tier whose
+board turns it on, as the ESP32-P4's does) — the opposite direction from attestation, which
 authenticates the device to a verifier. Custody of the operator private key
 belongs to whoever calls this SDK — typically `go-trusted-platform`, per L2
 ownership — never to `sdk/go` itself, which is why `AuthResponse` takes a
@@ -172,7 +174,7 @@ template format is internal to `cmd/tfwprov`, not part of this API.
 ## Exported symbols
 
 Every exported function, type, method, constant and variable of the three
-public packages, build-tag-gated files included, in `go doc` order. A row is
+public packages, in `go doc` order. A row is
 `pkg.Name`, or `pkg.Type.Method` for a method; a group of constants that share
 a type and a doc comment is one row. The contract is the first sentence of the
 doc comment, which is where to change it. `make sdk-lint` (through
@@ -192,7 +194,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.I2CClockMin`, `tfw.I2CClockMax` | `const I2CClockMin = 1_000`, `const I2CClockMax = 400_000` | Bound what SetI2CClock will send. |
 | `tfw.EventBoot`, `tfw.EventDeadman`, `tfw.EventCounterWrap` | `const` 0x01, 0x02, 0x03 | Events the device may send unsolicited. |
 | `tfw.FeatureGPIO`, `tfw.FeatureSched`, `tfw.FeatureAnalog`, `tfw.FeaturePWM`, `tfw.FeatureTone`, `tfw.FeaturePulse`, `tfw.FeatureEEPROM`, `tfw.FeatureI2C`, `tfw.FeatureSPI`, `tfw.FeatureOneWire`, `tfw.FeatureAttest`, `tfw.FeatureDeadman`, `tfw.FeatureProvision`, `tfw.FeatureAliasCert` | `const FeatureGPIO uint32 = 1 << iota`, … | Feature bits, mirroring TFW_FEATURE_BITMAP. |
-| `tfw.FeatureAuthSession` | `const FeatureAuthSession` (bit 14) | Issue #4's AUTH_CHALLENGE/AUTH_RESPONSE session -- element tier only. |
+| `tfw.FeatureAuthSession` | `const FeatureAuthSession` (bit 14) | Issue #4's AUTH_CHALLENGE/AUTH_RESPONSE session, set on an image that links it (`atecc608a`, `auto`, `optiga`, or an architecture tier whose board turns it on). |
 | `tfw.FeatureAttestCSR` | `const FeatureAttestCSR` (bit 15) | Issue #30's ATTEST_CSR -- the possession signature over a device-templated CertificationRequestInfo. |
 | `tfw.NetConfigAddr`, `tfw.NetConfigLen` | `const NetConfigAddr = EEPROMReservedEnd` (0x140), `const NetConfigLen = 32` | The network block, [0x140, 0x160) on the device, where the bootloader's reserved span ends (#231), mirroring include/tfw/eth.h's TFW_NETCFG_*. The tfwsim harness asks the binary (`tfwsim --netcfg-addr`) instead of using `NetConfigAddr`. |
 | `tfw.AppConfigBase` | `const AppConfigBase = NetConfigAddr + NetConfigLen` (0x160) | The EEPROM address of an application's config offset 0: the first byte above the network block, on every image, Ethernet or not, mirroring include/tfw/app.h's TFW_APP_CONFIG_BASE (#640). Config an out-of-tree application stored at 0x140 must be re-provisioned here. A host writes config offset `n` at `AppConfigBase + n`. |
@@ -234,6 +236,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.AliasUCCS` | `func AliasUCCS(der []byte) ([]byte, error)` | Returns the claims set the alias certificate der carries in its tcg-dice-UCCS-evidence extension. |
 | `tfw.ApplicationEvidence` | `func ApplicationEvidence(uccs []byte) ([ApplicationEvidenceLen]byte, error)` | Returns the 32 bytes in the measurements claim (273) of the claims set uccs. |
 | `tfw.SecurityEventDigest` | `func SecurityEventDigest(uccs []byte) ([]byte, bool, error)` | Returns the "a6" entry of the submods claim (266) of the claims set uccs exactly as the device wrote it. |
+| `tfw.DeviceLayers` | `func DeviceLayers(uccs []byte) (DeviceLayerSet, error)` | Decodes the version-3 claims set uccs: each layer's fs-name and measurement, oemid and hwmodel; versions 1 and 2 are refused. |
 | `tfw.BuildPlatformBlock` | `func BuildPlatformBlock(serial [SerialLen]byte, pubkeyHash [PubkeyHashLen]byte, operatorPubkey [OperatorPubkeyLen]byte) [PlatformBlockLen]byte` | Serialises a factory-fresh platform block: magic, layout version, pubkey hash, serial, operator key and a CRC. |
 | `tfw.CRC16` | `func CRC16(b []byte) uint16` | Computes the CRC of a buffer. |
 | `tfw.CRC16Update` | `func CRC16Update(crc uint16, b byte) uint16` | Folds one byte into a running CRC. |
@@ -352,6 +355,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.Device.TimerSet` | `func (d *Device) TimerSet(ctx context.Context, pin uint8, high bool, dur time.Duration) (uint8, error)` | Drives a pin to a level and has the DEVICE drive it back after dur. |
 | `tfw.Device.Tone` | `func (d *Device) Tone(ctx context.Context, pin uint8, hz uint16) error` | Drives a square wave on a pin. |
 | `tfw.Device.WriteNetConfig` | `func (d *Device) WriteNetConfig(ctx context.Context, c NetConfig) error` | Writes the block in EEPROMChunk-sized EEPROM_WRITEs. |
+| `tfw.DeviceLayerSet` | `type DeviceLayerSet struct` | What a version-3 claims set says about the device: each measured layer, in the order the device wrote them, and the hardware root's oemid (258) and hwmodel (259). |
 | `tfw.ElementInfo` | `type ElementInfo struct` | What a provisioning jig can learn about the part before it writes anything. |
 | `tfw.EvidenceError` | `type EvidenceError struct` | A certificate or claims set that is not the shape the device writes. |
 | `tfw.EvidenceError.Error` | `func (e *EvidenceError) Error() string` | Implements error. |
@@ -366,6 +370,7 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `tfw.HSMRecordEntry` | `type HSMRecordEntry struct` | One entry of the A6 record with the record's own totals: Count, Dropped (capped at 0xFFFF), At, Kind, What, Result. |
 | `tfw.HSMState` | `type HSMState struct` | The engine's state after a command: [flags:1][selected:1][refused:4]. |
 | `tfw.Image` | `type Image struct` | An OTA stream whose structure ParseImage checked: the stream, the trailer's board_id, image_flags, image_version, image_len and measurement, and the manifest envelope (nil when none). Nothing in it is authenticated. |
+| `tfw.Layer` | `type Layer struct` | One measured layer of the device: its fs-name in the evidence CoSWID and the sha-256 hash-value the device wrote for it. |
 | `tfw.LinkError` | `type LinkError struct` | A failure of the byte stream underneath the protocol, wrapping whatever the transport said. |
 | `tfw.LinkError.Error` | `func (e *LinkError) Error() string` | Implements error. |
 | `tfw.LinkError.Unwrap` | `func (e *LinkError) Unwrap() error` | Returns the underlying error, so errors.Is and errors.As see through it. |
@@ -435,14 +440,14 @@ symbol is exported and has no row here, or a row names one that is gone.
 | `serialport.List` | `func List() ([]string, error)` | Returns the serial ports the system can see. |
 | `serialport.Open` | `func Open(path string, baud int) (io.ReadWriteCloser, error)` | Opens a serial port in 8N1 at the given baud. |
 
-### `tfwsim` (`sdk/go/tfwsim`, build tag `tfwsim`)
+### `tfwsim` (`sdk/go/tfwsim`)
 
 | Symbol | Signature | Contract |
 |---|---|---|
 | `tfwsim.DirEnv` | `const DirEnv = simproc.DirEnv` | The environment variable that points at the directory holding the built simulators. |
 | `tfwsim.TestImage` | `const TestImage = "tfwsim-test-firmware-image-v1"` | The stand-in for the application image tfw-boot measured. |
 | `tfwsim.TestFWHash` | `var TestFWHash = sha256.Sum256([]byte(TestImage))` | The FWHash the element-tier test identity reports in the evidence frame and the alias certificate. |
-| `tfwsim.TestSerial` | `var TestSerial [16]byte` | The DeviceID of the element-tier test identity: 16 bytes, "tfwsim-testid-01". |
+| `tfwsim.TestSerial` | `var TestSerial [tfw.SerialLen]byte` | The DeviceID of the element-tier test identity: 16 bytes, "tfwsim-testid-01". |
 | `tfwsim.Start` | `func Start(tb testing.TB, opts ...tfw.Option) *tfw.Device` | Runs the software-tier simulator and returns a Device speaking to it. |
 | `tfwsim.StartBlankElement` | `func StartBlankElement(tb testing.TB, opts ...tfw.Option) *tfw.Device` | Runs the element-tier simulator with nothing provisioned. |
 | `tfwsim.StartElement` | `func StartElement(tb testing.TB, opts ...tfw.Option) *tfw.Device` | Runs the element-tier simulator provisioned with the test identity. |

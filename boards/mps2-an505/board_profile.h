@@ -17,6 +17,7 @@
 
 #define TFW_BOARD_NAME "mps2-an505"
 #define TFW_BOARD_ID   0x40u   /* docs/boards/board-id-registry.md */
+#define TFW_HWMODEL_BOARD 0x000Au  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 /* The policy-set and script class ids, UUIDv5(TFW_SUIT_VENDOR_ID,
  * "mps2-an505/policy") and (..., "mps2-an505/script")

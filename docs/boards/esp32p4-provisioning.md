@@ -1,11 +1,15 @@
 # esp32p4-poe: provisioning (bootloader, partition table, `tfw_plat`)
 
+> **Status: REFERENCE** · Last verified: 2026-12-23
+
+SPEC row: `esp32-p4`. Scope: `boards/esp32p4-poe/`.
+
 Provisioning writes everything below the app: the second-stage bootloader
 with layer 0 in it, the partition table, and the `tfw_plat` platform block,
 then a sealed app on top. It is its own procedure and never
 part of a feature PR's hardware evidence: an Ethernet or feature run flashes
 the app alone onto a board already provisioned. The board page is
-[`esp32p4-poe.md`](esp32p4-poe.md); the bench record with each dated run is
+[`esp32p4-poe.md`](esp32p4-poe.md); the bench record with each run is
 [`../development/bench/esp32-p4.md`](../development/bench/esp32-p4.md)
 ("HIL-0", step 3).
 
@@ -51,8 +55,8 @@ Every later app-only flash must be sealed with the same image key. Layer 0
 checks the trailer against the key compiled into the bootloader on the
 board; an app sealed with any other key is refused (`Signature Check Failed`,
 then `tfw-l0: app at 0x20000 refused by the trailer gate`, `no app passed
-the gate` and a reset loop: the 2026-11-17 run of #539 in
-[`esp32p4-poe.md`](esp32p4-poe.md), "Ethernet DHCP lease"). The cure is not a
+the gate` and a reset loop: the "Ethernet DHCP lease" row of
+[`esp32p4-poe.md`](esp32p4-poe.md#feature-matrix)). The cure is not a
 bootloader rewrite in a feature run: it is this procedure, done once, with
 the key then kept.
 
@@ -74,9 +78,8 @@ The build's `sdkconfig` must have `CONFIG_SECURE_BOOT` and
 
 ## The procedure
 
-As hw-568f did it on 2026-11-18 (esptool v5.6.0, ESP-IDF v5.5.5), from the
-build directory, `$ESP_PORT` being the board's USB serial port (check its USB
-id first):
+With esptool v5.6.0 and ESP-IDF v5.5.5, from the build directory,
+`$ESP_PORT` being the board's USB serial port (check its USB id first):
 
 1. **Before.** `espefuse summary`, and a read of the flash about to be
    written (the first `0xA2000` bytes), both kept outside the tree:
@@ -110,7 +113,7 @@ id first):
 
    ```sh
    espefuse --chip esp32p4 --port $ESP_PORT summary > efuse-after.txt
-   python3 scripts/efuse_summary.py diff efuse-before.txt efuse-after.txt
+   python3 <repo>/scripts/efuse_summary.py diff efuse-before.txt efuse-after.txt
    ```
 
    The diff reads the two files only: exit 0 and no output when no eFuse
@@ -128,9 +131,9 @@ them only by hash or by "no line differs".
 ## Out of scope
 
 - **eFuse burns** of any kind, and no `espefuse` command but `summary`.
-- **Enabling secure boot v2 or flash encryption**: each burns eFuses
-  (CA 583), and so does the UDS the `hmac-p256` tier needs.
-- **`erase-flash`** (CA 583): only the region in step 2 is erased.
+- **Enabling secure boot v2 or flash encryption**: each burns eFuses,
+  and so does the UDS the `hmac-p256` tier needs.
+- **`erase-flash`**: only the region in step 2 is erased.
 - **Owner-only steps**: the eFuse work above and any step the bench record
   leaves to the owner. Putting a board back on its factory image is the
   bench record's "Restore", not this procedure.

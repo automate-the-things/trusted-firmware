@@ -24,7 +24,7 @@
  * Only the registers and bits the code touches are modelled. The layouts are
  * NXP's LPUART, RGPIO and WDOG32 blocks as soc_regs.h states them, TO
  * CONFIRM against IMX95RM, which docs/reference/ does not hold
- * (docs/multi-arch/imx95-design.md section 9.4). The ELE MU's transmit
+ * (docs/imx95/engineering.md section 9.4). The ELE MU's transmit
  * registers are write-only and its receive registers read-only to the
  * agent, so every access to a TR is a write and every access to an RR a
  * read, whatever the value. An access to any other

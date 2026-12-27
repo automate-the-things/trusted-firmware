@@ -1,39 +1,38 @@
 # ADR: onboarding the NXP EdgeLock SE052F
 
-> **Status: PROPOSED** · Issue: none yet · SPEC row: `secure-element-se05x`
-> (future) · Scope: trusted-firmware (the on-device driver only); go-enclave
-> (the host-side backend, its row `se052f-secure-element`, named, not
-> designed) · Related: [`architecture.md`](architecture.md) §6,
-> [`adr-optiga-trust-m-onboarding.md`](adr-optiga-trust-m-onboarding.md),
-> [`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md) (#14),
-> [`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md) (#15),
-> [`../development/bench/se052f.md`](../development/bench/se052f.md) ·
-> Last verified: 2026-12-10
->
-> Documentation only. Owner ruling 2026-10-17 05:51Z, queue item 26: each
-> arrived board gets one docs-only onboarding ADR. This ADR changes no code, no
-> `mk/` file, no board profile and no wire vector, names no command id and no
-> status code, and decides nothing the owner has not ruled: every choice is an
-> open question below.
->
-> Written against the documents pinned in
-> [`../reference/README.md`](../reference/README.md), read 2026-11-12: the
-> SE052 data sheet, Rev. 1.5 (the SE052F is its FIPS variant), and AN14277,
-> *SE052 Configuration Details*, Rev. 1.0. Not read: AN12543, the IoT applet
-> APDU specification AN14277 names for the SE052F, and UM11225, both behind
-> NXP's sign-in, and GlobalPlatform's GPC_SPE_172, behind its licence form.
-> AN12413 as published is the SE050's and is not used. NXP's plug-and-trust
-> middleware is pinned at `v04.07.01` for cross-checking values only; its
-> `README.rst` and `ChangeLog.md` are read. A fact below cites its section;
-> one the read documents do not settle stays *to confirm*, with the document
-> it is confirmed against.
+> **Status: NORMATIVE** · Scope: trusted-firmware (the on-device driver only); go-enclave (the host-side backend, its row `se052f-secure-element`, named, not designed) · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+Decision status: PROPOSED. Issue: none yet. SPEC row: `secure-element-se05x`
+(future). Related: [`architecture.md`](architecture.md) §6,
+[`adr-optiga-trust-m-onboarding.md`](adr-optiga-trust-m-onboarding.md),
+[`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md) (#14),
+[`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md) (#15),
+[`../development/bench/se052f.md`](../development/bench/se052f.md).
+
+Documentation only. Each board on the bench gets one docs-only onboarding
+ADR. This ADR changes no code, no `mk/` file, no board profile and no wire
+vector, names no command id and no status code, and decides nothing the owner
+has not decided: every choice is an open question below.
+
+Written against the documents pinned in
+[`../reference/README.md`](../reference/README.md): the
+SE052 data sheet, Rev. 1.5 (the SE052F is its FIPS variant), and AN14277,
+*SE052 Configuration Details*, Rev. 1.0. Not read: AN12543, the IoT applet
+APDU specification AN14277 names for the SE052F, and UM11225, both behind
+NXP's sign-in, and GlobalPlatform's GPC_SPE_172, behind its licence form.
+AN12413 as published is the SE050's and is not used. NXP's plug-and-trust
+middleware is pinned at `v04.07.01` for cross-checking values only; its
+`README.rst` and `ChangeLog.md` are read. A fact below cites its section;
+one the read documents do not settle stays *to confirm*, with the document
+it is confirmed against.
 
 ## The question
 
-The SE052F is first in ruling 269's hardware order (the SE052F, then the i.MX
-95 M7, then the STM32H5), yet it is the one element without an onboarding ADR:
-the STM32H5 (#126), the OPTIGA Trust M (#127), the RP2350 (#128) and the
-nRF54L15 (#129) each have one. It is a secure element, not a host MCU: an
+The SE052F is first in the owner's hardware order (the SE052F, then the i.MX
+95 M7, then the STM32H5). Like the STM32H5 (#126), the OPTIGA Trust M
+(#127), the RP2350 (#128) and the nRF54L15 (#129), it has one onboarding ADR,
+this one. It is a secure element, not a host MCU: an
 element tier beside the ATECC608C (MIKROE-6774) and the OPTIGA Trust M, on a
 host that already runs the firmware core. What is it for, what is its root of
 trust, how is its driver layered, where does it sit against #14 and #15, and
@@ -52,7 +51,7 @@ how is it brought onto the bench without changing it?
   host-side Go backend is go-enclave's (its row `se052f-secure-element`).
   go-xkms sees only evidence and the NXP-issued device certificate. This ADR
   designs nothing on the host side and imports nothing from go-enclave.
-- **No element becomes mandatory.** CA m435: no element is required, and the
+- **No element becomes mandatory.** No element is required, and the
   software DICE root stays the default.
 - **Which boards, as the row states:** the ATmega2560, the ATmega32U4 and the
   Cortex-M targets, not the ATmega328P (§3, the fit estimate).
@@ -178,12 +177,12 @@ does, as it measured the OPTIGA's.
   SE052F half. On TrustZone-M (#15 options (a) and (b)) the driver sits in the
   secure world, so any SCP03 secret stays out of the non-secure image.
 - **The i.MX 95:** its key tier is the EdgeLock secure enclave
-  ([`imx95-design.md`](imx95-design.md)), not this element; the SE052F is for
+  ([`../imx95/architecture.md`](../imx95/architecture.md)), not this element; the SE052F is for
   the parts without one.
 
 ## 5. Onboarding on the bench host
 
-The board goes onto the bench under the existing bench rulings:
+The board goes onto the bench under the bench rules:
 one device per lane, the factory record and restore the one condition. For an
 element that is "write nothing":
 
@@ -239,11 +238,11 @@ None is decided here.
    the specification itself (question 9).
 9. **The vendor documents.** The data sheet and AN14277 are read and pinned
    (`../reference/README.md`); AN12413 is the SE050's and is not needed.
-   nxp.com refused AN12543 and UM11225 to a lane, and GlobalPlatform asks
+   AN12543 and UM11225 sit behind nxp.com's sign-in, and GlobalPlatform asks
    for a licence agreement before GPC_SPE_172. Does the owner supply AN12543
    (the SE052F's applet APDU specification, AN14277 §2.1) and the transport
-   specification of question 8 at the revision to be governing, as ruling
-   109 settled the OPTIGA's?
+   specification of question 8 at the revision to be governing, as the owner
+   settled the OPTIGA's?
 
 ## Follow-ups (not in this ADR)
 
@@ -258,8 +257,8 @@ None is decided here.
 ## Requirements
 
 Audit of the SPEC row `secure-element-se05x` (`../SPEC.md`, the row's
-description cell), requirement by requirement, against main on 2026-11-16
-(#504). The row is `future`: nothing of the tier is written, and this section
+description cell), requirement by requirement, against main. The row is
+`future`: nothing of the tier is written, and this section
 changes no status. "Not started" means no file on main; a code or test cell
 names only a path that exists on main, or "none".
 
@@ -324,3 +323,22 @@ this repository.
 8. **Host-side backend** (another project: go-enclave #191, row
    `se052f-secure-element`) and go-xkms's acceptance of the NXP chain (R5).
    Files: none here. Test: go-enclave's.
+
+## Test strategy
+
+No driver exists, so no test of this tier exists. "Remaining slices" names the
+test of each slice; the table lists only what those slices do not name.
+"Blocked" means the case waits for the owner's answers in slice 1.
+
+| Requirement | Tier | Existing test | Missing case | Pass condition |
+|---|---|---|---|---|
+| R1, selecting the tier | host | none; the model is `scripts/test_optiga_bus_refused.py`: `test_optiga_with_the_bus_off_is_refused` | blocked: `CRYPTO=se05x` with the bus off, and with `PROVISION=1` | both builds are refused before they compile |
+| R3, the read-only rule at the bus | host | none; the model is `test/unit/test_bus_optiga.c`: `test_the_optiga_address_is_refused_and_never_reaches_the_bus` | blocked: a bus command from the wire to the element's address | the command is refused and the bus model records no transfer |
+| R3, SCP03 (question 5) | host | none | blocked: a command that needs a session, sent with no session, and a reply with a wrong MAC | each returns an error, and no part of the reply reaches the caller |
+| R5, the NXP certificate (question 2) | host | none; the model is `test/unit/test_optiga_cmd_i2c.c`: `test_the_device_certificate_is_read_across_frames` | blocked: read the chosen certificate object across several frames, and once cut short | the bytes equal the recorded certificate; a short read is an error |
+| R6, not on the ATmega328P | host | none | blocked: `make firmware BOARD=atmega328p CRYPTO=se05x` | the build is refused by `BOARD_REFUSED_TIERS` |
+| R1 and R5 on the element | bench | none | blocked: compare the element's object list and attributes before and after slice 7's run | the two records are equal |
+
+Bench runs only read the element. Creating, deleting or locking an object, or
+changing an SCP03 key, needs the owner's written decision. The host-side backend
+(R4) is tested in go-enclave.

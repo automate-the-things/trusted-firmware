@@ -1,20 +1,22 @@
 # ADR: onboarding the Nordic nRF54L15-DK
 
-> **Status: PROPOSED** · Issue: #129 · SPEC row: `nrf54l15` (future)
-> · Related: ADR #14 ([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md)),
-> ADR #15 ([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)),
-> the board profile [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md)
-> · Scope: trusted-firmware only · Last verified: 2026-10-17
->
-> Documentation only (owner, 2026-10-17, queue item 26: each arrived board gets
-> one docs-only onboarding ADR; AVR-first is lifted for no board). No code, build
-> file, board id or board profile changes with this ADR, and the port stays
-> behind the AVR dev-complete gate (#7). It decides nothing the owner has not
-> ruled: every choice is an open question below.
+> **Status: NORMATIVE** · Scope: trusted-firmware only · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+Decision status: PROPOSED. Issue: #129. SPEC row: `nrf54l15` (in progress, on hold by the owner).
+Related: ADR #14 ([`../cortex-m/adr-reference-part-and-emulation.md`](../cortex-m/adr-reference-part-and-emulation.md)),
+ADR #15 ([`../cortex-m/adr-trust-model-vs-tf-m.md`](../cortex-m/adr-trust-model-vs-tf-m.md)),
+the board profile [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md).
+
+Documentation only: each board on the bench gets one docs-only onboarding
+ADR, and AVR-first is lifted for no board. This ADR changes no code, build
+file, board id or board profile, and the board's firmware features stay behind
+the AVR dev-complete gate (#7). It decides nothing the owner has not decided:
+every choice is an open question below.
 
 ## The question
 
-The nRF54L15-DK has arrived on the bench host. Before any port, the project needs a
+The nRF54L15-DK is on the bench host. Before any port, the project needs a
 record of:
 
 1. what the board is for here, and which SPEC row it serves;
@@ -29,7 +31,7 @@ lives here.
 ## Documents cited
 
 - **[PS]** *nRF54L15 | nRF54L10 | nRF54L05 Datasheet*, Nordic Semiconductor
-  (docs.nordicsemi.com, `ps_nrf54l15`). It could not be read in this lane:
+  (docs.nordicsemi.com, `ps_nrf54l15`). No copy is in the repository:
   revision **to confirm**, and every section below is cited by the title the
   board profile already records, with its number **to confirm**.
 - **[UG]** *nRF54L15 DK Hardware*, Nordic Semiconductor user guide (board
@@ -41,18 +43,21 @@ lives here.
   layer 0 CDI = HMAC(UDS, H(code)), form (2) of §5, as the AVR tiers implement it.
 - **[DICE-AA]** *TCG DICE Attestation Architecture*, Revision 23, listed there
   too; `tcg-dice-UCCS-evidence` (2.23.133.5.4.6, §6.1.4).
-- **[nrfutil]** Nordic's `nrfutil device` command, the vendor's own tool for
-  the record (version **to confirm** on the bench).
+- **[J-Link]** SEGGER's J-Link Commander (`JLinkExe`), the tool
+  `make board-record` and `make board-restore` drive through the DK's J-Link OB
+  (`CM_FLASH_TOOL := jlink`, device `NRF54L15_M33`, in
+  `boards/nrf54l15-dk/profile.mk`; the recipes are in `mk/arch/cortex-m.mk`).
 
 ## 1. What the board is for
 
-The SPEC row `nrf54l15` (future): the firmware core as a HAL port on the
+The SPEC row `nrf54l15`: the firmware core as a HAL port on the
 nRF54L15's Arm Cortex-M33, with DICE evidence on the part's KMU and TrustZone,
 enrolled through go-xkms into go-trusted-platform. It is a Cortex-M33 board
 under the `cortex-m` row's layout (ADR #14 decision 2: one `cortex-m`
 architecture, the SoC as data, a `src/hal/cortex-m/<soc>/` directory and a
-`boards/<board>/profile.mk` with `CPU := cortex-m33`). The board id, SoC
-directory name and board directory name are not allocated here.
+`boards/<board>/profile.mk` with `CPU := cortex-m33`). On main the board is
+`boards/nrf54l15-dk/` (board id `0x45`), its SoC directory
+`src/hal/cortex-m/nrf54l/` (`SOC := nrf54l`).
 
 Three facts from the board profile bear on what it can serve:
 
@@ -96,30 +101,31 @@ candidate mapping below shows which facility could carry each; none is chosen.
 | Evidence | `ATTEST` frame, alias `TBSCertificate` with `tcg-dice-UCCS-evidence` ([DICE-AA] §6.1.4), PKCS#10 | unchanged: the three fixed templates (ADR #15, "What we sign today") |
 
 The wire protocol, its vectors and the evidence formats do not change for this
-board; any new crypto tier value extends past `TFW_CRYPTO_TPM2` without
-renumbering (ADR #15 open question 4).
+board; any new crypto tier value extends past the last value of
+`tfw_crypto_tier_t` (`include/tfw/types.h`) without renumbering (ADR #15 open
+question 5). That enum already holds `TFW_CRYPTO_TRUSTZONE` (4).
 
 ## 3. Against ADR #14 and ADR #15
 
-Both are PROPOSED; this ADR neither accepts nor amends them.
+Both are ACCEPTED; this ADR does not amend them.
 
 - **ADR #14** names the i.MX 95 Cortex-M7 as the reference part and the STM32H5
   as the second, Cortex-M33, target. The nRF54L15 is a further M33 board: it
   reuses `src/hal/cortex-m/` and adds a SoC directory (decision 2). QEMU has no
-  nRF54L15 machine; the M33 CI stand-in in #14 is `mps2-an505`, whose landing is
-  #14 open question 9. Whether this board is ordered before or after the STM32H5
-  is open question 1.
-- **ADR #15** recommends (b1), TF-M Profile Medium with our attestation code as
-  an Application RoT partition, for the M33. It names this part directly: with
-  no upstream port, its secure world is Nordic's TF-M or none, which is #15 open
-  question 2 (licence check of Nordic's non-secure interface against
-  AGPL-3.0-or-later). (a), our own secure world, is #15's reserve for an M33
-  part TF-M has no port for, which upstream TF-M is for this part. The KMU plus
-  CRACEN claim (a key hidden from secure code) bears on #15 open question 4.
+  nRF54L15 machine; the M33 CI target in #14 is `mps2-an505` (decision 3).
+  Whether this board waits behind the STM32H5 is #14 open question 10 and
+  open question 1 below.
+- **ADR #15** decides (b1) for the M33, the nRF54L15 included:
+  TF-M Profile Medium with our DICE layer as an Application RoT partition.
+  #15 open question 2 is closed: no vendor secure world, so upstream
+  TF-M and not Nordic's build of it. With no upstream port for this part, (b1)
+  needs one; which boards TF-M v2.3.1 has a port for is tracked in row #608.
+  The KMU plus CRACEN claim (a key hidden from secure code) bears on #15 open
+  questions 5 (crypto tier values) and 13 (the DICE root on the M33 parts).
 
 ## 4. Onboarding on the bench host
 
-Owner ruling m346/m347 (2026-10-16): every dev board on the bench host is ours to read
+Every dev board on the bench host is ours to read
 and write, on one condition, a factory record that can restore the board. This
 ADR's onboarding is the record only.
 
@@ -127,14 +133,16 @@ ADR's onboarding is the record only.
    its power) to the bench host. No lane cables or recables.
 2. **One device per lane.** The lane that holds the DK holds no other board,
    and the container gets the J-Link's serial and USB device explicitly.
-3. **The factory record, read-out only**, with [nrfutil]: list the device,
-   read its device information and protection state, and read out RRAM and
-   UICR to a file. Exact subcommands and options are **to confirm** against the
-   installed `nrfutil device` before the lane runs. The record is kept on the
-   bench host, outside the repository.
+3. **The factory record, read-out only**: `make board-record BOARD=nrf54l15-dk
+   CM_PROBE_SERIAL=<serial>` reads the whole RRAM (`savebin`) and the UICR
+   (`CM_EXTRA_BASE`, 4096 bytes) with [J-Link] to a timestamped record under
+   `CM_RECORD_DIR`. The record is kept on the bench host, outside the
+   repository.
 4. **Never** an APPROTECT or SECUREAPPROTECT write, a KMU or UICR write, an
-   erase or a `recover` (which erases the part). A restore needs a write; how
-   it is done without an erase, and who authorises it, is open question 7.
+   erase or a `recover` (which erases the part). The probe recipes refuse any
+   option that names an erase, protection, lock, OTP, fuse or `recover`
+   (`CM_PROBE_CHECK`, `mk/arch/cortex-m.mk`). A restore needs a write; who
+   authorises it is open question 7.
 5. **Nothing from the bench enters the repository**: no board serials, J-Link
    serials, MACs, IPs or host names, in docs, logs, tests or commit messages.
 
@@ -151,17 +159,18 @@ None is decided here.
    BL2 as #15 (b1) has it? This decides who measures first, which [DICE-HW]
    requires to be unconditional.
 4. **DeviceID key.** KMU-held and not CDI-derived (the element-tier precedent),
-   or CDI-derived? And a crypto tier value for it (ADR #15 open question 4).
-5. **Secure world.** Nordic's TF-M or none (ADR #15 open question 2, with its
-   licence check).
+   or CDI-derived? And a crypto tier value for it (ADR #15 open question 5).
+5. **Secure world.** Closed by ADR #15 and [`adr-mcu-dice-attestation.md`](adr-mcu-dice-attestation.md): upstream TF-M
+   with our DICE partition, no vendor build.
 6. **Transport.** The board has no Ethernet. Serial over the J-Link OB, a radio,
    or an Ethernet add-on, for enrollment through go-xkms?
-7. **Restore.** The factory record is read-out only. Which `nrfutil device`
-   write restores it without an erase, and does each restore need the owner's
-   yes?
-8. **Board id.** One from the Cortex-M range `0x40`-`0x7F`
+7. **Restore.** `make board-restore BOARD=nrf54l15-dk
+   BOARD_RESTORE_IMAGE=<record> CM_PROBE_SERIAL=<serial>` writes the record
+   back with `loadbin` and `verifybin`; it runs no erase or `recover` command. Does each
+   restore need the owner's yes?
+8. **Board id.** Answered on main: `0x45`, in the Cortex-M range `0x40`-`0x7F`
    ([`../boards/board-id-registry.md`](../boards/board-id-registry.md)),
-   allocated in the change that adds the board, as #14 open question 1 has it?
+   allocated in the change that added `boards/nrf54l15-dk/`.
 9. **The DICE text.** [DICE-HW] and [DICE-AA] are TCG specifications and are
    not in `docs/reference/`; only their titles, revisions and URLs are. The
    mapping above rests on the sections the AVR code already cites. The KMU and
@@ -170,14 +179,11 @@ None is decided here.
 
 ## Follow-up
 
-The port has started under #17, from the vendor's MDK only. Its state and what
-is left are on the board page, [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md):
-
-- Slice 1: the application on the generic Cortex-M port, soft tier.
-- Slice 2: tfw-boot, with a polled UARTE console and RRAM writes.
-- Slice 3: the reset cause from `RESETREAS` in place of the reset marker
-  alone.
-- Left, in order: the KMU, TrustZone with the immutable boot region lock, and
-  CRACEN, each stopped on [PS] not being in `docs/reference/`; then the bench
-  run on the DK, which needs the board. Open questions 2-4 above still decide
-  what the KMU and boot-region slices build.
+The port is #17, built from the vendor's MDK only. Its state and the remaining
+slices are on the board page, [`../boards/nrf54l15-dk.md`](../boards/nrf54l15-dk.md).
+On main the board builds on the generic Cortex-M port with the soft tier only
+(`BOARD_TIERS := soft`): the application, tfw-boot with a polled UARTE console
+and RRAM writes, and the reset cause from `RESET.RESETREAS`
+(`src/hal/cortex-m/nrf54l/soc_reset.c`). None of it has run on the board. The
+KMU, TrustZone with the immutable boot region lock, and CRACEN wait on [PS]
+and on open questions 2-4.

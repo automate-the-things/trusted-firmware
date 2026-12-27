@@ -3,7 +3,7 @@
 /*
  * The OTA session on esp_ota: OTA_BEGIN, OTA_DATA, OTA_END, OTA_STATUS,
  * OTA_INFO, OTA_ACTIVATE and OTA_CONFIRM, and the trial's state (issue #48,
- * docs/multi-arch/esp32-p4-design.md section 2.3, slices 4 and 5).
+ * docs/esp32-p4/architecture.md section 2.3).
  *
  * ESP-IDF owns the slots, otadata, the image check and the rollback (L2): the
  * image is written into the OTA partition that is not running, through

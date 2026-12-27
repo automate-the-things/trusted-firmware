@@ -40,7 +40,9 @@
  * CertificationRequestInfo length (TFW_ALIAS_CSR_CRI_LEN); and the step tables'
  * counts, TFW_ALIAS_CERT_STEPS and TFW_ALIAS_SOFT_CERT_STEPS, the certificate's,
  * whose last step is Certificate.signatureAlgorithm and is read only by the
- * windowing pass. Literals, asserted in the template file against the bytes.
+ * windowing pass; and TFW_ALIAS_CLAIMS_STEPS, the step initializers that copy
+ * the claims set out of RAM, one under 256 bytes, two in version 3, whose set
+ * may pass 255 while a step counts its bytes in 8 bits (tmpl.h). Literals, asserted in the template file against the bytes.
  * A version that changes any of them changes its own header, never this one. */
 #include TFW_ALIAS_TMPL_HEADER
 
@@ -48,6 +50,7 @@
  * software root, whose DiceTcbInfo is one byte longer. */
 #define TFW_ALIAS_TBS_LEN        ((uint16_t)(TFW_ALIAS_TBS_PREFIX_LEN + TFW_ALIAS_CLAIMS_LEN))
 #define TFW_ALIAS_SOFT_TBS_LEN   ((uint16_t)(TFW_ALIAS_TBS_LEN + 1u))
+
 
 /* The signature AlgorithmIdentifier inside the TBS, which the certificate
  * repeats after it. */
@@ -72,9 +75,29 @@ struct tfw_alias_parts;
  */
 tfw_status_t tfw_alias_tmpl_take(void);
 
-/* Encodes the claims set from p into w: exactly TFW_ALIAS_CLAIMS_LEN bytes, or
- * a status. */
-tfw_status_t tfw_alias_tmpl_claims(tfw_writer_t *w,
+/*
+ * The mint's one read of the measurement: writes the 32 bytes the measurements
+ * claim carries (tfw_attest_measurement's: the application's evidence, else
+ * the firmware's hash) to out, and keeps from the same read whatever layers
+ * this version binds. Version 3 keeps the "fw" layer, the "app" layer (32
+ * zero bytes when the application supplies no evidence) and hwmodel; versions
+ * 1 and 2 keep nothing, so their images spend no RAM on them.
+ */
+void tfw_alias_tmpl_measure(uint8_t out[32]);
+
+/* Points p's layer_fw, layer_app and hwmodel at what the last
+ * tfw_alias_tmpl_measure kept; NULL on versions 1 and 2, which never read
+ * them. The caller checks first that a mint stands behind the request. */
+void tfw_alias_tmpl_layers(struct tfw_alias_parts *p);
+
+/* Clears what tfw_alias_tmpl_measure kept (tfw_alias_reset_state). */
+void tfw_alias_tmpl_reset(void);
+
+/* Encodes the claims set from p into out, which has room for cap bytes; its
+ * length in *len: exactly TFW_ALIAS_CLAIMS_LEN bytes, or a status. The length
+ * is 16 bits: version 3's set may pass 255 bytes (claims-layout ADR decision
+ * 4); versions 1 and 2 never do. */
+tfw_status_t tfw_alias_tmpl_claims(uint8_t *out, uint16_t cap, uint16_t *len,
                                    const struct tfw_alias_parts *p);
 
 #endif

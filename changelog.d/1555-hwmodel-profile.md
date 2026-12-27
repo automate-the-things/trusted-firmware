@@ -1,0 +1,3 @@
+### Changed
+
+- **The version-3 claims set carries go-xkms's published hwmodel (#1555).** hwmodel (259) is now the 3 bytes the go-xkms EAT profile (section 3) names: the board number, big-endian, then the crypto tier (`19 01 03 43 <b0> <b1> <tier>`), in place of the 8-byte working value. Each board profile names its number as `TFW_HWMODEL_BOARD`, kept apart from `TFW_BOARD_ID`. A version-3 image of a board without one does not build, and `board-check.py` refuses a missing, reserved (0) or shared number. Every version-3 set is 5 bytes shorter. `DeviceLayers` takes exactly 3 bytes and refuses every other length, as well as board number 0. Version 3 is still off by default, and versions 1 and 2 are unchanged.

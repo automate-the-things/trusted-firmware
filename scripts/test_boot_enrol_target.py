@@ -20,7 +20,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 
-SCRUB = ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "MAKEOVERRIDES", "BOARD", "CRYPTO", "ETH", "DEVICE")
+SCRUB = ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "MAKEOVERRIDES", "BOARD", "CRYPTO", "ETH", "DEVICE", "RELEASE")
 
 STUB = """#!%s
 import json, os, socket, subprocess, sys, time
@@ -273,6 +273,8 @@ class TestBootHarnessLauncher(unittest.TestCase):
                                       "BOOT_TIER=soft", "BOOT_MEASURE=soft", "BOOT_SIG=p256-soft",
                                       "BOOT_OTA=0", "BOOT_STORE=0", "ETH=0", "CRYPTO=soft",
                                       "BUILD_DIR=" + build,
+                                      # The recorded v$(VERSION) image is in the tree: record into an empty directory.
+                                      "BOOT_RELEASE_IMAGES_DIR=" + os.path.join(tmp, "images"),
                                       # The images are not this test's: taken as made, never rebuilt.
                                       "BOOT_TARGET=" + os.path.join(tmp, "boot"), "TARGET=" + os.path.join(tmp, "app"),
                                       "-o", os.path.join(tmp, "boot.elf"), "-o", os.path.join(tmp, "app.elf")],
@@ -284,6 +286,58 @@ class TestBootHarnessLauncher(unittest.TestCase):
                 for ln in runs:
                     self.assertEqual(harness, ln.split(" ", 1)[0], goal + ": " + ln)
                     self.assertTrue(os.path.isabs(ln.split(" ", 1)[0]))
+
+
+class TestBootReleaseImage(unittest.TestCase):
+    """boot-release-image takes the release's name and never replaces a
+    recorded image: no avr-gcc or simavr runs (make -n, or a refusal before
+    anything is built)."""
+
+    def make(self, tmp, goal, *args):
+        env = {k: v for k, v in os.environ.items() if k not in SCRUB}
+        return subprocess.run(["make", "-n", "--no-print-directory", "BOARD=atmega2560", goal,
+                               "BOOT_TIER=soft", "BOOT_MEASURE=soft", "BOOT_SIG=p256-soft",
+                               "BOOT_OTA=0", "BOOT_STORE=0", "ETH=0", "CRYPTO=soft",
+                               "BUILD_DIR=" + os.path.join(tmp, "build"),
+                               "BOOT_RELEASE_IMAGES_DIR=" + os.path.join(tmp, "images"),
+                               "BOOT_TARGET=" + os.path.join(tmp, "boot"), "TARGET=" + os.path.join(tmp, "app"),
+                               "-o", os.path.join(tmp, "boot.elf"), "-o", os.path.join(tmp, "app.elf")] + list(args),
+                              cwd=REPO, env=env, capture_output=True, text=True, timeout=60)
+
+    def test_an_existing_image_is_refused_and_kept(self):
+        for goal in ("boot-release-image", "boot-release-image-run"):
+            with tempfile.TemporaryDirectory() as tmp:
+                os.mkdir(os.path.join(tmp, "images"))
+                path = os.path.join(tmp, "images", "v9.9.9-atmega2560-store.bin")
+                body = bytes(range(256)) * 4
+                with open(path, "wb") as f:
+                    f.write(body)
+                run = self.make(tmp, goal, "RELEASE=v9.9.9")
+                self.assertNotEqual(0, run.returncode, goal + ": " + run.stdout)
+                self.assertIn(path, run.stderr)
+                self.assertIn("never replaced", run.stderr)
+                self.assertIn("RELEASE=<tag>", run.stderr)
+                self.assertNotIn("boot_harness", run.stdout, goal + ": built before the refusal")
+                with open(path, "rb") as f:
+                    self.assertEqual(body, f.read(), goal + ": the recorded image changed")
+
+    def test_a_new_name_reaches_the_harness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = self.make(tmp, "boot-release-image-run", "RELEASE=v9.9.9")
+            self.assertEqual(0, run.returncode, run.stdout + run.stderr)
+            want = os.path.join(tmp, "images", "v9.9.9-atmega2560-store.bin")
+            runs = [ln.split() for ln in run.stdout.splitlines() if ln.strip().split(" ", 1)[0].endswith("/boot_harness")]
+            self.assertTrue(runs, run.stdout)
+            self.assertEqual(want, runs[-1][-1])
+            self.assertEqual("image", runs[-1][-2])
+
+    def test_a_bad_name_is_refused(self):
+        for name in ("9.9.9", "v9/9", "x/v9", ""):
+            with tempfile.TemporaryDirectory() as tmp:
+                run = self.make(tmp, "boot-release-image-run", "RELEASE=" + name)
+                self.assertNotEqual(0, run.returncode, repr(name) + ": " + run.stdout)
+                self.assertIn("RELEASE=<tag>", run.stderr, repr(name))
+                self.assertNotIn("boot_harness", run.stdout, repr(name))
 
 
 if __name__ == "__main__":

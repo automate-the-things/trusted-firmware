@@ -1,11 +1,12 @@
 # CryptoAuthLib evaluation — decision record
 
-> **Status: INFORMATIVE** · Scope: `src/crypto/atecc608a/` · Last verified: 2026-11-21
-> Whether `trusted-firmware` links Microchip's CryptoAuthLib to drive the
-> ATECC608A, or writes a minimal purpose-built driver.
+> **Status: REFERENCE** · Last verified: 2026-12-23
 
-The boards now take the ATECC608C (MIKROE-6774 Click board). The decision
-stands: the 608C runs the same command set as the 608A (AN5078, DS00005078),
+Whether `trusted-firmware` links Microchip's CryptoAuthLib to drive the
+ATECC608A, or writes a minimal purpose-built driver (`src/crypto/atecc608a/`).
+
+The boards take the ATECC608C (MIKROE-6774 Click board). The decision covers
+it: the 608C runs the same command set as the 608A (AN5078, DS00005078),
 and the driver's execution times are taken from CryptoAuthLib's ATECC608 table
 (`lib/calib/calib_execution.c`) as data, with none of its code linked.
 
@@ -14,8 +15,8 @@ regardless. Both are recorded below with the evidence, because the reason to
 write something Microchip already wrote had better be a number and not a
 preference.
 
-- Evaluated: CryptoAuthLib v3.8.0, commit `d49c7d578efb09d4a498d5ab86839d4c17812f15` (2026-05-14)
-- Evaluated on: 2026-09-22, avr-gcc 14.2.0, `-mmcu=atmega328p -Os`
+- Evaluated: CryptoAuthLib v3.8.0, commit `d49c7d578efb09d4a498d5ab86839d4c17812f15`
+- Compiler: avr-gcc 14.2.0, `-mmcu=atmega328p -Os`
 - Reproduce: `git clone --depth 1 https://github.com/MicrochipTech/cryptoauthlib`,
   generate `atca_config.h` from `lib/atca_config.h.in`, compile the `calib_*`
   command layer and `atca_iface.c`, `avr-size -t`
@@ -28,11 +29,12 @@ preference.
 > Software and any derivatives **exclusively with Microchip products**.
 
 That is a field-of-use restriction, and it survives into derivatives. This
-project is AGPL-3.0-or-later, and GPLv3 §7 permits no further restrictions on
-the rights it grants: a recipient of our firmware must be free to use, modify
-and redistribute it for **any** purpose, including on a part that is not
-Microchip's. Linking CryptoAuthLib into a distributed AGPL work would hand every
-downstream recipient a licence we have no right to narrow.
+project is offered under AGPL-3.0-or-later or a commercial licence. Under the
+AGPL grant, §7 permits no further restrictions on the rights it grants: a
+recipient of our firmware must be free to use, modify and redistribute it for
+**any** purpose, including on a part that is not Microchip's. Linking
+CryptoAuthLib into a distributed AGPL work would hand every downstream recipient
+a licence we have no right to narrow.
 
 Redistribution in source or binary is otherwise permitted, and the terms are not
 onerous — the incompatibility is specifically the exclusivity clause, not the
@@ -48,9 +50,9 @@ Sixteen of the seventeen core files compile for AVR. Measured `.text`:
 | | bytes |
 |---|---|
 | **CryptoAuthLib core, 16 files, `-Os`** | **12 475** |
-| our entire ATmega328P image today, all capabilities | 11 700 |
-| flash budget, ATmega328P | 16 384 |
-| **budget remaining for a driver** | **4 684** |
+| our entire ATmega328P image at the evaluation, all capabilities | 11 700 |
+| flash budget, ATmega328P, at the evaluation (`boards/atmega328p/profile.mk`'s `FLASH_BUDGET` is now 28 672) | 16 384 |
+| **budget remaining for a driver, at the evaluation** | **4 684** |
 
 The library's command layer alone is **2.7× the space left for it**, before any
 HAL, before `atcacert`, before the software SHA fallback it wants, and before
@@ -71,7 +73,7 @@ through.
 | `calib_basic.c` | 936 | init, wake, idle, sleep |
 
 `atca_iface.c` + `calib_command.c` + `calib_execution.c` + `calib_basic.c` is
-4 229 bytes of unavoidable core — 90 % of the entire remaining budget with not
+4 229 bytes of unavoidable core — 90 % of the remaining budget at the evaluation, with not
 one command issued.
 
 ## Finding 3 — there is no AVR HAL in the tree anyway

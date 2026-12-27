@@ -9,7 +9,7 @@
  * trailer every boot and stays the authority; this is a gate before activation
  * that adds the class-id binding and an independently encoded copy of the
  * trailer's facts. ESP32 layer 0 runs it every boot, after the trailer
- * (boot/hal/esp32/l0_gate.c; docs/multi-arch/esp32-p4-design.md section 2.2).
+ * (boot/hal/esp32/l0_gate.c; docs/esp32-p4/architecture.md section 2.2).
  *
  * Which boards link it is decided by the object list, never by a conditional
  * here: a board whose profile.mk sets OTA_MANIFEST := 1 on CRYPTO=atecc608a

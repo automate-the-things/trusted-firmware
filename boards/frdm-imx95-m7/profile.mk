@@ -46,10 +46,12 @@ BOARD_FEATURES_ON += IMXBOOT
 BOARD_HAL_OPTIONAL += src/hal/cortex-m/imx95/rsc_table.c
 endif
 
-# The soft root until the EdgeLock enclave tier lands: the row's key tier is the enclave, and this slice does not touch it.
-BOARD_TIERS    := soft
+# The soft root, and CRYPTO=ele: the EdgeLock secure enclave as the key tier (src/crypto/ele/provider.c over the HAL's ele_mu.c, tier TFW_CRYPTO_SOC_ENCLAVE). Built, not run: TFW_IMX95_ELE_MU_BASE is zero until its citation lands (docs/plans/1440.md item 10), so tfw_crypto_init refuses and sends nothing.
+BOARD_TIERS    := soft ele
+ARCH_CRYPTO_TIERS  := ele
+ARCH_CRYPTO_SRCS_ele = src/crypto/sha256.c src/crypto/ele/provider.c
 
-# PWM on the M7's TPM (src/hal/cortex-m/imx95/hal_pwm.c), off by default: the TPM instance the System Manager gives the M7 is open (imx95-design.md question 17), so TFW_IMX95_TPM_BASE is zero and every PWM call answers unsupported.
+# PWM on the M7's TPM (src/hal/cortex-m/imx95/hal_pwm.c), off by default: the TPM instance the System Manager gives the M7 is open (docs/imx95/architecture.md question 17), so TFW_IMX95_TPM_BASE is zero and every PWM call answers unsupported.
 PWM               ?= 0
 BOARD_DEFS        += $(if $(filter 1,$(PWM)),-DTFW_CM_PWM=1)
 BOARD_FEATURES_ON += $(if $(filter 1,$(PWM)),PWM)
@@ -67,7 +69,7 @@ BOARD_DEFS        += $(if $(filter 1,$(I2C)),-DTFW_CM_I2C=1)
 BOARD_FEATURES_ON += $(if $(filter 1,$(I2C)),I2C)
 BOARD_ROWS        += soft:I2C=1
 
-# Tone on a GPT output compare, off by default: the timer's base is to CONFIRM (docs/multi-arch/imx95-design.md question 17), so every call answers TFW_ERR_UNSUPPORTED until it is known.
+# Tone on a GPT output compare, off by default: the timer's base is to CONFIRM (docs/imx95/architecture.md question 17), so every call answers TFW_ERR_UNSUPPORTED until it is known.
 TONE              ?= 0
 BOARD_DEFS        += $(if $(filter 1,$(TONE)),-DTFW_CM_TONE=1)
 BOARD_FEATURES_ON += $(if $(filter 1,$(TONE)),TONE)

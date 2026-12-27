@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
 /* SPDX-License-Identifier: commercial */
 /*
- * The trusted application's literal vectors (docs/optee-trustzone/README.md,
+ * The trusted application's literal vectors (docs/optee-trustzone/api.md,
  * "The trusted application"). Every value is written out by hand from the
  * design's table and the GlobalPlatform specifications, never computed from
  * optee/ta/: a vector computed from the code it pins moves whenever the code

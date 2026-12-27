@@ -22,6 +22,7 @@
 
 #define TFW_BOARD_NAME "rp2350-pico2w"
 #define TFW_BOARD_ID   0x44u   /* docs/boards/board-id-registry.md */
+#define TFW_HWMODEL_BOARD 0x000Du  /* go-xkms EAT profile section 3: hwmodel's board number */
 
 #define TFW_PIN_COUNT  24u
 #define TFW_PORT_COUNT 1u      /* SIO's one bank, bit n GPIOn */
@@ -62,7 +63,8 @@
 #define TFW_TONE_PIN   5u          /* GP7 */
 
 /* The soft root: the UDS in tfw-boot's region, the CDI handed over in SRAM,
- * HMAC evidence (src/crypto/soft/). The OTP root is the owner's to rule on. */
+ * ES256 evidence with the P-256 DeviceID (src/crypto/soft/). The OTP root is
+ * the owner's to rule on. */
 #define TFW_FEATURE_ATTEST 1
 
 /* clk_sys and clk_peri, both the 12 MHz crystal undivided

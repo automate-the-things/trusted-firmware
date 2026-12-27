@@ -1,17 +1,19 @@
 # OTA — user guide
 
-> **Status: DRAFT** · Issue: #75, #52 · Scope: trusted-firmware · Last verified: 2026-11-21
-> Staging an image into the external store of an ATmega2560, as main does it
-> today. `tfwctl ota-stage <image>` and `tfwctl ota-status` stage an image and
-> read the session, and `tfwctl ota-activate --sig=... [now]` takes it
-> ([cli.md](../wire-protocol/cli.md)); the steps below also use `sdk/go`.
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> Conflicts with this document are defects. Fix them here first.
+
+Staging an image into the external store of an ATmega2560.
+`tfwctl ota-stage <image>` and `tfwctl ota-status` stage an image and read the
+session, and `tfwctl ota-activate --sig=... [now]` takes it
+([cli.md](../wire-protocol/cli.md)); the steps below also use `sdk/go`.
 
 ## What you need
 
-- An Arduino Mega 2560 with an SPI NOR part on D8 (`TFW_OTA_STORE_CS_PIN`, a
-  proposal: the ADR's open question 2). The store holds the image in its
-  `STAGE` area, 65 536 bytes from address `0x000000`, and the `MARK` record at
-  `0x011000`.
+- An Arduino Mega 2560 with an SPI NOR part on D8 (`TFW_OTA_STORE_CS_PIN`). The
+  store holds the image in its `STAGE` area, 65 536 bytes from address
+  `0x000000` (`TFW_OTA_STORE_STAGE_ADDR`, `TFW_OTA_STORE_STAGE_LEN`), and the
+  `MARK` record at `0x011000` (`TFW_OTA_STORE_MARK_ADDR`).
 - The ATECC608C for the element tier.
 - tfw-boot built on the store row and written over ISP:
 
@@ -37,13 +39,24 @@ make image-tbs BOARD=atmega2560 CRYPTO=<tier> IMAGE_VERSION=<n>
 # build/release/atmega2560-<tier>.tbs: the 48-byte signed span, this
 # board's id in byte 6. go-xkms signs it with ES256 and returns the raw
 # 64-byte r||s signature.
+# The atecc608a and auto tiers only: the SUIT manifest, which the device
+# checks at OTA_ACTIVATE. image-seal refuses without it.
+make suit-tbs BOARD=atmega2560 CRYPTO=<tier> IMAGE_VERSION=<n>
+# build/release/atmega2560-<tier>.suit-tbs: go-xkms signs it, r||s.
+make suit-envelope BOARD=atmega2560 CRYPTO=<tier> SUIT_SIG=<r||s file>
+# build/release/atmega2560-<tier>.suit
 make image-seal BOARD=atmega2560 CRYPTO=<tier> IMAGE_SIG=<sig.bin>
 # build/release/atmega2560-<tier>.stream  what ota-stage sends
 # build/release/atmega2560-<tier>.region  the application region, for
 #                                         tfw-boot's serial session
 ```
 
-Both refuse what tfw-boot would refuse: an empty image or one that reaches the
+On the `atecc608a` and `auto` tiers the board sets `OTA_MANIFEST := 1`
+(`boards/atmega2560/profile.mk`), so the stream carries the SUIT envelope,
+and `suit-tbs` takes the same `IMAGE_VERSION`: the manifest's sequence number
+must equal it, or the device refuses the image.
+
+`image-tbs` and `image-seal` refuse what tfw-boot would refuse: an empty image or one that reaches the
 trailer, version 0, a flag trailer v1 does not define, a board with no
 tfw-boot row, and a span for another image. The signature is not checked
 until the device checks it. `IMAGE_VERSION` must not be below the board's
@@ -143,8 +156,9 @@ device is resetting, so it does not read `OTA_STATUS`, and `-json` prints
 
 A board with one slot, the ATmega328P or ATmega32U4 with a stager, answers
 `OTA_ACTIVATE` the same way, with the same re-check, the same `MARK` and the
-same refusals. At the reset its tfw-boot copies the image into its one internal
-slot, with the previous image backed up in the store.
+same refusals. Neither board's store row is in `BOOT_SUPPORTED` (`mk/boot.mk`;
+[engineering.md](engineering.md#open-and-met-items-1-to-14), items 1 and 2), so no supported tfw-boot of either
+takes the staged image at the reset.
 
 ## At the next reset
 
@@ -178,14 +192,12 @@ On the ESP32 boards layer 0 keeps the anti-rollback floor in flash, in the
 `tfw_floor` partition (`partitions.csv` of `boards/esp32-qemu` and
 `boards/esp32p4-poe`, offset `0x17000`, two 4 KB sectors), not in an eFuse.
 Each sector holds one copy of a 7-byte record, and the floor is the higher
-valid copy (`tfw_l0_floor_load`, `boot/hal/esp32/l0_floor.c`). Layer 0 refuses
+valid copy. Layer 0 refuses
 to boot an image whose version is below it, and the application refuses it at
-`OTA_ACTIVATE` and reports it in `OTA_INFO`'s `floor` field
-(`floor_now`, `src/hal/esp32/hal_ota.c`). Only layer 0 raises it: at the reset
+`OTA_ACTIVATE` and reports it in `OTA_INFO`'s `floor` field. Only layer 0 raises it: at the reset
 after `ota-confirm`, when it verifies the confirm, it writes the new floor to
 the stale copy and reads it back before it marks the image valid
-(`tfw_l0_floor_commit`, `boot/hal/esp32/l0_floor_store.c`; `settle_trial`,
-`boot/hal/esp32/boot_l0.c`). A trial reset without a confirm leaves it where
+([api.md](api.md), "ESP32: the session on `esp_ota`"). A trial reset without a confirm leaves it where
 it was. A fully erased partition is floor 0. The first raise writes both copies,
 the second after the first reads back, so from then on one copy that goes bad
 leaves the floor in the other. If the floor was written but reading it back
@@ -215,13 +227,13 @@ someone who can write the board's flash can do the same. The record is
 unauthenticated plain flash: that includes code running in a compromised
 application, since the ESP32 application has raw flash access, so a
 compromised application can erase the record and get floor 0. The fuse floor
-(`TFW_L0_FUSE_FLOOR`) is the real defence on production boards, and is the
-owner's decision per board (README, question 9).
+(`TFW_L0_FUSE_FLOOR`) is the real defence on production boards, and is decided per
+board ([architecture.md](architecture.md#open-questions-for-the-owner), open question 4).
 
 ## Not covered here
 
-- The ATmega328P and ATmega32U4 in detail: they have a store row with one slot
-  and the previous image kept as `PREV` in the store, copied back at a fallback
-  (`mk/boot.mk`, #52); "Activate the image" above covers what differs.
+- The ATmega328P and ATmega32U4 store rows, one slot with the previous image
+  kept as `PREV` in the store: not in `BOOT_SUPPORTED` (`mk/boot.mk`,
+  [architecture.md](architecture.md#the-328p-and-32u4-fallback-from-prev-52)).
 - tfw-boot's own serial session (`BOOT_OTA=1`), which writes the secondary
   directly: see [architecture.md](architecture.md).

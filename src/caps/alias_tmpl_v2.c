@@ -15,10 +15,12 @@
  * vectors in test/unit/test_alias_v2.c and test_csr_v2.c hold the bytes still.
  */
 
+#include <stddef.h>
 #include <string.h>
 
 #include "alias.h"
 #include "alias_tmpl.h"
+#include "attest.h"
 #include "tmpl.h"
 #include "uccs_v2.h"
 #include "../core/hsm_digest.h"
@@ -246,9 +248,34 @@ tfw_status_t tfw_alias_tmpl_take(void)
     return st;
 }
 
-tfw_status_t tfw_alias_tmpl_claims(tfw_writer_t *w,
+/* The measurement only: version 2 binds no layers, so it keeps none. */
+void tfw_alias_tmpl_measure(uint8_t out[32])
+{
+    tfw_attest_measurement(out);
+}
+
+void tfw_alias_tmpl_layers(struct tfw_alias_parts *p)
+{
+    p->layer_fw  = NULL;
+    p->layer_app = NULL;
+    p->hwmodel   = NULL;
+}
+
+void tfw_alias_tmpl_reset(void)
+{
+}
+
+tfw_status_t tfw_alias_tmpl_claims(uint8_t *out, uint16_t cap, uint16_t *len,
                                    const struct tfw_alias_parts *p)
 {
-    return tfw_uccs_encode_v2(w, p->nonce, TFW_ALIAS_NONCE_LEN, p->ueid,
-                              p->fw_hash, dsd);
+    tfw_writer_t w;
+    tfw_status_t st;
+
+    /* The set is under 256 bytes (TFW_ALIAS_CLAIMS_LEN), so the 8-bit writer
+     * holds it; a larger room is clamped, not wrapped. */
+    tfw_writer_init(&w, out, (uint8_t)(cap > 0xFFu ? 0xFFu : cap));
+    st = tfw_uccs_encode_v2(&w, p->nonce, TFW_ALIAS_NONCE_LEN, p->ueid,
+                            p->fw_hash, dsd);
+    *len = tfw_writer_len(&w);
+    return st;
 }
