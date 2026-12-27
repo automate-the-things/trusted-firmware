@@ -1,6 +1,6 @@
 # Reference: the standards this repository implements
 
-> **Status: REFERENCE** · Scope: `docs/reference/` · Last verified: 2026-12-24
+> **Status: REFERENCE** · Scope: `docs/reference/` · Last verified: 2026-12-27
 > One entry per document the code implements or is checked against, with its edition and its pin.
 
 A standard is implemented precisely, and nothing is designed in its place
@@ -29,12 +29,12 @@ code is copied.
 | [`rfc2104.txt`](rfc2104.txt) | HMAC: Keyed-Hashing for Message Authentication | RFC 2104 | `src/crypto/sha256.c` (HMAC-SHA256); `boot/tier/cdi_soft.c` |
 | [`rfc8032.txt`](rfc8032.txt) | Edwards-Curve Digital Signature Algorithm (EdDSA) | RFC 8032 | Ed25519 verify only: `boot/verify/verify_ed25519_donna.c` over the vendored `src/third_party/ed25519-donna/` |
 | [`rfc8610.txt`](rfc8610.txt) | Concise Data Definition Language (CDDL): A Notational Convention to Express CBOR and JSON Data Structures | RFC 8610 | The policy-set (D5) and script (D6) payloads of [`../hsm-self-defence/adr-response-policy-format.md`](../hsm-self-defence/adr-response-policy-format.md), read exactly: `src/core/hsm_payload.c` |
-| [`rfc8949.txt`](rfc8949.txt) | Concise Binary Object Representation (CBOR) | RFC 8949 | `src/caps/uccs.c` (deterministic encoding, §4.2.1); `src/core/suit.c` (reader); `src/core/hsm_payload.c` (reader, deterministic encoding only, §4.2.1); `tools/suit-emit/` |
-| [`rfc9711.txt`](rfc9711.txt) | The Entity Attestation Token (EAT) | RFC 9711 | Claims set only (`eat_nonce`, `ueid`, `measurements`): `src/caps/uccs.c`; `ueid` (§4.2.1, type `0x01`) in `tfwprov --record`'s provisioning record: `sdk/go/cmd/tfwprov/record.go` |
+| [`rfc8949.txt`](rfc8949.txt) | Concise Binary Object Representation (CBOR) | RFC 8949 | `src/caps/uccs.c` (deterministic encoding, §4.2.1), `src/caps/uccs_v2.c` and `src/caps/uccs_v3.c`; `src/core/hsm_digest.c` (shortest-form heads, §4.2.1); `src/core/suit.c` (reader); `src/core/hsm_payload.c` (reader, deterministic encoding only, §4.2.1); `tools/suit-emit/` |
+| [`rfc9711.txt`](rfc9711.txt) | The Entity Attestation Token (EAT) | RFC 9711 | Claims set only. Version 1, `eat_nonce`, `ueid` and `measurements`: `src/caps/uccs.c`. Version 2 adds `eat_profile` (§4.3.2) and `submods` with a Detached Submodule Digest (§4.2.18): `src/caps/uccs_v2.c`. Version 3 has version 1's claims with `oemid` (§4.2.3) and `hwmodel` (§4.2.4), and version 2's `submods` when it is handed a digest: `src/caps/uccs_v3.c`. `ueid` (§4.2.1, type `0x01`) in `tfwprov --record`'s provisioning record: `sdk/go/cmd/tfwprov/record.go` |
 | [`rfc7517.txt`](rfc7517.txt) | JSON Web Key (JWK) | RFC 7517 | The DeviceID public key in `tfwprov --record`'s provisioning record: `sdk/go/cmd/tfwprov/record.go` |
 | [`rfc7518.txt`](rfc7518.txt) | JSON Web Algorithms (JWA) | RFC 7518 | EC P-256 key members `kty`, `crv`, `x`, `y` (§6.2.1) of that JWK: `sdk/go/cmd/tfwprov/record.go` |
 | [`rfc7800.txt`](rfc7800.txt) | Proof-of-Possession Key Semantics for JSON Web Tokens (JWTs) | RFC 7800 | The `cnf` claim's `jwk` member (§3.2) in that record: `sdk/go/cmd/tfwprov/record.go` |
-| [`rfc9393.txt`](rfc9393.txt) | Concise Software Identification Tags (CoSWID) | RFC 9393 | The minimal evidence tag in `measurements`: `src/caps/uccs.c` |
+| [`rfc9393.txt`](rfc9393.txt) | Concise Software Identification Tags (CoSWID) | RFC 9393 | The minimal evidence tag in `measurements`: `src/caps/uccs.c`; version 3's tag, with one file-entry per measured layer: `src/caps/uccs_v3.c` |
 | [`rfc9052.txt`](rfc9052.txt) | CBOR Object Signing and Encryption (COSE): Structures and Process | RFC 9052 | `COSE_Sign1_Tagged` and `Sig_structure`, detached payload: `src/core/suit.c`, `tools/suit-emit/` (signing is go-xkms's) |
 | [`rfc9053.txt`](rfc9053.txt) | COSE: Initial Algorithms | RFC 9053 | ES256 (`-7`) identifier and raw r‖s form: `src/core/suit.c`; the raw r‖s verify: `src/crypto/soft/verify_p256.c` (`tfw_crypto_verify_operator`, called by `src/core/suit_integrated.c`) and `boot/verify/verify_p256_soft.c` (the trailer v1's 64-byte r‖s) |
 | [`rfc9054.txt`](rfc9054.txt) | COSE: Hash Algorithms | RFC 9054 | SHA-256 (`-16`) identifier: `src/core/suit.c`, `tools/suit-emit/` |
