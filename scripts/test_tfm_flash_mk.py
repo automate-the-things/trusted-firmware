@@ -591,5 +591,53 @@ class AppReferenceIsData(unittest.TestCase):
         self.assertIn("APP_REFERENCE=<hex 32 bytes>", r.stderr)
 
 
+class DeviceIdIsData(unittest.TestCase):
+    """DEVICEID comes from a provisioning record too: literal data, and X||Y or nothing (#608)."""
+
+    HW_TEST = ("hw-test", "PORT=tcp-listen:127.0.0.1:7020", f"BOARD={BOARD}")
+    HW_ENROLL = ("hw-enroll", "DEVICE=127.0.0.1:7020")
+
+    def refused(self, why, target, *args):
+        rc, seen, err = run_with_fake_go(target, *args, record="TFW_HW_DEVICEID")
+        self.assertNotEqual(rc, 0)
+        self.assertIn(f"{target}: REFUSED. DEVICEID", err)
+        self.assertIn(why, err)
+        self.assertEqual(seen, [], "the board run started on a malformed DeviceID key")
+
+    def test_no_shell_or_make_runs_its_text(self):
+        for run in (self.HW_TEST, (*self.HW_TEST, "HW_TFM=1", f"APP_REFERENCE={'5a' * 32}"), self.HW_ENROLL):
+            for payload in AppReferenceIsData.PAYLOADS:
+                with self.subTest(run=run, payload=payload), tempfile.TemporaryDirectory() as tmp:
+                    mark = Path(tmp, "ran")
+                    self.refused("is not hex", *run, "DEVICEID=" + payload.format(mark=mark))
+                    self.assertFalse(mark.exists(), f"{run[0]} executed text from DEVICEID")
+
+    def test_refuses_what_the_go_readers_refuse(self):
+        # The last is the SEC 1 form: the Go readers take X||Y and add the 04 themselves.
+        for value, why in (("c3" * 63, "126 hex digits, not 128"), ("c3" * 65, "130 hex digits, not 128"),
+                           ("c3" * 63 + "c", "127 hex digits, not 128"), ("zz" * 64, "is not hex"),
+                           ("04" + DEVICEID, "without the 04 prefix")):
+            for run in (self.HW_TEST, self.HW_ENROLL):
+                with self.subTest(run=run[0], value=value):
+                    self.refused(why, *run, f"DEVICEID={value}")
+
+    def test_forwards_a_valid_key(self):
+        for value in (DEVICEID, DEVICEID.upper()):
+            for run in (self.HW_TEST, self.HW_ENROLL):
+                with self.subTest(run=run[0], value=value):
+                    rc, seen, err = run_with_fake_go(*run, f"DEVICEID={value}", record="TFW_HW_DEVICEID")
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(seen, [value])
+
+    def test_runs_without_a_key(self):
+        # A board that sends its key needs none: unset, and empty as make boot-enrol passes it.
+        for run in (self.HW_TEST, self.HW_ENROLL):
+            for given in ((), ("DEVICEID=",)):
+                with self.subTest(run=run[0], given=given):
+                    rc, seen, err = run_with_fake_go(*run, *given, record="TFW_HW_DEVICEID")
+                    self.assertEqual(rc, 0, err)
+                    self.assertEqual(seen, [""])
+
+
 if __name__ == "__main__":
     unittest.main()

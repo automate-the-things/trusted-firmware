@@ -8,11 +8,12 @@
 MAKEFLAGS += --no-builtin-rules
 SHELL := /bin/bash
 
-# APP_REFERENCE (hw-test, hw-enroll; mk/go.mk) comes from a provisioning record and is data. make
-# exports a command-line variable to every $(shell) and recipe, and exporting a recursive one
-# expands it, so a $(shell ...) inside it would run at the first $(shell) below. Pinned to its
+# APP_REFERENCE and DEVICEID (hw-test, hw-enroll; mk/go.mk) come from a provisioning record and are
+# data. make exports a command-line variable to every $(shell) and recipe, and exporting a recursive
+# one expands it, so a $(shell ...) inside it would run at the first $(shell) below. Pinned to its
 # literal text here, before any $(shell), it is never expanded.
 override APP_REFERENCE := $(value APP_REFERENCE)
+override DEVICEID := $(value DEVICEID)
 
 # VERSION and APP_EVIDENCE_REF (ALIAS_UCCS_V3=1's claims set and reference, #1555) are data the
 # same way: one from the command line or the environment is pinned to its literal text here,
