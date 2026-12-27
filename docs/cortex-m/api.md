@@ -1,13 +1,14 @@
 # Cortex-M — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, Cortex-M port (#161) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The port adds no command, no status code and no frame. A Cortex-M image speaks
 the [wire protocol](../wire-protocol/) unchanged, and the host SDK talks to it
 as to any other board. What this page lists is the port's half of two C
 contracts: the application HAL in `include/tfw/hal.h` and tfw-boot's hardware
-layer in `boot/boot_hal.h`.
+layer in `boot/boot_hal.h`, with the session and recovery entry points of
+`boot/boot_recovery.h`.
 
 ## Wire
 
@@ -89,7 +90,7 @@ the `ONEWIRE=1` row links `src/caps/bus.c` and `hal_bus.c`.
 | `tfw_boot_watchdog_arm` | B `boot_hal_cortex-m.c` → `src/hal/cortex-m/mps2/hal_soc.c` | the same watchdog as the application's |
 | `tfw_boot_store_open`, `_cmd`, `_close` | B `boot_ota_store_cortex-m.c` | the store rows (`…:0:1`): the memory image store, answering the SPI NOR opcodes `boot/boot_stage.c` sends ([engineering.md](engineering.md#the-image-store)) |
 | `tfw_boot_uart_init`, `_rx`, `_tx` | B `mps2/boot_uart.c` | UART0 polled; no interrupt is enabled in tfw-boot |
-| `tfw_boot_session_open` | B `recovery_halt.c` | does nothing: a row without OTA in boot has no session |
+| `tfw_boot_session_open` | B `recovery_halt.c` | does nothing: a row without OTA in boot has no session. mps2-an505's `…:1:0` row links `boot/boot_session.c` and `boot/recovery/recovery_ota.c` instead, for this function and the next |
 | `tfw_boot_recovery` | B `recovery_halt.c` | masks interrupts, sends the reason as an EVENT frame on entry and for every frame it receives, answers nothing else; never returns (#542) |
 
 The two-slot rows also link `boot/hal/cortex-m/boot_factory.c`, which copies
@@ -100,8 +101,9 @@ the factory application and platform block home once; the other rows link
 
 | Target | What it does |
 |---|---|
-| `make firmware BOARD=mps2-an505 CRYPTO=soft` | the application ELF (`I2C=1`, `SPI=1`, `OTA_STAGE=1`, `BOOT_AB=1` for the other rows) |
+| `make firmware BOARD=mps2-an505 CRYPTO=soft` | the application ELF (`OTA_STAGE=1`, `BOOT_AB=1` or one feature switch above for the other rows) |
 | `make bootloader BOARD=mps2-an505 BOOT_TIER=soft BOOT_MEASURE=soft BOOT_SIG=p256-soft BOOT_OTA=0 BOOT_STORE=0` | tfw-boot, the base row; `BOOT_STORE=1` and `BOOT_AB=1` for the others |
 | `make integration-test-cortex-m` | both images, signed and booted in QEMU ([user.md](user.md)) |
 | `make integration-test-cortex-m-wire` | the tfwctl wire suite and the QEMU rows on both boards ([user.md](user.md)) |
+| `make integration-test-cortex-m-tz` | the `TZ=1` secure and non-secure images on mps2-an505 ([user.md](user.md#run-the-emulation-tests)) |
 | `make flash`, `make boot-flash` | exit 1: the board is emulated (`ARCH_CM_NOFLASH` in `mk/arch/cortex-m.mk`) |
