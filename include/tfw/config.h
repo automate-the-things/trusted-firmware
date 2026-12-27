@@ -156,8 +156,9 @@
 #endif
 /* OTA_INFO and OTA_CONFIRM (issue #77), and OTA_AUTH with them, set by
  * mk/firmware.mk from the object list: every image of a BOOT_AB board, staging
- * or not, and the ESP32 session (#48). Never set by hand; the handlers are src/core/ota_ctl.c,
- * or src/hal/esp32/hal_ota.c on esp_ota, linked only with this. */
+ * or not, and the ESP32 session (#48). Never set by hand; the handlers are
+ * src/core/ota_ctl.c, or src/hal/esp32/hal_ota.c on esp_ota, linked only with
+ * this. */
 #ifndef TFW_FEATURE_OTA_CTL
 #define TFW_FEATURE_OTA_CTL     0
 #endif
