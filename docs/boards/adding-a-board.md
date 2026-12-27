@@ -55,7 +55,8 @@ one line each and the alternative is a wrong pin on a bench.
 
 Also state, with the reasoning in a comment: `TFW_BOARD_NAME`, a unique
 `TFW_BOARD_ID`, a unique `TFW_HWMODEL_BOARD` from 1 to 65535 (the board number
-in go-xkms's EAT profile, a different number from the board id),
+in go-xkms's EAT profile, numbered apart from the board id, though the two may
+be equal),
 `TFW_PIN_COUNT`, `TFW_PORT_COUNT`, `TFW_PWM_COUNT`, `TFW_ADC_COUNT`,
 `TFW_EEPROM_SIZE`, `TFW_TICK_TIMER`, `TFW_SCHED_SLOTS`, the flash and RAM budgets,
 the flash geometry (`TFW_FLASH_TOTAL`, `TFW_APP_REGION_BASE`/`_SIZE`,
@@ -158,7 +159,9 @@ nothing gets `soft atecc608a` (`mk/firmware.mk`). Leave a tier out when it is im
 element tier needs I2C, and the software tier's whole definition is a key in
 boot-section flash behind lock bits. `make firmware-matrix` reads this, and CI runs
 `make build`, which runs firmware-matrix, so CI cannot queue a build that could
-only ever fail, nor leave a board unbuilt.
+only ever fail, nor leave a board unbuilt. The matrix leaves out a board whose
+profile sets `IMAGE_TARGET`: that target builds it, with ESP-IDF's own
+toolchain.
 
 A board with a boot section states `BOOT_BASE`, the address tfw-boot links at,
 alongside `BOOT_SECTION`. It must equal `TFW_BOOT_REGION_BASE` in
@@ -201,7 +204,8 @@ pins.
 ## Part facts the HAL owns
 
 The HAL takes every pin fact from the board: the UART's register set and its
-two vectors (`TFW_UART_N`, `TFW_UART_RX_VECT`, `TFW_UART_UDRE_VECT`, read by
+two vectors (`TFW_UART_N`, read by `src/hal/avr/avr_usart_regs.h`, and
+`TFW_UART_RX_VECT` and `TFW_UART_UDRE_VECT`, read by
 `src/hal/avr/hal_uart.c`), the tone pin (`TFW_TONE_PIN`, read by
 `src/caps/tone.c`) and the SPI lines (`TFW_SPI_BIT_*`, read by
 `src/hal/avr/hal_bus.c`). A misspelled ISR is **not a link error**: it
