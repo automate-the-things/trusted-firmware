@@ -1,6 +1,6 @@
 # Device provisioning — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Seven command ids, `0x70`–`0x75` and `0x7B`, reserved permanently on the wire (see
@@ -26,10 +26,21 @@ size per command (e.g. `PROV_WRITE_CONFIG` is exactly 33 bytes both ways); a
 request of the wrong length is rejected as `TFW_ERR_BAD_ARGC` before the handler
 runs.
 
+Two backends answer these commands, and a build links one. The sections below
+describe the secure element's (`src/caps/provision_atecc.c`). On a part whose
+UDS is an eFuse key (`src/caps/provision_uds.c`, the ESP32's `hmac-p256` tier):
+
+| Command | Answer on an eFuse-UDS part |
+|---|---|
+| `PROV_INFO`, `PROV_WRITE_CONFIG`, `PROV_LOCK`, `PROV_SEED_UDS`, `PROV_WRITE_PUBKEY` | `TFW_ERR_UNSUPPORTED`: there is no element and no zone. `tfwprov` tells the two parts apart by this answer to `PROV_INFO` |
+| `PROV_GENKEY` | slot `0` only. The part draws its UDS, burns it into an eFuse key block and answers the DeviceID point. **Irreversible.** A part that already holds a UDS answers `TFW_ERR_PROTECTED_REGION` |
+| `PROV_PUBKEY` | slot `0` only. The DeviceID point, or `TFW_ERR_NOT_PROVISIONED` on a part with no UDS |
+
 ### `PROV_INFO`
 
-Reads the element's identity and lock state. Writes nothing — the only
-provisioning command safe to send to a part you care about.
+Reads the element's identity and lock state. Writes nothing: this and
+`PROV_PUBKEY` are the two provisioning commands safe to send to a part you care
+about.
 
 - `revision[4]`: die revision; byte 2 is `0x60` for the 608 family.
 - `config_block_0[32]`: raw config zone block 0. The element's serial number is
@@ -44,7 +55,8 @@ provisioning command safe to send to a part you care about.
 Writes one 32-byte block of the config zone. `block` is a block index (4-byte
 words × 8 = 32 bytes per block); only blocks `2` and `3` may be written —
 blocks `0` and `1` hold the serial, revision, and OTP mode and are refused with
-`TFW_ERR_PROTECTED_REGION`. Refused once the config zone is locked.
+`TFW_ERR_PROTECTED_REGION`, and a block above `3` with `TFW_ERR_RANGE`. Refused
+once the config zone is locked.
 
 ### `PROV_LOCK`
 
@@ -95,9 +107,12 @@ fails unless it matches ([cli](cli.md)). The config zone must be locked
 See [`engineering.md`](engineering.md) for the full table mapping each status
 to the command(s) that raise it. In summary: `TFW_ERR_NACK` (element did not
 wake), `TFW_ERR_RANGE` (bad block/zone/slot), `TFW_ERR_BAD_ARGC` (wrong length or
-zero CRC), `TFW_ERR_PROTECTED_REGION` (write to block 0/1, or `PROV_WRITE_PUBKEY`
-into a slot-locked slot), `TFW_ERR_BAD_STATE` (`PROV_WRITE_PUBKEY` before the
-config lock), `TFW_ERR_UNKNOWN_CMD` (production image).
+zero CRC), `TFW_ERR_PROTECTED_REGION` (write to block 0/1, `PROV_WRITE_PUBKEY`
+into a slot-locked slot, or `PROV_GENKEY` on a part that already holds an eFuse
+UDS), `TFW_ERR_BAD_STATE` (`PROV_WRITE_PUBKEY` before the config lock),
+`TFW_ERR_UNSUPPORTED` (an element command on an eFuse-UDS part),
+`TFW_ERR_NOT_PROVISIONED` (`PROV_PUBKEY` on an eFuse-UDS part with no UDS),
+`TFW_ERR_UNKNOWN_CMD` (production image).
 
 ## The provisioning template
 
@@ -112,8 +127,9 @@ config_lock_crc = 0x<1-4 hex chars>             # non-zero; sent as PROV_LOCK's 
 data_lock_crc   = 0x<1-4 hex chars>             # non-zero; sent as PROV_LOCK's summary_crc for zone 0x01
 ```
 
-Blank lines and lines starting with `#` are ignored. An unknown key, a
-malformed block index, a block of the wrong length, or either CRC left at zero
+Blank lines and lines starting with `#` are ignored. A line with no `=`, an
+unknown or repeated key, a malformed block index, a block of the wrong length, a
+file with no block, or either CRC left at zero
 is a load error — refused before any command reaches the device, since a typo
 that silently did nothing would be a template that provisions a part
 differently than it reads.
@@ -138,18 +154,21 @@ command (the UDS). Compute both CRCs from the resulting zone.
 
 ## What is out of scope for this surface
 
-The device serial, the operator public key (element tier) and the
-rest of the platform-reserved EEPROM region (`include/tfw/boot.h`,
-`[0x000, 0x140)`, `TFW_BOOT_EE_LEN`) are **not** written by any command on this
-page. `EEPROMWrite` (`0x41`, the general storage capability, `src/caps/storage.c`)
+No command on this page takes a value for the platform-reserved EEPROM region
+(`include/tfw/boot.h`, `[0x000, 0x140)`, `TFW_BOOT_EE_LEN`), which holds the
+device serial and the operator public key. On an eFuse-UDS part `PROV_GENKEY`
+makes the firmware write one field there itself: the tag that binds the operator
+key to the new UDS (`TFW_BOOT_EE_O_OPERATOR_BIND`), with the block's CRC.
+`EEPROMWrite` (`0x41`, the general storage capability, `src/caps/storage.c`)
 refuses, `TFW_ERR_PROTECTED_REGION`, any write that overlaps
 `[0x000, TFW_BOOT_EE_LEN)` (0x140) on every build (`TFW_EEPROM_RESERVED_END`
 and `boot_owned`), and any write overlapping a board's own reserved range
 (`TFW_BOOT_EE_EXTRA_BASE`, `TFW_BOOT_EE_EXTRA_LEN`). A write overlapping the
 network block, `[TFW_NETCFG_ADDR, TFW_NETCFG_ADDR + TFW_NETCFG_LEN)` (0x140, 32
-bytes, `include/tfw/eth.h`), needs the operator auth session on the element
-tier (`tfw_auth_gate`, a no-op on the soft tier); see
+bytes, `include/tfw/eth.h`), needs the operator auth session on a build that has
+it (`TFW_FEATURE_AUTH_SESSION`; `tfw_auth_gate` is a no-op on the others and on
+an `auto` image that found no element); see
 [`../ethernet-transport/`](../ethernet-transport/) for why. No
-wire command that writes the device serial or the operator public key; both
+wire command writes the device serial or the operator public key; both
 are baked into the `.eep` image before flashing, by `tfwprov --bake-eeprom`
 (`--serial`, `--operator-pubkey`).

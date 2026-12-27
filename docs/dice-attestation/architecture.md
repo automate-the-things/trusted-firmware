@@ -1,6 +1,6 @@
 # DICE attestation — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## Ownership boundary
@@ -34,7 +34,10 @@ a verifier to assume otherwise.
 | `include/tfw/crypto.h` | the provider contract: `tfw_crypto_init/tier/algorithms/random/sha256/hmac/sign/pubkey/counter/verify_operator/verify_image` |
 | `src/crypto/soft/provider.c` | DICE-SW: UDS in boot-section flash (`uds_flash.c`); signing and the public key delegate to the identity the object list picks (`src/crypto/soft/id.h`): `id_p256.c`, an ES256 P-256 DeviceID (`SOFT_ID=p256`: ATmega2560, auto, tfwsim) whose seed tfw-boot derives and hands over in handoff v4 (`include/tfw/boot.h`), so the application never reads the UDS, or `id_hmac.c`, HMAC-SHA256 with no public key (`SOFT_ID=hmac`: ATmega328P, ATmega32U4) |
 | `src/crypto/atecc608a/provider.c` | DICE-HW: ECDSA P-256 signing, UDS in a never-readable element slot |
-| `src/crypto/none/provider.c` | a fourth, build-time tier for silicon too small to hold the software tier's contract honestly (ATtiny85 has no boot section, no BLB lock bits) — always `TFW_CRYPTO_NONE`, every operation `TFW_ERR_UNSUPPORTED` |
+| `src/crypto/auto/provider.c` | the ATmega2560's default: both providers above linked, one chosen at init, the element when one answers, else the soft root |
+| `src/crypto/none/provider.c` | for silicon too small to hold the software tier's contract honestly (ATtiny85 has no boot section, no BLB lock bits) — always `TFW_CRYPTO_NONE`; `random` is `TFW_ERR_CRYPTO`, every other operation `TFW_ERR_UNSUPPORTED` |
+| `src/crypto/optiga/optiga_crypto.c`, `src/crypto/stm32h5/provider.c`, `src/crypto/mcxn94x/provider_els.c`, `src/crypto/ele/provider.c`, `src/hal/esp32/crypto_hmac_p256.c` | the providers of the other parts: the OPTIGA Trust M, the STM32H5 (the soft root, with the part's HASH and PKA under it), the MCXN947's ELS, the i.MX 95's enclave and the ESP32's HMAC peripheral |
+| `src/tz/dice_client_psa.c` | a `TFM_NS=1` image's side of the three commands: it asks the DICE partition in the secure world, and `CAPS` reports `TFW_CRYPTO_TRUSTZONE` |
 | `src/caps/attest.c` | `ATTEST`: builds and pages the 164-byte evidence frame |
 | `src/caps/alias.c` | `ATTEST_CERT`: builds the TBSCertificate, mints and pages the alias certificate |
 | `src/caps/csr.c` | `ATTEST_CSR`: fills the CertificationRequestInfo template and signs it, for possession at ACME finalize |
@@ -282,10 +285,12 @@ it as `test_sha256_mutate` and `test_sha256_small_mutate`): every length
 against a reference, every split, and every one-bit flip. The cost is time, because each rotate is a loop.
 
 **Rows.** Every soft row is `BOOT_TIER=soft BOOT_MEASURE=soft
-BOOT_SIG=p256-soft`, measured by verify's `make bootloader-budget`. A row is in
+BOOT_SIG=p256-soft`, measured by `make bootloader-budget`. A row is in
 `BOOT_SUPPORTED` when it fits; the 2560 base row is. A row that does not fit fails with ld's
 own "region `text' overflowed" (`UECC_OPT=0`). A row that does not fit sheds
-OTA, never verification.
+OTA, never verification. The table is the AVR boards'. The Cortex-M boards'
+soft rows are in `BOOT_SUPPORTED` (`mk/boot.mk`) too, some with OTA and the
+store.
 
 | Board | `BOOT_OTA` | `BOOT_STORE` | Flash / boot section | Verify peak stack / SRAM | Row |
 |---|---|---|---|---|---|
@@ -305,8 +310,9 @@ point, OID `1.3.101.112`) and an Ed25519 signature (64 bytes raw, not an
 ASN.1 `SEQUENCE` of two integers) cannot be expressed inside that template
 without a different certificate profile, and this repo does not own DICE
 ASN.1 profiles (see "Ownership boundary" above). A `CRYPTO=soft` or `CRYPTO=none` image
-compiles `ATTEST_CERT` out and answers `TFW_ERR_UNKNOWN_CMD`; the one
-exception is the emulated `mps2-an505`'s soft image (#283). A `CRYPTO=auto`
+compiles `ATTEST_CERT` out and answers `TFW_ERR_UNKNOWN_CMD`; the
+exceptions are the emulated `mps2-an505`'s soft image (#283) and a `TFM_NS=1`
+image, whose certificate comes from the secure world. A `CRYPTO=auto`
 image carries it; with no element its soft fallback certifies its P-256
 DeviceID, or answers `TFW_ERR_NOT_PROVISIONED` when tfw-boot handed off no
 DeviceID seed. A build that carries the command under a provider with no public
@@ -455,8 +461,10 @@ tfw-boot wrote into the handoff (offset 5, `include/tfw/boot.h`):
 
 - an element boot reports the element's boot counter;
 - a soft boot reports the platform block's EEPROM floor;
-- with no handoff, or an element counter that cannot be read, the answer is
-  `TFW_ERR_CRYPTO`, never the EEPROM copy.
+- with no handoff the answer is `TFW_ERR_BAD_STATE`: no boot chain runs, so no
+  floor is in force;
+- an element counter that cannot be read, or a tier the image has no floor
+  for, is `TFW_ERR_CRYPTO`, never the EEPROM copy.
 
 The reason is that tfw-boot enforces the floor of its own tier, so the floor
 OTA_INFO reports must be the one enforced. Suppose an element boot is followed

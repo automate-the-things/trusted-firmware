@@ -94,12 +94,17 @@ set. When the hook returns anything but `TFW_OK`, or no application runs, the
 claim carries the firmware hash `tfw-boot` measured, never zeros. A partial
 write of a refused call is discarded. With `ALIAS_UCCS_V3=1` (off by default)
 the claim has a layer for each instead: `fw` always carries the firmware hash,
-and `app` the application's bytes, or 32 zero bytes when it supplies none,
-which match no reference (`src/caps/alias_tmpl_v3.c`).
+and an image that links an application adds `app`: the application's bytes, or
+32 zero bytes when it supplies none, which match no reference
+(`src/caps/alias_tmpl_v3.c`). An image that links no application has no `app`
+layer.
 The layout is in
 [dice-attestation/api.md](../dice-attestation/api.md), and the host reads the
 bytes with `tfw.ApplicationEvidence(uccs)` after `tfw.AliasUCCS(der)`, or
-from `tfwctl -json <port> attest-cert <nonce>` as `app_evidence`.
+from `tfwctl -json <port> attest-cert <nonce>` as `app_evidence`. On a
+version 3 claims set with no `app` layer both fail with an `*EvidenceError`;
+without `-json`, `tfwctl` still prints the certificate, and `tfw.DeviceLayers`
+reads the layers there are.
 
 `tfw_app_command` is called only while the application runs, once for each
 `APP_CMD` request, with the request's `app_op` in `op`, the arguments after it
@@ -111,8 +116,11 @@ read them, that `tfw_reader_remaining(r) == 0`, and answers
 sub-op that actuates may ask `tfw_app_session_ok()`, which answers whether an
 authenticated session is open, and refuse with `TFW_ERR_AUTH_REQUIRED`
 without one. It is a read-only view: it gives the application no key and no
-way to open a session. On a tier with no auth session it answers true, as the
-firmware's own gate is permissive there.
+way to open a session. In an image that links no auth session it answers true,
+as the firmware's own gate is permissive there. The board and the tier decide
+that together (`TFW_FEATURE_AUTH_SESSION`): the ATmega328P's element image
+links none, and the ESP32-P4's `hmac-p256` image links one. `CAPS` reports it
+as feature bit 14.
 
 A host tells three refusals apart, with no new status code:
 
