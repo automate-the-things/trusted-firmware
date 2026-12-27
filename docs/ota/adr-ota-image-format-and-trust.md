@@ -265,7 +265,7 @@ it adds no command and no trailer version. It settles open question 5.
   key also means one element slot. On a hybrid board the image key is a pair, one
   classical and one post-quantum half, always used together. On a TF-M board its
   public half is part of the secure image, held by the update partition. The
-  soft tier's stored key is open question 4.
+  soft tier has no stored key of its own (open question 4).
 
 ### 4. What the boot chain verifies — ACCEPTED
 
@@ -1098,8 +1098,9 @@ reference value. A gap there is filed against go-xkms.
 3. **The ATtiny85.** Decided: with no boot section it can have neither secure boot nor a
    verified update, so it is the one board without OTA.
 4. **One key per board id for both the trailer and the manifest, or two?** Settled:
-   one (decision 3). Open: whether the soft tier gets a stored key to check the
-   manifest.
+   one (decision 3). The soft tier gets no stored key of its own: the ATmega2560's
+   soft row takes no update, and a Cortex-M board on `tfw-boot` checks the
+   manifest there, under the image key it already links.
 5. **Manifest carriage.** Settled: the signed
    envelope rides in the `OTA_DATA` stream after the image, in the padding
    before the trailer, a little-endian u16 length then the envelope, counted in
@@ -1145,7 +1146,6 @@ reference value. A gap there is filed against go-xkms.
   `tools/image-seal/`). The 2560 application's size with it is 28 802 B,
   3 772 B more than without ([engineering.md](engineering.md#the-manifest-check-on-the-atmega2560), "The manifest check on the ATmega2560"). What
   remains:
-  - the soft tier's manifest check, which needs a stored key to verify ES256;
   - go-xkms signing the emitted Sig_structure with the board id's key, and
     returning raw `r||s`.
 - The board id in the trailer: `tfw-boot` checks it (`tfw_boot_binding_permit`,

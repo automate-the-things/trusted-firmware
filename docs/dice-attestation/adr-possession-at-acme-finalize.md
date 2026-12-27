@@ -1,6 +1,6 @@
 # ADR: proving possession of the DeviceID key at ACME finalize
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, the device side (#6); go-xkms, the challenge and finalize side; go-trusted-platform, enrolment · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, the device side (#6); go-xkms, the challenge and finalize side; go-trusted-platform, enrolment · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Decision status: ACCEPTED, option (c), with Amendments 1 and 2.
@@ -75,8 +75,8 @@ challenge time is already proven.** Two things are missing:
 2. **Standard finalize.** go-xkms should accept the CSR as RFC 8555 §7.4 and RFC
    2986 describe it: a valid self-signature by the key to be certified, and the
    identifiers of the order.
-3. **Flash.** Each board has a size gate (`make size-check`, `TFW_FLASH_BUDGET`
-   in `boards/*/board_profile.h`):
+3. **Flash.** Each board has a size gate (`make size-check`, `FLASH_BUDGET`
+   in `boards/*/profile.mk`):
 
    | Board, element tier | Budget | Today | `ATTEST_CERT` |
    |---|---:|---|---|

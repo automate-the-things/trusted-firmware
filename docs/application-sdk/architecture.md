@@ -201,9 +201,11 @@ While an application runs, those 32 bytes are what its `tfw_app_evidence` hook
 writes, for example a hash of its configuration or of the state it is in.
 Where no application runs, or its hook returns anything but `TFW_OK`, they are
 the firmware hash `tfw-boot` measured. Layout version 3 has one hash-entry per
-layer instead: `fw` is always the firmware hash, and `app` the application's
-bytes, or 32 zero bytes when it supplies none, which match no reference
-(`src/caps/alias_tmpl_v3.c`). The claim is never absent: go-xkms's
+layer instead: `fw` is always the firmware hash, and `app`, present only in an
+image that links an application, is the application's bytes, or 32 zero bytes
+when it supplies none, which match no reference (`src/caps/alias_tmpl_v3.c`).
+With no `app` layer, `tfw.ApplicationEvidence` returns an `*EvidenceError`.
+The claim is never absent: go-xkms's
 possession template requires `{10, 256, 273}`, and refuses a claims set
 without 273. Because the width is fixed, the hook's bytes never change the
 certificate's shape. In the default claims layout, version 1, the claims set is

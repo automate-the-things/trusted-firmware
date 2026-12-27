@@ -128,8 +128,10 @@ region is the A/B primary slot, 64 KB at `0x00000`; the secondary slot follows
 at `0x10100` (`TFW_SWAP_PRIMARY_BASE`, `TFW_SWAP_SECONDARY_BASE`,
 `TFW_SWAP_SLOT_LEN`; `BOOT_AB := 1` in `profile.mk`). OTA stages through an
 external SPI NOR store (`OTA_STORE := spi_nor`; `TFW_OTA_STORE_*`), and the
-element and `auto` images carry the SUIT manifest reader (`OTA_MANIFEST := 1`;
-`mk/firmware.mk` leaves it out of the soft tier).
+element and `auto` images built with `OTA_STAGE=1` check the SUIT manifest
+before they install (`OTA_MANIFEST := 1`; `mk/firmware.mk` leaves the check out
+of the soft tier). `OTA_STAGE` follows `ETH` by default, so an `ETH=0` image has
+neither the stager nor the check.
 
 The rows that ship are `BOOT_SUPPORTED` in `mk/boot.mk`. The 2560 has four: the
 element tier three ways, plain, with OTA, and with the store, and the soft tier
