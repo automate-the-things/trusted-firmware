@@ -72,7 +72,7 @@ Implemented precisely, nothing designed in their place (handbook
 | Part | Standard | On file |
 |---|---|---|
 | The manifest | SUIT manifest, the subset in ADR decision 3 | `draft-ietf-suit-manifest-37.txt` (pinned -37) |
-| The manifest's algorithms | `suit-sha256-es256-ecdh-a128ctr`, authentication half | `draft-ietf-suit-mti-23.txt` (pinned -23) |
+| The manifest's algorithms | `suit-sha256-es256-ecdh-a128ctr`, authentication half; on a hybrid board also the HSS/LMS signature of `suit-sha256-hsslms-a256kw-a256ctr` (ADR decision 3, "Signature class per board") | `draft-ietf-suit-mti-23.txt` (pinned -23) |
 | The manifest's and the authorization's signature | `COSE_Sign1`, detached payload; ES256; SHA-256 identifier | `rfc9052.txt`, `rfc9053.txt`, `rfc9054.txt` |
 | The manifest's encoding | CBOR | `rfc8949.txt` |
 | The image measurement | SHA-256 | `NIST.FIPS.180-4.pdf` |
@@ -174,7 +174,7 @@ Over the commands on main (`src/core/commands.def`, [api.md](api.md)):
 | AVR, no boot section | ATtiny85 | none: no secure boot, no OTA (proposed exemption) | — | nobody | none |
 | AVR, 4 KB boot section | ATmega328P, ATmega32U4 | one internal slot; the staged image and a backup of the running one in an external SPI store | network and serial, in the application | the application gates; `tfw-boot` verifies, copies and evaluates | the element's monotonic counter |
 | AVR, 8 KB boot section | ATmega2560 | A/B by swap-move; network images staged in an external SPI store | network and serial in the application; serial in `tfw-boot` too | as above, plus the manifest in the application | as above |
-| Cortex-M33 under TF-M ([trust-model ADR](../cortex-m/adr-trust-model-vs-tf-m.md) (b1)) | STM32H5, nRF54L15, MCXN947, RP2350 | MCUboot's primary and secondary slots, written through PSA Firmware Update | the non-secure application | MCUboot (BL2) | MCUboot's per-image security counter |
+| Cortex-M33 under TF-M ([trust-model ADR](../cortex-m/adr-trust-model-vs-tf-m.md) (b1)) | STM32H5, nRF54L15, MCXN947, RP2350 | MCUboot's primary and secondary slots, written through PSA Firmware Update | the non-secure application, which forwards each command to our update partition | our update partition before the install; MCUboot (BL2) at every boot | MCUboot's per-image security counter |
 | Cortex-M, `tfw-boot` port | an M33 under option (a); an M7 without an SoC root of trust | A/B: a hardware bank swap where the part has one, swap-move otherwise | the application | `tfw-boot` port | a counter in OTP or secure flash, per port ADR |
 | Composed vendor boot | ESP32-P4 (ESP-IDF) | ESP-IDF's `ota_0`/`ota_1` and `otadata` | the application | ESP-IDF secure boot v2, plus our trailer v1 (`board_id` `0x80`) | layer 0's record in the `tfw_floor` partition, raised by layer 0 at a verified confirm ([below](#where-the-anti-rollback-floor-lives)); the application reads the eFuse secure version only on a partition table without `tfw_floor`, which the board's own table has |
 | Platform image | i.MX 95 M7 | pending #15 | pending #15 | AHAB and the ELE | pending #15: the AHAB fuse version is per container set |
@@ -208,7 +208,7 @@ rows in `mk/boot.mk` (`BOOT_SUPPORTED`) and ADR decision 7.
 | ATmega2560 | 256 KB, 8 KB boot | A/B by swap-move: 64 KB slots (`TFW_SWAP_SLOT_LEN`), primary at `0x00000`, secondary at `0x10100` (`TFW_SWAP_SECONDARY_BASE`), progress journalled at EEPROM `0x0E0`–`0x0E9` (`TFW_SWAP_RECORD_ADDR`) | runs on the `BOOT_OTA=1` and `BOOT_STORE=1` rows ([below](#atmega2560-ab-by-swap-move)) |
 | ATmega32U4 | 32 KB, 4 KB boot, 14 336 B budget | as the 328P | written, not run: the `PREV` restore is not on a `BOOT_SUPPORTED` row (it overflows its 4 096-byte boot section); the W5100 is named in the build (`ETH_CHIP ?= w5100`); the `ETH=1` stager does not fit the 14 336-byte budget ([engineering.md](engineering.md#the-32u4-measured)) |
 | ESP32-P4, esp32-qemu | 16 MB | ESP-IDF's `ota_0`/`ota_1`, `otadata` and app rollback, composed | runs (#48) |
-| Cortex-M33 under TF-M | per part | MCUboot's primary and secondary, written through PSA Firmware Update, composed | not started (ADR open question 9) |
+| Cortex-M33 under TF-M | per part | MCUboot's primary and secondary, written through PSA Firmware Update, composed | not started ([plan 1692](../plans/1692.md)) |
 | Cortex-M on tfw-boot (mps2-an505) | per part | A/B: the part's bank swap, swap-move otherwise; geometry is boot-HAL data | runs under QEMU (`sdk/go/cmd/tfwctl/ota_ab_qemu_test.go`, CI) |
 | Cortex-M on tfw-boot (mps2-an500) | per part | the store row and the A/B row (`BOOT_SUPPORTED`); no `BOOT_OTA=1` row | rows in `BOOT_SUPPORTED` |
 | STM32H573I-DK on tfw-boot | 2 MB | the base row only (`BOOT_SUPPORTED`): no store, no A/B, no OTA in boot | no OTA row |
@@ -990,6 +990,10 @@ the rest of the trial. Of the AVR boards only the 2560 (`BOOT_AB`) links
 - **The bootloader is the authority.** Nothing the application decided about an
   image survives into the boot decision except the slot states, and every image
   is evaluated again before it runs.
+- **Under TF-M the checks are the secure world's.** Our update partition holds the
+  image key and checks the authorization, the trailer and the manifest; it is the
+  only caller of TF-M's update service. MCUboot stays the root of trust and checks
+  its own signature and the security counter at every boot.
 - **The external store is outside the boundary.** The boot copies from it and
   then evaluates the internal copy; it never executes from it. A compromised
   application can corrupt `PREV`. On the 32U4 that leaves no runnable image, and
@@ -1055,13 +1059,14 @@ already decided are recorded in the ADR, "Still PROPOSED: open questions".
 2. Whether the soft tier gets a stored key to check the manifest
    ([engineering.md](engineering.md)). One key per board id signs both the
    trailer and the manifest.
-3. Whether `tfw.ParseImage` reads MCUboot's header (ADR open question 9).
-   Every Cortex-M33 board, the RP2350 included, takes TF-M with MCUboot, and
-   its application serves the OTA commands over PSA Firmware Update.
-4. Which releases advance a board's eFuse floor on the ESP32-P4. Decided in
-   part: none before the first v1 production release candidate, no fuse burn
-   on any board before it, and a fuse simulation tier first. Before it the
-   floor is the software record in `tfw_floor` ([api.md](api.md),
-   "ESP32"). Layer 0 and ESP-IDF's bootloader raise it, after a confirmed
-   trial only. Waits for the owner: whether every release after that candidate
-   advances it, or only one marked as closing a security hole.
+3. The Cortex-M33 path. Every board of the class, the RP2350 included, takes
+   TF-M with MCUboot. Decided (ADR open question 9): PSA FWU is the device side
+   of `device-ota`, checked in our update partition; `tfw.ParseImage` does not
+   read MCUboot's header.
+4. Which releases advance a board's eFuse floor on the ESP32-P4. Decided: only
+   a release marked as closing a security hole, through `ESP_SECURE_VERSION`
+   (ADR decision 5); none before the first v1 production release candidate, no
+   fuse burn on any board before it, and a fuse simulation tier first. The
+   floor every release raises is the software record in `tfw_floor`
+   ([api.md](api.md), "ESP32"). Layer 0 and ESP-IDF's bootloader raise it,
+   after a confirmed trial only.

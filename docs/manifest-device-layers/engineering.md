@@ -15,7 +15,7 @@ The layout is decided in [the claims-layout ADR](adr-claims-layout.md):
 version 3 of the claims set, below. Slices 1 to 4 are on main: an image built
 with `ALIAS_UCCS_V3=1` mints version 3, with `"fw"` and `"app"` as layers of
 their own and the root as oemid and hwmodel. Slice 5, the boot stage, and
-slice 6, the further layers, are left; each waits for its own decision. This
+slice 6, the secure side, are left. This
 page maps the row to the code and names what is left.
 
 ## What the evidence carries
@@ -112,8 +112,8 @@ test file.
 | 1 | S: the claims set carries the firmware's measurement | done | `src/caps/uccs.c`, `src/caps/uccs_v3.c` | `test/unit/test_uccs.c`, `test/unit/test_uccs_v3.c`; `sdk/go/appevidence_test.go: TestApplicationEvidenceWithoutTheClaim` |
 | 2 | S: the claims set carries the application's measurement | done | `src/core/app_runner.c`, `src/caps/uccs.c`, `src/caps/uccs_v3.c` | `sdk/go/appevidence_test.go: TestApplicationEvidenceWithTheClaim`, `TestApplicationEvidenceOnVersion3` |
 | 3 | S: the firmware and the application are separate layers, each with its own measurement, both present when an application runs | done under `ALIAS_UCCS_V3=1` | `src/caps/uccs_v3.c`, `src/caps/alias_tmpl_v3.c` | `test/unit/test_uccs_v3.c`, `test/unit/test_csr_v3.c`; `sdk/go/appevidence_test.go: TestDeviceLayersReadsTheVersion3Vectors`, `TestDeviceLayersReadsTheVersion3Certificates` |
-| 4 | S: the boot stage is a measured layer in the claims set | blocked: no boot hand-off carries a measurement of the stage; waits for a decision | — | — |
-| 5 | S: any further layer the board has (secure side, co-processor, TA) is a measured layer | names fixed and decoded (`"boot"`, `"s"`, `"m7"`, `"ta"`); no image emits one | `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestVersion3EveryLayerName` |
+| 4 | S: the boot stage is a measured layer in the claims set where something that ran before it took its hash; elsewhere the set leaves it out | open: no platform hands such a hash over, so no set names it; the rule's test is slice 5 | — | — |
+| 5 | S: on a board under TF-M the secure side is a measured layer, `"s"`; the i.MX 95 M7 and an OP-TEE TA are reported by the platform that starts them | names fixed and decoded (`"boot"`, `"s"`, `"m7"`, `"ta"`); no image emits one | `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestVersion3EveryLayerName` |
 | 6 | S: the claims set names the type of the device's hardware root | version 3: oemid and hwmodel, which holds the board number and the crypto tier; the tier a verifier reports comes from the CoRIM endorsement | `src/caps/uccs_v3.c`, `src/caps/alias.c` (`tfw_alias_hwmodel`) | `test/unit/test_uccs_v3.c`, `test/unit/test_csr_v3.c` |
 | 7 | E: every claims-set length stays a constant pinned by a vector, versions 1 and 2 at or under 255 | done | `src/caps/uccs.h`, `src/caps/uccs_v2.h`, `src/caps/uccs_v3.h` | `test/unit/test_uccs.c`, `test/unit/test_uccs_v2.c`, `test/unit/test_uccs_v3.c` |
 | 8 | E: `sdk/go` decodes each layer and the root, and `ApplicationEvidence` still answers on every version | done | `sdk/go/appevidence.go`, `sdk/go/devicelayers.go` | `sdk/go/appevidence_test.go: TestDeviceLayersRefusesVersions1And2`, `TestApplicationEvidenceOnVersion3` |
@@ -159,24 +159,22 @@ silicon can measure.
   (MCUboot/TF-M, ESP-IDF, AHAB) owns it. The hand-off block
   (`include/tfw/boot.h`, version 4, written by tfw-boot and by the ESP32's
   layer 0) has one measurement, the application image's, which is already the
-  `"fw"` layer: a `"boot"` layer needs a new field and a decision on who may
-  measure the stage. This is slice 5: its files are the boot hand-off per
-  platform (tfw-boot on AVR, layer 0 on the ESP32), its first edit the
-  hand-off record the application reads, and its tests the board's boot unit
-  test and the simulator round that reads the claim.
-- **Further layers** (requirement 5): which tiers and boards carry which
-  layers, each set still a fixed length per image. This is slice 6: the
-  TrustZone secure side (`"s"`), the i.MX 95's M7 (`"m7"`) and the OP-TEE TA
-  (`"ta"`) as measured layers on the boards that have them, once it is decided
-  which board and tier carries which layer and what measures it. One pull
-  request per layer. Its first edit is the version-3 layer set in
-  `src/caps/uccs_v3.c`; its tests are a vector per new layer set in
-  `test/unit/test_uccs_v3.c` and the board's own test that the measurement is
-  the layer's.
+  `"fw"` layer. A `"boot"` layer is named only where something that ran before
+  the stage took its hash and handed it over; a stage never measures itself.
+  This is slice 5: the table of platforms on this page, and the test that no
+  layer set names `"boot"` without such a hand-over.
+- **Further layers** (requirement 5). This is slice 6: the TrustZone secure side
+  (`"s"`) on the boards under TF-M, from the boot record MCUboot hands to the
+  secure world, each set still a fixed length per image. The i.MX 95's M7
+  (`"m7"`) and the OP-TEE TA (`"ta"`) are reported by the platform that starts
+  them; the M7's own image is its `"fw"` layer. Its first edit is the version-3
+  layer set in `src/caps/uccs_v3.c`; its tests are a vector per new layer set in
+  `test/unit/test_uccs_v3.c` and the test on QEMU that the measurement is the
+  secure image's.
 - **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1`, ESP-IDF and `HSM=1`.
 
-Slices 5 and 6 each wait for the owner's decision, and slice 8 for the go-xkms
-release that takes `software-version`; none waits on another.
+Slice 5 waits for nothing, slice 6 for the boot record (plan 608, question 7) and
+slice 8 for the go-xkms release that takes `software-version`; none waits on another.
 The SPEC row becomes `shipped` only when requirements 1 to 6 all read done, in
 the pull request of whichever slice lands last. A decision that a layer is not
 in the row changes the SPEC row and the requirement first.

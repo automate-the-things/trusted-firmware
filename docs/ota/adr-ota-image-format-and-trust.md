@@ -114,7 +114,7 @@ How the facts are carried per arch class:
 - **AVR: trailer version 1 with the board id** (decision 2).
 - **Cortex-M33 under TF-M: MCUboot's format.** The header and TLVs, signed with
   `imgtool`: security counter TLV, image size, SHA-256 TLV, signature TLV, and
-  binding by key and image id. Pending the trust-model ADR (open question 9).
+  binding by key and image id.
 - **`tfw-boot` ports (an M33 under the trust-model ADR's option (a), an M7
   without an SoC root of trust): trailer version 1 with the board id**, at the
   end of the slot. The measurement covers the image from the slot base, so it is
@@ -151,7 +151,7 @@ There is no trailer version 2.
   image signed for a 328P fails verification on a 2560 even before the byte is
   read.
 
-### 3. The manifest — ACCEPTED (format and carriage), PROPOSED (key sharing)
+### 3. The manifest — ACCEPTED
 
 The device verifies a signed compact manifest
 beside the image, in the SUIT family, on every board with room; the 328P
@@ -188,9 +188,11 @@ it adds no command and no trailer version. It settles open question 5.
   draft-ietf-suit-mti, with no encryption and no key exchange, since image
   encryption is a non-goal ([architecture.md](architecture.md#what-this-deliberately-does-not-do)).
   - **Algorithms:** digest SHA-256 (COSE `-16`); signature ES256 (COSE `-7`,
-    ECDSA P-256) in a `COSE_Sign1` (tag 18).
+    ECDSA P-256) in a `COSE_Sign1` (tag 18), and on the boards the table
+    "Signature class per board" names hybrid a second `COSE_Sign1` with the
+    board's post-quantum algorithm.
   - **Envelope:** tag 107, with the authentication wrapper (the manifest's
-    digest and one `COSE_Sign1`) and the manifest.
+    digest and one `COSE_Sign1` for each algorithm) and the manifest.
   - **Manifest:** version 1; the sequence number (the security version); one
     component; the common shared sequence's override-parameters, carrying the
     vendor id, the class id (binding), the image digest and the image size.
@@ -206,9 +208,27 @@ it adds no command and no trailer version. It settles open question 5.
     image profile above and its reader are unchanged. The two class ids per
     board (ADR D2), `TFW_SUIT_POLICY_CLASS_ID` and `TFW_SUIT_SCRIPT_CLASS_ID`,
     sit in the board profiles beside `TFW_SUIT_CLASS_ID`.
-- **ES256 everywhere.** The ATECC608C verifies only P-256, and software Ed25519
-  fits no AVR boot section (decision 5). One algorithm keeps one key type per
-  board in go-xkms. EdDSA was weighed and rejected (see Rejected alternatives).
+- **Signature class per board.** A firmware signature is hybrid where our own
+  code checks it, and classical where the checker verifies nothing more; the
+  release record names the class of each signature of an image. The hybrid pair is
+  two authentication blocks over the one manifest digest
+  (draft-ietf-suit-manifest-37 §8.3): ES256, and the board's post-quantum
+  algorithm. A device on a hybrid board accepts a manifest only when both
+  verify. The post-quantum algorithm is a value of the board profile; its
+  default is HSS/LMS (COSE `-46`), the algorithm draft-ietf-suit-mti-23 §3.6
+  profiles. Trailer v1 carries one signature, ES256, and is classical. Until
+  go-xkms's row `pq-hash-based` signs with HSS/LMS, every image is signed
+  classically and its release record says so.
+
+| Board | Class | Checker |
+|---|---|---|
+| ATmega328P, ATmega32U4 | classical | the ATECC608C, which verifies P-256 only |
+| ATmega2560, element tier | classical | the ATECC608C; the application's manifest check is not the boot's authority (decision 4) |
+| ATmega2560, soft tier | classical | `tfw-boot`, in a boot section its base row fills |
+| Cortex-M33 under TF-M | hybrid in the manifest, checked by our update partition; MCUboot's own signature is classical | the update partition; MCUboot, whose signature types are RSA and ECDSA in TF-M |
+| ESP32-P4 | hybrid in the manifest, checked by layer 0; the ROM's secure boot signature is classical | layer 0; the boot ROM |
+| Cortex-M boards on `tfw-boot` | hybrid where the check fits the boot region (`make bootloader-check`), else classical | `tfw-boot` |
+| i.MX 95 M7 | hybrid in the manifest, checked by the install gate; the container's signature follows trusted-imx95's row `pq-ahab` | `src/core/ota_gate_imx95.c`; AHAB |
 - **Who verifies what:**
 
 | Board | Manifest | Trailer | Where |
@@ -218,7 +238,7 @@ it adds no command and no trailer version. It settles open question 5.
 | ATmega328P, ATmega32U4 | no: trailer-only by decision; `OTA_MANIFEST=1` is a build error on these parts (`mk/firmware.mk`) | yes | trailer in `tfw-boot`, every boot |
 | ATtiny85 | no | no | no secure boot (decision 6) |
 | ESP32-P4 | yes | yes, beside the vendor's signature | decision 11 |
-| Cortex-M33 under TF-M | proposed: in the non-secure application before PSA FWU install | MCUboot's TLVs | open question 9 |
+| Cortex-M33 under TF-M | yes: in our update partition in the secure world, before the PSA FWU install | yes, in the same place; MCUboot's TLVs at every boot | [plan 1692](../plans/1692.md) |
 | i.MX 95 M7 | yes | yes, and AHAB at boot | the install-time gate in the running image at `OTA_ACTIVATE` (`src/core/ota_gate_imx95.c`); the board has no `tfw-boot`, so nothing checks the trailer at boot (decision 12) |
 
 - **The bootloader is the authority over the image.** `tfw-boot` verifies
@@ -238,11 +258,14 @@ it adds no command and no trailer version. It settles open question 5.
   store. Carriage and Layout in the stream, above, replace it: the envelope
   sits inside the stream's padding before the trailer, with a u16 length
   first, and no command id is added (open question 5).
-- **PROPOSED — one key for both.** One P-256 key per board id signs the
+- **One key for both.** One image key per board id signs the
   trailer's span and the manifest's `Sig_structure`. The two to-be-signed formats
   cannot be confused: the trailer's begins with the magic `TFIM`, the
   `Sig_structure` with the CBOR array whose first member is `"Signature1"`. One
-  key also means one element slot. Open question 4.
+  key also means one element slot. On a hybrid board the image key is a pair, one
+  classical and one post-quantum half, always used together. On a TF-M board its
+  public half is part of the secure image, held by the update partition. The
+  soft tier's stored key is open question 4.
 
 ### 4. What the boot chain verifies — ACCEPTED
 
@@ -264,7 +287,9 @@ it adds no command and no trailer version. It settles open question 5.
 ### 5. Anti-rollback — ACCEPTED
 
 - **One counter, the security version.** The trailer's `image_version` is the
-  security version, and the manifest's sequence number equals it. The version
+  security version, and the manifest's sequence number equals it. The ESP32 has a
+  second number for its eFuse alone, the app description's `secure_version`
+  (below). The version
   for people is the application descriptor's major, minor and patch, which
   `APP_INFO` reports. Boot compares only the security version.
 - **The floor advances at confirm, on every board with an update path.** A trial
@@ -282,6 +307,14 @@ it adds no command and no trailer version. It settles open question 5.
   reset.
 - **`TFW_BOOT_FLOOR_MAX_STEP` (16) stays** on every counter that can be
   exhausted.
+- **The ESP32's eFuse floor rises only for a security release.** The build takes
+  `ESP_SECURE_VERSION`, stamps it as the app's `secure_version` and refuses a value
+  above `ESP_SEC_VER_MAX` (16) or above `ESP_IMAGE_VERSION`. A release raises it
+  only when it is marked as closing a security hole. The software floor in
+  `tfw_floor` follows `image_version` at every confirmed update. Layer 0 and the
+  application refuse an image whose `secure_version` is above its
+  `image_version`. No eFuse advances before the first v1 production release
+  candidate.
 - **The counter, per tier:**
 
 | Tier / part | Counter | Holds against |
@@ -749,7 +782,7 @@ The machine is drawn in
   [architecture.md](architecture.md#device-state-machine), "The confirm keeps
   the trial deadline".
 
-### 10. Keys, custody and the provisioning seam — ACCEPTED (custody, per-board keys), PROPOSED (one key for both formats)
+### 10. Keys, custody and the provisioning seam — ACCEPTED
 
 - **Custody.** The image key and the manifest signer are held in go-xkms and
   reached through go-quicbaas. They are hardware-backed, and the signatures are
@@ -780,7 +813,7 @@ The machine is drawn in
 
 | Class | Framework | Our code |
 |---|---|---|
-| Cortex-M33 (STM32H5, nRF54L15, MCXN947, RP2350) | TF-M with MCUboot as BL2 and PSA Firmware Update: slots, swap, test and confirm, security counters | the wire mapping of `0x68`–`0x6E` onto PSA FWU in the non-secure application, and the manifest gate; pending the trust-model ADR (open question 9) |
+| Cortex-M33 (STM32H5, nRF54L15, MCXN947, RP2350) | TF-M with MCUboot as BL2 and PSA Firmware Update: slots, swap, test and confirm, security counters | the wire mapping of `0x68`–`0x6E` onto PSA FWU and the authorization, trailer and manifest checks, in our update partition in the secure world; the non-secure application forwards the commands, and TF-M's own update service takes no non-secure call ([plan 1692](../plans/1692.md)) |
 | ESP32-P4 | ESP-IDF `esp_ota_*`, `otadata`, app rollback, secure boot v2's signature; the eFuse secure version on the esp32c3 QEMU machine only | the floor, layer 0's record in the `tfw_floor` partition; our trailer v1 (`board_id` `0x80`) beside the vendor's signature, checked by our code before `esp_ota_set_boot_partition`; the manifest gate; the wire mapping. The esp32 port's ADR (#16) states where the trailer sits in ESP-IDF's image |
 | i.MX 95 M7 | NXP AHAB and the EdgeLock Enclave, in trusted-imx95's container | the install-time gate at `OTA_ACTIVATE` (`src/core/ota_gate_imx95.c`): trailer v1 with board id `0x41`, the manifest gate, the trailer's signature (decision 12) |
 | AVR | none exists for a 4 KB boot section with an element | `tfw-boot` (decisions 2–9) |
@@ -1064,8 +1097,9 @@ reference value. A gap there is filed against go-xkms.
    ([architecture.md](architecture.md), "The selects").
 3. **The ATtiny85.** Decided: with no boot section it can have neither secure boot nor a
    verified update, so it is the one board without OTA.
-4. **One key per board id for both the trailer and the manifest.** Settled: one
-   (decision 3).
+4. **One key per board id for both the trailer and the manifest, or two?** Settled:
+   one (decision 3). Open: whether the soft tier gets a stored key to check the
+   manifest.
 5. **Manifest carriage.** Settled: the signed
    envelope rides in the `OTA_DATA` stream after the image, in the padding
    before the trailer, a little-endian u16 length then the envelope, counted in
@@ -1083,11 +1117,12 @@ reference value. A gap there is filed against go-xkms.
    a frame comes on another connection than the last (`tfw_link_new_conn`,
    `include/tfw/link.h`). `test/unit/test_ota_hold_link.c` and
    `TestE2EOTAAuthSessionEndsWithItsConnection` pin it.
-9. **The Cortex-M33 path.** Settled: TF-M and MCUboot on every Cortex-M33 board,
-   the RP2350 included, and the non-secure application serving `0x68`–`0x6F` over
-   PSA Firmware Update as the device side of `device-ota`. Open: whether
-   `tfw.ParseImage` also reads MCUboot's header, and which world checks our
-   trailer and manifest (plan 1692, questions 3 and 4).
+9. **The Cortex-M33 path.** Settled ([plan 1692](../plans/1692.md)):
+   - TF-M and MCUboot run on every Cortex-M33 board, the RP2350 included;
+   - `0x68`–`0x6F` over PSA Firmware Update are the device side of `device-ota`,
+     checked in our update partition;
+   - `tfw.ParseImage` does not read MCUboot's header; the device checks that the
+     trailer describes the image.
 10. **New EEPROM records.** Settled as built: the swap record
     at `0x0E0` and the `TRIAL`, `CONFIRMED` and `PENDING` values, all inside the
     bootloader-owned EEPROM that ends at `0x140`. The swap journal's two copies

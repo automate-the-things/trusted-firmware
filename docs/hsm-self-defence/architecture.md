@@ -241,7 +241,7 @@ What the i.MX 95 port adds to the table:
 | A1 | PHYs off: the network is cut | A PHY reset line or power domain, through the System Manager | **Open:** which line or domain holds the board's Ethernet PHYs off (question 10), and whether the M7's agent may drive it (question 7) |
 | A2 | Power domains off: the A55 stops | SCMI power-domain management or the System Manager's logical-machine stop, as an SCMI agent (Arm DEN0056; `imx-sm`) | **Open:** which protocol and which permission the System Manager configuration gives the M7 (question 7) |
 | A3 | Keys locked | The enclave | **Open; partly settled (question 4).** A key store is bound to the domain ID and messaging unit that created it (RM00284 Rev. 4.5 §3.22.1, p98), and go-xkms opens its key store from the A55. Deleting or managing keys needs a handle that only the key store's opener obtains (§3.2, p12; §3.2.6.7, p22); RM00284's only "lock" is key-group cache lockdown (§3.2.3.12, p17); and no call closes another caller's key store (§3.22.5.2, p100). So no documented call lets the M7's domain lock or close it. **Open:** whether a cross-domain open is refused outright, and what the shared key-store flag permits (§3.22.3.2, p99). Until it is answered, A3 is A2: with the A55 off, no session uses the keys |
-| A4 | Key zeroisation | The enclave's key or key-group deletion | **Settled for keys** (question 5): `hsm_delete_key` with its strict-operation flag, bit 7 (RM00284 Rev. 4.5 §3.2.6.1, p20; §3.2.3.1, p15). An update is durable only once the enclave acknowledges a strict operation, and anything else is lost at reset (§2.4.2, p4), so a wipe that is not committed by a strict operation could come back from NVM at the next boot. The wipe is defined as complete only once the strict operation is acknowledged. **Open:** how to request a key-group delete (§3.2.6.7, p22), and the format of the signed reprovisioning message that wipes a whole store (§3.22.5.3, p100) (question 5); and whether the M7 can reach the A55's key store at all (A3, question 4) |
+| A4 | Key zeroisation | The enclave's key or key-group deletion | **Settled for keys** (question 5): `hsm_delete_key` with its strict-operation flag, bit 7 (RM00284 Rev. 4.5 §3.2.6.1, p20; §3.2.3.1, p15). An update is durable only once the enclave acknowledges a strict operation, and anything else is lost at reset (§2.4.2, p4), so a wipe that is not committed by a strict operation could come back from NVM at the next boot. The wipe is defined as complete only once the strict operation is acknowledged. **Open:** how to request a key-group delete (§3.2.6.7, p22), and the format of the signed reprovisioning message that wipes a whole store (§3.22.5.3, p100) (question 5); and whether the M7 can reach the A55's key store at all (A3, question 4). Where it cannot, go-xkms deletes the keys at its next start on the M7's signed request (question 4) |
 | A5 | Shutdown | SCMI system power, through the System Manager | **Open:** permission for the M7's agent (question 7) |
 | A6 | Record | The M7 keeps what it saw and did, for go-trusted-platform to read after recovery | **Read: done** (engineering.md, slice 11b-1): `HSM_RECORD_READ` (`0x7C`), one entry per call, over a RAM store, the TCM behind `hsm_store.h`. **Durable store: open** (slice 11b-3): the M7 has no non-volatile store of its own (ref ADR open question 4; question 12). The durable store is to be option (c), the monotonic counter in the EdgeLock or ATECC608C, named in the ADR. The reader is option (b), xkms evidence through the trusted-firmware `xkms` adapter, on its own command id |
 
@@ -257,7 +257,7 @@ below. An action whose id the profile leaves zero returns
 | A1 PHYs off | The engine | The System Manager | `tfw_scmi_reset` or `tfw_scmi_power_state_set` on the PHY's domain (DEN0056E) |
 | A2 A55 off | The engine | The System Manager | `tfw_scmi_power_state_set` on the A55's domains; or the logical-machine stop (slice 7) |
 | A3 keys locked | The engine | The enclave, on go-xkms's key store | Open (question 4). Until a call exists, A3 is A2: with the A55 off no session uses the keys |
-| A4 keys wiped | The engine, under R3 only | The enclave, on go-xkms's key store | Deletion, then the strict operation; done only when it is acknowledged (RM00284 §2.4) |
+| A4 keys wiped | The engine, under R3 only | The enclave, on go-xkms's key store: at the M7's own request where the enclave admits it, else at go-xkms's next start on the M7's signed request | Deletion, then the strict operation; done only when it is acknowledged (RM00284 §2.4) |
 | A5 shutdown | The engine | The System Manager | SYSTEM_POWER_STATE_SET (DEN0056E, slice 6) |
 | A6 record | The engine | The M7 | TCM today, behind `hsm_store.h`; read back over the channel (11b-1, done); the durable store is open, option (c) (11b-3, O4) |
 
@@ -266,7 +266,10 @@ cannot perform one answers `TFW_ERR_UNSUPPORTED` and the engine carries on
 (`src/core/hsm_port.h`), as the i.MX 95 port does for every action whose id
 is zero in `board_profile.h`. It is latched: nothing
 but a reset ends it, and no later policy, selection or message lowers it
-(section 5, rule R6). A wipe is A4 then lockdown. The M7 never holds a
+(section 5, rule R6). A wipe is lockdown with A4 after A2: the A55 is off before a
+key is deleted, and no answer from the A55 is waited for. While a wipe is pending
+the M7 answers go-xkms's start with it, and go-xkms opens its key store only after
+the wipe is done; with no answer from the M7 it opens nothing. The M7 never holds a
 go-xkms key and never computes with one: it asks the enclave to delete or lock
 what go-xkms created (L2).
 
@@ -380,10 +383,10 @@ destruction. Question 15 is answered.
 
 | Seam | Other side | Its SPEC row | Ours | What crosses | Issue |
 |---|---|---|---|---|---|
-| Keys locked or wiped | go-xkms | `ele-cross-domain-lock` (the lock A3 and the wipe A4) and `hsm-self-defence` (the tenant's lockdown and signed unlock) | `hsm-self-defence` | For A3 the M7's authenticated lock request and its acknowledgement; for A4 what the owner's answer on the wipe seam gives (question 4) | go-xkms#1802, go-xkms#2655 |
+| Keys locked or wiped | go-xkms | `ele-cross-domain-lock` (go-xkms#1802) for the lock (A3) and the check at go-xkms's start, `hsm-self-defence` (go-xkms#2655) for the wipe (A4), the tenant's lockdown and the signed unlock | `hsm-self-defence` | The M7's signed lock and wipe request, go-xkms's question at its start and the M7's answer; which key store and key groups are deleted | go-xkms#1802, go-xkms#2655 |
 | The policy-set digest and floor in attestation evidence | go-xkms | — | `hsm-self-defence` | The policy-set digest and floor, as evidence for the verifier go-xkms names ("The report", section 3) | to file |
-| Policy and script delivery, device provisioning and attestation | go-trusted-platform | `hsm-device-lifecycle` | `hsm-self-defence` | The SUIT envelopes, the payload CDDL, the tenant key value, its rotation, reading the record A6 | to file |
-| Policy signing | go-xkms's signing service, reached by go-trusted-platform's control plane, off the device | its signing-service row (as `ota`'s seam) | `hsm-self-defence` | Signatures over the envelopes; no private key here | — |
+| Policy and script delivery, device provisioning and attestation | go-trusted-platform | `hsm-device-lifecycle` | `hsm-self-defence` | The SUIT envelopes, the tenant key value, its rotation, reading the record A6 | to file |
+| Policy format and signing | go-xkms, reached by go-trusted-platform's control plane, off the device | `hsm-self-defence` | `hsm-self-defence` | The payload CDDL, the tool that writes the envelopes, and the signatures over them; no private key here | — |
 | M7 logical machine, its SCMI agent, channel and ids, TCM, MU, TRDC isolation of the M7's TCM, SCMI permissions, the loader, the container with the M7 image and the tenant key | trusted-imx95 | its platform-image row (not read here) | `imx95` | The configuration questions 7–9 depend on | to file (imx95 Q19, Q21) |
 | System Manager | NXP `imx-sm` | — | `imx95`, `hsm-self-defence` | SCMI calls A1, A2, A5 | none: we consume their published interfaces |
 | EdgeLock enclave | NXP | — | `imx95`, `hsm-self-defence` | S3, A3, A4 (RM00284) | none: we consume their published interfaces |
@@ -431,9 +434,13 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
    (§3.22.3.2, p99); how the per-store session count (§3.22.2.3, p98) fits
    one service per store; whether a second opener is refused while the A55
    holds the service. IMX95SRM.
-   **Answered (#50 plan question 5):** not yet. A4 (key
-   deletion) answers "unsupported" until go-xkms defines the seam; on the
-   board A4 answers `TFW_ERR_UNSUPPORTED` and sends nothing.
+   **Answered (#50 plan question 5)** for what happens on a wipe: the M7 powers
+   the A55 off first; go-xkms deletes the keys at its next start, on the M7's
+   signed request, before it opens the key store. The board's A4 answers
+   `TFW_ERR_UNSUPPORTED` until slice 11 builds it. **Waits on the i.MX 95
+   Security Reference Manual:** whether the M7's domain may delete the keys
+   itself, in which case it does so with the A55 off, and where the pending
+   request is kept across a full power loss (question 12).
 5. **The deletion call, and the strict operation that makes a wipe durable.**
    **Answered for keys** (RM00284 Rev. 4.5): `hsm_delete_key` with flag bit 7,
    `HSM_OP_DEL_KEY_FLAGS_STRICT_OPERATION` (§3.2.6.1, p20; §3.2.3.1, p15).
@@ -445,10 +452,9 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
    flags selects it, and its strict flag has no description (§3.2 macro
    list, p8–9). Wiping a whole store needs a signed reprovisioning message
    (§3.22.1, p98; §3.22.5.3, p100) whose format RM00284 does not give.
-   **Answered (#50 plan question 5):** not yet. A4
-   answers "unsupported" until go-xkms defines the seam (store id, nonce, key
-   ids or groups); the key-group delete still waits on an NXP source for its
-   request.
+   **Answered (#50 plan question 5):** go-xkms makes the deletion on its own key
+   store at its next start (question 4); the key-group delete still waits on an
+   NXP source for its request.
 6. **How the M7 hears of an AHAB failure of a container loaded for the A55.**
    RM00284 Rev. 4.5 does not mention AHAB. The nearest mechanism is
    `hsm_get_event` (§3.30, p110–111): the enclave logs up to eight events
@@ -491,7 +497,8 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
     is unfit for the floor because it claims no roll-back protection (OTA
     ADR d12). With the owner: needs IMX95RM and IMX95SRM (#257).
 13. **The payload CDDL, and whether a script is a list of actions or code.**
-    go-trusted-platform's `hsm-device-lifecycle` row; the owner.
+    **Answered for the CDDL:** go-xkms's row `hsm-self-defence` owns it (ADR
+    question 1). **Open:** what a script may do.
 14. **In-band rotation of the tenant key.** go-trusted-platform's
     `hsm-device-lifecycle` row.
 15. **May an A55-reported signal corroborate a wipe?** **Answered:** no. The
@@ -525,10 +532,10 @@ are in the ADR; 13 and 14 here are its questions 1 and 5.
     for §2.4 (fuller in §2.4.2), §3.12, §3.13 and §3.22.1 (p98); §3.8 does
     not support the claim once cited for it, and question 12 does not rest
     on it.
-19. **The name of go-xkms's seam row for this one.** **Answered:**
-    `ele-cross-domain-lock` (go-xkms#1802) carries the lock (A3) and the wipe
-    (A4); `hsm-self-defence` (go-xkms#2655) carries the tenant's lockdown and
-    signed unlock. A4 answers "unsupported" until the wipe seam is decided.
+19. **The name of go-xkms's seam row for this one.** **Answered** (#50 plan
+    question 5): `ele-cross-domain-lock` (go-xkms#1802) for the lock and the
+    start check, and `hsm-self-defence` (go-xkms#2655) for the wipe, the
+    tenant's lockdown and the signed unlock.
 
 ### Questions of the i.MX 95 port
 
@@ -580,9 +587,9 @@ PROPOSED on `main`.
   device-security-event-evidence".
 - **O10.** The policy-format questions, ADR Q1–Q11, stand as written there.
 - **O11. The A4 store and the NDA documents.** Questions 4, 5 and 19:
-  answered (#50 plan question 5): not yet. A4 (key
-  deletion) answers "unsupported" until go-xkms defines the seam, so on
-  the board A4 answers `TFW_ERR_UNSUPPORTED` and sends nothing. The A6
+  answered (#50 plan question 5): the A55 off first, then go-xkms deletes the
+  keys at its next start on the M7's signed request; until slice 11 the board's
+  A4 answers `TFW_ERR_UNSUPPORTED` and sends nothing. The A6
   durable store's questions, `adr-a6-durable-store.md` Q1 to Q4, and the
   ids from IMX95RM and IMX95SRM (#257): answered (#50 plan questions 6 and 10): they wait on the NXP manuals (IMX95RM,
   IMX95SRM).
