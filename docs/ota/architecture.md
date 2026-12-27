@@ -1053,11 +1053,15 @@ the rest of the trial. Of the AVR boards only the 2560 (`BOOT_AB`) links
 Each is open in the docs named. This page only gathers them. The questions
 already decided are recorded in the ADR, "Still PROPOSED: open questions".
 
-1. How the 32U4's restore fits a 4 KB boot section (decided
+1. How the 328P and the 32U4 take an update: the store row of neither fits its
+   boot section ([plan 618](../plans/618.md): slice 2 measures, slice 5 decides). With it, how the 32U4's
+   restore fits a 4 KB boot section (decided
    for the 328P: option (a), no restore; [Limits and open items](#limits-and-open-items),
    "The store on the 4 KB parts").
-2. Whether the soft tier gets a stored key to check the manifest
-   ([engineering.md](engineering.md)). One key per board id signs both the
+2. Whether the soft tier gets a stored key to check the manifest. Decided: no
+   key of its own. The ATmega2560's soft row takes no update, and a Cortex-M
+   board on `tfw-boot` checks the manifest there, under the image key it already
+   links ([plan 1807](../plans/1807.md)). One key per board id signs both the
    trailer and the manifest.
 3. The Cortex-M33 path. Every board of the class, the RP2350 included, takes
    TF-M with MCUboot. Decided (ADR open question 9): PSA FWU is the device side

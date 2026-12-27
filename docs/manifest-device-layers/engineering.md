@@ -15,7 +15,7 @@ The layout is decided in [the claims-layout ADR](adr-claims-layout.md):
 version 3 of the claims set, below. An image built
 with `ALIAS_UCCS_V3=1` mints version 3, with `"fw"` and `"app"` as layers of
 their own and the root as oemid and hwmodel. No image names a boot stage,
-because no platform hands its hash over; slice 6, the secure side, is left. This
+because no platform hands its hash over; the secure side is left. This
 page maps the row to the code and names what is left.
 
 ## What the evidence carries
@@ -181,8 +181,8 @@ silicon can measure.
   v0.70.25-alpha it refuses the `software-version` (13) that version 3's CoSWID
   carries. RFC 9393 section 2.4 requires the item, so it stays and the
   profile's revision 2 takes it (go-xkms#2933). The rest of the set verifies
-  there. This is slice 8.
-- **Further layers** (requirement 5). This is slice 6: the TrustZone secure side
+  there. This is slice 3 of [plan 1555](../plans/1555.md).
+- **Further layers** (requirement 5), slices 4 and 6: the TrustZone secure side
   (`"s"`) on the boards under TF-M, from the boot record MCUboot hands to the
   secure world, each set still a fixed length per image. The i.MX 95's M7
   (`"m7"`) and the OP-TEE TA (`"ta"`) are reported by the platform that starts
@@ -190,10 +190,14 @@ silicon can measure.
   layer set in `src/caps/uccs_v3.c`; its tests are a vector per new layer set in
   `test/unit/test_uccs_v3.c` and the test on QEMU that the measurement is the
   secure image's.
-- **Builds version 3 refuses**: `TZ=1`, `TFM_NS=1`, ESP-IDF and `HSM=1`.
+- **Builds version 3 refuses**: `HSM=1` (slice 5), ESP-IDF (slice 7) and
+  `TFM_NS=1` (slice 6). `TZ=1` stays refused: that image links no alias
+  certificate builder, so it has no claims set.
+- **A real image's round** (test strategy, requirements 1 to 3 and 8): slice 2.
 
-Slice 6 waits for the boot record (plan 608, question 7) and slice 8 for the
-go-xkms release that takes `software-version`; neither waits on the other.
+Slice 6 waits for the boot record, which slice 4 proves on QEMU (plan 608,
+question 7), and slice 3 for the go-xkms release that takes `software-version`;
+neither waits on the other.
 The SPEC row becomes `shipped` only when requirements 1 to 6 all read done, in
 the pull request of whichever slice lands last. A decision that a layer is not
 in the row changes the SPEC row and the requirement first.
