@@ -1,12 +1,12 @@
 # DICE attestation — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `dice-attestation` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## One wire transport
 
 This repo defines exactly one framing for the command protocol, used
-regardless of the physical link (UART or USB-CDC): `include/tfw/protocol.h`.
+regardless of the link (UART, USB-CDC or Ethernet): `include/tfw/protocol.h`.
 
 ```
 off  size  field
@@ -60,8 +60,8 @@ without knowing the device's tier out of band; it is not itself signed.
 `AlgID` also names the root that signed (#130). The
 `0x1_` values are the software DICE root's: `0x10` its HMAC identity, `0x11`
 its P-256 DeviceID, whose `Signature` is the same raw r‖s as `0x01`'s. `0x01`
-comes from every hardware tier (the element, the ESP32-P4's eFuse HMAC key,
-the MCXN947's ELS); `0x11` marks a software-tier signer
+comes from every hardware tier (an element, the ESP32-P4's eFuse HMAC key,
+the MCXN947's ELS, the i.MX 95's enclave); `0x11` marks a software-tier signer
 (`src/caps/attest.c`). On a `CRYPTO=auto` Mega 2560 an element that answers at init
 gives `0x01`, and with no element the soft root gives `0x11`. A verifier that
 does not know `0x11` reads it as unrecognised, never as `0x01`. Because `AlgID`
