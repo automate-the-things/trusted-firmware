@@ -105,6 +105,18 @@ static void dump(const uint8_t *p, unsigned n)
     printf("\n");
 }
 
+/* Stop the PWM an earlier payload left on a pin SPI needs. */
+static void pwm_off(uint8_t pin)
+{
+    const uint8_t off[2] = { pin, 0u };
+    tfw_reader_t  r;
+    tfw_writer_t  w;
+
+    tfw_reader_init(&r, off, (uint8_t)sizeof off);
+    tfw_writer_init(&w, NULL, 0u);
+    (void)tfw_dispatch(TFW_CMD_PWM_WRITE, &r, &w);
+}
+
 /* One request, in exactly-sized heap buffers, under the contract every call
  * must keep whatever the bytes were. */
 static tfw_status_t feed(uint8_t cmd, const uint8_t *payload, unsigned n)
@@ -124,6 +136,10 @@ static tfw_status_t feed(uint8_t cmd, const uint8_t *payload, unsigned n)
         tfw_reader_init(&r, timer_seed, (uint8_t)sizeof timer_seed);
         tfw_writer_init(&w, out, (uint8_t)TFW_MAX_PAYLOAD);
         TEST_ASSERT_EQUAL(TFW_OK, tfw_dispatch(TFW_CMD_TIMER_SET, &r, &w));
+    }
+    if (cmd == TFW_CMD_SPI_XFER || cmd == TFW_CMD_SPI_CONFIG) {
+        pwm_off(TFW_SPI_PIN_SS);
+        pwm_off(TFW_SPI_PIN_MOSI);
     }
     tfw_reader_init(&r, in, (uint8_t)n);
     tfw_writer_init(&w, out, (uint8_t)TFW_MAX_PAYLOAD);
@@ -257,12 +273,6 @@ static void mutate_known(uint8_t cmd)
     }
 }
 
-/* Run last: SPI holds its pins once a command has used it. */
-static int uses_spi(unsigned id)
-{
-    return id == TFW_CMD_SPI_XFER || id == TFW_CMD_SPI_CONFIG;
-}
-
 static void test_mutated_payloads_never_overrun_or_misreport(void)
 {
     uint8_t  buf[PAYLOAD_LIMIT];
@@ -277,9 +287,7 @@ static void test_mutated_payloads_never_overrun_or_misreport(void)
     for (id = 0u; id < 256u; id++) {
         if (tfw_dispatch_knows((uint8_t)id)) {
             known++;
-            if (!uses_spi(id)) {
-                mutate_known((uint8_t)id);
-            }
+            mutate_known((uint8_t)id);
         } else {
             feed((uint8_t)id, buf, 0u);
             for (k = 0u; k < UNKNOWN_PER_ID; k++) {
@@ -287,11 +295,6 @@ static void test_mutated_payloads_never_overrun_or_misreport(void)
                 random_fill(buf, n);
                 TEST_ASSERT_EQUAL(TFW_ERR_UNKNOWN_CMD, feed((uint8_t)id, buf, n));
             }
-        }
-    }
-    for (id = 0u; id < 256u; id++) {
-        if (uses_spi(id) && tfw_dispatch_knows((uint8_t)id)) {
-            mutate_known((uint8_t)id);
         }
     }
 

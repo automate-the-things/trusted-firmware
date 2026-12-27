@@ -555,11 +555,12 @@ static void test_timer_pwm_tone_and_onewire_on_an_spi_pin_are_reserved(void)
 
         TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, hold(SPI_PINS[i]));
         TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, pwm(SPI_PINS[i], 128u));
-        TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, tone(SPI_PINS[i]));
         TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, run(TFW_CMD_ONEWIRE_RESET, ow, 1u));
         TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, run(TFW_CMD_ONEWIRE_WRITE, ow, 2u));
         TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, run(TFW_CMD_ONEWIRE_READ, ow, 2u));
     }
+    /* A tone has one pin, MOSI on this board. */
+    TEST_ASSERT_EQUAL(TFW_ERR_RESERVED_PIN, tone(TFW_TONE_PIN));
 }
 
 static void test_spi_xfer_keeps_ss_as_chip_select_and_refuses_mosi_and_sck(void)
