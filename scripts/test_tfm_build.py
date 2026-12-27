@@ -8,7 +8,9 @@ Initial Attestation service, then checks the secure image's symbols. Each run
 here gives it a PATH whose git, cmake, arm-none-eabi-gcc and arm-none-eabi-nm
 are stubs, as scripts/test_tfm_measure.py does: git reports the HEAD the case
 chose, cmake logs its calls, and arm-none-eabi-nm prints the symbols the case
-wrote. No network, no TF-M, no CMake, no Arm toolchain.
+wrote. The build tree holds the api_ns export scripts/test_tfm_fwu_facts.py
+writes, which the script hands to the real scripts/tfm-fwu-facts.sh. No
+network, no TF-M, no CMake, no Arm toolchain.
 """
 
 import json
@@ -18,6 +20,8 @@ import stat
 import subprocess
 import tempfile
 import unittest
+
+from test_tfm_fwu_facts import SPE_CONFIG, write_export
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -78,9 +82,9 @@ def write(path, body, mode=0o644):
 
 class TfmBuildTest(unittest.TestCase):
     def run_script(self, args=None, head=TFM_COMMIT, symbols=GOOD_SYMBOLS, cwd=None,
-                   work_rel="work", dev=False, platform=PLATFORM):
+                   work_rel="work", dev=False, platform=PLATFORM, spe_config=SPE_CONFIG):
         """Runs the script with PLATFORM and the case's work directory
-        (after --dev-inputs when dev)."""
+        (after --dev-inputs when dev), whose build exported spe_config."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = os.path.realpath(tmp.name)
@@ -92,6 +96,7 @@ class TfmBuildTest(unittest.TestCase):
         write(os.path.join(work, "venv", "bin", "pip"), OK, exe)
         write(os.path.join(work, "build", "bin", "bl2.axf"), "")
         write(os.path.join(work, "build", "bin", "tfm_s.axf"), "")
+        write_export(work, spe_config=spe_config)
         write(os.path.join(stub, "bin", "git"), GIT, exe)
         write(os.path.join(stub, "bin", "cmake"), CMAKE, exe)
         write(os.path.join(stub, "bin", "arm-none-eabi-gcc"), OK, exe)
@@ -146,6 +151,40 @@ class TfmBuildTest(unittest.TestCase):
                 self.assertIn(flag + config, self.configure(cmake_calls))
         with open(config, encoding="utf-8") as f:
             self.assertRegex(f.read(), r"(?m)^#define PSA_WANT_ALG_DETERMINISTIC_ECDSA 1$")
+
+    def test_runs_the_fwu_facts_for_a_platform_that_asks_for_firmware_update(self):
+        off = SPE_CONFIG.replace(" ON)", " OFF)")
+        for platform in (PLATFORM, "arm/mps2/an521"):
+            with self.subTest(platform=platform):
+                proc, _, _, _ = self.run_script(platform=platform)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("firmware update: partition on, SWAP_USING_SCRATCH", proc.stdout)
+                proc, _, _, _ = self.run_script(platform=platform, spe_config=off)
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn("TFM_PARTITION_FIRMWARE_UPDATE is OFF", proc.stderr)
+                self.assertIn("the %s build cannot carry the update path" % platform, proc.stderr)
+                self.assertEqual(proc.stdout, "")
+        # A platform the script does not name builds without the facts.
+        proc, _, _, _ = self.run_script(platform="arm/mps3/an524", spe_config=None)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertNotIn("firmware update", proc.stdout)
+
+    def test_only_the_an521_is_given_the_firmware_update_arguments(self):
+        # stm/stm32h573i_dk's own configuration turns the partition on.
+        wanted = ["-DPLATFORM_HAS_FIRMWARE_UPDATE_SUPPORT=ON",
+                  "-DTFM_PARTITION_FIRMWARE_UPDATE=ON",
+                  "-DTFM_FWU_BOOTLOADER_LIB=mcuboot",
+                  "-DTFM_CONFIG_FWU_MAX_WRITE_SIZE=1024",
+                  "-DTFM_CONFIG_FWU_MAX_MANIFEST_SIZE=0",
+                  "-DMCUBOOT_DATA_SHARING=ON",
+                  "-DMCUBOOT_UPGRADE_STRATEGY=SWAP_USING_SCRATCH"]
+        for platform, extra in (("arm/mps2/an521", wanted), (PLATFORM, []),
+                                ("arm/mps3/an524", [])):
+            with self.subTest(platform=platform):
+                _, _, cmake_calls, _ = self.run_script(platform=platform)
+                got = [a for a in self.configure(cmake_calls)
+                       if re.search(r"FWU|FIRMWARE_UPDATE|MCUBOOT", a)]
+                self.assertEqual(got, extra)
 
     def test_the_extra_paths_are_the_partition_in_the_tree(self):
         for name in ("manifest_list.yaml", "tfw_dice.yaml", "CMakeLists.txt"):

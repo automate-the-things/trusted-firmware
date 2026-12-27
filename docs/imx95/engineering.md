@@ -1,6 +1,6 @@
 # i.MX 95 Cortex-M7 board: the engineering of row `imx95`
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Design status: PROPOSED. Issue: #49. SPEC row: `imx95` (in progress).
@@ -177,7 +177,7 @@ SCMI to the System Manager, as the SM reports it to Linux: SCMI v2.1 over
 the mailbox transport, vendor `NXP:IMX`, firmware 0x380, messages up to
 104 bytes; NXP protocols 0x80 LMM 1.1 (3 logical machines), 0x81 BBM 1.0,
 0x82 CPU 1.0, 0x84 MISC 1.1; SM build 896. This is the A55's channel; the
-M7's channel to the SM is the next board step.
+M7's own (section 9.6) has not run on the board.
 
 ### 9.5 What the board does not do yet
 
@@ -227,9 +227,9 @@ every PWM call answers `TFW_ERR_UNSUPPORTED`, touching no register; the TPM's
 header and the TPM's STATUS and CONF offsets are TO CONFIRM. Even with the TPM
 known, PWM stays unsupported until a stopped channel can hand its pad back to
 RGPIO: `src/caps/pwm.c`'s duty 0 promises that a later `DIGITAL_WRITE` drives
-the pin, and the pad's mux is the System Manager's, which the M7 cannot yet
-ask (the pad handoff through the System Manager is not built; `hal_pwm.c`
-stops the build if `TFW_IMX95_PWM_PAD_HANDOFF` is set). Until then `TFW_IMX95_PWM_PAD_HANDOFF` is
+the pin, and the pad's mux is the System Manager's. The M7 asks it for the
+console's pads alone (section 9.6): the PWM pad's handoff is not built, and
+`hal_pwm.c` stops the build if `TFW_IMX95_PWM_PAD_HANDOFF` is set. Until then `TFW_IMX95_PWM_PAD_HANDOFF` is
 0, no pin offers a channel and `hal_pwm.c` refuses every call;
 `test_imx95_tpm_base` checks that `PWM_WRITE(128)`, `PWM_WRITE(0)` then
 `DIGITAL_WRITE` leave the pad on RGPIO at a stand-in TPM base.
@@ -251,13 +251,18 @@ board's zero base, where no register may be touched.
 
 The board has no tfw-boot row. Its EdgeLock enclave tier (`CRYPTO=ele`) is
 built, not run. The port has the enclave's message layer (section 9.7) and the
-session, key-store and device-attestation calls over it
-(`tfw_ele_session_open`, `tfw_ele_key_store_open`, `tfw_ele_dev_attest` in
-`ele_mu.h`). The enclave provider (`src/crypto/ele/provider.c`) calls the first two: the board's
-`ele` row links it, built and not run, and so does the host test
-`test_ele_crypto_provider`. `hsm_port.c` and
-`hsm_intake.c` call them in the `soft:HSM=1` row, where every id is zero, so
-every action answers unsupported.
+calls over it, all in `ele_mu.h`:
+
+- The enclave provider (`src/crypto/ele/provider.c`) uses the session, the key
+  store, key management, key generation, signing, verifying, the public key's
+  export and `tfw_ele_get_random`. The board's `ele` row links it, and so does
+  the host test `test_ele_crypto_provider`. The MU base is zero, so its init
+  answers `TFW_ERR_UNSUPPORTED` and sends nothing.
+- `hsm_port.c` and `hsm_intake.c`, linked in the `soft:HSM=1` row, use the
+  session, the key store, key management, `tfw_ele_key_delete`,
+  `tfw_ele_get_event`, `tfw_ele_dev_attest` and `tfw_ele_get_info`
+  ([`../hsm-self-defence/engineering.md`](../hsm-self-defence/engineering.md)).
+  With the MU base and the ids at zero, every action answers unsupported.
 
 ### 9.6 The SCMI client
 
@@ -269,8 +274,9 @@ SCMI ([`../reference/README.md`](../reference/README.md)).
   - It encodes the Base protocol's PROTOCOL_VERSION and PROTOCOL_ATTRIBUTES,
     the Clock protocol's CLOCK_CONFIG_SET and CLOCK_RATE_GET, the Power domain
     protocol's POWER_STATE_SET, the Reset domain protocol's RESET, the
-    System power protocol's SYSTEM_POWER_STATE_SET and the Pin control
-    protocol's PINCTRL_SETTINGS_CONFIGURE.
+    System power protocol's SYSTEM_POWER_STATE_SET, the Pin control
+    protocol's PINCTRL_SETTINGS_CONFIGURE, and LMM_SHUTDOWN of imx-sm's
+    Logical Machine Management protocol.
   - It refuses a reply whose header is not the command's.
   - It returns the status code as the specification numbers it.
   - CLOCK_CONFIG_SET carries `extended_config_val` only from Clock
@@ -291,6 +297,10 @@ SCMI ([`../reference/README.md`](../reference/README.md)).
   layout with an MU general-purpose interrupt as the doorbell.
   - It polls, reading the channel status at most `TFW_IMX95_SCMI_POLLS`
     (100000) times before and after the send.
+  - It rings the doorbell only once the System Manager has taken the earlier
+    request.
+  - It writes and checks the area's CRC-32 when the channel asks for one, as
+    the board's does (`TFW_IMX95_SCMI_CRC`).
   - It never asks for the completion interrupt, and nothing sleeps.
   - It refuses a message, sent or received, that is longer than the area
     or the buffer.
@@ -314,8 +324,9 @@ SCMI ([`../reference/README.md`](../reference/README.md)).
 
 The first piece of section 7's slice 5: the M7's half of the EdgeLock
 Enclave's messaging, and one command. It lives beside the SCMI transport in
-`src/hal/cortex-m/imx95/ele_mu.c`, because it is the MU's; the provider in
-`src/crypto/ele/` calls it.
+`src/hal/cortex-m/imx95/ele_mu.c`, because it is the MU's. The provider in
+`src/crypto/ele/` calls it, and so do `hsm_port.c` and `hsm_intake.c`
+(section 9.5).
 
 - **What RM00284 confirmed.** Nothing on the wire. RM00284 Rev. 4.5 is the
   library's API: it names no header, status word, command id or MU
@@ -350,8 +361,12 @@ Enclave's messaging, and one command. It lives beside the SCMI transport in
   - It polls each status register at most 100000 times per word, and
     nothing sleeps.
   - It refuses the response with its own result for each of: a wrong
-    version, a wrong tag, another command, a wrong size (before the rest is
-    read) and a status other than success.
+    version, a wrong tag, another command, a wrong size and a status other
+    than success.
+  - After a header it refuses, it reads and drops the rest of that response,
+    so that the next call does not take it for its own answer. It drops at
+    most fourteen words in all, and stops at the first word that does not
+    come within the poll bound.
   - It also refuses an MU with no transmit or receive register and a
     request longer than fourteen words (`TFW_ELE_MSG_WORDS`).
   - `tfw_ele_get_info_parse` reads the identity, lifecycle, firmware hash
@@ -390,8 +405,12 @@ section 9.7's message layer, the step before the key store.
 - **What was built.** `tfw_ele_session_open` returns the handle to its
   caller, which keeps it; the HAL holds no session state.
   `tfw_ele_session_close` sends that handle back.
-  - Every refusal is `tfw_ele_call`'s, and a refused open leaves the
+  - Every other refusal is `tfw_ele_call`'s, and a refused open leaves the
     caller's handle as it was.
+  - Handle 0 is this client's "no handle". An open answered with success and
+    handle 0 is `TFW_ELE_E_SESSION` (10), and the caller's handle stays as it
+    was. Each open of sections 9.9 to 9.13 does the same with its own
+    service's result.
   - A close the enclave answers with failure is `TFW_ELE_E_HANDLE` (9), a
     result of its own beside the eight of section 9.7, with the status word
     for its rating.
@@ -760,9 +779,10 @@ links it in CI on Arm's toolchain; nothing runs on the board yet.
 | The boot: AHAB alone, the row's plan (`docs/plans/1440.md`, slice 8) | the layout done: no tfw-boot region, the application at the ITCM's base; the resource table kept (below) | `boards/frdm-imx95-m7/profile.mk` (no `BOOT_*`, `APP_BASE`), `board_profile.h` (`TFW_BOOT_REGION_SIZE` 0, `TFW_APP_REGION_BASE` 0), `scripts/board-check.py` (`mimx9596-m7`, no `boot_end`) | `scripts/test_provenance.py` (`ItcmSlotBoard`), `scripts/test_board_check.py` |
 | The SCMI client (slice 2 of section 7) | met (host, register model); called at start-up by `console_pins.c` for the console's clock and pads, on the channel `board_profile.h` names; not run on the board; no reset id is published (question 21) | `src/hal/cortex-m/imx95/scmi.c`, `scmi_mu.c`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_scmi.c` (each command's bytes, every status: `test_every_status_code_reads_back_as_numbered`, `test_a_wrong_message_or_type_is_refused`); `test/unit/test_imx95_scmi_mu.c` (`test_a_wrong_token_is_refused`, `test_a_wrong_protocol_is_refused`, `test_a_channel_left_busy_after_the_send_times_out`, `test_a_reply_longer_than_the_channel_is_refused`) |
 | Tier value 5 (slice 4) | done: `TFW_CRYPTO_SOC_ENCLAVE` is 5, extend-only, shared with row `mcxn947` | `include/tfw/types.h`, the Go mirror `CryptoSoCEnclave` in `sdk/go/` | `sdk/go/header_mirrors_test.go` (`TestCryptoTiersMatchTypesH`, its `TFW_CRYPTO_SOC_ENCLAVE` case); `test/unit/test_ele_crypto_provider.c`: `test_tier_is_soc_enclave` |
-| The enclave's message layer and GET_INFO (the first piece of slice 5, section 9.7) | met (host, register model); not called until question 3 is answered | `src/hal/cortex-m/imx95/ele_mu.c`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_ele_mu.c` (`test_get_info_is_four_words_through_tr0_to_tr3`, `test_a_wrong_tag_is_refused`, `test_a_wrong_version_is_refused`, `test_a_wrong_size_is_refused_unread`, `test_a_failure_status_is_refused_with_its_word`, `test_a_response_that_never_comes_times_out`, `test_the_information_buffer_parses`) |
+| The enclave's message layer and GET_INFO (the first piece of slice 5, section 9.7) | met (host, register model); the message layer carries every enclave call; GET_INFO itself is `hsm_port.c`'s, in the `soft:HSM=1` row, not sent while the MU base is zero (question 3) | `src/hal/cortex-m/imx95/ele_mu.c`; the model `test/model/imx95_model.c` | `test/unit/test_imx95_ele_mu.c` (`test_get_info_is_four_words_through_tr0_to_tr3`, `test_a_wrong_tag_is_refused`, `test_a_wrong_version_is_refused`, `test_a_wrong_size_is_refused_unread`, `test_a_refused_response_is_drained_for_the_next_call`, `test_a_drain_stops_at_the_longest_message`, `test_a_drain_ends_where_the_response_does`, `test_a_failure_status_is_refused_with_its_word`, `test_a_response_that_never_comes_times_out`, `test_the_information_buffer_parses`) |
 | The enclave session, open and close (the second piece of slice 5, section 9.8) | met (host, register model); called by the enclave provider, linked in the `ele` row and not run, and by `hsm_port.c` in the `soft:HSM=1` row, where every id is zero (question 3) | `src/hal/cortex-m/imx95/ele_mu.c` | `test/unit/test_imx95_ele_mu.c` (`test_a_good_open_returns_the_handle`, `test_a_good_close_sends_the_handle`, `test_the_handles_flow_session_to_key_store_and_back`, `test_a_refused_open_leaves_the_handle`, `test_a_close_the_enclave_refuses_is_a_handle_error`, `test_an_open_answered_short_is_refused_unread`, `test_a_close_answered_long_is_refused_unread`, `test_an_open_answered_as_a_close_is_refused`, `test_a_close_answered_as_an_open_is_refused`, `test_an_open_never_answered_times_out`, `test_a_close_never_answered_times_out`) |
 | The enclave key store, open and close (the third piece of slice 5, section 9.9) | met (host, register model); called by the enclave provider, linked in the `ele` row and not run, and by `hsm_port.c` in the `soft:HSM=1` row (questions 3 and 4) | `src/hal/cortex-m/imx95/ele_mu.c` | `test/unit/test_imx95_ele_mu.c` (`test_a_good_key_store_create_returns_the_handle`, `test_a_key_store_load_sends_no_flag`, `test_a_good_key_store_close_sends_the_handle`, `test_the_handles_flow_session_to_key_store_and_back`, `test_a_refused_key_store_open_leaves_the_handle`, `test_a_key_store_open_on_a_closed_session_is_a_session_error`, `test_a_key_store_open_with_no_session_is_not_sent`, `test_a_key_store_close_the_enclave_refuses_is_a_handle_error`, `test_a_key_store_open_answered_short_is_refused_unread`, `test_a_key_store_close_answered_long_is_refused_unread`, `test_a_key_store_open_answered_as_a_close_is_refused`, `test_a_key_store_close_answered_as_a_session_close_is_refused`, `test_a_key_store_open_never_answered_times_out`, `test_a_key_store_close_never_answered_times_out`) |
+| The enclave key management service, open and close (the fourth piece of slice 5, section 9.10) | met (host, register model); called by the enclave provider, linked in the `ele` row and not run, and by `hsm_port.c` in the `soft:HSM=1` row (questions 3 and 4) | `src/hal/cortex-m/imx95/ele_mu.c` | `test/unit/test_imx95_ele_mu.c` (`test_a_good_key_management_open_returns_the_handle`, `test_a_key_management_open_on_a_closed_store_is_a_key_store_error`, `test_a_key_management_open_with_no_store_is_not_sent`, `test_a_key_management_open_answered_with_handle_0_is_a_key_management_error`, `test_a_good_key_management_close_sends_the_handle`, `test_the_handles_flow_session_to_key_management_and_back`) |
 | One volatile NIST P-256 key generated (the fifth piece of slice 5, section 9.11) | met (host, register model); called by the enclave provider, linked in the `ele` row and not run (questions 3 and 4) | `src/hal/cortex-m/imx95/ele_mu.c` | `test/unit/test_imx95_ele_mu.c` (`test_a_good_key_generate_returns_the_id_and_the_public_key`, `test_a_refused_key_generate_leaves_the_id`, `test_a_key_generate_on_a_closed_service_is_a_key_management_error`, `test_a_key_generate_with_no_service_is_not_sent`, `test_a_key_generate_into_a_buffer_too_small_is_not_sent`, `test_a_key_type_other_than_p256_is_not_sent`, `test_a_persistent_key_is_not_sent`, `test_a_key_generate_answered_short_is_refused_unread`, `test_a_key_generate_answered_as_a_key_management_open_is_refused`, `test_a_key_generate_never_answered_times_out`, `test_the_handles_flow_session_to_a_generated_key_and_back`) |
 | The signature generation service and one ECDSA P-256 signature over a SHA-256 digest (the sixth piece of slice 5, section 9.12) | met (host, register model); called by the enclave provider, linked in the `ele` row and not run (questions 3 and 4) | `src/hal/cortex-m/imx95/ele_mu.c` | `test/unit/test_imx95_ele_mu.c` (`test_a_good_signature_open_returns_the_handle`, `test_a_signature_open_on_a_closed_store_is_a_key_store_error`, `test_a_good_signature_close_sends_the_handle`, `test_a_signature_close_on_a_closed_handle_is_a_handle_error`, `test_a_good_sign_returns_r_and_s_in_the_callers_buffer`, `test_a_refused_sign_is_a_status_error`, `test_a_sign_on_a_closed_service_is_a_signature_service_error`, `test_a_sign_with_no_service_is_not_sent`, `test_a_sign_with_a_key_type_other_than_nist_is_not_sent`, `test_a_sign_with_a_key_other_than_p256_is_not_sent`, `test_a_sign_into_a_buffer_too_small_is_not_sent`, `test_a_sign_with_another_scheme_is_not_sent`, `test_a_sign_answered_short_is_refused_unread`, `test_a_sign_answered_as_a_key_generate_is_refused`, `test_a_sign_never_answered_times_out`, `test_the_handles_flow_session_to_a_signature_and_back`) |
 | The public key's export and the signature verification service, one ECDSA P-256 verify over a SHA-256 digest (the seventh piece of slice 5, section 9.13) | met (host, register model); called by the enclave provider, linked in the `ele` row and not run (questions 3 and 4) | `src/hal/cortex-m/imx95/ele_mu.c` | `test/unit/test_imx95_ele_mu.c` (`test_a_good_export_returns_x_and_y_in_the_callers_buffer`, `test_a_refused_export_is_a_status_error`, `test_an_export_on_a_closed_store_is_a_key_store_error`, `test_an_export_with_no_store_is_not_sent`, `test_an_export_of_a_key_type_other_than_nist_is_not_sent`, `test_an_export_of_a_key_other_than_p256_is_not_sent`, `test_an_export_into_a_buffer_too_small_is_not_sent`, `test_an_export_answered_short_is_refused_unread`, `test_an_export_answered_as_a_key_generate_is_refused`, `test_an_export_never_answered_times_out`, `test_a_good_verification_open_returns_the_handle`, `test_a_verification_open_on_a_closed_session_is_a_session_error`, `test_a_verification_open_with_no_session_is_not_sent`, `test_a_good_verification_close_sends_the_handle`, `test_a_verification_close_on_a_closed_handle_is_a_handle_error`, `test_a_good_verify_passes`, `test_a_verify_that_fails_is_a_bad_signature_not_a_transport_error`, `test_a_verify_status_neither_passed_nor_failed_is_a_bad_signature`, `test_a_refused_verify_is_a_status_error`, `test_a_verify_on_a_closed_service_is_a_verification_service_error`, `test_a_verify_with_no_service_is_not_sent`, `test_a_verify_with_another_scheme_is_not_sent`, `test_a_verify_with_a_key_other_than_p256_is_not_sent`, `test_a_verify_with_a_short_key_is_not_sent`, `test_a_verify_with_a_short_signature_is_not_sent`, `test_a_verify_answered_short_is_refused_unread`, `test_a_verify_answered_as_a_sign_is_refused`, `test_a_verify_never_answered_times_out`, `test_a_generated_key_signs_exports_and_verifies`) |
@@ -825,8 +845,8 @@ on the M7, because QEMU has no i.MX 95 and no slice has reached the bench.
 4. **SoC facts on silicon.** Confirm WDOG5, the M7's interrupt lines, the
    clocks and the ITCM alias, correcting `soc_regs.h`, `board_profile.h` and
    `profile.mk` and their tests where they differ; proven by
-   `test/unit/test_imx95_hal.c` and the register model. Needs IMX95RM or a
-   read on the bench board (questions 1, 13, 17).
+   `test/unit/test_imx95_hal.c` and the register model. Needs the check
+   against IMX95RM, which is held, or a read on the bench board (questions 1, 13, 17).
 5. **The bench.** The image loaded into the M7 on the bench FRDM-IMX95-PRO and
    the protocol run end to end over the console, recorded in
    `docs/development/bench/frdm-imx95.md`; needs the board, slice 1 and

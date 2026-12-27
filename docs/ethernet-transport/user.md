@@ -1,6 +1,6 @@
 # Ethernet transport — user guide
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The ATmega2560's default image is the Ethernet node (`ETH=1`, `CRYPTO=auto`,
@@ -14,7 +14,10 @@ W5100). The ATmega328P builds Ethernet on the element tier with `ETH=1`.
 - The ATECC608C (MIKROE-6774 Click board) for the element tier: signed attestation, the alias
   certificate and enrolment. Without it, the Mega 2560 runs the software tier,
   which signs `ATTEST` evidence ES256 under a P-256 DeviceID derived from its
-  UDS. The Nano and Uno have no software tier: `CRYPTO=soft` and `CRYPTO=auto`
+  UDS. The Mega's default `CRYPTO=auto` image also issues the alias certificate
+  from that DeviceID and can enrol with it; a `CRYPTO=soft` image has no alias
+  certificate and cannot enrol. The Nano and Uno have no software tier:
+  `CRYPTO=soft` and `CRYPTO=auto`
   are refused on the 328P.
 - A serial connection for provisioning and for writing the network settings.
 

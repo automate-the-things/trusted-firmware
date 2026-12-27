@@ -1,6 +1,6 @@
 # Application SDK — architecture
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 ## Problem
@@ -55,11 +55,12 @@ or out of the object list, and preprocessor conditionals stay in the four places
 names.
 
 **Applications target boards with room.** The runner, the descriptor and the
-application's own code are flash the smallest tiers do not have: the
-ATmega328P and ATmega32U4 with the ATECC608A sit within a few hundred bytes of
-their budget without an application. An application build that does not fit
-one of those is expected, and the budgets are not raised for it. The
-ATmega2560 and the larger parts that follow it are what applications target.
+application's own code are flash the smallest images do not have: the
+ATmega32U4 with the ATECC608A sits within a hundred bytes of its budget
+without an application. An application build that does not fit there is
+expected, and the budget is not raised for it. A small application fits the
+ATmega328P ([engineering.md](engineering.md#exported-surface) has the sizes).
+The ATmega2560 and larger parts are what applications target.
 
 **A runner the firmware owns.** `src/core/app_runner.c` sits between the
 firmware and the hooks. It checks the descriptor before the first call,
@@ -199,7 +200,10 @@ hash-entry holds 32 bytes ([dice-attestation/api.md](../dice-attestation/api.md)
 While an application runs, those 32 bytes are what its `tfw_app_evidence` hook
 writes, for example a hash of its configuration or of the state it is in.
 Where no application runs, or its hook returns anything but `TFW_OK`, they are
-the firmware hash `tfw-boot` measured. The claim is never absent: go-xkms's
+the firmware hash `tfw-boot` measured. Layout version 3 has one hash-entry per
+layer instead: `fw` is always the firmware hash, and `app` the application's
+bytes, or 32 zero bytes when it supplies none, which match no reference
+(`src/caps/alias_tmpl_v3.c`). The claim is never absent: go-xkms's
 possession template requires `{10, 256, 273}`, and refuses a claims set
 without 273. Because the width is fixed, the hook's bytes never change the
 certificate's shape. In the default claims layout, version 1, the claims set is

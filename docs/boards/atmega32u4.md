@@ -1,6 +1,6 @@
 # ATmega32U4
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > What the board in `boards/atmega32u4/` does not carry, and why. The normative contract
 > is [`adding-a-board.md`](adding-a-board.md); the decisions themselves live in
@@ -40,6 +40,12 @@ challenge rejected for every other board, are in
 [`../dice-attestation/adr-possession-at-acme-finalize.md`](../dice-attestation/adr-possession-at-acme-finalize.md).
 The profile turns `ATTEST_CSR` off by name, not only through `ALIAS_CERT`, so
 the exclusion survives the certificate builder ever fitting.
+
+## Tone: none
+
+`TFW_FEATURE_TONE 0`: the tone driver runs on Timer2, and the 32U4 has no
+Timer2. The tone commands answer `TFW_ERR_UNKNOWN_CMD`, and `CAPS` reports tone
+absent.
 
 ## The Ethernet shield
 

@@ -191,7 +191,8 @@ Categories, by what raises them:
 
 | layer | statuses |
 |---|---|
-| framing/transport (below the dispatcher) | `TFW_ERR_CRC`, `TFW_ERR_FRAMING`, `TFW_ERR_TOO_LONG` |
+| framing/transport (below the dispatcher) | `TFW_ERR_CRC`; a bad LEN or an idle timeout sends no status |
+| length and structure (`OTA_END` short of its bytes, a reply past its buffer, a secure element's answer) | `TFW_ERR_FRAMING`, `TFW_ERR_TOO_LONG` |
 | dispatch (request never reached a capability) | `TFW_ERR_UNKNOWN_CMD`, `TFW_ERR_BAD_ARGC` |
 | capability argument validation | `TFW_ERR_BAD_PIN`, `TFW_ERR_UNSUPPORTED`, `TFW_ERR_BUSY`, `TFW_ERR_TIMEOUT`, `TFW_ERR_NACK`, `TFW_ERR_RANGE`, `TFW_ERR_NO_SLOT`, `TFW_ERR_RESERVED_PIN` |
 | trust | `TFW_ERR_CRYPTO`, `TFW_ERR_NOT_PROVISIONED`, `TFW_ERR_PROTECTED_REGION`, `TFW_ERR_AUTH_REQUIRED` |
@@ -227,7 +228,8 @@ All in `include/tfw/config.h`, resolved `-D` > board profile > default:
 | framer robustness | ten million random bytes under AddressSanitizer, asserting no overrun/allocation/hang | `make test-asan` |
 | Go codec robustness | `FuzzDecode`, `FuzzReplyParsers` in `sdk/go/fuzz_test.go` | `go test -fuzz=FuzzDecode -fuzztime=5m` |
 | cross-implementation agreement | Go SDK talks to `tfwsim` (real firmware, compiled for the host) over a pipe | `sdk-test`, driven by `make tfwsim` |
-| wire pinning | `testdata/vectors.h` vs `sdk/go/internal/vectors/vectors.go` -- CRC results and full encoded request frames for `I2C_CONFIG`/`SPI_CONFIG` | `make verify-vectors` |
+| wire pinning | `testdata/vectors.h` vs `sdk/go/internal/vectors/vectors.go` -- the CRC results, every whole request and response frame (`I2C_CONFIG`, `SPI_CONFIG`, `PING`, `EEPROM_WRITE`, and the OTA, HSM and `PROV_WRITE_PUBKEY` frames), the `SYS_INFO`, `CAPS` and `APP_INFO` replies, the `APP_CMD` requests, replies and statuses, the application evidence and the image trailer spans. The script does not compare the other vectors in those files | `make verify-vectors` |
+| wire numbers | every command id and status code in `include/tfw/protocol.h` and `include/tfw/status.h` against a literal table, `sdk/go/wire_literals_test.go`, so renumbering C and Go together fails | `make sdk-test` |
 | ADC and SPI against the emulated peripherals | `test/integration/simavr/harness.c` feeds `ADC_IRQ_OUT_TRIGGER`/`SPI_IRQ_OUTPUT` and bounds every exchange by cycle count, so a hang fails rather than blocks | `make integration-test` |
 | CRC correctness | published CRC-16/CCITT-FALSE check value plus order-sensitivity vectors | `sdk/go/crc_test.go`, `test/unit/test_frame.c` |
 | codec unit tests | request/response/event round trip, short-frame, bad-CRC, bad-format, resync | `sdk/go/codec_test.go` |

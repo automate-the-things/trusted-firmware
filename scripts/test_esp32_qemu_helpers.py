@@ -165,6 +165,19 @@ class TestEsp32QemuHelpers(unittest.TestCase):
             self.assertEqual(key[4][0], 8 * n + 1)
         self.assertEqual(w[76:], [0] * 8)
 
+    def test_the_fused_secure_version_counts_its_own_bits(self):
+        path = Path(self.tmp.name) / "efuse-sv.bin"
+        for word, want in ((0, 0), (1 << 14, 1), (0b11 << 14, 2), (0xffff << 14, 16),
+                           (0xffffffff & ~(0xffff << 14), 0)):
+            w = [0] * 84
+            w[4] = word
+            path.write_bytes(struct.pack("<84I", *w))
+            self.assertEqual(self.h.fused_secure_version(path), want, f"word 4 {word:#010x}")
+        w = [0xffffffff] * 84
+        w[4] = 0
+        path.write_bytes(struct.pack("<84I", *w))
+        self.assertEqual(self.h.fused_secure_version(path), 0, "the other words")
+
     # The provisioning image's operator key is the one the harness signs with.
     def test_the_operator_key_is_the_one_the_makefile_bakes(self):
         text = Path(REPO, "mk", "arch", "esp32-targets.mk").read_text()
@@ -238,7 +251,7 @@ class TestEsp32QemuParts(unittest.TestCase):
 
     def test_each_round_runs_in_one_ota_part(self):
         names = [n for n, _ in self.h.ROUNDS]
-        self.assertEqual(names, ["unauthorized", "rollback", "confirmed", "forged"])
+        self.assertEqual(names, ["unauthorized", "rollback", "confirmed", "unchanged", "forged"])
         self.assertEqual({p for _, p in self.h.ROUNDS}, set(self.h.OTA_PARTS) - {"ota"})
 
     def test_named_parts_run_alone(self):

@@ -1,6 +1,6 @@
 # mps2-an505 (Arm AN505 under QEMU)
 
-> **Status: REFERENCE** · Last verified: 2026-12-24
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > SPEC row `cortex-m`. A summary of what the board files in `boards/mps2-an505/` say, with each value cited to where the
 > build reads it. The normative contract is [`adding-a-board.md`](adding-a-board.md);

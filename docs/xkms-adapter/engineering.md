@@ -1,6 +1,6 @@
 # AVR Device Backend — Engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Feature: `xkms-adapter` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 Module: `github.com/jeremyhahn/trusted-firmware/xkms`, in `xkms/`. Package: `xkms/avr` · Import path
@@ -168,12 +168,13 @@ property of the part or the protocol.
   alias certificate); 16 is runtime freshness (the evidence frame). `AttestKey`
   refuses 16 before a frame is built, because a device handed the shorter one
   cannot tell it was truncated.
-- **One device, one conversation.** Every command is issued under the backend's
-  `wire` mutex, and `AttestKey` holds it across the whole of `AttestCert` —
+- **One device, one conversation.** Every command is issued under the `wire`
+  mutex, which every backend on one `*tfw.Device` shares, and `AttestKey` holds
+  it across the whole of `AttestCert` and the security-event record read —
   several `Do` calls that must stay contiguous, because the device regenerates
   its certificate pages for each nonce and keeps no copy. `tfw.Device` is
-  a strict request/response client with no locking of its own (its
-  documentation says so), and `types.KeyProvider` requires implementations to
+  a strict request/response client with no locking of its own, and
+  `types.KeyProvider` requires implementations to
   be thread-safe: two goroutines in `Do` at once consume each other's replies.
 - **`Config.RequestTimeout` reaches the device.** `NewBackend` applies it to the
   attached device with `tfw.WithTimeout` as well as to each call's
@@ -320,8 +321,9 @@ each other about something wrong.
 ## Requirements: device-security-event-evidence
 
 Checked against SPEC row `device-security-event-evidence`
-(`docs/SPEC.md`, status in progress; ROADMAP: #283, go-xkms #1765). The
-evidence goes through the xkms adapter, and the record has a wire command id
+(`docs/SPEC.md`; ROADMAP: #283, go-xkms #1765). Every slice of the row is built,
+and its evidence is at simulator and emulator level. The evidence goes through
+the xkms adapter, and the record has a wire command id
 of its own (`docs/hsm-self-defence/architecture.md` §8, O9). Paths are from the
 repository root; a test is `file: name`.
 
@@ -329,13 +331,13 @@ repository root; a test is `file: name`.
 |---|---|---|---|---|
 | 1 | The device keeps a security-event record (#50, A6): what the engine saw, decided and did | partial: the record runs over a RAM store that survives no reset; the durable store is row `hsm-self-defence`'s slice 11b-3 (`docs/hsm-self-defence/adr-a6-durable-store.md`) | `src/core/hsm_record.c`, `src/core/hsm_store.h`, `src/core/hsm_store_ram.c` | `test/unit/test_hsm_record.c: test_each_kind_reads_back_in_order`; `test/unit/test_hsm_record.c: test_a_full_record_keeps_the_first_and_counts_the_rest` |
 | 2 | The record's own command id reads it over the wire | done: `HSM_RECORD_READ` (`0x7C`), `TFW_FEATURE_HSM` images only | `include/tfw/protocol.h` (`TFW_CMD_HSM_RECORD_READ`), `src/core/hsm_cmd.c` (`tfw_hsm_cmd_record_read`), `sdk/go/hsm.go` (`HSMRecordRead`, `HSMRecordReadAll`) | `test/unit/test_hsm_cmd.c: test_one_entry_reads_back_with_every_field`; `test/unit/test_hsm_cmd.c: test_an_empty_record_reads_range`; `sdk/go/hsm_test.go: TestHSMRecordReadAllStopsAtTheEndOfTheRecord`; `sdk/go/hsm_record_tfwsim_test.go: TestSimHSMRecordKeepsAReportedSignalAndItsActionsAndNoWipe` |
-| 3 | Device-signed EAT evidence over the Verifier nonce | done (what the digest would ride in): the UCCS claims set with `eat_nonce` in the DeviceID-signed alias certificate and `ATTEST_CSR` | `src/caps/uccs.c` (`tfw_uccs_encode`), `src/caps/alias.c`, `src/caps/csr.c`; host check `xkms/avr/attestation.go` (`checkAliasCertificate`) | `test/unit/test_uccs.c: test_the_claims_set_is_the_bytes_the_vector_pins`; `test/unit/test_uccs.c: test_the_claim_keys_are_the_registered_ones`; `xkms/avr/attestation_test.go: TestAttestKeyRefusesAReplayedCertificate` |
+| 3 | Device-signed EAT evidence over the Verifier nonce | done (what the digest rides in): the UCCS claims set with `eat_nonce` in the DeviceID-signed alias certificate and `ATTEST_CSR` | `src/caps/uccs.c` (`tfw_uccs_encode`), `src/caps/alias.c`, `src/caps/csr.c`; host check `xkms/avr/attestation.go` (`checkAliasCertificate`) | `test/unit/test_uccs.c: test_the_claims_set_is_the_bytes_the_vector_pins`; `test/unit/test_uccs.c: test_the_claim_keys_are_the_registered_ones`; `xkms/avr/attestation_test.go: TestAttestKeyRefusesAReplayedCertificate` |
 | 4 | The record is bound as a Detached Submodule Digest inside that evidence | done, at simulator and emulator level: the version-2 alias template takes the digest at each `ATTEST_CERT` and the `ATTEST_CSR` carries the claims set that certificate carried (plan slices 2 to 4); the element simulator mints version 2 by default (`TFWSIM_ALIAS_TMPL ?= v2` in `mk/host.mk`; `make xkms-test-v1` keeps the version-1 leg); the `mps2-an505` soft image links the record and the alias builder (`ALIAS_CERT` in its profile), and its QEMU wire run compares the certificate's digest with the record read back (slice 8) | `src/core/hsm_digest.c`, `src/caps/uccs_v2.c` (`tfw_uccs_encode_v2`), `src/caps/alias_tmpl_v2.c`, `src/caps/alias.c` (`mint`), `src/caps/csr.c`, `sdk/go/appevidence.go` (`SecurityEventDigest`), `mk/firmware.mk` (`ALIAS_SRCS`), `boards/mps2-an505/profile.mk` | `test/unit/test_hsm_digest.c: test_the_detached_digest_is_sha256_of_the_claims_set`; `test/unit/test_uccs_v2.c: test_v2_submods_carries_the_dsd_verbatim`; `test/unit/test_alias_v2.c: test_each_mint_takes_the_digest_afresh`; `test/unit/test_alias_v2.c: test_a_page_read_does_not_retake_the_digest`; `test/unit/test_csr_v2.c: test_the_csr_carries_the_claims_the_certificate_carried`; `sdk/go/appevidence_test.go: TestSecurityEventDigestReturnsTheA6Entry`; `sdk/go/hsm_record_tfwsim_test.go: TestSimAliasCarriesTheRecordDigest`; `sdk/go/cmd/tfwctl/e2e_hsm_test.go: TestFirmwareAliasCarriesTheRecordDigest`, on QEMU through `test/integration/cortex-m/qemu_wire_test.sh` |
 | 5 | The xkms adapter's route for the new command id carries the digest | done (#1446): `AttestKey` takes the digest from the verified claims set (`tfw.SecurityEventDigest`), reads the record with `HSM_RECORD_READ` under the same wire lock, rebuilds the Claims-Set and its digest with go-xkms's `securityevent` and compares them in constant time; a mismatch is retaken once, then refused with `ErrSecurityEventMismatch`; a version-1 claims set sends no `0x7C` frame. Proved on recorded version-2 frames | `xkms/avr/record.go` (`Backend.readSecurityEventRecord`, `checkSecurityEventRecord`), `xkms/avr/attestation.go` (`Backend.AttestKey`), `xkms/avr/errors.go` (`ErrSecurityEventMismatch`) | `xkms/avr/record_test.go: TestAttestKeyRefusesARecordWhoseEntryChanged`; `xkms/avr/record_test.go: TestAttestKeyRefusesARecordWhoseDroppedCountChanged`; `xkms/avr/record_test.go: TestAttestKeyRetakesOnceWhenTheRecordMovedUnderTheRead`; `xkms/avr/record_test.go: TestAttestKeyReadsNoRecordFromAVersion1Device`; `xkms/avr/record_test.go: TestTheRecordReadHoldsTheWireWithTheCertificate` |
 | 6 | The record itself travels beside the envelope | done (#1446): `Attestation.SecurityEvents` returns the entries, `Count`, `Dropped`, the Claims-Set bytes and the digest beside the alias chain; nil for a version-1 device | `xkms/avr/record.go` (`SecurityEventRecord`), `xkms/avr/attestation.go` (`Attestation.SecurityEvents`) | `xkms/avr/record_test.go: TestAttestKeyReturnsTheRecordBesideTheChain`; `xkms/avr/record_test.go: TestAttestKeyAcceptsAnEmptyRecord`; `xkms/avr/record_test.go: TestAttestKeyReadsNoRecordFromAVersion1Device` |
 | 7 | The evidence format and its verification are go-xkms's (`device-security-event-evidence`, go-xkms #1765); this project neither restates nor designs them | holds: no format is defined here | none: a property of what this repository leaves out | none in this repository |
 
-### Remaining slices
+### Left to other rows
 
 1. **Hardware.** The record and its digest from a real board: needs the M7
    of row `imx95` running the engine (row `hsm-self-defence`, slice 3 on

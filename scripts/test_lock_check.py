@@ -65,7 +65,7 @@ class StandIn(unittest.TestCase):
 class LockCheck(StandIn):
 
     def test_the_operators_value_passes(self):
-        # docs/device-provisioning/user.md step 8 ("Lock bits, only now") writes 0x0C.
+        # docs/device-provisioning/user.md step 9 ("Lock bits, only now") writes 0x0C.
         r = self.lock_check("0x0c")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("the UDS is locked", r.stdout)
@@ -82,6 +82,7 @@ class LockCheck(StandIn):
         self.assertIn("REFUSED", r.stderr)
         for named in ("LB1 (bit 0)", "LB2 (bit 1)", "BLB11 (bit 4)", "BLB12 (bit 5)"):
             self.assertIn(named, r.stderr)
+        self.assertIn("docs/device-provisioning/user.md, step 9", r.stderr)
         self.assert_read_only()
 
     def test_the_factory_lock_byte_is_refused(self):

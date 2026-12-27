@@ -1,6 +1,6 @@
 # FRDM-IMX95-PRO, the i.MX 95's Cortex-M7
 
-> **Status: REFERENCE** · Last verified: 2026-12-23
+> **Status: REFERENCE** · Last verified: 2026-12-27
 >
 > SPEC rows `imx95`, `cortex-m`, `ota` and `hsm-self-defence`;
 > `boards/frdm-imx95-m7/` and `src/hal/cortex-m/imx95/`, built. An earlier M7
@@ -60,6 +60,28 @@ states it cites a source (the design, sections 9.4 and 9.4.1).
 | Crypto tier | `BOARD_TIERS := soft ele`: `CRYPTO=ele` links the EdgeLock Enclave provider (`src/crypto/ele/`, tier `TFW_CRYPTO_SOC_ENCLAVE`), built and not run; its init refuses while the MU base is zero (#1440) | `profile.mk`; the design, section 4 |
 | Writing the board | nothing is flashed: the image is loaded into TCM | `profile.mk` |
 
+## The enclave tier
+
+`CRYPTO=ele` links the same commands as the soft image. `ATTEST_CERT` and
+`ATTEST_CSR` are in neither (`board_profile.h`), nor are the operator session
+and the OTA commands (`profile.mk` names no `OTA_STORE`), and all of them answer
+`TFW_ERR_UNKNOWN_CMD`. `PROVISION=1` is refused: the
+enclave makes its key at each start, so there is nothing to provision
+(`ARCH_PROV_BACKEND_ele := none`).
+
+The messaging unit's base, `TFW_IMX95_ELE_MU_BASE`, is zero until question 3
+is answered. Until then `tfw_crypto_init` refuses and sends nothing, and:
+
+| | Answer while the enclave is not up |
+|---|---|
+| `CAPS` | crypto tier `TFW_CRYPTO_NONE`, no algorithm |
+| `ATTEST` | `TFW_ERR_CRYPTO`: the evidence cannot be signed |
+
+With the enclave up, the tier is `TFW_CRYPTO_SOC_ENCLAVE` and the one algorithm
+is ES256. The provider verifies no image signature (`tfw_crypto_verify_image`
+answers `TFW_ERR_UNSUPPORTED`), so the OTA gate would refuse every image on this
+tier (`src/crypto/ele/provider.c`, `src/core/ota_gate_imx95.c`).
+
 ## tfw-boot
 
 Not built for this board. The row's plan (`docs/plans/1440.md`, slice 8)
@@ -112,13 +134,13 @@ exists off the board. A row that is not this board's says why.
 | `esp32-p4` | in progress | not this board's | another board | — |
 | `imx95` | in progress | not run | board as data, SoC HAL, SCMI and the enclave provider built and host-tested (the design, section 10) | #49 |
 | `hsm-self-defence` | in progress | not run | the SUIT reader, payload reader and decision engine on the host (`make host-test`), and the wire commands `0x76` to `0x7A` and `0x7C` (`HSM_RECORD_READ`) in tfwsim-atecc608a (`make sdk-test`); the M7's port, `src/hal/cortex-m/imx95/hsm_port.c`, host-tested (`test/unit/test_imx95_hsm_port.c`) and linked only in the `soft:HSM=1` row (`profile.mk`, `HSM`) | #50 |
-| `device-security-event-evidence` | in progress | not this board's | carried by `xkms-adapter`, the AVR backend | — |
+| `device-security-event-evidence` | shipped | not this board's | carried by `xkms-adapter`, the AVR backend | — |
 | `manifest-device-layers` | in progress | not run | nothing board-specific built | — |
 | `application-sdk` | shipped | not run | applications are board-independent; nothing board-specific built | #49 |
-| `ota` | in progress | not run | AHAB plus our trailer v1 and SUIT gate checked by the running M7 at `OTA_ACTIVATE` (`BOARD_OTA_GATE_SRCS`, `src/core/ota_gate_imx95.c`), host-tested (`test/unit/test_imx95_ota_gate.c`) | #52 |
+| `ota` | in progress | not run | AHAB plus our trailer v1 and SUIT gate, for the running M7 to check at `OTA_ACTIVATE` (`BOARD_OTA_GATE_SRCS`, `src/core/ota_gate_imx95.c`), host-tested (`test/unit/test_imx95_ota_gate.c`); no image links it or an OTA command, since `profile.mk` names no `OTA_STORE` | #52 |
 | `device-onboarding` | in progress | not run | nothing board-specific; the board supplies DICE evidence through `dice-attestation` | — |
 | `public-surface-stability` | shipped | not this board's | repository-wide | — |
-| `docs-match-main` | planned | not this board's | repository-wide | — |
+| `docs-match-main` | shipped | not this board's | repository-wide | — |
 | `maintenance` | in progress | not this board's | repository-wide | — |
 | `sbom` | planned | not this board's | repository-wide | #1675 |
 

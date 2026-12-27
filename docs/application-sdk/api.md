@@ -1,11 +1,12 @@
 # Application SDK — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `application-sdk` · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The C interface between the firmware and an application, and the build
-contract. Nothing here is a wire change: the application interface adds no
-command, no status code and no frame.
+contract. An image with an application answers two more commands,
+[APP_INFO](#app_info) and [APP_CMD](#app_cmd); the interface adds no status
+code and no frame, and an image without one is unchanged on the wire.
 
 ## `include/tfw/app.h`
 
@@ -91,7 +92,11 @@ where a verifier matches them against the reference registered for this
 application. They are signed under the DeviceID with the rest of the claims
 set. When the hook returns anything but `TFW_OK`, or no application runs, the
 claim carries the firmware hash `tfw-boot` measured, never zeros. A partial
-write of a refused call is discarded. The layout is in
+write of a refused call is discarded. With `ALIAS_UCCS_V3=1` (off by default)
+the claim has a layer for each instead: `fw` always carries the firmware hash,
+and `app` the application's bytes, or 32 zero bytes when it supplies none,
+which match no reference (`src/caps/alias_tmpl_v3.c`).
+The layout is in
 [dice-attestation/api.md](../dice-attestation/api.md), and the host reads the
 bytes with `tfw.ApplicationEvidence(uccs)` after `tfw.AliasUCCS(der)`, or
 from `tfwctl -json <port> attest-cert <nonce>` as `app_evidence`.
@@ -180,7 +185,7 @@ application's include path.
 | `make firmware APP_DIR=<path> BOARD=<board> [CRYPTO=<tier>]` | `build/<board>/<tier>-app-<name>/trusted-firmware.hex` |
 | `make tfwsim APP_DIR=<path>` | `build/host/tfwsim-app-<name>` |
 | `make tfwsim CRYPTO=atecc608a APP_DIR=<path>` | `build/host/tfwsim-atecc608a-app-<name>` |
-| `make app-sdk-check` | builds and runs, from outside the tree, each release's snapshot of the example (`test/app/release-<tag>/`) and then the current example |
+| `make app-sdk-check` | builds and runs, from outside the tree, the last release's snapshot of the example (`test/app/release-<tag>/`) and then the current example |
 | `make app-firmware-check` | builds the example's firmware image for `BOARD` |
 | `make app-header-check` | compiles each `include/tfw/` header alone against every board, with an application's flags |
 

@@ -1,6 +1,6 @@
 # Bench board: NXP FRDM-IMX95-PRO (i.MX 95, row #428)
 
-> **Status: REFERENCE** · Last verified: 2026-12-24
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 SPEC row: `imx95`. The board is `boards/frdm-imx95-m7/`.
 

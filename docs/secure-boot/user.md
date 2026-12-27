@@ -1,6 +1,6 @@
 # tfw-boot — usage
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 `tfw-boot` is the bootloader that runs before your application on every reset.
@@ -172,8 +172,9 @@ payload and answers `PING`. Begin within 10 seconds: each accepted
 capped at 60 seconds and gets one attempt -- the first `OTA_END` that fails or
 does not verify ends it, and the device boots the image it had. Send full
 60-byte chunks (`TFW_MAX_PAYLOAD` less the 4-byte offset) and answer promptly.
-A board with no boot section (the ATtiny85), and a 2560 image built for the
-store, refuse mode 1 with `TFW_ERR_UNSUPPORTED`; a `BOOT_OTA=0` tfw-boot opens
+A board with no tfw-boot session (the ATtiny85, the ESP32 boards), and a
+two-slot image built for the store (`OTA_STAGE=1` with `BOOT_AB=1`, as on the
+2560), refuse mode 1 with `TFW_ERR_UNSUPPORTED`; a `BOOT_OTA=0` tfw-boot opens
 no session and boots the application again.
 
 1. `OTA_BEGIN` declares the whole image length, trailer included.
@@ -184,7 +185,8 @@ no session and boots the application again.
    the primary, checks it again, and reports the result as an unsolicited
    `EVENT`.
 4. Only a verified image runs, and it runs once on trial
-   ([../ota/user.md](../ota/user.md)). A refused image swaps back, and the
+   ([../ota/user.md](../ota/user.md)). An image refused in the secondary is
+   never swapped in, one refused in the primary swaps back, and either way the
    previous image is as it was. A trial that ends without a confirm rolls
    back to the previous image.
 

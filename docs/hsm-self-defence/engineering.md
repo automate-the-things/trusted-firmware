@@ -1,6 +1,6 @@
 # HSM self-defence: engineering
 
-> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `hsm-self-defence` (#50) · Last verified: 2026-12-23
+> **Status: NORMATIVE** · Scope: trusted-firmware, SPEC row `hsm-self-defence` (#50) · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 The implementation contract and the test plan. The slices "Slices" lists
@@ -37,7 +37,8 @@ tfwsim's (`tools/tfwsim/hsm_port.c`: act, measure, key), QEMU's
 (`src/hal/cortex-m/mps2/hsm_port.c`: all four), the i.MX 95's
 (`src/hal/cortex-m/imx95/hsm_port.c`: all four; the key is
 `TFW_IMX95_HSM_TENANT_PUB`, all zero) and
-the unit tests' (`test/unit/test_hsm_cmd.c`, `test/unit/test_hsm_loop.c`).
+the unit tests' (`test/unit/test_hsm_engine.c`, `test/unit/test_hsm_cmd.c`,
+`test/unit/test_hsm_loop.c`).
 
 ### On main from row imx95
 
@@ -47,10 +48,10 @@ run on the board:
 
 | On main | Where | What it gives this row |
 |---|---|---|
-| The board as data, id `0x41` (provisional) | `boards/frdm-imx95-m7/` | The profile the port's ids and class ids go in |
-| The SCMI client: Base PROTOCOL_VERSION, PROTOCOL_ATTRIBUTES; Clock CLOCK_CONFIG_SET, CLOCK_RATE_GET; Power domain POWER_STATE_SET; Reset domain RESET; imx-sm's Logical Machine Management LMM_SHUTDOWN | `src/hal/cortex-m/imx95/scmi.c`, `scmi.h` | A2 (power domains off) and, if a PHY sits behind a reset or power domain, A1. Not called until imx95 question 21 names the channel and ids |
+| The board as data, id `0x41` (confirmed) | `boards/frdm-imx95-m7/` | The profile the port's ids and class ids go in |
+| The SCMI client: Base PROTOCOL_VERSION, PROTOCOL_ATTRIBUTES; Clock CLOCK_CONFIG_SET, CLOCK_RATE_GET; Power domain POWER_STATE_SET; Reset domain RESET; System power SYSTEM_POWER_STATE_SET; Pin control PINCTRL_SETTINGS_CONFIGURE; imx-sm's Logical Machine Management LMM_SHUTDOWN | `src/hal/cortex-m/imx95/scmi.c`, `scmi.h` | A2 (the A55's logical machine or power domain off), A5 and, if a PHY sits behind a reset or power domain, A1. The channel is set in `board_profile.h`, and the console asks for its clock and pads over it (`console_pins.c`). A1, A2 and A5 send nothing while their ids are zero (imx95 question 21) |
 | The SCMI shared-memory transport over an MU | `src/hal/cortex-m/imx95/scmi_mu.c`, `scmi_mu.h` | The path to the System Manager for A1, A2, A5 |
-| The enclave's message layer: GET_INFO, session, key store, key management, KEY_GENERATE, signature generation, PUB_KEY_RECOVERY, signature verification | `src/hal/cortex-m/imx95/ele_mu.c`, `ele_mu.h` | The session and key-store handles A3 and A4 need; GET_INFO's lifecycle field for S3. Not called until imx95 questions 3 and 4 are answered |
+| The enclave's message layer: GET_INFO, session, key store, key management, KEY_GENERATE, signature generation, PUB_KEY_RECOVERY, signature verification, GET_RANDOM; and, on a layout the caller gives, key deletion, the event log and device attestation | `src/hal/cortex-m/imx95/ele_mu.c`, `ele_mu.h` | The session and key-store handles A3 and A4 need; A4's key deletion; S2's event log; the attestation and GET_INFO fields for S3. `hsm_port.c` and `hsm_intake.c` call it; while the enclave's MU base is zero they send nothing (imx95 questions 3 and 4) |
 | LPUART7, RGPIO, WDOG5 behind `hal.h`; the tick | `src/hal/cortex-m/imx95/hal_*.c`, `src/hal/cortex-m/hal_tick.c` | The channel's UART until the MU channel exists; the time base S6 and *W* count from |
 | The remoteproc resource table | `src/hal/cortex-m/imx95/rsc_table.c` | Nothing; it lets Linux load and start the M7 (architecture.md §8, O1). Only the default, development image links it; the `IMX_BOOT=1` image does not |
 
@@ -215,14 +216,17 @@ UART to the channel. `make integration-test-cortex-m` signs the sets of
 
 | Case | Expect |
 |---|---|
-| No set loaded, any switch | Lockdown |
-| A forged set, a replayed set | Refused; the default stays |
+| No set loaded, S5 by HSM_REPORT | Lockdown |
+| A forged set | Refused and counted; the default stays |
+| A replayed set, below the held set's floor | Refused and counted; the held set stays |
 | A valid set, then silence past the heartbeat period | Lockdown, no wipe |
-| A deterministic signal with a "compromised" verdict inside *W*, on a set that pairs them with wipe | Wipe, then lockdown |
-| The same signal with no verdict | The set's actions, no wipe |
-| Lockdown, then a laxer valid set | Still locked down |
+| S5 by HSM_REPORT with a "compromised" verdict inside *W*, on a set that pairs them with wipe | The rule's other actions, no wipe: a signal the A55 reports never starts one |
+| The same signal with no verdict | The rule's actions, no wipe |
 
-The wipe on QEMU is the mock's record; no enclave is emulated.
+No case wipes: QEMU does not model the board's switches, so a lapsed heartbeat
+is the only signal the M7 raises itself, and no enclave is emulated. The wipe,
+and a laxer set after lockdown, are proved on the host by
+`test/unit/test_hsm_engine.c`.
 
 ### 3. The board
 
@@ -269,7 +273,7 @@ Signals S1–S6 and actions A1–A6 are architecture.md §2 and §3.
 | 6 | Input S4, IMA violations (A55-reported) | **Met** on the channel: HSM_REPORT takes S4 | `src/core/hsm_cmd.c` | `test/unit/test_hsm_cmd.c`; `TestSimHSMReportTakesS4AndS5AndRefusesAnyOtherSignal` (`sdk/go/cmd/tfwctl/e2e_hsm_test.go`) |
 | 7 | Input S5, hotplug events | **Partial.** A55-reported S5 is met on the channel; the M7 pin (Q1 (a), Q11 (c)) is host only, its pad and interrupt open (board schematic) | `src/core/hsm_cmd.c`, `src/hal/cortex-m/imx95/hsm_intake.c` | `test_s5_pin_raises_the_hotplug_signal_once` (`test_imx95_hsm_intake.c`); `TestSimHSMReportTakesS4AndS5AndRefusesAnyOtherSignal` |
 | 8 | Input S6, loss of the A55 detector's heartbeat | **Met** (host, QEMU) | `src/core/hsm_engine.c`, `src/core/hsm_loop.c` | `test_row_heartbeat_loss_locks_down_and_never_wipes` (`test_hsm_engine.c`); `TestSimHSMHeartbeatAnswersTheEngineState`; the `hsm-*` cases of `make integration-test-cortex-m` |
-| 9 | Action through the System Manager: power domains (A2) | **Partial: host.** Power-domain off and LMM_SHUTDOWN are coded; the ids and channel are zero in `board_profile.h` (imx95 Q21, architecture Q7) | `src/hal/cortex-m/imx95/hsm_port.c`, `scmi.c`, `boards/frdm-imx95-m7/board_profile.h` | `test_a2_switches_the_a55_domain_off` (`test_imx95_hsm_port.c`); `test/unit/test_imx95_scmi.c`; through the engine on the board's image, `test_silence_sends_the_lockdown_frames_in_order` (`test_imx95_hsm_image_ids`) |
+| 9 | Action through the System Manager: power domains (A2) | **Partial: host.** Power-domain off and LMM_SHUTDOWN are coded; the channel is set and the ids are zero in `board_profile.h` (imx95 Q21, architecture Q7) | `src/hal/cortex-m/imx95/hsm_port.c`, `scmi.c`, `boards/frdm-imx95-m7/board_profile.h` | `test_a2_switches_the_a55_domain_off` (`test_imx95_hsm_port.c`); `test/unit/test_imx95_scmi.c`; through the engine on the board's image, `test_silence_sends_the_lockdown_frames_in_order` (`test_imx95_hsm_image_ids`) |
 | 10 | Action: PHYs (A1) | **Partial: host.** Reset then power-off; which domain holds the PHYs is open (architecture Q10, Q7) | `src/hal/cortex-m/imx95/hsm_port.c` | `test_a1_resets_then_powers_off_on_the_next_token` (`test_imx95_hsm_port.c`); first of the lockdown frames on the board's image, `test_silence_sends_the_lockdown_frames_in_order` (`test_imx95_hsm_image_ids`) |
 | 11 | Action through the enclave: key zeroisation (A4) | **Partial: host.** Per-key strict delete, done only on acknowledgement; key-group delete and whole-store wipe open (Q5); whether the M7 reaches go-xkms's store open (Q4). On the board A4 answers unsupported and sends nothing until #50 slice 11: the A55 off first, then go-xkms deletes the keys at its next start on the M7's signed request (#50 plan question 5); the driver stays host-tested with test ids. A3 (`TFW_HSM_ACT_KEYS_LOCK`) is the A55 powered off through A2's path (O5, #50 plan question 4's recommended answer, #50 slice 3): a policy naming A3 alone powers the A55 off, unsupported and silent while the A55's ids are zero; lockdown sends A2 then A3, two requests to the System Manager, each status recorded | `src/hal/cortex-m/imx95/ele_mu.c`, `hsm_port.c` | `test_a4_acknowledged_deletes_every_key_strictly_and_closes`, `test_the_boards_a4_is_unsupported_until_go_xkms_names_its_store`, `test_a3_alone_powers_the_a55_off`, `test_a3_with_no_a55_id_is_unsupported_and_sends_nothing`, `test_lockdown_sends_a2_then_a3_and_reports_each` (`test_imx95_hsm_port.c`); `test_a_good_delete_is_strict_and_acknowledged` (`test/unit/test_imx95_ele_mu.c`); on the board's image, `test_an_observed_s1_with_a_verdict_records_a4_unsupported_and_locks_down`, `test_a_reported_s4_with_a_verdict_sends_no_key_delete` (`test_imx95_hsm_image_ids`) |
 | 12 | Action: shutdown (A5) | **Partial: host.** SYSTEM_POWER_STATE_SET forceful; permission open (Q7), id zero | `src/hal/cortex-m/imx95/hsm_port.c`, `scmi.c` | `test_a5_asks_a_forceful_shutdown` (`test_imx95_hsm_port.c`); with the board's zero ids the image sends no System Manager request, `test_the_boards_image_idles_on_silence_and_a_report_locks_down_sending_nothing` (`test_imx95_hsm_image`) |
@@ -291,7 +295,7 @@ By part, with the slice ("Slices" below) that carries it:
 | Part | Lacks | Slice |
 |---|---|---|
 | H1, the M7 application | The tenant key, all zero in `board_profile.h` until go-trusted-platform names it, so every policy load is refused; the engine in the default image. `boards/frdm-imx95-m7/profile.mk` has `HSM ?= 0`, and CI builds `HSM=1` (the `soft:HSM=1` row), which links the engine, `hsm_cmd.c` and the loop with micro-ecc as the verifier (O2) | 5 |
-| A2 | The power-domain ids the M7's agent may switch (imx95 Q21; architecture Q7) | 5 |
+| A2 | The A55's logical-machine and power-domain ids, and the M7's agent's right to switch them (imx95 Q21; architecture Q7) | 5 |
 | A1 | Which reset or power domain holds the Ethernet PHYs (architecture Q10) | 5 |
 | A5 | SCMI System power management's SYSTEM_POWER_STATE_SET, in `scmi.c` (slice 6, done) | 6 |
 | A2 by logical machine | The System Manager's logical-machine stop, imx-sm's LMM_SHUTDOWN, in `scmi.c` (slice 7, done) | 7 |
@@ -310,16 +314,17 @@ Numbered here; the slice each continues ("Slices" below) is named.
    in #50 slice 2 on the recommended answers to plan questions 1 and 2
    (micro-ecc on the M7; the tenant key zero): `tfw_hsm_port_key`, the class
    ids, `HSM ?= 0` and the `soft:HSM=1` build row. Both answers are confirmed.
-2. **The SCMI ids and channel for A1, A2, A5** (slice 5). Files:
+2. **The SCMI ids for A1, A2, A5** (slice 5). Files:
    `boards/frdm-imx95-m7/board_profile.h` (`TFW_IMX95_HSM_PHY_RESET`,
-   `TFW_IMX95_HSM_PHY_POWER`, `TFW_IMX95_HSM_SHUTDOWN`, the A55 domain).
+   `TFW_IMX95_HSM_PHY_POWER`, `TFW_IMX95_HSM_A55_LM`,
+   `TFW_IMX95_HSM_A55_POWER`, `TFW_IMX95_HSM_SHUTDOWN`).
    Test: `test/unit/test_imx95_hsm_port.c` with the ids set. Needs **another
    project** (trusted-imx95's System Manager configuration; imx95 Q21,
    architecture Q7, Q10) and then the **board**.
 3. **A4's key-group delete and whole-store wipe** (slice 8). A3 is done in
    #50 slice 3: the A55 powered off, as plan question 4 confirms. Files:
    `src/hal/cortex-m/imx95/ele_mu.c`, `hsm_port.c`. Test:
-   `test/unit/test_imx95_ele_mu.c`, `test_imx95_hsm_port.c`. Needs an
+   `test/unit/test_imx95_ele_mu.c`, `test_imx95_hsm_port.c`. Needs
    go-xkms's `ele-cross-domain-lock` (#50 slice 11) and NXP documentation
    (RM00284 §3.2.6.7, §3.22.5.3; the i.MX 95 Security Reference Manual for
    architecture Q4).
@@ -366,7 +371,7 @@ rising line raised once, signal order, every pass keeping the heartbeat
 deadline) and `test_verify_p256` (the tenant-key verify the image links), and
 at level 2 by the `hsm-*` cases of `make integration-test-cortex-m`: no set, a
 forged set, a replayed set, a lapsed heartbeat with no message sent, a
-corroborated wipe and a signal with no verdict, each read back from the
+reported signal with a compromised verdict (no wipe) and one with no verdict, each read back from the
 engine's state and the board's LEDs. QEMU does not model the board's push
 buttons, so there the signals arrive by HSM_REPORT and the switch path is the
 host test's. Slices 5 to 12 lay the row on row `imx95`'s (#49) code; "Test"
@@ -379,7 +384,7 @@ says what each proves without hardware.
 | 2 | **The payload reader and the decision engine.** Done: the level 1 engine table met | `src/core/hsm_payload.c`, `hsm_engine.c`, `hsm.h`, `hsm_port.h` (architecture.md question 16); `test/unit/test_hsm_payload.c`, `test_hsm_engine.c` | Host, level 1 engine table | #7; `make ci` |
 | 3 | **The loop on QEMU.** Done: the engine, `hsm_cmd.c` and the loop in the `mps2-an505` image, level 2 met | `src/core/hsm_loop.c`, `hsm_loop_none.c`, `src/hal/cortex-m/mps2/hsm_port.c`, `src/crypto/soft/verify_p256.c`; `test/integration/cortex-m/hsm_sets.c`, `qemu_test.sh`, wirecheck's `hsm.go` | Host unit (`test_hsm_loop`, `test_verify_p256`) and level 2 (`make integration-test-cortex-m`, the `hsm-*` cases) | #7 |
 | 4 | **Channel commands.** Done: `0x76`–`0x7A`, the level 1 channel table met | `include/tfw/protocol.h` (ids extend), `src/core/hsm_cmd.c`, `tools/tfwsim/hsm_port.c`, `sdk/go/hsm.go`, literal vectors in `testdata/` and the Go mirror; `docs/wire-protocol/` | Host unit (`test_hsm_cmd`) and `tfwsim` (`sdk/go/cmd/tfwctl/e2e_hsm_test.go`): heartbeat, report, verdict, select, load | #7 |
-| 5 | **The i.MX 95 port, A1 and A2.** `src/hal/cortex-m/imx95/hsm_port.c` on `tfw_scmi_power_state_set` and `tfw_scmi_reset`; the ids in `boards/frdm-imx95-m7/board_profile.h`, zero meaning unsupported; the engine in the board's object list. A1 is RESET held asserted on the PHYs' reset domain and then POWER_STATE_SET off on their power domain, each where its id is set. Each action is done only on the System Manager's SUCCESS; a refusal, no answer or a channel error is not done, and an unset placeholder or channel sends nothing and answers unsupported | `src/hal/cortex-m/imx95/` (`hsm_port.c`, `hsm_act.h`), `boards/frdm-imx95-m7/board_profile.h`; `docs/reference/README.md` (Arm SCMI, DEN0056, not redistributable) | Host, against a model of the SCMI transport (`test_imx95_hsm_port`): the SCMI bytes each action puts in the model's shared memory, success, each refusal status, no answer, a channel error; an id left zero returns `TFW_ERR_UNSUPPORTED`. Then the board | Code and tests done: `tfw_imx95_hsm_act`, `test_imx95_hsm_port`. The ids and the channel, zero in `board_profile.h` (the placeholders `TFW_IMX95_HSM_PHY_RESET`, `TFW_IMX95_HSM_PHY_POWER`, `TFW_IMX95_HSM_SHUTDOWN` among them), still wait on imx95 Q21 (`docs/imx95/architecture.md` question 21) and on architecture.md question 7, whether the M7's agent may drive them or shut the system down; the PHYs' domain also on architecture Q10. The engine is in the board's object list only with `HSM=1`, built in CI, with micro-ecc as the verifier (O2). #49; the board |
+| 5 | **The i.MX 95 port, A1 and A2.** `src/hal/cortex-m/imx95/hsm_port.c` on `tfw_scmi_power_state_set` and `tfw_scmi_reset`; the ids in `boards/frdm-imx95-m7/board_profile.h`, zero meaning unsupported; the engine in the board's object list. A1 is RESET held asserted on the PHYs' reset domain and then POWER_STATE_SET off on their power domain, each where its id is set. Each action is done only on the System Manager's SUCCESS; a refusal, no answer or a channel error is not done, and an unset placeholder or channel sends nothing and answers unsupported | `src/hal/cortex-m/imx95/` (`hsm_port.c`, `hsm_act.h`), `boards/frdm-imx95-m7/board_profile.h`; `docs/reference/README.md` (Arm SCMI, DEN0056, not redistributable) | Host, against a model of the SCMI transport (`test_imx95_hsm_port`): the SCMI bytes each action puts in the model's shared memory, success, each refusal status, no answer, a channel error; an id left zero returns `TFW_ERR_UNSUPPORTED`. Then the board | Code and tests done: `tfw_imx95_hsm_act`, `test_imx95_hsm_port`. The channel is set in `board_profile.h`; the ids, zero there (the placeholders `TFW_IMX95_HSM_PHY_RESET`, `TFW_IMX95_HSM_PHY_POWER`, `TFW_IMX95_HSM_SHUTDOWN` among them), still wait on imx95 Q21 (`docs/imx95/architecture.md` question 21) and on architecture.md question 7, whether the M7's agent may drive them or shut the system down; the PHYs' domain also on architecture Q10. The engine is in the board's object list only with `HSM=1`, built in CI, with micro-ecc as the verifier (O2). #49; the board |
 | 6 | **A5.** SYSTEM_POWER_STATE_SET in `scmi.c`, from DEN0056E's System power management protocol; the port asks it as a forceful shutdown (DEN0056E §4.4.2.5), on the encoder in `scmi.c`, checked, so no placeholder stands for its encoding | `src/hal/cortex-m/imx95/scmi.c`, `hsm_port.c` | Host: its bytes against DEN0056E's table; every status (see "Slice 6's values against DEN0056E" below) | Done: `tfw_scmi_system_power_state_set`, `tfw_scmi_system_power_status` |
 | 7 | **A2 by logical machine.** The System Manager's logical-machine stop in `scmi.c` | `src/hal/cortex-m/imx95/scmi.c` | Host: its bytes against the imx-sm documentation | Done: `tfw_scmi_lmm_shutdown`, `tfw_scmi_lmm_status`, from imx-sm `rel_imx_sm_2026q3`; `test_imx95_scmi.c`: `test_the_lmm_identifiers_are_imx_sms`, `test_lmm_shutdown_is_lm_id_flags`, `test_lmm_shutdown_clears_reserved_flags`, `test_lmm_shutdown_of_lm_zero_is_unsupported`, `test_every_lmm_status_maps` |
 | 8 | **A3, A4.** Key deletion and the strict operation in `ele_mu.c`, from imx-secure-enclave as #49's pieces were; A4 for keys, each deleted with the strict flag and done only on the enclave's acknowledgement, else R3's lockdown | `src/hal/cortex-m/imx95/` (`ele_mu.c`, `hsm_port.c`), `src/core/hsm_engine.c`, `boards/frdm-imx95-m7/board_profile.h` | Host, against a model of the messaging unit (`test_imx95_ele_mu`, `test_imx95_hsm_port`, `test_hsm_engine`): the model answers (acknowledged), refuses, times out; a wipe the commit refuses is not done. The board, throwaway keys, remains | Done for A4's keys: `tfw_ele_key_delete` with `TFW_ELE_DEL_KEY_STRICT`, `tfw_imx95_hsm_wipe`; `test_imx95_ele_mu.c`: `test_a_good_delete_is_strict_and_acknowledged`, `test_a_refused_delete_is_a_status_error`, `test_a_delete_never_answered_times_out`; `test_imx95_hsm_port.c`: `test_a4_acknowledged_deletes_every_key_strictly_and_closes`, `test_a4_a_refused_delete_is_not_done_and_the_rest_are_tried`, `test_a4_no_answer_to_a_delete_is_a_timeout_not_done`; `test_hsm_engine.c`: `test_r3_an_unacknowledged_wipe_is_not_counted_done`, `test_r3_a_refused_or_silent_wipe_is_not_done_and_locks_down`. A3 is A2, the documented default (O5); question 4 says the M7 likely cannot lock go-xkms's store. On the board A4 answers unsupported until go-xkms defines the seam (architecture Q4, Q5, Q19): `test_the_boards_a4_is_unsupported_until_go_xkms_names_its_store`. Open: the MU (question 3); the key-group delete (question 5), not implemented; the delete's id and layout, zero placeholders in `board_profile.h`. #49 |

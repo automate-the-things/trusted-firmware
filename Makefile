@@ -14,6 +14,11 @@ SHELL := /bin/bash
 # literal text here, before any $(shell), it is never expanded.
 override APP_REFERENCE := $(value APP_REFERENCE)
 
+# BOOT_PUBKEY (boot-provision-uds; mk/boot.mk) is a file name, and data the same way. Exported: the
+# recipe reads it from its environment, never as part of its own text.
+override BOOT_PUBKEY := $(value BOOT_PUBKEY)
+export BOOT_PUBKEY
+
 # VERSION and APP_EVIDENCE_REF (ALIAS_UCCS_V3=1's claims set and reference, #1555) are data the
 # same way: one from the command line or the environment is pinned to its literal text here,
 # before any $(shell) or export could expand it. VERSION from the environment is replaced by the

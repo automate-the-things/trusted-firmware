@@ -1,6 +1,6 @@
 # Bench inventory
 
-> **Status: REFERENCE** · Last verified: 2026-12-24
+> **Status: REFERENCE** · Last verified: 2026-12-27
 
 What you must own to run a board's hardware tests: the board, its probe or
 adapter, and the parts some rows need. How to work a board, and what has been
