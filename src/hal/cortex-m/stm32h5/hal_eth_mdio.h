@@ -99,13 +99,18 @@ static inline char tfw_phy_hex(uint32_t v)
 /*
  * The boot line: "eth: phy addr=N id=XXXX:XXXX link=up|down\r\n", or
  * "eth: phy none\r\n" when p is NULL. Returns the length written (no NUL
- * counted) or 0 if buf is too small (48 bytes always fit).
+ * counted) or 0 if buf is too small (48 bytes always fit) or p's address is
+ * not a clause 22 address (0-31), buf untouched either way.
  */
 static inline size_t tfw_phy_format(const tfw_phy_probe_t *p, char *buf, size_t cap)
 {
     size_t n = 0u;
     const char *s;
     char tmp[48];
+
+    if (p != NULL && p->addr >= TFW_PHY_ADDR_COUNT) {
+        return 0u;                      /* N is one or two digits: 0-31 only */
+    }
 
     if (p == NULL) {
         s = "eth: phy none\r\n";

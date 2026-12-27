@@ -195,7 +195,7 @@ TEST_SRCS   := $(filter-out test/unit/test_board_%.c test/unit/test_atecc.c test
                             test/unit/test_suit_emit_mutate.c test/unit/test_tier_soft_mutate.c \
                             test/unit/test_eth_socket_mutate.c \
                            test/unit/test_ota_stage.c test/unit/test_ota_stage_mutate.c test/unit/test_ota_ctl_mutate.c test/unit/test_ota_mutate.c test/unit/test_appstate_mutate.c test/unit/test_ota_activate_mutate.c test/unit/test_ota_prev_mutate.c test/unit/test_ota_floor_eeprom_mutate.c test/unit/test_spi_nor.c test/unit/test_spi_nor_mutate.c test/unit/test_ota_info_atecc.c test/unit/test_ota_single.c test/unit/test_ota_single_mutate.c test/unit/test_ota_manifest.c \
-                            test/unit/test_hsm_payload.c test/unit/test_hsm_engine.c test/unit/test_hsm_cmd.c test/unit/test_hsm_record.c test/unit/test_hsm_record_fail.c \
+                            test/unit/test_hsm_payload.c test/unit/test_hsm_engine.c test/unit/test_hsm_cmd.c test/unit/test_hsm_record.c test/unit/test_hsm_record_fail.c test/unit/test_hsm_digest.c test/unit/test_uccs_v2.c \
                             test/unit/test_stage_marked.c test/unit/test_ota_begin_budget.c test/unit/test_esp_ota.c test/unit/test_esp_wire.c test/unit/test_esp_wire_auth.c test/unit/test_esp_app_ota.c test/unit/test_esp_prov_uds_mutate.c \
                             test/unit/test_storage_2560.c test/unit/test_otactl_floor_mutate.c test/unit/test_sha256_small.c \
                             test/unit/test_deviceid_p256.c test/unit/test_deviceid_p256_mutate.c test/unit/test_provision_uds.c test/unit/test_provision_uds_mutate.c \
@@ -413,6 +413,19 @@ $(HOST_DIR)/test_hsm_record: test/unit/test_hsm_record.c src/core/hsm_record.c \
 #                       and its erase, so the status reaches the caller
 $(HOST_DIR)/test_hsm_record_fail: test/unit/test_hsm_record_fail.c src/core/hsm_record.c \
                                   $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# test_hsm_digest  the record's go-xkms Claims-Set and its SHA-256 Detached
+#                  Submodule Digest (#283), over its own RAM store whose head
+#                  read can fail
+$(HOST_DIR)/test_hsm_digest: test/unit/test_hsm_digest.c src/core/hsm_digest.c src/core/hsm_record.c \
+                             src/crypto/sha256.c $(HOST_DIR)/unity.o | $(HOST_DIR)
+	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
+# test_uccs_v2  the version-2 claims set, eat_profile and the A6 Detached
+#               Submodule Digest under submods (#283), in an HSM build
+$(HOST_DIR)/test_uccs_v2: EXTRA_CFLAGS += -DTFW_FEATURE_HSM=1
+$(HOST_DIR)/test_uccs_v2: test/unit/test_uccs_v2.c src/caps/uccs.c src/caps/uccs_v2.c src/core/writer.c src/core/hsm_digest.c \
+                          src/core/hsm_record.c src/core/hsm_store_ram.c src/crypto/sha256.c \
+                          $(HOST_DIR)/unity.o | $(HOST_DIR)
 	@$(HOST_CC) $(HOST_CFLAGS) $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 $(HOST_DIR)/test_hsm_payload $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd \
 $(HOST_DIR)/test_hsm_loop: $(HOST_DIR)/%: test/unit/%.c \
@@ -1764,7 +1777,7 @@ HOST_EXTRA_BINS := $(HOST_DIR)/test_mcxn94x_eeprom $(HOST_DIR)/test_stm32h5_eepr
                     $(HOST_DIR)/test_suit_integrated_mutate \
                     $(HOST_DIR)/test_suit_integrated_unbound \
                     $(HOST_DIR)/test_hsm_payload \
-                    $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd $(HOST_DIR)/test_hsm_loop $(HOST_DIR)/test_hsm_record $(HOST_DIR)/test_hsm_record_fail $(HOST_DIR)/test_verify_p256 \
+                    $(HOST_DIR)/test_hsm_engine $(HOST_DIR)/test_hsm_cmd $(HOST_DIR)/test_hsm_loop $(HOST_DIR)/test_hsm_record $(HOST_DIR)/test_hsm_record_fail $(HOST_DIR)/test_hsm_digest $(HOST_DIR)/test_uccs_v2 $(HOST_DIR)/test_verify_p256 \
                     $(HOST_DIR)/boot/test_boot_l0_esp32 $(HOST_DIR)/boot/test_boot_l0_esp32_rom \
                     $(HOST_DIR)/boot/test_boot_p256_rom $(HOST_DIR)/boot/test_boot_flash_span \
                     $(HOST_DIR)/boot/test_boot_rp2350_flash \
@@ -2323,7 +2336,17 @@ LINT_SOC_DEFS_rp2350 := -DTFW_CM_PERIPH=1
 lint-field = $(word $(2),$(subst :, ,$(1)))
 lint-other-socs = $(foreach o,$(filter-out $(1),$(LINT_ARCH_RUNS)),$(if $(filter $(call lint-field,$(1),1),$(call lint-field,$(o),1)),-i src/hal/$(call lint-field,$(o),1)/$(call lint-field,$(o),3) -i boot/hal/$(call lint-field,$(o),1)/$(call lint-field,$(o),3)))
 
-lint: lint-arch-leak lint-conditionals lint-timestamps lint-test-sleep lint-no-delay
+# lint-actionlint: actionlint over every workflow (devops.md section 4).
+# shellcheck must be on PATH (actionlint would skip its SC rules), so the
+# rule refuses without it; actionlint gets the binary by -shellcheck=.
+ACTIONLINT ?= actionlint
+SHELLCHECK ?= shellcheck
+ACTIONLINT_WORKFLOWS ?= $(wildcard .github/workflows/*.yml .github/workflows/*.yaml)
+lint-actionlint:
+	@command -v $(SHELLCHECK) >/dev/null 2>&1 || { echo "lint-actionlint: shellcheck ($(SHELLCHECK)) is not on PATH; actionlint would skip its shellcheck rules" >&2; exit 1; }
+	@$(ACTIONLINT) -shellcheck=$(SHELLCHECK) -config-file .github/actionlint.yaml $(ACTIONLINT_WORKFLOWS)
+
+lint: lint-arch-leak lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-actionlint
 	@$(LINT_CPPCHECK) -Isrc/hal/avr -Iboards/atmega328p -Iboot \
 	          -i src/third_party -i src/tz/tfm/platform \
 	          $(addprefix -i ,$(sort $(foreach r,$(LINT_ARCH_RUNS),$(call lint-arch-dirs,$(call lint-field,$(r),1),$(call lint-field,$(r),2))))) \
@@ -2976,7 +2999,7 @@ host-dir:
 -include $(wildcard $(HOST_DIR)/*.d $(HOST_DIR)/boot/*.d $(HOST_DIR)/test-app-example/*.d $(MPS2_BUS_REGS_DIR)/*.d)
 
 .PHONY: host-test test-asan test-asan-host test-asan-boot coverage clean-host host-dir tfwsim tfwsim-atecc608a tfwsim-manifest tfwsim-prov tfwsim-auto tfwsim-otaboot lint \
-        lint-arch-leak lint-arch-leak-selftest lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-grep-selftest
+        lint-arch-leak lint-arch-leak-selftest lint-conditionals lint-timestamps lint-test-sleep lint-no-delay lint-grep-selftest lint-actionlint
 
 # ---------------------------------------------------------------- board sweep
 #

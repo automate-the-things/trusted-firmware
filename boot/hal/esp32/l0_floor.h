@@ -1,0 +1,86 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* SPDX-License-Identifier: commercial */
+/*
+ * The ESP32 layer 0's software anti-rollback floor (#52, SPEC ota: "an
+ * anti-rollback floor, advanced at confirm, stops any update from lowering
+ * the security version"). Portable: no ESP-IDF include, no flash access, no
+ * fuse call.
+ */
+#ifndef TFW_BOOT_L0_FLOOR_H
+#define TFW_BOOT_L0_FLOOR_H
+
+#include <stdint.h>
+#include "tfw/status.h"
+
+/*
+ * The fuse-backed floor (ESP32 eFuse secure_version) is held beside the
+ * software floor only when a build sets TFW_L0_FUSE_FLOOR=1. It is OFF by
+ * default (owner, 2026-11-30); with it off nothing in layer 0 reads or writes
+ * a fuse for the floor.
+ */
+#ifndef TFW_L0_FUSE_FLOOR
+#define TFW_L0_FUSE_FLOOR 0
+#endif
+
+/*
+ * The floor record, written by layer 0 when it settles a confirmed trial: the
+ * floor is kept in the confirm record (owner ruling 316 b). Two copies, so one
+ * torn write never loses it; the record's home in flash is the wiring slice's.
+ *
+ *   [magic 0xF1][floor u32 LE][CRC16 LE (tfw_crc16) of the 5 bytes before]
+ */
+#define TFW_L0_FLOOR_MAGIC 0xF1u
+#define TFW_L0_FLOOR_O_VER 1u
+#define TFW_L0_FLOOR_O_CRC 5u
+#define TFW_L0_FLOOR_LEN   7u
+
+/* Builds the record that holds `floor`. */
+void tfw_l0_floor_record(uint32_t floor, uint8_t rec[TFW_L0_FLOOR_LEN]);
+
+/*
+ * Reads one record copy. TFW_OK and *floor; TFW_ERR_NOT_PROVISIONED only when
+ * the record is erased, every one of its TFW_L0_FLOOR_LEN bytes 0xFF (the SPI
+ * flash erase state); TFW_ERR_RANGE for anything else that does not parse: the
+ * magic with a CRC that does not match (torn), or a first byte that is not the
+ * magic (a damaged magic, or another record). *floor is left untouched on any
+ * error.
+ */
+tfw_status_t tfw_l0_floor_parse(const uint8_t rec[TFW_L0_FLOOR_LEN], uint32_t *floor);
+
+/*
+ * The floor from both copies: the higher of the copies that parse, TFW_OK.
+ * When both copies are erased (every byte 0xFF), *floor = 0 and
+ * TFW_ERR_NOT_PROVISIONED (a fresh device: the caller logs it and gates
+ * against 0). When no copy parses and either one is damaged (not erased), a
+ * floor was written and is lost: TFW_ERR_CRC with *floor untouched, and the
+ * caller boots nothing (fail closed).
+ *
+ * The floor record's home must be erased (0xFF) before its first write and
+ * hold nothing but floor records.
+ */
+tfw_status_t tfw_l0_floor_load(const uint8_t a[TFW_L0_FLOOR_LEN],
+                               const uint8_t b[TFW_L0_FLOOR_LEN], uint32_t *floor);
+
+/*
+ * The floor in force. Flag off: the software floor. Flag on: the higher of the
+ * software floor and the fuse floor, read by the board HAL's read-only
+ * tfw_l0_fuse_floor_read(uint32_t *out), declared in l0_floor.c under the
+ * flag and defined by no layer-0 file yet (a flag-on build must link one); a failed fuse read is returned with *out
+ * untouched (fail closed: the caller boots nothing).
+ */
+tfw_status_t tfw_l0_floor_in_force(uint32_t soft, uint32_t *out);
+
+/* The image's security version against the floor: TFW_OK, or TFW_ERR_PROTECTED_REGION below it. */
+tfw_status_t tfw_l0_floor_check(uint32_t version, uint32_t floor);
+
+/*
+ * The floor after a trial settles. Not confirmed: *next = floor (the floor
+ * never moves on an unconfirmed or rolled-back trial). Confirmed: raised to
+ * `version`, never lowered; a step past TFW_BOOT_FLOOR_MAX_STEP is
+ * TFW_ERR_RANGE with *next untouched. The caller writes a record only when
+ * *next != floor.
+ */
+tfw_status_t tfw_l0_floor_settle(int confirmed, uint32_t version, uint32_t floor,
+                                 uint32_t *next);
+
+#endif /* TFW_BOOT_L0_FLOOR_H */

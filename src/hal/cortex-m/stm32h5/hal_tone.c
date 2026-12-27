@@ -63,6 +63,7 @@ tfw_status_t tfw_hal_tone_start(const tfw_pinref_t *p, uint16_t hz)
      * load the timer output. */
     TFW_H5_GPIO_AFR(bank, p->bit / 8u) = tfw_h5_field4(TFW_H5_GPIO_AFR(bank, p->bit / 8u), p->bit, TFW_H5_TONE_AF);
     TFW_H5_GPIO_PUPDR(bank) = tfw_h5_field2(TFW_H5_GPIO_PUPDR(bank), p->bit, TFW_H5_PULL_NONE);
+    TFW_H5_GPIO_OTYPER(bank) &= ~(1u << p->bit);   /* push-pull */
     TFW_H5_GPIO_MODER(bank) = tfw_h5_field2(TFW_H5_GPIO_MODER(bank), p->bit, TFW_H5_MODE_AF);
 
     TFW_H5_TONE_TIM_CR1 |= TFW_H5_TONE_CR1_CEN;

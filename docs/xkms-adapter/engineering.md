@@ -352,42 +352,45 @@ root; a test is `file: name`.
 | 1 | The device keeps a security-event record (#50, A6): what the engine saw, decided and did | partial: the record runs over a RAM store that survives no reset; the durable store is row `hsm-self-defence`'s slice 11b-3 (`docs/hsm-self-defence/adr-a6-durable-store.md`) | `src/core/hsm_record.c`, `src/core/hsm_store.h`, `src/core/hsm_store_ram.c` | `test/unit/test_hsm_record.c: test_each_kind_reads_back_in_order`; `test/unit/test_hsm_record.c: test_a_full_record_keeps_the_first_and_counts_the_rest` |
 | 2 | The new command id of item 173 reads the record over the wire | done: `HSM_RECORD_READ` (`0x7C`), `TFW_FEATURE_HSM` images only | `include/tfw/protocol.h` (`TFW_CMD_HSM_RECORD_READ`), `src/core/hsm_cmd.c` (`tfw_hsm_cmd_record_read`), `sdk/go/hsm.go` (`HSMRecordRead`, `HSMRecordReadAll`) | `test/unit/test_hsm_cmd.c: test_one_entry_reads_back_with_every_field`; `test/unit/test_hsm_cmd.c: test_an_empty_record_reads_range`; `sdk/go/hsm_test.go: TestHSMRecordReadAllStopsAtTheEndOfTheRecord`; `sdk/go/hsm_record_tfwsim_test.go: TestSimHSMRecordKeepsTheSignalTheDecisionAndTheActions` |
 | 3 | Device-signed EAT evidence over the Verifier nonce | done (what the digest would ride in): the UCCS claims set with `eat_nonce` in the DeviceID-signed alias certificate and `ATTEST_CSR` | `src/caps/uccs.c` (`tfw_uccs_encode`), `src/caps/alias.c`, `src/caps/csr.c`; host check `xkms/avr/attestation.go` (`checkAliasCertificate`) | `test/unit/test_uccs.c: test_the_claims_set_is_the_bytes_the_vector_pins`; `test/unit/test_uccs.c: test_the_claim_keys_are_the_registered_ones`; `xkms/avr/attestation_test.go: TestAttestKeyRefusesAReplayedCertificate` |
-| 4 | The record is bound as a Detached Submodule Digest inside that evidence | not started: the claims set is a fixed 151-byte template (`TFW_UCCS_LEN`, `src/caps/uccs.h`) with no submodule claim | none | none; see slice 2 |
+| 4 | The record is bound as a Detached Submodule Digest inside that evidence | partial: the Claims-Set and its SHA-256 Detached Submodule Digest are built (`src/core/hsm_digest.c`), in go-xkms v0.65.0-alpha's format; the version-2 claims set carries it; no command emits it yet (slice 2b) | `src/core/hsm_digest.c`, `src/caps/uccs_v2.c` (`tfw_uccs_encode_v2`) | `test/unit/test_hsm_digest.c: test_the_detached_digest_is_sha256_of_the_claims_set`; `test/unit/test_uccs_v2.c: test_v2_submods_carries_the_dsd_verbatim` |
 | 5 | The xkms adapter's route for the new command id carries the digest | not started: nothing in `xkms/` calls `HSMRecordRead` | none (would be `xkms/avr/`) | none; see slice 3 |
 | 6 | The record itself travels beside the envelope | not started on the adapter: the SDK reads it (requirement 2), the adapter does not return it | none (would be `xkms/avr/`) | none; see slice 3 |
 | 7 | The evidence format and its verification are go-xkms's (`device-security-event-evidence`, go-xkms #1765); this project neither restates nor designs them | holds: no format is defined here | none: a property of what this repository leaves out | none in this repository |
 
 ### Remaining slices
 
-1. **Another project, then owner decision.** go-xkms #1765 fixes the format:
-   which claim carries the Detached Submodule Digest (RFC 9711 `submods`),
-   its hash algorithm, and which bytes of the record it digests (the 10-byte
-   `HSM_RECORD_READ` replies in index order, or the store's own image). Two
-   choices are this project's and the owner's once that lands. The alias
-   certificate is not built at boot: each `ATTEST_CERT` mints and signs its
-   UCCS claims set over that request's Verifier nonce (`mint()`,
-   `src/caps/alias.c`), so a digest in that claims set would bind the record
-   as it stood at that request. `ATTEST_CSR` signs a possession request over
-   the same nonce with the measurement that mint kept
-   (`tfw_alias_measurement_for`, `src/caps/alias.c`, read by
-   `src/caps/csr.c`), so a digest there would be the one snapshotted at the
-   preceding `ATTEST_CERT` unless the CSR takes its own. The first choice is
-   when the digest is taken: at the `ATTEST_CERT` mint and kept for the CSR
-   as the measurement is, or taken again at the `ATTEST_CSR`. The second is
-   whether the 151-byte template, pinned by `testdata/uccs_vectors.h` and
-   parsed at fixed offsets, may grow. Touches
-   `docs/xkms-adapter/architecture.md` only; proved by the ruling being
-   quoted there.
+1. **Ruled.** go-xkms #1765 has fixed the format (go-xkms #2204,
+   v0.65.0-alpha, `pkg/attestation/securityevent`): the record's Claims-Set
+   under claim key -71765 and its SHA-256 Detached Submodule Digest. The owner
+   answered the two choices (Tenant Agent 20:40Z, item 388 c): "issue 283:
+   take the digest at each attestation certificate request, and the template
+   may grow as long as it carries a version." The attestation certificate
+   request is `ATTEST_CERT`: each one mints and signs its UCCS claims set
+   over that request's Verifier nonce (`mint()`, `src/caps/alias.c`), so the
+   digest binds the record as it stood at that request. `ATTEST_CSR` signs
+   with the measurement that mint kept (`tfw_alias_measurement_for`, read by
+   `src/caps/csr.c`); whether it takes its own digest is slice 2b's call.
+   The grown template carries its version in `eat_profile` (RFC 9711 section
+   4.3.2, key 265), a URI ending in the version number; version 1 is the
+   unchanged 151-byte form without it.
 2. **Firmware: the digest claim.** After slice 1: the claims set takes the
    digest of the A6 record (`src/caps/uccs.c`, `src/caps/uccs.h`,
    `src/caps/alias.c`'s `mint()` taking the digest per `ATTEST_CERT`, and
-   `src/caps/csr.c` too if slice 1 has the CSR take its own, a digest
-   helper beside `src/core/hsm_record.c`), new pinned vectors in
+   `src/caps/csr.c` too if slice 1 has the CSR take its own; the digest
+   helper beside `src/core/hsm_record.c` is done, `src/core/hsm_digest.c`), new pinned vectors in
    `testdata/uccs_vectors.h` and their Go mirror in `sdk/go/`; proved by new
    cases in `test/unit/test_uccs.c` and `test/unit/test_uccs_mutate.c` (an
    empty record, one entry, a full record with its dropped count, and a
    changed entry changing the digest) under `make host-test`. A wire or
    vector change, so the owner's go-ahead per ruling 109.
+   The versioned claims set is built (`src/caps/uccs_v2.c`,
+   `tfw_uccs_encode_v2`, `test/unit/test_uccs_v2.c`): version 2, 252 bytes,
+   carries the digest under `submods` (key 266) as `"a6"`; the mint wiring,
+   the alias template and the vectors remain (2b). No firmware image links
+   both today: `HSM` needs `CRYPTO=soft` in `mk/firmware.mk`, and the soft
+   tier drops the alias sources unless `MEASURE_SOFT_CSR=1`, so only the HSM
+   simulator has both; `src/caps/uccs_v2.c` is its own file so that only an
+   HSM image links it (no preprocessor conditional in `src/`).
 3. **Adapter: the route.** After slice 2 and an `sdk/go` tag that carries
    `HSMRecordReadAll`: `xkms/avr/` reads the record through the SDK and
    returns it beside the evidence, and checks that its digest matches the

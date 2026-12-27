@@ -237,6 +237,11 @@ void tfw_h5_wire_say(const char *s)
     while (s[n] != '\0' && n < TFW_H5_WIRE_SAY_BUF) {
         n++;
     }
+    if (say_pos > 0u) {                 /* let go of what the UART took */
+        memmove(say_buf, say_buf + say_pos, (size_t)(say_len - say_pos));
+        say_len = (uint8_t)(say_len - say_pos);
+        say_pos = 0u;
+    }
     if (s[n] != '\0' || n > (uint8_t)(TFW_H5_WIRE_SAY_BUF - say_len)) {
         return;                         /* no room for the whole line: dropped */
     }

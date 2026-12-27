@@ -1062,6 +1062,29 @@ static void test_a_mac_reset_timeout_keeps_the_netif_down_for_the_boot(void)
     TEST_ASSERT_EQUAL_INT(0, in_child(mac_reset_timeout_fails_for_the_boot));
 }
 
+/* hal_eth_sign_yield.c calls tfw_h5_eth_service_rx_nodispatch through a
+ * signature whether or not bring-up ran: with the MAC never started there is
+ * no ring to read and no netif to take a frame, so the call reads nothing. */
+static void rx_nodispatch_reads_nothing_before_the_mac_runs(void)
+{
+    static const uint8_t mac[6] = { 0x02u, 0x00u, 0x00u, 0x00u, 0x00u, 0x01u };
+
+    put_block(0u, mac);
+    link_up_flag = 1u;
+    mac_reset_fail = 1u;
+    run_for(1000u);
+    TEST_ASSERT_FALSE(mac_running);
+    rx_script_reset();
+    rx_script_drop();
+    tfw_h5_eth_service_rx_nodispatch();
+    TEST_ASSERT_EQUAL_UINT(0u, rx_script_used);         /* the ring untouched */
+}
+
+static void test_rx_nodispatch_reads_nothing_before_the_mac_runs(void)
+{
+    TEST_ASSERT_EQUAL_INT(0, in_child(rx_nodispatch_reads_nothing_before_the_mac_runs));
+}
+
 /* The driver alone, on its own fake registers (hal_rng.c lines 33-105): an
  * error that does not clear fails init and read, a clock error with no latch
  * is still an error, no DRDY is no word, and a refused read leaves *out. */
@@ -1861,6 +1884,7 @@ int main(void)
     RUN_TEST(test_an_hsi48_that_never_readies_keeps_the_rng_off_and_the_netif_down);
     RUN_TEST(test_no_phy_keeps_the_netif_down_for_the_boot);
     RUN_TEST(test_a_mac_reset_timeout_keeps_the_netif_down_for_the_boot);
+    RUN_TEST(test_rx_nodispatch_reads_nothing_before_the_mac_runs);
     RUN_TEST(test_the_rng_driver_reports_an_error_that_stays_and_no_ready_word);
     RUN_TEST(test_an_rng_seed_error_leaves_the_netif_down);
     RUN_TEST(test_a_transient_rng_seed_error_recovers_on_the_next_retry);

@@ -9,7 +9,8 @@
  * image is written into the OTA partition that is not running, through
  * esp_ota; esp_ota_set_boot_partition activates it; ESP-IDF's bootloader
  * (CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE) boots it once in PENDING_VERIFY and
- * falls back unless esp_ota_mark_app_valid_cancel_rollback ran first.
+ * falls back unless the entry is VALID by then: layer 0 (boot/hal/esp32/
+ * boot_l0.c) writes it VALID when OTA_CONFIRM's request verifies.
  *
  *   OTA_BEGIN  [total_len:4]  the slot esp_ota_get_next_update_partition names,
  *              opened with OTA_WITH_SEQUENTIAL_WRITES: each sector is erased as
@@ -31,13 +32,20 @@
  *              ES256 signatures, which are layer 0's (tfw_stage_authorize);
  *              the authorization written to tfw_auth for layer 0 to verify at
  *              the trial boot; then esp_ota_set_boot_partition. Mode 1 resets.
- *   OTA_CONFIRM after OTA_AUTH, on trial only: esp_ota_mark_app_valid_cancel_
- *              rollback. As on the AVR (#125) the authorization is required
- *              and not verified here.
+ *   OTA_CONFIRM after OTA_AUTH, on trial only: the confirm request (include/
+ *              tfw/boot.h TFW_BOOT_CONFIRM_*: magic, the running image's
+ *              measurement prefix, the OTA_AUTH signature, CRC16) written to
+ *              tfw_auth at TFW_BOOT_AUTH_CONFIRM_AT (owner q316 b). The
+ *              signature is not verified here: the application has no route
+ *              to the image key. The trial stays on and its deadline resets;
+ *              layer 0 verifies the request at that reset and writes the
+ *              otadata entry VALID, or leaves it for ESP-IDF to abort.
  *
  * The floor is the eFuse secure version, which this file reads and never
- * writes. Under CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK, ESP-IDF's confirm raises
- * it to the image's secure version, which the build stamps from the trailer's
+ * writes. No application code raises it any more (esp_ota_mark_app_valid_
+ * cancel_rollback is not called); who raises it under CONFIG_BOOTLOADER_APP_
+ * ANTI_ROLLBACK once layer 0 marks an image valid is open (#618 slice 3).
+ * The build stamps the image's secure version from the trailer's
  * image_version (mk/arch/esp32-targets.mk).
  */
 
@@ -58,6 +66,7 @@
 #include "core/auth_session.h"
 #include "core/update_request.h"
 #include "caps/sys.h"
+#include "crc16.h"
 #include "hal_esp32.h"
 
 #define INFO_FLAG_FELL_BACK 0x01u
@@ -280,10 +289,15 @@ static tfw_status_t check_staged(void)
  * signature stored in tfw_auth (include/tfw/boot.h, TFW_BOOT_AUTH_*) for layer
  * 0, which verifies it with the image key at the trial boot. One record, for
  * whichever slot is activated: it names its image's measurement and version,
- * so an earlier activate's record authorizes nothing else. */
+ * so an earlier activate's record authorizes nothing else. Each activation
+ * first erases any confirm request an earlier trial left at
+ * TFW_BOOT_AUTH_CONFIRM_AT (a reset between layer 0 marking that trial VALID
+ * and clearing the request leaves it), so only an OTA_CONFIRM sent during
+ * this trial can confirm it; if the erase fails, nothing is authorized. */
 tfw_status_t tfw_stage_authorize(const uint8_t sig[TFW_OTA_AUTH_SIG_LEN], uint8_t mode)
 {
     uint8_t      rec[TFW_BOOT_AUTH_LEN];
+    uint8_t      blank[TFW_BOOT_CONFIRM_LEN];
     tfw_status_t st;
 
     if (state != TFW_STAGE_COMPLETE
@@ -291,6 +305,12 @@ tfw_status_t tfw_stage_authorize(const uint8_t sig[TFW_OTA_AUTH_SIG_LEN], uint8_
         return TFW_ERR_BAD_STATE;
     }
     st = check_staged();
+    if (st != TFW_OK) {
+        return st;
+    }
+    memset(blank, 0xFF, sizeof blank);
+    st = tfw_esp_part_write(TFW_ESP_PART_AUTH, TFW_BOOT_AUTH_CONFIRM_AT, blank,
+                            TFW_BOOT_CONFIRM_LEN);
     if (st != TFW_OK) {
         return st;
     }
@@ -378,13 +398,22 @@ uint8_t tfw_ota_trial_on(void)
     return (uint8_t)in_state(esp_ota_get_running_partition(), ESP_OTA_IMG_PENDING_VERIFY);
 }
 
+static tfw_status_t describe(const esp_partition_t *p, uint32_t *version,
+                             uint8_t hash[TFW_BOOT_MEASURE_LEN]);
+
 tfw_status_t tfw_otactl_cmd_confirm(tfw_reader_t *r, tfw_writer_t *w)
 {
+    const uint8_t *signature;
+    uint8_t hash[TFW_BOOT_MEASURE_LEN];
+    uint8_t rec[TFW_BOOT_CONFIRM_LEN];
+    uint32_t version;
+    uint16_t crc;
     tfw_status_t st;
 
     (void)r;
     (void)w;
-    if (tfw_ota_auth_take() == NULL) {
+    signature = tfw_ota_auth_take();
+    if (signature == NULL) {
         return TFW_ERR_AUTH_REQUIRED;
     }
     st = tfw_auth_gate();
@@ -394,9 +423,20 @@ tfw_status_t tfw_otactl_cmd_confirm(tfw_reader_t *r, tfw_writer_t *w)
     if (tfw_ota_trial_on() == 0u) {
         return TFW_ERR_BAD_STATE;
     }
-    /* Under ANTI_ROLLBACK this also raises the eFuse floor to the image's
-     * secure version (esp_ota_ops.c): ESP-IDF's write, not this file's. */
-    return esp_ota_mark_app_valid_cancel_rollback() == ESP_OK ? TFW_OK : TFW_ERR_INTERNAL;
+    /* Owner q316 b: the request goes to layer 0, which verifies it with the
+     * image key at the next reset and writes the otadata entry VALID. The
+     * trial stays on here: the deadline (ota_trial.c) still resets. */
+    if (describe(esp_ota_get_running_partition(), &version, hash) != TFW_OK) {
+        return TFW_ERR_INTERNAL;
+    }
+    memset(rec, 0, sizeof rec);
+    rec[0] = TFW_BOOT_CONFIRM_MAGIC;
+    memcpy(&rec[TFW_BOOT_CONFIRM_O_MEAS], hash, TFW_BOOT_CONFIRM_O_SIG - TFW_BOOT_CONFIRM_O_MEAS);
+    memcpy(&rec[TFW_BOOT_CONFIRM_O_SIG], signature, TFW_BOOT_CONFIRM_O_CRC - TFW_BOOT_CONFIRM_O_SIG);
+    crc = tfw_crc16(rec, TFW_BOOT_CONFIRM_O_CRC);
+    rec[TFW_BOOT_CONFIRM_O_CRC] = (uint8_t)crc;
+    rec[TFW_BOOT_CONFIRM_O_CRC + 1u] = (uint8_t)(crc >> 8);
+    return tfw_esp_part_write(TFW_ESP_PART_AUTH, TFW_BOOT_AUTH_CONFIRM_AT, rec, TFW_BOOT_CONFIRM_LEN);
 }
 
 /* The image in p: its secure_version and the digest ESP-IDF appended to it,

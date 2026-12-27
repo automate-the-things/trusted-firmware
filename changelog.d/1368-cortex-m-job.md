@@ -1,0 +1,1 @@
+- CI: the Cortex-M firmware and bootloader builds and the `integration-test-cortex-m` and `integration-test-cortex-m-wire` suites leave the image job for their own job, Cortex-M [cortex-m], which runs beside the other legs; the CI Gate requires it (#1368).

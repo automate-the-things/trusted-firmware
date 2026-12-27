@@ -697,6 +697,34 @@ static void test_a_line_with_no_room_behind_a_queued_one_is_dropped_whole(void)
     }
 }
 
+/*
+ * hal_eth_wire.c tfw_h5_wire_say counts the room behind the bytes still
+ * queued, not behind bytes the UART ring has already taken: a line that
+ * fits once the sent part of say_buf is let go is kept whole, behind the
+ * rest of the first line, and nothing is sent twice.
+ */
+static void test_a_partly_sent_line_frees_its_sent_bytes_for_the_next(void)
+{
+    char first[16];
+    char wide[56];
+    memset(first, 'a', sizeof first - 1u);
+    first[sizeof first - 1u] = '\0';
+    memset(wide, 'b', sizeof wide - 1u);
+    wide[sizeof wide - 1u] = '\0';
+    TEST_ASSERT_TRUE(15u + 55u > TFW_H5_WIRE_SAY_BUF);
+    TEST_ASSERT_TRUE(5u + 55u <= TFW_H5_WIRE_SAY_BUF);
+    uart_room = 10u;
+    tfw_h5_wire_say(first);
+    TEST_ASSERT_EQUAL_UINT(10, uart_out_len);
+    uart_room = 0u;
+    tfw_h5_wire_say(wide);
+    uart_room = ~0u;
+    tfw_h5_wire_say_poll();
+    TEST_ASSERT_EQUAL_UINT(70, uart_out_len);
+    TEST_ASSERT_EQUAL_MEMORY(first, uart_out, 15);
+    TEST_ASSERT_EQUAL_MEMORY(wide, uart_out + 15, 55);
+}
+
 /* A TCP connect or disconnect while the UART is the current wire leaves the
  * transport's UART frame alone: no reset is raised (#599). */
 static void test_a_tcp_peer_change_while_the_uart_is_current_keeps_its_frame(void)
@@ -805,6 +833,7 @@ int main(void)
     RUN_TEST(test_a_diagnostic_waits_for_the_frame_in_flight);
     RUN_TEST(test_a_frame_waits_for_a_queued_diagnostic);
     RUN_TEST(test_a_line_with_no_room_behind_a_queued_one_is_dropped_whole);
+    RUN_TEST(test_a_partly_sent_line_frees_its_sent_bytes_for_the_next);
     RUN_TEST(test_a_tcp_peer_change_while_the_uart_is_current_keeps_its_frame);
     RUN_TEST(test_a_tcp_peer_change_while_tcp_is_current_is_reported_once);
     RUN_TEST(test_a_line_that_fills_the_buffer_exactly_goes_out_whole);

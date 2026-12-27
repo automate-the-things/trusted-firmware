@@ -72,10 +72,15 @@ What it checks, in order:
      the trial, OTA_INFO says TRIAL with release 2's measurement, and nothing
      confirms it. At the trial deadline the app resets by itself and ESP-IDF
      rolls back to ota_0; the floor is where it was.
- 11. Release 2 activated and confirmed (OTA_CONFIRM, ES256 signed): OTA_INFO
-     gives it good, unflagged, with secure version 2 -- and on the esp32c3 the
-     eFuse floor raised to 2 by ESP-IDF's mark-valid, in QEMU's file-backed
-     eFuses only. A cold boot runs it from ota_1 with no trial.
+ 11. Release 2 activated and confirmed (OTA_CONFIRM, ES256 signed, owner
+     q316 b): the app writes the request and stays on trial; at the reset
+     after it layer 0 verifies the request with the image key and writes the
+     entry VALID, and OTA_INFO gives it good, unflagged, with secure version 2
+     -- and on the esp32c3 the eFuse floor raised to 2 by ESP-IDF's
+     bootloader as it loads a VALID entry, in QEMU's file-backed eFuses only.
+     A cold boot runs it from ota_1 with no trial. A confirm signed by another
+     key is taken by the app, refused by layer 0 at the reset, and ESP-IDF
+     rolls back to ota_0 with the floor where it was.
  12. With <prov-build-out>: the provisioning image (esp32-p4-design.md
      section 2.4) on fresh eFuses with secure boot and no UDS. PROV_GENKEY
      returns a P-256 point and the part logs the burn; PROV_PUBKEY agrees; a
@@ -129,6 +134,11 @@ ERR_CRYPTO = 14
 ERR_PROTECTED_REGION = 16
 ERR_AUTH_REQUIRED = 17
 BOOT_TIMEOUT = 90
+# boot/hal/esp32/boot_l0.c sb_refusal: ESP-IDF's secure boot v2 check, run
+# alone over the image's signed span, refused it. Layer 0's own line: the
+# classic ESP32 bootloader compiles ESP-IDF's logs out (LOG_LEVEL_NONE).
+SB_REFUSED = re.compile(r'tfw-l0: app at 0x[0-9a-f]+ refused by secure boot v2: signature over '
+                        r'0x[0-9a-f]+ bytes does not verify \(err 0x[0-9a-f]+\)')
 OTA_TIMEOUT = 120              # one command's fixed part; ota() adds the image's length
 # The floor of bytes per second a host must keep while QEMU's CPU reads and
 # hashes the image for OTA_END: a loaded verify host streamed a whole release
@@ -695,7 +705,7 @@ def main():
         q.stop()
     text = (work / 'boot-tampered.log').read_text(errors='replace')
     facts = boot_facts(text)
-    expect(sb_refused and 'Secure boot signature verification failed' in text
+    expect(sb_refused and SB_REFUSED.search(text)
            and not facts['measurement'] and not facts['wire'],
            'tampered image, checksum and SHA-256 fixed up: the secure boot v2 signature refused it; '
            'no measurement, no wire')
@@ -710,7 +720,7 @@ def main():
     padflip[hashed + 32 + l0_seal.TRAILER_LEN - 1] ^= 0x01
     text, ok = refused(machine, with_app(work, base, app, padflip, 'trailer-flip'), efuse, wc, wlog,
                        work / 'boot-trailer-flip.log', r'tfw-l0: app at 0x[0-9a-f]+ failed verification')
-    expect(ok and 'Secure boot signature verification failed' in text,
+    expect(ok and SB_REFUSED.search(text),
            'a trailer byte flipped, not re-signed: secure boot v2 refused it -- the span between the '
            'appended SHA-256 and the signature sector is signed; no measurement, no wire')
 
@@ -751,7 +761,7 @@ def main():
         text, ok = refused(machine, with_app(work, base, app, image.read_bytes(), name), efuse, wc, wlog,
                            work / f'boot-{name}.log', r'tfw-l0: app at 0x[0-9a-f]+ refused by the trailer gate')
         expect(ok and f'refused by the trailer gate (status {status})' in text
-               and 'Secure boot signature verification failed' not in text,
+               and not SB_REFUSED.search(text),
                f'{what}, re-signed for secure boot v2: the gate refused it (status {status}); '
                'no measurement, no wire')
 
@@ -918,14 +928,23 @@ def main():
                    logs=(wlog10, blog))
             q.wait_for(authorized)
             q.wait_for(link, count=2)
-            kept = ota_info(wc, port, work / f'info-{name}-1.log', *attest,
-                            '-confirm', '-signed-image', rel2, '-auth-key', image_pem, logs=(blog,))
+            # wirecheck confirms, prints OTA_INFO, then resets: the app only
+            # writes the request, so the info is still the trial's.
+            asked = ota_info(wc, port, work / f'info-{name}-1.log', *attest,
+                             '-confirm', '-signed-image', rel2, '-auth-key', image_pem, '-reset',
+                             logs=(blog,))
+            q.wait_for(link, count=3)
+            kept = ota_info(wc, port, work / f'info-{name}-settled.log', *attest, logs=(blog,))
         finally:
             q.stop()
+        expect(asked == (STATE_TRIAL, v2, v1, FLAG_TRIAL, m2),
+               f'OTA_CONFIRM refused without OTA_AUTH, taken after one; the app writes the request '
+               f'and release 2 stays on trial until the reset (got {asked})')
+        expect('tfw-l0: trial confirmed' in blog.read_text(errors='replace'),
+               'at the reset layer 0 verified the confirm request and settled the trial', logs=(blog,))
         want = (STATE_GOOD, v2, v2, 0, m2)
         expect(kept == want,
-               f'OTA_CONFIRM refused without OTA_AUTH, taken after one: release 2 good, unflagged, '
-               f'version {v2}, floor {v2} (got {kept})')
+               f'after the reset: release 2 good, unflagged, version {v2}, floor {v2} (got {kept})')
         cold_log = work / f'boot-{name}-cold.log'
         q, port = boot(machine, flash10, efuse10, cold_log)
         try:
@@ -937,12 +956,46 @@ def main():
                and not re.findall(on_trial, cold_log.read_text(errors='replace')),
                f'cold boot: release 2 from ota_1 at 0x{o1:x}, no trial, the same OTA_INFO', logs=(cold_log,))
 
-    # 8-10 share nothing but their read-only inputs, so they run side by side:
+    # 11b: an authorized trial, confirmed by a signature the image key did not make.
+    def forged():
+        name = 'forged'
+        blog, wlog11 = work / f'boot-{name}.log', work / f'ota-{name}.log'
+        q, port = boot(machine, copy(work / 'flash.bin', work / f'flash-{name}.bin'),
+                       copy(efuse, work / f'efuse-{name}.bin'), blog)
+        try:
+            q.wait_for(link)
+            expect(wirecheck(wc, port, wlog11, *stage, '-auth-key', image_pem) == 0,
+                   'release 2 streamed and activated, OTA_AUTH signed by the image key; soft reset',
+                   logs=(wlog11, blog))
+            q.wait_for(authorized)
+            q.wait_for(link, count=2)
+            asked = ota_info(wc, port, work / f'info-{name}-1.log', *attest,
+                             '-confirm', '-signed-image', rel2, '-auth-key', stranger_pem, '-reset',
+                             logs=(blog,))
+            q.wait_for(link, count=3)
+            back = ota_info(wc, port, work / f'info-{name}-2.log', *attest, logs=(blog,))
+        finally:
+            q.stop()
+        expect(asked == (STATE_TRIAL, v2, v1, FLAG_TRIAL, m2),
+               f'a confirm signed by another key: the app holds no key and takes it, release 2 '
+               f'still on trial (got {asked})')
+        text = blog.read_text(errors='replace')
+        expect(f'tfw-l0: trial not confirmed (status {ERR_AUTH_REQUIRED})' in text
+               and 'tfw-l0: trial confirmed' not in text
+               and verified(blog) == [(f'{o0:x}', m1), (f'{o1:x}', m2), (f'{o0:x}', m1)],
+               'at the reset layer 0 refused the forged confirm and ESP-IDF rolled back to ota_0',
+               logs=(blog,))
+        want = (STATE_GOOD, v1, v1, FLAG_FELL_BACK, m1)
+        expect(back == want,
+               f'after the roll-back: ota_0 good, version {v1}, FELL_BACK, the floor still {v1} '
+               f'(got {back})')
+
+    # 9-11b share nothing but their read-only inputs, so they run side by side:
     # each its own QEMU, copies, port and logs, and each streams the whole
     # image. Every round runs to its end, so each stops its own QEMU; then the
     # first failure in round order is raised.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        rounds = [pool.submit(r) for r in (unauthorized, rollback, confirmed)]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        rounds = [pool.submit(r) for r in (unauthorized, rollback, confirmed, forged)]
     for r in rounds:
         r.result()
 

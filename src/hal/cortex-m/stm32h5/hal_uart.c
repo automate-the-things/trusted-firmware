@@ -77,6 +77,8 @@ static void vcp_pins(void)
     TFW_H5_GPIO_AFRH(bank) = tfw_h5_field4(tfw_h5_field4(TFW_H5_GPIO_AFRH(bank),
                                                          TFW_H5_CON_TX_PIN, TFW_H5_CON_AF),
                                            TFW_H5_CON_RX_PIN, TFW_H5_CON_AF);
+    TFW_H5_GPIO_OTYPER(bank) &= ~((1u << TFW_H5_CON_TX_PIN) |
+                                  (1u << TFW_H5_CON_RX_PIN));   /* push-pull */
     TFW_H5_GPIO_MODER(bank) = tfw_h5_field2(tfw_h5_field2(TFW_H5_GPIO_MODER(bank),
                                                           TFW_H5_CON_TX_PIN, TFW_H5_MODE_AF),
                                             TFW_H5_CON_RX_PIN, TFW_H5_MODE_AF);

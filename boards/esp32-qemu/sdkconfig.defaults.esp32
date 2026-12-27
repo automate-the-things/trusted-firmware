@@ -4,3 +4,11 @@
 # The original ESP32: secure boot v2 needs chip revision 3, and the test's
 # eFuses state it.
 CONFIG_ESP32_REV_MIN_3=y
+
+# With secure boot v2 the ESP32 ROM refuses a bootloader larger than its 48 KB
+# staging area, signature block included. ESP-IDF's own bootloader messages
+# are compiled out (their format strings were most of the excess); layer 0
+# keeps its error and info lines (LOG_LOCAL_LEVEL in boot_l0.c), which the QEMU
+# test reads. The C3's bootloader is unchanged.
+CONFIG_BOOTLOADER_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y

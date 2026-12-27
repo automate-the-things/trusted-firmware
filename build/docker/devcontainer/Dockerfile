@@ -22,7 +22,7 @@ ARG TARGETARCH
 ENV GOTOOLCHAIN=local CGO_ENABLED=0 GOPROXY=${GO_BUILD_PROXY} GOBIN=/out
 RUN apk add --no-cache curl tar
 COPY scripts/tool-pins.sh /tmp/tool-pins.sh
-# gosec builds in a throwaway module so x/tools can be raised to XTOOLS_VERSION (see tool-pins.sh); the others build with the x/tools their go.mod names.
+# gosec builds in a throwaway module so x/tools and x/net can be raised to XTOOLS_VERSION and XNET_VERSION (see tool-pins.sh); the others build with the x/tools their go.mod names.
 RUN set -eu; \
     . /tmp/tool-pins.sh; \
     retry() { n=1; until "$@"; do [ "$n" -ge 3 ] && return 1; echo "retry $n: $*" >&2; n=$((n+1)); sleep $((n*5)); done; }; \
@@ -30,7 +30,7 @@ RUN set -eu; \
     retry go install "github.com/rhysd/actionlint/cmd/actionlint@${ACTIONLINT_VERSION}"; \
     ( d="$(mktemp -d)"; cd "$d"; \
       go mod init gosec-build; \
-      retry go get "github.com/securego/gosec/v2/cmd/gosec@${GOSEC_VERSION}" "golang.org/x/tools@${XTOOLS_VERSION}"; \
+      retry go get "github.com/securego/gosec/v2/cmd/gosec@${GOSEC_VERSION}" "golang.org/x/tools@${XTOOLS_VERSION}" "golang.org/x/net@${XNET_VERSION}"; \
       retry go install github.com/securego/gosec/v2/cmd/gosec; \
       cd /; rm -rf "$d" ); \
     retry go install "golang.org/x/vuln/cmd/govulncheck@${GOVULNCHECK_VERSION}"; \
