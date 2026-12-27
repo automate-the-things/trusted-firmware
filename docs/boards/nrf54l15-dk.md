@@ -121,7 +121,7 @@ and host-tested and none run on the board: PWM (`hal_pwm.c`,
    `mk/arch/cortex-m/nrf54l.ld`, proven by new cases in
    `test/unit/test_nrf54l_soc.c` over the register model, then a bench boot.
 7. **CRACEN and the crypto tier** (owner decision, ADR open question 4 and
-   ADR #15 open question 4; waits on slices 2 and 5): a provider beside
+   ADR #15 question 5; waits on slices 2 and 5): a provider beside
    `src/crypto/optiga/`, the `CAPS` tier set in
    `boards/nrf54l15-dk/board_profile.h`, proven by a case in
    `test/unit/test_board_nrf54l15-dk.c` and a host test of the provider over
@@ -271,9 +271,10 @@ says there is no nRF54L15 port upstream; its correction is the coordinator's.
   forcing BL2 off, this part's secure world with our DICE partition is
   Nordic's TF-M, an external MCUboot or none, so the licence check of
   Nordic's SDK is on this board's path.
-- **ADR #15 open question 4** (crypto tier values): a KMU key used through
-  CRACEN is hidden even from secure code, which is a stronger claim than
-  "TrustZone-isolated key".
+- **ADR #15 question 5** (crypto tier values): closed (owner question 323); a
+  KMU key used through CRACEN is hidden even from secure code, a hardware key
+  store, so this board reports `TFW_CRYPTO_SECURE_ELEMENT` (2) when that
+  provider lands.
 - **The `nrf54l15` row's enrolment**: there is no Ethernet on this board.
 
 ## What is left in the row
