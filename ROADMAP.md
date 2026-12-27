@@ -22,8 +22,8 @@ Bare-metal firmware for the trusted platform: one wire protocol, one Go SDK. Dev
 - **host-sdk** — `tfw_` rename, `Device.AttestCSR`, host rebuild on header change, `sdk/go` — [#2](../../issues/2), [#31](../../issues/31), [#29](../../issues/29), [sdk/go/v0.3.0-alpha](../../releases/tag/sdk/go/v0.3.0-alpha) — done
 - **application-sdk** — the application interface for `trusted-firmware-<application>` repositories: APP_INFO, the evidence claims, the update hooks and APP_CMD — [#51](../../issues/51) closed — done
 - **public-surface-stability** — the wire protocol, the host SDK and CLI, the image and provisioning formats, the persistent layouts and the evidence listed with versions; additive-only from the platform's version 1 freeze; guarded by the SDK export check, recorded frames, golden images and an update-from-previous run — [docs/public-surface-stability/](docs/public-surface-stability/engineering.md), [#1547](../../issues/1547) closed — done
-- **docs-match-main** — the SPEC statuses, every `docs/<feature>/` folder, the README, the API and SDK reference and the operator guides describe what main does today — [#1691](../../issues/1691) closed — done
-- **device-security-event-evidence** — the device's security-event record bound as a Detached Submodule Digest under `a6` in the version-2 claims set, read over serial with `HSM_RECORD_READ` (0x7C) and carried beside the evidence by the xkms adapter; the format is go-xkms's row of the same name — [#283](../../issues/283) closed, [go-xkms #1765](../../../go-xkms/issues/1765) — done
+- **docs-match-main** — the SPEC statuses, every `docs/<feature>/` folder, the README, the API and SDK reference and the operator guides describe what main does today — [#1691](../../issues/1691) — done
+- **device-security-event-evidence** — the device's security-event record bound as a Detached Submodule Digest under `a6` in the version-2 claims set, read over serial with `HSM_RECORD_READ` (0x7C) and carried beside the evidence by the xkms adapter; the format is go-xkms's row of the same name — [#283](../../issues/283) closed, [go-xkms #1817](../../../go-xkms/issues/1817) — done
 
 ## Now
 
