@@ -1,6 +1,6 @@
 # tfw-boot — API
 
-> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-24
+> **Status: NORMATIVE** · Scope: trusted-firmware · Last verified: 2026-12-27
 > Conflicts with this document are defects. Fix them here first.
 
 One transport: the framed UART protocol (`src/proto/frame.c`), polled, no
@@ -120,10 +120,14 @@ or brown-out flag beside it. `tfw_boot_request_take` clears it unconditionally b
 anything else in `main()`, so an abandoned or timed-out session never repeats.
 Shared encoder/validator: `boot/boot_request.{c,h}`; the application's side is
 `src/core/update_request.c` (`update_request_none.c` on boards with no boot
-section, `update_request_store.c` on a 2560 store image).
+section, `update_request_arch.c` on the ESP32, `update_request_store.c` on a
+two-slot image built for the store: `BOOT_AB=1` with `OTA_STAGE=1`; the three
+refuse mode 1 with `TFW_ERR_UNSUPPORTED`).
 
-`tfw-boot` also emits one unsolicited `EVENT` frame on entry to recovery,
-carrying the `tfw_status_t` reason it refused to boot — the same set
+`tfw-boot` also emits one unsolicited `EVENT` frame on entry to recovery
+(with `BOOT_OTA=0`, the Cortex-M one repeats it for each frame it receives and
+the AVR one sends nothing), carrying the `tfw_status_t` reason it refused to
+boot — the same set
 `tfw_boot_evaluate` can return (see [engineering.md](engineering.md)'s error
 table).
 
