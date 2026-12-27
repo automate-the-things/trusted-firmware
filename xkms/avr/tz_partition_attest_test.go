@@ -65,15 +65,10 @@ type tzEvidence struct {
 	csr   []byte            // ATTEST_CSR's r||s for the same nonce
 }
 
-func emitTZEvidence(t *testing.T, keyAuth string) tzEvidence {
-	t.Helper()
-	return emitTZEvidenceAt(t, keyAuth)
-}
-
-// emitTZEvidenceAt is emitTZEvidence with the emitter's optional last
-// argument: the byte, in hex, that fills the partition's CDI. Another CDI is
-// another alias key under the same DeviceID key.
-func emitTZEvidenceAt(t *testing.T, keyAuth string, cdi ...string) tzEvidence {
+// emitTZEvidence runs the emitter for keyAuth's nonce. cdi is its optional
+// last argument: the byte, in hex, that fills the partition's CDI. Another CDI
+// is another alias key under the same DeviceID key.
+func emitTZEvidence(t *testing.T, keyAuth string, cdi ...string) tzEvidence {
 	t.Helper()
 	dir := os.Getenv("TFWSIM_DIR")
 	require.NotEmpty(t, dir, "TFWSIM_DIR names the host build (make xkms-test sets it)")
@@ -285,7 +280,7 @@ func TestTZPartitionRequestRefusedForAnotherNonce(t *testing.T) {
 
 func TestTZPartitionRequestRefusedForAnotherCertificate(t *testing.T) {
 	verified := verifyTZEvidence(t, emitTZEvidence(t, recKeyAuth))
-	another := emitTZEvidenceAt(t, recKeyAuth, "3c")
+	another := emitTZEvidence(t, recKeyAuth, "3c")
 
 	csr := another.possessionRequest(t, recKeyAuth)
 
