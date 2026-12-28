@@ -62,14 +62,28 @@ func runWritePubKey(set, args []string, path string, slot, baud int, timeout tim
 	return writePubKey(context.Background(), tfw.New(link, tfw.WithTimeout(timeout)), uint8(slot), key)
 }
 
+// slotUnknown is what a failed write leaves. One status covers the words of a
+// half and the read-back after them (tfw_prov_write_pubkey,
+// src/caps/provision_atecc.c), and X is in the slot before Y is sent.
+const slotUnknown = "the write or its read-back failed and the slot's content is unknown"
+
 // writePubKey writes key, X||Y, into slot. Device.ProvWritePubKey compares
 // the slot's read-back with the key and fails with a *tfw.ReadBackError when
-// they differ. An UNSUPPORTED answer is explained by explainUnsupported.
+// they differ, which says what the slot holds. BAD_STATE and PROTECTED_REGION
+// come before the refused request writes a word. An UNSUPPORTED answer is
+// explained by explainUnsupported. Any other failure is a slotUnknown.
 func writePubKey(ctx context.Context, dev *tfw.Device, slot uint8, key []byte) error {
 	fmt.Printf("  writing the public key into slot %d\n", slot)
 	if err := dev.ProvWritePubKey(ctx, slot, key); err != nil {
-		if errors.Is(err, tfw.StatusErrUnsupported) {
+		var readBack *tfw.ReadBackError
+		switch {
+		case errors.Is(err, tfw.StatusErrUnsupported):
 			return explainUnsupported(ctx, dev, slot, err)
+		case errors.As(err, &readBack),
+			errors.Is(err, tfw.StatusErrBadState),
+			errors.Is(err, tfw.StatusErrProtectedRegion):
+		default:
+			return fmt.Errorf("write public key into slot %d: %s: %w", slot, slotUnknown, err)
 		}
 		return fmt.Errorf("write public key into slot %d: %w", slot, err)
 	}
@@ -87,12 +101,14 @@ func explainUnsupported(ctx context.Context, dev *tfw.Device, slot uint8, refusa
 	_, efuse, err := readTier(ctx, dev)
 	switch {
 	case err != nil:
-		return fmt.Errorf("the part refused the write of slot %d: %w; its tier could not be read: %w", slot, refusal, err)
+		return fmt.Errorf("write public key into slot %d: %s: %w; the part's tier could not be read: %w",
+			slot, slotUnknown, refusal, err)
 	case efuse:
 		return fmt.Errorf("write public key into slot %d: either this part's UDS is an eFuse key and it has no public-key slots, "+
-			"or it is a secure element whose older firmware reports the element's own error this way: %w", slot, refusal)
+			"or it is a secure element whose older firmware reports the element's own error this way, and %s: %w",
+			slot, slotUnknown, refusal)
 	default:
-		return fmt.Errorf("the secure element refused the write of slot %d: %w", slot, refusal)
+		return fmt.Errorf("write public key into the secure element's slot %d: %s: %w", slot, slotUnknown, refusal)
 	}
 }
 
