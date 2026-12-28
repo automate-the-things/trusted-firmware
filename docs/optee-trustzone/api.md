@@ -1,8 +1,8 @@
 # OP-TEE on QEMU `virt` — API
 
-> **Status: BUILT** · Issue: [#253](../../../../issues/253) · SPEC row:
+> **Status: NORMATIVE** · Issue: [#253](../../../../issues/253) · SPEC row:
 > `optee-trustzone` (in progress, #430) · Scope: trusted-firmware; go-enclave (seam only,
-> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-12-23
+> [go-enclave#206](../../../../../go-enclave/issues/206)) · Last verified: 2026-12-24
 > Conflicts with this document are defects. Fix them here first.
 
 The interfaces of this project's two trusted applications, as the normal world
@@ -64,7 +64,7 @@ failure there is an interface break, not a test to update.
 
 Row `optee-vault-ta` (#1389) is a second TA, for go-enclave #549. This is its
 interface and its TA, `optee/vault/`, built and installed in the guest by
-`make optee-qemu` and checked there by `tfw-ta-check` (slice 4). The header is
+`make optee-qemu` and checked there by `tfw-ta-check`. The header is
 `optee/ta/include/tfw_vault_ta.h`, and `test/unit/test_optee_vault_ta.c` holds
 every literal in it to `optee/testdata/vault_vectors.h`. Its status and the
 cases the guest runs are in
@@ -103,7 +103,7 @@ identity has its own command set. The rules live in
   not.
 - **Handles.** A handle is 16 bytes: 8 from the TA's random source, so it
   cannot be guessed, then the instance's 64-bit serial (big-endian), so it is
-  unique. When the serial is spent, `STORE` answers `TEE_ERROR_GENERIC` and keeps nothing. `TEE_GenerateRandom` returns no status, so the TA has no answer for a failed source. The serial is visible, so a client can tell how many `STORE`s all
+  unique. When the serial is spent, `STORE` answers `TEE_ERROR_GENERIC` and keeps nothing. `TEE_GenerateRandom` returns no status: when the source fails, it panics the TA, which ends the instance and every item it holds. The serial is visible, so a client can tell how many `STORE`s all
   clients together have made since boot; the handle stays unguessable.
 - **Own items only.** `FETCH`, `WIPE` and `LIST` act on the caller's own items.
   Another client's handle answers `TEE_ERROR_ITEM_NOT_FOUND`, exactly as one
@@ -116,7 +116,7 @@ identity has its own command set. The rules live in
 **Session:** one of the logins above; open-session parameters all
 `TEEC_NONE`, anything else answers `TEE_ERROR_BAD_PARAMETERS`. One instance,
 kept alive across sessions, so a handle from one session works in the next
-session of the same client.
+session of the same client, also when no session was open in between.
 
 **Commands.** Ids, the unknown-id and wrong-`paramTypes` answers, and unlisted
 slots are as for the first TA above. `paramTypes` is given as the literal the
@@ -142,7 +142,8 @@ the item for its owner. *Use:* `FETCH` copies the bytes out, as often as asked.
 *Close:* `WIPE` zeroes the bytes and the handle and frees the memory at once;
 the handle is never drawn again while the instance lives, so a later `FETCH`
 or `WIPE` of it answers `TEE_ERROR_ITEM_NOT_FOUND`. `MAINT_WIPE_ALL` drops
-every item the same way; a reboot ends the instance and every item with it.
+every item the same way; a reboot or a panic of the TA ends the instance and
+every item with it.
 
 The vault holds no key, does no key operation and no attestation: it stores
 bytes and gives them back.

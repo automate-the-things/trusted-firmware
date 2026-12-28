@@ -1143,9 +1143,9 @@ static void test_the_vault_check_passes_every_case_against_the_ta(void)
         "tfw-ta-check: ok vault-handle-fresh",  "tfw-ta-check: ok vault-store-over",
         "tfw-ta-check: ok vault-fetch-short",   "tfw-ta-check: ok vault-bad-types",
         "tfw-ta-check: ok vault-unknown-id",    "tfw-ta-check: ok vault-maint-refused",
-        "tfw-ta-check: ok vault-public-refused",
+        "tfw-ta-check: ok vault-kept-alive",    "tfw-ta-check: ok vault-public-refused",
         "tfw-ta-check: vault built with heap 16384 bytes, maintenance login 0x00000006",
-        "tfw-ta-check: vault PASS, 11 of 11 passed",
+        "tfw-ta-check: vault PASS, 12 of 12 passed",
     };
     size_t i;
     vault_check_up(TFW_VAULT_DATA_SIZE);
@@ -1153,6 +1153,17 @@ static void test_the_vault_check_passes_every_case_against_the_ta(void)
     for (i = 0; i < sizeof(lines) / sizeof(lines[0]); i++)
         TEST_ASSERT_TRUE_MESSAGE(vault_says(lines[i]), lines[i]);
     TEST_ASSERT_NULL(strstr(vault_text, "FAIL"));
+    vault_check_down();
+}
+
+/* Without the keep-alive flag the instance, and its items, end with the only session. */
+static void test_a_ta_that_ends_with_its_session_fails_vault_kept_alive(void)
+{
+    vault_check_up(TFW_VAULT_DATA_SIZE);
+    tfw_gp_mock.single_instance = 0;
+    TEST_ASSERT_EQUAL_INT_MESSAGE(1, vault_run(), vault_text);
+    TEST_ASSERT_TRUE(vault_says("tfw-ta-check: FAIL vault-kept-alive"));
+    TEST_ASSERT_TRUE(vault_says("tfw-ta-check: ok vault-public-refused"));
     vault_check_down();
 }
 
@@ -1310,6 +1321,7 @@ int main(void)
     RUN_TEST(test_destroy_wipes_every_item);
     RUN_TEST(test_no_key_operation_is_linked);
     RUN_TEST(test_the_vault_check_passes_every_case_against_the_ta);
+    RUN_TEST(test_a_ta_that_ends_with_its_session_fails_vault_kept_alive);
     RUN_TEST(test_a_fetch_that_returns_other_bytes_fails_vault_store_fetch);
     RUN_TEST(test_a_wiped_handle_that_still_fetches_fails_vault_wipe);
     RUN_TEST(test_a_reused_handle_fails_vault_handle_fresh);

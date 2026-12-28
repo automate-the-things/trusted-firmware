@@ -181,7 +181,7 @@ class OpteeTa(unittest.TestCase):
         _, out = self.recipe("integration-test-optee")
         self.assertIn("OPTEE_GUEST_CMD='xtest -l 0 && tfw-ta-check'", out)
         self.assertIn("test cases? of which 0 failed", out)
-        self.assertIn("'tfw-ta-check: vault PASS, 11 of 11 passed'", out)
+        self.assertIn("'tfw-ta-check: vault PASS, 12 of 12 passed'", out)
         for line in ("tfw-ta-check: ok get-info", "tfw-ta-check: ok get-random",
                      "tfw-ta-check: ok seal-max", "tfw-ta-check: ok seal-over",
                      "tfw-ta-check: ok unseal-over",
@@ -196,7 +196,7 @@ class OpteeTa(unittest.TestCase):
         "tfw-ta-check: ok vault-handle-fresh", "tfw-ta-check: ok vault-store-over",
         "tfw-ta-check: ok vault-fetch-short", "tfw-ta-check: ok vault-bad-types",
         "tfw-ta-check: ok vault-unknown-id", "tfw-ta-check: ok vault-maint-refused",
-        "tfw-ta-check: ok vault-public-refused",
+        "tfw-ta-check: ok vault-kept-alive", "tfw-ta-check: ok vault-public-refused",
     )
 
     def build(self, *args):
@@ -221,6 +221,13 @@ class OpteeTa(unittest.TestCase):
         m = re.search(r"#define TFW_VAULT_TA_UUID((?:[^\n]*\\\n)*[^\n]*)", header)
         self.assertIsNotNone(m, "tfw_vault_ta.h defines no TFW_VAULT_TA_UUID")
         self.assertEqual(re.sub(r"[\s\\]", "", m.group(1)), want)
+
+    def test_the_vault_is_one_instance_kept_alive_for_every_session(self):
+        flags = re.findall(r"^#define TA_FLAGS\s+\(([^)]*)\)$",
+                           self.read("optee", "vault", "user_ta_header_defines.h"), re.M)
+        self.assertEqual([sorted(f.split(" | ")) for f in flags],
+                         [["TA_FLAG_INSTANCE_KEEP_ALIVE", "TA_FLAG_MULTI_SESSION",
+                           "TA_FLAG_SINGLE_INSTANCE"]])
 
     def test_the_vault_ta_is_built_between_the_two_passes_and_installed(self):
         root, out = self.build()
@@ -332,7 +339,7 @@ class OpteeTa(unittest.TestCase):
         block = re.search(r"\nOPTEE_TACHK_LINES := (.*?[^\\])\n", self.read("mk", "optee.mk"), re.S)
         self.assertIsNotNone(block, "mk/optee.mk sets no OPTEE_TACHK_LINES")
         lines = re.findall(r"'(tfw-ta-check: [^']*)'", block.group(1))
-        self.assertEqual(len(lines), 20)
+        self.assertEqual(len(lines), 21)
         for line in lines:
             self.assertIn("'" + line + "'", out)
         _, whole = self.recipe("integration-test-optee")
@@ -571,6 +578,27 @@ class OpteePrebuilt(unittest.TestCase):
         rc, out = make("-n", "--assume-old=optee-tools", "OPTEE_CACHE=" + os.path.join(self.tmp, "n"), "optee-qemu")
         self.assertEqual(rc, 0, out)
         self.assertLess(out.index("/tfw/check"), out.index("rm -f "), out)
+
+    def test_a_boot_builds_first_unless_the_output_is_from_the_present_sources(self):
+        # A stub in MAKE's place records each make a recipe starts, and fails it.
+        log, stub = os.path.join(self.tmp, "make.log"), os.path.join(self.tmp, "make-stub")
+        with open(stub, "w", encoding="utf-8") as f:
+            f.write("#!/bin/sh\necho \"$*\" >> '%s'\nexit 1\n" % log)
+        os.chmod(stub, 0o755)
+        for target in ("optee-run", "integration-test-optee-tachk"):
+            for name, stamp in (("same", var("OPTEE_TFW_KEY")), ("other", "0123456789ab"),
+                                ("none", None)):
+                with self.subTest(target=target, stamp=name):
+                    cache, _ = self.stack(target + "-" + name, "a warm build", stamp)
+                    with open(log, "w", encoding="utf-8"):
+                        pass
+                    # No outcome succeeds: the build is the stub, and the stack has no QEMU.
+                    rc, out = make(target, "OPTEE_CACHE=" + cache, "OPTEE_GUEST_CMD=true",
+                                   "MAKE=" + stub)
+                    self.assertNotEqual(rc, 0, out)
+                    with open(log, encoding="utf-8") as f:
+                        built = "optee-qemu" in f.read().split()
+                    self.assertEqual(built, name != "same", out)
 
     def test_a_failed_install_leaves_no_ready_marker(self):
         built, _ = self.built("built", "this commit")
