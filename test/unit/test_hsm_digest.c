@@ -238,7 +238,7 @@ static void test_the_spare_byte_is_never_encoded(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(want, &buf[HEAD_LEN], sizeof want);
 }
 
-/* #283 Codex P1: with the head unreadable the record has no count, so the
+/* #283: with the head unreadable the record has no count, so the
  * encoder would read no entry; it must not then pass the empty record's
  * Claims-Set or digest off as the device's evidence. */
 static void test_a_failed_head_read_fails_the_claims_set_and_leaves_it(void)

@@ -148,7 +148,7 @@ static void test_a_write_beside_the_network_block_takes_no_gate(void)
     gate_says = TFW_ERR_AUTH_REQUIRED;
     TEST_ASSERT_EQUAL(TFW_ERR_PROTECTED_REGION, ee_write((uint16_t)(TFW_NETCFG_ADDR - 1u), 1u));
     /* Past the block lies ordinary EEPROM, the bootloader's end being below it
-     * at 0x140 (m1100): written, and still without the gate. */
+     * at 0x140: written, and still without the gate. */
     TEST_ASSERT_EQUAL(TFW_OK, ee_write(NET_END, 1u));
     TEST_ASSERT_EQUAL_UINT(0u, gate_calls);
     TEST_ASSERT_EQUAL_HEX8(0x5Au, tfw_mock_eeprom()[NET_END]);
