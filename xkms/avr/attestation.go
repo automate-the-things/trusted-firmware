@@ -1,15 +1,5 @@
-// Copyright (c) 2026 Jeremy Hahn
-// Copyright (c) 2026 Automate The Things, LLC
-//
-// This file is part of go-xkms.
-//
-// go-xkms is dual-licensed:
-//
-// 1. GNU Affero General Public License v3.0 (AGPL-3.0)
-//    See LICENSE file or visit https://www.gnu.org/licenses/agpl-3.0.html
-//
-// 2. Commercial License
-//    Contact licensing@automatethethings.com for commercial licensing options.
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-License-Identifier: commercial
 
 package avr
 
@@ -138,10 +128,10 @@ type Attestation struct {
 
 	// ApplicationEvidence is the 32-byte value claim 273 carries for its one
 	// file, "app": the application's evidence, or the firmware's measurement
-	// where no application supplies any. It is decoded by sdk/go
-	// (tfw.AliasUCCS, tfw.ApplicationEvidence), the owner of the claim format,
-	// so the adapter and every other sdk/go reader agree on what the device
-	// said. A claim 273 sdk/go refuses refuses the attestation.
+	// where no application supplies any. It is decoded by go-xkms's
+	// dice.ApplicationEvidence, the decoder its enrolment server applies to the
+	// same claim, so the adapter and that server agree on what the device said.
+	// A claim 273 that decoder refuses refuses the attestation.
 	ApplicationEvidence [tfw.ApplicationEvidenceLen]byte
 
 	// Ueid is the device's unique identifier, type byte included, read by
@@ -194,11 +184,12 @@ type Attestation struct {
 //
 // What is checked, in order, and every one of them refuses:
 //
-//  1. The challenge is the enrolment width. Refused here, before a frame is
+//  1. The key is addressed by KeyCN.
+//  2. The challenge is the enrolment width. Refused here, before a frame is
 //     built, because the device's other nonce is 16 bytes and a device handed
 //     the shorter one cannot tell it was truncated.
-//  2. The key is addressed by KeyCN and the device has a key (hasDeviceKey).
-//  3. The device's CAPS advertise attestation and its tier can attest.
+//  3. The device has a key (hasDeviceKey), its CAPS advertise attestation and
+//     its tier can attest.
 //  4. The bytes parse as a certificate.
 //  5. dice.Verify, in one call: the device-signed leaf's key is on P-256 and
 //     its signature is ECDSA-SHA256 (the element holds a key on no other
@@ -209,7 +200,8 @@ type Attestation struct {
 //     replayed recording, and it is compared in constant time), the
 //     operational flags are within PermittedFlags, and, when roots are
 //     configured, the certificate descends from one.
-//  6. Claim 273, the application evidence, decodes through sdk/go.
+//  6. Claim 273, the application evidence, decodes through go-xkms's
+//     dice.ApplicationEvidence.
 //
 // The nonce check is NOT conditional on anything. Anchoring is, because roots
 // belong to whoever configured them and a bench device has none; Anchored says
@@ -266,8 +258,10 @@ func (b *Backend) AttestKey(ctx context.Context, attrs *types.KeyAttributes, non
 	// the device between the two. The record can still move under the read
 	// (the engine appends in the device's own loop), so a mismatch retakes the
 	// pair, certificate then record, once, and a second refuses.
-	b.wire.Lock()
-	defer b.wire.Unlock()
+	if err := b.lockWire(); err != nil {
+		return nil, err
+	}
+	defer b.unlockWire()
 	att, err := b.attestPair(ctx, nonce)
 	if errors.Is(err, errRecordMoved) {
 		att, err = b.attestPair(ctx, nonce)
@@ -350,14 +344,10 @@ func (b *Backend) checkAliasCertificate(der, nonce []byte) (*Attestation, error)
 	// dice.Verify does all of it: the P-256 device-residency constraint, the
 	// chain, the nonce in constant time, the operational flags and the UEID.
 	//
-	// This used to be an open-coded sequence here, because dice.Verify demanded
-	// a DiceTcbInfo extension and the AVR alias certificate then carried only
-	// tcg-dice-UCCS-evidence. That was the verifier being wrong rather than the
-	// device: r23 section 6.1.4 says UCCS "MAY be used in addition to or in
-	// place of DiceTcbInfoSeq or DiceTcbInfo". Fixed there, so the long way
-	// round is gone and there is one implementation of what DICE evidence means.
-	// The alias certificate now carries a TCG DiceTcbInfo beside the UCCS
-	// evidence (#213).
+	// The alias certificate carries tcg-dice-UCCS-evidence with a TCG
+	// DiceTcbInfo beside it; r23 section 6.1.4 says UCCS "MAY be used in
+	// addition to or in place of DiceTcbInfoSeq or DiceTcbInfo".
+	//
 	// The raw-key path anchors on the provisioned DeviceID key twice, as
 	// go-xkms's verifier does: the leaf carries exactly that key, and is
 	// signed by it (LeafSignerKey below). A leaf the pinned key signed over
@@ -408,18 +398,10 @@ func (b *Backend) checkAliasCertificate(der, nonce []byte) (*Attestation, error)
 		return nil, &errs.Joined{Lead: ErrMalformedCertificate, Detail: "claim 273", Cause: dice.ErrMeasurementsShape}
 	}
 
-	// Not fatal, and deliberately so -- see the identical fail-safe-to-
-	// unattested comment where AttestLevel is first read in NewBackend. The
-	// DICE chain above has already proved this evidence is genuine; a crypto
-	// tier this host cannot yet classify only degrades the reported trust
-	// level to Unattested, it does not invalidate the attestation itself.
-	level, err := b.AttestLevel()
-	if err != nil {
-		b.logger.Warn("device reports a crypto tier this host cannot classify",
-			"crypto_tier", uint8(b.caps.CryptoTier),
-			"error", err,
-		)
-	}
+	// The DICE chain above has already proved this evidence is genuine; a crypto
+	// tier this host cannot classify only degrades the reported trust level to
+	// Unattested, it does not invalidate the attestation itself.
+	level := b.attestLevelLogged()
 	echoed := make([]byte, len(nonce))
 	copy(echoed, nonce)
 
