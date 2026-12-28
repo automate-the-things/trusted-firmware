@@ -13,9 +13,12 @@
  * necessary there: an application can stage an image and reboot into a
  * bootloader that only measures, verifies and commits.
  *
- *   recovery/recovery_ota.c    serves a framed OTA session. The device stays
- *                              reachable and a new image can be sent.
- *   recovery/recovery_halt.c   stops. Recovery needs a programmer.
+ *   recovery/recovery_ota.c      serves a framed OTA session. The device stays
+ *                                reachable and a new image can be sent. It has
+ *                                both functions.
+ *   hal/<arch>/recovery_halt.c   stops. Recovery needs a programmer. It is
+ *                                linked with recovery/session_none.c, which
+ *                                opens no session.
  *
  * tfw_boot_recovery does not return, because every caller reaches it having
  * established that no image may run -- and a recovery that could return would

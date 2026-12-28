@@ -76,7 +76,7 @@ BOOT_OTA_SRCS := boot/recovery/recovery_ota.c boot/boot_ota.c boot/boot_session.
 BOOT_OTA_DEFS :=
 else
 # The Cortex-M halt names its refusal in an EVENT frame, so it takes the framer; the AVR halt has no room for it and stops mute.
-BOOT_OTA_SRCS := $(BOOT_HAL_DIR)/recovery_halt.c $(if $(filter cortex-m,$(ARCH)),src/proto/frame.c)
+BOOT_OTA_SRCS := $(BOOT_HAL_DIR)/recovery_halt.c boot/recovery/session_none.c $(if $(filter cortex-m,$(ARCH)),src/proto/frame.c)
 BOOT_OTA_DEFS :=
 endif
 
@@ -741,15 +741,15 @@ $(BOOT_TEST_DIR)/test_boot_ota_store_avr_mutate_2560: test/unit/boot/test_boot_o
         boot/hal/avr/boot_ota_store_avr.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_2560_CFLAGS) -Itest/mock/avr_regs $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# recovery_halt.c alone: cli and power-down over test/mock/avr_regs.
+# recovery_halt.c with the no-op session of its row: cli and power-down over test/mock/avr_regs.
 $(BOOT_TEST_DIR)/test_boot_recovery_halt_avr_mutate: test/unit/boot/test_boot_recovery_halt_avr_mutate.c \
-        boot/hal/avr/recovery_halt.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
+        boot/hal/avr/recovery_halt.c boot/recovery/session_none.c $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) $(BOOT_TEST_CFLAGS) -Itest/mock/avr_regs $(EXTRA_CFLAGS) -o $@ $^ $(EXTRA_LDFLAGS)
 
-# boot/hal/cortex-m/recovery_halt.c alone, with the framer it sends its EVENT through, under the MPS2 AN505's profile.
+# boot/hal/cortex-m/recovery_halt.c with the no-op session of its row and the framer it sends its EVENT through, under the MPS2 AN505's profile.
 BOOT_TEST_BINS += $(BOOT_TEST_DIR)/test_boot_cm_recovery_halt
 $(BOOT_TEST_DIR)/test_boot_cm_recovery_halt: boot/hal/cortex-m/test/test_boot_cm_recovery_halt.c \
-        boot/hal/cortex-m/recovery_halt.c src/proto/frame.c src/proto/crc16.c src/proto/crc16_update.c \
+        boot/hal/cortex-m/recovery_halt.c boot/recovery/session_none.c src/proto/frame.c src/proto/crc16.c src/proto/crc16_update.c \
         $(HOST_DIR)/unity.o | $(BOOT_TEST_DIR)
 	@$(HOST_CC) -Iboot -Itest/model/cortex-m -Itest/model -Isrc/hal/cortex-m -Isrc/proto \
 	   $(subst -Iboards/$(HOST_BOARD),-Iboards/mps2-an505,$(filter-out $(HOST_EXTRA_DEFS),$(BOOT_TEST_CFLAGS))) \

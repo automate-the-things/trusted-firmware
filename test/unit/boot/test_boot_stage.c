@@ -532,7 +532,7 @@ static void test_a_page_size_the_copy_cannot_use_is_refused(void)
     TEST_ASSERT_EQUAL_UINT(0u, tfw_boot_mock_page_writes());
 }
 
-/* boot_stage.c:291: with no store on the bus, take() never runs. */
+/* boot_stage.c:286: with no store on the bus, take() never runs. */
 static void test_no_store_on_the_bus_takes_nothing_and_keeps_the_mark(void)
 {
     stage(1000u, 1200u, TFW_BOARD_ID, 1);
@@ -542,7 +542,7 @@ static void test_no_store_on_the_bus_takes_nothing_and_keeps_the_mark(void)
     TEST_ASSERT_EQUAL_HEX8((uint8_t)TFW_STAGE_MARK_MAGIC, tfw_nor_model_mem()[MARK]);
 }
 
-/* boot_stage.c:77: id 00 30 10 is a part, not a bus of zeros. */
+/* boot_stage.c:72: id 00 30 10 is a part, not a bus of zeros. */
 static void test_a_maker_byte_of_zero_alone_is_not_an_absent_part(void)
 {
     stage(1000u, 1200u, TFW_BOARD_ID, 1);
@@ -551,7 +551,7 @@ static void test_a_maker_byte_of_zero_alone_is_not_an_absent_part(void)
     assert_installed(1200u);
 }
 
-/* boot_stage.c:77: id FF 30 10 is a part, not a floating bus. */
+/* boot_stage.c:72: id FF 30 10 is a part, not a floating bus. */
 static void test_a_maker_byte_of_ones_alone_is_not_an_absent_part(void)
 {
     stage(1000u, 1200u, TFW_BOARD_ID, 1);
@@ -560,7 +560,7 @@ static void test_a_maker_byte_of_ones_alone_is_not_an_absent_part(void)
     assert_installed(1200u);
 }
 
-/* boot_stage.c:252-259: the first measurement read finds no store. */
+/* boot_stage.c:247-254: the first measurement read finds no store. */
 static void test_a_store_silent_in_the_measurement_copies_nothing_and_keeps_the_mark(void)
 {
     stage(1000u, 1200u, TFW_BOARD_ID, 1);
