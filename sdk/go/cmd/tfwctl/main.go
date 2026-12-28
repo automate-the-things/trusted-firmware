@@ -40,7 +40,7 @@ func usage() {
 <port> is a serial port, or tcp://host:port for an Ethernet device: tfwctl
 listens there, the device's network-block endpoint, and runs the command on
 the first device to connect within -timeout. Over Ethernet the device answers
-only caps, app, attest, attest-cert, attest-csr, ota-stage, ota-status,
+only caps, pin, app, attest, attest-cert, attest-csr, ota-stage, ota-status,
 ota-activate and ota-confirm. unix:<path> is an emulator's UART on a Unix
 socket (QEMU -serial unix:<path>,server=on): tfwctl dials it within -timeout
 and talks to it as to a serial port.
