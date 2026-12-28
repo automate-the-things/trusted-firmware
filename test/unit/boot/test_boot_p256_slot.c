@@ -8,10 +8,8 @@
 #include <string.h>
 #include "unity.h"
 #include "boot_verify.h"
-#include "tfw/progmem.h"
+#include "verify/p256_key.h"
 #include "wycheproof_p256.h"
-
-extern const uint8_t tfw_boot_p256_key[64] TFW_PROGMEM;
 
 void setUp(void) {}
 void tearDown(void) {}
@@ -37,6 +35,15 @@ static void test_the_shipped_slot_is_erased_flash(void)
     TEST_ASSERT_EQUAL_HEX8_ARRAY(erased, tfw_boot_p256_key, 64);
 }
 
+/* The refusal every verifier shares, before any curve library sees the key:
+ * dropping it from the load fails here. */
+static void test_loading_the_shipped_slot_is_refused(void)
+{
+    uint8_t key[64];
+
+    TEST_ASSERT_EQUAL_INT(TFW_ERR_CRYPTO, tfw_boot_p256_key_load(key));
+}
+
 static void test_the_shipped_slot_refuses_a_valid_signature(void)
 {
     uint16_t v = first_valid_of_key0();
@@ -60,6 +67,7 @@ int main(void)
 {
     UNITY_BEGIN();
     RUN_TEST(test_the_shipped_slot_is_erased_flash);
+    RUN_TEST(test_loading_the_shipped_slot_is_refused);
     RUN_TEST(test_the_shipped_slot_refuses_a_valid_signature);
     RUN_TEST(test_the_shipped_slot_still_refuses_a_supplied_key);
     return UNITY_END();
