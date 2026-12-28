@@ -26,6 +26,7 @@
 #include "tfw/protocol.h"
 #include "../core/app_runner.h"
 #include "../core/handoff.h"
+#include "../core/le32.h"
 #include "../core/platform_id.h"
 
 /* Offsets into the evidence, per include/tfw/protocol.h. */
@@ -78,12 +79,6 @@ void tfw_attest_measurement(uint8_t out[TFW_SHA256_LEN])
     }
 }
 
-static void put_u32(uint8_t *p, uint32_t v)
-{
-    p[0] = (uint8_t)(v);       p[1] = (uint8_t)(v >> 8);
-    p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
-}
-
 static tfw_status_t build(const uint8_t *nonce)
 {
     uint8_t     digest[TFW_SHA256_LEN];
@@ -123,10 +118,10 @@ static tfw_status_t build(const uint8_t *nonce)
      * says so by the tier -- rather than using a RAM counter that resets with
      * the device and would make every boot look like the first. */
     if (tfw_crypto_counter(0u, &boot) == TFW_OK) {
-        put_u32(&evidence[OFF_BOOTCOUNT], boot);
+        tfw_put_le32(&evidence[OFF_BOOTCOUNT], boot);
     }
 
-    put_u32(&evidence[OFF_UPTIME], (uint32_t)tfw_hal_millis());
+    tfw_put_le32(&evidence[OFF_UPTIME], (uint32_t)tfw_hal_millis());
 
     /* Sign everything before the signature field. The nonce is inside that
      * span, which is what binds this evidence to this challenge. */

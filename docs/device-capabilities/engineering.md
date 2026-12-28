@@ -15,7 +15,8 @@ writer over the frame payload (`include/tfw/reader.h`, `include/tfw/writer.h`).
 | `src/caps/gpio.h` | `tfw_gpio_cmd_mode`, `tfw_gpio_cmd_read`, `tfw_gpio_cmd_write`; `tfw_gpio_resolve` | direction, level in, level out; the pin lookup every command that drives a pin shares |
 | `src/caps/sched.h` | `tfw_sched_cmd_set`, `_cancel`, `_query`; `tfw_sched_init`, `tfw_sched_poll`, `tfw_sched_active`, `tfw_sched_holds` | arm/cancel/query a timed pin; `poll` runs from the main loop; `holds` is whether a pin has an armed timer |
 | `src/caps/analog.h` | `tfw_analog_cmd_read`, `tfw_analog_cmd_set_ref` | raw ADC count, reference select |
-| `src/caps/pwm.h` | `tfw_pwm_cmd_write`, `tfw_tone_cmd_start`, `tfw_tone_cmd_stop`; `tfw_pwm_holds`, `tfw_tone_holds`, `tfw_pwm_release`, `tfw_tone_release` | duty cycle; tone lives in its own `.c` for file-selection gating; whether PWM or a tone drives a pin, and the stop a timed hold uses to take it |
+| `src/caps/pwm.h` | `tfw_pwm_cmd_write`; `tfw_pwm_holds`, `tfw_tone_holds`, `tfw_pwm_release`, `tfw_tone_release` | duty cycle; whether PWM or a tone drives a pin, and the stop a timed hold uses to take it |
+| `src/caps/tone.h` | `tfw_tone_cmd_start`, `tfw_tone_cmd_stop` | start and stop a tone; tone lives in its own `.c` for file-selection gating |
 | `src/caps/pulse.h` | `tfw_pulse_cmd_in`, `tfw_pulse_cmd_capture` | one pulse width; edge-interval capture |
 | `src/caps/storage.h` | `tfw_storage_cmd_read`, `tfw_storage_cmd_write` | EEPROM read/write |
 | `src/caps/bus.h` | `tfw_i2c_cmd_xfer`, `tfw_i2c_cmd_config`, `tfw_spi_cmd_xfer`, `tfw_spi_cmd_config`, `tfw_ow_cmd_reset`, `_write`, `_read`; `tfw_bus_init` | I2C, SPI, 1-Wire; `tfw_bus_init` applies the boot defaults, called once from `main.c` |
