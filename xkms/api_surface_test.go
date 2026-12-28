@@ -148,8 +148,8 @@ type secret struct{ Field int }
 	}
 }
 
-// publicPackages type-checks nothing: it reads the export data of the module's
-// public packages, keyed by their directory in the module.
+// publicPackages is the module's public packages, read from their export data
+// and keyed by their directory in the module.
 func publicPackages(t *testing.T) map[string]*types.Package {
 	t.Helper()
 	const format = "{{if .Export}}{{.ImportPath}}\t{{.Export}}\t{{.Name}}" +
