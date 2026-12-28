@@ -22,7 +22,8 @@ override BOOT_PUBKEY := $(value BOOT_PUBKEY)
 export BOOT_PUBKEY
 # BENCH_KEY and BENCH_PUBKEY (mk/boot-bench.mk) and TMPDIR, where that file puts the image with the
 # UDS in it, are paths and data the same way. One that is not given stays unset, for its default.
-$(foreach v,BENCH_KEY BENCH_PUBKEY TMPDIR,$(if $(filter undefined,$(origin $(v))),,$(eval override $(v) := $$(value $(v)))))
+# One that is given is exported by name: make exports a command-line variable, but not one an override has set again.
+$(foreach v,BENCH_KEY BENCH_PUBKEY TMPDIR,$(if $(filter undefined,$(origin $(v))),,$(eval override $(v) := $$(value $(v)))$(eval export $(v))))
 
 # VERSION and APP_EVIDENCE_REF (ALIAS_UCCS_V3=1's claims set and reference, #1555) are data the
 # same way: one from the command line or the environment is pinned to its literal text here,

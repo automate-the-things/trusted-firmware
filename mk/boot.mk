@@ -1268,17 +1268,14 @@ $(error $(BOOT_FLASH_GOAL): boards/$(BOARD)/profile.mk names no BOOT_EESAVE_FUSE
 endif
 endif
 endif
-# The fuse and bit those checks read are the board's own, its profile's := and nothing else: another bit that reads 0 would pass for EESAVE, and the chip erase would take the EEPROM. The rule pins them against an app.mk that sets either for one target.
-BOOT_EESAVE_GOALS := boot-flash boot-flash-uds boot-provision-uds board-restore
-BOOT_EESAVE_GOAL  := $(firstword $(filter $(BOOT_EESAVE_GOALS),$(MAKECMDGOALS)))
-ifneq ($(BOOT_EESAVE_GOAL),)
+# The fuse and bit those checks read are the board's own, its profile's := and nothing else: another bit that reads 0 would pass for EESAVE, and the chip erase would take the EEPROM. Refused whatever the goal is, since an application's own target can have boot-flash as a prerequisite. The rule pins them against an app.mk that sets either for one target.
 ifneq ($(filter-out file undefined,$(origin BOOT_EESAVE_FUSE) $(origin BOOT_EESAVE_BIT)),)
-$(error $(BOOT_EESAVE_GOAL): REFUSED. BOOT_EESAVE_FUSE and BOOT_EESAVE_BIT are the part's, and only boards/$(BOARD)/profile.mk sets them; leave both off the command line and out of the environment)
+$(error $(or $(firstword $(MAKECMDGOALS)),make): REFUSED. BOOT_EESAVE_FUSE and BOOT_EESAVE_BIT are the part's, and only boards/$(BOARD)/profile.mk sets them; leave both off the command line and out of the environment)
 endif
-endif
-# By another name first: in the rule, the variable's own name is already the value app.mk gave the target.
-BOOT_EESAVE_PROFILE_FUSE := $(BOOT_EESAVE_FUSE)
-BOOT_EESAVE_PROFILE_BIT  := $(BOOT_EESAVE_BIT)
+BOOT_EESAVE_GOALS := boot-flash boot-flash-uds boot-provision-uds board-restore
+# By another name first: in the rule, the variable's own name is already the value app.mk gave the target. override, or a command line that sets these names would win.
+override BOOT_EESAVE_PROFILE_FUSE := $(BOOT_EESAVE_FUSE)
+override BOOT_EESAVE_PROFILE_BIT  := $(BOOT_EESAVE_BIT)
 $(BOOT_EESAVE_GOALS): override BOOT_EESAVE_FUSE := $(BOOT_EESAVE_PROFILE_FUSE)
 $(BOOT_EESAVE_GOALS): override BOOT_EESAVE_BIT := $(BOOT_EESAVE_PROFILE_BIT)
 
@@ -1287,10 +1284,13 @@ boot-flash: ISP_RERUN = BOOT_TIER=$(BOOT_TIER) BOOT_MEASURE=$(BOOT_MEASURE) BOOT
                         BOOT_OTA=$(BOOT_OTA) BOOT_STORE=$(BOOT_STORE)
 # BOOT_FLASH_HEX is the image it writes: the build's, unless boot-provision-uds or mk/boot-bench.mk's boot-flash-uds names its temporary copy with the UDS in it.
 BOOT_FLASH_HEX ?= $(BOOT_TARGET).hex
-# BOOT_FLASH_LOCAL, set by boot-provision-uds, has this make check its own programmer too: an app.mk can give boot-flash another ISP_PORT than the target that ran it.
-BOOT_FLASH_LOCAL ?=
+# BOOT_FLASH_ISP, set by boot-provision-uds, is the avrdude, part, programmer and port that read the lock byte, and the only ones this make uses: an app.mk can give boot-flash others, and the chip erase would then take the identity of a board nobody checked.
+BOOT_FLASH_ISP ?=
+ifneq ($(BOOT_FLASH_ISP),)
+boot-flash: override ARCH_ISP := $(BOOT_FLASH_ISP)
+endif
 boot-flash: $(BOOT_FLASH_HEX)
-	@$(if $(BOOT_FLASH_LOCAL),$(BOOT_ISP_LOCAL); )$(ARCH_BOOT_FLASH)
+	@$(ARCH_BOOT_FLASH)
 
 # BOOT_PUBKEY is the image-signing public key boot-provision-uds puts in the release tfw-boot: a PEM PUBLIC KEY. The Makefile takes its name as data.
 ifneq ($(filter boot-provision-uds,$(MAKECMDGOALS)),)
@@ -1313,7 +1313,7 @@ BOOT_UDS_LAST_STEP = \
 # The image, with the UDS in it, goes to the programmer in the clear: one avrdude reaches over a network is refused. Read from the words avrdude would get, so no quoting hides it.
 BOOT_ISP_LOCAL = \
   if ! (set -- $(ARCH_ISP); for arg; do case "$$arg" in *[nN][eE][tT]:*) exit 1;; esac; done); then \
-    echo "$@: REFUSED. ISP_PORT names a network programmer, which would carry the UDS over the network; use one on this host. Nothing was written to the part" >&2; exit 1; \
+    echo "$@: REFUSED. ISP_PORT names a network programmer, which would carry the UDS over the network; use one on this host. Nothing was drawn or written" >&2; exit 1; \
   fi
 
 # BOOT_PUBKEY's 64 bytes against the bench key's, in $$tmp/bench.pub. The bench key's private half is on a bench, so a part that trusts it is not a released part.

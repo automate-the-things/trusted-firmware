@@ -116,10 +116,10 @@ class BootFlashEesave(unittest.TestCase):
     def calls(self):
         return [json.loads(l) for l in self.log.read_text().splitlines()]
 
-    def boot_flash(self, board, *extra):
+    def boot_flash(self, board, *extra, goal="boot-flash"):
         hexfile = make_var(board, self.build, "$(BOOT_TARGET).hex")
         return subprocess.run(
-            ["make", "--no-print-directory", "-o", hexfile, "boot-flash",
+            ["make", "--no-print-directory", "-o", hexfile, goal,
              f"BOARD={board}", f"BUILD_DIR={self.build}", *extra],
             cwd=ROOT, env=self.env, capture_output=True, text=True)
 
@@ -185,18 +185,56 @@ class BootFlashEesave(unittest.TestCase):
         self.assertIn(f"only boards/{board}/profile.mk sets them", r.stderr)
         self.assertEqual(self.calls(), [])
 
-    def test_an_application_sets_no_eesave_bit_for_boot_flash(self):
+    def app(self, *lines):
+        """An application whose app.mk ends in `lines`, as a make argument."""
+        app = pathlib.Path(tempfile.mkdtemp(dir=self.dir, prefix="app-"))
+        (app / "main.c").write_text("")
+        (app / "app.mk").write_text("\n".join(
+            ["APP_NAME := bit", "APP_SRCS := main.c", *lines, ""]))
+        return f"APP_DIR={app}"
+
+    def test_no_name_for_the_eesave_bit_reaches_the_recipe(self):
         board = eesave_boards()[0]
         other = self.programmed_elsewhere(board)
-        app = self.dir / "app"
-        app.mkdir()
-        (app / "main.c").write_text("")
-        (app / "app.mk").write_text("APP_NAME := bit\nAPP_SRCS := main.c\n"
-                                    f"boot-flash: BOOT_EESAVE_BIT = {other}\n")
-        r = self.boot_flash(board, f"APP_DIR={app}")
+        for args in ([f"BOOT_EESAVE_PROFILE_BIT={other}"],
+                     [f"BOOT_EESAVE_PROFILE_BIT={other}", "-e"],
+                     [self.app(f"boot-flash: BOOT_EESAVE_BIT = {other}")],
+                     [self.app(f"boot-flash: override BOOT_EESAVE_BIT = {other}")],
+                     [self.app(f"override BOOT_EESAVE_PROFILE_BIT := {other}")]):
+            with self.subTest(args=args):
+                self.log.write_text("")
+                r = self.boot_flash(board, *args)
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn("REFUSED. EESAVE is not programmed", r.stderr)
+                self.assertEqual(self.writes(self.calls()), [])
+
+    def test_no_name_for_the_eesave_fuse_reaches_the_recipe(self):
+        board = eesave_boards()[0]
+        fuse, bit, _ = self.profile(board)
+        elsewhere = next(f for f in ("efuse", "lfuse") if f != fuse)
+        self.part(**{elsewhere: f"0x{0xff & ~(1 << bit):02x}"})
+        r = self.boot_flash(board, f"BOOT_EESAVE_PROFILE_FUSE={elsewhere}")
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("REFUSED. EESAVE is not programmed", r.stderr)
         self.assertEqual(self.writes(self.calls()), [])
+
+    def test_the_eesave_bit_is_the_boards_where_boot_flash_is_a_prerequisite(self):
+        # MAKECMDGOALS names the application's own target alone.
+        board = eesave_boards()[0]
+        other = self.programmed_elsewhere(board)
+        ours = "REFUSED. EESAVE is not programmed"
+        for line, var, why in (
+                ("", f"BOOT_EESAVE_BIT={other}", "profile.mk sets them"),
+                ("", "BOOT_EESAVE_FUSE=lock", "profile.mk sets them"),
+                ("", f"BOOT_EESAVE_PROFILE_BIT={other}", ours),
+                (f"app-install: override BOOT_EESAVE_BIT = {other}", "BOOT_OTA=0", ours)):
+            with self.subTest(line=line, var=var):
+                self.log.write_text("")
+                r = self.boot_flash(board, self.app("app-install: boot-flash", line), var,
+                                    goal="app-install")
+                self.assertNotEqual(r.returncode, 0, r.stdout)
+                self.assertIn(why, r.stderr)
+                self.assertEqual(self.writes(self.calls()), [])
 
     def test_first_flash_writes_the_record_then_eesave_then_flashes(self):
         for board in eesave_boards():
