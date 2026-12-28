@@ -175,8 +175,8 @@ static uint32_t slot_addr(const char *nm_path, const char *name, size_t len)
         }
     }
     (void)fclose(f);
-    die("tfw-boot.elf has no slot to provision", name);
-    return 0u;
+    fprintf(stderr, "cm_image: %s has no slot %s to provision\n", nm_path, name);
+    exit(2);
 }
 
 /* An erased slot is the proof the address is right: the build leaves both

@@ -15,7 +15,7 @@
 # socket, so internal/peer resets the guest with QMP system_reset where it
 # pulses DTR on a real board. The suite itself is unchanged.
 #
-# Two boots, each a QEMU of its own:
+# The boots, each a QEMU of its own:
 #
 #   boot.bin, the image cm_image provisions with a UDS, runs the suite's
 #   soft-tier rows (e2e_firmware_test.go) and the dice and attestcsr rows
@@ -68,7 +68,7 @@
 #
 # is the board's store row instead (mk/arch/cortex-m-targets.mk
 # cortex-m-qemu-store-wire): tfw-boot built with BOOT_STORE=1 and app.bin the
-# application with the stager (OTA_STAGE=1). Two boots again:
+# application with the stager (OTA_STAGE=1). Two boots:
 #
 #   staging runs the firmware, OTA and app rows on it. The image stages, so
 #   the OTA gate row runs its stager legs, OTA_CONFIRM refused as unknown;
@@ -258,7 +258,7 @@ wire() {
     alive
 }
 
-# cycle <name> <test>: boot boot.bin under QEMU, run the one OTA test <test>
+# cycle <name> <test>: boot boot.bin under QEMU, run the one test <test>
 # against it, and stop QEMU.
 cycle() {
     boot "$1" boot.bin
