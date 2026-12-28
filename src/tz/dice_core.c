@@ -143,7 +143,7 @@ static tfw_status_t tbs_digest(const tfw_alias_parts_t *p,
     if (head[CERT_HDR_LEN] != 0x30u || head[CERT_HDR_LEN + 1u] != 0x82u) {
         return TFW_ERR_INTERNAL;
     }
-    tbs = (uint16_t)(4u + (((uint16_t)head[CERT_HDR_LEN + 2u] << 8) |
+    tbs = (uint16_t)(4u + (((uint32_t)head[CERT_HDR_LEN + 2u] << 8) |
                            head[CERT_HDR_LEN + 3u]));
     if (tbs > TFW_ALIAS_SOFT_TBS_LEN) {
         return TFW_ERR_INTERNAL;
