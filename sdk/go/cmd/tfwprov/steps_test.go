@@ -20,7 +20,9 @@ type element struct {
 	refuseCmd    tfw.Cmd
 	refuseNth    int
 	refuseStatus tfw.Status
-	pub          []byte
+	// infoStatus, when set, is the answer to every ProvInfo.
+	infoStatus tfw.Status
+	pub        []byte
 	// genkeys, when set, are the points successive PROV_GENKEYs make: each
 	// replaces pub, as a new key replaces the slot's.
 	genkeys [][]byte
@@ -54,6 +56,9 @@ func (e *element) answer(f tfw.Frame) (tfw.Status, []byte) {
 	}
 	switch cmd {
 	case tfw.CmdProvInfo:
+		if e.infoStatus != tfw.StatusOK {
+			return e.infoStatus, nil
+		}
 		return tfw.StatusOK, append(make([]byte, 4+32), e.lock[:]...)
 	case tfw.CmdProvGenKey:
 		if len(e.genkeys) > 0 {
