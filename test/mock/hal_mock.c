@@ -54,6 +54,7 @@ static uint8_t  ow_present;
 static unsigned ow_reads;                /* calls tfw_hal_ow_read took */
 static uint32_t last_i2c_hz;
 static uint8_t  last_spi_mode, last_spi_clkdiv, last_spi_lsb;
+static uint8_t  xfer_spi_mode, xfer_spi_clkdiv, xfer_spi_lsb;
 static tfw_status_t bus_fail;            /* every bus transfer's status; TFW_OK = none */
 static tfw_status_t bus_init_fail;       /* i2c_init/spi_init's status; TFW_OK = none */
 static tfw_status_t gpio_io_fail;        /* every gpio read/write's status; TFW_OK = none */
@@ -178,6 +179,7 @@ void tfw_mock_reset(void)
     tone_hz = 0u; tone_stop_fail = TFW_OK; pulse_in_us = 0u; capture_n = 0u;
     bus_resp_n = 0u; last_i2c_addr = 0xFFu; ow_present = 0u; ow_reads = 0u;
     last_i2c_hz = 0xFFFFFFFFuL; last_spi_mode = last_spi_clkdiv = last_spi_lsb = 0xFFu;
+    xfer_spi_mode = xfer_spi_clkdiv = xfer_spi_lsb = 0xFFu;
     bus_fail = TFW_OK; bus_init_fail = TFW_OK; gpio_io_fail = TFW_OK; pwm_fail = TFW_OK;
     pwm_calls = 0u;
 }
@@ -197,6 +199,9 @@ uint32_t tfw_mock_last_i2c_hz(void)      { return last_i2c_hz; }
 uint8_t  tfw_mock_last_spi_mode(void)    { return last_spi_mode; }
 uint8_t  tfw_mock_last_spi_clkdiv(void)  { return last_spi_clkdiv; }
 uint8_t  tfw_mock_last_spi_lsb(void)     { return last_spi_lsb; }
+uint8_t  tfw_mock_xfer_spi_mode(void)    { return xfer_spi_mode; }
+uint8_t  tfw_mock_xfer_spi_clkdiv(void)  { return xfer_spi_clkdiv; }
+uint8_t  tfw_mock_xfer_spi_lsb(void)     { return xfer_spi_lsb; }
 void     tfw_mock_bus_fails(tfw_status_t st)     { bus_fail = st; }
 void     tfw_mock_bus_init_fails(tfw_status_t st) { bus_init_fail = st; }
 void     tfw_mock_gpio_io_fails(tfw_status_t st) { gpio_io_fail = st; }
@@ -646,6 +651,7 @@ tfw_status_t tfw_mock_spi_xfer(const tfw_pinref_t *cs, const uint8_t *wr,
                                uint8_t *rd, uint8_t len)
 {
     (void)cs; (void)wr;
+    xfer_spi_mode = last_spi_mode; xfer_spi_clkdiv = last_spi_clkdiv; xfer_spi_lsb = last_spi_lsb;
     if (bus_fail != TFW_OK) { return bus_fail; }
     for (uint8_t i = 0u; i < len; i++) { rd[i] = i < bus_resp_n ? bus_resp[i] : 0u; }
     return TFW_OK;

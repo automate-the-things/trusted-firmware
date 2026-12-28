@@ -128,6 +128,11 @@ uint32_t tfw_mock_last_i2c_hz(void);
 uint8_t  tfw_mock_last_spi_mode(void);
 uint8_t  tfw_mock_last_spi_clkdiv(void);
 uint8_t  tfw_mock_last_spi_lsb(void);
+/* The SPI settings in force when the last tfw_mock_spi_xfer ran, 0xFF before
+ * the first: a setting put right after the transfer does not show here. */
+uint8_t  tfw_mock_xfer_spi_mode(void);
+uint8_t  tfw_mock_xfer_spi_clkdiv(void);
+uint8_t  tfw_mock_xfer_spi_lsb(void);
 
 /* buses: while st is not TFW_OK, every I2C, SPI and 1-Wire transfer answers st
  * and fills nothing -- a bus that timed out or a device that never answered.
