@@ -315,20 +315,20 @@ func run(ctx context.Context, dev *tfw.Device, cmd string, args []string, asJSON
 			func() string { return h + "\n" })
 
 	case "reset":
-		mode := tfw.ResetSoft
+		mode, name := tfw.ResetSoft, "soft"
 		switch {
 		case len(args) > 1:
 			return fmt.Errorf("usage: reset [soft|boot]")
 		case len(args) == 0 || args[0] == "soft":
 		case args[0] == "boot":
-			mode = tfw.ResetBootloader
+			mode, name = tfw.ResetBootloader, "boot"
 		default:
 			return fmt.Errorf("usage: reset [soft|boot]")
 		}
 		if err := dev.Reset(ctx, mode); err != nil {
 			return err
 		}
-		return emit(out, asJSON, map[string]any{"reset": true, "mode": args},
+		return emit(out, asJSON, map[string]any{"reset": true, "mode": name},
 			func() string { return "reset accepted; the device acknowledged before restarting\n" })
 
 	case "mode":
