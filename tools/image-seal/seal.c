@@ -108,6 +108,27 @@ void tfw_seal_stream(const uint8_t *image, uint32_t len,
     memcpy(&out[total - (uint32_t)TFW_BOOT_TRAILER_LEN], trailer, TFW_BOOT_TRAILER_LEN);
 }
 
+tfw_status_t tfw_seal_update(const uint8_t *image, uint32_t len,
+                             const uint8_t tbs[TFW_BOOT_TR_SIGNED_LEN],
+                             const uint8_t sig[TFW_BOOT_SIG_LEN],
+                             const uint8_t *env, uint16_t env_len,
+                             uint8_t *out, uint32_t *total)
+{
+    uint8_t      trailer[TFW_BOOT_TRAILER_LEN];
+    tfw_status_t st;
+
+    if (env_len == 0u) {
+        return TFW_ERR_BAD_ARGC;
+    }
+    st = tfw_seal_trailer(image, len, tbs, sig, trailer);
+    if (st != TFW_OK) {
+        return st;
+    }
+    tfw_seal_stream(image, len, env, env_len, trailer, out);
+    *total = tfw_seal_stream_len(len, env_len);
+    return TFW_OK;
+}
+
 void tfw_seal_region(const uint8_t *image, uint32_t len,
                      const uint8_t trailer[TFW_BOOT_TRAILER_LEN], uint8_t *out)
 {

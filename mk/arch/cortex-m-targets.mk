@@ -451,14 +451,14 @@ TFM_NS_API_SRCS     ?= $(TFM_API_NS)/interface/src/tfm_tz_psa_ns_api.c \
 TFM_NS_VENEERS      ?= $(TFM_API_NS)/interface/lib/s_veneers.o
 TFM_PYTHON          ?= $(TFM_WORK)/venv/bin/python
 
-## tfm-ns-image: never run; mps2-an505: our firmware linked (TFM_NS=1) at TFM_WORK's TF-M build's non-secure region and signed for BL2's non-secure slot with TF-M's development key, written to TFM_WORK/tfw-ns/tfw_ns_signed.bin
-tfm-ns-image:
-	@[ -n "$(TFM_IDENTITY_SRCS)" ] || { echo "tfm-ns-image: $(BOARD) has no TFM_IDENTITY_SRCS in its profile.mk (mps2-an505 has)"; exit 1; }
+# The unsigned non-secure image, $(TFM_NS_OUT)/tfw_ns.bin: what tfm-ns-image signs to be flashed and tfm-ota-image signs to be downloaded.
+tfm-ns-bin:
+	@[ -n "$(TFM_IDENTITY_SRCS)" ] || { echo "$@: $(BOARD) has no TFM_IDENTITY_SRCS in its profile.mk (mps2-an505 has)"; exit 1; }
 	@set -e; layout=$$(scripts/tfm-ns-layout.sh "$(TFM_WORK)"); \
-	 for kv in $$layout; do case "$$kv" in NS_*=0x*) eval "$$kv" ;; *) echo "tfm-ns-image: $$kv"; exit 1 ;; esac; done; \
+	 for kv in $$layout; do case "$$kv" in NS_*=0x*) eval "$$kv" ;; *) echo "$@: $$kv"; exit 1 ;; esac; done; \
 	 if [ $$(( NS_CODE_SIZE )) -lt $(FLASH_BUDGET) ]; then \
-	   echo "tfm-ns-image: TF-M's non-secure code region ($$NS_CODE_SIZE) is smaller than FLASH_BUDGET ($(FLASH_BUDGET))"; exit 1; fi; \
-	 echo "tfm-ns-image: non-secure code at $$NS_CODE_START ($$NS_CODE_SIZE), data at $$NS_DATA_START ($$NS_DATA_SIZE)"; \
+	   echo "$@: TF-M's non-secure code region ($$NS_CODE_SIZE) is smaller than FLASH_BUDGET ($(FLASH_BUDGET))"; exit 1; fi; \
+	 echo "$@: non-secure code at $$NS_CODE_START ($$NS_CODE_SIZE), data at $$NS_DATA_START ($$NS_DATA_SIZE)"; \
 	 mkdir -p "$(TFM_NS_OUT)"; libs="$(TFM_NS_VENEERS)"; \
 	 for s in $(TFM_NS_API_SRCS); do o="$(TFM_NS_OUT)/$$(basename "$$s" .c).o"; \
 	   $(ARCH_CC) $(ARCH_MACH_CFLAGS) -Os -I"$(TFM_API_NS)/interface/include" -c "$$s" -o "$$o"; libs="$$libs $$o"; done; \
@@ -467,8 +467,13 @@ tfm-ns-image:
 	   TFM_NS_DATA_START=$$NS_DATA_START TFM_NS_DATA_SIZE=$$NS_DATA_SIZE; \
 	 $(MAKE) --no-print-directory firmware "$$@"; \
 	 target=$$($(MAKE) -s --no-print-directory tfm-ns-target "$$@"); \
-	 $(ARCH_OBJCOPY) -O binary "$$target.elf" "$(TFM_NS_OUT)/tfw_ns.bin"; \
-	 TFM_PYTHON="$(TFM_PYTHON)" scripts/tfm-ns-sign.sh "$(TFM_WORK)" "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_NS_OUT)/tfw_ns_signed.bin"; \
+	 $(ARCH_OBJCOPY) -O binary "$$target.elf" "$(TFM_NS_OUT)/tfw_ns.bin"
+
+TFM_NS_SIGN = TFM_PYTHON="$(TFM_PYTHON)" IMAGE_VERSION="$(IMAGE_VERSION)" scripts/tfm-ns-sign.sh
+
+## tfm-ns-image: never run; mps2-an505: our firmware linked (TFM_NS=1) at TFM_WORK's TF-M build's non-secure region and signed for BL2's non-secure slot with TF-M's development key, written to TFM_WORK/tfw-ns/tfw_ns_signed.bin; IMAGE_VERSION=<n> is its version and security counter, by default the TF-M build's
+tfm-ns-image: tfm-ns-bin
+	@set -e; $(TFM_NS_SIGN) "$(TFM_WORK)" "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_NS_OUT)/tfw_ns_signed.bin"; \
 	 echo "tfm-ns-image: $(TFM_NS_OUT)/tfw_ns_signed.bin (signed with the build's development non-secure key, scripts/tfm-ns-sign.sh)"; \
 	 sha256sum "$(TFM_NS_OUT)/tfw_ns_signed.bin"
 
@@ -476,6 +481,44 @@ tfm-ns-image:
 tfm-ns-target:
 	@echo "$(TARGET)"
 
+# The update image of a board that names TFM_OTA_SRCS: MCUboot's signed image as the image of an ordinary OTA stream, with the SUIT envelope and trailer v1 over all of it (mk/suit.mk's tools).
+# Two runs, because the signatures are made elsewhere. The first builds and signs the image and writes the two spans; the second, given both signatures, seals that same image.
+# It is not built or signed again there: neither is known to give the same bytes twice, and a signature covers one image. The second run makes the trailer's span again from the image
+# and IMAGE_VERSION and stops if it differs from the first run's, which is written last.
+# The spans end in .tbs, so `make bench-sign SUIT_OUT=<span without .tbs>` signs each (development only).
+TFM_OTA_UPDATE = $(TFM_NS_OUT)/tfw_ns_update
+
+tfm-ota-row:
+	@[ -n "$(TFM_OTA_SRCS)" ] || { echo "tfm-ota-image: $(BOARD) names no TFM_OTA_SRCS in its profile.mk: no image on it takes an update through TF-M"; exit 1; }
+	@[ -n "$(IMAGE_VERSION)" ] || { \
+	  echo "tfm-ota-image: name the image version: IMAGE_VERSION=<n>, at or above the device's floor."; \
+	  echo "  It is the trailer's image_version, the manifest's sequence number and MCUboot's security counter."; exit 1; }
+	@[ -n "$(SUIT_SIG)" ] && [ -n "$(IMAGE_SIG)" ] || [ -z "$(SUIT_SIG)$(IMAGE_SIG)" ] || { \
+	  echo "tfm-ota-image: name both signatures, SUIT_SIG=<file> and IMAGE_SIG=<file>, or neither to build the image they sign"; exit 1; }
+
+## tfm-ota-image: never run; boards that name TFM_OTA_SRCS: the update image TFM_WORK's TF-M build and our application both accept, IMAGE_VERSION=<n>: TFM_WORK/tfw-ns/tfw_ns_update.bin and the two spans to sign, then with SUIT_SIG=<file> IMAGE_SIG=<file> its OTA stream, tfw_ns_update.stream
+tfm-ota-image: tfm-ota-row $(SUIT_EMIT_BIN) $(IMAGE_SEAL_BIN)
+ifeq ($(SUIT_SIG)$(IMAGE_SIG),)
+	@$(MAKE) --no-print-directory tfm-ns-bin
+	@rm -f "$(TFM_NS_OUT)/tfw_ns_update.tbs" "$(TFM_NS_OUT)/tfw_ns_update.stream"
+	@$(TFM_NS_SIGN) --update "$(TFM_WORK)" "$(TFM_NS_OUT)/tfw_ns.bin" "$(TFM_OTA_UPDATE).bin"
+	@$(SUIT_EMIT_BIN) tbs "$(TFM_OTA_UPDATE).bin" "$(IMAGE_VERSION)" "$(TFM_OTA_UPDATE).suit-manifest" "$(TFM_OTA_UPDATE).suit.tbs"
+	@$(IMAGE_SEAL_BIN) tbs "$(TFM_OTA_UPDATE).bin" "$(IMAGE_VERSION)" $(IMAGE_FLAGS) "$(TFM_OTA_UPDATE).tbs"
+	@echo "  $(TFM_OTA_UPDATE).bin"
+	@echo "  $(TFM_OTA_UPDATE).suit.tbs, to sign for SUIT_SIG"
+	@echo "  $(TFM_OTA_UPDATE).tbs, to sign for IMAGE_SIG"
+	@echo "  then: this command again with SUIT_SIG=<file> IMAGE_SIG=<file>"
+else
+	@[ -f "$(TFM_OTA_UPDATE).tbs" ] || { \
+	  echo "tfm-ota-image: there is no $(TFM_OTA_UPDATE).tbs: run this first without SUIT_SIG and IMAGE_SIG"; exit 1; }
+	@$(IMAGE_SEAL_BIN) tbs "$(TFM_OTA_UPDATE).bin" "$(IMAGE_VERSION)" $(IMAGE_FLAGS) "$(TFM_OTA_UPDATE).tbs-now"
+	@cmp -s "$(TFM_OTA_UPDATE).tbs" "$(TFM_OTA_UPDATE).tbs-now" || { \
+	  echo "tfm-ota-image: $(TFM_OTA_UPDATE).tbs, the span that was signed, is not this image's at IMAGE_VERSION=$(IMAGE_VERSION)"; \
+	  echo "  IMAGE_FLAGS=$(IMAGE_FLAGS): name the first run's, or run it again without SUIT_SIG and IMAGE_SIG and sign what it writes"; exit 1; }
+	@$(SUIT_EMIT_BIN) envelope "$(TFM_OTA_UPDATE).suit-manifest" "$(SUIT_SIG)" "$(TFM_OTA_UPDATE).suit"
+	@$(IMAGE_SEAL_BIN) seal "$(TFM_OTA_UPDATE).bin" "$(TFM_OTA_UPDATE).tbs" "$(IMAGE_SIG)" "$(TFM_OTA_UPDATE).stream" - "$(TFM_OTA_UPDATE).suit"
+	@echo "  $(TFM_OTA_UPDATE).stream"
+endif
 
 # The bench set (slice 9): BL2 and the secure image from TFM_WORK's build, and the non-secure firmware, MCUboot-signed for that build's non-secure slot with TF-M's
 # default test key (plan Q8), named by TFM_NS_IMAGE. tfm-image-set gathers them in TFM_SET_DIR with the addresses scripts/tfm-flash-layout.sh reads from the
@@ -556,7 +599,7 @@ tfm-flash:
 	   f=$$d/$$1; $(call cm_write_verify,$$f,$$2); echo "$@: $$1 at $$2, read back equal"; done; \
 	 echo "$@: $(BOARD) has BL2, the secure image and the non-secure firmware of one build"
 
-.PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash tfm-ns-image tfm-ns-target
+.PHONY: tfm-secure tfm-secure-dev tfm-layout tfm-image-set tfm-flash tfm-ns-bin tfm-ns-image tfm-ns-target tfm-ota-row tfm-ota-image
 
 # Our firmware answering the tfwctl wire suite as TF-M's non-secure image (#608 slice 9e): BL2, the secure image and make tfm-ns-image's signed image, from the TF-M build in TFM_WORK, on one QEMU mps2-an521 (test/integration/cortex-m/qemu_tfm_wire_test.sh), with the DeviceID key make tfm-smoke-expected derives on the host from the partition's development inputs. The load addresses are the an521's primary slots as BL2 reads them, slice 9a's.
 TFM_WIRE_S_AT  ?= 0x10080000
