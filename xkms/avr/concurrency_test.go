@@ -240,6 +240,89 @@ func TestClosingOneBackendKeepsTheSharedWire(t *testing.T) {
 	assert.NotContains(t, wires, shared)
 }
 
+// wireRefs is the number of references held on device's shared lock.
+func wireRefs(device *tfw.Device) int {
+	wiresMu.Lock()
+	defer wiresMu.Unlock()
+	if w, ok := wires[device]; ok {
+		return w.refs
+	}
+	return 0
+}
+
+// attestDeadlineLink records how far off the read deadline of every
+// ATTEST_CERT page was when the SDK set it.
+type attestDeadlineLink struct {
+	*gatedLink
+	remaining []time.Duration
+}
+
+func (l *attestDeadlineLink) SetReadDeadline(deadline time.Time) error {
+	if n := len(l.requests); n > 0 && l.requests[n-1].Cmd() == tfw.CmdAttestCert {
+		l.remaining = append(l.remaining, time.Until(deadline))
+	}
+	return nil
+}
+
+// A backend built on a device in use leaves the running call's deadline alone:
+// the device's timeout changes only once the new backend holds the wire. The
+// call here is a paged ATTEST_CERT held at its first page, and every page must
+// be read under the timeout the call began with.
+func TestBuildingABackendKeepsTheRunningCallsTimeout(t *testing.T) {
+	const (
+		running = time.Hour
+		rebuilt = time.Minute
+	)
+	device := newAliasDevice(t)
+	nonce := bytes.Repeat([]byte{0x5A}, tfw.AliasNonceLen)
+	link := &attestDeadlineLink{gatedLink: newGatedLink(
+		secureElementLink().answerAttestCert(device.mint(t, nonce)))}
+	shared := newTestDevice(link)
+
+	config := testConfig()
+	config.RequestTimeout = running
+	a, err := NewBackend(context.Background(), config, shared)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, a.Close()) })
+
+	attested := make(chan error, 1)
+	link.armed.Store(true)
+	go func() {
+		_, err := a.AttestKey(context.Background(), &types.KeyAttributes{CN: DefaultKeyCN}, nonce)
+		attested <- err
+	}()
+	select {
+	case <-link.held:
+	case err := <-attested:
+		t.Fatalf("the attestation never reached the wire: %v", err)
+	}
+
+	before := wireRefs(shared)
+	built := make(chan error, 1)
+	go func() {
+		config := testConfig()
+		config.RequestTimeout = rebuilt
+		b, err := NewBackend(context.Background(), config, shared)
+		if err == nil {
+			err = b.Close()
+		}
+		built <- err
+	}()
+	// The new backend has taken its reference, so it is at the wire lock.
+	waiting := assert.Eventually(t, func() bool { return wireRefs(shared) > before },
+		linkTimeout, time.Millisecond, "the second backend never reached the wire")
+	close(link.release)
+	require.NoError(t, <-attested)
+	require.NoError(t, <-built)
+	require.True(t, waiting)
+
+	require.Greater(t, len(link.remaining), 1, "the certificate must take more than one page")
+	for page, remaining := range link.remaining {
+		assert.Greater(t, remaining, rebuilt,
+			"page %d was read under the timeout of a backend that did not hold the wire", page)
+	}
+}
+
 func TestRequestTimeoutExcludesQueueing(t *testing.T) {
 	const (
 		callers        = 16

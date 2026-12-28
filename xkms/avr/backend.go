@@ -142,10 +142,13 @@ func NewBackend(ctx context.Context, config *Config, device *tfw.Device) (*Backe
 	// caller's and this does change it: a backend that issues every command on
 	// that link owns the deadline those commands are given, and the alternative
 	// is a Config field that lies.
-	tfw.WithTimeout(config.RequestTimeout)(device)
-
+	//
+	// It is written under the wire lock: Do reads it for every frame, so a
+	// second backend built on a device in use would otherwise change the
+	// deadline in the middle of a running call.
 	wire := acquireWire(device)
 	wire.Lock()
+	tfw.WithTimeout(config.RequestTimeout)(device)
 	ctx, cancel := context.WithTimeout(ctx, config.RequestTimeout)
 	caps, err := device.Caps(ctx)
 	cancel()
