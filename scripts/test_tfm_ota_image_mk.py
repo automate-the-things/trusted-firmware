@@ -69,12 +69,12 @@ class TfmOtaImage(unittest.TestCase):
             "python", 'in=${*: -2:1} out=${*: -1}\n'
             f'{{ printf %s "{HEADER.decode()}"; cat "$in"; }} >"$out"\n' + then)
 
-    def run_make(self, *args, version="7", flags="0x01"):
+    def run_make(self, *args, version="7", flags="0x01", goal="tfm-ota-image", srcs="stand-in.c"):
         env = {k: v for k, v in os.environ.items()
                if k not in ("MAKEFLAGS", "MAKELEVEL", "MFLAGS", "IMAGE_FLAGS", "IMAGE_VERSION")}
         return subprocess.run(
-            ["make", "--no-print-directory", f"MAKE={self.make}", "tfm-ota-image",
-             f"BOARD={BOARD}", "TFM_OTA_SRCS=stand-in.c", f"BUILD_DIR={self.built.name}",
+            ["make", "--no-print-directory", f"MAKE={self.make}", goal,
+             f"BOARD={BOARD}", f"TFM_OTA_SRCS={srcs}", f"BUILD_DIR={self.built.name}",
              f"TFM_WORK={self.work}", f"TFM_PYTHON={self.python}", f"IMAGE_VERSION={version}",
              *([] if flags is None else [f"IMAGE_FLAGS={flags}"]), *args],
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=120)
@@ -153,6 +153,17 @@ class TfmOtaImage(unittest.TestCase):
         self.python = self.script("python", "exit 9\n")
         self.assert_refused(self.run_make(), "Error")
         self.assertEqual(list(self.out.glob("tfw_ns_update.*")), [])
+
+    def test_the_raw_image_of_a_tfm_only_board_is_not_sealed(self):
+        for goal in ("image-tbs", "image-seal"):
+            with self.subTest(goal=goal):
+                got = self.run_make(goal=goal)
+                self.assertNotEqual(got.returncode, 0, got.stdout)
+                self.assertIn("run make tfm-ota-image", got.stdout)
+                got = self.run_make(goal=goal, srcs="")
+                self.assertNotEqual(got.returncode, 0, got.stdout)
+                self.assertIn("nothing on it reads a trailer", got.stdout)
+                self.assertNotIn("tfm-ota-image", got.stdout)
 
 
 if __name__ == "__main__":

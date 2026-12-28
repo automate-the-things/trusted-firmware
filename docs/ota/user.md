@@ -60,7 +60,9 @@ must equal it, or the device refuses the image.
 trailer, version 0, a flag trailer v1 does not define, a board with no
 tfw-boot row, and a span for another image. The signature is not checked
 until the device checks it. `IMAGE_VERSION` must not be below the board's
-floor, or tfw-boot refuses the image.
+floor, or tfw-boot refuses the image. A board with no tfw-boot row that takes
+its update through TF-M is sent to `make tfm-ota-image`, below: BL2 refuses the
+raw image.
 
 ## Build an update for a TF-M board
 
