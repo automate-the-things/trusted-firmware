@@ -10,14 +10,19 @@ here, without the AVR toolchain, before firmware-matrix ever builds it.
 import os
 import subprocess
 import unittest
+from unittest import mock
+
+from test_build_dirs import SCRUB
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# The caller's build flags and make state, and the switches beside them that
+# choose a board's rows or an image's sources: a row is what the makefiles say.
+CALLER_ENV = SCRUB + ("ALIAS_UCCS_V3", "BOARD_ROWS", "BOARD_TIERS", "ETH_MAC", "HSM", "TFM_NS")
+
 
 def make(*args):
-    # Not the parent make's flags: a CRYPTO= on `make scripts-test` would
-    # otherwise reach these as a command-line variable.
-    env = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")}
+    env = {k: v for k, v in os.environ.items() if k not in CALLER_ENV}
     return subprocess.run(["make", "-s", "--no-print-directory", "-C", ROOT] + list(args),
                           capture_output=True, text=True, check=False, env=env)
 
@@ -91,7 +96,7 @@ STACK_WORDS = ("lwip", "uip", "tcp", "udp", "ipv4", "ipv6", "arp", "icmp", "dns"
 
 # Vendored code, listed whatever its name: a stack whose files no word above
 # matches is still a source here.
-VENDORED_DIRS = ("src/third_party/", "third_party/")
+VENDORED_DIRS = ("src/third_party/", "third_party/", "test/third_party/")
 
 # What a row may link from them, by board and tier: micro-ecc where the image
 # carries the soft root. A row not named here links none.
@@ -156,6 +161,10 @@ class NetworkSourcesTest(unittest.TestCase):
         # The boards whose default is serial too, not only the 2560's ETH=0 rows.
         self.assertLessEqual({"atmega2560", "atmega328p", "atmega32u4", "attiny85"}, boards)
 
+    def test_the_callers_environment_changes_no_row(self):
+        with mock.patch.dict(os.environ, {"ETH_CHIP": "w5500", "SOFT_ID": "hmac"}):
+            self.assert_links(["atmega2560", "soft"], eth_net("w5100", False))
+
     def test_an_added_source_fails_the_comparison(self):
         want = eth_net("w5100", False)
         self.assertEqual(want, listed_sources(want + ["src/main.c"]))
@@ -163,8 +172,9 @@ class NetworkSourcesTest(unittest.TestCase):
         self.assertNotEqual(want, listed_sources(want + ["src/core/tcp_in.c"]))
 
     def test_a_vendored_source_is_compared_too(self):
-        # Names no STACK_WORDS entry matches, in either vendored tree.
-        for src in ("src/third_party/tiny/pbuf.c", "third_party/lwip/src/core/pbuf.c"):
+        # Names no STACK_WORDS entry matches, in each vendored tree.
+        for src in ("src/third_party/tiny/pbuf.c", "third_party/lwip/src/core/pbuf.c",
+                    "test/third_party/unity/unity.c"):
             with self.subTest(src=src):
                 self.assertEqual(sorted(SERIAL_NET + [src]),
                                  listed_sources(SERIAL_NET + ["src/main.c", src]))
