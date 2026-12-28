@@ -157,8 +157,12 @@ BOOT_H = os.path.join("include", "tfw", "boot.h")
 
 # The hand-off field a port adds when an earlier stage hashed its boot stage,
 # and a profile's ways to name that stage as a layer: X_LAYER_BOOT or X_LAYERS := fw boot.
+# LAYER starts a word of the name, or follows a compiler's -D: PLAYER_BOOT is no layer.
 BOOT_HASH_FIELD = "TFW_BOOT_HO_BOOT_MEASUREMENT"
-BOOT_LAYER = re.compile(r"\w*LAYERS?_BOOT\b|\w*LAYERS?\b[^\n]*\bboot\b")
+BOOT_LAYER = re.compile(r"(?:\b|_|-D)LAYERS?(?:_BOOT\b|\b[^\n]*\bboot\b)")
+
+# A line break Make joins: after an odd number of backslashes, as "\\" is a backslash.
+MK_CONTINUED = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")
 
 # The code every board shares. A part's port is under src/hal/.
 SHARED_SOURCES = tuple(os.path.join("src", d) for d in ("core", "caps", "proto"))
@@ -423,11 +427,13 @@ def check_boot_layer(root, bdir, fail):
     """A profile names the boot stage as an evidence layer only where something
     that ran before it handed its hash over: a stage never measures itself
     (docs/manifest-device-layers/engineering.md)."""
+    header = strip_c_comments(read(os.path.join(bdir, "board_profile.h")))
+    profile = MK_CONTINUED.sub(r"\1 ", read(os.path.join(bdir, "profile.mk")))
     texts = {
-        "board_profile.h": strip_c_comments(read(os.path.join(bdir, "board_profile.h"))),
-        "profile.mk": re.sub(r"#[^\n]*", "", read(os.path.join(bdir, "profile.mk"))),
+        "board_profile.h": header.replace("\\\n", " "),
+        "profile.mk": re.sub(r"#[^\n]*", "", profile),
     }
-    named = [f for f, text in texts.items() if BOOT_LAYER.search(text.replace("\\\n", " "))]
+    named = [f for f, text in texts.items() if BOOT_LAYER.search(text)]
     if not named:
         return
     boot_h = os.path.join(root, BOOT_H)
