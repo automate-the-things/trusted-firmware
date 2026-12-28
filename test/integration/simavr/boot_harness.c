@@ -2407,6 +2407,21 @@ static int answers(uint8_t seq, uint8_t cmd, const uint8_t *payload,
     return run_until(response_arrived, BUDGET_BOOT) && response_status_is(seq, want);
 }
 
+/* The rollback floor in OTA_INFO's reply, bytes 3 to 6 little-endian, is
+ * `want`. Each caller gives the element's counter and the platform block's
+ * copy different values, so a floor read from the store tfw-boot does not
+ * enforce never passes. */
+static int reports_floor(uint8_t seq, uint32_t want)
+{
+    const uint8_t running[1] = { 0u };
+    uint8_t       info[64], status, ilen;
+
+    return answers(seq, TFW_CMD_OTA_INFO, running, 1u, TFW_OK)
+           && find_response(seq, &status, info, &ilen) && ilen == 44u
+           && ((uint32_t)info[3] | ((uint32_t)info[4] << 8)
+               | ((uint32_t)info[5] << 16) | ((uint32_t)info[6] << 24)) == want;
+}
+
 /*
  * An update through tfw-boot's own session, every byte over the emulated UART:
  * version 2 runs and takes RESET(1), the session writes version 3's whole
@@ -2455,6 +2470,7 @@ static int serial_update_to_trial(elf_firmware_t *boot, elf_firmware_t *app)
           && info[2] == 0x04u && info[7] == TFW_BOOT_STATE_TRIAL,
           "and OTA_INFO on the running image reports the trial");
     check(el.counter == 2u, "the trial leaves the floor where it was");
+    check(reports_floor(0x5C, 2u), "and OTA_INFO reports that floor, the element's counter");
     return 1;
 }
 
@@ -2485,6 +2501,8 @@ static void test_a_confirmed_serial_update_settles(elf_firmware_t *boot,
     check(el.counter == 3u, "the floor advanced to its version");
     check(stored_platform(&p) == TFW_OK && p.boot_state == TFW_BOOT_STATE_GOOD
           && p.ota_state == TFW_BOOT_OTA_IDLE, "settled: GOOD");
+    check(p.rollback_floor == 0u && reports_floor(0x5D, 3u),
+          "OTA_INFO reports the advanced counter, not the block's copy");
 }
 
 /* The same update with no confirm: the next reset ends the trial, and the
@@ -2529,6 +2547,7 @@ static void test_a_store_image_runs_its_trial_and_settles(elf_firmware_t *boot,
     check(stored_platform(&p) == TFW_OK && p.boot_state == TFW_BOOT_STATE_TRIAL,
           "TRIAL was stored before the jump");
     check(el.counter == 2u, "the trial leaves the floor where it was");
+    check(reports_floor(0x5E, 2u), "and OTA_INFO reports that floor, the element's counter");
     check(store_untouched(), "tfw-boot only read the store, and every read was well formed");
 
     carry();
@@ -2538,6 +2557,8 @@ static void test_a_store_image_runs_its_trial_and_settles(elf_firmware_t *boot,
     check(el.counter == 3u, "the floor advanced to its version at the settling reset");
     check(stored_platform(&p) == TFW_OK && p.boot_state == TFW_BOOT_STATE_GOOD
           && p.ota_state == TFW_BOOT_OTA_IDLE, "settled: GOOD");
+    check(p.rollback_floor == 0u && reports_floor(0x5F, 3u),
+          "OTA_INFO reports the advanced counter, not the block's copy");
 
     carry();
     boot_with_store(boot, el.counter);
@@ -3477,6 +3498,7 @@ static void test_the_soft_base_row(elf_firmware_t *boot, elf_firmware_t *app)
     unsigned spoke_n;
     int      ran, refused;
     uint8_t  refusal = 0u;
+    tfw_boot_platform_t p;
 
     soft_row = 1;
     if (!uECC_make_key(soft_pub, soft_priv, uECC_secp256r1())) {
@@ -3488,7 +3510,9 @@ static void test_the_soft_base_row(elf_firmware_t *boot, elf_firmware_t *app)
     printf("the soft base row, a genuine image:\n");
     build_image(app, 3u, -1);
     build_eeprom();
-    install(boot, 0u);
+    /* The element's counter holds a floor this tfw-boot neither reads nor
+     * raises: OTA_INFO must not report it. */
+    install(boot, 9u);
     ran = run_until(device_spoke, BUDGET_BOOT_SOFT_MAX);
     if (ran) {
         soft_genuine_steps = last_run_steps;
@@ -3510,6 +3534,20 @@ static void test_the_soft_base_row(elf_firmware_t *boot, elf_firmware_t *app)
         check(answered, "a P-256-signed image runs the application (CAPS answers)");
         if (!answered) { soft_why_not(ran, refused, refusal, spoke, spoke_n); }
     }
+    check(reports_floor(0x3B, 0u), "OTA_INFO reports the platform block's floor");
+
+    /* The reset after a confirm. The block is written CONFIRMED here: this row
+     * has no update path to bring an image to its trial. */
+    printf("the soft base row, a confirmed image at its settling reset:\n");
+    build_eeprom_state(TFW_BOOT_STATE_CONFIRMED, TFW_BOOT_OTA_IDLE);
+    install(boot, 9u);
+    check(run_until(app_booted, BUDGET_BOOT_SOFT), "the confirmed image boots");
+    memset(&p, 0, sizeof p);
+    check(stored_platform(&p) == TFW_OK && p.boot_state == TFW_BOOT_STATE_GOOD
+          && p.rollback_floor == 3u && el.counter == 9u,
+          "settled: GOOD, and the floor advanced in the platform block");
+    check(reports_floor(0x3C, 3u),
+          "OTA_INFO reports the block's advanced floor, not the element's counter");
 
     printf("the soft base row, a tampered image:\n");
     build_image(app, 3u, 1000);     /* one bit flipped in the body */
