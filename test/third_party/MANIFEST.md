@@ -53,8 +53,11 @@ hash of a tarball fetched from a moving ref is a hash of a moving target.
     tarball         https://github.com/floodyberry/ed25519-donna/archive/8757bd4cd209cb032853ece0ce413f122eef212c.tar.gz
     tarball sha256  affbf8078b963f449fdafbc49a1e98389c6abf65fc6d49b051e7cbcf60764d1e
 
-Seventeen of the upstream files are vendored: the ones `ed25519.c` includes on a
-32-bit portable target. The SSE2 and 64-bit variants are not, because they
+Sixteen of the upstream files are vendored: the ones `ed25519.c` includes on a
+32-bit portable target. `ed25519-hash-custom.h` is not: `ed25519-hash.h` includes
+it only under `ED25519_CUSTOMHASH`, which no build here sets, and after
+`ED25519_REFHASH`, which every build sets, so the include is never reached. The
+SSE2 and 64-bit variants are not, because they
 cannot be reached from any build here and an unreachable file is a file nobody
 reviews. `ed25519-donna-64bit-x86-32bit.h` is the exception that proves the
 rule: its name says x86 and its contents are guarded by `CPU_X86`, but
@@ -88,7 +91,6 @@ Vendored files, sha256 of each as committed:
     5143e41565c60fb9bb60fbd18dd00c6bdb4304f567ee61cd0553b2dd1fd38371  ed25519-donna-portable.h
     bc3f37b7106dfac8594367b598747664d65e1a3ed5125d70c525649785070a6d  ed25519-donna-portable-identify.h
     98c711b3d04fcaaa9ff560efab6b0f2e969326208a7a854d56462162b1734bfb  ed25519.h
-    4403f88d9a30aee0dc3b30eeba35fc6a513b7eba1efd1e4ed1811e8cf2794831  ed25519-hash-custom.h
     d1ee2991539feb3bd1bade01dfabb2a9d6a4c86e9f9deda7da1df45c831f732e  ed25519-hash.h
     db6ebec8ea68ec2d4aa1978cbea25b01379283a5a4f1f296cfd1e4a0eb3ea666  ed25519-randombytes-custom.h
     0716dd5e8a68e4241b432f14852cc69db2be07915163daffd01b564f2af553a7  ed25519-randombytes.h
